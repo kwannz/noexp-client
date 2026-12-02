@@ -1,7 +1,6 @@
 import { create } from "zustand";
 import type { WorkspaceFileContent, WorkspaceFileEntry } from "@/core/bindings";
 import { ipc } from "@/core/transport";
-import { extractErrorMessage } from "@/core/errors";
 
 export interface FileDocument {
   saved: WorkspaceFileContent;
@@ -17,7 +16,8 @@ interface FileSession {
   documents: Record<string, FileDocument>;
   loading: string[];
   saving: string | null;
-  error: string | null;
+  /** The raw failure, shown through `describeAppError`; null when there is none. */
+  error: unknown;
 }
 
 /**
@@ -57,7 +57,7 @@ export const useFilesStore = create<FileStore>((set, get) => {
         : ipc.listWorkspaceEntries(scope.conversationId, path, scope.committed ?? null);
       await listing.then(
         (entries) => update(scope, (s) => ({ ...s, directories: { ...s.directories, [path]: entries } })),
-        (error: unknown) => update(scope, (s) => ({ ...s, error: extractErrorMessage(error) })),
+        (error: unknown) => update(scope, (s) => ({ ...s, error: error })),
       );
       update(scope, (s) => ({ ...s, loading: s.loading.filter((item) => item !== marker) }));
     },
@@ -86,7 +86,7 @@ export const useFilesStore = create<FileStore>((set, get) => {
             draft: currentDraft !== undefined && currentDraft !== draftAtStart ? currentDraft : file.content,
           } } };
         }),
-        (error: unknown) => update(scope, (s) => ({ ...s, error: extractErrorMessage(error) })),
+        (error: unknown) => update(scope, (s) => ({ ...s, error: error })),
       );
       update(scope, (s) => ({ ...s, loading: s.loading.filter((item) => item !== marker) }));
     },
@@ -111,7 +111,7 @@ export const useFilesStore = create<FileStore>((set, get) => {
           return true;
         },
         (error: unknown) => {
-          update(scope, (s) => ({ ...s, error: extractErrorMessage(error) }));
+          update(scope, (s) => ({ ...s, error: error }));
           return false;
         },
       );

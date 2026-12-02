@@ -18,7 +18,8 @@ import type { PluginRecord, PluginStatus } from "@/core/bindings";
 import { useI18n, type TranslationKey, type TranslationParams } from "@/core/i18n";
 import { ipc } from "@/core/transport";
 import { Badge, Button, Drawer, Switch } from "@/ui/primitives";
-import { cn, extractErrorMessage } from "@/ui/utils";
+import { describeAppError, type ShowToast } from "@/core/errors";
+import { cn } from "@/ui/utils";
 import {
   createEmptyManifestDraft,
   formatQualifiedPluginToolName,
@@ -33,7 +34,7 @@ import { logWarn } from "@/core/log";
 export interface PluginsDrawerProps {
   open: boolean;
   onClose: () => void;
-  onNotice?: (text: string, kind?: "info" | "error") => void;
+  onNotice?: ShowToast;
 }
 
 function statusBadgeVariant(
@@ -81,7 +82,7 @@ export function PluginsDrawer({ open, onClose, onNotice }: PluginsDrawerProps) {
       const list = await ipc.listPlugins();
       setPlugins(list);
     } catch (err) {
-      const detail = extractErrorMessage(err);
+      const detail = describeAppError(err, t).summary;
       logWarn("plugins", "list_plugins_failed", err);
       setErrorBanner(detail);
     } finally {
@@ -133,10 +134,10 @@ export function PluginsDrawer({ open, onClose, onNotice }: PluginsDrawerProps) {
       setRawJsonInput("");
       setShowRegister(false);
     } catch (err) {
-      const detail = extractErrorMessage(err);
+      const detail = describeAppError(err, t).summary;
       logWarn("plugins", "register_manifest_failed", err);
       setErrorBanner(detail);
-      onNotice?.(detail, "error");
+      onNotice?.(err, "error");
     } finally {
       setRegistering(false);
     }
@@ -149,10 +150,10 @@ export function PluginsDrawer({ open, onClose, onNotice }: PluginsDrawerProps) {
       const updated = await ipc.approvePluginStart(pluginId);
       upsertLocalRecord(updated);
     } catch (err) {
-      const detail = extractErrorMessage(err);
+      const detail = describeAppError(err, t).summary;
       logWarn("plugins", "approve_start_failed", err);
       setErrorBanner(detail);
-      onNotice?.(detail, "error");
+      onNotice?.(err, "error");
     } finally {
       setBusyPluginId(null);
     }
@@ -165,10 +166,10 @@ export function PluginsDrawer({ open, onClose, onNotice }: PluginsDrawerProps) {
       const updated = await ipc.enablePluginTools(pluginId);
       upsertLocalRecord(updated);
     } catch (err) {
-      const detail = extractErrorMessage(err);
+      const detail = describeAppError(err, t).summary;
       logWarn("plugins", "enable_tools_failed", err);
       setErrorBanner(detail);
-      onNotice?.(detail, "error");
+      onNotice?.(err, "error");
     } finally {
       setBusyPluginId(null);
     }
@@ -181,10 +182,10 @@ export function PluginsDrawer({ open, onClose, onNotice }: PluginsDrawerProps) {
       const updated = await ipc.disablePlugin(pluginId);
       upsertLocalRecord(updated);
     } catch (err) {
-      const detail = extractErrorMessage(err);
+      const detail = describeAppError(err, t).summary;
       logWarn("plugins", "disable_failed", err);
       setErrorBanner(detail);
-      onNotice?.(detail, "error");
+      onNotice?.(err, "error");
     } finally {
       setBusyPluginId(null);
     }
@@ -199,10 +200,10 @@ export function PluginsDrawer({ open, onClose, onNotice }: PluginsDrawerProps) {
         setPlugins((prev) => prev.filter((p) => p.manifest.id !== pluginId));
       }
     } catch (err) {
-      const detail = extractErrorMessage(err);
+      const detail = describeAppError(err, t).summary;
       logWarn("plugins", "delete_failed", err);
       setErrorBanner(detail);
-      onNotice?.(detail, "error");
+      onNotice?.(err, "error");
     } finally {
       setBusyPluginId(null);
     }
@@ -223,10 +224,10 @@ export function PluginsDrawer({ open, onClose, onNotice }: PluginsDrawerProps) {
       });
       upsertLocalRecord(updated);
     } catch (err) {
-      const detail = extractErrorMessage(err);
+      const detail = describeAppError(err, t).summary;
       logWarn("plugins", "set_tool_auto_approve_failed", err);
       setErrorBanner(detail);
-      onNotice?.(detail, "error");
+      onNotice?.(err, "error");
     } finally {
       setBusyPluginId(null);
     }

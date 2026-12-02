@@ -6,7 +6,6 @@
  */
 import { create } from "zustand";
 import type { FeedbackReport, FeedbackStatus } from "@/core/bindings";
-import { extractErrorMessage } from "@/core/errors";
 import { ipc } from "@/core/transport";
 
 export interface FeedbackErrorPrefill {
@@ -92,11 +91,13 @@ interface FeedbackStoreState {
   activeTab: "compose" | "inbox";
   draft: FeedbackDraft;
   submitting: boolean;
-  submitError: string | null;
+  /** The raw failure, shown through `describeAppError`; null when there is none. */
+  submitError: unknown;
   lastSubmittedId: string | null;
   reports: FeedbackReport[];
   loadingReports: boolean;
-  listError: string | null;
+  /** The raw failure, shown through `describeAppError`; null when there is none. */
+  listError: unknown;
   statusFilter: "all" | FeedbackStatus;
   tagFilter: string;
   updatingId: string | null;
@@ -246,7 +247,7 @@ export const useFeedbackStore = create<FeedbackStoreState>((set, get) => ({
       });
       set({ reports, loadingReports: false });
     } catch (err) {
-      set({ listError: extractErrorMessage(err), loadingReports: false });
+      set({ listError: err, loadingReports: false });
     }
   },
 
@@ -276,7 +277,7 @@ export const useFeedbackStore = create<FeedbackStoreState>((set, get) => ({
       }));
       return created;
     } catch (err) {
-      set({ submitting: false, submitError: extractErrorMessage(err) });
+      set({ submitting: false, submitError: err });
       return null;
     }
   },
@@ -292,7 +293,7 @@ export const useFeedbackStore = create<FeedbackStoreState>((set, get) => ({
         ),
       }));
     } catch (err) {
-      set({ updatingId: null, listError: extractErrorMessage(err) });
+      set({ updatingId: null, listError: err });
     }
   },
 }));

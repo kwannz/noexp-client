@@ -63,7 +63,8 @@ test("[FE-STATE-03] a failed read of the waiting approvals is logged, shown with
     const failed = ui.usePendingAsks.getState();
     assert.deepEqual(failed.asks, [], "no request was read");
     assert.ok(failed.loadError, "the failed read is kept as an error, not an empty list");
-    assert.match(failed.loadError, /Origin/);
+    assert.equal(failed.loadError.name, "CommandError", "the store keeps the raw command failure");
+    assert.match(failed.loadError.message, /Origin/);
     const errorHtml = render();
     assert.match(errorHtml, /role="alert"/);
     assert.match(errorHtml, /Couldn&#x27;t read the requests waiting for your confirmation/);

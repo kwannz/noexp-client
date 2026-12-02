@@ -29,6 +29,7 @@ import { checkErrorCodeMeanings } from "./check-error-codes.mjs";
 import { checkMotionTransitions } from "./check-motion.mjs";
 import { checkI18nCatalog } from "./check-i18n.mjs";
 import { findLiteralCatches } from "./check-catch-literal.mjs";
+import { findErrorStringification } from "./check-error-stringify.mjs";
 import { checkKernelFileLines, isKernelSourceFile, KERNEL_MAX_FILE_LINES } from "./check-kernel-files.mjs";
 import { checkRustFormatting } from "./check-rustfmt.mjs";
 import { checkCrateManifests } from "./check-crate-deps.mjs";
@@ -677,6 +678,14 @@ export async function checkErrorSwallowingAndPlaceholders(rootDir) {
         file: relFile,
         line,
         message: `promise '.catch' callback only yields a literal, hiding the rejection; log it and show the error`,
+      });
+    }
+    for (const line of findErrorStringification(maskedCode)) {
+      findings.push({
+        rule: "swallow-or-placeholder",
+        file: relFile,
+        line,
+        message: `caught error turned into text by hand (String(err), \`\${err}\`, err.toString()); keep the error and present it through describeAppError`,
       });
     }
   }

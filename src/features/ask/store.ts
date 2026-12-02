@@ -1,7 +1,6 @@
 import type { SetStateAction } from "react";
 import { create } from "zustand";
 import type { AskRequest } from "@/core/bindings";
-import { extractErrorMessage } from "@/core/errors";
 import { logWarn } from "@/core/log";
 import { ipc } from "@/core/transport";
 
@@ -13,7 +12,7 @@ import { ipc } from "@/core/transport";
 interface PendingAsksStore {
   asks: AskRequest[];
   /** Why the waiting requests could not be read; while set, the list above may be incomplete. */
-  loadError: string | null;
+  loadError: unknown;
   setAsks: (update: SetStateAction<AskRequest[]>) => void;
   /** Reads the waiting requests from the backend; never rejects, a failure lands in `loadError`. */
   load: () => Promise<void>;
@@ -31,7 +30,7 @@ export const usePendingAsks = create<PendingAsksStore>((set, get) => ({
       set({ asks, loadError: null });
     } catch (err) {
       logWarn("ask", "list_pending_asks_failed", err);
-      set({ loadError: extractErrorMessage(err) });
+      set({ loadError: err });
     }
   },
 }));

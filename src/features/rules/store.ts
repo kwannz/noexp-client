@@ -8,13 +8,13 @@ import type {
   GuardRulesSnapshot,
   UserGuardRule,
 } from "@/core/bindings";
-import { extractErrorMessage } from "@/core/errors";
 import { ipc } from "@/core/transport";
 
 interface RulesState {
   snapshot: GuardRulesSnapshot | null;
   loading: boolean;
-  error: string | null;
+  /** The raw failure, shown through `describeAppError`; null when there is none. */
+  error: unknown;
   load: () => Promise<void>;
   saveUserRule: (rule: UserGuardRule) => Promise<boolean>;
   deleteUserRule: (ruleId: string) => Promise<boolean>;
@@ -34,7 +34,7 @@ export const useRulesStore = create<RulesState>((set) => ({
       const snapshot = await ipc.listGuardRules();
       set({ snapshot, loading: false });
     } catch (err) {
-      set({ error: extractErrorMessage(err), loading: false });
+      set({ error: err, loading: false });
     }
   },
 
@@ -46,7 +46,7 @@ export const useRulesStore = create<RulesState>((set) => ({
       set({ snapshot });
       return true;
     } catch (err) {
-      set({ error: extractErrorMessage(err) });
+      set({ error: err });
       return false;
     }
   },
@@ -59,7 +59,7 @@ export const useRulesStore = create<RulesState>((set) => ({
       set({ snapshot });
       return true;
     } catch (err) {
-      set({ error: extractErrorMessage(err) });
+      set({ error: err });
       return false;
     }
   },
@@ -72,7 +72,7 @@ export const useRulesStore = create<RulesState>((set) => ({
       set({ snapshot });
       return true;
     } catch (err) {
-      set({ error: extractErrorMessage(err) });
+      set({ error: err });
       return false;
     }
   },
@@ -85,7 +85,7 @@ export const useRulesStore = create<RulesState>((set) => ({
       set({ snapshot });
       return true;
     } catch (err) {
-      set({ error: extractErrorMessage(err) });
+      set({ error: err });
       return false;
     }
   },
@@ -97,7 +97,7 @@ export const useRulesStore = create<RulesState>((set) => ({
       set({ snapshot });
       return true;
     } catch (err) {
-      set({ error: extractErrorMessage(err) });
+      set({ error: err });
       return false;
     }
   },

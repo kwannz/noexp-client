@@ -24,7 +24,8 @@ import type {
 import { useI18n, type TranslationKey } from "@/core/i18n";
 import { ipc } from "@/core/transport";
 import { buildExportFilename, triggerTextDownload } from "@/ui/download";
-import { cn, extractErrorMessage } from "@/ui/utils";
+import { describeAppError, LocalizedError, type ShowToast } from "@/core/errors";
+import { cn } from "@/ui/utils";
 import { PRESS_TRANSITION } from "@/ui/motion";
 import { Badge, Button, Drawer } from "@/ui/primitives";
 import {
@@ -39,7 +40,7 @@ interface MemoryPalaceDrawerProps {
   open: boolean;
   onClose: () => void;
   conversationId: string | null;
-  onNotice?: (text: string, kind?: "info" | "error") => void;
+  onNotice?: ShowToast;
 }
 
 const SOURCE_KEYS: Record<MemorySource, TranslationKey> = {
@@ -95,11 +96,18 @@ export function MemoryPalaceDrawer({
   const importInputRef = useRef<HTMLInputElement>(null);
 
   const notify = useCallback(
-    (text: string, kind: "info" | "error" = "info") => {
+    (text: string) => {
       setStatusBanner(text);
-      onNotice?.(text, kind);
+      onNotice?.(text);
     },
     [onNotice],
+  );
+  const notifyFailure = useCallback(
+    (err: unknown) => {
+      setStatusBanner(describeAppError(err, t).summary);
+      onNotice?.(err, "error");
+    },
+    [onNotice, t],
   );
 
   const refreshPalaces = useCallback(async () => {
@@ -107,9 +115,9 @@ export function MemoryPalaceDrawer({
       const list = await ipc.listPalaces();
       setPalaces(list);
     } catch (err) {
-      notify(extractErrorMessage(err), "error");
+      notifyFailure(err);
     }
-  }, [notify, setPalaces]);
+  }, [notifyFailure, setPalaces]);
 
   const refreshEntries = useCallback(
     async (palaceId: string) => {
@@ -123,12 +131,12 @@ export function MemoryPalaceDrawer({
         });
         setEntries(list);
       } catch (err) {
-        notify(extractErrorMessage(err), "error");
+        notifyFailure(err);
       } finally {
         setLoadingEntries(false);
       }
     },
-    [notify, roomFilter, searchQuery, setEntries],
+    [notifyFailure, roomFilter, searchQuery, setEntries],
   );
 
   useEffect(() => {
@@ -147,12 +155,12 @@ export function MemoryPalaceDrawer({
         }
       })
       .catch((err) => {
-        if (!cancelled) notify(extractErrorMessage(err), "error");
+        if (!cancelled) notifyFailure(err);
       });
     return () => {
       cancelled = true;
     };
-  }, [open, conversationId, refreshPalaces, setMountedForConversation, notify]);
+  }, [open, conversationId, refreshPalaces, setMountedForConversation, notifyFailure]);
 
   useEffect(() => {
     if (!open || !selectedPalace) {
@@ -206,7 +214,7 @@ export function MemoryPalaceDrawer({
       setActivePalaceId(saved.id);
       setEditing(false);
     } catch (err) {
-      setFormError(extractErrorMessage(err));
+      setFormError(describeAppError(err, t).summary);
     } finally {
       setBusy(false);
     }
@@ -224,7 +232,7 @@ export function MemoryPalaceDrawer({
       }
       await refreshPalaces();
     } catch (err) {
-      notify(extractErrorMessage(err), "error");
+      notifyFailure(err);
     } finally {
       setBusy(false);
     }
@@ -242,7 +250,7 @@ export function MemoryPalaceDrawer({
         saved.map((m) => m.palaceId),
       );
     } catch (err) {
-      notify(extractErrorMessage(err), "error");
+      notifyFailure(err);
     }
   };
 
@@ -272,7 +280,7 @@ export function MemoryPalaceDrawer({
       setNewContent("");
       await refreshEntries(selectedPalace.id);
     } catch (err) {
-      notify(extractErrorMessage(err), "error");
+      notifyFailure(err);
     } finally {
       setBusy(false);
     }
@@ -286,7 +294,7 @@ export function MemoryPalaceDrawer({
       });
       removeEntry(entry.id);
     } catch (err) {
-      notify(extractErrorMessage(err), "error");
+      notifyFailure(err);
     }
   };
 
@@ -302,7 +310,7 @@ export function MemoryPalaceDrawer({
       });
       triggerTextDownload(json, filename, "application/json;charset=utf-8");
     } catch (err) {
-      notify(extractErrorMessage(err), "error");
+      notifyFailure(err);
     } finally {
       setBusy(false);
     }
@@ -317,17 +325,17 @@ export function MemoryPalaceDrawer({
       const rawText = await file.text();
       const parsed = parsePalaceImportJson(rawText, selectedPalace.id);
       if (!parsed) {
-        notify(t("memory.importInvalid"), "error");
+        notifyFailure(new LocalizedError(t("memory.importInvalid")));
         return;
       }
       const imported = await ipc.importPalace({
         palaceId: selectedPalace.id,
         entries: parsed,
       });
-      notify(t("memory.importSuccess", { count: imported }), "info");
+      notify(t("memory.importSuccess", { count: imported }));
       await refreshEntries(selectedPalace.id);
     } catch (err) {
-      notify(extractErrorMessage(err), "error");
+      notifyFailure(err);
     } finally {
       setBusy(false);
     }
@@ -338,9 +346,9 @@ export function MemoryPalaceDrawer({
     setBusy(true);
     try {
       const count = await ipc.rebuildPalaceIndex(selectedPalace.id);
-      notify(t("memory.rebuildSuccess", { count }), "info");
+      notify(t("memory.rebuildSuccess", { count }));
     } catch (err) {
-      notify(extractErrorMessage(err), "error");
+      notifyFailure(err);
     } finally {
       setBusy(false);
     }

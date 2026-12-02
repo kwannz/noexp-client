@@ -8,7 +8,6 @@ export {
 } from "@/ui/format";
 export { copyToClipboard } from "@/ui/clipboard";
 export { formatShortcut, isMacPlatform } from "@/ui/platform";
-export { extractErrorMessage } from "@/core/errors";
 
 export function cn(...inputs: ClassValue[]): string {
   return twMerge(clsx(inputs));

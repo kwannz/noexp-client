@@ -70,7 +70,7 @@ test("[GOV-046] a loopback terminal address opens the owning task's preview; any
       selectSpace: (spaceId) => selected.push(spaceId),
       runActions: (spaceId, actions, taskDoneCleanup) =>
         client.command("execute_browser_script", { req: { conversationId, spaceId, actions, taskDoneCleanup } }),
-      notify: (message, kind) => notices.push({ message, kind }),
+      notify: (content, kind) => notices.push({ content, kind }),
       busyMessage: "busy",
     });
     const inFlight = new Set();
@@ -122,7 +122,7 @@ test("[GOV-046] a loopback terminal address opens the owning task's preview; any
     assert.deepEqual(shown, [owner.id]);
     assert.equal(notices.length, 1);
     assert.equal(notices[0].kind, "error");
-    assert.match(notices[0].message, /192\.168\.1\.20|private/i);
+    assert.match(notices[0].content.message, /192\.168\.1\.20|private/i, "the error toast gets the raw failure");
     assert.deepEqual(await ownerSpaces(other.id), []);
     assert.equal(commands.filter(([first]) => first !== "allocate").length, 1);
 
@@ -142,7 +142,7 @@ test("[GOV-046] a loopback terminal address opens the owning task's preview; any
     busy.spaces = busy.spaces.map((space) => ({ ...space, status: "busy" }));
     notices.length = 0;
     assert.equal(await openTerminalAddress(inFlight, owner.id, "https://example.org/", busy), "busy");
-    assert.deepEqual(notices, [{ message: "busy", kind: "info" }]);
+    assert.deepEqual(notices, [{ content: "busy", kind: "info" }]);
     assert.equal((await ownerSpaces(owner.id)).length, 1);
 
     // Switching tasks while the space is being allocated drops the navigation.

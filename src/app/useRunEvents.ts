@@ -12,7 +12,7 @@ import type {
   RunPhasePayload,
   RunUsagePayload,
 } from "@/core/bindings";
-import { isUserApprovalDecline } from "@/core/errors";
+import { isUserApprovalDecline, type ShowToast } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
 import type { RunSequenceGap } from "@/core/runStore";
 import { ipc } from "@/core/transport";
@@ -47,11 +47,7 @@ interface UseRunEventsParams {
   setSplitOpen: Dispatch<SetStateAction<boolean>>;
   setPendingApprovals: Dispatch<SetStateAction<AskRequest[]>>;
   setSpaces: Dispatch<SetStateAction<BrowserSpaceState[]>>;
-  showToast: (
-    text: string,
-    kind?: "info" | "error",
-    meta?: { err?: unknown; runId?: string | null },
-  ) => void;
+  showToast: ShowToast;
   approvalDeclinedText: string;
   onGroundingWarnings?: (messageId: string, warnings: string[]) => void;
   onRunFinishedForConv?: (conversationId: string) => void;
@@ -189,10 +185,6 @@ export function useRunEvents({
       const showToast = showToastRef.current;
       const approvalDeclinedText = approvalDeclinedTextRef.current;
       const errText = ev.message || "Request failed";
-      const isTerminal =
-        typeof ev.terminal === "boolean"
-          ? ev.terminal
-          : !(typeof ev.retryAttempt === "number" && ev.retryAttempt > 0);
       // U-09: User-declined confirmation (strictly GRD-001) displays neutral notice instead of red error
       const declinedByUser = ev.errorCode
         ? isUserApprovalDecline(ev)
@@ -201,13 +193,7 @@ export function useRunEvents({
         showToast(approvalDeclinedText, "info");
         return;
       }
-      showToast(
-        !isTerminal && ev.retryAttempt
-          ? `Retrying (attempt ${ev.retryAttempt}): ${errText}`
-          : errText,
-        "error",
-        { err: ev, runId: ev.runId },
-      );
+      showToast(ev, "error", { runId: ev.runId });
     };
 
     const dispatchReplayedEvent = (eventName: string, payload: unknown) => {

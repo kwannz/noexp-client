@@ -1,6 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
 import { createStore } from "zustand/vanilla";
-import { extractErrorMessage } from "@/core/errors";
 import { isTauriRuntime } from "@/core/transport";
 
 interface UpdateInfo {
@@ -21,7 +20,8 @@ interface UpdateState {
   deferred: string | null;
   notice: boolean;
   reviewing: boolean;
-  error: string | null;
+  /** The raw failure of the last step, shown through `describeAppError`. */
+  error: unknown;
 }
 type UpdateAction =
   | { type: "edit"; value: string }
@@ -30,7 +30,7 @@ type UpdateAction =
   | { type: "saved"; generation: number; custom: string | null }
   | { type: "checked"; generation: number; release: Release | null }
   | { type: "installed"; generation: number }
-  | { type: "failed"; generation: number; message: string };
+  | { type: "failed"; generation: number; error: unknown };
 
 export function isUpdateEndpoint(value: string): boolean {
   if (!/^https:\/\//i.test(value) || /[\s\\#]/.test(value)) return false;
@@ -95,7 +95,7 @@ export function reduceUpdate(state: UpdateState, action: UpdateAction): UpdateSt
     case "installed":
       return state.phase === "installing" ? { ...state, phase: "restarting" } : state;
     case "failed":
-      return { ...state, phase: "error", release: null, notice: false, error: action.message };
+      return { ...state, phase: "error", release: null, notice: false, error: action.error };
   }
 }
 
@@ -121,7 +121,7 @@ class DesktopUpdater {
       try {
         return (await task()) !== false;
       } catch (err) {
-        this.dispatch({ type: "failed", generation, message: extractErrorMessage(err) });
+        this.dispatch({ type: "failed", generation, error: err });
         return false;
       }
     });

@@ -19,6 +19,7 @@ import {
   Wifi,
 } from "lucide-react";
 import type { GlobalConfig, ModelSpec } from "@/core/bindings";
+import { describeErrorSummary, describeAppError } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
 import {
   THEME_PRESETS,
@@ -55,7 +56,8 @@ interface SettingsDrawerProps {
   config: GlobalConfig | null;
   models: ModelSpec[];
   modelCatalogStatus?: ModelCatalogStatus;
-  modelCatalogError?: string | null;
+  /** The raw model-sync failure, shown through `describeAppError`. */
+  modelCatalogError?: unknown;
   theme: ThemePreference;
   onThemeChange: (next: ThemePreference) => void;
   themePreset?: ThemePreset;
@@ -464,7 +466,7 @@ export function SettingsDrawer({
                     : t("settings.testSuccessAfterOther")}
                 </span>
               ) : (
-                <span className="break-words">{testResult.error}</span>
+                <span className="break-words">{describeErrorSummary(testResult.error, t)}</span>
               )}
             </div>
           </div>
@@ -616,7 +618,7 @@ export function SettingsDrawer({
                 <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
                 <span className="break-words">
                   {t("models.unavailableTitle")}
-                  {modelCatalogError ? ` · ${modelCatalogError}` : ""}
+                  {modelCatalogError != null ? ` · ${describeAppError(modelCatalogError, t).summary}` : ""}
                 </span>
               </div>
             ) : modelCatalogStatus === "unconfigured" ? (

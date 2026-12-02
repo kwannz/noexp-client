@@ -1,3 +1,4 @@
+import { parseAppError } from "@/core/errors";
 import { transform } from "sucrase";
 import type { ArtifactPreview } from "@/core/artifacts";
 import type { ResolvedTheme } from "@/core/theme";
@@ -485,7 +486,7 @@ export function buildArtifactSrcDoc(
     });
     compiledJs = result.code.replace(/<\/script>/gi, "<\\/script>");
   } catch (err) {
-    compileError = err instanceof Error ? err.message : String(err);
+    compileError = parseAppError(err).message;
   }
 
   if (compileError) {

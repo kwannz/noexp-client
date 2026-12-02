@@ -238,7 +238,7 @@ test("[SSH-01-UI] environment switcher connects, browses, runs, forwards and rel
       await running;
       const done = useTerminalStore.getState().entries.find((e) => e.execId === entry.execId);
       assert.equal(done.status, "cancelled");
-      assert.match(done.errorMessage ?? "", /stopped|still be running|已停止|仍在运行/i, "the outcome of the remote process is said");
+      assert.match(done.failure?.message ?? "", /stopped|still be running|已停止|仍在运行/i, "the outcome of the remote process is said");
       assert.ok(Date.now() - stopped < 10_000);
       const ps = await store.runCommand(input("ps -axo command | grep -c '[s]leep 30; echo never' || true"));
       assert.equal(ps.stdout.trim(), "0", "the remote process group is gone");
@@ -255,7 +255,7 @@ test("[SSH-01-UI] environment switcher connects, browses, runs, forwards and rel
       assert.equal(await running, null);
       const done = useTerminalStore.getState().entries.find((e) => e.execId === entry.execId);
       assert.equal(done.status, "cancelled");
-      assert.match(done.errorMessage ?? "", /did not run/);
+      assert.match(done.failure?.message ?? "", /did not run/);
       assert.deepEqual(await ipc.listPendingAsks(), [], "the confirmation is withdrawn");
       assert.equal(await ipc.resolveAsk({ requestId: ask.requestId, approved: true }).catch(() => false), false, "approving afterwards runs nothing");
       await delay(300);

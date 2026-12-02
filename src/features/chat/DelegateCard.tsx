@@ -1,3 +1,4 @@
+import { describeAppError } from "@/core/errors";
 import { useCallback, useState } from "react";
 import {
   AlertTriangle,
@@ -163,7 +164,7 @@ export function DelegateCard({
           [item.refId]: { loading: false, ref: fetched, error: null },
         }));
       } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
+        const message = describeAppError(err, t).summary;
         setEvidenceStateByRef((prev) => ({
           ...prev,
           [item.refId]: { loading: false, ref: null, error: message },

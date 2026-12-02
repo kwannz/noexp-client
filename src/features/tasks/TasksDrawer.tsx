@@ -16,6 +16,7 @@ import type {
   WorkTaskItem,
   WorkTaskStatus,
 } from "@/core/bindings";
+import { describeErrorSummary } from "@/core/errors";
 import { useI18n, type TranslationKey } from "@/core/i18n";
 import { isImeComposing } from "@/ui/ime";
 import { Badge, Button, Drawer, InlineNotice, Meter } from "@/ui/primitives";
@@ -470,8 +471,8 @@ export function TasksDrawer({
           <InlineNotice tone="success">{noticeText}</InlineNotice>
         )}
 
-        {(error || formError) && (
-          <InlineNotice tone="error">{formError ?? error}</InlineNotice>
+        {(error != null || formError) && (
+          <InlineNotice tone="error">{formError ?? describeErrorSummary(error, t3)}</InlineNotice>
         )}
 
         {activeTab === "todos" ? (

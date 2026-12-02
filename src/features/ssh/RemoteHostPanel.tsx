@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ExternalLink, Lock, Plug, PlugZap, Plus, Trash2, X } from "lucide-react";
 import type { SshHostSummary } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
-import { extractErrorMessage } from "@/core/errors";
+import { describeAppError } from "@/core/errors";
 import { logWarn } from "@/core/log";
 import { Button, Switch } from "@/ui/primitives";
 import { cn } from "@/ui/utils";
@@ -38,7 +38,7 @@ export function RemoteHostPanel({ host, onOpenPreview }: {
       await action();
     } catch (err) {
       logWarn("ssh", event, err);
-      setError(extractErrorMessage(err));
+      setError(describeAppError(err, t).summary);
     } finally {
       setBusy(false);
     }

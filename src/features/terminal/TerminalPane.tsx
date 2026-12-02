@@ -12,6 +12,7 @@ import {
   Terminal as TerminalIcon,
   Trash2,
 } from "lucide-react";
+import { describeErrorSummary } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
 import { isImeComposing } from "@/ui/ime";
 import { Badge, Button } from "@/ui/primitives";
@@ -184,10 +185,10 @@ export function TerminalPane({
       )}
 
       {/* Global error banner */}
-      {error && (
+      {error != null && (
         <div className="flex items-center gap-2 px-3.5 py-2 border-b border-accent-rose/30 bg-[var(--accent-rose-soft)] text-[11.5px] text-accent-rose">
           <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-          <span className="break-all">{error}</span>
+          <span className="break-all">{describeErrorSummary(error, tr)}</span>
         </div>
       )}
 
@@ -295,7 +296,7 @@ function TerminalEntryCard({
     open: boolean;
     loading: boolean;
     content: string | null;
-    error: string | null;
+    error: unknown;
   };
   onToggleFullOutput: () => void;
 }) {
@@ -366,6 +367,12 @@ function TerminalEntryCard({
           <span className="break-all">{entry.errorMessage}</span>
         </div>
       )}
+      {entry.failure != null && (
+        <div className="flex items-center gap-1.5 font-sans text-[11.5px] text-accent-rose">
+          <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+          <span className="break-all">{describeErrorSummary(entry.failure, tr)}</span>
+        </div>
+      )}
 
       {entry.storedOutputId && (
         <div className="pt-1 font-sans space-y-1.5">
@@ -392,8 +399,8 @@ function TerminalEntryCard({
             </span>
           </Button>
 
-          {expanded?.open && expanded.error && (
-            <div className="text-[11px] text-accent-rose">{expanded.error}</div>
+          {expanded?.open && expanded.error != null && (
+            <div className="text-[11px] text-accent-rose">{describeErrorSummary(expanded.error, tr)}</div>
           )}
 
           {expanded?.open && expanded.content !== null && (

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AlertCircle, Layers, Loader2, X } from "lucide-react";
 import type { ModelSpec } from "@/core/bindings";
+import { describeErrorSummary } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
 import { Button, Dialog } from "@/ui/primitives";
 import { useFanoutStore } from "@/features/fanout/store";
@@ -177,10 +178,10 @@ export function FanoutLauncherModal({
           <p role="status" className="text-[11.5px] text-ink-secondary">{t("fanout.keepsRunning")}</p>
         )}
 
-        {error && (
+        {error != null && (
           <div role="alert" className="flex items-center gap-2 rounded-lg border border-accent-rose/40 bg-accent-rose/10 px-2.5 py-1.5 text-xs text-accent-rose">
             <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-            <span>{error}</span>
+            <span>{describeErrorSummary(error, t)}</span>
           </div>
         )}
 

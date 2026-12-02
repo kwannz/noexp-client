@@ -19,7 +19,6 @@ import { useLayoutStore } from "@/core/layoutStore";
 import { useSkillsCatalog } from "@/core/skillsCatalog";
 import { canSwapPanels } from "@/core/layoutModel";
 import { useTheme } from "@/core/theme";
-import { extractErrorMessage } from "@/ui/utils";
 import { StaleBuildBanner } from "@/app/StaleBuildBanner";
 import { AppDrawers } from "@/app/AppDrawers";
 import { useShellStore, useShowToast } from "@/app/shellStore";
@@ -165,7 +164,7 @@ export function App() {
   const activeModelId = treeView?.conversation.activeModel ?? config?.defaultModel ?? null;
   const activeModel = models.find((model) => model.id === activeModelId) ?? null;
 
-  const showPreviewError = useCallback((err: unknown) => showToast(extractErrorMessage(err), "error", { err }), [showToast]);
+  const showPreviewError = useCallback((err: unknown) => showToast(err, "error"), [showToast]);
   const { owner: previewOwnerId, versions: conversationArtifacts, artifact, autoOwner, choose: choosePreview,
     forget: forgetPreview, reconcile: reconcilePreviews } = usePreviewSelection(activeConvId, showPreviewError);
   const autoPreviewOwnerRef = useRef(autoOwner);
@@ -263,7 +262,7 @@ export function App() {
         );
         showToast(t("models.switchedToast", { model: models.find((m) => m.id === modelId)?.name ?? modelId }));
       } catch (err) {
-        showToast(extractErrorMessage(err), "error", { err });
+        showToast(err, "error");
       }
     },
     [models, setTreeView, showToast, t],
@@ -280,7 +279,7 @@ export function App() {
             : prev,
         );
       } catch (err) {
-        showToast(extractErrorMessage(err), "error", { err });
+        showToast(err, "error");
       }
     },
     [showToast],
@@ -348,10 +347,9 @@ export function App() {
         }
       } catch (err) {
         if (mounted) {
-          const error = extractErrorMessage(err);
           setMainSelection((selected) => selected === startingSelection && selected.phase === "loading"
             ? { phase: "failed", id: null, error: err } : selected);
-          showToastRef.current(error, "error", { err });
+          showToastRef.current(err, "error");
         }
       }
     })();
