@@ -25,7 +25,7 @@ use kernel::{
 
 use crate::prompt::custom_roles::format_custom_role_l3_prompt;
 use crate::run::concurrency::{
-    extract_resource_lock_key_scoped, run_indexed_batch_resilient, ResourceLockScope,
+    batch_key_scoped, run_indexed_batch_resilient, ResourceLockScope,
 };
 use crate::run::events::{emit_phase, ReasoningTimer, RunTraceRecorder};
 use crate::run::finalize::CatchUnwindFuture;
@@ -746,7 +746,7 @@ impl RunEngine {
                     }
                     return Ok(SubRunOutcome::finished(spec.run_id, spec.role, total_content, false, produced_refs, tool_calls_executed, started).with_usage(reported_usage));
                 }
-                let lock_key = extract_resource_lock_key_scoped(
+                let lock_key = batch_key_scoped(
                     tc,
                     &ResourceLockScope {
                         conversation_id: &spec.conversation_id,

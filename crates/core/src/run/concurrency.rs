@@ -387,6 +387,34 @@ pub fn extract_resource_lock_key_scoped(
 }
 
 /// Derives the resource lock key for a tool call using conversation-level defaults.
+/// Scheduling keys for one batch item: `lock` is held while the item runs, and items sharing
+/// `order` start in submission order, each after the previous one finished.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BatchKey {
+    pub lock: Option<String>,
+    pub order: Option<String>,
+}
+
+impl From<Option<String>> for BatchKey {
+    fn from(lock: Option<String>) -> Self {
+        Self { order: lock.clone(), lock }
+    }
+}
+
+/// Batch keys for a model tool call. Workspace writes and terminal commands whose root is only
+/// resolved by the workspace executor (which takes the worktree lock itself) still run in the
+/// model's emission order within one conversation, so no edit observes a later edit of its turn.
+pub fn batch_key_scoped(tc: &ToolCallRequest, scope: &ResourceLockScope<'_>) -> BatchKey {
+    let lock = extract_resource_lock_key_scoped(tc, scope);
+    let order = match (&lock, tc.name.as_str()) {
+        (None, "workspace_edit_file" | "workspace_write_file" | "workspace_terminal_exec") => {
+            Some(format!("workspace:order:conv:{}", scope.conversation_id))
+        }
+        _ => lock.clone(),
+    };
+    BatchKey { lock, order }
+}
+
 pub fn extract_resource_lock_key(tc: &ToolCallRequest, conversation_id: &str) -> Option<String> {
     extract_resource_lock_key_scoped(
         tc,
@@ -434,14 +462,15 @@ where
 /// Runs a batch of indexed tasks concurrently up to `cap`, serializing same-key tasks via `locks`,
 /// and ALWAYS returning `Result<R, String>` in exact original index order without ever panicking
 /// via `.expect` if a worker task panics (M14 / Card 4.2).
-pub async fn run_indexed_batch_resilient<T, R, F, Fut>(
-    items: Vec<(Option<String>, T)>,
+pub async fn run_indexed_batch_resilient<K, T, R, F, Fut>(
+    items: Vec<(K, T)>,
     cap: usize,
     locks: Arc<KeyedResourceLocks>,
     run_id: Option<String>,
     worker: F,
 ) -> Vec<Result<R, String>>
 where
+    K: Into<BatchKey>,
     T: Send + 'static,
     R: Send + 'static,
     F: Fn(usize, T) -> Fut + Send + Sync + 'static,
@@ -458,7 +487,8 @@ where
     let mut key_tails: HashMap<String, oneshot::Receiver<()>> = HashMap::new();
     let mut serial_tail = None;
 
-    for (idx, (key, item)) in items.into_iter().enumerate() {
+    for (idx, (keys, item)) in items.into_iter().enumerate() {
+        let BatchKey { lock: key, order } = keys.into();
         let sem_c = Arc::clone(&sem);
         let locks_c = Arc::clone(&locks);
         let worker_c = Arc::clone(&worker);
@@ -468,7 +498,7 @@ where
         let (prev_rx, next_tx) = if effective_cap == 1 {
             let (tx, rx) = oneshot::channel();
             (serial_tail.replace(rx), Some(tx))
-        } else if let Some(k) = &key {
+        } else if let Some(k) = &order {
             let (tx, rx) = oneshot::channel();
             (key_tails.insert(k.clone(), rx), Some(tx))
         } else {
@@ -563,6 +593,39 @@ pub fn is_rate_limit_error(message: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BENCH-R13B: one model turn's edits to the same file must apply in emission order even when
+    /// the workspace root is resolved later by the workspace executor; otherwise an earlier
+    /// ambiguous edit can observe a later edit's result and silently apply to one match.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn same_conversation_workspace_writes_run_in_emission_order() {
+        let calls: Vec<ToolCallRequest> = ["first", "second"]
+            .iter()
+            .map(|id| ToolCallRequest {
+                id: (*id).to_owned(),
+                name: "workspace_edit_file".to_owned(),
+                arguments: r#"{"path":"src/app.rs","old_string":"a","new_string":"b"}"#.to_owned(),
+            })
+            .collect();
+        let scope = ResourceLockScope { conversation_id: "conv-1", ..ResourceLockScope::default() };
+        let items = calls
+            .into_iter()
+            .map(|tc| (batch_key_scoped(&tc, &scope), tc))
+            .collect();
+        let applied = Arc::new(StdMutex::new(Vec::new()));
+        let applied_c = Arc::clone(&applied);
+        run_indexed_batch_resilient(items, DEFAULT_TOOL_CONCURRENCY, Arc::new(KeyedResourceLocks::new()), Some("run-1".to_owned()), move |idx, tc: ToolCallRequest| {
+            let applied = Arc::clone(&applied_c);
+            async move {
+                if idx == 0 {
+                    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+                }
+                applied.lock().expect("applied").push(tc.id);
+            }
+        })
+        .await;
+        assert_eq!(*applied.lock().expect("applied"), vec!["first".to_owned(), "second".to_owned()]);
+    }
 
     #[test]
     fn per_gateway_concurrency_tracks_independently_and_resets_streak_on_429() {

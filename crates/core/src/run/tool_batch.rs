@@ -16,7 +16,7 @@ use crate::guard::grounding::RunGroundingLedger;
 use crate::guard::GuardPolicy;
 
 use crate::run::concurrency::{
-    extract_resource_lock_key_scoped, run_indexed_batch_resilient, ResourceLockScope,
+    batch_key_scoped, run_indexed_batch_resilient, BatchKey, ResourceLockScope,
 };
 use crate::run::delegate_port::DelegateExecutionRequest;
 use crate::run::events::{emit_phase, record_run_tool_state, RunTraceRecorder};
@@ -70,7 +70,7 @@ impl RunEngine {
         trace: &RunTraceRecorder<'_>,
         sink: Arc<dyn EventSink>,
     ) -> TurnBatchSchedule {
-        let mut scheduled: Vec<(Option<String>, (u32, ToolCallRequest))> =
+        let mut scheduled: Vec<(BatchKey, (u32, ToolCallRequest))> =
             Vec::with_capacity(tool_calls.len());
         let mut exceeded: Option<(AppError, usize)> = None;
 
@@ -102,7 +102,7 @@ impl RunEngine {
                         &tc.name,
                         "in_progress",
                     );
-                    let lock_key = extract_resource_lock_key_scoped(
+                    let lock_key = batch_key_scoped(
                         tc,
                         &ResourceLockScope {
                             conversation_id: &prepared.conversation_id,
