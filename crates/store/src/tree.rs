@@ -6,9 +6,8 @@ use uuid::Uuid;
 use crate::sqlite::SqliteStore;
 use crate::DbResultExt;
 use kernel::{
-    calibrated_tokens, context_utilization_pct, estimate_message_tokens, estimate_tokens,
-    path_history_tokens, Attachment, CompactionSegment, Conversation, ConversationTreeView,
-    MessageNode, MessageRole, TokenBudget, TokenUsage,
+    effective_context, estimate_message_tokens, estimate_tokens, Attachment, BudgetLayers,
+    Conversation, ConversationTreeView, MessageNode, MessageRole, TokenBudget, TokenUsage,
 };
 use kernel::{AppError, AppResult};
 
@@ -277,88 +276,23 @@ impl TreeEngine {
             .store
             .count_stored_outputs_for_conversation(&conversation.id)?;
         let segments = self.store.list_compaction_segments(&conversation.id)?;
-        let active_segments: Vec<CompactionSegment> =
-            segments.into_iter().filter(|s| !s.restored).collect();
         let calibration_factor = self
             .store
             .get_model_calibration(&conversation.active_model)?
             .map(|c| c.factor)
             .unwrap_or(1.0);
-
-        let summarized_ids = collect_summarized_message_ids(active_path, &active_segments);
-        let effective_path: Vec<MessageNode> = active_path
-            .iter()
-            .filter(|node| !summarized_ids.contains(&node.id))
-            .cloned()
-            .collect();
-
-        let global_rules_tokens = estimate_tokens(&config.global_user_rules);
-        let skill_tokens = preset_prompt.as_deref().map_or(0, estimate_tokens);
-        let (history_tokens, muted_saved_tokens) = path_history_tokens(&effective_path);
-
-        let mut summary_tokens: u32 = 0;
-        let mut compacted_saved_tokens: u32 = 0;
-        for seg in &active_segments {
-            compacted_saved_tokens = compacted_saved_tokens.saturating_add(seg.saved_tokens);
-            summary_tokens = summary_tokens.saturating_add(seg.compacted_tokens);
-        }
-
-        let raw_total = global_rules_tokens
-            .saturating_add(skill_tokens)
-            .saturating_add(summary_tokens)
-            .saturating_add(history_tokens);
-        let calibrated_total = calibrated_tokens(raw_total, calibration_factor);
-        let utilization_pct = context_utilization_pct(calibrated_total, context_window);
-        Ok(TokenBudget {
-            system_protocol_tokens: 0,
-            global_rules_tokens,
-            skill_tokens,
-            history_tokens,
-            muted_saved_tokens,
-            compacted_saved_tokens,
-            active_compactions_count: active_segments.len() as u32,
-            summary_tokens,
-            rag_tokens: 0,
-            stored_outputs_count,
-            total_context_tokens: calibrated_total,
-            context_window,
-            utilization_pct,
-            calibration_factor,
-            window_is_estimated,
-        })
+        Ok(
+            effective_context(active_path, &segments).budget(BudgetLayers {
+                system_protocol_tokens: 0,
+                global_rules_tokens: estimate_tokens(&config.global_user_rules),
+                skill_tokens: preset_prompt.as_deref().map_or(0, estimate_tokens),
+                stored_outputs_count,
+                context_window,
+                calibration_factor,
+                window_is_estimated,
+            }),
+        )
     }
-}
-
-fn collect_summarized_message_ids(
-    active_path: &[MessageNode],
-    active_segments: &[CompactionSegment],
-) -> HashSet<String> {
-    let mut covered = HashSet::new();
-    if active_segments.is_empty() || active_path.is_empty() {
-        return covered;
-    }
-    let idx_by_id: HashMap<&str, usize> = active_path
-        .iter()
-        .enumerate()
-        .map(|(idx, node)| (node.id.as_str(), idx))
-        .collect();
-    for seg in active_segments {
-        let Some(&start_idx) = idx_by_id.get(seg.start_message_id.as_str()) else {
-            continue;
-        };
-        let Some(&end_idx) = idx_by_id.get(seg.end_message_id.as_str()) else {
-            continue;
-        };
-        let (lo, hi) = if start_idx <= end_idx {
-            (start_idx, end_idx)
-        } else {
-            (end_idx, start_idx)
-        };
-        for node in &active_path[lo..=hi] {
-            covered.insert(node.id.clone());
-        }
-    }
-    covered
 }
 
 fn reconstruct_active_path(

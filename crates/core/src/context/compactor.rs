@@ -1,17 +1,14 @@
-use std::collections::{HashMap, HashSet};
-
 use chrono::Utc;
 use tokio::sync::watch;
 use uuid::Uuid;
 
 use kernel::{
-    calibrated_tokens, context_utilization_pct, estimate_tokens, message_token_count, AppError,
-    AppResult, CompactionLevel, CompactionSegment, GlobalConfig, MessageNode, MessageRole,
+    effective_context, estimate_tokens, message_token_count, AppError, AppResult, BudgetLayers,
+    CompactionLevel, CompactionSegment, EffectiveContext, GlobalConfig, MessageNode, MessageRole,
     ModelClient, Store, TokenBudget,
 };
 
 use crate::context::aux_turn::aux_turn;
-use crate::context::budget::calculate_token_budget_with_extras;
 
 pub const DEFER_COMPACTION_THRESHOLD_PCT: f64 = 60.0;
 pub const LEVEL3_SUMMARY_THRESHOLD_PCT: f64 = 80.0;
@@ -62,10 +59,9 @@ pub(crate) fn assess_compaction_need(
     window_is_estimated: bool,
 ) -> AppResult<CompactionAssessment> {
     let segments = store.list_compaction_segments(conversation_id)?;
-    let budget = compute_effective_budget(
+    let budget = compaction_budget(
+        &effective_context(active_path, &segments),
         fixed_system_prompt,
-        active_path,
-        &segments,
         stored_outputs_count,
         context_window,
         calibration_factor,
@@ -117,105 +113,24 @@ pub fn validate_single_message_fits(
     Ok(())
 }
 
-fn covered_message_ids(
-    active_path: &[MessageNode],
-    segments: &[CompactionSegment],
-) -> HashSet<String> {
-    let mut covered = HashSet::new();
-    let idx_by_id: HashMap<&str, usize> = active_path
-        .iter()
-        .enumerate()
-        .map(|(i, n)| (n.id.as_str(), i))
-        .collect();
-    for seg in segments {
-        if seg.restored {
-            continue;
-        }
-        let (Some(&s_idx), Some(&e_idx)) = (
-            idx_by_id.get(seg.start_message_id.as_str()),
-            idx_by_id.get(seg.end_message_id.as_str()),
-        ) else {
-            continue;
-        };
-        let (lo, hi) = if s_idx <= e_idx {
-            (s_idx, e_idx)
-        } else {
-            (e_idx, s_idx)
-        };
-        for node in &active_path[lo..=hi] {
-            covered.insert(node.id.clone());
-        }
-    }
-    covered
-}
-
-#[allow(clippy::too_many_arguments)]
-fn compute_effective_budget(
+/// The compactor's budget: the effective context under the turn's fixed system prompt.
+fn compaction_budget(
+    context: &EffectiveContext<'_>,
     fixed_system_prompt: &str,
-    active_path: &[MessageNode],
-    segments: &[CompactionSegment],
     stored_outputs_count: usize,
     context_window: u32,
     calibration_factor: f64,
     window_is_estimated: bool,
 ) -> TokenBudget {
-    let active_segments: Vec<&CompactionSegment> =
-        segments.iter().filter(|s| !s.restored).collect();
-    let idx_by_id: HashMap<&str, usize> = active_path
-        .iter()
-        .enumerate()
-        .map(|(idx, node)| (node.id.as_str(), idx))
-        .collect();
-    let mut summarized_ids: HashSet<&str> = HashSet::new();
-    let mut summary_segment_tokens: u32 = 0;
-    let mut compacted_saved_tokens: u32 = 0;
-
-    for seg in &active_segments {
-        compacted_saved_tokens = compacted_saved_tokens.saturating_add(seg.saved_tokens);
-        let (Some(&s_idx), Some(&e_idx)) = (
-            idx_by_id.get(seg.start_message_id.as_str()),
-            idx_by_id.get(seg.end_message_id.as_str()),
-        ) else {
-            continue;
-        };
-        let (lo, hi) = if s_idx <= e_idx {
-            (s_idx, e_idx)
-        } else {
-            (e_idx, s_idx)
-        };
-        summary_segment_tokens = summary_segment_tokens.saturating_add(seg.compacted_tokens);
-        for node in &active_path[lo..=hi] {
-            summarized_ids.insert(node.id.as_str());
-        }
-    }
-
-    let effective_nodes: Vec<MessageNode> = active_path
-        .iter()
-        .filter(|node| !summarized_ids.contains(node.id.as_str()))
-        .cloned()
-        .collect();
-    let mut budget = calculate_token_budget_with_extras(
-        fixed_system_prompt,
-        "",
-        None,
-        &effective_nodes,
-        context_window,
-        0,
+    context.budget(BudgetLayers {
+        system_protocol_tokens: estimate_tokens(fixed_system_prompt),
+        global_rules_tokens: 0,
+        skill_tokens: 0,
         stored_outputs_count,
-    );
-    budget.summary_tokens = budget.summary_tokens.saturating_add(summary_segment_tokens);
-    budget.compacted_saved_tokens = compacted_saved_tokens;
-    budget.active_compactions_count = active_segments.len() as u32;
-    budget.calibration_factor = calibration_factor;
-    budget.window_is_estimated = window_is_estimated;
-
-    let raw_total = budget
-        .system_protocol_tokens
-        .saturating_add(budget.summary_tokens)
-        .saturating_add(budget.history_tokens);
-    budget.total_context_tokens = calibrated_tokens(raw_total, calibration_factor);
-    budget.utilization_pct = context_utilization_pct(budget.total_context_tokens, context_window);
-    budget
+        context_window,
+        calibration_factor,
+        window_is_estimated,
+    })
 }
 
 /// Runs automatic context compaction, which has a single level: the model summary
@@ -247,10 +162,10 @@ pub async fn maybe_compact_context(
     let mut report = CompactionReport::default();
     let segments = store.list_compaction_segments(conversation_id)?;
 
-    let current_budget = compute_effective_budget(
+    let context = effective_context(active_path, &segments);
+    let current_budget = compaction_budget(
+        &context,
         fixed_system_prompt,
-        active_path,
-        &segments,
         stored_outputs_count,
         context_window,
         calibration_factor,
@@ -270,8 +185,7 @@ pub async fn maybe_compact_context(
         .saturating_sub(target_tokens)
         .saturating_add(ESTIMATED_SUMMARY_TOKENS);
 
-    let covered = covered_message_ids(active_path, &segments);
-    let candidate_slice = select_compaction_slice(active_path, &covered, tokens_to_free);
+    let candidate_slice = select_compaction_slice(context.messages().collect(), tokens_to_free);
     if candidate_slice.is_empty() {
         if current_budget.total_context_tokens >= context_window {
             return Err(AppError::InvalidInput(format!(
@@ -334,8 +248,12 @@ pub async fn compact_conversation_with_model(
         view.conversation.context_end_message_id.as_deref(),
         &view.active_path,
     )?;
-    let covered = covered_message_ids(history.current, &segments);
-    let candidate_slice = select_compaction_slice(history.current, &covered, u32::MAX);
+    let candidate_slice = select_compaction_slice(
+        effective_context(history.current, &segments)
+            .messages()
+            .collect(),
+        u32::MAX,
+    );
     if candidate_slice.is_empty() {
         return Err(AppError::InvalidInput(
             "No eligible older messages available to compact.".to_string(),
@@ -357,15 +275,8 @@ pub async fn compact_conversation_with_model(
     }
 }
 
-fn select_compaction_slice<'a>(
-    active_path: &'a [MessageNode],
-    covered: &HashSet<String>,
-    tokens_to_free: u32,
-) -> Vec<&'a MessageNode> {
-    let eligible: Vec<&MessageNode> = active_path
-        .iter()
-        .filter(|n| !n.muted_from_context && !covered.contains(&n.id))
-        .collect();
+/// Picks the oldest of `eligible` (the effective context's verbatim messages) to summarize.
+fn select_compaction_slice(eligible: Vec<&MessageNode>, tokens_to_free: u32) -> Vec<&MessageNode> {
     if eligible.len() <= 1 {
         return Vec::new();
     }

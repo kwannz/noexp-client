@@ -421,32 +421,28 @@ impl RunEngine {
             );
         }
 
-        let prompt_tokens = kernel::estimate_tokens(synth_system)
-            .saturating_add(kernel::estimate_tokens(&synth_user));
+        let mut synth_budget = TokenBudget {
+            system_protocol_tokens: kernel::estimate_tokens(synth_system),
+            global_rules_tokens: 0,
+            skill_tokens: 0,
+            history_tokens: kernel::estimate_tokens(&synth_user),
+            muted_saved_tokens: 0,
+            compacted_saved_tokens: 0,
+            active_compactions_count: 0,
+            summary_tokens: 0,
+            rag_tokens: 0,
+            stored_outputs_count: 0,
+            total_context_tokens: 0,
+            context_window,
+            utilization_pct: 0.0,
+            calibration_factor,
+            window_is_estimated,
+        };
+        synth_budget.settle_total();
         let synth_compiled = CompiledPrompt {
             system_prompt: synth_system.to_string(),
             messages: Vec::new(),
-            budget: TokenBudget {
-                system_protocol_tokens: kernel::estimate_tokens(synth_system),
-                global_rules_tokens: 0,
-                skill_tokens: 0,
-                history_tokens: kernel::estimate_tokens(&synth_user),
-                muted_saved_tokens: 0,
-                compacted_saved_tokens: 0,
-                active_compactions_count: 0,
-                summary_tokens: 0,
-                rag_tokens: 0,
-                stored_outputs_count: 0,
-                total_context_tokens: prompt_tokens,
-                context_window,
-                utilization_pct: if context_window > 0 {
-                    (f64::from(prompt_tokens) / f64::from(context_window)) * 100.0
-                } else {
-                    0.0
-                },
-                calibration_factor,
-                window_is_estimated,
-            },
+            budget: synth_budget,
         };
         self.finalize_completed(
             prepared,

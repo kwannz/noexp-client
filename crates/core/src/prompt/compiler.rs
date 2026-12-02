@@ -1,7 +1,5 @@
-use std::collections::{HashMap, HashSet};
-
 use crate::context::aux_turn::{aux_turn, AUX_TURN_TIMEOUT};
-use crate::context::{calculate_token_budget_with_extras, mmr_select};
+use crate::context::mmr_select;
 use crate::prompt::project_context::PROJECT_CONTEXT_TAG;
 use crate::prompt::skill_loader::{
     format_preloaded_skills_for_prompt, format_skill_index_for_prompt,
@@ -14,9 +12,10 @@ use crate::prompt::templates::{
 };
 use crate::prompt::text_gen::{build_enhance_prompt, decode_enhanced_prompt_output};
 use kernel::{
-    estimate_message_tokens, estimate_tokens, AppError, AppResult, Attachment, CompactionSegment,
-    ErrorClass, GlobalConfig, MemorySearchHit, MessageNode, MessageRole, ModelClient,
-    PermissionMode, Skill, TokenBudget, WorkflowStage, WorkflowState,
+    effective_context, estimate_message_tokens, estimate_tokens, AppError, AppResult, Attachment,
+    BudgetLayers, CompactionSegment, ContextEntry, ErrorClass, GlobalConfig, MemorySearchHit,
+    MessageNode, MessageRole, ModelClient, PermissionMode, Skill, TokenBudget, WorkflowStage,
+    WorkflowState,
 };
 use serde::{Deserialize, Serialize};
 
@@ -524,73 +523,25 @@ pub(crate) fn compile_prompt_with_base_system(
         None => 0,
     };
 
-    let active_segments: Vec<&CompactionSegment> =
-        segments.iter().filter(|seg| !seg.restored).collect();
-    let idx_by_id: HashMap<&str, usize> = active_path
-        .iter()
-        .enumerate()
-        .map(|(idx, node)| (node.id.as_str(), idx))
-        .collect();
-
-    let mut summarized_ids: HashSet<&str> = HashSet::new();
-    let mut summary_at_start: HashMap<usize, Vec<&CompactionSegment>> = HashMap::new();
-    let mut summary_segment_tokens: u32 = 0;
-    let mut compacted_saved_tokens: u32 = 0;
-
-    for seg in &active_segments {
-        compacted_saved_tokens = compacted_saved_tokens.saturating_add(seg.saved_tokens);
-        let (Some(&s_idx), Some(&e_idx)) = (
-            idx_by_id.get(seg.start_message_id.as_str()),
-            idx_by_id.get(seg.end_message_id.as_str()),
-        ) else {
-            continue;
-        };
-        let (lo, hi) = if s_idx <= e_idx {
-            (s_idx, e_idx)
-        } else {
-            (e_idx, s_idx)
-        };
-        summary_segment_tokens = summary_segment_tokens.saturating_add(seg.compacted_tokens);
-        summary_at_start.entry(lo).or_default().push(*seg);
-        for node in &active_path[lo..=hi] {
-            summarized_ids.insert(node.id.as_str());
-        }
-    }
-
-    let effective_nodes: Vec<MessageNode> = active_path
-        .iter()
-        .filter(|node| !summarized_ids.contains(node.id.as_str()))
-        .cloned()
-        .collect();
-
-    let mut budget = calculate_token_budget_with_extras(
-        &base.layer1,
-        layer2_str,
-        base.layer3.as_deref(),
-        &effective_nodes,
-        context_window,
-        0,
+    let context = effective_context(active_path, segments);
+    let mut budget = context.budget(BudgetLayers {
+        system_protocol_tokens: estimate_tokens(&base.layer1),
+        global_rules_tokens: estimate_tokens(layer2_str),
+        skill_tokens: base
+            .layer3
+            .as_deref()
+            .map_or(0, estimate_tokens)
+            .saturating_add(workspace_skills_tokens),
         stored_outputs_count,
-    );
+        context_window,
+        calibration_factor,
+        window_is_estimated,
+    });
     if let Some(reference) = &side_reference {
         budget.history_tokens = budget.history_tokens.saturating_add(reference.tokens);
     }
-    budget.skill_tokens = budget.skill_tokens.saturating_add(workspace_skills_tokens);
-    budget.summary_tokens = budget
-        .summary_tokens
-        .saturating_add(summary_segment_tokens)
-        .saturating_add(project_context_tokens);
-    budget.compacted_saved_tokens = compacted_saved_tokens;
-    budget.active_compactions_count = active_segments.len() as u32;
-    budget.calibration_factor = calibration_factor;
-    budget.window_is_estimated = window_is_estimated;
-
-    let base_total_with_segments = budget
-        .system_protocol_tokens
-        .saturating_add(budget.global_rules_tokens)
-        .saturating_add(budget.skill_tokens)
-        .saturating_add(budget.summary_tokens)
-        .saturating_add(budget.history_tokens);
+    budget.summary_tokens = budget.summary_tokens.saturating_add(project_context_tokens);
+    let base_total_with_segments = budget.raw_total();
 
     let remaining_window = context_window.saturating_sub(base_total_with_segments);
     let rag_budget_tokens = if context_window > RAG_GENERATION_RESERVE_TOKENS * 2 {
@@ -636,9 +587,9 @@ pub(crate) fn compile_prompt_with_base_system(
     if let Some(reference) = side_reference {
         messages.push(reference.message);
     }
-    for (idx, node) in active_path.iter().enumerate() {
-        if let Some(segs) = summary_at_start.get(&idx) {
-            for seg in segs {
+    for entry in &context.entries {
+        let node = match *entry {
+            ContextEntry::Summary(seg) => {
                 let body = format!(
                     "[LAYER 4: COMPACTED CONTEXT SUMMARY ({} messages)]\n{}",
                     seg.message_count, seg.summary_text
@@ -655,11 +606,10 @@ pub(crate) fn compile_prompt_with_base_system(
                     ),
                     attachments: Vec::new(),
                 });
+                continue;
             }
-        }
-        if summarized_ids.contains(node.id.as_str()) || node.muted_from_context {
-            continue;
-        }
+            ContextEntry::Message(node) => node,
+        };
         let mut content = node.content.clone();
         if node.role == MessageRole::Assistant
             && content.trim().is_empty()
@@ -696,14 +646,7 @@ pub(crate) fn compile_prompt_with_base_system(
     }
 
     budget.rag_tokens = rag_tokens;
-    let rag_tokens_u32 = match u32::try_from(budget.rag_tokens) {
-        Ok(v) => v,
-        Err(_) => u32::MAX,
-    };
-    let raw_total = base_total_with_segments.saturating_add(rag_tokens_u32);
-    budget.total_context_tokens = kernel::calibrated_tokens(raw_total, calibration_factor);
-    budget.utilization_pct =
-        kernel::context_utilization_pct(budget.total_context_tokens, context_window);
+    budget.settle_total();
 
     CompiledPrompt {
         system_prompt,

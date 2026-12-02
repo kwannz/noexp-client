@@ -189,8 +189,8 @@ fn legacy_unversioned_db_upgrades_cleanly_and_records_schema_migrations() {
                     token_usage_json TEXT,
                     created_at TEXT NOT NULL
                 );
-                INSERT INTO conversations (id, title, active_model, created_at, updated_at)
-                VALUES ('c-legacy', 'Old Chat', 'gpt-4.1', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+                INSERT INTO conversations (id, title, active_model, root_message_id, created_at, updated_at)
+                VALUES ('c-legacy', 'Old Chat', 'gpt-4.1', 'm-legacy', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
                 INSERT INTO message_nodes (id, conversation_id, role, content, created_at)
                 VALUES ('m-legacy', 'c-legacy', 'user', 'preserved legacy prompt', '2026-01-01T00:00:00Z');
                 ",
@@ -257,6 +257,8 @@ fn legacy_unversioned_db_upgrades_cleanly_and_records_schema_migrations() {
         .get_tree_view("c-legacy")
         .expect("tree view")
         .budget;
+    // CTX-DUP-01: a summary counts only when its messages lie on the active path, so the
+    // legacy conversation's root (`m-legacy`) must be set for its segment to count.
     assert_eq!(budget.compacted_saved_tokens, 320);
     assert_eq!(budget.active_compactions_count, 1);
 

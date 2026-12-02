@@ -340,18 +340,7 @@ impl RunEngine {
         budget.skill_tokens = budget.skill_tokens.max(compiled.budget.skill_tokens);
         budget.summary_tokens = budget.summary_tokens.max(compiled.budget.summary_tokens);
         budget.rag_tokens = budget.rag_tokens.max(compiled.budget.rag_tokens);
-        let rag_u32 = u32::try_from(budget.rag_tokens).unwrap_or(u32::MAX);
-        let raw_total = budget
-            .system_protocol_tokens
-            .saturating_add(budget.global_rules_tokens)
-            .saturating_add(budget.skill_tokens)
-            .saturating_add(budget.summary_tokens)
-            .saturating_add(budget.history_tokens)
-            .saturating_add(rag_u32);
-        budget.total_context_tokens =
-            kernel::calibrated_tokens(raw_total, budget.calibration_factor);
-        budget.utilization_pct =
-            kernel::context_utilization_pct(budget.total_context_tokens, budget.context_window);
+        budget.settle_total();
 
         trace.record(
             RunPhase::Completed,

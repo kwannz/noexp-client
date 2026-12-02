@@ -472,3 +472,112 @@ async fn enhancement_uses_terra_responses_and_keeps_the_draft_out_of_instruction
             && text.contains("</untrusted_draft>")
     );
 }
+
+/// CTX-DUP-01: the stored budget (`store::tree`) and the compiled prompt budget read the same
+/// effective context from one real SQLite file. Only a summary whose messages lie on the active
+/// path counts; a summary on another branch and a restored one count nowhere.
+#[test]
+fn store_and_compiler_budgets_agree_on_the_effective_context() {
+    use kernel::{CompactionLevel, CompactionSegment, Store};
+
+    let (_dir, store) = crate::tests::temporary_store();
+    let conv = store
+        .create_conversation(Some("Effective".into()), None, None)
+        .expect("conversation")
+        .id;
+    let add = |parent: Option<&str>, role: MessageRole, text: &str| {
+        store
+            .add_message_branch(
+                &conv,
+                parent.map(str::to_owned),
+                role,
+                None,
+                text.into(),
+                None,
+                vec![],
+                None,
+            )
+            .expect("message")
+    };
+    let m1 = add(
+        None,
+        MessageRole::User,
+        "Plan the context pipeline in detail.",
+    );
+    let m2 = add(
+        Some(&m1.id),
+        MessageRole::Assistant,
+        "Three layers, then history.",
+    );
+    let off = add(
+        Some(&m2.id),
+        MessageRole::User,
+        "A branch that is not active.",
+    );
+    let m3 = add(
+        Some(&m2.id),
+        MessageRole::User,
+        "Continue with compaction boundaries.",
+    );
+    let m4 = add(
+        Some(&m3.id),
+        MessageRole::Assistant,
+        "Boundaries follow segments.",
+    );
+    store
+        .set_active_child(&conv, &m2.id, &m3.id)
+        .expect("active branch");
+
+    let segment = |start: &str, end: &str, compacted: u32, restored: bool| CompactionSegment {
+        id: String::new(),
+        conversation_id: conv.clone(),
+        level: CompactionLevel::Summary,
+        start_message_id: start.into(),
+        end_message_id: end.into(),
+        message_count: 1,
+        original_tokens: 100,
+        compacted_tokens: compacted,
+        saved_tokens: 0,
+        summary_text: format!("summary {compacted}"),
+        restored,
+        created_at: String::new(),
+    };
+    let on_path = store
+        .save_compaction_segment(&segment(&m1.id, &m2.id, 9, false))
+        .expect("on-path summary");
+    store
+        .save_compaction_segment(&segment(&off.id, &off.id, 30, false))
+        .expect("off-path summary");
+    store
+        .save_compaction_segment(&segment(&m4.id, &m4.id, 50, true))
+        .expect("restored summary");
+
+    let stored = store.get_token_budget(&conv).expect("stored budget");
+    let path = store.get_active_path_nodes(&conv).expect("active path");
+    assert_eq!(
+        path.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(),
+        [&m1.id, &m2.id, &m3.id, &m4.id]
+    );
+    let segments = store.list_compaction_segments(&conv).expect("segments");
+    let config = GlobalConfig::default();
+    let mut input = plain_input(&config, &path);
+    input.segments = &segments;
+    input.context_window = stored.context_window;
+    let compiled = compile_prompt_with_segments(&input).budget;
+
+    for budget in [&stored, &compiled] {
+        assert_eq!(budget.active_compactions_count, 1, "{budget:?}");
+        assert_eq!(budget.summary_tokens, 9, "{budget:?}");
+        assert_eq!(
+            budget.compacted_saved_tokens, on_path.saved_tokens,
+            "{budget:?}"
+        );
+    }
+    let kept: u32 = [&m3, &m4]
+        .iter()
+        .map(|n| kernel::message_token_count(n))
+        .sum();
+    assert_eq!(stored.history_tokens, kept);
+    assert_eq!(compiled.history_tokens, stored.history_tokens);
+    assert_eq!(compiled.muted_saved_tokens, stored.muted_saved_tokens);
+}

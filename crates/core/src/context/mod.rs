@@ -7,7 +7,7 @@ pub mod rag;
 pub mod recall;
 pub mod stored_output;
 
-pub use budget::{calculate_token_budget_with_extras, model_context_window};
+pub use budget::model_context_window;
 pub(crate) use compactor::{assess_compaction_need, CompactionDecision};
 pub use compactor::{
     compact_conversation_with_model, maybe_compact_context, validate_single_message_fits,

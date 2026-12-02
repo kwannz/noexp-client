@@ -1099,9 +1099,15 @@ Node 脚本、测试与 bench 仍直接读环境变量，名字与登记表一�
 
 <a id="ctx-dup-01"></a>
 
-### CTX-DUP-01（ADR-018 P1，未完成）：有效上下文计算只剩一份
+### CTX-DUP-01（ADR-018 P1）：有效上下文计算只剩一份
 
-缺陷 #4。`compactor::compute_effective_budget`、`context/budget.rs::calculate_token_budget_with_extras`、`compiler::compile_prompt_with_base_system`、`store::tree::compute_budget_for` 与 `finalize.rs` 的手工总数合并为 `core/src/context/effective.rs` 的一个函数（pi context-building）。依赖 CTX-DEAD-01。
+缺陷 #4。“去掉被摘要覆盖的消息、放入摘要、统计各层 token”原有四份：`compactor::compute_effective_budget`（及其 `covered_message_ids`）、`context/budget.rs::calculate_token_budget_with_extras`、`compiler::compile_prompt_with_base_system` 内联的一份、`store::tree::compute_budget_for`（及其 `collect_summarized_message_ids`），另有 `finalize.rs` 与 `direct_delegation.rs` 手工拼总数。
+
+- **落点。** 方案写的是 `core/src/context/effective.rs`，但 `store` 只能依赖 `kernel`，而 `store::tree` 必须用同一个函数，所以函数放在 `crates/kernel/src/effective_context.rs`（文件头带 pi-mono MIT 署名）：`effective_context(active_path, segments)` 按 pi `buildContextEntries` 的做法给出模型看到的条目序列（摘要放在它覆盖的第一条消息的位置，之后是保留的原文），以及历史、静音节省、摘要、压缩节省和摘要段数；`EffectiveContext::budget(BudgetLayers)` 加上不来自对话路径的层（系统提示词、全局规则、技能）得到 `TokenBudget`；`TokenBudget::raw_total`/`settle_total` 是唯一的总数与利用率算法。
+- **调用方。** 编译器按 `entries` 逐条生成消息并用它的预算（工作区技能、项目上下文、侧聊引用、召回记忆在其上追加后 `settle_total`）；压缩器的判断与选段都读它（可选的消息就是 `messages()`）；`store::tree` 的预算直接由它得出；`finalize.rs` 与直接委派改调 `settle_total`。`calculate_token_budget_with_extras`、`kernel::path_history_tokens`、上述私有副本全部删除。
+- **行为修正。** 原先 `store::tree` 把不在当前分支上的摘要段也计入摘要 token，三份副本都把它计入压缩节省与段数；现在只有未恢复、且首尾两条消息都在当前路径上的摘要段才算。与 pi 的差别：pi 只看最近一次压缩并丢弃首个保留条目之前的全部内容；noexp 的摘要段可以恢复，恢复后原文回到原位置，因此按段覆盖范围排除，不丢弃。在 noexp 现有的生成方式下（每次从最早未覆盖的消息起连续选段）两者结果相同；“只保留一份可更新的摘要”由 CTX-SUM-01 处理。
+- **测试。** `prompt::tests_compiler::store_and_compiler_budgets_agree_on_the_effective_context` 在真实 SQLite 文件上建一条带分支的对话：一段摘要在当前路径上，一段在另一分支，一段已恢复；断言存储预算与编译器预算的段数都为 1、摘要 token 与压缩节省只计当前路径那一段、历史与静音 token 两者相等。改动前失败（存储侧段数 2、摘要 39），改动后通过。`migrations::tests::legacy_unversioned_db_upgrades_cleanly_and_records_schema_migrations` 的旧库夹具补上 `root_message_id`，否则那条消息不在当前路径上，它的摘要段按新规则不计入。
+- **验证。** `cargo test -p kernel -p store -p core -p app` 通过；`pnpm check` 通过。真机验收（真实应用中查看预算抽屉的成功、空状态、切换分支与恢复摘要段）**未测**：本项在无界面的子代理中完成，未启动用户的应用。
 
 <a id="ctx-acct-01"></a>
 
