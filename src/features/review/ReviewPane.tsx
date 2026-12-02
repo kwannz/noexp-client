@@ -33,6 +33,8 @@ export interface ReviewPaneProps {
   workspaceCwd: string | null;
   onSendAnnotations: (formattedMessage: string) => void;
   onWorkspaceMutated?: () => void;
+  /** The app's single "Initialize Git" action (owned by the workspace store); rejects on failure. */
+  onInitGit: (conversationId: string) => Promise<void>;
   footerSlot?: ReactNode;
 }
 
@@ -42,6 +44,7 @@ export function ReviewPane({
   workspaceCwd,
   onSendAnnotations,
   onWorkspaceMutated,
+  onInitGit,
   footerSlot,
 }: ReviewPaneProps) {
   const { t } = useI18n();
@@ -57,7 +60,10 @@ export function ReviewPane({
   const loading = useReviewStore((s) => s.loading);
   const mutating = useReviewStore((s) => s.mutating);
   const error = useReviewStore((s) => s.error);
-  const errorView = error ? describeAppError(error, t) : null;
+  const [initGitFailure, setInitGitFailure] = useState<{ error: unknown } | null>(null);
+  const [initializingGit, setInitializingGit] = useState(false);
+  const shownFailure = initGitFailure ?? (error ? { error } : null);
+  const errorView = shownFailure ? describeAppError(shownFailure.error, t) : null;
   const notice = useReviewStore((s) => s.notice);
   const setScope = useReviewStore((s) => s.setScope);
   const setSelectedCheckpointId = useReviewStore((s) => s.setSelectedCheckpointId);
@@ -73,7 +79,6 @@ export function ReviewPane({
   };
   const revertFile = useReviewStore((s) => s.revertFile);
   const rollbackToCheckpoint = useReviewStore((s) => s.rollbackToCheckpoint);
-  const initGit = useReviewStore((s) => s.initGit);
 
   const [truncateConversation, setTruncateConversation] = useState(false);
   const [confirmRollback, setConfirmRollback] = useState(false);
@@ -126,7 +131,18 @@ export function ReviewPane({
 
   const handleInitGit = async () => {
     if (!conversationId) return;
-    if (await initGit(conversationId)) onWorkspaceMutated?.();
+    setInitGitFailure(null);
+    setInitializingGit(true);
+    try {
+      await onInitGit(conversationId);
+    } catch (err) {
+      setInitGitFailure({ error: err });
+      return;
+    } finally {
+      setInitializingGit(false);
+    }
+    await refresh(conversationId);
+    onWorkspaceMutated?.();
   };
 
   const handleRevertFile = async (filePath: string) => {
@@ -351,7 +367,7 @@ export function ReviewPane({
               variant="outline"
               size="sm"
               data-testid="review-init-git"
-              disabled={mutating || !conversationId}
+              disabled={mutating || initializingGit || !conversationId}
               onClick={() => void handleInitGit()}
             >
               <GitBranch className="h-3.5 w-3.5" />

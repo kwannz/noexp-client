@@ -41,8 +41,6 @@ interface ReviewState {
     checkpointId: string,
     truncateConversation: boolean,
   ) => Promise<boolean>;
-  /** Initializes Git in a plain bound folder (no commit) so review and checkpoints become available. */
-  initGit: (conversationId: string) => Promise<boolean>;
 }
 
 let annotationSeq = 0;
@@ -150,19 +148,6 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
         filePath,
       );
       set({ mutating: false, notice: msg });
-      await get().refresh(conversationId);
-      return true;
-    } catch (err) {
-      set({ mutating: false, error: err });
-      return false;
-    }
-  },
-
-  async initGit(conversationId) {
-    set({ mutating: true, error: null, notice: null });
-    try {
-      await ipc.initWorkspaceGit(conversationId);
-      set({ mutating: false });
       await get().refresh(conversationId);
       return true;
     } catch (err) {

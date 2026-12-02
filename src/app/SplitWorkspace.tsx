@@ -49,6 +49,7 @@ import { ComputerPane } from "@/features/computer/ComputerPane";
 import { WorkspaceDiffPanel } from "@/features/workspace/DiffCheckpointDrawer";
 import { ToolSelectionQuote } from "@/app/ToolSelectionQuote";
 import { useWorkspaceStore, useWorkspaceSnapshot } from "@/features/workspace/store";
+import { initWorkspaceGit } from "@/app/workspaceGit";
 
 export type SplitWorkspaceTab = SplitPaneTab;
 
@@ -358,7 +359,7 @@ export function SplitWorkspace({
           className={cn("absolute inset-0 transition-opacity duration-base", tab === "files" ? "opacity-100 pointer-events-auto z-10 visible" : "opacity-0 pointer-events-none z-0 invisible")}>
           <FilesPane key={JSON.stringify([activeConvId, workspaceCwd])} conversationId={activeConvId} cwd={workspaceCwd} isGitRepo={workspaceStatus?.isGitRepo ?? false}
             permissionMode={permissionMode} visible={open && tab === "files"} onOpenFolder={onOpenFolder}
-            sideConversationId={sideConversationId} onReference={onFileReference} onWorkspaceChanged={() => {
+            sideConversationId={sideConversationId} onReference={onFileReference} onInitGit={initWorkspaceGit} onWorkspaceChanged={() => {
               if (activeConvId) void useWorkspaceStore.getState().refreshStatus(activeConvId);
               onReviewWorkspaceMutated?.();
             }} />
@@ -456,6 +457,7 @@ export function SplitWorkspace({
               workspaceCwd={workspaceCwd}
               onSendAnnotations={(msg) => onSendReviewAnnotations?.(msg)}
               onWorkspaceMutated={onReviewWorkspaceMutated}
+              onInitGit={initWorkspaceGit}
             />
           </div>
         </div>

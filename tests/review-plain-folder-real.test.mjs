@@ -69,10 +69,8 @@ test("[WS-01] a plain bound folder says turns get no checkpoints and initializes
       visible: true, conversationId: review.id, workspaceCwd: reviewed, onSendAnnotations() {}, footerSlot: null,
     });
     assert.equal(useReviewStore.getState().diff.isGitRepo, false);
+    // Clicking it runs the workspace store's single action; see init-git-single-action.test.mjs.
     assert.ok(inLocale("en", pane()).includes('data-testid="review-init-git"'), "review offers Git where it is unavailable");
-    assert.equal(await useReviewStore.getState().initGit(review.id), true);
-    assert.equal(useReviewStore.getState().diff.isGitRepo, true, "review reloads against the new repository");
-    assert.ok(!inLocale("en", pane()).includes('data-testid="review-init-git"'));
   } finally {
     globalThis.fetch = originalFetch;
     if (server?.isRunning()) await server.stop();
