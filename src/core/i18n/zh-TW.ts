@@ -234,8 +234,6 @@ export const zhTW: Dictionary = {
   "composer.toggleThinkingTooltip": "切換推理過程顯示",
   "composer.toggleBrowserTooltip": "啟用 ego lite 瀏覽器工具",
   "composer.removePresetAria": "移除預設",
-  "composer.stopVoice": "停止語音輸入",
-  "composer.startVoice": "語音輸入",
   "composer.enhanceTooltip": "透過閘道潤飾提示詞",
   "composer.enhance": "潤飾",
   "composer.stopResponseAria": "停止回應",

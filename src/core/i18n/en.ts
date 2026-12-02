@@ -233,8 +233,6 @@ export const en = {
   "composer.toggleThinkingTooltip": "Toggle reasoning trace",
   "composer.toggleBrowserTooltip": "Enable ego lite browser tool",
   "composer.removePresetAria": "Remove skill",
-  "composer.stopVoice": "Stop voice dictation",
-  "composer.startVoice": "Voice dictation",
   "composer.enhanceTooltip": "Polish prompt via gateway",
   "composer.enhance": "Enhance",
   "composer.stopResponseAria": "Stop response",

@@ -465,6 +465,15 @@ html[data-theme-preset="orchid"].dark {
 }
 
 /* Full reduced-motion accessibility support */
+/* Composer controls lay out by the composer's own width, not the window's: the composer sits in a
+   resizable split pane, so a wide window can still give it little room. Below 520px of bar width the
+   text labels collapse to their icons (each control keeps its aria-label). */
+.composer-bar { container-type: inline-size; }
+.composer-label { display: inline; }
+@container (max-width: 519px) {
+  .composer-label { display: none; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

@@ -463,48 +463,6 @@ test("[D-08] enhancing a prompt stores original draft for 1-click undo", async (
   assert.equal(useChatStore.getState().drafts[""].enhancedSnapshot, null);
 });
 
-test("[D-09] voice dictation merges transcripts incrementally without clobbering manual edits", async () => {
-  const { createVoiceMergeState, mergeVoiceRecognitionResults } =
-    await loadTsModule("src/features/chat/voiceMerge.ts", "voiceMerge.mjs");
-
-  let state = createVoiceMergeState();
-
-  let value = "Initial note";
-  let step = mergeVoiceRecognitionResults(
-    value,
-    [{ isFinal: false, 0: { transcript: "hello" } }],
-    state,
-  );
-  value = step.nextValue;
-  state = step.nextState;
-  assert.equal(value, "Initial note hello");
-
-  value = `URGENT: ${value} (please)`;
-  step = mergeVoiceRecognitionResults(
-    value,
-    [{ isFinal: true, 0: { transcript: "hello world" } }],
-    state,
-  );
-  value = step.nextValue;
-  state = step.nextState;
-  assert.equal(value, "URGENT: Initial note hello world (please)");
-  assert.equal(state.committedCount, 1);
-  assert.equal(state.activeInterim, null);
-
-  value = `${value}!`;
-  step = mergeVoiceRecognitionResults(
-    value,
-    [
-      { isFinal: true, 0: { transcript: "hello world" } },
-      { isFinal: false, 0: { transcript: "thanks" } },
-    ],
-    state,
-  );
-  value = step.nextValue;
-  state = step.nextState;
-  assert.equal(value, "URGENT: Initial note hello world (please)! thanks");
-});
-
 test("[D-13] attachments enforce per-file/total/count limits and surface read errors without dropping valid files", async () => {
   const {
     MAX_ATTACHMENT_BYTES,

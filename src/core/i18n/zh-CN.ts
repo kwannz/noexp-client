@@ -234,8 +234,6 @@ export const zhCN: Dictionary = {
   "composer.toggleThinkingTooltip": "开关推理过程展示",
   "composer.toggleBrowserTooltip": "启用 ego lite 浏览器工具",
   "composer.removePresetAria": "移除预设",
-  "composer.stopVoice": "停止语音输入",
-  "composer.startVoice": "语音输入",
   "composer.enhanceTooltip": "通过网关优化提示词",
   "composer.enhance": "优化",
   "composer.stopResponseAria": "停止生成",

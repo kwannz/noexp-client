@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  AlertCircle, ArrowUp, AtSign, Check, FileCode2, Globe, Loader2, Mic, MicOff,
+  AlertCircle, ArrowUp, AtSign, Check, FileCode2, Globe, Loader2,
   Paperclip, RotateCcw, Sparkles, Square, Upload, Wand2, X, Zap,
 } from "lucide-react";
 import type {
@@ -21,11 +21,6 @@ import { PermissionModePill, QuickSkillPicker } from "@/features/chat/QuickSkill
 import { ReasoningEffortPill } from "@/features/chat/ReasoningEffortPill";
 import { selectChatDraft, useChatStore } from "@/features/chat/store";
 import { processAttachmentFiles, readFileAsAttachment } from "@/features/chat/attachments";
-import {
-  createVoiceMergeState, mergeVoiceRecognitionResults,
-  type SpeechResultItemLike, type VoiceMergeState,
-} from "@/features/chat/voiceMerge";
-import { logWarn } from "@/core/log";
 
 export const nextPermissionMode = cyclePermissionMode;
 
@@ -63,26 +58,6 @@ interface ComposerProps {
   usageSlot?: React.ReactNode;
   onCancel: () => void;
   dismissPopovers?: boolean;
-}
-
-interface SpeechRecognitionLike {
-  continuous: boolean;
-  interimResults: boolean;
-  lang: string;
-  onresult: ((ev: { results: ArrayLike<SpeechResultItemLike> }) => void) | null;
-  onerror: (() => void) | null;
-  onend: (() => void) | null;
-  start: () => void;
-  stop: () => void;
-}
-
-function getSpeechRecognitionCtor(): (new () => SpeechRecognitionLike) | null {
-  if (typeof window === "undefined") return null;
-  const w = window as unknown as Record<string, unknown>;
-  const ctor = w.SpeechRecognition ?? w.webkitSpeechRecognition;
-  return typeof ctor === "function"
-    ? (ctor as new () => SpeechRecognitionLike)
-    : null;
 }
 
 export function Composer({
@@ -159,40 +134,12 @@ export function Composer({
     resolvedRef.current?.focus();
   };
 
-  // Voice dictation state (CREAO-style mic + live timer)
-  const speechSupported = useMemo(() => getSpeechRecognitionCtor() !== null, []);
-  const [isListening, setIsListening] = useState(false);
-  const [voiceSecs, setVoiceSecs] = useState(0);
-  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
-  const latestValueRef = useRef(value);
-  latestValueRef.current = value;
-  const voiceMergeRef = useRef<VoiceMergeState>(createVoiceMergeState());
-
   useEffect(() => {
     const el = resolvedRef.current;
     if (!el) return;
     el.style.height = "auto";
     el.style.height = `${Math.min(el.scrollHeight, 192)}px`;
   }, [value, resolvedRef]);
-
-  useEffect(() => {
-    if (!isListening) {
-      setVoiceSecs(0);
-      return;
-    }
-    const timer = window.setInterval(() => setVoiceSecs((s) => s + 1), 1000);
-    return () => window.clearInterval(timer);
-  }, [isListening]);
-
-  useEffect(() => {
-    return () => {
-      try {
-        recognitionRef.current?.stop();
-      } catch (err) {
-        logWarn("voice", "stop_recognition_on_unmount_failed", err);
-      }
-    };
-  }, []);
 
   const mentionItems = useMemo<MentionItem[]>(() => {
     if (mentionQuery === null) return [];
@@ -307,51 +254,6 @@ export function Composer({
     requestAnimationFrame(() => el?.focus());
   };
 
-  const toggleVoiceInput = () => {
-    if (isListening) {
-      try {
-        recognitionRef.current?.stop();
-      } catch (err) {
-        logWarn("voice", "stop_recognition_failed", err);
-      }
-      setIsListening(false);
-      return;
-    }
-    const Ctor = getSpeechRecognitionCtor();
-    if (!Ctor) return;
-    const rec = new Ctor();
-    rec.continuous = true;
-    rec.interimResults = true;
-    rec.lang = navigator.language || "en-US";
-    voiceMergeRef.current = createVoiceMergeState();
-    rec.onresult = (ev) => {
-      const { nextValue, nextState } = mergeVoiceRecognitionResults(
-        latestValueRef.current,
-        ev.results,
-        voiceMergeRef.current,
-      );
-      voiceMergeRef.current = nextState;
-      latestValueRef.current = nextValue;
-      onChange(nextValue);
-    };
-    rec.onerror = () => {
-      voiceMergeRef.current = createVoiceMergeState();
-      setIsListening(false);
-    };
-    rec.onend = () => {
-      voiceMergeRef.current = createVoiceMergeState();
-      setIsListening(false);
-    };
-    recognitionRef.current = rec;
-    try {
-      rec.start();
-      setIsListening(true);
-    } catch (err) {
-      logWarn("voice", "start_recognition_failed", err);
-      setIsListening(false);
-    }
-  };
-
   const handleFiles = async (files: File[]) => {
     if (files.length === 0) return;
     const { accepted, errors } = await processAttachmentFiles(
@@ -454,7 +356,6 @@ export function Composer({
   const showPhaseChip = shouldShowComposerPhaseChip(harnessPhase, isStreaming);
   const phaseLabel = getRunPhaseLabel(harnessPhase, { t });
 
-  const formattedVoiceTime = `${String(Math.floor(voiceSecs / 60)).padStart(2, "0")}:${String(voiceSecs % 60).padStart(2, "0")}`;
 
   return (
     <div className="workspace-composer shrink-0 px-3 sm:px-6 pb-3.5 sm:pb-4 pt-2 bg-gradient-to-t from-canvas via-canvas/95 to-transparent">
@@ -718,7 +619,7 @@ export function Composer({
           />
 
           {/* Bottom Controls Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-2 px-3 pb-2.5 pt-1">
+          <div className="composer-bar flex flex-wrap items-center justify-between gap-2 px-3 pb-2.5 pt-1">
             <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 [&>*]:shrink-0">
               <input
                 ref={fileInputRef}
@@ -774,7 +675,7 @@ export function Composer({
                   )}
                 >
                   <Globe className="h-3.5 w-3.5" strokeWidth={1.5} />
-                  <span className="hidden min-[400px]:inline">ego lite</span>
+                  <span className="composer-label">ego lite</span>
                 </button>
               </Tooltip>
 
@@ -816,38 +717,9 @@ export function Composer({
               )}
             </div>
 
-            {/* Right Actions: Usage Meter + Draft Estimate + Voice + Enhance + Send / Stop */}
+            {/* Right Actions: Usage Meter + Enhance + Send / Stop */}
             <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1.5 sm:gap-2 [&>*]:shrink-0">
               {usageSlot}
-              {speechSupported && (
-                <Tooltip
-                  label={isListening ? t("composer.stopVoice") : t("composer.startVoice")}
-                  side="top"
-                  align="end"
-                >
-                  <button
-                    type="button"
-                    onClick={toggleVoiceInput}
-                    aria-label={isListening ? t("composer.stopVoice") : t("composer.startVoice")}
-                    className={cn(
-                      "inline-flex items-center justify-center gap-1 h-8 rounded-lg border text-[11.5px] transition-all duration-fast active:scale-[0.96]",
-                      isListening
-                        ? "px-2.5 bg-[var(--accent-rose-soft)] border-accent-rose/45 text-accent-rose"
-                        : "w-8 bg-elevated/60 hover:bg-subtle border-hairline text-ink-secondary hover:text-ink-primary",
-                    )}
-                  >
-                    {isListening ? (
-                      <>
-                        <MicOff className="h-3.5 w-3.5 animate-pulse" />
-                        <span className="font-mono tabular-nums text-[11px]">{formattedVoiceTime}</span>
-                      </>
-                    ) : (
-                      <Mic className="h-3.5 w-3.5" />
-                    )}
-                  </button>
-                </Tooltip>
-              )}
-
               <Tooltip label={t("composer.enhanceTooltip")} side="top" align="end">
                 <button
                   type="button"
@@ -861,7 +733,7 @@ export function Composer({
                   ) : (
                     <Wand2 className="h-3.5 w-3.5 text-accent-warm" />
                   )}
-                  <span className="hidden sm:inline">{t("composer.enhance")}</span>
+                  <span className="composer-label">{t("composer.enhance")}</span>
                 </button>
               </Tooltip>
 
@@ -876,7 +748,7 @@ export function Composer({
                         aria-label={t("queue.injectNow")}
                       >
                         <Zap className="h-3.5 w-3.5" />
-                        <span className="hidden sm:inline">{t("queue.injectNow")}</span>
+                        <span className="composer-label">{t("queue.injectNow")}</span>
                       </button>
                     </Tooltip>
                   )}
