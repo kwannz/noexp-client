@@ -26,6 +26,11 @@ export const worktreeCleanupCatalog = {
     zhCN: "分支：{branch}",
     zhTW: "分支：{branch}",
   },
+  "worktreeCleanup.notCheckedAgain": {
+    en: "Git already removed this worktree's folder, so the app will not list this leftover again after a restart.",
+    zhCN: "Git 已删除该工作树的文件夹，重启后应用不会再列出这项残留。",
+    zhTW: "Git 已刪除該工作樹的資料夾，重新啟動後應用程式不會再列出這項殘留。",
+  },
   "worktreeCleanup.step.scan": {
     en: "Could not read the folder of temporary worktrees",
     zhCN: "无法读取存放临时工作树的文件夹",

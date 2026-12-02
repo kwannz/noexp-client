@@ -20,6 +20,9 @@ pub struct StartupCleanupFailure {
     pub repository: Option<String>,
     /// The leftover's branch, for `git branch -D <branch>`.
     pub branch: Option<String>,
+    /// False when nothing under the data directory points to this leftover any more, so the next
+    /// start will not report it again.
+    pub checked_again_at_next_start: bool,
 }
 
 impl From<&drivers::OrphanCleanupFailure> for StartupCleanupFailure {
@@ -33,6 +36,7 @@ impl From<&drivers::OrphanCleanupFailure> for StartupCleanupFailure {
                 .as_ref()
                 .map(|repo| repo.display().to_string()),
             branch: failure.branch.clone(),
+            checked_again_at_next_start: failure.checked_again_at_next_start,
         }
     }
 }

@@ -24,4 +24,9 @@ repository: string | null,
 /**
  * The leftover's branch, for `git branch -D <branch>`.
  */
-branch: string | null, };
+branch: string | null, 
+/**
+ * False when nothing under the data directory points to this leftover any more, so the next
+ * start will not report it again.
+ */
+checkedAgainAtNextStart: boolean, };

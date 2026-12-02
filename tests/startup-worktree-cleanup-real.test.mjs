@@ -18,7 +18,7 @@ function git(cwd, ...args) {
 // INFRA-07b: a leftover sub-run worktree the startup cleanup could not remove (here a locked one,
 // which `git worktree remove --force` refuses and whose branch `git branch -D` keeps) used to be
 // reported only in the log. The app now tells the user which one is left and how to remove it.
-test("[INFRA-07b] startup worktree cleanup failures are shown in the app until dismissed, and a clean start shows nothing", { timeout: 180_000 }, async (t) => {
+test("[INFRA-07b] startup worktree cleanup failures are shown in the app until dismissed, reported again at each start while the leftover remains, and gone once it is cleaned", { timeout: 180_000 }, async (t) => {
   const chromium = chromiumExecutable();
   if (!chromium) return t.skip("Requires Chromium; set NOEXP_TEST_CHROMIUM_BIN");
   const dir = await mkdtemp(path.join(tmpdir(), "noexp-wt-cleanup-"));
@@ -65,19 +65,38 @@ test("[INFRA-07b] startup worktree cleanup failures are shown in the app until d
     await page.evaluate(`[...document.querySelectorAll(${JSON.stringify(NOTICE + " button")})].find((b) => b.textContent.trim() === "Close").click()`);
     await until(() => page.evaluate(`document.querySelector(${JSON.stringify(NOTICE)}) === null`), "Close must dismiss the notice");
 
-    // The directory is gone after the first start, so a restart has nothing to clean and no notice.
-    await server.stop();
-    server = await startServer({ binary, distDir, dataDir });
-    await page.call("Page.navigate", { url: server.baseUrl });
-    await until(() => page.evaluate(`[...document.querySelectorAll("button")].some((b) => /New Chat/i.test(b.textContent))`), "the app must load");
-    const reply = await page.evaluate(`(async () => {
+    const listFailures = () => page.evaluate(`(async () => {
       const { csrfToken } = await (await fetch("/api/auth/session")).json();
       const r = await fetch("/api/command", { method: "POST", headers: { "content-type": "application/json", "x-noexp-csrf": csrfToken },
         body: JSON.stringify({ cmd: "list_startup_cleanup_failures" }) });
       return [r.status, await r.json()];
     })()`);
-    assert.deepEqual(reply, [200, []], "a start with nothing left to clean reports no failures");
+    const restart = async () => {
+      await server.stop();
+      server = await startServer({ binary, distDir, dataDir });
+      await page.call("Page.navigate", { url: server.baseUrl });
+      await until(() => page.evaluate(`[...document.querySelectorAll("button")].some((b) => /New Chat/i.test(b.textContent))`), "the app must load");
+    };
+
+    // INFRA-07c: the registration and the branch are still in the repository, so a restart reports
+    // the leftover again (it used to delete the directory at the first start and then say nothing).
+    await restart();
+    assert.match(git(repo, "worktree", "list", "--porcelain"), /locked-leftover/, "precondition: still registered");
+    const again = await until(() => page.evaluate(`document.querySelector(${JSON.stringify(NOTICE)})?.innerText ?? null`),
+      "a leftover still registered in Git must be reported again after a restart");
+    assert.ok(again.includes("locked-leftover") && again.includes("Branch: noexp/locked-leftover"), again);
+    assert.ok(!again.includes("will not list this leftover again"), again);
+    const [status, failures] = await listFailures();
+    assert.equal(status, 200);
+    assert.deepEqual(failures.map((f) => [f.step, f.checkedAgainAtNextStart]), [["worktreeRemove", true], ["branchDelete", true]]);
+
+    // After the user unlocks it, the next start removes the worktree and its branch and reports nothing.
+    git(repo, "worktree", "unlock", "--", leftover);
+    await restart();
+    assert.deepEqual(await listFailures(), [200, []], "a start that cleaned everything reports no failures");
     assert.equal(await page.evaluate(`document.querySelector(${JSON.stringify(NOTICE)}) === null`), true);
+    assert.doesNotMatch(git(repo, "worktree", "list", "--porcelain"), /locked-leftover/);
+    assert.equal(git(repo, "branch", "--list", "noexp/locked-leftover").trim(), "");
   } finally {
     await browser?.stop();
     await server?.stop();

@@ -52,6 +52,7 @@ export function WorktreeCleanupNotice() {
                   <p className="font-mono">{leftoverPath}</p>
                   {failures[0].repository !== null && <p>{t("worktreeCleanup.repository", { path: failures[0].repository })}</p>}
                   {failures[0].branch !== null && <p>{t("worktreeCleanup.branch", { branch: failures[0].branch })}</p>}
+                  {failures.some((failure) => !failure.checkedAgainAtNextStart) && <p>{t("worktreeCleanup.notCheckedAgain")}</p>}
                   <ul className="font-mono">
                     {failures.map((failure) => <li key={failure.step}>{t(STEP_LABEL[failure.step])}: {failure.detail}</li>)}
                   </ul>

@@ -677,11 +677,16 @@ async fn registered_worktree(root_dir: &Path, wt_dir: &Path) -> AppResult<bool> 
             ),
         ));
     }
+    Ok(porcelain_lists(&stdout, wt_dir))
+}
+
+/// Whether `git worktree list --porcelain` output lists `wt_dir`.
+fn porcelain_lists(porcelain: &str, wt_dir: &Path) -> bool {
     let wanted = comparable_path(wt_dir);
-    Ok(stdout
+    porcelain
         .lines()
         .filter_map(|line| line.strip_prefix("worktree "))
-        .any(|listed| comparable_path(Path::new(&strip_verbatim_prefix(listed.trim()))) == wanted))
+        .any(|listed| comparable_path(Path::new(&strip_verbatim_prefix(listed.trim()))) == wanted)
 }
 
 /// `path` with symlinks resolved as far as it exists (`/var` is `/private/var` on macOS), so a
@@ -744,6 +749,10 @@ pub struct OrphanCleanupFailure {
     pub repository: Option<PathBuf>,
     /// The branch the cleanup tried to delete with it, when it belongs to a repository.
     pub branch: Option<String>,
+    /// Whether the next start finds this leftover again. The cleanup keeps the directory while Git
+    /// still lists the worktree; once Git removed the directory but left the branch, nothing under
+    /// `<data_dir>/worktrees` points to it any more (INFRA-07c).
+    pub checked_again_at_next_start: bool,
 }
 
 /// Result of [`cleanup_orphaned_worktrees_sync`]. An orphan with any failed step is not counted
@@ -754,15 +763,15 @@ pub struct OrphanWorktreeCleanup {
     pub failures: Vec<OrphanCleanupFailure>,
 }
 
-/// Runs one git cleanup step synchronously; `Err` carries the exit status and stderr.
-fn run_git_cleanup_step(git_bin: &str, repo: &Path, args: &[&str]) -> Result<(), String> {
+/// Runs one git cleanup step synchronously; `Ok` carries stdout, `Err` the exit status and stderr.
+fn run_git_cleanup_step(git_bin: &str, repo: &Path, args: &[&str]) -> Result<String, String> {
     match StdCommand::new(git_bin)
         .args(args)
         .current_dir(repo)
         .env("GIT_TERMINAL_PROMPT", "0")
         .output()
     {
-        Ok(out) if out.status.success() => Ok(()),
+        Ok(out) if out.status.success() => Ok(String::from_utf8_lossy(&out.stdout).into_owned()),
         Ok(out) => Err(format!(
             "git {} failed ({}): {}",
             args.join(" "),
@@ -775,6 +784,8 @@ fn run_git_cleanup_step(git_bin: &str, repo: &Path, args: &[&str]) -> Result<(),
 
 /// Synchronous startup orphan worktree cleaner used at `AppContext` boot (R2 + R5).
 /// Removes any lingering `<data_dir>/worktrees/*` left behind by crashed sub-runs or fanouts.
+/// A leftover Git still lists (for example a locked worktree) keeps its directory and is reported
+/// again at every start until the user removes it.
 pub fn cleanup_orphaned_worktrees_sync(data_dir: &Path) -> OrphanWorktreeCleanup {
     let mut outcome = OrphanWorktreeCleanup::default();
     let worktrees_dir = data_dir.join("worktrees");
@@ -790,6 +801,7 @@ pub fn cleanup_orphaned_worktrees_sync(data_dir: &Path) -> OrphanWorktreeCleanup
                 detail: err.to_string(),
                 repository: None,
                 branch: None,
+                checked_again_at_next_start: true,
             });
             return outcome;
         }
@@ -806,6 +818,7 @@ pub fn cleanup_orphaned_worktrees_sync(data_dir: &Path) -> OrphanWorktreeCleanup
                     detail: err.to_string(),
                     repository: None,
                     branch: None,
+                    checked_again_at_next_start: true,
                 });
                 continue;
             }
@@ -833,16 +846,44 @@ pub fn cleanup_orphaned_worktrees_sync(data_dir: &Path) -> OrphanWorktreeCleanup
                 detail,
                 repository: repository.clone(),
                 branch: branch.clone(),
+                checked_again_at_next_start: false,
             });
         };
         let wt_str = strip_verbatim_prefix(&path.to_string_lossy());
 
+        // INFRA-07c: while Git still lists the worktree its directory stays, so the next start
+        // finds the leftover again and reports it until it is really gone.
+        let mut still_registered = false;
         if let Some(repo) = parent_repo.as_deref().filter(|repo| repo.is_dir()) {
             let remove = ["worktree", "remove", "--force", "--", wt_str.as_str()];
-            if let Err(detail) = run_git_cleanup_step(&git_bin, repo, &remove) {
-                fail(WorktreeCleanupStep::WorktreeRemove, detail);
+            let removed = run_git_cleanup_step(&git_bin, repo, &remove);
+            let pruned = run_git_cleanup_step(&git_bin, repo, &["worktree", "prune"]);
+            if let Err(detail) = removed {
+                let list = ["worktree", "list", "--porcelain"];
+                match run_git_cleanup_step(&git_bin, repo, &list) {
+                    // Git refused a directory it does not list: nothing is registered, the
+                    // directory is deleted below.
+                    Ok(listing) if !porcelain_lists(&listing, &path) => tracing::info!(
+                        module = "GIT",
+                        code = "WKS-040",
+                        worktree = %path.display(),
+                        error = %detail,
+                        "Leftover directory is not a registered worktree; deleting it"
+                    ),
+                    Ok(_) => {
+                        still_registered = true;
+                        fail(WorktreeCleanupStep::WorktreeRemove, detail);
+                    }
+                    Err(list_err) => {
+                        still_registered = true;
+                        fail(
+                            WorktreeCleanupStep::WorktreeRemove,
+                            format!("{detail}; registration unknown: {list_err}"),
+                        );
+                    }
+                }
             }
-            if let Err(detail) = run_git_cleanup_step(&git_bin, repo, &["worktree", "prune"]) {
+            if let Err(detail) = pruned {
                 fail(WorktreeCleanupStep::WorktreePrune, detail);
             }
             if validate_git_branch_name(&candidate_branch).is_ok() {
@@ -873,12 +914,16 @@ pub fn cleanup_orphaned_worktrees_sync(data_dir: &Path) -> OrphanWorktreeCleanup
             }
         }
 
-        if path.exists() {
+        if !still_registered && path.exists() {
             if let Err(err) = fs::remove_dir_all(&path) {
                 fail(WorktreeCleanupStep::DirectoryRemove, err.to_string());
             }
         }
         if !failures.is_empty() {
+            let checked_again = path.exists();
+            for failure in &mut failures {
+                failure.checked_again_at_next_start = checked_again;
+            }
             outcome.failures.append(&mut failures);
             continue;
         }
