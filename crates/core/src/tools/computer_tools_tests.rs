@@ -673,3 +673,38 @@ async fn focusing_a_window_without_naming_its_app_or_window_is_refused() {
     assert!(desk.gate.list_pending().is_empty());
     assert_eq!(desk.delivered(), 0);
 }
+
+#[tokio::test]
+async fn references_from_before_the_desktop_driver_restarted_no_longer_name_a_window() {
+    let desk = Desk::two_apps();
+    let ctx = desk.ctx(PermissionMode::Collaborate, None);
+    let calculator_ref = approved_ref(&desk, &ctx, "Calculator").await;
+    let notes_ref = approved_ref(&desk, &ctx, "Notes").await;
+    assert_eq!((calculator_ref.as_str(), notes_ref.as_str()), ("@s1:e1", "@s2:e1"));
+
+    // agent-desktop restarted with fresh state: its snapshot ids start over, so `s1` is
+    // handed out again and every reference taken before the restart is dead.
+    desk.peer.update(|s| {
+        s["seq"] = json!(0);
+        s["snapshots"] = json!({});
+    });
+    let fresh = approved_ref_granted(&ctx, "Calculator").await;
+    assert_eq!(fresh, "@s1:e1");
+
+    let stale = ComputerActionRequest { action: ComputerAction::Focus { target_ref: notes_ref }, app: None, ..click("x") };
+    let err = execute_guarded_computer_action(&ctx, stale, None).await.expect_err("stale reference");
+    assert_eq!(err.code(), "CMP-045", "{err}");
+    assert_eq!(desk.delivered(), 0);
+
+    // The reference from the new snapshot still reaches its window.
+    let focus = ComputerActionRequest { action: ComputerAction::Focus { target_ref: fresh }, app: None, ..click("x") };
+    execute_guarded_computer_action(&ctx, focus, None).await.expect("fresh reference").expect("not cancelled");
+    assert_eq!(desk.peer.received(), vec![Some("w-10".to_string())]);
+}
+
+/// Snapshot of a window this conversation already approved; returns its element reference.
+async fn approved_ref_granted(ctx: &ComputerCallContext<'_>, app: &str) -> String {
+    let req = ComputerSnapshotRequest { app: Some(app.into()), ..Default::default() };
+    let snap = snapshot_authorized_window(ctx, req, None).await.expect("snapshot").expect("not cancelled");
+    format!("@{}:e1", snap.snapshot_id)
+}

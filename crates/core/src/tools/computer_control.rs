@@ -93,9 +93,20 @@ impl ComputerControl {
         }
     }
 
+    /// agent-desktop hands out each snapshot id once per lifetime of its state, so an id seen
+    /// again means the driver restarted (or its state was reset): every reference remembered
+    /// before is dead and may now name another window, so all of them are forgotten.
     fn remember_snapshot(&self, snapshot_id: &str, window_id: &str) {
         let mut all = lock(&self.snapshots);
-        all.retain(|(sid, _)| sid != snapshot_id);
+        if all.iter().any(|(sid, _)| sid == snapshot_id) {
+            tracing::warn!(
+                code = "CMP-075",
+                snapshot_id,
+                forgotten = all.len(),
+                "Desktop driver reused a snapshot id; references from earlier snapshots are no longer accepted"
+            );
+            all.clear();
+        }
         if all.len() >= REMEMBERED_SNAPSHOTS {
             all.pop_front();
         }
