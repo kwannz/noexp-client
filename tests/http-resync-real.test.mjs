@@ -65,8 +65,7 @@ test("[UI-Audit-10] HTTP transport accepts lower live stream IDs after a real se
       return client.sendCommand({ cmd: "save_palace", args: { palace: {
         id: "resync-evidence", name: "Cursor regression", backend: "embedded_sqlite",
         externalUrl: null, externalApiKey: null, hasExternalApiKey: false,
-        embeddingModel: "text-embedding-3-small", embeddingDim: 1536, chunkSize: 500,
-        chunkOverlap: 50, keywordOnly: true, updatedAt: "",
+        chunkSize: 500, chunkOverlap: 50, updatedAt: "",
       } } });
     }
     async function remember(palaceId, content) {

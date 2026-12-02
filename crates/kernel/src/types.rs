@@ -333,9 +333,8 @@ pub struct PalaceConfig {
     pub id: String, pub name: String, #[serde(default)] pub backend: MemoryBackendKind,
     #[serde(default)] #[ts(optional = nullable)] pub external_url: Option<String>,
     #[serde(default)] #[ts(optional = nullable)] pub external_api_key: Option<String>,
-    #[serde(default)] pub has_external_api_key: bool, #[serde(skip)] #[ts(skip)] pub embedding_model: String,
-    pub embedding_dim: u32, pub chunk_size: u32, pub chunk_overlap: u32,
-    #[serde(default)] pub keyword_only: bool, #[serde(default)] pub updated_at: String,
+    #[serde(default)] pub has_external_api_key: bool, pub chunk_size: u32, pub chunk_overlap: u32,
+    #[serde(default)] pub updated_at: String,
 }
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
 pub enum MemorySource { AutoDistill, #[default] ExplicitUser, ExplicitModel, ToolArtifact }
@@ -349,7 +348,7 @@ pub struct MemoryEntry {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct MemorySearchHit {
     pub entry: MemoryEntry, #[serde(default)] pub score: f32,
-    #[ts(type = "number")] pub tokens: usize, #[serde(default)] pub vec: Vec<f32>,
+    #[ts(type = "number")] pub tokens: usize,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct ConversationPalaceMount { pub conversation_id: String, pub palace_id: String, pub mounted_at: String }

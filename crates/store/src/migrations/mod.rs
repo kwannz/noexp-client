@@ -467,11 +467,8 @@ mod tests {
                 external_url: None,
                 external_api_key: None,
                 has_external_api_key: false,
-                embedding_model: "text-embedding-3-small".to_string(),
-                embedding_dim: 1536,
                 chunk_size: 800,
                 chunk_overlap: 120,
-                keyword_only: true,
                 updated_at: String::new(),
             })
             .expect("save palace");

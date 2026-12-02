@@ -504,8 +504,7 @@ fn r11_injected_background_output_is_wrapped_taints_remember_askgate_and_blocks_
         ctx.save_palace(&PalaceConfig {
             id: "p-r11-sec".to_string(), name: "R11 Sec Palace".to_string(),
             backend: MemoryBackendKind::EmbeddedSqlite, external_url: None, external_api_key: None,
-            has_external_api_key: false, embedding_model: "text-embedding-3-small".to_string(),
-            embedding_dim: 1536, chunk_size: 800, chunk_overlap: 120, keyword_only: true, updated_at: String::new(),
+            has_external_api_key: false, chunk_size: 800, chunk_overlap: 120, updated_at: String::new(),
         }).expect("save palace");
 
         let conv = ctx.create_conversation(Some("R11 Taint Idle".into()), Some(DEFAULT_MODEL_ID.into()), None).expect("conv");

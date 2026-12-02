@@ -16,7 +16,8 @@ test.after(async () => {
 // key of the catalogs as they were before HOTSPOT-I18N-01 split them by namespace
 // (src/core/i18n/en.ts, zh-CN.ts, zh-TW.ts and locales/*.ts at 00065ef0).
 // Keys deleted with their feature since then are removed from the snapshot in the same
-// commit (DOC-E06: codeMetrics.completeness).
+// commit (DOC-E06: codeMetrics.completeness; EMBED-DEL-01: memory.embeddingModel,
+// memory.embeddingDim, memory.keywordOnly).
 test("[HOTSPOT-I18N-01] the split catalog keeps every key and every text the translator produced before the split", async () => {
   const snapshot = JSON.parse(
     await readFile(path.resolve("tests/data/i18n-catalog-snapshot.json"), "utf8"),

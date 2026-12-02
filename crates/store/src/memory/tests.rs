@@ -1,9 +1,7 @@
 use kernel::{MemoryEntry, MemorySource, MemoryStore};
 use tempfile::tempdir;
 
-use crate::memory::{
-    decode_embedding_le, encode_embedding_le, EmbeddedSqliteMemoryStore, PalaceSecretStore,
-};
+use crate::memory::{EmbeddedSqliteMemoryStore, PalaceSecretStore};
 
 fn make_entry(
     palace_id: &str,
@@ -28,9 +26,9 @@ fn make_entry(
 async fn caller_palace_ids_use_distinct_random_files_across_restarts() {
     let dir = tempdir().unwrap();
     let store = EmbeddedSqliteMemoryStore::open(dir.path()).unwrap();
-    store.save(&make_entry("x y", "general", "amber orchard", MemorySource::ExplicitUser, None), None).await.unwrap();
+    store.save(&make_entry("x y", "general", "amber orchard", MemorySource::ExplicitUser, None)).await.unwrap();
     assert!(store.list("x_y", None, None, 10).await.unwrap().is_empty(), "F3: other palace read the first palace's fact");
-    store.save(&make_entry("x_y", "general", "violet harbour", MemorySource::ExplicitUser, None), None).await.unwrap();
+    store.save(&make_entry("x_y", "general", "violet harbour", MemorySource::ExplicitUser, None)).await.unwrap();
     let a = store.palace_db_path("x y").unwrap();
     let b = store.palace_db_path("x_y").unwrap();
     assert_ne!(a, b);
@@ -44,7 +42,7 @@ async fn caller_palace_ids_use_distinct_random_files_across_restarts() {
     assert_eq!(reopened.palace_db_path("x y").unwrap(), a);
     assert_eq!(reopened.palace_db_path("x_y").unwrap(), b);
     assert_eq!(reopened.list("x y", None, None, 10).await.unwrap()[0].content, "amber orchard");
-    assert!(reopened.search("x_y", "amber", None, None, 10).await.unwrap().is_empty());
+    assert!(reopened.search("x_y", "amber", None, 10).await.unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -61,7 +59,6 @@ async fn dual_palace_physical_isolation_prevents_cross_palace_leakage() {
                 MemorySource::ExplicitUser,
                 Some("conv-1"),
             ),
-            Some(&[1.0, 0.0, 0.0]),
         )
         .await
         .expect("save to palace-work");
@@ -75,7 +72,6 @@ async fn dual_palace_physical_isolation_prevents_cross_palace_leakage() {
                 MemorySource::ExplicitUser,
                 Some("conv-2"),
             ),
-            Some(&[0.0, 1.0, 0.0]),
         )
         .await
         .expect("save to palace-personal");
@@ -88,29 +84,23 @@ async fn dual_palace_physical_isolation_prevents_cross_palace_leakage() {
         store.palace_db_path("palace-personal").unwrap()
     );
 
-    // Searching Palace A cannot find Palace B's memories (keyword or vector)
+    // Searching Palace A cannot find Palace B's memories
     let work_hits_for_pasta = store
-        .search("palace-work", "pasta basil", Some(&[0.0, 1.0, 0.0]), None, 5)
+        .search("palace-work", "pasta basil", None, 5)
         .await
         .expect("search palace-work");
     assert!(work_hits_for_pasta.is_empty());
 
     // Searching Palace B cannot find Palace A's memories
     let personal_hits_for_rust = store
-        .search(
-            "palace-personal",
-            "Rust PostgreSQL",
-            Some(&[1.0, 0.0, 0.0]),
-            None,
-            5,
-        )
+        .search("palace-personal", "Rust PostgreSQL", None, 5)
         .await
         .expect("search palace-personal");
     assert!(personal_hits_for_rust.is_empty());
 
     // Each palace finds its own entry cleanly
     let work_hits = store
-        .search("palace-work", "Rust workspace", Some(&[0.9, 0.1, 0.0]), Some("backend"), 5)
+        .search("palace-work", "Rust workspace", Some("backend"), 5)
         .await
         .expect("search own palace");
     assert_eq!(work_hits.len(), 1);
@@ -125,7 +115,7 @@ async fn dual_palace_physical_isolation_prevents_cross_palace_leakage() {
 }
 
 #[tokio::test]
-async fn keyword_only_hybrid_export_import_and_rebuild_work_end_to_end() {
+async fn keyword_search_export_import_and_rebuild_work_end_to_end() {
     let dir = tempdir().expect("tempdir");
     let store = EmbeddedSqliteMemoryStore::open(dir.path()).expect("open embedded memory");
 
@@ -138,7 +128,6 @@ async fn keyword_only_hybrid_export_import_and_rebuild_work_end_to_end() {
                 MemorySource::ExplicitUser,
                 Some("c1"),
             ),
-            None, // keyword-only save (no embedding)
         )
         .await
         .expect("save CJK entry");
@@ -151,26 +140,24 @@ async fn keyword_only_hybrid_export_import_and_rebuild_work_end_to_end() {
                 MemorySource::ExplicitModel,
                 Some("c1"),
             ),
-            Some(&[0.2, 0.8, 0.0]),
         )
         .await
         .expect("save English entry");
 
-    // Keyword-only search (query_vec = None) works for both CJK and English
+    // Keyword search works for both CJK and English
     let cjk_hits = store
-        .search("palace-main", "简体中文", None, None, 5)
+        .search("palace-main", "简体中文", None, 5)
         .await
         .expect("CJK keyword search");
     assert_eq!(cjk_hits.len(), 1);
     assert_eq!(cjk_hits[0].entry.id, e1.id);
 
-    // Hybrid search (keyword + vector) returns relevant entry
-    let hybrid_hits = store
-        .search("palace-main", "Tokyo", Some(&[0.2, 0.8, 0.0]), None, 5)
+    let english_hits = store
+        .search("palace-main", "Tokyo", None, 5)
         .await
-        .expect("hybrid search");
-    assert!(!hybrid_hits.is_empty());
-    assert_eq!(hybrid_hits[0].entry.id, e2.id);
+        .expect("English keyword search");
+    assert_eq!(english_hits.len(), 1);
+    assert_eq!(english_hits[0].entry.id, e2.id);
 
     // Export from palace-main and import into palace-backup
     let exported = store.export_entries("palace-main").await.expect("export");
@@ -189,7 +176,7 @@ async fn keyword_only_hybrid_export_import_and_rebuild_work_end_to_end() {
     assert_eq!(rebuilt, 2);
 
     let backup_hits = store
-        .search("palace-backup", "Tokyo cluster", None, None, 5)
+        .search("palace-backup", "Tokyo cluster", None, 5)
         .await
         .expect("search backup");
     assert_eq!(backup_hits.len(), 1);
@@ -209,7 +196,6 @@ async fn delete_auto_for_conversation_cascades_only_auto_distill_and_preserves_e
                 MemorySource::AutoDistill,
                 Some("conv-del"),
             ),
-            None,
         )
         .await
         .expect("save auto");
@@ -222,7 +208,6 @@ async fn delete_auto_for_conversation_cascades_only_auto_distill_and_preserves_e
                 MemorySource::ExplicitUser,
                 Some("conv-del"),
             ),
-            None,
         )
         .await
         .expect("save explicit user");
@@ -235,7 +220,6 @@ async fn delete_auto_for_conversation_cascades_only_auto_distill_and_preserves_e
                 MemorySource::ExplicitModel,
                 Some("conv-del"),
             ),
-            None,
         )
         .await
         .expect("save explicit model");
@@ -248,7 +232,6 @@ async fn delete_auto_for_conversation_cascades_only_auto_distill_and_preserves_e
                 MemorySource::AutoDistill,
                 Some("conv-keep"),
             ),
-            None,
         )
         .await
         .expect("save other conv auto");
@@ -271,13 +254,7 @@ async fn delete_auto_for_conversation_cascades_only_auto_distill_and_preserves_e
 }
 
 #[test]
-fn embedding_le_roundtrip_and_palace_secret_store_work_safely() {
-    let original = vec![0.25_f32, -0.5, 1.0, 0.0];
-    let bytes = encode_embedding_le(&original);
-    assert_eq!(bytes.len(), 16);
-    assert_eq!(decode_embedding_le(&bytes).unwrap(), original);
-    assert!(decode_embedding_le(&[1, 2, 3]).is_err());
-
+fn palace_secret_store_keeps_one_restricted_file_per_palace() {
     let dir = tempdir().expect("tempdir");
     let secrets = PalaceSecretStore::new(dir.path());
     assert!(secrets.get_api_key("palace-qdrant").unwrap().is_none());
@@ -315,4 +292,48 @@ fn embedding_le_roundtrip_and_palace_secret_store_work_safely() {
     assert!(secrets.get_api_key("palace-qdrant").unwrap().is_none());
     assert!(reopened.get_api_key("palace-qdrant").unwrap().is_none());
     assert!(!files[0].exists());
+}
+
+fn memory_columns(path: &std::path::Path) -> Vec<String> {
+    let conn = rusqlite::Connection::open(path).unwrap();
+    let mut stmt = conn.prepare("SELECT name FROM pragma_table_info('memories')").unwrap();
+    let names = stmt.query_map([], |row| row.get::<_, String>(0)).unwrap();
+    names.map(Result::unwrap).collect()
+}
+
+#[tokio::test]
+async fn new_palaces_store_no_embeddings_and_old_palace_files_still_recall_by_keyword() {
+    let dir = tempdir().unwrap();
+    let store = EmbeddedSqliteMemoryStore::open(dir.path()).unwrap();
+    let saved = store
+        .save(&make_entry("fresh", "ops", "Rotate the staging certificate on Mondays", MemorySource::ExplicitUser, None))
+        .await
+        .unwrap();
+    let columns = memory_columns(&store.palace_db_path("fresh").unwrap());
+    assert!(columns.contains(&"content".to_string()));
+    assert!(!columns.contains(&"embedding".to_string()), "EMBED-DEL-01: new palace still has {columns:?}");
+    let hits = store.search("fresh", "certificate", None, 5).await.unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].entry.id, saved.id);
+
+    // A palace file written before EMBED-DEL-01 keeps its unused embedding column (and any blob in it).
+    let old_path = store.palace_db_path("old").unwrap();
+    {
+        let old = rusqlite::Connection::open(&old_path).unwrap();
+        old.execute_batch("CREATE TABLE memories (
+            id TEXT PRIMARY KEY, palace_id TEXT NOT NULL, room TEXT NOT NULL,
+            content TEXT NOT NULL, source TEXT NOT NULL, conversation_id TEXT,
+            message_id TEXT, created_at TEXT NOT NULL, embedding BLOB);
+            CREATE VIRTUAL TABLE memories_fts USING fts5(id UNINDEXED, room, content, tokenize = 'unicode61');
+            INSERT INTO memories VALUES ('kept', 'old', 'ops', 'Backups run nightly at 02:00', 'explicit_user', NULL, NULL, '2026-11-01', x'0000803f');
+            INSERT INTO memories_fts (id, room, content) VALUES ('kept', 'ops', 'Backups run nightly at 02:00');").unwrap();
+    }
+    store
+        .save(&make_entry("old", "ops", "Backups are copied to the cold region", MemorySource::ExplicitUser, None))
+        .await
+        .unwrap();
+    let ids: Vec<String> = store.search("old", "Backups", None, 5).await.unwrap().into_iter().map(|h| h.entry.id).collect();
+    assert_eq!(ids.len(), 2);
+    assert!(ids.contains(&"kept".to_string()));
+    assert!(memory_columns(&old_path).contains(&"embedding".to_string()));
 }

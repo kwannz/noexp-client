@@ -145,8 +145,8 @@ pub trait ModelClient: Send + Sync {
 /// 4. Memory palace store port (`crates/store` / `crates/net`, Section 6.6).
 #[async_trait]
 pub trait MemoryStore: Send + Sync {
-    async fn save(&self, entry: &MemoryEntry, embedding: Option<&[f32]>) -> AppResult<MemoryEntry>;
-    async fn search(&self, palace_id: &str, query: &str, query_vec: Option<&[f32]>, room: Option<&str>, limit: usize) -> AppResult<Vec<MemorySearchHit>>;
+    async fn save(&self, entry: &MemoryEntry) -> AppResult<MemoryEntry>;
+    async fn search(&self, palace_id: &str, query: &str, room: Option<&str>, limit: usize) -> AppResult<Vec<MemorySearchHit>>;
     async fn list(&self, palace_id: &str, room: Option<&str>, query: Option<&str>, limit: usize) -> AppResult<Vec<MemoryEntry>>;
     async fn delete(&self, palace_id: &str, entry_id: &str) -> AppResult<bool>;
     async fn delete_auto_for_conversation(&self, _conversation_id: &str) -> AppResult<usize> { Ok(0) }

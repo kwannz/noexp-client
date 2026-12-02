@@ -81,16 +81,6 @@ export const memoryCatalog = {
     zhCN: "密钥已存入受保护文件",
     zhTW: "金鑰已存入受保護檔案",
   },
-  "memory.embeddingModel": {
-    en: "Embedding Model",
-    zhCN: "向量模型",
-    zhTW: "向量模型",
-  },
-  "memory.embeddingDim": {
-    en: "Vector Dim",
-    zhCN: "向量维度",
-    zhTW: "向量維度",
-  },
   "memory.chunkSize": {
     en: "Chunk Size",
     zhCN: "分段大小",
@@ -100,11 +90,6 @@ export const memoryCatalog = {
     en: "Chunk Overlap",
     zhCN: "分段重叠",
     zhTW: "分段重疊",
-  },
-  "memory.keywordOnly": {
-    en: "Keyword-only mode",
-    zhCN: "仅关键词检索",
-    zhTW: "僅關鍵字檢索",
   },
   "memory.keywordOnlyHint": {
     en: "Memory search uses keywords in the selected palace.",

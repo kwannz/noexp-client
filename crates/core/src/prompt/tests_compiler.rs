@@ -324,7 +324,6 @@ fn recalled_memories_are_packed_as_untrusted_l5_and_tracked_in_budget() {
             },
             tokens: 20,
             score: 0.95,
-            vec: vec![1.0, 0.0],
         },
         MemorySearchHit {
             entry: kernel::MemoryEntry {
@@ -339,7 +338,6 @@ fn recalled_memories_are_packed_as_untrusted_l5_and_tracked_in_budget() {
             },
             tokens: 18,
             score: 0.85,
-            vec: vec![0.0, 1.0],
         },
     ];
 

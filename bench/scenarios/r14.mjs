@@ -251,11 +251,8 @@ export async function runR14a(ctx) {
         externalUrl: null,
         externalApiKey: null,
         hasExternalApiKey: false,
-        embeddingModel: "text-embedding-3-small",
-        embeddingDim: 1536,
         chunkSize: 512,
         chunkOverlap: 64,
-        keywordOnly: true,
         updatedAt: "",
       },
     });

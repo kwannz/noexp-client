@@ -549,11 +549,6 @@ export function MemoryPalaceDrawer({
                         ? "Qdrant"
                         : "SQLite"}
                     </Badge>
-                    {selectedPalace.keywordOnly && (
-                      <Badge variant="cool" className="text-[9.5px]">
-                        {t("memory.keywordOnly")}
-                      </Badge>
-                    )}
                   </div>
                   {selectedPalace.externalUrl && (
                     <div className="font-mono text-[11px] text-ink-muted mt-1 truncate">

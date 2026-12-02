@@ -43,7 +43,6 @@ fn real_v19_database_migrates_and_preserves_historical_model_usage_and_shared_se
         Some(0.0)
     );
     let palace = app.get_palace("p").expect("migrated palace");
-    assert!(palace.keyword_only);
     app.save_palace(&palace)
         .expect("renaming a migrated palace retains mount");
     assert_eq!(app.list_conversation_palaces("c").expect("mounts").len(), 1);

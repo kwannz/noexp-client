@@ -84,7 +84,7 @@ pub async fn recall_mounted_memories(
 
     for palace_id in mounted_palace_ids {
         let hits = store
-            .search(palace_id, clean_query, None, room, per_palace_limit)
+            .search(palace_id, clean_query, room, per_palace_limit)
             .await?;
         if !hits.is_empty() {
             ranked_lists.push(hits);
@@ -219,7 +219,7 @@ pub async fn auto_distill_pure_user_memories(
             message_id: Some(cand.message_id),
             created_at: Utc::now().to_rfc3339(),
         };
-        let saved = store.save(&entry, None).await?;
+        let saved = store.save(&entry).await?;
         saved_entries.push(saved);
     }
     Ok(saved_entries)

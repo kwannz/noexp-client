@@ -559,11 +559,8 @@ async fn run_parity_suite(shell: &ShellDriver) -> ParitySnapshot {
                 external_url: None,
                 external_api_key: None,
                 has_external_api_key: false,
-                embedding_model: "text-embedding-3-small".to_string(),
-                embedding_dim: 1536,
                 chunk_size: 500,
                 chunk_overlap: 50,
-                keyword_only: true,
                 updated_at: String::new(),
             },
         })

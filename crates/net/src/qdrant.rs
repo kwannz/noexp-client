@@ -21,7 +21,6 @@ const DEFAULT_ROOM: &str = "general";
 pub struct QdrantPalaceEndpoint {
     pub base_url: String,
     pub api_key: Option<Secret>,
-    pub embedding_dim: u32,
 }
 
 pub type PalaceEndpointResolver =
@@ -153,17 +152,6 @@ fn keyword_overlap_score(query: &str, content: &str, room: &str) -> f32 {
 }
 
 #[derive(Deserialize)]
-struct QdrantSearchResponse {
-    result: Vec<QdrantScoredPoint>,
-}
-
-#[derive(Deserialize)]
-struct QdrantScoredPoint {
-    score: f32,
-    payload: Option<Value>,
-}
-
-#[derive(Deserialize)]
 struct QdrantScrollResponse {
     result: QdrantScrollResult,
 }
@@ -211,15 +199,10 @@ impl QdrantMemoryStore {
     }
 
     /// Convenience constructor targeting a single Qdrant endpoint (useful in tests and single-cluster setups).
-    pub fn single(
-        base_url: impl Into<String>,
-        api_key: Option<Secret>,
-        embedding_dim: u32,
-    ) -> AppResult<Self> {
+    pub fn single(base_url: impl Into<String>, api_key: Option<Secret>) -> AppResult<Self> {
         let endpoint = QdrantPalaceEndpoint {
             base_url: base_url.into(),
             api_key,
-            embedding_dim: embedding_dim.max(1),
         };
         let resolver: PalaceEndpointResolver = Arc::new(move |_| Ok(endpoint.clone()));
         let lister: PalaceIdLister = Arc::new(|| Ok(Vec::new()));
@@ -245,7 +228,6 @@ impl QdrantMemoryStore {
         &self,
         endpoint: &QdrantPalaceEndpoint,
         collection: &str,
-        vector_dim: usize,
     ) -> AppResult<()> {
         let base = endpoint.base_url.trim().trim_end_matches('/');
         if base.is_empty() {
@@ -270,13 +252,8 @@ impl QdrantMemoryStore {
             )));
         }
 
-        let dim = vector_dim.max(endpoint.embedding_dim.max(1) as usize);
-        let create_body = json!({
-            "vectors": {
-                "size": dim,
-                "distance": "Cosine"
-            }
-        });
+        // Memories are found by keyword over the payload; the collection holds no vectors.
+        let create_body = json!({ "vectors": {} });
         let create_resp = self
             .auth_builder(self.client.put(&get_url).json(&create_body), &endpoint.api_key)
             .send()
@@ -344,11 +321,7 @@ impl QdrantMemoryStore {
 
 #[async_trait]
 impl MemoryStore for QdrantMemoryStore {
-    async fn save(
-        &self,
-        entry: &MemoryEntry,
-        embedding: Option<&[f32]>,
-    ) -> AppResult<MemoryEntry> {
+    async fn save(&self, entry: &MemoryEntry) -> AppResult<MemoryEntry> {
         let palace_id = entry.palace_id.trim();
         if palace_id.is_empty() {
             return Err(AppError::InvalidInput(
@@ -391,11 +364,7 @@ impl MemoryStore for QdrantMemoryStore {
             },
         };
 
-        let dim = embedding
-            .filter(|v| !v.is_empty())
-            .map(|v| v.len())
-            .unwrap_or_else(|| endpoint.embedding_dim.max(1) as usize);
-        self.ensure_collection(&endpoint, &collection, dim).await?;
+        self.ensure_collection(&endpoint, &collection).await?;
 
         let point_id = entry_id_to_qdrant_point_id(&saved.id);
         let payload = json!({
@@ -404,24 +373,8 @@ impl MemoryStore for QdrantMemoryStore {
             "message_id": saved.message_id, "created_at": saved.created_at,
         });
         let points = format!("{}/collections/{collection}/points", endpoint.base_url.trim().trim_end_matches('/'));
-        let vector = embedding.filter(|values| !values.is_empty());
-        let existing = if vector.is_none() {
-            let status = self.auth_builder(self.client.get(format!("{points}/{point_id}"))
-                .query(&[("with_payload",false),("with_vector",false)]), &endpoint.api_key)
-                .send().await.map_err(|err| AppError::Gateway(format!("Qdrant lookup failed: {err}")))?.status();
-            match status.as_u16() {
-                200 => true,
-                404 => false,
-                code => return Err(AppError::Gateway(format!("Qdrant lookup returned HTTP {code}"))),
-            }
-        } else { false };
-        let request = if existing {
-            self.client.put(format!("{points}/payload?wait=true")).json(&json!({"points":[point_id],"payload":payload}))
-        } else {
-            let values = match vector { Some(values) => json!(values), None => json!({}) };
-            let point = json!({"id":point_id,"payload":payload,"vector":values});
-            self.client.put(format!("{points}?wait=true")).json(&QdrantUpsertBody { points:vec![point] })
-        };
+        let point = json!({"id":point_id,"payload":payload,"vector":{}});
+        let request = self.client.put(format!("{points}?wait=true")).json(&QdrantUpsertBody { points:vec![point] });
         let resp=self.auth_builder(request,&endpoint.api_key).send().await
             .map_err(|err| AppError::Gateway(format!("Qdrant save failed: {err}")))?;
         if !resp.status().is_success() {
@@ -439,65 +392,13 @@ impl MemoryStore for QdrantMemoryStore {
         &self,
         palace_id: &str,
         query: &str,
-        query_vec: Option<&[f32]>,
         room: Option<&str>,
         limit: usize,
     ) -> AppResult<Vec<MemorySearchHit>> {
         if limit == 0 {
             return Ok(Vec::new());
         }
-        if let Some(vec) = query_vec.filter(|v| !v.is_empty()) {
-            let endpoint = (self.resolve_endpoint)(palace_id)?;
-            let collection = qdrant_collection_name(palace_id)?;
-            let base = endpoint.base_url.trim().trim_end_matches('/');
-            let url = format!("{base}/collections/{collection}/points/search");
-            let mut body = json!({
-                "vector": vec,
-                "limit": limit,
-                "with_payload": true
-            });
-            if let Some(clean_room) = room.map(str::trim).filter(|r| !r.is_empty()) {
-                body["filter"] = json!({
-                    "must": [{ "key": "room", "match": { "value": clean_room } }]
-                });
-            }
-            let resp = self
-                .auth_builder(self.client.post(&url).json(&body), &endpoint.api_key)
-                .send()
-                .await
-                .map_err(|e| AppError::Gateway(format!("Qdrant search failed: {e}")))?;
-            if resp.status().as_u16() == 404 {
-                return Ok(Vec::new());
-            }
-            if !resp.status().is_success() {
-                let status = resp.status().as_u16();
-                let text = resp.text().await.unwrap_or_else(|_| String::new());
-                return Err(AppError::Gateway(format!(
-                    "Qdrant search returned HTTP {status}: {text}"
-                )));
-            }
-            let parsed: QdrantSearchResponse = resp
-                .json()
-                .await
-                .map_err(|e| AppError::Gateway(format!("Invalid Qdrant search JSON: {e}")))?;
-            let hits = parsed
-                .result
-                .into_iter()
-                .filter_map(|pt| {
-                    let entry = pt.payload.as_ref().and_then(|p| payload_to_entry(palace_id, p))?;
-                    let tokens = estimate_tokens(&entry.content) as usize;
-                    Some(MemorySearchHit {
-                        entry,
-                        score: pt.score,
-                        tokens,
-                        vec: Vec::new(),
-                    })
-                })
-                .collect();
-            return Ok(hits);
-        }
-
-        // Keyword-only fallback via scroll + lexical overlap scoring
+        // Keyword search: scroll the palace's payloads and score lexical overlap.
         let entries = self.scroll_entries(palace_id, room, 500).await?;
         let mut hits: Vec<MemorySearchHit> = entries
             .into_iter()
@@ -511,7 +412,6 @@ impl MemoryStore for QdrantMemoryStore {
                     entry,
                     score,
                     tokens,
-                    vec: Vec::new(),
                 })
             })
             .collect();
@@ -631,7 +531,7 @@ impl MemoryStore for QdrantMemoryStore {
             }
             let mut copy = item.clone();
             copy.palace_id = palace_id.to_string();
-            let _saved = self.save(&copy, None).await?;
+            let _saved = self.save(&copy).await?;
             count += 1;
         }
         Ok(count)
@@ -654,7 +554,7 @@ mod tests {
     // its production code unchanged (AGENTS.md protocol-peer exception).
     #[derive(Default)]
     struct QdrantPeerState {
-        collections: HashMap<String, Vec<(String, Vec<f32>, Value)>>,
+        collections: HashMap<String, Vec<(String, Value)>>,
         seen_api_keys: Vec<String>,
     }
 
@@ -743,13 +643,6 @@ mod tests {
         addr
     }
 
-    fn cosine(a: &[f32], b: &[f32]) -> f32 {
-        let dot: f32 = a.iter().zip(b.iter()).map(|(x, y)| x * y).sum();
-        let na: f32 = a.iter().map(|x| x * x).sum::<f32>().sqrt();
-        let nb: f32 = b.iter().map(|x| x * x).sum::<f32>().sqrt();
-        if na * nb <= 1e-8 { 0.0 } else { dot / (na * nb) }
-    }
-
     fn matches_filter(payload: &Value, filter: Option<&Value>) -> bool {
         let Some(must) = filter.and_then(|f| f.get("must")).and_then(Value::as_array) else {
             return true;
@@ -801,42 +694,12 @@ mod tests {
             if let Some(pts) = json_body.get("points").and_then(Value::as_array) {
                 for pt in pts {
                     let id = pt.get("id").and_then(Value::as_str).unwrap_or("").to_string();
-                    let vec: Vec<f32> = pt
-                        .get("vector")
-                        .and_then(Value::as_array)
-                        .map(|arr| arr.iter().filter_map(|v| v.as_f64().map(|f| f as f32)).collect())
-                        .unwrap_or_default();
                     let payload = pt.get("payload").cloned().unwrap_or(Value::Null);
-                    points_store.retain(|(existing_id, _, _)| existing_id != &id);
-                    points_store.push((id, vec, payload));
+                    points_store.retain(|(existing_id, _)| existing_id != &id);
+                    points_store.push((id, payload));
                 }
             }
             return ("200 OK", r#"{"status":"ok","result":{"status":"completed"}}"#.to_string());
-        }
-
-        if segs.len() == 4 && segs[2] == "points" && segs[3] == "search" && method == "POST" {
-            let Some(points_store) = st.collections.get(&col) else {
-                return ("404 Not Found", "{}".to_string());
-            };
-            let qvec: Vec<f32> = json_body
-                .get("vector")
-                .and_then(Value::as_array)
-                .map(|arr| arr.iter().filter_map(|v| v.as_f64().map(|f| f as f32)).collect())
-                .unwrap_or_default();
-            let filter = json_body.get("filter");
-            let limit = json_body.get("limit").and_then(Value::as_u64).unwrap_or(10) as usize;
-            let mut scored: Vec<(f32, Value)> = points_store
-                .iter()
-                .filter(|(_, _, payload)| matches_filter(payload, filter))
-                .map(|(_, vec, payload)| (cosine(&qvec, vec), payload.clone()))
-                .collect();
-            scored.sort_by(|a, b| b.0.total_cmp(&a.0));
-            scored.truncate(limit);
-            let result: Vec<Value> = scored
-                .into_iter()
-                .map(|(score, payload)| json!({ "score": score, "payload": payload }))
-                .collect();
-            return ("200 OK", json!({ "result": result }).to_string());
         }
 
         if segs.len() == 4 && segs[2] == "points" && segs[3] == "scroll" && method == "POST" {
@@ -847,9 +710,9 @@ mod tests {
             let limit = json_body.get("limit").and_then(Value::as_u64).unwrap_or(100) as usize;
             let result_points: Vec<Value> = points_store
                 .iter()
-                .filter(|(_, _, payload)| matches_filter(payload, filter))
+                .filter(|(_, payload)| matches_filter(payload, filter))
                 .take(limit)
-                .map(|(_, _, payload)| json!({ "payload": payload }))
+                .map(|(_, payload)| json!({ "payload": payload }))
                 .collect();
             return ("200 OK", json!({ "result": { "points": result_points } }).to_string());
         }
@@ -864,9 +727,9 @@ mod tests {
                     .filter_map(Value::as_str)
                     .map(ToString::to_string)
                     .collect();
-                points_store.retain(|(id, _, _)| !id_set.contains(id));
+                points_store.retain(|(id, _)| !id_set.contains(id));
             } else if let Some(filter) = json_body.get("filter") {
-                points_store.retain(|(_, _, payload)| !matches_filter(payload, Some(filter)));
+                points_store.retain(|(_, payload)| !matches_filter(payload, Some(filter)));
             }
             return ("200 OK", r#"{"status":"ok","result":{"status":"completed"}}"#.to_string());
         }
@@ -882,7 +745,6 @@ mod tests {
         let store = QdrantMemoryStore::single(
             format!("http://{addr}"),
             Some(Secret::new("qdrant-key-42")),
-            3,
         )
         .expect("create qdrant store");
 
@@ -899,7 +761,6 @@ mod tests {
                     message_id: Some("msg-1".to_string()),
                     created_at: "2026-12-01T00:00:00Z".to_string(),
                 },
-                Some(&[1.0, 0.0, 0.0]),
             )
             .await
             .expect("save auto_a");
@@ -916,7 +777,6 @@ mod tests {
                     message_id: Some("msg-2".to_string()),
                     created_at: "2026-12-01T00:01:00Z".to_string(),
                 },
-                Some(&[0.0, 1.0, 0.0]),
             )
             .await
             .expect("save explicit_a");
@@ -933,7 +793,6 @@ mod tests {
                     message_id: None,
                     created_at: "2026-12-01T00:02:00Z".to_string(),
                 },
-                Some(&[0.0, 0.0, 1.0]),
             )
             .await
             .expect("save beta");
@@ -948,7 +807,7 @@ mod tests {
 
         // Verify collection isolation: searching palace-alpha never returns palace-beta
         let alpha_hits = store
-            .search("palace-alpha", "TypeScript", Some(&[0.0, 1.0, 0.0]), Some("prefs"), 5)
+            .search("palace-alpha", "TypeScript", Some("prefs"), 5)
             .await
             .expect("search alpha");
         assert_eq!(alpha_hits.len(), 1);

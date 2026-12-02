@@ -630,7 +630,6 @@ mod tests {
         async fn save(
             &self,
             _entry: &MemoryEntry,
-            _embedding: Option<&[f32]>,
         ) -> AppResult<MemoryEntry> {
             unreachable!()
         }
@@ -638,7 +637,6 @@ mod tests {
             &self,
             _palace_id: &str,
             _query: &str,
-            _query_vec: Option<&[f32]>,
             _room: Option<&str>,
             _limit: usize,
         ) -> AppResult<Vec<MemorySearchHit>> {

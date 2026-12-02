@@ -618,7 +618,7 @@ async fn f4b_and_p1_fetch_ref_isolation_and_tainted_remember_confirmation() {
     // --- F4b: Tainted remember confirmation (same run + later run in same conversation) ---
     let (palace_status, palace_body) = post_cmd(port, &host, &origin, &auth, json!({
         "cmd": "save_palace",
-        "args": { "palace": { "id": "pal-f4b", "name": "F4b", "backend": "embedded_sqlite", "externalUrl": null, "externalApiKey": null, "hasExternalApiKey": false, "embeddingModel": "text-embedding-3-small", "embeddingDim": 1536, "chunkSize": 800, "chunkOverlap": 120, "keywordOnly": true, "updatedAt": "" } }
+        "args": { "palace": { "id": "pal-f4b", "name": "F4b", "backend": "embedded_sqlite", "externalUrl": null, "externalApiKey": null, "hasExternalApiKey": false, "chunkSize": 800, "chunkOverlap": 120, "updatedAt": "" } }
     })).await;
     assert_eq!(palace_status, 200, "save palace: {palace_body}");
     let (_, conv_f) = post_cmd(port, &host, &origin, &auth, json!({ "cmd": "create_conversation", "args": { "title": "F4b", "activeModel": kernel::DEFAULT_MODEL_ID, "skillId": null } })).await;

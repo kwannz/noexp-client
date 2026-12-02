@@ -16,7 +16,6 @@ use kernel::{
     Secret,
 };
 
-const RRF_K: f32 = 60.0;
 const DEFAULT_ROOM: &str = "general";
 
 /// Safe, deterministic filename stem for a palace ID (prevents path traversal).
@@ -43,51 +42,6 @@ pub fn sanitize_palace_file_stem(palace_id: &str) -> AppResult<String> {
         )));
     }
     Ok(cleaned)
-}
-
-/// Encodes a float32 embedding slice into little-endian bytes with zero `unsafe`.
-pub fn encode_embedding_le(vec: &[f32]) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(vec.len() * 4);
-    for &val in vec {
-        bytes.extend_from_slice(&val.to_le_bytes());
-    }
-    bytes
-}
-
-/// Decodes little-endian float32 embedding bytes with zero `unsafe`.
-pub fn decode_embedding_le(bytes: &[u8]) -> AppResult<Vec<f32>> {
-    if !bytes.len().is_multiple_of(4) {
-        return Err(AppError::Storage(format!(
-            "Corrupt embedding blob length: {} bytes (must be multiple of 4)",
-            bytes.len()
-        )));
-    }
-    let mut out = Vec::with_capacity(bytes.len() / 4);
-    for &arr in bytes.as_chunks::<4>().0 {
-        out.push(f32::from_le_bytes(arr));
-    }
-    Ok(out)
-}
-
-/// Computes cosine similarity clamped to `[0.0, 1.0]`.
-pub fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
-    if a.is_empty() || a.len() != b.len() {
-        return 0.0;
-    }
-    let mut dot = 0.0_f32;
-    let mut norm_a = 0.0_f32;
-    let mut norm_b = 0.0_f32;
-    for (&x, &y) in a.iter().zip(b.iter()) {
-        dot += x * y;
-        norm_a += x * x;
-        norm_b += y * y;
-    }
-    let denom = norm_a.sqrt() * norm_b.sqrt();
-    if denom <= 1e-8 || !denom.is_finite() {
-        0.0
-    } else {
-        (dot / denom).clamp(0.0, 1.0)
-    }
 }
 
 fn source_to_str(source: MemorySource) -> &'static str {
@@ -134,8 +88,7 @@ fn init_palace_schema(conn: &Connection) -> AppResult<()> {
              source TEXT NOT NULL,
              conversation_id TEXT,
              message_id TEXT,
-             created_at TEXT NOT NULL,
-             embedding BLOB
+             created_at TEXT NOT NULL
          );
          CREATE INDEX IF NOT EXISTS idx_memories_room ON memories(room);
          CREATE INDEX IF NOT EXISTS idx_memories_conv_source ON memories(conversation_id, source);
@@ -242,7 +195,7 @@ impl EmbeddedSqliteMemoryStore {
         if let Some(fts_query) = build_fts5_match_query(clean_query) {
             let sql = if clean_room.is_some() {
                 "SELECT m.id, m.palace_id, m.room, m.content, m.source,
-                        m.conversation_id, m.message_id, m.created_at, m.embedding,
+                        m.conversation_id, m.message_id, m.created_at,
                         bm25(memories_fts) AS rank_score
                  FROM memories_fts
                  JOIN memories m ON m.id = memories_fts.id
@@ -251,7 +204,7 @@ impl EmbeddedSqliteMemoryStore {
                  LIMIT ?3"
             } else {
                 "SELECT m.id, m.palace_id, m.room, m.content, m.source,
-                        m.conversation_id, m.message_id, m.created_at, m.embedding,
+                        m.conversation_id, m.message_id, m.created_at,
                         bm25(memories_fts) AS rank_score
                  FROM memories_fts
                  JOIN memories m ON m.id = memories_fts.id
@@ -260,7 +213,7 @@ impl EmbeddedSqliteMemoryStore {
                  LIMIT ?2"
             };
             let mut stmt = conn.prepare(sql).db()?;
-            let map_row = |row: &rusqlite::Row<'_>| -> rusqlite::Result<(MemoryEntry, Option<Vec<u8>>, f64)> {
+            let map_row = |row: &rusqlite::Row<'_>| -> rusqlite::Result<(MemoryEntry, f64)> {
                 let source_raw: String = row.get(4)?;
                 let entry = MemoryEntry {
                     id: row.get(0)?,
@@ -272,9 +225,8 @@ impl EmbeddedSqliteMemoryStore {
                     message_id: row.get(6)?,
                     created_at: row.get(7)?,
                 };
-                let emb: Option<Vec<u8>> = row.get(8)?;
-                let bm25_val: f64 = row.get(9)?;
-                Ok((entry, emb, bm25_val))
+                let bm25_val: f64 = row.get(8)?;
+                Ok((entry, bm25_val))
             };
             let rows = if let Some(r) = clean_room {
                 stmt.query_map(params![fts_query, r, limit as i64], map_row)
@@ -287,12 +239,8 @@ impl EmbeddedSqliteMemoryStore {
                     .collect::<Result<Vec<_>, _>>()
                     .db()?
             };
-            for (entry, emb_bytes, bm25_val) in rows {
+            for (entry, bm25_val) in rows {
                 if seen.insert(entry.id.clone()) {
-                    let vec = match emb_bytes {
-                        Some(ref b) if !b.is_empty() => decode_embedding_le(b)?,
-                        _ => Vec::new(),
-                    };
                     let tokens = estimate_tokens(&entry.content) as usize;
                     // BM25 in SQLite FTS5 is lower-is-better (often negative); invert into positive relevance
                     let score = 1.0_f32 / (1.0_f32 + (bm25_val.abs() as f32));
@@ -300,7 +248,6 @@ impl EmbeddedSqliteMemoryStore {
                         entry,
                         score,
                         tokens,
-                        vec,
                     });
                 }
             }
@@ -311,22 +258,22 @@ impl EmbeddedSqliteMemoryStore {
             let remaining = limit - hits.len();
             let like_pattern = format!("%{}%", clean_query);
             let sql = if clean_room.is_some() {
-                "SELECT id, palace_id, room, content, source, conversation_id, message_id, created_at, embedding
+                "SELECT id, palace_id, room, content, source, conversation_id, message_id, created_at
                  FROM memories
                  WHERE room = ?1 AND (content LIKE ?2 OR room LIKE ?2)
                  ORDER BY created_at DESC
                  LIMIT ?3"
             } else {
-                "SELECT id, palace_id, room, content, source, conversation_id, message_id, created_at, embedding
+                "SELECT id, palace_id, room, content, source, conversation_id, message_id, created_at
                  FROM memories
                  WHERE content LIKE ?1 OR room LIKE ?1
                  ORDER BY created_at DESC
                  LIMIT ?2"
             };
             let mut stmt = conn.prepare(sql).db()?;
-            let map_row = |row: &rusqlite::Row<'_>| -> rusqlite::Result<(MemoryEntry, Option<Vec<u8>>)> {
+            let map_row = |row: &rusqlite::Row<'_>| -> rusqlite::Result<MemoryEntry> {
                 let source_raw: String = row.get(4)?;
-                let entry = MemoryEntry {
+                Ok(MemoryEntry {
                     id: row.get(0)?,
                     palace_id: row.get(1)?,
                     room: row.get(2)?,
@@ -335,9 +282,7 @@ impl EmbeddedSqliteMemoryStore {
                     conversation_id: row.get(5)?,
                     message_id: row.get(6)?,
                     created_at: row.get(7)?,
-                };
-                let emb: Option<Vec<u8>> = row.get(8)?;
-                Ok((entry, emb))
+                })
             };
             let rows = if let Some(r) = clean_room {
                 stmt.query_map(params![r, like_pattern, remaining as i64], map_row)
@@ -350,18 +295,13 @@ impl EmbeddedSqliteMemoryStore {
                     .collect::<Result<Vec<_>, _>>()
                     .db()?
             };
-            for (entry, emb_bytes) in rows {
+            for entry in rows {
                 if seen.insert(entry.id.clone()) {
-                    let vec = match emb_bytes {
-                        Some(ref b) if !b.is_empty() => decode_embedding_le(b)?,
-                        _ => Vec::new(),
-                    };
                     let tokens = estimate_tokens(&entry.content) as usize;
                     hits.push(MemorySearchHit {
                         entry,
                         score: 0.4,
                         tokens,
-                        vec,
                     });
                 }
             }
@@ -369,131 +309,11 @@ impl EmbeddedSqliteMemoryStore {
 
         Ok(hits)
     }
-
-    fn vector_search_sync(
-        conn: &Connection,
-        query_vec: &[f32],
-        room: Option<&str>,
-        limit: usize,
-    ) -> AppResult<Vec<MemorySearchHit>> {
-        if query_vec.is_empty() || limit == 0 {
-            return Ok(Vec::new());
-        }
-        let clean_room = room.map(str::trim).filter(|r| !r.is_empty());
-        let sql = if clean_room.is_some() {
-            "SELECT id, palace_id, room, content, source, conversation_id, message_id, created_at, embedding
-             FROM memories
-             WHERE embedding IS NOT NULL AND length(embedding) > 0 AND room = ?1"
-        } else {
-            "SELECT id, palace_id, room, content, source, conversation_id, message_id, created_at, embedding
-             FROM memories
-             WHERE embedding IS NOT NULL AND length(embedding) > 0"
-        };
-        let mut stmt = conn.prepare(sql).db()?;
-        let map_row = |row: &rusqlite::Row<'_>| -> rusqlite::Result<(MemoryEntry, Vec<u8>)> {
-            let source_raw: String = row.get(4)?;
-            let entry = MemoryEntry {
-                id: row.get(0)?,
-                palace_id: row.get(1)?,
-                room: row.get(2)?,
-                content: row.get(3)?,
-                source: parse_source(&source_raw),
-                conversation_id: row.get(5)?,
-                message_id: row.get(6)?,
-                created_at: row.get(7)?,
-            };
-            let emb: Vec<u8> = row.get(8)?;
-            Ok((entry, emb))
-        };
-        let rows = if let Some(r) = clean_room {
-            stmt.query_map(params![r], map_row)
-                .db()?
-                .collect::<Result<Vec<_>, _>>()
-                .db()?
-        } else {
-            stmt.query_map([], map_row)
-                .db()?
-                .collect::<Result<Vec<_>, _>>()
-                .db()?
-        };
-
-        let mut scored = Vec::new();
-        for (entry, emb_bytes) in rows {
-            let vec = decode_embedding_le(&emb_bytes)?;
-            let sim = cosine_similarity(query_vec, &vec);
-            if sim > 0.0 {
-                let tokens = estimate_tokens(&entry.content) as usize;
-                scored.push(MemorySearchHit {
-                    entry,
-                    score: sim,
-                    tokens,
-                    vec,
-                });
-            }
-        }
-        scored.sort_by(|a, b| {
-            b.score
-                .total_cmp(&a.score)
-                .then_with(|| a.entry.id.cmp(&b.entry.id))
-        });
-        scored.truncate(limit);
-        Ok(scored)
-    }
-
-    fn fuse_rrf_local(
-        keyword_hits: Vec<MemorySearchHit>,
-        vector_hits: Vec<MemorySearchHit>,
-        limit: usize,
-    ) -> Vec<MemorySearchHit> {
-        if vector_hits.is_empty() {
-            let mut out = keyword_hits;
-            out.truncate(limit);
-            return out;
-        }
-        if keyword_hits.is_empty() {
-            let mut out = vector_hits;
-            out.truncate(limit);
-            return out;
-        }
-        let mut combined: HashMap<String, (MemorySearchHit, f32)> = HashMap::new();
-        for list in [keyword_hits, vector_hits] {
-            for (idx, hit) in list.into_iter().enumerate() {
-                let contrib = 1.0_f32 / (RRF_K + (idx as f32) + 1.0_f32);
-                combined
-                    .entry(hit.entry.id.clone())
-                    .and_modify(|(existing, total)| {
-                        *total += contrib;
-                        if existing.vec.is_empty() && !hit.vec.is_empty() {
-                            existing.vec = hit.vec.clone();
-                        }
-                    })
-                    .or_insert((hit, contrib));
-            }
-        }
-        let mut ranked: Vec<MemorySearchHit> = combined
-            .into_values()
-            .map(|(mut hit, score)| {
-                hit.score = score;
-                hit
-            })
-            .collect();
-        ranked.sort_by(|a, b| {
-            b.score
-                .total_cmp(&a.score)
-                .then_with(|| a.entry.id.cmp(&b.entry.id))
-        });
-        ranked.truncate(limit);
-        ranked
-    }
 }
 
 #[async_trait]
 impl MemoryStore for EmbeddedSqliteMemoryStore {
-    async fn save(
-        &self,
-        entry: &MemoryEntry,
-        embedding: Option<&[f32]>,
-    ) -> AppResult<MemoryEntry> {
+    async fn save(&self, entry: &MemoryEntry) -> AppResult<MemoryEntry> {
         let palace_id = entry.palace_id.trim();
         if palace_id.is_empty() {
             return Err(AppError::InvalidInput(
@@ -538,10 +358,6 @@ impl MemoryStore for EmbeddedSqliteMemoryStore {
                 entry.created_at.trim().to_string()
             },
         };
-        let emb_blob = embedding
-            .filter(|v| !v.is_empty())
-            .map(encode_embedding_le);
-
         let conn_arc = self.open_palace_conn(palace_id)?;
         let mut conn = conn_arc
             .lock()
@@ -549,12 +365,11 @@ impl MemoryStore for EmbeddedSqliteMemoryStore {
         let tx = conn.transaction().db()?;
         tx.execute(
             "INSERT INTO memories (
-                id, palace_id, room, content, source, conversation_id, message_id, created_at, embedding
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                id, palace_id, room, content, source, conversation_id, message_id, created_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
              ON CONFLICT(id) DO UPDATE SET palace_id=excluded.palace_id, room=excluded.room,
                  content=excluded.content, source=excluded.source, conversation_id=excluded.conversation_id,
-                 message_id=excluded.message_id, created_at=excluded.created_at,
-                 embedding=COALESCE(excluded.embedding, memories.embedding)",
+                 message_id=excluded.message_id, created_at=excluded.created_at",
             params![
                 saved.id,
                 saved.palace_id,
@@ -564,7 +379,6 @@ impl MemoryStore for EmbeddedSqliteMemoryStore {
                 saved.conversation_id,
                 saved.message_id,
                 saved.created_at,
-                emb_blob,
             ],
         )
         .db()?;
@@ -583,7 +397,6 @@ impl MemoryStore for EmbeddedSqliteMemoryStore {
         &self,
         palace_id: &str,
         query: &str,
-        query_vec: Option<&[f32]>,
         room: Option<&str>,
         limit: usize,
     ) -> AppResult<Vec<MemorySearchHit>> {
@@ -598,13 +411,7 @@ impl MemoryStore for EmbeddedSqliteMemoryStore {
         let conn = conn_arc
             .lock()
             .map_err(|e| AppError::Storage(format!("Palace DB lock poisoned: {e}")))?;
-        let fetch_limit = limit.saturating_mul(2).max(limit);
-        let keyword_hits = Self::keyword_search_sync(&conn, query, room, fetch_limit)?;
-        let vector_hits = match query_vec {
-            Some(v) if !v.is_empty() => Self::vector_search_sync(&conn, v, room, fetch_limit)?,
-            _ => Vec::new(),
-        };
-        Ok(Self::fuse_rrf_local(keyword_hits, vector_hits, limit))
+        Self::keyword_search_sync(&conn, query, room, limit)
     }
 
     async fn list(
@@ -742,7 +549,7 @@ impl MemoryStore for EmbeddedSqliteMemoryStore {
             if normalized.content.trim().is_empty() {
                 continue;
             }
-            let _saved = self.save(&normalized, None).await?;
+            let _saved = self.save(&normalized).await?;
             imported += 1;
         }
         Ok(imported)

@@ -61,10 +61,8 @@ pub(crate) fn parse_control_state(raw: &str) -> BrowserControlState {
 
 fn row_to_palace(row: &Row<'_>) -> rusqlite::Result<PalaceConfig> {
     let backend_raw: String = row.get(2)?;
-    let dim: i64 = row.get(5)?;
-    let chunk_size: i64 = row.get(6)?;
-    let chunk_overlap: i64 = row.get(7)?;
-    let keyword_only: i64 = row.get(8)?;
+    let chunk_size: i64 = row.get(4)?;
+    let chunk_overlap: i64 = row.get(5)?;
     Ok(PalaceConfig {
         id: row.get(0)?,
         name: row.get(1)?,
@@ -72,12 +70,9 @@ fn row_to_palace(row: &Row<'_>) -> rusqlite::Result<PalaceConfig> {
         external_url: row.get(3)?,
         external_api_key: None,
         has_external_api_key: false,
-        embedding_model: row.get(4)?,
-        embedding_dim: dim.max(0) as u32,
         chunk_size: chunk_size.max(64) as u32,
         chunk_overlap: chunk_overlap.max(0) as u32,
-        keyword_only: keyword_only != 0,
-        updated_at: row.get(9)?,
+        updated_at: row.get(6)?,
     })
 }
 
@@ -86,8 +81,7 @@ impl SqliteStore {
         let conn = self.lock_conn()?;
         let mut stmt = conn
             .prepare(
-                "SELECT id, name, backend, external_url, embedding_model, embedding_dim,
-                        chunk_size, chunk_overlap, keyword_only, updated_at
+                "SELECT id, name, backend, external_url, chunk_size, chunk_overlap, updated_at
                  FROM palaces ORDER BY updated_at DESC, name ASC",
             )
             .db()?;
@@ -102,8 +96,7 @@ impl SqliteStore {
     pub fn get_palace(&self, palace_id: &str) -> AppResult<PalaceConfig> {
         let conn = self.lock_conn()?;
         conn.query_row(
-            "SELECT id, name, backend, external_url, embedding_model, embedding_dim,
-                    chunk_size, chunk_overlap, keyword_only, updated_at
+            "SELECT id, name, backend, external_url, chunk_size, chunk_overlap, updated_at
              FROM palaces WHERE id = ?1",
             params![palace_id],
             row_to_palace,
@@ -119,9 +112,6 @@ impl SqliteStore {
             return Err(AppError::InvalidInput(
                 "Palace name cannot be empty".to_string(),
             ));
-        }
-        if !palace.keyword_only {
-            return Err(AppError::InvalidInput("NOEXP memory uses keyword search. Save the palace in keyword mode.".into()));
         }
         let id = if palace.id.trim().is_empty() {
             Uuid::new_v4().to_string()
@@ -140,37 +130,25 @@ impl SqliteStore {
                 .map(ToString::to_string),
             external_api_key: None,
             has_external_api_key: palace.has_external_api_key,
-            embedding_model: String::new(),
-            embedding_dim: if palace.embedding_dim == 0 {
-                1536
-            } else {
-                palace.embedding_dim
-            },
             chunk_size: palace.chunk_size.max(64),
             chunk_overlap: palace.chunk_overlap,
-            keyword_only: palace.keyword_only,
             updated_at: Utc::now().to_rfc3339(),
         };
         let conn = self.lock_conn()?;
         conn.execute(
             "INSERT INTO palaces (
-                id, name, backend, external_url, embedding_model, embedding_dim,
-                chunk_size, chunk_overlap, keyword_only, updated_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                id, name, backend, external_url, chunk_size, chunk_overlap, updated_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
              ON CONFLICT(id) DO UPDATE SET name=excluded.name, backend=excluded.backend,
-                 external_url=excluded.external_url, embedding_dim=excluded.embedding_dim,
-                 chunk_size=excluded.chunk_size, chunk_overlap=excluded.chunk_overlap,
-                 keyword_only=excluded.keyword_only, updated_at=excluded.updated_at",
+                 external_url=excluded.external_url, chunk_size=excluded.chunk_size,
+                 chunk_overlap=excluded.chunk_overlap, updated_at=excluded.updated_at",
             params![
                 saved.id,
                 saved.name,
                 backend_to_str(saved.backend),
                 saved.external_url,
-                saved.embedding_model,
-                i64::from(saved.embedding_dim),
                 i64::from(saved.chunk_size),
                 i64::from(saved.chunk_overlap),
-                if saved.keyword_only { 1_i64 } else { 0_i64 },
                 saved.updated_at,
             ],
         )

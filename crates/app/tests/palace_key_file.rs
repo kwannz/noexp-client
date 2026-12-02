@@ -82,11 +82,8 @@ fn creating_a_qdrant_palace_writes_a_0600_key_file_and_nothing_into_the_single_s
             external_url: Some("http://127.0.0.1:9".into()),
             external_api_key: Some(PALACE_KEY.into()),
             has_external_api_key: false,
-            embedding_model: "text-embedding-3-small".into(),
-            embedding_dim: 8,
             chunk_size: 800,
             chunk_overlap: 120,
-            keyword_only: true,
             updated_at: String::new(),
         })
         .expect("save palace");

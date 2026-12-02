@@ -221,7 +221,7 @@ pub async fn execute_remember_tool(
         created_at: Utc::now().to_rfc3339(),
     };
 
-    let saved = ctx.store.save(&entry, None).await?;
+    let saved = ctx.store.save(&entry).await?;
     ctx.sink.emit(RunEvent::MemoryRemembered(
         MemoryRememberedPayload {
             conversation_id: ctx.conversation_id.to_string(),
@@ -261,7 +261,6 @@ mod tests {
         async fn save(
             &self,
             entry: &MemoryEntry,
-            _embedding: Option<&[f32]>,
         ) -> AppResult<MemoryEntry> {
             let mut map = self.palaces.lock().expect("lock");
             let list = map.entry(entry.palace_id.clone()).or_default();
@@ -274,7 +273,6 @@ mod tests {
             &self,
             palace_id: &str,
             query: &str,
-            _query_vec: Option<&[f32]>,
             room: Option<&str>,
             limit: usize,
         ) -> AppResult<Vec<MemorySearchHit>> {
@@ -291,7 +289,6 @@ mod tests {
                     entry: e.clone(),
                     score: 1.0,
                     tokens: estimate_tokens(&e.content) as usize,
-                    vec: Vec::new(),
                 })
                 .collect();
             hits.truncate(limit);
@@ -489,7 +486,6 @@ mod tests {
                     message_id: None,
                     created_at: "2026-12-01T00:00:00Z".to_string(),
                 },
-                None,
             )
             .await
             .unwrap();
