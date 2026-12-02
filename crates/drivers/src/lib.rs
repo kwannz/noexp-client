@@ -1,3 +1,4 @@
+mod binary_lookup;
 pub mod computer;
 pub mod ego;
 pub mod plugin_host;
@@ -6,7 +7,7 @@ pub mod terminal;
 pub mod workspace_git;
 
 pub use computer::{
-    candidate_agent_desktop_paths, compute_tree_diff, extract_opened_surfaces,
+    compute_tree_diff, extract_opened_surfaces,
     resolve_agent_desktop_binary, AgentDesktopConfig, AgentDesktopDriver, CachedSnapshot,
     DEFAULT_COMPUTER_TIMEOUT_MS, ENV_AGENT_DESKTOP_BIN, MAX_TREE_DIFF_ENTRIES,
 };

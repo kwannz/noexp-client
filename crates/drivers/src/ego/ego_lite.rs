@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
@@ -10,6 +11,7 @@ use tokio::process::Command;
 use tokio::sync::{watch, Mutex, OwnedSemaphorePermit, RwLock, Semaphore};
 use uuid::Uuid;
 
+use crate::binary_lookup::{resolve_binary, user_tool_candidates, BinarySpec};
 use crate::ego::script::build_finish_script;
 pub use crate::ego::script::{
     build_compound_script, clean_and_truncate_snapshot, summarize_snapshot,
@@ -18,7 +20,7 @@ pub use crate::ego::script::{
 #[cfg(test)]
 use crate::ego::BrowserDriver;
 use kernel::{
-    AppError, AppResult, BrowserControlState, BrowserSpaceState, BrowserSpaceStatus, ErrorClass,
+    AppError, AppResult, BrowserControlState, BrowserSpaceState, BrowserSpaceStatus,
 };
 
 pub const DEFAULT_SCRIPT_TIMEOUT_MS: u64 = 30_000;
@@ -200,71 +202,35 @@ impl Drop for EgoCleanupGuard {
     }
 }
 
-/// Builds ordered platform-aware candidate paths for `ego-browser` (macOS, Linux, Windows).
-pub fn candidate_ego_binary_paths(
-    is_windows: bool,
-    home: Option<&std::ffi::OsStr>,
-    local_app_data: Option<&std::ffi::OsStr>,
-    path_var: Option<&std::ffi::OsStr>,
-) -> Vec<PathBuf> {
-    let mut candidates = Vec::new();
-    let bin_names: &[&str] = if is_windows {
-        &["ego-browser.exe", "ego-browser.cmd", "ego-browser"]
-    } else {
-        &["ego-browser"]
-    };
-
-    if let Some(h) = home.filter(|v| !v.is_empty()) {
-        let base = PathBuf::from(h).join(".local").join("bin");
-        for name in bin_names {
-            candidates.push(base.join(name));
-        }
-    }
-
+/// User-level install directories for `ego-browser`: `~/.local/bin`, plus the
+/// `%LOCALAPPDATA%` install locations on Windows.
+fn ego_user_dirs(is_windows: bool, home: Option<&Path>, local_app_data: Option<&OsStr>) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = home.map(|h| h.join(".local").join("bin")).into_iter().collect();
     if is_windows {
         if let Some(lad) = local_app_data.filter(|v| !v.is_empty()) {
             let base = PathBuf::from(lad);
-            for sub in ["ego-browser", "Programs/ego-browser"] {
-                let dir = base.join(sub);
-                for name in bin_names {
-                    candidates.push(dir.join(name));
-                }
-            }
+            dirs.extend(["ego-browser", "Programs/ego-browser"].map(|sub| base.join(sub)));
         }
     }
-
-    if let Some(pv) = path_var {
-        for dir in std::env::split_paths(pv) {
-            if dir.as_os_str().is_empty() {
-                continue;
-            }
-            for name in bin_names {
-                candidates.push(dir.join(name));
-            }
-        }
-    }
-
-    if !is_windows {
-        candidates.push(PathBuf::from("/opt/homebrew/bin/ego-browser"));
-        candidates.push(PathBuf::from("/usr/local/bin/ego-browser"));
-    }
-
-    candidates
+    dirs
 }
 
 #[cfg(test)]
 mod cross_platform_tests {
     use std::ffi::OsStr;
-    use super::candidate_ego_binary_paths;
+    use std::path::Path;
+
+    use super::ego_user_dirs;
+    use crate::binary_lookup::user_tool_candidates;
 
     #[test]
     fn ego_binary_candidates_include_windows_userprofile_localappdata_exe_and_cmd() {
-        let win_paths = candidate_ego_binary_paths(
+        let dirs = ego_user_dirs(
             true,
-            Some(OsStr::new(r"C:\Users\Alice")),
+            Some(Path::new(r"C:\Users\Alice")),
             Some(OsStr::new(r"C:\Users\Alice\AppData\Local")),
-            Some(OsStr::new("/mock-tools-dir")),
         );
+        let win_paths = user_tool_candidates("ego-browser", true, &dirs, Some(OsStr::new("/tools-dir")));
         let rendered: Vec<String> = win_paths
             .iter()
             .map(|p| p.to_string_lossy().replace('\\', "/"))
@@ -272,7 +238,7 @@ mod cross_platform_tests {
         assert!(rendered.iter().any(|p| p.ends_with(".local/bin/ego-browser.exe")));
         assert!(rendered.iter().any(|p| p.ends_with(".local/bin/ego-browser.cmd")));
         assert!(rendered.iter().any(|p| p.contains("AppData/Local") && p.ends_with("ego-browser.exe")));
-        assert!(rendered.iter().any(|p| p.ends_with("/mock-tools-dir/ego-browser.exe")));
+        assert!(rendered.iter().any(|p| p.ends_with("/tools-dir/ego-browser.exe")));
     }
 
     #[test]
@@ -294,51 +260,20 @@ mod cross_platform_tests {
 }
 
 fn resolve_binary_for_config(config: &EgoLiteConfig) -> Result<PathBuf, AppError> {
-    if let Some(explicit) = &config.binary_path {
-        if explicit.is_file() {
-            return Ok(explicit.clone());
-        }
-        return Err(AppError::Browser(format!(
-            "Configured ego-browser binary does not exist: {}",
-            explicit.display()
-        )));
-    }
-
-    if let Some(env_bin) = std::env::var_os("EGO_BROWSER_BIN") {
-        let candidate = PathBuf::from(env_bin);
-        if candidate.is_file() {
-            return Ok(candidate);
-        }
-    }
-
-    let test_mode_env = kernel::test_mode()?;
-    if config.disable_auto_discovery || cfg!(test) || test_mode_env {
-        return Err(AppError::coded(
-            "BRW-050",
-            ErrorClass::UserFixable,
-            "ego-browser auto-discovery is disabled in test mode; set EGO_BROWSER_BIN explicitly",
-        ));
-    }
-
-    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
     let local_app_data = std::env::var_os("LOCALAPPDATA");
     let path_var = std::env::var_os("PATH");
-
-    for candidate in candidate_ego_binary_paths(
-        cfg!(windows),
-        home.as_deref(),
-        local_app_data.as_deref(),
-        path_var.as_deref(),
-    ) {
-        if candidate.is_file() {
-            return Ok(candidate);
-        }
-    }
-
-    Err(AppError::Browser(
-        "ego-browser binary not found (checked EGO_BROWSER_BIN, HOME/USERPROFILE/.local/bin, LOCALAPPDATA, PATH, /opt/homebrew/bin, and /usr/local/bin)"
-            .to_string(),
-    ))
+    let user_dirs = ego_user_dirs(cfg!(windows), kernel::home_dir().as_deref(), local_app_data.as_deref());
+    resolve_binary(&BinarySpec {
+        tool: "ego-browser",
+        explicit: config.binary_path.as_deref(),
+        env_var: "EGO_BROWSER_BIN",
+        discovery_disabled: config.disable_auto_discovery,
+        test_mode_block_code: Some("BRW-050"),
+        invalid_code: "BRW-001",
+        not_found_code: "BRW-001",
+        not_found_hint: "checked EGO_BROWSER_BIN, HOME/USERPROFILE/.local/bin, LOCALAPPDATA, PATH, /opt/homebrew/bin, and /usr/local/bin",
+        candidates: user_tool_candidates("ego-browser", cfg!(windows), &user_dirs, path_var.as_deref()),
+    })
 }
 
 /// Production driver backed by the locally installed `ego-browser` binary (Section 6.7).

@@ -31,14 +31,7 @@ pub fn is_unknown_host_key_error(stderr: &str) -> bool {
 
 /// Resolves the user's default `~/.ssh/known_hosts` path.
 pub fn default_known_hosts_path() -> Option<PathBuf> {
-    let home = std::env::var("HOME")
-        .ok()
-        .or_else(|| std::env::var("USERPROFILE").ok())?;
-    let trimmed = home.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    Some(PathBuf::from(trimmed).join(".ssh").join("known_hosts"))
+    Some(kernel::home_dir()?.join(".ssh").join("known_hosts"))
 }
 
 /// Scans an SSH host's public key and computes its SHA256 fingerprint without modifying `known_hosts`.

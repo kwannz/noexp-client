@@ -80,29 +80,18 @@ pub fn probe_sandbox_availability() -> SandboxAvailability {
 fn resolve_sandbox_exec_binary() -> Result<PathBuf, String> {
     #[cfg(target_os = "macos")]
     {
-        if let Some(raw) = std::env::var_os(ENV_SANDBOX_EXEC_BIN) {
-            let trimmed = raw.to_string_lossy().trim().to_string();
-            if trimmed.is_empty() {
-                return Err(format!(
-                    "{ENV_SANDBOX_EXEC_BIN} is empty; macOS sandbox-exec is unavailable"
-                ));
-            }
-            let path = PathBuf::from(&trimmed);
-            if path.is_file() {
-                return Ok(path);
-            }
-            return Err(format!(
-                "Configured sandbox-exec binary does not exist: {trimmed}"
-            ));
-        }
-        let default_path = PathBuf::from(DEFAULT_MACOS_SANDBOX_EXEC);
-        if default_path.is_file() {
-            Ok(default_path)
-        } else {
-            Err(format!(
-                "macOS sandbox-exec binary not found at {DEFAULT_MACOS_SANDBOX_EXEC}"
-            ))
-        }
+        crate::binary_lookup::resolve_binary(&crate::binary_lookup::BinarySpec {
+            tool: "sandbox-exec",
+            explicit: None,
+            env_var: ENV_SANDBOX_EXEC_BIN,
+            discovery_disabled: false,
+            test_mode_block_code: None,
+            invalid_code: "TRM-024",
+            not_found_code: "TRM-025",
+            not_found_hint: &format!("checked {DEFAULT_MACOS_SANDBOX_EXEC}"),
+            candidates: vec![PathBuf::from(DEFAULT_MACOS_SANDBOX_EXEC)],
+        })
+        .map_err(|err| err.detail().to_string())
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -137,23 +126,16 @@ fn collect_denied_read_dirs(
     workspace_canon: Option<&Path>,
     policy: &TerminalSandboxPolicy,
     default_data_dir: Option<&Path>,
+    home: &Path,
 ) -> Vec<PathBuf> {
-    let mut denied = Vec::new();
-    if let Some(home_os) = std::env::var_os("HOME") {
-        let home = canonicalize_best_effort(Path::new(&home_os));
-        denied.push(home.join(".ssh"));
-        denied.push(home.join("Library").join("Keychains"));
-        denied.push(
-            home.join("Library")
-                .join("Application Support")
-                .join("ai.noexp.workspace"),
-        );
-        denied.push(
-            home.join("Library")
-                .join("Application Support")
-                .join("ai.prism.workspace"),
-        );
-    }
+    let home = canonicalize_best_effort(home);
+    let app_support = home.join("Library").join("Application Support");
+    let mut denied = vec![
+        home.join(".ssh"),
+        home.join("Library").join("Keychains"),
+        app_support.join("ai.noexp.workspace"),
+        app_support.join("ai.prism.workspace"),
+    ];
     denied.push(PathBuf::from("/Library/Keychains"));
 
     if let Some(ref data_dir) = policy.data_dir {
@@ -211,7 +193,15 @@ pub fn build_macos_sandbox_profile(
         .as_deref()
         .map(canonicalize_best_effort);
     let temp_canon = run_temp_dir.map(canonicalize_best_effort);
-    let denied_dirs = collect_denied_read_dirs(workspace_canon.as_deref(), policy, default_data_dir);
+    let home = kernel::home_dir().ok_or_else(|| {
+        AppError::coded(
+            "TRM-026",
+            ErrorClass::UserFixable,
+            "Neither HOME nor USERPROFILE names a directory, so the sandbox cannot protect ~/.ssh, Keychains or the app data directory",
+        )
+    })?;
+    let denied_dirs =
+        collect_denied_read_dirs(workspace_canon.as_deref(), policy, default_data_dir, &home);
 
     let mut lines = vec![
         "(version 1)".to_string(),
@@ -397,5 +387,22 @@ pub fn annotate_sandbox_boundary_stderr(stderr: String) -> String {
         format!("{stderr}{suffix}\n")
     } else {
         format!("{stderr}\n{suffix}\n")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn denied_read_dirs_cover_the_given_home() {
+        let home = tempfile::tempdir().expect("home");
+        let canon_home = fs::canonicalize(home.path()).expect("canon");
+        let policy = TerminalSandboxPolicy::for_workspace(None, None, false);
+        let denied = collect_denied_read_dirs(None, &policy, None, home.path());
+        let app_support = canon_home.join("Library").join("Application Support");
+        assert!(denied.contains(&canon_home.join(".ssh")));
+        assert!(denied.contains(&canon_home.join("Library").join("Keychains")));
+        assert!(denied.contains(&app_support.join("ai.noexp.workspace")));
     }
 }

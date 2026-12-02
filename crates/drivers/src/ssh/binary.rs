@@ -8,6 +8,8 @@
 use std::ffi::OsStr;
 use std::path::PathBuf;
 
+use crate::binary_lookup::path_candidates;
+
 /// Resolves an OpenSSH tool binary (`"ssh"`, `"ssh-keyscan"`, `"ssh-keygen"`, etc.)
 /// across macOS, Linux, and Windows.
 pub fn resolve_ssh_binary(name: &str) -> String {
@@ -36,16 +38,8 @@ pub fn resolve_ssh_binary_with_env(
     };
 
     // 1. Probe PATH first so user/system overrides work across all three platforms.
-    if let Some(raw_path) = path_var {
-        for dir in std::env::split_paths(raw_path) {
-            if dir.as_os_str().is_empty() {
-                continue;
-            }
-            let candidate = dir.join(&effective_name);
-            if candidate.is_file() {
-                return candidate.to_string_lossy().into_owned();
-            }
-        }
+    if let Some(found) = path_candidates(path_var, &[&effective_name]).into_iter().find(|c| c.is_file()) {
+        return found.to_string_lossy().into_owned();
     }
 
     // 2. OS-specific canonical OpenSSH installation locations.

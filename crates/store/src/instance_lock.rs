@@ -20,17 +20,23 @@ pub struct InstanceLock {
     path: PathBuf,
 }
 
+fn data_dir_for_identifier(identifier: &str) -> PathBuf {
+    let xdg = std::env::var("XDG_DATA_HOME").ok();
+    let appdata = std::env::var("APPDATA").ok();
+    resolve_data_dir_for_identifier(identifier, kernel::home_dir().as_deref(), xdg.as_deref(), appdata.as_deref())
+}
+
 #[allow(unused_variables)]
 fn resolve_data_dir_for_identifier(
     identifier: &str,
-    home: Option<&str>,
+    home: Option<&Path>,
     xdg_data_home: Option<&str>,
     appdata: Option<&str>,
 ) -> PathBuf {
     #[cfg(target_os = "macos")]
     {
-        if let Some(h) = home.map(str::trim).filter(|s| !s.is_empty()) {
-            return PathBuf::from(h)
+        if let Some(h) = home {
+            return h
                 .join("Library")
                 .join("Application Support")
                 .join(identifier);
@@ -47,8 +53,8 @@ fn resolve_data_dir_for_identifier(
         if let Some(xdg) = xdg_data_home.map(str::trim).filter(|s| !s.is_empty()) {
             return PathBuf::from(xdg).join(identifier);
         }
-        if let Some(h) = home.map(str::trim).filter(|s| !s.is_empty()) {
-            return PathBuf::from(h)
+        if let Some(h) = home {
+            return h
                 .join(".local")
                 .join("share")
                 .join(identifier);
@@ -61,28 +67,12 @@ impl InstanceLock {
     /// Returns the default OS application data directory aligned with Tauri's `app_data_dir()`
     /// (`ai.noexp.workspace`) so zero-arg `desktop` and `server` shells share the same DB and lock.
     pub fn default_data_dir() -> PathBuf {
-        let home = std::env::var("HOME").ok();
-        let xdg = std::env::var("XDG_DATA_HOME").ok();
-        let appdata = std::env::var("APPDATA").ok();
-        resolve_data_dir_for_identifier(
-            DEFAULT_APP_IDENTIFIER,
-            home.as_deref(),
-            xdg.as_deref(),
-            appdata.as_deref(),
-        )
+        data_dir_for_identifier(DEFAULT_APP_IDENTIFIER)
     }
 
     /// Returns the legacy OS application data directory (`ai.prism.workspace`) used before A-12 rename.
     pub fn legacy_data_dir() -> PathBuf {
-        let home = std::env::var("HOME").ok();
-        let xdg = std::env::var("XDG_DATA_HOME").ok();
-        let appdata = std::env::var("APPDATA").ok();
-        resolve_data_dir_for_identifier(
-            LEGACY_APP_IDENTIFIER,
-            home.as_deref(),
-            xdg.as_deref(),
-            appdata.as_deref(),
-        )
+        data_dir_for_identifier(LEGACY_APP_IDENTIFIER)
     }
 
     /// Returns the default SQLite database path inside `default_data_dir()`.
@@ -280,7 +270,7 @@ mod tests {
 
         let resolved = resolve_data_dir_for_identifier(
             DEFAULT_APP_IDENTIFIER,
-            Some("/Users/tester"),
+            Some(Path::new("/Users/tester")),
             Some("/xdg/data"),
             Some("C:\\Users\\tester\\AppData\\Roaming"),
         );

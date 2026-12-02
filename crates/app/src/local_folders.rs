@@ -46,10 +46,8 @@ impl AppContext {
         path: Option<&str>,
     ) -> AppResult<BrowseLocalDirsResult> {
         let home = || {
-            std::env::home_dir().ok_or_else(|| {
-                AppError::InvalidInput(
-                    "The operating system did not provide a home directory".into(),
-                )
+            kernel::home_dir().ok_or_else(|| {
+                AppError::InvalidInput("Neither HOME nor USERPROFILE names a home directory".into())
             })
         };
         let requested = match path {

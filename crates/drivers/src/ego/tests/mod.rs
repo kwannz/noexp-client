@@ -173,7 +173,7 @@ mod ego_unit_tests {
             .await
             .expect_err("should fail cleanly");
 
-        assert!(matches!(err, AppError::Browser(_)));
+        assert_eq!((err.code(), err.class()), ("BRW-001", kernel::ErrorClass::UserFixable), "{err}");
 
         // Space status must be restored back to Idle after a failed execution.
         let spaces = driver.list_spaces().await.expect("list spaces");

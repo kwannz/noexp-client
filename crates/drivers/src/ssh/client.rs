@@ -36,8 +36,7 @@ pub fn default_ssh_socket_dir() -> PathBuf {
         .ok()
         .or_else(|| std::env::var("LOGNAME").ok())
         .or_else(|| std::env::var("USERNAME").ok())
-        .or_else(|| std::env::var("HOME").ok())
-        .or_else(|| std::env::var("USERPROFILE").ok())
+        .or_else(|| kernel::home_dir().map(|home| home.to_string_lossy().into_owned()))
         .unwrap_or_else(|| "local".to_string());
     let hash = fnv1a_64(identity.trim().as_bytes());
     let short_hex = format!("{hash:016x}");

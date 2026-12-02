@@ -3,7 +3,7 @@ mod protocol;
 pub mod tree_diff;
 
 pub use driver::{
-    candidate_agent_desktop_paths, resolve_agent_desktop_binary, AgentDesktopConfig,
+    resolve_agent_desktop_binary, AgentDesktopConfig,
     AgentDesktopDriver, DEFAULT_COMPUTER_TIMEOUT_MS, ENV_AGENT_DESKTOP_BIN,
 };
 pub use tree_diff::{

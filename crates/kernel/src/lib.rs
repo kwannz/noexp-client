@@ -10,7 +10,7 @@ pub mod types;
 pub mod workspace_files;
 
 pub use computer::*;
-pub use env_flag::{env_flag, test_mode};
+pub use env_flag::{env_flag, home_dir, test_mode};
 pub use error::{normalize_path_separators, AppError, AppErrorPayload, AppResult, ErrorClass};
 pub use events::{
     AskResolvedPayload, Command, ConversationTitleUpdatedPayload, ConversationWorkspaceCreatedPayload, EventSink, GatewayReportedUsage,

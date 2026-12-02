@@ -7,7 +7,6 @@
 //! - Post-action verification detecting `suspected_noop` when AX reports success with 0 UI delta
 
 use std::collections::HashMap;
-use std::ffi::OsStr;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -25,6 +24,7 @@ use crate::computer::protocol::{
     build_action_args, classify_cli_error, parse_envelope, parse_permissions_obj,
     snapshot_scope_key, CliEnvelope,
 };
+use crate::binary_lookup::{resolve_binary, user_tool_candidates, BinarySpec};
 use crate::computer::tree_diff::{compute_tree_diff, extract_opened_surfaces, CachedSnapshot};
 use kernel::{
     AppError, AppResult, ComputerActionRequest, ComputerActionResult, ComputerBounds,
@@ -67,95 +67,24 @@ impl Default for AgentDesktopConfig {
     }
 }
 
-/// Ordered platform-aware candidate paths for `agent-desktop`.
-pub fn candidate_agent_desktop_paths(
-    is_windows: bool,
-    home: Option<&OsStr>,
-    path_var: Option<&OsStr>,
-) -> Vec<PathBuf> {
-    let mut candidates = Vec::new();
-    let bin_names: &[&str] = if is_windows {
-        &["agent-desktop.exe", "agent-desktop.cmd", "agent-desktop"]
-    } else {
-        &["agent-desktop"]
-    };
-
-    if let Some(h) = home.filter(|v| !v.is_empty()) {
-        let local_bin = PathBuf::from(h).join(".local").join("bin");
-        let cargo_bin = PathBuf::from(h).join(".cargo").join("bin");
-        for dir in [local_bin, cargo_bin] {
-            for name in bin_names {
-                candidates.push(dir.join(name));
-            }
-        }
-    }
-
-    if let Some(pv) = path_var {
-        for dir in std::env::split_paths(pv) {
-            if dir.as_os_str().is_empty() {
-                continue;
-            }
-            for name in bin_names {
-                candidates.push(dir.join(name));
-            }
-        }
-    }
-
-    if !is_windows {
-        candidates.push(PathBuf::from("/opt/homebrew/bin/agent-desktop"));
-        candidates.push(PathBuf::from("/usr/local/bin/agent-desktop"));
-    }
-
-    candidates
-}
-
 /// Resolves the `agent-desktop` executable path while enforcing test-mode isolation.
 pub fn resolve_agent_desktop_binary(config: &AgentDesktopConfig) -> AppResult<PathBuf> {
-    if let Some(explicit) = &config.binary_path {
-        if explicit.is_file() {
-            return Ok(explicit.clone());
-        }
-        return Err(AppError::coded(
-            "CMP-051",
-            ErrorClass::UserFixable,
-            format!(
-                "Configured agent-desktop binary does not exist: {}",
-                explicit.display()
-            ),
-        ));
-    }
-
-    if let Some(env_bin) = std::env::var_os(ENV_AGENT_DESKTOP_BIN) {
-        let candidate = PathBuf::from(env_bin);
-        if candidate.is_file() {
-            return Ok(candidate);
-        }
-    }
-
-    let test_mode_env = kernel::test_mode()?;
-    if config.disable_auto_discovery || cfg!(test) || test_mode_env {
-        return Err(AppError::coded(
-            "CMP-050",
-            ErrorClass::UserFixable,
-            "agent-desktop auto-discovery is disabled in test mode; set AGENT_DESKTOP_BIN explicitly",
-        ));
-    }
-
-    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
+    let user_dirs: Vec<PathBuf> = kernel::home_dir()
+        .into_iter()
+        .flat_map(|home| [home.join(".local").join("bin"), home.join(".cargo").join("bin")])
+        .collect();
     let path_var = std::env::var_os("PATH");
-    for candidate in
-        candidate_agent_desktop_paths(cfg!(windows), home.as_deref(), path_var.as_deref())
-    {
-        if candidate.is_file() {
-            return Ok(candidate);
-        }
-    }
-
-    Err(AppError::coded(
-        "CMP-052",
-        ErrorClass::UserFixable,
-        "agent-desktop binary not found (install via `brew install vercel-labs/tap/agent-desktop` or set AGENT_DESKTOP_BIN)",
-    ))
+    resolve_binary(&BinarySpec {
+        tool: "agent-desktop",
+        explicit: config.binary_path.as_deref(),
+        env_var: ENV_AGENT_DESKTOP_BIN,
+        discovery_disabled: config.disable_auto_discovery,
+        test_mode_block_code: Some("CMP-050"),
+        invalid_code: "CMP-051",
+        not_found_code: "CMP-052",
+        not_found_hint: "install via `brew install vercel-labs/tap/agent-desktop` or set AGENT_DESKTOP_BIN",
+        candidates: user_tool_candidates("agent-desktop", cfg!(windows), &user_dirs, path_var.as_deref()),
+    })
 }
 
 /// Production `ComputerDriver` driving `agent-desktop` subprocesses.

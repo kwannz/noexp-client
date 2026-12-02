@@ -21,6 +21,7 @@ use tokio::process::Command;
 
 use kernel::{AppError, AppResult, ErrorClass, WorkspaceStatus};
 
+use crate::binary_lookup::path_candidates;
 use crate::terminal::strip_verbatim_prefix;
 
 pub use checkpoint::{
@@ -120,16 +121,8 @@ pub fn resolve_git_binary() -> String {
 
 pub fn resolve_git_binary_with_env(is_windows: bool, path_var: Option<&OsStr>) -> String {
     let name = if is_windows { "git.exe" } else { "git" };
-    if let Some(raw_path) = path_var {
-        for dir in std::env::split_paths(raw_path) {
-            if dir.as_os_str().is_empty() {
-                continue;
-            }
-            let candidate = dir.join(name);
-            if candidate.is_file() {
-                return candidate.to_string_lossy().into_owned();
-            }
-        }
+    if let Some(found) = path_candidates(path_var, &[name]).into_iter().find(|c| c.is_file()) {
+        return found.to_string_lossy().into_owned();
     }
     let fallbacks: &[&str] = if is_windows {
         &[
