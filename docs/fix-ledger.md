@@ -707,3 +707,12 @@ AGENTS.md 要求整个应用在系统钥匙串里只占一个条目、存全部�
 ### CTX-DESIGN-01：上下文管理调研与设计提案（D10，待批准）
 
 用户决定 D10 第二部分要求参照 pi agent 或 opencode 解决上下文管理。本项只做调研和设计，未改产品代码；提案写在 [ADR-018](integration-progress.md#adr-018)，状态为待用户批准。读代码确认的问题：一次运行内部的工具循环从不检查上下文用量；二级“工具输出裁剪”在真实会话中永远不会生效（工具结果不保存为消息节点，下一回合也看不到）；`rolling_summary` 没有写入方；有效上下文计算有三份重复；校准系数拿整次运行累加的 `prompt_tokens` 对比单次请求的估算，工具调用多的运行会把系数推高；易变块插在历史之前，破坏前缀缓存；基准 G1/G3/F5 因为 1,050,000 的窗口下填充只占约 10%，从未触发压缩而一直跳过。提案的分阶段编号为 CTX-DEAD-01、CTX-DUP-01、CTX-ACCT-01、CTX-TRIG-01、CTX-OVF-01、CTX-ITEMS-01、CTX-PRUNE-01、CTX-SUM-01、CTX-CACHE-01、CTX-UX-01、CTX-BENCH-01，批准后再登记。纯文档，没有行为变化，不需要失败测试；真机验收不适用。
+
+### FLAKY-SIDE-03（SIDE-01）：草稿超过保活上限的刷新用例偶发失败
+
+`tests/side-draft-reload-real.test.mjs` 的 "[SIDE-01] a draft longer than the keepalive limit is not lost silently on reload" 在 `92b2a2da` 全量运行中失败，单独运行 5 次 1 次失败。待查等待条件或产品竞态；修复前不计为回归，不放宽超时。
+
+### BENCH-J1-01（GATE-01）：J1 插件场景因基准脚本 `ps` 输出缓冲不足中止
+
+`7c05ca2d` 的严格基准中 J1（Demo MCP plugin）报 `spawnSync ps ENOBUFS` 未观测。原因在基准脚本调用 `ps` 时未设足够的 `maxBuffer`（机器进程多时输出超限），不是产品缺陷。修复：基准脚本改为只查询需要的进程或提高缓冲上限，并让该错误显示为脚本错误而非"未观测"。
+
