@@ -57,6 +57,8 @@ test.after(async () => {
 // error.compactionNotStopped* (CTX-025 now means what it stopped did not stop in time), reworded
 // toast.compactionWaitBeforeSend for group conversations, and added toast.compactionQueued and
 // budget.compactInstructions for the compact button's instructions field.
+// GWA-ERR-01 added error.gateway{KeyMissing,KeyInvalid,KeyDisabled,KeyExpired,AccountInactive,Balance,
+// Group,IpDenied,Billing,KeyQuota,RateLimit,Model}.* for the gateway refusal codes NET-050 to NET-061.
 test("[HOTSPOT-I18N-01] the split catalog keeps every key and every text the translator produced before the split", async () => {
   const snapshot = JSON.parse(
     await readFile(path.resolve("tests/data/i18n-catalog-snapshot.json"), "utf8"),

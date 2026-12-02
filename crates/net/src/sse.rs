@@ -135,22 +135,26 @@ async fn error_body(response: reqwest::Response) -> Option<bytes::Bytes> {
 }
 
 /// The reason an unsuccessful reply's body gives: the message of its JSON error envelope, else
-/// its text, shortened. It names overflows (CTX-OVF-01) and tells the user what the gateway said.
-fn error_body_reason(bytes: &[u8]) -> Option<String> {
-    let text = match serde_json::from_slice::<serde_json::Value>(bytes) {
-        Ok(value) => {
-            crate::protocol::extract_json_error_message(&value).unwrap_or_else(|| value.to_string())
-        }
-        Err(_) => String::from_utf8_lossy(bytes).into_owned(),
+/// its text, shortened, and the gateway refusal it names (GWA-ERR-01). The reason names overflows
+/// (CTX-OVF-01) and tells the user what the gateway said.
+fn error_body_reason(bytes: &[u8]) -> (Option<String>, Option<crate::gateway_refusal::Refusal>) {
+    let (text, refusal) = match serde_json::from_slice::<serde_json::Value>(bytes) {
+        Ok(value) => (
+            crate::protocol::extract_json_error_message(&value)
+                .unwrap_or_else(|| value.to_string()),
+            crate::gateway_refusal::recognise(&value),
+        ),
+        Err(_) => (String::from_utf8_lossy(bytes).into_owned(), None),
     };
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if text.is_empty() {
-        return None;
+        return (None, refusal);
     }
-    Some(match text.char_indices().nth(ERROR_REASON_CHARS) {
+    let text = match text.char_indices().nth(ERROR_REASON_CHARS) {
         Some((end, _)) => format!("{}...", &text[..end]),
         None => text,
-    })
+    };
+    (Some(text), refusal)
 }
 
 /// The server's `Retry-After` on an unsuccessful reply, HTTP or WebSocket upgrade alike.
@@ -163,7 +167,8 @@ pub(crate) fn reply_retry_after(headers: &reqwest::header::HeaderMap) -> Option<
 
 /// The attempt error for a gateway reply with an unsuccessful status, whichever transport got it
 /// (`what` names it, e.g. "Gateway returned HTTP"): 408, 429 and 5xx are retried after the
-/// server's `Retry-After` ([`is_retryable_status`]); an overflow is reported as one (CTX-OVF-01).
+/// server's `Retry-After` ([`is_retryable_status`]); an overflow is reported as one (CTX-OVF-01),
+/// and a refusal the gateway names gets its own code (GWA-ERR-01).
 pub(crate) fn unsuccessful_reply_error(
     what: &str,
     status_code: u16,
@@ -176,7 +181,7 @@ pub(crate) fn unsuccessful_reply_error(
         None => String::new(),
     };
     let mut detail = format!("{what} {status_code}{retry_tag}");
-    let reason = body.and_then(error_body_reason);
+    let (reason, refusal) = body.map(error_body_reason).unwrap_or((None, None));
     if let Some(reason) = &reason {
         detail.push_str(": ");
         detail.push_str(reason);
@@ -192,6 +197,18 @@ pub(crate) fn unsuccessful_reply_error(
             retryable: false,
             upstream_response_class: Some(ErrorClass::UserFixable),
             retry_after: None,
+            partial_content: String::new(),
+            partial_reasoning: String::new(),
+        };
+    }
+    if let Some(refusal) = refusal {
+        // A refusal the user must fix is not retried even on 429 (the key's used-up quota).
+        let retryable = retryable && refusal.class == ErrorClass::Transient;
+        return StreamAttemptError {
+            error: AppError::coded(refusal.code, refusal.class, detail).with_module(module_path!()),
+            retryable,
+            upstream_response_class: Some(refusal.class),
+            retry_after: retry_after.filter(|_| retryable),
             partial_content: String::new(),
             partial_reasoning: String::new(),
         };

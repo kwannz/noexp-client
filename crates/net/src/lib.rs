@@ -1,5 +1,6 @@
 pub mod account;
 pub mod catalog;
+mod gateway_refusal;
 pub mod protocol;
 pub mod qdrant;
 mod responses;

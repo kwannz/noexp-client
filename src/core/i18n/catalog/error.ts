@@ -386,4 +386,124 @@ export const errorCatalog = {
     zhCN: "请只粘贴密钥本身（NOEXP 密钥以 sk- 开头），不要带其他文字。",
     zhTW: "請只貼上金鑰本身（NOEXP 金鑰以 sk- 開頭），不要帶其他文字。",
   },
+  "error.gatewayKeyMissing.summary": {
+    en: "The gateway received no API key.",
+    zhCN: "网关没有收到 API 密钥。",
+    zhTW: "閘道沒有收到 API 金鑰。",
+  },
+  "error.gatewayKeyMissing.next": {
+    en: "Open Settings and sign in under NOEXP account, or enter an API key.",
+    zhCN: "请打开设置，在「NOEXP 账户」中登录，或填写 API 密钥。",
+    zhTW: "請打開設定，在「NOEXP 帳戶」中登入，或填寫 API 金鑰。",
+  },
+  "error.gatewayKeyInvalid.summary": {
+    en: "The gateway does not recognise this API key.",
+    zhCN: "网关不认识这个 API 密钥。",
+    zhTW: "閘道不認得這個 API 金鑰。",
+  },
+  "error.gatewayKeyInvalid.next": {
+    en: "Open Settings and sign in again under NOEXP account, or replace the API key.",
+    zhCN: "请打开设置，在「NOEXP 账户」中重新登录，或更换 API 密钥。",
+    zhTW: "請打開設定，在「NOEXP 帳戶」中重新登入，或更換 API 金鑰。",
+  },
+  "error.gatewayKeyDisabled.summary": {
+    en: "This API key is disabled.",
+    zhCN: "这个 API 密钥已停用。",
+    zhTW: "這個 API 金鑰已停用。",
+  },
+  "error.gatewayKeyDisabled.next": {
+    en: "Open Settings, open API Keys under NOEXP account and enable the key, or replace the API key.",
+    zhCN: "请打开设置，在「NOEXP 账户」中打开「API 密钥」启用它，或更换 API 密钥。",
+    zhTW: "請打開設定，在「NOEXP 帳戶」中開啟「API 金鑰」啟用它，或更換 API 金鑰。",
+  },
+  "error.gatewayKeyExpired.summary": {
+    en: "This API key has expired.",
+    zhCN: "这个 API 密钥已过期。",
+    zhTW: "這個 API 金鑰已過期。",
+  },
+  "error.gatewayKeyExpired.next": {
+    en: "Open Settings and sign in again under NOEXP account, or replace the API key with one that has not expired.",
+    zhCN: "请打开设置，在「NOEXP 账户」中重新登录，或换成未过期的 API 密钥。",
+    zhTW: "請打開設定，在「NOEXP 帳戶」中重新登入，或換成未過期的 API 金鑰。",
+  },
+  "error.gatewayAccountInactive.summary": {
+    en: "The NOEXP account this API key belongs to is not active.",
+    zhCN: "这个 API 密钥所属的 NOEXP 账户未启用。",
+    zhTW: "這個 API 金鑰所屬的 NOEXP 帳戶未啟用。",
+  },
+  "error.gatewayAccountInactive.next": {
+    en: "Contact the gateway administrator.",
+    zhCN: "请联系网关管理员。",
+    zhTW: "請聯絡閘道管理員。",
+  },
+  "error.gatewayBalance.summary": {
+    en: "Your NOEXP account balance is used up.",
+    zhCN: "NOEXP 账户余额已用完。",
+    zhTW: "NOEXP 帳戶餘額已用完。",
+  },
+  "error.gatewayBalance.next": {
+    en: "Open Settings and choose Top up under NOEXP account, then send again.",
+    zhCN: "请打开设置，在「NOEXP 账户」中点「充值」，然后重新发送。",
+    zhTW: "請打開設定，在「NOEXP 帳戶」中點「儲值」，然後重新傳送。",
+  },
+  "error.gatewayGroup.summary": {
+    en: "This API key's group is no longer available to your account.",
+    zhCN: "这个 API 密钥所属的分组已不再对你的账户开放。",
+    zhTW: "這個 API 金鑰所屬的分組已不再對你的帳戶開放。",
+  },
+  "error.gatewayGroup.next": {
+    en: "Open Settings, open API Keys under NOEXP account to get a key in a group you can use, then replace the API key.",
+    zhCN: "请打开设置，在「NOEXP 账户」中打开「API 密钥」，换一个可用分组的密钥，再更换 API 密钥。",
+    zhTW: "請打開設定，在「NOEXP 帳戶」中開啟「API 金鑰」，換一個可用分組的金鑰，再更換 API 金鑰。",
+  },
+  "error.gatewayIpDenied.summary": {
+    en: "This API key's IP restriction does not allow this network.",
+    zhCN: "这个 API 密钥的 IP 限制不允许当前网络。",
+    zhTW: "這個 API 金鑰的 IP 限制不允許目前網路。",
+  },
+  "error.gatewayIpDenied.next": {
+    en: "Open Settings, open API Keys under NOEXP account and change the key's IP restriction, or use an allowed network.",
+    zhCN: "请打开设置，在「NOEXP 账户」中打开「API 密钥」修改它的 IP 限制，或换到允许的网络。",
+    zhTW: "請打開設定，在「NOEXP 帳戶」中開啟「API 金鑰」修改它的 IP 限制，或換到允許的網路。",
+  },
+  "error.gatewayBilling.summary": {
+    en: "The gateway refused the request for a billing reason.",
+    zhCN: "网关因计费原因拒绝了这次请求。",
+    zhTW: "閘道因計費原因拒絕了這次請求。",
+  },
+  "error.gatewayBilling.next": {
+    en: "Open Settings and check your balance under NOEXP account; if it is used up, choose Top up.",
+    zhCN: "请打开设置，在「NOEXP 账户」中查看余额；余额用完请点「充值」。",
+    zhTW: "請打開設定，在「NOEXP 帳戶」中查看餘額；餘額用完請點「儲值」。",
+  },
+  "error.gatewayKeyQuota.summary": {
+    en: "This API key has used up its quota.",
+    zhCN: "这个 API 密钥的额度已用完。",
+    zhTW: "這個 API 金鑰的額度已用完。",
+  },
+  "error.gatewayKeyQuota.next": {
+    en: "Open Settings, open API Keys under NOEXP account and raise the key's quota, or replace the API key.",
+    zhCN: "请打开设置，在「NOEXP 账户」中打开「API 密钥」提高它的额度，或更换 API 密钥。",
+    zhTW: "請打開設定，在「NOEXP 帳戶」中開啟「API 金鑰」提高它的額度，或更換 API 金鑰。",
+  },
+  "error.gatewayRateLimit.summary": {
+    en: "The gateway's rate limit for your key or account was reached.",
+    zhCN: "已达到网关对你的密钥或账户的频率限制。",
+    zhTW: "已達到閘道對你的金鑰或帳戶的頻率限制。",
+  },
+  "error.gatewayRateLimit.next": {
+    en: "NOEXP retries a few times on its own, after the wait the gateway asks for. If it still fails, send again later.",
+    zhCN: "NOEXP 会按网关要求的等待时间自动重试几次；仍然失败时请稍后重新发送。",
+    zhTW: "NOEXP 會按閘道要求的等待時間自動重試幾次；仍然失敗時請稍後重新傳送。",
+  },
+  "error.gatewayModel.summary": {
+    en: "The gateway has no account that serves this model for your key.",
+    zhCN: "网关没有可为你的密钥提供这个模型的账号。",
+    zhTW: "閘道沒有可為你的金鑰提供這個模型的帳號。",
+  },
+  "error.gatewayModel.next": {
+    en: "Choose another model and send again.",
+    zhCN: "请选择其他模型后重新发送。",
+    zhTW: "請選擇其他模型後重新傳送。",
+  },
 } satisfies Catalog;

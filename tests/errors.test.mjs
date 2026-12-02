@@ -135,3 +135,42 @@ test("[Goal-1B] parseAppError preserves sourceFile:sourceLine and modulePath acr
   assert.equal(plain.sourceLine, 265);
   assert.equal(plain.sourceLocation, "crates/core/src/run/streaming.rs:265");
 });
+
+test("[GWA-ERR-01] each gateway refusal code shows its own explanation and next step, not the generic key or network copy", async () => {
+  const { describeAppError } = await loadTsModule("src/core/errors/index.ts", "gateway-refusal-errors.mjs");
+  const locales = await Promise.all([
+    loadTsModule("src/core/i18n/en.ts", "gateway-refusal-en.mjs").then((m) => m.en),
+    loadTsModule("src/core/i18n/zh-CN.ts", "gateway-refusal-zh-cn.mjs").then((m) => m.zhCN),
+    loadTsModule("src/core/i18n/zh-TW.ts", "gateway-refusal-zh-tw.mjs").then((m) => m.zhTW),
+  ]);
+  // [code, class, the gateway's words as the backend reports them, Settings action expected]
+  const cases = [
+    ["NET-050", "user_fixable", "Gateway returned HTTP 401: [API_KEY_REQUIRED] API key is required", true],
+    ["NET-051", "user_fixable", "Gateway returned HTTP 401: [INVALID_API_KEY] Invalid API key", true],
+    ["NET-052", "user_fixable", "Gateway returned HTTP 401: [API_KEY_DISABLED] API key is disabled", true],
+    ["NET-053", "user_fixable", "Gateway returned HTTP 403: [API_KEY_EXPIRED] API key 已过期", true],
+    ["NET-054", "user_fixable", "Gateway returned HTTP 401: [USER_INACTIVE] User account is not active", false],
+    ["NET-055", "user_fixable", "Gateway returned HTTP 403: [INSUFFICIENT_BALANCE] Insufficient account balance", true],
+    ["NET-056", "user_fixable", "Gateway returned HTTP 403: [GROUP_NOT_ALLOWED] API Key 所属专属分组不再允许当前用户使用", true],
+    ["NET-057", "user_fixable", "Gateway returned HTTP 403: [ACCESS_DENIED] Access denied. Your IP is 10.0.0.2", true],
+    ["NET-058", "user_fixable", "Gateway returned HTTP 403: insufficient account balance", true],
+    ["NET-059", "user_fixable", "Gateway returned HTTP 429: API key 额度已用完", true],
+    ["NET-060", "transient", "Gateway returned HTTP 429 (retry-after: 7s): group RPM limit exceeded", false],
+    ["NET-061", "user_fixable", "Gateway returned HTTP 404: Model \"x\" is not supported by any configured account in this group", false],
+  ];
+  const seen = new Set();
+  for (const dict of locales) {
+    const t = (key) => dict[key] ?? key;
+    for (const [code, cls, detail, settings] of cases) {
+      const view = describeAppError({ code, class: cls, message: `[${code}] ${detail}`, detail, causes: [] }, t);
+      assert.ok(view.summary && !view.summary.startsWith("error."), `${code} summary is translated`);
+      assert.ok(view.nextStep && !view.nextStep.startsWith("error."), `${code} next step is translated`);
+      assert.notEqual(view.summary, dict["error.gatewayAuth.summary"], code);
+      assert.notEqual(view.summary, dict["error.net.summary"], code);
+      assert.equal(view.action === "open_settings", settings, `${code} Settings action`);
+      assert.equal(view.detail, detail, `${code} keeps the gateway's words`);
+      seen.add(`${view.summary}\n${view.nextStep}`);
+    }
+  }
+  assert.equal(seen.size, cases.length * locales.length, "every code has its own text in every language");
+});

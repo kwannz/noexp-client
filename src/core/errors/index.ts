@@ -1,4 +1,5 @@
 import { accountErrorDisplay } from "./account";
+import { gatewayRefusalDisplay } from "./gateway";
 import type { AppErrorPayload, ErrorClass, FeedbackReport } from "@/core/bindings";
 import type { TranslateFn } from "@/core/i18n";
 
@@ -556,6 +557,8 @@ export function resolveErrorDisplay(
 
   const accountCopy = accountErrorDisplay(code, t);
   if (accountCopy) return accountCopy;
+  const refusalCopy = gatewayRefusalDisplay(code, t);
+  if (refusalCopy) return refusalCopy;
 
   // Priority 1: explicit i18n translation for known error codes & classes
   if (isGatewayCredentialError(parsed, rawErr)) {

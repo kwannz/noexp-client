@@ -6,7 +6,7 @@
 
 | 需求 | 对应的本轮问题或工作项 |
 | --- | --- |
-| GW-01 | P1-7、UI-Run-Usage，覆盖 Terra Responses 两种传输、工具续接、推理档位与用量收尾；[NC-CL-01](#nc-cl-01)（编译期网关源，[ADR-016](integration-progress.md#adr-016)）；[GWA-WS-01](#gwa-ws-01) |
+| GW-01 | P1-7、UI-Run-Usage，覆盖 Terra Responses 两种传输、工具续接、推理档位与用量收尾；[NC-CL-01](#nc-cl-01)（编译期网关源，[ADR-016](integration-progress.md#adr-016)）；[GWA-WS-01](#gwa-ws-01)、[GWA-ERR-01](#gwa-err-01) |
 | WS-01 | B-Files-1、B-Files-2、B-Files-3、B-Workspace-Default、B-Workspace-Notice、UI-State-1、UI-Terminal-Approval |
 | SSH-01 | R12 本机 OpenSSH、指纹审批、远端目录、文件与终端、断开重连和取消 |
 | M7-01 | INT-M7-01 至 INT-M7-07、INT-M7-Profile |
@@ -1696,3 +1696,29 @@ EGO-READY-01 渲染闭环补充：交付前沿真实调用路径发现自检条�
 改动：把 HTTP 路径对非 2xx 回复的处理从 `send_gateway_request` 中提出为 `sse::unsuccessful_reply_error`（状态、`Retry-After`、回复体三项输入），HTTP 与 WebSocket 升级失败都调用它；`Retry-After` 由同一个 `sse::reply_retry_after` 读取（reqwest 与 tungstenite 共用 `http` 1.x 的 `HeaderMap`）。重试判断仍只有 `is_retryable_status` 一份。WebSocket 升级回复的回复体（tungstenite 已读入的部分）也因此和 HTTP 一样接在状态后面并参与超窗识别。404/405/426/501 仍按原样退回 HTTP。
 
 先失败：`crates/net/src/responses/tests/refusals.rs::an_upgrade_refused_with_408_429_or_5xx_is_retryable_and_keeps_retry_after`，本机回环对端在真实套接字上对 `GET /v1/responses` 升级依次回 429（`Retry-After: 5`，网关原文回复体）、408、503、403。改动前 429 得到 `(retryable=false, retry_after=None)`（失败），改动后 429 为 `(true, 5s, Transient)`，408 与 503 为 `(true, None, Transient)`，403 为 `(false, None, UserFixable)`。真机验收记为"未测"：需要真实 Key 并占满 64 个连接，自动化修复任务未启动应用、未连真实网关。
+
+<a id="gwa-err-01"></a>
+### GWA-ERR-01（GW-01、ACCT-01）：网关拒绝请求时按它给的原因分别说明，告诉用户怎么做
+
+来源：网关只读审计。CTX-OVF-01 之后 `sse.rs` 已读取非 2xx 回复体并把原因接在状态后，但错误码一律是通用的 `NET-001`；界面见到文字里的 401/403 就显示"网关拒绝了密钥"，余额用完、Key 过期、Key 停用、分组不可用都是同一句话，429 的额度用完还会被当作限流重试。网关（sub2api `backend/internal`）对 `/v1/responses` 实际发出的拒绝：
+
+| 网关回复 | 出处 | noexp 码 | 分类 |
+| --- | --- | --- | --- |
+| 401 `{"code":"API_KEY_REQUIRED"}` | `server/middleware/api_key_auth.go:99` | `NET-050` | 用户可修复 |
+| 401 `{"code":"INVALID_API_KEY"}` | 同文件 50、82、110 | `NET-051` | 用户可修复 |
+| 401 `{"code":"API_KEY_DISABLED"}` | 同文件 136 | `NET-052` | 用户可修复 |
+| 403 `{"code":"API_KEY_EXPIRED"}` | 同文件 233、239 | `NET-053` | 用户可修复 |
+| 401 `{"code":"USER_INACTIVE"}` | 同文件 165 | `NET-054` | 用户可修复 |
+| 403 `{"code":"INSUFFICIENT_BALANCE"}` | 同文件 274 | `NET-055` | 用户可修复 |
+| 403 `{"code":"GROUP_NOT_ALLOWED"}` | 同文件 432 | `NET-056` | 用户可修复 |
+| 403 `{"code":"ACCESS_DENIED"}`（Key 的 IP 限制） | 同文件 151 | `NET-057` | 用户可修复 |
+| 403 `{"error":{"type":"billing_error"}}` | `handler/gateway_handler.go:2579`，经 `handler/openai_gateway_handler.go:626-631、638-643` | `NET-058` | 用户可修复 |
+| 429 `{"error":{"type"/"code":"insufficient_quota"}}`（Key 额度用完） | `server/middleware/middleware.go:84-91`，经 `api_key_auth.go:318-322` | `NET-059` | 用户可修复，不重试 |
+| 429 `{"error":{"type":"rate_limit_exceeded"}}`（Key 时间窗、分组/用户 RPM、平台额度） | `handler/gateway_handler.go:2546-2569` | `NET-060` | 暂时性，按 429 与 Retry-After 重试 |
+| 404 `{"error":{"type":"model_not_found"}}` | `handler/no_account_error.go:132`，经 `openai_gateway_handler.go:733-738、749-753` | `NET-061` | 用户可修复 |
+
+只登记以上网关源码里确有的码；`USER_NOT_FOUND`、`GROUP_DELETED`/`GROUP_DISABLED`、`SUBSCRIPTION_*`、`USAGE_LIMIT_EXCEEDED` 等未列入，仍按 `NET-001` 报出并带网关原文。
+
+改动：新增 `crates/net/src/gateway_refusal.rs`，按回复体的平铺 `code` 或 OpenAI 式 `error.code`/`error.type` 识别上表（12 个码只在这一个产品文件里出现，符合规则 13）。GWA-WS-01 提出的 `sse::unsuccessful_reply_error` 在不是超窗时用它给出 `AppError::coded(码, 分类, "Gateway returned HTTP 403: [INSUFFICIENT_BALANCE] …")`，HTTP 与 WebSocket 升级两条路径都经过它；用户可修复的拒绝即使是 429 也不重试、不带 Retry-After。前端 `src/core/errors/gateway.ts` 在通用"密钥被拒"判断之前按码给出说明与下一步（三语 `error.gateway*`），涉及 Key、登录、充值的带"打开设置"按钮，文案指向设置里的「NOEXP 账户」及其已有的「充值」「API 密钥」页面按钮，不新增链接；网关原文仍作为详情显示。
+
+先失败：`crates/net/src/responses/tests/refusals.rs::gateway_refusals_reach_the_caller_as_their_own_codes_over_both_transports`，本机回环对端在真实套接字上按网关原样的状态、回复体（429 限流另带 `Retry-After: 7`）回应，HTTP 与 WebSocket 两种传输各 12 种；改动前第一种即得到 `("NET-001", Transient, …)`（失败），改动后每种都是表中的码与分类、带网关原文，只有 `NET-060` 可重试且保留 7 秒。`tests/errors.test.mjs` 的 `[GWA-ERR-01]` 用三种语言真实目录跑 `describeAppError`，改动前 `NET-050` 显示通用"网关拒绝了密钥"（失败），改动后 12 个码在三种语言下各有不同的说明与下一步、"打开设置"按钮按表出现、网关原文保留为详情。真机验收记为"未测"：需要真实 Key 且处于欠费、过期、停用等状态，自动化修复任务未启动应用、未连真实网关。模型目录（`catalog.rs` 的 `NET-401`/`NET-429`）与流已开始后的 `response.failed` 事件不在本项范围内。
