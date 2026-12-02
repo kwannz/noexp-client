@@ -6,6 +6,8 @@ import { startGroup, runTracked } from "../lib/group.mjs";
 import { fmtMs } from "../lib/scorecard.mjs";
 import { runCrashRecovery } from "./run-recovery.mjs";
 
+const A2_TITLE = "Issued session cookie + CSRF handshake (ADR-011, no code)";
+
 export async function runSmoke(ctx) {
   const { card, raw } = ctx;
   const out = (raw.A = {});
@@ -32,7 +34,7 @@ export async function runSmoke(ctx) {
     out.handshake = { cookieAttributes: attrs.replace(g.client.sessionId, "<session>"), streamOpen: g.client.streamOpen };
     card.check(
       "A2",
-      "Issued session cookie + CSRF handshake (ADR-011, no code)",
+      A2_TITLE,
       "must",
       "succeeds",
       handshakeOk,
@@ -83,7 +85,7 @@ export async function runSmoke(ctx) {
     out.error = String(err?.stack ?? err);
     for (const [id, name, kind, thr] of [
       ["A1", "Server start to first successful HTTP response", "scored", "<= 3 s"],
-      ["A2", "Issued session cookie + CSRF handshake", "must", "succeeds"],
+      ["A2", A2_TITLE, "must", "succeeds"],
       ["A3", "Create conversation, send, receive streamed text", "must", "received text equals what the gateway sent"],
       ["A4", "Restart persistence", "must", "identical"],
     ]) {

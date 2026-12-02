@@ -142,7 +142,7 @@ noexp separates pure domain logic from external side effects across **8 Rust cra
 | `core` | Run loop & state machine, L1–L7 prompt compiler, 4-level context compaction, guardrails & `AskGate`, tools & Layer 3 multi-agent orchestration | None (uses ports only) |
 | `app` | Dependency wiring, unified `Command` dispatcher, `Notice` bus, logging setup, `diagnose` runner | None |
 | `desktop` | Tauri v2 native desktop shell & isolated preview protocol | Tauri runtime |
-| `server` | Localhost HTTP shell with one-time token auth, CSRF, and SSE stream | Local HTTP listener |
+| `server` | HTTP shell with automatic session cookies (no access code), CSRF, Host/Origin checks, and SSE stream; loopback by default, LAN only via `--lan` or a non-loopback `--bind` | Local HTTP listener |
 
 ---
 
