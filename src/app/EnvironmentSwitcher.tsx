@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, FolderOpen, Laptop, Plus, Server } from "lucide-react";
+import { AlertTriangle, ChevronDown, FolderOpen, Laptop, Plus, RotateCw, Server } from "lucide-react";
 import type { SshHostSummary } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
 import { ipc } from "@/core/transport";
@@ -90,14 +90,20 @@ export function EnvironmentSwitcher(props: EnvironmentSwitcherProps) {
   });
   const unsavedAliases = ssh.aliases.filter((entry) => !ssh.profiles.some((p) => p.alias === entry.alias));
 
-  const current = host
+  // A binding to a server that is not listed, or bindings that could not be read: the environment is unknown, not local.
+  const unknown = Boolean(ssh.bindingsError) || Boolean(conversationId && ssh.bindings[conversationId] && !host);
+  const loadProblem = ssh.bindingsError ?? ssh.loadError;
+  const current = unknown
+    ? { icon: <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-accent-rose" />, name: t("env.loadFailed"), dir: null, dot: null, status: null }
+    : host
     ? { icon: <Server className="h-3.5 w-3.5 shrink-0" />, name: host.label, dir: baseName(host.remoteDir), dot: sshStateDotClass(host.state),
         status: t(getSshStatePresentation(host.state).labelKey) }
     : { icon: <Laptop className="h-3.5 w-3.5 shrink-0" />, name: baseName(localPath) || t("home.localWorkspace"), dir: null, dot: null, status: null };
 
   return <div ref={rootRef} className={cn("relative min-w-0", pill ? "workspace-home-scope" : "max-w-full")}>
+    <div className="flex min-w-0 max-w-full items-center gap-1">
     <button type="button" data-testid="environment-switcher" aria-haspopup="dialog" aria-expanded={open}
-      title={host ? `${host.alias}${host.remoteDir ? `:${host.remoteDir}` : ""}` : localPath ?? undefined}
+      title={loadProblem ?? (host ? `${host.alias}${host.remoteDir ? `:${host.remoteDir}` : ""}` : localPath ?? undefined)}
       onClick={() => onOpenChange(!open)}
       className={cn("flex min-w-0 max-w-full items-center gap-1.5 text-[12px] text-ink-secondary hover:text-ink-primary",
         pill ? "rounded-full border border-hairline bg-subtle px-3 py-1.5" : "rounded-md px-1.5 py-1 hover:bg-subtle")}>
@@ -105,8 +111,15 @@ export function EnvironmentSwitcher(props: EnvironmentSwitcherProps) {
       <span className="min-w-0 truncate max-w-[min(220px,50vw)]">{current.name}</span>
       {current.dot && <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", current.dot)} aria-label={current.status ?? undefined} />}
       {current.dir && <span className="min-w-0 truncate max-w-[30vw] font-mono text-ink-muted">{current.dir}</span>}
+      {loadProblem && !unknown && <AlertTriangle className="h-3 w-3 shrink-0 text-accent-rose" aria-label={t("env.loadFailed")} />}
       <ChevronDown className="h-3 w-3 shrink-0" aria-hidden="true" />
     </button>
+    {loadProblem && <button type="button" data-testid="environment-retry" title={loadProblem}
+      className="flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-[12px] text-accent-rose hover:bg-subtle"
+      onClick={() => void ssh.load()}>
+      <RotateCw className="h-3 w-3" aria-hidden="true" /><span>{t("env.retryLoad")}</span>
+    </button>}
+    </div>
     {open && <div role="dialog" aria-label={t("env.title")} data-testid="environment-popover"
       className={cn("z-30 max-h-[70vh] overflow-y-auto rounded-xl border border-hairline bg-surface p-2 shadow-popover space-y-2",
         pill ? "workspace-home-scope-menu" : "absolute left-0 top-[calc(100%+4px)] w-[min(380px,calc(100vw-24px))]")}>
@@ -141,6 +154,7 @@ export function EnvironmentSwitcher(props: EnvironmentSwitcherProps) {
 
       <section aria-label={t("env.remote")}>
         <h3 className="px-2 py-1 text-[11px] text-ink-muted">{t("env.remote")}</h3>
+        {ssh.bindingsError && <p role="alert" className="px-2 text-[12px] text-accent-rose">{ssh.bindingsError}</p>}
         {ssh.loadError && <p role="alert" className="px-2 text-[12px] text-accent-rose">{ssh.loadError}</p>}
         {ssh.profiles.map((profile) => <button key={profile.id} type="button" className={ROW} disabled={connecting !== null}
           aria-current={profile.id === host?.id || undefined} onClick={() => void chooseHost(profile)}>

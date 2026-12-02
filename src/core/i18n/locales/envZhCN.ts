@@ -2,6 +2,8 @@ import type { envEn } from "./envEn";
 
 export const envZhCN: Record<keyof typeof envEn, string> = {
   "env.title": "环境",
+  "env.loadFailed": "无法加载环境",
+  "env.retryLoad": "重试",
   "env.local": "本地",
   "env.remote": "远程服务器",
   "env.connectServer": "连接远程服务器",

@@ -19,11 +19,14 @@ export interface ConnectServerInput {
 interface SshStore {
   profiles: SshHostSummary[];
   aliases: SshConfigAlias[];
+  /** Why the saved servers could not be listed. */
   loadError: string | null;
+  /** Why the conversations' server bindings could not be read; while set, a conversation's environment is unknown. */
+  bindingsError: string | null;
   aliasError: string | null;
   /** conversation id -> SSH profile id, as stored on each conversation by the backend. */
   bindings: Record<string, string>;
-  /** Loads the saved servers and every conversation's server binding. */
+  /** Loads the saved servers and every conversation's server binding, each on its own so one failure never hides the other. */
   load: () => Promise<void>;
   loadAliases: () => Promise<void>;
   upsert: (summary: SshHostSummary) => void;
@@ -71,16 +74,20 @@ export const useSshStore = create<SshStore>((set, get) => {
     profiles: [],
     aliases: [],
     loadError: null,
+    bindingsError: null,
     aliasError: null,
     bindings: {},
     async load() {
-      try {
-        const [profiles, conversations] = await Promise.all([ipc.listSshProfiles(), ipc.listConversations(null)]);
-        set({ profiles, bindings: bindingsOf(conversations), loadError: null });
-      } catch (err) {
-        logWarn("ssh", "list_profiles_failed", err);
-        set({ loadError: extractErrorMessage(err) });
-      }
+      await Promise.all([
+        ipc.listSshProfiles().then((profiles) => set({ profiles, loadError: null }), (err: unknown) => {
+          logWarn("ssh", "list_profiles_failed", err);
+          set({ loadError: extractErrorMessage(err) });
+        }),
+        ipc.listConversations(null).then((conversations) => set({ bindings: bindingsOf(conversations), bindingsError: null }), (err: unknown) => {
+          logWarn("ssh", "list_bindings_failed", err);
+          set({ bindingsError: extractErrorMessage(err) });
+        }),
+      ]);
     },
     async loadAliases() {
       try {

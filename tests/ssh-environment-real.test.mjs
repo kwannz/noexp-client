@@ -3,7 +3,8 @@
 // loopback sshd (tests/helpers/localSshd.mjs). Nothing between the UI code and OpenSSH is replaced.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
 import http from "node:http";
 import net from "node:net";
 import { tmpdir } from "node:os";
@@ -153,6 +154,47 @@ test("[SSH-01-UI] environment switcher connects, browses, runs, forwards and rel
       const panel = render(ui.RemoteHostPanel, { host: host(), onOpenPreview() {} });
       assert.match(panel, /data-testid="ssh-host-state"[^>]*>connected</);
       assert.ok(panel.includes("they are not restored on the next start"), "forwards are session-scoped (ADR-013)");
+    });
+
+    await t.test("a failed load is shown on the trigger, one list never hides the other, and Retry recovers", async () => {
+      // Real failures of the running server's SQLite file, made by another process.
+      const dataDir = path.join(dir, "data");
+      const db = path.join(dataDir, (await readdir(dataDir)).find((name) => name.endsWith(".db")));
+      const sqlite = (sql) => execFileSync("sqlite3", [db, sql]);
+      const fresh = async () => { useSshStore.setState({ profiles: [], bindings: {}, loadError: null, bindingsError: null }); await ssh().load(); };
+      try {
+        sqlite("ALTER TABLE ssh_hosts RENAME TO ssh_hosts_unavailable");
+        await fresh();
+        assert.ok(ssh().loadError, "the server list failure is reported");
+        assert.equal(ssh().bindingsError, null);
+        assert.ok(ssh().bindings[conversation.id], "the binding loaded on its own");
+        let trigger = render(ui.EnvironmentSwitcher, switcherProps(false));
+        assert.ok(trigger.includes("Couldn&#x27;t load the environment") || trigger.includes("Couldn't load the environment"), "a bound conversation is not shown as local");
+        assert.ok(!trigger.includes("Local workspace"), trigger);
+        assert.match(trigger, /data-testid="environment-retry"[^>]*>.*Retry/, "Retry is on the trigger");
+      } finally {
+        sqlite("ALTER TABLE ssh_hosts_unavailable RENAME TO ssh_hosts");
+      }
+      try {
+        sqlite("ALTER TABLE conversations RENAME COLUMN ssh_profile_id TO ssh_profile_unavailable");
+        await fresh();
+        assert.ok(ssh().bindingsError, "the binding failure is reported");
+        assert.equal(ssh().loadError, null);
+        assert.equal(ssh().profiles.length > 0, true, "the saved servers still loaded");
+        const trigger = render(ui.EnvironmentSwitcher, switcherProps(false));
+        assert.ok(!trigger.includes("Local workspace"), "an unknown environment is never shown as local");
+        assert.ok(trigger.includes("data-testid=\"environment-retry\""));
+        const menu = render(ui.EnvironmentSwitcher, switcherProps(true));
+        assert.ok(menu.includes("Loopback"), "the saved server list is still offered");
+      } finally {
+        sqlite("ALTER TABLE conversations RENAME COLUMN ssh_profile_unavailable TO ssh_profile_id");
+      }
+      // Retry: the same load the trigger's Retry button runs.
+      await ssh().load();
+      assert.equal(ssh().loadError, null);
+      assert.equal(ssh().bindingsError, null);
+      const recovered = render(ui.EnvironmentSwitcher, switcherProps(false));
+      assert.ok(recovered.includes("Loopback") && !recovered.includes("environment-retry"), recovered);
     });
 
     await t.test("Files lists and reads the remote folder, read-only and marked untrusted", async () => {

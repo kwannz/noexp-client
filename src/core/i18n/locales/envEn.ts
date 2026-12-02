@@ -1,6 +1,8 @@
 // Environment switcher (local folder or SSH server), remote Files and remote Terminal.
 export const envEn = {
   "env.title": "Environment",
+  "env.loadFailed": "Couldn't load the environment",
+  "env.retryLoad": "Retry",
   "env.local": "Local",
   "env.remote": "Remote servers",
   "env.connectServer": "Connect remote server",
