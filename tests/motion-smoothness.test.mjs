@@ -257,3 +257,29 @@ test("[GOV-016] the built stylesheet maps every transition duration onto the --d
   const offScale = durations.filter((value) => !/^var\(--dur-(fast|base|panel)\)$/.test(value));
   assert.deepEqual(offScale, [], "no generated utility may hard-code a duration outside the --dur-* scale");
 });
+
+test("[MOTION-01] every animation and transition in the built app stylesheet runs on a --dur-* token", async () => {
+  // Build the real stylesheet (src/index.css + every utility the app sources use) with the real config.
+  const source = await readFile(path.resolve("src/index.css"), "utf8");
+  const result = await postcss([tailwindcss(path.resolve("tailwind.config.ts"))]).process(source, {
+    from: path.resolve("src/index.css"),
+  });
+  const literal = /^-?\d*\.?\d+m?s$/;
+  const offScale = [];
+  let animations = 0;
+  result.root.walkDecls(/^(animation|animation-duration|transition|transition-duration)$/, (decl) => {
+    // The reduced-motion block deliberately collapses every duration to 0.01ms.
+    for (let node = decl.parent; node; node = node.parent) {
+      if (node.type === "atrule" && /prefers-reduced-motion/.test(node.params)) return;
+    }
+    if (decl.prop.startsWith("animation")) animations += 1;
+    const tokens = decl.value.split(/\s+/);
+    const literals = tokens.filter((token) => literal.test(token));
+    const onScale = tokens.some((token) => /^var\(--dur-[a-z]+\)$/.test(token));
+    if (literals.length > 0 || (decl.value !== "none" && !onScale)) {
+      offScale.push(`${decl.parent.selector ?? decl.parent.name}: ${decl.prop}: ${decl.value}`);
+    }
+  });
+  assert.ok(animations >= 5, "the app must generate its keyframe animations");
+  assert.deepEqual(offScale, [], "no animation or transition may hard-code a duration outside the --dur-* scale");
+});

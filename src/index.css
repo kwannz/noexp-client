@@ -18,6 +18,10 @@ html[data-theme-preset="warm"].light {
   --dur-fast: 120ms;
   --dur-base: 180ms;
   --dur-panel: 240ms;
+  /* Looping indicators: spinner turn, breathing/pulsing dot, shimmer sweep. */
+  --dur-spin: 1s;
+  --dur-pulse: 2s;
+  --dur-sweep: 2.8s;
 
   /* Space-separated RGB channels for Tailwind /opacity modifiers */
   --bg-sidebar-rgb: 239 236 228;
@@ -414,7 +418,7 @@ html[data-theme-preset="orchid"].dark {
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  animation: shimmer-slide 2.8s linear infinite;
+  animation: shimmer-slide var(--dur-sweep) linear infinite;
 }
 
 /* Minimal theme-aware scrollbar */

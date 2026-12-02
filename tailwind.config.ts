@@ -100,13 +100,17 @@ export default {
         },
       },
       animation: {
-        "breath-glow": "breath-glow 2s ease-in-out infinite",
-        "shimmer-slide": "shimmer-slide 2.8s linear infinite",
+        // Every animation runs on the --dur-* scale in src/index.css, including
+        // Tailwind's built-in spin and pulse, so one token edit retimes the app.
+        spin: "spin var(--dur-spin) linear infinite",
+        pulse: "pulse var(--dur-pulse) cubic-bezier(0.4, 0, 0.6, 1) infinite",
+        "breath-glow": "breath-glow var(--dur-pulse) ease-in-out infinite",
+        "shimmer-slide": "shimmer-slide var(--dur-sweep) linear infinite",
         "surface-enter": "surface-enter var(--dur-base) var(--ease-spring) both",
-        "branch-left": "branch-left 160ms var(--ease-out) both",
-        "branch-right": "branch-right 160ms var(--ease-out) both",
-        "icon-morph": "icon-morph 150ms var(--ease-spring) both",
-        "gentle-shake": "gentle-shake 240ms var(--ease-out)",
+        "branch-left": "branch-left var(--dur-base) var(--ease-out) both",
+        "branch-right": "branch-right var(--dur-base) var(--ease-out) both",
+        "icon-morph": "icon-morph var(--dur-fast) var(--ease-spring) both",
+        "gentle-shake": "gentle-shake var(--dur-panel) var(--ease-out)",
       },
     },
   },
