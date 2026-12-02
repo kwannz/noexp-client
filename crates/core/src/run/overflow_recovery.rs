@@ -1,7 +1,9 @@
 //! Context overflow recovery of a root run (CTX-OVF-01, ADR-018 F): when the gateway refuses a
 //! request as larger than the model's window before any output, the run compacts once and
 //! retries once; a second overflow, or one it cannot compact away, ends the run with a clear
-//! error. A step that succeeds in between makes the next overflow a fresh one (pi resets
+//! error. A compaction of this reply that failed earlier does not skip the overflow's own.
+//! The turn's desktop screenshots stay in the retry, since the refused request was never seen.
+//! A step that succeeds in between makes the next overflow a fresh one (pi resets
 //! `_overflowRecoveryAttempted` after every reply that did not end in an error).
 //!
 //! Portions ported from pi-mono (https://github.com/badlogic/pi-mono), Copyright (c) 2026 Earendil Inc., MIT License.
@@ -47,7 +49,8 @@ pub(super) struct OverflowState<'s, 'a> {
     /// Set when this run compacted for an overflow; cleared by the next step that succeeds, so
     /// each overflow is retried only once.
     pub overflow_retried: &'s mut bool,
-    /// Set once an automatic compaction of this run failed.
+    /// Set when the overflow's compaction did not reduce the context, so the check after a tool
+    /// batch does not try again in this run.
     pub compaction_failed: &'s mut bool,
 }
 
@@ -82,12 +85,11 @@ impl RunEngine {
             );
             return Err(overflow);
         }
+        // pi gates the overflow compaction only on `enabled` and on the one attempt per
+        // overflow: an earlier failed compaction of this reply does not skip it, since the
+        // context may have changed since.
         let reason = if *state.overflow_retried {
             RECOVERY_FAILED.to_string()
-        } else if *state.compaction_failed {
-            format!(
-                "{RECOVERY_FAILED} An earlier compaction in this reply did not reduce the context."
-            )
         } else {
             *state.overflow_retried = true;
             let notice = AppError::coded(

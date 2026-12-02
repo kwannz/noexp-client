@@ -183,10 +183,6 @@ impl RunEngine {
                 .instrument(t_span.clone())
                 .await;
             t_span.record("duration_ms", turn_started_at.elapsed().as_millis() as u64);
-            for idx in shown_images.drain(..) {
-                input[idx] = json!({"role": "user", "content": [{"type": "input_text",
-                    "text": "[A desktop screenshot was shown for one turn here and then discarded.]"}]});
-            }
 
             let output = match turn_output {
                 Ok(out) => out,
@@ -260,6 +256,12 @@ impl RunEngine {
                     return Err(err);
                 }
             };
+            // The model answered this request, so it saw this turn's screenshots. A request
+            // refused for overflow before any output keeps them for its one retry.
+            for idx in shown_images.drain(..) {
+                input[idx] = json!({"role": "user", "content": [{"type": "input_text",
+                    "text": "[A desktop screenshot was shown for one turn here and then discarded.]"}]});
+            }
 
             // pi: a reply that did not end in an error or a length stop ends the overflow
             // recovery, so the next overflow gets its own compact-and-retry.

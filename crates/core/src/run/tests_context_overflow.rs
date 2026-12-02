@@ -17,6 +17,9 @@ use crate::run::context_gather::wait_for_post_turn_compaction;
 use crate::run::RunEngine;
 use crate::tests::{message_request, responses, setup_runner_with_gateway};
 
+#[path = "../../../../tests/support/agent_desktop_peer.rs"]
+mod desktop;
+
 const WINDOW: u32 = 1_050_000;
 const OVERFLOW_MESSAGE: &str =
     "Your input exceeds the context window of this model. Please adjust your input and try again.";
@@ -33,15 +36,20 @@ impl EventSink for RecordingSink {
 impl RecordingSink {
     /// `(error code, terminal)` of every error event, in order.
     fn errors(&self) -> Vec<(String, bool)> {
+        self.error_events()
+            .into_iter()
+            .map(|(code, terminal)| (code.expect("every run error is coded"), terminal))
+            .collect()
+    }
+
+    /// Like [`Self::errors`], for runs that also show uncoded notices.
+    fn error_events(&self) -> Vec<(Option<String>, bool)> {
         self.0
             .lock()
             .expect("events")
             .iter()
             .filter_map(|event| match event {
-                RunEvent::Error(error) => Some((
-                    error.error_code.clone().expect("every run error is coded"),
-                    error.terminal,
-                )),
+                RunEvent::Error(error) => Some((error.error_code.clone(), error.terminal)),
                 _ => None,
             })
             .collect()
@@ -68,13 +76,18 @@ fn text_then_call(id: &str, text: &str, call_id: &str) -> String {
 
 /// Keeps the threshold out of reach so only the overflow compacts, and keeps 2,000 tokens.
 fn settings(store: &SqliteStore, enabled: bool) {
+    settings_with_threshold(store, enabled, 1_000_000);
+}
+
+/// Compacts past `threshold` tokens and keeps 2,000 tokens verbatim.
+fn settings_with_threshold(store: &SqliteStore, enabled: bool, threshold: u32) {
     let mut config = store.get_config().expect("config");
     config.compaction = CompactionSettings {
         enabled,
         keep_recent_tokens: 2_000,
         model_overrides: vec![CompactionModelOverride {
             model_id: kernel::DEFAULT_MODEL_ID.into(),
-            reserve: CompactionReserve::Tokens(WINDOW - 1_000_000),
+            reserve: CompactionReserve::Tokens(WINDOW - threshold),
         }],
         ..CompactionSettings::default()
     };
@@ -309,6 +322,131 @@ async fn a_fresh_overflow_after_successful_steps_gets_its_own_recovery() {
         "each overflow is announced as a compact-and-retry"
     );
     assert_eq!(requests.lock().expect("requests").len(), 6);
+}
+
+/// pi `_checkCompaction` gates the overflow case only on `enabled` and on the one recovery
+/// attempt: an earlier compaction of this reply that failed does not stop the overflow's own
+/// compaction (the context may have changed since). Here the compaction before the request
+/// fails at the gateway, the request overflows, and the overflow's compaction succeeds.
+#[tokio::test]
+async fn an_overflow_after_a_failed_compaction_still_compacts_once_and_retries_once() {
+    let failed_summary = json!({"type":"response.failed","response":{"id":"resp_summary_1",
+        "status":"failed","error":{"code":"invalid_request_error","message":"summary refused"}}});
+    let (_dir, store, runner, requests, peer) = gateway(vec![
+        format!("data: {failed_summary}\n\n"),
+        overflow("resp_overflow"),
+        responses::completed(
+            "resp_summary_2",
+            responses::message("## Goal\n- Earlier work."),
+        ),
+        responses::completed("resp_done", responses::message("Done after recovery.")),
+    ])
+    .await;
+    settings_with_threshold(&store, true, 15_000);
+    let (conversation, parent) = conversation_with_history(&store, "Overflow after failure");
+    let mut request = message_request(&conversation, "Look it up.");
+    request.parent_id = Some(parent);
+    let (_, prepared) = runner.prepare_send_message(&request).expect("prepare");
+    let sink = Arc::new(RecordingSink::default());
+    let outcome = runner
+        .execute_run(prepared, sink.clone())
+        .await
+        .expect("the overflow's own compaction recovers the run");
+    assert_eq!(outcome.content, "Done after recovery.");
+    peer.await.expect("gateway served every request");
+    let requests = requests.lock().expect("requests").clone();
+    assert_eq!(
+        requests.len(),
+        4,
+        "failed compaction, overflow, compaction, retry"
+    );
+    assert!(requests[2]["instructions"]
+        .as_str()
+        .expect("compactor instructions")
+        .contains("SUMMARISE"));
+    assert!(requests[3]["input"]
+        .to_string()
+        .contains("COMPACTED CONTEXT SUMMARY"));
+    let errors = sink.error_events();
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    assert!(
+        !errors[0].1,
+        "the failed compaction is a notice: {errors:?}"
+    );
+    assert_eq!(
+        errors[1],
+        (Some("CTX-019".to_string()), false),
+        "{errors:?}"
+    );
+}
+
+/// A desktop screenshot is shown to the model for one request. When that request overflows
+/// before any output the model never saw it, so the one retry after the compaction still
+/// carries the image, and only after a request the model answered is it replaced.
+#[tokio::test]
+async fn the_retry_after_an_overflow_still_shows_the_screenshot_the_model_never_saw() {
+    let (dir, store, runner, requests, peer) = gateway(vec![
+        responses::tool_call(
+            "call_shot",
+            crate::tools::registry::COMPUTER_SCREENSHOT_TOOL_NAME,
+            r#"{"app":"Calculator"}"#,
+        ),
+        overflow("resp_overflow"),
+        responses::completed(
+            "resp_summary",
+            responses::message("## Goal\n- Earlier work."),
+        ),
+        responses::completed("resp_done", responses::message("I see the calculator.")),
+    ])
+    .await;
+    let desk = desktop::DesktopPeer::start(
+        dir.path(),
+        vec![desktop::window(
+            "w-10",
+            "Calculator",
+            "Calculator",
+            10,
+            true,
+        )],
+    );
+    let runner = runner.with_computer_driver(Arc::new(desk.driver()));
+    settings(&store, true);
+    let (conversation, parent) = conversation_with_history(&store, "Overflow with screenshot");
+    store
+        .grant_conversation_capability(&conversation, kernel::CapabilityKind::Computer)
+        .expect("grant computer");
+    let approvals = Arc::clone(&runner.approvals);
+    let approver = tokio::spawn(async move {
+        loop {
+            if let Some(ask) = approvals.list_pending().into_iter().next() {
+                approvals
+                    .resolve_with_decision(&ask.request_id, kernel::AskDecision::ApproveOnce)
+                    .expect("approve window access");
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    });
+    let mut request = message_request(&conversation, "What is on screen?");
+    request.parent_id = Some(parent);
+    let (_, prepared) = runner.prepare_send_message(&request).expect("prepare");
+    let outcome = runner
+        .execute_run(prepared, Arc::new(RecordingSink::default()))
+        .await
+        .expect("the run recovers from the overflow");
+    assert_eq!(outcome.content, "I see the calculator.");
+    approver.await.expect("window access approved");
+    peer.await.expect("gateway served every request");
+    let requests = requests.lock().expect("requests").clone();
+    assert_eq!(requests.len(), 4);
+    let refused = requests[1]["input"].to_string();
+    assert!(refused.contains("input_image"));
+    let retry = requests[3]["input"].to_string();
+    assert!(retry.contains("COMPACTED CONTEXT SUMMARY"));
+    assert!(
+        retry.contains("input_image") && !retry.contains("shown for one turn"),
+        "the retry still carries the screenshot"
+    );
 }
 
 fn silent_overflow_usage() -> Value {
