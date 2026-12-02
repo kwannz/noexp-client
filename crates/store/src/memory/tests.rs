@@ -376,3 +376,105 @@ async fn new_palaces_store_no_embeddings_and_old_palace_files_still_recall_by_ke
     assert!(ids.contains(&"kept".to_string()));
     assert!(memory_columns(&old_path).contains(&"embedding".to_string()));
 }
+
+/// M13-CONTEXT-01: a context deadline around `search` must fire while another SQLite
+/// connection holds the palace index lock, and cancelled lookups must not occupy blocking
+/// workers or register storage IDs for palaces that were never saved.
+#[test]
+fn cancelled_searches_waiting_for_the_palace_index_do_not_block_or_claim_storage_ids() {
+    use std::time::{Duration, Instant};
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .max_blocking_threads(2)
+        .build()
+        .expect("runtime with two blocking workers");
+    runtime.block_on(async {
+        let dir = tempdir().unwrap();
+        let store = EmbeddedSqliteMemoryStore::open(dir.path()).unwrap();
+        let saved = store
+            .save(&make_entry(
+                "existing",
+                "facts",
+                "Known February invoice.",
+                MemorySource::ExplicitUser,
+                None,
+            ))
+            .await
+            .unwrap();
+        let index_path = dir.path().join(".palace-files.sqlite3");
+        let index = rusqlite::Connection::open(&index_path).expect("second index connection");
+        index
+            .execute_batch("BEGIN EXCLUSIVE")
+            .expect("hold the real index write lock");
+
+        let mut active = Box::pin(store.search("existing", "February", None, 2));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(35), &mut active)
+                .await
+                .is_err(),
+            "the search blocked the async runtime instead of honouring its deadline"
+        );
+        for queued in ["queued-a", "queued-b", "queued-c"] {
+            assert!(tokio::time::timeout(
+                Duration::from_millis(20),
+                store.search(queued, "February", None, 2)
+            )
+            .await
+            .is_err());
+        }
+        let probe = index_path.clone();
+        let independent = tokio::time::timeout(
+            Duration::from_millis(200),
+            tokio::task::spawn_blocking(move || {
+                std::fs::metadata(probe).map(|m| m.len()).unwrap_or(0)
+            }),
+        )
+        .await;
+        index
+            .execute_batch("COMMIT")
+            .expect("release the index lock");
+        let hits = active
+            .await
+            .expect("active search resumes after the lock is released");
+        assert!(hits.iter().any(|hit| hit.entry.id == saved.id));
+        assert!(
+            independent
+                .expect("cancelled searches exhausted the blocking workers")
+                .expect("probe task")
+                > 0
+        );
+
+        index
+            .execute_batch("BEGIN EXCLUSIVE")
+            .expect("lock before an in-flight read starts");
+        assert!(tokio::time::timeout(
+            Duration::from_millis(35),
+            store.search("queued-in-flight", "February", None, 2)
+        )
+        .await
+        .is_err());
+        index
+            .execute_batch("COMMIT")
+            .expect("release the in-flight read");
+        let control = store.search("existing", "February", None, 2).await.unwrap();
+        assert!(control.iter().any(|hit| hit.entry.id == saved.id));
+        let started = Instant::now();
+        loop {
+            let count: u32 = index
+                .query_row(
+                    "SELECT COUNT(*) FROM palace_files WHERE palace_id LIKE 'queued-%'",
+                    [],
+                    |row| row.get(0),
+                )
+                .expect("read the persisted palace mapping");
+            assert_eq!(
+                count, 0,
+                "a cancelled search registered a storage ID for an unsaved palace"
+            );
+            if started.elapsed() >= Duration::from_millis(250) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    });
+}
