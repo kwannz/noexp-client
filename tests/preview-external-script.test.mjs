@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { build } from "vite";
 import { startServer } from "../bench/lib/server.mjs";
-import { buildServer } from "./helpers/server.mjs";
+import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { chromiumExecutable, startTestChromium } from "./helpers/chromium.mjs";
 
 const outDir = path.resolve(".test-cache-preview-external-script");
@@ -36,7 +36,7 @@ test("[PREVIEW-CDN-01] the preview sandbox allows https scripts and reports one 
     const distDir = path.join(dir, "dist");
     await mkdir(distDir);
     await writeFile(path.join(distDir, "index.html"), "<!doctype html><title>noexp</title>");
-    server = await startServer({ binary: await buildServer(), distDir, dataDir: path.join(dir, "appdata") });
+    server = await startServer({ binary: serverBinary().path, distDir, dataDir: path.join(dir, "appdata") });
     browser = await startTestChromium(executable, path.join(dir, "chromium"));
     const page = await browser.open("about:blank");
 

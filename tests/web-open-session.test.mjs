@@ -7,7 +7,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { build } from "vite";
 import { startServer } from "../bench/lib/server.mjs";
 import { chromiumExecutable, startTestChromium } from "./helpers/chromium.mjs";
-import { buildServer } from "./helpers/server.mjs";
+import { serverBinary } from "../scripts/lib/server-binary.mjs";
 
 async function until(read, message, ms = 10_000) {
   const deadline = Date.now() + ms;
@@ -28,7 +28,7 @@ test("[AUTH-OPEN-01] opening the Web shell address goes straight into the app wi
   try {
     const distDir = path.join(dir, "dist");
     await build({ logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
-    server = await startServer({ binary: await buildServer(), distDir, dataDir: path.join(dir, "appdata") });
+    server = await startServer({ binary: serverBinary().path, distDir, dataDir: path.join(dir, "appdata") });
     browser = await startTestChromium(chromium, path.join(dir, "chromium"));
     const page = await browser.open("about:blank");
     await page.call("Page.enable");

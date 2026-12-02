@@ -433,3 +433,9 @@ L1 v2 第 9 条为 "Lead with the result. Be brief."，只要求可预览作品�
 ### MERGE-MAIN-01（GW-01）：合并主线后自动续写请求不带会话模型
 
 主线 OUT-CONT-01 按主线的 `ModelStreamRequest`（没有 `model` 字段）和 `StreamAttemptError`（没有 `retry_after`）构造续写请求与 NET-017 错误；本分支的请求带会话自己的目录模型（ADR-013），错误带网关 Retry-After（GOV-018）。合并后 `net` 不能编译；若续写请求照常写成默认模型，选了其他目录模型的会话在续写时会换成 `gpt-6.1-terra`。修复：续写请求沿用原请求的 `model`，NET-017 不带 Retry-After。`crates/net/src/responses/tests/continuation.rs` 的续写用例改为非默认模型 `gpt-6-luna`（本地对端提供含该模型的目录），断言两次请求都用它；以默认模型构造续写时该断言失败。
+
+<a id="merge-main-02"></a>
+
+### MERGE-MAIN-02（GOV-01）：主线新增的 Node 测试引用已删除的服务端构建辅助
+
+主线 PREVIEW-CDN-01 与 AUTH-OPEN-01 新增的 `tests/preview-external-script.test.mjs`、`tests/web-open-session.test.mjs` 从 `tests/helpers/server.mjs` 取 `buildServer`；本分支 GOV-027 已把服务端构建与定位收为 `scripts/lib/server-binary.mjs` 一处并删除该文件。合并后两个测试在加载时即报 `ERR_MODULE_NOT_FOUND`，什么都没执行。修复：两者改用 `serverBinary().path`，不恢复第二份构建辅助。修后两项在真实服务端与隔离 Chromium 中通过。
