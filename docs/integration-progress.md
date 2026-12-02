@@ -323,7 +323,7 @@ flowchart TD
   Drivers --> Kernel
 ```
 
-上图来自当前 Cargo 装配和 `scripts/check.mjs` 的允许表。同层 `core`、`net`、`store`、`drivers` 的生产依赖只指向公共 `kernel`。core 层级顺序为 orchestrate → run → prompt/tools → guard/context。装配例外与仓库规则的差异见 ADR-007。
+上图来自当前 Cargo 装配和 `scripts/check-crate-deps.mjs` 的允许表（经 `cargo metadata` 读取，CRATE-05）。同层 `core`、`net`、`store`、`drivers` 的生产依赖只指向公共 `kernel`。core 层级顺序为 orchestrate → run → prompt/tools → guard/context。装配例外与仓库规则的差异见 ADR-007。
 
 ### 权威实现与状态归属
 
@@ -371,7 +371,7 @@ ComputerDriver 只由桌面装配入口创建；HTTP 与普通 AppContext 没有
 
 #### ADR-007 装配依赖与仓库规则待对齐
 
-仓库规则写明 crate 之间只依赖公共 `kernel`。当前 Cargo 依赖与静态检查同时保留了两处装配例外。第一处由 `app` 引用 `core`、`store`、`net`、`drivers`，第二处由 `desktop` 和 `server` 引用 `app`。领域 crate 的生产依赖方向与关系图一致。脚本允许某条边只能证明检查器接受它，仓库规则的文字仍然有效。GOV-01 需要收敛实现或由维护者明确装配例外，当前按待确认差异记录。[工程规则](../AGENTS.md) · [静态允许表](../scripts/check.mjs) · [App 装配依赖](../crates/app/Cargo.toml)
+仓库规则写明 crate 之间只依赖公共 `kernel`。当前 Cargo 依赖与静态检查同时保留了两处装配例外。第一处由 `app` 引用 `core`、`store`、`net`、`drivers`，第二处由 `desktop` 和 `server` 引用 `app`。领域 crate 的生产依赖方向与关系图一致。脚本允许某条边只能证明检查器接受它，仓库规则的文字仍然有效。GOV-01 需要收敛实现或由维护者明确装配例外，当前按待确认差异记录。[工程规则](../AGENTS.md) · [静态允许表](../scripts/check-crate-deps.mjs) · [App 装配依赖](../crates/app/Cargo.toml)
 
 #### ADR-008 关联聊天复用对话与运行状态
 
@@ -459,7 +459,7 @@ SIDE-01 的旧分叉入口复制祖先链和整份滚动摘要后跳转主聊天
 - 灰度构建在顶栏和设置的网关卡片显示“灰度版”标识（文字加 aria-label，三种语言）。
 - 灰度版与正式版本地数据分开：应用标识随构建变化（`kernel::APP_IDENTIFIER`，正式 `ai.noexp.workspace`，灰度 `ai.noexp.workspace.gray`），由它决定默认数据目录和实例锁；终端沙箱拒读两种构建的数据目录（`kernel::BUILD_APP_IDENTIFIERS`），任一构建的智能体都读不到另一构建的数据库和记忆宫殿密钥；灰度桌面包用 `crates/desktop/tauri.gray.conf.json` 设置同一标识，桌面启动时核对包标识与编译标识一致，不一致即拒绝启动。两种构建可以同时运行。
 - 灰度桌面包不安装自动更新（编译期关闭更新公钥，覆盖配置不产出更新包），防止官方更新源把灰度包静默替换。在配置了发布签名环境的机器上同样成立：`clients/build-args.mjs` 识别灰度构建（`gray` 特性、`--all-features` 或灰度覆盖配置）时不加签名覆盖，并以 `createUpdaterArtifacts: false` 作为最后一个 `--config`；`clients/stage-release.mjs` 拒绝暂存灰度产品名的安装包。
-- 正式发布永远是官方网关，三处保证：`pnpm check` 规则 18（`scripts/check-gray.mjs`：透传链以外任何 Cargo.toml 不得提到 gray，`default` 不得含 gray，release.yml 及它以 `pnpm <script>` 运行的 package.json 脚本不得出现 gray 或 `--all-features`，`.cargo/config.toml` 不得提到 gray，灰度包标识与更新设置）；release.yml 不带任何 features；发布流程对真实 release 二进制运行 `scripts/smoke-server.mjs`，断言 `gatewayGray === false` 且网关为 `https://ai.noexp.net/v1`，并以 `scripts/smoke-client.mjs` 启动打包后的桌面，断言它为新配置写入的网关为 `https://ai.noexp.net/v1`。不用 `compile_error!(not(debug_assertions))`，以免灰度构建被迫开启 debug 断言、行为偏离 release。
+- 正式发布永远是官方网关，三处保证：`pnpm check` 规则 19（`scripts/check-gray.mjs`：透传链以外任何 Cargo.toml 不得提到 gray，`default` 不得含 gray，release.yml 及它以 `pnpm <script>` 运行的 package.json 脚本不得出现 gray 或 `--all-features`，`.cargo/config.toml` 不得提到 gray，灰度包标识与更新设置）；release.yml 不带任何 features；发布流程对真实 release 二进制运行 `scripts/smoke-server.mjs`，断言 `gatewayGray === false` 且网关为 `https://ai.noexp.net/v1`，并以 `scripts/smoke-client.mjs` 启动打包后的桌面，断言它为新配置写入的网关为 `https://ai.noexp.net/v1`。不用 `compile_error!(not(debug_assertions))`，以免灰度构建被迫开启 debug 断言、行为偏离 release。
 - 构建命令：`pnpm tauri:build:gray`、`pnpm server:build:gray`（灰度 server 产物放在 cargo 目标目录的 `gray/` 子目录，不覆盖官方产物）。
 
 保留不变：
@@ -566,7 +566,7 @@ SIDE-01 的旧分叉入口复制祖先链和整份滚动摘要后跳转主聊天
 | GOV-007 | 产品固定 NOEXP 目标，测试构建接受显式回环 Responses 对端 | 核对保存配置、目录同步、连接测试与推理是否共用边界，验证旧配置迁移与错误脱敏。旧基准中任意网关的预期须按现行契约核对 | 已有定向证据，待完整验证 |
 | GOV-008 | 旧 UI 测试读源码、旧 SSE 测试替代客户端、旧测试替代本地可运行进程 | 已接入真实模块渲染、HTTP 重连、临时 OpenSSH、本地进程和独立 Chromium 回归。R2 的浏览器契约要求显式专用配置和真实程序，缺执行条件时记未测。其余旧夹具按实际代码路径复核 | 分项证据见交付表，完整验收待完成 |
 | GOV-009 | 69 条 Rust 测试在 setup 即失败：旧夹具把回环地址或其他模型写进 `save_config`，并手写 Chat Completions SSE；产品只接受固定 NOEXP 网关、`gpt-6.1-terra` 与 Responses 协议 | 按文件迁到 `tests/support/application.rs` + `tests/support/responses.rs` 真实回环 Responses 夹具，保留断言意图；与现行契约冲突的前提逐条记录。`card55_r15_fanout*` 由集成工作树修改，暂不触碰 | 进行中 |
-| GOV-010 | `background_tracker.rs` 同时承载追踪器状态与 `AppContext` 的按类取消路由，已到 1,000 行上限 | 按真实职责拆分（追踪状态 vs. 取消路由），非搬迁凑行 | 待实施 |
+| GOV-010 | `background_tracker.rs` 同时承载追踪器状态与 `AppContext` 的按类取消路由，已到 1,000 行上限 | 按真实职责拆分（追踪状态 vs. 取消路由），非搬迁凑行 | 已完成：LINT-FMT-02 的 `d62cf9b0` 把 `AppContext` 一侧（按会话取消、列表/取消命令、事件转发、运行与 SSH 跟踪）移到 `background_tracker/app_tasks.rs`，追踪器状态与其测试留在 `background_tracker.rs`（466 / 600 行），代码原样搬移 |
 | GOV-011 | 布尔环境变量各自手写解析：`NOEXP_TEST_MODE` 三种接受规则，`NOEXP_ALLOW_LAN`/`NOEXP_LOG_CONSOLE`/`NOEXP_HOOK_ACTIVE` 各一套词表，非法值多被静默当作关闭 | `kernel::env_flag`/`kernel::test_mode` 唯一解析：`1`/`true` 开、`0`/`false` 关、未设为默认，其余报 CFG-001 并指出变量名。驱动在 `NOEXP_TEST_MODE=yes` 时曾静默自动发现本机二进制，先红后绿。`init_logging` 错误不再在订阅器安装前丢失，改为阻止启动 | 已实现；`NOEXP_ALLOW_LAN=yes/on` 不再接受（README 文档值 `=1` 不变），见待确认。已被 LAN-HARDEN-01 取代：`NOEXP_ALLOW_LAN` 与 `NOEXP_BIND_ADDR` 已不再读取，局域网模式只能由命令行 `--lan` 或非回环 `--bind` 打开 |
 | GOV-012 | PermissionMode 字符串与别名在 serde、store、SKILL.md 解析、提示词标签四处且互不一致 | 枚举旁 `as_str` 与唯一别名表；store 保留“记日志后默认”的旧行兼容，SKILL.md 保留 PRM-022。SKILL.md 新接受 `autoedit`，空串读取会记 STO-040 | 已实现，复审通过 |
 | GOV-013 | 单条消息 token 计数、校准与利用率在 core 与 store 各写一遍，另有两处“记录值或估算”规则 | 纯计数规则进 `kernel::text`（`message_token_count`、`path_history_tokens`、`calibrated_tokens`、`context_utilization_pct`），store 只做数据库读取；真实 SQLite 预算前后等值 | 已实现；复审指出 store 行读取遗漏一处，已补 |

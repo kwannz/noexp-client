@@ -15,6 +15,7 @@ pub(crate) mod noexp_store;
 pub(crate) mod responses;
 
 mod agentic;
+mod aux_turn;
 mod e2e_scenarios;
 mod streaming;
 mod unit;

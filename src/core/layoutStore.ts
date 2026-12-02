@@ -32,8 +32,7 @@ export type DrawerId =
   | "plugins"
   | "diagnostics"
   | "skills"
-  | "tasks"
-  | "workspace";
+  | "tasks";
 
 export type DiagnosticsHubTab = "trace" | "monitor" | "feedback";
 export type TasksHubTab = "tasks" | "workflows" | "schedules";
@@ -60,6 +59,8 @@ interface LayoutStoreState {
   setModelPaletteOpen: (open: boolean) => void;
   toggleModelPalette: () => void;
   closeAllOverlays: () => void;
+  /** On narrow screens the sidebar is an overlay; opening a tool closes it first. */
+  collapseCompactSidebar: () => void;
   setViewportWidth: (width: number) => void;
   swapPanels: () => void;
   flipSidebarSide: () => void;
@@ -141,6 +142,10 @@ export const useLayoutStore = create<LayoutStoreState>((set, get) => ({
   },
 
   closeAllOverlays: () => set({ activeDrawer: null, modelPaletteOpen: false }),
+
+  collapseCompactSidebar: () => {
+    if (get().viewportTier === "narrow") get().setSidebarOpen(false);
+  },
 
   setViewportWidth: (width) => {
     const nextTier = resolveViewportTier(width);

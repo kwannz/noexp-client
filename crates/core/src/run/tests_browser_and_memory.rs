@@ -333,6 +333,52 @@ impl TrackingBrowser {
 
 #[async_trait]
 impl BrowserDriver for TrackingBrowser {
+    async fn allocate_space_with_profile(
+        &self,
+        conversation_id: Option<String>,
+        _profile_id: Option<String>,
+    ) -> kernel::AppResult<kernel::BrowserSpaceState> {
+        self.allocate_space(conversation_id).await
+    }
+    async fn is_available(&self) -> bool {
+        true
+    }
+    async fn execute_compound_actions_on_page(
+        &self,
+        space_id: &str,
+        _page_label: Option<&str>,
+        actions: &[kernel::BrowserAction],
+        task_done_cleanup: bool,
+        _capture_screenshot: bool,
+    ) -> kernel::AppResult<kernel::BrowserExecResult> {
+        self.execute_compound_actions(space_id, actions, task_done_cleanup)
+            .await
+    }
+    async fn allocate_page(&self, _space_id: &str) -> kernel::AppResult<String> {
+        unreachable!("allocate_page is outside this test")
+    }
+    async fn close_page(&self, _space_id: &str, _page_label: &str) -> kernel::AppResult<bool> {
+        unreachable!("close_page is outside this test")
+    }
+    async fn set_space_status(
+        &self,
+        _space_id: &str,
+        _status: kernel::BrowserSpaceStatus,
+    ) -> kernel::AppResult<()> {
+        Ok(())
+    }
+    async fn list_profiles(&self) -> kernel::AppResult<Vec<kernel::BrowserProfileInfo>> {
+        unreachable!("list_profiles is outside this test")
+    }
+    async fn pick_element(&self, _space_id: &str) -> kernel::AppResult<serde_json::Value> {
+        unreachable!("pick_element is outside this test")
+    }
+    async fn cancel_active(&self, _space_id: &str) -> kernel::AppResult<bool> {
+        unreachable!("cancel_active is outside this test")
+    }
+    async fn health_check(&self) -> kernel::AppResult<String> {
+        unreachable!("health_check is outside this test")
+    }
     async fn allocate_space(
         &self,
         conversation_id: Option<String>,

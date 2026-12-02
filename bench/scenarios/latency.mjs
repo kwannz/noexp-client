@@ -223,19 +223,24 @@ export async function runLatency(ctx) {
     const seed1 = await g.client.send(conv.id, "[[L1S]] Summarize the deployment host ironbark.", {
       model: BENCH_MODEL,
     });
-    if (seed1.started) await g.client.waitTerminal(seed1.started.runId, 30_000);
-    if (seed1.started?.assistantMessageId) {
-      const retry = await g.client.commandRaw("retry_message_with_model", {
+    if (!seed1.started) throw new Error(`seed turn was not started: ${seed1.status} ${JSON.stringify(seed1.error)}`);
+    const seedEnd = await g.client.waitTerminal(seed1.started.runId, 30_000);
+    if (!seedEnd) throw new Error("seed turn did not finish within 30 s");
+    const retry = await g.client.commandRaw("retry_message_with_model", {
+      req: {
         conversationId: conv.id,
         targetAssistantId: seed1.started.assistantMessageId,
         model: BENCH_MODEL,
         enableThinking: false,
         enableBrowser: false,
-      });
-      if (retry.status === 200 && retry.json?.runId) {
-        await g.client.waitTerminal(retry.json.runId, 30_000);
-      }
+      },
+    });
+    if (retry.status !== 200 || !retry.json?.runId) {
+      throw new Error(`seed retry was refused: ${retry.status} ${retry.text}`);
     }
+    const retryEnd = await g.client.waitTerminal(retry.json.runId, 30_000);
+    if (!retryEnd) throw new Error("seed retry did not finish within 30 s");
+    const seedRetry = { runId: retry.json.runId, assistantMessageId: retry.json.assistantMessageId, terminal: retryEnd.event, phase: retryEnd.payload?.phase ?? null };
 
     const warm = [];
     const queries = [
@@ -278,6 +283,7 @@ export async function runLatency(ctx) {
       palaceId,
       seededFacts: SEED_FACTS.length,
       workspace: ws,
+      seedRetry,
       cold,
       warm,
       warmStats,

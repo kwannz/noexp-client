@@ -9,18 +9,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
-import {
-  FileDiff,
-  FolderOpen,
-  Globe,
-  Maximize2,
-  Minimize2,
-  RotateCcw,
-  Monitor,
-  Sparkles,
-  Terminal,
-  X,
-} from "lucide-react";
+import { Maximize2, Minimize2, RotateCcw, X } from "lucide-react";
 import type {
   PermissionMode,
   AskDecision,
@@ -48,7 +37,8 @@ import { ReviewPane } from "@/features/review/ReviewPane";
 import { FilesPane } from "@/features/files/FilesPane";
 import { TerminalPane } from "@/features/terminal/TerminalPane";
 import { ComputerPane } from "@/features/computer/ComputerPane";
-import { WorkspaceDiffPanel } from "@/features/workspace/DiffCheckpointDrawer";
+import { WorkspaceDiffPanel } from "@/features/workspace/WorkspaceDiffPanel";
+import { toolAreaTabs } from "@/app/toolRegistry";
 import { ToolSelectionQuote } from "@/app/ToolSelectionQuote";
 import { useWorkspaceStore, useWorkspaceSnapshot } from "@/features/workspace/store";
 import { initWorkspaceGit } from "@/app/workspaceGit";
@@ -250,6 +240,15 @@ export function SplitWorkspace({
 
 
 
+  // Live state shown on a tool's tab; the tabs themselves come from the tool registry.
+  const tabMarks: Partial<Record<SplitWorkspaceTab, { label?: string; dotColor?: string }>> = {
+    diff: { dotColor: dirtyCount > 0 ? "bg-accent-warm" : undefined },
+    preview: { dotColor: errorCount > 0 ? "bg-accent-rose" : artifact ? "bg-accent-emerald" : undefined },
+    browser: spaces.length > 0
+      ? { label: t("browser.tabLabel", { count: spaces.length }), dotColor: "bg-accent-cool" }
+      : undefined,
+  };
+
   const panelBody = (
     <div
       ref={containerRef}
@@ -320,50 +319,16 @@ export function SplitWorkspace({
           className="workspace-tool-tabs"
           value={tab}
           onChange={changeTab}
-          options={[
-            { value: "files", label: t("files.tab"), icon: <FolderOpen className="h-3.5 w-3.5" /> },
-            {
-              value: "diff" as const,
-              label: t("nav.diffTab"),
-              icon: <FileDiff className="h-3.5 w-3.5 shrink-0 text-ink-muted" strokeWidth={1.5} />,
-              dotColor: dirtyCount > 0 ? "bg-accent-warm" : undefined,
-            },
-            {
-              value: "preview" as const,
-              label: t("studio.title"),
-              icon: <Sparkles className="h-3.5 w-3.5 shrink-0 text-ink-muted" strokeWidth={1.5} />,
-              dotColor:
-                errorCount > 0
-                  ? "bg-accent-rose"
-                  : artifact
-                    ? "bg-accent-emerald"
-                    : undefined,
-            },
-            {
-              value: "browser" as const,
-              label:
-                spaces.length > 0
-                  ? t("browser.tabLabel", { count: spaces.length })
-                  : "ego lite",
-              icon: <Globe className="h-3.5 w-3.5 shrink-0 text-ink-muted" strokeWidth={1.5} />,
-              dotColor: spaces.length > 0 ? "bg-accent-cool" : undefined,
-            },
-            {
-              value: "terminal" as const,
-              label: t("nav.terminalShort"),
-              icon: <Terminal className="h-3.5 w-3.5" />,
-            },
-            ...(desktopAvailable ? [{
-              value: "desktop" as const,
-              label: t("computer.tabTitle"),
-              icon: <Monitor className="h-3.5 w-3.5" />,
-            }] : []),
-            {
-              value: "review",
-              label: t("review.tabTitle"),
-              icon: <FileDiff className="h-3.5 w-3.5 text-accent-cool" />,
-            },
-          ]}
+          options={toolAreaTabs(desktopAvailable).map((tool) => {
+            const Icon = tool.icon;
+            const mark = tabMarks[tool.id];
+            return {
+              value: tool.id,
+              label: mark?.label ?? t(tool.labelKey),
+              icon: <Icon className="h-3.5 w-3.5 shrink-0 text-ink-muted" strokeWidth={1.5} />,
+              dotColor: mark?.dotColor,
+            };
+          })}
         />
       </WorkspacePanelHeader>
 
@@ -395,7 +360,6 @@ export function SplitWorkspace({
           <WorkspaceDiffPanel
             conversationId={activeConvId}
             active={open && tab === "diff"}
-            mode="split"
             onQuote={activeConvId && onFileReference ? (quote) => onFileReference(quote, activeConvId) : undefined}
           />
         </div>

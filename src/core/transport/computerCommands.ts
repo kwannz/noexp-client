@@ -1,5 +1,4 @@
 import type {
-  ComputerActionResult,
   ComputerScreenshotResult,
   ComputerSnapshotResult,
   ComputerStatus,
@@ -31,16 +30,6 @@ export function createComputerTransport(callCommand: CommandInvoker) {
       return callCommand<ComputerSnapshotResult>({
         cmd: "snapshot_computer",
         args: { req },
-      });
-    },
-
-    async executeComputerAction(
-      req: Args<"execute_computer_action">["req"],
-      conversationId?: Args<"execute_computer_action">["conversationId"],
-    ): Promise<ComputerActionResult> {
-      return callCommand<ComputerActionResult>({
-        cmd: "execute_computer_action",
-        args: { conversationId: conversationId ?? null, req },
       });
     },
 

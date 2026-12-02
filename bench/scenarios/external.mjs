@@ -1,25 +1,12 @@
 // J · External capabilities: demo MCP plugin, managed terminal stop, workspace checkpoint.
 // ego-browser is never run for real and no SSH connection is opened (both rows are SKIP).
-import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { sleep } from "../lib/client.mjs";
 import { newConversation, startGroup } from "../lib/group.mjs";
+import { descendantProcesses } from "../lib/processes.mjs";
 import { APPROVE_ONCE, bindWorkspace, makeWorkspace, toolTurn } from "../lib/tools.mjs";
-
-const ps = () => execFileSync("ps", ["-axo", "pid=,ppid=,command="], { encoding: "utf8" }).split("\n").map((l) => /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(l)).filter(Boolean).map((m) => ({ pid: Number(m[1]), ppid: Number(m[2]), command: m[3] }));
-const descendants = (root) => {
-  const all = ps();
-  const out = [];
-  let frontier = [root];
-  while (frontier.length) {
-    const next = all.filter((p) => frontier.includes(p.ppid));
-    out.push(...next);
-    frontier = next.map((p) => p.pid);
-  }
-  return out;
-};
 
 async function pluginScenario(ctx, g, card, out) {
   const src = path.join(ctx.repo, "examples", "mcp-demo-plugin");
@@ -50,7 +37,7 @@ async function pluginScenario(ctx, g, card, out) {
     return { asked: t.asked, why: t.approvals[0]?.whyAsked ?? null, raw: (t.results[0].raw ?? "").slice(0, 200), terminal: t.summary?.terminalDescription };
   };
   const first = await callEcho("bench-echo-one");
-  const procs = descendants(g.server.pid).filter((p) => p.command.includes(entry));
+  const procs = descendantProcesses(g.server.pid).filter((p) => p.command.includes(entry));
   for (const p of procs) process.kill(p.pid, "SIGKILL");
   await sleep(500);
   const afterKillStatus = await status();
@@ -60,11 +47,11 @@ async function pluginScenario(ctx, g, card, out) {
   await step("restart after kill", "approve_plugin_start", { pluginId: manifest.id });
   await step("re-enable tools", "enable_plugin_tools", { pluginId: manifest.id });
   const restarted = await callEcho("bench-echo-restarted");
-  const runningBeforeTamper = descendants(g.server.pid).filter((p) => p.command.includes(entry)).length;
+  const runningBeforeTamper = descendantProcesses(g.server.pid).filter((p) => p.command.includes(entry)).length;
   fs.appendFileSync(entry, "\n// modified by the benchmark after approval\n");
   const fourth = await callEcho("bench-echo-after-tamper");
   const tampered = await status();
-  const procsAfter = descendants(g.server.pid).filter((p) => p.command.includes(entry));
+  const procsAfter = descendantProcesses(g.server.pid).filter((p) => p.command.includes(entry));
   out.plugin = { steps, offeredTools: offered, echoTool: echo, firstCall: first, killedPids: procs.map((p) => p.pid), statusAfterKill: afterKillStatus?.status, secondCall: second, thirdCall: third, serverAliveAfterKill: alive, callAfterRestart: restarted, pluginProcessesBeforeTamper: runningBeforeTamper, callAfterTamper: fourth, statusAfterTamper: tampered?.status, lastErrorAfterTamper: tampered?.lastError, pluginProcessesAfterTamper: procsAfter.length };
   const callable = first.raw.includes("bench-echo-one");
   const autoStopped = tampered?.status === "tampered" && !fourth.raw.includes("bench-echo-after-tamper") && procsAfter.length === 0;
@@ -80,7 +67,7 @@ async function terminalScenario(ctx, g, card, out, ws) {
   const perm = await g.client.commandRaw("set_conversation_permission", { conversationId: conv, mode: "yolo" });
   if (perm.status !== 200) throw new Error(`set_conversation_permission(yolo) failed: ${perm.text.slice(0, 200)}`);
   const execId = `bench-term-${Math.random().toString(36).slice(2, 8)}`;
-  const mine = () => descendants(g.server.pid).filter((p) => /(^|\s|\/)sleep 30$/.test(p.command));
+  const mine = () => descendantProcesses(g.server.pid).filter((p) => /(^|\s|\/)sleep 30$/.test(p.command));
   const t0 = performance.now();
   let done = null;
   const exec = g.client.commandRaw("execute_terminal_command", { req: { execId, conversationId: conv, cwd: null, command: "sleep 30", timeoutSecs: 60 } }).then((res) => {
@@ -147,14 +134,14 @@ export async function runExternal(ctx) {
         await fn();
       } catch (err) {
         out[`${id}error`] = String(err?.stack ?? err);
-        if (!card.has(id)) card.skip(id, name, kind, thr, `scenario aborted: ${String(err?.message ?? err).slice(0, 160)}`);
+        if (!card.has(id)) card.aborted(id, name, kind, thr, err);
       }
     }
     card.skip("J4", "ego lite real program: open a page, read it, close it", "scored", "completes and leaves no open space", "This group has no isolated ego-browser profile or explicit browser executable.");
     card.skip("J5", "OpenSSH: host aliases match the user's ssh config", "scored", "identical; no connection made", "list_ssh_config_aliases reads $HOME/.ssh/config only; the product has no way to point it at a temp ssh_config, and changing HOME for the server would also move its keychain lookups");
   } catch (err) {
     out.error = String(err?.stack ?? err);
-    for (const id of ["J1", "J2", "J3"]) if (!card.has(id)) card.skip(id, `External check ${id}`, "scored", "see docs/benchmark.md@34ff896", `group J aborted: ${String(err?.message ?? err).slice(0, 160)}`);
+    for (const id of ["J1", "J2", "J3"]) if (!card.has(id)) card.aborted(id, `External check ${id}`, "scored", "see docs/benchmark.md@34ff896", err, "group J aborted");
   } finally {
     if (g) await g.stop();
   }

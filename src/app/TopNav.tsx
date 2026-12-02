@@ -1,24 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  Activity,
-  BookOpen,
-  Bot,
-  Brain,
-  Check,
   ChevronDown,
-  BarChart3,
-  Bug,
-  Gauge,
   Languages,
-  CalendarClock,
-  Layers,
-  ListTodo,
   Moon,
   PanelLeft,
   PanelRight,
-  Plug,
-  Settings2,
-  Shield,
   SlidersHorizontal,
   Sun,
   Wrench,
@@ -26,34 +12,27 @@ import {
 import type {
   GlobalConfig,
   ModelSpec,
-  TokenBudget,
 } from "@/core/bindings";
 import type { ResolvedTheme } from "@/core/theme";
 import {
   LOCALE_OPTIONS,
   useI18n,
 } from "@/core/i18n";
+import { useLayoutStore } from "@/core/layoutStore";
 import { type ModelCatalogStatus } from "@/core/models";
 import {
   cn,
-  formatContextWindow,
   formatShortcut,
-  formatTokens,
 } from "@/ui/utils";
 import { BrandMark } from "@/ui/BrandMark";
 import { PRESS_TRANSITION } from "@/ui/motion";
 import {
   Badge,
-  Button,
   Tooltip,
+  Button,
 } from "@/ui/primitives";
-import { BackgroundTasksPill } from "@/features/workflows/BackgroundTasksPill";
-import { resolveBudgetWindowDisplay } from "@/features/context/contextLogic";
-import { useWorkflowStore, partitionBackgroundJobs } from "@/features/workflows/store";
-import {
-  buildTopNavSystemMenuEntries,
-  deriveTopNavGroupIndicators,
-} from "@/app/topNavLogic";
+import { TOPNAV_BUTTON_TOOLS, toggleDrawerTool } from "@/app/toolRegistry";
+import { ToolMenuItems, menuTools, type TopNavMenu } from "@/app/ToolMenuItems";
 
 interface TopNavProps {
   sidebarOpen: boolean;
@@ -64,40 +43,12 @@ interface TopNavProps {
   /** That model's entry in the last synced directory, or null when the list does not vouch for it. */
   activeModel: ModelSpec | null;
   modelCatalogStatus?: ModelCatalogStatus;
-  modelPaletteOpen: boolean;
   onToggleModelPalette: () => void;
-  budget: TokenBudget | null;
   hasMessages?: boolean;
-  budgetOpen: boolean;
-  onToggleBudgetDrawer: () => void;
-  memoryOpen?: boolean;
-  onToggleMemoryDrawer?: () => void;
-  skillsOpen?: boolean;
-  onToggleSkills?: () => void;
-  tasksOpen?: boolean;
-  onToggleTasks?: () => void;
-  pluginsOpen?: boolean;
-  onTogglePluginsDrawer?: () => void;
-  diagnosticsOpen?: boolean;
-  onToggleDiagnostics?: () => void;
-  monitorOpen?: boolean;
-  onToggleMonitor?: () => void;
-  feedbackOpen?: boolean;
-  onToggleFeedback?: () => void;
-  workflowsOpen?: boolean;
-  onToggleWorkflows?: () => void;
-  rulesOpen?: boolean;
-  onOpenRules?: () => void;
-  rolesOpen?: boolean;
-  onOpenRoles?: () => void;
-  schedulesOpen?: boolean;
-  onToggleSchedules?: () => void;
   splitOpen: boolean;
   hasReadyArtifact: boolean;
   onToggleSplit: () => void;
   config: GlobalConfig | null;
-  settingsOpen: boolean;
-  onToggleSettings: () => void;
   resolvedTheme: ResolvedTheme;
   onToggleQuickTheme: () => void;
   pendingApprovalCount: number;
@@ -106,6 +57,10 @@ interface TopNavProps {
 
 type OpenMenuKind = "tools" | "system" | null;
 
+/**
+ * The global bar. Its Tools and System menus and its tool buttons are generated from the tool
+ * registry (UI-04); which drawer is open is read from the layout store.
+ */
 export function TopNav({
   sidebarOpen,
   sidebarSide = "left",
@@ -113,46 +68,20 @@ export function TopNav({
   activeModelId,
   activeModel,
   modelCatalogStatus = "idle",
-  modelPaletteOpen,
   onToggleModelPalette,
-  budget,
   hasMessages = false,
-  budgetOpen,
-  onToggleBudgetDrawer,
-  memoryOpen = false,
-  onToggleMemoryDrawer,
-  skillsOpen = false,
-  onToggleSkills,
-  tasksOpen = false,
-  onToggleTasks,
-  pluginsOpen = false,
-  onTogglePluginsDrawer,
-  diagnosticsOpen = false,
-  onToggleDiagnostics,
-  monitorOpen = false,
-  onToggleMonitor,
-  feedbackOpen = false,
-  onToggleFeedback,
-  workflowsOpen = false,
-  onToggleWorkflows,
-  rulesOpen = false,
-  onOpenRules,
-  rolesOpen = false,
-  onOpenRoles,
-  schedulesOpen = false,
-  onToggleSchedules,
   splitOpen,
   hasReadyArtifact,
   onToggleSplit,
   config,
-  settingsOpen,
-  onToggleSettings,
   resolvedTheme,
   onToggleQuickTheme,
   pendingApprovalCount,
   gatewayConnected,
 }: TopNavProps) {
   const { locale, setLocale, t } = useI18n();
+  const activeDrawer = useLayoutStore((s) => s.activeDrawer);
+  const modelPaletteOpen = useLayoutStore((s) => s.modelPaletteOpen);
   const [openMenu, setOpenMenu] = useState<OpenMenuKind>(null);
   const menusWrapRef = useRef<HTMLDivElement>(null);
   const toolsTriggerRef = useRef<HTMLButtonElement>(null);
@@ -166,9 +95,6 @@ export function TopNav({
   };
   const closeMenuRef = useRef(closeMenuToTrigger);
   closeMenuRef.current = closeMenuToTrigger;
-
-  const bgTasks = useWorkflowStore((s) => s.backgroundJobs);
-  const runningBackgroundTasks = partitionBackgroundJobs(bgTasks).active.length;
 
   useEffect(() => {
     if (!openMenu) return;
@@ -194,62 +120,11 @@ export function TopNav({
     };
   }, [openMenu]);
 
-  const totalTokens = budget?.totalContextTokens ?? 0;
-  const utilPct = budget?.utilizationPct ?? 0;
-  const budgetCompactLabel =
-    totalTokens > 0 ? `${Math.max(1, Math.round(utilPct))}%` : null;
-  const budgetUsageLabel =
-    totalTokens > 0
-      ? utilPct >= 50 && budget
-        ? `${formatTokens(budget.totalContextTokens)}/${formatContextWindow(budget.contextWindow)} (${Math.round(utilPct)}%)`
-        : `${Math.max(1, Math.round(utilPct))}%`
-      : null;
-  const budgetAriaLabel = budgetUsageLabel
-    ? `${t("nav.toggleBudgetAria")} ${budgetUsageLabel}`
-    : t("nav.toggleBudgetAria");
-  const utilColor =
-    utilPct >= 80
-      ? "text-accent-rose"
-      : utilPct >= 50
-        ? "text-accent-warm"
-        : "text-ink-muted";
-
   const gatewayHost = config?.gatewayBaseUrl
     ? new URL(config.gatewayBaseUrl).host
     : t("common.live");
 
-  const groupIndicators = deriveTopNavGroupIndicators({
-    skillsOpen,
-    schedulesOpen,
-    tasksOpen,
-    memoryOpen,
-    pluginsOpen,
-    workflowsOpen,
-    budgetOpen,
-    diagnosticsOpen,
-    monitorOpen,
-    feedbackOpen,
-    rulesOpen,
-    rolesOpen,
-    runningBackgroundTasks,
-  });
-
-  const budgetTooltipKey = resolveBudgetWindowDisplay(budget)
-    .systemProtocolMeasured
-    ? "nav.contextTooltip"
-    : "nav.contextTooltipNoSystem";
-  const budgetTooltip = budget
-    ? t(budgetTooltipKey, {
-        used: formatTokens(budget.totalContextTokens),
-        total: formatContextWindow(budget.contextWindow),
-        pct: utilPct.toFixed(1),
-      })
-    : t("nav.contextEmptyTooltip");
-
-  const runMenuAction = (fn?: () => void) => {
-    closeMenuToTrigger(openMenu);
-    fn?.();
-  };
+  const menuActive = (menu: TopNavMenu) => menuTools(menu).some((tool) => tool.id === activeDrawer);
 
   return (
     <header className="h-[52px] shrink-0 flex items-center justify-between px-2 sm:px-3.5 bg-sidebar/95 backdrop-blur-md border-b border-hairline z-50 select-none gap-1.5 sm:gap-2 overflow-visible">
@@ -318,7 +193,7 @@ export function TopNav({
         </button>
       </div>
 
-      {/* Right: Streamlined Tools & System Menus + Live Signals + Split Control + Gateway + Theme + Settings */}
+      {/* Right: Tools & System menus, split control, gateway, theme, then the registry tool buttons */}
       <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
         {/* Consolidated Tools & System Dropdown Menus */}
         <div ref={menusWrapRef} className="flex items-center gap-1 shrink-0">
@@ -337,7 +212,7 @@ export function TopNav({
               className={cn(
                 "inline-flex items-center gap-1 sm:gap-1.5 h-8 px-1.5 sm:px-2 lg:px-2.5 rounded-[6px] border text-[12px] font-medium whitespace-nowrap shrink-0 duration-fast ease-spring active:scale-[0.97]",
                 PRESS_TRANSITION,
-                openMenu === "tools" || groupIndicators.toolsActive
+                openMenu === "tools" || menuActive("tools")
                   ? "bg-elevated border-strong text-ink-primary"
                   : "bg-transparent hover:bg-subtle border-transparent hover:border-hairline text-ink-secondary hover:text-ink-primary",
               )}
@@ -345,16 +220,13 @@ export function TopNav({
               <Wrench
                 className={cn(
                   "h-3.5 w-3.5 shrink-0",
-                  groupIndicators.toolsActive
+                  menuActive("tools")
                     ? "text-accent-warm"
                     : "text-ink-muted",
                 )}
                 strokeWidth={1.5}
               />
               <span className="hidden lg:inline whitespace-nowrap">{t("nav.toolsMenu")}</span>
-              {groupIndicators.toolsAttentionTone && (
-                <span className="h-1.5 w-1.5 rounded-full shrink-0 bg-accent-cool" />
-              )}
               <ChevronDown
                 className={cn(
                   "hidden lg:inline h-3 w-3 text-ink-muted transition-transform duration-fast",
@@ -371,124 +243,7 @@ export function TopNav({
                 data-testid="topnav-tools-menu"
                 className="absolute right-0 top-full mt-1.5 z-[60] w-[224px] rounded-lg bg-surface border border-hairline shadow-popover p-1 space-y-0.5 animate-surface-enter"
               >
-                {onToggleSkills && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => runMenuAction(onToggleSkills)}
-                    className={cn(
-                      "w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[5px] text-[12px] transition-colors",
-                      skillsOpen
-                        ? "bg-elevated text-ink-primary font-medium"
-                        : "text-ink-secondary hover:bg-subtle hover:text-ink-primary",
-                    )}
-                  >
-                    <span className="flex items-center gap-2 min-w-0">
-                      <BookOpen className="h-3.5 w-3.5 text-ink-muted shrink-0" strokeWidth={1.5} />
-                      <span className="truncate">{t("nav.skillsTooltip")}</span>
-                    </span>
-                    {skillsOpen && <Check className="h-3 w-3 text-accent-warm shrink-0" />}
-                  </button>
-                )}
-                {onToggleSchedules && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => runMenuAction(onToggleSchedules)}
-                    className={cn(
-                      "w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[5px] text-[12px] transition-colors",
-                      schedulesOpen
-                        ? "bg-elevated text-ink-primary font-medium"
-                        : "text-ink-secondary hover:bg-subtle hover:text-ink-primary",
-                    )}
-                  >
-                    <span className="flex items-center gap-2 min-w-0">
-                      <CalendarClock className="h-3.5 w-3.5 text-ink-muted shrink-0" strokeWidth={1.5} />
-                      <span className="truncate">{t("nav.schedulesTooltip")}</span>
-                    </span>
-                    {schedulesOpen && <Check className="h-3 w-3 text-accent-warm shrink-0" />}
-                  </button>
-                )}
-                {onToggleTasks && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => runMenuAction(onToggleTasks)}
-                    className={cn(
-                      "w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[5px] text-[12px] transition-colors",
-                      tasksOpen
-                        ? "bg-elevated text-ink-primary font-medium"
-                        : "text-ink-secondary hover:bg-subtle hover:text-ink-primary",
-                    )}
-                  >
-                    <span className="flex items-center gap-2 min-w-0">
-                      <ListTodo className="h-3.5 w-3.5 text-ink-muted shrink-0" strokeWidth={1.5} />
-                      <span className="truncate">{t("nav.tasksTooltip")}</span>
-                    </span>
-                    {tasksOpen && <Check className="h-3 w-3 text-accent-warm shrink-0" />}
-                  </button>
-                )}
-                {onToggleMemoryDrawer && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => runMenuAction(onToggleMemoryDrawer)}
-                    className={cn(
-                      "w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[5px] text-[12px] transition-colors",
-                      memoryOpen
-                        ? "bg-elevated text-ink-primary font-medium"
-                        : "text-ink-secondary hover:bg-subtle hover:text-ink-primary",
-                    )}
-                  >
-                    <span className="flex items-center gap-2 min-w-0">
-                      <Brain className="h-3.5 w-3.5 text-ink-muted shrink-0" strokeWidth={1.5} />
-                      <span className="truncate">{t("nav.memoryTooltip")}</span>
-                    </span>
-                    {memoryOpen && <Check className="h-3 w-3 text-accent-warm shrink-0" />}
-                  </button>
-                )}
-                {onTogglePluginsDrawer && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => runMenuAction(onTogglePluginsDrawer)}
-                    className={cn(
-                      "w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[5px] text-[12px] transition-colors",
-                      pluginsOpen
-                        ? "bg-elevated text-ink-primary font-medium"
-                        : "text-ink-secondary hover:bg-subtle hover:text-ink-primary",
-                    )}
-                  >
-                    <span className="flex items-center gap-2 min-w-0">
-                      <Plug className="h-3.5 w-3.5 text-ink-muted shrink-0" strokeWidth={1.5} />
-                      <span className="truncate">{t("nav.pluginsTooltip")}</span>
-                    </span>
-                    {pluginsOpen && <Check className="h-3 w-3 text-accent-warm shrink-0" />}
-                  </button>
-                )}
-                {onToggleWorkflows && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => runMenuAction(onToggleWorkflows)}
-                    className={cn(
-                      "w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[5px] text-[12px] transition-colors",
-                      workflowsOpen
-                        ? "bg-elevated text-ink-primary font-medium"
-                        : "text-ink-secondary hover:bg-subtle hover:text-ink-primary",
-                    )}
-                  >
-                    <span className="flex items-center gap-2 min-w-0">
-                      <Layers className="h-3.5 w-3.5 text-ink-muted shrink-0" strokeWidth={1.5} />
-                      <span className="truncate">{t("nav.workflowsItem")}</span>
-                    </span>
-                    {runningBackgroundTasks > 0 && (
-                      <Badge variant="cool" className="font-mono text-[10px]">
-                        {runningBackgroundTasks}
-                      </Badge>
-                    )}
-                  </button>
-                )}
+                <ToolMenuItems menu="tools" onPick={() => closeMenuToTrigger("tools")} />
               </div>
             )}
           </div>
@@ -508,7 +263,7 @@ export function TopNav({
               className={cn(
                 "inline-flex items-center gap-1 sm:gap-1.5 h-8 px-1.5 sm:px-2 lg:px-2.5 rounded-[6px] border text-[12px] font-medium whitespace-nowrap shrink-0 duration-fast ease-spring active:scale-[0.97]",
                 PRESS_TRANSITION,
-                openMenu === "system" || groupIndicators.systemActive
+                openMenu === "system" || menuActive("system")
                   ? "bg-elevated border-strong text-ink-primary"
                   : "bg-transparent hover:bg-subtle border-transparent hover:border-hairline text-ink-secondary hover:text-ink-primary",
               )}
@@ -516,7 +271,7 @@ export function TopNav({
               <SlidersHorizontal
                 className={cn(
                   "h-3.5 w-3.5 shrink-0",
-                  groupIndicators.systemActive
+                  menuActive("system")
                     ? "text-accent-warm"
                     : "text-ink-muted",
                 )}
@@ -539,74 +294,7 @@ export function TopNav({
                 data-testid="topnav-system-menu"
                 className="absolute right-0 top-full mt-1.5 z-[60] w-[224px] rounded-lg bg-surface border border-hairline shadow-popover p-1 space-y-0.5 animate-surface-enter"
               >
-                {buildTopNavSystemMenuEntries({
-                  budgetOpen,
-                  budgetCompactLabel,
-                  onToggleBudgetDrawer,
-                  diagnosticsOpen,
-                  onToggleDiagnostics,
-                  monitorOpen,
-                  onToggleMonitor,
-                  feedbackOpen,
-                  onToggleFeedback,
-                  rulesOpen,
-                  onOpenRules,
-                  rolesOpen,
-                  onOpenRoles,
-                }).map((entry) => {
-                  const meta = {
-                    budget: {
-                      label: t("nav.contextEmptyTooltip"),
-                      icon: <Gauge className={cn("h-3.5 w-3.5 shrink-0", utilColor)} strokeWidth={1.5} />,
-                    },
-                    diagnostics: {
-                      label: t("nav.diagnosticsTooltip"),
-                      icon: <Activity className="h-3.5 w-3.5 text-ink-muted shrink-0" strokeWidth={1.5} />,
-                    },
-                    monitor: {
-                      label: t("nav.monitorTooltip"),
-                      icon: <BarChart3 className="h-3.5 w-3.5 text-ink-muted shrink-0" strokeWidth={1.5} />,
-                    },
-                    feedback: {
-                      label: t("nav.feedbackTooltip"),
-                      icon: <Bug className="h-3.5 w-3.5 text-ink-muted shrink-0" strokeWidth={1.5} />,
-                    },
-                    rules: {
-                      label: t("nav.rulesItem"),
-                      icon: <Shield className="h-3.5 w-3.5 text-ink-muted shrink-0" strokeWidth={1.5} />,
-                    },
-                    roles: {
-                      label: t("nav.rolesItem"),
-                      icon: <Bot className="h-3.5 w-3.5 text-ink-muted shrink-0" strokeWidth={1.5} />,
-                    },
-                  }[entry.id];
-                  return (
-                    <button
-                      key={entry.id}
-                      type="button"
-                      role="menuitem"
-                      onClick={() => runMenuAction(entry.onSelect)}
-                      className={cn(
-                        "w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[5px] text-[12px] transition-colors",
-                        entry.active
-                          ? "bg-elevated text-ink-primary font-medium"
-                          : "text-ink-secondary hover:bg-subtle hover:text-ink-primary",
-                      )}
-                    >
-                      <span className="flex items-center gap-2 min-w-0">
-                        {meta.icon}
-                        <span className="truncate">{meta.label}</span>
-                      </span>
-                      {entry.active ? (
-                        <Check className="h-3 w-3 text-accent-warm shrink-0" />
-                      ) : entry.badgeText ? (
-                        <span className="font-mono text-[10.5px] tabular-nums text-ink-muted shrink-0">
-                          {entry.badgeText}
-                        </span>
-                      ) : null}
-                    </button>
-                  );
-                })}
+                <ToolMenuItems menu="system" onPick={() => closeMenuToTrigger("system")} />
 
                 <div className="my-1 border-t border-hairline" />
 
@@ -646,48 +334,6 @@ export function TopNav({
             )}
           </div>
         </div>
-
-        {/* U-03: Hide Context Usage pill when conversation is empty */}
-        {hasMessages && (
-          <Tooltip label={budgetTooltip}>
-            <button
-              type="button"
-              onClick={onToggleBudgetDrawer}
-              aria-label={budgetAriaLabel}
-              className={cn(
-                "flex items-center justify-center gap-1.5 h-8 rounded-[6px] border whitespace-nowrap shrink-0 duration-fast ease-spring active:scale-[0.97]",
-                PRESS_TRANSITION,
-                totalTokens > 0 ? "px-2 sm:px-2.5" : "w-8",
-                budgetOpen
-                  ? "bg-elevated border-strong text-ink-primary"
-                  : "bg-surface hover:bg-elevated border-hairline text-ink-secondary hover:text-ink-primary",
-              )}
-            >
-              <Gauge
-                className={cn("h-3.5 w-3.5 shrink-0", utilColor)}
-                strokeWidth={1.5}
-              />
-              {budgetUsageLabel && (
-                <>
-                  <span className="hidden 2xl:inline font-mono text-[11px] tabular-nums text-ink-primary">
-                    {budgetUsageLabel}
-                  </span>
-                  <span className="hidden sm:inline 2xl:hidden font-mono text-[11px] tabular-nums text-ink-primary">
-                    {budgetCompactLabel}
-                  </span>
-                </>
-              )}
-            </button>
-          </Tooltip>
-        )}
-
-        {/* Real-Time Background Tasks Pill (visible compactly when active or on xl screens) */}
-        {onToggleTasks && (
-          <BackgroundTasksPill
-            onClick={onToggleTasks}
-            active={tasksOpen}
-          />
-        )}
 
         <Tooltip
           label={splitOpen ? t("nav.closeWorkspace") : t("nav.openWorkspace")}
@@ -740,7 +386,7 @@ export function TopNav({
           >
             <button
               type="button"
-              onClick={onToggleSettings}
+              onClick={() => toggleDrawerTool("settings")}
               className={cn(
                 "hidden xl:flex items-center gap-1.5 h-8 px-2.5 rounded-[6px] border whitespace-nowrap shrink-0 duration-fast ease-spring active:scale-[0.97]",
                 PRESS_TRANSITION,
@@ -800,18 +446,16 @@ export function TopNav({
           </Button>
         </Tooltip>
 
-        {/* Settings Drawer Toggle */}
-        <Tooltip label={t("nav.settingsTooltip")} align="end">
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={onToggleSettings}
-            className={cn(settingsOpen && "text-ink-primary bg-subtle")}
-            aria-label={t("nav.toggleSettingsAria")}
-          >
-            <Settings2 className="h-4 w-4" strokeWidth={1.5} />
-          </Button>
-        </Tooltip>
+        {/* The TopNav button tools of the registry, each with its own live signal; Settings,
+            the last, stays at the right edge. */}
+        {TOPNAV_BUTTON_TOOLS.map((tool) => (
+          <tool.button
+            key={tool.id}
+            tool={tool}
+            active={activeDrawer === tool.id}
+            onClick={() => toggleDrawerTool(tool.id)}
+          />
+        ))}
       </div>
     </header>
   );

@@ -244,7 +244,6 @@ test("[Goal-2B] Composer non-destructive Skill injection, Sidebar multi-tags, sp
   assert.deepEqual(Object.keys(zhTWExtMod.zhTW).sort(), enKeys);
   for (const requiredKey of [
     "nav.skillsTooltip",
-    "nav.schedulesTooltip",
     "skills.title",
     "schedules.title",
     "sidebarTags.allTags",

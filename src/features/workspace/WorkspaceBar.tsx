@@ -17,7 +17,6 @@ import { describeAppError } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
 import { extractErrorMessage } from "@/core/errors";
 import { logWarn } from "@/core/log";
-import { useLayoutStore } from "@/core/layoutStore";
 import { isImeComposing } from "@/ui/ime";
 import { Badge, Button } from "@/ui/primitives";
 import { cn } from "@/ui/utils";
@@ -32,7 +31,8 @@ export interface WorkspaceBarProps {
   conversationId: string | null;
   onWorkspaceChanged?: () => void;
   onOpenFolder: () => void;
-  onOpenDiffDrawer?: () => void;
+  /** Shows the changes in the right tool area (its Review tab). */
+  onOpenReview: () => void;
   onOpenTerminal?: () => void;
   onOpenFanout?: () => void;
   className?: string;
@@ -42,7 +42,7 @@ export function WorkspaceBar({
   conversationId,
   onWorkspaceChanged,
   onOpenFolder,
-  onOpenDiffDrawer,
+  onOpenReview,
   onOpenTerminal,
   onOpenFanout,
   className,
@@ -193,11 +193,7 @@ export function WorkspaceBar({
                 variant="outline"
                 size="xs"
                 data-testid="workspace-diff-button"
-                onClick={() =>
-                  onOpenDiffDrawer
-                    ? onOpenDiffDrawer()
-                    : useLayoutStore.getState().toggleDrawer("workspace")
-                }
+                onClick={onOpenReview}
               >
                 <FileDiff className="h-3 w-3" />
                 <span>{tr("workspace.diffButton")}</span>

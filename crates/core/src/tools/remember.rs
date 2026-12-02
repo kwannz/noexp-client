@@ -257,6 +257,22 @@ mod tests {
 
     #[async_trait]
     impl MemoryStore for InMemoryPalaceStore {
+        async fn export_entries(
+            &self,
+            _palace_id: &str,
+        ) -> kernel::AppResult<Vec<kernel::MemoryEntry>> {
+            unreachable!("export_entries is outside this test")
+        }
+        async fn import_entries(
+            &self,
+            _palace_id: &str,
+            _entries: &[kernel::MemoryEntry],
+        ) -> kernel::AppResult<usize> {
+            unreachable!("import_entries is outside this test")
+        }
+        async fn rebuild_index(&self, _palace_id: &str) -> kernel::AppResult<usize> {
+            unreachable!("rebuild_index is outside this test")
+        }
         async fn save(&self, entry: &MemoryEntry) -> AppResult<MemoryEntry> {
             let mut map = self.palaces.lock().expect("lock");
             let list = map.entry(entry.palace_id.clone()).or_default();

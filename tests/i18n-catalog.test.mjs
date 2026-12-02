@@ -17,8 +17,11 @@ test.after(async () => {
 // (src/core/i18n/en.ts, zh-CN.ts, zh-TW.ts and locales/*.ts at 00065ef0).
 // Keys deleted with their feature since then are removed from the snapshot in the same
 // commit (DOC-E06: codeMetrics.completeness; EMBED-DEL-01: memory.embeddingModel,
-// memory.embeddingDim, memory.keywordOnly). Keys added with a feature are added the same way
-// (NC-CL-01: nav.grayBadge, nav.grayAria).
+// memory.embeddingDim, memory.keywordOnly; UI-04-REG: the duplicate tool entries' sidebar.quick*,
+// settings.governanceTitle/openRules/openRoles/openPlugins, workspace.drawerTitle/drawerSubtitle and
+// nav.monitorTooltip/feedbackTooltip/schedulesTooltip/workflowsItem). UI-04-REG also added
+// browser.tabName and moved the Settings shortcut out of nav.settingsTooltip into the tool registry.
+// Keys added with a feature are added the same way (NC-CL-01: nav.grayBadge, nav.grayAria).
 test("[HOTSPOT-I18N-01] the split catalog keeps every key and every text the translator produced before the split", async () => {
   const snapshot = JSON.parse(
     await readFile(path.resolve("tests/data/i18n-catalog-snapshot.json"), "utf8"),

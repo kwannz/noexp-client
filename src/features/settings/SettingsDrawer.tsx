@@ -14,7 +14,6 @@ import {
   Moon,
   RefreshCw,
   Save,
-  Server,
   Shield,
   Sun,
   Wifi,
@@ -66,9 +65,6 @@ interface SettingsDrawerProps {
   onSyncModels: () => Promise<void>;
   onTestConnection: (draftConfig: GlobalConfig) => Promise<GatewayTestResult>;
   isSyncingModels: boolean;
-  onOpenRules?: () => void;
-  onOpenRoles?: () => void;
-  onOpenPlugins?: () => void;
   focusApiKeyNonce?: number;
   showGatewaySendGuide?: boolean;
 }
@@ -112,9 +108,6 @@ export function SettingsDrawer({
   onSyncModels,
   onTestConnection,
   isSyncingModels,
-  onOpenRules,
-  onOpenRoles,
-  onOpenPlugins,
   focusApiKeyNonce = 0,
   showGatewaySendGuide = false,
 }: SettingsDrawerProps) {
@@ -667,35 +660,6 @@ export function SettingsDrawer({
             className="w-full p-3 rounded-lg bg-elevated border border-hairline text-[12.5px] leading-relaxed text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent-warm/60 resize-y transition-colors"
           />
         </div>
-
-        {/* Governance quick launchers (Safety Rules, Agent Roles & MCP Plugins, Sections 6.9-6.10) */}
-        {(onOpenRules || onOpenRoles || onOpenPlugins) && (
-          <div className="rounded-xl bg-elevated/50 border border-hairline p-3 space-y-2">
-            <div className="text-[12px] font-medium text-ink-primary">
-              {t("settings.governanceTitle")}
-            </div>
-            <div className="flex items-center gap-2 flex-wrap">
-              {onOpenRules && (
-                <Button size="xs" variant="outline" onClick={onOpenRules}>
-                  <Shield className="h-3 w-3 text-accent-emerald" />
-                  {t("settings.openRules")}
-                </Button>
-              )}
-              {onOpenRoles && (
-                <Button size="xs" variant="outline" onClick={onOpenRoles}>
-                  <Server className="h-3 w-3 text-accent-cool" />
-                  {t("settings.openRoles")}
-                </Button>
-              )}
-              {onOpenPlugins && (
-                <Button size="xs" variant="outline" onClick={onOpenPlugins}>
-                  <Wifi className="h-3 w-3 text-accent-warm" />
-                  {t("settings.openPlugins")}
-                </Button>
-              )}
-            </div>
-          </div>
-        )}
 
         {/* Permissions Mode & Command Sandbox */}
         <DesktopUpdateSettings editor={updates} savingSettings={saving} />

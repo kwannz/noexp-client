@@ -92,9 +92,9 @@ export const navCatalog = {
     zhTW: "切換淺色或深色主題",
   },
   "nav.settingsTooltip": {
-    en: "Settings (⌘,)",
-    zhCN: "设置 (⌘,)",
-    zhTW: "設定 (⌘,)",
+    en: "Settings",
+    zhCN: "设置",
+    zhTW: "設定",
   },
   "nav.toggleSettingsAria": {
     en: "Toggle settings",
@@ -136,20 +136,10 @@ export const navCatalog = {
     zhCN: "打开或关闭 MCP 插件抽屉",
     zhTW: "開啟或關閉 MCP 外掛抽屜",
   },
-  "nav.monitorTooltip": {
-    en: "Activity & Error Monitor",
-    zhCN: "运行监控与错误热区",
-    zhTW: "執行監控與錯誤熱區",
-  },
   "nav.toggleMonitorAria": {
     en: "Toggle activity & error monitor",
     zhCN: "切换运行监控面板",
     zhTW: "切換執行監控面板",
-  },
-  "nav.feedbackTooltip": {
-    en: "Feedback & Issue Reports",
-    zhCN: "问题反馈与报错收件箱",
-    zhTW: "問題回饋與報錯收件匣",
   },
   "nav.toggleFeedbackAria": {
     en: "Toggle feedback & issue reports",
@@ -165,11 +155,6 @@ export const navCatalog = {
     en: "Toggle skills library",
     zhCN: "切换技能库面板",
     zhTW: "切換技能庫面板",
-  },
-  "nav.schedulesTooltip": {
-    en: "Scheduled Tasks",
-    zhCN: "定时任务循环",
-    zhTW: "排程任務循環",
   },
   "nav.toggleSchedulesAria": {
     en: "Toggle scheduled tasks",
@@ -205,11 +190,6 @@ export const navCatalog = {
     en: "Terminal",
     zhCN: "终端",
     zhTW: "終端",
-  },
-  "nav.workflowsItem": {
-    en: "Workflows",
-    zhCN: "工作流与后台任务",
-    zhTW: "工作流與背景任務",
   },
   "nav.languageLabel": {
     en: "Language",

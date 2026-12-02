@@ -12,6 +12,8 @@ export interface BackgroundTasksPillProps {
   onClick: () => void;
   active?: boolean;
   className?: string;
+  /** The tool registry id this pill is the entry of (UI-04). */
+  toolEntry?: string;
 }
 
 /**
@@ -24,6 +26,7 @@ export function BackgroundTasksPill({
   onClick,
   active = false,
   className,
+  toolEntry,
 }: BackgroundTasksPillProps) {
   const { t } = useI18n();
   const backgroundJobs = useWorkflowStore((s) => s.backgroundJobs);
@@ -64,6 +67,7 @@ export function BackgroundTasksPill({
       <button
         type="button"
         data-testid="background-tasks-pill"
+        data-tool-entry={toolEntry}
         aria-label={t("nav.toggleTasksAria")}
         aria-pressed={active}
         onClick={onClick}

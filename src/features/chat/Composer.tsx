@@ -104,11 +104,20 @@ export function Composer({
   const localTextareaRef = useRef<HTMLTextAreaElement>(null);
   const resolvedRef = inputRef ?? localTextareaRef;
   useEffect(() => {
-    const input = resolvedRef.current;
-    if (autoFocus && input) {
+    if (!autoFocus) return;
+    // After the commit, so a closing drawer has handed focus back to the control that opened it
+    // (UI-04-REG); the composer only takes focus that no visible control holds.
+    const frame = requestAnimationFrame(() => {
+      const input = resolvedRef.current;
+      const held = document.activeElement as HTMLElement | null;
+      // Rendered boxes and computed visibility, not Element.checkVisibility: that is missing from
+      // Safari/WKWebView before 17.4 (vite targets safari15; the desktop app uses the system WebView).
+      const heldVisible = !!held && held.getClientRects().length > 0 && getComputedStyle(held).visibility === "visible";
+      if (!input || (held && held !== document.body && held !== input && heldVisible)) return;
       input.focus({ preventScroll: true });
       input.setSelectionRange(input.value.length, input.value.length);
-    }
+    });
+    return () => cancelAnimationFrame(frame);
   }, [autoFocus, resolvedRef]);
   const gatewayConfigured = useChatStore((s) => s.gatewayConfigured);
   const { stashedDraft, enhancedSnapshot } = useChatStore((state) => selectChatDraft(state, conversationId));

@@ -6,6 +6,11 @@ export const browserCatalog = {
     zhCN: "无法读取已打开的浏览会话：{error}",
     zhTW: "無法讀取已開啟的瀏覽工作階段：{error}",
   },
+  "browser.tabName": {
+    en: "ego lite",
+    zhCN: "ego lite",
+    zhTW: "ego lite",
+  },
   "browser.tabLabel": {
     en: "ego lite ({count})",
     zhCN: "ego lite ({count})",

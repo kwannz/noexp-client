@@ -5,12 +5,14 @@
  * Stage 2 enforces blocking `error` gates for:
  *   - File size limit (>1000 lines, Rule 10; files under `crates/kernel/src` are governed by rule 15 instead)
  *   - Production mock structs (`struct Mock*` outside `#[cfg(test)]` / `/tests/`, Rule 18 / A-05)
- *   - Crate dependency allowlist & capability isolation incl. process spawning only in `drivers` (Rules 1 & 2)
+ *   - Crate dependency allowlist & capability isolation on `cargo metadata` (CRATE-05, scripts/check-crate-deps.mjs)
+ *     incl. process spawning only in `drivers` (Rules 1 & 2)
  *   - `core` internal module downward-only layer direction (Rule 3)
  *   - No hand-written `src/types/ipc.ts` (Rule 5 / A-04)
  *   - `crates/kernel/src` per-file line cap of 1,500, no total cap (AGENTS.md / ADR-012, KERNEL-CAP-02)
  *   - UI text catalog complete in en / zh-CN / zh-TW (HOTSPOT-I18N-01, scripts/check-i18n.mjs)
  *   - Rust workspace formatted: `cargo fmt --all -- --check` (LINT-FMT-01, scripts/check-rustfmt.mjs)
+ *   - Kernel port traits carry no fabricating default method bodies (INFRA-01, scripts/check-port-defaults.mjs)
  * Remaining checks stay in `warn` mode until their target stages land.
  * Pass `--strict` to also exit non-zero on warnings.
  * Pass `--json` to print machine-readable JSON output.
@@ -29,6 +31,8 @@ import { checkI18nCatalog } from "./check-i18n.mjs";
 import { findLiteralCatches } from "./check-catch-literal.mjs";
 import { checkKernelFileLines, isKernelSourceFile, KERNEL_MAX_FILE_LINES } from "./check-kernel-files.mjs";
 import { checkRustFormatting } from "./check-rustfmt.mjs";
+import { checkCrateManifests } from "./check-crate-deps.mjs";
+import { checkPortDefaults } from "./check-port-defaults.mjs";
 import { checkGrayBuildIsolation } from "./check-gray.mjs";
 
 export {
@@ -53,27 +57,6 @@ const SKIP_DIRS = new Set([
   ".worktrees",
   "gen",
 ]);
-
-/**
- * Planned workspace crate dependency allowlists (Rules 1 & 2).
- */
-export const CRATE_INTERNAL_ALLOWLIST = {
-  kernel: [],
-  store: ["kernel"],
-  net: ["kernel"],
-  drivers: ["kernel"],
-  core: ["kernel"],
-  app: ["kernel", "store", "net", "drivers", "core"],
-  desktop: ["kernel", "app"],
-  server: ["kernel", "app"],
-};
-
-export const CRATE_CAPABILITY_RULES = [
-  { capability: "database", crates: ["rusqlite", "sqlx", "diesel"], allowedIn: ["store"] },
-  { capability: "keychain", crates: ["keyring"], allowedIn: ["store"] },
-  { capability: "network", crates: ["reqwest", "hyper", "axum", "tonic"], allowedIn: ["net", "server"] },
-  { capability: "tauri-shell", crates: ["tauri"], allowedIn: ["desktop"] },
-];
 
 /** ADR-017: the single secret store's own 0600 fallback and the per-palace key files are the only secret files. */
 const SECRET_FILE_WRITERS = ["crates/store/src/secrets.rs", "crates/store/src/memory/embedded.rs"];
@@ -219,7 +202,8 @@ export async function checkCrateDependencies(rootDir) {
     };
   }
 
-  const findings = [];
+  // Rules 1 & 2 on the manifests, read through `cargo metadata` (CRATE-05, scripts/check-crate-deps.mjs).
+  const findings = await checkCrateManifests(rootDir);
   const entries = await readdir(cratesDir, { withFileTypes: true });
   const processSpawnRe =
     /\b(?:std|tokio)::process::Command\b|\buse\s+(?:std|tokio)::process(?:::\{[^}]*\bCommand\b|::Command\b|;)/;
@@ -230,33 +214,6 @@ export async function checkCrateDependencies(rootDir) {
     const crateDir = path.join(cratesDir, crateName);
     const cargoPath = path.join(crateDir, "Cargo.toml");
     if (!(await pathExists(cargoPath))) continue;
-
-    const text = await readFile(cargoPath, "utf8");
-    const deps = parseCargoDependencies(text);
-    const allowedInternal = CRATE_INTERNAL_ALLOWLIST[crateName];
-
-    for (const dep of deps) {
-      if (allowedInternal && Object.hasOwn(CRATE_INTERNAL_ALLOWLIST, dep.name)) {
-        if (!allowedInternal.includes(dep.name)) {
-          findings.push({
-            rule: "crate-deps",
-            file: rel(rootDir, cargoPath),
-            line: dep.line,
-            message: `crate '${crateName}' is not allowed to depend on internal crate '${dep.name}'`,
-          });
-        }
-      }
-      for (const cap of CRATE_CAPABILITY_RULES) {
-        if (cap.crates.includes(dep.name) && !cap.allowedIn.includes(crateName)) {
-          findings.push({
-            rule: "crate-deps",
-            file: rel(rootDir, cargoPath),
-            line: dep.line,
-            message: `capability '${cap.capability}' ('${dep.name}') is only allowed in [${cap.allowedIn.join(", ")}], found in '${crateName}'`,
-          });
-        }
-      }
-    }
 
     // Rule 2: process spawning (std::process::Command / tokio::process::Command) is allowed only in `drivers`.
     // Keychain capability (ADR-017): a secret file (`for_file_backend`) may only be built by SECRET_FILE_WRITERS.
@@ -400,26 +357,6 @@ export async function checkHandwrittenIpcTypes(rootDir) {
     });
   }
   return { status: "active", severity: "error", findings };
-}
-
-function parseCargoDependencies(tomlText) {
-  const lines = tomlText.split("\n");
-  const deps = [];
-  let inDeps = false;
-  for (let i = 0; i < lines.length; i += 1) {
-    const trimmed = lines[i].trim();
-    if (!trimmed || trimmed.startsWith("#")) continue;
-    if (trimmed.startsWith("[")) {
-      inDeps = trimmed === "[dependencies]";
-      continue;
-    }
-    if (!inDeps) continue;
-    const match = /^([A-Za-z0-9_-]+)\s*=/.exec(trimmed);
-    if (match) {
-      deps.push({ name: match[1], line: i + 1 });
-    }
-  }
-  return deps;
 }
 
 /**
@@ -899,6 +836,7 @@ export async function runAllChecks(rootDir) {
     "kernel-file-size": await checkKernelFileLines(rootDir),
     "i18n-catalog": await checkI18nCatalog(rootDir),
     rustfmt: await checkRustFormatting(rootDir),
+    "port-defaults": await checkPortDefaults(rootDir),
     "gray-build": await checkGrayBuildIsolation(rootDir),
   };
 
@@ -942,7 +880,8 @@ function printReport(report) {
     "kernel-file-size": `15. Each crates/kernel/src file within ${KERNEL_MAX_FILE_LINES.toLocaleString("en-US")} lines, subdirectories included, no total limit (AGENTS.md / ADR-012) [ENFORCED]`,
     "i18n-catalog": "16. Every UI text key in src/core/i18n/catalog has non-empty en, zhCN and zhTW text with the same placeholders, sits in its namespace's file, and is merged into the lookup (HOTSPOT-I18N-01) [ENFORCED]",
     rustfmt: "17. Rust workspace formatted with rustfmt: cargo fmt --all -- --check passes; cargo or rustfmt missing fails (LINT-FMT-01) [ENFORCED]",
-    "gray-build": "18. Release is always the official gateway: gray only through the kernel/app/desktop/server pass-through features, never in release.yml, the package.json scripts it runs or .cargo/config.toml, no --all-features in a release, gray bundle with its own identifier and no updater (NC-CL-01 / ADR-016) [ENFORCED]",
+    "port-defaults": "18. No kernel port trait method in any .rs file under crates/kernel/src (subdirectories included) has a default body that never uses self, or that returns a literal or literal-wrapped value (Ok(\"p1\".into()), format!(\"p1\"), vec![], false) in any return position (tail, any return, if/else and match arm tails); finding no trait at all fails; let-bound literals and argument-dropping delegation are not traced, review those by hand (INFRA-01, INFRA-01c) [ENFORCED]",
+    "gray-build": "19. Release is always the official gateway: gray only through the kernel/app/desktop/server pass-through features, never in release.yml, the package.json scripts it runs or .cargo/config.toml, no --all-features in a release, gray bundle with its own identifier and no updater (NC-CL-01 / ADR-016) [ENFORCED]",
   };
 
   console.log(`=== noexp pnpm check (Stage ${report.stage}: ${report.mode}) ===\n`);

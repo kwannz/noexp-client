@@ -763,9 +763,9 @@ AGENTS.md 要求整个应用在系统钥匙串里只占一个条目、存全部�
 
 原因：用户决定做灰度环境（网关 `pro.noexp.net`），并要求灰度版与正式版本地数据分开、正式发布永远是官方网关。原先网关地址写死在 kernel 常量，存储层把数据库列当作网关地址并与常量比对，前端另有一份 `NOEXP_GATEWAY_URL` 副本，应用标识 `ai.noexp.workspace` 写死在 store 与终端沙箱里。
 
-修法：kernel 的 `gateway_origin!()` 由 cargo 特性 `gray-gateway` 选择，派生 `DEFAULT_GATEWAY_URL`、`GATEWAY_IS_GRAY` 和 `APP_IDENTIFIER`（裸源常量 `GATEWAY_ORIGIN` 随评审修正二的钥匙串分槽加入；授权主机表此时还没有产品调用方，按“不为将来写代码”留给 EXT-OPEN-01/ACCT-SIGNIN-01）；app/desktop/server 用 `gray` 特性透传。`load_config_row` 返回本构建的网关和只读的 `gatewayGray`，不再读数据库列；删除前端的网关常量，顶栏与设置显示配置返回的地址，灰度构建显示三语“灰度版”标识。默认数据目录和实例锁随 `APP_IDENTIFIER` 变化，终端沙箱拒读两种构建的数据目录；灰度桌面包覆盖配置 `tauri.gray.conf.json` 用 `ai.noexp.workspace.gray` 标识并关闭更新，桌面启动核对包标识与编译标识。钥匙串仍只用 `ai.noexp.workspace` 一个条目，按网关源分槽（见下方评审修正二）。正式发布的保证：`pnpm check` 规则 18（`scripts/check-gray.mjs`）、release.yml 不带特性、`scripts/smoke-server.mjs` 对 release 二进制断言官方网关。
+修法：kernel 的 `gateway_origin!()` 由 cargo 特性 `gray-gateway` 选择，派生 `DEFAULT_GATEWAY_URL`、`GATEWAY_IS_GRAY` 和 `APP_IDENTIFIER`（裸源常量 `GATEWAY_ORIGIN` 随评审修正二的钥匙串分槽加入；授权主机表此时还没有产品调用方，按“不为将来写代码”留给 EXT-OPEN-01/ACCT-SIGNIN-01）；app/desktop/server 用 `gray` 特性透传。`load_config_row` 返回本构建的网关和只读的 `gatewayGray`，不再读数据库列；删除前端的网关常量，顶栏与设置显示配置返回的地址，灰度构建显示三语“灰度版”标识。默认数据目录和实例锁随 `APP_IDENTIFIER` 变化，终端沙箱拒读两种构建的数据目录；灰度桌面包覆盖配置 `tauri.gray.conf.json` 用 `ai.noexp.workspace.gray` 标识并关闭更新，桌面启动核对包标识与编译标识。钥匙串仍只用 `ai.noexp.workspace` 一个条目，按网关源分槽（见下方评审修正二）。正式发布的保证：`pnpm check` 规则 19（`scripts/check-gray.mjs`）、release.yml 不带特性、`scripts/smoke-server.mjs` 对 release 二进制断言官方网关。
 
-先失败的测试：`crates/store/tests/gray_gateway.rs`（`cargo test -p store --features kernel/gray-gateway`）在只改 kernel 时失败：官方构建写入的行读出 `https://ai.noexp.net/v1` 而不是 `https://pro.noexp.net/v1`，默认数据目录仍为 `ai.noexp.workspace`；`tests/gray-badge.test.mjs` 在改顶栏前失败（灰度 server 的配置下没有标识）。另加 `crates/net/tests/gray_origin.rs`（模型客户端只接受本构建网关）、`tests/check-gray.test.mjs`（三种灰度泄漏夹具都被规则 18 拒绝，真实仓库通过）；`scripts/test-rust.mjs` 增加一轮 `cargo test -p store -p net --features kernel/gray-gateway`。SRV-ISO-01 已在 main 由 LEGACY-DEL-01a 解决，本项不涉及。灰度网关真机验收未测：pro.noexp.net 尚未部署，且没有网关测试账户。
+先失败的测试：`crates/store/tests/gray_gateway.rs`（`cargo test -p store --features kernel/gray-gateway`）在只改 kernel 时失败：官方构建写入的行读出 `https://ai.noexp.net/v1` 而不是 `https://pro.noexp.net/v1`，默认数据目录仍为 `ai.noexp.workspace`；`tests/gray-badge.test.mjs` 在改顶栏前失败（灰度 server 的配置下没有标识）。另加 `crates/net/tests/gray_origin.rs`（模型客户端只接受本构建网关）、`tests/check-gray.test.mjs`（三种灰度泄漏夹具都被规则 19 拒绝，真实仓库通过）；`scripts/test-rust.mjs` 增加一轮 `cargo test -p store -p net --features kernel/gray-gateway`。SRV-ISO-01 已在 main 由 LEGACY-DEL-01a 解决，本项不涉及。灰度网关真机验收未测：pro.noexp.net 尚未部署，且没有网关测试账户。
 
 #### 2026-12-02 结果
 
@@ -777,7 +777,7 @@ AGENTS.md 要求整个应用在系统钥匙串里只占一个条目、存全部�
 - 终端沙箱只拒读本构建的数据目录，灰度版与正式版同机时能互读数据库和记忆宫殿密钥。改为拒读 `kernel::BUILD_APP_IDENTIFIERS` 列出的两个目录。先失败：`denied_read_dirs_cover_the_given_home` 改为断言两个目录后，官方与灰度构建下都失败。
 - 分槽（STO-DOC-01）前两种构建共用钥匙串里同一个 Key：灰度版会把官方 Key 发给 pro.noexp.net，灰度版保存 Key 又会覆盖官方 Key。`KeyringSecretStore::for_db_path_with_mode` 在灰度构建中不走钥匙串，改用本构建数据目录里的 0600 文件，`keychainDegraded` 告知用户并记 STO-010。先失败：`gray_gateway.rs` 的 `gray_build_never_uses_the_shared_keychain_entry_for_its_gateway_key` 在灰度构建下撞上 TestBlockedOsKeychain 的 STO-016。
 - 配置了签名环境时 `pnpm tauri:build:gray` 仍产出用官方更新密钥签名的更新包。`clientArgs` 移到 `clients/build-args.mjs`，识别灰度构建时不加签名覆盖并以关闭更新包的覆盖收尾；`stage-release.mjs` 拒绝灰度产品名的安装包。先失败：`tests/update-release.test.mjs` 两项（旧 `stage-release.mjs` 会暂存灰度包）。
-- 发布保证只覆盖 server。`scripts/smoke-client.mjs` 读取打包桌面新建配置里的网关并断言官方；规则 18 另查 release.yml 运行的 package.json 脚本、`--all-features` 和 `.cargo/config.toml`。先失败：`tests/check-gray.test.mjs` 新增三项在旧规则下失败；smoke-client 对灰度桌面二进制失败于 `https://pro.noexp.net/v1`，对官方桌面二进制通过。
+- 发布保证只覆盖 server。`scripts/smoke-client.mjs` 读取打包桌面新建配置里的网关并断言官方；规则 19 另查 release.yml 运行的 package.json 脚本、`--all-features` 和 `.cargo/config.toml`。先失败：`tests/check-gray.test.mjs` 新增三项在旧规则下失败；smoke-client 对灰度桌面二进制失败于 `https://pro.noexp.net/v1`，对官方桌面二进制通过。
 
 #### 2026-12-02 评审修正（二）：钥匙串条目按网关源分槽
 
@@ -815,3 +815,192 @@ AGENTS.md 要求整个应用在系统钥匙串里只占一个条目、存全部�
 | `crates/core/src/tools/workspace_search.rs`（1,005） | 沙箱内、遵守 `.gitignore` 的文件遍历（含嵌套 `.gitignore` 解析与 `MAX_WALK_FILES`）移到私有子模块 `workspace_search/walk.rs`（689 / 336 行） |
 
 每次拆分后运行 `cargo build` 与所在 crate 的全部测试，均通过；测试数与拆分前相同（core 库 202 过 2 忽略；app 全部 45 个测试目标通过，`group_chat` 2 个、`group_chat_memory` 1 个）。拆分后全部 `.rs` 文件中最大的非 kernel 文件为 `crates/core/src/run/events.rs` 997 行。没有新增失败测试：行为不变，判据是规则 1 由 12 条降为 0 条。真机验收不适用（无产品行为变化）。
+
+<a id="crate-01"></a>
+
+### CRATE-01（审计 CRATE-01 / FE-STATE-01）：桌面壳收敛为单个 `invoke_command`，删除逐命令转发
+
+审计指出桌面壳是三层浅转发：`crates/desktop/src/bridge*.rs` 里每个 `Command` 变体各有一个 `#[tauri::command]` 函数，把参数原样拼回 `Command` 再调 `AppContext::dispatch`；`generate_handler!` 再列一遍；前端 `callCommand` 在桌面上把 `{cmd, args}` 拆开调 `invoke(cmd, args)`。复核当前代码（rustfmt 之后）：转发函数 154 个（`bridge.rs` 72、`bridge_workspace.rs` 29、`bridge_memory.rs` 11、`bridge_schedules.rs` 11、`bridge_files.rs` 7、`bridge_monitor.rs` 6、`bridge_queue.rs` 6、`bridge_tasks.rs` 6、`bridge_computer.rs` 5、`bridge_computer_stop.rs` 1），全部只做转发；其中 `remember_entry` 和 `submit_feedback` 额外把缺省的 `source`/`tags` 补成默认值，`Command` 上已有 `#[serde(default)]`、前端也总是传值，行为不变。另有 `set_ssh_remote_dir`、`list_ssh_remote_dir`、`read_ssh_remote_file` 三条命令在注册表和 HTTP 壳里有、`generate_handler!` 里漏列，桌面窗口调用时 Tauri 报命令不存在；改为单入口后这三条在桌面上也可用。
+
+改动：`app::command_registry::dispatch_raw_command` 增加 `CommandSource` 参数（仍为 crate 私有）；`AppContext::dispatch_raw` 以 `Http` 调用（`desktop_only` 命令按未知命令拒绝，行为不变），新增 `AppContext::dispatch_desktop` 以 `Native` 调用同一函数。桌面壳只剩一个命令转发入口 `invoke_command(payload)`，函数体就是 `dispatch_desktop(payload, tauri 事件 sink)`，参数解析、未知命令、参数错误与结果和 HTTP 壳走同一段代码。删除 154 个转发函数、`dispatch_tauri` 辅助函数与 8 个 `bridge_*.rs` 文件；`bridge_computer_stop.rs` 去掉其转发命令后只剩全局停止快捷键插件，改名 `computer_stop.rs`。`generate_handler!` 由 158 项变为 5 项：逐个核对后只保留真正属于桌面壳的 4 个更新器命令（`desktop_update_info`、`desktop_set_update_source`、`desktop_check_update`、`desktop_install_update`，依赖 `WebviewWindow` 与更新器插件状态，HTTP 壳没有对应物）和 `invoke_command`；`pick_native_folder`、`reveal_workspace` 与电脑操作命令是注册表里的 `desktop_only` 应用命令，经 `invoke_command` 以桌面来源到达。desktop crate 由 2,669 行变为 513 行。前端 `src/core/transport/index.ts` 的 `callCommand` 在桌面上改为 `invoke("invoke_command", { payload: command })`，两壳发送同一个 `{cmd, args}` 信封，不再有按命令的特例（旧的 `create_conversation` 参数改名特例已在 ALIAS-DEL-01 删除，复核无残留）。删除 6 个没有任何调用者的一行包装：`listModels`、`listConversationCapabilities`、`revokeConversationCapability`、`executeComputerAction`、`exportSkills`、`generateBranchName`（后端命令保留，HTTP 与桌面仍可调用）。代码与测试合计删除 2,239 行、新增 230 行（含契约测试 170 行，不计本台账与 CHANGELOG）。
+
+测试：新增 `crates/server/tests/desktop_envelope_contract.rs` 的 "desktop_entry_and_http_shell_answer_the_same_envelope_alike"：同一个应用上下文，一边调用 `invoke_command` 的函数体 `AppContext::dispatch_desktop`，一边经真实回环 HTTP 壳（签发会话 + CSRF）`POST /api/command` 发送同一 JSON 信封，比较 `create_conversation`（形状一致）、`list_conversations`（结果完全相同）、未知命令（同为 `STO-404`）、缺 `cmd` 的信封与缺字段、多余字段 `presetId` 的参数错误（同为 `APP-400`，错误体完全相同），以及 `desktop_only` 的 `reveal_workspace`：HTTP 报未知命令，桌面入口到达命令本身。改动前该测试编译失败（`dispatch_desktop` 不存在），改动后通过。`dual_shell_parity`、`http_shell`、`app` 注册表单元测试与 desktop crate 测试通过。前端桌面分支没有自动化测试：要测只能用替身顶替 Tauri 运行时，按 AGENTS.md 不做，由真机验收覆盖。
+
+真机验收：未测。本环境无法启动桌面窗口。需在 `pnpm tauri:dev` 中依次点过：新建对话并发送一条消息（流式事件到达）；重命名、删除对话；设置抽屉保存网关配置并测试连接；记忆宫殿新建、记住一条、列出；文件面板浏览并保存一个文件；选择本地文件夹（原生对话框，`pick_native_folder`）与在访达中显示（`reveal_workspace`）；SSH 面板列出远端目录（此前桌面不可用的 `list_ssh_remote_dir`）；电脑操作面板查看状态并点击停止；设置中检查更新。每一步看成功、失败（如断网时测试连接）、取消（运行中点停止）与空状态（无对话、无记忆）四种情况。
+<a id="crate-05"></a>
+
+### CRATE-05（审计 CRATE-05）：crate 依赖规则改读 `cargo metadata`，按真实包名和依赖类型检查
+
+审计指出 `pnpm check` 规则 3 的依赖检查只逐行解析精确的 `[dependencies]` 段：`[target.<cfg>.dependencies]`、`[dev-dependencies]`、`[build-dependencies]` 里的依赖完全看不见；`updater-http = { package = "reqwest" }` 这类重命名按别名比对，真实包名漏过；能力表也没有 `tokio-tungstenite` 和 `tauri-plugin-updater`。复核当前代码属实（`scripts/check.mjs` 的 `parseCargoDependencies`，`[` 开头的行只认 `[dependencies]`）。
+
+改动：清单部分移到新模块 `scripts/check-crate-deps.mjs`，由 `checkCrateDependencies` 接入；旧的 `parseCargoDependencies` 和 `check.mjs` 里的两张表删除，`scripts/check.mjs` 由 995 行变为 930 行。新规则在仓库根运行 `cargo metadata --format-version 1 --no-deps --offline`，对每个工作区成员的每条依赖按真实包名、依赖类型（normal/dev/build）和 target 检查：成员必须登记在 `CRATE_INTERNAL_ALLOWLIST`（未登记的新 crate 报错）；内部依赖只能指向允许表中的 crate（领域 crate 只到 `kernel`，`app`、`desktop`、`server` 为 ADR-007 记录的装配 crate）；能力表按包名或前缀匹配，网络新增 `tokio-tungstenite`、`tungstenite`，Tauri 外壳新增 `tauri-build` 与 `tauri-plugin-*` 前缀。dev-dependencies 同样受这些规则约束，只放行 `CRATE_DEV_DEPENDENCY_EXCEPTIONS` 里列出的现有测试边：`core` 测试用真实的 `drivers`/`net`/`store`，`server` 测试用真实的 `core`/`drivers`/`net`/`store`，`app` 测试直接打开 SQLite 文件核对写入（`rusqlite`）；这些边只进测试构建，不进产品构建，列表之外的 dev 依赖照常报错。发现项给出清单文件、依赖所在行、段名和别名。有 crate 清单但仓库根没有工作区 `Cargo.toml`、cargo 不在 PATH 或 `cargo metadata` 失败时，报一条错误并附原因，不跳过。进程派生只在 `drivers` 的源码扫描、密钥文件写入者检查和终端单一派生点检查不变。当前仓库 0 发现。
+
+测试：`tests/check-script.test.mjs` 新增 "[CRATE-05] crate-deps reads the real cargo metadata: …"，在临时目录建真实 cargo 工作区（不连网，`--no-deps --offline`）：与本仓库同形的工作区无发现；八个红样例各报出预期的文件、行号和消息——`[target.'cfg(unix)'.dependencies]` 里的内部依赖、`[dev-dependencies]` 里的内部依赖和数据库能力、`[build-dependencies]` 里的 `reqwest`、`http = { package = "reqwest" }` 与 `local_store = { package = "store" }` 两个重命名、`tokio-tungstenite`、`tauri-plugin-updater`、未登记的工作区成员；没有根工作区时报错；PATH 中没有 cargo 时 CLI 退出 1 并说明原因。换回旧的 `check.mjs` 时该测试失败（target 段样例 0 条发现），改后通过。原有两个依赖规则夹具（"synthetic violations" 与 PALACE-KEY-01）改为真实 cargo 工作区，断言不变。纯检查工具改动，产品行为无变化，真机验收不适用。
+<a id="flaky-side-03-fix"></a>
+
+### FLAKY-SIDE-03 修复：长草稿刷新用例不再假定常规保存一定到达网络层
+
+查明为测试时序假设，不是产品竞态。在用例里临时记录每个被 `Fetch.requestPaused` 截下的请求后单独连跑 8 次：通过的运行里 70 KiB 草稿的 `save_conversation_draft` 先到网络层并被闸门扣住；失败的运行里这条请求根本没有出现，页面在把它交给网络层之前就因刷新而取消了它。两种情况下服务器都没有收到草稿，刷新后的页面都显示"上次的修改在页面关闭前没有保存"，存储的草稿仍是 `{ text: "", revision: 0 }`——这正是 `useDraftPersistence.ts` 注释写明的行为（超过保活上限的保存走常规请求，关闭中的页面可能把它切断，标签页记住文本指纹，刷新后提示）。失败的是用例的 `assert.ok(gate.held(), ...)`：它要求常规保存一定先到达网络层，而这取决于浏览器卸载时机。
+
+修复只改测试：删去该断言，保留闸门（请求若到达网络层仍被扣住，保证服务器收不到）、"已提示"结局与存储为空两条断言，并在注释里说明两种卸载时机都合法；若产品误把长草稿作为保活请求发出，会清掉提示指纹，"已提示"断言失败，因此原断言要排除的错误仍被覆盖。没有放宽超时。验证：修改前单独运行 15 次 7 次失败（均为该断言，结局为"已提示"）；修改后单独运行 15 次 15 次通过，整个文件 3/3 通过。产品行为无变化，真机验收不适用。
+
+<a id="bench-j1-01-fix"></a>
+
+### BENCH-J1-01 修复：基准只读取需要的进程命令行，读不到进程表时显示为基准脚本错误
+
+原因复现：本机另有三个命令行各 400 KB 的进程时，`ps -axo pid=,ppid=,command=` 输出约 1.5 MB，超过 `execFileSync` 默认 1 MiB 缓冲，抛 `spawnSync ps ENOBUFS`；J1 的 `catch` 把它记成 `SKIP`、实测列为"not observed"，看起来像产品没被观测到。`bench/scenarios/external.mjs` 与 `bench/scenarios/card5-plugins.mjs` 各有一份同样的进程表读取代码。
+
+修复：新增 `bench/lib/processes.mjs` 的 `descendantProcesses(rootPid)` 作为基准唯一的进程表读取处，两份旧实现删除，J1、J2、M15a 的调用方全部迁入。它先只读全表的 pid 与父 pid（约 14 KB），算出服务器的后代后，只对这些 pid 用 `ps -o pid=,ppid=,command= -p <pids>` 读命令行，缓冲上限显式设为 16 MiB；`ps` 无法运行或以 0/1 以外的状态退出时抛 `HarnessError`（`ps -p` 在列出的进程中途退出时返回 1，按已读到的行处理）。`bench/lib/scorecard.mjs` 新增 `HarnessError` 与 `Scorecard.aborted()`：场景抛出 `HarnessError` 时该行实测列为 "harness error"，说明写 "benchmark harness error, not a product result: …"；其他异常仍记为"scenario aborted: …"、实测"not observed"。J 组两处 `catch` 改用它。
+
+测试：新增 `tests/benchmark-processes.test.mjs`。"[BENCH-J1-01] descendantProcesses finds a server's child while other processes' command lines exceed 1 MiB" 起三个 400 KB 命令行的真实 node 进程作干扰，再起一个带子进程的根进程，断言只找到该子进程且读到其命令行；换回旧实现时以 `spawnSync ps ENOBUFS` 失败。"[BENCH-J1-01] a process table that cannot be read is a harness error on the scorecard, not 'not observed'" 在 PATH 为空时调用真实 `ps`，断言抛 `HarnessError`，并经 `renderMarkdown` 断言记分卡行为 "harness error"、普通异常仍为 "not observed"；旧实现抛普通 `ENOENT` 错误，测试失败。基准：`node bench/run.mjs --only=J --label=bench-j1-01` 中 J1/J2/J3 均 PASS（J1：可调用、杀进程后服务存活、入口文件改动后状态 tampered 且调用被拒、残留插件进程 0）；在 1.5 MB 进程表（同样三个干扰进程）下重跑 `--only=J`，J1–J3 仍 PASS；迁移后的 M15a–c 在 `--only=M` 中 PASS。仅基准脚本改动，产品行为无变化，真机验收不适用。
+
+<a id="bench-l1-retry-01"></a>
+
+### BENCH-L1-RETRY-01（FOLLOWUPS-01 c）：L1 延迟场景的重试种子从未运行
+
+`bench/scenarios/latency.mjs` 为了让历史树有分支，在测量前对种子回合发一次 `retry_message_with_model`，但把字段放在参数顶层而不是 `req` 内。命令参数拒绝未知字段（ALIAS-DEL-01）后，服务器回 `APP-400`："unknown field `conversationId`, expected `req`"；场景只在 200 时等待，于是静默跳过，L1 一直在没有重试分支的历史上测量。种子回合没启动时也同样静默跳过。
+
+修复：请求改为 `{ req: { conversationId, targetAssistantId, model, enableThinking, enableBrowser } }`，与 `RetryMessageRequest` 及前端 `ipc` 一致；种子回合未启动、未在 30 秒内结束、重试被拒或未结束时场景抛错，L1 记为 "group L aborted"，不再在缺分支的历史上继续测。原始结果 `raw.L.L1.seedRetry` 记录重试的 runId、助手消息 id 与终止阶段。验证：在真实服务器上同一会话中，旧写法得到 HTTP 400（上述 APP-400），`req` 写法得到 200 与 runId；`node bench/run.mjs --only=L --skip-build --label=latency-retry` 中 `seedRetry` 为 `{"terminal":"run:phase","phase":"completed"}`，L1 PASS（warm p95 99.3 ms）。仅基准脚本改动，无产品行为变化；基准场景不是自动化测试，没有对应的失败测试，证据为上面两次运行。真机验收不适用。
+
+<a id="gov-010"></a>
+
+### GOV-010：`background_tracker.rs` 按职责拆分（已由 LINT-FMT-02 完成）
+
+任务池 GOV-010 要求把 `crates/app/src/background_tracker.rs` 按真实职责拆为追踪器状态与 `AppContext` 一侧的按类取消路由。这已由 LINT-FMT-02 的提交 `d62cf9b0`（`refactor: split background_tracker.rs by concern after formatting`）完成：工作流同步、按会话取消、列表/取消命令、事件转发、运行与 SSH 跟踪和 `AgentRunTrackingSink` 移到私有子模块 `background_tracker/app_tasks.rs`，追踪器本身及其测试留在 `background_tracker.rs`（当前 466 / 600 行），代码原样搬移、公开路径不变。本条只把 `docs/integration-progress.md` 任务池中的 GOV-010 行由"待实施"改为已完成并注明该提交。纯文档，无代码与行为变化。
+<a id="core-05"></a>
+
+### CORE-05（审计 CORE-05）：辅助模型调用只剩一份 `context::aux_turn`
+
+审计指出辅助模型调用写了三份：`prompt/text_gen.rs` 的 `run_aux_json_turn`（提交说明、分支名）、`prompt/compiler.rs` 中 `enhance_prompt_via_gateway` 内联的一份（NET-030/031/032 与前者逐行重复）、`run/title_refinement.rs` 的第三份（RUN-047）。复核当前代码：三份都用 `ModelStreamRequest::auxiliary`（Terra、默认 effort、不等目录）与 20 秒超时，都不记用量；差别在错误分类——提示词增强保留网关回答自带的类别（额度、鉴权拒绝为 UserFixable，记 NET-032），传输失败记 NET-031；提交说明与分支名把所有失败都记成 NET-032 Transient，于是网关明确拒绝（如 `insufficient_quota`）被当作可重试；标题细化直接透传底层错误，超时记 RUN-047。
+
+改动：`text_gen.rs` 中唯一的 `pub(crate) async fn aux_turn(model_client, config, system_prompt, user_prompt, op_label)` 承担密钥检查（NET-030 UserFixable）、请求构造、20 秒超时（NET-031 Transient）与错误分类（网关回答保留其类别记 NET-032，无网关回答记 NET-031 Transient），取的是三份中最完整的提示词增强那份。提示词增强、提交说明、分支名、标题细化四个调用方都改为调用它；`compiler.rs` 的内联实现与 `ENHANCE_PROMPT_TIMEOUT`、`title_refinement.rs` 的内联实现与 `TITLE_REFINEMENT_TIMEOUT` 删除，`run_aux_json_turn` 改名为 `aux_turn`。各调用方原有的前置判断不变：空草稿直接返回空结果，空 diff/空请求报 InvalidInput，标题细化在未配置密钥或无历史时不发请求（后台任务，失败只记日志）。可见变化：提交说明与分支名遇到网关拒绝时报 UserFixable 而非 Transient；提交说明与分支名在网关根本没有回答时（连接被拒、被重置等传输失败）的错误码由 NET-032 Transient 改为 NET-031 Transient，类别不变、只是码变了，与提示词增强一致（超时本来就是 NET-031）；标题细化的失败码改为 NET-030/031/032（只出现在 RUN-047 的 warn 日志里）。NET-030/031/032 现在只出现在一个产品文件中（第二轮起为 `context/aux_turn.rs`），`scripts/check-error-codes.mjs` 中这三个跨文件共享码的登记随之删除（规则 13 要求）。
+
+测试：`crates/core/src/tests/aux_turn.rs` 的 "every_auxiliary_caller_reports_a_gateway_quota_denial_as_user_fixable" 用回环 Responses 对端（`tests/support/responses.rs`）对四个调用方各回一次 200 + `insufficient_quota` 错误信封，断言四者都得到 NET-032、UserFixable、包含网关原文，请求模型都是 Terra，指令依次是四个任务，且标题未被改动。改动前该测试在提交说明处失败（`left: Transient, right: UserFixable`），改动后通过。另跑 core 的 prompt 测试、`tests_browser_and_memory`、`e2e_scenarios`（含标题细化成功路径）与 app 的 `r14b_routing_and_effort`、`card6_modes_roles_r14d`，均通过。真机验收（提交说明、分支名在真实网关下的拒绝提示）：未测，本工作树无应用已保存的网关凭据。
+
+复核第二轮：`context/compactor.rs` 的 `summarize_slice_with_model` 还有第五份辅助调用（`ModelStreamRequest::auxiliary` + `stream_turn`，用调用方的取消信号，不设时限，错误直接透传为 NET-001）。它与另外四个是同一件事——一次辅助单轮模型调用——差别只在取消与时限，于是合并：`aux_turn` 移到 Layer 0 的 `crates/core/src/context/aux_turn.rs`（compactor 在 Layer 0，不能向上引用 `prompt`；规则 3），新增两个参数 `timeout: Option<Duration>` 与 `cancel_rx: Option<&mut watch::Receiver<bool>>`。四个短任务传 `Some(AUX_TURN_TIMEOUT)`（20 秒，不变）与 `None`；上下文压缩传 `None`（不设时限，与原来相同）与调用方的取消信号，取消时 `aux_turn` 返回 `AppError::Cancelled`，压缩把它还原成原来的 `ModelSummaryOutcome::Cancelled`（自动压缩记 `report.cancelled`，手动压缩报 RUN-499）。`compact_conversation_with_model` 自己的密钥检查（AppError::Gateway）删除，由 `aux_turn` 的 NET-030 承担；顺序上的差别：未配置密钥且没有可压缩的旧消息时，现在先报"没有可压缩的消息"（InvalidInput）。可见变化：压缩摘要失败的错误码由 NET-001 改为 NET-030/031/032（网关拒绝保留其类别）；自动压缩失败时的告警文字与超窗报错的外层文字不变，只是内含的错误文本带上了这些码。
+
+测试：同文件新增 "context_compaction_summary_reports_a_gateway_quota_denial_like_every_auxiliary_call"——回环 Responses 对端对手动压缩的摘要请求回 200 + `insufficient_quota`，断言 NET-032、UserFixable、请求模型是 Terra、指令是摘要任务、没有写入压缩段；改动前失败（`left: "NET-001", right: "NET-032"`），改动后通过。新增 "context_compaction_summary_call_stops_when_the_caller_cancels"——对端读到摘要请求后挂住连接不回答，测试随即发取消，断言 10 秒内以 `AppError::Cancelled` 结束、没有写入压缩段；它守的是合并后取消仍然生效，改动前后都通过。core 库全部测试 205 过 2 忽略（含 `tests_compactor` 的 C-03 失败告警与超窗报错）。真机验收（真实网关下的压缩与取消）：未测，本工作树无应用已保存的网关凭据。
+<a id="ui-04-reg"></a>
+
+### UI-04-REG（审计 UI-04，用户决定 D7 / ADR-010）：工具注册表成为应用壳唯一的工具入口来源，删除重复入口
+
+审计指出应用壳靠深层 prop drilling 接线：`AppDrawersProps` 41 个字段（审计时 66），`TopNav` 44 个属性、17 个 `onToggleX` 回调（不传就静默隐藏菜单项），`App.tsx` 268 个 JSX 属性赋值（按 `\w+={` 计 230，审计时 225），新增一个抽屉要改 4 个以上文件；同一能力有多个入口。本次为第 1 步：
+
+- `src/app/toolRegistry.tsx` 是唯一的工具表：`id → {component, labelKey, icon, shortcut, opens（drawer / tool-area）, entry（tools-menu / system-menu / topnav-button / tool-area）}`。TopNav 的 Tools/System 菜单（`ToolMenuItems`）、TopNav 的工具按钮、右侧工具区的标签（`SplitWorkspace`）、抽屉层（`AppDrawers`）和快捷键（`useGlobalShortcuts`，Settings 的 ⌘,/Ctrl+, 从注册表取，不再写死在 `nav.settingsTooltip` 文案里）都由它生成；`openTool` / `toggleDrawerTool` / `closeTool` / `requestCloseTool` 是打开关闭工具的唯一路径，取代 `useLayoutOverlays` 的 `openDrawerExclusive`、`toggleDrawerExclusive`、`handleCloseDrawer`、`toggleDiagnosticsDrawer`、`openDiagnosticsForRun`。
+- 抽屉从自己的 store 取数：新增 `src/app/shellStore.ts`（当前主任务、配置、提示条、Skills 归属任务、API Key 聚焦），`App` 的对应 `useState` 移入；`useShowToast` 是唯一的提示入口。诊断的跳转与上报（原 `useWebSessionBridge` 中五个回调）移到 `src/app/diagnosticsRouting.ts`，诊断与任务抽屉直接调用。只有 App 自己的 hook 能完成的动作（模型目录、主题、保存配置、技能应用、上下文压缩、工作流刷新）经 `ToolServicesContext` 注入一次。
+- 计数（之后）：`AppDrawersProps` 删除，`AppDrawers` 无属性；`TopNav` 17 个属性、4 个 `on*` 回调，不再有任何按工具的属性；`App.tsx` JSX 属性赋值 210（按 `\w+={` 计 172），796 行（原 876）。
+
+入口前后（ADR-010：左项目、中主任务、单一右工具区）：
+
+| 能力 | 之前的入口 | 之后的唯一入口 |
+| --- | --- | --- |
+| Skills / Memory / Plugins | Tools 菜单 + 侧栏底部快捷按钮 | Tools 菜单（侧栏底部按钮删除） |
+| Rules / Roles | System 菜单 + 设置抽屉"治理"按钮 | System 菜单（设置内按钮删除；Plugins 同样删除） |
+| 任务（待办/工作流/定时） | Tools 菜单 Tasks + TopNav 任务按钮；Workflows、Schedules 菜单项从未接线 | TopNav 后台任务按钮（含运行数）；工作流、定时在抽屉标签内 |
+| 上下文预算 | System 菜单 + TopNav 用量按钮（空任务时隐藏） | TopNav 用量按钮，空任务时也显示（不带数字，U-03） |
+| 诊断（追踪/监控/反馈） | System 菜单；Monitor、Feedback 菜单项从未接线 | System 菜单，监控与反馈在抽屉标签内 |
+| 设置 | TopNav 齿轮 + ⌘, | 同左，快捷键来自注册表 |
+| Diff/检查点 | 右侧工具区 Diff 标签 + `DiffCheckpointDrawer` 抽屉（只经 WorkspaceBar 的死分支可达） | 右侧工具区 Diff 标签；抽屉与 `"workspace"` 抽屉 id 删除，`DiffCheckpointDrawer.tsx` 改名 `WorkspaceDiffPanel.tsx` |
+| 文件/预览/浏览器/终端/审查/桌面 | 右侧工具区标签 | 同左，标签由注册表生成（桌面仅原生） |
+| 后台任务运行提示 | Tools 菜单触发按钮上的提示圆点（有后台任务运行时亮） + TopNav 任务按钮上的运行数 | TopNav 任务按钮上的运行数（圆点删除：任务入口已不在 Tools 菜单里，运行数在唯一入口上直接显示） |
+| 上下文用量数字 | System 菜单"上下文"项上的用量徽标 + TopNav 用量按钮上的数字 | TopNav 用量按钮上的数字（徽标随 System 菜单项一起删除，数字留在唯一入口上） |
+
+保留的上下文动作（不是导航入口）：错误提示条与模型面板里的"打开设置"、网关状态胶囊、欢迎页的"工作区文件/规划工作流"、WorkspaceBar 的 Diff 按钮（打开右侧 Review 标签）、Composer 技能选择器的"浏览全部"。删除的文案键：`sidebar.quickSkills/quickMemory/quickPlugins`、`settings.governanceTitle/openRules/openRoles/openPlugins`、`workspace.drawerTitle/drawerSubtitle`、`nav.monitorTooltip/feedbackTooltip/schedulesTooltip/workflowsItem`；新增 `browser.tabName`。
+
+窄屏焦点：Composer 的 `autoFocus` 原先在抽屉关闭的同一提交里把焦点抢到输入框，390px 下关闭抽屉后焦点不回触发按钮；现在推迟一帧，只在没有可见控件持有焦点时才聚焦输入框。
+
+测试：`tests/tool-registry-topnav.test.mjs` 渲染真实 `TopNav`、`ToolMenuItems` 与 `SplitWorkspace`，断言菜单项、TopNav 工具按钮和工具区标签逐一来自注册表、每个工具恰有一个入口、打开的抽屉从布局 store 读取；`tests/tool-registry-real.test.mjs` 用生产构建、真实 server、SQLite、Git 与真实 Chromium，在 1440px 和 390px 下逐个从唯一入口打开每个注册工具（含任务与诊断抽屉的全部标签、工具区每个标签），Escape 关闭后焦点回到入口，并确认侧栏与设置里不再有重复入口、WorkspaceBar 的 Diff 打开右侧 Review 而不是抽屉。修改前两者都失败（注册表不存在；390px 关闭后焦点落在输入框）。随改动迁移的既有测试：`ui-audit-fixes`、`shell-ux`、`ui-redesign`、`ui-truthfulness`、`motion-smoothness`、`permissions-terminal`、`web-shell-monitor`、`side-chat-real`（任务抽屉改从任务按钮打开）、`i18n-catalog`（快照）。
+
+真机：用生产构建与真实 server（本地网关替身、临时数据目录）在内置浏览器里看过 1440px 的 Tools/System 菜单、Memory 抽屉、发送后预算按钮显示 1%、WorkspaceBar Diff 打开右侧 Review、⌘, 开关设置；390px 下顶栏放得下，任务抽屉打开、Escape 后焦点回到任务按钮。未看到：Tauri 桌面版（含 Desktop 标签）、局域网模式、真实网关 `ai.noexp.net`（本会话没有读取已保存的网关凭据）、远端 SSH（与本改动无关，未设 `NOEXP_ACCEPT_SSH_HOST`）；内置浏览器的 ⌘, 按键被宿主拦截，快捷键改用页面内键盘事件验证。
+
+第 2 轮评审修正：
+
+- Composer 的延迟聚焦原先调用 `Element.checkVisibility()`，它在 Safari/WKWebView 17.4 之前不存在（vite 目标含 `safari15`，Tauri 桌面版用系统 WebView），旧版 macOS 上 390px 关闭抽屉会在动画帧里抛 TypeError；改为用 `getClientRects()` 与计算后的 `visibility` 判断。`tests/tool-registry-real.test.mjs` 在关闭每个抽屉与工具区时从真实页面里删掉 `Element.checkVisibility`，断言不抛错且焦点回到入口；修改前 390px 抽屉用例失败。
+- TopNav 的工具按钮此前仍是手写，与"由注册表生成"的说法不符：现在每个 `entry: "topnav-button"` 的注册项带自己的按钮组件（`src/app/toolButtons.tsx`），TopNav 按注册表顺序生成；用量数字与后台任务运行数是各自按钮的一部分，从 store 读取（TopNav 去掉 `budget` 属性）。三个按钮（用量、任务、设置）排在顶栏最右，设置仍在最右端。
+- 390px 下关闭右侧工具区的用例改为断言焦点回到"切换右侧工作区"按钮，与抽屉用例一致。
+- 注册表的 `group` 字段没有任何产品代码读取，已删除。
+- 上表补记了两处删除的提示：Tools 菜单的后台任务提示圆点与 System 菜单的用量徽标。
+<a id="infra-01"></a>
+
+### INFRA-01（审计 INFRA-01 / GOV-038）：kernel 端口删除编造结果的默认方法体，`pnpm check` 规则 18 禁止复发
+
+审计指出 `crates/kernel/src/ports.rs` 的 `BrowserDriver`、`SshDriver`、`PluginHost`、`MemoryStore` 仍带固定结果的默认实现（`allocate_page → Ok("p1")`、`is_available → true`、`health_check → Ok("browser driver ready")`、`list_profiles`/`list_config_aliases`/`health_check_plugins → Ok(Vec::new())`、`hand_off_space` 编一个空 URL 的交接信息、`import_entries`/`rebuild_index`/`delete_auto_for_conversation → Ok(0)`、`take_over_space` 固定报"找不到"等）。按 rustfmt 后的代码复核：19 个默认方法体从不使用 `self`，另有 4 个虽委托给其他方法却静默丢弃参数（`allocate_space_with_profile` 丢 `profile_id`、`execute_compound_actions_on_page` 丢页面与截图、`call_tool_with_options` 丢超时与取消、`export_entries` 静默截到 10,000 条）。四个 trait 的生产实现（`EgoLiteDriver`、`SystemSshExecutor`、`McpStdioPluginHost`、`EmbeddedSqliteMemoryStore`、`QdrantMemoryStore`、`RoutedMemoryStore`）已全部自行实现这些方法，没有生产驱动走到编造值；默认体的唯一作用是让漏写方法的实现者在编译期不报错、运行期返回假成功。
+
+修复：上述 23 个默认体全部删除，改为必须实现的方法；唯一保留的默认体是 `BrowserDriver::finish_space`（委托 `release_space`，不丢参数），`EgoLiteDriver` 里与之逐字相同的覆盖实现随之删除。Qdrant 的 `rebuild_index` 本来就返回明确错误，不变。测试里的 12 个驱动替身补齐缺失的方法：用不到的写 `unreachable!("<方法> is outside this test")`，测试确实走到的（`is_available`、`allocate_space_with_profile`、`execute_compound_actions_on_page`、`set_space_status`、`cancel_active`）显式写出替身的脚本行为，不再靠 trait 默认值。`context_gather.rs` 与 `tools/browser_ssh.rs` 因此超过 1,000 行，其内联测试模块原样移到 `run/tests/context_gather.rs`、`tools/tests/browser_ssh.rs`（`#[path]`，与 `tools/tests/ssh_manager_probe_reconnect.rs` 同一约定）。
+
+规则 18：`scripts/check-port-defaults.mjs`（接入 `scripts/check.mjs`）先把注释与字符串内容置空，再找出 `ports.rs` 中每个 trait 里带方法体的方法，方法体不出现 `self` 即报错（固定 `Ok(..)`、字面量、空 `Vec`、构造的结构体或固定错误都属此类）。测试 `tests/check-port-defaults.test.mjs`："[INFRA-01] the kernel ports carry no default body that fabricates a result" 对仓库真实的 `ports.rs` 运行规则，修复前报 19 条（失败），修复后 0 条；"[INFRA-01] check rule 18 rejects a port default body that returns a fixed value and fails pnpm check" 用红色夹具验证 `Ok("p1".to_string())`、`true`、`Ok(Vec::new())`、`vec![]`、注释与字符串里含 `self` 的固定错误均被报出，委托 `self` 的 `finish_space` 与无方法体的必需方法不报，CLI 退出 1。没有生产驱动行为变化（生产实现原本已覆盖全部方法），因此不存在"之前返回假成功、现在返回真实结果"的产品路径；真机验收不适用。
+
+第二轮复审（规则 18 覆盖面）：规则原先只读 `crates/kernel/src/ports.rs`，文件不存在时返回零条发现，等于静默通过；而规则 15 的单文件 1,500 行上限会促使 `ports.rs` 被拆分。现改为扫描 `crates/kernel/src` 下（含子目录）的每个 `.rs` 文件（文件列表与规则 15 共用 `scripts/check-kernel-files.mjs` 的 `kernelRustFiles`），并且一个 trait 都找不到时报错，而不是什么都没查就通过。测试："[INFRA-01] check rule 18 scans every .rs file under crates/kernel/src, subdirectories included"（`ports/browser.rs` 与 `computer.rs` 夹具，修复前 0 条、失败）；"[INFRA-01] check rule 18 fails loudly when no port trait is found under crates/kernel/src"（目录缺失、只有注释里的 trait 两种情况，修复前 0 条、失败；修复后各 1 条，CLI 退出 1）。`tests/check-script.test.mjs` 中 4 个在临时目录里期望整套检查通过的夹具（GOV-023、MOTION-01、KERNEL-CAP-02、LINT-FMT-01）随之各写入一个最小的 kernel trait 文件，否则规则 18 会按设计报"找不到 trait"。扩大扫描后规则立即报出 `computer.rs` 的 `ComputerDriver::cancel_active → Ok(false)`，见下一段。
+
+`ComputerDriver::cancel_active` 的默认体 `Ok(false)` 删除，改为必须实现。唯一实现 `AgentDesktopDriver`（`crates/drivers/src/computer/driver.rs`）本来就有真实实现（向在途动作发取消信号，无在途动作才返回 `false`），工作区内没有其他实现者，因此没有产品行为变化；调用方 `run/runner.rs` 与 `tools/computer_tools.rs` 对错误的处理不变。失败测试即 "[INFRA-01] the kernel ports carry no default body that fabricates a result"：扩大扫描后报 `crates/kernel/src/computer.rs:484`（失败），删除后 0 条。真机验收不适用（无产品行为变化）。
+
+规则 18 收紧（第二轮复审）：原判据只看方法体是否出现 `self`，`{ let _ = self; Ok("p1".into()) }` 这样提一下 `self` 却仍返回固定值的默认体能通过。现在另查方法体返回的值：尾表达式或顶层 `return` 若是字面量，或由构造与转换包起来的字面量（`Ok(lit)`、`Some(lit)`、`Err(AppError::X("..".into()))`、`vec![]`、`Vec::new()`、`String::new()`、`String::from("..")`、`0`、`true`/`false`、`None`、`Status::Unknown` 这类单元变体），无论前面有什么语句都报错，消息写明"returns a fixed value"。从 `self` 推导的返回值（`self.release_space(id).await`、`Ok(st.available)`、`Ok(if .. { format!(..) } else { .. })`）不报。测试 "[INFRA-01] check rule 18 flags a default body that mentions self but still returns a literal" 用 9 个红色夹具（`Ok("p1".into())`、`Some(3)`、`Ok(vec![])`、`Vec::new()`、`String::new()`、`0`、`true`、`return false;`、`Ok(String::from(..))`，各自先写 `let _ = self` 一类语句）与 3 个从 `self` 推导的夹具，修复前 0 条（失败），修复后恰好报出 9 条。仓库现有 kernel 文件在新判据下仍为 0 条。
+
+规则 18 再收紧（第三轮复审）：复审探针表明上一版只看尾表达式与顶层 `return`，以下写法仍能通过：(a) 嵌套的 `return`（`if .. { return Ok("p1".into()); }`）；(b) `if`/`else` 某一分支或 `match` 某一分支的尾值是字面量；(d) `Ok(format!("p1"))`、`Ok(("p1").into())`。现在方法体的任一返回位置都要检查：尾表达式、每个 `return` 表达式（含嵌套）、以及这些位置上的 `if`/`else` 分支尾值、`match` 分支值与块的尾值（递归展开，也包括包在单参数调用里的情形，如 `Ok(if .. { .. } else { .. })`）；只要有一个位置是固定值就报错。固定值新增两类：只有字面量、没有 `{..}` 占位符的 `format!`（字符串内容置空时保留 `{` 标记，因此 `format!("ready {v}")` 不算），以及括号包起来再 `.into()`/`.to_string()` 的字面量。测试 "[INFRA-01] check rule 18 flags a literal in any return position: nested return, if/else and match tails, format! and parenthesised literals" 用 6 个红色夹具（嵌套 `return`、`else` 分支、`match` 分支、`format!("p1")`、`("p1").into()`、`Ok(match .. { .. => { false } })`）与 2 个每个返回位置都从 `self` 推导的夹具，修复前 0 条（失败），修复后恰好报出 6 条。
+
+收紧后规则立即报出仓库里的 `ComputerDriver::health_check`（`crates/kernel/src/computer.rs`）：不可用时固定返回 `"agent-desktop not installed"`。这是真问题：`AgentDesktopDriver::status` 在已安装但 `status` 调用失败（例如权限被拒）时同样给出 `available: false`，并把原因放在 `detail` 里，默认体却一律说"未安装"。现在不可用分支报 `agent-desktop unavailable: <status.detail>`（`detail` 为空时写明 "no reason reported"）。测试 `crates/drivers/tests/computer_driver_tests.rs` 的 `health_check_reports_the_status_detail_when_agent_desktop_is_installed_but_unavailable` 用真实子进程扮演已安装但报 `PERM_DENIED` 的 agent-desktop，修复前得到 "agent-desktop not installed"（失败），修复后结果含真实原因。工作区内没有生产代码调用 `ComputerDriver::health_check`，因此没有界面行为变化，真机验收不适用。
+
+
+<a id="infra-01c"></a>
+
+INFRA-01c（后续，只登记：静态规则的已知盲区，审查者必须逐个手工核对 kernel 端口的默认体）：规则 18 是静态启发式，下面两类它识别不了，本次不为此写脆弱的规则。(1) 先绑定到变量再返回的字面量，例如 `let v = "p1"; Ok(v.into())` 或 `let n = 0; Ok(n)`：要可靠识别得做数据流分析。(2) 通过 `self` 委托给另一个方法、却静默丢弃部分参数（例如本次已删除的 `allocate_space_with_profile` 丢 `profile_id`、`call_tool_with_options` 丢超时与取消）：参数可能被合法地忽略或改名后使用。另外，方法体里闭包内的 `return` 会被当作方法本身的返回值检查（偏严，不会漏报）。这些限制同时写在 `scripts/check-port-defaults.mjs` 的头注释里。处理方向：审查 kernel trait 的新默认体时逐个核对返回值来源与参数是否全部传下去。目前 kernel 里剩下的带体默认方法只有 `BrowserDriver::finish_space`（参数全部传给 `release_space`）与 `ComputerDriver::health_check`（无参数，结果由 `self.status()` 推导）。本条未修改代码。
+
+<a id="infra-01d"></a>
+
+### INFRA-01d（INFRA-01 第二轮复审）：Qdrant 记忆宫殿导出不再静默截到 10,000 条
+
+`QdrantMemoryStore::export_entries`（`crates/net/src/qdrant.rs`）只发一次 `points/scroll`，`limit` 固定为 10,000，也不读响应里的 `next_page_offset`：超过 10,000 条记忆的宫殿导出时只得到前 10,000 条，没有任何报错或提示，按导出再导入的用户会静默丢数据。修复：拆出 `scroll_page`，按 Qdrant 滚动接口的 `offset` / `next_page_offset` 每页 1,000 条翻到最后一页；翻页途中集合消失（HTTP 404）或服务器返回的下一页偏移不前进时报 `AppError::Gateway` 错误并写明已导出的条数，而不是返回部分结果。其他调用 `scroll_entries` 的路径（`list`、关键词 `search`）行为不变。测试用本地 Qdrant 协议对端（真实 HTTP 套接字，按点 id 排序、支持 `offset` 并返回 `next_page_offset`，与真实 Qdrant 一致；被测代码不改）：`qdrant::tests::export_entries_pages_through_every_point_beyond_ten_thousand` 在对端预置 10,001 条，修复前导出 10,000 条（失败），修复后 10,001 条且无重复。真实 Qdrant 实例本机没有，未做真机验收（缺：可连的 Qdrant 服务与配置了它的宫殿）。
+
+同处观察到、本次未改：关键词 `search` 与 `list` 只读第一页，见 [INFRA-01e](#infra-01e)。
+
+<a id="infra-01e"></a>
+
+### INFRA-01e（INFRA-01 第三轮复审，只登记，未修改代码）：Qdrant 关键词搜索与列表只看第一页，静默漏掉其余记忆
+
+位置：`crates/net/src/qdrant.rs`，`QdrantMemoryStore` 的 `MemoryStore::search` 与 `MemoryStore::list`，二者都经 `scroll_entries` 调用 `scroll_page(palace_id, room, limit, None)`：只发一次 `points/scroll`，不带 `offset`，也不读响应里的 `next_page_offset`。
+
+- `search(palace_id, query, room, limit)`：固定 `scroll_entries(palace_id, room, 500)`，只对返回的至多 500 个点做 `keyword_overlap_score` 打分，再排序截到 `limit`。宫殿（或 `room` 过滤后的范围）超过 500 条时，其余记忆永远不参与打分，结果里没有任何"只搜了部分"的提示或日志。
+- 这 500 条不是"最近的 500 条"：Qdrant 滚动按点 id 排序，而新记忆的点 id 是 `Uuid::new_v4()`（`save`，约第 379 行；已有 UUID 形式的条目 id 原样沿用，其他 id 经 `entry_id_to_qdrant_point_id` 散列成 UUID），因此被搜到的子集与时间无关、近似随机，最相关或最新的记忆同样可能被漏掉。
+- `list(palace_id, room, query, limit)` 同理：`scroll_entries(palace_id, room, limit.max(200))` 取第一页后才在本地做 `query` 子串过滤、按 `created_at` 倒序、截到 `limit`。超过 `max(limit, 200)` 条时，`query` 过滤只在这一页里找，"按时间倒序的前 `limit` 条"也只是这一页内的倒序，不是整个宫殿最新的 `limit` 条，同样没有提示。
+
+影响：使用 Qdrant 后端、单个宫殿（或房间）超过 500 条（搜索）或 `max(limit, 200)` 条（列表）的用户，搜索与列表静默返回不完整、与时间无关的结果，违反"不静默降级"。处理方向：复用 INFRA-01d 已有的按 `next_page_offset` 翻页逻辑遍历全部点（或改用 Qdrant 的服务端过滤与 `order_by` 按 `created_at` 排序），翻页失败时报错而不是返回部分结果；若出于成本保留上限，必须向调用方与用户说明只搜了多少条。测试方向：沿用 INFRA-01d 的本地 Qdrant 协议对端（真实 HTTP 套接字），预置超过 500 条、把唯一命中项放在 id 排序的第 501 条之后，断言 `search` 能找到；列表同理断言最新条目出现在结果中。
+
+### INFRA-01f（GOV-01）：规则 18 仍未覆盖的返回位置（接受的静态规则限制）
+
+第三轮复审验证规则 18 仍漏掉两类写法：作为尾表达式的 `loop { break Ok(固定值); }`（break 的值不扫描，loop/for/while 不产生叶子），以及包在一层括号里的 if/else 再取 `.into()`。连同 INFRA-01c 的 let 绑定间接与丢参数的委托，这些都是静态规则的已知限制，审查端口默认实现时须人工核对。另：INFRA-01e 中"Qdrant scroll 按点 id 顺序返回"只在仓库内的测试对端验证过，真实 Qdrant 的顺序未在仓库中核实。
+
+<a id="xc-07"></a>
+
+### XC-07（审计 XC-07）：唯一的 `kernel::redact()`，在写日志文件时脱敏
+
+审计指出脱敏有多份词表，且只在读取时做：`crates/app/src/logging.rs` 的 `sanitize_log_line`（`sk-`/`Bearer` 前缀加 18 个 `name=`/`name:` 标记，不认 `ghp_`）在反馈报告读取日志、反馈入库（桌面 `dispatch_monitor.rs` 与 HTTP `routes_monitor.rs` 两处调用）时才调用；`crates/core/src/run/hooks.rs` 的 `redact_hook_command` 另有一份（`sk-`/`ghp_`/`bearer_` 与名字含 key/token/secret/pass 的赋值）。`DailyFileWriter` 把 tracing 的 JSON 原样写盘，磁盘上的 `noexp-YYYY-MM-DD.log` 含明文密钥。
+
+改动：新增 `crates/kernel/src/redact.rs`，唯一公开项 `kernel::redact(&str) -> String`，合并两份词表：`sk-`（含 `sk-ant-`/`sk-proj-`）、`ghp_`、`gho_`、`github_pat_` 令牌（词首、主体至少 6 个字符，`task-…`、`desk-` 这类不误伤）；`Bearer <凭据>`（保留 `Bearer`）与 `bearer_…`；AWS 访问密钥 ID（`AKIA`/`ASIA` + 16 位大写字母数字）；PEM `-----BEGIN … PRIVATE KEY-----` 整块（无结束行时脱敏到末尾）；名字以 key/token/secret/password/passwd/pass/pwd/authorization/credential 结尾的 `name=value`、`name: value`、`"name":"value"` 赋值（`true`/`false`/`null` 与 `Bearer` 开头的值不动，`input_tokens`、`token_count` 这类名字不匹配）。`DailyFileWriter::write_bytes_at` 在写文件前对每条记录调用 `redact()`，返回原长度，保留期字节计数按写入后的长度；`sanitize_log_line` 及其两个辅助函数删除，反馈的三处调用改为 `kernel::redact`（读取时的脱敏保留，覆盖本改动之前写下的旧日志）；`redact_hook_command` 只剩"压成一行、`kernel::redact`、截断 160 字符"。与旧钩子词表相比，名字匹配由"包含"改为"以…结尾"（`KEY_FILE=` 不再整段脱敏，`sk-` 区分大小写），以免 JSON 日志里的 `token_count` 一类计数被抹掉。`guard/rules.rs` 对浏览器 fill 值的脱敏按选择器判断而不是按密钥形态，不属于词表，未动。
+
+测试：`crates/app/tests/log_redaction_on_disk.rs` "host_log_file_on_disk_never_contains_secrets_but_keeps_surrounding_text" 在临时数据目录调用真实的 `app::init_logging`（独立测试进程，全局订阅者就是产品的），经 `tracing` 发出含假 `sk-`、假 `ghp_`、`api_key` 字段与 `Authorization: Bearer` 的事件，再按字节读取日志文件：改动前失败（文件里是原文），改动后四个假密钥都不在文件里，周围文字与 `[REDACTED]` 都在。`crates/kernel/tests/redact.rs` 4 个用例覆盖每种形态、JSON/环境变量/URL 查询/转义引号中的赋值、私钥块，以及不应被改动的普通文本。全部测试值为明显的假串。真机验收：未在运行中的桌面/浏览器应用里手动走查（本步为自动化修复任务，未启动应用），记为"未测"。
+
+第二轮（安全复审）一：换行、制表符之后的密钥仍会写盘。JSON 日志把换行存成 `\n` 两个字符，紧跟其后的 `sk-…` 前一个字节是 `n`，词首判断跳过它。改动：词首判断把 `\n`/`\t`/`\r`/`\b`/`\f`/`\uXXXX` 转义序列之后也算词首；`DailyFileWriter` 改调新的 `kernel::redact_log_record`，对每行 JSON 逐个字符串值解码、脱敏（键名是密钥名时整值替换）、再编码，键顺序与非字符串字节不变，转义不再能藏住密钥；不是 JSON 的行按文本脱敏。测试：`crates/app/tests/log_redaction_after_escapes.rs` 经真实 `app::init_logging` 发出 `line1\n<假 sk->`、`col\t<假 ghp_>` 与 `row\r<假 sk->` 字段，按字节读日志文件：改动前失败，改动后通过；`crates/kernel/tests/redact.rs` 增加转义后令牌与 JSON 记录逐值脱敏两个用例。
+
+第二轮（安全复审）二：钩子命令摘要比旧 `redact_hook_command` 脱敏得少。旧规则对名字"包含" key/token/secret/pass 的 `NAME=value` 一律脱敏，第一轮改成"以…结尾"后 `PASSPHRASE=`、`API_KEY_ID=`、`OPENAI_CREDENTIALS=` 原样留在摘要与日志里。改动：`kernel::redact` 的名字规则改回"包含"，词表为 key/token/secret/pass/pwd/credential/auth（比旧钩子词表多 pwd、credential、auth）；为不抹掉 JSON 日志里 `"input_tokens":120` 这类计数，`:` 之后的纯数字值不动，`=` 之后的纯数字（`DB_PASS=123456`）照样脱敏。上段"名字匹配由包含改为以…结尾"的取舍作废。测试：`crates/kernel/tests/redact.rs` "hook_command_style_assignments_whose_name_contains_a_secret_word_are_redacted" 用上述三例及 `DB_PASS=123456` 等：改动前失败，改动后通过。
+
+第二轮（安全复审）三：带空格的值与 `Authorization: <方案> <凭据>`。引号里的值只脱敏到第一个空格（`{"api_key":"FAKE value with spaces"}` 留下 `value with spaces`），`Authorization: Basic FAKEb64` 只把 `Basic` 换掉、凭据原样留下。改动：密钥名之后若是带引号的值（`"…"`、`'…'`、转义的 `\"…\"`），整段脱敏到配对的结束引号（单字符引号内的反斜杠转义跳过，找不到结束引号就到行尾）；名字含 `authoriz` 时，值以 Basic/Bearer/Token/Digest/Negotiate/NTLM/ApiKey/DPoP/HOBA/Mutual 开头则保留方案词、脱敏其后的凭据，其他方案连同凭据一起脱敏（引号内同理）。测试：`crates/kernel/tests/redact.rs` "quoted_secret_values_with_spaces_are_redacted_whole" 与 "authorization_credentials_are_redacted_for_any_scheme"：改动前失败，改动后通过。真机验收仍记为"未测"（自动化修复任务，未启动应用）。
+
+第三轮（安全复审）一：密钥名下的非字符串值原样写盘。`redact_log_record` 只处理 JSON 字符串，`{"password":123456}`、`{"api_key":["…"]}`、`{"auth":{"x":"…"}}` 原样进日志文件；文本里 `password: 123456` 也因"`:` 之后纯数字不动"的豁免留下。改动：`redact_log_record` 对键名是密钥名的字段，不论值是字符串、数字、布尔、数组还是对象，整个值替换为字符串 `"[REDACTED]"`（`null` 与 `""` 不含信息，保留）；文本中 `:` 之后纯数字的豁免删除。密钥名判断由"包含子串"改为"按名字片段整词匹配"：名字按 `_`、`-`、`.`、空格与驼峰切分并小写，任一片段是 key/keys/apikey/token/secret/secrets/pass/passwd/password/passphrase/pwd/credential/credentials/creds/auth/authorization 即为密钥名；最后一个片段是 count/counts/len/length/size/limit/total 的名字是计量（`token_count`）不算。于是 `api_token`、`access_token`、`refresh_token`、`auth_token`、`accessToken`、`APIKey` 仍脱敏，`input_tokens`、`output_tokens`、`total_tokens`、`max_tokens`、`cached_tokens`、`token_count`、`author`、`keyboard`、`bypass`、`passed`、`passive` 保持可读。第二轮二"包含"规则的取舍由此替代：`MYTOKEN=` 这类不分段的拼写不再按名字匹配（值若是 `sk-`/`ghp_` 等形态仍被脱敏）。测试：`crates/app/tests/log_redaction_non_string_values.rs` 经真实 `app::init_logging` 发出数字型 `password` 字段，数组与对象值经产品的 `DailyFileWriter` 写入，按字节读日志文件：改动前失败（文件里是 `"password":918273645` 等原值），改动后三个值均为 `"[REDACTED]"`，`"input_tokens":120`、`"author":"Ann"`、`"keyboard":"US"` 原样；`crates/kernel/tests/redact.rs` 增加 "log_record_values_of_any_type_under_a_secret_name_are_redacted_whole" 与 "secret_words_match_whole_name_segments_not_substrings"，改动前失败，改动后通过。
+
+第三轮（安全复审）二：未知 `Authorization` 方案只脱敏方案词后的第一个词。`Authorization: Custom FAKE part2` 写成 `Authorization: [REDACTED] part2`，凭据的后半段留下。改动：名字含 `authoriz` 且值不以已知方案词开头时，从值开头到行尾（遇到换行、回车、引号或反斜杠转义即止，去掉末尾空白）整段替换为一个 `[REDACTED]`，方案词一并去掉；已知方案保持"保留方案词、脱敏其后凭据"。上一轮用例 `Authorization: Custom-Scheme FAKEcustomCred next` 的期望相应改为 `Authorization: [REDACTED]`。测试：`crates/kernel/tests/redact.rs` "an_unknown_authorization_scheme_loses_the_whole_rest_of_the_header_value"（文本、多行、制表符、JSON 内与 `redact_log_record` 记录）：改动前失败，改动后通过。
+
+第三轮（安全复审）三，只登记，不改代码：
+
+- **XC-07b（已接受的局限）：自由文本里不带引号的多词值。** `api_key: FAKE value with spaces` 只脱敏到第一个空格，`value with spaces` 留下。在自由文本里，值在哪里结束本身无法判定（`token=abc next step` 中 `next step` 可能是后续文字），猜测会要么漏要么抹掉正常文字，因此不猜：不带引号的值仍按"到空白或分隔符为止"处理。覆盖范围分两层：经 `redact_log_record` 写盘的 JSON 记录里，键名是密钥名的字段整值替换（字符串含空格、数字、布尔、数组、对象均如此），这一层完全覆盖；但自由文本的消息字符串（如 `message` 字段）解码后按文本脱敏，仍有本条的局限，`"message":"api_key: FAKE value with spaces"` 里的 `value with spaces` 照样留下。带引号的文本值（`"…"`、`'…'`、`\"…\"`）整段到结束引号。`Authorization` 未知方案的脱敏到行尾，遇换行、回车、引号或反斜杠提前停止：在原始（非 JSON）文本里，值中的字面反斜杠（如 `Authorization: Custom FAKE\part2`）会让脱敏停在反斜杠前，反斜杠及其后的 `part2` 留下；JSON 记录里的 `\n` 等转义先解码再脱敏，不受此影响，但解码后若字符串里本身有字面反斜杠，同样在那里停止。
+- **XC-07c（后续）：控制台日志层不脱敏。** `crates/app/src/logging.rs` 的 `init_logging` 在调试构建或 `NOEXP_LOG_CONSOLE=1` 时另加一个 `tracing_subscriber::fmt::layer().compact()` 控制台层，它直接写 stderr，不经过 `DailyFileWriter`，因此不调用 `kernel::redact_log_record`，密钥会以原文出现在终端输出中。磁盘日志不受影响。处理方向：给控制台层也套一个先脱敏再写 stderr 的写入器（复用 `kernel::redact`，不另立词表）。本条只登记，未修改。
+
+第四轮（安全复审）：第三轮按片段整词匹配后，三类密钥名又漏掉。一，自由文本里的点分名：`redact_secret_assignments` 往回找名字时遇 `.` 即停，`client.secret.id=…`、`db.password.value: …` 只看到 `id`/`value`。二，复数片段：`access_tokens`、`tokens` 不在词表里。三，连写名：`DBPASSWORD`、`MYSECRET`、`OPENAIAPIKEY`、`GITHUBTOKEN`、`MYTOKEN` 是一个片段，整词匹配不到。改动：往回找名字时把 `.` 也算进名字，按与 JSON 键相同的片段规则判断；片段含 password/passwd/passphrase/secret/apikey/credential/privatekey/accesskey/authtoken/accesstoken/refreshtoken/apitoken/bearertoken 之一（不分大小写）即为密钥名；片段是 `token`/`tokens` 或以它们结尾时是密钥名，除非是用量：分开写时前一个片段是 input/output/total/max/min/cached/prompt/completion/reasoning/used/remaining/limit/budget，连写时去掉 `token(s)` 后正好是这些词之一（`MAXTOKENS`），或后一个片段是 count/counts/len/length/size/limit/total。最后一个片段是计量词的名字仍不算密钥名。`input_tokens`、`output_tokens`、`total_tokens`、`max_tokens`、`cached_tokens`、`token_count`、`author`、`keyboard`、`bypass`、`passed`、`passive` 保持可读；其他 `*_tokens` 计数名（如 `saved_tokens`、`history_tokens`）不在用量词里，若写进日志会被脱敏，目前没有 tracing 字段用这些名字。测试：`crates/kernel/tests/redact.rs` "dotted_secret_names_in_text_are_redacted"、"plural_secret_names_are_redacted"、"run_together_secret_names_are_redacted" 改动前失败、改动后通过，"usage_and_ordinary_names_stay_readable" 前后都通过（守住第三轮的可读性）；`crates/app/tests/log_redaction_secret_name_shapes.rs` 经真实 `app::init_logging` 发出 `access_tokens`、`DBPASSWORD`、`GITHUBTOKEN` 字段与含 `client.secret.id=…` 的消息，按字节读日志文件：改动前失败，改动后四个假值都不在文件里，`"input_tokens":120`、`"max_tokens":4096`、`"token_count":5`、`"author":"Ann"` 原样。真机验收仍记为"未测"（自动化修复任务，未启动应用）。
+
+### UI-04-REG-b（UX-01）：旧 Goal-2B 测试仍要求已删除的 `nav.schedulesTooltip`
+
+UI-04-REG 删除了无调用的 `nav.schedulesTooltip`（计划任务改由工具注册表唯一入口打开），但 `tests/skills-schedules.test.mjs` 的 Goal-2B 必需键清单仍列着它，`b937a9e6` 全量 Node 因此失败。从必需键清单删去该键；三语一致性仍由同一测试与 i18n 目录快照保证。
+
+### FLAKY-SIDE-04（SIDE-01）：窄屏关闭设置后输入回到主草稿用例在全量负载下失败
+
+`tests/side-chat-real.test.mjs` 的 "closing Settings on the narrow main pane restores input to the main draft" 在 `b937a9e6` 全量运行中 7.9 ms 即断言失败，单独运行 20/20 通过。失败极快，疑为焦点回归与抽屉关闭之间的时序竞态（可能与 UI-04-REG 的焦点回归改动相关），待查；修复前不计为回归。
+

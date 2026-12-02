@@ -178,6 +178,133 @@ impl BrowserDriver for RecordingBrowserDriver {
             })
         })
     }
+
+    fn allocate_space_with_profile<'life0, 'async_trait>(
+        &'life0 self,
+        conversation_id: Option<String>,
+        _profile_id: Option<String>,
+    ) -> BoxFut<'async_trait, AppResult<BrowserSpaceState>>
+    where
+        'life0: 'async_trait,
+        Self: 'async_trait,
+    {
+        self.allocate_space(conversation_id)
+    }
+
+    fn is_available<'life0, 'async_trait>(&'life0 self) -> BoxFut<'async_trait, bool>
+    where
+        'life0: 'async_trait,
+        Self: 'async_trait,
+    {
+        Box::pin(async { true })
+    }
+
+    fn allocate_page<'life0, 'life1, 'async_trait>(
+        &'life0 self,
+        _space_id: &'life1 str,
+    ) -> BoxFut<'async_trait, AppResult<String>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        Self: 'async_trait,
+    {
+        unreachable!("allocate_page is outside this test")
+    }
+
+    fn close_page<'life0, 'life1, 'life2, 'async_trait>(
+        &'life0 self,
+        _space_id: &'life1 str,
+        _page_label: &'life2 str,
+    ) -> BoxFut<'async_trait, AppResult<bool>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        'life2: 'async_trait,
+        Self: 'async_trait,
+    {
+        unreachable!("close_page is outside this test")
+    }
+
+    fn set_space_status<'life0, 'life1, 'async_trait>(
+        &'life0 self,
+        _space_id: &'life1 str,
+        _status: BrowserSpaceStatus,
+    ) -> BoxFut<'async_trait, AppResult<()>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        Self: 'async_trait,
+    {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn list_profiles<'life0, 'async_trait>(
+        &'life0 self,
+    ) -> BoxFut<'async_trait, AppResult<Vec<kernel::BrowserProfileInfo>>>
+    where
+        'life0: 'async_trait,
+        Self: 'async_trait,
+    {
+        unreachable!("list_profiles is outside this test")
+    }
+
+    fn hand_off_space<'life0, 'life1, 'life2, 'async_trait>(
+        &'life0 self,
+        _space_id: &'life1 str,
+        _reason: &'life2 str,
+    ) -> BoxFut<'async_trait, AppResult<kernel::BrowserHandOffInfo>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        'life2: 'async_trait,
+        Self: 'async_trait,
+    {
+        unreachable!("hand_off_space is outside this test")
+    }
+
+    fn take_over_space<'life0, 'life1, 'async_trait>(
+        &'life0 self,
+        _space_id: &'life1 str,
+    ) -> BoxFut<'async_trait, AppResult<BrowserSpaceState>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        Self: 'async_trait,
+    {
+        unreachable!("take_over_space is outside this test")
+    }
+
+    fn pick_element<'life0, 'life1, 'async_trait>(
+        &'life0 self,
+        _space_id: &'life1 str,
+    ) -> BoxFut<'async_trait, AppResult<serde_json::Value>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        Self: 'async_trait,
+    {
+        unreachable!("pick_element is outside this test")
+    }
+
+    fn cancel_active<'life0, 'life1, 'async_trait>(
+        &'life0 self,
+        _space_id: &'life1 str,
+    ) -> BoxFut<'async_trait, AppResult<bool>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        Self: 'async_trait,
+    {
+        unreachable!("cancel_active is outside this test")
+    }
+
+    fn health_check<'life0, 'async_trait>(&'life0 self) -> BoxFut<'async_trait, AppResult<String>>
+    where
+        'life0: 'async_trait,
+        Self: 'async_trait,
+    {
+        unreachable!("health_check is outside this test")
+    }
 }
 
 #[test]

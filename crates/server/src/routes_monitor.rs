@@ -208,7 +208,7 @@ pub async fn feedback_ingest_handler(
         }
     };
 
-    let title = app::sanitize_log_line(input.title.trim());
+    let title = kernel::redact(input.title.trim());
     if title.is_empty() || title.chars().count() > 500 {
         return json_error_response(
             StatusCode::BAD_REQUEST,
@@ -231,11 +231,11 @@ pub async fn feedback_ingest_handler(
         );
     }
 
-    let description = app::sanitize_log_line(input.description.trim());
+    let description = kernel::redact(input.description.trim());
     let diagnostics_json = input
         .diagnostics_json
         .filter(|s| !s.trim().is_empty())
-        .map(|raw| app::sanitize_log_line(&raw))
+        .map(|raw| kernel::redact(&raw))
         .unwrap_or_else(|| "{}".to_string());
 
     let report = FeedbackReport {

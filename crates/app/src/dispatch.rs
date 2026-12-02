@@ -3,6 +3,7 @@ use std::sync::Arc;
 use serde_json::Value;
 use tokio::sync::watch;
 
+use crate::command_registry::{dispatch_raw_command, CommandSource};
 use crate::Command;
 use core::enhance_prompt_via_gateway;
 use core::prompt::compiler::PromptEnhanceResult;
@@ -580,8 +581,20 @@ impl AppContext {
         crate::command_registry::dispatch_command(self, cmd, sink).await
     }
 
-    /// JSON-envelope command dispatch entrypoint used by the HTTP shell (`crates/server`).
+    /// JSON-envelope command dispatch entrypoint used by the HTTP shell (`crates/server`):
+    /// `desktop_only` commands are rejected as unknown.
     pub async fn dispatch_raw(&self, payload: Value, sink: Arc<dyn EventSink>) -> AppResult<Value> {
-        crate::command_registry::dispatch_raw_command(self, payload, sink).await
+        dispatch_raw_command(self, payload, CommandSource::Http, sink).await
+    }
+
+    /// The same JSON envelope sent by the desktop window through its single Tauri command
+    /// `invoke_command` (CRATE-01): parsed and validated exactly like `dispatch_raw`, but
+    /// `desktop_only` commands are available.
+    pub async fn dispatch_desktop(
+        &self,
+        payload: Value,
+        sink: Arc<dyn EventSink>,
+    ) -> AppResult<Value> {
+        dispatch_raw_command(self, payload, CommandSource::Native, sink).await
     }
 }

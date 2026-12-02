@@ -9,13 +9,13 @@ import {
   partitionBackgroundJobs,
   useWorkflowStore,
 } from "@/features/workflows/store";
+import { inspectRun } from "@/app/diagnosticsRouting";
+import { selectActiveConversationId, useShellStore } from "@/app/shellStore";
+import { useToolServices } from "@/app/toolServices";
 
 export interface TasksHubDrawerProps {
   open: boolean;
   onClose: () => void;
-  activeConvId: string | null;
-  onInspectRun: (runId: string | null, conversationId?: string | null) => void;
-  onWorkflowChanged?: () => void;
 }
 
 /**
@@ -23,14 +23,10 @@ export interface TasksHubDrawerProps {
  * Composes Todos/Work Tasks, Plan-First Workflows + Background Jobs, and
  * Scheduled Jobs inside one tabbed drawer in `src/app/` with zero cross-`features/` imports.
  */
-export function TasksHubDrawer({
-  open,
-  onClose,
-  activeConvId,
-  onInspectRun,
-  onWorkflowChanged,
-}: TasksHubDrawerProps) {
+export function TasksHubDrawer({ open, onClose }: TasksHubDrawerProps) {
   const { t } = useI18n();
+  const activeConvId = useShellStore(selectActiveConversationId);
+  const { workflowChanged } = useToolServices();
   const activeTab = useLayoutStore((s) => s.tasksTab);
   const setTasksTab = useLayoutStore((s) => s.setTasksTab);
   const backgroundJobs = useWorkflowStore((s) => s.backgroundJobs);
@@ -78,7 +74,7 @@ export function TasksHubDrawer({
             embedded
             open={open}
             onClose={onClose}
-            onInspectRun={onInspectRun}
+            onInspectRun={inspectRun}
           />
         )}
 
@@ -88,8 +84,8 @@ export function TasksHubDrawer({
             open={open}
             onClose={onClose}
             conversationId={activeConvId}
-            onOpenTrace={onInspectRun}
-            onWorkflowChanged={() => onWorkflowChanged?.()}
+            onOpenTrace={inspectRun}
+            onWorkflowChanged={() => workflowChanged()}
           />
         )}
 
@@ -99,7 +95,7 @@ export function TasksHubDrawer({
             open={open}
             onClose={onClose}
             activeConversationId={activeConvId}
-            onInspectRun={onInspectRun}
+            onInspectRun={inspectRun}
           />
         )}
       </div>

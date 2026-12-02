@@ -211,26 +211,6 @@ export const settingsCatalog = {
     zhCN: "关闭抽屉",
     zhTW: "關閉抽屜",
   },
-  "settings.openRules": {
-    en: "Safety Rules",
-    zhCN: "安全规则",
-    zhTW: "安全規則",
-  },
-  "settings.openRoles": {
-    en: "Agent Roles",
-    zhCN: "角色管理",
-    zhTW: "角色管理",
-  },
-  "settings.governanceTitle": {
-    en: "Governance & Customization",
-    zhCN: "安全治理与角色自定义",
-    zhTW: "安全治理與角色自訂",
-  },
-  "settings.openPlugins": {
-    en: "MCP Plugins",
-    zhCN: "MCP 插件",
-    zhTW: "MCP 外掛",
-  },
   "settings.followActiveModel": {
     en: "Follow active / main model",
     zhCN: "跟随当前 / 主模型",
