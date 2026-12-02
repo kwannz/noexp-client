@@ -525,3 +525,18 @@ export function replyDeckArtifact(
     language: "slides", code: visibleText, wholeReply: true,
   };
 }
+
+/**
+ * CREAO-09: an assistant reply opened in Preview's narration tool. Like the deck, it starts from the
+ * text the reply shows; the reply button and `/narrate` both build it here.
+ */
+export function replyNarrationArtifact(
+  msg: { id: string; conversationId: string },
+  visibleText: string,
+  title: string,
+): ArtifactPreview {
+  return {
+    id: `${msg.id}-narration`, messageId: msg.id, conversationId: msg.conversationId, title,
+    language: "narration", code: visibleText, wholeReply: true,
+  };
+}

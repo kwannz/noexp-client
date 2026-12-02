@@ -6,6 +6,9 @@ export interface ArtifactPreview {
   messageId?: string;
   offloadRefId?: string;
   conversationId?: string;
-  /** A whole assistant reply opened as a slide deck (CREAO-05), not a fenced block inside it. */
+  /**
+   * A whole assistant reply opened in a Preview tool (slide deck CREAO-05, narration CREAO-09), not a
+   * fenced block inside it.
+   */
   wholeReply?: boolean;
 }

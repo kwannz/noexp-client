@@ -211,6 +211,11 @@ export const composerCatalog = {
     zhCN: "将最新回复做成幻灯片",
     zhTW: "將最新回覆製成投影片",
   },
+  "composer.commandNarrate": {
+    en: "Narrate the latest reply",
+    zhCN: "为最新回复配音",
+    zhTW: "為最新回覆配音",
+  },
   "composer.commandWorkflow": {
     en: "Open Workflows",
     zhCN: "打开工作流",

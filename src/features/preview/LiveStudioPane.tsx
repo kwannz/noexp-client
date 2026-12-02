@@ -27,6 +27,7 @@ import {
 } from "@/ui/primitives";
 import { logError } from "@/core/log";
 import { loopbackPreviewUrl } from "@/core/loopbackPreview";
+import { NarrationPane } from "./NarrationPane";
 import { SlideEditor } from "./SlideEditor";
 
 export function createPreviewRenderMessage(html: string) {
@@ -78,6 +79,9 @@ export function LiveStudioPane({
   const { t } = useI18n();
   // CREAO-05: a slide deck is edited and exported in its own editor, not run in the sandbox.
   const isDeck = artifact?.language === "slides";
+  // CREAO-09: a narration is rendered by the host's speech engine in its own tool.
+  const isNarration = artifact?.language === "narration";
+  const isLocalTool = isDeck || isNarration;
   const [previewMode, setPreviewMode] = useState<"preview" | "code">("preview");
   const [viewportPreset, setViewportPreset] = useState<ViewportPreset>("full");
   const [reloadNonce, setReloadNonce] = useState(0);
@@ -115,7 +119,7 @@ export function LiveStudioPane({
   // Theme updates are synced live via postMessage so WebGL/Three.js contexts stay alive.
   const artifactSrcDoc = useMemo(
     () =>
-      artifact && artifact.language !== "slides"
+      artifact && !isLocalTool
         ? buildArtifactSrcDoc(
             artifact.language,
             artifact.code,
@@ -322,7 +326,7 @@ export function LiveStudioPane({
           )}
         </div>
 
-        {artifact && !isDeck && (
+        {artifact && !isLocalTool && (
           <div className="flex items-center gap-1 shrink-0">
             <SegmentedControl
               size="xs"
@@ -480,6 +484,8 @@ export function LiveStudioPane({
               {t("studio.emptyDescription")}
             </p>
           </div>
+        ) : isNarration ? (
+          <NarrationPane key={artifact.id} initial={artifact.code} />
         ) : isDeck ? (
           <SlideEditor
             key={artifact.id}

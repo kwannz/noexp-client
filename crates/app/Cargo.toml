@@ -8,6 +8,7 @@ desktop-updates = ["net/desktop-updates"]
 test-gateway = ["net/test-gateway"]
 
 [dependencies]
+base64 = "0.22"
 chrono = "0.4"
 core = { path = "../core" }
 drivers = { path = "../drivers" }

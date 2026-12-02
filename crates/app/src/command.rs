@@ -708,6 +708,10 @@ pub enum Command {
         path: Option<String>,
     },
     PickNativeFolder,
+    CheckNarrationEngine,
+    RenderNarration {
+        text: String,
+    },
     #[serde(rename_all = "camelCase")]
     ListWorkspaceEntries {
         conversation_id: String,

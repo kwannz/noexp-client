@@ -3,19 +3,21 @@
 import type { TranslationKey } from "@/core/i18n";
 
 export interface ComposerCommand {
-  name: "/slide" | "/workflow";
+  name: "/slide" | "/narrate" | "/workflow";
   description: TranslationKey;
   run?: () => void;
 }
 
 export interface ComposerCommandActions {
   onOpenSlides?: () => void;
+  onOpenNarration?: () => void;
   onOpenWorkflows?: () => void;
 }
 
-export function composerCommands({ onOpenSlides, onOpenWorkflows }: ComposerCommandActions): ComposerCommand[] {
+export function composerCommands({ onOpenSlides, onOpenNarration, onOpenWorkflows }: ComposerCommandActions): ComposerCommand[] {
   return [
     { name: "/slide", description: "composer.commandSlides", run: onOpenSlides },
+    { name: "/narrate", description: "composer.commandNarrate", run: onOpenNarration },
     { name: "/workflow", description: "composer.commandWorkflow", run: onOpenWorkflows },
   ];
 }

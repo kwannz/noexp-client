@@ -48,6 +48,8 @@ interface ComposerProps {
   onOpenSkillsDrawer?: () => void;
   /** CREAO-03: `/slide` opens the latest reply as a slide deck; offered only when given. */
   onOpenSlides?: () => void;
+  /** CREAO-09: `/narrate` opens the latest reply in the narration tool; offered only when given. */
+  onOpenNarration?: () => void;
   /** CREAO-03: `/workflow` opens the workflows tab; offered only when given. */
   onOpenWorkflows?: () => void;
   onSelectSpace?: (spaceId: string) => void;
@@ -90,6 +92,7 @@ export function Composer({
   onClearPreset,
   onOpenSkillsDrawer,
   onOpenSlides,
+  onOpenNarration,
   onOpenWorkflows,
   onSelectSpace,
   permissionMode = "collaborate",
@@ -186,8 +189,8 @@ export function Composer({
   }, [value, resolvedRef]);
 
   const commands = useMemo(
-    () => composerCommands({ onOpenSlides, onOpenWorkflows }),
-    [onOpenSlides, onOpenWorkflows],
+    () => composerCommands({ onOpenSlides, onOpenNarration, onOpenWorkflows }),
+    [onOpenSlides, onOpenNarration, onOpenWorkflows],
   );
   const mentionItems = useMemo<MentionItem[]>(() => {
     if (!trigger) return [];

@@ -224,6 +224,7 @@ mod result_types;
 mod schedule;
 mod skills;
 mod ssh;
+mod studio;
 mod tasks;
 mod workspace;
 
@@ -241,6 +242,7 @@ static COMMAND_DOMAINS: &[&CommandDomain] = &[
     &schedule::DOMAIN,
     &skills::DOMAIN,
     &ssh::DOMAIN,
+    &studio::DOMAIN,
     &tasks::DOMAIN,
     &workspace::DOMAIN,
 ];

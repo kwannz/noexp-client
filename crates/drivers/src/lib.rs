@@ -1,6 +1,7 @@
 mod binary_lookup;
 pub mod computer;
 pub mod ego;
+pub mod narration;
 pub mod plugin_host;
 mod process;
 pub mod ssh;

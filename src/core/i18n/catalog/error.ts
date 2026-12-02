@@ -51,6 +51,16 @@ export const errorCatalog = {
     zhCN: "请确认 ego lite 已安装并可用，然后重试操作。",
     zhTW: "請確認 ego lite 已安裝且可用，再重試操作。",
   },
+  "error.spk.summary": {
+    en: "Narration could not be rendered on this computer.",
+    zhCN: "无法在本机生成配音。",
+    zhTW: "無法在本機產生配音。",
+  },
+  "error.spk.next": {
+    en: "Check the script and this computer's speech engine, then try again.",
+    zhCN: "请检查文稿和本机的语音引擎，然后重试。",
+    zhTW: "請檢查文稿與本機的語音引擎，然後重試。",
+  },
   "error.ssh.summary": {
     en: "The remote SSH command could not be completed.",
     zhCN: "远程 SSH 命令执行失败。",

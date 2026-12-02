@@ -244,6 +244,12 @@ pub const SANDBOX_EXEC_BIN: PathVar = PathVar {
     doc: "macOS sandbox-exec binary that confines terminal commands.",
 };
 
+pub const SPEECH_BIN: PathVar = PathVar {
+    name: "NOEXP_SPEECH_BIN",
+    default: "/usr/bin/say on macOS; espeak-ng, then espeak, on Linux",
+    doc: "Speech engine that renders narration (CREAO-09); it must take the same arguments as the platform's default engine.",
+};
+
 pub const TEST_GATEWAY_ADDR: TextVar = TextVar {
     name: "NOEXP_TEST_GATEWAY_ADDR",
     default: "the real model gateway",

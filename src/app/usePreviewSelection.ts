@@ -25,7 +25,7 @@ export function usePreviewSelection(root: string | null, onError: (error: unknow
     const chat = useChatStore.getState().trees[owner]?.conversation;
     if (owner !== root && chat?.parentConversationId !== root) return;
     const pin: PreviewPin = { root, owner, artifactId: artifact.id };
-    // Offloaded artifacts and reply decks are not fenced blocks of the reply, so the pin keeps them.
+    // Offloaded artifacts, reply decks and reply narrations are not fenced blocks of the reply, so the pin keeps them.
     if (artifact.offloadRefId || artifact.wholeReply) pin.offloaded = artifact;
     setPins(previous => [pin, ...previous.filter(item => item.owner !== owner)]);
 
@@ -64,7 +64,7 @@ export function usePreviewSelection(root: string | null, onError: (error: unknow
       if (message.role === "assistant") {
         artifacts.push(...extractPreviewableArtifacts(message.content, message.id)
           .map(item => ({ ...item, conversationId: message.conversationId })));
-        // A reply deck takes its reply's place, so a later artifact is offered as the newer version.
+        // A reply deck or narration takes its reply's place, so a later artifact is offered as the newer version.
         if (offloaded?.wholeReply && offloaded.messageId === message.id) artifacts.push(offloaded);
       }
     }

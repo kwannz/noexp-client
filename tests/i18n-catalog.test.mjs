@@ -33,6 +33,8 @@ test.after(async () => {
 // composer.commandSlides/commandWorkflow/commandUnavailable and named / in chat.placeholder.
 // CREAO-02 added the + menu's composer.files.* keys and named text files (not code files) in
 // composer.attachTooltip and composer.dropFiles.
+// CREAO-09 added the narration.* keys of Preview's narration tool, the slash menu's composer.commandNarrate and
+// error.spk.summary/next for speech engine (SPK-*) failures.
 test("[HOTSPOT-I18N-01] the split catalog keeps every key and every text the translator produced before the split", async () => {
   const snapshot = JSON.parse(
     await readFile(path.resolve("tests/data/i18n-catalog-snapshot.json"), "utf8"),

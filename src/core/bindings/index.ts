@@ -92,6 +92,7 @@ export type { MetricBucket } from "./MetricBucket";
 export type { ModelCalibration } from "./ModelCalibration";
 export type { ModelSpec } from "./ModelSpec";
 export type { MonitorDashboardSnapshot } from "./MonitorDashboardSnapshot";
+export type { NarrationEngine } from "./NarrationEngine";
 export type { PalaceConfig } from "./PalaceConfig";
 export type { PermissionMode } from "./PermissionMode";
 export type { PluginManifest } from "./PluginManifest";

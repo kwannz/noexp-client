@@ -11,6 +11,7 @@ import {
   GitBranch,
   Play,
   Presentation,
+  AudioLines,
 } from "lucide-react";
 import type {
   RunPhase,
@@ -23,7 +24,7 @@ import { cn, copyToClipboard, formatTokens, formatUsd } from "@/ui/utils";
 import { PRESS_TRANSITION } from "@/ui/motion";
 import { Badge, Tooltip } from "@/ui/primitives";
 import { DelegateCard } from "@/features/chat/DelegateCard";
-import { extractDelegateCardsFromContent, replyDeckArtifact } from "@/features/chat/delegateEvidence";
+import { extractDelegateCardsFromContent, replyDeckArtifact, replyNarrationArtifact } from "@/features/chat/delegateEvidence";
 import { MarkdownMessage } from "@/features/chat/MarkdownMessage";
 import { StreamingMessage } from "@/features/chat/StreamingMessage";
 import {
@@ -386,6 +387,18 @@ export const ChatMessageItem = memo(function ChatMessageItem({
                 className={cn("inline-flex items-center h-6 px-2 rounded-md text-ink-secondary hover:text-ink-primary hover:bg-subtle duration-fast active:scale-[0.97]", PRESS_TRANSITION)}
               >
                 <Presentation className="h-3 w-3" />
+              </button>
+            </Tooltip>
+          )}
+          {msg.role === "assistant" && extractedDelegates.remainingText.trim() && !isStreamingThis && (
+            <Tooltip label={t("narration.fromReply")} side="top">
+              <button
+                type="button"
+                aria-label={t("narration.fromReply")}
+                onClick={() => onPreviewArtifact(replyNarrationArtifact(msg, extractedDelegates.remainingText, t("narration.title")))}
+                className={cn("inline-flex items-center h-6 px-2 rounded-md text-ink-secondary hover:text-ink-primary hover:bg-subtle duration-fast active:scale-[0.97]", PRESS_TRANSITION)}
+              >
+                <AudioLines className="h-3 w-3" />
               </button>
             </Tooltip>
           )}

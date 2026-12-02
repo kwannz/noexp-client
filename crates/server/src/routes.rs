@@ -30,7 +30,7 @@ use crate::routes_monitor::{
     feedback_ingest_handler, monitor_summary_handler, telemetry_ingest_handler,
 };
 
-const APP_SHELL_CSP: &str = "default-src 'self'; script-src 'self' 'sha256-Bjr0DTGMa4HZsmdT39lq+RuhO95SjVuV1/n6QFmBBg4='; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; connect-src 'self'; frame-src 'self' http://127.0.0.1:* http://localhost:* data: blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+const APP_SHELL_CSP: &str = "default-src 'self'; script-src 'self' 'sha256-Bjr0DTGMa4HZsmdT39lq+RuhO95SjVuV1/n6QFmBBg4='; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; frame-src 'self' http://127.0.0.1:* http://localhost:* data: blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
 const EVENT_KEEPALIVE_SECS: u64 = 15;
 /// Written by `vite build` next to the bundle it produced (see `vite.config.ts`).
 const DIST_BUILD_ID_FILE: &str = "build-id.txt";

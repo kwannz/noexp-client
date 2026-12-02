@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use app::code_metrics::{CodeMetricsSnapshot, ReuseMetric};
 use app::diagnose::DiagnoseReport;
+use app::dispatch_narration::NarrationEngine;
 use app::local_folders::{BrowseLocalDirsResult, LocalDirEntry, WorkspaceBinding};
 use app::startup_cleanup::StartupCleanupFailure;
 use app::Command;
@@ -152,6 +153,7 @@ fn export_all_to_dir(dir: &Path) {
     CommitMessageDraft::export_all_to(dir).expect("export CommitMessageDraft");
     WorkspaceStatus::export_all_to(dir).expect("export WorkspaceStatus");
     BrowseLocalDirsResult::export_all_to(dir).expect("export BrowseLocalDirsResult");
+    NarrationEngine::export_all_to(dir).expect("export NarrationEngine");
     LocalDirEntry::export_all_to(dir).expect("export LocalDirEntry");
     WorkspaceBinding::export_all_to(dir).expect("export WorkspaceBinding");
     WorkspaceEntryOp::export_all_to(dir).expect("export WorkspaceEntryOp");

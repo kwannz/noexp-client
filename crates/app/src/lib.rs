@@ -13,6 +13,7 @@ mod dispatch_files;
 mod dispatch_group;
 pub mod dispatch_memory;
 pub mod dispatch_monitor;
+pub mod dispatch_narration;
 pub mod dispatch_plugins;
 pub mod dispatch_queue;
 pub mod dispatch_review;

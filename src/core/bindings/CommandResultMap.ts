@@ -32,6 +32,7 @@ import type { MemoryEntry } from "./MemoryEntry";
 import type { MessageQueueSnapshot } from "./MessageQueueSnapshot";
 import type { ModelSpec } from "./ModelSpec";
 import type { MonitorDashboardSnapshot } from "./MonitorDashboardSnapshot";
+import type { NarrationEngine } from "./NarrationEngine";
 import type { PalaceConfig } from "./PalaceConfig";
 import type { PluginRecord } from "./PluginRecord";
 import type { PromptEnhanceResult } from "./PromptEnhanceResult";
@@ -82,6 +83,7 @@ export type CommandResultMap = {
   cancel_ssh_port_forward: SshHostSummary,
   cancel_terminal_command: boolean,
   capture_computer_screenshot: ComputerScreenshotResult,
+  check_narration_engine: NarrationEngine,
   commit_workspace_changes: string,
   compact_conversation: ConversationTreeView,
   connect_ssh_profile: SshHostSummary,
@@ -178,6 +180,7 @@ export type CommandResultMap = {
   release_browser_space: boolean,
   remember_entry: MemoryEntry,
   rename_conversation: Conversation,
+  render_narration: string,
   report_client_log: boolean,
   reset_guard_rules: GuardRulesSnapshot,
   resolve_ask: boolean,

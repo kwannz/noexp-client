@@ -50,6 +50,7 @@ import { createSkillsTransport } from "@/core/transport/skillsCommands";
 import { createTasksTransport } from "@/core/transport/tasksCommands";
 import { createWorkspaceTransport } from "@/core/transport/workspaceCommands";
 import { createComputerTransport } from "@/core/transport/computerCommands";
+import { createStudioTransport } from "@/core/transport/studioCommands";
 import { keepSlideDraftsOfMessages } from "@/core/slideDrafts";
 import type {
   CommandArgs as Args,
@@ -777,6 +778,7 @@ export const ipc = {
   ...createDiagnosticsTransport(callCommand),
   ...createQueueTransport(callCommand),
   ...createGroupTransport(callCommand),
+  ...createStudioTransport(callCommand),
   ...createSkillsTransport(callCommand),
   ...createTasksTransport(callCommand),
   ...createWorkspaceTransport(callCommand),

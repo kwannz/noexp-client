@@ -36,6 +36,7 @@ import { memoryCatalog } from "./memory";
 import { modelsCatalog } from "./models";
 import { monitorCatalog } from "./monitor";
 import { monitorTabsCatalog } from "./monitorTabs";
+import { narrationCatalog } from "./narration";
 import { navCatalog } from "./nav";
 import { permCatalog } from "./perm";
 import { permSettingsCatalog } from "./permSettings";
@@ -105,6 +106,7 @@ const CATALOG = {
   ...modelsCatalog,
   ...monitorCatalog,
   ...monitorTabsCatalog,
+  ...narrationCatalog,
   ...navCatalog,
   ...permCatalog,
   ...permSettingsCatalog,

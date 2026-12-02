@@ -11,12 +11,12 @@ kernel = { path = "../kernel" }
 png = "0.18"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tempfile = "3"
 tokio = { version = "1", features = ["process", "sync", "time", "rt", "io-util"] }
 tracing = "0.1"
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
-tempfile = "3"
 tracing-subscriber = "0.3"
 tokio = { version = "1", features = ["full"] }
 
