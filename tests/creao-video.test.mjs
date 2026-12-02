@@ -70,15 +70,17 @@ import { videoStudioArtifact } from "@/features/preview/localVideo";
 import type { ArtifactPreview } from "@/core/artifacts";
 
 const video = videoStudioArtifact("conv-1", "Local video studio");
+const otherVideo = videoStudioArtifact("conv-2", "Local video studio");
 const deck: ArtifactPreview = { id: "msg-1-deck", messageId: "msg-1", conversationId: "conv-1", title: "Deck",
   language: "slides", code: "# Deck page", wholeReply: true };
 function Harness() {
   const [artifact, setArtifact] = useState<ArtifactPreview>(video);
-  (window as unknown as { show: (which: string) => void }).show = (which) => setArtifact(which === "video" ? video : deck);
+  (window as unknown as { show: (which: string) => void }).show = (which) =>
+    setArtifact(which === "video" ? video : which === "other-video" ? otherVideo : deck);
   return (
     <div id="pane" style={{ position: "relative", width: 900, height: 900 }}>
       <LiveStudioPane open visible widthPx={900} isDragging={false} isMaximized={false} resolvedTheme="light"
-        artifact={artifact} artifacts={[deck, video]} onSelectArtifact={setArtifact} onErrorCountChange={() => {}} />
+        artifact={artifact} artifacts={artifact.conversationId === "conv-2" ? [otherVideo] : [deck, video]} onSelectArtifact={setArtifact} onErrorCountChange={() => {}} />
     </div>
   );
 }
@@ -124,16 +126,20 @@ function centreColour(ffmpeg, file, seconds) {
   return [...out];
 }
 
-const STATUS = `document.querySelector('#pane [role=status]')?.textContent ?? ''`;
-const ALERTS = `[...document.querySelectorAll('#pane [role=alert]')].map((el) => el.textContent).join(' | ')`;
-const SEQUENCE = `[...document.querySelectorAll('#pane ol li')].map((li) => li.querySelector('[title]')?.getAttribute('title'))`;
+// Each conversation has its own studio and only the shown one is visible, so every query reads the visible one.
+const visible = (selector) => `[...document.querySelectorAll('#pane ${selector}')].filter((el) => el.checkVisibility())`;
+const STATUS = `${visible("[role=status]")}.map((el) => el.textContent).join('')`;
+const ALERTS = `${visible("[role=alert]")}.map((el) => el.textContent).join(' | ')`;
+const SEQUENCE = `${visible("ol li")}.map((li) => li.querySelector('[title]')?.getAttribute('title'))`;
+const HAS_DOWNLOAD = `${visible("button")}.some((b) => b.textContent.startsWith('Download'))`;
+const EMPTY_SHOWN = `${visible("p")}.some((p) => p.textContent.startsWith('Add images from this device to start a sequence.'))`;
 
 async function setDuration(page, name, value) {
   await page.evaluate(`(() => { const box = document.querySelector('#pane input[aria-label="Duration in seconds for ${name}"]'); box.focus(); box.select(); })()`);
   await page.call("Input.insertText", { text: value });
 }
 
-test("[CREAO-08] the video studio imports local images, refuses unreadable files, reorders and times them, keeps its sequence across Preview tools, cancels, refuses a recording whose window stops drawing, and exports a real 720p video", { timeout: 240_000 }, async (t) => {
+test("[CREAO-08] the video studio imports local images, refuses unreadable files, reorders and times them, keeps its sequence across Preview tools, keeps one studio per conversation, cancels, stops a recording that is left, refuses a recording whose window stops drawing, and exports a real 720p video", { timeout: 240_000 }, async (t) => {
   const chromium = chromiumExecutable();
   if (!chromium) return t.skip("Requires Chromium; set NOEXP_TEST_CHROMIUM_BIN");
   const ffmpeg = binary("ffmpeg");
@@ -168,7 +174,7 @@ test("[CREAO-08] the video studio imports local images, refuses unreadable files
     // Empty: nothing to preview or export.
     await until(() => page.evaluate(`document.querySelector('#pane')?.textContent.includes('Add images from this device to start a sequence.')`),
       "the empty studio says how to start");
-    assert.equal(await page.evaluate(`[...document.querySelectorAll('#pane button')].find((b) => b.textContent === 'Export video').disabled`), true);
+    assert.equal(await page.evaluate(`${visible("button")}.find((b) => b.textContent === 'Export video').disabled`), true);
 
     // The real file input takes the device files; unreadable ones are named and left out.
     const { root } = await page.call("DOM.getDocument");
@@ -188,7 +194,7 @@ test("[CREAO-08] the video studio imports local images, refuses unreadable files
     await setDuration(page, "red.png", "0");
     await until(async () => (await page.evaluate(ALERTS)).includes("Set each image's duration to at least 0.1 seconds."),
       "an invalid duration is reported");
-    assert.equal(await page.evaluate(`[...document.querySelectorAll('#pane button')].find((b) => b.textContent === 'Export video').disabled`), true);
+    assert.equal(await page.evaluate(`${visible("button")}.find((b) => b.textContent === 'Export video').disabled`), true);
     await setDuration(page, "red.png", "1");
     await setDuration(page, "blue.png", "0.6");
     await clickButton(page, "#pane", "Move blue.png earlier");
@@ -202,23 +208,40 @@ test("[CREAO-08] the video studio imports local images, refuses unreadable files
     await page.evaluate(`window.show('video')`);
     await until(async () => (await page.evaluate(SEQUENCE)).join() === "blue.png,red.png", "the sequence survived the switch");
 
+    // Another conversation's /video opens that conversation's own, empty studio; this one's sequence waits for it.
+    await page.evaluate(`window.show('other-video')`);
+    await until(() => page.evaluate(EMPTY_SHOWN), "the other conversation's studio starts empty");
+    assert.deepEqual(await page.evaluate(SEQUENCE), [], "the other conversation does not show this conversation's images");
+    await page.evaluate(`window.show('video')`);
+    await until(async () => (await page.evaluate(SEQUENCE)).join() === "blue.png,red.png", "the sequence is back in its own conversation");
+
     // Cancel: Stop ends the encoding without a file.
     await clickButton(page, "#pane", "Export video");
     await until(async () => (await page.evaluate(STATUS)).startsWith("Encoding on this device"), "the export starts");
     await clickButton(page, "#pane", "Stop");
     await until(async () => (await page.evaluate(STATUS)).startsWith("Stopped."), "Stop is confirmed");
-    assert.equal(await page.evaluate(`[...document.querySelectorAll('#pane button')].some((b) => b.textContent.startsWith('Download'))`), false);
+    assert.equal(await page.evaluate(HAS_DOWNLOAD), false);
+
+    // Leaving the studio, here for another conversation, stops its recording instead of letting it run out of reach.
+    await clickButton(page, "#pane", "Export video");
+    await until(async () => (await page.evaluate(STATUS)).startsWith("Encoding on this device"), "the export starts");
+    await page.evaluate(`window.show('other-video')`);
+    await until(() => page.evaluate(EMPTY_SHOWN), "the other conversation's studio is shown");
+    assert.equal(await page.evaluate(STATUS), "", "the other conversation's studio is not recording");
+    await page.evaluate(`window.show('video')`);
+    await until(async () => (await page.evaluate(STATUS)).startsWith("Stopped."), "the hidden recording was stopped");
+    assert.equal(await page.evaluate(HAS_DOWNLOAD), false);
 
     // A recording whose window stops drawing is refused instead of saving a video with the wrong timing.
     await clickButton(page, "#pane", "Export video");
     await until(async () => (await page.evaluate(STATUS)).startsWith("Encoding on this device"), "the export starts again");
     await page.evaluate(`(() => { const end = performance.now() + 600; while (performance.now() < end) {} })()`);
     await until(async () => (await page.evaluate(ALERTS)).includes("stopped drawing"), "the stalled recording is refused");
-    assert.equal(await page.evaluate(`[...document.querySelectorAll('#pane button')].some((b) => b.textContent.startsWith('Download'))`), false);
+    assert.equal(await page.evaluate(HAS_DOWNLOAD), false);
 
     // Export: a real file, 1280 × 720, blue first then red, about 1.6 s long.
     await clickButton(page, "#pane", "Export video");
-    const label = await until(() => page.evaluate(`[...document.querySelectorAll('#pane button')].map((b) => b.textContent).find((text) => text.startsWith('Download '))`),
+    const label = await until(() => page.evaluate(`${visible("button")}.map((b) => b.textContent).find((text) => text.startsWith('Download '))`),
       "the encoded video is offered", 20_000);
     const name = label.slice("Download ".length);
     assert.match(name, /^blue\.(mp4|webm)$/);
@@ -237,10 +260,17 @@ test("[CREAO-08] the video studio imports local images, refuses unreadable files
     assert.ok(first[2] > 150 && first[0] < 100, `blue comes first, got ${first}`);
     assert.ok(second[0] > 150 && second[2] < 100, `red comes second, got ${second}`);
 
+    // The finished export belongs to its conversation: another conversation's studio does not offer it.
+    await page.evaluate(`window.show('other-video')`);
+    await until(() => page.evaluate(EMPTY_SHOWN), "the other conversation's studio is shown");
+    assert.equal(await page.evaluate(HAS_DOWNLOAD), false, "the other conversation has no export to download");
+    await page.evaluate(`window.show('video')`);
+    await until(() => page.evaluate(HAS_DOWNLOAD), "the export is still offered in its own conversation");
+
     // Removing an image edits the sequence and drops the stale export.
     await clickButton(page, "#pane", "Remove blue.png");
     await until(async () => (await page.evaluate(SEQUENCE)).join() === "red.png", "blue is removed");
-    assert.equal(await page.evaluate(`[...document.querySelectorAll('#pane button')].some((b) => b.textContent.startsWith('Download'))`), false);
+    assert.equal(await page.evaluate(HAS_DOWNLOAD), false);
     assert.deepEqual(errors, []);
   } finally {
     await browser?.stop();

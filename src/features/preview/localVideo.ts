@@ -17,7 +17,10 @@ export interface VideoFrame {
   seconds: number;
 }
 
-/** Preview's studio for the conversation `conversationId`. It edits device images, not a message. */
+/**
+ * The Preview item for the video studio of the conversation `conversationId`. Preview keeps one studio
+ * per conversation; it edits device images, not a message.
+ */
 export function videoStudioArtifact(conversationId: string, title: string): ArtifactPreview {
   return { id: "local-video-studio", conversationId, title, language: "video", code: "", localTool: true };
 }

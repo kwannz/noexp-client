@@ -82,11 +82,16 @@ export function LiveStudioPane({
   const isDeck = artifact?.language === "slides";
   // CREAO-09: a narration is rendered by the host's speech engine in its own tool.
   const isNarration = artifact?.language === "narration";
-  // CREAO-08: the video studio edits device images. It stays mounted once opened, so moving to another
-  // Preview item and back keeps the loaded sequence.
+  // CREAO-08: each conversation has its own video studio. A studio stays mounted once its conversation
+  // opens it, so moving to another Preview item or conversation and back keeps that conversation's sequence.
   const isVideo = artifact?.language === "video";
-  const [videoOpened, setVideoOpened] = useState(isVideo);
-  useEffect(() => { if (isVideo) setVideoOpened(true); }, [isVideo]);
+  const videoConversation = isVideo ? artifact.conversationId ?? null : null;
+  const [videoConversations, setVideoConversations] = useState<string[]>(videoConversation ? [videoConversation] : []);
+  useEffect(() => {
+    if (videoConversation) {
+      setVideoConversations((opened) => opened.includes(videoConversation) ? opened : [...opened, videoConversation]);
+    }
+  }, [videoConversation]);
   const isLocalTool = isDeck || isNarration || isVideo;
   const [previewMode, setPreviewMode] = useState<"preview" | "code">("preview");
   const [viewportPreset, setViewportPreset] = useState<ViewportPreset>("full");
@@ -443,11 +448,14 @@ export function LiveStudioPane({
 
       {/* Stage + Code Container (iframe stays mounted when toggling Code view!) */}
       <div className="relative flex-1 min-h-0 bg-canvas overflow-hidden">
-        {videoOpened && (
-          <div className="h-full" hidden={!isVideo || !!validatedLocalPreviewUrl}>
-            <LocalVideoStudio />
-          </div>
-        )}
+        {videoConversations.map((id) => {
+          const shown = videoConversation === id && !validatedLocalPreviewUrl;
+          return (
+            <div key={id} className="h-full" hidden={!shown}>
+              <LocalVideoStudio active={shown && visible} />
+            </div>
+          );
+        })}
         {validatedLocalPreviewUrl ? (
           <div
             data-testid="studio-local-preview"

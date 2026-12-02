@@ -33,11 +33,12 @@ const MIN_SECONDS = 0.1;
 const IMAGE_NAME = /\.(png|jpe?g|webp|avif|bmp)$/i;
 
 /**
- * CREAO-08: Preview's local video studio. Images chosen from this device are ordered and timed here,
- * played on a 1280 × 720 canvas and recorded by the browser into a silent MP4 or WebM file. Nothing
- * leaves the device; the sequence lasts while the studio stays mounted.
+ * CREAO-08: one conversation's local video studio in Preview. Images chosen from this device are ordered
+ * and timed here, played on a 1280 × 720 canvas and recorded by the browser into a silent MP4 or WebM
+ * file. Nothing leaves the device; the sequence lasts while the studio stays mounted. While `active` is
+ * false the studio is out of sight, so a running preview or recording is stopped as if Stop were pressed.
  */
-export function LocalVideoStudio() {
+export function LocalVideoStudio({ active }: { active: boolean }) {
   const { t } = useI18n();
   const [images, setImages] = useState<StudioImage[]>([]);
   const [selected, setSelected] = useState("");
@@ -69,6 +70,11 @@ export function LocalVideoStudio() {
       owned.clear();
     };
   }, []);
+
+  // A recording nobody can see or stop is not left running.
+  useEffect(() => {
+    if (!active) run.current?.abort();
+  }, [active]);
 
   useEffect(() => {
     if (!canvas.current || !current || mode) return;
