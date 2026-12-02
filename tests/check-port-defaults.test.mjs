@@ -148,3 +148,84 @@ test("[INFRA-01] check rule 18 fails loudly when no port trait is found under cr
     await rm(tmp, { recursive: true, force: true });
   }
 });
+
+test("[INFRA-01] check rule 18 flags a default body that mentions self but still returns a literal", async () => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), "noexp-check-port-defaults-literal-"));
+  try {
+    await mkdir(path.join(tmp, "crates", "kernel", "src"), { recursive: true });
+    await writeFile(
+      path.join(tmp, "crates", "kernel", "src", "ports.rs"),
+      [
+        `pub trait BrowserDriver: Send + Sync {`,
+        `    async fn status(&self) -> AppResult<Status>;`,
+        `    async fn allocate_page(&self, _space_id: &str) -> AppResult<String> {`,
+        `        let _ = self;`,
+        `        Ok("p1".into())`,
+        `    }`,
+        `    async fn page_count(&self) -> Option<u32> {`,
+        `        let _ = &self;`,
+        `        Some(3)`,
+        `    }`,
+        `    async fn profiles(&self) -> AppResult<Vec<String>> {`,
+        `        let _unused = self.status().await;`,
+        `        Ok(vec![])`,
+        `    }`,
+        `    fn pages(&self) -> Vec<String> {`,
+        `        drop(self);`,
+        `        Vec::new()`,
+        `    }`,
+        `    fn label(&self) -> String {`,
+        `        let _ = self;`,
+        `        String::new()`,
+        `    }`,
+        `    fn retries(&self) -> u32 {`,
+        `        let _ = self;`,
+        `        0`,
+        `    }`,
+        `    fn ready(&self) -> bool {`,
+        `        let _ = self;`,
+        `        true`,
+        `    }`,
+        `    fn busy(&self) -> bool {`,
+        `        let _ = self;`,
+        `        return false;`,
+        `    }`,
+        `    async fn health(&self) -> AppResult<String> {`,
+        `        let _ = self;`,
+        `        Ok(String::from("ready"))`,
+        `    }`,
+        `    async fn finish_space(&self, space_id: &str) -> AppResult<bool> {`,
+        `        self.release_space(space_id).await`,
+        `    }`,
+        `    async fn health_check(&self) -> AppResult<String> {`,
+        `        let st = self.status().await?;`,
+        `        Ok(if st.available { format!("ready {}", st.version) } else { "not installed".to_string() })`,
+        `    }`,
+        `    async fn is_ready(&self) -> AppResult<bool> {`,
+        `        let st = self.status().await?;`,
+        `        Ok(st.available)`,
+        `    }`,
+        `}`,
+      ].join("\n"),
+    );
+    const result = await checkPortDefaults(tmp);
+    assert.deepEqual(
+      result.findings.map((f) => `${f.line} ${f.message.split(" ")[3]}`),
+      [
+        "3 BrowserDriver::allocate_page",
+        "7 BrowserDriver::page_count",
+        "11 BrowserDriver::profiles",
+        "15 BrowserDriver::pages",
+        "19 BrowserDriver::label",
+        "23 BrowserDriver::retries",
+        "27 BrowserDriver::ready",
+        "31 BrowserDriver::busy",
+        "35 BrowserDriver::health",
+      ],
+      "a literal or literal-wrapped return value is flagged even when the body mentions self; results derived from self are not",
+    );
+    assert.match(result.findings[0].message, /returns a fixed value/);
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
