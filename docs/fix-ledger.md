@@ -325,3 +325,9 @@
 ### SCHED-FAIL-01：定时任务无法开始时不留运行记录
 
 `execute_schedule_job_with_timeout` 在加载技能（`get_skill`）或新建对话（`create_scheduled_conversation`）失败时用 `?` 提前返回，此前没有写任何 `ScheduleRunRecord`：任务历史里什么都没有，`last_status`/`run_count` 不变，任务一直处于到期状态，每次轮询只记一条日志。移植停放分支 23788b85 的通用修复（不含远程控制代码）：这两步移入 `prepare_schedule_run`；失败时写一条失败记录（`run_id` 为空、错误码取自该错误），并经正常路径同一个 `finish_schedule_run` 推进到下一次触发，错误仍返回并记日志。真实 SQLite 文件测试 `a_scheduled_run_that_cannot_read_its_conversation_records_a_failed_run` 先红后绿。
+
+<a id="adr-renum-01"></a>
+
+### ADR-RENUM-01（DOC-01）：本分支 ADR 编号与主线冲突
+
+主线已把 ADR-011 用于“Web 壳取消口令解锁（含局域网）”，本分支的 ADR-011（kernel 行数上限）、ADR-012（可选模型取自实时 NOEXP 目录）、ADR-013（第一波功能的四项默认）与之重号，合并后同一编号会指向两条决定。本分支三条顺延为 ADR-012、ADR-013、ADR-014，按 013→014、012→013、011→012 的顺序替换，文档、锚点、代码注释、测试与基准脚本中的引用一并改写。ADR-015 预留给多 bot 群聊分支（群聊成员可使用不同模型），此处不占用。主线 ADR-011 的正文随合并进入。

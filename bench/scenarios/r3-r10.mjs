@@ -147,7 +147,7 @@ async function checkR10a(ctx, g, card, out) {
   const conv = (await newConversation(g, "r10a commit gen")).id;
   await bindWorkspace(g, conv, ws, "collaborate");
 
-  // Commit messages and other auxiliary tasks always run on the default model (ADR-012); saving a
+  // Commit messages and other auxiliary tasks always run on the default model (ADR-013); saving a
   // model id the synced directory does not list is refused, and generation reaches the gateway as
   // BENCH_MODEL.
   const baseCfg = await g.client.command("get_config");
@@ -182,7 +182,7 @@ async function checkR10a(ctx, g, card, out) {
 
   const reqs = g.gateway.byTag("R10A_GEN");
   const routedModels = [r1.json?.model];
-  // ADR-012: a model the synced directory cannot vouch for is refused (MDL-001 unsynced, MDL-002 unlisted).
+  // ADR-013: a model the synced directory cannot vouch for is refused (MDL-001 unsynced, MDL-002 unlisted).
   const unlistedRejected = (res, model) =>
     res.status === 400 && ["MDL-001", "MDL-002"].includes(res.json?.code) && String(res.json?.message).includes(model);
   const routingOk =

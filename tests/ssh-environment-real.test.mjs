@@ -155,7 +155,7 @@ test("[SSH-01-UI] environment switcher connects, browses, runs, forwards and rel
       assert.match(trigger, /aria-label="connected"/, "the status dot names the live state");
       const panel = render(ui.RemoteHostPanel, { host: host(), onOpenPreview() {} });
       assert.match(panel, /data-testid="ssh-host-state"[^>]*>connected</);
-      assert.ok(panel.includes("they are not restored on the next start"), "forwards are session-scoped (ADR-013)");
+      assert.ok(panel.includes("they are not restored on the next start"), "forwards are session-scoped (ADR-014)");
     });
 
     await t.test("a failed load is shown on the trigger, one list never hides the other, and Retry recovers", async () => {

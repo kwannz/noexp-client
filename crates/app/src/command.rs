@@ -1,5 +1,5 @@
 //! The IPC command contract shared by the desktop (Tauri) and HTTP shells. It lives in `app`
-//! because only `app` dispatches it and only `app`'s shells (`desktop`, `server`) send it (ADR-011).
+//! because only `app` dispatches it and only `app`'s shells (`desktop`, `server`) send it (ADR-012).
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use kernel::*;

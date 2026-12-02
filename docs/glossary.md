@@ -23,7 +23,7 @@
 | 11 | 插件 | `Plugin` | 插件 | — | 本地 MCP stdio 扩展进程 |
 | 12 | 护栏 | `Guard` | 安全规则 | `guardrail`、`redline` | 执行前与执行后风险判定 |
 | 13 | 问用户 | `Ask` | 需要你确认 | `HITL`、`approval`、`consent` | 统一确认关口 `AskGate` 与确认卡片 |
-| 14 | 模型网关 | `Gateway` | 网关 | `API` | 固定 NOEXP 网关；可选模型为最近一次成功同步的模型目录中的对话模型（不含 `gpt-image*` 图像模型），默认 `gpt-6.1-terra`，见 [ADR-012](architecture-governance.md#adr-012)。目录查询、Responses 两种传输与凭据边界见 [GW-01](execution-manual.md#gw-01) |
+| 14 | 模型网关 | `Gateway` | 网关 | `API` | 固定 NOEXP 网关；可选模型为最近一次成功同步的模型目录中的对话模型（不含 `gpt-image*` 图像模型），默认 `gpt-6.1-terra`，见 [ADR-013](architecture-governance.md#adr-013)。目录查询、Responses 两种传输与凭据边界见 [GW-01](execution-manual.md#gw-01) |
 | 15 | 技能 | `Skill` | 技能 | `preset`、`scenario` | 面向任务的 L3 提示模板 |
 | 16 | 已保存输出 | `StoredOutput` | 已保存的完整输出 | `offload`、`ref` | 超长工具输出与证据引用落盘 |
 | 17 | 浏览会话 | `BrowserSpace` | 浏览会话 | — | 对应 `ego lite` 的 `TaskSpace`（界面直称 `ego lite`） |
@@ -81,7 +81,7 @@
 | `TRC` | 运行轨迹记录 | 运行/终端/工作流轨迹落库与回溯告警（`TRC-002`–`TRC-004`） |
 | `VER` | 版本与变更记录 | 版本号校验与发布元信息检查（`VER-002`）；委派核验器结论解析失败（`VER-001`） |
 | `CAP` | 能力请求 | 运行期按需申请额外能力（`request_capability`）校验与审计（`CAP-010`） |
-| `MDL` | 模型目录 | 可选模型校验：目录未同步时只接受默认模型（`MDL-001`），已同步时只接受目录中的对话模型（`MDL-002`），见 ADR-012 |
+| `MDL` | 模型目录 | 可选模型校验：目录未同步时只接受默认模型（`MDL-001`），已同步时只接受目录中的对话模型（`MDL-002`），见 ADR-013 |
 | `CFG` | 配置值校验 | 环境变量取值非法（`CFG-001`）；API 密钥含空白或换行（`CFG-002`）、超过 256 字符（`CFG-003`），均不保存 |
 
 > 规划方修订 2026-12-01：U23 — 严格保留原 29 项概念与 15 个错误码前缀，追加 R13–R16 / 工作区规划核心概念 7 项与 `crates/` 现存未登记错误码前缀 10 个。
