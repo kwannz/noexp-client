@@ -27,21 +27,18 @@ pub(crate) enum CompactionDecision {
     NoneNeeded,
     /// Utilization exceeded soft threshold (>60% / >80%) but still fits in `context_window`:
     /// send this turn immediately and compact asynchronously after the turn completes (M13 #4).
-    DeferAfterTurn {
-        utilization_pct: f64,
-        total_context_tokens: u32,
-    },
+    DeferAfterTurn,
     /// Prompt literally cannot fit (`total_context_tokens >= context_window`):
     /// must compact synchronously before sending and display "正在整理上下文" (M13 #4).
-    SyncRequiredOverflow {
-        utilization_pct: f64,
-        total_context_tokens: u32,
-    },
+    SyncRequiredOverflow,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) struct CompactionAssessment {
     pub(crate) segments: Vec<CompactionSegment>,
+    /// The budget the decision was taken on, from the same effective context the store and
+    /// the prompt compiler use (CTX-DUP-01); the caller traces its utilization and total.
+    pub(crate) budget: TokenBudget,
     pub(crate) decision: CompactionDecision,
 }
 
@@ -70,20 +67,18 @@ pub(crate) fn assess_compaction_need(
     validate_single_message_fits(active_path, budget.system_protocol_tokens, context_window)?;
 
     let decision = if context_window > 0 && budget.total_context_tokens >= context_window {
-        CompactionDecision::SyncRequiredOverflow {
-            utilization_pct: budget.utilization_pct,
-            total_context_tokens: budget.total_context_tokens,
-        }
+        CompactionDecision::SyncRequiredOverflow
     } else if budget.utilization_pct > DEFER_COMPACTION_THRESHOLD_PCT {
-        CompactionDecision::DeferAfterTurn {
-            utilization_pct: budget.utilization_pct,
-            total_context_tokens: budget.total_context_tokens,
-        }
+        CompactionDecision::DeferAfterTurn
     } else {
         CompactionDecision::NoneNeeded
     };
 
-    Ok(CompactionAssessment { segments, decision })
+    Ok(CompactionAssessment {
+        segments,
+        budget,
+        decision,
+    })
 }
 
 /// Validates that no single active (non-muted) message alone plus fixed prompt overhead

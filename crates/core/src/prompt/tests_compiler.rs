@@ -473,11 +473,11 @@ async fn enhancement_uses_terra_responses_and_keeps_the_draft_out_of_instruction
     );
 }
 
-/// CTX-DUP-01: the stored budget (`store::tree`) and the compiled prompt budget read the same
-/// effective context from one real SQLite file. Only a summary whose messages lie on the active
+/// CTX-DUP-01: the stored budget (`store::tree`), the compiled prompt budget and the
+/// compactor's assessment read the same effective context from one real SQLite file. Only a summary whose messages lie on the active
 /// path counts; a summary on another branch and a restored one count nowhere.
 #[test]
-fn store_and_compiler_budgets_agree_on_the_effective_context() {
+fn store_compiler_and_compactor_budgets_agree_on_the_effective_context() {
     use kernel::{CompactionLevel, CompactionSegment, Store};
 
     let (_dir, store) = crate::tests::temporary_store();
@@ -564,8 +564,21 @@ fn store_and_compiler_budgets_agree_on_the_effective_context() {
     input.segments = &segments;
     input.context_window = stored.context_window;
     let compiled = compile_prompt_with_segments(&input).budget;
+    let assessed = crate::context::assess_compaction_need(
+        &store,
+        "fixed system prompt",
+        &conv,
+        &path,
+        0,
+        stored.context_window,
+        1.0,
+        false,
+    )
+    .expect("compaction assessment");
+    assert_eq!(assessed.segments.len(), segments.len());
+    let assessed = assessed.budget;
 
-    for budget in [&stored, &compiled] {
+    for budget in [&stored, &compiled, &assessed] {
         assert_eq!(budget.active_compactions_count, 1, "{budget:?}");
         assert_eq!(budget.summary_tokens, 9, "{budget:?}");
         assert_eq!(
@@ -579,5 +592,7 @@ fn store_and_compiler_budgets_agree_on_the_effective_context() {
         .sum();
     assert_eq!(stored.history_tokens, kept);
     assert_eq!(compiled.history_tokens, stored.history_tokens);
+    assert_eq!(assessed.history_tokens, stored.history_tokens);
     assert_eq!(compiled.muted_saved_tokens, stored.muted_saved_tokens);
+    assert_eq!(assessed.muted_saved_tokens, stored.muted_saved_tokens);
 }

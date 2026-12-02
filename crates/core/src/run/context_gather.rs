@@ -206,12 +206,11 @@ pub(crate) async fn gather_pre_request_context(
                 input.window_is_estimated,
             )?;
             let mut segments = assessment.segments;
+            let utilization_pct = assessment.budget.utilization_pct;
+            let total_context_tokens = assessment.budget.total_context_tokens;
             match assessment.decision {
                 CompactionDecision::NoneNeeded => Ok((segments, CompactionReport::default(), false)),
-                CompactionDecision::DeferAfterTurn {
-                    utilization_pct,
-                    total_context_tokens,
-                } => {
+                CompactionDecision::DeferAfterTurn => {
                     input.trace.record(
                         RunPhase::CompilingPrompt,
                         0,
@@ -226,10 +225,7 @@ pub(crate) async fn gather_pre_request_context(
                     );
                     Ok((segments, CompactionReport::default(), true))
                 }
-                CompactionDecision::SyncRequiredOverflow {
-                    utilization_pct,
-                    total_context_tokens,
-                } => {
+                CompactionDecision::SyncRequiredOverflow => {
                     input.trace.record(
                         RunPhase::CompilingPrompt,
                         0,
