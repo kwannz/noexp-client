@@ -6,7 +6,7 @@
 //! model emission order (`0..tool_calls.len()`).
 
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use tracing::Instrument;
 
@@ -18,18 +18,12 @@ use crate::guard::GuardPolicy;
 use crate::run::concurrency::{
     batch_key_scoped, run_indexed_batch_resilient, BatchKey, ResourceLockScope,
 };
-use crate::run::delegate_port::DelegateExecutionRequest;
 use crate::run::events::{emit_phase, record_run_tool_state, RunTraceRecorder};
 use crate::run::loop_guard::LoopGuard;
-use crate::run::memory_recall::is_untrusted_tool;
+use crate::run::memory_recall::output_taints_run;
 use crate::run::runner::{PreparedRun, RunEngine};
-use crate::run::workspace_execution::execute_workspace_agent_tool_in;
-use crate::run::workspace_hooks::{
-    execute_plan_agent_tool, execute_skill_agent_tool, is_workspace_tool_name,
-};
-use crate::tools::browser_ssh::{ToolExecContext, ToolExecOutcome};
-use crate::tools::computer_control::ComputerCallContext;
-use crate::tools::computer_tools::{execute_computer_agent_tool, is_computer_tool_name};
+use crate::run::tool_dispatch::{DelegateCall, RunScope, ToolCallScope};
+use crate::tools::browser_ssh::ToolExecOutcome;
 use crate::tools::plugin_tool::PluginToolSnapshot;
 
 pub(crate) struct ExecutedToolCall {
@@ -140,7 +134,7 @@ impl RunEngine {
 
         let batch_has_untrusted = scheduled
             .iter()
-            .any(|(_, (_, tc))| is_untrusted_tool(&tc.name) || tc.name == "delegate");
+            .any(|(_, (_, tc))| output_taints_run(&tc.name));
         let effective_tainted = tainted_by_untrusted || batch_has_untrusted;
 
         emit_phase(
@@ -160,14 +154,16 @@ impl RunEngine {
         let run_id_arc = Arc::new(prepared.run_id.clone());
         let conv_id_arc = Arc::new(prepared.conversation_id.clone());
         let msg_id_arc = Arc::new(prepared.assistant_message_id.clone());
-        let model_id_arc = Arc::new(prepared.model_id.clone());
-        let enable_thinking = prepared.enable_thinking;
-        let enable_browser = prepared.enable_browser;
+        let delegate_call = Arc::new(DelegateCall {
+            model_id: prepared.model_id.clone(),
+            enable_thinking: prepared.enable_thinking,
+            enable_browser: prepared.enable_browser,
+            remaining_steps: loop_guard.remaining_steps(),
+            remaining_duration: loop_guard.remaining_duration(),
+        });
         // GC-02: a member may only run the tools it was offered, even if the model calls others.
         let member_turn = Arc::new(prepared.bot_turn.clone());
         let cancel_rx_proto = prepared.cancel_rx.clone();
-        let remaining_steps = loop_guard.remaining_steps();
-        let remaining_duration: Duration = loop_guard.remaining_duration();
         let sink_c = Arc::clone(&sink);
 
         let concurrency_cap = match self.store.get_config() {
@@ -204,8 +200,8 @@ impl RunEngine {
                 let run_id = Arc::clone(&run_id_arc);
                 let conv_id = Arc::clone(&conv_id_arc);
                 let msg_id = Arc::clone(&msg_id_arc);
-                let model_id = Arc::clone(&model_id_arc);
-                let mut cancel_rx = cancel_rx_proto.clone();
+                let delegate = Arc::clone(&delegate_call);
+                let cancel_rx = cancel_rx_proto.clone();
                 let sink_ref = Arc::clone(&sink_c);
                 let member_turn = Arc::clone(&member_turn);
                 async move {
@@ -215,131 +211,27 @@ impl RunEngine {
                     let outcome = if let Some(refusal) = refusal {
                         tracing::warn!(code = "RUN-084", tool = %tc.name, run_id = %run_id, "Group member tool call refused");
                         Ok(ToolExecOutcome::Output(refusal))
-                    } else if tc.name == "delegate" {
-                        if *cancel_rx.borrow() {
-                            Ok(ToolExecOutcome::Cancelled(None))
-                        } else if let Some(ref exec) = runner.delegate_executor {
-                            let req = DelegateExecutionRequest {
-                                parent_run_id: (*run_id).clone(),
-                                conversation_id: (*conv_id).clone(),
-                                message_id: (*msg_id).clone(),
-                                model_id: (*model_id).clone(),
-                                enable_thinking,
-                                enable_browser,
-                                parent_tainted_by_untrusted: effective_tainted,
-                                raw_arguments: tc.arguments.clone(),
-                                parent_remaining_steps: remaining_steps,
-                                parent_remaining_duration: remaining_duration,
-                                cancel_rx: cancel_rx.clone(),
-                            };
-                            match exec.execute_delegate(req, sink_ref).instrument(tl_span.clone()).await {
-                                Ok(json_out) => Ok(ToolExecOutcome::Output(json_out)),
-                                Err(AppError::Cancelled(msg)) => {
-                                    Ok(ToolExecOutcome::Cancelled(Some(msg)))
-                                }
-                                Err(err) => Err(err),
-                            }
-                        } else {
-                            Err(AppError::InvalidInput(
-                                "delegate executor is not configured for this runner".to_string(),
-                            ))
-                        }
-                    } else if tc.name == crate::prompt::skill_loader::LOAD_SKILL_TOOL_NAME {
-                        execute_skill_agent_tool(
-                            &tc,
-                            &runner,
-                            &conv_id,
-                            &run_id,
-                            Arc::clone(&sink_ref),
-                            cancel_rx.clone(),
-                        )
-                        .instrument(tl_span.clone())
-                        .await
-                    } else if crate::tools::plan_tools::is_plan_tool_name(&tc.name) {
-                        if *cancel_rx.borrow() {
-                            Ok(ToolExecOutcome::Cancelled(None))
-                        } else {
-                            execute_plan_agent_tool(
-                                &tc,
-                                runner.store.as_ref(),
-                                &conv_id,
-                                sink_ref.as_ref(),
-                            )
-                        }
-                    } else if is_computer_tool_name(&tc.name) {
-                        match (runner.computer.as_deref(), conv_mode) {
-                            (None, _) => Err(AppError::coded(
-                                "CMP-052",
-                                kernel::ErrorClass::UserFixable,
-                                "Computer Use driver is not configured in this runtime",
-                            )),
-                            // Without the conversation's mode the Plan rule cannot be applied.
-                            (Some(_), None) => Err(AppError::coded(
-                                "RUN-027",
-                                kernel::ErrorClass::Transient,
-                                "Could not read the conversation's permission mode for desktop control",
-                            )),
-                            (Some(driver), Some(permission_mode)) => {
-                                let ctx = ComputerCallContext {
-                                    driver,
-                                    approvals: runner.approvals.as_ref(),
-                                    control: runner.computer_control.as_ref(),
-                                    store: Some(runner.store.as_ref()),
-                                    run_id: Some(&run_id),
-                                    conversation_id: &conv_id,
-                                    message_id: Some(&msg_id),
-                                    mode: permission_mode,
-                                    sink: sink_ref.as_ref(),
-                                };
-                                execute_computer_agent_tool(&tc, &ctx, &mut cancel_rx)
-                                    .instrument(tl_span.clone())
-                                    .await
-                            }
-                        }
-                    } else if is_workspace_tool_name(&tc.name) {
-                        execute_workspace_agent_tool_in(
-                            &tc,
-                            &runner,
-                            None,
-                            &ledger_ref,
-                            &conv_id,
-                            &run_id,
-                            Arc::clone(&sink_ref),
-                            cancel_rx.clone(),
-                        )
-                        .instrument(tl_span.clone())
-                        .await
                     } else {
-                        let mut tool_ctx = ToolExecContext {
-                            store: runner.store.as_ref(),
-                            browser: runner.browser.as_ref(),
-                            computer: runner.computer_driver(),
-                            approvals: runner.approvals.as_ref(),
-                            ssh: runner.ssh.as_ref(),
-                            memory_store: runner.memory_store.as_deref(),
-                            plugin_host: runner.plugin_host.as_deref(),
-                            plugin_snapshot: Some(plugin_snap.as_ref()),
-                            plugin_guard_policy: Some(plugin_policy.as_ref()),
-                            mounted_palace_ids: mounted.as_slice(),
-                            tainted_by_untrusted: effective_tainted,
-                            untrusted_sources: untrusted.as_slice(),
+                        let scope = ToolCallScope {
                             run_id: &run_id,
                             conversation_id: &conv_id,
                             message_id: &msg_id,
-                            browser_space_override: None,
-                            browser_page_label: None,
-                            cancel_rx: &mut cancel_rx,
+                            mounted_palace_ids: mounted.as_slice(),
+                            tainted_by_untrusted: effective_tainted,
+                            untrusted_sources: untrusted.as_slice(),
+                            plugin_snapshot: plugin_snap.as_ref(),
+                            plugin_guard_policy: plugin_policy.as_ref(),
+                            grounding_ledger: &ledger_ref,
+                            sink: sink_ref,
+                            run: RunScope::Main {
+                                permission_mode: conv_mode,
+                                delegate: delegate.as_ref(),
+                            },
                         };
-                        let raw_res = tool_ctx
-                            .execute_agent_tool(&tc, sink_ref.as_ref())
+                        runner
+                            .dispatch_tool_call(&tc, &scope, cancel_rx)
                             .instrument(tl_span.clone())
-                            .await;
-                        match raw_res {
-                            Ok(ToolExecOutcome::Output(raw)) => tool_ctx
-                                .maybe_offload_tool_output(&tc.name, raw)
-                                .map(ToolExecOutcome::Output),
-                            other => other,
-                        }
+                            .await
                     };
                     let elapsed_ms = started.elapsed().as_millis() as u64;
                     tl_span.record("duration_ms", elapsed_ms);

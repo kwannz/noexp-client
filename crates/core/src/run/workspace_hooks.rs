@@ -33,12 +33,14 @@ use crate::run::memory_recall::{
 };
 use crate::run::runner::{PreparedRun, RunEngine};
 use crate::tools::browser_ssh::ToolExecOutcome;
-use crate::tools::computer_tools::{computer_tool_specs, COMPUTER_SCREENSHOT_TOOL_NAME};
+use crate::tools::computer_tools::computer_tool_specs;
 use crate::tools::delegate::BuiltInRole;
 use crate::tools::plan_tools::{execute_plan_tool, plan_tool_specs};
 use crate::tools::plugin_tool::PluginToolSnapshot;
+use crate::tools::registry::COMPUTER_SCREENSHOT_TOOL_NAME;
+use crate::tools::registry::{self, ToolPermission};
 use crate::tools::spec::{
-    active_tool_specs_for_run, load_skill_tool_spec, response_tools, workspace_tool_specs,
+    active_tool_specs_for_run, offered_load_skill_spec, response_tools, workspace_tool_specs,
     ActiveToolFlags, ToolSpec,
 };
 use crate::tools::SshManager;
@@ -271,7 +273,7 @@ pub(crate) async fn build_response_tools(
     }
 
     let mut specs = active_tool_specs_for_run(tool_flags, allow_delegate, None);
-    specs.push(load_skill_tool_spec());
+    specs.push(offered_load_skill_spec());
     specs.extend(workspace_specs_for_conversation(conversation, None));
     specs.extend(plan_tool_specs(conversation.permission_mode, workflow));
     if enable_computer {
@@ -407,18 +409,6 @@ pub(crate) fn execute_plan_agent_tool(
     execute_plan_tool(&tc.name, &tc.arguments, store, conversation_id, sink)
 }
 
-pub(crate) fn is_workspace_tool_name(name: &str) -> bool {
-    matches!(
-        name,
-        "workspace_read_file"
-            | "workspace_glob"
-            | "workspace_grep"
-            | "workspace_edit_file"
-            | "workspace_write_file"
-            | "workspace_terminal_exec"
-    )
-}
-
 /// Resolves the active local workspace directory for a conversation,
 /// preferring an isolated Git worktree over the base repository root.
 pub(crate) fn resolve_active_workspace_dir(conv: &Conversation) -> Option<PathBuf> {
@@ -471,12 +461,6 @@ pub(crate) async fn load_project_context_for_conversation(
     build_project_context_block(status.as_ref(), &active_dir)
 }
 
-/// Enforces role-level workspace tool eligibility for delegated sub-agents via the single
-/// canonical M8 workspace tool role matrix in `BuiltInRole::allowed_tools` (Rule 5).
-pub(crate) fn is_workspace_tool_allowed_for_role(role: BuiltInRole, tool_name: &str) -> bool {
-    is_workspace_tool_name(tool_name) && role.allows_tool(tool_name)
-}
-
 /// Returns workspace tool declarations for the active conversation.
 /// An unbound conversation receives tools that resolve a workspace on first use. Plan excludes
 /// file-mutating tools (`workspace_write_file`, `workspace_edit_file`) in addition to runtime `PRM-010`.
@@ -484,19 +468,16 @@ pub(crate) fn workspace_specs_for_conversation(
     conv: &Conversation,
     child_role: Option<BuiltInRole>,
 ) -> Vec<ToolSpec> {
-    let mut specs = workspace_tool_specs();
-    if !mode_allows(conv.permission_mode, ModeCapability::FileWrite) {
-        specs.retain(|spec| {
-            spec.name != "workspace_write_file" && spec.name != "workspace_edit_file"
-        });
-    }
-    match child_role {
-        None => specs,
-        Some(role) => specs
-            .into_iter()
-            .filter(|spec| is_workspace_tool_allowed_for_role(role, spec.name))
-            .collect(),
-    }
+    let file_write = mode_allows(conv.permission_mode, ModeCapability::FileWrite);
+    workspace_tool_specs()
+        .into_iter()
+        .filter(|spec| {
+            file_write
+                || registry::lookup(spec.name)
+                    .is_some_and(|tool| tool.permission != ToolPermission::FileWrite)
+        })
+        .filter(|spec| child_role.is_none_or(|role| role.allows_tool(spec.name)))
+        .collect()
 }
 
 /// Runs `post_turn` lifecycle hooks when the conversation is bound to a local workspace.

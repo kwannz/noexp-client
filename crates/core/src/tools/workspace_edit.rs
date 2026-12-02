@@ -22,12 +22,12 @@ use serde_json::{json, Value};
 
 use crate::guard::grounding::{check_read_before_edit, RunGroundingLedger};
 use crate::guard::{evaluate_workspace_action_with_grants, PermissionVerdict, WorkspaceAction};
+use crate::tools::registry::WORKSPACE_EDIT_TOOL_NAME;
 use crate::tools::workspace_tools::{
     conversation_has_file_edit_grant, enforce_verdict, record_workspace_trace, WorkspaceToolContext,
 };
 use kernel::{AppError, AppResult, ErrorClass};
 
-pub const WORKSPACE_EDIT_TOOL_NAME: &str = "workspace_edit_file";
 const MAX_DIFF_PREVIEW_CHARS: usize = 3_000;
 const DIFF_CONTEXT_LINES: usize = 2;
 

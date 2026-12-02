@@ -40,7 +40,7 @@ function rel(rootDir, filePath) {
   return path.relative(rootDir, filePath).split(path.sep).join("/");
 }
 
-function isRustTestFile(relPath) {
+export function isRustTestFile(relPath) {
   return (
     relPath.includes("/tests/") ||
     /(?:^|\/)(?:tests|tests_[a-z0-9_]+|[a-z0-9_]+_tests)\.rs$/.test(relPath)

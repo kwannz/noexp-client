@@ -6,10 +6,10 @@ use kernel::{CapabilityKind, PermissionMode};
 use store::SqliteStore;
 
 use crate::run::workspace_hooks::build_response_tools;
-use crate::tools::computer_tools::{
+use crate::tools::plugin_tool::PluginToolSnapshot;
+use crate::tools::registry::{
     COMPUTER_ACT_TOOL_NAME, COMPUTER_OBSERVE_TOOL_NAME, COMPUTER_SCREENSHOT_TOOL_NAME,
 };
-use crate::tools::plugin_tool::PluginToolSnapshot;
 use crate::tools::spec::ActiveToolFlags;
 
 #[path = "../../../../tests/support/agent_desktop_peer.rs"]

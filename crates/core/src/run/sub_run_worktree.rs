@@ -11,6 +11,7 @@ use crate::run::concurrency::KeyedResourceLocks;
 use crate::run::sub_run_resources::{emit_sub_phase, RunResourceRegistry};
 use crate::run::workspace_hooks::resolve_active_workspace_dir;
 use crate::tools::delegate::BuiltInRole;
+use crate::tools::registry;
 
 /// Non-copyable ownership handle for a sub-run's isolated Git worktree (`<data_dir>/worktrees/<run_id>`).
 #[derive(Debug)]
@@ -39,12 +40,9 @@ impl OwnedWorktreeHandle {
 /// Read-only roles (`Verifier`, `Researcher`, `ResearchScientist`) never create Git worktrees (R2).
 pub fn role_needs_write_worktree(role: BuiltInRole, custom_allowlist: Option<&[String]>) -> bool {
     if let Some(list) = custom_allowlist {
-        return list.iter().any(|t| {
-            matches!(
-                t.as_str(),
-                "workspace_write_file" | "workspace_edit_file" | "workspace_terminal_exec"
-            )
-        });
+        return list
+            .iter()
+            .any(|t| registry::lookup(t).is_some_and(|tool| tool.mutates_workspace()));
     }
     matches!(
         role,

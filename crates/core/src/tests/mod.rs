@@ -18,6 +18,7 @@ mod agentic;
 mod aux_turn;
 mod e2e_scenarios;
 mod streaming;
+mod tool_registry;
 mod unit;
 
 #[cfg(unix)]

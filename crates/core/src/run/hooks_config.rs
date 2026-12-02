@@ -7,6 +7,7 @@ use std::path::Path;
 use serde::Deserialize;
 
 use crate::guard::resolve_sandboxed_path;
+use crate::tools::registry;
 use crate::tools::workspace_search::compile_glob_regex;
 use kernel::{sha256_hex, AppError, AppResult, ErrorClass, Store};
 
@@ -270,10 +271,7 @@ fn normalize_hook_entry(
 
 pub(crate) fn hook_matches_pre_tool(hook: &ParsedHook, tool_name: &str) -> bool {
     if hook.tools.is_empty() {
-        matches!(
-            tool_name,
-            "workspace_edit_file" | "workspace_write_file" | "workspace_terminal_exec"
-        )
+        registry::lookup(tool_name).is_some_and(|tool| tool.mutates_workspace())
     } else {
         hook.tools.iter().any(|t| t == tool_name || t == "*")
     }

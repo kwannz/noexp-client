@@ -13,6 +13,7 @@ use crate::run::concurrency::{
 use crate::run::hooks::{run_post_edit_hooks, run_pre_tool_hooks, HookExecutionContext};
 use crate::run::RunEngine;
 use crate::tools::browser_ssh::ToolExecOutcome;
+use crate::tools::registry::WorkspaceOp;
 use crate::tools::workspace_tools::{
     authorize_workspace_write, execute_authorized_terminal, guard_and_build_terminal_policy,
     write_authorized_file,
@@ -26,6 +27,7 @@ use crate::tools::{
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn execute_workspace_agent_tool_in(
     tc: &ToolCallRequest,
+    op: WorkspaceOp,
     engine: &RunEngine,
     workspace_root_override: Option<&Path>,
     grounding_ledger: &Arc<Mutex<RunGroundingLedger>>,
@@ -117,8 +119,8 @@ pub(crate) async fn execute_workspace_agent_tool_in(
                     AppError::Internal(format!("Cannot access run grounding ledger: {err}"))
                 })
             };
-            let result = match tc.name.as_str() {
-                "workspace_read_file" => {
+            let result = match op {
+                WorkspaceOp::Read => {
                     let args: WorkspaceReadArgs =
                         serde_json::from_str(&tc.arguments).map_err(|err| {
                             AppError::InvalidInput(format!(
@@ -140,7 +142,7 @@ pub(crate) async fn execute_workspace_agent_tool_in(
                     }
                     serde_json::to_string(&out).map_err(AppError::from)
                 }
-                "workspace_glob" => {
+                WorkspaceOp::Glob => {
                     let args: WorkspaceGlobArgs =
                         serde_json::from_str(&tc.arguments).map_err(|err| {
                             AppError::InvalidInput(format!(
@@ -152,7 +154,7 @@ pub(crate) async fn execute_workspace_agent_tool_in(
                     let out = execute_workspace_glob(&ctx, args)?;
                     serde_json::to_string(&out).map_err(AppError::from)
                 }
-                "workspace_grep" => {
+                WorkspaceOp::Grep => {
                     let args: WorkspaceGrepArgs =
                         serde_json::from_str(&tc.arguments).map_err(|err| {
                             AppError::InvalidInput(format!(
@@ -164,7 +166,7 @@ pub(crate) async fn execute_workspace_agent_tool_in(
                     let out = execute_workspace_grep(&ctx, args)?;
                     serde_json::to_string(&out).map_err(AppError::from)
                 }
-                "workspace_edit_file" => {
+                WorkspaceOp::Edit => {
                     let args: WorkspaceEditArgs =
                         serde_json::from_str(&tc.arguments).map_err(|err| {
                             AppError::InvalidInput(format!(
@@ -181,13 +183,13 @@ pub(crate) async fn execute_workspace_agent_tool_in(
                         )));
                     }
                     activate().await?;
-                    run_pre_tool_hooks(&hook_ctx, "workspace_edit_file").await?;
+                    run_pre_tool_hooks(&hook_ctx, &tc.name).await?;
                     let mut out =
                         execute_workspace_edit_file(&ctx, grounding_ledger.as_ref(), args).await?;
                     out.hook_diagnostics = run_post_edit_hooks(&hook_ctx, &out.path).await;
                     serde_json::to_string(&out).map_err(AppError::from)
                 }
-                "workspace_write_file" => {
+                WorkspaceOp::Write => {
                     let args: WorkspaceWriteArgs =
                         serde_json::from_str(&tc.arguments).map_err(|err| {
                             AppError::InvalidInput(format!(
@@ -197,7 +199,7 @@ pub(crate) async fn execute_workspace_agent_tool_in(
                     let path_copy = args.path.clone();
                     authorize_workspace_write(&ctx, &args.path, unbound).await?;
                     activate().await?;
-                    run_pre_tool_hooks(&hook_ctx, "workspace_write_file").await?;
+                    run_pre_tool_hooks(&hook_ctx, &tc.name).await?;
                     {
                         let guard = ledger()?;
                         check_read_before_edit(&guard, &workspace_root, Path::new(&path_copy))?;
@@ -219,7 +221,7 @@ pub(crate) async fn execute_workspace_agent_tool_in(
                     out.hook_diagnostics = run_post_edit_hooks(&hook_ctx, &out.path).await;
                     serde_json::to_string(&out).map_err(AppError::from)
                 }
-                "workspace_terminal_exec" => {
+                WorkspaceOp::Terminal => {
                     let args: WorkspaceTerminalArgs =
                         serde_json::from_str(&tc.arguments).map_err(|err| {
                             AppError::InvalidInput(format!(
@@ -228,7 +230,7 @@ pub(crate) async fn execute_workspace_agent_tool_in(
                         })?;
                     let policy = guard_and_build_terminal_policy(&ctx, args.command.trim()).await?;
                     activate().await?;
-                    run_pre_tool_hooks(&hook_ctx, "workspace_terminal_exec").await?;
+                    run_pre_tool_hooks(&hook_ctx, &tc.name).await?;
                     let cmd_copy = args.command.clone();
                     if args.background {
                         let started = engine.background_cmds.start_command(
@@ -256,9 +258,6 @@ pub(crate) async fn execute_workspace_agent_tool_in(
                         serde_json::to_string(&out).map_err(AppError::from)
                     }
                 }
-                other => Err(AppError::InvalidInput(format!(
-                    "Unknown workspace tool '{other}'"
-                ))),
             };
 
             match result {

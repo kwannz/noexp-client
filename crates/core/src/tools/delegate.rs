@@ -13,9 +13,13 @@ use serde_json::{json, Value};
 use super::specialist_roles::{
     OPERATIONS_SPECIALIST_PROFILE, RESEARCH_SCIENTIST_PROFILE, SOFTWARE_ENGINEER_PROFILE,
 };
+use crate::tools::registry::{
+    EGO_BROWSER_RUN_TOOL_NAME, FETCH_REF_TOOL_NAME, RETRIEVE_TOOL_NAME, SSH_EXEC_TOOL_NAME,
+    WORKSPACE_EDIT_TOOL_NAME, WORKSPACE_GLOB_TOOL_NAME, WORKSPACE_GREP_TOOL_NAME,
+    WORKSPACE_READ_TOOL_NAME, WORKSPACE_TERMINAL_TOOL_NAME, WORKSPACE_WRITE_TOOL_NAME,
+};
 use kernel::{AppError, AppResult, Store};
 
-pub const DELEGATE_TOOL_NAME: &str = "delegate";
 pub const ROLE_TEMPLATE_VERSION: &str = "v2";
 
 pub const MAX_DELEGATE_TASK_CHARS: usize = 8_000;
@@ -48,55 +52,55 @@ const VALID_EVIDENCE_PREFIXES: &[&str] = &[
 /// Notice none of the built-in child roles include `delegate` or `request_capability`,
 /// preventing unbounded recursive fan-out and ensuring capability grants stay with the root run.
 const RESEARCHER_ALLOWED_TOOLS: &[&str] = &[
-    "ego_browser_run",
-    "fetch_ref",
-    "retrieve",
-    "workspace_read_file",
-    "workspace_glob",
-    "workspace_grep",
+    EGO_BROWSER_RUN_TOOL_NAME,
+    FETCH_REF_TOOL_NAME,
+    RETRIEVE_TOOL_NAME,
+    WORKSPACE_READ_TOOL_NAME,
+    WORKSPACE_GLOB_TOOL_NAME,
+    WORKSPACE_GREP_TOOL_NAME,
 ];
 const OPERATOR_ALLOWED_TOOLS: &[&str] = &[
-    "ego_browser_run",
-    "ssh_exec",
-    "fetch_ref",
-    "retrieve",
-    "workspace_read_file",
-    "workspace_glob",
-    "workspace_grep",
-    "workspace_terminal_exec",
+    EGO_BROWSER_RUN_TOOL_NAME,
+    SSH_EXEC_TOOL_NAME,
+    FETCH_REF_TOOL_NAME,
+    RETRIEVE_TOOL_NAME,
+    WORKSPACE_READ_TOOL_NAME,
+    WORKSPACE_GLOB_TOOL_NAME,
+    WORKSPACE_GREP_TOOL_NAME,
+    WORKSPACE_TERMINAL_TOOL_NAME,
 ];
 const BUILDER_ALLOWED_TOOLS: &[&str] = &[
-    "ego_browser_run",
-    "ssh_exec",
-    "fetch_ref",
-    "retrieve",
-    "workspace_read_file",
-    "workspace_glob",
-    "workspace_grep",
-    "workspace_edit_file",
-    "workspace_write_file",
-    "workspace_terminal_exec",
+    EGO_BROWSER_RUN_TOOL_NAME,
+    SSH_EXEC_TOOL_NAME,
+    FETCH_REF_TOOL_NAME,
+    RETRIEVE_TOOL_NAME,
+    WORKSPACE_READ_TOOL_NAME,
+    WORKSPACE_GLOB_TOOL_NAME,
+    WORKSPACE_GREP_TOOL_NAME,
+    WORKSPACE_EDIT_TOOL_NAME,
+    WORKSPACE_WRITE_TOOL_NAME,
+    WORKSPACE_TERMINAL_TOOL_NAME,
 ];
 const VERIFIER_ALLOWED_TOOLS: &[&str] = &[
-    "ego_browser_run",
-    "ssh_exec",
-    "fetch_ref",
-    "retrieve",
-    "workspace_read_file",
-    "workspace_glob",
-    "workspace_grep",
+    EGO_BROWSER_RUN_TOOL_NAME,
+    SSH_EXEC_TOOL_NAME,
+    FETCH_REF_TOOL_NAME,
+    RETRIEVE_TOOL_NAME,
+    WORKSPACE_READ_TOOL_NAME,
+    WORKSPACE_GLOB_TOOL_NAME,
+    WORKSPACE_GREP_TOOL_NAME,
 ];
 const GENERAL_ALLOWED_TOOLS: &[&str] = &[
-    "ego_browser_run",
-    "ssh_exec",
-    "fetch_ref",
-    "retrieve",
-    "workspace_read_file",
-    "workspace_glob",
-    "workspace_grep",
-    "workspace_edit_file",
-    "workspace_write_file",
-    "workspace_terminal_exec",
+    EGO_BROWSER_RUN_TOOL_NAME,
+    SSH_EXEC_TOOL_NAME,
+    FETCH_REF_TOOL_NAME,
+    RETRIEVE_TOOL_NAME,
+    WORKSPACE_READ_TOOL_NAME,
+    WORKSPACE_GLOB_TOOL_NAME,
+    WORKSPACE_GREP_TOOL_NAME,
+    WORKSPACE_EDIT_TOOL_NAME,
+    WORKSPACE_WRITE_TOOL_NAME,
+    WORKSPACE_TERMINAL_TOOL_NAME,
 ];
 
 /// Execution budget limits for a delegated child run.
@@ -554,6 +558,7 @@ mod tests {
     use store::SqliteStore;
 
     use super::*;
+    use crate::tools::registry::DELEGATE_TOOL_NAME;
 
     fn fnv1a_64(bytes: &[u8]) -> u64 {
         let mut hash: u64 = 0xcbf2_9ce4_8422_2325;

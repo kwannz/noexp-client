@@ -12,6 +12,7 @@ use kernel::{AppResult, GroupBot, MessageNode, MessageRole, Store};
 use crate::prompt::templates::wrap_untrusted_block;
 use crate::run::role_resolution::resolve_agent_role;
 use crate::run::runner::{PreparedRun, RunEngine};
+use crate::tools::registry::{self, ToolExecutor};
 
 #[derive(Debug, Clone)]
 pub(crate) struct BotTurn {
@@ -28,7 +29,7 @@ pub(crate) struct BotTurn {
 impl BotTurn {
     /// Why this member may not call `tool`, or `None` when it may.
     pub(crate) fn refusal(&self, tool: &str) -> Option<String> {
-        if tool == "delegate" {
+        if registry::lookup(tool).is_some_and(|d| d.exec == ToolExecutor::Delegate) {
             return Some(format!("Tool '{tool}' is not available to group members."));
         }
         match &self.allowed_tools {

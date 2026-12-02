@@ -24,23 +24,16 @@ use crate::tools::computer_control::{
     capture_screenshot, keep_cancel, prove_physical_receiver, ref_owner_window, remember_snapshot,
     resolve_target_window, reverify_target, reverify_window, ComputerCallContext,
 };
-use crate::tools::spec::ToolSpec;
+use crate::tools::registry::{
+    COMPUTER_ACT_TOOL_NAME, COMPUTER_OBSERVE_TOOL_NAME, COMPUTER_SCREENSHOT_TOOL_NAME,
+    COMPUTER_TOOLS,
+};
+use crate::tools::spec::{ActiveToolFlags, ToolSpec};
 use kernel::{
     AppError, AppResult, CapabilityKind, ComputerAction, ComputerActionRequest, ComputerDriver,
     ComputerScreenshotRequest, ComputerSnapshotRequest, ComputerSnapshotResult, ComputerWindowInfo,
     RunPhase, Store, StoredOutput, ToolCallRequest, DEFAULT_STORED_OUTPUT_INLINE_CHARS,
 };
-
-pub const COMPUTER_OBSERVE_TOOL_NAME: &str = "computer_observe";
-pub const COMPUTER_ACT_TOOL_NAME: &str = "computer_act";
-pub const COMPUTER_SCREENSHOT_TOOL_NAME: &str = "computer_screenshot";
-
-pub fn is_computer_tool_name(name: &str) -> bool {
-    matches!(
-        name,
-        COMPUTER_OBSERVE_TOOL_NAME | COMPUTER_ACT_TOOL_NAME | COMPUTER_SCREENSHOT_TOOL_NAME
-    )
-}
 
 pub fn computer_observe_schema() -> Value {
     json!({
@@ -183,23 +176,34 @@ pub fn computer_screenshot_schema() -> Value {
 
 /// Canonical `ToolSpec` declarations for Computer Use (identical for OpenAI and Claude).
 pub fn computer_tool_specs() -> Vec<ToolSpec> {
-    vec![
-        ToolSpec {
-            name: COMPUTER_OBSERVE_TOOL_NAME,
-            description: "Observe local desktop applications via accessibility tree (agent-desktop): check permissions/status, list windows, or capture AX snapshot with @ref IDs and incremental treeDiff. Prefer shell/workspace/ego_browser_run before desktop GUI.",
-            parameters: computer_observe_schema(),
-        },
-        ToolSpec {
-            name: COMPUTER_ACT_TOOL_NAME,
-            description: "Operate a desktop application control via agent-desktop. Runs strictly headless in the background by default, runs post-action treeDiff verification (reporting suspectedNoop if nothing changed), blocks sensitive apps/dangerous shortcuts, and requires explicit user approval before foreground (--headed) escalation.",
-            parameters: computer_act_schema(),
-        },
-        ToolSpec {
-            name: COMPUTER_SCREENSHOT_TOOL_NAME,
-            description: "Capture a PNG screenshot of a desktop application window or display as visual fallback when the accessibility tree is insufficient. Sensitive privacy/payment windows are blocked.",
-            parameters: computer_screenshot_schema(),
-        },
-    ]
+    COMPUTER_TOOLS
+        .iter()
+        .map(|tool| tool.spec(&ActiveToolFlags::default()))
+        .collect()
+}
+
+pub(crate) fn computer_observe_tool_spec(_: &ActiveToolFlags) -> ToolSpec {
+    ToolSpec {
+        name: COMPUTER_OBSERVE_TOOL_NAME,
+        description: "Observe local desktop applications via accessibility tree (agent-desktop): check permissions/status, list windows, or capture AX snapshot with @ref IDs and incremental treeDiff. Prefer shell/workspace/ego_browser_run before desktop GUI.",
+        parameters: computer_observe_schema(),
+    }
+}
+
+pub(crate) fn computer_act_tool_spec(_: &ActiveToolFlags) -> ToolSpec {
+    ToolSpec {
+        name: COMPUTER_ACT_TOOL_NAME,
+        description: "Operate a desktop application control via agent-desktop. Runs strictly headless in the background by default, runs post-action treeDiff verification (reporting suspectedNoop if nothing changed), blocks sensitive apps/dangerous shortcuts, and requires explicit user approval before foreground (--headed) escalation.",
+        parameters: computer_act_schema(),
+    }
+}
+
+pub(crate) fn computer_screenshot_tool_spec(_: &ActiveToolFlags) -> ToolSpec {
+    ToolSpec {
+        name: COMPUTER_SCREENSHOT_TOOL_NAME,
+        description: "Capture a PNG screenshot of a desktop application window or display as visual fallback when the accessibility tree is insufficient. Sensitive privacy/payment windows are blocked.",
+        parameters: computer_screenshot_schema(),
+    }
 }
 
 #[derive(Debug, Deserialize)]

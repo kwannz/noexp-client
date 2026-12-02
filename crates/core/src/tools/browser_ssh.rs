@@ -23,13 +23,11 @@ use crate::guard::mode_policy::{
 use crate::guard::rules::GuardPolicy;
 use crate::guard::user_rules::load_guard_policy_for_target;
 use crate::guard::workspace_sandbox::PermissionVerdict;
-use crate::tools::plugin_tool::{
-    execute_plugin_tool, PluginToolOutcome, PluginToolSnapshot, PLUGIN_TOOL_PREFIX,
-};
+use crate::tools::plugin_tool::{execute_plugin_tool, PluginToolOutcome, PluginToolSnapshot};
+use crate::tools::registry::FETCH_REF_TOOL_NAME;
 use crate::tools::remember::{
     execute_remember_tool, has_untrusted_content_overlap, RememberToolContext, RememberToolInput,
 };
-use crate::tools::request_capability::REQUEST_CAPABILITY_TOOL_NAME;
 use crate::tools::retrieve::{execute_retrieve_tool, RetrieveToolContext, RetrieveToolInput};
 use crate::tools::SshManager;
 
@@ -71,29 +69,7 @@ impl<'a> ToolExecContext<'a> {
         sink.emit(self.phase_event(phase, detail));
     }
 
-    pub(crate) async fn execute_agent_tool(
-        &mut self,
-        tc: &ToolCallRequest,
-        sink: &dyn EventSink,
-    ) -> AppResult<ToolExecOutcome> {
-        if *self.cancel_rx.borrow() {
-            return Ok(ToolExecOutcome::Cancelled(None));
-        }
-        match tc.name.as_str() {
-            "ego_browser_run" => self.run_browser_tool(tc, sink).await,
-            "ssh_exec" => self.run_ssh_tool(tc, sink).await,
-            "fetch_ref" => self.run_fetch_ref_tool(tc),
-            REQUEST_CAPABILITY_TOOL_NAME => self.run_request_capability_tool(tc, sink).await,
-            "retrieve" => self.run_retrieve_tool(tc).await,
-            "remember" => self.run_remember_tool(tc, sink).await,
-            name if name.starts_with(PLUGIN_TOOL_PREFIX) => self.run_plugin_tool(tc, sink).await,
-            other => Ok(ToolExecOutcome::Output(format!(
-                "Unknown tool '{other}'. Available tools: ego_browser_run, ssh_exec, fetch_ref, retrieve, remember, request_capability, plugin.*."
-            ))),
-        }
-    }
-
-    async fn run_plugin_tool(
+    pub(crate) async fn run_plugin_tool(
         &mut self,
         tc: &ToolCallRequest,
         sink: &dyn EventSink,
@@ -397,7 +373,7 @@ impl<'a> ToolExecContext<'a> {
         }
     }
 
-    async fn run_ssh_tool(
+    pub(crate) async fn run_ssh_tool(
         &mut self,
         tc: &ToolCallRequest,
         sink: &dyn EventSink,
@@ -548,7 +524,7 @@ impl<'a> ToolExecContext<'a> {
         Ok(ToolExecOutcome::Output(serde_json::to_string(&payload)?))
     }
 
-    fn run_fetch_ref_tool(&self, tc: &ToolCallRequest) -> AppResult<ToolExecOutcome> {
+    pub(crate) fn run_fetch_ref_tool(&self, tc: &ToolCallRequest) -> AppResult<ToolExecOutcome> {
         #[derive(Deserialize)]
         struct FetchRefArgs {
             #[serde(alias = "refId")]
@@ -570,7 +546,10 @@ impl<'a> ToolExecContext<'a> {
         Ok(ToolExecOutcome::Output(serde_json::to_string(&payload)?))
     }
 
-    async fn run_retrieve_tool(&self, tc: &ToolCallRequest) -> AppResult<ToolExecOutcome> {
+    pub(crate) async fn run_retrieve_tool(
+        &self,
+        tc: &ToolCallRequest,
+    ) -> AppResult<ToolExecOutcome> {
         let Some(mem_store) = self.memory_store else {
             return Err(AppError::InvalidInput(
                 "Memory store is not available for retrieve".to_string(),
@@ -587,7 +566,7 @@ impl<'a> ToolExecContext<'a> {
         Ok(ToolExecOutcome::Output(out.formatted))
     }
 
-    async fn run_remember_tool(
+    pub(crate) async fn run_remember_tool(
         &mut self,
         tc: &ToolCallRequest,
         sink: &dyn EventSink,
@@ -637,37 +616,38 @@ impl<'a> ToolExecContext<'a> {
             Err(err) => Err(err),
         }
     }
+}
 
-    pub(crate) fn maybe_offload_tool_output(
-        &self,
-        tool_name: &str,
-        raw: String,
-    ) -> AppResult<String> {
-        // Do not re-offload fetch_ref results (caller explicitly asked for full content).
-        if tool_name == "fetch_ref" {
-            return Ok(raw);
-        }
-        let short_id: String = Uuid::new_v4().to_string().chars().take(8).collect();
-        let ref_id = format!("ref_tool_{short_id}");
-        let (inline_text, was_offloaded) =
-            store_large_output(&ref_id, &raw, DEFAULT_STORED_OUTPUT_INLINE_CHARS);
-        if !was_offloaded {
-            return Ok(raw);
-        }
-
-        let preview: String = inline_text.chars().take(240).collect();
-        let entry = StoredOutput {
-            ref_id,
-            source: format!("tool:{tool_name}"),
-            preview,
-            content: raw.clone(),
-            total_chars: raw.chars().count(),
-            created_at: Utc::now().to_rfc3339(),
-        };
-        self.store
-            .save_stored_output_for_conversation(Some(self.conversation_id), &entry)?;
-        Ok(inline_text)
+/// Stores an oversized tool output for the conversation and returns its inline preview with the
+/// reference; short outputs and `fetch_ref` results (the caller asked for the full text) pass through.
+pub(crate) fn offload_tool_output(
+    store: &dyn Store,
+    conversation_id: &str,
+    tool_name: &str,
+    raw: String,
+) -> AppResult<String> {
+    if tool_name == FETCH_REF_TOOL_NAME {
+        return Ok(raw);
     }
+    let short_id: String = Uuid::new_v4().to_string().chars().take(8).collect();
+    let ref_id = format!("ref_tool_{short_id}");
+    let (inline_text, was_offloaded) =
+        store_large_output(&ref_id, &raw, DEFAULT_STORED_OUTPUT_INLINE_CHARS);
+    if !was_offloaded {
+        return Ok(raw);
+    }
+
+    let preview: String = inline_text.chars().take(240).collect();
+    let entry = StoredOutput {
+        ref_id,
+        source: format!("tool:{tool_name}"),
+        preview,
+        content: raw.clone(),
+        total_chars: raw.chars().count(),
+        created_at: Utc::now().to_rfc3339(),
+    };
+    store.save_stored_output_for_conversation(Some(conversation_id), &entry)?;
+    Ok(inline_text)
 }
 
 pub(crate) enum ToolExecOutcome {

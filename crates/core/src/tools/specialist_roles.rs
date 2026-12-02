@@ -5,6 +5,11 @@
 //! and never references `crate::run`, `crate::orchestrate`, or `crate::prompt`.
 
 use super::delegate::RoleLimits;
+use super::registry::{
+    EGO_BROWSER_RUN_TOOL_NAME, FETCH_REF_TOOL_NAME, RETRIEVE_TOOL_NAME, SSH_EXEC_TOOL_NAME,
+    WORKSPACE_EDIT_TOOL_NAME, WORKSPACE_GLOB_TOOL_NAME, WORKSPACE_GREP_TOOL_NAME,
+    WORKSPACE_READ_TOOL_NAME, WORKSPACE_TERMINAL_TOOL_NAME, WORKSPACE_WRITE_TOOL_NAME,
+};
 
 pub const RESEARCH_SCIENTIST_ROLE_TEMPLATE: &str =
     include_str!("../prompt/templates/roles/research_scientist_v2.md");
@@ -16,40 +21,40 @@ pub const OPERATIONS_SPECIALIST_ROLE_TEMPLATE: &str =
 /// Read-only research toolset: browser snapshots + stored refs + memory recall + read-only workspace tools.
 /// Excludes `ssh_exec`, `remember`, `delegate`, `request_capability`, write/edit, and terminal exec.
 pub const RESEARCH_SCIENTIST_ALLOWED_TOOLS: &[&str] = &[
-    "ego_browser_run",
-    "fetch_ref",
-    "retrieve",
-    "workspace_read_file",
-    "workspace_glob",
-    "workspace_grep",
+    EGO_BROWSER_RUN_TOOL_NAME,
+    FETCH_REF_TOOL_NAME,
+    RETRIEVE_TOOL_NAME,
+    WORKSPACE_READ_TOOL_NAME,
+    WORKSPACE_GLOB_TOOL_NAME,
+    WORKSPACE_GREP_TOOL_NAME,
 ];
 
 /// Software engineering toolset: browser + SSH + stored refs + memory recall + full workspace tools.
 /// Strictly excludes `remember`, recursive `delegate`, and `request_capability`.
 pub const SOFTWARE_ENGINEER_ALLOWED_TOOLS: &[&str] = &[
-    "ego_browser_run",
-    "ssh_exec",
-    "fetch_ref",
-    "retrieve",
-    "workspace_read_file",
-    "workspace_glob",
-    "workspace_grep",
-    "workspace_edit_file",
-    "workspace_write_file",
-    "workspace_terminal_exec",
+    EGO_BROWSER_RUN_TOOL_NAME,
+    SSH_EXEC_TOOL_NAME,
+    FETCH_REF_TOOL_NAME,
+    RETRIEVE_TOOL_NAME,
+    WORKSPACE_READ_TOOL_NAME,
+    WORKSPACE_GLOB_TOOL_NAME,
+    WORKSPACE_GREP_TOOL_NAME,
+    WORKSPACE_EDIT_TOOL_NAME,
+    WORKSPACE_WRITE_TOOL_NAME,
+    WORKSPACE_TERMINAL_TOOL_NAME,
 ];
 
 /// Operations toolset: browser + SSH + stored refs + memory recall + read-only workspace & terminal tools.
 /// Strictly excludes `remember`, `workspace_edit_file`, `workspace_write_file`, recursive `delegate`, and `request_capability`.
 pub const OPERATIONS_SPECIALIST_ALLOWED_TOOLS: &[&str] = &[
-    "ego_browser_run",
-    "ssh_exec",
-    "fetch_ref",
-    "retrieve",
-    "workspace_read_file",
-    "workspace_glob",
-    "workspace_grep",
-    "workspace_terminal_exec",
+    EGO_BROWSER_RUN_TOOL_NAME,
+    SSH_EXEC_TOOL_NAME,
+    FETCH_REF_TOOL_NAME,
+    RETRIEVE_TOOL_NAME,
+    WORKSPACE_READ_TOOL_NAME,
+    WORKSPACE_GLOB_TOOL_NAME,
+    WORKSPACE_GREP_TOOL_NAME,
+    WORKSPACE_TERMINAL_TOOL_NAME,
 ];
 
 pub const RESEARCH_SCIENTIST_LIMITS: RoleLimits = RoleLimits {
@@ -117,7 +122,8 @@ pub const SPECIALIST_ROLE_PROFILES: [SpecialistRoleProfile; 3] = [
 
 #[cfg(test)]
 mod tests {
-    use crate::tools::delegate::{BuiltInRole, DELEGATE_TOOL_NAME};
+    use crate::tools::delegate::BuiltInRole;
+    use crate::tools::registry::DELEGATE_TOOL_NAME;
 
     fn fnv1a_64(bytes: &[u8]) -> u64 {
         let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
