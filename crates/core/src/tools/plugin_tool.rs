@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 use tokio::sync::watch;
 use uuid::Uuid;
 
+use crate::context::stored_output::clip_chars;
 use crate::guard::user_rules::load_guard_policy_for_target;
 use crate::guard::{
     assess_ssh_command_with_policy, evaluate_browser_risk_with_policy, AskGate, AskOutcome,
@@ -131,17 +132,15 @@ pub fn sanitize_untrusted_plugin_description(raw: &str) -> String {
         }
     }
 
-    let trimmed = cleaned.trim();
-    if trimmed.chars().count() <= MAX_PLUGIN_DESCRIPTION_CHARS {
-        return trimmed.to_string();
-    }
+    ellipsize(cleaned.trim(), MAX_PLUGIN_DESCRIPTION_CHARS)
+}
 
-    let mut out: String = trimmed
-        .chars()
-        .take(MAX_PLUGIN_DESCRIPTION_CHARS.saturating_sub(1))
-        .collect();
-    out.push('…');
-    out
+/// Fits `text` into `max_chars` including a trailing `…` when it must be cut.
+fn ellipsize(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        return text.to_string();
+    }
+    clip_chars(text, max_chars.saturating_sub(1), "…")
 }
 
 /// Responses function declaration generated for a plugin tool.
@@ -323,17 +322,7 @@ impl PluginSnapshotCache {
 
 fn summarize_args_preview(args: &Value) -> String {
     let raw = serde_json::to_string(args).unwrap_or_else(|_| "{}".to_string());
-    let sanitized = sanitize_untrusted_plugin_description(&raw);
-    if sanitized.chars().count() <= MAX_ARGS_PREVIEW_CHARS {
-        sanitized
-    } else {
-        let mut out: String = sanitized
-            .chars()
-            .take(MAX_ARGS_PREVIEW_CHARS.saturating_sub(1))
-            .collect();
-        out.push('…');
-        out
-    }
+    ellipsize(&sanitize_untrusted_plugin_description(&raw), MAX_ARGS_PREVIEW_CHARS)
 }
 
 /// Runs noexp-side guardrails on a plugin tool invocation (Section 6.9 #5).

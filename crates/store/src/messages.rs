@@ -436,9 +436,7 @@ fn raw_message_to_node(raw: RawMessageRow) -> AppResult<MessageNode> {
         token_usage,
         created_at: raw.created_at,
     };
-    if node.token_count == 0 {
-        node.token_count = estimate_message_tokens(&node);
-    }
+    node.token_count = message_token_count(&node);
     Ok(node)
 }
 
