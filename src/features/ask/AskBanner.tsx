@@ -17,6 +17,7 @@ import { useI18n, type TranslationKey } from "@/core/i18n";
 import { deriveCommandPrefixCandidate } from "@/core/permissionHelpers";
 import { cn } from "@/ui/utils";
 import { Badge, Button } from "@/ui/primitives";
+import { exitingAttrs, presenceClass, usePresentValue } from "@/ui/motion";
 import {
   buildAskCardViewModel,
   filterVisibleActionPreviews,
@@ -50,13 +51,7 @@ const RISK_META: Record<
   },
 };
 
-// Unified 6.2 Confirmation Card (docked above Composer, inside SplitWorkspace, OR floating z-[70] above drawers)
-export function AskBanner({
-  approvals,
-  onResolve,
-  floating = false,
-  docked = false,
-}: {
+interface AskBannerProps {
   approvals: AskRequest[];
   onResolve: (
     requestId: string,
@@ -65,10 +60,29 @@ export function AskBanner({
   ) => void;
   floating?: boolean;
   docked?: boolean;
-}) {
+}
+
+// Unified 6.2 Confirmation Card (docked above Composer, inside SplitWorkspace, OR floating z-[70] above drawers).
+// The answer goes out on the click; the answered card then plays its exit, inert, unless
+// a new request arrives first and takes its place.
+export function AskBanner(props: AskBannerProps) {
+  const { value: shown, exiting } = usePresentValue(
+    props.approvals.length > 0 ? props.approvals : null,
+    "base",
+  );
+  if (!shown) return null;
+  return <AskCard {...props} approvals={shown} exiting={exiting} />;
+}
+
+function AskCard({
+  approvals,
+  onResolve,
+  floating = false,
+  docked = false,
+  exiting,
+}: AskBannerProps & { exiting: boolean }) {
   const { t } = useI18n();
   const tr = t;
-  if (approvals.length === 0) return null;
 
   const active = approvals[0];
   const vm = buildAskCardViewModel(active);
@@ -122,8 +136,10 @@ export function AskBanner({
     <div
       role="alertdialog"
       aria-label={t(vm.kindKey)}
+      {...exitingAttrs(exiting)}
       className={cn(
-        "p-3.5 space-y-2.5 animate-surface-enter",
+        "p-3.5 space-y-2.5",
+        presenceClass(exiting),
         docked
           ? cn(
               "mx-auto w-full max-w-[780px] rounded-[6px] border",

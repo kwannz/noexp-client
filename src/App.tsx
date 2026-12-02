@@ -778,13 +778,11 @@ export function App() {
       </div>
 
       {/* Floating Approval Banner (z-[60]) when right split pane is collapsed OR any z-50 drawer is open */}
-      {floatingApprovals.length > 0 && (
-        <AskBanner
-          floating
-          approvals={floatingApprovals}
-          onResolve={(reqId, approved, decision) => void handleResolveApproval(reqId, approved, decision)}
-        />
-      )}
+      <AskBanner
+        floating
+        approvals={floatingApprovals}
+        onResolve={(reqId, approved, decision) => void handleResolveApproval(reqId, approved, decision)}
+      />
 
       <AppDrawers
         onCloseDrawer={handleCloseDrawer}

@@ -25,6 +25,7 @@ import type { ArtifactPreview } from "@/core/artifacts";
 import { useI18n, type TranslationKey } from "@/core/i18n";
 import { ipc } from "@/core/transport";
 import { Badge, Button } from "@/ui/primitives";
+import { Presence } from "@/ui/motion";
 import { ChatMessageItem } from "@/features/chat/ChatMessageItem";
 import { DelegateCard } from "@/features/chat/DelegateCard";
 import {
@@ -753,7 +754,7 @@ export function ChatStream({
           </div>
 
           {virtualWindow.bottomSpacerPx > 0 && <div aria-hidden="true" style={{ height: `${virtualWindow.bottomSpacerPx}px` }} />}
-          {workflowPlanSlot && <div data-testid="chat-workflow-plan-slot" className="mt-4">{workflowPlanSlot}</div>}
+          <Presence testId="chat-workflow-plan-slot" className="mt-4">{workflowPlanSlot}</Presence>
 
           {/* Delegated Sub-Run & Evidence Cards from run_trace (6.3) */}
           {visibleTraceDelegates.length > 0 && (

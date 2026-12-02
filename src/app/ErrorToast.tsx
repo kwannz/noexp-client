@@ -12,10 +12,10 @@ import {
 import type { ThreePartErrorView } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
 import { cn, copyToClipboard } from "@/ui/utils";
+import { exitingAttrs, presenceClass, usePresentValue } from "@/ui/motion";
 
 const TOAST_INFO_DURATION_MS = 2200;
 export const TOAST_ERROR_DURATION_MS = 6500;
-export const TOAST_EXIT_DURATION_MS = 180;
 export const TOAST_COPIED_RESET_MS = 1800;
 
 export interface ToastMessage {
@@ -132,8 +132,8 @@ export function ErrorToast({
 }) {
   const { t } = useI18n();
   const [copiedId, setCopiedId] = useState<number | null>(null);
-  const [renderedToast, setRenderedToast] = useState<ToastMessage | null>(toast);
-  const [exiting, setExiting] = useState(false);
+  // A dismissed toast plays its exit; the next toast replaces it at once.
+  const { value: renderedToast, exiting } = usePresentValue(toast, "base");
 
   const onDismissRef = useRef(onDismiss);
   onDismissRef.current = onDismiss;
@@ -143,22 +143,6 @@ export function ErrorToast({
       onDismissRef.current();
     });
   }
-
-  // Smooth exit transition without instant unmount flash
-  useEffect(() => {
-    if (toast !== null) {
-      setRenderedToast(toast);
-      setExiting(false);
-      return;
-    }
-    if (renderedToast === null) return;
-    setExiting(true);
-    const exitTimer = window.setTimeout(() => {
-      setRenderedToast(null);
-      setExiting(false);
-    }, TOAST_EXIT_DURATION_MS);
-    return () => window.clearTimeout(exitTimer);
-  }, [toast, renderedToast]);
 
   // Auto-dismiss timer with hover pause/resume
   useEffect(() => {
@@ -197,12 +181,8 @@ export function ErrorToast({
         role={renderedToast.kind === "error" ? "alert" : "status"}
         onPointerEnter={() => autoDismissRef.current?.pause()}
         onPointerLeave={() => autoDismissRef.current?.resume()}
-        className={cn(
-          "transition-[transform,opacity] duration-base ease-apple-out",
-          exiting
-            ? "pointer-events-none opacity-0 -translate-y-1.5 scale-[0.98]"
-            : "pointer-events-auto opacity-100 translate-y-0 scale-100 animate-surface-enter",
-        )}
+        {...exitingAttrs(exiting)}
+        className={cn(!exiting && "pointer-events-auto", presenceClass(exiting))}
       >
         <div
           className={cn(

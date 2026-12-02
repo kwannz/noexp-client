@@ -21,7 +21,10 @@ import { createRoot } from "react-dom/client";
 import { I18nProvider } from "@/core/i18n";
 import { Drawer, DrawerBackdrop } from "@/ui/primitives";
 import { AskBanner } from "@/features/ask/AskBanner";
-import type { AskRequest } from "@/core/bindings";
+import { MessageQueueBar } from "@/features/chat/MessageQueueBar";
+import { ErrorToast, type ToastMessage } from "@/app/ErrorToast";
+import { Presence } from "@/ui/motion";
+import type { AskRequest, MessageQueueSnapshot, QueuedMessage } from "@/core/bindings";
 
 const w = window as unknown as Record<string, unknown> & { behindClicks: number; resolved: Array<{ id: string; at: number }> };
 w.behindClicks = 0;
@@ -34,11 +37,24 @@ function ask(id: string, summary: string): AskRequest {
   };
 }
 w.ask = ask;
+w.queued = (id: string, content: string): QueuedMessage => ({
+  id, conversationId: "c1", content, attachments: [], status: "pending",
+  createdAt: "2026-12-02T00:00:00Z", updatedAt: "2026-12-02T00:00:00Z",
+});
+w.toast = (id: number, text: string): ToastMessage => ({ id, kind: "info", text });
 
 function Harness() {
   const [open, setOpen] = useState(false);
   const [approvals, setApprovals] = useState<AskRequest[]>([]);
   w.setApprovals = setApprovals;
+  const [queue, setQueue] = useState<MessageQueueSnapshot | null>(null);
+  w.setQueue = (items: QueuedMessage[] | null) =>
+    setQueue(items && { conversationId: "c1", paused: false, items });
+  const [toast, setToast] = useState<ToastMessage | null>(null);
+  w.setToast = setToast;
+  const [plan, setPlan] = useState<string | null>(null);
+  w.setPlan = setPlan;
+  const settle = async () => undefined;
   return (
     <I18nProvider>
       <button id="trigger" type="button" onClick={() => setOpen(true)}>Open drawer</button>
@@ -52,6 +68,12 @@ function Harness() {
         w.resolved.push({ id, at: performance.now() });
         setApprovals((list) => list.filter((item) => item.requestId !== id));
       }} />
+      <div style={{ position: "fixed", left: 20, bottom: 20, width: 420 }}>
+        <MessageQueueBar queue={queue} isStreaming={false} onUpdate={settle} onDelete={settle}
+          onInjectNow={settle} onResume={settle} onClear={settle} />
+        <Presence testId="plan-slot">{plan && <p id="plan">{plan}</p>}</Presence>
+      </div>
+      <ErrorToast toast={toast} onDismiss={() => setToast(null)} onInspectRun={() => undefined} />
     </I18nProvider>
   );
 }
@@ -199,6 +221,102 @@ test("[MOTION-01] an OS reduced-motion change while the drawer is open or closin
     // Switching reduced motion on in the middle of that exit ends it at once.
     await reducedMotion(true);
     await until(`!${DRAWER}`, "a reduced-motion change mid-exit unmounts the drawer immediately", 60);
+  });
+});
+
+const BANNER = `document.querySelector('[role=alertdialog]')`;
+const approveOnce = `[...document.querySelectorAll('[role=alertdialog] button')].find((b) => b.textContent.includes("Approve once"))`;
+
+test("[MOTION-01] an answered approval exits without delaying the answer, and a new request interrupts the exit", { timeout: 120_000 }, async (t) => {
+  await withPage(t, async ({ page, until }) => {
+    await reducedMotionOff(page);
+    const clickApprove = async () => {
+      const box = await page.evaluate(
+        `(() => { const r = ${approveOnce}.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`,
+      );
+      for (const type of ["mousePressed", "mouseReleased"]) {
+        await page.call("Input.dispatchMouseEvent", { type, x: box.x, y: box.y, button: "left", clickCount: 1 });
+      }
+    };
+    await page.evaluate(`window.setApprovals([window.ask("a1", "Submit the first form")])`);
+    await until(`${BANNER}?.textContent.includes("Submit the first form")`, "the approval appears");
+    await delay(300);
+
+    await clickApprove();
+    assert.deepEqual(
+      await page.evaluate("window.resolved.map((r) => r.id)"),
+      ["a1"],
+      "the answer is sent on the click, not after the exit",
+    );
+    assert.equal(
+      await page.evaluate(`${BANNER}?.hasAttribute("inert") === true && ${BANNER}.textContent.includes("Submit the first form")`),
+      true,
+      "the answered card stays on screen, inert, while it exits",
+    );
+    await clickApprove();
+    assert.equal(await page.evaluate("window.resolved.length"), 1, "an exiting card cannot be answered twice");
+
+    await page.evaluate(`window.setApprovals([window.ask("a2", "Send the second message")])`);
+    await until(
+      `${BANNER} && !${BANNER}.hasAttribute("inert") && ${BANNER}.textContent.includes("Send the second message")`,
+      "a new request replaces the exiting card at once",
+      200,
+    );
+    await delay(400);
+    assert.equal(await page.evaluate(`!!${BANNER} && !${BANNER}.hasAttribute("inert")`), true, "the new request stays");
+
+    await clickApprove();
+    assert.deepEqual(await page.evaluate("window.resolved.map((r) => r.id)"), ["a1", "a2"]);
+    assert.equal(await page.evaluate(`!!${BANNER}`), true, "the card plays its exit");
+    await until(`!${BANNER}`, "the card unmounts after the exit", 2000);
+  });
+});
+
+const ROWS = `[...document.querySelectorAll('[data-testid=queued-message-item]')].map((r) => ({ text: r.textContent, exiting: r.hasAttribute("inert") }))`;
+
+test("[MOTION-01] sent queue items, run feedback and plan slots play an exit and yield to new content", { timeout: 120_000 }, async (t) => {
+  await withPage(t, async ({ page, until, reducedMotion }) => {
+    await reducedMotion(false);
+
+    // Message queue: a dispatched item leaves in place while the rest stay live.
+    await page.evaluate(`window.setQueue([window.queued("q1", "first queued"), window.queued("q2", "second queued")])`);
+    await until(`document.querySelectorAll('[data-testid=queued-message-item]').length === 2`, "both queued items show");
+    await page.evaluate(`window.setQueue([window.queued("q2", "second queued")])`);
+    await until(`${ROWS}.length === 2`, "the sent item is still rendered", 100);
+    const rows = await page.evaluate(ROWS);
+    assert.deepEqual(rows.map((r) => [r.text.includes("first queued"), r.exiting]), [[true, true], [false, false]],
+      "the sent item exits from its own position, inert; the remaining item stays live");
+    await until(`${ROWS}.length === 1`, "the sent item unmounts after its exit", 2000);
+    await page.evaluate("window.setQueue(null)");
+    await until(`document.querySelector('[data-testid=message-queue-bar]')?.hasAttribute("inert")`, "the emptied queue bar exits as a whole", 100);
+    await until(`!document.querySelector('[data-testid=message-queue-bar]')`, "and then unmounts", 2000);
+
+    // Run feedback toast: dismissing plays the exit; the next message replaces it at once.
+    await page.evaluate(`window.setToast(window.toast(1, "Run finished"))`);
+    await until(`document.querySelector('[role=status]')?.textContent.includes("Run finished")`, "the toast shows");
+    await page.evaluate("window.setToast(null)");
+    await delay(30);
+    assert.equal(await page.evaluate(`!!document.querySelector('[role=status]')?.textContent.includes("Run finished")`), true,
+      "the dismissed toast is still exiting");
+    await page.evaluate(`window.setToast(window.toast(2, "Run cancelled"))`);
+    await until(`document.querySelector('[role=status]')?.textContent.includes("Run cancelled")`, "a new toast interrupts the exit", 100);
+    await reducedMotion(true);
+    await page.evaluate("window.setToast(null)");
+    await until(`!document.querySelector('[role=status]')`, "with reduced motion the toast leaves at once", 60);
+    await reducedMotion(false);
+
+    // Plan approval slot.
+    await page.evaluate(`window.setPlan("Plan A")`);
+    await until(`!!document.getElementById("plan")`, "the plan slot shows");
+    await page.evaluate("window.setPlan(null)");
+    await delay(30);
+    assert.equal(await page.evaluate(`document.querySelector('[data-testid=plan-slot]')?.hasAttribute("inert") === true`), true,
+      "the approved plan exits, inert");
+    await page.evaluate(`window.setPlan("Plan B")`);
+    await until(`document.getElementById("plan")?.textContent === "Plan B" && !document.querySelector('[data-testid=plan-slot]').hasAttribute("inert")`,
+      "a new plan replaces the exiting one at once", 100);
+    await page.evaluate("window.setPlan(null)");
+    await until(`!document.querySelector('[data-testid=plan-slot]')`, "the slot unmounts after its exit", 2000);
   });
 });
 

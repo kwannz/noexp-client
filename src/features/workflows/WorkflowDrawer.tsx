@@ -33,6 +33,7 @@ import { parseRoutedTaskId } from "@/core/backgroundTaskId";
 import { useI18n } from "@/core/i18n";
 import { isImeComposing } from "@/ui/ime";
 import { Badge, Button, Drawer, Meter } from "@/ui/primitives";
+import { Presence } from "@/ui/motion";
 import { statusTone } from "@/ui/status";
 import { cn } from "@/ui/utils";
 import { PlanApprovalCard } from "@/features/workflows/PlanApprovalCard";
@@ -369,14 +370,16 @@ export function WorkflowDrawer({
               )}
 
               {/* Embedded Approval Card when awaiting approval */}
-              {activeWorkflow && currentStage === "awaiting_approval" && (
-                <PlanApprovalCard
-                  workflow={activeWorkflow}
-                  busy={mutating}
-                  onApprove={handleApprove}
-                  onCancel={() => handleAdvance("cancelled")}
-                />
-              )}
+              <Presence>
+                {activeWorkflow && currentStage === "awaiting_approval" && (
+                  <PlanApprovalCard
+                    workflow={activeWorkflow}
+                    busy={mutating}
+                    onApprove={handleApprove}
+                    onCancel={() => handleAdvance("cancelled")}
+                  />
+                )}
+              </Presence>
 
               {/* Editable Plan Summary */}
               <div className="space-y-1.5">

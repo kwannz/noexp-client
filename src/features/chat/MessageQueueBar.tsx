@@ -12,7 +12,11 @@ import {
 import type { MessageQueueSnapshot, QueuedMessage } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
 import { isImeComposing } from "@/ui/ime";
+import { cn } from "@/ui/utils";
 import { Button, Tooltip } from "@/ui/primitives";
+import { exitingAttrs, presenceClass, usePresenceList, usePresentValue } from "@/ui/motion";
+
+const NO_ITEMS: QueuedMessage[] = [];
 
 interface MessageQueueBarProps {
   queue: MessageQueueSnapshot | null;
@@ -38,11 +42,19 @@ export function MessageQueueBar({
   const [editDraft, setEditDraft] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
 
-  if (!queue || queue.items.length === 0) {
+  // The bar exits as a whole when the queue empties; a single sent or deleted item
+  // exits from its own row while the rest stay live.
+  const { value: shown, exiting: barExiting } = usePresentValue(
+    queue && queue.items.length > 0 ? queue : null,
+    "base",
+  );
+  const rows = usePresenceList(shown?.items ?? NO_ITEMS, (item) => item.id, "base");
+
+  if (!shown) {
     return null;
   }
 
-  const pendingItems = queue.items.filter((i) => i.status === "pending");
+  const pendingItems = shown.items.filter((i) => i.status === "pending");
 
   const startEdit = (item: QueuedMessage) => {
     setEditingId(item.id);
@@ -64,10 +76,14 @@ export function MessageQueueBar({
   return (
     <div
       data-testid="message-queue-bar"
-      className="mb-2 rounded-xl bg-surface border border-hairline shadow-sm overflow-hidden animate-surface-enter"
+      {...exitingAttrs(barExiting)}
+      className={cn(
+        "mb-2 rounded-xl bg-surface border border-hairline shadow-sm overflow-hidden",
+        presenceClass(barExiting),
+      )}
     >
       {/* Paused banner when previous run failed or was cancelled */}
-      {queue.paused && pendingItems.length > 0 && (
+      {shown.paused && pendingItems.length > 0 && (
         <div
           role="status"
           data-testid="queue-paused-banner"
@@ -78,9 +94,9 @@ export function MessageQueueBar({
             <span className="font-medium truncate">
               {t("queue.pausedBannerTitle")}
             </span>
-            {queue.pauseReason && (
+            {shown.pauseReason && (
               <span className="text-ink-muted truncate hidden sm:inline">
-                · {queue.pauseReason === "input_delivery_unconfirmed" ? t("queue.deliveryUnconfirmed") : queue.pauseReason}
+                · {shown.pauseReason === "input_delivery_unconfirmed" ? t("queue.deliveryUnconfirmed") : shown.pauseReason}
               </span>
             )}
           </div>
@@ -109,7 +125,7 @@ export function MessageQueueBar({
       <div className="flex items-center justify-between px-3 py-1.5 border-b border-hairline/70 text-[11px] text-ink-muted">
         <span className="inline-flex items-center gap-1.5 font-medium text-ink-secondary">
           <Clock className="h-3 w-3 text-accent-warm" />
-          <span>{t("queue.headerTitle", { count: queue.items.length })}</span>
+          <span>{t("queue.headerTitle", { count: shown.items.length })}</span>
         </span>
         {pendingItems.length > 1 && (
           <button
@@ -124,7 +140,8 @@ export function MessageQueueBar({
 
       {/* Queued items list */}
       <div className="divide-y divide-hairline/60 max-h-40 overflow-y-auto">
-        {queue.items.map((item, idx) => {
+        {rows.map(({ item, exiting }) => {
+          const idx = shown.items.indexOf(item);
           const isEditing = editingId === item.id;
           const isPending = item.status === "pending";
           const isBusy = busyId === item.id;
@@ -133,11 +150,15 @@ export function MessageQueueBar({
             <div
               key={item.id}
               data-testid="queued-message-item"
-              className="flex items-center justify-between gap-2 px-3 py-1.5 text-[12px]"
+              {...exitingAttrs(exiting)}
+              className={cn(
+                "flex items-center justify-between gap-2 px-3 py-1.5 text-[12px]",
+                exiting && presenceClass(true),
+              )}
             >
               <div className="flex items-center gap-2 min-w-0 flex-1">
                 <span className="font-mono text-[10px] text-ink-muted shrink-0">
-                  #{idx + 1}
+                  {idx >= 0 && `#${idx + 1}`}
                 </span>
                 {isEditing ? (
                   <input
