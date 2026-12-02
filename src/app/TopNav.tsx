@@ -291,7 +291,7 @@ export function TopNav({
           type="button"
           onClick={onToggleModelPalette}
           className={cn(
-            "group flex items-center gap-1.5 h-8 px-2 sm:px-2.5 rounded-[6px] bg-surface hover:bg-elevated border transition-[background-color,border-color,color,opacity,transform] duration-[var(--dur-fast)] ease-spring active:scale-[0.98] min-w-0 max-w-full",
+            "group flex items-center gap-1.5 h-8 px-2 sm:px-2.5 rounded-[6px] bg-surface hover:bg-elevated border transition-[background-color,border-color,color,opacity,transform] duration-fast ease-spring active:scale-[0.98] min-w-0 max-w-full",
             modelPaletteOpen
               ? "border-strong"
               : "border-hairline hover:border-strong",
@@ -335,7 +335,7 @@ export function TopNav({
           </span>
           <ChevronDown
             className={cn(
-              "h-3.5 w-3.5 text-ink-muted group-hover:text-ink-primary shrink-0 transition-transform duration-[var(--dur-base)] ease-spring",
+              "h-3.5 w-3.5 text-ink-muted group-hover:text-ink-primary shrink-0 transition-transform duration-base ease-spring",
               modelPaletteOpen && "rotate-180",
             )}
             strokeWidth={1.5}
@@ -359,7 +359,7 @@ export function TopNav({
                 setOpenMenu((curr) => (curr === "tools" ? null : "tools"))
               }
               className={cn(
-                "inline-flex items-center gap-1 sm:gap-1.5 h-8 px-1.5 sm:px-2 lg:px-2.5 rounded-[6px] border text-[12px] font-medium whitespace-nowrap shrink-0 transition-[background-color,border-color,color,opacity,transform] duration-[var(--dur-fast)] ease-spring active:scale-[0.97]",
+                "inline-flex items-center gap-1 sm:gap-1.5 h-8 px-1.5 sm:px-2 lg:px-2.5 rounded-[6px] border text-[12px] font-medium whitespace-nowrap shrink-0 transition-[background-color,border-color,color,opacity,transform] duration-fast ease-spring active:scale-[0.97]",
                 openMenu === "tools" || groupIndicators.toolsActive
                   ? "bg-elevated border-strong text-ink-primary"
                   : "bg-transparent hover:bg-subtle border-transparent hover:border-hairline text-ink-secondary hover:text-ink-primary",
@@ -389,7 +389,7 @@ export function TopNav({
               )}
               <ChevronDown
                 className={cn(
-                  "hidden lg:inline h-3 w-3 text-ink-muted transition-transform duration-[var(--dur-fast)]",
+                  "hidden lg:inline h-3 w-3 text-ink-muted transition-transform duration-fast",
                   openMenu === "tools" && "rotate-180",
                 )}
                 strokeWidth={1.5}
@@ -561,7 +561,7 @@ export function TopNav({
                 setOpenMenu((curr) => (curr === "system" ? null : "system"))
               }
               className={cn(
-                "inline-flex items-center gap-1 sm:gap-1.5 h-8 px-1.5 sm:px-2 lg:px-2.5 rounded-[6px] border text-[12px] font-medium whitespace-nowrap shrink-0 transition-[background-color,border-color,color,opacity,transform] duration-[var(--dur-fast)] ease-spring active:scale-[0.97]",
+                "inline-flex items-center gap-1 sm:gap-1.5 h-8 px-1.5 sm:px-2 lg:px-2.5 rounded-[6px] border text-[12px] font-medium whitespace-nowrap shrink-0 transition-[background-color,border-color,color,opacity,transform] duration-fast ease-spring active:scale-[0.97]",
                 openMenu === "system" || groupIndicators.systemActive
                   ? "bg-elevated border-strong text-ink-primary"
                   : "bg-transparent hover:bg-subtle border-transparent hover:border-hairline text-ink-secondary hover:text-ink-primary",
@@ -579,7 +579,7 @@ export function TopNav({
               <span className="hidden lg:inline whitespace-nowrap">{t("nav.systemMenu")}</span>
               <ChevronDown
                 className={cn(
-                  "hidden lg:inline h-3 w-3 text-ink-muted transition-transform duration-[var(--dur-fast)]",
+                  "hidden lg:inline h-3 w-3 text-ink-muted transition-transform duration-fast",
                   openMenu === "system" && "rotate-180",
                 )}
                 strokeWidth={1.5}
@@ -709,7 +709,7 @@ export function TopNav({
               onClick={onToggleBudgetDrawer}
               aria-label={budgetAriaLabel}
               className={cn(
-                "flex items-center justify-center gap-1.5 h-8 rounded-[6px] border whitespace-nowrap shrink-0 transition-[background-color,border-color,color,opacity,transform] duration-[var(--dur-fast)] ease-spring active:scale-[0.97]",
+                "flex items-center justify-center gap-1.5 h-8 rounded-[6px] border whitespace-nowrap shrink-0 transition-[background-color,border-color,color,opacity,transform] duration-fast ease-spring active:scale-[0.97]",
                 totalTokens > 0 ? "px-2 sm:px-2.5" : "w-8",
                 budgetOpen
                   ? "bg-elevated border-strong text-ink-primary"
@@ -782,7 +782,7 @@ export function TopNav({
               type="button"
               onClick={onToggleSettings}
               className={cn(
-                "hidden xl:flex items-center gap-1.5 h-8 px-2.5 rounded-[6px] border whitespace-nowrap shrink-0 transition-[background-color,border-color,color,opacity,transform] duration-[var(--dur-fast)] ease-spring active:scale-[0.97]",
+                "hidden xl:flex items-center gap-1.5 h-8 px-2.5 rounded-[6px] border whitespace-nowrap shrink-0 transition-[background-color,border-color,color,opacity,transform] duration-fast ease-spring active:scale-[0.97]",
                 !gatewayConnected
                   ? "bg-[var(--accent-warm-soft)] border-accent-warm/45 text-accent-warm"
                   : "bg-surface hover:bg-elevated border-hairline text-ink-primary",

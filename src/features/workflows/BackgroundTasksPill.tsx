@@ -68,7 +68,7 @@ export function BackgroundTasksPill({
         aria-pressed={active}
         onClick={onClick}
         className={cn(
-          "inline-flex items-center justify-center gap-1 rounded-[6px] whitespace-nowrap shrink-0 transition-[transform,opacity,color,background-color] duration-[var(--dur-fast)] ease-spring active:scale-[0.97]",
+          "inline-flex items-center justify-center gap-1 rounded-[6px] whitespace-nowrap shrink-0 transition-[transform,opacity,color,background-color] duration-fast ease-spring active:scale-[0.97]",
           count > 0
             ? "h-7 px-2 border border-accent-cool/40 bg-[var(--accent-cool-soft)] text-accent-cool hover:border-accent-cool/70 text-[11px] font-medium"
             : cn(

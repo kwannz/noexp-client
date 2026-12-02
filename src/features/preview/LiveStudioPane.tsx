@@ -287,7 +287,7 @@ export function LiveStudioPane({
       aria-hidden={!visible}
       {...(!visible ? { inert: "" } : {})}
       className={cn(
-        "absolute inset-0 flex flex-col transition-opacity duration-[150ms]",
+        "absolute inset-0 flex flex-col transition-opacity duration-fast",
         visible
           ? "opacity-100 z-10 pointer-events-auto visible"
           : "opacity-0 z-0 pointer-events-none invisible",
@@ -487,7 +487,7 @@ export function LiveStudioPane({
               aria-hidden={previewMode !== "preview"}
               {...(previewMode !== "preview" ? { inert: "" } : {})}
               className={cn(
-                "absolute inset-0 flex items-center justify-center transition-opacity duration-[140ms]",
+                "absolute inset-0 flex items-center justify-center transition-opacity duration-fast",
                 viewportPreset !== "full" && "p-4 bg-canvas",
                 previewMode === "preview"
                   ? "opacity-100 z-10 pointer-events-auto visible"
@@ -505,7 +505,7 @@ export function LiveStudioPane({
                   deliverArtifactToSandbox();
                 }}
                 className={cn(
-                  "h-full border-0 bg-canvas transition-[width] duration-[200ms] ease-spring",
+                  "h-full border-0 bg-canvas transition-[width] duration-base ease-spring",
                   iframeWidthClass,
                   isDragging && "pointer-events-none",
                 )}

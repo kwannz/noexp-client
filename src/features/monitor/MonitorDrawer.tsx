@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   Activity,
-  AlertTriangle,
   BarChart3,
   Bug,
   Clock,
@@ -13,7 +12,7 @@ import {
 } from "lucide-react";
 import type { ErrorHotspot } from "@/core/bindings";
 import { useI18n, type TranslationKey } from "@/core/i18n";
-import { Badge, Button, Drawer } from "@/ui/primitives";
+import { Badge, Button, Drawer, InlineNotice } from "@/ui/primitives";
 import { formatTokens } from "@/ui/utils";
 import { CodeMetricsTab } from "@/features/monitor/CodeMetricsTab";
 import { VersionTab } from "@/features/monitor/VersionTab";
@@ -151,13 +150,7 @@ export function MonitorDrawer({
         </div>
 
         {error && (
-          <div
-            role="alert"
-            className="flex items-start gap-2 rounded-xl border border-accent-rose/35 bg-[var(--accent-rose-soft)] px-3 py-2 text-xs text-accent-rose"
-          >
-            <AlertTriangle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
-            <span>{error}</span>
-          </div>
+          <InlineNotice tone="error">{error}</InlineNotice>
         )}
 
         {loading && !snapshot ? (

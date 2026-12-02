@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  AlertTriangle,
   Code2,
   FileCode2,
   Gauge,
@@ -12,7 +11,7 @@ import type { CodeMetricsSnapshot } from "@/core/bindings";
 import { extractErrorMessage } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
 import { ipc } from "@/core/transport";
-import { Badge, Button } from "@/ui/primitives";
+import { Badge, Button, InlineNotice } from "@/ui/primitives";
 
 const KERNEL_LOC_LIMIT = 1500;
 const MAX_FILE_LOC_LIMIT = 1000;
@@ -127,13 +126,7 @@ export function CodeMetricsTab() {
       </div>
 
       {error && (
-        <div
-          role="alert"
-          className="flex items-start gap-2 rounded-xl border border-accent-rose/35 bg-[var(--accent-rose-soft)] px-3 py-2 text-xs text-accent-rose"
-        >
-          <AlertTriangle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
-          <span>{error}</span>
-        </div>
+        <InlineNotice tone="error">{error}</InlineNotice>
       )}
 
       {loading && !metrics ? (

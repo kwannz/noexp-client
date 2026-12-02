@@ -52,6 +52,16 @@ export default {
         composer: "var(--shadow-composer)",
         popover: "var(--shadow-popover)",
       },
+      // Motion scale: the only durations UI code may use, bound to the
+      // --dur-* tokens in src/index.css. DEFAULT replaces Tailwind's built-in
+      // 150ms that `transition` / `transition-colors` carry without a
+      // duration class, so those land on the same scale.
+      transitionDuration: {
+        DEFAULT: "var(--dur-fast)",
+        fast: "var(--dur-fast)",
+        base: "var(--dur-base)",
+        panel: "var(--dur-panel)",
+      },
       transitionTimingFunction: {
         spring: "var(--ease-spring)",
         "apple-out": "var(--ease-out)",

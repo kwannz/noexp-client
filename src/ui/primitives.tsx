@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { X } from "lucide-react";
+import { AlertTriangle, Check, X } from "lucide-react";
 import { useI18n } from "@/core/i18n";
 import { cn } from "@/ui/utils";
 
@@ -16,7 +16,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
       <button
         ref={ref}
         className={cn(
-          "inline-flex items-center justify-center gap-1.5 rounded-[6px] font-medium transition-[background-color,border-color,color,opacity,transform] duration-[var(--dur-fast)] ease-spring active:scale-[0.97] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent-warm disabled:pointer-events-none disabled:opacity-45 select-none",
+          "inline-flex items-center justify-center gap-1.5 rounded-[6px] font-medium transition-[background-color,border-color,color,opacity,transform] duration-fast ease-spring active:scale-[0.97] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent-warm disabled:pointer-events-none disabled:opacity-45 select-none",
           {
             "bg-elevated text-ink-primary border border-hairline hover:border-strong":
               variant === "default",
@@ -76,6 +76,33 @@ export function Badge({
   );
 }
 
+// --- InlineNotice ---
+// One success/error banner for drawers and tabs. The ARIA role follows the
+// tone: success is a polite `status`, error is an assertive `alert`.
+export interface InlineNoticeProps {
+  tone: "success" | "error";
+  children: React.ReactNode;
+}
+
+export function InlineNotice({ tone, children }: InlineNoticeProps) {
+  const success = tone === "success";
+  const Icon = success ? Check : AlertTriangle;
+  return (
+    <div
+      role={success ? "status" : "alert"}
+      className={cn(
+        "flex gap-2 rounded-xl border px-3 py-2 text-xs",
+        success
+          ? "items-center border-accent-emerald/35 bg-[var(--accent-emerald-soft)] text-accent-emerald"
+          : "items-start border-accent-rose/35 bg-[var(--accent-rose-soft)] text-accent-rose",
+      )}
+    >
+      <Icon className={cn("h-3.5 w-3.5 shrink-0", !success && "mt-0.5")} />
+      <span>{children}</span>
+    </div>
+  );
+}
+
 // --- Switch ---
 export interface SwitchProps {
   checked: boolean;
@@ -99,7 +126,7 @@ export function Switch({
       disabled={disabled}
       onClick={() => onCheckedChange(!checked)}
       className={cn(
-        "relative inline-flex h-[18px] w-[32px] shrink-0 cursor-pointer items-center rounded-full border transition-colors duration-[var(--dur-base)] ease-spring active:scale-[0.96] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent-warm disabled:opacity-40",
+        "relative inline-flex h-[18px] w-[32px] shrink-0 cursor-pointer items-center rounded-full border transition-colors duration-base ease-spring active:scale-[0.96] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent-warm disabled:opacity-40",
         checked
           ? "bg-accent-warm border-accent-warm"
           : "bg-elevated border-strong",
@@ -107,7 +134,7 @@ export function Switch({
     >
       <span
         className={cn(
-          "pointer-events-none block h-3 w-3 rounded-full shadow-sm transition-transform duration-[var(--dur-base)] ease-spring",
+          "pointer-events-none block h-3 w-3 rounded-full shadow-sm transition-transform duration-base ease-spring",
           checked
             ? "translate-x-[15px] bg-accent-warm-ink"
             : "translate-x-[2px] bg-ink-secondary",
@@ -160,7 +187,7 @@ export function SegmentedControl<T extends string>({
       <span
         aria-hidden="true"
         className={cn(
-          "pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 rounded-[4px] bg-elevated border border-hairline shadow-sm transition-[transform,opacity] duration-[var(--dur-base)] ease-spring",
+          "pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 rounded-[4px] bg-elevated border border-hairline shadow-sm transition-[transform,opacity] duration-base ease-spring",
           active ? "opacity-100" : "opacity-0",
         )}
         style={{
@@ -179,7 +206,7 @@ export function SegmentedControl<T extends string>({
             aria-pressed={isSelected}
             title={iconOnly && opt.icon ? opt.label : undefined}
             className={cn(
-              "relative z-10 inline-flex min-w-0 overflow-hidden items-center justify-center gap-1.5 rounded-[4px] font-medium transition-colors duration-[var(--dur-fast)] active:scale-[0.97] whitespace-nowrap",
+              "relative z-10 inline-flex min-w-0 overflow-hidden items-center justify-center gap-1.5 rounded-[4px] font-medium transition-colors duration-fast active:scale-[0.97] whitespace-nowrap",
               size === "xs" ? "h-6 px-2 text-[11px]" : "h-7 px-2.5 text-[12px]",
               isSelected
                 ? "text-ink-primary"
@@ -476,7 +503,7 @@ export function Dialog({
   return (
     <div
       className={cn(
-        "fixed inset-0 z-[60] flex items-start justify-center bg-[var(--bg-backdrop)] backdrop-blur-[3px] pt-[11vh] px-4 transition-opacity duration-[var(--dur-base)] ease-apple-out",
+        "fixed inset-0 z-[60] flex items-start justify-center bg-[var(--bg-backdrop)] backdrop-blur-[3px] pt-[11vh] px-4 transition-opacity duration-base ease-apple-out",
         visible ? "opacity-100" : "opacity-0 pointer-events-none",
       )}
       onMouseDown={(e) => {
@@ -490,7 +517,7 @@ export function Dialog({
         aria-modal="true"
         aria-label={ariaLabel}
         className={cn(
-          "w-full max-w-[560px] overflow-hidden rounded-xl bg-surface border border-hairline shadow-popover transition-[transform,opacity] duration-[var(--dur-panel)] ease-spring focus:outline-none",
+          "w-full max-w-[560px] overflow-hidden rounded-xl bg-surface border border-hairline shadow-popover transition-[transform,opacity] duration-panel ease-spring focus:outline-none",
           visible
             ? "opacity-100 translate-y-0 scale-100"
             : "opacity-0 translate-y-1.5 scale-[0.97]",
@@ -520,7 +547,7 @@ export function DrawerBackdrop({
       aria-hidden="true"
       onMouseDown={onClose}
       className={cn(
-        "fixed top-[52px] inset-x-0 bottom-0 z-[39] bg-[var(--bg-backdrop)] backdrop-blur-[2px] transition-opacity duration-[var(--dur-base)] ease-apple-out",
+        "fixed top-[52px] inset-x-0 bottom-0 z-[39] bg-[var(--bg-backdrop)] backdrop-blur-[2px] transition-opacity duration-base ease-apple-out",
         visible ? "opacity-100" : "opacity-0 pointer-events-none",
       )}
     />
@@ -553,7 +580,7 @@ export function Drawer({
   return (
     <div
       className={cn(
-        "fixed top-[52px] inset-x-0 bottom-0 z-40 flex justify-end pointer-events-none transition-opacity duration-[var(--dur-base)] ease-apple-out",
+        "fixed top-[52px] inset-x-0 bottom-0 z-40 flex justify-end pointer-events-none transition-opacity duration-base ease-apple-out",
         visible ? "opacity-100" : "opacity-0",
       )}
     >
@@ -564,7 +591,7 @@ export function Drawer({
         aria-modal="true"
         aria-label={title}
         className={cn(
-          "pointer-events-auto flex h-full max-w-[100vw] flex-col bg-surface border-l border-hairline shadow-popover transition-transform duration-[var(--dur-panel)] ease-spring focus:outline-none",
+          "pointer-events-auto flex h-full max-w-[100vw] flex-col bg-surface border-l border-hairline shadow-popover transition-transform duration-panel ease-spring focus:outline-none",
           visible ? "translate-x-0" : "translate-x-full",
           widthClass,
         )}

@@ -1,9 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  AlertTriangle,
   Bug,
   Check,
-  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Copy,
@@ -18,7 +16,7 @@ import {
 import type { FeedbackStatus } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
 import { isImeComposing } from "@/ui/ime";
-import { Badge, Button, Drawer } from "@/ui/primitives";
+import { Badge, Button, Drawer, InlineNotice } from "@/ui/primitives";
 import { copyToClipboard } from "@/ui/utils";
 import {
   buildRedactedDiagnosticPreview,
@@ -178,15 +176,9 @@ export function FeedbackDrawer({
         {activeTab === "compose" ? (
           <div className="space-y-3">
             {lastSubmittedId && (
-              <div
-                role="status"
-                className="flex items-center gap-2 rounded-xl border border-accent-emerald/35 bg-[var(--accent-emerald-soft)] px-3 py-2 text-xs text-accent-emerald"
-              >
-                <CheckCircle2 className="h-4 w-4 shrink-0" />
-                <span>
-                  {tg("feedback.submittedBanner", { id: lastSubmittedId })}
-                </span>
-              </div>
+              <InlineNotice tone="success">
+                {tg("feedback.submittedBanner", { id: lastSubmittedId })}
+              </InlineNotice>
             )}
 
             {hasErrorContext && (
@@ -365,13 +357,7 @@ export function FeedbackDrawer({
             </div>
 
             {(validationError || submitError) && (
-              <div
-                role="alert"
-                className="flex items-start gap-2 rounded-xl border border-accent-rose/35 bg-[var(--accent-rose-soft)] px-3 py-2 text-xs text-accent-rose"
-              >
-                <AlertTriangle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
-                <span>{validationError ?? submitError}</span>
-              </div>
+              <InlineNotice tone="error">{validationError ?? submitError}</InlineNotice>
             )}
 
             <div className="flex justify-end">
@@ -437,12 +423,7 @@ export function FeedbackDrawer({
             </div>
 
             {listError && (
-              <div
-                role="alert"
-                className="rounded-lg border border-accent-rose/35 bg-[var(--accent-rose-soft)] px-3 py-2 text-xs text-accent-rose"
-              >
-                {listError}
-              </div>
+              <InlineNotice tone="error">{listError}</InlineNotice>
             )}
 
             {loadingReports && reports.length === 0 ? (

@@ -66,7 +66,7 @@ function CopyMessageButton({ content }: { content: string }) {
       <button
         type="button"
         onClick={() => void handleCopy()}
-        className="inline-flex items-center gap-1 h-6 px-2 rounded-md text-[11px] text-ink-secondary hover:text-ink-primary hover:bg-subtle transition-[background-color,border-color,color,opacity,transform] duration-[var(--dur-fast)] active:scale-[0.97]"
+        className="inline-flex items-center gap-1 h-6 px-2 rounded-md text-[11px] text-ink-secondary hover:text-ink-primary hover:bg-subtle transition-[background-color,border-color,color,opacity,transform] duration-fast active:scale-[0.97]"
       >
         {copied ? (
           <>
@@ -164,7 +164,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
       ref={articleRef}
       data-message-id={msg.id}
       className={cn(
-        "group relative transition-[opacity,border-color] duration-200 rounded-2xl",
+        "group relative transition-[opacity,border-color] duration-base rounded-2xl",
         msg.mutedFromContext && "opacity-50 hover:opacity-80",
         branchDir === -1 && "animate-branch-left",
         branchDir === 1 && "animate-branch-right",
@@ -211,7 +211,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
               onClick={() =>
                 onSwitchBranch(parentId, siblings[siblingIndex - 1], -1)
               }
-              className="p-0.5 rounded text-ink-secondary hover:text-ink-primary disabled:opacity-30 active:scale-95 transition-[background-color,border-color,color,opacity,transform] duration-[var(--dur-fast)]"
+              className="p-0.5 rounded text-ink-secondary hover:text-ink-primary disabled:opacity-30 active:scale-95 transition-[background-color,border-color,color,opacity,transform] duration-fast"
               aria-label={t("chat.previousBranchAria")}
             >
               <ChevronLeft className="h-3 w-3" />
@@ -225,7 +225,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
               onClick={() =>
                 onSwitchBranch(parentId, siblings[siblingIndex + 1], 1)
               }
-              className="p-0.5 rounded text-ink-secondary hover:text-ink-primary disabled:opacity-30 active:scale-95 transition-[background-color,border-color,color,opacity,transform] duration-[var(--dur-fast)]"
+              className="p-0.5 rounded text-ink-secondary hover:text-ink-primary disabled:opacity-30 active:scale-95 transition-[background-color,border-color,color,opacity,transform] duration-fast"
               aria-label={t("chat.nextBranchAria")}
             >
               <ChevronRight className="h-3 w-3" />
@@ -341,7 +341,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
                   type="button"
                   data-testid="continue-interrupted-run-btn"
                   onClick={() => onContinueInterruptedRun(interruptedRun)}
-                  className="inline-flex items-center gap-1.5 h-7 px-3 rounded-lg bg-accent-warm text-white text-[12px] font-medium hover:opacity-90 active:scale-[0.98] transition-[background-color,border-color,color,opacity,transform] duration-[var(--dur-fast)] shrink-0"
+                  className="inline-flex items-center gap-1.5 h-7 px-3 rounded-lg bg-accent-warm text-white text-[12px] font-medium hover:opacity-90 active:scale-[0.98] transition-[background-color,border-color,color,opacity,transform] duration-fast shrink-0"
                 >
                   <Play className="h-3 w-3" />
                   <span>{t("chat.continueInterruptedRun")}</span>
@@ -361,7 +361,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
       >
         <div
           className={cn(
-            "flex items-center gap-0.5 transition-opacity duration-[150ms]",
+            "flex items-center gap-0.5 transition-opacity duration-fast",
             keepActionsVisible
               ? "opacity-100"
               : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100",
@@ -379,7 +379,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
             <button
               type="button"
               onClick={() => onForkFromMessage(msg.id)}
-              className="inline-flex items-center gap-1 h-6 px-2 rounded-md text-[11px] text-ink-secondary hover:text-ink-primary hover:bg-subtle transition-[background-color,border-color,color,opacity,transform] duration-[var(--dur-fast)] active:scale-[0.97]"
+              className="inline-flex items-center gap-1 h-6 px-2 rounded-md text-[11px] text-ink-secondary hover:text-ink-primary hover:bg-subtle transition-[background-color,border-color,color,opacity,transform] duration-fast active:scale-[0.97]"
             >
               <GitBranch className="h-3 w-3" />
               <span>{t("chat.fork")}</span>
@@ -399,7 +399,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
               type="button"
               onClick={() => onToggleMute(msg.id, !msg.mutedFromContext)}
               className={cn(
-                "inline-flex items-center gap-1 h-6 px-2 rounded-md text-[11px] transition-[background-color,border-color,color,opacity,transform] duration-[var(--dur-fast)] active:scale-[0.97]",
+                "inline-flex items-center gap-1 h-6 px-2 rounded-md text-[11px] transition-[background-color,border-color,color,opacity,transform] duration-fast active:scale-[0.97]",
                 msg.mutedFromContext
                   ? "bg-[var(--accent-emerald-soft)] text-accent-emerald border border-accent-emerald/30"
                   : "text-ink-secondary hover:text-ink-primary hover:bg-subtle",

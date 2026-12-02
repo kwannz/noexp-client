@@ -319,7 +319,7 @@ export function SplitWorkspace({
        */}
       <div className="relative flex-1 min-h-0 overflow-hidden">
         <div aria-hidden={tab !== "files"} {...(!open || tab !== "files" ? { inert: "" } : {})}
-          className={cn("absolute inset-0 transition-opacity duration-[var(--dur-base)]", tab === "files" ? "opacity-100 pointer-events-auto z-10 visible" : "opacity-0 pointer-events-none z-0 invisible")}>
+          className={cn("absolute inset-0 transition-opacity duration-base", tab === "files" ? "opacity-100 pointer-events-auto z-10 visible" : "opacity-0 pointer-events-none z-0 invisible")}>
           <FilesPane key={JSON.stringify([activeConvId, workspaceCwd])} conversationId={activeConvId} cwd={workspaceCwd} isGitRepo={workspaceStatus?.isGitRepo ?? false}
             permissionMode={permissionMode} visible={open && tab === "files"} onOpenFolder={onOpenFolder}
             sideConversationId={sideConversationId} onReference={onFileReference} onWorkspaceChanged={() => {
@@ -332,7 +332,7 @@ export function SplitWorkspace({
           aria-hidden={tab !== "diff"}
           {...(!open || tab !== "diff" ? { inert: "" } : {})}
           className={cn(
-            "absolute inset-0 transition-opacity duration-[var(--dur-base)]",
+            "absolute inset-0 transition-opacity duration-base",
             tab === "diff"
               ? "opacity-100 pointer-events-auto z-10 visible"
               : "opacity-0 pointer-events-none z-0 invisible",
@@ -379,7 +379,7 @@ export function SplitWorkspace({
           aria-hidden={tab !== "terminal"}
           {...(!open || tab !== "terminal" ? { inert: "" } : {})}
           className={cn(
-            "absolute inset-0 transition-opacity duration-[var(--dur-base)]",
+            "absolute inset-0 transition-opacity duration-base",
             tab === "terminal"
               ? "opacity-100 pointer-events-auto z-10 visible"
               : "opacity-0 pointer-events-none z-0 invisible",
@@ -397,7 +397,7 @@ export function SplitWorkspace({
           data-split-tab="review"
           {...(!open || tab !== "review" ? { inert: "" } : {})}
           className={cn(
-            "absolute inset-0 flex flex-col min-h-0 transition-opacity duration-[var(--dur-base)]",
+            "absolute inset-0 flex flex-col min-h-0 transition-opacity duration-base",
             tab === "review"
               ? "opacity-100 pointer-events-auto z-10 visible"
               : "opacity-0 pointer-events-none z-0 invisible",
@@ -427,7 +427,7 @@ export function SplitWorkspace({
             aria-hidden={tab !== "desktop"}
             {...(!open || tab !== "desktop" ? { inert: "" } : {})}
             className={cn(
-              "absolute inset-0 transition-opacity duration-[var(--dur-base)]",
+              "absolute inset-0 transition-opacity duration-base",
               tab === "desktop"
                 ? "opacity-100 pointer-events-auto z-10 visible"
                 : "opacity-0 pointer-events-none z-0 invisible",
@@ -474,7 +474,7 @@ export function SplitWorkspace({
           "w-full h-full will-change-transform",
           isDragging
             ? "transition-none"
-            : "transition-[transform,opacity] duration-[var(--dur-panel)] ease-spring",
+            : "transition-[transform,opacity] duration-panel ease-spring",
           open
             ? "translate-x-0 opacity-100 pointer-events-auto"
             : region === "a"

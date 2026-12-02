@@ -4,6 +4,8 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import postcss from "postcss";
+import tailwindcss from "tailwindcss";
 import { bundleHarness } from "./helpers/ssr.mjs";
 
 const OUT_DIR = path.resolve(".test-cache/card3-motion-smoothness");
@@ -190,7 +192,7 @@ test("[Card 3.8] Button & TopNav eliminate transition-all and use unified --dur-
     /transition-\[background-color,border-color,color,opacity,transform\]/,
     "Button must use explicit transition property list",
   );
-  assert.match(buttonHtml, /duration-\[var\(--dur-fast\)\]/);
+  assert.match(buttonHtml, /\bduration-fast\b/);
 
   const topNavHtml = renderToStaticMarkup(
     React.createElement(
@@ -237,4 +239,21 @@ test("[Card 3.8] Button & TopNav eliminate transition-all and use unified --dur-
   assert.match(reducedSection, /color:\s*var\(--text-secondary\)/);
   assert.match(reducedSection, /background:\s*none/);
   assert.match(reducedSection, /-webkit-text-fill-color:\s*currentColor/);
+});
+
+test("[GOV-016] the built stylesheet maps every transition duration onto the --dur-* scale", async () => {
+  // Run the real Tailwind build over the real app sources with the real config.
+  const result = await postcss([tailwindcss(path.resolve("tailwind.config.ts"))]).process(
+    "@tailwind utilities;",
+    { from: undefined },
+  );
+  const css = result.css;
+  for (const token of ["fast", "base", "panel"]) {
+    const rule = new RegExp(`\\.duration-${token}\\s*\\{\\s*transition-duration:\\s*var\\(--dur-${token}\\)`);
+    assert.match(css, rule, `duration-${token} must resolve to var(--dur-${token})`);
+  }
+  const durations = [...css.matchAll(/transition-duration:\s*([^;}]+)/g)].map((m) => m[1].trim());
+  assert.ok(durations.length > 0, "the app must generate transition-duration utilities");
+  const offScale = durations.filter((value) => !/^var\(--dur-(fast|base|panel)\)$/.test(value));
+  assert.deepEqual(offScale, [], "no generated utility may hard-code a duration outside the --dur-* scale");
 });

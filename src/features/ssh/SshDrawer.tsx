@@ -278,7 +278,7 @@ export function SshDrawer({
                     onSelectProfile(p.id);
                   }}
                   className={cn(
-                    "inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg border text-[12px] shrink-0 transition-all duration-[150ms] ease-spring active:scale-[0.97]",
+                    "inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg border text-[12px] shrink-0 transition-all duration-fast ease-spring active:scale-[0.97]",
                     p.id === selected?.id && !editing
                       ? "bg-elevated border-strong text-ink-primary"
                       : "bg-canvas/70 border-hairline text-ink-secondary hover:text-ink-primary",
@@ -790,7 +790,7 @@ export function SshDrawer({
                     type="button"
                     disabled={busy}
                     onClick={() => void handleRun(q.cmd)}
-                    className="h-6 px-2 rounded-md bg-elevated hover:bg-subtle border border-hairline font-mono text-[10.5px] text-ink-secondary hover:text-ink-primary transition-all duration-[140ms] active:scale-[0.97]"
+                    className="h-6 px-2 rounded-md bg-elevated hover:bg-subtle border border-hairline font-mono text-[10.5px] text-ink-secondary hover:text-ink-primary transition-all duration-fast active:scale-[0.97]"
                   >
                     {t(q.labelKey)}
                   </button>

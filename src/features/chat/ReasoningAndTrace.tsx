@@ -135,7 +135,7 @@ export function ReasoningCard({
         </div>
         <ChevronDown
           className={cn(
-            "h-3.5 w-3.5 text-ink-muted transition-transform duration-[180ms] ease-spring",
+            "h-3.5 w-3.5 text-ink-muted transition-transform duration-base ease-spring",
             expanded && "rotate-180",
           )}
         />
@@ -143,7 +143,7 @@ export function ReasoningCard({
 
       <div
         className={cn(
-          "grid transition-[grid-template-rows,opacity] duration-[220ms] ease-spring",
+          "grid transition-[grid-template-rows,opacity] duration-base ease-spring",
           expanded ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
         )}
       >

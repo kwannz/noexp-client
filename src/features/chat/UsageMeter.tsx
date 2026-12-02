@@ -83,7 +83,7 @@ export function UsageMeter({ usage }: UsageMeterProps) {
           aria-hidden="true"
         >
           <span
-            className={cn("block h-full rounded-full transition-[width] duration-200", barColor)}
+            className={cn("block h-full rounded-full transition-[width] duration-base", barColor)}
             style={{ width: `${metrics.fillPct}%` }}
           />
           <span

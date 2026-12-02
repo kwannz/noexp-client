@@ -359,7 +359,7 @@ export function SettingsDrawer({
                       data-testid={`theme-preset-${presetId}`}
                       onClick={() => onThemePresetChange(presetId)}
                       className={cn(
-                        "flex flex-col items-start text-left rounded-[6px] border p-2.5 transition-all duration-[140ms] active:scale-[0.98]",
+                        "flex flex-col items-start text-left rounded-[6px] border p-2.5 transition-all duration-fast active:scale-[0.98]",
                         selected
                           ? "bg-surface border-accent-warm/60 ring-1 ring-accent-warm/25"
                           : "bg-canvas/70 border-hairline hover:bg-surface hover:border-strong",
@@ -673,7 +673,7 @@ export function SettingsDrawer({
         <details className="group rounded-xl bg-elevated/50 border border-hairline">
           <summary className="flex items-center justify-between px-3.5 py-2.5 cursor-pointer list-none text-[12px] font-medium text-ink-secondary hover:text-ink-primary select-none">
             <span className="inline-flex items-center gap-1.5">
-              <ChevronRight className="h-3.5 w-3.5 transition-transform duration-[180ms] ease-spring group-open:rotate-90" />
+              <ChevronRight className="h-3.5 w-3.5 transition-transform duration-base ease-spring group-open:rotate-90" />
               {t("settings.advanced")}
             </span>
             <span className="font-mono text-[11px] tabular-nums text-ink-muted">

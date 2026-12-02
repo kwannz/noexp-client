@@ -300,7 +300,7 @@ export function BrowserPane({
       aria-hidden={!visible}
       {...(!visible ? { inert: "" } : {})}
       className={cn(
-        "absolute inset-0 flex flex-col transition-opacity duration-[150ms]",
+        "absolute inset-0 flex flex-col transition-opacity duration-fast",
         visible
           ? "opacity-100 z-10 pointer-events-auto visible"
           : "opacity-0 z-0 pointer-events-none invisible",
@@ -317,7 +317,7 @@ export function BrowserPane({
               key={sp.spaceId}
               onClick={() => onSelectSpace(sp.spaceId)}
               className={cn(
-                "group flex items-center gap-1.5 h-7 px-2.5 rounded-lg cursor-pointer text-[11.5px] border shrink-0 transition-all duration-[150ms] ease-spring active:scale-[0.97]",
+                "group flex items-center gap-1.5 h-7 px-2.5 rounded-lg cursor-pointer text-[11.5px] border shrink-0 transition-all duration-fast ease-spring active:scale-[0.97]",
                 isSelected
                   ? "bg-elevated border-strong text-ink-primary"
                   : "bg-transparent border-transparent text-ink-secondary hover:bg-subtle",

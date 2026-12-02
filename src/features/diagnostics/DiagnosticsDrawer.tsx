@@ -25,7 +25,7 @@ import {
   getDelegateRoleBadgeVariant,
 } from "@/core/delegateRoles";
 import { copyToClipboard } from "@/ui/utils";
-import { Badge, Button, Drawer } from "@/ui/primitives";
+import { Badge, Button, Drawer, InlineNotice } from "@/ui/primitives";
 import { useDiagnosticsStore } from "@/features/diagnostics/store";
 import {
   buildRunTraceTree,
@@ -547,9 +547,7 @@ export function DiagnosticsDrawer({
         )}
 
         {error && (
-          <div className="rounded-lg border border-accent-rose/30 bg-[var(--accent-rose-soft)] px-3 py-2 text-xs text-accent-rose">
-            {error}
-          </div>
+          <InlineNotice tone="error">{error}</InlineNotice>
         )}
 
         {tree.length === 0 && !loading ? (

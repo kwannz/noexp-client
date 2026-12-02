@@ -645,7 +645,7 @@ export function Composer({
             void handleFiles(files);
           }}
           className={cn(
-            "workspace-composer-card relative rounded-xl bg-surface border shadow-composer transition-colors duration-[150ms]",
+            "workspace-composer-card relative rounded-xl bg-surface border shadow-composer transition-colors duration-fast",
             isDragOver
               ? "border-accent-warm ring-2 ring-accent-warm/25"
               : "border-hairline focus-within:border-strong",
@@ -731,7 +731,7 @@ export function Composer({
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex items-center justify-center h-7 w-7 rounded-[6px] text-ink-muted hover:text-ink-primary hover:bg-subtle transition-all duration-[140ms] active:scale-[0.95]"
+                  className="inline-flex items-center justify-center h-7 w-7 rounded-[6px] text-ink-muted hover:text-ink-primary hover:bg-subtle transition-all duration-fast active:scale-[0.95]"
                   aria-label={t("composer.attachAria")}
                 >
                   <Paperclip className="h-3.5 w-3.5" strokeWidth={1.5} />
@@ -747,7 +747,7 @@ export function Composer({
                     setMentionQuery("");
                     requestAnimationFrame(() => resolvedRef.current?.focus());
                   }}
-                  className="inline-flex items-center justify-center h-7 w-7 rounded-[6px] text-ink-muted hover:text-ink-primary hover:bg-subtle transition-all duration-[140ms] active:scale-[0.95]"
+                  className="inline-flex items-center justify-center h-7 w-7 rounded-[6px] text-ink-muted hover:text-ink-primary hover:bg-subtle transition-all duration-fast active:scale-[0.95]"
                   aria-label={t("composer.mentionAria")}
                 >
                   <AtSign className="h-3.5 w-3.5" strokeWidth={1.5} />
@@ -762,7 +762,7 @@ export function Composer({
                   aria-pressed={enableBrowser}
                   onClick={onToggleBrowser}
                   className={cn(
-                    "inline-flex items-center gap-1.5 h-7 px-2 sm:px-2.5 rounded-[6px] text-[11.5px] font-medium border transition-all duration-[150ms] ease-spring active:scale-[0.97]",
+                    "inline-flex items-center gap-1.5 h-7 px-2 sm:px-2.5 rounded-[6px] text-[11.5px] font-medium border transition-all duration-fast ease-spring active:scale-[0.97]",
                     enableBrowser
                       ? "bg-[var(--accent-cool-soft)] text-accent-cool border-accent-cool/35"
                       : "bg-elevated/60 text-ink-secondary border-hairline hover:text-ink-primary",
@@ -825,7 +825,7 @@ export function Composer({
                     onClick={toggleVoiceInput}
                     aria-label={isListening ? t("composer.stopVoice") : t("composer.startVoice")}
                     className={cn(
-                      "inline-flex items-center justify-center gap-1 h-8 rounded-lg border text-[11.5px] transition-all duration-[140ms] active:scale-[0.96]",
+                      "inline-flex items-center justify-center gap-1 h-8 rounded-lg border text-[11.5px] transition-all duration-fast active:scale-[0.96]",
                       isListening
                         ? "px-2.5 bg-[var(--accent-rose-soft)] border-accent-rose/45 text-accent-rose"
                         : "w-8 bg-elevated/60 hover:bg-subtle border-hairline text-ink-secondary hover:text-ink-primary",
@@ -849,7 +849,7 @@ export function Composer({
                   disabled={!value.trim() || isEnhancing || isStreaming}
                   onClick={onEnhancePrompt}
                   aria-label={t("composer.enhance")}
-                  className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-elevated/60 hover:bg-subtle border border-hairline text-[12px] text-ink-secondary hover:text-accent-warm disabled:opacity-40 transition-all duration-[140ms] active:scale-[0.97]"
+                  className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-elevated/60 hover:bg-subtle border border-hairline text-[12px] text-ink-secondary hover:text-accent-warm disabled:opacity-40 transition-all duration-fast active:scale-[0.97]"
                 >
                   {isEnhancing ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin text-accent-warm" />
@@ -867,7 +867,7 @@ export function Composer({
                       <button
                         type="button"
                         onClick={onInjectNow}
-                        className="inline-flex items-center gap-1 h-8 px-2 rounded-lg bg-[var(--accent-cool-soft)] border border-accent-cool/35 text-accent-cool text-[11.5px] font-medium hover:opacity-90 transition-all duration-[140ms] active:scale-[0.96]"
+                        className="inline-flex items-center gap-1 h-8 px-2 rounded-lg bg-[var(--accent-cool-soft)] border border-accent-cool/35 text-accent-cool text-[11.5px] font-medium hover:opacity-90 transition-all duration-fast active:scale-[0.96]"
                         aria-label={t("queue.injectNow")}
                       >
                         <Zap className="h-3.5 w-3.5" />
@@ -880,7 +880,7 @@ export function Composer({
                       <button
                         type="button"
                         onClick={onQueueSend}
-                        className="inline-flex items-center justify-center h-8 w-8 rounded-lg bg-accent-warm text-accent-warm-ink hover:opacity-90 transition-all duration-[150ms] active:scale-[0.95]"
+                        className="inline-flex items-center justify-center h-8 w-8 rounded-lg bg-accent-warm text-accent-warm-ink hover:opacity-90 transition-all duration-fast active:scale-[0.95]"
                         aria-label={t("queue.enqueueAria")}
                       >
                         <ArrowUp className="h-4 w-4 stroke-[2.2]" />
@@ -891,7 +891,7 @@ export function Composer({
                     key="stop-btn"
                     type="button"
                     onClick={onCancel}
-                    className="inline-flex items-center justify-center h-8 w-8 rounded-lg bg-[var(--accent-rose-soft)] border border-accent-rose/45 text-accent-rose hover:opacity-90 transition-all duration-[150ms] active:scale-[0.95] animate-icon-morph"
+                    className="inline-flex items-center justify-center h-8 w-8 rounded-lg bg-[var(--accent-rose-soft)] border border-accent-rose/45 text-accent-rose hover:opacity-90 transition-all duration-fast active:scale-[0.95] animate-icon-morph"
                     aria-label={t("composer.stopResponseAria")}
                   >
                     <Square className="h-3.5 w-3.5 fill-current" />
@@ -905,7 +905,7 @@ export function Composer({
                   onClick={onSend}
                   title={gatewayConfigured ? t("composer.sendMessageAria") : t("chat.gatewayRequiredSend")}
                   className={cn(
-                    "inline-flex items-center justify-center h-8 w-8 rounded-lg hover:opacity-90 disabled:opacity-35 disabled:bg-subtle disabled:text-ink-muted transition-all duration-[150ms] active:scale-[0.95] animate-icon-morph",
+                    "inline-flex items-center justify-center h-8 w-8 rounded-lg hover:opacity-90 disabled:opacity-35 disabled:bg-subtle disabled:text-ink-muted transition-all duration-fast active:scale-[0.95] animate-icon-morph",
                     gatewayConfigured
                       ? "bg-accent-warm text-accent-warm-ink"
                       : "bg-subtle text-ink-secondary border border-hairline",

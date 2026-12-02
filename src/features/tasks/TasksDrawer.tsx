@@ -1,7 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  AlertTriangle,
-  Check,
   CheckSquare,
   GitBranch,
   ListChecks,
@@ -20,7 +18,7 @@ import type {
 } from "@/core/bindings";
 import { useI18n, type TranslationKey } from "@/core/i18n";
 import { isImeComposing } from "@/ui/ime";
-import { Badge, Button, Drawer } from "@/ui/primitives";
+import { Badge, Button, Drawer, InlineNotice } from "@/ui/primitives";
 import {
   ASSIGNABLE_ROLE_IDS,
   buildWorkTaskTree,
@@ -473,23 +471,11 @@ export function TasksDrawer({
         </div>
 
         {noticeText && (
-          <div
-            role="status"
-            className="flex items-center gap-2 rounded-xl border border-accent-emerald/35 bg-[var(--accent-emerald-soft)] px-3 py-2 text-xs text-accent-emerald"
-          >
-            <Check className="h-3.5 w-3.5 shrink-0" />
-            <span>{noticeText}</span>
-          </div>
+          <InlineNotice tone="success">{noticeText}</InlineNotice>
         )}
 
         {(error || formError) && (
-          <div
-            role="alert"
-            className="flex items-start gap-2 rounded-xl border border-accent-rose/35 bg-[var(--accent-rose-soft)] px-3 py-2 text-xs text-accent-rose"
-          >
-            <AlertTriangle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
-            <span>{formError ?? error}</span>
-          </div>
+          <InlineNotice tone="error">{formError ?? error}</InlineNotice>
         )}
 
         {activeTab === "todos" ? (

@@ -248,7 +248,7 @@ export function Sidebar({
             onNewChat();
             if (isOverlay) onCloseOverlay();
           }}
-          className="w-full flex items-center justify-between h-8 px-2.5 rounded-[6px] bg-surface hover:bg-elevated hover:border-strong border border-hairline text-[12.5px] font-medium text-ink-primary transition-all duration-[150ms] ease-spring active:scale-[0.98] group"
+          className="w-full flex items-center justify-between h-8 px-2.5 rounded-[6px] bg-surface hover:bg-elevated hover:border-strong border border-hairline text-[12.5px] font-medium text-ink-primary transition-all duration-fast ease-spring active:scale-[0.98] group"
         >
           <span className="flex items-center gap-1.5">
             <Plus
@@ -369,7 +369,7 @@ export function Sidebar({
                   if (isOverlay) onCloseOverlay();
                 }}
                 className={cn(
-                  "group relative flex items-center justify-between gap-1.5 px-2.5 py-2 rounded-[6px] cursor-pointer transition-all duration-[140ms] ease-spring active:scale-[0.99] border",
+                  "group relative flex items-center justify-between gap-1.5 px-2.5 py-2 rounded-[6px] cursor-pointer transition-all duration-fast ease-spring active:scale-[0.99] border",
                   isActive
                     ? "bg-elevated border-hairline border-l-2 border-l-accent-warm text-ink-primary"
                     : "bg-transparent border-transparent text-ink-secondary hover:bg-subtle hover:text-ink-primary",
@@ -696,7 +696,7 @@ export function Sidebar({
           sidebarContainerRef.current = node;
         }}
         className={cn(
-          "fixed inset-x-0 top-[52px] bottom-0 z-40 flex transition-opacity duration-[200ms] ease-apple-out",
+          "fixed inset-x-0 top-[52px] bottom-0 z-40 flex transition-opacity duration-base ease-apple-out",
           side === "right" ? "justify-end" : "justify-start",
           open
             ? "opacity-100 pointer-events-auto"
@@ -711,7 +711,7 @@ export function Sidebar({
         />
         <aside
           className={cn(
-            "relative z-10 h-full w-[264px] max-sm:w-full shadow-popover transition-transform duration-[240ms] ease-spring",
+            "relative z-10 h-full w-[264px] max-sm:w-full shadow-popover transition-transform duration-panel ease-spring",
             open
               ? "translate-x-0"
               : side === "right"
@@ -731,13 +731,13 @@ export function Sidebar({
       aria-hidden={!open}
       {...(!open ? { inert: "" } : {})}
       className={cn(
-        "shrink-0 h-full overflow-hidden transition-[width,opacity] duration-[240ms] ease-spring",
+        "shrink-0 h-full overflow-hidden transition-[width,opacity] duration-panel ease-spring",
         open ? "w-[264px] opacity-100" : "w-0 opacity-0 pointer-events-none",
       )}
     >
       <div
         className={cn(
-          "w-[264px] h-full transition-transform duration-[240ms] ease-spring",
+          "w-[264px] h-full transition-transform duration-panel ease-spring",
           open
             ? "translate-x-0"
             : side === "right"

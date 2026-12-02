@@ -33,6 +33,7 @@ const ui = await bundleHarness(outDir, "audit", [
   'export { BrowserPane } from "@/features/browser/BrowserPane";',
   'export { LiveStudioPane } from "@/features/preview/LiveStudioPane";',
   'export { Sidebar } from "@/features/sidebar/Sidebar";',
+  'export { InlineNotice } from "@/ui/primitives";',
 ], { liveZustand: true });
 const h = React.createElement;
 const en = ui.createTranslator("en");
@@ -342,4 +343,24 @@ test("[UI-Audit-9] the System budget command selects its real drawer, pending ap
   assert.equal(icns.subarray(0, 4).toString("ascii"), "icns");
   assert.equal(ico.readUInt16LE(2), 1);
   assert.deepEqual(ico, favicon);
+});
+
+test("[GOV-016] InlineNotice derives its live-region role and palette from the tone", () => {
+  const success = renderToStaticMarkup(h(ui.InlineNotice, { tone: "success" }, "Saved schedule"));
+  const failure = renderToStaticMarkup(h(ui.InlineNotice, { tone: "error" }, "Could not save"));
+  assert.match(success, /^<div role="status"/);
+  assert.match(success, /border-accent-emerald\/35/);
+  assert.match(success, /text-accent-emerald/);
+  assert.doesNotMatch(success, /accent-rose/);
+  assert.match(success, /<span>Saved schedule<\/span>/);
+  assert.match(failure, /^<div role="alert"/);
+  assert.match(failure, /border-accent-rose\/35/);
+  assert.match(failure, /text-accent-rose/);
+  assert.doesNotMatch(failure, /accent-emerald/);
+  assert.match(failure, /<span>Could not save<\/span>/);
+  // Each tone carries exactly one decorative icon ahead of the message.
+  for (const html of [success, failure]) {
+    assert.equal(html.match(/<svg/g)?.length, 1);
+    assert.ok(html.indexOf("<svg") < html.indexOf("<span>"));
+  }
 });

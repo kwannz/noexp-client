@@ -1,8 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  AlertTriangle,
   CalendarClock,
-  Check,
   ChevronDown,
   ChevronRight,
   Clock,
@@ -19,7 +17,7 @@ import { SPECIALIST_ROLE_IDS } from "@/core/delegateRoles";
 import { useI18n, type TranslationKey } from "@/core/i18n";
 import { normalizeEntityTag } from "@/core/skillHelpers";
 import { isImeComposing } from "@/ui/ime";
-import { Badge, Button, Drawer, Switch } from "@/ui/primitives";
+import { Badge, Button, Drawer, Switch, InlineNotice } from "@/ui/primitives";
 import {
   createBlankScheduleJob,
   CRON_PRESETS,
@@ -216,23 +214,11 @@ export function SchedulesDrawer({
         </div>
 
         {noticeText && (
-          <div
-            role="status"
-            className="flex items-center gap-2 rounded-xl border border-accent-emerald/35 bg-[var(--accent-emerald-soft)] px-3 py-2 text-xs text-accent-emerald"
-          >
-            <Check className="h-3.5 w-3.5 shrink-0" />
-            <span>{noticeText}</span>
-          </div>
+          <InlineNotice tone="success">{noticeText}</InlineNotice>
         )}
 
         {(error || formError) && (
-          <div
-            role="alert"
-            className="flex items-start gap-2 rounded-xl border border-accent-rose/35 bg-[var(--accent-rose-soft)] px-3 py-2 text-xs text-accent-rose"
-          >
-            <AlertTriangle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
-            <span>{formError ?? error}</span>
-          </div>
+          <InlineNotice tone="error">{formError ?? error}</InlineNotice>
         )}
 
         {editingJob ? (
