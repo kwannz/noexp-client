@@ -7,6 +7,7 @@ import { build } from "vite";
 import { startServer } from "../bench/lib/server.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { chromiumExecutable, startTestChromium, until } from "./helpers/chromium.mjs";
+import { cleanupResources } from "./helpers/cleanup.mjs";
 
 const DIALOG = "[role=dialog][aria-label=Workspace]";
 
@@ -44,6 +45,7 @@ async function withPicker(t, prefix, body) {
   if (!executable) return t.skip("Requires a separate test Chromium profile; set NOEXP_TEST_CHROMIUM_BIN");
   const dir = await mkdtemp(path.join(tmpdir(), prefix));
   let server, browser;
+  let bodyError;
   try {
     const target = path.join(dir, "typed target");
     await mkdir(path.join(target, "only-in-target"), { recursive: true });
@@ -84,10 +86,14 @@ async function withPicker(t, prefix, body) {
     await page.call("Input.insertText", { text: target });
     assert.equal(await field(), target);
     await body({ page, hold, click, field, listingShows, loading, target, canonical: await realpath(target) });
+  } catch (error) {
+    bodyError = error;
   } finally {
-    await browser?.stop();
-    await server?.stop();
-    await rm(dir, { recursive: true, force: true });
+    await cleanupResources([
+      () => browser?.stop(),
+      () => server?.stop(),
+      () => rm(dir, { recursive: true, force: true }),
+    ], bodyError);
   }
 }
 

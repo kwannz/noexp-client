@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { build } from "vite";
 import { chromiumExecutable, startTestChromium, until } from "./helpers/chromium.mjs";
+import { cleanupResources } from "./helpers/cleanup.mjs";
 
 test("[NC-CL-09-LAN-01] group controls mount and generate real random IDs on ordinary LAN HTTP", { timeout: 30_000 }, async (t) => {
   const binary = chromiumExecutable();
@@ -33,7 +34,7 @@ test("[NC-CL-09-LAN-01] group controls mount and generate real random IDs on ord
     if (req.url === "/app.js") { res.writeHead(200, { "content-type": "text/javascript" }); res.end(script); }
     else { res.writeHead(200, { "content-type": "text/html" }); res.end('<!doctype html><div id="root"></div><script src="/app.js"></script>'); }
   });
-  let browser;
+  let browser, bodyError;
   await new Promise(resolve => server.listen(0, host, resolve));
   try {
     browser = await startTestChromium(binary, path.join(dir, "chromium"));
@@ -52,11 +53,14 @@ test("[NC-CL-09-LAN-01] group controls mount and generate real random IDs on ord
     assert.equal(new Set(ids.map(({ step }) => step)).size, ids.length);
     assert.ok(ids.every(({ terminal }) => /^term-[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/.test(terminal)));
     assert.ok(ids.every(({ step }) => /^step-[\da-f]{8}$/.test(step)));
+  } catch (error) {
+    bodyError = error;
   } finally {
-    const stopped = await Promise.allSettled([browser?.stop()]);
-    await new Promise(resolve => { server.closeAllConnections(); server.close(resolve); });
-    const removed = await Promise.allSettled([rm(dir, { recursive: true, force: true }), rm(entryDir, { recursive: true, force: true })]);
-    const errors = [...stopped, ...removed].filter(result => result.status === "rejected").map(result => result.reason);
-    if (errors.length) throw new AggregateError(errors, "The LAN browser test could not clean up");
+    await cleanupResources([
+      () => browser?.stop(),
+      () => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }),
+      () => rm(dir, { recursive: true, force: true }),
+      () => rm(entryDir, { recursive: true, force: true }),
+    ], bodyError);
   }
 });

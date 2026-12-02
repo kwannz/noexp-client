@@ -8,6 +8,7 @@ import { build } from "vite";
 import { startServer } from "../bench/lib/server.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { chromiumExecutable, startTestChromium } from "./helpers/chromium.mjs";
+import { cleanupResources } from "./helpers/cleanup.mjs";
 
 const HARNESS_DIR = path.resolve(".test-cache/ws01-init-git");
 
@@ -77,6 +78,7 @@ test("[WS-01] the review and file panels both initialize Git through the one wor
   if (!chromium) return t.skip("Requires Chromium; set NOEXP_TEST_CHROMIUM_BIN");
   const dir = await mkdtemp(path.join(tmpdir(), "noexp-ws01-init-git-"));
   let server, browser;
+  let bodyError;
   try {
     const reviewed = path.join(dir, "reviewed");
     const filed = path.join(dir, "filed");
@@ -126,9 +128,13 @@ test("[WS-01] the review and file panels both initialize Git through the one wor
     assert.ok((await stat(path.join(filed, ".git"))).isDirectory(), "Git really initialized the second folder");
 
     assert.deepEqual(await page.evaluate("window.calls"), [ids.review, ids.files], "both panels used the one action");
+  } catch (error) {
+    bodyError = error;
   } finally {
-    await browser?.stop();
-    if (server?.isRunning()) await server.stop();
-    await rm(dir, { recursive: true, force: true });
+    await cleanupResources([
+      () => browser?.stop(),
+      () => server?.isRunning() ? server.stop() : undefined,
+      () => rm(dir, { recursive: true, force: true }),
+    ], bodyError);
   }
 });

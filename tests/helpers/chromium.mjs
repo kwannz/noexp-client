@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { once } from "node:events";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { cleanupResources } from "./cleanup.mjs";
 
 export function chromiumExecutable() {
   const explicit = process.env.NOEXP_TEST_CHROMIUM_BIN;
@@ -34,15 +34,17 @@ export async function startTestChromium(binary, profile) {
   function stop() {
     if (stopping) return stopping;
     stopping = (async () => {
-      let forced = false, shutdownError = null;
+      let forced = false, shutdownError = null, closeRequested = false;
       let owned = [];
       const killErrors = [];
       const kill = setTimeout(() => {
-        forced = true;
-        child.kill("SIGKILL");
+        if (child.exitCode === null && child.signalCode === null) {
+          forced = true;
+          child.kill("SIGKILL");
+        }
         // These IDs came from this isolated browser, never a machine-wide name match.
         for (const pid of owned.filter((pid) => pid !== child.pid)) {
-          try { globalThis.process.kill(pid, "SIGKILL"); }
+          try { globalThis.process.kill(pid, "SIGKILL"); forced = true; }
           catch (error) { if (error.code !== "ESRCH") killErrors.push(error); }
         }
       }, 5000);
@@ -52,13 +54,19 @@ export async function startTestChromium(binary, profile) {
             try {
               owned = (await control.call("SystemInfo.getProcessInfo")).processInfo.map(({ id }) => id);
               // Chrome coordinates renderer/network/cache shutdown before its main process exits.
+              closeRequested = true;
               await control.call("Browser.close");
             } catch (error) {
               shutdownError = error;
-              child.kill("SIGTERM");
+              // Browser.close may close its socket before its reply reaches us. The process
+              // exit below is authoritative; a rejected command still remains an error.
+              if (error.code !== "CDP_CONNECTION_CLOSED") child.kill("SIGTERM");
             }
           } else child.kill("SIGTERM");
         }
+        // Release our debugger connections after requesting browser shutdown; Chrome may
+        // still be finishing those sessions while its subprocesses are exiting.
+        for (const socket of sockets) socket.close();
         const result = await closed;
         const deadline = Date.now() + 5000;
         const alive = (pid) => {
@@ -70,8 +78,9 @@ export async function startTestChromium(binary, profile) {
           await delay(20);
         }
         if (killErrors.length) throw new AggregateError(killErrors, "Chromium child processes could not be stopped");
-        if (shutdownError) throw new Error("Chromium rejected graceful shutdown", { cause: shutdownError });
         assert.equal(forced, false, "Chromium required a forced shutdown");
+        assert.ok(result.code === 0 && result.signal === null, `Chromium exited abnormally: ${JSON.stringify(result)}`);
+        if (shutdownError && !(closeRequested && shutdownError.code === "CDP_CONNECTION_CLOSED")) throw new Error("Chromium rejected graceful shutdown", { cause: shutdownError });
         return result;
       } finally {
         clearTimeout(kill);
@@ -90,25 +99,46 @@ export async function startTestChromium(binary, profile) {
     async function connect(endpoint) {
       const socket = new WebSocket(endpoint);
       sockets.push(socket);
-      await once(socket, "open");
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => finish(new Error("Chromium connection timed out")), 10_000);
+        const opened = () => finish();
+        const failed = () => finish(new Error("Chromium connection did not open"));
+        function finish(error) {
+          clearTimeout(timer);
+          socket.removeEventListener("open", opened);
+          socket.removeEventListener("error", failed);
+          socket.removeEventListener("close", failed);
+          if (error) reject(error); else resolve();
+        }
+        socket.addEventListener("open", opened);
+        socket.addEventListener("error", failed);
+        socket.addEventListener("close", failed);
+      });
       let next = 0;
       function call(method, params = {}) {
         const id = ++next;
         return new Promise((resolve, reject) => {
-          const timer = setTimeout(() => {
+          const timer = setTimeout(() => finish(new Error(`Chromium ${method} timed out`)), 10_000);
+          const disconnected = () => finish(Object.assign(new Error(`Chromium ${method} connection closed`), { code: "CDP_CONNECTION_CLOSED" }));
+          function finish(error, result) {
+            clearTimeout(timer);
             socket.removeEventListener("message", receive);
-            reject(new Error(`Chromium ${method} timed out`));
-          }, 10_000);
+            socket.removeEventListener("close", disconnected);
+            socket.removeEventListener("error", disconnected);
+            if (error) reject(error); else resolve(result);
+          }
           function receive({ data }) {
             const message = JSON.parse(data);
             if (message.id !== id) return;
-            clearTimeout(timer);
-            socket.removeEventListener("message", receive);
-            if (message.error) reject(new Error(message.error.message));
-            else resolve(message.result);
+            if (message.error) finish(new Error(message.error.message));
+            else finish(null, message.result);
           }
           socket.addEventListener("message", receive);
-          socket.send(JSON.stringify({ id, method, params }));
+          socket.addEventListener("close", disconnected);
+          socket.addEventListener("error", disconnected);
+          if (socket.readyState !== WebSocket.OPEN) { disconnected(); return; }
+          try { socket.send(JSON.stringify({ id, method, params })); }
+          catch (error) { finish(error); }
         });
       }
       async function evaluate(expression) {
@@ -133,8 +163,7 @@ export async function startTestChromium(binary, profile) {
     }
     return { open, stop };
   } catch (err) {
-    await stop();
-    throw err;
+    await cleanupResources([stop], err);
   }
 }
 

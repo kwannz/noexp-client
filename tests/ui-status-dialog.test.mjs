@@ -10,6 +10,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "vite";
 import { bundleHarness } from "./helpers/ssr.mjs";
 import { chromiumExecutable, startTestChromium } from "./helpers/chromium.mjs";
+import { cleanupResources } from "./helpers/cleanup.mjs";
 
 const OUT_DIR = path.resolve(".test-cache/gov026-status-dialog");
 
@@ -147,6 +148,7 @@ test("[GOV-026] a Dialog without onClose ignores Escape and backdrop clicks in a
   if (!chromium) return t.skip("Requires Chromium; set NOEXP_TEST_CHROMIUM_BIN");
   const dir = await mkdtemp(path.join(tmpdir(), "noexp-dialog-"));
   let browser;
+  let bodyError;
   try {
     const url = await bundleBrowserHarness(dir);
     browser = await startTestChromium(chromium, path.join(dir, "chromium"));
@@ -188,8 +190,12 @@ test("[GOV-026] a Dialog without onClose ignores Escape and backdrop clicks in a
     }
     await delay(50);
     assert.equal(await page.evaluate("window.closes"), 2, "a backdrop click dismisses a dialog with onClose");
+  } catch (error) {
+    bodyError = error;
   } finally {
-    await browser?.stop();
-    await rm(dir, { recursive: true, force: true });
+    await cleanupResources([
+      () => browser?.stop(),
+      () => rm(dir, { recursive: true, force: true }),
+    ], bodyError);
   }
 });

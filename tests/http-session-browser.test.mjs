@@ -6,6 +6,7 @@ import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { startServer } from "../bench/lib/server.mjs";
 import { chromiumExecutable, startTestChromium } from "./helpers/chromium.mjs";
+import { cleanupResources } from "./helpers/cleanup.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 
 test("[HTTP shell] two local ports keep independent automatically issued sessions after logout", { timeout: 90_000 }, async (t) => {
@@ -15,6 +16,7 @@ test("[HTTP shell] two local ports keep independent automatically issued session
   const dir = await mkdtemp(path.join(tmpdir(), "noexp-session-ports-"));
   const servers = [];
   let browser;
+  let bodyError;
   try {
     const distDir = path.join(dir, "dist");
     await mkdir(distDir);
@@ -46,9 +48,13 @@ test("[HTTP shell] two local ports keep independent automatically issued session
     assert.equal(await a(logout), 200);
     assert.equal(await a(command), 401, "The logged-out session's cookie no longer authorizes commands");
     assert.equal(await b(command), 200, "Logging out of the first port must preserve the other browser session");
+  } catch (error) {
+    bodyError = error;
   } finally {
-    await browser?.stop();
-    await Promise.all(servers.map((server) => server.stop()));
-    await rm(dir, { recursive: true, force: true });
+    await cleanupResources([
+      () => browser?.stop(),
+      ...servers.map(server => () => server.stop()),
+      () => rm(dir, { recursive: true, force: true }),
+    ], bodyError);
   }
 });

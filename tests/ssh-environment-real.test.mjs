@@ -19,6 +19,7 @@ import { startServer } from "../bench/lib/server.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { bundleHarness } from "./helpers/ssr.mjs";
 import { chromiumExecutable, startTestChromium } from "./helpers/chromium.mjs";
+import { cleanupResources } from "./helpers/cleanup.mjs";
 import { LOOPBACK_ALIAS, fingerprintOf, freePort, sshdAvailable, startLocalSshd } from "./helpers/localSshd.mjs";
 
 async function until(check, description, timeout = 15000) {
@@ -359,6 +360,7 @@ test("[SSH-01-UI] at 390px the real app switches a conversation to an SSH host a
   const dir = await mkdtemp(path.join(tmpdir(), "noexp-ssh-env-ui-"));
   const home = path.join(dir, "home");
   let server, sshd, browser;
+  let bodyError;
   try {
     sshd = await startLocalSshd(path.join(dir, "sshd"), home);
     const project = path.join(dir, "remote project");
@@ -509,10 +511,14 @@ test("[SSH-01-UI] at 390px the real app switches a conversation to an SSH host a
     await until(() => page.evaluate('[...document.querySelectorAll("[data-testid=environment-popover] button")].some((b) => b.textContent.includes("noexp-loopback") && b.textContent.includes("Stopped"))'),
       "the released host is listed as Stopped");
     assert.equal(await page.evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
+  } catch (error) {
+    bodyError = error;
   } finally {
-    await browser?.stop();
-    if (server?.isRunning()) await server.stop();
-    await sshd?.stop();
-    await rm(dir, { recursive: true, force: true });
+    await cleanupResources([
+      () => browser?.stop(),
+      () => server?.isRunning() ? server.stop() : undefined,
+      () => sshd?.stop(),
+      () => rm(dir, { recursive: true, force: true }),
+    ], bodyError);
   }
 });

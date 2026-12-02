@@ -15,6 +15,7 @@ import { startServer } from "../bench/lib/server.mjs";
 import { makeWorkspace, plainTurn } from "../bench/lib/tools.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { chromiumExecutable, clickButton, clickElement, holdCommand, pressKey, selectHistoryItem, startTestChromium, until } from "./helpers/chromium.mjs";
+import { cleanupResources } from "./helpers/cleanup.mjs";
 
 const TOOLS = '[data-workspace-region="tools"]';
 const SWITCHER = '[data-testid="narrow-pane-switcher"]';
@@ -28,6 +29,7 @@ test("[UX-01] tool panes: unbound empty state, focus after close and cancel, 390
   const dir = await mkdtemp(path.join(tmpdir(), "noexp-tool-panes-"));
   const gateway = await createGateway();
   let server, client, browser;
+  let bodyError;
   try {
     const distDir = path.join(dir, "dist");
     await build({ logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
@@ -412,11 +414,15 @@ test("[UX-01] tool panes: unbound empty state, focus after close and cancel, 390
       await until(() => visible(notice), "Task A still shows its unseen rollback result after a revert ran in task B");
       assert.notEqual(await noticeText(), revertNotice, "Task A shows its own rollback result, not task B's revert result");
     });
+  } catch (error) {
+    bodyError = error;
   } finally {
-    await browser?.stop();
-    client?.close();
-    await server?.stop();
-    await gateway.close();
-    await rm(dir, { recursive: true, force: true });
+    await cleanupResources([
+      () => browser?.stop(),
+      () => client?.close(),
+      () => server?.stop(),
+      () => gateway.close(),
+      () => rm(dir, { recursive: true, force: true }),
+    ], bodyError);
   }
 });

@@ -23,6 +23,16 @@
 | ACCT-01 | ACCT-PLAN-01、ACCT-LIVE-01、[ACCT-BAL-01](#acct-bal-01)、[STO-DOC-01](#sto-doc-01)、[EXT-OPEN-01](#ext-open-01)、[NC-CL-05-CALLBACK](#nc-cl-05-callback)、[NC-CL-06](#nc-cl-06)、[NC-CL-07/08](#nc-cl-07-08)、[NC-CL-09](#nc-cl-09)、[NC-CL-10](#nc-cl-10)，NOEXP 账户登录、设备 Key、内测额度、余额与充值 |
 | GATE-01 | 完整静态检查、完整测试、非 quick strict 基准、双端真机与本地整合 |
 
+<a id="nc-cl-10-browser-02"></a>
+
+### NC-CL-10-BROWSER-02（GATE-01）：调试连接先释放，清理错误不再遗留测试服务
+
+NC-CL-10 全量复跑暴露上一轮浏览器清理的不完整边界：`Browser.close` 的连接先关闭时，CDP 调用仍等 10 秒超时；`finally` 先等待浏览器的写法会在该错误后跳过 server/gateway/sshd 清理，测试进程因此一直存活。独立四文件并行也复现侧聊草稿用例无 Chrome 但仍遗留真实 server。补充进程采样同时发现另一条真实失败：5 秒关机期限到达时 Chrome 主进程与 utility 仍运行、部分 renderer 已为 zombie，不能简单把进程存在全部忽略或延长超时。
+
+修复统一 Chromium helper：所有 CDP 调用在连接关闭时立即拒绝并移除计时器和监听器；发出 `Browser.close` 后先释放测试持有的调试连接，再等待主进程及记录的所属进程退出。仅当关机请求已发出、错误明确为连接关闭且主进程正常退出、没有强停时接受完成；显式协议拒绝、异常退出与强停继续失败。强停计时器不会把已经退出的主进程误记为强停。保留 5 秒期限，没有用重试删除目录或扩大超时掩盖问题。
+
+新增测试公共 `cleanupResources`，逐项释放资源并汇总测试体与清理错误；所有 Chromium 调用方迁移，浏览器失败不再跳过真实后端、网关、本机 sshd 与目录释放。真实在途 `Runtime.evaluate` 回归先失败为 10 秒超时，修复后在关闭连接时拒绝；真实文件系统释放错误回归先留下 HTTP server，修复后仍报告原错误并完整释放。另以真实 `Browser.crash` 确认异常退出仍失败，并保留缓存立即删除及第二个浏览器不受影响的回归。四文件并行在调试连接释放前有 4 项强停失败，修复后 20/20 通过；随后扩展到 13 个文件的真实应用/服务/SSH/浏览器并行回归 71/71 通过、0 跳过并正常结束，另 dialog/motion-presence/LAN 组 12/12 通过。全量门禁由集成树继续执行。仅 macOS 本机 Chromium 实测，未宣称其他系统已验证。
+
 <a id="nc-cl-09-lan-01"></a>
 
 ### NC-CL-09-LAN-01（UX-01、GATE-01）：普通 HTTP 局域网页面的随机 ID 不依赖安全上下文

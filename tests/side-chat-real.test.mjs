@@ -11,6 +11,7 @@ import { BENCH_MODEL, createGateway } from "../bench/lib/gateway.mjs";
 import { startServer } from "../bench/lib/server.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { chromiumExecutable, clickButton, historyItemPoint, pressKey, selectHistoryItem, startTestChromium, until } from "./helpers/chromium.mjs";
+import { cleanupResources } from "./helpers/cleanup.mjs";
 
 
 // The sandbox has an opaque origin. Read its rendered document through the real frame's CDP target.
@@ -49,6 +50,7 @@ test("[SIDE-01] two chat panes keep their drafts and runs, queue an explicit ret
   const dir = await mkdtemp(path.join(tmpdir(), "noexp-side-chat-"));
   const gateway = await createGateway();
   let server, client, browser;
+  let bodyError;
   try {
     const binary = serverBinary().path;
     const distDir = path.join(dir, "dist");
@@ -550,11 +552,15 @@ test("[SIDE-01] two chat panes keep their drafts and runs, queue an explicit ret
       }
     });
 
+  } catch (error) {
+    bodyError = error;
   } finally {
-    await browser?.stop();
-    client?.close();
-    await server?.stop();
-    await gateway.close();
-    await rm(dir, { recursive: true, force: true });
+    await cleanupResources([
+      () => browser?.stop(),
+      () => client?.close(),
+      () => server?.stop(),
+      () => gateway.close(),
+      () => rm(dir, { recursive: true, force: true }),
+    ], bodyError);
   }
 });

@@ -10,6 +10,7 @@ import { BENCH_MODEL, createGateway } from "../bench/lib/gateway.mjs";
 import { startServer } from "../bench/lib/server.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { chromiumExecutable, startTestChromium } from "./helpers/chromium.mjs";
+import { cleanupResources } from "./helpers/cleanup.mjs";
 
 async function until(check, description, timeout = 15000) {
   const deadline = Date.now() + timeout;
@@ -31,6 +32,7 @@ async function withApp(t, prefix, body) {
   const dir = await mkdtemp(path.join(tmpdir(), prefix));
   const gateway = await createGateway();
   let server, client, browser;
+  let bodyError;
   try {
     const distDir = path.join(dir, "dist");
     await build({ logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
@@ -67,12 +69,16 @@ async function withApp(t, prefix, body) {
     await page.call("Page.navigate", { url: server.baseUrl });
     await ready();
     await body({ page, client, parent, textIn, clickButton, type, ready, stored });
+  } catch (error) {
+    bodyError = error;
   } finally {
-    client?.close();
-    await browser?.stop();
-    await server?.stop();
-    await gateway.close();
-    await rm(dir, { recursive: true, force: true });
+    await cleanupResources([
+      () => client?.close(),
+      () => browser?.stop(),
+      () => server?.stop(),
+      () => gateway.close(),
+      () => rm(dir, { recursive: true, force: true }),
+    ], bodyError);
   }
 }
 

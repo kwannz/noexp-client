@@ -5,6 +5,29 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { chromiumExecutable, startTestChromium } from "./helpers/chromium.mjs";
+import { cleanupResources } from "./helpers/cleanup.mjs";
+
+test("[NC-CL-10] a real browser shutdown rejects unfinished CDP calls when their socket closes", { timeout: 30_000 }, async (t) => {
+  const binary = chromiumExecutable();
+  if (!binary) return t.skip("Requires Chromium; set NOEXP_TEST_CHROMIUM_BIN");
+  const dir = await mkdtemp(path.join(tmpdir(), "noexp-chromium-pending-"));
+  let browser;
+  let bodyError;
+  try {
+    browser = await startTestChromium(binary, dir);
+    const page = await browser.open("about:blank");
+    const waiting = page.evaluate("new Promise(() => {})").catch(error => error);
+    await browser.stop();
+    assert.match((await waiting).message, /connection closed/, "the pending call must fail when Chrome closes, not after its command timeout");
+  } catch (error) {
+    bodyError = error;
+  } finally {
+    await cleanupResources([
+      () => browser?.stop(),
+      () => rm(dir, { recursive: true, force: true }),
+    ], bodyError);
+  }
+});
 
 test("[NC-CL-10] isolated Chromium shutdown is shared and finishes before its cache directory is removed", { timeout: 30_000 }, async (t) => {
   const binary = chromiumExecutable();
@@ -16,7 +39,7 @@ test("[NC-CL-10] isolated Chromium shutdown is shared and finishes before its ca
     res.end(Buffer.alloc(256 * 1024, "x"));
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
-  let closing, survivor;
+  let closing, survivor, bodyError;
   try {
     closing = await startTestChromium(binary, path.join(root, "closing"));
     survivor = await startTestChromium(binary, path.join(root, "survivor"));
@@ -29,11 +52,35 @@ test("[NC-CL-10] isolated Chromium shutdown is shared and finishes before its ca
     assert.equal(first, second, "concurrent cleanup callers must join the same shutdown");
     await rm(path.join(root, "closing"), { recursive: true });
     assert.equal(await other.evaluate("2 + 3"), 5, "shutting down one isolated profile must not stop another browser");
+  } catch (error) {
+    bodyError = error;
   } finally {
-    const stopped = await Promise.allSettled([closing?.stop(), survivor?.stop()]);
-    await new Promise(resolve => { server.closeAllConnections(); server.close(resolve); });
-    const removed = await Promise.allSettled([rm(root, { recursive: true, force: true })]);
-    const errors = [...stopped, ...removed].filter(result => result.status === "rejected").map(result => result.reason);
-    if (errors.length) throw new AggregateError(errors, "The isolated browser test could not clean up");
+    await cleanupResources([
+      () => closing?.stop(),
+      () => survivor?.stop(),
+      () => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }),
+      () => rm(root, { recursive: true, force: true }),
+    ], bodyError);
+  }
+});
+
+test("[NC-CL-10] an actual browser crash remains a shutdown failure", { timeout: 30_000 }, async (t) => {
+  const binary = chromiumExecutable();
+  if (!binary) return t.skip("Requires Chromium; set NOEXP_TEST_CHROMIUM_BIN");
+  const dir = await mkdtemp(path.join(tmpdir(), "noexp-chromium-crash-"));
+  let browser, bodyError;
+  try {
+    browser = await startTestChromium(binary, dir);
+    const page = await browser.open("about:blank");
+    await assert.rejects(page.call("Browser.crash"), /connection closed/);
+    await assert.rejects(browser.stop(), /Chromium exited abnormally/);
+    browser = null; // stop has already completed resource cleanup and reported the real crash.
+  } catch (error) {
+    bodyError = error;
+  } finally {
+    await cleanupResources([
+      () => browser?.stop(),
+      () => rm(dir, { recursive: true, force: true }),
+    ], bodyError);
   }
 });

@@ -7,6 +7,7 @@ import { build } from "vite";
 import { startServer } from "../bench/lib/server.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { chromiumExecutable, startTestChromium } from "./helpers/chromium.mjs";
+import { cleanupResources } from "./helpers/cleanup.mjs";
 
 const outDir = path.resolve(".test-cache-preview-external-script");
 
@@ -21,6 +22,7 @@ test("[PREVIEW-CDN-01] the preview sandbox allows https scripts and reports one 
   if (!executable) return t.skip("Requires a separate test Chromium profile; set NOEXP_TEST_CHROMIUM_BIN");
   const dir = await mkdtemp(path.join(tmpdir(), "noexp-preview-cdn-"));
   let server, browser;
+  let bodyError;
   try {
     await build({
       configFile: false, logLevel: "silent", resolve: { alias: { "@": path.resolve("src") } },
@@ -66,9 +68,13 @@ test("[PREVIEW-CDN-01] the preview sandbox allows https scripts and reports one 
     assert.ok(aboutScript.every((m) => !/security policy/i.test(m)),
       `an https script must be allowed by the sandbox policy and fail only at load time; got ${JSON.stringify(aboutScript)}`);
     assert.ok(aboutScript.some((m) => /failed to load/i.test(m)), `expected a load failure report; got ${JSON.stringify(aboutScript)}`);
+  } catch (error) {
+    bodyError = error;
   } finally {
-    await browser?.stop();
-    await server?.stop();
-    await rm(dir, { recursive: true, force: true });
+    await cleanupResources([
+      () => browser?.stop(),
+      () => server?.stop(),
+      () => rm(dir, { recursive: true, force: true }),
+    ], bodyError);
   }
 });

@@ -12,6 +12,7 @@ import postcss from "postcss";
 import tailwindcss from "tailwindcss";
 import { build } from "vite";
 import { chromiumExecutable, startTestChromium } from "./helpers/chromium.mjs";
+import { cleanupResources } from "./helpers/cleanup.mjs";
 
 const OUT_DIR = path.resolve(".test-cache/motion-presence-browser");
 
@@ -99,6 +100,7 @@ async function withPage(t, run) {
   if (!chromium) return t.skip("Requires Chromium; set NOEXP_TEST_CHROMIUM_BIN");
   const dir = await mkdtemp(path.join(tmpdir(), "noexp-motion-"));
   let browser;
+  let bodyError;
   try {
     const url = await buildPage(dir);
     browser = await startTestChromium(chromium, path.join(dir, "chromium"));
@@ -134,9 +136,13 @@ async function withPage(t, run) {
     await until(`!!document.getElementById("trigger")`, "the harness must render");
     await run({ page, until, click, escape, reducedMotion });
     assert.deepEqual(errors, [], "the page must not throw");
+  } catch (error) {
+    bodyError = error;
   } finally {
-    await browser?.stop();
-    await rm(dir, { recursive: true, force: true });
+    await cleanupResources([
+      () => browser?.stop(),
+      () => rm(dir, { recursive: true, force: true }),
+    ], bodyError);
   }
 }
 
