@@ -661,6 +661,7 @@ export const enExt = {
   "fanout.interruptedBanner": "Comparison was interrupted by restart. Inspect partial results or discard all temporary branches.",
   "fanout.emptySession": "No active parallel comparison.",
   "fanout.loadFailed": "Could not read this task's parallel comparison: {reason}",
+  "fanout.lateActionFailed": "A merge or discard of this comparison failed after you left this task: {reason}",
   "fanout.retry": "Retry",
   "fanout.discardedNotice": "The comparison was discarded. Running agents were stopped and their temporary branches removed.",
   "fanout.keepsRunning": "Agents keep running if you close this window. Follow them in Review.",

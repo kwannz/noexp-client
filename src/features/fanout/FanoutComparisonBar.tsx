@@ -108,6 +108,7 @@ export function FanoutComparisonBar({
   const selectedBranchId = useFanoutStore((s) => s.selectedBranchId);
   const mutating = useFanoutStore((s) => s.mutating);
   const error = useFanoutStore((s) => s.error);
+  const lateError = useFanoutStore((s) => s.lateError);
   const loadForConversation = useFanoutStore((s) => s.loadForConversation);
   const refreshSession = useFanoutStore((s) => s.refreshSession);
   const selectBranch = useFanoutStore((s) => s.selectBranch);
@@ -175,12 +176,20 @@ export function FanoutComparisonBar({
   }, [outcome, owned, session]);
 
   if (!owned) return null;
+  // A merge or discard that failed while another task was shown is reported here, beside any read failure.
+  const lateAlert = lateError ? (
+    <div role="alert" data-testid="fanout-late-error" className="flex items-start gap-2 text-accent-rose">
+      <XCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+      <span className="min-w-0 flex-1 break-words">{t("fanout.lateActionFailed", { reason: lateError })}</span>
+    </div>
+  ) : null;
   if (!session) {
     // Empty is the only state with nothing to say: no comparison, no failure, nothing running.
-    if (!error && !outcome && !starting) return null;
+    if (!error && !lateError && !outcome && !starting) return null;
     return (
       <section data-testid="fanout-comparison-bar"
         className={cn("flex flex-col gap-2 rounded-xl border border-hairline bg-surface/95 p-3 text-xs", className)}>
+        {lateAlert}
         {error ? (
           <div role="alert" className="flex flex-wrap items-center gap-2 text-accent-rose">
             <XCircle className="h-3.5 w-3.5 shrink-0" />
@@ -195,7 +204,7 @@ export function FanoutComparisonBar({
             <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
             <span>{t("fanout.starting")}</span>
           </div>
-        ) : (
+        ) : !outcome ? null : (
           <div ref={outcomeRef} role="status" tabIndex={-1} className="flex items-center gap-2 text-ink-secondary focus:outline-none">
             <Trash2 className="h-3.5 w-3.5 shrink-0" />
             <span>{t("fanout.discardedNotice")}</span>
@@ -416,6 +425,7 @@ export function FanoutComparisonBar({
         </div>
       )}
 
+      {lateAlert}
       {error && (
         <div role="alert" className="flex items-start gap-2 rounded-lg border border-accent-rose/40 bg-accent-rose/10 px-2.5 py-1.5 text-[11.5px] text-accent-rose">
           <XCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />

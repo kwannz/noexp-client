@@ -40,6 +40,9 @@ test("[UX-01] tool panes: unbound empty state, focus after close and cancel, 390
     const bound = await client.command("create_conversation", { title: "Bound task", activeModel: BENCH_MODEL });
     const repo = makeWorkspace(dir, "repo", { "notes.txt": "fanout fixture\n" });
     await client.command("bind_workspace", { conversationId: bound.id, workspaceRoot: repo });
+    // A second bound task with its own comparison, so two tasks can each have a late merge or discard.
+    const second = await client.command("create_conversation", { title: "Second fanout task", activeModel: BENCH_MODEL });
+    await client.command("bind_workspace", { conversationId: second.id, workspaceRoot: makeWorkspace(dir, "repo-second", { "notes.txt": "second fixture\n" }) });
     // Two more bound tasks for Review: the first gets a real turn checkpoint, the second its own change.
     const reviewA = await client.command("create_conversation", { title: "Review task A", activeModel: BENCH_MODEL });
     const reviewB = await client.command("create_conversation", { title: "Review task B", activeModel: BENCH_MODEL });
@@ -257,6 +260,51 @@ test("[UX-01] tool panes: unbound empty state, focus after close and cancel, 390
       await select(bound.title);
       await until(() => js(`document.querySelector(${JSON.stringify(BAR)})?.textContent.includes("The comparison was discarded")`),
         "The discard outcome is shown when its own task is shown again");
+    });
+
+    await t.test("late results of two tasks are each kept for their own task, and a late failure survives a failed read", async () => {
+      const reply = () => js(`document.querySelector(${JSON.stringify(BAR)})?.textContent.includes("Candidate reply.")`);
+      // The previous step left the first bound task shown.
+      await launch("[[ux01-fanout-ok]] compare");
+      await until(reply, "The first task's comparison finishes", 20000);
+      const discard = await holdCommand(page, "discard_fanout");
+      await click(BAR, "Discard All");
+      await discard.sent();
+      await select(second.title);
+      await discard.release();
+      await launch("[[ux01-fanout-ok]] compare");
+      await until(reply, "The second task's comparison finishes", 20000);
+      const merge = await holdCommand(page, "merge_fanout_branch");
+      await click(BAR, "Merge Selected");
+      await merge.sent();
+      await select(unbound.title);
+      // The real server discards the second comparison first, so the held merge then really fails.
+      const view = await client.command("get_fanout_session", { conversationId: second.id, sessionId: null });
+      await client.command("discard_fanout", { sessionId: view.sessionId });
+      await merge.release();
+      assert.equal(await visible(BAR), false, "The unbound task shows neither late result");
+      await select(bound.title);
+      await until(() => js(`document.querySelector(${JSON.stringify(BAR)})?.textContent.includes("The comparison was discarded")`),
+        "The first task keeps its discard outcome although the second task's merge finished later");
+      assert.equal(await visible('[data-testid="fanout-late-error"]'), false, "The first task never shows the second task's failure");
+      const late = `document.querySelector('[data-testid="fanout-late-error"]')?.textContent ?? ""`;
+      const database = new DatabaseSync(server.dbPath);
+      try {
+        database.exec("ALTER TABLE fanout_sessions RENAME TO ux01_hidden_fanout_sessions");
+        await select(second.title);
+        await until(() => js(`document.querySelector(${JSON.stringify(BAR)})?.textContent.includes("Could not read this task's parallel comparison")`),
+          "The second task's read fails for real");
+        assert.match(await js(late), /failed after you left this task: .*already 'discarded'/, "The late merge failure is still shown beside the read failure");
+        database.exec("ALTER TABLE ux01_hidden_fanout_sessions RENAME TO fanout_sessions");
+      } finally {
+        database.close();
+      }
+      await click(BAR, "Retry");
+      await until(async () => !(await js(`document.querySelector(${JSON.stringify(BAR)})?.textContent.includes("Could not read")`)), "The retried read succeeds");
+      assert.match(await js(late), /already 'discarded'/, "A successful read does not drop the late failure");
+      await select(bound.title);
+      await select(second.title);
+      assert.equal(await visible(BAR), false, "Once seen and left, the late failure is not reported again");
     });
 
     await t.test("a rollback that finishes after leaving its task reports only in that task", async () => {
