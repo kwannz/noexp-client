@@ -8,10 +8,13 @@
 
 use std::fs;
 
+#[path = "../../../tests/support/process_logging.rs"]
+mod process_logging;
+
 #[test]
 fn dotted_plural_and_run_together_secret_names_never_reach_the_log_file() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let logs_dir = app::init_logging(dir.path()).expect("init real logging");
+    let logs_dir = process_logging::init(dir.path());
 
     tracing::info!(
         access_tokens = "FAKE0PLURAL0tokens",

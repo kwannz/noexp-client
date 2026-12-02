@@ -428,9 +428,8 @@ impl RunEngine {
         }
 
         let input = response_input(&compiled);
-        timings.pre_request_total_ms = PreRequestTimings::elapsed_ms(t_pre_start);
-        timings.record_trace(&trace);
 
+        let checkpoint_started = Instant::now();
         // Read-only members never write, and parallel members would race to checkpoint one workspace.
         if !prepared
             .bot_turn
@@ -448,6 +447,9 @@ impl RunEngine {
             )
             .await;
         }
+        timings.checkpoint_ms = PreRequestTimings::elapsed_ms(checkpoint_started);
+        timings.pre_request_total_ms = PreRequestTimings::elapsed_ms(t_pre_start);
+        timings.record_trace(&trace);
 
         self.run_agent_loop(AgentLoop {
             prepared,

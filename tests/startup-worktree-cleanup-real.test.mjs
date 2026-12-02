@@ -8,6 +8,7 @@ import { build } from "vite";
 import { startServer } from "../bench/lib/server.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { chromiumExecutable, startTestChromium, until } from "./helpers/chromium.mjs";
+import { cleanupResources } from "./helpers/cleanup.mjs";
 
 const NOTICE = "[data-testid=worktree-cleanup-notice]";
 
@@ -22,7 +23,7 @@ test("[INFRA-07b] startup worktree cleanup failures are shown in the app until d
   const chromium = chromiumExecutable();
   if (!chromium) return t.skip("Requires Chromium; set NOEXP_TEST_CHROMIUM_BIN");
   const dir = await mkdtemp(path.join(tmpdir(), "noexp-wt-cleanup-"));
-  let server, browser;
+  let server, browser, bodyError;
   try {
     const repo = path.join(dir, "repo");
     await mkdir(repo);
@@ -97,9 +98,13 @@ test("[INFRA-07b] startup worktree cleanup failures are shown in the app until d
     assert.equal(await page.evaluate(`document.querySelector(${JSON.stringify(NOTICE)}) === null`), true);
     assert.doesNotMatch(git(repo, "worktree", "list", "--porcelain"), /locked-leftover/);
     assert.equal(git(repo, "branch", "--list", "noexp/locked-leftover").trim(), "");
+  } catch (error) {
+    bodyError = error;
   } finally {
-    await browser?.stop();
-    await server?.stop();
-    await rm(dir, { recursive: true, force: true });
+    await cleanupResources([
+      () => browser?.stop(),
+      () => server?.stop(),
+      () => rm(dir, { recursive: true, force: true }),
+    ], bodyError);
   }
 });

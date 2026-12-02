@@ -57,6 +57,8 @@ export const SHARED_ERROR_CODES = new Map([
   ["STO-013", "writing the local secret file failed"],
   ["STO-014", "removing the local secret file failed"],
   ["STO-017", "keychain read more than once"],
+  ["STO-025", "saved key entry written by a newer noexp, left unchanged"],
+  ["STO-026", "saved key entry unreadable, left unchanged"],
   ["STO-031", "persisting terminal history failed"],
   ["TRC-002", "recording a run trace failed"],
   ["TRM-006", "terminal command exited non-zero"],

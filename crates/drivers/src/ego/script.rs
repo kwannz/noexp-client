@@ -1,13 +1,38 @@
 use serde::{Deserialize, Serialize};
 
 use crate::ego::ego_lite::compute_step_timeout_ms;
-use kernel::{AppError, BrowserAction, BrowserProfileInfo};
+use kernel::{AppError, BrowserAction, BrowserProfileInfo, ErrorClass};
 
 pub const DEFAULT_MAX_SNAPSHOT_CHARS: usize = 4_000;
 pub(crate) const DEFAULT_SUMMARY_CHARS: usize = 240;
 pub const TAB_URL_STEP_LOG_PREFIX: &str = "tab_url: ";
 pub const RESULT_SENTINEL: &str = "__NOEXP_EGO_RESULT__:";
 const DEFAULT_WAIT_MS: u64 = 10_000;
+pub(super) const ONBOARDING_REQUIRED: &str = "BRW-051";
+
+/// Official runtime probe: execute constant Node.js, without inspecting profiles or pages.
+pub(super) fn build_runtime_probe_script(nonce: &str) -> Result<String, AppError> {
+    Ok(format!(
+        "console.log(\"{RESULT_SENTINEL}\" + JSON.stringify({}));",
+        serde_json::to_string(nonce)?
+    ))
+}
+
+pub(super) fn runtime_setup_error(stream: &str) -> Option<AppError> {
+    stream
+        .lines()
+        .any(|line| {
+            line.trim()
+                .starts_with("Please complete the onboarding process first.")
+        })
+        .then(|| {
+            AppError::coded(
+                ONBOARDING_REQUIRED,
+                ErrorClass::UserFixable,
+                "Complete ego lite onboarding in its own window, then retry in noexp.",
+            )
+        })
+}
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -452,16 +477,21 @@ fn sentinel_payload(stream: &str) -> Option<&str> {
 pub(super) fn result_stream(stdout: String, stderr: String) -> String {
     if sentinel_payload(&stdout).is_some() {
         stdout
-    } else {
+    } else if sentinel_payload(&stderr).is_some() {
         stderr
+    } else {
+        format!("{stdout}\n{stderr}")
     }
 }
 
 pub(crate) fn parse_sentinel_json<T: serde::de::DeserializeOwned>(
     stream: &str,
 ) -> Result<T, AppError> {
-    let payload = sentinel_payload(stream)
-        .ok_or_else(|| AppError::Browser("ego-browser output missing result sentinel".into()))?;
+    let payload = sentinel_payload(stream).ok_or_else(|| {
+        runtime_setup_error(stream).unwrap_or_else(|| {
+            AppError::Browser("ego-browser output missing result sentinel".into())
+        })
+    })?;
 
     serde_json::from_str::<T>(payload)
         .map_err(|err| AppError::Browser(format!("Failed to parse ego-browser JSON output: {err}")))

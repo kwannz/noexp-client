@@ -1,6 +1,11 @@
 import type { Catalog } from "./types";
 
 export const diagnoseCatalog = {
+  "diagnose.details": {
+    en: "Diagnostic details",
+    zhCN: "诊断详情",
+    zhTW: "診斷詳情",
+  },
   "diagnose.runCheck": {
     en: "Self-Check",
     zhCN: "系统自检",

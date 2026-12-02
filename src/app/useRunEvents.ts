@@ -4,7 +4,6 @@ import type { UnlistenFn } from "@tauri-apps/api/event";
 import type {
   AskRequest,
   BrowserSpaceState,
-  GlobalConfig,
   RunAttemptResetPayload,
   RunDeltaPayload,
   RunDonePayload,
@@ -43,7 +42,6 @@ interface UseRunEventsParams {
   activeConvIdRef: MutableRefObject<string | null>;
   autoPreviewOwnerRef: MutableRefObject<string | null>;
   setTreeView: RunStreamCoordinatorOptions["setTreeView"];
-  setConfig: Dispatch<SetStateAction<GlobalConfig | null>>;
   setSplitTab: Dispatch<SetStateAction<SplitPaneTab>>;
   setSplitOpen: Dispatch<SetStateAction<boolean>>;
   setPendingApprovals: Dispatch<SetStateAction<AskRequest[]>>;
@@ -59,7 +57,6 @@ export function useRunEvents({
   activeConvIdRef,
   autoPreviewOwnerRef,
   setTreeView,
-  setConfig,
   setSplitTab,
   setSplitOpen,
   setPendingApprovals,
@@ -142,11 +139,6 @@ export function useRunEvents({
       const done = coordinatorRef?.handleDone(ev);
       if (!done?.applied) return;
 
-      if (typeof ev.balanceUsd === "number") {
-        const nextBal = ev.balanceUsd;
-        setConfig((c) => (c ? { ...c, balanceUsd: nextBal } : c));
-      }
-
       onGroundingWarningsRef.current?.(
         ev.messageId,
         ev.groundingWarnings ?? [],
@@ -156,19 +148,20 @@ export function useRunEvents({
         if (activeConvIdRef.current === ev.conversationId) onRunFinishedForConvRef.current?.(ev.conversationId);
         if (done.mergedInPlace && done.finishedContent !== null) {
           openArtifactPreviewIfFound(ev.conversationId, done.finishedContent, ev.messageId);
-        } else {
-          void refreshOpenChatTree(ev.conversationId)
-            .then((view) => {
-              if (!view || cancelled) return;
-              const finished = view.nodes[ev.messageId];
-              if (finished) {
-                openArtifactPreviewIfFound(ev.conversationId, finished.content, finished.id);
-              }
-            })
-            .catch((err) => {
-              logWarn("run-events", "hydrate_tree_on_run_done_failed", err, ev.runId);
-            });
         }
+        // The node may exist while deltas received before hydration were lost. The
+        // server persisted the final tree before done; always reconcile retained chats.
+        void refreshOpenChatTree(ev.conversationId)
+          .then((view) => {
+            if (!view || cancelled) return;
+            const finished = view.nodes[ev.messageId];
+            if (finished) {
+              openArtifactPreviewIfFound(ev.conversationId, finished.content, finished.id);
+            }
+          })
+          .catch((err) => {
+            logWarn("run-events", "hydrate_tree_on_run_done_failed", err, ev.runId);
+          });
       }
 
       // D-07: the list owner keeps the active sidebar search on every refresh.
@@ -348,7 +341,6 @@ export function useRunEvents({
   }, [
     activeConvIdRef,
     autoPreviewOwnerRef,
-    setConfig,
     setPendingApprovals,
     setSpaces,
     setSplitOpen,

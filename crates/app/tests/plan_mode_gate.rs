@@ -16,8 +16,12 @@ use tokio::sync::watch;
 
 async fn call(ctx: &AppContext, id: &str, name: &str, mut args: Value) -> AppResult<Value> {
     args["conversationId"] = json!(id);
-    ctx.dispatch_raw(json!({"cmd": name, "args": args}), ctx.broadcast_sink())
-        .await
+    ctx.dispatch_raw(
+        json!({"cmd": name, "args": args}),
+        ctx.broadcast_sink(),
+        true,
+    )
+    .await
 }
 
 fn same_rule(app_err: &AppError, core_err: &AppError, code: &str) {

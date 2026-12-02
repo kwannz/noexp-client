@@ -311,6 +311,7 @@ impl AppContext {
                         | RunEvent::ConversationWorkspaceCreated(_)
                         | RunEvent::ComputerControl(_)
                         | RunEvent::GroupRound(_)
+                        | RunEvent::AccountSignIn(_)
                         | RunEvent::ConversationTitleUpdated(_) => {}
                     },
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,

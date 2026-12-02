@@ -8,7 +8,8 @@ use rusqlite::Connection;
 use store::{SecretBackendMode, SqliteStore};
 
 #[test]
-fn real_v19_database_migrates_and_preserves_historical_model_usage_and_shared_secrets() {
+fn real_v19_database_migrates_drops_the_stored_balance_and_preserves_historical_model_usage_and_shared_secrets(
+) {
     let dir = tempfile::tempdir().expect("temporary app");
     let db = dir.path().join("state.sqlite3");
     let conn = historical_db::open_at(&db, 19);
@@ -31,7 +32,9 @@ fn real_v19_database_migrates_and_preserves_historical_model_usage_and_shared_se
     assert!(migrated.api_key.is_empty());
     assert!(migrated.api_key_hint.is_none());
     assert_eq!(migrated.global_user_rules, "retain my rules");
-    assert_eq!(migrated.balance_usd, 14.5);
+    // ACCT-BAL-01: the legacy stored balance (14.5) no longer reaches the client.
+    let migrated_json = serde_json::to_value(&migrated).expect("config json");
+    assert!(migrated_json.get("balanceUsd").is_none(), "{migrated_json}");
     assert_eq!(
         app.get_conversation("c")
             .expect("current thread")
@@ -102,6 +105,21 @@ fn real_v19_database_migrates_and_preserves_historical_model_usage_and_shared_se
         )
         .expect("old index metadata");
     assert_eq!(legacy_model, "old-vector-model");
+    // ACCT-BAL-01: the migration drops the column; the other settings in the row stay.
+    let columns: Vec<String> = raw
+        .prepare("PRAGMA table_info(global_config)")
+        .expect("table info")
+        .query_map([], |r| r.get::<_, String>(1))
+        .expect("columns")
+        .collect::<Result<_, _>>()
+        .expect("column names");
+    assert!(!columns.iter().any(|c| c == "balance_usd"), "{columns:?}");
+    let rules: String = raw
+        .query_row("SELECT global_user_rules FROM global_config", [], |r| {
+            r.get(0)
+        })
+        .expect("retained rules");
+    assert_eq!(rules, "retain my rules");
 }
 
 #[test]

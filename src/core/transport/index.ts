@@ -1,5 +1,4 @@
 import { toCommandError } from "@/core/errors";
-import { NOEXP_GATEWAY_URL } from "@/core/models";
 import { invoke } from "@tauri-apps/api/core";
 import { listen as tauriListen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
@@ -43,6 +42,7 @@ import {
   type HarnessEventName,
   type HarnessEventPayload,
 } from "@/core/transport/httpShell";
+import { createAccountTransport } from "@/core/transport/accountCommands";
 import { createDiagnosticsTransport } from "@/core/transport/diagnosticsCommands";
 import { createQueueTransport } from "@/core/transport/queueCommands";
 import { createGroupTransport } from "@/core/transport/groupCommands";
@@ -107,9 +107,10 @@ export function isTauriRuntime(): boolean {
 }
 
 export function isGatewayConfigured(
-  config: Pick<GlobalConfig, "gatewayBaseUrl" | "apiKey" | "hasApiKey"> | null,
+  config: Pick<GlobalConfig, "apiKey" | "hasApiKey"> | null,
 ): boolean {
-  return !!config && config.gatewayBaseUrl === NOEXP_GATEWAY_URL && Boolean(config.hasApiKey || config.apiKey.trim());
+  // The build fixes the gateway (GW-01, ADR-016); only the key decides whether it is usable.
+  return !!config && Boolean(config.hasApiKey || config.apiKey.trim());
 }
 
 export function getPreviewSandboxUrl(env?: {
@@ -779,6 +780,7 @@ export const ipc = {
     return callCommand({ cmd: "list_startup_cleanup_failures" });
   },
 
+  ...createAccountTransport(callCommand),
   ...createDiagnosticsTransport(callCommand),
   ...createQueueTransport(callCommand),
   ...createGroupTransport(callCommand),

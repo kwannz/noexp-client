@@ -716,6 +716,32 @@ pub enum Command {
         path: Option<String>,
     },
     PickNativeFolder,
+    NoexpAccountStatus,
+    NoexpAccountRefresh,
+    #[serde(rename_all = "camelCase")]
+    NoexpAccountSetup {
+        device_name: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    NoexpSignOut {
+        clear_app_key: bool,
+    },
+    #[serde(rename_all = "camelCase")]
+    NoexpSignInStart {
+        device_name: String,
+        callback_copy: crate::account::CallbackCopy,
+    },
+    #[serde(rename_all = "camelCase")]
+    NoexpSignInCancel {
+        login_id: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    NoexpSignInOpen {
+        login_id: String,
+    },
+    OpenNoexpPage {
+        page: crate::account::GatewayPage,
+    },
     #[serde(rename_all = "camelCase")]
     ListWorkspaceEntries {
         conversation_id: String,

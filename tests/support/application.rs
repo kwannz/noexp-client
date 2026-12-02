@@ -31,7 +31,7 @@ pub fn open_with(dir: &Path, address: SocketAddr, ports: Ports) -> AppContext {
     .expect("isolated SSH configuration");
     AppContext::with_ports_and_dirs(
         store,
-        Arc::new(HttpModelClient::for_loopback(address).expect("loopback gateway")),
+        HttpModelClient::for_loopback(address).expect("loopback gateway"),
         browser,
         Arc::new(SystemSshExecutor::new(
             "ssh",

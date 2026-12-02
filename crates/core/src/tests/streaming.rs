@@ -45,7 +45,7 @@ async fn responses_stream_preserves_usage_auto_title_reasoning_and_duration() {
         socket.write_all(b"0\r\n\r\n").await.expect("write end");
     });
 
-    let (_temp, store, runner) = setup_runner_with_gateway(addr, 2, 10.0);
+    let (_temp, store, runner) = setup_runner_with_gateway(addr, 2);
     // Create conversation with UI's default "New Chat" title to verify auto-title fix.
     let conv = store
         .create_conversation(
@@ -91,7 +91,6 @@ async fn responses_stream_preserves_usage_auto_title_reasoning_and_duration() {
     assert_eq!(usage.completion_tokens, Some(500));
     assert_eq!(usage.total_tokens, Some(1500));
     assert!(usage.cost_usd.is_none());
-    assert_eq!(outcome.balance_usd, 10.0);
 
     let persisted = store
         .get_message_node(&started.assistant_message_id)
@@ -102,10 +101,16 @@ async fn responses_stream_preserves_usage_auto_title_reasoning_and_duration() {
     assert!(persisted.token_usage.is_some());
 
     let captured = events.lock().expect("lock").clone();
-    assert!(captured.iter().any(|e| matches!(
-        e,
-        RunEvent::Done(d) if d.reasoning_duration_ms.is_some()
-    )));
+    let done = captured
+        .iter()
+        .find(|e| matches!(e, RunEvent::Done(d) if d.reasoning_duration_ms.is_some()))
+        .expect("run:done with reasoning duration");
+    // ACCT-BAL-01: `run:done` carries no balance; the client has no stored one to send.
+    let done_json = serde_json::to_value(done).expect("done json");
+    assert!(
+        done_json["payload"].get("balanceUsd").is_none(),
+        "{done_json}"
+    );
 
     server.await.expect("server join");
 }
@@ -128,7 +133,7 @@ async fn cancellation_mid_stream_persists_partial_content_and_emits_cancelled() 
         tokio::time::sleep(Duration::from_secs(5)).await;
     });
 
-    let (_temp, store, runner) = setup_runner_with_gateway(addr, 2, 10.0);
+    let (_temp, store, runner) = setup_runner_with_gateway(addr, 2);
     let conv = store
         .create_conversation(
             Some("Cancel Test".to_string()),
@@ -218,7 +223,7 @@ async fn bounded_self_healing_retries_transient_500_with_non_terminal_flag_and_t
         }
     });
 
-    let (_temp, store, runner) = setup_runner_with_gateway(addr, 2, 10.0);
+    let (_temp, store, runner) = setup_runner_with_gateway(addr, 2);
     let conv = store
         .create_conversation(
             Some("Retry Test".to_string()),
@@ -275,7 +280,7 @@ async fn bounded_self_healing_retries_transient_500_with_non_terminal_flag_and_t
         }
     });
 
-    let (_temp, store2, runner2) = setup_runner_with_gateway(addr2, 1, 10.0);
+    let (_temp, store2, runner2) = setup_runner_with_gateway(addr2, 1);
     let conv2 = store2
         .create_conversation(
             Some("Exhausted Retry".to_string()),
@@ -345,7 +350,7 @@ async fn retry_sends_the_selected_terra_effort_and_adds_a_sibling_answer() {
         socket.write_all(resp.as_bytes()).await.expect("write");
     });
 
-    let (_temp, store, runner) = setup_runner_with_gateway(addr, 1, 10.0);
+    let (_temp, store, runner) = setup_runner_with_gateway(addr, 1);
     let conv = store
         .create_conversation(
             Some("Sibling Test".to_string()),
@@ -427,7 +432,7 @@ async fn openai_http_200_raw_json_error_returns_gateway_error() {
         socket.write_all(resp.as_bytes()).await.expect("write");
     });
 
-    let (_temp, store, runner) = setup_runner_with_gateway(addr, 1, 10.0);
+    let (_temp, store, runner) = setup_runner_with_gateway(addr, 1);
     let conv = store
         .create_conversation(
             Some("Raw JSON Error".to_string()),
@@ -468,7 +473,7 @@ async fn a_fork_after_output_persistence_keeps_the_settled_message_before_its_te
         .await
         .expect("isolated gateway");
     let (_temp, store, engine) =
-        setup_runner_with_gateway(listener.local_addr().expect("address"), 0, 0.0);
+        setup_runner_with_gateway(listener.local_addr().expect("address"), 0);
     let measured = TokenUsage {
         prompt_tokens: Some(9),
         completion_tokens: Some(3),

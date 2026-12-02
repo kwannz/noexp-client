@@ -92,10 +92,9 @@ test("[A-01] [T-06] [R-12] browser-mode backend files src/lib/tauri.ts and src/l
 });
 
 test("[A-01][A-08] HTTP shell issues a session without a code and reads the NOEXP catalog over it", async (t) => {
-  const [httpShell, transport, models] = await Promise.all([
+  const [httpShell, transport] = await Promise.all([
     buildAndImport("src/core/transport/httpShell.ts", "httpShell.mjs"),
     buildAndImport("src/core/transport/index.ts", "transport.mjs"),
-    buildAndImport("src/core/models.ts", "models.mjs"),
   ]);
   assert.equal(transport.getPreviewSandboxUrl({ isTauri: false, platform: "MacIntel" }), "/__preview_sandbox");
   assert.equal(transport.getPreviewSandboxUrl({ isTauri: true, platform: "MacIntel" }), "noexp-preview://localhost/sandbox");
@@ -178,7 +177,8 @@ test("[A-01][A-08] HTTP shell issues a session without a code and reads the NOEX
 
     await t.test("[A-08] an unverified catalog is empty and unsupported model selection cannot change the saved conversation", async () => {
       const config = await restored.sendCommand({ cmd: "get_config" });
-      assert.equal(config.gatewayBaseUrl, models.NOEXP_GATEWAY_URL);
+      assert.equal(config.gatewayBaseUrl, "https://ai.noexp.net/v1", "the official server build reports the official gateway");
+      assert.equal(config.gatewayGray, false);
       assert.equal(config.hasApiKey, false);
       assert.deepEqual(await restored.sendCommand({ cmd: "list_models" }), []);
       await assert.rejects(restored.sendCommand({ cmd: "update_conversation_model", args: {

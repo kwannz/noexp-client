@@ -1,3 +1,4 @@
+import { accountErrorDisplay } from "./account";
 import type { AppErrorPayload, ErrorClass, FeedbackReport } from "@/core/bindings";
 import type { TranslateFn } from "@/core/i18n";
 
@@ -553,6 +554,9 @@ export function resolveErrorDisplay(
   assertUiCodeInvariant(parsed.hasBackendCode, parsed.code);
   const code = parsed.code.toUpperCase();
 
+  const accountCopy = accountErrorDisplay(code, t);
+  if (accountCopy) return accountCopy;
+
   // Priority 1: explicit i18n translation for known error codes & classes
   if (isGatewayCredentialError(parsed, rawErr)) {
     return {
@@ -688,6 +692,12 @@ export function resolveErrorDisplay(
       summary: t("error.net.summary"),
       nextStep: t("error.net.next"),
     };
+  }
+  if (code === "BRW-051") {
+    return { summary: t("error.browserOnboarding.summary"), nextStep: t("error.browserOnboarding.next") };
+  }
+  if (code === "BRW-052") {
+    return { summary: t("error.browserRuntime.summary"), nextStep: t("error.browserRuntime.next") };
   }
   if (code.startsWith("BRW-")) {
     return {

@@ -295,16 +295,19 @@ pub async fn start_server_with_auth(
     let router = build_router(state, policy);
 
     let join_handle = tokio::spawn(async move {
-        axum::serve(listener, router)
-            .with_graceful_shutdown(async move {
-                while !*shutdown_rx.borrow() {
-                    if shutdown_rx.changed().await.is_err() {
-                        break;
-                    }
+        axum::serve(
+            listener,
+            router.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .with_graceful_shutdown(async move {
+            while !*shutdown_rx.borrow() {
+                if shutdown_rx.changed().await.is_err() {
+                    break;
                 }
-            })
-            .await
-            .map_err(|err| AppError::Internal(format!("HTTP shell serve error: {err}")))
+            }
+        })
+        .await
+        .map_err(|err| AppError::Internal(format!("HTTP shell serve error: {err}")))
     });
 
     Ok(StartedServer {

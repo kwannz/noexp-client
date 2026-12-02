@@ -521,6 +521,7 @@ impl EventSink for TerminalTrackingSink {
                 | RunEvent::GroupRound(_)
                 | RunEvent::CompactionStart(_)
                 | RunEvent::CompactionEnd(_)
+                | RunEvent::AccountSignIn(_)
                 | RunEvent::ConversationTitleUpdated(_) => true,
             };
             (emit_ok, action)

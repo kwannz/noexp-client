@@ -7,6 +7,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { build } from "vite";
 import { startServer } from "../bench/lib/server.mjs";
 import { chromiumExecutable, startTestChromium } from "./helpers/chromium.mjs";
+import { cleanupResources } from "./helpers/cleanup.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 
 async function until(read, message, ms = 10_000) {
@@ -25,6 +26,7 @@ test("[AUTH-OPEN-01] opening the Web shell address goes straight into the app wi
   if (!chromium) return t.skip("Requires Chromium; set NOEXP_TEST_CHROMIUM_BIN");
   const dir = await mkdtemp(path.join(tmpdir(), "noexp-open-session-"));
   let server, browser;
+  let bodyError;
   try {
     const distDir = path.join(dir, "dist");
     await build({ logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
@@ -52,10 +54,14 @@ test("[AUTH-OPEN-01] opening the Web shell address goes straight into the app wi
     assert.equal(sent, 200, "the automatically issued session can run commands");
     const cross = await page.evaluate("fetch('/api/command', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{\"cmd\":\"list_conversations\"}' }).then(r => r.status)");
     assert.equal(cross, 403, "a command without the CSRF header is still rejected");
+  } catch (error) {
+    bodyError = error;
   } finally {
-    await browser?.stop();
-    await server?.stop();
-    await rm(dir, { recursive: true, force: true });
+    await cleanupResources([
+      () => browser?.stop(),
+      () => server?.stop(),
+      () => rm(dir, { recursive: true, force: true }),
+    ], bodyError);
   }
 });
 
@@ -66,6 +72,7 @@ test("[LAN-HARDEN-01] a shell started with --lan shows a standing LAN notice in 
   if (!chromium) return t.skip("Requires Chromium; set NOEXP_TEST_CHROMIUM_BIN");
   const dir = await mkdtemp(path.join(tmpdir(), "noexp-lan-notice-"));
   let server, browser;
+  let bodyError;
   try {
     const distDir = path.join(dir, "dist");
     await build({ logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
@@ -85,9 +92,13 @@ test("[LAN-HARDEN-01] a shell started with --lan shows a standing LAN notice in 
     await page.call("Page.reload");
     await until(() => page.evaluate("!window.__beforeReload && document.querySelector('[data-testid=lan-mode-notice]') !== null"),
       "the notice is shown again after a reload");
+  } catch (error) {
+    bodyError = error;
   } finally {
-    await browser?.stop();
-    await server?.stop();
-    await rm(dir, { recursive: true, force: true });
+    await cleanupResources([
+      () => browser?.stop(),
+      () => server?.stop(),
+      () => rm(dir, { recursive: true, force: true }),
+    ], bodyError);
   }
 });

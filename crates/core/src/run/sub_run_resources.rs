@@ -456,6 +456,7 @@ impl EventSink for SubRunForwardingSink {
             | RunEvent::GroupRound(_)
             | RunEvent::CompactionStart(_)
             | RunEvent::CompactionEnd(_)
+            | RunEvent::AccountSignIn(_)
             | RunEvent::ConversationTitleUpdated(_) => {}
         }
     }

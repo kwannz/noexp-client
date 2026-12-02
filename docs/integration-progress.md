@@ -1,5 +1,117 @@
 # 全量交付进度
 
+<a id="nc-cl-parallel"></a>
+## NC-CL-05～10 并行集成与正式验收（2026-12-03）
+
+账户主流程已在正式网关、macOS 原生和本机 Web 真实走通；本节为当前状态的唯一记录。集成树为 `/Users/leon/.codex/worktrees/nc-client-parallel/client`，分支 `codex/nc-client-parallel-20261202`；原账户 WIP 以 `afef498a` 隔离，原树未修改。未修改本仓库 main、推送或创建 tag。共享契约仍只在 sub2api 的 `docs/noexp-client/contract.md`，客户端不复制。
+
+| 项目 | 实现与验收状态 | 当前证据与边界 |
+| --- | --- | --- |
+| NC-CL-05 OAuth | 正式双壳授权与本机回调通过 | 新版原生验证系统浏览器重开、关闭设置后恢复入口及取消；Web 使用实际授权链接。 |
+| NC-CL-06 App Key | 正式领取、保存与同设备复用通过 | 原生首次 bootstrap 保存；两端同一隔离设备槽退出清除本地 Key 后重登仍恢复同一条远端 Key，数量为 1。 |
+| NC-CL-07+08 账户与退出 | 正式摘要、刷新、退出重登已有实测；本批消费对账通过 | 前批四笔与本批七笔消费分别按构建记录；本批 Web 自动刷新已观察，退出重登未重复。 |
+| NC-CL-09 双壳设置 | 账户主流程与草稿保护已有实测；新版双壳预览通过 | 原生真实队列和 Web 双窗口后台生成后保留选中版本；账户与 LAN 的既有覆盖按下方构建记录。 |
+| NC-CL-10 文档与总检 | 已修 Chromium 确定性缺陷与侧聊刷新竞态；完整门禁无失败，M14b 阻塞 | `19263d93`：check 21/0/0，Node 403/403，Rust 857 通过/5 忽略；完整基准必过 54/0/1、计分 38/0/4，L1 p95 85.8ms。历史强杀因果限制与正式网络延迟仍保留。 |
+
+架构所有权：`net/account` 负责协议；`app/account` 持有双壳共用的登录与令牌生命周期；`store` 持有唯一凭据文档；前端只收无凭据 DTO 和事件。账户操作串行提交，刷新前消费本地旧令牌，结果不确定时要求重新登录，不重放旧令牌；中断 HTTP 请求不放弃正在提交的凭据写入。原生授权重开只提交当前 loginId，URL 由后端待完成流程持有；收到有效回调后立即移除。账户变化保留其他未保存草稿。
+
+### 最新复验：Chromium 退出、Ego 接入与真实消费
+
+首阶段冻结的产品源码为 `1bb432ad`：`96957440` 修正 Ego 能力发现与连接自检，`1bb432ad` 补齐真实诊断抽屉的三语错误呈现。之后 `33dd0e89` 与 `9da660ca` 只改 Chromium 测试基础设施及文档。默认 features 的 macOS debug `.app`、server 与前端分别冻结，SHA-256 记录在 `/Users/leon/Documents/Codex/2026-12-03/nc-chromium-ego-acceptance/artifacts/manifest.json`；前两笔消费使用这些产物。测试网关 server 单独构建，没有替换正式模型网关。
+
+[NC-CL-10-BROWSER-03](fix-ledger.md#nc-cl-10-browser-03) 修复两个可重复的真实缺陷：Chrome 已退出而 Node 尚未派发 exit 通知时误报强杀；CDP 不响应时漏记仍存活的 utility。清理复用唯一进程读取入口，按真实运行态和启动身份检查本次 Chrome 执行进程；5 秒强停期限未改，SIGSTOP 卡死与真实崩溃仍使测试失败。安装级 GoogleUpdater 不属于临时 profile 资源，不对其发信号，本次测试禁用 updater scheduler。另发现的 [NC-CL-10-BROWSER-04](fix-ledger.md#nc-cl-10-browser-04) 启动竞态已独立修复：在原 10 秒内等端口与完整调试路径写好再连接。两个真实 Chrome 端点回归先红后绿，关闭/进程读取/侧聊定向回归 29/29；保留所有候选失败。原 AUTH 间歇失败未留足进程状态，不能证明其唯一原因；本轮确认并修复的是上述确定性反例。
+
+两端真实启动后，故意将隔离验收配置的 Ego CLI 指向本机 Node，确认 `BRW-052` 中文摘要、恢复步骤、错误码及展开的原始错误均可见。这证明产品拒绝错误程序，**不证明真实 Ego 已连接或浏览成功**。原生第一轮模型目录自检报 NET-001，随后目录同步 7 个模型、再次自检通过；该失败记录保留。
+
+两端均在已绑定的真实 Git 工作区发送正式 `gpt-6.1-terra` / `low` 请求，分别收到 `NOEXP_NATIVE_EGO_READY_OK`、`NOEXP_WEB_EGO_READY_OK`。两笔仍为 App Key 15、Fast 分组 3，网关实际 priority、倍率 0.6。逐笔使用十进制定点数比较实扣、余额差与月实扣增量：
+
+| 端 | 用量行 | 输入 / 输出 Token | 实扣 USD | 请求后余额 USD |
+| --- | --- | --- | --- | --- |
+| 原生 | 1329 | 2,474 / 11 | 0.00303480 | 197.81345732 |
+| Web | 1330 | 2,471 / 11 | 0.00303120 | 197.81042612 |
+
+本轮合计 **0.00606600 USD**，余额 **197.81649212 → 197.81042612**，月实扣 **2.18350788 → 2.18957388**，请求 **249 → 251**，Token **3,573,574 → 3,578,541**。Web 设置始终打开、未点击刷新，实际观察到余额和统计自动更新；原生是在重开设置后观察金额，不将本轮记为原生自动刷新。原生自动刷新、OAuth、退出重登的既有实测仍只适用于下方记录的旧构建，本轮未重复这些动作。
+
+Turn 3 检查点两端均真实持久化且在请求前完成：原生 `09b8cb60-3161-4ffd-a485-98c176412fcd`，Web `38aa37c1-ef7b-4e74-afac-c37e9d15eda7`。Web 准备时间 **81.644ms**、检查点 **67.020ms**；原生准备时间 **7,882.897ms**、其中 `read_history_ms=7,801.912`、检查点 **65.686ms**、工具探测 **0.243ms**。`read_history_ms` 也包含可能等待模型目录的路径，不能全部归为 SQLite 或 Ego。同期公开发现接口三次均 200，耗时 **7.66–7.86 秒**，主要落在连接至 TLS 完成阶段 **7.44–7.63 秒**；这可能包括现有代理隧道，既不能确定 TLS 本身故障，也不能证明与原生那次等待同因。网络阶段与目录等待仍待定位，没有用本机 L1 结果代替正式网络延迟。
+
+Ego 的两种用途：产品已接通现有唯一驱动，Desktop/Web 控制运行 noexp 的宿主机上的 Ego，面板只呈现快照与截图，网页登录/接管在独立 Ego 窗口。待用户完成隔离初始化后再测真实导航、快照、取消、关闭与接管恢复。用于替换验收浏览器时，只能逐项迁移 Web UI/M14b：还需验证隔离 profile、TaskSpace/Page 生命周期、CDP Fetch、iframe/OOPIF 与事件；`finish` 不是进程退出，崩溃/强停/profile 销毁用例继续使用独占 Chromium。未新增驱动或平行产品入口，未实施全面替换。M14b 按用户要求继续 **BLOCKED / 未测**，不启动或绕过引导。
+
+本轮证据统一在 `/Users/leon/Documents/Codex/2026-12-03/nc-chromium-ego-acceptance/`：`evidence/billing-verification.json`、两笔网关只读用量、双端 trace、Web 文本/截图、公开发现时序、`evidence/browser-shutdown/` 的全部红绿与候选失败日志。原生证据为会话 CUA 可访问树/内联截图及脱敏观察记录，未导出原生截图。Web 最终使用真实 Node REPL 与临时 headless Chrome；此前 native app selector 无法选中独占 headed 实例的尝试单独标明，未在日常 Chrome 上操作。最终验收实例与本次临时浏览器均已关闭，Web helper 返回 code 0 / signal null，临时 profile 已删除。
+
+首轮完整基准 `9da660ca`（`2026-12-02T18-20-27-nc-chromium-ego-final.json`）保留 **FAIL**：必过 53/1/1，Node 398/401（一个侧聊预览断言向上累计为三个失败，零跳过），Rust 尚未执行；钥匙串 0→0，L1 p95 98.1ms。Chromium 回归当轮通过。该失败与此前定向候选中出现的 Side two 历史缺失一致，未以单独复跑通过关闭问题。
+
+随后 [FLAKY-SIDE-02](fix-ledger.md#flaky-side-02) 修复提交 `19263d93` 收敛两个真实窗口：phase 的旧空树响应在 done 后返回，会吞掉完成后的刷新需求；在 done 前返回，则已有节点可能缺正文却被当成合并完成。现有刷新入口合并调用者并保留再读需求，done 对仍保留会话读取权威终态，显式版本选择不变。没有新增平行状态或猜测文本补丁。原 15 秒断言保留，用真正 HTTP 响应门闩及同一 SSE 的后继主聊纯文本 DOM 屏障取得旧版双红；定向 SIDE/流协调器 **27/27**，check 21 项零错误/零警告，独立复审无阻断。早期门闩开发轮次有字段写错及真实 Chrome 强杀（main/子进程仍为 S），全部日志保留；新增流观察机制已撤除，但强杀的唯一因果没有证明，不把其算作 zombie 误报或成功。
+
+`19263d93` 重新构建并冻结默认 features server、前端和 macOS debug app（`artifacts-preview/manifest.json`），再次实测：原生先明确选择侧聊第二版，再在真实生成中将第三版请求加入队列，关闭侧聊后由后端启动；Web 用同一服务/槽的第二个页面向同一侧聊发起第三版，第一页保持侧聊关闭。两端均在没有刷新页面或切换会话的情况下显示完整 v1/v2/v3，仍选中 v2，iframe 保持第二版正文，出现“查看 v3”；点击后第三版正文正确。原生还实际检查了无作品空态。手工流程不冒充毫秒级响应门闩，确定性竞态由上述真实 Chrome/HTTP 回归证明。 五笔实际请求的准备时间依次为 82.847、80.710、80.046、90.903、3,402.119ms；末笔 Web 的 read_history_ms=3,296.995，检查点 80.252ms，继续保留模型目录等待等未拆分阶段的定位余项，不宣称全部低于 150ms。
+
+预览复验新增原生三笔（1331–1333）和 Web 两笔（1334–1335），合计 **0.01751664 USD**，余额 **197.81042612 → 197.79290948**；月请求 251→256，Token 3,578,541→3,594,463。原生额外的纯文本请求用于真实队列前置；所有五笔均计入，没有漏掉它或缓存 Token。连同前段 Ego 诊断后的两笔，整批 **7 笔 / 0.02358264 USD**（1329–1330 属于 `1bb432ad`，1331–1335 属于 `19263d93`），余额 **197.81649212 → 197.79290948**。网关 `input_tokens` 在命中缓存时不含 `cache_read_tokens`，对账已将两者相加后比较 UI 总量。两端本次余额都在打开设置后读取，不另称自动刷新。精确结果在 `evidence/preview-billing-verification.json`，原始 Web 计费文件为 `preview-web-billing-after.json`；`preview-web-after.json` 是 UI 版本快照，同名写入被发现后已从独立 session 记录恢复，计费原件另名保留。
+
+Web 双页验收中，第一次对后台页点击等待动画帧而发生调试超时；显式激活该页后实际点击、第三版正文及余额核验成功，未更改超时或产品。结束时 Chromium 正常退出（code 0 / signal null）并删除临时 profile，真实 server 已停止。原生 Cmd-Q 后的一次 AX 读取意外重新启动了本次验收 bundle，但未携带隔离环境；未在该实例执行后续 UI 操作或模型请求，核对可执行路径后仅停止该 PID，未检查其默认目录启动写入情况。之后不再用 AX 读取确认已退出应用，改以原 PID 是否消失核对。所有这类验收工具偏差均单独记录，不混入产品通过项。
+
+最终完整非 quick strict 基准在干净 `19263d93` 上执行，报告 `bench/results/2026-12-02T18-46-31-nc-chromium-ego-verified.json`：必过 **54 PASS / 0 FAIL / 1 SKIP**，计分 **38 / 0 / 4**，额外 **8 / 0 / 2**。`pnpm check` **21 项零错误/零警告**。S1 实际执行完整 `pnpm test`，Node **403/403、零跳过**，Rust 工作区及灰度附加合计 **857 次通过 / 0 失败 / 5 忽略**，钥匙串条目 **0→0**。五个忽略项是手工网关、专用浏览器/本机 SSH 联合、指定桌面窗口与两次真实 Qdrant，不计为通过；缺浏览器配置而提前返回的原有 U10 也不作为真实 Ego 证据。测试二进制没有较新的 Rust 源文件，未设置固定 official server override，灰度测试使用实际灰度构建。
+
+最终 L1 warm p50 **79.0ms**、p95 **85.8ms**、cold **80.6ms**，10/10 warm 回合均有真实检查点；原 **150ms** 阈值未改。唯一必过未测项仍为 M14b，因此 strict 退出 **1**，判定 **INCOMPLETE**，不是全产品验收通过。计分 F5/G1/J4/J5、额外 G3/P4 等既有环境或未观测边界不改分。完整日志及 `evidence/final-gate-result.json` 已复制到本轮证据目录；首次失败和所有诊断候选记录继续保留。
+
+### 正式环境与真实操作
+
+正式网关已从旧镜像升级为 `noexp-sub2api:504140918-amd64`，生产配置修复提交为 `5ed0eb0cd`。两条 OAuth 发现均恢复 200 JSON；匿名账户接口 401，公网 MCP 与管理入口仍为 404。用户选择 **NOEXP 极速开发 (Fast)**（分组 ID 3）作为全站 App 默认分组，内测额度保持关闭，金额与预算为 0。此前资源发现返回 HTML、授权发现 503 的阻塞已解除。
+
+`031992f6` 的正式构建完成双壳真实 OAuth 授权、回环回调、摘要刷新、退出重登。原生首次 bootstrap 成功后保存 App Key，并用该 Key 同步到 7 个真实模型。Web 使用同一隔离设备槽，勾选移除本地 App Key 后退出，取消一次待完成登录，再次授权恢复原 Key；只读数据库核对其 ID、分组、来源、状态与创建时间一致，App Key 数量各次只读核对均为 1。这证明同槽复用，不作为两台独立设备的验收，也不把模型目录同步计为推理或扣费验收。
+
+原生真实走查发现授权页重开使用普通网页链接，在 Tauri 中无动作；[NC-CL-09-NATIVE-OPEN](fix-ledger.md#nc-cl-09-native-open) 的修复提交 `4e0e3f1e` 改为原生命令，并在关闭设置后按后端真实能力恢复按钮。冻结该版前端、默认 features server 与 `.app` 后再次实测：原生恢复登录与 Key，勾选清除本地 Key 退出，开始登录，关闭并重开设置，点击重开按钮实际打开系统 Chrome，取消后重新发起，最终显示登录完成并恢复同一把 Key。登录摘要时间为 00:43:40，手动刷新推进至 00:44:29（Asia/Shanghai）。系统默认 Chrome 属于另一个配置，原生重开页面已观察；最终同意动作未由 agent 自动化记录，不声称该点击由 agent 执行。
+
+同一 `4e0e3f1e` 冻结版 Web 已重新启动真实 server，恢复原生登录和 App Key，退出后重新浏览器授权、回环回调与 bootstrap 均成功；手动刷新摘要时间推进至 00:46:23。Web 的新一轮同意点击与回调由浏览器自动化实际操作，截图和文本记录已归档。
+
+真实失败与空状态：正式发现修复前双壳显示 ACC-030；正式授权成功但 App 分组未配置时显示 ACC-020，保留已登录状态与重试入口；设置 Fast 分组后重试成功。两端退出、取消均恢复未登录界面。Web 余额刷新保留未保存指令草稿，取消时出现放弃确认，放弃并重开设置后草稿为空，已保存 App Key 仍在。
+
+证据目录 `/Users/leon/Documents/Codex/2026-12-03/nc-account-live/evidence/` 包含正式探测 JSON、脱敏流程记录、构建哈希和 Web 截图。原生证据是验收会话 CUA 可访问树与内联截图，没有宣称已导出原生截图。两种壳顺序使用同一隔离 SQLite、同一设备槽与受限文件凭据配置，没有改动用户现有应用数据或系统钥匙串；真实账户授权与 App Key 是实际创建，不是测试替身。
+
+### 上一批余项复验：L1、四笔消费与 M14b
+
+产品修复提交 `74674fe8`（[L1-01](fix-ledger.md#l1-01)）只并行无依赖的 Git 读取，检查点仍在模型请求前完成，HEAD/index 后置校验保留。原来的 HTTP 连接标签实际包含未计时的检查点等待；现在独立记录 `checkpoint_ms`，其余部分明确称未归属残差。完整基准 L1 warm p50 **84.9ms**、p95 **91.8ms**，cold **81.3ms**，10 个 warm 回合全部有成功检查点，低于未改动的 **150ms** 门槛。测试使用本机真实协议对端；该数字不是正式网关首 token 等待时间。独立对照中高负载仍有超线，全部十轮报告保留在本轮证据的 `l1-paired/`，不据一次通过承诺任意负载下的上界。
+
+冻结该产品快照的默认 features server、macOS debug `.app` 与同版前端，按顺序用原隔离设备槽实测两端；最终两笔都通过界面绑定本轮真实 Git 工作区后发送。原生与 Web 分别收到 `NOEXP_NATIVE_FINAL_OK`、`NOEXP_WEB_FINAL_OK`，Turn 2 检查点真实持久化，界面显示工作区与检查点一致。内部请求前准备时间分别为 **81.164ms / 78.905ms**，其中检查点 **67.065ms / 66.597ms**；这是单笔运行 trace，不替代 L1 分位数或脏工作区回滚回归。该批产品源码在后续仅改基准、测试和文档的提交中保持相同。
+
+上一批四笔正式模型消费如下；先手动命名对话，避免标题优化产生额外模型请求。均为原有 App Key **15**、Fast 分组 **3**、`gpt-6.1-terra`、`low`；数据库实际 `service_tier=priority`、倍率 0.6。只读查询按用户筛选全部新增用量行，确认没有把其他 Key 的消费计入；逐笔用十进制定点数比较余额差与八位量化后的实扣，不使用浮点误差容忍。
+
+| 构建与端 | 用量行 | 输入 / 输出 Token | 真实实扣 USD | 请求后余额 USD |
+| --- | --- | --- | --- | --- |
+| `4e0e3f1e` Web 基线 | 1325 | 2,288 / 8 | 0.00279360 | 197.82522812 |
+| `4e0e3f1e` 原生基线 | 1326 | 2,291 / 8 | 0.00279720 | 197.82243092 |
+| `74674fe8` 原生复验 | 1327 | 2,431 / 9 | 0.00297120 | 197.81945972 |
+| `74674fe8` Web 复验 | 1328 | 2,428 / 9 | 0.00296760 | 197.81649212 |
+
+四笔合计 **0.01152960 USD**，余额 **197.82802172 → 197.81649212**；本月请求数 **245 → 249**，Token **3,564,102 → 3,573,574**。UI 的月实扣增加与网关原始 `actual_cost` 求和相等。两端最终请求期间设置保持打开，运行结束后未点手动刷新，实际观察到金额和统计自动更新；原生摘要时间 `01:14:19.456669625`，Web `01:15:41.70552668`（Asia/Shanghai）。这些时间戳不作为从点击发送起算的刷新延迟。该验收覆盖四笔具体消费，没有把正式模型的失败或取消扣费规则一并宣称通过。
+
+证据统一保存在 `/Users/leon/Documents/Codex/2026-12-03/nc-remaining-acceptance/`：`artifacts-final/manifest.json` 标记真实构建哈希；`evidence/billing-verification.json`、逐笔前后白名单 SQL 结果、Web 文本/截图、双端 checkpoint/trace、正式发现探测与完整基准均已归档。原生 UI 来自本会话 CUA 可访问树与内联截图；未声称导出原生截图。独立只读复核验证了全部金额、Token 增量及检查点时序。未读取或输出密钥内容。
+
+M14b 的基准准备提交 `dd79ae11`（[M14B-FIXTURE-01](fix-ledger.md#m14b-fixture-01)）消除了旧 loopback 导航与产品 S-10 的冲突：使用显式临时 HTTPS 入口转发固定测试页面，保留原三页面并发、关闭与空间保留断言。仅有三个真实 socket 回归通过，不能代替公网 HTTPS 或完整浏览器验收。独立 Ego 实例的同名服务连接已成功，但返回首次引导要求；用户本轮暂时无法操作，未绕过引导、未选择个人 profile、未启动 tunnel，完整 M14b **BLOCKED / 未测**。专用实例已停止，隔离目录与准确重跑条件保留在台账和 `/Users/leon/Documents/Codex/2026-12-03/nc-m14b/evidence/m14b-blocked-and-cleanup.json`。后续 `be9d0d92` 限定了浏览器内部钥匙串行为未观测的证据边界。
+
+`74674fe8` 完整非 quick strict 基准报告为 `bench/results/2026-12-02T17-15-48-nc-remaining-final.json`：必过 **54 PASS / 0 FAIL / 1 SKIP**，计分 **38 / 0 / 4**，额外 **8 / 0 / 2**。S1 实际执行完整 `pnpm test`：Node **391/391**，Rust **853 次通过 / 0 失败 / 5 忽略**，钥匙串条目 **0 → 0**。产品源比记录的测试二进制新文件数为 0；正式真机使用默认 features 的另两份冻结产物，未把测试网关二进制用于正式消费。
+
+M14b 补丁合入后 `pnpm check` 仍为 **21 项零错误/零警告**。定向完整 R 组报告 `2026-12-02T17-26-29-nc-m14b-integrated.json`：必过 **11 / 0 / 1**、计分 **7 / 0 / 0**，缺项仍为 M14b。该批完整 `pnpm test` 首次复跑 Node **393/394**，唯一失败是 AUTH-OPEN-01 结束清理时 Chromium 超过 5 秒而强杀，功能断言已通过；单文件复跑 **2/2** 通过，只能说明间歇性，不能宣称缺陷已修。失败完整日志 `full-test-final.log` 与独立复跑 `web-open-session-recheck.log` 均保留。进一步专用关闭回归 3/3、四文件并行 10/10 通过，40 次正常关闭采样没有触发强停；诊断全 Node 的唯一 gray-badge 失败来自固定 official binary 的诊断配置，不计门禁。未捕获原失败现场，未修改 helper 或超时；[NC-CL-10-BROWSER-02](fix-ledger.md#nc-cl-10-browser-02) 保留未解决间歇项。
+
+最终标准环境复跑（`be9d0d92`，产品源码仍为 `74674fe8`）的完整 `pnpm test` 退出 **0**：Node **394/394、0 跳过**，Rust **853 次通过 / 0 失败 / 5 忽略**。未设置固定 official server override，灰度测试实际使用灰度构建。结果见 `full-test-final-recheck.log` 与 `evidence/final-verification.json`。这一次通过不构成 Chromium 间歇问题已修复的证据；原失败和诊断配置错误均继续保留，M14b 也没有因此变成通过。
+
+### 上一轮自动化与基准记录
+
+上一轮源码快照 `4e0e3f1e`：18 项登录生命周期、2 项 launcher、12 项组件/链接/i18n 检查通过；`pnpm check` 21 项零错误，正式前端、默认 features server 与 macOS debug `.app` 构建及严格签名检查通过。新增重开和关闭恢复回归均先失败后通过。完整 `node bench/run.mjs --strict --label=nc-account-live` 已执行，S1 实际运行完整 `pnpm test` 并通过：Node 391/391、0 跳过；Rust 工作区及灰度附加套件 852 次通过、0 失败、5 次人工/外部环境忽略；系统钥匙串条目 0→0。完整基准必过 54 PASS/0 FAIL/1 SKIP，计分 37 PASS/1 FAIL/4 SKIP，额外 8 PASS/0 FAIL/2 SKIP。必过缺项仍是 M14b，缺专用 `NOEXP_EGO_CONTRACT_PROFILE` / `EGO_BROWSER_BIN`，未新增必过失败或缺项。报告为 `bench/results/2026-12-02T16-41-38-nc-account-live.json`，测试完整日志在本轮证据目录上级的 `full-test.log`。
+
+上一轮 L1 计分项未达标：完整运行预请求延迟 p95 314.4ms（阈值 150ms），正确重建测试 server 后独立重测 p95 250.3ms，均保留 FAIL，未改阈值。独立重测报告为 `2026-12-02T16-49-43-nc-account-live-latency-built.json`。此前使用 `--skip-build` 的一次重测因 S1 改变公共 server 构建配置而启动失败，记录为 SKIP，不计为通过。该场景使用本机协议对端，与正式账户网络无关；报告的 `http_connect_ms` 是总时长扣除已记录阶段后的残差，还包含未单独记时的工作区 checkpoint 等操作，不能据此归因网络变慢。当时的账户重开补丁未改 core/model/net 或基准路径；独立隔离构建的修复前 `031992f6` 同版 L1 对照也失败（p50 199.8ms、p95 243.4ms，10 个样本）。这是同一主机相邻时段、非同时运行的对照，说明旧版也复现超标，不能把现象归因为原生重开补丁；不足以确定根因或证明完全没有性能影响。基线构建身份与报告在本轮证据目录 `baseline-031992f6-manifest.json`、`2026-12-02T16-52-51-baseline-031992f6-l1.json`，当时未解决；本轮修复与完整复验见上方。
+
+已归档自动化检查点（2026-12-03，源码快照 `142f2976`、运行起点工作树干净）：`pnpm check` 21 项零错误/零警告，`pnpm build` 通过；完整 `pnpm test` 通过，Node 390/390、零跳过，Rust 工作区与灰度附加套件合计 849 次通过、0 失败、5 次忽略。忽略项为人工网关、专用浏览器/本机 SSH 联合路径、指定桌面窗口和真实 Qdrant（含一次灰度复跑），没有将其计为通过。完整基准再次执行全量测试，S1 通过，系统钥匙串条目数 0→0。报告：`bench/results/2026-12-02T16-01-16-nc-client-final-verified.json` 与 `bench/results/latest-nc-client-final-verified.md`（本地证据，未入库）。
+
+该历史快照基准结果：必过 54 PASS/0 FAIL/1 SKIP，计分 38 PASS/0 FAIL/4 SKIP，额外 8 PASS/0 FAIL/2 SKIP。唯一必过缺项 M14b 缺 `NOEXP_EGO_CONTRACT_PROFILE` 与 `EGO_BROWSER_BIN`，与此前基线相同；因此报告判定仍是 INCOMPLETE，不能称整体验收通过。计分 F5/G1 未触发压缩、J4 缺专用浏览器环境、J5 缺隔离 SSH 配置入口；额外 G3 无可恢复压缩段、P4 的旧上报命令返回 404，均保留未测。T6 日志保留通过，L1 首 token 发出前延迟 p95 93.8ms，低于 150ms 阈值。前次 L1 186.5ms 和 S1 浏览器清理失败的报告 `2026-12-02T15-41-57-nc-client-verified.json` 仍保留；构建路径消失的原因未确认及后续完整复验见 [测试资源台账](fix-ledger.md#nc-cl-10-test-resources)。
+
+### 尚未覆盖的范围
+
+- M14b 完整浏览器路径仍缺隔离实例首次引导、专用非默认 profile 与真实 HTTPS fixture 入口；不以本地 socket 回归替代。
+- Chromium 已修复两个可重复的进程状态/所有权缺陷及独立启动竞态；历史 AUTH 与门闩开发轮次的单次强杀因果未能唯一确认，失败记录保留。只实测 macOS，没有推定其他平台已通过。
+- 正式请求仍观察到 7.883 秒与 3.402 秒准备等待，目录等待和网络阶段尚未逐项拆分；本机 L1 达标不关闭此项。
+- 内测额度保持关闭，未发放；未测其他模型/推理档位的扣费组合或正式模型失败、取消时的计费。
+- LAN 已在同一 Mac 通过实际私网 IP 访问，修复普通 HTTP 下 `crypto.randomUUID` 缺失导致的白屏；账户只显示网络访问指引、设置保存与刷新后保留均已验证，见 [NC-CL-09-LAN-01](fix-ledger.md#nc-cl-09-lan-01)。未使用第二台物理设备。
+- macOS 以外的平台、全部设置并发组合、远端 Linux SSH 仍未测；SSH 缺 `NOEXP_ACCEPT_SSH_HOST`。基准专用浏览器环境缺项不计通过。
+
 <a id="current-status"></a>
 ## 当前交付与验收状态
 
@@ -8,7 +120,7 @@
 | 需求 | 状态 | 当前证据与范围 | 待开发或修复 | 待验收 |
 | --- | --- | --- | --- | --- |
 | DOC-01 文档一致性 | 已验证（已提交检查点） | 五份文档（CHANGELOG、fix-ledger、glossary、integration-progress、repair-plan）与 README 已统一 14 个需求（含 ACCT-01）和权威职责（DOC-02）；ADR 与治理任务池在本页，现行契约与开发路径在 repair-plan，历史批次与运行记录在 CHANGELOG；保留历史并标明替代。独立复审发现的 LAN 边界、凭据来源、排期、Windows 文件权限与侧聊摘要缺口已修订。初批 250 个链接与凭据检查通过；后续 293 个链接/锚点、围栏和冲突检查通过。初批记录（存档 `client@bd7762a:bench/results/integration-2026-12-02/docs-unification.json`） · 后续核对（存档 `client@bd7762a:bench/results/integration-2026-12-02/docs-current-links.json`） | 文档已随 4f1aa89 / 36cac4b 合入 main；后续批次持续同步事实与验收。 | 仅文档一致性已验证，不代表产品验收完成。 |
-| GW-01 模型网关 | 已实现待验证 | 产品仅接入 `https://ai.noexp.net/v1`；可选模型取自最近一次同步的目录，默认 `gpt-6.1-terra`（[ADR-013](#adr-013)），真实 Web 已列出 7 个文本模型并以 GPT-6 Luna 收到回复（见 CHANGELOG 治理分支运行记录）。真实 WebSocket 回复、五档推理、工具读取本地文件后继续回答均已操作。原生桌面通过 HTTP Responses 收到回复并恢复发送按钮，另有界面停止生成的操作记录。网关未报的费用保持未知。五档响应记录（存档 `client@bd7762a:bench/results/integration-2026-12-02/live-noexp-efforts.json`） | 处置完整严格基准中与现行网关契约有关的旧场景及行为差异。 | 补真实图片输入、失败与降级路径，以及两端逐项四态。使用回环协议对端的自动化单独计。 |
+| GW-01 模型网关 | 已实现待验证 | 产品仅接入编译时选定的一个网关：官方构建 `https://ai.noexp.net/v1`，灰度构建 `https://pro.noexp.net/v1`（[ADR-016](#adr-016)，灰度账户发现与取消的本批实测见 [NC-CL-10](#nc-cl-parallel)；灰度模型调用未测）；可选模型取自最近一次同步的目录，默认 `gpt-6.1-terra`（[ADR-013](#adr-013)），真实 Web 已列出 7 个文本模型并以 GPT-6 Luna 收到回复（见 CHANGELOG 治理分支运行记录）。真实 WebSocket 回复、五档推理、工具读取本地文件后继续回答均已操作。原生桌面通过 HTTP Responses 收到回复并恢复发送按钮，另有界面停止生成的操作记录。网关未报的费用保持未知。五档响应记录（存档 `client@bd7762a:bench/results/integration-2026-12-02/live-noexp-efforts.json`） | 处置完整严格基准中与现行网关契约有关的旧场景及行为差异。 | 补真实图片输入、失败与降级路径，以及两端逐项四态。使用回环协议对端的自动化单独计。 |
 | WS-01 本地工作区与终端 | 开发中 | v024 创建预留归属、v025 放弃后回执清理已落地，真实 HTTP/SQLite/文件系统/Git 与进程重启 19/19 通过。覆盖外部空/非空占用拒绝、共享目录、重绑、最后 owner 删除、清理事务中断、临时移走父目录及 macOS ACL 拒绝重命名。自有回执可重试清理，最终目录和用户文件保留。19 项目录回归 `bench/results/integration-2026-12-02/noexp-workspace-cleanup-green.log`（本地证据，未入库） · [终端回归](../tests/terminal-real.test.mjs) | 完成本地审查、提交与回滚流程。 | 最终桌面/Web 文件、审查、提交、回滚四态仍待验。自动化中断是实际终止进程，不声称覆盖断电；权限拒绝实测为 macOS。 |
 | SSH-01 远端环境 | 开发中 | 临时本机 OpenSSH 服务覆盖连接、转发及本地客户端取消，取消保留“远端可能仍在运行”。本机 SSH 运行记录 `bench/results/integration-2026-12-02/noexp-folder-ssh-real.log`（本地证据，未入库） | 补齐统一环境入口中的远端目录、文件、转发与重连流程。 | 本轮缺 `NOEXP_ACCEPT_SSH_HOST`。真实远端 Linux SSH 的连接、文件、转发和清理记为未测。 |
 | M7-01 电脑操作 | 开发中 | Tauri 装配原生驱动。HTTP 拒绝原生电脑命令已有真实服务回归。独立桌面配置已实际启动应用并收到模型回复。敏感目标策略及窗口发现有定向程序回归。HTTP 边界回归 `bench/results/integration-2026-12-02/m7-http-after.log`（本地证据，未入库） | 收口逐应用授权、规划模式屏幕边界、屏幕数据生命周期和系统停止。移除常规自动化中枚举用户窗口/Dock 的探针，缺驱动不能直接返回算通过。 | 用真实桌面核对逐应用授权、敏感目标拒绝、屏幕隔离、全局停止时限及四态。 |
@@ -19,10 +131,10 @@
 | GC-02 群成员独立上下文与记忆 | 已实现待真实网关验收 | [契约](repair-plan.md#gc-02)；GC-02-MEM-01 的端到端、存储、前端与真实服务器测试通过，四视角复审的缺陷已修，见[问题台账](fix-ledger.md)。 | 无已知开发余项。 | 真实 NOEXP 网关上的成员工具与记忆、桌面原生壳四态未测。2026-12-02 尝试真实网关验收：应用保存的配置里没有网关密钥（系统钥匙串固定条目不存在，`global_config.api_key` 为空，数据库仍为 v10），按规则记为未测；需用户在应用设置中保存 NOEXP 密钥后重跑。为避免改动用户真实数据，验收计划在数据库副本上进行，副本已删除。 |
 | UX-01 交互与会话 | 开发完成部分，继续补齐 | 批准的首页、单一右工具区上工具/下侧聊、390px 主任务/工具/侧聊三视图、文件选区引用、空态和新预览提示均已接入。根 side/files 17/17，预览扩展 20/20；check 与生产构建通过。布局/文件（存档 `client@bd7762a:bench/results/integration-2026-12-02/noexp-approved-files-side-root.log`） · [设计批准](integration-progress.md#adr-010) | 浏览器 stderr 回执的 502 已修，根真实公开网页 200/实际 DOM、私网 BRW-021 及双草稿保持通过。浏览器记录（存档 `client@bd7762a:bench/results/integration-2026-12-02/browser-framed-integration.json`）。草稿持久化及未完成功能与底层并行。本轮补齐：未绑定任务在改动审查、终端和文件中只显示绑定提示，不再混入其他任务的失败；关闭工作区、停止终端命令、关闭 SSH 抽屉与并行对比窗口后键盘焦点回到打开它的控件；390px 下文件、终端、改动审查、浏览器与 SSH 抽屉无横向溢出；并行对比可在运行中离开，显示运行、代理失败、读取失败与重试、丢弃结果和空态；浏览器地址与选择器按任务保留（仅内存，不跨重载）。真实服务端、真实 SQLite/Git 与独立 Chromium 的 `tests/tool-panes-real.test.mjs` 8/8 通过。 | 真实 Web 390/1440 无横向溢出，文件引用、真实 pwd 与 NOEXP 侧聊已操作；最终桌面与 Web 四态/三语/主题等待功能汇合后的固定快照。 |
 | MOTION-01 布局与动效 | 开发中（设计已批准） | 1024px 窗口的窄聊天区从实测 212.8px 恢复到 360px，390px Web 文件视图已截图。修复前（存档 `client@bd7762a:bench/results/integration-2026-12-02/noexp-ui-chat-minimum-before.png`） · 修复后（存档 `client@bd7762a:bench/results/integration-2026-12-02/noexp-ui-chat-minimum-after.png`） · 390px 文件视图（存档 `client@bd7762a:bench/results/integration-2026-12-02/noexp-files-390.png`） | 在受影响流程接入统一动效，并补齐可中断和减弱动效行为。 | 在多尺寸深浅主题下实测帧率，并操作中断与减弱动效。 |
-| GOV-01 架构治理 | 开发中 | `pnpm check` 现为 17 项（LINT-FMT-01 新增规则 17：`cargo fmt --all -- --check`，cargo 或 rustfmt 缺失也判失败；格式化后按职责拆分 12 个超限文件，见 [LINT-FMT-02](fix-ledger.md#lint-fmt-02)）、0 错误、0 警告，其中规则 15 阻断超过 1,500 行的 kernel 文件；2026-12-02 用户明确上限按单个文件计、不设合计上限（ADR-012），rustfmt 格式化后 `crates/kernel/src` 最大文件 `types.rs` 1,438 行（格式化前 534 行，原先一行多语句），合计 3,602 行（仅为测量）。此前已生成 142 个类型。模型目录统一校验和缓存已接入。检查记录 `bench/results/integration-2026-12-02/noexp-side-current-check.log`（本地证据，未入库） · 绑定 `bench/results/integration-2026-12-02/noexp-side-bindings.log`（本地证据，未入库） | 收敛 kernel 职责和重复实现；ADR-007 装配依赖差异仍待确认；继续真实路径替换旧 Mock 测试。 | 最终同一快照检查、总行数、绑定及 12 维独立复审。 |
-| PLAT-01 平台 | 开发完成待统一验收 | 原生/打包 r2 和唯一设置 r4 已接入。单一底部保存、源持久化、旧回执保护、默认“稍后”、重复 Enter 和 dirty 关闭入口已收口。根状态 6/6，当前全 Node 232/232、check 12/12 与构建通过；Chrome/真实 HTTP 的关闭保护红绿已复验。集成记录（存档 `client@bd7762a:bench/results/integration-2026-12-02/settings-r4-integration.json`） | 独立平台功能快照已有真实 AppImage / Deb 升级证据；待所有功能与 UI 汇合后给平台统一不可变源码重新构建，避免重复打包漂移版本。 | 三平台编译/包/安装/升级分项；最新两项键盘/关闭修复仍待同版原生复验。Windows 实机、Intel Mac、Linux 物理机和正式 HTTPS 更新源缺环境，未测。 |
-| GATE-01 自动化与严格基准 | 未通过 | 当前完整 Node 232 PASS/0 FAIL（前次 230/2 为旧图标标题断言，已按批准的可见文字契约运行修复）；完整 Rust 审计 368 PASS/94 FAIL/3 ignored、30 目标失败。其后 app lib 15/15、手动压缩 5/5、目录动态响应 1/1 等定向修复已过；完整测试尚未重跑。最新完整 strict 仍为必过 47 PASS/5 FAIL/4 SKIP。单子 Agent 栈溢出已修，稳定默认栈副本 H/R14c 六项通过，H2 两子连接 1.2/1.3ms 取消。Rust 审计 `bench/results/integration-2026-12-02/noexp-side-full-rust-audit.log`（本地证据，未入库） · app `bench/results/integration-2026-12-02/noexp-app-dispatch-noexp-green.log`（本地证据，未入库） · 目录 `bench/results/integration-2026-12-02/noexp-catalog-contract-green.log`（本地证据，未入库） · H/R14c（存档 `client@bd7762a:bench/results/integration-2026-12-02/delegation-default-stack.json`） · 完整严格旧快照（存档 `client@bd7762a:bench/results/2026-12-01T19-36-16-terra-integration.json`） | 继续迁移旧测试契约并保留实际行为覆盖；C7 完整输入估算已修订，根 C/D 严格（存档 `client@bd7762a:bench/results/2026-12-01T20-49-55-responses-input-complete.json`）必过 11/11、计分 7/7，C4 p95 16.4ms。之前 C4 68.7ms 失败及不完整 C7 证据仍保留。本地整合索引已登记并提交；禁止恢复其他模型或降低阈值。 | 同一最终快照全量 check/test/build/bindings 和非 quick strict，以及两端真机。本次 main 合入是用户另行授权的开发检查点，不关闭本门禁。 |
-| ACCT-01 NOEXP 账户 | 设计已定，未开发；基线已实测 | 网关为 sub2api 定制版；账户契约只在 sub2api 仓库的 `docs/noexp-client/contract.md` 维护，本仓库入口见 [ACCT-01](repair-plan.md#acct-01)。`/api/v1/client/*` 与桌面授权在网关仓库尚未实现。用已保存 Key 的 Web 流程已对真实网关实测：空状态、WS 回复、HTTP 回复、`max` 档、读文件续接、停止、无效 Key 的 NET-401 均通过；桌面原生记为未测。Web 记录（存档 `client@bd7762a:bench/results/integration-2026-12-02/acct-live-web.json`） · 桌面未测记录（存档 `client@bd7762a:bench/results/integration-2026-12-02/acct-live-desktop.json`） · [台账](fix-ledger.md#acct-live-01) | 网关：授权（`app` 范围）、bootstrap、account（以 sub2api `docs/noexp-client/PLAN.md` 为准）。客户端：账户模块、钥匙串多密钥结构、设置页、余额与充值入口。 | 依赖网关接口上线；在此之前用手动保存的 Key 跑通现有流程，见 [ACCT-LIVE-01](fix-ledger.md#acct-live-01)。 |
+| GOV-01 架构治理 | 开发中 | 旧治理检查点 `pnpm check` 为 17 项（本批当前 21 项见 [NC-CL-10](#nc-cl-parallel)）（LINT-FMT-01 新增规则 17：`cargo fmt --all -- --check`，cargo 或 rustfmt 缺失也判失败；格式化后按职责拆分 12 个超限文件，见 [LINT-FMT-02](fix-ledger.md#lint-fmt-02)）、0 错误、0 警告，其中规则 15 阻断超过 1,500 行的 kernel 文件；2026-12-02 用户明确上限按单个文件计、不设合计上限（ADR-012），rustfmt 格式化后 `crates/kernel/src` 最大文件 `types.rs` 1,438 行（格式化前 534 行，原先一行多语句），合计 3,602 行（仅为测量）。此前已生成 142 个类型。模型目录统一校验和缓存已接入。检查记录 `bench/results/integration-2026-12-02/noexp-side-current-check.log`（本地证据，未入库） · 绑定 `bench/results/integration-2026-12-02/noexp-side-bindings.log`（本地证据，未入库） | 收敛 kernel 职责和重复实现；ADR-007 装配依赖差异仍待确认；继续真实路径替换旧 Mock 测试。 | 最终同一快照检查、总行数、绑定及 12 维独立复审。 |
+| PLAT-01 平台 | 开发完成待统一验收 | 原生/打包 r2 和唯一设置 r4 已接入。单一底部保存、源持久化、旧回执保护、默认“稍后”、重复 Enter 和 dirty 关闭入口已收口。旧平台检查点根状态 6/6、全 Node 232/232、check 12/12 与构建通过；Chrome/真实 HTTP 的关闭保护红绿已复验。集成记录（存档 `client@bd7762a:bench/results/integration-2026-12-02/settings-r4-integration.json`） | 独立平台功能快照已有真实 AppImage / Deb 升级证据；待所有功能与 UI 汇合后给平台统一不可变源码重新构建，避免重复打包漂移版本。 | 三平台编译/包/安装/升级分项；最新两项键盘/关闭修复仍待同版原生复验。Windows 实机、Intel Mac、Linux 物理机和正式 HTTPS 更新源缺环境，未测。 |
+| GATE-01 自动化与严格基准 | 本批结果见 [NC-CL-10](#nc-cl-parallel) | 以下为旧 bd7762a 检查点，保留历史，不是本批最终结果：完整 Node 232 PASS/0 FAIL（前次 230/2 为旧图标标题断言，已按批准的可见文字契约运行修复）；完整 Rust 审计 368 PASS/94 FAIL/3 ignored、30 目标失败。其后 app lib 15/15、手动压缩 5/5、目录动态响应 1/1 等定向修复已过；完整测试尚未重跑。该旧检查点完整 strict 为必过 47 PASS/5 FAIL/4 SKIP。单子 Agent 栈溢出已修，稳定默认栈副本 H/R14c 六项通过，H2 两子连接 1.2/1.3ms 取消。Rust 审计 `bench/results/integration-2026-12-02/noexp-side-full-rust-audit.log`（本地证据，未入库） · app `bench/results/integration-2026-12-02/noexp-app-dispatch-noexp-green.log`（本地证据，未入库） · 目录 `bench/results/integration-2026-12-02/noexp-catalog-contract-green.log`（本地证据，未入库） · H/R14c（存档 `client@bd7762a:bench/results/integration-2026-12-02/delegation-default-stack.json`） · 完整严格旧快照（存档 `client@bd7762a:bench/results/2026-12-01T19-36-16-terra-integration.json`） | 继续迁移旧测试契约并保留实际行为覆盖；C7 完整输入估算已修订，根 C/D 严格（存档 `client@bd7762a:bench/results/2026-12-01T20-49-55-responses-input-complete.json`）必过 11/11、计分 7/7，C4 p95 16.4ms。之前 C4 68.7ms 失败及不完整 C7 证据仍保留。本地整合索引已登记并提交；禁止恢复其他模型或降低阈值。 | 同一最终快照全量 check/test/build/bindings 和非 quick strict，以及两端真机。本次 main 合入是用户另行授权的开发检查点，不关闭本门禁。 |
+| ACCT-01 NOEXP 账户 | 正式账户主流程已走查，整体验收有余项 | 实现、构建、正式验收与未测范围只在 [NC-CL-05～10](#nc-cl-parallel) 维护；共享契约只在 sub2api 维护。 | 本批余项见上方唯一记录。 | 不把历史手动 Key 或模型目录读取计为新 App Key 消费证据。 |
 
 **执行顺序（用户最新决定）：** 先补齐未开发完的既定功能，与批准 UI/平台并行。根负责集成和浏览器修复；电脑操作线负责 M7；协议线先收口任务模型再核对 Git/SSH；身份线先 M9 再 M10；界面线沿既有 SQLite/chat store 补草稿。每批保留必要回归与复审，功能/UI/平台汇合后固定同一源码与构建进行最终验收。缺环境记未测，不能阻塞其他可开发项。
 
@@ -34,7 +146,7 @@
 
 ### 本地整合检查点的验证范围
 
-本检查点 `pnpm check` 12/12、TypeScript/Vite 构建通过；主包仍有大于 500KB 的构建提示。969 份文本的高风险密钥模式及冲突标记扫描无发现。最新完整 Node/Rust/strict 仍采用表中旧批次的失败状态，以下定向结果不叠加成完整通过。
+本检查点 `pnpm check` 12/12、TypeScript/Vite 构建通过；主包仍有大于 500KB 的构建提示。969 份文本的高风险密钥模式及冲突标记扫描无发现。该历史检查点当时采用表中旧批次的 Node/Rust/strict 失败状态，以下定向结果不叠加成完整通过；本批当前结果见 [NC-CL-10](#nc-cl-parallel)。
 
 - 压缩真实 Responses 6/6，修复完成事件覆盖目录窗口来源；插件/计划 8/8、委派 5/5、app 生命周期/监控 10/10、server HTTP/监控/双壳 7/7。压缩 `bench/results/integration-2026-12-02/noexp-compactor04-root-green.log`（本地证据，未入库） · 插件与计划 `bench/results/integration-2026-12-02/noexp-plugin-plan-root.log`（本地证据，未入库） · 委派 `bench/results/integration-2026-12-02/noexp-delegation05-root-green.log`（本地证据，未入库） · app `bench/results/integration-2026-12-02/noexp-app20-root.log`（本地证据，未入库） · server `bench/results/integration-2026-12-02/noexp-server21-root.log`（本地证据，未入库）
 - 循环/重试原 3 通过/2 失败已由 RUN-RECOVERY-01 / RUN-TRACE-01 修复：联合回归 5/5，SQLite 迁移/并发 2/2，应用生命周期 3/3；首次迁移联合编译缺测试 import 已补正。均为真实本地协议和临时数据库测试，不代替最终应用验收。原失败 `bench/results/integration-2026-12-02/noexp-loop06-root.log`（本地证据，未入库） · 修复后（存档 `client@bd7762a:bench/results/integration-2026-12-02/noexp-loop06-root-green.log`） · 迁移（存档 `client@bd7762a:bench/results/integration-2026-12-02/noexp-trace-order-root-green2.log`） · 生命周期（存档 `client@bd7762a:bench/results/integration-2026-12-02/noexp-trace-lifecycle-root.log`）
@@ -93,6 +205,7 @@
 | v048 | delete_seed_skills | SEED-SKILLS-DEL-01（`claude/seed-skills-delete-20261202`） | 已用 |
 | v049 | request_cache_key（`request_usage.prompt_cache_key`） | CTX-CACHE-01（`claude/ctx-p1-20261202`） | 已用 |
 | v050 | compaction_settings（`global_config.compaction_settings_json`；原定 v048，与 SEED-SKILLS-DEL-01 撞号后合并时改为 v050） | CTX-TRIG-01（`claude/ctx-p1-20261202`） | 已用 |
+| v051 | drop_balance_usd（删除 `global_config.balance_usd`；账户分支原用 v044，与 CTX-DEAD-01 撞号，NC-CL-10 合并时改为 v051） | ACCT-BAL-01（`claude/noexp-account` → `codex/nc-client-parallel-20261202`） | 已用 |
 
 
 历史批次（旧状态表、当批验证流水、独立复审待修项、12 维巡检池）已迁入 [CHANGELOG 的整合批次历史记录](CHANGELOG.md#integration-history)，本页只维护当前状态。
@@ -131,7 +244,7 @@
 
 | 场景 | 输入与观察 | 达标条件 |
 |---|---|---|
-| 主线和辅助调用 | 从对话、子运行、增强、压缩、标题、提交说明进入现有模型客户端，记录对端收到的路由、模型与结构 | 生产使用 `https://ai.noexp.net/v1/responses`，请求的 `model` 是会话自己的模型（取自最近一次同步的 NOEXP 目录，默认 `gpt-6.1-terra`），使用 Responses 的 HTTP SSE 或 WebSocket。辅助任务固定使用默认模型（[ADR-013](#adr-013)） |
+| 主线和辅助调用 | 从对话、子运行、增强、压缩、标题、提交说明进入现有模型客户端，记录对端收到的路由、模型与结构 | 官方构建的生产端点为 `https://ai.noexp.net/v1/responses`（灰度构建为 `https://pro.noexp.net/v1/responses`，未测，待 sub2api stage 4 部署，[ADR-016](#adr-016)），请求的 `model` 是会话自己的模型（取自最近一次同步的 NOEXP 目录，默认 `gpt-6.1-terra`），使用 Responses 的 HTTP SSE 或 WebSocket。辅助任务固定使用默认模型（[ADR-013](#adr-013)） |
 | 强度与迁移 | 在两种传输逐档记录 `reasoning.effort`，另走默认选择、旧配置升级及不支持的设置 | `low`、`medium`、`high`、`xhigh`、`max` 原值送达。默认语义及辅助任务处理按手册核对。旧的其他来源凭据不得被自动发送至固定网关 |
 | 多轮与工具 | 实际做一条获准的临时目录读写，捕获模型工具请求、工具结果、后续响应及长流 | 工具结果按对应的调用编号交回，每项副作用执行一次，各次运行各有一个终态 |
 | 图片、文字、用量 | 使用无私密内容的已知图像提一个必须读图才能回答的问题，比较响应与实物。对照两种传输的消息、用量和价格 | 服务端与真实界面完成影像和文字往返，token/费用按实际返回展示，缺字段保持未知 |
@@ -375,6 +488,8 @@ ComputerDriver 只由桌面装配入口创建；HTTP 与普通 AppContext 没有
 
 浏览器空间属于对话，执行结果属于空间。app 组合层统一选择和结果缓存；关闭空间时删除缓存，迟到结果不重新创建已关闭空间。持久绑定通过 SQL 条件更新，仅当关闭的空间仍是当前绑定时才替换，避免覆盖新分配的空间。
 
+FLAKY-SIDE-02：会话树的权威来源仍是后端持久化数据，预览只持有所属会话及显式版本选择。`app/refreshChatTree` 是保留树的统一后台刷新入口；合并在途调用但不丢弃新的刷新需求，运行完成后核对权威终态，已淘汰的树不由迟到结果复活。增加一次本地完成后读取，避免在 UI 另建正文合并规则或平行缓存。
+
 #### ADR-007 装配依赖与仓库规则待对齐
 
 仓库规则写明 crate 之间只依赖公共 `kernel`。当前 Cargo 依赖与静态检查同时保留了两处装配例外。第一处由 `app` 引用 `core`、`store`、`net`、`drivers`，第二处由 `desktop` 和 `server` 引用 `app`。领域 crate 的生产依赖方向与关系图一致。脚本允许某条边只能证明检查器接受它，仓库规则的文字仍然有效。GOV-01 需要收敛实现或由维护者明确装配例外，当前按待确认差异记录。[工程规则](../AGENTS.md) · [静态允许表](../scripts/check-crate-deps.mjs) · [App 装配依赖](../crates/app/Cargo.toml)
@@ -443,13 +558,37 @@ SIDE-01 的旧分叉入口复制祖先链和整份滚动摘要后跳转主聊天
 
 2026-12-02 用户要求做“类似 Orca 的多 bot 群聊”，每个 bot 代表不同模型，并在“不同模型”与“同一模型不同角色”之间明确选择了前者。本决定修订 GW-01 的单模型限定，新增需求 GC-01（原在分支内编号为 ADR-011，合入 main 时改为 ADR-012；合入集成线时因 ADR-012..014 已被占用改为 ADR-015）。随后用户要求加入借鉴 Orca 协调者的主持人模式：一名成员决定下一位发言者或结束，与其他发言方式共用回合上限和停止键。Orca 的协调者在各自工作树里派工人干活；群聊第一版成员只聊天，主持人只调度发言，不派发工具任务。
 
-保留不变：唯一网关 `https://ai.noexp.net/v1`；系统钥匙串里唯一条目；唯一模型调用入口 `ModelClient::stream_turn`；两种传输、五档原值、默认省略、凭据边界与禁止重定向。主运行默认、辅助任务、定时任务与并行对比继续使用默认模型 `gpt-6.1-terra`。
+保留不变：唯一网关 `https://ai.noexp.net/v1`（已由 [ADR-016](#adr-016) 修订为每个构建一个，编译时选定）；系统钥匙串里唯一条目；唯一模型调用入口 `ModelClient::stream_turn`；两种传输、五档原值、默认省略、凭据边界与禁止重定向。主运行默认、辅助任务、定时任务与并行对比继续使用默认模型 `gpt-6.1-terra`。
 
 改变的部分：模型 ID 从固定常量变为调用方显式传入的参数。只有群成员可以绑定非默认模型，且该 ID 必须出现在同一网关的真实目录里。目录发现保留整份真实目录中的对话模型（不含图片模型），不要求默认模型存在，目录里一个对话模型都没有时报 NET-011。合入集成线后，目录与校验以 [ADR-013](#adr-013) 的实时目录为准（只含对话模型，`store::model_directory::require_offered` 为唯一校验）。
 
 公开信息（2026-12-02 读取 [模型广场](https://ai.noexp.net/model-plaza)）：两个分组（个人开发、极速开发）都列出 7 个文字模型 `gpt-6-astra`、`gpt-6.2-astra`、`gpt-6.2-sol`、`gpt-6.1-sol`、`gpt-6-sol`、`gpt-6.1-terra`、`gpt-6-luna`，以及 3 个按张计费的图片模型 `gpt-image-2.6-sunburst`、`gpt-image-2.6-flare`、`gpt-image-2`。各文字模型的默认推理档不同；除 `gpt-6-luna` 外还多一档 `ultra`。由此定三条边界：群成员只能选文字模型，图片模型不进成员列表；推理强度仍是现有五档加“默认”，`ultra` 不在本需求内；页面价格只作参考，产品中的价格与可用模型只取带凭据的 `/v1/models` 实际返回。
 
 待确认：广场页是公开列表，某个密钥所属分组的 `/v1/models` 实际返回哪些模型，仍需用已保存的凭据确认。只返回默认模型时，群聊仍可用，但所有成员只能用同一模型，多模型的真实验收记为未测。[契约](repair-plan.md#gc-01) · [取证](integration-progress.md#gc-evidence)
+
+<a id="adr-016"></a>
+#### ADR-016 灰度构建：每个构建只有一个网关，编译时选定
+
+2026-12-02 用户决定：先做客户端阶段 2，本地做灰度环境，灰度网关为 `pro.noexp.net`（部署在 sub2api 服务器上）。同日用户另定：灰度版与正式版的本地数据分开；正式发布必须是官方网关，由检查脚本、不带灰度特性的发布流程和对发布二进制的冒烟测试共同保证。
+
+改变的部分：
+- GW-01 的“唯一模型网关”改为“每个构建只有一个模型网关，在编译时选定”。
+  - 官方构建：`https://ai.noexp.net`（模型路径 `https://ai.noexp.net/v1`，WS 为 `wss://ai.noexp.net/v1/responses`）。
+  - 灰度构建：`https://pro.noexp.net`，路径同样派生。
+  - 唯一来源是 kernel 的 `gateway_origin!()`（派生 `DEFAULT_GATEWAY_URL`、`GATEWAY_IS_GRAY`，以及钥匙串分槽用的裸源常量 `GATEWAY_ORIGIN`），由 cargo 特性 `gray-gateway` 选择，只能经 app/desktop/server 的 `gray` 透传特性开启。之后的 `/api/v1/client/*`、OAuth 发现与充值页都从它派生。
+- 没有运行时切换。`load_config_row` 总是返回本构建的网关，不信任数据库列；配置里的 `gatewayGray` 只读，由构建决定。前端不再有自己的网关常量，界面显示配置返回的地址。
+- 灰度构建在顶栏和设置的网关卡片显示“灰度版”标识（文字加 aria-label，三种语言）。
+- 灰度版与正式版本地数据分开：应用标识随构建变化（`kernel::APP_IDENTIFIER`，正式 `ai.noexp.workspace`，灰度 `ai.noexp.workspace.gray`），由它决定默认数据目录和实例锁；终端沙箱拒读两种构建的数据目录（`kernel::BUILD_APP_IDENTIFIERS`），任一构建的智能体都读不到另一构建的数据库和记忆宫殿密钥；灰度桌面包用 `crates/desktop/tauri.gray.conf.json` 设置同一标识，桌面启动时核对包标识与编译标识一致，不一致即拒绝启动。两种构建可以同时运行。
+- 灰度桌面包不安装自动更新（编译期关闭更新公钥，覆盖配置不产出更新包），防止官方更新源把灰度包静默替换。在配置了发布签名环境的机器上同样成立：`clients/build-args.mjs` 识别灰度构建（`gray` 特性、`--all-features` 或灰度覆盖配置）时不加签名覆盖，并以 `createUpdaterArtifacts: false` 作为最后一个 `--config`；`clients/stage-release.mjs` 拒绝暂存灰度产品名的安装包。
+- 正式发布永远是官方网关，三处保证：`pnpm check` 规则 19（`scripts/check-gray.mjs`：透传链以外任何 Cargo.toml 不得提到 gray，`default` 不得含 gray，release.yml 及它以 `pnpm <script>` 运行的 package.json 脚本不得出现 gray 或 `--all-features`，`.cargo/config.toml` 不得提到 gray，灰度包标识与更新设置）；release.yml 不带任何 features；发布流程对真实 release 二进制运行 `scripts/smoke-server.mjs`，断言 `gatewayGray === false` 且网关为 `https://ai.noexp.net/v1`，并以 `scripts/smoke-client.mjs` 启动打包后的桌面，断言它为新配置写入的网关为 `https://ai.noexp.net/v1`。不用 `compile_error!(not(debug_assertions))`，以免灰度构建被迫开启 debug 断言、行为偏离 release。
+- 构建命令：`pnpm tauri:build:gray`、`pnpm server:build:gray`（灰度 server 产物放在 cargo 目标目录的 `gray/` 子目录，不覆盖官方产物）。
+
+保留不变：
+- 系统钥匙串只有一个条目 `ai.noexp.workspace` / `gateway_api_key`，不按构建新建条目。条目的值是按网关源分槽的 v1 文档（`crates/store/src/secret_document.rs`）；同槽保存 Key 及其 `manual`/`app` 来源、持久设备号和 OAuth 刷新凭据（NC-CL-05/06），每个构建只读写键名等于 `kernel::GATEWAY_ORIGIN` 的槽，官方 Key 不会发到灰度网关，反之亦然；保存、删除只改本构建的槽，其他槽和不认识的字段原样保留。分槽前存的原始 Key 只可能是官方的（GW-01），首次读取时放进官方槽并写回一次；写回失败时原值不动、本次用读到的值、设置显示 `keychainDegraded`。两种构建可以同时运行，所以每次写入前先重读条目，只改本构建的槽；重读失败时不写也不删条目。钥匙串可用时不写任何密钥文件；只在钥匙串不可用时用该条目自身的 0600 降级文件（AGENTS 允许的那一个），文件里只存本构建的槽（没有该槽的空文档表示一次未到达钥匙串的删除），每次写入都是写临时文件、同步后改名覆盖，删除文件时连同临时文件一起删（[STO-DOC-01](fix-ledger.md#sto-doc-01) 及其 NC-CL-03 评审修正）；钥匙串恢复后把文件里本构建的槽（含其缺失）并入条目再删文件，文件里的其他槽不采用。版本号高于 1 的文档报 STO-025、无法解析的报 STO-026，都不覆盖。
+- 带凭据的请求不跟随重定向。
+- 配置字段不变：Key、传输方式、默认模型、默认推理强度。
+
+网关一侧的灰度部署（独立数据库、Stripe 测试模式、`MCP_PUBLIC_URL`、App 分组）属于 sub2api stage 4，不在客户端范围内。编号 [NC-CL-01](fix-ledger.md#nc-cl-01)。
 
 <a id="adr-017"></a>
 #### ADR-017 记忆宫殿密钥按宫殿存 0600 文件（AGENTS 例外）
@@ -567,6 +706,9 @@ SIDE-01 的旧分叉入口复制祖先链和整份滚动摘要后跳转主聊天
 
 | 编号 | 证据与问题 | 完整迁移范围及验证要求 | 状态 |
 | --- | --- | --- | --- |
+| FLAKY-SIDE-02 | 后台侧聊的旧空树响应可吞掉完成刷新，导致新增作品不出现 | 共享刷新入口保留再读需求；完成后核对权威树；两种真实 HTTP 时序红绿与双壳真实模型预览 | `19263d93` 已修，定向 27/27、全 Node 403/403，原生队列/Web 双页实测通过 |
+| L1-NET-02 | 正式请求准备阶段仍出现 7.883 秒与 3.402 秒等待；目录阶段混在 read_history，自检 NET-001 丢弃底层 send 错误原因 | 单独测量目录锁/请求等待，保留脱敏网络错误，定位现有连接至 TLS 完成等待；不更改超时、代理或网关安全边界来掩盖 | 待定位；本机 L1 p95 85.8ms 不代表此项通过 |
+| M14B-FIXTURE-01 / EGO-READY-01 | 隔离 Ego 尚未完成首次初始化 | 用户完成引导后，在专用 profile/命名服务及真实 HTTPS fixture 下补导航、快照、取消、关闭、接管和 M14b；逐项评估 Web 验收迁移 | 用户要求保持阻塞；本轮未操作 Ego |
 | GOV-001 | 主、子运行使用 Responses 的 `function_call_output.call_id` 续接工具结果 | 已实现协议迁移。完整核验仍须覆盖主、子、工具错误与取消、HTTP SSE 与 WebSocket。主运行、子运行和终止路径仍分别构造工具结果对象，后续复审其重复构造 | 已实现，待全量验证 |
 | GOV-002 | command_registry 中命令名称映射与处理器表双写（名称在变体、147 分支 match、147 行表中写三遍） | `command_table!` 一行声明同时生成 `command_name` 与 `COMMAND_TABLE`；sync/async 两个逐字相同的宏合并为 `direct`。保留未知命令 404、坏参数、blocking 分派与 desktop_only 来源限制。新增测试逐项以 serde 真实反序列化核对声明名即线协议名，故意改错一个名称时测试失败 | 已实现：registry 4 条、server computer_http_e2e 与 http_shell 6 条通过；独立复审逐项比对 147 条无差异 |
 | GOV-003 | Store 曾有固定成功/空值默认，SqliteStore 又逐项覆盖 | 已移除 92 个默认 body；137 方法全部要求具体实现。删 CountingStore 转发器，以真实 SQLite 表故障和 Node 插件验证已有快照执行，编译器拒绝不完整实现 | 已实现，定向验证通过；全量待验 |

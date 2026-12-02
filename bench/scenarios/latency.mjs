@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // L · First-Token Latency Breakdown (Card 3 / M13 / L1):
 // Mounts a real memory palace with seeded entries + binds a real temporary git workspace,
-// sends messages to a local mock gateway, and records exact ms breakdown from
+// sends messages to a real local protocol peer, and records measured stages from
 // client Send -> gateway receives HTTP request:
 //   send_ack, spawn_defer, read_history, compaction_check, memory_recall,
-//   workspace_context, tool_probe, prompt_compile, http_connect, total (L1 <= 150 ms).
+//   workspace_context, tool_probe, prompt_compile, checkpoint, unattributed, total (L1 <= 150 ms).
 //
 // Exports `runLatency(ctx)` and is also directly runnable via:
 //   node bench/scenarios/latency.mjs [--profile=debug|release] [--samples=10] [--strict]
@@ -78,7 +78,9 @@ export function formatBreakdownTable(summary) {
     ["workspace_context_ms", "Workspace / git context"],
     ["tool_probe_ms", "Tool availability probe"],
     ["prompt_compile_ms", "Prompt compile & budget"],
-    ["http_connect_ms", "HTTP connect & request write"],
+    ["checkpoint_ms", "Pre-turn checkpoint (including inspection & persistence)"],
+    ["pre_request_total_ms", "Runner pre-request wall total (context stages overlap)"],
+    ["unattributed_ms", "Outside runner timing (dispatch, trace, HTTP; residual)"],
     ["total_ms", "TOTAL (Send -> gateway arrive)"],
     ["body_done_ms", "Send -> gateway body done"],
     ["first_delta_ms", "Send -> client first delta"],
@@ -129,9 +131,9 @@ async function measureOneTurn(g, convId, tag, promptText) {
   const firstDeltaMs = s.tFirstDelta !== null ? s.tFirstDelta - send.tSend : null;
   const spawnDeferMs = parsed.spawn_defer_ms ?? 0;
   const preReqTotalMs = parsed.pre_request_total_ms ?? 0;
-  // `enqueued_at` is stamped inside `prepare_send_message` just before HTTP ack returns,
-  // so `spawn_defer_ms + pre_request_total_ms` covers enqueue -> start of `stream_turn`.
-  const httpConnectMs = Math.max(0, totalMs - (spawnDeferMs + preReqTotalMs));
+  // A residual, not a connection measurement: includes client dispatch / prepare, trace
+  // persistence and work after the runner timer (including HTTP). The ack overlaps the runner.
+  const unattributedMs = Math.max(0, totalMs - (spawnDeferMs + preReqTotalMs));
 
   return {
     runId,
@@ -146,11 +148,13 @@ async function measureOneTurn(g, convId, tag, promptText) {
     tool_probe_ms: parsed.tool_probe_ms ?? 0,
     prompt_compile_ms: parsed.prompt_compile_ms ?? 0,
     pre_request_total_ms: preReqTotalMs,
-    http_connect_ms: httpConnectMs,
+    checkpoint_ms: parsed.checkpoint_ms ?? null,
+    unattributed_ms: unattributedMs,
     total_ms: totalMs,
     body_done_ms: bodyDoneMs,
     first_delta_ms: firstDeltaMs,
-    hasTraceBreakdown: Boolean(breakdownEv),
+    hasTraceBreakdown: Boolean(breakdownEv) && Number.isFinite(parsed.checkpoint_ms),
+    hasCheckpoint: traces.some((ev) => ev.event === "turn_checkpoint"),
   };
 }
 
@@ -270,7 +274,8 @@ export async function runLatency(ctx) {
       "tool_probe_ms",
       "prompt_compile_ms",
       "pre_request_total_ms",
-      "http_connect_ms",
+      "checkpoint_ms",
+      "unattributed_ms",
       "total_ms",
       "body_done_ms",
       "first_delta_ms",
@@ -293,8 +298,9 @@ export async function runLatency(ctx) {
     const warmP95 = warmStats.total_ms.p95;
     const warmP50 = warmStats.total_ms.p50;
     const allHaveTrace = cold.hasTraceBreakdown && warm.every((r) => r.hasTraceBreakdown);
+    const allHaveCheckpoints = cold.hasCheckpoint && warm.every((r) => r.hasCheckpoint);
     const recalledHits = warm.filter((r) => r.recalledCount > 0).length;
-    const ok = allHaveTrace && warmP95 !== null && warmP95 <= L1_TARGET_MS;
+    const ok = allHaveTrace && allHaveCheckpoints && warmP95 !== null && warmP95 <= L1_TARGET_MS;
     card.check(
       "L1",
       "First-token pre-request latency (mounted palace + bound git workspace): Send -> gateway arrive",
@@ -302,7 +308,7 @@ export async function runLatency(ctx) {
       `p95 <= ${L1_TARGET_MS} ms`,
       ok,
       `warm p50 ${fmtMs(warmP50)}, p95 ${fmtMs(warmP95)}, max ${fmtMs(warmStats.total_ms.max)}; cold ${fmtMs(cold.total_ms)} (n=${warm.length})`,
-      `trace_ok=${allHaveTrace}, recalled_turns=${recalledHits}/${warm.length}; breakdown p50: defer=${fmtMs(warmStats.spawn_defer_ms.p50)}, hist=${fmtMs(warmStats.read_history_ms.p50)}, compact=${fmtMs(warmStats.compaction_check_ms.p50)}, mem=${fmtMs(warmStats.memory_recall_ms.p50)}, ws=${fmtMs(warmStats.workspace_context_ms.p50)}, tools=${fmtMs(warmStats.tool_probe_ms.p50)}, compile=${fmtMs(warmStats.prompt_compile_ms.p50)}, http=${fmtMs(warmStats.http_connect_ms.p50)}`,
+      `trace_ok=${allHaveTrace}, checkpoints_ok=${allHaveCheckpoints}, recalled_turns=${recalledHits}/${warm.length}; breakdown p50: defer=${fmtMs(warmStats.spawn_defer_ms.p50)}, hist=${fmtMs(warmStats.read_history_ms.p50)}, compact=${fmtMs(warmStats.compaction_check_ms.p50)}, mem=${fmtMs(warmStats.memory_recall_ms.p50)}, ws=${fmtMs(warmStats.workspace_context_ms.p50)}, tools=${fmtMs(warmStats.tool_probe_ms.p50)}, compile=${fmtMs(warmStats.prompt_compile_ms.p50)}, checkpoint=${fmtMs(warmStats.checkpoint_ms.p50)}, unattributed=${fmtMs(warmStats.unattributed_ms.p50)}`,
     );
     if (ctx.appendix) {
       ctx.appendix.push({

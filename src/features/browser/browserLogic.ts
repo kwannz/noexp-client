@@ -15,7 +15,7 @@ export interface BrowserActionControlState {
  */
 export function isEgoUnavailableError(err: unknown): boolean {
   const parsed = parseAppError(err);
-  if (parsed.code === "BRW-050") return true;
+  if (["BRW-050", "BRW-051", "BRW-052"].includes(parsed.code)) return true;
   const text = parsed.message.toLowerCase();
   return (
     text.includes("ego-browser binary not found") ||

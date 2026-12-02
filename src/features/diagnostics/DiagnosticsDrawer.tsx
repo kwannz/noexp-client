@@ -17,7 +17,7 @@ import {
   Terminal,
   Wrench,
 } from "lucide-react";
-import { describeErrorSummary, type ReportContext } from "@/core/errors";
+import { describeAppError, describeErrorSummary, type ReportContext } from "@/core/errors";
 import { useI18n, type TranslateFn, type TranslationKey } from "@/core/i18n";
 import {
   BUILTIN_DELEGATE_ROLES,
@@ -420,7 +420,11 @@ export function DiagnosticsDrawer({
             )}
             {diagnoseReport && (
               <ul className="space-y-1">
-                {diagnoseReport.items.map((item) => (
+                {diagnoseReport.items.map((item) => {
+                  const failure = item.errorCode
+                    ? describeAppError({ code: item.errorCode, message: item.message }, t)
+                    : null;
+                  return (
                   <li
                     key={item.subsystem}
                     className="flex items-start justify-between gap-2 rounded-lg bg-canvas border border-hairline px-2.5 py-1.5 text-[11px]"
@@ -430,7 +434,16 @@ export function DiagnosticsDrawer({
                         {item.subsystem}
                       </span>
                       <div className="text-ink-secondary break-words">
-                        {item.message}
+                        {failure ? (
+                          <>
+                            <div>{failure.summary}</div>
+                            <div>{failure.nextStep}</div>
+                            <details className="mt-1">
+                              <summary className="cursor-pointer text-ink-muted">{t("diagnose.details")}</summary>
+                              <pre className="mt-1 whitespace-pre-wrap break-words font-mono">{item.message}</pre>
+                            </details>
+                          </>
+                        ) : item.message}
                       </div>
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
@@ -452,7 +465,8 @@ export function DiagnosticsDrawer({
                       </Badge>
                     </div>
                   </li>
-                ))}
+                  );
+                })}
               </ul>
             )}
           </div>

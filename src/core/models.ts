@@ -1,6 +1,5 @@
 import type { ReasoningEffort } from "@/core/bindings";
 
-export const NOEXP_GATEWAY_URL = "https://ai.noexp.net/v1";
 export const REASONING_EFFORTS: ReadonlyArray<ReasoningEffort> = [
   "default", "low", "medium", "high", "xhigh", "max",
 ];

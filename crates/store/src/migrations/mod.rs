@@ -43,6 +43,7 @@ mod v047_run_items;
 mod v048_delete_seed_skills;
 mod v049_request_cache_key;
 mod v050_compaction_settings;
+mod v051_drop_balance_usd;
 
 pub struct Migration {
     pub version: u32,
@@ -248,9 +249,14 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "compaction_settings",
         apply: v050_compaction_settings::apply,
     },
+    Migration {
+        version: 51,
+        name: "drop_balance_usd",
+        apply: v051_drop_balance_usd::apply,
+    },
 ];
 
-pub const LATEST_SCHEMA_VERSION: u32 = 50;
+pub const LATEST_SCHEMA_VERSION: u32 = 51;
 
 /// Ensures `schema_migrations` exists and applies every migration whose version is not yet
 /// recorded, in ascending version order, each in its own transaction (PAR-02). A migration

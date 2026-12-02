@@ -61,7 +61,7 @@ async fn operator_reworks_with_stored_ssh_evidence_and_verbal_claims_remain_inco
         .await
         .expect("local gateway");
     let (temp, store, mut engine) =
-        setup_runner_with_gateway(listener.local_addr().expect("address"), 0, 0.0);
+        setup_runner_with_gateway(listener.local_addr().expect("address"), 0);
     let sshd = LocalSshd::start(temp.path());
     let host = sshd.host();
     store.save_ssh_profile(&host).expect("local SSH profile");
@@ -299,7 +299,7 @@ async fn scenario2_same_turn_concurrency_cap1_vs_cap3_identical_order_and_429_th
         .await
         .expect("local gateway");
     let (_dir, store, runner) =
-        setup_runner_with_gateway(listener.local_addr().expect("address"), 1, 0.0);
+        setup_runner_with_gateway(listener.local_addr().expect("address"), 1);
     let chat = store
         .create_conversation(Some("Local 429".into()), None, None)
         .expect("chat");
@@ -464,7 +464,7 @@ async fn scenario3_limit_clamping_cascade_cancel_same_resource_queue_and_sub_run
         .await
         .expect("local gateway");
     let (_dir, store, engine) =
-        setup_runner_with_gateway(listener.local_addr().expect("address"), 0, 0.0);
+        setup_runner_with_gateway(listener.local_addr().expect("address"), 0);
     let chat = store
         .create_conversation(Some("Parent space".into()), None, None)
         .expect("chat");
@@ -557,7 +557,7 @@ async fn scenario3_limit_clamping_cascade_cancel_same_resource_queue_and_sub_run
 async fn simple_greeting_uses_one_root_request_and_no_delegated_trace() {
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("gateway");
     let (_dir, store, runner) =
-        setup_runner_with_gateway(listener.local_addr().expect("address"), 0, 0.0);
+        setup_runner_with_gateway(listener.local_addr().expect("address"), 0);
     let runner = wire_orchestrator(runner);
     let chat = store
         .create_conversation(Some("Greetings".into()), None, None)

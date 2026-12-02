@@ -3,7 +3,7 @@
 //! 2. `keychain` — OS keychain availability vs 0600 fallback
 //! 3. `gateway` — configured gateway reachability (`sync_gateway_models` / URL check)
 //! 4. `memory_palaces` — embedded SQLite / external Qdrant backend connectivity
-//! 5. `browser` — local `ego lite` binary availability & version
+//! 5. `browser` — local `ego lite` runtime connection probe & version
 //! 6. `ssh` — local OpenSSH `ssh -V` presence & configured profiles
 //! 7. `plugins` — enabled MCP plugins status & running health
 
@@ -112,6 +112,8 @@ impl HealthProbe for KeychainHealthProbe {
                         "STO-013" => "STO-013",
                         "STO-014" => "STO-014",
                         "STO-017" => "STO-017",
+                        "STO-025" => "STO-025",
+                        "STO-026" => "STO-026",
                         other => {
                             tracing::warn!(
                                 code = "STO-020",
@@ -243,17 +245,7 @@ impl HealthProbe for BrowserHealthProbe {
         'life0: 'async_trait,
         Self: 'async_trait,
     {
-        Box::pin(async move {
-            let available = self.browser.is_available().await;
-            if !available {
-                return Err(AppError::coded(
-                    "BRW-050",
-                    ErrorClass::UserFixable,
-                    "ego lite browser binary not found in PATH or ~/.local/bin",
-                ));
-            }
-            self.browser.health_check().await
-        })
+        Box::pin(async move { self.browser.health_check().await })
     }
 }
 

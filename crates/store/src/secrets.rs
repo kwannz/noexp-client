@@ -1,10 +1,13 @@
-use std::fs::{self, OpenOptions};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use kernel::{AppError, AppResult, ErrorClass};
+use kernel::{AppError, AppResult, ErrorClass, Secret, GATEWAY_ORIGIN, OFFICIAL_GATEWAY_ORIGIN};
+
+use crate::secret_document::{
+    Decoded, GatewayDocument, GatewaySignIn, NEWER_DOCUMENT_CODE, UNREADABLE_DOCUMENT_CODE,
+};
+pub use crate::secret_memory::MemorySecretStore;
 
 /// Outcome of the most recent real secret/keychain operation (read, write, or delete).
 /// Reported by `diagnose` without re-reading a config flag or performing an extra keychain read.
@@ -37,6 +40,16 @@ pub trait SecretBackend: Send + Sync {
     fn get_cached_api_key(&self) -> Option<String>;
     fn set_api_key(&self, key: &str) -> AppResult<()>;
     fn delete_api_key(&self) -> AppResult<()>;
+    /// This build's NOEXP account sign-in, kept in the same entry as the key (ACCT-SIGNIN-01).
+    fn get_sign_in(&self) -> AppResult<Option<GatewaySignIn>>;
+    /// Saves this build's sign-in next to its key. An error means it is in neither the keychain
+    /// nor the `0600` fallback file.
+    fn set_sign_in(&self, sign_in: &GatewaySignIn) -> AppResult<()>;
+    fn ensure_device_id(&self) -> AppResult<String>;
+    fn set_app_key(&self, key: &Secret) -> AppResult<()>;
+    fn key_source(&self) -> AppResult<Option<String>>;
+    /// Removes OAuth and optionally the App Key atomically; never removes a manual key.
+    fn clear_account(&self, clear_app_key: bool) -> AppResult<()>;
     fn is_degraded(&self) -> bool;
     /// Returns the recorded outcome of the last real read/write/delete without extra I/O.
     fn last_op(&self) -> SecretLastOp;
@@ -45,6 +58,17 @@ pub trait SecretBackend: Send + Sync {
 /// Low-level OS keychain provider, abstracted for deterministic fallback testing.
 pub trait KeyringProvider: Send + Sync {
     fn get_password(&self, service: &str, account: &str) -> Result<Option<String>, String>;
+    /// Reads the entry again right before it is replaced. The official and gray builds keep
+    /// separate data and instance locks but share the single entry and can run at the same
+    /// time, so a write starts from what the entry holds now, never from this process's copy.
+    /// Not counted by the once-per-process load guard (STO-017), which covers loading reads.
+    fn get_password_before_write(
+        &self,
+        service: &str,
+        account: &str,
+    ) -> Result<Option<String>, String> {
+        self.get_password(service, account)
+    }
     fn set_password(&self, service: &str, account: &str, secret: &str) -> Result<(), String>;
     fn delete_password(&self, service: &str, account: &str) -> Result<(), String>;
 }
@@ -110,10 +134,56 @@ enum SecretProvider {
     File,
 }
 
+/// What the store last loaded or wrote: the whole entry value (for the gateway entry, the
+/// canonical slot document; for a raw file, the secret itself), or why it cannot be read.
 #[derive(Debug, Clone)]
 enum SecretCache {
     Unloaded,
-    Loaded(Option<String>),
+    Loaded(Option<Secret>),
+    Unreadable { code: String, detail: String },
+}
+
+/// One change to this build's slot.
+#[derive(Clone, Copy)]
+enum SlotChange<'a> {
+    Key(Option<&'a str>),
+    SignIn(&'a GatewaySignIn),
+    DeviceId(&'a str),
+    AppKey(&'a str),
+    ClearAccount(bool),
+}
+
+impl SlotChange<'_> {
+    fn op(self) -> &'static str {
+        match self {
+            SlotChange::Key(None) | SlotChange::ClearAccount(_) => "delete",
+            SlotChange::Key(Some(_))
+            | SlotChange::SignIn(_)
+            | SlotChange::DeviceId(_)
+            | SlotChange::AppKey(_) => "write",
+        }
+    }
+
+    fn apply(self, document: &mut GatewayDocument) {
+        match self {
+            SlotChange::Key(key) => document.set_api_key(GATEWAY_ORIGIN, key),
+            SlotChange::SignIn(sign_in) => document.set_sign_in(GATEWAY_ORIGIN, Some(sign_in)),
+            SlotChange::DeviceId(id) => document.ensure_device_id(GATEWAY_ORIGIN, id),
+            SlotChange::AppKey(key) => document.set_app_key(GATEWAY_ORIGIN, key),
+            SlotChange::ClearAccount(clear_key) => {
+                document.clear_account(GATEWAY_ORIGIN, clear_key)
+            }
+        }
+    }
+}
+
+/// How the stored value maps to the key this store hands out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ValueFormat {
+    /// The value is the secret itself (palace key files, ADR-017).
+    Raw,
+    /// The value is the per-gateway slot document; this build uses its own slot (ADR-016).
+    GatewayDocument,
 }
 
 /// On Linux, D-Bus Secret Service (`gnome-keyring` / `kwallet`) blocks indefinitely
@@ -132,6 +202,14 @@ fn check_linux_secret_service_available() -> Result<(), String> {
         );
     }
     Ok(())
+}
+
+fn read_entry(entry: &keyring::Entry) -> Result<Option<String>, String> {
+    match entry.get_password() {
+        Ok(secret) => Ok(Some(secret)),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(err) => Err(err.to_string()),
+    }
 }
 
 impl KeyringProvider for OsKeyringProvider {
@@ -155,11 +233,15 @@ impl KeyringProvider for OsKeyringProvider {
                 }
             }
         }
-        match entry.get_password() {
-            Ok(secret) => Ok(Some(secret)),
-            Err(keyring::Error::NoEntry) => Ok(None),
-            Err(err) => Err(err.to_string()),
-        }
+        read_entry(&entry)
+    }
+
+    fn get_password_before_write(
+        &self,
+        service: &str,
+        account: &str,
+    ) -> Result<Option<String>, String> {
+        read_entry(&self.entry(service, account)?)
     }
 
     fn set_password(&self, service: &str, account: &str, secret: &str) -> Result<(), String> {
@@ -176,109 +258,19 @@ impl KeyringProvider for OsKeyringProvider {
     }
 }
 
-/// In-memory secret backend used by `SqliteStore::open_in_memory()` so unit tests
-/// remain completely isolated from the host OS keychain.
-pub struct MemorySecretStore {
-    value: Mutex<Option<String>>,
-    last_op: Mutex<SecretLastOp>,
-}
-
-impl Default for MemorySecretStore {
-    fn default() -> Self {
-        Self {
-            value: Mutex::new(None),
-            last_op: Mutex::new(SecretLastOp::NotYetAccessed),
-        }
-    }
-}
-
-impl MemorySecretStore {
-    fn record_op(&self, op: SecretLastOp) {
-        let mut guard = self
-            .last_op
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        *guard = op;
-    }
-}
-
-impl SecretBackend for MemorySecretStore {
-    fn get_api_key(&self) -> AppResult<Option<String>> {
-        let guard = self
-            .value
-            .lock()
-            .map_err(|e| AppError::Storage(format!("Secret mutex poisoned: {e}")))?;
-        let val = guard.clone();
-        drop(guard);
-        self.record_op(SecretLastOp::Succeeded {
-            op: "read".to_string(),
-            backend: "memory".to_string(),
-        });
-        Ok(val)
-    }
-
-    fn get_cached_api_key(&self) -> Option<String> {
-        self.value
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone()
-    }
-
-    fn set_api_key(&self, key: &str) -> AppResult<()> {
-        let mut guard = self
-            .value
-            .lock()
-            .map_err(|e| AppError::Storage(format!("Secret mutex poisoned: {e}")))?;
-        let trimmed = key.trim();
-        *guard = if trimmed.is_empty() {
-            None
-        } else {
-            Some(trimmed.to_string())
-        };
-        drop(guard);
-        self.record_op(SecretLastOp::Succeeded {
-            op: "write".to_string(),
-            backend: "memory".to_string(),
-        });
-        Ok(())
-    }
-
-    fn delete_api_key(&self) -> AppResult<()> {
-        let mut guard = self
-            .value
-            .lock()
-            .map_err(|e| AppError::Storage(format!("Secret mutex poisoned: {e}")))?;
-        *guard = None;
-        drop(guard);
-        self.record_op(SecretLastOp::Succeeded {
-            op: "delete".to_string(),
-            backend: "memory".to_string(),
-        });
-        Ok(())
-    }
-
-    fn is_degraded(&self) -> bool {
-        false
-    }
-
-    fn last_op(&self) -> SecretLastOp {
-        self.last_op
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone()
-    }
-}
-
-/// OS keychain secret store with single-read in-memory caching, fixed single-entry
-/// account (`gateway_api_key`), and
-/// explicit `0600` local-file degradation when the platform keychain is unavailable.
+/// The single OS keychain entry (`ai.noexp.workspace` / `gateway_api_key`) with single-read
+/// in-memory caching and explicit `0600` local-file degradation when the platform keychain is
+/// unavailable. The entry holds one slot per gateway origin; a build only uses its own slot
+/// (ADR-016), so official and gray builds share the entry without sharing a key.
 pub struct KeyringSecretStore {
     service: String,
     account: String,
     fallback_path: PathBuf,
+    format: ValueFormat,
     degraded: AtomicBool,
     real_reads: AtomicUsize,
     cache: Mutex<SecretCache>,
+    mutation: Mutex<()>,
     last_op: Mutex<SecretLastOp>,
     provider: SecretProvider,
 }
@@ -312,11 +304,16 @@ impl KeyringSecretStore {
                 fallback_path,
                 Arc::new(OsKeyringProvider { test_mode: true }),
             )),
-            SecretBackendMode::File => Ok(Self::for_file_backend(fallback_path)),
+            SecretBackendMode::File => {
+                let mut store = Self::for_file_backend(fallback_path);
+                store.format = ValueFormat::GatewayDocument;
+                Ok(store)
+            }
         }
     }
 
-    /// Explicit `0600` file-backed secret store that never touches the OS keychain.
+    /// Explicit `0600` file-backed secret store that never touches the OS keychain. The file
+    /// holds the secret itself (palace keys, ADR-017).
     pub fn for_file_backend(fallback_path: PathBuf) -> Self {
         tracing::debug!(
             code = "STO-010",
@@ -327,9 +324,11 @@ impl KeyringSecretStore {
             service: KEYRING_SERVICE.into(),
             account: DEFAULT_KEYRING_ACCOUNT.into(),
             fallback_path,
+            format: ValueFormat::Raw,
             degraded: AtomicBool::new(true),
             real_reads: AtomicUsize::new(0),
             cache: Mutex::new(SecretCache::Unloaded),
+            mutation: Mutex::new(()),
             last_op: Mutex::new(SecretLastOp::NotYetAccessed),
             provider: SecretProvider::File,
         }
@@ -347,9 +346,11 @@ impl KeyringSecretStore {
             service: service.into(),
             account: account.into(),
             fallback_path,
+            format: ValueFormat::GatewayDocument,
             degraded: AtomicBool::new(false),
             real_reads: AtomicUsize::new(0),
             cache: Mutex::new(SecretCache::Unloaded),
+            mutation: Mutex::new(()),
             last_op: Mutex::new(SecretLastOp::NotYetAccessed),
             provider: SecretProvider::Keyring(provider),
         }
@@ -367,10 +368,74 @@ impl KeyringSecretStore {
         *guard = op;
     }
 
+    fn record_failure(&self, op: &str, err: &AppError) {
+        self.record_op(SecretLastOp::Failed {
+            op: op.to_string(),
+            error_code: err.code().to_string(),
+            detail: err.to_string(),
+        });
+    }
+
+    /// Parses a stored value into the slot document, logging and recording a value that is
+    /// left untouched because it cannot be read.
+    fn parse_document(&self, raw: &str, legacy_origin: &str, source: &str) -> AppResult<Decoded> {
+        match GatewayDocument::parse(raw, legacy_origin) {
+            Ok(decoded) => Ok(decoded),
+            Err(err) => {
+                tracing::error!(code = %err.code(), source, "{err}");
+                self.record_failure("read", &err);
+                Err(err)
+            }
+        }
+    }
+
+    /// The key this store hands out, taken from a cached value.
+    fn key_of(&self, content: Option<&Secret>) -> AppResult<Option<String>> {
+        let Some(content) = content.map(Secret::expose) else {
+            return Ok(None);
+        };
+        match self.format {
+            ValueFormat::Raw => Ok(Some(content.to_string())),
+            ValueFormat::GatewayDocument => Ok(GatewayDocument::parse(content, GATEWAY_ORIGIN)?
+                .document
+                .api_key(GATEWAY_ORIGIN)),
+        }
+    }
+
+    /// Reads the fallback file as stored, normalising a slot document to its canonical form. A
+    /// pre-slot value in the fallback file belongs to this build (it lives in its own data dir)
+    /// and the file is rewritten as a document once; if that rewrite fails the file keeps the
+    /// value it had and this read still uses it.
+    fn read_file_content(&self) -> AppResult<Option<Secret>> {
+        let Some(raw) = self.read_fallback_file()? else {
+            return Ok(None);
+        };
+        match self.format {
+            ValueFormat::Raw => Ok(Some(Secret::new(raw))),
+            ValueFormat::GatewayDocument => {
+                let parsed = self.parse_document(&raw, GATEWAY_ORIGIN, "fallback file")?;
+                if parsed.document.is_empty() {
+                    return Ok(None);
+                }
+                let content = Secret::new(parsed.document.encode());
+                if parsed.legacy {
+                    if let Err(err) = self.write_fallback_file(content.expose()) {
+                        tracing::warn!(
+                            code = %err.code(),
+                            error = %err,
+                            "Could not rewrite the pre-slot fallback secret file as a slot document; it was left unchanged"
+                        );
+                    }
+                }
+                Ok(Some(content))
+            }
+        }
+    }
+
     fn load_from_provider_once(
         &self,
         provider: &Arc<dyn KeyringProvider>,
-    ) -> AppResult<Option<String>> {
+    ) -> AppResult<Option<Secret>> {
         let prev = self.real_reads.fetch_add(1, Ordering::SeqCst);
         if prev > 0 {
             #[allow(unreachable_code)]
@@ -381,67 +446,13 @@ impl KeyringSecretStore {
             ));
         }
 
-        match provider.get_password(&self.service, &self.account) {
-            Ok(Some(secret)) => {
-                let trimmed = secret.trim().to_string();
-                self.degraded.store(false, Ordering::Relaxed);
-                self.record_op(SecretLastOp::Succeeded {
-                    op: "read".to_string(),
-                    backend: "os_keychain".to_string(),
-                });
-                if trimmed.is_empty() {
-                    Ok(None)
-                } else {
-                    Ok(Some(trimmed))
-                }
-            }
-            Ok(None) => {
-                // Keyring is healthy; if a fallback file exists from a previous degraded run,
-                // promote it into the OS keychain and remove the local fallback file.
-                if let Some(fallback_secret) = self.read_fallback_file()? {
-                    match provider.set_password(&self.service, &self.account, &fallback_secret) {
-                        Ok(()) => {
-                            self.degraded.store(false, Ordering::Relaxed);
-                            self.record_op(SecretLastOp::Succeeded {
-                                op: "write".to_string(),
-                                backend: "os_keychain".to_string(),
-                            });
-                            if let Err(err) = self.remove_fallback_file() {
-                                tracing::warn!(
-                                    code = "STO-014",
-                                    error = %err,
-                                    "Promoted API key to OS keychain but failed to remove fallback file"
-                                );
-                            }
-                            Ok(Some(fallback_secret))
-                        }
-                        Err(err) => {
-                            self.degraded.store(true, Ordering::Relaxed);
-                            self.record_op(SecretLastOp::Failed {
-                                op: "write".to_string(),
-                                error_code: "STO-010".to_string(),
-                                detail: format!(
-                                    "OS keychain promotion write failed ({err}); using 0600 fallback file"
-                                ),
-                            });
-                            tracing::warn!(
-                                code = "STO-010",
-                                error = %err,
-                                fallback = %self.fallback_path.display(),
-                                "OS keychain unavailable during secret promotion; continuing in degraded 0600 file mode"
-                            );
-                            Ok(Some(fallback_secret))
-                        }
-                    }
-                } else {
-                    self.degraded.store(false, Ordering::Relaxed);
-                    self.record_op(SecretLastOp::Succeeded {
-                        op: "read".to_string(),
-                        backend: "os_keychain".to_string(),
-                    });
-                    Ok(None)
-                }
-            }
+        // A temporary copy left by a run that died mid-write is never the saved value.
+        if let Err(err) = self.remove_temporary_copy() {
+            tracing::warn!(code = %err.code(), error = %err, "{err}");
+        }
+
+        let stored = match provider.get_password(&self.service, &self.account) {
+            Ok(stored) => stored,
             Err(err) => {
                 self.degraded.store(true, Ordering::Relaxed);
                 self.record_op(SecretLastOp::Failed {
@@ -457,264 +468,358 @@ impl KeyringSecretStore {
                     fallback = %self.fallback_path.display(),
                     "OS keychain unavailable; falling back to local 0600 secret file"
                 );
-                self.read_fallback_file()
+                return self.read_file_content();
             }
-        }
-    }
-
-    fn read_fallback_file(&self) -> AppResult<Option<String>> {
-        match fs::read_to_string(&self.fallback_path) {
-            Ok(raw) => {
-                let trimmed = raw.trim().to_string();
-                if trimmed.is_empty() {
-                    Ok(None)
-                } else {
-                    Ok(Some(trimmed))
-                }
-            }
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(err) => Err(AppError::coded(
-                "STO-012",
-                ErrorClass::UserFixable,
-                format!(
-                    "Failed to read local secret fallback file '{}'",
-                    self.fallback_path.display()
-                ),
-            )
-            .with_cause(err.to_string())),
-        }
-    }
-
-    fn write_fallback_file(&self, key: &str) -> AppResult<()> {
-        if let Some(parent) = self.fallback_path.parent() {
-            if !parent.as_os_str().is_empty() {
-                fs::create_dir_all(parent)?;
-            }
-        }
-
-        let mut opts = OpenOptions::new();
-        opts.create(true).write(true).truncate(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            opts.mode(0o600);
-        }
-
-        let mut file = opts.open(&self.fallback_path).map_err(|err| {
-            AppError::coded(
-                "STO-013",
-                ErrorClass::UserFixable,
-                format!(
-                    "Failed to create local secret fallback file '{}'",
-                    self.fallback_path.display()
-                ),
-            )
-            .with_cause(err.to_string())
-        })?;
-
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let perms = fs::Permissions::from_mode(0o600);
-            fs::set_permissions(&self.fallback_path, perms).map_err(|err| {
-                AppError::coded(
-                    "STO-013",
-                    ErrorClass::UserFixable,
-                    format!(
-                        "Failed to tighten permissions on '{}'",
-                        self.fallback_path.display()
-                    ),
-                )
-                .with_cause(err.to_string())
-            })?;
-        }
-
-        file.write_all(key.as_bytes()).map_err(|err| {
-            AppError::coded(
-                "STO-013",
-                ErrorClass::UserFixable,
-                format!(
-                    "Failed to write local secret fallback file '{}'",
-                    self.fallback_path.display()
-                ),
-            )
-            .with_cause(err.to_string())
-        })?;
-        file.flush()?;
-        Ok(())
-    }
-
-    fn remove_fallback_file(&self) -> AppResult<()> {
-        match fs::remove_file(&self.fallback_path) {
-            Ok(()) => Ok(()),
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(err) => Err(AppError::coded(
-                "STO-014",
-                ErrorClass::UserFixable,
-                format!(
-                    "Failed to remove local secret fallback file '{}'",
-                    self.fallback_path.display()
-                ),
-            )
-            .with_cause(err.to_string())),
-        }
-    }
-}
-
-impl SecretBackend for KeyringSecretStore {
-    fn get_api_key(&self) -> AppResult<Option<String>> {
-        let provider = match &self.provider {
-            SecretProvider::File => {
-                let res = self.read_fallback_file();
-                match &res {
-                    Ok(val) => {
-                        let mut guard = self
-                            .cache
-                            .lock()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner());
-                        *guard = SecretCache::Loaded(val.clone());
-                        self.record_op(SecretLastOp::Succeeded {
-                            op: "read".to_string(),
-                            backend: "file_0600".to_string(),
-                        });
-                    }
-                    Err(err) => {
-                        self.record_op(SecretLastOp::Failed {
-                            op: "read".to_string(),
-                            error_code: err.code().to_string(),
-                            detail: err.to_string(),
-                        });
-                    }
-                }
-                return res;
-            }
-            SecretProvider::Keyring(provider) => provider,
         };
-        let mut guard = self
-            .cache
-            .lock()
-            .map_err(|e| AppError::Storage(format!("Secret cache mutex poisoned: {e}")))?;
-        match &*guard {
-            SecretCache::Loaded(cached) => Ok(cached.clone()),
-            SecretCache::Unloaded => {
-                let loaded = self.load_from_provider_once(provider)?;
-                *guard = SecretCache::Loaded(loaded.clone());
-                Ok(loaded)
-            }
-        }
-    }
 
-    fn get_cached_api_key(&self) -> Option<String> {
-        let guard = self
-            .cache
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        match &*guard {
-            SecretCache::Loaded(cached) => cached.clone(),
-            SecretCache::Unloaded => None,
-        }
-    }
-
-    fn set_api_key(&self, key: &str) -> AppResult<()> {
-        let trimmed = key.trim();
-        if trimmed.is_empty() {
-            return self.delete_api_key();
-        }
-        let provider = match &self.provider {
-            SecretProvider::File => {
-                let res = self.write_fallback_file(trimmed);
-                match &res {
-                    Ok(()) => {
-                        let mut guard = self
-                            .cache
-                            .lock()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner());
-                        *guard = SecretCache::Loaded(Some(trimmed.to_string()));
-                        self.record_op(SecretLastOp::Succeeded {
-                            op: "write".to_string(),
-                            backend: "file_0600".to_string(),
-                        });
-                    }
-                    Err(err) => {
-                        self.record_op(SecretLastOp::Failed {
-                            op: "write".to_string(),
-                            error_code: err.code().to_string(),
-                            detail: err.to_string(),
-                        });
-                    }
-                }
-                return res;
-            }
-            SecretProvider::Keyring(provider) => provider,
+        // A value saved before slots existed can only be the official gateway's key (GW-01).
+        let mut parsed = match stored.as_deref() {
+            Some(raw) => self.parse_document(raw, OFFICIAL_GATEWAY_ORIGIN, "keychain")?,
+            None => Decoded {
+                document: GatewayDocument::empty(),
+                legacy: false,
+            },
         };
-        let mut guard = self
-            .cache
-            .lock()
-            .map_err(|e| AppError::Storage(format!("Secret cache mutex poisoned: {e}")))?;
-        match provider.set_password(&self.service, &self.account, trimmed) {
+        // Keychain is healthy; a fallback file left by a degraded run is folded into the entry
+        // (slot by slot) and removed once the entry is written. A fallback file that cannot be
+        // read holds nothing this build can use: it is reported, left as it is, and the
+        // keychain entry is used.
+        let (fallback, ignored) = match self.fallback_document() {
+            Ok(fallback) => (fallback, None),
+            Err(err) => {
+                tracing::error!(
+                    code = %err.code(),
+                    error = %err,
+                    fallback = %self.fallback_path.display(),
+                    "The local 0600 secret fallback file cannot be read; it was left unchanged and the OS keychain entry is used"
+                );
+                (None, Some(err))
+            }
+        };
+        if let Some(fallback) = &fallback {
+            parsed.document.absorb_fallback(fallback, GATEWAY_ORIGIN);
+        }
+        let content = (!parsed.document.is_empty()).then(|| Secret::new(parsed.document.encode()));
+        if !parsed.legacy && fallback.is_none() {
+            self.degraded.store(false, Ordering::Relaxed);
+            match &ignored {
+                Some(err) => self.record_failure("read", err),
+                None => self.record_op(SecretLastOp::Succeeded {
+                    op: "read".to_string(),
+                    backend: "os_keychain".to_string(),
+                }),
+            }
+            return Ok(content);
+        }
+
+        let written = match &content {
+            Some(value) => provider.set_password(&self.service, &self.account, value.expose()),
+            None => provider.delete_password(&self.service, &self.account),
+        };
+        match written {
             Ok(()) => {
                 self.degraded.store(false, Ordering::Relaxed);
                 self.record_op(SecretLastOp::Succeeded {
                     op: "write".to_string(),
                     backend: "os_keychain".to_string(),
                 });
-                if let Err(err) = self.remove_fallback_file() {
-                    tracing::warn!(
-                        code = "STO-014",
-                        error = %err,
-                        "Stored API key in OS keychain but failed to remove old fallback file"
-                    );
+                // The file left behind holds the same slot the entry now holds, so it does
+                // not override anything on the next start; the next write removes it again.
+                if fallback.is_some() {
+                    if let Err(err) = self.remove_fallback_file() {
+                        tracing::warn!(
+                            code = "STO-014",
+                            error = %err,
+                            "Moved the fallback secret into the OS keychain entry but failed to remove the fallback file"
+                        );
+                        self.record_failure("write", &err);
+                    }
                 }
-                *guard = SecretCache::Loaded(Some(trimmed.to_string()));
-                Ok(())
+                if let Some(err) = &ignored {
+                    self.record_failure("read", err);
+                }
             }
             Err(err) => {
+                // The stored value and any fallback file stay as they are; this run uses what
+                // was read.
                 self.degraded.store(true, Ordering::Relaxed);
                 self.record_op(SecretLastOp::Failed {
                     op: "write".to_string(),
                     error_code: "STO-010".to_string(),
                     detail: format!(
-                        "OS keychain write failed ({err}); stored API key in local 0600 fallback file"
+                        "OS keychain write failed ({err}) while updating the saved key entry; it was left unchanged"
                     ),
                 });
                 tracing::warn!(
                     code = "STO-010",
                     error = %err,
                     fallback = %self.fallback_path.display(),
-                    "OS keychain unavailable; storing API key in local 0600 fallback file"
+                    "OS keychain write failed while updating the saved key entry; continuing with the value read"
                 );
-                self.write_fallback_file(trimmed)?;
-                *guard = SecretCache::Loaded(Some(trimmed.to_string()));
-                Ok(())
             }
+        }
+        Ok(content)
+    }
+
+    /// Writes the whole entry document (an empty one removes the entry) to the keychain and
+    /// caches it. When the keychain refuses it, only this build's slot goes to the `0600` file;
+    /// a document without that slot is kept there as a deletion, so the key does not come back
+    /// from the keychain on the next start.
+    fn store_in_keychain(
+        &self,
+        guard: &mut SecretCache,
+        provider: &Arc<dyn KeyringProvider>,
+        op: &str,
+        document: GatewayDocument,
+    ) -> AppResult<()> {
+        let content = (!document.is_empty()).then(|| Secret::new(document.encode()));
+        let written = match &content {
+            Some(value) => provider.set_password(&self.service, &self.account, value.expose()),
+            None => provider.delete_password(&self.service, &self.account),
+        };
+        match written {
+            Ok(()) => {
+                self.degraded.store(false, Ordering::Relaxed);
+                self.record_op(SecretLastOp::Succeeded {
+                    op: op.to_string(),
+                    backend: "os_keychain".to_string(),
+                });
+                if let Err(err) = self.retire_fallback_file() {
+                    // The entry holds the change, but the file left behind would bring the old
+                    // slot back on the next start: the change is not reported as done.
+                    *guard = SecretCache::Loaded(content);
+                    self.degraded.store(true, Ordering::Relaxed);
+                    self.record_failure(op, &err);
+                    return Err(err);
+                }
+            }
+            Err(err) => {
+                self.record_degraded(
+                    op,
+                    format!("OS keychain {op} failed ({err}); updated this build's slot in the local 0600 fallback file"),
+                );
+                self.write_own_slot_fallback(&document)?;
+            }
+        }
+        *guard = SecretCache::Loaded(content);
+        Ok(())
+    }
+
+    /// The fallback file as a slot document, `None` when there is none.
+    fn fallback_document(&self) -> AppResult<Option<GatewayDocument>> {
+        match self.read_fallback_file()? {
+            Some(raw) => Ok(Some(
+                self.parse_document(&raw, GATEWAY_ORIGIN, "fallback file")?
+                    .document,
+            )),
+            None => Ok(None),
         }
     }
 
-    fn delete_api_key(&self) -> AppResult<()> {
-        let provider = match &self.provider {
+    /// Removes the fallback file after the keychain entry was written. Failing to remove a file
+    /// that is still a readable slot document is an error: it is folded over the entry on the
+    /// next start. A path that holds no readable document (a directory, unreadable bytes) is
+    /// never folded in, so failing to remove it is only logged.
+    fn retire_fallback_file(&self) -> AppResult<()> {
+        let Err(err) = self.remove_fallback_file() else {
+            return Ok(());
+        };
+        let still_folded_in = matches!(
+            self.read_fallback_file()
+                .map(|raw| raw.map(|raw| GatewayDocument::parse(&raw, GATEWAY_ORIGIN).is_ok())),
+            Ok(Some(true))
+        );
+        if still_folded_in {
+            tracing::error!(
+                code = "STO-014",
+                error = %err,
+                fallback = %self.fallback_path.display(),
+                "Stored the key entry in the OS keychain but the old fallback file could not be removed and would replace it on the next start"
+            );
+            return Err(err);
+        }
+        tracing::warn!(
+            code = "STO-014",
+            error = %err,
+            fallback = %self.fallback_path.display(),
+            "Stored the key entry in the OS keychain; the unreadable fallback path could not be removed and is ignored"
+        );
+        Ok(())
+    }
+
+    fn record_degraded(&self, op: &str, detail: String) {
+        self.degraded.store(true, Ordering::Relaxed);
+        tracing::warn!(
+            code = "STO-010",
+            fallback = %self.fallback_path.display(),
+            "{detail}"
+        );
+        self.record_op(SecretLastOp::Failed {
+            op: op.to_string(),
+            error_code: "STO-010".to_string(),
+            detail,
+        });
+    }
+
+    /// Writes this build's slot of `document` (or a document without it) to the fallback file.
+    fn write_own_slot_fallback(&self, document: &GatewayDocument) -> AppResult<()> {
+        self.write_fallback_file(&document.only_slot(GATEWAY_ORIGIN).encode())
+    }
+
+    /// Changes this build's slot, keeping every other slot.
+    fn update_slot(&self, change: SlotChange<'_>) -> AppResult<()> {
+        let _mutation = self
+            .mutation
+            .lock()
+            .map_err(|_| AppError::Storage("Secret mutation mutex poisoned".into()))?;
+        let op = change.op();
+        match &self.provider {
             SecretProvider::File => {
-                let res = self.remove_fallback_file();
+                let res = self.update_file(change);
+                let mut guard = self
+                    .cache
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
                 match &res {
-                    Ok(()) => {
-                        let mut guard = self
-                            .cache
-                            .lock()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner());
-                        *guard = SecretCache::Loaded(None);
+                    Ok(content) => {
+                        *guard = SecretCache::Loaded(content.clone());
                         self.record_op(SecretLastOp::Succeeded {
-                            op: "delete".to_string(),
+                            op: op.to_string(),
                             backend: "file_0600".to_string(),
                         });
                     }
                     Err(err) => {
-                        self.record_op(SecretLastOp::Failed {
-                            op: "delete".to_string(),
-                            error_code: err.code().to_string(),
-                            detail: err.to_string(),
-                        });
+                        self.mark_if_unreadable(&mut guard, err);
+                        self.record_failure(op, err);
                     }
                 }
-                return res;
+                res.map(|_| ())
+            }
+            SecretProvider::Keyring(provider) => {
+                let mut guard = self
+                    .cache
+                    .lock()
+                    .map_err(|e| AppError::Storage(format!("Secret cache mutex poisoned: {e}")))?;
+                // An entry already known to be newer or unreadable is never replaced.
+                let cached = self.loaded(&mut guard, provider)?;
+                match provider.get_password_before_write(&self.service, &self.account) {
+                    Ok(stored) => {
+                        let mut document = match stored.as_deref() {
+                            Some(raw) => {
+                                match self.parse_document(raw, OFFICIAL_GATEWAY_ORIGIN, "keychain")
+                                {
+                                    Ok(decoded) => decoded.document,
+                                    Err(err) => {
+                                        self.mark_if_unreadable(&mut guard, &err);
+                                        return Err(err);
+                                    }
+                                }
+                            }
+                            None => GatewayDocument::empty(),
+                        };
+                        change.apply(&mut document);
+                        self.store_in_keychain(&mut guard, provider, op, document)
+                    }
+                    Err(err) => {
+                        // What the entry holds is unknown, so it is neither replaced nor
+                        // deleted: the change goes only to this build's fallback file.
+                        let mut document = match cached {
+                            Some(content) => {
+                                GatewayDocument::parse(content.expose(), GATEWAY_ORIGIN)?.document
+                            }
+                            None => GatewayDocument::empty(),
+                        };
+                        change.apply(&mut document);
+                        self.record_degraded(
+                            op,
+                            format!("OS keychain read before {op} failed ({err}); the keychain entry was left unchanged and this build's slot was saved to the local 0600 fallback file"),
+                        );
+                        if let Err(err) = self.write_own_slot_fallback(&document) {
+                            self.record_failure(op, &err);
+                            return Err(err);
+                        }
+                        let own = document.only_slot(GATEWAY_ORIGIN);
+                        *guard = SecretCache::Loaded(
+                            (!own.is_empty()).then(|| Secret::new(own.encode())),
+                        );
+                        Ok(())
+                    }
+                }
+            }
+        }
+    }
+
+    /// Remembers that the stored document is newer or unreadable, so later reads and writes
+    /// report it instead of using an older copy.
+    fn mark_if_unreadable(&self, guard: &mut SecretCache, err: &AppError) {
+        if matches!(err.code(), NEWER_DOCUMENT_CODE | UNREADABLE_DOCUMENT_CODE) {
+            *guard = SecretCache::Unreadable {
+                code: err.code().to_string(),
+                detail: err.detail().to_string(),
+            };
+        }
+    }
+
+    /// File backend write: the new file content, or `None` when the file was removed. The file
+    /// is read again first, so a newer (STO-025) or unreadable (STO-026) document written since
+    /// is reported and left as is. A directory in the file's place holds no document; replacing
+    /// it fails and is reported as the write failure (STO-013).
+    fn update_file(&self, change: SlotChange<'_>) -> AppResult<Option<Secret>> {
+        let content = match (self.format, change) {
+            (ValueFormat::Raw, SlotChange::Key(key)) => key.map(Secret::new),
+            (ValueFormat::Raw, _) => return Err(not_a_gateway_entry()),
+            (ValueFormat::GatewayDocument, _) => {
+                let current = if self.fallback_path.is_dir() {
+                    None
+                } else {
+                    self.read_file_content()?
+                };
+                let mut document = match current {
+                    Some(content) => {
+                        GatewayDocument::parse(content.expose(), GATEWAY_ORIGIN)?.document
+                    }
+                    None => GatewayDocument::empty(),
+                };
+                change.apply(&mut document);
+                (!document.is_empty()).then(|| Secret::new(document.encode()))
+            }
+        };
+        match &content {
+            Some(value) => self.write_fallback_file(value.expose())?,
+            None => self.remove_fallback_file()?,
+        }
+        Ok(content)
+    }
+
+    /// The stored entry value: read from the file each time for the file backend, from the
+    /// keychain once (then the cache) for the keychain backend.
+    fn read_content(&self) -> AppResult<Option<Secret>> {
+        let provider = match &self.provider {
+            SecretProvider::File => {
+                let res = self.read_file_content();
+                return match res {
+                    Ok(content) => {
+                        let mut guard = self
+                            .cache
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        *guard = SecretCache::Loaded(content.clone());
+                        self.record_op(SecretLastOp::Succeeded {
+                            op: "read".to_string(),
+                            backend: "file_0600".to_string(),
+                        });
+                        Ok(content)
+                    }
+                    Err(err) => {
+                        let mut guard = self
+                            .cache
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        self.mark_if_unreadable(&mut guard, &err);
+                        self.record_failure("read", &err);
+                        Err(err)
+                    }
+                };
             }
             SecretProvider::Keyring(provider) => provider,
         };
@@ -722,46 +827,53 @@ impl SecretBackend for KeyringSecretStore {
             .cache
             .lock()
             .map_err(|e| AppError::Storage(format!("Secret cache mutex poisoned: {e}")))?;
-        match provider.delete_password(&self.service, &self.account) {
-            Ok(()) => {
-                self.degraded.store(false, Ordering::Relaxed);
-                self.record_op(SecretLastOp::Succeeded {
-                    op: "delete".to_string(),
-                    backend: "os_keychain".to_string(),
-                });
-            }
-            Err(err) => {
-                self.degraded.store(true, Ordering::Relaxed);
-                self.record_op(SecretLastOp::Failed {
-                    op: "delete".to_string(),
-                    error_code: "STO-010".to_string(),
-                    detail: format!(
-                        "OS keychain delete failed ({err}); cleared local 0600 fallback file"
-                    ),
-                });
-                tracing::warn!(
-                    code = "STO-010",
-                    error = %err,
-                    "OS keychain unavailable while deleting API key; clearing fallback file"
-                );
-            }
+        self.loaded(&mut guard, provider)
+    }
+
+    /// The cached entry value, reading the keychain the first (and only) time it is needed.
+    fn loaded(
+        &self,
+        guard: &mut SecretCache,
+        provider: &Arc<dyn KeyringProvider>,
+    ) -> AppResult<Option<Secret>> {
+        match &*guard {
+            SecretCache::Loaded(content) => Ok(content.clone()),
+            SecretCache::Unreadable { code, detail } => Err(AppError::coded(
+                code.clone(),
+                ErrorClass::UserFixable,
+                detail.clone(),
+            )),
+            SecretCache::Unloaded => match self.load_from_provider_once(provider) {
+                Ok(content) => {
+                    *guard = SecretCache::Loaded(content.clone());
+                    Ok(content)
+                }
+                Err(err) => {
+                    // The keychain is read once per store; later calls report the same failure.
+                    *guard = SecretCache::Unreadable {
+                        code: err.code().to_string(),
+                        detail: err.detail().to_string(),
+                    };
+                    Err(err)
+                }
+            },
         }
-        self.remove_fallback_file()?;
-        *guard = SecretCache::Loaded(None);
-        Ok(())
-    }
-
-    fn is_degraded(&self) -> bool {
-        self.degraded.load(Ordering::Relaxed)
-    }
-
-    fn last_op(&self) -> SecretLastOp {
-        self.last_op
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone()
     }
 }
+
+#[path = "secret_backend.rs"]
+mod backend;
+
+/// A sign-in asked of a store that holds one raw secret (a palace key file) is a defect.
+fn not_a_gateway_entry() -> AppError {
+    kernel::bug!(
+        "STO-027",
+        "run=none conversation=none: a NOEXP sign-in was asked of a raw secret file"
+    )
+}
+
+#[path = "secret_file.rs"]
+mod file;
 
 #[cfg(test)]
 #[path = "secrets_tests.rs"]

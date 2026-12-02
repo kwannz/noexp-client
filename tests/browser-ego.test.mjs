@@ -265,3 +265,21 @@ test("[U-16] BrowserPane renders active/empty ego lite controls and transport ex
     "BrowserPane rendered markup must reflect active space state",
   );
 });
+
+// EGO-READY-01 uses the real shared error mapper and dictionaries, not a replacement UI.
+test("[EGO-READY-01] onboarding and unavailable runtime errors provide distinct trilingual recovery", async () => {
+  const { describeAppError } = await loadTsModule("src/core/errors/index.ts", "ego-runtime-errors.mjs");
+  const { createTranslator } = await loadTsModule("src/core/i18n/index.ts", "ego-runtime-i18n.mjs");
+  const { isEgoUnavailableError } = await loadTsModule("src/features/browser/browserLogic.ts", "ego-runtime-logic.mjs");
+  for (const locale of ["en", "zh-CN", "zh-TW"]) {
+    const t = createTranslator(locale);
+    const views = ["BRW-051", "BRW-052"].map((code) => {
+      const error = { code, class: "user_fixable", message: "runtime unavailable", detail: "runtime unavailable", causes: [] };
+      assert.equal(isEgoUnavailableError(error), true);
+      return describeAppError(error, t);
+    });
+    assert.notEqual(views[0].summary, views[1].summary, `${locale}: onboarding differs from unavailable service`);
+    assert.notEqual(views[0].nextStep, views[1].nextStep, `${locale}: recovery must explain the actual step`);
+    assert.match(views[0].summary + views[0].nextStep, /onboarding|首次引导|首次引導/);
+  }
+});

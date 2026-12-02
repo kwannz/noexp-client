@@ -5,7 +5,42 @@ use std::collections::HashMap;
 use ts_rs::TS;
 
 pub const DEFAULT_MODEL_ID: &str = "gpt-6.1-terra";
-pub const DEFAULT_GATEWAY_URL: &str = "https://ai.noexp.net/v1";
+/// The one NOEXP gateway origin of this build, fixed at compile time (GW-01, ADR-016): the
+/// official build talks only to ai.noexp.net, a build with the `gray-gateway` feature only to the
+/// gray gateway pro.noexp.net. There is no runtime switch; every gateway URL derives from here.
+macro_rules! official_gateway_origin {
+    () => {
+        "https://ai.noexp.net"
+    };
+}
+#[cfg(not(feature = "gray-gateway"))]
+macro_rules! gateway_origin {
+    () => {
+        official_gateway_origin!()
+    };
+}
+#[cfg(feature = "gray-gateway")]
+macro_rules! gateway_origin {
+    () => {
+        "https://pro.noexp.net"
+    };
+}
+pub const DEFAULT_GATEWAY_URL: &str = concat!(gateway_origin!(), "/v1");
+/// This build's gateway origin; names its slot in the single keychain entry (ADR-016).
+pub const GATEWAY_ORIGIN: &str = gateway_origin!();
+/// The official build's origin. A key stored before per-gateway slots existed belongs to it.
+pub const OFFICIAL_GATEWAY_ORIGIN: &str = official_gateway_origin!();
+pub const GATEWAY_IS_GRAY: bool = cfg!(feature = "gray-gateway");
+/// Application identifier naming this build's data directory and instance lock. Gray builds keep
+/// their own local data so they never share a database with the official build (ADR-016); the
+/// keychain service name is separate and stays the single `ai.noexp.workspace` entry.
+#[cfg(not(feature = "gray-gateway"))]
+pub const APP_IDENTIFIER: &str = BUILD_APP_IDENTIFIERS[0];
+#[cfg(feature = "gray-gateway")]
+pub const APP_IDENTIFIER: &str = BUILD_APP_IDENTIFIERS[1];
+/// Every build's identifier (official, gray). Both builds can be installed side by side, so code
+/// that must hide all app data (the terminal sandbox) covers each of them, not only its own.
+pub const BUILD_APP_IDENTIFIERS: [&str; 2] = ["ai.noexp.workspace", "ai.noexp.workspace.gray"];
 /// NOEXP's `/v1/models` entries carry no context window. NOEXP publishes 1,050,000 tokens for every
 /// GPT-6 text model at https://ai.noexp.net/docs/; for any other model the window is unknown.
 pub fn published_context_window(model_id: &str) -> Option<u32> {
@@ -330,7 +365,6 @@ pub struct GlobalConfig {
     #[serde(default)]
     pub keychain_degraded: bool,
     pub global_user_rules: String,
-    pub balance_usd: f64,
     pub default_model: String,
     pub max_self_heal_retries: u32,
     #[serde(default)]
@@ -353,6 +387,9 @@ pub struct GlobalConfig {
     pub commit_style: String,
     #[serde(default)]
     pub compaction: crate::CompactionSettings,
+    /// Read-only: whether this build talks to the gray gateway. Always set from `GATEWAY_IS_GRAY`.
+    #[serde(default, skip_deserializing)]
+    pub gateway_gray: bool,
 }
 impl Default for GlobalConfig {
     fn default() -> Self {
@@ -365,7 +402,6 @@ impl Default for GlobalConfig {
             api_key_hint: None,
             keychain_degraded: false,
             global_user_rules: String::new(),
-            balance_usd: 0.0,
             default_model: DEFAULT_MODEL_ID.to_string(),
             max_self_heal_retries: 2,
             default_permission_mode: PermissionMode::Collaborate,
@@ -377,6 +413,7 @@ impl Default for GlobalConfig {
             default_reasoning_effort: ReasoningEffort::Default,
             commit_style: default_commit_style(),
             compaction: crate::CompactionSettings::default(),
+            gateway_gray: GATEWAY_IS_GRAY,
         }
     }
 }

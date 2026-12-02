@@ -232,9 +232,9 @@ export const browserCatalog = {
     zhTW: "noexp 透過本機 ego lite 瀏覽器安全存取網頁。請先安裝 ego lite，並確保 ego-browser 位於 PATH 或 ~/.local/bin。",
   },
   "browser.ego.installCommandHint": {
-    en: "Verify in terminal: ego-browser --version",
-    zhCN: "终端验证命令：ego-browser --version",
-    zhTW: "終端機驗證指令：ego-browser --version",
+    en: "Verify in terminal: ego-browser nodejs -e 'console.log(\"ready\")'",
+    zhCN: "终端验证命令：ego-browser nodejs -e 'console.log(\"ready\")'",
+    zhTW: "終端機驗證指令：ego-browser nodejs -e 'console.log(\"ready\")'",
   },
   "browser.ego.installRetry": {
     en: "Re-check ego lite",

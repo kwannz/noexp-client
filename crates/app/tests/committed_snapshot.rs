@@ -46,6 +46,7 @@ impl Chat {
             .dispatch_raw(
                 json!({"cmd": name, "args": args}),
                 self.ctx.broadcast_sink(),
+                true,
             )
             .await
     }

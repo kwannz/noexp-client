@@ -13,6 +13,7 @@ import type {
   WorkflowState,
 } from "@/core/bindings";
 import { ipc } from "@/core/transport";
+import { randomUuid } from "@/core/randomId";
 
 export const WORKFLOW_PROGRESS_STAGES: readonly WorkflowStage[] = [
   "plan",
@@ -95,10 +96,7 @@ export function createWorkflowStep(
   const trimmed = title.trim();
   if (!trimmed) return null;
   const cmd = verifyCmd?.trim() || null;
-  const id =
-    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-      ? `step-${crypto.randomUUID().slice(0, 8)}`
-      : `step-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  const id = `step-${randomUuid().slice(0, 8)}`;
   return {
     id,
     title: trimmed,

@@ -22,7 +22,7 @@ fn context(dir: &std::path::Path, server: &LocalSshd) -> AppContext {
     );
     AppContext::with_ports_and_dirs(
         store,
-        Arc::new(HttpModelClient::production().expect("HTTP transport")),
+        HttpModelClient::production().expect("HTTP transport"),
         Arc::new(EgoLiteDriver::default()),
         Arc::new(server.executor()),
         dir.join("palaces"),

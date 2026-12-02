@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { randomUuid } from "@/core/randomId";
 import { AlertCircle, Plus, Trash2, Users } from "lucide-react";
 import type { GroupBot, GroupRoundPayload, GroupTurnEnd, ModelSpec, PalaceConfig, ReasoningEffort } from "@/core/bindings";
 import { M6_ROLE_CARDS } from "@/core/atMentions";
@@ -20,7 +21,7 @@ const MODES: GroupModeChoice[] = ["round_robin", "parallel", "moderator"];
 const field = "rounded-md border border-hairline bg-elevated px-1.5 py-1 text-[11.5px] text-ink-primary";
 
 function newBot(models: ModelSpec[], index: number): GroupBot {
-  return { id: crypto.randomUUID(), name: `Bot ${index + 1}`, modelId: models[0]?.id ?? "", role: null, reasoningEffort: "default", palaceId: null };
+  return { id: randomUuid(), name: `Bot ${index + 1}`, modelId: models[0]?.id ?? "", role: null, reasoningEffort: "default", palaceId: null };
 }
 
 function endLabel(end: GroupTurnEnd, t: ReturnType<typeof useI18n>["t"]): string {

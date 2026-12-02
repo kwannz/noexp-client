@@ -169,8 +169,9 @@ export function BrowserPane({
   const [profiles, setProfiles] = useState<BrowserProfileInfo[]>([]);
   const [selectedProfileId, setSelectedProfileId] = useState("");
   const [checkingEgo, setCheckingEgo] = useState(false);
-  const [egoUnavailable, setEgoUnavailable] = useState(false);
-  const [egoErrorDetail, setEgoErrorDetail] = useState<string | null>(null);
+  const [egoSetupError, setEgoSetupError] = useState<unknown>(null);
+  const egoFailure = egoSetupError === null ? null : describeAppError(egoSetupError, t);
+  const needsRuntimeSetup = egoFailure?.code === "BRW-051" || egoFailure?.code === "BRW-052";
   const [sitePermissions, setSitePermissions] = useState<SitePermission[]>([]);
   const paneRootRef = useRef<HTMLDivElement | null>(null);
 
@@ -208,16 +209,14 @@ export function BrowserPane({
       const list = await ipc.listBrowserProfiles();
       setProfiles(list);
       setSelectedProfileId((current) => pickDefaultProfileId(list, current));
-      setEgoUnavailable(false);
-      setEgoErrorDetail(null);
+      setEgoSetupError(null);
+      setActionError(null);
     } catch (err) {
       const detail = describeAppError(err, t).summary;
       if (isEgoUnavailableError(err)) {
-        setEgoUnavailable(true);
-        setEgoErrorDetail(detail);
+        setEgoSetupError(err);
       } else {
-        setEgoUnavailable(false);
-        setEgoErrorDetail(null);
+        setEgoSetupError(null);
         setActionError(detail);
         logWarn("browser", "load_ego_lite_profiles_failed", err);
       }
@@ -282,8 +281,7 @@ export function BrowserPane({
     } catch (err) {
       const detail = describeAppError(err, t).summary;
       if (isEgoUnavailableError(err)) {
-        setEgoUnavailable(true);
-        setEgoErrorDetail(detail);
+        setEgoSetupError(err);
       } else {
         setActionError(detail);
       }
@@ -633,24 +631,26 @@ export function BrowserPane({
 
       {/* Viewport / Install Guide / Hand-off Banner / Live Screenshot + Snapshot + Logs */}
       <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-3">
-        {egoUnavailable && (
+        {egoFailure && (
           <div className="rounded-xl bg-[var(--accent-warm-soft)] border border-accent-warm/35 p-3 space-y-2 text-[11.5px]">
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-start gap-2">
                 <AlertTriangle className="h-4 w-4 text-accent-warm shrink-0 mt-0.5" />
                 <div className="space-y-1">
                   <div className="font-semibold text-ink-primary">
-                    {t5("installTitle")}
+                    {needsRuntimeSetup ? egoFailure.summary : t5("installTitle")}
                   </div>
                   <p className="text-ink-secondary leading-relaxed">
-                    {t5("installDescription")}
+                    {needsRuntimeSetup ? egoFailure.nextStep : t5("installDescription")}
                   </p>
-                  <div className="font-mono text-[10.5px] text-ink-muted bg-canvas/80 rounded px-2 py-1 border border-hairline inline-block">
-                    {t5("installCommandHint")}
-                  </div>
-                  {egoErrorDetail && (
+                  {!needsRuntimeSetup && (
+                    <div className="font-mono text-[10.5px] text-ink-muted bg-canvas/80 rounded px-2 py-1 border border-hairline inline-block">
+                      {t5("installCommandHint")}
+                    </div>
+                  )}
+                  {!needsRuntimeSetup && (
                     <p className="font-mono text-[10px] text-ink-muted break-all">
-                      {egoErrorDetail}
+                      {egoFailure.summary}
                     </p>
                   )}
                 </div>

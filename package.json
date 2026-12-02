@@ -8,7 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --port 1420 --strictPort",
     "typecheck": "tsc --noEmit",
-    "test:ts": "node --test \"tests/*.test.mjs\"",
+    "test:ts": "node --test --test-concurrency=4 \"tests/*.test.mjs\"",
     "test:rust": "node scripts/test-rust.mjs",
     "test": "pnpm typecheck && pnpm test:ts && pnpm test:rust",
     "check": "node scripts/check.mjs",
@@ -16,7 +16,9 @@
     "gen:bindings": "node scripts/gen-bindings.mjs",
     "tauri": "node clients/desktop.mjs",
     "tauri:dev": "node clients/desktop.mjs dev",
-    "tauri:build": "node clients/desktop.mjs build"
+    "tauri:build": "node clients/desktop.mjs build",
+    "tauri:build:gray": "node clients/desktop.mjs build --features gray --config tauri.gray.conf.json",
+    "server:build:gray": "node -e \"import('./scripts/lib/server-binary.mjs').then((m) => console.log(m.serverBinary({ profile: 'release', features: ['gray'] }).path))\""
   },
   "dependencies": {
     "@fontsource-variable/dm-sans": "^5.3.0",

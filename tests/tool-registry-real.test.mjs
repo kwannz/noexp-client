@@ -15,6 +15,7 @@ import { startServer } from "../bench/lib/server.mjs";
 import { makeWorkspace } from "../bench/lib/tools.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { chromiumExecutable, clickButton, clickElement, pressKey, selectHistoryItem, startTestChromium, until } from "./helpers/chromium.mjs";
+import { cleanupResources } from "./helpers/cleanup.mjs";
 import { bundleHarness } from "./helpers/ssr.mjs";
 
 const TOOLS = '[data-workspace-region="tools"]';
@@ -44,6 +45,7 @@ test("[UI-04-REG] each registered tool opens from its single entry at 1440px and
   const harnessDir = await mkdtemp(path.join(cacheDir, "tool-registry-real-"));
   const gateway = await createGateway();
   let server, client, browser;
+  let bodyError;
   try {
     const registry = await bundleHarness(harnessDir, "registry", [
       'export { DRAWER_TOOLS, toolAreaTabs } from "@/app/toolRegistry";',
@@ -192,12 +194,16 @@ test("[UI-04-REG] each registered tool opens from its single entry at 1440px and
       assert.equal(await dialogOpen(), null, "no diff drawer opens");
     });
     assert.deepEqual(errors, [], "the app must not throw");
+  } catch (error) {
+    bodyError = error;
   } finally {
-    await browser?.stop();
-    client?.close();
-    await server?.stop();
-    await gateway.close();
-    await rm(dir, { recursive: true, force: true });
-    await rm(harnessDir, { recursive: true, force: true });
+    await cleanupResources([
+      () => browser?.stop(),
+      () => client?.close(),
+      () => server?.stop(),
+      () => gateway.close(),
+      () => rm(dir, { recursive: true, force: true }),
+      () => rm(harnessDir, { recursive: true, force: true }),
+    ], bodyError);
   }
 });

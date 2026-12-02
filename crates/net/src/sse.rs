@@ -1,3 +1,4 @@
+use crate::account::{AccountClient, GatewayOrigin};
 use crate::catalog;
 use async_trait::async_trait;
 use kernel::{
@@ -176,8 +177,7 @@ pub struct HttpModelClient {
     /// (CTX-CACHE-01); another origin or key is asked again, so a refusal never outlives the
     /// account that sent it.
     cache_key_rejected: std::sync::Arc<std::sync::Mutex<RejectedAccounts>>,
-    #[cfg(any(test, feature = "test-gateway"))]
-    test_origin: Option<String>,
+    gateway: GatewayOrigin,
 }
 
 impl HttpModelClient {
@@ -211,6 +211,8 @@ impl HttpModelClient {
     }
 
     pub fn production() -> AppResult<Self> {
+        // One client for the model API and the account API: credentials never follow a
+        // redirect, and no cookie store or Origin header is ever attached.
         let client = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(15))
             .redirect(reqwest::redirect::Policy::none())
@@ -225,9 +227,13 @@ impl HttpModelClient {
             first_byte_timeout: DEFAULT_FIRST_BYTE_TIMEOUT,
             chunk_idle_timeout: DEFAULT_CHUNK_IDLE_TIMEOUT,
             cache_key_rejected: Default::default(),
-            #[cfg(any(test, feature = "test-gateway"))]
-            test_origin: None,
+            gateway: GatewayOrigin::production(),
         })
+    }
+
+    /// The NOEXP account API (OAuth sign-in) on the same gateway origin, sharing this client.
+    pub fn account_client(&self) -> AccountClient {
+        AccountClient::new(self.client.clone(), self.gateway.clone())
     }
     #[cfg(any(test, feature = "test-gateway"))]
     pub fn for_loopback(address: std::net::SocketAddr) -> AppResult<Self> {
@@ -239,7 +245,7 @@ impl HttpModelClient {
         let mut client = Self::production()?;
         client.first_byte_timeout =
             Duration::from_millis(kernel::env::TEST_GATEWAY_FIRST_BYTE_MS.get()?);
-        client.test_origin = Some(format!("http://{address}/v1"));
+        client.gateway = GatewayOrigin::loopback(address);
         Ok(client)
     }
     fn origin(&self, config: &GlobalConfig) -> AppResult<&str> {
@@ -251,8 +257,8 @@ impl HttpModelClient {
             ));
         }
         #[cfg(any(test, feature = "test-gateway"))]
-        if let Some(origin) = &self.test_origin {
-            return Ok(origin);
+        if self.gateway.is_loopback() {
+            return Ok(self.gateway.models_base());
         }
         if config.api_key.trim().is_empty() {
             return Err(AppError::coded(
@@ -261,7 +267,7 @@ impl HttpModelClient {
                 "Save a gateway API key to use the model",
             ));
         }
-        Ok(kernel::DEFAULT_GATEWAY_URL)
+        Ok(self.gateway.models_base())
     }
 
     pub(crate) fn cache_key_rejected(&self, origin: &str, api_key: &str) -> bool {

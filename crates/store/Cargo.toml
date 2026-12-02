@@ -5,6 +5,8 @@ edition.workspace = true
 
 [dependencies]
 async-trait = "0.1"
+base64 = "0.22"
+getrandom = "0.4"
 chrono = { version = "0.4", features = ["serde"] }
 kernel = { path = "../kernel" }
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service"] }

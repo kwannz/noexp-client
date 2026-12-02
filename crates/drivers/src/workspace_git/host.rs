@@ -57,7 +57,7 @@ impl WorkspaceHost for LocalWorkspaceHost {
     }
 
     async fn reveal_directory(&self, directory: &str) -> AppResult<()> {
-        workspace_git::folder_picker::reveal(directory).await
+        crate::open::open_directory(directory).await
     }
 
     async fn pick_native_folder(&self) -> AppResult<Option<String>> {

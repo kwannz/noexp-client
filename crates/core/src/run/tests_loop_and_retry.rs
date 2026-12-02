@@ -24,7 +24,7 @@ impl LocalRun {
             .await
             .expect("loopback gateway");
         let (dir, store, runner) =
-            setup_runner_with_gateway(listener.local_addr().expect("address"), retries, 0.0);
+            setup_runner_with_gateway(listener.local_addr().expect("address"), retries);
         let host = drivers::LocalWorkspaceHost::with_data_dir(dir.path().join("workspace-driver"));
         let runner = runner
             .with_workspace_host(Arc::new(host))

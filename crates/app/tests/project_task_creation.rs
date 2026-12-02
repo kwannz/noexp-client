@@ -14,6 +14,7 @@ async fn create(ctx: &AppContext, root: Option<&std::path::Path>) -> AppResult<V
     ctx.dispatch_raw(
         json!({"cmd": "create_conversation", "args": args}),
         ctx.broadcast_sink(),
+        true,
     )
     .await
 }
@@ -84,7 +85,7 @@ fn creating_in_a_workspace_leaves_the_same_state_as_create_then_bind() {
             let plain_id = plain["id"].as_str().unwrap().to_owned();
             ctx.dispatch_raw(
                 json!({"cmd": "bind_workspace", "args": {"conversationId": plain_id, "workspaceRoot": second}}),
-                ctx.broadcast_sink(),
+                ctx.broadcast_sink(), true,
             )
             .await
             .expect("bind after creation");
@@ -118,7 +119,7 @@ fn a_blank_workspace_root_is_refused_and_creates_nothing() {
             for blank in ["", "   "] {
                 let args = json!({"title": "New chat", "activeModel": null, "skillId": null, "workspaceRoot": blank});
                 let err = ctx
-                    .dispatch_raw(json!({"cmd": "create_conversation", "args": args}), ctx.broadcast_sink())
+                    .dispatch_raw(json!({"cmd": "create_conversation", "args": args}), ctx.broadcast_sink(), true)
                     .await
                     .expect_err("a blank folder is refused");
                 assert!(matches!(err, kernel::AppError::InvalidInput(_)), "blank {blank:?} gave {err:?}");

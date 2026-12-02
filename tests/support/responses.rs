@@ -14,6 +14,10 @@ pub struct Request {
     pub has_bearer: bool,
     /// The `Authorization` header value, when the request carried one.
     pub authorization: Option<String>,
+    /// Every header as sent, names lowercased, in order.
+    pub headers: Vec<(String, String)>,
+    /// The body as text (a form body, for instance); `body` holds it parsed when it is JSON.
+    pub raw_body: String,
 }
 
 /// One queued HTTP answer.
@@ -56,6 +60,7 @@ pub async fn read(listener: &TcpListener) -> (TcpStream, Request) {
     let mut length = None;
     let mut has_bearer = false;
     let mut authorization = None;
+    let mut headers = Vec::new();
     loop {
         line.clear();
         assert_ne!(
@@ -67,6 +72,7 @@ pub async fn read(listener: &TcpListener) -> (TcpStream, Request) {
             break;
         }
         let (name, value) = line.trim_end().split_once(':').expect("HTTP header fields");
+        headers.push((name.trim().to_ascii_lowercase(), value.trim().to_owned()));
         if name.eq_ignore_ascii_case("content-length") {
             length = Some(value.trim().parse::<usize>().expect("body length"));
         }
@@ -75,16 +81,24 @@ pub async fn read(listener: &TcpListener) -> (TcpStream, Request) {
             authorization = Some(value.trim().to_owned());
         }
     }
-    let body = match length {
+    let raw_body = match length {
         Some(length) => {
             let mut bytes = vec![0; length];
             reader
                 .read_exact(&mut bytes)
                 .await
                 .expect("complete HTTP body");
-            serde_json::from_slice(&bytes).expect("JSON request body")
+            String::from_utf8(bytes).expect("UTF-8 request body")
         }
-        None => Value::Null,
+        None => String::new(),
+    };
+    let is_form = headers.iter().any(|(name, value)| {
+        name == "content-type" && value.starts_with("application/x-www-form-urlencoded")
+    });
+    let body = if raw_body.is_empty() || is_form {
+        Value::Null
+    } else {
+        serde_json::from_str(&raw_body).expect("JSON request body")
     };
     (
         reader.into_inner(),
@@ -93,6 +107,8 @@ pub async fn read(listener: &TcpListener) -> (TcpStream, Request) {
             body,
             has_bearer,
             authorization,
+            headers,
+            raw_body,
         },
     )
 }

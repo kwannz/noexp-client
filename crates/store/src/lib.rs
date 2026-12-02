@@ -18,6 +18,8 @@ mod request_usage;
 mod run_items;
 pub mod run_trace;
 mod schedules;
+mod secret_document;
+mod secret_memory;
 pub mod secrets;
 mod skills;
 pub mod sqlite;
@@ -35,6 +37,7 @@ pub use feedback_monitor::{
 pub use instance_lock::{InstanceLock, DEFAULT_DB_FILE_NAME};
 pub use memory::{EmbeddedSqliteMemoryStore, PalaceSecretStore};
 pub use schedules::ScheduleRunRecord;
+pub use secret_document::GatewaySignIn;
 pub use secrets::{
     KeyringProvider, KeyringSecretStore, MemorySecretStore, SecretBackend, SecretBackendMode,
     SecretLastOp,

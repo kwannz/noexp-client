@@ -39,7 +39,7 @@ fn wire_samples() -> Vec<(&'static str, Value)> {
             "run:done",
             with(
                 run_ids(),
-                json!({"usage": null, "balanceUsd": 0.0, "budget": budget, "reasoningDurationMs": null}),
+                json!({"usage": null, "budget": budget, "reasoningDurationMs": null}),
             ),
         ),
         (
@@ -113,6 +113,10 @@ fn wire_samples() -> Vec<(&'static str, Value)> {
             "compaction:end",
             json!({"conversationId": "c1", "runId": "r1", "reason": "overflow", "outcome": "compacted",
                 "savedTokens": 1200, "willRetry": true, "errorCode": null, "message": null}),
+        ),
+        (
+            "account:sign_in",
+            json!({"loginId": "l1", "phase": "timed_out", "errorCode": "ACC-002"}),
         ),
     ]
 }

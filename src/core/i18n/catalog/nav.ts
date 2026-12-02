@@ -226,4 +226,14 @@ export const navCatalog = {
     zhCN: "智能体角色",
     zhTW: "智慧體角色",
   },
+  "nav.grayBadge": {
+    en: "Gray",
+    zhCN: "灰度版",
+    zhTW: "灰度版",
+  },
+  "nav.grayAria": {
+    en: "Gray build: test gateway {host}",
+    zhCN: "灰度版：连接测试网关 {host}",
+    zhTW: "灰度版：連線測試閘道 {host}",
+  },
 } satisfies Catalog;

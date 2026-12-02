@@ -1,3 +1,4 @@
+pub mod account;
 pub mod computer;
 mod context_settings;
 mod effective_context;
@@ -14,6 +15,7 @@ pub mod trace;
 pub mod types;
 pub mod workspace_files;
 
+pub use account::*;
 pub use computer::*;
 pub use context_settings::{
     should_compact, CompactionModelOverride, CompactionReserve, CompactionSettings,
@@ -24,13 +26,13 @@ pub use effective_context::{
 pub use env::home_dir;
 pub use error::{normalize_path_separators, AppError, AppErrorPayload, AppResult, ErrorClass};
 pub use events::{
-    AskResolvedPayload, CompactionEndPayload, CompactionOutcome, CompactionReason,
-    CompactionStartPayload, ComputerControlPayload, ConversationTitleUpdatedPayload,
-    ConversationWorkspaceCreatedPayload, EventSink, GatewayReportedUsage, LastRequestCache,
-    MemoryRememberedPayload, ModelStreamRequest, PromptCacheKey, RunAttemptResetPayload,
-    RunDeltaPayload, RunDonePayload, RunErrorPayload, RunEvent, RunPhasePayload, RunUsagePayload,
-    SshRawOutput, StreamAttemptError, StreamAttemptOutput, TerminalStreamChunkPayload,
-    ToolCallRequest, CONTEXT_OVERFLOW_CODE,
+    AccountSignInPayload, AskResolvedPayload, CompactionEndPayload, CompactionOutcome,
+    CompactionReason, CompactionStartPayload, ComputerControlPayload,
+    ConversationTitleUpdatedPayload, ConversationWorkspaceCreatedPayload, EventSink,
+    GatewayReportedUsage, LastRequestCache, MemoryRememberedPayload, ModelStreamRequest,
+    PromptCacheKey, RunAttemptResetPayload, RunDeltaPayload, RunDonePayload, RunErrorPayload,
+    RunEvent, RunPhasePayload, RunUsagePayload, SignInPhase, SshRawOutput, StreamAttemptError,
+    StreamAttemptOutput, TerminalStreamChunkPayload, ToolCallRequest, CONTEXT_OVERFLOW_CODE,
 };
 pub use group::*;
 pub use ports::{
@@ -45,7 +47,7 @@ pub use run_items::{
 };
 pub use secret::Secret;
 pub use text::{
-    estimate_message_tokens, estimate_tokens, message_token_count, sha256_hex,
+    constant_time_eq, estimate_message_tokens, estimate_tokens, message_token_count, sha256_hex,
     DEFAULT_STORED_OUTPUT_INLINE_CHARS, IMAGE_ATTACHMENT_TOKENS,
 };
 pub use trace::{attempt_span, run_span, tool_span, turn_span, ClientLogEntry, RunTraceEvent};

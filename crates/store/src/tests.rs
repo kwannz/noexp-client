@@ -59,12 +59,19 @@ fn schema_init_config_balance_and_presets() {
         .is_none());
 
     let mut cfg = store.get_config().expect("get default config");
-    assert!((cfg.balance_usd - 0.0).abs() < 1e-9);
+    // ACCT-BAL-01: a fresh database has no stored balance column.
+    let fresh_json = serde_json::to_value(&cfg).expect("config json");
+    assert!(fresh_json.get("balanceUsd").is_none(), "{fresh_json}");
+    assert!(!crate::migrations::table_has_column(
+        &store.lock_read_conn().expect("read connection"),
+        "global_config",
+        "balance_usd"
+    )
+    .expect("table info"));
 
-    cfg.gateway_base_url = "https://ai.noexp.net/v1///".to_string();
+    cfg.gateway_base_url = format!("{}///", kernel::DEFAULT_GATEWAY_URL);
     cfg.api_key = "sk-test-12345".to_string();
     cfg.global_user_rules = "Respond concisely in Markdown.".to_string();
-    cfg.balance_usd = 10.0;
     let saved = store.save_config(&cfg).expect("save config");
     assert_eq!(saved.gateway_base_url, kernel::DEFAULT_GATEWAY_URL);
     assert_eq!(saved.api_key, "sk-test-12345");
@@ -89,7 +96,6 @@ fn schema_init_config_balance_and_presets() {
     assert_eq!(persisted.api_key, "sk-test-12345");
     assert!(persisted.has_api_key);
     assert_eq!(persisted.api_key_hint.as_deref(), Some("sk-...2345"));
-    assert!((persisted.balance_usd - 10.0).abs() < 1e-9);
 
     // Clean up test credential from host keychain/fallback.
     let mut cleared = persisted;

@@ -593,9 +593,15 @@ impl AppContext {
     }
 
     /// JSON-envelope command dispatch entrypoint used by the HTTP shell (`crates/server`):
-    /// `desktop_only` commands are rejected as unknown.
-    pub async fn dispatch_raw(&self, payload: Value, sink: Arc<dyn EventSink>) -> AppResult<Value> {
-        dispatch_raw_command(self, payload, CommandSource::Http, sink).await
+    /// `desktop_only` commands are rejected as unknown, and `loopback_peer_only` commands need
+    /// `loopback_peer` (the TCP peer is this machine).
+    pub async fn dispatch_raw(
+        &self,
+        payload: Value,
+        sink: Arc<dyn EventSink>,
+        loopback_peer: bool,
+    ) -> AppResult<Value> {
+        dispatch_raw_command(self, payload, CommandSource::Http { loopback_peer }, sink).await
     }
 
     /// The same JSON envelope sent by the desktop window through its single Tauri command
