@@ -102,7 +102,7 @@ pub async fn create_conversation(
     app: AppHandle,
     state: State<'_, AppContext>,
     title: Option<String>,
-    model: Option<String>,
+    active_model: Option<String>,
     skill_id: Option<String>,
     workspace_root: Option<String>,
 ) -> AppResult<Value> {
@@ -111,7 +111,7 @@ pub async fn create_conversation(
         state,
         Command::CreateConversation {
             title,
-            active_model: model,
+            active_model,
             skill_id,
             workspace_root,
         },

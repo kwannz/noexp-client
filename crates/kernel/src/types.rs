@@ -122,7 +122,7 @@ pub enum GatewayTransport { #[default] Websocket, Http }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct Conversation {
     pub id: String, pub title: String, pub active_model: String,
-    #[serde(alias = "presetId")] pub skill_id: Option<String>,
+    pub skill_id: Option<String>,
     pub root_message_id: Option<String>, pub rolling_summary: Option<String>,
     #[serde(default)] #[ts(optional = nullable)] pub parent_conversation_id: Option<String>,
     #[serde(default)] #[ts(optional = nullable)] pub fork_message_id: Option<String>,
@@ -297,10 +297,10 @@ pub struct BrowserExecRequest {
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct DirectDelegation { pub role_id: String, pub task: String }
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")] #[serde(deny_unknown_fields)]
 pub struct SendMessageRequest {
     pub conversation_id: String, pub parent_id: Option<String>, pub content: String,
-    pub model: Option<String>, #[serde(alias = "presetId")] pub skill_id: Option<String>,
+    pub model: Option<String>, pub skill_id: Option<String>,
     #[serde(default)] pub attachments: Vec<Attachment>,
     #[serde(default)] pub enable_thinking: bool, #[serde(default)] pub enable_browser: bool,
     #[serde(default)] #[ts(optional = nullable)] pub reasoning_effort: Option<ReasoningEffort>,
