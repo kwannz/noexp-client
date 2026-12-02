@@ -354,7 +354,13 @@ fn r15_parallel_three_agents_edit_same_file_merge_with_checkpoint_and_zero_lefto
         );
         assert!(b.branch_name.starts_with(&format!("noexp/fanout/{}/", session.session_id)));
         assert!(b.worktree_path.contains(&format!("fanout-{}", session.session_id)));
-        assert!(b.prompt_tokens > 0 && b.completion_tokens > 0);
+        // Three gateway turns, each reporting 90/30/120 tokens: the branch keeps the reported sum.
+        assert_eq!(
+            (b.prompt_tokens, b.completion_tokens, b.total_tokens),
+            (Some(270), Some(90), Some(360)),
+            "branch {} must carry the usage the gateway reported",
+            b.branch_id
+        );
         assert_eq!(b.changed_files, vec!["shared.txt".to_string()]);
         let agent = agent_of(b);
         assert!(
@@ -667,8 +673,9 @@ fn r15_r5_startup_recovery_marks_interrupted_and_sweeps_abandoned_fanout_worktre
                     verification_status: "running".to_string(),
                     diff: String::new(),
                     changed_files: Vec::new(),
-                    prompt_tokens: 0,
-                    completion_tokens: 0,
+                    prompt_tokens: None,
+                    completion_tokens: None,
+                    total_tokens: None,
                     duration_ms: 0,
                 }],
                 created_at: String::new(),

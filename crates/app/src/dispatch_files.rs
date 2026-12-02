@@ -5,7 +5,8 @@ use core::guard::workspace_files::{
     protected, snapshot_path, text_content, WorkspaceDirectory, MAX_WORKSPACE_READ_BYTES,
 };
 use core::run::concurrency::workspace_write_lock_key;
-use core::guard::workspace_files::{WorkspaceFileContent, WorkspaceFileEntry};
+use core::guard::workspace_files::WorkspaceFileContent;
+use kernel::WorkspaceFileEntry;
 use kernel::{
     AppError, AppResult, Conversation, ErrorClass, EventSink, WorkspaceEntryOp, WorkspaceStatus,
 };

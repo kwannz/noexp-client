@@ -10,23 +10,10 @@ use cap_std::{
     fs::{Dir, Metadata, OpenOptions},
 };
 use kernel::{
-    sha256_hex, AppError, AppResult, ErrorClass, WorkspaceEntryOp, WorkspaceProvisionStep,
+    sha256_hex, AppError, AppResult, ErrorClass, WorkspaceEntryOp, WorkspaceFileEntry, WorkspaceProvisionStep,
 };
 
 use crate::guard::workspace_sandbox::check_sensitive_path;
-
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkspaceFileEntry {
-    pub name: String,
-    pub rel_path: String,
-    pub is_dir: bool,
-    #[ts(type = "number")]
-    pub size_bytes: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional = nullable)]
-    pub git_status: Option<String>,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]

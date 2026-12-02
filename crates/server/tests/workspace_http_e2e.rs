@@ -518,7 +518,7 @@ async fn authenticated_http_folder_picker_and_escape_encoded_five_mib_save() {
     assert_eq!(written.status,200,"HTTP rejected maximum valid file");
     drop(written);
     assert_eq!(fs::read(project.join("escaped.txt")).expect("persisted bytes"),text.as_bytes());
-    let reopened = post_cmd(port,&auth,&Command::ReadWorkspaceFile{conversation_id:conversation.id,rel_path:"escaped.txt".into()}).await;
+    let reopened = post_cmd(port,&auth,&Command::ReadWorkspaceFile{conversation_id:conversation.id,rel_path:"escaped.txt".into(),committed:None}).await;
     assert_eq!(reopened.status,200);
     let read:WorkspaceFileContent=serde_json::from_str(&reopened.body).expect("HTTP read");
     assert_eq!(read.revision,Some(kernel::sha256_hex(text.as_bytes())));

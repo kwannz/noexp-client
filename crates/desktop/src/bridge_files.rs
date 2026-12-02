@@ -25,6 +25,7 @@ pub async fn list_workspace_entries(
     state: State<'_, AppContext>,
     conversation_id: String,
     rel_dir: Option<String>,
+    committed: Option<bool>,
 ) -> AppResult<Value> {
     dispatch_tauri(
         app,
@@ -32,6 +33,7 @@ pub async fn list_workspace_entries(
         Command::ListWorkspaceEntries {
             conversation_id,
             rel_dir,
+            committed,
         },
     )
     .await
@@ -43,6 +45,7 @@ pub async fn read_workspace_file(
     state: State<'_, AppContext>,
     conversation_id: String,
     rel_path: String,
+    committed: Option<bool>,
 ) -> AppResult<Value> {
     dispatch_tauri(
         app,
@@ -50,6 +53,7 @@ pub async fn read_workspace_file(
         Command::ReadWorkspaceFile {
             conversation_id,
             rel_path,
+            committed,
         },
     )
     .await

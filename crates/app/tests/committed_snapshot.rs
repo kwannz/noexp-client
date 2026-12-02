@@ -71,7 +71,7 @@ fn committed_snapshot_lists_and_reads_head_inside_the_bound_folder_only() {
             let ctx = AppContext::open_with_secret_mode(profile.path().join("app.db"), SecretBackendMode::File)
                 .expect("open real SQLite");
             let conv: Conversation = serde_json::from_value(
-                ctx.dispatch(Command::CreateConversation { title: None, active_model: None, skill_id: None }, ctx.broadcast_sink())
+                ctx.dispatch(Command::CreateConversation { title: None, active_model: None, skill_id: None, workspace_root: None }, ctx.broadcast_sink())
                     .await
                     .expect("create conversation"),
             )
