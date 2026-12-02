@@ -36,7 +36,7 @@ fn d8a_and_d8b_outbound_policy_and_upstream_error_redaction() {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind gateway");
         let address = listener.local_addr().expect("gateway address");
         let marker = "SECRET-UPSTREAM-MARKER-D8B-99421";
-        let directory = responses::directory(serde_json::json!([{ "id": DEFAULT_MODEL_ID, "owned_by": "noexp" }]));
+        let directory = responses::directory(&[DEFAULT_MODEL_ID]);
         let (gw_requests, gateway) = responses::queued(listener, vec![
             responses::Reply { status: "200 OK", mime: "application/json", body: directory },
             responses::Reply { status: "500 Internal Server Error", mime: "text/plain", body: format!("internal error page {marker}") },
@@ -161,7 +161,7 @@ fn named_hosts_other_than_noexp_are_refused_before_any_request() {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind gateway");
         let address = listener.local_addr().expect("gateway address");
         // One queued reply keeps the gateway listening, so a leaked request would be counted.
-        let directory = responses::directory(serde_json::json!([{ "id": DEFAULT_MODEL_ID }]));
+        let directory = responses::directory(&[DEFAULT_MODEL_ID]);
         let (gw_requests, gateway) = responses::queued(listener, vec![
             responses::Reply { status: "200 OK", mime: "application/json", body: directory },
         ]);

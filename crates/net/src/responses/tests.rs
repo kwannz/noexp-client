@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::HttpModelClient;
-use http::{spawn_mock_http_server, write_response};
+use http::{gateway, spawn_mock_http_server, write_response};
 use kernel::{GlobalConfig, ModelClient, ModelStreamRequest, ReasoningEffort};
 use serde_json::{json, Value};
 use tokio::io::AsyncWriteExt;
@@ -423,12 +423,18 @@ async fn model_directory_filters_terra_and_preserves_unknown_and_zero_metadata()
         let n=Arc::clone(&n);
         async move {
             assert_eq!((req.method.as_str(),req.path.as_str()),("GET","/v1/models"));
-            let data=match n.fetch_add(1,Ordering::SeqCst) {
-                0=>json!([{"id":"legacy"},{"id":TERRA,"context_window":12345,"input_price_per_1k":0,"owned_by":"gateway-verified"}]),
-                1=>json!([{"id":TERRA}]),
-                _=>json!([{"id":"legacy"}]),
+            let body=match n.fetch_add(1,Ordering::SeqCst) {
+                0=>{
+                    // The real directory entry, plus a price field this test keeps to cover price parsing.
+                    let mut directory: Value = serde_json::from_str(&gateway::directory(&["legacy", TERRA])).expect("directory");
+                    directory["data"][1]["input_price_per_1k"] = json!(0);
+                    directory["data"][1]["owned_by"] = json!("gateway-verified");
+                    directory.to_string()
+                }
+                1=>gateway::directory(&[TERRA]),
+                _=>gateway::directory(&["legacy"]),
             };
-            write_response(&mut socket,"200 OK","application/json",&json!({"data":data}).to_string()).await;
+            write_response(&mut socket,"200 OK","application/json",&body).await;
         }
     }).await;
     let client = HttpModelClient::for_loopback(([127, 0, 0, 1], port).into()).expect("loopback");
@@ -445,22 +451,22 @@ async fn model_directory_filters_terra_and_preserves_unknown_and_zero_metadata()
             initial[0].input_price_per_1k,
             initial[0].output_price_per_1k
         ),
-        (Some(12345), Some(0.0), None)
+        (Some(1_050_000), Some(0.0), None)
     );
     let changed = client
         .sync_gateway_models(&config)
         .await
         .expect("refreshed directory");
     assert_eq!(
-        (changed[0].context_window, changed[0].billing_multiplier),
-        (None, None)
+        (changed[0].context_window, changed[0].billing_multiplier, changed[0].is_estimated),
+        (Some(1_050_000), None, false)
     );
     assert_eq!(
         client
             .model_spec(&config, false).await
             .expect("refreshed cache")
             .context_window,
-        None
+        Some(1_050_000)
     );
     let absent = client
         .sync_gateway_models(&config)

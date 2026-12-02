@@ -6,6 +6,14 @@ import { performance } from "node:perf_hooks";
 
 export const BENCH_MODEL = "gpt-6.1-terra";
 export const BENCH_BASE_URL = "https://ai.noexp.net/v1";
+// Context window NOEXP publishes for its GPT-6 text models (https://ai.noexp.net/docs/).
+// The model directory itself carries no window, so the product must report this figure.
+export const PUBLISHED_TERRA_CONTEXT_WINDOW = 1_050_000;
+
+/** One `GET /v1/models` entry in the exact shape the NOEXP gateway sends: no window, limits or prices. */
+export function directoryEntry(id, displayName = id) {
+  return { id, object: "model", created: 1767225600, owned_by: "noexp", type: "model", display_name: displayName };
+}
 
 const now = () => performance.now();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -127,7 +135,7 @@ export async function createGateway() {
         rec.status = 200;
         res.writeHead(200, { "content-type": "application/json" });
         res.end(JSON.stringify(script?.jsonBody ?? {
-          object: "list", data: [{ id: model, object: "model", owned_by: "noexp" }],
+          object: "list", data: [directoryEntry(model)],
         }));
       }
       rec.completed = true;

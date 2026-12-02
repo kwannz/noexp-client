@@ -673,8 +673,9 @@ fn r7_gateway_reported_usage_emits_exact_values_and_accumulates_per_conversation
         let dir = tempfile::tempdir().expect("tempdir");
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let addr = listener.local_addr().expect("addr");
-        // The NOEXP model directory reports the context window; the run must carry it through.
-        let directory = responses::directory(json!([{"id": DEFAULT_MODEL_ID, "context_window": 200_000}]));
+        // The real NOEXP directory carries no context window; the run reports the window NOEXP
+        // publishes for its GPT-6 text models.
+        let directory = responses::directory(&[DEFAULT_MODEL_ID]);
         let replies = vec![
             usage_reply("first reply", 420, 85),
             usage_reply("second reply", 610, 90),
@@ -706,7 +707,7 @@ fn r7_gateway_reported_usage_emits_exact_values_and_accumulates_per_conversation
         assert_eq!(usage_events[0].input_tokens, Some(420));
         assert_eq!(usage_events[0].output_tokens, Some(85));
         assert_eq!(usage_events[0].context_tokens, Some(420));
-        assert_eq!(usage_events[0].context_window, Some(200_000));
+        assert_eq!(usage_events[0].context_window, Some(1_050_000));
         assert_eq!(usage_events[0].conversation_input_tokens, Some(420));
         assert_eq!(usage_events[0].conversation_output_tokens, Some(85));
 

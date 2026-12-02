@@ -91,25 +91,21 @@ pub(super) fn setup_runner_with_gateway(
     (dir, sqlite, runner)
 }
 
-/// The gateway's model directory advertising Terra, optionally with a context window.
-pub(crate) fn terra_directory(window: Option<u32>) -> String {
-    let mut row = serde_json::json!({"id":kernel::DEFAULT_MODEL_ID});
-    if let Some(window) = window {
-        row["context_window"] = window.into();
-    }
-    responses::directory(serde_json::json!([row]))
+/// The gateway's model directory listing Terra, in the shape the real gateway sends.
+pub(crate) fn terra_directory() -> String {
+    responses::directory(&[kernel::DEFAULT_MODEL_ID])
 }
 
-/// Accept the next Responses generation, answering directory reads with a 128k Terra window.
+/// Accept the next Responses generation, answering directory reads with the real-shaped directory.
 async fn accept_generation(listener: &tokio::net::TcpListener) -> (tokio::net::TcpStream, responses::Request) {
-    responses::accept_with(listener, &terra_directory(Some(128_000))).await
+    responses::accept_with(listener, &terra_directory()).await
 }
 
 pub(crate) async fn loopback_model_spec() -> kernel::ModelSpec {
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.expect("listen for model directory request");
     let address = listener.local_addr().expect("bound directory address");
     let (requests, peer) = responses::queued(listener, vec![responses::Reply {
-        status: "200 OK", mime: "application/json", body: terra_directory(Some(128_000)),
+        status: "200 OK", mime: "application/json", body: terra_directory(),
     }]);
     let client = HttpModelClient::for_loopback(address).expect("directory client");
     let model = client.model_spec(&GlobalConfig::default(), false).await.expect("advertised Terra");

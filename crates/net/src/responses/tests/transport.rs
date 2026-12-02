@@ -150,7 +150,7 @@ async fn http_429_retains_real_retry_after_and_redirect_keeps_bearer_at_its_orig
         async move {
         assert_eq!(req.headers.get("authorization").map(String::as_str),Some("Bearer local-fixture-only"));
         if req.path == "/v1/models" && directory_attempts.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
-            write_response(&mut socket, "200 OK", "application/json", r#"{"data":[{"id":"gpt-6.1-terra"}]}"#).await;
+            write_response(&mut socket, "200 OK", "application/json", &gateway::directory(&[TERRA])).await;
         } else if req.path == "/v1/models" {
             let head=format!("HTTP/1.1 302 Found\r\nLocation: http://{address}/elsewhere\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
             socket.write_all(head.as_bytes()).await.expect("redirect");

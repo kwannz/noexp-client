@@ -6,7 +6,9 @@ use crate::error::AppError;
 
 pub const DEFAULT_MODEL_ID: &str = "gpt-6.1-terra";
 pub const DEFAULT_GATEWAY_URL: &str = "https://ai.noexp.net/v1";
-pub const DEFAULT_CONTEXT_WINDOW: u32 = 200_000;
+/// NOEXP's `/v1/models` entries carry no context window. NOEXP publishes 1,050,000 tokens for every
+/// GPT-6 text model at https://ai.noexp.net/docs/; for any other model the window is unknown.
+pub fn published_context_window(model_id: &str) -> Option<u32> { model_id.starts_with("gpt-6").then_some(1_050_000) }
 
 fn default_true() -> bool { true }
 fn default_calibration_factor() -> f64 { 1.0 }

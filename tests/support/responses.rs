@@ -23,13 +23,19 @@ pub struct Reply {
     pub body: String,
 }
 
-/// A model directory (`GET /v1/models`) body listing `models`.
-pub fn directory(models: Value) -> String {
-    json!({ "data": models }).to_string()
+/// A model directory (`GET /v1/models`) body listing `ids`, each entry in the exact shape the
+/// NOEXP gateway sends: `id`, `object`, `created`, `owned_by`, `type`, `display_name` and nothing
+/// else. The real directory carries no context window, limits or prices.
+pub fn directory(ids: &[&str]) -> String {
+    let data: Vec<Value> = ids.iter().map(|id| json!({
+        "id": id, "object": "model", "created": 1_767_225_600, "owned_by": "noexp",
+        "type": "model", "display_name": id,
+    })).collect();
+    json!({ "object": "list", "data": data }).to_string()
 }
 
 fn default_directory() -> String {
-    directory(json!([{ "id": "gpt-6.1-terra" }]))
+    directory(&["gpt-6.1-terra"])
 }
 
 /// Read one complete HTTP request from the next connection.

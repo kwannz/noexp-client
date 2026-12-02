@@ -20,7 +20,7 @@ use tracing::Instrument;
 use kernel::{
     run_span, tool_span, turn_span,
     AppError, AppResult, CustomRoleConfig, EventSink, MessageNode, MessageRole, ReasoningEffort,
-    RunPhase, Skill, DEFAULT_CONTEXT_WINDOW,
+    RunPhase, Skill,
 };
 
 use crate::prompt::custom_roles::format_custom_role_l3_prompt;
@@ -442,10 +442,7 @@ impl RunEngine {
             }
         };
         let directory_wait = catalog_started.elapsed();
-        let context_window = match model_spec.context_window {
-            Some(window) if window > 0 => window,
-            Some(_) | None => DEFAULT_CONTEXT_WINDOW,
-        };
+        let context_window = crate::context::model_context_window(&model_spec)?;
 
         let mounted_palace_ids =
             load_mounted_palace_context(self.store.as_ref(), &spec.conversation_id);

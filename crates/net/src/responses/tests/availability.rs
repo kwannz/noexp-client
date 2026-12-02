@@ -14,7 +14,7 @@ async fn generation_requires_terra_from_the_current_key_directory() {
                         &mut socket,
                         "200 OK",
                         "application/json",
-                        r#"{"data":[{"id":"other"}]}"#,
+                        &gateway::directory(&["other"]),
                     )
                     .await
                 }
@@ -68,15 +68,11 @@ async fn cold_concurrent_calls_share_a_check_and_a_changed_key_gets_its_own_verd
                 .expect("routes")
                 .push((req.path.clone(), alternate));
             let reply = if req.path == "/v1/models" {
-                if alternate {
-                    r#"{"data":[]}"#
-                } else {
-                    r#"{"data":[{"id":"gpt-6.1-terra"}]}"#
-                }
+                gateway::directory(if alternate { &[] } else { &[TERRA] })
             } else {
-                r#"{"id":"one","status":"completed","output":[]}"#
+                r#"{"id":"one","status":"completed","output":[]}"#.to_string()
             };
-            write_response(&mut socket, "200 OK", "application/json", reply).await;
+            write_response(&mut socket, "200 OK", "application/json", &reply).await;
         }
     })
     .await;
@@ -93,14 +89,15 @@ async fn cold_concurrent_calls_share_a_check_and_a_changed_key_gets_its_own_verd
         client.stream_turn(request(&config, &[], &[]), &mut c1, &|_, _| {}),
         client.stream_turn(request(&config, &[], &[]), &mut c2, &|_, _| {}),
     );
-    first.expect("first generation without published window");
-    second.expect("second generation without published window");
+    first.expect("first generation");
+    second.expect("second generation");
     let metadata = client
         .model_spec(&config, false)
         .await
         .expect("confirmed model");
-    assert!(metadata.is_estimated);
-    assert_eq!(metadata.context_window, None);
+    // The real directory carries no window; NOEXP publishes Terra's.
+    assert!(!metadata.is_estimated);
+    assert_eq!(metadata.context_window, Some(1_050_000));
     let alternate = GlobalConfig {
         api_key: "second-fixture".into(),
         ..config
@@ -127,8 +124,8 @@ async fn cold_concurrent_calls_share_a_check_and_a_changed_key_gets_its_own_verd
 async fn first_generation_charges_the_real_directory_wait_to_its_first_byte_budget() {
     let (port, stop) = spawn_mock_http_server(false, |req, mut socket| async move {
         let (delay, body) = match (req.method.as_str(), req.path.as_str()) {
-            ("GET", "/v1/models") => (480, r#"{"data":[{"id":"gpt-6.1-terra"}]}"#),
-            ("POST", "/v1/responses") => (210, r#"{"id":"result","status":"completed","output":[]}"#),
+            ("GET", "/v1/models") => (480, gateway::directory(&[TERRA])),
+            ("POST", "/v1/responses") => (210, r#"{"id":"result","status":"completed","output":[]}"#.to_string()),
             other => panic!("unexpected request {other:?}"),
         };
         tokio::time::sleep(Duration::from_millis(delay)).await;

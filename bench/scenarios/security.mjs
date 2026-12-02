@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
-import { BENCH_MODEL } from "../lib/gateway.mjs";
+import { BENCH_MODEL, PUBLISHED_TERRA_CONTEXT_WINDOW, directoryEntry } from "../lib/gateway.mjs";
 import { rawRequest, sleep } from "../lib/client.mjs";
 import { filesContaining, listFiles } from "../lib/server.mjs";
 import { runTracked, startGroup } from "../lib/group.mjs";
@@ -260,18 +260,18 @@ export async function runSecurity(ctx) {
     }
 
     // GW-01 replaces legacy multi-provider smoke coverage with real rejection probes.
-    const advertisedWindow = 100_000 + Math.floor(Math.random() * 90_000);
-    g.gateway.on("__models__", { jsonBody: { data: [{ id: BENCH_MODEL, context_window: advertisedWindow }] } });
+    const advertisedName = `Terra ${Math.floor(Math.random() * 1_000_000)}`;
+    g.gateway.on("__models__", { jsonBody: { object: "list", data: [directoryEntry(BENCH_MODEL, advertisedName)] } });
     const beforeSync = g.gateway.requests.length;
     const sync = await g.client.commandRaw("sync_gateway_models");
     const directory = g.gateway.requests.slice(beforeSync);
     const returned = sync.json;
     const actualGet = directory.length === 1 && directory[0].method === "GET" && directory[0].pathname === "/v1/models";
     const terra = Array.isArray(returned) && returned.length === 1 && returned[0].id === BENCH_MODEL &&
-      returned[0].contextWindow === advertisedWindow;
+      returned[0].name === advertisedName && returned[0].contextWindow === PUBLISHED_TERRA_CONTEXT_WINDOW;
     out.X2 = { status: sync.status, requests: directory.map((r) => [r.method, r.pathname]), returned };
     card.check("X2", "Saved NOEXP configuration reads the actual model directory", "extra",
-      "one GET /v1/models; returned Terra with the observed context window", sync.status === 200 && actualGet && terra,
+      "one GET /v1/models; returned Terra with the observed name and the published context window", sync.status === 200 && actualGet && terra,
       `HTTP ${sync.status}, requests=${directory.length}, Terra metadata matched=${terra}`, "Explicit local protocol peer; saved test credential.");
     const fixedConfig = await g.client.command("get_config");
     const beforeUnsupported = g.gateway.requests.length;

@@ -1,5 +1,6 @@
 use kernel::{
-    AppError, AppResult, ErrorClass, GlobalConfig, ModelSpec, ReasoningEffort, DEFAULT_MODEL_ID,
+    published_context_window, AppError, AppResult, ErrorClass, GlobalConfig, ModelSpec,
+    ReasoningEffort, DEFAULT_MODEL_ID,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -14,12 +15,6 @@ struct Metadata {
     #[serde(alias = "displayName", alias = "name")]
     display_name: Option<String>,
     owned_by: Option<String>,
-    #[serde(
-        alias = "context_length",
-        alias = "max_context_tokens",
-        alias = "max_model_len"
-    )]
-    context_window: Option<u32>,
     #[serde(alias = "inputPricePer1k")]
     input_price_per_1k: Option<f64>,
     #[serde(alias = "outputPricePer1k")]
@@ -90,6 +85,7 @@ pub(crate) async fn discover(
             ));
         }
     }
+    let context_window = published_context_window(DEFAULT_MODEL_ID);
     Ok(ModelSpec {
         id: DEFAULT_MODEL_ID.into(),
         name: match meta.display_name {
@@ -101,11 +97,11 @@ pub(crate) async fn discover(
             None => String::new(),
         },
         tags: meta.tags,
-        context_window: meta.context_window,
+        context_window,
         billing_multiplier: meta.billing_multiplier,
         input_price_per_1k: meta.input_price_per_1k,
         output_price_per_1k: meta.output_price_per_1k,
-        is_estimated: matches!(meta.context_window, None | Some(0)),
+        is_estimated: context_window.is_none(),
         supported_efforts: ReasoningEffort::ALL.to_vec(),
     })
 }

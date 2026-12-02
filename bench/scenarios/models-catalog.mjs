@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { connect, pointAtGateway } from "../lib/client.mjs";
-import { BENCH_MODEL, createGateway } from "../lib/gateway.mjs";
+import { BENCH_MODEL, PUBLISHED_TERRA_CONTEXT_WINDOW, createGateway, directoryEntry } from "../lib/gateway.mjs";
 import { Scorecard } from "../lib/scorecard.mjs";
 import { killAllServers, startServer } from "../lib/server.mjs";
 import { serverBinary } from "../../scripts/lib/server-binary.mjs";
@@ -29,15 +29,18 @@ export async function runModelsCatalog(ctx) {
     const unconfigured = unconfiguredList.status === 200 && unconfiguredList.json?.length === 0 && unconfiguredSync.status >= 400;
 
     await pointAtGateway(client, gateway.baseUrl);
-    const metadata = (responses, contextWindow, inputPrice) => responses.every(({ status, json }) =>
-      status === 200 && json?.length === 1 && json[0].id === BENCH_MODEL &&
-      json[0].contextWindow === contextWindow && json[0].inputPricePer1k === inputPrice);
-    directory = { data: [{ id: "unrelated-directory-entry" }, { id: BENCH_MODEL, context_window: 8000, input_price_per_1k: 0.5 }] };
-    const initial = metadata(await query(), 8000, 0.5);
-    directory = { data: [{ id: BENCH_MODEL, context_window: 16000 }] };
-    const refreshed = metadata(await query(), 16000, null);
+    // The real directory names each model but carries no window or prices: the name follows the
+    // live directory, the window is the published NOEXP figure, and prices stay unknown.
+    const metadata = (responses, name) => responses.every(({ status, json }) =>
+      status === 200 && json?.length === 1 && json[0].id === BENCH_MODEL && json[0].name === name &&
+      json[0].contextWindow === PUBLISHED_TERRA_CONTEXT_WINDOW && json[0].isEstimated === false &&
+      json[0].inputPricePer1k === null);
+    directory = { object: "list", data: [directoryEntry("unrelated-directory-entry"), directoryEntry(BENCH_MODEL, "Terra first")] };
+    const initial = metadata(await query(), "Terra first");
+    directory = { object: "list", data: [directoryEntry(BENCH_MODEL, "Terra renamed")] };
+    const refreshed = metadata(await query(), "Terra renamed");
 
-    directory = { data: [{ id: "unrelated-directory-entry" }] };
+    directory = { object: "list", data: [directoryEntry("unrelated-directory-entry")] };
     const missing = (await query()).every(({ status, text }) => status >= 400 && text.includes("NET-011"));
     gateway.on("__models__", { status: 500, rawBody: "Directory unavailable" });
     const upstreamError = (await query()).every(({ status, text }) => status >= 400 && text.includes("500"));

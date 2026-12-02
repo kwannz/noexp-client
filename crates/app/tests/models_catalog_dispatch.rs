@@ -8,6 +8,23 @@ use tokio::sync::oneshot;
 use kernel::{ ModelSpec, RunEvent, DEFAULT_MODEL_ID};
 use app::Command;
 mod support;
+#[path = "../../../tests/support/responses.rs"]
+mod responses;
+
+/// The real-shaped directory listing `ids`, with Terra's `display_name` set to `name` and any
+/// `extra` fields merged into Terra's entry.
+fn directory(ids: &[&str], name: &str, extra: serde_json::Value) -> String {
+    let mut body: serde_json::Value = serde_json::from_str(&responses::directory(ids)).expect("directory");
+    for entry in body["data"].as_array_mut().expect("entries") {
+        if entry["id"] == DEFAULT_MODEL_ID {
+            entry["display_name"] = name.into();
+            for (key, value) in extra.as_object().expect("extra fields") {
+                entry[key] = value.clone();
+            }
+        }
+    }
+    body.to_string()
+}
 
 #[derive(Clone)]
 enum ModelsScript {
@@ -69,7 +86,7 @@ fn model_directory_exposes_only_available_terra_and_its_current_metadata() {
     tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime").block_on(async {
     let dir = tempfile::tempdir().expect("isolated application");
     let script = Arc::new(Mutex::new(ModelsScript::OkJson(
-        r#"{"data":[{"id":"foreign-model"},{"id":"gpt-6.1-terra","context_window":64000}]}"#.into(),
+        directory(&["foreign-model", DEFAULT_MODEL_ID], "Terra first", serde_json::json!({})),
     )));
     let (port, shutdown, server) = spawn_dynamic_models_gateway(Arc::clone(&script)).await;
     let ctx = app::AppContext::open_with_secret_mode(dir.path().join("unconfigured.db"), app::SecretBackendMode::File).expect("unconfigured application");
@@ -87,31 +104,34 @@ fn model_directory_exposes_only_available_terra_and_its_current_metadata() {
             .await.expect("actual directory response")).expect("models");
         assert_eq!(models.len(), 1);
         assert_eq!(models[0].id, DEFAULT_MODEL_ID);
-        assert_eq!(models[0].context_window, Some(64000));
+        assert_eq!(models[0].name, "Terra first");
+        // The real directory carries no window: Terra's is the figure NOEXP publishes.
+        assert_eq!(models[0].context_window, Some(1_050_000));
         assert!(!models[0].is_estimated);
         assert_eq!(models[0].input_price_per_1k, None);
         assert_eq!(models[0].output_price_per_1k, None);
         assert_eq!(models[0].billing_multiplier, None);
     }
 
-    *script.lock().expect("script") = ModelsScript::OkJson(
-        r#"{"data":[{"id":"gpt-6.1-terra","context_window":96000,"input_price_per_1k":0.003,"output_price_per_1k":0.009,"billing_multiplier":1.2}]}"#.into());
+    *script.lock().expect("script") = ModelsScript::OkJson(directory(&[DEFAULT_MODEL_ID], "Terra renamed",
+        serde_json::json!({"input_price_per_1k":0.003,"output_price_per_1k":0.009,"billing_multiplier":1.2})));
     let updated: Vec<ModelSpec> = serde_json::from_value(ctx.dispatch(Command::ListModels, sink.clone())
         .await.expect("updated metadata")).expect("models");
-    assert_eq!(updated[0].context_window, Some(96000));
+    assert_eq!(updated[0].name, "Terra renamed");
+    assert_eq!(updated[0].context_window, Some(1_050_000));
     assert_eq!(updated[0].input_price_per_1k, Some(0.003));
     assert_eq!(updated[0].output_price_per_1k, Some(0.009));
     assert_eq!(updated[0].billing_multiplier, Some(1.2));
 
-    *script.lock().expect("script") = ModelsScript::OkJson(r#"{"data":[{"id":"gpt-6.1-terra"}]}"#.into());
-    let unknown: Vec<ModelSpec> = serde_json::from_value(ctx.dispatch(Command::SyncGatewayModels, sink.clone())
-        .await.expect("missing optional metadata")).expect("models");
-    assert_eq!(unknown[0].context_window, None);
-    assert!(unknown[0].is_estimated);
-    assert_eq!(unknown[0].input_price_per_1k, None);
+    *script.lock().expect("script") = ModelsScript::OkJson(responses::directory(&[DEFAULT_MODEL_ID]));
+    let plain: Vec<ModelSpec> = serde_json::from_value(ctx.dispatch(Command::SyncGatewayModels, sink.clone())
+        .await.expect("real-shaped directory")).expect("models");
+    assert_eq!(plain[0].context_window, Some(1_050_000));
+    assert!(!plain[0].is_estimated);
+    assert_eq!(plain[0].input_price_per_1k, None);
 
     for (response, code) in [
-        (ModelsScript::OkJson(r#"{"data":[{"id":"foreign-model"}]}"#.into()), "NET-011"),
+        (ModelsScript::OkJson(responses::directory(&["foreign-model"])), "NET-011"),
         (ModelsScript::Status(500, "gateway unavailable".into()), "NET-012"),
     ] {
         *script.lock().expect("script") = response;

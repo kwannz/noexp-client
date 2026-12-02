@@ -43,13 +43,13 @@ struct CompactionCase {
 }
 
 impl CompactionCase {
-    async fn start(window: Option<u32>, replies: Vec<Reply>) -> Self {
+    async fn start(replies: Vec<Reply>) -> Self {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("local model gateway");
         let (directory, store, runner) = setup_runner_with_gateway(listener.local_addr().expect("address"), 0, 0.0);
         let requests = tokio::spawn(async move {
             let (socket, request) = responses::read(&listener).await;
             assert_eq!(request.line, "GET /v1/models HTTP/1.1");
-            responses::reply(socket, "200 OK", "application/json", &terra_directory(window)).await;
+            responses::reply(socket, "200 OK", "application/json", &terra_directory()).await;
             let mut observed = Vec::new();
             for reply in replies {
                 let (status, mime, body) = match reply {
@@ -78,6 +78,13 @@ impl CompactionCase {
     }
 }
 
+/// `per_mille` thousandths of the model's context window, in tokens. The real directory carries no
+/// window, so every case runs against the one NOEXP publishes for Terra.
+fn share(model: &ModelSpec, per_mille: u32) -> usize {
+    let window = model.context_window.expect("Terra's published window");
+    (u64::from(window) * u64::from(per_mille) / 1000) as usize
+}
+
 fn append_ascii_turn(
     store: &SqliteStore,
     conv_id: &str,
@@ -100,28 +107,27 @@ fn append_ascii_turn(
 }
 
 #[tokio::test]
-async fn c02_window_estimation_flag_and_prompt_tokens_calibration() {
-    for window in [None, Some(1_000_000)] {
-        let case = CompactionCase::start(window, vec![Reply::WithUsage("Calibrated response.")]).await;
-        assert_eq!(case.model.context_window, window);
-        assert_eq!(case.model.is_estimated, window.is_none());
-        let request = crate::tests::message_request(&case.conversation, "Short calibration message");
-        let (_, work) = case.runner.prepare_send_message(&request).expect("prepare calibration");
-        let sink = Arc::new(RecordingSink::default());
-        let result = case.runner.execute_run(work, sink.clone()).await.expect("run");
-        assert_eq!(result.usage.expect("actual usage").prompt_tokens, Some(4000));
-        let calibration = case.store.get_model_calibration(kernel::DEFAULT_MODEL_ID).expect("lookup").expect("sample");
-        assert_eq!(calibration.sample_count, 1);
-        assert!(calibration.factor > 1.5 && calibration.factor <= 4.0);
-        let budget = case.store.get_token_budget(&case.conversation).expect("saved calibration");
-        assert!((budget.calibration_factor - calibration.factor).abs() < 0.001);
-        let events = sink.events();
-        let budget = events.iter().find_map(|ev| if let RunEvent::Done(done) = ev { Some(&done.budget) } else { None })
-            .expect("live budget");
-        assert_eq!(budget.window_is_estimated, window.is_none());
-        assert_eq!(budget.context_window, match window { Some(value) => value, None => kernel::DEFAULT_CONTEXT_WINDOW });
-        assert_eq!(case.requests.await.expect("gateway requests").len(), 1);
-    }
+async fn c02_published_window_and_prompt_tokens_calibration() {
+    let case = CompactionCase::start(vec![Reply::WithUsage("Calibrated response.")]).await;
+    // The real directory carries no window: Terra's is the one NOEXP publishes, not an estimate.
+    assert_eq!(case.model.context_window, Some(1_050_000));
+    assert!(!case.model.is_estimated);
+    let request = crate::tests::message_request(&case.conversation, "Short calibration message");
+    let (_, work) = case.runner.prepare_send_message(&request).expect("prepare calibration");
+    let sink = Arc::new(RecordingSink::default());
+    let result = case.runner.execute_run(work, sink.clone()).await.expect("run");
+    assert_eq!(result.usage.expect("actual usage").prompt_tokens, Some(4000));
+    let calibration = case.store.get_model_calibration(kernel::DEFAULT_MODEL_ID).expect("lookup").expect("sample");
+    assert_eq!(calibration.sample_count, 1);
+    assert!(calibration.factor > 1.5 && calibration.factor <= 4.0);
+    let budget = case.store.get_token_budget(&case.conversation).expect("saved calibration");
+    assert!((budget.calibration_factor - calibration.factor).abs() < 0.001);
+    assert_eq!((budget.context_window, budget.window_is_estimated), (1_050_000, false));
+    let events = sink.events();
+    let budget = events.iter().find_map(|ev| if let RunEvent::Done(done) = ev { Some(&done.budget) } else { None })
+        .expect("live budget");
+    assert_eq!((budget.context_window, budget.window_is_estimated), (1_050_000, false));
+    assert_eq!(case.requests.await.expect("gateway requests").len(), 1);
 }
 
 /// GOV-045: the stored budget cannot see the compiled system prompt, so it reports the
@@ -129,7 +135,7 @@ async fn c02_window_estimation_flag_and_prompt_tokens_calibration() {
 /// protocol that was actually sent to the gateway.
 #[tokio::test]
 async fn gov045_system_prompt_tokens_come_from_the_compiled_prompt_only() {
-    let case = CompactionCase::start(Some(128_000), vec![Reply::Text("Measured.")]).await;
+    let case = CompactionCase::start(vec![Reply::Text("Measured.")]).await;
     let stored_before = case.store.get_token_budget(&case.conversation).expect("stored budget before send");
     assert_eq!(stored_before.system_protocol_tokens, 0, "store must not guess the system prompt");
 
@@ -161,9 +167,9 @@ async fn gov045_system_prompt_tokens_come_from_the_compiled_prompt_only() {
 
 #[tokio::test]
 async fn single_message_exceeding_window_returns_explicit_invalid_input() {
-    let CompactionCase { _directory: _dir, runner, conversation: conv_id, requests, .. } =
-        CompactionCase::start(Some(128_000), vec![]).await;
-    let huge = "a".repeat(140_000 * 4);
+    let CompactionCase { _directory: _dir, runner, conversation: conv_id, requests, model, .. } =
+        CompactionCase::start(vec![]).await;
+    let huge = "a".repeat(share(&model, 1_100) * 4);
     let (_started, prepared) = runner
         .prepare_send_message(&SendMessageRequest {
             conversation_id: conv_id,
@@ -191,11 +197,11 @@ async fn single_message_exceeding_window_returns_explicit_invalid_input() {
 
 #[tokio::test]
 async fn c03_compaction_failure_warns_when_fits_and_errors_when_overflows() {
-    // Case A: ~88% of 128k window -> fits (<100%), so M13 #4 sends main turn immediately
+    // Case A: ~84% of the window -> fits (<100%), so M13 #4 sends main turn immediately
     // and runs background compaction after the turn; when compaction fails, warns and creates
     // ZERO fallback truncation segments!
-    let CompactionCase { _directory: _dir_a, store: store_a, runner: runner_a, conversation: conv_a, requests: requests_a, .. } =
-        CompactionCase::start(Some(128_000), vec![Reply::Text("Continued without truncation."), Reply::Unavailable]).await;
+    let CompactionCase { _directory: _dir_a, store: store_a, runner: runner_a, conversation: conv_a, requests: requests_a, model: model_a } =
+        CompactionCase::start(vec![Reply::Text("Continued without truncation."), Reply::Unavailable]).await;
 
     let mut parent = None;
     for i in 0..4 {
@@ -209,7 +215,7 @@ async fn c03_compaction_failure_warns_when_fits_and_errors_when_overflows() {
             &conv_a,
             parent,
             role,
-            27_000,
+            share(&model_a, 211),
             &format!("t{i}"),
         ));
     }
@@ -248,12 +254,12 @@ async fn c03_compaction_failure_warns_when_fits_and_errors_when_overflows() {
         "C-03: expected non-terminal compaction failure warning"
     );
 
-    // Case B: ~115% of 128k window -> compaction fails AND prompt overflows (>=100%) -> explicit error!
+    // Case B: ~115% of the window -> compaction fails AND prompt overflows (>=100%) -> explicit error!
     let a = requests_a.await.expect("foreground and failed background requests");
     assert_eq!(a.len(), 2);
     assert!(a[1].body["instructions"].as_str().expect("compactor instructions").contains("SUMMARISE"));
     let CompactionCase { _directory: _dir_b, store: store_b, runner: runner_b, conversation: conv_b, model, requests, .. } =
-        CompactionCase::start(Some(128_000), vec![Reply::Unavailable]).await;
+        CompactionCase::start(vec![Reply::Unavailable]).await;
     let mut parent_b = None;
     for i in 0..5 {
         let role = if i % 2 == 0 {
@@ -266,7 +272,7 @@ async fn c03_compaction_failure_warns_when_fits_and_errors_when_overflows() {
             &conv_b,
             parent_b,
             role,
-            29_500,
+            share(&model, 230),
             &format!("ov{i}"),
         ));
     }
@@ -282,7 +288,7 @@ async fn c03_compaction_failure_warns_when_fits_and_errors_when_overflows() {
         None,
         &view_b.active_path,
         0,
-        model.context_window.expect("advertised window"),
+        model.context_window.expect("published window"),
         1.0,
         false,
         &mut cancel_rx,
@@ -297,7 +303,7 @@ async fn c03_compaction_failure_warns_when_fits_and_errors_when_overflows() {
 #[tokio::test]
 async fn t07_model_backed_compaction_and_lossless_segment_restore() {
     let CompactionCase { _directory: _dir, store, runner, conversation: conv_id, model, requests } =
-        CompactionCase::start(Some(128_000), vec![Reply::Text("Proceeding with compacted context."),
+        CompactionCase::start(vec![Reply::Text("Proceeding with compacted context."),
             Reply::Text("## Goal & Constraints\n- Migrate SQLite schema.\n## Confirmed Facts\n- v005 landed.\n## Key State / Refs\n- ref_123")]).await;
 
     let mut parent = None;
@@ -312,7 +318,7 @@ async fn t07_model_backed_compaction_and_lossless_segment_restore() {
             &conv_id,
             parent,
             role,
-            19_000,
+            share(&model, 148),
             &format!("msg{i}"),
         ));
     }
@@ -340,14 +346,15 @@ async fn t07_model_backed_compaction_and_lossless_segment_restore() {
 
     let segments = store.list_compaction_segments(&conv_id).expect("segments");
     assert_eq!(segments.len(), 1);
-    assert_eq!(segments[0].level, CompactionLevel::SegmentSummary);
-    assert!(segments[0].saved_tokens > 50_000);
+    // At Terra's published window the summarised span exceeds 200k tokens, so it is a deep summary.
+    assert_eq!(segments[0].level, CompactionLevel::DeepSummary);
+    assert!(segments[0].saved_tokens as usize > share(&model, 390), "saved {}", segments[0].saved_tokens);
     assert!(!segments[0].restored);
 
     // Original messages were NEVER muted or deleted.
     let view = store.get_tree_view(&conv_id).expect("tree view");
     assert!(view.active_path.iter().all(|n| !n.muted_from_context));
-    let observed_window = model.context_window.expect("directory window");
+    let observed_window = model.context_window.expect("published window");
     assert!(view.budget.total_context_tokens * 2 < observed_window);
     assert_eq!(view.budget.active_compactions_count, 1);
     assert_eq!(view.budget.compacted_saved_tokens, segments[0].saved_tokens);
@@ -390,10 +397,10 @@ async fn t07_model_backed_compaction_and_lossless_segment_restore() {
 
 #[tokio::test]
 async fn m13_sync_compaction_emits_compacting_status_only_on_overflow() {
-    // 5 * 29k = 145k > 128k advertised window (overflows >= 100%): MUST compact synchronously
+    // 5 turns of 22.6% = 113% of the published window (overflows >= 100%): MUST compact synchronously
     // BEFORE the main chat turn and emit CompilingPrompt with detail "正在整理上下文".
-    let CompactionCase { _directory: _dir, store, runner, conversation: conv_id, requests, .. } =
-        CompactionCase::start(Some(128_000), vec![Reply::Text("## Summary\n- Compacted overflow turns."),
+    let CompactionCase { _directory: _dir, store, runner, conversation: conv_id, requests, model } =
+        CompactionCase::start(vec![Reply::Text("## Summary\n- Compacted overflow turns."),
             Reply::Text("Main reply after sync overflow compaction.")]).await;
 
     let mut parent = None;
@@ -408,7 +415,7 @@ async fn m13_sync_compaction_emits_compacting_status_only_on_overflow() {
             &conv_id,
             parent,
             role,
-            29_000,
+            share(&model, 226),
             &format!("ovsync{i}"),
         ));
     }
@@ -447,8 +454,8 @@ async fn m13_sync_compaction_emits_compacting_status_only_on_overflow() {
     assert!(calls[0].body["instructions"].as_str().expect("compactor instructions").contains("SUMMARISE"));
 }
 
-/// Stage 4 acceptance benchmark: advertised 1,000,000-token window loaded with
-/// ~900,000 tokens of history against a real local fake HTTP gateway.
+/// Stage 4 acceptance benchmark: Terra's published 1,050,000-token window loaded with
+/// ~90% of it in history against a local gateway speaking the real protocol.
 /// Verifies:
 /// 1. O(N) incremental turn budget computation using persisted `MessageNode.token_count`.
 /// 2. Single Level-3 model-backed compaction drops utilization from >80% to <50%.
@@ -456,13 +463,13 @@ async fn m13_sync_compaction_emits_compacting_status_only_on_overflow() {
 #[tokio::test]
 async fn benchmark_1m_window_900k_tokens_single_compaction_drops_below_50_pct() {
     let CompactionCase { _directory: _dir, store, runner, conversation: conv_id, model, requests } =
-        CompactionCase::start(Some(1_000_000), vec![
+        CompactionCase::start(vec![
             Reply::Text("Turn 1 completed immediately at 90% utilization."),
             Reply::Text("## Goal & Constraints\n- Complete the 1M-token architecture audit.\n## Confirmed Facts\n- Verified earlier turns.\n## Key State / Refs\n- audit_ref_001"),
             Reply::Text("1M-token benchmark turn completed cleanly after single compaction."),
         ]).await;
-    let observed_window = model.context_window.expect("actual gateway advertised 1M context");
-    // Populate 18 turns * 50,000 tokens = ~900,000 tokens (~90% of 1,000,000 window).
+    let observed_window = model.context_window.expect("Terra's published window");
+    // Populate 18 turns of 5% = ~90% of the published window.
     let mut parent = None;
     for i in 0..18 {
         let role = if i % 2 == 0 {
@@ -475,7 +482,7 @@ async fn benchmark_1m_window_900k_tokens_single_compaction_drops_below_50_pct() 
             &conv_id,
             parent,
             role,
-            50_000,
+            share(&model, 50),
             &format!("turn_{i:02}"),
         ));
     }
@@ -577,8 +584,8 @@ async fn benchmark_1m_window_900k_tokens_single_compaction_drops_below_50_pct() 
         "recent uncompacted turn [turn_17] must remain verbatim"
     );
     assert!(
-        reqs[2].len() < 2_100_000,
-        "post-compaction main turn payload (<50% of 1M tokens) should be <2.1 MB, got {} bytes",
+        reqs[2].len() < share(&model, 500) * 4 + 100_000,
+        "post-compaction main turn payload (<50% of the window, ~4 bytes per token) was {} bytes",
         reqs[2].len()
     );
 }

@@ -22,8 +22,6 @@ import {
   type AttemptRollbackTracker,
 } from "@/app/attemptRollback";
 
-const DEFAULT_FALLBACK_CONTEXT_WINDOW = 128_000;
-
 interface PendingDeltaEntry {
   conversationId: string;
   messageId: string;
@@ -78,7 +76,8 @@ function createInitialBudget(): TokenBudget {
     ragTokens: 0,
     storedOutputsCount: 0,
     totalContextTokens: 0,
-    contextWindow: DEFAULT_FALLBACK_CONTEXT_WINDOW,
+    // Unknown until the server reports the published window: 0 renders as unavailable.
+    contextWindow: 0,
     utilizationPct: 0,
     calibrationFactor: 1,
     windowIsEstimated: true,

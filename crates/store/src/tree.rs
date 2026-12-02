@@ -243,8 +243,12 @@ impl TreeEngine {
             Some(pid) => self.store.get_skill(pid)?.map(|p| p.system_prompt),
             None => None,
         };
-        let context_window = kernel::DEFAULT_CONTEXT_WINDOW;
-        let window_is_estimated = true;
+        // The published window of the conversation's model; 0 marks it unknown, never a guess.
+        let (context_window, window_is_estimated) =
+            match kernel::published_context_window(&conversation.active_model) {
+                Some(window) => (window, false),
+                None => (0, true),
+            };
         let stored_outputs_count = self
             .store
             .count_stored_outputs_for_conversation(&conversation.id)?;

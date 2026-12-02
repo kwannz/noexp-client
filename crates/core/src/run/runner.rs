@@ -14,7 +14,6 @@ use kernel::{
     run_span, turn_span, AppError,
     AppResult, BrowserDriver, ComputerDriver, EventSink, GatewayReportedUsage, MemoryStore, ModelClient,
     PluginHost, ReasoningEffort, RunPhase, Store, TokenUsage, WorkspaceHost,
-    DEFAULT_CONTEXT_WINDOW,
 };
 
 use crate::guard::grounding::RunGroundingLedger;
@@ -509,10 +508,7 @@ impl RunEngine {
             }
         };
         prepared.directory_wait = catalog_started.elapsed();
-        let context_window = match model_spec.context_window {
-            Some(window) if window > 0 => window,
-            Some(_) | None => DEFAULT_CONTEXT_WINDOW,
-        };
+        let context_window = crate::context::model_context_window(&model_spec)?;
         let window_is_estimated = model_spec.is_estimated;
         let calibration_factor = match self.store.get_model_calibration(&prepared.model_id)? {
             Some(c) => c.factor,

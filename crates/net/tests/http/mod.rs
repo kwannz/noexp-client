@@ -5,6 +5,9 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
 
+#[path = "../../../../tests/support/responses.rs"]
+pub(super) mod gateway;
+
 pub(super) struct RawHttpRequest {
     pub(super) method: String,
     pub(super) path: String,
@@ -89,7 +92,7 @@ where
                     tokio::spawn(async move {
                         if let Some(req) = read_http_request(&mut stream).await {
                             if serve_directory && req.method == "GET" && req.path == "/v1/models" {
-                                write_response(&mut stream, "200 OK", "application/json", r#"{"data":[{"id":"gpt-6.1-terra"}]}"#).await;
+                                write_response(&mut stream, "200 OK", "application/json", &gateway::directory(&[kernel::DEFAULT_MODEL_ID])).await;
                             } else {
                                 h(req, stream).await;
                             }
@@ -121,5 +124,5 @@ pub(super) async fn serve_initial_directory(listener: &TcpListener) {
     let (mut socket, _) = listener.accept().await.expect("directory connection");
     let req = read_http_request(&mut socket).await.expect("directory request");
     assert_eq!((req.method.as_str(), req.path.as_str()), ("GET", "/v1/models"));
-    write_response(&mut socket, "200 OK", "application/json", r#"{"data":[{"id":"gpt-6.1-terra"}]}"#).await;
+    write_response(&mut socket, "200 OK", "application/json", &gateway::directory(&[kernel::DEFAULT_MODEL_ID])).await;
 }

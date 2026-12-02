@@ -330,7 +330,8 @@ fn mute_from_context_and_layered_token_budget() {
     assert!(before.summary_tokens > 0);
     assert!(before.history_tokens > 0);
     assert_eq!(before.muted_saved_tokens, 0);
-    assert_eq!(before.context_window, 200_000);
+    // Terra's window is the one NOEXP publishes, not an estimate.
+    assert_eq!((before.context_window, before.window_is_estimated), (1_050_000, false));
     assert_eq!(
         before.total_context_tokens,
         before.global_rules_tokens

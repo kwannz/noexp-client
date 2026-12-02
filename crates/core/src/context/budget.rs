@@ -1,4 +1,16 @@
-use kernel::{context_utilization_pct, estimate_tokens, path_history_tokens, MessageNode, TokenBudget};
+use kernel::{context_utilization_pct, estimate_tokens, path_history_tokens, AppError, AppResult, MessageNode, ModelSpec, TokenBudget};
+
+/// The model's context window, or an explicit error when NOEXP publishes none: a run is never
+/// budgeted or compacted against a guessed window.
+pub fn model_context_window(model: &ModelSpec) -> AppResult<u32> {
+    match model.context_window {
+        Some(window) if window > 0 => Ok(window),
+        Some(_) | None => Err(AppError::Gateway(format!(
+            "NOEXP publishes no context window for {}, so this conversation cannot be budgeted",
+            model.id
+        ))),
+    }
+}
 
 /// Computes the layered `TokenBudget` for a compiled prompt (moved out of `kernel` in Stage 5A).
 pub fn calculate_token_budget(
@@ -65,5 +77,20 @@ pub fn calculate_token_budget_with_extras(
         utilization_pct,
         calibration_factor: 1.0,
         window_is_estimated: false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::model_context_window;
+    use kernel::{published_context_window, ModelSpec};
+
+    #[test]
+    fn only_a_published_window_budgets_a_run() {
+        let terra = ModelSpec { context_window: published_context_window(kernel::DEFAULT_MODEL_ID), ..ModelSpec::default() };
+        assert_eq!(model_context_window(&terra).expect("Terra's published window"), 1_050_000);
+        let other = ModelSpec { id: "other-model".into(), context_window: published_context_window("other-model"), ..ModelSpec::default() };
+        let error = model_context_window(&other).expect_err("no guessed window");
+        assert!(error.to_string().contains("other-model"), "{error}");
     }
 }
