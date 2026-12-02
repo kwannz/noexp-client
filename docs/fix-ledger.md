@@ -716,3 +716,34 @@ AGENTS.md 要求整个应用在系统钥匙串里只占一个条目、存全部�
 
 `7c05ca2d` 的严格基准中 J1（Demo MCP plugin）报 `spawnSync ps ENOBUFS` 未观测。原因在基准脚本调用 `ps` 时未设足够的 `maxBuffer`（机器进程多时输出超限），不是产品缺陷。修复：基准脚本改为只查询需要的进程或提高缓冲上限，并让该错误显示为脚本错误而非"未观测"。
 
+
+<a id="lint-fmt-01"></a>
+
+### LINT-FMT-01（审计 TOOL-02 / CRATE-02）：Rust 工作区接入 rustfmt，`pnpm check` 规则 17 强制格式
+
+审计指出 Rust 工作区没有格式化工具，`cargo fmt --check` 约 3,000 处差异；kernel 和部分 app 文件一行塞多条语句，行数规则量到的不是真实体量。改动分三次提交：`chore: add rustfmt config` 在仓库根新增 `rustfmt.toml`，只用稳定选项（`edition = "2021"` 与 `Cargo.toml` 一致，`newline_style = "Unix"`），其余全部默认，`max_width` 不调大，避免用加宽行来躲行数规则；`style: format the Rust workspace with rustfmt`（`155297b4c3705d1b2cb7315ca12a568dcaaa76cd`）只含 `cargo fmt --all` 的机械结果（325 个文件，含 `tests/support/*.rs` 这类经 `#[path]`/`include!` 进入 crate 的共享夹具），`cargo build --workspace --all-targets` 通过，无逻辑改动；该提交写入 `.git-blame-ignore-revs`，README 开发说明给出 `git config blame.ignoreRevsFile .git-blame-ignore-revs`。格式化后 12 个文件超过 1,000 行，按职责拆分见 [LINT-FMT-02](#lint-fmt-02)；`crates/kernel/src/types.rs` 由 534 行变为 1,438 行，仍在规则 15 的 1,500 行以内。
+
+规则 17：`scripts/check-rustfmt.mjs` 在仓库根运行 `cargo fmt --all -- --check`，rustfmt 要改写的每个文件记一条错误并给出首个差异行号；根目录没有 `Cargo.toml` 时没有 Rust 工作区，不报；有工作区但 cargo 不在 PATH、rustfmt 组件缺失或命令因其他原因失败时报一条错误并附命令输出，不跳过。`scripts/check.mjs` 由 991 行变为 995 行。测试：`tests/check-script.test.mjs` 新增 "[LINT-FMT-01] check rule 17 runs cargo fmt --check on a real cargo project, names unformatted files, and fails when cargo cannot run"，在临时目录建一个真实的最小 cargo 包：格式正确时无发现、CLI 退出 0；一行多语句时报 `src/lib.rs`、CLI 退出 1；PATH 中没有 cargo 时 CLI 退出 1 并说明 cargo 找不到。未接入规则时该测试失败（`checks.rustfmt` 不存在），接入后通过。纯工具与格式改动，产品行为无变化，真机验收不适用。
+
+<a id="lint-fmt-02"></a>
+
+### LINT-FMT-02（LINT-FMT-01 后续）：格式化后超出 1,000 行的 12 个文件按职责拆分
+
+格式化后规则 1（按物理行计数）报 12 个文件超限，规则 15 无超限。每个文件一次提交 `refactor: split <file> by concern after formatting`，搬移的代码原样不改（只有 rustfmt 的缩进变化），实现只有一份，公开路径不变，不加只做转发的层，也不按行数切成"第二部分"：
+
+| 文件（格式化后行数） | 拆分 |
+| --- | --- |
+| `crates/core/src/run/runner.rs`（1,327） | 回合循环 `execute_run_inner` 移到 `run/turn_loop.rs`（另一个 `impl RunEngine`，与 prepare/group_turn/sub_run 同一模式），引擎、活动运行守卫与 panic 恢复留在 `runner.rs`（444 / 905 行） |
+| `crates/app/tests/group_chat.rs`（1,240） | 回环 Responses 对端与回合夹具移到 `tests/group_chat_peer/mod.rs`；轮次路由、四种结束状态与模型目录校验留在 `group_chat.rs`；成员记忆与按模式用工具移到新测试 `group_chat_memory.rs`（465 / 511 / 297 行） |
+| `crates/core/src/guard/mode_policy.rs`（1,227） | M5 决策表逐行测试移到 `guard/mode_policy_tests.rs`（`#[path]`，与 `rules_tests.rs` 同一约定）（664 / 562 行） |
+| `crates/store/src/migrations/mod.rs`（1,173） | 升级测试移到 `migrations/tests.rs`，多行 SQL 字面量逐字节不变（299 / 875 行） |
+| `crates/core/src/tools/computer_tools_tests.rs`（1,148） | 窗口遮挡、焦点转移与位置不可证明的落点测试移到子模块 `computer_tools_occlusion_tests.rs`，共用父模块的 `Desk` 夹具（897 / 258 行） |
+| `crates/core/src/tools/ssh_manager.rs`（1,115） | 内联测试（探测缓存、配置写入后重探、断连重连与端口转发恢复）移到 `tools/tests/ssh_manager_probe_reconnect.rs`（689 / 426 行） |
+| `crates/app/src/background_tracker.rs`（1,056） | `AppContext` 一侧（工作流同步、按会话取消、列表/取消命令、事件转发、运行与 SSH 跟踪、`AgentRunTrackingSink`）移到私有子模块 `background_tracker/app_tasks.rs`；追踪器本身及其测试留下（466 / 600 行）。即 GOV-010 所说的"追踪状态 vs. 应用侧路由"拆分 |
+| `crates/app/src/dispatch_workspace.rs`（1,039） | 先计划工作流命令（读取/保存、批准、推进阶段）移到私有模块 `dispatch_workflows.rs`（703 / 353 行）；PRM-020（YOLO 前置条件不满足）因此出现在两个文件，以同一含义登记进 `scripts/check-error-codes.mjs` 的共享码表 |
+| `crates/desktop/src/bridge.rs`（1,026） | 11 条记忆宫殿 IPC 命令移到私有模块 `bridge_memory.rs`，`generate_handler!` 从新模块取，与其他 `bridge_*` 一致；前端调用的命令名不变（875 / 160 行） |
+| `crates/core/src/run/sub_run.rs`（1,019） | 子运行回合循环 `execute_sub_run_inner` 移到 `run/sub_run_loop.rs`；`SubRunOutcome::finished`/`with_usage` 改为 `pub(super)`（345 / 692 行） |
+| `crates/core/src/guard/computer_guard.rs`（1,014） | 测试移到 `guard/computer_guard_tests.rs`（643 / 368 行） |
+| `crates/core/src/tools/workspace_search.rs`（1,005） | 沙箱内、遵守 `.gitignore` 的文件遍历（含嵌套 `.gitignore` 解析与 `MAX_WALK_FILES`）移到私有子模块 `workspace_search/walk.rs`（689 / 336 行） |
+
+每次拆分后运行 `cargo build` 与所在 crate 的全部测试，均通过；测试数与拆分前相同（core 库 202 过 2 忽略；app 全部 45 个测试目标通过，`group_chat` 2 个、`group_chat_memory` 1 个）。拆分后全部 `.rs` 文件中最大的非 kernel 文件为 `crates/core/src/run/events.rs` 997 行。没有新增失败测试：行为不变，判据是规则 1 由 12 条降为 0 条。真机验收不适用（无产品行为变化）。

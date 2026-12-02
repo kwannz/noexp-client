@@ -1,0 +1,6 @@
+# Commits that only reformat code; `git blame` skips them when configured with
+#   git config blame.ignoreRevsFile .git-blame-ignore-revs
+# (GitHub reads this file automatically.)
+
+# style: format the Rust workspace with rustfmt [LINT-FMT-01]
+155297b4c3705d1b2cb7315ca12a568dcaaa76cd

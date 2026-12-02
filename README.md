@@ -96,7 +96,7 @@ All workspace scripts are defined in [`package.json`](package.json):
 | `pnpm test:ts` | Run all Node/TypeScript unit & contract tests (`node --test "tests/*.test.mjs"`; Node expands the pattern itself, so it behaves the same under cmd.exe, PowerShell and POSIX shells) |
 | `pnpm test:rust` | Run all Rust workspace tests (`node scripts/test-rust.mjs` → `cargo test --workspace --locked` with `NOEXP_TEST_MODE=1 NOEXP_SECRET_BACKEND=file`, no shell variable syntax) |
 | `pnpm test` | Run full verification: `typecheck` + `test:ts` + `test:rust` |
-| `pnpm check` | Run all 16 enforced architecture, isolation, terminology, export, test-truthfulness, hotpath-sleep, motion, kernel-size, UI text catalog, and code-hygiene gates (`scripts/check.mjs`) |
+| `pnpm check` | Run all 17 enforced architecture, isolation, terminology, export, test-truthfulness, hotpath-sleep, motion, kernel-size, UI text catalog, Rust formatting (`cargo fmt --all -- --check`), and code-hygiene gates (`scripts/check.mjs`) |
 | `pnpm metrics` | Print live workspace LOC, `kernel` budget, Rule 10 max file size, shared-module reuse heat, and completeness report (`node scripts/metrics.mjs`) |
 | `pnpm gen:bindings` | Regenerate TypeScript bindings in `src/core/bindings/` from `crates/kernel` via `ts-rs` |
 | `pnpm tauri` | Invoke Tauri CLI inside `crates/desktop` (e.g. `pnpm tauri info`) |
@@ -104,6 +104,12 @@ All workspace scripts are defined in [`package.json`](package.json):
 | `pnpm tauri:build` | Build native desktop installers (`.dmg`/`.app`, `.deb`/`.AppImage`, `.msi`/`.exe`) |
 
 UI text lives in `src/core/i18n/catalog/<namespace>.ts`, one file per key namespace (the part of the key before the first dot), with each key's `en`, `zhCN` and `zhTW` text side by side. Add a key to its namespace's file in all three languages; `tsc` and `pnpm check` rule 16 reject a missing language.
+
+Rust code is formatted with rustfmt using the root [`rustfmt.toml`](rustfmt.toml) (stable options, defaults otherwise). Run `cargo fmt --all` before committing; `pnpm check` rule 17 fails when `cargo fmt --all -- --check` reports a difference, and also when cargo or rustfmt is not installed. The one-time workspace reformat is listed in [`.git-blame-ignore-revs`](.git-blame-ignore-revs); to keep `git blame` pointing at the real authors, run once per clone:
+
+```bash
+git config blame.ignoreRevsFile .git-blame-ignore-revs
+```
 
 ---
 
