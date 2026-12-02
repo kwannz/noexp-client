@@ -68,7 +68,8 @@ fn r13_specs_lock_keys_and_responses_schema() {
         assert_eq!(tool["parameters"], spec.parameters);
     }
 
-    // Read-only tools need no lock. A write takes its actual workspace lock after resolving the directory.
+    // Read-only tools take no lock; without a known root they only follow earlier writes in their
+    // batch (BATCH-ORDER-02). A write takes its actual workspace lock after resolving the directory.
     assert_eq!(
         extract_resource_lock_key(
             &ToolCallRequest {
@@ -78,7 +79,7 @@ fn r13_specs_lock_keys_and_responses_schema() {
             },
             "conv-1",
         ),
-        None
+        Some("order-read:workspace:conv:conv-1".to_string())
     );
     assert_eq!(
         extract_resource_lock_key(
@@ -89,7 +90,7 @@ fn r13_specs_lock_keys_and_responses_schema() {
             },
             "conv-1",
         ),
-        None
+        Some("order-read:workspace:conv:conv-1".to_string())
     );
     assert_eq!(
         extract_resource_lock_key(
@@ -100,7 +101,8 @@ fn r13_specs_lock_keys_and_responses_schema() {
             },
             "conv-1",
         ),
-        None
+        // BATCH-ORDER-01: ordered within its batch, without a lock.
+        Some("order:workspace:conv:conv-1".to_string())
     );
 }
 

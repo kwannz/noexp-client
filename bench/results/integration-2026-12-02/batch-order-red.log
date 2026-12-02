@@ -1,0 +1,23 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.61s
+     Running tests/batch_write_order.rs (target/debug/build/core/bce49025b6e5906d/out/batch_write_order-bce49025b6e5906d)
+
+running 1 test
+test same_workspace_writes_in_one_batch_follow_emission_order_without_holding_a_lock ... FAILED
+
+failures:
+
+---- same_workspace_writes_in_one_batch_follow_emission_order_without_holding_a_lock stdout ----
+
+thread 'same_workspace_writes_in_one_batch_follow_emission_order_without_holding_a_lock' (13999120) panicked at crates/core/tests/batch_write_order.rs:77:9:
+assertion `left == right` failed: second edit depends on the first and must run after it
+  left: Err("WKS-020")
+ right: Ok(())
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    same_workspace_writes_in_one_batch_follow_emission_order_without_holding_a_lock
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+error: test failed, to rerun pass `-p core --test batch_write_order`

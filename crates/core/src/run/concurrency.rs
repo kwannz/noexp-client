@@ -12,7 +12,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex as StdMutex};
 
 use serde_json::Value;
-use tokio::sync::{oneshot, Mutex as AsyncMutex, OwnedMutexGuard, Semaphore};
+use tokio::sync::{oneshot, watch, Mutex as AsyncMutex, OwnedMutexGuard, Semaphore};
 
 use kernel::ToolCallRequest;
 
@@ -302,10 +302,38 @@ pub fn workspace_write_lock_key(root: &str) -> String {
     format!("workspace:worktree:{root}")
 }
 
+/// Order-only keys never take a resource lock; they only order tasks inside one batch, like a
+/// reader/writer queue per scope: a write waits for every earlier read and write, a read waits for
+/// earlier writes, and reads between two writes run together (BATCH-ORDER-01/02). Each workspace
+/// write still takes the `workspace:worktree:{root}` lock while it executes, so nothing is held
+/// across an Ask (Card 4.4).
+const ORDER_ONLY_PREFIX: &str = "order:";
+const ORDER_READ_PREFIX: &str = "order-read:";
+
+enum OrderRole<'a> {
+    Read(&'a str),
+    Write(&'a str),
+}
+
+fn order_role(key: &str) -> Option<OrderRole<'_>> {
+    if let Some(scope) = key.strip_prefix(ORDER_READ_PREFIX) {
+        return Some(OrderRole::Read(scope));
+    }
+    key.strip_prefix(ORDER_ONLY_PREFIX).map(OrderRole::Write)
+}
+
+/// Pending reads and the latest write of one order scope while a batch is being scheduled.
+#[derive(Default)]
+struct OrderLane {
+    last_write: Option<watch::Receiver<bool>>,
+    reads_since_write: Vec<watch::Receiver<bool>>,
+}
+
 /// Derives the M14 resource lock key for a tool call:
 /// - Browser: `browser:space:{sid}:page:{label}` (per-page parallelism inside one space)
 /// - Workspace reads (`workspace_read_file`, `workspace_glob`, `workspace_grep`): unlocked (`None`)
-/// - Workspace writes & terminal: locked per sub-run worktree (`workspace:worktree:{root}`) or conv
+/// - Workspace writes & terminal: locked per sub-run worktree (`workspace:worktree:{root}`); without a
+///   known root, ordered within the batch per conversation (`order:workspace:conv:{id}`, no lock)
 /// - Memory writes (`remember`): `memory:write:{palace}`
 /// - SSH (`ssh_exec`): `ssh:host:{alias}`
 pub fn extract_resource_lock_key_scoped(
@@ -367,7 +395,15 @@ pub fn extract_resource_lock_key_scoped(
                 None => Some(format!("memory:write:{}", scope.conversation_id)),
             }
         }
-        "workspace_read_file" | "workspace_glob" | "workspace_grep" => None,
+        // Reads take no lock; without a known root they follow earlier writes in the batch.
+        "workspace_read_file" | "workspace_glob" | "workspace_grep" => match scope
+            .workspace_write_root
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            Some(_) => None,
+            None => Some(format!("{ORDER_READ_PREFIX}workspace:conv:{}", scope.conversation_id)),
+        },
         "submit_plan" | "update_plan_step" => Some(format!("plan:conv:{}", scope.conversation_id)),
         "workspace_edit_file" | "workspace_write_file" | "workspace_terminal_exec" => {
             match scope
@@ -376,7 +412,8 @@ pub fn extract_resource_lock_key_scoped(
                 .filter(|s| !s.is_empty())
             {
                 Some(root) => Some(workspace_write_lock_key(root)),
-                None => None,
+                // BATCH-ORDER-01: same-file edits must apply in the order the model wrote them.
+                None => Some(format!("{ORDER_ONLY_PREFIX}workspace:conv:{}", scope.conversation_id)),
             }
         }
         "computer_observe" | "computer_act" | "computer_screenshot" => {
@@ -409,7 +446,7 @@ pub(crate) async fn run_with_optional_resource_lock<R, Fut>(
 where
     Fut: Future<Output = R>,
 {
-    match key {
+    match key.filter(|k| order_role(k).is_none()) {
         Some(k) => {
             let initial = match &run_id {
                 Some(rid) => EitherLockGuard::Tracked {
@@ -456,6 +493,7 @@ where
     let worker = Arc::new(worker);
     let mut handles = Vec::with_capacity(total);
     let mut key_tails: HashMap<String, oneshot::Receiver<()>> = HashMap::new();
+    let mut order_lanes: HashMap<String, OrderLane> = HashMap::new();
     let mut serial_tail = None;
 
     for (idx, (key, item)) in items.into_iter().enumerate() {
@@ -465,9 +503,27 @@ where
         let run_id_c = run_id.clone();
         // Run every worker on its own Tokio task, including one-item batches.
         // A serial batch preserves submission order even across different resource keys.
+        let mut order_waits: Vec<watch::Receiver<bool>> = Vec::new();
+        let mut order_done: Option<watch::Sender<bool>> = None;
         let (prev_rx, next_tx) = if effective_cap == 1 {
             let (tx, rx) = oneshot::channel();
             (serial_tail.replace(rx), Some(tx))
+        } else if let Some(role) = key.as_deref().and_then(order_role) {
+            let (tx, rx) = watch::channel(false);
+            order_done = Some(tx);
+            match role {
+                OrderRole::Write(scope) => {
+                    let lane = order_lanes.entry(scope.to_owned()).or_default();
+                    order_waits.extend(lane.last_write.replace(rx));
+                    order_waits.append(&mut lane.reads_since_write);
+                }
+                OrderRole::Read(scope) => {
+                    let lane = order_lanes.entry(scope.to_owned()).or_default();
+                    order_waits.extend(lane.last_write.clone());
+                    lane.reads_since_write.push(rx);
+                }
+            }
+            (None, None)
         } else if let Some(k) = &key {
             let (tx, rx) = oneshot::channel();
             (key_tails.insert(k.clone(), rx), Some(tx))
@@ -480,11 +536,18 @@ where
                 if let Some(rx) = prev_rx {
                     let _prev_done = rx.await;
                 }
+                // A dropped sender (the earlier task panicked) also releases the wait.
+                for mut earlier in order_waits {
+                    let _earlier_done = earlier.wait_for(|done| *done).await.is_ok();
+                }
                 let permit = match sem_c.acquire_owned().await {
                     Ok(p) => p,
                     Err(err) => {
                         if let Some(tx) = next_tx {
                             let _notified = tx.send(());
+                        }
+                        if let Some(done) = order_done {
+                            let _notified = done.send(true);
                         }
                         return Err(format!("batch concurrency semaphore closed: {err}"));
                     }
@@ -499,6 +562,9 @@ where
                 drop(permit);
                 if let Some(tx) = next_tx {
                     let _notified = tx.send(());
+                }
+                if let Some(done) = order_done {
+                    let _notified = done.send(true);
                 }
                 Ok(out)
             }),

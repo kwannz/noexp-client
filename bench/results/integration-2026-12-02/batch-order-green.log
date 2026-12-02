@@ -1,0 +1,8 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.53s
+     Running tests/batch_write_order.rs (target/debug/build/core/bce49025b6e5906d/out/batch_write_order-bce49025b6e5906d)
+
+running 1 test
+test same_workspace_writes_in_one_batch_follow_emission_order_without_holding_a_lock ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+

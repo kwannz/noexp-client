@@ -1,0 +1,29 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.53s
+     Running tests/batch_write_order.rs (target/debug/build/core/bce49025b6e5906d/out/batch_write_order-bce49025b6e5906d)
+
+running 3 tests
+test reads_after_a_write_see_it_and_still_overlap_each_other ... FAILED
+test same_workspace_writes_in_one_batch_follow_emission_order_without_holding_a_lock ... ok
+test a_write_after_a_read_waits_for_that_read ... FAILED
+
+failures:
+
+---- reads_after_a_write_see_it_and_still_overlap_each_other stdout ----
+
+thread 'reads_after_a_write_see_it_and_still_overlap_each_other' (14047746) panicked at crates/core/tests/batch_write_order.rs:128:9:
+read 1 must see the earlier edit: Ok("state: alpha")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- a_write_after_a_read_waits_for_that_read stdout ----
+
+thread 'a_write_after_a_read_waits_for_that_read' (14047745) panicked at crates/core/tests/batch_write_order.rs:137:5:
+the read was emitted before the edit: (0, Ok("state: beta"))
+
+
+failures:
+    a_write_after_a_read_waits_for_that_read
+    reads_after_a_write_see_it_and_still_overlap_each_other
+
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+
+error: test failed, to rerun pass `-p core --test batch_write_order`
