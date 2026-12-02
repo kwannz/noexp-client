@@ -424,3 +424,90 @@ async fn a_summary_cut_off_by_the_output_limit_is_not_saved() {
     )
     .await;
 }
+
+fn text_file(id: &str, name: &str, base64: &str, size_bytes: u64) -> kernel::Attachment {
+    kernel::Attachment {
+        id: id.into(),
+        kind: "file".into(),
+        name: name.into(),
+        mime_type: "text/plain".into(),
+        data_url_or_path: format!("data:text/plain;base64,{base64}"),
+        size_bytes,
+    }
+}
+
+/// CREAO-INT-03: the model reads an attached text file with its message (CREAO-02), so the
+/// summary of that turn reads it too, and a turn with only attachments is not left out.
+#[tokio::test]
+async fn an_attached_text_file_is_part_of_the_turn_the_summary_reads() {
+    let gw = gateway(vec![summary(
+        "resp_files",
+        "## Goal\n- Index users and orders.",
+    )])
+    .await;
+    let store = gw.store.as_ref();
+    let conv = store
+        .create_conversation(Some("Files".into()), None, None)
+        .expect("conversation")
+        .id;
+    let u1 = store
+        .add_message_branch(
+            &conv,
+            None,
+            MessageRole::User,
+            None,
+            "Review this".into(),
+            None,
+            vec![text_file(
+                "att-1",
+                "users.md",
+                "SW5kZXggdGhlIHVzZXJzIHRhYmxlIGJ5IGVtYWlsLg==",
+                31,
+            )],
+            None,
+        )
+        .expect("message with a file")
+        .id;
+    let a1 = add(store, &conv, Some(u1), MessageRole::Assistant, "Done.");
+    let u2 = store
+        .add_message_branch(
+            &conv,
+            Some(a1),
+            MessageRole::User,
+            None,
+            String::new(),
+            None,
+            vec![text_file(
+                "att-2",
+                "orders.md",
+                "T3JkZXJzIG5lZWQgYSBjb21wb3NpdGUgaW5kZXgu",
+                30,
+            )],
+            None,
+        )
+        .expect("message with only a file")
+        .id;
+    let a2 = add(store, &conv, Some(u2), MessageRole::Assistant, "Read it.");
+    add(store, &conv, Some(a2), MessageRole::User, "Next?");
+
+    gw.runner
+        .compact_conversation_with_model(&conv, None, Arc::new(|_: kernel::RunEvent| {}))
+        .await
+        .expect("compaction");
+    gw.peer.await.expect("gateway");
+    let requests = gw.requests.lock().expect("requests").clone();
+    assert_eq!(requests.len(), 1);
+    let prompt = input_text(&requests[0]);
+    assert!(
+        prompt.contains(
+            "[User]: Review this\n[Attachment users.md]\nIndex the users table by email.\n\n[Assistant]: Done."
+        ),
+        "{prompt}"
+    );
+    assert!(
+        prompt.contains(
+            "[User]: [Attachment orders.md]\nOrders need a composite index.\n\n[Assistant]: Read it."
+        ),
+        "{prompt}"
+    );
+}

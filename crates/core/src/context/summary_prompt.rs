@@ -270,7 +270,7 @@ fn format_tool_call(name: &str, arguments: &str) -> String {
 }
 
 /// pi `serializeConversation`: the messages as `[User]`, `[Assistant]`, `[Assistant tool calls]`
-/// and `[Tool result]` lines, tool results cut to 2000 characters. A reply's stored run items
+/// and `[Tool result]` lines, tool results and attached text files cut to 2000 characters. A reply's stored run items
 /// come before its text, as they did in the run; reasoning is left out (pi).
 pub(crate) fn serialize_conversation(
     messages: &[&MessageNode],
@@ -280,8 +280,21 @@ pub(crate) fn serialize_conversation(
     for node in messages {
         match node.role {
             MessageRole::User => {
+                // CREAO-INT-03: the model read an attached text file with the message (CREAO-02),
+                // so its summary reads it too, cut like a tool result; other files by name.
+                let mut lines: Vec<String> = Vec::new();
                 if !node.content.is_empty() {
-                    parts.push(format!("[User]: {}", node.content));
+                    lines.push(node.content.clone());
+                }
+                for attachment in &node.attachments {
+                    let label = format!("[Attachment {}]", attachment.name);
+                    lines.push(match attachment.text_content() {
+                        Some(text) => format!("{label}\n{}", truncate_for_summary(&text)),
+                        None => label,
+                    });
+                }
+                if !lines.is_empty() {
+                    parts.push(format!("[User]: {}", lines.join("\n")));
                 }
             }
             MessageRole::Assistant => {

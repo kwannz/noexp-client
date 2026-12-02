@@ -1454,6 +1454,15 @@ Node 脚本、测试与 bench 仍直接读环境变量，名字与登记表一�
 
 测试：`tests/creao-composer-commands.test.mjs` 第二条加 `findDraftCommand` 的第二行、首行前有空行与大写三种情况；Chromium 条输入「notes」换行 `/comp`，断言菜单没有 `/compact`、显示空状态。`tests/compact-command.test.mjs` 加第二行与首行前空行两种情况（发送路径的规则，不变）。改动前前两处失败（第二行仍找到 `/compact`；菜单仍列出它），改动后通过。真机未测。
 
+<a id="creao-int-03"></a>
+### CREAO-INT-03（评审）：压缩摘要读到用户附上的文本文件
+
+问题：合入后 CREAO-02 把附上的文本文件内容随消息发给模型（`crates/core/src/prompt/compiler.rs` 的 `att.text_content()`），也计入用量估计；P1 的 `serialize_conversation`（`crates/core/src/context/summary_prompt.rs`）只写 `node.content`，从不读 `node.attachments`。压缩带附件的一轮时，模型读过的文件内容既不进摘要也不再留在上下文里；只有附件、没有输入文字的用户消息整条消失。
+
+改动：`serialize_conversation` 的 `[User]` 段在文字之后为每个附件写一行 `[Attachment 文件名]`，文本文件接着写 `text_content()` 的内容，与工具结果一样用 `truncate_for_summary` 截到 2000 字符并注明截掉多少；图片等非文本附件只写名字；文字为空但有附件的用户消息照样写出。
+
+测试：`crates/core/src/tests/compaction_summary.rs` 的 `an_attached_text_file_is_part_of_the_turn_the_summary_reads`：真实 SQLite 文件里一条带文本文件的用户消息、一条只有文本文件的用户消息，经 `compact_conversation_with_model` 向本机 Responses 对端（真实套接字）请求摘要，断言请求里两条 `[User]` 段都带文件名与文件内容。改动前失败（请求里只有「[User]: Review this」），改动后通过。真机未测。
+
 <a id="seed-skills-del-01"></a>
 
 ### SEED-SKILLS-DEL-01（用户决定 2026-12-02）：删除应用自带的种子技能
