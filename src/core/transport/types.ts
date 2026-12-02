@@ -16,8 +16,17 @@ export type CommandParams<
   K extends keyof CommandArgs<C>,
 > = Omit<CommandArgs<C>, K> & Partial<Pick<CommandArgs<C>, K>>;
 
+/** How one command is delivered. */
+export interface CommandOptions {
+  /**
+   * Lets the HTTP request finish after the page unloads (fetch `keepalive`), for the
+   * last save a closing or reloading page sends. The desktop shell ignores it.
+   */
+  keepalive?: boolean;
+}
+
 /**
  * Dispatches one command. `command` is checked against the binding's
  * discriminated union, so `cmd` and its `args` keys must match it.
  */
-export type CommandInvoker = <T>(command: Command) => Promise<T>;
+export type CommandInvoker = <T>(command: Command, options?: CommandOptions) => Promise<T>;
