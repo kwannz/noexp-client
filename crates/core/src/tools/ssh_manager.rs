@@ -602,6 +602,10 @@ impl SshManager {
     }
 }
 
+#[cfg(all(test, unix))]
+#[path = "tests/ssh_manager_sshd.rs"]
+mod sshd_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;
