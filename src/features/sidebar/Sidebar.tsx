@@ -106,28 +106,32 @@ export function Sidebar({
   const getTagsForConv = (conv: Conversation): string[] =>
     tagOverrides[conv.id] ?? conv.tags ?? [];
 
+  // A chat in the undo window after delete is hidden everywhere, including the tag options.
+  const listedConversations = useMemo(
+    () => (pendingDelete ? conversations.filter((c) => c.id !== pendingDelete.id) : conversations),
+    [conversations, pendingDelete],
+  );
+
   const allConversationTags = useMemo(() => {
     const set = new Set<string>();
-    for (const c of conversations) {
+    for (const c of listedConversations) {
       for (const tag of tagOverrides[c.id] ?? c.tags ?? []) {
         const norm = normalizeEntityTag(tag);
         if (norm) set.add(norm);
       }
     }
     return Array.from(set).sort();
-  }, [conversations, tagOverrides]);
+  }, [listedConversations, tagOverrides]);
 
   const visibleConversations = useMemo(() => {
-    let list = pendingDelete
-      ? conversations.filter((c) => c.id !== pendingDelete.id)
-      : conversations;
+    let list = listedConversations;
     if (activeTagFilter) {
       list = list.filter((c) =>
         (tagOverrides[c.id] ?? c.tags ?? []).includes(activeTagFilter),
       );
     }
     return list;
-  }, [conversations, pendingDelete, activeTagFilter, tagOverrides]);
+  }, [listedConversations, activeTagFilter, tagOverrides]);
 
   const persistConvTags = async (convId: string, nextTags: string[]) => {
     setTagOverrides((prev) => ({ ...prev, [convId]: nextTags }));
