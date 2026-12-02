@@ -76,8 +76,11 @@ import { createRoot } from "react-dom/client";
 import { I18nProvider } from "@/core/i18n";
 import { Composer } from "@/features/chat/Composer";
 
-const w = window as unknown as { events: unknown[] };
+const w = window as unknown as { events: unknown[]; windowEscapes: number };
 w.events = [];
+w.windowEscapes = 0;
+// Stands in for the app's window-level Escape handling (drawers, split pane, sidebar).
+window.addEventListener("keydown", (e) => { if (e.key === "Escape") w.windowEscapes += 1; });
 const skill = (id: string, title: string, tags: string[]) => ({ ...${JSON.stringify(skill("", "", []))}, id, title, tags });
 const skills = [skill("local-123", "Release brief", ["handoff"]), skill("sql-audit", "SQL Audit", ["database"])];
 
@@ -261,6 +264,24 @@ test("[CREAO-03] in the real composer a line-start slash finds saved skills and 
     await press(page, "Enter");
     await until(async () => (await draftOf(page, "without")) === "Ask @local-123 ", "@ inserts the skill mention");
     assert.deepEqual(await takeEvents(page), [{ composer: "without", event: "skill", detail: "local-123" }]);
+
+    // An @ with nothing matching shows no menu, so Escape is left to the app and no listbox is referenced.
+    await clear(page, "without");
+    await type(page, "without", "ask @bob");
+    assert.equal(await page.evaluate(`!!document.querySelector('#without [role=listbox]')`), false);
+    assert.equal(await page.evaluate(`document.querySelector('#without textarea').getAttribute('aria-controls')`), null);
+    const escapes = () => page.evaluate("window.windowEscapes");
+    const before = await escapes();
+    await press(page, "Escape");
+    assert.equal(await escapes(), before + 1, "Escape reaches the app's window handler");
+    // While a menu is shown, Escape closes it and stays inside the composer.
+    await clear(page, "without");
+    await type(page, "without", "/");
+    await until(async () => (await options(page, "without")).length === 2, "the slash menu is shown");
+    const shown = await escapes();
+    await press(page, "Escape");
+    assert.equal(await escapes(), shown, "the menu's Escape does not reach the window");
+    assert.equal(await page.evaluate(`!!document.querySelector('#without [role=listbox]')`), false);
     assert.deepEqual(errors, []);
   } finally {
     await browser?.stop();

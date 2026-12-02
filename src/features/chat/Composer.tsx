@@ -273,6 +273,8 @@ export function Composer({
         .includes(q),
     );
   }, [trigger, commands, groupBots, presets, spaces, enableBrowser, t]);
+  // The slash menu shows its empty state; an @ with no match shows nothing, so Escape and aria stay off it.
+  const menuShown = trigger !== null && (mentionItems.length > 0 || trigger.marker === "/");
 
   useEffect(() => {
     if (mentionIndex >= mentionItems.length) {
@@ -391,7 +393,7 @@ export function Composer({
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (isImeComposing(e)) return;
-    if (trigger && e.key === "Escape") {
+    if (menuShown && e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
       setTrigger(null);
@@ -459,7 +461,7 @@ export function Composer({
     <div className="workspace-composer shrink-0 px-3 sm:px-6 pb-3.5 sm:pb-4 pt-2 bg-gradient-to-t from-canvas via-canvas/95 to-transparent">
       <div className="mx-auto w-full max-w-thread relative">
         {/* M6 3-Section @ Mention Popover: Roles / Skills / Tools */}
-        {trigger && (mentionItems.length > 0 || trigger.marker === "/") && (
+        {menuShown && trigger && (
           <AtMentionMenu
             id={menuId}
             title={t(trigger.marker === "/" ? "composer.slashHeader" : "composer.mentionHeader")}
@@ -714,7 +716,7 @@ export function Composer({
               );
             }}
             aria-autocomplete="list"
-            aria-controls={trigger ? menuId : undefined}
+            aria-controls={menuShown ? menuId : undefined}
             aria-activedescendant={trigger && mentionItems.length > 0 ? `${menuId}-${mentionIndex}` : undefined}
             onClick={(e) => updateMentionFromText(value, e.currentTarget.selectionStart)}
             onKeyUp={(e) => {
