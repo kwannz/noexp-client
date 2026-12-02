@@ -101,6 +101,8 @@ export const zhTW: Dictionary = {
   "sidebar.threads": "對話清單",
   "sidebar.noMatchingThreads": "找不到符合條件的對話",
   "sidebar.noThreadsYet": "尚無對話紀錄",
+  "sidebar.newChatInWorkspace": "在 {name} 中新增對話",
+  "sidebar.noWorkspace": "未綁定工作區",
   "sidebar.confirmDelete": "確認刪除",
   "sidebar.confirmDeleteAria": "確認刪除對話",
   "sidebar.cancelDelete": "取消刪除",

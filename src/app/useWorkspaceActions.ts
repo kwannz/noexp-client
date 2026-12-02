@@ -133,7 +133,7 @@ export function useWorkspaceActions({
   const sending = useRef(new Set<string | null>());
   const updateDraft = useChatStore((state) => state.updateDraft);
   const navigation = useRef(0);
-  const creatingChat = useRef<{ origin: string | null; skillId: string | null; forceNew: boolean; request: Promise<string | null> } | null>(null);
+  const creatingChat = useRef<{ origin: string | null; skillId: string | null; forceNew: boolean; workspaceRoot: string | null; request: Promise<string | null> } | null>(null);
   const activeConvIdRef = useRef(activeConvId);
   activeConvIdRef.current = activeConvId;
 
@@ -187,14 +187,15 @@ export function useWorkspaceActions({
   );
 
   const handleNewChat = useCallback(
-    async (skillId: string | null = null, forceNew = false) => {
-      if (!forceNew && shouldReuseEmptyConversation(treeView, skillId)) {
+    /** `workspaceRoot` starts the conversation bound to that folder (a workspace's own new-chat action). */
+    async (skillId: string | null = null, forceNew = false, workspaceRoot: string | null = null) => {
+      if (!forceNew && workspaceRoot === null && shouldReuseEmptyConversation(treeView, skillId)) {
         focusComposer();
         return treeView?.conversation.id ?? null;
       }
       const origin = activeConvIdRef.current;
       const existing = creatingChat.current;
-      if (existing && existing.origin === origin && existing.skillId === skillId && existing.forceNew === forceNew) return existing.request;
+      if (existing && existing.origin === origin && existing.skillId === skillId && existing.forceNew === forceNew && existing.workspaceRoot === workspaceRoot) return existing.request;
       const intent = ++navigation.current;
       const pending = { phase: "loading" as const, id: origin };
       setMainSelection(pending);
@@ -205,6 +206,7 @@ export function useWorkspaceActions({
             title: preset ? `${preset.title} Session` : t("chat.newChatTitle"),
             model: NOEXP_MODEL_ID,
             skillId,
+            workspaceRoot,
           });
           await refreshConversations();
           if (intent !== navigation.current || origin !== activeConvIdRef.current) return created.id;
@@ -223,7 +225,7 @@ export function useWorkspaceActions({
           return null;
         }
       })();
-      creatingChat.current = { origin, skillId, forceNew, request };
+      creatingChat.current = { origin, skillId, forceNew, workspaceRoot, request };
       return request.finally(() => { if (creatingChat.current?.request === request) creatingChat.current = null; });
     },
     [

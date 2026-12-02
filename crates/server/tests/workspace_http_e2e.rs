@@ -195,7 +195,7 @@ async fn round3_phase1c_real_workspace_permissions_terminal_and_checkpoint_e2e()
         &Command::CreateConversation {
             title: Some("Phase 1C E2E".to_string()),
             active_model: Some(kernel::DEFAULT_MODEL_ID.into()),
-            skill_id: None,
+            skill_id: None, workspace_root: None,
         },
     )
     .await;
@@ -508,7 +508,7 @@ async fn authenticated_http_folder_picker_and_escape_encoded_five_mib_save() {
     let listing: BrowseLocalDirsResult = serde_json::from_str(&dirs.body).expect("actual directories");
     assert!(listing.directories.iter().any(|dir| dir.name=="local-project" && !dir.is_git_repo));
     assert_eq!(post_cmd(port,&auth,&Command::PickNativeFolder).await.status,404);
-    let result = post_cmd(port,&auth,&Command::CreateConversation{title:None,active_model:None,skill_id:None}).await;
+    let result = post_cmd(port,&auth,&Command::CreateConversation{title:None,active_model:None,skill_id:None,workspace_root:None}).await;
     assert_eq!(result.status,200);
     let conversation: Conversation = serde_json::from_str(&result.body).expect("created conversation");
     assert_eq!(post_cmd(port,&auth,&Command::BindWorkspace{conversation_id:conversation.id.clone(),workspace_root:Some(project.to_str().unwrap().to_owned())}).await.status,200);

@@ -185,23 +185,24 @@ export const ipc = {
   },
 
   async createConversation(
-    params: Partial<Pick<Args<"create_conversation">, "title" | "skillId">> & {
+    params: Partial<Pick<Args<"create_conversation">, "title" | "skillId" | "workspaceRoot">> & {
       model?: Args<"create_conversation">["activeModel"];
     },
   ): Promise<Conversation> {
     const title = params.title ?? null;
     const model = params.model ?? null;
     const skillId = params.skillId ?? null;
+    const workspaceRoot = params.workspaceRoot ?? null;
     // The desktop `create_conversation` command still names its parameter
     // `model` rather than the binding's `activeModel`; until that Rust
     // parameter is renamed, this is the one command whose desktop arguments
     // differ from `command.args`.
     if (isTauriRuntime()) {
-      return invoke<Conversation>("create_conversation", { title, model, skillId });
+      return invoke<Conversation>("create_conversation", { title, model, skillId, workspaceRoot });
     }
     return callCommand<Conversation>({
       cmd: "create_conversation",
-      args: { title, activeModel: model, skillId },
+      args: { title, activeModel: model, skillId, workspaceRoot },
     });
   },
 

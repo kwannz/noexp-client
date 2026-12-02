@@ -53,6 +53,7 @@ pub trait Store: Send + Sync {
     fn list_skills(&self) -> AppResult<Vec<Skill>>;
     fn get_skill(&self, skill_id: &str) -> AppResult<Option<Skill>>;
     fn create_conversation(&self, title: Option<String>, active_model: Option<String>, skill_id: Option<String>) -> AppResult<Conversation>;
+    fn create_conversation_in_workspace(&self, title: Option<String>, active_model: Option<String>, skill_id: Option<String>, workspace_root: &str) -> AppResult<Conversation>;
     fn list_conversations(&self, query: Option<&str>) -> AppResult<Vec<Conversation>>;
     fn get_conversation(&self, conversation_id: &str) -> AppResult<Conversation>;
     fn update_conversation_meta(&self, conversation_id: &str, title: Option<&str>, active_model: Option<&str>, skill_id: Option<Option<&str>>, rolling_summary: Option<Option<&str>>) -> AppResult<Conversation>;

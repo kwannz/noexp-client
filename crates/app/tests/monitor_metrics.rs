@@ -84,7 +84,7 @@ fn phase1b_error_location_feedback_sanitization_and_monitor_dashboard_work_end_t
                 Command::CreateConversation {
                     title: Some("Monitor Test".to_string()),
                     active_model: Some(kernel::DEFAULT_MODEL_ID.to_string()),
-                    skill_id: None,
+                    skill_id: None, workspace_root: None,
                 },
                 Arc::clone(&sink),
             )

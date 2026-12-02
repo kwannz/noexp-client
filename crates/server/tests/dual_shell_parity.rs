@@ -427,7 +427,7 @@ async fn run_parity_suite(shell: &ShellDriver) -> ParitySnapshot {
             .invoke(Command::CreateConversation {
                 title: Some("Dual-Shell Parity".to_string()),
                 active_model: Some(kernel::DEFAULT_MODEL_ID.to_string()),
-                skill_id: None,
+                skill_id: None, workspace_root: None,
             })
             .await
             .expect("create_conversation"),

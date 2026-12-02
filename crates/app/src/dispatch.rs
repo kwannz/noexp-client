@@ -100,6 +100,21 @@ impl AppContext {
         self.store.create_conversation(title, model, skill_id)
     }
 
+    /// Creates a conversation bound to `workspace_root` in one insert. The folder passes the same
+    /// check as `bind_workspace`; a folder that fails it creates nothing.
+    pub fn create_conversation_in_workspace(
+        &self,
+        title: Option<String>,
+        model: Option<String>,
+        skill_id: Option<String>,
+        workspace_root: &str,
+    ) -> AppResult<Conversation> {
+        let root = core::guard::workspace_files::bindable_directory(workspace_root.trim())?;
+        let created = self.store.create_conversation_in_workspace(title, model, skill_id, &root)?;
+        tracing::info!(module = "WKS", conversation_id = %created.id, workspace_root = %root, "Created conversation bound to its workspace");
+        Ok(created)
+    }
+
     pub fn rename_conversation(
         &self,
         conversation_id: &str,

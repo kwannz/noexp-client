@@ -82,7 +82,7 @@ fn round3_phase1a_contracts_dispatch_and_events() {
                 Command::CreateConversation {
                     title: Some("Round 3 Contract".to_string()),
                     active_model: None,
-                    skill_id: None,
+                    skill_id: None, workspace_root: None,
                 },
                 Arc::clone(&sink),
             )

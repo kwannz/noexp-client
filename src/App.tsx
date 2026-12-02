@@ -544,6 +544,7 @@ export function App() {
               onSearchChange={setSearchQuery}
               onSelectConversation={(id) => void loadConversationTree(id)}
               onNewChat={() => void handleNewChat()}
+              onNewChatInWorkspace={(root) => void handleNewChat(null, false, root)}
               onDeleteConversation={(id) => void handleDeleteConversation(id)}
               onRenameConversation={(id, title) =>
                 void handleRenameConversation(id, title)

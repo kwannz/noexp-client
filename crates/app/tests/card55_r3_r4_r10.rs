@@ -77,7 +77,7 @@ fn card55_r3_checkpoint_and_rollback_preserve_head_and_user_index() {
                 Command::CreateConversation {
                     title: Some("R3 test".to_string()),
                     active_model: None,
-                    skill_id: None,
+                    skill_id: None, workspace_root: None,
                 },
                 Arc::clone(&sink),
             )
@@ -196,7 +196,7 @@ fn card55_r3_u13_migration_single_file_revert_and_conversation_truncation() {
                 Command::CreateConversation {
                     title: Some("R3 U13 & Truncate".to_string()),
                     active_model: None,
-                    skill_id: None,
+                    skill_id: None, workspace_root: None,
                 },
                 Arc::clone(&sink),
             )
@@ -351,7 +351,7 @@ fn card55_r3_safety_checkpoint_failure_aborts_rollback() {
                 Command::CreateConversation {
                     title: Some("Safety abort".to_string()),
                     active_model: None,
-                    skill_id: None,
+                    skill_id: None, workspace_root: None,
                 },
                 Arc::clone(&sink),
             )
@@ -427,7 +427,7 @@ fn card55_r4_structured_diff_scopes_untracked_staged_empty_and_non_git() {
                 Command::CreateConversation {
                     title: Some("R4 Diff".to_string()),
                     active_model: None,
-                    skill_id: None,
+                    skill_id: None, workspace_root: None,
                 },
                 Arc::clone(&sink),
             )
@@ -553,7 +553,7 @@ fn card55_r4_structured_diff_scopes_untracked_staged_empty_and_non_git() {
         let non_git = tempdir().expect("non-git");
         let ng_conv: Conversation = serde_json::from_value(
             ctx.dispatch(
-                Command::CreateConversation { title: Some("NG".to_string()), active_model: None, skill_id: None },
+                Command::CreateConversation { title: Some("NG".to_string()), active_model: None, skill_id: None, workspace_root: None },
                 Arc::clone(&sink),
             ).await.expect("ng conv")
         ).expect("parse");
@@ -576,7 +576,7 @@ fn card55_r4_structured_diff_scopes_untracked_staged_empty_and_non_git() {
         fs::write(empty_repo.path().join("first.txt"), "brand new\n").expect("write first");
         let er_conv: Conversation = serde_json::from_value(
             ctx.dispatch(
-                Command::CreateConversation { title: Some("ER".to_string()), active_model: None, skill_id: None },
+                Command::CreateConversation { title: Some("ER".to_string()), active_model: None, skill_id: None, workspace_root: None },
                 Arc::clone(&sink),
             ).await.expect("er conv")
         ).expect("parse");
@@ -621,7 +621,7 @@ fn card55_r3_non_git_and_empty_repo_return_honest_errors() {
                     Command::CreateConversation {
                         title: Some(label.to_string()),
                         active_model: None,
-                        skill_id: None,
+                        skill_id: None, workspace_root: None,
                     },
                     Arc::clone(&sink),
                 )

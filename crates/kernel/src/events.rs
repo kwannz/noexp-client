@@ -188,7 +188,7 @@ impl<'a> ModelStreamRequest<'a> {
 pub enum Command {
     GetConfig, SaveConfig { config: GlobalConfig }, ListModels, SyncGatewayModels,
     TestGatewayConnection { config: GlobalConfig }, ListSkills, ListConversations { query: Option<String> },
-    #[serde(rename_all = "camelCase")] CreateConversation { title: Option<String>, active_model: Option<String>, #[serde(alias = "presetId")] skill_id: Option<String> },
+    #[serde(rename_all = "camelCase")] CreateConversation { title: Option<String>, active_model: Option<String>, #[serde(alias = "presetId")] skill_id: Option<String>, #[serde(default)] #[ts(optional = nullable)] workspace_root: Option<String> },
     #[serde(rename_all = "camelCase")] RenameConversation { conversation_id: String, title: String },
     #[serde(rename_all = "camelCase")] UpdateConversationModel { conversation_id: String, model: String },
     #[serde(rename_all = "camelCase")] UpdateConversationSkill { conversation_id: String, #[serde(alias = "presetId")] skill_id: Option<String> },

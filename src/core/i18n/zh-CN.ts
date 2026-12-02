@@ -101,6 +101,8 @@ export const zhCN: Dictionary = {
   "sidebar.threads": "对话列表",
   "sidebar.noMatchingThreads": "未找到匹配的对话",
   "sidebar.noThreadsYet": "暂无对话记录",
+  "sidebar.newChatInWorkspace": "在 {name} 中新建对话",
+  "sidebar.noWorkspace": "未绑定工作区",
   "sidebar.confirmDelete": "确认删除",
   "sidebar.confirmDeleteAria": "确认删除对话",
   "sidebar.cancelDelete": "取消删除",

@@ -84,7 +84,7 @@ fn unified_command_dispatch_covers_config_models_conversations_and_ssh() {
                 Command::CreateConversation {
                     title: Some("Dispatch Test".to_string()),
                     active_model: Some(kernel::DEFAULT_MODEL_ID.into()),
-                    skill_id: None,
+                    skill_id: None, workspace_root: None,
                 },
                 Arc::clone(&sink),
             )

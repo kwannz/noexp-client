@@ -4,6 +4,7 @@ import {
   Brain,
   Check,
   Download,
+  FolderOpen,
   GitBranch,
   MessageSquare,
   PanelLeft,
@@ -49,6 +50,8 @@ interface SidebarProps {
   onSearchChange: (q: string) => void;
   onSelectConversation: (id: string) => void;
   onNewChat: () => void;
+  /** Starts a conversation already bound to this workspace folder. */
+  onNewChatInWorkspace: (workspaceRoot: string) => void;
   onRenameConversation: (id: string, title: string) => void;
   onExportConversation: (id: string) => void;
   onDeleteConversation: (id: string) => void;
@@ -67,6 +70,26 @@ function workspaceBasename(rawPath: string | null | undefined): string | null {
   return parts[parts.length - 1] || null;
 }
 
+/** The folder that owns a conversation: its workspace, or its worktree when only that is known. */
+function owningWorkspace(conv: Conversation): string | null {
+  return conv.workspaceRoot?.trim() || conv.worktreePath?.trim() || null;
+}
+
+/**
+ * Groups conversations under the workspace that owns them, keeping the list order: a group
+ * appears where its most recent conversation would, and unbound conversations form one group.
+ */
+function groupByWorkspace(conversations: Conversation[]): { root: string | null; items: Conversation[] }[] {
+  const groups = new Map<string | null, Conversation[]>();
+  for (const conv of conversations) {
+    const root = owningWorkspace(conv);
+    const items = groups.get(root);
+    if (items) items.push(conv);
+    else groups.set(root, [conv]);
+  }
+  return Array.from(groups, ([root, items]) => ({ root, items }));
+}
+
 export function Sidebar({
   open,
   side = "left",
@@ -82,6 +105,7 @@ export function Sidebar({
   onSearchChange,
   onSelectConversation,
   onNewChat,
+  onNewChatInWorkspace,
   onRenameConversation,
   onExportConversation,
   onDeleteConversation,
@@ -132,6 +156,10 @@ export function Sidebar({
     }
     return list;
   }, [listedConversations, activeTagFilter, tagOverrides]);
+
+  const workspaceGroups = useMemo(() => groupByWorkspace(visibleConversations), [visibleConversations]);
+  // Headers appear once any conversation belongs to a workspace; an all-unbound list stays flat.
+  const showWorkspaceHeaders = workspaceGroups.some((group) => group.root !== null);
 
   const persistConvTags = async (convId: string, nextTags: string[]) => {
     setTagOverrides((prev) => ({ ...prev, [convId]: nextTags }));
@@ -359,7 +387,35 @@ export function Sidebar({
                 : t("sidebar.noThreadsYet")}
           </div>
         ) : (
-          visibleConversations.map((conv) => {
+          workspaceGroups.map(({ root, items }) => (
+          <section
+            key={root ?? ""}
+            aria-label={!showWorkspaceHeaders ? undefined : root ? workspaceBasename(root) ?? root : t("sidebar.noWorkspace")}
+            className="space-y-0.5"
+          >
+            {showWorkspaceHeaders && (
+              <div className="flex items-center gap-1.5 px-2 pt-2 pb-1 text-[11.5px] font-semibold text-ink-secondary">
+                <FolderOpen className="h-3.5 w-3.5 shrink-0 text-ink-muted" strokeWidth={1.5} />
+                <span className="min-w-0 flex-1 truncate" title={root ?? undefined}>
+                  {root ? workspaceBasename(root) ?? root : t("sidebar.noWorkspace")}
+                </span>
+                {root && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onNewChatInWorkspace(root);
+                      if (isOverlay) onCloseOverlay();
+                    }}
+                    title={t("sidebar.newChatInWorkspace", { name: workspaceBasename(root) ?? root })}
+                    aria-label={t("sidebar.newChatInWorkspace", { name: workspaceBasename(root) ?? root })}
+                    className="p-1 rounded-[4px] text-ink-muted hover:text-ink-primary hover:bg-subtle transition-colors"
+                  >
+                    <Plus className="h-3.5 w-3.5" strokeWidth={1.6} />
+                  </button>
+                )}
+              </div>
+            )}
+            {items.map((conv) => {
             const isActive = conv.id === activeConversationId;
             const isRunning = runningConversationIds?.has(conv.id) ?? false;
             const hasApproval = approvalConversationIds?.has(conv.id) ?? false;
@@ -367,9 +423,10 @@ export function Sidebar({
             const isEditing = editingId === conv.id;
             const convTags = getTagsForConv(conv);
             const isEditingTags = editingTagsId === conv.id;
-            const wsLabel = workspaceBasename(
-              conv.worktreePath ?? conv.workspaceRoot,
-            );
+            // The group header names the workspace; a row only adds its own worktree.
+            const wsLabel = showWorkspaceHeaders
+              ? workspaceBasename(conv.worktreePath)
+              : workspaceBasename(conv.worktreePath ?? conv.workspaceRoot);
             return (
               <div
                 key={conv.id}
@@ -600,7 +657,9 @@ export function Sidebar({
                   ))}
               </div>
             );
-          })
+          })}
+          </section>
+          ))
         )}
       </div>
 

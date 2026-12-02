@@ -44,6 +44,28 @@ impl SqliteStore {
         active_model: Option<String>,
         preset_id: Option<String>,
     ) -> AppResult<Conversation> {
+        self.insert_new_conversation(title, active_model, preset_id, None)
+    }
+
+    /// Creates a conversation bound to `workspace_root` in the same insert, so a conversation
+    /// started from a workspace never exists unbound. The caller validates the directory.
+    pub fn create_conversation_in_workspace(
+        &self,
+        title: Option<String>,
+        active_model: Option<String>,
+        preset_id: Option<String>,
+        workspace_root: &str,
+    ) -> AppResult<Conversation> {
+        self.insert_new_conversation(title, active_model, preset_id, Some(workspace_root.to_owned()))
+    }
+
+    fn insert_new_conversation(
+        &self,
+        title: Option<String>,
+        active_model: Option<String>,
+        preset_id: Option<String>,
+        workspace_root: Option<String>,
+    ) -> AppResult<Conversation> {
         let config = self.get_config()?;
         let preset = match preset_id.as_deref() {
             Some(pid) if !pid.trim().is_empty() => self.get_skill(pid)?,
@@ -93,7 +115,7 @@ impl SqliteStore {
             tags: Vec::new(),
             permission_mode: default_perm,
             reasoning_effort: default_effort,
-            workspace_root: None,
+            workspace_root,
             worktree_path: None,
             worktree_branch: None,
             created_at: now.clone(),

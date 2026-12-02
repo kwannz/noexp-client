@@ -248,7 +248,7 @@ async fn phase1c_full_chain_web_unlock_lagged_error_parity_feedback_and_monitor_
                 Command::CreateConversation {
                     title: Some("Phase 1C E2E".to_string()),
                     active_model: Some(kernel::DEFAULT_MODEL_ID.to_string()),
-                    skill_id: None,
+                    skill_id: None, workspace_root: None,
                 },
                 desktop_sink.clone(),
             )

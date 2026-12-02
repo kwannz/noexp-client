@@ -123,7 +123,7 @@ async fn multitask_research_engineering_rework_and_ops_cron_e2e() {
     // === Scenario 1: Research Scientist ===
     let c1: Conversation = serde_json::from_str(
         &post_cmd(port, &auth_headers, &Command::CreateConversation {
-            title: Some("Research Audit".to_string()), active_model: Some(kernel::DEFAULT_MODEL_ID.into()), skill_id: None,
+            title: Some("Research Audit".to_string()), active_model: Some(kernel::DEFAULT_MODEL_ID.into()), skill_id: None, workspace_root: None,
         }).await.body,
     ).expect("parse conv1");
     store_ref
@@ -160,7 +160,7 @@ async fn multitask_research_engineering_rework_and_ops_cron_e2e() {
     // === Scenario 2: Software Engineer (reject -> rework once -> approve) ===
     let c2: Conversation = serde_json::from_str(
         &post_cmd(port, &auth_headers, &Command::CreateConversation {
-            title: Some("Engineering Rework".to_string()), active_model: Some(kernel::DEFAULT_MODEL_ID.into()), skill_id: None,
+            title: Some("Engineering Rework".to_string()), active_model: Some(kernel::DEFAULT_MODEL_ID.into()), skill_id: None, workspace_root: None,
         }).await.body,
     ).expect("parse conv2");
     store_ref
@@ -203,7 +203,7 @@ async fn multitask_research_engineering_rework_and_ops_cron_e2e() {
     // === Scenario 3: Operations Specialist via 5-field Cron ScheduleJob ===
     let c3: Conversation = serde_json::from_str(
         &post_cmd(port, &auth_headers, &Command::CreateConversation {
-            title: Some("Ops SLO Audit".to_string()), active_model: Some(kernel::DEFAULT_MODEL_ID.into()), skill_id: None,
+            title: Some("Ops SLO Audit".to_string()), active_model: Some(kernel::DEFAULT_MODEL_ID.into()), skill_id: None, workspace_root: None,
         }).await.body,
     ).expect("parse conv3");
     let response = shell::request(port, "GET", "/api/monitor/summary", &auth_headers, "").await;

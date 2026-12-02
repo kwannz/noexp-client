@@ -28,7 +28,7 @@ impl Folder {
                 Command::CreateConversation {
                     title: None,
                     active_model: None,
-                    skill_id: None,
+                    skill_id: None, workspace_root: None,
                 },
                 ctx.broadcast_sink(),
             )

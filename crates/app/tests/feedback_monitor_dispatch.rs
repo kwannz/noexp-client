@@ -27,7 +27,7 @@ fn goal_phase1a_split_dispatchers_cover_feedback_monitor_skills_schedules_todos_
                 Command::CreateConversation {
                     title: Some("Phase 1A".to_string()),
                     active_model: None,
-                    skill_id: None,
+                    skill_id: None, workspace_root: None,
                 },
                 Arc::clone(&sink),
             )

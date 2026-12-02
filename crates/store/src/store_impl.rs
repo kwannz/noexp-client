@@ -45,6 +45,16 @@ impl Store for SqliteStore {
         SqliteStore::create_conversation(self, title, active_model, preset_id)
     }
 
+    fn create_conversation_in_workspace(
+        &self,
+        title: Option<String>,
+        active_model: Option<String>,
+        skill_id: Option<String>,
+        workspace_root: &str,
+    ) -> AppResult<Conversation> {
+        SqliteStore::create_conversation_in_workspace(self, title, active_model, skill_id, workspace_root)
+    }
+
     fn list_conversations(&self, query: Option<&str>) -> AppResult<Vec<Conversation>> {
         SqliteStore::list_conversations(self, query)
     }

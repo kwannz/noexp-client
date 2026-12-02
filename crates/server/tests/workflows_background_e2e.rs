@@ -178,7 +178,7 @@ async fn round3_v040_full_grounding_workflow_and_background_tasks_e2e() {
             &Command::CreateConversation {
                 title: Some("Round 3 Full E2E".to_string()),
                 active_model: Some(kernel::DEFAULT_MODEL_ID.into()),
-                skill_id: None,
+                skill_id: None, workspace_root: None,
             },
         )
         .await

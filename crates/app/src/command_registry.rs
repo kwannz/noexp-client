@@ -132,7 +132,10 @@ command_table! {
     direct "test_gateway_connection", TestGatewayConnection { config } => |ctx| ctx.test_gateway_connection(&config).await?;
     direct "list_skills", ListSkills {} => |ctx| ctx.list_skills()?;
     blocking "list_conversations", ListConversations { query } => |ctx| ctx.list_conversations(query.as_deref())?;
-    direct "create_conversation", CreateConversation { title, active_model, skill_id } => |ctx| ctx.create_conversation(title, active_model, skill_id)?;
+    direct "create_conversation", CreateConversation { title, active_model, skill_id, workspace_root } => |ctx| match workspace_root.as_deref().map(str::trim).filter(|root| !root.is_empty()) {
+        Some(root) => ctx.create_conversation_in_workspace(title, active_model, skill_id, root)?,
+        None => ctx.create_conversation(title, active_model, skill_id)?,
+    };
     direct "rename_conversation", RenameConversation { conversation_id, title } => |ctx| ctx.rename_conversation(&conversation_id, &title)?;
     direct "update_conversation_model", UpdateConversationModel { conversation_id, model } => |ctx| ctx.update_conversation_model(&conversation_id, &model)?;
     direct "update_conversation_skill", UpdateConversationSkill { conversation_id, skill_id } => |ctx| ctx.update_conversation_skill(&conversation_id, skill_id.as_deref())?;

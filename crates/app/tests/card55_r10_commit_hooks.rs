@@ -88,7 +88,7 @@ fn card55_r10_commit_message_routing_injection_and_invalid_json_error() {
                 Command::CreateConversation {
                     title: Some("R10 Gen".to_string()),
                     active_model: None,
-                    skill_id: None,
+                    skill_id: None, workspace_root: None,
                 },
                 Arc::clone(&sink),
             )
@@ -211,7 +211,7 @@ fn card55_r10_selective_commit_preserves_unrelated_staged_and_pre_commit_hook_bl
                 Command::CreateConversation {
                     title: Some("R10 Commit & Hook".to_string()),
                     active_model: None,
-                    skill_id: None,
+                    skill_id: None, workspace_root: None,
                 },
                 Arc::clone(&sink),
             )
@@ -326,7 +326,7 @@ fn card55_r10_push_always_triggers_ask_with_no_remember() {
                 Command::CreateConversation {
                     title: Some("R10 Push".to_string()),
                     active_model: None,
-                    skill_id: None,
+                    skill_id: None, workspace_root: None,
                 },
                 Arc::clone(&sink),
             )

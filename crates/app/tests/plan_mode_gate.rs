@@ -44,7 +44,7 @@ fn plan_mode_write_and_commit_are_refused_identically_by_app_and_core() {
                     Command::CreateConversation {
                         title: None,
                         active_model: None,
-                        skill_id: None,
+                        skill_id: None, workspace_root: None,
                     },
                     ctx.broadcast_sink(),
                 )

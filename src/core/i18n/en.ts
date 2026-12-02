@@ -100,6 +100,8 @@ export const en = {
   "sidebar.threads": "Threads",
   "sidebar.noMatchingThreads": "No matching threads",
   "sidebar.noThreadsYet": "No threads yet",
+  "sidebar.newChatInWorkspace": "New chat in {name}",
+  "sidebar.noWorkspace": "No workspace",
   "sidebar.confirmDelete": "Confirm delete",
   "sidebar.confirmDeleteAria": "Confirm delete conversation",
   "sidebar.cancelDelete": "Cancel delete",

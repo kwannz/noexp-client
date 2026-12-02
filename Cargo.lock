@@ -74,6 +74,7 @@ dependencies = [
  "core",
  "dirs",
  "drivers",
+ "dunce",
  "kernel",
  "net",
  "objc2-foundation",

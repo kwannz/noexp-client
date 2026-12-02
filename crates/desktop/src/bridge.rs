@@ -104,6 +104,7 @@ pub async fn create_conversation(
     title: Option<String>,
     model: Option<String>,
     skill_id: Option<String>,
+    workspace_root: Option<String>,
 ) -> AppResult<Value> {
     dispatch_tauri(
         app,
@@ -112,6 +113,7 @@ pub async fn create_conversation(
             title,
             active_model: model,
             skill_id,
+            workspace_root,
         },
     )
     .await

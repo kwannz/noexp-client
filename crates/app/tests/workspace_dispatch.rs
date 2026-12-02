@@ -219,7 +219,7 @@ fn app_dispatch_workspace_permissions_streaming_offload_and_diagnose_probe() {
                 Command::CreateConversation {
                     title: Some("Workspace Dispatch".to_string()),
                     active_model: None,
-                    skill_id: None,
+                    skill_id: None, workspace_root: None,
                 },
                 Arc::clone(&sink),
             )

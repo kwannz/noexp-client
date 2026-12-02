@@ -62,7 +62,7 @@ fn background_tracker_covers_all_seven_kinds_sorting_broadcast_and_real_cancel()
                 Command::CreateConversation {
                     title: Some("BG Tasks".to_string()),
                     active_model: None,
-                    skill_id: None,
+                    skill_id: None, workspace_root: None,
                 },
                 Arc::clone(&sink),
             )
@@ -337,7 +337,7 @@ fn plan_first_workflow_state_machine_auto_checkpoint_verify_and_cancel() {
                 Command::CreateConversation {
                     title: Some("Plan-First Feature".to_string()),
                     active_model: None,
-                    skill_id: None,
+                    skill_id: None, workspace_root: None,
                 },
                 Arc::clone(&sink),
             )
@@ -523,7 +523,7 @@ fn plan_first_workflow_state_machine_auto_checkpoint_verify_and_cancel() {
                 Command::CreateConversation {
                     title: Some("Cancel Workflow".to_string()),
                     active_model: None,
-                    skill_id: None,
+                    skill_id: None, workspace_root: None,
                 },
                 Arc::clone(&sink),
             )
@@ -605,7 +605,7 @@ fn workflow_cancel_marks_non_cancellable_ssh_and_plugin_steps_may_still_be_runni
                 Command::CreateConversation {
                     title: Some("Non-cancellable Steps Workflow".to_string()),
                     active_model: None,
-                    skill_id: None,
+                    skill_id: None, workspace_root: None,
                 },
                 Arc::clone(&sink),
             )
