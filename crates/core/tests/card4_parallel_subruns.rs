@@ -6,9 +6,10 @@
 //!   with overlapping timestamps, close their pages on exit, and end with `owned_resources == 0`.
 //! - Sub-run inherits parent `tainted_by_untrusted` and offloads oversized tool output to `StoredOutput`.
 
-#[allow(dead_code)]
 #[path = "../../../tests/support/responses.rs"]
 mod responses;
+#[path = "../../../tests/support/noexp_store.rs"]
+mod noexp_store;
 
 use std::future::Future;
 use std::pin::Pin;
@@ -27,11 +28,10 @@ use core::tools::SshManager;
 use drivers::SystemSshExecutor;
 use kernel::{
     AppError, AppResult, BrowserAction, BrowserDriver, BrowserExecResult, BrowserSpaceState,
-    BrowserSpaceStatus, EventSink, GatewayTransport, GlobalConfig, RunEvent, ToolCallRequest,
+    BrowserSpaceStatus, EventSink, RunEvent, ToolCallRequest,
     DEFAULT_STORED_OUTPUT_INLINE_CHARS,
 };
 use net::HttpModelClient;
-use store::{SecretBackendMode, SqliteStore};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
@@ -390,17 +390,7 @@ fn m14_three_parallel_subruns_use_distinct_pages_overlap_close_pages_and_offload
         });
 
         let dir = tempfile::tempdir().expect("temp dir");
-        let store = Arc::new(
-            SqliteStore::open_with_secret_mode(dir.path().join("app.db"), SecretBackendMode::File)
-                .expect("isolated SQLite"),
-        );
-        store
-            .save_config(&GlobalConfig {
-                gateway_transport: GatewayTransport::Http,
-                api_key: "local-fixture-only".to_string(),
-                ..Default::default()
-            })
-            .expect("cfg");
+        let store = noexp_store::isolated_store(dir.path(), &noexp_store::noexp_config());
         let conv = store
             .create_conversation(
                 Some("Parallel Browse".into()), Some(kernel::DEFAULT_MODEL_ID.into()), None,

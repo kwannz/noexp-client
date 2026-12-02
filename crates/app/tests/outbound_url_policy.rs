@@ -4,8 +4,7 @@
 //! any other draft URL must be refused before a request leaves the process, and an HTTP error
 //! from the real gateway must be reported by status code without echoing the upstream body.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 mod support;
 #[path = "../../../tests/support/responses.rs"]
@@ -13,36 +12,7 @@ mod responses;
 
 use app::AppContext;
 use kernel::{AppError, Command, GlobalConfig, RunEvent, RunTraceEvent, DEFAULT_GATEWAY_URL, DEFAULT_MODEL_ID};
-use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::net::TcpListener;
-
-/// A loopback model directory that answers each `GET /v1/models` with the next queued reply and
-/// counts every request it receives.
-fn spawn_directory(
-    listener: TcpListener,
-    replies: Vec<(&'static str, &'static str, String)>,
-) -> (Arc<AtomicUsize>, Arc<Mutex<Vec<String>>>) {
-    let hits = Arc::new(AtomicUsize::new(0));
-    let lines = Arc::new(Mutex::new(Vec::new()));
-    let (hits_c, lines_c) = (Arc::clone(&hits), Arc::clone(&lines));
-    tokio::spawn(async move {
-        for (status, mime, body) in replies {
-            let (socket, _) = listener.accept().await.expect("accept directory request");
-            let mut reader = BufReader::new(socket);
-            let mut line = String::new();
-            reader.read_line(&mut line).await.expect("request line");
-            lines_c.lock().expect("request lines").push(line.trim_end().to_owned());
-            let mut header = String::new();
-            while header != "\r\n" {
-                header.clear();
-                assert_ne!(reader.read_line(&mut header).await.expect("header"), 0, "truncated headers");
-            }
-            hits_c.fetch_add(1, Ordering::SeqCst);
-            responses::reply(reader.into_inner(), status, mime, &body).await;
-        }
-    });
-    (hits, lines)
-}
 
 async fn refused(ctx: &AppContext, base: &GlobalConfig, target: &str) -> AppError {
     let sink: Arc<dyn kernel::EventSink> = Arc::new(|_ev: RunEvent| {});
@@ -65,11 +35,12 @@ fn d8a_and_d8b_outbound_policy_and_upstream_error_redaction() {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind gateway");
         let address = listener.local_addr().expect("gateway address");
         let marker = "SECRET-UPSTREAM-MARKER-D8B-99421";
-        let directory = format!(r#"{{"data":[{{"id":"{DEFAULT_MODEL_ID}","owned_by":"noexp"}}]}}"#);
-        let (gw_hits, gw_lines) = spawn_directory(listener, vec![
-            ("200 OK", "application/json", directory),
-            ("500 Internal Server Error", "text/plain", format!("internal error page {marker}")),
+        let directory = responses::directory(serde_json::json!([{ "id": DEFAULT_MODEL_ID, "owned_by": "noexp" }]));
+        let (gw_requests, gateway) = responses::queued(listener, vec![
+            responses::Reply { status: "200 OK", mime: "application/json", body: directory },
+            responses::Reply { status: "500 Internal Server Error", mime: "text/plain", body: format!("internal error page {marker}") },
         ]);
+        let gw_hits = || gw_requests.lock().expect("gateway requests").len();
         let ctx = support::context(dir.path(), address, "sk-test-d8-policy-key");
         let sink: Arc<dyn kernel::EventSink> = Arc::new(|_ev: RunEvent| {});
 
@@ -109,7 +80,7 @@ fn d8a_and_d8b_outbound_policy_and_upstream_error_redaction() {
             let err = refused(&ctx, &base_draft, &target).await;
             assert_eq!(err.code(), "NET-010", "D8a draft {target} must be refused with NET-010, got: {err}");
         }
-        assert_eq!(gw_hits.load(Ordering::SeqCst), 0, "D8a refused drafts must not send any request");
+        assert_eq!(gw_hits(), 0, "D8a refused drafts must not send any request");
 
         // D8a: remote telemetry commands are deleted (Card 2.6) and return NotFound (HTTP 404)
         for target in [
@@ -140,7 +111,7 @@ fn d8a_and_d8b_outbound_policy_and_upstream_error_redaction() {
                 "D8a flush_telemetry_now must return NotFound, got: {flush_err:?}"
             );
         }
-        assert_eq!(gw_hits.load(Ordering::SeqCst), 0, "deleted telemetry commands must not send any request");
+        assert_eq!(gw_hits(), 0, "deleted telemetry commands must not send any request");
 
         // D8a control: the NOEXP gateway draft issues exactly one directory request and succeeds.
         let mut control_draft = base_draft.clone();
@@ -150,15 +121,15 @@ fn d8a_and_d8b_outbound_policy_and_upstream_error_redaction() {
             .await
             .expect("D8a control with the NOEXP gateway must succeed");
         assert_eq!(control_res[0]["id"], DEFAULT_MODEL_ID, "control must report the directory model: {control_res}");
-        assert_eq!(gw_hits.load(Ordering::SeqCst), 1, "D8a control must hit the gateway exactly once");
-        assert_eq!(gw_lines.lock().expect("lines")[0], "GET /v1/models HTTP/1.1");
+        assert_eq!(gw_hits(), 1, "D8a control must hit the gateway exactly once");
+        assert_eq!(gw_requests.lock().expect("gateway requests")[0].line, "GET /v1/models HTTP/1.1");
 
         // D8b: the gateway answers HTTP 500 with a marker in its body.
         let err = ctx
             .dispatch(Command::TestGatewayConnection { config: control_draft }, Arc::clone(&sink))
             .await
             .expect_err("D8b HTTP 500 must return error");
-        assert_eq!(gw_hits.load(Ordering::SeqCst), 2, "D8b request must reach the gateway once");
+        assert_eq!(gw_hits(), 2, "D8b request must reach the gateway once");
         let payload = err.to_payload();
         assert_eq!(
             payload.code, "NET-011",
@@ -172,6 +143,8 @@ fn d8a_and_d8b_outbound_policy_and_upstream_error_redaction() {
             !payload.message.contains(marker) && !payload.detail.contains(marker),
             "D8b MUST NOT echo upstream error body marker back to client, got: {payload:?}"
         );
+        assert_eq!(gw_requests.lock().expect("gateway requests")[1].line, "GET /v1/models HTTP/1.1");
+        gateway.await.expect("serve both directory replies");
     });
 }
 
@@ -186,7 +159,12 @@ fn named_hosts_other_than_noexp_are_refused_before_any_request() {
         let dir = tempfile::tempdir().expect("tempdir");
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind gateway");
         let address = listener.local_addr().expect("gateway address");
-        let (gw_hits, _) = spawn_directory(listener, Vec::new());
+        // One queued reply keeps the gateway listening, so a leaked request would be counted.
+        let directory = responses::directory(serde_json::json!([{ "id": DEFAULT_MODEL_ID }]));
+        let (gw_requests, gateway) = responses::queued(listener, vec![
+            responses::Reply { status: "200 OK", mime: "application/json", body: directory },
+        ]);
+        let gw_hits = || gw_requests.lock().expect("gateway requests").len();
         let ctx = support::context(dir.path(), address, "sk-test-dns-policy");
 
         let mut draft = ctx.get_config().expect("get config");
@@ -204,6 +182,8 @@ fn named_hosts_other_than_noexp_are_refused_before_any_request() {
             let err = refused(&ctx, &draft, &target).await;
             assert_eq!(err.code(), "NET-010", "named host {target} must be refused with NET-010, got: {err}");
         }
-        assert_eq!(gw_hits.load(Ordering::SeqCst), 0, "refused named hosts must not send any request");
+        assert_eq!(gw_hits(), 0, "refused named hosts must not send any request");
+        assert!(!gateway.is_finished(), "the gateway was still listening for any leaked request");
+        gateway.abort();
     });
 }

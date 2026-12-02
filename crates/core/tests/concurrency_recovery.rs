@@ -1,8 +1,9 @@
 //! Card 1 Item 4: Concurrency cap recovery after rate-limit (429) on the NOEXP Responses gateway.
 
-#[allow(dead_code)]
 #[path = "../../../tests/support/responses.rs"]
 mod responses;
+#[path = "../../../tests/support/noexp_store.rs"]
+mod noexp_store;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -12,9 +13,8 @@ use tokio::net::TcpListener;
 
 use core::{AskGate, RunEngine, SshManager};
 use drivers::{EgoLiteConfig, EgoLiteDriver, SystemSshExecutor};
-use kernel::{EventSink, GatewayTransport, GlobalConfig, RunEvent, SendMessageRequest};
+use kernel::{EventSink, GlobalConfig, RunEvent, SendMessageRequest};
 use net::HttpModelClient;
-use store::{SecretBackendMode, SqliteStore};
 
 async fn run_one_turn(runner: &RunEngine, conv_id: &str, text: &str) {
     let (_, prep) = runner
@@ -72,18 +72,10 @@ fn concurrency_cap_decrements_on_429_and_recovers_by_one_every_5_consecutive_suc
     });
 
     let dir = tempfile::tempdir().expect("temp dir");
-    let store = Arc::new(
-        SqliteStore::open_with_secret_mode(dir.path().join("app.db"), SecretBackendMode::File)
-            .expect("isolated SQLite"),
+    let store = noexp_store::isolated_store(
+        dir.path(),
+        &GlobalConfig { max_self_heal_retries: 2, ..noexp_store::noexp_config() },
     );
-    store
-        .save_config(&GlobalConfig {
-            gateway_transport: GatewayTransport::Http,
-            api_key: "local-fixture-only".to_string(),
-            max_self_heal_retries: 2,
-            ..Default::default()
-        })
-        .expect("save config");
 
     let runner = RunEngine::new(
         Arc::new(HttpModelClient::for_loopback(addr).expect("HTTP transport")),

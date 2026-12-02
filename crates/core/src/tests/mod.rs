@@ -13,6 +13,8 @@ use crate::tools::SshManager;
 
 #[path = "../../../../tests/support/responses.rs"]
 pub(crate) mod responses;
+#[path = "../../../../tests/support/noexp_store.rs"]
+pub(crate) mod noexp_store;
 
 mod agentic;
 mod e2e_scenarios;

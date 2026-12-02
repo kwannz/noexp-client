@@ -1,5 +1,4 @@
 use std::net::SocketAddr;
-use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -11,32 +10,18 @@ use drivers::{EgoLiteConfig, EgoLiteDriver, SystemSshExecutor};
 use kernel::{
     AppError, AppResult, AskDecision, BrowserAction, BrowserControlState, BrowserDriver,
     BrowserExecResult, BrowserHandOffInfo, BrowserSpaceState, BrowserSpaceStatus, EventSink,
-    GatewayTransport, GlobalConfig, RunEvent, MemoryBackendKind, MemoryEntry, MemorySource,
+    GlobalConfig, RunEvent, MemoryBackendKind, MemoryEntry, MemorySource,
     MemoryStore, PalaceConfig, SendMessageRequest,
 };
 use net::HttpModelClient;
-use store::{EmbeddedSqliteMemoryStore, SecretBackendMode, SqliteStore};
+use store::{EmbeddedSqliteMemoryStore, SqliteStore};
 
 use crate::guard::AskGate;
 use crate::prompt::enhance_prompt_via_gateway;
 use crate::run::RunEngine;
+use crate::tests::noexp_store::{isolated_store, noexp_config};
 use crate::tests::responses;
 use crate::tools::SshManager;
-
-fn noexp_config() -> GlobalConfig {
-    GlobalConfig {
-        gateway_transport: GatewayTransport::Http,
-        api_key: "local-fixture-only".to_string(),
-        ..GlobalConfig::default()
-    }
-}
-
-fn isolated_store(dir: &Path) -> Arc<SqliteStore> {
-    let store = SqliteStore::open_with_secret_mode(dir.join("app.db"), SecretBackendMode::File)
-        .expect("isolated SQLite");
-    store.save_config(&noexp_config()).expect("save NOEXP configuration");
-    Arc::new(store)
-}
 
 fn engine(address: SocketAddr, store: &Arc<SqliteStore>, browser: Arc<dyn BrowserDriver>, approvals: Arc<AskGate>) -> RunEngine {
     let ssh = Arc::new(SshManager::new(store.clone(), Arc::new(SystemSshExecutor::default())));
@@ -118,7 +103,7 @@ async fn stage5_request_capability_unlocks_browser_mid_run_and_records_run_trace
     ]);
 
     let dir = tempfile::tempdir().expect("temp dir");
-    let store = isolated_store(dir.path());
+    let store = isolated_store(dir.path(), &noexp_config());
     let approvals = Arc::new(AskGate::new());
     // The capability is only offered when a browser is reachable but not yet enabled for the run.
     let browser = Arc::new(TrackingBrowser::new());
@@ -180,7 +165,7 @@ async fn stage5_l5_memory_recall_injects_untrusted_memory_and_records_run_trace(
 
     let dir = tempfile::tempdir().expect("temp dir");
     let mem_store = Arc::new(EmbeddedSqliteMemoryStore::open(dir.path().join("palaces")).expect("mem store"));
-    let store = isolated_store(dir.path());
+    let store = isolated_store(dir.path(), &noexp_config());
 
     let palace = store
         .save_palace(&PalaceConfig {
@@ -374,7 +359,7 @@ async fn stage5_browser_handoff_ends_run_without_finish_and_next_turn_takes_over
     ]);
 
     let dir = tempfile::tempdir().expect("temp dir");
-    let store = isolated_store(dir.path());
+    let store = isolated_store(dir.path(), &noexp_config());
     let browser = Arc::new(TrackingBrowser::new());
     let runner = engine(addr, &store, browser.clone(), Arc::new(AskGate::new()));
     let conv = store

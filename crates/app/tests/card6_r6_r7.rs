@@ -8,7 +8,6 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{json, Value};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 use tokio::sync::Notify;
 
@@ -50,25 +49,6 @@ fn usage_reply(text: &str, input_tokens: u64, output_tokens: u64) -> String {
         "total_tokens": input_tokens + output_tokens,
     });
     responses::streamed("resp_usage", "", &[text], Some(usage))
-}
-
-/// Answer the run's first gateway call, the model directory, with a reported context window.
-async fn serve_directory(listener: &TcpListener, context_window: u32) {
-    let (socket, _) = listener.accept().await.expect("accept directory request");
-    let mut reader = BufReader::new(socket);
-    let mut line = String::new();
-    reader.read_line(&mut line).await.expect("request line");
-    assert_eq!(line.trim_end(), "GET /v1/models HTTP/1.1", "the run reads the model directory first");
-    while line != "\r\n" {
-        line.clear();
-        assert_ne!(reader.read_line(&mut line).await.expect("directory headers"), 0);
-    }
-    let data = json!({"data": [{"id": DEFAULT_MODEL_ID, "context_window": context_window}]}).to_string();
-    let reply = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{data}",
-        data.len()
-    );
-    reader.get_mut().write_all(reply.as_bytes()).await.expect("directory response");
 }
 
 async fn wait_until<F>(timeout: Duration, mut pred: F) -> bool
@@ -693,15 +673,12 @@ fn r7_gateway_reported_usage_emits_exact_values_and_accumulates_per_conversation
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let addr = listener.local_addr().expect("addr");
         // The NOEXP model directory reports the context window; the run must carry it through.
-        let gateway = tokio::spawn(async move {
-            serve_directory(&listener, 200_000).await;
-            let replies = vec![
-                usage_reply("first reply", 420, 85),
-                usage_reply("second reply", 610, 90),
-            ];
-            let (_requests, turns) = responses::scripted(listener, replies);
-            turns.await.expect("serve both Responses turns");
-        });
+        let directory = responses::directory(json!([{"id": DEFAULT_MODEL_ID, "context_window": 200_000}]));
+        let replies = vec![
+            usage_reply("first reply", 420, 85),
+            usage_reply("second reply", 610, 90),
+        ];
+        let (_requests, gateway) = responses::scripted_with(listener, directory, replies);
 
         let ctx = gateway_context(dir.path(), addr);
         let conv = ctx
@@ -737,7 +714,7 @@ fn r7_gateway_reported_usage_emits_exact_values_and_accumulates_per_conversation
         assert_eq!(usage_events[1].context_tokens, Some(610));
         assert_eq!(usage_events[1].conversation_input_tokens, Some(1030));
         assert_eq!(usage_events[1].conversation_output_tokens, Some(175));
-        gateway.await.expect("gateway task");
+        gateway.await.expect("serve both Responses turns");
     });
 }
 
@@ -748,7 +725,7 @@ fn r7_gateway_omitted_usage_emits_null_with_zero_estimation() {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let addr = listener.local_addr().expect("addr");
         let replies = vec![text_reply("reply without any gateway usage field")];
-        let (_requests, _gateway) = responses::scripted(listener, replies);
+        let (_requests, gateway) = responses::scripted(listener, replies);
 
         let ctx = gateway_context(dir.path(), addr);
         let conv = ctx
@@ -777,5 +754,6 @@ fn r7_gateway_omitted_usage_emits_null_with_zero_estimation() {
         assert!(serialized["contextTokens"].is_null());
         assert!(serialized["conversationInputTokens"].is_null());
         assert!(serialized["conversationOutputTokens"].is_null());
+        gateway.await.expect("serve the Responses turn");
     });
 }

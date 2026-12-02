@@ -25,6 +25,7 @@ use server::start_server_with_context;
 use tempfile::tempdir;
 use tokio::net::TcpListener;
 
+#[allow(dead_code)] // each binary uses a subset of the shared fixture
 #[path = "../../../tests/support/application.rs"]
 mod support;
 #[path = "../../../tests/support/responses.rs"]

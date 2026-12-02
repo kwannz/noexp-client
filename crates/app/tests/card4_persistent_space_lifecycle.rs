@@ -7,19 +7,16 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
+mod support;
 #[path = "../../../tests/support/responses.rs"]
 mod responses;
 
-use app::AppContext;
-use drivers::SystemSshExecutor;
 use kernel::{
     AppError, AppResult, BrowserAction, BrowserControlState, BrowserDriver, BrowserExecResult,
-    BrowserSpaceState, BrowserSpaceStatus, EventSink, GatewayTransport, GlobalConfig, RunEvent,
-    SendMessageRequest, SshDriver, Store, DEFAULT_MODEL_ID,
+    BrowserSpaceState, BrowserSpaceStatus, EventSink, RunEvent, SendMessageRequest,
+    DEFAULT_MODEL_ID,
 };
-use net::HttpModelClient;
 use serde_json::json;
-use store::{SecretBackendMode, SqliteStore};
 use tokio::net::TcpListener;
 
 type BoxFut<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -212,34 +209,14 @@ fn m14_space_persists_across_replies_and_closes_only_on_explicit_finish_or_delet
         let addr = listener.local_addr().expect("addr");
         let (requests, server) = responses::scripted(listener, replies);
 
-        // Real SQLite file, real HTTP client on the loopback Responses gateway, isolated SSH;
-        // only the browser port records calls so the space lifecycle can be observed.
+        // The shared NOEXP fixture (real SQLite file, real HTTP client on the loopback Responses
+        // gateway, isolated SSH); only the browser port records calls so the space lifecycle can
+        // be observed.
         let dir = tempfile::tempdir().expect("tempdir");
-        let store: Arc<dyn Store> = Arc::new(
-            SqliteStore::open_with_secret_mode(dir.path().join("app.db"), SecretBackendMode::File)
-                .expect("temporary SQLite"),
-        );
-        std::fs::write(dir.path().join("ssh_config"), "Host *\n  HostName 127.0.0.1\n  Port 1\n  BatchMode yes\n")
-            .expect("isolated SSH configuration");
         let browser = Arc::new(RecordingBrowserDriver::new());
-        let ssh: Arc<dyn SshDriver> = Arc::new(SystemSshExecutor::new(
-            "ssh", 1, dir.path().join("ssh-sockets"), Some(dir.path().join("ssh_config")),
-        ));
-        let ctx = AppContext::with_ports_and_dirs(
-            Arc::clone(&store),
-            Arc::new(HttpModelClient::for_loopback(addr).expect("loopback gateway")),
-            browser.clone(),
-            ssh,
-            dir.path().join("palaces"),
-            dir.path(),
-        )
-        .expect("application");
-        ctx.save_config(&GlobalConfig {
-            gateway_transport: GatewayTransport::Http,
-            api_key: "temporary-test-value".to_string(),
-            ..GlobalConfig::default()
-        })
-        .expect("save NOEXP configuration");
+        let ports = support::Ports { browser: Some(browser.clone()), ..support::Ports::default() };
+        let ctx = support::configure(support::open_with(dir.path(), addr, ports), "temporary-test-value");
+        let store = Arc::clone(&ctx.store);
 
         let conv = ctx
             .create_conversation(Some("Persistent Space".to_string()), Some(DEFAULT_MODEL_ID.to_string()), None)

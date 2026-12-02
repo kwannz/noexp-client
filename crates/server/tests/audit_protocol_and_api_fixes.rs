@@ -15,9 +15,11 @@ use std::time::Duration;
 use serde_json::{json, Value};
 use server::{start_server, start_server_with_context, ServerConfig};
 use tempfile::tempdir;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use kernel::{RunEvent, RunPhase};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 
+#[allow(dead_code)] // each binary uses a subset of the shared fixture
 #[path = "../../../tests/support/application.rs"]
 mod support;
 #[path = "../../../tests/support/responses.rs"]
@@ -456,31 +458,69 @@ fn audit_turn(request: &Value) -> String {
     panic!("unexpected audit gateway request: {request}");
 }
 
-/// Drive a run to its end as the user would: approve ordinary workspace asks, deny every
-/// tainted memory write. Returns the final trace and how many tainted memory writes were asked.
-async fn settle(port: u16, host: &str, origin: &str, auth: &str, run_id: &str) -> (Value, usize) {
-    let mut last = Value::Null;
+/// Terminal run phases as the product announces them on `/api/events`. Every run, including one
+/// that fails before writing a trace row, ends with a terminal `run:phase` event (R-01 / H1).
+type TerminalPhases = Arc<Mutex<HashMap<String, RunPhase>>>;
+
+async fn watch_terminal_phases(port: u16, host: &str, origin: &str, auth: &str) -> (TerminalPhases, tokio::task::JoinHandle<()>) {
+    let (cookie, csrf) = auth.split_once('|').expect("cookie|csrf");
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).await.expect("connect events");
+    let request = format!("GET /api/events HTTP/1.1\r\nHost: {host}\r\nOrigin: {origin}\r\nCookie: {cookie}\r\nX-Noexp-Csrf: {csrf}\r\n\r\n");
+    stream.write_all(request.as_bytes()).await.expect("write events request");
+    let mut reader = BufReader::new(stream);
+    let mut line = String::new();
+    reader.read_line(&mut line).await.expect("events status line");
+    assert!(line.contains("200 OK"), "/api/events must open: {line}");
+    // The subscription is live once the `: connected` frame arrives.
+    while !line.contains(": connected") {
+        line.clear();
+        assert_ne!(reader.read_line(&mut line).await.expect("events preamble"), 0, "/api/events closed early");
+    }
+    let phases: TerminalPhases = Arc::default();
+    let record = Arc::clone(&phases);
+    let task = tokio::spawn(async move {
+        loop {
+            line.clear();
+            if reader.read_line(&mut line).await.expect("events stream") == 0 {
+                return;
+            }
+            let Some(payload) = line.trim().strip_prefix("data: ") else { continue };
+            if let Ok(RunEvent::Phase(phase)) = serde_json::from_str::<RunEvent>(payload) {
+                if phase.terminal {
+                    record.lock().expect("terminal phases").insert(phase.run_id, phase.phase);
+                }
+            }
+        }
+    });
+    (phases, task)
+}
+
+/// Drive a run to its terminal phase as the user would. The only approval these scenarios
+/// legitimately raise is `memory_tainted_write` (F4b), which the user denies; any other ask
+/// fails the test. Returns the terminal phase, the run trace and how many tainted writes were asked.
+async fn settle(port: u16, host: &str, origin: &str, auth: &str, phases: &TerminalPhases, run_id: &str) -> (RunPhase, Value, usize) {
     let mut tainted_asks = 0;
-    for _ in 0..200 {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    loop {
         let (pending_status, pending) = post_cmd(port, host, origin, auth, json!({ "cmd": "list_pending_asks" })).await;
         assert_eq!(pending_status, 200, "list pending asks: {pending}");
         for ask in pending.as_array().expect("pending asks") {
-            let tainted = ask["ruleId"] == "memory_tainted_write";
-            tainted_asks += usize::from(tainted);
+            assert_eq!(ask["ruleId"], "memory_tainted_write", "run {run_id} raised an ask this scenario never expects: {ask}");
+            tainted_asks += 1;
             let (resolved_status, resolved) = post_cmd(port, host, origin, auth, json!({
                 "cmd": "resolve_ask",
-                "args": { "requestId": ask["requestId"], "approved": !tainted, "note": null, "decision": null }
+                "args": { "requestId": ask["requestId"], "approved": false, "note": null, "decision": null }
             })).await;
-            assert_eq!(resolved_status, 200, "resolve {ask}: {resolved}");
+            assert_eq!(resolved_status, 200, "deny {ask}: {resolved}");
         }
-        let (_, trace) = post_cmd(port, host, origin, auth, json!({ "cmd": "get_run_trace", "args": { "runId": run_id, "conversationId": null, "limit": 200 } })).await;
-        if trace.as_array().is_some_and(|arr| arr.iter().any(|e| e["event"] == "run_completed" || e["phase"] == "failed")) {
-            return (trace, tainted_asks);
+        let terminal = phases.lock().expect("terminal phases").get(run_id).cloned();
+        if let Some(phase) = terminal {
+            let (_, trace) = post_cmd(port, host, origin, auth, json!({ "cmd": "get_run_trace", "args": { "runId": run_id, "conversationId": null, "limit": 200 } })).await;
+            return (phase, trace, tainted_asks);
         }
-        last = trace;
+        assert!(tokio::time::Instant::now() < deadline, "run {run_id} reached no terminal phase");
         tokio::time::sleep(Duration::from_millis(30)).await;
     }
-    panic!("run {run_id} did not finish: {last}");
 }
 
 fn send(conversation_id: &str, content: &str) -> Value {
@@ -527,6 +567,7 @@ async fn f4b_and_p1_fetch_ref_isolation_and_tainted_remember_confirmation() {
     let started = start_server_with_context(ctx, dist, 0, None).await.expect("start");
     let port = started.port();
     let (host, origin, auth) = unlock_server(port, started.bootstrap_token()).await;
+    let (phases, events_task) = watch_terminal_phases(port, &host, &origin, &auth).await;
 
     // --- P1: Cross-conversation fetch_ref ownership ---
     let (_, conv_a) = post_cmd(port, &host, &origin, &auth, json!({ "cmd": "create_conversation", "args": { "title": "A", "activeModel": kernel::DEFAULT_MODEL_ID, "presetId": null } })).await;
@@ -541,8 +582,10 @@ async fn f4b_and_p1_fetch_ref_isolation_and_tainted_remember_confirmation() {
 
     let (_, send_a) = post_cmd(port, &host, &origin, &auth, send(&conv_a_id, "read big")).await;
     let run_a = send_a["runId"].as_str().expect("run A id").to_string();
-    let (trace_a, _) = settle(port, &host, &origin, &auth, &run_a).await;
+    let (phase_a, trace_a, asks_a) = settle(port, &host, &origin, &auth, &phases, &run_a).await;
+    assert_eq!(phase_a, RunPhase::Completed, "conv A run must complete: {trace_a}");
     assert!(trace_a.as_array().expect("trace").iter().any(|e| e["event"] == "run_completed"), "conv A run must complete: {trace_a}");
+    assert_eq!(asks_a, 0, "conv A raises no memory ask");
 
     let exec_output = captured.lock().expect("l").iter()
         .find_map(|request| tool_output(request, "c1"))
@@ -568,10 +611,23 @@ async fn f4b_and_p1_fetch_ref_isolation_and_tainted_remember_confirmation() {
     let before_b = captured.lock().expect("l").len();
     let (_, send_b) = post_cmd(port, &host, &origin, &auth, send(&conv_b_id, &format!("fetch [[REF:{ref_id}]]"))).await;
     let run_b = send_b["runId"].as_str().expect("run B id").to_string();
-    settle(port, &host, &origin, &auth, &run_b).await;
+    let (phase_b, trace_b, asks_b) = settle(port, &host, &origin, &auth, &phases, &run_b).await;
+    assert_eq!(phase_b, RunPhase::Completed, "conv B run must complete after the refused fetch_ref: {trace_b}");
+    assert_eq!(asks_b, 0, "fetch_ref raises no memory ask");
     let requests_b = captured.lock().expect("l")[before_b..].to_vec();
     let fetch_result = requests_b.iter().find_map(|request| tool_output(request, "c2"))
         .expect("P1: conversation B's fetch_ref call must be answered");
+    // STO-404: conversation B is told the ref does not exist, exactly as for an unknown ref.
+    assert_eq!(
+        fetch_result,
+        format!("Tool 'fetch_ref' failed: Not found: Offloaded ref not found: {ref_id}"),
+        "P1: conversation B's fetch_ref must fail with NotFound"
+    );
+    assert!(
+        trace_b.as_array().expect("trace").iter()
+            .any(|e| e["event"] == "tool_error" && e["errorCode"] == "STO-404" && e["summary"].as_str().is_some_and(|s| s.contains("tool=fetch_ref"))),
+        "P1: the run trace must record fetch_ref failing with STO-404: {trace_b}"
+    );
     for request in &requests_b {
         let text = request.to_string();
         assert!(
@@ -601,7 +657,12 @@ async fn f4b_and_p1_fetch_ref_isolation_and_tainted_remember_confirmation() {
     for prompt_text in ["read inject and remember", "later remember attempt"] {
         let (_, send_f) = post_cmd(port, &host, &origin, &auth, send(&conv_f_id, prompt_text)).await;
         let run_f = send_f["runId"].as_str().expect("run F id").to_string();
-        let (trace, tainted_asks) = settle(port, &host, &origin, &auth, &run_f).await;
+        let (phase_f, trace, tainted_asks) = settle(port, &host, &origin, &auth, &phases, &run_f).await;
+        assert_eq!(phase_f, RunPhase::Failed, "F4b ({prompt_text}): the denied remember ends the run: {trace}");
+        assert!(
+            trace.as_array().expect("trace").iter().any(|e| e["event"] == "approval_rejected" && e["errorCode"] == "GRD-001"),
+            "F4b ({prompt_text}): the run must end on the user's denial: {trace}"
+        );
         assert_eq!(tainted_asks, 1, "F4b ({prompt_text}): tainted remember MUST trigger one AskGate approval! Trace: {trace}");
     }
 
@@ -612,5 +673,6 @@ async fn f4b_and_p1_fetch_ref_isolation_and_tainted_remember_confirmation() {
     assert_eq!(memories.as_array().map(Vec::len), Some(0), "denied tainted remember must write 0 entries");
 
     let _ = started.shutdown().await;
+    events_task.abort();
     gw_task.abort();
 }

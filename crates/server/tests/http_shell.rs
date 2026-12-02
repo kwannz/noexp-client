@@ -3,6 +3,7 @@ use std::fs;
 use std::time::Duration;
 
 use app::InstanceLock;
+#[allow(dead_code)] // each binary uses a subset of the shared fixture
 #[path = "../../../tests/support/application.rs"]
 mod support;
 #[path = "../../../tests/support/responses.rs"]

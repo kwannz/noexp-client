@@ -7,12 +7,11 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use app::AppContext;
-use drivers::{EgoLiteConfig, EgoLiteDriver, SystemSshExecutor};
 use kernel::{Command, DiagnoseReport, HealthCheckStatus, RunEvent, Store};
-use net::HttpModelClient;
 use store::{KeyringProvider, KeyringSecretStore, SecretBackend, SqliteStore};
 use tempfile::tempdir;
+
+mod support;
 
 #[derive(Default)]
 struct CountingKeyringProvider {
@@ -67,23 +66,13 @@ fn diagnose_keychain_reports_last_real_op_without_extra_keychain_reads() {
             .expect("open sqlite with counting keyring");
         let store: Arc<dyn Store> = Arc::new(sqlite);
 
-        // The gateway probe must never reach the real NOEXP gateway: point the real HTTP client
-        // at a closed loopback port, and keep the SSH probe on an isolated configuration.
+        // The gateway probe must never reach the real NOEXP gateway: the shared fixture points the
+        // real HTTP client at a closed loopback port and keeps the SSH probe isolated; only the
+        // store carries the counting keyring.
         let closed_gateway = std::net::TcpListener::bind("127.0.0.1:0")
             .and_then(|listener| listener.local_addr())
             .expect("reserve a closed loopback port");
-        let ssh_config = dir.path().join("ssh_config");
-        std::fs::write(&ssh_config, "Host *\n  HostName 127.0.0.1\n  Port 1\n  BatchMode yes\n")
-            .expect("isolated SSH configuration");
-        let ctx = AppContext::with_ports_and_dirs(
-            store,
-            Arc::new(HttpModelClient::for_loopback(closed_gateway).expect("loopback HTTP transport")),
-            Arc::new(EgoLiteDriver::new(EgoLiteConfig::test_isolated())),
-            Arc::new(SystemSshExecutor::new("ssh", 1, dir.path().join("ssh-sockets"), Some(ssh_config))),
-            dir.path().join("palaces"),
-            dir.path(),
-        )
-        .expect("build AppContext");
+        let ctx = support::open_with(dir.path(), closed_gateway, support::Ports { store: Some(store), ..support::Ports::default() });
         let sink: Arc<dyn kernel::EventSink> = Arc::new(|_ev: RunEvent| {});
 
         // 1. Fresh start: zero keychain reads performed so far.

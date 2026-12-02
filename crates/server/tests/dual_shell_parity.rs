@@ -19,6 +19,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use app::AppContext;
+#[allow(dead_code)] // each binary uses a subset of the shared fixture
 #[path = "../../../tests/support/application.rs"]
 mod support;
 #[path = "../../../tests/support/responses.rs"]
