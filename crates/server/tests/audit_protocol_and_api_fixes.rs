@@ -288,7 +288,7 @@ async fn p1_2_p1_5_p2_9_p2_10_http_api_contracts_and_ssrf_boundaries() {
         &host,
         &origin,
         &auth,
-        json!({ "cmd": "create_conversation", "args": { "title": "Palace check", "activeModel": null, "presetId": null } }),
+        json!({ "cmd": "create_conversation", "args": { "title": "Palace check", "activeModel": null, "skillId": null } }),
     )
     .await;
     let conv_id = conv["id"].as_str().expect("conv id");
@@ -330,7 +330,7 @@ async fn p1_2_p1_5_p2_9_p2_10_http_api_contracts_and_ssrf_boundaries() {
         &auth,
         json!({
             "cmd": "create_conversation",
-            "args": { "title": huge_title.clone(), "activeModel": null, "presetId": null }
+            "args": { "title": huge_title.clone(), "activeModel": null, "skillId": null }
         }),
     )
     .await;
@@ -505,7 +505,7 @@ async fn settle(port: u16, host: &str, origin: &str, auth: &str, phases: &Termin
 fn send(conversation_id: &str, content: &str) -> Value {
     json!({
         "cmd": "send_message",
-        "args": { "req": { "conversationId": conversation_id, "parentId": null, "content": content, "model": kernel::DEFAULT_MODEL_ID, "presetId": null, "attachments": [], "enableThinking": false, "enableBrowser": false } }
+        "args": { "req": { "conversationId": conversation_id, "parentId": null, "content": content, "model": kernel::DEFAULT_MODEL_ID, "skillId": null, "attachments": [], "enableThinking": false, "enableBrowser": false } }
     })
 }
 
@@ -549,7 +549,7 @@ async fn f4b_and_p1_fetch_ref_isolation_and_tainted_remember_confirmation() {
     let (phases, events_task) = watch_terminal_phases(port, &host, &origin, &auth).await;
 
     // --- P1: Cross-conversation fetch_ref ownership ---
-    let (_, conv_a) = post_cmd(port, &host, &origin, &auth, json!({ "cmd": "create_conversation", "args": { "title": "A", "activeModel": kernel::DEFAULT_MODEL_ID, "presetId": null } })).await;
+    let (_, conv_a) = post_cmd(port, &host, &origin, &auth, json!({ "cmd": "create_conversation", "args": { "title": "A", "activeModel": kernel::DEFAULT_MODEL_ID, "skillId": null } })).await;
     let conv_a_id = conv_a["id"].as_str().expect("conv A id").to_string();
     for setup in [
         json!({ "cmd": "bind_workspace", "args": { "conversationId": conv_a_id, "workspaceRoot": ws_dir.to_string_lossy() } }),
@@ -574,7 +574,7 @@ async fn f4b_and_p1_fetch_ref_isolation_and_tainted_remember_confirmation() {
     let rend = exec_output[rpos..].find('"').expect("end quote") + rpos;
     let ref_id = exec_output[rpos..rend].to_string();
 
-    let (_, conv_b) = post_cmd(port, &host, &origin, &auth, json!({ "cmd": "create_conversation", "args": { "title": "B", "activeModel": kernel::DEFAULT_MODEL_ID, "presetId": null } })).await;
+    let (_, conv_b) = post_cmd(port, &host, &origin, &auth, json!({ "cmd": "create_conversation", "args": { "title": "B", "activeModel": kernel::DEFAULT_MODEL_ID, "skillId": null } })).await;
     let conv_b_id = conv_b["id"].as_str().expect("conv B id").to_string();
     let (owner_status, owner_body) = post_cmd(port, &host, &origin, &auth, json!({
         "cmd": "fetch_stored_output", "args": { "refId": ref_id, "conversationId": conv_a_id }
@@ -621,7 +621,7 @@ async fn f4b_and_p1_fetch_ref_isolation_and_tainted_remember_confirmation() {
         "args": { "palace": { "id": "pal-f4b", "name": "F4b", "backend": "embedded_sqlite", "externalUrl": null, "externalApiKey": null, "hasExternalApiKey": false, "embeddingModel": "text-embedding-3-small", "embeddingDim": 1536, "chunkSize": 800, "chunkOverlap": 120, "keywordOnly": true, "updatedAt": "" } }
     })).await;
     assert_eq!(palace_status, 200, "save palace: {palace_body}");
-    let (_, conv_f) = post_cmd(port, &host, &origin, &auth, json!({ "cmd": "create_conversation", "args": { "title": "F4b", "activeModel": kernel::DEFAULT_MODEL_ID, "presetId": null } })).await;
+    let (_, conv_f) = post_cmd(port, &host, &origin, &auth, json!({ "cmd": "create_conversation", "args": { "title": "F4b", "activeModel": kernel::DEFAULT_MODEL_ID, "skillId": null } })).await;
     let conv_f_id = conv_f["id"].as_str().expect("conv F id").to_string();
     for setup in [
         json!({ "cmd": "bind_workspace", "args": { "conversationId": conv_f_id, "workspaceRoot": ws_dir.to_string_lossy() } }),
@@ -654,4 +654,51 @@ async fn f4b_and_p1_fetch_ref_isolation_and_tainted_remember_confirmation() {
     let _ = started.shutdown().await;
     events_task.abort();
     gw_task.abort();
+}
+
+/// ALIAS-DEL-01: the HTTP shell accepts only the canonical `skillId`; the old `presetId`
+/// name is an unknown field and fails with the normal invalid-input error (`APP-400`).
+#[tokio::test]
+async fn alias_del_01_preset_id_is_rejected_as_invalid_input() {
+    let tmp = tempdir().expect("tempdir");
+    let dist = tmp.path().join("dist");
+    fs::create_dir_all(&dist).expect("dist");
+    fs::write(dist.join("index.html"), "<!doctype html><title>noexp</title>").expect("index");
+    let started = start_server(ServerConfig {
+        port: 0,
+        db_path: tmp.path().join("alias_del.db"),
+        dist_dir: dist,
+        ..ServerConfig::default()
+    })
+    .await
+    .expect("start server");
+    let port = started.addr().port();
+    let (host, origin, auth) = open_session(port).await;
+
+    let (st_ok, conv) = post_cmd(
+        port,
+        &host,
+        &origin,
+        &auth,
+        json!({ "cmd": "create_conversation", "args": { "title": "Canonical", "activeModel": null, "skillId": null } }),
+    )
+    .await;
+    assert_eq!(st_ok, 200, "canonical skillId must be accepted: {conv}");
+    let conv_id = conv["id"].as_str().expect("conv id").to_string();
+
+    let old_name_requests = [
+        json!({ "cmd": "create_conversation", "args": { "title": "Old", "activeModel": null, "presetId": null } }),
+        json!({ "cmd": "update_conversation_skill", "args": { "conversationId": conv_id, "presetId": null } }),
+        json!({ "cmd": "enhance_prompt", "args": { "rawPrompt": "hi", "presetId": null, "modelId": null } }),
+        json!({ "cmd": "send_message", "args": { "req": {
+            "conversationId": conv_id, "parentId": null, "content": "hi", "model": null, "presetId": null
+        } } }),
+    ];
+    for request in old_name_requests {
+        let (status, body) = post_cmd(port, &host, &origin, &auth, request.clone()).await;
+        assert_eq!(status, 400, "{request} must be rejected, got {status}: {body}");
+        assert_eq!(body["code"], "APP-400", "{request}: {body}");
+        assert!(body.to_string().contains("presetId"), "error must name the unknown field: {body}");
+    }
+    let _ = started.shutdown().await;
 }

@@ -5,14 +5,14 @@ use ts_rs::TS;
 use kernel::*;
 
 /// Unified command table shared identically by both `desktop` (Tauri) and `server` (HTTP) shells.
-#[derive(Debug, Clone, Serialize, Deserialize, TS)] #[serde(tag = "cmd", content = "args", rename_all = "snake_case")]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)] #[serde(tag = "cmd", content = "args", rename_all = "snake_case")] #[serde(deny_unknown_fields)]
 pub enum Command {
     GetConfig, SaveConfig { config: GlobalConfig }, ListModels, SyncGatewayModels,
     TestGatewayConnection { config: GlobalConfig }, ListSkills, ListConversations { query: Option<String> },
-    #[serde(rename_all = "camelCase")] CreateConversation { title: Option<String>, active_model: Option<String>, #[serde(alias = "presetId")] skill_id: Option<String>, #[serde(default)] #[ts(optional = nullable)] workspace_root: Option<String> },
+    #[serde(rename_all = "camelCase")] CreateConversation { title: Option<String>, active_model: Option<String>, skill_id: Option<String>, #[serde(default)] #[ts(optional = nullable)] workspace_root: Option<String> },
     #[serde(rename_all = "camelCase")] RenameConversation { conversation_id: String, title: String },
     #[serde(rename_all = "camelCase")] UpdateConversationModel { conversation_id: String, model: String },
-    #[serde(rename_all = "camelCase")] UpdateConversationSkill { conversation_id: String, #[serde(alias = "presetId")] skill_id: Option<String> },
+    #[serde(rename_all = "camelCase")] UpdateConversationSkill { conversation_id: String, skill_id: Option<String> },
     #[serde(rename_all = "camelCase")] CompactConversation { conversation_id: String },
     #[serde(rename_all = "camelCase")] DeleteConversation { conversation_id: String },
     #[serde(rename_all = "camelCase")] GetConversationTree { conversation_id: String },
@@ -24,7 +24,7 @@ pub enum Command {
     #[serde(rename_all = "camelCase")] ListCompactionSegments { conversation_id: String },
     #[serde(rename_all = "camelCase")] RestoreCompactedSegment { conversation_id: String, segment_id: String },
     #[serde(rename_all = "camelCase")] FetchStoredOutput { ref_id: String, #[serde(default)] #[ts(optional = nullable)] conversation_id: Option<String> },
-    #[serde(rename_all = "camelCase")] EnhancePrompt { raw_prompt: String, #[serde(alias = "presetId")] skill_id: Option<String>, model_id: Option<String> },
+    #[serde(rename_all = "camelCase")] EnhancePrompt { raw_prompt: String, skill_id: Option<String>, model_id: Option<String> },
     SendMessage { req: SendMessageRequest }, RetryMessageWithModel { req: RetryMessageRequest },
     #[serde(rename_all = "camelCase")] CancelRun { run_id: String },
     #[serde(rename_all = "camelCase")] ListGroupBots { conversation_id: String },

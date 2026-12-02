@@ -54,6 +54,10 @@ impl Folder {
     }
     async fn call(&self, name: &str, mut args: Value) -> AppResult<Value> {
         args["conversationId"] = json!(&self.id);
+        self.call_global(name, args).await
+    }
+    /// Sends a command that takes no top-level `conversationId` (unknown fields are rejected).
+    async fn call_global(&self, name: &str, args: Value) -> AppResult<Value> {
         self.ctx
             .dispatch_raw(json!({"cmd": name, "args": args}), self.ctx.broadcast_sink())
             .await
@@ -158,7 +162,7 @@ fn edits_an_unversioned_folder_and_initializes_git_without_committing() {
             .await
             .expect("read-only terminal");
         let terminal = fixture
-            .call(
+            .call_global(
                 "execute_terminal_command",
                 json!({"req":{"conversationId":fixture.id,"command":command,"timeoutSecs":10}}),
             )
@@ -352,7 +356,7 @@ fn protected_descendants_and_links_never_leave_the_bound_folder() {
         );
         assert_eq!(
             fixture
-                .call("browse_local_directories", json!({"path":secrets}))
+                .call_global("browse_local_directories", json!({"path":secrets}))
                 .await
                 .expect_err("protected browse")
                 .code(),

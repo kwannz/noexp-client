@@ -539,7 +539,7 @@ async fn http_shell_e2e_conversation_with_responses_peer_and_event_stream() {
         "args": {
             "title": "HTTP E2E",
             "activeModel": kernel::DEFAULT_MODEL_ID,
-            "presetId": null
+            "skillId": null
         }
     })
     .to_string();
@@ -612,7 +612,7 @@ async fn http_shell_e2e_conversation_with_responses_peer_and_event_stream() {
                 "parentId": null,
                 "content": "Say hello",
                 "model": kernel::DEFAULT_MODEL_ID,
-                "presetId": null,
+                "skillId": null,
                 "attachments": [],
                 "enableThinking": false,
                 "enableBrowser": false

@@ -566,3 +566,9 @@ AUTH-OPEN-01 删除 Web 解锁后，几处测试名与变量仍写着一次性�
 
 FLAKY-FANOUT-01 验证时，全量 Node 三次中一次（316/318）失败于 `tests/side-chat-real.test.mjs` 的 "an explicit side return enters its parent's queue before the original send acknowledgement arrives"，单独运行 20/20 通过。待查是否为测试等待条件依赖时序，或回传排队与发送确认之间存在产品竞态；修复前不计为回归，不放宽超时。
 
+
+<a id="alias-del-01"></a>
+
+### ALIAS-DEL-01（CRATE-10）：删除 `presetId` 兼容别名，命令只接受规范字段名
+
+用户决定 D9（2026-12-02）：没有外部 HTTP 客户端，HTTP/IPC 兼容别名一律删除。`skillId` 的旧名 `presetId` 以 `#[serde(alias = "presetId")]` 挂在 `create_conversation`、`update_conversation_skill`、`enhance_prompt` 三条命令、`SendMessageRequest` 与 `Conversation` 上，当前前端从不发送（审计 CRATE-10：无调用者的别名）。只删别名还不够：命令参数默认忽略未知字段，旧名会被静默丢弃、请求照常成功（技能被当作未选）。修复：删除五处别名；`Command` 与 `SendMessageRequest` 加 `#[serde(deny_unknown_fields)]`（单独一条属性，ts-rs 生成的绑定无差异），旧名与任何未知字段都以正常的无效输入错误 `APP-400` 拒绝，消息里指出字段名。失败测试：`crates/server/tests/audit_protocol_and_api_fixes.rs` 新增 `alias_del_01_preset_id_is_rejected_as_invalid_input`，经真实 HTTP 外壳先用 `skillId` 建会话（200），再对上述四条请求分别发送 `presetId`，断言 400、`APP-400` 且错误中含 `presetId`；修前第一条即返回 200（红灯），修后通过。仍发送 `presetId: null` 的现有服务端测试改为 `skillId`。`crates/app/tests/local_folder_dev.rs` 的测试夹具给每条命令都塞入顶层 `conversationId`，`execute_terminal_command` 与 `browse_local_directories` 并不接受该字段，严格解析后这两处失败；夹具新增 `call_global` 供不带会话的命令使用。`cargo test --workspace`、`node --test tests/*.test.mjs`（320/320）、`node scripts/check.mjs`、`tsc --noEmit` 通过。真机双形态验收未测：隔离工作树中运行，没有运行中的应用。
