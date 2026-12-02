@@ -384,12 +384,14 @@ export async function runR7(ctx) {
       exactEvents.length === 2 &&
       exact1?.inputTokens === 777 &&
       exact1?.outputTokens === 123 &&
-      exact1?.contextTokens === 777 &&
+      // CTX-ACCT-01: the context figure is the request's reported total (input plus output),
+      // because the reply's output is part of the context the next request sends.
+      exact1?.contextTokens === 900 &&
       exact1?.conversationInputTokens === 777 &&
       exact1?.conversationOutputTokens === 123 &&
       exact2?.inputTokens === 900 &&
       exact2?.outputTokens === 100 &&
-      exact2?.contextTokens === 900 &&
+      exact2?.contextTokens === 1000 &&
       exact2?.conversationInputTokens === 1677 &&
       exact2?.conversationOutputTokens === 223;
 
