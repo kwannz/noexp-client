@@ -1216,3 +1216,8 @@ Node 脚本、测试与 bench 仍直接读环境变量，名字与登记表一�
 来源：NC-CL-10 总检。宿主 `RUST_LOG=warn` 会合法地过滤 INFO 日志，但四个真实文件脱敏集成测试和 T6 运行时保留基准依赖自己发出的 INFO 事件；原测试把“没有写入事件”误报成脱敏/清理失败。四个独立测试进程统一通过测试 fixture 显式设置 `NOEXP_LOG=info` 后初始化真实 logger，T6 启动的隔离 server 同样显式指定 INFO 过滤器。产品过滤器优先级和默认行为、脱敏内容断言、T6 的 2048 字节上限与运行时删除断言均未改变。
 
 先失败：`RUST_LOG=warn` 下 `log_redaction_after_escapes` 缺少 `escape-marker line1`；T6 对父集成树编译的真实 test-gateway server 测得 `old1Deleted=false,todayKept=false`。修后在更严格的宿主 `NOEXP_LOG=error RUST_LOG=off` 下四个真实日志文件集成测试 4/4 通过；T6 在同一真实 server 上保留当天日志并删除最旧日志。所有数据均在临时目录，真实 SQLite、真实 HTTP 命令、真实文件写入与删除，不访问用户应用数据或系统钥匙串。全量门禁由父集成树统一记录。
+
+<a id="nc-cl-10-test-features"></a>
+### NC-CL-10-TEST-FEATURES：双构建协议回归显式启用本机测试网关
+
+全量工作区 720 项通过、4 项人工/外部环境用例忽略后，灰度附加 net/store 套件编译失败：新账户协议测试使用的 `HttpModelClient::for_loopback` 仅在 test-gateway feature 提供，灰度命令此前没有启用它。现在两次测试运行都显式启用 `net/test-gateway`，灰度同时保留 `kernel/gray-gateway`；三个依赖该能力的 net 集成测试声明 `required-features`，单独运行无 feature 的 crate 时不会意外编译不存在的接口。完整 `pnpm test` 仍执行这些测试，不删除用例或弱化断言。测试入口本身仍受测试构建与显式测试配置限制，产品构建默认不启用。

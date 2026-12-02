@@ -26,3 +26,15 @@ uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["full"] }
+
+[[test]]
+name = "account_bootstrap"
+required-features = ["test-gateway"]
+
+[[test]]
+name = "account_lifecycle"
+required-features = ["test-gateway"]
+
+[[test]]
+name = "account_oauth"
+required-features = ["test-gateway"]

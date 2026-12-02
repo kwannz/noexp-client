@@ -3,8 +3,8 @@ import { spawn } from "node:child_process";
 // The workspace suite, then the crates whose behaviour the gray gateway changes, compiled with the
 // gray feature (NC-CL-01 / ADR-016), so both builds are exercised by the same tests.
 const runs = [
-  ["test", "--workspace", "--locked", ...process.argv.slice(2)],
-  ["test", "-p", "store", "-p", "net", "--locked", "--features", "kernel/gray-gateway", ...process.argv.slice(2)],
+  ["test", "--workspace", "--locked", "--features", "net/test-gateway", ...process.argv.slice(2)],
+  ["test", "-p", "store", "-p", "net", "--locked", "--features", "kernel/gray-gateway,net/test-gateway", ...process.argv.slice(2)],
 ];
 
 function cargo(args) {
