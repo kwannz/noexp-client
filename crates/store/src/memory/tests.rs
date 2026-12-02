@@ -478,3 +478,84 @@ fn cancelled_searches_waiting_for_the_palace_index_do_not_block_or_claim_storage
         }
     });
 }
+
+/// M13-CONTEXT-01: save, list, delete, rebuild_index and delete_auto_for_conversation must honour a
+/// context deadline while another SQLite connection holds the palace index, the same as search,
+/// instead of busy-waiting on the async thread; a cancelled one must not hold up later operations.
+#[test]
+fn every_palace_operation_honours_its_deadline_while_the_index_is_locked() {
+    use std::time::{Duration, Instant};
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .max_blocking_threads(2)
+        .build()
+        .expect("runtime with two blocking workers");
+    runtime.block_on(async {
+        let dir = tempdir().unwrap();
+        let store = EmbeddedSqliteMemoryStore::open(dir.path()).unwrap();
+        let kept = store
+            .save(&make_entry(
+                "existing",
+                "facts",
+                "Known March invoice.",
+                MemorySource::AutoDistill,
+                Some("conv-locked"),
+            ))
+            .await
+            .unwrap();
+        let index_path = dir.path().join(".palace-files.sqlite3");
+        let index = rusqlite::Connection::open(&index_path).expect("second index connection");
+        index
+            .execute_batch("BEGIN EXCLUSIVE")
+            .expect("hold the real index write lock");
+
+        let deadline = Duration::from_millis(35);
+        let mut timings = Vec::new();
+        let started = Instant::now();
+        let save = tokio::time::timeout(
+            deadline,
+            store.save(&make_entry(
+                "existing",
+                "facts",
+                "Saved while locked.",
+                MemorySource::ExplicitUser,
+                None,
+            )),
+        )
+        .await;
+        timings.push(("save", started.elapsed(), save.is_err()));
+        let started = Instant::now();
+        let list = tokio::time::timeout(deadline, store.list("existing", None, None, 10)).await;
+        timings.push(("list", started.elapsed(), list.is_err()));
+        let started = Instant::now();
+        let delete = tokio::time::timeout(deadline, store.delete("existing", &kept.id)).await;
+        timings.push(("delete", started.elapsed(), delete.is_err()));
+        let started = Instant::now();
+        let rebuild = tokio::time::timeout(deadline, store.rebuild_index("existing")).await;
+        timings.push(("rebuild_index", started.elapsed(), rebuild.is_err()));
+        let started = Instant::now();
+        let cascade =
+            tokio::time::timeout(deadline, store.delete_auto_for_conversation("conv-locked")).await;
+        timings.push((
+            "delete_auto_for_conversation",
+            started.elapsed(),
+            cascade.is_err(),
+        ));
+        index
+            .execute_batch("COMMIT")
+            .expect("release the index lock");
+
+        for (name, elapsed, timed_out) in timings {
+            assert!(
+                timed_out,
+                "{name} finished on the async thread instead of honouring its deadline"
+            );
+            assert!(
+                elapsed < Duration::from_millis(1000),
+                "{name} blocked the async runtime for {elapsed:?}"
+            );
+        }
+        let listed = store.list("existing", None, None, 10).await.unwrap();
+        assert!(listed.iter().any(|entry| entry.id == kept.id));
+    });
+}
