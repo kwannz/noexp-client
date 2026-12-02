@@ -132,7 +132,7 @@ pub async fn run_pre_tool_hooks(
     ctx: &HookExecutionContext<'_>,
     tool_name: &str,
 ) -> AppResult<()> {
-    if is_recursion_guard_active() {
+    if recursion_guard_active()? {
         record_hook_trace(
             ctx,
             "pre_tool",
@@ -196,7 +196,7 @@ pub async fn run_pre_commit_hooks(
             "Git commit and pre_commit hooks are disabled in Plan mode.",
         ));
     }
-    if is_recursion_guard_active() {
+    if recursion_guard_active()? {
         record_hook_trace(
             ctx,
             "pre_commit",
@@ -269,14 +269,21 @@ pub async fn run_post_edit_hooks(
     if ctx.permission_mode == PermissionMode::Plan {
         return None;
     }
-    if is_recursion_guard_active() {
-        record_hook_trace(
-            ctx,
-            "post_edit",
-            None,
-            format!("skipped: {HOOK_ACTIVE_ENV}=1 recursion guard (path={edited_rel_path})"),
-        );
-        return None;
+    match recursion_guard_active() {
+        Ok(false) => {}
+        Ok(true) => {
+            record_hook_trace(
+                ctx,
+                "post_edit",
+                None,
+                format!("skipped: {HOOK_ACTIVE_ENV}=1 recursion guard (path={edited_rel_path})"),
+            );
+            return None;
+        }
+        Err(err) => {
+            let notice = format!("[post_edit] hooks not run [{}]: {err}", err.code());
+            return Some(wrap_untrusted_block("untrusted_tool_output", "kind=\"hook\"", &notice));
+        }
     }
     if *ctx.cancel_rx.borrow() {
         return None;
@@ -381,14 +388,16 @@ pub async fn run_post_edit_hooks(
 /// Runs matching `post_turn` hooks at the end of a normal assistant turn.
 /// Logs results and records `run_trace` (`event = "lifecycle_hook"`) without mutating assistant output.
 pub async fn run_post_turn_hooks(ctx: &HookExecutionContext<'_>) {
-    if is_recursion_guard_active() {
-        record_hook_trace(
-            ctx,
-            "post_turn",
-            None,
-            format!("skipped: {HOOK_ACTIVE_ENV}=1 recursion guard"),
-        );
-        return;
+    match recursion_guard_active() {
+        Ok(false) => {}
+        Ok(true) => {
+            record_hook_trace(ctx, "post_turn", None, format!("skipped: {HOOK_ACTIVE_ENV}=1 recursion guard"));
+            return;
+        }
+        Err(err) => {
+            emit_hook_non_terminal_error(ctx, err.code(), format!("post_turn hooks not run: {err}"));
+            return;
+        }
     }
     if *ctx.cancel_rx.borrow() {
         return;
@@ -454,15 +463,8 @@ enum HookRunOutcome {
     Blocked { code: &'static str, reason: String },
 }
 
-fn is_recursion_guard_active() -> bool {
-    match std::env::var_os(HOOK_ACTIVE_ENV) {
-        Some(raw) => {
-            let text = raw.to_string_lossy();
-            let trimmed = text.trim();
-            trimmed == "1" || trimmed.eq_ignore_ascii_case("true")
-        }
-        None => false,
-    }
+fn recursion_guard_active() -> AppResult<bool> {
+    Ok(kernel::env_flag(HOOK_ACTIVE_ENV)?.unwrap_or(false))
 }
 
 fn emit_hook_non_terminal_error(ctx: &HookExecutionContext<'_>, code: &str, message: String) {

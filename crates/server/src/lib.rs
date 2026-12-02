@@ -108,12 +108,9 @@ impl ServerConfig {
     /// Keeps `secret_backend = SecretBackendMode::File` so library/test callers never touch OS keychain.
     pub fn from_env() -> Result<Self, String> {
         let mut cfg = Self::default();
-        if let Ok(raw_lan) = std::env::var(ENV_NOEXP_ALLOW_LAN) {
-            let low = raw_lan.trim().to_ascii_lowercase();
-            if matches!(low.as_str(), "1" | "true" | "yes" | "on") {
-                cfg.allow_lan = true;
-                cfg.bind_addr = IpAddr::V4(Ipv4Addr::UNSPECIFIED);
-            }
+        if kernel::env_flag(ENV_NOEXP_ALLOW_LAN).map_err(|err| err.to_string())? == Some(true) {
+            cfg.allow_lan = true;
+            cfg.bind_addr = IpAddr::V4(Ipv4Addr::UNSPECIFIED);
         }
         if let Ok(raw_bind) = std::env::var(ENV_NOEXP_BIND_ADDR) {
             let trimmed = raw_bind.trim();
@@ -246,13 +243,7 @@ impl Drop for StartedServer {
 /// and starts serving.
 pub async fn start_server(config: ServerConfig) -> AppResult<StartedServer> {
     if let Some(parent) = config.db_path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        if let Err(err) = init_logging(parent) {
-            tracing::warn!(
-                code = %err.code(),
-                detail = %err.detail(),
-                "Failed to initialize file logging in HTTP shell"
-            );
-        }
+        init_logging(parent)?;
     }
     let instance_lock = InstanceLock::acquire_for_db(&config.db_path)?;
     if config.db_path.file_name().and_then(|s| s.to_str()) == Some(DEFAULT_DB_FILE_NAME) {

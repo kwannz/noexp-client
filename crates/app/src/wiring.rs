@@ -83,13 +83,14 @@ impl AppContext {
         let sqlite = SqliteStore::open_with_secret_mode(db_path_ref, secret_mode)?;
         sqlite.recover_published_workspaces(&core::guard::workspace_files::create_reserved_directory)?;
         let store: Arc<dyn Store> = Arc::new(sqlite);
+        let test_mode = kernel::test_mode()?;
         #[cfg(not(feature = "test-gateway"))]
         let model_client = HttpModelClient::production()?;
         #[cfg(feature = "test-gateway")]
         let model_client = match std::env::var_os("NOEXP_TEST_GATEWAY_ADDR") {
             None => HttpModelClient::production()?,
             Some(address) => {
-                if std::env::var_os("NOEXP_TEST_MODE").as_deref() != Some(std::ffi::OsStr::new("1")) {
+                if !test_mode {
                     return Err(AppError::InvalidInput("The test gateway requires NOEXP_TEST_MODE=1".into()));
                 }
                 let address = address.to_str()
@@ -103,7 +104,7 @@ impl AppContext {
         let ssh_driver: Arc<dyn SshDriver> = Arc::new(SystemSshExecutor::default());
         let documents = match std::env::var_os("NOEXP_WORKSPACE_DOCUMENTS_DIR") {
             Some(root) => Some(PathBuf::from(root)),
-            None if std::env::var_os("NOEXP_TEST_MODE").as_deref() == Some(std::ffi::OsStr::new("1")) => {
+            None if test_mode => {
                 Some(data_dir.join("Documents"))
             }
             None => {

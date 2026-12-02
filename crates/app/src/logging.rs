@@ -320,6 +320,8 @@ fn resolve_log_retention_config() -> (i64, u64) {
 /// Initializes process-wide `tracing` logging writing structured JSON lines to
 /// `<data_dir>/logs/noexp-YYYY-MM-DD.log` (and compact console output in debug builds).
 pub fn init_logging(data_dir: &Path) -> AppResult<PathBuf> {
+    let console_flag = kernel::env_flag("NOEXP_LOG_CONSOLE")?;
+    let enable_console = cfg!(debug_assertions) || console_flag == Some(true);
     let logs_dir = data_dir.join(LOG_DIR_NAME);
     fs::create_dir_all(&logs_dir).map_err(|err| {
         AppError::coded(
@@ -348,11 +350,6 @@ pub fn init_logging(data_dir: &Path) -> AppResult<PathBuf> {
             .with_current_span(true)
             .with_span_list(true)
             .with_writer(file_writer);
-
-        let enable_console = cfg!(debug_assertions)
-            || std::env::var("NOEXP_LOG_CONSOLE")
-                .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-                .unwrap_or(false);
 
         let registry = tracing_subscriber::registry()
             .with(env_filter)

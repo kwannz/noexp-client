@@ -132,7 +132,7 @@ pub fn resolve_agent_desktop_binary(config: &AgentDesktopConfig) -> AppResult<Pa
         }
     }
 
-    let test_mode_env = matches!(std::env::var("NOEXP_TEST_MODE"), Ok(ref v) if v == "1");
+    let test_mode_env = kernel::test_mode()?;
     if config.disable_auto_discovery || cfg!(test) || test_mode_env {
         return Err(AppError::coded(
             "CMP-050",

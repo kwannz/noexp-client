@@ -4,6 +4,8 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 ## [v0.1.0] - 2026-12-02 integration changes
 
+- **GOV-011.** Boolean environment flags (`NOEXP_TEST_MODE`, `NOEXP_ALLOW_LAN`, `NOEXP_LOG_CONSOLE`, `NOEXP_HOOK_ACTIVE`) are read through one kernel parser accepting `1`/`true` and `0`/`false`. Any other value fails with `CFG-001` naming the variable instead of being read as off; `yes`/`on` for `NOEXP_ALLOW_LAN` are no longer accepted. Desktop and server startup now stop when logging cannot be initialised instead of continuing without logs.
+
 - **UI-Browser-2.** The existing ego driver now accepts framed results from stdout or stderr while retaining diagnostic notices and private-destination restrictions. The real integrated Web flow retrieves the public page DOM without losing either chat draft; loopback remains blocked. [Evidence](../bench/results/integration-2026-12-02/browser-framed-integration.json)
 
 - **PLAT-UPDATE-01.** The existing settings drawer now owns update-source editing through its one bottom save action. Save responses are scoped to the opening session; closing through shortcuts, the header or backdrop requires an explicit dirty-state choice. Review initially focuses Later and ignores held Enter repeats. The existing native source store, signed updater and package tools are reused. Current Node checks pass 232/232; final unified native acceptance remains open. [Evidence](../bench/results/integration-2026-12-02/settings-r4-integration.json)

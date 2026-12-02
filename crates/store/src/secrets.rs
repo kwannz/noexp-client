@@ -50,24 +50,11 @@ pub enum SecretBackendMode {
 }
 
 impl SecretBackendMode {
-    fn parse_test_mode_env(default_when_absent: bool) -> AppResult<bool> {
-        match std::env::var("NOEXP_TEST_MODE") {
-            Ok(value) if value == "1" => Ok(true),
-            Ok(value) if value == "0" => Ok(default_when_absent),
-            Err(std::env::VarError::NotPresent) => Ok(default_when_absent),
-            Ok(_) | Err(std::env::VarError::NotUnicode(_)) => Err(AppError::coded(
-                "STO-016",
-                ErrorClass::UserFixable,
-                "NOEXP_TEST_MODE must be 0 or 1",
-            )),
-        }
-    }
-
     /// Resolves the secret backend for the two production program entrypoints
     /// (`desktop` and `server`). Defaults to `OsKeychain` unless `NOEXP_SECRET_BACKEND=file`
     /// or `NOEXP_TEST_MODE=1` is set.
     pub fn from_entrypoint_env() -> AppResult<Self> {
-        let test_mode = Self::parse_test_mode_env(cfg!(test))?;
+        let test_mode = kernel::test_mode()? || cfg!(test);
         match std::env::var("NOEXP_SECRET_BACKEND") {
             Ok(value) if value == "file" => Ok(Self::File),
             Ok(value) if value == "os" => {
@@ -97,7 +84,7 @@ impl SecretBackendMode {
     /// under plain `cargo test` with no environment variables, and maps explicit
     /// `NOEXP_SECRET_BACKEND=os` to `TestBlockedOsKeychain` so any attempt panics.
     pub fn from_non_entrypoint_env() -> AppResult<Self> {
-        let _test_mode = Self::parse_test_mode_env(true)?;
+        kernel::test_mode()?;
         match std::env::var("NOEXP_SECRET_BACKEND") {
             Ok(value) if value == "file" => Ok(Self::File),
             Err(std::env::VarError::NotPresent) => Ok(Self::File),

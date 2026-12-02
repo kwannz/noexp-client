@@ -383,3 +383,34 @@ async fn serving_a_native_context_is_rejected_before_binding_the_http_listener()
     assert!(matches!(result, Err(kernel::AppError::InvalidInput(_))),
         "a native context must be rejected before attempting to bind the occupied port");
 }
+
+#[test]
+fn allow_lan_env_flag_uses_the_shared_vocabulary_and_rejects_unknown_values() {
+    const CHILD: &str = "NOEXP_GOV011_ALLOW_LAN_CHILD";
+    if let Some(raw) = std::env::var_os(CHILD) {
+        let result = ServerConfig::from_env();
+        if raw == "1" {
+            let cfg = result.expect("NOEXP_ALLOW_LAN=1 is accepted");
+            assert!(cfg.allow_lan && cfg.bind_addr.is_unspecified());
+        } else {
+            let err = result.expect_err("NOEXP_ALLOW_LAN=maybe must not silently stay on loopback");
+            assert!(err.contains("CFG-001") && err.contains("NOEXP_ALLOW_LAN"), "{err}");
+        }
+        return;
+    }
+    for raw in ["1", "maybe"] {
+        let output = std::process::Command::new(std::env::current_exe().expect("test binary path"))
+            .args(["--exact", "allow_lan_env_flag_uses_the_shared_vocabulary_and_rejects_unknown_values", "--nocapture"])
+            .env(CHILD, raw)
+            .env("NOEXP_ALLOW_LAN", raw)
+            .env_remove("NOEXP_BIND_ADDR")
+            .output()
+            .expect("run child test process");
+        assert!(
+            output.status.success(),
+            "{raw}\nstdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}

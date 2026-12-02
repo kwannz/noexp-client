@@ -547,3 +547,28 @@ async fn scoped_real_desktop_window_snapshot_and_diff() {
     }).await.expect("read the same acceptance window again");
     assert!(second.tree.is_none() && second.diff.is_some(), "expected a diff for the same window");
 }
+
+#[test]
+fn unrecognised_test_mode_value_is_rejected_instead_of_read_as_off() {
+    const CHILD: &str = "NOEXP_TEST_MODE_FLAG_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        let err = drivers::resolve_agent_desktop_binary(&AgentDesktopConfig::default())
+            .expect_err("NOEXP_TEST_MODE=yes must not silently enable host auto-discovery");
+        assert_eq!(err.code(), "CFG-001", "{err}");
+        assert!(err.to_string().contains("NOEXP_TEST_MODE"), "{err}");
+        return;
+    }
+    let output = std::process::Command::new(std::env::current_exe().expect("test binary path"))
+        .args(["--exact", "unrecognised_test_mode_value_is_rejected_instead_of_read_as_off", "--nocapture"])
+        .env(CHILD, "1")
+        .env("NOEXP_TEST_MODE", "yes")
+        .env_remove(drivers::ENV_AGENT_DESKTOP_BIN)
+        .output()
+        .expect("run child test process");
+    assert!(
+        output.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

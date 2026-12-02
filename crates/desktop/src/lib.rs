@@ -36,13 +36,7 @@ pub fn run() {
                 app_handle.path().app_data_dir().map_err(|err|
                     kernel::AppError::Storage(format!("Cannot resolve desktop data directory: {err}")))
             })?;
-            if let Err(err) = init_logging(profile.root()) {
-                tracing::warn!(
-                    code = %err.code(),
-                    detail = %err.detail(),
-                    "Failed to initialize file logging in desktop shell"
-                );
-            }
+            init_logging(profile.root())?;
             let (instance_lock, ctx) = profile.open(SecretBackendMode::from_entrypoint_env)?;
             let scheduler = tauri::async_runtime::handle().block_on(async {
                 // Forward `BackgroundTaskUpdated` plus scheduler-emitted `AskRequired`,
