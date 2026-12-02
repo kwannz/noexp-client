@@ -566,3 +566,8 @@ AUTH-OPEN-01 删除 Web 解锁后，几处测试名与变量仍写着一次性�
 
 FLAKY-FANOUT-01 验证时，全量 Node 三次中一次（316/318）失败于 `tests/side-chat-real.test.mjs` 的 "an explicit side return enters its parent's queue before the original send acknowledgement arrives"，单独运行 20/20 通过。待查是否为测试等待条件依赖时序，或回传排队与发送确认之间存在产品竞态；修复前不计为回归，不放宽超时。
 
+<a id="infra-07-wt"></a>
+
+### INFRA-07-WT：工作树清理步骤失败被丢弃，残留不报告
+
+`crates/drivers/src/workspace_git/worktree_ops.rs` 的启动孤儿工作树清理 `cleanup_orphaned_worktrees_sync` 以 `let _rm`、`let _prune`、`let _del` 丢弃 `git worktree remove --force`、`git worktree prune`、`git branch -D` 的结果，目录删掉即计为"已清理"；同一文件的 `remove_worktree` 在 `remove` 失败、回退删目录后，`prune` 的失败只记 debug 日志且不看退出码。被锁定的工作树（`git worktree lock`）会让 `remove --force` 失败、`prune` 跳过其登记、分支因仍被检出而删不掉：目录没了，登记与分支都留下，而两处都报告成功（并行对比的丢弃/合并清理依赖 `remove_worktree` 声称零残留）。修复：`remove_worktree` 回退路径中 `prune` 非零退出返回 `GIT-026`，并在 `prune` 后检查工作树的管理目录（`.git` 文件 `gitdir:` 所指）是否仍在，仍在即返回 `GIT-026`，经现有的 `first_err` 路径报给并行对比的丢弃/合并；`.git` 文件解析提成 `worktree_admin_dir`，与 `parse_parent_repo_and_branch_from_worktree` 共用。启动清理改为返回 `OrphanWorktreeCleanup { cleaned, failures }`，每个失败步骤（扫描、`worktree remove`、`worktree prune`、分支查询、`branch -D`、删目录）带路径与 git 的退出状态和 stderr，有失败的孤儿不计入 `cleaned`；删分支前先用 `show-ref` 确认分支存在，不把"分支本不存在"算成失败。调用方 `AppContext` 启动时对每条失败以 `WKS-040` 记 warn。失败测试（`crates/drivers/tests/card4_r2_worktrees.rs`，真实 git 仓库与 `git worktree lock`）：`remove_worktree_reports_a_locked_worktree_that_stays_registered` 修前得到 `Ok(())`；`startup_orphan_cleanup_reports_steps_that_failed` 修前（旧签名下断言计数为 0）得到 1，修后报告 `worktree remove` 与 `branch delete` 两步并带 git 的 "locked" 错误。`cargo test -p drivers --test card4_r2_worktrees`、`cargo test -p app` 的并行工作树与并行对比测试通过。启动时的清理失败目前只进日志，界面无提示；真机双形态验收未做（隔离工作树中运行，无运行中的应用）。

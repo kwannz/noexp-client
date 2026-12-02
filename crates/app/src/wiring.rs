@@ -253,13 +253,23 @@ impl AppContext {
         let data_dir = secrets_dir.as_ref().to_path_buf();
         // R2 + R5 Startup Orphan Worktree Cleanup: remove any lingering `<data_dir>/worktrees/*`
         // left behind by previously crashed sub-runs before serving requests.
-        let cleaned_orphans = drivers::cleanup_orphaned_worktrees_sync(&data_dir);
-        if cleaned_orphans > 0 {
+        let orphan_cleanup = drivers::cleanup_orphaned_worktrees_sync(&data_dir);
+        if orphan_cleanup.cleaned > 0 {
             tracing::info!(
                 code = "WKS-040",
-                cleaned_orphans,
+                cleaned_orphans = orphan_cleanup.cleaned,
                 data_dir = %data_dir.display(),
                 "Cleaned orphaned sub-run worktrees during startup recovery"
+            );
+        }
+        // INFRA-07-WT: a failed cleanup step leaves a worktree, branch or directory behind.
+        for failure in &orphan_cleanup.failures {
+            tracing::warn!(
+                code = "WKS-040",
+                worktree = %failure.path.display(),
+                step = failure.step,
+                error = %failure.detail,
+                "Startup orphan worktree cleanup incomplete; the leftover stays until removed"
             );
         }
         let memory = Arc::new(RoutedMemoryStore::open(
