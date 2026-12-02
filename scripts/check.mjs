@@ -11,6 +11,7 @@
  *   - `crates/kernel/src` per-file line cap of 1,500, no total cap (AGENTS.md / ADR-012, KERNEL-CAP-02)
  *   - UI text catalog complete in en / zh-CN / zh-TW (HOTSPOT-I18N-01, scripts/check-i18n.mjs)
  *   - Rust workspace formatted: `cargo fmt --all -- --check` (LINT-FMT-01, scripts/check-rustfmt.mjs)
+ *   - Kernel port traits carry no fabricating default method bodies (INFRA-01, scripts/check-port-defaults.mjs)
  * Remaining checks stay in `warn` mode until their target stages land.
  * Pass `--strict` to also exit non-zero on warnings.
  * Pass `--json` to print machine-readable JSON output.
@@ -29,6 +30,7 @@ import { checkI18nCatalog } from "./check-i18n.mjs";
 import { findLiteralCatches } from "./check-catch-literal.mjs";
 import { checkKernelFileLines, isKernelSourceFile, KERNEL_MAX_FILE_LINES } from "./check-kernel-files.mjs";
 import { checkRustFormatting } from "./check-rustfmt.mjs";
+import { checkPortDefaults } from "./check-port-defaults.mjs";
 
 export {
   checkGlossaryCodeTerms,
@@ -898,6 +900,7 @@ export async function runAllChecks(rootDir) {
     "kernel-file-size": await checkKernelFileLines(rootDir),
     "i18n-catalog": await checkI18nCatalog(rootDir),
     rustfmt: await checkRustFormatting(rootDir),
+    "port-defaults": await checkPortDefaults(rootDir),
   };
 
   let totalErrors = 0;
@@ -940,6 +943,7 @@ function printReport(report) {
     "kernel-file-size": `15. Each crates/kernel/src file within ${KERNEL_MAX_FILE_LINES.toLocaleString("en-US")} lines, subdirectories included, no total limit (AGENTS.md / ADR-012) [ENFORCED]`,
     "i18n-catalog": "16. Every UI text key in src/core/i18n/catalog has non-empty en, zhCN and zhTW text with the same placeholders, sits in its namespace's file, and is merged into the lookup (HOTSPOT-I18N-01) [ENFORCED]",
     rustfmt: "17. Rust workspace formatted with rustfmt: cargo fmt --all -- --check passes; cargo or rustfmt missing fails (LINT-FMT-01) [ENFORCED]",
+    "port-defaults": "18. No kernel port trait method in crates/kernel/src/ports.rs has a default body that never uses self, i.e. a fixed Ok(..), literal, empty Vec or fixed error (INFRA-01) [ENFORCED]",
   };
 
   console.log(`=== noexp pnpm check (Stage ${report.stage}: ${report.mode}) ===\n`);
