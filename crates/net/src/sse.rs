@@ -115,29 +115,33 @@ pub fn effective_first_byte_timeout(base: Duration) -> Duration {
 const ERROR_BODY_WAIT: Duration = Duration::from_secs(5);
 const ERROR_REASON_CHARS: usize = 600;
 
-/// The reason an unsuccessful HTTP reply gives: the message of its JSON error envelope, else its
-/// text, shortened. It names overflows (CTX-OVF-01) and tells the user what the gateway said. A
-/// body that cannot be read is logged; the status alone is then reported.
-async fn error_body_reason(response: reqwest::Response) -> Option<String> {
-    let bytes = match tokio::time::timeout(ERROR_BODY_WAIT, response.bytes()).await {
-        Ok(Ok(bytes)) => bytes,
+/// The body of an unsuccessful HTTP reply, waited for at most [`ERROR_BODY_WAIT`]. A body that
+/// cannot be read is logged; the status alone is then reported.
+async fn error_body(response: reqwest::Response) -> Option<bytes::Bytes> {
+    match tokio::time::timeout(ERROR_BODY_WAIT, response.bytes()).await {
+        Ok(Ok(bytes)) => Some(bytes),
         Ok(Err(error)) => {
             tracing::warn!(code = "NET-019", error = %error, "Could not read the gateway's error body");
-            return None;
+            None
         }
         Err(_) => {
             tracing::warn!(
                 code = "NET-019",
                 "The gateway's error body did not arrive in time"
             );
-            return None;
+            None
         }
-    };
-    let text = match serde_json::from_slice::<serde_json::Value>(&bytes) {
+    }
+}
+
+/// The reason an unsuccessful reply's body gives: the message of its JSON error envelope, else
+/// its text, shortened. It names overflows (CTX-OVF-01) and tells the user what the gateway said.
+fn error_body_reason(bytes: &[u8]) -> Option<String> {
+    let text = match serde_json::from_slice::<serde_json::Value>(bytes) {
         Ok(value) => {
             crate::protocol::extract_json_error_message(&value).unwrap_or_else(|| value.to_string())
         }
-        Err(_) => String::from_utf8_lossy(&bytes).into_owned(),
+        Err(_) => String::from_utf8_lossy(bytes).into_owned(),
     };
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if text.is_empty() {
@@ -147,6 +151,64 @@ async fn error_body_reason(response: reqwest::Response) -> Option<String> {
         Some((end, _)) => format!("{}...", &text[..end]),
         None => text,
     })
+}
+
+/// The server's `Retry-After` on an unsuccessful reply, HTTP or WebSocket upgrade alike.
+pub(crate) fn reply_retry_after(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
+    headers
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|v| v.to_str().ok())
+        .and_then(parse_retry_after_header)
+}
+
+/// The attempt error for a gateway reply with an unsuccessful status, whichever transport got it
+/// (`what` names it, e.g. "Gateway returned HTTP"): 408, 429 and 5xx are retried after the
+/// server's `Retry-After` ([`is_retryable_status`]); an overflow is reported as one (CTX-OVF-01).
+pub(crate) fn unsuccessful_reply_error(
+    what: &str,
+    status_code: u16,
+    retry_after: Option<Duration>,
+    body: Option<&[u8]>,
+) -> StreamAttemptError {
+    let retryable = is_retryable_status(u64::from(status_code));
+    let retry_tag = match retry_after {
+        Some(duration) => format_retry_after_tag(duration),
+        None => String::new(),
+    };
+    let mut detail = format!("{what} {status_code}{retry_tag}");
+    let reason = body.and_then(error_body_reason);
+    if let Some(reason) = &reason {
+        detail.push_str(": ");
+        detail.push_str(reason);
+    }
+    // pi: HTTP 413 is a request-size overflow whatever the body says.
+    if status_code == 413
+        || reason
+            .as_deref()
+            .is_some_and(crate::protocol::is_context_overflow_message)
+    {
+        return StreamAttemptError {
+            error: crate::protocol::context_overflow_error(detail),
+            retryable: false,
+            upstream_response_class: Some(ErrorClass::UserFixable),
+            retry_after: None,
+            partial_content: String::new(),
+            partial_reasoning: String::new(),
+        };
+    }
+    let client_error = (400..500).contains(&status_code);
+    StreamAttemptError {
+        error: AppError::Gateway(detail),
+        retryable,
+        upstream_response_class: Some(if client_error && !retryable {
+            ErrorClass::UserFixable
+        } else {
+            ErrorClass::Transient
+        }),
+        retry_after,
+        partial_content: String::new(),
+        partial_reasoning: String::new(),
+    }
 }
 
 /// One gateway account: its origin and the hash of its API key, as the WebSocket lane scopes it.
@@ -354,50 +416,14 @@ impl HttpModelClient {
 
         let status = response.status();
         if !status.is_success() {
-            let status_code = status.as_u16();
-            let retry_after = response
-                .headers()
-                .get("retry-after")
-                .and_then(|v| v.to_str().ok())
-                .and_then(parse_retry_after_header);
-            let retryable = is_retryable_status(u64::from(status_code));
-            let retry_tag = match retry_after {
-                Some(duration) => format_retry_after_tag(duration),
-                None => String::new(),
-            };
-            let mut detail = format!("Gateway returned HTTP {status_code}{retry_tag}");
-            let reason = error_body_reason(response).await;
-            if let Some(reason) = &reason {
-                detail.push_str(": ");
-                detail.push_str(reason);
-            }
-            // pi: HTTP 413 is a request-size overflow whatever the body says.
-            if status_code == 413
-                || reason
-                    .as_deref()
-                    .is_some_and(crate::protocol::is_context_overflow_message)
-            {
-                return Err(StreamAttemptError {
-                    error: crate::protocol::context_overflow_error(detail),
-                    retryable: false,
-                    upstream_response_class: Some(ErrorClass::UserFixable),
-                    retry_after: None,
-                    partial_content: String::new(),
-                    partial_reasoning: String::new(),
-                });
-            }
-            return Err(StreamAttemptError {
-                error: AppError::Gateway(detail),
-                retryable,
-                upstream_response_class: Some(if status.is_client_error() && !retryable {
-                    ErrorClass::UserFixable
-                } else {
-                    ErrorClass::Transient
-                }),
+            let retry_after = reply_retry_after(response.headers());
+            let body = error_body(response).await;
+            return Err(unsuccessful_reply_error(
+                "Gateway returned HTTP",
+                status.as_u16(),
                 retry_after,
-                partial_content: String::new(),
-                partial_reasoning: String::new(),
-            });
+                body.as_deref(),
+            ));
         }
 
         Ok(Some(response))

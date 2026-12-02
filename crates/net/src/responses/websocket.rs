@@ -4,9 +4,7 @@ use std::{
 };
 
 use futures_util::{SinkExt, StreamExt};
-use kernel::{
-    ErrorClass, ModelStreamRequest, ReasoningEffort, StreamAttemptError, StreamAttemptOutput,
-};
+use kernel::{ModelStreamRequest, ReasoningEffort, StreamAttemptError, StreamAttemptOutput};
 use serde::Serialize;
 use serde_json::Value;
 use tokio::net::TcpStream;
@@ -172,18 +170,12 @@ pub(super) async fn stream(
                     return Ok(Outcome::UseHttp { notify: true });
                 }
                 Wait::Ready(Err(tungstenite::Error::Http(reply))) => {
-                    let status = reply.status();
-                    let mut error = acc.error(format!(
-                        "Responses WebSocket upgrade returned HTTP {}",
-                        status.as_u16()
+                    return Err(crate::sse::unsuccessful_reply_error(
+                        "Responses WebSocket upgrade returned HTTP",
+                        reply.status().as_u16(),
+                        crate::sse::reply_retry_after(reply.headers()),
+                        reply.body().as_deref(),
                     ));
-                    error.upstream_response_class =
-                        Some(if status.is_client_error() && status.as_u16() != 429 {
-                            ErrorClass::UserFixable
-                        } else {
-                            ErrorClass::Transient
-                        });
-                    return Err(error);
                 }
                 Wait::Ready(Err(_error)) => {
                     return Err(acc.transport_error("Could not establish the Responses WebSocket"))

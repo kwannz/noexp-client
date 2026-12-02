@@ -6,7 +6,7 @@
 
 | 需求 | 对应的本轮问题或工作项 |
 | --- | --- |
-| GW-01 | P1-7、UI-Run-Usage，覆盖 Terra Responses 两种传输、工具续接、推理档位与用量收尾；[NC-CL-01](#nc-cl-01)（编译期网关源，[ADR-016](integration-progress.md#adr-016)） |
+| GW-01 | P1-7、UI-Run-Usage，覆盖 Terra Responses 两种传输、工具续接、推理档位与用量收尾；[NC-CL-01](#nc-cl-01)（编译期网关源，[ADR-016](integration-progress.md#adr-016)）；[GWA-WS-01](#gwa-ws-01) |
 | WS-01 | B-Files-1、B-Files-2、B-Files-3、B-Workspace-Default、B-Workspace-Notice、UI-State-1、UI-Terminal-Approval |
 | SSH-01 | R12 本机 OpenSSH、指纹审批、远端目录、文件与终端、断开重连和取消 |
 | M7-01 | INT-M7-01 至 INT-M7-07、INT-M7-Profile |
@@ -1687,3 +1687,12 @@ EGO-READY-01 渲染闭环补充：交付前沿真实调用路径发现自检条�
 真实回归在临时 profile 分别预留空文件和端口完整但 UUID 截断的内容，随后由真正 Chrome 自己写入可连接的 endpoint。空文件在旧实现先报 Invalid URL；截断路径也证实仅校验前缀仍会提前连接失败。修复后两种情况都通过真实 CDP 求值并正常关闭。红灯 `/Users/leon/Documents/Codex/2026-12-03/nc-chromium-ego-acceptance/evidence/browser-shutdown/nc-chromium-endpoint-red.log`、`/Users/leon/Documents/Codex/2026-12-03/nc-chromium-ego-acceptance/evidence/browser-shutdown/nc-chromium-endpoint-truncated-red.log`；最终绿灯 `/Users/leon/Documents/Codex/2026-12-03/nc-chromium-ego-acceptance/evidence/browser-shutdown/nc-chromium-endpoint-final.log`，2/2。未替换 Chrome、WebSocket 或文件系统，也未操作用户 profile。后续综合门禁由集成树记录。
 
 2026-12-03 集成补充（NC-CL-10）：上述 Chromium/Ego 修复及 FLAKY-SIDE-02 已在 `19263d93` 收口，完整 check 与 pnpm test 通过，非 quick strict 必过 54/0/1（仅 M14b 未测）；双端真实预览、七笔分构建计费、延迟与工具边界统一见 [当前验收](integration-progress.md#nc-cl-parallel)。这不将真实 Ego、Windows/Linux 或历史单次强杀的唯一因果记为已验证。
+
+<a id="gwa-ws-01"></a>
+### GWA-WS-01（GW-01）：WebSocket 升级被 408/429/5xx 拒绝时按 Retry-After 重试
+
+来源：网关只读审计。网关对每个 Key 的 `/v1/responses` WebSocket 入站连接上限为 64（sub2api `backend/internal/config/config.go` 的 `max_ingress_connections_per_api_key`），满额时升级请求得到 429、`Retry-After: 5` 和 `{"error":{"type":"rate_limit_error",...}}`（`backend/internal/handler/openai_gateway_handler.go:2578-2582`）；取连接租约失败时为 503（同文件 2573-2575）。客户端 `crates/net/src/responses/websocket.rs` 的升级失败分支走 `Accumulator::error()`，固定 `retryable=false`、`retry_after=None`，不读响应头；运行引擎只在 `retryable` 为真时重试（`crates/core/src/run/streaming.rs`），所以默认传输下一次 429 直接让这一轮失败，而同样的 429 走 HTTP 会按 Retry-After 重试。
+
+改动：把 HTTP 路径对非 2xx 回复的处理从 `send_gateway_request` 中提出为 `sse::unsuccessful_reply_error`（状态、`Retry-After`、回复体三项输入），HTTP 与 WebSocket 升级失败都调用它；`Retry-After` 由同一个 `sse::reply_retry_after` 读取（reqwest 与 tungstenite 共用 `http` 1.x 的 `HeaderMap`）。重试判断仍只有 `is_retryable_status` 一份。WebSocket 升级回复的回复体（tungstenite 已读入的部分）也因此和 HTTP 一样接在状态后面并参与超窗识别。404/405/426/501 仍按原样退回 HTTP。
+
+先失败：`crates/net/src/responses/tests/refusals.rs::an_upgrade_refused_with_408_429_or_5xx_is_retryable_and_keeps_retry_after`，本机回环对端在真实套接字上对 `GET /v1/responses` 升级依次回 429（`Retry-After: 5`，网关原文回复体）、408、503、403。改动前 429 得到 `(retryable=false, retry_after=None)`（失败），改动后 429 为 `(true, 5s, Transient)`，408 与 503 为 `(true, None, Transient)`，403 为 `(false, None, UserFixable)`。真机验收记为"未测"：需要真实 Key 并占满 64 个连接，自动化修复任务未启动应用、未连真实网关。
