@@ -49,6 +49,22 @@ test("[GW-01] scheduled skills use Terra and keep saved skill metadata and works
   assert.equal(historic.defaultModel, "retired-skill-model");
   for (const skill of [fresh, imported]) await client.command("save_schedule_job", { job: newJob(skill) });
 
+  await t.test("saving an unsupported job model returns HTTP 400 and preserves existing settings", async () => {
+    const valid = await client.command("save_schedule_job", { job: { ...newJob(fresh), id: "explicit-terra", model: ` ${BENCH_MODEL} ` } });
+    assert.equal(valid.model, BENCH_MODEL);
+    for (const id of [valid.id, "new-unsupported-job"]) {
+      const rejected = await client.commandRaw("save_schedule_job", { job: {
+        ...valid, id, name: "Invalid update", model: "retired-job-model",
+      } });
+      assert.equal(rejected.status, 400);
+      assert.ok(rejected.json.message.includes(BENCH_MODEL));
+    }
+    const jobs = await client.command("list_schedule_jobs");
+    assert.deepEqual(jobs.find((job) => job.id === valid.id), valid);
+    assert.equal(jobs.some((job) => job.id === "new-unsupported-job"), false);
+    await client.command("delete_schedule_job", { jobId: valid.id });
+  });
+
   for (const [kind, skill] of [["new skill", fresh], ["imported skill", imported], ["skill and schedule restored after restart", historic]]) {
     await t.test(kind, async () => {
       const reply = `Completed ${skill.id}.`;

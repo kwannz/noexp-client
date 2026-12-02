@@ -119,6 +119,7 @@ export type { SshHostConfig } from "./SshHostConfig";
 export type { SshHostState } from "./SshHostState";
 export type { SshHostSummary } from "./SshHostSummary";
 export type { SshPortForward } from "./SshPortForward";
+export type { StoredChatDraft } from "./StoredChatDraft";
 export type { StoredOutput } from "./StoredOutput";
 export type { StructuredDiff } from "./StructuredDiff";
 export type { TerminalExecRequest } from "./TerminalExecRequest";

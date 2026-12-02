@@ -30,6 +30,9 @@ mod v023_related_chats;
 mod v024_workspace_creation_token;
 mod v025_abandoned_workspace_receipts;
 mod v026_run_trace_order;
+mod v027_chat_drafts;
+mod v028_schedule_model;
+mod v029_fanout_reported_usage;
 
 pub struct Migration {
     pub version: u32,
@@ -148,9 +151,12 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration { version: 24, name: "workspace_creation_token", apply: v024_workspace_creation_token::apply },
     Migration { version: 25, name: "abandoned_workspace_receipts", apply: v025_abandoned_workspace_receipts::apply },
     Migration { version: 26, name: "run_trace_order", apply: v026_run_trace_order::apply },
+    Migration { version: 27, name: "chat_drafts", apply: v027_chat_drafts::apply },
+    Migration { version: 28, name: "schedule_model", apply: v028_schedule_model::apply },
+    Migration { version: 29, name: "fanout_reported_usage", apply: v029_fanout_reported_usage::apply },
 ];
 
-pub const LATEST_SCHEMA_VERSION: u32 = 26;
+pub const LATEST_SCHEMA_VERSION: u32 = 29;
 
 /// Ensures `schema_migrations` exists and applies all pending migrations in ascending
 /// version order inside individual transactions. Returns the final schema version.
@@ -220,6 +226,61 @@ mod tests {
     use kernel::Store;
 
     #[test]
+    fn upgrade_corrects_explicit_schedule_models_and_preserves_past_runs_and_messages() {
+        let dir = tempdir().expect("temporary profile");
+        let db = dir.path().join("schedules.db");
+        let mut conn = Connection::open(&db).expect("create v026 database");
+        conn.execute_batch("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL);")
+            .expect("version table");
+        for migration in MIGRATIONS.iter().take_while(|entry| entry.version <= 26) {
+            let tx = conn.transaction().expect("migration transaction");
+            (migration.apply)(&tx).expect("apply historical migration");
+            tx.execute("INSERT INTO schema_migrations VALUES (?1, ?2, CURRENT_TIMESTAMP)",
+                params![migration.version, migration.name]).expect("record version");
+            tx.commit().expect("commit version");
+        }
+        conn.execute("INSERT INTO global_config
+                (id, gateway_base_url, api_key, global_user_rules, balance_usd, default_model, max_self_heal_retries)
+                VALUES (1, ?1, '', '', 0, ?2, 0)", [kernel::DEFAULT_GATEWAY_URL, kernel::DEFAULT_MODEL_ID])
+            .expect("existing config");
+        let workspace = dir.path().join("bound-project");
+        std::fs::create_dir(&workspace).expect("create real bound directory");
+        let workspace = workspace.to_str().expect("temporary workspace path");
+        conn.execute("INSERT INTO conversations(id, title, active_model, workspace_root, created_at, updated_at)
+                VALUES ('chat', 'Earlier chat', ?1, ?2, '2026-01-01', '2026-01-02')",
+                [kernel::DEFAULT_MODEL_ID, workspace]).expect("existing bound conversation");
+        conn.execute_batch(r#"
+            INSERT INTO message_nodes(id, conversation_id, role, model, content, created_at)
+                VALUES ('reply', 'chat', 'assistant', 'earlier-model', 'Historical response', '2026-01-01');
+            INSERT INTO schedule_jobs(id, name, prompt, model, trigger_json, conversation_id, updated_at)
+                VALUES ('old', 'Work', 'Read the project', 'earlier-model', '{"kind":"interval","secs":3600}', 'chat', '2026-01-02'),
+                       ('inherit', 'Inherit', 'Use default', NULL, '{"kind":"interval","secs":3600}', NULL, '2026-01-02');
+            INSERT INTO schedule_runs(id, job_id, run_id, status, summary, started_at)
+                VALUES ('previous', 'old', 'run-123', 'completed', 'Earlier success', '2026-01-01');
+        "#).expect("historical job, workspace, run, and message");
+        drop(conn);
+
+        let store = SqliteStore::open_with_secret_mode(&db, crate::SecretBackendMode::File).expect("upgrade store");
+        let job = store.get_schedule_job("old").expect("upgraded job");
+        assert_eq!(job.model.as_deref(), Some(kernel::DEFAULT_MODEL_ID));
+        assert_eq!(job.prompt, "Read the project");
+        assert_eq!(job.updated_at, "2026-01-02");
+        assert_eq!(job.conversation_id.as_deref(), Some("chat"));
+        assert_eq!(store.get_conversation("chat").unwrap().workspace_root.as_deref(), Some(workspace));
+        assert_eq!(store.get_schedule_job("inherit").unwrap().model, None);
+        assert_eq!(store.get_message_node("reply").unwrap().model.as_deref(), Some("earlier-model"));
+        let records = store.list_schedule_runs(Some("old"), 10).expect("run history");
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].run_id.as_deref(), Some("run-123"));
+        assert_eq!(records[0].summary, "Earlier success");
+        assert!(store.get_config().unwrap().gateway_migration_notice);
+        let mut unsupported = job.clone();
+        unsupported.model = Some("earlier-model".into());
+        assert_eq!(store.save_schedule_job(&unsupported).unwrap_err().code(), "APP-400");
+        assert_eq!(store.get_schedule_job("old").unwrap().model.as_deref(), Some(kernel::DEFAULT_MODEL_ID));
+    }
+
+    #[test]
     fn legacy_unversioned_db_upgrades_cleanly_and_records_schema_migrations() {
         let dir = tempdir().expect("tempdir");
         let db_path = dir.path().join("legacy.db");
@@ -272,6 +333,7 @@ mod tests {
 
         let conv = store.get_conversation("c-legacy").expect("legacy conv preserved");
         assert_eq!(conv.title, "Old Chat");
+        assert_eq!(store.get_tree_view("c-legacy").expect("upgraded tree").draft, kernel::StoredChatDraft::default());
         let node = store.get_message_node("m-legacy").expect("legacy msg preserved");
         assert_eq!(node.content, "preserved legacy prompt");
         assert_eq!(node.reasoning_duration_ms, None);
@@ -777,8 +839,9 @@ mod tests {
                         verification_status: "running".to_string(),
                         diff: String::new(),
                         changed_files: Vec::new(),
-                        prompt_tokens: 120,
-                        completion_tokens: 45,
+                        prompt_tokens: Some(120),
+                        completion_tokens: Some(45),
+                        total_tokens: None,
                         duration_ms: 820,
                     },
                     kernel::FanoutBranchSummary {
@@ -792,8 +855,9 @@ mod tests {
                         verification_status: "passed".to_string(),
                         diff: "diff --git a/a.txt b/a.txt\n".to_string(),
                         changed_files: vec!["a.txt".to_string()],
-                        prompt_tokens: 110,
-                        completion_tokens: 60,
+                        prompt_tokens: None,
+                        completion_tokens: None,
+                        total_tokens: None,
                         duration_ms: 640,
                     },
                 ],
@@ -808,6 +872,10 @@ mod tests {
             .expect("fanout exists");
         assert_eq!(fetched_by_conv.session_id, "fanout-v16-1");
         assert_eq!(fetched_by_conv.branches[1].changed_files, vec!["a.txt"]);
+        // v029: a reported count and "not reported" both survive the round trip.
+        let usage = |b: &kernel::FanoutBranchSummary| (b.prompt_tokens, b.completion_tokens, b.total_tokens);
+        assert_eq!(usage(&fetched_by_conv.branches[0]), (Some(120), Some(45), None));
+        assert_eq!(usage(&fetched_by_conv.branches[1]), (None, None, None));
 
         let recovered_fanouts = reopened
             .recover_interrupted_fanouts()

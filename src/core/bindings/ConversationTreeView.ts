@@ -2,6 +2,7 @@
 import type { Conversation } from "./Conversation";
 import type { InterruptedRunInfo } from "./InterruptedRunInfo";
 import type { MessageNode } from "./MessageNode";
+import type { StoredChatDraft } from "./StoredChatDraft";
 import type { TokenBudget } from "./TokenBudget";
 
-export type ConversationTreeView = { conversation: Conversation, nodes: Record<string, MessageNode>, activePath: Array<MessageNode>, budget: TokenBudget, interruptedRuns: Array<InterruptedRunInfo>, };
+export type ConversationTreeView = { draft: StoredChatDraft, conversation: Conversation, nodes: Record<string, MessageNode>, activePath: Array<MessageNode>, budget: TokenBudget, interruptedRuns: Array<InterruptedRunInfo>, };

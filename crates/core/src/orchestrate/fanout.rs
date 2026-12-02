@@ -349,8 +349,9 @@ impl FanoutController {
                             verification_status: "pending".to_string(),
                             diff: String::new(),
                             changed_files: Vec::new(),
-                            prompt_tokens: 0,
-                            completion_tokens: 0,
+                            prompt_tokens: None,
+                            completion_tokens: None,
+                            total_tokens: None,
                             duration_ms: 0,
                         });
                     }
@@ -542,15 +543,14 @@ impl FanoutController {
                     }
                 };
 
-                let (status, verification_status, reply, error, prompt_tokens, completion_tokens, duration_ms) =
+                let (status, verification_status, reply, error, usage, duration_ms) =
                     match exec_res {
                         Ok(out) if out.cancelled => (
                             "cancelled".to_string(),
                             "cancelled".to_string(),
                             out.content,
                             None,
-                            out.prompt_tokens,
-                            out.completion_tokens,
+                            out.reported_usage,
                             out.duration_ms,
                         ),
                         Ok(out) => {
@@ -565,8 +565,7 @@ impl FanoutController {
                                     } else {
                                         Some(parsed.conclusion)
                                     },
-                                    out.prompt_tokens,
-                                    out.completion_tokens,
+                                    out.reported_usage,
                                     out.duration_ms,
                                 ),
                                 Some(DelegateStatus::Incomplete) => (
@@ -574,8 +573,7 @@ impl FanoutController {
                                     ledger_verification_status,
                                     parsed.conclusion,
                                     None,
-                                    out.prompt_tokens,
-                                    out.completion_tokens,
+                                    out.reported_usage,
                                     out.duration_ms,
                                 ),
                                 Some(DelegateStatus::Cancelled) => (
@@ -583,8 +581,7 @@ impl FanoutController {
                                     "cancelled".to_string(),
                                     parsed.conclusion,
                                     None,
-                                    out.prompt_tokens,
-                                    out.completion_tokens,
+                                    out.reported_usage,
                                     out.duration_ms,
                                 ),
                                 Some(DelegateStatus::Completed) | None => (
@@ -592,8 +589,7 @@ impl FanoutController {
                                     ledger_verification_status,
                                     parsed.conclusion,
                                     None,
-                                    out.prompt_tokens,
-                                    out.completion_tokens,
+                                    out.reported_usage,
                                     out.duration_ms,
                                 ),
                             }
@@ -603,8 +599,7 @@ impl FanoutController {
                             "failed".to_string(),
                             String::new(),
                             Some(err.to_string()),
-                            0,
-                            0,
+                            kernel::GatewayReportedUsage::default(),
                             elapsed_ms,
                         ),
                     };
@@ -654,8 +649,9 @@ impl FanoutController {
                 b.error = error;
                 b.diff = diff;
                 b.changed_files = changed_files;
-                b.prompt_tokens = prompt_tokens;
-                b.completion_tokens = completion_tokens;
+                b.prompt_tokens = usage.prompt_tokens;
+                b.completion_tokens = usage.completion_tokens;
+                b.total_tokens = usage.total_tokens;
                 b.duration_ms = duration_ms;
 
                 if let Err(err) = runner_c.store.save_fanout_session(&sess) {

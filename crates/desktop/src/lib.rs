@@ -71,6 +71,7 @@ pub fn run() {
             bridge::compact_conversation,
             bridge::delete_conversation,
             bridge::get_conversation_tree,
+            bridge::save_conversation_draft,
             bridge::switch_branch,
             bridge::fork_conversation,
             bridge::set_message_muted,

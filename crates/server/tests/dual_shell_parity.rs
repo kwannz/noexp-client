@@ -270,7 +270,7 @@ impl ShellDriver {
                 if resp.status == 200 {
                     Ok(serde_json::from_str(&resp.body).expect("parse 200 JSON"))
                 } else {
-                    Err(resp.body)
+                    Err(format!("HTTP {}: {}", resp.status, resp.body))
                 }
             }
         }
@@ -434,6 +434,20 @@ async fn run_parity_suite(shell: &ShellDriver) -> ParitySnapshot {
     )
     .expect("parse Conversation");
 
+    // Chat draft: saved with a revision, a retry of the same text is idempotent, and a
+    // stale revision is rejected (HTTP 409 on the server shell).
+    let save = |text: &str, expected_revision| Command::SaveConversationDraft {
+        conversation_id: conv.id.clone(), text: text.to_owned(), expected_revision,
+    };
+    let saved_draft = shell.invoke(save("Unsent local notes", 0)).await.expect("save draft");
+    assert_eq!(saved_draft, json!({ "text": "Unsent local notes", "revision": 1 }));
+    assert_eq!(shell.invoke(save("Unsent local notes", 0)).await.expect("retry save"), saved_draft);
+    let stale = shell.invoke(save("Stale edit", 0)).await.expect_err("reject conflicting edit");
+    assert!(stale.contains("STO-409"), "{stale}");
+    if matches!(shell, ShellDriver::Http { .. }) {
+        assert!(stale.starts_with("HTTP 409"), "{stale}");
+    }
+
     let events_handle = shell.subscribe_events().await;
     let started: RunStartedResponse = serde_json::from_value(
         shell
@@ -486,6 +500,7 @@ async fn run_parity_suite(shell: &ShellDriver) -> ParitySnapshot {
             .expect("get_conversation_tree"),
     )
     .expect("parse tree");
+    assert_eq!(serde_json::to_value(&tree.draft).expect("draft"), saved_draft);
     let persisted_assistant_content = tree
         .active_path
         .get(1)

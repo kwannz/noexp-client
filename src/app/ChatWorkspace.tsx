@@ -8,6 +8,7 @@ import { Composer } from "@/features/chat/Composer";
 import { MessageQueueBar } from "@/features/chat/MessageQueueBar";
 import { UsageMeter } from "@/features/chat/UsageMeter";
 import { selectChatDraft, useChatStore } from "@/features/chat/store";
+import { useDraftPersistence } from "@/features/chat/useDraftPersistence";
 import { AskBanner } from "@/app/SplitWorkspace";
 import { useQueueState } from "@/app/useQueueState";
 import type { useWorkspaceActions } from "@/app/useWorkspaceActions";
@@ -61,6 +62,10 @@ export function ChatWorkspace({
   const send = (text?: string, clearDraftOnSuccess = false) => actions.handleSend(text, { conversationId, clearDraftOnSuccess });
 
   const { t } = useI18n();
+  useDraftPersistence(conversationId, {
+    onReplacedOtherEdit: () => showToast(t("chat.draftReplacedElsewhere")),
+    onSaveFailed: (err) => showToast(t("chat.draftSaveFailed"), "error", { err }),
+  });
   const ownerApprovals = approvals.filter((item) => item.conversationId === conversationId);
   const quiet = tree && run.harnessPhase === "idle" && !ownerApprovals.length && !tree.interruptedRuns.length && !workflowPlanSlot;
   const emptyView = welcomeActions ? "examples" : quiet ? (tree.conversation.parentConversationId ? "side" : "main") : null;

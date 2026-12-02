@@ -43,6 +43,7 @@ impl TreeEngine {
         let interrupted_runs = self.store.list_interrupted_runs(conversation_id)?;
 
         Ok(ConversationTreeView {
+            draft: self.store.conversation_draft(conversation_id)?,
             conversation,
             nodes,
             active_path,

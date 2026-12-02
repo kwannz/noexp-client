@@ -1,3 +1,4 @@
+mod chat_drafts;
 mod compaction;
 mod conversations;
 mod fanout;

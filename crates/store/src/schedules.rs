@@ -52,6 +52,12 @@ impl SqliteStore {
                 "Schedule job name and prompt cannot be empty".to_string(),
             ));
         }
+        let model = job.model.as_deref().map(str::trim);
+        if model.is_some_and(|selected| selected != kernel::DEFAULT_MODEL_ID) {
+            return Err(AppError::InvalidInput(format!(
+                "Scheduled jobs support only {}", kernel::DEFAULT_MODEL_ID
+            )));
+        }
         if job.timeout_secs == Some(0) {
             return Err(AppError::InvalidInput(
                 "Schedule job timeout_secs must be at least 1 second".to_string(),
@@ -96,7 +102,7 @@ impl SqliteStore {
                 job.skill_id.as_deref(),
                 job.role_id.as_deref(),
                 job.conversation_id.as_deref(),
-                job.model.as_deref(),
+                model,
                 trigger_json,
                 if job.enabled { 1 } else { 0 },
                 tags_json,

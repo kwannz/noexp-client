@@ -122,6 +122,8 @@ export function insertSendPlaceholderNodes(
       return prev;
     }
     base = {
+      // A tree is only built here for a chat that has not loaded one yet: a new chat, with no saved draft.
+      draft: { text: "", revision: 0 },
       conversation,
       nodes: {},
       activePath: [],

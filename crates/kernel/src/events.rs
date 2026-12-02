@@ -195,6 +195,7 @@ pub enum Command {
     #[serde(rename_all = "camelCase")] CompactConversation { conversation_id: String },
     #[serde(rename_all = "camelCase")] DeleteConversation { conversation_id: String },
     #[serde(rename_all = "camelCase")] GetConversationTree { conversation_id: String },
+    #[serde(rename_all = "camelCase")] SaveConversationDraft { conversation_id: String, text: String, expected_revision: u32 },
     #[serde(rename_all = "camelCase")] SwitchBranch { conversation_id: String, parent_id: String, child_id: String },
     #[serde(rename_all = "camelCase")] ForkConversation { conversation_id: String, #[serde(default)] #[ts(optional = nullable)] from_message_id: Option<String> },
     #[serde(rename_all = "camelCase")] SetMessageMuted { conversation_id: String, message_id: String, muted: bool },

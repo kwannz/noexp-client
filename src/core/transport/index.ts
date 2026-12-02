@@ -31,6 +31,7 @@ import type {
   SshConfigAlias,
   SshExecResult,
   SshHostSummary,
+  StoredChatDraft,
   TokenBudget,
   UserGuardRule,
 } from "@/core/bindings";
@@ -262,6 +263,10 @@ export const ipc = {
       cmd: "get_conversation_tree",
       args: { conversationId },
     });
+  },
+
+  async saveConversationDraft(params: Args<"save_conversation_draft">): Promise<StoredChatDraft> {
+    return callCommand<StoredChatDraft>({ cmd: "save_conversation_draft", args: params });
   },
 
   async switchBranch(params: Args<"switch_branch">): Promise<ConversationTreeView> {

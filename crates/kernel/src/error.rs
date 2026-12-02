@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize, Serializer};
 use thiserror::Error;
 use ts_rs::TS;
 
+pub const DRAFT_REVISION_CONFLICT: &str = "STO-409";
 pub type AppResult<T> = Result<T, AppError>;
 
 /// Rewrites Windows `\` separators to `/` so a path reads and compares the same on Win/Unix.

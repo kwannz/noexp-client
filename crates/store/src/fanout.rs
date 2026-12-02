@@ -10,16 +10,6 @@ use crate::sqlite::SqliteStore;
 use crate::json_column::decode_strict;
 use crate::DbResultExt;
 
-fn parse_u32_col(raw: i64) -> u32 {
-    if raw <= 0 {
-        return 0;
-    }
-    match u32::try_from(raw) {
-        Ok(v) => v,
-        Err(_) => u32::MAX,
-    }
-}
-
 fn parse_u64_col(raw: i64) -> u64 {
     if raw <= 0 {
         return 0;
@@ -34,8 +24,7 @@ fn load_fanout_branches(conn: &Connection, session_id: &str) -> AppResult<Vec<Fa
     let mut stmt = conn
         .prepare(
             "SELECT branch_id, model_id, branch_name, worktree_path, status, reply, error,
-                    verification_status, diff, changed_files_json, prompt_tokens,
-                    completion_tokens, duration_ms
+                    verification_status, diff, changed_files_json, reported_usage_json, duration_ms
              FROM fanout_branches
              WHERE session_id = ?1
              ORDER BY position ASC, branch_id ASC",
@@ -44,9 +33,8 @@ fn load_fanout_branches(conn: &Connection, session_id: &str) -> AppResult<Vec<Fa
     let rows = stmt
         .query_map(params![session_id], |row| {
             let changed_json: String = row.get(9)?;
-            let prompt_tokens: i64 = row.get(10)?;
-            let completion_tokens: i64 = row.get(11)?;
-            let duration_ms: i64 = row.get(12)?;
+            let usage_json: Option<String> = row.get(10)?;
+            let duration_ms: i64 = row.get(11)?;
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
@@ -58,8 +46,7 @@ fn load_fanout_branches(conn: &Connection, session_id: &str) -> AppResult<Vec<Fa
                 row.get::<_, String>(7)?,
                 row.get::<_, String>(8)?,
                 changed_json,
-                prompt_tokens,
-                completion_tokens,
+                usage_json,
                 duration_ms,
             ))
         })
@@ -78,14 +65,19 @@ fn load_fanout_branches(conn: &Connection, session_id: &str) -> AppResult<Vec<Fa
             verification_status,
             diff,
             changed_json,
-            prompt_tokens,
-            completion_tokens,
+            usage_json,
             duration_ms,
         ) = item.db()?;
         let changed_files: Vec<String> = decode_strict(
             &changed_json,
             &format!("fanout_branches.changed_files_json for branch '{branch_id}'"),
         )?;
+        // Rows written before v029 have no reported usage: the old counters could not
+        // tell "the gateway reported 0" from "the gateway reported nothing".
+        let usage: Option<kernel::TokenUsage> = usage_json
+            .as_deref()
+            .map(|raw| decode_strict(raw, &format!("fanout_branches.reported_usage_json for branch '{branch_id}'")))
+            .transpose()?;
         branches.push(FanoutBranchSummary {
             branch_id,
             model_id,
@@ -97,8 +89,9 @@ fn load_fanout_branches(conn: &Connection, session_id: &str) -> AppResult<Vec<Fa
             verification_status,
             diff,
             changed_files,
-            prompt_tokens: parse_u32_col(prompt_tokens),
-            completion_tokens: parse_u32_col(completion_tokens),
+            prompt_tokens: usage.as_ref().and_then(|u| u.prompt_tokens),
+            completion_tokens: usage.as_ref().and_then(|u| u.completion_tokens),
+            total_tokens: usage.as_ref().and_then(|u| u.total_tokens),
             duration_ms: parse_u64_col(duration_ms),
         });
     }
@@ -240,12 +233,18 @@ impl SqliteStore {
                 Ok(v) => v,
                 Err(_) => i64::MAX,
             };
+            let usage_json = serde_json::to_string(&kernel::TokenUsage {
+                prompt_tokens: branch.prompt_tokens,
+                completion_tokens: branch.completion_tokens,
+                total_tokens: branch.total_tokens,
+                cost_usd: None,
+            })?;
             tx.execute(
                 "INSERT INTO fanout_branches (
                     branch_id, session_id, position, model_id, branch_name, worktree_path,
                     status, reply, error, verification_status, diff, changed_files_json,
-                    prompt_tokens, completion_tokens, duration_ms, updated_at
-                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+                    reported_usage_json, duration_ms, updated_at
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
                 ON CONFLICT(branch_id) DO UPDATE SET
                     position = excluded.position,
                     model_id = excluded.model_id,
@@ -257,8 +256,7 @@ impl SqliteStore {
                     verification_status = excluded.verification_status,
                     diff = excluded.diff,
                     changed_files_json = excluded.changed_files_json,
-                    prompt_tokens = excluded.prompt_tokens,
-                    completion_tokens = excluded.completion_tokens,
+                    reported_usage_json = excluded.reported_usage_json,
                     duration_ms = excluded.duration_ms,
                     updated_at = excluded.updated_at",
                 params![
@@ -274,8 +272,7 @@ impl SqliteStore {
                     branch.verification_status,
                     branch.diff,
                     changed_json,
-                    i64::from(branch.prompt_tokens),
-                    i64::from(branch.completion_tokens),
+                    usage_json,
                     dur_i64,
                     updated_at,
                 ],

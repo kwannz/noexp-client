@@ -434,6 +434,7 @@ pub(crate) fn app_error_response(err: AppError) -> Response {
         AppError::InvalidInput(_) => StatusCode::BAD_REQUEST,
         AppError::ApprovalRejected(_) => StatusCode::FORBIDDEN,
         AppError::Cancelled(_) => StatusCode::CONFLICT,
+        AppError::Coded { code, .. } if code == kernel::error::DRAFT_REVISION_CONFLICT => StatusCode::CONFLICT,
         AppError::Gateway(_) | AppError::Browser(_) | AppError::Ssh(_) => StatusCode::BAD_GATEWAY,
         AppError::Coded { class: kernel::ErrorClass::UserFixable, .. } => StatusCode::BAD_REQUEST,
         AppError::Coded { class: kernel::ErrorClass::Transient, .. } => StatusCode::BAD_GATEWAY,

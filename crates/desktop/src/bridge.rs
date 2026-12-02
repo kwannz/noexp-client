@@ -201,6 +201,17 @@ pub async fn get_conversation_tree(
 }
 
 #[tauri::command]
+pub async fn save_conversation_draft(
+    app: AppHandle,
+    state: State<'_, AppContext>,
+    conversation_id: String,
+    text: String,
+    expected_revision: u32,
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::SaveConversationDraft { conversation_id, text, expected_revision }).await
+}
+
+#[tauri::command]
 pub async fn switch_branch(
     app: AppHandle,
     state: State<'_, AppContext>,

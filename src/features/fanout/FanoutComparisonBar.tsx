@@ -33,6 +33,14 @@ interface DiffLine {
   text: string;
 }
 
+/** Gateway-reported total for a branch, or null when the gateway did not report it. */
+function branchTokenTotal(branch: FanoutBranchSummary): number | null {
+  if (branch.totalTokens != null) return branch.totalTokens;
+  return branch.promptTokens != null && branch.completionTokens != null
+    ? branch.promptTokens + branch.completionTokens
+    : null;
+}
+
 function classifyDiffLines(rawDiff: string): DiffLine[] {
   if (!rawDiff.trim()) return [];
   return rawDiff.split("\n").map((line) => {
@@ -213,9 +221,7 @@ export function FanoutComparisonBar({
     }
   };
 
-  const totalTokens = activeBranch
-    ? activeBranch.promptTokens + activeBranch.completionTokens
-    : 0;
+  const totalTokens = activeBranch ? branchTokenTotal(activeBranch) : null;
 
   return (
     <section
@@ -286,7 +292,7 @@ export function FanoutComparisonBar({
       >
         {session.branches.map((branch, index) => {
           const isSelected = branch.branchId === activeBranch?.branchId;
-          const branchTokens = branch.promptTokens + branch.completionTokens;
+          const branchTokens = branchTokenTotal(branch);
           return (
             <button
               key={branch.branchId}
@@ -316,7 +322,7 @@ export function FanoutComparisonBar({
                 {formatDuration(branch.durationMs)}
               </span>
               <span className="text-[10.5px] text-ink-muted">
-                {branchTokens > 0
+                {branchTokens != null
                   ? t("fanout.tokensLabel", { tokens: branchTokens })
                   : t("fanout.tokensUnavailable")}
               </span>
@@ -391,7 +397,7 @@ export function FanoutComparisonBar({
                 </Badge>
                 <span>{formatDuration(activeBranch.durationMs)}</span>
                 <span>
-                  {totalTokens > 0
+                  {totalTokens != null
                     ? t("fanout.tokensLabel", { tokens: totalTokens })
                     : t("fanout.tokensUnavailable")}
                 </span>

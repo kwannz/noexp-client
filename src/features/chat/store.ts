@@ -6,6 +6,7 @@ import type {
   ConversationTreeView,
   GlobalConfig,
   ReasoningEffort,
+  StoredChatDraft,
 } from "@/core/bindings";
 import { isGatewayConfigured } from "@/core/transport";
 
@@ -66,11 +67,13 @@ export interface ConversationDraft {
   enhancedSnapshot: EnhancedPromptSnapshot | null;
   enhancing: boolean;
   scrollSignal: number;
+  /** Last draft the database acknowledged; null until the conversation tree has loaded. */
+  persisted: StoredChatDraft | null;
 }
 
 const emptyDraft: ConversationDraft = {
   text: "", attachments: [], enableBrowser: false, reasoningEffort: null,
-  stashedDraft: null, enhancedSnapshot: null, enhancing: false, scrollSignal: 0,
+  stashedDraft: null, enhancedSnapshot: null, enhancing: false, scrollSignal: 0, persisted: null,
 };
 
 export function selectChatDraft(state: ChatStoreState, id: string | null) {

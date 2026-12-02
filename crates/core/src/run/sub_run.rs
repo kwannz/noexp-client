@@ -89,18 +89,17 @@ pub struct SubRunOutcome {
     pub merge_conflict_files: Vec<String>,
     pub owned_worktree: Option<OwnedWorktreeHandle>,
     pub tool_calls_executed: u32,
-    pub prompt_tokens: u32,
-    pub completion_tokens: u32,
+    /// Usage exactly as the gateway reported it; `None` fields were not reported.
+    pub reported_usage: kernel::GatewayReportedUsage,
     pub duration_ms: u64,
 }
 
 impl SubRunOutcome {
     fn finished(run_id: String, role: BuiltInRole, content: String, cancelled: bool, produced_refs: Vec<String>, tool_calls_executed: u32, started: Instant) -> Self {
-        Self { run_id, role, content, cancelled, produced_refs, merge_conflict_files: Vec::new(), owned_worktree: None, tool_calls_executed, prompt_tokens: 0, completion_tokens: 0, duration_ms: started.elapsed().as_millis() as u64 }
+        Self { run_id, role, content, cancelled, produced_refs, merge_conflict_files: Vec::new(), owned_worktree: None, tool_calls_executed, reported_usage: kernel::GatewayReportedUsage::default(), duration_ms: started.elapsed().as_millis() as u64 }
     }
     fn with_usage(mut self, usage: kernel::GatewayReportedUsage) -> Self {
-        if let Some(p) = usage.prompt_tokens { self.prompt_tokens = p; }
-        if let Some(c) = usage.completion_tokens { self.completion_tokens = c; }
+        self.reported_usage = usage;
         self
     }
 }

@@ -142,6 +142,7 @@ command_table! {
     direct "compact_conversation", CompactConversation { conversation_id } => |ctx| ctx.compact_conversation(&conversation_id).await?;
     direct "delete_conversation", DeleteConversation { conversation_id } => |ctx| ctx.delete_conversation(&conversation_id).await?;
     blocking "get_conversation_tree", GetConversationTree { conversation_id } => |ctx| ctx.get_conversation_tree(&conversation_id)?;
+    blocking "save_conversation_draft", SaveConversationDraft { conversation_id, text, expected_revision } => |ctx| ctx.store.save_conversation_draft(&conversation_id, &text, expected_revision)?;
     blocking "switch_branch", SwitchBranch { conversation_id, parent_id, child_id } => |ctx| ctx.switch_branch(&conversation_id, &parent_id, &child_id)?;
     blocking "fork_conversation", ForkConversation { conversation_id, from_message_id } => |ctx| ctx.fork_conversation(&conversation_id, from_message_id.as_deref())?;
     direct "set_message_muted", SetMessageMuted { conversation_id, message_id, muted } => |ctx| ctx.set_message_muted(&conversation_id, &message_id, muted)?;

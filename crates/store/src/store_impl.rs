@@ -163,6 +163,10 @@ impl Store for SqliteStore {
         SqliteStore::set_message_muted(self, conversation_id, message_id, muted)
     }
 
+    fn save_conversation_draft(&self, conversation_id: &str, text: &str, expected_revision: u32) -> AppResult<kernel::StoredChatDraft> {
+        self.save_draft(conversation_id, text, expected_revision)
+    }
+
     fn get_tree_view(&self, conversation_id: &str) -> AppResult<ConversationTreeView> {
         TreeEngine::new(self.clone()).get_tree_view(conversation_id)
     }

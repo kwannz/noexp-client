@@ -69,6 +69,7 @@ pub trait Store: Send + Sync {
     fn set_active_child(&self, conversation_id: &str, parent_id: &str, child_id: &str) -> AppResult<()>;
     fn delete_message_node(&self, message_id: &str) -> AppResult<bool>;
     fn set_message_muted(&self, conversation_id: &str, message_id: &str, muted: bool) -> AppResult<MessageNode>;
+    fn save_conversation_draft(&self, conversation_id: &str, text: &str, expected_revision: u32) -> AppResult<crate::StoredChatDraft>;
     fn get_tree_view(&self, conversation_id: &str) -> AppResult<ConversationTreeView>;
     fn get_active_path(&self, conversation_id: &str) -> AppResult<Vec<MessageNode>>;
     #[allow(clippy::too_many_arguments)]
