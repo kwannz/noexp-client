@@ -20,7 +20,4 @@ export type CommandParams<
  * Dispatches one command. `command` is checked against the binding's
  * discriminated union, so `cmd` and its `args` keys must match it.
  */
-export type CommandInvoker = <T>(
-  command: Command,
-  tauriArgs?: Record<string, unknown>,
-) => Promise<T>;
+export type CommandInvoker = <T>(command: Command) => Promise<T>;

@@ -74,3 +74,46 @@ test("GOV-021: transport wrappers take their argument types from the generated C
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("GOV-031: desktop invoke and HTTP receive the one binding-typed argument object", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "noexp-transport-args-"));
+  const harnessPath = path.join(tmpDir, "transport-command-args.ts");
+  const typesImport = toImport("src", "core", "transport", "types.ts");
+  const queueImport = toImport("src", "core", "transport", "queueCommands.ts");
+
+  try {
+    fs.writeFileSync(
+      harnessPath,
+      [
+        `import type { CommandInvoker } from "${typesImport}";`,
+        `import { createQueueTransport } from "${queueImport}";`,
+        ``,
+        `declare const callCommand: CommandInvoker;`,
+        `export const queue = createQueueTransport(callCommand);`,
+        `export const ok = callCommand({ cmd: "list_queued_messages", args: { conversationId: "c1" } });`,
+        `// @ts-expect-error the invoker has no second, desktop-only argument encoding`,
+        `export const twoEncodings = callCommand({ cmd: "list_queued_messages", args: { conversationId: "c1" } }, { conversation_id: "c1" });`,
+      ].join("\n"),
+    );
+
+    const program = ts.createProgram([harnessPath], {
+      strict: true,
+      noEmit: true,
+      skipLibCheck: true,
+      allowImportingTsExtensions: true,
+      moduleResolution: ts.ModuleResolutionKind.Bundler,
+      target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.ESNext,
+      lib: ["lib.es2022.d.ts", "lib.dom.d.ts", "lib.dom.iterable.d.ts"],
+      baseUrl: ROOT,
+      paths: { "@/*": ["src/*"] },
+    });
+    const diagnostics = ts
+      .getPreEmitDiagnostics(program)
+      .filter((d) => d.file && !d.file.fileName.includes("node_modules"))
+      .map((d) => `${d.file.fileName}: ${ts.flattenDiagnosticMessageText(d.messageText, "\n")}`);
+    assert.deepEqual(diagnostics, [], `Transport argument encoding check failed:\n${diagnostics.join("\n")}`);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

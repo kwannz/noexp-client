@@ -109,15 +109,10 @@ export function getPreviewSandboxUrl(env?: {
 
 const httpClient = createHttpShellClient();
 
-const callCommand: CommandInvoker = async <T>(
-  command: Command,
-  tauriArgs?: Record<string, unknown>,
-): Promise<T> => {
+const callCommand: CommandInvoker = async <T>(command: Command): Promise<T> => {
   if (isTauriRuntime()) {
-    const args =
-      tauriArgs ?? ("args" in command ? (command.args as Record<string, unknown>) : undefined);
-    return args !== undefined
-      ? invoke<T>(command.cmd, args)
+    return "args" in command
+      ? invoke<T>(command.cmd, command.args as Record<string, unknown>)
       : invoke<T>(command.cmd);
   }
   return httpClient.sendCommand<T>(command);
@@ -197,14 +192,17 @@ export const ipc = {
     const title = params.title ?? null;
     const model = params.model ?? null;
     const skillId = params.skillId ?? null;
-    // Desktop Tauri bridge takes `model`, while unified HTTP Command expects `activeModel`.
-    return callCommand<Conversation>(
-      {
-        cmd: "create_conversation",
-        args: { title, activeModel: model, skillId },
-      },
-      { title, model, skillId },
-    );
+    // The desktop `create_conversation` command still names its parameter
+    // `model` rather than the binding's `activeModel`; until that Rust
+    // parameter is renamed, this is the one command whose desktop arguments
+    // differ from `command.args`.
+    if (isTauriRuntime()) {
+      return invoke<Conversation>("create_conversation", { title, model, skillId });
+    }
+    return callCommand<Conversation>({
+      cmd: "create_conversation",
+      args: { title, activeModel: model, skillId },
+    });
   },
 
   async renameConversation(
