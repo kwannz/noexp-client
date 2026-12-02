@@ -14,7 +14,6 @@ import { logWarn } from "@/core/log";
 export type Locale = "en" | "zh-CN" | "zh-TW";
 
 const LOCALE_STORAGE_KEY = "noexp-locale";
-const LEGACY_LOCALE_STORAGE_KEY = "prism-locale";
 
 export interface LocaleOption {
   code: Locale;
@@ -72,11 +71,6 @@ export function detectInitialLocale(): Locale {
     try {
       const stored = window.localStorage.getItem(LOCALE_STORAGE_KEY);
       if (isLocale(stored)) return stored;
-      const legacy = window.localStorage.getItem(LEGACY_LOCALE_STORAGE_KEY);
-      if (isLocale(legacy)) {
-        window.localStorage.setItem(LOCALE_STORAGE_KEY, legacy);
-        return legacy;
-      }
     } catch (err) {
       logWarn("i18n", "read_stored_locale_failed", err);
     }

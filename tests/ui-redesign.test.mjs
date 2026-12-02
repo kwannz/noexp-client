@@ -54,20 +54,20 @@ function render(component, props, initialLocale = "en") {
 }
 
 test("[UI-Redesign-1] theme and palette setters persist independent choices and recover invalid preferences", (ctx) => {
-  const storage = useLocalSettings(ctx, { "prism-theme": "dark", "noexp-theme-preset": "invalid" });
+  const storage = useLocalSettings(ctx, { "noexp-theme": "dark", "noexp-theme-preset": "invalid" });
   let current;
   function ThemeView() {
     current = ui.useTheme();
     return h("output", null, [current.theme, current.resolvedTheme, current.preset].join(" / "));
   }
   assert.match(renderToStaticMarkup(h(ThemeView)), />dark \/ dark \/ warm</);
-  assert.equal(storage.getItem("noexp-theme"), "dark");
   current.setPreset("orchid");
   current.setTheme("light");
   assert.match(renderToStaticMarkup(h(ThemeView)), />light \/ light \/ orchid</);
   current.setPreset("codex");
   assert.match(renderToStaticMarkup(h(ThemeView)), />light \/ light \/ codex</);
-  assert.equal(storage.getItem("prism-theme"), "light");
+  assert.equal(storage.getItem("noexp-theme"), "light");
+  assert.equal(storage.getItem("noexp-theme-preset"), "codex");
 });
 
 test("[UI-Redesign-2] the actual pre-paint script selects a theme before React and matches the Tauri script-src hash", async () => {
@@ -78,8 +78,8 @@ test("[UI-Redesign-2] the actual pre-paint script selects a theme before React a
   const match = /<script>([\s\S]*?)<\/script>/.exec(html);
   assert.ok(match);
   for (const { stored, systemDark, expected, preset } of [
-    { stored: { "noexp-theme": "light", "prism-theme": "dark", "noexp-theme-preset": "codex" }, systemDark: true, expected: "light", preset: "codex" },
-    { stored: { "prism-theme": "dark", "noexp-theme-preset": "orchid" }, systemDark: false, expected: "dark", preset: "orchid" },
+    { stored: { "noexp-theme": "light", "noexp-theme-preset": "codex" }, systemDark: true, expected: "light", preset: "codex" },
+    { stored: { "noexp-theme": "dark", "noexp-theme-preset": "orchid" }, systemDark: false, expected: "dark", preset: "orchid" },
     { stored: { "noexp-theme": "system", "noexp-theme-preset": "invalid" }, systemDark: false, expected: "light", preset: "warm" },
   ]) {
     const classes = new Set();

@@ -13,7 +13,6 @@ export const THEME_PRESETS: readonly ThemePreset[] = [
 ] as const;
 
 const STORAGE_KEY = "noexp-theme";
-const LEGACY_STORAGE_KEY = "prism-theme";
 const PRESET_STORAGE_KEY = "noexp-theme-preset";
 
 function getSystemDark(): boolean {
@@ -30,18 +29,13 @@ function normalizeThemePreset(value: unknown): ThemePreset {
   return "warm";
 }
 
-export function readStoredPreference(): ThemePreference {
+function readStoredPreference(): ThemePreference {
   if (typeof window === "undefined" || typeof localStorage === "undefined") {
     return "system";
   }
   try {
     const val = localStorage.getItem(STORAGE_KEY);
     if (val === "light" || val === "dark" || val === "system") return val;
-    const legacy = localStorage.getItem(LEGACY_STORAGE_KEY);
-    if (legacy === "light" || legacy === "dark" || legacy === "system") {
-      localStorage.setItem(STORAGE_KEY, legacy);
-      return legacy;
-    }
   } catch (err) {
     logWarn("theme", "read_preference_failed", err);
   }
@@ -114,7 +108,6 @@ export function useTheme() {
     if (typeof localStorage === "undefined") return;
     try {
       localStorage.setItem(STORAGE_KEY, next);
-      localStorage.setItem(LEGACY_STORAGE_KEY, next);
     } catch (err) {
       logWarn("theme", "persist_preference_failed", err);
     }
