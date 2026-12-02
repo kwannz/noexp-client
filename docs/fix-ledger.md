@@ -566,3 +566,8 @@ AUTH-OPEN-01 删除 Web 解锁后，几处测试名与变量仍写着一次性�
 
 FLAKY-FANOUT-01 验证时，全量 Node 三次中一次（316/318）失败于 `tests/side-chat-real.test.mjs` 的 "an explicit side return enters its parent's queue before the original send acknowledgement arrives"，单独运行 20/20 通过。待查是否为测试等待条件依赖时序，或回传排队与发送确认之间存在产品竞态；修复前不计为回归，不放宽超时。
 
+<a id="ctx-design-01"></a>
+
+### CTX-DESIGN-01：上下文管理调研与设计提案（D10，待批准）
+
+用户决定 D10 第二部分要求参照 pi agent 或 opencode 解决上下文管理。本项只做调研和设计，未改产品代码；提案写在 [ADR-018](integration-progress.md#adr-018)，状态为待用户批准。读代码确认的问题：一次运行内部的工具循环从不检查上下文用量；二级“工具输出裁剪”在真实会话中永远不会生效（工具结果不保存为消息节点，下一回合也看不到）；`rolling_summary` 没有写入方；有效上下文计算有三份重复；校准系数拿整次运行累加的 `prompt_tokens` 对比单次请求的估算，工具调用多的运行会把系数推高；易变块插在历史之前，破坏前缀缓存；基准 G1/G3/F5 因为 1,050,000 的窗口下填充只占约 10%，从未触发压缩而一直跳过。提案的分阶段编号为 CTX-DEAD-01、CTX-DUP-01、CTX-ACCT-01、CTX-TRIG-01、CTX-OVF-01、CTX-ITEMS-01、CTX-PRUNE-01、CTX-SUM-01、CTX-CACHE-01、CTX-UX-01、CTX-BENCH-01，批准后再登记。纯文档，没有行为变化，不需要失败测试；真机验收不适用。
