@@ -45,9 +45,6 @@ import {
   type DrawerToolProps,
 } from "@/app/toolDrawers";
 
-/** Capability groups of the information architecture (UI-04). */
-export type ToolGroup = "workspace" | "run" | "memory" | "system";
-
 /** Where a tool's single entry lives. */
 export type ToolEntry = "tools-menu" | "system-menu" | "topnav-button" | "tool-area";
 
@@ -61,7 +58,6 @@ export interface ToolShortcut {
 interface ToolBase {
   labelKey: TranslationKey;
   icon: LucideIcon;
-  group: ToolGroup;
   shortcut?: ToolShortcut;
 }
 
@@ -92,31 +88,31 @@ const activeConversationId = () => useShellStore.getState().mainSelection.id;
 
 const TOOL_REGISTRY: readonly ToolDefinition[] = [
   // Right tool area (ADR-010: the single right-hand tool area), in tab order.
-  { id: "files", opens: "tool-area", entry: "tool-area", group: "workspace", labelKey: "files.tab", icon: FolderOpen },
-  { id: "diff", opens: "tool-area", entry: "tool-area", group: "workspace", labelKey: "nav.diffTab", icon: FileDiff },
-  { id: "preview", opens: "tool-area", entry: "tool-area", group: "workspace", labelKey: "studio.title", icon: Sparkles },
-  { id: "browser", opens: "tool-area", entry: "tool-area", group: "workspace", labelKey: "browser.tabName", icon: Globe },
-  { id: "terminal", opens: "tool-area", entry: "tool-area", group: "workspace", labelKey: "nav.terminalShort", icon: Terminal },
-  { id: "desktop", opens: "tool-area", entry: "tool-area", group: "workspace", labelKey: "computer.tabTitle", icon: Monitor, desktopOnly: true },
-  { id: "review", opens: "tool-area", entry: "tool-area", group: "run", labelKey: "review.tabTitle", icon: GitPullRequest },
+  { id: "files", opens: "tool-area", entry: "tool-area", labelKey: "files.tab", icon: FolderOpen },
+  { id: "diff", opens: "tool-area", entry: "tool-area", labelKey: "nav.diffTab", icon: FileDiff },
+  { id: "preview", opens: "tool-area", entry: "tool-area", labelKey: "studio.title", icon: Sparkles },
+  { id: "browser", opens: "tool-area", entry: "tool-area", labelKey: "browser.tabName", icon: Globe },
+  { id: "terminal", opens: "tool-area", entry: "tool-area", labelKey: "nav.terminalShort", icon: Terminal },
+  { id: "desktop", opens: "tool-area", entry: "tool-area", labelKey: "computer.tabTitle", icon: Monitor, desktopOnly: true },
+  { id: "review", opens: "tool-area", entry: "tool-area", labelKey: "review.tabTitle", icon: GitPullRequest },
   // Drawers.
   {
-    id: "skills", opens: "drawer", entry: "tools-menu", group: "workspace", labelKey: "nav.skillsTooltip", icon: BookOpen,
+    id: "skills", opens: "drawer", entry: "tools-menu", labelKey: "nav.skillsTooltip", icon: BookOpen,
     component: SkillsTool, onEntry: () => useShellStore.getState().setSkillsOwner(activeConversationId()),
   },
-  { id: "memory", opens: "drawer", entry: "tools-menu", group: "memory", labelKey: "nav.memoryTooltip", icon: Brain, component: MemoryTool },
-  { id: "plugins", opens: "drawer", entry: "tools-menu", group: "system", labelKey: "nav.pluginsTooltip", icon: Plug, component: PluginsTool },
-  { id: "tasks", opens: "drawer", entry: "topnav-button", group: "run", labelKey: "nav.tasksTooltip", icon: ListTodo, component: TasksHubDrawer },
-  { id: "budget", opens: "drawer", entry: "topnav-button", group: "memory", labelKey: "nav.contextEmptyTooltip", icon: Gauge, component: BudgetTool },
+  { id: "memory", opens: "drawer", entry: "tools-menu", labelKey: "nav.memoryTooltip", icon: Brain, component: MemoryTool },
+  { id: "plugins", opens: "drawer", entry: "tools-menu", labelKey: "nav.pluginsTooltip", icon: Plug, component: PluginsTool },
+  { id: "tasks", opens: "drawer", entry: "topnav-button", labelKey: "nav.tasksTooltip", icon: ListTodo, component: TasksHubDrawer },
+  { id: "budget", opens: "drawer", entry: "topnav-button", labelKey: "nav.contextEmptyTooltip", icon: Gauge, component: BudgetTool },
   {
-    id: "diagnostics", opens: "drawer", entry: "system-menu", group: "run", labelKey: "nav.diagnosticsTooltip", icon: Activity,
+    id: "diagnostics", opens: "drawer", entry: "system-menu", labelKey: "nav.diagnosticsTooltip", icon: Activity,
     component: DiagnosticsHubDrawer,
     onEntry: () => inspectRun(getActiveRunIdForConversation(activeConversationId())),
   },
-  { id: "rules", opens: "drawer", entry: "system-menu", group: "system", labelKey: "nav.rulesItem", icon: Shield, component: RulesTool },
-  { id: "roles", opens: "drawer", entry: "system-menu", group: "system", labelKey: "nav.rolesItem", icon: Bot, component: RolesTool },
+  { id: "rules", opens: "drawer", entry: "system-menu", labelKey: "nav.rulesItem", icon: Shield, component: RulesTool },
+  { id: "roles", opens: "drawer", entry: "system-menu", labelKey: "nav.rolesItem", icon: Bot, component: RolesTool },
   {
-    id: "settings", opens: "drawer", entry: "topnav-button", group: "system", labelKey: "nav.settingsTooltip", icon: Settings2,
+    id: "settings", opens: "drawer", entry: "topnav-button", labelKey: "nav.settingsTooltip", icon: Settings2,
     component: SettingsTool, shortcut: { key: ",", mac: "⌘,", other: "Ctrl+," },
     requestClose: requestSettingsClose,
     afterClose: () => useChatStore.getState().clearPendingGatewaySends(),
