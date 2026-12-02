@@ -12,7 +12,7 @@ Embedded memory recall keeps its context deadline when the palace index is busy;
 
 ---
 
-Desktop update settings share the existing settings drawer and Save Changes action. The HTTPS source is persisted by the native application, restored on restart and checked through the signed updater. Installing an offered release requires a separate explicit confirmation; unsaved changes are protected when closing settings. Platform-specific validation and remaining environments are recorded below.
+Desktop update settings share the existing settings drawer and Save Changes action. The HTTPS source is persisted by the native application, restored on restart and checked through the signed updater. Installing an offered release requires a separate explicit confirmation; unsaved changes are protected when closing settings, and a real-browser test covers every way of closing it. Platform-specific validation and remaining environments are recorded below.
 
 ## Integration verification status
 

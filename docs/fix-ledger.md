@@ -1102,3 +1102,11 @@ Node 脚本、测试与 bench 仍直接读环境变量，名字与登记表一�
 改动（按 main 当前结构重写，不是照搬）：`search` 先在异步互斥量 `search_admission` 上排队，排到后才进入 `spawn_blocking` 执行读取，拿到宫殿连接后释放准入；期限可以在排队时取消它，被取消的检索不会占用阻塞线程。`PalaceFiles` 新增只读的 `existing_path`（只查映射、不登记），`path_for` 与它共用 `registered_path`；`search`、`list`、`delete`、`delete_auto_for_conversation`、`rebuild_index`、`remove_palace_db` 都只打开已登记且文件已存在的宫殿，只有 `save` 经 `path_for` 登记并以可创建方式打开。连接缓存改按实际数据库路径为键。限制：已经进入原生 SQLite 的读取无法中断，可能仍等到锁释放（或忙等超时）才结束；它的结果在期限过后被丢弃，上下文照常带"这次没带上"的提示继续。
 
 测试：`memory::tests::cancelled_searches_waiting_for_the_palace_index_do_not_block_or_claim_storage_ids`，单线程运行时、两个阻塞线程，真实 SQLite 临时目录：另开一个 rusqlite 连接对 `.palace-files.sqlite3` 执行 `BEGIN EXCLUSIVE`，断言 35ms 期限能让在途检索超时；三个排队检索在 20ms 期限内取消；随后另一个阻塞任务 200ms 内能执行（阻塞线程未被耗尽）；解锁后在途检索返回已保存的记忆；再在锁住时启动一次未登记宫殿的检索并让它超时，解锁后 250ms 内反复查询映射表，`queued-%` 宫殿的登记数始终为 0。修改前失败（第一条断言：检索阻塞运行时约 5 秒后才返回），修改后通过；`store` 全部 32 条、`core` 记忆与上下文收集用例、`core` grounding_audit 9 条、`app` 群聊记忆用例通过。`crates/core` 不能依赖 rusqlite（`pnpm check` 规则 3），因此真实锁争用的测试放在 `store`；`core` 原有的 `parallel_gather_emits_explicit_omission_notices_on_timeout` 未改。真机验收未做：需在运行中的应用里让另一个进程占用宫殿索引后发送消息，记为"未测"。
+
+<a id="plat-update-01-regression"></a>
+
+### PLAT-UPDATE-01 防回归（移植 `codex/noexp-integration` 的 1b2edb50）：每个设置关闭入口都保留未保存草稿
+
+main 上设置抽屉的关闭关口（`SettingsDrawer` 的 `requestClose`，工具注册表 `requestCloseTool` 经 `requestSettingsClose` 转到它）已经存在，但没有测试走真实浏览器把每个关闭入口都按一遍。按 main 当前结构重写原测试：服务端用 `scripts/lib/server-binary.mjs` 的 `serverBinary()`，浏览器与输入用 `tests/helpers/chromium.mjs` 的共用助手；CREAO 布局下设置入口在左侧栏底部，抽屉打开时被遮罩盖住，再点它实际点到遮罩，测试按用户看到的位置点击；另补上原测试没有的抽屉头部「关闭」与底部「取消」两个入口。
+
+测试：`tests/desktop-updates.test.mjs` 的 `[PLAT-UPDATE-01] every Settings close entry point keeps an unsaved draft until it is explicitly discarded`，真实服务端、临时目录 SQLite、生产构建、独立 Chromium 配置，键盘与鼠标都是真实输入事件。先保存一条全局规则，每个子测试重新加载页面（从服务端读回已保存规则），输入未保存草稿后分别经 Ctrl+,、Escape、点设置入口、遮罩、头部关闭、底部取消关闭：必须出现放弃确认且草稿还在；确认出现时再按 Escape 仍停在确认；「继续编辑」回到草稿；再 Escape 后「放弃」才关闭，重新打开显示已保存的规则。6/6 子测试通过；把 `requestClose` 改成不看是否有改动直接关闭后 6/6 全部失败（"must ask before dropping the draft"），恢复后通过。观察到：页面刚加载、设置入口已出现时立即按下的第一个 Ctrl+, 没有打开设置（等约 2 秒再按则正常），测试在设置仍关闭时重按；原因未查，未作为本条修复。真机验收（桌面与浏览器/局域网双形态手动走关闭流程）未做，记为"未测"。
