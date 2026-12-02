@@ -23,8 +23,6 @@ use crate::routes::{build_router, ServerState};
 
 pub const DEFAULT_SERVER_PORT: u16 = 1421;
 pub const ENV_NOEXP_DIST_DIR: &str = "NOEXP_DIST_DIR";
-pub const ENV_NOEXP_BIND_ADDR: &str = "NOEXP_BIND_ADDR";
-pub const ENV_NOEXP_ALLOW_LAN: &str = "NOEXP_ALLOW_LAN";
 pub const ENV_NOEXP_ALLOWED_HOSTS: &str = "NOEXP_ALLOWED_HOSTS";
 
 /// Resolves the frontend `dist` directory in priority order:
@@ -76,8 +74,9 @@ pub fn resolve_dist_dir_with(
     cwd_dist
 }
 
-/// Configuration for the HTTP shell (defaults to strict loopback `127.0.0.1`; supports
-/// explicit LAN dual-mode via `--lan` / `NOEXP_BIND_ADDR=0.0.0.0` / `NOEXP_ALLOW_LAN=1`).
+/// Configuration for the HTTP shell (defaults to strict loopback `127.0.0.1`). LAN dual-mode is
+/// only enabled by the `--lan` / `--bind` command-line flags (LAN-HARDEN-01, decision D2); no
+/// environment variable can expose the shell beyond loopback.
 #[derive(Debug, Clone)]
 pub struct ServerConfig {
     pub db_path: PathBuf,
@@ -104,38 +103,23 @@ impl Default for ServerConfig {
 }
 
 impl ServerConfig {
-    /// Applies `NOEXP_BIND_ADDR`, `NOEXP_ALLOW_LAN`, and `NOEXP_ALLOWED_HOSTS` environment overrides.
-    /// Keeps `secret_backend = SecretBackendMode::File` so library/test callers never touch OS keychain.
-    pub fn from_env() -> Result<Self, String> {
+    /// Applies the `NOEXP_ALLOWED_HOSTS` environment override (extra allowed `Host` headers; it
+    /// never changes the bind address). Keeps `secret_backend = SecretBackendMode::File` so
+    /// library/test callers never touch OS keychain.
+    pub fn from_env() -> Self {
         let mut cfg = Self::default();
-        if kernel::env_flag(ENV_NOEXP_ALLOW_LAN).map_err(|err| err.to_string())? == Some(true) {
-            cfg.allow_lan = true;
-            cfg.bind_addr = IpAddr::V4(Ipv4Addr::UNSPECIFIED);
-        }
-        if let Ok(raw_bind) = std::env::var(ENV_NOEXP_BIND_ADDR) {
-            let trimmed = raw_bind.trim();
-            if !trimmed.is_empty() {
-                let ip: IpAddr = trimmed
-                    .parse()
-                    .map_err(|_| format!("Invalid {ENV_NOEXP_BIND_ADDR} value '{trimmed}'"))?;
-                cfg.bind_addr = ip;
-                if ip.is_unspecified() || !ip.is_loopback() {
-                    cfg.allow_lan = true;
-                }
-            }
-        }
         if let Ok(raw_hosts) = std::env::var(ENV_NOEXP_ALLOWED_HOSTS) {
             for host in raw_hosts.split(',').map(str::trim).filter(|s| !s.is_empty()) {
                 cfg.allowed_hosts.push(host.to_string());
             }
         }
-        Ok(cfg)
+        cfg
     }
 
     /// Production `server` binary entrypoint configuration: selects OS keychain unless
     /// `NOEXP_SECRET_BACKEND=file` or `NOEXP_TEST_MODE=1` is explicitly configured.
     pub fn from_entrypoint_env() -> Result<Self, String> {
-        let mut cfg = Self::from_env()?;
+        let mut cfg = Self::from_env();
         cfg.secret_backend =
             SecretBackendMode::from_entrypoint_env().map_err(|err| err.to_string())?;
         Ok(cfg)
@@ -313,6 +297,7 @@ pub async fn start_server_with_auth(
     let state = ServerState {
         ctx,
         auth,
+        lan_enabled,
         dist_dir: config.dist_dir,
         shutdown_rx: shutdown_rx.clone(),
     };

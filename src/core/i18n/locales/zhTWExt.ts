@@ -777,4 +777,6 @@ export const zhTWExt: Record<keyof typeof enExt, string> = {
   "error.apiKeyWhitespace.next": "請只貼上金鑰本身（NOEXP 金鑰以 sk- 開頭），不要帶其他文字。",
   "error.apiKeyTooLong.summary": "API 金鑰超過了金鑰可能的長度。未儲存任何內容。",
   "error.apiKeyTooLong.next": "請只貼上金鑰本身（NOEXP 金鑰以 sk- 開頭），不要帶其他文字。",
+  "lan.notice": "區域網路模式：同一區域網路內任何人開啟此位址，無需登入即可在這台電腦上使用 noexp。要停止共享，請不帶 --lan 或 --bind 重新啟動伺服器。",
+  "lan.unknown": "無法確認此頁面是否可從區域網路存取。如果伺服器以 --lan 或 --bind 啟動，同一區域網路內任何人無需登入即可在這台電腦上使用 noexp。",
 };

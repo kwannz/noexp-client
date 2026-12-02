@@ -64,6 +64,8 @@ export interface EventReplayBatchResponse {
 
 export interface HttpShellClient {
   ensureSession(forceRefresh?: boolean): Promise<string>;
+  /** Whether the server reports LAN mode (started with `--lan` / a non-loopback `--bind`). */
+  lanMode(): Promise<boolean>;
   sendCommand<T>(command: Command, options?: CommandOptions): Promise<T>;
   replayEvents(params: {
     runId?: string;
@@ -276,6 +278,7 @@ export function createHttpShellClient(
   const useGlobalBus = options.useGlobalBus ?? options.fetchImpl === undefined;
 
   let csrfToken: string | null = null;
+  let lanMode: boolean | null = null;
   let pendingSession: Promise<string> | null = null;
 
   const resyncListeners = new Set<(reason: TransportResyncReason) => void>();
@@ -342,15 +345,18 @@ export function createHttpShellClient(
         throw await readStructuredHttpError(resp, "Session request failed");
       }
 
-      const data = (await resp.json()) as { csrfToken?: unknown };
-      if (typeof data.csrfToken !== "string" || !data.csrfToken.trim()) {
+      const data = (await resp.json()) as { csrfToken?: unknown; lanMode?: unknown };
+      const csrf = typeof data.csrfToken === "string" && data.csrfToken.trim() ? data.csrfToken : null;
+      const lan = typeof data.lanMode === "boolean" ? data.lanMode : null;
+      if (csrf === null || lan === null) {
+        const missing = csrf === null ? "csrfToken" : "lanMode";
         csrfToken = null;
         throw new HttpShellAppError(
           {
             code: "SRV-500",
             class: "bug",
-            message: "Server auth response omitted csrfToken",
-            detail: "Server auth response omitted csrfToken",
+            message: `Server auth response omitted ${missing}`,
+            detail: `Server auth response omitted ${missing}`,
             causes: [],
             runId: null,
             sourceFile: null,
@@ -360,7 +366,8 @@ export function createHttpShellClient(
           500,
         );
       }
-      csrfToken = data.csrfToken;
+      csrfToken = csrf;
+      lanMode = lan;
       return csrfToken;
     })();
 
@@ -686,6 +693,11 @@ export function createHttpShellClient(
 
   const client: HttpShellClient = {
     ensureSession,
+    async lanMode() {
+      await ensureSession(false);
+      if (lanMode === null) throw new Error("Server session did not report lanMode");
+      return lanMode;
+    },
     sendCommand,
     replayEvents,
     listen,

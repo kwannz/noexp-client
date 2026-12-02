@@ -37,6 +37,7 @@ import { useWebSessionBridge } from "@/app/useWebSessionBridge";
 import { useCodeWorkspaceActions } from "@/app/useCodeWorkspaceActions";
 import { useWorkspaceActions, type MainChatSelection } from "@/app/useWorkspaceActions";
 import { TopNav } from "@/app/TopNav";
+import { LanModeNotice } from "@/app/LanModeNotice";
 import { Sidebar } from "@/features/sidebar/Sidebar";
 import { useSshStore } from "@/features/ssh/store";
 import { loopbackPreviewUrl } from "@/core/loopbackPreview";
@@ -501,6 +502,7 @@ export function App() {
   return (
     <div className="h-dvh w-screen flex flex-col bg-canvas text-ink-primary overflow-hidden">
       {/* 52px Frosted-Glass Top Navbar */}
+      <LanModeNotice />
       {config?.gatewayMigrationNotice && <div role="status" className="flex items-center justify-between gap-2 bg-subtle px-4 py-2 text-xs text-ink-secondary">
         <span>{t("settings.gatewayMigrated")}</span>
         <button type="button" onClick={() => openDrawerExclusive("settings")} className="text-accent-warm">{t("settings.title")}</button>

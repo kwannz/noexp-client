@@ -41,6 +41,8 @@ test("[AUTH-OPEN-01] opening the Web shell address goes straight into the app wi
       return ready ? 'app' : null;
     })()`), "the shell must render either the app or an unlock screen");
     assert.equal(state, "app", "opening the address must not ask for an access code");
+    assert.equal(await page.evaluate("document.querySelector('[data-testid=lan-mode-notice]') === null"), true,
+      "a loopback-only server must not show the LAN notice");
     assert.equal(await page.evaluate("fetch('/api/auth/session').then(r => r.status)"), 200);
     const sent = await page.evaluate(`(async () => {
       const { csrfToken } = await (await fetch('/api/auth/session')).json();
@@ -50,6 +52,39 @@ test("[AUTH-OPEN-01] opening the Web shell address goes straight into the app wi
     assert.equal(sent, 200, "the automatically issued session can run commands");
     const cross = await page.evaluate("fetch('/api/command', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{\"cmd\":\"list_conversations\"}' }).then(r => r.status)");
     assert.equal(cross, 403, "a command without the CSRF header is still rejected");
+  } finally {
+    await browser?.stop();
+    await server?.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+// LAN-HARDEN-01: a shell started with --lan issues sessions to anyone on the network (ADR-011),
+// so the app shows a standing notice, driven by the server's own report, that cannot be dismissed.
+test("[LAN-HARDEN-01] a shell started with --lan shows a standing LAN notice in the app", { timeout: 120_000 }, async (t) => {
+  const chromium = chromiumExecutable();
+  if (!chromium) return t.skip("Requires Chromium; set NOEXP_TEST_CHROMIUM_BIN");
+  const dir = await mkdtemp(path.join(tmpdir(), "noexp-lan-notice-"));
+  let server, browser;
+  try {
+    const distDir = path.join(dir, "dist");
+    await build({ logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
+    server = await startServer({ binary: serverBinary().path, distDir, dataDir: path.join(dir, "appdata"), extraArgs: ["--lan"] });
+    browser = await startTestChromium(chromium, path.join(dir, "chromium"));
+    const page = await browser.open("about:blank");
+    await page.call("Page.enable");
+    await page.call("Page.addScriptToEvaluateOnNewDocument", { source: 'localStorage.setItem("noexp-locale","zh-CN")' });
+    await page.call("Page.navigate", { url: server.baseUrl });
+    const notice = await until(() => page.evaluate(`(() => {
+      const el = document.querySelector('[data-testid=lan-mode-notice]');
+      return el ? { text: el.textContent, buttons: el.querySelectorAll('button').length } : null;
+    })()`), "a shell started with --lan must show the LAN notice");
+    assert.match(notice.text, /局域网/, "the notice follows the selected language");
+    assert.equal(notice.buttons, 0, "the notice has no control that dismisses it");
+    await page.evaluate("window.__beforeReload = true");
+    await page.call("Page.reload");
+    await until(() => page.evaluate("!window.__beforeReload && document.querySelector('[data-testid=lan-mode-notice]') !== null"),
+      "the notice is shown again after a reload");
   } finally {
     await browser?.stop();
     await server?.stop();

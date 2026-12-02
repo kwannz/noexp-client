@@ -504,3 +504,9 @@ L1 v2 第 9 条为 "Lead with the result. Be brief."，只要求可预览作品�
 
 群聊分支新增的日志码与集成线在其分叉后分配的码重号，违反"一个码一个含义"（check 规则 13）。合并时改号：RUN-073..076 改为 RUN-080..083，工具拒绝 RUN-077 改为 RUN-084，成员记忆提炼 MEM-021 改为 MEM-024；改号在合并提交 d225e782 中完成，规则 13 通过。
 
+
+<a id="lan-harden-01"></a>
+
+### LAN-HARDEN-01（用户决定 D2）：局域网暴露只由命令行 `--lan` / `--bind` 打开，局域网模式常驻提示
+
+2026-12-02 用户决定 D2："Yes, remove it"。修前 `ServerConfig::from_env` 读取 `NOEXP_ALLOW_LAN=1` 与非回环的 `NOEXP_BIND_ADDR`，环境里残留这两个变量就会让服务端绑定 `0.0.0.0` 并对局域网签发免登录会话（ADR-011），用户每次启动时并没有亲手输入。修复：删除这两条环境变量路径；回环的 `NOEXP_BIND_ADDR` 全仓没有任何调用者（脚本、基准、桌面启动器都不设置它），一并删除。`NOEXP_ALLOWED_HOSTS` 只增加允许的 Host 头、不改绑定地址，保留。GOV-011 的 `NOEXP_ALLOW_LAN` 严格解析测试随之删除。`GET /api/auth/session` 新增 `lanMode`（服务端实际是否局域网模式），Web 界面据此在顶栏上方常驻三语提示，没有关闭按钮；读取失败时提示"无法确认"，不当作回环。失败测试：`crates/server/tests/server_lan_and_auth.rs` 的 `lan_environment_variables_do_not_expose_the_server_beyond_loopback` 以 `NOEXP_ALLOW_LAN=1`、`NOEXP_BIND_ADDR=0.0.0.0` 启动真实 `server` 二进制，修前横幅打印 LAN URL（红灯），修后只有回环横幅、局域网地址连不上、会话报告 `lanMode: false`；`tests/web-open-session.test.mjs` 的 `[LAN-HARDEN-01]` 以 `--lan` 启动真实服务端与构建产物，在隔离 Chromium 中修前找不到提示（红灯），修后中文提示出现、无按钮、刷新后仍在。README 的环境变量说明与"仍执行会话鉴权"的旧描述已改。
