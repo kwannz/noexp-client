@@ -3,6 +3,14 @@
 // Threshold source: docs/benchmark.md@34ff896 (IDs A1..E). Rows whose id starts with "X" are extra
 // observations that were not pre-registered there.
 
+/** A failure of the benchmark itself (a helper could not run), not an observation of the product. */
+export class HarnessError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "HarnessError";
+  }
+}
+
 export class Scorecard {
   constructor() {
     this.rows = [];
@@ -23,6 +31,18 @@ export class Scorecard {
 
   skip(id, name, kind, threshold, reason) {
     return this.add({ id, name, kind, threshold, measured: "not observed", status: "SKIP", detail: reason });
+  }
+
+  /**
+   * Records a scenario that threw before it observed anything. A HarnessError is shown as the
+   * benchmark's own error; any other error is the scenario aborting, which is "not observed".
+   */
+  aborted(id, name, kind, threshold, err, context = "scenario aborted") {
+    const message = String(err?.message ?? err).slice(0, 160);
+    if (err instanceof HarnessError) {
+      return this.add({ id, name, kind, threshold, measured: "harness error", status: "SKIP", detail: `benchmark harness error, not a product result: ${message}` });
+    }
+    return this.skip(id, name, kind, threshold, `${context}: ${message}`);
   }
 
   info(id, name, measured, detail = "") {

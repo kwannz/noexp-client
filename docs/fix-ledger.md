@@ -755,3 +755,13 @@ AGENTS.md 要求整个应用在系统钥匙串里只占一个条目、存全部�
 查明为测试时序假设，不是产品竞态。在用例里临时记录每个被 `Fetch.requestPaused` 截下的请求后单独连跑 8 次：通过的运行里 70 KiB 草稿的 `save_conversation_draft` 先到网络层并被闸门扣住；失败的运行里这条请求根本没有出现，页面在把它交给网络层之前就因刷新而取消了它。两种情况下服务器都没有收到草稿，刷新后的页面都显示"上次的修改在页面关闭前没有保存"，存储的草稿仍是 `{ text: "", revision: 0 }`——这正是 `useDraftPersistence.ts` 注释写明的行为（超过保活上限的保存走常规请求，关闭中的页面可能把它切断，标签页记住文本指纹，刷新后提示）。失败的是用例的 `assert.ok(gate.held(), ...)`：它要求常规保存一定先到达网络层，而这取决于浏览器卸载时机。
 
 修复只改测试：删去该断言，保留闸门（请求若到达网络层仍被扣住，保证服务器收不到）、"已提示"结局与存储为空两条断言，并在注释里说明两种卸载时机都合法；若产品误把长草稿作为保活请求发出，会清掉提示指纹，"已提示"断言失败，因此原断言要排除的错误仍被覆盖。没有放宽超时。验证：修改前单独运行 15 次 7 次失败（均为该断言，结局为"已提示"）；修改后单独运行 15 次 15 次通过，整个文件 3/3 通过。产品行为无变化，真机验收不适用。
+
+<a id="bench-j1-01-fix"></a>
+
+### BENCH-J1-01 修复：基准只读取需要的进程命令行，读不到进程表时显示为基准脚本错误
+
+原因复现：本机另有三个命令行各 400 KB 的进程时，`ps -axo pid=,ppid=,command=` 输出约 1.5 MB，超过 `execFileSync` 默认 1 MiB 缓冲，抛 `spawnSync ps ENOBUFS`；J1 的 `catch` 把它记成 `SKIP`、实测列为"not observed"，看起来像产品没被观测到。`bench/scenarios/external.mjs` 与 `bench/scenarios/card5-plugins.mjs` 各有一份同样的进程表读取代码。
+
+修复：新增 `bench/lib/processes.mjs` 的 `descendantProcesses(rootPid)` 作为基准唯一的进程表读取处，两份旧实现删除，J1、J2、M15a 的调用方全部迁入。它先只读全表的 pid 与父 pid（约 14 KB），算出服务器的后代后，只对这些 pid 用 `ps -o pid=,ppid=,command= -p <pids>` 读命令行，缓冲上限显式设为 16 MiB；`ps` 无法运行或以 0/1 以外的状态退出时抛 `HarnessError`（`ps -p` 在列出的进程中途退出时返回 1，按已读到的行处理）。`bench/lib/scorecard.mjs` 新增 `HarnessError` 与 `Scorecard.aborted()`：场景抛出 `HarnessError` 时该行实测列为 "harness error"，说明写 "benchmark harness error, not a product result: …"；其他异常仍记为"scenario aborted: …"、实测"not observed"。J 组两处 `catch` 改用它。
+
+测试：新增 `tests/benchmark-processes.test.mjs`。"[BENCH-J1-01] descendantProcesses finds a server's child while other processes' command lines exceed 1 MiB" 起三个 400 KB 命令行的真实 node 进程作干扰，再起一个带子进程的根进程，断言只找到该子进程且读到其命令行；换回旧实现时以 `spawnSync ps ENOBUFS` 失败。"[BENCH-J1-01] a process table that cannot be read is a harness error on the scorecard, not 'not observed'" 在 PATH 为空时调用真实 `ps`，断言抛 `HarnessError`，并经 `renderMarkdown` 断言记分卡行为 "harness error"、普通异常仍为 "not observed"；旧实现抛普通 `ENOENT` 错误，测试失败。基准：`node bench/run.mjs --only=J --label=bench-j1-01` 中 J1/J2/J3 均 PASS（J1：可调用、杀进程后服务存活、入口文件改动后状态 tampered 且调用被拒、残留插件进程 0）；在 1.5 MB 进程表（同样三个干扰进程）下重跑 `--only=J`，J1–J3 仍 PASS；迁移后的 M15a–c 在 `--only=M` 中 PASS。仅基准脚本改动，产品行为无变化，真机验收不适用。
