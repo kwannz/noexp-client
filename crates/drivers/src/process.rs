@@ -687,22 +687,7 @@ impl ManagedChild {
                     Err(std::io::Error::other("stdin still blocked after exit"))
                 }
             };
-            if let Err(source) = written {
-                if status.success() {
-                    return Err(ProcessError::Io {
-                        program: self.program.clone(),
-                        context: "writing stdin",
-                        source,
-                    });
-                }
-                tracing::warn!(
-                    module = "PRC",
-                    code = "PRC-004",
-                    program = %self.program,
-                    error = %source,
-                    "Child exited unsuccessfully before reading all of its stdin"
-                );
-            }
+            stdin_write_outcome(&self.program, status, written)?;
         }
         Ok(ProcessOutput {
             status,
@@ -805,22 +790,7 @@ pub(crate) fn run_blocking(
         let written = thread
             .join()
             .unwrap_or_else(|_| Err(std::io::Error::other("stdin writer panicked")));
-        if let Err(source) = written {
-            if status.success() {
-                return Err(ProcessError::Io {
-                    program,
-                    context: "writing stdin",
-                    source,
-                });
-            }
-            tracing::warn!(
-                module = "PRC",
-                code = "PRC-004",
-                program = %program,
-                error = %source,
-                "Child exited unsuccessfully before reading all of its stdin"
-            );
-        }
+        stdin_write_outcome(&program, status, written)?;
     }
     Ok(ProcessOutput {
         status,
@@ -828,6 +798,45 @@ pub(crate) fn run_blocking(
         stderr: take_captured(&stderr),
         program,
         cap: DEFAULT_MAX_OUTPUT_BYTES,
+    })
+}
+
+/// Judges a stdin write once the child has exited. A child that exits successfully may stop
+/// reading stdin early (it needed only part of it): the broken pipe that leaves is logged, not
+/// an error. Any other write failure of a successful child is `PRC-004`; a failed child keeps
+/// its own exit status and output, and the write failure is logged.
+fn stdin_write_outcome(
+    program: &str,
+    status: ExitStatus,
+    written: std::io::Result<()>,
+) -> Result<(), ProcessError> {
+    let Err(source) = written else {
+        return Ok(());
+    };
+    if !status.success() {
+        tracing::warn!(
+            module = "PRC",
+            code = "PRC-004",
+            program = %program,
+            error = %source,
+            "Child exited unsuccessfully before reading all of its stdin"
+        );
+        return Ok(());
+    }
+    if source.kind() == std::io::ErrorKind::BrokenPipe {
+        tracing::warn!(
+            module = "PRC",
+            code = "PRC-004",
+            program = %program,
+            error = %source,
+            "Child exited successfully without reading all of its stdin"
+        );
+        return Ok(());
+    }
+    Err(ProcessError::Io {
+        program: program.to_owned(),
+        context: "writing stdin",
+        source,
     })
 }
 

@@ -163,3 +163,35 @@ async fn a_missing_program_fails_with_the_spawn_code() {
     assert_eq!(err.code(), "PRC-001", "{err}");
     assert_eq!(AppError::from(err).code(), "PRC-001");
 }
+
+/// 1 MiB is far beyond any pipe buffer, so a child that never reads makes the write fail.
+const UNREAD_STDIN_BYTES: usize = 1024 * 1024;
+
+/// A real child that exits 0 at once without reading stdin, after printing `done`.
+fn exits_without_reading_stdin() -> ProcessSpec {
+    ProcessSpec::new("/bin/sh")
+        .args(["-c", "printf done; exit 0"])
+        .stdin_bytes(vec![b'x'; UNREAD_STDIN_BYTES])
+}
+
+#[tokio::test]
+async fn a_successful_child_that_stops_reading_stdin_is_not_a_failure() {
+    let out = output(
+        exits_without_reading_stdin(),
+        RunLimits::new(Some(Duration::from_secs(10))),
+    )
+    .await
+    .expect("a broken pipe after a successful exit is only logged");
+    assert!(out.status.success());
+    assert_eq!(out.stdout, b"done");
+}
+
+#[test]
+fn a_successful_child_that_stops_reading_stdin_is_not_a_failure_blocking() {
+    let out = run_blocking(exits_without_reading_stdin(), Some(Duration::from_secs(10)))
+        .expect("a broken pipe after a successful exit is only logged")
+        .into_output()
+        .expect("complete");
+    assert!(out.status.success());
+    assert_eq!(out.stdout, b"done");
+}
