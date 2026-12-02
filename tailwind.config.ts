@@ -14,10 +14,18 @@ export default {
         hairline: "var(--border-hairline)",
         strong: "var(--border-strong)",
         "danger-surface": "rgb(var(--bg-danger-surface-rgb) / <alpha-value>)",
+        "sidebar-active": "var(--bg-sidebar-active)",
+        "sidebar-hover": "var(--bg-sidebar-hover)",
+        primary: {
+          DEFAULT: "rgb(var(--primary-rgb) / <alpha-value>)",
+          ink: "rgb(var(--primary-ink-rgb) / <alpha-value>)",
+        },
         ink: {
           primary: "rgb(var(--text-primary-rgb) / <alpha-value>)",
           secondary: "rgb(var(--text-secondary-rgb) / <alpha-value>)",
           muted: "rgb(var(--text-muted-rgb) / <alpha-value>)",
+          sidebar: "var(--text-sidebar)",
+          "sidebar-active": "var(--text-sidebar-active)",
         },
         accent: {
           warm: "rgb(var(--accent-warm-rgb) / <alpha-value>)",
@@ -27,30 +35,31 @@ export default {
           rose: "rgb(var(--accent-rose-rgb) / <alpha-value>)",
         },
       },
+      // Font families are the --font-* tokens in src/index.css (bundled OFL variable fonts with
+      // CJK fallbacks); `title` is the serif for hero titles, `display` the small-caps label face.
       fontFamily: {
-        sans: [
-          "Instrument Sans",
-          "Inter",
-          "-apple-system",
-          "BlinkMacSystemFont",
-          "SF Pro Text",
-          "Segoe UI",
-          "Roboto",
-          "sans-serif",
-        ],
-        mono: [
-          "JetBrains Mono",
-          "SF Mono",
-          "Fira Code",
-          "ui-monospace",
-          "SFMono-Regular",
-          "Menlo",
-          "monospace",
-        ],
+        sans: ["var(--font-sans)"],
+        display: ["var(--font-display)"],
+        title: ["var(--font-title)"],
+        mono: ["var(--font-mono)"],
+      },
+      fontSize: {
+        hero: ["2.5rem", { lineHeight: "1.2", letterSpacing: "-0.01em" }],
+        "hero-sm": ["2rem", { lineHeight: "1.2", letterSpacing: "-0.01em" }],
+      },
+      borderRadius: {
+        composer: "1.5rem",
+      },
+      maxWidth: {
+        thread: "42.5rem",
+      },
+      width: {
+        sidebar: "14.5rem",
       },
       boxShadow: {
         composer: "var(--shadow-composer)",
         popover: "var(--shadow-popover)",
+        "card-hover": "var(--shadow-card-hover)",
       },
       // Motion scale: the only durations UI code may use, bound to the
       // --dur-* tokens in src/index.css. DEFAULT replaces Tailwind's built-in

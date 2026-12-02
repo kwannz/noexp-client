@@ -936,3 +936,13 @@ UI-04-REG 删除了无调用的 `nav.schedulesTooltip`（计划任务改由工�
 
 `tests/side-chat-real.test.mjs` 的 "closing Settings on the narrow main pane restores input to the main draft" 在 `b937a9e6` 全量运行中 7.9 ms 即断言失败，单独运行 20/20 通过。失败极快，疑为焦点回归与抽屉关闭之间的时序竞态（可能与 UI-04-REG 的焦点回归改动相关），待查；修复前不计为回归。
 
+
+### CREAO-UI-01（UX-01，用户指令 / ADR-019）：左侧栏、中间栏与字体按用户选定的 CREAO 设计复刻
+
+用户指令（2026-12-02）："复制 CREAO 的 UI 左侧和中间以及字体"，左侧和中间的设计与字体是用户需要的；右侧工具区保持 noexp 自己的设计（ADR-010 单一右侧工具区）。设计来源与逐项映射见 [ADR-019](integration-progress.md#adr-019)。每个 CREAO 元素只映射到 noexp 真实存在的能力，没有的（团队、套餐、奖励、升级、通知、语音、用户名）不显示。
+
+#### CREAO-UI-01a：字体与默认主题（纸 / 墨）
+
+改动：新增主题预设 `paper`（纸 / 墨）作为默认，浅色与深色两套令牌取自 CREAO 自身样式表的设计变量（背景 `#F8F6F3`、卡片 `#FEFDFB`、墨色 `#16181A`、主按钮墨底米色字，深色 `#1B1B19`/`#222220`/`#F3ECD8`）；`warm`、`codex`、`orchid` 三套保留可选，已存过预设的用户不受影响，未存或存了无效值的回到 `paper`。新增所有预设共用的令牌：`--primary-rgb`/`--primary-ink-rgb`（主按钮）、侧栏的 `--bg-sidebar-active`/`--bg-sidebar-hover`/`--text-sidebar`/`--text-sidebar-active`、`--shadow-card-hover`，其他预设由各自已有颜色推出，`paper` 显式给值；Tailwind 增加 `primary`、`sidebar-active`、`sidebar-hover`、`ink-sidebar*` 颜色，`font-title`/`font-display`，`text-hero`，`rounded-composer`（24px），`max-w-thread`（680px），`w-sidebar`（232px）。字体改为打包 npm `@fontsource-variable/instrument-sans`（正文）、`dm-sans`（小号大写标签）、`eb-garamond`（标题衬线）、`jetbrains-mono`（等宽），均为 SIL OFL，在 `src/main.tsx` 导入一次，不复制 CREAO 的字体文件；中文正文回退系统黑体（PingFang SC / 微软雅黑 / Noto Sans CJK），标题回退系统宋体（Songti SC / Noto Serif SC / 思源宋体）。构建产物里字体是同源文件（小于 4 KB 的几个子集被内联为 `data:`），桌面 CSP 与 HTTP 壳 CSP 的 `font-src 'self' … data:` 均已允许，无需放宽；预绘制脚本的默认预设改为 `paper`，两处 CSP 的脚本哈希同步更新。
+
+测试：`tests/ui-redesign.test.mjs` 的主题用例改为无效预设回到 `paper`、预绘制脚本在 vm 中运行时 `warm` 仍被保留，且脚本哈希与 Tauri CSP 一致；i18n 快照加入 `settings.preset.paper`/`paperDesc`，`settings.themePresetDesc` 改为"4 套"，`warmDesc` 去掉"（默认）"。

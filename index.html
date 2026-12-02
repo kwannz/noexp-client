@@ -13,9 +13,11 @@
           var pref = localStorage.getItem("noexp-theme") || "system";
           var rawPreset = localStorage.getItem("noexp-theme-preset");
           var preset =
-            rawPreset === "codex" || rawPreset === "orchid"
+            rawPreset === "warm" ||
+            rawPreset === "codex" ||
+            rawPreset === "orchid"
               ? rawPreset
-              : "warm";
+              : "paper";
           var dark =
             pref === "dark" ||
             (pref === "system" &&
@@ -30,7 +32,7 @@
           root.classList.add("dark");
           root.classList.remove("light");
           root.dataset.theme = "dark";
-          root.dataset.themePreset = "warm";
+          root.dataset.themePreset = "paper";
           root.style.colorScheme = "dark";
         }
       })();

@@ -19,6 +19,10 @@
     "tauri:build": "node clients/desktop.mjs build"
   },
   "dependencies": {
+    "@fontsource-variable/dm-sans": "^5.3.0",
+    "@fontsource-variable/eb-garamond": "^5.3.0",
+    "@fontsource-variable/instrument-sans": "^5.3.0",
+    "@fontsource-variable/jetbrains-mono": "^5.3.0",
     "@tauri-apps/api": "^2.2.0",
     "clsx": "^2.1.1",
     "lucide-react": "^0.469.0",

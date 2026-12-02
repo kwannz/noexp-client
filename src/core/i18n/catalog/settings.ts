@@ -278,8 +278,18 @@ export const settingsCatalog = {
   },
   "settings.themePresetDesc": {
     en: "Choose a calibrated Light & Dark palette preset",
-    zhCN: "在 3 套深浅主题配色中自由切换",
-    zhTW: "在 3 套深淺主題配色中自由切換",
+    zhCN: "在 4 套深浅主题配色中自由切换",
+    zhTW: "在 4 套深淺主題配色中自由切換",
+  },
+  "settings.preset.paper": {
+    en: "Paper / Ink",
+    zhCN: "纸 / 墨",
+    zhTW: "紙 / 墨",
+  },
+  "settings.preset.paperDesc": {
+    en: "Quiet paper, ink and serif titles (default)",
+    zhCN: "素纸、墨色与衬线标题（默认）",
+    zhTW: "素紙、墨色與襯線標題（預設）",
   },
   "settings.preset.warm": {
     en: "Warm Paper / Carbon",
@@ -288,8 +298,8 @@ export const settingsCatalog = {
   },
   "settings.preset.warmDesc": {
     en: "Parchment light & warm charcoal terracotta",
-    zhCN: "暖纸浅色与暖炭陶土铜（默认）",
-    zhTW: "暖紙淺色與暖炭陶土銅（預設）",
+    zhCN: "暖纸浅色与暖炭陶土铜",
+    zhTW: "暖紙淺色與暖炭陶土銅",
   },
   "settings.preset.codex": {
     en: "Crisp / Midnight Slate",

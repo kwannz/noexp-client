@@ -60,7 +60,7 @@ test("[UI-Redesign-1] theme and palette setters persist independent choices and 
     current = ui.useTheme();
     return h("output", null, [current.theme, current.resolvedTheme, current.preset].join(" / "));
   }
-  assert.match(renderToStaticMarkup(h(ThemeView)), />dark \/ dark \/ warm</);
+  assert.match(renderToStaticMarkup(h(ThemeView)), />dark \/ dark \/ paper</, "an unknown preset falls back to the Paper & Ink default (CREAO-UI-01)");
   current.setPreset("orchid");
   current.setTheme("light");
   assert.match(renderToStaticMarkup(h(ThemeView)), />light \/ light \/ orchid</);
@@ -80,7 +80,8 @@ test("[UI-Redesign-2] the actual pre-paint script selects a theme before React a
   for (const { stored, systemDark, expected, preset } of [
     { stored: { "noexp-theme": "light", "noexp-theme-preset": "codex" }, systemDark: true, expected: "light", preset: "codex" },
     { stored: { "noexp-theme": "dark", "noexp-theme-preset": "orchid" }, systemDark: false, expected: "dark", preset: "orchid" },
-    { stored: { "noexp-theme": "system", "noexp-theme-preset": "invalid" }, systemDark: false, expected: "light", preset: "warm" },
+    { stored: { "noexp-theme": "system", "noexp-theme-preset": "invalid" }, systemDark: false, expected: "light", preset: "paper" },
+    { stored: { "noexp-theme": "dark", "noexp-theme-preset": "warm" }, systemDark: false, expected: "dark", preset: "warm" },
   ]) {
     const classes = new Set();
     const root = {
@@ -144,7 +145,7 @@ test("[UI-Redesign-4] every drawer tool opens from the registry and its words ex
   for (const [locale, dictionary] of [["en", ui.en], ["zh-CN", ui.zhCN], ["zh-TW", ui.zhTW]]) {
     const t = ui.createTranslator(locale);
     for (const key of [
-      "settings.themePreset", "settings.themePresetDesc", "settings.preset.warm", "settings.preset.warmDesc",
+      "settings.themePreset", "settings.themePresetDesc", "settings.preset.paper", "settings.preset.paperDesc", "settings.preset.warm", "settings.preset.warmDesc",
       "settings.preset.codex", "settings.preset.codexDesc", "settings.preset.orchid", "settings.preset.orchidDesc",
       "nav.toolsMenu", "nav.systemMenu", "nav.languageLabel", ...ui.DRAWER_TOOLS.map((tool) => tool.labelKey),
     ]) {

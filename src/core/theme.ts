@@ -4,9 +4,11 @@ import { subscribeMediaQuery } from "@/core/mediaQuery";
 
 export type ThemePreference = "system" | "light" | "dark";
 export type ResolvedTheme = "light" | "dark";
-export type ThemePreset = "warm" | "codex" | "orchid";
+export type ThemePreset = "paper" | "warm" | "codex" | "orchid";
 
+/** Paper & Ink is the default (CREAO-UI-01, ADR-019); the others stay selectable in Settings. */
 export const THEME_PRESETS: readonly ThemePreset[] = [
+  "paper",
   "warm",
   "codex",
   "orchid",
@@ -23,10 +25,10 @@ function getSystemDark(): boolean {
 }
 
 function normalizeThemePreset(value: unknown): ThemePreset {
-  if (value === "warm" || value === "codex" || value === "orchid") {
+  if (value === "paper" || value === "warm" || value === "codex" || value === "orchid") {
     return value;
   }
-  return "warm";
+  return "paper";
 }
 
 function readStoredPreference(): ThemePreference {
@@ -44,14 +46,14 @@ function readStoredPreference(): ThemePreference {
 
 function readStoredPreset(): ThemePreset {
   if (typeof window === "undefined" || typeof localStorage === "undefined") {
-    return "warm";
+    return "paper";
   }
   try {
     return normalizeThemePreset(localStorage.getItem(PRESET_STORAGE_KEY));
   } catch (err) {
     logWarn("theme", "read_preset_failed", err);
   }
-  return "warm";
+  return "paper";
 }
 
 export function useTheme() {
