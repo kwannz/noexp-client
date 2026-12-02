@@ -36,6 +36,9 @@ test("[CTX-UX-01] /compact takes optional instructions; other text is a normal m
   assert.deepEqual(parseCompactCommand("/compact\nfocus on\nthe tests"), { instructions: "focus on\nthe tests" });
   assert.equal(parseCompactCommand("/compaction please"), null);
   assert.equal(parseCompactCommand("please /compact"), null);
+  // CREAO-INT-02: only the draft's first non-blank line; the composer offers it nowhere else.
+  assert.deepEqual(parseCompactCommand("\n  /compact focus on X"), { instructions: "focus on X" });
+  assert.equal(parseCompactCommand("notes\n/compact focus on X"), null);
   assert.equal(parseCompactCommand("/compactly"), null);
 });
 

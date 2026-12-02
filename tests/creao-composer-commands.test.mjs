@@ -68,6 +68,11 @@ test("[CREAO-03] a command typed or pasted on the caret's line is found, and inl
   assert.equal(unavailable.command.name, "/slide");
   assert.equal(unavailable.command.run, undefined, "a command whose surface is missing is found but cannot run");
   assert.deepEqual(ran, []);
+  // CREAO-INT-02: /compact is a command only where the send path compacts: on the draft's first
+  // non-blank line. On a later line it is ordinary text, as the send path sends it.
+  assert.equal(findDraftCommand("\n  /compact focus on X", commands).command.name, "/compact");
+  assert.equal(findDraftCommand("notes\n/compact focus on X", commands), null);
+  assert.equal(findDraftCommand("/COMPACT", commands), null);
 });
 
 const HARNESS = `
@@ -236,6 +241,14 @@ test("[CREAO-03] in the real composer a line-start slash finds saved skills and 
     await type(page, "with", "keep the API notes");
     await press(page, "Enter");
     assert.deepEqual(await takeEvents(page), [{ composer: "with", event: "send", detail: "/compact keep the API notes" }]);
+
+    // CREAO-INT-02: below the first line /compact would be sent as a message, so the menu does not offer it.
+    await clear(page, "with");
+    await type(page, "with", "notes\n/comp");
+    await until(() => page.evaluate(`document.querySelector('#with [role=listbox]')?.textContent.includes('No matching skills or commands')`),
+      "a later line offers no /compact");
+    assert.deepEqual(await options(page, "with"), []);
+    await press(page, "Escape");
 
     // No match: the menu says so and Enter does not send; after Escape, Enter sends the text as typed.
     await clear(page, "with");

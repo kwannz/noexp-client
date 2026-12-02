@@ -214,7 +214,9 @@ export function Composer({
     if (trigger.marker === "/") {
       // CREAO-03: commands whose surface exists here, then the saved skills that match.
       return [
-        ...commands.filter((c) => (c.run || c.sentWithDraft) && c.name.startsWith(`/${q}`)).map((c) => ({
+        // A command carried out on send is offered only where the draft it makes is carried out.
+        ...commands.filter((c) => (c.run || c.sentWithDraft?.(`${value.slice(0, trigger.start)}${c.name} ${value.slice(trigger.end)}`))
+          && c.name.startsWith(`/${q}`)).map((c) => ({
           id: `command:${c.name}`,
           group: "commands" as const,
           kind: "command" as const,
@@ -304,7 +306,7 @@ export function Composer({
         .toLowerCase()
         .includes(q),
     );
-  }, [trigger, commands, groupBots, presets, spaces, enableBrowser, mcp.tools, t]);
+  }, [trigger, value, commands, groupBots, presets, spaces, enableBrowser, mcp.tools, t]);
   const mcpStatus = trigger?.marker !== "@" ? null
     : mcp.error ? { text: t("composer.mcpError", { error: describeAppError(mcp.error, t).summary }), onRetry: mcp.retry }
     : mcp.loading ? { text: t("composer.mcpLoading") }

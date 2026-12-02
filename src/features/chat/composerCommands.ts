@@ -1,5 +1,6 @@
 // CREAO-03: the composer's local commands. A command opens a surface of this app; a command at the
 // start of the caret's line is not sent to the model (a `/word` on another line is sent as text). Its `run` is present only when the parent supplied that surface for this chat.
+import { parseCompactCommand } from "@/core/compaction";
 import type { TranslationKey } from "@/core/i18n";
 
 export interface ComposerCommand {
@@ -8,9 +9,11 @@ export interface ComposerCommand {
   run?: () => void;
   /**
    * CTX-UX-01: the command stays in the draft and is carried out when the draft is sent, with the
-   * rest of the draft as its argument (`/compact [instructions]`, read by `parseCompactCommand`).
+   * rest of the draft as its argument (`/compact [instructions]`). It is the send path's own test
+   * of a whole draft (`parseCompactCommand`), so the menu offers it, and Enter keeps it in the
+   * draft, only where sending carries it out (CREAO-INT-02); anywhere else it is ordinary text.
    */
-  sentWithDraft?: true;
+  sentWithDraft?: (draft: string) => boolean;
 }
 
 export interface ComposerCommandActions {
@@ -36,7 +39,7 @@ export function composerCommands({ onOpenSlides, onOpenNarration, onOpenVideo, o
     { name: "/image", description: "composer.commandImage", run: onDraftImage },
     { name: "/workflow", description: "composer.commandWorkflow", run: onOpenWorkflows },
     { name: "/workflow run", description: "composer.commandWorkflowRun", run: onRunWorkflow },
-    { name: "/compact", description: "composer.commandCompact", sentWithDraft: true },
+    { name: "/compact", description: "composer.commandCompact", sentWithDraft: (draft) => parseCompactCommand(draft) !== null },
   ];
 }
 
@@ -53,7 +56,8 @@ export function findDraftCommand(text: string, commands: readonly ComposerComman
   const rest = line.slice(indent.length).toLowerCase();
   let command: ComposerCommand | null = null;
   for (const item of commands) {
-    const fits = rest.startsWith(item.name) && (rest.length === item.name.length || /\s/.test(rest[item.name.length]));
+    const fits = rest.startsWith(item.name) && (rest.length === item.name.length || /\s/.test(rest[item.name.length]))
+      && (!item.sentWithDraft || item.sentWithDraft(text));
     if (fits && (!command || item.name.length > command.name.length)) command = item;
   }
   if (!command) return null;

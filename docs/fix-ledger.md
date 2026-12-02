@@ -1445,6 +1445,15 @@ Node 脚本、测试与 bench 仍直接读环境变量，名字与登记表一�
 
 测试：`node scripts/check.mjs`、`tsc --noEmit`、`cargo test --workspace`、`node --test tests` 的结果见合并提交说明。真机未测。
 
+<a id="creao-int-02"></a>
+### CREAO-INT-02（评审）：`/compact` 只在发送路径会压缩的位置提供
+
+问题：合入后 `/` 菜单在任意行首都列出 `/compact`，选中后写进那一行；回车时 `submitDraft` 用光标所在行的 `findDraftCommand` 找到它并交给发送路径，而发送路径的 `parseCompactCommand` 只认整份草稿（去掉首尾空白后）以 `/compact` 开头。草稿「notes\n/compact focus on X」被当普通消息发给模型，没有压缩，菜单说的和做的不一致。
+
+改动：`ComposerCommand.sentWithDraft` 由 `true` 改为发送路径自己的判断 `(draft) => parseCompactCommand(draft) !== null`，规则只有一份：`findDraftCommand` 只在整份草稿会被压缩时把 `/compact` 当命令；`Composer` 的 `/` 菜单按「选中后得到的草稿」调用同一判断，只在草稿第一个非空行提供 `/compact`；其他行的 `/compact` 是普通文字，与 README 写的「其他行的 `/词` 按普通文字发送」一致。
+
+测试：`tests/creao-composer-commands.test.mjs` 第二条加 `findDraftCommand` 的第二行、首行前有空行与大写三种情况；Chromium 条输入「notes」换行 `/comp`，断言菜单没有 `/compact`、显示空状态。`tests/compact-command.test.mjs` 加第二行与首行前空行两种情况（发送路径的规则，不变）。改动前前两处失败（第二行仍找到 `/compact`；菜单仍列出它），改动后通过。真机未测。
+
 <a id="seed-skills-del-01"></a>
 
 ### SEED-SKILLS-DEL-01（用户决定 2026-12-02）：删除应用自带的种子技能
