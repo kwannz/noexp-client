@@ -387,7 +387,8 @@ fn known_scheme_prefix(name: &str, value: &str) -> Option<usize> {
 /// Byte range of the secret value that follows the separator at `sep`, or `None` when there is
 /// nothing to redact. A quoted value (`"…"`, `'…'`, `\"…\"`) is taken whole up to its closing
 /// quote, spaces included; an `Authorization` value keeps a known scheme word and loses the
-/// credential, and an unknown scheme is redacted together with its credential.
+/// credential, and after an unknown scheme the whole rest of the header value is redacted,
+/// scheme word included.
 fn secret_value_span(input: &str, sep: usize, name: &str) -> Option<std::ops::Range<usize>> {
     let bytes = input.as_bytes();
     let mut p = sep + 1;
@@ -421,6 +422,17 @@ fn secret_value_span(input: &str, sep: usize, name: &str) -> Option<std::ops::Ra
         if matches!(value, "true" | "false" | "null") {
             return None;
         }
+        let is_authorization = name.to_ascii_lowercase().contains("authoriz");
+        if is_authorization && known_scheme_prefix(name, &input[p..]).is_none() {
+            // A scheme we do not know: we cannot tell where its credential ends, so the whole
+            // rest of the header value (to the line end or a closing quote/escape) goes.
+            let rest = &input[p..];
+            let stop = rest
+                .find(['\n', '\r', '"', '\'', '\\'])
+                .unwrap_or(rest.len());
+            let end = p + rest[..stop].trim_end().len();
+            return (end > p && &input[p..end] != REDACTED).then_some(p..end);
+        }
         // `Authorization: <scheme> <credential>`: extend over the credential word (which an
         // earlier pass may already have replaced, as with `Bearer [REDACTED]`).
         let cred = end + 1;
@@ -431,7 +443,7 @@ fn secret_value_span(input: &str, sep: usize, name: &str) -> Option<std::ops::Ra
         } else {
             unquoted_run(bytes, cred)
         };
-        if name.to_ascii_lowercase().contains("authoriz") && cred_len > 0 {
+        if is_authorization && cred_len > 0 {
             (p, cred + cred_len)
         } else {
             (p, end)

@@ -183,10 +183,10 @@ fn authorization_credentials_are_redacted_for_any_scheme() {
             "Authorization: Bearer FAKE.bearer-value next",
             "Authorization: Bearer [REDACTED] next",
         ),
-        // A scheme we do not know: scheme and credential are redacted together.
+        // A scheme we do not know: the scheme and the rest of the header value go.
         (
             "Authorization: Custom-Scheme FAKEcustomCred next",
-            "Authorization: [REDACTED] next",
+            "Authorization: [REDACTED]",
         ),
         (
             r#"{"Authorization":"Basic FAKEb64json"}"#,
@@ -249,4 +249,34 @@ fn secret_words_match_whole_name_segments_not_substrings() {
         let out = redact(&format!("{name}=FAKEvalue0 tail"));
         assert_eq!(out, format!("{name}=[REDACTED] tail"), "name {name:?}");
     }
+}
+
+#[test]
+fn an_unknown_authorization_scheme_loses_the_whole_rest_of_the_header_value() {
+    for (raw, expected) in [
+        (
+            "Authorization: Custom FAKE part2",
+            "Authorization: [REDACTED]",
+        ),
+        (
+            "Authorization: Custom FAKE part2 part3\nnext line",
+            "Authorization: [REDACTED]\nnext line",
+        ),
+        (
+            "x-authorization: FAKEnoScheme FAKEpart2\tFAKEpart3",
+            "x-authorization: [REDACTED]",
+        ),
+        (
+            r#"{"msg":"Authorization: Custom FAKE part2","code":"NET-021"}"#,
+            r#"{"msg":"Authorization: [REDACTED]","code":"NET-021"}"#,
+        ),
+    ] {
+        assert_eq!(redact(raw), expected, "input {raw:?}");
+    }
+    assert_eq!(
+        kernel::redact_log_record(
+            "{\"fields\":{\"message\":\"Authorization: Custom FAKE part2\"},\"t\":\"x\"}\n"
+        ),
+        "{\"fields\":{\"message\":\"Authorization: [REDACTED]\"},\"t\":\"x\"}\n"
+    );
 }
