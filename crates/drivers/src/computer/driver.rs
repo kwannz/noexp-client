@@ -20,14 +20,15 @@ use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 use tokio::sync::{watch, Mutex, RwLock};
 
+use crate::computer::image::bound_screenshot;
 use crate::computer::protocol::{
-    build_action_args, classify_cli_error, parse_envelope, parse_permissions_obj,
-    snapshot_scope_key, CliEnvelope,
+    build_action_args, classify_cli_error, malformed, parse_envelope, parse_permissions_obj,
+    parse_window_list, snapshot_scope_key, CliEnvelope,
 };
 use crate::binary_lookup::{resolve_binary, user_tool_candidates, BinarySpec};
 use crate::computer::tree_diff::{compute_tree_diff, extract_opened_surfaces, CachedSnapshot};
 use kernel::{
-    AppError, AppResult, ComputerActionRequest, ComputerActionResult, ComputerBounds,
+    AppError, AppResult, ComputerActionRequest, ComputerActionResult,
     ComputerDriver, ComputerPermissions, ComputerScreenshotRequest, ComputerScreenshotResult,
     ComputerSnapshotRequest, ComputerSnapshotResult, ComputerStatus, ComputerWindowInfo,
     ErrorClass,
@@ -303,7 +304,8 @@ impl AgentDesktopDriver {
             .data
             .get("snapshot_id")
             .and_then(Value::as_str)
-            .unwrap_or("")
+            .filter(|sid| !sid.trim().is_empty())
+            .ok_or_else(|| malformed("snapshot has no snapshot_id"))?
             .to_string();
         let app = env
             .data
@@ -335,7 +337,12 @@ impl AgentDesktopDriver {
             .and_then(Value::as_u64)
             .unwrap_or(0)
             .min(u64::from(u32::MAX)) as u32;
-        let tree = env.data.get("tree").cloned().unwrap_or(Value::Null);
+        let tree = env
+            .data
+            .get("tree")
+            .filter(|tree| tree.is_object())
+            .cloned()
+            .ok_or_else(|| malformed("snapshot has no accessibility tree object"))?;
 
         Ok((snapshot_id, app, window_id, surface, complete, ref_count, tree))
     }
@@ -386,11 +393,10 @@ impl ComputerDriver for AgentDesktopDriver {
             .get("platform")
             .and_then(Value::as_str)
             .map(ToString::to_string);
-        let permissions = env
-            .data
-            .get("permissions")
-            .map(parse_permissions_obj)
-            .unwrap_or_else(ComputerPermissions::default);
+        let permissions = match env.data.get("permissions") {
+            Some(raw) => parse_permissions_obj(raw)?,
+            None => ComputerPermissions::default(),
+        };
         let supported_surfaces: Vec<String> = env
             .data
             .get("supported_surfaces")
@@ -436,51 +442,7 @@ impl ComputerDriver for AgentDesktopDriver {
             ));
         }
 
-        let items = env.data.as_array().cloned().unwrap_or_else(Vec::new);
-        let mut windows = Vec::with_capacity(items.len());
-        for item in items {
-            let bounds = item.get("bounds").and_then(|b| {
-                Some(ComputerBounds {
-                    x: b.get("x")?.as_f64()?,
-                    y: b.get("y")?.as_f64()?,
-                    width: b.get("width")?.as_f64()?,
-                    height: b.get("height")?.as_f64()?,
-                })
-            });
-            windows.push(ComputerWindowInfo {
-                id: item
-                    .get("id")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string(),
-                app_name: item
-                    .get("app_name")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string(),
-                title: item
-                    .get("title")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string(),
-                pid: item
-                    .get("pid")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(0)
-                    .min(u64::from(u32::MAX)) as u32,
-                visible: item.get("visible").and_then(Value::as_bool).unwrap_or(false),
-                is_focused: item
-                    .get("is_focused")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false),
-                accessible: item
-                    .get("accessible")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false),
-                bounds,
-            });
-        }
-        Ok(windows)
+        parse_window_list(&env.data)
     }
 
     async fn snapshot(&self, req: &ComputerSnapshotRequest) -> AppResult<ComputerSnapshotResult> {
@@ -733,33 +695,25 @@ impl ComputerDriver for AgentDesktopDriver {
                     ErrorClass::Bug,
                     "agent-desktop screenshot succeeded but returned no base64 PNG payload",
                 )
-            })?
-            .to_string();
-
-        let width = env
-            .data
-            .get("width")
-            .and_then(Value::as_u64)
-            .map(|n| n.min(u64::from(u32::MAX)) as u32);
-        let height = env
-            .data
-            .get("height")
-            .and_then(Value::as_u64)
-            .map(|n| n.min(u64::from(u32::MAX)) as u32);
+            })?;
+        let bounded = bound_screenshot(base64_png)?;
+        // Image pixels per screen point, after any downscaling, so the caller can map
+        // coordinates in the delivered image back to the screen.
         let scale_factor = env
             .data
             .get("scale")
             .or_else(|| env.data.get("scale_factor"))
-            .and_then(Value::as_f64);
+            .and_then(Value::as_f64)
+            .map(|scale| scale * bounded.ratio);
 
         Ok(ComputerScreenshotResult {
             app: req.app.clone(),
             window_id: req.window_id.clone(),
             mime_type: "image/png".to_string(),
-            width,
-            height,
+            width: Some(bounded.width),
+            height: Some(bounded.height),
             scale_factor,
-            base64_png,
+            base64_png: bounded.base64_png,
             captured_at: Utc::now().to_rfc3339(),
         })
     }

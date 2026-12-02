@@ -3,8 +3,8 @@
 use serde_json::Value;
 
 use kernel::{
-    AppError, AppResult, ComputerAction, ComputerActionRequest, ComputerPermissionState,
-    ComputerPermissions, ErrorClass,
+    AppError, AppResult, ComputerAction, ComputerActionRequest, ComputerBounds,
+    ComputerPermissionState, ComputerPermissions, ComputerWindowInfo, ErrorClass,
 };
 
 #[derive(Debug)]
@@ -34,29 +34,115 @@ pub(super) fn classify_cli_error(code: Option<&str>) -> ErrorClass {
     }
 }
 
-pub(super) fn parse_permission_state(raw: Option<&str>) -> ComputerPermissionState {
-    match raw.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
-        Some("granted") | Some("authorized") | Some("allowed") => ComputerPermissionState::Granted,
-        Some("denied") | Some("restricted") | Some("not_determined") => {
-            ComputerPermissionState::Denied
-        }
-        _ => ComputerPermissionState::Unknown,
+pub(super) fn malformed(what: impl std::fmt::Display) -> AppError {
+    AppError::coded(
+        "CMP-068",
+        ErrorClass::Transient,
+        format!("agent-desktop returned malformed data: {what}"),
+    )
+}
+
+/// An absent state is unknown; a present state must be one the protocol defines.
+fn parse_permission_state(raw: Option<&Value>) -> AppResult<ComputerPermissionState> {
+    let Some(raw) = raw else {
+        return Ok(ComputerPermissionState::Unknown);
+    };
+    let text = raw
+        .as_str()
+        .ok_or_else(|| malformed(format!("permission state {raw} is not a string")))?;
+    match text.trim().to_ascii_lowercase().as_str() {
+        "granted" | "authorized" | "allowed" => Ok(ComputerPermissionState::Granted),
+        "denied" | "restricted" | "not_determined" => Ok(ComputerPermissionState::Denied),
+        "unknown" | "unsupported" | "not_applicable" => Ok(ComputerPermissionState::Unknown),
+        other => Err(malformed(format!("unrecognised permission state '{other}'"))),
     }
 }
 
-pub(super) fn parse_permissions_obj(val: &Value) -> ComputerPermissions {
-    let read_state = |key: &str| {
-        let entry = val.get(key);
-        let state_str = entry
-            .and_then(|v| v.get("state").and_then(Value::as_str))
-            .or_else(|| entry.and_then(Value::as_str));
-        parse_permission_state(state_str)
-    };
-    ComputerPermissions {
-        accessibility: read_state("accessibility"),
-        screen_recording: read_state("screen_recording"),
-        automation: read_state("automation"),
+pub(super) fn parse_permissions_obj(val: &Value) -> AppResult<ComputerPermissions> {
+    if !val.is_object() {
+        return Err(malformed("permissions is not an object"));
     }
+    let read_state = |key: &str| {
+        let state = match val.get(key) {
+            Some(Value::Object(obj)) => obj.get("state"),
+            other => other,
+        };
+        parse_permission_state(state)
+    };
+    Ok(ComputerPermissions {
+        accessibility: read_state("accessibility")?,
+        screen_recording: read_state("screen_recording")?,
+        automation: read_state("automation")?,
+    })
+}
+
+fn optional_bool(item: &Value, key: &str) -> AppResult<bool> {
+    match item.get(key) {
+        None | Some(Value::Null) => Ok(false),
+        Some(Value::Bool(b)) => Ok(*b),
+        Some(other) => Err(malformed(format!("window field '{key}' is {other}, not a boolean"))),
+    }
+}
+
+fn required_str<'a>(item: &'a Value, key: &str) -> AppResult<&'a str> {
+    item.get(key)
+        .and_then(Value::as_str)
+        .ok_or_else(|| malformed(format!("window entry has no string '{key}'")))
+}
+
+fn parse_bounds(b: &Value) -> AppResult<ComputerBounds> {
+    let num = |k: &str| {
+        b.get(k)
+            .and_then(Value::as_f64)
+            .ok_or_else(|| malformed(format!("window bounds has no numeric '{k}'")))
+    };
+    Ok(ComputerBounds { x: num("x")?, y: num("y")?, width: num("width")?, height: num("height")? })
+}
+
+/// Parses `list-windows` data; anything other than an array of well-formed windows fails
+/// instead of being read as "no windows".
+pub(super) fn parse_window_list(data: &Value) -> AppResult<Vec<ComputerWindowInfo>> {
+    let items = data
+        .as_array()
+        .ok_or_else(|| malformed("list-windows data is not an array"))?;
+    items
+        .iter()
+        .map(|item| {
+            if !item.is_object() {
+                return Err(malformed("window entry is not an object"));
+            }
+            let id = required_str(item, "id")?.trim();
+            if id.is_empty() {
+                return Err(malformed("window entry has an empty id"));
+            }
+            let title = match item.get("title") {
+                None | Some(Value::Null) => "",
+                Some(Value::String(t)) => t.as_str(),
+                Some(other) => return Err(malformed(format!("window title {other} is not a string"))),
+            };
+            let pid = match item.get("pid") {
+                None | Some(Value::Null) => 0,
+                Some(v) => v
+                    .as_u64()
+                    .and_then(|n| u32::try_from(n).ok())
+                    .ok_or_else(|| malformed(format!("window pid {v} is not a process id")))?,
+            };
+            let bounds = match item.get("bounds") {
+                None | Some(Value::Null) => None,
+                Some(b) => Some(parse_bounds(b)?),
+            };
+            Ok(ComputerWindowInfo {
+                id: id.to_string(),
+                app_name: required_str(item, "app_name")?.to_string(),
+                title: title.to_string(),
+                pid,
+                visible: optional_bool(item, "visible")?,
+                is_focused: optional_bool(item, "is_focused")?,
+                accessible: optional_bool(item, "accessible")?,
+                bounds,
+            })
+        })
+        .collect()
 }
 
 pub(super) fn parse_envelope(stdout: &str, stderr: &str) -> AppResult<CliEnvelope> {
@@ -88,7 +174,10 @@ pub(super) fn parse_envelope(stdout: &str, stderr: &str) -> AppResult<CliEnvelop
         )
     })?;
 
-    let ok = root.get("ok").and_then(Value::as_bool).unwrap_or(false);
+    let ok = root
+        .get("ok")
+        .and_then(Value::as_bool)
+        .ok_or_else(|| malformed("envelope has no boolean 'ok'"))?;
     let command = root
         .get("command")
         .and_then(Value::as_str)
