@@ -14,8 +14,8 @@ use crate::prompt::text_gen::{build_enhance_prompt, decode_enhanced_prompt_outpu
 use kernel::{
     effective_context, estimate_message_tokens, estimate_tokens, AppError, AppResult, Attachment,
     BudgetLayers, CompactionSegment, ContextEntry, ErrorClass, GlobalConfig, MemorySearchHit,
-    MessageNode, MessageRole, ModelClient, PermissionMode, ReportedContext, Skill, TokenBudget,
-    WorkflowStage, WorkflowState,
+    MessageNode, MessageRole, ModelClient, PermissionMode, ReportedContext, RunItemsByMessage,
+    Skill, TokenBudget, WorkflowStage, WorkflowState,
 };
 use serde::{Deserialize, Serialize};
 
@@ -36,6 +36,9 @@ pub struct CompiledMessage {
     pub content: String,
     #[serde(default)]
     pub attachments: Vec<Attachment>,
+    /// The reply's stored function calls and tool outputs, sent just before it (CTX-ITEMS-01).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub replay: Vec<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -323,6 +326,7 @@ pub(crate) fn compile_side_reference(nodes: &[MessageNode]) -> Option<SideRefere
             role: "user".into(),
             content,
             attachments,
+            replay: Vec::new(),
         },
         tokens,
     })
@@ -479,6 +483,8 @@ pub fn compile_prompt_with_skills(
         input.context_window,
         input.window_is_estimated,
         input.reported,
+        // A sub-run's brief and a role preview are built nodes, never a stored reply with run items.
+        &RunItemsByMessage::new(),
     )
 }
 
@@ -503,6 +509,7 @@ pub(crate) fn compile_prompt_with_base_system(
     context_window: u32,
     window_is_estimated: bool,
     reported: &[ReportedContext],
+    run_items: &RunItemsByMessage,
 ) -> CompiledPrompt {
     let system_prompt = base.system_prompt.clone();
     let layer2_str = match base.layer2.as_deref() {
@@ -564,6 +571,7 @@ pub(crate) fn compile_prompt_with_base_system(
                 role: "user".to_string(),
                 content: rag_block,
                 attachments: Vec::new(),
+                replay: Vec::new(),
             });
         }
     }
@@ -573,6 +581,7 @@ pub(crate) fn compile_prompt_with_base_system(
             role: "user".to_string(),
             content: pc_block,
             attachments: Vec::new(),
+            replay: Vec::new(),
         });
     }
 
@@ -581,6 +590,7 @@ pub(crate) fn compile_prompt_with_base_system(
             role: "user".to_string(),
             content: ws_skills_block.clone(),
             attachments: Vec::new(),
+            replay: Vec::new(),
         });
     }
 
@@ -608,6 +618,7 @@ pub(crate) fn compile_prompt_with_base_system(
                         &body,
                     ),
                     attachments: Vec::new(),
+                    replay: Vec::new(),
                 });
                 input_start = messages.len();
                 continue;
@@ -615,9 +626,18 @@ pub(crate) fn compile_prompt_with_base_system(
             ContextEntry::Message(node) => node,
         };
         let mut content = node.content.clone();
+        // CTX-ITEMS-01: a reply sends its run's function calls and tool outputs again before its
+        // text (pi tool-call/tool-result entries, opencode tool parts), with orphaned calls
+        // answered (pi `transformMessages`). A group member's reply quoted to another member is
+        // a user message here and sends none.
+        let replay = match (node.role, run_items.get(&node.id)) {
+            (MessageRole::Assistant, Some(records)) => kernel::replay_run_items(records),
+            _ => Vec::new(),
+        };
         if node.role == MessageRole::Assistant
             && content.trim().is_empty()
             && node.attachments.is_empty()
+            && replay.is_empty()
         {
             continue;
         }
@@ -646,6 +666,7 @@ pub(crate) fn compile_prompt_with_base_system(
             role: role.to_string(),
             content,
             attachments: node.attachments.clone(),
+            replay,
         });
         if node.role != MessageRole::User {
             input_start = messages.len();

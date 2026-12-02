@@ -16,12 +16,25 @@ pub(crate) fn is_browser_tool_enabled(preset: Option<&Skill>, enable_browser: bo
     })
 }
 
+/// The Responses input of a compiled prompt: each message, after the run items its reply sends
+/// again (CTX-ITEMS-01). A reply with no text of its own sends only those items.
 pub(crate) fn response_input(compiled: &CompiledPrompt) -> Vec<Value> {
-    compiled
-        .messages
-        .iter()
-        .map(|message| response_message(&message.role, &message.content, &message.attachments))
-        .collect()
+    let mut input = Vec::with_capacity(compiled.messages.len());
+    for message in &compiled.messages {
+        input.extend(message.replay.iter().cloned());
+        if !message.replay.is_empty()
+            && message.content.trim().is_empty()
+            && message.attachments.is_empty()
+        {
+            continue;
+        }
+        input.push(response_message(
+            &message.role,
+            &message.content,
+            &message.attachments,
+        ));
+    }
+    input
 }
 
 pub(crate) fn response_message(role: &str, text: &str, attachments: &[Attachment]) -> Value {
@@ -66,31 +79,4 @@ pub(crate) fn derive_conversation_title(content: &str) -> Option<String> {
     } else {
         Some(format!("{}...", kept.trim_end()))
     }
-}
-
-/// The estimated tokens of Responses input items a run added itself (function calls, their
-/// outputs, injected messages, screenshots), which are not stored messages and so are not in
-/// the stored budget (CTX-TRIG-01).
-pub(crate) fn estimate_response_items_tokens(items: &[Value]) -> u32 {
-    fn walk(value: &Value) -> u32 {
-        match value {
-            Value::Object(map) => {
-                if map.get("type").and_then(Value::as_str) == Some("input_image") {
-                    return kernel::IMAGE_ATTACHMENT_TOKENS;
-                }
-                ["text", "output", "arguments", "name"]
-                    .iter()
-                    .filter_map(|key| map.get(*key).and_then(Value::as_str))
-                    .map(kernel::estimate_tokens)
-                    .sum::<u32>()
-                    .saturating_add(map.get("content").map_or(0, |content| match content {
-                        Value::String(text) => kernel::estimate_tokens(text),
-                        other => walk(other),
-                    }))
-            }
-            Value::Array(entries) => entries.iter().map(walk).fold(0, u32::saturating_add),
-            _ => 0,
-        }
-    }
-    items.iter().map(walk).fold(0, u32::saturating_add)
 }

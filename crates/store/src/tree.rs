@@ -152,7 +152,8 @@ impl TreeEngine {
                 if node.content != live.content || node.reasoning != live.reasoning {
                     node.content = live.content;
                     node.reasoning = live.reasoning;
-                    node.token_count = estimate_message_tokens(node);
+                    node.token_count = estimate_message_tokens(node)
+                        .saturating_add(crate::run_items::run_items_tokens(&tx, &node.id)?);
                 }
                 node.reasoning_duration_ms = live.reasoning_duration_ms;
                 node.token_usage = live.token_usage;
@@ -223,6 +224,8 @@ impl TreeEngine {
                 created_at: original.created_at,
             };
             crate::messages::insert_message_node(&tx, &cloned)?;
+            // The fork continues with the same tool context (CTX-ITEMS-01).
+            crate::run_items::copy_run_items(&tx, &original.id, &new_id)?;
             prev_new_id = Some(new_id);
         }
 

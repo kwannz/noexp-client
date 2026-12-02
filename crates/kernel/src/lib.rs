@@ -7,6 +7,7 @@ pub mod events;
 pub mod group;
 pub mod ports;
 mod redact;
+mod run_items;
 pub mod secret;
 pub mod text;
 pub mod trace;
@@ -37,6 +38,10 @@ pub use ports::{
     WorkspaceProvisionStep, WorktreeMergeOutcome,
 };
 pub use redact::{redact, redact_log_record};
+pub use run_items::{
+    estimate_response_items_tokens, replay_run_items, RunItem, RunItemRecord, RunItemsByMessage,
+    NO_RESULT_PROVIDED,
+};
 pub use secret::Secret;
 pub use text::{
     estimate_message_tokens, estimate_tokens, message_token_count, sha256_hex,

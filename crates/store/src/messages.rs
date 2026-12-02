@@ -62,7 +62,9 @@ impl SqliteStore {
             token_usage: None,
             created_at: String::new(),
         };
-        let computed_token_count = estimate_message_tokens(&temp_node);
+        // CTX-ITEMS-01: later requests send the reply's run items again, so its count includes them.
+        let computed_token_count = estimate_message_tokens(&temp_node)
+            .saturating_add(crate::run_items::run_items_tokens(&tx, message_id)?);
 
         tx.execute(
             "UPDATE message_nodes

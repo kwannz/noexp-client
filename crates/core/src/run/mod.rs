@@ -74,3 +74,5 @@ mod tests_context_overflow;
 mod tests_loop_and_retry;
 #[cfg(test)]
 mod tests_prompt_cache;
+#[cfg(test)]
+mod tests_run_items;

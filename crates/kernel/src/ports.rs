@@ -11,6 +11,7 @@ use crate::events::{
     StreamAttemptOutput,
 };
 use crate::group::GroupBot;
+use crate::run_items::{RunItem, RunItemsByMessage};
 use crate::trace::RunTraceEvent;
 use crate::types::{
     Attachment, BrowserAction, BrowserControlState, BrowserExecResult, BrowserHandOffInfo,
@@ -138,6 +139,18 @@ pub trait Store: Send + Sync {
     /// For each message, the context its last recorded request reported, when that request was
     /// made in the conversation's current context epoch (no compaction, restore or mute since).
     fn reported_context(&self, conversation_id: &str) -> AppResult<Vec<ReportedContext>>;
+    /// Stores one function call or tool output of `run_id`'s request `turn` with the reply
+    /// `message_id` (CTX-ITEMS-01), and adds its estimate to the reply's token count, so later
+    /// requests send it again and the budget counts it.
+    fn append_run_item(
+        &self,
+        message_id: &str,
+        run_id: &str,
+        turn: u32,
+        item: &RunItem,
+    ) -> AppResult<()>;
+    /// The stored run items of the given replies, in the order they were added (CTX-ITEMS-01).
+    fn run_items(&self, message_ids: &[&str]) -> AppResult<RunItemsByMessage>;
     /// Assigns the next per-run sequence in the same write as the append. The input sequence is ignored.
     fn append_run_trace(&self, event: &RunTraceEvent) -> AppResult<()>;
     fn list_run_trace(

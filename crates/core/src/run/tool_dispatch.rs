@@ -8,12 +8,15 @@ use std::time::Duration;
 
 use tokio::sync::watch;
 
-use kernel::{AppError, AppResult, EventSink, PermissionMode, ToolCallRequest};
+use serde_json::Value;
+
+use kernel::{AppError, AppResult, EventSink, PermissionMode, RunItem, ToolCallRequest};
 
 use crate::guard::grounding::RunGroundingLedger;
 use crate::guard::GuardPolicy;
 use crate::run::delegate_port::DelegateExecutionRequest;
-use crate::run::runner::RunEngine;
+use crate::run::events::emit_error;
+use crate::run::runner::{PreparedRun, RunEngine};
 use crate::run::workspace_execution::execute_workspace_agent_tool_in;
 use crate::run::workspace_hooks::{execute_plan_agent_tool, execute_skill_agent_tool};
 use crate::tools::browser_ssh::{offload_tool_output, ToolExecContext, ToolExecOutcome};
@@ -276,6 +279,84 @@ impl RunEngine {
                     .map(ToolExecOutcome::Output)
             }
             other => other,
+        }
+    }
+}
+
+impl RunEngine {
+    /// Stores the function calls of request `turn` with the reply (CTX-ITEMS-01). The run's own
+    /// input keeps the gateway's output items as they came; the stored calls are what later
+    /// requests send again.
+    pub(crate) fn record_tool_calls(
+        &self,
+        prepared: &PreparedRun,
+        turn: u32,
+        calls: &[ToolCallRequest],
+        sink: &dyn EventSink,
+    ) {
+        for call in calls {
+            let item = RunItem::FunctionCall {
+                call_id: call.id.clone(),
+                name: call.name.clone(),
+                arguments: call.arguments.clone(),
+            };
+            self.record_run_item(prepared, turn, &item, sink);
+        }
+    }
+
+    /// Adds a tool's output for `call_id` to this run's input and stores it with the reply
+    /// (CTX-ITEMS-01), so later requests send it again.
+    pub(crate) fn push_tool_output(
+        &self,
+        prepared: &PreparedRun,
+        turn: u32,
+        call_id: &str,
+        output: String,
+        input: &mut Vec<Value>,
+        sink: &dyn EventSink,
+    ) {
+        let item = RunItem::FunctionCallOutput {
+            call_id: call_id.to_owned(),
+            output,
+        };
+        input.push(item.response_item());
+        self.record_run_item(prepared, turn, &item, sink);
+    }
+
+    /// Only a run that sends the conversation's context writes a stored reply: a sub-run starts
+    /// from its brief and a direct-delegation run's request sends cards. A failed write is logged
+    /// and told to the user; the reply then sends its other items, and a call left without its
+    /// output is answered with "No result provided".
+    fn record_run_item(
+        &self,
+        prepared: &PreparedRun,
+        turn: u32,
+        item: &RunItem,
+        sink: &dyn EventSink,
+    ) {
+        if !prepared.sends_conversation_context() {
+            return;
+        }
+        if let Err(err) =
+            self.store
+                .append_run_item(&prepared.assistant_message_id, &prepared.run_id, turn, item)
+        {
+            tracing::warn!(
+                code = "CTX-022",
+                run_id = %prepared.run_id,
+                call_id = %item.call_id(),
+                error = %err,
+                "Saving a tool call or tool output with the reply failed; later requests will not send it"
+            );
+            emit_error(
+                sink,
+                prepared,
+                &format!(
+                    "Could not save a tool call or its result with this reply ({err}); later replies will not see it."
+                ),
+                None,
+                false,
+            );
         }
     }
 }

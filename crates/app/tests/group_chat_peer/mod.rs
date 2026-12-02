@@ -135,10 +135,12 @@ pub(crate) fn serve(listener: TcpListener, gateway: Arc<Gateway>) {
                         release.notified().await;
                     }
                 }
+                // A request that follows this run's own tool output ends with it; earlier
+                // replies' calls and outputs come before their text (CTX-ITEMS-01).
                 let answering_tool = body["input"].as_array().is_some_and(|items| {
                     items
-                        .iter()
-                        .any(|item| item["type"] == "function_call_output")
+                        .last()
+                        .is_some_and(|item| item["type"] == "function_call_output")
                 });
                 let scripted = if answering_tool {
                     None

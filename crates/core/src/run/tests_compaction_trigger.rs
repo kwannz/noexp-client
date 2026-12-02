@@ -510,11 +510,11 @@ async fn a_run_that_ends_past_the_threshold_compacts_once_in_the_background() {
     assert_eq!(segments.len(), 1, "exactly one background compaction");
 }
 
-/// Until CTX-ITEMS-01 stores them, this run's function calls and tool outputs are not sent
-/// again, so the check after the run leaves them out of the last request's reported context.
+/// CTX-ITEMS-01: this run's function calls and tool outputs are stored with the reply and sent
+/// again, so the check after the run counts them as the last request reported them.
 #[tokio::test]
-async fn the_check_after_the_run_leaves_out_the_tool_items_the_next_request_will_not_carry() {
-    // About 9,000 estimated tokens of arguments that only this run's requests carry.
+async fn the_check_after_the_run_counts_the_tool_items_the_next_request_carries() {
+    // About 9,000 estimated tokens of arguments, stored with the reply and sent again.
     let arguments = json!({"q": "abcd ".repeat(7_200)}).to_string();
     let big_call = json!([{"type":"function_call","status":"completed","id":"fc_call_big",
         "call_id":"call_big","name":"no_such_tool","arguments":arguments}]);
@@ -549,9 +549,20 @@ async fn the_check_after_the_run_leaves_out_the_tool_items_the_next_request_will
     tokio::time::sleep(Duration::from_millis(300)).await;
     let served = requests.lock().expect("requests").clone();
     peer.abort();
-    assert_eq!(served.len(), 2, "no compaction after the run");
-    assert!(store
-        .list_compaction_segments(&conversation)
-        .expect("segments")
-        .is_empty());
+    assert_eq!(
+        served.len(),
+        3,
+        "the run's two requests, then the compaction"
+    );
+    assert!(served[2]["instructions"]
+        .as_str()
+        .expect("compactor instructions")
+        .contains("SUMMARISE"));
+    assert_eq!(
+        store
+            .list_compaction_segments(&conversation)
+            .expect("segments")
+            .len(),
+        1
+    );
 }

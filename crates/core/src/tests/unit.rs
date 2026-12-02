@@ -112,6 +112,7 @@ fn multimodal_prompt_serializes_native_responses_image_and_text() {
             data_url_or_path: "data:image/png;base64,iVBORw0KGgo=".to_string(),
             size_bytes: 128,
         }],
+        replay: Vec::new(),
     };
 
     let input = response_input(&CompiledPrompt {

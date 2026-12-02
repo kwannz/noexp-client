@@ -212,6 +212,20 @@ impl Store for SqliteStore {
         SqliteStore::reported_context(self, conversation_id)
     }
 
+    fn append_run_item(
+        &self,
+        message_id: &str,
+        run_id: &str,
+        turn: u32,
+        item: &kernel::RunItem,
+    ) -> AppResult<()> {
+        SqliteStore::append_run_item(self, message_id, run_id, turn, item)
+    }
+
+    fn run_items(&self, message_ids: &[&str]) -> AppResult<kernel::RunItemsByMessage> {
+        SqliteStore::run_items(self, message_ids)
+    }
+
     fn append_run_trace(&self, event: &RunTraceEvent) -> AppResult<()> {
         SqliteStore::append_run_trace(self, event)
     }

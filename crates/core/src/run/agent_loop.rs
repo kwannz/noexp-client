@@ -12,8 +12,9 @@ use serde_json::{json, Value};
 use tracing::Instrument;
 
 use kernel::{
-    turn_span, AppError, AppResult, Conversation, EventSink, GatewayReportedUsage, GlobalConfig,
-    MemorySearchHit, MessageNode, RunPhase, Skill,
+    estimate_response_items_tokens, turn_span, AppError, AppResult, Conversation, EventSink,
+    GatewayReportedUsage, GlobalConfig, MemorySearchHit, MessageNode, RunItemsByMessage, RunPhase,
+    Skill,
 };
 
 use crate::context::compact_context;
@@ -36,7 +37,7 @@ use crate::run::memory_recall::{
     maybe_auto_distill_level4_after_compaction, record_tool_untrusted_if_needed,
 };
 use crate::run::overflow_recovery::{OverflowRecovery, OverflowState};
-use crate::run::protocol_helpers::{estimate_response_items_tokens, response_input};
+use crate::run::protocol_helpers::response_input;
 use crate::run::queue_dispatcher::drain_injected_into_messages;
 use crate::run::runner::{PreparedRun, RunEngine, RunOutcome};
 use crate::run::streaming::SILENT_OVERFLOW_CODE;
@@ -67,6 +68,8 @@ pub(super) struct PromptSources<'a> {
     pub local_window: u32,
     pub reference_reserve: u32,
     pub window_is_estimated: bool,
+    /// The history replies' stored function calls and tool outputs (CTX-ITEMS-01).
+    pub run_items: &'a RunItemsByMessage,
 }
 
 /// Everything the agent loop needs from the run's setup.
@@ -345,15 +348,12 @@ impl RunEngine {
                     trace,
                     tracked_sink.as_ref(),
                 )?;
-                // This run's function calls and tool outputs are in the last request's reported
-                // context but are not stored, so the next request will not carry them
-                // (until CTX-ITEMS-01): leave their estimate out of what the run leaves behind.
-                let in_run_tokens = estimate_response_items_tokens(&input[prompt_len..]);
+                // The last request's reported context includes this run's function calls and tool
+                // outputs, which are stored with the reply and sent again (CTX-ITEMS-01).
                 let left_behind = output
                     .request_usages
                     .last()
                     .and_then(GatewayReportedUsage::context_tokens)
-                    .map(|reported| reported.saturating_sub(in_run_tokens))
                     .unwrap_or_else(|| {
                         compiled
                             .budget
@@ -399,6 +399,7 @@ impl RunEngine {
 
             // Record assistant tool-call turn in provider message history.
             input.extend(output.responses_output);
+            self.record_tool_calls(&prepared, turn, &output.tool_calls, sink.as_ref());
             // Everything after here is new since the request the gateway measured.
             let items_since_request = input.len();
 
@@ -651,7 +652,14 @@ impl RunEngine {
                     }
                 };
 
-                input.push(json!({ "type": "function_call_output", "call_id": tc.id, "output": tool_text }));
+                self.push_tool_output(
+                    &prepared,
+                    turn,
+                    &tc.id,
+                    tool_text,
+                    &mut input,
+                    sink.as_ref(),
+                );
             }
             for image in screenshots {
                 shown_images.push(input.len());
@@ -972,6 +980,7 @@ impl RunEngine {
             sources.context_window,
             sources.window_is_estimated,
             &reported,
+            sources.run_items,
         );
         let own_items = input.split_off(*prompt_len);
         *input = response_input(compiled);

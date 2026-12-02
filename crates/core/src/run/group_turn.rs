@@ -151,6 +151,9 @@ pub(crate) fn speaker_view(
             };
             let mut quoted = node.clone();
             quoted.role = MessageRole::User;
+            // Counted as quoted: the stored count includes the member's run items
+            // (CTX-ITEMS-01), which only that member's own turns send.
+            quoted.token_count = 0;
             quoted.content = wrap_untrusted_block(
                 "untrusted_history",
                 r#"kind="group_member""#,

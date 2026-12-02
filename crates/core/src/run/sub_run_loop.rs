@@ -24,7 +24,7 @@ use crate::run::memory_recall::{
     compute_active_tool_flags, has_prior_untrusted_tool_output, is_untrusted_tool,
     load_mounted_palace_context, snapshot_untrusted_sources,
 };
-use crate::run::protocol_helpers::{estimate_response_items_tokens, response_input};
+use crate::run::protocol_helpers::response_input;
 use crate::run::runner::{PreparedRun, RunEngine};
 use crate::run::sub_run::{SubRunOutcome, SubRunSpec};
 use crate::run::sub_run_resources::{
@@ -40,6 +40,7 @@ use crate::tools::browser_ssh::{offload_tool_output, ToolExecOutcome};
 use crate::tools::delegate::BuiltInRole;
 use crate::tools::registry::{self, EGO_BROWSER_RUN_TOOL_NAME, FETCH_REF_TOOL_NAME};
 use crate::tools::spec::{active_tool_specs_for_run, response_tools};
+use kernel::estimate_response_items_tokens;
 
 /// Whether a delegated child run may call `tool_name`: the registry must allow child runs to call
 /// it, and the custom role's list (or else the built-in role) must name it.

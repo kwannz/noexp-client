@@ -129,8 +129,10 @@ fn compaction_budget(
 /// - Summarises every verbatim message older than the newest `keep_recent_tokens` (pi), always
 ///   keeping the latest message, through the unified `ModelClient::stream_turn`, and saves the
 ///   summary as a restorable `CompactionSegment` (original messages untouched).
-/// - `in_run_tokens` is this run's own tool calls and results, which are not stored messages yet:
-///   they count towards the window but cannot be summarised.
+/// - `in_run_tokens` is the running run's own tool calls and results, not yet part of a stored
+///   history reply: they count towards the window but cannot be summarised. A stored reply's run
+///   items are in its token count (CTX-ITEMS-01); its summary is written from its text only
+///   until CTX-SUM-01 serialises tool results.
 /// - Nothing older to summarise: a warning while the context still fits the window, else an
 ///   explicit error.
 /// - C-03 / Rule 15: if model summarization fails, NEVER falls back to character truncation:

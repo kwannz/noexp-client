@@ -39,6 +39,7 @@ mod v040_conversation_ssh_host;
 mod v043_group_bots;
 mod v044_drop_rolling_summary;
 mod v045_run_request_usage;
+mod v047_run_items;
 mod v048_compaction_settings;
 mod v049_request_cache_key;
 
@@ -225,7 +226,12 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "run_request_usage",
         apply: v045_run_request_usage::apply,
     },
-    // v046 is reserved for pi's context_edit (P4, mute moved onto it); v047 for CTX-ITEMS-01.
+    // v046 is reserved for pi's context_edit (P4, mute moved onto it).
+    Migration {
+        version: 47,
+        name: "run_items",
+        apply: v047_run_items::apply,
+    },
     Migration {
         version: 48,
         name: "compaction_settings",

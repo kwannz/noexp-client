@@ -434,9 +434,7 @@ impl RunEngine {
 
         let notice = format!("Tool execution stopped because the run limit was reached: {reason}");
         for tc in remaining_tool_calls {
-            input.push(json!({
-                "type": "function_call_output", "call_id": tc.id, "output": notice,
-            }));
+            self.push_tool_output(prepared, turn, &tc.id, notice.clone(), input, sink);
         }
 
         let wrap_up_instruction = format!(

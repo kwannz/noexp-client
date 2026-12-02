@@ -154,6 +154,13 @@ impl RunEngine {
         // speaker view, so a quoted member reply never counts as the user's words.
         let history_nodes = history.current;
         let prompt_nodes = speaker_view.as_deref().unwrap_or(history.current);
+        // CTX-ITEMS-01: the history replies' function calls and tool outputs, sent again.
+        let reply_ids: Vec<&str> = history_nodes
+            .iter()
+            .filter(|node| node.role == kernel::MessageRole::Assistant)
+            .map(|node| node.id.as_str())
+            .collect();
+        let run_items = self.store.run_items(&reply_ids)?;
         let catalog_started = Instant::now();
         let mut catalog_cancel = prepared.cancel_rx.clone();
         let model_spec = tokio::select! {
@@ -331,6 +338,7 @@ impl RunEngine {
             context_window,
             window_is_estimated,
             &reported,
+            &run_items,
         );
         if reference_reserve > 0 && compiled.budget.total_context_tokens >= context_window {
             return Err(AppError::coded("CTX-012", kernel::ErrorClass::UserFixable, format!(
@@ -420,6 +428,7 @@ impl RunEngine {
                 local_window,
                 reference_reserve,
                 window_is_estimated,
+                run_items: &run_items,
             },
             compiled,
             input,

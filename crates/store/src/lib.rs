@@ -16,6 +16,7 @@ mod model_directory;
 mod palaces_permissions;
 mod plugins_rules_roles;
 mod request_usage;
+mod run_items;
 pub mod run_trace;
 mod schedules;
 pub mod secrets;
