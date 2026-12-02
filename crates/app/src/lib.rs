@@ -37,8 +37,7 @@ mod tests_dispatch;
 pub use background_tracker::BackgroundTaskTracker;
 pub use event_log::{EventReplayBatch, EventReplayLog, EventSubscription, SequencedStreamEvent};
 pub use logging::{
-    enforce_log_retention, init_logging, process_reporter_token, sanitize_log_line,
-    REPORTER_TOKEN_HEADER,
+    enforce_log_retention, init_logging, process_reporter_token, REPORTER_TOKEN_HEADER,
 };
 #[cfg(feature = "desktop-updates")]
 pub use net::update_transport;
