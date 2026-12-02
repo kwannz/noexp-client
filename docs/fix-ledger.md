@@ -547,3 +547,9 @@ AUTH-OPEN-01 删除 Web 解锁后，几处测试名与变量仍写着一次性�
 
 `tests/tool-panes-real.test.mjs` 中"a running comparison can be left, shows a failed agent, and Discard cancels it with focus on the outcome"在 `ea499ee5` 的全量 Node 运行中 15 秒超时失败，单独运行三次 14/14 通过。待查：等待条件是否依赖固定时长，或全量并发下服务器/浏览器资源争用。修复前不计为回归，也不放宽超时充数。
 
+
+<a id="hotspot-i18n-01"></a>
+
+### HOTSPOT-I18N-01：界面文案目录按命名空间拆分，三种语言并排
+
+`src/core/i18n/en.ts`、`zh-CN.ts`、`zh-TW.ts` 与 `locales/enExt.ts`、`zhCNExt.ts`、`zhTWExt.ts`、`envEn.ts`、`envZhCN.ts`、`envZhTW.ts` 九个大文件被每次界面改动编辑，几乎每次合并都冲突；同一个键的三种语言分散在三个文件里，缺译只能靠测试发现。拆分后文案在 `src/core/i18n/catalog/<命名空间>.ts`（命名空间为键第一个点之前的部分，共 65 个文件，最大 334 行），每个键的 `en`、`zhCN`、`zhTW` 写在一起，文件以 `satisfies Catalog` 声明，缺任何一种语言即 tsc 报错。`catalog/index.ts` 合并全部命名空间并导出唯一的 `TranslationKey` 和 `localeColumn`；`en.ts`、`zh-CN.ts`、`zh-TW.ts` 只取各自一列，`createTranslator` 与查找逻辑不变，`locales/` 删除。仍是一个翻译函数、一个键类型、一处查找，目录留在 core，features/ 之间无新引用。`pnpm check` 新增规则 16（`scripts/check-i18n.mjs`）：载入每个目录文件，拒绝缺语言或空文本、键不在自己命名空间的文件里、三种语言的 `{占位符}` 不一致，以及未在 `catalog/index.ts` 合并的目录文件。测试 `tests/i18n-catalog.test.mjs`：`tests/data/i18n-catalog-snapshot.json` 是拆分前（00065ef0）用真实 `createTranslator` 对全部 1544 个键、三种语言生成的结果，测试经真实翻译函数逐键比对键集与文本，全部一致；规则 16 的测试用临时目录构造缺语言、错放键、占位符不一致、未合并四种情况，各报一条。原先直接载入 `locales/*Ext.ts` 的五个测试改为载入完整词典；其中三个的禁用词扫描因此扩大到全部键，`budget.layer.summary`、`budget.rollingSummary`、`toast.historyCompacted` 三个从未在扫描范围内、按产品用语写 "rolling summary" 的键被显式排除。文本无任何增删改，无界面行为变化，真机验收不适用。

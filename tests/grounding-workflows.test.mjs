@@ -377,16 +377,16 @@ test("[R3-2A-3] ChatStream renders groundingWarningsByMessage & workflowPlanSlot
 
 test("[R3-2A-4] Trilingual merged Phase 2 keys parity, round3P2Keys deleted, zero forbidden terms, v0.4.0 docs, and all ENFORCED gates", async () => {
   const [enExtMod, zhCNExtMod, zhTWExtMod, i18nMod] = await Promise.all([
-    loadTsModule("src/core/i18n/locales/enExt.ts", "enExt-p2.mjs"),
-    loadTsModule("src/core/i18n/locales/zhCNExt.ts", "zhCNExt-p2.mjs"),
-    loadTsModule("src/core/i18n/locales/zhTWExt.ts", "zhTWExt-p2.mjs"),
+    loadTsModule("src/core/i18n/en.ts", "enExt-p2.mjs"),
+    loadTsModule("src/core/i18n/zh-CN.ts", "zhCNExt-p2.mjs"),
+    loadTsModule("src/core/i18n/zh-TW.ts", "zhTWExt-p2.mjs"),
     loadTsModule("src/core/i18n/index.ts", "i18n-p2.mjs"),
   ]);
 
   const dicts = {
-    en: enExtMod.enExt,
-    "zh-CN": zhCNExtMod.zhCNExt,
-    "zh-TW": zhTWExtMod.zhTWExt,
+    en: enExtMod.en,
+    "zh-CN": zhCNExtMod.zhCN,
+    "zh-TW": zhTWExtMod.zhTW,
   };
   const p2Prefixes = ["bg.", "wf.", "grounding."];
   const baseKeys = Object.keys(dicts.en)

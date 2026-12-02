@@ -183,7 +183,7 @@ test("[Goal-3A] CodeMetricsTab breakdown & Rule 10 health, VersionTab semver val
   assert.match(md, /- Added feature A/);
 });
 
-test("[Goal-3B] CHANGELOG.md, README.md, locales/*Ext trilingual parity, goalP3Keys deleted, IME guard, Rule 4 isolation, and 8/8 ENFORCED gates", async () => {
+test("[Goal-3B] CHANGELOG.md, README.md, trilingual catalog parity, goalP3Keys deleted, IME guard, Rule 4 isolation, and 8/8 ENFORCED gates", async () => {
   assert.equal(
     existsSync(path.join(rootDir, "src/core/i18n/locales/goalP3Keys.ts")),
     false,
@@ -192,9 +192,9 @@ test("[Goal-3B] CHANGELOG.md, README.md, locales/*Ext trilingual parity, goalP3K
 
   const [enExtMod, zhCNExtMod, zhTWExtMod, changelog, readme, tasksMod, monMod] =
     await Promise.all([
-      loadTsModule("src/core/i18n/locales/enExt.ts", "enExt.mjs"),
-      loadTsModule("src/core/i18n/locales/zhCNExt.ts", "zhCNExt.mjs"),
-      loadTsModule("src/core/i18n/locales/zhTWExt.ts", "zhTWExt.mjs"),
+      loadTsModule("src/core/i18n/en.ts", "enExt.mjs"),
+      loadTsModule("src/core/i18n/zh-CN.ts", "zhCNExt.mjs"),
+      loadTsModule("src/core/i18n/zh-TW.ts", "zhTWExt.mjs"),
       readFile(path.join(rootDir, "docs/CHANGELOG.md"), "utf8"),
       readFile(path.join(rootDir, "README.md"), "utf8"),
       loadTsModule("src/features/tasks/TasksDrawer.tsx", "tasksDrawer-tm.mjs"),
@@ -218,11 +218,11 @@ test("[Goal-3B] CHANGELOG.md, README.md, locales/*Ext trilingual parity, goalP3K
     assert.ok(readme.includes(term), `README.md must mention '${term}'`);
   }
 
-  // Trilingual parity across locales/*Ext.ts & zero forbidden terms
-  const enKeys = Object.keys(enExtMod.enExt).sort();
+  // Trilingual parity across the catalog & zero forbidden terms
+  const enKeys = Object.keys(enExtMod.en).sort();
   assert.ok(enKeys.length >= 240);
-  assert.deepEqual(Object.keys(zhCNExtMod.zhCNExt).sort(), enKeys);
-  assert.deepEqual(Object.keys(zhTWExtMod.zhTWExt).sort(), enKeys);
+  assert.deepEqual(Object.keys(zhCNExtMod.zhCN).sort(), enKeys);
+  assert.deepEqual(Object.keys(zhTWExtMod.zhTW).sort(), enKeys);
   for (const requiredKey of [
     "nav.tasksTooltip",
     "tasks.title",
@@ -232,21 +232,25 @@ test("[Goal-3B] CHANGELOG.md, README.md, locales/*Ext trilingual parity, goalP3K
   ]) {
     assert.ok(
       enKeys.includes(requiredKey),
-      `Missing Phase 3B key in enExt: ${requiredKey}`,
+      `Missing Phase 3B key in en: ${requiredKey}`,
     );
   }
 
+  // The context budget names its rolling summary on purpose; these three keys were never
+  // part of the scanned set before the catalog split (HOTSPOT-I18N-01).
+  const rollingSummaryKeys = new Set(["budget.layer.summary", "budget.rollingSummary", "toast.historyCompacted"]);
   const forbidden = /\b(harness|HITL|offload|Prism|RAG|rolling summary)\b/i;
   for (const [loc, dict] of [
-    ["en", enExtMod.enExt],
-    ["zh-CN", zhCNExtMod.zhCNExt],
-    ["zh-TW", zhTWExtMod.zhTWExt],
+    ["en", enExtMod.en],
+    ["zh-CN", zhCNExtMod.zhCN],
+    ["zh-TW", zhTWExtMod.zhTW],
   ]) {
     for (const [k, v] of Object.entries(dict)) {
+      if (rollingSummaryKeys.has(k)) continue;
       assert.doesNotMatch(
         v,
         forbidden,
-        `Forbidden term in ${loc}Ext[${k}]: ${v}`,
+        `Forbidden term in ${loc}[${k}]: ${v}`,
       );
     }
   }
@@ -260,15 +264,15 @@ test("[Goal-3B] CHANGELOG.md, README.md, locales/*Ext trilingual parity, goalP3K
     React.createElement(monMod.MonitorDrawer, { open: true, onClose: () => {} }),
   );
   assert.ok(monHtml.length > 0, "MonitorDrawer must render when open");
-  const escapedCodeTab = enExtMod.enExt["monitorTabs.code"].replaceAll("&", "&amp;");
+  const escapedCodeTab = enExtMod.en["monitorTabs.code"].replaceAll("&", "&amp;");
   assert.ok(
     monHtml.includes(escapedCodeTab) ||
-      monHtml.includes(zhCNExtMod.zhCNExt["monitorTabs.code"]),
+      monHtml.includes(zhCNExtMod.zhCN["monitorTabs.code"]),
     "MonitorDrawer must render Code Metrics tab",
   );
   assert.ok(
-    monHtml.includes(enExtMod.enExt["monitorTabs.versions"]) ||
-      monHtml.includes(zhCNExtMod.zhCNExt["monitorTabs.versions"]),
+    monHtml.includes(enExtMod.en["monitorTabs.versions"]) ||
+      monHtml.includes(zhCNExtMod.zhCN["monitorTabs.versions"]),
     "MonitorDrawer must render Versions tab",
   );
 
