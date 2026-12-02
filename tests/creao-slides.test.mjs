@@ -92,12 +92,10 @@ import { createRoot } from "react-dom/client";
 import { I18nProvider } from "@/core/i18n";
 import { SlideEditor } from "@/features/preview/SlideEditor";
 import { ChatMessageItem } from "@/features/chat/ChatMessageItem";
-import { forgetConversationSlideDrafts, keepSlideDraftsOf, keepSlideDraftsOfMessages } from "@/core/slideDrafts";
 
-const w = window as unknown as Record<string, unknown> & { drafts: string[]; decks: unknown[] };
+const w = window as unknown as { drafts: string[]; decks: unknown[] };
 w.drafts = [];
 w.decks = [];
-w.slideDrafts = { forgetConversationSlideDrafts, keepSlideDraftsOf, keepSlideDraftsOfMessages };
 const initial = "# Quarterly review\\nRevenue grew\\n---\\n# 下一步\\n招聘两名工程师";
 const payload = ${JSON.stringify(DELEGATE_PAYLOAD)};
 const message = (id: string, content: string) => ({
@@ -168,7 +166,7 @@ const CANVAS_DREW = `(() => {
   return false;
 })()`;
 
-test("[CREAO-05] the slide editor previews, keeps its draft on this device until its chat or message is gone, drafts in chat, downloads PDF, PPTX, HTML and MD, and builds a reply deck from the visible text", { timeout: 180_000 }, async (t) => {
+test("[CREAO-05] the slide editor previews, keeps its draft on this device keyed by its chat and message, drafts in chat, downloads PDF, PPTX, HTML and MD, and builds a reply deck from the visible text", { timeout: 180_000 }, async (t) => {
   const chromium = chromiumExecutable();
   if (!chromium) return t.skip("Requires Chromium; set NOEXP_TEST_CHROMIUM_BIN");
   const dir = await mkdtemp(path.join(tmpdir(), "noexp-slides-"));
@@ -235,23 +233,10 @@ test("[CREAO-05] the slide editor previews, keeps its draft on this device until
     await until(() => page.evaluate(`!document.querySelector('#editor canvas')`), "an empty outline has no preview");
     assert.equal(await page.evaluate(`[...document.querySelectorAll('#editor button')].find((b) => b.textContent === 'PPTX').disabled`), true);
 
-    // A draft is keyed by its conversation and message and goes away with either of them.
-    const draftKeys = `Object.keys(localStorage).filter((key) => key.startsWith('noexp-slides:')).sort()`;
-    assert.deepEqual(await page.evaluate(draftKeys), ["noexp-slides:conv-1/msg-1/deck-1"]);
-    await page.evaluate(`localStorage.setItem('noexp-slides:deck-1', '{"source":"old"}'); localStorage.setItem('noexp-slides:conv-2/msg-9/deck-9', '{"source":"gone"}')`);
-    assert.equal(await page.evaluate(`window.slideDrafts.keepSlideDraftsOf(['conv-1'])`), 2,
-      "drafts of conversations that no longer exist, and unowned drafts, are removed");
-    assert.equal(await page.evaluate(`window.slideDrafts.keepSlideDraftsOfMessages('conv-1', ['u1', 'msg-1'])`), 0);
-    assert.deepEqual(await page.evaluate(draftKeys), ["noexp-slides:conv-1/msg-1/deck-1"]);
-    assert.equal(await page.evaluate(`window.slideDrafts.keepSlideDraftsOfMessages('conv-1', ['u1'])`), 1,
-      "a draft whose message was dropped from the tree is removed");
-    await replaceOutline(page, "# Again\nKept until the chat is deleted");
-    assert.deepEqual(await page.evaluate(draftKeys), ["noexp-slides:conv-1/msg-1/deck-1"]);
-    assert.equal(await page.evaluate(`window.slideDrafts.forgetConversationSlideDrafts('conv-1')`), 1);
-    assert.deepEqual(await page.evaluate(draftKeys), []);
-    await page.call("Page.reload");
-    await until(() => page.evaluate(`document.querySelector('#editor textarea')?.value.startsWith('# Quarterly review')`),
-      "after its conversation is deleted the deck opens from the reply again");
+    // A draft is keyed by the conversation and message it came from; the running app removes it with
+    // either of them (tests/creao-slide-drafts-real.test.mjs).
+    assert.deepEqual(await page.evaluate(`Object.keys(localStorage).filter((key) => key.startsWith('noexp-slides:'))`),
+      ["noexp-slides:conv-1/msg-1/deck-1"]);
 
     // A reply deck is built from the text the message shows, never the delegate payload behind its cards.
     const label = "Turn this reply into slides";
