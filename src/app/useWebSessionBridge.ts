@@ -2,15 +2,9 @@ import {
   useCallback,
   useEffect,
   useState,
-  type Dispatch,
   type RefObject,
-  type SetStateAction,
 } from "react";
-import type {
-  AskRequest,
-  BrowserSpaceState,
-  ErrorHotspot,
-} from "@/core/bindings";
+import type { ErrorHotspot } from "@/core/bindings";
 import {
   buildFeedbackPrefill,
   type ThreePartErrorView,
@@ -18,10 +12,11 @@ import {
 } from "@/core/errors";
 import { useLayoutStore } from "@/core/layoutStore";
 import { useRunStore } from "@/core/runStore";
-import { ipc, isTauriRuntime } from "@/core/transport";
+import { isTauriRuntime } from "@/core/transport";
 import { subscribeTransportResync } from "@/core/transport/httpShell";
 import { refreshOpenChatTree } from "@/app/refreshChatTree";
 import { useChatStore } from "@/features/chat/store";
+import { usePendingAsks } from "@/features/ask/store";
 import { useDiagnosticsStore } from "@/features/diagnostics/store";
 import { useFeedbackStore } from "@/features/feedback/store";
 import { useWorkflowStore } from "@/features/workflows/store";
@@ -30,14 +25,13 @@ import { logWarn } from "@/core/log";
 
 export interface UseWebSessionBridgeOptions {
   activeConvIdRef: RefObject<string | null>;
-  setPendingApprovals: Dispatch<SetStateAction<AskRequest[]>>;
-  setSpaces: Dispatch<SetStateAction<BrowserSpaceState[]>>;
+  /** Reads the open browser sessions again; a failure is shown in the browser pane. */
+  loadSpaces: () => Promise<void>;
 }
 
 export function useWebSessionBridge({
   activeConvIdRef,
-  setPendingApprovals,
-  setSpaces,
+  loadSpaces,
 }: UseWebSessionBridgeOptions) {
   const [bootstrapNonce, setBootstrapNonce] = useState(0);
 
@@ -75,24 +69,14 @@ export function useWebSessionBridge({
         .catch((err) => {
           logWarn("resync", "refresh_background_jobs_failed", err);
         });
-      void ipc
-        .listPendingAsks()
-        .then((approvals) => setPendingApprovals(approvals))
-        .catch((err) => {
-          logWarn("resync", "refresh_pending_approvals_failed", err);
-        });
-      void ipc
-        .listBrowserSpaces()
-        .then((spcs) => setSpaces(spcs))
-        .catch((err) => {
-          logWarn("resync", "refresh_browser_spaces_failed", err);
-        });
+      void usePendingAsks.getState().load();
+      void loadSpaces();
     });
 
     return () => {
       unsubResync();
     };
-  }, [activeConvIdRef, setPendingApprovals, setSpaces]);
+  }, [activeConvIdRef, loadSpaces]);
 
   const handleReportErrorView = useCallback(
     (view: ThreePartErrorView) => {

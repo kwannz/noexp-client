@@ -1,6 +1,11 @@
 import type { Catalog } from "./types";
 
 export const browserCatalog = {
+  "browser.spacesLoadFailed": {
+    en: "Couldn't read the open browser sessions: {error}",
+    zhCN: "无法读取已打开的浏览会话：{error}",
+    zhTW: "無法讀取已開啟的瀏覽工作階段：{error}",
+  },
   "browser.tabLabel": {
     en: "ego lite ({count})",
     zhCN: "ego lite ({count})",

@@ -32,6 +32,7 @@ import { PRESS_TRANSITION } from "@/ui/motion";
 import {
   Badge,
   Button,
+  InlineNotice,
   SegmentedControl,
   Switch,
 } from "@/ui/primitives";
@@ -79,6 +80,9 @@ interface BrowserPaneProps {
   draft: BrowserInputDraft;
   onDraftChange: (draft: BrowserInputDraft) => void;
   spaces: BrowserSpaceState[];
+  /** Why the open sessions could not be read; shown with a retry instead of an empty tab bar. */
+  spacesError: string | null;
+  onRetrySpaces: () => Promise<void>;
   activeSpaceId: string | null;
   onSelectSpace: (spaceId: string) => void;
   onAllocateSpace: (profileId?: string | null) => Promise<void>;
@@ -97,6 +101,8 @@ export function BrowserPane({
   draft,
   onDraftChange,
   spaces,
+  spacesError,
+  onRetrySpaces,
   activeSpaceId,
   onSelectSpace,
   onAllocateSpace,
@@ -345,6 +351,16 @@ export function BrowserPane({
           : "opacity-0 z-0 pointer-events-none invisible",
       )}
     >
+      {spacesError !== null && (
+        <div className="px-2.5 pt-2 shrink-0">
+          <InlineNotice
+            tone="error"
+            action={<Button size="xs" variant="danger" onClick={() => void onRetrySpaces()}>{t("common.retry")}</Button>}
+          >
+            {t("browser.spacesLoadFailed", { error: spacesError })}
+          </InlineNotice>
+        </div>
+      )}
       {/* Multi-Space Tab Bar */}
       <div className="px-2.5 py-2 flex items-center gap-1.5 overflow-x-auto border-b border-hairline bg-canvas/60 shrink-0">
         {spaces.map((sp, idx) => {

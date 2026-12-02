@@ -27,7 +27,7 @@ test("[HOTSPOT-I18N-01] the split catalog keeps every key and every text the tra
   ]);
 
   const expectedKeys = Object.keys(snapshot.en).sort();
-  assert.equal(expectedKeys.length, 1544);
+  assert.equal(expectedKeys.length, 1547);
   for (const [locale, dict] of [["en", en], ["zh-CN", zhCN], ["zh-TW", zhTW]]) {
     assert.deepEqual(Object.keys(dict).sort(), expectedKeys, `${locale} key set`);
     assert.deepEqual(Object.keys(snapshot[locale]).sort(), expectedKeys);

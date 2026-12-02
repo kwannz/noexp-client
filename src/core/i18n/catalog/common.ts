@@ -1,6 +1,11 @@
 import type { Catalog } from "./types";
 
 export const commonCatalog = {
+  "common.retry": {
+    en: "Retry",
+    zhCN: "重试",
+    zhTW: "重試",
+  },
   "common.close": {
     en: "Close",
     zhCN: "关闭",

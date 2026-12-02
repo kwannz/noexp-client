@@ -2,9 +2,7 @@ import { useBrowserWorkspaceState } from "@/app/browserWorkspaceState";
 import { WorkspacePanelHeader } from "@/app/WorkspacePanelHeader";
 import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
 import type {
-  AskRequest,
   Attachment,
-  BrowserSpaceState,
   ConversationTreeView,
   GlobalConfig,
   Skill,
@@ -49,6 +47,8 @@ import { useConversationList } from "@/app/conversationList";
 import { mainConversations, selectChatDraft, useChatStore } from "@/features/chat/store";
 import { WorkspaceEnvironment } from "@/app/WorkspaceEnvironment";
 import { PlanApprovalCard } from "@/features/workflows/PlanApprovalCard";
+import { usePendingAsks } from "@/features/ask/store";
+import { AskLoadError } from "@/features/ask/AskLoadError";
 import { FanoutComparisonBar } from "@/features/fanout/FanoutComparisonBar";
 import { GroupMembersBar } from "@/features/chat/GroupMembersBar";
 import { useGroupStore } from "@/features/chat/groupStore";
@@ -142,10 +142,13 @@ export function App() {
   } = useLayoutOverlays({ activeConvIdRef });
 
   // Right split pane & SSH data
-  const { spaces, setSpaces, activeSpaceId, setActiveSpaceId, lastExecResult, setLastExecResult } = useBrowserWorkspaceState(
+  const {
+    spaces, setSpaces, spacesError, loadSpaces, activeSpaceId, setActiveSpaceId, lastExecResult, setLastExecResult,
+  } = useBrowserWorkspaceState(
     activeConvId, treeView?.conversation.id === activeConvId ? treeView.conversation.browserSpaceId ?? null : null,
   );
-  const [pendingApprovals, setPendingApprovals] = useState<AskRequest[]>([]);
+  const pendingApprovals = usePendingAsks((s) => s.asks);
+  const setPendingApprovals = usePendingAsks((s) => s.setAsks);
   // A local web server shown in the preview. `owner` is the task whose terminal printed it, so it
   // stays with that task; a forwarded SSH port has no owner and shows for every task.
   const [localPreview, setLocalPreview] = useState<{ url: string; owner: string | null } | null>(null);
@@ -213,6 +216,7 @@ export function App() {
     setAttachments,
     spaces,
     setSpaces,
+    loadSpaces,
     setActiveSpaceId,
     setLastExecResult,
     choosePreview, forgetPreview,
@@ -257,8 +261,7 @@ export function App() {
     handleOpenFeedbackInbox,
   } = useWebSessionBridge({
     activeConvIdRef,
-    setPendingApprovals,
-    setSpaces,
+    loadSpaces,
   });
 
   const openSkillsFor = (owner: string | null) => {
@@ -333,22 +336,22 @@ export function App() {
     const startingSelection = selectionRef.current;
     (async () => {
       try {
-        const [cfg, , convs, , spcs, approvals] =
+        // Browser sessions, waiting requests and SSH servers each keep their own read error
+        // and retry, so one failed list never blocks startup or shows as an empty list.
+        const [cfg, , convs] =
           await Promise.all([
             ipc.getConfig(),
             useSkillsCatalog.getState().refresh(),
             useConversationList.getState().listAll(),
             useConversationList.getState().refresh(),
-            ipc.listBrowserSpaces().catch(() => [] as BrowserSpaceState[]),
-            ipc.listPendingAsks().catch(() => [] as AskRequest[]),
+            loadSpaces(),
+            usePendingAsks.getState().load(),
             useSshStore.getState().load(),
           ]);
         if (!mounted) return;
         setConfig(cfg);
         resetCatalog(cfg);
         reconcilePreviews(convs);
-        setSpaces(spcs);
-        setPendingApprovals(approvals);
 
         if (isGatewayConfigured(cfg)) {
           void handleSyncModelsRef.current(true);
@@ -388,7 +391,7 @@ export function App() {
     return () => {
       mounted = false;
     };
-  }, [bootstrapNonce, resetCatalog]);
+  }, [bootstrapNonce, loadSpaces, resetCatalog]);
 
   // Search filter — skip initial mount and locale changes
   useEffect(() => {
@@ -714,6 +717,8 @@ export function App() {
                 }
               }}
               spaces={spaces}
+              spacesError={spacesError}
+              onRetrySpaces={loadSpaces}
               activeSpaceId={activeSpaceId}
               onSelectSpace={setActiveSpaceId}
               onAllocateSpace={handleAllocateSpace}
@@ -805,6 +810,7 @@ export function App() {
         approvals={floatingApprovals}
         onResolve={handleResolveApproval}
       />
+      <AskLoadError />
 
       <ComputerControlIndicator />
 

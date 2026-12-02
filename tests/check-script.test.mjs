@@ -662,3 +662,44 @@ test("[KERNEL-CAP-02] check rule 15 caps each crates/kernel/src file at 1,500 li
     await rm(tmp, { recursive: true, force: true });
   }
 });
+
+test("[FE-STATE-03] check rejects a promise .catch callback that only yields a literal anywhere in src/", async () => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), "noexp-check-catch-literal-"));
+  try {
+    await mkdir(path.join(tmp, "src", "app"), { recursive: true });
+    await writeFile(
+      path.join(tmp, "src", "app", "bootstrap.ts"),
+      [
+        `export async function boot(ipc: any, logWarn: any, setError: any) {`,
+        `  const asks = await ipc.listPendingAsks().catch(() => [] as AskRequest[]);`,
+        `  const spaces = await ipc.listBrowserSpaces().catch((err: unknown) => null);`,
+        `  const profile = await ipc.getProfile().catch(() => ({}));`,
+        `  await ipc.ping().catch(() => {`,
+        `    return false;`,
+        `  });`,
+        `  await ipc.count().catch(function () { return 0; });`,
+        `  await ipc.name().catch(async (e) => '');`,
+        `  await ipc.load().catch((err) => { logWarn("app", "load_failed", err); setError(err); });`,
+        `  await ipc.load().catch((err) => setError(err));`,
+        `  // a comment about .catch(() => []) is not code`,
+        `  const doc = "x.catch(() => null)";`,
+        `  return [asks, spaces, profile, doc];`,
+        `}`,
+      ].join("\n"),
+    );
+    const swallow = await checkErrorSwallowingAndPlaceholders(tmp);
+    assert.deepEqual(
+      swallow.findings.filter((f) => f.message.includes("only yields a literal")).map((f) => `${f.file}:${f.line}`),
+      ["src/app/bootstrap.ts:2", "src/app/bootstrap.ts:3", "src/app/bootstrap.ts:4", "src/app/bootstrap.ts:5",
+        "src/app/bootstrap.ts:8", "src/app/bootstrap.ts:9"],
+      "every callback that turns a rejection into a literal is flagged; logging handlers, comments and strings are not",
+    );
+    await assert.rejects(
+      execFileAsync(process.execPath, [scriptPath], { cwd: tmp }),
+      (err) => err.code === 1,
+      "a reintroduced literal .catch must fail pnpm check",
+    );
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});

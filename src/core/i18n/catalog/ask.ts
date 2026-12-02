@@ -1,6 +1,11 @@
 import type { Catalog } from "./types";
 
 export const askCatalog = {
+  "ask.loadFailed": {
+    en: "Couldn't read the requests waiting for your confirmation, so some may be missing: {error}",
+    zhCN: "无法读取等待你确认的请求，可能有请求没有显示：{error}",
+    zhTW: "無法讀取等待你確認的請求，可能有請求沒有顯示：{error}",
+  },
   "ask.remoteApprovalTitle": {
     en: "Confirmation needed: remote command",
     zhCN: "需要你确认：远程命令",
