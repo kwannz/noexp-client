@@ -82,8 +82,8 @@ if (cmd === "list-windows") {{
   console.log(JSON.stringify({{
     version: "2.6", ok: true, command: "list-windows",
     data: [
-      {{ id: "w-10", app_name: "Calculator", title: "Calculator", pid: 1001, visible: true, is_focused: false, accessible: true }},
-      {{ id: "w-vault", app_name: "1Password", title: "Personal Vault", pid: 1002, visible: true, is_focused: false, accessible: true }}
+      {{ id: "w-10", app_name: "Calculator", title: "Calculator", pid: 1001, visible: true, is_focused: false, accessible: true, bounds: {{ x: 0, y: 0, width: 400, height: 500 }} }},
+      {{ id: "w-vault", app_name: "1Password", title: "Personal Vault", pid: 1002, visible: true, is_focused: false, accessible: true, bounds: {{ x: 600, y: 0, width: 400, height: 500 }} }}
     ]
   }}));
   process.exit(0);

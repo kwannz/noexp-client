@@ -19,7 +19,7 @@ use crate::guard::computer_guard::{
 use crate::guard::mode_policy::{require_mode_capability, ModeCapability};
 use crate::guard::AskOutcome;
 use crate::tools::computer_control::{
-    action_target_window, authorize_launch, authorize_window, begin_op, bind_to_window, ref_owner_window, remember_snapshot, capture_screenshot, keep_cancel,
+    action_target_window, authorize_launch, authorize_window, begin_op, bind_to_window, prove_physical_receiver, ref_owner_window, remember_snapshot, capture_screenshot, keep_cancel,
     resolve_target_window, reverify_target, reverify_window, ComputerCallContext,
 };
 use crate::tools::browser_ssh::ToolExecOutcome;
@@ -525,6 +525,14 @@ pub async fn execute_guarded_computer_action(
         Some(_) => None,
         None => Some(action_target_window(ctx, &req.action, eff_app, eff_wid).await?),
     };
+    // Physical input is refused before any question when its receiver cannot be proven.
+    let delivers_headed = match &decision {
+        ComputerGuardDecision::RequireAsk(finding) => req.headed || finding.escalate_to_headed,
+        _ => false,
+    };
+    if let Some(w) = &window {
+        prove_physical_receiver(driver, &req.action, delivers_headed, w).await?;
+    }
     let target_app = window.as_ref().map(|w| w.app_name.clone()).or(launch_app.clone());
     let op = begin_op(ctx, req.action.action_name(), target_app.as_deref());
     let mut own_stop = op.stop_rx.clone();
@@ -568,10 +576,10 @@ pub async fn execute_guarded_computer_action(
         }
     }
 
-    // Approval waits can be long: the approved window must still be the live target, and a
-    // click must still land in it.
+    // Approval waits can be long: the approved window must still be the live target, and
+    // physical input must still land in it.
     if let Some(w) = &window {
-        reverify_target(driver, &effective_req.action, w).await?;
+        reverify_target(driver, &effective_req, w).await?;
     }
     if *cancel.borrow() {
         return Ok(Err(Some("Computer action cancelled".to_string())));

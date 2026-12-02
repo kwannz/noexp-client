@@ -22,7 +22,7 @@ use crate::guard::computer_guard::enforce_computer_target_privacy;
 use crate::guard::mode_policy::{require_mode_capability, ModeCapability};
 use crate::guard::{AskGate, AskOutcome};
 use kernel::{
-    AppError, AppResult, AskKind, AskRequest, ComputerAction, ComputerControlPayload,
+    AppError, AppResult, AskKind, AskRequest, ComputerAction, ComputerBounds, ComputerControlPayload,
     ComputerDriver, ComputerScreenshotRequest, ComputerScreenshotResult, ComputerWindowInfo,
     ErrorClass, EventSink, PermissionMode, RiskCategory, RuleLayer, RunEvent, RunPhase,
     RunPhasePayload, RunTraceEvent, Store,
@@ -300,28 +300,112 @@ pub(crate) async fn resolve_target_window(
         .ok_or_else(|| unresolved("no window is focused; name the app or window_id"))
 }
 
-/// The window that receives a click at screen point (`x`, `y`). Fails when the receiver
-/// cannot be proven from the live window list: agent-desktop reports no stacking order, so
-/// when several visible windows cover the point (even if one of them is focused, a floating
-/// window may lie on top of it) the window on top is unknown.
+/// Whether `b` covers `area`; an area of zero size is a single screen point.
+fn covers(b: &ComputerBounds, area: &ComputerBounds) -> bool {
+    let spans = |start: f64, len: f64, lo: f64, area_len: f64| {
+        if area_len <= 0.0 {
+            start <= lo && lo < start + len
+        } else {
+            start < lo + area_len && lo < start + len
+        }
+    };
+    spans(b.x, b.width, area.x, area.width) && spans(b.y, b.height, area.y, area.height)
+}
+
+/// Visible windows lying over `area`. agent-desktop reports no stacking order, so when more
+/// than one covers it (even if one is focused, a floating window may lie on top) the window
+/// that receives physical input there is unknown.
+fn windows_over<'a>(live: &'a [ComputerWindowInfo], area: &ComputerBounds) -> Vec<&'a ComputerWindowInfo> {
+    live.iter().filter(|w| w.visible && w.bounds.as_ref().is_some_and(|b| covers(b, area))).collect()
+}
+
+fn overlap_unproven(over: &[&ComputerWindowInfo], what: &str) -> AppError {
+    unresolved(format!(
+        "{} overlap {what} and the desktop does not report which is on top, so the receiver cannot be proven",
+        over.iter().map(|w| w.app_name.as_str()).collect::<Vec<_>>().join(", ")
+    ))
+}
+
+fn point(x: f64, y: f64) -> ComputerBounds {
+    ComputerBounds { x, y, width: 0.0, height: 0.0 }
+}
+
+/// The window that receives a click at screen point (`x`, `y`), when exactly one visible
+/// window lies there.
 async fn window_at_point(driver: &dyn ComputerDriver, x: f64, y: f64) -> AppResult<ComputerWindowInfo> {
-    let candidates: Vec<_> = live_windows(driver)
-        .await?
-        .into_iter()
-        .filter(|w| w.visible)
-        .filter(|w| {
-            w.bounds.as_ref().is_some_and(|b| {
-                x >= b.x && y >= b.y && x < b.x + b.width && y < b.y + b.height
-            })
-        })
-        .collect();
-    match candidates.len() {
-        1 => Ok(candidates.into_iter().next().expect("one candidate")),
-        0 => Err(unresolved(format!("no visible window lies under ({x:.0}, {y:.0})"))),
-        _ => Err(unresolved(format!(
-            "{} overlap at ({x:.0}, {y:.0}) and the desktop does not report which is on top, so the receiver cannot be proven",
-            candidates.iter().map(|w| w.app_name.as_str()).collect::<Vec<_>>().join(", ")
+    let live = live_windows(driver).await?;
+    match windows_over(&live, &point(x, y)).as_slice() {
+        [only] => Ok((*only).clone()),
+        [] => Err(unresolved(format!("no visible window lies under ({x:.0}, {y:.0})"))),
+        many => Err(overlap_unproven(many, &format!("({x:.0}, {y:.0})"))),
+    }
+}
+
+/// Where a physical (`--headed`) event lands.
+enum PhysicalInput {
+    /// A pointer event at a screen point.
+    Point(f64, f64),
+    /// A pointer event somewhere on an element of the window (its position is not reported).
+    Element,
+    /// Keystrokes, which go to whichever window holds keyboard focus.
+    Keys,
+}
+
+fn physical_input(action: &ComputerAction, headed: bool) -> Option<PhysicalInput> {
+    match action {
+        ComputerAction::MouseClick { x, y, .. } => Some(PhysicalInput::Point(*x, *y)),
+        _ if !headed => None,
+        ComputerAction::PressKey { .. }
+        | ComputerAction::Type { .. }
+        | ComputerAction::SetValue { .. }
+        | ComputerAction::Clear { .. } => Some(PhysicalInput::Keys),
+        other if action_ref(other).is_some() => Some(PhysicalInput::Element),
+        _ => None,
+    }
+}
+
+/// The single receiver proof for every action that ends in a physical pointer or keyboard
+/// event: the approved window must be the one that receives it. A pointer event needs the
+/// approved window alone at the point (or, for an element, over the whole window, since the
+/// element's position is not reported); keystrokes need the approved window to hold focus.
+/// An overlap that hides the receiver is refused with CMP-045, another receiver with CMP-046.
+pub(crate) async fn prove_physical_receiver(
+    driver: &dyn ComputerDriver,
+    action: &ComputerAction,
+    headed: bool,
+    window: &ComputerWindowInfo,
+) -> AppResult<()> {
+    let Some(input) = physical_input(action, headed) else {
+        return Ok(());
+    };
+    let live = live_windows(driver).await?;
+    let (area, what) = match input {
+        PhysicalInput::Keys => {
+            return match live.iter().find(|w| w.is_focused) {
+                Some(focused) if focused.id == window.id => Ok(()),
+                Some(focused) => Err(target_changed(format!(
+                    "keystrokes would go to the focused {} window, not to the approved {} window; focus the approved window first",
+                    focused.app_name, window.app_name
+                ))),
+                None => Err(unresolved("no window holds keyboard focus, so the keystrokes' receiver cannot be proven")),
+            };
+        }
+        PhysicalInput::Point(x, y) => (point(x, y), format!("the click at ({x:.0}, {y:.0})")),
+        PhysicalInput::Element => {
+            let bounds = live.iter().find(|w| w.id == window.id).and_then(|w| w.bounds).ok_or_else(|| {
+                unresolved(format!("the {} window reports no position, so where the pointer lands cannot be proven", window.app_name))
+            })?;
+            (bounds, format!("the {} window", window.app_name))
+        }
+    };
+    match windows_over(&live, &area).as_slice() {
+        [only] if only.id == window.id => Ok(()),
+        [only] => Err(target_changed(format!(
+            "pointer input on {what} would land in '{}', not in the approved {} window",
+            only.app_name, window.app_name
         ))),
+        [] => Err(unresolved(format!("no visible window lies under {what}"))),
+        many => Err(overlap_unproven(many, &what)),
     }
 }
 
@@ -400,18 +484,9 @@ pub(crate) async fn action_target_window(
         return ref_owner_window(ctx, target_ref, app, window_id).await;
     }
     match action {
-        ComputerAction::MouseClick { x, y, .. } => {
-            let receiver = window_at_point(driver, *x, *y).await?;
-            if clean(app).is_some() || clean(window_id).is_some() {
-                let named = resolve_target_window(driver, app, window_id).await?;
-                if named.id != receiver.id {
-                    return Err(target_changed(format!(
-                        "the click at ({x:.0}, {y:.0}) would land in '{}', not in the named window",
-                        receiver.app_name
-                    )));
-                }
-            }
-            Ok(receiver)
+        // A named window is proven to receive the point by `prove_physical_receiver`.
+        ComputerAction::MouseClick { x, y, .. } if clean(app).is_none() && clean(window_id).is_none() => {
+            window_at_point(driver, *x, *y).await
         }
         _ => resolve_target_window(driver, app, window_id).await,
     }
@@ -549,23 +624,14 @@ pub(crate) async fn reverify_window(driver: &dyn ComputerDriver, window: &Comput
 }
 
 /// Immediately before delivery: the authorised window is still the same live window and, for
-/// a click at screen coordinates, still the window that receives that point.
+/// physical input, still the window that receives it.
 pub(crate) async fn reverify_target(
     driver: &dyn ComputerDriver,
-    action: &ComputerAction,
+    req: &kernel::ComputerActionRequest,
     window: &ComputerWindowInfo,
 ) -> AppResult<()> {
     reverify_window(driver, window).await?;
-    if let ComputerAction::MouseClick { x, y, .. } = action {
-        let receiver = window_at_point(driver, *x, *y).await?;
-        if receiver.id != window.id {
-            return Err(target_changed(format!(
-                "the click at ({x:.0}, {y:.0}) would now land in '{}', not in the approved {} window",
-                receiver.app_name, window.app_name
-            )));
-        }
-    }
-    Ok(())
+    prove_physical_receiver(driver, &req.action, req.headed, window).await
 }
 
 /// A screenshot ready for single-use model input: metadata for the tool output, the image
