@@ -260,6 +260,8 @@ export function TopNav({
     : t("nav.contextEmptyTooltip");
 
   const runMenuAction = (fn?: () => void) => {
+    // The menu item disappears; its trigger is the control a drawer returns focus to when it closes.
+    menusWrapRef.current?.querySelector<HTMLElement>('[aria-haspopup="menu"][aria-expanded="true"]')?.focus({ preventScroll: true });
     setOpenMenu(null);
     fn?.();
   };

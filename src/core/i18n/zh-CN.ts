@@ -279,6 +279,7 @@ export const zhCN: Dictionary = {
   "browser.newSpace": "新建浏览会话",
   "browser.optionsTitle": "浏览器选项",
   "browser.optionsAria": "展开或收起浏览器选项",
+  "browser.urlAria": "浏览器地址",
   "browser.selectorPlaceholder": "可选：要点击的 CSS 选择器…",
   "browser.autoClearAria": "读取后自动清理快照",
   "browser.autoClear": "自动清理",

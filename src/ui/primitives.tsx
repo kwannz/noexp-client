@@ -410,6 +410,46 @@ function useAnimatedMount(open: boolean, exitMs: number) {
   return { mounted, visible };
 }
 
+// --- Focus return (UX-01): a closed surface hands keyboard focus back to whatever opened it ---
+/**
+ * While `open`, remembers the element that had focus when the surface opened. When it closes
+ * with focus inside it (or already lost to the page body), focus returns to that opener if it is
+ * still shown (or to its re-rendered replacement with the same test id or id), otherwise to
+ * `fallback()`. Focus the user moved elsewhere on purpose is left alone.
+ */
+export function useReturnFocus(
+  open: boolean,
+  containerRef: React.RefObject<HTMLElement | null>,
+  fallback?: () => HTMLElement | null,
+) {
+  const fallbackRef = useRef(fallback);
+  fallbackRef.current = fallback;
+  useEffect(() => {
+    if (!open || typeof document === "undefined") return;
+    const opener = document.activeElement instanceof HTMLElement && !containerRef.current?.contains(document.activeElement)
+      ? document.activeElement
+      : null;
+    // A re-render can replace the opener with an equivalent node; find it again by its stable name.
+    const openerSelector = opener?.dataset.testid ? `[data-testid="${CSS.escape(opener.dataset.testid)}"]`
+      : opener?.id ? `#${CSS.escape(opener.id)}` : null;
+    return () => {
+      const container = containerRef.current;
+      const active = document.activeElement;
+      if (active && active !== document.body && !container?.contains(active)) return;
+      const shown = (el: HTMLElement | null | undefined): el is HTMLElement =>
+        Boolean(el?.isConnected && !container?.contains(el) && el.getClientRects().length > 0 && !el.closest("[inert]"));
+      // Closing can hide the surface in the same frame; focus once the new layout is committed.
+      requestAnimationFrame(() => {
+        const now = document.activeElement;
+        if (now && now !== document.body && !containerRef.current?.contains(now)) return;
+        const replacement = openerSelector ? document.querySelector<HTMLElement>(openerSelector) : null;
+        const target = shown(opener) ? opener : shown(replacement) ? replacement : fallbackRef.current?.();
+        if (shown(target)) target.focus({ preventScroll: true });
+      });
+    };
+  }, [open, containerRef]);
+}
+
 // --- Focus Trap & Restore Hook (U-12: accessible Dialog & Drawer focus management) ---
 const FOCUSABLE_SELECTOR =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -422,20 +462,24 @@ function useFocusTrap(
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
+  useReturnFocus(open, containerRef);
+
   useEffect(() => {
     if (!open || typeof document === "undefined") return;
-    const prevFocused =
-      document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
-
-    const raf = requestAnimationFrame(() => {
+    // An animated surface mounts its container a frame or two after `open`; wait for it.
+    let raf = 0;
+    let frames = 0;
+    const focusInside = () => {
       const container = containerRef.current;
-      if (!container) return;
+      if (!container) {
+        if (frames++ < 10) raf = requestAnimationFrame(focusInside);
+        return;
+      }
       if (container.contains(document.activeElement)) return;
       const first = container.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
       (first ?? container).focus({ preventScroll: true });
-    });
+    };
+    raf = requestAnimationFrame(focusInside);
 
     const onKeyDown = (e: KeyboardEvent) => {
       const container = containerRef.current;
@@ -473,9 +517,6 @@ function useFocusTrap(
     return () => {
       cancelAnimationFrame(raf);
       document.removeEventListener("keydown", onKeyDown, true);
-      if (prevFocused && typeof prevFocused.focus === "function") {
-        prevFocused.focus({ preventScroll: true });
-      }
     };
   }, [open, containerRef]);
 }

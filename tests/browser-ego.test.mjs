@@ -254,6 +254,8 @@ test("[U-16] BrowserPane renders active/empty ego lite controls and transport ex
         onReleaseSpace: async () => {},
         onRunBrowserActions: async () => null,
         lastExecResult: null,
+        draft: { url: null, selector: "" },
+        onDraftChange: () => {},
       }),
     ),
   );

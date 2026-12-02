@@ -666,6 +666,7 @@ export function App() {
               tab={splitTab}
               onTabChange={setSplitTab}
               onClose={() => setSplitOpen(false)}
+              focusFallback={() => composerInputRef.current}
               onBrowserNotice={showToast}
               activeConvId={activeConvId}
               workspaceCwd={activeWorkspaceCwd}

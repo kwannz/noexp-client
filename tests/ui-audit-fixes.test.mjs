@@ -301,7 +301,7 @@ test("[UI-Audit-7] overlays preserve access to approvals and live drag respects 
 
 test("[UI-Audit-8] Browser, Preview and split containers exclude inactive content from focus", (ctx) => {
   for (const [component, props] of [
-    [ui.BrowserPane, { spaces: [], activeSpaceId: null, lastExecResult: null }],
+    [ui.BrowserPane, { spaces: [], activeSpaceId: null, lastExecResult: null, draft: { url: null, selector: "" }, onDraftChange: noop }],
     [ui.LiveStudioPane, { open: true, widthPx: 480, resolvedTheme: "dark", artifact: null, artifacts: [] }],
   ]) {
     const hidden = render(component, { ...props, visible: false }).match(/^<[^>]+>/)[0];
