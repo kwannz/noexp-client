@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Once, OnceLock};
 
 use chrono::{DateTime, Duration, NaiveDate, Utc};
-use kernel::{AppError, AppResult, ErrorClass, LogSink};
+use kernel::{AppError, AppResult, ErrorClass};
 use tracing_subscriber::fmt::MakeWriter;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
@@ -144,21 +144,6 @@ impl<'a> MakeWriter<'a> for DailyFileWriter {
     fn make_writer(&'a self) -> Self::Writer {
         DailyFileWriteGuard {
             writer: self.clone(),
-        }
-    }
-}
-
-/// Unified `LogSink` implementation routing records into `tracing` (Section 7.3).
-#[derive(Debug, Default, Clone, Copy)]
-pub struct TracingLogSink;
-
-impl LogSink for TracingLogSink {
-    fn write_record(&self, level: &str, module: &str, message: &str) {
-        match level.to_ascii_lowercase().as_str() {
-            "error" => tracing::error!(module = %module, "{message}"),
-            "warn" | "warning" => tracing::warn!(module = %module, "{message}"),
-            "debug" => tracing::debug!(module = %module, "{message}"),
-            _ => tracing::info!(module = %module, "{message}"),
         }
     }
 }

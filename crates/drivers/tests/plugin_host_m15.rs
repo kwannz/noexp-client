@@ -39,6 +39,68 @@ fn parse_tool_json(res: &Value) -> Value {
     serde_json::from_str(text).expect("parse JSON text payload")
 }
 
+/// One `tracing` event emitted by the plugin host: (level, `module` field, `plugin_id` field, message).
+type PluginLogRecord = (String, String, String, String);
+
+/// Captures the plugin host's `tracing` events for the current thread. `#[tokio::test]` runs a
+/// current-thread runtime, so the stdout/stderr reader tasks emit on this thread too.
+struct PluginLogCapture {
+    records: std::sync::Arc<std::sync::Mutex<Vec<PluginLogRecord>>>,
+}
+
+impl PluginLogCapture {
+    fn snapshot(&self) -> Vec<PluginLogRecord> {
+        self.records.lock().expect("lock").clone()
+    }
+}
+
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for PluginLogCapture {
+    fn on_event(
+        &self,
+        event: &tracing::Event<'_>,
+        _ctx: tracing_subscriber::layer::Context<'_, S>,
+    ) {
+        #[derive(Default)]
+        struct Fields {
+            module: String,
+            plugin_id: String,
+            message: String,
+        }
+        impl tracing::field::Visit for Fields {
+            fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+                self.record_debug(field, &format_args!("{value}"));
+            }
+            fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+                let text = format!("{value:?}");
+                match field.name() {
+                    "module" => self.module = text,
+                    "plugin_id" => self.plugin_id = text,
+                    "message" => self.message = text,
+                    _ => {}
+                }
+            }
+        }
+        let mut fields = Fields::default();
+        event.record(&mut fields);
+        self.records.lock().expect("lock").push((
+            event.metadata().level().as_str().to_ascii_lowercase(),
+            fields.module,
+            fields.plugin_id,
+            fields.message,
+        ));
+    }
+}
+
+fn capture_plugin_logs() -> (PluginLogCapture, tracing::subscriber::DefaultGuard) {
+    use tracing_subscriber::layer::SubscriberExt;
+    let records = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let layer = PluginLogCapture {
+        records: std::sync::Arc::clone(&records),
+    };
+    let guard = tracing::subscriber::set_default(tracing_subscriber::registry().with(layer));
+    (PluginLogCapture { records }, guard)
+}
+
 /// Card 5.1: Lazy start on first call (e.g. after app restart without re-enabling),
 /// resident reuse across calls (same PID), and health check treats lazy idle plugin as Ok.
 #[tokio::test]
@@ -385,35 +447,9 @@ async fn m15_card5_2_crash_wakes_all_concurrent_waiters_immediately() {
 }
 
 /// Card 5.2: Receiving a duplicate second response for an already-resolved JSON-RPC `id` OR an
-/// unregistered `id` MUST log a defect to `LogSink`, immediately stop the process, and disable it.
+/// unregistered `id` MUST log a defect through `tracing`, immediately stop the process, and disable it.
 #[tokio::test]
 async fn m15_card5_2_duplicate_and_unknown_id_log_defect_stop_and_disable_plugin() {
-    use kernel::LogSink;
-    use std::sync::{Arc, Mutex as StdMutex};
-
-    struct CaptureLogSink {
-        records: StdMutex<Vec<(String, String, String)>>,
-    }
-    impl CaptureLogSink {
-        fn new() -> Self {
-            Self {
-                records: StdMutex::new(Vec::new()),
-            }
-        }
-        fn snapshot(&self) -> Vec<(String, String, String)> {
-            self.records.lock().expect("lock").clone()
-        }
-    }
-    impl LogSink for CaptureLogSink {
-        fn write_record(&self, level: &str, module: &str, message: &str) {
-            self.records.lock().expect("lock").push((
-                level.to_string(),
-                module.to_string(),
-                message.to_string(),
-            ));
-        }
-    }
-
     let tmp = tempdir().expect("tempdir");
     let entry = tmp.path().join("m15-server.mjs");
     fs::copy(m15_plugin_script_path(), &entry).expect("copy m15 server");
@@ -421,8 +457,8 @@ async fn m15_card5_2_duplicate_and_unknown_id_log_defect_stop_and_disable_plugin
     // Case A: duplicate response for the same id
     {
         let manifest = make_manifest("m15-dup-id", &entry);
-        let sink = Arc::new(CaptureLogSink::new());
-        let host = McpStdioPluginHost::new().with_log_sink(Arc::clone(&sink) as Arc<dyn LogSink>);
+        let (sink, _log_guard) = capture_plugin_logs();
+        let host = McpStdioPluginHost::new();
 
         // First call returns the first response, then immediately receives the duplicate 2nd frame.
         let _first = host
@@ -449,10 +485,10 @@ async fn m15_card5_2_duplicate_and_unknown_id_log_defect_stop_and_disable_plugin
         let logs = sink.snapshot();
         assert!(
             logs.iter()
-                .any(|(lvl, mod_name, msg)| lvl == "error"
+                .any(|(lvl, mod_name, _plugin, msg)| lvl == "error"
                     && mod_name == "PLG"
                     && msg.contains("duplicate JSON-RPC response")),
-            "defect must be logged to LogSink; got: {logs:?}"
+            "defect must be logged through tracing; got: {logs:?}"
         );
 
         // Subsequent calls MUST be refused with PLG-011!
@@ -472,8 +508,8 @@ async fn m15_card5_2_duplicate_and_unknown_id_log_defect_stop_and_disable_plugin
     // Case B: unregistered id
     {
         let manifest = make_manifest("m15-unknown-id", &entry);
-        let sink = Arc::new(CaptureLogSink::new());
-        let host = McpStdioPluginHost::new().with_log_sink(Arc::clone(&sink) as Arc<dyn LogSink>);
+        let (sink, _log_guard) = capture_plugin_logs();
+        let host = McpStdioPluginHost::new();
 
         let err = host
             .call_tool_with_options(
@@ -491,10 +527,10 @@ async fn m15_card5_2_duplicate_and_unknown_id_log_defect_stop_and_disable_plugin
         let logs = sink.snapshot();
         assert!(
             logs.iter()
-                .any(|(lvl, mod_name, msg)| lvl == "error"
+                .any(|(lvl, mod_name, _plugin, msg)| lvl == "error"
                     && mod_name == "PLG"
                     && msg.contains("unregistered JSON-RPC response id")),
-            "unregistered id defect must be logged to LogSink; got: {logs:?}"
+            "unregistered id defect must be logged through tracing; got: {logs:?}"
         );
     }
 }
@@ -671,32 +707,8 @@ async fn m15_card5_4_is_error_true_maps_to_explicit_app_error() {
 /// within < 1s. Stderr and `notifications/progress` are captured into structured logs.
 #[tokio::test]
 async fn m15_card5_4_cancel_under_1s_stderr_capture_and_progress_logging() {
-    use kernel::{AppError, LogSink};
-    use std::sync::{Arc, Mutex as StdMutex};
+    use kernel::AppError;
     use tokio::sync::watch;
-
-    struct CaptureLogSink {
-        records: StdMutex<Vec<(String, String, String)>>,
-    }
-    impl CaptureLogSink {
-        fn new() -> Self {
-            Self {
-                records: StdMutex::new(Vec::new()),
-            }
-        }
-        fn snapshot(&self) -> Vec<(String, String, String)> {
-            self.records.lock().expect("lock").clone()
-        }
-    }
-    impl LogSink for CaptureLogSink {
-        fn write_record(&self, level: &str, module: &str, message: &str) {
-            self.records.lock().expect("lock").push((
-                level.to_string(),
-                module.to_string(),
-                message.to_string(),
-            ));
-        }
-    }
 
     let tmp = tempdir().expect("tempdir");
     let entry = tmp.path().join("m15-server.mjs");
@@ -705,8 +717,8 @@ async fn m15_card5_4_cancel_under_1s_stderr_capture_and_progress_logging() {
     // 1. Stderr capture + server-initiated `notifications/progress` logging
     {
         let manifest = make_manifest("m15-logs", &entry);
-        let sink = Arc::new(CaptureLogSink::new());
-        let host = McpStdioPluginHost::new().with_log_sink(Arc::clone(&sink) as Arc<dyn LogSink>);
+        let (sink, _log_guard) = capture_plugin_logs();
+        let host = McpStdioPluginHost::new();
 
         let res = host
             .call_tool_with_options(
@@ -727,15 +739,15 @@ async fn m15_card5_4_cancel_under_1s_stderr_capture_and_progress_logging() {
         tokio::time::sleep(Duration::from_millis(60)).await;
         let logs = sink.snapshot();
         assert!(
-            logs.iter().any(|(_lvl, m, msg)| m == "PLG"
-                && msg.contains("m15-logs")
+            logs.iter().any(|(_lvl, m, plugin, msg)| m == "PLG"
+                && plugin == "m15-logs"
                 && msg.contains("stderr")
                 && msg.contains("stderr-sentinel-m15")),
             "stderr line must be captured into structured logs tagged with plugin name; got: {logs:?}"
         );
         assert!(
-            logs.iter().any(|(_lvl, m, msg)| m == "PLG"
-                && msg.contains("m15-logs")
+            logs.iter().any(|(_lvl, m, plugin, msg)| m == "PLG"
+                && plugin == "m15-logs"
                 && msg.contains("notifications/progress")),
             "server progress notification must be logged cleanly; got: {logs:?}"
         );
@@ -745,8 +757,8 @@ async fn m15_card5_4_cancel_under_1s_stderr_capture_and_progress_logging() {
     // 2. Cooperative cancellation: sends notifications/cancelled, returns < 1s, process stays alive
     {
         let manifest = make_manifest("m15-cancel-coop", &entry);
-        let sink = Arc::new(CaptureLogSink::new());
-        let host = McpStdioPluginHost::new().with_log_sink(Arc::clone(&sink) as Arc<dyn LogSink>);
+        let (sink, _log_guard) = capture_plugin_logs();
+        let host = McpStdioPluginHost::new();
 
         // Warm up
         host.call_tool_with_options(
@@ -790,7 +802,7 @@ async fn m15_card5_4_cancel_under_1s_stderr_capture_and_progress_logging() {
         tokio::time::sleep(Duration::from_millis(50)).await;
         let logs = sink.snapshot();
         assert!(
-            logs.iter().any(|(_lvl, _m, msg)| msg.contains("cancelled:")),
+            logs.iter().any(|(_lvl, _m, _plugin, msg)| msg.contains("cancelled:")),
             "plugin must have received notifications/cancelled with matching requestId; stderr logs: {logs:?}"
         );
         assert!(

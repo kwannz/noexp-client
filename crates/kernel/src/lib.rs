@@ -20,7 +20,7 @@ pub use events::{
     StreamAttemptOutput, TerminalStreamChunkPayload, ToolCallRequest,
 };
 pub use ports::{
-    BrowserDriver, HealthProbe, LogSink, MemoryStore, ModelClient, PluginHost,
+    BrowserDriver, HealthProbe, MemoryStore, ModelClient, PluginHost,
     SandboxAvailability, SshDriver, Store, StreamingMessageSnapshot, TerminalSandboxPolicy, WorkspaceHost, WorkspaceProvisionStep, WorktreeMergeOutcome,
 };
 pub use secret::Secret;

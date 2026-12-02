@@ -4,12 +4,10 @@
 //! and deserialized into typed structs at entry. Parse errors fail only that call/line without
 //! ever panicking or crashing the host process.
 
-use std::sync::Arc;
-
 use serde::Deserialize;
 use serde_json::Value;
 
-use kernel::{AppError, AppResult, ErrorClass, LogSink};
+use kernel::{AppError, AppResult, ErrorClass};
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct InboundRpcFrame {
@@ -123,15 +121,7 @@ pub(crate) enum ParsedInboundLine {
     },
 }
 
-pub(crate) fn emit_plugin_log(
-    log_sink: Option<&Arc<dyn LogSink>>,
-    level: &str,
-    plugin_id: &str,
-    message: &str,
-) {
-    if let Some(sink) = log_sink {
-        sink.write_record(level, "PLG", &format!("[plugin:{plugin_id}] {message}"));
-    }
+pub(crate) fn emit_plugin_log(level: &str, plugin_id: &str, message: &str) {
     match level {
         "error" => tracing::error!(module = "PLG", plugin_id = %plugin_id, "{message}"),
         "warn" => tracing::warn!(module = "PLG", plugin_id = %plugin_id, "{message}"),
