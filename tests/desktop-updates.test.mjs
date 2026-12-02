@@ -145,9 +145,10 @@ test("DESK-UPDATE: only native distributions with a key and HTTPS source can che
   assert.equal(check(reset), reset);
 });
 
-// PLAT-UPDATE-01: every way of closing Settings goes through the one close gate. Real server,
-// real SQLite, the production bundle in a real Chromium; keys and clicks are real input events.
-test("[PLAT-UPDATE-01] every Settings close entry point keeps an unsaved draft until it is explicitly discarded", async (t) => {
+// The Settings drawer driven like a user would: real server, real SQLite, the production bundle in
+// a real Chromium; keys and clicks are real input events. `run` gets the page and helpers; a
+// saved global rule is already in place.
+async function withSettingsPage(t, run) {
   const executable = chromiumExecutable();
   if (!executable) return t.skip("Requires a separate test Chromium profile; set NOEXP_TEST_CHROMIUM_BIN");
   const dir = await mkdtemp(path.join(tmpdir(), "noexp-settings-close-"));
@@ -164,31 +165,40 @@ test("[PLAT-UPDATE-01] every Settings close entry point keeps an unsaved draft u
     const DIALOG = '[role="dialog"][aria-label="Settings"]';
     const js = (expression) => page.evaluate(expression);
     const rules = `document.querySelector(${JSON.stringify(DIALOG)})?.querySelector("textarea")`;
-    const confirmShown = () => js(`[...(document.querySelector(${JSON.stringify(DIALOG)})?.querySelectorAll('[role="alert"] button') ?? [])].some((b) => b.textContent.trim() === "Discard")`);
     const ctrlComma = () => pressKey(page, ",", "Comma", 2);
-    const escape = () => pressKey(page, "Escape", "Escape");
-    // Right after a page load the shell may still be settling and miss the first shortcut;
-    // press again while Settings is still closed.
-    const open = () => until(async () => {
-      if (await js(`!!${rules}`)) return true;
-      if (await js(`!document.querySelector(${JSON.stringify(DIALOG)}) && !!document.querySelector('button[aria-label="Toggle settings"]')`)) await ctrlComma();
-      await new Promise((resolve) => setTimeout(resolve, 250));
-      return js(`!!${rules}`);
-    }, "Ctrl+, must open Settings");
+    // One Ctrl+, as soon as the Settings entry is on screen must open Settings; no second press.
+    const open = async () => {
+      await until(() => js(`!document.querySelector(${JSON.stringify(DIALOG)}) && !!document.querySelector('button[aria-label="Toggle settings"]')`),
+        "Settings must be closed and its entry shown before Ctrl+,");
+      await ctrlComma();
+      await until(() => js(`!!${rules}`), "A single Ctrl+, must open Settings");
+    };
     const closed = () => until(() => js(`!document.querySelector(${JSON.stringify(DIALOG)})`), "Settings must close");
     const fill = async (value) => {
       await js(`${rules}.focus(), ${rules}.select()`);
       await page.call("Input.insertText", { text: value });
       await until(() => js(`${rules}.value === ${JSON.stringify(value)}`), "The rules editor must contain the typed draft");
     };
+    const home = () => page.call("Page.navigate", { url: server.baseUrl });
 
-    await page.call("Page.navigate", { url: server.baseUrl });
+    await home();
     await open();
     const saved = "Saved rule before testing dismissal";
     await fill(saved);
     await clickButton(page, DIALOG, "Save Changes");
     await closed();
+    await run({ page, js, DIALOG, rules, saved, ctrlComma, escape: () => pressKey(page, "Escape", "Escape"), open, closed, fill, home });
+  } finally {
+    await browser?.stop();
+    await server?.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
+}
 
+// PLAT-UPDATE-01: every way of closing Settings goes through the one close gate.
+test("[PLAT-UPDATE-01] every Settings close entry point keeps an unsaved draft until it is explicitly discarded", (t) =>
+  withSettingsPage(t, async ({ page, js, DIALOG, rules, saved, ctrlComma, escape, open, closed, fill, home }) => {
+    const confirmShown = () => js(`[...(document.querySelector(${JSON.stringify(DIALOG)})?.querySelectorAll('[role="alert"] button') ?? [])].some((b) => b.textContent.trim() === "Discard")`);
     for (const [name, dismiss] of [
       ["Ctrl+,", ctrlComma],
       ["Escape", escape],
@@ -207,7 +217,7 @@ test("[PLAT-UPDATE-01] every Settings close entry point keeps an unsaved draft u
     ]) {
       await t.test(name, async () => {
         // A fresh document reads the rule back from the real server's SQLite.
-        await page.call("Page.navigate", { url: server.baseUrl });
+        await home();
         await open();
         assert.equal(await js(`${rules}.value`), saved);
         const draft = `Unsaved ${name} rule`;
@@ -231,9 +241,27 @@ test("[PLAT-UPDATE-01] every Settings close entry point keeps an unsaved draft u
         await closed();
       });
     }
-  } finally {
-    await browser?.stop();
-    await server?.stop();
-    await rm(dir, { recursive: true, force: true });
-  }
-});
+  }));
+
+// SETTINGS-REOPEN-01: Settings stays mounted while closed; reopening it must never render the
+// draft that was just discarded, not even for the frame before the saved settings are copied in.
+test("[SETTINGS-REOPEN-01] reopening Settings after Discard never shows the discarded draft", (t) =>
+  withSettingsPage(t, async ({ page, js, DIALOG, rules, saved, escape, open, closed, fill }) => {
+    // Record the rules editor's value the moment it is inserted, before any later effect runs.
+    await js(`window.__firstRules = []; new MutationObserver(() => {
+      const el = ${rules};
+      if (el && !el.__seen) { el.__seen = true; window.__firstRules.push(el.value); }
+    }).observe(document.body, { childList: true, subtree: true }), true`);
+    for (let round = 0; round < 3; round++) {
+      await open();
+      await fill(`Discarded draft ${round}`);
+      await escape();
+      await clickButton(page, `${DIALOG} [role="alert"]`, "Discard");
+      await closed();
+      await open();
+      await until(() => js(`window.__firstRules.length === ${2 * round + 2}`), "the reopened editor must be recorded");
+      assert.equal(await js(`window.__firstRules[${2 * round + 1}]`), saved, `round ${round}: the reopened editor first showed the discarded draft`);
+      await escape();
+      await closed();
+    }
+  }));

@@ -1116,3 +1116,19 @@ Node 脚本、测试与 bench 仍直接读环境变量，名字与登记表一�
 main 上设置抽屉的关闭关口（`SettingsDrawer` 的 `requestClose`，工具注册表 `requestCloseTool` 经 `requestSettingsClose` 转到它）已经存在，但没有测试走真实浏览器把每个关闭入口都按一遍。按 main 当前结构重写原测试：服务端用 `scripts/lib/server-binary.mjs` 的 `serverBinary()`，浏览器与输入用 `tests/helpers/chromium.mjs` 的共用助手；CREAO 布局下设置入口在左侧栏底部，抽屉打开时被遮罩盖住，再点它实际点到遮罩，测试按用户看到的位置点击；另补上原测试没有的抽屉头部「关闭」与底部「取消」两个入口。
 
 测试：`tests/desktop-updates.test.mjs` 的 `[PLAT-UPDATE-01] every Settings close entry point keeps an unsaved draft until it is explicitly discarded`，真实服务端、临时目录 SQLite、生产构建、独立 Chromium 配置，键盘与鼠标都是真实输入事件。先保存一条全局规则，每个子测试重新加载页面（从服务端读回已保存规则），输入未保存草稿后分别经 Ctrl+,、Escape、点设置入口、遮罩、头部关闭、底部取消关闭：必须出现放弃确认且草稿还在；确认出现时再按 Escape 仍停在确认；「继续编辑」回到草稿；再 Escape 后「放弃」才关闭，重新打开显示已保存的规则。6/6 子测试通过；把 `requestClose` 改成不看是否有改动直接关闭后 6/6 全部失败（"must ask before dropping the draft"），恢复后通过。观察到：页面刚加载、设置入口已出现时立即按下的第一个 Ctrl+, 没有打开设置（等约 2 秒再按则正常），测试在设置仍关闭时重按；原因未查，未作为本条修复。真机验收（桌面与浏览器/局域网双形态手动走关闭流程）未做，记为"未测"。
+
+<a id="settings-reopen-01"></a>
+
+### SETTINGS-REOPEN-01（PLAT-UPDATE-01 评审 2026-12-03 发现）：放弃修改后重新打开设置，先显示被放弃的草稿
+
+来历：PLAT-UPDATE-01 防回归测试原先的 `open` 助手在设置仍关闭时每 250ms 重按一次 Ctrl+,，并把这记为"页面刚加载时第一个 Ctrl+, 不生效、原因未查"。评审指出这是没有编号的静默降级。按要求去掉重按、只按一次 Ctrl+, 后，6 个子测试全部在"Discard restores the saved rule"失败：放弃修改、抽屉关闭后再按 Ctrl+, 打开，规则编辑框第一次出现时的值是刚被放弃的草稿，约一帧后才变回已保存的规则。原先的 250ms 等待恰好跨过了这一帧。
+
+"第一个 Ctrl+, 不生效"本身没有复现：隔离 Chromium 里页面加载、设置入口出现后立即按一次 Ctrl+,，6 轮（含 `prefers-reduced-motion: reduce`）每轮都在 100ms 内打开设置并显示规则编辑框；浏览器形态真机验收里页面刚加载就按 Ctrl+, 也直接打开。原记录把上面这一帧的旧草稿误认成了快捷键没生效。
+
+位置：`src/features/settings/SettingsDrawer.tsx`。设置抽屉关闭后组件仍挂载，`draft` 状态保留着被放弃的内容；打开时把已保存配置复制进 `draft` 的是 `useEffect`，在首次绘制之后才执行，于是重新打开的抽屉先渲染一次旧草稿。
+
+改动：该同步改为 `useLayoutEffect`，在绘制前把已保存配置复制进草稿；重新打开的抽屉不再出现被放弃的内容。
+
+测试：`tests/desktop-updates.test.mjs` 的 `[SETTINGS-REOPEN-01] reopening Settings after Discard never shows the discarded draft`，真实服务端、临时目录 SQLite、生产构建、独立 Chromium：保存一条规则后连续 3 轮"打开、输入草稿、Escape、放弃修改、再按一次 Ctrl+, 打开"，用 MutationObserver 记录规则编辑框插入时的值，断言重新打开时第一次出现的就是已保存的规则。修改前第 0 轮失败（"the reopened editor first showed the discarded draft"），修改后通过，`desktop-updates` 14/14 连跑 5 次通过。两个测试共用新的 `withSettingsPage` 夹具（服务端、浏览器、打开/关闭/输入助手），夹具里的打开只按一次 Ctrl+,，不再重按。
+
+真机验收（2026-12-03，浏览器形态，本工作树 debug 构建的 `server` 加本次生产构建前端，临时目录配置，内置浏览器真实按键）：页面加载后立刻按一次 Ctrl+, 即打开设置；保存一条规则（成功）；输入草稿后经 Ctrl+,、头部关闭、遮罩、设置入口位置（`elementFromPoint` 为遮罩）、底部取消关闭，都出现"放弃未保存的修改？"且草稿保留，Escape 不关闭确认，「继续编辑」回到草稿（取消情况）；「放弃修改」后再按 Ctrl+, 打开，MutationObserver 记录到重新插入的编辑框第一次就是已保存的规则；没有改动时 Escape 直接关闭、不询问（空状态）。未测：桌面形态。本工作树的 debug 应用包已构建（`target/debug/bundle/macos/noexp.app`）并以临时目录配置启动，但本会话请求控制该应用被用户拒绝，需要用户亲手走一遍。局域网形态未测：`--lan` 会把不需要登录的服务端开放到本地网络（AUTH-OPEN-01），本会话没有开放；局域网与浏览器形态使用同一份前端与命令通道。
