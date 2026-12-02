@@ -16,6 +16,7 @@ export async function runEventReconnect(ctx) {
     await build({
       configFile: false,
       logLevel: "silent",
+      resolve: { alias: { "@": path.join(ctx.repo, "src") } },
       build: {
         outDir,
         emptyOutDir: true,
