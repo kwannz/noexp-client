@@ -1,5 +1,5 @@
 //! Exercise the server's authenticated command API over real loopback HTTP.
-use kernel::Command;
+use app::Command;
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;

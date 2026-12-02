@@ -5,7 +5,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 
-use kernel::{Command, ModelSpec, RunEvent, DEFAULT_MODEL_ID};
+use kernel::{ ModelSpec, RunEvent, DEFAULT_MODEL_ID};
+use app::Command;
 mod support;
 
 #[derive(Clone)]

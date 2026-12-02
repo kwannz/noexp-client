@@ -9,6 +9,7 @@ use app::diagnose::DiagnoseReport;
 use app::local_folders::{BrowseLocalDirsResult, LocalDirEntry};
 use core::guard::user_rules::{GuardRuleSummary, GuardRulesSnapshot};
 use core::guard::workspace_files::WorkspaceFileContent;
+use app::Command;
 use kernel::WorkspaceFileEntry;
 use core::prompt::compiler::PromptEnhanceResult;
 use core::prompt::text_gen::CommitMessageDraft;
@@ -21,7 +22,7 @@ use kernel::{
     Attachment, BackgroundTaskInfo, BackgroundTaskKind, BackgroundTaskStatus, BrowserAction,
     BrowserControlState, BrowserExecRequest, BrowserExecResult, BrowserHandOffInfo,
     BrowserProfileInfo, BrowserSpaceState, BrowserSpaceStatus, CapabilityKind, ClientLogEntry,
-    Command, CompactionLevel, CompactionSegment, Conversation,
+    CompactionLevel, CompactionSegment, Conversation,
     ConversationCapability, ConversationPalaceMount, ConversationTitleUpdatedPayload, ConversationWorkspaceCreatedPayload, ConversationTreeView, CustomRoleConfig,
     DiffFile, DiffHunk, DiffLine, DirectDelegation, ErrorClass, FeedbackStatus,
     ComputerAction, ComputerActionRequest, ComputerActionResult, ComputerBounds,

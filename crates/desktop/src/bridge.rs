@@ -6,9 +6,9 @@ use serde_json::Value;
 use tauri::{AppHandle, Emitter, State};
 
 use app::AppContext;
+use app::Command;
 use kernel::{
-    AppResult, AskDecision, BrowserExecRequest, CapabilityKind, ClientLogEntry, Command,
-    CustomRoleConfig, EventSink, GlobalConfig, GuardRuleException, RunEvent, MemoryEntry,
+    AppResult, AskDecision, BrowserExecRequest, CapabilityKind, ClientLogEntry, CustomRoleConfig, EventSink, GlobalConfig, GuardRuleException, RunEvent, MemoryEntry,
     MemorySource, PalaceConfig, PluginManifest, RetryMessageRequest, SendMessageRequest,
     SshExecRequest, SshHostConfig, UserGuardRule,
 };

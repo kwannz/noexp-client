@@ -13,8 +13,9 @@ mod support;
 mod responses;
 use chrono::Utc;
 use core::run::prepare::RunStartedResponse;
+use app::Command;
 use kernel::{
-    Command, Conversation, FeedbackStatus, GlobalConfig, RunEvent,
+    Conversation, FeedbackStatus, GlobalConfig, RunEvent,
     SendMessageRequest,
 };
 use store::{FeedbackReport, MonitorDashboardSnapshot};

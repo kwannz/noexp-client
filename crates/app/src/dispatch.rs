@@ -11,9 +11,10 @@ use core::{
     assess_ssh_command, enhance_prompt_via_gateway, request_trust_host_and_persist, AskOutcome,
     HostKeyChallenge,
 };
+use crate::Command;
 use kernel::{
     AppError, AppResult, AskDecision, AskRequest, BrowserExecRequest, BrowserExecResult,
-    BrowserSpaceState, ClientLogEntry, Command, CompactionSegment, Conversation,
+    BrowserSpaceState, ClientLogEntry, CompactionSegment, Conversation,
     ConversationTreeView, EventSink, GlobalConfig, RunEvent, AskResolvedPayload,
     MemoryStore, ModelSpec, StoredOutput, Store, RetryMessageRequest,
     RunTraceEvent, Skill, SendMessageRequest, SshConfigAlias,

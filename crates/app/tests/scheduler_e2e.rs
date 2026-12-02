@@ -10,8 +10,9 @@ mod support;
 #[path = "../../../tests/support/responses.rs"]
 mod responses;
 use chrono::{Duration as ChronoDuration, Utc};
+use app::Command;
 use kernel::{
-    Command, Conversation, GlobalConfig, RunEvent, Skill, ScheduleJob,
+    Conversation, GlobalConfig, RunEvent, Skill, ScheduleJob,
     ScheduleTrigger, SkillCategory,
 };
 use store::ScheduleRunRecord;

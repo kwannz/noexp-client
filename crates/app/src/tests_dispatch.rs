@@ -1,8 +1,9 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::Command;
 use kernel::{
-    AppError, AskDecision, AskKind, Command, Conversation, ConversationTreeView,
+    AppError, AskDecision, AskKind, Conversation, ConversationTreeView,
     GlobalConfig, RunEvent, ModelSpec, RuleLayer, SshDriver, SshHostConfig,
 };
 

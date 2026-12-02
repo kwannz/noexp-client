@@ -5,7 +5,8 @@ use std::path::Path;
 use std::process::Command as Git;
 
 use app::{AppContext, SecretBackendMode};
-use kernel::{AppResult, Command, Conversation};
+use kernel::{AppResult, Conversation};
+use app::Command;
 use serde_json::{json, Value};
 
 fn git(dir: &Path, args: &[&str]) -> String {

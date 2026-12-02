@@ -1,7 +1,8 @@
 //! Native desktop IPC commands use the same typed command handlers as the rest of the shell.
 
 use app::AppContext;
-use kernel::{AppResult, Command, ComputerActionRequest, ComputerScreenshotRequest, ComputerSnapshotRequest};
+use kernel::{AppResult, ComputerActionRequest, ComputerScreenshotRequest, ComputerSnapshotRequest};
+use app::Command;
 use serde_json::Value;
 use tauri::{AppHandle, State};
 

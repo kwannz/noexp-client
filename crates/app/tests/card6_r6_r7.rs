@@ -16,8 +16,9 @@ mod support;
 mod responses;
 
 use app::{AppContext, SecretBackendMode};
+use app::Command;
 use kernel::{
-    Command, EventSink, MessageQueueSnapshot, PermissionMode, QueuedMessageStatus, RunEvent,
+    EventSink, MessageQueueSnapshot, PermissionMode, QueuedMessageStatus, RunEvent,
     RunPhase, SendMessageRequest, DEFAULT_MODEL_ID,
 };
 

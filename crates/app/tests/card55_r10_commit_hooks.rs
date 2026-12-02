@@ -14,8 +14,9 @@ use tokio::net::TcpListener;
 
 use app::AppContext;
 use core::prompt::text_gen::CommitMessageDraft;
+use app::Command;
 use kernel::{
-    AskDecision, Command, Conversation, EventSink, GlobalConfig, RuleLayer,
+    AskDecision, Conversation, EventSink, GlobalConfig, RuleLayer,
     RunEvent,
 };
 

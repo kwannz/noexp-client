@@ -4,7 +4,8 @@ use serde_json::Value;
 use tauri::{AppHandle, State};
 
 use app::AppContext;
-use kernel::{AppResult, Command, PermissionMode, TerminalExecRequest, WorkflowStage, WorkflowState};
+use kernel::{AppResult, PermissionMode, TerminalExecRequest, WorkflowStage, WorkflowState};
+use app::Command;
 
 use crate::bridge::dispatch_tauri;
 

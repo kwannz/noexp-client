@@ -13,8 +13,9 @@ use tokio::net::TcpListener;
 
 use app::AppContext;
 use drivers::{AgentDesktopConfig, AgentDesktopDriver};
+use app::Command;
 use kernel::{
-    AskDecision, AskKind, CapabilityKind, Command, ComputerAction, ComputerActionRequest,
+    AskDecision, AskKind, CapabilityKind, ComputerAction, ComputerActionRequest,
     ComputerScreenshotRequest, ComputerSnapshotRequest, EventSink, GlobalConfig, RunEvent,
     RiskCategory, RuleLayer, SendMessageRequest, DEFAULT_MODEL_ID,
 };

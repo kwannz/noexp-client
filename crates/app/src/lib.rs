@@ -1,6 +1,8 @@
 pub mod background_tracker;
 pub mod code_metrics;
+pub mod command;
 pub mod command_registry;
+pub use command::Command;
 pub mod diagnose;
 mod desktop_profile;
 pub use desktop_profile::DesktopProfile;

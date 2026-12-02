@@ -8,7 +8,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use app::diagnose::DiagnoseReport;
-use kernel::{Command, HealthCheckStatus, RunEvent};
+use kernel::{ HealthCheckStatus, RunEvent};
+use app::Command;
 use store::{KeyringProvider, KeyringSecretStore, SecretBackend, SqliteStore};
 use tempfile::tempdir;
 

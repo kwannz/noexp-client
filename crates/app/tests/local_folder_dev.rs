@@ -2,7 +2,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use app::{AppContext, SecretBackendMode};
-use kernel::{AppResult, Command, Conversation};
+use kernel::{AppResult, Conversation};
+use app::Command;
 use serde_json::{json, Value};
 use tempfile::{tempdir, TempDir};
 

@@ -134,7 +134,7 @@ fn r14b_manual_compaction_uses_terra_default_after_chat_with_explicit_effort() {
         }
         let summary = responses::completed("resp_summary", responses::message("Summary of first topic."));
         let (result, request) = timeout(Duration::from_secs(5), async {
-            tokio::join!(ctx.dispatch(kernel::Command::CompactConversation { conversation_id: conversation.id.clone() }, ctx.broadcast_sink()),
+            tokio::join!(ctx.dispatch(app::Command::CompactConversation { conversation_id: conversation.id.clone() }, ctx.broadcast_sink()),
                 responses::serve(&listener, "200 OK", "text/event-stream", &summary))
         }).await.expect("compaction completes");
         let tree: kernel::ConversationTreeView = serde_json::from_value(result.expect("compacted through dispatch")).expect("tree");

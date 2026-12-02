@@ -10,8 +10,9 @@ use std::sync::Arc;
 use app::diagnose::DiagnoseReport;
 use app::AppContext;
 use drivers::workspace_git::LocalWorkspaceHost;
+use app::Command;
 use kernel::{
-    AskDecision, Command, Conversation, EventSink, GitCheckpoint, RunEvent, PermissionMode,
+    AskDecision, Conversation, EventSink, GitCheckpoint, RunEvent, PermissionMode,
     TerminalExecRequest, TerminalExecResult, WorkspaceStatus, DEFAULT_STORED_OUTPUT_INLINE_CHARS,
 };
 use tempfile::tempdir;

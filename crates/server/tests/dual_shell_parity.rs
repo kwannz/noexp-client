@@ -27,8 +27,9 @@ mod responses;
 use app::diagnose::DiagnoseReport;
 use noexp_core::guard::user_rules::GuardRulesSnapshot;
 use noexp_core::run::prepare::RunStartedResponse;
+use app::Command;
 use kernel::{
-    Command, Conversation, ConversationTreeView, GlobalConfig, GuardRuleException,
+    Conversation, ConversationTreeView, GlobalConfig, GuardRuleException,
     RunEvent, RunPhase, MemoryBackendKind, MemoryEntry, MemorySource,
     PalaceConfig, PluginManifest, PluginRecord, PluginStatus,
     SendMessageRequest, UserGuardRule, UserRuleAction,

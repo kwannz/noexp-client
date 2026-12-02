@@ -11,7 +11,8 @@ mod support;
 mod responses;
 
 use app::AppContext;
-use kernel::{AppError, Command, GlobalConfig, RunEvent, RunTraceEvent, DEFAULT_GATEWAY_URL, DEFAULT_MODEL_ID};
+use kernel::{AppError, GlobalConfig, RunEvent, RunTraceEvent, DEFAULT_GATEWAY_URL, DEFAULT_MODEL_ID};
+use app::Command;
 use tokio::net::TcpListener;
 
 async fn refused(ctx: &AppContext, base: &GlobalConfig, target: &str) -> AppError {

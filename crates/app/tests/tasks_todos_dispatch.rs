@@ -8,8 +8,9 @@
 use std::sync::Arc;
 
 use app::AppContext;
+use app::Command;
 use kernel::{
-    Command, RunEvent, TodoItem, TodoPriority, WorkTaskItem, WorkTaskStatus,
+    RunEvent, TodoItem, TodoPriority, WorkTaskItem, WorkTaskStatus,
 };
 use store::VersionMilestone;
 

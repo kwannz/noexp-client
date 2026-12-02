@@ -15,8 +15,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use app::AppContext;
+use app::Command;
 use kernel::{
-    BackgroundTaskInfo, BackgroundTaskKind, BackgroundTaskStatus, Command, Conversation,
+    BackgroundTaskInfo, BackgroundTaskKind, BackgroundTaskStatus, Conversation,
     GlobalConfig, RunEvent, PermissionMode, TerminalExecRequest, WorkflowPlanStep,
     WorkflowStage, WorkflowState, WorkspaceStatus,
 };

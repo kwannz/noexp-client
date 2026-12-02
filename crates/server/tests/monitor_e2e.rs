@@ -21,8 +21,9 @@ mod support;
 #[path = "../../../tests/support/responses.rs"]
 mod responses;
 use noexp_core::run::prepare::RunStartedResponse;
+use app::Command;
 use kernel::{
-    AppErrorPayload, Command, Conversation, GlobalConfig, GuardRuleException,
+    AppErrorPayload, Conversation, GlobalConfig, GuardRuleException,
     RunEvent, RunPhase, RunPhasePayload,
     SendMessageRequest,
 };

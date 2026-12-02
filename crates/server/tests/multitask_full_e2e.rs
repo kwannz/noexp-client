@@ -21,8 +21,9 @@ use std::time::Duration;
 use app::code_metrics;
 use app::code_metrics::CodeMetricsSnapshot;
 use noexp_core::run::prepare::RunStartedResponse;
+use app::Command;
 use kernel::{
-    Command, Conversation, FeedbackStatus, GlobalConfig,
+    Conversation, FeedbackStatus, GlobalConfig,
     StoredOutput, RunTraceEvent, ScheduleJob,
     ScheduleTrigger, SendMessageRequest, TodoItem, TodoPriority,
     WorkTaskItem, WorkTaskStatus,

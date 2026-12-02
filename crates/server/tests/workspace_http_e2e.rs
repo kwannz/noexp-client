@@ -19,8 +19,9 @@ use app::diagnose::DiagnoseReport;
 use app::local_folders::BrowseLocalDirsResult;
 use noexp_core::guard::workspace_files::WorkspaceFileContent;
 use noexp_core::run::prepare::RunStartedResponse;
+use app::Command;
 use kernel::{
-    AskDecision, AskRequest, Command, Conversation, GitCheckpoint, GlobalConfig, PermissionMode,
+    AskDecision, AskRequest, Conversation, GitCheckpoint, GlobalConfig, PermissionMode,
     RunTraceEvent, SendMessageRequest, TerminalExecRequest, WorkspaceStatus,
 };
 use server::start_server_with_context;

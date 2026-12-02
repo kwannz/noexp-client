@@ -16,8 +16,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use noexp_core::run::prepare::RunStartedResponse;
+use app::Command;
 use kernel::{
-    BackgroundTaskInfo, BackgroundTaskKind, Command, Conversation, GlobalConfig, RunEvent,
+    BackgroundTaskInfo, BackgroundTaskKind, Conversation, GlobalConfig, RunEvent,
     PermissionMode, RunTraceEvent, SendMessageRequest, TerminalExecRequest,
     WorkflowPlanStep, WorkflowStage, WorkflowState, WorkspaceStatus,
 };

@@ -5,9 +5,9 @@
 use std::sync::Arc;
 
 use app::AppContext;
+use app::Command;
 use kernel::{
-    AskDecision, BackgroundTaskInfo, BackgroundTaskKind, BackgroundTaskStatus, Command,
-    Conversation, GitCheckpoint, GlobalConfig, RunEvent, PermissionMode,
+    AskDecision, BackgroundTaskInfo, BackgroundTaskKind, BackgroundTaskStatus, Conversation, GitCheckpoint, GlobalConfig, RunEvent, PermissionMode,
     TerminalStreamChunkPayload, WorkflowPlanStep, WorkflowStage, WorkflowState, WorkspaceStatus,
 };
 use tempfile::tempdir;

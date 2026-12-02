@@ -4,7 +4,8 @@ use serde_json::Value;
 use tauri::{AppHandle, State};
 
 use app::AppContext;
-use kernel::{AppResult, Command, Skill, ScheduleJob};
+use kernel::{AppResult, Skill, ScheduleJob};
+use app::Command;
 
 use crate::bridge::dispatch_tauri;
 

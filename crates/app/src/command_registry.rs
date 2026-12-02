@@ -11,7 +11,8 @@ use std::sync::{Arc, OnceLock};
 
 use serde_json::Value;
 
-use kernel::{AppError, AppResult, Command, EventSink};
+use kernel::{AppError, AppResult, EventSink};
+use crate::Command;
 
 use crate::wiring::AppContext;
 

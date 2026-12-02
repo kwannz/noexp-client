@@ -17,8 +17,9 @@ use std::fs;
 use std::sync::Arc;
 use std::time::Duration;
 
+use app::Command;
 use kernel::{
-    AppErrorPayload, Command, Conversation, GlobalConfig, StoredOutput,
+    AppErrorPayload, Conversation, GlobalConfig, StoredOutput,
     Skill, ScheduleJob, ScheduleTrigger, SkillCategory,
 };
 use store::{MonitorDashboardSnapshot, ScheduleRunRecord};

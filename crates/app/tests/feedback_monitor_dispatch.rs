@@ -4,8 +4,9 @@
 use std::sync::Arc;
 
 use app::AppContext;
+use app::Command;
 use kernel::{
-    Command, Conversation, FeedbackStatus, RunEvent,
+    Conversation, FeedbackStatus, RunEvent,
     Skill, ScheduleJob, ScheduleTrigger, SkillCategory, TodoItem,
     TodoPriority, WorkTaskItem, WorkTaskStatus,
 };
