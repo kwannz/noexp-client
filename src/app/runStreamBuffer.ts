@@ -79,8 +79,10 @@ function createInitialBudget(): TokenBudget {
     // Unknown until the server reports the published window: 0 renders as unavailable.
     contextWindow: 0,
     utilizationPct: 0,
-    calibrationFactor: 1,
+    reportedContextTokens: null,
+    trailingEstimateTokens: 0,
     windowIsEstimated: true,
+    supersededCompactionIds: [],
   };
 }
 

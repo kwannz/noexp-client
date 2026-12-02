@@ -38,6 +38,14 @@ pub const COMPUTER_OBSERVE_TOOL_NAME: &str = "computer_observe";
 pub const COMPUTER_ACT_TOOL_NAME: &str = "computer_act";
 pub const COMPUTER_SCREENSHOT_TOOL_NAME: &str = "computer_screenshot";
 
+/// The tools whose `path` a compaction summary lists as read or modified (pi `read`, `write`,
+/// `edit`; CTX-SUM-01).
+pub(crate) const SUMMARY_FILE_TOOLS: crate::context::FileTools = crate::context::FileTools {
+    read: WORKSPACE_READ_TOOL_NAME,
+    write: WORKSPACE_WRITE_TOOL_NAME,
+    edit: WORKSPACE_EDIT_TOOL_NAME,
+};
+
 /// What a tool is allowed to touch. Runtime policy (permission mode, guardrails, approvals) still
 /// decides each call; the class is what the run uses to plan around the tool.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

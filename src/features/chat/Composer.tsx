@@ -9,8 +9,9 @@ import type {
 import {
   formatAtomicRoleToken, M6_ROLE_CARDS, removeAtomicRoleTokenBeforeCursor,
 } from "@/core/atMentions";
-import { translatePreset, useI18n } from "@/core/i18n";
+import { useI18n } from "@/core/i18n";
 import { cyclePermissionMode } from "@/core/permissionHelpers";
+import { parseCompactCommand } from "@/core/compaction";
 import { findComposerTrigger, matchesSkillQuery, mergeSkillIntoDraft, type ComposerTrigger } from "@/core/skillHelpers";
 import { isImeComposing } from "@/ui/ime";
 import { getRunPhaseLabel, shouldShowComposerPhaseChip } from "@/ui/phase";
@@ -222,15 +223,12 @@ export function Composer({
           badge: t("composer.mentionGroup.commands"),
           run: c.run,
         })),
-        ...presets.filter((p) => {
-          const loc = translatePreset(p, t);
-          return matchesSkillQuery(p, q, [loc.title, loc.subtitle]);
-        }).map((p) => ({
+        ...presets.filter((p) => matchesSkillQuery(p, q)).map((p) => ({
           id: `preset:${p.id}`,
           group: "skills" as const,
           kind: "preset" as const,
-          label: translatePreset(p, t).title,
-          subtitle: translatePreset(p, t).subtitle,
+          label: p.title,
+          subtitle: p.subtitle,
           badge: t("composer.mentionGroup.skills"),
           preset: p,
         })),
@@ -491,7 +489,8 @@ export function Composer({
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       if (value.trim() || attachments.length > 0) {
-        submitDraft(() => (isStreaming ? onQueueSend?.() : onSend()));
+        // `/compact` is a command, never a queued message; the send path says to wait (CTX-UX-01).
+        submitDraft(() => (isStreaming && !parseCompactCommand(value) ? onQueueSend?.() : onSend()));
       }
     }
   };
@@ -852,7 +851,7 @@ export function Composer({
                 <Badge variant="warm" className="h-7 px-2 gap-1.5 text-[11px] animate-surface-enter">
                   <Sparkles className="h-3 w-3" />
                   <span className="truncate max-w-[120px]">
-                    {translatePreset(activePreset, t).title}
+                    {activePreset.title}
                   </span>
                   <button type="button" onClick={onClearPreset} className="hover:opacity-75" aria-label={t("composer.removePresetAria")}>
                     <X className="h-3 w-3" />

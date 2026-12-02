@@ -24,9 +24,6 @@ pub fn published_reasoning_efforts(model_id: &str) -> Vec<ReasoningEffort> {
 fn default_true() -> bool {
     true
 }
-fn default_calibration_factor() -> f64 {
-    1.0
-}
 fn default_commit_style() -> String {
     "repo_conventions".to_string()
 }
@@ -77,6 +74,12 @@ pub struct TokenUsage {
     pub completion_tokens: Option<u32>,
     pub total_tokens: Option<u32>,
     pub cost_usd: Option<f64>,
+    /// Input tokens the gateway served from its prompt cache (part of `prompt_tokens`).
+    #[serde(default)]
+    pub cached_tokens: Option<u32>,
+    /// Output tokens the model spent reasoning (part of `completion_tokens`).
+    #[serde(default)]
+    pub reasoning_tokens: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -210,7 +213,6 @@ pub struct Conversation {
     pub active_model: String,
     pub skill_id: Option<String>,
     pub root_message_id: Option<String>,
-    pub rolling_summary: Option<String>,
     #[serde(default)]
     #[ts(optional = nullable)]
     pub parent_conversation_id: Option<String>,
@@ -349,6 +351,8 @@ pub struct GlobalConfig {
     pub default_reasoning_effort: ReasoningEffort,
     #[serde(default = "default_commit_style")]
     pub commit_style: String,
+    #[serde(default)]
+    pub compaction: crate::CompactionSettings,
 }
 impl Default for GlobalConfig {
     fn default() -> Self {
@@ -372,6 +376,7 @@ impl Default for GlobalConfig {
             commit_model: Some(DEFAULT_MODEL_ID.into()),
             default_reasoning_effort: ReasoningEffort::Default,
             commit_style: default_commit_style(),
+            compaction: crate::CompactionSettings::default(),
         }
     }
 }
@@ -399,18 +404,30 @@ pub struct TokenBudget {
     pub total_context_tokens: u32,
     pub context_window: u32,
     pub utilization_pct: f64,
-    #[serde(default = "default_calibration_factor")]
-    pub calibration_factor: f64,
+    /// Context size the gateway reported for the last reply still valid for this context
+    /// (CTX-ACCT-01); `None` when the total is an estimate of the whole path.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub reported_context_tokens: Option<u32>,
+    /// Estimate of the messages after that reply; 0 when nothing was reported.
+    #[serde(default)]
+    pub trailing_estimate_tokens: u32,
     #[serde(default)]
     pub window_is_estimated: bool,
+    /// Prompt cache figures of the conversation's last recorded request (CTX-CACHE-01); `None`
+    /// when none was recorded. Only the stored budget reads them.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub last_request_cache: Option<crate::events::LastRequestCache>,
+    /// Unrestored compaction segments folded into a later summary in this context (CTX-SUM-01).
+    #[serde(default)]
+    pub superseded_compaction_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum CompactionLevel {
-    ToolOutputTrim,
-    SegmentSummary,
-    DeepSummary,
+    Summary,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -429,15 +446,6 @@ pub struct CompactionSegment {
     #[serde(default)]
     pub restored: bool,
     pub created_at: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct ModelCalibration {
-    pub model_id: String,
-    pub factor: f64,
-    pub sample_count: u32,
-    pub updated_at: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

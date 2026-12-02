@@ -165,7 +165,8 @@ test("[C-01] context drawer never fabricates a 200k window when budget is unavai
     contextWindow: 0,
     utilizationPct: 0,
     windowIsEstimated: false,
-    calibrationFactor: 1.0,
+    reportedContextTokens: null,
+    trailingEstimateTokens: 0,
   });
   assert.equal(zeroWin.available, false);
   assert.equal(zeroWin.windowTokens, null);
@@ -176,12 +177,14 @@ test("[C-01] context drawer never fabricates a 200k window when budget is unavai
     contextWindow: 128000,
     utilizationPct: 39.1,
     windowIsEstimated: true,
-    calibrationFactor: 1.12,
+    reportedContextTokens: 49000,
+    trailingEstimateTokens: 1000,
   });
   assert.equal(estimated.available, true);
   assert.equal(estimated.windowTokens, 128000);
   assert.equal(estimated.isEstimated, true);
-  assert.equal(estimated.calibrationLabel, "1.12");
+  assert.equal(estimated.reportedTokens, 49000);
+  assert.equal(estimated.trailingTokens, 1000);
 
   // Verify rendered TokenBudgetDrawer never fabricates a 200,000 window when budget is null
   const drawerMod = await loadTsModule(
@@ -193,7 +196,6 @@ test("[C-01] context drawer never fabricates a 200k window when budget is unavai
       open: true,
       onClose: () => {},
       budget: null,
-      rollingSummary: null,
       activePath: [],
       onToggleMute: () => {},
       onCompactHistory: async () => {},
@@ -218,7 +220,8 @@ test("[GOV-045] stored budget shows the system protocol as unmeasured; a run bud
   const base = {
     globalRulesTokens: 13, skillTokens: 53, historyTokens: 356, mutedSavedTokens: 0,
     compactedSavedTokens: 0, activeCompactionsCount: 0, summaryTokens: 20, ragTokens: 0,
-    storedOutputsCount: 0, contextWindow: 128000, calibrationFactor: 1, windowIsEstimated: false,
+    storedOutputsCount: 0, contextWindow: 128000, windowIsEstimated: false,
+    reportedContextTokens: null, trailingEstimateTokens: 0,
   };
   const stored = { ...base, systemProtocolTokens: 0, totalContextTokens: 442, utilizationPct: 0.35 };
   const compiled = { ...base, systemProtocolTokens: 1234, totalContextTokens: 1676, utilizationPct: 1.31 };
@@ -228,7 +231,7 @@ test("[GOV-045] stored budget shows the system protocol as unmeasured; a run bud
   const render = (budget) =>
     renderToStaticMarkup(
       React.createElement(drawerMod.TokenBudgetDrawer, {
-        open: true, onClose: () => {}, budget, rollingSummary: null, activePath: [],
+        open: true, onClose: () => {}, budget, activePath: [],
         onToggleMute: () => {}, onCompactHistory: async () => {},
       }),
     );
@@ -239,6 +242,48 @@ test("[GOV-045] stored budget shows the system protocol as unmeasured; a run bud
   const compiledHtml = render(compiled);
   assert.match(compiledHtml, /System Protocol: 1\.2k tok|System Protocol: 1,234 tok/);
   assert.doesNotMatch(compiledHtml, /Measured on next send|Excludes the system protocol/);
+  assert.match(compiledHtml, /Estimated: the gateway has not reported usage since the context last changed/);
+
+  // CTX-ACCT-01: a gateway-reported total includes the system prompt and names its source.
+  const reported = { ...stored, reportedContextTokens: 4020, trailingEstimateTokens: 12, totalContextTokens: 4032 };
+  const reportedHtml = render(reported);
+  assert.match(reportedHtml, /reported by the gateway for the last reply \+ 12 estimated since/);
+  assert.doesNotMatch(reportedHtml, /Excludes the system protocol|Estimated: the gateway/);
+});
+
+test("[CTX-CACHE-01] the context drawer shows the last request's cached tokens and a refused cache key", async () => {
+  const drawerMod = await loadTsModule(
+    "src/features/context/TokenBudgetDrawer.tsx",
+    "tokenBudgetDrawer-cache.mjs",
+  );
+  const base = {
+    systemProtocolTokens: 0, globalRulesTokens: 13, skillTokens: 53, historyTokens: 356,
+    mutedSavedTokens: 0, compactedSavedTokens: 0, activeCompactionsCount: 0, summaryTokens: 20,
+    ragTokens: 0, storedOutputsCount: 0, contextWindow: 128000, windowIsEstimated: false,
+    reportedContextTokens: 1510, trailingEstimateTokens: 0, totalContextTokens: 1510,
+    utilizationPct: 1.18,
+  };
+  const render = (budget) =>
+    renderToStaticMarkup(
+      React.createElement(drawerMod.TokenBudgetDrawer, {
+        open: true, onClose: () => {}, budget, activePath: [],
+        onToggleMute: () => {}, onCompactHistory: async () => {},
+      }),
+    );
+  const none = render({ ...base, lastRequestCache: null });
+  assert.doesNotMatch(none, /Last request|prompt cache key/);
+  const sent = render({
+    ...base,
+    lastRequestCache: { inputTokens: 1500, cachedTokens: 1152, cacheKey: "sent" },
+  });
+  assert.match(sent, /Last request: 1\.2k of 1\.5k input tokens read from the gateway cache|Last request: 1,152 of 1,500 input tokens read from the gateway cache/);
+  assert.doesNotMatch(sent, /does not support a prompt cache key/);
+  const refused = render({
+    ...base,
+    lastRequestCache: { inputTokens: 1500, cachedTokens: null, cacheKey: "rejected" },
+  });
+  assert.match(refused, /Last request: the gateway did not report cached tokens/);
+  assert.match(refused, /The gateway does not support a prompt cache key; requests are sent without it/);
 });
 
 test("[C-05] context drawer summarizes per-level compaction savings and provides 1-click segment restore", async () => {
@@ -251,21 +296,21 @@ test("[C-05] context drawer summarizes per-level compaction savings and provides
     {
       id: "seg-1",
       conversationId: "c1",
-      level: "tool_output_trim",
+      level: "summary",
       startMessageId: "m1",
       endMessageId: "m3",
       messageCount: 3,
       originalTokens: 40000,
       compactedTokens: 2000,
       savedTokens: 38000,
-      summaryText: "Cleared 3 old tool outputs",
+      summaryText: "Summary of the opening turns",
       restored: false,
       createdAt: "2026-12-01T00:00:00Z",
     },
     {
       id: "seg-2",
       conversationId: "c1",
-      level: "segment_summary",
+      level: "summary",
       startMessageId: "m4",
       endMessageId: "m20",
       messageCount: 17,
@@ -279,7 +324,7 @@ test("[C-05] context drawer summarizes per-level compaction savings and provides
     {
       id: "seg-3",
       conversationId: "c1",
-      level: "deep_summary",
+      level: "summary",
       startMessageId: "m21",
       endMessageId: "m30",
       messageCount: 10,
@@ -295,9 +340,6 @@ test("[C-05] context drawer summarizes per-level compaction savings and provides
   assert.equal(summary.activeSegmentsCount, 2);
   assert.equal(summary.restoredSegmentsCount, 1);
   assert.equal(summary.totalSavedTokens, 152000);
-  assert.equal(summary.savedByLevel.tool_output_trim, 38000);
-  assert.equal(summary.savedByLevel.segment_summary, 114000);
-  assert.equal(summary.savedByLevel.deep_summary, 0);
 
   const transportMod = await loadTsModule(
     "src/core/transport/index.ts",
@@ -305,6 +347,28 @@ test("[C-05] context drawer summarizes per-level compaction savings and provides
   );
   assert.equal(typeof transportMod.ipc.restoreCompactedSegment, "function");
   assert.equal(typeof transportMod.ipc.listCompactionSegments, "function");
+});
+
+test("[CTX-SUM-01] a segment folded into a newer summary saves nothing on its own and shows as folded", async () => {
+  const { summarizeCompactionSegments, compactionSegmentState } = await loadTsModule(
+    "src/features/context/contextLogic.ts",
+    "contextLogicSum01.mjs",
+  );
+  const segment = (id, savedTokens, restored = false) => ({
+    id, conversationId: "c1", level: "summary", startMessageId: "m1", endMessageId: "m9",
+    messageCount: 4, originalTokens: savedTokens + 100, compactedTokens: 100, savedTokens,
+    summaryText: "## Goal", restored, createdAt: "2026-12-01T00:00:00Z",
+  });
+  const older = segment("seg-old", 1000);
+  const newer = segment("seg-new", 3000);
+  const summary = summarizeCompactionSegments([older, newer], ["seg-old"]);
+  assert.equal(summary.activeSegmentsCount, 1);
+  assert.equal(summary.totalSavedTokens, 3000);
+  assert.equal(compactionSegmentState(older, ["seg-old"]), "superseded");
+  assert.equal(compactionSegmentState(newer, ["seg-old"]), "active");
+  assert.equal(compactionSegmentState(segment("seg-r", 5, true), ["seg-r"]), "restored");
+  // Once the newer one is restored the budget no longer lists the older one as folded.
+  assert.equal(compactionSegmentState(older, []), "active");
 });
 
 test("[R-04] harness:attempt_reset rolls back only current attempt delta and preserves earlier turns", async () => {
@@ -503,9 +567,9 @@ test("[Stage4-i18n & Gates] Stage 4 keys are merged into en/zh-CN/zh-TW with ful
     en["budget.compactionSegments"],
     "Compacted Segments ({count})",
   );
-  assert.ok(en["budget.compactedToast"]);
-  assert.ok(zhCN["budget.compactedToast"]);
-  assert.ok(zhTW["budget.compactedToast"]);
+  assert.ok(en["toast.compactionDone"]);
+  assert.ok(zhCN["toast.compactionDone"]);
+  assert.ok(zhTW["toast.compactionDone"]);
 
   const { runAllChecks } = await import("../scripts/check.mjs");
   const report = await runAllChecks(rootDir);

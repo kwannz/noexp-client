@@ -110,6 +110,49 @@ pub fn effective_first_byte_timeout(base: Duration) -> Duration {
     base.min(MAX_FIRST_BYTE_TIMEOUT)
 }
 
+/// How long an unsuccessful reply's body may take to arrive, and how much of it is kept.
+const ERROR_BODY_WAIT: Duration = Duration::from_secs(5);
+const ERROR_REASON_CHARS: usize = 600;
+
+/// The reason an unsuccessful HTTP reply gives: the message of its JSON error envelope, else its
+/// text, shortened. It names overflows (CTX-OVF-01) and tells the user what the gateway said. A
+/// body that cannot be read is logged; the status alone is then reported.
+async fn error_body_reason(response: reqwest::Response) -> Option<String> {
+    let bytes = match tokio::time::timeout(ERROR_BODY_WAIT, response.bytes()).await {
+        Ok(Ok(bytes)) => bytes,
+        Ok(Err(error)) => {
+            tracing::warn!(code = "NET-019", error = %error, "Could not read the gateway's error body");
+            return None;
+        }
+        Err(_) => {
+            tracing::warn!(
+                code = "NET-019",
+                "The gateway's error body did not arrive in time"
+            );
+            return None;
+        }
+    };
+    let text = match serde_json::from_slice::<serde_json::Value>(&bytes) {
+        Ok(value) => {
+            crate::protocol::extract_json_error_message(&value).unwrap_or_else(|| value.to_string())
+        }
+        Err(_) => String::from_utf8_lossy(&bytes).into_owned(),
+    };
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.is_empty() {
+        return None;
+    }
+    Some(match text.char_indices().nth(ERROR_REASON_CHARS) {
+        Some((end, _)) => format!("{}...", &text[..end]),
+        None => text,
+    })
+}
+
+/// One gateway account: its origin and the hash of its API key, as the WebSocket lane scopes it.
+fn cache_key_account(origin: &str, api_key: &str) -> String {
+    format!("{origin} {}", kernel::sha256_hex(api_key.trim().as_bytes()))
+}
+
 fn format_retry_after_tag(retry_after: Duration) -> String {
     let ms = retry_after.as_millis();
     if ms > 0 && ms.is_multiple_of(1000) {
@@ -119,6 +162,9 @@ fn format_retry_after_tag(retry_after: Duration) -> String {
     }
 }
 
+/// The gateway accounts that refused `prompt_cache_key`, each named by [`cache_key_account`].
+type RejectedAccounts = std::collections::HashSet<String>;
+
 #[derive(Clone)]
 pub struct HttpModelClient {
     client: reqwest::Client,
@@ -126,6 +172,10 @@ pub struct HttpModelClient {
     metadata: std::sync::Arc<tokio::sync::Mutex<Option<(String, Vec<ModelSpec>)>>>,
     pub(crate) first_byte_timeout: Duration,
     pub(crate) chunk_idle_timeout: Duration,
+    /// The gateway accounts (origin and API-key hash) that refused `prompt_cache_key`
+    /// (CTX-CACHE-01); another origin or key is asked again, so a refusal never outlives the
+    /// account that sent it.
+    cache_key_rejected: std::sync::Arc<std::sync::Mutex<RejectedAccounts>>,
     #[cfg(any(test, feature = "test-gateway"))]
     test_origin: Option<String>,
 }
@@ -174,6 +224,7 @@ impl HttpModelClient {
             metadata: Default::default(),
             first_byte_timeout: DEFAULT_FIRST_BYTE_TIMEOUT,
             chunk_idle_timeout: DEFAULT_CHUNK_IDLE_TIMEOUT,
+            cache_key_rejected: Default::default(),
             #[cfg(any(test, feature = "test-gateway"))]
             test_origin: None,
         })
@@ -211,6 +262,23 @@ impl HttpModelClient {
             ));
         }
         Ok(kernel::DEFAULT_GATEWAY_URL)
+    }
+
+    pub(crate) fn cache_key_rejected(&self, origin: &str, api_key: &str) -> bool {
+        self.rejected_accounts()
+            .contains(&cache_key_account(origin, api_key))
+    }
+
+    pub(crate) fn reject_cache_key(&self, origin: &str, api_key: &str) {
+        self.rejected_accounts()
+            .insert(cache_key_account(origin, api_key));
+    }
+
+    /// The set only ever gains whole entries, so one left by a panicking holder is still sound.
+    fn rejected_accounts(&self) -> std::sync::MutexGuard<'_, RejectedAccounts> {
+        self.cache_key_rejected
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     pub(crate) fn client(&self) -> &reqwest::Client {
@@ -291,7 +359,27 @@ impl HttpModelClient {
                 Some(duration) => format_retry_after_tag(duration),
                 None => String::new(),
             };
-            let detail = format!("Gateway returned HTTP {status_code}{retry_tag}");
+            let mut detail = format!("Gateway returned HTTP {status_code}{retry_tag}");
+            let reason = error_body_reason(response).await;
+            if let Some(reason) = &reason {
+                detail.push_str(": ");
+                detail.push_str(reason);
+            }
+            // pi: HTTP 413 is a request-size overflow whatever the body says.
+            if status_code == 413
+                || reason
+                    .as_deref()
+                    .is_some_and(crate::protocol::is_context_overflow_message)
+            {
+                return Err(StreamAttemptError {
+                    error: crate::protocol::context_overflow_error(detail),
+                    retryable: false,
+                    upstream_response_class: Some(ErrorClass::UserFixable),
+                    retry_after: None,
+                    partial_content: String::new(),
+                    partial_reasoning: String::new(),
+                });
+            }
             return Err(StreamAttemptError {
                 error: AppError::Gateway(detail),
                 retryable,

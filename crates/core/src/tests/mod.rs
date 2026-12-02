@@ -16,7 +16,9 @@ pub(crate) mod responses;
 
 mod agentic;
 mod aux_turn;
+mod compaction_summary;
 mod e2e_scenarios;
+mod manual_compaction;
 mod streaming;
 mod tool_registry;
 mod unit;

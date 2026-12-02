@@ -57,10 +57,10 @@ export function findComposerTrigger(text: string, caret = text.length): Composer
   return null;
 }
 
-/** One skill search (with the skill's translated title and subtitle, if any) for the composer, the quick picker and the skills library. */
-export function matchesSkillQuery(skill: Skill, query: string, localized: readonly string[] = []): boolean {
+/** One skill search for the composer, the quick picker and the skills library. */
+export function matchesSkillQuery(skill: Skill, query: string): boolean {
   const needle = query.trim().toLowerCase();
   if (!needle) return true;
-  return [skill.id, skill.title, ...localized, skill.subtitle, skill.category, skill.recommendedRole ?? "",
+  return [skill.id, skill.title, skill.subtitle, skill.category, skill.recommendedRole ?? "",
     skill.systemPrompt, ...skill.tags, ...skill.checklist].some((value) => value.toLowerCase().includes(needle));
 }

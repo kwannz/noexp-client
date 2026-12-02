@@ -1,5 +1,5 @@
 //! Goal Phase 2A integration tests:
-//! - 8 domain-curated Skills (Research / Development / Operations / General) + Import/Export + Tags
+//! - User Skills imported and exported through the command surface + Tags
 //! - Background Tokio scheduler loop waking real `RunEngine` against a loopback Responses gateway
 //! - Persisted `schedule_runs`, `run_trace`, Skill `usage_count`, pause/resume, manual trigger, and Once auto-disable
 
@@ -64,28 +64,60 @@ fn phase2a_skills_multitags_and_background_scheduler_wake_real_harness_runner() 
             .await
             .expect("save config");
 
-        // 1. Verify all 8 curated domain Skills (Research / Development / Operations / General)
+        // 1. Import two user Skills (the app ships none) and export them back.
+        let user_skill = |id: &str, title: &str, category: SkillCategory, role: &str| Skill {
+            id: id.to_string(),
+            title: title.to_string(),
+            subtitle: String::new(),
+            icon: String::new(),
+            system_prompt: format!("{title}: report concrete findings."),
+            enabled_tools: vec![],
+            default_model: kernel::DEFAULT_MODEL_ID.to_string(),
+            category,
+            tags: vec![],
+            version: "1.0.0".to_string(),
+            recommended_role: Some(role.to_string()),
+            allowed_tools: vec![],
+            checklist: vec![],
+            usage_count: 0,
+            updated_at: String::new(),
+        };
+        ctx.dispatch(
+            Command::ImportSkills {
+                skills: vec![
+                    user_skill(
+                        "user-ops-audit",
+                        "Ops Audit",
+                        SkillCategory::Operations,
+                        "operations_specialist",
+                    ),
+                    user_skill(
+                        "user-literature-review",
+                        "Literature Review",
+                        SkillCategory::Research,
+                        "research_scientist",
+                    ),
+                ],
+            },
+            Arc::clone(&sink),
+        )
+        .await
+        .expect("import skills");
         let presets: Vec<Skill> = serde_json::from_value(
             ctx.dispatch(Command::ExportSkills, Arc::clone(&sink))
                 .await
                 .expect("export skills"),
         )
         .expect("parse presets");
-        assert_eq!(presets.len(), 8);
+        assert_eq!(presets.len(), 2);
         assert!(presets
             .iter()
-            .any(|p| p.category == SkillCategory::Research && p.id == "literature-hypothesis"));
+            .any(|p| p.category == SkillCategory::Research && p.id == "user-literature-review"));
         assert!(presets
             .iter()
-            .any(|p| p.category == SkillCategory::Development && p.id == "regression-hardening"));
-        assert!(presets
-            .iter()
-            .any(|p| p.category == SkillCategory::Operations && p.id == "ops-health-audit"));
-        assert!(presets
-            .iter()
-            .any(|p| p.category == SkillCategory::General && p.id == "daily-briefing"));
+            .any(|p| p.category == SkillCategory::Operations && p.id == "user-ops-audit"));
 
-        // 2. Create a due Interval job bound to `ops-health-audit` Skill + `operations_specialist` role
+        // 2. Create a due Interval job bound to `user-ops-audit` Skill + `operations_specialist` role
         let past_due = (Utc::now() - ChronoDuration::seconds(5)).to_rfc3339();
         let job: ScheduleJob = serde_json::from_value(
             ctx.dispatch(
@@ -94,7 +126,7 @@ fn phase2a_skills_multitags_and_background_scheduler_wake_real_harness_runner() 
                         id: String::new(),
                         name: "Ops Health Pulse".to_string(),
                         prompt: "Audit error hotspots and summarize health.".to_string(),
-                        skill_id: Some("ops-health-audit".to_string()),
+                        skill_id: Some("user-ops-audit".to_string()),
                         role_id: Some("operations_specialist".to_string()),
                         conversation_id: None,
                         model: Some(kernel::DEFAULT_MODEL_ID.into()),
@@ -161,7 +193,7 @@ fn phase2a_skills_multitags_and_background_scheduler_wake_real_harness_runner() 
         // Verify Skill usage_count incremented & scheduled conversation created with tags
         let updated_skill = ctx
             .store
-            .get_skill("ops-health-audit")
+            .get_skill("user-ops-audit")
             .expect("get preset")
             .expect("preset exists");
         assert_eq!(updated_skill.usage_count, 1);
@@ -239,7 +271,7 @@ fn phase2a_skills_multitags_and_background_scheduler_wake_real_harness_runner() 
                         id: String::new(),
                         name: "One-Shot Research".to_string(),
                         prompt: "Run once".to_string(),
-                        skill_id: Some("literature-hypothesis".to_string()),
+                        skill_id: Some("user-literature-review".to_string()),
                         role_id: Some("research_scientist".to_string()),
                         conversation_id: None,
                         model: Some(kernel::DEFAULT_MODEL_ID.into()),

@@ -141,6 +141,18 @@ struct Usage {
     input_tokens: Option<u32>,
     output_tokens: Option<u32>,
     total_tokens: Option<u32>,
+    input_tokens_details: Option<InputDetails>,
+    output_tokens_details: Option<OutputDetails>,
+}
+
+#[derive(Deserialize)]
+struct InputDetails {
+    cached_tokens: Option<u32>,
+}
+
+#[derive(Deserialize)]
+struct OutputDetails {
+    reasoning_tokens: Option<u32>,
 }
 
 #[derive(Default)]
@@ -518,6 +530,8 @@ impl<'a> Accumulator<'a> {
                 prompt_tokens: usage.input_tokens,
                 completion_tokens: usage.output_tokens,
                 total_tokens: usage.total_tokens,
+                cached_tokens: usage.input_tokens_details.and_then(|d| d.cached_tokens),
+                reasoning_tokens: usage.output_tokens_details.and_then(|d| d.reasoning_tokens),
             };
         }
         self.completed = true;
@@ -548,9 +562,12 @@ impl<'a> Accumulator<'a> {
             reasoning: self.reasoning,
             tool_calls,
             reported_usage: self.usage,
+            request_usages: vec![self.usage],
             responses_output: self.replay,
             cancelled,
             output_limited: self.output_limited,
+            context_overflow: false,
+            prompt_cache_key: kernel::PromptCacheKey::NotSent,
         })
     }
 }

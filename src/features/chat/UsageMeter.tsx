@@ -3,11 +3,7 @@ import { Gauge } from "lucide-react";
 import type { RunUsagePayload } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
 import { cn, formatContextWindow, formatTokens } from "@/ui/utils";
-import {
-  COMPACTION_CRITICAL_THRESHOLD_PCT,
-  COMPACTION_WARN_THRESHOLD_PCT,
-  computeUsageMeterMetrics,
-} from "@/features/chat/usageMetrics";
+import { computeUsageMeterMetrics } from "@/features/chat/usageMetrics";
 
 interface UsageMeterProps {
   usage: RunUsagePayload | null;
@@ -45,20 +41,16 @@ export function UsageMeter({ usage }: UsageMeterProps) {
   const barColor =
     metrics.tone === "critical"
       ? "bg-accent-rose"
-      : metrics.tone === "warn"
-        ? "bg-accent-warm"
-        : metrics.tone === "normal"
-          ? "bg-accent-emerald"
-          : "bg-ink-muted/30";
+      : metrics.tone === "normal"
+        ? "bg-accent-emerald"
+        : "bg-ink-muted/30";
 
   const textColor =
     metrics.tone === "critical"
       ? "text-accent-rose"
-      : metrics.tone === "warn"
-        ? "text-accent-warm"
-        : metrics.tone === "normal"
-          ? "text-ink-secondary"
-          : "text-ink-muted";
+      : metrics.tone === "normal"
+        ? "text-ink-secondary"
+        : "text-ink-muted";
 
   const formatNullableCount = (val: number | null): string =>
     val === null ? unknownLabel : formatTokens(val);
@@ -86,14 +78,13 @@ export function UsageMeter({ usage }: UsageMeterProps) {
             className={cn("block h-full rounded-full transition-[width] duration-base", barColor)}
             style={{ width: `${metrics.fillPct}%` }}
           />
-          <span
-            className="absolute top-0 bottom-0 w-px bg-accent-warm/80"
-            style={{ left: `${COMPACTION_WARN_THRESHOLD_PCT}%` }}
-          />
-          <span
-            className="absolute top-0 bottom-0 w-px bg-accent-rose/85"
-            style={{ left: `${COMPACTION_CRITICAL_THRESHOLD_PCT}%` }}
-          />
+          {metrics.compactionThresholdPct !== null && (
+            <span
+              data-testid="usage-meter-threshold-mark"
+              className="absolute top-0 bottom-0 w-px bg-accent-rose/85"
+              style={{ left: `${metrics.compactionThresholdPct}%` }}
+            />
+          )}
         </span>
         <span
           data-testid="usage-meter-label"
@@ -164,10 +155,16 @@ export function UsageMeter({ usage }: UsageMeterProps) {
             </div>
           </div>
 
-          <div className="border-t border-hairline pt-1.5 flex items-center justify-between text-[10px] text-ink-muted">
-            <span>{t("usage.thresholdLegend")}</span>
-            <span className="font-mono">60% / 80%</span>
-          </div>
+          {metrics.contextWindow !== null && (
+            <div className="border-t border-hairline pt-1.5 flex items-center justify-between text-[10px] text-ink-muted">
+              <span>{t("usage.thresholdLegend")}</span>
+              <span className="font-mono tabular-nums">
+                {metrics.compactionThreshold === null
+                  ? t("usage.compactionOff")
+                  : `${formatTokens(metrics.compactionThreshold)} (${Math.round(metrics.compactionThresholdPct ?? 0)}%)`}
+              </span>
+            </div>
+          )}
         </div>
       )}
     </div>

@@ -112,21 +112,18 @@ fn multimodal_prompt_serializes_native_responses_image_and_text() {
             data_url_or_path: "data:image/png;base64,iVBORw0KGgo=".to_string(),
             size_bytes: 128,
         }],
+        replay: Vec::new(),
     };
 
     let input = response_input(&CompiledPrompt {
         system_prompt: "Describe an image".into(),
         messages: vec![msg],
-        budget: calculate_token_budget_with_extras(
-            "Describe an image",
-            "",
-            None,
-            None,
-            &[],
+        budget: kernel::effective_context(&[], &[]).budget(budget_layers(
+            estimate_tokens("Describe an image"),
+            0,
+            0,
             128_000,
-            0,
-            0,
-        ),
+        )),
     });
     let parts = input[0]["content"].as_array().expect("multimodal message");
     assert_eq!(parts.len(), 2);
@@ -176,6 +173,7 @@ async fn browser_tool_declarations_and_execution_reject_eval_js() {
         bot_turn: None,
         directory_wait: std::time::Duration::ZERO,
         enqueued_at: std::time::Instant::now(),
+        context_epoch: None,
     };
     let tc = ToolCallRequest {
         id: "call_eval_1".to_string(),
@@ -519,8 +517,24 @@ async fn spawn_send_message_defers_fast_fail_terminal_events_past_return() {
 }
 
 // --- Migrated core unit tests (token estimator, RAG, SSH manager) ---
-use crate::context::calculate_token_budget_with_extras;
-use kernel::{estimate_tokens, BrowserAction, RiskCategory};
+use kernel::{estimate_tokens, BrowserAction, BudgetLayers, RiskCategory};
+
+fn budget_layers(
+    system: u32,
+    rules: u32,
+    skill: u32,
+    context_window: u32,
+) -> BudgetLayers<'static> {
+    BudgetLayers {
+        system_protocol_tokens: system,
+        global_rules_tokens: rules,
+        skill_tokens: skill,
+        stored_outputs_count: 0,
+        context_window,
+        window_is_estimated: false,
+        reported: &[],
+    }
+}
 
 #[test]
 fn token_estimator_and_shared_dto_serialization() {
@@ -529,8 +543,12 @@ fn token_estimator_and_shared_dto_serialization() {
     assert!(estimate_tokens("hello world") >= 3);
     assert!(estimate_tokens("人工智能桌面工作区") >= 9);
 
-    let budget =
-        calculate_token_budget_with_extras("sys", "rules", Some("preset"), None, &[], 1000, 0, 0);
+    let budget = kernel::effective_context(&[], &[]).budget(budget_layers(
+        estimate_tokens("sys"),
+        estimate_tokens("rules"),
+        estimate_tokens("preset"),
+        1000,
+    ));
     assert_eq!(budget.context_window, 1000);
     assert!(budget.utilization_pct > 0.0);
 

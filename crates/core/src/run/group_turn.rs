@@ -10,6 +10,7 @@ use uuid::Uuid;
 use kernel::{AppResult, GroupBot, MessageNode, MessageRole, Store};
 
 use crate::prompt::templates::wrap_untrusted_block;
+use crate::run::compaction_notice::refuse_reply_while_compacting_by_hand;
 use crate::run::role_resolution::resolve_agent_role;
 use crate::run::runner::{PreparedRun, RunEngine};
 use crate::tools::registry::{self, ToolExecutor};
@@ -117,15 +118,29 @@ pub(crate) fn cut_history(mut nodes: Vec<MessageNode>, turn: Option<&BotTurn>) -
     nodes
 }
 
+/// Whether `node` is another speaker's reply, which this run's speaker sees quoted.
+fn is_foreign_reply(prepared: &PreparedRun, node: &MessageNode) -> bool {
+    let own = prepared.bot_turn.as_ref().map(|turn| turn.bot.id.as_str());
+    node.role == MessageRole::Assistant && node.bot_id.as_deref() != own
+}
+
+/// The ids of the replies [`speaker_view`] quotes: they reach this speaker as text, without
+/// their run items (CTX-ITEMS-01), so the compaction checks count their text only.
+pub(crate) fn quoted_reply_ids(prepared: &PreparedRun, nodes: &[MessageNode]) -> Vec<String> {
+    nodes
+        .iter()
+        .filter(|node| is_foreign_reply(prepared, node))
+        .map(|node| node.id.clone())
+        .collect()
+}
+
 /// Rewrites other speakers' replies as quoted user content. `None` when nothing changes.
 pub(crate) fn speaker_view(
     store: &dyn Store,
     prepared: &PreparedRun,
     nodes: &[MessageNode],
 ) -> AppResult<Option<Vec<MessageNode>>> {
-    let own = prepared.bot_turn.as_ref().map(|turn| turn.bot.id.as_str());
-    let foreign =
-        |node: &MessageNode| node.role == MessageRole::Assistant && node.bot_id.as_deref() != own;
+    let foreign = |node: &MessageNode| is_foreign_reply(prepared, node);
     if !nodes.iter().any(foreign) {
         return Ok(None);
     }
@@ -151,6 +166,9 @@ pub(crate) fn speaker_view(
             };
             let mut quoted = node.clone();
             quoted.role = MessageRole::User;
+            // Counted as quoted: the stored count includes the member's run items
+            // (CTX-ITEMS-01), which only that member's own turns send.
+            quoted.token_count = 0;
             quoted.content = wrap_untrusted_block(
                 "untrusted_history",
                 r#"kind="group_member""#,
@@ -170,6 +188,7 @@ impl RunEngine {
         parent_id: &str,
         turn: BotTurn,
     ) -> AppResult<PreparedRun> {
+        refuse_reply_while_compacting_by_hand(&self.compacting_conversations, conversation_id)?;
         let node =
             self.store
                 .add_bot_reply(conversation_id, parent_id, &turn.bot, String::new())?;
@@ -191,6 +210,7 @@ impl RunEngine {
             should_refine_title: false,
             cancel_rx,
             enqueued_at: Instant::now(),
+            context_epoch: None,
             directory_wait: Duration::ZERO,
             pending_user_inputs: Vec::new(),
             bot_turn: Some(turn),

@@ -1,7 +1,7 @@
 use kernel::{
-    AppResult, Attachment, CompactionSegment, Conversation, ConversationTreeView, GlobalConfig,
-    MessageNode, MessageRole, ModelCalibration, RunTraceEvent, Skill, SshHostConfig, Store,
-    StoredOutput, TokenBudget, TokenUsage,
+    AppResult, Attachment, CompactionSegment, Conversation, ConversationTreeView,
+    GatewayReportedUsage, GlobalConfig, MessageNode, MessageRole, PromptCacheKey, ReportedContext,
+    RunTraceEvent, Skill, SshHostConfig, Store, StoredOutput, TokenBudget, TokenUsage,
 };
 
 use crate::sqlite::SqliteStore;
@@ -34,16 +34,8 @@ impl Store for SqliteStore {
         title: Option<&str>,
         active_model: Option<&str>,
         preset_id: Option<Option<&str>>,
-        rolling_summary: Option<Option<&str>>,
     ) -> AppResult<Conversation> {
-        SqliteStore::update_conversation_meta(
-            self,
-            conversation_id,
-            title,
-            active_model,
-            preset_id,
-            rolling_summary,
-        )
+        SqliteStore::update_conversation_meta(self, conversation_id, title, active_model, preset_id)
     }
 
     fn update_message_content_and_usage(
@@ -192,15 +184,46 @@ impl Store for SqliteStore {
         SqliteStore::save_compaction_segment(self, segment)
     }
 
-    fn get_model_calibration(&self, model_id: &str) -> AppResult<Option<ModelCalibration>> {
-        SqliteStore::get_model_calibration(self, model_id)
+    fn context_epoch(&self, conversation_id: &str) -> AppResult<i64> {
+        SqliteStore::context_epoch(self, conversation_id)
     }
 
-    fn upsert_model_calibration(
+    fn record_request_usage(
         &self,
-        calibration: &ModelCalibration,
-    ) -> AppResult<ModelCalibration> {
-        SqliteStore::upsert_model_calibration(self, calibration)
+        conversation_id: &str,
+        run_id: &str,
+        message_id: &str,
+        context_epoch: i64,
+        usage: &GatewayReportedUsage,
+        cache_key: PromptCacheKey,
+    ) -> AppResult<()> {
+        SqliteStore::record_request_usage(
+            self,
+            conversation_id,
+            run_id,
+            message_id,
+            context_epoch,
+            usage,
+            cache_key,
+        )
+    }
+
+    fn reported_context(&self, conversation_id: &str) -> AppResult<Vec<ReportedContext>> {
+        SqliteStore::reported_context(self, conversation_id)
+    }
+
+    fn append_run_item(
+        &self,
+        message_id: &str,
+        run_id: &str,
+        turn: u32,
+        item: &kernel::RunItem,
+    ) -> AppResult<()> {
+        SqliteStore::append_run_item(self, message_id, run_id, turn, item)
+    }
+
+    fn run_items(&self, message_ids: &[&str]) -> AppResult<kernel::RunItemsByMessage> {
+        SqliteStore::run_items(self, message_ids)
     }
 
     fn append_run_trace(&self, event: &RunTraceEvent) -> AppResult<()> {

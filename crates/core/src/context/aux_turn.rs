@@ -5,7 +5,10 @@ use std::time::Duration;
 
 use tokio::sync::watch;
 
-use kernel::{AppError, AppResult, ErrorClass, GlobalConfig, ModelClient, ModelStreamRequest};
+use kernel::{
+    AppError, AppResult, ErrorClass, GlobalConfig, ModelClient, ModelStreamRequest,
+    StreamAttemptOutput,
+};
 
 /// Time limit for the short auxiliary tasks (prompt enhancement, commit messages, branch names,
 /// conversation titles). Context compaction passes no limit: it summarises an arbitrarily long
@@ -29,7 +32,23 @@ pub(crate) async fn aux_turn(
     timeout: Option<Duration>,
     cancel_rx: Option<&mut watch::Receiver<bool>>,
 ) -> AppResult<String> {
-    if config.api_key.trim().is_empty() {
+    let req = ModelStreamRequest::auxiliary(config, system_prompt, user_prompt);
+    Ok(aux_request(model_client, req, op_label, timeout, cancel_rx)
+        .await?
+        .content)
+}
+
+/// [`aux_turn`] for a caller that builds the request itself and reads the whole reply: the
+/// compaction summary sends a reminder after a reply that missed its template and checks how
+/// the reply ended (CTX-SUM-01). `req` must come from `ModelStreamRequest::auxiliary`.
+pub(crate) async fn aux_request(
+    model_client: &dyn ModelClient,
+    req: ModelStreamRequest<'_>,
+    op_label: &str,
+    timeout: Option<Duration>,
+    cancel_rx: Option<&mut watch::Receiver<bool>>,
+) -> AppResult<StreamAttemptOutput> {
+    if req.config.api_key.trim().is_empty() {
         return Err(AppError::coded(
             "NET-030",
             ErrorClass::UserFixable,
@@ -38,9 +57,7 @@ pub(crate) async fn aux_turn(
     }
     let (_never_cancelled_tx, mut never_cancelled_rx) = watch::channel(false);
     let cancel_rx = cancel_rx.unwrap_or(&mut never_cancelled_rx);
-    let req = ModelStreamRequest::auxiliary(config, system_prompt, user_prompt);
     let turn = model_client.stream_turn(req, cancel_rx, &|_, _| {});
-
     let attempt = match timeout {
         None => turn.await,
         Some(limit) => match tokio::time::timeout(limit, turn).await {
@@ -72,5 +89,5 @@ pub(crate) async fn aux_turn(
     if output.cancelled {
         return Err(AppError::Cancelled(format!("{op_label} cancelled")));
     }
-    Ok(output.content)
+    Ok(output)
 }

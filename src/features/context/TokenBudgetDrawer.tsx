@@ -5,7 +5,6 @@ import {
   Database,
   Eye,
   EyeOff,
-  FileText,
   Layers,
   Loader2,
   RotateCcw,
@@ -17,12 +16,15 @@ import type {
   MessageNode,
   TokenBudget,
 } from "@/core/bindings";
+import { compactInstructions } from "@/core/compaction";
 import { useI18n, type TranslationKey } from "@/core/i18n";
 import { cn, estimateTokens, formatTokens } from "@/ui/utils";
+import { isImeComposing } from "@/ui/ime";
 import { PRESS_TRANSITION } from "@/ui/motion";
 import { Badge, Button, Drawer } from "@/ui/primitives";
 import {
   resolveBudgetWindowDisplay,
+  compactionSegmentState,
   summarizeCompactionSegments,
 } from "@/features/context/contextLogic";
 
@@ -31,10 +33,10 @@ interface TokenBudgetDrawerProps {
   onClose: () => void;
   conversationId?: string | null;
   budget: TokenBudget | null;
-  rollingSummary: string | null;
   activePath: MessageNode[];
   onToggleMute: (messageId: string, muted: boolean) => void;
-  onCompactHistory: () => Promise<void>;
+  /** Compacts by hand with optional instructions, the same command as `/compact [instructions]`. */
+  onCompactHistory: (instructions: string | null) => Promise<boolean>;
   onListCompactionSegments?: (
     conversationId: string,
   ) => Promise<CompactionSegment[]>;
@@ -42,9 +44,7 @@ interface TokenBudgetDrawerProps {
 }
 
 const COMPACTION_LEVEL_KEY: Record<CompactionLevel, TranslationKey> = {
-  tool_output_trim: "budget.compactionLevel.tool_output_trim",
-  segment_summary: "budget.compactionLevel.segment_summary",
-  deep_summary: "budget.compactionLevel.deep_summary",
+  summary: "budget.compactionLevel.summary",
 };
 
 export function TokenBudgetDrawer({
@@ -52,7 +52,6 @@ export function TokenBudgetDrawer({
   onClose,
   conversationId = null,
   budget,
-  rollingSummary,
   activePath,
   onToggleMute,
   onCompactHistory,
@@ -61,6 +60,7 @@ export function TokenBudgetDrawer({
 }: TokenBudgetDrawerProps) {
   const { t } = useI18n();
   const [compacting, setCompacting] = useState(false);
+  const [instructions, setInstructions] = useState("");
   const [segments, setSegments] = useState<CompactionSegment[]>([]);
   const [loadingSegments, setLoadingSegments] = useState(false);
   const [restoringId, setRestoringId] = useState<string | null>(null);
@@ -84,14 +84,20 @@ export function TokenBudgetDrawer({
     void refreshSegments();
   }, [open, conversationId, budget?.activeCompactionsCount, refreshSegments]);
 
+  const supersededIds = useMemo(
+    () => budget?.supersededCompactionIds ?? [],
+    [budget?.supersededCompactionIds],
+  );
   const compactionBreakdown = useMemo(
-    () => summarizeCompactionSegments(segments),
-    [segments],
+    () => summarizeCompactionSegments(segments, supersededIds),
+    [segments, supersededIds],
   );
   const compactedSavedTokens =
     budget?.compactedSavedTokens ?? compactionBreakdown.totalSavedTokens;
 
   const budgetDisplay = resolveBudgetWindowDisplay(budget);
+  // CTX-CACHE-01: the prompt cache figures of the conversation's last request.
+  const lastRequestCache = budget?.lastRequestCache ?? null;
   const total = budgetDisplay.totalTokens;
   const pct = budgetDisplay.utilizationPct;
 
@@ -153,7 +159,7 @@ export function TokenBudgetDrawer({
   const handleCompact = async () => {
     setCompacting(true);
     try {
-      await onCompactHistory();
+      if (await onCompactHistory(compactInstructions(instructions))) setInstructions("");
       await refreshSegments();
     } finally {
       setCompacting(false);
@@ -204,15 +210,15 @@ export function TokenBudgetDrawer({
                   / {budgetDisplay.isEstimated ? "~" : ""}
                   {formatTokens(budgetDisplay.windowTokens)} tok
                 </span>
-                {budgetDisplay.calibrationLabel && (
-                  <span className="font-mono text-[10.5px] tabular-nums text-ink-muted">
-                    ·{" "}
-                    {t("budget.calibration", {
-                      factor: budgetDisplay.calibrationLabel,
-                    })}
-                  </span>
-                )}
-                {!budgetDisplay.systemProtocolMeasured && (
+                <span className="basis-full text-[11px] text-ink-muted">
+                  {budgetDisplay.reportedTokens !== null
+                    ? t("budget.totalReported", {
+                        reported: formatTokens(budgetDisplay.reportedTokens),
+                        trailing: formatTokens(budgetDisplay.trailingTokens),
+                      })
+                    : t("budget.totalEstimated")}
+                </span>
+                {budgetDisplay.reportedTokens === null && !budgetDisplay.systemProtocolMeasured && (
                   <span className="basis-full text-[11px] text-ink-muted">
                     {t("budget.totalExcludesSystem")}
                   </span>
@@ -294,6 +300,22 @@ export function TokenBudgetDrawer({
             </div>
           ))}
 
+          {lastRequestCache && (
+            <div className="pt-2 mt-2 border-t border-hairline space-y-0.5 text-[11px] text-ink-muted">
+              <div>
+                {lastRequestCache.cachedTokens !== null && lastRequestCache.inputTokens !== null
+                  ? t("budget.cacheLastRequest", {
+                      cached: formatTokens(lastRequestCache.cachedTokens),
+                      input: formatTokens(lastRequestCache.inputTokens),
+                    })
+                  : t("budget.cacheNotReported")}
+              </div>
+              {lastRequestCache.cacheKey === "rejected" && (
+                <div className="text-accent-warm">{t("budget.cacheKeyRejected")}</div>
+              )}
+            </div>
+          )}
+
           <div className="pt-2 mt-2 border-t border-hairline space-y-1.5 text-[12px]">
             <div className="flex items-center justify-between">
               <span className="flex items-center gap-1.5 text-accent-warm">
@@ -304,23 +326,6 @@ export function TokenBudgetDrawer({
                 -{formatTokens(compactedSavedTokens)} tok
               </span>
             </div>
-            {(
-              ["tool_output_trim", "segment_summary", "deep_summary"] as const
-            ).map((level) => {
-              const saved = compactionBreakdown.savedByLevel[level];
-              if (saved <= 0) return null;
-              return (
-                <div
-                  key={level}
-                  className="flex items-center justify-between pl-5 text-[11px] text-ink-secondary"
-                >
-                  <span>{t(COMPACTION_LEVEL_KEY[level])}</span>
-                  <span className="font-mono tabular-nums text-ink-primary">
-                    -{formatTokens(saved)} tok
-                  </span>
-                </div>
-              );
-            })}
             <div className="flex items-center justify-between">
               <span className="flex items-center gap-1.5 text-accent-emerald">
                 <Sparkles className="h-3.5 w-3.5" />
@@ -349,6 +354,21 @@ export function TokenBudgetDrawer({
           <span className="text-[11px] text-ink-muted">
             {t("budget.compactHint")}
           </span>
+        </div>
+        <div className="flex items-center gap-2">
+          <input
+            aria-label={t("budget.compactInstructions")}
+            placeholder={t("budget.compactInstructions")}
+            className="min-w-0 flex-1 rounded-md border border-hairline bg-canvas px-2 py-1.5 text-xs text-ink-primary"
+            value={instructions}
+            disabled={compacting}
+            onChange={(event) => setInstructions(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key !== "Enter" || isImeComposing(event) || activePath.length === 0) return;
+              event.preventDefault();
+              void handleCompact();
+            }}
+          />
           <Button
             variant="outline"
             size="sm"
@@ -364,27 +384,6 @@ export function TokenBudgetDrawer({
           </Button>
         </div>
       </div>
-
-      {/* Structured Rolling Summary Preview */}
-      {rollingSummary && (
-        <div className="mt-4 rounded-xl bg-canvas border border-hairline p-3.5 space-y-1.5 animate-surface-enter">
-          <div className="flex items-center justify-between">
-            <span className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-accent-cool">
-              <FileText className="h-3.5 w-3.5" />
-              {t("budget.rollingSummary")}
-            </span>
-            <span className="font-mono text-[10.5px] tabular-nums text-ink-muted">
-              {formatTokens(
-                budget?.summaryTokens ?? estimateTokens(rollingSummary),
-              )}{" "}
-              tok
-            </span>
-          </div>
-          <pre className="text-[11.5px] leading-relaxed font-mono text-ink-secondary whitespace-pre-wrap max-h-[160px] overflow-y-auto">
-            {rollingSummary}
-          </pre>
-        </div>
-      )}
 
       {/* Compacted Segments List with 1-Click Restore (C-05) */}
       <div className="mt-5">
@@ -437,7 +436,17 @@ export function TokenBudgetDrawer({
                 )}
 
                 <div className="flex items-center justify-end">
-                  {seg.restored ? (
+                  {compactionSegmentState(seg, supersededIds) ===
+                  "superseded" ? (
+                    <Badge
+                      variant="neutral"
+                      className="text-[10px]"
+                      title={t("budget.compactionSupersededHint")}
+                    >
+                      <Layers className="h-3 w-3" />
+                      {t("budget.compactionSuperseded")}
+                    </Badge>
+                  ) : seg.restored ? (
                     <Badge variant="emerald" className="text-[10px]">
                       <Check className="h-3 w-3" />
                       {t("budget.compactionRestored")}

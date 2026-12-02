@@ -26,24 +26,24 @@ use kernel::{
     BackgroundTaskInfo, BackgroundTaskKind, BackgroundTaskStatus, BrowserAction,
     BrowserControlState, BrowserExecRequest, BrowserExecResult, BrowserHandOffInfo,
     BrowserProfileInfo, BrowserSpaceState, BrowserSpaceStatus, CapabilityKind, ClientLogEntry,
-    CompactionLevel, CompactionSegment, ComputerAction, ComputerActionRequest,
-    ComputerActionResult, ComputerBounds, ComputerControlPayload, ComputerPermissionState,
-    ComputerPermissions, ComputerScreenshotRequest, ComputerScreenshotResult,
-    ComputerSnapshotRequest, ComputerSnapshotResult, ComputerStatus, ComputerTreeDiff,
-    ComputerTreeDiffEntry, ComputerTreeDiffKind, ComputerWindowInfo, Conversation,
-    ConversationCapability, ConversationPalaceMount, ConversationTitleUpdatedPayload,
-    ConversationTreeView, ConversationWorkspaceCreatedPayload, CustomRoleConfig, DiffFile,
-    DiffHunk, DiffLine, DirectDelegation, ErrorClass, FanoutBranchSummary, FanoutSessionView,
-    FeedbackStatus, GitCheckpoint, GlobalConfig, GroupRoundStarted, GuardRuleException,
-    HealthCheckItem, HealthCheckStatus, InterruptedRunInfo, MemoryBackendKind, MemoryEntry,
-    MemoryRememberedPayload, MemorySearchHit, MemorySource, MessageNode, MessageQueueSnapshot,
-    MessageRole, ModelCalibration, ModelSpec, PalaceConfig, PermissionMode, PluginManifest,
-    PluginRecord, PluginStatus, PluginToolInfo, QueuedMessage, QueuedMessageStatus,
-    ReasoningEffort, RetryMessageRequest, RiskCategory, RuleLayer, RunAttemptResetPayload,
-    RunDeltaPayload, RunDonePayload, RunErrorPayload, RunEvent, RunPhase, RunPhasePayload,
-    RunTraceEvent, RunUsagePayload, ScheduleJob, ScheduleTrigger, SendMessageRequest,
-    SitePermission, Skill, SkillCategory, SshConfigAlias, SshExecRequest, SshHostConfig,
-    SshHostState, SshHostSummary, SshPortForward, StoredOutput, StructuredDiff,
+    CompactionEndPayload, CompactionLevel, CompactionSegment, CompactionStartPayload,
+    ComputerAction, ComputerActionRequest, ComputerActionResult, ComputerBounds,
+    ComputerControlPayload, ComputerPermissionState, ComputerPermissions,
+    ComputerScreenshotRequest, ComputerScreenshotResult, ComputerSnapshotRequest,
+    ComputerSnapshotResult, ComputerStatus, ComputerTreeDiff, ComputerTreeDiffEntry,
+    ComputerTreeDiffKind, ComputerWindowInfo, Conversation, ConversationCapability,
+    ConversationPalaceMount, ConversationTitleUpdatedPayload, ConversationTreeView,
+    ConversationWorkspaceCreatedPayload, CustomRoleConfig, DiffFile, DiffHunk, DiffLine,
+    DirectDelegation, ErrorClass, FanoutBranchSummary, FanoutSessionView, FeedbackStatus,
+    GitCheckpoint, GlobalConfig, GroupRoundStarted, GuardRuleException, HealthCheckItem,
+    HealthCheckStatus, InterruptedRunInfo, MemoryBackendKind, MemoryEntry, MemoryRememberedPayload,
+    MemorySearchHit, MemorySource, MessageNode, MessageQueueSnapshot, MessageRole, ModelSpec,
+    PalaceConfig, PermissionMode, PluginManifest, PluginRecord, PluginStatus, PluginToolInfo,
+    QueuedMessage, QueuedMessageStatus, ReasoningEffort, RetryMessageRequest, RiskCategory,
+    RuleLayer, RunAttemptResetPayload, RunDeltaPayload, RunDonePayload, RunErrorPayload, RunEvent,
+    RunPhase, RunPhasePayload, RunTraceEvent, RunUsagePayload, ScheduleJob, ScheduleTrigger,
+    SendMessageRequest, SitePermission, Skill, SkillCategory, SshConfigAlias, SshExecRequest,
+    SshHostConfig, SshHostState, SshHostSummary, SshPortForward, StoredOutput, StructuredDiff,
     TerminalExecRequest, TerminalExecResult, TerminalStreamChunkPayload, TodoItem, TodoPriority,
     TokenBudget, TokenUsage, UserGuardRule, UserRuleAction, WorkTaskItem, WorkTaskStatus,
     WorkflowPlanStep, WorkflowStage, WorkflowState, WorkspaceEntryOp, WorkspaceStatus,
@@ -71,7 +71,6 @@ fn export_all_to_dir(dir: &Path) {
     TokenBudget::export_all_to(dir).expect("export TokenBudget");
     CompactionLevel::export_all_to(dir).expect("export CompactionLevel");
     CompactionSegment::export_all_to(dir).expect("export CompactionSegment");
-    ModelCalibration::export_all_to(dir).expect("export ModelCalibration");
     InterruptedRunInfo::export_all_to(dir).expect("export InterruptedRunInfo");
     ConversationTreeView::export_all_to(dir).expect("export ConversationTreeView");
     RunPhase::export_all_to(dir).expect("export RunPhase");
@@ -187,6 +186,8 @@ fn export_all_to_dir(dir: &Path) {
     ConversationWorkspaceCreatedPayload::export_all_to(dir)
         .expect("export ConversationWorkspaceCreatedPayload");
     ComputerControlPayload::export_all_to(dir).expect("export ComputerControlPayload");
+    CompactionStartPayload::export_all_to(dir).expect("export CompactionStartPayload");
+    CompactionEndPayload::export_all_to(dir).expect("export CompactionEndPayload");
     ConversationTitleUpdatedPayload::export_all_to(dir)
         .expect("export ConversationTitleUpdatedPayload");
 

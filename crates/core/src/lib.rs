@@ -8,9 +8,7 @@ pub mod tools;
 #[cfg(test)]
 mod tests;
 
-pub use context::{
-    calculate_token_budget_with_extras, mmr_select, rrf_fuse, store_large_output, DEFAULT_RRF_K,
-};
+pub use context::{mmr_select, rrf_fuse, store_large_output, DEFAULT_RRF_K};
 pub use guard::{
     assess_browser_actions, assess_ssh_command, format_action_log_safe, summarize_actions_for_log,
     AskGate, AskOutcome,

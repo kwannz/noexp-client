@@ -84,6 +84,7 @@ export type CommandResultMap = {
   browse_local_directories: BrowseLocalDirsResult,
   cancel_background_task: boolean,
   cancel_browser_exec: boolean,
+  cancel_compaction: boolean,
   cancel_group_round: boolean,
   cancel_run: boolean,
   cancel_ssh_port_forward: SshHostSummary,

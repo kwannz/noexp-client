@@ -298,6 +298,7 @@ async fn parallel_gather_emits_explicit_omission_notices_on_timeout() {
         bot_turn: None,
         directory_wait: std::time::Duration::ZERO,
         enqueued_at: Instant::now(),
+        context_epoch: None,
     };
     let user_node = MessageNode {
         id: "msg-u".to_string(),
@@ -339,10 +340,10 @@ async fn parallel_gather_emits_explicit_omission_notices_on_timeout() {
             prepared: &prepared,
             base_system_prompt: "system",
             history_nodes: &[user_node],
+            unsent: &crate::context::UnsentRunItems::default(),
             mounted_palace_ids: &mounted,
             stored_outputs_count: 0,
             context_window: 128_000,
-            calibration_factor: 1.0,
             window_is_estimated: false,
             cancel_rx,
             trace: &trace,

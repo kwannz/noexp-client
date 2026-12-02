@@ -47,9 +47,9 @@ export const budgetCatalog = {
     zhTW: "檢索增強上下文",
   },
   "budget.layer.summary": {
-    en: "Rolling Summary",
-    zhCN: "滚动摘要",
-    zhTW: "滾動摘要",
+    en: "Compacted Summaries",
+    zhCN: "压缩摘要",
+    zhTW: "壓縮摘要",
   },
   "budget.layer.history": {
     en: "Conversation History",
@@ -78,18 +78,18 @@ export const budgetCatalog = {
   },
   "budget.compactHint": {
     en: "Summarize older turns to free context space",
-    zhCN: "将较早对话压缩为滚动摘要以释放上下文空间",
-    zhTW: "將較早的對話壓縮為滾動摘要以釋放上下文空間",
+    zhCN: "将较早的对话总结为摘要以释放上下文空间",
+    zhTW: "將較早的對話總結為摘要以釋放上下文空間",
+  },
+  "budget.compactInstructions": {
+    en: "What the summary should focus on (optional)",
+    zhCN: "摘要要侧重什么（可选）",
+    zhTW: "摘要要側重什麼（可選）",
   },
   "budget.compactHistory": {
     en: "Compact History",
     zhCN: "压缩历史",
     zhTW: "壓縮歷史",
-  },
-  "budget.rollingSummary": {
-    en: "Rolling Summary",
-    zhCN: "滚动摘要",
-    zhTW: "滾動摘要",
   },
   "budget.activeTurns": {
     en: "Active Turns ({count})",
@@ -146,10 +146,30 @@ export const budgetCatalog = {
     zhCN: "估算窗口",
     zhTW: "估算視窗",
   },
-  "budget.calibration": {
-    en: "Calibration ×{factor}",
-    zhCN: "校准系数 ×{factor}",
-    zhTW: "校準係數 ×{factor}",
+  "budget.totalReported": {
+    en: "{reported} reported by the gateway for the last reply + {trailing} estimated since",
+    zhCN: "上次回复网关实报 {reported}，之后的内容估算 {trailing}",
+    zhTW: "上次回覆閘道實報 {reported}，之後的內容估算 {trailing}",
+  },
+  "budget.totalEstimated": {
+    en: "Estimated: the gateway has not reported usage since the context last changed",
+    zhCN: "估算值：上下文最近一次变动后，网关还没有返回用量",
+    zhTW: "估算值：上下文最近一次變動後，閘道還沒有回傳用量",
+  },
+  "budget.cacheLastRequest": {
+    en: "Last request: {cached} of {input} input tokens read from the gateway cache",
+    zhCN: "上次请求：输入 {input} 中缓存命中 {cached}",
+    zhTW: "上次請求：輸入 {input} 中快取命中 {cached}",
+  },
+  "budget.cacheNotReported": {
+    en: "Last request: the gateway did not report cached tokens",
+    zhCN: "上次请求：网关没有返回缓存命中数",
+    zhTW: "上次請求：閘道沒有回傳快取命中數",
+  },
+  "budget.cacheKeyRejected": {
+    en: "The gateway does not support a prompt cache key; requests are sent without it",
+    zhCN: "网关不支持缓存键，请求不再携带它",
+    zhTW: "閘道不支援快取鍵，請求不再攜帶它",
   },
   "budget.compactionTitle": {
     en: "Automatic Compaction",
@@ -161,20 +181,10 @@ export const budgetCatalog = {
     zhCN: "自动压缩已节省",
     zhTW: "自動壓縮已節省",
   },
-  "budget.compactionLevel.tool_output_trim": {
-    en: "Level 2 · Cleared Tool Outputs",
-    zhCN: "第 2 级 · 旧工具输出清理",
-    zhTW: "第 2 級 · 舊工具輸出清理",
-  },
-  "budget.compactionLevel.segment_summary": {
-    en: "Level 3 · Model Summary",
-    zhCN: "第 3 级 · 模型分段摘要",
-    zhTW: "第 3 級 · 模型分段摘要",
-  },
-  "budget.compactionLevel.deep_summary": {
-    en: "Level 3 · Deep Summary",
-    zhCN: "第 3 级 · 深度摘要",
-    zhTW: "第 3 級 · 深度摘要",
+  "budget.compactionLevel.summary": {
+    en: "Model Summary",
+    zhCN: "模型分段摘要",
+    zhTW: "模型分段摘要",
   },
   "budget.compactionSegments": {
     en: "Compacted Segments ({count})",
@@ -206,15 +216,45 @@ export const budgetCatalog = {
     zhCN: "已重新纳入",
     zhTW: "已重新納入",
   },
+  "budget.compactionSuperseded": {
+    en: "Folded into a newer summary",
+    zhCN: "已并入较新的摘要",
+    zhTW: "已併入較新的摘要",
+  },
+  "budget.compactionSupersededHint": {
+    en: "The newer summary covers these messages. Restore the newer one to use this summary again.",
+    zhCN: "较新的摘要已经涵盖这些消息。重新纳入那段较新的，这段摘要就会重新生效。",
+    zhTW: "較新的摘要已經涵蓋這些訊息。重新納入那段較新的，這段摘要就會重新生效。",
+  },
+  "budget.compactionRunning.manual": {
+    en: "Compacting the conversation…",
+    zhCN: "正在压缩对话…",
+    zhTW: "正在壓縮對話…",
+  },
+  "budget.compactionRunning.threshold": {
+    en: "The context is near its limit; compacting earlier turns…",
+    zhCN: "上下文接近上限，正在压缩较早的对话…",
+    zhTW: "上下文接近上限，正在壓縮較早的對話…",
+  },
+  "budget.compactionRunning.overflow": {
+    en: "The request was larger than the context window; compacting before sending it again…",
+    zhCN: "请求超出了上下文窗口，正在压缩后重新发送…",
+    zhTW: "請求超出了上下文視窗，正在壓縮後重新傳送…",
+  },
+  "budget.compactionRunning.overflowAfterRun": {
+    en: "The last request passed the context window; compacting earlier turns…",
+    zhCN: "上一次请求超出了上下文窗口，正在压缩较早的对话…",
+    zhTW: "上一次請求超出了上下文視窗，正在壓縮較早的對話…",
+  },
+  "budget.compactionStop": {
+    en: "Stop compacting",
+    zhCN: "停止压缩",
+    zhTW: "停止壓縮",
+  },
   "budget.compactionRestoredToast": {
     en: "Compacted segment restored to context",
     zhCN: "已将该压缩段落重新纳入上下文",
     zhTW: "已將該壓縮段落重新納入上下文",
-  },
-  "budget.compactedToast": {
-    en: "Earlier turns summarized by model",
-    zhCN: "已通过模型摘要压缩较早对话",
-    zhTW: "已透過模型摘要壓縮較早對話",
   },
   "budget.manualExclusionsHint": {
     en: "Manual exclusions below are separate from automatic compaction.",

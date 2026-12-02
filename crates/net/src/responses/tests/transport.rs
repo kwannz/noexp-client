@@ -95,7 +95,9 @@ async fn business_errors_and_unknown_usage_cross_real_http_for_both_response_for
         GatewayReportedUsage {
             prompt_tokens: None,
             completion_tokens: Some(0),
-            total_tokens: None
+            total_tokens: None,
+            cached_tokens: Some(99),
+            reasoning_tokens: None,
         }
     );
     assert_eq!(cursor.load(Ordering::SeqCst), cases.len());

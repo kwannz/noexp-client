@@ -286,6 +286,16 @@ export const chatCatalog = {
     zhCN: "合计 {count}",
     zhTW: "合計 {count}",
   },
+  "chat.cachedTokens": {
+    en: "{count} cached",
+    zhCN: "缓存命中 {count}",
+    zhTW: "快取命中 {count}",
+  },
+  "chat.reasoningTokens": {
+    en: "{count} reasoning",
+    zhCN: "推理 {count}",
+    zhTW: "推理 {count}",
+  },
   "chat.draftReplacedElsewhere": {
     en: "This draft was also edited in another window. The text shown here was kept.",
     zhCN: "这份草稿也在另一个窗口中被修改过，已保留当前窗口中的文字。",

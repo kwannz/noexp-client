@@ -42,7 +42,6 @@ import { permCatalog } from "./perm";
 import { permSettingsCatalog } from "./permSettings";
 import { phaseCatalog } from "./phase";
 import { pluginsCatalog } from "./plugins";
-import { presetCatalog } from "./preset";
 import { queueCatalog } from "./queue";
 import { reasoningCatalog } from "./reasoning";
 import { reviewCatalog } from "./review";
@@ -114,7 +113,6 @@ const CATALOG = {
   ...permSettingsCatalog,
   ...phaseCatalog,
   ...pluginsCatalog,
-  ...presetCatalog,
   ...queueCatalog,
   ...reasoningCatalog,
   ...reviewCatalog,

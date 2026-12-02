@@ -3,7 +3,6 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Row};
 
-use crate::builtin_skills::{default_skills, BUILTIN_SKILLS_VERSION};
 use crate::json_column::decode_or;
 use crate::secrets::{KeyringSecretStore, MemorySecretStore, SecretBackend, SecretBackendMode};
 use crate::DbResultExt;
@@ -165,93 +164,6 @@ impl SqliteStore {
             .db()?;
         }
 
-        for (idx, preset) in default_skills().iter().enumerate() {
-            let tools_json = serde_json::to_string(&preset.enabled_tools)?;
-            let tags_json = serde_json::to_string(&preset.tags)?;
-            let allowed_json = serde_json::to_string(&preset.allowed_tools)?;
-            let checklist_json = serde_json::to_string(&preset.checklist)?;
-            let cat_str = crate::skills::category_str(preset.category);
-            let existing: Option<(i64, i64)> = conn
-                .query_row(
-                    "SELECT builtin_version, is_custom FROM scenario_presets WHERE id = ?1",
-                    params![preset.id],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
-                .optional()
-                .db()?;
-
-            match existing {
-                None => {
-                    conn.execute(
-                        "INSERT INTO scenario_presets (
-                            id, title, subtitle, icon, system_prompt,
-                            enabled_tools_json, default_model, sort_order,
-                            builtin_version, is_custom,
-                            category, tags_json, version, recommended_role,
-                            allowed_tools_json, checklist_json
-                        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0, ?10, ?11, ?12, ?13, ?14, ?15)",
-                        params![
-                            preset.id,
-                            preset.title,
-                            preset.subtitle,
-                            preset.icon,
-                            preset.system_prompt,
-                            tools_json,
-                            preset.default_model,
-                            idx as i64,
-                            BUILTIN_SKILLS_VERSION,
-                            cat_str,
-                            tags_json,
-                            preset.version,
-                            preset.recommended_role.as_deref(),
-                            allowed_json,
-                            checklist_json,
-                        ],
-                    )
-                    .db()?;
-                }
-                Some((ver, is_custom)) if is_custom == 0 && ver < BUILTIN_SKILLS_VERSION => {
-                    conn.execute(
-                        "UPDATE scenario_presets
-                         SET title = ?2,
-                             subtitle = ?3,
-                             icon = ?4,
-                             system_prompt = ?5,
-                             enabled_tools_json = ?6,
-                             default_model = ?7,
-                             sort_order = ?8,
-                             builtin_version = ?9,
-                             category = ?10,
-                             tags_json = ?11,
-                             version = ?12,
-                             recommended_role = ?13,
-                             allowed_tools_json = ?14,
-                             checklist_json = ?15
-                         WHERE id = ?1 AND is_custom = 0",
-                        params![
-                            preset.id,
-                            preset.title,
-                            preset.subtitle,
-                            preset.icon,
-                            preset.system_prompt,
-                            tools_json,
-                            preset.default_model,
-                            idx as i64,
-                            BUILTIN_SKILLS_VERSION,
-                            cat_str,
-                            tags_json,
-                            preset.version,
-                            preset.recommended_role.as_deref(),
-                            allowed_json,
-                            checklist_json,
-                        ],
-                    )
-                    .db()?;
-                }
-                Some(_) => {}
-            }
-        }
-
         Ok(())
     }
 
@@ -317,7 +229,8 @@ impl SqliteStore {
                     default_permission_mode, command_allow_prefixes_json,
                     command_deny_prefixes_json, strict_grounding,
                     auxiliary_model, commit_model, default_reasoning_effort, commit_style,
-                    gateway_transport,gateway_migration_notice,gateway_key_needs_replacement
+                    gateway_transport,gateway_migration_notice,gateway_key_needs_replacement,
+                    compaction_settings_json
              FROM global_config WHERE id = 1",
             [],
             |row| {
@@ -343,6 +256,15 @@ impl SqliteStore {
                     }
                 };
                 let needs_key: bool = row.get(15)?;
+                let compaction_raw: String = row.get(16)?;
+                let compaction: kernel::CompactionSettings = serde_json::from_str(&compaction_raw)
+                    .map_err(|err| {
+                        rusqlite::Error::FromSqlConversionFailure(
+                            16,
+                            rusqlite::types::Type::Text,
+                            format!("Unreadable saved compaction settings: {err}").into(),
+                        )
+                    })?;
                 let transport: String = row.get(13)?;
                 let gateway_transport = match transport.as_str() {
                     "websocket" => kernel::GatewayTransport::Websocket,
@@ -391,6 +313,7 @@ impl SqliteStore {
                     commit_model,
                     default_reasoning_effort: crate::conversations::read_reasoning_effort(row, 11)?,
                     commit_style,
+                    compaction,
                 })
             },
         )
@@ -415,6 +338,7 @@ impl SqliteStore {
         {
             self.require_offered_model(model)?;
         }
+        config.compaction.validate()?;
         if !config.balance_usd.is_finite() || config.balance_usd < 0.0 {
             return Err(AppError::InvalidInput(
                 "balanceUsd must be a non-negative finite number".to_string(),
@@ -449,6 +373,7 @@ impl SqliteStore {
             kernel::GatewayTransport::Http => "http",
         };
         let effort_str = config.default_reasoning_effort.as_str();
+        let compaction_json = serde_json::to_string(&config.compaction)?;
         let commit_style = {
             let trimmed = config.commit_style.trim();
             if trimmed.is_empty() {
@@ -476,7 +401,8 @@ impl SqliteStore {
                  default_reasoning_effort = ?12,
                  commit_style = ?13, gateway_transport = ?14,
                  gateway_migration_notice = ?15 OR (gateway_key_needs_replacement AND NOT ?16),
-                 gateway_key_needs_replacement = gateway_key_needs_replacement AND NOT ?16
+                 gateway_key_needs_replacement = gateway_key_needs_replacement AND NOT ?16,
+                 compaction_settings_json = ?17
              WHERE id = 1",
             params![
                 normalized_url,
@@ -495,6 +421,7 @@ impl SqliteStore {
                 gateway_transport,
                 config.gateway_migration_notice,
                 !trimmed_key.is_empty(),
+                compaction_json,
             ],
         )
         .db()?;

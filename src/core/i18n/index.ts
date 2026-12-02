@@ -8,7 +8,6 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type { Skill } from "@/core/bindings";
 import { logWarn } from "@/core/log";
 
 export type Locale = "en" | "zh-CN" | "zh-TW";
@@ -165,43 +164,4 @@ export function formatRelativeTimeLocalized(
   return t("time.daysAgo", { count: days });
 }
 
-const PRESET_KEY_MAP: Record<
-  string,
-  { title: TranslationKey; subtitle: TranslationKey }
-> = {
-  "interactive-studio": {
-    title: "preset.interactive-studio.title",
-    subtitle: "preset.interactive-studio.subtitle",
-  },
-  "code-review": {
-    title: "preset.code-review.title",
-    subtitle: "preset.code-review.subtitle",
-  },
-  "academic-translation": {
-    title: "preset.academic-translation.title",
-    subtitle: "preset.academic-translation.subtitle",
-  },
-  "architecture-design": {
-    title: "preset.architecture-design.title",
-    subtitle: "preset.architecture-design.subtitle",
-  },
-  "browser-research": {
-    title: "preset.browser-research.title",
-    subtitle: "preset.browser-research.subtitle",
-  },
-};
-
-export function translatePreset(
-  preset: Skill,
-  t: TranslateFn,
-): { title: string; subtitle: string } {
-  const mapped = PRESET_KEY_MAP[preset.id];
-  if (!mapped) {
-    return { title: preset.title, subtitle: preset.subtitle };
-  }
-  return {
-    title: t(mapped.title),
-    subtitle: t(mapped.subtitle),
-  };
-}
 

@@ -1,24 +1,21 @@
 use chrono::Utc;
-use rusqlite::{params, OptionalExtension, Row};
+use rusqlite::{params, Row};
 use uuid::Uuid;
 
+use crate::request_usage::bump_context_epoch;
 use crate::sqlite::SqliteStore;
 use crate::DbResultExt;
-use kernel::{AppError, AppResult, CompactionLevel, CompactionSegment, ModelCalibration};
+use kernel::{AppError, AppResult, CompactionLevel, CompactionSegment};
 
 fn compaction_level_to_str(level: CompactionLevel) -> &'static str {
     match level {
-        CompactionLevel::ToolOutputTrim => "tool_output_trim",
-        CompactionLevel::SegmentSummary => "segment_summary",
-        CompactionLevel::DeepSummary => "deep_summary",
+        CompactionLevel::Summary => "summary",
     }
 }
 
 fn parse_compaction_level(raw: &str) -> AppResult<CompactionLevel> {
     match raw {
-        "tool_output_trim" => Ok(CompactionLevel::ToolOutputTrim),
-        "segment_summary" => Ok(CompactionLevel::SegmentSummary),
-        "deep_summary" => Ok(CompactionLevel::DeepSummary),
+        "summary" => Ok(CompactionLevel::Summary),
         other => Err(AppError::Storage(format!(
             "Unknown compaction level: {other}"
         ))),
@@ -158,6 +155,7 @@ impl SqliteStore {
             ],
         )
         .db()?;
+        bump_context_epoch(&conn, &saved.conversation_id)?;
         Ok(saved)
     }
 
@@ -185,6 +183,7 @@ impl SqliteStore {
                 "Compaction segment not found: {segment_id}"
             )));
         }
+        bump_context_epoch(&conn, conversation_id)?;
         let raw = conn
             .query_row(
                 "SELECT id, conversation_id, level, start_message_id, end_message_id,
@@ -197,66 +196,5 @@ impl SqliteStore {
             )
             .db()?;
         raw_to_segment(raw)
-    }
-
-    pub fn get_model_calibration(&self, model_id: &str) -> AppResult<Option<ModelCalibration>> {
-        let conn = self.lock_conn()?;
-        conn.query_row(
-            "SELECT model_id, factor, sample_count, updated_at
-             FROM model_calibration
-             WHERE model_id = ?1",
-            params![model_id],
-            |row| {
-                let samples: i64 = row.get(2)?;
-                Ok(ModelCalibration {
-                    model_id: row.get(0)?,
-                    factor: row.get(1)?,
-                    sample_count: samples.max(0) as u32,
-                    updated_at: row.get(3)?,
-                })
-            },
-        )
-        .optional()
-        .db()
-    }
-
-    pub fn upsert_model_calibration(
-        &self,
-        calibration: &ModelCalibration,
-    ) -> AppResult<ModelCalibration> {
-        let model_id = calibration.model_id.trim();
-        if model_id.is_empty() {
-            return Err(AppError::InvalidInput(
-                "Model ID for calibration cannot be empty".to_string(),
-            ));
-        }
-        let factor = if calibration.factor.is_finite() && calibration.factor > 0.0 {
-            calibration.factor.clamp(0.25, 4.0)
-        } else {
-            1.0
-        };
-        let saved = ModelCalibration {
-            model_id: model_id.to_string(),
-            factor,
-            sample_count: calibration.sample_count,
-            updated_at: if calibration.updated_at.trim().is_empty() {
-                Utc::now().to_rfc3339()
-            } else {
-                calibration.updated_at.clone()
-            },
-        };
-        let conn = self.lock_conn()?;
-        conn.execute(
-            "INSERT OR REPLACE INTO model_calibration (model_id, factor, sample_count, updated_at)
-             VALUES (?1, ?2, ?3, ?4)",
-            params![
-                saved.model_id,
-                saved.factor,
-                i64::from(saved.sample_count),
-                saved.updated_at,
-            ],
-        )
-        .db()?;
-        Ok(saved)
     }
 }

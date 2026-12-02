@@ -13,6 +13,7 @@ import { UsageMeter } from "@/features/chat/UsageMeter";
 import { selectChatDraft, useChatStore } from "@/features/chat/store";
 import { useDraftPersistence } from "@/features/chat/useDraftPersistence";
 import { useAttachmentsAtReload } from "@/features/chat/attachmentsAtReload";
+import { CompactionIndicator } from "@/features/context/CompactionIndicator";
 import { useGroupStore } from "@/features/chat/groupStore";
 import { AskBanner } from "@/app/SplitWorkspace";
 import { useQueueState } from "@/app/useQueueState";
@@ -20,7 +21,7 @@ import type { useWorkspaceActions } from "@/app/useWorkspaceActions";
 
 type Actions = Pick<ReturnType<typeof useWorkspaceActions>,
   "handleSend" | "handleCancel" | "handleRetryWithModel" | "handleToggleMute" | "handleEnhancePrompt" |
-  "handleSwitchBranch" | "handleSelectPreset" | "handleResolveApproval" | "handleAppendToDraft">;
+  "handleSwitchBranch" | "handleSelectPreset" | "handleResolveApproval" | "handleAppendToDraft" | "handleCancelCompaction">;
 
 interface ChatWorkspaceProps {
   /** The empty-chat home's starting points, given this chat's own openers (CREAO-17: the video studio). */
@@ -123,6 +124,8 @@ export function ChatWorkspace({
     {welcomeActions ? <h1 className="workspace-home-title">{t("home.question")}</h1> : stream}
     <AskBanner approvals={ownerApprovals} docked
       onResolve={actions.handleResolveApproval} />
+    <CompactionIndicator conversationId={conversationId} activeRunId={run.activeRunId}
+      onStop={(id) => void actions.handleCancelCompaction(id)} />
     <Composer conversationId={conversationId}
       workspaceFolder={tree?.conversation.worktreePath || tree?.conversation.workspaceRoot || null} value={draft.text} onChange={setText} inputRef={inputRef} autoFocus={autoFocus}
       dismissPopovers={dismissPopovers} attachments={draft.attachments}

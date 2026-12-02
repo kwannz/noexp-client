@@ -15,10 +15,10 @@ use kernel::{
 
 use crate::guard::AskGate;
 use crate::run::background_cmd::BackgroundCommandManager;
+use crate::run::compaction_notice::CompactionInFlightRegistry;
 use crate::run::concurrency::{
     AdaptiveConcurrency, KeyedResourceLocks, DEFAULT_SUB_RUN_CONCURRENCY,
 };
-use crate::run::context_gather::CompactionInFlightRegistry;
 use crate::run::delegate_port::DelegateExecutor;
 use crate::run::events::{
     emit_terminal_failure_if_missing, log_app_error, RunIdentity, RunTraceRecorder,
@@ -28,6 +28,7 @@ use crate::run::finalize::{CatchUnwindFuture, PartialOutputBuffer};
 use crate::run::inject::InjectRegistry;
 use crate::run::limits::{DEFAULT_RETRY_BASE_BACKOFF, DEFAULT_RUN_MAX_DURATION};
 use crate::run::memory_recall::{clear_untrusted_snippets, UntrustedCorpusRegistry};
+use crate::run::settling_runs::SettlingRootRuns;
 use crate::run::sub_run_resources::RunResourceRegistry;
 use crate::run::usage_tracker::ConversationUsageTracker;
 use crate::run::workspace_hooks::RunLedgerRegistry;
@@ -54,6 +55,11 @@ pub struct PreparedRun {
     pub(crate) directory_wait: std::time::Duration,
     pub(crate) pending_user_inputs: Vec<String>,
     pub(crate) bot_turn: Option<crate::run::group_turn::BotTurn>,
+    /// The context epoch the prompt was compiled from, set once the prompt is compiled for a run
+    /// that sends the conversation's context (CTX-ACCT-01). Each request's usage is stamped with
+    /// it, so an edit made while the request streams leaves that usage stale. `None` until then,
+    /// and for runs whose requests do not send the conversation's context.
+    pub(crate) context_epoch: Option<i64>,
 }
 
 impl PreparedRun {
@@ -61,6 +67,13 @@ impl PreparedRun {
     /// Sub-runs MUST NOT call `finish_space` on parent conversation browser spaces (Section 6.7 L494).
     pub fn is_root_run(&self) -> bool {
         self.parent_run_id.is_none()
+    }
+
+    /// Whether this run's requests send the conversation's context, so their usage measures it
+    /// (CTX-ACCT-01). Sub-runs send a brief; a direct-delegation run's one request sends the
+    /// delegate cards.
+    pub fn sends_conversation_context(&self) -> bool {
+        self.is_root_run() && self.direct_delegations.is_empty()
     }
 }
 
@@ -113,6 +126,7 @@ pub struct RunEngine {
     pub(crate) run_ledgers: RunLedgerRegistry,
     pub(crate) untrusted_corpus: UntrustedCorpusRegistry,
     pub(crate) compacting_conversations: CompactionInFlightRegistry,
+    pub(crate) settling_runs: Arc<SettlingRootRuns>,
     pub(crate) injections: Arc<InjectRegistry>,
     pub(crate) usage_tracker: Arc<ConversationUsageTracker>,
     pub(crate) background_cmds: Arc<BackgroundCommandManager>,
@@ -154,6 +168,7 @@ impl RunEngine {
             run_ledgers: Arc::new(Mutex::new(HashMap::new())),
             untrusted_corpus: Arc::new(Mutex::new(HashMap::new())),
             compacting_conversations: Arc::new(Mutex::new(HashMap::new())),
+            settling_runs: Arc::new(SettlingRootRuns::default()),
             injections: Arc::new(InjectRegistry::new()),
             usage_tracker: Arc::new(ConversationUsageTracker::new()),
             background_cmds: Arc::new(BackgroundCommandManager::new()),
@@ -424,6 +439,8 @@ impl RunEngine {
         sink: Arc<dyn EventSink>,
     ) -> AppResult<RunOutcome> {
         let is_root = prepared.is_root_run();
+        // Held past `on_root_run_terminal`: compacting by hand waits for it (CTX-UX-01).
+        let _settling = is_root.then(|| self.settling_runs.enter(&prepared.conversation_id));
         let should_refine_title = prepared.should_refine_title;
         let title_sink = Arc::clone(&sink);
         let (result, tracked_sink, identity, guard) =

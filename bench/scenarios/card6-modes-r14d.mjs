@@ -472,7 +472,7 @@ export async function runM5M6R9(ctx) {
           ],
         };
       }
-      const toolMsg = rec.toolMessages[0];
+      const toolMsg = rec.toolMessages.find((t) => t.id === "tc_r9_v1");
       r9LoadV1Result = String(toolMsg?.content ?? "");
       return { chunks: ["Loaded bench-audit v1."] };
     });
@@ -523,7 +523,9 @@ export async function runM5M6R9(ctx) {
           ],
         };
       }
-      const toolMsg = rec.toolMessages[0];
+      // CTX-ITEMS-01 replays the v1 turn's call and output before this turn's, so pick this
+      // turn's output by its call id rather than by position.
+      const toolMsg = rec.toolMessages.find((t) => t.id === "tc_r9_v2");
       r9LoadV2Result = String(toolMsg?.content ?? "");
       return { chunks: ["Loaded bench-audit v2."] };
     });

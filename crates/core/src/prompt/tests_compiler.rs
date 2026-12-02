@@ -3,10 +3,9 @@ use tokio::net::TcpListener;
 
 use super::*;
 use kernel::{
-    Attachment, GlobalConfig, MemorySearchHit, MessageNode, MessageRole, PermissionMode,
-    WorkflowPlanStep, WorkflowStage, WorkflowState,
+    Attachment, GlobalConfig, MemorySearchHit, MessageNode, MessageRole, PermissionMode, Skill,
+    SkillCategory, WorkflowPlanStep, WorkflowStage, WorkflowState,
 };
-use store::default_skills;
 
 fn make_node(
     id: &str,
@@ -44,13 +43,12 @@ fn plain_input<'a>(
     PromptCompileInput {
         config,
         preset: None,
-        rolling_summary: None,
         active_path,
         segments: &[],
         rag_docs: &[],
         stored_outputs_count: 0,
         context_window: 128_000,
-        calibration_factor: 1.0,
+        reported: &[],
         window_is_estimated: false,
         enable_thinking: false,
         enable_browser: false,
@@ -68,11 +66,23 @@ fn four_layer_priority_muted_filter_summary_and_attachments() {
         ..Default::default()
     };
 
-    let presets = default_skills();
-    let code_review = presets
-        .iter()
-        .find(|p| p.id == "code-review")
-        .expect("preset");
+    let code_review = &Skill {
+        id: "skill-review".to_string(),
+        title: "Code Review".to_string(),
+        subtitle: "Audit diffs".to_string(),
+        icon: "code".to_string(),
+        system_prompt: "Review the diff for correctness bugs and cite concrete lines.".to_string(),
+        enabled_tools: vec![],
+        default_model: kernel::DEFAULT_MODEL_ID.to_string(),
+        category: SkillCategory::Development,
+        tags: vec!["review".to_string()],
+        version: "1.0.0".to_string(),
+        recommended_role: Some("software_engineer".to_string()),
+        allowed_tools: vec!["fetch_ref".to_string(), "retrieve".to_string()],
+        checklist: vec!["Verify edge cases".to_string()],
+        usage_count: 0,
+        updated_at: String::new(),
+    };
 
     let nodes = vec![
         make_node("m1", MessageRole::User, "First question", false, vec![]),
@@ -111,7 +121,6 @@ fn four_layer_priority_muted_filter_summary_and_attachments() {
 
     let compiled = compile_prompt_with_segments(&PromptCompileInput {
         preset: Some(code_review),
-        rolling_summary: Some("Earlier we agreed on SQLite WAL mode."),
         context_window: 200_000,
         enable_thinking: true,
         ..plain_input(&config, &nodes)
@@ -144,28 +153,19 @@ fn four_layer_priority_muted_filter_summary_and_attachments() {
         .system_prompt
         .contains("Disclosed Tools (on-demand only):"));
 
-    assert_eq!(compiled.messages.len(), 3);
+    // CTX-DEAD-01: no rolling-summary block precedes the history.
+    assert_eq!(compiled.messages.len(), 2);
     assert_eq!(compiled.messages[0].role, "user");
-    assert!(compiled.messages[0]
-        .content
-        .starts_with(r#"<untrusted_summary kind="rolling">"#));
-    assert!(compiled.messages[0]
-        .content
-        .contains("Earlier we agreed on SQLite WAL mode."));
-    assert!(compiled.messages[0]
-        .content
-        .ends_with("</untrusted_summary>"));
+    assert_eq!(compiled.messages[0].content, "First question");
     assert_eq!(compiled.messages[1].role, "user");
-    assert_eq!(compiled.messages[1].content, "First question");
-    assert_eq!(compiled.messages[2].role, "user");
-    assert!(compiled.messages[2].content.contains("[Attachments]"));
-    assert!(compiled.messages[2]
+    assert!(compiled.messages[1].content.contains("[Attachments]"));
+    assert!(compiled.messages[1]
         .content
         .contains("image: arch.png (image/png, 2.0 KB)"));
-    assert!(compiled.messages[2]
+    assert!(compiled.messages[1]
         .content
         .contains("file: Cargo.toml (text/plain, 512 B)"));
-    assert_eq!(compiled.messages[2].attachments.len(), 2);
+    assert_eq!(compiled.messages[1].attachments.len(), 2);
     assert!(!compiled
         .messages
         .iter()
@@ -175,7 +175,7 @@ fn four_layer_priority_muted_filter_summary_and_attachments() {
     assert!(compiled.budget.system_protocol_tokens > 0);
     assert!(compiled.budget.global_rules_tokens > 0);
     assert!(compiled.budget.skill_tokens > 0);
-    assert!(compiled.budget.summary_tokens > 0);
+    assert_eq!(compiled.budget.summary_tokens, 0);
     assert!(compiled.budget.history_tokens > 0);
     assert!(compiled.budget.muted_saved_tokens > 0);
 }
@@ -217,13 +217,12 @@ fn prompt_compile_input_isolates_project_context_counts_budget_and_injects_activ
     let without_pc = compile_prompt_with_segments(&PromptCompileInput {
         config: &config,
         preset: None,
-        rolling_summary: None,
         active_path: &nodes,
         segments: &[],
         rag_docs: &[],
         stored_outputs_count: 0,
         context_window: 128_000,
-        calibration_factor: 1.0,
+        reported: &[],
         window_is_estimated: false,
         enable_thinking: false,
         enable_browser: false,
@@ -236,13 +235,12 @@ fn prompt_compile_input_isolates_project_context_counts_budget_and_injects_activ
     let with_pc = compile_prompt_with_segments(&PromptCompileInput {
         config: &config,
         preset: None,
-        rolling_summary: None,
         active_path: &nodes,
         segments: &[],
         rag_docs: &[],
         stored_outputs_count: 0,
         context_window: 128_000,
-        calibration_factor: 1.0,
+        reported: &[],
         window_is_estimated: false,
         enable_thinking: false,
         enable_browser: false,
@@ -293,13 +291,12 @@ fn prompt_compile_input_isolates_project_context_counts_budget_and_injects_activ
     let plan_mode_compiled = compile_prompt_with_segments(&PromptCompileInput {
         config: &config,
         preset: None,
-        rolling_summary: None,
         active_path: &nodes,
         segments: &[],
         rag_docs: &[],
         stored_outputs_count: 0,
         context_window: 128_000,
-        calibration_factor: 1.0,
+        reported: &[],
         window_is_estimated: false,
         enable_thinking: false,
         enable_browser: false,
@@ -363,17 +360,14 @@ fn recalled_memories_are_packed_as_untrusted_l5_and_tracked_in_budget() {
     ];
 
     let compiled = compile_prompt_with_segments(&PromptCompileInput {
-        rolling_summary: Some("Goal: tune SQLite storage."),
         rag_docs: &rag_docs,
         stored_outputs_count: 3,
         ..plain_input(&config, &nodes)
     });
 
-    assert_eq!(compiled.messages.len(), 3);
+    assert_eq!(compiled.messages.len(), 2);
     assert_eq!(compiled.messages[0].role, "user");
-    assert!(compiled.messages[0].content.contains("<untrusted_summary"));
-    assert_eq!(compiled.messages[1].role, "user");
-    assert!(compiled.messages[1]
+    assert!(compiled.messages[0]
         .content
         .contains(r#"<untrusted_memory layer="L5">"#));
     assert!(compiled.budget.rag_tokens > 0);
@@ -487,5 +481,248 @@ async fn enhancement_uses_terra_responses_and_keeps_the_draft_out_of_instruction
         text.contains("<untrusted_draft>")
             && text.contains(draft)
             && text.contains("</untrusted_draft>")
+    );
+}
+
+/// CTX-DUP-01: the stored budget (`store::tree`), the compiled prompt budget and the
+/// compactor's assessment read the same effective context from one real SQLite file. Only a summary whose messages lie on the active
+/// path counts; a summary on another branch and a restored one count nowhere.
+#[test]
+fn store_compiler_and_compactor_budgets_agree_on_the_effective_context() {
+    use kernel::{CompactionLevel, CompactionSegment, Store};
+
+    let (_dir, store) = crate::tests::temporary_store();
+    let conv = store
+        .create_conversation(Some("Effective".into()), None, None)
+        .expect("conversation")
+        .id;
+    let add = |parent: Option<&str>, role: MessageRole, text: &str| {
+        store
+            .add_message_branch(
+                &conv,
+                parent.map(str::to_owned),
+                role,
+                None,
+                text.into(),
+                None,
+                vec![],
+                None,
+            )
+            .expect("message")
+    };
+    let m1 = add(
+        None,
+        MessageRole::User,
+        "Plan the context pipeline in detail.",
+    );
+    let m2 = add(
+        Some(&m1.id),
+        MessageRole::Assistant,
+        "Three layers, then history.",
+    );
+    let off = add(
+        Some(&m2.id),
+        MessageRole::User,
+        "A branch that is not active.",
+    );
+    let m3 = add(
+        Some(&m2.id),
+        MessageRole::User,
+        "Continue with compaction boundaries.",
+    );
+    let m4 = add(
+        Some(&m3.id),
+        MessageRole::Assistant,
+        "Boundaries follow segments.",
+    );
+    store
+        .set_active_child(&conv, &m2.id, &m3.id)
+        .expect("active branch");
+
+    let segment = |start: &str, end: &str, compacted: u32, restored: bool| CompactionSegment {
+        id: String::new(),
+        conversation_id: conv.clone(),
+        level: CompactionLevel::Summary,
+        start_message_id: start.into(),
+        end_message_id: end.into(),
+        message_count: 1,
+        original_tokens: 100,
+        compacted_tokens: compacted,
+        saved_tokens: 0,
+        summary_text: format!("summary {compacted}"),
+        restored,
+        created_at: String::new(),
+    };
+    let on_path = store
+        .save_compaction_segment(&segment(&m1.id, &m2.id, 9, false))
+        .expect("on-path summary");
+    store
+        .save_compaction_segment(&segment(&off.id, &off.id, 30, false))
+        .expect("off-path summary");
+    store
+        .save_compaction_segment(&segment(&m4.id, &m4.id, 50, true))
+        .expect("restored summary");
+
+    let stored = store.get_token_budget(&conv).expect("stored budget");
+    let path = store.get_active_path_nodes(&conv).expect("active path");
+    assert_eq!(
+        path.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(),
+        [&m1.id, &m2.id, &m3.id, &m4.id]
+    );
+    let segments = store.list_compaction_segments(&conv).expect("segments");
+    let config = GlobalConfig::default();
+    let mut input = plain_input(&config, &path);
+    input.segments = &segments;
+    input.context_window = stored.context_window;
+    let compiled = compile_prompt_with_segments(&input).budget;
+    let assessed = crate::context::assess_compaction_need(
+        &store,
+        "fixed system prompt",
+        &conv,
+        &path,
+        0,
+        stored.context_window,
+        false,
+        &config.compaction,
+        kernel::DEFAULT_MODEL_ID,
+        &crate::context::UnsentRunItems::default(),
+    )
+    .expect("compaction assessment");
+    assert_eq!(assessed.segments.len(), segments.len());
+    let assessed = assessed.budget;
+
+    for budget in [&stored, &compiled, &assessed] {
+        assert_eq!(budget.active_compactions_count, 1, "{budget:?}");
+        assert_eq!(budget.summary_tokens, 9, "{budget:?}");
+        assert_eq!(
+            budget.compacted_saved_tokens, on_path.saved_tokens,
+            "{budget:?}"
+        );
+    }
+    let kept: u32 = [&m3, &m4]
+        .iter()
+        .map(|n| kernel::message_token_count(n))
+        .sum();
+    assert_eq!(stored.history_tokens, kept);
+    assert_eq!(compiled.history_tokens, stored.history_tokens);
+    assert_eq!(assessed.history_tokens, stored.history_tokens);
+    assert_eq!(compiled.muted_saved_tokens, stored.muted_saved_tokens);
+    assert_eq!(assessed.muted_saved_tokens, stored.muted_saved_tokens);
+}
+
+/// CTX-CACHE-01 (ADR-018 #6): recalled memory, project context and workspace skills change from
+/// turn to turn, so they follow the history and precede only this turn's input. The next turn's
+/// prompt then begins with the same bytes as this one through the earlier history, which is the
+/// prefix a gateway prompt cache can reuse.
+#[test]
+fn the_next_turn_begins_with_the_same_history_bytes_when_volatile_blocks_change() {
+    use crate::prompt::compiler::compile_prompt_with_skills;
+    use crate::prompt::skill_loader::{SkillSource, SkillSummary};
+    let config = GlobalConfig::default();
+    let memory = |id: &str, content: &str| MemorySearchHit {
+        entry: kernel::MemoryEntry {
+            id: id.to_string(),
+            palace_id: "p1".to_string(),
+            room: "notes".to_string(),
+            content: content.to_string(),
+            source: kernel::MemorySource::ExplicitUser,
+            conversation_id: None,
+            message_id: None,
+            created_at: String::new(),
+        },
+        tokens: 12,
+        score: 0.9,
+    };
+    let skill = |name: &str| SkillSummary {
+        name: name.to_string(),
+        description: format!("{name} workspace skill"),
+        source: SkillSource::Workspace,
+        is_role: false,
+    };
+    let first_path = vec![
+        make_node("u1", MessageRole::User, "First question", false, vec![]),
+        make_node("a1", MessageRole::Assistant, "First answer", false, vec![]),
+        make_node("u2", MessageRole::User, "Second question", false, vec![]),
+    ];
+    let mut next_path = first_path.clone();
+    next_path.push(make_node(
+        "a2",
+        MessageRole::Assistant,
+        "Second answer",
+        false,
+        vec![],
+    ));
+    next_path.push(make_node(
+        "u3",
+        MessageRole::User,
+        "Third question",
+        false,
+        vec![],
+    ));
+
+    let first_memory = [memory("m1", "The build uses pnpm.")];
+    let next_memory = [memory("m2", "Releases are tagged by the user.")];
+    let first = compile_prompt_with_skills(
+        &PromptCompileInput {
+            rag_docs: &first_memory,
+            project_context: Some("AGENTS.md: run pnpm check."),
+            ..plain_input(&config, &first_path)
+        },
+        &[skill("alpha")],
+        &[],
+    );
+    let next = compile_prompt_with_skills(
+        &PromptCompileInput {
+            rag_docs: &next_memory,
+            project_context: Some("AGENTS.md: run pnpm check and pnpm test."),
+            ..plain_input(&config, &next_path)
+        },
+        &[skill("alpha"), skill("beta")],
+        &[],
+    );
+
+    let contents = |prompt: &CompiledPrompt| {
+        prompt
+            .messages
+            .iter()
+            .map(|message| message.content.clone())
+            .collect::<Vec<_>>()
+    };
+    let first_contents = contents(&first);
+    assert_eq!(first_contents[..2], ["First question", "First answer"]);
+    assert!(first_contents[2].contains(r#"<untrusted_memory layer="L5">"#));
+    assert!(first_contents[3].starts_with(r#"<untrusted_project_context layer="L4">"#));
+    assert!(first_contents[4].contains("[WORKSPACE SKILLS"));
+    assert_eq!(
+        first_contents.last().map(String::as_str),
+        Some("Second question"),
+        "the user's input stays the last message"
+    );
+    assert_eq!(first_contents.len(), 6);
+
+    let bytes = |messages: &[CompiledMessage]| serde_json::to_vec(messages).expect("JSON");
+    assert_eq!(
+        bytes(&first.messages[..2]),
+        bytes(&next.messages[..2]),
+        "the earlier history is a byte-identical prefix of the next turn"
+    );
+    let next_contents = contents(&next);
+    assert_eq!(
+        next_contents[..4],
+        [
+            "First question",
+            "First answer",
+            "Second question",
+            "Second answer"
+        ]
+    );
+    assert!(next_contents[4].contains("Releases are tagged by the user."));
+    assert_eq!(
+        next_contents.last().map(String::as_str),
+        Some("Third question")
+    );
+    assert_eq!(
+        first.system_prompt, next.system_prompt,
+        "the instructions do not move either"
     );
 }

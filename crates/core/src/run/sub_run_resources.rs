@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use chrono::Utc;
-use serde_json::{json, Value};
+use serde_json::Value;
 use tokio::sync::{watch, OwnedSemaphorePermit, Semaphore};
 use uuid::Uuid;
 
@@ -454,6 +454,8 @@ impl EventSink for SubRunForwardingSink {
             | RunEvent::ConversationWorkspaceCreated(_)
             | RunEvent::ComputerControl(_)
             | RunEvent::GroupRound(_)
+            | RunEvent::CompactionStart(_)
+            | RunEvent::CompactionEnd(_)
             | RunEvent::ConversationTitleUpdated(_) => {}
         }
     }
@@ -614,9 +616,14 @@ pub(crate) fn apply_sub_run_tool_batch_results(
                 format!("Tool '{tc_name}' failed: {err}")
             }
         };
-        input.push(json!({
-            "type": "function_call_output", "call_id": tc_id, "output": tool_text,
-        }));
+        // A sub-run's items are not stored: it starts from its brief (CTX-ITEMS-01).
+        input.push(
+            kernel::RunItem::FunctionCallOutput {
+                call_id: tc_id,
+                output: tool_text,
+            }
+            .response_item(),
+        );
     }
 
     false

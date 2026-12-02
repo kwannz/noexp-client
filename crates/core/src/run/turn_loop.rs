@@ -1,49 +1,36 @@
-//! The run turn loop (M12 #3): one prepared run's `CompilingPrompt -> [Streaming ->
-//! ExecutingTool -> AwaitingApproval]* -> Completed | Cancelled | Failed` loop. The engine,
-//! its lifecycle guard and panic recovery live in `runner.rs`; this file is the loop body
-//! (`browser_lifecycle.rs`, `memory_recall.rs`, `workspace_hooks.rs`, `context::compactor`,
-//! `prompt::compiler`, `streaming.rs`, `tool_batch.rs`, `finalize.rs`, `events.rs`).
+//! The run turn (M12 #3): one prepared run's `CompilingPrompt` setup (history, base prompt,
+//! pre-request context and compaction check, compiled prompt, tools), then the
+//! `[Streaming -> ExecutingTool -> AwaitingApproval]* -> Completed | Cancelled | Failed` loop in
+//! `agent_loop.rs`. The engine, its lifecycle guard and panic recovery live in `runner.rs`.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Instant;
 
-use serde_json::json;
-use tracing::Instrument;
+use kernel::{AppError, AppResult, ErrorClass, EventSink, RunPhase};
 
-use kernel::{turn_span, AppError, AppResult, EventSink, GatewayReportedUsage, RunPhase};
-
-use crate::context::{history_before_reply, RunHistory};
-use crate::guard::grounding::RunGroundingLedger;
+use crate::context::{history_before_reply, RunHistory, UnsentRunItems};
 use crate::prompt::compiler::{compile_prompt_with_base_system, compile_side_reference};
+use crate::run::agent_loop::{AgentLoop, PromptSources};
 use crate::run::browser_lifecycle::resume_handed_off_browser_if_needed;
+use crate::run::compaction_notice::refuse_reply_while_compacting_by_hand;
 use crate::run::context_gather::{
-    gather_pre_request_context, maybe_schedule_post_turn_compaction, GatherContextInput,
-    PostTurnCompactionJob, PreRequestTimeouts,
+    gather_pre_request_context, GatherContextInput, PreRequestTimeouts,
 };
 use crate::run::events::{
-    combine_turn_text, emit_error, emit_phase, log_app_error, record_run_tool_state,
-    ReasoningTimer, RunTraceRecorder, TerminalTrackingSink,
+    emit_app_error, emit_error, emit_phase, RunTraceRecorder, TerminalTrackingSink,
 };
 use crate::run::finalize::PartialOutputBuffer;
 use crate::run::latency::PreRequestTimings;
-use crate::run::limits::{
-    DEFAULT_LOOP_MAX_REPEAT_SIGNATURE, DEFAULT_LOOP_MAX_STEPS, MAX_SELF_HEAL_RETRIES,
-};
-use crate::run::loop_guard::LoopGuard;
+use crate::run::limits::MAX_SELF_HEAL_RETRIES;
 use crate::run::memory_recall::{
     init_run_untrusted_state, load_mounted_palace_context,
-    maybe_auto_distill_level4_after_compaction, record_tool_untrusted_if_needed,
+    maybe_auto_distill_level4_after_compaction,
 };
 use crate::run::protocol_helpers::response_input;
-use crate::run::queue_dispatcher::drain_injected_into_messages;
 use crate::run::runner::{PreparedRun, RunEngine, RunOutcome};
-use crate::run::tool_batch::TurnBatchSchedule;
 use crate::run::workspace_hooks::{
-    append_plan_markdown, build_response_tools, build_runtime_info_for_run,
-    finish_or_retry_grounding, maybe_create_turn_checkpoint, maybe_run_post_turn_hooks,
-    refresh_response_tools, register_run_ledger,
+    build_response_tools, build_runtime_info_for_run, maybe_create_turn_checkpoint,
 };
-use crate::tools::browser_ssh::ToolExecOutcome;
 use crate::tools::plugin_tool::load_run_plugin_context;
 
 impl RunEngine {
@@ -61,6 +48,14 @@ impl RunEngine {
                 tracked_sink.clone(),
             )
         });
+        // Registered first, then checked: a compaction by hand that claimed its slot after this
+        // run was prepared finds no active reply, so the run must see the claim (CTX-UX-01).
+        if prepared.is_root_run() {
+            refuse_reply_while_compacting_by_hand(
+                &self.compacting_conversations,
+                &prepared.conversation_id,
+            )?;
+        }
         let sink: Arc<dyn EventSink> = tracked_sink.clone();
         let t_pre_start = Instant::now();
         let mut timings = PreRequestTimings {
@@ -131,6 +126,8 @@ impl RunEngine {
         }
 
         let t_hist = Instant::now();
+        // Read before the history the prompt is compiled from (CTX-ACCT-01).
+        let read_epoch = self.store.context_epoch(&prepared.conversation_id)?;
         let conversation = self.store.get_conversation(&prepared.conversation_id)?;
         let active_path = self.store.get_active_path(&prepared.conversation_id)?;
         resume_handed_off_browser_if_needed(
@@ -168,6 +165,14 @@ impl RunEngine {
         // speaker view, so a quoted member reply never counts as the user's words.
         let history_nodes = history.current;
         let prompt_nodes = speaker_view.as_deref().unwrap_or(history.current);
+        // CTX-ITEMS-01: the history replies' function calls and tool outputs, sent again. Only
+        // this speaker's own replies send theirs; other members' replies are quoted as text.
+        let reply_ids: Vec<&str> = prompt_nodes
+            .iter()
+            .filter(|node| node.role == kernel::MessageRole::Assistant)
+            .map(|node| node.id.as_str())
+            .collect();
+        let mut run_items = self.store.run_items(&reply_ids)?;
         let catalog_started = Instant::now();
         let mut catalog_cancel = prepared.cancel_rx.clone();
         let model_spec = tokio::select! {
@@ -179,10 +184,6 @@ impl RunEngine {
         prepared.directory_wait = catalog_started.elapsed();
         let context_window = crate::context::model_context_window(&model_spec)?;
         let window_is_estimated = model_spec.is_estimated;
-        let calibration_factor = match self.store.get_model_calibration(&prepared.model_id)? {
-            Some(c) => c.factor,
-            None => 1.0,
-        };
         let stored_outputs_count = self
             .store
             .count_stored_outputs_for_conversation(&prepared.conversation_id)?;
@@ -200,7 +201,6 @@ impl RunEngine {
                     &mut prepared,
                     &config,
                     context_window,
-                    calibration_factor,
                     window_is_estimated,
                     &trace,
                     Arc::clone(&tracked_sink),
@@ -235,14 +235,40 @@ impl RunEngine {
 
         let side_reference = compile_side_reference(history.reference);
         let local_window = match &side_reference {
-            Some(reference) => reference.local_window(
-                context_window,
-                &base_system.system_prompt,
-                calibration_factor,
-            )?,
+            Some(reference) => {
+                reference.local_window(context_window, &base_system.system_prompt)?
+            }
             None => context_window,
         };
         let reference_reserve = context_window - local_window;
+        let items_left_out = crate::context::leave_out_run_items_that_do_not_fit(
+            prompt_nodes,
+            &mut run_items,
+            kernel::estimate_tokens(&base_system.system_prompt),
+            local_window,
+        );
+        if !items_left_out.is_empty() {
+            report_run_items_left_out(
+                &prepared,
+                &items_left_out,
+                local_window,
+                &trace,
+                sink.as_ref(),
+            );
+        }
+        let unsent = UnsentRunItems::new(
+            items_left_out,
+            crate::run::group_turn::quoted_reply_ids(&prepared, history_nodes),
+            &prepared.assistant_message_id,
+        );
+        let (history_counted, prompt_counted);
+        let (history_nodes, prompt_nodes) = if unsent.is_empty() {
+            (history_nodes, prompt_nodes)
+        } else {
+            history_counted = unsent.text_only(history_nodes);
+            prompt_counted = unsent.text_only(prompt_nodes);
+            (history_counted.as_slice(), prompt_counted.as_slice())
+        };
 
         let gathered = gather_pre_request_context(
             GatherContextInput {
@@ -258,10 +284,10 @@ impl RunEngine {
                 prepared: &prepared,
                 base_system_prompt: &base_system.system_prompt,
                 history_nodes,
+                unsent: &unsent,
                 mounted_palace_ids: &mounted_palace_ids,
                 stored_outputs_count,
                 context_window: local_window,
-                calibration_factor,
                 window_is_estimated,
                 cancel_rx: prepared.cancel_rx.clone(),
                 trace: &trace,
@@ -274,7 +300,6 @@ impl RunEngine {
         timings.memory_recall_ms = gathered.memory_recall_ms;
         timings.workspace_context_ms = gathered.workspace_context_ms;
         timings.tool_probe_ms = gathered.tool_probe_ms;
-        let defer_compaction_after_turn = gathered.defer_compaction_after_turn;
         let compact_report = gathered.compact_report;
         let recalled_memories = gathered.recalled_memories;
         let has_bound_workspace = gathered.has_bound_workspace;
@@ -313,13 +338,14 @@ impl RunEngine {
                 &mounted_palace_ids,
                 self.memory_store.as_ref(),
                 history_nodes,
-                &compact_report.segments_created,
+                &compact_report.summarized_message_ids,
                 &prepared,
                 &trace,
                 sink.as_ref(),
             )
             .await;
         }
+        let compaction_failed = compact_report.warning.is_some();
         if let Some(warning) = compact_report.warning {
             trace.record(
                 RunPhase::CompilingPrompt,
@@ -334,10 +360,19 @@ impl RunEngine {
         }
 
         let t_compile = Instant::now();
+        // Read after the pre-request compaction above, which makes earlier usage stale.
+        let reported = unsent.anchors(
+            self.store.reported_context(&prepared.conversation_id)?,
+            prompt_nodes,
+        );
+        prepared.context_epoch = self.compiled_context_epoch(
+            &prepared,
+            read_epoch,
+            compact_report.segments_created.len(),
+        )?;
         let project_context_block = gathered.project_context_block;
         let compiled = compile_prompt_with_base_system(
             &base_system,
-            conversation.rolling_summary.as_deref(),
             side_reference,
             prompt_nodes,
             &gathered.segments,
@@ -345,8 +380,9 @@ impl RunEngine {
             project_context_block.as_deref(),
             stored_outputs_count,
             context_window,
-            calibration_factor,
             window_is_estimated,
+            &reported,
+            &run_items,
         );
         if reference_reserve > 0 && compiled.budget.total_context_tokens >= context_window {
             return Err(AppError::coded("CTX-012", kernel::ErrorClass::UserFixable, format!(
@@ -391,26 +427,9 @@ impl RunEngine {
             turn.filter_tools(&mut tools);
         }
 
-        let mut input = response_input(&compiled);
+        let input = response_input(&compiled);
         timings.pre_request_total_ms = PreRequestTimings::elapsed_ms(t_pre_start);
         timings.record_trace(&trace);
-
-        let mut loop_guard = LoopGuard::with_duration(
-            DEFAULT_LOOP_MAX_STEPS,
-            DEFAULT_LOOP_MAX_REPEAT_SIGNATURE,
-            self.max_run_duration,
-        );
-        let mut total_content = String::new();
-        let mut total_reasoning = String::new();
-        let mut total_reported_usage = GatewayReportedUsage::ZERO;
-        let mut reasoning_timer = ReasoningTimer::default();
-        let mut turn: u32 = 0;
-        let grounding_ledger = Arc::new(Mutex::new(RunGroundingLedger::new()));
-        let _ledger_guard =
-            register_run_ledger(&self.run_ledgers, &prepared.run_id, &grounding_ledger);
-        let mut strict_grounding_retried = false;
-        // Desktop screenshots are single-use model input: replaced after the turn that saw them.
-        let mut shown_images: Vec<usize> = Vec::new();
 
         // Read-only members never write, and parallel members would race to checkpoint one workspace.
         if !prepared
@@ -430,474 +449,87 @@ impl RunEngine {
             .await;
         }
 
-        loop {
-            turn = turn.saturating_add(1);
-            let t_span = turn_span(&prepared.run_id, turn);
-            let turn_started_at = Instant::now();
-            let turn_output = self
-                .stream_turn_with_retry(
-                    turn,
-                    &config,
-                    model_spec.context_window,
-                    &compiled.system_prompt,
-                    &input,
-                    &tools,
-                    max_retries,
-                    &mut prepared,
-                    &mut reasoning_timer,
-                    &trace,
-                    sink.as_ref(),
-                )
-                .instrument(t_span.clone())
-                .await;
-            t_span.record("duration_ms", turn_started_at.elapsed().as_millis() as u64);
-            for idx in shown_images.drain(..) {
-                input[idx] = json!({"role": "user", "content": [{"type": "input_text",
-                    "text": "[A desktop screenshot was shown for one turn here and then discarded.]"}]});
-            }
-
-            let output = match turn_output {
-                Ok(out) => out,
-                Err((err, partial_content, partial_reasoning)) => {
-                    t_span.record("error_code", err.code());
-                    let combined_content = combine_turn_text(&total_content, &partial_content);
-                    let combined_reasoning =
-                        combine_turn_text(&total_reasoning, &partial_reasoning);
-                    partial_buf.set(&combined_content, &combined_reasoning);
-                    self.persist_partial_output(
-                        &prepared.run_id,
-                        &prepared.assistant_message_id,
-                        &combined_content,
-                        &combined_reasoning,
-                        "streaming_error",
-                    );
-                    return Err(err);
-                }
-            };
-
-            total_reported_usage.accumulate(output.reported_usage);
-            if !output.reasoning.is_empty() {
-                total_reasoning.push_str(&output.reasoning);
-            }
-            if !output.content.is_empty() {
-                total_content.push_str(&output.content);
-            }
-            partial_buf.set(&total_content, &total_reasoning);
-
-            if output.cancelled {
-                let dur = reasoning_timer.finish();
-                return self.finalize_cancelled(
-                    &prepared,
-                    &total_content,
-                    &total_reasoning,
-                    dur,
-                    None,
-                    &trace,
-                    tracked_sink.as_ref(),
-                );
-            }
-
-            if output.tool_calls.is_empty() {
-                if drain_injected_into_messages(
-                    self,
-                    sink.as_ref(),
-                    &mut prepared,
-                    turn,
-                    Some(&output.content),
-                    &mut input,
-                    &mut tainted_by_untrusted,
-                    &mut untrusted_sources,
-                    &trace,
-                )? {
-                    continue;
-                }
-                let Some(grounding_warnings) = finish_or_retry_grounding(
-                    self.store.as_ref(),
-                    &prepared,
-                    has_bound_workspace,
-                    turn,
-                    &grounding_ledger,
-                    config.strict_grounding,
-                    &mut strict_grounding_retried,
-                    &mut input,
-                    &mut total_content,
-                    &total_reasoning,
-                    &partial_buf,
-                    &trace,
-                    sink.as_ref(),
-                ) else {
-                    continue;
-                };
-                if prepared.is_root_run() {
-                    // M14 (Card 4.1): browsing space persists across replies; do NOT close on normal end.
-                    maybe_run_post_turn_hooks(
-                        self,
-                        &conversation,
-                        &config,
-                        &prepared,
-                        has_bound_workspace,
-                        &sink,
-                    )
-                    .await;
-                }
-                let dur = reasoning_timer.finish();
-                let outcome = self.finalize_completed_with_grounding(
-                    &prepared,
-                    &compiled,
-                    total_content,
-                    total_reasoning,
-                    dur,
-                    total_reported_usage,
-                    grounding_warnings,
-                    &trace,
-                    tracked_sink.as_ref(),
-                )?;
-                maybe_schedule_post_turn_compaction(
-                    defer_compaction_after_turn,
-                    compiled
-                        .budget
-                        .total_context_tokens
-                        .saturating_sub(reference_reserve),
-                    &outcome.content,
-                    PostTurnCompactionJob {
-                        store: Arc::clone(&self.store),
-                        model_client: Arc::clone(&self.model_client),
-                        memory_store: self.memory_store.clone(),
-                        registry: Arc::clone(&self.compacting_conversations),
-                        config: config.clone(),
-                        base_system_prompt: base_system.system_prompt.clone(),
-                        prepared: prepared.clone(),
-                        rolling_summary: conversation.rolling_summary.clone(),
-                        reference_end_id: conversation.context_end_message_id.clone(),
-                        mounted_palace_ids,
-                        stored_outputs_count,
-                        context_window: local_window,
-                        calibration_factor,
-                        window_is_estimated,
-                        notice_sink: raw_sink,
-                    },
-                );
-                return Ok(outcome);
-            }
-
-            reasoning_timer.on_content_or_tool_after_reasoning();
-
-            // Record assistant tool-call turn in provider message history.
-            input.extend(output.responses_output);
-
-            if *prepared.cancel_rx.borrow() {
-                let dur = reasoning_timer.finish();
-                return self.finalize_cancelled(
-                    &prepared,
-                    &total_content,
-                    &total_reasoning,
-                    dur,
-                    None,
-                    &trace,
-                    tracked_sink.as_ref(),
-                );
-            }
-
-            let batch = self
-                .execute_turn_tool_batch(
-                    turn,
-                    &output.tool_calls,
-                    &mut loop_guard,
-                    &prepared,
-                    &mounted_palace_ids,
-                    Arc::clone(&plugin_snapshot),
-                    Arc::clone(&plugin_guard_policy),
-                    Arc::clone(&grounding_ledger),
-                    tainted_by_untrusted,
-                    &untrusted_sources,
-                    &trace,
-                    Arc::clone(&sink),
-                )
-                .await;
-
-            let (executed_calls, mut loop_limit_tail) = match batch {
-                TurnBatchSchedule::Executed {
-                    results,
-                    batch_tainted,
-                } => {
-                    if batch_tainted {
-                        tainted_by_untrusted = true;
-                    }
-                    (results, None)
-                }
-                TurnBatchSchedule::LoopLimit {
-                    err,
-                    exceeded_idx,
-                    executed_prefix,
-                } => (executed_prefix, Some((err, exceeded_idx))),
-            };
-
-            let mut need_tool_refresh = false;
-            let mut screenshots: Vec<String> = Vec::new();
-            for executed in executed_calls {
-                let tc = executed.tc;
-                let step = executed.step;
-                let tool_elapsed_ms = executed.elapsed_ms;
-                let tool_text = match executed.outcome {
-                    Ok(ToolExecOutcome::Cancelled(cancel_detail)) => {
-                        record_run_tool_state(
-                            self.store.as_ref(),
-                            &prepared.run_id,
-                            &tc.name,
-                            "cancelled",
-                        );
-                        let dur = reasoning_timer.finish();
-                        return self.finalize_cancelled(
-                            &prepared,
-                            &total_content,
-                            &total_reasoning,
-                            dur,
-                            cancel_detail.as_deref(),
-                            &trace,
-                            tracked_sink.as_ref(),
-                        );
-                    }
-                    Ok(ToolExecOutcome::HandedOff(info)) => {
-                        trace.record(
-                            RunPhase::Completed,
-                            turn,
-                            0,
-                            step,
-                            "browser_handed_off",
-                            None,
-                            format!("space_id={} reason={}", info.space_id, info.reason),
-                        );
-                        if total_content.trim().is_empty() {
-                            total_content = info.instructions;
-                        } else {
-                            total_content.push_str("\n\n");
-                            total_content.push_str(&info.instructions);
-                        }
-                        let dur = reasoning_timer.finish();
-                        return self.finalize_completed(
-                            &prepared,
-                            &compiled,
-                            total_content,
-                            total_reasoning,
-                            dur,
-                            total_reported_usage,
-                            &trace,
-                            tracked_sink.as_ref(),
-                        );
-                    }
-                    Ok(ToolExecOutcome::PlanSubmitted(plan_md)) => {
-                        record_run_tool_state(
-                            self.store.as_ref(),
-                            &prepared.run_id,
-                            &tc.name,
-                            "completed",
-                        );
-                        trace.record(
-                            RunPhase::Completed,
-                            turn,
-                            0,
-                            step,
-                            "plan_submitted",
-                            None,
-                            format!("tool={}", tc.name),
-                        );
-                        append_plan_markdown(&mut total_content, plan_md);
-                        let dur = reasoning_timer.finish();
-                        return self.finalize_completed(
-                            &prepared,
-                            &compiled,
-                            total_content,
-                            total_reasoning,
-                            dur,
-                            total_reported_usage,
-                            &trace,
-                            tracked_sink.as_ref(),
-                        );
-                    }
-                    Ok(ToolExecOutcome::CapabilityGranted {
-                        capability,
-                        reason,
-                        payload,
-                    }) => {
-                        trace.record(
-                            RunPhase::ExecutingTool,
-                            turn,
-                            0,
-                            step,
-                            "capability_requested",
-                            None,
-                            format!("capability={capability:?} granted=true reason={reason}"),
-                        );
-                        need_tool_refresh = true;
-                        payload
-                    }
-                    Ok(ToolExecOutcome::Screenshot {
-                        output: shot_output,
-                        image_data_url,
-                        digest,
-                    }) => {
-                        record_run_tool_state(
-                            self.store.as_ref(),
-                            &prepared.run_id,
-                            &tc.name,
-                            "completed",
-                        );
-                        trace.record(
-                            RunPhase::ExecutingTool,
-                            turn,
-                            0,
-                            step,
-                            "tool_done",
-                            None,
-                            format!("tool={} duration_ms={tool_elapsed_ms}", tc.name),
-                        );
-                        if let Err(limit) = loop_guard.record_screenshot(digest) {
-                            loop_limit_tail.get_or_insert((limit, output.tool_calls.len()));
-                        }
-                        screenshots.push(image_data_url);
-                        shot_output
-                    }
-                    Ok(ToolExecOutcome::Output(raw)) => {
-                        record_run_tool_state(
-                            self.store.as_ref(),
-                            &prepared.run_id,
-                            &tc.name,
-                            "completed",
-                        );
-                        record_tool_untrusted_if_needed(
-                            &self.untrusted_corpus,
-                            &prepared.conversation_id,
-                            &tc.name,
-                            &raw,
-                            &mut untrusted_sources,
-                        );
-                        trace.record(
-                            RunPhase::ExecutingTool,
-                            turn,
-                            0,
-                            step,
-                            "tool_done",
-                            None,
-                            format!("tool={} duration_ms={tool_elapsed_ms}", tc.name),
-                        );
-                        raw
-                    }
-                    Err(err @ AppError::ApprovalRejected(_)) => {
-                        self.persist_partial_output(
-                            &prepared.run_id,
-                            &prepared.assistant_message_id,
-                            &total_content,
-                            &total_reasoning,
-                            "approval_rejected",
-                        );
-                        trace.record(
-                            RunPhase::Failed,
-                            turn,
-                            0,
-                            step,
-                            "approval_rejected",
-                            Some(err.code()),
-                            err.to_string(),
-                        );
-                        emit_error(sink.as_ref(), &prepared, &err.to_string(), None, true);
-                        emit_phase(
-                            sink.as_ref(),
-                            &prepared,
-                            RunPhase::Failed,
-                            Some(err.to_string()),
-                        );
-                        return Err(err);
-                    }
-                    Err(err) => {
-                        record_run_tool_state(
-                            self.store.as_ref(),
-                            &prepared.run_id,
-                            &tc.name,
-                            "failed",
-                        );
-                        trace.record(
-                            RunPhase::ExecutingTool,
-                            turn,
-                            0,
-                            step,
-                            "tool_error",
-                            Some(err.code()),
-                            format!("tool={} error={}", tc.name, err.detail()),
-                        );
-                        log_app_error(
-                            &prepared.run_id,
-                            &prepared.conversation_id,
-                            "tool_exec_error",
-                            &err,
-                        );
-                        format!("Tool '{}' failed: {}", tc.name, err)
-                    }
-                };
-
-                input.push(json!({ "type": "function_call_output", "call_id": tc.id, "output": tool_text }));
-            }
-            for image in screenshots {
-                shown_images.push(input.len());
-                input.push(json!({"role": "user", "content": [{"type": "input_image", "image_url": image}]}));
-            }
-
-            if let Some((loop_err, exceeded_idx)) = loop_limit_tail {
-                return self
-                    .run_loop_limit_wrap_up(
-                        loop_err,
-                        turn,
-                        loop_guard.step,
-                        &config,
-                        &compiled,
-                        &mut input,
-                        &output.tool_calls[exceeded_idx..],
-                        total_content,
-                        total_reasoning,
-                        total_reported_usage,
-                        &mut prepared,
-                        &mut reasoning_timer,
-                        &partial_buf,
-                        has_bound_workspace,
-                        &grounding_ledger,
-                        &trace,
-                        tracked_sink.as_ref(),
-                    )
-                    .await;
-            }
-
-            if need_tool_refresh {
-                tools = refresh_response_tools(
-                    self.store.as_ref(),
-                    self.browser.as_ref(),
-                    self.computer.as_deref(),
-                    self.ssh.as_ref(),
-                    &prepared,
-                    &conversation,
-                    preset.as_ref(),
-                    has_offloaded_refs,
-                    &mounted_palace_ids,
-                    self.memory_store.is_some(),
-                    allow_delegate,
-                    self.plugin_host.is_some(),
-                    plugin_snapshot.as_ref(),
-                )
-                .await;
-                if let Some(turn) = &prepared.bot_turn {
-                    turn.filter_tools(&mut tools);
-                }
-            }
-
-            let _injected = drain_injected_into_messages(
-                self,
-                sink.as_ref(),
-                &mut prepared,
-                turn,
-                None,
-                &mut input,
-                &mut tainted_by_untrusted,
-                &mut untrusted_sources,
-                &trace,
-            )?;
-        }
+        self.run_agent_loop(AgentLoop {
+            prepared,
+            tracked_sink,
+            raw_sink,
+            partial_buf,
+            trace: &trace,
+            config: &config,
+            conversation: &conversation,
+            preset: preset.as_ref(),
+            mounted_palace_ids,
+            model_context_window: model_spec.context_window,
+            sources: PromptSources {
+                base_system: &base_system,
+                reference_nodes: history.reference,
+                prompt_nodes,
+                history_nodes,
+                recalled_memories: &recalled_memories,
+                project_context_block: project_context_block.as_deref(),
+                stored_outputs_count,
+                context_window,
+                local_window,
+                reference_reserve,
+                window_is_estimated,
+                run_items: &run_items,
+                unsent: &unsent,
+            },
+            compiled,
+            input,
+            tools,
+            max_retries,
+            has_bound_workspace,
+            has_offloaded_refs,
+            allow_delegate,
+            plugin_snapshot,
+            plugin_guard_policy,
+            tainted_by_untrusted,
+            untrusted_sources,
+            compaction_failed,
+        })
+        .await
     }
+}
+
+/// A history reply sent without its stored run items because they alone no longer fit the
+/// window (CTX-ITEMS-01, see `leave_out_run_items_that_do_not_fit`).
+const RUN_ITEMS_LEFT_OUT_CODE: &str = "CTX-023";
+
+/// Tells the user and the log which replies are sent without their tool calls and results.
+fn report_run_items_left_out(
+    prepared: &PreparedRun,
+    replies: &[String],
+    window: u32,
+    trace: &RunTraceRecorder<'_>,
+    sink: &dyn EventSink,
+) {
+    let notice = AppError::coded(
+        RUN_ITEMS_LEFT_OUT_CODE,
+        ErrorClass::Transient,
+        format!(
+            "{} earlier repl{} with tool calls and results larger than the model's window of {window} tokens {} sent without them; only the reply text is sent.",
+            replies.len(),
+            if replies.len() == 1 { "y" } else { "ies" },
+            if replies.len() == 1 { "is" } else { "are" },
+        ),
+    )
+    .with_module(module_path!());
+    tracing::warn!(
+        code = RUN_ITEMS_LEFT_OUT_CODE,
+        run_id = %prepared.run_id,
+        replies = ?replies,
+        window,
+        "Sending replies without run items that alone exceed the context window"
+    );
+    trace.record(
+        RunPhase::CompilingPrompt,
+        0,
+        0,
+        0,
+        "run_items_left_out",
+        Some(RUN_ITEMS_LEFT_OUT_CODE),
+        format!("replies={}", replies.join(",")),
+    );
+    emit_app_error(sink, prepared, &notice, notice.class(), None, false);
 }

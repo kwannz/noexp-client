@@ -272,11 +272,21 @@ export const ipc = {
     });
   },
 
+  /** The one command behind `/compact [instructions]` and the compact button (CTX-UX-01). */
   async compactConversation(
-    conversationId: Args<"compact_conversation">["conversationId"],
+    params: Args<"compact_conversation">,
   ): Promise<ConversationTreeView> {
     return callCommand({
       cmd: "compact_conversation",
+      args: params,
+    });
+  },
+
+  async cancelCompaction(
+    conversationId: Args<"cancel_compaction">["conversationId"],
+  ): Promise<boolean> {
+    return callCommand({
+      cmd: "cancel_compaction",
       args: { conversationId },
     });
   },

@@ -29,21 +29,13 @@ impl PalaceFiles {
         })
     }
 
-    pub(super) fn path_for(&self, palace_id: &str) -> AppResult<PathBuf> {
-        let palace_id = palace_id.trim();
+    fn registered_path(&self, index: &Connection, palace_id: &str) -> AppResult<Option<PathBuf>> {
         if palace_id.is_empty() {
             return Err(AppError::InvalidInput(
                 "Palace ID cannot be empty".to_string(),
             ));
         }
-        let mut index = self
-            .index
-            .lock()
-            .map_err(|err| AppError::Storage(format!("Palace index lock poisoned: {err}")))?;
-        let tx = index
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .db()?;
-        let stored = tx
+        let stored = index
             .query_row(
                 "SELECT storage_id FROM palace_files WHERE palace_id = ?1",
                 params![palace_id],
@@ -51,12 +43,40 @@ impl PalaceFiles {
             )
             .optional()
             .db()?;
-        let id = match stored {
-            Some(id) => Uuid::parse_str(&id)
-                .map_err(|err| AppError::Storage(format!("Invalid palace storage ID: {err}")))?,
+        stored
+            .map(|raw| {
+                let id = Uuid::parse_str(&raw).map_err(|err| {
+                    AppError::Storage(format!("Invalid palace storage ID: {err}"))
+                })?;
+                Ok(self.dir.join(format!("{id}.db")))
+            })
+            .transpose()
+    }
+
+    /// Path of a palace that already has a storage ID; never registers a new one.
+    pub(super) fn existing_path(&self, palace_id: &str) -> AppResult<Option<PathBuf>> {
+        let index = self
+            .index
+            .lock()
+            .map_err(|err| AppError::Storage(format!("Palace index lock poisoned: {err}")))?;
+        self.registered_path(&index, palace_id.trim())
+    }
+
+    pub(super) fn path_for(&self, palace_id: &str) -> AppResult<PathBuf> {
+        let palace_id = palace_id.trim();
+        let mut index = self
+            .index
+            .lock()
+            .map_err(|err| AppError::Storage(format!("Palace index lock poisoned: {err}")))?;
+        let tx = index
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .db()?;
+        let path = match self.registered_path(&tx, palace_id)? {
+            Some(path) => path,
             None => {
                 let id = Uuid::new_v4();
-                if self.dir.join(format!("{id}.db")).exists() {
+                let path = self.dir.join(format!("{id}.db"));
+                if path.exists() {
                     return Err(AppError::Storage(
                         "Generated palace storage ID already exists".to_string(),
                     ));
@@ -66,11 +86,11 @@ impl PalaceFiles {
                     params![palace_id, id.to_string()],
                 )
                 .db()?;
-                id
+                path
             }
         };
         tx.commit().db()?;
-        Ok(self.dir.join(format!("{id}.db")))
+        Ok(path)
     }
 
     pub(super) fn existing_palace_ids(&self) -> AppResult<Vec<String>> {

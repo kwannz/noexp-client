@@ -1,3 +1,11 @@
+//! Run events, payloads and the model-stream contract shared by every crate.
+//!
+//! Portions ported from pi-mono (https://github.com/badlogic/pi-mono), Copyright (c) 2026 Earendil Inc., MIT License.
+//! (`GatewayReportedUsage::context_tokens` follows `calculateContextTokens` in
+//! `packages/coding-agent/src/core/compaction/compaction.ts`; the compaction start and end
+//! events follow `compaction_start` / `compaction_end` in
+//! `packages/coding-agent/src/core/agent-session.ts`.)
+
 use crate::error::{AppError, AppResult, ErrorClass};
 use crate::group::GroupRoundPayload;
 use crate::types::{
@@ -130,6 +138,12 @@ pub struct RunUsagePayload {
     pub context_tokens: Option<u64>,
     #[ts(optional = nullable, type = "number | null")]
     pub context_window: Option<u64>,
+    /// The context size above which this conversation's model compacts on its own
+    /// (`CompactionSettings::threshold`); `None` when the window is unknown or automatic
+    /// compaction is off.
+    #[serde(default)]
+    #[ts(optional = nullable, type = "number | null")]
+    pub compaction_threshold: Option<u64>,
     #[ts(optional = nullable, type = "number | null")]
     pub conversation_input_tokens: Option<u64>,
     #[ts(optional = nullable, type = "number | null")]
@@ -165,6 +179,64 @@ pub struct ConversationWorkspaceCreatedPayload {
     pub workspace_root: String,
 }
 
+/// Why a compaction ran (pi `compaction_start.reason`, CTX-UX-01).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum CompactionReason {
+    /// `/compact [instructions]` in the Composer or the compact button.
+    Manual,
+    /// The context passed the window minus the reserve (`should_compact`).
+    Threshold,
+    /// The gateway refused the request as too large, or reported more input than the window.
+    Overflow,
+}
+
+/// How a compaction ended (pi `compaction_end`: a result, `aborted`, or `errorMessage`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum CompactionOutcome {
+    Compacted,
+    /// Every message was among the ones kept verbatim; no summary was requested or saved.
+    NothingToCompact,
+    Cancelled,
+    Failed,
+}
+
+/// A compaction of `conversation_id` started; `run_id` is set when a run compacts its own
+/// context (before a request, after a tool batch, after an overflow, or after the run).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CompactionStartPayload {
+    pub conversation_id: String,
+    #[ts(optional = nullable)]
+    pub run_id: Option<String>,
+    pub reason: CompactionReason,
+    /// When it compacts, the run sends its refused request again (overflow recovery); false
+    /// for every other compaction, including the one after a run that overflowed silently.
+    pub will_retry: bool,
+}
+
+/// The compaction announced by the matching `compaction:start` ended.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CompactionEndPayload {
+    pub conversation_id: String,
+    #[ts(optional = nullable)]
+    pub run_id: Option<String>,
+    pub reason: CompactionReason,
+    pub outcome: CompactionOutcome,
+    /// How far the conversation's stored context fell (its budget before minus after); `None`
+    /// unless compacted, or when either budget could not be read.
+    #[ts(optional = nullable, type = "number | null")]
+    pub saved_tokens: Option<u32>,
+    /// The run sends its request again on the compacted context (overflow recovery).
+    pub will_retry: bool,
+    #[ts(optional = nullable)]
+    pub error_code: Option<String>,
+    #[ts(optional = nullable)]
+    pub message: Option<String>,
+}
+
 /// Declares `RunEvent` so each wire tag is written once: serde's `event` tag (HTTP/SSE shell)
 /// and `event_name()` (what Tauri emits) expand from the same literal (GOV-028).
 macro_rules! run_events {
@@ -197,6 +269,8 @@ run_events! {
     "conversation:workspace_created" => ConversationWorkspaceCreated(ConversationWorkspaceCreatedPayload),
     "computer:control" => ComputerControl(ComputerControlPayload),
     "group:round" => GroupRound(GroupRoundPayload),
+    "compaction:start" => CompactionStart(CompactionStartPayload),
+    "compaction:end" => CompactionEnd(CompactionEndPayload),
 }
 
 impl RunEvent {
@@ -219,7 +293,9 @@ impl RunEvent {
             | Self::ConversationTitleUpdated(_)
             | Self::ConversationWorkspaceCreated(_)
             | Self::ComputerControl(_)
-            | Self::GroupRound(_) => None,
+            | Self::GroupRound(_)
+            | Self::CompactionStart(_)
+            | Self::CompactionEnd(_) => None,
         }
     }
     pub fn seq(&self) -> Option<u64> {
@@ -241,7 +317,9 @@ impl RunEvent {
             | Self::ConversationTitleUpdated(_)
             | Self::ConversationWorkspaceCreated(_)
             | Self::ComputerControl(_)
-            | Self::GroupRound(_) => None,
+            | Self::GroupRound(_)
+            | Self::CompactionStart(_)
+            | Self::CompactionEnd(_) => None,
         }
     }
 }
@@ -268,27 +346,65 @@ pub struct GatewayReportedUsage {
     pub prompt_tokens: Option<u32>,
     pub completion_tokens: Option<u32>,
     pub total_tokens: Option<u32>,
+    /// `input_tokens_details.cached_tokens`: the part of `prompt_tokens` read from the cache.
+    pub cached_tokens: Option<u32>,
+    /// `output_tokens_details.reasoning_tokens`: the part of `completion_tokens` spent reasoning.
+    pub reasoning_tokens: Option<u32>,
 }
 impl GatewayReportedUsage {
     pub const ZERO: Self = Self {
         prompt_tokens: Some(0),
         completion_tokens: Some(0),
         total_tokens: Some(0),
+        cached_tokens: Some(0),
+        reasoning_tokens: Some(0),
     };
+    /// Sums two requests; a figure either request did not report becomes unknown.
     pub fn accumulate(&mut self, other: Self) {
-        self.prompt_tokens = self
-            .prompt_tokens
-            .zip(other.prompt_tokens)
-            .map(|(left, right)| left.saturating_add(right));
-        self.completion_tokens = self
-            .completion_tokens
-            .zip(other.completion_tokens)
-            .map(|(left, right)| left.saturating_add(right));
-        self.total_tokens = self
-            .total_tokens
-            .zip(other.total_tokens)
-            .map(|(left, right)| left.saturating_add(right));
+        fn sum(left: Option<u32>, right: Option<u32>) -> Option<u32> {
+            left.zip(right)
+                .map(|(left, right)| left.saturating_add(right))
+        }
+        self.prompt_tokens = sum(self.prompt_tokens, other.prompt_tokens);
+        self.completion_tokens = sum(self.completion_tokens, other.completion_tokens);
+        self.total_tokens = sum(self.total_tokens, other.total_tokens);
+        self.cached_tokens = sum(self.cached_tokens, other.cached_tokens);
+        self.reasoning_tokens = sum(self.reasoning_tokens, other.reasoning_tokens);
     }
+    /// The context this request leaves behind, as pi's `calculateContextTokens` reads it: the
+    /// reported total, else input plus output; `None` when the gateway reported neither.
+    pub fn context_tokens(&self) -> Option<u32> {
+        let parts = self
+            .prompt_tokens
+            .unwrap_or(0)
+            .saturating_add(self.completion_tokens.unwrap_or(0));
+        self.total_tokens
+            .filter(|total| *total > 0)
+            .or((parts > 0).then_some(parts))
+    }
+}
+/// Whether a model request carried `prompt_cache_key` (CTX-CACHE-01, pi `prompt_cache_key =
+/// sessionId`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum PromptCacheKey {
+    /// The caller asked for no key: sub-runs, side tasks and the group moderator.
+    #[default]
+    NotSent,
+    Sent,
+    /// The gateway refused a request carrying the key, so the client stopped sending it.
+    Rejected,
+}
+/// The prompt cache figures of the conversation's last recorded request, shown in the budget
+/// drawer (CTX-CACHE-01). `None` figures were not reported by the gateway.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct LastRequestCache {
+    #[ts(type = "number | null")]
+    pub input_tokens: Option<u32>,
+    #[ts(type = "number | null")]
+    pub cached_tokens: Option<u32>,
+    pub cache_key: PromptCacheKey,
 }
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ToolCallRequest {
@@ -296,6 +412,10 @@ pub struct ToolCallRequest {
     pub name: String,
     pub arguments: String,
 }
+/// The code of a model request the gateway refused because its input is larger than the
+/// model's context window (CTX-OVF-01, pi `isContextOverflow`). The gateway client classifies it;
+/// the run engine compacts once and retries once on it.
+pub const CONTEXT_OVERFLOW_CODE: &str = "NET-018";
 #[derive(Debug)]
 pub struct StreamAttemptError {
     pub error: AppError,
@@ -311,10 +431,20 @@ pub struct StreamAttemptOutput {
     pub content: String,
     pub reasoning: String,
     pub tool_calls: Vec<ToolCallRequest>,
+    /// The usage of every request behind this reply, summed; a continued reply sums several.
     pub reported_usage: GatewayReportedUsage,
+    /// Each request's own usage, in the order sent: one entry, or more when the reply was
+    /// continued after the output limit (OUT-CONT-01). Every continuation resends the whole
+    /// context, so the last entry, not the sum, measures it (CTX-ACCT-01).
+    pub request_usages: Vec<GatewayReportedUsage>,
     pub cancelled: bool,
     pub output_limited: bool,
     pub responses_output: Vec<Value>,
+    /// pi's silent overflow: the gateway answered, but reported more input tokens for the last
+    /// request than the model's published window holds, so it may have dropped part of it.
+    pub context_overflow: bool,
+    /// Whether the last request carried `prompt_cache_key`.
+    pub prompt_cache_key: PromptCacheKey,
 }
 pub struct ModelStreamRequest<'a> {
     pub directory_wait: std::time::Duration,
@@ -327,6 +457,9 @@ pub struct ModelStreamRequest<'a> {
     pub reasoning_effort: ReasoningEffort,
     pub on_accepted: Option<&'a (dyn Fn() -> AppResult<()> + Send + Sync)>,
     pub on_notice: Option<&'a (dyn Fn(&'static str, &'static str) + Send + Sync)>,
+    /// Sent as `prompt_cache_key` (cut to 64 characters) so the gateway can route requests that
+    /// share a prefix to the same cache: the conversation id for a conversation's own requests.
+    pub prompt_cache_key: Option<&'a str>,
 }
 
 impl<'a> ModelStreamRequest<'a> {
@@ -346,6 +479,7 @@ impl<'a> ModelStreamRequest<'a> {
             reasoning_effort: ReasoningEffort::Default,
             on_accepted: None,
             on_notice: None,
+            prompt_cache_key: None,
         }
     }
 }

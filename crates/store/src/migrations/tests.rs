@@ -189,8 +189,8 @@ fn legacy_unversioned_db_upgrades_cleanly_and_records_schema_migrations() {
                     token_usage_json TEXT,
                     created_at TEXT NOT NULL
                 );
-                INSERT INTO conversations (id, title, active_model, created_at, updated_at)
-                VALUES ('c-legacy', 'Old Chat', 'gpt-4.1', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+                INSERT INTO conversations (id, title, active_model, root_message_id, created_at, updated_at)
+                VALUES ('c-legacy', 'Old Chat', 'gpt-4.1', 'm-legacy', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
                 INSERT INTO message_nodes (id, conversation_id, role, content, created_at)
                 VALUES ('m-legacy', 'c-legacy', 'user', 'preserved legacy prompt', '2026-01-01T00:00:00Z');
                 ",
@@ -231,7 +231,7 @@ fn legacy_unversioned_db_upgrades_cleanly_and_records_schema_migrations() {
     let applied = reopened.applied_migrations().expect("applied list");
     assert_eq!(applied.len(), MIGRATIONS.len());
 
-    // v005: verify token_count persistence, compaction_segments restore & model_calibration CRUD
+    // v005: verify token_count persistence and compaction_segments restore
     assert!(
         node.token_count > 0,
         "legacy message must compute token_count"
@@ -240,7 +240,7 @@ fn legacy_unversioned_db_upgrades_cleanly_and_records_schema_migrations() {
         .save_compaction_segment(&kernel::CompactionSegment {
             id: "seg-1".to_string(),
             conversation_id: "c-legacy".to_string(),
-            level: kernel::CompactionLevel::SegmentSummary,
+            level: kernel::CompactionLevel::Summary,
             start_message_id: "m-legacy".to_string(),
             end_message_id: "m-legacy".to_string(),
             message_count: 1,
@@ -257,6 +257,8 @@ fn legacy_unversioned_db_upgrades_cleanly_and_records_schema_migrations() {
         .get_tree_view("c-legacy")
         .expect("tree view")
         .budget;
+    // CTX-DUP-01: a summary counts only when its messages lie on the active path, so the
+    // legacy conversation's root (`m-legacy`) must be set for its segment to count.
     assert_eq!(budget.compacted_saved_tokens, 320);
     assert_eq!(budget.active_compactions_count, 1);
 
@@ -271,20 +273,14 @@ fn legacy_unversioned_db_upgrades_cleanly_and_records_schema_migrations() {
     assert_eq!(budget_after.compacted_saved_tokens, 0);
     assert_eq!(budget_after.active_compactions_count, 0);
 
-    let cal = reopened
-        .upsert_model_calibration(&kernel::ModelCalibration {
-            model_id: "gpt-4.1".to_string(),
-            factor: 1.15,
-            sample_count: 3,
-            updated_at: String::new(),
-        })
-        .expect("upsert calibration");
-    assert!((cal.factor - 1.15).abs() < 1e-6);
-    let loaded_cal = reopened
-        .get_model_calibration("gpt-4.1")
-        .expect("get calibration")
-        .expect("calibration exists");
-    assert_eq!(loaded_cal.sample_count, 3);
+    assert!(
+        reopened
+            .lock_conn()
+            .unwrap()
+            .prepare("SELECT 1 FROM model_calibration")
+            .is_err(),
+        "v045 drops the calibration table v005 created"
+    );
 
     // v006: verify palaces, mounts, site permissions, capabilities & conversation browser state
     let palace = reopened
@@ -476,7 +472,7 @@ fn legacy_unversioned_db_upgrades_cleanly_and_records_schema_migrations() {
             id: String::new(),
             name: "Daily Research".to_string(),
             prompt: "Summarize updates".to_string(),
-            skill_id: Some("browser-research".to_string()),
+            skill_id: Some("skill-research".to_string()),
             role_id: Some("research_scientist".to_string()),
             conversation_id: None,
             model: None,
@@ -871,4 +867,80 @@ fn legacy_unversioned_db_upgrades_cleanly_and_records_schema_migrations() {
             .expect("get skill approval"),
         Some("sha256-v18-ok".to_string())
     );
+}
+
+/// CTX-DEAD-01: a v043 database keeps its conversations, messages and summaries when v044
+/// drops `rolling_summary`, maps both `deep_summary` and `segment_summary` to `summary` and removes the
+/// `tool_output_trim` rows (a trim never changed the original, so its message returns to context).
+#[test]
+fn v044_drops_rolling_summary_and_narrows_compaction_levels_keeping_data() {
+    let dir = tempdir().expect("temporary profile");
+    let db = dir.path().join("v043.db");
+    let mut conn = Connection::open(&db).expect("create v043 database");
+    conn.execute_batch("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL);")
+        .expect("version table");
+    for migration in MIGRATIONS.iter().take_while(|entry| entry.version <= 43) {
+        let tx = conn.transaction().expect("migration transaction");
+        (migration.apply)(&tx).expect("apply historical migration");
+        tx.execute(
+            "INSERT INTO schema_migrations VALUES (?1, ?2, CURRENT_TIMESTAMP)",
+            params![migration.version, migration.name],
+        )
+        .expect("record version");
+        tx.commit().expect("commit version");
+    }
+    conn.execute_batch(
+        "INSERT INTO conversations(id, title, active_model, rolling_summary, created_at, updated_at)
+             VALUES ('chat', 'Kept chat', 'gpt-6', 'stale rolling text', '2026-01-01', '2026-01-02');
+         INSERT INTO message_nodes(id, conversation_id, role, content, created_at)
+             VALUES ('m1', 'chat', 'user', 'first', '2026-01-01'),
+                    ('m2', 'chat', 'tool', 'long tool output', '2026-01-01'),
+                    ('m3', 'chat', 'user', 'third', '2026-01-01');
+         INSERT INTO compaction_segments(id, conversation_id, level, start_message_id, end_message_id,
+                 message_count, original_tokens, compacted_tokens, saved_tokens, summary_text, restored, created_at)
+             VALUES ('deep', 'chat', 'deep_summary', 'm1', 'm1', 1, 250000, 400, 249600, 'deep text', 0, '2026-01-01'),
+                    ('plain', 'chat', 'segment_summary', 'm3', 'm3', 1, 900, 90, 810, 'plain text', 1, '2026-01-02'),
+                    ('trim', 'chat', 'tool_output_trim', 'm2', 'm2', 1, 600, 20, 580, '[Trimmed]', 0, '2026-01-03');",
+    )
+    .expect("v043 rows");
+
+    assert_eq!(
+        run_migrations(&mut conn).expect("upgrade"),
+        LATEST_SCHEMA_VERSION
+    );
+    assert!(!table_has_column(&conn, "conversations", "rolling_summary").unwrap());
+    let mut stmt = conn
+        .prepare("SELECT id, level, summary_text, restored FROM compaction_segments ORDER BY id")
+        .unwrap();
+    let rows: Vec<(String, String, String, i64)> = stmt
+        .query_map([], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(
+        rows,
+        vec![
+            ("deep".into(), "summary".into(), "deep text".into(), 0),
+            ("plain".into(), "summary".into(), "plain text".into(), 1),
+        ]
+    );
+    let refused = conn.execute(
+        "INSERT INTO compaction_segments(id, conversation_id, level, start_message_id, end_message_id,
+             summary_text, created_at) VALUES ('x', 'chat', 'segment_summary', 'm1', 'm1', 't', 'now')",
+        [],
+    );
+    assert!(refused.is_err(), "only summary is a valid level");
+    drop(stmt);
+    drop(conn);
+
+    let store = SqliteStore::open_with_secret_mode(&db, crate::SecretBackendMode::File)
+        .expect("open upgraded store");
+    assert_eq!(store.get_conversation("chat").unwrap().title, "Kept chat");
+    assert_eq!(
+        store.get_message_node("m2").unwrap().content,
+        "long tool output"
+    );
+    assert_eq!(store.list_compaction_segments("chat").unwrap().len(), 2);
 }

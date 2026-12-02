@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use chrono::Utc;
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OpenFlags};
 use uuid::Uuid;
 
 use super::palace_files::PalaceFiles;
@@ -106,9 +106,13 @@ fn init_palace_schema(conn: &Connection) -> AppResult<()> {
 /// Embedded per-palace SQLite memory backend (Section 6.6).
 /// Each palace resides in its own physical `.db` file inside `palaces_dir`
 /// to guarantee strict physical isolation across palaces.
+#[derive(Clone)]
 pub struct EmbeddedSqliteMemoryStore {
-    files: PalaceFiles,
-    conns: Mutex<HashMap<String, Arc<Mutex<Connection>>>>,
+    files: Arc<PalaceFiles>,
+    /// Every palace operation waits here asynchronously (see `on_blocking_worker`), so a
+    /// cancelled one never reaches a blocking worker or blocks the async thread.
+    admission: Arc<tokio::sync::Mutex<()>>,
+    conns: Arc<Mutex<HashMap<PathBuf, Arc<Mutex<Connection>>>>>,
 }
 
 impl EmbeddedSqliteMemoryStore {
@@ -121,8 +125,9 @@ impl EmbeddedSqliteMemoryStore {
             ))
         })?;
         Ok(Self {
-            files: PalaceFiles::open(&dir)?,
-            conns: Mutex::new(HashMap::new()),
+            files: Arc::new(PalaceFiles::open(&dir)?),
+            admission: Arc::new(tokio::sync::Mutex::new(())),
+            conns: Arc::new(Mutex::new(HashMap::new())),
         })
     }
 
@@ -131,13 +136,15 @@ impl EmbeddedSqliteMemoryStore {
     }
 
     pub fn remove_palace_db(&self, palace_id: &str) -> AppResult<bool> {
-        let path = self.palace_db_path(palace_id)?;
+        let Some(path) = self.files.existing_path(palace_id)? else {
+            return Ok(false);
+        };
         {
             let mut map = self
                 .conns
                 .lock()
                 .map_err(|e| AppError::Storage(format!("Palace map lock poisoned: {e}")))?;
-            map.remove(palace_id);
+            map.remove(&path);
         }
         let mut removed = false;
         for candidate in [
@@ -160,19 +167,30 @@ impl EmbeddedSqliteMemoryStore {
         Ok(removed)
     }
 
-    fn open_palace_conn(&self, palace_id: &str) -> AppResult<Arc<Mutex<Connection>>> {
-        let path = self.palace_db_path(palace_id)?;
+    /// Connection to a palace that already has a storage ID and a file; never creates either.
+    fn existing_connection(&self, palace_id: &str) -> AppResult<Option<Arc<Mutex<Connection>>>> {
+        let Some(path) = self.files.existing_path(palace_id)? else {
+            return Ok(None);
+        };
+        if !path.exists() {
+            return Ok(None);
+        }
+        self.connection_at(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)
+            .map(Some)
+    }
+
+    fn connection_at(&self, path: &Path, flags: OpenFlags) -> AppResult<Arc<Mutex<Connection>>> {
         let mut map = self
             .conns
             .lock()
             .map_err(|e| AppError::Storage(format!("Palace map lock poisoned: {e}")))?;
-        if let Some(existing) = map.get(palace_id) {
+        if let Some(existing) = map.get(path) {
             return Ok(Arc::clone(existing));
         }
-        let conn = Connection::open(&path).db()?;
+        let conn = Connection::open_with_flags(path, flags).db()?;
         init_palace_schema(&conn)?;
         let shared = Arc::new(Mutex::new(conn));
-        map.insert(palace_id.to_string(), Arc::clone(&shared));
+        map.insert(path.to_owned(), Arc::clone(&shared));
         Ok(shared)
     }
 
@@ -310,54 +328,32 @@ impl EmbeddedSqliteMemoryStore {
     }
 }
 
-#[async_trait]
-impl MemoryStore for EmbeddedSqliteMemoryStore {
-    async fn save(&self, entry: &MemoryEntry) -> AppResult<MemoryEntry> {
-        let palace_id = entry.palace_id.trim();
-        if palace_id.is_empty() {
-            return Err(AppError::InvalidInput(
-                "MemoryEntry.palace_id cannot be empty".to_string(),
-            ));
-        }
-        let content = entry.content.trim();
-        if content.is_empty() {
-            return Err(AppError::InvalidInput(
-                "Memory content cannot be empty".to_string(),
-            ));
-        }
-        let saved = MemoryEntry {
-            id: if entry.id.trim().is_empty() {
-                Uuid::new_v4().to_string()
-            } else {
-                entry.id.trim().to_string()
-            },
-            palace_id: palace_id.to_string(),
-            room: if entry.room.trim().is_empty() {
-                DEFAULT_ROOM.to_string()
-            } else {
-                entry.room.trim().to_string()
-            },
-            content: content.to_string(),
-            source: entry.source,
-            conversation_id: entry
-                .conversation_id
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(ToString::to_string),
-            message_id: entry
-                .message_id
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(ToString::to_string),
-            created_at: if entry.created_at.trim().is_empty() {
-                Utc::now().to_rfc3339()
-            } else {
-                entry.created_at.trim().to_string()
-            },
-        };
-        let conn_arc = self.open_palace_conn(palace_id)?;
+impl EmbeddedSqliteMemoryStore {
+    /// Runs palace SQLite work on a blocking worker. Callers queue for `admission` asynchronously,
+    /// so a deadline can cancel the wait, the async thread never busy-waits on a foreign SQLite
+    /// lock, and at most one operation (the one already admitted) occupies a blocking worker.
+    async fn on_blocking_worker<T, F>(&self, op: F) -> AppResult<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Self) -> AppResult<T> + Send + 'static,
+    {
+        let admission = Arc::clone(&self.admission).lock_owned().await;
+        let store = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let result = op(&store);
+            drop(admission);
+            result
+        })
+        .await
+        .map_err(|err| AppError::Storage(format!("Embedded memory task failed: {err}")))?
+    }
+
+    fn write_entry_blocking(&self, saved: &MemoryEntry) -> AppResult<()> {
+        let path = self.palace_db_path(&saved.palace_id)?;
+        let conn_arc = self.connection_at(
+            &path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
+        )?;
         let mut conn = conn_arc
             .lock()
             .map_err(|e| AppError::Storage(format!("Palace DB lock poisoned: {e}")))?;
@@ -389,31 +385,10 @@ impl MemoryStore for EmbeddedSqliteMemoryStore {
         )
         .db()?;
         tx.commit().db()?;
-        Ok(saved)
+        Ok(())
     }
 
-    async fn search(
-        &self,
-        palace_id: &str,
-        query: &str,
-        room: Option<&str>,
-        limit: usize,
-    ) -> AppResult<Vec<MemorySearchHit>> {
-        if limit == 0 {
-            return Ok(Vec::new());
-        }
-        let db_path = self.palace_db_path(palace_id)?;
-        if !db_path.exists() {
-            return Ok(Vec::new());
-        }
-        let conn_arc = self.open_palace_conn(palace_id)?;
-        let conn = conn_arc
-            .lock()
-            .map_err(|e| AppError::Storage(format!("Palace DB lock poisoned: {e}")))?;
-        Self::keyword_search_sync(&conn, query, room, limit)
-    }
-
-    async fn list(
+    fn list_blocking(
         &self,
         palace_id: &str,
         room: Option<&str>,
@@ -423,11 +398,9 @@ impl MemoryStore for EmbeddedSqliteMemoryStore {
         if limit == 0 {
             return Ok(Vec::new());
         }
-        let db_path = self.palace_db_path(palace_id)?;
-        if !db_path.exists() {
+        let Some(conn_arc) = self.existing_connection(palace_id)? else {
             return Ok(Vec::new());
-        }
-        let conn_arc = self.open_palace_conn(palace_id)?;
+        };
         let conn = conn_arc
             .lock()
             .map_err(|e| AppError::Storage(format!("Palace DB lock poisoned: {e}")))?;
@@ -475,12 +448,10 @@ impl MemoryStore for EmbeddedSqliteMemoryStore {
         Ok(out)
     }
 
-    async fn delete(&self, palace_id: &str, entry_id: &str) -> AppResult<bool> {
-        let db_path = self.palace_db_path(palace_id)?;
-        if !db_path.exists() {
+    fn delete_blocking(&self, palace_id: &str, entry_id: &str) -> AppResult<bool> {
+        let Some(conn_arc) = self.existing_connection(palace_id)? else {
             return Ok(false);
-        }
-        let conn_arc = self.open_palace_conn(palace_id)?;
+        };
         let mut conn = conn_arc
             .lock()
             .map_err(|e| AppError::Storage(format!("Palace DB lock poisoned: {e}")))?;
@@ -496,14 +467,16 @@ impl MemoryStore for EmbeddedSqliteMemoryStore {
 
     /// Cascade-deletes ONLY `MemorySource::AutoDistill` entries belonging to `conversation_id`
     /// across all embedded palace DBs, strictly preserving ExplicitUser / ExplicitModel / ToolArtifact.
-    async fn delete_auto_for_conversation(&self, conversation_id: &str) -> AppResult<usize> {
+    fn delete_auto_for_conversation_blocking(&self, conversation_id: &str) -> AppResult<usize> {
         let conv_id = conversation_id.trim();
         if conv_id.is_empty() {
             return Ok(0);
         }
         let mut total_deleted = 0usize;
         for palace_id in self.files.existing_palace_ids()? {
-            let conn_arc = self.open_palace_conn(&palace_id)?;
+            let Some(conn_arc) = self.existing_connection(&palace_id)? else {
+                continue;
+            };
             let mut conn = conn_arc
                 .lock()
                 .map_err(|e| AppError::Storage(format!("Palace DB lock poisoned: {e}")))?;
@@ -536,6 +509,140 @@ impl MemoryStore for EmbeddedSqliteMemoryStore {
         Ok(total_deleted)
     }
 
+    fn rebuild_index_blocking(&self, palace_id: &str) -> AppResult<usize> {
+        let Some(conn_arc) = self.existing_connection(palace_id)? else {
+            return Ok(0);
+        };
+        let mut conn = conn_arc
+            .lock()
+            .map_err(|e| AppError::Storage(format!("Palace DB lock poisoned: {e}")))?;
+        let tx = conn.transaction().db()?;
+        tx.execute("DELETE FROM memories_fts", []).db()?;
+        let inserted = tx
+            .execute(
+                "INSERT INTO memories_fts (id, room, content)
+                 SELECT id, room, content FROM memories",
+                [],
+            )
+            .db()?;
+        tx.commit().db()?;
+        Ok(inserted)
+    }
+}
+
+#[async_trait]
+impl MemoryStore for EmbeddedSqliteMemoryStore {
+    async fn save(&self, entry: &MemoryEntry) -> AppResult<MemoryEntry> {
+        let palace_id = entry.palace_id.trim();
+        if palace_id.is_empty() {
+            return Err(AppError::InvalidInput(
+                "MemoryEntry.palace_id cannot be empty".to_string(),
+            ));
+        }
+        let content = entry.content.trim();
+        if content.is_empty() {
+            return Err(AppError::InvalidInput(
+                "Memory content cannot be empty".to_string(),
+            ));
+        }
+        let saved = MemoryEntry {
+            id: if entry.id.trim().is_empty() {
+                Uuid::new_v4().to_string()
+            } else {
+                entry.id.trim().to_string()
+            },
+            palace_id: palace_id.to_string(),
+            room: if entry.room.trim().is_empty() {
+                DEFAULT_ROOM.to_string()
+            } else {
+                entry.room.trim().to_string()
+            },
+            content: content.to_string(),
+            source: entry.source,
+            conversation_id: entry
+                .conversation_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string),
+            message_id: entry
+                .message_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string),
+            created_at: if entry.created_at.trim().is_empty() {
+                Utc::now().to_rfc3339()
+            } else {
+                entry.created_at.trim().to_string()
+            },
+        };
+        self.on_blocking_worker({
+            let saved = saved.clone();
+            move |store| store.write_entry_blocking(&saved)
+        })
+        .await?;
+        Ok(saved)
+    }
+
+    async fn search(
+        &self,
+        palace_id: &str,
+        query: &str,
+        room: Option<&str>,
+        limit: usize,
+    ) -> AppResult<Vec<MemorySearchHit>> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let palace_id = palace_id.to_owned();
+        let query = query.to_owned();
+        let room = room.map(str::to_owned);
+        self.on_blocking_worker(move |store| {
+            let Some(conn_arc) = store.existing_connection(&palace_id)? else {
+                return Ok(Vec::new());
+            };
+            let conn = conn_arc
+                .lock()
+                .map_err(|e| AppError::Storage(format!("Palace DB lock poisoned: {e}")))?;
+            Self::keyword_search_sync(&conn, &query, room.as_deref(), limit)
+        })
+        .await
+    }
+
+    async fn list(
+        &self,
+        palace_id: &str,
+        room: Option<&str>,
+        query: Option<&str>,
+        limit: usize,
+    ) -> AppResult<Vec<MemoryEntry>> {
+        let palace_id = palace_id.to_owned();
+        let room = room.map(str::to_owned);
+        let query = query.map(str::to_owned);
+        self.on_blocking_worker(move |store| {
+            store.list_blocking(&palace_id, room.as_deref(), query.as_deref(), limit)
+        })
+        .await
+    }
+
+    async fn delete(&self, palace_id: &str, entry_id: &str) -> AppResult<bool> {
+        let palace_id = palace_id.to_owned();
+        let entry_id = entry_id.to_owned();
+        self.on_blocking_worker(move |store| store.delete_blocking(&palace_id, &entry_id))
+            .await
+    }
+
+    /// Cascade-deletes ONLY `MemorySource::AutoDistill` entries belonging to `conversation_id`
+    /// across all embedded palace DBs, strictly preserving ExplicitUser / ExplicitModel / ToolArtifact.
+    async fn delete_auto_for_conversation(&self, conversation_id: &str) -> AppResult<usize> {
+        let conversation_id = conversation_id.to_owned();
+        self.on_blocking_worker(move |store| {
+            store.delete_auto_for_conversation_blocking(&conversation_id)
+        })
+        .await
+    }
+
     async fn export_entries(&self, palace_id: &str) -> AppResult<Vec<MemoryEntry>> {
         self.list(palace_id, None, None, 100_000).await
     }
@@ -555,25 +662,9 @@ impl MemoryStore for EmbeddedSqliteMemoryStore {
     }
 
     async fn rebuild_index(&self, palace_id: &str) -> AppResult<usize> {
-        let db_path = self.palace_db_path(palace_id)?;
-        if !db_path.exists() {
-            return Ok(0);
-        }
-        let conn_arc = self.open_palace_conn(palace_id)?;
-        let mut conn = conn_arc
-            .lock()
-            .map_err(|e| AppError::Storage(format!("Palace DB lock poisoned: {e}")))?;
-        let tx = conn.transaction().db()?;
-        tx.execute("DELETE FROM memories_fts", []).db()?;
-        let inserted = tx
-            .execute(
-                "INSERT INTO memories_fts (id, room, content)
-                 SELECT id, room, content FROM memories",
-                [],
-            )
-            .db()?;
-        tx.commit().db()?;
-        Ok(inserted)
+        let palace_id = palace_id.to_owned();
+        self.on_blocking_worker(move |store| store.rebuild_index_blocking(&palace_id))
+            .await
     }
 }
 

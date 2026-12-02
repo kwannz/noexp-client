@@ -1,19 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Shield, Sparkles } from "lucide-react";
 import type { PermissionMode, Skill } from "@/core/bindings";
-import { translatePreset, useI18n, type TranslationKey } from "@/core/i18n";
+import { useI18n } from "@/core/i18n";
 import { matchesSkillQuery } from "@/core/skillHelpers";
 import { PERMISSION_MODE_ORDER } from "@/core/permissionHelpers";
 import { isImeComposing } from "@/ui/ime";
 import { Tooltip } from "@/ui/primitives";
 import { cn } from "@/ui/utils";
-
-export function resolveQuickSkillDisplayTitle(
-  skill: Skill,
-  t: (key: TranslationKey, vars?: Record<string, string | number>) => string,
-): string {
-  return translatePreset(skill, t).title;
-}
 
 export interface PermissionModePillProps {
   mode: PermissionMode;
@@ -163,10 +156,7 @@ export function QuickSkillPicker({
     };
   }, [open]);
 
-  const filteredSkills = useMemo(() => presets.filter((p) => {
-    const loc = translatePreset(p, t);
-    return matchesSkillQuery(p, filter, [loc.title, loc.subtitle]);
-  }), [presets, filter, t]);
+  const filteredSkills = useMemo(() => presets.filter((p) => matchesSkillQuery(p, filter)), [presets, filter]);
 
   if (presets.length === 0) return null;
 
@@ -246,7 +236,7 @@ export function QuickSkillPicker({
                 >
                   <div className="flex items-center justify-between gap-1">
                     <span className="font-medium text-ink-primary truncate">
-                      {resolveQuickSkillDisplayTitle(skill, t)}
+                      {skill.title}
                     </span>
                     <span className="font-mono text-[9.5px] text-ink-muted shrink-0">
                       v{skill.version}

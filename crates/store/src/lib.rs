@@ -1,4 +1,3 @@
-pub mod builtin_skills;
 mod chat_drafts;
 mod compaction;
 mod conversations;
@@ -15,6 +14,8 @@ pub mod migrations;
 mod model_directory;
 mod palaces_permissions;
 mod plugins_rules_roles;
+mod request_usage;
+mod run_items;
 pub mod run_trace;
 mod schedule_versions;
 mod schedules;
@@ -29,7 +30,6 @@ pub mod tree;
 mod workflows;
 mod workspace;
 
-pub use builtin_skills::default_skills;
 pub use feedback_monitor::{
     ErrorHotspot, FeedbackReport, MetricBucket, MonitorDashboardSnapshot, VersionMilestone,
 };

@@ -5,11 +5,7 @@
  * (`const *_TOOL_NAME: &str = "..."`) and fails on any exact string literal of one of those names
  * in production Rust under `crates/` outside the registry. Tests (`/tests/`, `tests*.rs`,
  * `*_tests.rs`, `#[cfg(test)]` modules) and comments are not scanned. Once `crates/core/src`
- * exists, a missing registry, or one declaring no names, fails too.
- *
- * Exemption: `crates/store/src/builtin_skills.rs` seeds skill rows whose `allowed_tools` name
- * tools as stored data; `store` may depend only on `kernel` (Rule 1), so it cannot import the
- * registry. Its literals are listed as exempt rather than hidden.
+ * exists, a missing registry, or one declaring no names, fails too. No file is exempt.
  */
 
 import { readdir, readFile, stat } from "node:fs/promises";
@@ -17,12 +13,6 @@ import path from "node:path";
 import { isRustTestFile } from "./check-exports.mjs";
 
 export const TOOL_REGISTRY_FILE = "crates/core/src/tools/registry.rs";
-const EXEMPT_FILES = new Map([
-  [
-    "crates/store/src/builtin_skills.rs",
-    "seed skill data in the store crate, which may depend only on kernel and cannot import the registry",
-  ],
-]);
 const SKIP_DIRS = new Set(["target", "node_modules", ".git"]);
 
 async function walkRust(dir, out = []) {
@@ -69,11 +59,10 @@ export function registryToolNames(source) {
 
 export async function checkToolNameLiterals(rootDir, stripRustTestModules) {
   const findings = [];
-  const exempted = [];
   try {
     await stat(path.join(rootDir, "crates", "core", "src"));
   } catch {
-    return { status: "reserved", note: "crates/core/src/ not created yet", findings, exempted };
+    return { status: "reserved", note: "crates/core/src/ not created yet", findings };
   }
   const registryPath = path.join(rootDir, TOOL_REGISTRY_FILE);
   let registrySource;
@@ -87,7 +76,7 @@ export async function checkToolNameLiterals(rootDir, stripRustTestModules) {
       line: 1,
       message: "the tool registry is missing, so tool-name literals cannot be checked (CORE-02)",
     });
-    return { status: "active", severity: "error", findings, exempted };
+    return { status: "active", severity: "error", findings };
   }
   const names = registryToolNames(registrySource);
   if (names.length === 0) {
@@ -97,7 +86,7 @@ export async function checkToolNameLiterals(rootDir, stripRustTestModules) {
       line: 1,
       message: "the tool registry declares no `*_TOOL_NAME` constants (CORE-02)",
     });
-    return { status: "active", severity: "error", findings, exempted };
+    return { status: "active", severity: "error", findings };
   }
   const literal = new RegExp(`"(${names.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})"`, "g");
 
@@ -113,17 +102,14 @@ export async function checkToolNameLiterals(rootDir, stripRustTestModules) {
       literal.lastIndex = 0;
       let match;
       while ((match = literal.exec(code)) !== null) {
-        const finding = {
+        findings.push({
           rule: "tool-name-literals",
           file: relPath,
           line: i + 1,
           message: `tool name literal "${match[1]}" outside the tool registry; use the registry's constant or descriptor (CORE-02)`,
-        };
-        const reason = EXEMPT_FILES.get(relPath);
-        if (reason) exempted.push({ ...finding, message: `${finding.message} — exempt: ${reason}` });
-        else findings.push(finding);
+        });
       }
     }
   }
-  return { status: "active", severity: "error", findings, exempted };
+  return { status: "active", severity: "error", findings };
 }

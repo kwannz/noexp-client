@@ -49,6 +49,14 @@ pub enum Command {
     #[serde(rename_all = "camelCase")]
     CompactConversation {
         conversation_id: String,
+        /// `/compact [instructions]`: extra focus for the summary (pi `customInstructions`).
+        #[serde(default)]
+        #[ts(optional = nullable)]
+        instructions: Option<String>,
+    },
+    #[serde(rename_all = "camelCase")]
+    CancelCompaction {
+        conversation_id: String,
     },
     #[serde(rename_all = "camelCase")]
     DeleteConversation {

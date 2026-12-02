@@ -1,6 +1,8 @@
+mod agent_loop;
 pub mod background_cmd;
 pub(crate) mod batch_sink;
 pub mod browser_lifecycle;
+pub(crate) mod compaction_notice;
 pub mod concurrency;
 pub(crate) mod context_gather;
 pub mod delegate_port;
@@ -16,12 +18,16 @@ pub(crate) mod latency;
 pub mod limits;
 pub mod loop_guard;
 mod managed_workspace;
+mod manual_compaction;
 pub mod memory_recall;
+mod overflow_recovery;
 pub mod prepare;
 pub mod protocol_helpers;
 pub mod queue_dispatcher;
 pub mod role_resolution;
+mod run_compaction;
 pub mod runner;
+pub(crate) mod settling_runs;
 pub mod streaming;
 pub mod sub_run;
 mod sub_run_loop;
@@ -59,8 +65,18 @@ pub use sub_run_worktree::{role_needs_write_worktree, OwnedWorktreeHandle};
 #[cfg(test)]
 mod tests_browser_and_memory;
 #[cfg(test)]
+mod tests_compaction_trigger;
+#[cfg(test)]
 mod tests_compactor;
 #[cfg(test)]
 mod tests_computer_tools;
 #[cfg(test)]
+mod tests_context_epoch;
+#[cfg(test)]
+mod tests_context_overflow;
+#[cfg(test)]
 mod tests_loop_and_retry;
+#[cfg(test)]
+mod tests_prompt_cache;
+#[cfg(test)]
+mod tests_run_items;

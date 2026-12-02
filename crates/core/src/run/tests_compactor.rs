@@ -9,7 +9,7 @@ use store::SqliteStore;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
-use crate::context::maybe_compact_context;
+use crate::context::compact_context;
 use crate::prompt::{compile_prompt_with_segments, PromptCompileInput};
 use crate::run::context_gather::{wait_for_post_turn_compaction, COMPACTING_STATUS_DETAIL};
 use crate::run::RunEngine;
@@ -33,6 +33,10 @@ impl EventSink for RecordingSink {
 enum Reply {
     Text(&'static str),
     WithUsage(&'static str),
+    /// Cut off by the gateway's output limit, so the reply is continued (OUT-CONT-01).
+    OutputLimited(&'static str),
+    /// The continuation request, which resent the whole context plus the cut-off text.
+    ContinuationWithUsage(&'static str),
     Unavailable,
 }
 
@@ -66,8 +70,25 @@ impl CompactionCase {
                     ),
                     Reply::WithUsage(text) => {
                         let event = serde_json::json!({"type":"response.completed","response":{
-                            "id":"resp_calibrated","status":"completed","output":responses::message(text),
+                            "id":"resp_measured","status":"completed","output":responses::message(text),
+                            "usage":{"input_tokens":4000,"output_tokens":20,"total_tokens":4020,
+                                "input_tokens_details":{"cached_tokens":3072},
+                                "output_tokens_details":{"reasoning_tokens":7}}
+                        }});
+                        ("200 OK", "text/event-stream", format!("data: {event}\n\n"))
+                    }
+                    Reply::OutputLimited(text) => {
+                        let event = serde_json::json!({"type":"response.incomplete","response":{
+                            "id":"resp_limited","status":"incomplete","output":responses::message(text),
+                            "incomplete_details":{"reason":"max_output_tokens"},
                             "usage":{"input_tokens":4000,"output_tokens":20,"total_tokens":4020}
+                        }});
+                        ("200 OK", "text/event-stream", format!("data: {event}\n\n"))
+                    }
+                    Reply::ContinuationWithUsage(text) => {
+                        let event = serde_json::json!({"type":"response.completed","response":{
+                            "id":"resp_continued","status":"completed","output":responses::message(text),
+                            "usage":{"input_tokens":4035,"output_tokens":15,"total_tokens":4050}
                         }});
                         ("200 OK", "text/event-stream", format!("data: {event}\n\n"))
                     }
@@ -136,17 +157,21 @@ fn append_ascii_turn(
     node.id
 }
 
+/// CTX-ACCT-01 (pi `estimateContextTokens`): the context count is the gateway usage of the last
+/// reply plus an estimate of every message after it; a compaction (here created and then
+/// restored, so the path is unchanged) makes that usage stale and the count falls back to the
+/// estimate of the whole path.
 #[tokio::test]
-async fn c02_published_window_and_prompt_tokens_calibration() {
-    let case = CompactionCase::start(vec![Reply::WithUsage("Calibrated response.")]).await;
+async fn context_count_is_last_reported_usage_plus_trailing_estimate_until_compaction() {
+    let case = CompactionCase::start(vec![Reply::WithUsage("Measured response.")]).await;
     // The real directory carries no window: Terra's is the one NOEXP publishes, not an estimate.
     assert_eq!(case.model.context_window, Some(1_050_000));
     assert!(!case.model.is_estimated);
-    let request = crate::tests::message_request(&case.conversation, "Short calibration message");
+    let request = crate::tests::message_request(&case.conversation, "Short measured message");
     let (_, work) = case
         .runner
         .prepare_send_message(&request)
-        .expect("prepare calibration");
+        .expect("prepare measured run");
     let sink = Arc::new(RecordingSink::default());
     let result = case
         .runner
@@ -157,38 +182,159 @@ async fn c02_published_window_and_prompt_tokens_calibration() {
         result.usage.expect("actual usage").prompt_tokens,
         Some(4000)
     );
-    let calibration = case
-        .store
-        .get_model_calibration(kernel::DEFAULT_MODEL_ID)
-        .expect("lookup")
-        .expect("sample");
-    assert_eq!(calibration.sample_count, 1);
-    assert!(calibration.factor > 1.5 && calibration.factor <= 4.0);
-    let budget = case
-        .store
-        .get_token_budget(&case.conversation)
-        .expect("saved calibration");
-    assert!((budget.calibration_factor - calibration.factor).abs() < 0.001);
-    assert_eq!(
-        (budget.context_window, budget.window_is_estimated),
-        (1_050_000, false)
-    );
-    let events = sink.events();
-    let budget = events
-        .iter()
-        .find_map(|ev| {
-            if let RunEvent::Done(done) = ev {
-                Some(&done.budget)
-            } else {
-                None
-            }
+    let done = sink
+        .events()
+        .into_iter()
+        .find_map(|ev| match ev {
+            RunEvent::Done(done) => Some(done.budget),
+            _ => None,
         })
         .expect("live budget");
     assert_eq!(
-        (budget.context_window, budget.window_is_estimated),
+        (done.context_window, done.window_is_estimated),
         (1_050_000, false)
     );
+    assert_eq!(
+        done.total_context_tokens, 4020,
+        "the reply's own usage is the whole context"
+    );
     assert_eq!(case.requests.await.expect("gateway requests").len(), 1);
+
+    let stored = case
+        .store
+        .get_token_budget(&case.conversation)
+        .expect("stored budget");
+    assert_eq!(stored.total_context_tokens, 4020);
+
+    let next = case
+        .store
+        .add_message_branch(
+            &case.conversation,
+            Some(result.message_id.clone()),
+            MessageRole::User,
+            None,
+            "A follow-up question that has not been sent yet".into(),
+            None,
+            vec![],
+            None,
+        )
+        .expect("follow-up");
+    let follow_up = kernel::message_token_count(&next);
+    let pending = case
+        .store
+        .get_token_budget(&case.conversation)
+        .expect("budget with a trailing message");
+    assert_eq!(pending.total_context_tokens, 4020 + follow_up);
+
+    let path = case
+        .store
+        .get_active_path(&case.conversation)
+        .expect("active path");
+    let segment = case
+        .store
+        .save_compaction_segment(&kernel::CompactionSegment {
+            id: String::new(),
+            conversation_id: case.conversation.clone(),
+            level: CompactionLevel::Summary,
+            start_message_id: path[0].id.clone(),
+            end_message_id: path[1].id.clone(),
+            message_count: 2,
+            original_tokens: 40,
+            compacted_tokens: 10,
+            saved_tokens: 30,
+            summary_text: "Asked a short question; got a measured answer.".into(),
+            restored: false,
+            created_at: String::new(),
+        })
+        .expect("compaction");
+    case.store
+        .set_compaction_segment_restored(&case.conversation, &segment.id, true)
+        .expect("restore");
+    let after = case
+        .store
+        .get_token_budget(&case.conversation)
+        .expect("budget after compaction");
+    assert_eq!(
+        (after.reported_context_tokens, after.total_context_tokens),
+        (None, after.raw_total()),
+        "usage from before the compaction no longer counts; the whole path is estimated"
+    );
+    assert_eq!(pending.reported_context_tokens, Some(4020));
+    let reply = case
+        .store
+        .get_message_node(&result.message_id)
+        .expect("reply")
+        .token_usage
+        .expect("reply usage");
+    assert_eq!(
+        (reply.cached_tokens, reply.reasoning_tokens),
+        (Some(3072), Some(7)),
+        "cached and reasoning tokens reach the stored reply"
+    );
+}
+
+/// CTX-ACCT-01: a reply continued after the output limit took two requests, each resending the
+/// whole context. The context count is the last request's own usage (pi `calculateContextTokens`
+/// reads one request), not the two requests' usage added together.
+#[tokio::test]
+async fn a_continued_reply_counts_the_context_of_its_last_request_only() {
+    let case = CompactionCase::start(vec![
+        Reply::OutputLimited("First half"),
+        Reply::ContinuationWithUsage(" and the second half."),
+    ])
+    .await;
+    let request = crate::tests::message_request(&case.conversation, "Write a long answer");
+    let (_, work) = case
+        .runner
+        .prepare_send_message(&request)
+        .expect("prepare continued run");
+    let sink = Arc::new(RecordingSink::default());
+    let result = case
+        .runner
+        .execute_run(work, sink.clone())
+        .await
+        .expect("run");
+    assert_eq!(
+        result.usage.expect("run usage").prompt_tokens,
+        Some(8035),
+        "the run's usage still adds up both requests"
+    );
+    let done = sink
+        .events()
+        .into_iter()
+        .find_map(|ev| match ev {
+            RunEvent::Done(done) => Some(done.budget),
+            _ => None,
+        })
+        .expect("live budget");
+    assert_eq!(
+        (done.reported_context_tokens, done.total_context_tokens),
+        (Some(4050), 4050),
+        "the context is what the continuation request measured"
+    );
+    let meter = sink
+        .events()
+        .into_iter()
+        .rev()
+        .find_map(|ev| match ev {
+            RunEvent::UsageUpdate(usage) => Some(usage),
+            _ => None,
+        })
+        .expect("usage meter update");
+    assert_eq!(
+        (meter.context_tokens, meter.input_tokens),
+        (Some(4050), Some(8035)),
+        "the usage meter shows the same context as the budget; its input is the run's sum"
+    );
+    assert_eq!(case.requests.await.expect("gateway requests").len(), 2);
+    let stored = case
+        .store
+        .get_token_budget(&case.conversation)
+        .expect("stored budget");
+    assert_eq!(
+        (stored.reported_context_tokens, stored.total_context_tokens),
+        (Some(4050), 4050)
+    );
 }
 
 /// GOV-045: the stored budget cannot see the compiled system prompt, so it reports the
@@ -257,8 +403,9 @@ async fn gov045_system_prompt_tokens_come_from_the_compiled_prompt_only() {
         + done.history_tokens
         + u32::try_from(done.rag_tokens).expect("rag fits");
     assert_eq!(
-        done.total_context_tokens,
-        kernel::calibrated_tokens(raw, done.calibration_factor)
+        (done.reported_context_tokens, done.total_context_tokens),
+        (None, raw),
+        "a reply without gateway usage leaves the total as the plain estimate"
     );
 
     let stored_after = case
@@ -312,9 +459,10 @@ async fn single_message_exceeding_window_returns_explicit_invalid_input() {
 
 #[tokio::test]
 async fn c03_compaction_failure_warns_when_fits_and_errors_when_overflows() {
-    // Case A: ~84% of the window -> fits (<100%), so M13 #4 sends main turn immediately
-    // and runs background compaction after the turn; when compaction fails, warns and creates
-    // ZERO fallback truncation segments!
+    // Case A: ~87% of the window -> past the 85% default threshold (CTX-TRIG-01), so the
+    // context is compacted before the request; the compaction fails but the context still fits
+    // (<100%), so the run warns, sends uncompacted, creates ZERO fallback truncation segments and
+    // does not try again after the run.
     let CompactionCase {
         _directory: _dir_a,
         store: store_a,
@@ -323,8 +471,8 @@ async fn c03_compaction_failure_warns_when_fits_and_errors_when_overflows() {
         requests: requests_a,
         model: model_a,
     } = CompactionCase::start(vec![
-        Reply::Text("Continued without truncation."),
         Reply::Unavailable,
+        Reply::Text("Continued without truncation."),
     ])
     .await;
 
@@ -340,7 +488,7 @@ async fn c03_compaction_failure_warns_when_fits_and_errors_when_overflows() {
             &conv_a,
             parent,
             role,
-            share(&model_a, 211),
+            share(&model_a, 218),
             &format!("t{i}"),
         ));
     }
@@ -384,12 +532,12 @@ async fn c03_compaction_failure_warns_when_fits_and_errors_when_overflows() {
     // Case B: ~115% of the window -> compaction fails AND prompt overflows (>=100%) -> explicit error!
     let a = requests_a
         .await
-        .expect("foreground and failed background requests");
+        .expect("failed compaction and foreground requests");
     assert_eq!(a.len(), 2);
-    assert!(a[1].body["instructions"]
+    assert!(a[0].body["instructions"]
         .as_str()
         .expect("compactor instructions")
-        .contains("SUMMARISE"));
+        .contains("context summarization assistant"));
     let CompactionCase {
         _directory: _dir_b,
         store: store_b,
@@ -418,18 +566,19 @@ async fn c03_compaction_failure_warns_when_fits_and_errors_when_overflows() {
     let cfg_b = store_b.get_config().expect("cfg");
     let view_b = store_b.get_tree_view(&conv_b).expect("view");
     let (_tx, mut cancel_rx) = watch::channel(false);
-    let err_b = maybe_compact_context(
+    let err_b = compact_context(
         store_b.as_ref(),
         runner_b.model_client.as_ref(),
         &cfg_b,
+        &crate::tools::registry::SUMMARY_FILE_TOOLS,
         "",
         &conv_b,
-        None,
         &view_b.active_path,
         0,
         model.context_window.expect("published window"),
-        1.0,
         false,
+        0,
+        &crate::context::UnsentRunItems::default(),
         &mut cancel_rx,
     )
     .await
@@ -442,8 +591,12 @@ async fn c03_compaction_failure_warns_when_fits_and_errors_when_overflows() {
 #[tokio::test]
 async fn t07_model_backed_compaction_and_lossless_segment_restore() {
     let CompactionCase { _directory: _dir, store, runner, conversation: conv_id, model, requests } =
-        CompactionCase::start(vec![Reply::Text("Proceeding with compacted context."),
-            Reply::Text("## Goal & Constraints\n- Migrate SQLite schema.\n## Confirmed Facts\n- v005 landed.\n## Key State / Refs\n- ref_123")]).await;
+        CompactionCase::start(vec![
+            Reply::Text("## Goal\n- Migrate SQLite schema.\n## Confirmed Facts\n- v005 landed.\n## Key State / Refs\n- ref_123"),
+            // CTX-SUM-01: the newest 20,000 tokens end inside the msg4/msg5 turn, so msg4 is
+            // summarised as that turn's start in a second request (pi split turn).
+            Reply::Text("## Original Request\n- msg4."),
+            Reply::Text("Proceeding with compacted context.")]).await;
 
     let mut parent = None;
     for i in 0..6 {
@@ -481,14 +634,14 @@ async fn t07_model_backed_compaction_and_lossless_segment_restore() {
     let outcome = runner
         .execute_run(prepared, Arc::new(RecordingSink::default()))
         .await
-        .expect("run with deferred post-turn auto-compaction");
+        .expect("run compacting past the threshold before its request");
     assert_eq!(outcome.content, "Proceeding with compacted context.");
     wait_for_post_turn_compaction(&runner.compacting_conversations, &conv_id).await;
 
     let segments = store.list_compaction_segments(&conv_id).expect("segments");
     assert_eq!(segments.len(), 1);
-    // At Terra's published window the summarised span exceeds 200k tokens, so it is a deep summary.
-    assert_eq!(segments[0].level, CompactionLevel::DeepSummary);
+    // CTX-DEAD-01: every model summary is one level, however large the summarised span.
+    assert_eq!(segments[0].level, CompactionLevel::Summary);
     assert!(
         segments[0].saved_tokens as usize > share(&model, 390),
         "saved {}",
@@ -521,13 +674,12 @@ async fn t07_model_backed_compaction_and_lossless_segment_restore() {
     let compiled = compile_prompt_with_segments(&PromptCompileInput {
         config: &cfg,
         preset: None,
-        rolling_summary: None,
         active_path: &restored_view.active_path,
         segments: &restored_segments,
         rag_docs: &[],
         stored_outputs_count: 0,
         context_window: observed_window,
-        calibration_factor: 1.0,
+        reported: &[],
         window_is_estimated: false,
         enable_thinking: false,
         enable_browser: false,
@@ -543,16 +695,17 @@ async fn t07_model_backed_compaction_and_lossless_segment_restore() {
     assert_eq!(
         requests
             .await
-            .expect("foreground and compaction requests")
+            .expect("compaction and foreground requests")
             .len(),
-        2
+        3
     );
 }
 
 #[tokio::test]
-async fn m13_sync_compaction_emits_compacting_status_only_on_overflow() {
-    // 5 turns of 22.6% = 113% of the published window (overflows >= 100%): MUST compact synchronously
-    // BEFORE the main chat turn and emit CompilingPrompt with detail "正在整理上下文".
+async fn compaction_before_the_request_emits_the_compacting_status_past_the_window() {
+    // 5 turns of 22.6% = 113% of the published window, past the threshold (CTX-TRIG-01: any
+    // crossing, not only an overflow): compacts BEFORE the main chat turn and emits
+    // CompilingPrompt with detail "正在整理上下文".
     let CompactionCase {
         _directory: _dir,
         store,
@@ -561,8 +714,8 @@ async fn m13_sync_compaction_emits_compacting_status_only_on_overflow() {
         requests,
         model,
     } = CompactionCase::start(vec![
-        Reply::Text("## Summary\n- Compacted overflow turns."),
-        Reply::Text("Main reply after sync overflow compaction."),
+        Reply::Text("## Goal\n- Compacted overflow turns."),
+        Reply::WithUsage("Main reply after sync overflow compaction."),
     ])
     .await;
 
@@ -613,30 +766,43 @@ async fn m13_sync_compaction_emits_compacting_status_only_on_overflow() {
             ev,
             RunEvent::Phase(p) if p.detail.as_deref() == Some(COMPACTING_STATUS_DETAIL)
         )),
-        "M13 #4: synchronous overflow compaction must emit '正在整理上下文' phase detail"
+        "compaction before the request must emit '正在整理上下文' phase detail"
     );
     let segments = store.list_compaction_segments(&conv_id).expect("segments");
     assert_eq!(segments.len(), 1);
+    // CTX-ACCT-01: the run's own compaction precedes the compiled prompt, so the reply's usage
+    // measured the compacted context and anchors the count.
+    assert_eq!(
+        store
+            .get_token_budget(&conv_id)
+            .expect("stored budget")
+            .reported_context_tokens,
+        Some(4020)
+    );
     let calls = requests.await.expect("compaction then foreground request");
     assert_eq!(calls.len(), 2);
     assert!(calls[0].body["instructions"]
         .as_str()
         .expect("compactor instructions")
-        .contains("SUMMARISE"));
+        .contains("context summarization assistant"));
 }
 
 /// Stage 4 acceptance benchmark: Terra's published 1,050,000-token window loaded with
 /// ~90% of it in history against a local gateway speaking the real protocol.
 /// Verifies:
 /// 1. O(N) incremental turn budget computation using persisted `MessageNode.token_count`.
-/// 2. Single Level-3 model-backed compaction drops utilization from >80% to <50%.
+/// 2. One model summary before the request, past the 85% threshold, keeps only the newest
+///    20,000 tokens verbatim and drops utilization below 50%.
 /// 3. The subsequent main chat request sends the compacted summary instead of the ~900k raw turns.
 #[tokio::test]
 async fn benchmark_1m_window_900k_tokens_single_compaction_drops_below_50_pct() {
     let CompactionCase { _directory: _dir, store, runner, conversation: conv_id, model, requests } =
         CompactionCase::start(vec![
-            Reply::Text("Turn 1 completed immediately at 90% utilization."),
-            Reply::Text("## Goal & Constraints\n- Complete the 1M-token architecture audit.\n## Confirmed Facts\n- Verified earlier turns.\n## Key State / Refs\n- audit_ref_001"),
+            Reply::Text("## Goal\n- Complete the 1M-token architecture audit.\n## Confirmed Facts\n- Verified earlier turns.\n## Key State / Refs\n- audit_ref_001"),
+            // CTX-SUM-01: the cut keeps the turn_17 reply, so turn_16 is summarised as its turn's
+            // start in a second request (pi split turn).
+            Reply::Text("## Original Request\n- turn_16."),
+            Reply::Text("Turn 1 completed after compacting at 90% utilization."),
             Reply::Text("1M-token benchmark turn completed cleanly after single compaction."),
         ]).await;
     let observed_window = model.context_window.expect("Terra's published window");
@@ -696,10 +862,10 @@ async fn benchmark_1m_window_900k_tokens_single_compaction_drops_below_50_pct() 
     let outcome_1 = runner
         .execute_run(prepared, Arc::new(RecordingSink::default()))
         .await
-        .expect("1M-token turn 1 at 90% should send immediately and schedule post-turn compaction");
+        .expect("1M-token turn 1 at 90% compacts past the 85% threshold, then sends");
     assert_eq!(
         outcome_1.content,
-        "Turn 1 completed immediately at 90% utilization."
+        "Turn 1 completed after compacting at 90% utilization."
     );
     wait_for_post_turn_compaction(&runner.compacting_conversations, &conv_id).await;
 
@@ -749,23 +915,26 @@ async fn benchmark_1m_window_900k_tokens_single_compaction_drops_below_50_pct() 
         .collect();
     assert_eq!(
         reqs.len(),
-        3,
-        "expected Turn 1 main + post-turn compaction + Turn 2 compacted main"
+        4,
+        "expected compaction (history + split turn) + Turn 1 compacted main + Turn 2 compacted main"
     );
-    assert!(reqs[1].contains("SUMMARISE AN EARLIER PART OF A CONVERSATION"));
-    assert!(reqs[1].contains("<untrusted_history>"));
+    assert!(reqs[0].contains("You are a context summarization assistant."));
+    assert!(reqs[0].contains("<conversation>"));
+    assert!(reqs[1].contains("## Original Request") && reqs[1].contains("[turn_16]"));
     assert!(reqs[2].contains("COMPACTED CONTEXT SUMMARY"));
+    assert!(!reqs[2].contains("[turn_00]"));
+    assert!(reqs[3].contains("COMPACTED CONTEXT SUMMARY"));
     assert!(
-        !reqs[2].contains("[turn_00]"),
+        !reqs[3].contains("[turn_00]"),
         "compacted older turn [turn_00] must be replaced by summary"
     );
     assert!(
-        reqs[2].contains("[turn_17]"),
+        reqs[3].contains("[turn_17]"),
         "recent uncompacted turn [turn_17] must remain verbatim"
     );
     assert!(
-        reqs[2].len() < share(&model, 500) * 4 + 100_000,
+        reqs[3].len() < share(&model, 500) * 4 + 100_000,
         "post-compaction main turn payload (<50% of the window, ~4 bytes per token) was {} bytes",
-        reqs[2].len()
+        reqs[3].len()
     );
 }

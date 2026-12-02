@@ -37,7 +37,13 @@ mod v030_model_directory;
 mod v032_ssh_remote_dir;
 mod v040_conversation_ssh_host;
 mod v043_group_bots;
-mod v049_schedule_versions;
+mod v044_drop_rolling_summary;
+mod v045_run_request_usage;
+mod v047_run_items;
+mod v048_delete_seed_skills;
+mod v049_request_cache_key;
+mod v050_compaction_settings;
+mod v052_schedule_versions;
 
 pub struct Migration {
     pub version: u32,
@@ -212,15 +218,46 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "group_bots",
         apply: v043_group_bots::apply,
     },
-    // v044-v047 are reserved for P1 and v048 for SEED-SKILLS-DEL-01 (reservation table).
+    Migration {
+        version: 44,
+        name: "drop_rolling_summary",
+        apply: v044_drop_rolling_summary::apply,
+    },
+    Migration {
+        version: 45,
+        name: "run_request_usage",
+        apply: v045_run_request_usage::apply,
+    },
+    // v046 is reserved for pi's context_edit (P4, mute moved onto it).
+    Migration {
+        version: 47,
+        name: "run_items",
+        apply: v047_run_items::apply,
+    },
+    Migration {
+        version: 48,
+        name: "delete_seed_skills",
+        apply: v048_delete_seed_skills::apply,
+    },
     Migration {
         version: 49,
+        name: "request_cache_key",
+        apply: v049_request_cache_key::apply,
+    },
+    Migration {
+        version: 50,
+        name: "compaction_settings",
+        apply: v050_compaction_settings::apply,
+    },
+    // v051 is reserved for NC-CL account (balance drop: drop_balance_usd), merged separately.
+    Migration {
+        version: 52,
         name: "schedule_versions",
-        apply: v049_schedule_versions::apply,
+        apply: v052_schedule_versions::apply,
     },
 ];
 
-pub const LATEST_SCHEMA_VERSION: u32 = 49;
+pub const LATEST_SCHEMA_VERSION: u32 = 52;
 
 /// Ensures `schema_migrations` exists and applies every migration whose version is not yet
 /// recorded, in ascending version order, each in its own transaction (PAR-02). A migration

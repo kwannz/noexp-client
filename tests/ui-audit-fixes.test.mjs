@@ -32,7 +32,7 @@ const ui = await bundleHarness(outDir, "audit", [
   'export { appendTerminalChunk, applyBackgroundTerminalTask } from "@/features/terminal/store";',
   'export { AskBanner, deriveSessionCommandPrefix } from "@/features/ask/AskBanner";',
   'export { isLocalTerminalApproval, filterVisibleActionPreviews, formatAskWhyAsked } from "@/features/ask/askModel";',
-  'export { resolveQuickSkillDisplayTitle, QuickSkillPicker } from "@/features/chat/QuickSkillPicker";',
+  'export { QuickSkillPicker } from "@/features/chat/QuickSkillPicker";',
   'export { BrowserPane } from "@/features/browser/BrowserPane";',
   'export { LiveStudioPane } from "@/features/preview/LiveStudioPane";',
   'export { Sidebar } from "@/features/sidebar/Sidebar";',
@@ -273,14 +273,12 @@ test("[UI-Audit-5] drawer errors use a centered toast and approval feedback is l
   }
 });
 
-test("[UI-Audit-6] the skill trigger localizes built-ins, sidebars are inert only while closed, and favicon assets carry the cursor artwork", async () => {
+test("[UI-Audit-6] the skill trigger shows the saved title, sidebars are inert only while closed, and favicon assets carry the cursor artwork", async () => {
   const skill = {
-    id: "code-review", title: "Code Review", subtitle: "Review changes", icon: "code", systemPrompt: "",
+    id: "skill-review", title: "Release Review", subtitle: "Review changes", icon: "code", systemPrompt: "",
     enabledTools: [], defaultModel: "", category: "programming", tags: [], version: "1",
     allowedTools: [], checklist: [], usageCount: 0, updatedAt: "2026-01-02T10:00:00Z",
   };
-  const t = ui.createTranslator("zh-CN");
-  assert.equal(ui.resolveQuickSkillDisplayTitle(skill, t), t("preset.code-review.title"));
   assert.ok(render(ui.QuickSkillPicker, { presets: [skill], onApplySkill: noop }).includes('data-testid="composer-skill-trigger"'));
   for (const isOverlay of [false, true]) {
     const open = render(ui.Sidebar, { ...sidebarProps, isOverlay, open: true }).match(/^<[^>]+>/)[0];
@@ -364,7 +362,7 @@ test("[UI-Audit-9] the System budget command selects its real drawer, pending ap
   layout.closeAllOverlays();
   const conversation = {
     id: "chat-1", title: "Working directory", activeModel: model.id, skillId: null, rootMessageId: null,
-    rollingSummary: null, browserControlState: "idle", tags: [], permissionMode: "collaborate",
+    browserControlState: "idle", tags: [], permissionMode: "collaborate",
     reasoningEffort: "default", workspaceRoot: "/tmp/workspace", worktreePath: null, worktreeBranch: null,
     createdAt: "2026-01-02T10:00:00Z", updatedAt: "2026-01-02T10:00:00Z",
   };

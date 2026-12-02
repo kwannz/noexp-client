@@ -1,3 +1,7 @@
+//! Portions ported from pi-mono (https://github.com/badlogic/pi-mono), Copyright (c) 2026 Earendil Inc., MIT License.
+//! (`prompt_cache_key` and its 64-character clamp follow `buildParams` in
+//! `packages/ai/src/api/openai-responses.ts` and `packages/ai/src/api/openai-prompt-cache.ts`.)
+
 use kernel::{ModelStreamRequest, ReasoningEffort};
 use serde::Serialize;
 use serde_json::Value;
@@ -16,6 +20,8 @@ pub(super) struct CreateResponse {
     reasoning: Option<Reasoning>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) previous_response_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    prompt_cache_key: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -23,9 +29,22 @@ struct Reasoning {
     effort: ReasoningEffort,
 }
 
-impl From<&ModelStreamRequest<'_>> for CreateResponse {
-    fn from(request: &ModelStreamRequest<'_>) -> Self {
+/// pi `OPENAI_PROMPT_CACHE_KEY_MAX_LENGTH`: OpenAI refuses a longer `prompt_cache_key`.
+const PROMPT_CACHE_KEY_MAX_CHARS: usize = 64;
+
+/// pi `clampOpenAIPromptCacheKey`: the key cut to its first 64 characters.
+fn clamp_prompt_cache_key(key: &str) -> String {
+    key.chars().take(PROMPT_CACHE_KEY_MAX_CHARS).collect()
+}
+
+impl CreateResponse {
+    /// The request body; `send_cache_key` is false once the gateway has refused the key.
+    pub(super) fn new(request: &ModelStreamRequest<'_>, send_cache_key: bool) -> Self {
         Self {
+            prompt_cache_key: request
+                .prompt_cache_key
+                .filter(|_| send_cache_key)
+                .map(clamp_prompt_cache_key),
             model: request.model.to_owned(),
             store: false,
             include: ["reasoning.encrypted_content"],

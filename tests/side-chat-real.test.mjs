@@ -69,8 +69,13 @@ test("[SIDE-01] two chat panes keep their drafts and runs, queue an explicit ret
       "```html\n<!doctype html><html><body><h1>Side preview</h1><script>throw new Error('Scoped preview failure')</script></body></html>\n```",
     ] });
     gateway.on("side-result", { chunks: ["Selected side result."] });
-    const [installedSkill] = await client.command("list_skills");
-    assert.ok(installedSkill);
+    // The app ships no skills (SEED-SKILLS-DEL-01); the user saves the one this flow names.
+    const installedSkill = await client.command("save_skill", { skill: {
+      id: "", title: "Side acceptance skill", subtitle: "", icon: "", systemPrompt: "Answer briefly.",
+      enabledTools: [], defaultModel: BENCH_MODEL, category: "general", tags: [], version: "",
+      recommendedRole: null, allowedTools: [], checklist: [], usageCount: 0, updatedAt: "",
+    } });
+    assert.ok(installedSkill.id);
     const quotedPartial = `Side partial @builder @skill:${installedSkill.id} stays literal`;
     gateway.on("side-stop", { chunks: [quotedPartial, " should stop"], stallAfter: 1 });
     browser = await startTestChromium(executable, path.join(dir, "chromium"));

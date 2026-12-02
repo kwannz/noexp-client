@@ -153,13 +153,24 @@ impl AppContext {
             .update_conversation_skill(conversation_id, skill_id)
     }
 
+    /// The one command behind `/compact [instructions]` in the Composer and the compact button
+    /// (CTX-UX-01); `compaction:start` / `compaction:end`, and the runs of messages queued
+    /// meanwhile, go to `sink`.
     pub async fn compact_conversation(
         &self,
         conversation_id: &str,
+        instructions: Option<&str>,
+        sink: Arc<dyn EventSink>,
     ) -> AppResult<ConversationTreeView> {
         self.runner
-            .compact_conversation_with_model(conversation_id)
+            .compact_conversation_with_model(conversation_id, instructions, sink)
             .await
+    }
+
+    /// Stops the conversation's compaction by hand or after a run (CTX-UX-01); `false` when
+    /// none is running.
+    pub fn cancel_compaction(&self, conversation_id: &str) -> bool {
+        self.runner.cancel_compaction(conversation_id)
     }
 
     pub async fn delete_conversation(&self, conversation_id: &str) -> AppResult<bool> {

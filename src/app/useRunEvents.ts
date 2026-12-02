@@ -14,7 +14,7 @@ import type {
 } from "@/core/bindings";
 import { isUserApprovalDecline, type ShowToast } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
-import type { RunSequenceGap } from "@/core/runStore";
+import { getActiveRunIdForConversation, type RunSequenceGap } from "@/core/runStore";
 import { ipc } from "@/core/transport";
 import { extractLatestPreviewableArtifact } from "@/core/markdown";
 import { createAttemptRollbackTracker } from "@/app/attemptRollback";
@@ -25,6 +25,7 @@ import { useSshStore } from "@/features/ssh/store";
 import { useGroupStore } from "@/features/chat/groupStore";
 import { createRunStreamCoordinator, type RunStreamCoordinatorOptions } from "@/app/runStreamBuffer";
 import { logWarn } from "@/core/log";
+import { automaticCompactionEndEffects, useCompactionStore } from "@/core/compaction";
 
 const PREVIEW_AUTO_OPEN_MIN_WIDTH = 1024;
 
@@ -287,6 +288,14 @@ export function useRunEvents({
         ipc.listen("run:usage", handleUsageEvent),
         ipc.listen("run:done", handleDoneEvent),
         ipc.listen("run:error", handleErrorEvent),
+        ipc.listen("compaction:start", (ev) => useCompactionStore.getState().start(ev)),
+        ipc.listen("compaction:end", (ev) => {
+          useCompactionStore.getState().end(ev);
+          const runStreaming = !!ev.runId && getActiveRunIdForConversation(ev.conversationId) === ev.runId;
+          const { toast, resync } = automaticCompactionEndEffects(ev, runStreaming);
+          if (resync) resyncTreeForConversation(ev.conversationId, "compaction ended");
+          if (toast) showToastRef.current(tRef.current(toast.key, toast.params));
+        }),
       ipc.listen("group:round", (round) => {
         useGroupStore.getState().finishRound(round);
         resyncTreeForConversation(round.conversationId, "group round finished");

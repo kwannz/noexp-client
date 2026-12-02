@@ -16,12 +16,25 @@ pub(crate) fn is_browser_tool_enabled(preset: Option<&Skill>, enable_browser: bo
     })
 }
 
+/// The Responses input of a compiled prompt: each message, after the run items its reply sends
+/// again (CTX-ITEMS-01). A reply with no text of its own sends only those items.
 pub(crate) fn response_input(compiled: &CompiledPrompt) -> Vec<Value> {
-    compiled
-        .messages
-        .iter()
-        .map(|message| response_message(&message.role, &message.content, &message.attachments))
-        .collect()
+    let mut input = Vec::with_capacity(compiled.messages.len());
+    for message in &compiled.messages {
+        input.extend(message.replay.iter().cloned());
+        if !message.replay.is_empty()
+            && message.content.trim().is_empty()
+            && message.attachments.is_empty()
+        {
+            continue;
+        }
+        input.push(response_message(
+            &message.role,
+            &message.content,
+            &message.attachments,
+        ));
+    }
+    input
 }
 
 pub(crate) fn response_message(role: &str, text: &str, attachments: &[Attachment]) -> Value {
@@ -44,6 +57,8 @@ pub(crate) fn reported_token_usage(reported: GatewayReportedUsage) -> Option<Tok
     }
     Some(TokenUsage {
         prompt_tokens: reported.prompt_tokens,
+        cached_tokens: reported.cached_tokens,
+        reasoning_tokens: reported.reasoning_tokens,
         completion_tokens: reported.completion_tokens,
         total_tokens: reported.total_tokens,
         cost_usd: None,

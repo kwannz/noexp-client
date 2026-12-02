@@ -40,8 +40,8 @@ test("[CREAO-03] only a slash that starts a line opens the menu, and choosing co
   assert.deepEqual(helpers.findComposerTrigger("Apply @thi"), { marker: "@", query: "thi", start: 6, end: 10 });
 
   const brief = skill("local-123", "Release brief", ["handoff"]);
-  for (const word of ["local-123", "HANDOFF", "release", "notes", "交接"]) {
-    assert.equal(helpers.matchesSkillQuery(brief, word, ["交接简报"]), true, word);
+  for (const word of ["local-123", "HANDOFF", "release", "notes"]) {
+    assert.equal(helpers.matchesSkillQuery(brief, word), true, word);
   }
   assert.equal(helpers.matchesSkillQuery(brief, "nonexistent"), false);
   assert.equal(helpers.matchesSkillQuery(brief, "  "), true, "an empty query lists every skill");

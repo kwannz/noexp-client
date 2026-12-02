@@ -295,13 +295,9 @@ test("[Goal-1B] Feedback redacted diagnostics preview, Monitor KPIs & hotspot fo
     "temporary goalP1Keys.ts must be deleted after the per-feature catalog split",
   );
 
-  // The context budget names its rolling summary on purpose; these three keys were never
-  // part of the scanned set before the catalog split (HOTSPOT-I18N-01).
-  const rollingSummaryKeys = new Set(["budget.layer.summary", "budget.rollingSummary", "toast.historyCompacted"]);
   const forbidden = /\b(harness|HITL|offload|Prism|RAG|rolling summary)\b/i;
   for (const loc of ["en", "zh-CN", "zh-TW"]) {
     for (const [k, v] of Object.entries(dicts[loc])) {
-      if (rollingSummaryKeys.has(k)) continue;
       assert.doesNotMatch(
         v,
         forbidden,

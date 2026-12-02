@@ -31,7 +31,7 @@ pub(crate) fn read_reasoning_effort(
 }
 
 const CONVERSATION_COLUMNS: &str = "c.id, c.title, c.active_model, c.preset_id,
-    c.root_message_id, c.rolling_summary, c.browser_profile_id, c.browser_control_state,
+    c.root_message_id, c.browser_profile_id, c.browser_control_state,
     c.tags_json, c.permission_mode, c.reasoning_effort,
     CASE WHEN w.workspace_creation_pending = 0 AND w.workspace_creation_token IS NULL THEN w.workspace_root END,
     c.worktree_path, c.worktree_branch, c.created_at, c.updated_at, c.browser_space_id,
@@ -109,7 +109,6 @@ impl SqliteStore {
             active_model: resolved_model,
             skill_id: preset.map(|p| p.id),
             root_message_id: None,
-            rolling_summary: None,
             parent_conversation_id: None,
             fork_message_id: None,
             context_end_message_id: None,
@@ -192,7 +191,6 @@ impl SqliteStore {
         title: Option<&str>,
         active_model: Option<&str>,
         preset_id: Option<Option<&str>>,
-        rolling_summary: Option<Option<&str>>,
     ) -> AppResult<Conversation> {
         let mut conv = self.get_conversation(conversation_id)?;
         if let Some(t) = title {
@@ -210,9 +208,6 @@ impl SqliteStore {
         if let Some(p) = preset_id {
             conv.skill_id = p.map(ToString::to_string);
         }
-        if let Some(s) = rolling_summary {
-            conv.rolling_summary = s.map(ToString::to_string);
-        }
         conv.updated_at = Utc::now().to_rfc3339();
 
         let conn = self.lock_conn()?;
@@ -221,14 +216,12 @@ impl SqliteStore {
              SET title = ?1,
                  active_model = ?2,
                  preset_id = ?3,
-                 rolling_summary = ?4,
-                 updated_at = ?5
-             WHERE id = ?6",
+                 updated_at = ?4
+             WHERE id = ?5",
             params![
                 conv.title,
                 conv.active_model,
                 conv.skill_id,
-                conv.rolling_summary,
                 conv.updated_at,
                 conv.id,
             ],
@@ -254,7 +247,7 @@ impl SqliteStore {
                 "Conversation title cannot exceed {MAX_CONVERSATION_TITLE_CHARS} characters"
             )));
         }
-        self.update_conversation_meta(conversation_id, Some(clean), None, None, None)
+        self.update_conversation_meta(conversation_id, Some(clean), None, None)
     }
 
     pub fn update_conversation_model(
@@ -264,7 +257,7 @@ impl SqliteStore {
     ) -> AppResult<Conversation> {
         let clean = model.trim();
         self.require_offered_model(clean)?;
-        self.update_conversation_meta(conversation_id, None, Some(clean), None, None)
+        self.update_conversation_meta(conversation_id, None, Some(clean), None)
     }
 
     pub fn update_conversation_skill(
@@ -278,7 +271,7 @@ impl SqliteStore {
                 return Err(AppError::NotFound(format!("Preset not found: {pid}")));
             }
         }
-        self.update_conversation_meta(conversation_id, None, None, Some(normalized), None)
+        self.update_conversation_meta(conversation_id, None, None, Some(normalized))
     }
 
     pub fn update_conversation_reasoning_effort(
@@ -365,9 +358,9 @@ impl SqliteStore {
 }
 
 fn row_to_conversation(row: &Row<'_>) -> rusqlite::Result<Conversation> {
-    let state_raw: String = row.get(7)?;
-    let tags_raw: String = row.get(8)?;
-    let perm_raw: String = row.get(9)?;
+    let state_raw: String = row.get(6)?;
+    let tags_raw: String = row.get(7)?;
+    let perm_raw: String = row.get(8)?;
     let tags: Vec<String> = decode_or(&tags_raw, "conversations.tags_json", Vec::new);
     Ok(Conversation {
         id: row.get(0)?,
@@ -375,23 +368,22 @@ fn row_to_conversation(row: &Row<'_>) -> rusqlite::Result<Conversation> {
         active_model: row.get(2)?,
         skill_id: row.get(3)?,
         root_message_id: row.get(4)?,
-        rolling_summary: row.get(5)?,
-        browser_profile_id: row.get(6)?,
+        browser_profile_id: row.get(5)?,
         browser_control_state: parse_control_state(&state_raw),
-        browser_space_id: row.get(16)?,
-        parent_conversation_id: row.get(17)?,
-        fork_message_id: row.get(18)?,
-        context_end_message_id: row.get(19)?,
-        workspace_owner_id: row.get(20)?,
+        browser_space_id: row.get(15)?,
+        parent_conversation_id: row.get(16)?,
+        fork_message_id: row.get(17)?,
+        context_end_message_id: row.get(18)?,
+        workspace_owner_id: row.get(19)?,
         tags,
         permission_mode: parse_permission_mode(&perm_raw),
-        reasoning_effort: read_reasoning_effort(row, 10)?,
-        workspace_root: row.get(11)?,
-        worktree_path: row.get(12)?,
-        worktree_branch: row.get(13)?,
-        ssh_profile_id: row.get(21)?,
-        created_at: row.get(14)?,
-        updated_at: row.get(15)?,
+        reasoning_effort: read_reasoning_effort(row, 9)?,
+        workspace_root: row.get(10)?,
+        worktree_path: row.get(11)?,
+        worktree_branch: row.get(12)?,
+        ssh_profile_id: row.get(20)?,
+        created_at: row.get(13)?,
+        updated_at: row.get(14)?,
     })
 }
 
@@ -402,18 +394,17 @@ pub(crate) fn insert_conversation(
     tx.execute(
         "INSERT INTO conversations (
             id, title, active_model, preset_id, root_message_id,
-            rolling_summary, browser_profile_id, browser_control_state,
+            browser_profile_id, browser_control_state,
             browser_space_id, tags_json, permission_mode, reasoning_effort, workspace_root,
             worktree_path, worktree_branch, created_at, updated_at,
             parent_conversation_id, fork_message_id, context_end_message_id, workspace_owner_id, ssh_profile_id
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
         params![
             conversation.id,
             conversation.title,
             conversation.active_model,
             conversation.skill_id,
             conversation.root_message_id,
-            conversation.rolling_summary,
             conversation.browser_profile_id,
             "idle",
             conversation.browser_space_id,

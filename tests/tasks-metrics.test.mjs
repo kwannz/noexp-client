@@ -235,9 +235,6 @@ test("[Goal-3B] CHANGELOG.md, README.md, trilingual catalog parity, goalP3Keys d
     );
   }
 
-  // The context budget names its rolling summary on purpose; these three keys were never
-  // part of the scanned set before the catalog split (HOTSPOT-I18N-01).
-  const rollingSummaryKeys = new Set(["budget.layer.summary", "budget.rollingSummary", "toast.historyCompacted"]);
   const forbidden = /\b(harness|HITL|offload|Prism|RAG|rolling summary)\b/i;
   for (const [loc, dict] of [
     ["en", enExtMod.en],
@@ -245,7 +242,6 @@ test("[Goal-3B] CHANGELOG.md, README.md, trilingual catalog parity, goalP3Keys d
     ["zh-TW", zhTWExtMod.zhTW],
   ]) {
     for (const [k, v] of Object.entries(dict)) {
-      if (rollingSummaryKeys.has(k)) continue;
       assert.doesNotMatch(
         v,
         forbidden,

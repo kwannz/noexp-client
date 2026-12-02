@@ -1,7 +1,5 @@
-use std::collections::{HashMap, HashSet};
-
 use crate::context::aux_turn::{aux_turn, AUX_TURN_TIMEOUT};
-use crate::context::{calculate_token_budget_with_extras, mmr_select};
+use crate::context::mmr_select;
 use crate::prompt::project_context::PROJECT_CONTEXT_TAG;
 use crate::prompt::skill_loader::{
     format_preloaded_skills_for_prompt, format_skill_index_for_prompt,
@@ -14,9 +12,10 @@ use crate::prompt::templates::{
 };
 use crate::prompt::text_gen::{build_enhance_prompt, decode_enhanced_prompt_output};
 use kernel::{
-    estimate_message_tokens, estimate_tokens, AppError, AppResult, Attachment, CompactionLevel,
-    CompactionSegment, ErrorClass, GlobalConfig, MemorySearchHit, MessageNode, MessageRole,
-    ModelClient, PermissionMode, Skill, TokenBudget, WorkflowStage, WorkflowState,
+    effective_context, estimate_message_tokens, estimate_tokens, AppError, AppResult, Attachment,
+    BudgetLayers, CompactionSegment, ContextEntry, ErrorClass, GlobalConfig, MemorySearchHit,
+    MessageNode, MessageRole, ModelClient, PermissionMode, ReportedContext, RunItemsByMessage,
+    Skill, TokenBudget, WorkflowStage, WorkflowState,
 };
 use serde::{Deserialize, Serialize};
 
@@ -37,6 +36,9 @@ pub struct CompiledMessage {
     pub content: String,
     #[serde(default)]
     pub attachments: Vec<Attachment>,
+    /// The reply's stored function calls and tool outputs, sent just before it (CTX-ITEMS-01).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub replay: Vec<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -52,14 +54,14 @@ pub struct CompiledPrompt {
 pub struct PromptCompileInput<'a> {
     pub config: &'a GlobalConfig,
     pub preset: Option<&'a Skill>,
-    pub rolling_summary: Option<&'a str>,
     pub active_path: &'a [MessageNode],
     pub segments: &'a [CompactionSegment],
     pub rag_docs: &'a [MemorySearchHit],
     pub stored_outputs_count: usize,
     pub context_window: u32,
-    pub calibration_factor: f64,
     pub window_is_estimated: bool,
+    /// What the gateway reported for the path's replies (`Store::reported_context`).
+    pub reported: &'a [ReportedContext],
     pub enable_thinking: bool,
     pub enable_browser: bool,
     pub mode: PermissionMode,
@@ -284,13 +286,8 @@ pub(crate) struct SideReference {
 }
 
 impl SideReference {
-    pub(crate) fn local_window(
-        &self,
-        total_window: u32,
-        system_prompt: &str,
-        calibration: f64,
-    ) -> AppResult<u32> {
-        let reserved = kernel::calibrated_tokens(self.tokens, calibration);
+    pub(crate) fn local_window(&self, total_window: u32, system_prompt: &str) -> AppResult<u32> {
+        let reserved = self.tokens;
         let fixed = estimate_tokens(system_prompt);
         let local = total_window.saturating_sub(reserved);
         if self.tokens.saturating_add(fixed) >= total_window || local <= fixed {
@@ -339,6 +336,7 @@ pub(crate) fn compile_side_reference(nodes: &[MessageNode]) -> Option<SideRefere
             role: "user".into(),
             content,
             attachments,
+            replay: Vec::new(),
         },
         tokens,
     })
@@ -486,7 +484,6 @@ pub fn compile_prompt_with_skills(
     );
     compile_prompt_with_base_system(
         &base,
-        input.rolling_summary,
         None,
         input.active_path,
         input.segments,
@@ -494,14 +491,17 @@ pub fn compile_prompt_with_skills(
         input.project_context,
         input.stored_outputs_count,
         input.context_window,
-        input.calibration_factor,
         input.window_is_estimated,
+        input.reported,
+        // A sub-run's brief and a role preview are built nodes, never a stored reply with run items.
+        &RunItemsByMessage::new(),
     )
 }
 
 /// Single-pass prompt & layered `TokenBudget` compiler taking [`PromptCompileInput`] (M20 §1-2).
 /// Guarantees `<untrusted_project_context>` NEVER enters `system_prompt`, appears strictly as a
-/// `role: "user"` message after L4/L5 blocks and before history, and is counted in `TokenBudget`.
+/// `role: "user"` message after the history and before this turn's input (CTX-CACHE-01), and is
+/// counted in `TokenBudget`.
 pub fn compile_prompt_with_segments(input: &PromptCompileInput<'_>) -> CompiledPrompt {
     compile_prompt_with_skills(input, &[], &[])
 }
@@ -510,7 +510,6 @@ pub fn compile_prompt_with_segments(input: &PromptCompileInput<'_>) -> CompiledP
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn compile_prompt_with_base_system(
     base: &BaseSystemPrompt,
-    rolling_summary: Option<&str>,
     side_reference: Option<SideReference>,
     active_path: &[MessageNode],
     segments: &[CompactionSegment],
@@ -518,8 +517,9 @@ pub(crate) fn compile_prompt_with_base_system(
     project_context: Option<&str>,
     stored_outputs_count: usize,
     context_window: u32,
-    calibration_factor: f64,
     window_is_estimated: bool,
+    reported: &[ReportedContext],
+    run_items: &RunItemsByMessage,
 ) -> CompiledPrompt {
     let system_prompt = base.system_prompt.clone();
     let layer2_str = match base.layer2.as_deref() {
@@ -527,7 +527,6 @@ pub(crate) fn compile_prompt_with_base_system(
         None => "",
     };
 
-    let clean_summary = rolling_summary.map(str::trim).filter(|s| !s.is_empty());
     let project_context_msg = project_context.and_then(normalize_project_context_user_block);
     let project_context_tokens = match project_context_msg.as_deref() {
         Some(pc) => estimate_tokens(pc),
@@ -538,88 +537,25 @@ pub(crate) fn compile_prompt_with_base_system(
         None => 0,
     };
 
-    let active_segments: Vec<&CompactionSegment> =
-        segments.iter().filter(|seg| !seg.restored).collect();
-    let idx_by_id: HashMap<&str, usize> = active_path
-        .iter()
-        .enumerate()
-        .map(|(idx, node)| (node.id.as_str(), idx))
-        .collect();
-
-    let mut summarized_ids: HashSet<&str> = HashSet::new();
-    let mut summary_at_start: HashMap<usize, Vec<&CompactionSegment>> = HashMap::new();
-    let mut trimmed_by_id: HashMap<&str, &str> = HashMap::new();
-    let mut summary_segment_tokens: u32 = 0;
-    let mut trim_saved_tokens: u32 = 0;
-    let mut compacted_saved_tokens: u32 = 0;
-
-    for seg in &active_segments {
-        compacted_saved_tokens = compacted_saved_tokens.saturating_add(seg.saved_tokens);
-        let (Some(&s_idx), Some(&e_idx)) = (
-            idx_by_id.get(seg.start_message_id.as_str()),
-            idx_by_id.get(seg.end_message_id.as_str()),
-        ) else {
-            continue;
-        };
-        let (lo, hi) = if s_idx <= e_idx {
-            (s_idx, e_idx)
-        } else {
-            (e_idx, s_idx)
-        };
-        match seg.level {
-            CompactionLevel::ToolOutputTrim => {
-                trim_saved_tokens = trim_saved_tokens.saturating_add(seg.saved_tokens);
-                for node in &active_path[lo..=hi] {
-                    trimmed_by_id.insert(node.id.as_str(), seg.summary_text.as_str());
-                }
-            }
-            CompactionLevel::SegmentSummary | CompactionLevel::DeepSummary => {
-                summary_segment_tokens =
-                    summary_segment_tokens.saturating_add(seg.compacted_tokens);
-                summary_at_start.entry(lo).or_default().push(*seg);
-                for node in &active_path[lo..=hi] {
-                    summarized_ids.insert(node.id.as_str());
-                }
-            }
-        }
-    }
-
-    let effective_nodes: Vec<MessageNode> = active_path
-        .iter()
-        .filter(|node| !summarized_ids.contains(node.id.as_str()))
-        .cloned()
-        .collect();
-
-    let mut budget = calculate_token_budget_with_extras(
-        &base.layer1,
-        layer2_str,
-        base.layer3.as_deref(),
-        clean_summary,
-        &effective_nodes,
-        context_window,
-        0,
+    let context = effective_context(active_path, segments);
+    let mut budget = context.budget(BudgetLayers {
+        system_protocol_tokens: estimate_tokens(&base.layer1),
+        global_rules_tokens: estimate_tokens(layer2_str),
+        skill_tokens: base
+            .layer3
+            .as_deref()
+            .map_or(0, estimate_tokens)
+            .saturating_add(workspace_skills_tokens),
         stored_outputs_count,
-    );
-    budget.history_tokens = budget.history_tokens.saturating_sub(trim_saved_tokens);
+        context_window,
+        window_is_estimated,
+        reported,
+    });
     if let Some(reference) = &side_reference {
         budget.history_tokens = budget.history_tokens.saturating_add(reference.tokens);
     }
-    budget.skill_tokens = budget.skill_tokens.saturating_add(workspace_skills_tokens);
-    budget.summary_tokens = budget
-        .summary_tokens
-        .saturating_add(summary_segment_tokens)
-        .saturating_add(project_context_tokens);
-    budget.compacted_saved_tokens = compacted_saved_tokens;
-    budget.active_compactions_count = active_segments.len() as u32;
-    budget.calibration_factor = calibration_factor;
-    budget.window_is_estimated = window_is_estimated;
-
-    let base_total_with_segments = budget
-        .system_protocol_tokens
-        .saturating_add(budget.global_rules_tokens)
-        .saturating_add(budget.skill_tokens)
-        .saturating_add(budget.summary_tokens)
-        .saturating_add(budget.history_tokens);
+    budget.summary_tokens = budget.summary_tokens.saturating_add(project_context_tokens);
+    let base_total_with_segments = budget.raw_total();
 
     let remaining_window = context_window.saturating_sub(base_total_with_segments);
     let rag_budget_tokens = if context_window > RAG_GENERATION_RESERVE_TOKENS * 2 {
@@ -628,17 +564,12 @@ pub(crate) fn compile_prompt_with_base_system(
         (remaining_window / 2) as usize
     };
 
-    // L4 (rolling summary), L5 (recalled memory), L4 project context, and compacted segments
+    // L5 (recalled memory), L4 project context, and compacted segments
     // MUST NEVER be emitted as `role: "system"` (Section 6.4 / S-08 / M20 §1).
-    let mut messages: Vec<CompiledMessage> = Vec::new();
-    if let Some(summary) = clean_summary {
-        let body = format!("[LAYER 4: ROLLING CONTEXT SUMMARY]\n{summary}");
-        messages.push(CompiledMessage {
-            role: "user".to_string(),
-            content: wrap_untrusted_block("untrusted_summary", r#"kind="rolling""#, &body),
-            attachments: Vec::new(),
-        });
-    }
+    // CTX-CACHE-01: recalled memory, project context and workspace skills change from turn to
+    // turn, so they go after the history, just before this turn's input. The earlier history
+    // then keeps the same bytes from one request to the next, which a prompt cache can reuse.
+    let mut volatile: Vec<CompiledMessage> = Vec::new();
 
     let mut rag_tokens: usize = 0;
     if !rag_docs.is_empty() && rag_budget_tokens > 0 {
@@ -646,36 +577,42 @@ pub(crate) fn compile_prompt_with_base_system(
         if !selected_rag.is_empty() {
             let rag_block = format_rag_section(&selected_rag);
             rag_tokens = estimate_tokens(&rag_block) as usize;
-            messages.push(CompiledMessage {
+            volatile.push(CompiledMessage {
                 role: "user".to_string(),
                 content: rag_block,
                 attachments: Vec::new(),
+                replay: Vec::new(),
             });
         }
     }
 
     if let Some(pc_block) = project_context_msg {
-        messages.push(CompiledMessage {
+        volatile.push(CompiledMessage {
             role: "user".to_string(),
             content: pc_block,
             attachments: Vec::new(),
+            replay: Vec::new(),
         });
     }
 
     if let Some(ref ws_skills_block) = base.untrusted_workspace_skills {
-        messages.push(CompiledMessage {
+        volatile.push(CompiledMessage {
             role: "user".to_string(),
             content: ws_skills_block.clone(),
             attachments: Vec::new(),
+            replay: Vec::new(),
         });
     }
 
+    let mut messages: Vec<CompiledMessage> = Vec::new();
     if let Some(reference) = side_reference {
         messages.push(reference.message);
     }
-    for (idx, node) in active_path.iter().enumerate() {
-        if let Some(segs) = summary_at_start.get(&idx) {
-            for seg in segs {
+    // Where this turn's input begins: after the last message that is not the user's own.
+    let mut input_start = messages.len();
+    for entry in &context.entries {
+        let node = match *entry {
+            ContextEntry::Summary(seg) => {
                 let body = format!(
                     "[LAYER 4: COMPACTED CONTEXT SUMMARY ({} messages)]\n{}",
                     seg.message_count, seg.summary_text
@@ -691,19 +628,26 @@ pub(crate) fn compile_prompt_with_base_system(
                         &body,
                     ),
                     attachments: Vec::new(),
+                    replay: Vec::new(),
                 });
+                input_start = messages.len();
+                continue;
             }
-        }
-        if summarized_ids.contains(node.id.as_str()) || node.muted_from_context {
-            continue;
-        }
-        let mut content = match trimmed_by_id.get(node.id.as_str()) {
-            Some(trimmed_text) => (*trimmed_text).to_string(),
-            None => node.content.clone(),
+            ContextEntry::Message(node) => node,
+        };
+        let mut content = node.content.clone();
+        // CTX-ITEMS-01: a reply sends its run's function calls and tool outputs again before its
+        // text (pi tool-call/tool-result entries, opencode tool parts), with orphaned calls
+        // answered (pi `transformMessages`). A group member's reply quoted to another member is
+        // a user message here and sends none.
+        let replay = match (node.role, run_items.get(&node.id)) {
+            (MessageRole::Assistant, Some(records)) => kernel::replay_run_items(records),
+            _ => Vec::new(),
         };
         if node.role == MessageRole::Assistant
             && content.trim().is_empty()
             && node.attachments.is_empty()
+            && replay.is_empty()
         {
             continue;
         }
@@ -732,18 +676,16 @@ pub(crate) fn compile_prompt_with_base_system(
             role: role.to_string(),
             content,
             attachments: node.attachments.clone(),
+            replay,
         });
+        if node.role != MessageRole::User {
+            input_start = messages.len();
+        }
     }
+    messages.splice(input_start..input_start, volatile);
 
     budget.rag_tokens = rag_tokens;
-    let rag_tokens_u32 = match u32::try_from(budget.rag_tokens) {
-        Ok(v) => v,
-        Err(_) => u32::MAX,
-    };
-    let raw_total = base_total_with_segments.saturating_add(rag_tokens_u32);
-    budget.total_context_tokens = kernel::calibrated_tokens(raw_total, calibration_factor);
-    budget.utilization_pct =
-        kernel::context_utilization_pct(budget.total_context_tokens, context_window);
+    budget.settle_total();
 
     CompiledPrompt {
         system_prompt,

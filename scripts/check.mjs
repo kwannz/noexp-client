@@ -932,7 +932,7 @@ function printReport(report) {
     rustfmt: "17. Rust workspace formatted with rustfmt: cargo fmt --all -- --check passes; cargo or rustfmt missing fails (LINT-FMT-01) [ENFORCED]",
     "port-defaults": "18. No kernel port trait method in any .rs file under crates/kernel/src (subdirectories included) has a default body that never uses self, or that returns a literal or literal-wrapped value (Ok(\"p1\".into()), format!(\"p1\"), vec![], false) in any return position (tail, any return, if/else and match arm tails); finding no trait at all fails; let-bound literals and argument-dropping delegation are not traced, review those by hand (INFRA-01, INFRA-01c) [ENFORCED]",
     "env-registry": "19. No \"NOEXP_ literal in production Rust under crates/*/src outside crates/kernel/src/env.rs (tests/, tests.rs and #[cfg(test)] modules exempt), every registry entry readable, and the README environment variable table equal to the one generated from the registry (XC-10) [ENFORCED]",
-    "tool-name-literals": "20. Built-in tool-name string literals appear only in crates/core/src/tools/registry.rs; production Rust elsewhere uses the registry's constants or descriptors (tests and comments are not scanned; the store crate's seed skills are listed as exempt) (CORE-02) [ENFORCED]",
+    "tool-name-literals": "20. Built-in tool-name string literals appear only in crates/core/src/tools/registry.rs; production Rust elsewhere uses the registry's constants or descriptors (tests and comments are not scanned; no file is exempt) (CORE-02) [ENFORCED]",
   };
 
   console.log(`=== noexp pnpm check (Stage ${report.stage}: ${report.mode}) ===\n`);
@@ -948,11 +948,6 @@ function printReport(report) {
     console.log(`[${tag}] ${title}`);
     for (const f of result.findings) {
       console.log(`  - ${f.file}:${f.line}  ${f.message}`);
-    }
-    if (Array.isArray(result.exempted) && result.exempted.length > 0) {
-      for (const ex of result.exempted) {
-        console.log(`  - [EXEMPT] ${ex.file}:${ex.line}  ${ex.message}`);
-      }
     }
     console.log("");
   }

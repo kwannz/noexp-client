@@ -4,9 +4,14 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::watch;
 
+use crate::effective_context::ReportedContext;
 use crate::error::{AppError, AppResult};
-use crate::events::{ModelStreamRequest, SshRawOutput, StreamAttemptError, StreamAttemptOutput};
+use crate::events::{
+    GatewayReportedUsage, ModelStreamRequest, PromptCacheKey, SshRawOutput, StreamAttemptError,
+    StreamAttemptOutput,
+};
 use crate::group::GroupBot;
+use crate::run_items::{RunItem, RunItemsByMessage};
 use crate::trace::RunTraceEvent;
 use crate::types::{
     Attachment, BrowserAction, BrowserControlState, BrowserExecResult, BrowserHandOffInfo,
@@ -14,10 +19,10 @@ use crate::types::{
     Conversation, ConversationCapability, ConversationPalaceMount, ConversationTreeView,
     CustomRoleConfig, FanoutSessionView, GitCheckpoint, GlobalConfig, GuardRuleException,
     HealthCheckItem, MemoryEntry, MemorySearchHit, MessageNode, MessageQueueSnapshot, MessageRole,
-    ModelCalibration, ModelSpec, PalaceConfig, PluginManifest, PluginRecord, PluginToolInfo,
-    QueuedMessage, ReasoningEffort, RunPhase, SitePermission, Skill, SshConfigAlias, SshHostConfig,
-    SshHostState, SshPortForward, StoredOutput, StructuredDiff, TerminalExecRequest,
-    TerminalExecResult, TokenBudget, TokenUsage, UserGuardRule, WorkflowState, WorkspaceStatus,
+    ModelSpec, PalaceConfig, PluginManifest, PluginRecord, PluginToolInfo, QueuedMessage,
+    ReasoningEffort, RunPhase, SitePermission, Skill, SshConfigAlias, SshHostConfig, SshHostState,
+    SshPortForward, StoredOutput, StructuredDiff, TerminalExecRequest, TerminalExecResult,
+    TokenBudget, TokenUsage, UserGuardRule, WorkflowState, WorkspaceStatus,
 };
 
 /// The persisted nonce belongs to one managed directory reservation and follows its owner.
@@ -52,7 +57,6 @@ pub trait Store: Send + Sync {
         title: Option<&str>,
         active_model: Option<&str>,
         skill_id: Option<Option<&str>>,
-        rolling_summary: Option<Option<&str>>,
     ) -> AppResult<Conversation>;
     fn update_message_content_and_usage(
         &self,
@@ -117,11 +121,36 @@ pub trait Store: Send + Sync {
     fn delete_ssh_profile(&self, profile_id: &str) -> AppResult<bool>;
     fn list_compaction_segments(&self, conversation_id: &str) -> AppResult<Vec<CompactionSegment>>;
     fn save_compaction_segment(&self, segment: &CompactionSegment) -> AppResult<CompactionSegment>;
-    fn get_model_calibration(&self, model_id: &str) -> AppResult<Option<ModelCalibration>>;
-    fn upsert_model_calibration(
+    /// The conversation's context epoch, raised by every compaction save or restore and every
+    /// mute or unmute (CTX-ACCT-01).
+    fn context_epoch(&self, conversation_id: &str) -> AppResult<i64>;
+    /// Records the gateway usage of one model request that sent `message_id`'s conversation
+    /// context (CTX-ACCT-01), stamped with `context_epoch`: the epoch of the context the request
+    /// was compiled from, not the epoch when it finished.
+    fn record_request_usage(
         &self,
-        calibration: &ModelCalibration,
-    ) -> AppResult<ModelCalibration>;
+        conversation_id: &str,
+        run_id: &str,
+        message_id: &str,
+        context_epoch: i64,
+        usage: &GatewayReportedUsage,
+        cache_key: PromptCacheKey,
+    ) -> AppResult<()>;
+    /// For each message, the context its last recorded request reported, when that request was
+    /// made in the conversation's current context epoch (no compaction, restore or mute since).
+    fn reported_context(&self, conversation_id: &str) -> AppResult<Vec<ReportedContext>>;
+    /// Stores one function call or tool output of `run_id`'s request `turn` with the reply
+    /// `message_id` (CTX-ITEMS-01), and adds its estimate to the reply's token count, so later
+    /// requests send it again and the budget counts it.
+    fn append_run_item(
+        &self,
+        message_id: &str,
+        run_id: &str,
+        turn: u32,
+        item: &RunItem,
+    ) -> AppResult<()>;
+    /// The stored run items of the given replies, in the order they were added (CTX-ITEMS-01).
+    fn run_items(&self, message_ids: &[&str]) -> AppResult<RunItemsByMessage>;
     /// Assigns the next per-run sequence in the same write as the append. The input sequence is ignored.
     fn append_run_trace(&self, event: &RunTraceEvent) -> AppResult<()>;
     fn list_run_trace(

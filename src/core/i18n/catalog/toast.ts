@@ -52,9 +52,9 @@ export const toastCatalog = {
     zhTW: "已清除技能",
   },
   "toast.historyCompacted": {
-    en: "History compacted into rolling summary",
-    zhCN: "历史对话已压缩为滚动摘要",
-    zhTW: "歷史對話已壓縮為滾動摘要",
+    en: "Earlier history compacted into a summary",
+    zhCN: "较早的对话已压缩为摘要",
+    zhTW: "較早的對話已壓縮為摘要",
   },
   "toast.threadRenamed": {
     en: "Thread renamed",
@@ -125,5 +125,50 @@ export const toastCatalog = {
     en: "Report Issue",
     zhCN: "一键反馈",
     zhTW: "一鍵回饋",
+  },
+  "toast.compactionDone": {
+    en: "Earlier turns summarized. The context is now {tokens} tokens; restore the original turns under Context Usage.",
+    zhCN: "已将较早的对话压缩为摘要，上下文现为 {tokens} 个 token；可在“上下文占用”中恢复原文。",
+    zhTW: "已將較早的對話壓縮為摘要，上下文現為 {tokens} 個 token；可在「上下文佔用」中恢復原文。",
+  },
+  "toast.compactionAutoDone": {
+    en: "The context was near its limit, so earlier turns were summarized, saving {saved} tokens. Restore them under Context Usage.",
+    zhCN: "上下文接近上限，已自动压缩较早的对话，省下 {saved} 个 token；可在“上下文占用”中恢复原文。",
+    zhTW: "上下文接近上限，已自動壓縮較早的對話，省下 {saved} 個 token；可在「上下文佔用」中恢復原文。",
+  },
+  "toast.compactionAutoDoneUnknown": {
+    en: "The context was near its limit, so earlier turns were summarized. Restore them under Context Usage.",
+    zhCN: "上下文接近上限，已自动压缩较早的对话；可在“上下文占用”中恢复原文。",
+    zhTW: "上下文接近上限，已自動壓縮較早的對話；可在「上下文佔用」中恢復原文。",
+  },
+  "toast.compactionOverflowDone": {
+    en: "A request passed the context window, so earlier turns were summarized, saving {saved} tokens. Restore them under Context Usage.",
+    zhCN: "有请求超出了上下文窗口，已自动压缩较早的对话，省下 {saved} 个 token；可在“上下文占用”中恢复原文。",
+    zhTW: "有請求超出了上下文視窗，已自動壓縮較早的對話，省下 {saved} 個 token；可在「上下文佔用」中恢復原文。",
+  },
+  "toast.compactionOverflowDoneUnknown": {
+    en: "A request passed the context window, so earlier turns were summarized. Restore them under Context Usage.",
+    zhCN: "有请求超出了上下文窗口，已自动压缩较早的对话；可在“上下文占用”中恢复原文。",
+    zhTW: "有請求超出了上下文視窗，已自動壓縮較早的對話；可在「上下文佔用」中恢復原文。",
+  },
+  "toast.compactionCancelled": {
+    en: "Compaction stopped. Nothing was changed.",
+    zhCN: "已停止压缩，对话没有改动。",
+    zhTW: "已停止壓縮，對話沒有變動。",
+  },
+  "toast.compactionNothing": {
+    en: "Nothing to compact yet: compaction always keeps the latest message.",
+    zhCN: "暂时没有可压缩的内容：压缩总会保留最新一条消息。",
+    zhTW: "暫時沒有可壓縮的內容：壓縮總會保留最新一則訊息。",
+  },
+  "toast.compactionQueued": {
+    en: "Queued. It will be sent when the compaction finishes.",
+    zhCN: "已排队，压缩结束后发送。",
+    zhTW: "已排隊，壓縮結束後傳送。",
+  },
+  "toast.compactionWaitBeforeSend": {
+    en: "The conversation is being compacted, and group conversations cannot queue messages. Wait for it to finish, or stop it, before sending.",
+    zhCN: "正在压缩对话，而群聊不能排队消息。请等压缩结束或先停止压缩，再发送。",
+    zhTW: "正在壓縮對話，而群聊不能排隊訊息。請等壓縮結束或先停止壓縮，再傳送。",
   },
 } satisfies Catalog;

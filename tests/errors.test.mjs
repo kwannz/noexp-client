@@ -41,6 +41,38 @@ test("[SIDE-01] oversized reference errors use the shared localized recovery mes
   assert.ok(view.diagnosticText.includes("140000"));
 });
 
+test("[CTX-OVF-01] context overflow codes show their own localized explanation, not the generic network one", async () => {
+  const { describeAppError } = await loadTsModule("src/core/errors/index.ts", "overflow-errors.mjs");
+  const { en } = await loadTsModule("src/core/i18n/en.ts", "overflow-i18n-en.mjs");
+  const t = (key) => en[key] ?? key;
+  const cases = [
+    ["NET-018", "user_fixable", "contextOverflow"],
+    ["CTX-019", "transient", "contextOverflowRetry"],
+    ["CTX-020", "user_fixable", "contextOverflowFailed"],
+    ["CTX-021", "transient", "contextSilentOverflow"],
+    ["CTX-022", "transient", "runItemNotSaved"],
+    ["CTX-023", "transient", "runItemsLeftOut"],
+    ["CTX-024", "transient", "compactionSummaryRefused"],
+  ];
+  for (const [code, cls, key] of cases) {
+    const view = describeAppError({ code, class: cls, message: `[${code}] gateway words`, detail: "gateway words", causes: [] }, t);
+    assert.equal(view.summary, en[`error.${key}.summary`], code);
+    assert.equal(view.nextStep, en[`error.${key}.next`], code);
+    assert.ok(view.diagnosticText.includes("gateway words"), code);
+  }
+  const network = describeAppError({ code: "NET-001", class: "transient", message: "Gateway returned HTTP 503", detail: "", causes: [] }, t);
+  assert.equal(network.summary, en["error.net.summary"]);
+});
+
+test("[CTX-CACHE-01] a refused prompt cache key says the request was resent without it", async () => {
+  const { describeAppError } = await loadTsModule("src/core/errors/index.ts", "cache-key-errors.mjs");
+  const { en } = await loadTsModule("src/core/i18n/en.ts", "cache-key-i18n-en.mjs");
+  const t = (key) => en[key] ?? key;
+  const view = describeAppError({ code: "NET-024", class: "transient", message: "[NET-024] The gateway does not support a prompt cache key.", detail: "", causes: [] }, t);
+  assert.equal(view.summary, en["error.cacheKeyRejected.summary"]);
+  assert.equal(view.nextStep, en["error.cacheKeyRejected.next"]);
+});
+
 test("[Goal-1B] parseAppError preserves sourceFile:sourceLine and modulePath across Tauri, HTTP, JSON, and Windows paths", async () => {
   const { parseAppError, describeAppError, buildFeedbackPrefill } =
     await loadTsModule("src/core/errors/index.ts", "errors.mjs");

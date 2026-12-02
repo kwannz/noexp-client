@@ -43,6 +43,7 @@ import { DesktopUpdateSettings, useDesktopUpdateEditor } from "./DesktopUpdates"
 import { PermissionsSection } from "@/features/settings/PermissionsSection";
 import { ModelRoutingSection } from "@/features/settings/ModelRoutingSection";
 import { SaveErrorNotice } from "@/features/settings/SaveErrorNotice";
+import { CompactionSection } from "@/features/settings/CompactionSection";
 
 const settingsCloseEvent = "settings:request-close";
 
@@ -91,7 +92,8 @@ export function isSettingsDraftDirty(
     JSON.stringify(draft.commandAllowPrefixes) !==
       JSON.stringify(config.commandAllowPrefixes) ||
     JSON.stringify(draft.commandDenyPrefixes) !==
-      JSON.stringify(config.commandDenyPrefixes)
+      JSON.stringify(config.commandDenyPrefixes) ||
+    JSON.stringify(draft.compaction) !== JSON.stringify(config.compaction)
   );
 }
 
@@ -139,7 +141,9 @@ export function SettingsDrawer({
   }, [open]);
   const apiKeyInputRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
+  // The drawer stays mounted while closed, so its draft outlives a Discard. Copy the saved settings
+  // in before the reopened drawer paints (a layout effect), never showing the discarded draft.
+  useLayoutEffect(() => {
     if (open && (!wasOpenRef.current || !draft) && config) {
       setDraft({ ...config });
       setShowKey(false);
@@ -658,6 +662,15 @@ export function SettingsDrawer({
             className="w-full p-3 rounded-lg bg-elevated border border-hairline text-[12.5px] leading-relaxed text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent-warm/60 resize-y transition-colors"
           />
         </div>
+
+        {/* Automatic context compaction (CTX-TRIG-01) */}
+        <CompactionSection
+          draft={draft}
+          models={models}
+          onChange={(patch) =>
+            setDraft((prev) => (prev ? { ...prev, ...patch } : prev))
+          }
+        />
 
         {/* Permissions Mode & Command Sandbox */}
         <DesktopUpdateSettings editor={updates} savingSettings={saving} />

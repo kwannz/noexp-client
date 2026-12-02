@@ -30,7 +30,6 @@ export function BudgetTool({ open, onClose }: DrawerToolProps) {
       onClose={onClose}
       conversationId={conversationId}
       budget={tree?.budget ?? null}
-      rollingSummary={tree?.conversation.rollingSummary ?? null}
       activePath={tree?.activePath ?? []}
       onToggleMute={services.toggleMute}
       onCompactHistory={services.compactHistory}

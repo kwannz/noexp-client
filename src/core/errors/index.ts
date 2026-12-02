@@ -605,6 +605,72 @@ export function resolveErrorDisplay(
       nextStep: t("error.sideContext.next"),
     };
   }
+  if (code === "NET-018") {
+    return {
+      summary: t("error.contextOverflow.summary"),
+      nextStep: t("error.contextOverflow.next"),
+    };
+  }
+  if (code === "CTX-019") {
+    return {
+      summary: t("error.contextOverflowRetry.summary"),
+      nextStep: t("error.contextOverflowRetry.next"),
+    };
+  }
+  if (code === "CTX-020") {
+    return {
+      summary: t("error.contextOverflowFailed.summary"),
+      nextStep: t("error.contextOverflowFailed.next"),
+    };
+  }
+  if (code === "NET-024") {
+    return {
+      summary: t("error.cacheKeyRejected.summary"),
+      nextStep: t("error.cacheKeyRejected.next"),
+    };
+  }
+  if (code === "CTX-022") {
+    return {
+      summary: t("error.runItemNotSaved.summary"),
+      nextStep: t("error.runItemNotSaved.next"),
+    };
+  }
+  if (code === "CTX-023") {
+    return {
+      summary: t("error.runItemsLeftOut.summary"),
+      nextStep: t("error.runItemsLeftOut.next"),
+    };
+  }
+  if (code === "CTX-025") {
+    return {
+      summary: t("error.compactionNotStopped.summary"),
+      nextStep: t("error.compactionNotStopped.next"),
+    };
+  }
+  if (code === "CTX-029") {
+    return {
+      summary: t("error.replyWhileCompacting.summary"),
+      nextStep: t("error.replyWhileCompacting.next"),
+    };
+  }
+  if (code === "CTX-026") {
+    return {
+      summary: t("error.nothingToCompact.summary"),
+      nextStep: t("error.nothingToCompact.next"),
+    };
+  }
+  if (code === "CTX-024") {
+    return {
+      summary: t("error.compactionSummaryRefused.summary"),
+      nextStep: t("error.compactionSummaryRefused.next"),
+    };
+  }
+  if (code === "CTX-021") {
+    return {
+      summary: t("error.contextSilentOverflow.summary"),
+      nextStep: t("error.contextSilentOverflow.next"),
+    };
+  }
   if (code === "CTX-013") {
     return {
       summary: t("error.sideReference.summary"),

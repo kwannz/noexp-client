@@ -232,19 +232,32 @@ fn r14b_manual_compaction_uses_terra_default_after_chat_with_explicit_effort() {
             assert_eq!(request.body["model"], DEFAULT_MODEL_ID);
             assert_eq!(request.body["reasoning"]["effort"], "xhigh");
         }
+        // CTX-SUM-01: manual compaction keeps the newest reply, so the cut falls inside the
+        // second turn: the first turn is summarised, then the second turn's request on its own.
         let summary = responses::completed(
             "resp_summary",
-            responses::message("Summary of first topic."),
+            responses::message("## Goal\n- Summary of first topic."),
         );
-        let (result, request) = timeout(Duration::from_secs(5), async {
+        let prefix = responses::completed(
+            "resp_prefix",
+            responses::message("## Original Request\n- Second topic."),
+        );
+        let (result, (request, prefix_request)) = timeout(Duration::from_secs(5), async {
             tokio::join!(
                 ctx.dispatch(
                     app::Command::CompactConversation {
-                        conversation_id: conversation.id.clone()
+                        conversation_id: conversation.id.clone(),
+                        instructions: None,
                     },
                     ctx.broadcast_sink()
                 ),
-                responses::serve(&listener, "200 OK", "text/event-stream", &summary)
+                async {
+                    let first =
+                        responses::serve(&listener, "200 OK", "text/event-stream", &summary).await;
+                    let second =
+                        responses::serve(&listener, "200 OK", "text/event-stream", &prefix).await;
+                    (first, second)
+                }
             )
         })
         .await
@@ -257,7 +270,15 @@ fn r14b_manual_compaction_uses_terra_default_after_chat_with_explicit_effort() {
             .list_compaction_segments(&conversation.id)
             .expect("persisted compaction");
         assert_eq!(segments.len(), 1);
-        assert_eq!(segments[0].summary_text, "Summary of first topic.");
+        assert_eq!(
+            segments[0].summary_text,
+            "## Goal\n- Summary of first topic.\n\n---\n\n**Turn Context (split turn):**\n\n## Original Request\n- Second topic."
+        );
+        for summary_request in [&request, &prefix_request] {
+            assert_eq!(summary_request.body["model"], DEFAULT_MODEL_ID);
+            assert!(summary_request.body.get("reasoning").is_none());
+        }
+        assert!(prefix_request.body["input"].to_string().contains("Second topic"));
         assert_eq!(request.body["model"], DEFAULT_MODEL_ID);
         assert!(request.body.get("reasoning").is_none());
         assert!(request.body["input"].to_string().contains("First topic"));

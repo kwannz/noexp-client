@@ -131,6 +131,7 @@ test("[D-04][U-06][S-04][T-09][U-13] SettingsDrawer marks editable changes and d
     strictGrounding: false,
     commandAllowPrefixes: [],
     commandDenyPrefixes: [],
+    compaction: { enabled: true, reserve: { kind: "default" }, keepRecentTokens: 20000, modelOverrides: [] },
   };
 
   assert.equal(
@@ -239,7 +240,8 @@ test("[U-03][U-04][U-08][U-13] TopNav hides the empty context figure, drops gate
     totalContextTokens: 4000,
     contextWindow: 128000,
     utilizationPct: 3.1,
-    calibrationFactor: 1.0,
+    reportedContextTokens: null,
+    trailingEstimateTokens: 0,
     windowIsEstimated: false,
   };
   const baseProps = {

@@ -782,14 +782,17 @@ fn r7_gateway_reported_usage_emits_exact_values_and_accumulates_per_conversation
 
         assert_eq!(usage_events[0].input_tokens, Some(420));
         assert_eq!(usage_events[0].output_tokens, Some(85));
-        assert_eq!(usage_events[0].context_tokens, Some(420));
+        // CTX-ACCT-01: the context figure is the request's reported total (input plus output,
+        // pi `calculateContextTokens`), the same figure the budget drawer anchors on; the
+        // reply's output is part of the context the next request sends.
+        assert_eq!(usage_events[0].context_tokens, Some(505));
         assert_eq!(usage_events[0].context_window, Some(1_050_000));
         assert_eq!(usage_events[0].conversation_input_tokens, Some(420));
         assert_eq!(usage_events[0].conversation_output_tokens, Some(85));
 
         assert_eq!(usage_events[1].input_tokens, Some(610));
         assert_eq!(usage_events[1].output_tokens, Some(90));
-        assert_eq!(usage_events[1].context_tokens, Some(610));
+        assert_eq!(usage_events[1].context_tokens, Some(700));
         assert_eq!(usage_events[1].conversation_input_tokens, Some(1030));
         assert_eq!(usage_events[1].conversation_output_tokens, Some(175));
         gateway.await.expect("serve both Responses turns");

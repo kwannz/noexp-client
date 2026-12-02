@@ -226,6 +226,116 @@ export const errorCatalog = {
     zhCN: "请从更早的消息开启侧聊，或缩短当前消息。聊天历史已保留。",
     zhTW: "請從更早的訊息開啟側聊，或縮短目前訊息。聊天歷史已保留。",
   },
+  "error.contextOverflow.summary": {
+    en: "The model refused this request: it is larger than the model's context window.",
+    zhCN: "模型拒绝了这次请求：内容超出了模型的上下文窗口。",
+    zhTW: "模型拒絕了這次請求：內容超出了模型的上下文視窗。",
+  },
+  "error.contextOverflow.next": {
+    en: "Compact the conversation in the context panel, exclude long messages from the context, or switch to a model with a larger window. This request was not retried.",
+    zhCN: "请在上下文面板压缩对话、把较长的消息排除出上下文，或换用窗口更大的模型。这次请求没有重试。",
+    zhTW: "請在上下文面板壓縮對話、把較長的訊息排除出上下文，或換用視窗更大的模型。這次請求沒有重試。",
+  },
+  "error.contextOverflowRetry.summary": {
+    en: "The request was larger than the model's context window.",
+    zhCN: "这次请求超出了模型的上下文窗口。",
+    zhTW: "這次請求超出了模型的上下文視窗。",
+  },
+  "error.contextOverflowRetry.next": {
+    en: "Compacting the conversation and retrying once. The original messages are kept and can be restored.",
+    zhCN: "正在压缩对话并重试一次。原文保留，可以恢复。",
+    zhTW: "正在壓縮對話並重試一次。原文保留，可以恢復。",
+  },
+  "error.compactionNotStopped.summary": {
+    en: "This conversation was not compacted.",
+    zhCN: "这段对话没有压缩。",
+    zhTW: "這段對話沒有壓縮。",
+  },
+  "error.compactionNotStopped.next": {
+    en: "Compacting first stops the running reply or compaction, and it did not stop in time. Stop it yourself, then compact again.",
+    zhCN: "压缩前会先停止正在进行的回复或压缩，但它没有及时停下。请手动停止它，再压缩一次。",
+    zhTW: "壓縮前會先停止正在進行的回覆或壓縮，但它沒有及時停下。請手動停止它，再壓縮一次。",
+  },
+  "error.replyWhileCompacting.summary": {
+    en: "The reply was not started because this conversation is being compacted.",
+    zhCN: "这段对话正在压缩，回复没有开始。",
+    zhTW: "這段對話正在壓縮，回覆沒有開始。",
+  },
+  "error.replyWhileCompacting.next": {
+    en: "Wait for the compaction to finish, or stop it, then send again.",
+    zhCN: "等压缩结束或先停止压缩，再发送一次。",
+    zhTW: "等壓縮結束或先停止壓縮，再傳送一次。",
+  },
+  "error.nothingToCompact.summary": {
+    en: "There is nothing to compact yet.",
+    zhCN: "暂时没有可压缩的内容。",
+    zhTW: "暫時沒有可壓縮的內容。",
+  },
+  "error.nothingToCompact.next": {
+    en: "Compaction always keeps the latest message. Continue the conversation and compact later.",
+    zhCN: "压缩总会保留最新一条消息。继续对话后再压缩。",
+    zhTW: "壓縮總會保留最新一則訊息。繼續對話後再壓縮。",
+  },
+  "error.contextOverflowFailed.summary": {
+    en: "Automatic compaction could not make the request fit the model's context window.",
+    zhCN: "自动压缩未能让请求放进模型的上下文窗口。",
+    zhTW: "自動壓縮未能讓請求放進模型的上下文視窗。",
+  },
+  "error.contextOverflowFailed.next": {
+    en: "Text from the steps of this reply that finished is kept, and later requests still send it. Exclude long messages from the context, start a new chat, or switch to a model with a larger window.",
+    zhCN: "这条回复中已完成步骤的文字会保留，之后的请求仍会发送。请把较长的消息排除出上下文、开启新对话，或换用窗口更大的模型。",
+    zhTW: "這則回覆中已完成步驟的文字會保留，之後的請求仍會傳送。請把較長的訊息排除出上下文、開啟新對話，或換用視窗更大的模型。",
+  },
+  "error.cacheKeyRejected.summary": {
+    en: "The gateway does not support a prompt cache key.",
+    zhCN: "网关不支持缓存键。",
+    zhTW: "閘道不支援快取鍵。",
+  },
+  "error.cacheKeyRejected.next": {
+    en: "The request was sent again without it, and later requests leave it out. Nothing else changes.",
+    zhCN: "这次请求已去掉它重新发送，之后的请求也不再携带。其他不受影响。",
+    zhTW: "這次請求已去掉它重新傳送，之後的請求也不再攜帶。其他不受影響。",
+  },
+  "error.runItemNotSaved.summary": {
+    en: "A tool call or its result could not be saved with this reply.",
+    zhCN: "有一次工具调用或它的结果没能和这条回复一起保存。",
+    zhTW: "有一次工具呼叫或它的結果沒能和這則回覆一起儲存。",
+  },
+  "error.runItemNotSaved.next": {
+    en: "This reply continues. Later replies will not see that call or result; check free disk space if it happens again.",
+    zhCN: "这条回复会继续。之后的回复看不到这次调用或结果；如果再次出现，请检查磁盘剩余空间。",
+    zhTW: "這則回覆會繼續。之後的回覆看不到這次呼叫或結果；如果再次出現，請檢查磁碟剩餘空間。",
+  },
+  "error.compactionSummaryRefused.summary": {
+    en: "The model's summary of earlier messages was incomplete, so nothing was compacted.",
+    zhCN: "模型给出的较早消息摘要不完整，这次没有压缩。",
+    zhTW: "模型給出的較早訊息摘要不完整，這次沒有壓縮。",
+  },
+  "error.compactionSummaryRefused.next": {
+    en: "The original messages are unchanged. Try compacting again; if it keeps failing, check the details below.",
+    zhCN: "原始消息没有变化。请再试一次压缩；如果一直失败，请查看下面的详情。",
+    zhTW: "原始訊息沒有變化。請再試一次壓縮；如果一直失敗，請查看下面的詳情。",
+  },
+  "error.runItemsLeftOut.summary": {
+    en: "An earlier reply's tool calls and results no longer fit this model's context window.",
+    zhCN: "较早一条回复的工具调用与结果已经放不进这个模型的上下文窗口。",
+    zhTW: "較早一則回覆的工具呼叫與結果已經放不進這個模型的上下文視窗。",
+  },
+  "error.runItemsLeftOut.next": {
+    en: "This request sends that reply's text without them. To include them again, switch to a model with a larger window.",
+    zhCN: "这次请求只发送那条回复的文字，不带它们。若要重新带上，请换用窗口更大的模型。",
+    zhTW: "這次請求只傳送那則回覆的文字，不帶它們。若要重新帶上，請換用視窗更大的模型。",
+  },
+  "error.contextSilentOverflow.summary": {
+    en: "The gateway reported more input for this request than the model's context window holds.",
+    zhCN: "网关回报这次请求的输入量超过了模型的上下文窗口。",
+    zhTW: "閘道回報這次請求的輸入量超過了模型的上下文視窗。",
+  },
+  "error.contextSilentOverflow.next": {
+    en: "Part of the context may have been left out of this reply. The reply is kept and was not retried.",
+    zhCN: "这条回复可能没有看到部分上下文。回复已保留，没有重试。",
+    zhTW: "這則回覆可能沒有看到部分上下文。回覆已保留，沒有重試。",
+  },
   "error.sideReference.summary": {
     en: "This reply belongs to the shared reference history.",
     zhCN: "这条回复属于共享的参考历史。",

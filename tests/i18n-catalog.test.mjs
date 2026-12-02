@@ -58,6 +58,35 @@ test.after(async () => {
 // CREAO-14 added the video studio's FFmpeg export keys video.ffmpegChecking/ffmpegReady/ffmpegExporting/ffmpegFallback
 // and error.vid.summary/next for FFmpeg export (VID-*) failures.
 // CREAO-17 added the home's video studio card keys home.videoDesc and home.videoAction.
+// SEED-SKILLS-DEL-01 deleted the preset.* titles and subtitles of the removed seed skills.
+// CTX-DEAD-01 deleted budget.rollingSummary and budget.compactionLevel.deep_summary/tool_output_trim,
+// reworded budget.layer.summary, toast.historyCompacted and budget.compactHint, and renamed
+// budget.compactionLevel.segment_summary to budget.compactionLevel.summary.
+// CTX-ACCT-01 replaced budget.calibration with budget.totalReported and budget.totalEstimated and
+// added chat.cachedTokens and chat.reasoningTokens.
+// CTX-TRIG-01 added the settings.compaction* keys of the automatic compaction settings, reworded
+// usage.thresholdLegend (the meter now shows the run's real threshold) and added usage.compactionOff.
+// CTX-OVF-01 added error.contextOverflow*, error.contextOverflowRetry*, error.contextOverflowFailed*
+// and error.contextSilentOverflow* for the context overflow codes NET-018 and CTX-019 to CTX-021.
+// Its follow-up reworded error.contextOverflow.next, error.contextOverflowFailed.* and
+// error.contextSilentOverflow.next so they claim no retry or context exclusion that did not happen.
+// CTX-CACHE-01 added budget.cacheLastRequest, budget.cacheNotReported and budget.cacheKeyRejected for
+// the drawer's prompt cache line, and error.cacheKeyRejected* for the refused cache key (NET-024).
+// CTX-ITEMS-01 added error.runItemNotSaved* (CTX-022, a run item that could not be saved) and
+// error.runItemsLeftOut* (CTX-023, a reply sent without run items that pass the window).
+// CTX-SUM-01 added budget.compactionSuperseded and budget.compactionSupersededHint for a segment
+// folded into a newer summary, and error.compactionSummaryRefused* for a refused summary (CTX-024).
+// CTX-UX-01 deleted budget.compactedToast and added the toast.compaction* outcome notices,
+// budget.compactionRunning.* and budget.compactionStop for the in-progress banner, and
+// error.compactionBusy* (CTX-025) and error.nothingToCompact* (CTX-026).
+// Its follow-up added budget.compactionRunning.overflowAfterRun and toast.compactionOverflowDone*
+// (an overflow after the run promises no resend and is not called "near its limit") and
+// error.replyWhileCompacting* (CTX-029, a reply refused while compacting by hand).
+// Its second follow-up (compacting by hand stops the reply first and queues input, as in pi)
+// deleted toast.compactionWaitForReply, replaced error.compactionBusy* with
+// error.compactionNotStopped* (CTX-025 now means what it stopped did not stop in time), reworded
+// toast.compactionWaitBeforeSend for group conversations, and added toast.compactionQueued and
+// budget.compactInstructions for the compact button's instructions field.
 test("[HOTSPOT-I18N-01] the split catalog keeps every key and every text the translator produced before the split", async () => {
   const snapshot = JSON.parse(
     await readFile(path.resolve("tests/data/i18n-catalog-snapshot.json"), "utf8"),
@@ -139,5 +168,20 @@ test("[HOTSPOT-I18N-01] check rule 16 rejects a missing language, a misplaced ke
   } finally {
     await rm(good, { recursive: true, force: true });
     await rm(bad, { recursive: true, force: true });
+  }
+});
+
+// CTX-DEAD-01: the rolling summary no longer exists and glossary row 26 forbids the term, so no
+// interface text in any language may still describe it (the English-only scans missed the Chinese).
+test("[CTX-DEAD-01] no catalog text in any language mentions the deleted rolling summary", async () => {
+  const [{ en }, { zhCN }, { zhTW }] = await Promise.all([
+    bundleAndImport(outDir, "src/core/i18n/en.ts", "i18n-en.mjs"),
+    bundleAndImport(outDir, "src/core/i18n/zh-CN.ts", "i18n-zh-cn.mjs"),
+    bundleAndImport(outDir, "src/core/i18n/zh-TW.ts", "i18n-zh-tw.mjs"),
+  ]);
+  const forbidden = /rolling summar|滚动摘要|滾動摘要/i;
+  for (const [locale, dict] of [["en", en], ["zh-CN", zhCN], ["zh-TW", zhTW]]) {
+    const hits = Object.entries(dict).filter(([, text]) => forbidden.test(text));
+    assert.deepEqual(hits, [], `${locale} texts naming the rolling summary`);
   }
 });

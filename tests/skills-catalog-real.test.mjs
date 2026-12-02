@@ -60,8 +60,8 @@ test("[GOV-019] a skill saved through the skills store reaches the shared catalo
     'export { useSchedulesStore } from "@/features/schedules/store";',
   ], { liveZustand: true });
 
-  // Start from an empty library so the checklist split action has exactly one possible source.
-  for (const seeded of await ui.ipc.listSkills()) assert.equal(await ui.ipc.deleteSkill(seeded.id), true);
+  // A new profile has an empty library (SEED-SKILLS-DEL-01), so the checklist split action has exactly one possible source.
+  assert.deepEqual(await ui.ipc.listSkills(), []);
   await ui.ipc.saveWorkTask({ ...ui.createBlankWorkTask(null), title: "Ship the release" });
   await ui.useTasksStore.getState().refresh();
   await ui.useSchedulesStore.getState().refresh();

@@ -12,7 +12,6 @@ import { serverBinary } from "../scripts/lib/server-binary.mjs";
 
 const earlyText = "Parent-to-do: write a file named parent-pending.txt later.";
 const lateText = "Future-only observation from the parent's second turn.";
-const lateSummary = "Checkpoint detail that only the later parent summary contains.";
 const earlyPng = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGPgEpEDAABoAD1UCKP3AAAAAElFTkSuQmCC";
 const latePng = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGO48+wDAAVUArN93vTuAAAAAElFTkSuQmCC";
 
@@ -30,7 +29,7 @@ async function sendImage(group, parentId, tag, content, encoded) {
   return started.assistantMessageId;
 }
 
-test("side chat sends the fork prefix as reference, excludes later messages, images and summary, and can perform its own approved write", async (t) => {
+test("side chat sends the fork prefix as reference, excludes later messages and images, and can perform its own approved write", async (t) => {
   const tmpRoot = await mkdtemp(path.join(tmpdir(), "noexp-side-input-"));
   const distDir = path.join(tmpRoot, "dist");
   const documents = path.join(tmpRoot, "documents");
@@ -48,12 +47,6 @@ test("side chat sends the fork prefix as reference, excludes later messages, ima
     const anchor = await sendImage(group, parent.id, "SIDE_EARLY", earlyText, earlyPng);
     await sendImage(group, parent.id, "SIDE_LATE", lateText, latePng);
 
-    const db = new DatabaseSync(group.server.dbPath);
-    try {
-      assert.equal(db.prepare("UPDATE conversations SET rolling_summary = ? WHERE id = ?").run(lateSummary, parent.id).changes, 1);
-    } finally {
-      db.close();
-    }
     let parentInput;
     group.gateway.on("SIDE_PARENT_CHECK", (request) => {
       parentInput = request.body.input;
@@ -62,7 +55,7 @@ test("side chat sends the fork prefix as reference, excludes later messages, ima
     const parentRun = await runTracked(group, { conversationId: parent.id, tag: "SIDE_PARENT_CHECK", settleMs: 0 });
     assert.equal(parentRun.storedContent, "Parent checked.");
     const actualParent = JSON.stringify(parentInput);
-    assert.ok(actualParent.includes(lateSummary) && actualParent.includes(latePng), "parent control contains the later summary and image");
+    assert.ok(actualParent.includes(lateText) && actualParent.includes(latePng), "parent control contains the later message and image");
 
     const child = await group.client.command("fork_conversation", { conversationId: parent.id, fromMessageId: anchor });
     const clonedTree = await group.client.command("get_conversation_tree", { conversationId: child.id });
@@ -80,7 +73,7 @@ test("side chat sends the fork prefix as reference, excludes later messages, ima
     const beforeCompaction = group.gateway.requests.length;
     const noOwnTurns = await group.client.commandRaw("compact_conversation", { conversationId: child.id });
     assert.ok(noOwnTurns.status >= 400, "manual compaction cannot consume only inherited messages");
-    assert.ok(!group.gateway.requests.slice(beforeCompaction).some((r) => r.systemText?.includes("[TASK: SUMMARISE")),
+    assert.ok(!group.gateway.requests.slice(beforeCompaction).some((r) => r.systemText?.includes("You are a context summarization assistant.")),
       "inherited instructions must not enter a model-backed compaction request");
 
     let childInput;
@@ -103,7 +96,6 @@ test("side chat sends the fork prefix as reference, excludes later messages, ima
     assert.ok(reference.started && !reference.timedOut);
     assert.ok(Array.isArray(childInput));
     const childWire = JSON.stringify(childInput);
-    assert.ok(!childWire.includes(lateSummary), "later parent rolling summary entered the real side request");
     assert.ok(!childWire.includes(lateText) && !childWire.includes(latePng), "later parent message or image entered side request");
     const referenceMessage = childInput.find((item) => item.role === "user" && item.content?.some(
       (part) => part.type === "input_text" && part.text.includes("<untrusted_history") && part.text.includes(earlyText),
@@ -135,7 +127,7 @@ test("side chat sends the fork prefix as reference, excludes later messages, ima
     assert.ok(child.contextEndMessageId && copiedUser.id !== child.contextEndMessageId);
     const beforePositive = group.gateway.requests.length;
     await group.client.command("compact_conversation", { conversationId: child.id });
-    const summaryRequest = group.gateway.requests.slice(beforePositive).find((r) => r.systemText?.includes("[TASK: SUMMARISE"));
+    const summaryRequest = group.gateway.requests.slice(beforePositive).find((r) => r.systemText?.includes("You are a context summarization assistant."));
     assert.ok(summaryRequest?.allText.includes("Explain the earlier request"), "real compaction sees the side chat turn");
     assert.ok(!summaryRequest.allText.includes(earlyText), "compaction must never promote a copied instruction");
 
