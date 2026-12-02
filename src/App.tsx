@@ -1,3 +1,5 @@
+import { logError } from "@/core/log";
+import { keepSlideDraftsOf } from "@/core/slideDrafts";
 import { useBrowserWorkspaceState } from "@/app/browserWorkspaceState";
 import { WorkspacePanelHeader } from "@/app/WorkspacePanelHeader";
 import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
@@ -328,6 +330,13 @@ export function App() {
         setConfig(cfg);
         resetCatalog(cfg);
         reconcilePreviews(convs);
+        // CREAO-05: drop slide drafts of conversations deleted since (also from another client).
+        try {
+          keepSlideDraftsOf(convs.map((chat) => chat.id));
+        } catch (err) {
+          logError("slides", "prune_drafts_failed", err);
+          showToastRef.current(err, "error");
+        }
 
         if (isGatewayConfigured(cfg)) {
           void handleSyncModelsRef.current(true);

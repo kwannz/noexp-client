@@ -193,7 +193,7 @@ export function DelegateCard({
   const evidence = expandedState?.ref;
   const previewableArtifacts = evidence
     ? extractPreviewableArtifacts(evidence.content, evidence.refId)
-        .map(item => ({ ...item, messageId, offloadRefId: evidence.refId }))
+        .map(item => ({ ...item, messageId, conversationId: conversationId ?? undefined, offloadRefId: evidence.refId }))
     : [];
 
   return (

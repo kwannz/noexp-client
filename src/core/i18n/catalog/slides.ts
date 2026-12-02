@@ -82,6 +82,11 @@ export const slidesCatalog = {
     zhCN: "本地草稿存储不可用。请下载 MD 文件保留修改。",
     zhTW: "本機草稿儲存無法使用。請下載 MD 檔案保留變更。",
   },
+  "slides.notKept": {
+    en: "This deck does not come from a chat message, so edits are not kept on this device. Download the MD file to keep them.",
+    zhCN: "这份幻灯片不来自对话消息，修改不会保存在本设备上。请下载 MD 文件保留修改。",
+    zhTW: "這份投影片不是來自對話訊息，變更不會保存在本裝置上。請下載 MD 檔案保留變更。",
+  },
   "slides.exportError": {
     en: "Export failed.",
     zhCN: "导出失败。",

@@ -11,6 +11,8 @@
  *    (`run:phase`/`delta`/`attempt_reset`/`done`/`error`) and updates
  *    `src/core/runStore.ts` + `treeView` until terminal.
  */
+import { logError } from "@/core/log";
+import { forgetConversationSlideDrafts } from "@/core/slideDrafts";
 import {
   useCallback,
   useEffect,
@@ -373,6 +375,13 @@ export function useWorkspaceActions({
         try {
           await ipc.deleteConversation(id);
           forgetPreview(id);
+          // CREAO-05: slide drafts copy the conversation's replies onto this device; they go with it.
+          try {
+            forgetConversationSlideDrafts(id);
+          } catch (err) {
+            logError("slides", "forget_drafts_failed", err);
+            showToast(err, "error");
+          }
           const { query: liveQuery, conversations: remaining } = await conversationList.refresh();
           if (
             wasActive &&

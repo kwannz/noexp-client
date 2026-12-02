@@ -481,7 +481,15 @@ export function LiveStudioPane({
             </p>
           </div>
         ) : isDeck ? (
-          <SlideEditor key={artifact.id} documentId={artifact.id} initial={artifact.code} onDraft={onSlideDraft} />
+          <SlideEditor
+            key={artifact.id}
+            owner={artifact.conversationId && artifact.messageId
+              ? { conversationId: artifact.conversationId, messageId: artifact.messageId }
+              : null}
+            documentId={artifact.id}
+            initial={artifact.code}
+            onDraft={onSlideDraft}
+          />
         ) : (
           <>
             {/* Always-Mounted Live Iframe Layer */}

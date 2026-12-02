@@ -1,9 +1,9 @@
 // CREAO-05: local slide decks. One outline format, one canvas painter shared by the preview and the
 // PDF, and writers for standalone HTML and editable PowerPoint.
 import { LocalizedError } from "@/core/errors";
+import type { SlideTheme } from "@/core/slideDrafts";
 
 export type Slide = { title: string; body: string };
-export type SlideTheme = "paper" | "ink";
 /** CSS font stacks read from the app's font tokens (`--font-title`, `--font-sans`, `--font-mono`). */
 export interface SlideFonts { title: string; body: string; mono: string }
 

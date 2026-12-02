@@ -1585,6 +1585,7 @@
   "slides.overflow": "Page {page} has too much text for the preview or PDF. Divide it with ---.",
   "slides.previewError": "This device could not display the slide preview.",
   "slides.storageError": "Local draft storage is unavailable. Download the MD file to keep your changes.",
+  "slides.notKept": "This deck does not come from a chat message, so edits are not kept on this device. Download the MD file to keep them.",
   "slides.exportError": "Export failed.",
   "slides.fromReply": "Turn this reply into slides"
  },
@@ -3174,6 +3175,7 @@
   "slides.overflow": "第 {page} 页文字超出预览和 PDF 版面，请用 --- 分页。",
   "slides.previewError": "当前设备无法显示幻灯片预览。",
   "slides.storageError": "本地草稿存储不可用。请下载 MD 文件保留修改。",
+  "slides.notKept": "这份幻灯片不来自对话消息，修改不会保存在本设备上。请下载 MD 文件保留修改。",
   "slides.exportError": "导出失败。",
   "slides.fromReply": "将这条回复做成幻灯片"
  },
@@ -4763,6 +4765,7 @@
   "slides.overflow": "第 {page} 頁文字超出預覽與 PDF 版面，請用 --- 分頁。",
   "slides.previewError": "目前裝置無法顯示投影片預覽。",
   "slides.storageError": "本機草稿儲存無法使用。請下載 MD 檔案保留變更。",
+  "slides.notKept": "這份投影片不是來自對話訊息，變更不會保存在本裝置上。請下載 MD 檔案保留變更。",
   "slides.exportError": "匯出失敗。",
   "slides.fromReply": "將這則回覆製成投影片"
  }

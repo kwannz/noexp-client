@@ -376,14 +376,15 @@ export const ChatMessageItem = memo(function ChatMessageItem({
         >
           <CopyMessageButton content={msg.content} />
 
-          {msg.role === "assistant" && msg.content.trim() && !isStreamingThis && (
+          {/* The deck is built from the text the reply shows, not the delegate payload behind its cards. */}
+          {msg.role === "assistant" && extractedDelegates.remainingText.trim() && !isStreamingThis && (
             <Tooltip label={t("slides.fromReply")} side="top">
               <button
                 type="button"
                 aria-label={t("slides.fromReply")}
                 onClick={() => onPreviewArtifact({
-                  id: `${msg.id}-deck`, messageId: msg.id, title: t("slides.title"),
-                  language: "slides", code: msg.content, wholeReply: true,
+                  id: `${msg.id}-deck`, messageId: msg.id, conversationId: msg.conversationId, title: t("slides.title"),
+                  language: "slides", code: extractedDelegates.remainingText, wholeReply: true,
                 })}
                 className={cn("inline-flex items-center h-6 px-2 rounded-md text-ink-secondary hover:text-ink-primary hover:bg-subtle duration-fast active:scale-[0.97]", PRESS_TRANSITION)}
               >

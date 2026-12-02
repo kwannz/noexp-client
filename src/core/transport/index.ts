@@ -50,6 +50,7 @@ import { createSkillsTransport } from "@/core/transport/skillsCommands";
 import { createTasksTransport } from "@/core/transport/tasksCommands";
 import { createWorkspaceTransport } from "@/core/transport/workspaceCommands";
 import { createComputerTransport } from "@/core/transport/computerCommands";
+import { keepSlideDraftsOfMessages } from "@/core/slideDrafts";
 import type {
   CommandArgs as Args,
   CommandInvoker,
@@ -281,10 +282,14 @@ export const ipc = {
   async getConversationTree(
     conversationId: Args<"get_conversation_tree">["conversationId"],
   ): Promise<ConversationTreeView> {
-    return callCommand({
+    const view: ConversationTreeView = await callCommand({
       cmd: "get_conversation_tree",
       args: { conversationId },
     });
+    // Every complete tree read passes here, so slide drafts of messages the tree no longer has
+    // (turns dropped by a checkpoint rollback) are removed with them (CREAO-05).
+    keepSlideDraftsOfMessages(view.conversation.id, Object.keys(view.nodes));
+    return view;
   },
 
   async saveConversationDraft(params: Args<"save_conversation_draft">, options?: CommandOptions): Promise<StoredChatDraft> {

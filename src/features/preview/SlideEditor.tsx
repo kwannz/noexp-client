@@ -6,16 +6,21 @@ import { logError, logWarn } from "@/core/log";
 import { buildExportFilename, triggerBlobDownload, triggerTextDownload } from "@/ui/download";
 import { Button, InlineNotice } from "@/ui/primitives";
 import {
-  paintSlide, parseSlides, readSlideFonts, slidesHtml, slidesPdf, slidesPptx, type SlideFonts, type SlideTheme,
-} from "./slides";
+  readSlideDraft, slideDraftKey, writeSlideDraft, type SlideDraftOwner, type SlideTheme,
+} from "@/core/slideDrafts";
+import { paintSlide, parseSlides, readSlideFonts, slidesHtml, slidesPdf, slidesPptx, type SlideFonts } from "./slides";
 
-const STORAGE_PREFIX = "noexp-slides:";
 const IMPORT_LIMIT_BYTES = 256 * 1024;
 type ExportFormat = "pptx" | "pdf" | "html" | "md";
 const EXPORT_FORMATS: readonly ExportFormat[] = ["pptx", "pdf", "html", "md"];
 
 interface SlideEditorProps {
-  /** The deck's artifact ID; the draft is stored under it on this device. */
+  /**
+   * The message the deck came from. Its draft is kept on this device under that conversation and
+   * message, and removed with them; without an owner, edits are not kept.
+   */
+  owner: SlideDraftOwner | null;
+  /** The deck's artifact ID within its message. */
   documentId: string;
   /** The outline the deck starts from when this device has no draft for it. */
   initial: string;
@@ -23,19 +28,9 @@ interface SlideEditorProps {
   onDraft?: (instructions: string) => void;
 }
 
-interface StoredDraft { source: string; theme: SlideTheme }
-
-function readDraft(key: string): StoredDraft | null {
-  const saved = localStorage.getItem(key);
-  if (saved === null) return null;
-  const doc = JSON.parse(saved) as Partial<StoredDraft>;
-  if (typeof doc.source !== "string") throw new Error("The stored slide draft has no outline");
-  return { source: doc.source, theme: doc.theme === "ink" ? "ink" : "paper" };
-}
-
-export function SlideEditor({ documentId, initial, onDraft }: SlideEditorProps) {
+export function SlideEditor({ owner, documentId, initial, onDraft }: SlideEditorProps) {
   const { t } = useI18n();
-  const key = STORAGE_PREFIX + documentId;
+  const key = owner ? slideDraftKey(owner, documentId) : null;
   const [source, setSource] = useState(initial);
   const [theme, setTheme] = useState<SlideTheme>("paper");
   const [loaded, setLoaded] = useState(false);
@@ -62,8 +57,13 @@ export function SlideEditor({ documentId, initial, onDraft }: SlideEditorProps) 
   };
 
   useEffect(() => {
+    if (!key) {
+      logWarn("slides", "draft_not_kept", documentId);
+      setLoaded(true);
+      return;
+    }
     try {
-      const draft = readDraft(key);
+      const draft = readSlideDraft(key);
       if (draft) {
         setSource(draft.source);
         setTheme(draft.theme);
@@ -80,8 +80,9 @@ export function SlideEditor({ documentId, initial, onDraft }: SlideEditorProps) 
   const update = (value: string, nextTheme: SlideTheme) => {
     setSource(value);
     setTheme(nextTheme);
+    if (!key) return;
     try {
-      localStorage.setItem(key, JSON.stringify({ source: value, theme: nextTheme } satisfies StoredDraft));
+      writeSlideDraft(key, { source: value, theme: nextTheme });
       setError("");
     } catch (err) {
       logWarn("slides", "save_draft_failed", err);
@@ -179,6 +180,7 @@ export function SlideEditor({ documentId, initial, onDraft }: SlideEditorProps) 
         />
       </label>
       <p id="slide-outline-help" className="text-xs leading-relaxed text-ink-muted">{t("slides.help")}</p>
+      {!key && <InlineNotice tone="error">{t("slides.notKept")}</InlineNotice>}
       <div className="flex flex-wrap gap-2">
         <Button size="xs" variant="outline" disabled={!loaded} onClick={() => upload.current?.click()}>
           <FileInput className="h-3.5 w-3.5" />{t("slides.import")}
