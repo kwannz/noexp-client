@@ -485,6 +485,9 @@ export const ipc = {
     });
   },
 
+  async bindConversationSsh(params: Args<"bind_conversation_ssh">): Promise<Conversation> {
+    return callCommand<Conversation>({ cmd: "bind_conversation_ssh", args: params });
+  },
   async setSshRemoteDir(params: Args<"set_ssh_remote_dir">): Promise<SshHostSummary> {
     return callCommand<SshHostSummary>({ cmd: "set_ssh_remote_dir", args: params });
   },

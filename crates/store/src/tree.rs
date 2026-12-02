@@ -175,6 +175,7 @@ impl TreeEngine {
         forked.skill_id = None;
         forked.browser_profile_id = None;
         forked.browser_space_id = None;
+        forked.ssh_profile_id = None;
         forked.browser_control_state = kernel::BrowserControlState::Idle;
         forked.created_at = Utc::now().to_rfc3339();
         forked.updated_at = forked.created_at.clone();

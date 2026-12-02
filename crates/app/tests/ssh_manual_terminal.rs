@@ -1,4 +1,5 @@
-//! SSH-01-UI: the remote terminal (`execute_ssh_command`) obeys the conversation it runs for.
+//! SSH-01-UI: the remote terminal (`execute_ssh_command`) obeys the conversation it runs for,
+//! and a conversation's server binding is part of the conversation record.
 //! Driven against a temporary loopback sshd and a real SQLite file.
 #![cfg(unix)]
 
@@ -7,7 +8,7 @@ mod local_sshd;
 
 use std::{path::Path, sync::Arc, time::Duration};
 
-use app::AppContext;
+use app::{AppContext, Command};
 use drivers::EgoLiteDriver;
 use kernel::{AppError, BackgroundTaskKind, BackgroundTaskStatus, EventSink, PermissionMode, SshExecRequest};
 use local_sshd::LocalSshd;
@@ -120,5 +121,48 @@ fn stop_cancels_exactly_the_remote_command_it_belongs_to() {
         assert!(duplicate.await.unwrap().is_ok());
         assert!(!ctx.cancel_terminal_command("term-unknown").await.unwrap());
         ctx.disconnect_ssh_profile(&saved.id, sink.as_ref()).await.unwrap();
+    });
+}
+
+#[test]
+fn conversation_server_binding_is_stored_with_the_conversation_and_survives_a_restart() {
+    runtime().block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let server = LocalSshd::start(dir.path());
+        let sink: Arc<dyn EventSink> = Arc::new(|_| {});
+        let bind = |ctx: &AppContext, conversation_id: &str, profile_id: Option<&str>| {
+            let command = Command::BindConversationSsh {
+                conversation_id: conversation_id.to_string(), profile_id: profile_id.map(str::to_string),
+            };
+            let (ctx, sink) = (ctx.clone(), Arc::clone(&sink));
+            async move { ctx.dispatch(command, sink).await }
+        };
+        let (conversation, profile) = {
+            let ctx = context(dir.path(), &server);
+            let saved = ctx.save_ssh_profile(&server.host(), sink.as_ref()).await.unwrap();
+            let conversation = ctx.store.create_conversation(Some("Bound to a server".into()), None, None).unwrap();
+            assert_eq!(ctx.store.get_conversation(&conversation.id).unwrap().ssh_profile_id, None, "a new conversation is local");
+            let bound = bind(&ctx, &conversation.id, Some(&saved.id)).await.unwrap();
+            assert_eq!(bound["sshProfileId"], saved.id.as_str(), "{bound}");
+            let unknown = bind(&ctx, &conversation.id, Some("no-such-server")).await.expect_err("only a saved server can be bound");
+            assert!(matches!(unknown, AppError::NotFound(_)), "{unknown}");
+            let missing = bind(&ctx, "no-such-conversation", Some(&saved.id)).await.expect_err("only an existing conversation can be bound");
+            assert!(matches!(missing, AppError::NotFound(_)), "{missing}");
+            (conversation.id, saved.id)
+        };
+
+        // A restart (a fresh context on the same SQLite file) still knows the binding.
+        let ctx = context(dir.path(), &server);
+        assert_eq!(ctx.store.get_conversation(&conversation).unwrap().ssh_profile_id.as_deref(), Some(profile.as_str()));
+        let listed = ctx.store.list_conversations(None).unwrap();
+        assert_eq!(listed.iter().find(|c| c.id == conversation).unwrap().ssh_profile_id.as_deref(), Some(profile.as_str()));
+
+        let local = bind(&ctx, &conversation, None).await.unwrap();
+        assert!(local["sshProfileId"].is_null(), "{local}");
+        assert_eq!(ctx.store.get_conversation(&conversation).unwrap().ssh_profile_id, None);
+
+        bind(&ctx, &conversation, Some(&profile)).await.unwrap();
+        assert!(ctx.delete_ssh_profile(&profile).unwrap());
+        assert_eq!(ctx.store.get_conversation(&conversation).unwrap().ssh_profile_id, None, "deleting the server makes the conversation local");
     });
 }

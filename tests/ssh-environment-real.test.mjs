@@ -134,6 +134,14 @@ test("[SSH-01-UI] environment switcher connects, browses, runs, forwards and rel
       assert.match(await readFile(sshd.knownHosts, "utf8"), /ssh-ed25519/);
       assert.equal(ssh().profiles.length, 1, "the refused attempt and the retry are one saved server");
       assert.equal(await ssh().bind(conversation.id, host.id), null);
+      // A reload starts from an empty store: the binding comes back from the conversation record.
+      useSshStore.setState({ bindings: {}, profiles: [] });
+      await ssh().load();
+      assert.equal(ssh().loadError, null);
+      assert.equal(ssh().bindings[conversation.id], host.id, "the binding survives a reload");
+      assert.equal((await ipc.listConversations(null)).find((c) => c.id === conversation.id).sshProfileId, host.id);
+      await assert.rejects(ssh().bind(conversation.id, "no-such-server"), /not found/i, "a failed bind is reported");
+      assert.equal(ssh().bindings[conversation.id], host.id, "and leaves the binding as it was");
     });
     const host = () => ssh().profiles[0];
 
@@ -342,8 +350,10 @@ test("[SSH-01-UI] at 390px the real app switches a conversation to an SSH host a
       "Files must list the remote folder");
     assert.equal(await page.evaluate('document.querySelector("[data-testid=files-remote-readonly]")?.checkVisibility() ?? false'), true);
     assert.equal(await page.evaluate("document.documentElement.scrollWidth <= innerWidth"), true, "no horizontal overflow at 390px");
-    const bindings = await page.evaluate('JSON.parse(localStorage.getItem("noexp.sshEnvironment.v1"))');
-    assert.equal(Object.values(bindings).length, 1, "the conversation is bound to the chosen server");
+    // The binding is stored on the conversation: a page reload still shows the server.
+    await page.call("Page.reload");
+    await until(async () => (await trigger()).includes(LOOPBACK_ALIAS) && (await trigger()).includes(path.basename(canonical)),
+      "after a reload the trigger still shows the host and its folder");
 
     // Back to the conversation and back to local: the host is released.
     await click("[data-testid=narrow-pane-switcher] button", "Main task");
@@ -356,7 +366,6 @@ test("[SSH-01-UI] at 390px the real app switches a conversation to an SSH host a
     await until(() => page.evaluate(`[...document.querySelectorAll("[role=dialog][aria-label=Workspace] input")].some((el) => el.value.endsWith("local project"))`), "the picker browses the local folder");
     await click("[role=dialog][aria-label=Workspace] button", "Open this folder");
     await until(async () => (await trigger()).includes("local project"), "the trigger shows the local folder again");
-    assert.deepEqual(await page.evaluate('JSON.parse(localStorage.getItem("noexp.sshEnvironment.v1"))'), {}, "the conversation is local again");
     // Opening a folder ends on the local Files pane; the conversation pane carries the release notice.
     await until(() => page.evaluate('(() => { const pane = document.querySelector("[data-testid=files-pane]"); return !!pane?.checkVisibility() && pane.textContent.includes("local project") && !document.querySelector("[data-testid=files-remote-root]"); })()'),
       "Files must show the local folder");

@@ -99,6 +99,7 @@ pub fn run() {
             bridge::add_ssh_port_forward,
             bridge::cancel_ssh_port_forward,
             bridge::execute_ssh_command,
+            bridge::bind_conversation_ssh,
             bridge::get_run_trace,
             bridge::report_client_log,
             bridge::list_palaces,

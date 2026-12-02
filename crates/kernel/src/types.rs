@@ -130,6 +130,8 @@ pub struct Conversation {
     #[serde(default)] #[ts(optional = nullable)] pub workspace_root: Option<String>,
     #[serde(default)] #[ts(optional = nullable)] pub worktree_path: Option<String>,
     #[serde(default)] #[ts(optional = nullable)] pub worktree_branch: Option<String>,
+    /// The SSH server this conversation works on; `None` is the local machine.
+    #[serde(default)] #[ts(optional = nullable)] pub ssh_profile_id: Option<String>,
     pub created_at: String, pub updated_at: String,
 }
 

@@ -4,7 +4,7 @@ use core::tools::ssh_manager::SshExecResult;
 use core::guard::require_ssh_command_mode;
 use core::{assess_ssh_command, request_trust_host_and_persist, AskOutcome, HostKeyChallenge};
 use kernel::{
-    AppError, AppResult, ErrorClass, EventSink, RunEvent, SshConfigAlias, SshExecRequest,
+    AppError, AppResult, Conversation, ErrorClass, EventSink, RunEvent, SshConfigAlias, SshExecRequest,
     SshHostConfig, SshHostSummary, DEFAULT_STORED_OUTPUT_INLINE_CHARS,
 };
 
@@ -66,6 +66,14 @@ impl AppContext {
 
     pub fn delete_ssh_profile(&self, profile_id: &str) -> AppResult<bool> {
         self.ssh.delete_profile(profile_id)
+    }
+
+    /// Stores which saved SSH server the conversation works on (`None` = local).
+    pub async fn bind_conversation_ssh(&self, conversation_id: &str, profile_id: Option<&str>) -> AppResult<Conversation> {
+        if let Some(id) = profile_id {
+            self.ssh.get_profile(id).await?;
+        }
+        self.store.set_conversation_ssh_profile(conversation_id, profile_id)
     }
 
     /// Shows the scanned SSH host fingerprint through `AskGate(AskKind::TrustHost)` and runs

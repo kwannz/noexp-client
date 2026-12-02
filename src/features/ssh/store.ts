@@ -1,33 +1,12 @@
 import { create } from "zustand";
-import type { SshConfigAlias, SshHostConfig, SshHostSummary } from "@/core/bindings";
+import type { Conversation, SshConfigAlias, SshHostConfig, SshHostSummary } from "@/core/bindings";
 import { ipc } from "@/core/transport";
 import { extractErrorMessage } from "@/core/errors";
 import { logWarn } from "@/core/log";
 
-/** Which SSH host each conversation works on; a conversation without an entry is local. */
-const BINDINGS_KEY = "noexp.sshEnvironment.v1";
-
-function readBindings(): Record<string, string> {
-  if (typeof localStorage === "undefined") return {};
-  try {
-    const raw = localStorage.getItem(BINDINGS_KEY);
-    if (!raw) return {};
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("not an object");
-    return Object.fromEntries(Object.entries(parsed).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
-  } catch (err) {
-    logWarn("ssh", "read_environment_bindings_failed", err);
-    return {};
-  }
-}
-
-function writeBindings(bindings: Record<string, string>): void {
-  if (typeof localStorage === "undefined") return;
-  try {
-    localStorage.setItem(BINDINGS_KEY, JSON.stringify(bindings));
-  } catch (err) {
-    logWarn("ssh", "persist_environment_bindings_failed", err);
-  }
+/** Which SSH host each conversation works on, from the conversation records; absent is local. */
+function bindingsOf(conversations: Conversation[]): Record<string, string> {
+  return Object.fromEntries(conversations.flatMap((c) => (c.sshProfileId ? [[c.id, c.sshProfileId]] : [])));
 }
 
 export interface ConnectServerInput {
@@ -42,7 +21,9 @@ interface SshStore {
   aliases: SshConfigAlias[];
   loadError: string | null;
   aliasError: string | null;
+  /** conversation id -> SSH profile id, as stored on each conversation by the backend. */
   bindings: Record<string, string>;
+  /** Loads the saved servers and every conversation's server binding. */
   load: () => Promise<void>;
   loadAliases: () => Promise<void>;
   upsert: (summary: SshHostSummary) => void;
@@ -75,10 +56,11 @@ export const useSshStore = create<SshStore>((set, get) => {
     aliases: [],
     loadError: null,
     aliasError: null,
-    bindings: readBindings(),
+    bindings: {},
     async load() {
       try {
-        set({ profiles: await ipc.listSshProfiles(), loadError: null });
+        const [profiles, conversations] = await Promise.all([ipc.listSshProfiles(), ipc.listConversations(null)]);
+        set({ profiles, bindings: bindingsOf(conversations), loadError: null });
       } catch (err) {
         logWarn("ssh", "list_profiles_failed", err);
         set({ loadError: extractErrorMessage(err) });
@@ -106,11 +88,11 @@ export const useSshStore = create<SshStore>((set, get) => {
       const host = get().profiles.find((p) => p.id === profileId);
       if (host && (host.state === "connected" || host.state === "reconnecting")) await get().disconnect(profileId);
       await ipc.deleteSshProfile(profileId);
-      set((state) => {
-        const bindings = Object.fromEntries(Object.entries(state.bindings).filter(([, id]) => id !== profileId));
-        writeBindings(bindings);
-        return { profiles: state.profiles.filter((p) => p.id !== profileId), bindings };
-      });
+      // The backend makes the deleted server's conversations local; mirror that here.
+      set((state) => ({
+        profiles: state.profiles.filter((p) => p.id !== profileId),
+        bindings: Object.fromEntries(Object.entries(state.bindings).filter(([, id]) => id !== profileId)),
+      }));
     },
     async connect(profileId, readOnlyMode) {
       return apply(await ipc.connectSshProfile({ profileId, readOnlyMode }));
@@ -135,9 +117,10 @@ export const useSshStore = create<SshStore>((set, get) => {
     },
     async bind(conversationId, profileId) {
       const previous = get().bindings[conversationId] ?? null;
+      // Stored on the conversation first: a failure throws to the caller and changes nothing here.
+      const stored = await ipc.bindConversationSsh({ conversationId, profileId });
       const bindings = { ...get().bindings };
-      if (profileId) bindings[conversationId] = profileId; else delete bindings[conversationId];
-      writeBindings(bindings);
+      if (stored.sshProfileId) bindings[conversationId] = stored.sshProfileId; else delete bindings[conversationId];
       set({ bindings });
       if (!previous || previous === profileId || Object.values(bindings).includes(previous)) return null;
       const host = get().profiles.find((p) => p.id === previous);
