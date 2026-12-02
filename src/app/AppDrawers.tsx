@@ -4,12 +4,7 @@ import type {
   ErrorHotspot,
   GlobalConfig,
   ModelSpec,
-  StoredOutput,
   Skill,
-  SshConfigAlias,
-  SshExecResult,
-  SshHostConfig,
-  SshHostSummary,
 } from "@/core/bindings";
 import type { ReportContext, ThreePartErrorView } from "@/core/errors";
 import { useLayoutStore } from "@/core/layoutStore";
@@ -23,7 +18,6 @@ import { ErrorToast, type ToastMessage } from "@/app/ErrorToast";
 import { TasksHubDrawer } from "@/app/TasksHubDrawer";
 import { ModelCommandPalette } from "@/features/models/ModelCommandPalette";
 import { TokenBudgetDrawer } from "@/features/context/TokenBudgetDrawer";
-import { SshDrawer } from "@/features/ssh/SshDrawer";
 import { DesktopUpdateProvider } from "@/features/settings/DesktopUpdates";
 import { SettingsDrawer, requestSettingsClose } from "@/features/settings/SettingsDrawer";
 import { MemoryPalaceDrawer } from "@/features/memory/MemoryPalaceDrawer";
@@ -57,33 +51,6 @@ export interface AppDrawersProps {
   onListCompactionSegments: (conversationId: string) => Promise<CompactionSegment[]>;
   onRestoreCompactedSegment: (segmentId: string) => Promise<boolean>;
 
-  sshProfiles: SshHostSummary[];
-  activeSshProfileId: string | null;
-  onSelectSshProfile: (id: string) => void;
-  onListSshConfigAliases: () => Promise<SshConfigAlias[]>;
-  onSaveSshProfile: (profile: SshHostConfig) => Promise<void>;
-  onDeleteSshProfile: (profileId: string) => Promise<void>;
-  onConnectSshProfile: (
-    profileId: string,
-    readOnlyMode: boolean,
-  ) => Promise<void>;
-  onDisconnectSshProfile: (profileId: string) => Promise<void>;
-  onAddSshPortForward?: (
-    profileId: string,
-    localPort: number,
-    remotePort: number,
-  ) => Promise<void>;
-  onCancelSshPortForward?: (
-    profileId: string,
-    localPort: number,
-    remotePort: number,
-  ) => Promise<void>;
-  onOpenForwardInPreview?: (localPort: number) => void;
-  onExecuteSshCommand: (
-    profileId: string,
-    command: string,
-  ) => Promise<SshExecResult | null>;
-  onFetchOffloadedRef: (refId: string) => Promise<StoredOutput | null>;
 
   settingsFocusApiKeyNonce?: number;
   showGatewaySendGuide?: boolean;
@@ -153,23 +120,6 @@ export function AppDrawers(props: AppDrawersProps) {
         onRestoreCompactedSegment={props.onRestoreCompactedSegment}
       />
 
-      <SshDrawer
-        open={activeDrawer === "ssh"}
-        onClose={props.onCloseDrawer}
-        profiles={props.sshProfiles}
-        activeProfileId={props.activeSshProfileId}
-        onSelectProfile={props.onSelectSshProfile}
-        onListConfigAliases={props.onListSshConfigAliases}
-        onSaveProfile={props.onSaveSshProfile}
-        onDeleteProfile={props.onDeleteSshProfile}
-        onConnectProfile={props.onConnectSshProfile}
-        onDisconnectProfile={props.onDisconnectSshProfile}
-        onAddPortForward={props.onAddSshPortForward}
-        onCancelPortForward={props.onCancelSshPortForward}
-        onOpenForwardInPreview={props.onOpenForwardInPreview}
-        onExecuteCommand={props.onExecuteSshCommand}
-        onFetchOffloadedRef={props.onFetchOffloadedRef}
-      />
 
       <DesktopUpdateProvider settingsOpen={activeDrawer === "settings"}>
         <SettingsDrawer

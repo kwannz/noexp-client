@@ -7,6 +7,7 @@ import {
   GitBranch,
   Loader2,
   Play,
+  Server,
   Square,
   Terminal as TerminalIcon,
   Trash2,
@@ -29,6 +30,8 @@ export interface TerminalPaneProps {
   cwd?: string | null;
   branch?: string | null;
   className?: string;
+  /** Set when the conversation works on an SSH host: commands run there, in its remote folder. */
+  remote?: { profileId: string; label: string; dir: string | null } | null;
 }
 
 export function TerminalPane({
@@ -37,6 +40,7 @@ export function TerminalPane({
   cwd = null,
   branch = null,
   className,
+  remote = null,
 }: TerminalPaneProps) {
   const { t: tr } = useI18n();
   const entries = useTerminalStore((s) => s.entries);
@@ -90,7 +94,12 @@ export function TerminalPane({
     const trimmed = commandInput.trim();
     if (!trimmed || isRunning) return;
     setCommandInput("");
-    await runCommand({
+    await runCommand(remote ? {
+      conversationId,
+      cwd: remote.dir ? `${remote.label}:${remote.dir}` : remote.label,
+      command: trimmed,
+      remoteProfileId: remote.profileId,
+    } : {
       conversationId,
       cwd,
       command: trimmed,
@@ -112,7 +121,12 @@ export function TerminalPane({
           <span className="text-[12.5px] font-semibold text-ink-primary shrink-0">
             {tr("terminal.title")}
           </span>
-          {cwd ? (
+          {remote ? (
+            <Badge variant="cool" className="font-mono max-w-[240px]" data-testid="terminal-remote-host">
+              <Server className="h-3 w-3 shrink-0" />
+              <span className="truncate">{remote.dir ? `${remote.label}:${remote.dir}` : remote.label}</span>
+            </Badge>
+          ) : cwd ? (
             <Badge variant="neutral" className="font-mono max-w-[240px]">
               <FolderGit2 className="h-3 w-3 shrink-0" />
               <span className="truncate">{cwd}</span>
@@ -122,7 +136,7 @@ export function TerminalPane({
               {tr("terminal.noWorkspace")}
             </span>
           )}
-          {branch && (
+          {branch && !remote && (
             <Badge variant="cool" className="font-mono shrink-0">
               <GitBranch className="h-3 w-3 shrink-0" />
               <span>{branch}</span>
@@ -149,6 +163,12 @@ export function TerminalPane({
           </Button>
         </div>
       </div>
+
+      {remote && (
+        <p className="px-3.5 py-1.5 border-b border-hairline text-[11.5px] text-ink-secondary">
+          {tr("env.remoteTerminalHint", { host: remote.label })}
+        </p>
+      )}
 
       {/* Global error banner */}
       {error && (
@@ -264,7 +284,8 @@ function TerminalEntryCard({
   onToggleFullOutput: () => void;
 }) {
   const { t: tr } = useI18n();
-  const addressProps = { entryOwner: entry.conversationId, activeOwner, onOpen: onOpenAddress };
+  // A loopback address printed on an SSH host is that host's, not this machine's: forward it first.
+  const addressProps = { entryOwner: entry.conversationId, activeOwner, onOpen: entry.remoteProfileId ? undefined : onOpenAddress };
   // ToolSelectionQuote names this command when its output is added to the owning task's draft.
   const quoteOrigin = [`$ ${(entry.command || entry.execId).split("\n", 1)[0]}`, entry.cwd].filter(Boolean).join(" · ");
   const exitVariant =
@@ -314,6 +335,13 @@ function TerminalEntryCard({
         <pre data-quote-owner={entry.conversationId ?? undefined} data-quote-origin={quoteOrigin} className="whitespace-pre-wrap break-words text-[11.5px] leading-relaxed text-accent-rose bg-[var(--accent-rose-soft)]/50 rounded-md px-2.5 py-2 border border-accent-rose/25 max-h-[220px] overflow-y-auto">
           <TerminalOutput {...addressProps} text={entry.stderr} />
         </pre>
+      )}
+
+      {entry.stopFoundNothing && (
+        <div role="alert" data-testid="terminal-stop-found-nothing" className="flex items-center gap-1.5 font-sans text-[11.5px] text-accent-rose">
+          <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+          <span>{tr("terminal.stopFoundNothing")}</span>
+        </div>
       )}
 
       {entry.errorMessage && (

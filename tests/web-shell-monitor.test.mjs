@@ -261,7 +261,6 @@ test("[Goal-1B] useGlobalShortcuts Escape stack covers all drawers via unified a
     "tasks",
     "workspace",
     "settings",
-    "ssh",
     "budget",
   ]) {
     assert.equal(

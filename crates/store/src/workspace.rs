@@ -162,6 +162,20 @@ impl SqliteStore {
         self.get_conversation(conversation_id)
     }
 
+    /// Binds the local folder the user chose. Choosing a folder also moves the conversation off
+    /// its SSH server in the same transaction, so a failure leaves both bindings as they were.
+    pub fn bind_local_workspace(&self, conversation_id: &str, workspace_root: Option<&str>) -> AppResult<Conversation> {
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction().db()?;
+        bind_conversation_workspace(&tx, conversation_id, workspace_root, None, None)?;
+        if workspace_root.is_some() {
+            tx.execute("UPDATE conversations SET ssh_profile_id = NULL WHERE id = ?1", [conversation_id]).db()?;
+        }
+        tx.commit().db()?;
+        drop(conn);
+        self.get_conversation(conversation_id)
+    }
+
     pub(crate) fn pending_workspace_destination(&self, id: &str) -> AppResult<Option<String>> {
         self.lock_read_conn()?.query_row(
             "SELECT w.workspace_root FROM conversations c JOIN conversations w ON w.id = COALESCE(c.workspace_owner_id, c.id) WHERE c.id = ?1 AND (w.workspace_creation_pending = 1 OR w.workspace_creation_token IS NOT NULL)",

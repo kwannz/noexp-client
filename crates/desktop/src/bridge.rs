@@ -561,6 +561,16 @@ pub async fn execute_ssh_command(
 }
 
 #[tauri::command]
+pub async fn bind_conversation_ssh(
+    app: AppHandle,
+    state: State<'_, AppContext>,
+    conversation_id: String,
+    profile_id: Option<String>,
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::BindConversationSsh { conversation_id, profile_id }).await
+}
+
+#[tauri::command]
 pub async fn get_run_trace(
     app: AppHandle,
     state: State<'_, AppContext>,

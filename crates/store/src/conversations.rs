@@ -35,7 +35,7 @@ const CONVERSATION_COLUMNS: &str = "c.id, c.title, c.active_model, c.preset_id,
     c.tags_json, c.permission_mode, c.reasoning_effort,
     CASE WHEN w.workspace_creation_pending = 0 AND w.workspace_creation_token IS NULL THEN w.workspace_root END,
     c.worktree_path, c.worktree_branch, c.created_at, c.updated_at, c.browser_space_id,
-    c.parent_conversation_id, c.fork_message_id, c.context_end_message_id, c.workspace_owner_id";
+    c.parent_conversation_id, c.fork_message_id, c.context_end_message_id, c.workspace_owner_id, c.ssh_profile_id";
 
 impl SqliteStore {
     pub fn create_conversation(
@@ -119,6 +119,7 @@ impl SqliteStore {
             workspace_root: None,
             worktree_path: None,
             worktree_branch: None,
+            ssh_profile_id: None,
             created_at: now.clone(),
             updated_at: now,
         };
@@ -290,6 +291,18 @@ impl SqliteStore {
         self.get_conversation(conversation_id)
     }
 
+    /// Binds the conversation to a saved SSH server, or back to local with `None`.
+    pub fn set_conversation_ssh_profile(&self, conversation_id: &str, profile_id: Option<&str>) -> AppResult<Conversation> {
+        let affected = self.lock_conn()?.execute(
+            "UPDATE conversations SET ssh_profile_id = ?1, updated_at = ?2 WHERE id = ?3",
+            params![profile_id, Utc::now().to_rfc3339(), conversation_id],
+        ).db()?;
+        if affected == 0 {
+            return Err(AppError::NotFound(format!("Conversation not found: {conversation_id}")));
+        }
+        self.get_conversation(conversation_id)
+    }
+
     pub fn delete_conversation(&self, conversation_id: &str) -> AppResult<bool> {
         let mut conn = self.lock_conn()?;
         let tx = conn.transaction().db()?;
@@ -355,6 +368,7 @@ fn row_to_conversation(row: &Row<'_>) -> rusqlite::Result<Conversation> {
         workspace_root: row.get(11)?,
         worktree_path: row.get(12)?,
         worktree_branch: row.get(13)?,
+        ssh_profile_id: row.get(21)?,
         created_at: row.get(14)?,
         updated_at: row.get(15)?,
     })
@@ -367,8 +381,8 @@ pub(crate) fn insert_conversation(tx: &Transaction<'_>, conversation: &Conversat
             rolling_summary, browser_profile_id, browser_control_state,
             browser_space_id, tags_json, permission_mode, reasoning_effort, workspace_root,
             worktree_path, worktree_branch, created_at, updated_at,
-            parent_conversation_id, fork_message_id, context_end_message_id, workspace_owner_id
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
+            parent_conversation_id, fork_message_id, context_end_message_id, workspace_owner_id, ssh_profile_id
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
         params![
             conversation.id,
             conversation.title,
@@ -391,6 +405,7 @@ pub(crate) fn insert_conversation(tx: &Transaction<'_>, conversation: &Conversat
             conversation.fork_message_id,
             conversation.context_end_message_id,
             conversation.workspace_owner_id,
+            conversation.ssh_profile_id,
         ],
     ).db()?;
     Ok(())

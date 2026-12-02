@@ -340,7 +340,13 @@ impl AskGate {
                     biased;
                     changed = cancel.changed() => {
                         if changed.is_ok() && *cancel.borrow() {
-                            // `guard` drops immediately here, cleaning up pending queue entry.
+                            // The guard removes this waiter; once nobody waits, the card is closed.
+                            drop(guard);
+                            if !self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).pending.contains_key(&req_id) {
+                                sink.emit(RunEvent::AskResolved(AskResolvedPayload {
+                                    request_id: req_id, approved: false, note: Some("Cancelled".to_string()),
+                                }));
+                            }
                             return AskOutcome::Cancelled;
                         }
                         if changed.is_err() {

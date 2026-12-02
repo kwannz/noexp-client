@@ -15,7 +15,6 @@ import {
   RotateCcw,
   Search,
   Tag,
-  Terminal,
   Trash2,
   X,
 } from "lucide-react";
@@ -60,7 +59,6 @@ interface SidebarProps {
   onOpenSkillsDrawer?: () => void;
   onOpenMemoryDrawer?: () => void;
   onOpenPluginsDrawer?: () => void;
-  onOpenSshDrawer?: () => void;
 }
 
 function workspaceBasename(rawPath: string | null | undefined): string | null {
@@ -114,7 +112,6 @@ export function Sidebar({
   onOpenSkillsDrawer,
   onOpenMemoryDrawer,
   onOpenPluginsDrawer,
-  onOpenSshDrawer,
 }: SidebarProps) {
   const { t } = useI18n();
   const tp = t;
@@ -697,11 +694,10 @@ export function Sidebar({
       )}
 
       <div className="p-3 border-t border-hairline bg-sidebar">
-        {/* Quick 2x2 Utility Footer (Skills, Memory, Plugins, SSH) */}
+        {/* Quick utility footer (Skills, Memory, Plugins) */}
         {(onOpenSkillsDrawer ||
           onOpenMemoryDrawer ||
-          onOpenPluginsDrawer ||
-          onOpenSshDrawer) && (
+          onOpenPluginsDrawer) && (
           <div className="grid grid-cols-2 gap-1.5">
             {onOpenSkillsDrawer && (
               <button
@@ -740,19 +736,6 @@ export function Sidebar({
               >
                 <Plug className="h-3.5 w-3.5 text-ink-muted shrink-0" strokeWidth={1.5} />
                 <span className="truncate">{t("sidebar.quickPlugins")}</span>
-              </button>
-            )}
-            {onOpenSshDrawer && (
-              <button
-                type="button"
-                onClick={() => {
-                  onOpenSshDrawer();
-                  if (isOverlay) onCloseOverlay();
-                }}
-                className="flex items-center gap-1.5 h-7 px-2 rounded-[6px] text-[11.5px] font-medium text-ink-secondary hover:text-ink-primary hover:bg-surface border border-transparent hover:border-hairline transition-colors"
-              >
-                <Terminal className="h-3.5 w-3.5 text-ink-muted shrink-0" strokeWidth={1.5} />
-                <span className="truncate">{t("sidebar.quickSsh")}</span>
               </button>
             )}
           </div>

@@ -71,7 +71,7 @@ test("[B-Files-2] real file drafts survive scope switches, save through HTTP and
       "An SSE replay or command response must not re-open the dismissed creation notice");
     assert.equal(useWorkspaceStore.getState().byConversation[managedChat.id].creation.dismissed, true);
     const statusRefresh = workspaceStore.refreshStatus(first.id);
-    assert.equal(await workspaceStore.bindWorkspace(first.id, path.join(dir, "missing-folder")), false);
+    assert.equal(await workspaceStore.bindWorkspace(first.id, path.join(dir, "missing-folder")), null);
     await statusRefresh;
     assert.equal(useWorkspaceStore.getState().byConversation[first.id].loadingStatus, false,
       "A failed folder change must not leave an earlier status read loading forever");

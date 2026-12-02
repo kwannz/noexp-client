@@ -7,6 +7,7 @@
 import { create } from "zustand";
 import type {
   GitCheckpoint,
+  WorkspaceBinding,
   WorkspaceHookSummary,
   WorkspaceStatus,
 } from "@/core/bindings";
@@ -70,10 +71,14 @@ interface WorkspaceStoreState {
     conversationId: string,
     configSha256: string,
   ) => Promise<boolean>;
+  /**
+   * The stored binding, or null when it was not changed (the error is on the snapshot).
+   * A stored binding can carry `cleanupError`: the switch happened, a later cleanup did not.
+   */
   bindWorkspace: (
     conversationId: string,
     workspaceRoot: string | null,
-  ) => Promise<boolean>;
+  ) => Promise<WorkspaceBinding | null>;
   createWorktree: (
     conversationId: string,
     branchName: string,
@@ -213,27 +218,23 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
     },
 
     async bindWorkspace(conversationId, workspaceRoot) {
-      if (!conversationId) return false;
+      if (!conversationId) return null;
       const normalized = workspaceRoot ? workspaceRoot.trim() : null;
       update(conversationId, { mutating: true, error: null });
+      let bound: WorkspaceBinding;
       try {
-        await ipc.bindWorkspace(conversationId, normalized || null);
-        invalidateReads(conversationId);
-        update(conversationId, { ...EMPTY_WORKSPACE, mutating: true });
-        if (normalized) {
-          await get().refreshStatus(conversationId);
-        } else {
-          update(conversationId, { status: null, diffText: "" });
-        }
-        update(conversationId, { mutating: false });
-        return true;
+        bound = await ipc.bindWorkspace(conversationId, normalized || null);
       } catch (err) {
-        update(conversationId, {
-          mutating: false,
-          error: err,
-        });
-        return false;
+        update(conversationId, { mutating: false, error: err });
+        return null;
       }
+      invalidateReads(conversationId);
+      update(conversationId, { ...EMPTY_WORKSPACE, mutating: true });
+      // refreshStatus records its own failure on the snapshot; the binding is stored either way.
+      if (normalized) await get().refreshStatus(conversationId);
+      else update(conversationId, { status: null, diffText: "" });
+      update(conversationId, { mutating: false });
+      return bound;
     },
 
     async createWorktree(conversationId, branchName) {

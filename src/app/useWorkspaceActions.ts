@@ -30,13 +30,10 @@ import type {
   Conversation,
   ConversationTreeView,
   GlobalConfig,
-  StoredOutput,
   Skill,
-  SshHostSummary,
 } from "@/core/bindings";
 import { refreshOpenChatTree } from "@/app/refreshChatTree";
 import { useConversationList } from "@/app/conversationList";
-import { useSshWorkspaceActions } from "@/app/useSshWorkspaceActions";
 import type { ArtifactPreview } from "@/core/artifacts";
 import type { SplitPaneTab } from "@/core/layoutModel";
 import { useI18n } from "@/core/i18n";
@@ -85,9 +82,6 @@ interface UseWorkspaceActionsParams {
   setSplitTab: Dispatch<SetStateAction<SplitPaneTab>>;
   setSplitOpen: Dispatch<SetStateAction<boolean>>;
   setPendingApprovals: Dispatch<SetStateAction<AskRequest[]>>;
-  setSshProfiles: Dispatch<SetStateAction<SshHostSummary[]>>;
-  activeSshProfileId: string | null;
-  setActiveSshProfileId: Dispatch<SetStateAction<string | null>>;
   handleSyncModels: (silent?: boolean) => Promise<void>;
   resetCatalog: (config: GlobalConfig) => void;
   onOpenSettingsForGateway: () => void;
@@ -119,9 +113,6 @@ export function useWorkspaceActions({
   setSplitTab,
   setSplitOpen,
   setPendingApprovals,
-  setSshProfiles,
-  activeSshProfileId,
-  setActiveSshProfileId,
   handleSyncModels,
   resetCatalog,
   onOpenSettingsForGateway,
@@ -816,35 +807,6 @@ export function useWorkspaceActions({
     }
   };
 
-  const {
-    handleListSshConfigAliases,
-    handleSaveSshProfile,
-    handleDeleteSshProfile,
-    handleConnectSshProfile,
-    handleDisconnectSshProfile,
-    handleAddSshPortForward,
-    handleCancelSshPortForward,
-    handleExecuteSshCommand,
-  } = useSshWorkspaceActions({
-    activeConvId,
-    setTreeView,
-    setSshProfiles,
-    activeSshProfileId,
-    setActiveSshProfileId,
-    showToast,
-  });
-
-  const handleFetchOffloadedRef = async (
-    refId: string,
-  ): Promise<StoredOutput | null> => {
-    try {
-      return await ipc.fetchStoredOutput(refId, activeConvId);
-    } catch (err) {
-      showToast(extractErrorMessage(err), "error", { err });
-      return null;
-    }
-  };
-
   const handleResolveApproval = async (
     requestId: string,
     approved: boolean,
@@ -879,10 +841,7 @@ export function useWorkspaceActions({
     handleAskFixError, handleSend, handleRetryWithModel, handleCancel,
     handleSwitchBranch, handleToggleMute,
     handleEnhancePrompt, handleSaveConfig, handlePreviewArtifact,
-    handleReleaseSpace, handleRunBrowserActions, handlePickBrowserElement, handleListSshConfigAliases,
-    handleSaveSshProfile, handleDeleteSshProfile, handleConnectSshProfile,
-    handleDisconnectSshProfile, handleAddSshPortForward, handleCancelSshPortForward,
-    handleExecuteSshCommand,
-    handleFetchOffloadedRef, handleResolveApproval,
+    handleReleaseSpace, handleRunBrowserActions, handlePickBrowserElement,
+    handleResolveApproval,
   };
 }

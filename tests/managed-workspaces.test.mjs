@@ -300,6 +300,7 @@ for (const action of ["rebind", "delete"]) {
       await mkdir(other);
       const bound = await client.command("bind_workspace", { ...args, workspaceRoot: other });
       assert.equal(bound.workspaceRoot, other);
+      assert.equal(bound.cleanupError, undefined, "a released receipt reports no pending cleanup");
     } else {
       assert.equal(await client.command("delete_conversation", args), true);
     }
@@ -330,9 +331,12 @@ for (const interrupted of ["before removing the receipt", "after removing the re
     }
     const newRoot = path.join(root, "new binding");
     await mkdir(newRoot);
-    const released = await client.commandRaw("bind_workspace", { ...args, workspaceRoot: newRoot });
-    assert.equal(released.json?.code, "WKS-035");
-    assert.match(released.json.message, /conversation change was saved/);
+    // The binding was committed: the switch succeeds and reports the pending cleanup.
+    const released = await client.command("bind_workspace", { ...args, workspaceRoot: newRoot });
+    assert.equal(released.workspaceRoot, newRoot);
+    assert.equal(released.cleanupError?.code, "WKS-035");
+    assert.match(released.cleanupError.message, /conversation change was saved/);
+    assert.match(released.cleanupError.causes.join("\n"), before ? /release interrupted/ : /FOREIGN KEY/);
     assert.equal((await client.command("get_conversation_tree", args)).conversation.workspaceRoot, newRoot);
     assert.deepEqual({ ...db.prepare("SELECT path, length(token) AS bytes FROM abandoned_workspace_receipts").get() }, { path: old, bytes: 16 });
     const entries = await readdir(old);
@@ -364,8 +368,9 @@ test("an unavailable volume keeps abandoned receipt ownership until the same dir
   await rename(day, away);
   const newRoot = path.join(root, "new binding");
   await mkdir(newRoot);
-  const bound = await client.commandRaw("bind_workspace", { ...args, workspaceRoot: newRoot });
-  assert.equal(bound.json?.code, "WKS-035");
+  const bound = await client.command("bind_workspace", { ...args, workspaceRoot: newRoot });
+  assert.equal(bound.workspaceRoot, newRoot);
+  assert.equal(bound.cleanupError?.code, "WKS-035");
   assert.equal((await client.command("get_conversation_tree", args)).conversation.workspaceRoot, newRoot);
   assert.equal(db.prepare("SELECT path FROM abandoned_workspace_receipts").get()?.path, old);
   await rename(away, day);

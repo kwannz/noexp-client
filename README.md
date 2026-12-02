@@ -201,7 +201,8 @@ The desktop integration exists, and HTTP rejection has executable coverage. Per-
 
 ### OpenSSH Remote Execution
 
-- Open **SSH** to import host aliases from `~/.ssh/config` or add custom hosts.
+- The **environment switcher** above the conversation shows where it works: the local folder, or `host` with its connection state and remote folder. Its popover has a **Local** group (open a folder, recent folders) and a **Remote servers** group (saved servers, aliases from `~/.ssh/config`, and **Connect remote server** for `user@host[:port]` or an alias, a default remote folder and read-only). Keys, `IdentityFile` and `ProxyJump` come from `~/.ssh/config`; noexp never asks for or stores a password.
+- A conversation on an SSH host uses it in **Files** (browse and read the remote folder; read-only, content marked untrusted with its `ssh://` origin) and **Terminal** (commands run in the remote folder through the guarded SSH command path; risky commands always ask, in every permission mode; Stop ends the remote process group). Port forwards are listed on the host with **Open in Preview**; a busy local port is replaced by a free one with a notice; forwards are not restored after a restart. Offline, Reconnecting, Connection failed and Stopped are shown with Retry. Switching the conversation back to local disconnects a host no other conversation uses.
 - If a host's key changes, the connection is refused (`SSH-032`) until you confirm the new fingerprint in the **Ask** card, which shows the stored and the new fingerprint; confirming replaces the stored key in the `known_hosts` file that alias uses.
 - Host key fingerprints are presented through the unified **Ask** confirmation card on first connection; read-only mode restricts commands; cancelling an active command stops the local `ssh` process and the remote command's whole process group within 1 second, and tells you when the remote stop could not be confirmed (the command may still be running). Disconnecting stops commands still running on that host and closes its forwards; closing the app does the same.
 
@@ -235,7 +236,7 @@ The desktop integration exists, and HTTP rejection has executable coverage. Per-
 
 ### Workspace Shell & Built-In Theme Presets
 
-- **Streamlined 3-Pane Shell**: Combines a recessed navigation sidebar (with live running/workspace indicators and a 2×2 quick-access footer for **Skills**, **Memory**, **Plugins**, and **SSH**), a consolidated top bar (`Tools ▾` and `System ▾` menus covering all 15 drawers plus inline `EN / 简 / 繁` language switching), a docked confirmation strip directly above the composer, and a single split-workspace tab bar for files, changes, preview, ego lite, terminal, review and native desktop capabilities as available.
+- **Streamlined 3-Pane Shell**: Combines a recessed navigation sidebar (with live running/workspace indicators and a quick-access footer for **Skills**, **Memory** and **Plugins**), a consolidated top bar (`Tools ▾` and `System ▾` menus covering the drawers plus inline `EN / 简 / 繁` language switching), a docked confirmation strip directly above the composer, and a single split-workspace tab bar for files, changes, preview, ego lite, terminal, review and native desktop capabilities as available.
 - **3 Light/Dark Theme Presets**: Choose **Warm Paper / Carbon** (default), **Crisp / Midnight Slate**, or **Mist Orchid / Velvet** in **Settings → Appearance**, paired with instant Light/Dark switching and pre-paint CSP-hashed theme persistence.
 
 ---

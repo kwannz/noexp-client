@@ -21,7 +21,7 @@ pub use grounding::{
 };
 pub use mode_policy::{
     command_targets_outside_workspace, delegated_permission_mode, evaluate_mode_policy,
-    is_inline_arbitrary_code_command, M5Action, ModePolicyContext, SubsystemAction,
+    is_inline_arbitrary_code_command, require_ssh_command_mode, M5Action, ModePolicyContext, SubsystemAction,
     RULE_COLLABORATE_WRITE,
 };
 pub use workspace_sandbox::{

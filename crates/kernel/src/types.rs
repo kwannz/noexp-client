@@ -135,6 +135,8 @@ pub struct Conversation {
     #[serde(default)] #[ts(optional = nullable)] pub workspace_root: Option<String>,
     #[serde(default)] #[ts(optional = nullable)] pub worktree_path: Option<String>,
     #[serde(default)] #[ts(optional = nullable)] pub worktree_branch: Option<String>,
+    /// The SSH server this conversation works on; `None` is the local machine.
+    #[serde(default)] #[ts(optional = nullable)] pub ssh_profile_id: Option<String>,
     pub created_at: String, pub updated_at: String,
 }
 
@@ -374,7 +376,7 @@ pub struct SshHostSummary {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct SshConfigAlias { pub alias: String, pub host_name: Option<String>, pub user: Option<String>, pub port: Option<u16> }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
-pub struct SshExecRequest { pub conversation_id: Option<String>, pub profile_id: String, pub command: String }
+pub struct SshExecRequest { pub conversation_id: Option<String>, pub profile_id: String, pub command: String, #[serde(default)] #[ts(optional = nullable)] pub exec_id: Option<String> }
 
 // --- Stage 7 Contracts: 6.9 MCP Plugins, 6.10 Rules/Roles, 7.3 Telemetry, 7.6 Diagnose ---
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]

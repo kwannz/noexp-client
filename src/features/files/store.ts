@@ -6,6 +6,8 @@ import { extractErrorMessage } from "@/core/errors";
 export interface FileDocument {
   saved: WorkspaceFileContent;
   draft: string;
+  /** Origin of content read from an SSH host (`ssh://alias/abs/path`): untrusted remote data. */
+  untrustedSource?: string;
 }
 
 interface FileSession {
@@ -18,8 +20,11 @@ interface FileSession {
   error: string | null;
 }
 
-/** `committed` scopes read the last commit: a separate read-only session per conversation. */
-export interface FileScope { key: string; conversationId: string; committed?: boolean }
+/**
+ * `committed` scopes read the last commit: a separate read-only session per conversation.
+ * `remoteProfileId` scopes browse and read the SSH host's remote folder; they are read-only.
+ */
+export interface FileScope { key: string; conversationId: string; committed?: boolean; remoteProfileId?: string | null }
 
 interface FileStore {
   sessions: Record<string, FileSession>;
@@ -47,7 +52,10 @@ export const useFilesStore = create<FileStore>((set, get) => {
       const marker = `directory:${path}`;
       if (get().sessions[scope.key]?.loading.includes(marker)) return;
       update(scope, (s) => ({ ...s, loading: [...s.loading, marker], error: null }));
-      await ipc.listWorkspaceEntries(scope.conversationId, path, scope.committed ?? null).then(
+      const listing = scope.remoteProfileId
+        ? ipc.listSshRemoteDir({ profileId: scope.remoteProfileId, path: path || null }).then((result) => result.entries)
+        : ipc.listWorkspaceEntries(scope.conversationId, path, scope.committed ?? null);
+      await listing.then(
         (entries) => update(scope, (s) => ({ ...s, directories: { ...s.directories, [path]: entries } })),
         (error: unknown) => update(scope, (s) => ({ ...s, error: extractErrorMessage(error) })),
       );
@@ -67,11 +75,14 @@ export const useFilesStore = create<FileStore>((set, get) => {
       if (session.loading.includes(marker)) return;
       const draftAtStart = session.documents[path]?.draft;
       update(scope, (s) => ({ ...s, loading: [...s.loading, marker] }));
-      await ipc.readWorkspaceFile(scope.conversationId, path, scope.committed ?? null).then(
-        (file) => update(scope, (s) => {
+      const read = scope.remoteProfileId
+        ? ipc.readSshRemoteFile({ profileId: scope.remoteProfileId, path }).then((remote) => ({ file: remote.file, untrustedSource: remote.untrustedSource }))
+        : ipc.readWorkspaceFile(scope.conversationId, path, scope.committed ?? null).then((file) => ({ file, untrustedSource: undefined }));
+      await read.then(
+        ({ file, untrustedSource }) => update(scope, (s) => {
           const currentDraft = s.documents[path]?.draft;
           return { ...s, documents: { ...s.documents, [path]: {
-            saved: file,
+            saved: file, untrustedSource,
             draft: currentDraft !== undefined && currentDraft !== draftAtStart ? currentDraft : file.content,
           } } };
         }),
@@ -89,7 +100,7 @@ export const useFilesStore = create<FileStore>((set, get) => {
     async save(scope, path) {
       const session = get().sessions[scope.key];
       const document = session?.documents[path];
-      if (scope.committed || !document || session.saving || session.loading.includes(`file:${path}`) || document.saved.isBinary || document.saved.truncated) return false;
+      if (scope.committed || scope.remoteProfileId || !document || session.saving || session.loading.includes(`file:${path}`) || document.saved.isBinary || document.saved.truncated) return false;
       const draft = document.draft;
       update(scope, (s) => ({ ...s, saving: path, error: null }));
       const success = await ipc.writeWorkspaceFile(scope.conversationId, path, draft, document.saved.revision).then(

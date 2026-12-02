@@ -75,6 +75,7 @@ export const zhTWExt: Record<keyof typeof enExt, string> = {
   "files.useFolder": "開啟此資料夾",
   "files.createConversation": "無法建立對話，請重試。",
   "files.bindFailed": "無法開啟資料夾。",
+  "files.cleanupPending": "資料夾已切換，但清理上一個工作區的建立標記失敗，下次切換資料夾或重新啟動時會重試：{error}",
 
   "nav.monitorTooltip": "執行監控與錯誤熱區",
   "nav.toggleMonitorAria": "切換執行監控面板",
@@ -402,6 +403,7 @@ export const zhTWExt: Record<keyof typeof enExt, string> = {
   "terminal.commandPlaceholder": "輸入本機命令並按 Enter 執行…",
   "terminal.runButton": "執行",
   "terminal.stopButton": "停止",
+  "terminal.stopFoundNothing": "沒有停止任何命令：應用程式裡沒有這筆紀錄對應的執行中命令，它可能已經結束。",
   "terminal.clearButton": "清空",
   "terminal.empty": "在下方輸入命令以檢視即時 stdout/stderr 串流輸出。",
   "terminal.runningBadge": "執行中",
@@ -721,7 +723,6 @@ export const zhTWExt: Record<keyof typeof enExt, string> = {
   "sidebar.quickSkills": "技能",
   "sidebar.quickMemory": "記憶",
   "sidebar.quickPlugins": "外掛",
-  "sidebar.quickSsh": "SSH",
   "sidebar.statusRunning": "執行中",
   "sidebar.statusApproval": "待確認",
   "ask.risk.local_terminal": "本地終端",

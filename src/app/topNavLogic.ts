@@ -5,28 +5,25 @@ export interface TopNavGroupInput {
   memoryOpen: boolean;
   pluginsOpen: boolean;
   workflowsOpen: boolean;
-  sshOpen: boolean;
   budgetOpen: boolean;
   diagnosticsOpen: boolean;
   monitorOpen: boolean;
   feedbackOpen: boolean;
   rulesOpen: boolean;
   rolesOpen: boolean;
-  sshActive: boolean;
-  sshError: boolean;
   runningBackgroundTasks: number;
 }
 
 export interface TopNavGroupIndicators {
   toolsActive: boolean;
   systemActive: boolean;
-  toolsAttentionTone: "rose" | "cool" | "emerald" | null;
+  toolsAttentionTone: "cool" | null;
 }
 
 /**
  * Computes active and attention dot states for the consolidated Tools and System
- * TopNav dropdown menus so users never lose visibility into open drawers, SSH
- * sessions, or running background tasks.
+ * TopNav dropdown menus so users never lose visibility into open drawers or
+ * running background tasks. SSH hosts show their state in the environment switcher.
  */
 export function deriveTopNavGroupIndicators(
   input: TopNavGroupInput,
@@ -37,8 +34,7 @@ export function deriveTopNavGroupIndicators(
     input.tasksOpen ||
     input.memoryOpen ||
     input.pluginsOpen ||
-    input.workflowsOpen ||
-    input.sshOpen;
+    input.workflowsOpen;
 
   const systemActive =
     input.budgetOpen ||
@@ -48,14 +44,8 @@ export function deriveTopNavGroupIndicators(
     input.rulesOpen ||
     input.rolesOpen;
 
-  let toolsAttentionTone: "rose" | "cool" | "emerald" | null = null;
-  if (input.sshError) {
-    toolsAttentionTone = "rose";
-  } else if (input.runningBackgroundTasks > 0) {
-    toolsAttentionTone = "cool";
-  } else if (input.sshActive) {
-    toolsAttentionTone = "emerald";
-  }
+  const toolsAttentionTone: "cool" | null =
+    input.runningBackgroundTasks > 0 ? "cool" : null;
 
   return {
     toolsActive,

@@ -128,18 +128,17 @@ test("[UI-Sidebar-1] the sidebar leaves conversation space free of skill preset 
 });
 
 test("[UI-Redesign-4] live menu indicators, shared drawer selection and commands use the three locale dictionaries", () => {
-  const tools = ["skillsOpen", "schedulesOpen", "tasksOpen", "memoryOpen", "pluginsOpen", "workflowsOpen", "sshOpen"];
+  const tools = ["skillsOpen", "schedulesOpen", "tasksOpen", "memoryOpen", "pluginsOpen", "workflowsOpen"];
   const system = ["budgetOpen", "diagnosticsOpen", "monitorOpen", "feedbackOpen", "rulesOpen", "rolesOpen"];
   const idle = Object.fromEntries([...tools, ...system].map((key) => [key, false]));
-  Object.assign(idle, { sshActive: false, sshError: false, runningBackgroundTasks: 0 });
+  Object.assign(idle, { runningBackgroundTasks: 0 });
   for (const key of [...tools, ...system]) {
     const state = ui.deriveTopNavGroupIndicators({ ...idle, [key]: true });
     assert.equal(state.toolsActive, tools.includes(key), key);
     assert.equal(state.systemActive, system.includes(key), key);
   }
   for (const [signals, tone] of [
-    [{}, null], [{ sshActive: true }, "emerald"], [{ runningBackgroundTasks: 2 }, "cool"],
-    [{ sshError: true, runningBackgroundTasks: 2 }, "rose"],
+    [{}, null], [{ runningBackgroundTasks: 2 }, "cool"],
   ]) assert.equal(ui.deriveTopNavGroupIndicators({ ...idle, ...signals }).toolsAttentionTone, tone);
 
   const layout = ui.useLayoutStore.getState();
@@ -166,7 +165,7 @@ test("[UI-Redesign-4] live menu indicators, shared drawer selection and commands
       "settings.themePreset", "settings.themePresetDesc", "settings.preset.warm", "settings.preset.warmDesc",
       "settings.preset.codex", "settings.preset.codexDesc", "settings.preset.orchid", "settings.preset.orchidDesc",
       "nav.toolsMenu", "nav.systemMenu", "nav.diffTab", "nav.languageLabel", "nav.rulesItem", "nav.rolesItem",
-      "sidebar.quickSkills", "sidebar.quickMemory", "sidebar.quickPlugins", "sidebar.quickSsh",
+      "sidebar.quickSkills", "sidebar.quickMemory", "sidebar.quickPlugins",
     ]) {
       assert.ok(Object.hasOwn(dictionary, key), locale + " " + key);
       assert.equal(t(key), dictionary[key]);

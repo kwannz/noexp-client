@@ -21,13 +21,11 @@ import {
   Shield,
   SlidersHorizontal,
   Sun,
-  Terminal,
   Wrench,
 } from "lucide-react";
 import type {
   GlobalConfig,
   ModelSpec,
-  SshHostSummary,
   TokenBudget,
 } from "@/core/bindings";
 import type { ResolvedTheme } from "@/core/theme";
@@ -36,7 +34,6 @@ import {
   useI18n,
 } from "@/core/i18n";
 import { NOEXP_GATEWAY_URL, type ModelCatalogStatus } from "@/core/models";
-import { getSshStatePresentation } from "@/features/ssh/sshLogic";
 import {
   cn,
   formatContextWindow,
@@ -95,9 +92,6 @@ interface TopNavProps {
   onOpenRoles?: () => void;
   schedulesOpen?: boolean;
   onToggleSchedules?: () => void;
-  activeSshProfile: SshHostSummary | null;
-  sshOpen: boolean;
-  onToggleSshDrawer: () => void;
   splitOpen: boolean;
   hasReadyArtifact: boolean;
   onToggleSplit: () => void;
@@ -147,9 +141,6 @@ export function TopNav({
   onOpenRoles,
   schedulesOpen = false,
   onToggleSchedules,
-  activeSshProfile,
-  sshOpen,
-  onToggleSshDrawer,
   splitOpen,
   hasReadyArtifact,
   onToggleSplit,
@@ -227,21 +218,6 @@ export function TopNav({
     ? new URL(NOEXP_GATEWAY_URL).host
     : t("common.live");
 
-  const sshError = Boolean(activeSshProfile?.lastError);
-  const sshActive =
-    activeSshProfile !== null &&
-    (activeSshProfile.state === "connected" ||
-      activeSshProfile.state === "direct_available" ||
-      sshError);
-
-  const sshDotColor = sshError
-    ? "bg-accent-rose"
-    : activeSshProfile?.state === "connected"
-      ? "bg-accent-emerald"
-      : activeSshProfile?.state === "direct_available"
-        ? "bg-accent-cool"
-        : "bg-ink-muted";
-
   const groupIndicators = deriveTopNavGroupIndicators({
     skillsOpen,
     schedulesOpen,
@@ -249,15 +225,12 @@ export function TopNav({
     memoryOpen,
     pluginsOpen,
     workflowsOpen,
-    sshOpen,
     budgetOpen,
     diagnosticsOpen,
     monitorOpen,
     feedbackOpen,
     rulesOpen,
     rolesOpen,
-    sshActive,
-    sshError,
     runningBackgroundTasks,
   });
 
@@ -380,16 +353,7 @@ export function TopNav({
               />
               <span className="hidden lg:inline whitespace-nowrap">{t("nav.toolsMenu")}</span>
               {groupIndicators.toolsAttentionTone && (
-                <span
-                  className={cn(
-                    "h-1.5 w-1.5 rounded-full shrink-0",
-                    groupIndicators.toolsAttentionTone === "rose"
-                      ? "bg-accent-rose"
-                      : groupIndicators.toolsAttentionTone === "cool"
-                        ? "bg-accent-cool"
-                        : "bg-accent-emerald",
-                  )}
-                />
+                <span className="h-1.5 w-1.5 rounded-full shrink-0 bg-accent-cool" />
               )}
               <ChevronDown
                 className={cn(
@@ -525,30 +489,6 @@ export function TopNav({
                     )}
                   </button>
                 )}
-                <div className="my-1 border-t border-hairline" />
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => runMenuAction(onToggleSshDrawer)}
-                  className={cn(
-                    "w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[5px] text-[12px] transition-colors",
-                    sshOpen
-                      ? "bg-elevated text-ink-primary font-medium"
-                      : "text-ink-secondary hover:bg-subtle hover:text-ink-primary",
-                  )}
-                >
-                  <span className="flex items-center gap-2 min-w-0">
-                    <Terminal className="h-3.5 w-3.5 text-ink-muted shrink-0" strokeWidth={1.5} />
-                    <span className="truncate">
-                      {sshActive && activeSshProfile
-                        ? `${activeSshProfile.label} · ${t(getSshStatePresentation(activeSshProfile.state).labelKey)}`
-                        : t("nav.sshIdleTooltip")}
-                    </span>
-                  </span>
-                  {sshActive && (
-                    <span className={cn("h-1.5 w-1.5 rounded-full shrink-0", sshDotColor)} />
-                  )}
-                </button>
               </div>
             )}
           </div>

@@ -55,12 +55,12 @@ fn remote_directory_scopes_commands_listing_and_reads_and_survives_a_restart() {
         assert_eq!(set["remoteDir"], canonical.as_str(), "{set}");
 
         let pwd = ctx
-            .execute_ssh_command(SshExecRequest { conversation_id: None, profile_id: saved.id.clone(), command: "pwd -P".into() }, sink.as_ref())
+            .execute_ssh_command(SshExecRequest { conversation_id: None, profile_id: saved.id.clone(), command: "pwd -P".into(), exec_id: None }, sink.as_ref())
             .await
             .unwrap();
         assert_eq!(pwd.stdout.trim(), canonical);
         let cat = ctx
-            .execute_ssh_command(SshExecRequest { conversation_id: None, profile_id: saved.id.clone(), command: "cat marker.txt".into() }, sink.as_ref())
+            .execute_ssh_command(SshExecRequest { conversation_id: None, profile_id: saved.id.clone(), command: "cat marker.txt".into(), exec_id: None }, sink.as_ref())
             .await
             .unwrap();
         assert!(cat.stdout.starts_with("remote marker"), "{cat:?}");

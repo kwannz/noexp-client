@@ -1,5 +1,6 @@
 import type { Dictionary } from "./en";
 import { zhCNExt } from "./locales/zhCNExt";
+import { envZhCN } from "./locales/envZhCN";
 
 export const zhCN: Dictionary = {
   // App / Common
@@ -74,8 +75,6 @@ export const zhCN: Dictionary = {
   "nav.showSidebar": "展开侧边栏 (⌘B)",
   "nav.toggleSidebarAria": "切换侧边栏",
   "nav.selectModel": "选择模型",
-  "nav.sshActiveTooltip": "SSH：{label}（{status}）",
-  "nav.sshIdleTooltip": "远程 SSH 终端",
   "nav.toggleSshAria": "切换 SSH 抽屉",
   "nav.contextTooltip": "上下文：{used} / {total} ({pct}%)",
   "nav.contextTooltipNoSystem": "上下文：{used} / {total} ({pct}%)，发送下一条消息前不含系统协议",
@@ -395,42 +394,14 @@ export const zhCN: Dictionary = {
   "budget.included": "已包含",
 
   // SSH Drawer
-  "ssh.title": "远程终端 (SSH)",
-  "ssh.subtitle": "受安全护栏与审批机制保护的远程终端",
-  "ssh.addHost": "添加主机",
-  "ssh.editHost": "编辑 SSH 主机",
-  "ssh.newHost": "新建 SSH 主机",
-  "ssh.label": "名称标签",
-  "ssh.port": "端口",
-  "ssh.host": "主机地址",
-  "ssh.username": "用户名",
-  "ssh.identityFile": "密钥文件路径（可选）",
   "ssh.startReadOnly": "默认以只读模式启动",
   "ssh.startReadOnlyAria": "默认以只读模式启动",
-  "ssh.saveHost": "保存主机",
   "ssh.status.connected": "已连接",
-  "ssh.status.readonly": "只读",
   "ssh.status.disconnected": "离线",
-  "ssh.status.error": "异常",
-  "ssh.confirmDeleteHost": "确认删除主机",
-  "ssh.cancelDeleteHost": "取消删除主机",
   "ssh.deleteHost": "删除主机",
   "ssh.toggleReadOnlyAria": "切换 SSH 只读模式",
   "ssh.readOnly": "只读模式",
   "ssh.readWrite": "读写模式（高危命令将请求审批）",
-  "ssh.runCommand": "执行命令",
-  "ssh.approvalProtected": "受审批保护",
-  "ssh.quick.uptime": "负载与磁盘",
-  "ssh.quick.memory": "内存排行",
-  "ssh.quick.logs": "近期日志",
-  "ssh.exitCode": "退出码 {code}",
-  "ssh.noOutput": "（无输出）",
-  "ssh.savedOutput": "已转存完整输出",
-  "ssh.viewFullOutput": "查看完整输出",
-  "ssh.fullOutputChars": "完整输出（共 {chars} 字符）",
-  "ssh.emptyTitle": "尚未配置 SSH 主机",
-  "ssh.emptyDesc": "添加远程服务器以进行只读诊断或受审批保护的运维操作。",
-  "ssh.addSshHost": "添加 SSH 主机",
 
   // Toasts
   "toast.dismissAria": "关闭通知",
@@ -593,14 +564,6 @@ export const zhCN: Dictionary = {
   "ask.approveOnce": "仅允许本次",
   "ask.approveForRun": "本次运行均允许",
   "ask.trustHostApprove": "信任主机并继续",
-  "ssh.aliasSelectLabel": "OpenSSH 配置别名（~/.ssh/config）",
-  "ssh.aliasSelectPlaceholder": "从 ~/.ssh/config 选择主机别名…",
-  "ssh.aliasCustomOption": "或手动输入别名…",
-  "ssh.aliasRefresh": "刷新别名",
-  "ssh.aliasEmptyHint":
-    "未在 ~/.ssh/config 中发现可用 Host 别名。请先在配置文件中添加 Host 条目。",
-  "ssh.aliasConfigNote":
-    "主机地址、用户与密钥完全读取 ~/.ssh/config。若密钥带口令或 2FA，请先在终端完成一次预连接。",
   "ssh.status.directAvailable": "可用",
   "ssh.status.connecting": "连接中",
   "ssh.status.reconnecting": "正在重连",
@@ -618,14 +581,10 @@ export const zhCN: Dictionary = {
   "ssh.portForwards.cancel": "取消转发",
   "ssh.portForwards.forwardedToast":
     "已转发 127.0.0.1:{localPort} -> localhost:{remotePort}",
-  "ssh.portForwards.cancelledToast":
-    "已取消转发 127.0.0.1:{localPort} -> localhost:{remotePort}",
   "studio.localPreviewBadge": "本地服务",
   "studio.closeLocalPreview": "返回产物视图",
   "ssh.directAvailableHint":
     "当前平台按命令直连执行（无需常驻后台复用套接字）。",
-  "ssh.stopWaiting": "停止等待",
-  "ssh.cancelledTitle": "已停止等待",
   "ssh.cancelledRemoteNotice": "已停止等待，远端命令可能仍在运行。",
   "nav.memoryTooltip": "记忆宫殿",
   "nav.toggleMemoryAria": "打开或关闭记忆宫殿抽屉",
@@ -876,4 +835,5 @@ export const zhCN: Dictionary = {
   "plugins.validationInvalidId": "插件 ID 只能包含小写字母、数字、短横线或下划线，不能含空格或点号。",
   "plugins.validationInvalidJson": "无效的插件清单 JSON。",
   ...zhCNExt,
+  ...envZhCN,
 };

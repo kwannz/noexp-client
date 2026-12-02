@@ -73,6 +73,8 @@ export const enExt = {
   "files.useFolder": "Open this folder",
   "files.createConversation": "Could not create a conversation. Try again.",
   "files.bindFailed": "Could not open the folder.",
+  "files.cleanupPending":
+    "The folder change was saved, but cleaning up the previous workspace's creation marker failed. It will be retried on the next folder change or restart: {error}",
 
   // Navigation & Toast shortcuts
   "nav.monitorTooltip": "Activity & Error Monitor",
@@ -426,6 +428,7 @@ export const enExt = {
   "terminal.commandPlaceholder": "Run a local shell command and press Enter…",
   "terminal.runButton": "Run",
   "terminal.stopButton": "Stop",
+  "terminal.stopFoundNothing": "Nothing was stopped: the app has no running command for this entry. It may have already finished.",
   "terminal.clearButton": "Clear",
   "terminal.empty": "Run a command below to inspect live stdout/stderr output.",
   "terminal.runningBadge": "Running",
@@ -756,7 +759,6 @@ export const enExt = {
   "sidebar.quickSkills": "Skills",
   "sidebar.quickMemory": "Memory",
   "sidebar.quickPlugins": "Plugins",
-  "sidebar.quickSsh": "SSH",
   "sidebar.statusRunning": "Running",
   "sidebar.statusApproval": "Needs confirmation",
   "ask.risk.local_terminal": "LOCAL TERMINAL",

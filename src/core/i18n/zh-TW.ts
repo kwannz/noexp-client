@@ -1,5 +1,6 @@
 import type { Dictionary } from "./en";
 import { zhTWExt } from "./locales/zhTWExt";
+import { envZhTW } from "./locales/envZhTW";
 
 export const zhTW: Dictionary = {
   // App / Common
@@ -74,8 +75,6 @@ export const zhTW: Dictionary = {
   "nav.showSidebar": "顯示側邊欄 (⌘B)",
   "nav.toggleSidebarAria": "切換側邊欄",
   "nav.selectModel": "選擇模型",
-  "nav.sshActiveTooltip": "SSH：{label}（{status}）",
-  "nav.sshIdleTooltip": "遠端 SSH 終端機",
   "nav.toggleSshAria": "切換 SSH 面板",
   "nav.contextTooltip": "上下文：{used} / {total} ({pct}%)",
   "nav.contextTooltipNoSystem": "上下文：{used} / {total} ({pct}%)，傳送下一則訊息前不含系統協定",
@@ -395,42 +394,14 @@ export const zhTW: Dictionary = {
   "budget.included": "已包含",
 
   // SSH Drawer
-  "ssh.title": "遠端終端機 (SSH)",
-  "ssh.subtitle": "具自動安全檢查與核准防護的遠端終端機",
-  "ssh.addHost": "新增主機",
-  "ssh.editHost": "編輯 SSH 主機",
-  "ssh.newHost": "新增 SSH 主機",
-  "ssh.label": "名稱標籤",
-  "ssh.port": "連接埠",
-  "ssh.host": "主機位址",
-  "ssh.username": "使用者名稱",
-  "ssh.identityFile": "金鑰檔案（選填）",
   "ssh.startReadOnly": "預設以唯讀模式啟動",
   "ssh.startReadOnlyAria": "預設以唯讀模式啟動",
-  "ssh.saveHost": "儲存主機",
   "ssh.status.connected": "已連線",
-  "ssh.status.readonly": "唯讀",
   "ssh.status.disconnected": "離線",
-  "ssh.status.error": "錯誤",
-  "ssh.confirmDeleteHost": "確認刪除主機",
-  "ssh.cancelDeleteHost": "取消刪除主機",
   "ssh.deleteHost": "刪除主機",
   "ssh.toggleReadOnlyAria": "切換 SSH 唯讀模式",
   "ssh.readOnly": "唯讀模式",
   "ssh.readWrite": "讀寫模式（高風險指令將要求核准）",
-  "ssh.runCommand": "執行指令",
-  "ssh.approvalProtected": "受核准保護",
-  "ssh.quick.uptime": "負載與磁碟",
-  "ssh.quick.memory": "記憶體排行",
-  "ssh.quick.logs": "近期紀錄",
-  "ssh.exitCode": "結束碼 {code}",
-  "ssh.noOutput": "（無輸出）",
-  "ssh.savedOutput": "已轉存完整輸出",
-  "ssh.viewFullOutput": "檢視完整輸出",
-  "ssh.fullOutputChars": "完整輸出（共 {chars} 字元）",
-  "ssh.emptyTitle": "尚未設定 SSH 主機",
-  "ssh.emptyDesc": "連線至伺服器以進行唯讀診斷或受核准保護的維運指令。",
-  "ssh.addSshHost": "新增 SSH 主機",
 
   // Toasts
   "toast.dismissAria": "關閉通知",
@@ -593,14 +564,6 @@ export const zhTW: Dictionary = {
   "ask.approveOnce": "僅允許本次",
   "ask.approveForRun": "本次執行均允許",
   "ask.trustHostApprove": "信任主機並繼續",
-  "ssh.aliasSelectLabel": "OpenSSH 設定別名（~/.ssh/config）",
-  "ssh.aliasSelectPlaceholder": "從 ~/.ssh/config 選擇主機別名…",
-  "ssh.aliasCustomOption": "或手動輸入別名…",
-  "ssh.aliasRefresh": "重新整理別名",
-  "ssh.aliasEmptyHint":
-    "未在 ~/.ssh/config 中發現可用 Host 別名。請先在設定檔中新增 Host 條目。",
-  "ssh.aliasConfigNote":
-    "主機位址、使用者與金鑰完全讀取 ~/.ssh/config。若金鑰含密碼或 2FA，請先在終端完成一次預連線。",
   "ssh.status.directAvailable": "可用",
   "ssh.status.connecting": "連線中",
   "ssh.status.reconnecting": "正在重連",
@@ -618,14 +581,10 @@ export const zhTW: Dictionary = {
   "ssh.portForwards.cancel": "取消轉發",
   "ssh.portForwards.forwardedToast":
     "已轉發 127.0.0.1:{localPort} -> localhost:{remotePort}",
-  "ssh.portForwards.cancelledToast":
-    "已取消轉發 127.0.0.1:{localPort} -> localhost:{remotePort}",
   "studio.localPreviewBadge": "本機服務",
   "studio.closeLocalPreview": "返回產物檢視",
   "ssh.directAvailableHint":
     "目前平台依指令直連執行（無需常駐背景複用 Socket）。",
-  "ssh.stopWaiting": "停止等待",
-  "ssh.cancelledTitle": "已停止等待",
   "ssh.cancelledRemoteNotice": "已停止等待，遠端指令可能仍在執行。",
   "nav.memoryTooltip": "記憶宮殿",
   "nav.toggleMemoryAria": "開啟或關閉記憶宮殿抽屜",
@@ -876,4 +835,5 @@ export const zhTW: Dictionary = {
   "plugins.validationInvalidId": "外掛 ID 僅可使用小寫字母、數字、連字號或底線，不可含空白或點號。",
   "plugins.validationInvalidJson": "無效的外掛清單 JSON。",
   ...zhTWExt,
+  ...envZhTW,
 };
