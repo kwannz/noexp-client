@@ -301,7 +301,9 @@ pub(crate) async fn resolve_target_window(
 }
 
 /// The window that receives a click at screen point (`x`, `y`). Fails when the receiver
-/// cannot be proven from the live window list.
+/// cannot be proven from the live window list: agent-desktop reports no stacking order, so
+/// when several visible windows cover the point (even if one of them is focused, a floating
+/// window may lie on top of it) the window on top is unknown.
 async fn window_at_point(driver: &dyn ComputerDriver, x: f64, y: f64) -> AppResult<ComputerWindowInfo> {
     let candidates: Vec<_> = live_windows(driver)
         .await?
@@ -313,13 +315,13 @@ async fn window_at_point(driver: &dyn ComputerDriver, x: f64, y: f64) -> AppResu
             })
         })
         .collect();
-    if let Some(focused) = candidates.iter().find(|w| w.is_focused) {
-        return Ok(focused.clone());
-    }
     match candidates.len() {
         1 => Ok(candidates.into_iter().next().expect("one candidate")),
         0 => Err(unresolved(format!("no visible window lies under ({x:.0}, {y:.0})"))),
-        _ => Err(unresolved(format!("several windows overlap at ({x:.0}, {y:.0}), so the receiver cannot be proven"))),
+        _ => Err(unresolved(format!(
+            "{} overlap at ({x:.0}, {y:.0}) and the desktop does not report which is on top, so the receiver cannot be proven",
+            candidates.iter().map(|w| w.app_name.as_str()).collect::<Vec<_>>().join(", ")
+        ))),
     }
 }
 

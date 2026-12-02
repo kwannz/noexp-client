@@ -275,8 +275,8 @@ async fn a_click_whose_receiving_window_cannot_be_proven_is_refused() {
     assert_eq!(err.code(), "CMP-045", "{err}");
 
     desk.peer.update(|s| s["windows"][1]["is_focused"] = json!(true));
-    let err = execute_guarded_computer_action(&ctx, mouse(Some("Calculator")), None).await.expect_err("lands in Notes");
-    assert_eq!(err.code(), "CMP-046", "{err}");
+    let err = execute_guarded_computer_action(&ctx, mouse(Some("Calculator")), None).await.expect_err("Notes overlaps");
+    assert_eq!(err.code(), "CMP-045", "focus does not prove which overlapping window is on top: {err}");
     let err = execute_guarded_computer_action(&ctx, ComputerActionRequest { app: None, ..click("x") }, None)
         .await
         .expect_err("bare element reference");
@@ -496,4 +496,39 @@ async fn a_snapshot_rooted_at_an_element_asks_for_its_window_before_reading_it()
     let snap = approved.expect("approved").expect("not cancelled");
     assert_eq!(snap.window_id.as_deref(), Some("w-20"));
     assert_eq!(reads(), before + 1);
+}
+
+fn mouse_click(app: &str, x: f64, y: f64) -> ComputerActionRequest {
+    ComputerActionRequest {
+        action: ComputerAction::MouseClick { x, y, button: None, count: None },
+        ..press(app)
+    }
+}
+
+#[tokio::test]
+async fn a_click_where_an_unapproved_window_overlaps_the_focused_one_is_refused() {
+    // An unapproved floating Notes panel covers part of the focused Calculator window.
+    let desk = Desk::new(vec![
+        window("w-10", "Calculator", "Calculator", 100, true),
+        json!({"id": "w-20", "app_name": "Notes", "title": "Sticky", "pid": 200, "visible": true,
+               "is_focused": false, "accessible": true,
+               "bounds": {"x": 0.0, "y": 0.0, "width": 200.0, "height": 200.0}}),
+    ]);
+    let ctx = desk.ctx(PermissionMode::Collaborate, None);
+    let calculator = ComputerScreenshotRequest { app: Some("Calculator".into()), ..Default::default() };
+    let (granted, _) = tokio::join!(
+        capture_screenshot(&ctx, &calculator, None),
+        desk.answer(RULE_COMPUTER_APP_ACCESS, AskDecision::ApproveOnce),
+    );
+    assert!(granted.expect("authorise").is_ok());
+
+    let refused = tokio::time::timeout(
+        Duration::from_secs(5),
+        execute_guarded_computer_action(&ctx, mouse_click("Calculator", 40.0, 50.0), None),
+    )
+    .await
+    .expect("refused without waiting for a question");
+    assert_eq!(refused.expect_err("covered point").code(), "CMP-045");
+    assert!(desk.gate.list_pending().is_empty());
+    assert_eq!(desk.delivered(), 0);
 }
