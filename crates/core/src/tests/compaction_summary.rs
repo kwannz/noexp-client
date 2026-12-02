@@ -129,7 +129,7 @@ async fn a_second_compaction_updates_the_first_summary_so_the_model_sees_one() {
     );
 
     gw.runner
-        .compact_conversation_with_model(&conv)
+        .compact_conversation_with_model(&conv, None, &|_: kernel::RunEvent| {})
         .await
         .expect("first compaction");
     let first = store.list_compaction_segments(&conv).expect("segments");
@@ -162,7 +162,7 @@ async fn a_second_compaction_updates_the_first_summary_so_the_model_sees_one() {
     );
     let view = gw
         .runner
-        .compact_conversation_with_model(&conv)
+        .compact_conversation_with_model(&conv, None, &|_: kernel::RunEvent| {})
         .await
         .expect("second compaction");
     gw.peer.await.expect("gateway served both summaries");
@@ -287,7 +287,7 @@ async fn a_cut_inside_a_turn_summarises_the_turn_start_separately() {
     );
 
     gw.runner
-        .compact_conversation_with_model(&conv)
+        .compact_conversation_with_model(&conv, None, &|_: kernel::RunEvent| {})
         .await
         .expect("compaction");
     gw.peer.await.expect("gateway served both summaries");
@@ -348,7 +348,7 @@ async fn a_summary_without_the_template_gets_one_reminder() {
     .await;
     let conv = conversation_to_compact(gw.store.as_ref()).await;
     gw.runner
-        .compact_conversation_with_model(&conv)
+        .compact_conversation_with_model(&conv, None, &|_: kernel::RunEvent| {})
         .await
         .expect("the reminded summary is saved");
     gw.peer.await.expect("gateway");
@@ -373,7 +373,7 @@ async fn refused(replies: Vec<String>, requests_sent: usize, reason: &str) {
     let conv = conversation_to_compact(gw.store.as_ref()).await;
     let err = gw
         .runner
-        .compact_conversation_with_model(&conv)
+        .compact_conversation_with_model(&conv, None, &|_: kernel::RunEvent| {})
         .await
         .expect_err("summary refused");
     assert_eq!(err.code(), "CTX-024", "{err}");

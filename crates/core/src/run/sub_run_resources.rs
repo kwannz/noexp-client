@@ -454,6 +454,8 @@ impl EventSink for SubRunForwardingSink {
             | RunEvent::ConversationWorkspaceCreated(_)
             | RunEvent::ComputerControl(_)
             | RunEvent::GroupRound(_)
+            | RunEvent::CompactionStart(_)
+            | RunEvent::CompactionEnd(_)
             | RunEvent::ConversationTitleUpdated(_) => {}
         }
     }

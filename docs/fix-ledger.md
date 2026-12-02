@@ -1253,9 +1253,20 @@ Node 脚本、测试与 bench 仍直接读环境变量，名字与登记表一�
 
 <a id="ctx-ux-01"></a>
 
-### CTX-UX-01（ADR-018 P1，未完成）：压缩与重试通知，`/compact [说明]`
+### CTX-UX-01（ADR-018 P1，代码完成，待真机验收）：压缩与重试通知，`/compact [说明]`
 
-ADR-018 F。`kernel/src/events.rs` 加 compaction start/end 与超窗重试事件；三语非终态通知（省下多少、在哪里恢复）；Composer `/compact [说明]` 与“压缩对话”按钮走同一个命令。成功、失败、取消、空状态真机验收。依赖 CTX-SUM-01。
+ADR-018 F。依赖 CTX-SUM-01。按 pi `AgentSession.compact`、`compaction_start` / `compaction_end` 与交互模式的 `/compact` 移植（pi 署名头见 `crates/core/src/run/compaction_notice.rs`、`src/core/compaction.ts`）。
+
+- **一个命令。** `compact_conversation` 增加可选 `instructions`；Composer 输入 `/compact` 或 `/compact <说明>`（pi：`/compact ` 之后的文字去掉首尾空白）与“上下文占用”里的“压缩历史”按钮都走 `useCompactionActions.compact` → `ipc.compactConversation` → `RunEngine::compact_conversation_with_model`。说明按 pi `customInstructions` 以 `Additional focus: …` 接在历史摘要与跨回合前缀两种提示词末尾（`summary_prompt::push_focus`；空白说明不加）；自动压缩不带说明。回复进行中按回车输入 `/compact` 不进入排队，发送路径提示先等回复结束或停止回复；手动压缩进行中发送新消息同样提示等待。
+- **事件。** `kernel::RunEvent` 增加 `compaction:start`（`conversationId`、`runId`、`reason`：`manual` / `threshold` / `overflow`）与 `compaction:end`（再加 `outcome`：`compacted` / `nothing_to_compact` / `cancelled` / `failed`，`savedTokens`、`willRetry`、`errorCode`、`message`）。`savedTokens` 是压缩前后会话存储预算 `total_context_tokens` 之差，任一次读取失败记 `CTX-028` 日志并为空，不猜值。唯一发出者 `CompactionNotice`：手动压缩、请求前检查（`context_gather.rs`）、工具批次后与超窗恢复（`run_compaction.rs` 新增 `reason` 参数；超窗压缩成功时 `willRetry` 为真）、运行后的后台压缩，四处都成对发出。桌面后台事件转发器同样转发这两种事件。
+- **取消与互斥。** 原后台压缩的去重表改为 `compaction_notice::CompactionInFlightRegistry`，每项带一个取消信号；手动压缩与运行后的后台压缩都先占这个位置。新命令 `cancel_compaction` 发出取消（pi `abortCompaction`），返回是否有可停的压缩。对话里有回复在运行，或已有一次压缩在进行时，手动压缩以 `CTX-025` 拒绝且不发事件。与 pi 的差异：pi 手动压缩前先中止当前运行，noexp 不替用户中止回复，改为拒绝并说明。运行中的压缩随回复的停止一起停止，横幅不另给停止按钮。
+- **空状态。** 没有早于最新一条消息的内容时，原来的 `APP-400` 英文句子改为 `CTX-026`（用户可处理），事件结果为 `nothing_to_compact`，不发模型请求。
+- **界面。** 新 `src/core/compaction.ts`（`parseCompactCommand`、按事件维护的进行中压缩表、可否单独停止）与 `src/features/context/CompactionIndicator.tsx`（Composer 上方横幅：按原因说明正在压缩，手动或运行后的压缩带“停止压缩”）。手动压缩的四种结果在发起处提示：成功（上下文现为多少 token，可在“上下文占用”恢复原文）、没有可压缩的内容、已停止、失败（三段式错误）。自动压缩成功时由 `compaction:end` 提示省下多少 token 与恢复位置，运行后的压缩被停止时提示已停止；自动压缩的失败沿用已有的运行通知。`describeAppError` 为 `CTX-025`、`CTX-026` 提供说明。删除 `budget.compactedToast`，三语新增 `toast.compaction*`、`budget.compactionRunning.*`、`budget.compactionStop`、`error.compactionBusy*`、`error.nothingToCompact*`；i18n 快照与出处注释同步。
+- **顺带修正（不吞错误）。** 运行后的后台压缩出错（`CMP-013`）、读不到对话（`CMP-012`）或运行时不可用（`CMP-011`）原先只写日志，现在同时以非终态运行通知告诉用户。
+
+**先写的失败测试。** 新 `crates/core/src/tests/manual_compaction.rs`（本地 Responses 对端走真实套接字，真实 SQLite）四条：说明进入摘要提示词且开始/结束事件成对、`savedTokens` 等于前后存储预算之差；只有一条消息时为 `CTX-026` 且没有请求；摘要调用工具时结束事件为 `failed` 并带 `CTX-024`；摘要请求挂起时第二次手动压缩以 `CTX-025` 拒绝且无事件，`cancel_compaction` 后结果为 `cancelled`、没有保存段。改动前四条全部失败（提示词末尾没有 `Additional focus`、错误码为 `APP-400`、没有事件、第二次压缩直接发出请求）。另在 `run::tests_compaction_trigger`（工具批次后与运行后）和 `run::tests_context_overflow`（超窗恢复）断言每个 `compaction:start` 都有同一运行的 `compaction:end`，原因、结果与 `willRetry` 正确。`crates/kernel/tests/run_event_names.rs` 覆盖两个新事件的线路名；新 `tests/compact-command.test.mjs` 覆盖 `/compact` 解析、横幅随事件出现与消失及停止按钮的显示条件、两个新错误码的说明。
+
+**未测：** 真机验收未做（本次为无界面的子代理）：没有在运行中的桌面与浏览器应用里对 ai.noexp.net 走过 `/compact`、带说明的 `/compact`、按钮压缩、压缩中停止、只有一条消息时压缩，也没有看过自动压缩成功的提示与横幅。状态为“代码完成，待真机验收”。
 
 <a id="ctx-bench-01"></a>
 

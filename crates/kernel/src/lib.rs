@@ -24,7 +24,8 @@ pub use effective_context::{
 pub use env::home_dir;
 pub use error::{normalize_path_separators, AppError, AppErrorPayload, AppResult, ErrorClass};
 pub use events::{
-    AskResolvedPayload, ComputerControlPayload, ConversationTitleUpdatedPayload,
+    AskResolvedPayload, CompactionEndPayload, CompactionOutcome, CompactionReason,
+    CompactionStartPayload, ComputerControlPayload, ConversationTitleUpdatedPayload,
     ConversationWorkspaceCreatedPayload, EventSink, GatewayReportedUsage, LastRequestCache,
     MemoryRememberedPayload, ModelStreamRequest, PromptCacheKey, RunAttemptResetPayload,
     RunDeltaPayload, RunDonePayload, RunErrorPayload, RunEvent, RunPhasePayload, RunUsagePayload,

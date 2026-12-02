@@ -297,7 +297,9 @@ impl AppContext {
                         | RunEvent::Done(_)
                         | RunEvent::Error(_)
                         | RunEvent::QueueUpdated(_)
-                        | RunEvent::UsageUpdate(_)) => sink.emit(ev),
+                        | RunEvent::UsageUpdate(_)
+                        | RunEvent::CompactionStart(_)
+                        | RunEvent::CompactionEnd(_)) => sink.emit(ev),
                         RunEvent::Phase(_)
                         | RunEvent::Reasoning(_)
                         | RunEvent::Delta(_)

@@ -837,8 +837,14 @@ impl RunEngine {
                 sources.local_window
             ),
         );
+        let reason = if overflow {
+            kernel::CompactionReason::Overflow
+        } else {
+            kernel::CompactionReason::Threshold
+        };
         let compacted = self
             .compact_run_context(
+                reason,
                 sources,
                 config,
                 prepared,

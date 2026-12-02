@@ -11,19 +11,21 @@
 //! warning (`RUN-061`..`RUN-064`), recorded in `run_trace`, and surfaced to the
 //! user with an explicit non-terminal notice ("这次没带上").
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use tokio::sync::{watch, Notify};
+use tokio::sync::watch;
 
 use kernel::{
-    AppResult, BrowserDriver, CompactionSegment, Conversation, EventSink, GlobalConfig,
-    MemorySearchHit, MemoryStore, MessageNode, ModelClient, RunErrorPayload, RunEvent, RunPhase,
-    Skill, Store, WorkspaceHost,
+    AppResult, BrowserDriver, CompactionReason, CompactionSegment, Conversation, EventSink,
+    GlobalConfig, MemorySearchHit, MemoryStore, MessageNode, ModelClient, RunErrorPayload,
+    RunEvent, RunPhase, Skill, Store, WorkspaceHost,
 };
 
 use crate::context::{assess_compaction_need, compact_context, CompactionReport, UnsentRunItems};
+use crate::run::compaction_notice::{
+    claim_compaction, CompactionClaim, CompactionInFlightRegistry, CompactionNotice,
+};
 use crate::run::events::{emit_error, emit_phase, RunTraceRecorder};
 use crate::run::latency::PreRequestTimings;
 use crate::run::memory_recall::{
@@ -36,8 +38,6 @@ use crate::run::workspace_hooks::{
 };
 use crate::tools::spec::ActiveToolFlags;
 use crate::tools::SshManager;
-
-pub(crate) type CompactionInFlightRegistry = Arc<Mutex<HashMap<String, Arc<Notify>>>>;
 
 pub(crate) const COMPACTING_STATUS_DETAIL: &str = "正在整理上下文";
 
@@ -318,7 +318,14 @@ pub(crate) async fn gather_pre_request_context(
                     RunPhase::CompilingPrompt,
                     Some(COMPACTING_STATUS_DETAIL.to_string()),
                 );
-                let report = compact_context(
+                let notice = CompactionNotice::start(
+                    input.store,
+                    input.sink,
+                    &input.prepared.conversation_id,
+                    Some(&input.prepared.run_id),
+                    CompactionReason::Threshold,
+                );
+                let result = compact_context(
                     input.store,
                     input.model_client,
                     input.config,
@@ -333,7 +340,9 @@ pub(crate) async fn gather_pre_request_context(
                     input.unsent,
                     &mut compact_cancel_rx,
                 )
-                .await?;
+                .await;
+                notice.end_with_report(result.as_ref(), false);
+                let report = result?;
                 segments.extend(report.segments_created.iter().cloned());
                 compaction_check_ms += PreRequestTimings::elapsed_ms(t0);
                 (segments, report)
@@ -374,21 +383,6 @@ pub(crate) async fn gather_pre_request_context(
         compaction_check_ms,
         omission_notices,
     })
-}
-
-struct PostTurnCompactionGuard {
-    registry: CompactionInFlightRegistry,
-    conversation_id: String,
-    notify: Arc<Notify>,
-}
-
-impl Drop for PostTurnCompactionGuard {
-    fn drop(&mut self) {
-        if let Ok(mut guard) = self.registry.lock() {
-            guard.remove(&self.conversation_id);
-        }
-        self.notify.notify_waiters();
-    }
 }
 
 pub(crate) struct PostTurnCompactionJob {
@@ -436,8 +430,12 @@ pub(crate) fn maybe_schedule_post_turn_compaction(
     if compaction_failed_this_run || !due {
         return false;
     }
-    spawn_post_turn_compaction(job);
-    true
+    let reason = if silent_overflow {
+        CompactionReason::Overflow
+    } else {
+        CompactionReason::Threshold
+    };
+    spawn_post_turn_compaction(job, reason)
 }
 
 #[cfg(test)]
@@ -449,7 +447,9 @@ pub(crate) async fn wait_for_post_turn_compaction(
         let guard = registry
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        guard.get(conversation_id).cloned()
+        guard
+            .get(conversation_id)
+            .map(|in_flight| Arc::clone(&in_flight.notify))
     };
     if let Some(n) = notify {
         match tokio::time::timeout(Duration::from_secs(5), n.notified()).await {
@@ -458,39 +458,53 @@ pub(crate) async fn wait_for_post_turn_compaction(
     }
 }
 
+/// A post-turn compaction problem shown to the user as a non-terminal notice of the run.
+fn post_turn_notice(job: &PostTurnCompactionJob, code: &str, message: String) {
+    job.notice_sink.emit(RunEvent::Error(RunErrorPayload {
+        run_id: format!("compact:{}", job.prepared.run_id),
+        conversation_id: job.prepared.conversation_id.clone(),
+        message_id: job.prepared.assistant_message_id.clone(),
+        message,
+        error_code: Some(code.to_string()),
+        source_file: None,
+        source_line: None,
+        module_path: None,
+        retry_attempt: None,
+        terminal: false,
+        seq: None,
+        error_class: None,
+    }));
+}
+
 /// Schedules asynchronous post-turn compaction after a turn completes normally (Card 3.4 / M13 #4).
-/// Deduplicates per conversation via `registry` and releases the slot via RAII guard on drop.
-pub(crate) fn spawn_post_turn_compaction(job: PostTurnCompactionJob) {
+/// One per conversation outside a request (`claim_compaction`); returns whether it was scheduled.
+/// `reason` is threshold, or overflow after a silent overflow (pi case 2).
+fn spawn_post_turn_compaction(job: PostTurnCompactionJob, reason: CompactionReason) -> bool {
     let Ok(handle) = tokio::runtime::Handle::try_current() else {
         tracing::warn!(
             code = "CMP-011",
             conversation_id = %job.prepared.conversation_id,
             "Tokio runtime unavailable; skipping post-turn background compaction"
         );
-        return;
+        post_turn_notice(
+            &job,
+            "CMP-011",
+            "The compaction after this reply could not start; the conversation stays uncompacted."
+                .to_string(),
+        );
+        return false;
     };
 
-    let notify = {
-        let mut guard = job
-            .registry
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if guard.contains_key(&job.prepared.conversation_id) {
-            return;
-        }
-        let n = Arc::new(Notify::new());
-        guard.insert(job.prepared.conversation_id.clone(), Arc::clone(&n));
-        n
-    };
-
-    let guard = PostTurnCompactionGuard {
-        registry: Arc::clone(&job.registry),
-        conversation_id: job.prepared.conversation_id.clone(),
-        notify,
+    // One compaction per conversation outside a request; the claim carries its cancel signal
+    // (`cancel_compaction`) and frees the slot when the task ends.
+    let Some((claim, mut cancel_rx)) =
+        claim_compaction(&job.registry, &job.prepared.conversation_id)
+    else {
+        return false;
     };
 
     handle.spawn(async move {
-        let _guard = guard;
+        let _claim: CompactionClaim = claim;
         let (active_path, unsent) = match job.store.get_active_path(&job.prepared.conversation_id) {
             Ok(path) => {
                 // Counted as the run counted it: its left-out replies and the replies of other
@@ -514,6 +528,13 @@ pub(crate) fn spawn_post_turn_compaction(job: PostTurnCompactionJob) {
                     error = %err,
                     "Post-turn compaction failed to load active path"
                 );
+                post_turn_notice(
+                    &job,
+                    "CMP-012",
+                    format!(
+                        "The compaction after this reply could not read the conversation: {err}"
+                    ),
+                );
                 return;
             }
         };
@@ -522,7 +543,13 @@ pub(crate) fn spawn_post_turn_compaction(job: PostTurnCompactionJob) {
             &job.prepared.run_id,
             &job.prepared.conversation_id,
         );
-        let (_cancel_tx, mut cancel_rx) = watch::channel(false);
+        let notice = CompactionNotice::start(
+            job.store.as_ref(),
+            job.notice_sink.as_ref(),
+            &job.prepared.conversation_id,
+            Some(&job.prepared.run_id),
+            reason,
+        );
         let outcome = async {
             let history = crate::context::RunHistory::for_active_path(
                 job.store.as_ref(),
@@ -548,6 +575,7 @@ pub(crate) fn spawn_post_turn_compaction(job: PostTurnCompactionJob) {
             Ok::<_, kernel::AppError>((report, history.current))
         }
         .await;
+        notice.end_with_report(outcome.as_ref().map(|(report, _)| report), false);
 
         match outcome {
             Ok((report, current)) => {
@@ -596,20 +624,7 @@ pub(crate) fn spawn_post_turn_compaction(job: PostTurnCompactionJob) {
                         Some("NET-001"),
                         warning.clone(),
                     );
-                    job.notice_sink.emit(RunEvent::Error(RunErrorPayload {
-                        run_id: format!("compact:{}", job.prepared.run_id),
-                        conversation_id: job.prepared.conversation_id.clone(),
-                        message_id: job.prepared.assistant_message_id.clone(),
-                        message: warning,
-                        error_code: Some("CMP-010".to_string()),
-                        source_file: None,
-                        source_line: None,
-                        module_path: None,
-                        retry_attempt: None,
-                        terminal: false,
-                        seq: None,
-                        error_class: None,
-                    }));
+                    post_turn_notice(&job, "CMP-010", warning);
                 }
             }
             Err(err) => {
@@ -629,9 +644,11 @@ pub(crate) fn spawn_post_turn_compaction(job: PostTurnCompactionJob) {
                     Some(err.code()),
                     err.to_string(),
                 );
+                post_turn_notice(&job, err.code(), err.to_string());
             }
         }
     });
+    true
 }
 
 #[cfg(test)]

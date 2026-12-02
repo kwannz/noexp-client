@@ -33,6 +33,8 @@ import type {
   Skill,
 } from "@/core/bindings";
 import { refreshOpenChatTree } from "@/app/refreshChatTree";
+import { useCompactionActions } from "@/app/useCompactionActions";
+import { parseCompactCommand, useCompactionStore } from "@/core/compaction";
 import { useConversationList } from "@/app/conversationList";
 import { groupState, resolveGroupMode, useGroupStore } from "@/features/chat/groupStore";
 import type { ArtifactPreview } from "@/core/artifacts";
@@ -117,6 +119,7 @@ export function useWorkspaceActions({
   showToast,
 }: UseWorkspaceActionsParams) {
   const { t } = useI18n();
+  const compaction = useCompactionActions({ setTreeView, showToast });
   const sending = useRef(new Set<string | null>());
   const updateDraft = useChatStore((state) => state.updateDraft);
   const navigation = useRef(0);
@@ -274,16 +277,10 @@ export function useWorkspaceActions({
 
   const handleClearPreset = () => handleSelectPreset(null);
 
-  const handleCompactHistory = async () => {
-    if (!activeConvId) return;
-    try {
-      const view = await ipc.compactConversation(activeConvId);
-      setTreeView(view);
-      showToast(t("budget.compactedToast"));
-    } catch (err) {
-      showToast(err, "error");
-    }
-  };
+  // The compact button and `/compact [instructions]` share this one entry (CTX-UX-01).
+  const handleCompactHistory = (instructions: string | null = null, conversationId = activeConvId) =>
+    compaction.compact(conversationId, instructions);
+  const handleCancelCompaction = (conversationId: string) => compaction.cancel(conversationId);
 
   const handleListCompactionSegments = useCallback(
     async (conversationId: string): Promise<CompactionSegment[]> => {
@@ -476,6 +473,24 @@ export function useWorkspaceActions({
     const sentAttachments =
       options?.overrideAttachments ?? (isOverrideSend ? [] : draft.attachments);
     if (!content && sentAttachments.length === 0) return;
+
+    // `/compact [instructions]` compacts instead of sending (pi); the draft clears once handled.
+    const compactCommand = isOverrideSend ? null : parseCompactCommand(content);
+    if (compactCommand) {
+      if (owner && getActiveRunIdForConversation(owner)) {
+        showToast(t("toast.compactionWaitForReply"));
+        return;
+      }
+      if (await handleCompactHistory(compactCommand.instructions, owner)) {
+        updateDraft(owner, (current) => ({ text: current.text === draft.text ? "" : current.text }));
+      }
+      return;
+    }
+    // A new turn would compact the same history again; an automatic compaction does not block.
+    if (owner && useCompactionStore.getState().inFlight[owner]?.reason === "manual") {
+      showToast(t("toast.compactionWaitBeforeSend"));
+      return;
+    }
 
     // Pre-flight gateway check (M4 / Card 1 Item 8b): never pop an error toast;
     // preserve draft + attachments, open Settings with API key focused, and auto-send on save.
@@ -869,7 +884,7 @@ export function useWorkspaceActions({
   return {
     refreshConversations, loadConversationTree, handleNewChat,
     handleAllocateSpace, handleSelectPreset, handleClearPreset,
-    handleCompactHistory, handleListCompactionSegments, handleRestoreCompactedSegment,
+    handleCompactHistory, handleCancelCompaction, handleListCompactionSegments, handleRestoreCompactedSegment,
     handleDeleteConversation, handleRenameConversation, handleExportConversation,
     handleAskFixError, handleSend, handleRetryWithModel, handleCancel,
     handleSwitchBranch, handleToggleMute,

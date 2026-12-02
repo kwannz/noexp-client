@@ -42,6 +42,9 @@ test.after(async () => {
 // error.runItemsLeftOut* (CTX-023, a reply sent without run items that pass the window).
 // CTX-SUM-01 added budget.compactionSuperseded and budget.compactionSupersededHint for a segment
 // folded into a newer summary, and error.compactionSummaryRefused* for a refused summary (CTX-024).
+// CTX-UX-01 deleted budget.compactedToast and added the toast.compaction* outcome notices,
+// budget.compactionRunning.* and budget.compactionStop for the in-progress banner, and
+// error.compactionBusy* (CTX-025) and error.nothingToCompact* (CTX-026).
 test("[HOTSPOT-I18N-01] the split catalog keeps every key and every text the translator produced before the split", async () => {
   const snapshot = JSON.parse(
     await readFile(path.resolve("tests/data/i18n-catalog-snapshot.json"), "utf8"),

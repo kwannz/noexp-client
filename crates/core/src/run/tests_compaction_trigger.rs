@@ -43,6 +43,43 @@ impl RecordingSink {
             .count()
     }
 
+    /// `(reason, outcome, will_retry, saved_tokens > 0)` of every `compaction:end`, in order,
+    /// after checking each one follows its `compaction:start` for the same run (CTX-UX-01).
+    fn compaction_lifecycle(
+        &self,
+    ) -> Vec<(
+        kernel::CompactionReason,
+        kernel::CompactionOutcome,
+        bool,
+        bool,
+    )> {
+        let events = self.0.lock().expect("events");
+        let mut open = None;
+        let mut ended = Vec::new();
+        for event in events.iter() {
+            match event {
+                RunEvent::CompactionStart(start) => {
+                    assert!(open.is_none(), "one compaction at a time");
+                    assert!(start.run_id.is_some(), "a run's compaction names the run");
+                    open = Some((start.reason, start.run_id.clone()));
+                }
+                RunEvent::CompactionEnd(end) => {
+                    let (reason, run_id) = open.take().expect("end follows its start");
+                    assert_eq!((end.reason, end.run_id.clone()), (reason, run_id));
+                    ended.push((
+                        end.reason,
+                        end.outcome,
+                        end.will_retry,
+                        end.saved_tokens.is_some_and(|saved| saved > 0),
+                    ));
+                }
+                _ => {}
+            }
+        }
+        assert!(open.is_none(), "every start has its end");
+        ended
+    }
+
     /// `(context_window, compaction_threshold)` of every usage update, the meter's two marks.
     fn usage_limits(&self) -> Vec<(Option<u64>, Option<u64>)> {
         self.0
@@ -205,6 +242,15 @@ async fn a_tool_batch_past_the_threshold_compacts_before_the_next_request() {
         1
     );
     assert_eq!(sink.compacting_phases(), 1);
+    assert_eq!(
+        sink.compaction_lifecycle(),
+        vec![(
+            kernel::CompactionReason::Threshold,
+            kernel::CompactionOutcome::Compacted,
+            false,
+            true
+        )]
+    );
     // The usage meter marks the threshold the run actually compacts at, not a fixed percentage.
     let limits = sink.usage_limits();
     assert!(!limits.is_empty());
@@ -543,6 +589,16 @@ async fn a_run_that_ends_past_the_threshold_compacts_once_in_the_background() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     assert_eq!(segments.len(), 1, "exactly one background compaction");
+    assert_eq!(
+        sink.compaction_lifecycle(),
+        vec![(
+            kernel::CompactionReason::Threshold,
+            kernel::CompactionOutcome::Compacted,
+            false,
+            true
+        )],
+        "the background compaction announces itself too"
+    );
 }
 
 /// CTX-ITEMS-01: this run's function calls and tool outputs are stored with the reply and sent

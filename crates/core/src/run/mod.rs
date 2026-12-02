@@ -2,6 +2,7 @@ mod agent_loop;
 pub mod background_cmd;
 pub(crate) mod batch_sink;
 pub mod browser_lifecycle;
+pub(crate) mod compaction_notice;
 pub mod concurrency;
 pub(crate) mod context_gather;
 pub mod delegate_port;

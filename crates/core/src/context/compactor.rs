@@ -35,6 +35,9 @@ pub struct CompactionReport {
     pub segments_created: Vec<CompactionSegment>,
     pub warning: Option<String>,
     pub cancelled: bool,
+    /// Every message was among the newest kept verbatim, so nothing was summarised; `warning`
+    /// says so.
+    pub nothing_to_compact: bool,
     /// The messages handed to the summariser this time; messages a folded previous summary
     /// already covered are not among them.
     pub summarized_message_ids: Vec<String>,
@@ -202,6 +205,7 @@ pub(crate) async fn compact_context(
                 "The context ({total_tokens} tokens) exceeds the model context window ({context_window} tokens) and no older messages remain to compact."
             )));
         }
+        report.nothing_to_compact = true;
         report.warning = Some(format!(
             "The context ({total_tokens} tokens) passed the compaction threshold, but every message is among the newest {} tokens kept verbatim, so nothing was compacted.",
             config.compaction.keep_recent_tokens
@@ -214,6 +218,7 @@ pub(crate) async fn compact_context(
         config,
         conversation_id,
         &preparation,
+        None,
         cancel_rx,
     )
     .await
@@ -244,14 +249,19 @@ pub(crate) async fn compact_context(
     }
 }
 
+/// Compacting by hand found no older message to summarise (pi "Nothing to compact").
+pub(crate) const NOTHING_TO_COMPACT_CODE: &str = "CTX-026";
+
 /// Manual model-backed compaction entry point (`T-07`), summarizing older turns into a
 /// restorable `CompactionSegment` without muting or deleting original messages. Manual
 /// compaction keeps only the latest message verbatim and works with automatic compaction off.
+/// `instructions` (`/compact [instructions]`, CTX-UX-01) is pi `customInstructions`.
 pub async fn compact_conversation_with_model(
     store: &dyn Store,
     model_client: &dyn ModelClient,
     file_tools: &FileTools,
     conversation_id: &str,
+    instructions: Option<&str>,
     cancel_rx: &mut watch::Receiver<bool>,
 ) -> AppResult<CompactionSegment> {
     let config = store.get_config()?;
@@ -265,8 +275,10 @@ pub async fn compact_conversation_with_model(
     let context = effective_context(history.current, &segments);
     let Some(preparation) = prepare_compaction(store, file_tools, history.current, &context, 0)?
     else {
-        return Err(AppError::InvalidInput(
-            "No eligible older messages available to compact.".to_string(),
+        return Err(AppError::coded(
+            NOTHING_TO_COMPACT_CODE,
+            ErrorClass::UserFixable,
+            "Nothing to compact: there is no older message before the latest one, which compaction keeps.",
         ));
     };
     match summarize_preparation(
@@ -274,6 +286,7 @@ pub async fn compact_conversation_with_model(
         &config,
         conversation_id,
         &preparation,
+        instructions,
         cancel_rx,
     )
     .await?
@@ -425,6 +438,7 @@ async fn summarize_preparation(
     config: &GlobalConfig,
     conversation_id: &str,
     preparation: &CompactionPreparation<'_>,
+    instructions: Option<&str>,
     cancel_rx: &mut watch::Receiver<bool>,
 ) -> AppResult<Option<CompactionSegment>> {
     let history = if preparation.messages_to_summarize.is_empty() {
@@ -432,7 +446,11 @@ async fn summarize_preparation(
     } else {
         let conversation =
             serialize_conversation(&preparation.messages_to_summarize, &preparation.run_items);
-        let prompt = history_prompt(&conversation, preparation.previous_summary.as_deref());
+        let prompt = history_prompt(
+            &conversation,
+            preparation.previous_summary.as_deref(),
+            instructions,
+        );
         match generate_summary(
             model_client,
             config,
@@ -451,7 +469,7 @@ async fn summarize_preparation(
         None
     } else {
         let conversation = serialize_conversation(&preparation.turn_prefix, &preparation.run_items);
-        let prompt = turn_prefix_prompt(&conversation);
+        let prompt = turn_prefix_prompt(&conversation, instructions);
         match generate_summary(
             model_client,
             config,

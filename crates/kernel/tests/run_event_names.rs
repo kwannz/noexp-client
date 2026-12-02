@@ -105,6 +105,15 @@ fn wire_samples() -> Vec<(&'static str, Value)> {
             "computer:control",
             json!({"runId": null, "conversationId": "c1", "active": true, "action": "click", "app": "Calculator"}),
         ),
+        (
+            "compaction:start",
+            json!({"conversationId": "c1", "runId": null, "reason": "manual"}),
+        ),
+        (
+            "compaction:end",
+            json!({"conversationId": "c1", "runId": "r1", "reason": "overflow", "outcome": "compacted",
+                "savedTokens": 1200, "willRetry": true, "errorCode": null, "message": null}),
+        ),
     ]
 }
 

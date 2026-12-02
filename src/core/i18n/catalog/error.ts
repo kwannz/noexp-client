@@ -216,6 +216,26 @@ export const errorCatalog = {
     zhCN: "正在压缩对话并重试一次。原文保留，可以恢复。",
     zhTW: "正在壓縮對話並重試一次。原文保留，可以恢復。",
   },
+  "error.compactionBusy.summary": {
+    en: "This conversation cannot be compacted right now.",
+    zhCN: "这段对话现在不能压缩。",
+    zhTW: "這段對話現在不能壓縮。",
+  },
+  "error.compactionBusy.next": {
+    en: "A reply or another compaction is running. Wait for it to finish, or stop it, then try again.",
+    zhCN: "有回复或另一次压缩正在进行。等它结束或先停止它，再试一次。",
+    zhTW: "有回覆或另一次壓縮正在進行。等它結束或先停止它，再試一次。",
+  },
+  "error.nothingToCompact.summary": {
+    en: "There is nothing to compact yet.",
+    zhCN: "暂时没有可压缩的内容。",
+    zhTW: "暫時沒有可壓縮的內容。",
+  },
+  "error.nothingToCompact.next": {
+    en: "Compaction always keeps the latest message. Continue the conversation and compact later.",
+    zhCN: "压缩总会保留最新一条消息。继续对话后再压缩。",
+    zhTW: "壓縮總會保留最新一則訊息。繼續對話後再壓縮。",
+  },
   "error.contextOverflowFailed.summary": {
     en: "Automatic compaction could not make the request fit the model's context window.",
     zhCN: "自动压缩未能让请求放进模型的上下文窗口。",

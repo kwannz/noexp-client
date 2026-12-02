@@ -246,7 +246,8 @@ fn r14b_manual_compaction_uses_terra_default_after_chat_with_explicit_effort() {
             tokio::join!(
                 ctx.dispatch(
                     app::Command::CompactConversation {
-                        conversation_id: conversation.id.clone()
+                        conversation_id: conversation.id.clone(),
+                        instructions: None,
                     },
                     ctx.broadcast_sink()
                 ),

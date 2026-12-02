@@ -126,4 +126,39 @@ export const toastCatalog = {
     zhCN: "一键反馈",
     zhTW: "一鍵回饋",
   },
+  "toast.compactionDone": {
+    en: "Earlier turns summarized. The context is now {tokens} tokens; restore the original turns under Context Usage.",
+    zhCN: "已将较早的对话压缩为摘要，上下文现为 {tokens} 个 token；可在“上下文占用”中恢复原文。",
+    zhTW: "已將較早的對話壓縮為摘要，上下文現為 {tokens} 個 token；可在「上下文佔用」中恢復原文。",
+  },
+  "toast.compactionAutoDone": {
+    en: "The context was near its limit, so earlier turns were summarized, saving {saved} tokens. Restore them under Context Usage.",
+    zhCN: "上下文接近上限，已自动压缩较早的对话，省下 {saved} 个 token；可在“上下文占用”中恢复原文。",
+    zhTW: "上下文接近上限，已自動壓縮較早的對話，省下 {saved} 個 token；可在「上下文佔用」中恢復原文。",
+  },
+  "toast.compactionAutoDoneUnknown": {
+    en: "The context was near its limit, so earlier turns were summarized. Restore them under Context Usage.",
+    zhCN: "上下文接近上限，已自动压缩较早的对话；可在“上下文占用”中恢复原文。",
+    zhTW: "上下文接近上限，已自動壓縮較早的對話；可在「上下文佔用」中恢復原文。",
+  },
+  "toast.compactionCancelled": {
+    en: "Compaction stopped. Nothing was changed.",
+    zhCN: "已停止压缩，对话没有改动。",
+    zhTW: "已停止壓縮，對話沒有變動。",
+  },
+  "toast.compactionNothing": {
+    en: "Nothing to compact yet: compaction always keeps the latest message.",
+    zhCN: "暂时没有可压缩的内容：压缩总会保留最新一条消息。",
+    zhTW: "暫時沒有可壓縮的內容：壓縮總會保留最新一則訊息。",
+  },
+  "toast.compactionWaitForReply": {
+    en: "Wait for the reply to finish, or stop it, before compacting.",
+    zhCN: "请等回复结束或先停止回复，再压缩。",
+    zhTW: "請等回覆結束或先停止回覆，再壓縮。",
+  },
+  "toast.compactionWaitBeforeSend": {
+    en: "The conversation is being compacted. Wait for it to finish, or stop it, before sending.",
+    zhCN: "正在压缩对话。请等压缩结束或先停止压缩，再发送。",
+    zhTW: "正在壓縮對話。請等壓縮結束或先停止壓縮，再傳送。",
+  },
 } satisfies Catalog;

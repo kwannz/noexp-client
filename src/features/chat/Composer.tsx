@@ -11,6 +11,7 @@ import {
 } from "@/core/atMentions";
 import { translatePreset, useI18n } from "@/core/i18n";
 import { cyclePermissionMode } from "@/core/permissionHelpers";
+import { parseCompactCommand } from "@/core/compaction";
 import { mergeSkillIntoDraft } from "@/core/skillHelpers";
 import { isImeComposing } from "@/ui/ime";
 import { getRunPhaseLabel, shouldShowComposerPhaseChip } from "@/ui/phase";
@@ -384,7 +385,8 @@ export function Composer({
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       if (value.trim() || attachments.length > 0) {
-        if (isStreaming) {
+        // `/compact` is a command, never a queued message; the send path says to wait (CTX-UX-01).
+        if (isStreaming && !parseCompactCommand(value)) {
           onQueueSend?.();
         } else {
           onSend();

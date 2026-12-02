@@ -117,6 +117,7 @@ impl RunEngine {
             emit_app_error(sink, prepared, &notice, notice.class(), None, false);
             let compacted = self
                 .compact_run_context(
+                    kernel::CompactionReason::Overflow,
                     state.sources,
                     state.config,
                     prepared,

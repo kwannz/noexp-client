@@ -2,7 +2,9 @@
 //!
 //! Portions ported from pi-mono (https://github.com/badlogic/pi-mono), Copyright (c) 2026 Earendil Inc., MIT License.
 //! (`GatewayReportedUsage::context_tokens` follows `calculateContextTokens` in
-//! `packages/coding-agent/src/core/compaction/compaction.ts`.)
+//! `packages/coding-agent/src/core/compaction/compaction.ts`; the compaction start and end
+//! events follow `compaction_start` / `compaction_end` in
+//! `packages/coding-agent/src/core/agent-session.ts`.)
 
 use crate::error::{AppError, AppResult, ErrorClass};
 use crate::group::GroupRoundPayload;
@@ -177,6 +179,61 @@ pub struct ConversationWorkspaceCreatedPayload {
     pub workspace_root: String,
 }
 
+/// Why a compaction ran (pi `compaction_start.reason`, CTX-UX-01).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum CompactionReason {
+    /// `/compact [instructions]` in the Composer or the compact button.
+    Manual,
+    /// The context passed the window minus the reserve (`should_compact`).
+    Threshold,
+    /// The gateway refused the request as too large, or reported more input than the window.
+    Overflow,
+}
+
+/// How a compaction ended (pi `compaction_end`: a result, `aborted`, or `errorMessage`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum CompactionOutcome {
+    Compacted,
+    /// Every message was among the ones kept verbatim; no summary was requested or saved.
+    NothingToCompact,
+    Cancelled,
+    Failed,
+}
+
+/// A compaction of `conversation_id` started; `run_id` is set when a run compacts its own
+/// context (before a request, after a tool batch, after an overflow, or after the run).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CompactionStartPayload {
+    pub conversation_id: String,
+    #[ts(optional = nullable)]
+    pub run_id: Option<String>,
+    pub reason: CompactionReason,
+}
+
+/// The compaction announced by the matching `compaction:start` ended.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CompactionEndPayload {
+    pub conversation_id: String,
+    #[ts(optional = nullable)]
+    pub run_id: Option<String>,
+    pub reason: CompactionReason,
+    pub outcome: CompactionOutcome,
+    /// How far the conversation's stored context fell (its budget before minus after); `None`
+    /// unless compacted, or when either budget could not be read.
+    #[ts(optional = nullable, type = "number | null")]
+    pub saved_tokens: Option<u32>,
+    /// The run sends its request again on the compacted context (overflow recovery).
+    pub will_retry: bool,
+    #[ts(optional = nullable)]
+    pub error_code: Option<String>,
+    #[ts(optional = nullable)]
+    pub message: Option<String>,
+}
+
 /// Declares `RunEvent` so each wire tag is written once: serde's `event` tag (HTTP/SSE shell)
 /// and `event_name()` (what Tauri emits) expand from the same literal (GOV-028).
 macro_rules! run_events {
@@ -209,6 +266,8 @@ run_events! {
     "conversation:workspace_created" => ConversationWorkspaceCreated(ConversationWorkspaceCreatedPayload),
     "computer:control" => ComputerControl(ComputerControlPayload),
     "group:round" => GroupRound(GroupRoundPayload),
+    "compaction:start" => CompactionStart(CompactionStartPayload),
+    "compaction:end" => CompactionEnd(CompactionEndPayload),
 }
 
 impl RunEvent {
@@ -231,7 +290,9 @@ impl RunEvent {
             | Self::ConversationTitleUpdated(_)
             | Self::ConversationWorkspaceCreated(_)
             | Self::ComputerControl(_)
-            | Self::GroupRound(_) => None,
+            | Self::GroupRound(_)
+            | Self::CompactionStart(_)
+            | Self::CompactionEnd(_) => None,
         }
     }
     pub fn seq(&self) -> Option<u64> {
@@ -253,7 +314,9 @@ impl RunEvent {
             | Self::ConversationTitleUpdated(_)
             | Self::ConversationWorkspaceCreated(_)
             | Self::ComputerControl(_)
-            | Self::GroupRound(_) => None,
+            | Self::GroupRound(_)
+            | Self::CompactionStart(_)
+            | Self::CompactionEnd(_) => None,
         }
     }
 }

@@ -14,7 +14,7 @@ import type {
 } from "@/core/bindings";
 import { isUserApprovalDecline, type ShowToast } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
-import type { RunSequenceGap } from "@/core/runStore";
+import { getActiveRunIdForConversation, type RunSequenceGap } from "@/core/runStore";
 import { ipc } from "@/core/transport";
 import { extractLatestPreviewableArtifact } from "@/core/markdown";
 import { createAttemptRollbackTracker } from "@/app/attemptRollback";
@@ -25,6 +25,7 @@ import { useSshStore } from "@/features/ssh/store";
 import { useGroupStore } from "@/features/chat/groupStore";
 import { createRunStreamCoordinator, type RunStreamCoordinatorOptions } from "@/app/runStreamBuffer";
 import { logWarn } from "@/core/log";
+import { useCompactionStore } from "@/core/compaction";
 
 const PREVIEW_AUTO_OPEN_MIN_WIDTH = 1024;
 
@@ -279,6 +280,26 @@ export function useRunEvents({
         ipc.listen("run:usage", handleUsageEvent),
         ipc.listen("run:done", handleDoneEvent),
         ipc.listen("run:error", handleErrorEvent),
+        ipc.listen("compaction:start", (ev) => useCompactionStore.getState().start(ev)),
+        ipc.listen("compaction:end", (ev) => {
+          useCompactionStore.getState().end(ev);
+          // Compacting by hand reports its own outcome where it was asked for; an automatic
+          // compaction that succeeded says so here. Its failures already arrive as run notices.
+          const runStreaming = !!ev.runId && getActiveRunIdForConversation(ev.conversationId) === ev.runId;
+          // Stopping the compaction after a reply; stopping a running reply is reported by the run.
+          if (ev.reason !== "manual" && ev.outcome === "cancelled" && !runStreaming) {
+            showToastRef.current(tRef.current("toast.compactionCancelled"));
+          }
+          if (ev.reason !== "manual" && ev.outcome === "compacted") {
+            // The tree's budget and segments change; a reply still streaming refreshes it when done.
+            if (!runStreaming) resyncTreeForConversation(ev.conversationId, "compaction ended");
+            showToastRef.current(
+              ev.savedTokens != null
+                ? tRef.current("toast.compactionAutoDone", { saved: ev.savedTokens.toLocaleString() })
+                : tRef.current("toast.compactionAutoDoneUnknown"),
+            );
+          }
+        }),
       ipc.listen("group:round", (round) => {
         useGroupStore.getState().finishRound(round);
         resyncTreeForConversation(round.conversationId, "group round finished");

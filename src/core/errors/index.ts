@@ -641,6 +641,18 @@ export function resolveErrorDisplay(
       nextStep: t("error.runItemsLeftOut.next"),
     };
   }
+  if (code === "CTX-025") {
+    return {
+      summary: t("error.compactionBusy.summary"),
+      nextStep: t("error.compactionBusy.next"),
+    };
+  }
+  if (code === "CTX-026") {
+    return {
+      summary: t("error.nothingToCompact.summary"),
+      nextStep: t("error.nothingToCompact.next"),
+    };
+  }
   if (code === "CTX-024") {
     return {
       summary: t("error.compactionSummaryRefused.summary"),

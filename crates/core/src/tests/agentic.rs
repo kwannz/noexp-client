@@ -285,7 +285,7 @@ async fn live_gateway_e2e_from_saved_acceptance_config() {
         .expect("unmute");
 
     let compacted = runner
-        .compact_conversation_with_model(&conv.id)
+        .compact_conversation_with_model(&conv.id, None, &|_: kernel::RunEvent| {})
         .await
         .expect("compact_conversation_with_model");
     assert!(

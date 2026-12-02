@@ -6,13 +6,16 @@
 
 use serde_json::Value;
 
-use kernel::{estimate_response_items_tokens, AppResult, EventSink, GlobalConfig, RunPhase};
+use kernel::{
+    estimate_response_items_tokens, AppResult, CompactionReason, EventSink, GlobalConfig, RunPhase,
+};
 
 use crate::context::compact_context;
 use crate::prompt::compiler::{
     compile_prompt_with_base_system, compile_side_reference, CompiledPrompt,
 };
 use crate::run::agent_loop::PromptSources;
+use crate::run::compaction_notice::CompactionNotice;
 use crate::run::context_gather::COMPACTING_STATUS_DETAIL;
 use crate::run::events::{emit_phase, RunTraceRecorder};
 use crate::run::memory_recall::maybe_auto_distill_level4_after_compaction;
@@ -31,10 +34,13 @@ pub(super) enum RunCompaction {
 impl RunEngine {
     /// Summarises older history now and compiles the prompt again, keeping this run's own items
     /// after it (CTX-TRIG-01). The check after a tool batch and the overflow recovery
-    /// (CTX-OVF-01) both compact through here.
+    /// (CTX-OVF-01) both compact through here; `reason` names which in `compaction:start` and
+    /// `compaction:end` (CTX-UX-01), and after an overflow a compacted end says the request is
+    /// sent again.
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn compact_run_context(
         &self,
+        reason: CompactionReason,
         sources: &PromptSources<'_>,
         config: &GlobalConfig,
         prepared: &mut PreparedRun,
@@ -56,7 +62,14 @@ impl RunEngine {
         );
         let read_epoch = self.store.context_epoch(&prepared.conversation_id)?;
         let mut cancel_rx = prepared.cancel_rx.clone();
-        let report = compact_context(
+        let notice = CompactionNotice::start(
+            self.store.as_ref(),
+            sink,
+            &prepared.conversation_id,
+            Some(&prepared.run_id),
+            reason,
+        );
+        let result = compact_context(
             self.store.as_ref(),
             self.model_client.as_ref(),
             config,
@@ -71,7 +84,9 @@ impl RunEngine {
             sources.unsent,
             &mut cancel_rx,
         )
-        .await?;
+        .await;
+        notice.end_with_report(result.as_ref(), reason == CompactionReason::Overflow);
+        let report = result?;
         if report.cancelled {
             return Ok(RunCompaction::Cancelled);
         }

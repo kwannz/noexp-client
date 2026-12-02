@@ -567,9 +567,9 @@ test("[Stage4-i18n & Gates] Stage 4 keys are merged into en/zh-CN/zh-TW with ful
     en["budget.compactionSegments"],
     "Compacted Segments ({count})",
   );
-  assert.ok(en["budget.compactedToast"]);
-  assert.ok(zhCN["budget.compactedToast"]);
-  assert.ok(zhTW["budget.compactedToast"]);
+  assert.ok(en["toast.compactionDone"]);
+  assert.ok(zhCN["toast.compactionDone"]);
+  assert.ok(zhTW["toast.compactionDone"]);
 
   const { runAllChecks } = await import("../scripts/check.mjs");
   const report = await runAllChecks(rootDir);

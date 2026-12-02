@@ -11,7 +11,7 @@ mod summary_prompt;
 
 pub use budget::model_context_window;
 mod unsent_items;
-pub(crate) use compactor::{assess_compaction_need, compact_context};
+pub(crate) use compactor::{assess_compaction_need, compact_context, NOTHING_TO_COMPACT_CODE};
 pub use compactor::{
     compact_conversation_with_model, validate_single_message_fits, CompactionReport,
 };

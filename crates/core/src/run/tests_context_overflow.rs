@@ -34,6 +34,43 @@ impl EventSink for RecordingSink {
 }
 
 impl RecordingSink {
+    /// `(reason, outcome, will_retry, saved_tokens > 0)` of every `compaction:end`, in order,
+    /// after checking each one follows its `compaction:start` for the same run (CTX-UX-01).
+    fn compaction_lifecycle(
+        &self,
+    ) -> Vec<(
+        kernel::CompactionReason,
+        kernel::CompactionOutcome,
+        bool,
+        bool,
+    )> {
+        let events = self.0.lock().expect("events");
+        let mut open = None;
+        let mut ended = Vec::new();
+        for event in events.iter() {
+            match event {
+                RunEvent::CompactionStart(start) => {
+                    assert!(open.is_none(), "one compaction at a time");
+                    assert!(start.run_id.is_some(), "a run's compaction names the run");
+                    open = Some((start.reason, start.run_id.clone()));
+                }
+                RunEvent::CompactionEnd(end) => {
+                    let (reason, run_id) = open.take().expect("end follows its start");
+                    assert_eq!((end.reason, end.run_id.clone()), (reason, run_id));
+                    ended.push((
+                        end.reason,
+                        end.outcome,
+                        end.will_retry,
+                        end.saved_tokens.is_some_and(|saved| saved > 0),
+                    ));
+                }
+                _ => {}
+            }
+        }
+        assert!(open.is_none(), "every start has its end");
+        ended
+    }
+
     /// `(error code, terminal)` of every error event, in order.
     fn errors(&self) -> Vec<(String, bool)> {
         self.error_events()
@@ -204,6 +241,16 @@ async fn an_overflow_before_any_output_compacts_once_and_retries_once() {
         sink.errors(),
         vec![("CTX-019".to_string(), false)],
         "one notice for the overflow retry, no failure"
+    );
+    assert_eq!(
+        sink.compaction_lifecycle(),
+        vec![(
+            kernel::CompactionReason::Overflow,
+            kernel::CompactionOutcome::Compacted,
+            true,
+            true
+        )],
+        "the overflow compaction says the request is sent again"
     );
 }
 

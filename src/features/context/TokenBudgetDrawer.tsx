@@ -33,7 +33,7 @@ interface TokenBudgetDrawerProps {
   budget: TokenBudget | null;
   activePath: MessageNode[];
   onToggleMute: (messageId: string, muted: boolean) => void;
-  onCompactHistory: () => Promise<void>;
+  onCompactHistory: () => Promise<boolean>;
   onListCompactionSegments?: (
     conversationId: string,
   ) => Promise<CompactionSegment[]>;

@@ -481,7 +481,7 @@ export function App() {
     selectedPresetId,
     applySkill: handleApplySkillFromDrawer,
     toggleMute: (messageId, muted) => void actions.handleToggleMute(messageId, muted),
-    compactHistory: handleCompactHistory,
+    compactHistory: () => handleCompactHistory(),
     listCompactionSegments: handleListCompactionSegments,
     restoreCompactedSegment: handleRestoreCompactedSegment,
     workflowChanged: () => handleWorkflowChanged(),

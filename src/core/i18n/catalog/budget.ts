@@ -221,15 +221,30 @@ export const budgetCatalog = {
     zhCN: "较新的摘要已经涵盖这些消息。重新纳入那段较新的，这段摘要就会重新生效。",
     zhTW: "較新的摘要已經涵蓋這些訊息。重新納入那段較新的，這段摘要就會重新生效。",
   },
+  "budget.compactionRunning.manual": {
+    en: "Compacting the conversation…",
+    zhCN: "正在压缩对话…",
+    zhTW: "正在壓縮對話…",
+  },
+  "budget.compactionRunning.threshold": {
+    en: "The context is near its limit; compacting earlier turns…",
+    zhCN: "上下文接近上限，正在压缩较早的对话…",
+    zhTW: "上下文接近上限，正在壓縮較早的對話…",
+  },
+  "budget.compactionRunning.overflow": {
+    en: "The request was larger than the context window; compacting before sending it again…",
+    zhCN: "请求超出了上下文窗口，正在压缩后重新发送…",
+    zhTW: "請求超出了上下文視窗，正在壓縮後重新傳送…",
+  },
+  "budget.compactionStop": {
+    en: "Stop compacting",
+    zhCN: "停止压缩",
+    zhTW: "停止壓縮",
+  },
   "budget.compactionRestoredToast": {
     en: "Compacted segment restored to context",
     zhCN: "已将该压缩段落重新纳入上下文",
     zhTW: "已將該壓縮段落重新納入上下文",
-  },
-  "budget.compactedToast": {
-    en: "Earlier turns summarized by model",
-    zhCN: "已通过模型摘要压缩较早对话",
-    zhTW: "已透過模型摘要壓縮較早對話",
   },
   "budget.manualExclusionsHint": {
     en: "Manual exclusions below are separate from automatic compaction.",

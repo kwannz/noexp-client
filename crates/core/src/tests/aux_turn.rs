@@ -172,6 +172,7 @@ async fn context_compaction_summary_reports_a_gateway_quota_denial_like_every_au
         &client,
         &crate::tools::registry::SUMMARY_FILE_TOOLS,
         &conv_id,
+        None,
         &mut cancel_rx,
     )
     .await
@@ -215,6 +216,7 @@ async fn context_compaction_summary_call_stops_when_the_caller_cancels() {
         &client,
         &crate::tools::registry::SUMMARY_FILE_TOOLS,
         &conv_id,
+        None,
         &mut cancel_rx,
     );
     let cancel = async {

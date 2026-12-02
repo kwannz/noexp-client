@@ -6,7 +6,6 @@ use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 
 use serde_json::{json, Value};
-use tokio::sync::watch;
 
 use kernel::{
     AppError, AppResult, ConversationTreeView, EventSink, GatewayReportedUsage, GlobalConfig,
@@ -15,6 +14,7 @@ use kernel::{
 
 use crate::context::compact_conversation_with_model as run_model_compaction;
 use crate::guard::grounding::RunGroundingLedger;
+use crate::run::compaction_notice::{cancel_compaction, claim_compaction, CompactionNotice};
 
 use crate::prompt::CompiledPrompt;
 use crate::run::events::{
@@ -371,22 +371,63 @@ impl RunEngine {
         })
     }
 
-    /// Runs manual model-backed compaction for `conversation_id` and returns the refreshed
-    /// `ConversationTreeView` with updated `TokenBudget` (`T-07`).
+    /// Compacts `conversation_id` by hand (`T-07`; `/compact [instructions]` and the compact
+    /// button, CTX-UX-01, pi `AgentSession.compact`) and returns the refreshed
+    /// `ConversationTreeView`. `compaction:start` and `compaction:end` go to `sink`. Refused with
+    /// `CTX-025`, and no event, while a reply runs in the conversation (pi aborts the run first;
+    /// noexp leaves stopping it to the user) or another compaction of it is in flight.
     pub async fn compact_conversation_with_model(
         &self,
         conversation_id: &str,
+        instructions: Option<&str>,
+        sink: &dyn kernel::EventSink,
     ) -> AppResult<ConversationTreeView> {
-        let (_tx, mut cancel_rx) = watch::channel(false);
-        run_model_compaction(
+        let busy = |what: &str| {
+            tracing::info!(code = "CTX-025", conversation_id = %conversation_id, what, "Manual compaction refused");
+            AppError::coded(
+                "CTX-025",
+                kernel::ErrorClass::UserFixable,
+                format!("This conversation cannot be compacted while {what}."),
+            )
+        };
+        if self.is_conversation_active(conversation_id) {
+            return Err(busy("a reply is running"));
+        }
+        let Some((_claim, mut cancel_rx)) =
+            claim_compaction(&self.compacting_conversations, conversation_id)
+        else {
+            return Err(busy("another compaction of it is running"));
+        };
+        let notice = CompactionNotice::start(
+            self.store.as_ref(),
+            sink,
+            conversation_id,
+            None,
+            kernel::CompactionReason::Manual,
+        );
+        let result = run_model_compaction(
             self.store.as_ref(),
             self.model_client.as_ref(),
             &crate::tools::registry::SUMMARY_FILE_TOOLS,
             conversation_id,
+            instructions,
             &mut cancel_rx,
         )
-        .await?;
+        .await;
+        match result {
+            Ok(_) => notice.end(kernel::CompactionOutcome::Compacted, false, None, None),
+            Err(err) => {
+                notice.end_with_error(&err);
+                return Err(err);
+            }
+        }
         self.store.get_tree_view(conversation_id)
+    }
+
+    /// Stops the conversation's compaction by hand or after a run (pi `abortCompaction`); `false`
+    /// when none is in flight.
+    pub fn cancel_compaction(&self, conversation_id: &str) -> bool {
+        cancel_compaction(&self.compacting_conversations, conversation_id)
     }
 
     /// Handles `AppError::LoopBroken` (max steps, repeat signature, or max duration) by

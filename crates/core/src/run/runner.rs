@@ -15,10 +15,10 @@ use kernel::{
 
 use crate::guard::AskGate;
 use crate::run::background_cmd::BackgroundCommandManager;
+use crate::run::compaction_notice::CompactionInFlightRegistry;
 use crate::run::concurrency::{
     AdaptiveConcurrency, KeyedResourceLocks, DEFAULT_SUB_RUN_CONCURRENCY,
 };
-use crate::run::context_gather::CompactionInFlightRegistry;
 use crate::run::delegate_port::DelegateExecutor;
 use crate::run::events::{
     emit_terminal_failure_if_missing, log_app_error, RunIdentity, RunTraceRecorder,

@@ -9,6 +9,7 @@ import { MessageQueueBar } from "@/features/chat/MessageQueueBar";
 import { UsageMeter } from "@/features/chat/UsageMeter";
 import { selectChatDraft, useChatStore } from "@/features/chat/store";
 import { useDraftPersistence } from "@/features/chat/useDraftPersistence";
+import { CompactionIndicator } from "@/features/context/CompactionIndicator";
 import { useGroupStore } from "@/features/chat/groupStore";
 import { AskBanner } from "@/app/SplitWorkspace";
 import { useQueueState } from "@/app/useQueueState";
@@ -16,7 +17,7 @@ import type { useWorkspaceActions } from "@/app/useWorkspaceActions";
 
 type Actions = Pick<ReturnType<typeof useWorkspaceActions>,
   "handleSend" | "handleCancel" | "handleRetryWithModel" | "handleToggleMute" | "handleEnhancePrompt" |
-  "handleSwitchBranch" | "handleSelectPreset" | "handleResolveApproval">;
+  "handleSwitchBranch" | "handleSelectPreset" | "handleResolveApproval" | "handleCancelCompaction">;
 
 interface ChatWorkspaceProps {
   welcomeActions?: ReactNode;
@@ -93,6 +94,8 @@ export function ChatWorkspace({
     {welcomeActions ? <h1 className="workspace-home-title">{t("home.question")}</h1> : stream}
     <AskBanner approvals={ownerApprovals} docked
       onResolve={actions.handleResolveApproval} />
+    <CompactionIndicator conversationId={conversationId} activeRunId={run.activeRunId}
+      onStop={(id) => void actions.handleCancelCompaction(id)} />
     <Composer conversationId={conversationId} value={draft.text} onChange={setText} inputRef={inputRef} autoFocus={autoFocus}
       dismissPopovers={dismissPopovers} attachments={draft.attachments}
       onAddAttachments={(files) => updateDraft(conversationId, (current) => ({ attachments: [...current.attachments, ...files] }))}

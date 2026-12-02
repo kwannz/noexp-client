@@ -64,6 +64,8 @@ impl EventSink for SequencingSink {
             | RunEvent::ConversationWorkspaceCreated(_)
             | RunEvent::ComputerControl(_)
             | RunEvent::GroupRound(_)
+            | RunEvent::CompactionStart(_)
+            | RunEvent::CompactionEnd(_)
             | RunEvent::ConversationTitleUpdated(_) => {}
         }
         self.inner.emit(event);
@@ -125,6 +127,8 @@ impl PendingStreamEvent {
                 | RunEvent::ConversationWorkspaceCreated(_)
                 | RunEvent::ComputerControl(_)
                 | RunEvent::GroupRound(_)
+                | RunEvent::CompactionStart(_)
+                | RunEvent::CompactionEnd(_)
                 | RunEvent::ConversationTitleUpdated(_) => false,
             },
             Self::Reasoning(buf) => match incoming {
@@ -154,6 +158,8 @@ impl PendingStreamEvent {
                 | RunEvent::ConversationWorkspaceCreated(_)
                 | RunEvent::ComputerControl(_)
                 | RunEvent::GroupRound(_)
+                | RunEvent::CompactionStart(_)
+                | RunEvent::CompactionEnd(_)
                 | RunEvent::ConversationTitleUpdated(_) => false,
             },
             Self::Terminal(buf) => match incoming {
@@ -183,6 +189,8 @@ impl PendingStreamEvent {
                 | RunEvent::ConversationWorkspaceCreated(_)
                 | RunEvent::ComputerControl(_)
                 | RunEvent::GroupRound(_)
+                | RunEvent::CompactionStart(_)
+                | RunEvent::CompactionEnd(_)
                 | RunEvent::ConversationTitleUpdated(_) => false,
             },
         }
@@ -350,6 +358,8 @@ impl CoalescingEventSink {
             | RunEvent::ConversationWorkspaceCreated(_)
             | RunEvent::ComputerControl(_)
             | RunEvent::GroupRound(_)
+            | RunEvent::CompactionStart(_)
+            | RunEvent::CompactionEnd(_)
             | RunEvent::ConversationTitleUpdated(_)) => Err(other),
         }
     }
