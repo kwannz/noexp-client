@@ -6,8 +6,6 @@ use std::sync::{Arc, Mutex};
 
 use kernel::{AppError, AppResult, ErrorClass};
 
-use crate::instance_lock::InstanceLock;
-
 /// Outcome of the most recent real secret/keychain operation (read, write, or delete).
 /// Reported by `diagnose` without re-reading a config flag or performing an extra keychain read.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -288,12 +286,11 @@ impl SecretBackend for MemorySecretStore {
 }
 
 /// OS keychain secret store with single-read in-memory caching, fixed single-entry
-/// account (`gateway_api_key`) with one-time legacy hashed entry migration, and
+/// account (`gateway_api_key`), and
 /// explicit `0600` local-file degradation when the platform keychain is unavailable.
 pub struct KeyringSecretStore {
     service: String,
     account: String,
-    legacy_account: Option<String>,
     fallback_path: PathBuf,
     degraded: AtomicBool,
     real_reads: AtomicUsize,
@@ -319,17 +316,15 @@ impl KeyringSecretStore {
         };
         let fallback_path = data_dir.join(FALLBACK_SECRET_FILE_NAME);
         match mode {
-            SecretBackendMode::OsKeychain => Ok(Self::with_provider_and_legacy(
+            SecretBackendMode::OsKeychain => Ok(Self::with_provider(
                 KEYRING_SERVICE,
                 DEFAULT_KEYRING_ACCOUNT,
-                legacy_hashed_account_for_dir(data_dir),
                 fallback_path,
                 Arc::new(OsKeyringProvider { test_mode: false }),
             )),
-            SecretBackendMode::TestBlockedOsKeychain => Ok(Self::with_provider_and_legacy(
+            SecretBackendMode::TestBlockedOsKeychain => Ok(Self::with_provider(
                 KEYRING_SERVICE,
                 DEFAULT_KEYRING_ACCOUNT,
-                legacy_hashed_account_for_dir(data_dir),
                 fallback_path,
                 Arc::new(OsKeyringProvider { test_mode: true }),
             )),
@@ -347,7 +342,6 @@ impl KeyringSecretStore {
         Self {
             service: KEYRING_SERVICE.into(),
             account: DEFAULT_KEYRING_ACCOUNT.into(),
-            legacy_account: None,
             fallback_path,
             degraded: AtomicBool::new(true),
             real_reads: AtomicUsize::new(0),
@@ -365,20 +359,9 @@ impl KeyringSecretStore {
         fallback_path: PathBuf,
         provider: Arc<dyn KeyringProvider>,
     ) -> Self {
-        Self::with_provider_and_legacy(service, account, None, fallback_path, provider)
-    }
-
-    pub fn with_provider_and_legacy(
-        service: impl Into<String>,
-        account: impl Into<String>,
-        legacy_account: Option<String>,
-        fallback_path: PathBuf,
-        provider: Arc<dyn KeyringProvider>,
-    ) -> Self {
         Self {
             service: service.into(),
             account: account.into(),
-            legacy_account,
             fallback_path,
             degraded: AtomicBool::new(false),
             real_reads: AtomicUsize::new(0),
@@ -426,73 +409,6 @@ impl KeyringSecretStore {
                 }
             }
             Ok(None) => {
-                // One-time migration from legacy path-hashed account (`gateway_api_key:<hash>`)
-                // into the single fixed constant account (`gateway_api_key`), then delete legacy.
-                if let Some(ref legacy) = self.legacy_account {
-                    if legacy != &self.account {
-                        match provider.get_password(&self.service, legacy) {
-                            Ok(Some(legacy_secret)) => {
-                                let trimmed = legacy_secret.trim().to_string();
-                                if !trimmed.is_empty() {
-                                    match provider.set_password(&self.service, &self.account, &trimmed) {
-                                        Ok(()) => {
-                                            if let Err(err) = provider.delete_password(&self.service, legacy) {
-                                                tracing::warn!(
-                                                    code = "STO-018",
-                                                    error = %err,
-                                                    "Migrated legacy hashed keychain entry to fixed gateway_api_key but failed to delete legacy entry"
-                                                );
-                                            } else {
-                                                tracing::info!(
-                                                    code = "STO-018",
-                                                    "Migrated legacy hashed keychain entry to fixed gateway_api_key and removed legacy entry"
-                                                );
-                                            }
-                                            self.degraded.store(false, Ordering::Relaxed);
-                                            self.record_op(SecretLastOp::Succeeded {
-                                                op: "read".to_string(),
-                                                backend: "os_keychain".to_string(),
-                                            });
-                                            if let Err(err) = self.remove_fallback_file() {
-                                                tracing::warn!(
-                                                    code = "STO-014",
-                                                    error = %err,
-                                                    "Migrated legacy keychain entry but failed to remove fallback file"
-                                                );
-                                            }
-                                            return Ok(Some(trimmed));
-                                        }
-                                        Err(err) => {
-                                            tracing::warn!(
-                                                code = "STO-018",
-                                                error = %err,
-                                                "Failed to write migrated secret to fixed gateway_api_key; falling back to local 0600 file"
-                                            );
-                                            self.degraded.store(true, Ordering::Relaxed);
-                                            self.record_op(SecretLastOp::Failed {
-                                                op: "write".to_string(),
-                                                error_code: "STO-018".to_string(),
-                                                detail: format!(
-                                                    "Legacy keychain migration write failed: {err}"
-                                                ),
-                                            });
-                                            return Ok(Some(trimmed));
-                                        }
-                                    }
-                                }
-                            }
-                            Ok(None) => {}
-                            Err(err) => {
-                                tracing::warn!(
-                                    code = "STO-018",
-                                    error = %err,
-                                    "Legacy hashed keychain entry probe failed; continuing"
-                                );
-                            }
-                        }
-                    }
-                }
-
                 // Keyring is healthy; if a fallback file exists from a previous degraded run,
                 // promote it into the OS keychain and remove the local fallback file.
                 if let Some(fallback_secret) = self.read_fallback_file()? {
@@ -858,44 +774,6 @@ impl SecretBackend for KeyringSecretStore {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone()
     }
-}
-
-/// Strips Windows extended-length verbatim path prefixes (`\\?\` and `\\?\UNC\`) so
-/// legacy path-hashed keychain accounts resolve identically across platforms.
-pub fn normalize_path_for_account_hash(raw: &str) -> String {
-    let trimmed = raw.trim();
-    if let Some(unc_rest) = trimmed.strip_prefix(r"\\?\UNC\") {
-        return format!(r"\\{unc_rest}");
-    }
-    if let Some(rest) = trimmed.strip_prefix(r"\\?\") {
-        return rest.to_string();
-    }
-    trimmed.to_string()
-}
-
-/// Computes the legacy path-hashed keychain account (`gateway_api_key:<hash>`) ONLY for
-/// one-time migration into the fixed constant `gateway_api_key` account.
-fn legacy_hashed_account_for_dir(data_dir: &Path) -> Option<String> {
-    let default_dir = InstanceLock::default_data_dir();
-    if data_dir == default_dir {
-        return None;
-    }
-    let canonical = match fs::canonicalize(data_dir) {
-        Ok(path) => path,
-        Err(_) => data_dir.to_path_buf(),
-    };
-    let normalized = normalize_path_for_account_hash(&canonical.to_string_lossy());
-    let hash = fnv1a_64(normalized.as_bytes());
-    Some(format!("{DEFAULT_KEYRING_ACCOUNT}:{hash:016x}"))
-}
-
-fn fnv1a_64(bytes: &[u8]) -> u64 {
-    let mut hash: u64 = 0xcbf29ce484222325;
-    for &b in bytes {
-        hash ^= u64::from(b);
-        hash = hash.wrapping_mul(0x100000001b3);
-    }
-    hash
 }
 
 #[cfg(test)]

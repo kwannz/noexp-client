@@ -108,7 +108,6 @@ impl HealthProbe for KeychainHealthProbe {
                         "STO-013" => "STO-013",
                         "STO-014" => "STO-014",
                         "STO-017" => "STO-017",
-                        "STO-018" => "STO-018",
                         other => {
                             tracing::warn!(
                                 code = "STO-020",
@@ -406,7 +405,7 @@ pub async fn run_all_health_probes(ctx: &AppContext) -> AppResult<DiagnoseReport
                 let code = err.code().to_string();
                 let status = if matches!(
                     code.as_str(),
-                    "STO-010" | "STO-018" | "STO-020" | "NET-021" | "BRW-050"
+                    "STO-010" | "STO-020" | "NET-021" | "BRW-050"
                 ) {
                     HealthCheckStatus::Warn
                 } else {

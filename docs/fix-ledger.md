@@ -578,3 +578,9 @@ FLAKY-FANOUT-01 验证时，全量 Node 三次中一次（316/318）失败于 `t
 ### LEGACY-DEL-01b（D4）：删除 `prism-*` 本地存储键的读取与双写
 
 D4：不存在早于本仓库的安装数据。删除前端为 Prism 时期本地存储保留的兼容：`src/core/theme.ts` 的 `prism-theme` 读取迁移与每次切换主题时对 `prism-theme` 的双写，`src/core/i18n/index.ts` 的 `prism-locale` 读取迁移，`index.html` 首屏脚本对 `prism-theme` 的回退读取。首屏脚本变化后，`crates/desktop/tauri.conf.json` 与 `crates/server/src/routes.rs` 中 `script-src` 的 sha256 同步更新为新脚本的哈希（`tests/ui-redesign.test.mjs` 与 `tests/security-hardening.test.mjs` 按实际脚本计算并比对）。测试：`tests/shell-ux.test.mjs` 删去只验证旧键迁移的运行段及其专用的内存存储工具，用例名去掉"迁移"；`tests/ui-redesign.test.mjs` 的种子改为 `noexp-theme`，原先断言 `prism-theme` 双写之处改为断言 `noexp-theme` 与 `noexp-theme-preset` 的持久化。纯删除，上述三个测试文件全部通过。真机验收未做（隔离工作树，无运行中的应用）。
+
+<a id="legacy-del-01c"></a>
+
+### LEGACY-DEL-01c（D4）：删除钥匙串按路径哈希账户名的迁移
+
+D4：不存在早于本仓库的安装数据。删除 `crates/store/src/secrets.rs` 中把旧的按数据目录 FNV-1a 哈希命名的钥匙串账户（`gateway_api_key:<hash>`）一次性搬到固定账户 `gateway_api_key` 的逻辑：`KeyringSecretStore` 的 `legacy_account` 字段、`with_provider_and_legacy` 构造函数（系统钥匙串两种模式改走唯一的 `with_provider`）、首次读取未命中时探测旧账户并写入、删除的约 60 行分支（日志码 STO-018）、`legacy_hashed_account_for_dir`、`fnv1a_64`、只为旧账户哈希服务的 `normalize_path_for_account_hash`，以及只验证这些的两个单元测试。STO-018 同时从 `crates/app/src/diagnose.rs` 的密钥错误码映射与健康检查告警列表、`scripts/check-error-codes.mjs` 的共享码表中删除。钥匙串只读写固定账户这一个条目，与 AGENTS.md 的资源复用规则一致。`secrets.rs` 903 → 783 行。纯删除，`cargo test -p store` 全部通过。真机验收未做（隔离工作树，无运行中的应用；自动化测试不触碰真实钥匙串）。
