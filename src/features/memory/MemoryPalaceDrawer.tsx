@@ -25,6 +25,7 @@ import { useI18n, type TranslationKey } from "@/core/i18n";
 import { ipc } from "@/core/transport";
 import { buildExportFilename, triggerTextDownload } from "@/ui/download";
 import { cn, extractErrorMessage } from "@/ui/utils";
+import { PRESS_TRANSITION } from "@/ui/motion";
 import { Badge, Button, Drawer } from "@/ui/primitives";
 import {
   buildPalaceExportJson,
@@ -394,7 +395,8 @@ export function MemoryPalaceDrawer({
                       setActivePalaceId(p.id);
                     }}
                     className={cn(
-                      "inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg border text-[12px] shrink-0 transition-all duration-fast",
+                      "inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg border text-[12px] shrink-0 duration-fast",
+                      PRESS_TRANSITION,
                       isSelected
                         ? "bg-elevated border-strong text-ink-primary"
                         : "bg-canvas/70 border-hairline text-ink-secondary hover:text-ink-primary",

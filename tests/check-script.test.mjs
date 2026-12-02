@@ -17,6 +17,7 @@ import {
   checkGlossaryCodeTerms,
   checkTestOnlyPublicExports,
   checkTestTruthfulness,
+  checkMotionTransitions,
   stripRustTestModules,
   runAllChecks,
 } from "../scripts/check.mjs";
@@ -547,6 +548,42 @@ test("[GOV-023] check rejects one error code defined with two meanings across pr
       stale.findings.map((f) => f.message.match(/'([A-Z]+-\d+)'/)[1]),
       ["APP-050"],
       "a listed code left in a single production file is reported as stale",
+    );
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test("[MOTION-01] check rule 14 rejects a reintroduced transition-all in src/ and accepts explicit property lists", async () => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), "noexp-check-motion-"));
+  try {
+    await mkdir(path.join(tmp, "src", "features", "demo"), { recursive: true });
+    await writeFile(
+      path.join(tmp, "src", "features", "demo", "Clean.tsx"),
+      [
+        `// transition-all in a comment is not markup`,
+        `const a = "transition-[background-color,border-color,color,opacity,transform] duration-fast";`,
+        `const b = "transition-opacity transition-transform transition-colors";`,
+      ].join("\n"),
+    );
+    await writeFile(path.join(tmp, "src", "clean.css"), ".x { transition: opacity var(--dur-fast); }\n");
+    assert.deepEqual((await checkMotionTransitions(tmp)).findings, []);
+    await execFileAsync(process.execPath, [scriptPath], { cwd: tmp });
+
+    await writeFile(
+      path.join(tmp, "src", "features", "demo", "Row.tsx"),
+      `export const row = "rounded-lg border transition-all duration-fast";\n`,
+    );
+    await writeFile(path.join(tmp, "src", "bad.css"), ".y {\n  transition: all 120ms;\n}\n");
+    const report = await checkMotionTransitions(tmp);
+    assert.deepEqual(
+      report.findings.map((f) => `${f.file}:${f.line}`).sort(),
+      ["src/bad.css:2", "src/features/demo/Row.tsx:1"],
+    );
+    await assert.rejects(
+      execFileAsync(process.execPath, [scriptPath], { cwd: tmp }),
+      (err) => err.code === 1 && /14\. No transition-all/.test(err.stdout),
+      "a reintroduced transition-all must fail pnpm check",
     );
   } finally {
     await rm(tmp, { recursive: true, force: true });

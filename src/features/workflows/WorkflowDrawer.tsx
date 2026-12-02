@@ -32,7 +32,7 @@ import type {
 import { parseRoutedTaskId } from "@/core/backgroundTaskId";
 import { useI18n } from "@/core/i18n";
 import { isImeComposing } from "@/ui/ime";
-import { Badge, Button, Drawer } from "@/ui/primitives";
+import { Badge, Button, Drawer, Meter } from "@/ui/primitives";
 import { statusTone } from "@/ui/status";
 import { cn } from "@/ui/utils";
 import { PlanApprovalCard } from "@/features/workflows/PlanApprovalCard";
@@ -790,12 +790,7 @@ function BackgroundTaskCard({
       </div>
 
       {typeof task.progressPct === "number" && (
-        <div className="h-1.5 w-full rounded-full bg-subtle overflow-hidden">
-          <div
-            className="h-full rounded-full bg-accent-cool transition-all duration-base"
-            style={{ width: `${Math.min(100, Math.max(0, task.progressPct))}%` }}
-          />
-        </div>
+        <Meter segments={[{ pct: task.progressPct, className: "bg-accent-cool" }]} />
       )}
 
       {task.logSummary && (

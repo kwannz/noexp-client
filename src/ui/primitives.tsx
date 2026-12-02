@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, Check, X } from "lucide-react";
 import { useI18n } from "@/core/i18n";
 import { cn } from "@/ui/utils";
+import { PRESS_TRANSITION } from "@/ui/motion";
 
 // --- Button ---
 export interface ButtonProps
@@ -16,7 +17,8 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
       <button
         ref={ref}
         className={cn(
-          "inline-flex items-center justify-center gap-1.5 rounded-[6px] font-medium transition-[background-color,border-color,color,opacity,transform] duration-fast ease-spring active:scale-[0.97] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent-warm disabled:pointer-events-none disabled:opacity-45 select-none",
+          PRESS_TRANSITION,
+          "inline-flex items-center justify-center gap-1.5 rounded-[6px] font-medium duration-fast ease-spring active:scale-[0.97] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent-warm disabled:pointer-events-none disabled:opacity-45 select-none",
           {
             "bg-elevated text-ink-primary border border-hairline hover:border-strong":
               variant === "default",
@@ -141,6 +143,44 @@ export function Switch({
         )}
       />
     </button>
+  );
+}
+
+// --- Meter (progress track; fills move on the compositor with scaleX, never by animating width) ---
+export interface MeterSegment {
+  /** Share of the track, 0-100. */
+  pct: number;
+  className: string;
+}
+
+/** Segments stack left to right, so a run/error split shows as one bar. */
+export function Meter({
+  segments,
+  className = "h-1.5",
+}: {
+  segments: MeterSegment[];
+  className?: string;
+}) {
+  let offset = 0;
+  return (
+    <div className={cn("relative w-full overflow-hidden rounded-full bg-subtle", className)}>
+      {segments.map((segment, index) => {
+        const pct = Math.min(Math.max(segment.pct, 0), 100 - offset);
+        const start = offset;
+        offset += pct;
+        return (
+          <div
+            key={index}
+            data-meter-pct={pct}
+            className={cn(
+              "absolute inset-0 origin-left transition-transform duration-base ease-apple-out",
+              segment.className,
+            )}
+            style={{ transform: `translateX(${start}%) scaleX(${pct / 100})` }}
+          />
+        );
+      })}
+    </div>
   );
 }
 

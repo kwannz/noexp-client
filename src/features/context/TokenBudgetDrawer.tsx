@@ -19,6 +19,7 @@ import type {
 } from "@/core/bindings";
 import { useI18n, type TranslationKey } from "@/core/i18n";
 import { cn, estimateTokens, formatTokens } from "@/ui/utils";
+import { PRESS_TRANSITION } from "@/ui/motion";
 import { Badge, Button, Drawer } from "@/ui/primitives";
 import {
   resolveBudgetWindowDisplay,
@@ -500,7 +501,8 @@ export function TokenBudgetDrawer({
                 <label
                   key={msg.id}
                   className={cn(
-                    "flex items-start gap-3 p-3 rounded-xl border cursor-pointer transition-all duration-base",
+                    "flex items-start gap-3 p-3 rounded-xl border cursor-pointer duration-base",
+                    PRESS_TRANSITION,
                     included
                       ? "bg-elevated/70 border-hairline hover:border-strong"
                       : "bg-canvas border-hairline opacity-60 hover:opacity-85",

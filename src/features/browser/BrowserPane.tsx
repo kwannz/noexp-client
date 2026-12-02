@@ -28,6 +28,7 @@ import { ipc } from "@/core/transport";
 import { extractErrorMessage } from "@/core/errors";
 import { isImeComposing } from "@/ui/ime";
 import { cn } from "@/ui/utils";
+import { PRESS_TRANSITION } from "@/ui/motion";
 import {
   Badge,
   Button,
@@ -318,7 +319,8 @@ export function BrowserPane({
               key={sp.spaceId}
               onClick={() => onSelectSpace(sp.spaceId)}
               className={cn(
-                "group flex items-center gap-1.5 h-7 px-2.5 rounded-lg cursor-pointer text-[11.5px] border shrink-0 transition-all duration-fast ease-spring active:scale-[0.97]",
+                "group flex items-center gap-1.5 h-7 px-2.5 rounded-lg cursor-pointer text-[11.5px] border shrink-0 duration-fast ease-spring active:scale-[0.97]",
+                PRESS_TRANSITION,
                 isSelected
                   ? "bg-elevated border-strong text-ink-primary"
                   : "bg-transparent border-transparent text-ink-secondary hover:bg-subtle",

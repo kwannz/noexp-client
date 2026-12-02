@@ -11,7 +11,7 @@ import type { CodeMetricsSnapshot } from "@/core/bindings";
 import { extractErrorMessage } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
 import { ipc } from "@/core/transport";
-import { Badge, Button, InlineNotice } from "@/ui/primitives";
+import { Badge, Button, InlineNotice, Meter } from "@/ui/primitives";
 
 const KERNEL_LOC_LIMIT = 1500;
 const MAX_FILE_LOC_LIMIT = 1000;
@@ -177,12 +177,10 @@ export function CodeMetricsTab() {
               <div className="mt-1 font-mono text-[17px] font-semibold tabular-nums text-accent-emerald">
                 {health.completenessPct}%
               </div>
-              <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-subtle">
-                <div
-                  className="h-full bg-accent-emerald transition-all"
-                  style={{ width: `${health.completenessPct}%` }}
-                />
-              </div>
+              <Meter
+                className="mt-1 h-1.5"
+                segments={[{ pct: health.completenessPct, className: "bg-accent-emerald" }]}
+              />
             </div>
           </div>
 
@@ -200,16 +198,14 @@ export function CodeMetricsTab() {
             <div className="font-mono text-[11px] text-ink-secondary truncate">
               {metrics.maxFilePath}
             </div>
-            <div className="h-1.5 w-full overflow-hidden rounded-full bg-subtle">
-              <div
-                className={
-                  health.maxFileOk
-                    ? "h-full bg-accent-cool transition-all"
-                    : "h-full bg-accent-rose transition-all"
-                }
-                style={{ width: `${health.maxFilePct}%` }}
-              />
-            </div>
+            <Meter
+              segments={[
+                {
+                  pct: health.maxFilePct,
+                  className: health.maxFileOk ? "bg-accent-cool" : "bg-accent-rose",
+                },
+              ]}
+            />
           </div>
 
           {/* LOC Distribution Bars */}

@@ -15,7 +15,7 @@ async function loadUiHarness() {
     OUT_DIR,
     "motion-smoothness-harness",
     [
-      `export { Button, Dialog, prefersReducedMotion, runAnimatedMountEffect } from "@/ui/primitives";`,
+      `export { Button, Dialog, Meter, prefersReducedMotion, runAnimatedMountEffect } from "@/ui/primitives";`,
       `export { SplitWorkspace } from "@/app/SplitWorkspace";`,
       `export { TopNav } from "@/app/TopNav";`,
       `export { I18nProvider } from "@/core/i18n";`,
@@ -282,4 +282,28 @@ test("[MOTION-01] every animation and transition in the built app stylesheet run
   });
   assert.ok(animations >= 5, "the app must generate its keyframe animations");
   assert.deepEqual(offScale, [], "no animation or transition may hard-code a duration outside the --dur-* scale");
+});
+
+test("[MOTION-01] Meter moves progress fills with compositor transforms and stacks segments without overflow", async () => {
+  const mod = await loadUiHarness();
+  const html = renderToStaticMarkup(
+    React.createElement(mod.Meter, {
+      className: "h-2",
+      segments: [
+        { pct: 70, className: "bg-accent-cool" },
+        { pct: 50, className: "bg-accent-rose" },
+      ],
+    }),
+  );
+  assert.doesNotMatch(html, /\btransition-all\b/);
+  assert.doesNotMatch(html, /width:\s*\d/, "progress must not animate layout width");
+  assert.match(html, /transition-transform/);
+  const fills = [...html.matchAll(/data-meter-pct="([\d.]+)"[^>]*style="transform:([^"]+)"/g)].map((m) => [
+    Number(m[1]),
+    m[2].trim(),
+  ]);
+  assert.deepEqual(fills, [
+    [70, "translateX(0%) scaleX(0.7)"],
+    [30, "translateX(70%) scaleX(0.3)"],
+  ], "the second segment starts where the first ends and is capped at the track's remaining 30%");
 });
