@@ -1,40 +1,51 @@
 # 全量交付进度
 
 <a id="nc-cl-parallel"></a>
-## NC-CL-05～10 并行集成（2026-12-02 开发，12-03 总检）
+## NC-CL-05～10 并行集成与正式验收（2026-12-03）
 
-账户客户端已实现并集成，全量测试通过；完整基准有一项必过环境缺失，真实账户整体验收未完成。本节为当前状态的唯一记录。集成树为 `/Users/leon/.codex/worktrees/nc-client-parallel/client`，分支 `codex/nc-client-parallel-20261202`；原账户 WIP 以 `afef498a` 隔离，原树未修改。本会话未修改本仓库 main、推送或创建 tag。共享契约仍只在 sub2api 的 `docs/noexp-client/contract.md`，客户端不复制。
+账户主流程已在正式网关、macOS 原生和本机 Web 真实走通；本节为当前状态的唯一记录。集成树为 `/Users/leon/.codex/worktrees/nc-client-parallel/client`，分支 `codex/nc-client-parallel-20261202`；原账户 WIP 以 `afef498a` 隔离，原树未修改。未修改本仓库 main、推送或创建 tag。共享契约仍只在 sub2api 的 `docs/noexp-client/contract.md`，客户端不复制。
 
-| 项目 | 实现状态 | 当前行为 |
+| 项目 | 实现与验收状态 | 当前证据与边界 |
 | --- | --- | --- |
-| NC-CL-05 OAuth | 已实现，待真机完整验收 | 发现、动态注册、PKCE、单次本机回调；浏览器打开失败可使用授权链接；提交设备设置前可取消。 |
-| NC-CL-06 App Key | 已实现，待真机完整验收 | 同槽持久设备号；bootstrap 成功后切换到 App Key，失败保留手填 Key；停用 Key 明确报错并可在处理后重试。 |
-| NC-CL-07+08 账户与退出 | 已实现，待真机完整验收 | 真实账户摘要、单次 401 刷新重试、令牌轮换；退出清本地授权，可选只清本地 App Key；远端撤销失败明确提示。 |
-| NC-CL-09 双壳设置 | 已实现，待真机完整验收 | 三语 NOEXP 账户页共用生命周期；余额、实际扣费、用量及额度来自账户接口；本机可登录，LAN 其他设备沿用手动 Key。 |
-| NC-CL-10 文档与总检 | 文档与自动检查已记录；验收有缺项 | 全量测试通过，基准必过 54 通过/0 失败/1 未测；真实账户四态待验。 |
+| NC-CL-05 OAuth | 正式双壳授权与本机回调通过 | 新版原生验证系统浏览器重开、关闭设置后恢复入口及取消；Web 使用实际授权链接。 |
+| NC-CL-06 App Key | 正式领取、保存与同设备复用通过 | 原生首次 bootstrap 保存；两端同一隔离设备槽退出清除本地 Key 后重登仍恢复同一条远端 Key，数量为 1。 |
+| NC-CL-07+08 账户与退出 | 正式摘要、刷新、退出重登通过 | 余额与本月统计来自正式账户；服务端只读核对旧授权已撤销。未进行实际模型消费。 |
+| NC-CL-09 双壳设置 | 账户主流程与草稿保护已走查 | Web 刷新保留未保存指令草稿，放弃修改后 App Key 仍保留；LAN 其他设备沿用手动 Key。 |
+| NC-CL-10 文档与总检 | 完整测试通过；基准有缺项与计分失败 | 必过 54 通过/0 失败/1 未测；L1 延迟未达标，见下。不能称全产品验收完成。 |
 
-架构所有权：`net/account` 负责协议；`app/account` 持有双壳共用的登录与令牌生命周期；`store` 持有唯一凭据文档；前端只收无凭据 DTO 和事件。账户操作串行提交，刷新前消费本地旧令牌，结果不确定时要求重新登录，不重放旧令牌；中断 HTTP 请求不放弃正在提交的凭据写入。账户变化只同步设置中的凭据状态，保留其他未保存草稿。
+架构所有权：`net/account` 负责协议；`app/account` 持有双壳共用的登录与令牌生命周期；`store` 持有唯一凭据文档；前端只收无凭据 DTO 和事件。账户操作串行提交，刷新前消费本地旧令牌，结果不确定时要求重新登录，不重放旧令牌；中断 HTTP 请求不放弃正在提交的凭据写入。原生授权重开只提交当前 loginId，URL 由后端待完成流程持有；收到有效回调后立即移除。账户变化保留其他未保存草稿。
 
-验证边界：局部真实 socket、临时 SQLite 与隔离密钥文件回归见 [设备 Key](fix-ledger.md#nc-cl-06)、[账户生命周期](fix-ledger.md#nc-cl-07-08)、[双壳设置](fix-ledger.md#nc-cl-09)；它们不等于真实 OAuth 授权验收。
+### 正式环境与真实操作
 
-最终自动化（2026-12-03，源码快照 `142f2976`、运行起点工作树干净）：`pnpm check` 21 项零错误/零警告，`pnpm build` 通过；完整 `pnpm test` 通过，Node 390/390、零跳过，Rust 工作区与灰度附加套件合计 849 次通过、0 失败、5 次忽略。忽略项为人工网关、专用浏览器/本机 SSH 联合路径、指定桌面窗口和真实 Qdrant（含一次灰度复跑），没有将其计为通过。完整基准再次执行全量测试，S1 通过，系统钥匙串条目数 0→0。报告：`bench/results/2026-12-02T16-01-16-nc-client-final-verified.json` 与 `bench/results/latest-nc-client-final-verified.md`（本地证据，未入库）。
+正式网关已从旧镜像升级为 `noexp-sub2api:504140918-amd64`，生产配置修复提交为 `5ed0eb0cd`。两条 OAuth 发现均恢复 200 JSON；匿名账户接口 401，公网 MCP 与管理入口仍为 404。用户选择 **NOEXP 极速开发 (Fast)**（分组 ID 3）作为全站 App 默认分组，内测额度保持关闭，金额与预算为 0。此前资源发现返回 HTML、授权发现 503 的阻塞已解除。
 
-基准结果：必过 54 PASS/0 FAIL/1 SKIP，计分 38 PASS/0 FAIL/4 SKIP，额外 8 PASS/0 FAIL/2 SKIP。唯一必过缺项 M14b 缺 `NOEXP_EGO_CONTRACT_PROFILE` 与 `EGO_BROWSER_BIN`，与此前基线相同；因此报告判定仍是 INCOMPLETE，不能称整体验收通过。计分 F5/G1 未触发压缩、J4 缺专用浏览器环境、J5 缺隔离 SSH 配置入口；额外 G3 无可恢复压缩段、P4 的旧上报命令返回 404，均保留未测。T6 日志保留通过，L1 首 token 发出前延迟 p95 93.8ms，低于 150ms 阈值。前次 L1 186.5ms 和 S1 浏览器清理失败的报告 `2026-12-02T15-41-57-nc-client-verified.json` 仍保留；构建路径消失的原因未确认及后续完整复验见 [测试资源台账](fix-ledger.md#nc-cl-10-test-resources)。
+`031992f6` 的正式构建完成双壳真实 OAuth 授权、回环回调、摘要刷新、退出重登。原生首次 bootstrap 成功后保存 App Key，并用该 Key 同步到 7 个真实模型。Web 使用同一隔离设备槽，勾选移除本地 App Key 后退出，取消一次待完成登录，再次授权恢复原 Key；只读数据库核对其 ID、分组、来源、状态与创建时间一致，App Key 数量各次只读核对均为 1。这证明同槽复用，不作为两台独立设备的验收，也不把模型目录同步计为推理或扣费验收。
 
-证据目录为 `bench/results/nc-client-20261202/`，包含完整测试、基准、构建、静态检查、真实走查截图、最新发现接口探测及文档链接检查；只读独立复审未发现本批已实现范围的新增阻断。
+原生真实走查发现授权页重开使用普通网页链接，在 Tauri 中无动作；[NC-CL-09-NATIVE-OPEN](fix-ledger.md#nc-cl-09-native-open) 的修复提交 `4e0e3f1e` 改为原生命令，并在关闭设置后按后端真实能力恢复按钮。冻结该版前端、默认 features server 与 `.app` 后再次实测：原生恢复登录与 Key，勾选清除本地 Key 退出，开始登录，关闭并重开设置，点击重开按钮实际打开系统 Chrome，取消后重新发起，最终显示登录完成并恢复同一把 Key。登录摘要时间为 00:43:40，手动刷新推进至 00:44:29（Asia/Shanghai）。系统默认 Chrome 属于另一个配置，原生重开页面已观察；最终同意动作未由 agent 自动化记录，不声称该点击由 agent 执行。
 
-真实环境（2026-12-02 走查，12-03 再次探测发现接口）：正式 `ai.noexp.net` 的资源发现为 HTTP 200 HTML，授权服务器发现为 HTTP 503。真实 macOS Tauri 与本机 Web 均显示账户空状态；点击登录时保存按钮禁用，ACC-030 后显示正确的配置提示并恢复操作。灰度 `pro.noexp.net` 已在真实 Web 完成发现、动态注册、PKCE 授权链接生成、等待、关闭重开和取消，保存按钮随等待禁用、取消后恢复；未完成用户授权。本地 `127.0.0.1:8181` 曾可达，随后下线，不把旧探测计为当前可用。
+同一 `4e0e3f1e` 冻结版 Web 已重新启动真实 server，恢复原生登录和 App Key，退出后重新浏览器授权、回环回调与 bootstrap 均成功；手动刷新摘要时间推进至 00:46:23。Web 的新一轮同意点击与回调由浏览器自动化实际操作，截图和文本记录已归档。
 
-LAN 在同一 Mac 用实际私网 IP 访问真实 HTTP 服务，发现普通 HTTP 缺少 `crypto.randomUUID` 导致群聊组件在初始渲染白屏；[NC-CL-09-LAN-01](fix-ledger.md#nc-cl-09-lan-01) 修复后已重建完整应用并复验：账户显示网络访问指引、不显示本机登录按钮，设置可保存且整页刷新后仍保留。此项没有使用第二台物理设备。全部走查使用临时 SQLite 与文件凭据后端，没有改用户配置或系统钥匙串。
+真实失败与空状态：正式发现修复前双壳显示 ACC-030；正式授权成功但 App 分组未配置时显示 ACC-020，保留已登录状态与重试入口；设置 Fast 分组后重试成功。两端退出、取消均恢复未登录界面。Web 余额刷新保留未保存指令草稿，取消时出现放弃确认，放弃并重开设置后草稿为空，已保存 App Key 仍在。
 
-尚未获得真实账户登录授权，登录成功、设备 Key 领取、余额与真实消费后的变动均未测；桌面取消、成功授权后的设置竞态、双壳完整四态未全部验收。真实远端 SSH 未测，缺 `NOEXP_ACCEPT_SSH_HOST`。macOS 之外的平台本批未测。
+证据目录 `/Users/leon/Documents/Codex/2026-12-03/nc-account-live/evidence/` 包含正式探测 JSON、脱敏流程记录、构建哈希和 Web 截图。原生证据是验收会话 CUA 可访问树与内联截图，没有宣称已导出原生截图。两种壳顺序使用同一隔离 SQLite、同一设备槽与受限文件凭据配置，没有改动用户现有应用数据或系统钥匙串；真实账户授权与 App Key 是实际创建，不是测试替身。
 
-后续任务池（NC-CL-10）：
+### 自动化与基准
 
-- 已完成：同一源码快照的 check/test/build/bench 与结果存档；不把基准缺项或人工步骤计为通过。
-- 由网关侧恢复正式发现 JSON 与授权服务；灰度发现通过不替代正式部署验收。
-- 获得真实登录授权后，在桌面与本机 Web 完成登录、重复 bootstrap、摘要刷新、消费到账、退出/重新登录四态；另走查关闭重开设置、并发刷新与保存草稿，确认凭据不会被旧请求覆盖。
-- 远端 SSH 验收等 `NOEXP_ACCEPT_SSH_HOST` 提供后执行；缺环境时继续标记未测。
+本轮源码快照 `4e0e3f1e`：18 项登录生命周期、2 项 launcher、12 项组件/链接/i18n 检查通过；`pnpm check` 21 项零错误，正式前端、默认 features server 与 macOS debug `.app` 构建及严格签名检查通过。新增重开和关闭恢复回归均先失败后通过。完整 `node bench/run.mjs --strict --label=nc-account-live` 已执行，S1 实际运行完整 `pnpm test` 并通过：Node 391/391、0 跳过；Rust 工作区及灰度附加套件 852 次通过、0 失败、5 次人工/外部环境忽略；系统钥匙串条目 0→0。完整基准必过 54 PASS/0 FAIL/1 SKIP，计分 37 PASS/1 FAIL/4 SKIP，额外 8 PASS/0 FAIL/2 SKIP。必过缺项仍是 M14b，缺专用 `NOEXP_EGO_CONTRACT_PROFILE` / `EGO_BROWSER_BIN`，未新增必过失败或缺项。报告为 `bench/results/2026-12-02T16-41-38-nc-account-live.json`，测试完整日志在本轮证据目录上级的 `full-test.log`。
+
+L1 计分项未达标：完整运行预请求延迟 p95 314.4ms（阈值 150ms），正确重建测试 server 后独立重测 p95 250.3ms，均保留 FAIL，未改阈值。独立重测报告为 `2026-12-02T16-49-43-nc-account-live-latency-built.json`。此前使用 `--skip-build` 的一次重测因 S1 改变公共 server 构建配置而启动失败，记录为 SKIP，不计为通过。该场景使用本机协议对端，与正式账户网络无关；报告的 `http_connect_ms` 是总时长扣除已记录阶段后的残差，还包含未单独记时的工作区 checkpoint 等操作，不能据此归因网络变慢。本次账户修复未改 core/model/net 或基准路径；独立隔离构建的修复前 `031992f6` 同版 L1 对照也失败（p50 199.8ms、p95 243.4ms，10 个样本）。这是同一主机相邻时段、非同时运行的对照，说明旧版也复现超标，不能把现象归因为原生重开补丁；不足以确定根因或证明完全没有性能影响。基线构建身份与报告在本轮证据目录 `baseline-031992f6-manifest.json`、`2026-12-02T16-52-51-baseline-031992f6-l1.json`，本项继续保留未解决。
+
+已归档自动化检查点（2026-12-03，源码快照 `142f2976`、运行起点工作树干净）：`pnpm check` 21 项零错误/零警告，`pnpm build` 通过；完整 `pnpm test` 通过，Node 390/390、零跳过，Rust 工作区与灰度附加套件合计 849 次通过、0 失败、5 次忽略。忽略项为人工网关、专用浏览器/本机 SSH 联合路径、指定桌面窗口和真实 Qdrant（含一次灰度复跑），没有将其计为通过。完整基准再次执行全量测试，S1 通过，系统钥匙串条目数 0→0。报告：`bench/results/2026-12-02T16-01-16-nc-client-final-verified.json` 与 `bench/results/latest-nc-client-final-verified.md`（本地证据，未入库）。
+
+该历史快照基准结果：必过 54 PASS/0 FAIL/1 SKIP，计分 38 PASS/0 FAIL/4 SKIP，额外 8 PASS/0 FAIL/2 SKIP。唯一必过缺项 M14b 缺 `NOEXP_EGO_CONTRACT_PROFILE` 与 `EGO_BROWSER_BIN`，与此前基线相同；因此报告判定仍是 INCOMPLETE，不能称整体验收通过。计分 F5/G1 未触发压缩、J4 缺专用浏览器环境、J5 缺隔离 SSH 配置入口；额外 G3 无可恢复压缩段、P4 的旧上报命令返回 404，均保留未测。T6 日志保留通过，L1 首 token 发出前延迟 p95 93.8ms，低于 150ms 阈值。前次 L1 186.5ms 和 S1 浏览器清理失败的报告 `2026-12-02T15-41-57-nc-client-verified.json` 仍保留；构建路径消失的原因未确认及后续完整复验见 [测试资源台账](fix-ledger.md#nc-cl-10-test-resources)。
+
+### 尚未覆盖的范围
+
+- L1 首 token 前置延迟在当前版及修复前版本均超标，保留性能治理任务；本次不改阈值、不把单项退出码 0 当作通过。
+
+- 本轮未执行模型推理或计费消费，未验新 Key 的扣费后余额变化；内测额度保持关闭，未发放。
+- LAN 已在同一 Mac 通过实际私网 IP 访问，修复普通 HTTP 下 `crypto.randomUUID` 缺失导致的白屏；账户只显示网络访问指引、设置保存与刷新后保留均已验证，见 [NC-CL-09-LAN-01](fix-ledger.md#nc-cl-09-lan-01)。未使用第二台物理设备。
+- macOS 以外的平台、全部设置并发组合、远端 Linux SSH 仍未测；SSH 缺 `NOEXP_ACCEPT_SSH_HOST`。基准专用浏览器环境缺项不计通过。
 
 <a id="current-status"></a>
 ## 当前交付与验收状态
@@ -58,7 +69,7 @@ LAN 在同一 Mac 用实际私网 IP 访问真实 HTTP 服务，发现普通 HTT
 | GOV-01 架构治理 | 开发中 | 旧治理检查点 `pnpm check` 为 17 项（本批当前 21 项见 [NC-CL-10](#nc-cl-parallel)）（LINT-FMT-01 新增规则 17：`cargo fmt --all -- --check`，cargo 或 rustfmt 缺失也判失败；格式化后按职责拆分 12 个超限文件，见 [LINT-FMT-02](fix-ledger.md#lint-fmt-02)）、0 错误、0 警告，其中规则 15 阻断超过 1,500 行的 kernel 文件；2026-12-02 用户明确上限按单个文件计、不设合计上限（ADR-012），rustfmt 格式化后 `crates/kernel/src` 最大文件 `types.rs` 1,438 行（格式化前 534 行，原先一行多语句），合计 3,602 行（仅为测量）。此前已生成 142 个类型。模型目录统一校验和缓存已接入。检查记录 `bench/results/integration-2026-12-02/noexp-side-current-check.log`（本地证据，未入库） · 绑定 `bench/results/integration-2026-12-02/noexp-side-bindings.log`（本地证据，未入库） | 收敛 kernel 职责和重复实现；ADR-007 装配依赖差异仍待确认；继续真实路径替换旧 Mock 测试。 | 最终同一快照检查、总行数、绑定及 12 维独立复审。 |
 | PLAT-01 平台 | 开发完成待统一验收 | 原生/打包 r2 和唯一设置 r4 已接入。单一底部保存、源持久化、旧回执保护、默认“稍后”、重复 Enter 和 dirty 关闭入口已收口。旧平台检查点根状态 6/6、全 Node 232/232、check 12/12 与构建通过；Chrome/真实 HTTP 的关闭保护红绿已复验。集成记录（存档 `client@bd7762a:bench/results/integration-2026-12-02/settings-r4-integration.json`） | 独立平台功能快照已有真实 AppImage / Deb 升级证据；待所有功能与 UI 汇合后给平台统一不可变源码重新构建，避免重复打包漂移版本。 | 三平台编译/包/安装/升级分项；最新两项键盘/关闭修复仍待同版原生复验。Windows 实机、Intel Mac、Linux 物理机和正式 HTTPS 更新源缺环境，未测。 |
 | GATE-01 自动化与严格基准 | 本批结果见 [NC-CL-10](#nc-cl-parallel) | 以下为旧 bd7762a 检查点，保留历史，不是本批最终结果：完整 Node 232 PASS/0 FAIL（前次 230/2 为旧图标标题断言，已按批准的可见文字契约运行修复）；完整 Rust 审计 368 PASS/94 FAIL/3 ignored、30 目标失败。其后 app lib 15/15、手动压缩 5/5、目录动态响应 1/1 等定向修复已过；完整测试尚未重跑。该旧检查点完整 strict 为必过 47 PASS/5 FAIL/4 SKIP。单子 Agent 栈溢出已修，稳定默认栈副本 H/R14c 六项通过，H2 两子连接 1.2/1.3ms 取消。Rust 审计 `bench/results/integration-2026-12-02/noexp-side-full-rust-audit.log`（本地证据，未入库） · app `bench/results/integration-2026-12-02/noexp-app-dispatch-noexp-green.log`（本地证据，未入库） · 目录 `bench/results/integration-2026-12-02/noexp-catalog-contract-green.log`（本地证据，未入库） · H/R14c（存档 `client@bd7762a:bench/results/integration-2026-12-02/delegation-default-stack.json`） · 完整严格旧快照（存档 `client@bd7762a:bench/results/2026-12-01T19-36-16-terra-integration.json`） | 继续迁移旧测试契约并保留实际行为覆盖；C7 完整输入估算已修订，根 C/D 严格（存档 `client@bd7762a:bench/results/2026-12-01T20-49-55-responses-input-complete.json`）必过 11/11、计分 7/7，C4 p95 16.4ms。之前 C4 68.7ms 失败及不完整 C7 证据仍保留。本地整合索引已登记并提交；禁止恢复其他模型或降低阈值。 | 同一最终快照全量 check/test/build/bindings 和非 quick strict，以及两端真机。本次 main 合入是用户另行授权的开发检查点，不关闭本门禁。 |
-| ACCT-01 NOEXP 账户 | 客户端已接线；整体验收未完成 | OAuth、设备 App Key、摘要、刷新、退出和三语双壳设置已集成，当前证据见 [NC-CL-05～10](#nc-cl-parallel)。共享契约只在 sub2api 维护。历史手动 Key 的 Web 基线见 [ACCT-LIVE-01](fix-ledger.md#acct-live-01)，不作为 OAuth 成功证据。 | 网关正式发现/授权服务可用性及真实账户验收，见本批任务池。 | 尚无真实登录授权；成功登录、余额消费和两端四态未全部验收。 |
+| ACCT-01 NOEXP 账户 | 正式账户主流程已走查，整体验收有余项 | 实现、构建、正式验收与未测范围只在 [NC-CL-05～10](#nc-cl-parallel) 维护；共享契约只在 sub2api 维护。 | 本批余项见上方唯一记录。 | 不把历史手动 Key 或模型目录读取计为新 App Key 消费证据。 |
 
 **执行顺序（用户最新决定）：** 先补齐未开发完的既定功能，与批准 UI/平台并行。根负责集成和浏览器修复；电脑操作线负责 M7；协议线先收口任务模型再核对 Git/SSH；身份线先 M9 再 M10；界面线沿既有 SQLite/chat store 补草稿。每批保留必要回归与复审，功能/UI/平台汇合后固定同一源码与构建进行最终验收。缺环境记未测，不能阻塞其他可开发项。
 

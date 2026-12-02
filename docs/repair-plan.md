@@ -64,7 +64,7 @@
 | 2 | SSH-01 | 开发中 | 缺 `NOEXP_ACCEPT_SSH_HOST` | 统一环境入口的远端目录、文件、转发、重连；真实远端记未测 |
 | 3 | M7-01 | 开发中 | 依赖桌面装配与统一 Ask | 逐应用授权、规划模式屏幕边界、全局停止 |
 | 3 | M9-01 → M10-01 | 未开始 | M10 依赖 M9 身份 | 先 M9 配对与 Host/Origin/CSRF/事件续传，再成员、权限、看板 |
-| 3 | ACCT-01 | 客户端已接线，整体验收未完成 | 正式发现/授权服务与真实登录授权尚不具备验收条件 | 同版门禁与双壳账户四态见 [NC-CL-05～10](integration-progress.md#nc-cl-parallel) |
+| 3 | ACCT-01 | 正式账户主流程已走查，整体验收有余项 | 剩余修复与验收以当前进度为准 | 同版门禁与双壳账户验收见 [NC-CL-05～10](integration-progress.md#nc-cl-parallel) |
 | 4 | UX-01、MOTION-01 | 部分接入 | 随受影响流程收口 | 统一动效、减弱动效、多尺寸与深浅主题帧率实测 |
 | 5 | GOV-01 | 开发中 | kernel 每个文件不超过 1,500 行、不设合计上限（[ADR-012](integration-progress.md#adr-012)，`pnpm check` 规则 15 强制）；ADR-007 待确认 | 收敛职责，不压行；12 维独立复审 |
 | 6 | PLAT-01 | 待统一验收 | 需功能汇合后的不可变快照；缺 Windows、Intel Mac、Linux 物理机、正式 HTTPS 更新源 | 三平台构建、安装、签名升级分项验证 |
