@@ -1,27 +1,24 @@
-use std::process::Stdio;
 use std::time::Duration;
 
 use kernel::{AppError, AppResult, ErrorClass};
-use tokio::process::Command;
+
+use crate::process::{self, ProcessError, ProcessSpec, RunLimits};
 
 #[cfg(target_os = "macos")]
-fn picker() -> Command {
-    let mut command = Command::new("/usr/bin/osascript");
-    command.args([
+fn picker() -> ProcessSpec {
+    ProcessSpec::new("/usr/bin/osascript").args([
         "-e",
         r#"try
 return POSIX path of (choose folder)
 on error number -128
 return ""
 end try"#,
-    ]);
-    command
+    ])
 }
 
 #[cfg(windows)]
-fn picker() -> Command {
-    let mut command = Command::new("powershell.exe");
-    command.args([
+fn picker() -> ProcessSpec {
+    ProcessSpec::new("powershell.exe").args([
         "-NoProfile",
         "-NonInteractive",
         "-STA",
@@ -40,35 +37,29 @@ try {
     }
 } finally { $dialog.Dispose() }
 "#,
-    ]);
-    command
+    ])
 }
 
 #[cfg(not(any(target_os = "macos", windows)))]
-fn picker() -> Command {
-    let mut command = Command::new("zenity");
-    command.args(["--file-selection", "--directory"]);
-    command
+fn picker() -> ProcessSpec {
+    ProcessSpec::new("zenity").args(["--file-selection", "--directory"])
 }
 
 pub(super) async fn pick() -> AppResult<Option<String>> {
-    let mut command = picker();
-    command.stdin(Stdio::null()).kill_on_drop(true);
-    let output = tokio::time::timeout(Duration::from_secs(300), command.output())
+    let limits = RunLimits::new(Some(Duration::from_secs(300)));
+    let output = process::output(picker(), limits)
         .await
-        .map_err(|_| {
-            AppError::coded(
+        .map_err(|err| match err {
+            ProcessError::TimedOut { .. } => AppError::coded(
                 "WKS-025",
                 ErrorClass::UserFixable,
                 "Folder picker timed out",
-            )
-        })?
-        .map_err(|err| {
-            AppError::coded(
+            ),
+            err => AppError::coded(
                 "WKS-025",
                 ErrorClass::UserFixable,
                 format!("Cannot start native folder picker: {err}"),
-            )
+            ),
         })?;
     #[cfg(not(any(target_os = "macos", windows)))]
     if output.status.code() == Some(1) && output.stderr.is_empty() && output.stdout.is_empty() {
@@ -114,16 +105,15 @@ pub(super) async fn reveal(directory: &str) -> AppResult<()> {
     let program = "/usr/bin/open";
     #[cfg(not(target_os = "macos"))]
     let program = "xdg-open";
-    let result = tokio::time::timeout(
-        Duration::from_secs(30),
-        Command::new(program)
-            .arg(directory)
-            .stdin(Stdio::null())
-            .kill_on_drop(true)
-            .output(),
-    )
-    .await
-    .map_err(|_| AppError::coded("WKS-036", ErrorClass::UserFixable, "File manager timed out"))??;
+    let limits = RunLimits::new(Some(Duration::from_secs(30)));
+    let result = process::output(ProcessSpec::new(program).arg(directory), limits)
+        .await
+        .map_err(|err| match err {
+            ProcessError::TimedOut { .. } => {
+                AppError::coded("WKS-036", ErrorClass::UserFixable, "File manager timed out")
+            }
+            err => AppError::from(err),
+        })?;
     if result.status.success() {
         return Ok(());
     }

@@ -15,14 +15,12 @@ pub mod worktree_ops;
 
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
-use std::process::Stdio;
 use std::time::Duration;
-
-use tokio::process::Command;
 
 use kernel::{AppError, AppResult, ErrorClass, WorkspaceStatus};
 
 use crate::binary_lookup::path_candidates;
+use crate::process::{self, ProcessError, ProcessSpec, RunLimits};
 use crate::terminal::strip_verbatim_prefix;
 
 pub use checkpoint::{
@@ -40,6 +38,11 @@ pub use worktree_ops::{
 };
 
 const GIT_CMD_TIMEOUT: Duration = Duration::from_secs(30);
+/// Per-stream output cap for one git command, above the 64 MiB process default: `git diff`,
+/// `git show` and `git cat-file` in a large repository legitimately print more than that
+/// before callers trim it (diffs to [`MAX_DIFF_BYTES`]), and an over-cap output fails with
+/// `GIT-029` rather than being parsed half-read. 256 MiB bounds the memory one call can take.
+const GIT_MAX_OUTPUT_BYTES: usize = 256 * 1024 * 1024;
 const MAX_DIFF_BYTES: usize = 512 * 1024;
 const MAX_CHANGED_FILES_REPORTED: usize = 200;
 
@@ -178,46 +181,36 @@ async fn run_git_output(
     args: &[&str],
     extra_env: &[(&str, &OsStr)],
 ) -> AppResult<std::process::Output> {
+    run_git_capped(cwd, directory, args, extra_env, GIT_MAX_OUTPUT_BYTES).await
+}
+
+async fn run_git_capped(
+    cwd: &Path,
+    directory: Option<std::fs::File>,
+    args: &[&str],
+    extra_env: &[(&str, &OsStr)],
+    max_output_bytes: usize,
+) -> AppResult<std::process::Output> {
     let git_bin = resolve_git_binary();
-    let mut cmd = Command::new(&git_bin);
-    #[cfg(unix)]
-    if let Some(directory) = directory {
-        // fchdir is async-signal-safe. The File remains owned by this closure until spawn.
-        unsafe {
-            cmd.pre_exec(move || rustix::process::fchdir(&directory).map_err(std::io::Error::from));
-        }
-    } else {
-        cmd.current_dir(cwd);
-    }
-    #[cfg(not(unix))]
-    {
-        // cap-std keeps the Windows directory handle open without FILE_SHARE_DELETE.
-        let _keep_directory_open = &directory;
-        cmd.current_dir(cwd);
-    }
-    cmd.args(args)
+    let mut spec = ProcessSpec::new(&git_bin)
+        .current_dir_handle(directory, cwd)
+        .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
-        .env("LC_ALL", "C")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
+        .env("LC_ALL", "C");
     for (k, v) in extra_env {
-        cmd.env(k, v);
+        spec = spec.env(k, v);
     }
 
-    let child = cmd.spawn().map_err(|err| {
-        AppError::coded(
-            "GIT-001",
-            ErrorClass::UserFixable,
-            format!("Failed to launch git binary '{git_bin}': {err}"),
-        )
-    })?;
-
-    tokio::time::timeout(GIT_CMD_TIMEOUT, child.wait_with_output())
+    let limits = RunLimits::new(Some(GIT_CMD_TIMEOUT)).max_output_bytes(max_output_bytes);
+    process::output(spec, limits)
         .await
-        .map_err(|_| {
-            AppError::coded(
+        .map_err(|err| match err {
+            ProcessError::Spawn { .. } => AppError::coded(
+                "GIT-001",
+                ErrorClass::UserFixable,
+                format!("Failed to launch git binary '{git_bin}': {err}"),
+            ),
+            ProcessError::TimedOut { .. } => AppError::coded(
                 "GIT-002",
                 ErrorClass::Transient,
                 format!(
@@ -225,14 +218,21 @@ async fn run_git_output(
                     args,
                     GIT_CMD_TIMEOUT.as_secs()
                 ),
-            )
-        })?
-        .map_err(|err| {
-            AppError::coded(
+            ),
+            ProcessError::Truncated { limit, .. } => AppError::coded(
+                "GIT-029",
+                ErrorClass::UserFixable,
+                format!(
+                    "git {:?} printed more than the {limit}-byte output limit for git; \
+                     narrow the request (fewer files or a smaller range)",
+                    args
+                ),
+            ),
+            err => AppError::coded(
                 "GIT-003",
                 ErrorClass::Transient,
                 format!("git {:?} wait failed: {err}", args),
-            )
+            ),
         })
 }
 
@@ -606,5 +606,55 @@ mod tests {
             .await
             .expect("create_checkpoint root");
         assert_eq!(cp.files_changed, 0);
+    }
+
+    /// A real repository holding one blob of `size` zero bytes; returns the blob id.
+    fn repo_with_blob(size: usize) -> (tempfile::TempDir, String) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let git = resolve_git_binary();
+        let init = std::process::Command::new(&git)
+            .args(["init", "-q"])
+            .current_dir(dir.path())
+            .status()
+            .expect("git init");
+        assert!(init.success());
+        fs::write(dir.path().join("big.bin"), vec![0u8; size]).expect("write blob");
+        let hashed = std::process::Command::new(&git)
+            .args(["hash-object", "-w", "big.bin"])
+            .current_dir(dir.path())
+            .output()
+            .expect("git hash-object");
+        assert!(hashed.status.success());
+        let oid = String::from_utf8(hashed.stdout)
+            .expect("utf8")
+            .trim()
+            .to_owned();
+        (dir, oid)
+    }
+
+    #[tokio::test]
+    async fn git_output_above_the_process_default_cap_is_read_in_full() {
+        let size = crate::process::DEFAULT_MAX_OUTPUT_BYTES + 1024 * 1024;
+        let (dir, oid) = repo_with_blob(size);
+        let out = run_git_output(dir.path(), None, &["cat-file", "blob", &oid], &[])
+            .await
+            .expect("a large blob fits the git output cap");
+        assert!(out.status.success());
+        assert_eq!(out.stdout.len(), size);
+    }
+
+    #[tokio::test]
+    async fn git_output_over_its_cap_fails_with_an_explicit_limit_error() {
+        let (dir, oid) = repo_with_blob(4096);
+        let err = run_git_capped(dir.path(), None, &["cat-file", "blob", &oid], &[], 1024)
+            .await
+            .expect_err("4096 bytes exceed a 1024-byte cap");
+        assert_eq!(err.code(), "GIT-029", "{err}");
+        let message = err.to_string();
+        assert!(
+            message.contains("1024-byte output limit"),
+            "the message names the limit: {message}"
+        );
+        assert!(!message.contains("wait failed"), "{message}");
     }
 }

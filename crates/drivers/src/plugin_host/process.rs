@@ -16,13 +16,14 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout};
+use tokio::process::{ChildStderr, ChildStdin, ChildStdout};
 use tokio::sync::{oneshot, watch, Mutex};
 
 use kernel::{AppError, AppResult, ErrorClass, PluginManifest};
 
 use super::hash::{sanitize_plugin_tool_description, EntryFileStamp};
 use super::rpc::{emit_plugin_log, parse_untrusted_stdout_line, ParsedInboundLine, ToolsListPage};
+use crate::process::ManagedChild;
 use kernel::PluginToolInfo;
 
 const CANCEL_GRACE_MS: u64 = 350;
@@ -75,7 +76,7 @@ pub(crate) struct PluginProcess {
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) pid: Option<u32>,
     stdin: Mutex<ChildStdin>,
-    child: Mutex<Option<Child>>,
+    child: Mutex<Option<ManagedChild>>,
     pending: StdMutex<PendingRpcState>,
     next_rpc_id: AtomicU64,
     alive: AtomicBool,
@@ -104,7 +105,7 @@ impl PluginProcess {
         manifest: PluginManifest,
         entry_stamp: Option<EntryFileStamp>,
         pid: Option<u32>,
-        child: Child,
+        child: ManagedChild,
         stdin: ChildStdin,
         stdout: ChildStdout,
         stderr: ChildStderr,
@@ -254,14 +255,8 @@ impl PluginProcess {
 
         let mut child_guard = self.child.lock().await;
         if let Some(ref mut child) = *child_guard {
-            if let Err(err) = child.kill().await {
-                tracing::debug!(
-                    module = "PLG",
-                    plugin_id = %self.manifest.id,
-                    error = %err,
-                    "Best-effort plugin child kill returned error (may already have exited)"
-                );
-            }
+            // Kills the plugin with every process it started, then reaps it.
+            child.terminate().await;
         }
     }
 

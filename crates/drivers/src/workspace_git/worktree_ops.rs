@@ -4,10 +4,10 @@
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command as StdCommand;
 
 use kernel::{AppError, AppResult, ErrorClass, WorktreeMergeOutcome};
 
+use crate::process::{self, ProcessSpec};
 use crate::terminal::strip_verbatim_prefix;
 use crate::workspace_git::{
     require_existing_dir, resolve_git_binary, run_git, run_git_with_env,
@@ -719,20 +719,21 @@ pub struct OrphanWorktreeCleanup {
     pub failures: Vec<OrphanCleanupFailure>,
 }
 
-/// Runs one git cleanup step synchronously; `Err` carries the exit status and stderr.
-fn run_git_cleanup_step(git_bin: &str, repo: &Path, args: &[&str]) -> Result<(), String> {
-    match StdCommand::new(git_bin)
-        .args(args)
+fn cleanup_git(git_bin: &str, repo: &Path) -> ProcessSpec {
+    ProcessSpec::new(git_bin)
         .current_dir(repo)
         .env("GIT_TERMINAL_PROMPT", "0")
-        .output()
-    {
+}
+
+/// Runs one git cleanup step synchronously; `Err` carries the exit status and stderr.
+fn run_git_cleanup_step(git_bin: &str, repo: &Path, args: &[&str]) -> Result<(), String> {
+    match process::run_blocking(cleanup_git(git_bin, repo).args(args), None) {
         Ok(out) if out.status.success() => Ok(()),
         Ok(out) => Err(format!(
             "git {} failed ({}): {}",
             args.join(" "),
             out.status,
-            String::from_utf8_lossy(&out.stderr).trim()
+            String::from_utf8_lossy(&out.stderr.bytes).trim()
         )),
         Err(err) => Err(format!("git {} could not run: {err}", args.join(" "))),
     }
@@ -802,11 +803,12 @@ pub fn cleanup_orphaned_worktrees_sync(data_dir: &Path) -> OrphanWorktreeCleanup
             if validate_git_branch_name(&candidate_branch).is_ok() {
                 let full_ref = format!("refs/heads/{candidate_branch}");
                 // `show-ref --verify --quiet` exits 1 when the branch does not exist.
-                let lookup = StdCommand::new(&git_bin)
-                    .args(["show-ref", "--verify", "--quiet", &full_ref])
-                    .current_dir(repo)
-                    .env("GIT_TERMINAL_PROMPT", "0")
-                    .status();
+                let lookup = process::run_blocking(
+                    cleanup_git(&git_bin, repo)
+                        .args(["show-ref", "--verify", "--quiet", &full_ref]),
+                    None,
+                )
+                .map(|out| out.status);
                 match lookup.map(|status| status.code()) {
                     Ok(Some(0)) => {
                         let delete = ["branch", "-D", "--", candidate_branch.as_str()];
