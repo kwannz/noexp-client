@@ -28,11 +28,11 @@ export function usePreviewSelection(root: string | null, onError: (error: unknow
     const chat = useChatStore.getState().trees[owner]?.conversation;
     if (owner !== root && chat?.parentConversationId !== root) return;
     const pin: PreviewPin = { root, owner, artifactId: artifact.id };
-    // Offloaded artifacts, reply decks, reply narrations and the video studio are not fenced blocks of a
-    // reply, so the pin keeps them.
+    // Offloaded artifacts, reply decks, reply narrations and the local tools (video studio, transcription)
+    // are not fenced blocks of a reply, so the pin keeps them.
     if (artifact.offloadRefId || artifact.wholeReply || artifact.localTool) pin.offloaded = artifact;
     setPins(previous => [pin, ...previous.filter(item => item.owner !== owner)]);
-    if (artifact.localTool) setStudios(previous => previous.includes(owner) ? previous : [...previous, owner]);
+    if (artifact.localTool && artifact.language === "video") setStudios(previous => previous.includes(owner) ? previous : [...previous, owner]);
   }, [root]);
 
   // A deleted conversation's pins and studio go with it, so its studio's images and export are released.
@@ -78,7 +78,7 @@ export function usePreviewSelection(root: string | null, onError: (error: unknow
         if (offloaded?.wholeReply && offloaded.messageId === message.id) artifacts.push(offloaded);
       }
     }
-    // A local tool (the video studio) is not a version of the replies' artifacts, so it is not listed.
+    // A local tool (video studio, transcription) is not a version of the replies' artifacts, so it is not listed.
     if (path && offloaded && !offloaded.wholeReply && !offloaded.localTool && (!offloaded.messageId || path.some(node => node.id === offloaded.messageId))) {
       artifacts.push(offloaded);
     }

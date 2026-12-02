@@ -22,6 +22,7 @@ pub mod dispatch_schedules;
 pub mod dispatch_skills;
 mod dispatch_ssh;
 pub mod dispatch_tasks;
+pub mod dispatch_transcription;
 mod dispatch_workflows;
 pub mod dispatch_workspace;
 pub mod event_log;

@@ -56,6 +56,7 @@ import type { StructuredDiff } from "./StructuredDiff";
 import type { TerminalExecResult } from "./TerminalExecResult";
 import type { TodoItem } from "./TodoItem";
 import type { TokenBudget } from "./TokenBudget";
+import type { TranscriptionEngine } from "./TranscriptionEngine";
 import type { UserGuardRule } from "./UserGuardRule";
 import type { VersionMilestone } from "./VersionMilestone";
 import type { WorkTaskItem } from "./WorkTaskItem";
@@ -85,6 +86,7 @@ export type CommandResultMap = {
   cancel_terminal_command: boolean,
   capture_computer_screenshot: ComputerScreenshotResult,
   check_narration_engine: NarrationEngine,
+  check_transcription_engine: TranscriptionEngine,
   commit_workspace_changes: string,
   compact_conversation: ConversationTreeView,
   connect_ssh_profile: SshHostSummary,
@@ -222,6 +224,7 @@ export type CommandResultMap = {
   sync_gateway_models: Array<ModelSpec>,
   test_gateway_connection: Array<ModelSpec>,
   toggle_schedule_job: ScheduleJob,
+  transcribe_audio: string,
   update_conversation_model: Conversation,
   update_conversation_skill: Conversation,
   update_conversation_tags: Conversation,

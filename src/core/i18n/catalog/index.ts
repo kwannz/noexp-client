@@ -68,6 +68,7 @@ import { traceCatalog } from "./trace";
 import { updateCatalog } from "./update";
 import { usageCatalog } from "./usage";
 import { versionsCatalog } from "./versions";
+import { transcriptionCatalog } from "./transcription";
 import { videoCatalog } from "./video";
 import { wfCatalog } from "./wf";
 import { workspaceCatalog } from "./workspace";
@@ -139,6 +140,7 @@ const CATALOG = {
   ...updateCatalog,
   ...usageCatalog,
   ...versionsCatalog,
+  ...transcriptionCatalog,
   ...videoCatalog,
   ...wfCatalog,
   ...workspaceCatalog,

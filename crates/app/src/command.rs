@@ -716,6 +716,10 @@ pub enum Command {
     RenderNarration {
         text: String,
     },
+    CheckTranscriptionEngine,
+    TranscribeAudio {
+        wav: String,
+    },
     #[serde(rename_all = "camelCase")]
     ListWorkspaceEntries {
         conversation_id: String,

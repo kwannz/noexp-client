@@ -12,8 +12,9 @@ export interface ArtifactPreview {
    */
   wholeReply?: boolean;
   /**
-   * A Preview tool that edits files from this device for a conversation and belongs to no message
-   * (the local video studio, CREAO-08). Preview keeps it pinned like an offloaded artifact.
+   * A Preview tool that works on files from this device for a conversation and belongs to no message
+   * (the local video studio CREAO-08, offline transcription CREAO-15). Preview keeps it pinned like an
+   * offloaded artifact.
    */
   localTool?: boolean;
 }

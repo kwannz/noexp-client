@@ -659,6 +659,12 @@ export function resolveErrorDisplay(
       nextStep: t("error.spk.next"),
     };
   }
+  if (code.startsWith("STT-")) {
+    return {
+      summary: t("error.stt.summary"),
+      nextStep: t("error.stt.next"),
+    };
+  }
   if (code.startsWith("SSH-")) {
     return {
       summary: t("error.ssh.summary"),

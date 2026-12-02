@@ -146,6 +146,7 @@ export type { TodoItem } from "./TodoItem";
 export type { TodoPriority } from "./TodoPriority";
 export type { TokenBudget } from "./TokenBudget";
 export type { TokenUsage } from "./TokenUsage";
+export type { TranscriptionEngine } from "./TranscriptionEngine";
 export type { UserGuardRule } from "./UserGuardRule";
 export type { UserRuleAction } from "./UserRuleAction";
 export type { VersionMilestone } from "./VersionMilestone";

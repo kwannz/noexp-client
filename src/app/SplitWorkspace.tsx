@@ -105,7 +105,7 @@ interface SplitWorkspaceProps {
   videoConversations?: string[];
   onSelectArtifact?: (artifact: ArtifactPreview) => void;
   onAskFixError?: (errorSummary: string) => void;
-  onSlideDraft?: (instructions: string) => void;
+  onAppendToDraft?: (instructions: string) => void;
   localPreviewUrl?: string | null;
   /** Shows a local web server printed in `owner`'s terminal in that task's preview. */
   onOpenLocalPreview: (owner: string, url: string) => void;
@@ -163,7 +163,7 @@ export function SplitWorkspace({
   videoConversations = [],
   onSelectArtifact,
   onAskFixError,
-  onSlideDraft,
+  onAppendToDraft,
   localPreviewUrl = null,
   onOpenLocalPreview,
   onCloseLocalPreview,
@@ -404,7 +404,7 @@ export function SplitWorkspace({
           videoConversations={videoConversations}
           onSelectArtifact={onSelectArtifact}
           onAskFixError={onAskFixError}
-          onSlideDraft={onSlideDraft}
+          onAppendToDraft={onAppendToDraft}
           onErrorCountChange={setErrorCount}
           localPreviewUrl={localPreviewUrl}
           onCloseLocalPreview={onCloseLocalPreview}

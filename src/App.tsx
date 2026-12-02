@@ -751,7 +751,7 @@ export function App() {
                 choosePreview(next);
               }}
               onAskFixError={(error) => draftForPreviewOwner((owner) => handleAskFixError(error, owner))}
-              onSlideDraft={(text) => draftForPreviewOwner((owner) => handleAppendToDraft(text, owner))}
+              onAppendToDraft={(text) => draftForPreviewOwner((owner) => handleAppendToDraft(text, owner))}
               localPreviewUrl={localPreviewUrl}
               onOpenLocalPreview={(owner, url) => setLocalPreview({ url, owner })}
               onCloseLocalPreview={() => setLocalPreview(null)}

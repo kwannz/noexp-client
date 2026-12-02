@@ -8,6 +8,7 @@ import { Composer } from "@/features/chat/Composer";
 import { extractDelegateCardsFromContent, replyDeckArtifact, replyNarrationArtifact } from "@/features/chat/delegateEvidence";
 import { MessageQueueBar } from "@/features/chat/MessageQueueBar";
 import { videoStudioArtifact } from "@/features/preview/localVideo";
+import { transcriptionStudioArtifact } from "@/features/preview/transcription";
 import { UsageMeter } from "@/features/chat/UsageMeter";
 import { selectChatDraft, useChatStore } from "@/features/chat/store";
 import { useDraftPersistence } from "@/features/chat/useDraftPersistence";
@@ -83,6 +84,9 @@ export function ChatWorkspace({
   // CREAO-08: `/video` opens this conversation's local video studio in Preview.
   const openVideoStudio = conversationId
     ? () => onPreviewArtifact(videoStudioArtifact(conversationId, t("video.title"))) : undefined;
+  // CREAO-15: `/transcribe` opens this conversation's offline transcription tool in Preview.
+  const openTranscription = conversationId
+    ? () => onPreviewArtifact(transcriptionStudioArtifact(conversationId, t("transcription.title"))) : undefined;
   // CREAO-13: `/image` adds the request for SVG artwork after the draft, through the one draft-append path.
   const draftImage = () => actions.handleAppendToDraft(t("composer.imageDraftPrompt"), conversationId);
   useDraftPersistence(conversationId, {
@@ -120,7 +124,7 @@ export function ChatWorkspace({
       activePreset={activePreset} presets={presets} spaces={spaces.filter((space) => space.conversationId === conversationId)}
       onSelectPreset={(preset) => void actions.handleSelectPreset(preset, conversationId)}
       onClearPreset={() => void actions.handleSelectPreset(null, conversationId)} onOpenSkillsDrawer={() => onOpenSkillsDrawer(conversationId)}
-      onOpenSlides={openLatestReplyDeck} onOpenNarration={openLatestReplyNarration} onOpenVideo={openVideoStudio} onDraftImage={draftImage} onOpenWorkflows={onOpenWorkflows}
+      onOpenSlides={openLatestReplyDeck} onOpenNarration={openLatestReplyNarration} onOpenVideo={openVideoStudio} onOpenTranscription={openTranscription} onDraftImage={draftImage} onOpenWorkflows={onOpenWorkflows}
       onSelectSpace={onSelectSpace} isStreaming={run.isStreaming || roundRunning} isEnhancing={draft.enhancing}
       groupBots={group?.bots}
       harnessPhase={run.harnessPhase} phaseDetail={run.phaseDetail}

@@ -6,6 +6,7 @@ pub mod plugin_host;
 mod process;
 pub mod ssh;
 pub mod terminal;
+pub mod transcription;
 pub mod workspace_git;
 
 pub use computer::{

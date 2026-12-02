@@ -33,6 +33,7 @@ import { renderSvgPng } from "./svgPng";
 import { loopbackPreviewUrl } from "@/core/loopbackPreview";
 import { LocalVideoStudio } from "./LocalVideoStudio";
 import { NarrationPane } from "./NarrationPane";
+import { TranscriptionPane } from "./TranscriptionPane";
 import { SlideEditor } from "./SlideEditor";
 
 export function createPreviewRenderMessage(html: string) {
@@ -63,8 +64,11 @@ interface LiveStudioPaneProps {
   videoConversations?: string[];
   onSelectArtifact?: (artifact: ArtifactPreview) => void;
   onAskFixError?: (errorSummary: string) => void;
-  /** Puts a slide deck's instructions in the deck's conversation draft (CREAO-05). */
-  onSlideDraft?: (instructions: string) => void;
+  /**
+   * Adds text to the end of the shown item's conversation draft: a slide deck's instructions (CREAO-05)
+   * or an offline transcript (CREAO-15).
+   */
+  onAppendToDraft?: (text: string) => void;
   onErrorCountChange: (count: number) => void;
   localPreviewUrl?: string | null;
   onCloseLocalPreview?: () => void;
@@ -82,7 +86,7 @@ export function LiveStudioPane({
   videoConversations = [],
   onSelectArtifact,
   onAskFixError,
-  onSlideDraft,
+  onAppendToDraft,
   onErrorCountChange,
   localPreviewUrl = null,
   onCloseLocalPreview,
@@ -98,7 +102,9 @@ export function LiveStudioPane({
   const videoConversation = isVideo ? artifact.conversationId ?? null : null;
   // A local tool is not a version of the replies' artifacts; while it is shown the picker offers the latest one.
   const toolShown = !!artifact?.localTool;
-  const isLocalTool = isDeck || isNarration || isVideo;
+  // CREAO-15: offline transcription of an audio file from this device by whisper.cpp.
+  const isTranscription = artifact?.language === "transcription";
+  const isLocalTool = isDeck || isNarration || isVideo || isTranscription;
   const [previewMode, setPreviewMode] = useState<"preview" | "code">("preview");
   const [viewportPreset, setViewportPreset] = useState<ViewportPreset>("full");
   const [reloadNonce, setReloadNonce] = useState(0);
@@ -548,7 +554,9 @@ export function LiveStudioPane({
               {t("studio.emptyDescription")}
             </p>
           </div>
-        ) : isVideo ? null : isNarration ? (
+        ) : isVideo ? null : isTranscription ? (
+          <TranscriptionPane key={artifact.conversationId ?? artifact.id} onAppendToDraft={onAppendToDraft} />
+        ) : isNarration ? (
           <NarrationPane key={artifact.id} initial={artifact.code} />
         ) : isDeck ? (
           <SlideEditor
@@ -558,7 +566,7 @@ export function LiveStudioPane({
               : null}
             documentId={artifact.id}
             initial={artifact.code}
-            onDraft={onSlideDraft}
+            onDraft={onAppendToDraft}
           />
         ) : (
           <>

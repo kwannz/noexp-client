@@ -61,6 +61,16 @@ export const errorCatalog = {
     zhCN: "请检查文稿和本机的语音引擎，然后重试。",
     zhTW: "請檢查文稿與本機的語音引擎，然後重試。",
   },
+  "error.stt.summary": {
+    en: "The audio could not be transcribed on this computer.",
+    zhCN: "无法在本机转写这段音频。",
+    zhTW: "無法在本機轉寫這段音訊。",
+  },
+  "error.stt.next": {
+    en: "Check the audio file and this computer's whisper.cpp program and model, then try again.",
+    zhCN: "请检查音频文件以及本机的 whisper.cpp 程序和模型，然后重试。",
+    zhTW: "請檢查音訊檔案以及本機的 whisper.cpp 程式與模型，然後重試。",
+  },
   "error.ssh.summary": {
     en: "The remote SSH command could not be completed.",
     zhCN: "远程 SSH 命令执行失败。",

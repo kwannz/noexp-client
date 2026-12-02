@@ -241,6 +241,11 @@ export const composerCatalog = {
     zhCN: "打开视频工作室",
     zhTW: "開啟影片工作室",
   },
+  "composer.commandTranscribe": {
+    en: "Transcribe an audio file offline",
+    zhCN: "离线转写音频文件",
+    zhTW: "離線轉寫音訊檔案",
+  },
   "composer.commandWorkflow": {
     en: "Open Workflows",
     zhCN: "打开工作流",

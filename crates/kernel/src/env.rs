@@ -250,6 +250,18 @@ pub const SPEECH_BIN: PathVar = PathVar {
     doc: "Speech engine that renders narration (CREAO-09); it must take the same arguments as the platform's default engine.",
 };
 
+pub const WHISPER_BIN: PathVar = PathVar {
+    name: "NOEXP_WHISPER_BIN",
+    default: "whisper-cli in /opt/homebrew/bin, /usr/local/bin or /usr/bin",
+    doc: "whisper.cpp command-line program that transcribes audio offline (CREAO-15).",
+};
+
+pub const WHISPER_MODEL: PathVar = PathVar {
+    name: "NOEXP_WHISPER_MODEL",
+    default: "none; offline transcription is unavailable until it is set",
+    doc: "whisper.cpp GGML model file used for offline transcription (CREAO-15).",
+};
+
 pub const TEST_GATEWAY_ADDR: TextVar = TextVar {
     name: "NOEXP_TEST_GATEWAY_ADDR",
     default: "the real model gateway",
