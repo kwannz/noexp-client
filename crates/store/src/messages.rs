@@ -320,6 +320,7 @@ impl SqliteStore {
             params![if muted { 1_i64 } else { 0_i64 }, message_id],
         )
         .db()?;
+        crate::request_usage::bump_context_epoch(&tx, conversation_id)?;
         touch_conversation(&tx, conversation_id, &now)?;
         tx.commit().db()?;
         drop(conn);

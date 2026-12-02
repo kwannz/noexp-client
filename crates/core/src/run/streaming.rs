@@ -11,8 +11,8 @@ use kernel::{
 
 use crate::run::concurrency::{is_rate_limit_error, CONCURRENCY_RECOVERY_SUCCESS_STREAK};
 use crate::run::events::{
-    emit_app_error, emit_attempt_reset, emit_delta_pair, emit_phase, log_app_error, ReasoningTimer,
-    RunTraceRecorder,
+    emit_app_error, emit_attempt_reset, emit_delta_pair, emit_error, emit_phase, log_app_error,
+    ReasoningTimer, RunTraceRecorder,
 };
 use crate::run::limits::{compute_retry_backoff, runtime_jitter_seed, DEFAULT_RETRY_MAX_BACKOFF};
 use crate::run::runner::{PreparedRun, RunEngine};
@@ -20,6 +20,48 @@ use crate::run::runner::{PreparedRun, RunEngine};
 pub use crate::run::limits::MAX_SELF_HEAL_RETRIES;
 
 impl RunEngine {
+    /// Records one finished request's gateway usage when it sent the conversation's context, so
+    /// the next count starts from it (CTX-ACCT-01). A failed write is logged and shown: the
+    /// count then stays an estimate until a later reply is recorded.
+    fn record_context_request_usage(
+        &self,
+        prepared: &PreparedRun,
+        output: &StreamAttemptOutput,
+        sink: &dyn EventSink,
+    ) {
+        if !prepared.sends_conversation_context() {
+            return;
+        }
+        if output.reported_usage.context_tokens().is_none() {
+            tracing::info!(
+                run_id = %prepared.run_id,
+                "Gateway reported no usage for this request; the context count stays an estimate"
+            );
+        }
+        if let Err(err) = self.store.record_request_usage(
+            &prepared.conversation_id,
+            &prepared.run_id,
+            &prepared.assistant_message_id,
+            &output.reported_usage,
+        ) {
+            tracing::warn!(
+                code = "CTX-014",
+                run_id = %prepared.run_id,
+                error = %err,
+                "Recording the request's gateway usage failed; the context count stays an estimate"
+            );
+            emit_error(
+                sink,
+                prepared,
+                &format!(
+                    "Could not record this reply's token usage ({err}); the context count is an estimate until the next reply."
+                ),
+                None,
+                false,
+            );
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn stream_turn_with_retry(
         &self,
@@ -220,6 +262,7 @@ impl RunEngine {
                             gateway_window.filter(|window| *window > 0).map(u64::from),
                         );
                         sink.emit(RunEvent::UsageUpdate(usage_payload));
+                        self.record_context_request_usage(prepared, &output, sink);
                     }
                     return Ok(output);
                 }

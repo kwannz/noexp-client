@@ -517,15 +517,20 @@ async fn spawn_send_message_defers_fast_fail_terminal_events_past_return() {
 // --- Migrated core unit tests (token estimator, RAG, SSH manager) ---
 use kernel::{estimate_tokens, BrowserAction, BudgetLayers, RiskCategory};
 
-fn budget_layers(system: u32, rules: u32, skill: u32, context_window: u32) -> BudgetLayers {
+fn budget_layers(
+    system: u32,
+    rules: u32,
+    skill: u32,
+    context_window: u32,
+) -> BudgetLayers<'static> {
     BudgetLayers {
         system_protocol_tokens: system,
         global_rules_tokens: rules,
         skill_tokens: skill,
         stored_outputs_count: 0,
         context_window,
-        calibration_factor: 1.0,
         window_is_estimated: false,
+        reported: &[],
     }
 }
 

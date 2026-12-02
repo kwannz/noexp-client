@@ -38,6 +38,7 @@ mod v032_ssh_remote_dir;
 mod v040_conversation_ssh_host;
 mod v043_group_bots;
 mod v044_drop_rolling_summary;
+mod v045_run_request_usage;
 
 pub struct Migration {
     pub version: u32,
@@ -217,9 +218,14 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "drop_rolling_summary",
         apply: v044_drop_rolling_summary::apply,
     },
+    Migration {
+        version: 45,
+        name: "run_request_usage",
+        apply: v045_run_request_usage::apply,
+    },
 ];
 
-pub const LATEST_SCHEMA_VERSION: u32 = 44;
+pub const LATEST_SCHEMA_VERSION: u32 = 45;
 
 /// Ensures `schema_migrations` exists and applies every migration whose version is not yet
 /// recorded, in ascending version order, each in its own transaction (PAR-02). A migration

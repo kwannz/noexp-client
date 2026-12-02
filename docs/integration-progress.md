@@ -87,7 +87,7 @@
 | v041–v042 | schedule_job_origin、queued_message_origin | M9-01（停放） | 预留 |
 | v043 | group_bots | GC-01 多 bot 群聊（`claude/multi-bot-group-chat-plan-96152b`） | 已用 |
 | v044 | drop_rolling_summary（含 `compaction_segments.level` 收敛） | CTX-DEAD-01（ADR-018 P1，`claude/ctx-p1-20261202`） | 已用 |
-| v045 | run_request_usage（按请求 usage，删除 `model_calibration`） | CTX-ACCT-01 | 预留 |
+| v045 | run_request_usage（按请求 usage 表 `request_usage`、`conversations.context_epoch`，删除 `model_calibration`） | CTX-ACCT-01（`claude/ctx-p1-20261202`） | 已用 |
 | v046 | context_edits | CTX-OVF-01 | 预留 |
 | v047 | run_items | CTX-ITEMS-01 | 预留 |
 
@@ -607,7 +607,7 @@ SIDE-01 的旧分叉入口复制祖先链和整份滚动摘要后跳转主聊天
 | GW-MODELS | 产品只允许 `gpt-6.1-terra`（store 的保存设置、会话创建与改模型、定时任务，core 的发送、重试与扇出各自硬编码），而实时目录列出 7 个文本模型与 3 个图像模型；目录解析还保留实际从不下发的价格、倍率与标签字段 | ADR-013：对话模型规则在 `net::catalog`；可选集合为最近一次同步并持久化于 `model_directory`，唯一校验 `require_offered`；Responses 请求携带会话模型；`ModelSpec` 删除价格、倍率与标签；顶栏模型胶囊、模型面板、设置默认模型与扇出各代理模型列出同步模型并标明是否经目录验证 | 已实现；app/net 新契约测试先红后绿，M1 基准改为多模型 |
 | CTX-DEAD-01 | ADR-018 缺陷 #3：`rolling_summary` 无写入方却被预算、编译器、抽屉等读取；`DeepSummary` 与 `ToolOutputTrim`（二级裁剪）在真实会话中无效或与摘要重复 | 纯删除：`rolling_summary` 全部读取方（含 `context/budget.rs`、`run/context_gather.rs`、`run/turn_loop.rs`、`run/workspace_hooks.rs`、`prompt/custom_roles.rs`、`prompt/compiler.rs`、`store/tree.rs`、`TokenBudgetDrawer`、i18n 三语与 app 测试），`DeepSummary`、`ToolOutputTrim`、`TOOL_TRIM_MIN_TOKENS`；迁移 v044，真实旧库升级后对话与摘要段保留 | 已实现（`claude/ctx-p1-20261202`）：v044 升级测试先红后绿；store、core、app 的 Rust 测试与受影响的 node 测试通过；真机验收未测 |
 | CTX-DUP-01 | ADR-018 缺陷 #4：有效上下文计算四份（compactor、`context/budget.rs`、compiler、`store/tree.rs`）加 `finalize.rs` 手工拼总数 | 唯一函数（pi context-building），各调用方改调；三个调用方结果一致的测试 | 代码完成，待真机验收（`claude/ctx-p1-20261202`）：因 store 只能依赖 kernel，函数放在 `kernel/src/effective_context.rs`；存储、编译器、压缩器三方预算一致的测试先红后绿；预算抽屉的成功、空状态、切换分支、恢复摘要段尚未在真实应用中走过 |
-| CTX-ACCT-01 | ADR-018 缺陷 #5：计数乘有偏的校准系数；`cached_tokens` 被丢弃 | net 解析 cached/reasoning，`GatewayReportedUsage` 扩展（number）；按请求记录 usage（v045），计数 = 上次 usage + 增量估算，压缩后作废；删除 `model_calibration`（pi token-estimation） | 未开始 |
+| CTX-ACCT-01 | ADR-018 缺陷 #5：计数乘有偏的校准系数；`cached_tokens` 被丢弃 | net 解析 cached/reasoning，`GatewayReportedUsage` 扩展（number）；按请求记录 usage（v045），计数 = 上次 usage + 增量估算，压缩后作废；删除 `model_calibration`（pi token-estimation） | 代码完成，待真机验收（`claude/ctx-p1-20261202`）：v045 新增 `request_usage` 与 `conversations.context_epoch`（压缩、恢复、静音时加一，旧纪元的 usage 不再计入）；只记发送对话上下文的请求（根运行且非直接委派）；`TokenBudget` 以 `reportedContextTokens`/`trailingEstimateTokens` 取代 `calibrationFactor`，抽屉写明实报或估算；消息用量行显示缓存与推理。真机未测，见[台账](fix-ledger.md#ctx-acct-01) |
 | CTX-TRIG-01 | ADR-018 缺陷 #1、#7：工具循环内从不检查；60/80/50 与 Defer/Sync 二分；子运行与群聊无对应阈值 | 单一 `should_compact`（窗口 − `max(16,384, 15%)`，可按模型覆盖、可关闭）；每批工具后检查（`turn_loop.rs` 先拆出 `agent_loop.rs`）；`kernel/src/context_settings.rs`；设置页三语；子运行同判断、简报超量拒绝；群聊按发言成员模型窗口 | 未开始 |
 | CTX-OVF-01 | ADR-018 缺陷 #1：`context_length_exceeded` 被归为不可重试，直接失败 | 超窗分类；pi `context_edit` 移出失败尝试（`context_edits`，v046），压缩一次、重试一次，第二次失败报明确错误；回环对端真实返回该错误 | 未开始 |
 | CTX-CACHE-01 | ADR-018 缺陷 #6：易变块插在历史之前；无 `prompt_cache_key` | 易变块移到历史之后；发 `prompt_cache_key`（会话 id，≤64 字符）；抽屉显示缓存命中；网关拒绝时告知并记日志；真机实测 `cached_tokens`，缺凭据记未测。排在 CTX-ITEMS-01 之前 | 未开始 |

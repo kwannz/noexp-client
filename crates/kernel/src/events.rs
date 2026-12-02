@@ -1,3 +1,9 @@
+//! Run events, payloads and the model-stream contract shared by every crate.
+//!
+//! Portions ported from pi-mono (https://github.com/badlogic/pi-mono), Copyright (c) 2026 Earendil Inc., MIT License.
+//! (`GatewayReportedUsage::context_tokens` follows `calculateContextTokens` in
+//! `packages/coding-agent/src/core/compaction/compaction.ts`.)
+
 use crate::error::{AppError, AppResult, ErrorClass};
 use crate::group::GroupRoundPayload;
 use crate::types::{
@@ -268,26 +274,41 @@ pub struct GatewayReportedUsage {
     pub prompt_tokens: Option<u32>,
     pub completion_tokens: Option<u32>,
     pub total_tokens: Option<u32>,
+    /// `input_tokens_details.cached_tokens`: the part of `prompt_tokens` read from the cache.
+    pub cached_tokens: Option<u32>,
+    /// `output_tokens_details.reasoning_tokens`: the part of `completion_tokens` spent reasoning.
+    pub reasoning_tokens: Option<u32>,
 }
 impl GatewayReportedUsage {
     pub const ZERO: Self = Self {
         prompt_tokens: Some(0),
         completion_tokens: Some(0),
         total_tokens: Some(0),
+        cached_tokens: Some(0),
+        reasoning_tokens: Some(0),
     };
+    /// Sums two requests; a figure either request did not report becomes unknown.
     pub fn accumulate(&mut self, other: Self) {
-        self.prompt_tokens = self
+        fn sum(left: Option<u32>, right: Option<u32>) -> Option<u32> {
+            left.zip(right)
+                .map(|(left, right)| left.saturating_add(right))
+        }
+        self.prompt_tokens = sum(self.prompt_tokens, other.prompt_tokens);
+        self.completion_tokens = sum(self.completion_tokens, other.completion_tokens);
+        self.total_tokens = sum(self.total_tokens, other.total_tokens);
+        self.cached_tokens = sum(self.cached_tokens, other.cached_tokens);
+        self.reasoning_tokens = sum(self.reasoning_tokens, other.reasoning_tokens);
+    }
+    /// The context this request leaves behind, as pi's `calculateContextTokens` reads it: the
+    /// reported total, else input plus output; `None` when the gateway reported neither.
+    pub fn context_tokens(&self) -> Option<u32> {
+        let parts = self
             .prompt_tokens
-            .zip(other.prompt_tokens)
-            .map(|(left, right)| left.saturating_add(right));
-        self.completion_tokens = self
-            .completion_tokens
-            .zip(other.completion_tokens)
-            .map(|(left, right)| left.saturating_add(right));
-        self.total_tokens = self
-            .total_tokens
-            .zip(other.total_tokens)
-            .map(|(left, right)| left.saturating_add(right));
+            .unwrap_or(0)
+            .saturating_add(self.completion_tokens.unwrap_or(0));
+        self.total_tokens
+            .filter(|total| *total > 0)
+            .or((parts > 0).then_some(parts))
     }
 }
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

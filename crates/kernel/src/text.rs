@@ -43,14 +43,6 @@ pub fn message_token_count(node: &MessageNode) -> u32 {
         estimate_message_tokens(node)
     }
 }
-/// Applies the observed model calibration factor to a raw estimate (ignored within ±0.005 of 1.0).
-pub fn calibrated_tokens(raw: u32, factor: f64) -> u32 {
-    if (factor - 1.0).abs() > 0.005 {
-        (f64::from(raw) * factor).round().max(0.0) as u32
-    } else {
-        raw
-    }
-}
 /// Share of the context window in percent, rounded to two decimals; 0 when the window is unknown.
 pub fn context_utilization_pct(total_tokens: u32, context_window: u32) -> f64 {
     if context_window == 0 {

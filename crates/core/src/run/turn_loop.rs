@@ -179,10 +179,6 @@ impl RunEngine {
         prepared.directory_wait = catalog_started.elapsed();
         let context_window = crate::context::model_context_window(&model_spec)?;
         let window_is_estimated = model_spec.is_estimated;
-        let calibration_factor = match self.store.get_model_calibration(&prepared.model_id)? {
-            Some(c) => c.factor,
-            None => 1.0,
-        };
         let stored_outputs_count = self
             .store
             .count_stored_outputs_for_conversation(&prepared.conversation_id)?;
@@ -200,7 +196,6 @@ impl RunEngine {
                     &mut prepared,
                     &config,
                     context_window,
-                    calibration_factor,
                     window_is_estimated,
                     &trace,
                     Arc::clone(&tracked_sink),
@@ -235,11 +230,9 @@ impl RunEngine {
 
         let side_reference = compile_side_reference(history.reference);
         let local_window = match &side_reference {
-            Some(reference) => reference.local_window(
-                context_window,
-                &base_system.system_prompt,
-                calibration_factor,
-            )?,
+            Some(reference) => {
+                reference.local_window(context_window, &base_system.system_prompt)?
+            }
             None => context_window,
         };
         let reference_reserve = context_window - local_window;
@@ -261,7 +254,6 @@ impl RunEngine {
                 mounted_palace_ids: &mounted_palace_ids,
                 stored_outputs_count,
                 context_window: local_window,
-                calibration_factor,
                 window_is_estimated,
                 cancel_rx: prepared.cancel_rx.clone(),
                 trace: &trace,
@@ -334,6 +326,8 @@ impl RunEngine {
         }
 
         let t_compile = Instant::now();
+        // Read after the pre-request compaction above, which makes earlier usage stale.
+        let reported = self.store.reported_context(&prepared.conversation_id)?;
         let project_context_block = gathered.project_context_block;
         let compiled = compile_prompt_with_base_system(
             &base_system,
@@ -344,8 +338,8 @@ impl RunEngine {
             project_context_block.as_deref(),
             stored_outputs_count,
             context_window,
-            calibration_factor,
             window_is_estimated,
+            &reported,
         );
         if reference_reserve > 0 && compiled.budget.total_context_tokens >= context_window {
             return Err(AppError::coded("CTX-012", kernel::ErrorClass::UserFixable, format!(
@@ -570,7 +564,6 @@ impl RunEngine {
                         mounted_palace_ids,
                         stored_outputs_count,
                         context_window: local_window,
-                        calibration_factor,
                         window_is_estimated,
                         notice_sink: raw_sink,
                     },

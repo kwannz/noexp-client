@@ -9,7 +9,13 @@ export interface BudgetWindowDisplay {
   windowTokens: number | null;
   utilizationPct: number | null;
   isEstimated: boolean;
-  calibrationLabel: string | null;
+  /**
+   * Tokens the gateway reported for the last reply still valid for this context, or null when
+   * the total is an estimate of the whole path (CTX-ACCT-01).
+   */
+  reportedTokens: number | null;
+  /** Estimated tokens of the messages after that reply. */
+  trailingTokens: number;
   /**
    * False when the budget comes from stored state only: the system protocol is compiled
    * per turn and only measured when a message is sent, so a 0 there means "not measured"
@@ -29,7 +35,8 @@ export function resolveBudgetWindowDisplay(
     | "contextWindow"
     | "utilizationPct"
     | "windowIsEstimated"
-    | "calibrationFactor"
+    | "reportedContextTokens"
+    | "trailingEstimateTokens"
     | "systemProtocolTokens"
   > | null,
 ): BudgetWindowDisplay {
@@ -40,16 +47,12 @@ export function resolveBudgetWindowDisplay(
       windowTokens: null,
       utilizationPct: null,
       isEstimated: false,
-      calibrationLabel: null,
+      reportedTokens: null,
+      trailingTokens: 0,
       systemProtocolMeasured: (budget?.systemProtocolTokens ?? 0) > 0,
     };
   }
-  const cal =
-    Number.isFinite(budget.calibrationFactor) &&
-    budget.calibrationFactor > 0 &&
-    Math.abs(budget.calibrationFactor - 1) >= 0.01
-      ? budget.calibrationFactor.toFixed(2)
-      : null;
+  const reported = budget.reportedContextTokens ?? null;
 
   return {
     available: true,
@@ -59,7 +62,8 @@ export function resolveBudgetWindowDisplay(
       ? budget.utilizationPct
       : 0,
     isEstimated: Boolean(budget.windowIsEstimated),
-    calibrationLabel: cal,
+    reportedTokens: reported,
+    trailingTokens: reported === null ? 0 : budget.trailingEstimateTokens,
     systemProtocolMeasured: budget.systemProtocolTokens > 0,
   };
 }

@@ -62,6 +62,13 @@ impl PreparedRun {
     pub fn is_root_run(&self) -> bool {
         self.parent_run_id.is_none()
     }
+
+    /// Whether this run's requests send the conversation's context, so their usage measures it
+    /// (CTX-ACCT-01). Sub-runs send a brief; a direct-delegation run's one request sends the
+    /// delegate cards.
+    pub fn sends_conversation_context(&self) -> bool {
+        self.is_root_run() && self.direct_delegations.is_empty()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

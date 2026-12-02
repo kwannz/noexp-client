@@ -51,11 +51,15 @@ pub fn apply(tx: &Transaction<'_>) -> AppResult<()> {
              ON compaction_segments(conversation_id, created_at);",
     )
     .db()?;
-    tracing::info!(
-        target: "noexp::migrations",
-        summary_rows_kept = folded,
-        tool_output_trim_rows_removed = dropped,
-        "v044 dropped conversations.rolling_summary and narrowed compaction_segments.level"
-    );
+    // Only an upgraded profile with old rows has something to report; a fresh profile stays
+    // quiet so the server's first stdout line is still its address banner.
+    if folded > 0 || dropped > 0 {
+        tracing::info!(
+            target: "noexp::migrations",
+            summary_rows_kept = folded,
+            tool_output_trim_rows_removed = dropped,
+            "v044 dropped conversations.rolling_summary and narrowed compaction_segments.level"
+        );
+    }
     Ok(())
 }

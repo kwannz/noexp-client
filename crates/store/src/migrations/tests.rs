@@ -231,7 +231,7 @@ fn legacy_unversioned_db_upgrades_cleanly_and_records_schema_migrations() {
     let applied = reopened.applied_migrations().expect("applied list");
     assert_eq!(applied.len(), MIGRATIONS.len());
 
-    // v005: verify token_count persistence, compaction_segments restore & model_calibration CRUD
+    // v005: verify token_count persistence and compaction_segments restore
     assert!(
         node.token_count > 0,
         "legacy message must compute token_count"
@@ -273,20 +273,14 @@ fn legacy_unversioned_db_upgrades_cleanly_and_records_schema_migrations() {
     assert_eq!(budget_after.compacted_saved_tokens, 0);
     assert_eq!(budget_after.active_compactions_count, 0);
 
-    let cal = reopened
-        .upsert_model_calibration(&kernel::ModelCalibration {
-            model_id: "gpt-4.1".to_string(),
-            factor: 1.15,
-            sample_count: 3,
-            updated_at: String::new(),
-        })
-        .expect("upsert calibration");
-    assert!((cal.factor - 1.15).abs() < 1e-6);
-    let loaded_cal = reopened
-        .get_model_calibration("gpt-4.1")
-        .expect("get calibration")
-        .expect("calibration exists");
-    assert_eq!(loaded_cal.sample_count, 3);
+    assert!(
+        reopened
+            .lock_conn()
+            .unwrap()
+            .prepare("SELECT 1 FROM model_calibration")
+            .is_err(),
+        "v045 drops the calibration table v005 created"
+    );
 
     // v006: verify palaces, mounts, site permissions, capabilities & conversation browser state
     let palace = reopened

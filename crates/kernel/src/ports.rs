@@ -4,8 +4,11 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::watch;
 
+use crate::effective_context::ReportedContext;
 use crate::error::{AppError, AppResult};
-use crate::events::{ModelStreamRequest, SshRawOutput, StreamAttemptError, StreamAttemptOutput};
+use crate::events::{
+    GatewayReportedUsage, ModelStreamRequest, SshRawOutput, StreamAttemptError, StreamAttemptOutput,
+};
 use crate::group::GroupBot;
 use crate::trace::RunTraceEvent;
 use crate::types::{
@@ -14,10 +17,10 @@ use crate::types::{
     Conversation, ConversationCapability, ConversationPalaceMount, ConversationTreeView,
     CustomRoleConfig, FanoutSessionView, GitCheckpoint, GlobalConfig, GuardRuleException,
     HealthCheckItem, MemoryEntry, MemorySearchHit, MessageNode, MessageQueueSnapshot, MessageRole,
-    ModelCalibration, ModelSpec, PalaceConfig, PluginManifest, PluginRecord, PluginToolInfo,
-    QueuedMessage, ReasoningEffort, RunPhase, SitePermission, Skill, SshConfigAlias, SshHostConfig,
-    SshHostState, SshPortForward, StoredOutput, StructuredDiff, TerminalExecRequest,
-    TerminalExecResult, TokenBudget, TokenUsage, UserGuardRule, WorkflowState, WorkspaceStatus,
+    ModelSpec, PalaceConfig, PluginManifest, PluginRecord, PluginToolInfo, QueuedMessage,
+    ReasoningEffort, RunPhase, SitePermission, Skill, SshConfigAlias, SshHostConfig, SshHostState,
+    SshPortForward, StoredOutput, StructuredDiff, TerminalExecRequest, TerminalExecResult,
+    TokenBudget, TokenUsage, UserGuardRule, WorkflowState, WorkspaceStatus,
 };
 
 /// The persisted nonce belongs to one managed directory reservation and follows its owner.
@@ -116,11 +119,18 @@ pub trait Store: Send + Sync {
     fn delete_ssh_profile(&self, profile_id: &str) -> AppResult<bool>;
     fn list_compaction_segments(&self, conversation_id: &str) -> AppResult<Vec<CompactionSegment>>;
     fn save_compaction_segment(&self, segment: &CompactionSegment) -> AppResult<CompactionSegment>;
-    fn get_model_calibration(&self, model_id: &str) -> AppResult<Option<ModelCalibration>>;
-    fn upsert_model_calibration(
+    /// Records the gateway usage of one model request that sent `message_id`'s conversation
+    /// context (CTX-ACCT-01), stamped with the conversation's current context epoch.
+    fn record_request_usage(
         &self,
-        calibration: &ModelCalibration,
-    ) -> AppResult<ModelCalibration>;
+        conversation_id: &str,
+        run_id: &str,
+        message_id: &str,
+        usage: &GatewayReportedUsage,
+    ) -> AppResult<()>;
+    /// For each message, the context its last recorded request reported, when that request was
+    /// made in the conversation's current context epoch (no compaction, restore or mute since).
+    fn reported_context(&self, conversation_id: &str) -> AppResult<Vec<ReportedContext>>;
     /// Assigns the next per-run sequence in the same write as the append. The input sequence is ignored.
     fn append_run_trace(&self, event: &RunTraceEvent) -> AppResult<()>;
     fn list_run_trace(

@@ -99,7 +99,6 @@ pub(crate) struct GatherContextInput<'a> {
     pub mounted_palace_ids: &'a [String],
     pub stored_outputs_count: usize,
     pub context_window: u32,
-    pub calibration_factor: f64,
     pub window_is_estimated: bool,
     pub cancel_rx: watch::Receiver<bool>,
     pub trace: &'a RunTraceRecorder<'a>,
@@ -202,7 +201,6 @@ pub(crate) async fn gather_pre_request_context(
                 input.history_nodes,
                 input.stored_outputs_count,
                 input.context_window,
-                input.calibration_factor,
                 input.window_is_estimated,
             )?;
             let mut segments = assessment.segments;
@@ -253,7 +251,6 @@ pub(crate) async fn gather_pre_request_context(
                         input.history_nodes,
                         input.stored_outputs_count,
                         input.context_window,
-                        input.calibration_factor,
                         input.window_is_estimated,
                         &mut compact_cancel_rx,
                     )
@@ -409,7 +406,6 @@ pub(crate) struct PostTurnCompactionJob {
     pub mounted_palace_ids: Vec<String>,
     pub stored_outputs_count: usize,
     pub context_window: u32,
-    pub calibration_factor: f64,
     pub window_is_estimated: bool,
     pub notice_sink: Arc<dyn EventSink>,
 }
@@ -518,7 +514,6 @@ pub(crate) fn spawn_post_turn_compaction(job: PostTurnCompactionJob) {
                 history.current,
                 job.stored_outputs_count,
                 job.context_window,
-                job.calibration_factor,
                 job.window_is_estimated,
                 &mut cancel_rx,
             )

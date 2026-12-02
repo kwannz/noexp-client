@@ -28,6 +28,8 @@ test.after(async () => {
 // CTX-DEAD-01 deleted budget.rollingSummary and budget.compactionLevel.deep_summary/tool_output_trim,
 // reworded budget.layer.summary, toast.historyCompacted and budget.compactHint, and renamed
 // budget.compactionLevel.segment_summary to budget.compactionLevel.summary.
+// CTX-ACCT-01 replaced budget.calibration with budget.totalReported and budget.totalEstimated and
+// added chat.cachedTokens and chat.reasoningTokens.
 test("[HOTSPOT-I18N-01] the split catalog keeps every key and every text the translator produced before the split", async () => {
   const snapshot = JSON.parse(
     await readFile(path.resolve("tests/data/i18n-catalog-snapshot.json"), "utf8"),

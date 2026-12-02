@@ -1,7 +1,8 @@
 //! The one effective-context computation (CTX-DUP-01): what of a conversation path the model
 //! sees once compaction is applied, and the token budget that follows from it. The prompt
 //! compiler, the compactor, the stored budget (`store::tree`) and the run's final budget all
-//! read it from here.
+//! read it from here. Its total follows pi's `estimateContextTokens` (CTX-ACCT-01): the
+//! gateway usage of the last valid reply plus an estimate of every message after it.
 //!
 //! Portions ported from pi-mono (https://github.com/badlogic/pi-mono), Copyright (c) 2026 Earendil Inc., MIT License.
 //! (From `buildContextEntries` in `packages/coding-agent/src/core/session-manager.ts`: a summary
@@ -13,8 +14,16 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::text::{calibrated_tokens, context_utilization_pct, message_token_count};
-use crate::types::{CompactionSegment, MessageNode, TokenBudget};
+use crate::text::{context_utilization_pct, message_token_count};
+use crate::types::{CompactionSegment, MessageNode, MessageRole, TokenBudget};
+
+/// The context size the gateway reported for the request that last wrote `message_id`, made
+/// in the conversation's current context epoch (`Store::reported_context`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReportedContext {
+    pub message_id: String,
+    pub tokens: u32,
+}
 
 /// One item of the effective context, in the order the model sees it.
 #[derive(Debug, Clone, Copy)]
@@ -41,16 +50,17 @@ pub struct EffectiveContext<'a> {
     pub active_compactions_count: u32,
 }
 
-/// The parts of a prompt that do not come from the conversation path.
+/// The parts of a prompt that do not come from the conversation path, and what the gateway
+/// reported for the path's replies.
 #[derive(Debug, Clone, Copy)]
-pub struct BudgetLayers {
+pub struct BudgetLayers<'r> {
     pub system_protocol_tokens: u32,
     pub global_rules_tokens: u32,
     pub skill_tokens: u32,
     pub stored_outputs_count: usize,
     pub context_window: u32,
-    pub calibration_factor: f64,
     pub window_is_estimated: bool,
+    pub reported: &'r [ReportedContext],
 }
 
 /// Applies compaction to `active_path`. A summary is in the context when it is not restored and
@@ -128,8 +138,32 @@ impl<'a> EffectiveContext<'a> {
         })
     }
 
+    /// pi `estimateContextTokens`: walking back from the newest entry, the first assistant
+    /// reply with reported usage anchors the count; every message after it is estimated.
+    /// Returns `(reported, trailing estimate)`, or `None` when no reply in the context has
+    /// valid usage (a summary reached first means the usage predates that compaction).
+    fn measured(&self, reported: &[ReportedContext]) -> Option<(u32, u32)> {
+        let mut trailing = 0_u32;
+        for entry in self.entries.iter().rev() {
+            let ContextEntry::Message(node) = entry else {
+                return None;
+            };
+            if node.role == MessageRole::Assistant {
+                if let Some(usage) = reported
+                    .iter()
+                    .find(|usage| usage.message_id == node.id && usage.tokens > 0)
+                {
+                    return Some((usage.tokens, trailing));
+                }
+            }
+            trailing = trailing.saturating_add(message_token_count(node));
+        }
+        None
+    }
+
     /// The budget of this context under `layers`, with its total settled.
-    pub fn budget(&self, layers: BudgetLayers) -> TokenBudget {
+    pub fn budget(&self, layers: BudgetLayers<'_>) -> TokenBudget {
+        let measured = self.measured(layers.reported);
         let mut budget = TokenBudget {
             system_protocol_tokens: layers.system_protocol_tokens,
             global_rules_tokens: layers.global_rules_tokens,
@@ -144,7 +178,8 @@ impl<'a> EffectiveContext<'a> {
             total_context_tokens: 0,
             context_window: layers.context_window,
             utilization_pct: 0.0,
-            calibration_factor: layers.calibration_factor,
+            reported_context_tokens: measured.map(|(reported, _)| reported),
+            trailing_estimate_tokens: measured.map_or(0, |(_, trailing)| trailing),
             window_is_estimated: layers.window_is_estimated,
         };
         budget.settle_total();
@@ -153,7 +188,7 @@ impl<'a> EffectiveContext<'a> {
 }
 
 impl TokenBudget {
-    /// Sum of every layer before calibration.
+    /// Sum of every estimated layer.
     pub fn raw_total(&self) -> u32 {
         let rag = u32::try_from(self.rag_tokens).unwrap_or(u32::MAX);
         self.system_protocol_tokens
@@ -164,9 +199,13 @@ impl TokenBudget {
             .saturating_add(rag)
     }
 
-    /// Recomputes the total and the utilization from the layers after any of them changed.
+    /// Recomputes the total and the utilization after any figure changed: the reported context
+    /// plus the trailing estimate when the gateway reported one, else the sum of the layers.
     pub fn settle_total(&mut self) {
-        self.total_context_tokens = calibrated_tokens(self.raw_total(), self.calibration_factor);
+        self.total_context_tokens = match self.reported_context_tokens {
+            Some(reported) => reported.saturating_add(self.trailing_estimate_tokens),
+            None => self.raw_total(),
+        };
         self.utilization_pct =
             context_utilization_pct(self.total_context_tokens, self.context_window);
     }

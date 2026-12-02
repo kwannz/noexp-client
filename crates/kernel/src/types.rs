@@ -24,9 +24,6 @@ pub fn published_reasoning_efforts(model_id: &str) -> Vec<ReasoningEffort> {
 fn default_true() -> bool {
     true
 }
-fn default_calibration_factor() -> f64 {
-    1.0
-}
 fn default_commit_style() -> String {
     "repo_conventions".to_string()
 }
@@ -77,6 +74,12 @@ pub struct TokenUsage {
     pub completion_tokens: Option<u32>,
     pub total_tokens: Option<u32>,
     pub cost_usd: Option<f64>,
+    /// Input tokens the gateway served from its prompt cache (part of `prompt_tokens`).
+    #[serde(default)]
+    pub cached_tokens: Option<u32>,
+    /// Output tokens the model spent reasoning (part of `completion_tokens`).
+    #[serde(default)]
+    pub reasoning_tokens: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -398,8 +401,14 @@ pub struct TokenBudget {
     pub total_context_tokens: u32,
     pub context_window: u32,
     pub utilization_pct: f64,
-    #[serde(default = "default_calibration_factor")]
-    pub calibration_factor: f64,
+    /// Context size the gateway reported for the last reply still valid for this context
+    /// (CTX-ACCT-01); `None` when the total is an estimate of the whole path.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub reported_context_tokens: Option<u32>,
+    /// Estimate of the messages after that reply; 0 when nothing was reported.
+    #[serde(default)]
+    pub trailing_estimate_tokens: u32,
     #[serde(default)]
     pub window_is_estimated: bool,
 }
@@ -426,15 +435,6 @@ pub struct CompactionSegment {
     #[serde(default)]
     pub restored: bool,
     pub created_at: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct ModelCalibration {
-    pub model_id: String,
-    pub factor: f64,
-    pub sample_count: u32,
-    pub updated_at: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

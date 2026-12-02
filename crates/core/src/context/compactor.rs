@@ -5,7 +5,7 @@ use uuid::Uuid;
 use kernel::{
     effective_context, estimate_tokens, message_token_count, AppError, AppResult, BudgetLayers,
     CompactionLevel, CompactionSegment, EffectiveContext, GlobalConfig, MessageNode, MessageRole,
-    ModelClient, Store, TokenBudget,
+    ModelClient, ReportedContext, Store, TokenBudget,
 };
 
 use crate::context::aux_turn::aux_turn;
@@ -52,16 +52,16 @@ pub(crate) fn assess_compaction_need(
     active_path: &[MessageNode],
     stored_outputs_count: usize,
     context_window: u32,
-    calibration_factor: f64,
     window_is_estimated: bool,
 ) -> AppResult<CompactionAssessment> {
     let segments = store.list_compaction_segments(conversation_id)?;
+    let reported = store.reported_context(conversation_id)?;
     let budget = compaction_budget(
         &effective_context(active_path, &segments),
+        &reported,
         fixed_system_prompt,
         stored_outputs_count,
         context_window,
-        calibration_factor,
         window_is_estimated,
     );
     validate_single_message_fits(active_path, budget.system_protocol_tokens, context_window)?;
@@ -111,10 +111,10 @@ pub fn validate_single_message_fits(
 /// The compactor's budget: the effective context under the turn's fixed system prompt.
 fn compaction_budget(
     context: &EffectiveContext<'_>,
+    reported: &[ReportedContext],
     fixed_system_prompt: &str,
     stored_outputs_count: usize,
     context_window: u32,
-    calibration_factor: f64,
     window_is_estimated: bool,
 ) -> TokenBudget {
     context.budget(BudgetLayers {
@@ -123,8 +123,8 @@ fn compaction_budget(
         skill_tokens: 0,
         stored_outputs_count,
         context_window,
-        calibration_factor,
         window_is_estimated,
+        reported,
     })
 }
 
@@ -150,20 +150,20 @@ pub async fn maybe_compact_context(
     active_path: &[MessageNode],
     stored_outputs_count: usize,
     context_window: u32,
-    calibration_factor: f64,
     window_is_estimated: bool,
     cancel_rx: &mut watch::Receiver<bool>,
 ) -> AppResult<CompactionReport> {
     let mut report = CompactionReport::default();
     let segments = store.list_compaction_segments(conversation_id)?;
 
+    let reported = store.reported_context(conversation_id)?;
     let context = effective_context(active_path, &segments);
     let current_budget = compaction_budget(
         &context,
+        &reported,
         fixed_system_prompt,
         stored_outputs_count,
         context_window,
-        calibration_factor,
         window_is_estimated,
     );
     let fixed_overhead = current_budget.system_protocol_tokens;

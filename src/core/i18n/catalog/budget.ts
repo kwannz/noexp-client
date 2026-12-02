@@ -141,10 +141,15 @@ export const budgetCatalog = {
     zhCN: "估算窗口",
     zhTW: "估算視窗",
   },
-  "budget.calibration": {
-    en: "Calibration ×{factor}",
-    zhCN: "校准系数 ×{factor}",
-    zhTW: "校準係數 ×{factor}",
+  "budget.totalReported": {
+    en: "{reported} reported by the gateway for the last reply + {trailing} estimated since",
+    zhCN: "上次回复网关实报 {reported}，之后的内容估算 {trailing}",
+    zhTW: "上次回覆閘道實報 {reported}，之後的內容估算 {trailing}",
+  },
+  "budget.totalEstimated": {
+    en: "Estimated: the gateway has not reported usage since the context last changed",
+    zhCN: "估算值：上下文最近一次变动后，网关还没有返回用量",
+    zhTW: "估算值：上下文最近一次變動後，閘道還沒有回傳用量",
   },
   "budget.compactionTitle": {
     en: "Automatic Compaction",

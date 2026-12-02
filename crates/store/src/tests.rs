@@ -115,6 +115,8 @@ fn message_tree_crud_and_sibling_branch_switching() {
                 completion_tokens: Some(80),
                 total_tokens: Some(200),
                 cost_usd: Some(0.00156),
+                cached_tokens: None,
+                reasoning_tokens: None,
             }),
         )
         .expect("add claude reply");

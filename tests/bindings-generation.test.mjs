@@ -49,7 +49,6 @@ const REQUIRED_BINDINGS = [
   "MemorySource",
   "MessageNode",
   "MessageRole",
-  "ModelCalibration",
   "ModelSpec",
   "StoredOutput",
   "PalaceConfig",

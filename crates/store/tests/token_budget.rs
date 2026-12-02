@@ -1,7 +1,7 @@
 //! GOV-013: `get_token_budget` through a real SQLite file, pinned to the values the store
 //! produced before the counting rules moved to `kernel::text`, so the move is behaviour-neutral.
 use kernel::{
-    Attachment, CompactionLevel, CompactionSegment, GlobalConfig, MessageRole, ModelCalibration,
+    Attachment, CompactionLevel, CompactionSegment, GatewayReportedUsage, GlobalConfig, MessageRole,
 };
 use store::{SecretBackendMode, SqliteStore, TreeEngine};
 
@@ -21,7 +21,7 @@ fn attachment(kind: &str, name: &str) -> Attachment {
 }
 
 #[test]
-fn token_budget_with_attachments_segments_and_calibration_is_stable() {
+fn token_budget_with_attachments_segments_and_reported_usage_is_stable() {
     let temp = tempfile::tempdir().expect("profile");
     let store = SqliteStore::open_with_secret_mode(
         temp.path().join("budget.sqlite3"),
@@ -82,17 +82,18 @@ fn token_budget_with_attachments_segments_and_calibration_is_stable() {
             None,
         )
         .expect("m3");
-    tree.add_message_branch(
-        &conv.id,
-        Some(m3.id.clone()),
-        MessageRole::Assistant,
-        Some(kernel::DEFAULT_MODEL_ID.into()),
-        "Acknowledged; continuing with the remaining review items.".into(),
-        None,
-        vec![],
-        None,
-    )
-    .expect("m4");
+    let m4 = tree
+        .add_message_branch(
+            &conv.id,
+            Some(m3.id.clone()),
+            MessageRole::Assistant,
+            Some(kernel::DEFAULT_MODEL_ID.into()),
+            "Acknowledged; continuing with the remaining review items.".into(),
+            None,
+            vec![],
+            None,
+        )
+        .expect("m4");
     tree.set_message_muted(&conv.id, &m3.id, true)
         .expect("mute m3");
 
@@ -113,28 +114,47 @@ fn token_budget_with_attachments_segments_and_calibration_is_stable() {
     store
         .save_compaction_segment(&segment(CompactionLevel::Summary, &m2.id, &m2.id, 40, 9))
         .expect("summary segment");
-    store
-        .upsert_model_calibration(&ModelCalibration {
-            model_id: kernel::DEFAULT_MODEL_ID.into(),
-            factor: 1.37,
-            sample_count: 3,
-            updated_at: String::new(),
-        })
-        .expect("calibration");
-
     let budget = tree.get_token_budget(&conv.id).expect("budget");
     let actual = serde_json::to_value(&budget).expect("json");
     // Captured from the store's own budget computation before GOV-013 (commit 98a5c30); GOV-045
     // dropped the guessed system prompt (was 64), so the system layer is 0 and the total excludes it.
     // GW-CTX: the window is NOEXP's published Terra window (was a guessed 200,000 marked estimated).
     // CTX-DEAD-01 removed the rolling summary (11 tokens) and the tool-output trim of m4 (saved 7):
-    // summary 20 -> 9, history 356 -> 363, one segment saving 31, total round(438 x 1.37) = 600.
+    // summary 20 -> 9, history 356 -> 363, one segment saving 31. CTX-ACCT-01 removed the 1.37
+    // calibration factor, so with no gateway usage the total is the plain sum 438 (was 600).
     let expected = serde_json::json!({
-        "activeCompactionsCount": 1, "calibrationFactor": 1.37, "compactedSavedTokens": 31,
+        "activeCompactionsCount": 1, "compactedSavedTokens": 31,
         "contextWindow": 1050000, "globalRulesTokens": 13, "historyTokens": 363,
-        "mutedSavedTokens": 87, "ragTokens": 0, "skillTokens": 53, "storedOutputsCount": 0,
-        "summaryTokens": 9, "systemProtocolTokens": 0, "totalContextTokens": 600,
-        "utilizationPct": 0.06, "windowIsEstimated": false
+        "mutedSavedTokens": 87, "ragTokens": 0, "reportedContextTokens": null,
+        "skillTokens": 53, "storedOutputsCount": 0, "summaryTokens": 9,
+        "systemProtocolTokens": 0, "totalContextTokens": 438, "trailingEstimateTokens": 0,
+        "utilizationPct": 0.04, "windowIsEstimated": false
     });
     assert_eq!(actual, expected);
+
+    // The gateway's usage for m4's request replaces the estimate (CTX-ACCT-01).
+    store
+        .record_request_usage(
+            &conv.id,
+            "run-m4",
+            &m4.id,
+            &GatewayReportedUsage {
+                prompt_tokens: Some(5_000),
+                completion_tokens: Some(250),
+                total_tokens: Some(5_250),
+                cached_tokens: Some(4_096),
+                reasoning_tokens: Some(64),
+            },
+        )
+        .expect("request usage");
+    let measured = tree.get_token_budget(&conv.id).expect("measured budget");
+    assert_eq!(
+        (
+            measured.reported_context_tokens,
+            measured.trailing_estimate_tokens,
+            measured.total_context_tokens,
+            measured.history_tokens
+        ),
+        (Some(5_250), 0, 5_250, 363)
+    );
 }

@@ -266,7 +266,7 @@ fn card6_2_unified_skill_md_loader_prompt_index_and_load_skill() {
                 rag_docs: &[],
                 stored_outputs_count: 0,
                 context_window: 128_000,
-                calibration_factor: 1.0,
+                reported: &[],
                 window_is_estimated: false,
                 enable_thinking: false,
                 enable_browser: false,

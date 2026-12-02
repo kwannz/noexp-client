@@ -246,6 +246,8 @@ impl SqliteStore {
                 completion_tokens: branch.completion_tokens,
                 total_tokens: branch.total_tokens,
                 cost_usd: None,
+                cached_tokens: None,
+                reasoning_tokens: None,
             })?;
             tx.execute(
                 "INSERT INTO fanout_branches (

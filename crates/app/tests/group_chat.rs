@@ -251,6 +251,8 @@ async fn round_scenarios() {
         completion_tokens: Some(3),
         total_tokens: Some(15),
         cost_usd: None,
+        cached_tokens: None,
+        reasoning_tokens: None,
     };
     assert_eq!(
         round.turns[0].usage,

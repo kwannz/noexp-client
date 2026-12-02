@@ -89,7 +89,6 @@ export type { MessageNode } from "./MessageNode";
 export type { MessageQueueSnapshot } from "./MessageQueueSnapshot";
 export type { MessageRole } from "./MessageRole";
 export type { MetricBucket } from "./MetricBucket";
-export type { ModelCalibration } from "./ModelCalibration";
 export type { ModelSpec } from "./ModelSpec";
 export type { MonitorDashboardSnapshot } from "./MonitorDashboardSnapshot";
 export type { PalaceConfig } from "./PalaceConfig";

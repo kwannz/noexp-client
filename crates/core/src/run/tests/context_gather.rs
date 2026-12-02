@@ -342,7 +342,6 @@ async fn parallel_gather_emits_explicit_omission_notices_on_timeout() {
             mounted_palace_ids: &mounted,
             stored_outputs_count: 0,
             context_window: 128_000,
-            calibration_factor: 1.0,
             window_is_estimated: false,
             cancel_rx,
             trace: &trace,

@@ -375,6 +375,8 @@ fn scheduler_timeout_cancels_orphan_run_and_desktop_forwarder_delivers_scheduler
                 completion_tokens: Some(5),
                 total_tokens: Some(15),
                 cost_usd: Some(0.0),
+                cached_tokens: None,
+                reasoning_tokens: None,
             }),
             balance_usd: 0.0,
             budget: TokenBudget {
@@ -391,7 +393,8 @@ fn scheduler_timeout_cancels_orphan_run_and_desktop_forwarder_delivers_scheduler
                 total_context_tokens: 0,
                 context_window: 128_000,
                 utilization_pct: 0.0,
-                calibration_factor: 1.0,
+                reported_context_tokens: None,
+                trailing_estimate_tokens: 0,
                 window_is_estimated: false,
             },
             reasoning_duration_ms: None,

@@ -13,7 +13,9 @@ pub mod types;
 pub mod workspace_files;
 
 pub use computer::*;
-pub use effective_context::{effective_context, BudgetLayers, ContextEntry, EffectiveContext};
+pub use effective_context::{
+    effective_context, BudgetLayers, ContextEntry, EffectiveContext, ReportedContext,
+};
 pub use env::home_dir;
 pub use error::{normalize_path_separators, AppError, AppErrorPayload, AppResult, ErrorClass};
 pub use events::{
@@ -32,7 +34,7 @@ pub use ports::{
 pub use redact::{redact, redact_log_record};
 pub use secret::Secret;
 pub use text::{
-    calibrated_tokens, estimate_message_tokens, estimate_tokens, message_token_count, sha256_hex,
+    estimate_message_tokens, estimate_tokens, message_token_count, sha256_hex,
     DEFAULT_STORED_OUTPUT_INLINE_CHARS,
 };
 pub use trace::{attempt_span, run_span, tool_span, turn_span, ClientLogEntry, RunTraceEvent};

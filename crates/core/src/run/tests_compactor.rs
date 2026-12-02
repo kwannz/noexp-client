@@ -66,8 +66,10 @@ impl CompactionCase {
                     ),
                     Reply::WithUsage(text) => {
                         let event = serde_json::json!({"type":"response.completed","response":{
-                            "id":"resp_calibrated","status":"completed","output":responses::message(text),
-                            "usage":{"input_tokens":4000,"output_tokens":20,"total_tokens":4020}
+                            "id":"resp_measured","status":"completed","output":responses::message(text),
+                            "usage":{"input_tokens":4000,"output_tokens":20,"total_tokens":4020,
+                                "input_tokens_details":{"cached_tokens":3072},
+                                "output_tokens_details":{"reasoning_tokens":7}}
                         }});
                         ("200 OK", "text/event-stream", format!("data: {event}\n\n"))
                     }
@@ -136,17 +138,21 @@ fn append_ascii_turn(
     node.id
 }
 
+/// CTX-ACCT-01 (pi `estimateContextTokens`): the context count is the gateway usage of the last
+/// reply plus an estimate of every message after it; a compaction (here created and then
+/// restored, so the path is unchanged) makes that usage stale and the count falls back to the
+/// estimate of the whole path.
 #[tokio::test]
-async fn c02_published_window_and_prompt_tokens_calibration() {
-    let case = CompactionCase::start(vec![Reply::WithUsage("Calibrated response.")]).await;
+async fn context_count_is_last_reported_usage_plus_trailing_estimate_until_compaction() {
+    let case = CompactionCase::start(vec![Reply::WithUsage("Measured response.")]).await;
     // The real directory carries no window: Terra's is the one NOEXP publishes, not an estimate.
     assert_eq!(case.model.context_window, Some(1_050_000));
     assert!(!case.model.is_estimated);
-    let request = crate::tests::message_request(&case.conversation, "Short calibration message");
+    let request = crate::tests::message_request(&case.conversation, "Short measured message");
     let (_, work) = case
         .runner
         .prepare_send_message(&request)
-        .expect("prepare calibration");
+        .expect("prepare measured run");
     let sink = Arc::new(RecordingSink::default());
     let result = case
         .runner
@@ -157,38 +163,95 @@ async fn c02_published_window_and_prompt_tokens_calibration() {
         result.usage.expect("actual usage").prompt_tokens,
         Some(4000)
     );
-    let calibration = case
-        .store
-        .get_model_calibration(kernel::DEFAULT_MODEL_ID)
-        .expect("lookup")
-        .expect("sample");
-    assert_eq!(calibration.sample_count, 1);
-    assert!(calibration.factor > 1.5 && calibration.factor <= 4.0);
-    let budget = case
-        .store
-        .get_token_budget(&case.conversation)
-        .expect("saved calibration");
-    assert!((budget.calibration_factor - calibration.factor).abs() < 0.001);
-    assert_eq!(
-        (budget.context_window, budget.window_is_estimated),
-        (1_050_000, false)
-    );
-    let events = sink.events();
-    let budget = events
-        .iter()
-        .find_map(|ev| {
-            if let RunEvent::Done(done) = ev {
-                Some(&done.budget)
-            } else {
-                None
-            }
+    let done = sink
+        .events()
+        .into_iter()
+        .find_map(|ev| match ev {
+            RunEvent::Done(done) => Some(done.budget),
+            _ => None,
         })
         .expect("live budget");
     assert_eq!(
-        (budget.context_window, budget.window_is_estimated),
+        (done.context_window, done.window_is_estimated),
         (1_050_000, false)
     );
+    assert_eq!(
+        done.total_context_tokens, 4020,
+        "the reply's own usage is the whole context"
+    );
     assert_eq!(case.requests.await.expect("gateway requests").len(), 1);
+
+    let stored = case
+        .store
+        .get_token_budget(&case.conversation)
+        .expect("stored budget");
+    assert_eq!(stored.total_context_tokens, 4020);
+
+    let next = case
+        .store
+        .add_message_branch(
+            &case.conversation,
+            Some(result.message_id.clone()),
+            MessageRole::User,
+            None,
+            "A follow-up question that has not been sent yet".into(),
+            None,
+            vec![],
+            None,
+        )
+        .expect("follow-up");
+    let follow_up = kernel::message_token_count(&next);
+    let pending = case
+        .store
+        .get_token_budget(&case.conversation)
+        .expect("budget with a trailing message");
+    assert_eq!(pending.total_context_tokens, 4020 + follow_up);
+
+    let path = case
+        .store
+        .get_active_path(&case.conversation)
+        .expect("active path");
+    let segment = case
+        .store
+        .save_compaction_segment(&kernel::CompactionSegment {
+            id: String::new(),
+            conversation_id: case.conversation.clone(),
+            level: CompactionLevel::Summary,
+            start_message_id: path[0].id.clone(),
+            end_message_id: path[1].id.clone(),
+            message_count: 2,
+            original_tokens: 40,
+            compacted_tokens: 10,
+            saved_tokens: 30,
+            summary_text: "Asked a short question; got a measured answer.".into(),
+            restored: false,
+            created_at: String::new(),
+        })
+        .expect("compaction");
+    case.store
+        .set_compaction_segment_restored(&case.conversation, &segment.id, true)
+        .expect("restore");
+    let after = case
+        .store
+        .get_token_budget(&case.conversation)
+        .expect("budget after compaction");
+    assert_eq!(
+        (after.reported_context_tokens, after.total_context_tokens),
+        (None, after.raw_total()),
+        "usage from before the compaction no longer counts; the whole path is estimated"
+    );
+    assert_eq!(pending.reported_context_tokens, Some(4020));
+    let reply = case
+        .store
+        .get_message_node(&result.message_id)
+        .expect("reply")
+        .token_usage
+        .expect("reply usage");
+    assert_eq!(
+        (reply.cached_tokens, reply.reasoning_tokens),
+        (Some(3072), Some(7)),
+        "cached and reasoning tokens reach the stored reply"
+    );
 }
 
 /// GOV-045: the stored budget cannot see the compiled system prompt, so it reports the
@@ -257,8 +320,9 @@ async fn gov045_system_prompt_tokens_come_from_the_compiled_prompt_only() {
         + done.history_tokens
         + u32::try_from(done.rag_tokens).expect("rag fits");
     assert_eq!(
-        done.total_context_tokens,
-        kernel::calibrated_tokens(raw, done.calibration_factor)
+        (done.reported_context_tokens, done.total_context_tokens),
+        (None, raw),
+        "a reply without gateway usage leaves the total as the plain estimate"
     );
 
     let stored_after = case
@@ -427,7 +491,6 @@ async fn c03_compaction_failure_warns_when_fits_and_errors_when_overflows() {
         &view_b.active_path,
         0,
         model.context_window.expect("published window"),
-        1.0,
         false,
         &mut cancel_rx,
     )
@@ -525,7 +588,7 @@ async fn t07_model_backed_compaction_and_lossless_segment_restore() {
         rag_docs: &[],
         stored_outputs_count: 0,
         context_window: observed_window,
-        calibration_factor: 1.0,
+        reported: &[],
         window_is_estimated: false,
         enable_thinking: false,
         enable_browser: false,

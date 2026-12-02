@@ -199,15 +199,15 @@ export function TokenBudgetDrawer({
                   / {budgetDisplay.isEstimated ? "~" : ""}
                   {formatTokens(budgetDisplay.windowTokens)} tok
                 </span>
-                {budgetDisplay.calibrationLabel && (
-                  <span className="font-mono text-[10.5px] tabular-nums text-ink-muted">
-                    ·{" "}
-                    {t("budget.calibration", {
-                      factor: budgetDisplay.calibrationLabel,
-                    })}
-                  </span>
-                )}
-                {!budgetDisplay.systemProtocolMeasured && (
+                <span className="basis-full text-[11px] text-ink-muted">
+                  {budgetDisplay.reportedTokens !== null
+                    ? t("budget.totalReported", {
+                        reported: formatTokens(budgetDisplay.reportedTokens),
+                        trailing: formatTokens(budgetDisplay.trailingTokens),
+                      })
+                    : t("budget.totalEstimated")}
+                </span>
+                {budgetDisplay.reportedTokens === null && !budgetDisplay.systemProtocolMeasured && (
                   <span className="basis-full text-[11px] text-ink-muted">
                     {t("budget.totalExcludesSystem")}
                   </span>

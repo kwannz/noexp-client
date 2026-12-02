@@ -219,7 +219,7 @@ fn mid_stream_cancel_preserves_received_chunks_while_compiler_filters_empty_assi
             rag_docs: &[],
             stored_outputs_count: 0,
             context_window: 128_000,
-            calibration_factor: 1.0,
+            reported: &[],
             window_is_estimated: false,
             enable_thinking: false,
             enable_browser: false,

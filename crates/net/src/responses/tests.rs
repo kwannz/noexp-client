@@ -120,9 +120,12 @@ async fn responses_encodes_messages_image_and_tools_and_emits_each_delta_once() 
         (
             result.reported_usage.prompt_tokens,
             result.reported_usage.completion_tokens,
-            result.reported_usage.total_tokens
+            result.reported_usage.total_tokens,
+            result.reported_usage.cached_tokens,
+            result.reported_usage.reasoning_tokens
         ),
-        (Some(11), Some(4), Some(15))
+        (Some(11), Some(4), Some(15), Some(6), Some(2)),
+        "cached and reasoning tokens come from the usage details (CTX-ACCT-01)"
     );
     let captured = received.lock().expect("real upstream request");
     assert_eq!(captured.len(), 1);

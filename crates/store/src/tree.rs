@@ -276,11 +276,7 @@ impl TreeEngine {
             .store
             .count_stored_outputs_for_conversation(&conversation.id)?;
         let segments = self.store.list_compaction_segments(&conversation.id)?;
-        let calibration_factor = self
-            .store
-            .get_model_calibration(&conversation.active_model)?
-            .map(|c| c.factor)
-            .unwrap_or(1.0);
+        let reported = self.store.reported_context(&conversation.id)?;
         Ok(
             effective_context(active_path, &segments).budget(BudgetLayers {
                 system_protocol_tokens: 0,
@@ -288,8 +284,8 @@ impl TreeEngine {
                 skill_tokens: preset_prompt.as_deref().map_or(0, estimate_tokens),
                 stored_outputs_count,
                 context_window,
-                calibration_factor,
                 window_is_estimated,
+                reported: &reported,
             }),
         )
     }

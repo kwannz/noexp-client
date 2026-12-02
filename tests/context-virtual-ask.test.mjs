@@ -165,7 +165,8 @@ test("[C-01] context drawer never fabricates a 200k window when budget is unavai
     contextWindow: 0,
     utilizationPct: 0,
     windowIsEstimated: false,
-    calibrationFactor: 1.0,
+    reportedContextTokens: null,
+    trailingEstimateTokens: 0,
   });
   assert.equal(zeroWin.available, false);
   assert.equal(zeroWin.windowTokens, null);
@@ -176,12 +177,14 @@ test("[C-01] context drawer never fabricates a 200k window when budget is unavai
     contextWindow: 128000,
     utilizationPct: 39.1,
     windowIsEstimated: true,
-    calibrationFactor: 1.12,
+    reportedContextTokens: 49000,
+    trailingEstimateTokens: 1000,
   });
   assert.equal(estimated.available, true);
   assert.equal(estimated.windowTokens, 128000);
   assert.equal(estimated.isEstimated, true);
-  assert.equal(estimated.calibrationLabel, "1.12");
+  assert.equal(estimated.reportedTokens, 49000);
+  assert.equal(estimated.trailingTokens, 1000);
 
   // Verify rendered TokenBudgetDrawer never fabricates a 200,000 window when budget is null
   const drawerMod = await loadTsModule(
@@ -217,7 +220,8 @@ test("[GOV-045] stored budget shows the system protocol as unmeasured; a run bud
   const base = {
     globalRulesTokens: 13, skillTokens: 53, historyTokens: 356, mutedSavedTokens: 0,
     compactedSavedTokens: 0, activeCompactionsCount: 0, summaryTokens: 20, ragTokens: 0,
-    storedOutputsCount: 0, contextWindow: 128000, calibrationFactor: 1, windowIsEstimated: false,
+    storedOutputsCount: 0, contextWindow: 128000, windowIsEstimated: false,
+    reportedContextTokens: null, trailingEstimateTokens: 0,
   };
   const stored = { ...base, systemProtocolTokens: 0, totalContextTokens: 442, utilizationPct: 0.35 };
   const compiled = { ...base, systemProtocolTokens: 1234, totalContextTokens: 1676, utilizationPct: 1.31 };
@@ -238,6 +242,13 @@ test("[GOV-045] stored budget shows the system protocol as unmeasured; a run bud
   const compiledHtml = render(compiled);
   assert.match(compiledHtml, /System Protocol: 1\.2k tok|System Protocol: 1,234 tok/);
   assert.doesNotMatch(compiledHtml, /Measured on next send|Excludes the system protocol/);
+  assert.match(compiledHtml, /Estimated: the gateway has not reported usage since the context last changed/);
+
+  // CTX-ACCT-01: a gateway-reported total includes the system prompt and names its source.
+  const reported = { ...stored, reportedContextTokens: 4020, trailingEstimateTokens: 12, totalContextTokens: 4032 };
+  const reportedHtml = render(reported);
+  assert.match(reportedHtml, /reported by the gateway for the last reply \+ 12 estimated since/);
+  assert.doesNotMatch(reportedHtml, /Excludes the system protocol|Estimated: the gateway/);
 });
 
 test("[C-05] context drawer summarizes per-level compaction savings and provides 1-click segment restore", async () => {

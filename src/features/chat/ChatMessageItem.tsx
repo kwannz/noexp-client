@@ -443,6 +443,8 @@ export const ChatMessageItem = memo(function ChatMessageItem({
                 completion: msg.tokenUsage.completionTokens === null ? "—" : formatTokens(msg.tokenUsage.completionTokens),
               })}
             </span>
+            {msg.tokenUsage.cachedTokens != null && <span>{t("chat.cachedTokens", { count: formatTokens(msg.tokenUsage.cachedTokens) })}</span>}
+            {msg.tokenUsage.reasoningTokens != null && <span>{t("chat.reasoningTokens", { count: formatTokens(msg.tokenUsage.reasoningTokens) })}</span>}
             {msg.tokenUsage.costUsd !== null && <span className="text-ink-secondary">· {formatUsd(msg.tokenUsage.costUsd, 5)}</span>}
             {msg.tokenUsage.totalTokens !== null && <span>{t("chat.reportedTotal", { count: formatTokens(msg.tokenUsage.totalTokens) })}</span>}
             {msg.model && (

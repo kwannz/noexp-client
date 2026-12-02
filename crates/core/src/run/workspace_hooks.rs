@@ -231,7 +231,7 @@ pub(crate) async fn prepare_sub_run_prompt_and_sources(
         rag_docs: &[],
         stored_outputs_count,
         context_window,
-        calibration_factor: 1.0,
+        reported: &[],
         window_is_estimated: model_spec.is_estimated,
         enable_thinking,
         enable_browser,

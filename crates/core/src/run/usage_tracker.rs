@@ -159,6 +159,8 @@ mod tests {
                 prompt_tokens: Some(72_000),
                 completion_tokens: Some(400),
                 total_tokens: Some(72_400),
+                cached_tokens: None,
+                reasoning_tokens: None,
             },
             Some(128_000),
         );
@@ -175,6 +177,8 @@ mod tests {
                 prompt_tokens: Some(600),
                 completion_tokens: Some(150),
                 total_tokens: Some(750),
+                cached_tokens: None,
+                reasoning_tokens: None,
             },
             Some(32_000),
         );

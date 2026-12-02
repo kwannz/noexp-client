@@ -159,7 +159,7 @@ fn s08_prompt_injection_never_enters_system_role_and_escapes_forged_tags() {
         rag_docs: &recalled,
         stored_outputs_count: 0,
         context_window: 128_000,
-        calibration_factor: 1.0,
+        reported: &[],
         window_is_estimated: false,
         enable_thinking: true,
         enable_browser: false,

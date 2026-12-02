@@ -474,6 +474,8 @@ async fn a_fork_after_output_persistence_keeps_the_settled_message_before_its_te
         completion_tokens: Some(3),
         total_tokens: Some(12),
         cost_usd: None,
+        cached_tokens: Some(4),
+        reasoning_tokens: Some(1),
     };
     for usage in [None, Some(&measured)] {
         let conv = store

@@ -129,7 +129,6 @@ impl RunEngine {
         prepared: &mut PreparedRun,
         config: &GlobalConfig,
         context_window: u32,
-        calibration_factor: f64,
         window_is_estimated: bool,
         trace: &RunTraceRecorder<'_>,
         sink: Arc<crate::run::events::TerminalTrackingSink>,
@@ -435,7 +434,10 @@ impl RunEngine {
             total_context_tokens: 0,
             context_window,
             utilization_pct: 0.0,
-            calibration_factor,
+            // The synthesis request sends the cards, not the conversation, so its usage is
+            // not recorded as the conversation's context; the total is the estimate.
+            reported_context_tokens: None,
+            trailing_estimate_tokens: 0,
             window_is_estimated,
         };
         synth_budget.settle_total();

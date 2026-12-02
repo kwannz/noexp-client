@@ -44,6 +44,8 @@ pub(crate) fn reported_token_usage(reported: GatewayReportedUsage) -> Option<Tok
     }
     Some(TokenUsage {
         prompt_tokens: reported.prompt_tokens,
+        cached_tokens: reported.cached_tokens,
+        reasoning_tokens: reported.reasoning_tokens,
         completion_tokens: reported.completion_tokens,
         total_tokens: reported.total_tokens,
         cost_usd: None,

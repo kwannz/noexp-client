@@ -14,8 +14,8 @@ use crate::prompt::text_gen::{build_enhance_prompt, decode_enhanced_prompt_outpu
 use kernel::{
     effective_context, estimate_message_tokens, estimate_tokens, AppError, AppResult, Attachment,
     BudgetLayers, CompactionSegment, ContextEntry, ErrorClass, GlobalConfig, MemorySearchHit,
-    MessageNode, MessageRole, ModelClient, PermissionMode, Skill, TokenBudget, WorkflowStage,
-    WorkflowState,
+    MessageNode, MessageRole, ModelClient, PermissionMode, ReportedContext, Skill, TokenBudget,
+    WorkflowStage, WorkflowState,
 };
 use serde::{Deserialize, Serialize};
 
@@ -56,8 +56,9 @@ pub struct PromptCompileInput<'a> {
     pub rag_docs: &'a [MemorySearchHit],
     pub stored_outputs_count: usize,
     pub context_window: u32,
-    pub calibration_factor: f64,
     pub window_is_estimated: bool,
+    /// What the gateway reported for the path's replies (`Store::reported_context`).
+    pub reported: &'a [ReportedContext],
     pub enable_thinking: bool,
     pub enable_browser: bool,
     pub mode: PermissionMode,
@@ -272,13 +273,8 @@ pub(crate) struct SideReference {
 }
 
 impl SideReference {
-    pub(crate) fn local_window(
-        &self,
-        total_window: u32,
-        system_prompt: &str,
-        calibration: f64,
-    ) -> AppResult<u32> {
-        let reserved = kernel::calibrated_tokens(self.tokens, calibration);
+    pub(crate) fn local_window(&self, total_window: u32, system_prompt: &str) -> AppResult<u32> {
+        let reserved = self.tokens;
         let fixed = estimate_tokens(system_prompt);
         let local = total_window.saturating_sub(reserved);
         if self.tokens.saturating_add(fixed) >= total_window || local <= fixed {
@@ -481,8 +477,8 @@ pub fn compile_prompt_with_skills(
         input.project_context,
         input.stored_outputs_count,
         input.context_window,
-        input.calibration_factor,
         input.window_is_estimated,
+        input.reported,
     )
 }
 
@@ -504,8 +500,8 @@ pub(crate) fn compile_prompt_with_base_system(
     project_context: Option<&str>,
     stored_outputs_count: usize,
     context_window: u32,
-    calibration_factor: f64,
     window_is_estimated: bool,
+    reported: &[ReportedContext],
 ) -> CompiledPrompt {
     let system_prompt = base.system_prompt.clone();
     let layer2_str = match base.layer2.as_deref() {
@@ -534,8 +530,8 @@ pub(crate) fn compile_prompt_with_base_system(
             .saturating_add(workspace_skills_tokens),
         stored_outputs_count,
         context_window,
-        calibration_factor,
         window_is_estimated,
+        reported,
     });
     if let Some(reference) = &side_reference {
         budget.history_tokens = budget.history_tokens.saturating_add(reference.tokens);

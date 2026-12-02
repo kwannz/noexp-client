@@ -1,7 +1,7 @@
 use kernel::{
-    AppResult, Attachment, CompactionSegment, Conversation, ConversationTreeView, GlobalConfig,
-    MessageNode, MessageRole, ModelCalibration, RunTraceEvent, Skill, SshHostConfig, Store,
-    StoredOutput, TokenBudget, TokenUsage,
+    AppResult, Attachment, CompactionSegment, Conversation, ConversationTreeView,
+    GatewayReportedUsage, GlobalConfig, MessageNode, MessageRole, ReportedContext, RunTraceEvent,
+    Skill, SshHostConfig, Store, StoredOutput, TokenBudget, TokenUsage,
 };
 
 use crate::sqlite::SqliteStore;
@@ -184,15 +184,18 @@ impl Store for SqliteStore {
         SqliteStore::save_compaction_segment(self, segment)
     }
 
-    fn get_model_calibration(&self, model_id: &str) -> AppResult<Option<ModelCalibration>> {
-        SqliteStore::get_model_calibration(self, model_id)
+    fn record_request_usage(
+        &self,
+        conversation_id: &str,
+        run_id: &str,
+        message_id: &str,
+        usage: &GatewayReportedUsage,
+    ) -> AppResult<()> {
+        SqliteStore::record_request_usage(self, conversation_id, run_id, message_id, usage)
     }
 
-    fn upsert_model_calibration(
-        &self,
-        calibration: &ModelCalibration,
-    ) -> AppResult<ModelCalibration> {
-        SqliteStore::upsert_model_calibration(self, calibration)
+    fn reported_context(&self, conversation_id: &str) -> AppResult<Vec<ReportedContext>> {
+        SqliteStore::reported_context(self, conversation_id)
     }
 
     fn append_run_trace(&self, event: &RunTraceEvent) -> AppResult<()> {
