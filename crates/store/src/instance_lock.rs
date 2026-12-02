@@ -7,8 +7,6 @@ use kernel::{AppError, AppResult};
 pub const LOCK_FILE_NAME: &str = "noexp.lock";
 pub const DEFAULT_APP_IDENTIFIER: &str = "ai.noexp.workspace";
 pub const DEFAULT_DB_FILE_NAME: &str = "noexp_workspace.db";
-pub const LEGACY_APP_IDENTIFIER: &str = "ai.prism.workspace";
-pub const LEGACY_DB_FILE_NAME: &str = "prism_workspace.db";
 
 /// Process-exclusive non-blocking OS file lock ensuring only one shell (`desktop` or `server`)
 /// operates on a given data directory at a time.
@@ -70,94 +68,11 @@ impl InstanceLock {
         data_dir_for_identifier(DEFAULT_APP_IDENTIFIER)
     }
 
-    /// Returns the legacy OS application data directory (`ai.prism.workspace`) used before A-12 rename.
-    pub fn legacy_data_dir() -> PathBuf {
-        data_dir_for_identifier(LEGACY_APP_IDENTIFIER)
-    }
-
     /// Returns the default SQLite database path inside `default_data_dir()`.
     pub fn default_db_path() -> PathBuf {
         Self::default_data_dir().join(DEFAULT_DB_FILE_NAME)
     }
 
-    /// Automatically migrates a legacy `ai.prism.workspace/prism_workspace.db` (or same-dir
-    /// `prism_workspace.db`) into `target_data_dir/noexp_workspace.db` once, preserving the
-    /// legacy file intact as a backup (A-12).
-    pub fn migrate_legacy_data_if_needed(
-        target_data_dir: impl AsRef<Path>,
-        legacy_data_dir: impl AsRef<Path>,
-    ) -> AppResult<bool> {
-        let target_dir = target_data_dir.as_ref();
-        let target_db = target_dir.join(DEFAULT_DB_FILE_NAME);
-        if target_db.exists() {
-            return Ok(false);
-        }
-
-        let legacy_in_legacy_dir = legacy_data_dir.as_ref().join(LEGACY_DB_FILE_NAME);
-        let legacy_in_target_dir = target_dir.join(LEGACY_DB_FILE_NAME);
-        let source_db = if legacy_in_legacy_dir.exists() {
-            legacy_in_legacy_dir
-        } else if legacy_in_target_dir.exists() {
-            legacy_in_target_dir
-        } else {
-            return Ok(false);
-        };
-
-        fs::create_dir_all(target_dir).map_err(|err| {
-            AppError::Storage(format!(
-                "Failed to create target data directory '{}' during legacy migration: {err}",
-                target_dir.display()
-            ))
-        })?;
-
-        fs::copy(&source_db, &target_db).map_err(|err| {
-            AppError::Storage(format!(
-                "Failed to migrate legacy database '{}' -> '{}': {err}",
-                source_db.display(),
-                target_db.display()
-            ))
-        })?;
-
-        for suffix in ["-wal", "-shm"] {
-            let sidecar_src = PathBuf::from(format!("{}{suffix}", source_db.display()));
-            if sidecar_src.exists() {
-                let sidecar_dst = PathBuf::from(format!("{}{suffix}", target_db.display()));
-                fs::copy(&sidecar_src, &sidecar_dst).map_err(|err| {
-                    AppError::Storage(format!(
-                        "Failed to migrate legacy SQLite sidecar '{}' -> '{}': {err}",
-                        sidecar_src.display(),
-                        sidecar_dst.display()
-                    ))
-                })?;
-            }
-        }
-
-        tracing::info!(
-            code = "STO-015",
-            from = %source_db.display(),
-            to = %target_db.display(),
-            "Migrated legacy Prism workspace database to noexp"
-        );
-        Ok(true)
-    }
-
-    /// Resolves the matching legacy directory for `target_data_dir` and runs one-time migration.
-    pub fn migrate_default_legacy_data_if_needed(
-        target_data_dir: impl AsRef<Path>,
-    ) -> AppResult<bool> {
-        let target_dir = target_data_dir.as_ref();
-        let legacy_dir = if target_dir.file_name().and_then(|s| s.to_str())
-            == Some(DEFAULT_APP_IDENTIFIER)
-        {
-            target_dir
-                .parent()
-                .map(|parent| parent.join(LEGACY_APP_IDENTIFIER))
-                .unwrap_or_else(Self::legacy_data_dir)
-        } else {
-            Self::legacy_data_dir()
-        };
-        Self::migrate_legacy_data_if_needed(target_dir, legacy_dir)
-    }
     /// Acquires an exclusive non-blocking lock on `<data_dir>/noexp.lock`.
     pub fn acquire_in_dir(data_dir: impl AsRef<Path>) -> AppResult<Self> {
         let dir = data_dir.as_ref();
@@ -284,56 +199,5 @@ mod tests {
                 .and_then(|s| s.to_str()),
             Some(DEFAULT_DB_FILE_NAME)
         );
-    }
-
-    #[test]
-    fn a12_migrates_legacy_prism_data_dir_once_and_preserves_conversations() {
-        use std::sync::Arc;
-
-        use crate::{MemorySecretStore, SqliteStore};
-
-        let root = tempdir().expect("tempdir");
-        let legacy_dir = root.path().join(LEGACY_APP_IDENTIFIER);
-        let target_dir = root.path().join(DEFAULT_APP_IDENTIFIER);
-        fs::create_dir_all(&legacy_dir).expect("create legacy dir");
-
-        let legacy_db = legacy_dir.join(LEGACY_DB_FILE_NAME);
-        {
-            let store = SqliteStore::open_with_secret_backend(
-                &legacy_db,
-                Arc::new(MemorySecretStore::default()),
-            )
-            .expect("create legacy db");
-            store
-                .create_conversation(Some("Legacy Prism Chat".to_string()), None, None)
-                .expect("create legacy conversation");
-        }
-
-        // First launch under noexp identifier migrates the legacy DB automatically.
-        let migrated = InstanceLock::migrate_default_legacy_data_if_needed(&target_dir)
-            .expect("migrate legacy data");
-        assert!(migrated, "expected first migration to copy legacy database");
-
-        let target_db = target_dir.join(DEFAULT_DB_FILE_NAME);
-        assert!(target_db.exists(), "noexp_workspace.db must exist after migration");
-        assert!(legacy_db.exists(), "legacy prism_workspace.db must remain intact as backup");
-
-        let opened = SqliteStore::open_with_secret_backend(
-            &target_db,
-            Arc::new(MemorySecretStore::default()),
-        )
-        .expect("open migrated db");
-        let convs = opened.list_conversations(None).expect("list conversations");
-        assert_eq!(convs.len(), 1);
-        assert_eq!(convs[0].title, "Legacy Prism Chat");
-
-        // Second call is idempotent and does not overwrite existing noexp DB.
-        opened
-            .create_conversation(Some("New noexp Chat".to_string()), None, None)
-            .expect("create new conversation");
-        let migrated_again = InstanceLock::migrate_default_legacy_data_if_needed(&target_dir)
-            .expect("second migration check");
-        assert!(!migrated_again, "migration must be one-time and idempotent");
-        assert_eq!(opened.list_conversations(None).expect("list").len(), 2);
     }
 }

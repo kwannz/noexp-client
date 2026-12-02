@@ -639,3 +639,38 @@ FLAKY-SIDE-01 分析中发现的可能产品缺口：侧聊条目回传主对话
 ### HOTSPOT-I18N-02（HOTSPOT-I18N-01 / DOC-E06）：i18n 目录测试不再断言键总数（记录）
 
 DOC-E06 合入时，`tests/i18n-catalog.test.mjs` 里写死的键总数断言被删除：每个增删文案的界面分支都要改这个数字，合并时全部在这一行冲突（FE-STATE-03 改为 1547，DOC-E06 改为 1543），而它只是重复了快照的内容。保护不变：测试仍逐语言断言词典的键集与 `tests/data/i18n-catalog-snapshot.json` 的键集完全相等，并经真实 `createTranslator` 比对每个键在 en、zhCN、zhTW 三种语言下的文本；任何键的增删都必须同时更新快照，缺失或多出的键都会失败。仅文档，无代码改动。
+<a id="legacy-del-01a"></a>
+
+### LEGACY-DEL-01a（D4）：删除 Prism 旧应用数据目录的迁移
+
+用户决定 D4（2026-12-02）：不存在早于本仓库的安装数据，旧数据已全部删除，所有为仓库之前的数据保留的迁移与兼容层一律删除。本条删除 A-12 改名时加入的 Prism 数据目录迁移：`crates/store/src/instance_lock.rs` 的 `LEGACY_APP_IDENTIFIER`（`ai.prism.workspace`）、`LEGACY_DB_FILE_NAME`（`prism_workspace.db`）、`legacy_data_dir`、`migrate_legacy_data_if_needed`、`migrate_default_legacy_data_if_needed`（含日志码 STO-015）及其测试；桌面端 `DesktopProfile::open` 与服务端 `start_server` 的调用；终端沙箱对 `ai.prism.workspace` 的读取屏蔽项；`crates/app/tests/isolated_desktop_profile.rs` 中只验证这条迁移的用例；`app` 对 `DEFAULT_DB_FILE_NAME` 的再导出（唯一使用者是服务端的迁移判断）。启动时不再查找或复制 `prism_workspace.db`。这同时消除了 [SRV-ISO-01](#srv-iso-01) 的成因：服务端以 `--db <目录>/noexp_workspace.db` 启动时不再回落到用户真实的旧目录导入数据；迁移代码已不存在，无法写出会失败的测试，不另加测试。纯删除，`cargo test -p store --lib instance_lock`、`cargo test -p app --test isolated_desktop_profile`、`cargo test -p drivers --lib sandbox` 余下用例全部通过。真机验收未做（隔离工作树，无运行中的应用）。
+
+<a id="legacy-del-01b"></a>
+
+### LEGACY-DEL-01b（D4）：删除 `prism-*` 本地存储键的读取与双写
+
+D4：不存在早于本仓库的安装数据。删除前端为 Prism 时期本地存储保留的兼容：`src/core/theme.ts` 的 `prism-theme` 读取迁移与每次切换主题时对 `prism-theme` 的双写，`src/core/i18n/index.ts` 的 `prism-locale` 读取迁移，`index.html` 首屏脚本对 `prism-theme` 的回退读取。首屏脚本变化后，`crates/desktop/tauri.conf.json` 与 `crates/server/src/routes.rs` 中 `script-src` 的 sha256 同步更新为新脚本的哈希（`tests/ui-redesign.test.mjs` 与 `tests/security-hardening.test.mjs` 按实际脚本计算并比对）。测试：`tests/shell-ux.test.mjs` 删去只验证旧键迁移的运行段及其专用的内存存储工具，用例名去掉"迁移"；`tests/ui-redesign.test.mjs` 的种子改为 `noexp-theme`，原先断言 `prism-theme` 双写之处改为断言 `noexp-theme` 与 `noexp-theme-preset` 的持久化。纯删除，上述三个测试文件全部通过。真机验收未做（隔离工作树，无运行中的应用）。
+
+<a id="legacy-del-01c"></a>
+
+### LEGACY-DEL-01c（D4）：删除钥匙串按路径哈希账户名的迁移
+
+D4：不存在早于本仓库的安装数据。删除 `crates/store/src/secrets.rs` 中把旧的按数据目录 FNV-1a 哈希命名的钥匙串账户（`gateway_api_key:<hash>`）一次性搬到固定账户 `gateway_api_key` 的逻辑：`KeyringSecretStore` 的 `legacy_account` 字段、`with_provider_and_legacy` 构造函数（系统钥匙串两种模式改走唯一的 `with_provider`）、首次读取未命中时探测旧账户并写入、删除的约 60 行分支（日志码 STO-018）、`legacy_hashed_account_for_dir`、`fnv1a_64`、只为旧账户哈希服务的 `normalize_path_for_account_hash`，以及只验证这些的两个单元测试。STO-018 同时从 `crates/app/src/diagnose.rs` 的密钥错误码映射与健康检查告警列表、`scripts/check-error-codes.mjs` 的共享码表中删除。钥匙串只读写固定账户这一个条目，与 AGENTS.md 的资源复用规则一致。`secrets.rs` 903 → 783 行。纯删除，`cargo test -p store` 全部通过。真机验收未做（隔离工作树，无运行中的应用；自动化测试不触碰真实钥匙串）。
+
+<a id="legacy-del-01d"></a>
+
+### LEGACY-DEL-01d（D4）：删除把明文 `api_key` 列迁出 SQLite 的启动步骤
+
+D4：不存在早于本仓库的安装数据。`SqliteStore` 打开已有数据库时不再读取 `global_config.api_key`、把非空值写入密钥后端再清空该列（S-04 的一次性迁移，日志码 STO-011）。本仓库新建配置行时该列写入空串，`save_config` 每次也写入空串，密钥只经密钥后端保存，这一步只对仓库之前的明文库有用。列本身属于编号的 SQL 架构历史（v001），不动。删除只验证该迁移的单元测试 `s04_migrates_legacy_plaintext_key_out_of_sqlite_and_never_writes_plaintext_back`；保存不写明文、密钥提示与清除另有 `crates/store/tests/secret_configuration.rs` 与 `crates/store/src/tests.rs` 开头的用例覆盖。`crates/store/tests/terra_migration.rs` 的 v19 历史库夹具原先在该列放入一个明文值并断言启动后被清空，夹具改为空串、删去该断言，其余对 v020 网关迁移的断言不变。纯删除，`cargo test -p store` 全部通过。真机验收未做（隔离工作树，无运行中的应用）。
+
+<a id="legacy-del-01e"></a>
+
+### LEGACY-DEL-01e（D4）：删除旧检查点引用 `refs/noexp-checkpoints/*` 的迁移
+
+D4：用户的旧数据已全部删除，旧格式读取器一并删除。U13 把检查点引用改为 `refs/noexp/checkpoints/<会话>/<回合>/<id>` 时，留下了把旧的扁平引用 `refs/noexp-checkpoints/<id>` 搬到新位置的一次性迁移，每次读取工作区状态、结构化差异、回滚与单文件还原前都要先跑一遍（有检查点的会话每次多跑两个 `git` 进程）。本条删除：`crates/drivers/src/workspace_git/checkpoint.rs` 的 `LEGACY_CHECKPOINT_REF_PREFIX` 与 `migrate_legacy_checkpoints`（约 90 行，日志码 GIT-015）及其再导出，`LocalWorkspaceHost` 的实现与 `kernel::WorkspaceHost` 端口上的 `migrate_legacy_checkpoints`，`crates/app/src/dispatch_review.rs` 的 `maybe_migrate_legacy_checkpoints_for_conv` 及其在工作区状态、结构化差异、回滚、单文件还原中的四处调用。`get_structured_diff`、`rollback_checkpoint_with_options`、`revert_checkpoint_file` 的 `sink` 参数只用于报告这次迁移的失败，随之删除，命令注册表三条声明改为不取事件接收端，线协议与绑定不变。GIT-015 从 `scripts/check-error-codes.mjs` 的共享码表删除。测试：`crates/app/tests/card55_r3_r4_r10.rs` 中种入旧引用并验证迁移的一段改为用 `CreateCheckpoint` 建立真实检查点，后续单文件还原与截断步骤照旧运行在它之上，用例名去掉 "u13_migration"；"不得创建旧引用"的断言删除；`bench/scenarios/r3-r10.mjs` 同样删去对旧引用为空的检查。纯删除，`cargo test -p app --test card55_r3_r4_r10` 5/5 通过。真机验收未做（隔离工作树，无运行中的应用）。
+
+<a id="legacy-del-01f"></a>
+
+### LEGACY-DEL-01f（D4）：删除旧记忆宫殿文件的迁移
+
+D4：用户的旧数据已全部删除，旧格式读取器一并删除。记忆宫殿改为随机存储 ID（`.palace-files.sqlite3` 索引 + `<uuid>.db`）时，`crates/store/src/memory/palace_files.rs` 的 `PalaceFiles::open` 每次启动都扫描宫殿目录，把索引中没有的每个 `.db` 文件当作旧的按名字命名的宫殿文件，逐个按 `palace_id` 拆分复制进新文件、重建全文索引后删除原文件。本条删除这次扫描与 `migrate_legacy_file`（共约 65 行），`PalaceFiles::open` 只打开索引；`embedded.rs` 的 `init_palace_schema` 不再被其他模块使用，可见性收回到本文件。删除只验证该迁移的两个测试 `legacy_colliding_palace_file_migrates_each_owners_rows_and_search_index` 与 `failed_palace_migration_preserves_the_original_file`。行为上的附带变化：宫殿目录里不在索引中的 `.db` 文件不再被读取、改写或删除，也不再因其损坏而使记忆库打开失败。纯删除，`cargo test -p store` 全部通过（含随机文件 ID 跨重启与宫殿物理隔离用例）。真机验收未做（隔离工作树，无运行中的应用）。

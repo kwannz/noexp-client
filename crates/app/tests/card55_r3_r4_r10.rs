@@ -1,4 +1,4 @@
-//! Card 5.5 integration tests: R3 Per-Turn Temp-Index Checkpoints & U13 Migration,
+//! Card 5.5 integration tests: R3 Per-Turn Temp-Index Checkpoints & U13 Ref Hierarchy,
 //! R4 Structured Diff, and R10 One-Click Commit + R16 `pre_commit` Hooks.
 
 use std::fs;
@@ -117,8 +117,6 @@ fn card55_r3_checkpoint_and_rollback_preserve_head_and_user_index() {
             refs_out.contains(&format!("refs/noexp/checkpoints/{}/", conv.id)),
             "expected U13 ref under refs/noexp/checkpoints/<conv>/, got: {refs_out}"
         );
-        let legacy_refs = run_git_sync(dir.path(), &["for-each-ref", "--format=%(refname)", "refs/noexp-checkpoints/"]);
-        assert!(legacy_refs.is_empty(), "must not create legacy refs/noexp-checkpoints/*: {legacy_refs}");
 
         // HEAD and user .git/index must be untouched after checkpoint
         assert_eq!(run_git_sync(dir.path(), &["rev-parse", "HEAD"]), head_before);
@@ -177,7 +175,7 @@ fn card55_r3_checkpoint_and_rollback_preserve_head_and_user_index() {
 }
 
 #[test]
-fn card55_r3_u13_migration_single_file_revert_and_conversation_truncation() {
+fn card55_r3_single_file_revert_and_conversation_truncation() {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -187,7 +185,6 @@ fn card55_r3_u13_migration_single_file_revert_and_conversation_truncation() {
         let dir = tempdir().expect("repo dir");
         init_real_git_repo(dir.path());
         let repo_str = dir.path().to_string_lossy().to_string();
-        let head_sha = run_git_sync(dir.path(), &["rev-parse", "HEAD"]);
 
         let ctx = AppContext::open_in_memory().expect("open_in_memory");
         let sink: Arc<dyn EventSink> = ctx.broadcast_sink();
@@ -195,7 +192,7 @@ fn card55_r3_u13_migration_single_file_revert_and_conversation_truncation() {
         let conv: Conversation = serde_json::from_value(
             ctx.dispatch(
                 Command::CreateConversation {
-                    title: Some("R3 U13 & Truncate".to_string()),
+                    title: Some("R3 Revert & Truncate".to_string()),
                     active_model: None,
                     skill_id: None, workspace_root: None,
                 },
@@ -216,46 +213,20 @@ fn card55_r3_u13_migration_single_file_revert_and_conversation_truncation() {
         .await
         .expect("bind");
 
-        // 1. Seed a legacy `refs/noexp-checkpoints/<id>` ref + DB metadata and verify U13 migration.
-        let legacy_id = "legacy-cp-u13-1";
-        run_git_sync(
-            dir.path(),
-            &["update-ref", &format!("refs/noexp-checkpoints/{legacy_id}"), &head_sha],
-        );
-        ctx.store
-            .save_git_checkpoint(&GitCheckpoint {
-                id: legacy_id.to_string(),
-                conversation_id: conv.id.clone(),
-                label: "Turn 1".to_string(),
-                snapshot_ref: head_sha.clone(),
-                files_changed: 0,
-                created_at: "2026-12-01T00:00:00Z".to_string(),
-            })
-            .expect("save legacy cp metadata");
-
-        let _status = ctx
-            .dispatch(
-                Command::GetWorkspaceStatus {
+        // 1. A checkpoint of the committed state under refs/noexp/checkpoints/<conv>/<turn>/<id>.
+        let base_cp: GitCheckpoint = serde_json::from_value(
+            ctx.dispatch(
+                Command::CreateCheckpoint {
                     conversation_id: conv.id.clone(),
+                    label: "Turn 1".to_string(),
                 },
                 Arc::clone(&sink),
             )
             .await
-            .expect("get workspace status triggers U13 migration");
-
-        let legacy_after = run_git_sync(
-            dir.path(),
-            &["for-each-ref", "--format=%(refname)", "refs/noexp-checkpoints/"],
-        );
-        assert!(legacy_after.is_empty(), "legacy ref must be removed after U13 migration: {legacy_after}");
-        let new_refs = run_git_sync(
-            dir.path(),
-            &["for-each-ref", "--format=%(refname)", "refs/noexp/checkpoints/"],
-        );
-        assert!(
-            new_refs.contains(&format!("refs/noexp/checkpoints/{}/1/{legacy_id}", conv.id)),
-            "expected migrated ref under refs/noexp/checkpoints/<conv>/1/<id>, got: {new_refs}"
-        );
+            .expect("create checkpoint"),
+        )
+        .expect("parse cp");
+        let base_id = base_cp.id.clone();
 
         // 2. Single-file revert restores only the target file without touching other changes or index.
         fs::write(dir.path().join("app.txt"), "changed app\n").expect("mutate app");
@@ -265,7 +236,7 @@ fn card55_r3_u13_migration_single_file_revert_and_conversation_truncation() {
             ctx.dispatch(
                 Command::RevertCheckpointFile {
                     conversation_id: conv.id.clone(),
-                    checkpoint_id: legacy_id.to_string(),
+                    checkpoint_id: base_id.clone(),
                     file_path: "app.txt".to_string(),
                 },
                 Arc::clone(&sink),

@@ -243,7 +243,6 @@ pub trait WorkspaceHost: Send + Sync {
     async fn rollback_checkpoint(&self, cwd: &str, snapshot_ref: &str) -> AppResult<String>;
     async fn revert_file_to_checkpoint(&self, cwd: &str, snapshot_ref: &str, file_path: &str) -> AppResult<String>;
     async fn delete_conversation_checkpoints(&self, cwd: &str, conversation_id: &str) -> AppResult<u32>;
-    async fn migrate_legacy_checkpoints(&self, cwd: &str, checkpoints: &[GitCheckpoint]) -> AppResult<u32>;
     async fn git_commit(&self, cwd: &str, message: &str, files: &[String]) -> AppResult<String>;
     async fn git_push(&self, cwd: &str, remote: Option<&str>, branch: Option<&str>) -> AppResult<String>;
     async fn exec_terminal(&self, req: &TerminalExecRequest, on_chunk: Option<Arc<dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync>>) -> AppResult<TerminalExecResult>;

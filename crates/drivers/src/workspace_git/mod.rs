@@ -27,8 +27,8 @@ use crate::terminal::strip_verbatim_prefix;
 
 pub use checkpoint::{
     create_checkpoint, create_turn_checkpoint, delete_conversation_checkpoints,
-    migrate_legacy_checkpoints, parse_turn_index_from_label, revert_file_to_checkpoint,
-    rollback_checkpoint, CHECKPOINT_REF_ROOT, LEGACY_CHECKPOINT_REF_PREFIX,
+    parse_turn_index_from_label, revert_file_to_checkpoint, rollback_checkpoint,
+    CHECKPOINT_REF_ROOT,
 };
 pub use commit::{git_commit, git_diff_stat_and_patch_for_files, git_push, resolve_push_target};
 pub use diff::structured_diff;
@@ -77,7 +77,7 @@ pub fn validate_git_branch_name(raw: &str) -> AppResult<String> {
     Ok(name.to_string())
 }
 
-/// Validates a snapshot commit SHA or `refs/noexp-checkpoints/*` ref before passing to `git`.
+/// Validates a snapshot commit SHA or `refs/noexp/checkpoints/*` ref before passing to `git`.
 pub fn validate_snapshot_ref(raw: &str) -> AppResult<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.len() > 160 || trimmed.starts_with('-') {

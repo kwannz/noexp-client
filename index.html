@@ -10,10 +10,7 @@
       (function () {
         var root = document.documentElement;
         try {
-          var pref =
-            localStorage.getItem("noexp-theme") ||
-            localStorage.getItem("prism-theme") ||
-            "system";
+          var pref = localStorage.getItem("noexp-theme") || "system";
           var rawPreset = localStorage.getItem("noexp-theme-preset");
           var preset =
             rawPreset === "codex" || rawPreset === "orchid"

@@ -54,7 +54,6 @@ impl DesktopProfile {
                 Some(std::sync::Arc::new(driver)),
             )?
         } else {
-            InstanceLock::migrate_default_legacy_data_if_needed(&self.root)?;
             AppContext::open_desktop(db, system_secret_mode()?)?
         };
         Ok((lock, ctx))

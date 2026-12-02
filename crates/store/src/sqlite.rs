@@ -161,26 +161,6 @@ impl SqliteStore {
                 ],
             )
             .db()?;
-        } else {
-            // S-04: migrate any legacy plaintext gateway API key out of SQLite and scrub the column.
-            let legacy_key: String = conn
-                .query_row(
-                    "SELECT api_key FROM global_config WHERE id = 1",
-                    [],
-                    |row| row.get(0),
-                )
-                .db()?;
-            let trimmed_legacy = legacy_key.trim();
-            if !trimmed_legacy.is_empty() {
-                self.secrets.set_api_key(trimmed_legacy)?;
-                conn.execute("UPDATE global_config SET api_key = '' WHERE id = 1", [])
-                    .db()?;
-                tracing::info!(
-                    code = "STO-011",
-                    keychain_degraded = self.secrets.is_degraded(),
-                    "Migrated legacy plaintext gateway API key from SQLite to secret backend"
-                );
-            }
         }
 
         for (idx, preset) in default_skills().iter().enumerate() {

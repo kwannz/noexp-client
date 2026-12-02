@@ -51,7 +51,6 @@ async function checkR3(ctx, g, card, out) {
   const statusAfterTurn = await g.client.command("get_workspace_status", { conversationId: conv });
   const turnCp = (statusAfterTurn.checkpoints ?? []).find((c) => c.label === "Turn 1") ?? statusAfterTurn.checkpoints?.[0];
   const u13Refs = git(ws, "for-each-ref", "--format=%(refname)", `refs/noexp/checkpoints/${conv}/`).trim();
-  const legacyRefs = git(ws, "for-each-ref", "--format=%(refname)", "refs/noexp-checkpoints/").trim();
   const headAfterCp = git(ws, "rev-parse", "HEAD").trim();
   const indexAfterCp = sha256File(path.join(ws, ".git", "index"));
 
@@ -86,7 +85,6 @@ async function checkR3(ctx, g, card, out) {
   const ok =
     Boolean(turnCp) &&
     u13Refs.includes(`refs/noexp/checkpoints/${conv}/1/`) &&
-    legacyRefs === "" &&
     headAfterCp === headBefore &&
     indexAfterCp === indexShaBefore &&
     rb.status === 200 &&
@@ -102,7 +100,6 @@ async function checkR3(ctx, g, card, out) {
   out.R3 = {
     turnCpId: turnCp?.id ?? null,
     u13Refs,
-    legacyRefs,
     headUnchanged: headAfterCp === headBefore && headAfterRb === headBefore,
     indexUnchanged: indexAfterCp === indexShaBefore && indexAfterRb === indexShaBefore,
     appRestored,

@@ -195,14 +195,6 @@ impl WorkspaceHost for LocalWorkspaceHost {
         workspace_git::delete_conversation_checkpoints(cwd, conversation_id).await
     }
 
-    async fn migrate_legacy_checkpoints(
-        &self,
-        cwd: &str,
-        checkpoints: &[GitCheckpoint],
-    ) -> AppResult<u32> {
-        workspace_git::migrate_legacy_checkpoints(cwd, checkpoints).await
-    }
-
     async fn git_commit(&self, cwd: &str, message: &str, files: &[String]) -> AppResult<String> {
         workspace_git::git_commit(cwd, message, files).await
     }

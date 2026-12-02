@@ -17,22 +17,7 @@ function importTsModule(relPath, outName) {
   return bundleAndImport(outDir, relPath, `${outName}.mjs`);
 }
 
-function createMemoryStorage(initial = {}) {
-  const map = new Map(Object.entries(initial));
-  return {
-    getItem: (k) => (map.has(k) ? map.get(k) : null),
-    setItem: (k, v) => {
-      map.set(k, String(v));
-    },
-    removeItem: (k) => {
-      map.delete(k);
-    },
-    clear: () => map.clear(),
-    _map: map,
-  };
-}
-
-test("[A-12][U-14] product rename to noexp, legacy theme and locale storage migration, and clean trilingual dictionaries", async () => {
+test("[A-12][U-14] product rename to noexp and clean trilingual dictionaries", async () => {
   const [indexHtml, { en }, { zhCN }, { zhTW }] = await Promise.all([
     readFile(path.join(rootDir, "index.html"), "utf8"),
     importTsModule("src/core/i18n/en.ts", "i18n-en-rename"),
@@ -55,33 +40,6 @@ test("[A-12][U-14] product rename to noexp, legacy theme and locale storage migr
         `${label}.${key} must not contain deprecated product name 'Prism'`,
       );
     }
-  }
-
-  // Runtime check: legacy prism-* keys migrate cleanly to noexp-* keys
-  const origLocalStorage = globalThis.localStorage;
-  const origWindow = globalThis.window;
-  const storage = createMemoryStorage({
-    "prism-theme": "light",
-    "prism-locale": "zh-CN",
-  });
-  globalThis.localStorage = storage;
-  globalThis.window = { localStorage: storage };
-
-  try {
-    const [themeMod, i18nMod] = await Promise.all([
-      importTsModule("src/core/theme.ts", "theme"),
-      importTsModule("src/core/i18n/index.ts", "i18n"),
-    ]);
-
-    assert.equal(themeMod.readStoredPreference(), "light");
-    assert.equal(storage.getItem("noexp-theme"), "light");
-
-    assert.equal(i18nMod.detectInitialLocale(), "zh-CN");
-    assert.equal(storage.getItem("noexp-locale"), "zh-CN");
-
-  } finally {
-    globalThis.localStorage = origLocalStorage;
-    globalThis.window = origWindow;
   }
 });
 
