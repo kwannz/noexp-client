@@ -6,3 +6,7 @@ crates/desktop/gen/schemas/
 .claude/
 .DS_Store
 *.log
+
+# Benchmark and acceptance evidence is not committed (clean codebase, 2026-12-02).
+# Evidence up to bd7762a is archived in that commit; cite it as client@bd7762a:<path>.
+bench/results/
