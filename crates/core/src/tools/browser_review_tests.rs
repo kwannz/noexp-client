@@ -75,10 +75,7 @@ impl BrowserDriver for ScenarioBrowserDriver {
         actions: &[BrowserAction],
         _task_done_cleanup: bool,
     ) -> Result<BrowserExecResult, AppError> {
-        self.executed_batches
-            .lock()
-            .unwrap()
-            .push(actions.to_vec());
+        self.executed_batches.lock().unwrap().push(actions.to_vec());
         if let Some(next) = self.results.lock().unwrap().pop_front() {
             return Ok(next);
         }
@@ -90,11 +87,7 @@ impl BrowserDriver for ScenarioBrowserDriver {
             .expect("configured mock result"))
     }
 
-    async fn hand_off_space(
-        &self,
-        space_id: &str,
-        reason: &str,
-    ) -> AppResult<BrowserHandOffInfo> {
+    async fn hand_off_space(&self, space_id: &str, reason: &str) -> AppResult<BrowserHandOffInfo> {
         self.hand_off_calls
             .lock()
             .unwrap()
@@ -335,7 +328,11 @@ async fn s09_navigate_then_click_splits_so_fresh_payment_page_gates_before_click
 
     // Verify ONLY the Navigate batch ran and the Click batch was NEVER executed!
     let executed = browser.executed_batches.lock().unwrap();
-    assert_eq!(executed.len(), 1, "only the Navigate batch may execute before AskGate");
+    assert_eq!(
+        executed.len(),
+        1,
+        "only the Navigate batch may execute before AskGate"
+    );
     assert!(matches!(executed[0][0], BrowserAction::Navigate { .. }));
     assert!(
         !executed
@@ -448,8 +445,7 @@ async fn s09_cross_turn_click_uses_current_snapshot_and_redirect_to_checkout_gat
 }
 
 #[tokio::test]
-async fn r09_fresh_page_captcha_triggers_handoff_without_finish_and_records_conversation_state()
-{
+async fn r09_fresh_page_captcha_triggers_handoff_without_finish_and_records_conversation_state() {
     let store = SqliteStore::open_in_memory().expect("store");
     let conv = store.create_conversation(None, None, None).expect("conv");
     store

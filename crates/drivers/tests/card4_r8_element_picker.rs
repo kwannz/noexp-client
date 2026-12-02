@@ -130,7 +130,9 @@ fn r8_picker_script_uses_v221_page_api_clipped_screenshot_2kib_utf8_and_case_ins
     );
     let parsed = parse_picked_element_output(&stdout).expect("parse picked");
     assert_eq!(parsed["cancelled"], false);
-    assert!(parsed["screenshotBase64"].as_str().is_some_and(|s| !s.is_empty()));
+    assert!(parsed["screenshotBase64"]
+        .as_str()
+        .is_some_and(|s| !s.is_empty()));
     let quote = parsed["untrustedQuote"].as_str().expect("untrustedQuote");
     assert!(quote.starts_with("<untrusted_element>\n"));
     assert!(quote.ends_with("\n</untrusted_element>"));
@@ -145,8 +147,8 @@ fn r8_picker_script_uses_v221_page_api_clipped_screenshot_2kib_utf8_and_case_ins
 }
 
 #[tokio::test]
-async fn r8_ego_lite_driver_pick_element_end_to_end_returns_structured_payload_and_cleans_temp_file()
-{
+async fn r8_ego_lite_driver_pick_element_end_to_end_returns_structured_payload_and_cleans_temp_file(
+) {
     let tmp = tempfile::tempdir().expect("tempdir");
     let shim = write_picker_shim(tmp.path());
     let mut cfg = EgoLiteConfig::default();

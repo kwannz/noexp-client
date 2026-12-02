@@ -199,7 +199,11 @@ pub(crate) async fn stream(
     let mut continuations = 0;
     while merged.output_limited && !merged.cancelled && merged.tool_calls.is_empty() {
         if continuations == MAX_CONTINUATIONS {
-            tracing::warn!(code = "NET-017", continuations, "Reply still incomplete after automatic continuations");
+            tracing::warn!(
+                code = "NET-017",
+                continuations,
+                "Reply still incomplete after automatic continuations"
+            );
             return Err(StreamAttemptError {
                 error: kernel::AppError::coded(
                     "NET-017",
@@ -258,18 +262,33 @@ async fn attempt(
     cancel: &mut watch::Receiver<bool>,
     emit: OnDelta<'_>,
 ) -> Result<StreamAttemptOutput, StreamAttemptError> {
-    let deadline =
-        Instant::now() + crate::sse::effective_first_byte_timeout(client.first_byte_timeout)
+    let deadline = Instant::now()
+        + crate::sse::effective_first_byte_timeout(client.first_byte_timeout)
             .saturating_sub(req.directory_wait);
     let idle = client.chunk_idle_timeout;
-    match wait(client.model_spec(req.config, req.model, false), cancel, deadline.into()).await {
+    match wait(
+        client.model_spec(req.config, req.model, false),
+        cancel,
+        deadline.into(),
+    )
+    .await
+    {
         Wait::Ready(Ok(_)) => {}
-        Wait::Ready(Err(error)) => return Err(StreamAttemptError {
-            error, retryable: false, upstream_response_class: None, retry_after: None,
-            partial_content: String::new(), partial_reasoning: String::new(),
-        }),
+        Wait::Ready(Err(error)) => {
+            return Err(StreamAttemptError {
+                error,
+                retryable: false,
+                upstream_response_class: None,
+                retry_after: None,
+                partial_content: String::new(),
+                partial_reasoning: String::new(),
+            })
+        }
         Wait::Cancelled => return Accumulator::default().finish(true),
-        Wait::TimedOut => return Err(Accumulator::default().transport_error("Gateway first-byte timeout while verifying model availability")),
+        Wait::TimedOut => {
+            return Err(Accumulator::default()
+                .transport_error("Gateway first-byte timeout while verifying model availability"))
+        }
     }
     match req.config.gateway_transport {
         kernel::GatewayTransport::Http => {

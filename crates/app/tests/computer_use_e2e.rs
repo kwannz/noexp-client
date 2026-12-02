@@ -12,22 +12,27 @@ use tempfile::tempdir;
 use tokio::net::TcpListener;
 
 use app::AppContext;
-use drivers::{AgentDesktopConfig, AgentDesktopDriver};
 use app::Command;
+use drivers::{AgentDesktopConfig, AgentDesktopDriver};
 use kernel::{
     AskDecision, AskKind, CapabilityKind, ComputerAction, ComputerActionRequest,
-    ComputerScreenshotRequest, ComputerSnapshotRequest, EventSink, GlobalConfig, RunEvent,
-    RiskCategory, RuleLayer, SendMessageRequest, DEFAULT_MODEL_ID,
+    ComputerScreenshotRequest, ComputerSnapshotRequest, EventSink, GlobalConfig, RiskCategory,
+    RuleLayer, RunEvent, SendMessageRequest, DEFAULT_MODEL_ID,
 };
 
-mod support;
 #[path = "../../../tests/support/responses.rs"]
 mod responses;
+mod support;
 
 /// Waits for the next pending question with `rule` and approves it once.
 async fn approve_next(ctx: &AppContext, rule: &str) -> kernel::AskRequest {
     for _ in 0..400 {
-        if let Some(req) = ctx.approval_gate.list_pending().into_iter().find(|p| p.rule_id.as_deref() == Some(rule)) {
+        if let Some(req) = ctx
+            .approval_gate
+            .list_pending()
+            .into_iter()
+            .find(|p| p.rule_id.as_deref() == Some(rule))
+        {
             ctx.approval_gate
                 .resolve_with_decision(&req.request_id, AskDecision::ApproveOnce)
                 .expect("approve");
@@ -282,15 +287,21 @@ fn dispatch_enforces_privacy_dangerous_shortcuts_hitl_escalation_and_capability_
         let (snap_val, _) = tokio::join!(
             ctx.dispatch(
                 Command::SnapshotComputer {
-                    req: ComputerSnapshotRequest { app: Some("Calculator".to_string()), ..Default::default() },
+                    req: ComputerSnapshotRequest {
+                        app: Some("Calculator".to_string()),
+                        ..Default::default()
+                    },
                 },
                 Arc::clone(&sink),
             ),
             approve_next(&ctx, "computer_app_access"),
         );
-        let sid = snap_val.expect("approved snapshot")["snapshotId"].as_str().expect("snapshot id").to_string();
-        let (click_val, asked) = tokio::join!(ctx
-            .dispatch(
+        let sid = snap_val.expect("approved snapshot")["snapshotId"]
+            .as_str()
+            .expect("snapshot id")
+            .to_string();
+        let (click_val, asked) = tokio::join!(
+            ctx.dispatch(
                 Command::ExecuteComputerAction {
                     conversation_id: Some(conv.id.clone()),
                     req: ComputerActionRequest {
@@ -307,11 +318,16 @@ fn dispatch_enforces_privacy_dangerous_shortcuts_hitl_escalation_and_capability_
                     },
                 },
                 Arc::clone(&sink),
-            ), approve_next(&ctx, "computer_app_access"));
+            ),
+            approve_next(&ctx, "computer_app_access")
+        );
         let click_val = click_val.expect("headless click succeeds");
         assert_eq!(asked.category, RiskCategory::ComputerControl);
         assert_eq!(asked.rule_layer, Some(RuleLayer::Fixed));
-        assert_eq!(asked.matched_snippet.as_deref(), Some("Calculator pid=1001 window=w-10"));
+        assert_eq!(
+            asked.matched_snippet.as_deref(),
+            Some("Calculator pid=1001 window=w-10")
+        );
         assert_eq!(click_val["ok"], json!(true));
         assert_eq!(click_val["headed"], json!(false));
         assert_eq!(click_val["suspectedNoop"], json!(false));
@@ -607,24 +623,35 @@ fn harness_runner_request_capability_computer_refreshes_tools_and_enforces_hitl_
 
 #[test]
 fn protected_desktop_window_discovery_rejects_before_resolving_the_driver_binary() {
-    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
     runtime.block_on(async {
-    let root = tempdir().expect("temporary desktop test");
-    let native = AppContext::open_with_secret_mode(
-        root.path().join("workspace.sqlite"), app::SecretBackendMode::File,
-    ).expect("isolated application").with_computer_driver(Arc::new(
-        AgentDesktopDriver::new(AgentDesktopConfig {
+        let root = tempdir().expect("temporary desktop test");
+        let native = AppContext::open_with_secret_mode(
+            root.path().join("workspace.sqlite"),
+            app::SecretBackendMode::File,
+        )
+        .expect("isolated application")
+        .with_computer_driver(Arc::new(AgentDesktopDriver::new(AgentDesktopConfig {
             binary_path: Some(root.path().join("missing-agent-desktop")),
             ..AgentDesktopConfig::test_isolated()
-        }),
-    ));
-    let sink: Arc<dyn EventSink> = Arc::new(|_: RunEvent| {});
-    for (name, code) in [
-        ("Terminal", "CMP-040"), ("PayPal", "CMP-040"), ("Calculator", "CMP-051"),
-    ] {
-        let command = Command::ListComputerWindows { app: Some(name.to_owned()) };
-        let error = native.dispatch(command, Arc::clone(&sink)).await.expect_err(name);
-        assert_eq!(error.code(), code, "{name}");
-    }
+        })));
+        let sink: Arc<dyn EventSink> = Arc::new(|_: RunEvent| {});
+        for (name, code) in [
+            ("Terminal", "CMP-040"),
+            ("PayPal", "CMP-040"),
+            ("Calculator", "CMP-051"),
+        ] {
+            let command = Command::ListComputerWindows {
+                app: Some(name.to_owned()),
+            };
+            let error = native
+                .dispatch(command, Arc::clone(&sink))
+                .await
+                .expect_err(name);
+            assert_eq!(error.code(), code, "{name}");
+        }
     });
 }

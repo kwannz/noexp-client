@@ -147,8 +147,13 @@ impl DesktopPeer {
         use std::os::unix::fs::PermissionsExt;
         let binary = dir.join("agent-desktop-peer.mjs");
         fs::write(&binary, PEER_SCRIPT).expect("write desktop peer");
-        fs::set_permissions(&binary, fs::Permissions::from_mode(0o755)).expect("chmod desktop peer");
-        let peer = Self { binary, state: dir.join("state.json"), argv: dir.join("argv.log") };
+        fs::set_permissions(&binary, fs::Permissions::from_mode(0o755))
+            .expect("chmod desktop peer");
+        let peer = Self {
+            binary,
+            state: dir.join("state.json"),
+            argv: dir.join("argv.log"),
+        };
         peer.write_state(&json!({"windows": windows, "counter": 0}));
         fs::write(&peer.argv, "").expect("reset argv log");
         peer
@@ -163,11 +168,13 @@ impl DesktopPeer {
     }
 
     pub fn state(&self) -> Value {
-        serde_json::from_str(&fs::read_to_string(&self.state).expect("read peer state")).expect("peer state json")
+        serde_json::from_str(&fs::read_to_string(&self.state).expect("read peer state"))
+            .expect("peer state json")
     }
 
     fn write_state(&self, value: &Value) {
-        fs::write(&self.state, serde_json::to_string(value).expect("encode")).expect("write peer state");
+        fs::write(&self.state, serde_json::to_string(value).expect("encode"))
+            .expect("write peer state");
     }
 
     /// Edits the peer's state between driver calls.

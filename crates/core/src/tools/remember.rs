@@ -6,8 +6,8 @@ use uuid::Uuid;
 use crate::context::recall::{sanitize_memory_content, DEFAULT_MEMORY_ROOM};
 use crate::guard::{AskGate, AskOutcome};
 use kernel::{
-    AppError, AppResult, AskRequest, AskKind, EventSink, RunEvent, MemoryEntry,
-    MemoryRememberedPayload, MemorySource, MemoryStore, RiskCategory, RuleLayer,
+    AppError, AppResult, AskKind, AskRequest, EventSink, MemoryEntry, MemoryRememberedPayload,
+    MemorySource, MemoryStore, RiskCategory, RuleLayer, RunEvent,
 };
 
 const OVERLAP_SHINGLE_WORDS: usize = 3;
@@ -40,10 +40,7 @@ fn normalize_overlap_tokens(text: &str) -> (String, Vec<String>) {
 /// Detects substantive textual overlap between a `remember` candidate and any untrusted
 /// source observed in the run or conversation (tool output, webpage, workspace file, or
 /// `<untrusted_project_context>`), enforcing `AskGate` confirmation (M3 / F4b).
-pub(crate) fn has_untrusted_content_overlap(
-    candidate: &str,
-    untrusted_sources: &[String],
-) -> bool {
+pub(crate) fn has_untrusted_content_overlap(candidate: &str, untrusted_sources: &[String]) -> bool {
     if untrusted_sources.is_empty() {
         return false;
     }
@@ -146,7 +143,12 @@ pub async fn execute_remember_tool(
         ));
     };
 
-    if let Some(requested) = input.palace.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(requested) = input
+        .palace
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         if requested != writable_palace {
             return Err(AppError::InvalidInput(format!(
                 "Palace '{requested}' is read-only or not mounted; only '{writable_palace}' is writable"
@@ -222,12 +224,11 @@ pub async fn execute_remember_tool(
     };
 
     let saved = ctx.store.save(&entry).await?;
-    ctx.sink.emit(RunEvent::MemoryRemembered(
-        MemoryRememberedPayload {
+    ctx.sink
+        .emit(RunEvent::MemoryRemembered(MemoryRememberedPayload {
             conversation_id: ctx.conversation_id.to_string(),
             entry: saved.clone(),
-        },
-    ));
+        }));
 
     Ok(RememberToolOutput {
         entry: saved,
@@ -246,9 +247,7 @@ mod tests {
 
     use crate::context::recall::{auto_distill_pure_user_memories, DistillableTurn};
     use crate::tools::retrieve::{execute_retrieve_tool, RetrieveToolContext, RetrieveToolInput};
-    use kernel::{
-        estimate_tokens, AskDecision as KernelDecision, MemorySearchHit, MessageRole,
-    };
+    use kernel::{estimate_tokens, AskDecision as KernelDecision, MemorySearchHit, MessageRole};
 
     /// Lightweight in-memory multi-palace store for fast deterministic core scenario tests.
     #[derive(Default)]
@@ -258,10 +257,7 @@ mod tests {
 
     #[async_trait]
     impl MemoryStore for InMemoryPalaceStore {
-        async fn save(
-            &self,
-            entry: &MemoryEntry,
-        ) -> AppResult<MemoryEntry> {
+        async fn save(&self, entry: &MemoryEntry) -> AppResult<MemoryEntry> {
             let mut map = self.palaces.lock().expect("lock");
             let list = map.entry(entry.palace_id.clone()).or_default();
             list.retain(|e| e.id != entry.id);
@@ -284,7 +280,9 @@ mod tests {
             let mut hits: Vec<MemorySearchHit> = list
                 .iter()
                 .filter(|e| room.is_none_or(|r| e.room == r))
-                .filter(|e| e.content.to_lowercase().contains(&q) || e.room.to_lowercase().contains(&q))
+                .filter(|e| {
+                    e.content.to_lowercase().contains(&q) || e.room.to_lowercase().contains(&q)
+                })
                 .map(|e| MemorySearchHit {
                     entry: e.clone(),
                     score: 1.0,
@@ -341,7 +339,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn scenario_tainted_remember_blocked_by_ask_gate_and_pure_remember_emits_undoable_event() {
+    async fn scenario_tainted_remember_blocked_by_ask_gate_and_pure_remember_emits_undoable_event()
+    {
         let store = Arc::new(InMemoryPalaceStore::default());
         let gate = AskGate::new();
         let events = Arc::new(Mutex::new(Vec::<RunEvent>::new()));
@@ -393,7 +392,11 @@ mod tests {
         deny_task.await.expect("join deny task");
         assert!(denied.is_err(), "Denied tainted remember must fail");
         assert!(
-            store.list("palace-work", None, None, 10).await.unwrap().is_empty(),
+            store
+                .list("palace-work", None, None, 10)
+                .await
+                .unwrap()
+                .is_empty(),
             "Denied tainted remember must NEVER write to MemoryStore"
         );
 
@@ -418,7 +421,10 @@ mod tests {
             },
         )
         .await;
-        assert!(ro_err.is_err(), "Read-only mounted palace must reject writes");
+        assert!(
+            ro_err.is_err(),
+            "Read-only mounted palace must reject writes"
+        );
 
         // 3. Pure untainted turn -> writes directly, strips forged tags, emits MemoryRemembered, undo deletes it
         let pure_res = execute_remember_tool(
@@ -464,7 +470,11 @@ mod tests {
             .delete(&pure_res.entry.palace_id, &pure_res.entry.id)
             .await
             .unwrap());
-        assert!(store.list("palace-work", None, None, 10).await.unwrap().is_empty());
+        assert!(store
+            .list("palace-work", None, None, 10)
+            .await
+            .unwrap()
+            .is_empty());
     }
 
     #[tokio::test]
@@ -475,18 +485,16 @@ mod tests {
 
         // Put a secret in unmounted Palace B
         store
-            .save(
-                &MemoryEntry {
-                    id: "secret-b".to_string(),
-                    palace_id: "palace-b".to_string(),
-                    room: "general".to_string(),
-                    content: "Palace B confidential deployment token".to_string(),
-                    source: MemorySource::ExplicitUser,
-                    conversation_id: Some("conv-b".to_string()),
-                    message_id: None,
-                    created_at: "2026-12-01T00:00:00Z".to_string(),
-                },
-            )
+            .save(&MemoryEntry {
+                id: "secret-b".to_string(),
+                palace_id: "palace-b".to_string(),
+                room: "general".to_string(),
+                content: "Palace B confidential deployment token".to_string(),
+                source: MemorySource::ExplicitUser,
+                conversation_id: Some("conv-b".to_string()),
+                message_id: None,
+                created_at: "2026-12-01T00:00:00Z".to_string(),
+            })
             .await
             .unwrap();
 
@@ -620,8 +628,15 @@ mod tests {
         )
         .await;
         deny_task.await.expect("join deny task");
-        assert!(denied.is_err(), "overlapping remember must be blocked when denied");
-        assert!(store.list("palace-sec", None, None, 10).await.unwrap().is_empty());
+        assert!(
+            denied.is_err(),
+            "overlapping remember must be blocked when denied"
+        );
+        assert!(store
+            .list("palace-sec", None, None, 10)
+            .await
+            .unwrap()
+            .is_empty());
 
         // 2. Overlap with <untrusted_project_context> -> AskGate!
         let gate_approve = Arc::clone(&gate);

@@ -3,9 +3,7 @@ use tokio::sync::watch;
 use uuid::Uuid;
 
 use crate::guard::{AskGate, AskOutcome};
-use kernel::{
-    AppResult, AskRequest, AskKind, EventSink, RiskCategory, RuleLayer,
-};
+use kernel::{AppResult, AskKind, AskRequest, EventSink, RiskCategory, RuleLayer};
 
 /// Fingerprint challenge presented to the user via `AskGate(AskKind::TrustHost)`
 /// before writing a first-time SSH host key to `known_hosts` (Section 6.2 & 6.8 / S-07).

@@ -79,17 +79,22 @@ fn r10_user_rules_only_support_ask_or_deny_and_enforce_scoped_policy() {
     assert_eq!(denied.matched_rule, "custom_block_prod_env");
 
     // Does not trigger on out-of-scope host
-    assert!(
-        assess_ssh_command_with_policy("staging-01", "cat /srv/secrets/app.env", false, &policy)
-            .is_none()
-    );
+    assert!(assess_ssh_command_with_policy(
+        "staging-01",
+        "cat /srv/secrets/app.env",
+        false,
+        &policy
+    )
+    .is_none());
 }
 
 #[test]
 fn r10_fixes_cjk_submit_substring_false_positives_while_catching_real_submits() {
     // Non-hit cases (false positives that previously fired):
     let passive = assess_browser_actions(
-        &[BrowserAction::Snapshot { max_chars: Some(2000) }],
+        &[BrowserAction::Snapshot {
+            max_chars: Some(2000),
+        }],
         Some("https://git.example.com/repo"),
         Some("最近提交记录：修复登录问题；发布时间 2026-12-01，已发布 v2.0 版本。"),
     );

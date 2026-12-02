@@ -4,12 +4,12 @@
 use std::fs;
 use std::sync::Arc;
 
+use app::Command;
 use app::{AppContext, SecretBackendMode};
 use core::guard::AskGate;
 use core::run::hooks::{run_pre_commit_hooks, HookExecutionContext};
 use core::tools::{authorize_workspace_write, WorkspaceToolContext};
 use kernel::{AppError, AppResult, Conversation, EventSink, PermissionMode, RunEvent};
-use app::Command;
 use serde_json::{json, Value};
 use store::SqliteStore;
 use tokio::sync::watch;
@@ -45,7 +45,8 @@ fn plan_mode_write_and_commit_are_refused_identically_by_app_and_core() {
                     Command::CreateConversation {
                         title: None,
                         active_model: None,
-                        skill_id: None, workspace_root: None,
+                        skill_id: None,
+                        workspace_root: None,
                     },
                     ctx.broadcast_sink(),
                 )
@@ -145,7 +146,11 @@ fn git(dir: &std::path::Path, args: &[&str]) {
         .env("GIT_TERMINAL_PROMPT", "0")
         .output()
         .expect("run git");
-    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
 /// WS-01: rollback and single-file revert rewrite working-tree files, so Plan refuses them with the
@@ -166,32 +171,70 @@ fn plan_mode_refuses_rollback_and_revert_and_both_wait_for_the_folder_write_lock
             fs::write(root.join("notes.txt"), "original\n").expect("seed file");
             git(&root, &["add", "-A"]);
             git(&root, &["commit", "-m", "seed"]);
-            let ctx = AppContext::open_with_secret_mode(&profile.path().join("workspace.db"), SecretBackendMode::File)
-                .expect("open real SQLite");
+            let ctx = AppContext::open_with_secret_mode(
+                &profile.path().join("workspace.db"),
+                SecretBackendMode::File,
+            )
+            .expect("open real SQLite");
             let created = ctx
                 .dispatch(
-                    Command::CreateConversation { title: None, active_model: None, skill_id: None, workspace_root: None },
+                    Command::CreateConversation {
+                        title: None,
+                        active_model: None,
+                        skill_id: None,
+                        workspace_root: None,
+                    },
                     ctx.broadcast_sink(),
                 )
                 .await
                 .expect("create conversation");
             let conv: Conversation = serde_json::from_value(created).expect("conversation");
-            call(&ctx, &conv.id, "bind_workspace", json!({"workspaceRoot": root})).await.expect("bind folder");
-            call(&ctx, &conv.id, "set_conversation_permission", json!({"mode": "collaborate"}))
-                .await
-                .expect("collaborate mode");
-            let checkpoint = call(&ctx, &conv.id, "create_checkpoint", json!({"label": "Turn 1"}))
-                .await
-                .expect("checkpoint");
-            let checkpoint_id = checkpoint["id"].as_str().expect("checkpoint id").to_string();
+            call(
+                &ctx,
+                &conv.id,
+                "bind_workspace",
+                json!({"workspaceRoot": root}),
+            )
+            .await
+            .expect("bind folder");
+            call(
+                &ctx,
+                &conv.id,
+                "set_conversation_permission",
+                json!({"mode": "collaborate"}),
+            )
+            .await
+            .expect("collaborate mode");
+            let checkpoint = call(
+                &ctx,
+                &conv.id,
+                "create_checkpoint",
+                json!({"label": "Turn 1"}),
+            )
+            .await
+            .expect("checkpoint");
+            let checkpoint_id = checkpoint["id"]
+                .as_str()
+                .expect("checkpoint id")
+                .to_string();
             fs::write(root.join("notes.txt"), "edited after the checkpoint\n").expect("edit");
 
-            call(&ctx, &conv.id, "set_conversation_permission", json!({"mode": "plan"}))
-                .await
-                .expect("plan mode");
-            let rollback = call(&ctx, &conv.id, "rollback_checkpoint", json!({"checkpointId": checkpoint_id}))
-                .await
-                .expect_err("Plan refuses rollback");
+            call(
+                &ctx,
+                &conv.id,
+                "set_conversation_permission",
+                json!({"mode": "plan"}),
+            )
+            .await
+            .expect("plan mode");
+            let rollback = call(
+                &ctx,
+                &conv.id,
+                "rollback_checkpoint",
+                json!({"checkpointId": checkpoint_id}),
+            )
+            .await
+            .expect_err("Plan refuses rollback");
             let revert = call(
                 &ctx,
                 &conv.id,
@@ -202,30 +245,56 @@ fn plan_mode_refuses_rollback_and_revert_and_both_wait_for_the_folder_write_lock
             .expect_err("Plan refuses single-file revert");
             assert_eq!(rollback.code(), "PRM-010", "rollback: {rollback}");
             assert_eq!(revert.code(), "PRM-010", "revert: {revert}");
-            assert_eq!(fs::read_to_string(root.join("notes.txt")).unwrap(), "edited after the checkpoint\n");
+            assert_eq!(
+                fs::read_to_string(root.join("notes.txt")).unwrap(),
+                "edited after the checkpoint\n"
+            );
 
-            call(&ctx, &conv.id, "set_conversation_permission", json!({"mode": "collaborate"}))
-                .await
-                .expect("collaborate mode again");
+            call(
+                &ctx,
+                &conv.id,
+                "set_conversation_permission",
+                json!({"mode": "collaborate"}),
+            )
+            .await
+            .expect("collaborate mode again");
             let bound = ctx.store.get_conversation(&conv.id).expect("conversation");
             let key = core::run::concurrency::workspace_write_lock_key(
                 bound.workspace_root.as_deref().expect("bound folder"),
             );
             for (name, args) in [
-                ("revert_checkpoint_file", json!({"checkpointId": checkpoint_id, "filePath": "notes.txt"})),
-                ("rollback_checkpoint", json!({"checkpointId": checkpoint_id})),
+                (
+                    "revert_checkpoint_file",
+                    json!({"checkpointId": checkpoint_id, "filePath": "notes.txt"}),
+                ),
+                (
+                    "rollback_checkpoint",
+                    json!({"checkpointId": checkpoint_id}),
+                ),
             ] {
-                fs::write(root.join("notes.txt"), "edited after the checkpoint\n").expect("edit again");
+                fs::write(root.join("notes.txt"), "edited after the checkpoint\n")
+                    .expect("edit again");
                 let held = ctx.runner.resource_locks().lock_key(&key).await;
                 let mut restore = std::pin::pin!(call(&ctx, &conv.id, name, args));
                 assert!(
-                    tokio::time::timeout(std::time::Duration::from_millis(300), &mut restore).await.is_err(),
+                    tokio::time::timeout(std::time::Duration::from_millis(300), &mut restore)
+                        .await
+                        .is_err(),
                     "{name} must wait while another writer holds the folder write lock"
                 );
-                assert_eq!(fs::read_to_string(root.join("notes.txt")).unwrap(), "edited after the checkpoint\n");
+                assert_eq!(
+                    fs::read_to_string(root.join("notes.txt")).unwrap(),
+                    "edited after the checkpoint\n"
+                );
                 drop(held);
-                restore.await.unwrap_or_else(|err| panic!("{name} after the lock is released: {err}"));
-                assert_eq!(fs::read_to_string(root.join("notes.txt")).unwrap(), "original\n", "{name}");
+                restore
+                    .await
+                    .unwrap_or_else(|err| panic!("{name} after the lock is released: {err}"));
+                assert_eq!(
+                    fs::read_to_string(root.join("notes.txt")).unwrap(),
+                    "original\n",
+                    "{name}"
+                );
             }
         });
 }

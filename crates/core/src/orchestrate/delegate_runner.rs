@@ -19,8 +19,8 @@ use kernel::{AppResult, EventSink, RunPhase, Store};
 
 use crate::run::delegate_port::{DelegateExecutionRequest, DelegateExecutor};
 use crate::run::events::RunTraceRecorder;
-use crate::run::runner::RunEngine;
 use crate::run::role_resolution::resolve_agent_role;
+use crate::run::runner::RunEngine;
 use crate::run::sub_run::{SubRunOutcome, SubRunSpec};
 use crate::run::sub_run_worktree::{apply_worktree_merge_outcome, OwnedWorktreeHandle};
 use crate::tools::delegate::{
@@ -87,7 +87,11 @@ pub fn collect_verified_evidence(
         push_candidate(r);
     }
     for token in text.split(|c: char| {
-        c.is_whitespace() || matches!(c, '"' | '\'' | ',' | ')' | '(' | '[' | ']' | '{' | '}' | ';')
+        c.is_whitespace()
+            || matches!(
+                c,
+                '"' | '\'' | ',' | ')' | '(' | '[' | ']' | '{' | '}' | ';'
+            )
     }) {
         push_candidate(token);
     }
@@ -585,9 +589,8 @@ Reply with ONLY one JSON object matching: {{\"passed\": true|false, \"criteria\"
                     cancel_rx: req.cancel_rx.clone(),
                 };
                 // R2: Let Verifier inspect the worker's isolated worktree while parent HEAD stays untouched.
-                let verifier_wt_override = pending_wt
-                    .as_ref()
-                    .map(|h| h.worktree_path().to_path_buf());
+                let verifier_wt_override =
+                    pending_wt.as_ref().map(|h| h.worktree_path().to_path_buf());
                 let v_res = match verifier_wt_override {
                     Some(wt_path) => {
                         self.sub_runner

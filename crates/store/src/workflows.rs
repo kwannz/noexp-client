@@ -106,17 +106,34 @@ fn row_to_workflow_state(row: &Row<'_>) -> rusqlite::Result<WorkflowState> {
     let cmds_raw: String = row.get(6)?;
     let verification_raw: String = row.get(8)?;
     let open_questions_raw: String = row.get(9)?;
-    let steps: Vec<WorkflowPlanStep> = decode_or(&steps_raw, "workflow_states.steps_json", Vec::new);
+    let steps: Vec<WorkflowPlanStep> =
+        decode_or(&steps_raw, "workflow_states.steps_json", Vec::new);
     Ok(WorkflowState {
         conversation_id: row.get(0)?,
         stage: parse_workflow_stage(&stage_raw),
         summary: row.get(2)?,
         steps,
-        verification: decode_or(&verification_raw, "workflow_states.verification_json", Vec::new),
-        open_questions: decode_or(&open_questions_raw, "workflow_states.open_questions_json", Vec::new),
-        grounding_warnings: decode_or(&warnings_raw, "workflow_states.grounding_warnings_json", Vec::new),
+        verification: decode_or(
+            &verification_raw,
+            "workflow_states.verification_json",
+            Vec::new,
+        ),
+        open_questions: decode_or(
+            &open_questions_raw,
+            "workflow_states.open_questions_json",
+            Vec::new,
+        ),
+        grounding_warnings: decode_or(
+            &warnings_raw,
+            "workflow_states.grounding_warnings_json",
+            Vec::new,
+        ),
         read_files: decode_or(&read_raw, "workflow_states.read_files_json", Vec::new),
-        verified_commands: decode_or(&cmds_raw, "workflow_states.verified_commands_json", Vec::new),
+        verified_commands: decode_or(
+            &cmds_raw,
+            "workflow_states.verified_commands_json",
+            Vec::new,
+        ),
         updated_at: row.get(7)?,
     })
 }

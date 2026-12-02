@@ -13,8 +13,8 @@ use uuid::Uuid;
 
 use core::context::recall::{sanitize_memory_content, DEFAULT_MEMORY_ROOM};
 use kernel::{
-    AppError, AppResult, EventSink, RunEvent, MemoryBackendKind, MemoryEntry,
-    MemoryRememberedPayload, MemorySearchHit, MemorySource, MemoryStore, PalaceConfig,
+    AppError, AppResult, EventSink, MemoryBackendKind, MemoryEntry, MemoryRememberedPayload,
+    MemorySearchHit, MemorySource, MemoryStore, PalaceConfig, RunEvent,
 };
 use net::{QdrantMemoryStore, QdrantPalaceEndpoint};
 use store::{EmbeddedSqliteMemoryStore, PalaceSecretStore, SqliteStore};
@@ -188,7 +188,11 @@ impl RoutedMemoryStore {
         Ok(saved)
     }
 
-    pub async fn import_palace(&self, palace_id: &str, entries: &[MemoryEntry]) -> AppResult<usize> {
+    pub async fn import_palace(
+        &self,
+        palace_id: &str,
+        entries: &[MemoryEntry],
+    ) -> AppResult<usize> {
         let cfg = self.store.get_palace(palace_id)?;
         if entries.is_empty() {
             return Ok(0);
@@ -264,14 +268,10 @@ impl MemoryStore for RoutedMemoryStore {
         Box::pin(async move {
             match self.backend_for(palace_id)? {
                 MemoryBackendKind::EmbeddedSqlite => {
-                    self.embedded
-                        .search(palace_id, query, room, limit)
-                        .await
+                    self.embedded.search(palace_id, query, room, limit).await
                 }
                 MemoryBackendKind::Qdrant => {
-                    self.qdrant
-                        .search(palace_id, query, room, limit)
-                        .await
+                    self.qdrant.search(palace_id, query, room, limit).await
                 }
             }
         })
@@ -314,7 +314,9 @@ impl MemoryStore for RoutedMemoryStore {
     {
         Box::pin(async move {
             match self.backend_for(palace_id)? {
-                MemoryBackendKind::EmbeddedSqlite => self.embedded.delete(palace_id, entry_id).await,
+                MemoryBackendKind::EmbeddedSqlite => {
+                    self.embedded.delete(palace_id, entry_id).await
+                }
                 MemoryBackendKind::Qdrant => self.qdrant.delete(palace_id, entry_id).await,
             }
         })

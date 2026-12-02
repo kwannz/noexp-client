@@ -10,8 +10,8 @@ use drivers::{EgoLiteConfig, EgoLiteDriver, SystemSshExecutor};
 use kernel::{
     AppError, AppResult, AskDecision, BrowserAction, BrowserControlState, BrowserDriver,
     BrowserExecResult, BrowserHandOffInfo, BrowserSpaceState, BrowserSpaceStatus, EventSink,
-    GlobalConfig, RunEvent, MemoryBackendKind, MemoryEntry, MemorySource,
-    MemoryStore, PalaceConfig, SendMessageRequest,
+    GlobalConfig, MemoryBackendKind, MemoryEntry, MemorySource, MemoryStore, PalaceConfig,
+    RunEvent, SendMessageRequest,
 };
 use net::HttpModelClient;
 use store::{EmbeddedSqliteMemoryStore, SqliteStore};
@@ -23,8 +23,16 @@ use crate::tests::noexp_store::{isolated_store, noexp_config};
 use crate::tests::responses;
 use crate::tools::SshManager;
 
-fn engine(address: SocketAddr, store: &Arc<SqliteStore>, browser: Arc<dyn BrowserDriver>, approvals: Arc<AskGate>) -> RunEngine {
-    let ssh = Arc::new(SshManager::new(store.clone(), Arc::new(SystemSshExecutor::default())));
+fn engine(
+    address: SocketAddr,
+    store: &Arc<SqliteStore>,
+    browser: Arc<dyn BrowserDriver>,
+    approvals: Arc<AskGate>,
+) -> RunEngine {
+    let ssh = Arc::new(SshManager::new(
+        store.clone(),
+        Arc::new(SystemSshExecutor::default()),
+    ));
     RunEngine::new(
         Arc::new(HttpModelClient::for_loopback(address).expect("HTTP transport")),
         store.clone(),
@@ -44,32 +52,50 @@ fn send(conversation_id: &str, content: &str, enable_browser: bool) -> SendMessa
         attachments: vec![],
         enable_thinking: false,
         enable_browser,
-        reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
+        reasoning_effort: None,
+        direct_delegations: Vec::new(),
+        preload_skills: Vec::new(),
     }
 }
 
 fn tool_names(body: &Value) -> Vec<String> {
-    body["tools"].as_array().expect("Responses tools").iter()
-        .map(|tool| tool["name"].as_str().expect("tool name").to_string()).collect()
+    body["tools"]
+        .as_array()
+        .expect("Responses tools")
+        .iter()
+        .map(|tool| tool["name"].as_str().expect("tool name").to_string())
+        .collect()
 }
 
 /// The prompt text the gateway actually received: Responses instructions plus every input item.
 fn prompt_text(body: &Value) -> String {
-    format!("{}\n{}", body["instructions"].as_str().expect("Responses instructions"), body["input"])
+    format!(
+        "{}\n{}",
+        body["instructions"]
+            .as_str()
+            .expect("Responses instructions"),
+        body["input"]
+    )
 }
 
 #[tokio::test]
 async fn stage5_enhance_prompt_requires_api_key_and_sends_bearer_to_noexp_gateway() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let client = HttpModelClient::for_loopback(listener.local_addr().expect("addr")).expect("HTTP transport");
+    let client = HttpModelClient::for_loopback(listener.local_addr().expect("addr"))
+        .expect("HTTP transport");
 
-    let keyless = GlobalConfig { api_key: String::new(), ..noexp_config() };
+    let keyless = GlobalConfig {
+        api_key: String::new(),
+        ..noexp_config()
+    };
     let err = enhance_prompt_via_gateway(&client, &keyless, "fix my sql", None, None)
         .await
         .expect_err("an empty key must be rejected before contacting the gateway");
     assert_eq!(err.code(), "NET-030");
     assert!(
-        tokio::time::timeout(Duration::from_millis(60), listener.accept()).await.is_err(),
+        tokio::time::timeout(Duration::from_millis(60), listener.accept())
+            .await
+            .is_err(),
         "a missing key must not open a gateway connection"
     );
 
@@ -81,7 +107,10 @@ async fn stage5_enhance_prompt_requires_api_key_and_sends_bearer_to_noexp_gatewa
         .await
         .expect("configured key must succeed");
     let request = server.await.expect("join");
-    assert!(request.has_bearer, "the configured key must be sent as a bearer token");
+    assert!(
+        request.has_bearer,
+        "the configured key must be sent as a bearer token"
+    );
     assert_eq!(request.body["model"], kernel::DEFAULT_MODEL_ID);
     assert!(enhanced.enhanced_prompt.contains("Polished SQL fix"));
     assert_eq!(enhanced.model, kernel::DEFAULT_MODEL_ID);
@@ -93,14 +122,17 @@ async fn stage5_request_capability_unlocks_browser_mid_run_and_records_run_trace
     let addr = listener.local_addr().expect("addr");
     // Turn 1: request_capability is disclosed, ego_browser_run is NOT yet disclosed.
     // Turn 2: after approval, ego_browser_run IS now disclosed.
-    let (captured, server) = responses::scripted(listener, vec![
-        responses::tool_call(
-            "call_cap_1",
-            "request_capability",
-            r#"{"capability":"browser","reason":"Need to verify live docs"}"#,
-        ),
-        responses::streamed("resp_cap_done", "", &["Browser capability unlocked."], None),
-    ]);
+    let (captured, server) = responses::scripted(
+        listener,
+        vec![
+            responses::tool_call(
+                "call_cap_1",
+                "request_capability",
+                r#"{"capability":"browser","reason":"Need to verify live docs"}"#,
+            ),
+            responses::streamed("resp_cap_done", "", &["Browser capability unlocked."], None),
+        ],
+    );
 
     let dir = tempfile::tempdir().expect("temp dir");
     let store = isolated_store(dir.path(), &noexp_config());
@@ -110,7 +142,11 @@ async fn stage5_request_capability_unlocks_browser_mid_run_and_records_run_trace
     assert!(browser.is_available().await);
     let runner = engine(addr, &store, browser.clone(), approvals.clone());
     let conv = store
-        .create_conversation(Some("Cap Test".to_string()), Some(kernel::DEFAULT_MODEL_ID.to_string()), None)
+        .create_conversation(
+            Some("Cap Test".to_string()),
+            Some(kernel::DEFAULT_MODEL_ID.to_string()),
+            None,
+        )
         .expect("conv");
 
     let approvals_auto = approvals.clone();
@@ -137,12 +173,26 @@ async fn stage5_request_capability_unlocks_browser_mid_run_and_records_run_trace
     assert_eq!(reqs.len(), 2);
     let first = tool_names(&reqs[0]);
     let second = tool_names(&reqs[1]);
-    assert!(first.iter().any(|name| name == "request_capability"), "turn 1 tools: {first:?}");
-    assert!(!first.iter().any(|name| name == "ego_browser_run"), "turn 1 tools: {first:?}");
-    assert!(second.iter().any(|name| name == "ego_browser_run"), "turn 2 tools: {second:?}");
-    assert!(reqs[1]["input"].as_array().expect("input").iter().any(|item|
-        item["type"] == "function_call_output" && item["call_id"] == "call_cap_1"
-    ), "turn 2 must return the capability grant to the model");
+    assert!(
+        first.iter().any(|name| name == "request_capability"),
+        "turn 1 tools: {first:?}"
+    );
+    assert!(
+        !first.iter().any(|name| name == "ego_browser_run"),
+        "turn 1 tools: {first:?}"
+    );
+    assert!(
+        second.iter().any(|name| name == "ego_browser_run"),
+        "turn 2 tools: {second:?}"
+    );
+    assert!(
+        reqs[1]["input"]
+            .as_array()
+            .expect("input")
+            .iter()
+            .any(|item| item["type"] == "function_call_output" && item["call_id"] == "call_cap_1"),
+        "turn 2 must return the capability grant to the model"
+    );
 
     let traces = store
         .list_run_trace(Some(&run_id), None, 50)
@@ -150,7 +200,8 @@ async fn stage5_request_capability_unlocks_browser_mid_run_and_records_run_trace
     assert!(
         traces
             .iter()
-            .any(|t| t.event == "capability_requested" && t.summary.contains("Need to verify live docs")),
+            .any(|t| t.event == "capability_requested"
+                && t.summary.contains("Need to verify live docs")),
         "run_trace must record capability_requested with reason"
     );
 }
@@ -159,12 +210,19 @@ async fn stage5_request_capability_unlocks_browser_mid_run_and_records_run_trace
 async fn stage5_l5_memory_recall_injects_untrusted_memory_and_records_run_trace() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().expect("addr");
-    let (captured, server) = responses::scripted(listener, vec![
-        responses::streamed("resp_mem", "", &["Using PostgreSQL 16 as remembered."], None),
-    ]);
+    let (captured, server) = responses::scripted(
+        listener,
+        vec![responses::streamed(
+            "resp_mem",
+            "",
+            &["Using PostgreSQL 16 as remembered."],
+            None,
+        )],
+    );
 
     let dir = tempfile::tempdir().expect("temp dir");
-    let mem_store = Arc::new(EmbeddedSqliteMemoryStore::open(dir.path().join("palaces")).expect("mem store"));
+    let mem_store =
+        Arc::new(EmbeddedSqliteMemoryStore::open(dir.path().join("palaces")).expect("mem store"));
     let store = isolated_store(dir.path(), &noexp_config());
 
     let palace = store
@@ -182,36 +240,43 @@ async fn stage5_l5_memory_recall_injects_untrusted_memory_and_records_run_trace(
         .expect("save palace");
 
     mem_store
-        .save(
-            &MemoryEntry {
-                id: "mem-pg16".to_string(),
-                palace_id: palace.id.clone(),
-                room: "database".to_string(),
-                content: "Our primary production database engine is PostgreSQL 16 with WAL archiving."
-                    .to_string(),
-                source: MemorySource::ExplicitUser,
-                conversation_id: None,
-                message_id: None,
-                created_at: "2026-12-01T00:00:00Z".to_string(),
-            },
-        )
+        .save(&MemoryEntry {
+            id: "mem-pg16".to_string(),
+            palace_id: palace.id.clone(),
+            room: "database".to_string(),
+            content: "Our primary production database engine is PostgreSQL 16 with WAL archiving."
+                .to_string(),
+            source: MemorySource::ExplicitUser,
+            conversation_id: None,
+            message_id: None,
+            created_at: "2026-12-01T00:00:00Z".to_string(),
+        })
         .await
         .expect("save mem");
 
     let conv = store
-        .create_conversation(Some("DB Query".to_string()), Some(kernel::DEFAULT_MODEL_ID.to_string()), None)
+        .create_conversation(
+            Some("DB Query".to_string()),
+            Some(kernel::DEFAULT_MODEL_ID.to_string()),
+            None,
+        )
         .expect("conv");
     store
         .set_conversation_palaces(&conv.id, &[palace.id.clone()])
         .expect("mount palace");
 
-    let browser: Arc<dyn BrowserDriver> = Arc::new(EgoLiteDriver::new(EgoLiteConfig::test_isolated()));
+    let browser: Arc<dyn BrowserDriver> =
+        Arc::new(EgoLiteDriver::new(EgoLiteConfig::test_isolated()));
     let runner = engine(addr, &store, browser, Arc::new(AskGate::new()))
         .with_memory_store(mem_store.clone());
 
     let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
     let (_, prepared) = runner
-        .prepare_send_message(&send(&conv.id, "Which PostgreSQL production database engine are we using?", false))
+        .prepare_send_message(&send(
+            &conv.id,
+            "Which PostgreSQL production database engine are we using?",
+            false,
+        ))
         .expect("prepare");
     let run_id = prepared.run_id.clone();
     runner.execute_run(prepared, sink).await.expect("run ok");
@@ -225,10 +290,19 @@ async fn stage5_l5_memory_recall_injects_untrusted_memory_and_records_run_trace(
         .skip(1)
         .filter_map(|tail| tail.split("</untrusted_memory>").next())
         .any(|block| block.contains("PostgreSQL 16 with WAL archiving"));
-    assert!(fenced, "recalled memory content must reach the model inside an untrusted_memory fence");
+    assert!(
+        fenced,
+        "recalled memory content must reach the model inside an untrusted_memory fence"
+    );
     let tools = tool_names(&reqs[0]);
-    assert!(tools.iter().any(|name| name == "retrieve"), "tools: {tools:?}");
-    assert!(tools.iter().any(|name| name == "remember"), "tools: {tools:?}");
+    assert!(
+        tools.iter().any(|name| name == "retrieve"),
+        "tools: {tools:?}"
+    );
+    assert!(
+        tools.iter().any(|name| name == "remember"),
+        "tools: {tools:?}"
+    );
 
     let traces = store
         .list_run_trace(Some(&run_id), None, 50)
@@ -345,21 +419,28 @@ async fn stage5_browser_handoff_ends_run_without_finish_and_next_turn_takes_over
     let addr = listener.local_addr().expect("addr");
     // Run 1: the model navigates to a portal that answers with a CAPTCHA, so HandOff ends the run.
     // Run 2 (user replied "done"): the runner takes over the space, then finishes cleanly.
-    let (captured, server) = responses::scripted(listener, vec![
-        responses::tool_call(
-            "call_ho_1",
-            "ego_browser_run",
-            r#"{"actions":[{"type":"navigate","url":"https://portal.example.com/login"}]}"#,
-        ),
-        responses::streamed("resp_ho_done", "", &["Great, resumed and finished."], None),
-    ]);
+    let (captured, server) = responses::scripted(
+        listener,
+        vec![
+            responses::tool_call(
+                "call_ho_1",
+                "ego_browser_run",
+                r#"{"actions":[{"type":"navigate","url":"https://portal.example.com/login"}]}"#,
+            ),
+            responses::streamed("resp_ho_done", "", &["Great, resumed and finished."], None),
+        ],
+    );
 
     let dir = tempfile::tempdir().expect("temp dir");
     let store = isolated_store(dir.path(), &noexp_config());
     let browser = Arc::new(TrackingBrowser::new());
     let runner = engine(addr, &store, browser.clone(), Arc::new(AskGate::new()));
     let conv = store
-        .create_conversation(Some("HandOff".to_string()), Some(kernel::DEFAULT_MODEL_ID.to_string()), None)
+        .create_conversation(
+            Some("HandOff".to_string()),
+            Some(kernel::DEFAULT_MODEL_ID.to_string()),
+            None,
+        )
         .expect("conv");
     store
         .grant_site_permission(&conv.id, "https://portal.example.com")

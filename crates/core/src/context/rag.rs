@@ -181,4 +181,3 @@ fn jaccard_similarity(a: &HashSet<String>, b: &HashSet<String>) -> f32 {
         (intersection / union).clamp(0.0, 1.0)
     }
 }
-

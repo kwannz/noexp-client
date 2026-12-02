@@ -770,3 +770,45 @@ test("[PALACE-KEY-01] crate-deps lets only the single secret store and the palac
     await rm(tmp, { recursive: true, force: true });
   }
 });
+
+test("[LINT-FMT-01] check rule 17 runs cargo fmt --check on a real cargo project, names unformatted files, and fails when cargo cannot run", async () => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), "noexp-check-rustfmt-"));
+  const noTools = await mkdtemp(path.join(os.tmpdir(), "noexp-check-rustfmt-path-"));
+  try {
+    await mkdir(path.join(tmp, "src"), { recursive: true });
+    await writeFile(
+      path.join(tmp, "Cargo.toml"),
+      '[package]\nname = "fmt_fixture"\nversion = "0.1.0"\nedition = "2021"\n\n[workspace]\n',
+    );
+    const libPath = path.join(tmp, "src", "lib.rs");
+
+    // (a) formatted source: no finding, CLI exits 0.
+    await writeFile(libPath, "pub fn add(a: u8, b: u8) -> u8 {\n    a + b\n}\n");
+    const clean = await runAllChecks(tmp);
+    assert.equal(clean.checks.rustfmt.severity, "error");
+    assert.deepEqual(clean.checks.rustfmt.findings, []);
+    await execFileAsync(process.execPath, [scriptPath], { cwd: tmp });
+
+    // (b) several statements packed on one line: blocked, naming the file.
+    await writeFile(libPath, "pub fn add(a: u8, b: u8) -> u8 { let c = a; let d = b; c + d }\n");
+    const packed = await runAllChecks(tmp);
+    assert.deepEqual(
+      packed.checks.rustfmt.findings.map((f) => [f.rule, f.file]),
+      [["rustfmt", "src/lib.rs"]],
+    );
+    assert.match(packed.checks.rustfmt.findings[0].message, /cargo fmt --all/);
+    await assert.rejects(
+      execFileAsync(process.execPath, [scriptPath], { cwd: tmp }),
+      (error) => error.code === 1 && /src\/lib\.rs:1 +not formatted with rustfmt/.test(error.stdout),
+    );
+
+    // (c) cargo not on PATH: the gate fails loudly instead of passing unchecked.
+    await assert.rejects(
+      execFileAsync(process.execPath, [scriptPath], { cwd: tmp, env: { ...process.env, PATH: noTools } }),
+      (error) => error.code === 1 && /cargo fmt could not run: `cargo` was not found on PATH/.test(error.stdout),
+    );
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+    await rm(noTools, { recursive: true, force: true });
+  }
+});

@@ -31,7 +31,9 @@ pub fn home_dir() -> Option<PathBuf> {
 
 fn home_dir_from(values: [Option<OsString>; 2]) -> Option<PathBuf> {
     values.into_iter().flatten().find_map(|raw| {
-        let path = raw.to_str().map_or_else(|| PathBuf::from(&raw), |text| PathBuf::from(text.trim()));
+        let path = raw
+            .to_str()
+            .map_or_else(|| PathBuf::from(&raw), |text| PathBuf::from(text.trim()));
         (!path.as_os_str().is_empty()).then_some(path)
     })
 }
@@ -43,9 +45,18 @@ mod tests {
     #[test]
     fn home_dir_prefers_home_then_userprofile_and_skips_blank_values() {
         let v = |s: &str| Some(OsString::from(s));
-        assert_eq!(home_dir_from([v(" /home/a "), v(r"C:\Users\b")]), Some(PathBuf::from("/home/a")));
-        assert_eq!(home_dir_from([None, v(r" C:\Users\b ")]), Some(PathBuf::from(r"C:\Users\b")));
-        assert_eq!(home_dir_from([v("  "), v(r"C:\Users\b")]), Some(PathBuf::from(r"C:\Users\b")));
+        assert_eq!(
+            home_dir_from([v(" /home/a "), v(r"C:\Users\b")]),
+            Some(PathBuf::from("/home/a"))
+        );
+        assert_eq!(
+            home_dir_from([None, v(r" C:\Users\b ")]),
+            Some(PathBuf::from(r"C:\Users\b"))
+        );
+        assert_eq!(
+            home_dir_from([v("  "), v(r"C:\Users\b")]),
+            Some(PathBuf::from(r"C:\Users\b"))
+        );
         assert_eq!(home_dir_from([v(""), None]), None);
     }
 }

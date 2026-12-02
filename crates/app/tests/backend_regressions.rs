@@ -19,18 +19,18 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-mod support;
 #[path = "../../../tests/support/responses.rs"]
 mod responses;
+mod support;
 
 use app::scheduler::execute_schedule_job_with_timeout;
 use app::AppContext;
 use kernel::{
-    AskDecision, AskRequest, AskKind, BackgroundTaskKind, BackgroundTaskStatus,
-    EventSink, GlobalConfig, RunDeltaPayload, RunDonePayload, RunErrorPayload,
-    RunEvent, AskResolvedPayload, PermissionMode, RiskCategory, ScheduleJob,
-    ScheduleTrigger, SendMessageRequest, TerminalExecRequest, TokenBudget, TokenUsage,
-    WorkflowPlanStep, WorkflowStage, WorkflowState, DEFAULT_MODEL_ID,
+    AskDecision, AskKind, AskRequest, AskResolvedPayload, BackgroundTaskKind, BackgroundTaskStatus,
+    EventSink, GlobalConfig, PermissionMode, RiskCategory, RunDeltaPayload, RunDonePayload,
+    RunErrorPayload, RunEvent, ScheduleJob, ScheduleTrigger, SendMessageRequest,
+    TerminalExecRequest, TokenBudget, TokenUsage, WorkflowPlanStep, WorkflowStage, WorkflowState,
+    DEFAULT_MODEL_ID,
 };
 use serde_json::{json, Value};
 use tempfile::tempdir;
@@ -39,7 +39,11 @@ use tokio::net::{TcpListener, TcpStream};
 
 /// Real application wired to the loopback Responses gateway, with the run policy this file exercises.
 fn application(data: &Path, listener: &TcpListener, strict_grounding: bool) -> Arc<AppContext> {
-    let ctx = support::context(data, listener.local_addr().expect("gateway address"), "temporary-test-value");
+    let ctx = support::context(
+        data,
+        listener.local_addr().expect("gateway address"),
+        "temporary-test-value",
+    );
     let mut cfg: GlobalConfig = ctx.store.get_config().expect("get config");
     cfg.default_permission_mode = PermissionMode::Yolo;
     cfg.strict_grounding = strict_grounding;
@@ -54,7 +58,10 @@ fn call(call_id: &str, name: &str, arguments: Value) -> Value {
 
 /// One completed Responses turn carrying optional assistant text followed by several function calls.
 fn turn(id: &str, text: Option<&str>, calls: Vec<Value>) -> String {
-    let mut output = text.map(|t| responses::message(t)[0].clone()).into_iter().collect::<Vec<_>>();
+    let mut output = text
+        .map(|t| responses::message(t)[0].clone())
+        .into_iter()
+        .collect::<Vec<_>>();
     output.extend(calls);
     responses::completed(id, Value::Array(output))
 }
@@ -82,17 +89,34 @@ async fn hold(mut socket: TcpStream, stop: &AtomicBool) {
 }
 
 fn tool_names(body: &Value) -> Vec<String> {
-    body["tools"].as_array().map(|tools| tools.iter()
-        .filter_map(|t| t["name"].as_str().map(str::to_string)).collect()).unwrap_or_default()
+    body["tools"]
+        .as_array()
+        .map(|tools| {
+            tools
+                .iter()
+                .filter_map(|t| t["name"].as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn item_text(item: &Value) -> String {
-    item["content"].as_array().map(|parts| parts.iter()
-        .filter_map(|p| p["text"].as_str()).collect::<Vec<_>>().join("")).unwrap_or_default()
+    item["content"]
+        .as_array()
+        .map(|parts| {
+            parts
+                .iter()
+                .filter_map(|p| p["text"].as_str())
+                .collect::<Vec<_>>()
+                .join("")
+        })
+        .unwrap_or_default()
 }
 
 fn tool_output<'a>(body: &'a Value, call_id: &str) -> Option<&'a str> {
-    body["input"].as_array()?.iter()
+    body["input"]
+        .as_array()?
+        .iter()
         .find(|i| i["type"] == "function_call_output" && i["call_id"] == call_id)
         .and_then(|i| i["output"].as_str())
 }
@@ -107,7 +131,9 @@ fn send(conversation_id: &str, content: &str) -> SendMessageRequest {
         attachments: Vec::new(),
         enable_thinking: false,
         enable_browser: false,
-        reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
+        reasoning_effort: None,
+        direct_delegations: Vec::new(),
+        preload_skills: Vec::new(),
     }
 }
 
@@ -198,7 +224,9 @@ fn workflow_save_aligns_plan_mode_verify_uses_ask_gate_and_unbound_terminal_pref
             .iter()
             .any(|c| c.contains("echo ask-gate-verified")));
         assert!(
-            !ctx.approval_gate.session_allowed_prefixes(&conv.id).is_empty(),
+            !ctx.approval_gate
+                .session_allowed_prefixes(&conv.id)
+                .is_empty(),
             "AllowSessionPrefix must record prefix under conversation_id"
         );
 
@@ -207,7 +235,9 @@ fn workflow_save_aligns_plan_mode_verify_uses_ask_gate_and_unbound_terminal_pref
             .await
             .expect("delete conv");
         assert!(
-            ctx.approval_gate.session_allowed_prefixes(&conv.id).is_empty(),
+            ctx.approval_gate
+                .session_allowed_prefixes(&conv.id)
+                .is_empty(),
             "delete_conversation must clear session allowed prefixes"
         );
 
@@ -292,7 +322,9 @@ fn scheduler_timeout_cancels_orphan_run_and_desktop_forwarder_delivers_scheduler
 
     rt.block_on(async {
         let data = tempdir().expect("data tempdir");
-        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind hanging gateway");
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind hanging gateway");
         let ctx = application(data.path(), &listener, false);
 
         // 1. Desktop background event forwarder delivers BackgroundTaskUpdated,
@@ -417,14 +449,10 @@ fn scheduler_timeout_cancels_orphan_run_and_desktop_forwarder_delivers_scheduler
             .expect("save schedule job");
 
         let started = Instant::now();
-        let rec = execute_schedule_job_with_timeout(
-            &ctx,
-            &job.id,
-            "manual",
-            Duration::from_millis(250),
-        )
-        .await
-        .expect("schedule timeout returns record");
+        let rec =
+            execute_schedule_job_with_timeout(&ctx, &job.id, "manual", Duration::from_millis(250))
+                .await
+                .expect("schedule timeout returns record");
         assert_eq!(rec.status, "timed_out");
         assert_eq!(rec.error_code.as_deref(), Some("SCH-011"));
         assert!(started.elapsed() < Duration::from_secs(2));
@@ -449,7 +477,11 @@ fn scheduler_timeout_cancels_orphan_run_and_desktop_forwarder_delivers_scheduler
             .expect("the timed-out run reached the gateway")
             .expect("hanging gateway task");
         assert!(
-            held["input"].as_array().expect("Responses input").iter().any(|i| item_text(i).contains("hang forever")),
+            held["input"]
+                .as_array()
+                .expect("Responses input")
+                .iter()
+                .any(|i| item_text(i).contains("hang forever")),
             "the held Responses stream must belong to the scheduled job's run"
         );
     });
@@ -794,21 +826,31 @@ fn loop_limit_wrap_up_audits_grounding_and_emits_warnings() {
         // Trigger LoopGuard repeat-signature limit by emitting 3 identical tool calls in one turn,
         // then return an unverified "All tests passed!" wrap-up reply.
         let read = || json!({"path":"note.txt"});
-        let turn1 = turn("resp_repeat", None, vec![
-            call("rep_1", "workspace_read_file", read()),
-            call("rep_2", "workspace_read_file", read()),
-            call("rep_3", "workspace_read_file", read()),
-            call("rep_4", "workspace_read_file", read()),
-        ]);
+        let turn1 = turn(
+            "resp_repeat",
+            None,
+            vec![
+                call("rep_1", "workspace_read_file", read()),
+                call("rep_2", "workspace_read_file", read()),
+                call("rep_3", "workspace_read_file", read()),
+                call("rep_4", "workspace_read_file", read()),
+            ],
+        );
         let wrap_up = text_turn("resp_wrap_up", "Limit reached. All tests passed!");
 
         let data = tempdir().expect("data tempdir");
-        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind scripted gateway");
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind scripted gateway");
         let ctx = application(data.path(), &listener, false);
         let (_reqs, gateway) = responses::scripted(listener, vec![turn1, wrap_up]);
 
         let conv = ctx
-            .create_conversation(Some("WrapUp Grounding".to_string()), Some(DEFAULT_MODEL_ID.to_string()), None)
+            .create_conversation(
+                Some("WrapUp Grounding".to_string()),
+                Some(DEFAULT_MODEL_ID.to_string()),
+                None,
+            )
             .expect("create conv");
         ctx.bind_workspace(&conv.id, Some(&dir.path().to_string_lossy()))
             .expect("bind workspace");

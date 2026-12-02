@@ -23,9 +23,8 @@ use core::tools::{
 };
 use drivers::{resolve_git_binary, LocalWorkspaceHost};
 use kernel::{
-    AskDecision, EventSink, GlobalConfig, PermissionMode, RuleLayer, RunEvent,
-    SandboxAvailability, UserGuardRule, UserRuleAction, WorkspaceHost,
-    DEFAULT_STORED_OUTPUT_INLINE_CHARS,
+    AskDecision, EventSink, GlobalConfig, PermissionMode, RuleLayer, RunEvent, SandboxAvailability,
+    UserGuardRule, UserRuleAction, WorkspaceHost, DEFAULT_STORED_OUTPUT_INLINE_CHARS,
 };
 use store::SqliteStore;
 use tempfile::tempdir;
@@ -132,7 +131,10 @@ fn four_tier_permission_matrix_and_fixed_safety_baseline() {
                 path: Path::new("notes.txt")
             }
         ),
-        PermissionVerdict::Deny { code: "PRM-010", .. }
+        PermissionVerdict::Deny {
+            code: "PRM-010",
+            ..
+        }
     ));
     assert_eq!(
         evaluate_workspace_action(
@@ -156,7 +158,10 @@ fn four_tier_permission_matrix_and_fixed_safety_baseline() {
                 command: "cargo build"
             }
         ),
-        PermissionVerdict::Deny { code: "PRM-012", .. }
+        PermissionVerdict::Deny {
+            code: "PRM-012",
+            ..
+        }
     ));
 
     // --- 2. Collaborate mode: asks for write and non-allowlisted command, auto-allows safe prefix ---
@@ -263,7 +268,7 @@ fn four_tier_permission_matrix_and_fixed_safety_baseline() {
             &cfg,
             &[],
             WorkspaceAction::ExecCommand {
-                command: forbidden_cmd
+                command: forbidden_cmd,
             },
         );
         assert!(
@@ -287,7 +292,7 @@ fn four_tier_permission_matrix_and_fixed_safety_baseline() {
             &cfg,
             &[],
             WorkspaceAction::ExecCommand {
-                command: forbidden_cmd
+                command: forbidden_cmd,
             },
         );
         assert!(
@@ -341,7 +346,10 @@ fn four_tier_permission_matrix_and_fixed_safety_baseline() {
                 command: "npm publish --access public"
             }
         ),
-        PermissionVerdict::Deny { code: "GRD-032", .. }
+        PermissionVerdict::Deny {
+            code: "GRD-032",
+            ..
+        }
     ));
 }
 
@@ -433,7 +441,8 @@ fn workspace_tools_ask_gate_allow_session_prefix_and_spec_parity() {
         });
         let (_cancel_tx, cancel_rx) = watch::channel(false);
         let host = LocalWorkspaceHost::new();
-        let sandbox_available = matches!(host.sandbox_availability(), SandboxAvailability::Available);
+        let sandbox_available =
+            matches!(host.sandbox_availability(), SandboxAvailability::Available);
 
         // --- A. Write in AutoEdit succeeds without AskGate; verify real disk file & read back ---
         let auto_edit_ctx = WorkspaceToolContext {
@@ -493,11 +502,14 @@ fn workspace_tools_ask_gate_allow_session_prefix_and_spec_parity() {
         let plan_resolver = if sandbox_available {
             None
         } else {
-            Some(spawn_single_ask_resolver(gate.clone(), AskDecision::ApproveOnce))
+            Some(spawn_single_ask_resolver(
+                gate.clone(),
+                AskDecision::ApproveOnce,
+            ))
         };
         let status_res = run_terminal(&plan_ctx, "git status -s -uall")
-        .await
-        .expect("Plan mode allows real read-only git status");
+            .await
+            .expect("Plan mode allows real read-only git status");
         if let Some(handle) = plan_resolver {
             handle.await.expect("plan resolver joined");
         }
@@ -514,8 +526,8 @@ fn workspace_tools_ask_gate_allow_session_prefix_and_spec_parity() {
             "touch plan_mutated.txt"
         };
         let plan_err = run_terminal(&plan_ctx, plan_mutate_cmd)
-        .await
-        .expect_err("Plan mode must deny mutating terminal command");
+            .await
+            .expect_err("Plan mode must deny mutating terminal command");
         assert_eq!(plan_err.code(), "PRM-012");
         assert!(
             !root.join("plan_mutated.txt").exists(),
@@ -523,8 +535,8 @@ fn workspace_tools_ask_gate_allow_session_prefix_and_spec_parity() {
         );
 
         let plan_branch_err = run_terminal(&plan_ctx, "git branch -D nonexistent")
-        .await
-        .expect_err("Plan mode must deny git branch -D");
+            .await
+            .expect_err("Plan mode must deny git branch -D");
         assert_eq!(plan_branch_err.code(), "PRM-012");
 
         // --- C. YOLO mode (U8): destructive Fixed-baseline & bypasses route through AskGate -> Deny leaves victim_dir intact ---
@@ -550,8 +562,10 @@ fn workspace_tools_ask_gate_allow_session_prefix_and_spec_parity() {
             let deny_resolver =
                 spawn_single_ask_resolver(gate.clone(), AskDecision::Deny { note: None });
             let err = run_terminal(&auto_ctx, bypass_cmd)
-            .await
-            .expect_err(&format!("YOLO mode must gate destructive command via AskGate: {bypass_cmd}"));
+                .await
+                .expect_err(&format!(
+                    "YOLO mode must gate destructive command via AskGate: {bypass_cmd}"
+                ));
             let _asked_id = deny_resolver.await.expect("ask resolver");
             assert!(
                 matches!(err, kernel::AppError::ApprovalRejected(_)),
@@ -587,8 +601,8 @@ fn workspace_tools_ask_gate_allow_session_prefix_and_spec_parity() {
             "touch denied_marker.txt"
         };
         let deny_err = run_terminal(&auto_ctx, deny_cmd)
-        .await
-        .expect_err("User Deny rule must block terminal execution");
+            .await
+            .expect_err("User Deny rule must block terminal execution");
         assert!(
             deny_err.code().starts_with("GRD-"),
             "expected GRD-* error code for user deny rule, got {}",
@@ -624,8 +638,8 @@ fn workspace_tools_ask_gate_allow_session_prefix_and_spec_parity() {
         let reject_resolver =
             spawn_single_ask_resolver(gate.clone(), AskDecision::Deny { note: None });
         let reject_err = run_terminal(&sup_ctx, reject_cmd)
-        .await
-        .expect_err("Rejected command must error");
+            .await
+            .expect_err("Rejected command must error");
         reject_resolver.await.expect("reject resolver joined");
         assert_eq!(reject_err.code(), "GRD-001");
         assert!(
@@ -640,8 +654,8 @@ fn workspace_tools_ask_gate_allow_session_prefix_and_spec_parity() {
         };
         let allow_resolver = spawn_single_ask_resolver(gate.clone(), AskDecision::ApproveOnce);
         let allow_res = run_terminal(&sup_ctx, allow_cmd)
-        .await
-        .expect("Approved command must execute on real terminal");
+            .await
+            .expect("Approved command must execute on real terminal");
         allow_resolver.await.expect("allow resolver joined");
         assert_eq!(allow_res.exit_code, 0);
         assert!(
@@ -652,8 +666,8 @@ fn workspace_tools_ask_gate_allow_session_prefix_and_spec_parity() {
         // --- F. Collaborate mode: read-only `git show` runs without asking & offloads oversized stdout;
         //        non-readonly `git cat-file` asks and honors AllowSessionPrefix ---
         let res_ro = run_terminal(&sup_ctx, "git show HEAD:big_fixture.txt")
-        .await
-        .expect("read-only git show allowed in Collaborate mode");
+            .await
+            .expect("read-only git show allowed in Collaborate mode");
         assert_eq!(res_ro.exit_code, 0);
         assert!(
             res_ro.stored_output_id.is_some(),
@@ -667,8 +681,8 @@ fn workspace_tools_ask_gate_allow_session_prefix_and_spec_parity() {
             },
         );
         let res1 = run_terminal(&sup_ctx, "git cat-file -p HEAD:notes.txt")
-        .await
-        .expect("first Collaborate git cat-file approved");
+            .await
+            .expect("first Collaborate git cat-file approved");
         resolver.await.expect("resolver joined");
         assert_eq!(res1.exit_code, 0);
 
@@ -680,11 +694,14 @@ fn workspace_tools_ask_gate_allow_session_prefix_and_spec_parity() {
         let res2_resolver = if sandbox_available {
             None
         } else {
-            Some(spawn_single_ask_resolver(gate.clone(), AskDecision::ApproveOnce))
+            Some(spawn_single_ask_resolver(
+                gate.clone(),
+                AskDecision::ApproveOnce,
+            ))
         };
         let res2 = run_terminal(&sup_ctx, "git cat-file -p HEAD:notes.txt")
-        .await
-        .expect("second git cat-file auto-allowed by session prefix");
+            .await
+            .expect("second git cat-file auto-allowed by session prefix");
         if let Some(handle) = res2_resolver {
             handle.await.expect("res2 resolver joined");
         }
@@ -700,8 +717,8 @@ fn workspace_tools_ask_gate_allow_session_prefix_and_spec_parity() {
                 },
             );
             let rev_res = run_terminal(&sup_ctx, "git rev-list --count HEAD")
-            .await
-            .expect("single real git rev-list allowed");
+                .await
+                .expect("single real git rev-list allowed");
             resolver_unsafe.await.expect("resolver joined");
             assert_eq!(rev_res.exit_code, 0);
             assert!(

@@ -4,8 +4,8 @@
 //! Strictly obeys Rule 3 (`CORE_LAYER_ORDER = 1`): imports only `crate::guard`, `kernel`,
 //! and `std`/`serde_json`/`chrono`/`uuid`/`tokio`.
 
-use std::path::Path;
 use crate::guard::workspace_files::WorkspaceTextFile;
+use std::path::Path;
 use std::sync::Arc;
 
 use chrono::Utc;
@@ -14,17 +14,17 @@ use serde_json::{json, Value};
 use tokio::sync::watch;
 use uuid::Uuid;
 
-use crate::guard::{
-    evaluate_workspace_action_with_grants, AskGate, AskOutcome,
-    PermissionVerdict, WorkspaceAction, RULE_COLLABORATE_WRITE,
-};
 use crate::guard::mode_policy::{mode_allows, ModeCapability};
 use crate::guard::rules::evaluate_user_rules;
 use crate::guard::user_rules::load_guard_policy_for_target;
+use crate::guard::{
+    evaluate_workspace_action_with_grants, AskGate, AskOutcome, PermissionVerdict, WorkspaceAction,
+    RULE_COLLABORATE_WRITE,
+};
 use kernel::{
-    AppError, AppResult, AskRequest, AskKind, BackgroundTaskInfo, BackgroundTaskKind,
-    BackgroundTaskStatus, ErrorClass, EventSink, GlobalConfig, RunEvent, StoredOutput,
-    PermissionMode, RiskCategory, RuleLayer, RunTraceEvent, SandboxAvailability, Store,
+    AppError, AppResult, AskKind, AskRequest, BackgroundTaskInfo, BackgroundTaskKind,
+    BackgroundTaskStatus, ErrorClass, EventSink, GlobalConfig, PermissionMode, RiskCategory,
+    RuleLayer, RunEvent, RunTraceEvent, SandboxAvailability, Store, StoredOutput,
     TerminalExecRequest, TerminalExecResult, TerminalSandboxPolicy, TerminalStreamChunkPayload,
     WorkspaceHost, DEFAULT_STORED_OUTPUT_INLINE_CHARS,
 };
@@ -173,10 +173,15 @@ pub fn execute_workspace_read_file(
     ctx: &WorkspaceToolContext<'_>,
     args: WorkspaceReadArgs,
 ) -> AppResult<WorkspaceReadOutput> {
-    let (text,_) = WorkspaceTextFile::for_model(ctx.workspace_root, Path::new(args.path.trim()))?.read_editable()?;
+    let (text, _) = WorkspaceTextFile::for_model(ctx.workspace_root, Path::new(args.path.trim()))?
+        .read_editable()?;
     let all_lines: Vec<&str> = text.lines().collect();
     let total_lines = all_lines.len();
-    let start_idx = args.start_line.unwrap_or(1).saturating_sub(1).min(total_lines);
+    let start_idx = args
+        .start_line
+        .unwrap_or(1)
+        .saturating_sub(1)
+        .min(total_lines);
     let max_lines = args.max_lines.unwrap_or(400).clamp(1, 500);
     let end_idx = start_idx.saturating_add(max_lines).min(total_lines);
     let sliced = all_lines[start_idx..end_idx].join("\n");
@@ -188,7 +193,10 @@ pub fn execute_workspace_read_file(
         ctx,
         "workspace_read_file",
         None,
-        format!("path={} lines={total_lines} truncated={truncated}", args.path.trim()),
+        format!(
+            "path={} lines={total_lines} truncated={truncated}",
+            args.path.trim()
+        ),
     );
 
     Ok(WorkspaceReadOutput {
@@ -207,7 +215,10 @@ pub(crate) fn conversation_has_file_edit_grant(ctx: &WorkspaceToolContext<'_>) -
     {
         return true;
     }
-    match ctx.store.has_conversation_file_edit_grant(ctx.conversation_id) {
+    match ctx
+        .store
+        .has_conversation_file_edit_grant(ctx.conversation_id)
+    {
         Ok(granted) => granted,
         Err(err) => {
             tracing::warn!(
@@ -230,7 +241,9 @@ pub async fn authorize_workspace_write(
 ) -> AppResult<()> {
     let trimmed = path.trim();
     if trimmed.is_empty() {
-        return Err(AppError::InvalidInput("File path cannot be empty".to_string()));
+        return Err(AppError::InvalidInput(
+            "File path cannot be empty".to_string(),
+        ));
     }
     let raw = Path::new(trimmed);
     let granted = conversation_has_file_edit_grant(ctx);
@@ -239,16 +252,22 @@ pub async fn authorize_workspace_write(
         crate::guard::mode_policy::file_write_permission(ctx.permission_mode, granted, &target)
     } else {
         evaluate_workspace_action_with_grants(
-            ctx.workspace_root, ctx.permission_mode, ctx.config,
+            ctx.workspace_root,
+            ctx.permission_mode,
+            ctx.config,
             &ctx.ask_gate.session_allowed_prefixes(ctx.conversation_id),
-            granted, WorkspaceAction::WriteFile { path: raw },
+            granted,
+            WorkspaceAction::WriteFile { path: raw },
         )
     };
     enforce_verdict(ctx, verdict, format!("Write file: {trimmed}")).await
 }
 
 /// Write step of `workspace_write_file`, run only after `authorize_workspace_write` allowed it.
-pub fn write_authorized_file(ctx: &WorkspaceToolContext<'_>, args: WorkspaceWriteArgs) -> AppResult<WorkspaceWriteOutput> {
+pub fn write_authorized_file(
+    ctx: &WorkspaceToolContext<'_>,
+    args: WorkspaceWriteArgs,
+) -> AppResult<WorkspaceWriteOutput> {
     let trimmed = args.path.trim();
     let raw = Path::new(trimmed);
     let file = WorkspaceTextFile::for_model(ctx.workspace_root, raw)?;
@@ -292,8 +311,15 @@ pub async fn guard_and_build_terminal_policy(
 
     let policy = load_guard_policy_for_target(ctx.store, "terminal");
     let finding = evaluate_user_rules(
-        &policy, cmd, None, None, &[format!("Run command: {cmd}")], RiskCategory::HighRiskSsh,
-    ).into_iter().max_by_key(|finding| finding.denied_by_policy);
+        &policy,
+        cmd,
+        None,
+        None,
+        &[format!("Run command: {cmd}")],
+        RiskCategory::HighRiskSsh,
+    )
+    .into_iter()
+    .max_by_key(|finding| finding.denied_by_policy);
     let verdict = match finding {
         Some(finding) if finding.denied_by_policy => PermissionVerdict::Deny {
             code: "GRD-012",
@@ -301,13 +327,15 @@ pub async fn guard_and_build_terminal_policy(
             rule_layer: finding.rule_layer,
             rule_id: finding.matched_rule,
         },
-        Some(finding) if !matches!(verdict, PermissionVerdict::Deny { .. }) => PermissionVerdict::Ask {
-            reason: finding.summary,
-            suggested_prefix: None,
-            category: finding.category,
-            rule_layer: finding.rule_layer,
-            rule_id: finding.matched_rule,
-        },
+        Some(finding) if !matches!(verdict, PermissionVerdict::Deny { .. }) => {
+            PermissionVerdict::Ask {
+                reason: finding.summary,
+                suggested_prefix: None,
+                category: finding.category,
+                rule_layer: finding.rule_layer,
+                rule_id: finding.matched_rule,
+            }
+        }
         Some(_) | None => verdict,
     };
 
@@ -378,7 +406,9 @@ pub async fn guard_and_build_terminal_policy(
 
 /// Runs a foreground command with the sandbox policy `guard_and_build_terminal_policy` returned.
 pub async fn execute_authorized_terminal(
-    ctx: &WorkspaceToolContext<'_>, args: WorkspaceTerminalArgs, sandbox_policy: TerminalSandboxPolicy,
+    ctx: &WorkspaceToolContext<'_>,
+    args: WorkspaceTerminalArgs,
+    sandbox_policy: TerminalSandboxPolicy,
 ) -> AppResult<TerminalExecResult> {
     let cmd = args.command.trim();
     let host = ctx.workspace_host.ok_or_else(|| {
@@ -402,14 +432,12 @@ pub async fn execute_authorized_terminal(
     let exec_id_for_chunk = exec_id.clone();
     let conv_for_chunk = ctx.conversation_id.to_string();
     let on_chunk: TerminalChunkCallback = Arc::new(move |stream, chunk| {
-        sink_for_chunk.emit(RunEvent::TerminalStreamChunk(
-            TerminalStreamChunkPayload {
-                exec_id: exec_id_for_chunk.clone(),
-                conversation_id: Some(conv_for_chunk.clone()),
-                stream: stream.to_string(),
-                chunk: chunk.to_string(),
-            },
-        ));
+        sink_for_chunk.emit(RunEvent::TerminalStreamChunk(TerminalStreamChunkPayload {
+            exec_id: exec_id_for_chunk.clone(),
+            conversation_id: Some(conv_for_chunk.clone()),
+            stream: stream.to_string(),
+            chunk: chunk.to_string(),
+        }));
     });
 
     let mut cancel_rx = ctx.cancel_rx.clone();
@@ -422,28 +450,30 @@ pub async fn execute_authorized_terminal(
     let bg_task_id = crate::tools::routed_task_id::RoutedTaskId::Terminal(&exec_id).task_id();
     let started_at = Utc::now().to_rfc3339();
     let cmd_title: String = format!("$ {}", cmd.chars().take(70).collect::<String>());
-    let emit_bg = |status: BackgroundTaskStatus, stage: &str, log_summary: String, progress: Option<u8>| {
-        let cancellable = matches!(
-            status,
-            BackgroundTaskStatus::Queued
-                | BackgroundTaskStatus::Running
-                | BackgroundTaskStatus::AwaitingApproval
-        );
-        ctx.sink.emit(RunEvent::BackgroundTaskUpdated(BackgroundTaskInfo {
-            task_id: bg_task_id.clone(),
-            kind: BackgroundTaskKind::Terminal,
-            title: cmd_title.clone(),
-            status,
-            conversation_id: Some(ctx.conversation_id.to_string()),
-            run_id: Some(ctx.run_id.to_string()),
-            progress_pct: progress,
-            stage: Some(stage.to_string()),
-            log_summary,
-            started_at: started_at.clone(),
-            updated_at: Utc::now().to_rfc3339(),
-            cancellable,
-        }));
-    };
+    let emit_bg =
+        |status: BackgroundTaskStatus, stage: &str, log_summary: String, progress: Option<u8>| {
+            let cancellable = matches!(
+                status,
+                BackgroundTaskStatus::Queued
+                    | BackgroundTaskStatus::Running
+                    | BackgroundTaskStatus::AwaitingApproval
+            );
+            ctx.sink
+                .emit(RunEvent::BackgroundTaskUpdated(BackgroundTaskInfo {
+                    task_id: bg_task_id.clone(),
+                    kind: BackgroundTaskKind::Terminal,
+                    title: cmd_title.clone(),
+                    status,
+                    conversation_id: Some(ctx.conversation_id.to_string()),
+                    run_id: Some(ctx.run_id.to_string()),
+                    progress_pct: progress,
+                    stage: Some(stage.to_string()),
+                    log_summary,
+                    started_at: started_at.clone(),
+                    updated_at: Utc::now().to_rfc3339(),
+                    cancellable,
+                }));
+        };
     emit_bg(
         BackgroundTaskStatus::Running,
         "running",
@@ -549,7 +579,12 @@ pub(crate) async fn enforce_verdict(
     match verdict {
         PermissionVerdict::Allow => Ok(()),
         PermissionVerdict::Deny { code, reason, .. } => {
-            record_workspace_trace(ctx, "workspace_permission_denied", Some(code), reason.clone());
+            record_workspace_trace(
+                ctx,
+                "workspace_permission_denied",
+                Some(code),
+                reason.clone(),
+            );
             Err(AppError::coded(code, ErrorClass::UserFixable, reason))
         }
         PermissionVerdict::Ask {
@@ -563,7 +598,8 @@ pub(crate) async fn enforce_verdict(
             if let Some(ref prefix) = suggested_prefix {
                 actions_preview.push(format!("session_prefix:{prefix}"));
             }
-            let is_collaborate_write = rule_id == RULE_COLLABORATE_WRITE && rule_layer != RuleLayer::Fixed;
+            let is_collaborate_write =
+                rule_id == RULE_COLLABORATE_WRITE && rule_layer != RuleLayer::Fixed;
             let req = AskRequest {
                 request_id: Uuid::new_v4().to_string(),
                 conversation_id: ctx.conversation_id.to_string(),
@@ -583,16 +619,20 @@ pub(crate) async fn enforce_verdict(
             let mut cancel_rx = ctx.cancel_rx.clone();
             match ctx
                 .ask_gate
-                .ask_and_wait(Some(ctx.run_id), req, Some(&mut cancel_rx), ctx.sink.as_ref())
+                .ask_and_wait(
+                    Some(ctx.run_id),
+                    req,
+                    Some(&mut cancel_rx),
+                    ctx.sink.as_ref(),
+                )
                 .await
             {
                 AskOutcome::Approved { decision, .. } => {
                     if is_collaborate_write
                         && matches!(decision, kernel::AskDecision::ApproveForConversation)
                     {
-                        if let Err(err) = ctx
-                            .store
-                            .grant_conversation_file_edit(ctx.conversation_id)
+                        if let Err(err) =
+                            ctx.store.grant_conversation_file_edit(ctx.conversation_id)
                         {
                             tracing::warn!(
                                 code = "STO-042",
@@ -623,7 +663,10 @@ pub(crate) fn offload_if_oversized(
         return Ok((raw.to_string(), false, None));
     }
     let ref_id = format!("ref_wks_{}", Uuid::new_v4().simple());
-    let preview: String = raw.chars().take(DEFAULT_STORED_OUTPUT_INLINE_CHARS).collect();
+    let preview: String = raw
+        .chars()
+        .take(DEFAULT_STORED_OUTPUT_INLINE_CHARS)
+        .collect();
     let saved = ctx.store.save_stored_output_for_conversation(
         Some(ctx.conversation_id),
         &StoredOutput {

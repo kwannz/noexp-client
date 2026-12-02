@@ -5,7 +5,8 @@ use std::time::{Duration, Instant};
 use chrono::Utc;
 use kernel::{
     AppError, AppResult, ErrorClass, EventSink, RunAttemptResetPayload, RunDeltaPayload,
-    RunErrorPayload, RunEvent, RunPhase, RunPhasePayload, RunTraceEvent, Store, StreamingMessageSnapshot,
+    RunErrorPayload, RunEvent, RunPhase, RunPhasePayload, RunTraceEvent, Store,
+    StreamingMessageSnapshot,
 };
 
 use crate::run::batch_sink::{CoalescingEventSink, SequencingSink};
@@ -31,10 +32,7 @@ pub fn transition_run_phase(
         | RunPhase::ExecutingTool
         | RunPhase::AwaitingApproval
         | RunPhase::SelfHealing => Ok(next),
-        RunPhase::Completed
-        | RunPhase::Cancelled
-        | RunPhase::Failed
-        | RunPhase::Interrupted => {
+        RunPhase::Completed | RunPhase::Cancelled | RunPhase::Failed | RunPhase::Interrupted => {
             let err = AppError::bug(
                 "RUN-050",
                 format!(
@@ -237,7 +235,10 @@ impl TerminalTrackingSink {
     }
 
     pub(crate) fn settle_message(&self, snapshot: StreamingMessageSnapshot) {
-        self.lock_runs().entry(self.root_run_id.clone()).or_default().settled_output = Some(snapshot);
+        self.lock_runs()
+            .entry(self.root_run_id.clone())
+            .or_default()
+            .settled_output = Some(snapshot);
     }
 
     pub(crate) fn live_message(&self) -> Option<StreamingMessageSnapshot> {
@@ -319,7 +320,9 @@ impl EventSink for TerminalTrackingSink {
                                         state.attempt_content.clear();
                                     }
                                     if !state.attempt_reasoning.is_empty() {
-                                        state.committed_reasoning.push_str(&state.attempt_reasoning);
+                                        state
+                                            .committed_reasoning
+                                            .push_str(&state.attempt_reasoning);
                                         state.attempt_reasoning.clear();
                                     }
                                 }
@@ -407,8 +410,7 @@ impl EventSink for TerminalTrackingSink {
                         debug_assert!(
                             false,
                             "RUN-053: reasoning emitted after terminal phase {:?} for run {}",
-                            state.phase,
-                            payload.run_id
+                            state.phase, payload.run_id
                         );
                         false
                     } else {
@@ -442,8 +444,7 @@ impl EventSink for TerminalTrackingSink {
                         debug_assert!(
                             false,
                             "RUN-053: delta emitted after terminal phase {:?} for run {}",
-                            state.phase,
-                            payload.run_id
+                            state.phase, payload.run_id
                         );
                         false
                     } else {
@@ -479,8 +480,8 @@ impl EventSink for TerminalTrackingSink {
                         state.next_seq = state.next_seq.saturating_add(1);
                         payload.seq = Some(state.next_seq);
                         if payload.run_id == self.root_run_id && self.persistence.is_some() {
-                            let had_attempt_data =
-                                !state.attempt_content.is_empty() || !state.attempt_reasoning.is_empty();
+                            let had_attempt_data = !state.attempt_content.is_empty()
+                                || !state.attempt_reasoning.is_empty();
                             state.attempt_content.clear();
                             state.attempt_reasoning.clear();
                             state.unflushed_bytes = 0;
@@ -515,7 +516,8 @@ impl EventSink for TerminalTrackingSink {
                 | RunEvent::BackgroundTaskUpdated(_)
                 | RunEvent::TerminalStreamChunk(_)
                 | RunEvent::QueueUpdated(_)
-                | RunEvent::ConversationWorkspaceCreated(_) | RunEvent::ComputerControl(_)
+                | RunEvent::ConversationWorkspaceCreated(_)
+                | RunEvent::ComputerControl(_)
                 | RunEvent::GroupRound(_)
                 | RunEvent::ConversationTitleUpdated(_) => true,
             };
@@ -746,7 +748,12 @@ pub(crate) fn phase_label(phase: RunPhase) -> &'static str {
     }
 }
 
-pub(crate) fn record_run_tool_state(store: &dyn Store, run_id: &str, tool_name: &str, status: &str) {
+pub(crate) fn record_run_tool_state(
+    store: &dyn Store,
+    run_id: &str,
+    tool_name: &str,
+    status: &str,
+) {
     if let Err(err) = store.update_run_tool_state(run_id, tool_name, status) {
         tracing::warn!(
             code = "RUN-058",
@@ -884,9 +891,9 @@ impl<'a> RunTraceRecorder<'a> {
     }
 
     pub(crate) fn record_completion_metric(&self, event: &str, duration_ms: u32, tokens: u32) {
-        if let Err(store_err) = self
-            .store
-            .record_telemetry_metric(event, None, None, None, None, duration_ms, tokens)
+        if let Err(store_err) =
+            self.store
+                .record_telemetry_metric(event, None, None, None, None, duration_ms, tokens)
         {
             tracing::warn!(
                 code = "RUN-016",

@@ -101,11 +101,15 @@ pub(crate) async fn discover(
 /// The chat model `model_id` among `models`, or `NET-011` naming it.
 pub(crate) fn find(models: &[ModelSpec], model_id: &str) -> AppResult<ModelSpec> {
     let id = model_id.trim();
-    models.iter().find(|model| model.id == id).cloned().ok_or_else(|| {
-        AppError::coded(
-            "NET-011",
-            ErrorClass::UserFixable,
-            format!("{id} is not a chat model in the NOEXP model directory"),
-        )
-    })
+    models
+        .iter()
+        .find(|model| model.id == id)
+        .cloned()
+        .ok_or_else(|| {
+            AppError::coded(
+                "NET-011",
+                ErrorClass::UserFixable,
+                format!("{id} is not a chat model in the NOEXP model directory"),
+            )
+        })
 }

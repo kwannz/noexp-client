@@ -1,5 +1,5 @@
-use std::path::Path;
 use rusqlite::Connection;
+use std::path::Path;
 use store::migrations::MIGRATIONS;
 
 pub fn open_at(path: &Path, version: u32) -> Connection {

@@ -5,9 +5,8 @@ use uuid::Uuid;
 use crate::sqlite::SqliteStore;
 use crate::DbResultExt;
 use kernel::{
-    AppError, AppResult, BrowserControlState, CapabilityKind, Conversation,
-    ConversationCapability, ConversationPalaceMount, MemoryBackendKind, PalaceConfig,
-    SitePermission,
+    AppError, AppResult, BrowserControlState, CapabilityKind, Conversation, ConversationCapability,
+    ConversationPalaceMount, MemoryBackendKind, PalaceConfig, SitePermission,
 };
 
 fn backend_to_str(kind: MemoryBackendKind) -> &'static str {
@@ -227,11 +226,9 @@ impl SqliteStore {
                 continue;
             }
             let palace_exists: Option<i64> = tx
-                .query_row(
-                    "SELECT 1 FROM palaces WHERE id = ?1",
-                    params![pid],
-                    |row| row.get(0),
-                )
+                .query_row("SELECT 1 FROM palaces WHERE id = ?1", params![pid], |row| {
+                    row.get(0)
+                })
                 .optional()
                 .db()?;
             if palace_exists.is_none() {
@@ -401,22 +398,40 @@ impl SqliteStore {
         space_id: Option<Option<&str>>,
     ) -> AppResult<Conversation> {
         let clean = |value: Option<Option<&str>>| {
-            value.flatten().map(str::trim).filter(|value| !value.is_empty()).map(str::to_owned)
+            value
+                .flatten()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned)
         };
-        self.lock_conn()?.execute(
-            "UPDATE conversations SET
+        self.lock_conn()?
+            .execute(
+                "UPDATE conversations SET
              browser_profile_id = CASE WHEN ?1 THEN ?2 ELSE browser_profile_id END,
              browser_control_state = COALESCE(?3, browser_control_state),
              browser_space_id = CASE WHEN ?4 THEN ?5 ELSE browser_space_id END,
              updated_at = ?6 WHERE id = ?7",
-            params![profile_id.is_some(), clean(profile_id), state.map(control_state_to_str),
-                    space_id.is_some(), clean(space_id), Utc::now().to_rfc3339(), conversation_id],
-        ).db()?;
+                params![
+                    profile_id.is_some(),
+                    clean(profile_id),
+                    state.map(control_state_to_str),
+                    space_id.is_some(),
+                    clean(space_id),
+                    Utc::now().to_rfc3339(),
+                    conversation_id
+                ],
+            )
+            .db()?;
         self.get_conversation(conversation_id)
     }
 
     /// Rebind only if the closed space is still the persisted active one.
-    pub fn rebind_after_browser_space_release(&self, conversation_id: &str, released: &str, replacement: Option<&str>) -> AppResult<()> {
+    pub fn rebind_after_browser_space_release(
+        &self,
+        conversation_id: &str,
+        released: &str,
+        replacement: Option<&str>,
+    ) -> AppResult<()> {
         self.lock_conn()?.execute(
             "UPDATE conversations SET browser_space_id = ?1, browser_control_state = 'idle', updated_at = ?2
              WHERE id = ?3 AND browser_space_id = ?4",

@@ -8,9 +8,9 @@ use chrono::Utc;
 use rusqlite::{params, Connection};
 use uuid::Uuid;
 
+use super::palace_files::PalaceFiles;
 use crate::secrets::{KeyringSecretStore, SecretBackend};
 use crate::DbResultExt;
-use super::palace_files::PalaceFiles;
 use kernel::{
     estimate_tokens, AppError, AppResult, MemoryEntry, MemorySearchHit, MemorySource, MemoryStore,
     Secret,
@@ -175,7 +175,6 @@ impl EmbeddedSqliteMemoryStore {
         map.insert(palace_id.to_string(), Arc::clone(&shared));
         Ok(shared)
     }
-
 
     fn keyword_search_sync(
         conn: &Connection,
@@ -587,12 +586,17 @@ pub struct PalaceSecretStore {
 
 impl PalaceSecretStore {
     pub fn new(secrets_dir: impl AsRef<Path>) -> Self {
-        Self { secrets_dir: secrets_dir.as_ref().to_path_buf() }
+        Self {
+            secrets_dir: secrets_dir.as_ref().to_path_buf(),
+        }
     }
 
     fn backend_for_palace(&self, palace_id: &str) -> AppResult<KeyringSecretStore> {
         let stem = sanitize_palace_file_stem(palace_id)?;
-        Ok(KeyringSecretStore::for_file_backend(self.secrets_dir.join(format!(".noexp_palace_{stem}.secret"))))
+        Ok(KeyringSecretStore::for_file_backend(
+            self.secrets_dir
+                .join(format!(".noexp_palace_{stem}.secret")),
+        ))
     }
 
     pub fn get_api_key(&self, palace_id: &str) -> AppResult<Option<Secret>> {

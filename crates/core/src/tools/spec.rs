@@ -118,7 +118,8 @@ pub fn active_tool_specs_with_flags(flags: ActiveToolFlags) -> Vec<ToolSpec> {
     if flags.has_mounted_palaces {
         specs.push(ToolSpec {
             name: "retrieve",
-            description: "Search long-term memory entries across the conversation's mounted Memory Palaces.",
+            description:
+                "Search long-term memory entries across the conversation's mounted Memory Palaces.",
             parameters: json!({
                 "type": "object",
                 "properties": {
@@ -292,7 +293,10 @@ pub fn all_canonical_tool_specs() -> Vec<ToolSpec> {
 }
 
 pub fn response_tools(specs: &[ToolSpec]) -> Vec<Value> {
-    specs.iter().map(|tool| response_tool(tool.name, tool.description, &tool.parameters)).collect()
+    specs
+        .iter()
+        .map(|tool| response_tool(tool.name, tool.description, &tool.parameters))
+        .collect()
 }
 
 #[cfg(test)]
@@ -344,7 +348,14 @@ mod tests {
             !serialized.contains("eval_js"),
             "S-03: eval_js must never appear in tool declarations"
         );
-        for name in ["ego_browser_run", "ssh_exec", "fetch_ref", "retrieve", "remember", "request_capability"] {
+        for name in [
+            "ego_browser_run",
+            "ssh_exec",
+            "fetch_ref",
+            "retrieve",
+            "remember",
+            "request_capability",
+        ] {
             assert!(
                 all.iter().any(|s| s.name == name),
                 "expected canonical tool spec '{name}'"
@@ -393,7 +404,10 @@ mod tests {
             .iter()
             .find(|s| s.name == DELEGATE_TOOL_NAME)
             .expect("delegate spec");
-        assert_eq!(delegate_spec.parameters["additionalProperties"], json!(false));
+        assert_eq!(
+            delegate_spec.parameters["additionalProperties"],
+            json!(false)
+        );
         assert_eq!(
             delegate_spec.parameters["required"],
             json!(["task", "role"])
@@ -425,20 +439,22 @@ mod tests {
         }
 
         // Verifier specifically has read/verify tools only (no delegate, no remember).
-        let verifier_names: Vec<&str> = active_tool_specs_for_run(all_flags, true, Some(BuiltInRole::Verifier))
-            .iter()
-            .map(|s| s.name)
-            .collect();
+        let verifier_names: Vec<&str> =
+            active_tool_specs_for_run(all_flags, true, Some(BuiltInRole::Verifier))
+                .iter()
+                .map(|s| s.name)
+                .collect();
         assert_eq!(
             verifier_names,
             vec!["ego_browser_run", "ssh_exec", "fetch_ref", "retrieve"]
         );
 
         // Researcher specifically excludes ssh_exec, remember, delegate, request_capability.
-        let researcher_names: Vec<&str> = active_tool_specs_for_run(all_flags, true, Some(BuiltInRole::Researcher))
-            .iter()
-            .map(|s| s.name)
-            .collect();
+        let researcher_names: Vec<&str> =
+            active_tool_specs_for_run(all_flags, true, Some(BuiltInRole::Researcher))
+                .iter()
+                .map(|s| s.name)
+                .collect();
         assert_eq!(
             researcher_names,
             vec!["ego_browser_run", "fetch_ref", "retrieve"]
@@ -446,25 +462,31 @@ mod tests {
 
         // Specialist roles: ResearchScientist is read-only; SoftwareEngineer & OperationsSpecialist
         // have SSH + memory recall without `remember`, recursive delegate, or request_capability (M8 v2).
-        let scientist_names: Vec<&str> = active_tool_specs_for_run(all_flags, true, Some(BuiltInRole::ResearchScientist))
-            .iter()
-            .map(|s| s.name)
-            .collect();
-        assert_eq!(scientist_names, vec!["ego_browser_run", "fetch_ref", "retrieve"]);
+        let scientist_names: Vec<&str> =
+            active_tool_specs_for_run(all_flags, true, Some(BuiltInRole::ResearchScientist))
+                .iter()
+                .map(|s| s.name)
+                .collect();
+        assert_eq!(
+            scientist_names,
+            vec!["ego_browser_run", "fetch_ref", "retrieve"]
+        );
 
-        let engineer_names: Vec<&str> = active_tool_specs_for_run(all_flags, true, Some(BuiltInRole::SoftwareEngineer))
-            .iter()
-            .map(|s| s.name)
-            .collect();
+        let engineer_names: Vec<&str> =
+            active_tool_specs_for_run(all_flags, true, Some(BuiltInRole::SoftwareEngineer))
+                .iter()
+                .map(|s| s.name)
+                .collect();
         assert_eq!(
             engineer_names,
             vec!["ego_browser_run", "ssh_exec", "fetch_ref", "retrieve"]
         );
 
-        let ops_names: Vec<&str> = active_tool_specs_for_run(all_flags, true, Some(BuiltInRole::OperationsSpecialist))
-            .iter()
-            .map(|s| s.name)
-            .collect();
+        let ops_names: Vec<&str> =
+            active_tool_specs_for_run(all_flags, true, Some(BuiltInRole::OperationsSpecialist))
+                .iter()
+                .map(|s| s.name)
+                .collect();
         assert_eq!(
             ops_names,
             vec!["ego_browser_run", "ssh_exec", "fetch_ref", "retrieve"]

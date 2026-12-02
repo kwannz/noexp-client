@@ -136,11 +136,14 @@ impl HttpModelClient {
     async fn directory(&self, config: &GlobalConfig, refresh: bool) -> AppResult<Vec<ModelSpec>> {
         let origin = self.origin(config)?;
         let key = kernel::sha256_hex(config.api_key.trim().as_bytes());
-        let timeout = effective_first_byte_timeout(self.first_byte_timeout).min(Duration::from_secs(15));
+        let timeout =
+            effective_first_byte_timeout(self.first_byte_timeout).min(Duration::from_secs(15));
         tokio::time::timeout(timeout, async {
             let mut metadata = self.metadata.lock().await;
             match &*metadata {
-                Some((cached_key, models)) if !refresh && cached_key == &key => return Ok(models.clone()),
+                Some((cached_key, models)) if !refresh && cached_key == &key => {
+                    return Ok(models.clone())
+                }
                 Some(_) | None => {}
             }
             *metadata = None;
@@ -149,10 +152,12 @@ impl HttpModelClient {
             Ok(models)
         })
         .await
-        .map_err(|_| AppError::Gateway(format!(
-            "Gateway first-byte timeout after {}ms while verifying model availability",
-            timeout.as_millis()
-        )))?
+        .map_err(|_| {
+            AppError::Gateway(format!(
+                "Gateway first-byte timeout after {}ms while verifying model availability",
+                timeout.as_millis()
+            ))
+        })?
     }
 
     pub fn production() -> AppResult<Self> {
@@ -182,9 +187,15 @@ impl HttpModelClient {
         }
         let mut client = Self::production()?;
         if let Some(value) = std::env::var_os("NOEXP_TEST_GATEWAY_FIRST_BYTE_MS") {
-            let millis = value.to_str()
-                .ok_or_else(|| AppError::InvalidInput("Invalid test gateway timeout encoding".into()))?
-                .parse::<u64>().map_err(|_| AppError::InvalidInput("Invalid test gateway first-byte milliseconds".into()))?;
+            let millis = value
+                .to_str()
+                .ok_or_else(|| {
+                    AppError::InvalidInput("Invalid test gateway timeout encoding".into())
+                })?
+                .parse::<u64>()
+                .map_err(|_| {
+                    AppError::InvalidInput("Invalid test gateway first-byte milliseconds".into())
+                })?;
             client.first_byte_timeout = Duration::from_millis(millis);
         }
         client.test_origin = Some(format!("http://{address}/v1"));
@@ -330,7 +341,12 @@ impl ModelClient for HttpModelClient {
         crate::responses::stream(self, &req, origin, cancel_rx, on_parsed).await
     }
 
-    async fn model_spec(&self, config: &GlobalConfig, model_id: &str, refresh: bool) -> AppResult<ModelSpec> {
+    async fn model_spec(
+        &self,
+        config: &GlobalConfig,
+        model_id: &str,
+        refresh: bool,
+    ) -> AppResult<ModelSpec> {
         let models = self.directory(config, refresh).await?;
         catalog::find(&models, model_id)
     }

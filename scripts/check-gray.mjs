@@ -1,5 +1,5 @@
 /**
- * Static check #17 (NC-CL-01, ADR-016): a release is always the official build.
+ * Static check #18 (NC-CL-01, ADR-016): a release is always the official build.
  *
  * The gray gateway is chosen at compile time by the cargo feature `gray-gateway` of `kernel`.
  * It may only be reached through the pass-through chain kernel `gray-gateway = []` <- app

@@ -140,8 +140,7 @@ async fn head_is_unborn(dir: &Path) -> AppResult<bool> {
     if sym_code != 0 || branch_ref.is_empty() {
         return Ok(false);
     }
-    let (show_code, _, _) =
-        run_git(dir, &["show-ref", "--verify", "--quiet", branch_ref]).await?;
+    let (show_code, _, _) = run_git(dir, &["show-ref", "--verify", "--quiet", branch_ref]).await?;
     Ok(show_code == 1)
 }
 
@@ -217,7 +216,8 @@ pub(crate) async fn capture_working_tree_oid(
     let env_pair = [("GIT_INDEX_FILE", tmp_dir.index_os_str())];
 
     if let Some(head_sha) = base_head {
-        let (rt_code, _, rt_err) = run_git_with_env(dir, &["read-tree", head_sha], &env_pair).await?;
+        let (rt_code, _, rt_err) =
+            run_git_with_env(dir, &["read-tree", head_sha], &env_pair).await?;
         if rt_code != 0 {
             return Err(AppError::coded(
                 "GIT-008",
@@ -345,13 +345,15 @@ pub async fn create_turn_checkpoint(
     let conv_seg = sanitize_ref_segment(conversation_id);
     let cp_seg = sanitize_ref_segment(&cp_id);
     let anchor_ref = format!("{CHECKPOINT_REF_ROOT}{conv_seg}/{turn_idx}/{cp_seg}");
-    let (ref_code, _, ref_err) =
-        run_git(&dir, &["update-ref", &anchor_ref, &snapshot_sha]).await?;
+    let (ref_code, _, ref_err) = run_git(&dir, &["update-ref", &anchor_ref, &snapshot_sha]).await?;
     if ref_code != 0 {
         return Err(AppError::coded(
             "GIT-009",
             ErrorClass::Transient,
-            format!("Failed to anchor checkpoint ref '{anchor_ref}': {}", ref_err.trim()),
+            format!(
+                "Failed to anchor checkpoint ref '{anchor_ref}': {}",
+                ref_err.trim()
+            ),
         ));
     }
 
@@ -563,7 +565,14 @@ pub async fn revert_file_to_checkpoint(
 
     let (ls_code, ls_out, ls_err) = run_git(
         &dir,
-        &["ls-tree", "-z", "--name-only", &commit_sha, "--", &clean_path],
+        &[
+            "ls-tree",
+            "-z",
+            "--name-only",
+            &commit_sha,
+            "--",
+            &clean_path,
+        ],
     )
     .await?;
     if ls_code != 0 {
@@ -585,7 +594,10 @@ pub async fn revert_file_to_checkpoint(
             return Err(AppError::coded(
                 "GIT-011",
                 ErrorClass::Transient,
-                format!("git read-tree failed for single-file revert: {}", rt_err.trim()),
+                format!(
+                    "git read-tree failed for single-file revert: {}",
+                    rt_err.trim()
+                ),
             ));
         }
         let (co_code, _, co_err) = run_git_with_env(
@@ -604,7 +616,10 @@ pub async fn revert_file_to_checkpoint(
                 ),
             ));
         }
-        format!("Reverted '{clean_path}' to checkpoint {}", &commit_sha[..commit_sha.len().min(10)])
+        format!(
+            "Reverted '{clean_path}' to checkpoint {}",
+            &commit_sha[..commit_sha.len().min(10)]
+        )
     } else {
         let removed = remove_file_and_empty_parents(&dir, &clean_path)?;
         if removed {
@@ -642,13 +657,15 @@ pub async fn delete_conversation_checkpoints(cwd: &str, conversation_id: &str) -
 
     let conv_seg = sanitize_ref_segment(conversation_id);
     let prefix = format!("{CHECKPOINT_REF_ROOT}{conv_seg}/");
-    let (code, out, err) =
-        run_git(&dir, &["for-each-ref", "--format=%(refname)", &prefix]).await?;
+    let (code, out, err) = run_git(&dir, &["for-each-ref", "--format=%(refname)", &prefix]).await?;
     if code != 0 {
         return Err(AppError::coded(
             "GIT-016",
             ErrorClass::Transient,
-            format!("Failed to list conversation checkpoint refs: {}", err.trim()),
+            format!(
+                "Failed to list conversation checkpoint refs: {}",
+                err.trim()
+            ),
         ));
     }
 
@@ -659,7 +676,10 @@ pub async fn delete_conversation_checkpoints(cwd: &str, conversation_id: &str) -
             return Err(AppError::coded(
                 "GIT-016",
                 ErrorClass::Transient,
-                format!("Failed to delete checkpoint ref '{refname}': {}", d_err.trim()),
+                format!(
+                    "Failed to delete checkpoint ref '{refname}': {}",
+                    d_err.trim()
+                ),
             ));
         }
         deleted = deleted.saturating_add(1);

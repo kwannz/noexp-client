@@ -6,8 +6,8 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use kernel::{AppResult, FanoutBranchSummary, FanoutSessionView, WorktreeMergeOutcome};
 
-use crate::sqlite::SqliteStore;
 use crate::json_column::decode_strict;
+use crate::sqlite::SqliteStore;
 use crate::DbResultExt;
 
 fn parse_u64_col(raw: i64) -> u64 {
@@ -20,7 +20,10 @@ fn parse_u64_col(raw: i64) -> u64 {
     }
 }
 
-fn load_fanout_branches(conn: &Connection, session_id: &str) -> AppResult<Vec<FanoutBranchSummary>> {
+fn load_fanout_branches(
+    conn: &Connection,
+    session_id: &str,
+) -> AppResult<Vec<FanoutBranchSummary>> {
     let mut stmt = conn
         .prepare(
             "SELECT branch_id, model_id, branch_name, worktree_path, status, reply, error,
@@ -76,7 +79,12 @@ fn load_fanout_branches(conn: &Connection, session_id: &str) -> AppResult<Vec<Fa
         // tell "the gateway reported 0" from "the gateway reported nothing".
         let usage: Option<kernel::TokenUsage> = usage_json
             .as_deref()
-            .map(|raw| decode_strict(raw, &format!("fanout_branches.reported_usage_json for branch '{branch_id}'")))
+            .map(|raw| {
+                decode_strict(
+                    raw,
+                    &format!("fanout_branches.reported_usage_json for branch '{branch_id}'"),
+                )
+            })
             .transpose()?;
         branches.push(FanoutBranchSummary {
             branch_id,
@@ -335,9 +343,7 @@ impl SqliteStore {
                      ORDER BY fs.created_at ASC",
                 )
                 .db()?;
-            let rows = stmt
-                .query_map([], |row| row.get::<_, String>(0))
-                .db()?;
+            let rows = stmt.query_map([], |row| row.get::<_, String>(0)).db()?;
             for row in rows {
                 session_ids.push(row.db()?);
             }

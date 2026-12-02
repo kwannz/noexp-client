@@ -26,7 +26,10 @@ pub fn validate_ssh_alias(alias: &str) -> AppResult<()> {
     if trimmed.chars().any(|c| {
         c.is_whitespace()
             || c.is_control()
-            || matches!(c, '*' | '?' | '!' | ';' | '|' | '&' | '$' | '`' | '<' | '>' | '(' | ')' | '\'' | '"')
+            || matches!(
+                c,
+                '*' | '?' | '!' | ';' | '|' | '&' | '$' | '`' | '<' | '>' | '(' | ')' | '\'' | '"'
+            )
     }) {
         return Err(AppError::coded(
             "SSH-002",
@@ -252,10 +255,19 @@ mod tests {
     fn expand_tilde_include_supports_unix_and_windows_separators() {
         let unix = expand_tilde_include("~/.ssh/config.d/work.conf", Some(Path::new("/Users/dev")))
             .expect("expand unix tilde");
-        assert_eq!(unix, PathBuf::from("/Users/dev").join(".ssh").join("config.d").join("work.conf"));
+        assert_eq!(
+            unix,
+            PathBuf::from("/Users/dev")
+                .join(".ssh")
+                .join("config.d")
+                .join("work.conf")
+        );
 
-        let win = expand_tilde_include(r"~\.ssh\config.d\prod.conf", Some(Path::new(r"C:\Users\dev")))
-            .expect("expand windows tilde");
+        let win = expand_tilde_include(
+            r"~\.ssh\config.d\prod.conf",
+            Some(Path::new(r"C:\Users\dev")),
+        )
+        .expect("expand windows tilde");
         assert_eq!(
             win,
             PathBuf::from(r"C:\Users\dev")
@@ -264,6 +276,9 @@ mod tests {
                 .join("prod.conf")
         );
 
-        assert_eq!(expand_tilde_include("/etc/ssh/ssh_config", Some(Path::new("/Users/dev"))), None);
+        assert_eq!(
+            expand_tilde_include("/etc/ssh/ssh_config", Some(Path::new("/Users/dev"))),
+            None
+        );
     }
 }

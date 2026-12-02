@@ -1,15 +1,16 @@
 use tempfile::tempdir;
 
+use crate::SqliteStore;
 use crate::TreeEngine;
 use kernel::AppError;
 use kernel::{Attachment, GlobalConfig, MessageRole, TokenUsage};
-use crate::SqliteStore;
 
 #[test]
 fn schema_init_config_balance_and_presets() {
     let dir = tempdir().expect("tempdir");
     let db_path = dir.path().join("test.db");
-    let store = SqliteStore::open_with_secret_mode(&db_path, crate::SecretBackendMode::File).expect("open sqlite store");
+    let store = SqliteStore::open_with_secret_mode(&db_path, crate::SecretBackendMode::File)
+        .expect("open sqlite store");
 
     let presets = store.list_skills().expect("list presets");
     assert_eq!(presets.len(), 8);
@@ -18,10 +19,19 @@ fn schema_init_config_balance_and_presets() {
     assert!(presets.iter().any(|p| p.id == "literature-hypothesis"));
     assert!(presets.iter().any(|p| p.id == "ops-health-audit"));
     for preset in &presets {
-        let single = store.get_skill(&preset.id).expect("get skill").expect("listed skill exists");
-        assert_eq!(&single, preset, "list and single-skill reads must map rows identically");
+        let single = store
+            .get_skill(&preset.id)
+            .expect("get skill")
+            .expect("listed skill exists");
+        assert_eq!(
+            &single, preset,
+            "list and single-skill reads must map rows identically"
+        );
     }
-    assert!(store.get_skill("no-such-skill").expect("get missing skill").is_none());
+    assert!(store
+        .get_skill("no-such-skill")
+        .expect("get missing skill")
+        .is_none());
 
     let mut cfg = store.get_config().expect("get default config");
     assert!((cfg.balance_usd - 0.0).abs() < 1e-9);
@@ -47,7 +57,8 @@ fn schema_init_config_balance_and_presets() {
 
     // Re-open from disk to confirm persistence.
     drop(store);
-    let reopened = SqliteStore::open_with_secret_mode(&db_path, crate::SecretBackendMode::File).expect("reopen sqlite store");
+    let reopened = SqliteStore::open_with_secret_mode(&db_path, crate::SecretBackendMode::File)
+        .expect("reopen sqlite store");
     let persisted = reopened.get_config().expect("read persisted config");
     assert_eq!(persisted.gateway_base_url, kernel::DEFAULT_GATEWAY_URL);
     assert_eq!(persisted.api_key, "sk-test-12345");
@@ -128,7 +139,10 @@ fn message_tree_crud_and_sibling_branch_switching() {
         parent_node.children_ids,
         vec![first_reply.id.clone(), retry_reply.id.clone()]
     );
-    assert_eq!(parent_node.active_child_id.as_deref(), Some(retry_reply.id.as_str()));
+    assert_eq!(
+        parent_node.active_child_id.as_deref(),
+        Some(retry_reply.id.as_str())
+    );
     assert_eq!(view.active_path.len(), 2);
     assert_eq!(view.active_path[1].id, retry_reply.id);
 
@@ -255,11 +269,17 @@ fn fork_conversation_is_isolated_and_preserves_metadata() {
 
     let orig_view = tree.get_tree_view(&orig.id).expect("orig view");
     assert_eq!(orig_view.active_path.len(), 3);
-    assert_eq!(orig_view.active_path[2].content, "Follow-up only in original");
+    assert_eq!(
+        orig_view.active_path[2].content,
+        "Follow-up only in original"
+    );
 
     let forked_after = tree.get_tree_view(&forked.id).expect("forked after");
     assert_eq!(forked_after.active_path.len(), 3);
-    assert_eq!(forked_after.active_path[2].content, "Divergent branch in fork");
+    assert_eq!(
+        forked_after.active_path[2].content,
+        "Divergent branch in fork"
+    );
 
     // Deleting original does not delete fork
     assert!(store.delete_conversation(&orig.id).expect("delete orig"));
@@ -302,7 +322,8 @@ fn mute_from_context_and_layered_token_budget() {
             None,
             MessageRole::User,
             None,
-            "Please analyze this long architectural requirement in English and 中文混合内容测试。".to_string(),
+            "Please analyze this long architectural requirement in English and 中文混合内容测试。"
+                .to_string(),
             None,
             vec![],
             None,
@@ -331,7 +352,10 @@ fn mute_from_context_and_layered_token_budget() {
     assert!(before.history_tokens > 0);
     assert_eq!(before.muted_saved_tokens, 0);
     // Terra's window is the one NOEXP publishes, not an estimate.
-    assert_eq!((before.context_window, before.window_is_estimated), (1_050_000, false));
+    assert_eq!(
+        (before.context_window, before.window_is_estimated),
+        (1_050_000, false)
+    );
     assert_eq!(
         before.total_context_tokens,
         before.global_rules_tokens
@@ -345,7 +369,10 @@ fn mute_from_context_and_layered_token_budget() {
         .set_message_muted(&conv.id, &m2.id, true)
         .expect("mute m2");
     assert!(after.muted_saved_tokens > 0);
-    assert_eq!(after.history_tokens + after.muted_saved_tokens, before.history_tokens);
+    assert_eq!(
+        after.history_tokens + after.muted_saved_tokens,
+        before.history_tokens
+    );
     assert_eq!(
         after.total_context_tokens + after.muted_saved_tokens,
         before.total_context_tokens
@@ -358,14 +385,17 @@ fn mute_from_context_and_layered_token_budget() {
     assert_eq!(restored, before);
 }
 
-
 #[test]
 fn compact_conversation_and_preset_update() {
     let store = SqliteStore::open_in_memory().expect("in-memory store");
     let tree = TreeEngine::new(store.clone());
 
     let conv = store
-        .create_conversation(Some("Ops Incident".to_string()), None, Some("code-review".to_string()))
+        .create_conversation(
+            Some("Ops Incident".to_string()),
+            None,
+            Some("code-review".to_string()),
+        )
         .expect("create conv");
 
     // Update preset to None (Clear) and verify persisted
@@ -384,7 +414,9 @@ fn compact_conversation_and_preset_update() {
         let content = if i == 0 {
             "Investigate high CPU on prod-app-01?".to_string()
         } else {
-            format!("Turn {i} diagnostic output referencing fetch_ref(\"ref_ssh_1234\") and details.")
+            format!(
+                "Turn {i} diagnostic output referencing fetch_ref(\"ref_ssh_1234\") and details."
+            )
         };
         let node = tree
             .add_message_branch(&conv.id, parent, role, None, content, None, vec![], None)
@@ -532,7 +564,9 @@ fn d15_deleting_conversation_cascades_stored_outputs_without_affecting_other_con
         "conversation-scoped read must not match standalone NULL row"
     );
 
-    assert!(store.delete_conversation(&conv_a.id).expect("delete conv A"));
+    assert!(store
+        .delete_conversation(&conv_a.id)
+        .expect("delete conv A"));
     assert_eq!(store.count_stored_outputs().expect("count after"), 2);
     assert!(
         matches!(
@@ -590,7 +624,8 @@ fn d16_builtin_presets_upgrade_automatically_without_overwriting_custom_skills()
         .expect("seed old presets");
     }
 
-    let store = SqliteStore::open_with_secret_mode(&db_path, crate::SecretBackendMode::File).expect("open & upgrade presets");
+    let store = SqliteStore::open_with_secret_mode(&db_path, crate::SecretBackendMode::File)
+        .expect("open & upgrade presets");
     let latest_code_review = crate::builtin_skills::default_skills()
         .into_iter()
         .find(|p| p.id == "code-review")
@@ -634,7 +669,12 @@ fn s04_unavailable_keyring_explicitly_degrades_to_0600_file_and_sets_flag() {
             Err("D-Bus secret service unavailable".to_string())
         }
 
-        fn set_password(&self, _service: &str, _account: &str, _secret: &str) -> Result<(), String> {
+        fn set_password(
+            &self,
+            _service: &str,
+            _account: &str,
+            _secret: &str,
+        ) -> Result<(), String> {
             Err("D-Bus secret service unavailable".to_string())
         }
 
@@ -655,7 +695,10 @@ fn s04_unavailable_keyring_explicitly_degrades_to_0600_file_and_sets_flag() {
 
     let store = SqliteStore::open_with_secret_backend(&db_path, backend).expect("open store");
     let mut cfg = store.get_config().expect("get initial config");
-    assert!(cfg.keychain_degraded, "unavailable keyring must surface keychain_degraded=true");
+    assert!(
+        cfg.keychain_degraded,
+        "unavailable keyring must surface keychain_degraded=true"
+    );
 
     cfg.api_key = "sk-fallback-secret-7777".to_string();
     let saved = store.save_config(&cfg).expect("save via fallback");
@@ -663,7 +706,10 @@ fn s04_unavailable_keyring_explicitly_degrades_to_0600_file_and_sets_flag() {
     assert!(saved.has_api_key);
     assert_eq!(saved.api_key, "sk-fallback-secret-7777");
     assert_eq!(saved.api_key_hint.as_deref(), Some("sk-...7777"));
-    assert!(fallback_path.exists(), "fallback secret file must be created");
+    assert!(
+        fallback_path.exists(),
+        "fallback secret file must be created"
+    );
 
     #[cfg(unix)]
     {
@@ -673,7 +719,10 @@ fn s04_unavailable_keyring_explicitly_degrades_to_0600_file_and_sets_flag() {
             .permissions()
             .mode()
             & 0o777;
-        assert_eq!(mode, 0o600, "fallback secret file must enforce 0600 permissions");
+        assert_eq!(
+            mode, 0o600,
+            "fallback secret file must enforce 0600 permissions"
+        );
     }
 
     // Reopening with the same degraded provider reads the secret back from the 0600 file.
@@ -684,8 +733,7 @@ fn s04_unavailable_keyring_explicitly_degrades_to_0600_file_and_sets_flag() {
         fallback_path.clone(),
         Arc::new(UnavailableKeyring),
     ));
-    let reopened =
-        SqliteStore::open_with_secret_backend(&db_path, backend2).expect("reopen store");
+    let reopened = SqliteStore::open_with_secret_backend(&db_path, backend2).expect("reopen store");
     let reloaded = reopened.get_config().expect("reload config");
     assert!(reloaded.keychain_degraded);
     assert_eq!(reloaded.api_key, "sk-fallback-secret-7777");
@@ -757,8 +805,14 @@ fn r11_run_trace_persists_ordered_events_and_prunes_older_than_30_days() {
         })
         .expect("insert child trace");
 
-    let all = store.list_run_trace(None, None, 100).expect("list all trace");
-    assert_eq!(all.len(), 2, "expired >30d row must be automatically pruned");
+    let all = store
+        .list_run_trace(None, None, 100)
+        .expect("list all trace");
+    assert_eq!(
+        all.len(),
+        2,
+        "expired >30d row must be automatically pruned"
+    );
     assert!(all.iter().all(|e| e.run_id != "run-old"));
 
     let by_parent = store
@@ -769,4 +823,3 @@ fn r11_run_trace_persists_ordered_events_and_prunes_older_than_30_days() {
     assert_eq!(by_parent[1].run_id, "run-child");
     assert_eq!(by_parent[1].parent_run_id.as_deref(), Some("run-parent"));
 }
-

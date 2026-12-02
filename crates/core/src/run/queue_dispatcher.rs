@@ -16,15 +16,16 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use kernel::{
-    AppError, AppResult, EventSink, MessageQueueSnapshot, QueuedMessageStatus, RunEvent, RunPhase, SendMessageRequest,
+    AppError, AppResult, EventSink, MessageQueueSnapshot, QueuedMessageStatus, RunEvent, RunPhase,
+    SendMessageRequest,
 };
 
 use crate::prompt::compiler::format_attachment_index;
 use crate::run::events::{RunIdentity, RunTraceRecorder};
-use crate::run::prepare::RunStartedResponse;
-use crate::run::memory_recall::{is_untrusted_user_node, record_untrusted_snippet};
-use crate::run::protocol_helpers::response_message;
 use crate::run::inject::{inject, InjectOutcome, InjectedMessage};
+use crate::run::memory_recall::{is_untrusted_user_node, record_untrusted_snippet};
+use crate::run::prepare::RunStartedResponse;
+use crate::run::protocol_helpers::response_message;
 use crate::run::runner::{PreparedRun, RunEngine, RunOutcome};
 
 pub fn emit_queue_snapshot(engine: &RunEngine, conversation_id: &str, sink: &dyn EventSink) {
@@ -56,9 +57,10 @@ pub fn dispatch_next_queued_if_ready(
     }
 
     let candidate_run_id = Uuid::new_v4().to_string();
-    let Some(queued) = engine
-        .store
-        .claim_queued_message(conversation_id, &candidate_run_id, None)?
+    let Some(queued) =
+        engine
+            .store
+            .claim_queued_message(conversation_id, &candidate_run_id, None)?
     else {
         return Ok(None);
     };
@@ -98,14 +100,17 @@ pub fn dispatch_next_queued_if_ready(
         preload_skills: Vec::new(),
     };
 
-    let (started, start_gate) =
-        match engine.spawn_send_message_with_run_id_gated(req, Some(candidate_run_id), Arc::clone(&sink)) {
-            Ok(pair) => pair,
-            Err(err) => {
-                pause_after_dispatch_error(engine, conversation_id, &queued.id, &err, sink.as_ref());
-                return Err(err);
-            }
-        };
+    let (started, start_gate) = match engine.spawn_send_message_with_run_id_gated(
+        req,
+        Some(candidate_run_id),
+        Arc::clone(&sink),
+    ) {
+        Ok(pair) => pair,
+        Err(err) => {
+            pause_after_dispatch_error(engine, conversation_id, &queued.id, &err, sink.as_ref());
+            return Err(err);
+        }
+    };
 
     tracing::info!(
         module = "RUN",
@@ -194,7 +199,10 @@ pub fn inject_run_message(
         InjectedMessage {
             source: "user".to_string(),
             content,
-            queued_message_id: queued_message_id.map(str::trim).filter(|id| !id.is_empty()).map(str::to_owned),
+            queued_message_id: queued_message_id
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned),
         },
         Arc::clone(&sink),
     )?;
@@ -213,7 +221,10 @@ impl RunEngine {
         result: &AppResult<RunOutcome>,
         sink: &Arc<dyn EventSink>,
     ) {
-        let completed_queued = match self.store.complete_dispatched_queued_message(&identity.run_id) {
+        let completed_queued = match self
+            .store
+            .complete_dispatched_queued_message(&identity.run_id)
+        {
             Ok(conv) => conv.is_some(),
             Err(err) => {
                 tracing::warn!(
@@ -337,9 +348,20 @@ pub(crate) fn drain_injected_into_messages(
     let mut queue_changed = false;
     for mut msg in engine.injections.drain_for_run(run_id) {
         let attachments = if let Some(id) = msg.queued_message_id.as_deref() {
-            let Some(saved) = engine.store.claim_queued_message(conversation_id, run_id, Some(id))? else {
-                trace.record(RunPhase::CompilingPrompt, turn, 0, 0, "queue_insert_withdrawn", None,
-                    format!("Queued draft {id} is no longer pending"));
+            let Some(saved) =
+                engine
+                    .store
+                    .claim_queued_message(conversation_id, run_id, Some(id))?
+            else {
+                trace.record(
+                    RunPhase::CompilingPrompt,
+                    turn,
+                    0,
+                    0,
+                    "queue_insert_withdrawn",
+                    None,
+                    format!("Queued draft {id} is no longer pending"),
+                );
                 continue;
             };
             prepared.pending_user_inputs.push(saved.id);

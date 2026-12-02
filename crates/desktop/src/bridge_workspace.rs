@@ -4,8 +4,8 @@ use serde_json::Value;
 use tauri::{AppHandle, State};
 
 use app::AppContext;
-use kernel::{AppResult, PermissionMode, TerminalExecRequest, WorkflowStage, WorkflowState};
 use app::Command;
+use kernel::{AppResult, PermissionMode, TerminalExecRequest, WorkflowStage, WorkflowState};
 
 use crate::bridge::dispatch_tauri;
 
@@ -29,14 +29,27 @@ pub async fn bind_workspace(
 
 #[tauri::command]
 pub async fn create_workspace(
-    app: AppHandle, state: State<'_, AppContext>, conversation_id: String, name: Option<String>,
+    app: AppHandle,
+    state: State<'_, AppContext>,
+    conversation_id: String,
+    name: Option<String>,
 ) -> AppResult<Value> {
-    dispatch_tauri(app, state, Command::CreateWorkspace { conversation_id, name }).await
+    dispatch_tauri(
+        app,
+        state,
+        Command::CreateWorkspace {
+            conversation_id,
+            name,
+        },
+    )
+    .await
 }
 
 #[tauri::command]
 pub async fn reveal_workspace(
-    app: AppHandle, state: State<'_, AppContext>, conversation_id: String,
+    app: AppHandle,
+    state: State<'_, AppContext>,
+    conversation_id: String,
 ) -> AppResult<Value> {
     dispatch_tauri(app, state, Command::RevealWorkspace { conversation_id }).await
 }

@@ -28,12 +28,15 @@ fn resolve_effective_reasoning(
 
 use crate::prompt::text_gen::is_placeholder_title;
 use crate::run::protocol_helpers::derive_conversation_title;
-use crate::run::runner::{RunEngine, PreparedRun};
+use crate::run::runner::{PreparedRun, RunEngine};
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)] #[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
 pub struct RunStartedResponse {
     pub run_id: String,
-    #[serde(skip_serializing_if = "Option::is_none")] #[ts(optional = nullable)] pub user_message_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub user_message_id: Option<String>,
     pub assistant_message_id: String,
 }
 
@@ -257,11 +260,21 @@ impl RunEngine {
 
         if let Some(reference_end) = conv.context_end_message_id.as_deref() {
             let active_path = self.store.get_active_path(&conv.id)?;
-            let preceding = crate::context::history_before_reply(self.store.as_ref(), &active_path, &target.id)?;
-            let history = crate::context::RunHistory::for_active_path(
-                self.store.as_ref(), Some(reference_end), &preceding,
+            let preceding = crate::context::history_before_reply(
+                self.store.as_ref(),
+                &active_path,
+                &target.id,
             )?;
-            if !history.current.last().is_some_and(|node| node.role == MessageRole::User && node.id == parent_id) {
+            let history = crate::context::RunHistory::for_active_path(
+                self.store.as_ref(),
+                Some(reference_end),
+                &preceding,
+            )?;
+            if !history
+                .current
+                .last()
+                .is_some_and(|node| node.role == MessageRole::User && node.id == parent_id)
+            {
                 return Err(AppError::coded(
                     "CTX-013", kernel::ErrorClass::UserFixable,
                     "This reply belongs to the side chat reference. Send a new message in the side chat to act on it.",

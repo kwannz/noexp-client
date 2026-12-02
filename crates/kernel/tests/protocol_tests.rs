@@ -2,17 +2,38 @@ use kernel::{AppError, AppErrorPayload, ErrorClass, PermissionMode, Secret};
 
 #[test]
 fn permission_mode_serde_and_parse_share_one_spelling_table() {
-    for mode in [PermissionMode::Plan, PermissionMode::Collaborate, PermissionMode::Yolo] {
+    for mode in [
+        PermissionMode::Plan,
+        PermissionMode::Collaborate,
+        PermissionMode::Yolo,
+    ] {
         let json = serde_json::to_string(&mode).expect("serialize");
         assert_eq!(json, format!("\"{}\"", mode.as_str()));
-        assert_eq!(serde_json::from_str::<PermissionMode>(&json).expect("round trip"), mode);
+        assert_eq!(
+            serde_json::from_str::<PermissionMode>(&json).expect("round trip"),
+            mode
+        );
         assert_eq!(PermissionMode::parse(mode.as_str()), Some(mode));
     }
-    for spelling in ["plan", "Collaborate", "supervised", "auto_edit", "autoedit", " YOLO ", "auto", "", "bogus"] {
-        let via_serde = serde_json::from_value::<PermissionMode>(serde_json::Value::from(spelling)).ok();
+    for spelling in [
+        "plan",
+        "Collaborate",
+        "supervised",
+        "auto_edit",
+        "autoedit",
+        " YOLO ",
+        "auto",
+        "",
+        "bogus",
+    ] {
+        let via_serde =
+            serde_json::from_value::<PermissionMode>(serde_json::Value::from(spelling)).ok();
         assert_eq!(via_serde, PermissionMode::parse(spelling), "{spelling:?}");
     }
-    assert_eq!(PermissionMode::parse(" AutoEdit "), Some(PermissionMode::Collaborate));
+    assert_eq!(
+        PermissionMode::parse(" AutoEdit "),
+        Some(PermissionMode::Collaborate)
+    );
     assert_eq!(PermissionMode::parse("auto"), Some(PermissionMode::Yolo));
     assert_eq!(PermissionMode::parse(""), None);
 }
@@ -79,7 +100,10 @@ fn app_error_captures_track_caller_location_and_normalizes_separators() {
         payload.source_file
     );
     assert!(payload.source_line.is_some_and(|l| l > 0));
-    assert_eq!(payload.module_path.as_deref(), Some("kernel::protocol_tests"));
+    assert_eq!(
+        payload.module_path.as_deref(),
+        Some("kernel::protocol_tests")
+    );
 
     let win_err =
         AppError::bug("APP-500", "boom", r"crates\net\src\sse.rs", 99).with_module("net::sse");
@@ -90,7 +114,16 @@ fn app_error_captures_track_caller_location_and_normalizes_separators() {
 
 #[test]
 fn path_separator_normalizer_rewrites_only_windows_separators() {
-    assert_eq!(kernel::normalize_path_separators(r"src\ui\app.tsx"), "src/ui/app.tsx");
-    assert_eq!(kernel::normalize_path_separators(r"C:\Users\a\b.rs"), "C:/Users/a/b.rs");
-    assert_eq!(kernel::normalize_path_separators(r" .\mixed/dir\f.rs "), " ./mixed/dir/f.rs ");
+    assert_eq!(
+        kernel::normalize_path_separators(r"src\ui\app.tsx"),
+        "src/ui/app.tsx"
+    );
+    assert_eq!(
+        kernel::normalize_path_separators(r"C:\Users\a\b.rs"),
+        "C:/Users/a/b.rs"
+    );
+    assert_eq!(
+        kernel::normalize_path_separators(r" .\mixed/dir\f.rs "),
+        " ./mixed/dir/f.rs "
+    );
 }

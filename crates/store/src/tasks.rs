@@ -54,7 +54,9 @@ impl SqliteStore {
     // --- Todos & Hierarchical Work Tasks ---
 
     pub fn list_todos(&self, include_done: bool, tag: Option<&str>) -> AppResult<Vec<TodoItem>> {
-        let tag_filter = tag.map(|t| t.trim().to_lowercase()).filter(|t| !t.is_empty());
+        let tag_filter = tag
+            .map(|t| t.trim().to_lowercase())
+            .filter(|t| !t.is_empty());
         let conn = self.lock_conn()?;
         let mut stmt = conn
             .prepare(
@@ -90,7 +92,9 @@ impl SqliteStore {
     pub fn save_todo(&self, todo: &TodoItem) -> AppResult<TodoItem> {
         let title = todo.title.trim();
         if title.is_empty() {
-            return Err(AppError::InvalidInput("Todo title cannot be empty".to_string()));
+            return Err(AppError::InvalidInput(
+                "Todo title cannot be empty".to_string(),
+            ));
         }
         let id = if todo.id.trim().is_empty() {
             format!("todo-{}", Uuid::new_v4().simple())
@@ -103,7 +107,11 @@ impl SqliteStore {
         } else {
             todo.created_at.clone()
         };
-        let due_at = todo.due_at.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        let due_at = todo
+            .due_at
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
         let linked_task_id = todo
             .linked_task_id
             .as_deref()
@@ -160,7 +168,9 @@ impl SqliteStore {
         tag: Option<&str>,
     ) -> AppResult<Vec<WorkTaskItem>> {
         let role_filter = assigned_role.map(str::trim).filter(|r| !r.is_empty());
-        let tag_filter = tag.map(|t| t.trim().to_lowercase()).filter(|t| !t.is_empty());
+        let tag_filter = tag
+            .map(|t| t.trim().to_lowercase())
+            .filter(|t| !t.is_empty());
         let conn = self.lock_conn()?;
         let mut stmt = conn
             .prepare(
@@ -208,7 +218,9 @@ impl SqliteStore {
     pub fn save_work_task(&self, task: &WorkTaskItem) -> AppResult<WorkTaskItem> {
         let title = task.title.trim();
         if title.is_empty() {
-            return Err(AppError::InvalidInput("Work task title cannot be empty".to_string()));
+            return Err(AppError::InvalidInput(
+                "Work task title cannot be empty".to_string(),
+            ));
         }
         let id = if task.id.trim().is_empty() {
             format!("task-{}", Uuid::new_v4().simple())
@@ -536,7 +548,11 @@ fn row_to_work_task(row: &Row<'_>) -> rusqlite::Result<WorkTaskItem> {
         status: parse_task_status(&status_raw),
         assigned_role: row.get(5)?,
         tags: decode_or(&tags_raw, "work_tasks.tags_json", Vec::new),
-        acceptance_criteria: decode_or(&criteria_raw, "work_tasks.acceptance_criteria_json", Vec::new),
+        acceptance_criteria: decode_or(
+            &criteria_raw,
+            "work_tasks.acceptance_criteria_json",
+            Vec::new,
+        ),
         evidence_refs: decode_or(&evidence_raw, "work_tasks.evidence_refs_json", Vec::new),
         linked_run_id: row.get(9)?,
         progress_pct: u8::try_from(pct_i.clamp(0, 100)).unwrap_or(0),

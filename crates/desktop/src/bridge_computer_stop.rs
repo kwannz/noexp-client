@@ -12,7 +12,10 @@ use crate::bridge::{dispatch_tauri, make_tauri_event_sink};
 /// Ctrl+Alt+Shift+Esc on every platform: no operating system reserves it, and it cannot be
 /// typed by accident.
 fn stop_shortcut() -> Shortcut {
-    Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT | Modifiers::SHIFT), Code::Escape)
+    Shortcut::new(
+        Some(Modifiers::CONTROL | Modifiers::ALT | Modifiers::SHIFT),
+        Code::Escape,
+    )
 }
 
 /// The plugin that turns the stop shortcut into a `StopComputerControl` dispatch.
@@ -46,6 +49,9 @@ pub fn register(app: &AppHandle) {
 }
 
 #[tauri::command]
-pub async fn stop_computer_control(app: AppHandle, state: State<'_, AppContext>) -> AppResult<Value> {
+pub async fn stop_computer_control(
+    app: AppHandle,
+    state: State<'_, AppContext>,
+) -> AppResult<Value> {
     dispatch_tauri(app, state, Command::StopComputerControl).await
 }

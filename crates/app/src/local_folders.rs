@@ -52,29 +52,55 @@ impl AppContext {
     /// Binds a local folder (or none). Choosing a folder also moves the conversation off its SSH
     /// server in the same transaction. A cleanup failure after that commit is reported on the
     /// result, never as a failed switch, because the stored binding has already changed.
-    pub fn bind_workspace(&self, conversation_id: &str, workspace_root: Option<&str>) -> AppResult<WorkspaceBinding> {
-        let normalized = workspace_root.map(str::trim).filter(|s| !s.is_empty())
-            .map(bindable_directory).transpose()?;
+    pub fn bind_workspace(
+        &self,
+        conversation_id: &str,
+        workspace_root: Option<&str>,
+    ) -> AppResult<WorkspaceBinding> {
+        let normalized = workspace_root
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(bindable_directory)
+            .transpose()?;
         let previous = self.store.pending_workspace_root(conversation_id)?;
-        let conversation = self.store.bind_local_workspace(conversation_id, normalized.as_deref())?;
-        tracing::info!(module = "WKS", code = "WKS-001", conversation_id,
-            workspace_root = conversation.workspace_root.as_deref().unwrap_or(""), "Updated conversation workspace binding");
-        let cleanup_error = self.store
-            .discard_workspace_receipts(previous.as_deref(), &core::guard::workspace_files::create_reserved_directory)
+        let conversation = self
+            .store
+            .bind_local_workspace(conversation_id, normalized.as_deref())?;
+        tracing::info!(
+            module = "WKS",
+            code = "WKS-001",
+            conversation_id,
+            workspace_root = conversation.workspace_root.as_deref().unwrap_or(""),
+            "Updated conversation workspace binding"
+        );
+        let cleanup_error = self
+            .store
+            .discard_workspace_receipts(
+                previous.as_deref(),
+                &core::guard::workspace_files::create_reserved_directory,
+            )
             .err()
             .map(|error| {
                 tracing::warn!(module = "WKS", code = %error.code(), conversation_id, %error,
                     "The binding was saved; cleanup of the previous workspace receipt is pending");
                 error.to_payload()
             });
-        Ok(WorkspaceBinding { conversation, cleanup_error })
+        Ok(WorkspaceBinding {
+            conversation,
+            cleanup_error,
+        })
     }
 
     pub(crate) async fn create_workspace(
-        &self, id: &str, name: Option<&str>, sink: &dyn kernel::EventSink,
+        &self,
+        id: &str,
+        name: Option<&str>,
+        sink: &dyn kernel::EventSink,
     ) -> AppResult<kernel::WorkspaceStatus> {
         let conversation = self.store.get_conversation(id)?;
-        self.runner.ensure_workspace(conversation, name, sink).await?;
+        self.runner
+            .ensure_workspace(conversation, name, sink)
+            .await?;
         self.get_workspace_status(id).await
     }
 
@@ -82,7 +108,9 @@ impl AppContext {
         let conversation = self.store.get_conversation(id)?;
         let path = Self::active_workspace_dir(&conversation)?;
         WorkspaceDirectory::open(Path::new(&path), conversation.worktree_path.is_some())?;
-        self.require_workspace_host()?.reveal_directory(&path).await?;
+        self.require_workspace_host()?
+            .reveal_directory(&path)
+            .await?;
         Ok(true)
     }
 

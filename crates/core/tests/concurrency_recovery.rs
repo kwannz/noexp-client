@@ -1,9 +1,9 @@
 //! Card 1 Item 4: Concurrency cap recovery after rate-limit (429) on the NOEXP Responses gateway.
 
-#[path = "../../../tests/support/responses.rs"]
-mod responses;
 #[path = "../../../tests/support/noexp_store.rs"]
 mod noexp_store;
+#[path = "../../../tests/support/responses.rs"]
+mod responses;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -27,7 +27,9 @@ async fn run_one_turn(runner: &RunEngine, conv_id: &str, text: &str) {
             attachments: vec![],
             enable_thinking: false,
             enable_browser: false,
-            reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
+            reasoning_effort: None,
+            direct_delegations: Vec::new(),
+            preload_skills: Vec::new(),
         })
         .expect("prepare send");
     let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});

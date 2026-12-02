@@ -15,5 +15,6 @@ pub fn apply(tx: &Transaction<'_>) -> AppResult<()> {
          FROM ordered WHERE run_trace.id = ordered.id AND run_trace.seq <> ordered.position;
          DROP INDEX idx_run_trace_run_id;
          CREATE UNIQUE INDEX idx_run_trace_run_id ON run_trace(run_id, seq);",
-    ).db()
+    )
+    .db()
 }

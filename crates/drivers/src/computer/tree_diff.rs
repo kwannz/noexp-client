@@ -338,7 +338,10 @@ mod tests {
         });
 
         let diff = compute_tree_diff("s111", &t1, "s222", &t2);
-        assert!(!diff.changed, "different ref_ids on identical UI must not count as change");
+        assert!(
+            !diff.changed,
+            "different ref_ids on identical UI must not count as change"
+        );
         assert_eq!(diff.added_count, 0);
         assert_eq!(diff.removed_count, 0);
         assert_eq!(diff.modified_count, 0);
@@ -411,7 +414,10 @@ mod tests {
         let data = json!({
             "surfaces": ["menu", { "surface": "sheet" }, { "kind": "alert" }, "menu"]
         });
-        assert_eq!(extract_opened_surfaces(&data), vec!["alert", "menu", "sheet"]);
+        assert_eq!(
+            extract_opened_surfaces(&data),
+            vec!["alert", "menu", "sheet"]
+        );
         assert!(extract_opened_surfaces(&json!({})).is_empty());
     }
 }

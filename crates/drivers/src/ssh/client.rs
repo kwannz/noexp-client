@@ -105,9 +105,16 @@ impl MasterCleanupGuard {
     /// (`ControlMaster=no`: never becomes a new master; bounded by a short connect timeout).
     fn stop_jobs_args(&self, alias: &str, job_ids: &[String]) -> Vec<String> {
         let sock = control_socket_path_for(&self.socket_dir, alias);
-        let mut args: Vec<String> = ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=3"]
-            .map(String::from)
-            .to_vec();
+        let mut args: Vec<String> = [
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "StrictHostKeyChecking=yes",
+            "-o",
+            "ConnectTimeout=3",
+        ]
+        .map(String::from)
+        .to_vec();
         if let Some(cfg_path) = self.config_path.as_ref().filter(|p| p.exists()) {
             args.extend(["-F".to_string(), cfg_path.to_string_lossy().into_owned()]);
         }
@@ -234,14 +241,20 @@ struct RunningJob {
 impl RunningJob {
     fn start(cleanup: &Arc<MasterCleanupGuard>, alias: &str, job_id: &str) -> Self {
         cleanup.jobs.start(alias, job_id);
-        Self { cleanup: Arc::clone(cleanup), alias: alias.to_string(), job_id: job_id.to_string(), settled: false }
+        Self {
+            cleanup: Arc::clone(cleanup),
+            alias: alias.to_string(),
+            job_id: job_id.to_string(),
+            settled: false,
+        }
     }
 }
 
 impl Drop for RunningJob {
     fn drop(&mut self) {
         if !self.settled {
-            self.cleanup.stop_jobs_blocking(&self.alias, std::slice::from_ref(&self.job_id));
+            self.cleanup
+                .stop_jobs_blocking(&self.alias, std::slice::from_ref(&self.job_id));
         }
         self.cleanup.jobs.finish(&self.alias, &self.job_id);
     }
@@ -307,7 +320,11 @@ impl SystemSshExecutor {
         .await;
         let detail = match out {
             Ok(Ok(output)) if output.status.success() => return true,
-            Ok(Ok(output)) => format!("exit {}: {}", output.status, String::from_utf8_lossy(&output.stderr).trim()),
+            Ok(Ok(output)) => format!(
+                "exit {}: {}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr).trim()
+            ),
             Ok(Err(err)) => err.to_string(),
             Err(_) => "timed out".to_string(),
         };
@@ -581,7 +598,8 @@ impl SshDriver for SystemSshExecutor {
 
         // Stop remote commands still running on this host before their channels close.
         let running = self.cleanup.jobs.running(&host.alias);
-        let remote_stopped = running.is_empty() || self.stop_remote_jobs(&host.alias, &running).await;
+        let remote_stopped =
+            running.is_empty() || self.stop_remote_jobs(&host.alias, &running).await;
 
         let sock = control_socket_path_for(&self.socket_dir, &host.alias);
         let args = self.build_control_args("exit", &host.alias);
@@ -663,7 +681,8 @@ impl SshDriver for SystemSshExecutor {
 
         let use_mux = platform_supports_control_master();
         let job_id = uuid::Uuid::new_v4().simple().to_string();
-        let args = self.build_command_args(&host.alias, &wrap_remote_command(&job_id, command), use_mux);
+        let args =
+            self.build_command_args(&host.alias, &wrap_remote_command(&job_id, command), use_mux);
         let mut job = RunningJob::start(&self.cleanup, &host.alias, &job_id);
         let started = Instant::now();
 
@@ -704,7 +723,9 @@ impl SshDriver for SystemSshExecutor {
                 res.map_err(|err| AppError::Ssh(format!("SSH process wait failed: {err}")))?
             }
             Some(Err(_elapsed)) => {
-                let stopped = self.stop_remote_jobs(&host.alias, std::slice::from_ref(&job.job_id)).await;
+                let stopped = self
+                    .stop_remote_jobs(&host.alias, std::slice::from_ref(&job.job_id))
+                    .await;
                 job.settled = true;
                 let remote = if stopped {
                     "the remote command was stopped"
@@ -718,7 +739,9 @@ impl SshDriver for SystemSshExecutor {
                 )));
             }
             None => {
-                let stopped = self.stop_remote_jobs(&host.alias, std::slice::from_ref(&job.job_id)).await;
+                let stopped = self
+                    .stop_remote_jobs(&host.alias, std::slice::from_ref(&job.job_id))
+                    .await;
                 job.settled = true;
                 let notice = if stopped {
                     SSH_CANCELLED_REMOTE_STOPPED
@@ -726,7 +749,10 @@ impl SshDriver for SystemSshExecutor {
                     SSH_CANCELLED_REMOTE_WARNING
                 };
                 tracing::info!(module = "SSH", code = "SSH-013", alias = %host.alias, "{notice}");
-                return Err(AppError::Cancelled(format!("{notice} [host: {}]", host.alias)));
+                return Err(AppError::Cancelled(format!(
+                    "{notice} [host: {}]",
+                    host.alias
+                )));
             }
         };
 
@@ -838,7 +864,11 @@ impl SshDriver for SystemSshExecutor {
         args.extend(["-G".to_string(), "--".to_string(), alias.to_string()]);
         let out = tokio::time::timeout(
             Duration::from_secs(SSH_PROBE_TIMEOUT_SECS),
-            Command::new(&self.binary).args(&args).stdin(Stdio::null()).kill_on_drop(true).output(),
+            Command::new(&self.binary)
+                .args(&args)
+                .stdin(Stdio::null())
+                .kill_on_drop(true)
+                .output(),
         )
         .await
         .map_err(|_| AppError::Ssh(format!("Timed out resolving SSH settings for {alias}")))?
@@ -851,8 +881,11 @@ impl SshDriver for SystemSshExecutor {
         }
         let text = String::from_utf8_lossy(&out.stdout);
         let value = |key: &str| {
-            text.lines()
-                .find_map(|line| line.split_once(' ').filter(|(k, _)| *k == key).map(|(_, v)| v.trim().to_string()))
+            text.lines().find_map(|line| {
+                line.split_once(' ')
+                    .filter(|(k, _)| *k == key)
+                    .map(|(_, v)| v.trim().to_string())
+            })
         };
         let host = value("hostname").unwrap_or_else(|| alias.to_string());
         let port = value("port").and_then(|p| p.parse().ok()).unwrap_or(22);
@@ -863,7 +896,11 @@ impl SshDriver for SystemSshExecutor {
         let first = if Path::new(&expand_home(&files)).exists() {
             files.clone()
         } else {
-            files.split_whitespace().next().unwrap_or(&files).to_string()
+            files
+                .split_whitespace()
+                .next()
+                .unwrap_or(&files)
+                .to_string()
         };
         Ok((host, port, PathBuf::from(expand_home(&first))))
     }

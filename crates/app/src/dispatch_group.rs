@@ -1,7 +1,10 @@
 //! GC-01 group chat commands: members, rounds and the round stop.
 use std::sync::Arc;
 
-use kernel::{AppResult, EventSink, GroupBot, GroupMessageRequest, GroupRoundStarted, MemoryBackendKind, PalaceConfig, Store as _};
+use kernel::{
+    AppResult, EventSink, GroupBot, GroupMessageRequest, GroupRoundStarted, MemoryBackendKind,
+    PalaceConfig, Store as _,
+};
 
 use crate::wiring::AppContext;
 
@@ -13,7 +16,11 @@ impl AppContext {
     /// Saves members only when the last synced directory offers every model (GC-MDL-01, MDL-001/002)
     /// and every role exists.
     /// GC-02: each member keeps its own memory palace; a new member gets one, created here.
-    pub async fn save_group_bots(&self, conversation_id: &str, mut bots: Vec<GroupBot>) -> AppResult<Vec<GroupBot>> {
+    pub async fn save_group_bots(
+        &self,
+        conversation_id: &str,
+        mut bots: Vec<GroupBot>,
+    ) -> AppResult<Vec<GroupBot>> {
         for bot in &bots {
             self.store.require_offered_model(&bot.model_id)?;
             if let Some(role) = bot.role.as_deref().filter(|role| !role.trim().is_empty()) {
@@ -27,13 +34,23 @@ impl AppContext {
         }
         let mut created = Vec::new();
         for bot in &mut bots {
-            if bot.palace_id.as_deref().is_some_and(|id| !id.trim().is_empty()) {
+            if bot
+                .palace_id
+                .as_deref()
+                .is_some_and(|id| !id.trim().is_empty())
+            {
                 continue;
             }
             let palace = self.memory.save_palace(&PalaceConfig {
-                id: String::new(), name: format!("{} · {}", bot.name.trim(), bot.model_id.trim()), backend: MemoryBackendKind::EmbeddedSqlite,
-                external_url: None, external_api_key: None, has_external_api_key: false,
-                chunk_size: 512, chunk_overlap: 64, updated_at: String::new(),
+                id: String::new(),
+                name: format!("{} · {}", bot.name.trim(), bot.model_id.trim()),
+                backend: MemoryBackendKind::EmbeddedSqlite,
+                external_url: None,
+                external_api_key: None,
+                has_external_api_key: false,
+                chunk_size: 512,
+                chunk_overlap: 64,
+                updated_at: String::new(),
             });
             match palace {
                 Ok(palace) => {
@@ -62,7 +79,11 @@ impl AppContext {
         }
     }
 
-    pub fn send_group_message(&self, req: GroupMessageRequest, sink: Arc<dyn EventSink>) -> AppResult<GroupRoundStarted> {
+    pub fn send_group_message(
+        &self,
+        req: GroupMessageRequest,
+        sink: Arc<dyn EventSink>,
+    ) -> AppResult<GroupRoundStarted> {
         self.group_chat.start(&self.runner, req, sink)
     }
 

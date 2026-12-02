@@ -116,11 +116,25 @@ pub(super) async fn reveal(directory: &str) -> AppResult<()> {
     let program = "xdg-open";
     let result = tokio::time::timeout(
         Duration::from_secs(30),
-        Command::new(program).arg(directory).stdin(Stdio::null()).kill_on_drop(true).output(),
-    ).await.map_err(|_| AppError::coded("WKS-036", ErrorClass::UserFixable, "File manager timed out"))??;
-    if result.status.success() { return Ok(()); }
-    Err(AppError::coded("WKS-036", ErrorClass::UserFixable,
-        format!("Could not open directory: {}", String::from_utf8_lossy(&result.stderr).trim())))
+        Command::new(program)
+            .arg(directory)
+            .stdin(Stdio::null())
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .map_err(|_| AppError::coded("WKS-036", ErrorClass::UserFixable, "File manager timed out"))??;
+    if result.status.success() {
+        return Ok(());
+    }
+    Err(AppError::coded(
+        "WKS-036",
+        ErrorClass::UserFixable,
+        format!(
+            "Could not open directory: {}",
+            String::from_utf8_lossy(&result.stderr).trim()
+        ),
+    ))
 }
 
 #[cfg(windows)]
@@ -128,11 +142,26 @@ pub(super) async fn reveal(directory: &str) -> AppResult<()> {
     use std::os::windows::ffi::OsStrExt;
     use std::ptr;
     use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
-    let target = std::ffi::OsStr::new(directory).encode_wide().chain(Some(0)).collect::<Vec<_>>();
+    let target = std::ffi::OsStr::new(directory)
+        .encode_wide()
+        .chain(Some(0))
+        .collect::<Vec<_>>();
     let result = unsafe {
-        ShellExecuteW(ptr::null_mut(), ptr::null(), target.as_ptr(), ptr::null(), ptr::null(), SW_SHOWNORMAL)
+        ShellExecuteW(
+            ptr::null_mut(),
+            ptr::null(),
+            target.as_ptr(),
+            ptr::null(),
+            ptr::null(),
+            SW_SHOWNORMAL,
+        )
     } as isize;
-    if result > 32 { return Ok(()); }
-    Err(AppError::coded("WKS-036", ErrorClass::UserFixable,
-        format!("Windows could not open the directory (shell error {result})")))
+    if result > 32 {
+        return Ok(());
+    }
+    Err(AppError::coded(
+        "WKS-036",
+        ErrorClass::UserFixable,
+        format!("Windows could not open the directory (shell error {result})"),
+    ))
 }

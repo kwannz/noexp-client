@@ -18,9 +18,8 @@ use core::prompt::text_gen::{
 };
 use core::run::hooks::{run_pre_commit_hooks, HookExecutionContext};
 use kernel::{
-    AppError, AppResult, AskKind, AskRequest, ErrorClass,
-    EventSink, MessageNode, MessageRole, RiskCategory, RuleLayer, RunErrorPayload,
-    RunEvent, Store, StructuredDiff,
+    AppError, AppResult, AskKind, AskRequest, ErrorClass, EventSink, MessageNode, MessageRole,
+    RiskCategory, RuleLayer, RunErrorPayload, RunEvent, Store, StructuredDiff,
 };
 
 use crate::wiring::AppContext;
@@ -81,7 +80,8 @@ impl AppContext {
         checkpoint_id: &str,
         truncate_conversation: bool,
     ) -> AppResult<String> {
-        let (_conv, active_cwd, _write_lock) = self.lock_bound_folder_for_write(conversation_id).await?;
+        let (_conv, active_cwd, _write_lock) =
+            self.lock_bound_folder_for_write(conversation_id).await?;
         self.refuse_while_run_active(conversation_id)?;
 
         let checkpoints = self.store.list_git_checkpoints(conversation_id)?;
@@ -141,7 +141,8 @@ impl AppContext {
         checkpoint_id: &str,
         file_path: &str,
     ) -> AppResult<String> {
-        let (_conv, active_cwd, _write_lock) = self.lock_bound_folder_for_write(conversation_id).await?;
+        let (_conv, active_cwd, _write_lock) =
+            self.lock_bound_folder_for_write(conversation_id).await?;
         self.refuse_while_run_active(conversation_id)?;
 
         let checkpoints = self.store.list_git_checkpoints(conversation_id)?;
@@ -209,39 +210,42 @@ impl AppContext {
 
         let mut checkpoints = self.store.list_git_checkpoints(conversation_id)?;
         // Sort oldest -> newest chronologically.
-        checkpoints.sort_by(|a, b| a.created_at.cmp(&b.created_at).then_with(|| a.id.cmp(&b.id)));
+        checkpoints.sort_by(|a, b| {
+            a.created_at
+                .cmp(&b.created_at)
+                .then_with(|| a.id.cmp(&b.id))
+        });
 
-        let (from_ref, to_ref): (Option<String>, Option<String>) =
-            if effective_scope == "conversation" {
-                let first = checkpoints
-                    .iter()
-                    .find(|c| !c.label.starts_with("pre-rollback:"))
-                    .or_else(|| checkpoints.first())
-                    .map(|c| c.snapshot_ref.clone());
-                (first, None)
-            } else if let Some(req_cp_id) = checkpoint_id.map(str::trim).filter(|s| !s.is_empty()) {
-                let idx = checkpoints
-                    .iter()
-                    .position(|c| c.id == req_cp_id)
-                    .ok_or_else(|| {
-                        AppError::NotFound(format!("Checkpoint not found: {req_cp_id}"))
-                    })?;
-                let from = Some(checkpoints[idx].snapshot_ref.clone());
-                let next = checkpoints
-                    .iter()
-                    .skip(idx + 1)
-                    .find(|c| !c.label.starts_with("pre-rollback:"))
-                    .map(|c| c.snapshot_ref.clone());
-                (from, next)
-            } else {
-                let latest = checkpoints
-                    .iter()
-                    .rev()
-                    .find(|c| !c.label.starts_with("pre-rollback:"))
-                    .or_else(|| checkpoints.last())
-                    .map(|c| c.snapshot_ref.clone());
-                (latest, None)
-            };
+        let (from_ref, to_ref): (Option<String>, Option<String>) = if effective_scope
+            == "conversation"
+        {
+            let first = checkpoints
+                .iter()
+                .find(|c| !c.label.starts_with("pre-rollback:"))
+                .or_else(|| checkpoints.first())
+                .map(|c| c.snapshot_ref.clone());
+            (first, None)
+        } else if let Some(req_cp_id) = checkpoint_id.map(str::trim).filter(|s| !s.is_empty()) {
+            let idx = checkpoints
+                .iter()
+                .position(|c| c.id == req_cp_id)
+                .ok_or_else(|| AppError::NotFound(format!("Checkpoint not found: {req_cp_id}")))?;
+            let from = Some(checkpoints[idx].snapshot_ref.clone());
+            let next = checkpoints
+                .iter()
+                .skip(idx + 1)
+                .find(|c| !c.label.starts_with("pre-rollback:"))
+                .map(|c| c.snapshot_ref.clone());
+            (from, next)
+        } else {
+            let latest = checkpoints
+                .iter()
+                .rev()
+                .find(|c| !c.label.starts_with("pre-rollback:"))
+                .or_else(|| checkpoints.last())
+                .map(|c| c.snapshot_ref.clone());
+            (latest, None)
+        };
 
         let host = self.workspace_host.as_ref().ok_or_else(|| {
             AppError::coded(
@@ -486,10 +490,8 @@ impl AppContext {
         // Collect the full subtree rooted at `root_cut_id` in post-order (leaves first)
         // so `store.delete_message_node` deletes every node cleanly without leaving orphans.
         let all_nodes = self.store.get_conversation_nodes(conversation_id)?;
-        let by_id: HashMap<String, MessageNode> = all_nodes
-            .into_iter()
-            .map(|n| (n.id.clone(), n))
-            .collect();
+        let by_id: HashMap<String, MessageNode> =
+            all_nodes.into_iter().map(|n| (n.id.clone(), n)).collect();
 
         let mut post_order: Vec<String> = Vec::new();
         let mut visited: HashSet<String> = HashSet::new();

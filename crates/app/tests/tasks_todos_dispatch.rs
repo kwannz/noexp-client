@@ -9,9 +9,7 @@ use std::sync::Arc;
 
 use app::AppContext;
 use app::Command;
-use kernel::{
-    RunEvent, TodoItem, TodoPriority, WorkTaskItem, WorkTaskStatus,
-};
+use kernel::{RunEvent, TodoItem, TodoPriority, WorkTaskItem, WorkTaskStatus};
 use store::VersionMilestone;
 
 fn blank_task(title: &str) -> WorkTaskItem {
@@ -158,7 +156,10 @@ fn phase3a_hierarchical_tasklist_rollup_cycle_guard_and_acceptance_gate() {
     branch_a_in.parent_id = Some(root.id.clone());
     branch_a_in.assigned_role = Some("科研专家".to_string());
     let branch_a = ctx.save_work_task(branch_a_in).expect("save branch A");
-    assert_eq!(branch_a.assigned_role.as_deref(), Some("research_scientist"));
+    assert_eq!(
+        branch_a.assigned_role.as_deref(),
+        Some("research_scientist")
+    );
 
     let mut branch_b_in = blank_task("Ops Monitoring");
     branch_b_in.parent_id = Some(root.id.clone());
@@ -187,14 +188,24 @@ fn phase3a_hierarchical_tasklist_rollup_cycle_guard_and_acceptance_gate() {
     leaf1_upd.status = WorkTaskStatus::Done;
     let leaf1_done = ctx.save_work_task(leaf1_upd).expect("leaf1 done");
     assert_eq!(leaf1_done.progress_pct, 100);
-    assert_eq!(ctx.get_work_task(&branch_a.id).expect("branch A").progress_pct, 50);
+    assert_eq!(
+        ctx.get_work_task(&branch_a.id)
+            .expect("branch A")
+            .progress_pct,
+        50
+    );
     assert_eq!(ctx.get_work_task(&root.id).expect("root").progress_pct, 25);
 
     // 2. Mark leaf3 Done -> BranchB = 100%, Root = avg(50, 100) = 75%
     let mut leaf3_upd = leaf3.clone();
     leaf3_upd.status = WorkTaskStatus::Done;
     let _leaf3_done = ctx.save_work_task(leaf3_upd).expect("leaf3 done");
-    assert_eq!(ctx.get_work_task(&branch_b.id).expect("branch B").progress_pct, 100);
+    assert_eq!(
+        ctx.get_work_task(&branch_b.id)
+            .expect("branch B")
+            .progress_pct,
+        100
+    );
     assert_eq!(ctx.get_work_task(&root.id).expect("root").progress_pct, 75);
 
     // 3. Acceptance-criteria gate: leaf2 cannot be marked Done without evidence
@@ -207,10 +218,20 @@ fn phase3a_hierarchical_tasklist_rollup_cycle_guard_and_acceptance_gate() {
 
     // Supplying real evidence_refs passes gate -> BranchA = 100%, Root = 100%
     direct_done.evidence_refs = vec!["ref_citation_001".to_string()];
-    let leaf2_done = ctx.save_work_task(direct_done).expect("leaf2 done with evidence");
+    let leaf2_done = ctx
+        .save_work_task(direct_done)
+        .expect("leaf2 done with evidence");
     assert_eq!(leaf2_done.progress_pct, 100);
-    assert_eq!(leaf2_done.evidence_refs, vec!["ref_citation_001".to_string()]);
-    assert_eq!(ctx.get_work_task(&branch_a.id).expect("branch A").progress_pct, 100);
+    assert_eq!(
+        leaf2_done.evidence_refs,
+        vec!["ref_citation_001".to_string()]
+    );
+    assert_eq!(
+        ctx.get_work_task(&branch_a.id)
+            .expect("branch A")
+            .progress_pct,
+        100
+    );
     assert_eq!(ctx.get_work_task(&root.id).expect("root").progress_pct, 100);
 
     // 4. Multi-hop cycle guard: Root -> Leaf2 and BranchA -> Leaf1 both rejected
@@ -231,14 +252,29 @@ fn phase3a_hierarchical_tasklist_rollup_cycle_guard_and_acceptance_gate() {
     extra_in.acceptance_criteria = vec!["Manual review".to_string()];
     let mut extra = ctx.save_work_task(extra_in).expect("save extra under A");
     // BranchA has [100, 100, 0] -> round(200/3) = 67%, Root = avg(67, 100) = 84%
-    assert_eq!(ctx.get_work_task(&branch_a.id).expect("branch A").progress_pct, 67);
+    assert_eq!(
+        ctx.get_work_task(&branch_a.id)
+            .expect("branch A")
+            .progress_pct,
+        67
+    );
     assert_eq!(ctx.get_work_task(&root.id).expect("root").progress_pct, 84);
 
     // Move `extra` from BranchA to BranchB -> BranchA returns to 100%, BranchB drops to 50%, Root = 75%
     extra.parent_id = Some(branch_b.id.clone());
     let _moved = ctx.save_work_task(extra.clone()).expect("move extra to B");
-    assert_eq!(ctx.get_work_task(&branch_a.id).expect("branch A").progress_pct, 100);
-    assert_eq!(ctx.get_work_task(&branch_b.id).expect("branch B").progress_pct, 50);
+    assert_eq!(
+        ctx.get_work_task(&branch_a.id)
+            .expect("branch A")
+            .progress_pct,
+        100
+    );
+    assert_eq!(
+        ctx.get_work_task(&branch_b.id)
+            .expect("branch B")
+            .progress_pct,
+        50
+    );
     assert_eq!(ctx.get_work_task(&root.id).expect("root").progress_pct, 75);
 
     // Explicit verification evidence ref allows completing acceptance-criteria task
@@ -249,7 +285,12 @@ fn phase3a_hierarchical_tasklist_rollup_cycle_guard_and_acceptance_gate() {
         .save_work_task(extra_done)
         .expect("explicit verification allowed");
     assert_eq!(extra_verified.progress_pct, 100);
-    assert_eq!(ctx.get_work_task(&branch_b.id).expect("branch B").progress_pct, 100);
+    assert_eq!(
+        ctx.get_work_task(&branch_b.id)
+            .expect("branch B")
+            .progress_pct,
+        100
+    );
     assert_eq!(ctx.get_work_task(&root.id).expect("root").progress_pct, 100);
 
     // 6. Deleting an intermediate node promotes its children with zero dangling parent_ids

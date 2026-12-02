@@ -15,19 +15,15 @@
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
 use crate::context::stored_output::clip_chars;
 use crate::guard::workspace_files::WorkspaceTextFile;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 
 use crate::guard::grounding::{check_read_before_edit, RunGroundingLedger};
-use crate::guard::{
-    evaluate_workspace_action_with_grants, PermissionVerdict,
-    WorkspaceAction,
-};
+use crate::guard::{evaluate_workspace_action_with_grants, PermissionVerdict, WorkspaceAction};
 use crate::tools::workspace_tools::{
-    conversation_has_file_edit_grant, enforce_verdict, record_workspace_trace,
-    WorkspaceToolContext,
+    conversation_has_file_edit_grant, enforce_verdict, record_workspace_trace, WorkspaceToolContext,
 };
 use kernel::{AppError, AppResult, ErrorClass};
 
@@ -90,7 +86,9 @@ pub async fn execute_workspace_edit_file(
 ) -> AppResult<WorkspaceEditOutput> {
     let trimmed = args.path.trim();
     if trimmed.is_empty() {
-        return Err(AppError::InvalidInput("File path cannot be empty".to_string()));
+        return Err(AppError::InvalidInput(
+            "File path cannot be empty".to_string(),
+        ));
     }
     let raw = PathBuf::from(trimmed);
 
@@ -107,8 +105,17 @@ pub async fn execute_workspace_edit_file(
         WorkspaceAction::WriteFile { path: &raw },
     );
     if let PermissionVerdict::Deny { code, reason, .. } = &verdict {
-        record_workspace_trace(ctx, "workspace_permission_denied", Some(code), reason.clone());
-        return Err(AppError::coded(*code, ErrorClass::UserFixable, reason.clone()));
+        record_workspace_trace(
+            ctx,
+            "workspace_permission_denied",
+            Some(code),
+            reason.clone(),
+        );
+        return Err(AppError::coded(
+            *code,
+            ErrorClass::UserFixable,
+            reason.clone(),
+        ));
     }
 
     // 2. Unconditionally enforce Read-Before-Edit (GRD-040) before prompting or mutating disk.
@@ -165,7 +172,8 @@ pub async fn execute_workspace_edit_file(
     };
 
     // 6. Atomic write: same-directory temp file + rename.
-    let (lines_added, lines_removed, diff_preview) = build_diff_summary(trimmed, &latest_original, &updated);
+    let (lines_added, lines_removed, diff_preview) =
+        build_diff_summary(trimmed, &latest_original, &updated);
     target.save(updated, Some(&final_revision))?;
 
     // 7. Record edited file in RunGroundingLedger.
@@ -187,9 +195,7 @@ pub async fn execute_workspace_edit_file(
         ctx,
         WORKSPACE_EDIT_TOOL_NAME,
         None,
-        format!(
-            "path={trimmed} replacements={replacements} +{lines_added} -{lines_removed}"
-        ),
+        format!("path={trimmed} replacements={replacements} +{lines_added} -{lines_removed}"),
     );
 
     Ok(WorkspaceEditOutput {
@@ -242,10 +248,7 @@ fn build_diff_summary(path: &str, original: &str, updated: &str) -> (usize, usiz
 
     let mut old_end = old_lines.len();
     let mut new_end = new_lines.len();
-    while old_end > prefix
-        && new_end > prefix
-        && old_lines[old_end - 1] == new_lines[new_end - 1]
-    {
+    while old_end > prefix && new_end > prefix && old_lines[old_end - 1] == new_lines[new_end - 1] {
         old_end -= 1;
         new_end -= 1;
     }
@@ -256,7 +259,9 @@ fn build_diff_summary(path: &str, original: &str, updated: &str) -> (usize, usiz
     let lines_added = added_slice.len();
 
     let ctx_before_start = prefix.saturating_sub(DIFF_CONTEXT_LINES);
-    let ctx_after_end = old_end.saturating_add(DIFF_CONTEXT_LINES).min(old_lines.len());
+    let ctx_after_end = old_end
+        .saturating_add(DIFF_CONTEXT_LINES)
+        .min(old_lines.len());
     let hunk_old_start = ctx_before_start + 1;
     let hunk_old_count = ctx_after_end - ctx_before_start;
     let hunk_new_start = ctx_before_start + 1;
@@ -286,6 +291,10 @@ fn build_diff_summary(path: &str, original: &str, updated: &str) -> (usize, usiz
         preview.push('\n');
     }
 
-    let preview = clip_chars(&preview, MAX_DIFF_PREVIEW_CHARS, "\n...[diff preview truncated]");
+    let preview = clip_chars(
+        &preview,
+        MAX_DIFF_PREVIEW_CHARS,
+        "\n...[diff preview truncated]",
+    );
     (lines_added, lines_removed, preview)
 }

@@ -3,8 +3,8 @@ use tokio::sync::watch;
 
 use kernel::{
     AppError, AppResult, BrowserAction, BrowserControlState, BrowserDriver, BrowserExecResult,
-    BrowserHandOffInfo, BrowserSpaceStatus, EventSink, RunEvent, RunPhase,
-    RunPhasePayload, RiskCategory, Store,
+    BrowserHandOffInfo, BrowserSpaceStatus, EventSink, RiskCategory, RunEvent, RunPhase,
+    RunPhasePayload, Store,
 };
 
 use crate::guard::user_rules::load_guard_policy_for_target;
@@ -262,7 +262,9 @@ pub async fn run_guarded_browser_actions(
     cancel_rx: &mut watch::Receiver<bool>,
     sink: &dyn EventSink,
 ) -> AppResult<BrowserGuardOutcome> {
-    let explicit_shot = actions.iter().any(|a| matches!(a, BrowserAction::Screenshot));
+    let explicit_shot = actions
+        .iter()
+        .any(|a| matches!(a, BrowserAction::Screenshot));
     run_guarded_browser_actions_on_page(
         store,
         browser,

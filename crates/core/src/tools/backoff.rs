@@ -18,8 +18,13 @@ mod tests {
     fn doubles_from_the_base_and_stops_at_the_cap() {
         let base = Duration::from_millis(500);
         let cap = Duration::from_secs(3);
-        let seq: Vec<u128> = (0..=6).map(|n| exponential_backoff(n, base, cap).as_millis()).collect();
+        let seq: Vec<u128> = (0..=6)
+            .map(|n| exponential_backoff(n, base, cap).as_millis())
+            .collect();
         assert_eq!(seq, vec![500, 500, 1000, 2000, 3000, 3000, 3000]);
-        assert_eq!(exponential_backoff(u32::MAX, Duration::from_secs(1), Duration::MAX), Duration::from_secs(1024));
+        assert_eq!(
+            exponential_backoff(u32::MAX, Duration::from_secs(1), Duration::MAX),
+            Duration::from_secs(1024)
+        );
     }
 }

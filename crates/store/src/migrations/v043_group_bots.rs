@@ -19,5 +19,6 @@ pub fn apply(tx: &Transaction<'_>) -> AppResult<()> {
              PRIMARY KEY (conversation_id, id)
          );
          ALTER TABLE message_nodes ADD COLUMN bot_id TEXT;",
-    ).db()
+    )
+    .db()
 }

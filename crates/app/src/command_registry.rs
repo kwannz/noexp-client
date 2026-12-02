@@ -17,8 +17,8 @@ use serde::de::value::MapDeserializer;
 use serde::Deserialize;
 use serde_json::Value;
 
-use kernel::{AppError, AppResult, EventSink};
 use crate::Command;
+use kernel::{AppError, AppResult, EventSink};
 
 use crate::wiring::AppContext;
 
@@ -55,9 +55,7 @@ enum CommandSource {
 fn command_variant_mismatch(expected: &str, actual: &str) -> AppError {
     AppError::bug(
         "APP-011",
-        format!(
-            "Command dispatch table mismatch: expected '{expected}', received '{actual}'"
-        ),
+        format!("Command dispatch table mismatch: expected '{expected}', received '{actual}'"),
         file!(),
         line!(),
     )
@@ -181,7 +179,9 @@ static COMMAND_DOMAINS: &[&CommandDomain] = &[
 ];
 
 fn command_name(cmd: &Command) -> Option<&'static str> {
-    COMMAND_DOMAINS.iter().find_map(|domain| (domain.name_of)(cmd))
+    COMMAND_DOMAINS
+        .iter()
+        .find_map(|domain| (domain.name_of)(cmd))
 }
 
 /// Captures the variant list serde reports for an unknown tag; every other error is `None`.
@@ -275,8 +275,8 @@ static COMMAND_INDEX: OnceLock<HashMap<&'static str, &'static CommandEntry>> = O
 /// Startup validation of the registry (Card 2.3 / M12 #4, HOTSPOT-CMD-01): unique names and
 /// exactly one declaration per `Command` variant. Builds the lookup index on success.
 pub fn validate_command_registry() -> AppResult<()> {
-    let validation = command_wire_names()
-        .and_then(|wire_names| validate_domains(COMMAND_DOMAINS, wire_names));
+    let validation =
+        command_wire_names().and_then(|wire_names| validate_domains(COMMAND_DOMAINS, wire_names));
     debug_assert!(
         validation.is_ok(),
         "APP-010: command registry invariant violated: {:?}",
@@ -309,7 +309,8 @@ fn command_index() -> AppResult<&'static HashMap<&'static str, &'static CommandE
 }
 
 fn lookup_command(name: &str, source: CommandSource) -> AppResult<Option<CommandHandler>> {
-    Ok(command_index()?.get(name)
+    Ok(command_index()?
+        .get(name)
         .filter(|entry| matches!(source, CommandSource::Native) || entry.available_over_http)
         .map(|entry| entry.handler))
 }
@@ -322,9 +323,8 @@ pub async fn dispatch_command(
     let name = command_name(&cmd).ok_or_else(|| {
         registry_violation("a Command variant is not declared in any command domain".to_string())
     })?;
-    let handler = lookup_command(name, CommandSource::Native)?.ok_or_else(|| {
-        AppError::NotFound(format!("Unknown command: {name}"))
-    })?;
+    let handler = lookup_command(name, CommandSource::Native)?
+        .ok_or_else(|| AppError::NotFound(format!("Unknown command: {name}")))?;
     handler(ctx, cmd, sink).await
 }
 
@@ -353,7 +353,11 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn dummy_handler(_ctx: &AppContext, _cmd: Command, _sink: Arc<dyn EventSink>) -> CommandFuture<'_> {
+    fn dummy_handler(
+        _ctx: &AppContext,
+        _cmd: Command,
+        _sink: Arc<dyn EventSink>,
+    ) -> CommandFuture<'_> {
         Box::pin(async { Ok(Value::Null) })
     }
 
@@ -364,12 +368,20 @@ mod tests {
     static DUP_A: CommandDomain = CommandDomain {
         name: "dup_a",
         name_of: no_names,
-        entries: &[CommandEntry { name: "get_config", handler: dummy_handler, available_over_http: true }],
+        entries: &[CommandEntry {
+            name: "get_config",
+            handler: dummy_handler,
+            available_over_http: true,
+        }],
     };
     static DUP_B: CommandDomain = CommandDomain {
         name: "dup_b",
         name_of: no_names,
-        entries: &[CommandEntry { name: "get_config", handler: dummy_handler, available_over_http: true }],
+        entries: &[CommandEntry {
+            name: "get_config",
+            handler: dummy_handler,
+            available_over_http: true,
+        }],
     };
 
     #[test]
@@ -377,7 +389,11 @@ mod tests {
         validate_command_registry().expect("command registry must be valid");
         let wire_names = command_wire_names().expect("wire names");
         let index = command_index().expect("command index initialized");
-        assert!(wire_names.len() > 100, "probe returned {} names", wire_names.len());
+        assert!(
+            wire_names.len() > 100,
+            "probe returned {} names",
+            wire_names.len()
+        );
         assert_eq!(index.len(), wire_names.len());
         for name in wire_names {
             assert!(index.contains_key(name), "'{name}' missing from the index");
@@ -408,7 +424,11 @@ mod tests {
         let err = validate_domains(&without_ssh, wire_names).expect_err("missing domain must fail");
         assert_eq!(err.code(), "APP-010");
         assert!(err.to_string().contains("_ssh_"), "{err}");
-        assert!(err.to_string().contains("not declared in any command domain"), "{err}");
+        assert!(
+            err.to_string()
+                .contains("not declared in any command domain"),
+            "{err}"
+        );
     }
 
     /// Every declared name must be the serde wire tag of the variant it is declared with,
@@ -432,10 +452,14 @@ mod tests {
 
     #[test]
     fn duplicate_command_name_across_domains_fails_validation_with_app_010() {
-        let err = validate_domains(&[&DUP_A, &DUP_B], &["get_config"])
-            .expect_err("duplicate must fail");
+        let err =
+            validate_domains(&[&DUP_A, &DUP_B], &["get_config"]).expect_err("duplicate must fail");
         assert_eq!(err.code(), "APP-010");
-        assert!(err.to_string().contains("duplicate command name 'get_config'"), "{err}");
+        assert!(
+            err.to_string()
+                .contains("duplicate command name 'get_config'"),
+            "{err}"
+        );
         assert!(err.to_string().contains("'dup_a' and 'dup_b'"), "{err}");
     }
 
@@ -448,10 +472,9 @@ mod tests {
         rt.block_on(async {
             let ctx = AppContext::open_in_memory().expect("in-memory app context");
             let sink = ctx.broadcast_sink();
-            let err =
-                dispatch_raw_command(&ctx, json!({ "cmd": "nonexistent_command_xyz" }), sink)
-                    .await
-                    .expect_err("unknown command must return NotFound");
+            let err = dispatch_raw_command(&ctx, json!({ "cmd": "nonexistent_command_xyz" }), sink)
+                .await
+                .expect_err("unknown command must return NotFound");
             assert!(
                 matches!(err, AppError::NotFound(_)),
                 "expected AppError::NotFound, got {err:?}"

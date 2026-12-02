@@ -4,9 +4,9 @@
 //!
 //! Real SQLite file, real `AppContext`, the real Node demo MCP plugin, and a loopback gateway.
 
-mod support;
 #[path = "../../../tests/support/responses.rs"]
 mod responses;
+mod support;
 
 use std::fs;
 use std::path::PathBuf;
@@ -36,7 +36,10 @@ async fn run_once(ctx: &AppContext, conversation_id: &str, content: &str) {
     let signal = Arc::clone(&done);
     let sink: Arc<dyn EventSink> = Arc::new(move |event: RunEvent| {
         if let RunEvent::Phase(p) = event {
-            if matches!(p.phase, RunPhase::Completed | RunPhase::Failed | RunPhase::Cancelled) {
+            if matches!(
+                p.phase,
+                RunPhase::Completed | RunPhase::Failed | RunPhase::Cancelled
+            ) {
                 signal.notify_one();
             }
         }
@@ -83,7 +86,9 @@ fn plugin_changes_reach_the_next_run_without_invalidation() {
         fs::copy(demo_plugin_path(), &entry).expect("copy demo plugin");
         let entry = entry.to_string_lossy().to_string();
 
-        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind gateway");
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind gateway");
         let address = listener.local_addr().expect("gateway address");
         let replies = (1..=4)
             .map(|n| responses::completed(&format!("resp_{n}"), responses::message("ok")))
@@ -91,7 +96,11 @@ fn plugin_changes_reach_the_next_run_without_invalidation() {
         let (captured, gateway) = responses::scripted(listener, replies);
         let ctx = support::context(dir.path(), address, "temporary-test-value");
         let conversation = ctx
-            .create_conversation(Some("GOV-032".into()), Some(kernel::DEFAULT_MODEL_ID.into()), None)
+            .create_conversation(
+                Some("GOV-032".into()),
+                Some(kernel::DEFAULT_MODEL_ID.into()),
+                None,
+            )
             .expect("conversation");
 
         // Run 1: no plugin registered yet.
@@ -111,7 +120,9 @@ fn plugin_changes_reach_the_next_run_without_invalidation() {
             entry_hash: String::new(),
         })
         .expect("register");
-        ctx.approve_plugin_start(PLUGIN_ID).await.expect("approve start");
+        ctx.approve_plugin_start(PLUGIN_ID)
+            .await
+            .expect("approve start");
         ctx.enable_plugin_tools(PLUGIN_ID).expect("enable");
 
         // Run 2: the enabled plugin's tool is declared.
@@ -129,13 +140,28 @@ fn plugin_changes_reach_the_next_run_without_invalidation() {
         ctx.enable_plugin_tools(PLUGIN_ID).expect("re-enable");
         run_once(&ctx, &conversation.id, "fourth").await;
         gateway.await.expect("gateway served four turns");
-        ctx.mcp_plugin_host.stop_plugin(PLUGIN_ID).await.expect("stop plugin");
+        ctx.mcp_plugin_host
+            .stop_plugin(PLUGIN_ID)
+            .await
+            .expect("stop plugin");
 
         let requests = captured.lock().expect("captured requests");
         assert_eq!(requests.len(), 4);
-        assert!(!declares_plugin_tool(&requests[0]), "run 1 precedes plugin registration");
-        assert!(declares_plugin_tool(&requests[1]), "run 2 must see the plugin enabled through AppContext");
-        assert!(!declares_plugin_tool(&requests[2]), "run 3 must see the plugin disabled by the store write");
-        assert!(declares_plugin_tool(&requests[3]), "run 4 must see the plugin enabled again");
+        assert!(
+            !declares_plugin_tool(&requests[0]),
+            "run 1 precedes plugin registration"
+        );
+        assert!(
+            declares_plugin_tool(&requests[1]),
+            "run 2 must see the plugin enabled through AppContext"
+        );
+        assert!(
+            !declares_plugin_tool(&requests[2]),
+            "run 3 must see the plugin disabled by the store write"
+        );
+        assert!(
+            declares_plugin_tool(&requests[3]),
+            "run 4 must see the plugin enabled again"
+        );
     });
 }

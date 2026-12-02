@@ -1,14 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-use serde::{Deserialize, Serialize};
-use tokio::sync::watch;
-use kernel::{
-    estimate_message_tokens, estimate_tokens, AppError, AppResult,
-    Attachment, CompactionLevel, CompactionSegment, ErrorClass, GlobalConfig, MemorySearchHit,
-    MessageNode, MessageRole, ModelClient, ModelStreamRequest, PermissionMode,
-    Skill, TokenBudget, WorkflowStage, WorkflowState,
-};
 use crate::context::{calculate_token_budget_with_extras, mmr_select};
 use crate::prompt::project_context::PROJECT_CONTEXT_TAG;
 use crate::prompt::skill_loader::{
@@ -20,12 +12,22 @@ use crate::prompt::templates::{
     escape_untrusted_boundary, render_layer1_protocol, sanitize_single_line_metadata,
     wrap_untrusted_block,
 };
-use crate::prompt::text_gen::{
-    build_enhance_prompt, decode_enhanced_prompt_output,
+use crate::prompt::text_gen::{build_enhance_prompt, decode_enhanced_prompt_output};
+use kernel::{
+    estimate_message_tokens, estimate_tokens, AppError, AppResult, Attachment, CompactionLevel,
+    CompactionSegment, ErrorClass, GlobalConfig, MemorySearchHit, MessageNode, MessageRole,
+    ModelClient, ModelStreamRequest, PermissionMode, Skill, TokenBudget, WorkflowStage,
+    WorkflowState,
 };
+use serde::{Deserialize, Serialize};
+use tokio::sync::watch;
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)] #[serde(rename_all = "camelCase")]
-pub struct PromptEnhanceResult { pub enhanced_prompt: String, pub model: String }
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PromptEnhanceResult {
+    pub enhanced_prompt: String,
+    pub model: String,
+}
 
 const DEFAULT_RAG_MMR_LAMBDA: f32 = 0.7;
 const RAG_GENERATION_RESERVE_TOKENS: u32 = 4_096;
@@ -114,7 +116,10 @@ fn format_active_plan_section(active_plan: Option<&WorkflowState>) -> Option<Str
             let mark = if step.done { "x" } else { " " };
             let title = sanitize_single_line_metadata(&step.title);
             let risk = sanitize_single_line_metadata(&step.risk);
-            let mut line = format!("- [{mark}] {}: {title}", sanitize_single_line_metadata(&step.id));
+            let mut line = format!(
+                "- [{mark}] {}: {title}",
+                sanitize_single_line_metadata(&step.id)
+            );
             if !risk.is_empty() {
                 line.push_str(&format!(" (risk: {risk})"));
             }
@@ -129,7 +134,12 @@ fn format_active_plan_section(active_plan: Option<&WorkflowState>) -> Option<Str
                     line.push_str(&format!(" [files: {}]", files.join(", ")));
                 }
             }
-            if let Some(ev) = step.evidence.as_deref().map(sanitize_single_line_metadata).filter(|s| !s.is_empty()) {
+            if let Some(ev) = step
+                .evidence
+                .as_deref()
+                .map(sanitize_single_line_metadata)
+                .filter(|s| !s.is_empty())
+            {
                 line.push_str(&format!(" [evidence: {ev}]"));
             }
             lines.push(line);
@@ -267,7 +277,12 @@ pub(crate) struct SideReference {
 }
 
 impl SideReference {
-    pub(crate) fn local_window(&self, total_window: u32, system_prompt: &str, calibration: f64) -> AppResult<u32> {
+    pub(crate) fn local_window(
+        &self,
+        total_window: u32,
+        system_prompt: &str,
+        calibration: f64,
+    ) -> AppResult<u32> {
         let reserved = kernel::calibrated_tokens(self.tokens, calibration);
         let fixed = estimate_tokens(system_prompt);
         let local = total_window.saturating_sub(reserved);
@@ -285,7 +300,10 @@ pub(crate) fn compile_side_reference(nodes: &[MessageNode]) -> Option<SideRefere
     let mut entries = Vec::new();
     let mut attachments = Vec::new();
     let mut framing_tokens = 0_u32;
-    for node in nodes.iter().filter(|node| !node.muted_from_context && node.role != MessageRole::System) {
+    for node in nodes
+        .iter()
+        .filter(|node| !node.muted_from_context && node.role != MessageRole::System)
+    {
         if node.content.trim().is_empty() && node.attachments.is_empty() {
             continue;
         }
@@ -303,9 +321,20 @@ pub(crate) fn compile_side_reference(nodes: &[MessageNode]) -> Option<SideRefere
     if entries.is_empty() {
         return None;
     }
-    let content = wrap_untrusted_block("untrusted_history", r#"kind="side_reference""#, &entries.join("\n\n"));
+    let content = wrap_untrusted_block(
+        "untrusted_history",
+        r#"kind="side_reference""#,
+        &entries.join("\n\n"),
+    );
     let tokens = estimate_tokens(&content).saturating_add(framing_tokens);
-    Some(SideReference { message: CompiledMessage { role: "user".into(), content, attachments }, tokens })
+    Some(SideReference {
+        message: CompiledMessage {
+            role: "user".into(),
+            content,
+            attachments,
+        },
+        tokens,
+    })
 }
 
 fn format_rag_section(selected: &[MemorySearchHit]) -> String {
@@ -357,7 +386,11 @@ fn normalize_project_context_user_block(raw: &str) -> Option<String> {
             ));
         }
     }
-    Some(wrap_untrusted_block(PROJECT_CONTEXT_TAG, r#"layer="L4""#, trimmed))
+    Some(wrap_untrusted_block(
+        PROJECT_CONTEXT_TAG,
+        r#"layer="L4""#,
+        trimmed,
+    ))
 }
 
 #[derive(Debug, Clone)]
@@ -564,9 +597,7 @@ pub(crate) fn compile_prompt_with_base_system(
     if let Some(reference) = &side_reference {
         budget.history_tokens = budget.history_tokens.saturating_add(reference.tokens);
     }
-    budget.skill_tokens = budget
-        .skill_tokens
-        .saturating_add(workspace_skills_tokens);
+    budget.skill_tokens = budget.skill_tokens.saturating_add(workspace_skills_tokens);
     budget.summary_tokens = budget
         .summary_tokens
         .saturating_add(summary_segment_tokens)
@@ -646,7 +677,10 @@ pub(crate) fn compile_prompt_with_base_system(
                     role: "user".to_string(),
                     content: wrap_untrusted_block(
                         "untrusted_summary",
-                        &format!(r#"kind="compacted_segment" messages="{}""#, seg.message_count),
+                        &format!(
+                            r#"kind="compacted_segment" messages="{}""#,
+                            seg.message_count
+                        ),
                         &body,
                     ),
                     attachments: Vec::new(),
@@ -681,7 +715,8 @@ pub(crate) fn compile_prompt_with_base_system(
                 "user"
             }
             MessageRole::System => {
-                content = wrap_untrusted_block("untrusted_history", r#"kind="stored_system""#, &content);
+                content =
+                    wrap_untrusted_block("untrusted_history", r#"kind="stored_system""#, &content);
                 "user"
             }
             MessageRole::Assistant | MessageRole::User => node.role.as_str(),
@@ -700,7 +735,8 @@ pub(crate) fn compile_prompt_with_base_system(
     };
     let raw_total = base_total_with_segments.saturating_add(rag_tokens_u32);
     budget.total_context_tokens = kernel::calibrated_tokens(raw_total, calibration_factor);
-    budget.utilization_pct = kernel::context_utilization_pct(budget.total_context_tokens, context_window);
+    budget.utilization_pct =
+        kernel::context_utilization_pct(budget.total_context_tokens, context_window);
 
     CompiledPrompt {
         system_prompt,
@@ -726,8 +762,7 @@ pub async fn enhance_prompt_via_gateway(
         });
     }
 
-    if config.api_key.trim().is_empty()
-    {
+    if config.api_key.trim().is_empty() {
         return Err(AppError::coded(
             "NET-030",
             ErrorClass::UserFixable,

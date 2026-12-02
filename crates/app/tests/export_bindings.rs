@@ -7,44 +7,48 @@ use std::path::{Path, PathBuf};
 use app::code_metrics::{CodeMetricsSnapshot, ReuseMetric};
 use app::diagnose::DiagnoseReport;
 use app::local_folders::{BrowseLocalDirsResult, LocalDirEntry, WorkspaceBinding};
+use app::Command;
 use core::guard::user_rules::{GuardRuleSummary, GuardRulesSnapshot};
 use core::guard::workspace_files::WorkspaceFileContent;
-use app::Command;
-use kernel::WorkspaceFileEntry;
 use core::prompt::compiler::PromptEnhanceResult;
 use core::prompt::text_gen::CommitMessageDraft;
 use core::run::hooks::WorkspaceHookSummary;
 use core::run::prepare::RunStartedResponse;
 use core::run::role_resolution::AgentRoleInfo;
 use core::tools::ssh_manager::{SshExecResult, SshRemoteFile, SshRemoteListing};
-use kernel::{GroupRoundStarted,
-    AppErrorPayload, AskDecision, AskKind, AskRequest, AskResolvedPayload,
-    Attachment, BackgroundTaskInfo, BackgroundTaskKind, BackgroundTaskStatus, BrowserAction,
+use kernel::WorkspaceFileEntry;
+use kernel::{
+    AppErrorPayload, AskDecision, AskKind, AskRequest, AskResolvedPayload, Attachment,
+    BackgroundTaskInfo, BackgroundTaskKind, BackgroundTaskStatus, BrowserAction,
     BrowserControlState, BrowserExecRequest, BrowserExecResult, BrowserHandOffInfo,
     BrowserProfileInfo, BrowserSpaceState, BrowserSpaceStatus, CapabilityKind, ClientLogEntry,
-    CompactionLevel, CompactionSegment, Conversation,
-    ConversationCapability, ConversationPalaceMount, ComputerControlPayload, ConversationTitleUpdatedPayload, ConversationWorkspaceCreatedPayload, ConversationTreeView, CustomRoleConfig,
-    DiffFile, DiffHunk, DiffLine, DirectDelegation, ErrorClass, FeedbackStatus,
-    ComputerAction, ComputerActionRequest, ComputerActionResult, ComputerBounds,
-    ComputerPermissionState, ComputerPermissions, ComputerScreenshotRequest,
-    ComputerScreenshotResult, ComputerSnapshotRequest, ComputerSnapshotResult, ComputerStatus,
-    ComputerTreeDiff, ComputerTreeDiffEntry, ComputerTreeDiffKind, ComputerWindowInfo,
-    GitCheckpoint, GlobalConfig, GuardRuleException,
+    CompactionLevel, CompactionSegment, ComputerAction, ComputerActionRequest,
+    ComputerActionResult, ComputerBounds, ComputerControlPayload, ComputerPermissionState,
+    ComputerPermissions, ComputerScreenshotRequest, ComputerScreenshotResult,
+    ComputerSnapshotRequest, ComputerSnapshotResult, ComputerStatus, ComputerTreeDiff,
+    ComputerTreeDiffEntry, ComputerTreeDiffKind, ComputerWindowInfo, Conversation,
+    ConversationCapability, ConversationPalaceMount, ConversationTitleUpdatedPayload,
+    ConversationTreeView, ConversationWorkspaceCreatedPayload, CustomRoleConfig, DiffFile,
+    DiffHunk, DiffLine, DirectDelegation, ErrorClass, FanoutBranchSummary, FanoutSessionView,
+    FeedbackStatus, GitCheckpoint, GlobalConfig, GroupRoundStarted, GuardRuleException,
     HealthCheckItem, HealthCheckStatus, InterruptedRunInfo, MemoryBackendKind, MemoryEntry,
     MemoryRememberedPayload, MemorySearchHit, MemorySource, MessageNode, MessageQueueSnapshot,
-    MessageRole, ModelCalibration, ModelSpec, PalaceConfig,
-    PermissionMode, PluginManifest, PluginRecord, PluginStatus, PluginToolInfo,
-    QueuedMessage, QueuedMessageStatus, ReasoningEffort, RetryMessageRequest, RiskCategory, RuleLayer, RunAttemptResetPayload,
+    MessageRole, ModelCalibration, ModelSpec, PalaceConfig, PermissionMode, PluginManifest,
+    PluginRecord, PluginStatus, PluginToolInfo, QueuedMessage, QueuedMessageStatus,
+    ReasoningEffort, RetryMessageRequest, RiskCategory, RuleLayer, RunAttemptResetPayload,
     RunDeltaPayload, RunDonePayload, RunErrorPayload, RunEvent, RunPhase, RunPhasePayload,
-    RunTraceEvent, RunUsagePayload, ScheduleJob, ScheduleTrigger,
-    SendMessageRequest, SitePermission, Skill, SkillCategory, SshConfigAlias, SshExecRequest,
-    SshHostConfig, SshHostState, SshHostSummary, SshPortForward, StoredOutput, StructuredDiff, TerminalExecRequest,
-    TerminalExecResult, TerminalStreamChunkPayload, TodoItem, TodoPriority, TokenBudget,
-    TokenUsage, UserGuardRule, UserRuleAction, WorkTaskItem, WorkTaskStatus,
-    WorkflowPlanStep, WorkflowStage, WorkflowState, WorkspaceStatus,
-    WorktreeMergeOutcome, FanoutBranchSummary, FanoutSessionView, WorkspaceEntryOp,
+    RunTraceEvent, RunUsagePayload, ScheduleJob, ScheduleTrigger, SendMessageRequest,
+    SitePermission, Skill, SkillCategory, SshConfigAlias, SshExecRequest, SshHostConfig,
+    SshHostState, SshHostSummary, SshPortForward, StoredOutput, StructuredDiff,
+    TerminalExecRequest, TerminalExecResult, TerminalStreamChunkPayload, TodoItem, TodoPriority,
+    TokenBudget, TokenUsage, UserGuardRule, UserRuleAction, WorkTaskItem, WorkTaskStatus,
+    WorkflowPlanStep, WorkflowStage, WorkflowState, WorkspaceEntryOp, WorkspaceStatus,
+    WorktreeMergeOutcome,
 };
-use store::{ErrorHotspot, FeedbackReport, MetricBucket, MonitorDashboardSnapshot, ScheduleRunRecord, VersionMilestone};
+use store::{
+    ErrorHotspot, FeedbackReport, MetricBucket, MonitorDashboardSnapshot, ScheduleRunRecord,
+    VersionMilestone,
+};
 use ts_rs::TS;
 
 fn export_all_to_dir(dir: &Path) {
@@ -167,9 +171,11 @@ fn export_all_to_dir(dir: &Path) {
     QueuedMessage::export_all_to(dir).expect("export QueuedMessage");
     MessageQueueSnapshot::export_all_to(dir).expect("export MessageQueueSnapshot");
     TerminalStreamChunkPayload::export_all_to(dir).expect("export TerminalStreamChunkPayload");
-    ConversationWorkspaceCreatedPayload::export_all_to(dir).expect("export ConversationWorkspaceCreatedPayload");
+    ConversationWorkspaceCreatedPayload::export_all_to(dir)
+        .expect("export ConversationWorkspaceCreatedPayload");
     ComputerControlPayload::export_all_to(dir).expect("export ComputerControlPayload");
-    ConversationTitleUpdatedPayload::export_all_to(dir).expect("export ConversationTitleUpdatedPayload");
+    ConversationTitleUpdatedPayload::export_all_to(dir)
+        .expect("export ConversationTitleUpdatedPayload");
 
     RunPhasePayload::export_all_to(dir).expect("export RunPhasePayload");
     RunDeltaPayload::export_all_to(dir).expect("export RunDeltaPayload");
@@ -234,10 +240,7 @@ fn export_all_ts_bindings() {
         "src/core/bindings/ is missing; run `pnpm gen:bindings`"
     );
 
-    let temp_dir = std::env::temp_dir().join(format!(
-        "noexp-ts-rs-check-{}",
-        std::process::id()
-    ));
+    let temp_dir = std::env::temp_dir().join(format!("noexp-ts-rs-check-{}", std::process::id()));
     if temp_dir.exists() {
         std::fs::remove_dir_all(&temp_dir).expect("clean temp dir");
     }

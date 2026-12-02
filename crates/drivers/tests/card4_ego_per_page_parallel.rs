@@ -75,8 +75,14 @@ printf '%s\n' "__NOEXP_EGO_RESULT__:{{\"taskSpaceId\":55,\"pageLabel\":\"$LABEL\
         .expect("alloc space");
 
     // 1. Allocate 2 pages (hits cap = 2).
-    let p_a = driver.allocate_page(&space.space_id).await.expect("alloc p_a");
-    let p_b = driver.allocate_page(&space.space_id).await.expect("alloc p_b");
+    let p_a = driver
+        .allocate_page(&space.space_id)
+        .await
+        .expect("alloc p_a");
+    let p_b = driver
+        .allocate_page(&space.space_id)
+        .await
+        .expect("alloc p_b");
     assert_ne!(p_a, p_b);
 
     // 2. 3rd allocate_page MUST queue until one page closes!
@@ -98,8 +104,20 @@ printf '%s\n' "__NOEXP_EGO_RESULT__:{{\"taskSpaceId\":55,\"pageLabel\":\"$LABEL\
     }];
     let started = Instant::now();
     let (res_a, res_b) = tokio::join!(
-        driver.execute_compound_actions_on_page(&space.space_id, Some(&p_a), &actions_a, false, false),
-        driver.execute_compound_actions_on_page(&space.space_id, Some(&p_b), &actions_b, false, false)
+        driver.execute_compound_actions_on_page(
+            &space.space_id,
+            Some(&p_a),
+            &actions_a,
+            false,
+            false
+        ),
+        driver.execute_compound_actions_on_page(
+            &space.space_id,
+            Some(&p_b),
+            &actions_b,
+            false,
+            false
+        )
     );
     let elapsed = started.elapsed();
     assert!(res_a.is_ok(), "p_a failed: {res_a:?}");
@@ -110,7 +128,10 @@ printf '%s\n' "__NOEXP_EGO_RESULT__:{{\"taskSpaceId\":55,\"pageLabel\":\"$LABEL\
     );
 
     // 4. Closing p_a unblocks the queued 3rd allocate_page immediately!
-    assert!(driver.close_page(&space.space_id, &p_a).await.expect("close p_a"));
+    assert!(driver
+        .close_page(&space.space_id, &p_a)
+        .await
+        .expect("close p_a"));
     let p_c = tokio::time::timeout(Duration::from_secs(2), queued)
         .await
         .expect("queued alloc must unblock")
@@ -118,8 +139,17 @@ printf '%s\n' "__NOEXP_EGO_RESULT__:{{\"taskSpaceId\":55,\"pageLabel\":\"$LABEL\
         .expect("alloc p_c");
     assert_ne!(p_c, p_b);
 
-    assert!(driver.close_page(&space.space_id, &p_b).await.expect("close p_b"));
-    assert!(driver.close_page(&space.space_id, &p_c).await.expect("close p_c"));
+    assert!(driver
+        .close_page(&space.space_id, &p_b)
+        .await
+        .expect("close p_b"));
+    assert!(driver
+        .close_page(&space.space_id, &p_c)
+        .await
+        .expect("close p_c"));
     let ops = fs::read_to_string(&log_file).expect("read log");
-    assert!(ops.contains("CLOSE_PAGE:"), "close_page must run page.close()");
+    assert!(
+        ops.contains("CLOSE_PAGE:"),
+        "close_page must run page.close()"
+    );
 }

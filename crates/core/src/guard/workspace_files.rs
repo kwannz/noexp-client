@@ -10,7 +10,8 @@ use cap_std::{
     fs::{Dir, Metadata, OpenOptions},
 };
 use kernel::{
-    sha256_hex, AppError, AppResult, ErrorClass, WorkspaceEntryOp, WorkspaceFileEntry, WorkspaceProvisionStep,
+    sha256_hex, AppError, AppResult, ErrorClass, WorkspaceEntryOp, WorkspaceFileEntry,
+    WorkspaceProvisionStep,
 };
 
 use crate::guard::workspace_sandbox::check_sensitive_path;
@@ -192,7 +193,11 @@ pub fn snapshot_path(raw: &str, allow_root: bool) -> AppResult<String> {
 
 /// One rule turns read bytes into editor content: `None` or more than the read limit is
 /// truncated, NUL or invalid UTF-8 is binary, and text carries its content hash as revision.
-pub fn text_content(rel_path: String, size_bytes: u64, bytes: Option<Vec<u8>>) -> WorkspaceFileContent {
+pub fn text_content(
+    rel_path: String,
+    size_bytes: u64,
+    bytes: Option<Vec<u8>>,
+) -> WorkspaceFileContent {
     let mut result = WorkspaceFileContent {
         rel_path,
         content: String::new(),
@@ -489,8 +494,14 @@ fn rename_new(_: &Dir, _: &OsStr, _: &Dir, _: &OsStr) -> io::Result<()> {
 }
 
 fn occupied_reservation(path: &Path) -> AppError {
-    AppError::coded("WKS-035", ErrorClass::UserFixable,
-        format!("The reserved workspace is occupied or its creation receipt changed: {}", path.display()))
+    AppError::coded(
+        "WKS-035",
+        ErrorClass::UserFixable,
+        format!(
+            "The reserved workspace is occupied or its creation receipt changed: {}",
+            path.display()
+        ),
+    )
 }
 
 fn reservation_dir(parent: &Dir, name: &OsStr, path: &Path) -> AppResult<Option<Dir>> {
@@ -503,7 +514,9 @@ fn reservation_dir(parent: &Dir, name: &OsStr, path: &Path) -> AppResult<Option<
 }
 
 fn has_workspace_receipt(dir: &Dir, receipt: &OsStr, path: &Path) -> AppResult<bool> {
-    let Some(marker) = reservation_dir(dir, receipt, path)? else { return Ok(false); };
+    let Some(marker) = reservation_dir(dir, receipt, path)? else {
+        return Ok(false);
+    };
     if marker.entries()?.next().transpose()?.is_some() {
         return Err(occupied_reservation(path));
     }
@@ -525,11 +538,17 @@ fn inspect_unpublished(dir: &Dir, receipt: &OsStr, path: &Path) -> AppResult<boo
 pub fn create_reserved_directory(raw: &str, step: WorkspaceProvisionStep) -> AppResult<()> {
     let path = Path::new(raw);
     guard_path(path)?;
-    let parent = path.parent().ok_or_else(|| AppError::InvalidInput("Missing workspace parent".into()))?;
-    let name = path.file_name().ok_or_else(|| AppError::InvalidInput("Missing workspace name".into()))?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| AppError::InvalidInput("Missing workspace parent".into()))?;
+    let name = path
+        .file_name()
+        .ok_or_else(|| AppError::InvalidInput("Missing workspace name".into()))?;
     let parent = open_root(parent, matches!(step, WorkspaceProvisionStep::Publish(_)))?;
     let token = match step {
-        WorkspaceProvisionStep::Publish(token) | WorkspaceProvisionStep::RemoveReceipt(token) | WorkspaceProvisionStep::Discard(token) => uuid::Uuid::from_bytes(token),
+        WorkspaceProvisionStep::Publish(token)
+        | WorkspaceProvisionStep::RemoveReceipt(token)
+        | WorkspaceProvisionStep::Discard(token) => uuid::Uuid::from_bytes(token),
     };
     let receipt_name = format!(".noexp-receipt-{}", token.simple());
     let receipt = OsStr::new(&receipt_name);
@@ -568,7 +587,8 @@ pub fn create_reserved_directory(raw: &str, step: WorkspaceProvisionStep) -> App
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
                 Err(error) => return Err(error.into()),
             }
-            let staged = reservation_dir(&parent, stage, path)?.ok_or_else(|| occupied_reservation(path))?;
+            let staged =
+                reservation_dir(&parent, stage, path)?.ok_or_else(|| occupied_reservation(path))?;
             if !inspect_unpublished(&staged, receipt, path)? {
                 staged.create_dir(receipt)?;
             }
@@ -601,7 +621,9 @@ pub(crate) fn managed_documents_destination(documents: &Path) -> AppResult<PathB
     for ancestor in documents.ancestors() {
         match dunce::canonicalize(ancestor) {
             Ok(existing) => {
-                let tail = documents.strip_prefix(ancestor).map_err(|err| AppError::InvalidInput(err.to_string()))?;
+                let tail = documents
+                    .strip_prefix(ancestor)
+                    .map_err(|err| AppError::InvalidInput(err.to_string()))?;
                 let root = existing.join(tail);
                 guard_path(&root)?;
                 return Ok(root);
@@ -610,7 +632,10 @@ pub(crate) fn managed_documents_destination(documents: &Path) -> AppResult<PathB
             Err(err) => return Err(err.into()),
         }
     }
-    Err(AppError::InvalidInput(format!("Cannot resolve the Documents location: {}", documents.display())))
+    Err(AppError::InvalidInput(format!(
+        "Cannot resolve the Documents location: {}",
+        documents.display()
+    )))
 }
 
 pub fn bindable_directory(raw: &str) -> AppResult<String> {

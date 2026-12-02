@@ -11,8 +11,15 @@ use kernel::{AppError, AppResult, ErrorClass};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SecretLastOp {
     NotYetAccessed,
-    Succeeded { op: String, backend: String },
-    Failed { op: String, error_code: String, detail: String },
+    Succeeded {
+        op: String,
+        backend: String,
+    },
+    Failed {
+        op: String,
+        error_code: String,
+        detail: String,
+    },
 }
 
 pub const KEYRING_SERVICE: &str = "ai.noexp.workspace";
@@ -395,7 +402,10 @@ impl KeyringSecretStore {
         *guard = op;
     }
 
-    fn load_from_provider_once(&self, provider: &Arc<dyn KeyringProvider>) -> AppResult<Option<String>> {
+    fn load_from_provider_once(
+        &self,
+        provider: &Arc<dyn KeyringProvider>,
+    ) -> AppResult<Option<String>> {
         let prev = self.real_reads.fetch_add(1, Ordering::SeqCst);
         if prev > 0 {
             #[allow(unreachable_code)]

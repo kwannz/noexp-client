@@ -40,7 +40,8 @@ pub async fn create_worktree_in(
         None => "HEAD".to_string(),
     };
     let verify_spec = format!("{start_point}^{{commit}}");
-    let (head_code, _, head_err) = run_git(&root_dir, &["rev-parse", "--verify", &verify_spec]).await?;
+    let (head_code, _, head_err) =
+        run_git(&root_dir, &["rev-parse", "--verify", &verify_spec]).await?;
     if head_code != 0 {
         return Err(AppError::InvalidInput(format!(
             "Workspace must be an initialized Git repository with valid base ref '{start_point}': {}",
@@ -48,22 +49,34 @@ pub async fn create_worktree_in(
         )));
     }
 
-    let (wt_parent, dir_leaf) = match parent_dir.map(strip_verbatim_prefix).filter(|s| !s.is_empty()) {
+    let (wt_parent, dir_leaf) = match parent_dir
+        .map(strip_verbatim_prefix)
+        .filter(|s| !s.is_empty())
+    {
         Some(custom_parent) => {
             let leaf_raw = match branch.strip_prefix("noexp/") {
                 Some(rest) if !rest.is_empty() => rest,
                 Some(_) | None => branch.as_str(),
             };
-            (PathBuf::from(custom_parent), sanitize_worktree_dir_name(leaf_raw))
+            (
+                PathBuf::from(custom_parent),
+                sanitize_worktree_dir_name(leaf_raw),
+            )
         }
-        None => (root_dir.join(".worktrees"), sanitize_worktree_dir_name(&branch)),
+        None => (
+            root_dir.join(".worktrees"),
+            sanitize_worktree_dir_name(&branch),
+        ),
     };
 
     fs::create_dir_all(&wt_parent).map_err(|err| {
         AppError::coded(
             "GIT-005",
             ErrorClass::UserFixable,
-            format!("Failed to create worktree parent directory '{}': {err}", wt_parent.display()),
+            format!(
+                "Failed to create worktree parent directory '{}': {err}",
+                wt_parent.display()
+            ),
         )
     })?;
 
@@ -85,7 +98,15 @@ pub async fn create_worktree_in(
     } else {
         run_git(
             &root_dir,
-            &["worktree", "add", "-b", &branch, "--", &wt_path_str, &start_point],
+            &[
+                "worktree",
+                "add",
+                "-b",
+                &branch,
+                "--",
+                &wt_path_str,
+                &start_point,
+            ],
         )
         .await?
     };
@@ -107,7 +128,10 @@ pub async fn create_worktree_in(
 }
 
 /// Finds the checkout path of an active worktree currently on `refs/heads/<branch>`.
-async fn find_worktree_path_for_branch(root_dir: &Path, branch: &str) -> AppResult<Option<PathBuf>> {
+async fn find_worktree_path_for_branch(
+    root_dir: &Path,
+    branch: &str,
+) -> AppResult<Option<PathBuf>> {
     let (code, stdout, _) = run_git(root_dir, &["worktree", "list", "--porcelain"]).await?;
     if code != 0 {
         return Ok(None);
@@ -131,7 +155,14 @@ async fn find_worktree_path_for_branch(root_dir: &Path, branch: &str) -> AppResu
 async fn commit_dirty_worktree_changes(wt_dir: &Path, branch: &str) -> AppResult<()> {
     let (st_code, st_out, st_err) = run_git(
         wt_dir,
-        &["status", "--porcelain=v1", "-uall", "--", ".", ":(exclude).worktrees"],
+        &[
+            "status",
+            "--porcelain=v1",
+            "-uall",
+            "--",
+            ".",
+            ":(exclude).worktrees",
+        ],
     )
     .await?;
     if st_code != 0 {
@@ -475,43 +506,60 @@ pub async fn list_worktrees_and_branches(
     let mut current_branch: Option<String> = None;
     let ref_prefix = format!("refs/heads/{prefix}");
 
-    let flush_entry = |path_opt: &mut Option<String>,
-                       branch_opt: &mut Option<String>,
-                       out: &mut Vec<String>| {
-        if let Some(p) = path_opt.take() {
-            let branch_matches = match branch_opt.take() {
-                Some(b) => b.starts_with(&ref_prefix),
-                None => false,
-            };
-            let leaf_matches = Path::new(&p)
-                .file_name()
-                .and_then(OsStr::to_str)
-                .is_some_and(|leaf| leaf.starts_with(&sanitized_dir_prefix));
-            if branch_matches || leaf_matches {
-                out.push(p);
+    let flush_entry =
+        |path_opt: &mut Option<String>, branch_opt: &mut Option<String>, out: &mut Vec<String>| {
+            if let Some(p) = path_opt.take() {
+                let branch_matches = match branch_opt.take() {
+                    Some(b) => b.starts_with(&ref_prefix),
+                    None => false,
+                };
+                let leaf_matches = Path::new(&p)
+                    .file_name()
+                    .and_then(OsStr::to_str)
+                    .is_some_and(|leaf| leaf.starts_with(&sanitized_dir_prefix));
+                if branch_matches || leaf_matches {
+                    out.push(p);
+                }
+            } else {
+                let _unused = branch_opt.take();
             }
-        } else {
-            let _unused = branch_opt.take();
-        }
-    };
+        };
 
     for line in wt_out.lines() {
         let trimmed = line.trim();
         if let Some(p) = trimmed.strip_prefix("worktree ") {
-            flush_entry(&mut current_path, &mut current_branch, &mut matching_worktrees);
+            flush_entry(
+                &mut current_path,
+                &mut current_branch,
+                &mut matching_worktrees,
+            );
             current_path = Some(strip_verbatim_prefix(p.trim()));
         } else if let Some(b) = trimmed.strip_prefix("branch ") {
             current_branch = Some(b.trim().to_string());
         } else if trimmed.is_empty() {
-            flush_entry(&mut current_path, &mut current_branch, &mut matching_worktrees);
+            flush_entry(
+                &mut current_path,
+                &mut current_branch,
+                &mut matching_worktrees,
+            );
         }
     }
-    flush_entry(&mut current_path, &mut current_branch, &mut matching_worktrees);
+    flush_entry(
+        &mut current_path,
+        &mut current_branch,
+        &mut matching_worktrees,
+    );
 
     let pattern = format!("{prefix}*");
     let (br_code, br_out, br_err) = run_git(
         &root_dir,
-        &["branch", "--list", "--format=%(refname:short)", "--", &pattern],
+        &[
+            "branch",
+            "--list",
+            "--format=%(refname:short)",
+            "--",
+            &pattern,
+        ],
     )
     .await?;
     if br_code != 0 {
@@ -543,8 +591,11 @@ pub async fn remove_worktree(
     let root_dir = require_existing_dir(root_path, "Workspace root")?;
     let clean_wt = strip_verbatim_prefix(worktree_path);
     if !clean_wt.is_empty() {
-        let (rm_code, _, rm_err) =
-            run_git(&root_dir, &["worktree", "remove", "--force", "--", &clean_wt]).await?;
+        let (rm_code, _, rm_err) = run_git(
+            &root_dir,
+            &["worktree", "remove", "--force", "--", &clean_wt],
+        )
+        .await?;
         if rm_code != 0 {
             let wt_p = Path::new(&clean_wt);
             let admin_dir = worktree_admin_dir(wt_p);
@@ -595,12 +646,16 @@ pub async fn remove_worktree(
         let (exists_code, _, _) =
             run_git(&root_dir, &["show-ref", "--verify", "--quiet", &full_ref]).await?;
         if exists_code == 0 {
-            let (del_code, _, del_err) = run_git(&root_dir, &["branch", "-D", "--", &branch]).await?;
+            let (del_code, _, del_err) =
+                run_git(&root_dir, &["branch", "-D", "--", &branch]).await?;
             if del_code != 0 {
                 return Err(AppError::coded(
                     "GIT-027",
                     ErrorClass::Transient,
-                    format!("Failed deleting worktree branch '{branch}': {}", del_err.trim()),
+                    format!(
+                        "Failed deleting worktree branch '{branch}': {}",
+                        del_err.trim()
+                    ),
                 ));
             }
         }

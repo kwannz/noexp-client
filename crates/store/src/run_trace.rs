@@ -5,7 +5,7 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::sqlite::SqliteStore;
 use crate::DbResultExt;
-use kernel::{AppResult, RunPhase, InterruptedRunInfo, RunTraceEvent};
+use kernel::{AppResult, InterruptedRunInfo, RunPhase, RunTraceEvent};
 
 /// Section 7.2 / 7.4: Run trace records are retained for 30 days.
 pub const RUN_TRACE_RETENTION_DAYS: i64 = 30;
@@ -380,7 +380,9 @@ impl SqliteStore {
                 role: Some("assistant".into()),
                 event: "run_interrupted".into(),
                 error_code: Some("RUN-056".into()),
-                summary: "Run interrupted by process restart before completion; partial output preserved".into(),
+                summary:
+                    "Run interrupted by process restart before completion; partial output preserved"
+                        .into(),
             };
             if candidate.had_in_progress_tool {
                 let tool_label = match candidate.last_tool_name.as_deref() {
@@ -522,11 +524,22 @@ fn insert_run_trace(conn: &Connection, event: &RunTraceEvent) -> AppResult<i64> 
              ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12
          ) RETURNING seq",
         params![
-            event.run_id, event.parent_run_id, event.conversation_id, ts, event.phase,
-            event.turn, event.attempt, event.step, event.role, event.event, event.error_code, event.summary,
+            event.run_id,
+            event.parent_run_id,
+            event.conversation_id,
+            ts,
+            event.phase,
+            event.turn,
+            event.attempt,
+            event.step,
+            event.role,
+            event.event,
+            event.error_code,
+            event.summary,
         ],
         |row| row.get(0),
-    ).db()
+    )
+    .db()
 }
 
 fn row_to_trace(row: &Row<'_>) -> rusqlite::Result<RunTraceEvent> {

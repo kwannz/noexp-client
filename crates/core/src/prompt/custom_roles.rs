@@ -92,9 +92,7 @@ pub fn validate_custom_role(
             return Err(AppError::coded(
                 "PRM-026",
                 ErrorClass::UserFixable,
-                format!(
-                    "Tool '{clean_tool}' cannot be assigned to delegated child roles."
-                ),
+                format!("Tool '{clean_tool}' cannot be assigned to delegated child roles."),
             ));
         }
         if !valid_tool_names.iter().any(|known| known == clean_tool) {
@@ -249,6 +247,9 @@ mod tests {
             .system_prompt
             .find("[LAYER 3: CUSTOM ROLE — Security Auditor]")
             .expect("L3 custom role must be present");
-        assert!(l1_pos < l2_pos && l2_pos < l3_pos, "Custom role must sit strictly at L3 after L1 and L2");
+        assert!(
+            l1_pos < l2_pos && l2_pos < l3_pos,
+            "Custom role must sit strictly at L3 after L1 and L2"
+        );
     }
 }

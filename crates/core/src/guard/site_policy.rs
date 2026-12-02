@@ -5,8 +5,7 @@ use chrono::Utc;
 use uuid::Uuid;
 
 use kernel::{
-    AppError, AppResult, AskRequest, AskKind, BrowserAction, ErrorClass, RiskCategory,
-    RuleLayer,
+    AppError, AppResult, AskKind, AskRequest, BrowserAction, ErrorClass, RiskCategory, RuleLayer,
 };
 
 /// Canonicalized HTTP(S) origin parsed at the system boundary.
@@ -378,8 +377,7 @@ fn extract_embedded_ipv4(v6: Ipv6Addr) -> Option<Ipv4Addr> {
     let [s0, s1, s2, s3, s4, s5, s6, s7] = v6.segments();
     let tail_v4 = Ipv4Addr::new((s6 >> 8) as u8, s6 as u8, (s7 >> 8) as u8, s7 as u8);
     // IPv4-compatible `::a.b.c.d` (excluding `::` and `::1`)
-    if [s0, s1, s2, s3, s4, s5] == [0, 0, 0, 0, 0, 0] && !v6.is_unspecified() && !v6.is_loopback()
-    {
+    if [s0, s1, s2, s3, s4, s5] == [0, 0, 0, 0, 0, 0] && !v6.is_unspecified() && !v6.is_loopback() {
         return Some(tail_v4);
     }
     // IPv4-translated `::ffff:0:a.b.c.d` (RFC 2765) & NAT64 well-known `64:ff9b::/96` (RFC 6052)
@@ -703,7 +701,8 @@ mod tests {
             ]
         );
 
-        let ask = build_site_access_ask_request("conv-1", Some("sp-1".to_string()), &missing, false);
+        let ask =
+            build_site_access_ask_request("conv-1", Some("sp-1".to_string()), &missing, false);
         assert_eq!(ask.kind, AskKind::SiteAccess);
         assert_eq!(ask.merged_items, missing);
         assert_eq!(ask.rule_layer, Some(RuleLayer::Default));

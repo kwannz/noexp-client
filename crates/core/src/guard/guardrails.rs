@@ -11,7 +11,7 @@ mod tests {
     use std::time::Duration;
 
     use chrono::Utc;
-    use kernel::{AppError, AskRequest, AskKind, BrowserAction, RiskCategory, RuleLayer};
+    use kernel::{AppError, AskKind, AskRequest, BrowserAction, RiskCategory, RuleLayer};
 
     use super::*;
     use crate::guard::rules::catalog;
@@ -141,7 +141,10 @@ mod tests {
             Some("https://docs.rs/tokio"),
             Some("Documentation describing how to delete stale keys or submit PRs on GitHub."),
         );
-        assert!(benign.is_none(), "expected no false positive, got: {benign:?}");
+        assert!(
+            benign.is_none(),
+            "expected no false positive, got: {benign:?}"
+        );
     }
 
     #[test]
@@ -226,7 +229,9 @@ mod tests {
         let err = AskGate::await_decision(rx1, Duration::from_secs(1))
             .await
             .expect_err("must reject");
-        assert!(matches!(err, AppError::ApprovalRejected(ref msg) if msg.contains("Do not delete")));
+        assert!(
+            matches!(err, AppError::ApprovalRejected(ref msg) if msg.contains("Do not delete"))
+        );
 
         // Unknown request_id returns Ok(false)
         assert!(!gate

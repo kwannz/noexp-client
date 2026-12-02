@@ -42,7 +42,7 @@ pub fn build_project_context_block_with_limit(
     workspace_root: &Path,
     max_doc_chars: usize,
 ) -> Option<String> {
-    let directory = match WorkspaceDirectory::open(workspace_root,true) {
+    let directory = match WorkspaceDirectory::open(workspace_root, true) {
         Ok(directory) => directory,
         Err(err) => {
             tracing::warn!(code = "WKS-033", error = %err, "Cannot open workspace for project instructions");

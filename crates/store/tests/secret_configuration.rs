@@ -91,10 +91,10 @@ fn keyring_secret_store_caches_single_read_and_updates_on_write_and_delete() {
         }
 
         fn set_password(&self, service: &str, account: &str, secret: &str) -> Result<(), String> {
-            self.entries
-                .lock()
-                .unwrap()
-                .insert((service.to_string(), account.to_string()), secret.to_string());
+            self.entries.lock().unwrap().insert(
+                (service.to_string(), account.to_string()),
+                secret.to_string(),
+            );
             Ok(())
         }
 
@@ -121,7 +121,10 @@ fn keyring_secret_store_caches_single_read_and_updates_on_write_and_delete() {
 
     // 5 consecutive reads must issue at most 1 provider read.
     for _ in 0..5 {
-        assert_eq!(backend.get_api_key().unwrap().as_deref(), Some("sk-cached-1111"));
+        assert_eq!(
+            backend.get_api_key().unwrap().as_deref(),
+            Some("sk-cached-1111")
+        );
     }
     assert_eq!(
         provider.get_calls.load(Ordering::SeqCst),
@@ -131,7 +134,10 @@ fn keyring_secret_store_caches_single_read_and_updates_on_write_and_delete() {
 
     // Write updates cache directly; subsequent reads must NOT hit provider again.
     backend.set_api_key("sk-updated-2222").unwrap();
-    assert_eq!(backend.get_api_key().unwrap().as_deref(), Some("sk-updated-2222"));
+    assert_eq!(
+        backend.get_api_key().unwrap().as_deref(),
+        Some("sk-updated-2222")
+    );
     assert_eq!(provider.get_calls.load(Ordering::SeqCst), 1);
 
     // Delete updates cache directly; subsequent reads must NOT hit provider again.

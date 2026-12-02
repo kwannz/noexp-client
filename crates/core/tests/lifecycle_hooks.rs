@@ -16,9 +16,7 @@ use core::run::hooks::{
     MAX_HOOK_TIMEOUT_SECS,
 };
 use drivers::LocalWorkspaceHost;
-use kernel::{
-    AskDecision, EventSink, PermissionMode, RunEvent, UserGuardRule, UserRuleAction,
-};
+use kernel::{AskDecision, EventSink, PermissionMode, RunEvent, UserGuardRule, UserRuleAction};
 use store::SqliteStore;
 
 #[test]

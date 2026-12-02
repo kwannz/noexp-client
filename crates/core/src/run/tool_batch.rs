@@ -21,12 +21,11 @@ use crate::run::concurrency::{
 use crate::run::delegate_port::DelegateExecutionRequest;
 use crate::run::events::{emit_phase, record_run_tool_state, RunTraceRecorder};
 use crate::run::loop_guard::LoopGuard;
-use crate::run::runner::{RunEngine, PreparedRun};
 use crate::run::memory_recall::is_untrusted_tool;
+use crate::run::runner::{PreparedRun, RunEngine};
 use crate::run::workspace_execution::execute_workspace_agent_tool_in;
 use crate::run::workspace_hooks::{
-    execute_plan_agent_tool, execute_skill_agent_tool,
-    is_workspace_tool_name,
+    execute_plan_agent_tool, execute_skill_agent_tool, is_workspace_tool_name,
 };
 use crate::tools::browser_ssh::{ToolExecContext, ToolExecOutcome};
 use crate::tools::computer_control::ComputerCallContext;
@@ -75,7 +74,10 @@ impl RunEngine {
             Vec::with_capacity(tool_calls.len());
         let mut exceeded: Option<(AppError, usize)> = None;
 
-        let (conv_space_id, conv_mode) = match self.store.get_conversation(&prepared.conversation_id) {
+        let (conv_space_id, conv_mode) = match self
+            .store
+            .get_conversation(&prepared.conversation_id)
+        {
             Ok(conv) => (conv.browser_space_id, Some(conv.permission_mode)),
             Err(err) => {
                 tracing::warn!(code = "RUN-027", error = %err, "Could not read the current browser space for tool scheduling");

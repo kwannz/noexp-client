@@ -10,6 +10,7 @@
  *   - No hand-written `src/types/ipc.ts` (Rule 5 / A-04)
  *   - `crates/kernel/src` per-file line cap of 1,500, no total cap (AGENTS.md / ADR-012, KERNEL-CAP-02)
  *   - UI text catalog complete in en / zh-CN / zh-TW (HOTSPOT-I18N-01, scripts/check-i18n.mjs)
+ *   - Rust workspace formatted: `cargo fmt --all -- --check` (LINT-FMT-01, scripts/check-rustfmt.mjs)
  * Remaining checks stay in `warn` mode until their target stages land.
  * Pass `--strict` to also exit non-zero on warnings.
  * Pass `--json` to print machine-readable JSON output.
@@ -27,6 +28,7 @@ import { checkMotionTransitions } from "./check-motion.mjs";
 import { checkI18nCatalog } from "./check-i18n.mjs";
 import { findLiteralCatches } from "./check-catch-literal.mjs";
 import { checkKernelFileLines, isKernelSourceFile, KERNEL_MAX_FILE_LINES } from "./check-kernel-files.mjs";
+import { checkRustFormatting } from "./check-rustfmt.mjs";
 import { checkGrayBuildIsolation } from "./check-gray.mjs";
 
 export {
@@ -896,6 +898,7 @@ export async function runAllChecks(rootDir) {
     "motion-transitions": await checkMotionTransitions(rootDir),
     "kernel-file-size": await checkKernelFileLines(rootDir),
     "i18n-catalog": await checkI18nCatalog(rootDir),
+    rustfmt: await checkRustFormatting(rootDir),
     "gray-build": await checkGrayBuildIsolation(rootDir),
   };
 
@@ -938,7 +941,8 @@ function printReport(report) {
     "motion-transitions": "14. No transition-all in src/ and no inlined copy of PRESS_TRANSITION outside src/ui; animate only the properties that change (MOTION-01) [ENFORCED]",
     "kernel-file-size": `15. Each crates/kernel/src file within ${KERNEL_MAX_FILE_LINES.toLocaleString("en-US")} lines, subdirectories included, no total limit (AGENTS.md / ADR-012) [ENFORCED]`,
     "i18n-catalog": "16. Every UI text key in src/core/i18n/catalog has non-empty en, zhCN and zhTW text with the same placeholders, sits in its namespace's file, and is merged into the lookup (HOTSPOT-I18N-01) [ENFORCED]",
-    "gray-build": "17. Release is always the official gateway: gray only through the kernel/app/desktop/server pass-through features, never in release.yml, the package.json scripts it runs or .cargo/config.toml, no --all-features in a release, gray bundle with its own identifier and no updater (NC-CL-01 / ADR-016) [ENFORCED]",
+    rustfmt: "17. Rust workspace formatted with rustfmt: cargo fmt --all -- --check passes; cargo or rustfmt missing fails (LINT-FMT-01) [ENFORCED]",
+    "gray-build": "18. Release is always the official gateway: gray only through the kernel/app/desktop/server pass-through features, never in release.yml, the package.json scripts it runs or .cargo/config.toml, no --all-features in a release, gray bundle with its own identifier and no updater (NC-CL-01 / ADR-016) [ENFORCED]",
   };
 
   console.log(`=== noexp pnpm check (Stage ${report.stage}: ${report.mode}) ===\n`);

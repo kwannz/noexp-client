@@ -42,7 +42,9 @@ fn parse_u32_strict(raw: &str, field_name: &str) -> AppResult<u32> {
 /// Parses one cron field into a `u64` bitmask over `[min..=max]`.
 fn parse_field_mask(raw: &str, min: u32, max: u32, field_name: &str) -> AppResult<u64> {
     if raw.is_empty() {
-        return Err(cron_err(format!("Empty {field_name} field in cron expression")));
+        return Err(cron_err(format!(
+            "Empty {field_name} field in cron expression"
+        )));
     }
 
     let mut mask: u64 = 0;
@@ -373,9 +375,8 @@ pub fn compute_next_trigger_rfc3339(
 ) -> AppResult<Option<String>> {
     match compute_next_trigger(trigger, now_unix)? {
         Some(ts) => {
-            let dt = DateTime::<Utc>::from_timestamp(ts, 0).ok_or_else(|| {
-                cron_err(format!("Computed out-of-range Unix timestamp {ts}"))
-            })?;
+            let dt = DateTime::<Utc>::from_timestamp(ts, 0)
+                .ok_or_else(|| cron_err(format!("Computed out-of-range Unix timestamp {ts}")))?;
             Ok(Some(dt.to_rfc3339()))
         }
         None => Ok(None),

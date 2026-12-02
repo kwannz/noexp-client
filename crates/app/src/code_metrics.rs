@@ -12,13 +12,26 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use kernel::{AppError, AppResult, ErrorClass};
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)] #[serde(rename_all = "camelCase")]
-pub struct ReuseMetric { pub module_path: String, pub import_count: u32, pub lines: u32 }
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)] #[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ReuseMetric {
+    pub module_path: String,
+    pub import_count: u32,
+    pub lines: u32,
+}
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
 pub struct CodeMetricsSnapshot {
-    pub total_files: u32, pub total_loc: u32, pub rust_loc: u32, pub ts_loc: u32, pub test_loc: u32,
-    pub kernel_loc: u32, pub max_file_loc: u32, pub max_file_path: String,
-    pub top_reused: Vec<ReuseMetric>, pub generated_at: String,
+    pub total_files: u32,
+    pub total_loc: u32,
+    pub rust_loc: u32,
+    pub ts_loc: u32,
+    pub test_loc: u32,
+    pub kernel_loc: u32,
+    pub max_file_loc: u32,
+    pub max_file_path: String,
+    pub top_reused: Vec<ReuseMetric>,
+    pub generated_at: String,
 }
 
 const SKIP_DIRS: &[&str] = &[
@@ -334,14 +347,16 @@ pub fn collect_detailed_workspace_metrics(root: &Path) -> AppResult<DetailedWork
     let mut target_lines: HashMap<&'static str, u32> = HashMap::new();
 
     let mut record_area = |area: String, prod: u32, test: u32, file_total: u32, rel_path: &str| {
-        let entry = area_map.entry(area.clone()).or_insert_with(|| AreaLocSummary {
-            area,
-            files: 0,
-            prod_loc: 0,
-            test_loc: 0,
-            max_file_loc: 0,
-            max_file_path: String::new(),
-        });
+        let entry = area_map
+            .entry(area.clone())
+            .or_insert_with(|| AreaLocSummary {
+                area,
+                files: 0,
+                prod_loc: 0,
+                test_loc: 0,
+                max_file_loc: 0,
+                max_file_path: String::new(),
+            });
         entry.files += 1;
         entry.prod_loc += prod;
         entry.test_loc += test;
@@ -395,7 +410,13 @@ pub fn collect_detailed_workspace_metrics(root: &Path) -> AppResult<DetailedWork
             max_file_loc = file_lines;
             max_file_path = rel_path.clone();
         }
-        record_area(classify_area(&rel_path), file_lines, 0, file_lines, &rel_path);
+        record_area(
+            classify_area(&rel_path),
+            file_lines,
+            0,
+            file_lines,
+            &rel_path,
+        );
 
         for target in SHARED_REUSE_TARGETS.iter().filter(|t| t.lang == "ts") {
             if rel_path == target.rel_dir_or_file || rel_path.starts_with(target.rel_dir_or_file) {
@@ -456,10 +477,7 @@ pub fn collect_detailed_workspace_metrics(root: &Path) -> AppResult<DetailedWork
         generated_at: utc_now_rfc3339(),
     };
 
-    Ok(DetailedWorkspaceMetrics {
-        snapshot,
-        by_area,
-    })
+    Ok(DetailedWorkspaceMetrics { snapshot, by_area })
 }
 
 /// Canonical entry point for `AppContext::get_code_metrics` (wired in Phase 3B).
@@ -492,12 +510,28 @@ mod tests {
         let core_src = dir.path().join("crates/core/src");
         fs::create_dir_all(&docs).expect("docs");
         fs::create_dir_all(&core_src).expect("core src");
-        fs::write(docs.join("fix-ledger.md"), "| S-01 | 已修 |\n| S-02 | 已修 |\n").expect("ledger");
+        fs::write(
+            docs.join("fix-ledger.md"),
+            "| S-01 | 已修 |\n| S-02 | 已修 |\n",
+        )
+        .expect("ledger");
         fs::write(core_src.join("lib.rs"), "pub const B: u8 = 2;\n").expect("core file");
-        let snap = collect_detailed_workspace_metrics(dir.path()).expect("scan").snapshot;
+        let snap = collect_detailed_workspace_metrics(dir.path())
+            .expect("scan")
+            .snapshot;
         let json = serde_json::to_value(&snap).expect("serialize snapshot");
-        let keys: Vec<&str> = json.as_object().expect("object").keys().map(String::as_str).collect();
-        assert!(!keys.iter().any(|k| k.contains("completeness") || k.contains("ledger")), "keys: {keys:?}");
+        let keys: Vec<&str> = json
+            .as_object()
+            .expect("object")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert!(
+            !keys
+                .iter()
+                .any(|k| k.contains("completeness") || k.contains("ledger")),
+            "keys: {keys:?}"
+        );
         assert_eq!(snap.rust_loc, 1);
     }
 
@@ -510,16 +544,29 @@ mod tests {
         let core_src = dir.path().join("crates/core/src");
         fs::create_dir_all(&kernel_src).expect("kernel src");
         fs::create_dir_all(&core_src).expect("core src");
-        fs::write(kernel_src.join("types.rs"), "pub const A: u8 = 1;\n".repeat(1_200)).expect("kernel file");
+        fs::write(
+            kernel_src.join("types.rs"),
+            "pub const A: u8 = 1;\n".repeat(1_200),
+        )
+        .expect("kernel file");
         fs::write(core_src.join("lib.rs"), "pub const B: u8 = 2;\n".repeat(40)).expect("core file");
-        let snap = collect_detailed_workspace_metrics(dir.path()).expect("scan").snapshot;
+        let snap = collect_detailed_workspace_metrics(dir.path())
+            .expect("scan")
+            .snapshot;
         assert_eq!(snap.kernel_loc, 1_200);
-        assert_eq!((snap.max_file_loc, snap.max_file_path.as_str()), (40, "crates/core/src/lib.rs"));
+        assert_eq!(
+            (snap.max_file_loc, snap.max_file_path.as_str()),
+            (40, "crates/core/src/lib.rs")
+        );
     }
 
     #[test]
     fn resolves_workspace_root_with_cargo_toml() {
         let root = resolve_workspace_root();
-        assert!(root.join("Cargo.toml").is_file(), "expected Cargo.toml at {}", root.display());
+        assert!(
+            root.join("Cargo.toml").is_file(),
+            "expected Cargo.toml at {}",
+            root.display()
+        );
     }
 }

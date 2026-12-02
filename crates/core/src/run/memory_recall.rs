@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex};
 use chrono::{DateTime, FixedOffset};
 use kernel::{
     AppError, AppResult, BrowserDriver, CapabilityKind, CompactionLevel, CompactionSegment,
-    Conversation, EventSink, MemoryEntry, RunPhase, MemorySearchHit, MemoryStore, MessageNode,
-    MessageRole, Skill, SshHostState, Store,
+    Conversation, EventSink, MemoryEntry, MemorySearchHit, MemoryStore, MessageNode, MessageRole,
+    RunPhase, Skill, SshHostState, Store,
 };
 
 use crate::context::ancestors_through;
@@ -77,10 +77,7 @@ pub(crate) fn record_untrusted_snippet(
 }
 
 /// Removes all recorded untrusted snippets for a conversation (called on conversation delete).
-pub(crate) fn clear_untrusted_snippets(
-    corpus: &UntrustedCorpusRegistry,
-    conversation_id: &str,
-) {
+pub(crate) fn clear_untrusted_snippets(corpus: &UntrustedCorpusRegistry, conversation_id: &str) {
     let mut guard = corpus
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -92,8 +89,7 @@ pub(crate) fn clear_untrusted_snippets(
 /// Such nodes MUST be treated as untrusted for both F4a auto-distillation and F4b `remember`.
 pub(crate) fn is_untrusted_user_node(content: &str) -> bool {
     let trimmed = content.trim_start();
-    trimmed.starts_with("[System Event (")
-        || content.to_ascii_lowercase().contains("<untrusted_")
+    trimmed.starts_with("[System Event (") || content.to_ascii_lowercase().contains("<untrusted_")
 }
 
 /// Builds the full list of untrusted texts for `remember` overlap checking:
@@ -194,9 +190,21 @@ pub(crate) fn init_run_untrusted_state(
         project_context_block,
         history_nodes,
     );
-    sources.extend(reference_nodes.iter()
-        .filter(|node| !node.muted_from_context && node.role != MessageRole::System && !node.content.trim().is_empty())
-        .map(|node| node.content.chars().take(MAX_UNTRUSTED_SNIPPET_CHARS).collect::<String>()));
+    sources.extend(
+        reference_nodes
+            .iter()
+            .filter(|node| {
+                !node.muted_from_context
+                    && node.role != MessageRole::System
+                    && !node.content.trim().is_empty()
+            })
+            .map(|node| {
+                node.content
+                    .chars()
+                    .take(MAX_UNTRUSTED_SNIPPET_CHARS)
+                    .collect::<String>()
+            }),
+    );
     let current_turn_is_untrusted = history_nodes
         .iter()
         .rev()
@@ -222,7 +230,11 @@ pub(crate) fn record_tool_untrusted_if_needed(
 ) {
     if is_untrusted_tool(tool_name) || tool_name == "delegate" {
         record_untrusted_snippet(corpus, conversation_id, raw);
-        let clipped: String = raw.trim().chars().take(MAX_UNTRUSTED_SNIPPET_CHARS).collect();
+        let clipped: String = raw
+            .trim()
+            .chars()
+            .take(MAX_UNTRUSTED_SNIPPET_CHARS)
+            .collect();
         if !clipped.is_empty() {
             untrusted_sources.push(clipped);
         }
@@ -230,10 +242,7 @@ pub(crate) fn record_tool_untrusted_if_needed(
 }
 
 /// Resolves the IDs of the palaces mounted on a conversation, skipping missing ones.
-pub(crate) fn load_mounted_palace_context(
-    store: &dyn Store,
-    conversation_id: &str,
-) -> Vec<String> {
+pub(crate) fn load_mounted_palace_context(store: &dyn Store, conversation_id: &str) -> Vec<String> {
     let mounts = match store.list_conversation_palaces(conversation_id) {
         Ok(list) => list,
         Err(err) => {
@@ -287,7 +296,8 @@ impl ForkMemoryCutoff {
         while let Some(id) = source_id {
             if id == conversation.id || sources.contains_key(&id) {
                 return Err(AppError::Internal(format!(
-                    "Side chat {} has a cycle in its source chats at {id}", conversation.id
+                    "Side chat {} has a cycle in its source chats at {id}",
+                    conversation.id
                 )));
             }
             let chain = match fork_message_id.as_deref() {
@@ -295,9 +305,15 @@ impl ForkMemoryCutoff {
                 None => Vec::new(),
             };
             if let Some(fork) = chain.last().filter(|fork| fork.conversation_id != id) {
-                return Err(AppError::NotFound(format!("Fork message {} in conversation {id}", fork.id)));
+                return Err(AppError::NotFound(format!(
+                    "Fork message {} in conversation {id}",
+                    fork.id
+                )));
             }
-            let forked_at = chain.last().map(|fork| parse_memory_time(&fork.created_at)).transpose()?;
+            let forked_at = chain
+                .last()
+                .map(|fork| parse_memory_time(&fork.created_at))
+                .transpose()?;
             let prefix = chain.into_iter().map(|node| node.id).collect();
             let source = store.get_conversation(&id)?;
             sources.insert(id, SourceCutoff { prefix, forked_at });
@@ -308,7 +324,11 @@ impl ForkMemoryCutoff {
     }
 
     fn allows(&self, entry: &MemoryEntry) -> bool {
-        let Some(cutoff) = entry.conversation_id.as_deref().and_then(|id| self.sources.get(id)) else {
+        let Some(cutoff) = entry
+            .conversation_id
+            .as_deref()
+            .and_then(|id| self.sources.get(id))
+        else {
             return true;
         };
         if let Some(message) = entry.message_id.as_deref() {
@@ -369,7 +389,11 @@ pub(crate) async fn recall_l5_memories_for_turn(
             DEFAULT_RECALL_LIMIT,
         )
         .await?;
-        Ok::<_, AppError>(hits.into_iter().filter(|hit| cutoff.allows(&hit.entry)).collect::<Vec<_>>())
+        Ok::<_, AppError>(
+            hits.into_iter()
+                .filter(|hit| cutoff.allows(&hit.entry))
+                .collect::<Vec<_>>(),
+        )
     };
     match recalled.await {
         Ok(hits) => {
@@ -657,7 +681,11 @@ mod tests {
         );
 
         let pure_user_slice = vec![
-            mk_node("m3", MessageRole::User, "I prefer concise Rust error messages."),
+            mk_node(
+                "m3",
+                MessageRole::User,
+                "I prefer concise Rust error messages.",
+            ),
             mk_node("m4", MessageRole::Assistant, "Understood."),
         ];
         let pure_turns = build_distill_turns_for_segment(&pure_user_slice);

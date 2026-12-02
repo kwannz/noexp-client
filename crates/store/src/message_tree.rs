@@ -5,8 +5,8 @@
 
 use rusqlite::{params, OptionalExtension, Transaction};
 
-use kernel::{AppError, AppResult};
 use crate::DbResultExt;
+use kernel::{AppError, AppResult};
 
 /// A node's branches as stored: ordered children plus the selected one.
 pub(crate) struct Branches {
@@ -71,20 +71,36 @@ pub(crate) fn load_branches(tx: &Transaction<'_>, node_id: &str) -> AppResult<Op
     let Some((conversation_id, children_json, active)) = row else {
         return Ok(None);
     };
-    Ok(Some(Branches { conversation_id, children: serde_json::from_str(&children_json)?, active }))
+    Ok(Some(Branches {
+        conversation_id,
+        children: serde_json::from_str(&children_json)?,
+        active,
+    }))
 }
 
-pub(crate) fn write_branches(tx: &Transaction<'_>, node_id: &str, branches: &Branches) -> AppResult<()> {
+pub(crate) fn write_branches(
+    tx: &Transaction<'_>,
+    node_id: &str,
+    branches: &Branches,
+) -> AppResult<()> {
     tx.execute(
         "UPDATE message_nodes SET children_ids_json = ?1, active_child_id = ?2 WHERE id = ?3",
-        params![serde_json::to_string(&branches.children)?, branches.active, node_id],
+        params![
+            serde_json::to_string(&branches.children)?,
+            branches.active,
+            node_id
+        ],
     )
     .db()?;
     Ok(())
 }
 
 /// Marks the conversation as changed at `now`.
-pub(crate) fn touch_conversation(tx: &Transaction<'_>, conversation_id: &str, now: &str) -> AppResult<()> {
+pub(crate) fn touch_conversation(
+    tx: &Transaction<'_>,
+    conversation_id: &str,
+    now: &str,
+) -> AppResult<()> {
     tx.execute(
         "UPDATE conversations SET updated_at = ?1 WHERE id = ?2",
         params![now, conversation_id],

@@ -20,16 +20,16 @@ use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 use tokio::sync::{watch, Mutex, RwLock};
 
+use crate::binary_lookup::{resolve_binary, user_tool_candidates, BinarySpec};
 use crate::computer::image::bound_screenshot;
 use crate::computer::protocol::{
     build_action_args, classify_cli_error, malformed, parse_envelope, parse_permissions_obj,
     parse_window_list, snapshot_scope_key, CliEnvelope,
 };
-use crate::binary_lookup::{resolve_binary, user_tool_candidates, BinarySpec};
 use crate::computer::tree_diff::{compute_tree_diff, extract_opened_surfaces, CachedSnapshot};
 use kernel::{
-    AppError, AppResult, ComputerActionRequest, ComputerActionResult,
-    ComputerDriver, ComputerPermissions, ComputerScreenshotRequest, ComputerScreenshotResult,
+    AppError, AppResult, ComputerActionRequest, ComputerActionResult, ComputerDriver,
+    ComputerPermissions, ComputerScreenshotRequest, ComputerScreenshotResult,
     ComputerSnapshotRequest, ComputerSnapshotResult, ComputerStatus, ComputerWindowInfo,
     ErrorClass,
 };
@@ -72,7 +72,12 @@ impl Default for AgentDesktopConfig {
 pub fn resolve_agent_desktop_binary(config: &AgentDesktopConfig) -> AppResult<PathBuf> {
     let user_dirs: Vec<PathBuf> = kernel::home_dir()
         .into_iter()
-        .flat_map(|home| [home.join(".local").join("bin"), home.join(".cargo").join("bin")])
+        .flat_map(|home| {
+            [
+                home.join(".local").join("bin"),
+                home.join(".cargo").join("bin"),
+            ]
+        })
         .collect();
     let path_var = std::env::var_os("PATH");
     resolve_binary(&BinarySpec {
@@ -83,8 +88,14 @@ pub fn resolve_agent_desktop_binary(config: &AgentDesktopConfig) -> AppResult<Pa
         test_mode_block_code: Some("CMP-050"),
         invalid_code: "CMP-051",
         not_found_code: "CMP-052",
-        not_found_hint: "install via `brew install vercel-labs/tap/agent-desktop` or set AGENT_DESKTOP_BIN",
-        candidates: user_tool_candidates("agent-desktop", cfg!(windows), &user_dirs, path_var.as_deref()),
+        not_found_hint:
+            "install via `brew install vercel-labs/tap/agent-desktop` or set AGENT_DESKTOP_BIN",
+        candidates: user_tool_candidates(
+            "agent-desktop",
+            cfg!(windows),
+            &user_dirs,
+            path_var.as_deref(),
+        ),
     })
 }
 
@@ -240,10 +251,22 @@ impl AgentDesktopDriver {
         req: &ComputerSnapshotRequest,
     ) -> AppResult<(String, String, Option<String>, String, bool, u32, Value)> {
         let mut args = vec!["snapshot".to_string()];
-        let clean_root = req.root_ref.as_deref().map(str::trim).filter(|s| !s.is_empty());
-        let clean_wid = req.window_id.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        let clean_root = req
+            .root_ref
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let clean_wid = req
+            .window_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
         let clean_app = req.app.as_deref().map(str::trim).filter(|s| !s.is_empty());
-        let clean_surf = req.surface.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        let clean_surf = req
+            .surface
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
 
         if let Some(root_ref) = clean_root {
             // `--root` already embeds its snapshot & owning window; omit --app/--window-id/--surface.
@@ -344,7 +367,15 @@ impl AgentDesktopDriver {
             .cloned()
             .ok_or_else(|| malformed("snapshot has no accessibility tree object"))?;
 
-        Ok((snapshot_id, app, window_id, surface, complete, ref_count, tree))
+        Ok((
+            snapshot_id,
+            app,
+            window_id,
+            surface,
+            complete,
+            ref_count,
+            tree,
+        ))
     }
 }
 
@@ -370,7 +401,9 @@ impl ComputerDriver for AgentDesktopDriver {
             }
         };
 
-        let env = self.run_cli(&["status".to_string()], None, Some(5_000)).await?;
+        let env = self
+            .run_cli(&["status".to_string()], None, Some(5_000))
+            .await?;
         if !env.ok {
             return Ok(ComputerStatus {
                 available: false,
@@ -511,10 +544,7 @@ impl ComputerDriver for AgentDesktopDriver {
         let (args, stdin_payload) = build_action_args(req)?;
 
         let verify_scope = if req.verify_effect && req.action.supports_noop_verification() {
-            let has_target = req
-                .app
-                .as_deref()
-                .is_some_and(|s| !s.trim().is_empty())
+            let has_target = req.app.as_deref().is_some_and(|s| !s.trim().is_empty())
                 || req
                     .window_id
                     .as_deref()
@@ -588,12 +618,8 @@ impl ComputerDriver for AgentDesktopDriver {
             if let Some((snap_req, key, pre)) = verify_scope {
                 match self.capture_raw_snapshot(&snap_req).await {
                     Ok((post_sid, _, _, _, _, _, post_tree)) => {
-                        let diff = compute_tree_diff(
-                            &pre.snapshot_id,
-                            &pre.tree,
-                            &post_sid,
-                            &post_tree,
-                        );
+                        let diff =
+                            compute_tree_diff(&pre.snapshot_id, &pre.tree, &post_sid, &post_tree);
                         self.store_baseline(
                             key,
                             CachedSnapshot {
@@ -659,7 +685,12 @@ impl ComputerDriver for AgentDesktopDriver {
         if let Some(screen) = req.screen {
             args.push("--screen".to_string());
             args.push(screen.to_string());
-        } else if let Some(wid) = req.window_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        } else if let Some(wid) = req
+            .window_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
             args.push("--window-id".to_string());
             args.push(wid.to_string());
         } else if let Some(app) = req.app.as_deref().map(str::trim).filter(|s| !s.is_empty()) {

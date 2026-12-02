@@ -47,7 +47,8 @@ fn resolve_binary_with(
     override_value: Option<OsString>,
     test_mode: bool,
 ) -> AppResult<PathBuf> {
-    let invalid = |detail: String| AppError::coded(spec.invalid_code, ErrorClass::UserFixable, detail);
+    let invalid =
+        |detail: String| AppError::coded(spec.invalid_code, ErrorClass::UserFixable, detail);
     if let Some(explicit) = spec.explicit {
         if explicit.is_file() {
             return Ok(explicit.to_path_buf());
@@ -123,7 +124,11 @@ pub(crate) fn user_tool_candidates(
     path_var: Option<&OsStr>,
 ) -> Vec<PathBuf> {
     let names: Vec<String> = if is_windows {
-        vec![format!("{tool}.exe"), format!("{tool}.cmd"), tool.to_string()]
+        vec![
+            format!("{tool}.exe"),
+            format!("{tool}.cmd"),
+            tool.to_string(),
+        ]
     } else {
         vec![tool.to_string()]
     };
@@ -174,12 +179,20 @@ mod tests {
         fs::write(&second, b"x").unwrap();
         let candidates = vec![root.path().join("first").join("demo-tool"), second.clone()];
 
-        let found = resolve_binary_with(&spec(Some(&explicit), candidates.clone()), Some(overridden.clone().into()), false);
+        let found = resolve_binary_with(
+            &spec(Some(&explicit), candidates.clone()),
+            Some(overridden.clone().into()),
+            false,
+        );
         assert_eq!(found.unwrap(), explicit);
 
         let padded = OsString::from(format!("  {}  ", overridden.display()));
         let found = resolve_binary_with(&spec(None, candidates.clone()), Some(padded), true);
-        assert_eq!(found.unwrap(), overridden, "an override wins even in test mode");
+        assert_eq!(
+            found.unwrap(),
+            overridden,
+            "an override wins even in test mode"
+        );
 
         let found = resolve_binary_with(&spec(None, candidates), None, false);
         assert_eq!(found.unwrap(), second);
@@ -193,18 +206,57 @@ mod tests {
         let missing = root.path().join("missing");
         let code = |result: AppResult<PathBuf>| result.expect_err("must fail").code().to_string();
 
-        assert_eq!(code(resolve_binary_with(&spec(Some(&missing), vec![present.clone()]), None, false)), "TST-051");
-        assert_eq!(code(resolve_binary_with(&spec(None, vec![present.clone()]), Some(missing.into()), false)), "TST-051");
-        assert_eq!(code(resolve_binary_with(&spec(None, vec![present.clone()]), Some(" ".into()), false)), "TST-051");
-        assert_eq!(code(resolve_binary_with(&spec(None, vec![present.clone()]), None, true)), "TST-050");
+        assert_eq!(
+            code(resolve_binary_with(
+                &spec(Some(&missing), vec![present.clone()]),
+                None,
+                false
+            )),
+            "TST-051"
+        );
+        assert_eq!(
+            code(resolve_binary_with(
+                &spec(None, vec![present.clone()]),
+                Some(missing.into()),
+                false
+            )),
+            "TST-051"
+        );
+        assert_eq!(
+            code(resolve_binary_with(
+                &spec(None, vec![present.clone()]),
+                Some(" ".into()),
+                false
+            )),
+            "TST-051"
+        );
+        assert_eq!(
+            code(resolve_binary_with(
+                &spec(None, vec![present.clone()]),
+                None,
+                true
+            )),
+            "TST-050"
+        );
         let mut disabled = spec(None, vec![present.clone()]);
         disabled.discovery_disabled = true;
         assert_eq!(code(resolve_binary_with(&disabled, None, false)), "TST-050");
-        assert_eq!(code(resolve_binary_with(&spec(None, vec![root.path().join("none")]), None, false)), "TST-052");
+        assert_eq!(
+            code(resolve_binary_with(
+                &spec(None, vec![root.path().join("none")]),
+                None,
+                false
+            )),
+            "TST-052"
+        );
 
         let mut unguarded = spec(None, vec![present.clone()]);
         unguarded.test_mode_block_code = None;
-        assert_eq!(resolve_binary_with(&unguarded, None, true).unwrap(), present, "tools without a test-mode guard still discover");
+        assert_eq!(
+            resolve_binary_with(&unguarded, None, true).unwrap(),
+            present,
+            "tools without a test-mode guard still discover"
+        );
     }
 
     #[test]
@@ -224,15 +276,21 @@ mod tests {
     fn user_tool_candidates_follow_platform_layout() {
         let user = PathBuf::from("user-bin");
         let path_var = OsString::from("tools");
-        let windows = user_tool_candidates("demo", true, std::slice::from_ref(&user), Some(&path_var));
+        let windows =
+            user_tool_candidates("demo", true, std::slice::from_ref(&user), Some(&path_var));
         assert_eq!(
             windows,
             vec![
-                user.join("demo.exe"), user.join("demo.cmd"), user.join("demo"),
-                PathBuf::from("tools").join("demo.exe"), PathBuf::from("tools").join("demo.cmd"), PathBuf::from("tools").join("demo"),
+                user.join("demo.exe"),
+                user.join("demo.cmd"),
+                user.join("demo"),
+                PathBuf::from("tools").join("demo.exe"),
+                PathBuf::from("tools").join("demo.cmd"),
+                PathBuf::from("tools").join("demo"),
             ]
         );
-        let unix = user_tool_candidates("demo", false, std::slice::from_ref(&user), Some(&path_var));
+        let unix =
+            user_tool_candidates("demo", false, std::slice::from_ref(&user), Some(&path_var));
         assert_eq!(
             unix,
             vec![

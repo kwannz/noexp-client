@@ -3,11 +3,11 @@ use std::fs;
 use std::time::Duration;
 
 use app::InstanceLock;
+#[path = "../../../tests/support/responses.rs"]
+mod responses;
 #[allow(dead_code)] // each binary uses a subset of the shared fixture
 #[path = "../../../tests/support/application.rs"]
 mod support;
-#[path = "../../../tests/support/responses.rs"]
-mod responses;
 use base64::Engine;
 use kernel::{AppError, RunEvent, RunPhase};
 use serde_json::{json, Value};
@@ -126,7 +126,15 @@ fn extract_session_cookie_pair(set_cookie: &str) -> String {
 async fn open_session(port: u16) -> (String, String) {
     let host = format!("127.0.0.1:{port}");
     let origin = format!("http://127.0.0.1:{port}");
-    let resp = send_raw_http(port, "GET", "/api/auth/session", Some(&host), &[("Origin", &origin)], None).await;
+    let resp = send_raw_http(
+        port,
+        "GET",
+        "/api/auth/session",
+        Some(&host),
+        &[("Origin", &origin)],
+        None,
+    )
+    .await;
     assert_eq!(resp.status, 200, "session issue failed: {}", resp.body);
     let set_cookie = resp
         .headers
@@ -150,8 +158,11 @@ async fn host_and_origin_allowlist_rejects_forged_headers() {
     let dir = tempdir().expect("tempdir");
     let dist_dir = dir.path().join("dist");
     fs::create_dir_all(&dist_dir).expect("dist dir");
-    fs::write(dist_dir.join("index.html"), "<!doctype html><html><body>ok</body></html>")
-        .expect("write index");
+    fs::write(
+        dist_dir.join("index.html"),
+        "<!doctype html><html><body>ok</body></html>",
+    )
+    .expect("write index");
 
     let srv = start_server(ServerConfig {
         db_path: dir.path().join("test.db"),
@@ -216,7 +227,10 @@ async fn host_and_origin_allowlist_rejects_forged_headers() {
     )
     .await;
     assert_eq!(ok_origin.status, 200, "{}", ok_origin.body);
-    assert!(ok_origin.headers.contains_key("set-cookie"), "a new session cookie is issued");
+    assert!(
+        ok_origin.headers.contains_key("set-cookie"),
+        "a new session cookie is issued"
+    );
 
     srv.shutdown().await.expect("shutdown");
 }
@@ -271,7 +285,10 @@ async fn auth_session_issued_without_code_rejects_bad_csrf_and_recovers_on_refre
         Some(r#"{"token":"anything"}"#),
     )
     .await;
-    assert_ne!(removed.status, 200, "the token exchange endpoint no longer exists");
+    assert_ne!(
+        removed.status, 200,
+        "the token exchange endpoint no longer exists"
+    );
 
     // 3. Missing or wrong X-Noexp-Csrf header with valid cookie is rejected with 403 on command & events.
     let missing_csrf = send_raw_http(
@@ -383,16 +400,34 @@ async fn preview_sandbox_and_static_dist_serving_enforce_csp_and_path_safety() {
         .get("content-security-policy")
         .expect("app CSP header");
     assert!(app_csp.contains("default-src 'self'"));
-    let script = index.body.split_once("<script>").expect("pre-paint script").1
-        .split_once("</script>").expect("script end").0;
+    let script = index
+        .body
+        .split_once("<script>")
+        .expect("pre-paint script")
+        .1
+        .split_once("</script>")
+        .expect("script end")
+        .0;
     let script_digest = kernel::sha256_hex(script.as_bytes());
-    let csp_digest = app_csp.split_whitespace()
-        .find_map(|token| token.strip_prefix("'sha256-").and_then(|value| value.strip_suffix("';")))
+    let csp_digest = app_csp
+        .split_whitespace()
+        .find_map(|token| {
+            token
+                .strip_prefix("'sha256-")
+                .and_then(|value| value.strip_suffix("';"))
+        })
         .expect("script digest in response CSP");
-    let digest_bytes = base64::engine::general_purpose::STANDARD.decode(csp_digest)
+    let digest_bytes = base64::engine::general_purpose::STANDARD
+        .decode(csp_digest)
         .expect("valid CSP digest");
-    let csp_hex: String = digest_bytes.iter().map(|byte| format!("{byte:02x}")).collect();
-    assert_eq!(csp_hex, script_digest, "served CSP must authorize the real pre-paint script");
+    let csp_hex: String = digest_bytes
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    assert_eq!(
+        csp_hex, script_digest,
+        "served CSP must authorize the real pre-paint script"
+    );
     let frame_src = app_csp
         .split(';')
         .map(str::trim)
@@ -420,7 +455,8 @@ async fn preview_sandbox_and_static_dist_serving_enforce_csp_and_path_safety() {
     assert!(!traversal.body.contains("outside-dist"));
 
     // 4. Unknown /api/* route returns 404 JSON (no proxy endpoint, no SPA fallback).
-    let unknown_api = send_raw_http(port, "GET", "/api/gateway-proxy", Some(&host), &[], None).await;
+    let unknown_api =
+        send_raw_http(port, "GET", "/api/gateway-proxy", Some(&host), &[], None).await;
     assert_eq!(unknown_api.status, 404);
 
     srv.shutdown().await.expect("shutdown");
@@ -478,19 +514,31 @@ async fn dual_instance_lock_blocks_second_shell_until_first_exits() {
 
 #[tokio::test]
 async fn http_shell_e2e_conversation_with_responses_peer_and_event_stream() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("loopback gateway");
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("loopback gateway");
     let address = listener.local_addr().expect("gateway address");
     let gw_task = tokio::spawn(async move {
-        let frames = responses::streamed("http", "HTTP shell plan", &["Hello from ", "noexp HTTP shell!"],
-            Some(json!({"input_tokens":20,"output_tokens":8,"total_tokens":28})));
+        let frames = responses::streamed(
+            "http",
+            "HTTP shell plan",
+            &["Hello from ", "noexp HTTP shell!"],
+            Some(json!({"input_tokens":20,"output_tokens":8,"total_tokens":28})),
+        );
         let received = responses::serve(&listener, "200 OK", "text/event-stream", &frames).await;
         assert!(received.has_bearer);
         assert_eq!(received.body["model"], kernel::DEFAULT_MODEL_ID);
     });
 
     let dir = tempdir().expect("tempdir");
-    let srv = server::start_server_with_context(support::open(dir.path(), address), dir.path().join("dist"), 0, None)
-        .await.expect("start HTTP shell");
+    let srv = server::start_server_with_context(
+        support::open(dir.path(), address),
+        dir.path().join("dist"),
+        0,
+        None,
+    )
+    .await
+    .expect("start HTTP shell");
     let port = srv.port();
     let host = format!("127.0.0.1:{port}");
     let origin = format!("http://127.0.0.1:{port}");
@@ -527,7 +575,11 @@ async fn http_shell_e2e_conversation_with_responses_peer_and_event_stream() {
         Some(&save_cfg_body),
     )
     .await;
-    assert_eq!(cfg_resp.status, 200, "save_config failed: {}", cfg_resp.body);
+    assert_eq!(
+        cfg_resp.status, 200,
+        "save_config failed: {}",
+        cfg_resp.body
+    );
     let saved_cfg_json: Value = serde_json::from_str(&cfg_resp.body).expect("saved cfg json");
     assert_eq!(saved_cfg_json["apiKey"].as_str(), Some(""));
     assert_eq!(saved_cfg_json["hasApiKey"].as_bool(), Some(true));
@@ -552,9 +604,16 @@ async fn http_shell_e2e_conversation_with_responses_peer_and_event_stream() {
         Some(&create_conv_body),
     )
     .await;
-    assert_eq!(conv_resp.status, 200, "create_conversation failed: {}", conv_resp.body);
+    assert_eq!(
+        conv_resp.status, 200,
+        "create_conversation failed: {}",
+        conv_resp.body
+    );
     let conv_json: Value = serde_json::from_str(&conv_resp.body).expect("conv json");
-    let conv_id = conv_json["id"].as_str().expect("conversation id").to_string();
+    let conv_id = conv_json["id"]
+        .as_str()
+        .expect("conversation id")
+        .to_string();
 
     // 5. Open GET /api/events stream before sending message.
     let mut ev_stream = TcpStream::connect(("127.0.0.1", port))
@@ -629,7 +688,11 @@ async fn http_shell_e2e_conversation_with_responses_peer_and_event_stream() {
         Some(&send_body),
     )
     .await;
-    assert_eq!(send_resp.status, 200, "send_message failed: {}", send_resp.body);
+    assert_eq!(
+        send_resp.status, 200,
+        "send_message failed: {}",
+        send_resp.body
+    );
     let started: Value = serde_json::from_str(&send_resp.body).expect("run started json");
     let run_id = started["runId"].as_str().expect("runId").to_string();
 
@@ -645,8 +708,7 @@ async fn http_shell_e2e_conversation_with_responses_peer_and_event_stream() {
             }
             let trimmed = line.trim();
             if let Some(json_payload) = trimmed.strip_prefix("data: ") {
-                let ev: RunEvent =
-                    serde_json::from_str(json_payload).expect("parse RunEvent");
+                let ev: RunEvent = serde_json::from_str(json_payload).expect("parse RunEvent");
                 if matches!(&ev, RunEvent::Done(p) if p.run_id == run_id) {
                     saw_done = true;
                 }

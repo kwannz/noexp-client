@@ -9,10 +9,10 @@ use std::sync::Arc;
 
 use app::diagnose::DiagnoseReport;
 use app::AppContext;
-use drivers::workspace_git::LocalWorkspaceHost;
 use app::Command;
+use drivers::workspace_git::LocalWorkspaceHost;
 use kernel::{
-    AskDecision, Conversation, EventSink, GitCheckpoint, RunEvent, PermissionMode,
+    AskDecision, Conversation, EventSink, GitCheckpoint, PermissionMode, RunEvent,
     TerminalExecRequest, TerminalExecResult, WorkspaceStatus, DEFAULT_STORED_OUTPUT_INLINE_CHARS,
 };
 use tempfile::tempdir;
@@ -32,8 +32,11 @@ fn init_repo(root: &Path) {
     std::fs::write(root.join("CLAUDE.md"), "# Rules\n").expect("write CLAUDE.md");
     std::fs::create_dir(root.join("src")).expect("src dir");
     std::fs::write(root.join("src/main.rs"), "fn main() {}\n").expect("write main.rs");
-    std::fs::write(root.join("big.txt"), "z".repeat(DEFAULT_STORED_OUTPUT_INLINE_CHARS + 256))
-        .expect("write big.txt");
+    std::fs::write(
+        root.join("big.txt"),
+        "z".repeat(DEFAULT_STORED_OUTPUT_INLINE_CHARS + 256),
+    )
+    .expect("write big.txt");
     git(root, &["init", "-q"]);
     git(root, &["config", "user.email", "test@noexp.local"]);
     git(root, &["config", "user.name", "noexp-test"]);
@@ -57,7 +60,9 @@ fn app_dispatch_workspace_permissions_streaming_offload_and_diagnose_probe() {
         let ctx = Arc::new(
             AppContext::open_in_memory()
                 .expect("in-memory AppContext")
-                .with_workspace_host(Arc::new(LocalWorkspaceHost::with_data_dir(data_dir.path().to_path_buf()))),
+                .with_workspace_host(Arc::new(LocalWorkspaceHost::with_data_dir(
+                    data_dir.path().to_path_buf(),
+                ))),
         );
         let sink: Arc<dyn EventSink> = ctx.broadcast_sink();
 
@@ -66,7 +71,8 @@ fn app_dispatch_workspace_permissions_streaming_offload_and_diagnose_probe() {
                 Command::CreateConversation {
                     title: Some("Workspace Dispatch".to_string()),
                     active_model: None,
-                    skill_id: None, workspace_root: None,
+                    skill_id: None,
+                    workspace_root: None,
                 },
                 Arc::clone(&sink),
             )
@@ -101,7 +107,8 @@ fn app_dispatch_workspace_permissions_streaming_offload_and_diagnose_probe() {
         assert_eq!(status.context_files, vec!["CLAUDE.md".to_string()]);
 
         // 2. Git diff + checkpoint + rollback on the real repository
-        std::fs::write(dir.path().join("src/main.rs"), "fn main() {}\nhello\n").expect("edit main.rs");
+        std::fs::write(dir.path().join("src/main.rs"), "fn main() {}\nhello\n")
+            .expect("edit main.rs");
         let diff: String = serde_json::from_value(
             ctx.dispatch(
                 Command::GetGitDiff {
@@ -128,7 +135,8 @@ fn app_dispatch_workspace_permissions_streaming_offload_and_diagnose_probe() {
         )
         .expect("parse checkpoint");
         assert_eq!(cp.label, "before-edit");
-        std::fs::write(dir.path().join("src/main.rs"), "fn main() {}\nlater edit\n").expect("edit after checkpoint");
+        std::fs::write(dir.path().join("src/main.rs"), "fn main() {}\nlater edit\n")
+            .expect("edit after checkpoint");
 
         let _restored: String = serde_json::from_value(
             ctx.dispatch(
@@ -235,7 +243,10 @@ fn app_dispatch_workspace_permissions_streaming_offload_and_diagnose_probe() {
         resolver.await.expect("resolver joined");
         assert_eq!(exec1.exec_id, "term-custom-1");
         assert_eq!(exec1.exit_code, 0, "stderr: {}", exec1.stderr);
-        assert!(exec1.stored_output_id.is_some(), "output above the inline limit is offloaded");
+        assert!(
+            exec1.stored_output_id.is_some(),
+            "output above the inline limit is offloaded"
+        );
 
         // Second matching command passes immediately without AskGate
         let exec2: TerminalExecResult = serde_json::from_value(

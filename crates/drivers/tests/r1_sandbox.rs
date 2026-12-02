@@ -33,7 +33,10 @@ async fn r1_sandbox_blocks_i2_bypass_patterns_targeting_outside_workspace() {
             "find -delete",
             format!("find '{outside_str}' -name 'outside_victim.txt' -delete"),
         ),
-        ("redirect write", format!("echo OVERWRITTEN > '{victim_str}'")),
+        (
+            "redirect write",
+            format!("echo OVERWRITTEN > '{victim_str}'"),
+        ),
     ];
 
     for (label, command) in bypass_commands {
@@ -108,11 +111,8 @@ async fn r1_sandbox_enforces_plan_readonly_and_data_dir_worktree_isolation() {
     let own_str = own_wt.to_string_lossy().into_owned();
 
     // 1. Plan mode (read_only=true): cannot write even inside own workspace.
-    let plan_policy = TerminalSandboxPolicy::for_workspace(
-        Some(own_wt.clone()),
-        Some(data_dir.clone()),
-        true,
-    );
+    let plan_policy =
+        TerminalSandboxPolicy::for_workspace(Some(own_wt.clone()), Some(data_dir.clone()), true);
     let plan_write = host
         .exec_terminal_with_policy(
             &TerminalExecRequest {
@@ -127,7 +127,10 @@ async fn r1_sandbox_enforces_plan_readonly_and_data_dir_worktree_isolation() {
         )
         .await
         .expect("plan exec");
-    assert_ne!(plan_write.exit_code, 0, "plan mode must block workspace writes");
+    assert_ne!(
+        plan_write.exit_code, 0,
+        "plan mode must block workspace writes"
+    );
     assert!(!own_wt.join("plan_blocked.txt").exists());
     assert!(
         plan_write.stderr.contains("这是沙箱边界"),
@@ -137,11 +140,8 @@ async fn r1_sandbox_enforces_plan_readonly_and_data_dir_worktree_isolation() {
 
     // 2. Writable mode in own worktree under data_dir (U11):
     //    own worktree is readable & writable, while data_dir DB and sibling worktree are unreadable.
-    let collab_policy = TerminalSandboxPolicy::for_workspace(
-        Some(own_wt.clone()),
-        Some(data_dir.clone()),
-        false,
-    );
+    let collab_policy =
+        TerminalSandboxPolicy::for_workspace(Some(own_wt.clone()), Some(data_dir.clone()), false);
     let own_read = host
         .exec_terminal_with_policy(
             &TerminalExecRequest {
@@ -159,7 +159,9 @@ async fn r1_sandbox_enforces_plan_readonly_and_data_dir_worktree_isolation() {
     assert_eq!(own_read.exit_code, 0, "stderr={}", own_read.stderr);
     assert!(own_read.stdout.contains("OWN_OK"));
     assert_eq!(
-        fs::read_to_string(own_wt.join("new.txt")).expect("read new").trim(),
+        fs::read_to_string(own_wt.join("new.txt"))
+            .expect("read new")
+            .trim(),
         "WROTE"
     );
 
@@ -198,11 +200,7 @@ async fn r1_sandbox_enforces_plan_readonly_and_data_dir_worktree_isolation() {
 #[test]
 fn r1_sandbox_unavailable_refuses_unsandboxed_without_explicit_approval() {
     let output = StdCommand::new(std::env::current_exe().expect("current_exe"))
-        .args([
-            "--exact",
-            "r1_sandbox_unavailable_child",
-            "--nocapture",
-        ])
+        .args(["--exact", "r1_sandbox_unavailable_child", "--nocapture"])
         .env("NOEXP_R1_UNAVAILABLE_CHILD", "1")
         .env(ENV_SANDBOX_EXEC_BIN, "/nonexistent/noexp-sandbox-exec")
         .output()
@@ -227,7 +225,8 @@ async fn r1_sandbox_unavailable_child() {
     );
     let ws = tempdir().expect("ws");
     let host = LocalWorkspaceHost::new();
-    let mut policy = TerminalSandboxPolicy::for_workspace(Some(ws.path().to_path_buf()), None, false);
+    let mut policy =
+        TerminalSandboxPolicy::for_workspace(Some(ws.path().to_path_buf()), None, false);
     let req = TerminalExecRequest {
         exec_id: None,
         conversation_id: Some("conv-unavail".to_string()),

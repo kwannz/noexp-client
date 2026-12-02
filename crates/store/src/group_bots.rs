@@ -16,7 +16,9 @@ const MAX_GROUP_MEMBERS: usize = 8;
 
 fn validate(bots: &[GroupBot]) -> AppResult<()> {
     if bots.len() > MAX_GROUP_MEMBERS {
-        return Err(AppError::InvalidInput(format!("A group can have at most {MAX_GROUP_MEMBERS} members")));
+        return Err(AppError::InvalidInput(format!(
+            "A group can have at most {MAX_GROUP_MEMBERS} members"
+        )));
     }
     let mut ids = HashSet::new();
     let mut names = HashSet::new();
@@ -24,17 +26,31 @@ fn validate(bots: &[GroupBot]) -> AppResult<()> {
     for bot in bots {
         let name = bot.name.trim();
         if bot.id.trim().is_empty() || name.is_empty() || bot.model_id.trim().is_empty() {
-            return Err(AppError::InvalidInput("Each group member needs an ID, a name and a model".into()));
+            return Err(AppError::InvalidInput(
+                "Each group member needs an ID, a name and a model".into(),
+            ));
         }
         if !ids.insert(bot.id.as_str()) {
-            return Err(AppError::InvalidInput(format!("Group member ID {} is used twice", bot.id)));
+            return Err(AppError::InvalidInput(format!(
+                "Group member ID {} is used twice",
+                bot.id
+            )));
         }
         if !names.insert(name.to_lowercase()) {
-            return Err(AppError::InvalidInput(format!("Group member name {name} is used twice")));
+            return Err(AppError::InvalidInput(format!(
+                "Group member name {name} is used twice"
+            )));
         }
-        if let Some(palace) = bot.palace_id.as_deref().map(str::trim).filter(|id| !id.is_empty()) {
+        if let Some(palace) = bot
+            .palace_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+        {
             if !palaces.insert(palace) {
-                return Err(AppError::InvalidInput("Two group members cannot share one memory palace".into()));
+                return Err(AppError::InvalidInput(
+                    "Two group members cannot share one memory palace".into(),
+                ));
             }
         }
     }
@@ -48,28 +64,47 @@ impl SqliteStore {
             "SELECT id, name, model_id, role, reasoning_effort, palace_id FROM conversation_bots
              WHERE conversation_id = ?1 ORDER BY position",
         ).db()?;
-        let rows = stmt.query_map(params![conversation_id], |row| {
-            Ok(GroupBot {
-                id: row.get(0)?, name: row.get(1)?, model_id: row.get(2)?, role: row.get(3)?,
-                reasoning_effort: read_reasoning_effort(row, 4)?,
-                palace_id: row.get(5)?,
+        let rows = stmt
+            .query_map(params![conversation_id], |row| {
+                Ok(GroupBot {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    model_id: row.get(2)?,
+                    role: row.get(3)?,
+                    reasoning_effort: read_reasoning_effort(row, 4)?,
+                    palace_id: row.get(5)?,
+                })
             })
-        }).db()?;
+            .db()?;
         rows.collect::<rusqlite::Result<Vec<_>>>().db()
     }
 
     /// Replaces the whole member list in one transaction.
-    pub(crate) fn replace_group_bots(&self, conversation_id: &str, bots: &[GroupBot]) -> AppResult<()> {
+    pub(crate) fn replace_group_bots(
+        &self,
+        conversation_id: &str,
+        bots: &[GroupBot],
+    ) -> AppResult<()> {
         validate(bots)?;
         let mut conn = self.lock_conn()?;
         let tx = conn.transaction().db()?;
-        let exists: i64 = tx.query_row(
-            "SELECT COUNT(*) FROM conversations WHERE id = ?1", params![conversation_id], |row| row.get(0),
-        ).db()?;
+        let exists: i64 = tx
+            .query_row(
+                "SELECT COUNT(*) FROM conversations WHERE id = ?1",
+                params![conversation_id],
+                |row| row.get(0),
+            )
+            .db()?;
         if exists == 0 {
-            return Err(AppError::NotFound(format!("Conversation not found: {conversation_id}")));
+            return Err(AppError::NotFound(format!(
+                "Conversation not found: {conversation_id}"
+            )));
         }
-        tx.execute("DELETE FROM conversation_bots WHERE conversation_id = ?1", params![conversation_id]).db()?;
+        tx.execute(
+            "DELETE FROM conversation_bots WHERE conversation_id = ?1",
+            params![conversation_id],
+        )
+        .db()?;
         for (position, bot) in bots.iter().enumerate() {
             tx.execute(
                 "INSERT INTO conversation_bots (conversation_id, id, name, model_id, role, reasoning_effort, position, palace_id)
@@ -82,7 +117,13 @@ impl SqliteStore {
     }
 
     /// An assistant node written by one group member.
-    pub(crate) fn insert_bot_reply(&self, conversation_id: &str, parent_id: &str, bot: &GroupBot, content: String) -> AppResult<MessageNode> {
+    pub(crate) fn insert_bot_reply(
+        &self,
+        conversation_id: &str,
+        parent_id: &str,
+        bot: &GroupBot,
+        content: String,
+    ) -> AppResult<MessageNode> {
         self.insert_message_node(&MessageNode {
             id: Uuid::new_v4().to_string(),
             conversation_id: conversation_id.to_string(),

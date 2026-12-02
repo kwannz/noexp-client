@@ -51,8 +51,10 @@ impl DailyFileWriter {
     }
 
     pub fn current_log_path(&self, date: NaiveDate) -> PathBuf {
-        self.logs_dir
-            .join(format!("{LOG_FILE_PREFIX}{}{LOG_FILE_SUFFIX}", date.format("%Y-%m-%d")))
+        self.logs_dir.join(format!(
+            "{LOG_FILE_PREFIX}{}{LOG_FILE_SUFFIX}",
+            date.format("%Y-%m-%d")
+        ))
     }
 
     fn write_bytes(&self, buf: &[u8]) -> io::Result<usize> {
@@ -105,8 +107,10 @@ impl DailyFileWriter {
                 Some(today),
                 false,
             ) {
-                let _ignored_stderr =
-                    writeln!(io::stderr(), "[noexp-logging] runtime log retention error: {err}");
+                let _ignored_stderr = writeln!(
+                    io::stderr(),
+                    "[noexp-logging] runtime log retention error: {err}"
+                );
             }
         }
         Ok(buf.len())
@@ -341,9 +345,7 @@ pub fn init_logging(data_dir: &Path) -> AppResult<PathBuf> {
             .with(file_layer);
 
         if enable_console {
-            let console_layer = tracing_subscriber::fmt::layer()
-                .compact()
-                .with_target(true);
+            let console_layer = tracing_subscriber::fmt::layer().compact().with_target(true);
             if let Err(err) = registry.with(console_layer).try_init() {
                 // Global subscriber already installed by test harness or outer runtime.
                 tracing::debug!(error = %err, "tracing subscriber already initialized");
@@ -537,9 +539,15 @@ mod tests {
 
         let pruned = enforce_log_retention(&logs_dir, now, LOG_RETENTION_DAYS, 200)
             .expect("enforce retention");
-        assert_eq!(pruned, 2, "must prune 1 expired file + 1 oldest file over size cap");
+        assert_eq!(
+            pruned, 2,
+            "must prune 1 expired file + 1 oldest file over size cap"
+        );
         assert!(!expired.exists(), "expired >14d log must be deleted");
-        assert!(!recent_old.exists(), "oldest file exceeding byte cap must be evicted");
+        assert!(
+            !recent_old.exists(),
+            "oldest file exceeding byte cap must be evicted"
+        );
         assert!(recent_mid.exists(), "newer file within cap must remain");
         assert!(recent_new.exists(), "newest file within cap must remain");
         assert!(unrelated.exists(), "unrelated files must not be touched");

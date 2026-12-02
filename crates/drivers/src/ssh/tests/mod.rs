@@ -60,7 +60,11 @@ Host -oProxyCommand=evil
         assert!(validate_ssh_alias("prod;rm -rf /").is_err());
         assert!(validate_ssh_alias("prod-01").is_ok());
         let empty = validate_ssh_alias("  ").expect_err("blank alias is rejected");
-        assert_eq!((empty.code(), empty.class()), ("SSH-005", kernel::ErrorClass::UserFixable), "{empty}");
+        assert_eq!(
+            (empty.code(), empty.class()),
+            ("SSH-005", kernel::ErrorClass::UserFixable),
+            "{empty}"
+        );
     }
 
     #[test]
@@ -98,7 +102,9 @@ Host -oProxyCommand=evil
         use crate::ssh::is_unknown_host_key_error;
 
         assert!(is_unknown_host_key_error("Host key verification failed."));
-        assert!(is_unknown_host_key_error("No ED25519 host key is known for 10.0.1.20"));
+        assert!(is_unknown_host_key_error(
+            "No ED25519 host key is known for 10.0.1.20"
+        ));
         assert!(!is_unknown_host_key_error("Permission denied (publickey)."));
     }
 }

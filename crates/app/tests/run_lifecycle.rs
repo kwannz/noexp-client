@@ -3,13 +3,13 @@
 //! while partial streamed output is preserved (B8/B10).
 use std::sync::{Arc, Mutex};
 
-mod support;
 #[path = "../../../tests/support/responses.rs"]
 mod responses;
+mod support;
 use core::{compile_prompt_with_segments, PromptCompileInput};
 use kernel::{
-    EventSink, GlobalConfig, RunEvent, RunPhase, MessageNode, MessageRole,
-    SendMessageRequest, Store, DEFAULT_MODEL_ID,
+    EventSink, GlobalConfig, MessageNode, MessageRole, RunEvent, RunPhase, SendMessageRequest,
+    Store, DEFAULT_MODEL_ID,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -37,7 +37,9 @@ fn failed_or_cancelled_empty_reply_is_removed_from_the_message_tree() {
                     attachments: Vec::new(),
                     enable_thinking: false,
                     enable_browser: false,
-                    reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
+                    reasoning_effort: None,
+                    direct_delegations: Vec::new(),
+                    preload_skills: Vec::new(),
                 })
                 .unwrap();
             assert!(ctx
@@ -245,7 +247,9 @@ fn startup_crash_recovery_marks_in_progress_run_interrupted_and_preserves_partia
     let address = peer.local_addr().unwrap();
     let (conv_id, run_id, assistant_msg_id) = {
         let ctx = support::open(dir.path(), address);
-        let conv = ctx.create_conversation(Some("Crash Test".into()), None, None).unwrap();
+        let conv = ctx
+            .create_conversation(Some("Crash Test".into()), None, None)
+            .unwrap();
         let (started, _prepared) = ctx
             .runner
             .prepare_send_message(&SendMessageRequest {
@@ -257,7 +261,9 @@ fn startup_crash_recovery_marks_in_progress_run_interrupted_and_preserves_partia
                 attachments: Vec::new(),
                 enable_thinking: false,
                 enable_browser: false,
-                reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
+                reasoning_effort: None,
+                direct_delegations: Vec::new(),
+                preload_skills: Vec::new(),
             })
             .unwrap();
         // Simulate partial streamed output flushed before SIGKILL and an in-progress run_trace
@@ -355,7 +361,10 @@ fn startup_crash_recovery_marks_in_progress_run_interrupted_and_preserves_partia
 /// run as one failure carrying that error, after exactly one request: no blind re-sends.
 #[test]
 fn http_200_json_error_body_fails_once_without_resending() {
-    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
     runtime.block_on(async {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();

@@ -16,8 +16,8 @@ use crate::ego::script::{
 };
 use crate::ego::BrowserDriver;
 use kernel::{
-    AppError, AppResult, BrowserAction, BrowserControlState, BrowserExecResult,
-    BrowserHandOffInfo, BrowserProfileInfo, BrowserSpaceState, BrowserSpaceStatus, ErrorClass,
+    AppError, AppResult, BrowserAction, BrowserControlState, BrowserExecResult, BrowserHandOffInfo,
+    BrowserProfileInfo, BrowserSpaceState, BrowserSpaceStatus, ErrorClass,
 };
 
 #[async_trait]
@@ -90,7 +90,11 @@ impl BrowserDriver for EgoLiteDriver {
         let guard = self.spaces.read().await;
         let mut list: Vec<BrowserSpaceState> =
             guard.values().map(|space| space.state.clone()).collect();
-        list.sort_by(|a, b| a.updated_at.cmp(&b.updated_at).then(a.space_id.cmp(&b.space_id)));
+        list.sort_by(|a, b| {
+            a.updated_at
+                .cmp(&b.updated_at)
+                .then(a.space_id.cmp(&b.space_id))
+        });
         Ok(list)
     }
 
@@ -230,10 +234,8 @@ impl BrowserDriver for EgoLiteDriver {
         };
 
         let _page_guard = page_lock.lock().await;
-        let shot_path = std::env::temp_dir().join(format!(
-            "noexp-pick-{}.png",
-            uuid::Uuid::new_v4()
-        ));
+        let shot_path =
+            std::env::temp_dir().join(format!("noexp-pick-{}.png", uuid::Uuid::new_v4()));
         struct TempShotGuard(std::path::PathBuf);
         impl Drop for TempShotGuard {
             fn drop(&mut self) {
@@ -254,7 +256,9 @@ impl BrowserDriver for EgoLiteDriver {
         {
             let mut guard = self.spaces.write().await;
             if let Some(space) = guard.get_mut(space_id) {
-                space.active_cancel_txs.insert("picker".to_string(), cancel_tx);
+                space
+                    .active_cancel_txs
+                    .insert("picker".to_string(), cancel_tx);
             }
         }
         let script = crate::ego::picker::build_pick_element_script(ego_id, &page_label, &shot_path);
@@ -318,7 +322,10 @@ impl BrowserDriver for EgoLiteDriver {
                     "Cannot allocate a page while this browser TaskSpace is handed off to the user.",
                 ));
             }
-            (Arc::clone(&space.page_sem), Arc::clone(&space.space_init_lock))
+            (
+                Arc::clone(&space.page_sem),
+                Arc::clone(&space.space_init_lock),
+            )
         };
 
         // Respect ego-lite's page cap via queuing on `page_sem` (M14).
@@ -490,10 +497,7 @@ impl BrowserDriver for EgoLiteDriver {
                     "This browser TaskSpace is currently handed off to the user in ego lite. Wait for the user to finish and call take_over_space on the next turn before running further actions.",
                 ));
             }
-            let eff = match page_label_override
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
+            let eff = match page_label_override.map(str::trim).filter(|s| !s.is_empty()) {
                 Some(label) => label.to_string(),
                 None => space.page_label.clone(),
             };
@@ -683,8 +687,10 @@ impl BrowserDriver for EgoLiteDriver {
                     space.state.last_snapshot_summary = None;
                     space.state.screenshot_base64 = None;
                 } else {
-                    space.state.last_snapshot_summary =
-                        Some(summarize_snapshot(&combined_snapshot, DEFAULT_SUMMARY_CHARS));
+                    space.state.last_snapshot_summary = Some(summarize_snapshot(
+                        &combined_snapshot,
+                        DEFAULT_SUMMARY_CHARS,
+                    ));
                     space.state.screenshot_base64 = parsed.screenshot_base64.clone();
                 }
             }

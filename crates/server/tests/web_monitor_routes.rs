@@ -89,8 +89,11 @@ async fn goal_p1_ipv6_origin_null_preview_issued_sessions_and_spa_fallback() {
     let tmp = tempdir().expect("tempdir");
     let dist_dir = tmp.path().join("dist");
     fs::create_dir_all(&dist_dir).expect("mkdir dist");
-    fs::write(dist_dir.join("index.html"), "<!doctype html><html><body>noexp-web</body></html>")
-        .expect("write index.html");
+    fs::write(
+        dist_dir.join("index.html"),
+        "<!doctype html><html><body>noexp-web</body></html>",
+    )
+    .expect("write index.html");
 
     // 1. Verify dist dir resolution priority (`NOEXP_DIST_DIR` and exe-relative fallback).
     assert_eq!(
@@ -130,7 +133,15 @@ async fn goal_p1_ipv6_origin_null_preview_issued_sessions_and_spa_fallback() {
     assert!(ipv6_spa.headers.contains_key("content-security-policy"));
 
     // Unknown `/api/*` never falls back to SPA index.html (returns 404 JSON).
-    let api_404 = send_raw_http(port, "GET", "/api/does-not-exist", Some(&ipv6_host), &[], None).await;
+    let api_404 = send_raw_http(
+        port,
+        "GET",
+        "/api/does-not-exist",
+        Some(&ipv6_host),
+        &[],
+        None,
+    )
+    .await;
     assert_eq!(api_404.status, 404);
     assert!(api_404.body.contains("not_found"));
 
@@ -169,15 +180,35 @@ async fn goal_p1_ipv6_origin_null_preview_issued_sessions_and_spa_fallback() {
     assert_eq!(monitor_null_origin.status, 403);
 
     // 4. ADR-011: every Web tab is issued its own session without a code.
-    let tab1_session = send_raw_http(port, "GET", "/api/auth/session", Some(&ipv6_host), &[("Origin", &ipv6_origin)], None).await;
+    let tab1_session = send_raw_http(
+        port,
+        "GET",
+        "/api/auth/session",
+        Some(&ipv6_host),
+        &[("Origin", &ipv6_origin)],
+        None,
+    )
+    .await;
     assert_eq!(tab1_session.status, 200);
     let set_cookie = tab1_session.headers.get("set-cookie").expect("set-cookie");
     assert!(set_cookie.contains("HttpOnly") && set_cookie.contains("SameSite=Strict"));
     let parsed1: Value = serde_json::from_str(&tab1_session.body).expect("json");
     assert!(parsed1["csrfToken"].as_str().is_some_and(|s| !s.is_empty()));
-    let tab2_session = send_raw_http(port, "GET", "/api/auth/session", Some(&ipv6_host), &[("Origin", &ipv6_origin)], None).await;
+    let tab2_session = send_raw_http(
+        port,
+        "GET",
+        "/api/auth/session",
+        Some(&ipv6_host),
+        &[("Origin", &ipv6_origin)],
+        None,
+    )
+    .await;
     assert_eq!(tab2_session.status, 200);
-    assert_ne!(tab2_session.headers.get("set-cookie"), tab1_session.headers.get("set-cookie"), "each tab gets its own session");
+    assert_ne!(
+        tab2_session.headers.get("set-cookie"),
+        tab1_session.headers.get("set-cookie"),
+        "each tab gets its own session"
+    );
 
     srv.shutdown().await.expect("shutdown");
 }
@@ -378,9 +409,9 @@ async fn goal_p1_monitor_ingest_endpoints_csrf_protection_and_dashboard_aggregat
     let recent_fb = summary["recentFeedback"]
         .as_array()
         .expect("recentFeedback array");
-    assert!(recent_fb
-        .iter()
-        .any(|f| f["title"].as_str().is_some_and(|t| t.contains("Gateway timeout") && t.contains("[REDACTED]"))));
+    assert!(recent_fb.iter().any(|f| f["title"]
+        .as_str()
+        .is_some_and(|t| t.contains("Gateway timeout") && t.contains("[REDACTED]"))));
     let hotspots = summary["hotspots"].as_array().expect("hotspots array");
     assert!(
         hotspots.iter().any(|h| h["errorCode"] == "NET-001"
@@ -432,7 +463,10 @@ async fn goal_p1_sse_events_emits_system_lagged_frame_on_broadcast_overflow() {
     let sse_req = format!(
         "GET /api/events HTTP/1.1\r\nHost: {host}\r\nCookie: {cookie}\r\nX-Noexp-Csrf: {csrf}\r\n\r\n"
     );
-    sse_stream.write_all(sse_req.as_bytes()).await.expect("write sse req");
+    sse_stream
+        .write_all(sse_req.as_bytes())
+        .await
+        .expect("write sse req");
     let mut reader = BufReader::new(sse_stream);
 
     // Drain HTTP response headers + initial `: connected` frame.

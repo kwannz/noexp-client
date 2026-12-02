@@ -3,17 +3,16 @@ use std::sync::Arc;
 use serde_json::Value;
 use tokio::sync::watch;
 
+use crate::Command;
+use core::enhance_prompt_via_gateway;
 use core::prompt::compiler::PromptEnhanceResult;
 use core::run::prepare::RunStartedResponse;
 use core::tools::browser_ssh::review::{run_guarded_browser_actions, BrowserGuardOutcome};
-use core::enhance_prompt_via_gateway;
-use crate::Command;
 use kernel::{
-    AppError, AppResult, AskDecision, AskRequest, BrowserExecRequest, BrowserExecResult,
-    BrowserSpaceState, ClientLogEntry, CompactionSegment, Conversation,
-    ConversationTreeView, EventSink, GlobalConfig, RunEvent, AskResolvedPayload,
-    MemoryStore, ModelSpec, StoredOutput, Store, RetryMessageRequest,
-    RunTraceEvent, Skill, SendMessageRequest, TokenBudget,
+    AppError, AppResult, AskDecision, AskRequest, AskResolvedPayload, BrowserExecRequest,
+    BrowserExecResult, BrowserSpaceState, ClientLogEntry, CompactionSegment, Conversation,
+    ConversationTreeView, EventSink, GlobalConfig, MemoryStore, ModelSpec, RetryMessageRequest,
+    RunEvent, RunTraceEvent, SendMessageRequest, Skill, Store, StoredOutput, TokenBudget,
 };
 
 use crate::wiring::AppContext;
@@ -50,8 +49,7 @@ impl AppContext {
     /// When configured but unreachable/failing, surfaces the explicit gateway error.
     pub async fn list_models(&self) -> AppResult<Vec<ModelSpec>> {
         let config = self.store.get_config()?;
-        if config.api_key.trim().is_empty()
-        {
+        if config.api_key.trim().is_empty() {
             return Ok(Vec::new());
         }
         self.sync_model_directory(&config).await
@@ -59,7 +57,10 @@ impl AppContext {
 
     /// GW-MODELS: the one path that reads the live directory for the user. Its chat models become
     /// the set that settings, conversations and schedules may name.
-    pub(crate) async fn sync_model_directory(&self, config: &GlobalConfig) -> AppResult<Vec<ModelSpec>> {
+    pub(crate) async fn sync_model_directory(
+        &self,
+        config: &GlobalConfig,
+    ) -> AppResult<Vec<ModelSpec>> {
         let models = self.model_client.sync_gateway_models(config).await?;
         let ids: Vec<String> = models.iter().map(|model| model.id.clone()).collect();
         self.store.record_model_directory(&ids)?;
@@ -114,10 +115,14 @@ impl AppContext {
         workspace_root: &str,
     ) -> AppResult<Conversation> {
         if workspace_root.trim().is_empty() {
-            return Err(AppError::InvalidInput("Choose a folder for the new conversation, or leave the folder out".to_string()));
+            return Err(AppError::InvalidInput(
+                "Choose a folder for the new conversation, or leave the folder out".to_string(),
+            ));
         }
         let root = core::guard::workspace_files::bindable_directory(workspace_root.trim())?;
-        let created = self.store.create_conversation_in_workspace(title, model, skill_id, &root)?;
+        let created = self
+            .store
+            .create_conversation_in_workspace(title, model, skill_id, &root)?;
         tracing::info!(module = "WKS", conversation_id = %created.id, workspace_root = %root, "Created conversation bound to its workspace");
         Ok(created)
     }
@@ -194,7 +199,10 @@ impl AppContext {
             .stop_for_conversation(conversation_id);
         let previous = self.store.pending_workspace_root(conversation_id)?;
         let deleted = self.store.delete_conversation(conversation_id)?;
-        self.store.discard_workspace_receipts(previous.as_deref(), &core::guard::workspace_files::create_reserved_directory)?;
+        self.store.discard_workspace_receipts(
+            previous.as_deref(),
+            &core::guard::workspace_files::create_reserved_directory,
+        )?;
         Ok(deleted)
     }
 
@@ -208,7 +216,8 @@ impl AppContext {
         parent_id: &str,
         child_id: &str,
     ) -> AppResult<ConversationTreeView> {
-        self.store.switch_branch(conversation_id, parent_id, child_id)
+        self.store
+            .switch_branch(conversation_id, parent_id, child_id)
     }
 
     pub fn fork_conversation(
@@ -216,7 +225,8 @@ impl AppContext {
         conversation_id: &str,
         from_message_id: Option<&str>,
     ) -> AppResult<Conversation> {
-        self.runner.fork_conversation(conversation_id, from_message_id)
+        self.runner
+            .fork_conversation(conversation_id, from_message_id)
     }
 
     pub fn set_message_muted(
@@ -358,23 +368,40 @@ impl AppContext {
     }
 
     pub async fn release_browser_space(&self, space_id: &str) -> AppResult<bool> {
-        let owner = self.browser.list_spaces().await?.into_iter()
+        let owner = self
+            .browser
+            .list_spaces()
+            .await?
+            .into_iter()
             .find(|space| space.space_id == space_id)
             .and_then(|space| space.conversation_id);
         let Some(conversation_id) = owner else {
             return self.browser.release_space(space_id).await;
         };
         // Serialize choosing a surviving tab with other concurrent closes in the same chat.
-        let _guard = self.runner.resource_locks()
-            .lock_key(&format!("browser:close:{conversation_id}")).await;
+        let _guard = self
+            .runner
+            .resource_locks()
+            .lock_key(&format!("browser:close:{conversation_id}"))
+            .await;
         let released = self.browser.release_space(space_id).await?;
         if released {
-            let replacement = self.browser.list_spaces().await?.into_iter()
+            let replacement = self
+                .browser
+                .list_spaces()
+                .await?
+                .into_iter()
                 .filter(|space| space.conversation_id.as_deref() == Some(&conversation_id))
-                .max_by(|a, b| a.updated_at.cmp(&b.updated_at).then(a.space_id.cmp(&b.space_id)));
+                .max_by(|a, b| {
+                    a.updated_at
+                        .cmp(&b.updated_at)
+                        .then(a.space_id.cmp(&b.space_id))
+                });
             // A newer allocation can already have become active while the driver was closing.
             self.store.rebind_after_browser_space_release(
-                &conversation_id, space_id, replacement.as_ref().map(|space| space.space_id.as_str()),
+                &conversation_id,
+                space_id,
+                replacement.as_ref().map(|space| space.space_id.as_str()),
             )?;
         }
         Ok(released)
@@ -389,16 +416,32 @@ impl AppContext {
         req: BrowserExecRequest,
         sink: &dyn EventSink,
     ) -> AppResult<BrowserExecResult> {
-        let space = self.browser.list_spaces().await?.into_iter()
+        let space = self
+            .browser
+            .list_spaces()
+            .await?
+            .into_iter()
             .find(|space| space.space_id == req.space_id)
-            .ok_or_else(|| AppError::NotFound(format!("Browser space not found: {}", req.space_id)))?;
+            .ok_or_else(|| {
+                AppError::NotFound(format!("Browser space not found: {}", req.space_id))
+            })?;
         let owner = space.conversation_id.as_deref();
-        if let Some(requested) = req.conversation_id.as_deref().map(str::trim).filter(|id| !id.is_empty()) {
+        if let Some(requested) = req
+            .conversation_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+        {
             if owner != Some(requested) {
-                return Err(AppError::InvalidInput("Browser space belongs to a different conversation.".into()));
+                return Err(AppError::InvalidInput(
+                    "Browser space belongs to a different conversation.".into(),
+                ));
             }
         }
-        let conv_id = match owner { Some(id) => id, None => "" };
+        let conv_id = match owner {
+            Some(id) => id,
+            None => "",
+        };
         let require_site_access_ask = owner.is_some();
         let (_cancel_tx, mut cancel_rx) = watch::channel(false);
 
@@ -472,13 +515,11 @@ impl AppContext {
             .approval_gate
             .resolve_with_decision(request_id, effective_decision)?;
         if resolved {
-            sink.emit(RunEvent::AskResolved(
-                AskResolvedPayload {
-                    request_id: request_id.to_string(),
-                    approved: eff_approved,
-                    note: eff_note,
-                },
-            ));
+            sink.emit(RunEvent::AskResolved(AskResolvedPayload {
+                request_id: request_id.to_string(),
+                approved: eff_approved,
+                note: eff_note,
+            }));
         }
         Ok(resolved)
     }
@@ -535,20 +576,12 @@ impl AppContext {
     }
 
     /// Unified command dispatch entrypoint shared by `desktop` and `server` shells (M12 #4).
-    pub async fn dispatch(
-        &self,
-        cmd: Command,
-        sink: Arc<dyn EventSink>,
-    ) -> AppResult<Value> {
+    pub async fn dispatch(&self, cmd: Command, sink: Arc<dyn EventSink>) -> AppResult<Value> {
         crate::command_registry::dispatch_command(self, cmd, sink).await
     }
 
     /// JSON-envelope command dispatch entrypoint used by the HTTP shell (`crates/server`).
-    pub async fn dispatch_raw(
-        &self,
-        payload: Value,
-        sink: Arc<dyn EventSink>,
-    ) -> AppResult<Value> {
+    pub async fn dispatch_raw(&self, payload: Value, sink: Arc<dyn EventSink>) -> AppResult<Value> {
         crate::command_registry::dispatch_raw_command(self, payload, sink).await
     }
 }

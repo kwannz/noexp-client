@@ -4,9 +4,9 @@
 use std::path::Path;
 use std::process::Command as StdCommand;
 
-mod support;
 #[path = "../../../tests/support/responses.rs"]
 mod responses;
+mod support;
 use core::guard::{evaluate_workspace_action, PermissionVerdict, WorkspaceAction};
 use kernel::{GlobalConfig, PermissionMode, RuleLayer, DEFAULT_MODEL_ID};
 use tempfile::tempdir;
@@ -18,8 +18,14 @@ fn text(id: &str, content: &str) -> String {
 
 /// Bind the loopback Responses gateway and open the application against it in `dir`.
 async fn gateway_context(dir: &Path) -> (app::AppContext, TcpListener) {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind loopback gateway");
-    let ctx = support::context(dir, listener.local_addr().expect("gateway address"), "local-fixture-only");
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind loopback gateway");
+    let ctx = support::context(
+        dir,
+        listener.local_addr().expect("gateway address"),
+        "local-fixture-only",
+    );
     (ctx, listener)
 }
 
@@ -50,118 +56,127 @@ fn card6_1_modes_u8_and_yolo_preconditions() {
         .build()
         .expect("tokio runtime");
     rt.block_on(async {
-    // 1. Legacy mode serde compatibility -> 3 canonical modes
-    let collab_sup: PermissionMode =
-        serde_json::from_str("\"supervised\"").expect("supervised alias");
-    let collab_ae: PermissionMode =
-        serde_json::from_str("\"auto_edit\"").expect("auto_edit alias");
-    let yolo_auto: PermissionMode = serde_json::from_str("\"auto\"").expect("auto alias");
-    assert_eq!(collab_sup, PermissionMode::Collaborate);
-    assert_eq!(collab_ae, PermissionMode::Collaborate);
-    assert_eq!(yolo_auto, PermissionMode::Yolo);
-    assert_eq!(PermissionMode::default(), PermissionMode::Collaborate);
+        // 1. Legacy mode serde compatibility -> 3 canonical modes
+        let collab_sup: PermissionMode =
+            serde_json::from_str("\"supervised\"").expect("supervised alias");
+        let collab_ae: PermissionMode =
+            serde_json::from_str("\"auto_edit\"").expect("auto_edit alias");
+        let yolo_auto: PermissionMode = serde_json::from_str("\"auto\"").expect("auto alias");
+        assert_eq!(collab_sup, PermissionMode::Collaborate);
+        assert_eq!(collab_ae, PermissionMode::Collaborate);
+        assert_eq!(yolo_auto, PermissionMode::Yolo);
+        assert_eq!(PermissionMode::default(), PermissionMode::Collaborate);
 
-    // 2. U8 Fixed baseline: Plan = Deny, Collaborate = Ask, YOLO = Ask
-    let tmp = tempdir().expect("tmp");
-    let cfg = GlobalConfig::default();
-    let v_plan = evaluate_workspace_action(
-        tmp.path(),
-        PermissionMode::Plan,
-        &cfg,
-        &[],
-        WorkspaceAction::ExecCommand {
-            command: "rm -rf ./victim",
-        },
-    );
-    assert!(matches!(
-        v_plan,
-        PermissionVerdict::Deny {
-            code: "GRD-033",
-            rule_layer: RuleLayer::Fixed,
-            ..
-        }
-    ));
-    for mode in [PermissionMode::Collaborate, PermissionMode::Yolo] {
-        let v = evaluate_workspace_action(
+        // 2. U8 Fixed baseline: Plan = Deny, Collaborate = Ask, YOLO = Ask
+        let tmp = tempdir().expect("tmp");
+        let cfg = GlobalConfig::default();
+        let v_plan = evaluate_workspace_action(
             tmp.path(),
-            mode,
+            PermissionMode::Plan,
             &cfg,
             &[],
             WorkspaceAction::ExecCommand {
                 command: "rm -rf ./victim",
             },
         );
+        assert!(matches!(
+            v_plan,
+            PermissionVerdict::Deny {
+                code: "GRD-033",
+                rule_layer: RuleLayer::Fixed,
+                ..
+            }
+        ));
+        for mode in [PermissionMode::Collaborate, PermissionMode::Yolo] {
+            let v = evaluate_workspace_action(
+                tmp.path(),
+                mode,
+                &cfg,
+                &[],
+                WorkspaceAction::ExecCommand {
+                    command: "rm -rf ./victim",
+                },
+            );
+            assert!(
+                matches!(
+                    v,
+                    PermissionVerdict::Ask {
+                        rule_layer: RuleLayer::Fixed,
+                        suggested_prefix: None,
+                        ..
+                    }
+                ),
+                "U8: fixed baseline in {mode:?} must be Ask (RuleLayer::Fixed), got {v:?}"
+            );
+        }
+
+        // 3. YOLO 4 preconditions enforced on set_conversation_permission
+        let data_dir = tempdir().expect("data dir");
+        let (ctx, _gateway) = gateway_context(data_dir.path()).await;
+        let conv = ctx
+            .create_conversation(Some("YOLO Preconditions".to_string()), None, None)
+            .expect("create conv");
+
+        // 3a. Missing workspace bound
+        let err_unbound = ctx
+            .set_conversation_permission(&conv.id, PermissionMode::Yolo)
+            .await
+            .expect_err("YOLO must refuse unbound workspace");
+        assert_eq!(err_unbound.code(), "PRM-020");
+        assert!(err_unbound
+            .to_string()
+            .to_ascii_lowercase()
+            .contains("workspace"));
+
+        // 3b. Bound non-git dir
+        let non_git = tmp.path().join("plain_dir");
+        std::fs::create_dir_all(&non_git).expect("plain_dir");
+        ctx.bind_workspace(&conv.id, Some(non_git.to_str().expect("utf8")))
+            .expect("bind non-git");
+        let err_nongit = ctx
+            .set_conversation_permission(&conv.id, PermissionMode::Yolo)
+            .await
+            .expect_err("YOLO must refuse non-git workspace");
+        assert_eq!(err_nongit.code(), "PRM-020");
+        assert!(err_nongit.to_string().to_ascii_lowercase().contains("git"));
+        assert!(err_nongit
+            .to_string()
+            .to_ascii_lowercase()
+            .contains("worktree"));
+
+        // 3c. Bound git repo without dedicated worktree
+        let repo_dir = tmp.path().join("repo");
+        std::fs::create_dir_all(&repo_dir).expect("repo_dir");
+        init_test_git_repo(&repo_dir);
+        ctx.bind_workspace(&conv.id, Some(repo_dir.to_str().expect("utf8")))
+            .expect("bind repo");
+        let err_no_wt = ctx
+            .set_conversation_permission(&conv.id, PermissionMode::Yolo)
+            .await
+            .expect_err("YOLO must refuse main repo without dedicated worktree");
+        assert_eq!(err_no_wt.code(), "PRM-020");
+        assert!(err_no_wt
+            .to_string()
+            .to_ascii_lowercase()
+            .contains("worktree"));
+
+        // 3d. Dedicated worktree created -> YOLO succeeds and creates checkpoint
+        ctx.create_git_worktree(&conv.id, "yolo-precond-wt")
+            .await
+            .expect("create worktree");
+        let updated = ctx
+            .set_conversation_permission(&conv.id, PermissionMode::Yolo)
+            .await
+            .expect("YOLO should succeed once all 4 preconditions met");
+        assert_eq!(updated.permission_mode, PermissionMode::Yolo);
+        let cps = ctx
+            .store
+            .list_git_checkpoints(&conv.id)
+            .expect("list checkpoints");
         assert!(
-            matches!(
-                v,
-                PermissionVerdict::Ask {
-                    rule_layer: RuleLayer::Fixed,
-                    suggested_prefix: None,
-                    ..
-                }
-            ),
-            "U8: fixed baseline in {mode:?} must be Ask (RuleLayer::Fixed), got {v:?}"
+            !cps.is_empty(),
+            "entering YOLO must create a git checkpoint"
         );
-    }
-
-    // 3. YOLO 4 preconditions enforced on set_conversation_permission
-    let data_dir = tempdir().expect("data dir");
-    let (ctx, _gateway) = gateway_context(data_dir.path()).await;
-    let conv = ctx
-        .create_conversation(Some("YOLO Preconditions".to_string()), None, None)
-        .expect("create conv");
-
-    // 3a. Missing workspace bound
-    let err_unbound = ctx
-        .set_conversation_permission(&conv.id, PermissionMode::Yolo)
-        .await
-        .expect_err("YOLO must refuse unbound workspace");
-    assert_eq!(err_unbound.code(), "PRM-020");
-    assert!(err_unbound.to_string().to_ascii_lowercase().contains("workspace"));
-
-    // 3b. Bound non-git dir
-    let non_git = tmp.path().join("plain_dir");
-    std::fs::create_dir_all(&non_git).expect("plain_dir");
-    ctx.bind_workspace(&conv.id, Some(non_git.to_str().expect("utf8")))
-        .expect("bind non-git");
-    let err_nongit = ctx
-        .set_conversation_permission(&conv.id, PermissionMode::Yolo)
-        .await
-        .expect_err("YOLO must refuse non-git workspace");
-    assert_eq!(err_nongit.code(), "PRM-020");
-    assert!(err_nongit.to_string().to_ascii_lowercase().contains("git"));
-    assert!(err_nongit.to_string().to_ascii_lowercase().contains("worktree"));
-
-    // 3c. Bound git repo without dedicated worktree
-    let repo_dir = tmp.path().join("repo");
-    std::fs::create_dir_all(&repo_dir).expect("repo_dir");
-    init_test_git_repo(&repo_dir);
-    ctx.bind_workspace(&conv.id, Some(repo_dir.to_str().expect("utf8")))
-        .expect("bind repo");
-    let err_no_wt = ctx
-        .set_conversation_permission(&conv.id, PermissionMode::Yolo)
-        .await
-        .expect_err("YOLO must refuse main repo without dedicated worktree");
-    assert_eq!(err_no_wt.code(), "PRM-020");
-    assert!(err_no_wt.to_string().to_ascii_lowercase().contains("worktree"));
-
-    // 3d. Dedicated worktree created -> YOLO succeeds and creates checkpoint
-    ctx.create_git_worktree(&conv.id, "yolo-precond-wt")
-        .await
-        .expect("create worktree");
-    let updated = ctx
-        .set_conversation_permission(&conv.id, PermissionMode::Yolo)
-        .await
-        .expect("YOLO should succeed once all 4 preconditions met");
-    assert_eq!(updated.permission_mode, PermissionMode::Yolo);
-    let cps = ctx
-        .store
-        .list_git_checkpoints(&conv.id)
-        .expect("list checkpoints");
-    assert!(
-        !cps.is_empty(),
-        "entering YOLO must create a git checkpoint"
-    );
     });
 }
 
@@ -473,31 +488,45 @@ fn card6_7_async_title_refinement_r14d() {
     use kernel::{MessageNode, MessageRole, SendMessageRequest};
 
     // 2. format_title_context strips system + reasoning, caps <= 8,000 chars, wraps <untrusted_history>
-    let make_node = |id: &str, role: MessageRole, content: String, reasoning: Option<String>| MessageNode {
-        id: id.to_string(),
-        conversation_id: "c1".to_string(),
-        parent_id: None,
-        children_ids: Vec::new(),
-        active_child_id: None,
-        role,
-        model: None,
-        bot_id: None,
-        content,
-        reasoning,
-        reasoning_duration_ms: None,
-        muted_from_context: false,
-        token_count: 10,
-        attachments: Vec::new(),
-        token_usage: None,
-        created_at: "2026-12-01T00:00:00Z".to_string(),
-    };
+    let make_node =
+        |id: &str, role: MessageRole, content: String, reasoning: Option<String>| MessageNode {
+            id: id.to_string(),
+            conversation_id: "c1".to_string(),
+            parent_id: None,
+            children_ids: Vec::new(),
+            active_child_id: None,
+            role,
+            model: None,
+            bot_id: None,
+            content,
+            reasoning,
+            reasoning_duration_ms: None,
+            muted_from_context: false,
+            token_count: 10,
+            attachments: Vec::new(),
+            token_usage: None,
+            created_at: "2026-12-01T00:00:00Z".to_string(),
+        };
     let history = vec![
-        make_node("s0", MessageRole::System, "SECRET_SYSTEM_INSTRUCTIONS_DO_NOT_LEAK".to_string(), None),
-        make_node("u1", MessageRole::User, "Fix SQLite WAL lock contention during parallel writes".to_string(), None),
+        make_node(
+            "s0",
+            MessageRole::System,
+            "SECRET_SYSTEM_INSTRUCTIONS_DO_NOT_LEAK".to_string(),
+            None,
+        ),
+        make_node(
+            "u1",
+            MessageRole::User,
+            "Fix SQLite WAL lock contention during parallel writes".to_string(),
+            None,
+        ),
         make_node(
             "a1",
             MessageRole::Assistant,
-            format!("Resolved WAL lock by setting busy_timeout. {}", "x".repeat(9_500)),
+            format!(
+                "Resolved WAL lock by setting busy_timeout. {}",
+                "x".repeat(9_500)
+            ),
             Some("SECRET_REASONING_TRACE_NEVER_SEND".to_string()),
         ),
     ];
@@ -514,15 +543,23 @@ fn card6_7_async_title_refinement_r14d() {
     assert!(formatted.contains("Fix SQLite WAL lock contention"));
 
     // 3. Exact M8 prompt template & strict JSON + placeholder rejection
-    let (sys_prompt, user_prompt) = build_conversation_title_prompt(&formatted, Some("Fix SQLite WAL"));
+    let (sys_prompt, user_prompt) =
+        build_conversation_title_prompt(&formatted, Some("Fix SQLite WAL"));
     assert!(sys_prompt.contains("[TASK: GENERATE CONVERSATION TITLE]"));
     assert!(sys_prompt.contains("Previous title (if any): Fix SQLite WAL"));
     assert!(sys_prompt.contains("{ \"title\": \"...\", \"needsRefinement\": false }"));
     assert_eq!(user_prompt, formatted);
 
-    assert!(decode_conversation_title_output(r#"{"title":"title","needsRefinement":false}"#).is_err());
-    assert!(decode_conversation_title_output(r#"{"title":"New Chat","needsRefinement":false}"#).is_err());
-    assert!(decode_conversation_title_output(r#"{"title":"   ","needsRefinement":false}"#).is_err());
+    assert!(
+        decode_conversation_title_output(r#"{"title":"title","needsRefinement":false}"#).is_err()
+    );
+    assert!(
+        decode_conversation_title_output(r#"{"title":"New Chat","needsRefinement":false}"#)
+            .is_err()
+    );
+    assert!(
+        decode_conversation_title_output(r#"{"title":"   ","needsRefinement":false}"#).is_err()
+    );
     let valid = decode_conversation_title_output(
         "```json\n{\"title\":\"Fix SQLite WAL Lock Contention\",\"needsRefinement\":false}\n```",
     )
@@ -538,18 +575,37 @@ fn card6_7_async_title_refinement_r14d() {
         .build()
         .expect("tokio runtime");
     rt.block_on(async {
-        use std::sync::{Arc, Mutex as StdMutex};
         use kernel::{EventSink, ReasoningEffort, RunEvent};
+        use std::sync::{Arc, Mutex as StdMutex};
 
         let data_dir = tempdir().expect("data dir");
         let (ctx, listener) = gateway_context(data_dir.path()).await;
         // Main turns stream a real reasoning summary next to their answer; title turns answer JSON.
-        let (captured, server) = responses::scripted(listener, vec![
-            responses::streamed("resp_a", "INTERNAL_CHAIN_OF_THOUGHT_A", &["Configured WAL mode and busy_timeout."], None),
-            text("resp_title_a", r#"{"title":"title","needsRefinement":false}"#),
-            responses::streamed("resp_b", "INTERNAL_CHAIN_OF_THOUGHT_B", &["Migrated auth tokens to Argon2id."], None),
-            text("resp_title_b", r#"{"title":"Migrate Auth Tokens to Argon2id","needsRefinement":false}"#),
-        ]);
+        let (captured, server) = responses::scripted(
+            listener,
+            vec![
+                responses::streamed(
+                    "resp_a",
+                    "INTERNAL_CHAIN_OF_THOUGHT_A",
+                    &["Configured WAL mode and busy_timeout."],
+                    None,
+                ),
+                text(
+                    "resp_title_a",
+                    r#"{"title":"title","needsRefinement":false}"#,
+                ),
+                responses::streamed(
+                    "resp_b",
+                    "INTERNAL_CHAIN_OF_THOUGHT_B",
+                    &["Migrated auth tokens to Argon2id."],
+                    None,
+                ),
+                text(
+                    "resp_title_b",
+                    r#"{"title":"Migrate Auth Tokens to Argon2id","needsRefinement":false}"#,
+                ),
+            ],
+        );
 
         let events: Arc<StdMutex<Vec<RunEvent>>> = Arc::new(StdMutex::new(Vec::new()));
         let events_sink = Arc::clone(&events);
@@ -560,7 +616,11 @@ fn card6_7_async_title_refinement_r14d() {
         // --- Conv A: placeholder "title" rejected, instant local title preserved ---
         let conv_a = ctx
             .store
-            .create_conversation(Some("New Chat".to_string()), Some(DEFAULT_MODEL_ID.to_string()), None)
+            .create_conversation(
+                Some("New Chat".to_string()),
+                Some(DEFAULT_MODEL_ID.to_string()),
+                None,
+            )
             .expect("create conv A");
         let (_s_a, prep_a) = ctx
             .runner
@@ -579,12 +639,19 @@ fn card6_7_async_title_refinement_r14d() {
             })
             .expect("prepare conv A");
         // Instant 0ms local title is set immediately before execute_run!
-        let local_title_a = ctx.store.get_conversation(&conv_a.id).expect("get conv A").title;
+        let local_title_a = ctx
+            .store
+            .get_conversation(&conv_a.id)
+            .expect("get conv A")
+            .title;
         assert!(
             local_title_a.contains("How do I fix SQLite WAL"),
             "instant local derive_conversation_title must apply immediately, got: {local_title_a}"
         );
-        ctx.runner.execute_run(prep_a, Arc::clone(&sink)).await.expect("run A");
+        ctx.runner
+            .execute_run(prep_a, Arc::clone(&sink))
+            .await
+            .expect("run A");
 
         // Wait until async title request #1 arrives at gateway
         for _ in 0..50 {
@@ -595,12 +662,19 @@ fn card6_7_async_title_refinement_r14d() {
         }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         assert_eq!(
-            ctx.store.get_conversation(&conv_a.id).expect("conv A after placeholder").title,
+            ctx.store
+                .get_conversation(&conv_a.id)
+                .expect("conv A after placeholder")
+                .title,
             local_title_a,
             "literal 'title' placeholder must be rejected and keep local title"
         );
         assert!(
-            !events.lock().expect("events").iter().any(|e| matches!(e, RunEvent::Error(_))),
+            !events
+                .lock()
+                .expect("events")
+                .iter()
+                .any(|e| matches!(e, RunEvent::Error(_))),
             "failed/rejected title refinement must never emit RunEvent::Error"
         );
 
@@ -625,10 +699,17 @@ fn card6_7_async_title_refinement_r14d() {
                 preload_skills: Vec::new(),
             })
             .expect("prepare conv B");
-        ctx.runner.execute_run(prep_b, Arc::clone(&sink)).await.expect("run B");
+        ctx.runner
+            .execute_run(prep_b, Arc::clone(&sink))
+            .await
+            .expect("run B");
 
         for _ in 0..50 {
-            if ctx.store.get_conversation(&conv_b.id).expect("conv B").title
+            if ctx
+                .store
+                .get_conversation(&conv_b.id)
+                .expect("conv B")
+                .title
                 == "Migrate Auth Tokens to Argon2id"
             {
                 break;
@@ -638,7 +719,10 @@ fn card6_7_async_title_refinement_r14d() {
         server.await.expect("server join");
 
         assert_eq!(
-            ctx.store.get_conversation(&conv_b.id).expect("conv B final").title,
+            ctx.store
+                .get_conversation(&conv_b.id)
+                .expect("conv B final")
+                .title,
             "Migrate Auth Tokens to Argon2id"
         );
         let title_events: Vec<_> = events
@@ -660,8 +744,12 @@ fn card6_7_async_title_refinement_r14d() {
         let reqs = captured.lock().expect("captured");
         assert_eq!(reqs.len(), 4);
         for (main_idx, effort) in [(0usize, "medium"), (2usize, "high")] {
-            assert_eq!(reqs[main_idx]["reasoning"]["effort"].as_str(), Some(effort),
-                "main turn {main_idx} must request reasoning: {}", reqs[main_idx]);
+            assert_eq!(
+                reqs[main_idx]["reasoning"]["effort"].as_str(),
+                Some(effort),
+                "main turn {main_idx} must request reasoning: {}",
+                reqs[main_idx]
+            );
         }
         for aux_idx in [1usize, 3usize] {
             let aux_req = &reqs[aux_idx];
@@ -670,7 +758,9 @@ fn card6_7_async_title_refinement_r14d() {
                 aux_req.get("reasoning").is_none(),
                 "auxiliary title call must disable reasoning effort"
             );
-            assert!(aux_req["instructions"].as_str().expect("title instructions")
+            assert!(aux_req["instructions"]
+                .as_str()
+                .expect("title instructions")
                 .contains("[TASK: GENERATE CONVERSATION TITLE]"));
             let serialized = aux_req.to_string();
             assert!(!serialized.contains("INTERNAL_CHAIN_OF_THOUGHT_A"));

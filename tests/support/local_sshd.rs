@@ -121,7 +121,10 @@ impl LocalSshd {
         }
         let deadline = Instant::now() + Duration::from_secs(3);
         while TcpStream::connect(("127.0.0.1", self.port)).is_ok() {
-            assert!(Instant::now() < deadline, "temporary sshd still accepting after stop");
+            assert!(
+                Instant::now() < deadline,
+                "temporary sshd still accepting after stop"
+            );
             std::thread::sleep(Duration::from_millis(10));
         }
     }
@@ -140,7 +143,10 @@ impl LocalSshd {
     /// Process id of the fixture alias's OpenSSH ControlMaster, read from `ssh -O check`.
     pub fn master_pid(&self) -> Option<u32> {
         let output = Command::new("ssh")
-            .args(self.executor.build_control_args("check", &self.host().alias))
+            .args(
+                self.executor
+                    .build_control_args("check", &self.host().alias),
+            )
             .stdin(Stdio::null())
             .output()
             .expect("run ssh -O check");
@@ -149,17 +155,26 @@ impl LocalSshd {
         }
         let text = String::from_utf8_lossy(&output.stderr);
         let (_, rest) = text.split_once("pid=")?;
-        rest.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
+        rest.split(|c: char| !c.is_ascii_digit())
+            .next()?
+            .parse()
+            .ok()
     }
 
     /// Kills the ControlMaster with SIGKILL, as a crashed client or dropped link would.
     pub fn kill_master(&self) -> u32 {
         let pid = self.master_pid().expect("a live ControlMaster to kill");
-        let status = Command::new("kill").args(["-9", &pid.to_string()]).status().unwrap();
+        let status = Command::new("kill")
+            .args(["-9", &pid.to_string()])
+            .status()
+            .unwrap();
         assert!(status.success(), "kill -9 {pid}");
         let deadline = Instant::now() + Duration::from_secs(3);
         while self.master_pid().is_some() {
-            assert!(Instant::now() < deadline, "ControlMaster {pid} still answers");
+            assert!(
+                Instant::now() < deadline,
+                "ControlMaster {pid} still answers"
+            );
             std::thread::sleep(Duration::from_millis(20));
         }
         pid

@@ -1,8 +1,8 @@
 //! A loopback gateway for Rust integration tests. The client sends its actual HTTP request.
 //! Each test binary uses a different subset of this shared fixture.
 #![allow(dead_code)]
-use std::sync::{Arc, Mutex};
 use serde_json::{json, Value};
+use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -27,10 +27,15 @@ pub struct Reply {
 /// NOEXP gateway sends: `id`, `object`, `created`, `owned_by`, `type`, `display_name` and nothing
 /// else. The real directory carries no context window, limits or prices.
 pub fn directory(ids: &[&str]) -> String {
-    let data: Vec<Value> = ids.iter().map(|id| json!({
-        "id": id, "object": "model", "created": 1_767_225_600, "owned_by": "noexp",
-        "type": "model", "display_name": id,
-    })).collect();
+    let data: Vec<Value> = ids
+        .iter()
+        .map(|id| {
+            json!({
+                "id": id, "object": "model", "created": 1_767_225_600, "owned_by": "noexp",
+                "type": "model", "display_name": id,
+            })
+        })
+        .collect();
     json!({ "object": "list", "data": data }).to_string()
 }
 
@@ -43,14 +48,21 @@ pub async fn read(listener: &TcpListener) -> (TcpStream, Request) {
     let (socket, _) = listener.accept().await.expect("accept gateway connection");
     let mut reader = BufReader::new(socket);
     let mut line = String::new();
-    reader.read_line(&mut line).await.expect("HTTP request line");
+    reader
+        .read_line(&mut line)
+        .await
+        .expect("HTTP request line");
     let request_line = line.trim_end().to_owned();
     let mut length = None;
     let mut has_bearer = false;
     let mut authorization = None;
     loop {
         line.clear();
-        assert_ne!(reader.read_line(&mut line).await.expect("HTTP header"), 0, "truncated HTTP headers");
+        assert_ne!(
+            reader.read_line(&mut line).await.expect("HTTP header"),
+            0,
+            "truncated HTTP headers"
+        );
         if line == "\r\n" {
             break;
         }
@@ -66,12 +78,23 @@ pub async fn read(listener: &TcpListener) -> (TcpStream, Request) {
     let body = match length {
         Some(length) => {
             let mut bytes = vec![0; length];
-            reader.read_exact(&mut bytes).await.expect("complete HTTP body");
+            reader
+                .read_exact(&mut bytes)
+                .await
+                .expect("complete HTTP body");
             serde_json::from_slice(&bytes).expect("JSON request body")
         }
         None => Value::Null,
     };
-    (reader.into_inner(), Request { line: request_line, body, has_bearer, authorization })
+    (
+        reader.into_inner(),
+        Request {
+            line: request_line,
+            body,
+            has_bearer,
+            authorization,
+        },
+    )
 }
 
 /// Accept the next Responses request, answering model directory reads with the default model.
@@ -88,13 +111,19 @@ pub async fn accept_with(listener: &TcpListener, directory: &str) -> (TcpStream,
             continue;
         }
         assert_eq!(request.line, "POST /v1/responses HTTP/1.1");
-        assert!(request.body.is_object(), "Responses request carries a JSON body");
+        assert!(
+            request.body.is_object(),
+            "Responses request carries a JSON body"
+        );
         return (socket, request);
     }
 }
 
 /// Answer every request, whatever its path, with the next queued reply, and capture it.
-pub fn queued(listener: TcpListener, replies: Vec<Reply>) -> (Arc<Mutex<Vec<Request>>>, tokio::task::JoinHandle<()>) {
+pub fn queued(
+    listener: TcpListener,
+    replies: Vec<Reply>,
+) -> (Arc<Mutex<Vec<Request>>>, tokio::task::JoinHandle<()>) {
     let captured = Arc::new(Mutex::new(Vec::new()));
     let requests = Arc::clone(&captured);
     let gateway = tokio::spawn(async move {
@@ -109,8 +138,14 @@ pub fn queued(listener: TcpListener, replies: Vec<Reply>) -> (Arc<Mutex<Vec<Requ
 
 pub async fn reply(mut socket: TcpStream, status: &str, mime: &str, body: &str) {
     let headers = format!("HTTP/1.1 {status}\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
-    socket.write_all(headers.as_bytes()).await.expect("HTTP response headers");
-    socket.write_all(body.as_bytes()).await.expect("HTTP response body");
+    socket
+        .write_all(headers.as_bytes())
+        .await
+        .expect("HTTP response headers");
+    socket
+        .write_all(body.as_bytes())
+        .await
+        .expect("HTTP response body");
 }
 
 pub async fn serve(listener: &TcpListener, status: &str, mime: &str, body: &str) -> Request {
@@ -151,7 +186,9 @@ pub fn streamed(id: &str, reasoning: &str, chunks: &[&str], usage: Option<Value>
     }
     items.push(message_item(&chunks.concat()));
     let mut response = json!({"id":id,"status":"completed","output":items});
-    if let Some(usage) = usage { response["usage"] = usage; }
+    if let Some(usage) = usage {
+        response["usage"] = usage;
+    }
     let event = json!({"type":"response.completed","response":response});
     frames.push_str(&format!("data: {event}\n\n"));
     frames
@@ -189,7 +226,11 @@ pub fn scripted_with(
 }
 
 /// Independently answer concurrent turns, retaining each connection until its handler completes.
-pub fn routed<F, Fut>(listener: TcpListener, count: usize, respond: F) -> tokio::task::JoinHandle<()>
+pub fn routed<F, Fut>(
+    listener: TcpListener,
+    count: usize,
+    respond: F,
+) -> tokio::task::JoinHandle<()>
 where
     F: Fn(Value, usize) -> Fut + Send + 'static,
     Fut: std::future::Future<Output = String> + Send + 'static,

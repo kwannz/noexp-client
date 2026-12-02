@@ -12,36 +12,91 @@ use kernel::{AppError, AppResult, FeedbackStatus};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
 pub struct FeedbackReport {
-    pub id: String, pub title: String, pub description: String,
-    #[serde(default)] #[ts(optional = nullable)] pub error_code: Option<String>,
-    #[serde(default)] #[ts(optional = nullable)] pub source_file: Option<String>,
-    #[serde(default)] #[ts(optional = nullable)] pub source_line: Option<u32>,
-    #[serde(default)] #[ts(optional = nullable)] pub module_path: Option<String>,
-    #[serde(default)] #[ts(optional = nullable)] pub run_id: Option<String>,
-    #[serde(default)] #[ts(optional = nullable)] pub conversation_id: Option<String>,
-    #[serde(default)] pub tags: Vec<String>, #[serde(default)] pub status: FeedbackStatus,
-    #[serde(default)] pub platform: String, #[serde(default)] pub app_version: String,
-    #[serde(default)] pub diagnostics_json: String, pub created_at: String, pub updated_at: String,
+    pub id: String,
+    pub title: String,
+    pub description: String,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub error_code: Option<String>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub source_file: Option<String>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub source_line: Option<u32>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub module_path: Option<String>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub run_id: Option<String>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub conversation_id: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub status: FeedbackStatus,
+    #[serde(default)]
+    pub platform: String,
+    #[serde(default)]
+    pub app_version: String,
+    #[serde(default)]
+    pub diagnostics_json: String,
+    pub created_at: String,
+    pub updated_at: String,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
 pub struct ErrorHotspot {
-    pub error_code: String, #[serde(default)] #[ts(optional = nullable)] pub source_file: Option<String>,
-    #[serde(default)] #[ts(optional = nullable)] pub source_line: Option<u32>,
-    #[serde(default)] #[ts(optional = nullable)] pub module_path: Option<String>,
-    pub count: u32, pub last_seen_at: String,
+    pub error_code: String,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub source_file: Option<String>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub source_line: Option<u32>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub module_path: Option<String>,
+    pub count: u32,
+    pub last_seen_at: String,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
-pub struct MetricBucket { pub label: String, pub run_count: u32, pub error_count: u32, pub total_tokens: u32, pub avg_duration_ms: u32 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct MetricBucket {
+    pub label: String,
+    pub run_count: u32,
+    pub error_count: u32,
+    pub total_tokens: u32,
+    pub avg_duration_ms: u32,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
 pub struct MonitorDashboardSnapshot {
-    pub total_runs: u32, pub failed_runs: u32, pub open_feedback: u32, pub total_tokens: u32, pub avg_run_ms: u32,
-    pub hotspots: Vec<ErrorHotspot>, pub buckets: Vec<MetricBucket>, pub recent_feedback: Vec<FeedbackReport>, pub generated_at: String,
+    pub total_runs: u32,
+    pub failed_runs: u32,
+    pub open_feedback: u32,
+    pub total_tokens: u32,
+    pub avg_run_ms: u32,
+    pub hotspots: Vec<ErrorHotspot>,
+    pub buckets: Vec<MetricBucket>,
+    pub recent_feedback: Vec<FeedbackReport>,
+    pub generated_at: String,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
 pub struct VersionMilestone {
-    pub version: String, pub tag: String, pub title: String, pub summary: String, pub released_at: String, #[serde(default)] pub changes: Vec<String>,
+    pub version: String,
+    pub tag: String,
+    pub title: String,
+    pub summary: String,
+    pub released_at: String,
+    #[serde(default)]
+    pub changes: Vec<String>,
 }
 
 fn feedback_status_str(st: FeedbackStatus) -> &'static str {
@@ -66,7 +121,9 @@ impl SqliteStore {
     pub fn save_feedback(&self, report: &FeedbackReport) -> AppResult<FeedbackReport> {
         let title = report.title.trim();
         if title.is_empty() {
-            return Err(AppError::InvalidInput("Feedback title cannot be empty".to_string()));
+            return Err(AppError::InvalidInput(
+                "Feedback title cannot be empty".to_string(),
+            ));
         }
         let id = if report.id.trim().is_empty() {
             format!("fb-{}", Uuid::new_v4().simple())
@@ -137,7 +194,9 @@ impl SqliteStore {
         limit: usize,
     ) -> AppResult<Vec<FeedbackReport>> {
         let cap = limit.clamp(1, 500) as i64;
-        let tag_filter = tag.map(|t| t.trim().to_lowercase()).filter(|t| !t.is_empty());
+        let tag_filter = tag
+            .map(|t| t.trim().to_lowercase())
+            .filter(|t| !t.is_empty());
         let conn = self.lock_conn()?;
         let mut stmt = conn
             .prepare(
@@ -151,7 +210,9 @@ impl SqliteStore {
             )
             .db()?;
         let status_param = status.map(feedback_status_str);
-        let rows = stmt.query_map(params![status_param, cap], row_to_feedback).db()?;
+        let rows = stmt
+            .query_map(params![status_param, cap], row_to_feedback)
+            .db()?;
         let mut out = Vec::new();
         for row in rows {
             let item = row.db()?;
@@ -227,7 +288,10 @@ impl SqliteStore {
         Ok(())
     }
 
-    pub fn query_monitor_dashboard(&self, window_hours: u32) -> AppResult<MonitorDashboardSnapshot> {
+    pub fn query_monitor_dashboard(
+        &self,
+        window_hours: u32,
+    ) -> AppResult<MonitorDashboardSnapshot> {
         let hours = i64::from(window_hours.clamp(1, 720));
         let since = (Utc::now() - Duration::hours(hours)).to_rfc3339();
         let conn = self.lock_conn()?;
@@ -433,9 +497,14 @@ impl SqliteStore {
         Ok(out)
     }
 
-    pub fn save_version_milestone(&self, milestone: &VersionMilestone) -> AppResult<VersionMilestone> {
+    pub fn save_version_milestone(
+        &self,
+        milestone: &VersionMilestone,
+    ) -> AppResult<VersionMilestone> {
         if milestone.version.trim().is_empty() {
-            return Err(AppError::InvalidInput("Milestone version cannot be empty".to_string()));
+            return Err(AppError::InvalidInput(
+                "Milestone version cannot be empty".to_string(),
+            ));
         }
         let changes_json = serde_json::to_string(&milestone.changes)?;
         let conn = self.lock_conn()?;

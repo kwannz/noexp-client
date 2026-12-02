@@ -1,0 +1,4 @@
+# rustfmt configuration for the noexp workspace (LINT-FMT-01).
+# Stable options only; everything not listed here is rustfmt's default.
+edition = "2021"
+newline_style = "Unix"

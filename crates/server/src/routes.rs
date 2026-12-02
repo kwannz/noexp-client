@@ -52,7 +52,12 @@ pub(crate) fn build_router(state: ServerState, policy: HostOriginPolicy) -> Rout
     Router::new()
         .route("/api/auth/session", get(session_handler))
         .route("/api/auth/logout", post(logout_handler))
-        .route("/api/command", post(command_handler).layer(axum::extract::DefaultBodyLimit::max(6 * 5 * 1024 * 1024 + 65536)))
+        .route(
+            "/api/command",
+            post(command_handler).layer(axum::extract::DefaultBodyLimit::max(
+                6 * 5 * 1024 * 1024 + 65536,
+            )),
+        )
         .route("/api/events", get(events_handler))
         .route("/api/events/replay", get(replay_events_handler))
         .route("/api/telemetry/ingest", post(telemetry_ingest_handler))
@@ -62,7 +67,10 @@ pub(crate) fn build_router(state: ServerState, policy: HostOriginPolicy) -> Rout
         .method_not_allowed_fallback(method_not_allowed_handler)
         .fallback(static_dist_handler)
         .with_state(state)
-        .layer(middleware::from_fn_with_state(policy, host_and_origin_guard))
+        .layer(middleware::from_fn_with_state(
+            policy,
+            host_and_origin_guard,
+        ))
 }
 
 pub(crate) fn json_error_response(
@@ -97,10 +105,7 @@ async fn method_not_allowed_handler() -> Response {
     )
 }
 
-async fn command_handler(
-    State(state): State<ServerState>,
-    request: Request,
-) -> Response {
+async fn command_handler(State(state): State<ServerState>, request: Request) -> Response {
     if let Err(auth_err) = state.auth.verify_session_and_csrf(request.headers()) {
         return auth_err.into_response();
     }
@@ -172,11 +177,9 @@ async fn replay_events_handler(
             )));
         }
     };
-    let batch = state.ctx.replay_events(
-        query.run_id.as_deref(),
-        query.since_seq,
-        query.since_id,
-    );
+    let batch = state
+        .ctx
+        .replay_events(query.run_id.as_deref(), query.since_seq, query.since_id);
     (StatusCode::OK, Json(batch)).into_response()
 }
 
@@ -467,14 +470,25 @@ pub(crate) fn app_error_response(err: AppError) -> Response {
         AppError::InvalidInput(_) => StatusCode::BAD_REQUEST,
         AppError::ApprovalRejected(_) => StatusCode::FORBIDDEN,
         AppError::Cancelled(_) => StatusCode::CONFLICT,
-        AppError::Coded { code, .. } if code == kernel::error::DRAFT_REVISION_CONFLICT => StatusCode::CONFLICT,
+        AppError::Coded { code, .. } if code == kernel::error::DRAFT_REVISION_CONFLICT => {
+            StatusCode::CONFLICT
+        }
         AppError::Gateway(_) | AppError::Browser(_) | AppError::Ssh(_) => StatusCode::BAD_GATEWAY,
-        AppError::Coded { class: kernel::ErrorClass::UserFixable, .. } => StatusCode::BAD_REQUEST,
-        AppError::Coded { class: kernel::ErrorClass::Transient, .. } => StatusCode::BAD_GATEWAY,
+        AppError::Coded {
+            class: kernel::ErrorClass::UserFixable,
+            ..
+        } => StatusCode::BAD_REQUEST,
+        AppError::Coded {
+            class: kernel::ErrorClass::Transient,
+            ..
+        } => StatusCode::BAD_GATEWAY,
         AppError::Storage(_)
         | AppError::LoopBroken(_)
         | AppError::Internal(_)
-        | AppError::Coded { class: kernel::ErrorClass::Bug, .. }
+        | AppError::Coded {
+            class: kernel::ErrorClass::Bug,
+            ..
+        }
         | AppError::Bug { .. } => StatusCode::INTERNAL_SERVER_ERROR,
     };
     (status, Json(err)).into_response()

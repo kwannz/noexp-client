@@ -18,18 +18,41 @@ mod peer;
 #[tokio::test]
 async fn plan_mode_offers_the_model_only_the_screenshot_tool() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let desktop = peer::DesktopPeer::start(dir.path(), vec![peer::window("w-10", "Calculator", "Calculator", 1, true)]);
+    let desktop = peer::DesktopPeer::start(
+        dir.path(),
+        vec![peer::window("w-10", "Calculator", "Calculator", 1, true)],
+    );
     let driver = desktop.driver();
     let store = SqliteStore::open_in_memory().expect("store");
-    let conv = store.create_conversation(Some("Desktop".into()), None, None).expect("conv").id;
-    store.grant_conversation_capability(&conv, CapabilityKind::Computer).expect("grant");
+    let conv = store
+        .create_conversation(Some("Desktop".into()), None, None)
+        .expect("conv")
+        .id;
+    store
+        .grant_conversation_capability(&conv, CapabilityKind::Computer)
+        .expect("grant");
     for (mode, expected) in [
         (PermissionMode::Plan, vec![COMPUTER_SCREENSHOT_TOOL_NAME]),
-        (PermissionMode::Collaborate, vec![COMPUTER_OBSERVE_TOOL_NAME, COMPUTER_ACT_TOOL_NAME, COMPUTER_SCREENSHOT_TOOL_NAME]),
+        (
+            PermissionMode::Collaborate,
+            vec![
+                COMPUTER_OBSERVE_TOOL_NAME,
+                COMPUTER_ACT_TOOL_NAME,
+                COMPUTER_SCREENSHOT_TOOL_NAME,
+            ],
+        ),
     ] {
-        let conversation = store.update_conversation_permission(&conv, mode).expect("mode");
+        let conversation = store
+            .update_conversation_permission(&conv, mode)
+            .expect("mode");
         let tools = build_response_tools(
-            ActiveToolFlags::default(), false, &conversation, None, &store, Some(&driver), false,
+            ActiveToolFlags::default(),
+            false,
+            &conversation,
+            None,
+            &store,
+            Some(&driver),
+            false,
             &PluginToolSnapshot::default(),
         )
         .await;

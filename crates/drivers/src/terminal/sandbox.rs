@@ -35,7 +35,10 @@ impl RunTempDirGuard {
             AppError::coded(
                 "TRM-022",
                 ErrorClass::Transient,
-                format!("Failed to create sandboxed command temp dir '{}': {err}", dir.display()),
+                format!(
+                    "Failed to create sandboxed command temp dir '{}': {err}",
+                    dir.display()
+                ),
             )
         })?;
         Ok(Self { path: dir })
@@ -219,7 +222,9 @@ pub fn build_macos_sandbox_profile(
     if let Some(ref ws) = workspace_canon {
         for ancestor in collect_ancestor_metadata_dirs(ws, &denied_dirs) {
             let escaped = escape_sbpl_path(&ancestor)?;
-            lines.push(format!("(allow file-read-metadata (literal \"{escaped}\"))"));
+            lines.push(format!(
+                "(allow file-read-metadata (literal \"{escaped}\"))"
+            ));
         }
         let ws_escaped = escape_sbpl_path(ws)?;
         lines.push(format!("(allow file-read* (subpath \"{ws_escaped}\"))"));
@@ -231,7 +236,9 @@ pub fn build_macos_sandbox_profile(
     if let Some(ref tmp) = temp_canon {
         for ancestor in collect_ancestor_metadata_dirs(tmp, &denied_dirs) {
             let escaped = escape_sbpl_path(&ancestor)?;
-            lines.push(format!("(allow file-read-metadata (literal \"{escaped}\"))"));
+            lines.push(format!(
+                "(allow file-read-metadata (literal \"{escaped}\"))"
+            ));
         }
         let tmp_escaped = escape_sbpl_path(tmp)?;
         lines.push(format!("(allow file-read* (subpath \"{tmp_escaped}\"))"));
@@ -280,7 +287,10 @@ fn spawn_child_process(
         AppError::coded(
             "TRM-001",
             ErrorClass::UserFixable,
-            format!("Failed to launch terminal process '{}': {err}", program.display()),
+            format!(
+                "Failed to launch terminal process '{}': {err}",
+                program.display()
+            ),
         )
     })
 }
@@ -311,7 +321,8 @@ pub fn spawn_sandboxed(
             full_args.push(profile);
             full_args.push(shell_bin.to_string());
             full_args.extend(shell_args.iter().cloned());
-            let child = spawn_child_process(&sandbox_bin, &full_args, cwd, temp_path, policy.hook_active)?;
+            let child =
+                spawn_child_process(&sandbox_bin, &full_args, cwd, temp_path, policy.hook_active)?;
             Ok(SandboxedSpawn {
                 child,
                 sandboxed: true,
@@ -325,7 +336,13 @@ pub fn spawn_sandboxed(
                 cwd = %cwd.display(),
                 "Executing single user-approved command outside OS sandbox"
             );
-            let child = spawn_child_process(Path::new(shell_bin), shell_args, cwd, None, policy.hook_active)?;
+            let child = spawn_child_process(
+                Path::new(shell_bin),
+                shell_args,
+                cwd,
+                None,
+                policy.hook_active,
+            )?;
             Ok(SandboxedSpawn {
                 child,
                 sandboxed: false,
@@ -355,7 +372,13 @@ pub fn spawn_sandboxed(
                 cwd = %cwd.display(),
                 "OS sandbox unavailable; executing single user-approved command unsandboxed"
             );
-            let child = spawn_child_process(Path::new(shell_bin), shell_args, cwd, None, policy.hook_active)?;
+            let child = spawn_child_process(
+                Path::new(shell_bin),
+                shell_args,
+                cwd,
+                None,
+                policy.hook_active,
+            )?;
             Ok(SandboxedSpawn {
                 child,
                 sandboxed: false,

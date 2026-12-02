@@ -6,10 +6,10 @@
 //!   with overlapping timestamps, close their pages on exit, and end with `owned_resources == 0`.
 //! - Sub-run inherits parent `tainted_by_untrusted` and offloads oversized tool output to `StoredOutput`.
 
-#[path = "../../../tests/support/responses.rs"]
-mod responses;
 #[path = "../../../tests/support/noexp_store.rs"]
 mod noexp_store;
+#[path = "../../../tests/support/responses.rs"]
+mod responses;
 
 use std::future::Future;
 use std::pin::Pin;
@@ -28,8 +28,7 @@ use core::tools::SshManager;
 use drivers::SystemSshExecutor;
 use kernel::{
     AppError, AppResult, BrowserAction, BrowserDriver, BrowserExecResult, BrowserSpaceState,
-    BrowserSpaceStatus, EventSink, RunEvent, ToolCallRequest,
-    DEFAULT_STORED_OUTPUT_INLINE_CHARS,
+    BrowserSpaceStatus, EventSink, RunEvent, ToolCallRequest, DEFAULT_STORED_OUTPUT_INLINE_CHARS,
 };
 use net::HttpModelClient;
 use tokio::net::TcpListener;

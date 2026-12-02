@@ -18,7 +18,9 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
 async fn spawn_local_contract_site() -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind local HTTP");
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind local HTTP");
     let addr = listener.local_addr().expect("local_addr");
     tokio::spawn(async move {
         loop {
@@ -95,7 +97,8 @@ async fn u10_opt_in_real_ego_lite_contract_against_dedicated_profile() {
 
     let out = exec_res.expect("execute_compound_actions against local test server");
     assert!(
-        out.semantic_snapshot.contains("U10_CONTRACT_SENTINEL_OK") || out.title.contains("noexp U10 Contract"),
+        out.semantic_snapshot.contains("U10_CONTRACT_SENTINEL_OK")
+            || out.title.contains("noexp U10 Contract"),
         "Expected real local page content in snapshot/title, got title={:?} snapshot={:?}",
         out.title,
         out.semantic_snapshot
@@ -105,7 +108,10 @@ async fn u10_opt_in_real_ego_lite_contract_against_dedicated_profile() {
         "M14 default must not capture screenshots unless explicitly requested"
     );
 
-    let remaining = driver.list_spaces().await.expect("list_spaces after finish");
+    let remaining = driver
+        .list_spaces()
+        .await
+        .expect("list_spaces after finish");
     assert!(
         !remaining.iter().any(|s| s.space_id == space_id),
         "Space {space_id} must be gone after finish_space"

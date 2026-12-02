@@ -34,9 +34,9 @@ pub use commit::{git_commit, git_diff_stat_and_patch_for_files, git_push, resolv
 pub use diff::structured_diff;
 pub use host::LocalWorkspaceHost;
 pub use worktree_ops::{
-    cleanup_orphaned_worktrees_sync, create_worktree_in, git_diff_range, OrphanCleanupFailure,
+    cleanup_orphaned_worktrees_sync, create_worktree_in, git_diff_range,
+    list_worktrees_and_branches, merge_worktree_branch, remove_worktree, OrphanCleanupFailure,
     OrphanWorktreeCleanup,
-    list_worktrees_and_branches, merge_worktree_branch, remove_worktree,
 };
 
 const GIT_CMD_TIMEOUT: Duration = Duration::from_secs(30);
@@ -123,7 +123,10 @@ pub fn resolve_git_binary() -> String {
 
 pub fn resolve_git_binary_with_env(is_windows: bool, path_var: Option<&OsStr>) -> String {
     let name = if is_windows { "git.exe" } else { "git" };
-    if let Some(found) = path_candidates(path_var, &[name]).into_iter().find(|c| c.is_file()) {
+    if let Some(found) = path_candidates(path_var, &[name])
+        .into_iter()
+        .find(|c| c.is_file())
+    {
         return found.to_string_lossy().into_owned();
     }
     let fallbacks: &[&str] = if is_windows {
@@ -132,7 +135,11 @@ pub fn resolve_git_binary_with_env(is_windows: bool, path_var: Option<&OsStr>) -
             r"C:\Program Files\Git\bin\git.exe",
         ]
     } else {
-        &["/usr/bin/git", "/opt/homebrew/bin/git", "/usr/local/bin/git"]
+        &[
+            "/usr/bin/git",
+            "/opt/homebrew/bin/git",
+            "/usr/local/bin/git",
+        ]
     };
     for fb in fallbacks {
         if Path::new(fb).is_file() {
@@ -176,7 +183,9 @@ async fn run_git_output(
     #[cfg(unix)]
     if let Some(directory) = directory {
         // fchdir is async-signal-safe. The File remains owned by this closure until spawn.
-        unsafe { cmd.pre_exec(move || rustix::process::fchdir(&directory).map_err(std::io::Error::from)); }
+        unsafe {
+            cmd.pre_exec(move || rustix::process::fchdir(&directory).map_err(std::io::Error::from));
+        }
     } else {
         cmd.current_dir(cwd);
     }
@@ -211,7 +220,11 @@ async fn run_git_output(
             AppError::coded(
                 "GIT-002",
                 ErrorClass::Transient,
-                format!("git {:?} timed out after {}s", args, GIT_CMD_TIMEOUT.as_secs()),
+                format!(
+                    "git {:?} timed out after {}s",
+                    args,
+                    GIT_CMD_TIMEOUT.as_secs()
+                ),
             )
         })?
         .map_err(|err| {
@@ -334,7 +347,8 @@ pub async fn inspect_workspace(
     let branch = if sym_code == 0 && !sym_out.trim().is_empty() {
         Some(sym_out.trim().to_string())
     } else {
-        let (det_code, det_out, _) = run_git(&active_dir, &["rev-parse", "--short", "HEAD"]).await?;
+        let (det_code, det_out, _) =
+            run_git(&active_dir, &["rev-parse", "--short", "HEAD"]).await?;
         if det_code == 0 && !det_out.trim().is_empty() {
             Some(format!("detached@{}", det_out.trim()))
         } else {
@@ -379,8 +393,13 @@ pub async fn create_worktree(root_path: &str, branch_name: &str) -> AppResult<(S
 /// patch format must not depend on user diff configuration.
 async fn review_patch(dir: &Path, base: Option<&str>) -> AppResult<String> {
     let mut args = vec![
-        "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--full-index",
-        "--src-prefix=a/", "--dst-prefix=b/",
+        "diff",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--full-index",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
     ];
     args.extend(base);
     args.extend(["--", ".", ":(exclude).worktrees"]);
@@ -508,10 +527,7 @@ mod tests {
 
     #[test]
     fn sanitize_worktree_dir_flattens_slashes() {
-        assert_eq!(
-            sanitize_worktree_dir_name("wt/t3c-p1-sec"),
-            "wt-t3c-p1-sec"
-        );
+        assert_eq!(sanitize_worktree_dir_name("wt/t3c-p1-sec"), "wt-t3c-p1-sec");
     }
 
     #[test]

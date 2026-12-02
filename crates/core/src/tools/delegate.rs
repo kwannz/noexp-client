@@ -501,7 +501,10 @@ where
     out
 }
 
-fn downgrade_missing_evidence(mut result: DelegateResult, valid_evidence: Vec<String>) -> DelegateResult {
+fn downgrade_missing_evidence(
+    mut result: DelegateResult,
+    valid_evidence: Vec<String>,
+) -> DelegateResult {
     result.evidence = valid_evidence;
     if result.status == DelegateStatus::Completed && result.evidence.is_empty() {
         result.status = DelegateStatus::Incomplete;

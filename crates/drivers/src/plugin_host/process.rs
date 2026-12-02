@@ -277,16 +277,19 @@ impl PluginProcess {
 
         // Writer lock held ONLY for writing and flushing this single framed line.
         let mut stdin = self.stdin.lock().await;
-        stdin.write_all(serialized.as_bytes()).await.map_err(|err| {
-            AppError::coded(
-                "PLG-004",
-                ErrorClass::Transient,
-                format!(
-                    "Plugin '{}' stdin write failed (process crashed or closed pipe): {err}",
-                    self.manifest.id
-                ),
-            )
-        })?;
+        stdin
+            .write_all(serialized.as_bytes())
+            .await
+            .map_err(|err| {
+                AppError::coded(
+                    "PLG-004",
+                    ErrorClass::Transient,
+                    format!(
+                        "Plugin '{}' stdin write failed (process crashed or closed pipe): {err}",
+                        self.manifest.id
+                    ),
+                )
+            })?;
         stdin.flush().await.map_err(|err| {
             AppError::coded(
                 "PLG-004",
@@ -520,7 +523,9 @@ impl PluginProcess {
                 Some(cur) => json!({ "cursor": cur }),
                 None => json!({}),
             };
-            let list_result = self.send_request("tools/list", params, timeout, None).await?;
+            let list_result = self
+                .send_request("tools/list", params, timeout, None)
+                .await?;
             let page: ToolsListPage = serde_json::from_value(list_result).map_err(|err| {
                 AppError::coded(
                     "PLG-005",

@@ -267,7 +267,6 @@ impl RunGroundingLedger {
         }
         out
     }
-
 }
 
 /// Normalizes a relative path string (`\` -> `/`, trims leading `./` and redundant slashes).
@@ -391,10 +390,7 @@ fn has_unquoted_logical_or(cmd: &str) -> bool {
 
 fn segment_has_non_executing_flag(normalized_lower: &str) -> bool {
     let tokens: Vec<&str> = normalized_lower.split_whitespace().collect();
-    if tokens
-        .iter()
-        .any(|tok| NON_EXECUTING_FLAGS.contains(tok))
-    {
+    if tokens.iter().any(|tok| NON_EXECUTING_FLAGS.contains(tok)) {
         return true;
     }
     // `make -n` is dry-run
@@ -507,9 +503,7 @@ fn is_env_assignment(token: &str) -> bool {
         return false;
     };
     !key.is_empty()
-        && key
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
         && !key.as_bytes()[0].is_ascii_digit()
 }
 

@@ -6,14 +6,14 @@ use std::sync::Arc;
 use app::AppContext;
 use app::Command;
 use kernel::{
-    Conversation, FeedbackStatus, RunEvent,
-    Skill, ScheduleJob, ScheduleTrigger, SkillCategory, TodoItem,
-    TodoPriority, WorkTaskItem, WorkTaskStatus,
+    Conversation, FeedbackStatus, RunEvent, ScheduleJob, ScheduleTrigger, Skill, SkillCategory,
+    TodoItem, TodoPriority, WorkTaskItem, WorkTaskStatus,
 };
 use store::{FeedbackReport, MonitorDashboardSnapshot, ScheduleRunRecord, VersionMilestone};
 
 #[test]
-fn goal_phase1a_split_dispatchers_cover_feedback_monitor_skills_schedules_todos_tasks_and_versions() {
+fn goal_phase1a_split_dispatchers_cover_feedback_monitor_skills_schedules_todos_tasks_and_versions()
+{
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -29,7 +29,8 @@ fn goal_phase1a_split_dispatchers_cover_feedback_monitor_skills_schedules_todos_
                 Command::CreateConversation {
                     title: Some("Phase 1A".to_string()),
                     active_model: None,
-                    skill_id: None, workspace_root: None,
+                    skill_id: None,
+                    workspace_root: None,
                 },
                 Arc::clone(&sink),
             )

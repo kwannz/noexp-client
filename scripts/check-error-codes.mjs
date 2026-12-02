@@ -49,6 +49,7 @@ export const SHARED_ERROR_CODES = new Map([
   ["PLG-007", "plugin call timed out"],
   ["PLG-010", "plugin files changed since registration"],
   ["PLG-011", "plugin disabled after a protocol defect"],
+  ["PRM-020", "YOLO mode preconditions unmet (raised by the permission switch, logged when plan approval falls back to Collaborate)"],
   ["RUN-056", "run interrupted by process restart"],
   ["RUN-499", "run cancelled (kernel Cancelled variant)"],
   ["RUN-901", "isolated task panicked"],

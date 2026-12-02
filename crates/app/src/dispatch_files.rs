@@ -1,11 +1,11 @@
 use crate::local_folders::has_git_marker;
 use crate::AppContext;
 use core::guard::mode_policy::{require_mode_capability, ModeCapability};
+use core::guard::workspace_files::WorkspaceFileContent;
 use core::guard::workspace_files::{
     protected, snapshot_path, text_content, WorkspaceDirectory, MAX_WORKSPACE_READ_BYTES,
 };
 use core::run::concurrency::workspace_write_lock_key;
-use core::guard::workspace_files::WorkspaceFileContent;
 use kernel::WorkspaceFileEntry;
 use kernel::{
     AppError, AppResult, Conversation, ErrorClass, EventSink, WorkspaceEntryOp, WorkspaceStatus,
@@ -37,7 +37,9 @@ impl AppContext {
         let conversation = self.store.get_conversation(id)?;
         if conversation.workspace_root.is_none() {
             require_mode_capability(conversation.permission_mode, ModeCapability::FileWrite)?;
-            self.runner.ensure_workspace(conversation, None, sink).await?;
+            self.runner
+                .ensure_workspace(conversation, None, sink)
+                .await?;
         }
         let (conversation, _, lock) = self.lock_bound_folder_for_write(id).await?;
         let (root, directory) = Self::editor_folder(&conversation)?;
@@ -77,7 +79,12 @@ impl AppContext {
         raw: &str,
         sink: &dyn EventSink,
     ) -> AppResult<WorkspaceFileContent> {
-        let (_, root) = Self::editor_folder(&self.runner.ensure_workspace(self.store.get_conversation(id)?, None, sink).await?)?;
+        let (_, root) = Self::editor_folder(
+            &self
+                .runner
+                .ensure_workspace(self.store.get_conversation(id)?, None, sink)
+                .await?,
+        )?;
         let file = root.file(raw)?;
         file_io(move || file.read()).await
     }
@@ -125,7 +132,12 @@ impl AppContext {
         raw: Option<&str>,
         sink: &dyn EventSink,
     ) -> AppResult<Vec<WorkspaceFileEntry>> {
-        let (root, directory) = Self::editor_folder(&self.runner.ensure_workspace(self.store.get_conversation(id)?, None, sink).await?)?;
+        let (root, directory) = Self::editor_folder(
+            &self
+                .runner
+                .ensure_workspace(self.store.get_conversation(id)?, None, sink)
+                .await?,
+        )?;
         let path = raw.map(str::to_owned);
         let mut inside_repository = false;
         for ancestor in Path::new(&root).ancestors() {
@@ -146,14 +158,28 @@ impl AppContext {
     }
     /// The last commit is read through the workspace host's Git, never the file system, and
     /// only below the folder already bound to this conversation; it never binds one.
-    pub(crate) async fn list_committed_entries(&self, id: &str, raw: &str) -> AppResult<Vec<WorkspaceFileEntry>> {
+    pub(crate) async fn list_committed_entries(
+        &self,
+        id: &str,
+        raw: &str,
+    ) -> AppResult<Vec<WorkspaceFileEntry>> {
         let (root, _) = Self::editor_folder(&self.store.get_conversation(id)?)?;
         let path = snapshot_path(raw, true)?;
-        let entries = self.require_workspace_host()?.list_committed_entries(&root, &path).await?;
-        Ok(entries.into_iter().filter(|entry| protected(Path::new(&entry.rel_path)).is_none()).collect())
+        let entries = self
+            .require_workspace_host()?
+            .list_committed_entries(&root, &path)
+            .await?;
+        Ok(entries
+            .into_iter()
+            .filter(|entry| protected(Path::new(&entry.rel_path)).is_none())
+            .collect())
     }
 
-    pub(crate) async fn read_committed_file(&self, id: &str, raw: &str) -> AppResult<WorkspaceFileContent> {
+    pub(crate) async fn read_committed_file(
+        &self,
+        id: &str,
+        raw: &str,
+    ) -> AppResult<WorkspaceFileContent> {
         let (root, _) = Self::editor_folder(&self.store.get_conversation(id)?)?;
         let path = snapshot_path(raw, false)?;
         let (commit, size, bytes) = self
@@ -161,10 +187,17 @@ impl AppContext {
             .read_committed_file(&root, &path, MAX_WORKSPACE_READ_BYTES)
             .await?;
         // The commit, not the content hash, identifies what a quote from this view refers to.
-        Ok(WorkspaceFileContent { revision: Some(commit), ..text_content(path, size, bytes) })
+        Ok(WorkspaceFileContent {
+            revision: Some(commit),
+            ..text_content(path, size, bytes)
+        })
     }
 
-    pub(crate) async fn init_workspace_git(&self, id: &str, sink: &dyn EventSink) -> AppResult<WorkspaceStatus> {
+    pub(crate) async fn init_workspace_git(
+        &self,
+        id: &str,
+        sink: &dyn EventSink,
+    ) -> AppResult<WorkspaceStatus> {
         let (root, directory, _lock) = self.writable_folder(id, sink).await?;
         let host = self.require_workspace_host()?;
         if !host.is_git_worktree(&root).await? {

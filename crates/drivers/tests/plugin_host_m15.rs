@@ -216,7 +216,10 @@ async fn m15_card5_1_crash_immediate_fail_and_single_auto_restart() {
     let rec_json = parse_tool_json(&recovered);
     assert_eq!(rec_json["echo"], json!("after-crash-restart"));
     let pid_after = rec_json["pid"].as_u64().expect("pid_after");
-    assert_ne!(pid_after, pid_before, "restarted plugin must have a fresh PID");
+    assert_ne!(
+        pid_after, pid_before,
+        "restarted plugin must have a fresh PID"
+    );
 
     host.stop_plugin("m15-crash").await.expect("stop");
 }
@@ -437,8 +440,16 @@ async fn m15_card5_2_crash_wakes_all_concurrent_waiters_immediately() {
     let slow_res = slow_task.await.expect("join slow task");
     let elapsed = t0.elapsed();
 
-    assert_eq!(crash_res.expect_err("crash call must fail").code(), "PLG-004");
-    assert_eq!(slow_res.expect_err("slow waiter must fail immediately").code(), "PLG-004");
+    assert_eq!(
+        crash_res.expect_err("crash call must fail").code(),
+        "PLG-004"
+    );
+    assert_eq!(
+        slow_res
+            .expect_err("slow waiter must fail immediately")
+            .code(),
+        "PLG-004"
+    );
     assert!(
         elapsed < Duration::from_millis(500),
         "all waiters must terminate immediately on crash, took {:?}",

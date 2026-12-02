@@ -13,21 +13,22 @@ use uuid::Uuid;
 
 use crate::context::store_large_output;
 use crate::guard::computer_guard::{
-    assess_computer_action, effective_action_target, retain_discoverable_windows,
-    enforce_computer_target_privacy, ComputerGuardDecision,
+    assess_computer_action, effective_action_target, enforce_computer_target_privacy,
+    retain_discoverable_windows, ComputerGuardDecision,
 };
 use crate::guard::mode_policy::{require_mode_capability, ModeCapability};
 use crate::guard::AskOutcome;
+use crate::tools::browser_ssh::ToolExecOutcome;
 use crate::tools::computer_control::{
-    action_target_window, authorize_launch, authorize_window, begin_op, bind_to_window, prove_physical_receiver, ref_owner_window, remember_snapshot, capture_screenshot, keep_cancel,
+    action_target_window, authorize_launch, authorize_window, begin_op, bind_to_window,
+    capture_screenshot, keep_cancel, prove_physical_receiver, ref_owner_window, remember_snapshot,
     resolve_target_window, reverify_target, reverify_window, ComputerCallContext,
 };
-use crate::tools::browser_ssh::ToolExecOutcome;
 use crate::tools::spec::ToolSpec;
 use kernel::{
     AppError, AppResult, CapabilityKind, ComputerAction, ComputerActionRequest, ComputerDriver,
-    ComputerWindowInfo, ComputerScreenshotRequest, ComputerSnapshotRequest, ComputerSnapshotResult,
-    RunPhase, StoredOutput, Store, ToolCallRequest, DEFAULT_STORED_OUTPUT_INLINE_CHARS,
+    ComputerScreenshotRequest, ComputerSnapshotRequest, ComputerSnapshotResult, ComputerWindowInfo,
+    RunPhase, Store, StoredOutput, ToolCallRequest, DEFAULT_STORED_OUTPUT_INLINE_CHARS,
 };
 
 pub const COMPUTER_OBSERVE_TOOL_NAME: &str = "computer_observe";
@@ -281,19 +282,26 @@ pub async fn verify_computer_target_privacy(
     let wid = window_id.map(str::trim).filter(|w| !w.is_empty());
     let clean_app = app.map(str::trim).filter(|a| !a.is_empty());
     let is_shell_surface = surface
-        .map(|s| matches!(s.trim().to_ascii_lowercase().as_str(), "dock" | "menu-bar-extras"))
+        .map(|s| {
+            matches!(
+                s.trim().to_ascii_lowercase().as_str(),
+                "dock" | "menu-bar-extras"
+            )
+        })
         .unwrap_or(false);
     if is_shell_surface && wid.is_none() && !check_all_visible {
         return Ok(());
     }
 
-    let windows = driver.list_windows(None).await.map_err(|err| keep_cancel(err, |err| {
-        AppError::coded(
-            "CMP-040",
-            kernel::ErrorClass::UserFixable,
-            format!("Blocked desktop access: failed to verify live window privacy ({err})"),
-        )
-    }))?;
+    let windows = driver.list_windows(None).await.map_err(|err| {
+        keep_cancel(err, |err| {
+            AppError::coded(
+                "CMP-040",
+                kernel::ErrorClass::UserFixable,
+                format!("Blocked desktop access: failed to verify live window privacy ({err})"),
+            )
+        })
+    })?;
 
     if check_all_visible {
         for w in windows.iter().filter(|w| w.visible || w.is_focused) {
@@ -397,10 +405,7 @@ pub async fn verify_computer_snapshot_after_capture(
         .root_ref
         .as_deref()
         .is_some_and(|s| !s.trim().is_empty())
-        && req
-            .window_id
-            .as_deref()
-            .is_none_or(|s| s.trim().is_empty());
+        && req.window_id.as_deref().is_none_or(|s| s.trim().is_empty());
     if snap.tree.is_none() || used_root_ref_without_wid {
         let app_arg = (!snap.app.trim().is_empty()).then_some(snap.app.as_str());
         let wid_arg = snap
@@ -461,7 +466,11 @@ fn trajectory_summary(req: &ComputerActionRequest, app: &str, window: &str) -> S
             button.as_deref().unwrap_or("left")
         ),
         ComputerAction::PressKey { combo, .. } => format!(" combo={combo}"),
-        ComputerAction::Type { target_ref, text } | ComputerAction::SetValue { target_ref, value: text } => {
+        ComputerAction::Type { target_ref, text }
+        | ComputerAction::SetValue {
+            target_ref,
+            value: text,
+        } => {
             format!(" ref={target_ref} chars={}", text.chars().count())
         }
         ComputerAction::Click { target_ref }
@@ -479,7 +488,9 @@ fn trajectory_summary(req: &ComputerActionRequest, app: &str, window: &str) -> S
         | ComputerAction::Hover { target_ref }
         | ComputerAction::Select { target_ref, .. }
         | ComputerAction::Scroll { target_ref, .. } => format!(" ref={target_ref}"),
-        ComputerAction::FocusWindow { .. } | ComputerAction::LaunchApp { .. } | ComputerAction::CloseApp { .. } => String::new(),
+        ComputerAction::FocusWindow { .. }
+        | ComputerAction::LaunchApp { .. }
+        | ComputerAction::CloseApp { .. } => String::new(),
     };
     format!(
         "action={} app={app} window={window}{detail} headed={}",
@@ -505,7 +516,8 @@ pub async fn execute_guarded_computer_action(
     let untargeted_mouse = matches!(req.action, ComputerAction::MouseClick { .. })
         && eff_app.is_none()
         && eff_wid.is_none();
-    verify_computer_target_privacy(driver, eff_app, eff_wid, eff_title, None, untargeted_mouse).await?;
+    verify_computer_target_privacy(driver, eff_app, eff_wid, eff_title, None, untargeted_mouse)
+        .await?;
     if req.app.as_deref() != eff_app
         || req.window_id.as_deref() != eff_wid
         || req.window_title.as_deref() != eff_title
@@ -514,7 +526,11 @@ pub async fn execute_guarded_computer_action(
     }
     let decision = assess_computer_action(&req);
     if let ComputerGuardDecision::HardDeny { code, reason } = decision {
-        return Err(AppError::coded(code, kernel::ErrorClass::UserFixable, reason));
+        return Err(AppError::coded(
+            code,
+            kernel::ErrorClass::UserFixable,
+            reason,
+        ));
     }
 
     let launch_app = match &req.action {
@@ -533,11 +549,18 @@ pub async fn execute_guarded_computer_action(
     if let Some(w) = &window {
         prove_physical_receiver(driver, &req.action, delivers_headed, w).await?;
     }
-    let target_app = window.as_ref().map(|w| w.app_name.clone()).or(launch_app.clone());
+    let target_app = window
+        .as_ref()
+        .map(|w| w.app_name.clone())
+        .or(launch_app.clone());
     let op = begin_op(ctx, req.action.action_name(), target_app.as_deref());
     let mut own_stop = op.stop_rx.clone();
     let cancel = cancel_rx.unwrap_or(&mut own_stop);
-    let purpose = format!("{} on {}", req.action.action_name(), target_app.as_deref().unwrap_or("desktop"));
+    let purpose = format!(
+        "{} on {}",
+        req.action.action_name(),
+        target_app.as_deref().unwrap_or("desktop")
+    );
     let access = match (&window, &launch_app) {
         (Some(w), _) => authorize_window(ctx, w, &purpose, cancel).await?,
         (None, Some(app)) => authorize_launch(ctx, app, cancel).await?,
@@ -557,14 +580,21 @@ pub async fn execute_guarded_computer_action(
             ctx.emit_phase(RunPhase::AwaitingApproval, finding.summary.clone());
             let escalate = finding.escalate_to_headed;
             let approval_req = finding.into_approval_request(ctx.conversation_id.to_string());
-            match ctx.approvals.ask_and_wait(ctx.run_id, approval_req, Some(&mut *cancel), ctx.sink).await {
+            match ctx
+                .approvals
+                .ask_and_wait(ctx.run_id, approval_req, Some(&mut *cancel), ctx.sink)
+                .await
+            {
                 AskOutcome::Approved { .. } => {
                     if escalate {
                         effective_req.headed = true;
                     }
                     ctx.emit_phase(
                         RunPhase::ExecutingTool,
-                        format!("Approval granted; executing computer action '{}'", effective_req.action.action_name()),
+                        format!(
+                            "Approval granted; executing computer action '{}'",
+                            effective_req.action.action_name()
+                        ),
                     );
                 }
                 AskOutcome::Denied { error, .. } => return Err(error),
@@ -606,11 +636,19 @@ pub async fn execute_guarded_computer_action(
     };
     match outcome {
         Ok(res) => {
-            ctx.record_trace("computer_action", res.error_code.as_deref(), format!("{summary} ok={}", res.ok));
+            ctx.record_trace(
+                "computer_action",
+                res.error_code.as_deref(),
+                format!("{summary} ok={}", res.ok),
+            );
             Ok(Ok(res))
         }
         Err(err) => {
-            ctx.record_trace("computer_action", Some(err.code()), format!("{summary} ok=false"));
+            ctx.record_trace(
+                "computer_action",
+                Some(err.code()),
+                format!("{summary} ok=false"),
+            );
             Err(err)
         }
     }
@@ -635,14 +673,23 @@ pub async fn snapshot_authorized_window(
     .await?;
     // A rooted snapshot reads the window its root reference is pinned to: that window is
     // resolved and approved before anything is read.
-    let window = match req.root_ref.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
-        Some(root) => ref_owner_window(ctx, root, req.app.as_deref(), req.window_id.as_deref()).await?,
+    let window = match req
+        .root_ref
+        .as_deref()
+        .map(str::trim)
+        .filter(|r| !r.is_empty())
+    {
+        Some(root) => {
+            ref_owner_window(ctx, root, req.app.as_deref(), req.window_id.as_deref()).await?
+        }
         None => resolve_target_window(driver, req.app.as_deref(), req.window_id.as_deref()).await?,
     };
     let op = begin_op(ctx, "snapshot", Some(&window.app_name));
     let mut own_stop = op.stop_rx.clone();
     let cancel = cancel_rx.unwrap_or(&mut own_stop);
-    if let Err(reason) = authorize_window(ctx, &window, "read the window's accessibility tree", cancel).await? {
+    if let Err(reason) =
+        authorize_window(ctx, &window, "read the window's accessibility tree", cancel).await?
+    {
         return Ok(Err(reason));
     }
     reverify_window(driver, &window).await?;
@@ -763,10 +810,11 @@ pub(crate) async fn execute_computer_agent_tool(
                 req.screen.is_some(),
             )
             .await?;
-            let captured = match cancelled_outcome(capture_screenshot(ctx, &req, Some(cancel_rx)).await?) {
-                Ok(captured) => captured,
-                Err(cancelled) => return Ok(cancelled),
-            };
+            let captured =
+                match cancelled_outcome(capture_screenshot(ctx, &req, Some(cancel_rx)).await?) {
+                    Ok(captured) => captured,
+                    Err(cancelled) => return Ok(cancelled),
+                };
             let shot = captured.shot;
             // The image is single-use model input: it travels with this turn only and is never
             // written to stored outputs, the run trace or logs.

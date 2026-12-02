@@ -15,8 +15,8 @@ use uuid::Uuid;
 use crate::guard::{AskGate, AskOutcome};
 use crate::tools::browser_ssh::{ToolExecContext, ToolExecOutcome};
 use kernel::{
-    AppError, AppResult, AskRequest, AskKind, CapabilityKind, EventSink, RiskCategory,
-    RuleLayer, RunEvent, RunPhase, Store, ToolCallRequest,
+    AppError, AppResult, AskKind, AskRequest, CapabilityKind, EventSink, RiskCategory, RuleLayer,
+    RunEvent, RunPhase, Store, ToolCallRequest,
 };
 
 pub const REQUEST_CAPABILITY_TOOL_NAME: &str = "request_capability";
@@ -267,7 +267,8 @@ mod tests {
 
     fn chat(db: &SqliteStore) -> String {
         db.create_conversation(Some("Capability test".into()), None, None)
-            .expect("create Terra conversation").id
+            .expect("create Terra conversation")
+            .id
     }
 
     #[tokio::test]
@@ -277,17 +278,37 @@ mod tests {
         let gate = AskGate::new();
         let sink = |_: RunEvent| panic!("unavailable capability reached user approval");
         let args = json!({"capability":"computer", "reason":"Read a window"});
-        assert_eq!(request_capability_schema(false)["properties"]["capability"]["enum"], json!(["browser","ssh"]));
-        assert_eq!(request_capability_schema(true)["properties"]["capability"]["enum"], json!(["browser","ssh","computer"]));
+        assert_eq!(
+            request_capability_schema(false)["properties"]["capability"]["enum"],
+            json!(["browser", "ssh"])
+        );
+        assert_eq!(
+            request_capability_schema(true)["properties"]["capability"]["enum"],
+            json!(["browser", "ssh", "computer"])
+        );
         for persisted in [false, true] {
             if persisted {
-                db.grant_conversation_capability(&id, CapabilityKind::Computer).expect("existing desktop grant");
+                db.grant_conversation_capability(&id, CapabilityKind::Computer)
+                    .expect("existing desktop grant");
             }
             let before = db.list_conversation_capabilities(&id).expect("before");
-            let error = execute_request_capability_json(false, &db, &gate, Some("web"), &id, args.clone(), None, &sink)
-                .await.expect_err("this shell cannot be authorized");
+            let error = execute_request_capability_json(
+                false,
+                &db,
+                &gate,
+                Some("web"),
+                &id,
+                args.clone(),
+                None,
+                &sink,
+            )
+            .await
+            .expect_err("this shell cannot be authorized");
             assert_eq!(error.code(), "CMP-044");
-            assert_eq!(db.list_conversation_capabilities(&id).expect("after"), before);
+            assert_eq!(
+                db.list_conversation_capabilities(&id).expect("after"),
+                before
+            );
             assert!(gate.list_pending().is_empty());
         }
     }
@@ -301,11 +322,24 @@ mod tests {
             json!({"capability":"browser", "reason":"   "}),
             json!({"capability":"browser", "reason":"Read docs", "extra":true}),
         ] {
-            let err = execute_request_capability_json(false, &db, &gate, Some("bad"), &id, args, None,
-                &|_: RunEvent| panic!("invalid arguments reached user approval")).await.expect_err("invalid input");
+            let err = execute_request_capability_json(
+                false,
+                &db,
+                &gate,
+                Some("bad"),
+                &id,
+                args,
+                None,
+                &|_: RunEvent| panic!("invalid arguments reached user approval"),
+            )
+            .await
+            .expect_err("invalid input");
             assert!(matches!(err, AppError::InvalidInput(_)));
         }
-        assert!(db.list_conversation_capabilities(&id).expect("grants").is_empty());
+        assert!(db
+            .list_conversation_capabilities(&id)
+            .expect("grants")
+            .is_empty());
         assert!(gate.list_pending().is_empty());
     }
 
@@ -315,40 +349,77 @@ mod tests {
         let id = chat(&db);
         let gate = AskGate::new();
         let reason = "Read the documentation page";
-        let (allowed, payload) = execute_request_capability_json(false, &db, &gate, Some("first"), &id,
-            json!({"capability":"browser", "reason":reason}), None, &|event| {
+        let (allowed, payload) = execute_request_capability_json(
+            false,
+            &db,
+            &gate,
+            Some("first"),
+            &id,
+            json!({"capability":"browser", "reason":reason}),
+            None,
+            &|event| {
                 if let RunEvent::AskRequired(ask) = event {
                     assert_eq!(ask.kind, AskKind::EnableCapability);
                     assert_eq!(ask.rule_layer, Some(RuleLayer::Default));
-                    assert_eq!(ask.conversation_id,id);
+                    assert_eq!(ask.conversation_id, id);
                     assert!(ask.why_asked.contains(reason));
-                    gate.resolve_with_decision(&ask.request_id, AskDecision::ApproveOnce).expect("approve request");
+                    gate.resolve_with_decision(&ask.request_id, AskDecision::ApproveOnce)
+                        .expect("approve request");
                 }
-            }).await.expect("approved");
+            },
+        )
+        .await
+        .expect("approved");
         assert_eq!(allowed.capability, CapabilityKind::Browser);
         assert!(allowed.granted && !allowed.already_granted);
         assert!(payload.contains(reason));
         drop(db);
 
-        let db = SqliteStore::open_with_secret_mode(dir.path().join("core.db"), store::SecretBackendMode::File)
-            .expect("reopen persisted grant");
+        let db = SqliteStore::open_with_secret_mode(
+            dir.path().join("core.db"),
+            store::SecretBackendMode::File,
+        )
+        .expect("reopen persisted grant");
         let fresh_gate = AskGate::new();
-        let grants = db.list_conversation_capabilities(&id).expect("saved grants");
-        assert_eq!(grants.len(),1);
+        let grants = db
+            .list_conversation_capabilities(&id)
+            .expect("saved grants");
+        assert_eq!(grants.len(), 1);
         assert_eq!(grants[0].capability, CapabilityKind::Browser);
-        let (reuse, _) = execute_request_capability_json(false, &db, &fresh_gate, Some("later"), &id,
-            json!({"capability":"browser", "reason":"Read another page"}), None,
-            &|_: RunEvent| panic!("same capability in the same chat prompted again")).await.expect("existing grant");
+        let (reuse, _) = execute_request_capability_json(
+            false,
+            &db,
+            &fresh_gate,
+            Some("later"),
+            &id,
+            json!({"capability":"browser", "reason":"Read another page"}),
+            None,
+            &|_: RunEvent| panic!("same capability in the same chat prompted again"),
+        )
+        .await
+        .expect("existing grant");
         assert!(reuse.granted && reuse.already_granted);
         let sibling = chat(&db);
         for (target, capability) in [(&id, "ssh"), (&sibling, "browser")] {
             let (_cancel, mut cancelled) = watch::channel(true);
-            let err = execute_request_capability_json(false, &db, &fresh_gate, Some("independent"), target,
-                json!({"capability":capability, "reason":"Verify distinct scope"}), Some(&mut cancelled),
-                &|_: RunEvent| {}).await.expect_err("other scope still requires an unanswered approval");
+            let err = execute_request_capability_json(
+                false,
+                &db,
+                &fresh_gate,
+                Some("independent"),
+                target,
+                json!({"capability":capability, "reason":"Verify distinct scope"}),
+                Some(&mut cancelled),
+                &|_: RunEvent| {},
+            )
+            .await
+            .expect_err("other scope still requires an unanswered approval");
             assert!(matches!(err, AppError::Cancelled(_)));
         }
-        assert!(db.list_conversation_capabilities(&sibling).expect("sibling grants").is_empty());
+        assert!(db
+            .list_conversation_capabilities(&sibling)
+            .expect("sibling grants")
+            .is_empty());
         assert!(fresh_gate.list_pending().is_empty());
     }
 
@@ -357,20 +428,43 @@ mod tests {
         let (dir, db) = temporary_store();
         let id = chat(&db);
         let gate = AskGate::new();
-        let error = execute_request_capability_json(false, &db, &gate, Some("deny"), &id,
-            json!({"capability":"ssh","reason":"Check local acceptance host"}), None, &|event| {
+        let error = execute_request_capability_json(
+            false,
+            &db,
+            &gate,
+            Some("deny"),
+            &id,
+            json!({"capability":"ssh","reason":"Check local acceptance host"}),
+            None,
+            &|event| {
                 if let RunEvent::AskRequired(ask) = event {
                     assert_eq!(ask.kind, AskKind::EnableCapability);
                     assert_eq!(ask.category, RiskCategory::HighRiskSsh);
-                    gate.resolve_with_decision(&ask.request_id, AskDecision::Deny {note:Some("Stay offline".into())})
-                        .expect("deny request");
+                    gate.resolve_with_decision(
+                        &ask.request_id,
+                        AskDecision::Deny {
+                            note: Some("Stay offline".into()),
+                        },
+                    )
+                    .expect("deny request");
                 }
-            }).await.expect_err("denied");
-        assert!(matches!(error, AppError::ApprovalRejected(detail) if detail.contains("Stay offline")));
+            },
+        )
+        .await
+        .expect_err("denied");
+        assert!(
+            matches!(error, AppError::ApprovalRejected(detail) if detail.contains("Stay offline"))
+        );
         assert!(gate.list_pending().is_empty());
         drop(db);
-        let db = SqliteStore::open_with_secret_mode(dir.path().join("core.db"), store::SecretBackendMode::File)
-            .expect("reopen denied grant");
-        assert!(db.list_conversation_capabilities(&id).expect("grants after restart").is_empty());
+        let db = SqliteStore::open_with_secret_mode(
+            dir.path().join("core.db"),
+            store::SecretBackendMode::File,
+        )
+        .expect("reopen denied grant");
+        assert!(db
+            .list_conversation_capabilities(&id)
+            .expect("grants after restart")
+            .is_empty());
     }
 }

@@ -10,14 +10,16 @@ use std::sync::{Arc, Mutex};
 use serde_json::Value;
 use tokio::net::TcpListener;
 
-mod support;
 #[path = "../../../tests/support/responses.rs"]
 mod responses;
+mod support;
 use kernel::{EventSink, PermissionMode, RunEvent, SendMessageRequest, DEFAULT_MODEL_ID};
 
 /// Answer the next Responses turn on the loopback gateway and return the request body.
 async fn turn(listener: &TcpListener, reply: String) -> Value {
-    responses::serve(listener, "200 OK", "text/event-stream", &reply).await.body
+    responses::serve(listener, "200 OK", "text/event-stream", &reply)
+        .await
+        .body
 }
 
 fn text(id: &str, content: &str) -> String {
@@ -30,13 +32,19 @@ fn call(call_id: &str, name: &str, arguments: Value) -> String {
 
 fn tool_names(body: &Value) -> Vec<String> {
     body["tools"].as_array().map_or_else(Vec::new, |tools| {
-        tools.iter().filter_map(|t| t["name"].as_str().map(str::to_owned)).collect()
+        tools
+            .iter()
+            .filter_map(|t| t["name"].as_str().map(str::to_owned))
+            .collect()
     })
 }
 
 /// The `function_call_output` the runner sent back for one specific tool call.
 fn tool_output(body: &Value, call_id: &str) -> String {
-    body["input"].as_array().expect("Responses input").iter()
+    body["input"]
+        .as_array()
+        .expect("Responses input")
+        .iter()
         .find(|item| item["type"] == "function_call_output" && item["call_id"] == call_id)
         .and_then(|item| item["output"].as_str())
         .unwrap_or_else(|| panic!("no function_call_output for {call_id}: {body}"))
@@ -52,7 +60,11 @@ fn input_text(body: &Value) -> String {
         }
         match &item["content"] {
             Value::String(s) => out.push(s.clone()),
-            Value::Array(parts) => out.extend(parts.iter().filter_map(|p| p["text"].as_str().map(str::to_owned))),
+            Value::Array(parts) => out.extend(
+                parts
+                    .iter()
+                    .filter_map(|p| p["text"].as_str().map(str::to_owned)),
+            ),
             _ => {}
         }
     }
@@ -61,10 +73,17 @@ fn input_text(body: &Value) -> String {
 
 fn request(conversation_id: &str, content: &str) -> SendMessageRequest {
     SendMessageRequest {
-        conversation_id: conversation_id.to_owned(), parent_id: None, content: content.to_owned(),
-        model: Some(DEFAULT_MODEL_ID.to_owned()), skill_id: None, attachments: vec![],
-        enable_thinking: false, enable_browser: false, reasoning_effort: None,
-        direct_delegations: Vec::new(), preload_skills: Vec::new(),
+        conversation_id: conversation_id.to_owned(),
+        parent_id: None,
+        content: content.to_owned(),
+        model: Some(DEFAULT_MODEL_ID.to_owned()),
+        skill_id: None,
+        attachments: vec![],
+        enable_thinking: false,
+        enable_browser: false,
+        reasoning_effort: None,
+        direct_delegations: Vec::new(),
+        preload_skills: Vec::new(),
     }
 }
 
@@ -122,30 +141,54 @@ fn r14c_all_eight_roles_use_v2_json_templates_and_exact_workspace_matrix() {
         BuiltInRole::OperationsSpecialist,
     ];
     for role in writers {
-        assert!(role.allows_tool("workspace_edit_file"), "{role:?} must allow edit");
-        assert!(role.allows_tool("workspace_write_file"), "{role:?} must allow write");
-        assert!(role.allows_tool("workspace_terminal_exec"), "{role:?} must allow terminal");
+        assert!(
+            role.allows_tool("workspace_edit_file"),
+            "{role:?} must allow edit"
+        );
+        assert!(
+            role.allows_tool("workspace_write_file"),
+            "{role:?} must allow write"
+        );
+        assert!(
+            role.allows_tool("workspace_terminal_exec"),
+            "{role:?} must allow terminal"
+        );
     }
     for role in non_writers {
-        assert!(!role.allows_tool("workspace_edit_file"), "{role:?} must NOT allow edit");
-        assert!(!role.allows_tool("workspace_write_file"), "{role:?} must NOT allow write");
+        assert!(
+            !role.allows_tool("workspace_edit_file"),
+            "{role:?} must NOT allow edit"
+        );
+        assert!(
+            !role.allows_tool("workspace_write_file"),
+            "{role:?} must NOT allow write"
+        );
     }
 
     // M8 matrix: terminal exec allowed for operator & operations_specialist, forbidden for verifier/researcher/research_scientist.
     for role in [BuiltInRole::Operator, BuiltInRole::OperationsSpecialist] {
-        assert!(role.allows_tool("workspace_terminal_exec"), "{role:?} must allow terminal");
+        assert!(
+            role.allows_tool("workspace_terminal_exec"),
+            "{role:?} must allow terminal"
+        );
     }
     for role in [
         BuiltInRole::Verifier,
         BuiltInRole::Researcher,
         BuiltInRole::ResearchScientist,
     ] {
-        assert!(!role.allows_tool("workspace_terminal_exec"), "{role:?} must NOT allow terminal");
+        assert!(
+            !role.allows_tool("workspace_terminal_exec"),
+            "{role:?} must NOT allow terminal"
+        );
     }
 }
 
 fn runtime() -> tokio::runtime::Runtime {
-    tokio::runtime::Builder::new_current_thread().enable_all().build().expect("tokio runtime")
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime")
 }
 
 #[test]
@@ -421,28 +464,57 @@ fn r11_enforces_max_4_concurrent_bg_cmds_and_cleans_up_on_conversation_delete() 
     runtime().block_on(async {
         let dir = tempfile::tempdir().expect("data dir");
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-        let ctx = support::context(dir.path(), listener.local_addr().expect("addr"), "local-fixture-only");
+        let ctx = support::context(
+            dir.path(),
+            listener.local_addr().expect("addr"),
+            "local-fixture-only",
+        );
         let ws_dir = tempfile::tempdir().expect("ws tempdir");
 
         let server = tokio::spawn(async move {
             // 5 sequential tool turns in one run (distinct commands so LoopGuard doesn't trigger): 1..4 succeed, 5th hits TRM-030 limit!
             for idx in 1..=5 {
-                turn(&listener, call(&format!("call_bg_cap_{idx}"), "workspace_terminal_exec", serde_json::json!({
-                    "command": format!("sleep {}", 20 + idx),
-                    "background": true
-                }))).await;
+                turn(
+                    &listener,
+                    call(
+                        &format!("call_bg_cap_{idx}"),
+                        "workspace_terminal_exec",
+                        serde_json::json!({
+                            "command": format!("sleep {}", 20 + idx),
+                            "background": true
+                        }),
+                    ),
+                )
+                .await;
             }
-            turn(&listener, text("resp_cap", "Hit max 4 concurrent background commands as expected.")).await
+            turn(
+                &listener,
+                text(
+                    "resp_cap",
+                    "Hit max 4 concurrent background commands as expected.",
+                ),
+            )
+            .await
         });
 
         let conv = ctx
-            .create_conversation(Some("R11 Cap".to_string()), Some(DEFAULT_MODEL_ID.to_string()), None)
+            .create_conversation(
+                Some("R11 Cap".to_string()),
+                Some(DEFAULT_MODEL_ID.to_string()),
+                None,
+            )
             .expect("conv");
-        ctx.bind_workspace(&conv.id, Some(ws_dir.path().to_str().expect("ws path"))).expect("bind");
-        ctx.store.update_conversation_permission(&conv.id, PermissionMode::Yolo).expect("perm");
+        ctx.bind_workspace(&conv.id, Some(ws_dir.path().to_str().expect("ws path")))
+            .expect("bind");
+        ctx.store
+            .update_conversation_permission(&conv.id, PermissionMode::Yolo)
+            .expect("perm");
 
         let sink = ctx.broadcast_sink();
-        let (_, prep) = ctx.runner.prepare_send_message(&request(&conv.id, "Start 5 bg commands")).expect("prep");
+        let (_, prep) = ctx
+            .runner
+            .prepare_send_message(&request(&conv.id, "Start 5 bg commands"))
+            .expect("prep");
         let _out = ctx.runner.execute_run(prep, sink).await.expect("run");
         let req_end = server.await.expect("server");
 
@@ -454,7 +526,9 @@ fn r11_enforces_max_4_concurrent_bg_cmds_and_cleans_up_on_conversation_delete() 
         assert_eq!(ctx.runner.background_commands().list_active().len(), 4);
 
         // Deleting conversation MUST stop and clean up all 4 background commands!
-        ctx.delete_conversation(&conv.id).await.expect("delete conversation");
+        ctx.delete_conversation(&conv.id)
+            .await
+            .expect("delete conversation");
         assert_eq!(
             ctx.runner.background_commands().list_active().len(),
             0,
