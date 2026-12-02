@@ -1,7 +1,7 @@
 //! Goal Phase 1C Full-Chain Dual-Shell E2E Test (#139 E2E #1).
 //!
 //! Verifies in a single integrated run:
-//! 1. Unauthenticated HTTP `/api/command` returns 401 -> `access_code` unlock yields Cookie + CSRF
+//! 1. Unauthenticated HTTP `/api/command` returns 401 -> `GET /api/auth/session` issues Cookie + CSRF (ADR-011)
 //! 2. Structured `AppErrorPayload` with `#[track_caller]` `sourceFile:sourceLine` matches across
 //!    both Desktop (`AppContext::dispatch`) and HTTP (`POST /api/command`) shells
 //! 3. Corrupt SSE stream emits `RunEvent::Error` with `errorCode` + `sourceFile:sourceLine`
@@ -145,12 +145,11 @@ async fn phase1c_full_chain_web_unlock_lagged_error_parity_feedback_and_monitor_
         .expect("start HTTP shell");
     let port = srv.port();
     let origin = format!("http://127.0.0.1:{port}");
-    let access_code = srv.access_code().to_string();
 
     let desktop_ctx = support::context(&dir.path().join("desktop"), address, "local-monitor-test");
     let desktop_sink = desktop_ctx.broadcast_sink();
 
-    // 1. Unauthenticated /api/command returns 401 -> unlock with session access_code
+    // 1. Unauthenticated /api/command returns 401 -> the session endpoint issues a session
     let unauth = raw_http(
         port,
         "POST",
@@ -161,16 +160,8 @@ async fn phase1c_full_chain_web_unlock_lagged_error_parity_feedback_and_monitor_
     .await;
     assert_eq!(unauth.status, 401, "missing cookie must return 401");
 
-    let ex_body = json!({ "token": access_code }).to_string();
-    let ex_resp = raw_http(
-        port,
-        "POST",
-        "/api/auth/exchange",
-        &[("Origin", origin.as_str())],
-        Some(&ex_body),
-    )
-    .await;
-    assert_eq!(ex_resp.status, 200, "access_code unlock failed: {}", ex_resp.body);
+    let ex_resp = raw_http(port, "GET", "/api/auth/session", &[("Origin", origin.as_str())], None).await;
+    assert_eq!(ex_resp.status, 200, "session issue failed: {}", ex_resp.body);
     let cookie = ex_resp
         .headers
         .get("set-cookie")
@@ -180,7 +171,7 @@ async fn phase1c_full_chain_web_unlock_lagged_error_parity_feedback_and_monitor_
         .expect("cookie pair")
         .trim()
         .to_string();
-    let ex_json: Value = serde_json::from_str(&ex_resp.body).expect("exchange json");
+    let ex_json: Value = serde_json::from_str(&ex_resp.body).expect("session json");
     let csrf = ex_json["csrfToken"].as_str().expect("csrfToken").to_string();
     let auth_headers = [
         ("Origin", origin.as_str()),
@@ -438,15 +429,14 @@ async fn phase1c_full_chain_web_unlock_lagged_error_parity_feedback_and_monitor_
     .await;
     assert_eq!(fb_ingest.status, 200, "feedback ingest failed: {}", fb_ingest.body);
 
-    // Poll GET /api/monitor/summary via Bearer access_code until background feedback forward lands
+    // Poll GET /api/monitor/summary with the session until background feedback forward lands
     let mut summary_opt: Option<MonitorDashboardSnapshot> = None;
-    let bearer_val = format!("Bearer {access_code}");
     for _ in 0..30 {
         let sum_resp = raw_http(
             port,
             "GET",
             "/api/monitor/summary?windowHours=24",
-            &[("Authorization", bearer_val.as_str())],
+            &auth_headers,
             None,
         )
         .await;

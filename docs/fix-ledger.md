@@ -2,7 +2,7 @@
 
 ## 本轮追踪索引
 
-本轮按现行范围登记 13 个需求编号，覆盖用户附件 A–E、关联侧聊和最终交付。下表把已有问题编号对应到需求，以便找到复现与修补记录。每个需求的开发余项、验收余项和实证仅在同一张交付表维护。[当前范围](repair-plan.md#current-scope) · [实现契约](repair-plan.md#current-contract) · [验收口径](integration-progress.md#current-acceptance) · [当前交付状态](integration-progress.md#current-status)
+本轮按现行范围登记 14 个需求编号（ACCT-01 为 2026-12-02 新增），覆盖用户附件 A–E、关联侧聊和最终交付。下表把已有问题编号对应到需求，以便找到复现与修补记录。每个需求的开发余项、验收余项和实证仅在同一张交付表维护。[当前范围](repair-plan.md#current-scope) · [实现契约](repair-plan.md#current-contract) · [验收口径](integration-progress.md#current-acceptance) · [当前交付状态](integration-progress.md#current-status)
 
 | 需求 | 对应的本轮问题或工作项 |
 | --- | --- |
@@ -18,6 +18,7 @@
 | PLAT-01 | CI-Platforms，分平台构建、安装、启动和适用流程 |
 | GOV-01 | INT-BASE-01、GOV-001 至 GOV-008，覆盖单一实现、来源、迁移范围及独立复核 |
 | DOC-01 | 五份工程文档（DOC-02 起）与 README 的范围、契约、验收、现状和历史索引对齐 |
+| ACCT-01 | ACCT-PLAN-01、ACCT-LIVE-01，NOEXP 账户登录、设备 Key、内测额度、余额与充值 |
 | GATE-01 | 完整静态检查、完整测试、非 quick strict 基准、双端真机与本地整合 |
 
 ### 历史主表的统计口径
@@ -349,3 +350,80 @@
 ### GIT-UNION-01（DOC-01）：CHANGELOG 并行追加在合并时必然冲突
 
 各分支都在 `docs/CHANGELOG.md` 同一节顶部追加条目，合并时 Git 把两边的新增行报为冲突，而正确结果总是两边都保留。新增 `.gitattributes`：`docs/CHANGELOG.md merge=union`，合并时两边新增的行都保留、不再报冲突。union 只适用于纯追加；若两边改写了同一条，合并后需人工检查是否出现两个版本。
+
+<a id="acct-plan-01"></a>
+
+### ACCT-PLAN-01（ACCT-01）：NOEXP 账户接入方案登记
+
+用户确认客户端为 ai.noexp.net 附属产品，要求登录后自动创建 Key 并发放内测额度。公开 `/api/v1/settings/public` 与前端路由确认网关为 sub2api 定制版，已有登录、TOTP、`/keys`、`/redeem`、Stripe 收银台和管理员 API Key。决定：管理员权限只留在网关；网关新增 `/api/v1/client/bootstrap` 与 `/client/account`，客户端经浏览器授权登录。契约、验收、状态分别见 [ACCT-01](repair-plan.md#acct-01)、[验收](integration-progress.md#acct-evidence)、[进度](integration-progress.md#current-status)。仅文档，无代码。
+
+<a id="acct-live-01"></a>
+
+### ACCT-LIVE-01（ACCT-01 / GW-01）：用现有 Key 跑通整套流程
+
+在账户接口上线前，以应用已保存的 NOEXP Key 对真实网关跑通现有系统流程，作为 ACCT-01 接入前的基线。
+
+- 自动化（仅文档改动，代码同 291798e）：`pnpm check` 12/12；`pnpm test` Node 232/232，Rust 在 `crates/app/tests/backend_regressions.rs` 4 项失败（`save_config` 回环网关被拒，属 GATE-01 旧测试契约），之后的 Rust 目标未执行；`node bench/run.mjs` 必过 52 过/2 失败（W1、S1）/2 跳过，计分 34/3/5（B7、T4、L1 p95 170.3ms）。沙箱内首跑因禁止回环监听与写 `.git/hooks` 失败，已在沙箱外重跑。[check](../bench/results/integration-2026-12-02/acct-live-check.log) · [test](../bench/results/integration-2026-12-02/acct-live-test.log) · [bench](../bench/results/integration-2026-12-02/acct-live-bench.log)
+- Web 真实网关：空状态、WebSocket 回复、切换 HTTP 回复、`max` 档、打开目录后读文件工具续接、停止生成、无效 Key 的 NET-401 均通过。[记录](../bench/results/integration-2026-12-02/acct-live-web.json)
+- 未测：局域网第二台设备、图片输入、WebSocket 回落、逐档五档（本批仅 `max`）。
+- 桌面原生：**未测**。调试应用包（`ai.noexp.workspace`）以隔离目录 `.claude/acct-live-desktop` 启动成功、界面为空库无 Key，但验收驱动无法把输入送进原生 WebView（后台按键部分丢失，后续按键与点击无效），全屏控制被另一会话占用；用户决定本批记为未测，未保存 Key、`run_trace` 0 行。复验步骤见[记录](../bench/results/integration-2026-12-02/acct-live-desktop.json)。
+- 本批发现：[SRV-ISO-01](#srv-iso-01)、ACCT-BAL-01、WS-CKPT-01；运行记录不含实际传输方式，无法从证据区分 HTTP 与 WebSocket；无效 Key 保存时不校验。
+
+<a id="acct-bal-01"></a>
+
+### ACCT-BAL-01（ACCT-01 / GW-01）：`balance_usd` 恒为 0 且无真实来源
+
+`GlobalConfig.balance_usd` 为非可选 `f64`，默认 0.0，产品代码无任何网关余额来源写入，却随运行结束事件下发、并在设置保存时回写。界面当前未渲染，故无可见假值，但违反"每个数字都有真实来源"。处置随 ACCT-01：改为可选并只由 `/api/v1/client/account` 写入，或在接入前删除字段及其传递。
+
+<a id="ws-ckpt-01"></a>
+
+### WS-CKPT-01（WS-01）：回合检查点失败只进运行记录
+
+工作区位于外层仓库被 `.gitignore` 忽略的子目录时（本批 `.claude/acct-live-profile/ws`），每回合 `turn_checkpoint_failed` GIT-008（`git add -A` 临时索引被忽略规则拒绝），界面无任何提示，回滚能力实际不可用。应向用户显示降级并记日志，并评估此类目录是否应作为独立仓库或明确关闭检查点。
+
+
+<a id="srv-iso-01"></a>
+
+### SRV-ISO-01（GATE-01 / PLAT-01）：服务端指定 `--db` 仍导入用户真实旧数据
+
+2026-12-02 ACCT-LIVE-01 准备隔离验收时，以 `NOEXP_SECRET_BACKEND=file` 和 `--db <隔离目录>/noexp_workspace.db` 启动 HTTP 壳。日志出现 STO-015 与 STO-011：`~/Library/Application Support/ai.prism.workspace/prism_workspace.db` 被复制进隔离目录，旧库中的明文网关 Key 被迁入该目录的文件凭据。源数据保留未改。原因是 `crates/server/src/lib.rs` 只按文件名等于默认名判断，随后 `migrate_default_legacy_data_if_needed` 对非默认目录回落到用户真实的旧数据目录。应只在目标目录就是默认数据目录时迁移，与桌面端 `NOEXP_DATA_DIR` 跳过迁移的行为一致。被污染的拷贝已删除；验收改用非默认文件名 `acct-live.db`。待写失败测试后修复。
+
+<a id="preview-cdn-01"></a>
+
+### PREVIEW-CDN-01（UX-01）：预览静默拦截外部 https 脚本
+
+`PREVIEW_SANDBOX_CSP` 的 `script-src` 只有 `'unsafe-inline'`，模型生成的网页或小游戏以 `<script src="https://…">` 引入 Three.js 等库时被浏览器拦截，作品空白；预览桥只监听冒泡的 `error`，资源加载失败与 CSP 违规都不会进入预览控制台。用户 2026-12-02 决定允许 https 脚本。修复：`script-src` 增加 `https:`（`connect-src 'none'` 与 `sandbox allow-scripts` 不变）；桥在捕获阶段报告脚本与样式加载失败，并报告 `securitypolicyviolation`。失败测试：真实服务端 `/__preview_sandbox` + 隔离 Chromium。
+
+<a id="prompt-full-01"></a>
+
+### PROMPT-FULL-01（GW-01）：系统提示词要求简短，未硬性要求代码完整
+
+L1 v2 第 9 条为 "Lead with the result. Be brief."，只要求可预览作品放在一个完整代码块中，未禁止省略号、占位注释或分段省略。用户要求严格要求完整输出。修复：第 9 条改为说明文字可简短但代码与作品必须完整、禁止占位与省略，网页和小游戏输出为单个可直接运行的 HTML 文件。
+
+<a id="out-cont-01"></a>
+
+### OUT-CONT-01（GW-01）：达到输出上限时不续写
+
+网关以 `status: incomplete` 结束且原因为 `max_output_tokens` 时，`crates/net/src/responses/events.rs` 直接返回错误，运行以失败结束，长网页或游戏停在半截。修复：仅对该原因自动续写有限次，拼入同一条回复并向用户显示续写次数；其他未完成原因仍报错。
+
+
+<a id="ux-unlock-01"></a>
+
+### UX-UNLOCK-01（UX-01）：解锁页不接受终端打印的完整链接
+
+不带令牌打开 Web 壳（例如浏览器先于服务启动完成就打开）会进入解锁页。终端最显眼的是 `Open (single-use token): http://…/#token=…` 整条链接，但把它粘进解锁框会被当成口令原样提交，返回"口令无效"；用户只能找第三行的会话口令。用户 2026-12-02 决定保留解锁关口、只改体验。修复：解锁框接受整条链接，复用 `extractBootstrapTokenFromUrl` 取出令牌后交换；三语提示说明两种都可粘贴。会话、CSRF、Host/Origin 与限速不变（基准 D1–D5）。
+
+#### 2026-12-02 PREVIEW-CDN-01 / PROMPT-FULL-01 / OUT-CONT-01 / UX-UNLOCK-01 结果
+
+均先写失败测试再修：`tests/preview-external-script.test.mjs`（真实 `/__preview_sandbox` + 隔离 Chromium，修前预览控制台收不到任何报告）、`l1_protocol_v2_template_exact_byte_snapshot` 新增断言（修前含 "Be brief."）、`crates/net/src/responses/tests/continuation.rs` 三项（修前续写与上限两项失败，其他原因一项本就通过）、`tests/web-unlock-link.test.mjs`（修前粘贴整条链接提示口令无效）。续写使用新码 NET-017（NET-016 已用于 WebSocket 恢复）。真实网关：Terra 按新提示词生成 422 行完整单文件 Three.js 游戏，经真实沙箱在隔离 Chromium 中加载 jsdelivr 并可操作（分数 0→41）；Claude 内置浏览器面板以 `ERR_BLOCKED_BY_CLIENT` 拦截沙箱页，不能用于预览验收。OUT-CONT-01 真实网关未测（客户端无法得知网关默认输出上限）。[记录](../bench/results/integration-2026-12-02/full-output-live.json)
+
+<a id="auth-open-01"></a>
+
+### AUTH-OPEN-01（UX-01 / M9-01）：Web 壳取消口令解锁，含局域网
+
+用户 2026-12-02 明确要求删除解锁页，确认范围包括 `--lan`，已被告知局域网设备将可直接操作本机。决定见 [ADR-011](integration-progress.md#adr-011)，替代 UX-UNLOCK-01。修复：`GET /api/auth/session` 无有效 Cookie 时签发新会话；删除会话口令、一次性令牌、`/api/auth/exchange`、失败限速、口令 Bearer 与启动横幅中的令牌和口令；前端删除解锁页与 401 解锁流程，会话过期时自动重新签发。Cookie、CSRF、Host/Origin、回报令牌保留。失败测试：直接打开 Web 壳无需任何输入即可使用。
+
+
+#### 2026-12-02 AUTH-OPEN-01 结果
+
+失败测试 `tests/web-open-session.test.mjs`：修前直接打开出现解锁页，修后进入应用、签发会话可执行命令、缺 CSRF 仍 403。会话相关 Node 与 server Rust 测试通过（server 另有 2 项卡在旧网关契约：回环网关地址、`gpt-4.1` 建对话，未到会话步骤之外）。全量：check 12/12、Node 234/234；Rust 仍为 `backend_regressions` 4 项已知旧契约失败。基准必过 51/2/2（W1、S1，同基线），D1 改口径、D5 删除。真机：重启后带旧 Cookie 的标签页直接进入，32 个请求 200，真实网关回复 `OPEN_SESSION_OK`。[记录](../bench/results/integration-2026-12-02/auth-open-live.json)。局域网第二台设备未测。

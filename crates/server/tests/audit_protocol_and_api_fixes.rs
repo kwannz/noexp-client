@@ -118,20 +118,12 @@ fn decode_chunked(raw: &str) -> String {
     out
 }
 
-async fn unlock_server(port: u16, token: &str) -> (String, String, String) {
+/// Opens a session the way the Web shell does: the server issues one without a code (ADR-011).
+async fn open_session(port: u16) -> (String, String, String) {
     let host = format!("127.0.0.1:{port}");
     let origin = format!("http://127.0.0.1:{port}");
-    let ex = send_raw_http_custom(
-        port,
-        "POST",
-        "/api/auth/exchange",
-        &host,
-        Some("application/json"),
-        &[("Origin", &origin)],
-        Some(&json!({ "token": token }).to_string()),
-    )
-    .await;
-    assert_eq!(ex.status, 200, "exchange failed: {}", ex.body);
+    let ex = send_raw_http_custom(port, "GET", "/api/auth/session", &host, None, &[("Origin", &origin)], None).await;
+    assert_eq!(ex.status, 200, "session issue failed: {}", ex.body);
     let cookie = ex
         .headers
         .get("set-cookie")
@@ -197,20 +189,7 @@ async fn p1_2_p1_5_p2_9_p2_10_http_api_contracts_and_ssrf_boundaries() {
         );
     }
 
-    // P2-9: Malformed /api/auth/exchange body, unknown /api POST, and wrong verb on /api/command return JSON
-    let bad_ex = send_raw_http_custom(
-        port,
-        "POST",
-        "/api/auth/exchange",
-        &host,
-        Some("application/json"),
-        &[("Origin", &origin)],
-        Some("{bad"),
-    )
-    .await;
-    assert_eq!(bad_ex.status, 400);
-    assert!(bad_ex.headers.get("content-type").is_some_and(|ct| ct.contains("application/json")));
-
+    // P2-9: unknown /api POST and wrong verb on /api/command return JSON
     let unknown_post = send_raw_http_custom(
         port,
         "POST",
@@ -236,7 +215,7 @@ async fn p1_2_p1_5_p2_9_p2_10_http_api_contracts_and_ssrf_boundaries() {
     assert_eq!(wrong_verb_json["class"], "user_fixable");
     assert!(wrong_verb_json["causes"].is_array());
 
-    let (_, _, auth) = unlock_server(port, started.access_code()).await;
+    let (_, _, auth) = open_session(port).await;
     let (cookie, csrf) = auth.split_once('|').expect("auth");
 
     // Authenticated invalid query param returns 400 JSON
@@ -566,7 +545,7 @@ async fn f4b_and_p1_fetch_ref_isolation_and_tainted_remember_confirmation() {
 
     let started = start_server_with_context(ctx, dist, 0, None).await.expect("start");
     let port = started.port();
-    let (host, origin, auth) = unlock_server(port, started.bootstrap_token()).await;
+    let (host, origin, auth) = open_session(port).await;
     let (phases, events_task) = watch_terminal_phases(port, &host, &origin, &auth).await;
 
     // --- P1: Cross-conversation fetch_ref ownership ---

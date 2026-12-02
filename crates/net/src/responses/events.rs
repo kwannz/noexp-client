@@ -172,6 +172,7 @@ pub(super) struct Accumulator<'a> {
     calls: BTreeMap<u32, Function>,
     usage: GatewayReportedUsage,
     replay: Vec<Value>,
+    output_limited: bool,
 }
 
 pub(super) type OnDelta<'a> = &'a (dyn Fn(&str, &str) + Send + Sync);
@@ -461,6 +462,15 @@ impl<'a> Accumulator<'a> {
         }
         match response.status {
             Status::Completed => self.accept()?,
+            Status::Incomplete
+                if self.calls.is_empty()
+                    && response.incomplete_details.as_ref().map(|d| d.reason.as_str())
+                        == Some("max_output_tokens") =>
+            {
+                // OUT-CONT-01: a text reply cut off by the output limit is kept and continued.
+                self.output_limited = true;
+                self.accept()?;
+            }
             Status::Incomplete => {
                 let reason = response.incomplete_details.map(|details| details.reason);
                 return Err(self.error(match reason {
@@ -533,6 +543,7 @@ impl<'a> Accumulator<'a> {
             reported_usage: self.usage,
             responses_output: self.replay,
             cancelled,
+            output_limited: self.output_limited,
         })
     }
 }

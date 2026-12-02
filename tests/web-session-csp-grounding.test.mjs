@@ -123,7 +123,7 @@ test("[v0.4.1-P2] isUserApprovalDecline strictly matches GRD-001 and describeApp
   );
   assert.notEqual(auth401View.summary, "error.input.summary");
   assert.match(auth401View.summary, /auth\.sessionExpiredNote/);
-  assert.equal(auth401View.nextStep, "auth.unlockSubtitle");
+  assert.equal(auth401View.nextStep, "auth.sessionRenewHint");
 
   const raw401View = errMod.describeAppError(
     {
@@ -180,56 +180,7 @@ test("[v0.4.1-P2] Grounding warnings persist across reloads with bounded storage
   assert.deepEqual(wsActionsMod.loadPersistedGroundingWarnings(fakeStorage), {});
 });
 
-test("[v0.4.1-P2] WebSessionBridge handles secondary #token= hashchange unlock & resyncs tasks/workflow/workspace; App avoids locale-switch reset & mount 150ms fetch", async () => {
-  const bridgeMod = await loadTsModule(
-    "src/app/useWebSessionBridge.ts",
-    "webSessionBridge.mjs",
-  );
-
-  let replacedUrl = null;
-  let exchangedToken = null;
-  let unlocked = false;
-  let errorNotice = null;
-
-  const ok = await bridgeMod.processHashUnlockUrl({
-    href: "http://127.0.0.1:3210/#token=sec-code-99",
-    replaceUrl: (url) => {
-      replacedUrl = url;
-    },
-    exchangeCode: async (token) => {
-      exchangedToken = token;
-      return "csrf-ok";
-    },
-    onUnlocked: () => {
-      unlocked = true;
-    },
-    onError: (n) => {
-      errorNotice = n;
-    },
-  });
-
-  assert.equal(ok, true);
-  assert.equal(exchangedToken, "sec-code-99");
-  assert.equal(replacedUrl, "http://127.0.0.1:3210/");
-  assert.equal(unlocked, true);
-  assert.equal(errorNotice, null);
-
-  // Invalid token surfaces AuthRequiredNotice instead of swallowing
-  const failed = await bridgeMod.processHashUnlockUrl({
-    href: "http://127.0.0.1:3210/#bootstrap_token=bad-code",
-    exchangeCode: async () => {
-      throw { code: "SRV-401", message: "Invalid access code" };
-    },
-    onUnlocked: () => {
-      assert.fail("Should not unlock on rejected token");
-    },
-    onError: (n) => {
-      errorNotice = n;
-    },
-  });
-  assert.equal(failed, false);
-  assert.equal(errorNotice?.code, "SRV-401");
-
+test("[v0.4.1-P2] WebSessionBridge resyncs tasks/workflow/workspace; App avoids locale-switch reset & mount 150ms fetch", async () => {
   const [wfStoreMod, wsStoreMod] = await Promise.all([
     loadTsModule("src/features/workflows/store.ts", "wfStore-p2.mjs"),
     loadTsModule("src/features/workspace/store.ts", "wsStore-p2.mjs"),

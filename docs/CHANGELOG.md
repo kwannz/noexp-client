@@ -47,6 +47,18 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 - **GOV-011.** Boolean environment flags (`NOEXP_TEST_MODE`, `NOEXP_ALLOW_LAN`, `NOEXP_LOG_CONSOLE`, `NOEXP_HOOK_ACTIVE`) are read through one kernel parser accepting `1`/`true` and `0`/`false`. Any other value fails with `CFG-001` naming the variable instead of being read as off; `yes`/`on` for `NOEXP_ALLOW_LAN` are no longer accepted. Desktop and server startup now stop when logging cannot be initialised instead of continuing without logs.
 
+- **AUTH-OPEN-01 (ADR-011).** At the user's explicit request, including `--lan`, the Web shell no longer asks for an access code. `GET /api/auth/session` issues a session when there is none; the access code, one-time token, `/api/auth/exchange`, failed-attempt rate limiting, access-code Bearer reads and the unlock screen were deleted, and the startup banner prints only the URLs. Session cookie, CSRF, Host/Origin checks and the reporter token remain. With `--lan`, any device on the network can operate this machine. Supersedes UX-UNLOCK-01.
+
+- **OUT-CONT-01.** A Responses reply cut off by the gateway output limit (`max_output_tokens`, no tool calls) continues automatically up to 3 times into one reply, summing reported usage and notifying the user (NET-017). Still incomplete after 3 continuations, the run fails with NET-017 and keeps all text; other incomplete reasons fail as before.
+
+- **PROMPT-FULL-01.** The L1 output rule no longer says "Be brief": explanations stay short, but code and artifacts must be complete, with no ellipses or placeholders, and pages or games are single self-contained HTML files with external libraries only over https.
+
+- **PREVIEW-CDN-01.** The preview sandbox allows https scripts and stylesheets (`connect-src` stays `'none'`), and the preview console reports scripts or stylesheets that fail to load and security-policy blocks instead of rendering a silent blank page.
+
+- **DOC-01 (five documents).** Deleted execution-manual.md, execution-prompts.md, executor-spec.md, benchmark.md and architecture-governance.md at the user's request. Their current parts were folded into repair-plan.md (behavior contract) and integration-progress.md (acceptance criteria, architecture governance); historical text remains in Git history before this commit. Cross-links were retargeted.
+
+- **DOC-01 (path cleanup).** Added a one-page development path table to repair-plan.md; moved the historical batches out of integration-progress.md into this file's [integration history](#integration-history) (no new files); reduced the four copies of the UI-approval paragraph to one plus ADR-010 pointers; synced ACCT-01 status with its live-baseline evidence, kernel line count (1,733), glossary roles (8 presets) and the stale benchmark UI-approval gate.
+
 - **UI-Browser-2.** The existing ego driver now accepts framed results from stdout or stderr while retaining diagnostic notices and private-destination restrictions. The real integrated Web flow retrieves the public page DOM without losing either chat draft; loopback remains blocked. [Evidence](../bench/results/integration-2026-12-02/browser-framed-integration.json)
 
 - **PLAT-UPDATE-01.** The existing settings drawer now owns update-source editing through its one bottom save action. Save responses are scoped to the opening session; closing through shortcuts, the header or backdrop requires an explicit dirty-state choice. Review initially focuses Later and ignores held Enter repeats. The existing native source store, signed updater and package tools are reused. Current Node checks pass 232/232; final unified native acceptance remains open. [Evidence](../bench/results/integration-2026-12-02/settings-r4-integration.json)

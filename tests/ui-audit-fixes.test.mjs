@@ -236,12 +236,12 @@ test("[UI-Audit-4] local approvals render their command and localized reason whi
   }
 });
 
-test("[UI-Audit-5] drawer errors use a centered toast, locking suppresses it, and approval feedback is localized", () => {
+test("[UI-Audit-5] drawer errors use a centered toast and approval feedback is localized", () => {
   const toast = { id: 1, kind: "error", text: "Workspace could not open" };
   const alone = render(ui.ErrorToast, { toast, onDismiss: noop, onInspectRun: noop });
   assert.ok(alone.includes(toast.text));
   assert.match(alone, /^<div[^>]*left-1\/2/);
-  for (const key of ["ask.approvedToast", "ask.declinedToast", "auth.invalidCodeError"]) {
+  for (const key of ["ask.approvedToast", "ask.declinedToast"]) {
     assert.notEqual(ui.createTranslator("zh-CN")(key), en(key));
     assert.notEqual(ui.createTranslator("zh-TW")(key), en(key));
   }
@@ -250,14 +250,9 @@ test("[UI-Audit-5] drawer errors use a centered toast, locking suppresses it, an
     selectedPresetId: null, catalogModels: [], pinnedModelIds: [], customModelIds: [], selectedModelId: "",
     modelCatalogStatus: "idle", modelCatalogError: null, isLiveSynced: false, isSyncingModels: false,
     toast, onCloseDrawer: noop,
-    onDismissToast: noop, onInspectRun: noop, onWebAuthUnlocked: noop,
+    onDismissToast: noop, onInspectRun: noop,
   };
-  const unlocked = render(ui.AppDrawers, { ...props, webAuthNotice: null });
-  const locked = render(ui.AppDrawers, { ...props, webAuthNotice: { status: 401, reason: "expired" } });
-  assert.ok(unlocked.includes(toast.text));
-  assert.ok(!unlocked.includes('data-testid="web-unlock-screen"'));
-  assert.ok(locked.includes('data-testid="web-unlock-screen"'));
-  assert.ok(!locked.includes(toast.text));
+  assert.ok(render(ui.AppDrawers, props).includes(toast.text));
 });
 
 test("[UI-Audit-6] the skill trigger localizes built-ins, sidebars are inert only while closed, and favicon assets carry the cursor artwork", async () => {

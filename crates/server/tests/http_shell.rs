@@ -122,20 +122,12 @@ fn extract_session_cookie_pair(set_cookie: &str) -> String {
         .to_string()
 }
 
-async fn exchange_session(port: u16, bootstrap_token: &str) -> (String, String) {
+/// Opens a session the way the Web shell does: the server issues one without a code (ADR-011).
+async fn open_session(port: u16) -> (String, String) {
     let host = format!("127.0.0.1:{port}");
     let origin = format!("http://127.0.0.1:{port}");
-    let body = json!({ "token": bootstrap_token }).to_string();
-    let resp = send_raw_http(
-        port,
-        "POST",
-        "/api/auth/exchange",
-        Some(&host),
-        &[("Origin", &origin)],
-        Some(&body),
-    )
-    .await;
-    assert_eq!(resp.status, 200, "exchange failed: {}", resp.body);
+    let resp = send_raw_http(port, "GET", "/api/auth/session", Some(&host), &[("Origin", &origin)], None).await;
+    assert_eq!(resp.status, 200, "session issue failed: {}", resp.body);
     let set_cookie = resp
         .headers
         .get("set-cookie")
@@ -265,37 +257,19 @@ async fn auth_one_time_token_replay_csrf_and_refresh_session_recovery() {
     .await;
     assert_eq!(unauth_events.status, 401);
 
-    let unauth_session =
-        send_raw_http(port, "GET", "/api/auth/session", Some(&host), &[], None).await;
-    assert_eq!(unauth_session.status, 401);
-
-    // 2. Invalid bootstrap token is rejected with 401.
-    let bad_token = send_raw_http(
+    // 2. ADR-011: opening the session endpoint issues an HttpOnly SameSite=Strict cookie + CSRF
+    //    without any token or access code, and the removed exchange endpoint is gone.
+    let (cookie, csrf) = open_session(port).await;
+    let removed = send_raw_http(
         port,
         "POST",
         "/api/auth/exchange",
         Some(&host),
         &[("Origin", &origin)],
-        Some(r#"{"token":"not-the-real-token"}"#),
+        Some(r#"{"token":"anything"}"#),
     )
     .await;
-    assert_eq!(bad_token.status, 401);
-
-    // 3. Valid one-time bootstrap token succeeds and sets HttpOnly SameSite=Strict cookie + CSRF.
-    let token = srv.bootstrap_token().to_string();
-    let (cookie, csrf) = exchange_session(port, &token).await;
-
-    // 4. Replaying the exact same one-time bootstrap token MUST fail with 401.
-    let replay = send_raw_http(
-        port,
-        "POST",
-        "/api/auth/exchange",
-        Some(&host),
-        &[("Origin", &origin)],
-        Some(&json!({ "token": token }).to_string()),
-    )
-    .await;
-    assert_eq!(replay.status, 401, "bootstrap token replay must be rejected");
+    assert_ne!(removed.status, 200, "the token exchange endpoint no longer exists");
 
     // 5. Missing or wrong X-Noexp-Csrf header with valid cookie is rejected with 403 on command & events.
     let missing_csrf = send_raw_http(
@@ -518,7 +492,7 @@ async fn http_shell_e2e_conversation_with_responses_peer_and_event_stream() {
     let port = srv.port();
     let host = format!("127.0.0.1:{port}");
     let origin = format!("http://127.0.0.1:{port}");
-    let (cookie, csrf) = exchange_session(port, srv.bootstrap_token()).await;
+    let (cookie, csrf) = open_session(port).await;
 
     let auth_headers = [
         ("Origin", origin.as_str()),

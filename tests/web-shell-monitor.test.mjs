@@ -50,57 +50,20 @@ test("[Goal-1B] CI workflow runs three-platform Rust locked matrix without confl
   assert.match(ciYaml, /node scripts\/test-rust\.mjs/);
 });
 
-test("[Goal-1B] httpShell preserves structured AppErrorPayload fields, emits 401 authRequired + exchangeAccessCode unlock, and triggers onTransportResync on system:lagged and reconnect", async () => {
+test("[Goal-1B] httpShell preserves structured AppErrorPayload fields and triggers onTransportResync on system:lagged and reconnect", async () => {
   const { createHttpShellClient, HttpShellAppError } = await loadTsModule(
     "src/core/transport/httpShell.ts",
     "httpShell.mjs",
   );
 
-  // 1. Structured AppErrorPayload on non-2xx command + 401 authRequired + manual access code unlock
-  let unlocked = false;
-  const authNotices = [];
-  const fetchMock = async (url, init) => {
+  // 1. Structured AppErrorPayload on non-2xx command (sessions are issued without a code, ADR-011)
+  const fetchMock = async (url) => {
     const u = String(url);
     if (u.endsWith("/api/auth/session")) {
-      if (!unlocked) {
-        return new Response(
-          JSON.stringify({
-            code: "SRV-401",
-            class: "user_fixable",
-            message: "Session cookie required",
-            detail: "Missing HttpOnly session cookie",
-            causes: ["no cookie"],
-            sourceFile: "crates/server/src/auth.rs",
-            sourceLine: 88,
-            modulePath: "server::auth",
-          }),
-          { status: 401, headers: { "Content-Type": "application/json" } },
-        );
-      }
       return new Response(JSON.stringify({ csrfToken: "csrf-ok" }), {
         status: 200,
         headers: { "Content-Type": "application/json" },
       });
-    }
-    if (u.endsWith("/api/auth/exchange")) {
-      const body = JSON.parse(String(init?.body ?? "{}"));
-      if (body.token === "terminal-secret-code") {
-        unlocked = true;
-        return new Response(JSON.stringify({ csrfToken: "csrf-unlocked" }), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        });
-      }
-      return new Response(
-        JSON.stringify({
-          code: "SRV-401",
-          class: "user_fixable",
-          message: "Invalid access code",
-          detail: "Token rejected",
-          causes: [],
-        }),
-        { status: 401, headers: { "Content-Type": "application/json" } },
-      );
     }
     if (u.endsWith("/api/command")) {
       return new Response(
@@ -124,30 +87,8 @@ test("[Goal-1B] httpShell preserves structured AppErrorPayload fields, emits 401
   const client = createHttpShellClient({
     baseUrl: "http://127.0.0.1:3210",
     fetchImpl: fetchMock,
-    getLocationHref: () => "http://127.0.0.1:3210/",
     useGlobalBus: false,
-    onAuthRequired: (n) => authNotices.push(n),
   });
-
-  // Unauthenticated command triggers authRequired
-  await assert.rejects(
-    () => client.sendCommand({ cmd: "get_config" }),
-    (err) => {
-      assert.ok(err instanceof Error);
-      assert.ok(err instanceof HttpShellAppError);
-      assert.equal(err.code, "SRV-401");
-      assert.equal(err.sourceFile, "crates/server/src/auth.rs");
-      assert.equal(err.sourceLine, 88);
-      assert.equal(err.modulePath, "server::auth");
-      return true;
-    },
-  );
-  assert.equal(authNotices.length, 1);
-  assert.equal(authNotices[0].status, 401);
-
-  // Unlock with access code succeeds
-  const csrf = await client.exchangeAccessCode("terminal-secret-code");
-  assert.equal(csrf, "csrf-unlocked");
 
   // Command returning structured 500 AppErrorPayload preserves all #[track_caller] fields
   await assert.rejects(
@@ -183,7 +124,6 @@ test("[Goal-1B] httpShell preserves structured AppErrorPayload fields, emits 401
 
   const sseClient = createHttpShellClient({
     baseUrl: "http://127.0.0.1:3210",
-    getLocationHref: () => "http://127.0.0.1:3210/",
     useGlobalBus: false,
     onTransportResync: (reason) => resyncReasons.push(reason),
     fetchImpl: async (url) => {
@@ -385,20 +325,12 @@ test("[Goal-1B] Feedback redacted diagnostics preview, Monitor KPIs & hotspot fo
     }
   }
 
-  // Runtime rendering of WebUnlockScreen, FeedbackDrawer, MonitorDrawer + zero remote telemetry state (Card 2 #6)
-  const [authCompMod, fbCompMod, monCompMod, monStoreCompMod] = await Promise.all([
-    loadTsModule("src/features/auth/WebUnlockScreen.tsx", "webUnlock-wsm.mjs"),
+  // Runtime rendering of FeedbackDrawer, MonitorDrawer + zero remote telemetry state (Card 2 #6)
+  const [fbCompMod, monCompMod, monStoreCompMod] = await Promise.all([
     loadTsModule("src/features/feedback/FeedbackDrawer.tsx", "feedbackDrawer-wsm.mjs"),
     loadTsModule("src/features/monitor/MonitorDrawer.tsx", "monitorDrawer-wsm.mjs"),
     loadTsModule("src/features/monitor/store.ts", "monitorStore-wsm.mjs"),
   ]);
-  const unlockHtml = renderToStaticMarkup(
-    React.createElement(authCompMod.WebUnlockScreen, {
-      open: true,
-      onUnlocked: () => {},
-    }),
-  );
-  assert.ok(unlockHtml.length > 0, "WebUnlockScreen must render when open");
   const fbHtml = renderToStaticMarkup(
     React.createElement(fbCompMod.FeedbackDrawer, { open: true, onClose: () => {} }),
   );

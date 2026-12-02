@@ -87,10 +87,8 @@ export async function startServer(opts) {
   let info = null;
   while (performance.now() < deadline && !exited) {
     const base = /listening at (http:\/\/127\.0\.0\.1:(\d+))/.exec(stdout);
-    const tok = /#token=([0-9a-f]+)/.exec(stdout);
-    const code = /unlock code \(session\): (\S+)/.exec(stdout);
-    if (base && tok && code) {
-      info = { baseUrl: base[1], port: Number(base[2]), bootstrapToken: tok[1], accessCode: code[1] };
+    if (base) {
+      info = { baseUrl: base[1], port: Number(base[2]) };
       break;
     }
     await new Promise((r) => setTimeout(r, 5));

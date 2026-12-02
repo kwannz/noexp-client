@@ -3,11 +3,11 @@
 <a id="current-status"></a>
 ## 当前交付与验收状态
 
-2026-12-02，本表按 13 个需求编号记录用户附件 A–E、关联侧聊与最终门禁在隔离工作树里的交付证据。产品范围、实现契约和通过条件分别由三份文档维护。历史台账与工作日志保留下方各批次当时的判断。[当前范围](repair-plan.md#current-scope) · [当前实现契约](repair-plan.md#current-contract) · [当前验收口径](#current-acceptance)
+2026-12-02，本表按 14 个需求编号（ACCT-01 为当日新增）记录用户附件 A–E、关联侧聊与最终门禁在隔离工作树里的交付证据。产品范围、实现契约和通过条件分别由三份文档维护。历史台账与工作日志保留下方各批次当时的判断。[当前范围](repair-plan.md#current-scope) · [当前实现契约](repair-plan.md#current-contract) · [当前验收口径](#current-acceptance)
 
 | 需求 | 状态 | 当前证据与范围 | 待开发或修复 | 待验收 |
 | --- | --- | --- | --- | --- |
-| DOC-01 文档一致性 | 已验证（已提交检查点） | 五份文档（CHANGELOG、fix-ledger、glossary、integration-progress、repair-plan）与 README 已统一 13 个需求和权威职责（DOC-02）；ADR 与治理任务池在本页，现行契约与开发路径在 repair-plan，历史批次与运行记录在 CHANGELOG；保留历史并标明替代。独立复审发现的 LAN 边界、凭据来源、排期、Windows 文件权限与侧聊摘要缺口已修订。初批 250 个链接与凭据检查通过；后续 293 个链接/锚点、围栏和冲突检查通过。[初批记录](../bench/results/integration-2026-12-02/docs-unification.json) · [后续核对](../bench/results/integration-2026-12-02/docs-current-links.json) | 文档已随 4f1aa89 / 36cac4b 合入 main；后续批次持续同步事实与验收。 | 仅文档一致性已验证，不代表产品验收完成。 |
+| DOC-01 文档一致性 | 已验证（已提交检查点） | 五份文档（CHANGELOG、fix-ledger、glossary、integration-progress、repair-plan）与 README 已统一 14 个需求（含 ACCT-01）和权威职责（DOC-02）；ADR 与治理任务池在本页，现行契约与开发路径在 repair-plan，历史批次与运行记录在 CHANGELOG；保留历史并标明替代。独立复审发现的 LAN 边界、凭据来源、排期、Windows 文件权限与侧聊摘要缺口已修订。初批 250 个链接与凭据检查通过；后续 293 个链接/锚点、围栏和冲突检查通过。[初批记录](../bench/results/integration-2026-12-02/docs-unification.json) · [后续核对](../bench/results/integration-2026-12-02/docs-current-links.json) | 文档已随 4f1aa89 / 36cac4b 合入 main；后续批次持续同步事实与验收。 | 仅文档一致性已验证，不代表产品验收完成。 |
 | GW-01 模型网关 | 已实现待验证 | 产品仅接入 `https://ai.noexp.net/v1`；可选模型取自最近一次同步的目录，默认 `gpt-6.1-terra`（[ADR-013](#adr-013)），真实 Web 已列出 7 个文本模型并以 GPT-6 Luna 收到回复（见 CHANGELOG 治理分支运行记录）。真实 WebSocket 回复、五档推理、工具读取本地文件后继续回答均已操作。原生桌面通过 HTTP Responses 收到回复并恢复发送按钮，另有界面停止生成的操作记录。网关未报的费用保持未知。[五档响应记录](../bench/results/integration-2026-12-02/live-noexp-efforts.json) | 处置完整严格基准中与现行网关契约有关的旧场景及行为差异。 | 补真实图片输入、失败与降级路径，以及两端逐项四态。使用回环协议对端的自动化单独计。 |
 | WS-01 本地工作区与终端 | 开发中 | v024 创建预留归属、v025 放弃后回执清理已落地，真实 HTTP/SQLite/文件系统/Git 与进程重启 19/19 通过。覆盖外部空/非空占用拒绝、共享目录、重绑、最后 owner 删除、清理事务中断、临时移走父目录及 macOS ACL 拒绝重命名。自有回执可重试清理，最终目录和用户文件保留。[19 项目录回归](../bench/results/integration-2026-12-02/noexp-workspace-cleanup-green.log) · [终端回归](../tests/terminal-real.test.mjs) | 完成本地审查、提交与回滚流程。 | 最终桌面/Web 文件、审查、提交、回滚四态仍待验。自动化中断是实际终止进程，不声称覆盖断电；权限拒绝实测为 macOS。 |
 | SSH-01 远端环境 | 开发中 | 临时本机 OpenSSH 服务覆盖连接、转发及本地客户端取消，取消保留“远端可能仍在运行”。[本机 SSH 运行记录](../bench/results/integration-2026-12-02/noexp-folder-ssh-real.log) | 补齐统一环境入口中的远端目录、文件、转发与重连流程。 | 本轮缺 `NOEXP_ACCEPT_SSH_HOST`。真实远端 Linux SSH 的连接、文件、转发和清理记为未测。 |
@@ -20,6 +20,7 @@
 | GOV-01 架构治理 | 开发中 | `pnpm check` 15 项、0 错误、0 警告，其中规则 15 阻断 kernel 总量；2026-12-02 用户把上限定为合计 2,500 行（ADR-012），现 `crates/kernel/src/*.rs` 共 1,453 行。此前已生成 142 个类型。模型目录统一校验和缓存已接入。[检查记录](../bench/results/integration-2026-12-02/noexp-side-current-check.log) · [绑定](../bench/results/integration-2026-12-02/noexp-side-bindings.log) | 收敛 kernel 职责和重复实现；ADR-007 装配依赖差异仍待确认；继续真实路径替换旧 Mock 测试。 | 最终同一快照检查、总行数、绑定及 12 维独立复审。 |
 | PLAT-01 平台 | 开发完成待统一验收 | 原生/打包 r2 和唯一设置 r4 已接入。单一底部保存、源持久化、旧回执保护、默认“稍后”、重复 Enter 和 dirty 关闭入口已收口。根状态 6/6，当前全 Node 232/232、check 12/12 与构建通过；Chrome/真实 HTTP 的关闭保护红绿已复验。[集成记录](../bench/results/integration-2026-12-02/settings-r4-integration.json) | 独立平台功能快照已有真实 AppImage / Deb 升级证据；待所有功能与 UI 汇合后给平台统一不可变源码重新构建，避免重复打包漂移版本。 | 三平台编译/包/安装/升级分项；最新两项键盘/关闭修复仍待同版原生复验。Windows 实机、Intel Mac、Linux 物理机和正式 HTTPS 更新源缺环境，未测。 |
 | GATE-01 自动化与严格基准 | 未通过 | 当前完整 Node 232 PASS/0 FAIL（前次 230/2 为旧图标标题断言，已按批准的可见文字契约运行修复）；完整 Rust 审计 368 PASS/94 FAIL/3 ignored、30 目标失败。其后 app lib 15/15、手动压缩 5/5、目录动态响应 1/1 等定向修复已过；完整测试尚未重跑。最新完整 strict 仍为必过 47 PASS/5 FAIL/4 SKIP。单子 Agent 栈溢出已修，稳定默认栈副本 H/R14c 六项通过，H2 两子连接 1.2/1.3ms 取消。[Rust 审计](../bench/results/integration-2026-12-02/noexp-side-full-rust-audit.log) · [app](../bench/results/integration-2026-12-02/noexp-app-dispatch-noexp-green.log) · [目录](../bench/results/integration-2026-12-02/noexp-catalog-contract-green.log) · [H/R14c](../bench/results/integration-2026-12-02/delegation-default-stack.json) · [完整严格旧快照](../bench/results/2026-12-01T19-36-16-terra-integration.json) | 继续迁移旧测试契约并保留实际行为覆盖；C7 完整输入估算已修订，[根 C/D 严格](../bench/results/2026-12-01T20-49-55-responses-input-complete.json)必过 11/11、计分 7/7，C4 p95 16.4ms。之前 C4 68.7ms 失败及不完整 C7 证据仍保留。本地整合索引已登记并提交；禁止恢复其他模型或降低阈值。 | 同一最终快照全量 check/test/build/bindings 和非 quick strict，以及两端真机。本次 main 合入是用户另行授权的开发检查点，不关闭本门禁。 |
+| ACCT-01 NOEXP 账户 | 设计已定，未开发；基线已实测 | 网关为 sub2api 定制版，现有用户接口与目标契约见 [ACCT-01](repair-plan.md#acct-01)。`/api/v1/client/*` 与桌面授权在网关仓库尚未实现。用已保存 Key 的 Web 流程已对真实网关实测：空状态、WS 回复、HTTP 回复、`max` 档、读文件续接、停止、无效 Key 的 NET-401 均通过；桌面原生记为未测。[Web 记录](../bench/results/integration-2026-12-02/acct-live-web.json) · [桌面未测记录](../bench/results/integration-2026-12-02/acct-live-desktop.json) · [台账](fix-ledger.md#acct-live-01) | 网关：授权（PKCE/设备码）、bootstrap、account。客户端：账户模块、钥匙串多密钥结构、设置页、余额与充值入口。 | 依赖网关接口上线；在此之前用手动保存的 Key 跑通现有流程，见 [ACCT-LIVE-01](fix-ledger.md#acct-live-01)。 |
 
 **执行顺序（用户最新决定）：** 先补齐未开发完的既定功能，与批准 UI/平台并行。根负责集成和浏览器修复；电脑操作线负责 M7；协议线先收口任务模型再核对 Git/SSH；身份线先 M9 再 M10；界面线沿既有 SQLite/chat store 补草稿。每批保留必要回归与复审，功能/UI/平台汇合后固定同一源码与构建进行最终验收。缺环境记未测，不能阻塞其他可开发项。
 
@@ -99,6 +100,19 @@
 | 配置与空态 | 在新隔离配置看未配置状态，在已有合法验收配置看保存来源及重启结果 | 缺凭据有可操作提示，实际使用的秘密后端与界面一致。证据中无密钥 |
 
 真实套接字协议入口见 [Responses 测试](../crates/net/src/responses/tests.rs)、[传输边界](../crates/net/src/responses/tests/transport.rs) 和[辅助调用基准](../bench/scenarios/r14.mjs)。旧 X1 的 Anthropic 流与旧 X2 的无密钥本机模型目录属于历史协议结果。当前 GW-01 通过要求本矩阵对应的证据。复用编号也须按新语义重新运行。
+
+<a id="acct-evidence"></a>
+
+#### ACCT-01 账户、Key 与额度
+
+| 场景 | 输入与观察 | 达标条件 |
+|---|---|---|
+| 登录与刷新 | 桌面与 Web/局域网分别经浏览器授权、TOTP、取消、拒绝；重启后刷新 | 只有一个钥匙串条目；token 不出现在浏览器 JS、日志、数据库；取消不留会话 |
+| 幂等建 Key | 同一设备连续登录、退出再登录、并发两次 bootstrap | 网关上该设备只有一把 Key；不同设备各一把 |
+| 内测额度 | 有资格新账户、已领取账户、无资格账户 | 只发一次，流水来源 `client-beta`；客户端显示网关实报余额 |
+| 余额与充值 | 发消息后刷新、打开 `/purchase` 完成或放弃 Stripe 付款 | 余额来自 `/client/account`；放弃付款余额不变；余额不足有充值入口 |
+
+自动化只连显式回环测试配置里的本地对端，它通过真实 HTTP 说 sub2api 协议；不写系统钥匙串。真实网关验收用网关的测试账户，凭据只经应用保存。
 
 <a id="ws-evidence"></a>
 
@@ -350,6 +364,11 @@ SIDE-01 的旧分叉入口复制祖先链和整份滚动摘要后跳转主聊天
 **后续批准（2026-12-02）：** 用户明确回复“批准设计稿”。批准文件及 SHA-256 已登记于[设计批准快照](../bench/results/integration-2026-12-02/ui-design-approval.json)，本条解除上述等待。按该版本的本地首页、左项目/中主任务/单一右工具区、右侧工具与侧聊上下布局和窄屏三视图继续；各自草稿和显式回传契约不变。设计页的示例仅用于评审，不进入产品数据。设置保存与安装确认同样遵循批准版本。界面线程负责布局呈现，平台线程负责更新设置候选，主集成唯一写入并整合。批准不代表真机验收完成，也不恢复旧协议或云功能。
 
 此前暂停只涉及未批准的 UI 工作。模型协议、消息和目录存储、运行取消、原生更新持久化与签名、平台工具及其隔离测试可继续；涉及界面接线的部分等待设计批准。当前实现和验证层次仍只记录于[交付表](integration-progress.md#current-status)。
+
+<a id="adr-011"></a>
+#### ADR-011 Web 壳取消口令解锁（含局域网）
+
+2026-12-02 用户先选择保留解锁关口、只改体验（UX-UNLOCK-01），随后明确要求“不需要，直接删除”，并在被告知开启 `--lan` 后同一局域网任何设备均可读写文件、执行命令、使用网关 Key 之后，选择“全部删除含局域网”。本决定替代 HTTP 壳以一次性令牌和会话口令换取会话的规则：服务端在没有有效 Cookie 时直接签发会话，删除口令、一次性令牌、`/api/auth/exchange`、失败限速和以口令作 Bearer 的读写入口。保留 HttpOnly 会话 Cookie、`X-Noexp-Csrf`、Host/Origin 白名单与本机回报令牌，它们阻止其他网站页面跨站操作本机服务，不再起身份验证作用。基准 D1 改为“无会话 Cookie 或 CSRF 的命令请求被拒绝”，D5 删除。M9-01 的设备配对与撤销仍是远程控制的身份来源，本决定不授予远程设备权限之外的新承诺。编号 [AUTH-OPEN-01](fix-ledger.md#auth-open-01)。
 
 <a id="adr-012"></a>
 #### ADR-012 kernel 合计 2,500 行上限，以模块化收敛

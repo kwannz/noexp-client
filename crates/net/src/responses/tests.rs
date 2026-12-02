@@ -1,5 +1,7 @@
 #[path = "tests/availability.rs"]
 mod availability;
+#[path = "tests/continuation.rs"]
+mod continuation;
 #[path="tests/transport.rs"]
 mod transport;
 #[path = "../../tests/http/mod.rs"]

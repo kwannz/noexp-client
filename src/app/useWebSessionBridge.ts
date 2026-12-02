@@ -13,20 +13,13 @@ import type {
 } from "@/core/bindings";
 import {
   buildFeedbackPrefill,
-  parseAppError,
   type ThreePartErrorView,
   type ReportContext,
 } from "@/core/errors";
 import { useLayoutStore } from "@/core/layoutStore";
 import { useRunStore } from "@/core/runStore";
 import { ipc, isTauriRuntime } from "@/core/transport";
-import {
-  exchangeWebAccessCode,
-  extractBootstrapTokenFromUrl,
-  subscribeTransportResync,
-  subscribeWebAuthRequired,
-  type AuthRequiredNotice,
-} from "@/core/transport/httpShell";
+import { subscribeTransportResync } from "@/core/transport/httpShell";
 import { refreshOpenChatTree } from "@/app/refreshChatTree";
 import { useChatStore } from "@/features/chat/store";
 import { useDiagnosticsStore } from "@/features/diagnostics/store";
@@ -34,45 +27,6 @@ import { useFeedbackStore } from "@/features/feedback/store";
 import { useWorkflowStore } from "@/features/workflows/store";
 import { useWorkspaceStore } from "@/features/workspace/store";
 import { logWarn } from "@/core/log";
-
-export interface HashUnlockParams {
-  href: string;
-  replaceUrl?: (cleanedUrl: string) => void;
-  exchangeCode?: (token: string) => Promise<string>;
-  onUnlocked: () => void;
-  onError: (notice: AuthRequiredNotice) => void;
-}
-
-/**
- * Handles secondary `#token=` / `#bootstrap_token=` unlocks triggered via `hashchange`
- * without requiring a full browser reload.
- */
-export async function processHashUnlockUrl({
-  href,
-  replaceUrl,
-  exchangeCode = exchangeWebAccessCode,
-  onUnlocked,
-  onError,
-}: HashUnlockParams): Promise<boolean> {
-  const { token, cleanedUrl } = extractBootstrapTokenFromUrl(href);
-  if (!token) return false;
-  if (cleanedUrl && replaceUrl) {
-    replaceUrl(cleanedUrl);
-  }
-  try {
-    await exchangeCode(token);
-    onUnlocked();
-    return true;
-  } catch (err) {
-    const parsed = parseAppError(err);
-    onError({
-      status: 401,
-      code: parsed.code === "UI-001" ? "SRV-401" : parsed.code,
-      reason: parsed.message,
-    });
-    return false;
-  }
-}
 
 export interface UseWebSessionBridgeOptions {
   activeConvIdRef: RefObject<string | null>;
@@ -85,22 +39,15 @@ export function useWebSessionBridge({
   setPendingApprovals,
   setSpaces,
 }: UseWebSessionBridgeOptions) {
-  const [webAuthNotice, setWebAuthNotice] = useState<AuthRequiredNotice | null>(
-    null,
-  );
   const [bootstrapNonce, setBootstrapNonce] = useState(0);
 
   const reloadSession = useCallback(() => {
-    setWebAuthNotice(null);
     setBootstrapNonce((n) => n + 1);
   }, []);
 
-  // Web shell auth-unlock, secondary #token= hashchange unlock, & SSE reconnect / system:lagged resync
+  // Web shell SSE reconnect / system:lagged resync (sessions are issued automatically, ADR-011)
   useEffect(() => {
     if (isTauriRuntime()) return;
-    const unsubAuth = subscribeWebAuthRequired((notice) => {
-      setWebAuthNotice(notice);
-    });
     const unsubResync = subscribeTransportResync(() => {
       const convId = activeConvIdRef.current;
       for (const id of Object.keys(useChatStore.getState().trees)) {
@@ -142,44 +89,10 @@ export function useWebSessionBridge({
         });
     });
 
-    const onHashChange = () => {
-      if (typeof window === "undefined") return;
-      void processHashUnlockUrl({
-        href: window.location.href,
-        replaceUrl: (cleaned) => {
-          window.history.replaceState(null, "", cleaned);
-        },
-        onUnlocked: reloadSession,
-        onError: (notice) => setWebAuthNotice(notice),
-      });
-    };
-    window.addEventListener("hashchange", onHashChange);
-
     return () => {
-      unsubAuth();
       unsubResync();
-      window.removeEventListener("hashchange", onHashChange);
     };
-  }, [
-    activeConvIdRef,
-    reloadSession,
-    setPendingApprovals,
-    setSpaces,
-  ]);
-
-  useEffect(() => {
-    if (isTauriRuntime() || !webAuthNotice || typeof window === "undefined") {
-      return;
-    }
-    void processHashUnlockUrl({
-      href: window.location.href,
-      replaceUrl: (cleaned) => {
-        window.history.replaceState(null, "", cleaned);
-      },
-      onUnlocked: reloadSession,
-      onError: (notice) => setWebAuthNotice(notice),
-    });
-  }, [reloadSession, webAuthNotice]);
+  }, [activeConvIdRef, setPendingApprovals, setSpaces]);
 
   const handleReportErrorView = useCallback(
     (view: ThreePartErrorView) => {
@@ -235,7 +148,6 @@ export function useWebSessionBridge({
   }, []);
 
   return {
-    webAuthNotice,
     bootstrapNonce,
     reloadSession,
     handleReportErrorView,

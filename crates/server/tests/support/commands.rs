@@ -1,6 +1,6 @@
 //! Exercise the server's authenticated command API over real loopback HTTP.
 use app::Command;
-use serde_json::{json, Value};
+use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 
@@ -114,17 +114,11 @@ pub async fn post_cmd(port: u16, headers: &[(&str, &str)], cmd: &Command) -> Htt
     request(port, "POST", "/api/command", headers, &body).await
 }
 
-pub async fn unlock(port: u16, token: &str) -> (String, String, String) {
+/// Opens a session the way the Web shell does: the server issues one without a code (ADR-011).
+pub async fn open_session(port: u16) -> (String, String, String) {
     let origin = format!("http://127.0.0.1:{port}");
-    let response = request(
-        port,
-        "POST",
-        "/api/auth/exchange",
-        &[("Origin", &origin)],
-        &json!({"token":token}).to_string(),
-    )
-    .await;
-    assert_eq!(response.status, 200, "exchange temporary bootstrap token");
+    let response = request(port, "GET", "/api/auth/session", &[("Origin", &origin)], "").await;
+    assert_eq!(response.status, 200, "issue a session");
     let session: Value = serde_json::from_str(&response.body).expect("session JSON");
     let csrf = session["csrfToken"]
         .as_str()

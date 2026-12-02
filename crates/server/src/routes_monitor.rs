@@ -272,7 +272,7 @@ pub async fn monitor_summary_handler(
     headers: HeaderMap,
     query_res: Result<Query<MonitorSummaryQuery>, QueryRejection>,
 ) -> Response {
-    if let Err(auth_err) = state.auth.verify_monitor_read(&headers) {
+    if let Err(auth_err) = state.auth.verify_session_and_csrf(&headers) {
         return auth_err.into_response();
     }
     let Query(query) = match query_res {

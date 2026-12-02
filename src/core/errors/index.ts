@@ -499,7 +499,7 @@ export function resolveErrorDisplay(
       summary: t("auth.sessionExpiredNote", {
         code: parsed.code || "SRV-401",
       }),
-      nextStep: t("auth.unlockSubtitle"),
+      nextStep: t("auth.sessionRenewHint"),
     };
   }
   if (parsed.class === "bug") {

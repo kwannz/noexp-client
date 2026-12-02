@@ -5,8 +5,8 @@
 //! 2. Ingest auth hardening: legacy static `X-Noexp-Reporter: rust-v1` returns `401`, while
 //!    per-process random `X-Noexp-Reporter-Token` succeeds (`200`) for non-browser calls and
 //!    is rejected (`401`) if combined with a browser `Origin` without session+CSRF.
-//! 3. `AuthManager` session cap eviction, TTL expiry, `POST /api/auth/logout` revocation,
-//!    and `access_code` rate limiting (`429 Too Many Requests`).
+//! 3. `AuthManager` session cap eviction, TTL expiry and `POST /api/auth/logout` revocation.
+//!    ADR-011: sessions are issued by `GET /api/auth/session` without any access code.
 
 use std::collections::HashMap;
 use std::fs;
@@ -113,28 +113,28 @@ async fn lan_dual_mode_allows_loopback_and_lan_host_while_rejecting_forged_host_
     let local_origin = format!("http://{local_host}");
     let local_resp = raw_http(
         port,
-        "POST",
-        "/api/auth/exchange",
+        "GET",
+        "/api/auth/session",
         &local_host,
         &[("Origin", &local_origin)],
-        Some(&json!({ "token": srv.access_code() }).to_string()),
+        None,
     )
     .await;
-    assert_eq!(local_resp.status, 200, "loopback unlock failed: {}", local_resp.body);
+    assert_eq!(local_resp.status, 200, "loopback session issue failed: {}", local_resp.body);
 
     // 2. Configured LAN Host + Origin ALSO works simultaneously
     let lan_host = format!("192.168.110.50:{port}");
     let lan_origin = format!("http://{lan_host}");
     let lan_resp = raw_http(
         port,
-        "POST",
-        "/api/auth/exchange",
+        "GET",
+        "/api/auth/session",
         &lan_host,
         &[("Origin", &lan_origin)],
-        Some(&json!({ "token": srv.access_code() }).to_string()),
+        None,
     )
     .await;
-    assert_eq!(lan_resp.status, 200, "LAN unlock failed: {}", lan_resp.body);
+    assert_eq!(lan_resp.status, 200, "LAN session issue failed: {}", lan_resp.body);
 
     // 3. Forged Host is rejected with 403
     let forged_host = raw_http(
@@ -151,11 +151,11 @@ async fn lan_dual_mode_allows_loopback_and_lan_host_while_rejecting_forged_host_
     // 4. Cross-site Origin is rejected with 403 even on allowed LAN Host
     let cross_origin = raw_http(
         port,
-        "POST",
-        "/api/auth/exchange",
+        "GET",
+        "/api/auth/session",
         &lan_host,
         &[("Origin", "http://evil.example")],
-        Some(&json!({ "token": srv.access_code() }).to_string()),
+        None,
     )
     .await;
     assert_eq!(cross_origin.status, 403);
@@ -164,29 +164,18 @@ async fn lan_dual_mode_allows_loopback_and_lan_host_while_rejecting_forged_host_
 }
 
 #[tokio::test]
-async fn reporter_token_logout_ttl_session_cap_and_rate_limit_work_end_to_end() {
+async fn reporter_token_logout_ttl_and_session_cap_work_end_to_end() {
     // Unit-level verification of session cap & TTL expiry
-    let (bounded_auth, _boot) = AuthManager::with_limits(
+    let bounded_auth = AuthManager::with_limits(
         Duration::from_millis(60),
         2,
-        5,
-        Duration::from_secs(60),
         "fixed-reporter-secret",
     );
-    let (s1, _) = bounded_auth
-        .exchange_bootstrap(bounded_auth.access_code())
-        .expect("lock")
-        .expect("s1");
+    let (s1, _) = bounded_auth.issue_session().expect("s1");
     std::thread::sleep(Duration::from_millis(5));
-    let (s2, _) = bounded_auth
-        .exchange_bootstrap(bounded_auth.access_code())
-        .expect("lock")
-        .expect("s2");
+    let (s2, _) = bounded_auth.issue_session().expect("s2");
     std::thread::sleep(Duration::from_millis(5));
-    let (s3, _) = bounded_auth
-        .exchange_bootstrap(bounded_auth.access_code())
-        .expect("lock")
-        .expect("s3");
+    let (s3, _) = bounded_auth.issue_session().expect("s3");
     assert_eq!(bounded_auth.active_session_count(), 2);
     assert!(
         bounded_auth.lookup_session_csrf(&s1).expect("s1").is_none(),
@@ -201,7 +190,7 @@ async fn reporter_token_logout_ttl_session_cap_and_rate_limit_work_end_to_end() 
         "session must expire after TTL"
     );
 
-    // End-to-end HTTP test for reporter token, logout, and rate limiting
+    // End-to-end HTTP test for reporter token and logout
     let dir = tempdir().expect("tempdir");
     let dist = dir.path().join("dist");
     fs::create_dir_all(&dist).expect("dist");
@@ -213,14 +202,12 @@ async fn reporter_token_logout_ttl_session_cap_and_rate_limit_work_end_to_end() 
         port: 0,
         ..ServerConfig::default()
     };
-    let (auth, bootstrap) = AuthManager::with_limits(
+    let auth = AuthManager::with_limits(
         Duration::from_secs(300),
         8,
-        3,
-        Duration::from_secs(60),
         "proc-random-reporter-token-0123456789abcdef",
     );
-    let srv = start_server_with_auth(ctx, cfg, auth, bootstrap, None)
+    let srv = start_server_with_auth(ctx, cfg, auth, None)
         .await
         .expect("start server");
     let port = srv.port();
@@ -287,16 +274,8 @@ async fn reporter_token_logout_ttl_session_cap_and_rate_limit_work_end_to_end() 
     .await;
     assert_eq!(browser_spoof.status, 401);
 
-    // 2. Unlock -> verify session -> POST /api/auth/logout -> old session rejected (401)
-    let ex = raw_http(
-        port,
-        "POST",
-        "/api/auth/exchange",
-        &host,
-        &[("Origin", &origin)],
-        Some(&json!({ "token": srv.access_code() }).to_string()),
-    )
-    .await;
+    // 2. Issued session -> POST /api/auth/logout -> the old cookie no longer authorizes commands
+    let ex = raw_http(port, "GET", "/api/auth/session", &host, &[("Origin", &origin)], None).await;
     assert_eq!(ex.status, 200);
     let cookie = ex
         .headers
@@ -331,38 +310,14 @@ async fn reporter_token_logout_ttl_session_cap_and_rate_limit_work_end_to_end() 
 
     let after_logout = raw_http(
         port,
-        "GET",
-        "/api/auth/session",
-        &host,
-        &[("Origin", &origin), ("Cookie", &cookie)],
-        None,
-    )
-    .await;
-    assert_eq!(after_logout.status, 401);
-
-    // 3. Rate limit on failed unlock attempts: 3 bad attempts -> 401, 4th -> 429 Too Many Requests
-    for _ in 0..3 {
-        let bad = raw_http(
-            port,
-            "POST",
-            "/api/auth/exchange",
-            &host,
-            &[("Origin", &origin)],
-            Some(&json!({ "token": "wrong-access-code" }).to_string()),
-        )
-        .await;
-        assert_eq!(bad.status, 401);
-    }
-    let limited = raw_http(
-        port,
         "POST",
-        "/api/auth/exchange",
+        "/api/command",
         &host,
-        &[("Origin", &origin)],
-        Some(&json!({ "token": srv.access_code() }).to_string()),
+        &[("Origin", &origin), ("Cookie", &cookie), ("X-Noexp-Csrf", &csrf)],
+        Some(r#"{"cmd":"list_models"}"#),
     )
     .await;
-    assert_eq!(limited.status, 429, "expected 429 Too Many Requests: {}", limited.body);
+    assert_eq!(after_logout.status, 401, "a revoked session cannot run commands");
 
     srv.shutdown().await.expect("shutdown");
 }

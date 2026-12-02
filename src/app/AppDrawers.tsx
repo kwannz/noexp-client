@@ -11,7 +11,6 @@ import { useLayoutStore } from "@/core/layoutStore";
 import type { ModelCatalogStatus } from "@/core/models";
 import type { ThemePreference, ThemePreset } from "@/core/theme";
 import type { GatewayTestResult } from "@/core/transport";
-import type { AuthRequiredNotice } from "@/core/transport/httpShell";
 import { DrawerBackdrop } from "@/ui/primitives";
 import { DiagnosticsHubDrawer } from "@/app/DiagnosticsHubDrawer";
 import { ErrorToast, type ToastMessage } from "@/app/ErrorToast";
@@ -26,7 +25,6 @@ import { RolesDrawer } from "@/features/roles/RolesDrawer";
 import { PluginsDrawer } from "@/features/plugins/PluginsDrawer";
 import { SkillsDrawer } from "@/features/skills/SkillsDrawer";
 import { DiffCheckpointDrawer } from "@/features/workspace/DiffCheckpointDrawer";
-import { WebUnlockScreen } from "@/features/auth/WebUnlockScreen";
 
 export interface AppDrawersProps {
   onCloseDrawer: () => void;
@@ -77,8 +75,6 @@ export interface AppDrawersProps {
   onInspectHotspot: (hotspot: ErrorHotspot) => void;
   onReportHotspot: (hotspot: ErrorHotspot) => void;
   onOpenFeedbackInbox: () => void;
-  webAuthNotice: AuthRequiredNotice | null;
-  onWebAuthUnlocked: (csrfToken: string) => void;
 }
 
 export function AppDrawers(props: AppDrawersProps) {
@@ -201,14 +197,8 @@ export function AppDrawers(props: AppDrawersProps) {
         conversationId={props.activeConvId}
       />
 
-      <WebUnlockScreen
-        open={props.webAuthNotice !== null}
-        notice={props.webAuthNotice}
-        onUnlocked={props.onWebAuthUnlocked}
-      />
-
       <ErrorToast
-        toast={props.webAuthNotice === null ? props.toast : null}
+        toast={props.toast}
         onDismiss={props.onDismissToast}
         onInspectRun={props.onInspectRun}
         onReportIssue={props.onReportErrorView}

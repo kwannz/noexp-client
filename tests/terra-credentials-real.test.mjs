@@ -20,7 +20,7 @@ test("settings describes a real file-backed gateway credential in all three loca
   const server = await startServer({ binary: serverBinary().path, dataDir: path.join(scratch, "data"), distDir: dist });
   t.after(() => server.stop());
   const client = new ShellClient(server.port);
-  await client.exchange(server.bootstrapToken);
+  await client.openSession();
   const original = await client.command("get_config");
   const marker = randomUUID();
   await client.command("save_config", { config: { ...original, apiKey: marker } });

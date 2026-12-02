@@ -163,8 +163,17 @@ const PRISM_SANDBOX_BRIDGE_SCRIPT = `<script data-prism-bridge="1">
   };
 
   window.addEventListener("error", function (ev) {
+    var el = ev && ev.target;
+    if (el && el !== window && (el.tagName === "SCRIPT" || el.tagName === "LINK")) {
+      post("console", { level: "error", message: "Resource failed to load: " + (el.src || el.href || el.tagName.toLowerCase()) });
+      return;
+    }
     var msg = ev && ev.error && ev.error.stack ? ev.error.stack : (ev && ev.message ? ev.message : "Runtime error");
     post("console", { level: "error", message: String(msg) });
+  }, true);
+
+  document.addEventListener("securitypolicyviolation", function (ev) {
+    post("console", { level: "error", message: "Blocked by the preview security policy (" + ev.effectiveDirective + "): " + (ev.blockedURI || "inline") });
   });
 
   window.addEventListener("unhandledrejection", function (ev) {

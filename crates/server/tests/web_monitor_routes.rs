@@ -85,7 +85,7 @@ fn extract_cookie_pair(set_cookie: &str) -> String {
 }
 
 #[tokio::test]
-async fn goal_p1_ipv6_origin_null_preview_access_code_unlock_and_spa_fallback() {
+async fn goal_p1_ipv6_origin_null_preview_issued_sessions_and_spa_fallback() {
     let tmp = tempdir().expect("tempdir");
     let dist_dir = tmp.path().join("dist");
     fs::create_dir_all(&dist_dir).expect("mkdir dist");
@@ -148,11 +148,11 @@ async fn goal_p1_ipv6_origin_null_preview_access_code_unlock_and_spa_fallback() 
 
     let api_null_origin = send_raw_http(
         port,
-        "POST",
-        "/api/auth/exchange",
+        "GET",
+        "/api/auth/session",
         Some(&ipv6_host),
         &[("Origin", "null")],
-        Some(&json!({ "token": srv.access_code() }).to_string()),
+        None,
     )
     .await;
     assert_eq!(api_null_origin.status, 403);
@@ -168,57 +168,16 @@ async fn goal_p1_ipv6_origin_null_preview_access_code_unlock_and_spa_fallback() 
     .await;
     assert_eq!(monitor_null_origin.status, 403);
 
-    // 4. Single-use bootstrap token succeeds once, then replay returns 401.
-    let boot_body = json!({ "token": srv.bootstrap_token() }).to_string();
-    let boot_ok = send_raw_http(
-        port,
-        "POST",
-        "/api/auth/exchange",
-        Some(&ipv6_host),
-        &[("Origin", &ipv6_origin)],
-        Some(&boot_body),
-    )
-    .await;
-    assert_eq!(boot_ok.status, 200);
-
-    let boot_replay = send_raw_http(
-        port,
-        "POST",
-        "/api/auth/exchange",
-        Some(&ipv6_host),
-        &[("Origin", &ipv6_origin)],
-        Some(&boot_body),
-    )
-    .await;
-    assert_eq!(boot_replay.status, 401);
-
-    // 5. Session-scoped manual unlock `access_code` works for unlocking multiple Web tabs!
-    let code_body = json!({ "token": srv.access_code() }).to_string();
-    let unlock1 = send_raw_http(
-        port,
-        "POST",
-        "/api/auth/exchange",
-        Some(&ipv6_host),
-        &[("Origin", &ipv6_origin)],
-        Some(&code_body),
-    )
-    .await;
+    // 4. ADR-011: every Web tab is issued its own session without a code.
+    let unlock1 = send_raw_http(port, "GET", "/api/auth/session", Some(&ipv6_host), &[("Origin", &ipv6_origin)], None).await;
     assert_eq!(unlock1.status, 200);
     let set_cookie = unlock1.headers.get("set-cookie").expect("set-cookie");
     assert!(set_cookie.contains("HttpOnly") && set_cookie.contains("SameSite=Strict"));
     let parsed1: Value = serde_json::from_str(&unlock1.body).expect("json");
     assert!(parsed1["csrfToken"].as_str().is_some_and(|s| !s.is_empty()));
-
-    let unlock2 = send_raw_http(
-        port,
-        "POST",
-        "/api/auth/exchange",
-        Some(&ipv6_host),
-        &[("Origin", &ipv6_origin)],
-        Some(&code_body),
-    )
-    .await;
+    let unlock2 = send_raw_http(port, "GET", "/api/auth/session", Some(&ipv6_host), &[("Origin", &ipv6_origin)], None).await;
     assert_eq!(unlock2.status, 200);
+    assert_ne!(unlock2.headers.get("set-cookie"), unlock1.headers.get("set-cookie"), "each tab gets its own session");
 
     srv.shutdown().await.expect("shutdown");
 }
@@ -240,11 +199,11 @@ async fn goal_p1_monitor_ingest_endpoints_csrf_protection_and_dashboard_aggregat
 
     let auth_resp = send_raw_http(
         port,
-        "POST",
-        "/api/auth/exchange",
+        "GET",
+        "/api/auth/session",
         Some(&host),
         &[("Origin", &origin)],
-        Some(&json!({ "token": srv.access_code() }).to_string()),
+        None,
     )
     .await;
     assert_eq!(auth_resp.status, 200);
@@ -403,14 +362,13 @@ async fn goal_p1_monitor_ingest_endpoints_csrf_protection_and_dashboard_aggregat
         reporter_ingest.body
     );
 
-    // 3. Query `GET /api/monitor/summary?windowHours=24` using Bearer access_code AND assert both hotspots!
-    let bearer_auth = format!("Bearer {}", srv.access_code());
+    // 3. Query `GET /api/monitor/summary?windowHours=24` with the session AND assert both hotspots!
     let summary_resp = send_raw_http(
         port,
         "GET",
         "/api/monitor/summary?windowHours=24",
         Some(&host),
-        &[("Authorization", &bearer_auth)],
+        &[("Cookie", &cookie), ("X-Noexp-Csrf", &csrf)],
         None,
     )
     .await;
@@ -453,11 +411,11 @@ async fn goal_p1_sse_events_emits_system_lagged_frame_on_broadcast_overflow() {
 
     let auth_resp = send_raw_http(
         port,
-        "POST",
-        "/api/auth/exchange",
+        "GET",
+        "/api/auth/session",
         Some(&host),
         &[("Origin", &origin)],
-        Some(&json!({ "token": srv.access_code() }).to_string()),
+        None,
     )
     .await;
     assert_eq!(auth_resp.status, 200);

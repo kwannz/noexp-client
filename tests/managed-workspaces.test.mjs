@@ -42,7 +42,7 @@ async function freshProfile(t) {
       extraEnv: { NOEXP_WORKSPACE_DOCUMENTS_DIR: documents, TZ: timeZone },
     });
     client = new ShellClient(server.port);
-    const session = await client.exchange(server.bootstrapToken);
+    const session = await client.openSession();
     assert.equal(session.status, 200);
     await client.openEvents();
     return client;

@@ -35,7 +35,7 @@ mod support;
 mod responses;
 #[path = "support/commands.rs"]
 mod shell;
-use shell::{post_cmd, unlock};
+use shell::{open_session, post_cmd};
 
 async fn wait_for_run_completed(
     port: u16,
@@ -138,7 +138,7 @@ async fn round3_phase1c_real_workspace_permissions_terminal_and_checkpoint_e2e()
         .await
         .expect("start HTTP shell");
     let port = srv.port();
-    let (origin, cookie, csrf) = unlock(port, srv.bootstrap_token()).await;
+    let (origin, cookie, csrf) = open_session(port).await;
     let auth_headers = [
         ("Origin", origin.as_str()),
         ("Cookie", cookie.as_str()),
@@ -499,7 +499,7 @@ async fn authenticated_http_folder_picker_and_escape_encoded_five_mib_save() {
     let server = start_server_with_context(ctx, profile.path().into(), 0, None)
         .await.expect("start isolated HTTP server");
     let port = server.port();
-    let (origin, cookie, csrf) = unlock(port, server.bootstrap_token()).await;
+    let (origin, cookie, csrf) = open_session(port).await;
     let auth = [("Cookie", cookie.as_str()), ("X-Noexp-Csrf", csrf.as_str()), ("Origin", origin.as_str())];
     let browse = Command::BrowseLocalDirectories { path: Some(profile.path().to_str().unwrap().to_owned()) };
     assert_eq!(post_cmd(port, &[("Origin", origin.as_str())], &browse).await.status,401);

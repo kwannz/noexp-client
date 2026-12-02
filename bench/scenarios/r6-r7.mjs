@@ -45,8 +45,8 @@ export async function runR6(ctx) {
     gateway.state.captureText = true;
     server = await startServer({ binary: ctx.binary, dataDir, distDir: ctx.distDir, gatewayPort: gateway.port });
     client = new ShellClient(server.port, server.testGatewayAddress);
-    const ex = await client.exchange(server.bootstrapToken);
-    if (ex.status !== 200) throw new Error(`auth exchange failed: HTTP ${ex.status}`);
+    const ex = await client.openSession();
+    if (ex.status !== 200) throw new Error(`session request failed: HTTP ${ex.status}`);
     await client.openEvents();
     await pointAtGateway(client, gateway.baseUrl);
     const cfg = await client.command("get_config");
@@ -341,8 +341,8 @@ export async function runR7(ctx) {
     gateway.on("R7_NO_USAGE", { chunks: ["r7-reply"], usage: false });
     server = await startServer({ binary: ctx.binary, dataDir, distDir: ctx.distDir, gatewayPort: gateway.port });
     client = new ShellClient(server.port, server.testGatewayAddress);
-    const ex = await client.exchange(server.bootstrapToken);
-    if (ex.status !== 200) throw new Error(`auth exchange failed: HTTP ${ex.status}`);
+    const ex = await client.openSession();
+    if (ex.status !== 200) throw new Error(`session request failed: HTTP ${ex.status}`);
     await client.openEvents();
     await pointAtGateway(client, gateway.baseUrl);
 
