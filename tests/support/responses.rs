@@ -12,6 +12,8 @@ pub struct Request {
     /// The JSON body, or `Value::Null` for a request without one.
     pub body: Value,
     pub has_bearer: bool,
+    /// The `Authorization` header value, when the request carried one.
+    pub authorization: Option<String>,
 }
 
 /// One queued HTTP answer.
@@ -31,7 +33,7 @@ fn default_directory() -> String {
 }
 
 /// Read one complete HTTP request from the next connection.
-async fn read(listener: &TcpListener) -> (TcpStream, Request) {
+pub async fn read(listener: &TcpListener) -> (TcpStream, Request) {
     let (socket, _) = listener.accept().await.expect("accept gateway connection");
     let mut reader = BufReader::new(socket);
     let mut line = String::new();
@@ -39,6 +41,7 @@ async fn read(listener: &TcpListener) -> (TcpStream, Request) {
     let request_line = line.trim_end().to_owned();
     let mut length = None;
     let mut has_bearer = false;
+    let mut authorization = None;
     loop {
         line.clear();
         assert_ne!(reader.read_line(&mut line).await.expect("HTTP header"), 0, "truncated HTTP headers");
@@ -51,6 +54,7 @@ async fn read(listener: &TcpListener) -> (TcpStream, Request) {
         }
         if name.eq_ignore_ascii_case("authorization") {
             has_bearer = value.trim_start().starts_with("Bearer ");
+            authorization = Some(value.trim().to_owned());
         }
     }
     let body = match length {
@@ -61,7 +65,7 @@ async fn read(listener: &TcpListener) -> (TcpStream, Request) {
         }
         None => Value::Null,
     };
-    (reader.into_inner(), Request { line: request_line, body, has_bearer })
+    (reader.into_inner(), Request { line: request_line, body, has_bearer, authorization })
 }
 
 /// Accept the next Responses request, answering model directory reads with the default model.

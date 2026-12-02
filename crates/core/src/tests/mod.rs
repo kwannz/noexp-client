@@ -1,7 +1,5 @@
 use std::sync::Arc;
 
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
 use drivers::{EgoLiteConfig, EgoLiteDriver, SystemSshExecutor};
 use kernel::{BrowserDriver, GlobalConfig, ModelClient, SshDriver, Store};
 use net::HttpModelClient;
@@ -93,72 +91,29 @@ pub(super) fn setup_runner_with_gateway(
     (dir, sqlite, runner)
 }
 
-pub(super) async fn read_http_request(socket: &mut tokio::net::TcpStream) -> String {
-    let mut buf = vec![0_u8; 65_536];
-    let mut total = 0;
-    loop {
-        let n = socket.read(&mut buf[total..]).await.expect("read req");
-        if n == 0 {
-            break;
-        }
-        total += n;
-        let text = String::from_utf8_lossy(&buf[..total]);
-        if let Some(header_end) = text.find("\r\n\r\n") {
-            let headers = &text[..header_end];
-            let content_len = headers
-                .lines()
-                .find_map(|l| {
-                    let lower = l.to_ascii_lowercase();
-                    lower
-                        .strip_prefix("content-length:")
-                        .and_then(|v| v.trim().parse::<usize>().ok())
-                })
-                .unwrap_or(0);
-            if total >= header_end + 4 + content_len {
-                break;
-            }
-        }
-        if total == buf.len() {
-            break;
-        }
-    }
-    String::from_utf8_lossy(&buf[..total]).to_string()
-}
-
-pub(crate) async fn write_model_directory(socket: &mut tokio::net::TcpStream, window: Option<u32>) {
+/// The gateway's model directory advertising Terra, optionally with a context window.
+pub(crate) fn terra_directory(window: Option<u32>) -> String {
     let mut row = serde_json::json!({"id":kernel::DEFAULT_MODEL_ID});
     if let Some(window) = window {
         row["context_window"] = window.into();
     }
-    let body = serde_json::json!({"data":[row]}).to_string();
-    let reply = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
-    socket.write_all(reply.as_bytes()).await.expect("directory reply");
+    responses::directory(serde_json::json!([row]))
 }
 
-async fn accept_generation(listener: &tokio::net::TcpListener) -> (tokio::net::TcpStream, String) {
-    loop {
-        let (mut socket, _) = listener.accept().await.expect("gateway connection");
-        let request = read_http_request(&mut socket).await;
-        if request.lines().next() == Some("GET /v1/models HTTP/1.1") {
-            write_model_directory(&mut socket, Some(128_000)).await;
-            continue;
-        }
-        assert_eq!(request.lines().next(), Some("POST /v1/responses HTTP/1.1"));
-        return (socket, request);
-    }
+/// Accept the next Responses generation, answering directory reads with a 128k Terra window.
+async fn accept_generation(listener: &tokio::net::TcpListener) -> (tokio::net::TcpStream, responses::Request) {
+    responses::accept_with(listener, &terra_directory(Some(128_000))).await
 }
 
 pub(crate) async fn loopback_model_spec() -> kernel::ModelSpec {
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.expect("listen for model directory request");
     let address = listener.local_addr().expect("bound directory address");
-    let peer = tokio::spawn(async move {
-        let (mut socket, _) = listener.accept().await.expect("directory connection");
-        let request = read_http_request(&mut socket).await;
-        assert_eq!(request.lines().next(), Some("GET /v1/models HTTP/1.1"));
-        write_model_directory(&mut socket, Some(128_000)).await;
-    });
+    let (requests, peer) = responses::queued(listener, vec![responses::Reply {
+        status: "200 OK", mime: "application/json", body: terra_directory(Some(128_000)),
+    }]);
     let client = HttpModelClient::for_loopback(address).expect("directory client");
     let model = client.model_spec(&GlobalConfig::default(), false).await.expect("advertised Terra");
     peer.await.expect("directory server");
+    assert_eq!(requests.lock().expect("directory request")[0].line, "GET /v1/models HTTP/1.1");
     model
 }

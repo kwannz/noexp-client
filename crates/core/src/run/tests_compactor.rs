@@ -10,7 +10,7 @@ use crate::context::maybe_compact_context;
 use crate::prompt::{compile_prompt_with_segments, PromptCompileInput};
 use crate::run::context_gather::{wait_for_post_turn_compaction, COMPACTING_STATUS_DETAIL};
 use crate::run::RunEngine;
-use crate::tests::{read_http_request, responses, setup_runner_with_gateway, write_model_directory};
+use crate::tests::{responses, setup_runner_with_gateway, terra_directory};
 
 #[derive(Default)]
 struct RecordingSink(Mutex<Vec<RunEvent>>);
@@ -47,11 +47,9 @@ impl CompactionCase {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("local model gateway");
         let (directory, store, runner) = setup_runner_with_gateway(listener.local_addr().expect("address"), 0, 0.0);
         let requests = tokio::spawn(async move {
-            let (mut socket, _) = listener.accept().await.expect("model directory");
-            let request = read_http_request(&mut socket).await;
-            assert_eq!(request.lines().next(), Some("GET /v1/models HTTP/1.1"));
-            write_model_directory(&mut socket, window).await;
-            drop(socket);
+            let (socket, request) = responses::read(&listener).await;
+            assert_eq!(request.line, "GET /v1/models HTTP/1.1");
+            responses::reply(socket, "200 OK", "application/json", &terra_directory(window)).await;
             let mut observed = Vec::new();
             for reply in replies {
                 let (status, mime, body) = match reply {

@@ -19,10 +19,7 @@ async fn responses_stream_preserves_usage_auto_title_reasoning_and_duration() {
 
     let server = tokio::spawn(async move {
         let (mut socket, req) = accept_generation(&listener).await;
-        assert!(req.contains("POST /v1/responses"));
-        assert!(req
-            .to_ascii_lowercase()
-            .contains("authorization: bearer sk-test-gateway-key"));
+        assert_eq!(req.authorization.as_deref(), Some("Bearer sk-test-gateway-key"));
 
         let headers = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n";
         socket.write_all(headers.as_bytes()).await.expect("write headers");
@@ -317,8 +314,7 @@ async fn retry_sends_the_selected_terra_effort_and_adds_a_sibling_answer() {
 
     let server = tokio::spawn(async move {
         let (mut socket, request) = accept_generation(&listener).await;
-        let (_, body) = request.split_once("\r\n\r\n").expect("HTTP request body");
-        let wire: serde_json::Value = serde_json::from_str(body).expect("Responses request");
+        let wire = request.body;
         assert_eq!(wire["model"], kernel::DEFAULT_MODEL_ID);
         assert_eq!(wire["reasoning"]["effort"], "xhigh");
         let sse = concat!(

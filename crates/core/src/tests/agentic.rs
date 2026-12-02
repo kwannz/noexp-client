@@ -20,14 +20,12 @@ async fn plain_responses_chat_omits_unavailable_tools() {
 
     let server = tokio::spawn(async move {
         let (mut socket, req) = accept_generation(&listener).await;
-        assert!(req.contains("POST /v1/responses"));
-        assert!(req
-            .to_ascii_lowercase()
-            .contains("authorization: bearer sk-test-gateway-key"));
+        assert_eq!(req.authorization.as_deref(), Some("Bearer sk-test-gateway-key"));
         // Idle chat (browser off, SSH disconnected, 0 offloaded refs) must NOT expose browser/SSH/fetch_ref tools.
-        assert!(!req.contains("\"ego_browser_run\""));
-        assert!(!req.contains("\"ssh_exec\""));
-        assert!(!req.contains("\"fetch_ref\""));
+        let body = req.body.to_string();
+        for hidden in ["ego_browser_run", "ssh_exec", "fetch_ref"] {
+            assert!(!body.contains(&format!("\"{hidden}\"")), "{hidden} offered to an idle chat");
+        }
 
         let sse = concat!(
             "data: {\"type\":\"response.output_text.delta\",\"output_index\":1,\"content_index\":0,\"delta\":\"Received a Responses reply.\"}\n\n",
