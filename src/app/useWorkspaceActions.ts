@@ -34,7 +34,7 @@ import type {
 } from "@/core/bindings";
 import { refreshOpenChatTree } from "@/app/refreshChatTree";
 import { useCompactionActions } from "@/app/useCompactionActions";
-import { parseCompactCommand, useCompactionStore } from "@/core/compaction";
+import { isCompactingByHand, parseCompactCommand, useCompactionStore } from "@/core/compaction";
 import { useConversationList } from "@/app/conversationList";
 import { groupState, resolveGroupMode, useGroupStore } from "@/features/chat/groupStore";
 import type { ArtifactPreview } from "@/core/artifacts";
@@ -486,8 +486,9 @@ export function useWorkspaceActions({
       }
       return;
     }
-    // A new turn would compact the same history again; an automatic compaction does not block.
-    if (owner && useCompactionStore.getState().inFlight[owner]?.reason === "manual") {
+    // The backend refuses a reply while compacting by hand (CTX-029); say so before writing it.
+    // An automatic compaction does not block.
+    if (owner && isCompactingByHand(useCompactionStore.getState(), owner)) {
       showToast(t("toast.compactionWaitBeforeSend"));
       return;
     }

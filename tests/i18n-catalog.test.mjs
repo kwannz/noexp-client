@@ -45,6 +45,9 @@ test.after(async () => {
 // CTX-UX-01 deleted budget.compactedToast and added the toast.compaction* outcome notices,
 // budget.compactionRunning.* and budget.compactionStop for the in-progress banner, and
 // error.compactionBusy* (CTX-025) and error.nothingToCompact* (CTX-026).
+// Its follow-up added budget.compactionRunning.overflowAfterRun and toast.compactionOverflowDone*
+// (an overflow after the run promises no resend and is not called "near its limit") and
+// error.replyWhileCompacting* (CTX-029, a reply refused while compacting by hand).
 test("[HOTSPOT-I18N-01] the split catalog keeps every key and every text the translator produced before the split", async () => {
   const snapshot = JSON.parse(
     await readFile(path.resolve("tests/data/i18n-catalog-snapshot.json"), "utf8"),

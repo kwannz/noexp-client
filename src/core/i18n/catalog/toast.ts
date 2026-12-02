@@ -141,6 +141,16 @@ export const toastCatalog = {
     zhCN: "上下文接近上限，已自动压缩较早的对话；可在“上下文占用”中恢复原文。",
     zhTW: "上下文接近上限，已自動壓縮較早的對話；可在「上下文佔用」中恢復原文。",
   },
+  "toast.compactionOverflowDone": {
+    en: "A request passed the context window, so earlier turns were summarized, saving {saved} tokens. Restore them under Context Usage.",
+    zhCN: "有请求超出了上下文窗口，已自动压缩较早的对话，省下 {saved} 个 token；可在“上下文占用”中恢复原文。",
+    zhTW: "有請求超出了上下文視窗，已自動壓縮較早的對話，省下 {saved} 個 token；可在「上下文佔用」中恢復原文。",
+  },
+  "toast.compactionOverflowDoneUnknown": {
+    en: "A request passed the context window, so earlier turns were summarized. Restore them under Context Usage.",
+    zhCN: "有请求超出了上下文窗口，已自动压缩较早的对话；可在“上下文占用”中恢复原文。",
+    zhTW: "有請求超出了上下文視窗，已自動壓縮較早的對話；可在「上下文佔用」中恢復原文。",
+  },
   "toast.compactionCancelled": {
     en: "Compaction stopped. Nothing was changed.",
     zhCN: "已停止压缩，对话没有改动。",

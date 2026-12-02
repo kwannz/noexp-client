@@ -375,7 +375,8 @@ impl RunEngine {
     /// button, CTX-UX-01, pi `AgentSession.compact`) and returns the refreshed
     /// `ConversationTreeView`. `compaction:start` and `compaction:end` go to `sink`. Refused with
     /// `CTX-025`, and no event, while a reply runs in the conversation (pi aborts the run first;
-    /// noexp leaves stopping it to the user) or another compaction of it is in flight.
+    /// noexp leaves stopping it to the user) or another compaction of it is in flight. While it
+    /// runs, no reply of the conversation starts (`CTX-029`).
     pub async fn compact_conversation_with_model(
         &self,
         conversation_id: &str,
@@ -390,20 +391,25 @@ impl RunEngine {
                 format!("This conversation cannot be compacted while {what}."),
             )
         };
-        if self.is_conversation_active(conversation_id) {
-            return Err(busy("a reply is running"));
-        }
-        let Some((_claim, mut cancel_rx)) =
-            claim_compaction(&self.compacting_conversations, conversation_id)
+        // Claimed before looking for a reply: a reply registers as active before it checks for
+        // this claim (`refuse_reply_while_compacting_by_hand`), so one of the two sees the other.
+        let Some((claim, mut cancel_rx)) =
+            claim_compaction(&self.compacting_conversations, conversation_id, true)
         else {
             return Err(busy("another compaction of it is running"));
         };
+        if self.is_conversation_active(conversation_id) {
+            drop(claim);
+            return Err(busy("a reply is running"));
+        }
+        let _claim = claim;
         let notice = CompactionNotice::start(
             self.store.as_ref(),
             sink,
             conversation_id,
             None,
             kernel::CompactionReason::Manual,
+            false,
         );
         let result = run_model_compaction(
             self.store.as_ref(),

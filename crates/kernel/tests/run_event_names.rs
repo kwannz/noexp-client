@@ -107,7 +107,7 @@ fn wire_samples() -> Vec<(&'static str, Value)> {
         ),
         (
             "compaction:start",
-            json!({"conversationId": "c1", "runId": null, "reason": "manual"}),
+            json!({"conversationId": "c1", "runId": null, "reason": "manual", "willRetry": false}),
         ),
         (
             "compaction:end",

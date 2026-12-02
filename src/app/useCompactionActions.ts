@@ -1,13 +1,9 @@
 import { useCallback, type SetStateAction } from "react";
 import type { ConversationTreeView } from "@/core/bindings";
+import { manualCompactionErrorToast } from "@/core/compaction";
 import { parseAppError, type ShowToast } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
 import { ipc } from "@/core/transport";
-
-/** `AppError::Cancelled`. */
-const CANCELLED_CODE = "RUN-499";
-/** Every message is among the ones compaction keeps. */
-const NOTHING_TO_COMPACT_CODE = "CTX-026";
 
 interface Params {
   setTreeView: (update: SetStateAction<ConversationTreeView | null>, conversationId?: string) => void;
@@ -35,13 +31,9 @@ export function useCompactionActions({ setTreeView, showToast }: Params) {
         showToast(t("toast.compactionDone", { tokens: view.budget.totalContextTokens.toLocaleString() }));
         return true;
       } catch (err) {
-        const { code } = parseAppError(err);
-        if (code === CANCELLED_CODE) {
-          showToast(t("toast.compactionCancelled"));
-          return true;
-        }
-        if (code === NOTHING_TO_COMPACT_CODE) {
-          showToast(t("toast.compactionNothing"));
+        const notice = manualCompactionErrorToast(parseAppError(err).code);
+        if (notice) {
+          showToast(t(notice));
           return true;
         }
         showToast(err, "error");

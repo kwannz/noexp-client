@@ -236,6 +236,11 @@ export const budgetCatalog = {
     zhCN: "请求超出了上下文窗口，正在压缩后重新发送…",
     zhTW: "請求超出了上下文視窗，正在壓縮後重新傳送…",
   },
+  "budget.compactionRunning.overflowAfterRun": {
+    en: "The last request passed the context window; compacting earlier turns…",
+    zhCN: "上一次请求超出了上下文窗口，正在压缩较早的对话…",
+    zhTW: "上一次請求超出了上下文視窗，正在壓縮較早的對話…",
+  },
   "budget.compactionStop": {
     en: "Stop compacting",
     zhCN: "停止压缩",

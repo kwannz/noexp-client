@@ -226,6 +226,16 @@ export const errorCatalog = {
     zhCN: "有回复或另一次压缩正在进行。等它结束或先停止它，再试一次。",
     zhTW: "有回覆或另一次壓縮正在進行。等它結束或先停止它，再試一次。",
   },
+  "error.replyWhileCompacting.summary": {
+    en: "The reply was not started because this conversation is being compacted.",
+    zhCN: "这段对话正在压缩，回复没有开始。",
+    zhTW: "這段對話正在壓縮，回覆沒有開始。",
+  },
+  "error.replyWhileCompacting.next": {
+    en: "Wait for the compaction to finish, or stop it, then send again.",
+    zhCN: "等压缩结束或先停止压缩，再发送一次。",
+    zhTW: "等壓縮結束或先停止壓縮，再傳送一次。",
+  },
   "error.nothingToCompact.summary": {
     en: "There is nothing to compact yet.",
     zhCN: "暂时没有可压缩的内容。",

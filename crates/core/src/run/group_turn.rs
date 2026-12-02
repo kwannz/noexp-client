@@ -10,6 +10,7 @@ use uuid::Uuid;
 use kernel::{AppResult, GroupBot, MessageNode, MessageRole, Store};
 
 use crate::prompt::templates::wrap_untrusted_block;
+use crate::run::compaction_notice::refuse_reply_while_compacting_by_hand;
 use crate::run::role_resolution::resolve_agent_role;
 use crate::run::runner::{PreparedRun, RunEngine};
 use crate::tools::registry::{self, ToolExecutor};
@@ -187,6 +188,7 @@ impl RunEngine {
         parent_id: &str,
         turn: BotTurn,
     ) -> AppResult<PreparedRun> {
+        refuse_reply_while_compacting_by_hand(&self.compacting_conversations, conversation_id)?;
         let node =
             self.store
                 .add_bot_reply(conversation_id, parent_id, &turn.bot, String::new())?;

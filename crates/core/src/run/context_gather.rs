@@ -324,6 +324,7 @@ pub(crate) async fn gather_pre_request_context(
                     &input.prepared.conversation_id,
                     Some(&input.prepared.run_id),
                     CompactionReason::Threshold,
+                    false,
                 );
                 let result = compact_context(
                     input.store,
@@ -341,7 +342,7 @@ pub(crate) async fn gather_pre_request_context(
                     &mut compact_cancel_rx,
                 )
                 .await;
-                notice.end_with_report(result.as_ref(), false);
+                notice.end_with_report(result.as_ref());
                 let report = result?;
                 segments.extend(report.segments_created.iter().cloned());
                 compaction_check_ms += PreRequestTimings::elapsed_ms(t0);
@@ -498,7 +499,7 @@ fn spawn_post_turn_compaction(job: PostTurnCompactionJob, reason: CompactionReas
     // One compaction per conversation outside a request; the claim carries its cancel signal
     // (`cancel_compaction`) and frees the slot when the task ends.
     let Some((claim, mut cancel_rx)) =
-        claim_compaction(&job.registry, &job.prepared.conversation_id)
+        claim_compaction(&job.registry, &job.prepared.conversation_id, false)
     else {
         return false;
     };
@@ -549,6 +550,7 @@ fn spawn_post_turn_compaction(job: PostTurnCompactionJob, reason: CompactionReas
             &job.prepared.conversation_id,
             Some(&job.prepared.run_id),
             reason,
+            false,
         );
         let outcome = async {
             let history = crate::context::RunHistory::for_active_path(
@@ -575,7 +577,7 @@ fn spawn_post_turn_compaction(job: PostTurnCompactionJob, reason: CompactionReas
             Ok::<_, kernel::AppError>((report, history.current))
         }
         .await;
-        notice.end_with_report(outcome.as_ref().map(|(report, _)| report), false);
+        notice.end_with_report(outcome.as_ref().map(|(report, _)| report));
 
         match outcome {
             Ok((report, current)) => {

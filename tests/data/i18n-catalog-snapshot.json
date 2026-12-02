@@ -1617,7 +1617,12 @@
   "toast.compactionCancelled": "Compaction stopped. Nothing was changed.",
   "toast.compactionNothing": "Nothing to compact yet: compaction always keeps the latest message.",
   "toast.compactionWaitForReply": "Wait for the reply to finish, or stop it, before compacting.",
-  "toast.compactionWaitBeforeSend": "The conversation is being compacted. Wait for it to finish, or stop it, before sending."
+  "toast.compactionWaitBeforeSend": "The conversation is being compacted. Wait for it to finish, or stop it, before sending.",
+  "budget.compactionRunning.overflowAfterRun": "The last request passed the context window; compacting earlier turns…",
+  "toast.compactionOverflowDone": "A request passed the context window, so earlier turns were summarized, saving {saved} tokens. Restore them under Context Usage.",
+  "toast.compactionOverflowDoneUnknown": "A request passed the context window, so earlier turns were summarized. Restore them under Context Usage.",
+  "error.replyWhileCompacting.summary": "The reply was not started because this conversation is being compacted.",
+  "error.replyWhileCompacting.next": "Wait for the compaction to finish, or stop it, then send again."
  },
  "zh-CN": {
   "app.title": "noexp",
@@ -3237,7 +3242,12 @@
   "toast.compactionCancelled": "已停止压缩，对话没有改动。",
   "toast.compactionNothing": "暂时没有可压缩的内容：压缩总会保留最新一条消息。",
   "toast.compactionWaitForReply": "请等回复结束或先停止回复，再压缩。",
-  "toast.compactionWaitBeforeSend": "正在压缩对话。请等压缩结束或先停止压缩，再发送。"
+  "toast.compactionWaitBeforeSend": "正在压缩对话。请等压缩结束或先停止压缩，再发送。",
+  "budget.compactionRunning.overflowAfterRun": "上一次请求超出了上下文窗口，正在压缩较早的对话…",
+  "toast.compactionOverflowDone": "有请求超出了上下文窗口，已自动压缩较早的对话，省下 {saved} 个 token；可在“上下文占用”中恢复原文。",
+  "toast.compactionOverflowDoneUnknown": "有请求超出了上下文窗口，已自动压缩较早的对话；可在“上下文占用”中恢复原文。",
+  "error.replyWhileCompacting.summary": "这段对话正在压缩，回复没有开始。",
+  "error.replyWhileCompacting.next": "等压缩结束或先停止压缩，再发送一次。"
  },
  "zh-TW": {
   "app.title": "noexp",
@@ -4857,6 +4867,11 @@
   "toast.compactionCancelled": "已停止壓縮，對話沒有變動。",
   "toast.compactionNothing": "暫時沒有可壓縮的內容：壓縮總會保留最新一則訊息。",
   "toast.compactionWaitForReply": "請等回覆結束或先停止回覆，再壓縮。",
-  "toast.compactionWaitBeforeSend": "正在壓縮對話。請等壓縮結束或先停止壓縮，再傳送。"
+  "toast.compactionWaitBeforeSend": "正在壓縮對話。請等壓縮結束或先停止壓縮，再傳送。",
+  "budget.compactionRunning.overflowAfterRun": "上一次請求超出了上下文視窗，正在壓縮較早的對話…",
+  "toast.compactionOverflowDone": "有請求超出了上下文視窗，已自動壓縮較早的對話，省下 {saved} 個 token；可在「上下文佔用」中恢復原文。",
+  "toast.compactionOverflowDoneUnknown": "有請求超出了上下文視窗，已自動壓縮較早的對話；可在「上下文佔用」中恢復原文。",
+  "error.replyWhileCompacting.summary": "這段對話正在壓縮，回覆沒有開始。",
+  "error.replyWhileCompacting.next": "等壓縮結束或先停止壓縮，再傳送一次。"
  }
 }

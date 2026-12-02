@@ -61,11 +61,18 @@ impl RecordingSink {
                 RunEvent::CompactionStart(start) => {
                     assert!(open.is_none(), "one compaction at a time");
                     assert!(start.run_id.is_some(), "a run's compaction names the run");
-                    open = Some((start.reason, start.run_id.clone()));
+                    open = Some((start.reason, start.run_id.clone(), start.will_retry));
                 }
                 RunEvent::CompactionEnd(end) => {
-                    let (reason, run_id) = open.take().expect("end follows its start");
+                    let (reason, run_id, announced_retry) =
+                        open.take().expect("end follows its start");
                     assert_eq!((end.reason, end.run_id.clone()), (reason, run_id));
+                    if end.outcome == kernel::CompactionOutcome::Compacted {
+                        assert_eq!(
+                            announced_retry, end.will_retry,
+                            "the start says whether the request is sent again"
+                        );
+                    }
                     ended.push((
                         end.reason,
                         end.outcome,

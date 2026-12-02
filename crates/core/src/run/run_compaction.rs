@@ -68,6 +68,7 @@ impl RunEngine {
             &prepared.conversation_id,
             Some(&prepared.run_id),
             reason,
+            reason == CompactionReason::Overflow,
         );
         let result = compact_context(
             self.store.as_ref(),
@@ -85,7 +86,7 @@ impl RunEngine {
             &mut cancel_rx,
         )
         .await;
-        notice.end_with_report(result.as_ref(), reason == CompactionReason::Overflow);
+        notice.end_with_report(result.as_ref());
         let report = result?;
         if report.cancelled {
             return Ok(RunCompaction::Cancelled);

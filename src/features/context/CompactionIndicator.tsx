@@ -1,6 +1,6 @@
 import { Archive, Square } from "lucide-react";
 import type { CompactionStartPayload } from "@/core/bindings";
-import { isCancellableCompaction, selectCompaction, useCompactionStore } from "@/core/compaction";
+import { isCancellableCompaction, selectCompactions, useCompactionStore } from "@/core/compaction";
 import { useI18n } from "@/core/i18n";
 import { Button } from "@/ui/primitives";
 
@@ -25,7 +25,9 @@ function CompactionBanner({ compaction, onStop }: CompactionBannerProps) {
         {compaction.reason === "manual"
           ? t("budget.compactionRunning.manual")
           : compaction.reason === "overflow"
-            ? t("budget.compactionRunning.overflow")
+            ? compaction.willRetry
+              ? t("budget.compactionRunning.overflow")
+              : t("budget.compactionRunning.overflowAfterRun")
             : t("budget.compactionRunning.threshold")}
       </span>
       {onStop && (
@@ -38,7 +40,10 @@ function CompactionBanner({ compaction, onStop }: CompactionBannerProps) {
   );
 }
 
-/** Shows the banner while `conversationId` is being compacted, from the compaction events. */
+/**
+ * Shows the banner while `conversationId` is being compacted, from the compaction events: the
+ * latest compaction's reason, and the stop control while any of them can be stopped on its own.
+ */
 export function CompactionIndicator({
   conversationId,
   activeRunId,
@@ -48,14 +53,15 @@ export function CompactionIndicator({
   activeRunId: string | null;
   onStop: (conversationId: string) => void;
 }) {
-  const compaction = useCompactionStore(selectCompaction(conversationId));
-  if (!compaction) return null;
+  const running = useCompactionStore(selectCompactions(conversationId));
+  const latest = running[running.length - 1];
+  if (!latest) return null;
   return (
     <CompactionBanner
-      compaction={compaction}
+      compaction={latest}
       onStop={
-        isCancellableCompaction(compaction, activeRunId)
-          ? () => onStop(compaction.conversationId)
+        running.some((compaction) => isCancellableCompaction(compaction, activeRunId))
+          ? () => onStop(latest.conversationId)
           : undefined
       }
     />

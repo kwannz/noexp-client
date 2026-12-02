@@ -27,6 +27,7 @@ fn resolve_effective_reasoning(
 }
 
 use crate::prompt::text_gen::is_placeholder_title;
+use crate::run::compaction_notice::refuse_reply_while_compacting_by_hand;
 use crate::run::protocol_helpers::derive_conversation_title;
 use crate::run::runner::{PreparedRun, RunEngine};
 
@@ -99,6 +100,10 @@ impl RunEngine {
                 "Message content or attachments must be provided".to_string(),
             ));
         }
+        refuse_reply_while_compacting_by_hand(
+            &self.compacting_conversations,
+            &req.conversation_id,
+        )?;
 
         let conv = self.store.get_conversation(&req.conversation_id)?;
         let resolved_model = req
@@ -239,6 +244,10 @@ impl RunEngine {
         &self,
         req: &RetryMessageRequest,
     ) -> AppResult<(RunStartedResponse, PreparedRun)> {
+        refuse_reply_while_compacting_by_hand(
+            &self.compacting_conversations,
+            &req.conversation_id,
+        )?;
         let model_clean = req.model.trim();
         self.store.require_offered_model(model_clean)?;
 

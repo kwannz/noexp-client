@@ -7,6 +7,7 @@
  */
 import { create } from "zustand";
 import type { CompactionEndPayload, CompactionStartPayload } from "@/core/bindings";
+import type { TranslationKey } from "@/core/i18n";
 
 /** `/compact` alone, or `/compact <instructions>` (pi: `text.slice(9).trim()`); `null` for any other text. */
 export function parseCompactCommand(text: string): { instructions: string | null } | null {
@@ -19,28 +20,55 @@ export function parseCompactCommand(text: string): { instructions: string | null
 }
 
 interface CompactionStore {
-  /** The compaction running in each conversation, as its start event announced it. */
-  inFlight: Record<string, CompactionStartPayload>;
+  /**
+   * The compactions running in each conversation, oldest first, as their start events announced
+   * them. More than one can run at once: the one after a run keeps going while the next run
+   * compacts before its request.
+   */
+  inFlight: Record<string, CompactionStartPayload[]>;
   start: (event: CompactionStartPayload) => void;
+  /** Removes the oldest running compaction with the end's run and reason; others stay. */
   end: (event: CompactionEndPayload) => void;
 }
 
+const NONE: CompactionStartPayload[] = [];
+
 export const useCompactionStore = create<CompactionStore>((set) => ({
   inFlight: {},
-  start: (event) => set((state) => ({ inFlight: { ...state.inFlight, [event.conversationId]: event } })),
+  start: (event) =>
+    set((state) => ({
+      inFlight: {
+        ...state.inFlight,
+        [event.conversationId]: [...(state.inFlight[event.conversationId] ?? NONE), event],
+      },
+    })),
   end: (event) =>
     set((state) => {
-      if (!state.inFlight[event.conversationId]) return state;
+      const running = state.inFlight[event.conversationId] ?? NONE;
+      const index = running.findIndex(
+        (start) => (start.runId ?? null) === (event.runId ?? null) && start.reason === event.reason,
+      );
+      if (index < 0) return state;
+      const rest = running.filter((_, i) => i !== index);
       const next = { ...state.inFlight };
-      delete next[event.conversationId];
+      if (rest.length > 0) next[event.conversationId] = rest;
+      else delete next[event.conversationId];
       return { inFlight: next };
     }),
 }));
 
-/** The compaction running in `conversationId`, if any. */
-export function selectCompaction(conversationId: string | null) {
-  return (state: CompactionStore): CompactionStartPayload | null =>
-    (conversationId ? state.inFlight[conversationId] : undefined) ?? null;
+/** The compactions running in `conversationId`, oldest first. */
+export function selectCompactions(conversationId: string | null) {
+  return (state: CompactionStore): CompactionStartPayload[] =>
+    (conversationId ? state.inFlight[conversationId] : undefined) ?? NONE;
+}
+
+/** Whether `conversationId` is being compacted by hand; the backend refuses a reply meanwhile (CTX-029). */
+export function isCompactingByHand(
+  state: Pick<CompactionStore, "inFlight">,
+  conversationId: string,
+): boolean {
+  return (state.inFlight[conversationId] ?? NONE).some((start) => start.reason === "manual");
 }
 
 /**
@@ -53,4 +81,53 @@ export function isCancellableCompaction(
 ): boolean {
   if (!compaction) return false;
   return compaction.reason === "manual" || !compaction.runId || compaction.runId !== activeRunId;
+}
+
+/** `AppError::Cancelled`. */
+const CANCELLED_CODE = "RUN-499";
+/** Every message is among the ones compaction keeps. */
+const NOTHING_TO_COMPACT_CODE = "CTX-026";
+
+/**
+ * The notice for a compaction by hand that ended with error `code`: stopped and nothing to compact
+ * are outcomes, not errors; `null` sends the error to the error toast.
+ */
+export function manualCompactionErrorToast(
+  code: string,
+): "toast.compactionCancelled" | "toast.compactionNothing" | null {
+  if (code === CANCELLED_CODE) return "toast.compactionCancelled";
+  if (code === NOTHING_TO_COMPACT_CODE) return "toast.compactionNothing";
+  return null;
+}
+
+export interface CompactionEndEffects {
+  toast: { key: TranslationKey; params?: Record<string, string> } | null;
+  /** Read the tree again: its budget and segments changed and no streaming reply will. */
+  resync: boolean;
+}
+
+/**
+ * What `compaction:end` of an automatic compaction shows. `runStreaming`: its run is the reply
+ * still streaming in the conversation. Compacting by hand reports where it was asked for, and
+ * automatic failures already arrive as run notices.
+ */
+export function automaticCompactionEndEffects(
+  event: CompactionEndPayload,
+  runStreaming: boolean,
+): CompactionEndEffects {
+  if (event.reason === "manual") return { toast: null, resync: false };
+  if (event.outcome === "cancelled") {
+    // Stopping the compaction after a reply; stopping a running reply is reported by the run.
+    return { toast: runStreaming ? null : { key: "toast.compactionCancelled" }, resync: false };
+  }
+  if (event.outcome !== "compacted") return { toast: null, resync: false };
+  const overflow = event.reason === "overflow";
+  if (event.savedTokens == null) {
+    const key: TranslationKey = overflow
+      ? "toast.compactionOverflowDoneUnknown"
+      : "toast.compactionAutoDoneUnknown";
+    return { toast: { key }, resync: !runStreaming };
+  }
+  const key: TranslationKey = overflow ? "toast.compactionOverflowDone" : "toast.compactionAutoDone";
+  return { toast: { key, params: { saved: event.savedTokens.toLocaleString() } }, resync: !runStreaming };
 }

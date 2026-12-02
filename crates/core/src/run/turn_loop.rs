@@ -12,6 +12,7 @@ use crate::context::{history_before_reply, RunHistory, UnsentRunItems};
 use crate::prompt::compiler::{compile_prompt_with_base_system, compile_side_reference};
 use crate::run::agent_loop::{AgentLoop, PromptSources};
 use crate::run::browser_lifecycle::resume_handed_off_browser_if_needed;
+use crate::run::compaction_notice::refuse_reply_while_compacting_by_hand;
 use crate::run::context_gather::{
     gather_pre_request_context, GatherContextInput, PreRequestTimeouts,
 };
@@ -47,6 +48,14 @@ impl RunEngine {
                 tracked_sink.clone(),
             )
         });
+        // Registered first, then checked: a compaction by hand that claimed its slot after this
+        // run was prepared finds no active reply, so the run must see the claim (CTX-UX-01).
+        if prepared.is_root_run() {
+            refuse_reply_while_compacting_by_hand(
+                &self.compacting_conversations,
+                &prepared.conversation_id,
+            )?;
+        }
         let sink: Arc<dyn EventSink> = tracked_sink.clone();
         let t_pre_start = Instant::now();
         let mut timings = PreRequestTimings {

@@ -647,6 +647,12 @@ export function resolveErrorDisplay(
       nextStep: t("error.compactionBusy.next"),
     };
   }
+  if (code === "CTX-029") {
+    return {
+      summary: t("error.replyWhileCompacting.summary"),
+      nextStep: t("error.replyWhileCompacting.next"),
+    };
+  }
   if (code === "CTX-026") {
     return {
       summary: t("error.nothingToCompact.summary"),

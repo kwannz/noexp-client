@@ -211,6 +211,9 @@ pub struct CompactionStartPayload {
     #[ts(optional = nullable)]
     pub run_id: Option<String>,
     pub reason: CompactionReason,
+    /// When it compacts, the run sends its refused request again (overflow recovery); false
+    /// for every other compaction, including the one after a run that overflowed silently.
+    pub will_retry: bool,
 }
 
 /// The compaction announced by the matching `compaction:start` ended.

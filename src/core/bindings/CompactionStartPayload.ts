@@ -5,4 +5,9 @@ import type { CompactionReason } from "./CompactionReason";
  * A compaction of `conversation_id` started; `run_id` is set when a run compacts its own
  * context (before a request, after a tool batch, after an overflow, or after the run).
  */
-export type CompactionStartPayload = { conversationId: string, runId?: string | null, reason: CompactionReason, };
+export type CompactionStartPayload = { conversationId: string, runId?: string | null, reason: CompactionReason, 
+/**
+ * When it compacts, the run sends its refused request again (overflow recovery); false
+ * for every other compaction, including the one after a run that overflowed silently.
+ */
+willRetry: boolean, };

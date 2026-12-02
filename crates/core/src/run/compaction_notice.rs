@@ -24,6 +24,8 @@ pub(crate) struct InFlightCompaction {
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) notify: Arc<Notify>,
     cancel: watch::Sender<bool>,
+    /// Compacting by hand: no reply of the conversation may start meanwhile.
+    by_hand: bool,
 }
 
 /// One compaction per conversation outside a request (by hand or after the run).
@@ -52,10 +54,12 @@ impl Drop for CompactionClaim {
 }
 
 /// Takes the conversation's slot with a fresh cancel signal; `None` while another compaction
-/// of the conversation holds it.
+/// of the conversation holds it. `by_hand` marks a compaction by hand, during which
+/// `refuse_reply_while_compacting_by_hand` refuses the conversation's replies.
 pub(crate) fn claim_compaction(
     registry: &CompactionInFlightRegistry,
     conversation_id: &str,
+    by_hand: bool,
 ) -> Option<(CompactionClaim, watch::Receiver<bool>)> {
     let mut guard = lock(registry);
     if guard.contains_key(conversation_id) {
@@ -68,6 +72,7 @@ pub(crate) fn claim_compaction(
         InFlightCompaction {
             notify: Arc::clone(&notify),
             cancel,
+            by_hand,
         },
     );
     Some((
@@ -77,6 +82,30 @@ pub(crate) fn claim_compaction(
             notify,
         },
         cancel_rx,
+    ))
+}
+
+/// Refuses a reply of `conversation_id` with `CTX-029` while it is compacted by hand (pi queues
+/// input while `isCompacting`; `compact()` aborts the run first), so the reply's own compaction
+/// cannot summarise the same history at the same time. Checked before a reply writes its
+/// messages, and again once its run is registered as active: the compaction by hand claims its
+/// slot before it looks for an active run, so of a reply and a compaction starting together at
+/// least one sees the other.
+pub(crate) fn refuse_reply_while_compacting_by_hand(
+    registry: &CompactionInFlightRegistry,
+    conversation_id: &str,
+) -> Result<(), AppError> {
+    if !lock(registry)
+        .get(conversation_id)
+        .is_some_and(|in_flight| in_flight.by_hand)
+    {
+        return Ok(());
+    }
+    tracing::info!(code = "CTX-029", conversation_id = %conversation_id, "Reply refused while compacting by hand");
+    Err(AppError::coded(
+        "CTX-029",
+        kernel::ErrorClass::UserFixable,
+        "This conversation is being compacted. Wait for the compaction to finish, or stop it, then send again.",
     ))
 }
 
@@ -108,6 +137,7 @@ pub(crate) struct CompactionNotice<'a> {
     conversation_id: &'a str,
     run_id: Option<&'a str>,
     reason: CompactionReason,
+    retries_if_compacted: bool,
     before: Option<u32>,
 }
 
@@ -118,6 +148,7 @@ impl<'a> CompactionNotice<'a> {
         conversation_id: &'a str,
         run_id: Option<&'a str>,
         reason: CompactionReason,
+        retries_if_compacted: bool,
     ) -> Self {
         let notice = Self {
             store,
@@ -125,6 +156,7 @@ impl<'a> CompactionNotice<'a> {
             conversation_id,
             run_id,
             reason,
+            retries_if_compacted,
             before: None,
         };
         let before = notice.stored_context();
@@ -132,6 +164,7 @@ impl<'a> CompactionNotice<'a> {
             conversation_id: conversation_id.to_string(),
             run_id: run_id.map(str::to_string),
             reason,
+            will_retry: retries_if_compacted,
         }));
         Self { before, ..notice }
     }
@@ -193,24 +226,15 @@ impl<'a> CompactionNotice<'a> {
         self.end(outcome, false, code, message);
     }
 
-    /// Ends after an automatic compaction; `will_retry_if_compacted` is the overflow recovery's
-    /// retry.
-    pub(crate) fn end_with_report(
-        self,
-        result: Result<&CompactionReport, &AppError>,
-        will_retry_if_compacted: bool,
-    ) {
+    /// Ends after an automatic compaction; a compacted end resends when the start said so.
+    pub(crate) fn end_with_report(self, result: Result<&CompactionReport, &AppError>) {
         let report = match result {
             Ok(report) => report,
             Err(err) => return self.end_with_error(err),
         };
         if !report.segments_created.is_empty() {
-            self.end(
-                CompactionOutcome::Compacted,
-                will_retry_if_compacted,
-                None,
-                None,
-            );
+            let will_retry = self.retries_if_compacted;
+            self.end(CompactionOutcome::Compacted, will_retry, None, None);
         } else if report.cancelled {
             self.end(CompactionOutcome::Cancelled, false, None, None);
         } else if report.nothing_to_compact {

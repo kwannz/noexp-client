@@ -265,3 +265,120 @@ async fn cancelling_stops_the_summary_request_and_a_second_compaction_is_refused
         "nothing left to cancel once it ended"
     );
 }
+
+/// Starts a compaction by hand whose summary request the loopback peer reads and never answers,
+/// and returns once that request arrived (the compaction holds the conversation's slot).
+async fn hold_manual_compaction(
+    runner: &Arc<crate::run::RunEngine>,
+    conv: &str,
+    listener: TcpListener,
+) -> (
+    tokio::task::JoinHandle<kernel::AppResult<kernel::ConversationTreeView>>,
+    tokio::task::JoinHandle<()>,
+) {
+    let (accepted_tx, accepted_rx) = tokio::sync::oneshot::channel();
+    let peer = tokio::spawn(async move {
+        let (socket, request) = responses::accept(&listener).await;
+        accepted_tx.send(request.body).expect("report request");
+        tokio::time::sleep(Duration::from_secs(30)).await;
+        drop(socket);
+    });
+    let task = {
+        let (runner, conv) = (Arc::clone(runner), conv.to_string());
+        tokio::spawn(async move {
+            runner
+                .compact_conversation_with_model(&conv, None, &|_: RunEvent| {})
+                .await
+        })
+    };
+    tokio::time::timeout(Duration::from_secs(5), accepted_rx)
+        .await
+        .expect("summary request sent")
+        .expect("request body");
+    (task, peer)
+}
+
+#[tokio::test]
+async fn no_reply_starts_while_compacting_by_hand_and_one_starts_once_it_ends() {
+    let listener = TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .expect("loopback gateway");
+    let address = listener.local_addr().expect("gateway address");
+    let (_dir, store, runner) = super::setup_runner_with_gateway(address, 1, 10.0);
+    let runner = Arc::new(runner);
+    let conv = three_turns(&store);
+    let reply = store
+        .get_active_path(&conv)
+        .expect("path")
+        .into_iter()
+        .find(|node| node.role == MessageRole::Assistant)
+        .expect("assistant reply")
+        .id;
+    let (task, peer) = hold_manual_compaction(&runner, &conv, listener).await;
+    let nodes_before = store.get_tree_view(&conv).expect("tree").nodes.len();
+
+    let send = runner
+        .prepare_send_message(&super::message_request(&conv, "Add an index"))
+        .expect_err("a send waits for the compaction by hand");
+    assert_eq!(send.code(), "CTX-029", "{send}");
+    let retry = runner
+        .prepare_retry_message(&kernel::RetryMessageRequest {
+            conversation_id: conv.clone(),
+            target_assistant_id: reply,
+            model: kernel::DEFAULT_MODEL_ID.into(),
+            enable_thinking: false,
+            enable_browser: false,
+            reasoning_effort: None,
+        })
+        .expect_err("a retry waits for the compaction by hand");
+    assert_eq!(retry.code(), "CTX-029", "{retry}");
+    assert_eq!(
+        store.get_tree_view(&conv).expect("tree").nodes.len(),
+        nodes_before,
+        "a refused start writes no message"
+    );
+
+    assert!(runner.cancel_compaction(&conv));
+    tokio::time::timeout(Duration::from_secs(5), task)
+        .await
+        .expect("compaction ends")
+        .expect("compaction task")
+        .expect_err("cancelled");
+    peer.abort();
+    runner
+        .prepare_send_message(&super::message_request(&conv, "Add an index"))
+        .expect("a send starts once the compaction ended");
+}
+
+#[tokio::test]
+async fn a_reply_prepared_before_a_compaction_by_hand_claimed_fails_without_a_request() {
+    let listener = TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .expect("loopback gateway");
+    let address = listener.local_addr().expect("gateway address");
+    let (_dir, store, runner) = super::setup_runner_with_gateway(address, 1, 10.0);
+    let runner = Arc::new(runner);
+    let conv = three_turns(&store);
+    // Prepared (its messages written) but not yet running: the compaction does not see it yet.
+    let (_started, prepared) = runner
+        .prepare_send_message(&super::message_request(&conv, "Add an index"))
+        .expect("prepared before the compaction");
+    let (task, peer) = hold_manual_compaction(&runner, &conv, listener).await;
+
+    let err = tokio::time::timeout(
+        Duration::from_secs(5),
+        runner.execute_run(prepared, Arc::new(|_: RunEvent| {})),
+    )
+    .await
+    .expect("the run stops instead of sending a request beside the compaction")
+    .expect_err("refused while compacting by hand");
+    assert_eq!(err.code(), "CTX-029", "{err}");
+
+    assert!(runner.cancel_compaction(&conv));
+    tokio::time::timeout(Duration::from_secs(5), task)
+        .await
+        .expect("compaction ends")
+        .expect("compaction task")
+        .expect_err("cancelled");
+    peer.abort();
+}
