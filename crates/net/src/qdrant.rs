@@ -15,6 +15,8 @@ use kernel::{
 
 const QDRANT_TIMEOUT: Duration = Duration::from_secs(20);
 const DEFAULT_ROOM: &str = "general";
+/// Points requested per scroll call while exporting a whole palace.
+const EXPORT_PAGE_SIZE: usize = 1_000;
 
 /// Per-palace Qdrant connection settings resolved dynamically (via `Store` + the per-palace 0600 key file of `PalaceSecretStore` in `app::memory_router`, ADR-017).
 #[derive(Debug, Clone)]
@@ -159,6 +161,9 @@ struct QdrantScrollResponse {
 #[derive(Deserialize)]
 struct QdrantScrollResult {
     points: Vec<QdrantScrollPoint>,
+    /// Point id that starts the next page; absent or null on the last page.
+    #[serde(default)]
+    next_page_offset: Option<Value>,
 }
 
 #[derive(Deserialize)]
@@ -282,6 +287,22 @@ impl QdrantMemoryStore {
         room: Option<&str>,
         limit: usize,
     ) -> AppResult<Vec<MemoryEntry>> {
+        // A missing collection (HTTP 404) is a palace nothing was saved to yet: it has no entries.
+        match self.scroll_page(palace_id, room, limit, None).await? {
+            Some((entries, _)) => Ok(entries),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    /// One scroll call. `None` when the collection does not exist (HTTP 404); otherwise the
+    /// page's entries and the offset that starts the next page (`None` on the last page).
+    async fn scroll_page(
+        &self,
+        palace_id: &str,
+        room: Option<&str>,
+        limit: usize,
+        offset: Option<&Value>,
+    ) -> AppResult<Option<(Vec<MemoryEntry>, Option<Value>)>> {
         let endpoint = (self.resolve_endpoint)(palace_id)?;
         let collection = qdrant_collection_name(palace_id)?;
         let base = endpoint.base_url.trim().trim_end_matches('/');
@@ -297,6 +318,9 @@ impl QdrantMemoryStore {
                 "must": [{ "key": "room", "match": { "value": clean_room } }]
             });
         }
+        if let Some(offset) = offset {
+            body["offset"] = offset.clone();
+        }
 
         let resp = self
             .auth_builder(self.client.post(&url).json(&body), &endpoint.api_key)
@@ -304,7 +328,7 @@ impl QdrantMemoryStore {
             .await
             .map_err(|e| AppError::Gateway(format!("Qdrant scroll failed: {e}")))?;
         if resp.status().as_u16() == 404 {
-            return Ok(Vec::new());
+            return Ok(None);
         }
         if !resp.status().is_success() {
             let status = resp.status().as_u16();
@@ -317,7 +341,7 @@ impl QdrantMemoryStore {
             .json()
             .await
             .map_err(|e| AppError::Gateway(format!("Invalid Qdrant scroll response: {e}")))?;
-        Ok(parsed
+        let entries = parsed
             .result
             .points
             .into_iter()
@@ -326,7 +350,9 @@ impl QdrantMemoryStore {
                     .as_ref()
                     .and_then(|p| payload_to_entry(palace_id, p))
             })
-            .collect())
+            .collect();
+        let next = parsed.result.next_page_offset.filter(|v| !v.is_null());
+        Ok(Some((entries, next)))
     }
 }
 
@@ -544,7 +570,32 @@ impl MemoryStore for QdrantMemoryStore {
     }
 
     async fn export_entries(&self, palace_id: &str) -> AppResult<Vec<MemoryEntry>> {
-        self.scroll_entries(palace_id, None, 10_000).await
+        let mut all = Vec::new();
+        let mut offset: Option<Value> = None;
+        loop {
+            let Some((page, next)) = self
+                .scroll_page(palace_id, None, EXPORT_PAGE_SIZE, offset.as_ref())
+                .await?
+            else {
+                if offset.is_none() {
+                    return Ok(all);
+                }
+                return Err(AppError::Gateway(format!(
+                    "Qdrant collection for palace {palace_id} disappeared during export after {} entries",
+                    all.len()
+                )));
+            };
+            all.extend(page);
+            match next {
+                None => return Ok(all),
+                Some(next) if offset.as_ref() == Some(&next) => {
+                    return Err(AppError::Gateway(format!(
+                        "Qdrant scroll did not advance past offset {next} while exporting palace {palace_id}"
+                    )));
+                }
+                Some(next) => offset = Some(next),
+            }
+        }
     }
 
     async fn import_entries(&self, palace_id: &str, entries: &[MemoryEntry]) -> AppResult<usize> {
@@ -742,20 +793,28 @@ mod tests {
             let Some(points_store) = st.collections.get(&col) else {
                 return ("404 Not Found", "{}".to_string());
             };
+            // Like Qdrant: points ordered by id, `offset` is the first id to return and
+            // `next_page_offset` the id that starts the next page (null on the last page).
             let filter = json_body.get("filter");
-            let limit = json_body
-                .get("limit")
-                .and_then(Value::as_u64)
-                .unwrap_or(100) as usize;
-            let result_points: Vec<Value> = points_store
+            let limit = json_body.get("limit").and_then(Value::as_u64).unwrap_or(10) as usize;
+            let offset = json_body.get("offset").and_then(Value::as_str);
+            let mut matching: Vec<&(String, Value)> = points_store
                 .iter()
-                .filter(|(_, payload)| matches_filter(payload, filter))
+                .filter(|(id, payload)| {
+                    matches_filter(payload, filter) && offset.is_none_or(|o| id.as_str() >= o)
+                })
+                .collect();
+            matching.sort_by(|a, b| a.0.cmp(&b.0));
+            let next_page_offset = matching.get(limit).map(|(id, _)| id.clone());
+            let result_points: Vec<Value> = matching
+                .iter()
                 .take(limit)
-                .map(|(_, payload)| json!({ "payload": payload }))
+                .map(|(id, payload)| json!({ "id": id, "payload": payload }))
                 .collect();
             return (
                 "200 OK",
-                json!({ "result": { "points": result_points } }).to_string(),
+                json!({ "result": { "points": result_points, "next_page_offset": next_page_offset } })
+                    .to_string(),
             );
         }
 
@@ -883,5 +942,38 @@ mod tests {
             .await
             .expect("list gamma");
         assert!(gamma_after.is_empty());
+    }
+
+    #[tokio::test]
+    async fn export_entries_pages_through_every_point_beyond_ten_thousand() {
+        let state = Arc::new(Mutex::new(QdrantPeerState::default()));
+        let addr = spawn_qdrant_peer(Arc::clone(&state)).await;
+        let total = 10_001usize;
+        {
+            let mut st = state.lock().unwrap();
+            let points = st
+                .collections
+                .entry(qdrant_collection_name("palace-big").unwrap())
+                .or_default();
+            for n in 0..total {
+                let entry_id = format!("m-{n:05}");
+                points.push((
+                    entry_id_to_qdrant_point_id(&entry_id),
+                    json!({
+                        "entry_id": entry_id, "palace_id": "palace-big", "room": "notes",
+                        "content": format!("note {n}"), "source": "explicit_user",
+                        "created_at": "2026-12-02T00:00:00Z",
+                    }),
+                ));
+            }
+        }
+        let store = QdrantMemoryStore::single(format!("http://{addr}"), None).expect("store");
+
+        let exported = store.export_entries("palace-big").await.expect("export");
+
+        let ids: HashSet<String> = exported.iter().map(|e| e.id.clone()).collect();
+        assert_eq!(exported.len(), total, "every stored entry is exported");
+        assert_eq!(ids.len(), total, "no entry is exported twice across pages");
+        assert!(ids.contains("m-00000") && ids.contains("m-10000"));
     }
 }

@@ -767,3 +767,11 @@ AGENTS.md 要求整个应用在系统钥匙串里只占一个条目、存全部�
 <a id="infra-01c"></a>
 
 INFRA-01c（后续，只登记）：默认体通过 `self` 委托给另一个方法、却静默丢弃部分参数（例如本次已删除的 `allocate_space_with_profile` 丢 `profile_id`、`call_tool_with_options` 丢超时与取消），静态判据难以可靠识别（参数可能被合法地忽略或改名后使用），本次不为此写脆弱的规则。处理方向：审查 kernel trait 的新默认体时逐个核对参数是否全部传下去；目前 kernel 里剩下的带体默认方法只有 `BrowserDriver::finish_space`（参数全部传给 `release_space`）与 `ComputerDriver::health_check`（无参数）。本条未修改代码。
+
+<a id="infra-01d"></a>
+
+### INFRA-01d（INFRA-01 第二轮复审）：Qdrant 记忆宫殿导出不再静默截到 10,000 条
+
+`QdrantMemoryStore::export_entries`（`crates/net/src/qdrant.rs`）只发一次 `points/scroll`，`limit` 固定为 10,000，也不读响应里的 `next_page_offset`：超过 10,000 条记忆的宫殿导出时只得到前 10,000 条，没有任何报错或提示，按导出再导入的用户会静默丢数据。修复：拆出 `scroll_page`，按 Qdrant 滚动接口的 `offset` / `next_page_offset` 每页 1,000 条翻到最后一页；翻页途中集合消失（HTTP 404）或服务器返回的下一页偏移不前进时报 `AppError::Gateway` 错误并写明已导出的条数，而不是返回部分结果。其他调用 `scroll_entries` 的路径（`list`、关键词 `search`）行为不变。测试用本地 Qdrant 协议对端（真实 HTTP 套接字，按点 id 排序、支持 `offset` 并返回 `next_page_offset`，与真实 Qdrant 一致；被测代码不改）：`qdrant::tests::export_entries_pages_through_every_point_beyond_ten_thousand` 在对端预置 10,001 条，修复前导出 10,000 条（失败），修复后 10,001 条且无重复。真实 Qdrant 实例本机没有，未做真机验收（缺：可连的 Qdrant 服务与配置了它的宫殿）。
+
+同处观察到、本次未改：关键词 `search` 只滚动前 500 条再打分（`scroll_entries(palace_id, room, 500)`），宫殿超过 500 条时更早的记忆不会被搜到，也没有提示。它与导出不是同一问题，只登记。
