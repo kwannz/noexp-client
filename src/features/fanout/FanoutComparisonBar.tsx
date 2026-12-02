@@ -263,7 +263,6 @@ export function FanoutComparisonBar({
   };
 
   const handleDiscard = async () => {
-    if (mutating) return;
     const discarded = await discardSession();
     if (discarded) {
       onWorkspaceMutated?.();

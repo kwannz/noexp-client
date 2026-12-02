@@ -67,138 +67,152 @@ function finishedElsewhere(owner: string | null, error: string | null, outcome: 
     owner ? { mutating: false, late: { ...state.late, [owner]: { error, outcome } } } : { mutating: false };
 }
 
-export const useFanoutStore = create<FanoutStoreState>((set, get) => ({
-  owner: null,
-  session: null,
-  selectedBranchId: null,
-  loading: false,
-  starting: false,
-  mutating: false,
-  error: null,
-  outcome: null,
-  lateError: null,
-  late: {},
+export const useFanoutStore = create<FanoutStoreState>((set, get) => {
+  /**
+   * One merge or discard runs at a time: a second one would act on a comparison the first is still
+   * changing. The running one is already shown as in progress, so the refusal is only logged.
+   */
+  function refusedWhileMutating(action: "merge" | "discard"): boolean {
+    if (!get().mutating) return false;
+    logWarn("fanout", `${action}_refused_while_mutating`, "another merge or discard is still running");
+    return true;
+  }
 
-  async loadForConversation(conversationId) {
-    if (get().owner !== conversationId) {
-      set((state) => {
-        const { [conversationId ?? ""]: back, ...rest } = state.late;
-        return {
-          owner: conversationId, session: null, selectedBranchId: null, starting: false,
-          error: null, outcome: back?.outcome ?? null, lateError: back?.error ?? null, late: rest,
-        };
-      });
-    }
-    if (!conversationId) return;
-    set({ loading: true, error: null });
-    try {
-      const next = await ipc.getFanoutSession({ conversationId });
-      if (get().owner !== conversationId) return;
-      const active = next && next.status !== "discarded" ? next : null;
-      set((state) => ({
-        session: active,
-        selectedBranchId: pickSelectedBranchId(active, state.selectedBranchId),
-        loading: false,
-      }));
-    } catch (err) {
-      if (get().owner !== conversationId) return;
-      set({ loading: false, error: extractErrorMessage(err) });
-    }
-  },
+  return {
+    owner: null,
+    session: null,
+    selectedBranchId: null,
+    loading: false,
+    starting: false,
+    mutating: false,
+    error: null,
+    outcome: null,
+    lateError: null,
+    late: {},
 
-  async refreshSession(sessionId) {
-    if (!sessionId) return;
-    const owner = get().owner;
-    try {
-      const next = await ipc.getFanoutSession({ sessionId });
-      if (get().owner !== owner || (next && next.conversationId !== owner)) return;
-      set((state) => ({ ...settle(next, state.selectedBranchId), error: null }));
-    } catch (err) {
-      if (get().owner === owner) set({ error: extractErrorMessage(err) });
-    }
-  },
-
-  async startFanout(conversationId, prompt, targets) {
-    set({ owner: conversationId, starting: true, error: null, outcome: null, lateError: null });
-    try {
-      const created = await ipc.startPromptFanout(conversationId, prompt, targets);
-      if (get().owner === conversationId) set({ ...settle(created, null), starting: false, error: null });
-      return created;
-    } catch (err) {
-      if (get().owner === conversationId) set({ starting: false, error: extractErrorMessage(err) });
-      return null;
-    }
-  },
-
-  selectBranch(branchId) {
-    set({ selectedBranchId: branchId });
-  },
-
-  async mergeSelected(branchId) {
-    const { owner, session: current } = get();
-    if (!current) return null;
-    set({ mutating: true, error: null, lateError: null });
-    try {
-      const updated = await ipc.mergeFanoutBranch(current.sessionId, branchId);
-      // Another task is shown now; its own load reads this comparison's merged state when it returns.
-      if (get().owner !== owner) {
-        set({ mutating: false });
-        return updated;
+    async loadForConversation(conversationId) {
+      if (get().owner !== conversationId) {
+        set((state) => {
+          const { [conversationId ?? ""]: back, ...rest } = state.late;
+          return {
+            owner: conversationId, session: null, selectedBranchId: null, starting: false,
+            error: null, outcome: back?.outcome ?? null, lateError: back?.error ?? null, late: rest,
+          };
+        });
       }
-      set({
-        session: updated,
-        selectedBranchId: pickSelectedBranchId(updated, branchId),
-        mutating: false,
-        error: null,
-      });
-      return updated;
-    } catch (err) {
-      if (get().owner !== owner) {
-        logWarn("fanout", "merge_failed_after_task_switch", err);
-        set(finishedElsewhere(owner, extractErrorMessage(err), null));
+      if (!conversationId) return;
+      set({ loading: true, error: null });
+      try {
+        const next = await ipc.getFanoutSession({ conversationId });
+        if (get().owner !== conversationId) return;
+        const active = next && next.status !== "discarded" ? next : null;
+        set((state) => ({
+          session: active,
+          selectedBranchId: pickSelectedBranchId(active, state.selectedBranchId),
+          loading: false,
+        }));
+      } catch (err) {
+        if (get().owner !== conversationId) return;
+        set({ loading: false, error: extractErrorMessage(err) });
+      }
+    },
+
+    async refreshSession(sessionId) {
+      if (!sessionId) return;
+      const owner = get().owner;
+      try {
+        const next = await ipc.getFanoutSession({ sessionId });
+        if (get().owner !== owner || (next && next.conversationId !== owner)) return;
+        set((state) => ({ ...settle(next, state.selectedBranchId), error: null }));
+      } catch (err) {
+        if (get().owner === owner) set({ error: extractErrorMessage(err) });
+      }
+    },
+
+    async startFanout(conversationId, prompt, targets) {
+      set({ owner: conversationId, starting: true, error: null, outcome: null, lateError: null });
+      try {
+        const created = await ipc.startPromptFanout(conversationId, prompt, targets);
+        if (get().owner === conversationId) set({ ...settle(created, null), starting: false, error: null });
+        return created;
+      } catch (err) {
+        if (get().owner === conversationId) set({ starting: false, error: extractErrorMessage(err) });
         return null;
       }
-      set({
-        mutating: false,
-        error: extractErrorMessage(err),
-      });
-      return null;
-    }
-  },
+    },
 
-  async discardSession() {
-    const { owner, session: current } = get();
-    if (!current) return null;
-    set({ mutating: true, error: null, lateError: null });
-    try {
-      const updated = await ipc.discardFanout(current.sessionId);
-      if (get().owner !== owner) {
-        set(finishedElsewhere(owner, null, "discarded"));
+    selectBranch(branchId) {
+      set({ selectedBranchId: branchId });
+    },
+
+    async mergeSelected(branchId) {
+      const { owner, session: current } = get();
+      if (!current) return null;
+      if (refusedWhileMutating("merge")) return null;
+      set({ mutating: true, error: null, lateError: null });
+      try {
+        const updated = await ipc.mergeFanoutBranch(current.sessionId, branchId);
+        // Another task is shown now; its own load reads this comparison's merged state when it returns.
+        if (get().owner !== owner) {
+          set({ mutating: false });
+          return updated;
+        }
+        set({
+          session: updated,
+          selectedBranchId: pickSelectedBranchId(updated, branchId),
+          mutating: false,
+          error: null,
+        });
         return updated;
-      }
-      set({
-        session: null,
-        selectedBranchId: null,
-        mutating: false,
-        error: null,
-        outcome: "discarded",
-      });
-      return updated;
-    } catch (err) {
-      if (get().owner !== owner) {
-        logWarn("fanout", "discard_failed_after_task_switch", err);
-        set(finishedElsewhere(owner, extractErrorMessage(err), null));
+      } catch (err) {
+        if (get().owner !== owner) {
+          logWarn("fanout", "merge_failed_after_task_switch", err);
+          set(finishedElsewhere(owner, extractErrorMessage(err), null));
+          return null;
+        }
+        set({
+          mutating: false,
+          error: extractErrorMessage(err),
+        });
         return null;
       }
-      set({
-        mutating: false,
-        error: extractErrorMessage(err),
-      });
-      return null;
-    }
-  },
+    },
 
-  clearError() {
-    set({ error: null });
-  },
-}));
+    async discardSession() {
+      const { owner, session: current } = get();
+      if (!current) return null;
+      if (refusedWhileMutating("discard")) return null;
+      set({ mutating: true, error: null, lateError: null });
+      try {
+        const updated = await ipc.discardFanout(current.sessionId);
+        if (get().owner !== owner) {
+          set(finishedElsewhere(owner, null, "discarded"));
+          return updated;
+        }
+        set({
+          session: null,
+          selectedBranchId: null,
+          mutating: false,
+          error: null,
+          outcome: "discarded",
+        });
+        return updated;
+      } catch (err) {
+        if (get().owner !== owner) {
+          logWarn("fanout", "discard_failed_after_task_switch", err);
+          set(finishedElsewhere(owner, extractErrorMessage(err), null));
+          return null;
+        }
+        set({
+          mutating: false,
+          error: extractErrorMessage(err),
+        });
+        return null;
+      }
+    },
+
+    clearError() {
+      set({ error: null });
+    },
+  };
+});
