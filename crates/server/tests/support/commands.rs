@@ -32,11 +32,14 @@ pub async fn request(
         request.push_str(&format!("{name}: {value}\r\n"));
     }
     request.push_str("\r\n");
+    // Headers and body go out in one write, as a browser sends a small request. The shell checks
+    // the session from the headers and refuses before it reads the body; a body that reached the
+    // socket after the refusal closed it would reset the connection and discard the 401.
+    request.push_str(body);
     stream
         .write_all(request.as_bytes())
         .await
-        .expect("send request headers");
-    stream.write_all(body.as_bytes()).await.expect("send JSON");
+        .expect("send request");
 
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
