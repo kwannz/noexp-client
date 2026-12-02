@@ -1268,7 +1268,7 @@ Node 脚本、测试与 bench 仍直接读环境变量，名字与登记表一�
 
 `node --test tests/m14b-fixture.test.mjs` 三项真实 socket 回归通过：固定路由与方法、health 不污染访问记录、三请求重叠、挂起请求关闭、重复关闭和非法 HTTPS 配置。它们不启动浏览器或 tunnel，不证明公网 HTTPS 或完整 M14b 已通过。`pnpm check` 21 项零错误、零警告，初始 test-gateway server 与前端构建通过。独立复审要求结果只能在清理成功后写入，现清理失败只产生一行 FAIL，不会同时计 PASS；复审无剩余阻断。完整门禁由集成树统一执行。
 
-**本次环境证据（2026-12-03）：BLOCKED，未执行完整 M14b。** 新建独立 user-data-dir 的 Ego 实例；浏览器启动侧必须使用 `--startup-ego-browser-service=<名称>`，CLI 使用 `--ego-server-name=<同名>`。正确命名后真实 CLI 能连接，但返回 `Please complete the onboarding process first`；用户暂时无法操作，未写偏好绕过初始化。官方 `help()` 只提供 `profiles()` 列已有 profile 和 `taskSpace(..., { profileId })` 选择，未提供创建 profile API。未执行个人 profile 枚举或页面操作，未创建 tunnel、未接触系统钥匙串；默认 Ego 服务与用户页面不清理。日志及红绿证据保存在本机 `/Users/leon/Documents/Codex/2026-12-03/nc-m14b/evidence/`。
+**本次环境证据（2026-12-03）：BLOCKED，未执行完整 M14b。** 新建独立 user-data-dir 的 Ego 实例；浏览器启动侧必须使用 `--startup-ego-browser-service=<名称>`，CLI 使用 `--ego-server-name=<同名>`。正确命名后真实 CLI 能连接，但返回 `Please complete the onboarding process first`；用户暂时无法操作，未写偏好绕过初始化。官方 `help()` 只提供 `profiles()` 列已有 profile 和 `taskSpace(..., { profileId })` 选择，未提供创建 profile API。未执行个人 profile 枚举、页面操作或显式钥匙串操作，未创建 tunnel；noexp 测试指定文件密钥后端。未观测 Ego 初次启动内部是否访问系统钥匙串，不能据此宣称浏览器的钥匙串隔离已验证。仅停止本轮具备匹配 user-data-dir 与服务名的实例，保留隔离目录供后续引导；默认 Ego 服务与用户页面未清理。日志及红绿证据保存在本机 `/Users/leon/Documents/Codex/2026-12-03/nc-m14b/evidence/`。
 
 **重跑条件与命令。** 用户先完成隔离实例引导且不导入个人数据，创建本轮专用、非默认 `noexp-contract` profile；记录实际 ID，不能以环境变量有值代替隔离证明。为该实例准备一个仅转发参数的可执行脚本，统一供产品 driver、基准检查和清理使用，不修改已安装 CLI：
 
