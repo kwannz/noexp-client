@@ -860,6 +860,8 @@ test("[CRATE-05] crate-deps reads the real cargo metadata: target, dev and build
     const root = path.join(tmp, name);
     await mkdir(root);
     await writeCargoWorkspace(root, { ...workspace, ...overrides });
+    // Like this repository, drivers has its process boundary module (INFRA-06).
+    await writeFile(path.join(root, "crates", "drivers", "src", "process.rs"), "");
     const result = await checkCrateDependencies(root);
     assert.equal(result.severity, "error");
     return result.findings.map((f) => `${f.file}:${f.line} ${f.message}`);

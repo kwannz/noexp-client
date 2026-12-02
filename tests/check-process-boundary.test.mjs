@@ -77,3 +77,57 @@ test("[INFRA-06] crate-deps lets only crates/drivers/src/process.rs start child 
     await rm(tmp, { recursive: true, force: true });
   }
 });
+
+test("[INFRA-06] crate-deps catches multi-line process Command imports and aliases, and fails when process.rs is missing", async () => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), "noexp-check-process-imports-"));
+  try {
+    await writeCargoWorkspace(tmp, {
+      kernel: "",
+      drivers: `\n[dependencies]\nkernel = { path = "../kernel" }\n`,
+      core: `\n[dependencies]\nkernel = { path = "../kernel" }\n`,
+    });
+    const src = path.join(tmp, "crates", "drivers", "src");
+    await writeFile(path.join(src, "process.rs"), "pub(crate) fn spawn() {}\n");
+    await writeFile(
+      path.join(src, "fine.rs"),
+      "use std::process::{\n    ExitStatus,\n    Stdio,\n};\nuse std::os::unix::process::CommandExt;\n",
+    );
+    assert.deepEqual((await checkCrateDependencies(tmp)).findings, [], "imports without Command pass");
+
+    await writeFile(
+      path.join(src, "ssh.rs"),
+      [
+        "use std::process::{",
+        "    ExitStatus,",
+        "    Command as Launcher,",
+        "};",
+        "fn k() {",
+        '    let _c = Launcher::new("ssh");',
+        "}",
+      ].join("\n"),
+    );
+    await writeFile(
+      path.join(tmp, "crates", "core", "src", "lib.rs"),
+      "use tokio::{\n    process::{Child, Command},\n    sync::watch,\n};\n",
+    );
+    const blocked = await checkCrateDependencies(tmp);
+    assert.deepEqual(
+      blocked.findings.map((f) => `${f.file}:${f.line}`).sort(),
+      ["crates/core/src/lib.rs:2", "crates/drivers/src/ssh.rs:3", "crates/drivers/src/ssh.rs:6"],
+    );
+
+    await rm(path.join(src, "ssh.rs"));
+    await rm(path.join(tmp, "crates", "core", "src", "lib.rs"));
+    await writeFile(path.join(tmp, "crates", "core", "src", "lib.rs"), "");
+    await rm(path.join(src, "process.rs"));
+    const missing = await checkCrateDependencies(tmp);
+    assert.deepEqual(missing.findings.map((f) => `${f.file}:${f.line}`), ["crates/drivers/src/process.rs:1"]);
+    assert.match(missing.findings[0].message, /process\.rs is missing/);
+    await assert.rejects(
+      execFileAsync(process.execPath, [scriptPath], { cwd: tmp }),
+      (error) => error.code === 1 && /crates\/drivers\/src\/process\.rs:1 .*is missing/.test(error.stdout),
+    );
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});

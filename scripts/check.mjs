@@ -32,6 +32,7 @@ import { findLiteralCatches } from "./check-catch-literal.mjs";
 import { checkKernelFileLines, isKernelSourceFile, KERNEL_MAX_FILE_LINES } from "./check-kernel-files.mjs";
 import { checkRustFormatting } from "./check-rustfmt.mjs";
 import { checkCrateManifests } from "./check-crate-deps.mjs";
+import { scanProcessCommandImports } from "./check-process-imports.mjs";
 import { checkPortDefaults } from "./check-port-defaults.mjs";
 
 export {
@@ -222,12 +223,13 @@ export async function checkCrateDependencies(rootDir) {
     for (const file of await walkFiles(path.join(crateDir, "src"))) {
       if (path.extname(file) !== ".rs" || rel(rootDir, file).includes("/tests/")) continue;
       const lines = stripRustTestModules(await readFile(file, "utf8"));
+      const commandImports = scanProcessCommandImports(lines).lines;
       for (let i = 0; i < lines.length; i += 1) {
         const line = lines[i];
         const trimmed = line.trim();
         if (!trimmed || trimmed.startsWith("//")) continue;
         const at = { rule: "crate-deps", file: rel(rootDir, file), line: i + 1 };
-        if (crateName !== "drivers" && processSpawnRe.test(line)) {
+        if (crateName !== "drivers" && (processSpawnRe.test(line) || commandImports.has(i))) {
           findings.push({ ...at, message: `process spawning is only allowed in crate 'drivers', found in '${crateName}'` });
         }
         if (/\bfor_file_backend\s*\(/.test(line) && !SECRET_FILE_WRITERS.includes(at.file)) {
@@ -247,12 +249,21 @@ export async function checkCrateDependencies(rootDir) {
 /**
  * INFRA-06: inside `drivers`, `Command::new` (std or tokio) and process `Command` imports appear
  * only in `crates/drivers/src/process.rs`, the module that gives every child a process group /
- * job object, tree termination on timeout, cancel and drop, and capped output. Test code is
- * exempt. Card 1 R1 on top: the terminal starts its shell only via `terminal/sandbox.rs`, which
+ * job object, tree termination on timeout, cancel and drop, and capped output. Multi-line
+ * `use` lists and `Command as X` aliases count too, and a missing process.rs fails the rule
+ * instead of letting the scan pass with nothing to compare against. Test code is exempt. Card 1 R1 on top: the terminal starts its shell only via `terminal/sandbox.rs`, which
  * holds exactly one `process::spawn(` call.
  */
 async function checkDriverProcessBoundary(rootDir, crateDir, processSpawnRe) {
   const findings = [];
+  if (!(await pathExists(path.join(rootDir, PROCESS_BOUNDARY)))) {
+    findings.push({
+      rule: "crate-deps",
+      file: PROCESS_BOUNDARY,
+      line: 1,
+      message: `${PROCESS_BOUNDARY} is missing: drivers must start every child process there (INFRA-06), and the boundary scan cannot pass without it`,
+    });
+  }
   const sandboxFile = "crates/drivers/src/terminal/sandbox.rs";
   const terminalSpawns = [];
   for (const file of await walkFiles(path.join(crateDir, "src"))) {
@@ -260,10 +271,17 @@ async function checkDriverProcessBoundary(rootDir, crateDir, processSpawnRe) {
     if (path.extname(file) !== ".rs" || relPath === PROCESS_BOUNDARY) continue;
     if (relPath.includes("/tests/") || path.basename(file) === "tests.rs") continue;
     const lines = stripRustTestModules(await readFile(file, "utf8"));
+    const imports = scanProcessCommandImports(lines);
+    const aliasNew = [...imports.names].map((name) => new RegExp(`\\b${name}::new\\s*\\(`));
     for (let i = 0; i < lines.length; i += 1) {
       const trimmed = lines[i].trim();
       if (!trimmed || trimmed.startsWith("//")) continue;
-      if (/\b(?:Std|Tokio)?Command::new\s*\(/.test(trimmed) || processSpawnRe.test(trimmed)) {
+      if (
+        /\b(?:Std|Tokio)?Command::new\s*\(/.test(trimmed) ||
+        processSpawnRe.test(trimmed) ||
+        imports.lines.has(i) ||
+        aliasNew.some((re) => re.test(trimmed))
+      ) {
         findings.push({
           rule: "crate-deps",
           file: relPath,
