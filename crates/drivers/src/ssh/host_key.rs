@@ -190,7 +190,7 @@ pub fn append_trusted_host_key(
     let clean_line = scanned.known_hosts_line.trim();
     if clean_line.is_empty() || clean_line.contains('\n') || clean_line.contains('\r') {
         return Err(AppError::coded(
-            "SSH-024",
+            "SSH-031",
             ErrorClass::UserFixable,
             "Refusing to write malformed host key line to known_hosts",
         ));
@@ -205,7 +205,7 @@ pub fn append_trusted_host_key(
                 if let Err(err) = fs::set_permissions(parent, fs::Permissions::from_mode(0o700)) {
                     tracing::warn!(
                         module = "SSH",
-                        code = "SSH-024",
+                        code = "SSH-031",
                         dir = %parent.display(),
                         error = %err,
                         "Failed to tighten permissions on .ssh directory"
@@ -232,7 +232,7 @@ pub fn append_trusted_host_key(
 
     let mut file = opts.open(known_hosts_path).map_err(|err| {
         AppError::coded(
-            "SSH-024",
+            "SSH-031",
             ErrorClass::UserFixable,
             format!("Failed to open known_hosts '{}'", known_hosts_path.display()),
         )

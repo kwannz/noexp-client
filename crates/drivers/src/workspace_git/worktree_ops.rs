@@ -243,7 +243,7 @@ pub async fn merge_worktree_branch(
         if abort_code != 0 {
             tracing::warn!(
                 module = "GIT",
-                code = "GIT-014",
+                code = "GIT-025",
                 branch = %branch,
                 error = %abort_err.trim(),
                 "git cherry-pick --abort returned non-zero after conflict/failure"
@@ -303,7 +303,7 @@ pub async fn merge_worktree_branch(
     if abort_code != 0 {
         tracing::warn!(
             module = "GIT",
-            code = "GIT-014",
+            code = "GIT-025",
             branch = %branch,
             error = %abort_err.trim(),
             "git merge --abort returned non-zero after merge failure"
@@ -550,7 +550,7 @@ pub async fn remove_worktree(
             if wt_p.exists() {
                 if let Err(fs_err) = fs::remove_dir_all(wt_p) {
                     return Err(AppError::coded(
-                        "GIT-015",
+                        "GIT-026",
                         ErrorClass::Transient,
                         format!(
                             "Failed removing worktree '{}': git={}, fs={fs_err}",
@@ -575,7 +575,7 @@ pub async fn remove_worktree(
             let (del_code, _, del_err) = run_git(&root_dir, &["branch", "-D", "--", &branch]).await?;
             if del_code != 0 {
                 return Err(AppError::coded(
-                    "GIT-016",
+                    "GIT-027",
                     ErrorClass::Transient,
                     format!("Failed deleting worktree branch '{branch}': {}", del_err.trim()),
                 ));

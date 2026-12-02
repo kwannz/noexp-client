@@ -652,7 +652,7 @@ impl SshDriver for SystemSshExecutor {
         if let Some(ref conflict_notice) = notice {
             tracing::info!(
                 module = "SSH",
-                code = "SSH-021",
+                code = "SSH-029",
                 alias = %host.alias,
                 requested_local_port = local_port,
                 actual_local_port,
@@ -708,7 +708,7 @@ impl SshDriver for SystemSshExecutor {
             let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
             tracing::warn!(
                 module = "SSH",
-                code = "SSH-023",
+                code = "SSH-030",
                 alias = %host.alias,
                 local_port,
                 remote_port,

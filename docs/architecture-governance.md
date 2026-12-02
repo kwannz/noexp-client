@@ -136,13 +136,13 @@ SIDE-01 的旧分叉入口复制祖先链和整份滚动摘要后跳转主聊天
 | GOV-020 | 60 处生产 `console.*` 绕过客户端日志接口 | `src/core/log` 的 `logWarn/logError` 同时写控制台并上报 `report_client_log`；check.mjs 规则 7 禁止 `src/` 其他位置出现 `console` | 已实现；防回归检查先红后绿 |
 | GOV-021 | 约 160 个 TS 命令包装重复写命令参数类型 | `CommandArgs<C>` 从 `Command` 绑定推导，125 个带参包装全部迁移；运行时载荷不变 | 已实现；故意拼错参数名 tsc 报错 |
 | GOV-022 | core 单元测试自带一份 HTTP 请求读取与模型目录应答 | 复用 `tests/support/responses.rs` | 已实现 |
-| GOV-023 | 32 个错误码一码多义（如 NET-011、APP-010/011/050、GRD-001、PRM-020..025、RUN-06x） | 为较新或较少用的含义分配新码，保留被文档、前端、测试或基准引用的含义；check.mjs 新增规则 13（`scripts/check-error-codes.mjs`）：同一码出现在多个生产文件须在共享清单中写明唯一含义，I/O 失败即报错 | 已实现；复审补 GRD-017、WKS-048。drivers 内 9 个码（BRW-001、GIT-004/014/015/016、SSH-001/021/023/024）列为待拆分；规则 13 不检测同文件内两义 |
+| GOV-023 | 32 个错误码一码多义（如 NET-011、APP-010/011/050、GRD-001、PRM-020..025、RUN-06x） | 为较新或较少用的含义分配新码，保留被文档、前端、测试或基准引用的含义；check.mjs 新增规则 13（`scripts/check-error-codes.mjs`）：同一码出现在多个生产文件须在共享清单中写明唯一含义，I/O 失败即报错 | 已实现；复审补 GRD-017、WKS-048。drivers 内 9 个码（BRW-001、GIT-004/014/015/016、SSH-001/021/023/024）已由 GOV-029 拆分；规则 13 不检测同文件内两义 |
 | GOV-024 | drivers 五处各自查找外部程序；六处各自解析用户主目录（沙箱只看 HOME，Windows 下拒绝路径失效） | drivers `binary_lookup` 唯一查找；`kernel::home_dir`（HOME 后 USERPROFILE、去空白）供 drivers 与 store 共用 | 已实现；行为变化：Windows 沙箱拒绝路径生效；`AGENT_DESKTOP_BIN`/`EGO_BROWSER_BIN` 指向不存在文件时报错而非静默跳过；浏览器缺失改为 BRW-001 编码错误 |
 | GOV-025 | message_nodes 子节点与活跃分支不变式在四处手写；会话 `updated_at` 刷新写六遍 | store 内事务级子节点辅助函数与 `touch_conversation` 唯一实现；真实 SQLite 分支、切换、删除、队列确认基线前后一致 | 已实现，复审通过 |
 | GOV-026 | 状态到徽章色调映射五处各写且同一状态色调不同；两个手写模态层；手写图标按钮 | `src/ui` 唯一生命周期色调表；FanoutLauncherModal、WebUnlockScreen 迁入 Dialog（解锁页不可关闭）；同类图标按钮迁入 Button | 已实现；色调变化：诊断 running 暖→冷、委派与扇出 pending 中性/冷→暖；解锁层 z-index 提至 60。BackgroundTasksPill 为计数胶囊与图标的同一形变控件，保留 |
 | GOV-027 | 测试、基准、脚本三处各自构建并定位 server 二进制，参数不一 | `scripts/lib` 唯一构建/定位辅助，始终 `--locked`，覆盖变量统一为 `NOEXP_SERVER_BIN` | 已实现；基准原始记录中构建步骤字段内容变化 |
 | GOV-028 | 17 个事件名在常量与 serde 标签各写一遍；路径分隔符归一化六处内联 | `event_name()` 直接由标签得出并删除 EVENT_* 常量（kernel −35 行）；`kernel::normalize_path_separators` 唯一实现，Windows 反斜杠测试 | 已实现 |
-| GOV-023 | 32 个错误码一码多义（31 个跨文件；NET-011 在同一文件内同时表示目录 HTTP 失败与 Terra 缺失；APP-010/011 同时用于命令表与日志目录） | 被前端、文档、测试或 bench 引用的含义保留原码，另一含义换新码（NET-012、APP-014/015/051、PRM-028/030–035、RUN-017/020/021/028/066/073–079 等）；check.mjs 规则 13 要求生产 Rust 中每个错误码只属一个文件，同义共用码与待拆分码各列一张表 | 已实现；drivers 内 9 个待拆分码（BRW-001、GIT-004/014/015/016、SSH-001/021/023/024）留待 drivers 改动；同一文件内的一码多义规则 13 不覆盖 |
+| GOV-023 | 32 个错误码一码多义（31 个跨文件；NET-011 在同一文件内同时表示目录 HTTP 失败与 Terra 缺失；APP-010/011 同时用于命令表与日志目录） | 被前端、文档、测试或 bench 引用的含义保留原码，另一含义换新码（NET-012、APP-014/015/051、PRM-028/030–035、RUN-017/020/021/028/066/073–079 等）；check.mjs 规则 13 要求生产 Rust 中每个错误码只属一个文件，同义共用码与待拆分码各列一张表 | 已实现；drivers 内 9 个待拆分码（BRW-001、GIT-004/014/015/016、SSH-001/021/023/024）已由 GOV-029 拆分（BRW-002、GIT-024..027、SSH-005、SSH-028..031；BRW-001、GIT-015 同义转入共享清单），待拆分清单清空；同一文件内的一码多义规则 13 不覆盖 |
 
 ## 可执行检查与证据范围
 

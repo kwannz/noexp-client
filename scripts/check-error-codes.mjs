@@ -15,6 +15,7 @@ import path from "node:path";
 
 /** Codes intentionally used by several production files with one meaning. */
 export const SHARED_ERROR_CODES = new Map([
+  ["BRW-001", "browser driver failure (kernel Browser variant; ego-browser binary missing or invalid)"],
   ["BRW-010", "best-effort ego space cleanup failed"],
   ["BRW-012", "listing browser spaces failed"],
   ["BRW-021", "blocked internal/private browser destination"],
@@ -26,6 +27,7 @@ export const SHARED_ERROR_CODES = new Map([
   ["CMP-052", "computer use driver unavailable"],
   ["CTX-012", "side chat reference does not fit the context window"],
   ["GIT-007", "git diff failed"],
+  ["GIT-015", "legacy checkpoint ref migration (drivers migrates, app reports)"],
   ["GIT-022", "post-commit verification failed"],
   ["GRD-005", "invalid regex in a guardrail rule"],
   ["GRD-012", "action denied by a user guard rule"],
@@ -73,17 +75,7 @@ export const SHARED_ERROR_CODES = new Map([
  * `crates/drivers` or `crates/kernel/src/error.rs`, both outside GOV-023's
  * edit scope. Remove an entry once that side takes a fresh code.
  */
-export const PENDING_ERROR_CODE_SPLITS = new Map([
-  ["BRW-001", "kernel Browser variant vs ego-browser version info log (drivers)"],
-  ["GIT-004", "git status failed vs git init failed (drivers)"],
-  ["GIT-014", "rollback aborted by safety checkpoint vs cherry-pick/merge --abort failed (drivers)"],
-  ["GIT-015", "legacy checkpoint ref migration vs worktree removal failed (drivers)"],
-  ["GIT-016", "checkpoint ref cleanup vs worktree branch deletion failed (drivers)"],
-  ["SSH-001", "kernel Ssh variant vs empty host alias (drivers)"],
-  ["SSH-021", "local forward port allocation vs ssh-keyscan could not run (drivers)"],
-  ["SSH-023", "forward cancel failed vs ssh-keygen fingerprint failed (drivers)"],
-  ["SSH-024", "SSH reconnecting vs known_hosts write failed (drivers)"],
-]);
+export const PENDING_ERROR_CODE_SPLITS = new Map([]);
 
 const CODE_LITERAL = /"([A-Z]{2,4}-[0-9]{3})"/g;
 const NOT_ERROR_CODES = new Set(["SHA-256"]);

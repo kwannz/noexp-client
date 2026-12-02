@@ -11,7 +11,7 @@ pub fn validate_ssh_alias(alias: &str) -> AppResult<()> {
     let trimmed = alias.trim();
     if trimmed.is_empty() {
         return Err(AppError::coded(
-            "SSH-001",
+            "SSH-005",
             ErrorClass::UserFixable,
             "SSH host alias cannot be empty",
         ));

@@ -558,7 +558,7 @@ impl EgoLiteDriver {
             if cached.as_deref() != Some(version.as_str()) {
                 tracing::info!(
                     module = "BRW",
-                    code = "BRW-001",
+                    code = "BRW-002",
                     version = %version,
                     binary = %bin.display(),
                     "Detected local ego-browser runtime version"

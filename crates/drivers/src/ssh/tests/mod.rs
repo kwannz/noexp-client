@@ -73,6 +73,8 @@ Host -oProxyCommand=evil
         assert!(validate_ssh_alias("-oProxyCommand=id").is_err());
         assert!(validate_ssh_alias("prod;rm -rf /").is_err());
         assert!(validate_ssh_alias("prod-01").is_ok());
+        let empty = validate_ssh_alias("  ").expect_err("blank alias is rejected");
+        assert_eq!((empty.code(), empty.class()), ("SSH-005", kernel::ErrorClass::UserFixable), "{empty}");
     }
 
     #[test]

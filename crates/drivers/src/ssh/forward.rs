@@ -20,7 +20,7 @@ pub fn pick_local_forward_port(requested: u16) -> AppResult<(u16, Option<String>
 
     let fallback_listener = TcpListener::bind(("127.0.0.1", 0)).map_err(|err| {
         AppError::coded(
-            "SSH-021",
+            "SSH-028",
             ErrorClass::Transient,
             format!("Failed to allocate an available local loopback port for SSH forwarding: {err}"),
         )
@@ -29,7 +29,7 @@ pub fn pick_local_forward_port(requested: u16) -> AppResult<(u16, Option<String>
         .local_addr()
         .map_err(|err| {
             AppError::coded(
-                "SSH-021",
+                "SSH-028",
                 ErrorClass::Transient,
                 format!("Failed to read allocated local forward port: {err}"),
             )

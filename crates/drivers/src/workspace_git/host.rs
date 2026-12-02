@@ -67,7 +67,7 @@ impl WorkspaceHost for LocalWorkspaceHost {
         let dir = workspace_git::require_existing_dir(root, "Workspace root")?;
         let (code, _, stderr) = workspace_git::run_git_at(&dir, Some(directory), &["init"], &[]).await?;
         if code != 0 {
-            return Err(kernel::AppError::coded("GIT-004", kernel::ErrorClass::UserFixable,
+            return Err(kernel::AppError::coded("GIT-024", kernel::ErrorClass::UserFixable,
                 format!("git init failed: {}", stderr.trim())));
         }
         Ok(())
