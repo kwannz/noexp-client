@@ -356,6 +356,32 @@ test("[UX-01] tool panes: unbound empty state, focus after close and cancel, 390
       await openTool("Review");
       await until(() => visible(notice), "The unseen rollback result is shown when task A's Review is opened");
     });
+
+    await t.test("a revert in another task does not drop a task's unseen rollback result", async () => {
+      const pane = '[data-testid="review-pane"]', notice = '[data-testid="review-notice"]';
+      const noticeText = () => js(`document.querySelector(${JSON.stringify(notice)})?.textContent ?? ""`);
+      // Task B gets a real turn checkpoint and a change after it, so it has a file to revert.
+      const turn = await plainTurn({ client, gateway }, reviewB.id, "ux01-review-turn-b", "look", "Looked.");
+      assert.equal(turn.timedOut, false, "Task B's real turn finishes");
+      writeFileSync(path.join(repoB, "b.txt"), "changed in task B after its turn\n");
+      // The previous step left task A shown with Review open; its rollback lands while Review is hidden.
+      await clickElement(page, '[data-testid="review-rollback-button"]');
+      const rollback = await holdCommand(page, "rollback_checkpoint");
+      await clickElement(page, '[data-testid="review-confirm-rollback"]');
+      await rollback.sent();
+      await openTool("Terminal");
+      await rollback.release();
+      await select(reviewB.title);
+      await openTool("Review");
+      await until(() => js(`!!document.querySelector('[data-testid="review-revert-b.txt"]')?.checkVisibility()`), "Task B offers to revert b.txt");
+      await clickElement(page, '[data-testid="review-revert-b.txt"]');
+      await click(pane, "Confirm revert");
+      await until(() => visible(notice), "Task B shows its own revert result");
+      const revertNotice = await noticeText();
+      await select(reviewA.title);
+      await until(() => visible(notice), "Task A still shows its unseen rollback result after a revert ran in task B");
+      assert.notEqual(await noticeText(), revertNotice, "Task A shows its own rollback result, not task B's revert result");
+    });
   } finally {
     await browser?.stop();
     client?.close();

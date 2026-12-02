@@ -50,7 +50,7 @@ export function ReviewPane({
   const storedCheckpoints = useReviewStore((s) => s.checkpoints);
   const storedError = useReviewStore((s) => s.error);
   // A revert or rollback result belongs to the task it changed, even if it finished while another was shown.
-  const feedback = useReviewStore((s) => (workspaceCwd && s.feedback?.owner === conversationId ? s.feedback : null));
+  const feedback = useReviewStore((s) => (workspaceCwd && conversationId ? s.feedback[conversationId] ?? null : null));
   const diff = ownsResults ? storedDiff : null;
   const checkpoints = ownsResults ? storedCheckpoints : NO_CHECKPOINTS;
   const error = (ownsResults ? storedError : null) ?? feedback?.error ?? null;
