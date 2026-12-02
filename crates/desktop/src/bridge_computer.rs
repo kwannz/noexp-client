@@ -1,8 +1,10 @@
 //! Native desktop IPC commands use the same typed command handlers as the rest of the shell.
 
 use app::AppContext;
-use kernel::{AppResult, ComputerActionRequest, ComputerScreenshotRequest, ComputerSnapshotRequest};
 use app::Command;
+use kernel::{
+    AppResult, ComputerActionRequest, ComputerScreenshotRequest, ComputerSnapshotRequest,
+};
 use serde_json::Value;
 use tauri::{AppHandle, State};
 
@@ -38,7 +40,15 @@ pub async fn execute_computer_action(
     conversation_id: Option<String>,
     req: ComputerActionRequest,
 ) -> AppResult<Value> {
-    dispatch_tauri(app, state, Command::ExecuteComputerAction { conversation_id, req }).await
+    dispatch_tauri(
+        app,
+        state,
+        Command::ExecuteComputerAction {
+            conversation_id,
+            req,
+        },
+    )
+    .await
 }
 
 #[tauri::command]

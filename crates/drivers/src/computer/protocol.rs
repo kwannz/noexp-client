@@ -54,7 +54,9 @@ fn parse_permission_state(raw: Option<&Value>) -> AppResult<ComputerPermissionSt
         "granted" | "authorized" | "allowed" => Ok(ComputerPermissionState::Granted),
         "denied" | "restricted" | "not_determined" => Ok(ComputerPermissionState::Denied),
         "unknown" | "unsupported" | "not_applicable" => Ok(ComputerPermissionState::Unknown),
-        other => Err(malformed(format!("unrecognised permission state '{other}'"))),
+        other => Err(malformed(format!(
+            "unrecognised permission state '{other}'"
+        ))),
     }
 }
 
@@ -80,7 +82,9 @@ fn optional_bool(item: &Value, key: &str) -> AppResult<bool> {
     match item.get(key) {
         None | Some(Value::Null) => Ok(false),
         Some(Value::Bool(b)) => Ok(*b),
-        Some(other) => Err(malformed(format!("window field '{key}' is {other}, not a boolean"))),
+        Some(other) => Err(malformed(format!(
+            "window field '{key}' is {other}, not a boolean"
+        ))),
     }
 }
 
@@ -96,7 +100,12 @@ fn parse_bounds(b: &Value) -> AppResult<ComputerBounds> {
             .and_then(Value::as_f64)
             .ok_or_else(|| malformed(format!("window bounds has no numeric '{k}'")))
     };
-    Ok(ComputerBounds { x: num("x")?, y: num("y")?, width: num("width")?, height: num("height")? })
+    Ok(ComputerBounds {
+        x: num("x")?,
+        y: num("y")?,
+        width: num("width")?,
+        height: num("height")?,
+    })
 }
 
 /// Parses `list-windows` data; anything other than an array of well-formed windows fails
@@ -118,7 +127,9 @@ pub(super) fn parse_window_list(data: &Value) -> AppResult<Vec<ComputerWindowInf
             let title = match item.get("title") {
                 None | Some(Value::Null) => "",
                 Some(Value::String(t)) => t.as_str(),
-                Some(other) => return Err(malformed(format!("window title {other} is not a string"))),
+                Some(other) => {
+                    return Err(malformed(format!("window title {other} is not a string")))
+                }
             };
             let pid = match item.get("pid") {
                 None | Some(Value::Null) => 0,
@@ -232,7 +243,10 @@ pub(super) fn snapshot_scope_key(
         "app={}|win={}|surf={}|root={}|i={}|c={}|s={}|d={}",
         app.map(str::trim).unwrap_or("").to_ascii_lowercase(),
         window_id.map(str::trim).unwrap_or(""),
-        surface.map(str::trim).unwrap_or("window").to_ascii_lowercase(),
+        surface
+            .map(str::trim)
+            .unwrap_or("window")
+            .to_ascii_lowercase(),
         root_ref.map(str::trim).unwrap_or(""),
         u8::from(interactive_only),
         u8::from(compact),
@@ -241,7 +255,11 @@ pub(super) fn snapshot_scope_key(
     )
 }
 
-fn require_non_empty_arg<'a>(raw: &'a str, label: &str, reject_leading_dash: bool) -> AppResult<&'a str> {
+fn require_non_empty_arg<'a>(
+    raw: &'a str,
+    label: &str,
+    reject_leading_dash: bool,
+) -> AppResult<&'a str> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err(AppError::InvalidInput(format!(
@@ -367,9 +385,7 @@ pub(super) fn build_action_args(
             let c = require_non_empty_arg(combo, "combo", false)?;
             // Reject flag-like tokens (e.g. "--force") while permitting single "-" key name
             if c.starts_with("--") || (c.starts_with('-') && c.len() > 1) {
-                return Err(AppError::InvalidInput(format!(
-                    "Invalid key combo '{c}'"
-                )));
+                return Err(AppError::InvalidInput(format!("Invalid key combo '{c}'")));
             }
             args.push("press".to_string());
             let target_wid = window_id

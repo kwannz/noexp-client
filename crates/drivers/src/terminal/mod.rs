@@ -20,13 +20,11 @@ use tokio::task::JoinHandle;
 use uuid::Uuid;
 
 use kernel::{
-    AppError, AppResult, ErrorClass, TerminalExecRequest, TerminalExecResult,
-    TerminalSandboxPolicy,
+    AppError, AppResult, ErrorClass, TerminalExecRequest, TerminalExecResult, TerminalSandboxPolicy,
 };
 
 pub use sandbox::{
-    build_macos_sandbox_profile, probe_sandbox_availability, spawn_sandboxed,
-    ENV_SANDBOX_EXEC_BIN,
+    build_macos_sandbox_profile, probe_sandbox_availability, spawn_sandboxed, ENV_SANDBOX_EXEC_BIN,
 };
 
 type StreamChunkCallback = Arc<dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync>;
@@ -157,11 +155,7 @@ impl ManagedTerminal {
         on_chunk: Option<StreamChunkCallback>,
     ) -> AppResult<TerminalExecResult> {
         let cwd = resolve_working_dir(req.cwd.as_deref())?;
-        let policy = TerminalSandboxPolicy::for_workspace(
-            Some(cwd),
-            self.data_dir.clone(),
-            false,
-        );
+        let policy = TerminalSandboxPolicy::for_workspace(Some(cwd), self.data_dir.clone(), false);
         self.exec_with_policy(req, &policy, on_chunk).await
     }
 
@@ -292,11 +286,12 @@ impl ManagedTerminal {
             Some(code) => code,
             None => -1,
         };
-        let stderr = if sandboxed && exit_code != 0 && sandbox::looks_like_sandbox_denial(&raw_stderr) {
-            sandbox::annotate_sandbox_boundary_stderr(raw_stderr)
-        } else {
-            raw_stderr
-        };
+        let stderr =
+            if sandboxed && exit_code != 0 && sandbox::looks_like_sandbox_denial(&raw_stderr) {
+                sandbox::annotate_sandbox_boundary_stderr(raw_stderr)
+            } else {
+                raw_stderr
+            };
 
         Ok(TerminalExecResult {
             exec_id,
@@ -312,9 +307,7 @@ impl ManagedTerminal {
 }
 
 fn resolve_working_dir(raw_cwd: Option<&str>) -> AppResult<PathBuf> {
-    let cleaned = raw_cwd
-        .map(strip_verbatim_prefix)
-        .filter(|s| !s.is_empty());
+    let cleaned = raw_cwd.map(strip_verbatim_prefix).filter(|s| !s.is_empty());
     let path = match cleaned {
         Some(dir) => PathBuf::from(dir),
         None => std::env::current_dir().map_err(|err| {
@@ -464,8 +457,14 @@ mod tests {
 
     #[test]
     fn strip_verbatim_prefix_handles_standard_and_unc_paths() {
-        assert_eq!(strip_verbatim_prefix(r"\\?\C:\Users\dev\repo"), r"C:\Users\dev\repo");
-        assert_eq!(strip_verbatim_prefix(r"\\?\UNC\server\share\dir"), r"\\server\share\dir");
+        assert_eq!(
+            strip_verbatim_prefix(r"\\?\C:\Users\dev\repo"),
+            r"C:\Users\dev\repo"
+        );
+        assert_eq!(
+            strip_verbatim_prefix(r"\\?\UNC\server\share\dir"),
+            r"\\server\share\dir"
+        );
         assert_eq!(strip_verbatim_prefix("/tmp/repo"), "/tmp/repo");
     }
 }

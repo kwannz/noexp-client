@@ -15,21 +15,20 @@ use std::collections::HashMap;
 use std::fs;
 use std::time::Duration;
 
+#[path = "../../../tests/support/responses.rs"]
+mod responses;
 #[allow(dead_code)] // each binary uses a subset of the shared fixture
 #[path = "../../../tests/support/application.rs"]
 mod support;
-#[path = "../../../tests/support/responses.rs"]
-mod responses;
-use noexp_core::run::prepare::RunStartedResponse;
 use app::Command;
 use kernel::{
-    AppErrorPayload, Conversation, GlobalConfig, GuardRuleException,
-    RunEvent, RunPhase, RunPhasePayload,
-    SendMessageRequest,
+    AppErrorPayload, Conversation, GlobalConfig, GuardRuleException, RunEvent, RunPhase,
+    RunPhasePayload, SendMessageRequest,
 };
-use store::{FeedbackReport, MonitorDashboardSnapshot};
+use noexp_core::run::prepare::RunStartedResponse;
 use serde_json::{json, Value};
 use server::start_server_with_context;
+use store::{FeedbackReport, MonitorDashboardSnapshot};
 use tempfile::tempdir;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
@@ -119,10 +118,18 @@ fn decode_chunked(raw: &str) -> String {
 }
 
 async fn spawn_corrupt_sse_gateway() -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
-    let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("loopback peer");
+    let listener = TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .expect("loopback peer");
     let addr = listener.local_addr().expect("gateway address");
     let handle = tokio::spawn(async move {
-        let request = responses::serve(&listener, "200 OK", "text/event-stream", "data: {not-valid-sse-json\n\n").await;
+        let request = responses::serve(
+            &listener,
+            "200 OK",
+            "text/event-stream",
+            "data: {not-valid-sse-json\n\n",
+        )
+        .await;
         assert!(request.has_bearer);
         assert_eq!(request.body["model"], kernel::DEFAULT_MODEL_ID);
     });
@@ -134,8 +141,11 @@ async fn phase1c_full_chain_web_session_lagged_error_parity_feedback_and_monitor
     let dir = tempdir().expect("tempdir");
     let dist_dir = dir.path().join("dist");
     fs::create_dir_all(&dist_dir).expect("dist dir");
-    fs::write(dist_dir.join("index.html"), "<!doctype html><html><body>noexp</body></html>")
-        .expect("write index");
+    fs::write(
+        dist_dir.join("index.html"),
+        "<!doctype html><html><body>noexp</body></html>",
+    )
+    .expect("write index");
 
     let (address, gw_task) = spawn_corrupt_sse_gateway().await;
     let http_ctx = support::open(&dir.path().join("http"), address);
@@ -160,8 +170,19 @@ async fn phase1c_full_chain_web_session_lagged_error_parity_feedback_and_monitor
     .await;
     assert_eq!(unauth.status, 401, "missing cookie must return 401");
 
-    let session_resp = raw_http(port, "GET", "/api/auth/session", &[("Origin", origin.as_str())], None).await;
-    assert_eq!(session_resp.status, 200, "session issue failed: {}", session_resp.body);
+    let session_resp = raw_http(
+        port,
+        "GET",
+        "/api/auth/session",
+        &[("Origin", origin.as_str())],
+        None,
+    )
+    .await;
+    assert_eq!(
+        session_resp.status, 200,
+        "session issue failed: {}",
+        session_resp.body
+    );
     let cookie = session_resp
         .headers
         .get("set-cookie")
@@ -172,7 +193,10 @@ async fn phase1c_full_chain_web_session_lagged_error_parity_feedback_and_monitor
         .trim()
         .to_string();
     let session_json: Value = serde_json::from_str(&session_resp.body).expect("session json");
-    let csrf = session_json["csrfToken"].as_str().expect("csrfToken").to_string();
+    let csrf = session_json["csrfToken"]
+        .as_str()
+        .expect("csrfToken")
+        .to_string();
     let auth_headers = [
         ("Origin", origin.as_str()),
         ("Cookie", cookie.as_str()),
@@ -241,7 +265,8 @@ async fn phase1c_full_chain_web_session_lagged_error_parity_feedback_and_monitor
                 Command::CreateConversation {
                     title: Some("Phase 1C E2E".to_string()),
                     active_model: Some(kernel::DEFAULT_MODEL_ID.to_string()),
-                    skill_id: None, workspace_root: None,
+                    skill_id: None,
+                    workspace_root: None,
                 },
                 desktop_sink.clone(),
             )
@@ -264,7 +289,9 @@ async fn phase1c_full_chain_web_session_lagged_error_parity_feedback_and_monitor
                         attachments: Vec::new(),
                         enable_thinking: false,
                         enable_browser: false,
-                        reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
+                        reasoning_effort: None,
+                        direct_delegations: Vec::new(),
+                        preload_skills: Vec::new(),
                     },
                 },
                 desktop_sink.clone(),
@@ -289,8 +316,14 @@ async fn phase1c_full_chain_web_session_lagged_error_parity_feedback_and_monitor
     })
     .await
     .expect("wait for terminal error");
-    assert!(stream_err.error_code.as_deref().is_some_and(|c| c.starts_with("NET-")));
-    assert!(stream_err.source_file.as_deref().is_some_and(|f| f.ends_with(".rs")));
+    assert!(stream_err
+        .error_code
+        .as_deref()
+        .is_some_and(|c| c.starts_with("NET-")));
+    assert!(stream_err
+        .source_file
+        .as_deref()
+        .is_some_and(|f| f.ends_with(".rs")));
     assert!(stream_err.source_line.is_some_and(|l| l > 0));
 
     // 4. SSE `system:lagged` frame emitted on HTTP shell broadcast overflow
@@ -340,7 +373,10 @@ async fn phase1c_full_chain_web_session_lagged_error_parity_feedback_and_monitor
     })
     .await
     .expect("timeout waiting for system:lagged");
-    assert!(saw_lagged, "HTTP SSE must emit system:lagged frame on overflow");
+    assert!(
+        saw_lagged,
+        "HTTP SSE must emit system:lagged frame on overflow"
+    );
 
     // 5. Submit sanitized local feedback (remote telemetry upload removed in Card 2.6)
     let fb: FeedbackReport = serde_json::from_value(
@@ -376,7 +412,11 @@ async fn phase1c_full_chain_web_session_lagged_error_parity_feedback_and_monitor
         .iter()
         .find(|t| t.event == "feedback_submitted")
         .expect("feedback_submitted trace");
-    assert!(fb_trace.seq > 1, "expected monotonic seq > 1, got {}", fb_trace.seq);
+    assert!(
+        fb_trace.seq > 1,
+        "expected monotonic seq > 1, got {}",
+        fb_trace.seq
+    );
 
     // Ingest Tier 1 Stats & sanitized feedback into self-hosted HTTP server using per-process
     // random `X-Noexp-Reporter-Token` (static `X-Noexp-Reporter: rust-v1` is retired in v0.4.1).
@@ -402,7 +442,11 @@ async fn phase1c_full_chain_web_session_lagged_error_parity_feedback_and_monitor
         ),
     )
     .await;
-    assert_eq!(tel_ingest.status, 200, "telemetry ingest failed: {}", tel_ingest.body);
+    assert_eq!(
+        tel_ingest.status, 200,
+        "telemetry ingest failed: {}",
+        tel_ingest.body
+    );
 
     let fb_ingest = raw_http(
         port,
@@ -427,7 +471,11 @@ async fn phase1c_full_chain_web_session_lagged_error_parity_feedback_and_monitor
         ),
     )
     .await;
-    assert_eq!(fb_ingest.status, 200, "feedback ingest failed: {}", fb_ingest.body);
+    assert_eq!(
+        fb_ingest.status, 200,
+        "feedback ingest failed: {}",
+        fb_ingest.body
+    );
 
     // Poll GET /api/monitor/summary with the session until background feedback forward lands
     let mut summary_opt: Option<MonitorDashboardSnapshot> = None;
@@ -450,7 +498,8 @@ async fn phase1c_full_chain_web_session_lagged_error_parity_feedback_and_monitor
         tokio::time::sleep(Duration::from_millis(40)).await;
     }
 
-    let summary = summary_opt.expect("self-hosted monitor summary must reflect forwarded feedback & stats hotspots");
+    let summary = summary_opt
+        .expect("self-hosted monitor summary must reflect forwarded feedback & stats hotspots");
     assert!(summary.open_feedback >= 1);
     assert!(
         summary.hotspots.iter().any(|h| {
@@ -465,10 +514,13 @@ async fn phase1c_full_chain_web_session_lagged_error_parity_feedback_and_monitor
         summary
             .recent_feedback
             .iter()
-            .all(|r| !r.title.contains("sk-secret-leak-777") && !r.description.contains("tok-live-999")),
+            .all(|r| !r.title.contains("sk-secret-leak-777")
+                && !r.description.contains("tok-live-999")),
         "ingested feedback must never retain raw secrets"
     );
 
-    gw_task.await.expect("Responses peer received the corrupt-stream test request");
+    gw_task
+        .await
+        .expect("Responses peer received the corrupt-stream test request");
     srv.shutdown().await.expect("shutdown server");
 }

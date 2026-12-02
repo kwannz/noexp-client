@@ -13,11 +13,14 @@ use std::sync::{Arc, Mutex};
 
 use chrono::Utc;
 
+use core::{
+    run::prepare::RunStartedResponse,
+    tools::{routed_task_id::RoutedTaskId, ssh_manager::SshExecResult},
+};
 use kernel::{
     AppResult, BackgroundTaskInfo, BackgroundTaskKind, BackgroundTaskStatus, EventSink,
-    RunEvent, RunPhase, RetryMessageRequest, SendMessageRequest, WorkflowStage, WorkflowState,
+    RetryMessageRequest, RunEvent, RunPhase, SendMessageRequest, WorkflowStage, WorkflowState,
 };
-use core::{run::prepare::RunStartedResponse, tools::{routed_task_id::RoutedTaskId, ssh_manager::SshExecResult}};
 
 use crate::wiring::AppContext;
 
@@ -305,7 +308,10 @@ impl BackgroundTaskTracker {
     }
 
     /// Returns all active task IDs bound to a given conversation (used when cancelling a workflow).
-    pub fn active_tasks_for_conversation(&self, conversation_id: &str) -> Vec<(String, BackgroundTaskKind, Option<String>, Option<String>)> {
+    pub fn active_tasks_for_conversation(
+        &self,
+        conversation_id: &str,
+    ) -> Vec<(String, BackgroundTaskKind, Option<String>, Option<String>)> {
         let guard = self
             .state
             .lock()
@@ -346,7 +352,11 @@ fn prune_finished_locked(state: &mut TrackerState) {
 }
 
 impl AppContext {
-    pub(crate) fn sync_workflow_background_task(&self, state: &WorkflowState, sink: &dyn EventSink) {
+    pub(crate) fn sync_workflow_background_task(
+        &self,
+        state: &WorkflowState,
+        sink: &dyn EventSink,
+    ) {
         let task_id = format!("wf:{}", state.conversation_id);
         let (status, pct, stage_name, cancellable) = match state.stage {
             WorkflowStage::Plan => (BackgroundTaskStatus::Running, Some(15), "plan", true),
@@ -498,7 +508,10 @@ impl AppContext {
     pub fn list_background_tasks(&self) -> AppResult<Vec<BackgroundTaskInfo>> {
         let mut items = self.background_tracker.list_tasks();
         for active_bg in self.runner.background_commands().list_active() {
-            if !items.iter().any(|existing| existing.task_id == active_bg.task_id) {
+            if !items
+                .iter()
+                .any(|existing| existing.task_id == active_bg.task_id)
+            {
                 items.insert(0, active_bg);
             }
         }
@@ -538,7 +551,9 @@ impl AppContext {
                     .as_deref()
                     .or(routed.map(RoutedTaskId::owner_id))
                     .unwrap_or(task_id);
-                if route.callback_triggered { return Ok(true); }
+                if route.callback_triggered {
+                    return Ok(true);
+                }
                 match &self.workspace_host {
                     Some(host) => host.cancel_terminal(exec_id).await?,
                     None => false,
@@ -625,7 +640,8 @@ impl AppContext {
                         | RunEvent::SshStatusUpdated(_)
                         | RunEvent::MemoryRemembered(_)
                         | RunEvent::TerminalStreamChunk(_)
-                        | RunEvent::ConversationWorkspaceCreated(_) | RunEvent::ComputerControl(_)
+                        | RunEvent::ConversationWorkspaceCreated(_)
+                        | RunEvent::ComputerControl(_)
                         | RunEvent::GroupRound(_)
                         | RunEvent::ConversationTitleUpdated(_) => {}
                     },
@@ -772,18 +788,27 @@ impl AppContext {
             }
             Err(err) => {
                 let (st, stage, summary) = match err {
-                    kernel::AppError::Cancelled(msg) if !core::tools::ssh_manager::ssh_cancel_left_remote_running(msg) => {
+                    kernel::AppError::Cancelled(msg)
+                        if !core::tools::ssh_manager::ssh_cancel_left_remote_running(msg) =>
+                    {
                         (BackgroundTaskStatus::Cancelled, "cancelled", msg.clone())
                     }
                     kernel::AppError::Cancelled(_) => (
                         BackgroundTaskStatus::MayStillBeRunning,
                         "may_still_be_running",
-                        "SSH remote command was detached on cancel and may still be running".to_string(),
+                        "SSH remote command was detached on cancel and may still be running"
+                            .to_string(),
                     ),
                     other => (BackgroundTaskStatus::Failed, "failed", other.to_string()),
                 };
                 self.background_tracker.update_task(
-                    ssh_task_id, Some(st), None, Some(Some(stage.to_string())), Some(summary), None, sink,
+                    ssh_task_id,
+                    Some(st),
+                    None,
+                    Some(Some(stage.to_string())),
+                    Some(summary),
+                    None,
+                    sink,
                 );
             }
         }
@@ -825,7 +850,10 @@ impl EventSink for AgentRunTrackingSink {
                     (
                         BackgroundTaskKind::SubAgent,
                         format!("sub:{}", p.run_id),
-                        format!("Sub-agent ({})", p.run_id.chars().take(12).collect::<String>()),
+                        format!(
+                            "Sub-agent ({})",
+                            p.run_id.chars().take(12).collect::<String>()
+                        ),
                     )
                 };
                 let (status, stage, pct) = match p.phase {
@@ -833,9 +861,7 @@ impl EventSink for AgentRunTrackingSink {
                     RunPhase::CompilingPrompt => {
                         (BackgroundTaskStatus::Running, "compiling", Some(15))
                     }
-                    RunPhase::Streaming => {
-                        (BackgroundTaskStatus::Running, "streaming", Some(55))
-                    }
+                    RunPhase::Streaming => (BackgroundTaskStatus::Running, "streaming", Some(55)),
                     RunPhase::ExecutingTool => {
                         (BackgroundTaskStatus::Running, "executing_tool", Some(70))
                     }
@@ -850,13 +876,9 @@ impl EventSink for AgentRunTrackingSink {
                     RunPhase::Completed => {
                         (BackgroundTaskStatus::Completed, "completed", Some(100))
                     }
-                    RunPhase::Cancelled => {
-                        (BackgroundTaskStatus::Cancelled, "cancelled", None)
-                    }
+                    RunPhase::Cancelled => (BackgroundTaskStatus::Cancelled, "cancelled", None),
                     RunPhase::Failed => (BackgroundTaskStatus::Failed, "failed", None),
-                    RunPhase::Interrupted => {
-                        (BackgroundTaskStatus::Failed, "interrupted", None)
-                    }
+                    RunPhase::Interrupted => (BackgroundTaskStatus::Failed, "interrupted", None),
                 };
                 let summary = p
                     .detail
@@ -890,7 +912,10 @@ impl EventSink for AgentRunTrackingSink {
                 self.tracker.finish_task(
                     &format!("run:{}", d.run_id),
                     BackgroundTaskStatus::Completed,
-                    match d.usage.as_ref().and_then(|usage|usage.total_tokens) { Some(tokens)=>format!("{tokens} tokens"),None=>String::new() },
+                    match d.usage.as_ref().and_then(|usage| usage.total_tokens) {
+                        Some(tokens) => format!("{tokens} tokens"),
+                        None => String::new(),
+                    },
                     self.inner.as_ref(),
                 );
             }
@@ -939,7 +964,12 @@ mod tests {
         );
 
         let completed = tracker
-            .finish_task("sched:job-1", BackgroundTaskStatus::Completed, "done", &sink)
+            .finish_task(
+                "sched:job-1",
+                BackgroundTaskStatus::Completed,
+                "done",
+                &sink,
+            )
             .expect("finished task");
         assert_eq!(completed.status, BackgroundTaskStatus::Completed);
         assert_eq!(completed.stage.as_deref(), Some("completed"));
@@ -970,22 +1000,56 @@ mod tests {
     fn external_task_cancel_target_is_derived_from_the_task_id() {
         let tracker = BackgroundTaskTracker::new();
         let event = |task_id: &str, kind, run_id: Option<&str>| BackgroundTaskInfo {
-            task_id: task_id.to_string(), kind, title: "t".to_string(), status: BackgroundTaskStatus::Running,
-            conversation_id: None, run_id: run_id.map(str::to_string), progress_pct: None, stage: None,
-            log_summary: String::new(), started_at: "2026-12-02T00:00:00Z".to_string(),
-            updated_at: "2026-12-02T00:00:00Z".to_string(), cancellable: true,
+            task_id: task_id.to_string(),
+            kind,
+            title: "t".to_string(),
+            status: BackgroundTaskStatus::Running,
+            conversation_id: None,
+            run_id: run_id.map(str::to_string),
+            progress_pct: None,
+            stage: None,
+            log_summary: String::new(),
+            started_at: "2026-12-02T00:00:00Z".to_string(),
+            updated_at: "2026-12-02T00:00:00Z".to_string(),
+            cancellable: true,
         };
         let cases = [
-            ("bgcmd:bg-1", BackgroundTaskKind::Terminal, None, Some("bg-1")),
-            ("term:exec-9", BackgroundTaskKind::Terminal, None, Some("exec-9")),
-            ("fanout:session-3", BackgroundTaskKind::Workflow, Some("run-x"), Some("session-3")),
-            ("run:run-7", BackgroundTaskKind::AgentRun, Some("run-7"), Some("run-7")),
+            (
+                "bgcmd:bg-1",
+                BackgroundTaskKind::Terminal,
+                None,
+                Some("bg-1"),
+            ),
+            (
+                "term:exec-9",
+                BackgroundTaskKind::Terminal,
+                None,
+                Some("exec-9"),
+            ),
+            (
+                "fanout:session-3",
+                BackgroundTaskKind::Workflow,
+                Some("run-x"),
+                Some("session-3"),
+            ),
+            (
+                "run:run-7",
+                BackgroundTaskKind::AgentRun,
+                Some("run-7"),
+                Some("run-7"),
+            ),
             ("ssh:abc", BackgroundTaskKind::Ssh, None, None),
         ];
         for (task_id, kind, run_id, expected) in cases {
             tracker.record_external_task(event(task_id, kind, run_id));
-            let route = tracker.prepare_cancel(task_id).expect("active external task is cancellable");
-            assert_eq!(route.target_id.as_deref(), expected, "cancel target for {task_id}");
+            let route = tracker
+                .prepare_cancel(task_id)
+                .expect("active external task is cancellable");
+            assert_eq!(
+                route.target_id.as_deref(),
+                expected,
+                "cancel target for {task_id}"
+            );
         }
     }
 }

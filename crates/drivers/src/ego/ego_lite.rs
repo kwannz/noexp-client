@@ -18,9 +18,7 @@ pub use crate::ego::script::{
 };
 #[cfg(test)]
 use crate::ego::BrowserDriver;
-use kernel::{
-    AppError, AppResult, BrowserControlState, BrowserSpaceState, BrowserSpaceStatus,
-};
+use kernel::{AppError, AppResult, BrowserControlState, BrowserSpaceState, BrowserSpaceStatus};
 
 pub const DEFAULT_SCRIPT_TIMEOUT_MS: u64 = 30_000;
 pub const DEFAULT_MAX_PAGES_PER_SPACE: usize = 8;
@@ -203,8 +201,15 @@ impl Drop for EgoCleanupGuard {
 
 /// User-level install directories for `ego-browser`: `~/.local/bin`, plus the
 /// `%LOCALAPPDATA%` install locations on Windows.
-fn ego_user_dirs(is_windows: bool, home: Option<&Path>, local_app_data: Option<&OsStr>) -> Vec<PathBuf> {
-    let mut dirs: Vec<PathBuf> = home.map(|h| h.join(".local").join("bin")).into_iter().collect();
+fn ego_user_dirs(
+    is_windows: bool,
+    home: Option<&Path>,
+    local_app_data: Option<&OsStr>,
+) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = home
+        .map(|h| h.join(".local").join("bin"))
+        .into_iter()
+        .collect();
     if is_windows {
         if let Some(lad) = local_app_data.filter(|v| !v.is_empty()) {
             let base = PathBuf::from(lad);
@@ -229,15 +234,24 @@ mod cross_platform_tests {
             Some(Path::new(r"C:\Users\Alice")),
             Some(OsStr::new(r"C:\Users\Alice\AppData\Local")),
         );
-        let win_paths = user_tool_candidates("ego-browser", true, &dirs, Some(OsStr::new("/tools-dir")));
+        let win_paths =
+            user_tool_candidates("ego-browser", true, &dirs, Some(OsStr::new("/tools-dir")));
         let rendered: Vec<String> = win_paths
             .iter()
             .map(|p| p.to_string_lossy().replace('\\', "/"))
             .collect();
-        assert!(rendered.iter().any(|p| p.ends_with(".local/bin/ego-browser.exe")));
-        assert!(rendered.iter().any(|p| p.ends_with(".local/bin/ego-browser.cmd")));
-        assert!(rendered.iter().any(|p| p.contains("AppData/Local") && p.ends_with("ego-browser.exe")));
-        assert!(rendered.iter().any(|p| p.ends_with("/tools-dir/ego-browser.exe")));
+        assert!(rendered
+            .iter()
+            .any(|p| p.ends_with(".local/bin/ego-browser.exe")));
+        assert!(rendered
+            .iter()
+            .any(|p| p.ends_with(".local/bin/ego-browser.cmd")));
+        assert!(rendered
+            .iter()
+            .any(|p| p.contains("AppData/Local") && p.ends_with("ego-browser.exe")));
+        assert!(rendered
+            .iter()
+            .any(|p| p.ends_with("/tools-dir/ego-browser.exe")));
     }
 
     #[test]
@@ -248,8 +262,9 @@ mod cross_platform_tests {
             return;
         }
         let cfg = super::EgoLiteConfig::default();
-        let err = super::resolve_binary_for_config(&cfg)
-            .expect_err("test mode without EGO_BROWSER_BIN must not auto-discover host ego-browser");
+        let err = super::resolve_binary_for_config(&cfg).expect_err(
+            "test mode without EGO_BROWSER_BIN must not auto-discover host ego-browser",
+        );
         assert_eq!(
             err.code(),
             "BRW-050",
@@ -261,7 +276,11 @@ mod cross_platform_tests {
 fn resolve_binary_for_config(config: &EgoLiteConfig) -> Result<PathBuf, AppError> {
     let local_app_data = std::env::var_os("LOCALAPPDATA");
     let path_var = std::env::var_os("PATH");
-    let user_dirs = ego_user_dirs(cfg!(windows), kernel::home_dir().as_deref(), local_app_data.as_deref());
+    let user_dirs = ego_user_dirs(
+        cfg!(windows),
+        kernel::home_dir().as_deref(),
+        local_app_data.as_deref(),
+    );
     resolve_binary(&BinarySpec {
         tool: "ego-browser",
         explicit: config.binary_path.as_deref(),
@@ -392,7 +411,9 @@ impl EgoLiteDriver {
                     state: state.clone(),
                     ego_task_space_id: None,
                     ego_space_name: format!("noexp-{space_id}"),
-                    profile_id: profile_id.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
+                    profile_id: profile_id
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty()),
                     control_state: BrowserControlState::Idle,
                     created_by_noexp: true,
                     page_label: "p1".to_string(),
@@ -568,7 +589,10 @@ impl EgoLiteDriver {
         Ok(version)
     }
 
-    pub(super) async fn finish_ego_space_best_effort(&self, ego_space_id: i64) -> Result<(), AppError> {
+    pub(super) async fn finish_ego_space_best_effort(
+        &self,
+        ego_space_id: i64,
+    ) -> Result<(), AppError> {
         let script = build_finish_script(ego_space_id);
         self.run_node_script(&script, None).await.map(|_| ())
     }
@@ -666,7 +690,9 @@ impl EgoLiteDriver {
             )));
         }
 
-        Ok(ScriptRunOutput { result_stream: super::script::result_stream(stdout, stderr), notices })
+        Ok(ScriptRunOutput {
+            result_stream: super::script::result_stream(stdout, stderr),
+            notices,
+        })
     }
 }
-

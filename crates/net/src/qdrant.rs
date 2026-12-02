@@ -215,7 +215,11 @@ impl QdrantMemoryStore {
         }
     }
 
-    fn auth_builder(&self, req: reqwest::RequestBuilder, api_key: &Option<Secret>) -> reqwest::RequestBuilder {
+    fn auth_builder(
+        &self,
+        req: reqwest::RequestBuilder,
+        api_key: &Option<Secret>,
+    ) -> reqwest::RequestBuilder {
         if let Some(ref secret) = api_key {
             if !secret.is_empty() {
                 return req.header("api-key", secret.expose());
@@ -255,7 +259,10 @@ impl QdrantMemoryStore {
         // Memories are found by keyword over the payload; the collection holds no vectors.
         let create_body = json!({ "vectors": {} });
         let create_resp = self
-            .auth_builder(self.client.put(&get_url).json(&create_body), &endpoint.api_key)
+            .auth_builder(
+                self.client.put(&get_url).json(&create_body),
+                &endpoint.api_key,
+            )
             .send()
             .await
             .map_err(|e| AppError::Gateway(format!("Qdrant collection creation failed: {e}")))?;
@@ -314,7 +321,11 @@ impl QdrantMemoryStore {
             .result
             .points
             .into_iter()
-            .filter_map(|pt| pt.payload.as_ref().and_then(|p| payload_to_entry(palace_id, p)))
+            .filter_map(|pt| {
+                pt.payload
+                    .as_ref()
+                    .and_then(|p| payload_to_entry(palace_id, p))
+            })
             .collect())
     }
 }
@@ -372,10 +383,21 @@ impl MemoryStore for QdrantMemoryStore {
             "source": source_to_str(saved.source), "conversation_id": saved.conversation_id,
             "message_id": saved.message_id, "created_at": saved.created_at,
         });
-        let points = format!("{}/collections/{collection}/points", endpoint.base_url.trim().trim_end_matches('/'));
+        let points = format!(
+            "{}/collections/{collection}/points",
+            endpoint.base_url.trim().trim_end_matches('/')
+        );
         let point = json!({"id":point_id,"payload":payload,"vector":{}});
-        let request = self.client.put(format!("{points}?wait=true")).json(&QdrantUpsertBody { points:vec![point] });
-        let resp=self.auth_builder(request,&endpoint.api_key).send().await
+        let request = self
+            .client
+            .put(format!("{points}?wait=true"))
+            .json(&QdrantUpsertBody {
+                points: vec![point],
+            });
+        let resp = self
+            .auth_builder(request, &endpoint.api_key)
+            .send()
+            .await
             .map_err(|err| AppError::Gateway(format!("Qdrant save failed: {err}")))?;
         if !resp.status().is_success() {
             let status = resp.status().as_u16();
@@ -455,7 +477,9 @@ impl MemoryStore for QdrantMemoryStore {
         let point_id = entry_id_to_qdrant_point_id(entry_id);
         let resp = self
             .auth_builder(
-                self.client.post(&url).json(&json!({ "points": [point_id] })),
+                self.client
+                    .post(&url)
+                    .json(&json!({ "points": [point_id] })),
                 &endpoint.api_key,
             )
             .send()
@@ -538,7 +562,10 @@ impl MemoryStore for QdrantMemoryStore {
     }
 
     async fn rebuild_index(&self, _palace_id: &str) -> AppResult<usize> {
-        Err(AppError::InvalidInput("Qdrant manages its own indexes. Local index rebuild is available for SQLite palaces.".into()))
+        Err(AppError::InvalidInput(
+            "Qdrant manages its own indexes. Local index rebuild is available for SQLite palaces."
+                .into(),
+        ))
     }
 }
 
@@ -558,10 +585,10 @@ mod tests {
         seen_api_keys: Vec<String>,
     }
 
-    async fn spawn_qdrant_peer(
-        state: Arc<Mutex<QdrantPeerState>>,
-    ) -> std::net::SocketAddr {
-        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind qdrant peer");
+    async fn spawn_qdrant_peer(state: Arc<Mutex<QdrantPeerState>>) -> std::net::SocketAddr {
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind qdrant peer");
         let addr = listener.local_addr().expect("local addr");
 
         tokio::spawn(async move {
@@ -590,7 +617,9 @@ mod tests {
                                 header_end = Some(h_end);
                                 let headers_str = String::from_utf8_lossy(&raw[..pos]);
                                 for line in headers_str.lines() {
-                                    if let Some(v) = line.to_lowercase().strip_prefix("content-length:") {
+                                    if let Some(v) =
+                                        line.to_lowercase().strip_prefix("content-length:")
+                                    {
                                         content_length = v.trim().parse().unwrap_or(0);
                                     }
                                 }
@@ -619,17 +648,17 @@ mod tests {
                     for line in header_str.lines() {
                         if let Some((k, v)) = line.split_once(':') {
                             if k.trim().eq_ignore_ascii_case("api-key") {
-                                state.lock().unwrap().seen_api_keys.push(v.trim().to_string());
+                                state
+                                    .lock()
+                                    .unwrap()
+                                    .seen_api_keys
+                                    .push(v.trim().to_string());
                             }
                         }
                     }
 
-                    let (status, resp_body) = handle_qdrant_peer_request(
-                        &state,
-                        method,
-                        path_only,
-                        &body_str,
-                    );
+                    let (status, resp_body) =
+                        handle_qdrant_peer_request(&state, method, path_only, &body_str);
                     let response = format!(
                         "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                         resp_body.len(),
@@ -693,13 +722,20 @@ mod tests {
             let points_store = st.collections.entry(col).or_default();
             if let Some(pts) = json_body.get("points").and_then(Value::as_array) {
                 for pt in pts {
-                    let id = pt.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+                    let id = pt
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
                     let payload = pt.get("payload").cloned().unwrap_or(Value::Null);
                     points_store.retain(|(existing_id, _)| existing_id != &id);
                     points_store.push((id, payload));
                 }
             }
-            return ("200 OK", r#"{"status":"ok","result":{"status":"completed"}}"#.to_string());
+            return (
+                "200 OK",
+                r#"{"status":"ok","result":{"status":"completed"}}"#.to_string(),
+            );
         }
 
         if segs.len() == 4 && segs[2] == "points" && segs[3] == "scroll" && method == "POST" {
@@ -707,14 +743,20 @@ mod tests {
                 return ("404 Not Found", "{}".to_string());
             };
             let filter = json_body.get("filter");
-            let limit = json_body.get("limit").and_then(Value::as_u64).unwrap_or(100) as usize;
+            let limit = json_body
+                .get("limit")
+                .and_then(Value::as_u64)
+                .unwrap_or(100) as usize;
             let result_points: Vec<Value> = points_store
                 .iter()
                 .filter(|(_, payload)| matches_filter(payload, filter))
                 .take(limit)
                 .map(|(_, payload)| json!({ "payload": payload }))
                 .collect();
-            return ("200 OK", json!({ "result": { "points": result_points } }).to_string());
+            return (
+                "200 OK",
+                json!({ "result": { "points": result_points } }).to_string(),
+            );
         }
 
         if segs.len() == 4 && segs[2] == "points" && segs[3] == "delete" && method == "POST" {
@@ -731,7 +773,10 @@ mod tests {
             } else if let Some(filter) = json_body.get("filter") {
                 points_store.retain(|(_, payload)| !matches_filter(payload, Some(filter)));
             }
-            return ("200 OK", r#"{"status":"ok","result":{"status":"completed"}}"#.to_string());
+            return (
+                "200 OK",
+                r#"{"status":"ok","result":{"status":"completed"}}"#.to_string(),
+            );
         }
 
         ("404 Not Found", "{}".to_string())
@@ -742,58 +787,50 @@ mod tests {
         let state = Arc::new(Mutex::new(QdrantPeerState::default()));
         let addr = spawn_qdrant_peer(Arc::clone(&state)).await;
 
-        let store = QdrantMemoryStore::single(
-            format!("http://{addr}"),
-            Some(Secret::new("qdrant-key-42")),
-        )
-        .expect("create qdrant store");
+        let store =
+            QdrantMemoryStore::single(format!("http://{addr}"), Some(Secret::new("qdrant-key-42")))
+                .expect("create qdrant store");
 
         // Save to Palace A (AutoDistill + ExplicitUser) and Palace B (isolated collection)
         let auto_a = store
-            .save(
-                &MemoryEntry {
-                    id: "m-auto".to_string(),
-                    palace_id: "palace-alpha".to_string(),
-                    room: "notes".to_string(),
-                    content: "Temporary auto distill memory".to_string(),
-                    source: MemorySource::AutoDistill,
-                    conversation_id: Some("conv-99".to_string()),
-                    message_id: Some("msg-1".to_string()),
-                    created_at: "2026-12-01T00:00:00Z".to_string(),
-                },
-            )
+            .save(&MemoryEntry {
+                id: "m-auto".to_string(),
+                palace_id: "palace-alpha".to_string(),
+                room: "notes".to_string(),
+                content: "Temporary auto distill memory".to_string(),
+                source: MemorySource::AutoDistill,
+                conversation_id: Some("conv-99".to_string()),
+                message_id: Some("msg-1".to_string()),
+                created_at: "2026-12-01T00:00:00Z".to_string(),
+            })
             .await
             .expect("save auto_a");
 
         let explicit_a = store
-            .save(
-                &MemoryEntry {
-                    id: "m-explicit".to_string(),
-                    palace_id: "palace-alpha".to_string(),
-                    room: "prefs".to_string(),
-                    content: "Always use TypeScript strict mode".to_string(),
-                    source: MemorySource::ExplicitUser,
-                    conversation_id: Some("conv-99".to_string()),
-                    message_id: Some("msg-2".to_string()),
-                    created_at: "2026-12-01T00:01:00Z".to_string(),
-                },
-            )
+            .save(&MemoryEntry {
+                id: "m-explicit".to_string(),
+                palace_id: "palace-alpha".to_string(),
+                room: "prefs".to_string(),
+                content: "Always use TypeScript strict mode".to_string(),
+                source: MemorySource::ExplicitUser,
+                conversation_id: Some("conv-99".to_string()),
+                message_id: Some("msg-2".to_string()),
+                created_at: "2026-12-01T00:01:00Z".to_string(),
+            })
             .await
             .expect("save explicit_a");
 
         store
-            .save(
-                &MemoryEntry {
-                    id: "m-beta".to_string(),
-                    palace_id: "palace-beta".to_string(),
-                    room: "secrets".to_string(),
-                    content: "Beta palace isolated note".to_string(),
-                    source: MemorySource::ExplicitUser,
-                    conversation_id: Some("conv-other".to_string()),
-                    message_id: None,
-                    created_at: "2026-12-01T00:02:00Z".to_string(),
-                },
-            )
+            .save(&MemoryEntry {
+                id: "m-beta".to_string(),
+                palace_id: "palace-beta".to_string(),
+                room: "secrets".to_string(),
+                content: "Beta palace isolated note".to_string(),
+                source: MemorySource::ExplicitUser,
+                conversation_id: Some("conv-other".to_string()),
+                message_id: None,
+                created_at: "2026-12-01T00:02:00Z".to_string(),
+            })
             .await
             .expect("save beta");
 
@@ -841,7 +878,10 @@ mod tests {
             .delete("palace-gamma", &explicit_a.id)
             .await
             .expect("delete"));
-        let gamma_after = store.list("palace-gamma", None, None, 10).await.expect("list gamma");
+        let gamma_after = store
+            .list("palace-gamma", None, None, 10)
+            .await
+            .expect("list gamma");
         assert!(gamma_after.is_empty());
     }
 }

@@ -38,7 +38,8 @@ async fn raw_http(
         .await
         .expect("connect HTTP shell");
     let body_bytes = body.unwrap_or("").as_bytes();
-    let mut req = format!("{method} {path} HTTP/1.1\r\nHost: {host_header}\r\nConnection: close\r\n");
+    let mut req =
+        format!("{method} {path} HTTP/1.1\r\nHost: {host_header}\r\nConnection: close\r\n");
     if body.is_some() {
         req.push_str(&format!(
             "Content-Type: application/json\r\nContent-Length: {}\r\n",
@@ -84,8 +85,11 @@ async fn lan_dual_mode_allows_loopback_and_lan_host_while_rejecting_forged_host_
     let dir = tempdir().expect("tempdir");
     let dist = dir.path().join("dist");
     fs::create_dir_all(&dist).expect("dist");
-    fs::write(dist.join("index.html"), "<!doctype html><html><body>noexp</body></html>")
-        .expect("index.html");
+    fs::write(
+        dist.join("index.html"),
+        "<!doctype html><html><body>noexp</body></html>",
+    )
+    .expect("index.html");
 
     let ctx = AppContext::open(dir.path().join("lan.db")).expect("ctx");
     let cfg = ServerConfig {
@@ -120,9 +124,17 @@ async fn lan_dual_mode_allows_loopback_and_lan_host_while_rejecting_forged_host_
         None,
     )
     .await;
-    assert_eq!(local_resp.status, 200, "loopback session issue failed: {}", local_resp.body);
+    assert_eq!(
+        local_resp.status, 200,
+        "loopback session issue failed: {}",
+        local_resp.body
+    );
     let local_session: Value = serde_json::from_str(&local_resp.body).expect("session json");
-    assert_eq!(local_session["lanMode"], json!(true), "LAN mode is reported to the Web UI");
+    assert_eq!(
+        local_session["lanMode"],
+        json!(true),
+        "LAN mode is reported to the Web UI"
+    );
 
     // 2. Configured LAN Host + Origin ALSO works simultaneously
     let lan_host = format!("192.168.110.50:{port}");
@@ -136,18 +148,14 @@ async fn lan_dual_mode_allows_loopback_and_lan_host_while_rejecting_forged_host_
         None,
     )
     .await;
-    assert_eq!(lan_resp.status, 200, "LAN session issue failed: {}", lan_resp.body);
+    assert_eq!(
+        lan_resp.status, 200,
+        "LAN session issue failed: {}",
+        lan_resp.body
+    );
 
     // 3. Forged Host is rejected with 403
-    let forged_host = raw_http(
-        port,
-        "GET",
-        "/",
-        &format!("evil.example:{port}"),
-        &[],
-        None,
-    )
-    .await;
+    let forged_host = raw_http(port, "GET", "/", &format!("evil.example:{port}"), &[], None).await;
     assert_eq!(forged_host.status, 403);
 
     // 4. Cross-site Origin is rejected with 403 even on allowed LAN Host
@@ -168,11 +176,8 @@ async fn lan_dual_mode_allows_loopback_and_lan_host_while_rejecting_forged_host_
 #[tokio::test]
 async fn reporter_token_logout_ttl_and_session_cap_work_end_to_end() {
     // Unit-level verification of session cap & TTL expiry
-    let bounded_auth = AuthManager::with_limits(
-        Duration::from_millis(60),
-        2,
-        "fixed-reporter-secret",
-    );
+    let bounded_auth =
+        AuthManager::with_limits(Duration::from_millis(60), 2, "fixed-reporter-secret");
     let (s1, _) = bounded_auth.issue_session().expect("s1");
     std::thread::sleep(Duration::from_millis(5));
     let (s2, _) = bounded_auth.issue_session().expect("s2");
@@ -188,7 +193,10 @@ async fn reporter_token_logout_ttl_and_session_cap_work_end_to_end() {
 
     tokio::time::sleep(Duration::from_millis(75)).await;
     assert!(
-        bounded_auth.lookup_session_csrf(&s3).expect("s3 ttl").is_none(),
+        bounded_auth
+            .lookup_session_csrf(&s3)
+            .expect("s3 ttl")
+            .is_none(),
         "session must expire after TTL"
     );
 
@@ -277,7 +285,15 @@ async fn reporter_token_logout_ttl_and_session_cap_work_end_to_end() {
     assert_eq!(browser_spoof.status, 401);
 
     // 2. Issued session -> POST /api/auth/logout -> the old cookie no longer authorizes commands
-    let ex = raw_http(port, "GET", "/api/auth/session", &host, &[("Origin", &origin)], None).await;
+    let ex = raw_http(
+        port,
+        "GET",
+        "/api/auth/session",
+        &host,
+        &[("Origin", &origin)],
+        None,
+    )
+    .await;
     assert_eq!(ex.status, 200);
     let cookie = ex
         .headers
@@ -289,7 +305,10 @@ async fn reporter_token_logout_ttl_and_session_cap_work_end_to_end() {
         .trim()
         .to_string();
     let ex_json: Value = serde_json::from_str(&ex.body).expect("json");
-    let csrf = ex_json["csrfToken"].as_str().expect("csrfToken").to_string();
+    let csrf = ex_json["csrfToken"]
+        .as_str()
+        .expect("csrfToken")
+        .to_string();
 
     let logout = raw_http(
         port,
@@ -315,11 +334,18 @@ async fn reporter_token_logout_ttl_and_session_cap_work_end_to_end() {
         "POST",
         "/api/command",
         &host,
-        &[("Origin", &origin), ("Cookie", &cookie), ("X-Noexp-Csrf", &csrf)],
+        &[
+            ("Origin", &origin),
+            ("Cookie", &cookie),
+            ("X-Noexp-Csrf", &csrf),
+        ],
         Some(r#"{"cmd":"list_models"}"#),
     )
     .await;
-    assert_eq!(after_logout.status, 401, "a revoked session cannot run commands");
+    assert_eq!(
+        after_logout.status, 401,
+        "a revoked session cannot run commands"
+    );
 
     srv.shutdown().await.expect("shutdown");
 }
@@ -328,8 +354,11 @@ async fn reporter_token_logout_ttl_and_session_cap_work_end_to_end() {
 async fn serving_a_native_context_is_rejected_before_binding_the_http_listener() {
     let root = tempdir().expect("temporary native database");
     let db_path = root.path().join("workspace.sqlite");
-    let native = AppContext::open_desktop(&db_path, app::SecretBackendMode::File).expect("native context");
-    let occupied = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.expect("reserve loopback port");
+    let native =
+        AppContext::open_desktop(&db_path, app::SecretBackendMode::File).expect("native context");
+    let occupied = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .expect("reserve loopback port");
     let config = ServerConfig {
         db_path,
         dist_dir: root.path().join("dist"),
@@ -337,8 +366,10 @@ async fn serving_a_native_context_is_rejected_before_binding_the_http_listener()
         ..Default::default()
     };
     let result = start_server_with_context_and_config(native, config, None).await;
-    assert!(matches!(result, Err(kernel::AppError::InvalidInput(_))),
-        "a native context must be rejected before attempting to bind the occupied port");
+    assert!(
+        matches!(result, Err(kernel::AppError::InvalidInput(_))),
+        "a native context must be rejected before attempting to bind the occupied port"
+    );
 }
 
 /// LAN-HARDEN-01 (decision D2): LAN exposure is only enabled by `--lan` / `--bind` typed on
@@ -352,7 +383,11 @@ fn lan_environment_variables_do_not_expose_the_server_beyond_loopback() {
     let dir = tempdir().expect("tempdir");
     let dist = dir.path().join("dist");
     fs::create_dir_all(&dist).expect("dist");
-    fs::write(dist.join("index.html"), "<!doctype html><title>lan env</title>").expect("index.html");
+    fs::write(
+        dist.join("index.html"),
+        "<!doctype html><title>lan env</title>",
+    )
+    .expect("index.html");
     let mut child = Command::new(env!("CARGO_BIN_EXE_server"))
         .args(["--port", "0", "--dist"])
         .arg(&dist)
@@ -392,7 +427,10 @@ fn lan_environment_variables_do_not_expose_the_server_beyond_loopback() {
         .collect();
     let session = std::net::TcpStream::connect(("127.0.0.1", port)).and_then(|mut s| {
         use std::io::{Read, Write};
-        write!(s, "GET /api/auth/session HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n")?;
+        write!(
+            s,
+            "GET /api/auth/session HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
+        )?;
         let mut out = String::new();
         s.read_to_string(&mut out)?;
         Ok(out)
@@ -401,7 +439,9 @@ fn lan_environment_variables_do_not_expose_the_server_beyond_loopback() {
     child.wait().expect("reap server");
     // Before LAN-HARDEN-01 the same banner write carried a second "LAN URL(s)" line.
     let mut more = String::new();
-    reader.read_line(&mut more).expect("read the rest of the banner");
+    reader
+        .read_line(&mut more)
+        .expect("read the rest of the banner");
 
     assert!(
         banner.starts_with("noexp HTTP shell listening at http://127.0.0.1:"),
@@ -416,7 +456,15 @@ fn lan_environment_variables_do_not_expose_the_server_beyond_loopback() {
         "the server must not accept connections on LAN addresses {reachable_from_lan:?}"
     );
     let session = session.expect("loopback session request");
-    let body = session.split_once("\r\n\r\n").map(|(_, b)| b).unwrap_or_default();
-    let json: Value = serde_json::from_str(body).unwrap_or_else(|_| panic!("session body: {session}"));
-    assert_eq!(json["lanMode"], json!(false), "the session must report loopback mode: {json}");
+    let body = session
+        .split_once("\r\n\r\n")
+        .map(|(_, b)| b)
+        .unwrap_or_default();
+    let json: Value =
+        serde_json::from_str(body).unwrap_or_else(|_| panic!("session body: {session}"));
+    assert_eq!(
+        json["lanMode"],
+        json!(false),
+        "the session must report loopback mode: {json}"
+    );
 }

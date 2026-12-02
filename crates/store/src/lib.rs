@@ -1,20 +1,20 @@
+pub mod builtin_skills;
 mod chat_drafts;
 mod compaction;
 mod conversations;
 mod fanout;
-mod json_column;
-mod group_bots;
 mod feedback_monitor;
+mod group_bots;
 pub mod instance_lock;
+mod json_column;
 pub mod memory;
 mod message_queue;
 mod message_tree;
 mod messages;
-mod model_directory;
 pub mod migrations;
+mod model_directory;
 mod palaces_permissions;
 mod plugins_rules_roles;
-pub mod builtin_skills;
 pub mod run_trace;
 mod schedules;
 pub mod secrets;
@@ -28,13 +28,16 @@ pub mod tree;
 mod workflows;
 mod workspace;
 
+pub use builtin_skills::default_skills;
+pub use feedback_monitor::{
+    ErrorHotspot, FeedbackReport, MetricBucket, MonitorDashboardSnapshot, VersionMilestone,
+};
 pub use instance_lock::{InstanceLock, DEFAULT_DB_FILE_NAME};
 pub use memory::{EmbeddedSqliteMemoryStore, PalaceSecretStore};
-pub use builtin_skills::default_skills;
-pub use feedback_monitor::{ErrorHotspot, FeedbackReport, MetricBucket, MonitorDashboardSnapshot, VersionMilestone};
 pub use schedules::ScheduleRunRecord;
 pub use secrets::{
-    KeyringProvider, KeyringSecretStore, MemorySecretStore, SecretBackend, SecretBackendMode, SecretLastOp,
+    KeyringProvider, KeyringSecretStore, MemorySecretStore, SecretBackend, SecretBackendMode,
+    SecretLastOp,
 };
 pub use sqlite::SqliteStore;
 pub use tree::TreeEngine;
@@ -52,6 +55,6 @@ impl<T> DbResultExt<T> for Result<T, rusqlite::Error> {
 }
 
 #[cfg(test)]
-mod tests;
-#[cfg(test)]
 mod message_tree_tests;
+#[cfg(test)]
+mod tests;

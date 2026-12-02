@@ -51,7 +51,8 @@ impl LocalWorkspaceHost {
 impl WorkspaceHost for LocalWorkspaceHost {
     async fn is_git_worktree(&self, root: &str) -> AppResult<bool> {
         let dir = workspace_git::require_existing_dir(root, "Workspace root")?;
-        let (code, inside, _) = workspace_git::run_git(&dir, &["rev-parse", "--is-inside-work-tree"]).await?;
+        let (code, inside, _) =
+            workspace_git::run_git(&dir, &["rev-parse", "--is-inside-work-tree"]).await?;
         Ok(code == 0 && inside.trim() == "true")
     }
 
@@ -65,10 +66,14 @@ impl WorkspaceHost for LocalWorkspaceHost {
 
     async fn init_git(&self, root: &str, directory: std::fs::File) -> AppResult<()> {
         let dir = workspace_git::require_existing_dir(root, "Workspace root")?;
-        let (code, _, stderr) = workspace_git::run_git_at(&dir, Some(directory), &["init"], &[]).await?;
+        let (code, _, stderr) =
+            workspace_git::run_git_at(&dir, Some(directory), &["init"], &[]).await?;
         if code != 0 {
-            return Err(kernel::AppError::coded("GIT-024", kernel::ErrorClass::UserFixable,
-                format!("git init failed: {}", stderr.trim())));
+            return Err(kernel::AppError::coded(
+                "GIT-024",
+                kernel::ErrorClass::UserFixable,
+                format!("git init failed: {}", stderr.trim()),
+            ));
         }
         Ok(())
     }
@@ -116,11 +121,20 @@ impl WorkspaceHost for LocalWorkspaceHost {
         workspace_git::merge_worktree_branch(root_path, branch_name).await
     }
 
-    async fn list_committed_entries(&self, cwd: &str, rel_dir: &str) -> AppResult<Vec<kernel::WorkspaceFileEntry>> {
+    async fn list_committed_entries(
+        &self,
+        cwd: &str,
+        rel_dir: &str,
+    ) -> AppResult<Vec<kernel::WorkspaceFileEntry>> {
         workspace_git::snapshot::list_entries(cwd, rel_dir).await
     }
 
-    async fn read_committed_file(&self, cwd: &str, rel_path: &str, max_bytes: u64) -> AppResult<(String, u64, Option<Vec<u8>>)> {
+    async fn read_committed_file(
+        &self,
+        cwd: &str,
+        rel_path: &str,
+        max_bytes: u64,
+    ) -> AppResult<(String, u64, Option<Vec<u8>>)> {
         workspace_git::snapshot::read_file(cwd, rel_path, max_bytes).await
     }
 

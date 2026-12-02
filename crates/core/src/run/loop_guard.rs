@@ -178,10 +178,16 @@ mod tests {
     fn a_run_delivers_at_most_thirty_desktop_actions() {
         let mut guard = LoopGuard::new(500, 500);
         for n in 0..MAX_COMPUTER_ACTIONS_PER_RUN {
-            guard.record_step(COMPUTER_ACT_TOOL_NAME, &format!("{{\"n\":{n}}}")).expect("within the cap");
-            guard.record_step("computer_screenshot", &format!("{{\"n\":{n}}}")).expect("screenshots are not actions");
+            guard
+                .record_step(COMPUTER_ACT_TOOL_NAME, &format!("{{\"n\":{n}}}"))
+                .expect("within the cap");
+            guard
+                .record_step("computer_screenshot", &format!("{{\"n\":{n}}}"))
+                .expect("screenshots are not actions");
         }
-        let err = guard.record_step(COMPUTER_ACT_TOOL_NAME, "{\"n\":31}").expect_err("31st action");
+        let err = guard
+            .record_step(COMPUTER_ACT_TOOL_NAME, "{\"n\":31}")
+            .expect_err("31st action");
         assert!(matches!(err, AppError::LoopBroken(_)));
         assert!(err.to_string().contains("30 desktop actions"), "{err}");
     }
@@ -191,9 +197,16 @@ mod tests {
         let mut guard = LoopGuard::default();
         guard.record_screenshot(1).expect("first");
         guard.record_screenshot(1).expect("second");
-        guard.record_screenshot(2).expect("changed screen resets the count");
-        guard.record_screenshot(2).expect("second of the new screen");
+        guard
+            .record_screenshot(2)
+            .expect("changed screen resets the count");
+        guard
+            .record_screenshot(2)
+            .expect("second of the new screen");
         let err = guard.record_screenshot(2).expect_err("third identical");
-        assert!(err.to_string().contains("3 screenshots were identical"), "{err}");
+        assert!(
+            err.to_string().contains("3 screenshots were identical"),
+            "{err}"
+        );
     }
 }

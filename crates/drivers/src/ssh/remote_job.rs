@@ -33,7 +33,11 @@ pub(crate) fn wrap_remote_command(job_id: &str, command: &str) -> String {
 /// Remote script that stops the recorded process groups (TERM, then KILL after 2s).
 /// Exits 0 only when every listed job had a record and no process of its group remains.
 pub(crate) fn stop_remote_jobs_script(job_ids: &[String]) -> String {
-    let files = job_ids.iter().map(|id| pid_file(id)).collect::<Vec<_>>().join(" ");
+    let files = job_ids
+        .iter()
+        .map(|id| pid_file(id))
+        .collect::<Vec<_>>()
+        .join(" ");
     format!(
         "exec /bin/sh -c 'r=0; for p in {files}; do \
          if [ ! -f \"$p\" ]; then r=3; continue; fi; g=$(cat \"$p\"); \
@@ -53,11 +57,16 @@ pub(crate) struct RemoteJobs {
 
 impl RemoteJobs {
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, HashSet<String>>> {
-        self.by_alias.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.by_alias
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     pub(crate) fn start(&self, alias: &str, job_id: &str) {
-        self.lock().entry(alias.to_string()).or_default().insert(job_id.to_string());
+        self.lock()
+            .entry(alias.to_string())
+            .or_default()
+            .insert(job_id.to_string());
     }
 
     pub(crate) fn finish(&self, alias: &str, job_id: &str) {
@@ -71,6 +80,8 @@ impl RemoteJobs {
     }
 
     pub(crate) fn running(&self, alias: &str) -> Vec<String> {
-        self.lock().get(alias).map_or_else(Vec::new, |set| set.iter().cloned().collect())
+        self.lock()
+            .get(alias)
+            .map_or_else(Vec::new, |set| set.iter().cloned().collect())
     }
 }

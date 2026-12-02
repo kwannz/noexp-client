@@ -70,7 +70,10 @@ pub(super) async fn read_http_request(stream: &mut TcpStream) -> Option<RawHttpR
     })
 }
 
-pub(super) async fn spawn_mock_http_server<F, Fut>(serve_directory: bool, handler: F) -> (u16, oneshot::Sender<()>)
+pub(super) async fn spawn_mock_http_server<F, Fut>(
+    serve_directory: bool,
+    handler: F,
+) -> (u16, oneshot::Sender<()>)
 where
     F: Fn(RawHttpRequest, TcpStream) -> Fut + Send + Sync + 'static,
     Fut: std::future::Future<Output = ()> + Send + 'static,
@@ -122,7 +125,18 @@ pub(super) async fn write_response(
 
 pub(super) async fn serve_initial_directory(listener: &TcpListener) {
     let (mut socket, _) = listener.accept().await.expect("directory connection");
-    let req = read_http_request(&mut socket).await.expect("directory request");
-    assert_eq!((req.method.as_str(), req.path.as_str()), ("GET", "/v1/models"));
-    write_response(&mut socket, "200 OK", "application/json", &gateway::directory(&[kernel::DEFAULT_MODEL_ID])).await;
+    let req = read_http_request(&mut socket)
+        .await
+        .expect("directory request");
+    assert_eq!(
+        (req.method.as_str(), req.path.as_str()),
+        ("GET", "/v1/models")
+    );
+    write_response(
+        &mut socket,
+        "200 OK",
+        "application/json",
+        &gateway::directory(&[kernel::DEFAULT_MODEL_ID]),
+    )
+    .await;
 }

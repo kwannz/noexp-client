@@ -5,12 +5,10 @@ use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpListener;
 
+use super::{accept_generation, setup_runner_with_gateway};
 use kernel::AppError;
 use kernel::{EventSink, RunEvent};
-use super::{accept_generation, setup_runner_with_gateway};
-use kernel::{
-    RunPhase, MessageRole, RetryMessageRequest, SendMessageRequest, Store,
-};
+use kernel::{MessageRole, RetryMessageRequest, RunPhase, SendMessageRequest, Store};
 
 #[tokio::test]
 async fn responses_stream_preserves_usage_auto_title_reasoning_and_duration() {
@@ -19,10 +17,16 @@ async fn responses_stream_preserves_usage_auto_title_reasoning_and_duration() {
 
     let server = tokio::spawn(async move {
         let (mut socket, req) = accept_generation(&listener).await;
-        assert_eq!(req.authorization.as_deref(), Some("Bearer sk-test-gateway-key"));
+        assert_eq!(
+            req.authorization.as_deref(),
+            Some("Bearer sk-test-gateway-key")
+        );
 
         let headers = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n";
-        socket.write_all(headers.as_bytes()).await.expect("write headers");
+        socket
+            .write_all(headers.as_bytes())
+            .await
+            .expect("write headers");
 
         let frames = [
             r#"{"type":"response.reasoning_summary_text.delta","output_index":0,"summary_index":0,"delta":"Checking facts"}"#,
@@ -32,14 +36,16 @@ async fn responses_stream_preserves_usage_auto_title_reasoning_and_duration() {
         ].map(|event| format!("data: {event}\n\n"));
         for frame in frames {
             let chunk = format!("{:x}\r\n{}\r\n", frame.len(), frame);
-            socket.write_all(chunk.as_bytes()).await.expect("write chunk");
+            socket
+                .write_all(chunk.as_bytes())
+                .await
+                .expect("write chunk");
             socket.flush().await.expect("flush");
         }
         socket.write_all(b"0\r\n\r\n").await.expect("write end");
     });
 
-    let (_temp, store, runner) =
-        setup_runner_with_gateway(addr, 2, 10.0);
+    let (_temp, store, runner) = setup_runner_with_gateway(addr, 2, 10.0);
     // Create conversation with UI's default "New Chat" title to verify auto-title fix.
     let conv = store
         .create_conversation(
@@ -64,7 +70,9 @@ async fn responses_stream_preserves_usage_auto_title_reasoning_and_duration() {
         attachments: vec![],
         enable_thinking: true,
         enable_browser: false,
-        reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
+        reasoning_effort: None,
+        direct_delegations: Vec::new(),
+        preload_skills: Vec::new(),
     };
     let (started, prepared) = runner.prepare_send_message(&req).expect("prepare");
     assert!(started.user_message_id.is_some());
@@ -120,8 +128,7 @@ async fn cancellation_mid_stream_persists_partial_content_and_emits_cancelled() 
         tokio::time::sleep(Duration::from_secs(5)).await;
     });
 
-    let (_temp, store, runner) =
-        setup_runner_with_gateway(addr, 2, 10.0);
+    let (_temp, store, runner) = setup_runner_with_gateway(addr, 2, 10.0);
     let conv = store
         .create_conversation(
             Some("Cancel Test".to_string()),
@@ -149,10 +156,15 @@ async fn cancellation_mid_stream_persists_partial_content_and_emits_cancelled() 
         attachments: vec![],
         enable_thinking: false,
         enable_browser: false,
-        reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
+        reasoning_effort: None,
+        direct_delegations: Vec::new(),
+        preload_skills: Vec::new(),
     };
     let (started, prepared) = runner.prepare_send_message(&req).expect("prepare");
-    let outcome = runner.execute_run(prepared, sink).await.expect("cancelled ok");
+    let outcome = runner
+        .execute_run(prepared, sink)
+        .await
+        .expect("cancelled ok");
 
     assert!(outcome.cancelled);
     assert_eq!(outcome.content, "Partial answer ");
@@ -163,14 +175,16 @@ async fn cancellation_mid_stream_persists_partial_content_and_emits_cancelled() 
 
     let captured = events.lock().expect("lock").clone();
     assert!(matches!(captured.last(), Some(RunEvent::Phase(p)) if p.phase == RunPhase::Cancelled));
-    assert!(!captured.iter().any(|event| matches!(event, RunEvent::Error(_))));
+    assert!(!captured
+        .iter()
+        .any(|event| matches!(event, RunEvent::Error(_))));
 
     server.abort();
 }
 
 #[tokio::test]
-async fn bounded_self_healing_retries_transient_500_with_non_terminal_flag_and_terminal_on_exhaustion()
-{
+async fn bounded_self_healing_retries_transient_500_with_non_terminal_flag_and_terminal_on_exhaustion(
+) {
     // Case 1: transient 503 succeeds on retry 1 (`terminal: false`)
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().expect("addr");
@@ -204,8 +218,7 @@ async fn bounded_self_healing_retries_transient_500_with_non_terminal_flag_and_t
         }
     });
 
-    let (_temp, store, runner) =
-        setup_runner_with_gateway(addr, 2, 10.0);
+    let (_temp, store, runner) = setup_runner_with_gateway(addr, 2, 10.0);
     let conv = store
         .create_conversation(
             Some("Retry Test".to_string()),
@@ -229,7 +242,9 @@ async fn bounded_self_healing_retries_transient_500_with_non_terminal_flag_and_t
         attachments: vec![],
         enable_thinking: false,
         enable_browser: false,
-        reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
+        reasoning_effort: None,
+        direct_delegations: Vec::new(),
+        preload_skills: Vec::new(),
     };
     let (_started, prepared) = runner.prepare_send_message(&req).expect("prepare");
     let outcome = runner.execute_run(prepared, sink).await.expect("recovered");
@@ -260,8 +275,7 @@ async fn bounded_self_healing_retries_transient_500_with_non_terminal_flag_and_t
         }
     });
 
-    let (_temp, store2, runner2) =
-        setup_runner_with_gateway(addr2, 1, 10.0);
+    let (_temp, store2, runner2) = setup_runner_with_gateway(addr2, 1, 10.0);
     let conv2 = store2
         .create_conversation(
             Some("Exhausted Retry".to_string()),
@@ -285,7 +299,9 @@ async fn bounded_self_healing_retries_transient_500_with_non_terminal_flag_and_t
         attachments: vec![],
         enable_thinking: false,
         enable_browser: false,
-        reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
+        reasoning_effort: None,
+        direct_delegations: Vec::new(),
+        preload_skills: Vec::new(),
     };
     let (_started2, prepared2) = runner2.prepare_send_message(&req2).expect("prepare2");
     let err = runner2
@@ -305,7 +321,6 @@ async fn bounded_self_healing_retries_transient_500_with_non_terminal_flag_and_t
     )));
     server2.await.expect("server2 join");
 }
-
 
 #[tokio::test]
 async fn retry_sends_the_selected_terra_effort_and_adds_a_sibling_answer() {
@@ -330,8 +345,7 @@ async fn retry_sends_the_selected_terra_effort_and_adds_a_sibling_answer() {
         socket.write_all(resp.as_bytes()).await.expect("write");
     });
 
-    let (_temp, store, runner) =
-        setup_runner_with_gateway(addr, 1, 10.0);
+    let (_temp, store, runner) = setup_runner_with_gateway(addr, 1, 10.0);
     let conv = store
         .create_conversation(
             Some("Sibling Test".to_string()),
@@ -372,12 +386,17 @@ async fn retry_sends_the_selected_terra_effort_and_adds_a_sibling_answer() {
         enable_browser: false,
         reasoning_effort: Some(kernel::ReasoningEffort::XHigh),
     };
-    let (started, prepared) = runner.prepare_retry_message(&retry_req).expect("prepare retry");
+    let (started, prepared) = runner
+        .prepare_retry_message(&retry_req)
+        .expect("prepare retry");
     assert!(started.user_message_id.is_none());
     assert_ne!(started.assistant_message_id, a1.id);
 
     let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
-    let outcome = runner.execute_run(prepared, sink).await.expect("execute retry");
+    let outcome = runner
+        .execute_run(prepared, sink)
+        .await
+        .expect("execute retry");
     assert_eq!(outcome.reasoning.as_deref(), Some("Second approach"));
     assert_eq!(outcome.content, "Revised answer");
 
@@ -391,7 +410,6 @@ async fn retry_sends_the_selected_terra_effort_and_adds_a_sibling_answer() {
 
     server.await.expect("server join");
 }
-
 
 #[tokio::test]
 async fn openai_http_200_raw_json_error_returns_gateway_error() {
@@ -409,10 +427,13 @@ async fn openai_http_200_raw_json_error_returns_gateway_error() {
         socket.write_all(resp.as_bytes()).await.expect("write");
     });
 
-    let (_temp, store, runner) =
-        setup_runner_with_gateway(addr, 1, 10.0);
+    let (_temp, store, runner) = setup_runner_with_gateway(addr, 1, 10.0);
     let conv = store
-        .create_conversation(Some("Raw JSON Error".to_string()), Some(kernel::DEFAULT_MODEL_ID.into()), None)
+        .create_conversation(
+            Some("Raw JSON Error".to_string()),
+            Some(kernel::DEFAULT_MODEL_ID.into()),
+            None,
+        )
         .expect("conv");
 
     let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
@@ -425,7 +446,9 @@ async fn openai_http_200_raw_json_error_returns_gateway_error() {
         attachments: vec![],
         enable_thinking: false,
         enable_browser: false,
-        reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
+        reasoning_effort: None,
+        direct_delegations: Vec::new(),
+        preload_skills: Vec::new(),
     };
     let (_started, prepared) = runner.prepare_send_message(&req).expect("prepare");
     let err = runner
@@ -436,7 +459,6 @@ async fn openai_http_200_raw_json_error_returns_gateway_error() {
 
     server.await.expect("server join");
 }
-
 
 #[tokio::test]
 async fn a_fork_after_output_persistence_keeps_the_settled_message_before_its_terminal_event() {

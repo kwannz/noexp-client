@@ -1,7 +1,7 @@
 //! The isolated NOEXP store core tests run against: a temporary SQLite file with the file
 //! credential backend, configured for the loopback HTTP gateway.
-use std::{path::Path, sync::Arc};
 use kernel::{GatewayTransport, GlobalConfig};
+use std::{path::Path, sync::Arc};
 use store::{SecretBackendMode, SqliteStore};
 
 pub fn noexp_config() -> GlobalConfig {

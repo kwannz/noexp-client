@@ -16,8 +16,7 @@ use core::orchestrate::cron::compute_next_trigger_rfc3339;
 use core::prompt::skill_and_role::compose_skill_and_role_prompt;
 use kernel::{
     AppError, AppResult, BackgroundTaskKind, BackgroundTaskStatus, ErrorClass, EventSink, RunEvent,
-    RunPhase, RunTraceEvent, ScheduleJob, ScheduleTrigger,
-    SendMessageRequest,
+    RunPhase, RunTraceEvent, ScheduleJob, ScheduleTrigger, SendMessageRequest,
 };
 use store::ScheduleRunRecord;
 
@@ -93,7 +92,11 @@ impl ScheduleFinalStatus {
 
 enum RunOutcome {
     Completed(String),
-    Failed { message: String, error_code: Option<String>, error_class: Option<ErrorClass> },
+    Failed {
+        message: String,
+        error_code: Option<String>,
+        error_class: Option<ErrorClass>,
+    },
     Cancelled,
 }
 
@@ -250,7 +253,9 @@ pub async fn execute_schedule_job_with_timeout(
             attachments: Vec::new(),
             enable_thinking: false,
             enable_browser: false,
-            reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
+            reasoning_effort: None,
+            direct_delegations: Vec::new(),
+            preload_skills: Vec::new(),
         };
 
         let started_run = match ctx.runner.spawn_send_message(req, capture_sink) {
@@ -279,7 +284,10 @@ pub async fn execute_schedule_job_with_timeout(
             None,
             Some(Some(40)),
             Some(Some("running".to_string())),
-            Some(format!("Running job '{}' (run {})", job.name, started_run.run_id)),
+            Some(format!(
+                "Running job '{}' (run {})",
+                job.name, started_run.run_id
+            )),
             Some(Some(started_run.run_id.clone())),
             bg_sink.as_ref(),
         );
@@ -334,7 +342,8 @@ pub async fn execute_schedule_job_with_timeout(
                 final_status = ScheduleFinalStatus::Failed;
                 final_summary = message;
                 final_error_code = error_code;
-                if attempt < MAX_TRANSIENT_JOB_RETRIES && error_class == Some(ErrorClass::Transient) {
+                if attempt < MAX_TRANSIENT_JOB_RETRIES && error_class == Some(ErrorClass::Transient)
+                {
                     tokio::time::sleep(Duration::from_millis(200)).await;
                     continue;
                 }
@@ -343,8 +352,7 @@ pub async fn execute_schedule_job_with_timeout(
             WaitOutcome::RunFinished(Err(_)) => {
                 let _cancelled = ctx.runner.cancel_run(&started_run.run_id);
                 final_status = ScheduleFinalStatus::Failed;
-                final_summary =
-                    "Scheduled run event channel dropped before completion".to_string();
+                final_summary = "Scheduled run event channel dropped before completion".to_string();
                 final_error_code = Some("SCH-010".to_string());
                 break;
             }
@@ -433,7 +441,10 @@ pub async fn execute_schedule_job_with_timeout(
         turn: 0,
         attempt: 0,
         step: 0,
-        role: job.role_id.clone().or_else(|| Some("scheduler".to_string())),
+        role: job
+            .role_id
+            .clone()
+            .or_else(|| Some("scheduler".to_string())),
         event: "schedule_job_finished".to_string(),
         error_code: final_error_code.clone(),
         summary: format!(
@@ -464,7 +475,12 @@ pub async fn execute_schedule_job_with_timeout(
 /// conversation and the prompt to send.
 fn prepare_schedule_run(ctx: &AppContext, job: &ScheduleJob) -> AppResult<(String, String)> {
     // Load optional Skill preset and increment usage count.
-    let skill = match job.skill_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    let skill = match job
+        .skill_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         Some(skill_id) => {
             if let Err(err) = ctx.store.increment_skill_usage(skill_id) {
                 tracing::warn!(
@@ -538,10 +554,7 @@ fn finish_schedule_run(
     Ok(saved_run)
 }
 
-fn create_scheduled_conversation(
-    ctx: &AppContext,
-    job: &ScheduleJob,
-) -> AppResult<String> {
+fn create_scheduled_conversation(ctx: &AppContext, job: &ScheduleJob) -> AppResult<String> {
     let conv = ctx.store.create_conversation(
         Some(format!("[Scheduled] {}", job.name)),
         job.model.clone(),

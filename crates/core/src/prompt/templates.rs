@@ -77,8 +77,16 @@ pub fn format_runtime_info(model_id: &str, effort: &str, workspace_summary: &str
     format!(
         "Runtime: noexp | model={} | effort={} | workspace={}",
         if model.is_empty() { "unknown" } else { &model },
-        if effort_clean.is_empty() { "default" } else { &effort_clean },
-        if workspace.is_empty() { "none" } else { &workspace },
+        if effort_clean.is_empty() {
+            "default"
+        } else {
+            &effort_clean
+        },
+        if workspace.is_empty() {
+            "none"
+        } else {
+            &workspace
+        },
     )
 }
 

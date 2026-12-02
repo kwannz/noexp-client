@@ -6,12 +6,12 @@ use uuid::Uuid;
 use core::orchestrate::FanoutController;
 use core::{AskGate, RunEngine, SshManager};
 use drivers::{
-    AgentDesktopDriver, EgoLiteConfig, EgoLiteDriver, LocalWorkspaceHost,
-    McpStdioPluginHost, SystemSshExecutor,
+    AgentDesktopDriver, EgoLiteConfig, EgoLiteDriver, LocalWorkspaceHost, McpStdioPluginHost,
+    SystemSshExecutor,
 };
 use kernel::{
-    AppError, AppResult, BrowserDriver, ComputerDriver, EventSink, RunEvent, MemoryStore, ModelClient,
-    PluginHost, SshDriver, WorkspaceHost,
+    AppError, AppResult, BrowserDriver, ComputerDriver, EventSink, MemoryStore, ModelClient,
+    PluginHost, RunEvent, SshDriver, WorkspaceHost,
 };
 use net::HttpModelClient;
 use store::{SecretBackendMode, SqliteStore};
@@ -65,7 +65,11 @@ impl AppContext {
         db_path: impl AsRef<Path>,
         secret_mode: SecretBackendMode,
     ) -> AppResult<Self> {
-        Self::open_with_computer(db_path, secret_mode, Some(Arc::new(AgentDesktopDriver::default())))
+        Self::open_with_computer(
+            db_path,
+            secret_mode,
+            Some(Arc::new(AgentDesktopDriver::default())),
+        )
     }
 
     pub(crate) fn open_with_computer(
@@ -75,7 +79,10 @@ impl AppContext {
     ) -> AppResult<Self> {
         #[cfg(not(feature = "test-gateway"))]
         if std::env::var_os("NOEXP_TEST_GATEWAY_ADDR").is_some() {
-            return Err(AppError::InvalidInput("A loopback test gateway requires a server built with the test-gateway feature".into()));
+            return Err(AppError::InvalidInput(
+                "A loopback test gateway requires a server built with the test-gateway feature"
+                    .into(),
+            ));
         }
         let db_path_ref = db_path.as_ref();
         let data_dir = match db_path_ref.parent().filter(|p| !p.as_os_str().is_empty()) {
@@ -83,7 +90,9 @@ impl AppContext {
             None => PathBuf::from("."),
         };
         let sqlite = SqliteStore::open_with_secret_mode(db_path_ref, secret_mode)?;
-        sqlite.recover_published_workspaces(&core::guard::workspace_files::create_reserved_directory)?;
+        sqlite.recover_published_workspaces(
+            &core::guard::workspace_files::create_reserved_directory,
+        )?;
         let store = Arc::new(sqlite);
         let test_mode = kernel::test_mode()?;
         #[cfg(not(feature = "test-gateway"))]
@@ -93,11 +102,21 @@ impl AppContext {
             None => HttpModelClient::production()?,
             Some(address) => {
                 if !test_mode {
-                    return Err(AppError::InvalidInput("The test gateway requires NOEXP_TEST_MODE=1".into()));
+                    return Err(AppError::InvalidInput(
+                        "The test gateway requires NOEXP_TEST_MODE=1".into(),
+                    ));
                 }
-                let address = address.to_str()
-                    .ok_or_else(|| AppError::InvalidInput("Invalid test gateway address encoding".into()))?
-                    .parse().map_err(|_| AppError::InvalidInput("The test gateway requires a numeric loopback socket address".into()))?;
+                let address = address
+                    .to_str()
+                    .ok_or_else(|| {
+                        AppError::InvalidInput("Invalid test gateway address encoding".into())
+                    })?
+                    .parse()
+                    .map_err(|_| {
+                        AppError::InvalidInput(
+                            "The test gateway requires a numeric loopback socket address".into(),
+                        )
+                    })?;
                 HttpModelClient::for_loopback(address)?
             }
         };
@@ -106,19 +125,26 @@ impl AppContext {
         let ssh_driver: Arc<dyn SshDriver> = Arc::new(SystemSshExecutor::default());
         let documents = match std::env::var_os("NOEXP_WORKSPACE_DOCUMENTS_DIR") {
             Some(root) => Some(PathBuf::from(root)),
-            None if test_mode => {
-                Some(data_dir.join("Documents"))
-            }
+            None if test_mode => Some(data_dir.join("Documents")),
             None => {
                 #[cfg(target_os = "macos")]
                 {
-                    use objc2_foundation::{NSFileManager, NSSearchPathDirectory, NSSearchPathDomainMask};
+                    use objc2_foundation::{
+                        NSFileManager, NSSearchPathDirectory, NSSearchPathDomainMask,
+                    };
                     NSFileManager::defaultManager()
-                        .URLsForDirectory_inDomains(NSSearchPathDirectory::DocumentDirectory, NSSearchPathDomainMask::UserDomainMask)
-                        .firstObject().and_then(|url| url.path()).map(|path| PathBuf::from(path.to_string()))
+                        .URLsForDirectory_inDomains(
+                            NSSearchPathDirectory::DocumentDirectory,
+                            NSSearchPathDomainMask::UserDomainMask,
+                        )
+                        .firstObject()
+                        .and_then(|url| url.path())
+                        .map(|path| PathBuf::from(path.to_string()))
                 }
                 #[cfg(not(target_os = "macos"))]
-                { dirs::document_dir() }
+                {
+                    dirs::document_dir()
+                }
             }
         };
         Self::compose(
@@ -169,7 +195,16 @@ impl AppContext {
         secrets_dir: impl AsRef<Path>,
     ) -> AppResult<Self> {
         let documents = secrets_dir.as_ref().join("Documents");
-        Self::compose(store, model_client, browser, ssh_driver, None, palaces_dir, secrets_dir, Some(documents))
+        Self::compose(
+            store,
+            model_client,
+            browser,
+            ssh_driver,
+            None,
+            palaces_dir,
+            secrets_dir,
+            Some(documents),
+        )
     }
 
     fn compose(
@@ -231,7 +266,10 @@ impl AppContext {
         // messages that lack a valid recorded run in `runs`, pausing their queues safely.
         let recovered_queue_items = store.recover_orphaned_dispatched_messages()?;
         if !recovered_queue_items.is_empty() {
-            let ids: Vec<&str> = recovered_queue_items.iter().map(|q| q.id.as_str()).collect();
+            let ids: Vec<&str> = recovered_queue_items
+                .iter()
+                .map(|q| q.id.as_str())
+                .collect();
             tracing::error!(
                 code = "RUN-075",
                 recovered_count = recovered_queue_items.len(),
@@ -247,9 +285,8 @@ impl AppContext {
         let ssh_status_sink: Arc<dyn EventSink> = Arc::new(move |event: RunEvent| {
             let _sequenced = ssh_log.publish(event);
         });
-        let ssh = Arc::new(
-            SshManager::new(store.clone(), ssh_driver).with_status_sink(ssh_status_sink),
-        );
+        let ssh =
+            Arc::new(SshManager::new(store.clone(), ssh_driver).with_status_sink(ssh_status_sink));
         let data_dir = secrets_dir.as_ref().to_path_buf();
         // R2 + R5 Startup Orphan Worktree Cleanup: remove any lingering `<data_dir>/worktrees/*`
         // left behind by previously crashed sub-runs before serving requests.

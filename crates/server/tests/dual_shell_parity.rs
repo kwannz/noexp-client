@@ -19,21 +19,20 @@ use std::path::Path;
 use std::time::Duration;
 
 use app::AppContext;
+#[path = "../../../tests/support/responses.rs"]
+mod responses;
 #[allow(dead_code)] // each binary uses a subset of the shared fixture
 #[path = "../../../tests/support/application.rs"]
 mod support;
-#[path = "../../../tests/support/responses.rs"]
-mod responses;
 use app::diagnose::DiagnoseReport;
-use noexp_core::guard::user_rules::GuardRulesSnapshot;
-use noexp_core::run::prepare::RunStartedResponse;
 use app::Command;
 use kernel::{
-    Conversation, ConversationTreeView, GlobalConfig, GuardRuleException,
-    RunEvent, RunPhase, MemoryBackendKind, MemoryEntry, MemorySource,
-    PalaceConfig, PluginManifest, PluginRecord, PluginStatus,
-    SendMessageRequest, UserGuardRule, UserRuleAction,
+    Conversation, ConversationTreeView, GlobalConfig, GuardRuleException, MemoryBackendKind,
+    MemoryEntry, MemorySource, PalaceConfig, PluginManifest, PluginRecord, PluginStatus, RunEvent,
+    RunPhase, SendMessageRequest, UserGuardRule, UserRuleAction,
 };
+use noexp_core::guard::user_rules::GuardRulesSnapshot;
+use noexp_core::run::prepare::RunStartedResponse;
 use serde_json::{json, Value};
 use server::{start_server_with_context, StartedServer};
 use tempfile::{tempdir, TempDir};
@@ -80,7 +79,8 @@ async fn send_raw_http(
         .await
         .expect("connect to HTTP shell");
     let body_bytes = body.unwrap_or("").as_bytes();
-    let mut req = format!("{method} {path} HTTP/1.1\r\nHost: {host_header}\r\nConnection: close\r\n");
+    let mut req =
+        format!("{method} {path} HTTP/1.1\r\nHost: {host_header}\r\nConnection: close\r\n");
     if body.is_some() {
         req.push_str("Content-Type: application/json\r\n");
         req.push_str(&format!("Content-Length: {}\r\n", body_bytes.len()));
@@ -193,13 +193,21 @@ impl ShellDriver {
         .expect("write dist index.html");
 
         let srv = start_server_with_context(support::open(dir.path(), address), dist_dir, 0, None)
-        .await
-        .expect("start HTTP shell");
+            .await
+            .expect("start HTTP shell");
         let port = srv.port();
         let host = format!("127.0.0.1:{port}");
         let origin = format!("http://127.0.0.1:{port}");
 
-        let resp = send_raw_http(port, "GET", "/api/auth/session", &host, &[("Origin", origin.as_str())], None).await;
+        let resp = send_raw_http(
+            port,
+            "GET",
+            "/api/auth/session",
+            &host,
+            &[("Origin", origin.as_str())],
+            None,
+        )
+        .await;
         assert_eq!(resp.status, 200, "session issue failed: {}", resp.body);
         let set_cookie = resp
             .headers
@@ -212,10 +220,7 @@ impl ShellDriver {
             .trim()
             .to_string();
         let parsed: Value = serde_json::from_str(&resp.body).expect("session json");
-        let csrf = parsed["csrfToken"]
-            .as_str()
-            .expect("csrfToken")
-            .to_string();
+        let csrf = parsed["csrfToken"].as_str().expect("csrfToken").to_string();
 
         Self::Http {
             _dir: dir,
@@ -270,7 +275,9 @@ impl ShellDriver {
 
     async fn subscribe_events(&self) -> EventStreamHandle {
         match self {
-            Self::Desktop { ctx, .. } => EventStreamHandle::Desktop(ctx.subscribe_events_from(None).rx),
+            Self::Desktop { ctx, .. } => {
+                EventStreamHandle::Desktop(ctx.subscribe_events_from(None).rx)
+            }
             Self::Http {
                 port,
                 host,
@@ -285,10 +292,16 @@ impl ShellDriver {
                 let req = format!(
                     "GET /api/events HTTP/1.1\r\nHost: {host}\r\nOrigin: {origin}\r\nCookie: {cookie}\r\nX-Noexp-Csrf: {csrf}\r\n\r\n"
                 );
-                stream.write_all(req.as_bytes()).await.expect("write SSE req");
+                stream
+                    .write_all(req.as_bytes())
+                    .await
+                    .expect("write SSE req");
                 let mut reader = BufReader::new(stream);
                 let mut status = String::new();
-                reader.read_line(&mut status).await.expect("SSE status line");
+                reader
+                    .read_line(&mut status)
+                    .await
+                    .expect("SSE status line");
                 assert!(status.contains("200 OK"), "unexpected SSE status: {status}");
                 loop {
                     let mut hdr = String::new();
@@ -336,7 +349,8 @@ impl EventStreamHandle {
                         match rx.recv().await {
                             Ok(sequenced) => {
                                 let ev = sequenced.event;
-                                let is_done = matches!(&ev, RunEvent::Done(p) if p.run_id == run_id);
+                                let is_done =
+                                    matches!(&ev, RunEvent::Done(p) if p.run_id == run_id);
                                 events.push(ev);
                                 if is_done {
                                     break;
@@ -361,8 +375,7 @@ impl EventStreamHandle {
                         if let Some(payload) = line.trim().strip_prefix("data: ") {
                             let ev: RunEvent =
                                 serde_json::from_str(payload).expect("parse SSE RunEvent");
-                            let is_done =
-                                matches!(&ev, RunEvent::Done(p) if p.run_id == run_id);
+                            let is_done = matches!(&ev, RunEvent::Done(p) if p.run_id == run_id);
                             events.push(ev);
                             if is_done {
                                 break;
@@ -379,7 +392,9 @@ impl EventStreamHandle {
 }
 
 async fn spawn_scripted_gateway() -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
-    let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("loopback peer");
+    let listener = TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .expect("loopback peer");
     let addr = listener.local_addr().expect("gateway address");
     let handle = tokio::spawn(async move {
         let frames = responses::streamed("parity", "Parity plan", &["Dual shell reply OK!"], None);
@@ -394,10 +409,9 @@ async fn spawn_scripted_gateway() -> (std::net::SocketAddr, tokio::task::JoinHan
 
 async fn run_parity_suite(shell: &ShellDriver) -> ParitySnapshot {
     // 1. Config save + S-04 API key redaction
-    let initial_cfg: GlobalConfig = serde_json::from_value(
-        shell.invoke(Command::GetConfig).await.expect("get_config"),
-    )
-    .expect("parse GlobalConfig");
+    let initial_cfg: GlobalConfig =
+        serde_json::from_value(shell.invoke(Command::GetConfig).await.expect("get_config"))
+            .expect("parse GlobalConfig");
     let mut cfg = initial_cfg;
     cfg.gateway_transport = kernel::GatewayTransport::Http;
     cfg.api_key = "sk-dual-shell-parity".to_string();
@@ -407,7 +421,9 @@ async fn run_parity_suite(shell: &ShellDriver) -> ParitySnapshot {
 
     let saved_cfg: GlobalConfig = serde_json::from_value(
         shell
-            .invoke(Command::SaveConfig { config: cfg.clone() })
+            .invoke(Command::SaveConfig {
+                config: cfg.clone(),
+            })
             .await
             .expect("save_config"),
     )
@@ -419,7 +435,8 @@ async fn run_parity_suite(shell: &ShellDriver) -> ParitySnapshot {
             .invoke(Command::CreateConversation {
                 title: Some("Dual-Shell Parity".to_string()),
                 active_model: Some(kernel::DEFAULT_MODEL_ID.to_string()),
-                skill_id: None, workspace_root: None,
+                skill_id: None,
+                workspace_root: None,
             })
             .await
             .expect("create_conversation"),
@@ -429,12 +446,29 @@ async fn run_parity_suite(shell: &ShellDriver) -> ParitySnapshot {
     // Chat draft: saved with a revision, a retry of the same text is idempotent, and a
     // stale revision is rejected (HTTP 409 on the server shell).
     let save = |text: &str, expected_revision| Command::SaveConversationDraft {
-        conversation_id: conv.id.clone(), text: text.to_owned(), expected_revision,
+        conversation_id: conv.id.clone(),
+        text: text.to_owned(),
+        expected_revision,
     };
-    let saved_draft = shell.invoke(save("Unsent local notes", 0)).await.expect("save draft");
-    assert_eq!(saved_draft, json!({ "text": "Unsent local notes", "revision": 1 }));
-    assert_eq!(shell.invoke(save("Unsent local notes", 0)).await.expect("retry save"), saved_draft);
-    let stale = shell.invoke(save("Stale edit", 0)).await.expect_err("reject conflicting edit");
+    let saved_draft = shell
+        .invoke(save("Unsent local notes", 0))
+        .await
+        .expect("save draft");
+    assert_eq!(
+        saved_draft,
+        json!({ "text": "Unsent local notes", "revision": 1 })
+    );
+    assert_eq!(
+        shell
+            .invoke(save("Unsent local notes", 0))
+            .await
+            .expect("retry save"),
+        saved_draft
+    );
+    let stale = shell
+        .invoke(save("Stale edit", 0))
+        .await
+        .expect_err("reject conflicting edit");
     assert!(stale.contains("STO-409"), "{stale}");
     if matches!(shell, ShellDriver::Http { .. }) {
         assert!(stale.starts_with("HTTP 409"), "{stale}");
@@ -453,7 +487,9 @@ async fn run_parity_suite(shell: &ShellDriver) -> ParitySnapshot {
                     attachments: Vec::new(),
                     enable_thinking: false,
                     enable_browser: false,
-                    reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
+                    reasoning_effort: None,
+                    direct_delegations: Vec::new(),
+                    preload_skills: Vec::new(),
                 },
             })
             .await
@@ -492,7 +528,10 @@ async fn run_parity_suite(shell: &ShellDriver) -> ParitySnapshot {
             .expect("get_conversation_tree"),
     )
     .expect("parse tree");
-    assert_eq!(serde_json::to_value(&tree.draft).expect("draft"), saved_draft);
+    assert_eq!(
+        serde_json::to_value(&tree.draft).expect("draft"),
+        saved_draft
+    );
     let persisted_assistant_content = tree
         .active_path
         .get(1)
@@ -541,11 +580,17 @@ async fn run_parity_suite(shell: &ShellDriver) -> ParitySnapshot {
         .expect("save user guard rule");
 
     let snap_before: GuardRulesSnapshot = serde_json::from_value(
-        shell.invoke(Command::ListGuardRules).await.expect("list rules"),
+        shell
+            .invoke(Command::ListGuardRules)
+            .await
+            .expect("list rules"),
     )
     .expect("parse rules snapshot");
     let snap_after: GuardRulesSnapshot = serde_json::from_value(
-        shell.invoke(Command::ResetGuardRules).await.expect("reset rules"),
+        shell
+            .invoke(Command::ResetGuardRules)
+            .await
+            .expect("reset rules"),
     )
     .expect("parse reset rules snapshot");
 
@@ -566,10 +611,7 @@ async fn run_parity_suite(shell: &ShellDriver) -> ParitySnapshot {
         })
         .await
         .expect("save palace");
-    let palace_id = palace_val["id"]
-        .as_str()
-        .expect("palace id")
-        .to_string();
+    let palace_id = palace_val["id"].as_str().expect("palace id").to_string();
 
     shell
         .invoke(Command::MountPalaces {
@@ -664,11 +706,13 @@ async fn run_parity_suite(shell: &ShellDriver) -> ParitySnapshot {
 
     // 6. 7-subsystem Diagnose health probe report
     let diag: DiagnoseReport = serde_json::from_value(
-        shell.invoke(Command::RunDiagnose).await.expect("run diagnose"),
+        shell
+            .invoke(Command::RunDiagnose)
+            .await
+            .expect("run diagnose"),
     )
     .expect("parse DiagnoseReport");
-    let diagnose_subsystems: Vec<String> =
-        diag.items.into_iter().map(|i| i.subsystem).collect();
+    let diagnose_subsystems: Vec<String> = diag.items.into_iter().map(|i| i.subsystem).collect();
 
     // Clean up test API key so host keychain/fallback stays clean.
     let mut clear_cfg = cfg;

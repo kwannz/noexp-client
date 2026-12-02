@@ -6,8 +6,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use kernel::{
-    AppError, AppResult, AskRequest, AskKind, BrowserAction, ErrorClass, RiskCategory,
-    RuleLayer,
+    AppError, AppResult, AskKind, AskRequest, BrowserAction, ErrorClass, RiskCategory, RuleLayer,
 };
 
 /// Re-exported compile-time guarantee (Section 6.10, Rule 5): user-authored rules can ONLY
@@ -102,9 +101,7 @@ impl GuardPolicy {
             return Err(AppError::coded(
                 "GRD-006",
                 ErrorClass::UserFixable,
-                format!(
-                    "Fixed guardrail rule '{clean_rule}' cannot be exempted (Section 6.10)"
-                ),
+                format!("Fixed guardrail rule '{clean_rule}' cannot be exempted (Section 6.10)"),
             ));
         }
         if !Self::is_default_rule(clean_rule) {
@@ -154,7 +151,10 @@ impl GuardPolicy {
             AppError::coded(
                 "GRD-005",
                 ErrorClass::UserFixable,
-                format!("Invalid regex in custom guardrail rule '{}': {err}", rule.id),
+                format!(
+                    "Invalid regex in custom guardrail rule '{}': {err}",
+                    rule.id
+                ),
             )
         })?;
         rule.scope_host = rule
@@ -480,9 +480,12 @@ pub fn summarize_actions_for_log(actions: &[BrowserAction]) -> Vec<String> {
 }
 
 fn has_interactive_action(actions: &[BrowserAction]) -> bool {
-    actions
-        .iter()
-        .any(|action| matches!(action, BrowserAction::Click { .. } | BrowserAction::Fill { .. }))
+    actions.iter().any(|action| {
+        matches!(
+            action,
+            BrowserAction::Click { .. } | BrowserAction::Fill { .. }
+        )
+    })
 }
 
 fn extract_target_url(actions: &[BrowserAction], current_url: Option<&str>) -> Option<String> {
@@ -540,7 +543,8 @@ pub(crate) fn evaluate_user_rules(
     category: RiskCategory,
 ) -> Vec<RiskFinding> {
     if let GuardPolicyLoadState::DenyAll(reason) = &policy.load_state {
-        let message = format!("[GRD-012] User guard policy is unavailable; all actions denied: {reason}");
+        let message =
+            format!("[GRD-012] User guard policy is unavailable; all actions denied: {reason}");
         return vec![RiskFinding {
             category,
             kind: AskKind::GuardAction,
@@ -917,11 +921,7 @@ pub fn assess_ssh_command_with_policy(
 }
 
 /// Deterministic SSH command guardrail using the default `GuardPolicy`.
-pub fn assess_ssh_command(
-    host: &str,
-    command: &str,
-    read_only_mode: bool,
-) -> Option<RiskFinding> {
+pub fn assess_ssh_command(host: &str, command: &str, read_only_mode: bool) -> Option<RiskFinding> {
     assess_ssh_command_with_policy(host, command, read_only_mode, &GuardPolicy::default())
 }
 

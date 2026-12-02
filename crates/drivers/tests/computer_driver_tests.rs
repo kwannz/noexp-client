@@ -283,8 +283,14 @@ async fn driver_verifies_tree_diff_token_reduction_suspected_noop_and_headless_f
     let st = driver.status().await.expect("status");
     assert!(st.available);
     assert_eq!(st.version.as_deref(), Some("1.3.1"));
-    assert_eq!(st.permissions.accessibility, ComputerPermissionState::Granted);
-    assert_eq!(st.permissions.screen_recording, ComputerPermissionState::Granted);
+    assert_eq!(
+        st.permissions.accessibility,
+        ComputerPermissionState::Granted
+    );
+    assert_eq!(
+        st.permissions.screen_recording,
+        ComputerPermissionState::Granted
+    );
     assert_eq!(st.permissions.automation, ComputerPermissionState::Unknown);
 
     // 2. list-windows parsing
@@ -514,17 +520,45 @@ mod peer;
 #[tokio::test]
 async fn malformed_desktop_payloads_fail_explicitly_at_the_protocol_boundary() {
     let dir = tempdir().expect("tempdir");
-    let desktop = peer::DesktopPeer::start(dir.path(), vec![peer::window("w-1", "Calculator", "Calculator", 10, true)]);
+    let desktop = peer::DesktopPeer::start(
+        dir.path(),
+        vec![peer::window("w-1", "Calculator", "Calculator", 10, true)],
+    );
     let driver = desktop.driver();
-    assert_eq!(driver.list_windows(None).await.expect("well-formed list").len(), 1);
+    assert_eq!(
+        driver
+            .list_windows(None)
+            .await
+            .expect("well-formed list")
+            .len(),
+        1
+    );
 
     for (label, raw) in [
-        ("windows object instead of array", serde_json::json!({"windows": []})),
-        ("window without app_name", serde_json::json!([{"id": "w-1", "title": "x"}])),
-        ("non-string app", serde_json::json!([{"id": "w-1", "app_name": 42}])),
-        ("empty window id", serde_json::json!([{"id": " ", "app_name": "Calculator"}])),
-        ("boolean field as string", serde_json::json!([{"id": "w-1", "app_name": "A", "visible": "yes"}])),
-        ("bounds without width", serde_json::json!([{"id": "w-1", "app_name": "A", "bounds": {"x": 0, "y": 0, "height": 1}}])),
+        (
+            "windows object instead of array",
+            serde_json::json!({"windows": []}),
+        ),
+        (
+            "window without app_name",
+            serde_json::json!([{"id": "w-1", "title": "x"}]),
+        ),
+        (
+            "non-string app",
+            serde_json::json!([{"id": "w-1", "app_name": 42}]),
+        ),
+        (
+            "empty window id",
+            serde_json::json!([{"id": " ", "app_name": "Calculator"}]),
+        ),
+        (
+            "boolean field as string",
+            serde_json::json!([{"id": "w-1", "app_name": "A", "visible": "yes"}]),
+        ),
+        (
+            "bounds without width",
+            serde_json::json!([{"id": "w-1", "app_name": "A", "bounds": {"x": 0, "y": 0, "height": 1}}]),
+        ),
     ] {
         desktop.update(|state| state["rawListWindows"] = raw);
         let err = driver.list_windows(None).await.expect_err(label);
@@ -532,15 +566,32 @@ async fn malformed_desktop_payloads_fail_explicitly_at_the_protocol_boundary() {
     }
 
     desktop.update(|state| {
-        state.as_object_mut().expect("state").remove("rawListWindows");
+        state
+            .as_object_mut()
+            .expect("state")
+            .remove("rawListWindows");
         state["permissions"] = serde_json::json!({"accessibility": {"state": "sorta"}});
     });
-    let err = driver.status().await.expect_err("unrecognised permission state");
+    let err = driver
+        .status()
+        .await
+        .expect_err("unrecognised permission state");
     assert_eq!(err.code(), "CMP-068", "{err}");
-    desktop.update(|state| state["permissions"] = serde_json::json!({"accessibility": {"state": "granted"}}));
-    let status = driver.status().await.expect("absent states read as unknown");
-    assert_eq!(status.permissions.accessibility, ComputerPermissionState::Granted);
-    assert_eq!(status.permissions.automation, ComputerPermissionState::Unknown);
+    desktop.update(|state| {
+        state["permissions"] = serde_json::json!({"accessibility": {"state": "granted"}})
+    });
+    let status = driver
+        .status()
+        .await
+        .expect("absent states read as unknown");
+    assert_eq!(
+        status.permissions.accessibility,
+        ComputerPermissionState::Granted
+    );
+    assert_eq!(
+        status.permissions.automation,
+        ComputerPermissionState::Unknown
+    );
 }
 
 /// M7 image rule: the delivered screenshot's long edge is at most 1568 px, and the reported
@@ -550,19 +601,39 @@ async fn malformed_desktop_payloads_fail_explicitly_at_the_protocol_boundary() {
 async fn oversized_screenshots_are_downscaled_to_the_long_edge_limit() {
     use base64::Engine;
     let dir = tempdir().expect("tempdir");
-    let desktop = peer::DesktopPeer::start(dir.path(), vec![peer::window("w-1", "Calculator", "Calculator", 10, true)]);
-    desktop.update(|state| state["screenshot"] = serde_json::json!({"width": 3136, "height": 1960}));
+    let desktop = peer::DesktopPeer::start(
+        dir.path(),
+        vec![peer::window("w-1", "Calculator", "Calculator", 10, true)],
+    );
+    desktop
+        .update(|state| state["screenshot"] = serde_json::json!({"width": 3136, "height": 1960}));
     let shot = desktop
         .driver()
-        .screenshot(&ComputerScreenshotRequest { window_id: Some("w-1".into()), ..Default::default() })
+        .screenshot(&ComputerScreenshotRequest {
+            window_id: Some("w-1".into()),
+            ..Default::default()
+        })
         .await
         .expect("screenshot");
     assert_eq!((shot.width, shot.height), (Some(1568), Some(980)));
-    assert_eq!(shot.scale_factor, Some(1.0), "a 2x capture halved to fit is one pixel per point");
-    let png = base64::engine::general_purpose::STANDARD.decode(&shot.base64_png).expect("base64");
+    assert_eq!(
+        shot.scale_factor,
+        Some(1.0),
+        "a 2x capture halved to fit is one pixel per point"
+    );
+    let png = base64::engine::general_purpose::STANDARD
+        .decode(&shot.base64_png)
+        .expect("base64");
     assert_eq!(&png[1..4], b"PNG");
-    let dims = (u32::from_be_bytes(png[16..20].try_into().unwrap()), u32::from_be_bytes(png[20..24].try_into().unwrap()));
-    assert_eq!(dims, (1568, 980), "the PNG header itself must carry the bounded size");
+    let dims = (
+        u32::from_be_bytes(png[16..20].try_into().unwrap()),
+        u32::from_be_bytes(png[20..24].try_into().unwrap()),
+    );
+    assert_eq!(
+        dims,
+        (1568, 980),
+        "the PNG header itself must carry the bounded size"
+    );
 }
 
 /// Run explicitly with the display name and window ID of a dedicated, already-open test app.
@@ -576,8 +647,14 @@ async fn scoped_real_desktop_window_snapshot_and_diff() {
         .expect("set NOEXP_ACCEPT_DESKTOP_APP to the dedicated acceptance app's display name");
     let window_id = std::env::var("NOEXP_ACCEPT_DESKTOP_WINDOW_ID")
         .expect("set NOEXP_ACCEPT_DESKTOP_WINDOW_ID to that app's dedicated window");
-    assert!(binary.is_absolute() && binary.is_file(), "provide an absolute desktop executable");
-    assert!(!app.trim().is_empty() && !window_id.trim().is_empty(), "provide both target selectors");
+    assert!(
+        binary.is_absolute() && binary.is_file(),
+        "provide an absolute desktop executable"
+    );
+    assert!(
+        !app.trim().is_empty() && !window_id.trim().is_empty(),
+        "provide both target selectors"
+    );
 
     let state = tempdir().expect("create isolated desktop driver state");
     let driver = AgentDesktopDriver::new(AgentDesktopConfig {
@@ -587,10 +664,19 @@ async fn scoped_real_desktop_window_snapshot_and_diff() {
     .with_state_root(state.path().to_path_buf());
 
     let status = driver.status().await.expect("read real driver status");
-    assert!(status.available && status.version.is_some(), "{:?}", status.detail);
-    let windows = driver.list_windows(Some(&app)).await.expect("list only the acceptance app's windows");
     assert!(
-        windows.iter().any(|w| w.id == window_id && w.app_name == app),
+        status.available && status.version.is_some(),
+        "{:?}",
+        status.detail
+    );
+    let windows = driver
+        .list_windows(Some(&app))
+        .await
+        .expect("list only the acceptance app's windows");
+    assert!(
+        windows
+            .iter()
+            .any(|w| w.id == window_id && w.app_name == app),
         "the designated window was not reported for the acceptance app"
     );
 
@@ -601,13 +687,25 @@ async fn scoped_real_desktop_window_snapshot_and_diff() {
         skeleton: true,
         ..Default::default()
     };
-    let first = driver.snapshot(&request).await.expect("read the acceptance window");
-    assert!(first.tree.is_some(), "the first snapshot must expose the actual window tree");
-    let second = driver.snapshot(&ComputerSnapshotRequest {
-        diff_from_last: true,
-        ..request
-    }).await.expect("read the same acceptance window again");
-    assert!(second.tree.is_none() && second.diff.is_some(), "expected a diff for the same window");
+    let first = driver
+        .snapshot(&request)
+        .await
+        .expect("read the acceptance window");
+    assert!(
+        first.tree.is_some(),
+        "the first snapshot must expose the actual window tree"
+    );
+    let second = driver
+        .snapshot(&ComputerSnapshotRequest {
+            diff_from_last: true,
+            ..request
+        })
+        .await
+        .expect("read the same acceptance window again");
+    assert!(
+        second.tree.is_none() && second.diff.is_some(),
+        "expected a diff for the same window"
+    );
 }
 
 #[test]
@@ -621,7 +719,11 @@ fn unrecognised_test_mode_value_is_rejected_instead_of_read_as_off() {
         return;
     }
     let output = std::process::Command::new(std::env::current_exe().expect("test binary path"))
-        .args(["--exact", "unrecognised_test_mode_value_is_rejected_instead_of_read_as_off", "--nocapture"])
+        .args([
+            "--exact",
+            "unrecognised_test_mode_value_is_rejected_instead_of_read_as_off",
+            "--nocapture",
+        ])
         .env(CHILD, "1")
         .env("NOEXP_TEST_MODE", "yes")
         .env_remove(drivers::ENV_AGENT_DESKTOP_BIN)

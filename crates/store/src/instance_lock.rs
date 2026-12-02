@@ -21,7 +21,12 @@ pub struct InstanceLock {
 fn data_dir_for_identifier(identifier: &str) -> PathBuf {
     let xdg = std::env::var("XDG_DATA_HOME").ok();
     let appdata = std::env::var("APPDATA").ok();
-    resolve_data_dir_for_identifier(identifier, kernel::home_dir().as_deref(), xdg.as_deref(), appdata.as_deref())
+    resolve_data_dir_for_identifier(
+        identifier,
+        kernel::home_dir().as_deref(),
+        xdg.as_deref(),
+        appdata.as_deref(),
+    )
 }
 
 #[allow(unused_variables)]
@@ -52,10 +57,7 @@ fn resolve_data_dir_for_identifier(
             return PathBuf::from(xdg).join(identifier);
         }
         if let Some(h) = home {
-            return h
-                .join(".local")
-                .join("share")
-                .join(identifier);
+            return h.join(".local").join("share").join(identifier);
         }
     }
     PathBuf::from(".")

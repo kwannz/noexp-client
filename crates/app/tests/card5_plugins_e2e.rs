@@ -3,9 +3,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use app::AppContext;
-mod support;
 #[path = "../../../tests/support/responses.rs"]
 mod responses;
+mod support;
 use core::guard::GuardPolicy;
 use core::tools::plugin_tool::{execute_plugin_tool, PluginToolOutcome, PluginToolSnapshot};
 use kernel::{EventSink, PluginHost, PluginManifest, PluginStatus, RunEvent};
@@ -145,7 +145,8 @@ fn card5_3_plugin_calls_use_snapshots_with_source_tables_unavailable() {
         let entry_str = copied_entry.to_string_lossy().to_string();
 
         let db_path = tmp.path().join("hotpath.db");
-        let sqlite = store::SqliteStore::open_with_secret_mode(&db_path, SecretBackendMode::File).expect("real SQLite file");
+        let sqlite = store::SqliteStore::open_with_secret_mode(&db_path, SecretBackendMode::File)
+            .expect("real SQLite file");
         let conv = sqlite
             .create_conversation(Some("hotpath".to_string()), None, None)
             .expect("conv");
@@ -176,12 +177,16 @@ fn card5_3_plugin_calls_use_snapshots_with_source_tables_unavailable() {
         };
         sqlite.upsert_plugin(&rec).expect("upsert");
 
-        let snapshot = PluginToolSnapshot::from_records(&sqlite.list_plugins().expect("real plugin snapshot"));
+        let snapshot =
+            PluginToolSnapshot::from_records(&sqlite.list_plugins().expect("real plugin snapshot"));
         let policy = core::guard::user_rules::load_guard_policy_for_target(&sqlite, "plugin");
         let fault = rusqlite::Connection::open(&db_path).expect("fault injection connection");
-        fault.execute_batch("ALTER TABLE plugins RENAME TO unavailable_plugins;
+        fault
+            .execute_batch(
+                "ALTER TABLE plugins RENAME TO unavailable_plugins;
             ALTER TABLE user_guard_rules RENAME TO unavailable_user_guard_rules;
-            ALTER TABLE guard_rule_exceptions RENAME TO unavailable_guard_rule_exceptions;")
+            ALTER TABLE guard_rule_exceptions RENAME TO unavailable_guard_rule_exceptions;",
+            )
             .expect("make only snapshot source tables unavailable");
         // Positive controls: the real lookups fail; execution must not require these source tables.
         assert!(sqlite.get_plugin("hotpath-demo").is_err());
@@ -207,10 +212,16 @@ fn card5_3_plugin_calls_use_snapshots_with_source_tables_unavailable() {
             )
             .await
             .expect("hotpath call");
-            let PluginToolOutcome::Output(raw) = outcome else { panic!("plugin did not execute") };
+            let PluginToolOutcome::Output(raw) = outcome else {
+                panic!("plugin did not execute")
+            };
             let envelope: Value = serde_json::from_str(&raw).expect("tool output envelope");
-            let measured: Value = serde_json::from_str(envelope["result"]["content"][0]["text"].as_str().expect("plugin result"))
-                .expect("actual Node plugin sum");
+            let measured: Value = serde_json::from_str(
+                envelope["result"]["content"][0]["text"]
+                    .as_str()
+                    .expect("plugin result"),
+            )
+            .expect("actual Node plugin sum");
             assert_eq!(measured["sum"], i + 10);
         }
 
@@ -232,9 +243,9 @@ fn m15_plugin_path() -> PathBuf {
 /// - Unresponsive plugin (`ignoreCancel: true`, matching T2) ends as `BackgroundTaskStatus::MayStillBeRunning`.
 #[test]
 fn card5_carbon_p0_cancel_background_task_cancels_plugin_truthfully_under_1s() {
+    use kernel::{BackgroundTaskKind, BackgroundTaskStatus, RunPhase, SendMessageRequest};
     use std::sync::Mutex as StdMutex;
     use std::time::{Duration, Instant};
-    use kernel::{BackgroundTaskKind, BackgroundTaskStatus, RunPhase, SendMessageRequest};
 
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -243,13 +254,20 @@ fn card5_carbon_p0_cancel_background_task_cancels_plugin_truthfully_under_1s() {
 
     rt.block_on(async {
         let tmp = tempdir().expect("tempdir");
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("temporary gateway");
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("temporary gateway");
         let address = listener.local_addr().expect("gateway address");
         let peer = tokio::spawn(async move {
             for ignore_cancel in [false, true] {
                 let args = serde_json::json!({"delayMs":10000,"ignoreCancel":ignore_cancel});
-                let body = responses::tool_call("call_c5_slow", "plugin__cancel-e2e__slow_work", &args.to_string());
-                let request = responses::serve(&listener, "200 OK", "text/event-stream", &body).await;
+                let body = responses::tool_call(
+                    "call_c5_slow",
+                    "plugin__cancel-e2e__slow_work",
+                    &args.to_string(),
+                );
+                let request =
+                    responses::serve(&listener, "200 OK", "text/event-stream", &body).await;
                 assert!(request.has_bearer);
                 assert_eq!(request.body["model"], kernel::DEFAULT_MODEL_ID);
             }
@@ -281,10 +299,7 @@ fn card5_carbon_p0_cancel_background_task_cancels_plugin_truthfully_under_1s() {
 
         for (case_label, expected_status) in [
             ("cooperative", BackgroundTaskStatus::Cancelled),
-            (
-                "unresponsive",
-                BackgroundTaskStatus::MayStillBeRunning,
-            ),
+            ("unresponsive", BackgroundTaskStatus::MayStillBeRunning),
         ] {
             let conv = ctx
                 .store
@@ -316,7 +331,9 @@ fn card5_carbon_p0_cancel_background_task_cancels_plugin_truthfully_under_1s() {
                         attachments: Vec::new(),
                         enable_thinking: false,
                         enable_browser: false,
-                        reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
+                        reasoning_effort: None,
+                        direct_delegations: Vec::new(),
+                        preload_skills: Vec::new(),
                     },
                     sink,
                 )
@@ -426,9 +443,7 @@ fn card5_carbon_p1_async_duplicate_id_persists_disabled_and_reenable_clears_faul
             entry_hash: String::new(),
         };
         ctx.register_plugin_manifest(manifest).expect("register");
-        ctx.approve_plugin_start("dup-e2e")
-            .await
-            .expect("approve");
+        ctx.approve_plugin_start("dup-e2e").await.expect("approve");
         ctx.enable_plugin_tools("dup-e2e").expect("enable");
         ctx.set_plugin_tool_auto_approve("dup-e2e", "protocol_anomaly", true)
             .expect("auto_approve anomaly");
@@ -479,7 +494,10 @@ fn card5_carbon_p1_async_duplicate_id_persists_disabled_and_reenable_clears_faul
         {
             let restarted = AppContext::open_with_secret_mode(&db_path, SecretBackendMode::File)
                 .expect("restarted ctx");
-            let rec = restarted.store.get_plugin("dup-e2e").expect("restarted get");
+            let rec = restarted
+                .store
+                .get_plugin("dup-e2e")
+                .expect("restarted get");
             assert_eq!(rec.status, PluginStatus::Disabled);
         }
 

@@ -44,8 +44,11 @@ pub async fn structured_diff(
     let base_oid = match from_ref.map(str::trim).filter(|s| !s.is_empty()) {
         Some(raw_ref) => {
             let clean = validate_snapshot_ref(raw_ref)?;
-            let (code, out, err) =
-                run_git(&dir, &["rev-parse", "--verify", &format!("{clean}^{{tree}}")]).await?;
+            let (code, out, err) = run_git(
+                &dir,
+                &["rev-parse", "--verify", &format!("{clean}^{{tree}}")],
+            )
+            .await?;
             if code != 0 {
                 return Err(AppError::NotFound(format!(
                     "Base diff ref not found: {clean} ({})",
@@ -63,8 +66,11 @@ pub async fn structured_diff(
     let (target_oid, head_label) = match to_ref.map(str::trim).filter(|s| !s.is_empty()) {
         Some(raw_ref) => {
             let clean = validate_snapshot_ref(raw_ref)?;
-            let (code, out, err) =
-                run_git(&dir, &["rev-parse", "--verify", &format!("{clean}^{{tree}}")]).await?;
+            let (code, out, err) = run_git(
+                &dir,
+                &["rev-parse", "--verify", &format!("{clean}^{{tree}}")],
+            )
+            .await?;
             if code != 0 {
                 return Err(AppError::NotFound(format!(
                     "Target diff ref not found: {clean} ({})",
@@ -129,9 +135,7 @@ pub async fn structured_diff(
     let mut files = parse_unified_diff(&diff_out);
     if files.len() > MAX_DIFF_FILES {
         files.truncate(MAX_DIFF_FILES);
-        notice = Some(format!(
-            "Showing first {MAX_DIFF_FILES} changed files."
-        ));
+        notice = Some(format!("Showing first {MAX_DIFF_FILES} changed files."));
     }
 
     Ok(StructuredDiff {

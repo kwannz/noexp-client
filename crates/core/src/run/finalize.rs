@@ -11,7 +11,7 @@ use tokio::sync::watch;
 
 use kernel::{
     AppError, AppResult, ConversationTreeView, EventSink, GatewayReportedUsage, GlobalConfig,
-    RunDonePayload, RunEvent, RunPhase, ModelCalibration, ToolCallRequest,
+    ModelCalibration, RunDonePayload, RunEvent, RunPhase, ToolCallRequest,
 };
 
 use crate::context::compact_conversation_with_model as run_model_compaction;
@@ -19,10 +19,11 @@ use crate::guard::grounding::RunGroundingLedger;
 
 use crate::prompt::CompiledPrompt;
 use crate::run::events::{
-    combine_turn_text, emit_error, emit_phase, ReasoningTimer, RunTraceRecorder, TerminalTrackingSink,
+    combine_turn_text, emit_error, emit_phase, ReasoningTimer, RunTraceRecorder,
+    TerminalTrackingSink,
 };
 use crate::run::protocol_helpers::reported_token_usage;
-use crate::run::runner::{RunEngine, PreparedRun, RunOutcome};
+use crate::run::runner::{PreparedRun, RunEngine, RunOutcome};
 use crate::run::workspace_hooks::{evaluate_run_grounding, sync_ledger_to_workflow_state};
 
 /// Shared partial output buffer allowing the outer panic recovery handler (H1/H2)
@@ -195,10 +196,16 @@ impl RunEngine {
             token_usage: usage.cloned(),
         });
         self.store.update_message_content_and_usage(
-            &prepared.assistant_message_id, content, reasoning, usage,
+            &prepared.assistant_message_id,
+            content,
+            reasoning,
+            usage,
         )?;
         if reasoning_duration_ms.is_some() {
-            self.store.update_message_reasoning_duration(&prepared.assistant_message_id, reasoning_duration_ms)?;
+            self.store.update_message_reasoning_duration(
+                &prepared.assistant_message_id,
+                reasoning_duration_ms,
+            )?;
         }
         Ok(())
     }
@@ -225,7 +232,14 @@ impl RunEngine {
                 "run_cancelled_empty",
             );
         } else {
-            self.persist_settled_output(prepared, partial_content, reasoning_opt, None, reasoning_duration_ms, sink)?;
+            self.persist_settled_output(
+                prepared,
+                partial_content,
+                reasoning_opt,
+                None,
+                reasoning_duration_ms,
+                sink,
+            )?;
         }
         let balance_usd = self.store.get_config()?.balance_usd;
         let cancel_msg = detail
@@ -275,7 +289,6 @@ impl RunEngine {
         self.finalize_completed_with_grounding(
             prepared,
             compiled,
-
             content,
             reasoning,
             reasoning_duration_ms,
@@ -302,7 +315,14 @@ impl RunEngine {
         let usage = reported_token_usage(reported_usage);
         let reasoning_opt = (!reasoning.is_empty()).then_some(reasoning.as_str());
 
-        self.persist_settled_output(prepared, &content, reasoning_opt, usage.as_ref(), reasoning_duration_ms, sink)?;
+        self.persist_settled_output(
+            prepared,
+            &content,
+            reasoning_opt,
+            usage.as_ref(),
+            reasoning_duration_ms,
+            sink,
+        )?;
         let balance_usd = self.store.get_config_without_secret()?.balance_usd;
         self.record_prompt_token_calibration(
             &prepared.model_id,
@@ -328,7 +348,8 @@ impl RunEngine {
             .saturating_add(budget.summary_tokens)
             .saturating_add(budget.history_tokens)
             .saturating_add(rag_u32);
-        budget.total_context_tokens = kernel::calibrated_tokens(raw_total, budget.calibration_factor);
+        budget.total_context_tokens =
+            kernel::calibrated_tokens(raw_total, budget.calibration_factor);
         budget.utilization_pct =
             kernel::context_utilization_pct(budget.total_context_tokens, budget.context_window);
 
@@ -562,7 +583,6 @@ Provide a concise final wrap-up summarizing what was verified so far, explicitly
                 self.finalize_completed_with_grounding(
                     prepared,
                     compiled,
-
                     total_content,
                     total_reasoning,
                     dur,

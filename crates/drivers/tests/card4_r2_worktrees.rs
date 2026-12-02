@@ -54,8 +54,11 @@ async fn r2_worktree_isolation_checkpoint_base_merge_conflict_and_orphan_cleanup
     let wt_parent_str = wt_parent.to_string_lossy().into_owned();
 
     // 1. Parent uncommitted change is captured via Round-3 create_checkpoint (U16).
-    fs::write(repo_dir.path().join("parent_draft.txt"), "uncommitted-from-parent\n")
-        .expect("write draft");
+    fs::write(
+        repo_dir.path().join("parent_draft.txt"),
+        "uncommitted-from-parent\n",
+    )
+    .expect("write draft");
     let cp = host
         .create_checkpoint("conv-r2", &repo_str, "r2-base")
         .await
@@ -65,7 +68,12 @@ async fn r2_worktree_isolation_checkpoint_base_merge_conflict_and_orphan_cleanup
 
     // 2. Sub-run A & B create isolated worktrees under <data_dir>/worktrees/<run_id> on noexp/<run_id>.
     let (wt_a, branch_a) = host
-        .create_worktree_in(&repo_str, "noexp/run-a", Some(&wt_parent_str), Some(&cp.snapshot_ref))
+        .create_worktree_in(
+            &repo_str,
+            "noexp/run-a",
+            Some(&wt_parent_str),
+            Some(&cp.snapshot_ref),
+        )
         .await
         .expect("create wt_a");
     let (wt_b, branch_b) = host
@@ -85,8 +93,16 @@ async fn r2_worktree_isolation_checkpoint_base_merge_conflict_and_orphan_cleanup
     );
 
     // 3. Both sub-runs edit the SAME file simultaneously -> isolated, zero overwrite.
-    fs::write(Path::new(&wt_a).join("shared.txt"), "line1\nfrom-run-a\nline3\n").expect("edit a");
-    fs::write(Path::new(&wt_b).join("shared.txt"), "line1\nfrom-run-b\nline3\n").expect("edit b");
+    fs::write(
+        Path::new(&wt_a).join("shared.txt"),
+        "line1\nfrom-run-a\nline3\n",
+    )
+    .expect("edit a");
+    fs::write(
+        Path::new(&wt_b).join("shared.txt"),
+        "line1\nfrom-run-b\nline3\n",
+    )
+    .expect("edit b");
     assert!(fs::read_to_string(Path::new(&wt_a).join("shared.txt"))
         .expect("r a")
         .contains("from-run-a"));
@@ -115,7 +131,8 @@ async fn r2_worktree_isolation_checkpoint_base_merge_conflict_and_orphan_cleanup
         other => panic!("expected Conflict for shared.txt, got: {other:?}"),
     }
     // Parent repo must keep run-a's merged content intact (no conflict markers left behind).
-    let parent_shared = fs::read_to_string(repo_dir.path().join("shared.txt")).expect("read parent");
+    let parent_shared =
+        fs::read_to_string(repo_dir.path().join("shared.txt")).expect("read parent");
     assert!(parent_shared.contains("from-run-a"));
     assert!(!parent_shared.contains("<<<<<<<"));
 
@@ -145,7 +162,9 @@ async fn r2_worktree_isolation_checkpoint_base_merge_conflict_and_orphan_cleanup
         .output()
         .expect("git branch");
     assert!(
-        String::from_utf8_lossy(&branches_out.stdout).trim().is_empty(),
+        String::from_utf8_lossy(&branches_out.stdout)
+            .trim()
+            .is_empty(),
         "orphan branch must be removed"
     );
 
@@ -230,7 +249,10 @@ async fn u11_macos_sandbox_allows_own_data_dir_worktree_and_denies_sibling_and_d
         )
         .await
         .expect("sandboxed deny exec");
-    assert_ne!(deny_res.exit_code, 0, "must deny reading data_dir & sibling worktree");
+    assert_ne!(
+        deny_res.exit_code, 0,
+        "must deny reading data_dir & sibling worktree"
+    );
     assert!(!deny_res.stdout.contains("top-secret-db-token"));
     assert!(!deny_res.stdout.contains("sibling-secret"));
 
@@ -263,7 +285,11 @@ async fn remove_worktree_reports_a_locked_worktree_that_stays_registered() {
     init_git_repo(repo_dir.path());
     let host = LocalWorkspaceHost::with_data_dir(data_dir.path().to_path_buf());
     let repo_str = repo_dir.path().to_string_lossy().into_owned();
-    let wt_parent = data_dir.path().join("worktrees").to_string_lossy().into_owned();
+    let wt_parent = data_dir
+        .path()
+        .join("worktrees")
+        .to_string_lossy()
+        .into_owned();
     let (wt, _branch) = host
         .create_worktree_in(&repo_str, "noexp/locked-rm", Some(&wt_parent), None)
         .await
@@ -292,22 +318,46 @@ fn startup_orphan_cleanup_reports_steps_that_failed() {
     let wt_str = wt.to_string_lossy().into_owned();
     git_out(
         repo_dir.path(),
-        &["worktree", "add", "-b", "noexp/locked-orphan", "--", &wt_str],
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "noexp/locked-orphan",
+            "--",
+            &wt_str,
+        ],
     );
     git_out(repo_dir.path(), &["worktree", "lock", "--", &wt_str]);
 
     let cleanup = cleanup_orphaned_worktrees_sync(data_dir.path());
-    assert_eq!(cleanup.cleaned, 0, "an orphan whose worktree and branch remain is not cleaned");
+    assert_eq!(
+        cleanup.cleaned, 0,
+        "an orphan whose worktree and branch remain is not cleaned"
+    );
     let steps: Vec<&str> = cleanup.failures.iter().map(|f| f.step).collect();
-    assert_eq!(steps, ["worktree remove", "branch delete"], "{:?}", cleanup.failures);
-    assert!(cleanup.failures.iter().all(|f| f.path == wt), "{:?}", cleanup.failures);
+    assert_eq!(
+        steps,
+        ["worktree remove", "branch delete"],
+        "{:?}",
+        cleanup.failures
+    );
+    assert!(
+        cleanup.failures.iter().all(|f| f.path == wt),
+        "{:?}",
+        cleanup.failures
+    );
     assert!(
         cleanup.failures[0].detail.contains("locked"),
         "the git error is carried to the caller: {:?}",
         cleanup.failures[0]
     );
     // The reported leftovers are real: the branch and the worktree registration remain.
-    let branches = git_out(repo_dir.path(), &["branch", "--list", "noexp/locked-orphan"]);
+    let branches = git_out(
+        repo_dir.path(),
+        &["branch", "--list", "noexp/locked-orphan"],
+    );
     assert!(!branches.trim().is_empty());
-    assert!(git_out(repo_dir.path(), &["worktree", "list", "--porcelain"]).contains("locked-orphan"));
+    assert!(
+        git_out(repo_dir.path(), &["worktree", "list", "--porcelain"]).contains("locked-orphan")
+    );
 }

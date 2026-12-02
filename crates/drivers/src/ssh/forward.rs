@@ -22,7 +22,9 @@ pub fn pick_local_forward_port(requested: u16) -> AppResult<(u16, Option<String>
         AppError::coded(
             "SSH-028",
             ErrorClass::Transient,
-            format!("Failed to allocate an available local loopback port for SSH forwarding: {err}"),
+            format!(
+                "Failed to allocate an available local loopback port for SSH forwarding: {err}"
+            ),
         )
     })?;
     let actual = fallback_listener

@@ -1,9 +1,9 @@
 //! Card 5.5 Item 3 integration tests: R10 One-Click Commit, structured JSON commit/branch
 //! generation (`text_gen.rs`), R16 `pre_commit` lifecycle hooks, and Push AskGate.
 
-mod support;
 #[path = "../../../tests/support/responses.rs"]
 mod responses;
+mod support;
 use std::fs;
 use std::path::Path;
 use std::process::Command as StdCommand;
@@ -13,12 +13,9 @@ use tempfile::tempdir;
 use tokio::net::TcpListener;
 
 use app::AppContext;
-use core::prompt::text_gen::CommitMessageDraft;
 use app::Command;
-use kernel::{
-    AskDecision, Conversation, EventSink, GlobalConfig, RuleLayer,
-    RunEvent,
-};
+use core::prompt::text_gen::CommitMessageDraft;
+use kernel::{AskDecision, Conversation, EventSink, GlobalConfig, RuleLayer, RunEvent};
 
 fn run_git_sync(dir: &Path, args: &[&str]) -> String {
     let out = StdCommand::new("git")
@@ -310,7 +307,12 @@ fn card55_r10_push_always_triggers_ask_with_no_remember() {
         init_real_git_repo(repo_dir.path());
         run_git_sync(
             repo_dir.path(),
-            &["remote", "add", "origin", &remote_dir.path().to_string_lossy()],
+            &[
+                "remote",
+                "add",
+                "origin",
+                &remote_dir.path().to_string_lossy(),
+            ],
         );
         let branch = run_git_sync(repo_dir.path(), &["symbolic-ref", "--short", "HEAD"]);
 
@@ -328,7 +330,8 @@ fn card55_r10_push_always_triggers_ask_with_no_remember() {
                 Command::CreateConversation {
                     title: Some("R10 Push".to_string()),
                     active_model: None,
-                    skill_id: None, workspace_root: None,
+                    skill_id: None,
+                    workspace_root: None,
                 },
                 Arc::clone(&sink),
             )
@@ -365,7 +368,11 @@ fn card55_r10_push_always_triggers_ask_with_no_remember() {
         let req1_id = loop {
             let pending = ctx.list_pending_asks();
             if let Some(req) = pending.first() {
-                assert_eq!(req.rule_layer, Some(RuleLayer::Fixed), "push Ask must be Fixed");
+                assert_eq!(
+                    req.rule_layer,
+                    Some(RuleLayer::Fixed),
+                    "push Ask must be Fixed"
+                );
                 assert!(req.summary.contains("origin") && req.summary.contains(&branch));
                 break req.request_id.clone();
             }
@@ -382,8 +389,9 @@ fn card55_r10_push_always_triggers_ask_with_no_remember() {
         )
         .await
         .expect("approve push 1");
-        let push1_res: String = serde_json::from_value(push1.await.expect("join").expect("push 1 ok"))
-            .expect("parse push 1");
+        let push1_res: String =
+            serde_json::from_value(push1.await.expect("join").expect("push 1 ok"))
+                .expect("parse push 1");
         assert!(push1_res.contains("origin"));
 
         let ctx_p2 = Arc::clone(&ctx);
@@ -424,8 +432,15 @@ fn card55_r10_push_always_triggers_ask_with_no_remember() {
         )
         .await
         .expect("deny push 2");
-        let push2_err = push2.await.expect("join").expect_err("denied push 2 must error");
+        let push2_err = push2
+            .await
+            .expect("join")
+            .expect_err("denied push 2 must error");
         assert!(!push2_err.to_string().is_empty());
-        assert_eq!(ask_events.lock().expect("lock").len(), 2, "both push calls MUST trigger Ask");
+        assert_eq!(
+            ask_events.lock().expect("lock").len(),
+            2,
+            "both push calls MUST trigger Ask"
+        );
     });
 }

@@ -5,7 +5,9 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use kernel::{AppError, AppResult, ErrorClass, GlobalConfig, PermissionMode, RiskCategory, RuleLayer};
+use kernel::{
+    AppError, AppResult, ErrorClass, GlobalConfig, PermissionMode, RiskCategory, RuleLayer,
+};
 
 const MAX_SYMLINK_DEPTH: usize = 16;
 const MAX_SUBSHELL_DEPTH: usize = 6;
@@ -68,7 +70,9 @@ pub fn resolve_terminal_cwd(
         (None, Some(raw)) => Err(AppError::coded(
             "GRD-034",
             ErrorClass::UserFixable,
-            format!("Arbitrary terminal cwd '{raw}' is rejected when no project workspace is bound"),
+            format!(
+                "Arbitrary terminal cwd '{raw}' is rejected when no project workspace is bound"
+            ),
         )),
         (None, None) => Ok(None),
         (Some(root), None) => Ok(Some(root.to_path_buf())),
@@ -133,7 +137,10 @@ fn resolve_path_step_by_step(path: &Path, depth: usize) -> AppResult<PathBuf> {
         return Err(AppError::coded(
             "GRD-030",
             ErrorClass::UserFixable,
-            format!("Symlink resolution exceeded depth limit for '{}'", path.display()),
+            format!(
+                "Symlink resolution exceeded depth limit for '{}'",
+                path.display()
+            ),
         ));
     }
 
@@ -190,9 +197,16 @@ pub fn check_sensitive_path(rel_path: &Path, _for_write: bool) -> Option<String>
         return None;
     }
 
-    if parts.iter().any(|p| matches!(p.as_str(), ".ssh" | ".aws" | ".gnupg" | ".kube" | ".docker" | ".password-store"))
-        || parts.windows(2).any(|p| p == ["library", "keychains"])
-        || parts.windows(4).any(|p| p == ["appdata", "roaming", "microsoft", "protect"]) {
+    if parts.iter().any(|p| {
+        matches!(
+            p.as_str(),
+            ".ssh" | ".aws" | ".gnupg" | ".kube" | ".docker" | ".password-store"
+        )
+    }) || parts.windows(2).any(|p| p == ["library", "keychains"])
+        || parts
+            .windows(4)
+            .any(|p| p == ["appdata", "roaming", "microsoft", "protect"])
+    {
         return Some(format!(
             "Fixed safety baseline blocks access to sensitive credential directory '{}'",
             rel_path.display()
@@ -431,7 +445,10 @@ fn strip_command_wrappers(tokens: &[String]) -> Option<(String, &[String])> {
 
 fn unwrap_shell_c_payload(tokens: &[String]) -> Option<String> {
     let (head, args) = strip_command_wrappers(tokens)?;
-    if matches!(head.as_str(), "sh" | "bash" | "zsh" | "dash" | "ksh" | "fish") {
+    if matches!(
+        head.as_str(),
+        "sh" | "bash" | "zsh" | "dash" | "ksh" | "fish"
+    ) {
         for (i, arg) in args.iter().enumerate() {
             let low = arg.to_ascii_lowercase();
             let is_c = low == "-c"
@@ -485,7 +502,10 @@ pub fn matches_command_prefix(command: &str, raw_pattern: &str) -> bool {
     if cmd == prefix_core {
         return true;
     }
-    allow_args && cmd.strip_prefix(&prefix_core).is_some_and(|r| r.starts_with(' '))
+    allow_args
+        && cmd
+            .strip_prefix(&prefix_core)
+            .is_some_and(|r| r.starts_with(' '))
 }
 
 /// Checks if a command matches any pattern in `patterns`.
@@ -502,24 +522,66 @@ pub fn matches_any_command_prefix(
     }
     if require_no_shell_operators {
         return !has_shell_control_operators(command)
-            && patterns.iter().any(|pat| matches_command_prefix(command, pat));
+            && patterns
+                .iter()
+                .any(|pat| matches_command_prefix(command, pat));
     }
-    if patterns.iter().any(|pat| matches_command_prefix(command, pat)) {
+    if patterns
+        .iter()
+        .any(|pat| matches_command_prefix(command, pat))
+    {
         return true;
     }
-    extract_effective_command_segments(command).iter().any(|seg| {
-        let norm = normalize_segment_for_prefix_match(seg);
-        patterns
-            .iter()
-            .any(|pat| matches_command_prefix(seg, pat) || matches_command_prefix(&norm, pat))
-    })
+    extract_effective_command_segments(command)
+        .iter()
+        .any(|seg| {
+            let norm = normalize_segment_for_prefix_match(seg);
+            patterns
+                .iter()
+                .any(|pat| matches_command_prefix(seg, pat) || matches_command_prefix(&norm, pat))
+        })
 }
 
 const DISALLOWED_SESSION_PREFIX_HEADS: &[&str] = &[
-    "rm", "sh", "bash", "zsh", "dash", "cmd", "cmd.exe", "powershell", "pwsh", "sudo", "su",
-    "command", "env", "exec", "node", "nodejs", "python", "python3", "perl", "ruby",
-    "osascript", "deno", "bun", "npx", "xargs", "find", "make", "docker", "ssh", "curl",
-    "wget", "nohup", "time", "nice", "eval", "source", ".", "ksh", "fish",
+    "rm",
+    "sh",
+    "bash",
+    "zsh",
+    "dash",
+    "cmd",
+    "cmd.exe",
+    "powershell",
+    "pwsh",
+    "sudo",
+    "su",
+    "command",
+    "env",
+    "exec",
+    "node",
+    "nodejs",
+    "python",
+    "python3",
+    "perl",
+    "ruby",
+    "osascript",
+    "deno",
+    "bun",
+    "npx",
+    "xargs",
+    "find",
+    "make",
+    "docker",
+    "ssh",
+    "curl",
+    "wget",
+    "nohup",
+    "time",
+    "nice",
+    "eval",
+    "source",
+    ".",
+    "ksh",
+    "fish",
 ];
 
 pub fn is_safe_session_prefix(prefix: &str) -> bool {
@@ -642,7 +704,8 @@ fn check_segment_fixed_baseline(segment: &str) -> Option<FixedBaselineViolation>
         if g < args.len() {
             let sub = args[g].to_ascii_lowercase();
             let sub_args = &args[g + 1..];
-            let git_msg = "Fixed safety baseline blocks force-push, hard reset, or Git hook tampering";
+            let git_msg =
+                "Fixed safety baseline blocks force-push, hard reset, or Git hook tampering";
             if sub == "push" {
                 let mut after_dd = false;
                 for arg in sub_args {
@@ -912,9 +975,15 @@ pub fn evaluate_workspace_action_with_grants(
         conversation_file_edits_granted,
     };
     let m5_action = match action {
-        WorkspaceAction::ReadFile { path } => crate::guard::mode_policy::M5Action::ReadWorkspace { path },
-        WorkspaceAction::WriteFile { path } => crate::guard::mode_policy::M5Action::WriteWorkspace { path },
-        WorkspaceAction::ExecCommand { command } => crate::guard::mode_policy::M5Action::ExecCommand { command },
+        WorkspaceAction::ReadFile { path } => {
+            crate::guard::mode_policy::M5Action::ReadWorkspace { path }
+        }
+        WorkspaceAction::WriteFile { path } => {
+            crate::guard::mode_policy::M5Action::WriteWorkspace { path }
+        }
+        WorkspaceAction::ExecCommand { command } => {
+            crate::guard::mode_policy::M5Action::ExecCommand { command }
+        }
     };
     crate::guard::mode_policy::evaluate_mode_policy(&ctx, m5_action)
 }

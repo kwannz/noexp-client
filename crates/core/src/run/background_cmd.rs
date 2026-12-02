@@ -265,9 +265,7 @@ impl BackgroundCommandManager {
                     .size_limit(MAX_WATCH_REGEX_SIZE_BYTES)
                     .build()
                     .map_err(|err| {
-                        AppError::InvalidInput(format!(
-                            "Invalid watch_regex '{pattern}': {err}"
-                        ))
+                        AppError::InvalidInput(format!("Invalid watch_regex '{pattern}': {err}"))
                     })?;
                 Some(Arc::new(re))
             }
@@ -276,11 +274,15 @@ impl BackgroundCommandManager {
 
         let job_id = format!("bg-{}", Uuid::new_v4().simple());
         let exec_id = format!("bgterm-{job_id}");
-        let task_id = crate::tools::routed_task_id::RoutedTaskId::BackgroundCommand(&job_id).task_id();
+        let task_id =
+            crate::tools::routed_task_id::RoutedTaskId::BackgroundCommand(&job_id).task_id();
         let started_at = Utc::now().to_rfc3339();
         let cmd_title: String = format!("$ {} [bg]", command.chars().take(60).collect::<String>());
         let log_summary = match clean_watch.as_deref() {
-            Some(pat) => format!("Background watching /{pat}/ in {}", workspace_root.display()),
+            Some(pat) => format!(
+                "Background watching /{pat}/ in {}",
+                workspace_root.display()
+            ),
             None => format!("Background running in {}", workspace_root.display()),
         };
 
@@ -376,14 +378,12 @@ impl BackgroundCommandManager {
 
         let on_chunk: Arc<dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync> =
             Arc::new(move |stream, chunk| {
-                on_chunk_sink.emit(RunEvent::TerminalStreamChunk(
-                    TerminalStreamChunkPayload {
-                        exec_id: on_chunk_exec_id.clone(),
-                        conversation_id: Some(on_chunk_conv.clone()),
-                        stream: stream.to_string(),
-                        chunk: chunk.to_string(),
-                    },
-                ));
+                on_chunk_sink.emit(RunEvent::TerminalStreamChunk(TerminalStreamChunkPayload {
+                    exec_id: on_chunk_exec_id.clone(),
+                    conversation_id: Some(on_chunk_conv.clone()),
+                    stream: stream.to_string(),
+                    chunk: chunk.to_string(),
+                }));
 
                 let mut matched_to_wake: Option<(String, String)> = None;
                 {
@@ -519,62 +519,62 @@ impl BackgroundCommandManager {
                 (st.combined.clone(), allow_exit)
             };
 
-            let (task_status, stage_label, summary_line, exit_code_opt, full_output) =
-                match outcome {
-                    Ok(mut res) => {
-                        let combined = if res.stderr.trim().is_empty() {
-                            res.stdout.clone()
-                        } else {
-                            format!("STDOUT:\n{}\n\nSTDERR:\n{}", res.stdout, res.stderr)
-                        };
-                        let stored_id = if res.stored_output_id.is_none()
-                            && combined.chars().count() > DEFAULT_STORED_OUTPUT_INLINE_CHARS
-                        {
-                            persist_bg_output_snapshot(
-                                engine_c.store.as_ref(),
-                                &conv_id_owned,
-                                &job_id_owned,
-                                &cmd_owned,
-                                &combined,
-                            )
-                        } else {
-                            res.stored_output_id.clone()
-                        };
-                        if let Some(ref rid) = stored_id {
-                            res.stored_output_id = Some(rid.clone());
-                        }
-                        if let Err(err) = engine_c
-                            .store
-                            .save_terminal_history(Some(&conv_id_owned), &res)
-                        {
-                            tracing::warn!(
-                                code = "STO-031",
-                                error = %err,
-                                "Failed to persist background terminal execution history"
-                            );
-                        }
-                        let (st, stage) = if res.exit_code == 0 {
-                            (BackgroundTaskStatus::Completed, "completed")
-                        } else {
-                            (BackgroundTaskStatus::Failed, "failed")
-                        };
-                        (
-                            st,
-                            stage,
-                            format!("exit={} ({}ms)", res.exit_code, res.duration_ms),
-                            Some(res.exit_code),
-                            combined,
+            let (task_status, stage_label, summary_line, exit_code_opt, full_output) = match outcome
+            {
+                Ok(mut res) => {
+                    let combined = if res.stderr.trim().is_empty() {
+                        res.stdout.clone()
+                    } else {
+                        format!("STDOUT:\n{}\n\nSTDERR:\n{}", res.stdout, res.stderr)
+                    };
+                    let stored_id = if res.stored_output_id.is_none()
+                        && combined.chars().count() > DEFAULT_STORED_OUTPUT_INLINE_CHARS
+                    {
+                        persist_bg_output_snapshot(
+                            engine_c.store.as_ref(),
+                            &conv_id_owned,
+                            &job_id_owned,
+                            &cmd_owned,
+                            &combined,
                         )
+                    } else {
+                        res.stored_output_id.clone()
+                    };
+                    if let Some(ref rid) = stored_id {
+                        res.stored_output_id = Some(rid.clone());
                     }
-                    Err(err) => {
-                        let (st, stage) = if matches!(err, AppError::Cancelled(_)) {
-                            (BackgroundTaskStatus::Cancelled, "cancelled")
-                        } else {
-                            (BackgroundTaskStatus::Failed, "failed")
-                        };
-                        (st, stage, err.to_string(), None, buffered_snapshot)
+                    if let Err(err) = engine_c
+                        .store
+                        .save_terminal_history(Some(&conv_id_owned), &res)
+                    {
+                        tracing::warn!(
+                            code = "STO-031",
+                            error = %err,
+                            "Failed to persist background terminal execution history"
+                        );
                     }
-                };
+                    let (st, stage) = if res.exit_code == 0 {
+                        (BackgroundTaskStatus::Completed, "completed")
+                    } else {
+                        (BackgroundTaskStatus::Failed, "failed")
+                    };
+                    (
+                        st,
+                        stage,
+                        format!("exit={} ({}ms)", res.exit_code, res.duration_ms),
+                        Some(res.exit_code),
+                        combined,
+                    )
+                }
+                Err(err) => {
+                    let (st, stage) = if matches!(err, AppError::Cancelled(_)) {
+                        (BackgroundTaskStatus::Cancelled, "cancelled")
+                    } else {
+                        (BackgroundTaskStatus::Failed, "failed")
+                    };
+                    (st, stage, err.to_string(), None, buffered_snapshot)
+                }
+            };
 
             sink.emit(RunEvent::BackgroundTaskUpdated(BackgroundTaskInfo {
                 task_id: task_id.clone(),
@@ -698,7 +698,8 @@ fn terminate_job(job: ActiveBackgroundJob, reason: &str) {
     cancelled_info.log_summary = reason.to_string();
     cancelled_info.updated_at = Utc::now().to_rfc3339();
     cancelled_info.cancellable = false;
-    job.sink.emit(RunEvent::BackgroundTaskUpdated(cancelled_info));
+    job.sink
+        .emit(RunEvent::BackgroundTaskUpdated(cancelled_info));
 }
 
 fn persist_bg_output_snapshot(

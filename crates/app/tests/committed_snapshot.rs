@@ -4,20 +4,34 @@ use std::fs;
 use std::path::Path;
 use std::process::Command as Git;
 
+use app::Command;
 use app::{AppContext, SecretBackendMode};
 use kernel::{AppResult, Conversation};
-use app::Command;
 use serde_json::{json, Value};
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let output = Git::new("git")
         .current_dir(dir)
-        .args(["-c", "user.name=Snapshot Test", "-c", "user.email=snapshot@localhost", "-c", "commit.gpgSign=false"])
+        .args([
+            "-c",
+            "user.name=Snapshot Test",
+            "-c",
+            "user.email=snapshot@localhost",
+            "-c",
+            "commit.gpgSign=false",
+        ])
         .args(args)
         .output()
         .expect("run git");
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    String::from_utf8(output.stdout).expect("utf8").trim().to_owned()
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout)
+        .expect("utf8")
+        .trim()
+        .to_owned()
 }
 
 struct Chat {
@@ -29,20 +43,38 @@ impl Chat {
     async fn call(&self, name: &str, mut args: Value) -> AppResult<Value> {
         args["conversationId"] = json!(&self.id);
         self.ctx
-            .dispatch_raw(json!({"cmd": name, "args": args}), self.ctx.broadcast_sink())
+            .dispatch_raw(
+                json!({"cmd": name, "args": args}),
+                self.ctx.broadcast_sink(),
+            )
             .await
     }
     async fn list(&self, dir: &str) -> AppResult<Vec<(String, String, bool)>> {
-        let value = self.call("list_workspace_entries", json!({"relDir": dir, "committed": true})).await?;
+        let value = self
+            .call(
+                "list_workspace_entries",
+                json!({"relDir": dir, "committed": true}),
+            )
+            .await?;
         Ok(value
             .as_array()
             .expect("entries")
             .iter()
-            .map(|e| (e["name"].as_str().unwrap().into(), e["relPath"].as_str().unwrap().into(), e["isDir"].as_bool().unwrap()))
+            .map(|e| {
+                (
+                    e["name"].as_str().unwrap().into(),
+                    e["relPath"].as_str().unwrap().into(),
+                    e["isDir"].as_bool().unwrap(),
+                )
+            })
             .collect())
     }
     async fn read(&self, path: &str) -> AppResult<Value> {
-        self.call("read_workspace_file", json!({"relPath": path, "committed": true})).await
+        self.call(
+            "read_workspace_file",
+            json!({"relPath": path, "committed": true}),
+        )
+        .await
     }
 }
 

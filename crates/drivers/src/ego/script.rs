@@ -442,12 +442,19 @@ if (existing) {{
 }
 
 fn sentinel_payload(stream: &str) -> Option<&str> {
-    stream.lines().rev().find_map(|line| line.strip_prefix(RESULT_SENTINEL))
+    stream
+        .lines()
+        .rev()
+        .find_map(|line| line.strip_prefix(RESULT_SENTINEL))
 }
 
 /// Ego lite versions can print the framed script result on stdout or stderr.
 pub(super) fn result_stream(stdout: String, stderr: String) -> String {
-    if sentinel_payload(&stdout).is_some() { stdout } else { stderr }
+    if sentinel_payload(&stdout).is_some() {
+        stdout
+    } else {
+        stderr
+    }
 }
 
 pub(crate) fn parse_sentinel_json<T: serde::de::DeserializeOwned>(
@@ -456,9 +463,8 @@ pub(crate) fn parse_sentinel_json<T: serde::de::DeserializeOwned>(
     let payload = sentinel_payload(stream)
         .ok_or_else(|| AppError::Browser("ego-browser output missing result sentinel".into()))?;
 
-    serde_json::from_str::<T>(payload).map_err(|err| {
-        AppError::Browser(format!("Failed to parse ego-browser JSON output: {err}"))
-    })
+    serde_json::from_str::<T>(payload)
+        .map_err(|err| AppError::Browser(format!("Failed to parse ego-browser JSON output: {err}")))
 }
 
 pub(crate) fn parse_ego_script_output(stream: &str) -> Result<EgoScriptOutput, AppError> {
@@ -504,10 +510,7 @@ pub fn clean_and_truncate_snapshot(raw: &str, max_chars: usize) -> String {
 
 /// Produces a single-line concise summary for `BrowserSpaceState.last_snapshot_summary`.
 pub fn summarize_snapshot(snapshot: &str, max_chars: usize) -> String {
-    let compact = snapshot
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
+    let compact = snapshot.split_whitespace().collect::<Vec<_>>().join(" ");
     truncate_chars(&compact, max_chars)
 }
 

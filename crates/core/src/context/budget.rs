@@ -1,4 +1,7 @@
-use kernel::{context_utilization_pct, estimate_tokens, path_history_tokens, AppError, AppResult, MessageNode, ModelSpec, TokenBudget};
+use kernel::{
+    context_utilization_pct, estimate_tokens, path_history_tokens, AppError, AppResult,
+    MessageNode, ModelSpec, TokenBudget,
+};
 
 /// The model's context window, or an explicit error when NOEXP publishes none: a run is never
 /// budgeted or compacted against a guessed window.
@@ -68,11 +71,18 @@ mod tests {
     #[test]
     fn only_a_published_window_budgets_a_run() {
         let spec = |id: &str| ModelSpec {
-            id: id.into(), name: id.into(), provider: String::new(), context_window: published_context_window(id),
-            is_estimated: published_context_window(id).is_none(), supported_efforts: Vec::new(),
+            id: id.into(),
+            name: id.into(),
+            provider: String::new(),
+            context_window: published_context_window(id),
+            is_estimated: published_context_window(id).is_none(),
+            supported_efforts: Vec::new(),
         };
         let terra = spec(kernel::DEFAULT_MODEL_ID);
-        assert_eq!(model_context_window(&terra).expect("Terra's published window"), 1_050_000);
+        assert_eq!(
+            model_context_window(&terra).expect("Terra's published window"),
+            1_050_000
+        );
         let other = spec("other-model");
         let error = model_context_window(&other).expect_err("no guessed window");
         assert!(error.to_string().contains("other-model"), "{error}");

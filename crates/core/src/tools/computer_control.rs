@@ -22,10 +22,10 @@ use crate::guard::computer_guard::enforce_computer_target_privacy;
 use crate::guard::mode_policy::{require_mode_capability, ModeCapability};
 use crate::guard::{AskGate, AskOutcome};
 use kernel::{
-    AppError, AppResult, AskKind, AskRequest, ComputerAction, ComputerBounds, ComputerControlPayload,
-    ComputerDriver, ComputerScreenshotRequest, ComputerScreenshotResult, ComputerWindowInfo,
-    ErrorClass, EventSink, PermissionMode, RiskCategory, RuleLayer, RunEvent, RunPhase,
-    RunPhasePayload, RunTraceEvent, Store,
+    AppError, AppResult, AskKind, AskRequest, ComputerAction, ComputerBounds,
+    ComputerControlPayload, ComputerDriver, ComputerScreenshotRequest, ComputerScreenshotResult,
+    ComputerWindowInfo, ErrorClass, EventSink, PermissionMode, RiskCategory, RuleLayer, RunEvent,
+    RunPhase, RunPhasePayload, RunTraceEvent, Store,
 };
 
 pub const RULE_COMPUTER_APP_ACCESS: &str = "computer_app_access";
@@ -69,7 +69,9 @@ fn id_digest(snapshot_id: &str) -> u64 {
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// Session state for desktop control: window grants per conversation, in-flight operations
@@ -130,11 +132,17 @@ impl ComputerControl {
         if memory.refs.len() >= REMEMBERED_SNAPSHOTS {
             memory.refs.pop_front();
         }
-        memory.refs.push_back((snapshot_id.to_string(), window_id.to_string()));
+        memory
+            .refs
+            .push_back((snapshot_id.to_string(), window_id.to_string()));
     }
 
     fn snapshot_window(&self, snapshot_id: &str) -> Option<String> {
-        lock(&self.snapshots).refs.iter().find(|(sid, _)| sid == snapshot_id).map(|(_, wid)| wid.clone())
+        lock(&self.snapshots)
+            .refs
+            .iter()
+            .find(|(sid, _)| sid == snapshot_id)
+            .map(|(_, wid)| wid.clone())
     }
 
     /// Global stop: signals every in-flight operation and hands back (and forgets) the runs
@@ -142,20 +150,34 @@ impl ComputerControl {
     pub fn stop_all(&self) -> Vec<String> {
         for stop in lock(&self.ops).values() {
             if stop.send(true).is_err() {
-                tracing::debug!(code = "CMP-073", "Desktop operation finished before the global stop reached it");
+                tracing::debug!(
+                    code = "CMP-073",
+                    "Desktop operation finished before the global stop reached it"
+                );
             }
         }
         lock(&self.runs).drain().collect()
     }
 
-    fn begin<'a>(&'a self, ctx: &'a ComputerCallContext<'a>, action: &str, app: Option<&str>) -> ComputerOp<'a> {
+    fn begin<'a>(
+        &'a self,
+        ctx: &'a ComputerCallContext<'a>,
+        action: &str,
+        app: Option<&str>,
+    ) -> ComputerOp<'a> {
         let id = self.next_op.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = watch::channel(false);
         lock(&self.ops).insert(id, tx);
         if let Some(run_id) = ctx.run_id {
             lock(&self.runs).insert(run_id.to_string());
         }
-        let op = ComputerOp { ctx, id, stop_rx: rx, action: action.to_string(), app: app.map(ToString::to_string) };
+        let op = ComputerOp {
+            ctx,
+            id,
+            stop_rx: rx,
+            action: action.to_string(),
+            app: app.map(ToString::to_string),
+        };
         op.announce(true);
         op
     }
@@ -225,13 +247,15 @@ pub(crate) struct ComputerOp<'a> {
 
 impl ComputerOp<'_> {
     fn announce(&self, active: bool) {
-        self.ctx.sink.emit(RunEvent::ComputerControl(ComputerControlPayload {
-            run_id: self.ctx.run_id.map(ToString::to_string),
-            conversation_id: self.ctx.conversation_id.to_string(),
-            active,
-            action: self.action.clone(),
-            app: self.app.clone(),
-        }));
+        self.ctx
+            .sink
+            .emit(RunEvent::ComputerControl(ComputerControlPayload {
+                run_id: self.ctx.run_id.map(ToString::to_string),
+                conversation_id: self.ctx.conversation_id.to_string(),
+                active,
+                action: self.action.clone(),
+                app: self.app.clone(),
+            }));
     }
 }
 
@@ -242,7 +266,11 @@ impl Drop for ComputerOp<'_> {
     }
 }
 
-pub(crate) fn begin_op<'a>(ctx: &'a ComputerCallContext<'a>, action: &str, app: Option<&str>) -> ComputerOp<'a> {
+pub(crate) fn begin_op<'a>(
+    ctx: &'a ComputerCallContext<'a>,
+    action: &str,
+    app: Option<&str>,
+) -> ComputerOp<'a> {
     ctx.control.begin(ctx, action, app)
 }
 
@@ -258,7 +286,9 @@ fn target_changed(detail: impl std::fmt::Display) -> AppError {
     AppError::coded(
         "CMP-046",
         ErrorClass::UserFixable,
-        format!("The authorised desktop window changed: {detail}. Approve the new window to continue."),
+        format!(
+            "The authorised desktop window changed: {detail}. Approve the new window to continue."
+        ),
     )
 }
 
@@ -282,14 +312,23 @@ fn pick_window(windows: Vec<ComputerWindowInfo>) -> Option<ComputerWindowInfo> {
 }
 
 async fn live_windows(driver: &dyn ComputerDriver) -> AppResult<Vec<ComputerWindowInfo>> {
-    driver
-        .list_windows(None)
-        .await
-        .map_err(|err| keep_cancel(err, |err| unresolved(format!("listing live windows failed ({err})"))))
+    driver.list_windows(None).await.map_err(|err| {
+        keep_cancel(err, |err| {
+            unresolved(format!("listing live windows failed ({err})"))
+        })
+    })
 }
 
-async fn app_windows(driver: &dyn ComputerDriver, all: &[ComputerWindowInfo], app: &str) -> AppResult<Vec<ComputerWindowInfo>> {
-    let matching: Vec<_> = all.iter().filter(|w| w.app_name.trim().eq_ignore_ascii_case(app)).cloned().collect();
+async fn app_windows(
+    driver: &dyn ComputerDriver,
+    all: &[ComputerWindowInfo],
+    app: &str,
+) -> AppResult<Vec<ComputerWindowInfo>> {
+    let matching: Vec<_> = all
+        .iter()
+        .filter(|w| w.app_name.trim().eq_ignore_ascii_case(app))
+        .cloned()
+        .collect();
     if !matching.is_empty() {
         return Ok(matching);
     }
@@ -297,7 +336,9 @@ async fn app_windows(driver: &dyn ComputerDriver, all: &[ComputerWindowInfo], ap
     match driver.list_windows(Some(app)).await {
         Ok(scoped) => Ok(scoped),
         Err(err) if err.to_string().contains("APP_NOT_FOUND") => Ok(Vec::new()),
-        Err(err) => Err(keep_cancel(err, |err| unresolved(format!("looking up '{app}' failed ({err})")))),
+        Err(err) => Err(keep_cancel(err, |err| {
+            unresolved(format!("looking up '{app}' failed ({err})"))
+        })),
     }
 }
 
@@ -315,8 +356,14 @@ pub(crate) async fn resolve_target_window(
             .cloned()
             .ok_or_else(|| unresolved(format!("window '{wid}' is not open")))?;
         if let Some(app) = clean(app) {
-            if !app_windows(driver, &windows, app).await?.iter().any(|w| w.id == wid) {
-                return Err(target_changed(format!("window '{wid}' does not belong to '{app}'")));
+            if !app_windows(driver, &windows, app)
+                .await?
+                .iter()
+                .any(|w| w.id == wid)
+            {
+                return Err(target_changed(format!(
+                    "window '{wid}' does not belong to '{app}'"
+                )));
             }
         }
         return Ok(found);
@@ -348,10 +395,20 @@ fn covers(b: &ComputerBounds, area: &ComputerBounds) -> bool {
 /// position is unknown. agent-desktop reports no stacking order, so when more than one window
 /// may lie there (even if one is focused, a floating window may lie on top) the receiver is
 /// unknown; a lone candidate proves itself only when its own bounds cover `area`.
-fn sole_receiver<'a>(live: &'a [ComputerWindowInfo], area: &ComputerBounds, what: &str) -> AppResult<&'a ComputerWindowInfo> {
-    let over: Vec<&ComputerWindowInfo> =
-        live.iter().filter(|w| w.visible && w.bounds.as_ref().is_none_or(|b| covers(b, area))).collect();
-    let unplaced: Vec<&str> = over.iter().filter(|w| w.bounds.is_none()).map(|w| w.app_name.as_str()).collect();
+fn sole_receiver<'a>(
+    live: &'a [ComputerWindowInfo],
+    area: &ComputerBounds,
+    what: &str,
+) -> AppResult<&'a ComputerWindowInfo> {
+    let over: Vec<&ComputerWindowInfo> = live
+        .iter()
+        .filter(|w| w.visible && w.bounds.as_ref().is_none_or(|b| covers(b, area)))
+        .collect();
+    let unplaced: Vec<&str> = over
+        .iter()
+        .filter(|w| w.bounds.is_none())
+        .map(|w| w.app_name.as_str())
+        .collect();
     let unplaced_note = if unplaced.is_empty() {
         String::new()
     } else {
@@ -368,12 +425,21 @@ fn sole_receiver<'a>(live: &'a [ComputerWindowInfo], area: &ComputerBounds, what
 }
 
 fn point(x: f64, y: f64) -> ComputerBounds {
-    ComputerBounds { x, y, width: 0.0, height: 0.0 }
+    ComputerBounds {
+        x,
+        y,
+        width: 0.0,
+        height: 0.0,
+    }
 }
 
 /// The window that receives a click at screen point (`x`, `y`), when exactly one visible
 /// window lies there.
-async fn window_at_point(driver: &dyn ComputerDriver, x: f64, y: f64) -> AppResult<ComputerWindowInfo> {
+async fn window_at_point(
+    driver: &dyn ComputerDriver,
+    x: f64,
+    y: f64,
+) -> AppResult<ComputerWindowInfo> {
     let live = live_windows(driver).await?;
     sole_receiver(&live, &point(x, y), &format!("({x:.0}, {y:.0})")).cloned()
 }
@@ -487,7 +553,11 @@ pub(crate) async fn ref_owner_window(
         .and_then(|rest| rest.split_once(':'))
         .map(|(sid, _)| sid)
         .filter(|sid| !sid.is_empty())
-        .ok_or_else(|| unresolved(format!("'{target_ref}' is not a snapshot element reference (@<snapshot>:eN)")))?;
+        .ok_or_else(|| {
+            unresolved(format!(
+                "'{target_ref}' is not a snapshot element reference (@<snapshot>:eN)"
+            ))
+        })?;
     let owner_id = ctx.control.snapshot_window(snapshot_id).ok_or_else(|| {
         unresolved(format!("'{target_ref}' does not come from a snapshot taken here; take a snapshot of the window first"))
     })?;
@@ -495,7 +565,11 @@ pub(crate) async fn ref_owner_window(
         .await?
         .into_iter()
         .find(|w| w.id == owner_id)
-        .ok_or_else(|| target_changed(format!("the window that '{target_ref}' belongs to was closed")))?;
+        .ok_or_else(|| {
+            target_changed(format!(
+                "the window that '{target_ref}' belongs to was closed"
+            ))
+        })?;
     if clean(app).is_some() || clean(window_id).is_some() {
         let named = resolve_target_window(ctx.driver, app, window_id).await?;
         if named.id != owner.id {
@@ -522,11 +596,17 @@ pub(crate) async fn action_target_window(
     match action {
         // Focusing changes which window receives the user's input, so it never defaults to
         // whatever window is focused now; a title alone does not identify one window.
-        ComputerAction::FocusWindow { .. } if clean(app).is_none() && clean(window_id).is_none() => {
-            Err(unresolved("name the app or window_id of the window to focus"))
+        ComputerAction::FocusWindow { .. }
+            if clean(app).is_none() && clean(window_id).is_none() =>
+        {
+            Err(unresolved(
+                "name the app or window_id of the window to focus",
+            ))
         }
         // A named window is proven to receive the point by `prove_physical_receiver`.
-        ComputerAction::MouseClick { x, y, .. } if clean(app).is_none() && clean(window_id).is_none() => {
+        ComputerAction::MouseClick { x, y, .. }
+            if clean(app).is_none() && clean(window_id).is_none() =>
+        {
             window_at_point(driver, *x, *y).await
         }
         _ => resolve_target_window(driver, app, window_id).await,
@@ -543,7 +623,11 @@ pub(crate) fn bind_to_window(req: &mut kernel::ComputerActionRequest, window: &C
             *app = Some(window.app_name.clone());
             *window_id = Some(window.id.clone());
         }
-        ComputerAction::FocusWindow { app, window_id, title } => {
+        ComputerAction::FocusWindow {
+            app,
+            window_id,
+            title,
+        } => {
             *app = Some(window.app_name.clone());
             *window_id = Some(window.id.clone());
             *title = None;
@@ -579,7 +663,11 @@ async fn ask_access(
         actions_preview: vec![preview],
         created_at: Utc::now().to_rfc3339(),
     };
-    match ctx.approvals.ask_and_wait(ctx.run_id, request, Some(cancel_rx), ctx.sink).await {
+    match ctx
+        .approvals
+        .ask_and_wait(ctx.run_id, request, Some(cancel_rx), ctx.sink)
+        .await
+    {
         AskOutcome::Approved { .. } => Ok(Ok(())),
         AskOutcome::Denied { error, .. } => Err(error),
         AskOutcome::Cancelled => Ok(Err(None)),
@@ -604,9 +692,15 @@ pub(crate) async fn authorize_window(
     };
     let decision = ask_access(
         ctx,
-        format!("Allow desktop control of {} (window \"{}\")", window.app_name, window.title),
+        format!(
+            "Allow desktop control of {} (window \"{}\")",
+            window.app_name, window.title
+        ),
         why_asked,
-        format!("{} pid={} window={}", window.app_name, window.pid, window.id),
+        format!(
+            "{} pid={} window={}",
+            window.app_name, window.pid, window.id
+        ),
         purpose.to_string(),
         cancel_rx,
     )
@@ -627,7 +721,8 @@ pub(crate) async fn authorize_launch(
     ask_access(
         ctx,
         format!("Allow noexp to open {app}"),
-        "Opening an application starts desktop control of it; its window is approved separately.".to_string(),
+        "Opening an application starts desktop control of it; its window is approved separately."
+            .to_string(),
         app.to_string(),
         format!("launch {app}"),
         cancel_rx,
@@ -648,19 +743,29 @@ pub(crate) fn remember_snapshot(
             window.app_name
         )));
     }
-    ctx.control.remember_snapshot(&snapshot.snapshot_id, &window.id);
+    ctx.control
+        .remember_snapshot(&snapshot.snapshot_id, &window.id);
     Ok(())
 }
 
 /// Immediately before delivery: the authorised window must still be the same live window.
-pub(crate) async fn reverify_window(driver: &dyn ComputerDriver, window: &ComputerWindowInfo) -> AppResult<()> {
+pub(crate) async fn reverify_window(
+    driver: &dyn ComputerDriver,
+    window: &ComputerWindowInfo,
+) -> AppResult<()> {
     let live = live_windows(driver).await?;
     match live.iter().find(|w| w.id == window.id) {
         Some(w) if w.pid == window.pid && w.app_name == window.app_name => {
             enforce_computer_target_privacy(Some(&w.app_name), Some(&w.title))
         }
-        Some(w) => Err(target_changed(format!("window '{}' now belongs to '{}'", window.id, w.app_name))),
-        None => Err(target_changed(format!("the {} window was closed", window.app_name))),
+        Some(w) => Err(target_changed(format!(
+            "window '{}' now belongs to '{}'",
+            window.id, w.app_name
+        ))),
+        None => Err(target_changed(format!(
+            "the {} window was closed",
+            window.app_name
+        ))),
     }
 }
 
@@ -689,7 +794,9 @@ pub async fn capture_authorized_screenshot(
     req: &ComputerScreenshotRequest,
     cancel_rx: Option<&mut watch::Receiver<bool>>,
 ) -> AppResult<Result<ComputerScreenshotResult, Option<String>>> {
-    Ok(capture_screenshot(ctx, req, cancel_rx).await?.map(|s| s.shot))
+    Ok(capture_screenshot(ctx, req, cancel_rx)
+        .await?
+        .map(|s| s.shot))
 }
 
 pub(crate) async fn capture_screenshot(
@@ -717,12 +824,18 @@ pub(crate) async fn capture_screenshot(
             ));
         }
         let _op = begin_op(ctx, "screenshot", None);
-        ctx.driver.screenshot(&ComputerScreenshotRequest { screen: Some(screen), ..Default::default() }).await?
+        ctx.driver
+            .screenshot(&ComputerScreenshotRequest {
+                screen: Some(screen),
+                ..Default::default()
+            })
+            .await?
     } else {
         if clean(req.app.as_deref()).is_none() && clean(req.window_id.as_deref()).is_none() {
             return Err(unresolved("name the app or window_id to capture"));
         }
-        let window = resolve_target_window(ctx.driver, req.app.as_deref(), req.window_id.as_deref()).await?;
+        let window =
+            resolve_target_window(ctx.driver, req.app.as_deref(), req.window_id.as_deref()).await?;
         let op = begin_op(ctx, "screenshot", Some(&window.app_name));
         let mut own_stop = op.stop_rx.clone();
         let rx = cancel_rx.unwrap_or(&mut own_stop);
@@ -732,7 +845,10 @@ pub(crate) async fn capture_screenshot(
         reverify_window(ctx.driver, &window).await?;
         let mut shot = ctx
             .driver
-            .screenshot(&ComputerScreenshotRequest { window_id: Some(window.id.clone()), ..Default::default() })
+            .screenshot(&ComputerScreenshotRequest {
+                window_id: Some(window.id.clone()),
+                ..Default::default()
+            })
             .await?;
         shot.app = Some(window.app_name.clone());
         shot.window_id = Some(window.id.clone());
@@ -751,7 +867,10 @@ pub(crate) async fn capture_screenshot(
             shot.height.unwrap_or(0)
         ),
     );
-    Ok(Ok(AuthorizedScreenshot { shot, digest: hasher.finish() }))
+    Ok(Ok(AuthorizedScreenshot {
+        shot,
+        digest: hasher.finish(),
+    }))
 }
 
 #[cfg(test)]
@@ -766,13 +885,21 @@ mod tests {
         for n in 3..=257 {
             control.remember_snapshot(&format!("s{n}"), "w-10");
         }
-        assert_eq!(control.snapshot_window("s1"), None, "s1 is past the remembered references");
+        assert_eq!(
+            control.snapshot_window("s1"),
+            None,
+            "s1 is past the remembered references"
+        );
         assert_eq!(control.snapshot_window("s3").as_deref(), Some("w-10"));
 
         // The driver restarted and hands out `s1` again, long after it left the deque.
         control.remember_snapshot("s1", "w-20");
         for n in 2..=257 {
-            assert_eq!(control.snapshot_window(&format!("s{n}")), None, "s{n} is from before the restart");
+            assert_eq!(
+                control.snapshot_window(&format!("s{n}")),
+                None,
+                "s{n} is from before the restart"
+            );
         }
         assert_eq!(control.snapshot_window("s1").as_deref(), Some("w-20"));
 

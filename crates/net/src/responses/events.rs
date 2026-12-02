@@ -178,8 +178,13 @@ pub(super) struct Accumulator<'a> {
 pub(super) type OnDelta<'a> = &'a (dyn Fn(&str, &str) + Send + Sync);
 
 impl<'a> Accumulator<'a> {
-    pub(super) fn new(on_accepted: Option<&'a (dyn Fn() -> kernel::AppResult<()> + Send + Sync)>) -> Self {
-        Self { on_accepted, ..Self::default() }
+    pub(super) fn new(
+        on_accepted: Option<&'a (dyn Fn() -> kernel::AppResult<()> + Send + Sync)>,
+    ) -> Self {
+        Self {
+            on_accepted,
+            ..Self::default()
+        }
     }
 
     fn accept(&mut self) -> Result<(), StreamAttemptError> {
@@ -187,8 +192,12 @@ impl<'a> Accumulator<'a> {
         if let Some(receipt) = self.on_accepted.take() {
             if let Err(error) = receipt() {
                 return Err(StreamAttemptError {
-                    error, retryable: false, upstream_response_class: None, retry_after: None,
-                    partial_content: self.content.clone(), partial_reasoning: self.reasoning.clone(),
+                    error,
+                    retryable: false,
+                    upstream_response_class: None,
+                    retry_after: None,
+                    partial_content: self.content.clone(),
+                    partial_reasoning: self.reasoning.clone(),
                 });
             }
         }
@@ -459,7 +468,10 @@ impl<'a> Accumulator<'a> {
             Status::Completed => self.accept()?,
             Status::Incomplete
                 if self.calls.is_empty()
-                    && response.incomplete_details.as_ref().map(|d| d.reason.as_str())
+                    && response
+                        .incomplete_details
+                        .as_ref()
+                        .map(|d| d.reason.as_str())
                         == Some("max_output_tokens") =>
             {
                 // OUT-CONT-01: a text reply cut off by the output limit is kept and continued.

@@ -18,8 +18,8 @@ use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 
 use kernel::{
-    AppError, AppResult, CapabilityKind, DirectDelegation, EventSink,
-    GlobalConfig, RunDeltaPayload, RunEvent, RunPhase, TokenBudget,
+    AppError, AppResult, CapabilityKind, DirectDelegation, EventSink, GlobalConfig,
+    RunDeltaPayload, RunEvent, RunPhase, TokenBudget,
 };
 
 use crate::prompt::templates::wrap_untrusted_block;
@@ -343,8 +343,15 @@ impl RunEngine {
         let mut tainted = false;
         let mut sources = Vec::new();
         crate::run::queue_dispatcher::drain_injected_into_messages(
-            self, sink.as_ref(), prepared, 1, None,
-            &mut input, &mut tainted, &mut sources, trace,
+            self,
+            sink.as_ref(),
+            prepared,
+            1,
+            None,
+            &mut input,
+            &mut tainted,
+            &mut sources,
+            trace,
         )?;
         let max_retries = config.max_self_heal_retries.min(MAX_SELF_HEAL_RETRIES);
         let mut reasoning_timer = ReasoningTimer::default();
@@ -444,7 +451,6 @@ impl RunEngine {
         self.finalize_completed(
             prepared,
             &synth_compiled,
-
             total_content,
             synth_output.reasoning,
             duration_ms,

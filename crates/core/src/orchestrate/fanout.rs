@@ -144,7 +144,10 @@ async fn remove_all_fanout_worktrees_and_branches(
         .list_worktrees_and_branches(&session.workspace_root, &prefix)
         .await?;
     for wt in extra_wts {
-        if let Err(err) = host.remove_worktree(&session.workspace_root, &wt, None).await {
+        if let Err(err) = host
+            .remove_worktree(&session.workspace_root, &wt, None)
+            .await
+        {
             tracing::warn!(
                 module = "WKS",
                 code = "WKS-044",
@@ -401,7 +404,10 @@ impl FanoutController {
             &persisted,
             BackgroundTaskStatus::Running,
             "running",
-            format!("Running {} parallel model branches", persisted.branches.len()),
+            format!(
+                "Running {} parallel model branches",
+                persisted.branches.len()
+            ),
             true,
         );
 
@@ -493,11 +499,8 @@ impl FanoutController {
                 let branch_started = Instant::now();
                 let parent_ledger_id = format!("fanout-parent-{sid_c}-{idx}");
                 let branch_ledger = Arc::new(Mutex::new(RunGroundingLedger::new()));
-                let ledger_guard = register_run_ledger(
-                    &runner_c.run_ledgers,
-                    &parent_ledger_id,
-                    &branch_ledger,
-                );
+                let ledger_guard =
+                    register_run_ledger(&runner_c.run_ledgers, &parent_ledger_id, &branch_ledger);
                 let spec = SubRunSpec {
                     run_id: run_id.clone(),
                     // Unique per-branch parent_run_id registered with RAII guard ensures an isolated
@@ -541,100 +544,100 @@ impl FanoutController {
                     }
                 };
 
-                let (status, verification_status, reply, error, usage, duration_ms) =
-                    match exec_res {
-                        Ok(out) if out.cancelled => (
-                            "cancelled".to_string(),
-                            "cancelled".to_string(),
-                            out.content,
-                            None,
-                            out.reported_usage,
-                            out.duration_ms,
-                        ),
-                        Ok(out) => {
-                            let parsed = parse_worker_v2_output(&out.content);
-                            match parsed.reported_status {
-                                Some(DelegateStatus::Failed) => (
-                                    "failed".to_string(),
-                                    "failed".to_string(),
-                                    parsed.conclusion.clone(),
-                                    if parsed.conclusion.is_empty() {
-                                        Some("Model reported task failed".to_string())
-                                    } else {
-                                        Some(parsed.conclusion)
-                                    },
-                                    out.reported_usage,
-                                    out.duration_ms,
-                                ),
-                                Some(DelegateStatus::Incomplete) => (
-                                    "incomplete".to_string(),
-                                    ledger_verification_status,
-                                    parsed.conclusion,
-                                    None,
-                                    out.reported_usage,
-                                    out.duration_ms,
-                                ),
-                                Some(DelegateStatus::Cancelled) => (
-                                    "cancelled".to_string(),
-                                    "cancelled".to_string(),
-                                    parsed.conclusion,
-                                    None,
-                                    out.reported_usage,
-                                    out.duration_ms,
-                                ),
-                                Some(DelegateStatus::Completed) | None => (
-                                    "completed".to_string(),
-                                    ledger_verification_status,
-                                    parsed.conclusion,
-                                    None,
-                                    out.reported_usage,
-                                    out.duration_ms,
-                                ),
-                            }
+                let (status, verification_status, reply, error, usage, duration_ms) = match exec_res
+                {
+                    Ok(out) if out.cancelled => (
+                        "cancelled".to_string(),
+                        "cancelled".to_string(),
+                        out.content,
+                        None,
+                        out.reported_usage,
+                        out.duration_ms,
+                    ),
+                    Ok(out) => {
+                        let parsed = parse_worker_v2_output(&out.content);
+                        match parsed.reported_status {
+                            Some(DelegateStatus::Failed) => (
+                                "failed".to_string(),
+                                "failed".to_string(),
+                                parsed.conclusion.clone(),
+                                if parsed.conclusion.is_empty() {
+                                    Some("Model reported task failed".to_string())
+                                } else {
+                                    Some(parsed.conclusion)
+                                },
+                                out.reported_usage,
+                                out.duration_ms,
+                            ),
+                            Some(DelegateStatus::Incomplete) => (
+                                "incomplete".to_string(),
+                                ledger_verification_status,
+                                parsed.conclusion,
+                                None,
+                                out.reported_usage,
+                                out.duration_ms,
+                            ),
+                            Some(DelegateStatus::Cancelled) => (
+                                "cancelled".to_string(),
+                                "cancelled".to_string(),
+                                parsed.conclusion,
+                                None,
+                                out.reported_usage,
+                                out.duration_ms,
+                            ),
+                            Some(DelegateStatus::Completed) | None => (
+                                "completed".to_string(),
+                                ledger_verification_status,
+                                parsed.conclusion,
+                                None,
+                                out.reported_usage,
+                                out.duration_ms,
+                            ),
                         }
-                        Err(err) => (
-                            "failed".to_string(),
-                            "failed".to_string(),
-                            String::new(),
-                            Some(err.to_string()),
-                            kernel::GatewayReportedUsage::default(),
-                            elapsed_ms,
-                        ),
-                    };
+                    }
+                    Err(err) => (
+                        "failed".to_string(),
+                        "failed".to_string(),
+                        String::new(),
+                        Some(err.to_string()),
+                        kernel::GatewayReportedUsage::default(),
+                        elapsed_ms,
+                    ),
+                };
 
                 // Compute `git diff base_sha..branch` via drivers::workspace_git when not discarded.
-                let (diff, changed_files) = if !*cancel_rx_c.borrow() && Path::new(&wt_path).is_dir()
-                {
-                    if let Some(host_ref) = runner_c.workspace_host.as_deref() {
-                        let lock_key = format!("git:merge:{repo_root}");
-                        let _git_guard = runner_c.resource_locks.lock_key(&lock_key).await;
-                        if Path::new(&wt_path).is_dir() {
-                            match host_ref
-                                .git_diff_range(&wt_path, &base_sha, Some(&branch_name))
-                                .await
-                            {
-                                Ok(pair) => pair,
-                                Err(err) => {
-                                    tracing::warn!(
-                                        module = "WKS",
-                                        code = %err.code(),
-                                        session_id = %sid_c,
-                                        branch = %branch_name,
-                                        error = %err,
-                                        "Failed computing git diff range for fanout branch"
-                                    );
-                                    (String::new(), Vec::new())
+                let (diff, changed_files) =
+                    if !*cancel_rx_c.borrow() && Path::new(&wt_path).is_dir() {
+                        if let Some(host_ref) = runner_c.workspace_host.as_deref() {
+                            let lock_key = format!("git:merge:{repo_root}");
+                            let _git_guard = runner_c.resource_locks.lock_key(&lock_key).await;
+                            if Path::new(&wt_path).is_dir() {
+                                match host_ref
+                                    .git_diff_range(&wt_path, &base_sha, Some(&branch_name))
+                                    .await
+                                {
+                                    Ok(pair) => pair,
+                                    Err(err) => {
+                                        tracing::warn!(
+                                            module = "WKS",
+                                            code = %err.code(),
+                                            session_id = %sid_c,
+                                            branch = %branch_name,
+                                            error = %err,
+                                            "Failed computing git diff range for fanout branch"
+                                        );
+                                        (String::new(), Vec::new())
+                                    }
                                 }
+                            } else {
+                                (String::new(), Vec::new())
                             }
                         } else {
                             (String::new(), Vec::new())
                         }
                     } else {
                         (String::new(), Vec::new())
-                    }
-                } else {
-                    (String::new(), Vec::new())
-                };
+                    };
 
                 let mut sess = session_c.lock().await;
                 if sess.status == "discarded" {

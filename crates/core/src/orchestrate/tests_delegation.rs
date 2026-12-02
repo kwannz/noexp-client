@@ -10,8 +10,10 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
-use crate::orchestrate::{compute_remaining_child_budget, wire_orchestrator, AdaptiveConcurrency,
-    BuiltInRole, DelegateToolPayload, KeyedResourceLocks};
+use crate::orchestrate::{
+    compute_remaining_child_budget, wire_orchestrator, AdaptiveConcurrency, BuiltInRole,
+    DelegateToolPayload, KeyedResourceLocks,
+};
 use crate::run::concurrency::{batch_key_scoped, run_indexed_batch_resilient, ResourceLockScope};
 use crate::run::SubRunSpec;
 use crate::tests::{message_request, responses, setup_runner_with_gateway};
@@ -29,13 +31,25 @@ where
     F: Fn(usize, ToolCallRequest) -> Fut + Send + Sync + 'static,
     Fut: std::future::Future<Output = R> + Send + 'static,
 {
-    let scope = ResourceLockScope { conversation_id, ..ResourceLockScope::default() };
-    let items = calls.into_iter().map(|tc| (batch_key_scoped(&tc, &scope), tc)).collect();
-    run_indexed_batch_resilient(items, cap, Arc::new(KeyedResourceLocks::new()), None, worker)
-        .await
+    let scope = ResourceLockScope {
+        conversation_id,
+        ..ResourceLockScope::default()
+    };
+    let items = calls
         .into_iter()
-        .map(|outcome| outcome.expect("batch worker finished"))
-        .collect()
+        .map(|tc| (batch_key_scoped(&tc, &scope), tc))
+        .collect();
+    run_indexed_batch_resilient(
+        items,
+        cap,
+        Arc::new(KeyedResourceLocks::new()),
+        None,
+        worker,
+    )
+    .await
+    .into_iter()
+    .map(|outcome| outcome.expect("batch worker finished"))
+    .collect()
 }
 
 #[cfg(unix)]
@@ -43,38 +57,82 @@ where
 async fn operator_reworks_with_stored_ssh_evidence_and_verbal_claims_remain_incomplete() {
     use crate::tests::{local_sshd::LocalSshd, tool_call, tool_output};
 
-    let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("local gateway");
-    let (temp, store, mut engine) = setup_runner_with_gateway(listener.local_addr().expect("address"), 0, 0.0);
+    let listener = TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .expect("local gateway");
+    let (temp, store, mut engine) =
+        setup_runner_with_gateway(listener.local_addr().expect("address"), 0, 0.0);
     let sshd = LocalSshd::start(temp.path());
     let host = sshd.host();
     store.save_ssh_profile(&host).expect("local SSH profile");
-    engine.ssh = Arc::new(crate::tools::SshManager::new(store.clone(), Arc::new(sshd.executor())));
-    engine.ssh.connect_profile(&host.id, true).await.expect("loopback SSH");
+    engine.ssh = Arc::new(crate::tools::SshManager::new(
+        store.clone(),
+        Arc::new(sshd.executor()),
+    ));
+    engine
+        .ssh
+        .connect_profile(&host.id, true)
+        .await
+        .expect("loopback SSH");
     let engine = wire_orchestrator(engine);
-    let chat = store.create_conversation(Some("Delegate evidence".into()), None, None).expect("new chat");
-    store.add_message_branch(&chat.id, None, MessageRole::User, None, "PRIVATE_PARENT_HISTORY_SENTINEL_XYZ".into(),
-        None, vec![], None).expect("parent-only history");
+    let chat = store
+        .create_conversation(Some("Delegate evidence".into()), None, None)
+        .expect("new chat");
+    store
+        .add_message_branch(
+            &chat.id,
+            None,
+            MessageRole::User,
+            None,
+            "PRIVATE_PARENT_HISTORY_SENTINEL_XYZ".into(),
+            None,
+            vec![],
+            None,
+        )
+        .expect("parent-only history");
     let feedback = "Read the marker from the local SSH service.";
     let peer = tokio::spawn(async move {
-        let worker = |text: &str| responses::completed("resp_worker", responses::message(&json!({
+        let worker = |text: &str| {
+            responses::completed("resp_worker", responses::message(&json!({
             "status":"completed", "summary":text, "evidence":[], "unverified":[], "blockers":[]
-        }).to_string()));
-        let verdict = |passed| responses::completed("resp_verifier", responses::message(&json!({
+        }).to_string()))
+        };
+        let verdict = |passed| {
+            responses::completed("resp_verifier", responses::message(&json!({
             "passed":passed,"criteria":[{"text":"Report the measured marker","result": if passed { "met" } else { "not_met" },
             "checked": if passed { "stored SSH evidence in worker results" } else { "no stored evidence" }}],
             "rework": if passed { "" } else { feedback }
-        }).to_string()));
+        }).to_string()))
+        };
         let replies = [
-            tool_call("call_delegate", "delegate", json!({"task":"Read our local marker","role":"operator","acceptance_criteria":"Report the measured marker"})),
+            tool_call(
+                "call_delegate",
+                "delegate",
+                json!({"task":"Read our local marker","role":"operator","acceptance_criteria":"Report the measured marker"}),
+            ),
             worker("No tool was run."),
             verdict(false),
-            tool_call("call_probe", "ssh_exec", json!({"profile_id":host.id,"command":"printf '%s' LOCAL-SSH-MARKER"})),
+            tool_call(
+                "call_probe",
+                "ssh_exec",
+                json!({"profile_id":host.id,"command":"printf '%s' LOCAL-SSH-MARKER"}),
+            ),
             worker("Read LOCAL-SSH-MARKER."),
             verdict(true),
-            responses::completed("resp_main", responses::message("Verified LOCAL-SSH-MARKER.")),
-            tool_call("call_no_evidence","delegate",json!({"task":"Summarize availability","role":"researcher"})),
+            responses::completed(
+                "resp_main",
+                responses::message("Verified LOCAL-SSH-MARKER."),
+            ),
+            tool_call(
+                "call_no_evidence",
+                "delegate",
+                json!({"task":"Summarize availability","role":"researcher"}),
+            ),
             worker("Availability claimed without inspection."),
-            responses::completed("resp_no_evidence", responses::message("No stored evidence.")),
+            responses::completed(
+                "resp_no_evidence",
+                responses::message("No stored evidence."),
+            ),
         ];
         let mut requests = Vec::new();
         for reply in replies {
@@ -83,41 +141,96 @@ async fn operator_reworks_with_stored_ssh_evidence_and_verbal_claims_remain_inco
         requests
     });
     let sink: Arc<dyn EventSink> = Arc::new(|_: RunEvent| {});
-    let (first, work) = engine.prepare_send_message(&message_request(&chat.id, "Delegate a status check.")).expect("prepare");
-    let done = engine.execute_run(work, sink.clone()).await.expect("delegate");
+    let (first, work) = engine
+        .prepare_send_message(&message_request(&chat.id, "Delegate a status check."))
+        .expect("prepare");
+    let done = engine
+        .execute_run(work, sink.clone())
+        .await
+        .expect("delegate");
     assert_eq!(done.content, "Verified LOCAL-SSH-MARKER.");
-    let (_, work) = engine.prepare_send_message(&message_request(&chat.id, "Ask for an unsupported claim.")).expect("prepare second");
-    engine.execute_run(work, sink).await.expect("return incomplete delegation");
+    let (_, work) = engine
+        .prepare_send_message(&message_request(&chat.id, "Ask for an unsupported claim."))
+        .expect("prepare second");
+    engine
+        .execute_run(work, sink)
+        .await
+        .expect("return incomplete delegation");
 
     let requests = peer.await.expect("actual upstream inputs");
     assert_eq!(requests.len(), 10);
-    let advertised = |index: usize, name: &str| requests[index].body["tools"].as_array().expect("tools").iter()
-        .any(|row| row["name"] == name);
+    let advertised = |index: usize, name: &str| {
+        requests[index].body["tools"]
+            .as_array()
+            .expect("tools")
+            .iter()
+            .any(|row| row["name"] == name)
+    };
     assert!(advertised(0, "delegate"));
     assert!(!advertised(1, "delegate") && !advertised(2, "delegate"));
-    assert!(requests[1].body["instructions"].as_str().expect("operator template").contains("[LAYER 3: ROLE — OPERATOR v2]"));
-    assert!(!requests[1].body["input"].to_string().contains("PRIVATE_PARENT_HISTORY_SENTINEL_XYZ"));
+    assert!(requests[1].body["instructions"]
+        .as_str()
+        .expect("operator template")
+        .contains("[LAYER 3: ROLE — OPERATOR v2]"));
+    assert!(!requests[1].body["input"]
+        .to_string()
+        .contains("PRIVATE_PARENT_HISTORY_SENTINEL_XYZ"));
     assert!(requests[3].body["input"].to_string().contains(feedback));
     assert!(tool_output(&requests[4], "call_probe").contains("LOCAL-SSH-MARKER"));
-    let accepted: DelegateToolPayload = serde_json::from_str(tool_output(&requests[6], "call_delegate")).expect("typed accepted delegation");
+    let accepted: DelegateToolPayload =
+        serde_json::from_str(tool_output(&requests[6], "call_delegate"))
+            .expect("typed accepted delegation");
     assert_eq!(accepted.role, BuiltInRole::Operator);
     assert_eq!(accepted.rework_attempts, 1);
     assert_eq!(accepted.verified, Some(true));
-    assert_eq!(accepted.result.status, crate::tools::DelegateStatus::Completed);
-    let reference = accepted.result.evidence.iter().find(|id| id.starts_with("ref_sub_")).expect("worker evidence");
-    assert!(store.get_stored_output_for_conversation(&chat.id, reference).expect("persisted SSH evidence").content.contains("LOCAL-SSH-MARKER"));
-    let unsupported: DelegateToolPayload = serde_json::from_str(tool_output(&requests[9], "call_no_evidence")).expect("typed unsupported claim");
-    assert_eq!(unsupported.result.status, crate::tools::DelegateStatus::Incomplete);
+    assert_eq!(
+        accepted.result.status,
+        crate::tools::DelegateStatus::Completed
+    );
+    let reference = accepted
+        .result
+        .evidence
+        .iter()
+        .find(|id| id.starts_with("ref_sub_"))
+        .expect("worker evidence");
+    assert!(store
+        .get_stored_output_for_conversation(&chat.id, reference)
+        .expect("persisted SSH evidence")
+        .content
+        .contains("LOCAL-SSH-MARKER"));
+    let unsupported: DelegateToolPayload =
+        serde_json::from_str(tool_output(&requests[9], "call_no_evidence"))
+            .expect("typed unsupported claim");
+    assert_eq!(
+        unsupported.result.status,
+        crate::tools::DelegateStatus::Incomplete
+    );
     assert!(unsupported.result.evidence.is_empty());
 
-    let traces = store.list_run_trace(None, Some(&chat.id), 200).expect("parent/child traces");
-    let children: Vec<_> = traces.iter().filter(|t| t.parent_run_id.as_deref() == Some(&first.run_id)).collect();
-    assert!(children.iter().any(|t| t.role.as_deref() == Some("operator") && t.summary.contains(reference)));
-    assert!(children.iter().any(|t| t.role.as_deref() == Some("verifier") && t.event == "verifier_rejected"));
-    assert!(traces.iter().any(|t| t.run_id == first.run_id && t.event == "delegate_rework"));
-    let saved: DelegateToolPayload = serde_json::from_str(&traces.iter()
-        .find(|t| t.run_id == first.run_id && t.event == "delegate_completed").expect("published delegation card").summary)
-        .expect("typed card");
+    let traces = store
+        .list_run_trace(None, Some(&chat.id), 200)
+        .expect("parent/child traces");
+    let children: Vec<_> = traces
+        .iter()
+        .filter(|t| t.parent_run_id.as_deref() == Some(&first.run_id))
+        .collect();
+    assert!(children
+        .iter()
+        .any(|t| t.role.as_deref() == Some("operator") && t.summary.contains(reference)));
+    assert!(children
+        .iter()
+        .any(|t| t.role.as_deref() == Some("verifier") && t.event == "verifier_rejected"));
+    assert!(traces
+        .iter()
+        .any(|t| t.run_id == first.run_id && t.event == "delegate_rework"));
+    let saved: DelegateToolPayload = serde_json::from_str(
+        &traces
+            .iter()
+            .find(|t| t.run_id == first.run_id && t.event == "delegate_completed")
+            .expect("published delegation card")
+            .summary,
+    )
+    .expect("typed card");
     assert_eq!(saved, accepted);
 }
 
@@ -182,19 +295,41 @@ async fn scenario2_same_turn_concurrency_cap1_vs_cap3_identical_order_and_429_th
     assert_eq!(ctrl.on_rate_limit(), (2, 1));
     assert_eq!(ctrl.on_rate_limit(), (1, 1));
 
-    let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("local gateway");
-    let (_dir, store, runner) = setup_runner_with_gateway(listener.local_addr().expect("address"), 1, 0.0);
-    let chat = store.create_conversation(Some("Local 429".into()), None, None).expect("chat");
+    let listener = TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .expect("local gateway");
+    let (_dir, store, runner) =
+        setup_runner_with_gateway(listener.local_addr().expect("address"), 1, 0.0);
+    let chat = store
+        .create_conversation(Some("Local 429".into()), None, None)
+        .expect("chat");
     let peer = tokio::spawn(async move {
-        responses::serve(&listener, "429 Too Many Requests", "application/json",
-            r#"{"error":{"message":"rate limited"}}"#).await;
+        responses::serve(
+            &listener,
+            "429 Too Many Requests",
+            "application/json",
+            r#"{"error":{"message":"rate limited"}}"#,
+        )
+        .await;
         let reply = responses::completed("resp_recovered", responses::message("recovered"));
         responses::serve(&listener, "200 OK", "text/event-stream", &reply).await;
     });
-    let (started, prepared) = runner.prepare_send_message(&message_request(&chat.id, "Test rate recovery.")).expect("prepare");
-    assert_eq!(runner.execute_run(prepared, Arc::new(|_: RunEvent| {})).await.expect("recovered").content, "recovered");
+    let (started, prepared) = runner
+        .prepare_send_message(&message_request(&chat.id, "Test rate recovery."))
+        .expect("prepare");
+    assert_eq!(
+        runner
+            .execute_run(prepared, Arc::new(|_: RunEvent| {}))
+            .await
+            .expect("recovered")
+            .content,
+        "recovered"
+    );
     assert_eq!(runner.current_tool_concurrency(), 2);
-    assert!(store.list_run_trace(Some(&started.run_id), None, 50).expect("trace").iter()
+    assert!(store
+        .list_run_trace(Some(&started.run_id), None, 50)
+        .expect("trace")
+        .iter()
         .any(|t| t.event == "concurrency_throttled"));
     peer.await.expect("real HTTP 429 and retry");
 }
@@ -213,7 +348,11 @@ async fn scenario3_limit_clamping_cascade_cancel_same_resource_queue_and_sub_run
     )
     .expect("initial budget available");
     assert_eq!(steps, 3, "must clamp to parent remaining steps");
-    assert_eq!(dur, Duration::from_secs(45), "must clamp to parent remaining duration");
+    assert_eq!(
+        dur,
+        Duration::from_secs(45),
+        "must clamp to parent remaining duration"
+    );
 
     let (steps_after, dur_after) = compute_remaining_child_budget(
         BuiltInRole::Verifier,
@@ -226,7 +365,11 @@ async fn scenario3_limit_clamping_cascade_cancel_same_resource_queue_and_sub_run
     )
     .expect("remaining budget after 2 steps / 20s");
     assert_eq!(steps_after, 1, "must subtract cumulative worker steps");
-    assert_eq!(dur_after, Duration::from_secs(25), "must subtract elapsed time");
+    assert_eq!(
+        dur_after,
+        Duration::from_secs(25),
+        "must subtract elapsed time"
+    );
 
     assert!(
         compute_remaining_child_budget(
@@ -317,10 +460,19 @@ async fn scenario3_limit_clamping_cascade_cancel_same_resource_queue_and_sub_run
     );
 
     // Keep a real driver-owned logical space. Browser execution is disabled for this test.
-    let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("local gateway");
-    let (_dir, store, engine) = setup_runner_with_gateway(listener.local_addr().expect("address"), 0, 0.0);
-    let chat = store.create_conversation(Some("Parent space".into()), None, None).expect("chat");
-    let parent_space = engine.browser.allocate_space(Some(chat.id.clone())).await.expect("allocate parent space");
+    let listener = TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .expect("local gateway");
+    let (_dir, store, engine) =
+        setup_runner_with_gateway(listener.local_addr().expect("address"), 0, 0.0);
+    let chat = store
+        .create_conversation(Some("Parent space".into()), None, None)
+        .expect("chat");
+    let parent_space = engine
+        .browser
+        .allocate_space(Some(chat.id.clone()))
+        .await
+        .expect("allocate parent space");
     let (streaming, first_chunk) = tokio::sync::oneshot::channel();
     let peer = tokio::spawn(async move {
         let reply = responses::completed("resp_child", responses::message("First child finished."));
@@ -333,61 +485,120 @@ async fn scenario3_limit_clamping_cascade_cancel_same_resource_queue_and_sub_run
         let mut byte = [0u8; 1];
         match socket.read(&mut byte).await {
             Ok(0) => {}
-            Err(error) if matches!(error.kind(), std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted) => {}
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted
+                ) => {}
             Ok(bytes) => panic!("received {bytes} unexpected bytes after cancellation"),
             Err(error) => panic!("unexpected socket error awaiting cancellation: {error}"),
         }
     });
     let (parent_cancel, active) = watch::channel(false);
     let spec = |id: &str, cancel_rx| SubRunSpec {
-        run_id: id.into(), parent_run_id:"parent-local".into(), conversation_id:chat.id.clone(),
-        role:BuiltInRole::Researcher, custom_role:None, task_brief:format!("Brief {id}"),
-        model_id:kernel::DEFAULT_MODEL_ID.into(), enable_thinking:false, enable_browser:false,
-        parent_tainted_by_untrusted:false, max_steps:4, max_duration:Duration::from_secs(30), cancel_rx,
+        run_id: id.into(),
+        parent_run_id: "parent-local".into(),
+        conversation_id: chat.id.clone(),
+        role: BuiltInRole::Researcher,
+        custom_role: None,
+        task_brief: format!("Brief {id}"),
+        model_id: kernel::DEFAULT_MODEL_ID.into(),
+        enable_thinking: false,
+        enable_browser: false,
+        parent_tainted_by_untrusted: false,
+        max_steps: 4,
+        max_duration: Duration::from_secs(30),
+        cancel_rx,
     };
     let sink: Arc<dyn EventSink> = Arc::new(|_: RunEvent| {});
-    let normal = engine.execute_sub_run(spec("sub-a",active.clone()),sink.clone()).await.expect("first child");
+    let normal = engine
+        .execute_sub_run(spec("sub-a", active.clone()), sink.clone())
+        .await
+        .expect("first child");
     assert!(!normal.cancelled);
-    assert!(engine.browser.list_spaces().await.expect("spaces after child").iter()
+    assert!(engine
+        .browser
+        .list_spaces()
+        .await
+        .expect("spaces after child")
+        .iter()
         .any(|space| space.space_id == parent_space.space_id));
     let canceller = async {
-        first_chunk.await.expect("upstream child is already streaming");
+        first_chunk
+            .await
+            .expect("upstream child is already streaming");
         let start = Instant::now();
-        parent_cancel.send(true).expect("cancel child through parent token");
+        parent_cancel
+            .send(true)
+            .expect("cancel child through parent token");
         peer.await.expect("upstream saw a closed socket");
         start.elapsed()
     };
-    let (stopped, socket_elapsed) = tokio::time::timeout(Duration::from_secs(5),
-        async { tokio::join!(engine.execute_sub_run(spec("sub-b",active), sink), canceller) })
-        .await.expect("child and socket closed");
+    let (stopped, socket_elapsed) = tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(
+            engine.execute_sub_run(spec("sub-b", active), sink),
+            canceller
+        )
+    })
+    .await
+    .expect("child and socket closed");
     assert!(stopped.expect("orderly cancellation").cancelled);
     assert!(socket_elapsed < Duration::from_secs(1));
-    assert!(engine.browser.list_spaces().await.expect("spaces after cancel").iter()
+    assert!(engine
+        .browser
+        .list_spaces()
+        .await
+        .expect("spaces after cancel")
+        .iter()
         .any(|space| space.space_id == parent_space.space_id));
 }
 
 #[tokio::test]
 async fn simple_greeting_uses_one_root_request_and_no_delegated_trace() {
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("gateway");
-    let (_dir, store, runner) = setup_runner_with_gateway(listener.local_addr().expect("address"), 0, 0.0);
+    let (_dir, store, runner) =
+        setup_runner_with_gateway(listener.local_addr().expect("address"), 0, 0.0);
     let runner = wire_orchestrator(runner);
-    let chat = store.create_conversation(Some("Greetings".into()), None, None).expect("chat");
+    let chat = store
+        .create_conversation(Some("Greetings".into()), None, None)
+        .expect("chat");
     let peer = tokio::spawn(async move {
         let reply = responses::completed("resp_hi", responses::message("Hello!"));
         responses::serve(&listener, "200 OK", "text/event-stream", &reply).await
     });
-    let (_, work) = runner.prepare_send_message(&message_request(&chat.id, "Hello")).expect("prepare");
-    assert_eq!(runner.execute_run(work, Arc::new(|_: RunEvent| {})).await.expect("greeting").content, "Hello!");
+    let (_, work) = runner
+        .prepare_send_message(&message_request(&chat.id, "Hello"))
+        .expect("prepare");
+    assert_eq!(
+        runner
+            .execute_run(work, Arc::new(|_: RunEvent| {}))
+            .await
+            .expect("greeting")
+            .content,
+        "Hello!"
+    );
     let request = peer.await.expect("root request");
-    assert!(request.body["tools"].as_array().expect("tools").iter().any(|tool| tool["name"] == "delegate"));
-    let traces = store.list_run_trace(None, Some(&chat.id), 100).expect("real traces");
-    assert!(!traces.iter().any(|t| t.parent_run_id.is_some() || t.event.contains("delegate")));
+    assert!(request.body["tools"]
+        .as_array()
+        .expect("tools")
+        .iter()
+        .any(|tool| tool["name"] == "delegate"));
+    let traces = store
+        .list_run_trace(None, Some(&chat.id), 100)
+        .expect("real traces");
+    assert!(!traces
+        .iter()
+        .any(|t| t.parent_run_id.is_some() || t.event.contains("delegate")));
 }
 
 #[test]
 fn evidence_collector_accepts_only_real_stored_refs() {
     let dir = tempfile::tempdir().expect("temp SQLite");
-    let store = SqliteStore::open_with_secret_mode(dir.path().join("evidence.db"), store::SecretBackendMode::File).expect("db");
+    let store = SqliteStore::open_with_secret_mode(
+        dir.path().join("evidence.db"),
+        store::SecretBackendMode::File,
+    )
+    .expect("db");
     let conv_a = store
         .create_conversation(Some("Evidence A".to_string()), None, None)
         .expect("conv A");

@@ -93,8 +93,11 @@ impl InjectRegistry {
     }
 
     pub(crate) fn live_sinks(&self, conversation_id: &str) -> Vec<Arc<TerminalTrackingSink>> {
-        self.lock().iter().filter(|run| run.conversation_id == conversation_id)
-            .map(|run| Arc::clone(&run.sink)).collect()
+        self.lock()
+            .iter()
+            .filter(|run| run.conversation_id == conversation_id)
+            .map(|run| Arc::clone(&run.sink))
+            .collect()
     }
 
     pub(crate) fn register_active_run(
@@ -116,7 +119,10 @@ impl InjectRegistry {
     }
 
     pub fn active_run_for_conversation(&self, conversation_id: &str) -> Option<String> {
-        self.lock().iter().rev().find(|run| run.conversation_id == conversation_id)
+        self.lock()
+            .iter()
+            .rev()
+            .find(|run| run.conversation_id == conversation_id)
             .map(|run| run.run_id.clone())
     }
 
@@ -147,8 +153,14 @@ pub fn inject(
     }
     if let Some(id) = message.queued_message_id.as_deref() {
         let queue = engine.store.list_message_queue(clean_conv)?;
-        if !queue.items.iter().any(|item| item.id == id && item.status == QueuedMessageStatus::Pending) {
-            return Err(AppError::NotFound("The queued message is no longer pending in this conversation.".into()));
+        if !queue
+            .items
+            .iter()
+            .any(|item| item.id == id && item.status == QueuedMessageStatus::Pending)
+        {
+            return Err(AppError::NotFound(
+                "The queued message is no longer pending in this conversation.".into(),
+            ));
         }
     } else if message.content.trim().is_empty() {
         return Err(AppError::InvalidInput(
@@ -160,8 +172,14 @@ pub fn inject(
     {
         let mut runs = engine.injections.lock();
         if let Some(id) = message.queued_message_id.as_deref() {
-            if runs.iter().any(|run| run.pending.iter().any(|pending| pending.queued_message_id.as_deref() == Some(id))) {
-                return Err(AppError::InvalidInput("This queued message is already scheduled for delivery.".into()));
+            if runs.iter().any(|run| {
+                run.pending
+                    .iter()
+                    .any(|pending| pending.queued_message_id.as_deref() == Some(id))
+            }) {
+                return Err(AppError::InvalidInput(
+                    "This queued message is already scheduled for delivery.".into(),
+                ));
             }
         }
         let target = runs.iter_mut().rev().find(|run| {
@@ -169,7 +187,9 @@ pub fn inject(
         });
         if let Some(run) = target {
             if message.source == "user" && message.queued_message_id.is_none() {
-                let saved = engine.store.enqueue_message(clean_conv, &message.content, &[])?;
+                let saved = engine
+                    .store
+                    .enqueue_message(clean_conv, &message.content, &[])?;
                 message.queued_message_id = Some(saved.id);
             }
             let run_id = run.run_id.clone();
@@ -182,7 +202,9 @@ pub fn inject(
         }
     }
     if explicit.is_some() || message.queued_message_id.is_some() {
-        return Err(AppError::InvalidInput("The selected reply is no longer running in this conversation.".into()));
+        return Err(AppError::InvalidInput(
+            "The selected reply is no longer running in this conversation.".into(),
+        ));
     }
 
     let conv = engine.store.get_conversation(clean_conv)?;
@@ -196,7 +218,9 @@ pub fn inject(
         attachments: Vec::new(),
         enable_thinking: false,
         enable_browser: false,
-        reasoning_effort: Some(conv.reasoning_effort), direct_delegations: Vec::new(), preload_skills: Vec::new(),
+        reasoning_effort: Some(conv.reasoning_effort),
+        direct_delegations: Vec::new(),
+        preload_skills: Vec::new(),
     };
     let (started, start_gate) = engine.spawn_send_message_gated(req, sink)?;
     start_gate.release();

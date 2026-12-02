@@ -7,8 +7,9 @@ use std::sync::Arc;
 use app::AppContext;
 use app::Command;
 use kernel::{
-    AskDecision, BackgroundTaskInfo, BackgroundTaskKind, BackgroundTaskStatus, Conversation, GitCheckpoint, GlobalConfig, RunEvent, PermissionMode,
-    TerminalStreamChunkPayload, WorkflowPlanStep, WorkflowStage, WorkflowState, WorkspaceStatus,
+    AskDecision, BackgroundTaskInfo, BackgroundTaskKind, BackgroundTaskStatus, Conversation,
+    GitCheckpoint, GlobalConfig, PermissionMode, RunEvent, TerminalStreamChunkPayload,
+    WorkflowPlanStep, WorkflowStage, WorkflowState, WorkspaceStatus,
 };
 use tempfile::tempdir;
 
@@ -82,7 +83,8 @@ fn round3_phase1a_contracts_dispatch_and_events() {
                 Command::CreateConversation {
                     title: Some("Round 3 Contract".to_string()),
                     active_model: None,
-                    skill_id: None, workspace_root: None,
+                    skill_id: None,
+                    workspace_root: None,
                 },
                 Arc::clone(&sink),
             )

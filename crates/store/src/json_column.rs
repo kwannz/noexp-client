@@ -7,7 +7,11 @@ use kernel::{AppError, AppResult};
 
 /// Decodes a JSON column; on malformed JSON logs `STO-021` with the column name
 /// and returns `fallback()`. Use only where a corrupt column must not hide the row.
-pub(crate) fn decode_or<T: DeserializeOwned>(raw: &str, column: &str, fallback: impl FnOnce() -> T) -> T {
+pub(crate) fn decode_or<T: DeserializeOwned>(
+    raw: &str,
+    column: &str,
+    fallback: impl FnOnce() -> T,
+) -> T {
     match serde_json::from_str(raw) {
         Ok(value) => value,
         Err(err) => {
@@ -24,7 +28,8 @@ pub(crate) fn decode_or<T: DeserializeOwned>(raw: &str, column: &str, fallback: 
 
 /// Decodes a JSON column; malformed JSON is a hard `AppError::Storage` naming the column.
 pub(crate) fn decode_strict<T: DeserializeOwned>(raw: &str, column: &str) -> AppResult<T> {
-    serde_json::from_str(raw).map_err(|err| AppError::Storage(format!("Invalid JSON in {column}: {err}")))
+    serde_json::from_str(raw)
+        .map_err(|err| AppError::Storage(format!("Invalid JSON in {column}: {err}")))
 }
 
 #[cfg(test)]
@@ -39,8 +44,9 @@ mod tests {
     #[test]
     fn malformed_tags_json_row_reads_back_with_empty_tags() {
         let dir = tempdir().expect("tempdir");
-        let store = SqliteStore::open_with_secret_mode(dir.path().join("t.db"), SecretBackendMode::File)
-            .expect("open store");
+        let store =
+            SqliteStore::open_with_secret_mode(dir.path().join("t.db"), SecretBackendMode::File)
+                .expect("open store");
         let conv = store
             .create_conversation(Some("corrupt tags".into()), None, None)
             .expect("create conversation");
@@ -53,16 +59,22 @@ mod tests {
             )
             .expect("corrupt tags_json");
 
-        let read = store.get_conversation(&conv.id).expect("row still readable");
+        let read = store
+            .get_conversation(&conv.id)
+            .expect("row still readable");
         assert_eq!(read.id, conv.id);
-        assert!(read.tags.is_empty(), "malformed tags_json must decode to the empty fallback");
+        assert!(
+            read.tags.is_empty(),
+            "malformed tags_json must decode to the empty fallback"
+        );
     }
 
     #[test]
     fn malformed_plugin_args_json_row_is_a_storage_error() {
         let dir = tempdir().expect("tempdir");
-        let store = SqliteStore::open_with_secret_mode(dir.path().join("t.db"), SecretBackendMode::File)
-            .expect("open store");
+        let store =
+            SqliteStore::open_with_secret_mode(dir.path().join("t.db"), SecretBackendMode::File)
+                .expect("open store");
         store
             .lock_conn()
             .expect("lock")
@@ -73,9 +85,14 @@ mod tests {
             )
             .expect("insert corrupt plugin row");
 
-        let err = store.get_plugin("p1").expect_err("corrupt args_json must fail the read");
+        let err = store
+            .get_plugin("p1")
+            .expect_err("corrupt args_json must fail the read");
         match err {
-            AppError::Storage(msg) => assert!(msg.contains("plugins.args_json"), "message names column: {msg}"),
+            AppError::Storage(msg) => assert!(
+                msg.contains("plugins.args_json"),
+                "message names column: {msg}"
+            ),
             other => panic!("expected Storage error, got {other:?}"),
         }
     }

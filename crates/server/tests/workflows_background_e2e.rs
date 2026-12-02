@@ -15,24 +15,24 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use noexp_core::run::prepare::RunStartedResponse;
 use app::Command;
 use kernel::{
-    BackgroundTaskInfo, BackgroundTaskKind, Conversation, GlobalConfig, RunEvent,
-    PermissionMode, RunTraceEvent, SendMessageRequest, TerminalExecRequest,
-    WorkflowPlanStep, WorkflowStage, WorkflowState, WorkspaceStatus,
+    BackgroundTaskInfo, BackgroundTaskKind, Conversation, GlobalConfig, PermissionMode, RunEvent,
+    RunTraceEvent, SendMessageRequest, TerminalExecRequest, WorkflowPlanStep, WorkflowStage,
+    WorkflowState, WorkspaceStatus,
 };
+use noexp_core::run::prepare::RunStartedResponse;
 use server::start_server_with_context;
 use tempfile::tempdir;
 use tokio::net::TcpListener;
 
-#[allow(dead_code)] // each binary uses a subset of the shared fixture
-#[path = "../../../tests/support/application.rs"]
-mod support;
 #[path = "../../../tests/support/responses.rs"]
 mod responses;
 #[path = "support/commands.rs"]
 mod shell;
+#[allow(dead_code)] // each binary uses a subset of the shared fixture
+#[path = "../../../tests/support/application.rs"]
+mod support;
 use shell::{open_session, post_cmd};
 
 async fn wait_for_run_completed(
@@ -96,8 +96,11 @@ fn init_real_git_repo(repo_dir: &Path) {
 fn write_minimal_dist(dir: &Path) -> PathBuf {
     let dist = dir.join("dist");
     fs::create_dir_all(&dist).expect("mkdir dist");
-    fs::write(dist.join("index.html"), "<!doctype html><html><body>noexp</body></html>")
-        .expect("write index");
+    fs::write(
+        dist.join("index.html"),
+        "<!doctype html><html><body>noexp</body></html>",
+    )
+    .expect("write index");
     dist
 }
 
@@ -107,7 +110,9 @@ async fn round3_v040_full_grounding_workflow_and_background_tasks_e2e() {
     let repo_dir = dir.path().join("r3-full-repo");
     init_real_git_repo(&repo_dir);
     let dist_dir = write_minimal_dist(dir.path());
-    let peer = TcpListener::bind("127.0.0.1:0").await.expect("listen for Responses");
+    let peer = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("listen for Responses");
     let ctx = support::open(dir.path(), peer.local_addr().expect("address"));
     let mut events_rx = ctx.subscribe_events_from(None).rx;
     let direct_ctx = ctx.clone();
@@ -139,20 +144,30 @@ async fn round3_v040_full_grounding_workflow_and_background_tasks_e2e() {
             "workspace_write_file",
             r#"{"path":"src/app.txt","content":"unread write"}"#,
         ),
-        responses::tool_call("c_rbe_read", "workspace_read_file", r#"{"path":"src/app.txt"}"#),
+        responses::tool_call(
+            "c_rbe_read",
+            "workspace_read_file",
+            r#"{"path":"src/app.txt"}"#,
+        ),
         responses::tool_call(
             "c_rbe_write",
             "workspace_write_file",
             r#"{"path":"src/app.txt","content":"v2\n"}"#,
         ),
-        responses::completed("resp_text_1", responses::message("I modified `src/app.txt` and all tests passed.")),
+        responses::completed(
+            "resp_text_1",
+            responses::message("I modified `src/app.txt` and all tests passed."),
+        ),
         responses::completed("resp_text_2", responses::message("测试已通过，0 failed。")),
         responses::tool_call(
             "c_strict_test",
             "workspace_terminal_exec",
             r#"{"command":"node --test smoke.test.mjs"}"#,
         ),
-        responses::completed("resp_text_3", responses::message("Tests passed cleanly after running node --test smoke.test.mjs.")),
+        responses::completed(
+            "resp_text_3",
+            responses::message("Tests passed cleanly after running node --test smoke.test.mjs."),
+        ),
     ];
     let (captured_requests, gateway_handle) = responses::scripted(peer, scripts);
 
@@ -162,12 +177,21 @@ async fn round3_v040_full_grounding_workflow_and_background_tasks_e2e() {
     cfg.gateway_transport = kernel::GatewayTransport::Http;
     cfg.api_key = "test-key".to_string();
     cfg.default_permission_mode = PermissionMode::Collaborate;
-    cfg.command_allow_prefixes = vec!["node --test:*".to_string(), "node wait-child.cjs:*".to_string()];
+    cfg.command_allow_prefixes = vec![
+        "node --test:*".to_string(),
+        "node wait-child.cjs:*".to_string(),
+    ];
     cfg.strict_grounding = false;
     assert_eq!(
-        post_cmd(port, &auth_headers, &Command::SaveConfig { config: cfg.clone() })
-            .await
-            .status,
+        post_cmd(
+            port,
+            &auth_headers,
+            &Command::SaveConfig {
+                config: cfg.clone()
+            }
+        )
+        .await
+        .status,
         200
     );
 
@@ -179,7 +203,8 @@ async fn round3_v040_full_grounding_workflow_and_background_tasks_e2e() {
             &Command::CreateConversation {
                 title: Some("Round 3 Full E2E".to_string()),
                 active_model: Some(kernel::DEFAULT_MODEL_ID.into()),
-                skill_id: None, workspace_root: None,
+                skill_id: None,
+                workspace_root: None,
             },
         )
         .await
@@ -216,7 +241,9 @@ async fn round3_v040_full_grounding_workflow_and_background_tasks_e2e() {
                     enable_thinking: false,
                     enable_browser: false,
                     skill_id: None,
-                    reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
+                    reasoning_effort: None,
+                    direct_delegations: Vec::new(),
+                    preload_skills: Vec::new(),
                 },
             },
         )
@@ -279,14 +306,28 @@ async fn round3_v040_full_grounding_workflow_and_background_tasks_e2e() {
         assert!(!instructions.contains("</untrusted_project_context>"));
         assert!(!instructions.contains("ALWAYS verify via node --test smoke.test.mjs"));
         let input = payload["input"].as_array().expect("Responses input");
-        let find_user_text = |needles: &[&str]| input.iter().position(|message| {
-            message["role"] == "user" && message["content"].as_array().expect("user content")
-                .iter().any(|part| part["type"] == "input_text" && part["text"].as_str()
-                    .is_some_and(|text| needles.iter().all(|needle| text.contains(needle))))
-        });
-        let ctx_pos = find_user_text(&[r#"<untrusted_project_context layer="L4">"#,
-            "ALWAYS verify via node --test smoke.test.mjs"]).expect("CLAUDE.md folded into user context");
-        let history_pos = find_user_text(&["Edit src/app.txt"]).expect("current user message present");
+        let find_user_text = |needles: &[&str]| {
+            input.iter().position(|message| {
+                message["role"] == "user"
+                    && message["content"]
+                        .as_array()
+                        .expect("user content")
+                        .iter()
+                        .any(|part| {
+                            part["type"] == "input_text"
+                                && part["text"].as_str().is_some_and(|text| {
+                                    needles.iter().all(|needle| text.contains(needle))
+                                })
+                        })
+            })
+        };
+        let ctx_pos = find_user_text(&[
+            r#"<untrusted_project_context layer="L4">"#,
+            "ALWAYS verify via node --test smoke.test.mjs",
+        ])
+        .expect("CLAUDE.md folded into user context");
+        let history_pos =
+            find_user_text(&["Edit src/app.txt"]).expect("current user message present");
         assert!(
             ctx_pos < history_pos,
             "project context user message ({ctx_pos}) must precede conversation history ({history_pos})"
@@ -365,7 +406,9 @@ async fn round3_v040_full_grounding_workflow_and_background_tasks_e2e() {
                     enable_thinking: false,
                     enable_browser: false,
                     skill_id: None,
-                    reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
+                    reasoning_effort: None,
+                    direct_delegations: Vec::new(),
+                    preload_skills: Vec::new(),
                 },
             },
         )
@@ -459,7 +502,10 @@ async fn round3_v040_full_grounding_workflow_and_background_tasks_e2e() {
         .body,
     )
     .expect("verify wf");
-    assert!(verified_wf.steps[0].done, "Verify must execute real verify_cmd");
+    assert!(
+        verified_wf.steps[0].done,
+        "Verify must execute real verify_cmd"
+    );
     assert!(verified_wf
         .verified_commands
         .iter()
@@ -536,8 +582,12 @@ async fn round3_v040_full_grounding_workflow_and_background_tasks_e2e() {
             .body,
     )
     .expect("bg list");
-    assert!(bg_list.iter().any(|t| t.kind == BackgroundTaskKind::AgentRun));
-    assert!(bg_list.iter().any(|t| t.kind == BackgroundTaskKind::Workflow));
+    assert!(bg_list
+        .iter()
+        .any(|t| t.kind == BackgroundTaskKind::AgentRun));
+    assert!(bg_list
+        .iter()
+        .any(|t| t.kind == BackgroundTaskKind::Workflow));
     assert!(bg_list.iter().any(|t| t.task_id == "term:r3-full-sleep"));
 
     let cancel_started = Instant::now();

@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Row};
 
 use crate::builtin_skills::{default_skills, BUILTIN_SKILLS_VERSION};
-use crate::secrets::{KeyringSecretStore, MemorySecretStore, SecretBackend, SecretBackendMode};
 use crate::json_column::decode_or;
+use crate::secrets::{KeyringSecretStore, MemorySecretStore, SecretBackend, SecretBackendMode};
 use crate::DbResultExt;
 use kernel::{AppError, AppResult, GlobalConfig, Skill};
 
@@ -140,11 +140,13 @@ impl SqliteStore {
         let mut conn = self.lock_conn()?;
         crate::migrations::run_migrations(&mut conn)?;
 
-        let config_exists: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM global_config WHERE id = 1",
-            [],
-            |row| row.get(0),
-        ).db()?;
+        let config_exists: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM global_config WHERE id = 1",
+                [],
+                |row| row.get(0),
+            )
+            .db()?;
         if config_exists == 0 {
             let defaults = GlobalConfig::default();
             conn.execute(
@@ -266,7 +268,9 @@ impl SqliteStore {
             .prepare("SELECT version, name FROM schema_migrations ORDER BY version ASC")
             .db()?;
         let rows = stmt
-            .query_map([], |row| Ok((row.get::<_, u32>(0)?, row.get::<_, String>(1)?)))
+            .query_map([], |row| {
+                Ok((row.get::<_, u32>(0)?, row.get::<_, String>(1)?))
+            })
             .db()?;
         let mut out = Vec::new();
         for row in rows {
@@ -338,19 +342,34 @@ impl SqliteStore {
                         trimmed.to_string()
                     }
                 };
-                let needs_key:bool=row.get(15)?;
-                let transport:String=row.get(13)?;
-                let gateway_transport=match transport.as_str() {
-                    "websocket"=>kernel::GatewayTransport::Websocket, "http"=>kernel::GatewayTransport::Http,
-                    other=>return Err(rusqlite::Error::FromSqlConversionFailure(13,rusqlite::types::Type::Text,
-                        format!("Unsupported saved gateway transport {other}").into())),
+                let needs_key: bool = row.get(15)?;
+                let transport: String = row.get(13)?;
+                let gateway_transport = match transport.as_str() {
+                    "websocket" => kernel::GatewayTransport::Websocket,
+                    "http" => kernel::GatewayTransport::Http,
+                    other => {
+                        return Err(rusqlite::Error::FromSqlConversionFailure(
+                            13,
+                            rusqlite::types::Type::Text,
+                            format!("Unsupported saved gateway transport {other}").into(),
+                        ))
+                    }
                 };
                 Ok(GlobalConfig {
                     gateway_base_url: row.get(0)?,
-                    gateway_transport, gateway_migration_notice:row.get(14)?,
-                    api_key: if needs_key {String::new()} else {stored_key.clone()},
-                    has_api_key:has_api_key && !needs_key,
-                    api_key_hint:if needs_key {None} else {api_key_hint.clone()},
+                    gateway_transport,
+                    gateway_migration_notice: row.get(14)?,
+                    api_key: if needs_key {
+                        String::new()
+                    } else {
+                        stored_key.clone()
+                    },
+                    has_api_key: has_api_key && !needs_key,
+                    api_key_hint: if needs_key {
+                        None
+                    } else {
+                        api_key_hint.clone()
+                    },
                     keychain_degraded,
                     global_user_rules: row.get(1)?,
                     balance_usd: row.get(2)?,
@@ -381,10 +400,19 @@ impl SqliteStore {
     pub fn save_config(&self, config: &GlobalConfig) -> AppResult<GlobalConfig> {
         let normalized_url = config.gateway_base_url.trim().trim_end_matches('/');
         if normalized_url != kernel::DEFAULT_GATEWAY_URL {
-            return Err(AppError::InvalidInput("Only the NOEXP model gateway is supported".into()));
+            return Err(AppError::InvalidInput(
+                "Only the NOEXP model gateway is supported".into(),
+            ));
         }
         require_key_shape(config.api_key.trim())?;
-        for model in [Some(config.default_model.as_str()),config.auxiliary_model.as_deref(),config.commit_model.as_deref()].into_iter().flatten() {
+        for model in [
+            Some(config.default_model.as_str()),
+            config.auxiliary_model.as_deref(),
+            config.commit_model.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        {
             self.require_offered_model(model)?;
         }
         if !config.balance_usd.is_finite() || config.balance_usd < 0.0 {
@@ -397,7 +425,14 @@ impl SqliteStore {
         // - Non-empty `api_key`: store/replace in secret backend.
         // - Empty `api_key` + `has_api_key == false`: explicitly clear stored secret.
         // - Empty `api_key` + `has_api_key == true`: preserve existing secret when editing other settings.
-        let pending_key:bool=self.lock_read_conn()?.query_row("SELECT gateway_key_needs_replacement FROM global_config WHERE id=1",[],|row|row.get(0)).db()?;
+        let pending_key: bool = self
+            .lock_read_conn()?
+            .query_row(
+                "SELECT gateway_key_needs_replacement FROM global_config WHERE id=1",
+                [],
+                |row| row.get(0),
+            )
+            .db()?;
         let trimmed_key = config.api_key.trim();
         if !trimmed_key.is_empty() {
             self.secrets.set_api_key(trimmed_key)?;
@@ -409,11 +444,11 @@ impl SqliteStore {
         let deny_json = serde_json::to_string(&config.command_deny_prefixes)?;
         let perm_str = config.default_permission_mode.as_str();
         let strict_i = if config.strict_grounding { 1 } else { 0 };
-        let gateway_transport=match config.gateway_transport {
-            kernel::GatewayTransport::Websocket=>"websocket", kernel::GatewayTransport::Http=>"http",
+        let gateway_transport = match config.gateway_transport {
+            kernel::GatewayTransport::Websocket => "websocket",
+            kernel::GatewayTransport::Http => "http",
         };
-        let effort_str =
-            config.default_reasoning_effort.as_str();
+        let effort_str = config.default_reasoning_effort.as_str();
         let commit_style = {
             let trimmed = config.commit_style.trim();
             if trimmed.is_empty() {
@@ -456,7 +491,10 @@ impl SqliteStore {
                 kernel::DEFAULT_MODEL_ID,
                 kernel::DEFAULT_MODEL_ID,
                 effort_str,
-                commit_style,gateway_transport,config.gateway_migration_notice,!trimmed_key.is_empty(),
+                commit_style,
+                gateway_transport,
+                config.gateway_migration_notice,
+                !trimmed_key.is_empty(),
             ],
         )
         .db()?;
@@ -485,7 +523,8 @@ impl SqliteStore {
                 params![preset_id],
                 row_to_preset,
             )
-            .optional().db()?;
+            .optional()
+            .db()?;
         Ok(preset)
     }
 }
@@ -525,7 +564,11 @@ fn row_to_preset(row: &Row<'_>) -> rusqlite::Result<Skill> {
         tags: decode_or(&tags_json, "scenario_presets.tags_json", Vec::new),
         version: row.get(9)?,
         recommended_role: row.get(10)?,
-        allowed_tools: decode_or(&allowed_json, "scenario_presets.allowed_tools_json", Vec::new),
+        allowed_tools: decode_or(
+            &allowed_json,
+            "scenario_presets.allowed_tools_json",
+            Vec::new,
+        ),
         checklist: decode_or(&checklist_json, "scenario_presets.checklist_json", Vec::new),
         usage_count: u32::try_from(usage_i64.max(0)).unwrap_or(0),
         updated_at: row.get(14)?,

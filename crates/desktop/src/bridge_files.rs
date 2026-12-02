@@ -1,6 +1,6 @@
 use app::AppContext;
-use kernel::{AppResult};
 use app::Command;
+use kernel::AppResult;
 use serde_json::Value;
 use tauri::{AppHandle, State};
 

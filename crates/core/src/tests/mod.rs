@@ -9,10 +9,10 @@ use crate::guard::AskGate;
 use crate::run::RunEngine;
 use crate::tools::SshManager;
 
-#[path = "../../../../tests/support/responses.rs"]
-pub(crate) mod responses;
 #[path = "../../../../tests/support/noexp_store.rs"]
 pub(crate) mod noexp_store;
+#[path = "../../../../tests/support/responses.rs"]
+pub(crate) mod responses;
 
 mod agentic;
 mod e2e_scenarios;
@@ -24,16 +24,24 @@ mod unit;
 pub(crate) mod local_sshd;
 
 pub(crate) fn tool_call(id: &str, name: &str, arguments: serde_json::Value) -> String {
-    responses::completed(id, serde_json::json!([{
-        "type":"function_call", "id":format!("fc_{id}"), "call_id":id,
-        "name":name, "arguments":arguments.to_string(), "status":"completed",
-    }]))
+    responses::completed(
+        id,
+        serde_json::json!([{
+            "type":"function_call", "id":format!("fc_{id}"), "call_id":id,
+            "name":name, "arguments":arguments.to_string(), "status":"completed",
+        }]),
+    )
 }
 
 pub(crate) fn tool_output<'a>(request: &'a responses::Request, call: &str) -> &'a str {
-    request.body["input"].as_array().expect("Responses input").iter()
+    request.body["input"]
+        .as_array()
+        .expect("Responses input")
+        .iter()
         .find(|item| item["type"] == "function_call_output" && item["call_id"] == call)
-        .expect("actual tool output")["output"].as_str().expect("output text")
+        .expect("actual tool output")["output"]
+        .as_str()
+        .expect("output text")
 }
 
 pub(crate) fn message_request(conversation_id: &str, content: &str) -> kernel::SendMessageRequest {
@@ -54,8 +62,11 @@ pub(crate) fn message_request(conversation_id: &str, content: &str) -> kernel::S
 
 pub(crate) fn temporary_store() -> (tempfile::TempDir, SqliteStore) {
     let dir = tempfile::tempdir().expect("temporary application directory");
-    let db = SqliteStore::open_with_secret_mode(dir.path().join("core.db"), store::SecretBackendMode::File)
-        .expect("isolated SQLite and file credential backend");
+    let db = SqliteStore::open_with_secret_mode(
+        dir.path().join("core.db"),
+        store::SecretBackendMode::File,
+    )
+    .expect("isolated SQLite and file credential backend");
     (dir, db)
 }
 
@@ -76,16 +87,26 @@ pub(super) fn setup_runner_with_gateway(
     };
     sqlite.save_config(&config).expect("save config");
     let store: Arc<dyn Store> = sqlite.clone();
-    let model_client: Arc<dyn ModelClient> = Arc::new(HttpModelClient::for_loopback(address).expect("HTTP transport"));
+    let model_client: Arc<dyn ModelClient> =
+        Arc::new(HttpModelClient::for_loopback(address).expect("HTTP transport"));
     let browser: Arc<dyn BrowserDriver> = Arc::new(EgoLiteDriver::new(EgoLiteConfig {
         binary_path: Some(dir.path().join("unavailable-ego-browser")),
         ..EgoLiteConfig::test_isolated()
     }));
     let approvals = Arc::new(AskGate::new());
-    std::fs::write(dir.path().join("ssh_config"), "Host *\n    HostName 127.0.0.1\n    Port 1\n    BatchMode yes\n").expect("isolated SSH config");
+    std::fs::write(
+        dir.path().join("ssh_config"),
+        "Host *\n    HostName 127.0.0.1\n    Port 1\n    BatchMode yes\n",
+    )
+    .expect("isolated SSH config");
     let ssh = Arc::new(SshManager::new(
         Arc::clone(&store),
-        Arc::new(SystemSshExecutor::new("ssh", 1, dir.path().join("ssh"), Some(dir.path().join("ssh_config")))) as Arc<dyn SshDriver>,
+        Arc::new(SystemSshExecutor::new(
+            "ssh",
+            1,
+            dir.path().join("ssh"),
+            Some(dir.path().join("ssh_config")),
+        )) as Arc<dyn SshDriver>,
     ));
     let runner = RunEngine::new(model_client, store, browser, approvals, ssh);
     (dir, sqlite, runner)
@@ -97,19 +118,34 @@ pub(crate) fn terra_directory() -> String {
 }
 
 /// Accept the next Responses generation, answering directory reads with the real-shaped directory.
-async fn accept_generation(listener: &tokio::net::TcpListener) -> (tokio::net::TcpStream, responses::Request) {
+async fn accept_generation(
+    listener: &tokio::net::TcpListener,
+) -> (tokio::net::TcpStream, responses::Request) {
     responses::accept_with(listener, &terra_directory()).await
 }
 
 pub(crate) async fn loopback_model_spec() -> kernel::ModelSpec {
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.expect("listen for model directory request");
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .expect("listen for model directory request");
     let address = listener.local_addr().expect("bound directory address");
-    let (requests, peer) = responses::queued(listener, vec![responses::Reply {
-        status: "200 OK", mime: "application/json", body: terra_directory(),
-    }]);
+    let (requests, peer) = responses::queued(
+        listener,
+        vec![responses::Reply {
+            status: "200 OK",
+            mime: "application/json",
+            body: terra_directory(),
+        }],
+    );
     let client = HttpModelClient::for_loopback(address).expect("directory client");
-    let model = client.model_spec(&GlobalConfig::default(), kernel::DEFAULT_MODEL_ID, false).await.expect("advertised Terra");
+    let model = client
+        .model_spec(&GlobalConfig::default(), kernel::DEFAULT_MODEL_ID, false)
+        .await
+        .expect("advertised Terra");
     peer.await.expect("directory server");
-    assert_eq!(requests.lock().expect("directory request")[0].line, "GET /v1/models HTTP/1.1");
+    assert_eq!(
+        requests.lock().expect("directory request")[0].line,
+        "GET /v1/models HTTP/1.1"
+    );
     model
 }

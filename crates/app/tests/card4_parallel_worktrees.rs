@@ -10,9 +10,9 @@
 use std::fs;
 use std::path::Path;
 use std::process::Command;
-mod support;
 #[path = "../../../tests/support/responses.rs"]
 mod responses;
+mod support;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -201,7 +201,11 @@ fn card4_r2_parallel_builders_conflict_readonly_nongit_and_startup_orphan_cleanu
 
         let barrier = Arc::new(Barrier::new(2));
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("listen");
-        let ctx = support::context(&data_dir, listener.local_addr().expect("address"), "temporary-test-value");
+        let ctx = support::context(
+            &data_dir,
+            listener.local_addr().expect("address"),
+            "temporary-test-value",
+        );
         let gateway = serve_worker_turns(listener, barrier);
 
         // Verify startup cleaned the orphaned worktree and branch!
@@ -209,7 +213,8 @@ fn card4_r2_parallel_builders_conflict_readonly_nongit_and_startup_orphan_cleanu
             !Path::new(&orphan_wt).exists(),
             "AppContext startup must clean orphaned worktree dir"
         );
-        let orphan_branches = run_git_sync(&repo_dir, &["branch", "--list", "noexp/orphan-sub-999"]);
+        let orphan_branches =
+            run_git_sync(&repo_dir, &["branch", "--list", "noexp/orphan-sub-999"]);
         assert!(
             orphan_branches.trim().is_empty(),
             "AppContext startup must delete orphaned branch: {orphan_branches}"
@@ -221,12 +226,7 @@ fn card4_r2_parallel_builders_conflict_readonly_nongit_and_startup_orphan_cleanu
             .create_conversation(Some("R2 Parallel Worktree Test".to_string()), None, None)
             .expect("create conv");
         ctx.store
-            .update_conversation_workspace(
-                &conv.id,
-                Some(&repo_dir.to_string_lossy()),
-                None,
-                None,
-            )
+            .update_conversation_workspace(&conv.id, Some(&repo_dir.to_string_lossy()), None, None)
             .expect("bind workspace");
         ctx.store
             .update_conversation_permission(&conv.id, PermissionMode::Yolo)
@@ -404,7 +404,10 @@ fn card4_r2_parallel_builders_conflict_readonly_nongit_and_startup_orphan_cleanu
                 .any(|n| n.contains("not a Git repository") && n.contains("serial writes")),
             "Expected explicit non-Git serial fallback Phase notice, got: {notes_phases:?}"
         );
-        tokio::time::timeout(Duration::from_secs(5), gateway).await.expect("all expected turns").expect("gateway completed");
+        tokio::time::timeout(Duration::from_secs(5), gateway)
+            .await
+            .expect("all expected turns")
+            .expect("gateway completed");
     });
 }
 

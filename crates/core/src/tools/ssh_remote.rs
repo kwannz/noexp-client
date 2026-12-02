@@ -49,7 +49,11 @@ pub(super) fn in_remote_dir(host: &SshHostConfig, command: &str) -> String {
 }
 
 impl SshManager {
-    async fn run_remote_inline(&self, profile_id: &str, script: &str) -> AppResult<(i32, String, String)> {
+    async fn run_remote_inline(
+        &self,
+        profile_id: &str,
+        script: &str,
+    ) -> AppResult<(i32, String, String)> {
         let out = self
             .execute_command_for_conversation(None, profile_id, script, REMOTE_OUTPUT_CHARS, None)
             .await?;
@@ -65,7 +69,11 @@ impl SshManager {
 
     /// Sets (or clears with `None`) the host's remote working directory. A relative path is
     /// resolved from the current one; the stored value is the absolute, symlink-resolved path.
-    pub async fn set_remote_dir(&self, profile_id: &str, remote_dir: Option<&str>) -> AppResult<SshHostSummary> {
+    pub async fn set_remote_dir(
+        &self,
+        profile_id: &str,
+        remote_dir: Option<&str>,
+    ) -> AppResult<SshHostSummary> {
         let mut cfg = self.store.get_ssh_profile(profile_id)?;
         cfg.remote_dir = match remote_dir.map(str::trim).filter(|dir| !dir.is_empty()) {
             None => None,
@@ -78,7 +86,11 @@ impl SshManager {
                     return Err(AppError::coded(
                         "SSH-035",
                         ErrorClass::UserFixable,
-                        format!("Remote directory '{dir}' is not available on {}: {}", cfg.alias, stderr.trim()),
+                        format!(
+                            "Remote directory '{dir}' is not available on {}: {}",
+                            cfg.alias,
+                            stderr.trim()
+                        ),
                     ));
                 }
                 Some(resolved.to_string())
@@ -91,7 +103,11 @@ impl SshManager {
     }
 
     /// Lists a remote directory (default: the working directory), directories first.
-    pub async fn list_remote_dir(&self, profile_id: &str, path: Option<&str>) -> AppResult<SshRemoteListing> {
+    pub async fn list_remote_dir(
+        &self,
+        profile_id: &str,
+        path: Option<&str>,
+    ) -> AppResult<SshRemoteListing> {
         let target = path.map(str::trim).filter(|p| !p.is_empty());
         let script = format!(
             "cd -- {} || exit 3\npwd -P\nfor f in * .[!.]* ..?*; do [ -e \"$f\" ] || [ -L \"$f\" ] || continue; \
@@ -100,32 +116,52 @@ impl SshManager {
             shell_quote(target.unwrap_or("."))
         );
         let (code, stdout, stderr) = self.run_remote_inline(profile_id, &script).await?;
-        let (dir, records) = stdout.split_once('\n').filter(|_| code == 0).ok_or_else(|| {
-            AppError::coded(
-                "SSH-035",
-                ErrorClass::UserFixable,
-                format!("Remote directory '{}' is not available: {}", target.unwrap_or("."), stderr.trim()),
-            )
-        })?;
+        let (dir, records) = stdout
+            .split_once('\n')
+            .filter(|_| code == 0)
+            .ok_or_else(|| {
+                AppError::coded(
+                    "SSH-035",
+                    ErrorClass::UserFixable,
+                    format!(
+                        "Remote directory '{}' is not available: {}",
+                        target.unwrap_or("."),
+                        stderr.trim()
+                    ),
+                )
+            })?;
         let mut entries = Vec::new();
         for record in records.split('\0').filter(|r| !r.is_empty()) {
             let mut fields = record.splitn(3, '\t');
-            let (Some(kind), Some(size), Some(name)) = (fields.next(), fields.next(), fields.next()) else {
-                return Err(AppError::Ssh(format!("Unreadable remote listing entry: {record:?}")));
+            let (Some(kind), Some(size), Some(name)) =
+                (fields.next(), fields.next(), fields.next())
+            else {
+                return Err(AppError::Ssh(format!(
+                    "Unreadable remote listing entry: {record:?}"
+                )));
             };
-            let size_bytes = size
-                .parse()
-                .map_err(|_| AppError::Ssh(format!("Unreadable remote file size for '{name}': {size:?}")))?;
+            let size_bytes = size.parse().map_err(|_| {
+                AppError::Ssh(format!(
+                    "Unreadable remote file size for '{name}': {size:?}"
+                ))
+            })?;
             entries.push(WorkspaceFileEntry {
                 name: name.to_string(),
-                rel_path: target.map_or_else(|| name.to_string(), |p| format!("{}/{name}", p.trim_end_matches('/'))),
+                rel_path: target.map_or_else(
+                    || name.to_string(),
+                    |p| format!("{}/{name}", p.trim_end_matches('/')),
+                ),
                 is_dir: kind == "d",
                 size_bytes,
                 git_status: None,
             });
         }
         entries.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.name.cmp(&b.name)));
-        Ok(SshRemoteListing { profile_id: profile_id.to_string(), dir: dir.to_string(), entries })
+        Ok(SshRemoteListing {
+            profile_id: profile_id.to_string(),
+            dir: dir.to_string(),
+            entries,
+        })
     }
 
     /// Reads a remote text file (relative paths start at the working directory), up to 1 MiB.
@@ -137,17 +173,27 @@ impl SshManager {
         );
         let (code, stdout, stderr) = self.run_remote_inline(profile_id, &script).await?;
         let mut parts = stdout.splitn(3, '\n');
-        let (Some(abs), Some(size), Some(content), 0) = (parts.next(), parts.next(), parts.next(), code) else {
+        let (Some(abs), Some(size), Some(content), 0) =
+            (parts.next(), parts.next(), parts.next(), code)
+        else {
             return Err(AppError::coded(
                 "SSH-036",
                 ErrorClass::UserFixable,
-                format!("Remote file '{path}' cannot be read: {}", if code == 4 { "not a regular file or not found" } else { stderr.trim() }),
+                format!(
+                    "Remote file '{path}' cannot be read: {}",
+                    if code == 4 {
+                        "not a regular file or not found"
+                    } else {
+                        stderr.trim()
+                    }
+                ),
             ));
         };
-        let size_bytes: u64 = size
-            .trim()
-            .parse()
-            .map_err(|_| AppError::Ssh(format!("Unreadable remote file size for '{path}': {size:?}")))?;
+        let size_bytes: u64 = size.trim().parse().map_err(|_| {
+            AppError::Ssh(format!(
+                "Unreadable remote file size for '{path}': {size:?}"
+            ))
+        })?;
         let is_binary = content.contains('\0') || content.contains(char::REPLACEMENT_CHARACTER);
         let host = self.store.get_ssh_profile(profile_id)?;
         Ok(SshRemoteFile {
@@ -155,7 +201,11 @@ impl SshManager {
             untrusted_source: format!("ssh://{}{abs}", host.alias),
             file: WorkspaceFileContent {
                 rel_path: path.to_string(),
-                content: if is_binary { String::new() } else { content.to_string() },
+                content: if is_binary {
+                    String::new()
+                } else {
+                    content.to_string()
+                },
                 size_bytes,
                 is_binary,
                 truncated: size_bytes > REMOTE_READ_LIMIT_BYTES,

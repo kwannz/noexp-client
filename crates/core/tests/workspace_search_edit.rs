@@ -77,7 +77,10 @@ fn r13_specs_lock_keys_and_responses_schema() {
                 name: WORKSPACE_GLOB_TOOL_NAME.into(),
                 arguments: r#"{"pattern":"**/*.rs"}"#.into(),
             },
-            &ResourceLockScope { conversation_id: "conv-1", ..ResourceLockScope::default() },
+            &ResourceLockScope {
+                conversation_id: "conv-1",
+                ..ResourceLockScope::default()
+            },
         ),
         Some("order-read:workspace:conv:conv-1".to_string())
     );
@@ -88,7 +91,10 @@ fn r13_specs_lock_keys_and_responses_schema() {
                 name: WORKSPACE_GREP_TOOL_NAME.into(),
                 arguments: r#"{"pattern":"fn main"}"#.into(),
             },
-            &ResourceLockScope { conversation_id: "conv-1", ..ResourceLockScope::default() },
+            &ResourceLockScope {
+                conversation_id: "conv-1",
+                ..ResourceLockScope::default()
+            },
         ),
         Some("order-read:workspace:conv:conv-1".to_string())
     );
@@ -99,7 +105,10 @@ fn r13_specs_lock_keys_and_responses_schema() {
                 name: WORKSPACE_EDIT_TOOL_NAME.into(),
                 arguments: r#"{"path":"a.rs","old_string":"a","new_string":"b"}"#.into(),
             },
-            &ResourceLockScope { conversation_id: "conv-1", ..ResourceLockScope::default() },
+            &ResourceLockScope {
+                conversation_id: "conv-1",
+                ..ResourceLockScope::default()
+            },
         ),
         // BATCH-ORDER-01: ordered within its batch, without a lock.
         Some("order:workspace:conv:conv-1".to_string())
@@ -109,7 +118,11 @@ fn r13_specs_lock_keys_and_responses_schema() {
 #[test]
 fn r13a_glob_and_grep_respect_gitignore_sandbox_sensitive_paths_and_plan_mode() {
     let outside = tempfile::tempdir().expect("outside dir");
-    fs::write(outside.path().join("secret_outside.txt"), "OUTSIDE_LEAK_TOKEN\n").expect("outside file");
+    fs::write(
+        outside.path().join("secret_outside.txt"),
+        "OUTSIDE_LEAK_TOKEN\n",
+    )
+    .expect("outside file");
 
     let dir = tempfile::tempdir().expect("ws dir");
     let root = dir.path();
@@ -121,9 +134,17 @@ fn r13a_glob_and_grep_respect_gitignore_sandbox_sensitive_paths_and_plan_mode() 
     fs::create_dir_all(root.join(".hidden_dir")).expect(".hidden_dir");
 
     fs::write(root.join(".gitignore"), "ignored_dir/\n*.log\n").expect(".gitignore");
-    fs::write(root.join("src/older.rs"), "pub fn alpha() { /* FINDME_TOKEN */ }\n").expect("older");
+    fs::write(
+        root.join("src/older.rs"),
+        "pub fn alpha() { /* FINDME_TOKEN */ }\n",
+    )
+    .expect("older");
     std::thread::sleep(Duration::from_millis(30));
-    fs::write(root.join("src/newer.rs"), "pub fn beta() { /* FINDME_TOKEN */ }\n").expect("newer");
+    fs::write(
+        root.join("src/newer.rs"),
+        "pub fn beta() { /* FINDME_TOKEN */ }\n",
+    )
+    .expect("newer");
     fs::write(root.join("ignored_dir/skip.rs"), "FINDME_TOKEN\n").expect("skip");
     fs::write(root.join("debug.log"), "FINDME_TOKEN\n").expect("log");
     fs::write(root.join(".git/config"), "FINDME_TOKEN\n").expect("git config");
@@ -132,7 +153,11 @@ fn r13a_glob_and_grep_respect_gitignore_sandbox_sensitive_paths_and_plan_mode() 
     fs::write(root.join(".env.local"), "LOCAL_SECRET=FINDME_TOKEN\n").expect(".env.local");
     fs::write(root.join(".ssh/id_rsa"), "PRIVATE_KEY FINDME_TOKEN\n").expect("id_rsa");
     fs::write(root.join("cert.pem"), "PEM_KEY FINDME_TOKEN\n").expect("cert.pem");
-    fs::write(root.join(".hidden_dir/visible_when_hidden.txt"), "HIDDEN_OK\n").expect("hidden");
+    fs::write(
+        root.join(".hidden_dir/visible_when_hidden.txt"),
+        "HIDDEN_OK\n",
+    )
+    .expect("hidden");
 
     #[cfg(unix)]
     {
@@ -144,12 +169,23 @@ fn r13a_glob_and_grep_respect_gitignore_sandbox_sensitive_paths_and_plan_mode() 
     }
 
     let store = SqliteStore::open_in_memory().expect("sqlite");
-    let conv = store.create_conversation(Some("R13a".into()), None, None).expect("conv");
+    let conv = store
+        .create_conversation(Some("R13a".into()), None, None)
+        .expect("conv");
     let cfg = store.get_config().expect("cfg");
     let gate = AskGate::new();
     let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
     let (_tx, rx) = watch::channel(false);
-    let ctx = make_ctx(root, &conv.id, PermissionMode::Plan, &cfg, &store, &gate, sink, rx);
+    let ctx = make_ctx(
+        root,
+        &conv.id,
+        PermissionMode::Plan,
+        &cfg,
+        &store,
+        &gate,
+        sink,
+        rx,
+    );
 
     // 1. workspace_glob in Plan mode succeeds without Ask, sorted by mtime desc, skipping gitignore/sensitive/escape
     let glob_out = execute_workspace_glob(
@@ -162,7 +198,10 @@ fn r13a_glob_and_grep_respect_gitignore_sandbox_sensitive_paths_and_plan_mode() 
         },
     )
     .expect("glob rs");
-    assert_eq!(glob_out.files, vec!["src/newer.rs".to_string(), "src/older.rs".to_string()]);
+    assert_eq!(
+        glob_out.files,
+        vec!["src/newer.rs".to_string(), "src/older.rs".to_string()]
+    );
     assert!(!glob_out.truncated);
 
     // 2. Even with `include_hidden: true` and `**/*`, sensitive files & .git/.worktrees/escape links never appear
@@ -176,14 +215,27 @@ fn r13a_glob_and_grep_respect_gitignore_sandbox_sensitive_paths_and_plan_mode() 
         },
     )
     .expect("glob all");
-    for forbidden in [".env", ".env.local", ".ssh/id_rsa", "cert.pem", ".git/config", ".worktrees/wt1/dup.rs", "src/escape_link.rs", "ignored_dir/skip.rs", "debug.log"] {
+    for forbidden in [
+        ".env",
+        ".env.local",
+        ".ssh/id_rsa",
+        "cert.pem",
+        ".git/config",
+        ".worktrees/wt1/dup.rs",
+        "src/escape_link.rs",
+        "ignored_dir/skip.rs",
+        "debug.log",
+    ] {
         assert!(
             !glob_all.files.iter().any(|f| f == forbidden),
             "forbidden file leaked in glob: {forbidden} (got {:?})",
             glob_all.files
         );
     }
-    assert!(glob_all.files.iter().any(|f| f == ".hidden_dir/visible_when_hidden.txt"));
+    assert!(glob_all
+        .files
+        .iter()
+        .any(|f| f == ".hidden_dir/visible_when_hidden.txt"));
 
     // 3. Path traversal in base_dir or pattern is rejected with GRD-030 / GRD-031
     let err_trav = execute_workspace_glob(
@@ -225,7 +277,11 @@ fn r13a_glob_and_grep_respect_gitignore_sandbox_sensitive_paths_and_plan_mode() 
     )
     .expect("grep");
     let matched_paths: Vec<&str> = grep_out.matches.iter().map(|m| m.path.as_str()).collect();
-    assert_eq!(matched_paths.len(), 2, "only src/newer.rs and src/older.rs should match, got {matched_paths:?}");
+    assert_eq!(
+        matched_paths.len(),
+        2,
+        "only src/newer.rs and src/older.rs should match, got {matched_paths:?}"
+    );
     assert!(matched_paths.contains(&"src/newer.rs"));
     assert!(matched_paths.contains(&"src/older.rs"));
 }
@@ -241,10 +297,16 @@ fn r13b_edit_file_enforces_read_before_edit_uniqueness_atomic_write_and_ledger()
         let root = dir.path();
         fs::create_dir_all(root.join("src")).expect("src");
         let target_file = root.join("src/lib.rs");
-        fs::write(&target_file, "fn one() -> i32 { 1 }\nfn dup() -> i32 { 1 }\n").expect("write");
+        fs::write(
+            &target_file,
+            "fn one() -> i32 { 1 }\nfn dup() -> i32 { 1 }\n",
+        )
+        .expect("write");
 
         let store = SqliteStore::open_in_memory().expect("sqlite");
-        let conv = store.create_conversation(Some("R13b".into()), None, None).expect("conv");
+        let conv = store
+            .create_conversation(Some("R13b".into()), None, None)
+            .expect("conv");
         let cfg = store.get_config().expect("cfg");
         let gate = AskGate::new();
         let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
@@ -252,7 +314,16 @@ fn r13b_edit_file_enforces_read_before_edit_uniqueness_atomic_write_and_ledger()
         let ledger = Mutex::new(RunGroundingLedger::new());
 
         // 1. Plan mode rejects edit with PRM-010
-        let plan_ctx = make_ctx(root, &conv.id, PermissionMode::Plan, &cfg, &store, &gate, Arc::clone(&sink), rx.clone());
+        let plan_ctx = make_ctx(
+            root,
+            &conv.id,
+            PermissionMode::Plan,
+            &cfg,
+            &store,
+            &gate,
+            Arc::clone(&sink),
+            rx.clone(),
+        );
         let err_plan = execute_workspace_edit_file(
             &plan_ctx,
             &ledger,
@@ -268,7 +339,16 @@ fn r13b_edit_file_enforces_read_before_edit_uniqueness_atomic_write_and_ledger()
         assert_eq!(err_plan.code(), "PRM-010");
 
         // 2. Unread file in YOLO mode fails unconditionally with GRD-040
-        let auto_ctx = make_ctx(root, &conv.id, PermissionMode::Yolo, &cfg, &store, &gate, Arc::clone(&sink), rx.clone());
+        let auto_ctx = make_ctx(
+            root,
+            &conv.id,
+            PermissionMode::Yolo,
+            &cfg,
+            &store,
+            &gate,
+            Arc::clone(&sink),
+            rx.clone(),
+        );
         let err_unread = execute_workspace_edit_file(
             &auto_ctx,
             &ledger,
@@ -293,7 +373,11 @@ fn r13b_edit_file_enforces_read_before_edit_uniqueness_atomic_write_and_ledger()
             },
         )
         .expect("read");
-        ledger.lock().expect("lock").record_read_file(root, std::path::Path::new("src/lib.rs")).expect("record read");
+        ledger
+            .lock()
+            .expect("lock")
+            .record_read_file(root, std::path::Path::new("src/lib.rs"))
+            .expect("record read");
 
         // 4. Reject empty old_string & no-op
         assert!(execute_workspace_edit_file(
@@ -374,18 +458,36 @@ fn r13b_edit_file_enforces_read_before_edit_uniqueness_atomic_write_and_ledger()
         assert!(ledger.lock().expect("lock").has_edited("src/lib.rs"));
 
         // Verify grounding_gate accepts edited claim now
-        let audit = audit_completion_claims_with_mode("Updated `src/lib.rs` with new logic.", &ledger.lock().expect("lock"), false);
-        assert!(audit.passed, "expected grounded claim, got {:?}", audit.grounding_warnings);
+        let audit = audit_completion_claims_with_mode(
+            "Updated `src/lib.rs` with new logic.",
+            &ledger.lock().expect("lock"),
+            false,
+        );
+        assert!(
+            audit.passed,
+            "expected grounded claim, got {:?}",
+            audit.grounding_warnings
+        );
 
         // 8. Supervised mode routes edit through AskGate
         let sup_gate = Arc::new(AskGate::new());
         let sup_gate_bg = Arc::clone(&sup_gate);
         let sup_sink: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
             if let RunEvent::AskRequired(req) = ev {
-                let _ = sup_gate_bg.resolve_with_decision(&req.request_id, AskDecision::ApproveOnce);
+                let _ =
+                    sup_gate_bg.resolve_with_decision(&req.request_id, AskDecision::ApproveOnce);
             }
         });
-        let sup_ctx = make_ctx(root, &conv.id, PermissionMode::Collaborate, &cfg, &store, &sup_gate, sup_sink, rx);
+        let sup_ctx = make_ctx(
+            root,
+            &conv.id,
+            PermissionMode::Collaborate,
+            &cfg,
+            &store,
+            &sup_gate,
+            sup_sink,
+            rx,
+        );
         let replaced_all = execute_workspace_edit_file(
             &sup_ctx,
             &ledger,
@@ -432,12 +534,23 @@ fn r13c_binary_oversize_skip_stored_output_offload_and_bounded_nfa_regex() {
     fs::write(root.join("data/normal.txt"), many).expect("normal");
 
     let store = SqliteStore::open_in_memory().expect("sqlite");
-    let conv = store.create_conversation(Some("R13c".into()), None, None).expect("conv");
+    let conv = store
+        .create_conversation(Some("R13c".into()), None, None)
+        .expect("conv");
     let cfg = store.get_config().expect("cfg");
     let gate = AskGate::new();
     let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
     let (_tx, rx) = watch::channel(false);
-    let ctx = make_ctx(root, &conv.id, PermissionMode::Plan, &cfg, &store, &gate, sink, rx);
+    let ctx = make_ctx(
+        root,
+        &conv.id,
+        PermissionMode::Plan,
+        &cfg,
+        &store,
+        &gate,
+        sink,
+        rx,
+    );
 
     let out = execute_workspace_grep(
         &ctx,
@@ -454,7 +567,9 @@ fn r13c_binary_oversize_skip_stored_output_offload_and_bounded_nfa_regex() {
     .expect("grep normal");
     assert!(out.matches.iter().all(|m| m.path == "data/normal.txt"));
     assert!(out.truncated, "oversized grep output must truncate inline");
-    let ref_id = out.stored_output_id.expect("oversized grep must store StoredOutput ref");
+    let ref_id = out
+        .stored_output_id
+        .expect("oversized grep must store StoredOutput ref");
     let stored = store
         .get_stored_output_for_conversation(&conv.id, &ref_id)
         .expect("conversation-scoped stored output exists");
@@ -480,74 +595,164 @@ fn r13c_binary_oversize_skip_stored_output_offload_and_bounded_nfa_regex() {
 
 #[test]
 fn model_file_tools_use_the_workspace_editor_file_boundary() {
-    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
     runtime.block_on(async {
         let profile = tempfile::tempdir().expect("temporary app data");
         let workspace = profile.path().join("workspace");
         fs::create_dir(&workspace).unwrap();
-        let store = SqliteStore::open_with_secret_mode(profile.path().join("app.sqlite"), store::SecretBackendMode::File).expect("real SQLite");
-        let conversation = store.create_conversation(None,None,None).expect("conversation");
+        let store = SqliteStore::open_with_secret_mode(
+            profile.path().join("app.sqlite"),
+            store::SecretBackendMode::File,
+        )
+        .expect("real SQLite");
+        let conversation = store
+            .create_conversation(None, None, None)
+            .expect("conversation");
         let cfg = store.get_config().expect("global config");
         let asks = AskGate::new();
-        let events: Arc<dyn EventSink> = Arc::new(|_:RunEvent| {});
-        let (_tx,rx)=watch::channel(false);
-        let context = make_ctx(&workspace,&conversation.id,PermissionMode::Yolo,&cfg,&store,&asks,events,rx);
-        let write = |path:&str,content:String| {
+        let events: Arc<dyn EventSink> = Arc::new(|_: RunEvent| {});
+        let (_tx, rx) = watch::channel(false);
+        let context = make_ctx(
+            &workspace,
+            &conversation.id,
+            PermissionMode::Yolo,
+            &cfg,
+            &store,
+            &asks,
+            events,
+            rx,
+        );
+        let write = |path: &str, content: String| {
             let context = &context;
             let path = path.to_owned();
             async move {
-                core::tools::authorize_workspace_write(context, &path, false).await.and_then(|()| {
-                    core::tools::write_authorized_file(context, core::tools::WorkspaceWriteArgs{path,content})
-                })
+                core::tools::authorize_workspace_write(context, &path, false)
+                    .await
+                    .and_then(|()| {
+                        core::tools::write_authorized_file(
+                            context,
+                            core::tools::WorkspaceWriteArgs { path, content },
+                        )
+                    })
             }
         };
-        let read = |path:&str| execute_workspace_read_file(&context,WorkspaceReadArgs{path:path.into(),start_line:None,max_lines:None});
-        fs::write(workspace.join("binary"),b"binary\0payload").unwrap();
+        let read = |path: &str| {
+            execute_workspace_read_file(
+                &context,
+                WorkspaceReadArgs {
+                    path: path.into(),
+                    start_line: None,
+                    max_lines: None,
+                },
+            )
+        };
+        fs::write(workspace.join("binary"), b"binary\0payload").unwrap();
         assert!(read("binary").is_err());
-        assert!(write("binary","new text".into()).await.is_err());
-        assert_eq!(fs::read(workspace.join("binary")).unwrap(),b"binary\0payload");
-        let bytes = "x".repeat(5*1024*1024+1);
-        assert!(write("too-big",bytes).await.is_err());
+        assert!(write("binary", "new text".into()).await.is_err());
+        assert_eq!(
+            fs::read(workspace.join("binary")).unwrap(),
+            b"binary\0payload"
+        );
+        let bytes = "x".repeat(5 * 1024 * 1024 + 1);
+        assert!(write("too-big", bytes).await.is_err());
         assert!(!workspace.join("too-big").exists());
         let shared = profile.path().join("external.txt");
-        fs::write(&shared,"outside data").unwrap();
-        fs::hard_link(&shared,workspace.join("shared.txt")).unwrap();
+        fs::write(&shared, "outside data").unwrap();
+        fs::hard_link(&shared, workspace.join("shared.txt")).unwrap();
         assert!(read("shared.txt").is_err());
-        assert!(write("shared.txt","unexpected".into()).await.is_err());
-        assert_eq!(fs::read_to_string(&shared).unwrap(),"outside data");
-        write("new/nested/development.txt","one\ntwo\n".into()).await.expect("existing recursive-create contract");
+        assert!(write("shared.txt", "unexpected".into()).await.is_err());
+        assert_eq!(fs::read_to_string(&shared).unwrap(), "outside data");
+        write("new/nested/development.txt", "one\ntwo\n".into())
+            .await
+            .expect("existing recursive-create contract");
         let abs = workspace.join("new/nested/development.txt");
-        let lines = execute_workspace_read_file(&context,WorkspaceReadArgs{path:abs.to_str().unwrap().to_owned(),start_line:Some(2),max_lines:Some(1)}).expect("absolute target within scope");
-        assert_eq!(lines.content,"two");
+        let lines = execute_workspace_read_file(
+            &context,
+            WorkspaceReadArgs {
+                path: abs.to_str().unwrap().to_owned(),
+                start_line: Some(2),
+                max_lines: Some(1),
+            },
+        )
+        .expect("absolute target within scope");
+        assert_eq!(lines.content, "two");
 
         let ledger = Mutex::new(RunGroundingLedger::new());
-        ledger.lock().unwrap().record_read_file(&workspace,std::path::Path::new("shared.txt")).expect("record an observed path");
-        let patch = execute_workspace_edit_file(&context,&ledger,WorkspaceEditArgs{
-            path:"shared.txt".into(),old_string:"outside".into(),new_string:"updated".into(),replace_all:false
-        }).await;
+        ledger
+            .lock()
+            .unwrap()
+            .record_read_file(&workspace, std::path::Path::new("shared.txt"))
+            .expect("record an observed path");
+        let patch = execute_workspace_edit_file(
+            &context,
+            &ledger,
+            WorkspaceEditArgs {
+                path: "shared.txt".into(),
+                old_string: "outside".into(),
+                new_string: "updated".into(),
+                replace_all: false,
+            },
+        )
+        .await;
         assert!(patch.is_err());
-        assert_eq!(fs::read_to_string(&shared).unwrap(),"outside data");
+        assert_eq!(fs::read_to_string(&shared).unwrap(), "outside data");
     })
 }
 
 #[test]
 fn grep_admits_normal_text_and_excludes_binary_and_shared_files() {
-    let profile=tempfile::tempdir().unwrap();
-    let root=profile.path().join("project");fs::create_dir(&root).unwrap();
-    let store=SqliteStore::open_with_secret_mode(profile.path().join("workspace.db"),store::SecretBackendMode::File).unwrap();
-    let conv=store.create_conversation(None,None,None).unwrap();
-    let cfg=store.get_config().unwrap();let gate=AskGate::new();let (_tx,rx)=watch::channel(false);
-    let sink:Arc<dyn EventSink>=Arc::new(|_:RunEvent|{});
-    let ctx=make_ctx(&root,&conv.id,PermissionMode::Plan,&cfg,&store,&gate,sink,rx);
-    let outside=profile.path().join("archive");
-    fs::write(&outside,"real match in excluded file").unwrap();
-    fs::hard_link(&outside,root.join("shared.txt")).unwrap();
-    let mut binary=vec![b'x';9000];binary.extend_from_slice(b"\0real match");
-    fs::write(root.join("binary.txt"),binary).unwrap();
-    fs::write(root.join("visible.txt"),"real match in workspace").unwrap();
-    let found=execute_workspace_grep(&ctx,WorkspaceGrepArgs{pattern:"real match".into(),base_dir:None,glob:None,fixed_strings:true,case_insensitive:false,context_lines:None,max_matches:None}).unwrap();
-    let names:Vec<_>=found.matches.iter().map(|result|result.path.as_str()).collect();
-    assert_eq!(names,["visible.txt"]);
+    let profile = tempfile::tempdir().unwrap();
+    let root = profile.path().join("project");
+    fs::create_dir(&root).unwrap();
+    let store = SqliteStore::open_with_secret_mode(
+        profile.path().join("workspace.db"),
+        store::SecretBackendMode::File,
+    )
+    .unwrap();
+    let conv = store.create_conversation(None, None, None).unwrap();
+    let cfg = store.get_config().unwrap();
+    let gate = AskGate::new();
+    let (_tx, rx) = watch::channel(false);
+    let sink: Arc<dyn EventSink> = Arc::new(|_: RunEvent| {});
+    let ctx = make_ctx(
+        &root,
+        &conv.id,
+        PermissionMode::Plan,
+        &cfg,
+        &store,
+        &gate,
+        sink,
+        rx,
+    );
+    let outside = profile.path().join("archive");
+    fs::write(&outside, "real match in excluded file").unwrap();
+    fs::hard_link(&outside, root.join("shared.txt")).unwrap();
+    let mut binary = vec![b'x'; 9000];
+    binary.extend_from_slice(b"\0real match");
+    fs::write(root.join("binary.txt"), binary).unwrap();
+    fs::write(root.join("visible.txt"), "real match in workspace").unwrap();
+    let found = execute_workspace_grep(
+        &ctx,
+        WorkspaceGrepArgs {
+            pattern: "real match".into(),
+            base_dir: None,
+            glob: None,
+            fixed_strings: true,
+            case_insensitive: false,
+            context_lines: None,
+            max_matches: None,
+        },
+    )
+    .unwrap();
+    let names: Vec<_> = found
+        .matches
+        .iter()
+        .map(|result| result.path.as_str())
+        .collect();
+    assert_eq!(names, ["visible.txt"]);
 }
 
 #[test]
@@ -563,13 +768,47 @@ fn windows_separators_in_patterns_and_relative_paths_resolve_like_forward_slashe
     let gate = AskGate::new();
     let (_tx, rx) = watch::channel(false);
     let sink: Arc<dyn EventSink> = Arc::new(|_: RunEvent| {});
-    let ctx = make_ctx(root, &conv.id, PermissionMode::Plan, &cfg, &store, &gate, sink, rx);
-    let glob = |pattern: &str| execute_workspace_glob(&ctx, WorkspaceGlobArgs { pattern: pattern.into(), base_dir: None, max_results: None, include_hidden: false });
+    let ctx = make_ctx(
+        root,
+        &conv.id,
+        PermissionMode::Plan,
+        &cfg,
+        &store,
+        &gate,
+        sink,
+        rx,
+    );
+    let glob = |pattern: &str| {
+        execute_workspace_glob(
+            &ctx,
+            WorkspaceGlobArgs {
+                pattern: pattern.into(),
+                base_dir: None,
+                max_results: None,
+                include_hidden: false,
+            },
+        )
+    };
 
-    assert_eq!(glob(r" .\src\ui\*.rs ").expect("backslash glob").files, vec!["src/ui/app.rs".to_string()]);
-    assert_eq!(glob(r"src\*.rs").expect("backslash glob").files, glob("src/*.rs").expect("slash glob").files);
-    assert_eq!(glob(r"C:\Windows\*").expect_err("drive path").code(), "GRD-030");
+    assert_eq!(
+        glob(r" .\src\ui\*.rs ").expect("backslash glob").files,
+        vec!["src/ui/app.rs".to_string()]
+    );
+    assert_eq!(
+        glob(r"src\*.rs").expect("backslash glob").files,
+        glob("src/*.rs").expect("slash glob").files
+    );
+    assert_eq!(
+        glob(r"C:\Windows\*").expect_err("drive path").code(),
+        "GRD-030"
+    );
     assert_eq!(glob(r"\etc\*").expect_err("rooted path").code(), "GRD-030");
-    assert_eq!(core::guard::grounding::normalize_rel_string(r" .\.\src\ui\app.rs "), "src/ui/app.rs");
-    assert_eq!(core::guard::grounding::normalize_rel_string(r"\\src\lib.rs"), "src/lib.rs");
+    assert_eq!(
+        core::guard::grounding::normalize_rel_string(r" .\.\src\ui\app.rs "),
+        "src/ui/app.rs"
+    );
+    assert_eq!(
+        core::guard::grounding::normalize_rel_string(r"\\src\lib.rs"),
+        "src/lib.rs"
+    );
 }

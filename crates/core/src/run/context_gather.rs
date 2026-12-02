@@ -19,8 +19,8 @@ use tokio::sync::{watch, Notify};
 
 use kernel::{
     AppResult, BrowserDriver, CompactionSegment, Conversation, EventSink, GlobalConfig,
-    MemorySearchHit, MemoryStore, MessageNode, ModelClient, RunErrorPayload, RunEvent,
-    RunPhase, Skill, Store, WorkspaceHost,
+    MemorySearchHit, MemoryStore, MessageNode, ModelClient, RunErrorPayload, RunEvent, RunPhase,
+    Skill, Store, WorkspaceHost,
 };
 
 use crate::context::{
@@ -512,16 +512,28 @@ pub(crate) fn spawn_post_turn_compaction(job: PostTurnCompactionJob) {
         let (_cancel_tx, mut cancel_rx) = watch::channel(false);
         let outcome = async {
             let history = crate::context::RunHistory::for_active_path(
-                job.store.as_ref(), job.reference_end_id.as_deref(), &active_path,
+                job.store.as_ref(),
+                job.reference_end_id.as_deref(),
+                &active_path,
             )?;
             let report = maybe_compact_context(
-                job.store.as_ref(), job.model_client.as_ref(), &job.config, &job.base_system_prompt,
-                &job.prepared.conversation_id, job.rolling_summary.as_deref(), history.current,
-                job.stored_outputs_count, job.context_window, job.calibration_factor,
-                job.window_is_estimated, &mut cancel_rx,
-            ).await?;
+                job.store.as_ref(),
+                job.model_client.as_ref(),
+                &job.config,
+                &job.base_system_prompt,
+                &job.prepared.conversation_id,
+                job.rolling_summary.as_deref(),
+                history.current,
+                job.stored_outputs_count,
+                job.context_window,
+                job.calibration_factor,
+                job.window_is_estimated,
+                &mut cancel_rx,
+            )
+            .await?;
             Ok::<_, kernel::AppError>((report, history.current))
-        }.await;
+        }
+        .await;
 
         match outcome {
             Ok((report, current)) => {
@@ -610,16 +622,15 @@ pub(crate) fn spawn_post_turn_compaction(job: PostTurnCompactionJob) {
 
 #[cfg(test)]
 mod tests {
-    use kernel::ModelSpec;
     use super::*;
+    use kernel::ModelSpec;
     use std::sync::Mutex;
 
     use async_trait::async_trait;
     use kernel::{
-        BrowserAction, BrowserExecResult, BrowserSpaceState, MemoryEntry,
-        MemorySearchHit, MessageRole, ModelStreamRequest, RunEvent,
-        SshConfigAlias, SshDriver, SshHostConfig, SshHostState, SshRawOutput, StreamAttemptError,
-        StreamAttemptOutput,
+        BrowserAction, BrowserExecResult, BrowserSpaceState, MemoryEntry, MemorySearchHit,
+        MessageRole, ModelStreamRequest, RunEvent, SshConfigAlias, SshDriver, SshHostConfig,
+        SshHostState, SshRawOutput, StreamAttemptError, StreamAttemptOutput,
     };
     use store::SqliteStore;
 
@@ -627,10 +638,7 @@ mod tests {
 
     #[async_trait]
     impl MemoryStore for SlowMemoryStore {
-        async fn save(
-            &self,
-            _entry: &MemoryEntry,
-        ) -> AppResult<MemoryEntry> {
+        async fn save(&self, _entry: &MemoryEntry) -> AppResult<MemoryEntry> {
             unreachable!()
         }
         async fn search(
@@ -717,7 +725,12 @@ mod tests {
 
     #[async_trait]
     impl ModelClient for NoopModelClient {
-        async fn model_spec(&self, _config: &GlobalConfig, _model_id: &str, _refresh: bool) -> AppResult<ModelSpec> {
+        async fn model_spec(
+            &self,
+            _config: &GlobalConfig,
+            _model_id: &str,
+            _refresh: bool,
+        ) -> AppResult<ModelSpec> {
             Ok(crate::tests::loopback_model_spec().await)
         }
         async fn sync_gateway_models(&self, _config: &GlobalConfig) -> AppResult<Vec<ModelSpec>> {
@@ -738,7 +751,11 @@ mod tests {
         let sqlite = Arc::new(SqliteStore::open_in_memory().expect("store"));
         let store: Arc<dyn Store> = sqlite.clone();
         let conv = sqlite
-            .create_conversation(Some("timeout test".to_string()), Some(kernel::DEFAULT_MODEL_ID.to_string()), None)
+            .create_conversation(
+                Some("timeout test".to_string()),
+                Some(kernel::DEFAULT_MODEL_ID.to_string()),
+                None,
+            )
             .expect("conv");
         // A real repository inspected by the real host; a zero workspace budget makes the
         // timeout branch fire as soon as `inspect_workspace` first waits on `git`.
@@ -746,10 +763,34 @@ mod tests {
         std::fs::write(repo.path().join("README.md"), "repo\n").expect("write README");
         for args in [
             &["init", "-q"][..],
-            &["-c", "user.email=test@noexp.local", "-c", "user.name=noexp-test", "-c", "commit.gpgsign=false", "add", "."][..],
-            &["-c", "user.email=test@noexp.local", "-c", "user.name=noexp-test", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "initial"][..],
+            &[
+                "-c",
+                "user.email=test@noexp.local",
+                "-c",
+                "user.name=noexp-test",
+                "-c",
+                "commit.gpgsign=false",
+                "add",
+                ".",
+            ][..],
+            &[
+                "-c",
+                "user.email=test@noexp.local",
+                "-c",
+                "user.name=noexp-test",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-q",
+                "-m",
+                "initial",
+            ][..],
         ] {
-            let status = std::process::Command::new("git").args(args).current_dir(repo.path()).status().expect("run git");
+            let status = std::process::Command::new("git")
+                .args(args)
+                .current_dir(repo.path())
+                .status()
+                .expect("run git");
             assert!(status.success(), "git {args:?} failed");
         }
         let tmp_dir_str = repo.path().to_string_lossy().into_owned();
@@ -802,7 +843,8 @@ mod tests {
             created_at: String::new(),
         };
         let mounted = vec!["palace-slow".to_string()];
-        let trace = RunTraceRecorder::new(store.as_ref(), &prepared.run_id, &prepared.conversation_id);
+        let trace =
+            RunTraceRecorder::new(store.as_ref(), &prepared.run_id, &prepared.conversation_id);
         let events = Arc::new(Mutex::new(Vec::<RunEvent>::new()));
         let ev_clone = Arc::clone(&events);
         let sink: Arc<dyn EventSink> = Arc::new(move |ev| {
@@ -845,7 +887,10 @@ mod tests {
         assert!(bundle.recalled_memories.is_empty());
         assert!(bundle.project_context_block.is_none());
         assert_eq!(bundle.omission_notices.len(), 2);
-        assert!(bundle.omission_notices.iter().all(|n| n.contains("这次没带上")));
+        assert!(bundle
+            .omission_notices
+            .iter()
+            .all(|n| n.contains("这次没带上")));
 
         let emitted = events.lock().unwrap();
         let error_msgs: Vec<String> = emitted
@@ -861,7 +906,11 @@ mod tests {
         let traces = store
             .list_run_trace(Some("run-timeout-test"), None, 50)
             .expect("trace");
-        assert!(traces.iter().any(|t| t.event == "memory_recall_timeout" && t.error_code.as_deref() == Some("RUN-061")));
-        assert!(traces.iter().any(|t| t.event == "workspace_context_timeout" && t.error_code.as_deref() == Some("RUN-062")));
+        assert!(traces
+            .iter()
+            .any(|t| t.event == "memory_recall_timeout"
+                && t.error_code.as_deref() == Some("RUN-061")));
+        assert!(traces.iter().any(|t| t.event == "workspace_context_timeout"
+            && t.error_code.as_deref() == Some("RUN-062")));
     }
 }

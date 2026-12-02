@@ -1,6 +1,6 @@
+use crate::DbResultExt;
 use kernel::AppResult;
 use rusqlite::Transaction;
-use crate::DbResultExt;
 
 pub fn apply(tx: &Transaction<'_>) -> AppResult<()> {
     tx.execute_batch(

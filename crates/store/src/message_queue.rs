@@ -10,7 +10,8 @@ use crate::message_tree::{load_branches, write_branches};
 use crate::sqlite::SqliteStore;
 use crate::DbResultExt;
 use kernel::{
-    AppError, AppResult, Attachment, MessageNode, MessageQueueSnapshot, MessageRole, QueuedMessage, QueuedMessageStatus,
+    AppError, AppResult, Attachment, MessageNode, MessageQueueSnapshot, MessageRole, QueuedMessage,
+    QueuedMessageStatus,
 };
 
 fn status_to_db(status: QueuedMessageStatus) -> &'static str {
@@ -36,7 +37,18 @@ fn status_from_db(raw: &str) -> AppResult<QueuedMessageStatus> {
     }
 }
 
-fn parse_queued_row(row: &Row<'_>) -> rusqlite::Result<(String, String, String, String, String, Option<String>, String, String)> {
+fn parse_queued_row(
+    row: &Row<'_>,
+) -> rusqlite::Result<(
+    String,
+    String,
+    String,
+    String,
+    String,
+    Option<String>,
+    String,
+    String,
+)> {
     Ok((
         row.get(0)?,
         row.get(1)?,
@@ -50,9 +62,27 @@ fn parse_queued_row(row: &Row<'_>) -> rusqlite::Result<(String, String, String, 
 }
 
 fn hydrate_queued_row(
-    raw: (String, String, String, String, String, Option<String>, String, String),
+    raw: (
+        String,
+        String,
+        String,
+        String,
+        String,
+        Option<String>,
+        String,
+        String,
+    ),
 ) -> AppResult<QueuedMessage> {
-    let (id, conversation_id, content, attachments_json, status_str, dispatched_run_id, created_at, updated_at) = raw;
+    let (
+        id,
+        conversation_id,
+        content,
+        attachments_json,
+        status_str,
+        dispatched_run_id,
+        created_at,
+        updated_at,
+    ) = raw;
     let attachments: Vec<Attachment> = serde_json::from_str(&attachments_json)?;
     let status = status_from_db(&status_str)?;
     Ok(QueuedMessage {
@@ -278,8 +308,11 @@ impl SqliteStore {
                 status_to_db(status)
             )));
         }
-        tx.execute("DELETE FROM queued_messages WHERE id = ?1", params![clean_id])
-            .db()?;
+        tx.execute(
+            "DELETE FROM queued_messages WHERE id = ?1",
+            params![clean_id],
+        )
+        .db()?;
         // If no pending items remain, clear stale pause state automatically.
         let remaining_pending: i64 = tx
             .query_row(
@@ -368,9 +401,16 @@ impl SqliteStore {
 
     /// Records all user inputs acknowledged by this model turn, in the order they were sent.
     /// Keeps the running assistant's ID and the parent's selected sibling stable.
-    pub fn confirm_run_inputs(&self, run_id: &str, assistant_id: &str, queued_ids: &[String]) -> AppResult<bool> {
+    pub fn confirm_run_inputs(
+        &self,
+        run_id: &str,
+        assistant_id: &str,
+        queued_ids: &[String],
+    ) -> AppResult<bool> {
         let mut conn = self.lock_conn()?;
-        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).db()?;
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .db()?;
         let (conversation_id, old_parent): (String, String) = tx.query_row(
             "SELECT conversation_id, parent_id FROM message_nodes WHERE id = ?1 AND role = 'assistant'",
             [assistant_id], |row| Ok((row.get(0)?, row.get(1)?)),
@@ -378,7 +418,9 @@ impl SqliteStore {
         let mut parent_branches = load_branches(&tx, &old_parent)?
             .ok_or_else(|| AppError::Storage(format!("Parent message not found: {old_parent}")))?;
         if !parent_branches.contains(assistant_id) {
-            return Err(AppError::Storage("Running assistant is missing from its parent's branches".into()));
+            return Err(AppError::Storage(
+                "Running assistant is missing from its parent's branches".into(),
+            ));
         }
         let mut parent = old_parent.clone();
         let mut first = None;
@@ -393,31 +435,57 @@ impl SqliteStore {
             match item.status {
                 QueuedMessageStatus::Completed => continue,
                 QueuedMessageStatus::AwaitingConfirmation => {}
-                QueuedMessageStatus::Pending | QueuedMessageStatus::Dispatched | QueuedMessageStatus::Cancelled =>
-                    return Err(AppError::Storage("Run input is missing its delivery reservation".into())),
+                QueuedMessageStatus::Pending
+                | QueuedMessageStatus::Dispatched
+                | QueuedMessageStatus::Cancelled => {
+                    return Err(AppError::Storage(
+                        "Run input is missing its delivery reservation".into(),
+                    ))
+                }
             }
             let node = MessageNode {
-                id: item.id, conversation_id: conversation_id.clone(), parent_id: Some(parent),
-                children_ids: Vec::new(), active_child_id: None, role: MessageRole::User, model: None, bot_id: None,
-                content: item.content, reasoning: None, reasoning_duration_ms: None, muted_from_context: false,
-                token_count: 0, attachments: item.attachments, token_usage: None, created_at: now.clone(),
+                id: item.id,
+                conversation_id: conversation_id.clone(),
+                parent_id: Some(parent),
+                children_ids: Vec::new(),
+                active_child_id: None,
+                role: MessageRole::User,
+                model: None,
+                bot_id: None,
+                content: item.content,
+                reasoning: None,
+                reasoning_duration_ms: None,
+                muted_from_context: false,
+                token_count: 0,
+                attachments: item.attachments,
+                token_usage: None,
+                created_at: now.clone(),
             };
             crate::messages::insert_message_node(&tx, &node)?;
-            tx.execute("UPDATE queued_messages SET status = 'completed', updated_at = ?1 WHERE id = ?2",
-                params![now, node.id]).db()?;
+            tx.execute(
+                "UPDATE queued_messages SET status = 'completed', updated_at = ?1 WHERE id = ?2",
+                params![now, node.id],
+            )
+            .db()?;
             if first.is_none() {
                 first = Some(node.id.clone());
             }
             parent = node.id;
         }
-        let Some(first) = first else { return Ok(false); };
+        let Some(first) = first else {
+            return Ok(false);
+        };
         parent_branches.replace(assistant_id, &first);
         write_branches(&tx, &old_parent, &parent_branches)?;
         let mut last_input = load_branches(&tx, &parent)?
             .ok_or_else(|| AppError::Storage(format!("Confirmed input not found: {parent}")))?;
         last_input.attach(assistant_id);
         write_branches(&tx, &parent, &last_input)?;
-        tx.execute("UPDATE message_nodes SET parent_id = ?1 WHERE id = ?2", params![parent, assistant_id]).db()?;
+        tx.execute(
+            "UPDATE message_nodes SET parent_id = ?1 WHERE id = ?2",
+            params![parent, assistant_id],
+        )
+        .db()?;
         tx.commit().db()?;
         Ok(true)
     }

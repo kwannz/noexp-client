@@ -1,9 +1,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use app::Command;
 use app::{AppContext, SecretBackendMode};
 use kernel::{AppResult, Conversation};
-use app::Command;
 use serde_json::{json, Value};
 use tempfile::{tempdir, TempDir};
 
@@ -29,7 +29,8 @@ impl Folder {
                 Command::CreateConversation {
                     title: None,
                     active_model: None,
-                    skill_id: None, workspace_root: None,
+                    skill_id: None,
+                    workspace_root: None,
                 },
                 ctx.broadcast_sink(),
             )
@@ -59,7 +60,10 @@ impl Folder {
     /// Sends a command that takes no top-level `conversationId` (unknown fields are rejected).
     async fn call_global(&self, name: &str, args: Value) -> AppResult<Value> {
         self.ctx
-            .dispatch_raw(json!({"cmd": name, "args": args}), self.ctx.broadcast_sink())
+            .dispatch_raw(
+                json!({"cmd": name, "args": args}),
+                self.ctx.broadcast_sink(),
+            )
             .await
     }
     async fn bind(&self, path: &Path) -> AppResult<Value> {

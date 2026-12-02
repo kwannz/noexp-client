@@ -26,18 +26,29 @@ struct CountingKeyringProvider {
 impl KeyringProvider for CountingKeyringProvider {
     fn get_password(&self, service: &str, account: &str) -> Result<Option<String>, String> {
         self.calls.fetch_add(1, Ordering::SeqCst);
-        Ok(self.entries.lock().expect("lock").get(&(service.into(), account.into())).cloned())
+        Ok(self
+            .entries
+            .lock()
+            .expect("lock")
+            .get(&(service.into(), account.into()))
+            .cloned())
     }
 
     fn set_password(&self, service: &str, account: &str, secret: &str) -> Result<(), String> {
         self.calls.fetch_add(1, Ordering::SeqCst);
-        self.entries.lock().expect("lock").insert((service.into(), account.into()), secret.into());
+        self.entries
+            .lock()
+            .expect("lock")
+            .insert((service.into(), account.into()), secret.into());
         Ok(())
     }
 
     fn delete_password(&self, service: &str, account: &str) -> Result<(), String> {
         self.calls.fetch_add(1, Ordering::SeqCst);
-        self.entries.lock().expect("lock").remove(&(service.to_string(), account.to_string()));
+        self.entries
+            .lock()
+            .expect("lock")
+            .remove(&(service.to_string(), account.to_string()));
         Ok(())
     }
 }
@@ -65,13 +76,22 @@ fn creating_a_qdrant_palace_writes_a_0600_key_file_and_nothing_into_the_single_s
         data_dir.path().join(".noexp_secret"),
         Arc::clone(&provider) as Arc<dyn KeyringProvider>,
     ));
-    secrets.set_api_key(GATEWAY_KEY).expect("store the gateway key in the single entry");
+    secrets
+        .set_api_key(GATEWAY_KEY)
+        .expect("store the gateway key in the single entry");
     let store = Arc::new(
-        SqliteStore::open_with_secret_backend(data_dir.path().join("noexp.db"), Arc::clone(&secrets))
-            .expect("open store"),
+        SqliteStore::open_with_secret_backend(
+            data_dir.path().join("noexp.db"),
+            Arc::clone(&secrets),
+        )
+        .expect("open store"),
     );
-    let router = RoutedMemoryStore::open(Arc::clone(&store), data_dir.path().join("palaces"), data_dir.path())
-        .expect("open router");
+    let router = RoutedMemoryStore::open(
+        Arc::clone(&store),
+        data_dir.path().join("palaces"),
+        data_dir.path(),
+    )
+    .expect("open router");
     let calls_before = provider.calls.load(Ordering::SeqCst);
 
     let saved = router
@@ -87,18 +107,34 @@ fn creating_a_qdrant_palace_writes_a_0600_key_file_and_nothing_into_the_single_s
             updated_at: String::new(),
         })
         .expect("save palace");
-    assert!(saved.has_external_api_key, "the saved palace reports its stored key");
-    assert_eq!(saved.external_api_key, None, "the key is never handed back to the shell");
+    assert!(
+        saved.has_external_api_key,
+        "the saved palace reports its stored key"
+    );
+    assert_eq!(
+        saved.external_api_key, None,
+        "the key is never handed back to the shell"
+    );
 
     // The palace key lives in its own 0600 file in the data directory.
     let key_file = data_dir.path().join(".noexp_palace_palace-key-01.secret");
     let contents = std::fs::read_to_string(&key_file).expect("palace key file exists");
-    assert!(contents.contains(PALACE_KEY), "the key file holds the palace key");
+    assert!(
+        contents.contains(PALACE_KEY),
+        "the key file holds the palace key"
+    );
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::metadata(&key_file).expect("metadata").permissions().mode();
-        assert_eq!(mode & 0o777, 0o600, "palace key file must be owner read/write only");
+        let mode = std::fs::metadata(&key_file)
+            .expect("metadata")
+            .permissions()
+            .mode();
+        assert_eq!(
+            mode & 0o777,
+            0o600,
+            "palace key file must be owner read/write only"
+        );
     }
 
     // The single secret store was not touched and still holds only the gateway key.
@@ -108,8 +144,16 @@ fn creating_a_qdrant_palace_writes_a_0600_key_file_and_nothing_into_the_single_s
         "saving a palace key must not reach the single keychain entry"
     );
     let entries = provider.entries.lock().expect("lock").clone();
-    assert_eq!(entries.len(), 1, "the keychain holds exactly one entry: {:?}", entries.keys());
-    assert_eq!(entries.values().next().map(String::as_str), Some(GATEWAY_KEY));
+    assert_eq!(
+        entries.len(),
+        1,
+        "the keychain holds exactly one entry: {:?}",
+        entries.keys()
+    );
+    assert_eq!(
+        entries.values().next().map(String::as_str),
+        Some(GATEWAY_KEY)
+    );
 
     // No other file in the data directory (SQLite, WAL, shared fallback, palace DBs) holds the key.
     let mut files = Vec::new();
@@ -117,14 +161,21 @@ fn creating_a_qdrant_palace_writes_a_0600_key_file_and_nothing_into_the_single_s
     for file in files.iter().filter(|f| **f != key_file) {
         let bytes = std::fs::read(file).expect("read file");
         assert!(
-            !bytes.windows(PALACE_KEY.len()).any(|w| w == PALACE_KEY.as_bytes()),
+            !bytes
+                .windows(PALACE_KEY.len())
+                .any(|w| w == PALACE_KEY.as_bytes()),
             "palace key leaked into {}",
             file.display()
         );
     }
 
     // Deleting the palace removes its key file, again without touching the keychain.
-    assert!(router.delete_palace("palace-key-01").expect("delete palace"));
-    assert!(!key_file.exists(), "deleting the palace removes its key file");
+    assert!(router
+        .delete_palace("palace-key-01")
+        .expect("delete palace"));
+    assert!(
+        !key_file.exists(),
+        "deleting the palace removes its key file"
+    );
     assert_eq!(provider.calls.load(Ordering::SeqCst), calls_before);
 }

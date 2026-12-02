@@ -3,21 +3,31 @@ use std::collections::{HashMap, HashSet};
 use chrono::Utc;
 use uuid::Uuid;
 
-use kernel::{AppError, AppResult};
-use kernel::{
-    calibrated_tokens, context_utilization_pct, estimate_message_tokens, estimate_tokens, path_history_tokens, Attachment,
-    CompactionLevel, CompactionSegment, Conversation, ConversationTreeView, MessageNode,
-    MessageRole, TokenBudget, TokenUsage,
-};
 use crate::sqlite::SqliteStore;
 use crate::DbResultExt;
+use kernel::{
+    calibrated_tokens, context_utilization_pct, estimate_message_tokens, estimate_tokens,
+    path_history_tokens, Attachment, CompactionLevel, CompactionSegment, Conversation,
+    ConversationTreeView, MessageNode, MessageRole, TokenBudget, TokenUsage,
+};
+use kernel::{AppError, AppResult};
 
 impl SqliteStore {
-    pub fn switch_branch(&self, conversation_id: &str, parent_id: &str, child_id: &str) -> AppResult<ConversationTreeView> {
+    pub fn switch_branch(
+        &self,
+        conversation_id: &str,
+        parent_id: &str,
+        child_id: &str,
+    ) -> AppResult<ConversationTreeView> {
         TreeEngine::new(self.clone()).switch_branch(conversation_id, parent_id, child_id)
     }
 
-    pub fn set_message_muted_and_budget(&self, conversation_id: &str, message_id: &str, muted: bool) -> AppResult<TokenBudget> {
+    pub fn set_message_muted_and_budget(
+        &self,
+        conversation_id: &str,
+        message_id: &str,
+        muted: bool,
+    ) -> AppResult<TokenBudget> {
         TreeEngine::new(self.clone()).set_message_muted(conversation_id, message_id, muted)
     }
 }
@@ -113,18 +123,26 @@ impl TreeEngine {
         live_messages: &dyn Fn() -> Vec<kernel::StreamingMessageSnapshot>,
     ) -> AppResult<Conversation> {
         let mut conn = self.store.lock_conn()?;
-        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).db()?;
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .db()?;
         let source = crate::conversations::read_conversation(&tx, conversation_id)?;
-        let mut source_nodes: HashMap<String, MessageNode> = crate::messages::read_conversation_nodes(&tx, conversation_id)?
-            .into_iter()
-            .map(|node| (node.id.clone(), node))
-            .collect();
+        let mut source_nodes: HashMap<String, MessageNode> =
+            crate::messages::read_conversation_nodes(&tx, conversation_id)?
+                .into_iter()
+                .map(|node| (node.id.clone(), node))
+                .collect();
 
         let from_message_id = match from_message_id {
             Some(id) => Some(id.to_owned()),
-            None => reconstruct_active_path(source.root_message_id.as_deref(), &source_nodes).last().map(|node| node.id.clone()),
+            None => reconstruct_active_path(source.root_message_id.as_deref(), &source_nodes)
+                .last()
+                .map(|node| node.id.clone()),
         };
-        if from_message_id.as_ref().is_some_and(|id| !source_nodes.contains_key(id)) {
+        if from_message_id
+            .as_ref()
+            .is_some_and(|id| !source_nodes.contains_key(id))
+        {
             return Err(AppError::NotFound(format!(
                 "Message {from_message_id:?} not found in conversation {conversation_id}"
             )));
@@ -152,9 +170,9 @@ impl TreeEngine {
                     "Detected cycle while forking conversation tree".to_string(),
                 ));
             }
-            let node = source_nodes.get(&id).ok_or_else(|| {
-                AppError::Storage(format!("Broken parent chain at message {id}"))
-            })?;
+            let node = source_nodes
+                .get(&id)
+                .ok_or_else(|| AppError::Storage(format!("Broken parent chain at message {id}")))?;
             chain_rev.push(node.clone());
             cursor = node.parent_id.clone();
         }
@@ -162,7 +180,10 @@ impl TreeEngine {
 
         let mut forked = source.clone();
         forked.id = Uuid::new_v4().to_string();
-        forked.title = format!("{} (Fork)", source.title.chars().take(493).collect::<String>());
+        forked.title = format!(
+            "{} (Fork)",
+            source.title.chars().take(493).collect::<String>()
+        );
         forked.parent_conversation_id = Some(source.id.clone());
         forked.fork_message_id = from_message_id;
         forked.context_end_message_id = None;
@@ -210,7 +231,8 @@ impl TreeEngine {
         tx.execute(
             "UPDATE conversations SET context_end_message_id = ?2 WHERE id = ?1",
             rusqlite::params![forked.id, prev_new_id],
-        ).db()?;
+        )
+        .db()?;
         tx.commit().db()?;
         drop(conn);
         self.store.get_conversation(&forked.id)
@@ -325,8 +347,6 @@ impl TreeEngine {
     }
 }
 
-
-
 fn collect_summarized_message_ids(
     active_path: &[MessageNode],
     active_segments: &[CompactionSegment],
@@ -395,4 +415,3 @@ fn reconstruct_active_path(
 
     path
 }
-

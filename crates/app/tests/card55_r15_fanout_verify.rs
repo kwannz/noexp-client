@@ -11,9 +11,9 @@ use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-mod support;
 #[path = "../../../tests/support/responses.rs"]
 mod responses;
+mod support;
 use kernel::PermissionMode;
 use tokio::net::TcpListener;
 

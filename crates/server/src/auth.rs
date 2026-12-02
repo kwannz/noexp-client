@@ -66,7 +66,9 @@ impl AuthManager {
         };
         Self {
             cookie_name: SESSION_COOKIE_PREFIX.to_owned(),
-            inner: Arc::new(Mutex::new(AuthState { sessions: HashMap::new() })),
+            inner: Arc::new(Mutex::new(AuthState {
+                sessions: HashMap::new(),
+            })),
             reporter_token: clean_reporter,
             session_ttl,
             max_sessions: max_sessions.max(1),
@@ -182,7 +184,10 @@ impl AuthManager {
             Some(id) => (id, ""),
             None => ("", "; Max-Age=0"),
         };
-        let cookie = format!("{}={value}; HttpOnly; SameSite=Strict; Path=/{expiry}", self.cookie_name);
+        let cookie = format!(
+            "{}={value}; HttpOnly; SameSite=Strict; Path=/{expiry}",
+            self.cookie_name
+        );
         let header = match HeaderValue::from_str(&cookie) {
             Ok(header) => header,
             Err(error) => return (
@@ -192,7 +197,9 @@ impl AuthManager {
         };
         let mut response = body.into_response();
         response.headers_mut().insert(SET_COOKIE, header);
-        response.headers_mut().insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        response
+            .headers_mut()
+            .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
         response
     }
 
@@ -279,9 +286,7 @@ impl AuthManager {
         headers: &HeaderMap,
     ) -> Result<(), (StatusCode, Json<Value>)> {
         let has_origin = headers.get(ORIGIN).is_some();
-        if !has_origin
-            && self.verify_reporter_token(headers)
-        {
+        if !has_origin && self.verify_reporter_token(headers) {
             return Ok(());
         }
         self.verify_session_and_csrf(headers)
@@ -299,14 +304,18 @@ pub struct SessionResponse {
 
 /// `GET /api/auth/session`: returns the CSRF token of a valid session cookie, or issues a
 /// new session when there is none (ADR-011: no access code or unlock step).
-pub async fn session_handler(
-    State(state): State<ServerState>,
-    headers: HeaderMap,
-) -> Response {
+pub async fn session_handler(State(state): State<ServerState>, headers: HeaderMap) -> Response {
     if let Some(session_id) = extract_cookie(&headers, &state.auth.cookie_name) {
         match state.auth.lookup_session_csrf(&session_id) {
             Ok(Some(csrf_token)) => {
-                let mut resp = (StatusCode::OK, Json(SessionResponse { csrf_token, lan_mode: state.lan_enabled })).into_response();
+                let mut resp = (
+                    StatusCode::OK,
+                    Json(SessionResponse {
+                        csrf_token,
+                        lan_mode: state.lan_enabled,
+                    }),
+                )
+                    .into_response();
                 resp.headers_mut()
                     .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
                 return resp;
@@ -322,9 +331,13 @@ pub async fn session_handler(
         }
     }
     match state.auth.issue_session() {
-        Ok((session_id, csrf_token)) => {
-            state.auth.session_response(Some(&session_id), Json(SessionResponse { csrf_token, lan_mode: state.lan_enabled }))
-        }
+        Ok((session_id, csrf_token)) => state.auth.session_response(
+            Some(&session_id),
+            Json(SessionResponse {
+                csrf_token,
+                lan_mode: state.lan_enabled,
+            }),
+        ),
         Err(msg) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({ "code": "internal", "message": msg })),
@@ -333,10 +346,7 @@ pub async fn session_handler(
     }
 }
 
-pub async fn logout_handler(
-    State(state): State<ServerState>,
-    headers: HeaderMap,
-) -> Response {
+pub async fn logout_handler(State(state): State<ServerState>, headers: HeaderMap) -> Response {
     if let Err(auth_err) = state.auth.verify_session_and_csrf(&headers) {
         return auth_err.into_response();
     }
@@ -349,7 +359,9 @@ pub async fn logout_handler(
                 .into_response();
         }
     }
-    state.auth.session_response(None, Json(json!({ "ok": true })))
+    state
+        .auth
+        .session_response(None, Json(json!({ "ok": true })))
 }
 
 pub fn extract_cookie(headers: &HeaderMap, name: &str) -> Option<String> {

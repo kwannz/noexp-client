@@ -38,7 +38,10 @@ pub fn resolve_ssh_binary_with_env(
     };
 
     // 1. Probe PATH first so user/system overrides work across all three platforms.
-    if let Some(found) = path_candidates(path_var, &[&effective_name]).into_iter().find(|c| c.is_file()) {
+    if let Some(found) = path_candidates(path_var, &[&effective_name])
+        .into_iter()
+        .find(|c| c.is_file())
+    {
         return found.to_string_lossy().into_owned();
     }
 
@@ -98,14 +101,15 @@ mod tests {
             resolve_ssh_binary_with_env("ssh-keyscan", true, Some(dir.path().as_os_str()), None);
         assert_eq!(resolved_win, windows_path_entry.to_string_lossy());
 
-        let win_fallbacks = standard_ssh_fallback_paths(
-            "ssh.exe",
-            true,
-            Some(OsStr::new(r"D:\Windows")),
-        );
+        let win_fallbacks =
+            standard_ssh_fallback_paths("ssh.exe", true, Some(OsStr::new(r"D:\Windows")));
         assert_eq!(win_fallbacks.len(), 1);
         let fallback_str = win_fallbacks[0].to_string_lossy();
-        assert!(fallback_str.contains("System32") && fallback_str.contains("OpenSSH") && fallback_str.ends_with("ssh.exe"));
+        assert!(
+            fallback_str.contains("System32")
+                && fallback_str.contains("OpenSSH")
+                && fallback_str.ends_with("ssh.exe")
+        );
 
         let unix_fallbacks = standard_ssh_fallback_paths("ssh-keygen", false, None);
         assert_eq!(unix_fallbacks[0], PathBuf::from("/usr/bin/ssh-keygen"));

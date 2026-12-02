@@ -30,8 +30,13 @@ pub enum SshConnectionState {
     Disconnected,
     Connecting,
     Connected,
-    Reconnecting { attempt: u32, since: String },
-    Failed { reason: String },
+    Reconnecting {
+        attempt: u32,
+        since: String,
+    },
+    Failed {
+        reason: String,
+    },
     /// The user disconnected the host; nothing reconnects it until the user connects again.
     Stopped,
 }
@@ -51,9 +56,11 @@ impl SshConnectionState {
     pub fn reconnect_meta(&self) -> (Option<u32>, Option<String>) {
         match self {
             Self::Reconnecting { attempt, since } => (Some(*attempt), Some(since.clone())),
-            Self::Disconnected | Self::Connecting | Self::Connected | Self::Failed { .. } | Self::Stopped => {
-                (None, None)
-            }
+            Self::Disconnected
+            | Self::Connecting
+            | Self::Connected
+            | Self::Failed { .. }
+            | Self::Stopped => (None, None),
         }
     }
 
@@ -318,7 +325,10 @@ mod tests {
         assert_eq!(reg.snapshot("h1").state.reconnect_meta().0, Some(2));
 
         reg.mark_failed("h1", "timed out after 5 minutes".to_string());
-        assert_eq!(reg.snapshot("h1").state.to_host_state(), SshHostState::Failed);
+        assert_eq!(
+            reg.snapshot("h1").state.to_host_state(),
+            SshHostState::Failed
+        );
         assert!(reg.remove_forward("h1", 8080, 3000));
         assert!(reg.snapshot("h1").forwards.is_empty());
     }

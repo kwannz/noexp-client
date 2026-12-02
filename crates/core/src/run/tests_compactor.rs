@@ -1,7 +1,10 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use kernel::{AppError, CompactionLevel, EventSink, MessageRole, ModelSpec, RunEvent, SendMessageRequest, Store};
+use kernel::{
+    AppError, CompactionLevel, EventSink, MessageRole, ModelSpec, RunEvent, SendMessageRequest,
+    Store,
+};
 use store::SqliteStore;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
@@ -44,8 +47,11 @@ struct CompactionCase {
 
 impl CompactionCase {
     async fn start(replies: Vec<Reply>) -> Self {
-        let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("local model gateway");
-        let (directory, store, runner) = setup_runner_with_gateway(listener.local_addr().expect("address"), 0, 0.0);
+        let listener = TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .expect("local model gateway");
+        let (directory, store, runner) =
+            setup_runner_with_gateway(listener.local_addr().expect("address"), 0, 0.0);
         let requests = tokio::spawn(async move {
             let (socket, request) = responses::read(&listener).await;
             assert_eq!(request.line, "GET /v1/models HTTP/1.1");
@@ -53,7 +59,11 @@ impl CompactionCase {
             let mut observed = Vec::new();
             for reply in replies {
                 let (status, mime, body) = match reply {
-                    Reply::Text(text) => ("200 OK", "text/event-stream", responses::completed("resp_ctx", responses::message(text))),
+                    Reply::Text(text) => (
+                        "200 OK",
+                        "text/event-stream",
+                        responses::completed("resp_ctx", responses::message(text)),
+                    ),
                     Reply::WithUsage(text) => {
                         let event = serde_json::json!({"type":"response.completed","response":{
                             "id":"resp_calibrated","status":"completed","output":responses::message(text),
@@ -61,8 +71,11 @@ impl CompactionCase {
                         }});
                         ("200 OK", "text/event-stream", format!("data: {event}\n\n"))
                     }
-                    Reply::Unavailable => ("503 Service Unavailable", "application/json",
-                        r#"{"error":{"message":"compaction unavailable"}}"#.to_string()),
+                    Reply::Unavailable => (
+                        "503 Service Unavailable",
+                        "application/json",
+                        r#"{"error":{"message":"compaction unavailable"}}"#.to_string(),
+                    ),
                 };
                 let request = responses::serve(&listener, status, mime, &body).await;
                 assert_eq!(request.body["model"], kernel::DEFAULT_MODEL_ID);
@@ -71,10 +84,27 @@ impl CompactionCase {
             }
             observed
         });
-        let model = runner.model_client.model_spec(&store.get_config().expect("config"), kernel::DEFAULT_MODEL_ID, false)
-            .await.expect("read real model directory");
-        let conversation = store.create_conversation(Some("Context test".into()), None, None).expect("conversation").id;
-        Self { _directory: directory, store, runner, conversation, model, requests }
+        let model = runner
+            .model_client
+            .model_spec(
+                &store.get_config().expect("config"),
+                kernel::DEFAULT_MODEL_ID,
+                false,
+            )
+            .await
+            .expect("read real model directory");
+        let conversation = store
+            .create_conversation(Some("Context test".into()), None, None)
+            .expect("conversation")
+            .id;
+        Self {
+            _directory: directory,
+            store,
+            runner,
+            conversation,
+            model,
+            requests,
+        }
     }
 }
 
@@ -113,20 +143,51 @@ async fn c02_published_window_and_prompt_tokens_calibration() {
     assert_eq!(case.model.context_window, Some(1_050_000));
     assert!(!case.model.is_estimated);
     let request = crate::tests::message_request(&case.conversation, "Short calibration message");
-    let (_, work) = case.runner.prepare_send_message(&request).expect("prepare calibration");
+    let (_, work) = case
+        .runner
+        .prepare_send_message(&request)
+        .expect("prepare calibration");
     let sink = Arc::new(RecordingSink::default());
-    let result = case.runner.execute_run(work, sink.clone()).await.expect("run");
-    assert_eq!(result.usage.expect("actual usage").prompt_tokens, Some(4000));
-    let calibration = case.store.get_model_calibration(kernel::DEFAULT_MODEL_ID).expect("lookup").expect("sample");
+    let result = case
+        .runner
+        .execute_run(work, sink.clone())
+        .await
+        .expect("run");
+    assert_eq!(
+        result.usage.expect("actual usage").prompt_tokens,
+        Some(4000)
+    );
+    let calibration = case
+        .store
+        .get_model_calibration(kernel::DEFAULT_MODEL_ID)
+        .expect("lookup")
+        .expect("sample");
     assert_eq!(calibration.sample_count, 1);
     assert!(calibration.factor > 1.5 && calibration.factor <= 4.0);
-    let budget = case.store.get_token_budget(&case.conversation).expect("saved calibration");
+    let budget = case
+        .store
+        .get_token_budget(&case.conversation)
+        .expect("saved calibration");
     assert!((budget.calibration_factor - calibration.factor).abs() < 0.001);
-    assert_eq!((budget.context_window, budget.window_is_estimated), (1_050_000, false));
+    assert_eq!(
+        (budget.context_window, budget.window_is_estimated),
+        (1_050_000, false)
+    );
     let events = sink.events();
-    let budget = events.iter().find_map(|ev| if let RunEvent::Done(done) = ev { Some(&done.budget) } else { None })
+    let budget = events
+        .iter()
+        .find_map(|ev| {
+            if let RunEvent::Done(done) = ev {
+                Some(&done.budget)
+            } else {
+                None
+            }
+        })
         .expect("live budget");
-    assert_eq!((budget.context_window, budget.window_is_estimated), (1_050_000, false));
+    assert_eq!(
+        (budget.context_window, budget.window_is_estimated),
+        (1_050_000, false)
+    );
     assert_eq!(case.requests.await.expect("gateway requests").len(), 1);
 }
 
@@ -136,39 +197,91 @@ async fn c02_published_window_and_prompt_tokens_calibration() {
 #[tokio::test]
 async fn gov045_system_prompt_tokens_come_from_the_compiled_prompt_only() {
     let case = CompactionCase::start(vec![Reply::Text("Measured.")]).await;
-    let stored_before = case.store.get_token_budget(&case.conversation).expect("stored budget before send");
-    assert_eq!(stored_before.system_protocol_tokens, 0, "store must not guess the system prompt");
+    let stored_before = case
+        .store
+        .get_token_budget(&case.conversation)
+        .expect("stored budget before send");
+    assert_eq!(
+        stored_before.system_protocol_tokens, 0,
+        "store must not guess the system prompt"
+    );
 
     let request = crate::tests::message_request(&case.conversation, "Measure the system prompt");
     let (_, work) = case.runner.prepare_send_message(&request).expect("prepare");
     let sink = Arc::new(RecordingSink::default());
-    case.runner.execute_run(work, sink.clone()).await.expect("run");
+    case.runner
+        .execute_run(work, sink.clone())
+        .await
+        .expect("run");
     let sent = case.requests.await.expect("gateway requests");
-    let instructions = sent[0].body["instructions"].as_str().expect("sent system prompt");
-    let runtime_line = instructions.lines()
-        .find_map(|line| line.strip_prefix("<runtime_info>").and_then(|rest| rest.strip_suffix("</runtime_info>")))
+    let instructions = sent[0].body["instructions"]
+        .as_str()
+        .expect("sent system prompt");
+    let runtime_line = instructions
+        .lines()
+        .find_map(|line| {
+            line.strip_prefix("<runtime_info>")
+                .and_then(|rest| rest.strip_suffix("</runtime_info>"))
+        })
         .expect("runtime line in the sent prompt");
-    let mode = case.store.get_conversation(&case.conversation).expect("conversation").permission_mode;
+    let mode = case
+        .store
+        .get_conversation(&case.conversation)
+        .expect("conversation")
+        .permission_mode;
     let layer1 = crate::prompt::render_layer1_protocol(request.enable_thinking, mode, runtime_line);
-    assert!(instructions.starts_with(&layer1), "Layer 1 rebuilt from the sent runtime line is what was sent");
+    assert!(
+        instructions.starts_with(&layer1),
+        "Layer 1 rebuilt from the sent runtime line is what was sent"
+    );
 
-    let done = sink.events().into_iter()
-        .find_map(|ev| if let RunEvent::Done(done) = ev { Some(done.budget) } else { None })
+    let done = sink
+        .events()
+        .into_iter()
+        .find_map(|ev| {
+            if let RunEvent::Done(done) = ev {
+                Some(done.budget)
+            } else {
+                None
+            }
+        })
         .expect("live budget");
-    assert_eq!(done.system_protocol_tokens, kernel::estimate_tokens(&layer1));
-    let raw = done.system_protocol_tokens + done.global_rules_tokens + done.skill_tokens
-        + done.summary_tokens + done.history_tokens + u32::try_from(done.rag_tokens).expect("rag fits");
-    assert_eq!(done.total_context_tokens, kernel::calibrated_tokens(raw, done.calibration_factor));
+    assert_eq!(
+        done.system_protocol_tokens,
+        kernel::estimate_tokens(&layer1)
+    );
+    let raw = done.system_protocol_tokens
+        + done.global_rules_tokens
+        + done.skill_tokens
+        + done.summary_tokens
+        + done.history_tokens
+        + u32::try_from(done.rag_tokens).expect("rag fits");
+    assert_eq!(
+        done.total_context_tokens,
+        kernel::calibrated_tokens(raw, done.calibration_factor)
+    );
 
-    let stored_after = case.store.get_token_budget(&case.conversation).expect("stored budget after send");
-    assert_eq!(stored_after.system_protocol_tokens, 0, "store still reports the system layer as unmeasured");
+    let stored_after = case
+        .store
+        .get_token_budget(&case.conversation)
+        .expect("stored budget after send");
+    assert_eq!(
+        stored_after.system_protocol_tokens, 0,
+        "store still reports the system layer as unmeasured"
+    );
     assert_eq!(stored_after.history_tokens, done.history_tokens);
 }
 
 #[tokio::test]
 async fn single_message_exceeding_window_returns_explicit_invalid_input() {
-    let CompactionCase { _directory: _dir, runner, conversation: conv_id, requests, model, .. } =
-        CompactionCase::start(vec![]).await;
+    let CompactionCase {
+        _directory: _dir,
+        runner,
+        conversation: conv_id,
+        requests,
+        model,
+        ..
+    } = CompactionCase::start(vec![]).await;
     let huge = "a".repeat(share(&model, 1_100) * 4);
     let (_started, prepared) = runner
         .prepare_send_message(&SendMessageRequest {
@@ -180,7 +293,9 @@ async fn single_message_exceeding_window_returns_explicit_invalid_input() {
             skill_id: None,
             enable_thinking: false,
             enable_browser: false,
-            reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
+            reasoning_effort: None,
+            direct_delegations: Vec::new(),
+            preload_skills: Vec::new(),
         })
         .expect("prepare");
 
@@ -200,8 +315,18 @@ async fn c03_compaction_failure_warns_when_fits_and_errors_when_overflows() {
     // Case A: ~84% of the window -> fits (<100%), so M13 #4 sends main turn immediately
     // and runs background compaction after the turn; when compaction fails, warns and creates
     // ZERO fallback truncation segments!
-    let CompactionCase { _directory: _dir_a, store: store_a, runner: runner_a, conversation: conv_a, requests: requests_a, model: model_a } =
-        CompactionCase::start(vec![Reply::Text("Continued without truncation."), Reply::Unavailable]).await;
+    let CompactionCase {
+        _directory: _dir_a,
+        store: store_a,
+        runner: runner_a,
+        conversation: conv_a,
+        requests: requests_a,
+        model: model_a,
+    } = CompactionCase::start(vec![
+        Reply::Text("Continued without truncation."),
+        Reply::Unavailable,
+    ])
+    .await;
 
     let mut parent = None;
     for i in 0..4 {
@@ -230,7 +355,9 @@ async fn c03_compaction_failure_warns_when_fits_and_errors_when_overflows() {
             skill_id: None,
             enable_thinking: false,
             enable_browser: false,
-            reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
+            reasoning_effort: None,
+            direct_delegations: Vec::new(),
+            preload_skills: Vec::new(),
         })
         .expect("prepare A");
     let out_a = runner_a
@@ -255,11 +382,23 @@ async fn c03_compaction_failure_warns_when_fits_and_errors_when_overflows() {
     );
 
     // Case B: ~115% of the window -> compaction fails AND prompt overflows (>=100%) -> explicit error!
-    let a = requests_a.await.expect("foreground and failed background requests");
+    let a = requests_a
+        .await
+        .expect("foreground and failed background requests");
     assert_eq!(a.len(), 2);
-    assert!(a[1].body["instructions"].as_str().expect("compactor instructions").contains("SUMMARISE"));
-    let CompactionCase { _directory: _dir_b, store: store_b, runner: runner_b, conversation: conv_b, model, requests, .. } =
-        CompactionCase::start(vec![Reply::Unavailable]).await;
+    assert!(a[1].body["instructions"]
+        .as_str()
+        .expect("compactor instructions")
+        .contains("SUMMARISE"));
+    let CompactionCase {
+        _directory: _dir_b,
+        store: store_b,
+        runner: runner_b,
+        conversation: conv_b,
+        model,
+        requests,
+        ..
+    } = CompactionCase::start(vec![Reply::Unavailable]).await;
     let mut parent_b = None;
     for i in 0..5 {
         let role = if i % 2 == 0 {
@@ -333,7 +472,9 @@ async fn t07_model_backed_compaction_and_lossless_segment_restore() {
             skill_id: None,
             enable_thinking: false,
             enable_browser: false,
-            reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
+            reasoning_effort: None,
+            direct_delegations: Vec::new(),
+            preload_skills: Vec::new(),
         })
         .expect("prepare");
 
@@ -348,7 +489,11 @@ async fn t07_model_backed_compaction_and_lossless_segment_restore() {
     assert_eq!(segments.len(), 1);
     // At Terra's published window the summarised span exceeds 200k tokens, so it is a deep summary.
     assert_eq!(segments[0].level, CompactionLevel::DeepSummary);
-    assert!(segments[0].saved_tokens as usize > share(&model, 390), "saved {}", segments[0].saved_tokens);
+    assert!(
+        segments[0].saved_tokens as usize > share(&model, 390),
+        "saved {}",
+        segments[0].saved_tokens
+    );
     assert!(!segments[0].restored);
 
     // Original messages were NEVER muted or deleted.
@@ -366,7 +511,10 @@ async fn t07_model_backed_compaction_and_lossless_segment_restore() {
     let restored_view = store.get_tree_view(&conv_id).expect("restored view");
     assert_eq!(restored_view.budget.active_compactions_count, 0);
     assert_eq!(restored_view.budget.compacted_saved_tokens, 0);
-    assert!(u64::from(restored_view.budget.total_context_tokens) * 100 > u64::from(observed_window) * 80);
+    assert!(
+        u64::from(restored_view.budget.total_context_tokens) * 100
+            > u64::from(observed_window) * 80
+    );
 
     let cfg = store.get_config().expect("cfg");
     let restored_segments = store.list_compaction_segments(&conv_id).expect("segs");
@@ -392,16 +540,31 @@ async fn t07_model_backed_compaction_and_lossless_segment_restore() {
         .messages
         .iter()
         .any(|m| m.content.contains("[msg0]")));
-    assert_eq!(requests.await.expect("foreground and compaction requests").len(), 2);
+    assert_eq!(
+        requests
+            .await
+            .expect("foreground and compaction requests")
+            .len(),
+        2
+    );
 }
 
 #[tokio::test]
 async fn m13_sync_compaction_emits_compacting_status_only_on_overflow() {
     // 5 turns of 22.6% = 113% of the published window (overflows >= 100%): MUST compact synchronously
     // BEFORE the main chat turn and emit CompilingPrompt with detail "正在整理上下文".
-    let CompactionCase { _directory: _dir, store, runner, conversation: conv_id, requests, model } =
-        CompactionCase::start(vec![Reply::Text("## Summary\n- Compacted overflow turns."),
-            Reply::Text("Main reply after sync overflow compaction.")]).await;
+    let CompactionCase {
+        _directory: _dir,
+        store,
+        runner,
+        conversation: conv_id,
+        requests,
+        model,
+    } = CompactionCase::start(vec![
+        Reply::Text("## Summary\n- Compacted overflow turns."),
+        Reply::Text("Main reply after sync overflow compaction."),
+    ])
+    .await;
 
     let mut parent = None;
     for i in 0..5 {
@@ -431,7 +594,9 @@ async fn m13_sync_compaction_emits_compacting_status_only_on_overflow() {
             skill_id: None,
             enable_thinking: false,
             enable_browser: false,
-            reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
+            reasoning_effort: None,
+            direct_delegations: Vec::new(),
+            preload_skills: Vec::new(),
         })
         .expect("prepare");
 
@@ -439,7 +604,10 @@ async fn m13_sync_compaction_emits_compacting_status_only_on_overflow() {
         .execute_run(prepared, sink.clone())
         .await
         .expect("overflow sync compaction + main turn must succeed");
-    assert_eq!(outcome.content, "Main reply after sync overflow compaction.");
+    assert_eq!(
+        outcome.content,
+        "Main reply after sync overflow compaction."
+    );
     assert!(
         sink.events().iter().any(|ev| matches!(
             ev,
@@ -451,7 +619,10 @@ async fn m13_sync_compaction_emits_compacting_status_only_on_overflow() {
     assert_eq!(segments.len(), 1);
     let calls = requests.await.expect("compaction then foreground request");
     assert_eq!(calls.len(), 2);
-    assert!(calls[0].body["instructions"].as_str().expect("compactor instructions").contains("SUMMARISE"));
+    assert!(calls[0].body["instructions"]
+        .as_str()
+        .expect("compactor instructions")
+        .contains("SUMMARISE"));
 }
 
 /// Stage 4 acceptance benchmark: Terra's published 1,050,000-token window loaded with
@@ -516,7 +687,9 @@ async fn benchmark_1m_window_900k_tokens_single_compaction_drops_below_50_pct() 
             skill_id: None,
             enable_thinking: false,
             enable_browser: false,
-            reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
+            reasoning_effort: None,
+            direct_delegations: Vec::new(),
+            preload_skills: Vec::new(),
         })
         .expect("prepare");
 
@@ -532,8 +705,10 @@ async fn benchmark_1m_window_900k_tokens_single_compaction_drops_below_50_pct() 
 
     let post_view = store.get_tree_view(&conv_id).expect("post view");
     assert_eq!(post_view.budget.active_compactions_count, 1);
-    assert!(post_view.budget.total_context_tokens * 2 < observed_window,
-        "single compaction must leave under half the observed window");
+    assert!(
+        post_view.budget.total_context_tokens * 2 < observed_window,
+        "single compaction must leave under half the observed window"
+    );
     assert!(
         post_view.budget.compacted_saved_tokens >= 400_000,
         "expected >=400k saved tokens, got {}",
@@ -551,7 +726,9 @@ async fn benchmark_1m_window_900k_tokens_single_compaction_drops_below_50_pct() 
             skill_id: None,
             enable_thinking: false,
             enable_browser: false,
-            reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
+            reasoning_effort: None,
+            direct_delegations: Vec::new(),
+            preload_skills: Vec::new(),
         })
         .expect("prepare 2");
     let outcome_2 = runner
@@ -559,14 +736,17 @@ async fn benchmark_1m_window_900k_tokens_single_compaction_drops_below_50_pct() 
         .await
         .expect("follow-up turn should use compacted context");
 
-
     assert_eq!(
         outcome_2.content,
         "1M-token benchmark turn completed cleanly after single compaction."
     );
 
-    let reqs: Vec<String> = requests.await.expect("real gateway requests").into_iter()
-        .map(|item| item.body.to_string()).collect();
+    let reqs: Vec<String> = requests
+        .await
+        .expect("real gateway requests")
+        .into_iter()
+        .map(|item| item.body.to_string())
+        .collect();
     assert_eq!(
         reqs.len(),
         3,

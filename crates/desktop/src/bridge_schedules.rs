@@ -4,8 +4,8 @@ use serde_json::Value;
 use tauri::{AppHandle, State};
 
 use app::AppContext;
-use kernel::{AppResult, Skill, ScheduleJob};
 use app::Command;
+use kernel::{AppResult, ScheduleJob, Skill};
 
 use crate::bridge::dispatch_tauri;
 
@@ -28,10 +28,7 @@ pub async fn delete_skill(
 }
 
 #[tauri::command]
-pub async fn export_skills(
-    app: AppHandle,
-    state: State<'_, AppContext>,
-) -> AppResult<Value> {
+pub async fn export_skills(app: AppHandle, state: State<'_, AppContext>) -> AppResult<Value> {
     dispatch_tauri(app, state, Command::ExportSkills).await
 }
 

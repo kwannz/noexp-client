@@ -2,10 +2,10 @@
 mod availability;
 #[path = "tests/continuation.rs"]
 mod continuation;
-#[path="tests/transport.rs"]
-mod transport;
 #[path = "../../tests/http/mod.rs"]
 mod http;
+#[path = "tests/transport.rs"]
+mod transport;
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -85,11 +85,18 @@ async fn responses_encodes_messages_image_and_tools_and_emits_each_delta_once() 
     let client = HttpModelClient::for_loopback(([127, 0, 0, 1], port).into())
         .expect("explicit loopback gateway");
     let result = client
-        .stream_turn(ModelStreamRequest { instructions: "work with files", ..request(&cfg, &input, &specs) }, &mut rx, &|r, t| {
-            let mut deltas = deltas.lock().expect("collect deltas");
-            deltas.0.push_str(r);
-            deltas.1.push_str(t);
-        })
+        .stream_turn(
+            ModelStreamRequest {
+                instructions: "work with files",
+                ..request(&cfg, &input, &specs)
+            },
+            &mut rx,
+            &|r, t| {
+                let mut deltas = deltas.lock().expect("collect deltas");
+                deltas.0.push_str(r);
+                deltas.1.push_str(t);
+            },
+        )
         .await
         .expect("Responses stream");
     assert_eq!(
@@ -164,7 +171,10 @@ async fn websocket_reuses_one_upgrade_and_recovers_missing_previous_id_with_comp
             requests.push(request);
             if step != 1 {
                 for kind in ["response.created", "response.in_progress"] {
-                    socket.send(Message::Text(json!({"type":kind}).to_string().into())).await.expect("accept create");
+                    socket
+                        .send(Message::Text(json!({"type":kind}).to_string().into()))
+                        .await
+                        .expect("accept create");
                 }
             }
             let event = match step {
@@ -188,11 +198,12 @@ async fn websocket_reuses_one_upgrade_and_recovers_missing_previous_id_with_comp
     });
     let cfg = GlobalConfig::default();
     let (_tx, mut rx) = watch::channel(false);
-    let mut history = vec![
-        json!({"role":"user","content":"read it"}),
-    ];
+    let mut history = vec![json!({"role":"user","content":"read it"})];
     let receipts = AtomicUsize::new(0);
-    let accept = || { receipts.fetch_add(1, Ordering::SeqCst); Ok(()) };
+    let accept = || {
+        receipts.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    };
     let mut first_request = request(&cfg, &history, &[]);
     first_request.on_accepted = Some(&accept);
     let first = client
@@ -214,7 +225,11 @@ async fn websocket_reuses_one_upgrade_and_recovers_missing_previous_id_with_comp
         .stream_turn(continuation, &mut rx, &|_, _| {})
         .await
         .expect("tool continuation");
-    assert_eq!(receipts.load(Ordering::SeqCst), 2, "the rejected previous ID gets no receipt and its accepted replacement gets one");
+    assert_eq!(
+        receipts.load(Ordering::SeqCst),
+        2,
+        "the rejected previous ID gets no receipt and its accepted replacement gets one"
+    );
     assert_eq!(last.content, "resolved");
     assert_eq!(last.reported_usage.total_tokens, Some(0));
     assert_eq!(*notices.lock().expect("notices"), ["NET-016"]);
@@ -334,8 +349,8 @@ async fn websocket_cancellation_closes_the_real_connection() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("listen");
-        let client =
-            HttpModelClient::for_loopback(listener.local_addr().expect("address")).expect("loopback");
+        let client = HttpModelClient::for_loopback(listener.local_addr().expect("address"))
+            .expect("loopback");
         let (tx, mut rx) = watch::channel(false);
         let when_requested = tx.clone();
         let server = tokio::spawn(async move {
@@ -345,9 +360,14 @@ async fn websocket_cancellation_closes_the_real_connection() {
             socket.next().await.expect("create").expect("message");
             if accepted {
                 let event = json!({"type":"response.output_text.delta","item_id":"msg","output_index":0,"content_index":0,"delta":"partial"});
-                socket.send(Message::Text(event.to_string().into())).await.expect("delta");
+                socket
+                    .send(Message::Text(event.to_string().into()))
+                    .await
+                    .expect("delta");
             } else {
-                when_requested.send(true).expect("cancel before the peer replies");
+                when_requested
+                    .send(true)
+                    .expect("cancel before the peer replies");
             }
             let end = socket.next().await;
             assert!(
@@ -358,7 +378,10 @@ async fn websocket_cancellation_closes_the_real_connection() {
         let cfg = GlobalConfig::default();
         let messages = [json!({"role":"user","content":"cancel after first text"})];
         let receipts = AtomicUsize::new(0);
-        let accept = || { receipts.fetch_add(1, Ordering::SeqCst); Ok(()) };
+        let accept = || {
+            receipts.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        };
         let mut req = request(&cfg, &messages, &[]);
         req.on_accepted = Some(&accept);
         let out = client
@@ -419,8 +442,20 @@ async fn preserves_the_five_wire_efforts_and_omits_default() {
 }
 
 /// The live NOEXP directory as observed on 2026-12-02: seven GPT-6 text models and three image models.
-const LIVE_TEXT: [&str; 7] = ["gpt-6-luna", "gpt-6.1-terra", "gpt-6-sol", "gpt-6.1-sol", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6-astra"];
-const LIVE_IMAGE: [&str; 3] = ["gpt-image-2", "gpt-image-2.6-flare", "gpt-image-2.6-sunburst"];
+const LIVE_TEXT: [&str; 7] = [
+    "gpt-6-luna",
+    "gpt-6.1-terra",
+    "gpt-6-sol",
+    "gpt-6.1-sol",
+    "gpt-6.2-sol",
+    "gpt-6.2-astra",
+    "gpt-6-astra",
+];
+const LIVE_IMAGE: [&str; 3] = [
+    "gpt-image-2",
+    "gpt-image-2.6-flare",
+    "gpt-image-2.6-sunburst",
+];
 
 #[tokio::test]
 async fn model_directory_offers_every_text_model_and_no_image_model() {
@@ -452,29 +487,69 @@ async fn model_directory_offers_every_text_model_and_no_image_model() {
         }
     }).await;
     let client = HttpModelClient::for_loopback(([127, 0, 0, 1], port).into()).expect("loopback");
-    let config = GlobalConfig { gateway_transport: kernel::GatewayTransport::Http, ..GlobalConfig::default() };
-    let models = client.sync_gateway_models(&config).await.expect("directory");
-    assert_eq!(models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), LIVE_TEXT);
+    let config = GlobalConfig {
+        gateway_transport: kernel::GatewayTransport::Http,
+        ..GlobalConfig::default()
+    };
+    let models = client
+        .sync_gateway_models(&config)
+        .await
+        .expect("directory");
+    assert_eq!(
+        models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+        LIVE_TEXT
+    );
     assert_eq!(models[0].name, "GPT-6 Luna");
-    assert_eq!(models[1].name, TERRA, "a model without its own display name keeps its id");
+    assert_eq!(
+        models[1].name, TERRA,
+        "a model without its own display name keeps its id"
+    );
     for model in &models {
-        assert_eq!((model.context_window, model.is_estimated), (Some(1_050_000), false), "{}", model.id);
-        assert_eq!(model.supported_efforts, ReasoningEffort::ALL, "{}", model.id);
+        assert_eq!(
+            (model.context_window, model.is_estimated),
+            (Some(1_050_000), false),
+            "{}",
+            model.id
+        );
+        assert_eq!(
+            model.supported_efforts,
+            ReasoningEffort::ALL,
+            "{}",
+            model.id
+        );
     }
-    let luna = client.model_spec(&config, "gpt-6-luna", false).await.expect("cached luna");
+    let luna = client
+        .model_spec(&config, "gpt-6-luna", false)
+        .await
+        .expect("cached luna");
     assert_eq!(luna.name, "GPT-6 Luna");
-    let image = client.model_spec(&config, "gpt-image-2", false).await.expect_err("image models are not chat models");
+    let image = client
+        .model_spec(&config, "gpt-image-2", false)
+        .await
+        .expect_err("image models are not chat models");
     assert_eq!(image.code(), "NET-011");
 
     // The Responses request names the conversation's model, not a fixed one.
     let (_keep, mut cancel) = watch::channel(false);
-    let req = ModelStreamRequest { model: "gpt-6.2-astra", ..request(&config, &[], &[]) };
-    client.stream_turn(req, &mut cancel, &|_, _| {}).await.expect("astra generation");
+    let req = ModelStreamRequest {
+        model: "gpt-6.2-astra",
+        ..request(&config, &[], &[])
+    };
+    client
+        .stream_turn(req, &mut cancel, &|_, _| {})
+        .await
+        .expect("astra generation");
     assert_eq!(bodies.lock().expect("bodies")[0]["model"], "gpt-6.2-astra");
 
-    let only_images = client.sync_gateway_models(&config).await.expect_err("a directory with no chat model");
+    let only_images = client
+        .sync_gateway_models(&config)
+        .await
+        .expect_err("a directory with no chat model");
     assert_eq!(only_images.code(), "NET-011");
-    let retried = client.model_spec(&config, TERRA, false).await.expect_err("a failed refresh invalidates the cached list");
+    let retried = client
+        .model_spec(&config, TERRA, false)
+        .await
+        .expect_err("a failed refresh invalidates the cached list");
     assert_eq!(retried.code(), "NET-011");
     shutdown.send(()).expect("stop gateway");
 }

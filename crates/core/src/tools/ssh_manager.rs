@@ -10,22 +10,30 @@ use crate::context::store_large_output;
 use crate::tools::backoff::exponential_backoff;
 #[path = "ssh_remote.rs"]
 mod remote;
-pub use remote::{SshRemoteFile, SshRemoteListing};
 use crate::tools::ssh_reconnect::{
     SshConnectionState, SshRuntimeRegistry, SSH_RECONNECTING_ERROR_MESSAGE,
     SSH_RECONNECT_BASE_BACKOFF, SSH_RECONNECT_MAX_BACKOFF, SSH_RECONNECT_MAX_DURATION,
 };
 use kernel::{
-    AppError, AppResult, ErrorClass, EventSink, RunEvent, SshConfigAlias, SshDriver,
-    SshHostConfig, SshHostState, SshHostSummary, SshPortForward, Store, StoredOutput,
+    AppError, AppResult, ErrorClass, EventSink, RunEvent, SshConfigAlias, SshDriver, SshHostConfig,
+    SshHostState, SshHostSummary, SshPortForward, Store, StoredOutput,
     DEFAULT_STORED_OUTPUT_INLINE_CHARS,
 };
+pub use remote::{SshRemoteFile, SshRemoteListing};
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)] #[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
 pub struct SshExecResult {
-    pub profile_id: String, pub host: String, pub command: String, pub exit_code: i32,
-    pub stdout: String, pub stderr: String, #[serde(alias = "offloadedRefId")] pub stored_output_id: Option<String>,
-    #[ts(type = "number")] pub duration_ms: u64,
+    pub profile_id: String,
+    pub host: String,
+    pub command: String,
+    pub exit_code: i32,
+    pub stdout: String,
+    pub stderr: String,
+    #[serde(alias = "offloadedRefId")]
+    pub stored_output_id: Option<String>,
+    #[ts(type = "number")]
+    pub duration_ms: u64,
 }
 
 pub const DEFAULT_SSH_TIMEOUT_SECS: u64 = 30;
@@ -106,7 +114,12 @@ impl SshManager {
         }
     }
 
-    fn summary_from_runtime(&self, cfg: &SshHostConfig, override_state: Option<SshHostState>, override_err: Option<String>) -> SshHostSummary {
+    fn summary_from_runtime(
+        &self,
+        cfg: &SshHostConfig,
+        override_state: Option<SshHostState>,
+        override_err: Option<String>,
+    ) -> SshHostSummary {
         let snap = self.runtime.snapshot(&cfg.id);
         let state = match override_state {
             Some(s) => s,
@@ -190,9 +203,8 @@ impl SshManager {
                     }
                     Err(err) => {
                         let elapsed = started.elapsed();
-                        let err_msg = format!(
-                            "{SSH_RECONNECTING_ERROR_MESSAGE} (attempt {attempt}: {err})"
-                        );
+                        let err_msg =
+                            format!("{SSH_RECONNECTING_ERROR_MESSAGE} (attempt {attempt}: {err})");
                         tracing::warn!(
                             module = "SSH",
                             code = "SSH-027",
@@ -214,7 +226,8 @@ impl SshManager {
                             return;
                         }
                         attempt = attempt.saturating_add(1);
-                        mgr.runtime.update_reconnect_attempt(&host.id, attempt, err_msg);
+                        mgr.runtime
+                            .update_reconnect_attempt(&host.id, attempt, err_msg);
                         mgr.emit_summary(&mgr.summary_from_runtime(&host, None, None));
                     }
                 }
@@ -257,7 +270,11 @@ impl SshManager {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    fn fresh_probe(&self, cfg: &SshHostConfig, runtime: &SshConnectionState) -> Option<SshHostState> {
+    fn fresh_probe(
+        &self,
+        cfg: &SshHostConfig,
+        runtime: &SshConnectionState,
+    ) -> Option<SshHostState> {
         self.probe_records().get(&cfg.id).and_then(|record| {
             (record.captured_at.elapsed() < SSH_PROBE_CACHE_TTL
                 && record.alias == cfg.alias
@@ -271,7 +288,10 @@ impl SshManager {
     }
 
     /// Address and `known_hosts` file OpenSSH checks for `alias`, used by host key trust.
-    pub async fn host_key_target(&self, alias: &str) -> AppResult<(String, u16, std::path::PathBuf)> {
+    pub async fn host_key_target(
+        &self,
+        alias: &str,
+    ) -> AppResult<(String, u16, std::path::PathBuf)> {
         self.executor.host_key_target(alias).await
     }
 
@@ -293,7 +313,10 @@ impl SshManager {
             return self.summary_from_runtime(&cfg, None, last_error);
         }
 
-        if let Some(probed) = reuse_probe.then(|| self.fresh_probe(&cfg, &snap.state)).flatten() {
+        if let Some(probed) = reuse_probe
+            .then(|| self.fresh_probe(&cfg, &snap.state))
+            .flatten()
+        {
             return self.summary_from_runtime(&cfg, Some(probed), last_error);
         }
         let probed = match self.executor.check_state(&cfg).await {
@@ -319,12 +342,15 @@ impl SshManager {
             (_, live) => live,
         };
 
-        self.probe_records().insert(cfg.id.clone(), SshProbeRecord {
-            captured_at: Instant::now(),
-            alias: cfg.alias.clone(),
-            runtime: snap.state,
-            state: probed,
-        });
+        self.probe_records().insert(
+            cfg.id.clone(),
+            SshProbeRecord {
+                captured_at: Instant::now(),
+                alias: cfg.alias.clone(),
+                runtime: snap.state,
+                state: probed,
+            },
+        );
         self.summary_from_runtime(&cfg, Some(probed), last_error)
     }
 
@@ -341,7 +367,8 @@ impl SshManager {
 
     async fn summarise_profiles(&self, reuse_probe: bool) -> AppResult<Vec<SshHostSummary>> {
         let hosts = self.store.list_ssh_profiles()?;
-        self.probe_records().retain(|id, _| hosts.iter().any(|h| &h.id == id));
+        self.probe_records()
+            .retain(|id, _| hosts.iter().any(|h| &h.id == id));
         let mut out = Vec::with_capacity(hosts.len());
         for cfg in hosts {
             out.push(self.build_summary(cfg, None, reuse_probe).await);
@@ -366,7 +393,12 @@ impl SshManager {
         }
         // The remote working directory changes only through `set_remote_dir`, which checks it.
         let mut profile = profile.clone();
-        profile.remote_dir = self.store.list_ssh_profiles()?.into_iter().find(|h| h.id == profile.id).and_then(|h| h.remote_dir);
+        profile.remote_dir = self
+            .store
+            .list_ssh_profiles()?
+            .into_iter()
+            .find(|h| h.id == profile.id)
+            .and_then(|h| h.remote_dir);
         let saved = self.store.save_ssh_profile(&profile)?;
         Ok(self.build_summary(saved, None, false).await)
     }
@@ -520,7 +552,10 @@ impl SshManager {
             return Err(AppError::coded(
                 "SSH-034",
                 ErrorClass::UserFixable,
-                format!("SSH host '{}' is not connected ({why}). Click Connect to connect it again.", host.alias),
+                format!(
+                    "SSH host '{}' is not connected ({why}). Click Connect to connect it again.",
+                    host.alias
+                ),
             ));
         }
         if snap.state == SshConnectionState::Connected {
@@ -539,21 +574,29 @@ impl SshManager {
 
         let raw = match self
             .executor
-            .run_command(&host, &remote::in_remote_dir(&host, clean_cmd), self.command_timeout, cancel_rx)
+            .run_command(
+                &host,
+                &remote::in_remote_dir(&host, clean_cmd),
+                self.command_timeout,
+                cancel_rx,
+            )
             .await
         {
             Ok(out) => out,
             Err(AppError::Cancelled(msg)) => {
-                return Err(if msg.contains("远端命令可能仍在运行") || msg.contains(SSH_REMOTE_STOPPED_MARKER)
-                    || msg.contains("may still be running")
-                {
-                    AppError::Cancelled(msg)
-                } else {
-                    AppError::Cancelled(format!(
-                        "{SSH_CANCELLED_REMOTE_NOTICE} [host: {}]",
-                        host.alias
-                    ))
-                });
+                return Err(
+                    if msg.contains("远端命令可能仍在运行")
+                        || msg.contains(SSH_REMOTE_STOPPED_MARKER)
+                        || msg.contains("may still be running")
+                    {
+                        AppError::Cancelled(msg)
+                    } else {
+                        AppError::Cancelled(format!(
+                            "{SSH_CANCELLED_REMOTE_NOTICE} [host: {}]",
+                            host.alias
+                        ))
+                    },
+                );
             }
             Err(err) => {
                 if snap.state == SshConnectionState::Connected {
@@ -691,7 +734,11 @@ mod tests {
         let probes = || calls.load(Ordering::SeqCst);
 
         // 0 configured hosts -> completely skips SSH probing.
-        assert!(mgr.probe_profiles_cached().await.expect("empty probe").is_empty());
+        assert!(mgr
+            .probe_profiles_cached()
+            .await
+            .expect("empty probe")
+            .is_empty());
         assert_eq!(probes(), 0);
 
         let host = SshHostConfig {
@@ -706,22 +753,48 @@ mod tests {
         assert_eq!(probes(), 1, "save_profile probes once for returned summary");
 
         // The hot path reuses that probe within the 30s TTL.
-        assert_eq!(mgr.probe_profiles_cached().await.expect("cached probe").len(), 1);
-        assert_eq!(mgr.probe_profiles_cached().await.expect("cached probe").len(), 1);
+        assert_eq!(
+            mgr.probe_profiles_cached()
+                .await
+                .expect("cached probe")
+                .len(),
+            1
+        );
+        assert_eq!(
+            mgr.probe_profiles_cached()
+                .await
+                .expect("cached probe")
+                .len(),
+            1
+        );
         assert_eq!(probes(), 1, "probes within 30s TTL must not re-probe");
 
         // Connecting changes the runtime connection state, so the next listing probes again.
         mgr.connect_profile("host-1", true).await.expect("connect");
-        let listed = mgr.probe_profiles_cached().await.expect("probe after connect");
+        let listed = mgr
+            .probe_profiles_cached()
+            .await
+            .expect("probe after connect");
         assert_eq!(probes(), 2);
         mgr.disconnect_profile("host-1").await.expect("disconnect");
-        let after = mgr.probe_profiles_cached().await.expect("probe after disconnect");
-        assert_eq!(probes(), 3, "an explicit disconnect drops the recorded probe");
+        let after = mgr
+            .probe_profiles_cached()
+            .await
+            .expect("probe after disconnect");
+        assert_eq!(
+            probes(),
+            3,
+            "an explicit disconnect drops the recorded probe"
+        );
         assert_eq!((listed.len(), after.len()), (1, 1));
 
         // Deleting the host empties the next listing with 0 probes.
         assert!(mgr.delete_profile("host-1").expect("delete host"));
-        assert!(mgr.probe_profiles_cached().await.expect("probe after delete").is_empty());
+        assert!(mgr
+            .probe_profiles_cached()
+            .await
+            .expect("probe after delete")
+            .is_empty());
         assert_eq!(probes(), 3);
     }
 
@@ -730,33 +803,68 @@ mod tests {
     async fn ssh_profile_store_writes_reach_the_next_probe_listing_without_invalidation() {
         let store: Arc<dyn Store> = Arc::new(SqliteStore::open_in_memory().expect("store"));
         let calls = Arc::new(AtomicUsize::new(0));
-        let driver: Arc<dyn SshDriver> = Arc::new(CountingSshDriver { check_calls: Arc::clone(&calls) });
+        let driver: Arc<dyn SshDriver> = Arc::new(CountingSshDriver {
+            check_calls: Arc::clone(&calls),
+        });
         let mgr = SshManager::new(Arc::clone(&store), driver);
-        assert!(mgr.probe_profiles_cached().await.expect("empty listing").is_empty());
+        assert!(mgr
+            .probe_profiles_cached()
+            .await
+            .expect("empty listing")
+            .is_empty());
 
         let mut host = SshHostConfig {
-            id: "host-1".into(), alias: "staging-box".into(), label: "Staging".into(),
-            read_only_mode: true, updated_at: String::new(), remote_dir: None,
+            id: "host-1".into(),
+            alias: "staging-box".into(),
+            label: "Staging".into(),
+            read_only_mode: true,
+            updated_at: String::new(),
+            remote_dir: None,
         };
         store.save_ssh_profile(&host).expect("store save");
-        let listed = mgr.probe_profiles_cached().await.expect("listing after save");
-        assert_eq!(listed.len(), 1, "a saved profile must appear in the next probe listing");
+        let listed = mgr
+            .probe_profiles_cached()
+            .await
+            .expect("listing after save");
+        assert_eq!(
+            listed.len(),
+            1,
+            "a saved profile must appear in the next probe listing"
+        );
         assert_eq!(calls.load(Ordering::SeqCst), 1);
 
         host.label = "Staging (renamed)".into();
         store.save_ssh_profile(&host).expect("store rename");
-        let listed = mgr.probe_profiles_cached().await.expect("listing after rename");
+        let listed = mgr
+            .probe_profiles_cached()
+            .await
+            .expect("listing after rename");
         assert_eq!(listed[0].label, "Staging (renamed)");
-        assert_eq!(calls.load(Ordering::SeqCst), 1, "a label change reuses the alias's fresh probe");
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            1,
+            "a label change reuses the alias's fresh probe"
+        );
 
         host.alias = "prod-box".into();
         store.save_ssh_profile(&host).expect("store alias change");
-        let listed = mgr.probe_profiles_cached().await.expect("listing after alias change");
+        let listed = mgr
+            .probe_profiles_cached()
+            .await
+            .expect("listing after alias change");
         assert_eq!(listed[0].alias, "prod-box");
-        assert_eq!(calls.load(Ordering::SeqCst), 2, "a new alias is probed again");
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            2,
+            "a new alias is probed again"
+        );
 
         assert!(store.delete_ssh_profile("host-1").expect("store delete"));
-        assert!(mgr.probe_profiles_cached().await.expect("listing after delete").is_empty());
+        assert!(mgr
+            .probe_profiles_cached()
+            .await
+            .expect("listing after delete")
+            .is_empty());
         assert_eq!(calls.load(Ordering::SeqCst), 2);
     }
 
@@ -779,8 +887,11 @@ mod tests {
         async fn connect(&self, _host: &SshHostConfig) -> AppResult<SshHostState> {
             let prev = self.connect_failures_remaining.load(Ordering::SeqCst);
             if prev > 0 {
-                self.connect_failures_remaining.fetch_sub(1, Ordering::SeqCst);
-                return Err(AppError::Ssh("simulated transient network drop".to_string()));
+                self.connect_failures_remaining
+                    .fetch_sub(1, Ordering::SeqCst);
+                return Err(AppError::Ssh(
+                    "simulated transient network drop".to_string(),
+                ));
             }
             self.master_alive.store(true, Ordering::SeqCst);
             Ok(SshHostState::Connected)
@@ -871,7 +982,10 @@ mod tests {
             remote_dir: None,
         };
         mgr.save_profile(&host).await.expect("save");
-        let connected = mgr.connect_profile("r12-host", true).await.expect("connect");
+        let connected = mgr
+            .connect_profile("r12-host", true)
+            .await
+            .expect("connect");
         assert_eq!(connected.state, SshHostState::Connected);
 
         let with_fwd = mgr
@@ -945,7 +1059,10 @@ mod tests {
             if summary.state == SshHostState::Connected {
                 break;
             }
-            assert!(Instant::now() < mid_deadline, "mid-command reconnect timed out");
+            assert!(
+                Instant::now() < mid_deadline,
+                "mid-command reconnect timed out"
+            );
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         assert_eq!(forwards_log.lock().expect("lock").len(), 3);
@@ -971,12 +1088,19 @@ mod tests {
         );
         // Simulate previously connected state, then dead master detected on probe.
         mgr_fail.runtime.mark_connected("r12-host");
-        let _ = mgr_fail.get_profile("r12-host").await.expect("trigger reconnect");
+        let _ = mgr_fail
+            .get_profile("r12-host")
+            .await
+            .expect("trigger reconnect");
         let fail_deadline = Instant::now() + Duration::from_secs(2);
         loop {
             let summary = mgr_fail.get_profile("r12-host").await.expect("poll");
             if summary.state == SshHostState::Failed {
-                assert!(summary.last_error.as_deref().unwrap_or("").contains("Connect"));
+                assert!(summary
+                    .last_error
+                    .as_deref()
+                    .unwrap_or("")
+                    .contains("Connect"));
                 break;
             }
             assert!(

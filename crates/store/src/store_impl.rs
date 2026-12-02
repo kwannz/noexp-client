@@ -1,7 +1,7 @@
 use kernel::{
     AppResult, Attachment, CompactionSegment, Conversation, ConversationTreeView, GlobalConfig,
-    MessageNode, MessageRole, ModelCalibration, StoredOutput, RunTraceEvent, Skill,
-    SshHostConfig, Store, TokenBudget, TokenUsage,
+    MessageNode, MessageRole, ModelCalibration, RunTraceEvent, Skill, SshHostConfig, Store,
+    StoredOutput, TokenBudget, TokenUsage,
 };
 
 use crate::sqlite::SqliteStore;
@@ -98,7 +98,13 @@ impl Store for SqliteStore {
         self.replace_group_bots(conversation_id, bots)
     }
 
-    fn add_bot_reply(&self, conversation_id: &str, parent_id: &str, bot: &kernel::GroupBot, content: String) -> AppResult<MessageNode> {
+    fn add_bot_reply(
+        &self,
+        conversation_id: &str,
+        parent_id: &str,
+        bot: &kernel::GroupBot,
+        content: String,
+    ) -> AppResult<MessageNode> {
         self.insert_bot_reply(conversation_id, parent_id, bot, content)
     }
 
@@ -131,7 +137,11 @@ impl Store for SqliteStore {
         from_message_id: Option<&str>,
         live_messages: &dyn Fn() -> Vec<kernel::StreamingMessageSnapshot>,
     ) -> AppResult<Conversation> {
-        TreeEngine::new(self.clone()).fork_conversation(conversation_id, from_message_id, live_messages)
+        TreeEngine::new(self.clone()).fork_conversation(
+            conversation_id,
+            from_message_id,
+            live_messages,
+        )
     }
 
     fn get_token_budget(&self, conversation_id: &str) -> AppResult<TokenBudget> {
@@ -226,12 +236,7 @@ impl Store for SqliteStore {
         )
     }
 
-    fn update_run_tool_state(
-        &self,
-        run_id: &str,
-        tool_name: &str,
-        status: &str,
-    ) -> AppResult<()> {
+    fn update_run_tool_state(&self, run_id: &str, tool_name: &str, status: &str) -> AppResult<()> {
         SqliteStore::update_run_tool_state(self, run_id, tool_name, status)
     }
 
@@ -283,7 +288,13 @@ impl Store for SqliteStore {
         state: Option<kernel::BrowserControlState>,
         space_id: Option<Option<&str>>,
     ) -> AppResult<Conversation> {
-        SqliteStore::update_conversation_browser_state(self, conversation_id, profile_id, state, space_id)
+        SqliteStore::update_conversation_browser_state(
+            self,
+            conversation_id,
+            profile_id,
+            state,
+            space_id,
+        )
     }
 
     fn list_plugins(&self) -> AppResult<Vec<kernel::PluginRecord>> {
@@ -295,7 +306,10 @@ impl Store for SqliteStore {
     fn list_user_guard_rules(&self) -> AppResult<Vec<kernel::UserGuardRule>> {
         SqliteStore::list_user_guard_rules(self)
     }
-    fn save_user_guard_rule(&self, rule: &kernel::UserGuardRule) -> AppResult<kernel::UserGuardRule> {
+    fn save_user_guard_rule(
+        &self,
+        rule: &kernel::UserGuardRule,
+    ) -> AppResult<kernel::UserGuardRule> {
         SqliteStore::save_user_guard_rule(self, rule)
     }
     fn delete_user_guard_rule(&self, rule_id: &str) -> AppResult<bool> {
@@ -320,7 +334,10 @@ impl Store for SqliteStore {
     fn list_custom_roles(&self) -> AppResult<Vec<kernel::CustomRoleConfig>> {
         SqliteStore::list_custom_roles(self)
     }
-    fn save_custom_role(&self, role: &kernel::CustomRoleConfig) -> AppResult<kernel::CustomRoleConfig> {
+    fn save_custom_role(
+        &self,
+        role: &kernel::CustomRoleConfig,
+    ) -> AppResult<kernel::CustomRoleConfig> {
         SqliteStore::save_custom_role(self, role)
     }
     fn record_telemetry_metric(
@@ -367,10 +384,16 @@ impl Store for SqliteStore {
     fn save_git_checkpoint(&self, cp: &kernel::GitCheckpoint) -> AppResult<kernel::GitCheckpoint> {
         SqliteStore::save_git_checkpoint(self, cp)
     }
-    fn get_workflow_state(&self, conversation_id: &str) -> AppResult<Option<kernel::WorkflowState>> {
+    fn get_workflow_state(
+        &self,
+        conversation_id: &str,
+    ) -> AppResult<Option<kernel::WorkflowState>> {
         SqliteStore::get_workflow_state(self, conversation_id)
     }
-    fn save_workflow_state(&self, state: &kernel::WorkflowState) -> AppResult<kernel::WorkflowState> {
+    fn save_workflow_state(
+        &self,
+        state: &kernel::WorkflowState,
+    ) -> AppResult<kernel::WorkflowState> {
         SqliteStore::save_workflow_state(self, state)
     }
     fn save_terminal_history(
@@ -418,7 +441,12 @@ impl Store for SqliteStore {
     ) -> AppResult<Option<kernel::QueuedMessage>> {
         SqliteStore::claim_queued_message(self, conversation_id, dispatched_run_id, message_id)
     }
-    fn confirm_run_inputs(&self, run_id: &str, assistant_message_id: &str, queued_ids: &[String]) -> AppResult<bool> {
+    fn confirm_run_inputs(
+        &self,
+        run_id: &str,
+        assistant_message_id: &str,
+        queued_ids: &[String],
+    ) -> AppResult<bool> {
         SqliteStore::confirm_run_inputs(self, run_id, assistant_message_id, queued_ids)
     }
     fn set_message_queue_paused(

@@ -134,14 +134,7 @@ const FILE_EDIT_VERBS_ZH: &[&str] = &[
 ];
 
 const FILE_EDIT_VERBS_EN: &[&str] = &[
-    "modified",
-    "updated",
-    "edited",
-    "wrote",
-    "written",
-    "patched",
-    "created",
-    "fixed",
+    "modified", "updated", "edited", "wrote", "written", "patched", "created", "fixed",
 ];
 
 const FILE_EDIT_NEGATIONS: &[&str] = &[
@@ -382,7 +375,8 @@ fn contains_ascii_word(haystack_lower: &str, word: &str) -> bool {
     for i in 0..=(bytes.len() - wb.len()) {
         if &bytes[i..i + wb.len()] == wb {
             let left_ok = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
-            let right_ok = i + wb.len() == bytes.len() || !bytes[i + wb.len()].is_ascii_alphanumeric();
+            let right_ok =
+                i + wb.len() == bytes.len() || !bytes[i + wb.len()].is_ascii_alphanumeric();
             if left_ok && right_ok {
                 return true;
             }
@@ -442,8 +436,13 @@ mod tests {
 
     #[test]
     fn backtick_extractor_and_file_detector_ignore_urls_and_commands() {
-        let spans = extract_backtick_spans("Updated `src/app.ts` and ran `cargo test` at `https://example.com/a.rs`.");
-        assert_eq!(spans, vec!["src/app.ts", "cargo test", "https://example.com/a.rs"]);
+        let spans = extract_backtick_spans(
+            "Updated `src/app.ts` and ran `cargo test` at `https://example.com/a.rs`.",
+        );
+        assert_eq!(
+            spans,
+            vec!["src/app.ts", "cargo test", "https://example.com/a.rs"]
+        );
         assert!(looks_like_file_path("src/app.ts"));
         assert!(!looks_like_file_path("cargo test"));
         assert!(!looks_like_file_path("https://example.com/a.rs"));

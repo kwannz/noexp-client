@@ -1,11 +1,11 @@
 use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 
-use kernel::{estimate_message_tokens, message_token_count, AppError, AppResult};
-use kernel::{Attachment, MessageNode, MessageRole, TokenUsage};
 use crate::message_tree::{load_branches, touch_conversation, write_branches};
 use crate::sqlite::SqliteStore;
 use crate::DbResultExt;
+use kernel::{estimate_message_tokens, message_token_count, AppError, AppResult};
+use kernel::{Attachment, MessageNode, MessageRole, TokenUsage};
 
 impl SqliteStore {
     pub fn insert_message_node(&self, node: &MessageNode) -> AppResult<MessageNode> {
@@ -39,7 +39,8 @@ impl SqliteStore {
                 params![message_id],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
-            .optional().db()?;
+            .optional()
+            .db()?;
         let (conv_id, attachments_json) = existing
             .ok_or_else(|| AppError::NotFound(format!("Message not found: {message_id}")))?;
         let attachments: Vec<Attachment> = serde_json::from_str(&attachments_json)?;
@@ -74,7 +75,8 @@ impl SqliteStore {
                 i64::from(computed_token_count),
                 message_id
             ],
-        ).db()?;
+        )
+        .db()?;
         touch_conversation(&tx, &conv_id, &now)?;
         tx.commit().db()?;
         drop(conn);
@@ -89,10 +91,12 @@ impl SqliteStore {
     ) -> AppResult<MessageNode> {
         let duration_i64 = duration_ms.map(|d| d as i64);
         let conn = self.lock_conn()?;
-        let affected = conn.execute(
-            "UPDATE message_nodes SET reasoning_duration_ms = ?1 WHERE id = ?2",
-            params![duration_i64, message_id],
-        ).db()?;
+        let affected = conn
+            .execute(
+                "UPDATE message_nodes SET reasoning_duration_ms = ?1 WHERE id = ?2",
+                params![duration_i64, message_id],
+            )
+            .db()?;
         drop(conn);
         if affected == 0 {
             return Err(AppError::NotFound(format!(
@@ -300,7 +304,8 @@ impl SqliteStore {
                 params![message_id],
                 |row| row.get(0),
             )
-            .optional().db()?;
+            .optional()
+            .db()?;
         let existing_conv = existing_conv
             .ok_or_else(|| AppError::NotFound(format!("Message not found: {message_id}")))?;
         if existing_conv != conversation_id {
@@ -313,7 +318,8 @@ impl SqliteStore {
         tx.execute(
             "UPDATE message_nodes SET muted_from_context = ?1 WHERE id = ?2",
             params![if muted { 1_i64 } else { 0_i64 }, message_id],
-        ).db()?;
+        )
+        .db()?;
         touch_conversation(&tx, conversation_id, &now)?;
         tx.commit().db()?;
         drop(conn);
@@ -392,14 +398,18 @@ fn raw_message_to_node(raw: RawMessageRow) -> AppResult<MessageNode> {
     Ok(node)
 }
 
-pub(crate) fn insert_message_node(tx: &Transaction<'_>, node: &MessageNode) -> AppResult<MessageNode> {
+pub(crate) fn insert_message_node(
+    tx: &Transaction<'_>,
+    node: &MessageNode,
+) -> AppResult<MessageNode> {
     let existing_root: Option<Option<String>> = tx
         .query_row(
             "SELECT root_message_id FROM conversations WHERE id = ?1",
             params![node.conversation_id],
             |row| row.get(0),
         )
-        .optional().db()?;
+        .optional()
+        .db()?;
     let existing_root = existing_root.ok_or_else(|| {
         AppError::NotFound(format!("Conversation not found: {}", node.conversation_id))
     })?;
@@ -430,20 +440,24 @@ pub(crate) fn insert_message_node(tx: &Transaction<'_>, node: &MessageNode) -> A
             node.content,
             node.reasoning,
             duration_i64,
-            if node.muted_from_context { 1_i64 } else { 0_i64 },
+            if node.muted_from_context {
+                1_i64
+            } else {
+                0_i64
+            },
             i64::from(computed_token_count),
             attachments_json,
             token_usage_json,
             node.created_at,
             node.bot_id,
         ],
-    ).db()?;
+    )
+    .db()?;
 
     let now = Utc::now().to_rfc3339();
     if let Some(parent_id) = &node.parent_id {
-        let mut branches = load_branches(tx, parent_id)?.ok_or_else(|| {
-            AppError::NotFound(format!("Parent message not found: {parent_id}"))
-        })?;
+        let mut branches = load_branches(tx, parent_id)?
+            .ok_or_else(|| AppError::NotFound(format!("Parent message not found: {parent_id}")))?;
 
         if branches.conversation_id != node.conversation_id {
             return Err(AppError::InvalidInput(
@@ -460,7 +474,8 @@ pub(crate) fn insert_message_node(tx: &Transaction<'_>, node: &MessageNode) -> A
              SET root_message_id = ?1, updated_at = ?2
              WHERE id = ?3",
             params![node.id, now, node.conversation_id],
-        ).db()?;
+        )
+        .db()?;
     } else {
         touch_conversation(tx, &node.conversation_id, &now)?;
     }
@@ -470,7 +485,10 @@ pub(crate) fn insert_message_node(tx: &Transaction<'_>, node: &MessageNode) -> A
     Ok(persisted)
 }
 
-pub(crate) fn read_conversation_nodes(conn: &Connection, conversation_id: &str) -> AppResult<Vec<MessageNode>> {
+pub(crate) fn read_conversation_nodes(
+    conn: &Connection,
+    conversation_id: &str,
+) -> AppResult<Vec<MessageNode>> {
     let mut stmt = conn.prepare(
         "SELECT id, conversation_id, parent_id, children_ids_json, active_child_id,
                 role, model, content, reasoning, reasoning_duration_ms,
@@ -479,7 +497,9 @@ pub(crate) fn read_conversation_nodes(conn: &Connection, conversation_id: &str) 
          WHERE conversation_id = ?1
          ORDER BY created_at ASC, rowid ASC",
     ).db()?;
-    let rows = stmt.query_map(params![conversation_id], row_to_raw_message).db()?;
+    let rows = stmt
+        .query_map(params![conversation_id], row_to_raw_message)
+        .db()?;
     let mut nodes = Vec::new();
     for row in rows {
         nodes.push(raw_message_to_node(row.db()?)?);

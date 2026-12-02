@@ -61,7 +61,8 @@ impl EventSink for SequencingSink {
             | RunEvent::BackgroundTaskUpdated(_)
             | RunEvent::TerminalStreamChunk(_)
             | RunEvent::QueueUpdated(_)
-            | RunEvent::ConversationWorkspaceCreated(_) | RunEvent::ComputerControl(_)
+            | RunEvent::ConversationWorkspaceCreated(_)
+            | RunEvent::ComputerControl(_)
             | RunEvent::GroupRound(_)
             | RunEvent::ConversationTitleUpdated(_) => {}
         }
@@ -121,7 +122,8 @@ impl PendingStreamEvent {
                 | RunEvent::BackgroundTaskUpdated(_)
                 | RunEvent::QueueUpdated(_)
                 | RunEvent::UsageUpdate(_)
-                | RunEvent::ConversationWorkspaceCreated(_) | RunEvent::ComputerControl(_)
+                | RunEvent::ConversationWorkspaceCreated(_)
+                | RunEvent::ComputerControl(_)
                 | RunEvent::GroupRound(_)
                 | RunEvent::ConversationTitleUpdated(_) => false,
             },
@@ -149,7 +151,8 @@ impl PendingStreamEvent {
                 | RunEvent::BackgroundTaskUpdated(_)
                 | RunEvent::QueueUpdated(_)
                 | RunEvent::UsageUpdate(_)
-                | RunEvent::ConversationWorkspaceCreated(_) | RunEvent::ComputerControl(_)
+                | RunEvent::ConversationWorkspaceCreated(_)
+                | RunEvent::ComputerControl(_)
                 | RunEvent::GroupRound(_)
                 | RunEvent::ConversationTitleUpdated(_) => false,
             },
@@ -177,7 +180,8 @@ impl PendingStreamEvent {
                 | RunEvent::BackgroundTaskUpdated(_)
                 | RunEvent::QueueUpdated(_)
                 | RunEvent::UsageUpdate(_)
-                | RunEvent::ConversationWorkspaceCreated(_) | RunEvent::ComputerControl(_)
+                | RunEvent::ConversationWorkspaceCreated(_)
+                | RunEvent::ComputerControl(_)
                 | RunEvent::GroupRound(_)
                 | RunEvent::ConversationTitleUpdated(_) => false,
             },
@@ -343,7 +347,8 @@ impl CoalescingEventSink {
             | RunEvent::BackgroundTaskUpdated(_)
             | RunEvent::QueueUpdated(_)
             | RunEvent::UsageUpdate(_)
-            | RunEvent::ConversationWorkspaceCreated(_) | RunEvent::ComputerControl(_)
+            | RunEvent::ConversationWorkspaceCreated(_)
+            | RunEvent::ComputerControl(_)
             | RunEvent::GroupRound(_)
             | RunEvent::ConversationTitleUpdated(_)) => Err(other),
         }
@@ -501,7 +506,9 @@ mod tests {
             "500 rapid deltas should coalesce dramatically, got {} events",
             events.len()
         );
-        assert!(matches!(events.last(), Some(RunEvent::Phase(p)) if p.phase == RunPhase::Completed));
+        assert!(
+            matches!(events.last(), Some(RunEvent::Phase(p)) if p.phase == RunPhase::Completed)
+        );
 
         let combined: String = events
             .iter()

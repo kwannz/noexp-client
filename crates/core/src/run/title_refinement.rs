@@ -12,10 +12,7 @@ use std::time::Duration;
 
 use tokio::sync::watch;
 
-use kernel::{
-    AppResult,
-    ConversationTitleUpdatedPayload, EventSink, ModelStreamRequest, RunEvent,
-};
+use kernel::{AppResult, ConversationTitleUpdatedPayload, EventSink, ModelStreamRequest, RunEvent};
 
 use crate::prompt::text_gen::{
     build_conversation_title_prompt, decode_conversation_title_output, format_title_context,
@@ -48,7 +45,10 @@ impl RunEngine {
         let engine = self.clone();
         let conv_id = conversation_id.to_string();
         handle.spawn(async move {
-            match engine.refine_conversation_title_once(&conv_id, sink.as_ref()).await {
+            match engine
+                .refine_conversation_title_once(&conv_id, sink.as_ref())
+                .await
+            {
                 Ok(Some(output)) => {
                     tracing::info!(
                         code = "RUN-047",
@@ -76,8 +76,7 @@ impl RunEngine {
         sink: &dyn EventSink,
     ) -> AppResult<Option<ConversationTitleOutput>> {
         let config = self.store.get_config()?;
-        if config.api_key.trim().is_empty()
-        {
+        if config.api_key.trim().is_empty() {
             return Ok(None);
         }
         let conv = self.store.get_conversation(conversation_id)?;

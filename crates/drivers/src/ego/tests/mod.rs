@@ -110,7 +110,11 @@ mod ego_unit_tests {
             .await
             .expect_err("should fail cleanly");
 
-        assert_eq!((err.code(), err.class()), ("BRW-001", kernel::ErrorClass::UserFixable), "{err}");
+        assert_eq!(
+            (err.code(), err.class()),
+            ("BRW-001", kernel::ErrorClass::UserFixable),
+            "{err}"
+        );
 
         // Space status must be restored back to Idle after a failed execution.
         let spaces = driver.list_spaces().await.expect("list spaces");
@@ -180,7 +184,10 @@ mod ego_unit_tests {
         assert!(listed[0].last_snapshot_summary.is_none());
 
         // Release space should invoke task.finish({ keep: [] }) for numeric taskSpaceId 42.
-        assert!(driver.release_space(&space.space_id).await.expect("release"));
+        assert!(driver
+            .release_space(&space.space_id)
+            .await
+            .expect("release"));
 
         let log_contents = fs::read_to_string(&log_file).expect("read log");
         assert!(log_contents.contains("--ego-server-name=noexp-test nodejs"));
@@ -430,7 +437,10 @@ printf '%s\n' '__NOEXP_EGO_RESULT__:{{"taskSpaceId":88,"pageLabel":"p1","url":"h
         // 1. Version probe caches version
         let ver = driver.health_check().await.expect("version probe");
         assert!(ver.contains("0.6.3"));
-        assert_eq!(driver.cached_version().await.as_deref(), Some("ego-browser 0.6.3"));
+        assert_eq!(
+            driver.cached_version().await.as_deref(),
+            Some("ego-browser 0.6.3")
+        );
 
         // 2. list_profiles returns profiles
         let profiles = driver.list_profiles().await.expect("list profiles");
@@ -480,11 +490,15 @@ printf '%s\n' '__NOEXP_EGO_RESULT__:{{"taskSpaceId":88,"pageLabel":"p1","url":"h
         let handed_off_err = driver
             .execute_compound_actions(
                 &space.space_id,
-                &[BrowserAction::Snapshot { max_chars: Some(200) }],
+                &[BrowserAction::Snapshot {
+                    max_chars: Some(200),
+                }],
                 false,
             )
             .await
-            .expect_err("HandedOff space must reject compound actions until explicit take_over_space");
+            .expect_err(
+                "HandedOff space must reject compound actions until explicit take_over_space",
+            );
         assert_eq!(handed_off_err.code(), "BRW-031");
         let log_after_blocked = fs::read_to_string(&log_file).expect("read log");
         assert!(
@@ -496,7 +510,9 @@ printf '%s\n' '__NOEXP_EGO_RESULT__:{{"taskSpaceId":88,"pageLabel":"p1","url":"h
             "noexp-test",
             None,
             "p1",
-            &[BrowserAction::Snapshot { max_chars: Some(200) }],
+            &[BrowserAction::Snapshot {
+                max_chars: Some(200),
+            }],
             false,
             false,
             5_000,

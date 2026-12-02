@@ -117,7 +117,9 @@ impl SqliteStore {
         let saved_tokens = if segment.saved_tokens > 0 {
             segment.saved_tokens
         } else {
-            segment.original_tokens.saturating_sub(segment.compacted_tokens)
+            segment
+                .original_tokens
+                .saturating_sub(segment.compacted_tokens)
         };
         let saved = CompactionSegment {
             id,
@@ -171,7 +173,11 @@ impl SqliteStore {
                 "UPDATE compaction_segments
                  SET restored = ?1
                  WHERE id = ?2 AND conversation_id = ?3",
-                params![if restored { 1_i64 } else { 0_i64 }, segment_id, conversation_id],
+                params![
+                    if restored { 1_i64 } else { 0_i64 },
+                    segment_id,
+                    conversation_id
+                ],
             )
             .db()?;
         if affected == 0 {

@@ -8,5 +8,6 @@ mod tests;
 pub use ego_lite::{EgoLiteConfig, EgoLiteDriver, DEFAULT_SCRIPT_TIMEOUT_MS};
 pub use kernel::BrowserDriver;
 pub use script::{
-    clean_and_truncate_snapshot, summarize_snapshot, DEFAULT_MAX_SNAPSHOT_CHARS, TAB_URL_STEP_LOG_PREFIX,
+    clean_and_truncate_snapshot, summarize_snapshot, DEFAULT_MAX_SNAPSHOT_CHARS,
+    TAB_URL_STEP_LOG_PREFIX,
 };

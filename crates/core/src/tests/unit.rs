@@ -5,23 +5,29 @@ use tokio::io::AsyncWriteExt;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
-use kernel::AppError;
-use kernel::{EventSink, RunEvent};
-use crate::run::LoopGuard;
-use kernel::ToolCallRequest;
-use crate::run::protocol_helpers::response_input;
-use crate::tools::spec::{active_tool_specs_with_flags, response_tools, ActiveToolFlags};
-use crate::run::PreparedRun;
 use super::{accept_generation, setup_runner_with_gateway};
-use kernel::{Attachment, RunPhase, RetryMessageRequest, SendMessageRequest, Store};
 use crate::prompt::{CompiledMessage, CompiledPrompt};
+use crate::run::protocol_helpers::response_input;
+use crate::run::LoopGuard;
+use crate::run::PreparedRun;
+use crate::tools::spec::{active_tool_specs_with_flags, response_tools, ActiveToolFlags};
+use kernel::AppError;
+use kernel::ToolCallRequest;
+use kernel::{Attachment, RetryMessageRequest, RunPhase, SendMessageRequest, Store};
+use kernel::{EventSink, RunEvent};
 
 #[test]
 fn loop_guard_breaks_on_max_steps_and_duplicate_signatures() {
     let mut guard_steps = LoopGuard::new(3, 5);
-    assert!(guard_steps.record_step("ssh_exec", r#"{"command":"uptime"}"#).is_ok());
-    assert!(guard_steps.record_step("ssh_exec", r#"{"command":"df -h"}"#).is_ok());
-    assert!(guard_steps.record_step("ssh_exec", r#"{"command":"free -m"}"#).is_ok());
+    assert!(guard_steps
+        .record_step("ssh_exec", r#"{"command":"uptime"}"#)
+        .is_ok());
+    assert!(guard_steps
+        .record_step("ssh_exec", r#"{"command":"df -h"}"#)
+        .is_ok());
+    assert!(guard_steps
+        .record_step("ssh_exec", r#"{"command":"free -m"}"#)
+        .is_ok());
     let err = guard_steps
         .record_step("ssh_exec", r#"{"command":"ps aux"}"#)
         .expect_err("step 4 should break loop");
@@ -43,10 +49,13 @@ fn loop_guard_breaks_on_max_steps_and_duplicate_signatures() {
 
 #[test]
 fn spawn_outside_tokio_runtime_returns_internal_error_without_panicking() {
-    let (_temp, store, runner) =
-        setup_runner_with_gateway(([127,0,0,1],1).into(), 1, 10.0);
+    let (_temp, store, runner) = setup_runner_with_gateway(([127, 0, 0, 1], 1).into(), 1, 10.0);
     let conv = store
-        .create_conversation(Some("Sync Guard".to_string()), Some(kernel::DEFAULT_MODEL_ID.into()), None)
+        .create_conversation(
+            Some("Sync Guard".to_string()),
+            Some(kernel::DEFAULT_MODEL_ID.into()),
+            None,
+        )
         .expect("conv");
     let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
 
@@ -61,7 +70,9 @@ fn spawn_outside_tokio_runtime_returns_internal_error_without_panicking() {
                 attachments: vec![],
                 enable_thinking: false,
                 enable_browser: false,
-                reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
+                reasoning_effort: None,
+                direct_delegations: Vec::new(),
+                preload_skills: Vec::new(),
             },
             Arc::clone(&sink),
         )
@@ -106,7 +117,16 @@ fn multimodal_prompt_serializes_native_responses_image_and_text() {
     let input = response_input(&CompiledPrompt {
         system_prompt: "Describe an image".into(),
         messages: vec![msg],
-        budget: calculate_token_budget_with_extras("Describe an image", "", None, None, &[], 128_000, 0, 0),
+        budget: calculate_token_budget_with_extras(
+            "Describe an image",
+            "",
+            None,
+            None,
+            &[],
+            128_000,
+            0,
+            0,
+        ),
     });
     let parts = input[0]["content"].as_array().expect("multimodal message");
     assert_eq!(parts.len(), 2);
@@ -116,19 +136,24 @@ fn multimodal_prompt_serializes_native_responses_image_and_text() {
     assert_eq!(parts[1]["image_url"], "data:image/png;base64,iVBORw0KGgo=");
 }
 
-
 #[tokio::test]
 async fn browser_tool_declarations_and_execution_reject_eval_js() {
     let tools = response_tools(&active_tool_specs_with_flags(ActiveToolFlags {
         enable_browser: true,
         ..Default::default()
     }));
-    let browser = tools.iter().find(|tool| tool["name"] == "ego_browser_run").expect("browser tool");
+    let browser = tools
+        .iter()
+        .find(|tool| tool["name"] == "ego_browser_run")
+        .expect("browser tool");
     assert!(!browser["parameters"].to_string().contains("eval_js"));
-    let (_temp, store, runner) =
-        setup_runner_with_gateway(([127,0,0,1],1).into(), 0, 10.0);
+    let (_temp, store, runner) = setup_runner_with_gateway(([127, 0, 0, 1], 1).into(), 0, 10.0);
     let conv = store
-        .create_conversation(Some("S-03 Test".to_string()), Some(kernel::DEFAULT_MODEL_ID.into()), None)
+        .create_conversation(
+            Some("S-03 Test".to_string()),
+            Some(kernel::DEFAULT_MODEL_ID.into()),
+            None,
+        )
         .expect("conv");
     let (cancel_tx, cancel_rx) = watch::channel(false);
     let _keep_tx = cancel_tx;
@@ -199,10 +224,13 @@ async fn browser_tool_declarations_and_execution_reject_eval_js() {
 #[tokio::test]
 async fn early_return_error_paths_always_emit_terminal_error_and_failed_phase() {
     // Case 1: Pre-compile DB failure (`get_tree_view` fails after prepare because conversation was deleted).
-    let (_temp, store, runner) =
-        setup_runner_with_gateway(([127,0,0,1],1).into(), 0, 10.0);
+    let (_temp, store, runner) = setup_runner_with_gateway(([127, 0, 0, 1], 1).into(), 0, 10.0);
     let conv = store
-        .create_conversation(Some("R-01 Pre-Compile".to_string()), Some(kernel::DEFAULT_MODEL_ID.into()), None)
+        .create_conversation(
+            Some("R-01 Pre-Compile".to_string()),
+            Some(kernel::DEFAULT_MODEL_ID.into()),
+            None,
+        )
         .expect("conv");
     let (_started, prepared) = runner
         .prepare_send_message(&SendMessageRequest {
@@ -214,7 +242,9 @@ async fn early_return_error_paths_always_emit_terminal_error_and_failed_phase() 
             attachments: Vec::new(),
             enable_thinking: false,
             enable_browser: false,
-            reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
+            reasoning_effort: None,
+            direct_delegations: Vec::new(),
+            preload_skills: Vec::new(),
         })
         .expect("prepare");
     store.delete_conversation(&conv.id).expect("delete conv");
@@ -259,10 +289,13 @@ async fn early_return_error_paths_always_emit_terminal_error_and_failed_phase() 
     // Case 2: `finalize_completed` failure when conversation is deleted mid-stream.
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().expect("addr");
-    let (_temp, store2, runner2) =
-        setup_runner_with_gateway(addr, 0, 10.0);
+    let (_temp, store2, runner2) = setup_runner_with_gateway(addr, 0, 10.0);
     let conv2 = store2
-        .create_conversation(Some("R-01 Finalize".to_string()), Some(kernel::DEFAULT_MODEL_ID.into()), None)
+        .create_conversation(
+            Some("R-01 Finalize".to_string()),
+            Some(kernel::DEFAULT_MODEL_ID.into()),
+            None,
+        )
         .expect("conv2");
     let (_started2, prepared2) = runner2
         .prepare_send_message(&SendMessageRequest {
@@ -274,7 +307,9 @@ async fn early_return_error_paths_always_emit_terminal_error_and_failed_phase() 
             attachments: Vec::new(),
             enable_thinking: false,
             enable_browser: false,
-            reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
+            reasoning_effort: None,
+            direct_delegations: Vec::new(),
+            preload_skills: Vec::new(),
         })
         .expect("prepare2");
 
@@ -329,14 +364,17 @@ async fn early_return_error_paths_always_emit_terminal_error_and_failed_phase() 
     );
 
     // Case 3: Already-handled error (empty API key) must not duplicate terminal events.
-    let (_temp, store3, runner3) =
-        setup_runner_with_gateway(([127,0,0,1],1).into(), 0, 10.0);
+    let (_temp, store3, runner3) = setup_runner_with_gateway(([127, 0, 0, 1], 1).into(), 0, 10.0);
     let mut cfg3 = store3.get_config().expect("cfg3");
     cfg3.api_key = String::new();
     cfg3.has_api_key = false;
     store3.save_config(&cfg3).expect("save cfg3");
     let conv3 = store3
-        .create_conversation(Some("R-01 NoDup".to_string()), Some(kernel::DEFAULT_MODEL_ID.into()), None)
+        .create_conversation(
+            Some("R-01 NoDup".to_string()),
+            Some(kernel::DEFAULT_MODEL_ID.into()),
+            None,
+        )
         .expect("conv3");
     let (_started3, prepared3) = runner3
         .prepare_send_message(&SendMessageRequest {
@@ -348,7 +386,9 @@ async fn early_return_error_paths_always_emit_terminal_error_and_failed_phase() 
             attachments: Vec::new(),
             enable_thinking: false,
             enable_browser: false,
-            reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
+            reasoning_effort: None,
+            direct_delegations: Vec::new(),
+            preload_skills: Vec::new(),
         })
         .expect("prepare3");
     let events3 = Arc::new(Mutex::new(Vec::<RunEvent>::new()));
@@ -381,14 +421,17 @@ async fn early_return_error_paths_always_emit_terminal_error_and_failed_phase() 
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn spawn_send_message_defers_fast_fail_terminal_events_past_return() {
-    let (_temp, store, runner) =
-        setup_runner_with_gateway(([127,0,0,1],1).into(), 0, 10.0);
+    let (_temp, store, runner) = setup_runner_with_gateway(([127, 0, 0, 1], 1).into(), 0, 10.0);
     let mut cfg = store.get_config().expect("cfg");
     cfg.api_key = String::new();
     cfg.has_api_key = false;
     store.save_config(&cfg).expect("save empty api_key");
     let conv = store
-        .create_conversation(Some("R-01 Spawn Defer".to_string()), Some(kernel::DEFAULT_MODEL_ID.into()), None)
+        .create_conversation(
+            Some("R-01 Spawn Defer".to_string()),
+            Some(kernel::DEFAULT_MODEL_ID.into()),
+            None,
+        )
         .expect("conv");
 
     let events = Arc::new(Mutex::new(Vec::<RunEvent>::new()));
@@ -396,8 +439,7 @@ async fn spawn_send_message_defers_fast_fail_terminal_events_past_return() {
     let events_clone = Arc::clone(&events);
     let notify_clone = Arc::clone(&terminal_notify);
     let sink: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
-        let is_failed =
-            matches!(&ev, RunEvent::Phase(p) if p.phase == RunPhase::Failed);
+        let is_failed = matches!(&ev, RunEvent::Phase(p) if p.phase == RunPhase::Failed);
         events_clone.lock().unwrap().push(ev);
         if is_failed {
             notify_clone.notify_one();
@@ -415,7 +457,9 @@ async fn spawn_send_message_defers_fast_fail_terminal_events_past_return() {
                 attachments: Vec::new(),
                 enable_thinking: false,
                 enable_browser: false,
-                reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
+                reasoning_effort: None,
+                direct_delegations: Vec::new(),
+                preload_skills: Vec::new(),
             },
             sink,
         )
@@ -450,7 +494,9 @@ async fn spawn_send_message_defers_fast_fail_terminal_events_past_return() {
     assert_eq!(
         recorded
             .iter()
-            .filter(|ev| matches!(ev, RunEvent::Error(p) if p.terminal && p.run_id == started.run_id))
+            .filter(
+                |ev| matches!(ev, RunEvent::Error(p) if p.terminal && p.run_id == started.run_id)
+            )
             .count(),
         1,
         "must emit exactly one terminal Error event for the spawned run"
@@ -483,7 +529,8 @@ fn token_estimator_and_shared_dto_serialization() {
     assert!(estimate_tokens("hello world") >= 3);
     assert!(estimate_tokens("人工智能桌面工作区") >= 9);
 
-    let budget = calculate_token_budget_with_extras("sys", "rules", Some("preset"), None, &[], 1000, 0, 0);
+    let budget =
+        calculate_token_budget_with_extras("sys", "rules", Some("preset"), None, &[], 1000, 0, 0);
     assert_eq!(budget.context_window, 1000);
     assert!(budget.utilization_pct > 0.0);
 
@@ -517,44 +564,27 @@ fn rag_rrf_mmr_and_utf8_offload() {
     use crate::context::{mmr_select, rrf_fuse};
     use kernel::{MemoryEntry, MemorySearchHit, MemorySource};
 
-    let make_hit = |id: &str, content: &str, tokens: usize, score: f32| {
-        MemorySearchHit {
-            entry: MemoryEntry {
-                id: id.to_string(),
-                palace_id: "palace-test".to_string(),
-                room: "kb".to_string(),
-                content: content.to_string(),
-                source: MemorySource::ExplicitUser,
-                conversation_id: None,
-                message_id: None,
-                created_at: String::new(),
-            },
-            tokens,
-            score,
-        }
+    let make_hit = |id: &str, content: &str, tokens: usize, score: f32| MemorySearchHit {
+        entry: MemoryEntry {
+            id: id.to_string(),
+            palace_id: "palace-test".to_string(),
+            room: "kb".to_string(),
+            content: content.to_string(),
+            source: MemorySource::ExplicitUser,
+            conversation_id: None,
+            message_id: None,
+            created_at: String::new(),
+        },
+        tokens,
+        score,
     };
 
     let list_a = vec![
-        make_hit(
-            "doc-1",
-            "Rust tokio async cancellation guide",
-            40,
-            0.9,
-        ),
-        make_hit(
-            "doc-2",
-            "SQLite WAL concurrency patterns",
-            50,
-            0.7,
-        ),
+        make_hit("doc-1", "Rust tokio async cancellation guide", 40, 0.9),
+        make_hit("doc-2", "SQLite WAL concurrency patterns", 50, 0.7),
     ];
     let list_b = vec![
-        make_hit(
-            "doc-2",
-            "SQLite WAL concurrency patterns",
-            50,
-            0.95,
-        ),
+        make_hit("doc-2", "SQLite WAL concurrency patterns", 50, 0.95),
         make_hit(
             "doc-1-dup",
             "Rust tokio async cancellation guide duplicate",
@@ -585,25 +615,33 @@ fn rag_rrf_mmr_and_utf8_offload() {
     assert_eq!(small, "short output");
 }
 
-
 #[cfg(unix)]
 #[tokio::test]
 async fn ssh_manager_crud_connect_and_auto_offload() {
-    use std::sync::Arc;
-    use kernel::{SshDriver, SshHostState, Store};
     use crate::tests::local_sshd::LocalSshd;
     use crate::tools::SshManager;
+    use kernel::{SshDriver, SshHostState, Store};
+    use std::sync::Arc;
 
     let dir = tempfile::tempdir().expect("tempdir");
     let sshd = LocalSshd::start(dir.path());
     let sqlite = Arc::new(store::SqliteStore::open_in_memory().expect("in-memory store"));
     let store: Arc<dyn Store> = sqlite.clone();
-    let mgr = SshManager::new(Arc::clone(&store), Arc::new(sshd.executor()) as Arc<dyn SshDriver>);
+    let mgr = SshManager::new(
+        Arc::clone(&store),
+        Arc::new(sshd.executor()) as Arc<dyn SshDriver>,
+    );
 
     // Fresh storage must start with zero SSH hosts ([T-02]); create the loopback profile explicitly.
-    assert!(mgr.list_profiles().await.expect("list initial profiles").is_empty());
+    assert!(mgr
+        .list_profiles()
+        .await
+        .expect("list initial profiles")
+        .is_empty());
     let host = sshd.host();
-    mgr.save_profile(&host).await.expect("save loopback ssh profile");
+    mgr.save_profile(&host)
+        .await
+        .expect("save loopback ssh profile");
 
     let profiles = mgr.list_profiles().await.expect("list profiles");
     assert_eq!(profiles.len(), 1);
@@ -622,7 +660,10 @@ async fn ssh_manager_crud_connect_and_auto_offload() {
     let huge_log = "2026-11-30 INFO worker healthy\n".repeat(200);
     let log_path = dir.path().join("worker.log");
     std::fs::write(&log_path, &huge_log).expect("write remote log");
-    let command = format!("cat '{}'", log_path.to_str().expect("utf8 path").replace('\'', "'\\''"));
+    let command = format!(
+        "cat '{}'",
+        log_path.to_str().expect("utf8 path").replace('\'', "'\\''")
+    );
 
     let exec = mgr
         .execute_command_for_conversation(None, &host.id, &command, 300, None)
@@ -634,29 +675,35 @@ async fn ssh_manager_crud_connect_and_auto_offload() {
         .expect("oversized stdout offloaded");
     assert!(exec.stdout.contains(&format!("fetch_ref(\"{ref_id}\")")));
 
-    let fetched = sqlite.get_stored_output(ref_id).expect("fetch offloaded ref");
+    let fetched = sqlite
+        .get_stored_output(ref_id)
+        .expect("fetch offloaded ref");
     assert!(fetched.content.contains(&huge_log));
     assert_eq!(sqlite.count_stored_outputs().expect("count refs"), 1);
 
     // Disconnect
-    let disconnected = mgr
-        .disconnect_profile(&host.id)
-        .await
-        .expect("disconnect");
-    assert_eq!(disconnected.state, SshHostState::Stopped, "a user disconnect reads Stopped");
+    let disconnected = mgr.disconnect_profile(&host.id).await.expect("disconnect");
+    assert_eq!(
+        disconnected.state,
+        SshHostState::Stopped,
+        "a user disconnect reads Stopped"
+    );
 }
 
 #[tokio::test]
 async fn r11_runner_records_ordered_run_trace_events_with_error_codes() {
-    let (_temp, store, runner) =
-        setup_runner_with_gateway(([127,0,0,1],1).into(), 0, 10.0);
+    let (_temp, store, runner) = setup_runner_with_gateway(([127, 0, 0, 1], 1).into(), 0, 10.0);
     let mut cfg = store.get_config().expect("cfg");
     cfg.api_key = String::new();
     cfg.has_api_key = false;
     store.save_config(&cfg).expect("clear api key");
 
     let conv = store
-        .create_conversation(Some("Trace Test".to_string()), Some(kernel::DEFAULT_MODEL_ID.into()), None)
+        .create_conversation(
+            Some("Trace Test".to_string()),
+            Some(kernel::DEFAULT_MODEL_ID.into()),
+            None,
+        )
         .expect("conv");
     let (started, prepared) = runner
         .prepare_send_message(&SendMessageRequest {
@@ -668,7 +715,9 @@ async fn r11_runner_records_ordered_run_trace_events_with_error_codes() {
             attachments: vec![],
             enable_thinking: false,
             enable_browser: false,
-            reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
+            reasoning_effort: None,
+            direct_delegations: Vec::new(),
+            preload_skills: Vec::new(),
         })
         .expect("prepare");
 
@@ -712,35 +761,65 @@ fn send_request(conversation_id: &str, content: &str) -> SendMessageRequest {
 #[test]
 fn first_message_replaces_every_locale_placeholder_title_but_keeps_named_titles() {
     let (_temp, store, runner) = setup_runner_with_gateway(([127, 0, 0, 1], 1).into(), 0, 10.0);
-    for placeholder in ["New Chat", "New Conversation", "新对话", "新對話", "  new chat  ", "Untitled"] {
+    for placeholder in [
+        "New Chat",
+        "New Conversation",
+        "新对话",
+        "新對話",
+        "  new chat  ",
+        "Untitled",
+    ] {
         let conv = store
-            .create_conversation(Some(placeholder.to_string()), Some(kernel::DEFAULT_MODEL_ID.into()), None)
+            .create_conversation(
+                Some(placeholder.to_string()),
+                Some(kernel::DEFAULT_MODEL_ID.into()),
+                None,
+            )
             .expect("conv");
         let (_started, prepared) = runner
             .prepare_send_message(&send_request(&conv.id, "整理发布清单\n第二行不进标题"))
             .expect("prepare");
-        assert!(prepared.should_refine_title, "{placeholder:?} must be refined");
+        assert!(
+            prepared.should_refine_title,
+            "{placeholder:?} must be refined"
+        );
         let title = store.get_conversation(&conv.id).expect("conv").title;
-        assert_eq!(title, "整理发布清单", "{placeholder:?} must be replaced by the first line");
+        assert_eq!(
+            title, "整理发布清单",
+            "{placeholder:?} must be replaced by the first line"
+        );
     }
     let named = store
-        .create_conversation(Some("Release notes".to_string()), Some(kernel::DEFAULT_MODEL_ID.into()), None)
+        .create_conversation(
+            Some("Release notes".to_string()),
+            Some(kernel::DEFAULT_MODEL_ID.into()),
+            None,
+        )
         .expect("conv");
     let (_started, prepared) = runner
         .prepare_send_message(&send_request(&named.id, "hello"))
         .expect("prepare");
     assert!(!prepared.should_refine_title);
-    assert_eq!(store.get_conversation(&named.id).expect("conv").title, "Release notes");
+    assert_eq!(
+        store.get_conversation(&named.id).expect("conv").title,
+        "Release notes"
+    );
 }
 
 #[test]
 fn first_message_title_keeps_48_chars_and_trims_before_the_marker() {
     let (_temp, store, runner) = setup_runner_with_gateway(([127, 0, 0, 1], 1).into(), 0, 10.0);
     let conv = store
-        .create_conversation(Some("New Chat".to_string()), Some(kernel::DEFAULT_MODEL_ID.into()), None)
+        .create_conversation(
+            Some("New Chat".to_string()),
+            Some(kernel::DEFAULT_MODEL_ID.into()),
+            None,
+        )
         .expect("conv");
     let line = format!("{} {}", "a".repeat(47), "b".repeat(10));
-    runner.prepare_send_message(&send_request(&conv.id, &line)).expect("prepare");
+    runner
+        .prepare_send_message(&send_request(&conv.id, &line))
+        .expect("prepare");
     let title = store.get_conversation(&conv.id).expect("conv").title;
     assert_eq!(title, format!("{}...", "a".repeat(47)));
 }
@@ -761,9 +840,15 @@ fn send_resolves_thinking_and_effort_from_one_rule() {
     ];
     for (stored, requested, thinking, want_effort, want_thinking) in cases {
         let conv = store
-            .create_conversation(Some("Effort".to_string()), Some(kernel::DEFAULT_MODEL_ID.into()), None)
+            .create_conversation(
+                Some("Effort".to_string()),
+                Some(kernel::DEFAULT_MODEL_ID.into()),
+                None,
+            )
             .expect("conv");
-        store.update_conversation_reasoning_effort(&conv.id, stored).expect("store effort");
+        store
+            .update_conversation_reasoning_effort(&conv.id, stored)
+            .expect("store effort");
         let mut req = send_request(&conv.id, "hello");
         req.reasoning_effort = requested;
         req.enable_thinking = thinking;

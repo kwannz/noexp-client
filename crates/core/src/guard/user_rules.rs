@@ -10,18 +10,28 @@ use chrono::Utc;
 use uuid::Uuid;
 
 use kernel::{
-    AppError, AppResult, ErrorClass, GuardRuleException,
-    RiskCategory, RuleLayer, RunTraceEvent, Store, UserGuardRule,
+    AppError, AppResult, ErrorClass, GuardRuleException, RiskCategory, RuleLayer, RunTraceEvent,
+    Store, UserGuardRule,
 };
 
 use crate::guard::rules::{GuardPolicy, UserRule, DEFAULT_RULE_IDS, FIXED_RULE_IDS};
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)] #[serde(rename_all = "camelCase")]
-pub struct GuardRuleSummary { pub id: String, pub layer: RuleLayer, pub category: RiskCategory, pub description: String, pub editable: bool }
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)] #[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GuardRuleSummary {
+    pub id: String,
+    pub layer: RuleLayer,
+    pub category: RiskCategory,
+    pub description: String,
+    pub editable: bool,
+}
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
 pub struct GuardRulesSnapshot {
-    pub fixed_rules: Vec<GuardRuleSummary>, pub default_rules: Vec<GuardRuleSummary>,
-    pub exceptions: Vec<GuardRuleException>, pub user_rules: Vec<UserGuardRule>,
+    pub fixed_rules: Vec<GuardRuleSummary>,
+    pub default_rules: Vec<GuardRuleSummary>,
+    pub exceptions: Vec<GuardRuleException>,
+    pub user_rules: Vec<UserGuardRule>,
 }
 
 pub const GUARD_RULES_TRACE_RUN_ID: &str = "guard-rules";
@@ -64,7 +74,11 @@ pub fn load_guard_policy_for_target(store: &dyn Store, target: &str) -> GuardPol
                 continue;
             }
             let rule_target = rule.target.trim().to_ascii_lowercase();
-            if rule_target.is_empty() || rule_target == "all" || rule_target == "*" || rule_target == wanted {
+            if rule_target.is_empty()
+                || rule_target == "all"
+                || rule_target == "*"
+                || rule_target == wanted
+            {
                 policy.add_user_rule(UserRule {
                     id: rule.id,
                     pattern: rule.pattern,
@@ -169,7 +183,10 @@ pub fn validate_and_save_user_rule(
         AppError::coded(
             "GRD-005",
             ErrorClass::UserFixable,
-            format!("Invalid regex in user guardrail rule '{}': {err}", rule.name),
+            format!(
+                "Invalid regex in user guardrail rule '{}': {err}",
+                rule.name
+            ),
         )
     })?;
     let valid_targets = ["all", "browser", "ssh", "plugin"];
@@ -220,7 +237,10 @@ pub fn validate_and_save_rule_exception(
     record_guard_rule_change_trace(
         store,
         "guard_exception_saved",
-        format!("exception_id={} rule_id={} scope={}", saved.id, saved.rule_id, saved.scope),
+        format!(
+            "exception_id={} rule_id={} scope={}",
+            saved.id, saved.rule_id, saved.scope
+        ),
     );
     Ok(saved)
 }
@@ -316,8 +336,9 @@ mod tests {
         .expect("save deny rule");
 
         let ssh_policy = load_guard_policy_for_target(&store, "ssh");
-        let ssh_hit = assess_ssh_command_with_policy("prod", "psql -c drop_all_tables", false, &ssh_policy)
-            .expect("user deny rule must match ssh");
+        let ssh_hit =
+            assess_ssh_command_with_policy("prod", "psql -c drop_all_tables", false, &ssh_policy)
+                .expect("user deny rule must match ssh");
         assert!(ssh_hit.denied_by_policy);
         assert_eq!(ssh_hit.rule_layer, RuleLayer::Custom);
 

@@ -150,19 +150,67 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "memory_keyword_search",
         apply: v021_memory_keyword_search::apply,
     },
-    Migration { version: 22, name: "workspace_creation_pending", apply: v022_workspace_creation_pending::apply },
-    Migration { version: 23, name: "related_chats", apply: v023_related_chats::apply },
-    Migration { version: 24, name: "workspace_creation_token", apply: v024_workspace_creation_token::apply },
-    Migration { version: 25, name: "abandoned_workspace_receipts", apply: v025_abandoned_workspace_receipts::apply },
-    Migration { version: 26, name: "run_trace_order", apply: v026_run_trace_order::apply },
-    Migration { version: 27, name: "chat_drafts", apply: v027_chat_drafts::apply },
-    Migration { version: 28, name: "schedule_model", apply: v028_schedule_model::apply },
-    Migration { version: 29, name: "fanout_reported_usage", apply: v029_fanout_reported_usage::apply },
-    Migration { version: 30, name: "model_directory", apply: v030_model_directory::apply },
-    Migration { version: 32, name: "ssh_remote_dir", apply: v032_ssh_remote_dir::apply },
-    Migration { version: 40, name: "conversation_ssh_host", apply: v040_conversation_ssh_host::apply },
+    Migration {
+        version: 22,
+        name: "workspace_creation_pending",
+        apply: v022_workspace_creation_pending::apply,
+    },
+    Migration {
+        version: 23,
+        name: "related_chats",
+        apply: v023_related_chats::apply,
+    },
+    Migration {
+        version: 24,
+        name: "workspace_creation_token",
+        apply: v024_workspace_creation_token::apply,
+    },
+    Migration {
+        version: 25,
+        name: "abandoned_workspace_receipts",
+        apply: v025_abandoned_workspace_receipts::apply,
+    },
+    Migration {
+        version: 26,
+        name: "run_trace_order",
+        apply: v026_run_trace_order::apply,
+    },
+    Migration {
+        version: 27,
+        name: "chat_drafts",
+        apply: v027_chat_drafts::apply,
+    },
+    Migration {
+        version: 28,
+        name: "schedule_model",
+        apply: v028_schedule_model::apply,
+    },
+    Migration {
+        version: 29,
+        name: "fanout_reported_usage",
+        apply: v029_fanout_reported_usage::apply,
+    },
+    Migration {
+        version: 30,
+        name: "model_directory",
+        apply: v030_model_directory::apply,
+    },
+    Migration {
+        version: 32,
+        name: "ssh_remote_dir",
+        apply: v032_ssh_remote_dir::apply,
+    },
+    Migration {
+        version: 40,
+        name: "conversation_ssh_host",
+        apply: v040_conversation_ssh_host::apply,
+    },
     // Number assigned by the integration line's reservation table (v027-v042 are taken or parked).
-    Migration { version: 43, name: "group_bots", apply: v043_group_bots::apply },
+    Migration {
+        version: 43,
+        name: "group_bots",
+        apply: v043_group_bots::apply,
+    },
 ];
 
 pub const LATEST_SCHEMA_VERSION: u32 = 43;
@@ -179,7 +227,12 @@ fn run_migration_list(conn: &mut Connection, migrations: &[Migration]) -> AppRes
     let mut versions: Vec<u32> = migrations.iter().map(|m| m.version).collect();
     versions.sort_unstable();
     if let Some(pair) = versions.windows(2).find(|pair| pair[0] == pair[1]) {
-        return Err(AppError::bug("STO-043", format!("two migrations share version {}", pair[0]), file!(), line!()));
+        return Err(AppError::bug(
+            "STO-043",
+            format!("two migrations share version {}", pair[0]),
+            file!(),
+            line!(),
+        ));
     }
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -193,9 +246,13 @@ fn run_migration_list(conn: &mut Connection, migrations: &[Migration]) -> AppRes
     let applied: std::collections::HashSet<u32> = {
         let mut stmt = conn.prepare("SELECT version FROM schema_migrations").db()?;
         let rows = stmt.query_map([], |row| row.get::<_, i64>(0)).db()?;
-        rows.map(|row| row.db().map(|v| u32::try_from(v).unwrap_or(0))).collect::<AppResult<_>>()?
+        rows.map(|row| row.db().map(|v| u32::try_from(v).unwrap_or(0)))
+            .collect::<AppResult<_>>()?
     };
-    let mut pending: Vec<&Migration> = migrations.iter().filter(|m| !applied.contains(&m.version)).collect();
+    let mut pending: Vec<&Migration> = migrations
+        .iter()
+        .filter(|m| !applied.contains(&m.version))
+        .collect();
     pending.sort_by_key(|m| m.version);
     for migration in pending {
         let tx = conn.transaction().db()?;
@@ -259,18 +316,36 @@ mod tests {
         for migration in MIGRATIONS.iter().filter(|entry| entry.version != 32) {
             let tx = conn.transaction().expect("migration transaction");
             (migration.apply)(&tx).expect("apply migration");
-            tx.execute("INSERT INTO schema_migrations VALUES (?1, ?2, CURRENT_TIMESTAMP)",
-                params![migration.version, migration.name]).expect("record version");
+            tx.execute(
+                "INSERT INTO schema_migrations VALUES (?1, ?2, CURRENT_TIMESTAMP)",
+                params![migration.version, migration.name],
+            )
+            .expect("record version");
             tx.commit().expect("commit version");
         }
         assert!(!table_has_column(&conn, "ssh_hosts", "remote_dir").unwrap());
 
-        assert_eq!(run_migrations(&mut conn).expect("upgrade"), LATEST_SCHEMA_VERSION);
-        assert!(table_has_column(&conn, "ssh_hosts", "remote_dir").unwrap(), "v032 must run");
-        let applied: i64 = conn.query_row("SELECT COUNT(*) FROM schema_migrations WHERE version = 32", [], |row| row.get(0)).unwrap();
+        assert_eq!(
+            run_migrations(&mut conn).expect("upgrade"),
+            LATEST_SCHEMA_VERSION
+        );
+        assert!(
+            table_has_column(&conn, "ssh_hosts", "remote_dir").unwrap(),
+            "v032 must run"
+        );
+        let applied: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM schema_migrations WHERE version = 32",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
         assert_eq!(applied, 1);
         // Running again applies nothing twice.
-        assert_eq!(run_migrations(&mut conn).expect("rerun"), LATEST_SCHEMA_VERSION);
+        assert_eq!(
+            run_migrations(&mut conn).expect("rerun"),
+            LATEST_SCHEMA_VERSION
+        );
     }
 
     /// PAR-02: two migrations with one version number would make "applied" ambiguous.
@@ -280,8 +355,16 @@ mod tests {
             tx.execute_batch("CREATE TABLE marker (id INTEGER);").db()
         }
         let list = [
-            Migration { version: 1, name: "first", apply: add_marker },
-            Migration { version: 1, name: "second", apply: add_marker },
+            Migration {
+                version: 1,
+                name: "first",
+                apply: add_marker,
+            },
+            Migration {
+                version: 1,
+                name: "second",
+                apply: add_marker,
+            },
         ];
         let mut conn = Connection::open_in_memory().expect("memory db");
         let err = run_migration_list(&mut conn, &list).expect_err("duplicate versions");
@@ -299,8 +382,11 @@ mod tests {
         for migration in MIGRATIONS.iter().take_while(|entry| entry.version <= 26) {
             let tx = conn.transaction().expect("migration transaction");
             (migration.apply)(&tx).expect("apply historical migration");
-            tx.execute("INSERT INTO schema_migrations VALUES (?1, ?2, CURRENT_TIMESTAMP)",
-                params![migration.version, migration.name]).expect("record version");
+            tx.execute(
+                "INSERT INTO schema_migrations VALUES (?1, ?2, CURRENT_TIMESTAMP)",
+                params![migration.version, migration.name],
+            )
+            .expect("record version");
             tx.commit().expect("commit version");
         }
         conn.execute("INSERT INTO global_config
@@ -324,24 +410,43 @@ mod tests {
         "#).expect("historical job, workspace, run, and message");
         drop(conn);
 
-        let store = SqliteStore::open_with_secret_mode(&db, crate::SecretBackendMode::File).expect("upgrade store");
+        let store = SqliteStore::open_with_secret_mode(&db, crate::SecretBackendMode::File)
+            .expect("upgrade store");
         let job = store.get_schedule_job("old").expect("upgraded job");
         assert_eq!(job.model.as_deref(), Some(kernel::DEFAULT_MODEL_ID));
         assert_eq!(job.prompt, "Read the project");
         assert_eq!(job.updated_at, "2026-01-02");
         assert_eq!(job.conversation_id.as_deref(), Some("chat"));
-        assert_eq!(store.get_conversation("chat").unwrap().workspace_root.as_deref(), Some(workspace));
+        assert_eq!(
+            store
+                .get_conversation("chat")
+                .unwrap()
+                .workspace_root
+                .as_deref(),
+            Some(workspace)
+        );
         assert_eq!(store.get_schedule_job("inherit").unwrap().model, None);
-        assert_eq!(store.get_message_node("reply").unwrap().model.as_deref(), Some("earlier-model"));
-        let records = store.list_schedule_runs(Some("old"), 10).expect("run history");
+        assert_eq!(
+            store.get_message_node("reply").unwrap().model.as_deref(),
+            Some("earlier-model")
+        );
+        let records = store
+            .list_schedule_runs(Some("old"), 10)
+            .expect("run history");
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].run_id.as_deref(), Some("run-123"));
         assert_eq!(records[0].summary, "Earlier success");
         assert!(store.get_config().unwrap().gateway_migration_notice);
         let mut unsupported = job.clone();
         unsupported.model = Some("earlier-model".into());
-        assert_eq!(store.save_schedule_job(&unsupported).unwrap_err().code(), "MDL-001");
-        assert_eq!(store.get_schedule_job("old").unwrap().model.as_deref(), Some(kernel::DEFAULT_MODEL_ID));
+        assert_eq!(
+            store.save_schedule_job(&unsupported).unwrap_err().code(),
+            "MDL-001"
+        );
+        assert_eq!(
+            store.get_schedule_job("old").unwrap().model.as_deref(),
+            Some(kernel::DEFAULT_MODEL_ID)
+        );
     }
 
     #[test]
@@ -395,10 +500,20 @@ mod tests {
             LATEST_SCHEMA_VERSION
         );
 
-        let conv = store.get_conversation("c-legacy").expect("legacy conv preserved");
+        let conv = store
+            .get_conversation("c-legacy")
+            .expect("legacy conv preserved");
         assert_eq!(conv.title, "Old Chat");
-        assert_eq!(store.get_tree_view("c-legacy").expect("upgraded tree").draft, kernel::StoredChatDraft::default());
-        let node = store.get_message_node("m-legacy").expect("legacy msg preserved");
+        assert_eq!(
+            store
+                .get_tree_view("c-legacy")
+                .expect("upgraded tree")
+                .draft,
+            kernel::StoredChatDraft::default()
+        );
+        let node = store
+            .get_message_node("m-legacy")
+            .expect("legacy msg preserved");
         assert_eq!(node.content, "preserved legacy prompt");
         assert_eq!(node.reasoning_duration_ms, None);
 
@@ -413,7 +528,10 @@ mod tests {
         assert_eq!(applied.len(), MIGRATIONS.len());
 
         // v005: verify token_count persistence, compaction_segments restore & model_calibration CRUD
-        assert!(node.token_count > 0, "legacy message must compute token_count");
+        assert!(
+            node.token_count > 0,
+            "legacy message must compute token_count"
+        );
         let seg = reopened
             .save_compaction_segment(&kernel::CompactionSegment {
                 id: "seg-1".to_string(),
@@ -431,7 +549,10 @@ mod tests {
             })
             .expect("save compaction segment");
         assert_eq!(seg.saved_tokens, 320);
-        let budget = reopened.get_tree_view("c-legacy").expect("tree view").budget;
+        let budget = reopened
+            .get_tree_view("c-legacy")
+            .expect("tree view")
+            .budget;
         assert_eq!(budget.compacted_saved_tokens, 320);
         assert_eq!(budget.active_compactions_count, 1);
 
@@ -439,7 +560,10 @@ mod tests {
             .set_compaction_segment_restored("c-legacy", "seg-1", true)
             .expect("restore segment");
         assert!(restored.restored);
-        let budget_after = reopened.get_tree_view("c-legacy").expect("tree view after restore").budget;
+        let budget_after = reopened
+            .get_tree_view("c-legacy")
+            .expect("tree view after restore")
+            .budget;
         assert_eq!(budget_after.compacted_saved_tokens, 0);
         assert_eq!(budget_after.active_compactions_count, 0);
 
@@ -561,12 +685,24 @@ mod tests {
             })
             .expect("save rule exception");
         assert_eq!(ex.rule_id, "default.external_submit");
-        assert_eq!(reopened.list_user_guard_rules().expect("list rules").len(), 1);
-        assert_eq!(reopened.list_guard_rule_exceptions().expect("list ex").len(), 1);
+        assert_eq!(
+            reopened.list_user_guard_rules().expect("list rules").len(),
+            1
+        );
+        assert_eq!(
+            reopened
+                .list_guard_rule_exceptions()
+                .expect("list ex")
+                .len(),
+            1
+        );
         reopened
             .reset_user_guard_rules_and_exceptions()
             .expect("reset rules");
-        assert!(reopened.list_user_guard_rules().expect("empty rules").is_empty());
+        assert!(reopened
+            .list_user_guard_rules()
+            .expect("empty rules")
+            .is_empty());
 
         let role = reopened
             .save_custom_role(&kernel::CustomRoleConfig {
@@ -665,7 +801,13 @@ mod tests {
                 duration_ms: 210,
             })
             .expect("save schedule run");
-        assert_eq!(reopened.list_schedule_runs(Some(&job.id), 10).expect("list runs").len(), 1);
+        assert_eq!(
+            reopened
+                .list_schedule_runs(Some(&job.id), 10)
+                .expect("list runs")
+                .len(),
+            1
+        );
 
         let todo = reopened
             .save_todo(&kernel::TodoItem {
@@ -680,7 +822,13 @@ mod tests {
                 updated_at: String::new(),
             })
             .expect("save todo");
-        assert_eq!(reopened.list_todos(true, Some("phase1a")).expect("list todos").len(), 1);
+        assert_eq!(
+            reopened
+                .list_todos(true, Some("phase1a"))
+                .expect("list todos")
+                .len(),
+            1
+        );
         assert!(reopened.delete_todo(&todo.id).expect("delete todo"));
 
         let task = reopened
@@ -700,7 +848,13 @@ mod tests {
                 updated_at: String::new(),
             })
             .expect("save work task");
-        assert_eq!(reopened.list_work_tasks(None, Some("software_engineer"), None).expect("list tasks").len(), 1);
+        assert_eq!(
+            reopened
+                .list_work_tasks(None, Some("software_engineer"), None)
+                .expect("list tasks")
+                .len(),
+            1
+        );
         assert!(reopened.delete_work_task(&task.id).expect("delete task"));
 
         // Verify v009/v016 Round 3 & Card 6 tables & GlobalConfig / Conversation extensions
@@ -710,12 +864,22 @@ mod tests {
         cfg.command_deny_prefixes = vec!["git push --force:*".to_string()];
         cfg.strict_grounding = true;
         let saved_cfg = reopened.save_config(&cfg).expect("save v009 config");
-        assert_eq!(saved_cfg.default_permission_mode, kernel::PermissionMode::Collaborate);
-        assert_eq!(saved_cfg.command_allow_prefixes, vec!["cargo test:*".to_string()]);
-        assert_eq!(saved_cfg.command_deny_prefixes, vec!["git push --force:*".to_string()]);
+        assert_eq!(
+            saved_cfg.default_permission_mode,
+            kernel::PermissionMode::Collaborate
+        );
+        assert_eq!(
+            saved_cfg.command_allow_prefixes,
+            vec!["cargo test:*".to_string()]
+        );
+        assert_eq!(
+            saved_cfg.command_deny_prefixes,
+            vec!["git push --force:*".to_string()]
+        );
         assert!(saved_cfg.strict_grounding);
 
-        reopened.update_conversation_workspace(&conv.id, Some("/tmp/demo-repo"), None, None)
+        reopened
+            .update_conversation_workspace(&conv.id, Some("/tmp/demo-repo"), None, None)
             .expect("bind workspace root");
         let bound = reopened
             .update_conversation_workspace(
@@ -743,7 +907,13 @@ mod tests {
                 created_at: String::new(),
             })
             .expect("save checkpoint");
-        assert_eq!(reopened.list_git_checkpoints(&conv.id).expect("list cp").len(), 1);
+        assert_eq!(
+            reopened
+                .list_git_checkpoints(&conv.id)
+                .expect("list cp")
+                .len(),
+            1
+        );
         assert_eq!(cp.files_changed, 3);
 
         let wf = reopened
@@ -834,8 +1004,14 @@ mod tests {
         cfg14.default_reasoning_effort = kernel::ReasoningEffort::High;
         cfg14.commit_style = "conventional_commits".to_string();
         let saved14 = reopened.save_config(&cfg14).expect("save v014 config");
-        assert_eq!(saved14.auxiliary_model.as_deref(), Some(kernel::DEFAULT_MODEL_ID));
-        assert_eq!(saved14.commit_model.as_deref(), Some(kernel::DEFAULT_MODEL_ID));
+        assert_eq!(
+            saved14.auxiliary_model.as_deref(),
+            Some(kernel::DEFAULT_MODEL_ID)
+        );
+        assert_eq!(
+            saved14.commit_model.as_deref(),
+            Some(kernel::DEFAULT_MODEL_ID)
+        );
         assert_eq!(
             saved14.default_reasoning_effort,
             kernel::ReasoningEffort::High
@@ -849,7 +1025,10 @@ mod tests {
         let updated_effort = reopened
             .update_conversation_reasoning_effort(&inherited.id, kernel::ReasoningEffort::Low)
             .expect("update conv effort");
-        assert_eq!(updated_effort.reasoning_effort, kernel::ReasoningEffort::Low);
+        assert_eq!(
+            updated_effort.reasoning_effort,
+            kernel::ReasoningEffort::Low
+        );
 
         // v015: verify persistent browser_space_id roundtrips cleanly on an upgraded database.
         let with_space = reopened
@@ -934,8 +1113,13 @@ mod tests {
         assert_eq!(fetched_by_conv.session_id, "fanout-v16-1");
         assert_eq!(fetched_by_conv.branches[1].changed_files, vec!["a.txt"]);
         // v029: a reported count and "not reported" both survive the round trip.
-        let usage = |b: &kernel::FanoutBranchSummary| (b.prompt_tokens, b.completion_tokens, b.total_tokens);
-        assert_eq!(usage(&fetched_by_conv.branches[0]), (Some(120), Some(45), None));
+        let usage = |b: &kernel::FanoutBranchSummary| {
+            (b.prompt_tokens, b.completion_tokens, b.total_tokens)
+        };
+        assert_eq!(
+            usage(&fetched_by_conv.branches[0]),
+            (Some(120), Some(45), None)
+        );
         assert_eq!(usage(&fetched_by_conv.branches[1]), (None, None, None));
 
         let recovered_fanouts = reopened

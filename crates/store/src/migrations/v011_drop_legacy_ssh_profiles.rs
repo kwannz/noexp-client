@@ -6,6 +6,7 @@ use crate::DbResultExt;
 use kernel::AppResult;
 
 pub fn apply(tx: &Transaction<'_>) -> AppResult<()> {
-    tx.execute_batch("DROP TABLE IF EXISTS ssh_profiles;").db()?;
+    tx.execute_batch("DROP TABLE IF EXISTS ssh_profiles;")
+        .db()?;
     Ok(())
 }

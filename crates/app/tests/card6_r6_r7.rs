@@ -11,15 +11,15 @@ use serde_json::{json, Value};
 use tokio::net::TcpListener;
 use tokio::sync::Notify;
 
-mod support;
 #[path = "../../../tests/support/responses.rs"]
 mod responses;
+mod support;
 
-use app::{AppContext, SecretBackendMode};
 use app::Command;
+use app::{AppContext, SecretBackendMode};
 use kernel::{
-    EventSink, MessageQueueSnapshot, PermissionMode, QueuedMessageStatus, RunEvent,
-    RunPhase, SendMessageRequest, DEFAULT_MODEL_ID,
+    EventSink, MessageQueueSnapshot, PermissionMode, QueuedMessageStatus, RunEvent, RunPhase,
+    SendMessageRequest, DEFAULT_MODEL_ID,
 };
 
 /// The text an `input` item carries, whether its content is a string or `input_text` parts.
@@ -35,7 +35,13 @@ fn item_text(item: &Value) -> String {
 fn user_texts(body: &Value) -> Vec<String> {
     body["input"]
         .as_array()
-        .map(|items| items.iter().filter(|i| i["role"] == "user").map(item_text).collect())
+        .map(|items| {
+            items
+                .iter()
+                .filter(|i| i["role"] == "user")
+                .map(item_text)
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -77,7 +83,11 @@ fn gateway_context(dir: &Path, addr: SocketAddr) -> AppContext {
     ctx
 }
 
-fn send_request(conversation_id: &str, parent_id: Option<String>, content: &str) -> SendMessageRequest {
+fn send_request(
+    conversation_id: &str,
+    parent_id: Option<String>,
+    content: &str,
+) -> SendMessageRequest {
     SendMessageRequest {
         conversation_id: conversation_id.to_string(),
         parent_id,
@@ -113,456 +123,497 @@ fn run_async<F: std::future::Future<Output = ()>>(fut: F) {
 #[test]
 fn r6_queue_crud_ordering_and_completion_dispatch() {
     run_async(async {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let addr = listener.local_addr().expect("addr");
-    let first_started = Arc::new(Notify::new());
-    let release_first = Arc::new(Notify::new());
-    let observed_user_prompts: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
-    let req_counter = Arc::new(AtomicUsize::new(0));
+        let dir = tempfile::tempdir().expect("tempdir");
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let first_started = Arc::new(Notify::new());
+        let release_first = Arc::new(Notify::new());
+        let observed_user_prompts: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let req_counter = Arc::new(AtomicUsize::new(0));
 
-    let first_started_srv = Arc::clone(&first_started);
-    let release_first_srv = Arc::clone(&release_first);
-    let observed_srv = Arc::clone(&observed_user_prompts);
-    let counter_srv = Arc::clone(&req_counter);
+        let first_started_srv = Arc::clone(&first_started);
+        let release_first_srv = Arc::clone(&release_first);
+        let observed_srv = Arc::clone(&observed_user_prompts);
+        let counter_srv = Arc::clone(&req_counter);
 
-    tokio::spawn(async move {
-        loop {
-            let (socket, request) = responses::accept(&listener).await;
-            let fs = Arc::clone(&first_started_srv);
-            let rf = Arc::clone(&release_first_srv);
-            let obs = Arc::clone(&observed_srv);
-            let ctr = Arc::clone(&counter_srv);
-            tokio::spawn(async move {
-                let last_user = user_texts(&request.body).pop().unwrap_or_default();
-                let idx = ctr.fetch_add(1, Ordering::SeqCst);
-                obs.lock().expect("lock obs").push(last_user.clone());
-                if idx == 0 {
-                    fs.notify_one();
-                    rf.notified().await;
-                }
-                let body = text_reply(&format!("reply-for-{last_user}"));
-                responses::reply(socket, "200 OK", "text/event-stream", &body).await;
-            });
-        }
-    });
+        tokio::spawn(async move {
+            loop {
+                let (socket, request) = responses::accept(&listener).await;
+                let fs = Arc::clone(&first_started_srv);
+                let rf = Arc::clone(&release_first_srv);
+                let obs = Arc::clone(&observed_srv);
+                let ctr = Arc::clone(&counter_srv);
+                tokio::spawn(async move {
+                    let last_user = user_texts(&request.body).pop().unwrap_or_default();
+                    let idx = ctr.fetch_add(1, Ordering::SeqCst);
+                    obs.lock().expect("lock obs").push(last_user.clone());
+                    if idx == 0 {
+                        fs.notify_one();
+                        rf.notified().await;
+                    }
+                    let body = text_reply(&format!("reply-for-{last_user}"));
+                    responses::reply(socket, "200 OK", "text/event-stream", &body).await;
+                });
+            }
+        });
 
-    let ctx = gateway_context(dir.path(), addr);
-    let conv = ctx
-        .create_conversation(Some("R6 Queue Order".into()), Some(DEFAULT_MODEL_ID.into()), None)
-        .expect("create conv");
-    let (events, sink) = recording_sink();
+        let ctx = gateway_context(dir.path(), addr);
+        let conv = ctx
+            .create_conversation(
+                Some("R6 Queue Order".into()),
+                Some(DEFAULT_MODEL_ID.into()),
+                None,
+            )
+            .expect("create conv");
+        let (events, sink) = recording_sink();
 
-    // Start active run #1
-    let started1 = ctx
-        .send_message(send_request(&conv.id, None, "FIRST_ACTIVE"), Arc::clone(&sink))
-        .expect("send first");
+        // Start active run #1
+        let started1 = ctx
+            .send_message(
+                send_request(&conv.id, None, "FIRST_ACTIVE"),
+                Arc::clone(&sink),
+            )
+            .expect("send first");
 
-    first_started.notified().await;
+        first_started.notified().await;
 
-    // Enqueue 3 messages while run #1 is active, edit #1, delete #3
-    let q1_val = ctx
-        .dispatch(
-            Command::EnqueueMessage {
-                conversation_id: conv.id.clone(),
-                content: "QUEUED_ONE_RAW".to_string(),
-                attachments: Vec::new(),
-            },
-            Arc::clone(&sink),
-        )
-        .await
-        .expect("enqueue q1");
-    let q1_id = q1_val["id"].as_str().expect("q1 id").to_string();
+        // Enqueue 3 messages while run #1 is active, edit #1, delete #3
+        let q1_val = ctx
+            .dispatch(
+                Command::EnqueueMessage {
+                    conversation_id: conv.id.clone(),
+                    content: "QUEUED_ONE_RAW".to_string(),
+                    attachments: Vec::new(),
+                },
+                Arc::clone(&sink),
+            )
+            .await
+            .expect("enqueue q1");
+        let q1_id = q1_val["id"].as_str().expect("q1 id").to_string();
 
-    let _q2_val = ctx
-        .dispatch(
-            Command::EnqueueMessage {
-                conversation_id: conv.id.clone(),
-                content: "QUEUED_TWO".to_string(),
-                attachments: Vec::new(),
-            },
-            Arc::clone(&sink),
-        )
-        .await
-        .expect("enqueue q2");
+        let _q2_val = ctx
+            .dispatch(
+                Command::EnqueueMessage {
+                    conversation_id: conv.id.clone(),
+                    content: "QUEUED_TWO".to_string(),
+                    attachments: Vec::new(),
+                },
+                Arc::clone(&sink),
+            )
+            .await
+            .expect("enqueue q2");
 
-    let q3_val = ctx
-        .dispatch(
-            Command::EnqueueMessage {
-                conversation_id: conv.id.clone(),
-                content: "QUEUED_DELETE_ME".to_string(),
-                attachments: Vec::new(),
-            },
-            Arc::clone(&sink),
-        )
-        .await
-        .expect("enqueue q3");
-    let q3_id = q3_val["id"].as_str().expect("q3 id").to_string();
+        let q3_val = ctx
+            .dispatch(
+                Command::EnqueueMessage {
+                    conversation_id: conv.id.clone(),
+                    content: "QUEUED_DELETE_ME".to_string(),
+                    attachments: Vec::new(),
+                },
+                Arc::clone(&sink),
+            )
+            .await
+            .expect("enqueue q3");
+        let q3_id = q3_val["id"].as_str().expect("q3 id").to_string();
 
-    ctx.dispatch(
-        Command::UpdateQueuedMessage {
-            message_id: q1_id.clone(),
-            content: "QUEUED_ONE_EDITED".to_string(),
-        },
-        Arc::clone(&sink),
-    )
-    .await
-    .expect("update q1");
-
-    ctx.dispatch(
-        Command::DeleteQueuedMessage { message_id: q3_id },
-        Arc::clone(&sink),
-    )
-    .await
-    .expect("delete q3");
-
-    let snap_val = ctx
-        .dispatch(
-            Command::ListQueuedMessages {
-                conversation_id: conv.id.clone(),
-            },
-            Arc::clone(&sink),
-        )
-        .await
-        .expect("list queued");
-    let snap: MessageQueueSnapshot = serde_json::from_value(snap_val).expect("parse snap");
-    assert!(!snap.paused);
-    assert_eq!(snap.items.len(), 2);
-    assert_eq!(snap.items[0].content, "QUEUED_ONE_EDITED");
-    assert_eq!(snap.items[1].content, "QUEUED_TWO");
-
-    // Release run #1 and wait for all 3 runs to emit Done
-    release_first.notify_one();
-
-    let all_done = wait_until(Duration::from_secs(10), || {
-        let evs = events.lock().expect("lock events");
-        let done_count = evs
-            .iter()
-            .filter(|e| matches!(e, RunEvent::Done(_)))
-            .count();
-        done_count >= 3
-    })
-    .await;
-    assert!(all_done, "Expected 3 completed runs (1 active + 2 queued)");
-
-    let prompts = observed_user_prompts.lock().expect("lock obs").clone();
-    assert_eq!(
-        prompts,
-        vec!["FIRST_ACTIVE", "QUEUED_ONE_EDITED", "QUEUED_TWO"],
-        "Queued messages must dispatch strictly in FIFO order"
-    );
-
-    // Every dispatched run emitted exactly 1 terminal Done event
-    let done_run_ids: Vec<String> = events
-        .lock()
-        .expect("lock events")
-        .iter()
-        .filter_map(|e| match e {
-            RunEvent::Done(d) => Some(d.run_id.clone()),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(done_run_ids.len(), 3);
-    assert_eq!(done_run_ids[0], started1.run_id);
-    assert_ne!(done_run_ids[1], done_run_ids[2]);
-
-    // Queue should now be empty and queue:updated events emitted
-    let final_snap: MessageQueueSnapshot = serde_json::from_value(
         ctx.dispatch(
-            Command::ListQueuedMessages {
-                conversation_id: conv.id.clone(),
+            Command::UpdateQueuedMessage {
+                message_id: q1_id.clone(),
+                content: "QUEUED_ONE_EDITED".to_string(),
             },
             Arc::clone(&sink),
         )
         .await
-        .expect("final list"),
-    )
-    .expect("parse final snap");
-    assert!(final_snap.items.is_empty());
-    assert!(events
-        .lock()
-        .expect("lock events")
-        .iter()
-        .any(|e| matches!(e, RunEvent::QueueUpdated(_))));
+        .expect("update q1");
+
+        ctx.dispatch(
+            Command::DeleteQueuedMessage { message_id: q3_id },
+            Arc::clone(&sink),
+        )
+        .await
+        .expect("delete q3");
+
+        let snap_val = ctx
+            .dispatch(
+                Command::ListQueuedMessages {
+                    conversation_id: conv.id.clone(),
+                },
+                Arc::clone(&sink),
+            )
+            .await
+            .expect("list queued");
+        let snap: MessageQueueSnapshot = serde_json::from_value(snap_val).expect("parse snap");
+        assert!(!snap.paused);
+        assert_eq!(snap.items.len(), 2);
+        assert_eq!(snap.items[0].content, "QUEUED_ONE_EDITED");
+        assert_eq!(snap.items[1].content, "QUEUED_TWO");
+
+        // Release run #1 and wait for all 3 runs to emit Done
+        release_first.notify_one();
+
+        let all_done = wait_until(Duration::from_secs(10), || {
+            let evs = events.lock().expect("lock events");
+            let done_count = evs
+                .iter()
+                .filter(|e| matches!(e, RunEvent::Done(_)))
+                .count();
+            done_count >= 3
+        })
+        .await;
+        assert!(all_done, "Expected 3 completed runs (1 active + 2 queued)");
+
+        let prompts = observed_user_prompts.lock().expect("lock obs").clone();
+        assert_eq!(
+            prompts,
+            vec!["FIRST_ACTIVE", "QUEUED_ONE_EDITED", "QUEUED_TWO"],
+            "Queued messages must dispatch strictly in FIFO order"
+        );
+
+        // Every dispatched run emitted exactly 1 terminal Done event
+        let done_run_ids: Vec<String> = events
+            .lock()
+            .expect("lock events")
+            .iter()
+            .filter_map(|e| match e {
+                RunEvent::Done(d) => Some(d.run_id.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(done_run_ids.len(), 3);
+        assert_eq!(done_run_ids[0], started1.run_id);
+        assert_ne!(done_run_ids[1], done_run_ids[2]);
+
+        // Queue should now be empty and queue:updated events emitted
+        let final_snap: MessageQueueSnapshot = serde_json::from_value(
+            ctx.dispatch(
+                Command::ListQueuedMessages {
+                    conversation_id: conv.id.clone(),
+                },
+                Arc::clone(&sink),
+            )
+            .await
+            .expect("final list"),
+        )
+        .expect("parse final snap");
+        assert!(final_snap.items.is_empty());
+        assert!(events
+            .lock()
+            .expect("lock events")
+            .iter()
+            .any(|e| matches!(e, RunEvent::QueueUpdated(_))));
     });
 }
 
 #[test]
 fn r6_failed_and_cancelled_runs_pause_queue_and_resume_dispatches() {
     run_async(async {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let addr = listener.local_addr().expect("addr");
-    let req_counter = Arc::new(AtomicUsize::new(0));
-    let cancel_started = Arc::new(Notify::new());
-    let fail_started = Arc::new(Notify::new());
-    let fail_release = Arc::new(Notify::new());
+        let dir = tempfile::tempdir().expect("tempdir");
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let req_counter = Arc::new(AtomicUsize::new(0));
+        let cancel_started = Arc::new(Notify::new());
+        let fail_started = Arc::new(Notify::new());
+        let fail_release = Arc::new(Notify::new());
 
-    let ctr_srv = Arc::clone(&req_counter);
-    let cancel_srv = Arc::clone(&cancel_started);
-    let fail_srv = Arc::clone(&fail_started);
-    let fail_rel_srv = Arc::clone(&fail_release);
+        let ctr_srv = Arc::clone(&req_counter);
+        let cancel_srv = Arc::clone(&cancel_started);
+        let fail_srv = Arc::clone(&fail_started);
+        let fail_rel_srv = Arc::clone(&fail_release);
 
-    tokio::spawn(async move {
-        loop {
-            let (socket, _request) = responses::accept(&listener).await;
-            let ctr = Arc::clone(&ctr_srv);
-            let cs = Arc::clone(&cancel_srv);
-            let fs = Arc::clone(&fail_srv);
-            let fr = Arc::clone(&fail_rel_srv);
-            tokio::spawn(async move {
-                let idx = ctr.fetch_add(1, Ordering::SeqCst);
-                if idx == 0 {
-                    // Request 0: wait so a queue item can be enqueued, then fail with HTTP 500
-                    fs.notify_one();
-                    fr.notified().await;
-                    let err_body = r#"{"error":{"message":"simulated failure"}}"#;
-                    responses::reply(socket, "500 Internal Server Error", "application/json", err_body)
+        tokio::spawn(async move {
+            loop {
+                let (socket, _request) = responses::accept(&listener).await;
+                let ctr = Arc::clone(&ctr_srv);
+                let cs = Arc::clone(&cancel_srv);
+                let fs = Arc::clone(&fail_srv);
+                let fr = Arc::clone(&fail_rel_srv);
+                tokio::spawn(async move {
+                    let idx = ctr.fetch_add(1, Ordering::SeqCst);
+                    if idx == 0 {
+                        // Request 0: wait so a queue item can be enqueued, then fail with HTTP 500
+                        fs.notify_one();
+                        fr.notified().await;
+                        let err_body = r#"{"error":{"message":"simulated failure"}}"#;
+                        responses::reply(
+                            socket,
+                            "500 Internal Server Error",
+                            "application/json",
+                            err_body,
+                        )
                         .await;
-                } else if idx == 1 {
-                    // Request 1 (resumed queued msg): succeed immediately
-                    let body = text_reply("resumed-ok");
-                    responses::reply(socket, "200 OK", "text/event-stream", &body).await;
-                } else if idx == 2 {
-                    // Request 2: keep the connection open without replying until the client cancels
-                    cs.notify_one();
-                    let _held = socket;
-                    tokio::time::sleep(Duration::from_secs(10)).await;
-                } else {
-                    let body = text_reply("after-cancel-resume");
-                    responses::reply(socket, "200 OK", "text/event-stream", &body).await;
-                }
-            });
-        }
-    });
+                    } else if idx == 1 {
+                        // Request 1 (resumed queued msg): succeed immediately
+                        let body = text_reply("resumed-ok");
+                        responses::reply(socket, "200 OK", "text/event-stream", &body).await;
+                    } else if idx == 2 {
+                        // Request 2: keep the connection open without replying until the client cancels
+                        cs.notify_one();
+                        let _held = socket;
+                        tokio::time::sleep(Duration::from_secs(10)).await;
+                    } else {
+                        let body = text_reply("after-cancel-resume");
+                        responses::reply(socket, "200 OK", "text/event-stream", &body).await;
+                    }
+                });
+            }
+        });
 
-    let ctx = gateway_context(dir.path(), addr);
-    let conv = ctx
-        .create_conversation(Some("R6 Pause Resume".into()), Some(DEFAULT_MODEL_ID.into()), None)
-        .expect("create conv");
-    let (events, sink) = recording_sink();
+        let ctx = gateway_context(dir.path(), addr);
+        let conv = ctx
+            .create_conversation(
+                Some("R6 Pause Resume".into()),
+                Some(DEFAULT_MODEL_ID.into()),
+                None,
+            )
+            .expect("create conv");
+        let (events, sink) = recording_sink();
 
-    // 1) Failed run must pause queue
-    let _started = ctx
-        .send_message(send_request(&conv.id, None, "WILL_FAIL"), Arc::clone(&sink))
-        .expect("send failing run");
+        // 1) Failed run must pause queue
+        let _started = ctx
+            .send_message(send_request(&conv.id, None, "WILL_FAIL"), Arc::clone(&sink))
+            .expect("send failing run");
 
-    fail_started.notified().await;
-    ctx.dispatch(
-        Command::EnqueueMessage {
-            conversation_id: conv.id.clone(),
-            content: "QUEUED_AFTER_FAIL".to_string(),
-            attachments: Vec::new(),
-        },
-        Arc::clone(&sink),
-    )
-    .await
-    .expect("enqueue after fail");
-    fail_release.notify_one();
+        fail_started.notified().await;
+        ctx.dispatch(
+            Command::EnqueueMessage {
+                conversation_id: conv.id.clone(),
+                content: "QUEUED_AFTER_FAIL".to_string(),
+                attachments: Vec::new(),
+            },
+            Arc::clone(&sink),
+        )
+        .await
+        .expect("enqueue after fail");
+        fail_release.notify_one();
 
-    let failed_seen = wait_until(Duration::from_secs(5), || {
-        events
-            .lock()
-            .expect("lock events")
-            .iter()
-            .any(|e| matches!(e, RunEvent::Phase(p) if p.phase == RunPhase::Failed))
-    })
-    .await;
-    assert!(failed_seen, "Expected Failed phase");
+        let failed_seen = wait_until(Duration::from_secs(5), || {
+            events
+                .lock()
+                .expect("lock events")
+                .iter()
+                .any(|e| matches!(e, RunEvent::Phase(p) if p.phase == RunPhase::Failed))
+        })
+        .await;
+        assert!(failed_seen, "Expected Failed phase");
 
-    // Wait briefly to ensure paused queue did NOT auto-dispatch
-    let paused_ok = wait_until(Duration::from_secs(3), || {
-        ctx.store
-            .list_message_queue(&conv.id)
-            .map(|s| s.paused && s.items.len() == 1)
-            .unwrap_or(false)
-    })
-    .await;
-    assert!(paused_ok, "Queue must pause after failed run");
-    tokio::time::sleep(Duration::from_millis(120)).await;
-    assert_eq!(
-        req_counter.load(Ordering::SeqCst),
-        1,
-        "Paused queue must NOT auto-dispatch after failure"
-    );
+        // Wait briefly to ensure paused queue did NOT auto-dispatch
+        let paused_ok = wait_until(Duration::from_secs(3), || {
+            ctx.store
+                .list_message_queue(&conv.id)
+                .map(|s| s.paused && s.items.len() == 1)
+                .unwrap_or(false)
+        })
+        .await;
+        assert!(paused_ok, "Queue must pause after failed run");
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        assert_eq!(
+            req_counter.load(Ordering::SeqCst),
+            1,
+            "Paused queue must NOT auto-dispatch after failure"
+        );
 
-    // Resume queue -> dispatches QUEUED_AFTER_FAIL
-    ctx.dispatch(
-        Command::ResumeMessageQueue {
-            conversation_id: conv.id.clone(),
-        },
-        Arc::clone(&sink),
-    )
-    .await
-    .expect("resume after fail");
+        // Resume queue -> dispatches QUEUED_AFTER_FAIL
+        ctx.dispatch(
+            Command::ResumeMessageQueue {
+                conversation_id: conv.id.clone(),
+            },
+            Arc::clone(&sink),
+        )
+        .await
+        .expect("resume after fail");
 
-    let resumed_done = wait_until(Duration::from_secs(5), || {
-        events
-            .lock()
-            .expect("lock events")
-            .iter()
-            .any(|e| matches!(e, RunEvent::Done(_)))
-    })
-    .await;
-    assert!(resumed_done, "Resumed queued message must run and complete");
+        let resumed_done = wait_until(Duration::from_secs(5), || {
+            events
+                .lock()
+                .expect("lock events")
+                .iter()
+                .any(|e| matches!(e, RunEvent::Done(_)))
+        })
+        .await;
+        assert!(resumed_done, "Resumed queued message must run and complete");
 
-    // 2) Cancelled run must pause queue
-    let started_cancel = ctx
-        .send_message(send_request(&conv.id, None, "WILL_CANCEL"), Arc::clone(&sink))
-        .expect("send cancellable run");
+        // 2) Cancelled run must pause queue
+        let started_cancel = ctx
+            .send_message(
+                send_request(&conv.id, None, "WILL_CANCEL"),
+                Arc::clone(&sink),
+            )
+            .expect("send cancellable run");
 
-    cancel_started.notified().await;
-    ctx.dispatch(
-        Command::EnqueueMessage {
-            conversation_id: conv.id.clone(),
-            content: "QUEUED_AFTER_CANCEL".to_string(),
-            attachments: Vec::new(),
-        },
-        Arc::clone(&sink),
-    )
-    .await
-    .expect("enqueue after cancel");
+        cancel_started.notified().await;
+        ctx.dispatch(
+            Command::EnqueueMessage {
+                conversation_id: conv.id.clone(),
+                content: "QUEUED_AFTER_CANCEL".to_string(),
+                attachments: Vec::new(),
+            },
+            Arc::clone(&sink),
+        )
+        .await
+        .expect("enqueue after cancel");
 
-    assert!(ctx.cancel_run(&started_cancel.run_id));
-    let cancelled_paused = wait_until(Duration::from_secs(5), || {
-        ctx.store
-            .list_message_queue(&conv.id)
-            .map(|s| s.paused && s.items.len() == 1)
-            .unwrap_or(false)
-    })
-    .await;
-    assert!(cancelled_paused, "Queue must pause after cancelled run");
-    tokio::time::sleep(Duration::from_millis(120)).await;
-    assert_eq!(
-        req_counter.load(Ordering::SeqCst),
-        3,
-        "Paused queue must NOT auto-dispatch after cancellation"
-    );
+        assert!(ctx.cancel_run(&started_cancel.run_id));
+        let cancelled_paused = wait_until(Duration::from_secs(5), || {
+            ctx.store
+                .list_message_queue(&conv.id)
+                .map(|s| s.paused && s.items.len() == 1)
+                .unwrap_or(false)
+        })
+        .await;
+        assert!(cancelled_paused, "Queue must pause after cancelled run");
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        assert_eq!(
+            req_counter.load(Ordering::SeqCst),
+            3,
+            "Paused queue must NOT auto-dispatch after cancellation"
+        );
     });
 }
 
 #[test]
 fn r6_inject_delivers_mid_run_between_tool_calls() {
     run_async(async {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let ws = tempfile::tempdir().expect("ws tempdir");
-    std::fs::write(ws.path().join("hello.txt"), "hello world\n").expect("write fixture");
+        let dir = tempfile::tempdir().expect("tempdir");
+        let ws = tempfile::tempdir().expect("ws tempdir");
+        std::fs::write(ws.path().join("hello.txt"), "hello world\n").expect("write fixture");
 
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let addr = listener.local_addr().expect("addr");
-    let turn1_started = Arc::new(Notify::new());
-    let release_turn1 = Arc::new(Notify::new());
-    let turn2_body: Arc<Mutex<Value>> = Arc::new(Mutex::new(Value::Null));
-    let turn_counter = Arc::new(AtomicUsize::new(0));
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let turn1_started = Arc::new(Notify::new());
+        let release_turn1 = Arc::new(Notify::new());
+        let turn2_body: Arc<Mutex<Value>> = Arc::new(Mutex::new(Value::Null));
+        let turn_counter = Arc::new(AtomicUsize::new(0));
 
-    let t1_start = Arc::clone(&turn1_started);
-    let t1_rel = Arc::clone(&release_turn1);
-    let t2_body = Arc::clone(&turn2_body);
-    let ctr_srv = Arc::clone(&turn_counter);
+        let t1_start = Arc::clone(&turn1_started);
+        let t1_rel = Arc::clone(&release_turn1);
+        let t2_body = Arc::clone(&turn2_body);
+        let ctr_srv = Arc::clone(&turn_counter);
 
-    tokio::spawn(async move {
-        loop {
-            let (socket, request) = responses::accept(&listener).await;
-            let s1 = Arc::clone(&t1_start);
-            let r1 = Arc::clone(&t1_rel);
-            let b2 = Arc::clone(&t2_body);
-            let ctr = Arc::clone(&ctr_srv);
-            tokio::spawn(async move {
-                let idx = ctr.fetch_add(1, Ordering::SeqCst);
-                let body = if idx == 0 {
-                    s1.notify_one();
-                    r1.notified().await;
-                    responses::tool_call("tc_read_1", "workspace_read_file", r#"{"path":"hello.txt"}"#)
-                } else {
-                    *b2.lock().expect("lock t2") = request.body;
-                    text_reply("saw injected message")
-                };
-                responses::reply(socket, "200 OK", "text/event-stream", &body).await;
-            });
-        }
-    });
+        tokio::spawn(async move {
+            loop {
+                let (socket, request) = responses::accept(&listener).await;
+                let s1 = Arc::clone(&t1_start);
+                let r1 = Arc::clone(&t1_rel);
+                let b2 = Arc::clone(&t2_body);
+                let ctr = Arc::clone(&ctr_srv);
+                tokio::spawn(async move {
+                    let idx = ctr.fetch_add(1, Ordering::SeqCst);
+                    let body = if idx == 0 {
+                        s1.notify_one();
+                        r1.notified().await;
+                        responses::tool_call(
+                            "tc_read_1",
+                            "workspace_read_file",
+                            r#"{"path":"hello.txt"}"#,
+                        )
+                    } else {
+                        *b2.lock().expect("lock t2") = request.body;
+                        text_reply("saw injected message")
+                    };
+                    responses::reply(socket, "200 OK", "text/event-stream", &body).await;
+                });
+            }
+        });
 
-    let ctx = gateway_context(dir.path(), addr);
-    let conv = ctx
-        .create_conversation(Some("R6 Inject".into()), Some(DEFAULT_MODEL_ID.into()), None)
-        .expect("create conv");
-    ctx.bind_workspace(&conv.id, Some(&ws.path().to_string_lossy()))
-        .expect("bind ws");
-    ctx.set_conversation_permission(&conv.id, PermissionMode::Collaborate)
-        .await
-        .expect("set perm");
-    let (events, sink) = recording_sink();
+        let ctx = gateway_context(dir.path(), addr);
+        let conv = ctx
+            .create_conversation(
+                Some("R6 Inject".into()),
+                Some(DEFAULT_MODEL_ID.into()),
+                None,
+            )
+            .expect("create conv");
+        ctx.bind_workspace(&conv.id, Some(&ws.path().to_string_lossy()))
+            .expect("bind ws");
+        ctx.set_conversation_permission(&conv.id, PermissionMode::Collaborate)
+            .await
+            .expect("set perm");
+        let (events, sink) = recording_sink();
 
-    let started = ctx
-        .send_message(send_request(&conv.id, None, "Read hello.txt"), Arc::clone(&sink))
-        .expect("send");
+        let started = ctx
+            .send_message(
+                send_request(&conv.id, None, "Read hello.txt"),
+                Arc::clone(&sink),
+            )
+            .expect("send");
 
-    turn1_started.notified().await;
+        turn1_started.notified().await;
 
-    // Enqueue a message then click "Interrupt now" (`InjectRunMessage` with `queued_message_id`)
-    let queued = ctx
-        .dispatch(
-            Command::EnqueueMessage {
-                conversation_id: conv.id.clone(),
-                content: "URGENT_MID_RUN_INJECT".to_string(),
-                attachments: Vec::new(),
-            },
-            Arc::clone(&sink),
-        )
-        .await
-        .expect("enqueue");
-    let queued_id = queued["id"].as_str().expect("queued id").to_string();
+        // Enqueue a message then click "Interrupt now" (`InjectRunMessage` with `queued_message_id`)
+        let queued = ctx
+            .dispatch(
+                Command::EnqueueMessage {
+                    conversation_id: conv.id.clone(),
+                    content: "URGENT_MID_RUN_INJECT".to_string(),
+                    attachments: Vec::new(),
+                },
+                Arc::clone(&sink),
+            )
+            .await
+            .expect("enqueue");
+        let queued_id = queued["id"].as_str().expect("queued id").to_string();
 
-    let inject_res = ctx
-        .dispatch(
-            Command::InjectRunMessage {
-                conversation_id: conv.id.clone(),
-                run_id: Some(started.run_id.clone()),
-                content: "URGENT_MID_RUN_INJECT".to_string(),
-                queued_message_id: Some(queued_id),
-            },
-            Arc::clone(&sink),
-        )
-        .await
-        .expect("inject mid run");
-    assert_eq!(inject_res["mode"], "queued_into_active_run");
-    assert_eq!(inject_res["runId"], started.run_id);
+        let inject_res = ctx
+            .dispatch(
+                Command::InjectRunMessage {
+                    conversation_id: conv.id.clone(),
+                    run_id: Some(started.run_id.clone()),
+                    content: "URGENT_MID_RUN_INJECT".to_string(),
+                    queued_message_id: Some(queued_id),
+                },
+                Arc::clone(&sink),
+            )
+            .await
+            .expect("inject mid run");
+        assert_eq!(inject_res["mode"], "queued_into_active_run");
+        assert_eq!(inject_res["runId"], started.run_id);
 
-    // The draft stays pending (still withdrawable) until the run claims it between tool calls
-    let snap = ctx
-        .store
-        .list_message_queue(&conv.id)
-        .expect("list after inject");
-    assert_eq!(snap.items.len(), 1);
-    assert_eq!(snap.items[0].status, QueuedMessageStatus::Pending);
+        // The draft stays pending (still withdrawable) until the run claims it between tool calls
+        let snap = ctx
+            .store
+            .list_message_queue(&conv.id)
+            .expect("list after inject");
+        assert_eq!(snap.items.len(), 1);
+        assert_eq!(snap.items[0].status, QueuedMessageStatus::Pending);
 
-    release_turn1.notify_one();
+        release_turn1.notify_one();
 
-    let done = wait_until(Duration::from_secs(8), || {
-        events
-            .lock()
-            .expect("lock events")
+        let done = wait_until(Duration::from_secs(8), || {
+            events
+                .lock()
+                .expect("lock events")
+                .iter()
+                .any(|e| matches!(e, RunEvent::Done(d) if d.run_id == started.run_id))
+        })
+        .await;
+        assert!(
+            done,
+            "Active run must complete after receiving injected message"
+        );
+        let after = ctx
+            .store
+            .list_message_queue(&conv.id)
+            .expect("list after delivery");
+        assert!(
+            after.items.is_empty(),
+            "the delivered draft leaves the queue; got {after:?}"
+        );
+
+        let body = turn2_body.lock().expect("lock t2").clone();
+        let input = body["input"].as_array().cloned().unwrap_or_default();
+        let tool_output_at = input
             .iter()
-            .any(|e| matches!(e, RunEvent::Done(d) if d.run_id == started.run_id))
-    })
-    .await;
-    assert!(done, "Active run must complete after receiving injected message");
-    let after = ctx.store.list_message_queue(&conv.id).expect("list after delivery");
-    assert!(after.items.is_empty(), "the delivered draft leaves the queue; got {after:?}");
-
-    let body = turn2_body.lock().expect("lock t2").clone();
-    let input = body["input"].as_array().cloned().unwrap_or_default();
-    let tool_output_at = input
-        .iter()
-        .position(|i| i["type"] == "function_call_output" && i["call_id"] == "tc_read_1");
-    assert!(
+            .position(|i| i["type"] == "function_call_output" && i["call_id"] == "tc_read_1");
+        assert!(
         tool_output_at.is_some(),
         "Turn 2 must carry the first tool call's result, i.e. the inject lands between tool calls; got: {body}"
     );
-    assert!(
-        user_texts(&body).iter().any(|c| c.contains("URGENT_MID_RUN_INJECT")),
-        "Turn 2 gateway request must contain the mid-run injected user message; got: {body}"
-    );
+        assert!(
+            user_texts(&body)
+                .iter()
+                .any(|c| c.contains("URGENT_MID_RUN_INJECT")),
+            "Turn 2 gateway request must contain the mid-run injected user message; got: {body}"
+        );
     });
 }
 
@@ -575,7 +626,11 @@ fn r6_startup_r5_assertion_recovers_orphaned_dispatched_message() {
         let ctx = AppContext::open_with_secret_mode(&db_path, SecretBackendMode::File)
             .expect("open initial");
         let conv = ctx
-            .create_conversation(Some("R6 Startup".into()), Some(DEFAULT_MODEL_ID.into()), None)
+            .create_conversation(
+                Some("R6 Startup".into()),
+                Some(DEFAULT_MODEL_ID.into()),
+                None,
+            )
             .expect("create conv");
         let q = ctx
             .store
@@ -585,7 +640,10 @@ fn r6_startup_r5_assertion_recovers_orphaned_dispatched_message() {
             .store
             .claim_queued_message(&conv.id, "ghost-run-id-never-recorded", None)
             .expect("dequeue");
-        assert_eq!(dequeued.as_ref().map(|m| m.id.as_str()), Some(q.id.as_str()));
+        assert_eq!(
+            dequeued.as_ref().map(|m| m.id.as_str()),
+            Some(q.id.as_str())
+        );
         assert_eq!(
             dequeued.as_ref().map(|m| m.status),
             Some(QueuedMessageStatus::Dispatched)
@@ -612,7 +670,11 @@ fn r6_startup_r5_assertion_recovers_orphaned_dispatched_message() {
 fn r6_runtime_dispatch_error_reverts_dispatched_item_to_pending_and_pauses_queue() {
     let ctx = AppContext::open_in_memory().expect("open ctx");
     let conv = ctx
-        .create_conversation(Some("R6 Dispatch Error".into()), Some(DEFAULT_MODEL_ID.into()), None)
+        .create_conversation(
+            Some("R6 Dispatch Error".into()),
+            Some(DEFAULT_MODEL_ID.into()),
+            None,
+        )
         .expect("create conv");
     let queued = ctx
         .store
@@ -622,12 +684,12 @@ fn r6_runtime_dispatch_error_reverts_dispatched_item_to_pending_and_pauses_queue
 
     // Invoking dispatch outside a Tokio runtime causes `spawn_send_message_with_run_id_gated`
     // to fail right after `dequeue_next_queued_message` marked the row `'dispatched'`.
-    let err = core::run::queue_dispatcher::dispatch_next_queued_if_ready(
-        &ctx.runner,
-        &conv.id,
-        sink,
+    let err =
+        core::run::queue_dispatcher::dispatch_next_queued_if_ready(&ctx.runner, &conv.id, sink);
+    assert!(
+        err.is_err(),
+        "Expected dispatch error outside Tokio runtime"
     );
-    assert!(err.is_err(), "Expected dispatch error outside Tokio runtime");
 
     let snap = ctx
         .store
@@ -684,7 +746,11 @@ fn r7_gateway_reported_usage_emits_exact_values_and_accumulates_per_conversation
 
         let ctx = gateway_context(dir.path(), addr);
         let conv = ctx
-            .create_conversation(Some("R7 Exact Usage".into()), Some(DEFAULT_MODEL_ID.into()), None)
+            .create_conversation(
+                Some("R7 Exact Usage".into()),
+                Some(DEFAULT_MODEL_ID.into()),
+                None,
+            )
             .expect("create conv");
         let (events, sink) = recording_sink();
 
@@ -692,17 +758,27 @@ fn r7_gateway_reported_usage_emits_exact_values_and_accumulates_per_conversation
         let started1 = ctx
             .send_message(send_request(&conv.id, None, "turn 1"), Arc::clone(&sink))
             .expect("send 1");
-        assert!(wait_done(&events, &started1.run_id).await, "run 1 must complete");
+        assert!(
+            wait_done(&events, &started1.run_id).await,
+            "run 1 must complete"
+        );
 
         // Call 2 in same conversation
         let parent = Some(started1.assistant_message_id.clone());
         let started2 = ctx
             .send_message(send_request(&conv.id, parent, "turn 2"), Arc::clone(&sink))
             .expect("send 2");
-        assert!(wait_done(&events, &started2.run_id).await, "run 2 must complete");
+        assert!(
+            wait_done(&events, &started2.run_id).await,
+            "run 2 must complete"
+        );
 
         let usage_events = usage_events(&events);
-        assert_eq!(usage_events.len(), 2, "Expected 1 UsageUpdate per model call");
+        assert_eq!(
+            usage_events.len(),
+            2,
+            "Expected 1 UsageUpdate per model call"
+        );
 
         assert_eq!(usage_events[0].input_tokens, Some(420));
         assert_eq!(usage_events[0].output_tokens, Some(85));
@@ -731,7 +807,11 @@ fn r7_gateway_omitted_usage_emits_null_with_zero_estimation() {
 
         let ctx = gateway_context(dir.path(), addr);
         let conv = ctx
-            .create_conversation(Some("R7 Null Usage".into()), Some(DEFAULT_MODEL_ID.into()), None)
+            .create_conversation(
+                Some("R7 Null Usage".into()),
+                Some(DEFAULT_MODEL_ID.into()),
+                None,
+            )
             .expect("create conv");
         let (events, sink) = recording_sink();
 
@@ -739,14 +819,30 @@ fn r7_gateway_omitted_usage_emits_null_with_zero_estimation() {
         let started = ctx
             .send_message(send_request(&conv.id, None, prompt), Arc::clone(&sink))
             .expect("send");
-        assert!(wait_done(&events, &started.run_id).await, "run must complete");
+        assert!(
+            wait_done(&events, &started.run_id).await,
+            "run must complete"
+        );
 
         let usage_events = usage_events(&events);
-        assert_eq!(usage_events.len(), 1, "UsageUpdate must still fire when gateway omits usage");
+        assert_eq!(
+            usage_events.len(),
+            1,
+            "UsageUpdate must still fire when gateway omits usage"
+        );
         let u = &usage_events[0];
-        assert_eq!(u.input_tokens, None, "ZERO estimation fallback for input_tokens");
-        assert_eq!(u.output_tokens, None, "ZERO estimation fallback for output_tokens");
-        assert_eq!(u.context_tokens, None, "ZERO estimation fallback for context_tokens");
+        assert_eq!(
+            u.input_tokens, None,
+            "ZERO estimation fallback for input_tokens"
+        );
+        assert_eq!(
+            u.output_tokens, None,
+            "ZERO estimation fallback for output_tokens"
+        );
+        assert_eq!(
+            u.context_tokens, None,
+            "ZERO estimation fallback for context_tokens"
+        );
         assert_eq!(u.conversation_input_tokens, None);
         assert_eq!(u.conversation_output_tokens, None);
 

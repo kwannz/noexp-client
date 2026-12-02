@@ -109,7 +109,11 @@ impl ServerConfig {
     pub fn from_env() -> Self {
         let mut cfg = Self::default();
         if let Ok(raw_hosts) = std::env::var(ENV_NOEXP_ALLOWED_HOSTS) {
-            for host in raw_hosts.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            for host in raw_hosts
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
                 cfg.allowed_hosts.push(host.to_string());
             }
         }
@@ -205,7 +209,11 @@ impl Drop for StartedServer {
 /// binds to `config.effective_bind_ip():<port>` (loopback by default, `0.0.0.0` in LAN mode),
 /// and starts serving.
 pub async fn start_server(config: ServerConfig) -> AppResult<StartedServer> {
-    if let Some(parent) = config.db_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+    if let Some(parent) = config
+        .db_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+    {
         init_logging(parent)?;
     }
     let instance_lock = InstanceLock::acquire_for_db(&config.db_path)?;
@@ -250,7 +258,8 @@ pub async fn start_server_with_auth(
 ) -> AppResult<StartedServer> {
     if ctx.runner.computer_driver().is_some() {
         return Err(AppError::InvalidInput(
-            "The HTTP server requires an application context without native computer control".to_string(),
+            "The HTTP server requires an application context without native computer control"
+                .to_string(),
         ));
     }
     let bind_ip = config.effective_bind_ip();

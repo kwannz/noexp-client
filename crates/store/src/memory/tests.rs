@@ -26,9 +26,30 @@ fn make_entry(
 async fn caller_palace_ids_use_distinct_random_files_across_restarts() {
     let dir = tempdir().unwrap();
     let store = EmbeddedSqliteMemoryStore::open(dir.path()).unwrap();
-    store.save(&make_entry("x y", "general", "amber orchard", MemorySource::ExplicitUser, None)).await.unwrap();
-    assert!(store.list("x_y", None, None, 10).await.unwrap().is_empty(), "F3: other palace read the first palace's fact");
-    store.save(&make_entry("x_y", "general", "violet harbour", MemorySource::ExplicitUser, None)).await.unwrap();
+    store
+        .save(&make_entry(
+            "x y",
+            "general",
+            "amber orchard",
+            MemorySource::ExplicitUser,
+            None,
+        ))
+        .await
+        .unwrap();
+    assert!(
+        store.list("x_y", None, None, 10).await.unwrap().is_empty(),
+        "F3: other palace read the first palace's fact"
+    );
+    store
+        .save(&make_entry(
+            "x_y",
+            "general",
+            "violet harbour",
+            MemorySource::ExplicitUser,
+            None,
+        ))
+        .await
+        .unwrap();
     let a = store.palace_db_path("x y").unwrap();
     let b = store.palace_db_path("x_y").unwrap();
     assert_ne!(a, b);
@@ -41,8 +62,15 @@ async fn caller_palace_ids_use_distinct_random_files_across_restarts() {
     let reopened = EmbeddedSqliteMemoryStore::open(dir.path()).unwrap();
     assert_eq!(reopened.palace_db_path("x y").unwrap(), a);
     assert_eq!(reopened.palace_db_path("x_y").unwrap(), b);
-    assert_eq!(reopened.list("x y", None, None, 10).await.unwrap()[0].content, "amber orchard");
-    assert!(reopened.search("x_y", "amber", None, 10).await.unwrap().is_empty());
+    assert_eq!(
+        reopened.list("x y", None, None, 10).await.unwrap()[0].content,
+        "amber orchard"
+    );
+    assert!(reopened
+        .search("x_y", "amber", None, 10)
+        .await
+        .unwrap()
+        .is_empty());
 }
 
 #[tokio::test]
@@ -51,28 +79,24 @@ async fn dual_palace_physical_isolation_prevents_cross_palace_leakage() {
     let store = EmbeddedSqliteMemoryStore::open(dir.path()).expect("open embedded memory");
 
     let saved_a = store
-        .save(
-            &make_entry(
-                "palace-work",
-                "backend",
-                "Work project uses Rust workspace with 8 crates and PostgreSQL",
-                MemorySource::ExplicitUser,
-                Some("conv-1"),
-            ),
-        )
+        .save(&make_entry(
+            "palace-work",
+            "backend",
+            "Work project uses Rust workspace with 8 crates and PostgreSQL",
+            MemorySource::ExplicitUser,
+            Some("conv-1"),
+        ))
         .await
         .expect("save to palace-work");
 
     let saved_b = store
-        .save(
-            &make_entry(
-                "palace-personal",
-                "recipes",
-                "Personal pasta recipe needs basil and olive oil",
-                MemorySource::ExplicitUser,
-                Some("conv-2"),
-            ),
-        )
+        .save(&make_entry(
+            "palace-personal",
+            "recipes",
+            "Personal pasta recipe needs basil and olive oil",
+            MemorySource::ExplicitUser,
+            Some("conv-2"),
+        ))
         .await
         .expect("save to palace-personal");
 
@@ -120,27 +144,23 @@ async fn keyword_search_export_import_and_rebuild_work_end_to_end() {
     let store = EmbeddedSqliteMemoryStore::open(dir.path()).expect("open embedded memory");
 
     let e1 = store
-        .save(
-            &make_entry(
-                "palace-main",
-                "prefs",
-                "用户偏好使用简体中文回复并且要求代码简洁",
-                MemorySource::ExplicitUser,
-                Some("c1"),
-            ),
-        )
+        .save(&make_entry(
+            "palace-main",
+            "prefs",
+            "用户偏好使用简体中文回复并且要求代码简洁",
+            MemorySource::ExplicitUser,
+            Some("c1"),
+        ))
         .await
         .expect("save CJK entry");
     let e2 = store
-        .save(
-            &make_entry(
-                "palace-main",
-                "arch",
-                "Deploy service on Tokyo cluster with TLS 1.3",
-                MemorySource::ExplicitModel,
-                Some("c1"),
-            ),
-        )
+        .save(&make_entry(
+            "palace-main",
+            "arch",
+            "Deploy service on Tokyo cluster with TLS 1.3",
+            MemorySource::ExplicitModel,
+            Some("c1"),
+        ))
         .await
         .expect("save English entry");
 
@@ -188,51 +208,43 @@ async fn delete_auto_for_conversation_cascades_only_auto_distill_and_preserves_e
     let store = EmbeddedSqliteMemoryStore::open(dir.path()).expect("open embedded memory");
 
     let auto_entry = store
-        .save(
-            &make_entry(
-                "palace-a",
-                "general",
-                "Auto distilled note from conv-del",
-                MemorySource::AutoDistill,
-                Some("conv-del"),
-            ),
-        )
+        .save(&make_entry(
+            "palace-a",
+            "general",
+            "Auto distilled note from conv-del",
+            MemorySource::AutoDistill,
+            Some("conv-del"),
+        ))
         .await
         .expect("save auto");
     let explicit_user = store
-        .save(
-            &make_entry(
-                "palace-a",
-                "general",
-                "User explicitly asked to remember this forever",
-                MemorySource::ExplicitUser,
-                Some("conv-del"),
-            ),
-        )
+        .save(&make_entry(
+            "palace-a",
+            "general",
+            "User explicitly asked to remember this forever",
+            MemorySource::ExplicitUser,
+            Some("conv-del"),
+        ))
         .await
         .expect("save explicit user");
     let explicit_model = store
-        .save(
-            &make_entry(
-                "palace-a",
-                "general",
-                "Model remembered fact in pure turn",
-                MemorySource::ExplicitModel,
-                Some("conv-del"),
-            ),
-        )
+        .save(&make_entry(
+            "palace-a",
+            "general",
+            "Model remembered fact in pure turn",
+            MemorySource::ExplicitModel,
+            Some("conv-del"),
+        ))
         .await
         .expect("save explicit model");
     let other_conv_auto = store
-        .save(
-            &make_entry(
-                "palace-a",
-                "general",
-                "Auto distilled from another conversation",
-                MemorySource::AutoDistill,
-                Some("conv-keep"),
-            ),
-        )
+        .save(&make_entry(
+            "palace-a",
+            "general",
+            "Auto distilled from another conversation",
+            MemorySource::AutoDistill,
+            Some("conv-keep"),
+        ))
         .await
         .expect("save other conv auto");
 
@@ -281,7 +293,11 @@ fn palace_secret_store_keeps_one_restricted_file_per_palace() {
     }
     let reopened = PalaceSecretStore::new(dir.path());
     assert_eq!(
-        reopened.get_api_key("palace-qdrant").unwrap().unwrap().expose(),
+        reopened
+            .get_api_key("palace-qdrant")
+            .unwrap()
+            .unwrap()
+            .expose(),
         "qdr-secret-key-999"
     );
     assert!(reopened.get_api_key("palace-other").unwrap().is_none());
@@ -296,7 +312,9 @@ fn palace_secret_store_keeps_one_restricted_file_per_palace() {
 
 fn memory_columns(path: &std::path::Path) -> Vec<String> {
     let conn = rusqlite::Connection::open(path).unwrap();
-    let mut stmt = conn.prepare("SELECT name FROM pragma_table_info('memories')").unwrap();
+    let mut stmt = conn
+        .prepare("SELECT name FROM pragma_table_info('memories')")
+        .unwrap();
     let names = stmt.query_map([], |row| row.get::<_, String>(0)).unwrap();
     names.map(Result::unwrap).collect()
 }
@@ -306,12 +324,21 @@ async fn new_palaces_store_no_embeddings_and_old_palace_files_still_recall_by_ke
     let dir = tempdir().unwrap();
     let store = EmbeddedSqliteMemoryStore::open(dir.path()).unwrap();
     let saved = store
-        .save(&make_entry("fresh", "ops", "Rotate the staging certificate on Mondays", MemorySource::ExplicitUser, None))
+        .save(&make_entry(
+            "fresh",
+            "ops",
+            "Rotate the staging certificate on Mondays",
+            MemorySource::ExplicitUser,
+            None,
+        ))
         .await
         .unwrap();
     let columns = memory_columns(&store.palace_db_path("fresh").unwrap());
     assert!(columns.contains(&"content".to_string()));
-    assert!(!columns.contains(&"embedding".to_string()), "EMBED-DEL-01: new palace still has {columns:?}");
+    assert!(
+        !columns.contains(&"embedding".to_string()),
+        "EMBED-DEL-01: new palace still has {columns:?}"
+    );
     let hits = store.search("fresh", "certificate", None, 5).await.unwrap();
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].entry.id, saved.id);
@@ -329,10 +356,22 @@ async fn new_palaces_store_no_embeddings_and_old_palace_files_still_recall_by_ke
             INSERT INTO memories_fts (id, room, content) VALUES ('kept', 'ops', 'Backups run nightly at 02:00');").unwrap();
     }
     store
-        .save(&make_entry("old", "ops", "Backups are copied to the cold region", MemorySource::ExplicitUser, None))
+        .save(&make_entry(
+            "old",
+            "ops",
+            "Backups are copied to the cold region",
+            MemorySource::ExplicitUser,
+            None,
+        ))
         .await
         .unwrap();
-    let ids: Vec<String> = store.search("old", "Backups", None, 5).await.unwrap().into_iter().map(|h| h.entry.id).collect();
+    let ids: Vec<String> = store
+        .search("old", "Backups", None, 5)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|h| h.entry.id)
+        .collect();
     assert_eq!(ids.len(), 2);
     assert!(ids.contains(&"kept".to_string()));
     assert!(memory_columns(&old_path).contains(&"embedding".to_string()));

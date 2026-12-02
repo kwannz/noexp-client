@@ -36,9 +36,7 @@ impl SqliteStore {
             total_chars,
             created_at,
         };
-        let conv_id = conversation_id
-            .map(str::trim)
-            .filter(|id| !id.is_empty());
+        let conv_id = conversation_id.map(str::trim).filter(|id| !id.is_empty());
         let conn = self.lock_conn()?;
         conn.execute(
             "INSERT OR REPLACE INTO offloaded_refs (
@@ -130,8 +128,9 @@ impl SqliteStore {
     // integration-test-hook: crates/core/src/tests/unit.rs
     pub fn count_stored_outputs(&self) -> AppResult<usize> {
         let conn = self.lock_conn()?;
-        let count: i64 =
-            conn.query_row("SELECT COUNT(*) FROM offloaded_refs", [], |row| row.get(0)).db()?;
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM offloaded_refs", [], |row| row.get(0))
+            .db()?;
         Ok(count.max(0) as usize)
     }
 

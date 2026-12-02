@@ -320,7 +320,10 @@ pub(crate) async fn release_sub_run_page(
     browser: &dyn BrowserDriver,
     registry: &RunResourceRegistry,
 ) {
-    if let Err(err) = browser.close_page(&handle.space_id, &handle.page_label).await {
+    if let Err(err) = browser
+        .close_page(&handle.space_id, &handle.page_label)
+        .await
+    {
         tracing::warn!(
             module = "BRW",
             code = "BRW-042",
@@ -448,7 +451,8 @@ impl EventSink for SubRunForwardingSink {
             | RunEvent::Error(_)
             | RunEvent::TerminalStreamChunk(_)
             | RunEvent::UsageUpdate(_)
-            | RunEvent::ConversationWorkspaceCreated(_) | RunEvent::ComputerControl(_)
+            | RunEvent::ConversationWorkspaceCreated(_)
+            | RunEvent::ComputerControl(_)
             | RunEvent::GroupRound(_)
             | RunEvent::ConversationTitleUpdated(_) => {}
         }

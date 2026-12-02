@@ -14,8 +14,8 @@ use chrono::Utc;
 use uuid::Uuid;
 
 use kernel::{
-    AppError, AskRequest, AskKind, ComputerAction, ComputerActionRequest, ComputerWindowInfo, ErrorClass,
-    RiskCategory, RuleLayer,
+    AppError, AskKind, AskRequest, ComputerAction, ComputerActionRequest, ComputerWindowInfo,
+    ErrorClass, RiskCategory, RuleLayer,
 };
 
 /// Guardrail finding requiring explicit user approval via unified `AskGate`.
@@ -95,25 +95,80 @@ const SENSITIVE_APP_PATTERNS: &[&str] = &[
     "microsoft.windowsterminal",
     "windows.immersivecontrolpanel",
     "com.apple.passbook",
-    "alipay", "paypal", "wechat pay", "wechatpay", "apple pay", "google pay",
-    "samsung pay", "payment", "支付宝", "支付寶", "微信支付",
+    "alipay",
+    "paypal",
+    "wechat pay",
+    "wechatpay",
+    "apple pay",
+    "google pay",
+    "samsung pay",
+    "payment",
+    "支付宝",
+    "支付寶",
+    "微信支付",
 ];
 
 // These short names are matched in full, so an unrelated app title can use words such as "terminal".
 const PROTECTED_APP_NAMES: &[&str] = &[
-    "terminal", "terminal emulator", "com.apple.terminal", "终端", "终端模拟器", "終端機", "終端機模擬器",
-    "iterm", "iterm2", "com.googlecode.iterm2", "windowsterminal", "windows terminal",
-    "powershell", "windows powershell", "pwsh", "command prompt", "cmd", "conhost", "wt",
-    "命令提示符", "命令提示字元", "命令提示字元視窗", "命令提示符窗口",
-    "console", "gnome console", "org.gnome.console", "gnome-terminal", "org.gnome.terminal",
-    "xterm", "konsole", "org.kde.konsole", "xfce4-terminal", "mate-terminal",
-    "alacritty", "org.alacritty", "ghostty", "com.mitchellh.ghostty",
-    "kitty", "net.kovidgoyal.kitty", "wezterm", "org.wezfurlong.wezterm", "warp", "dev.warp.warp-stable",
-    "settings", "systemsettings", "system settings", "system preferences",
-    "系统设置", "系统偏好设置", "系統設定", "系統偏好設定",
-    "com.apple.systempreferences", "com.apple.systemsettings",
-    "org.gnome.settings", "gnome-control-center", "systemsettings5", "systemsettings6",
-    "cash app", "venmo",
+    "terminal",
+    "terminal emulator",
+    "com.apple.terminal",
+    "终端",
+    "终端模拟器",
+    "終端機",
+    "終端機模擬器",
+    "iterm",
+    "iterm2",
+    "com.googlecode.iterm2",
+    "windowsterminal",
+    "windows terminal",
+    "powershell",
+    "windows powershell",
+    "pwsh",
+    "command prompt",
+    "cmd",
+    "conhost",
+    "wt",
+    "命令提示符",
+    "命令提示字元",
+    "命令提示字元視窗",
+    "命令提示符窗口",
+    "console",
+    "gnome console",
+    "org.gnome.console",
+    "gnome-terminal",
+    "org.gnome.terminal",
+    "xterm",
+    "konsole",
+    "org.kde.konsole",
+    "xfce4-terminal",
+    "mate-terminal",
+    "alacritty",
+    "org.alacritty",
+    "ghostty",
+    "com.mitchellh.ghostty",
+    "kitty",
+    "net.kovidgoyal.kitty",
+    "wezterm",
+    "org.wezfurlong.wezterm",
+    "warp",
+    "dev.warp.warp-stable",
+    "settings",
+    "systemsettings",
+    "system settings",
+    "system preferences",
+    "系统设置",
+    "系统偏好设置",
+    "系統設定",
+    "系統偏好設定",
+    "com.apple.systempreferences",
+    "com.apple.systemsettings",
+    "org.gnome.settings",
+    "gnome-control-center",
+    "systemsettings5",
+    "systemsettings6",
+    "cash app",
+    "venmo",
 ];
 
 const SENSITIVE_TITLE_PATTERNS: &[&str] = &[
@@ -210,21 +265,33 @@ pub fn assess_computer_target_privacy(
 ) -> Option<String> {
     if let Some(app) = app {
         let lower = app.trim().to_ascii_lowercase();
-        let name = lower.rsplit_once(['/', '\\']).map_or(lower.as_str(), |(_, name)| name);
-        let name = match name.strip_suffix(".app").or_else(|| name.strip_suffix(".exe")) {
+        let name = lower
+            .rsplit_once(['/', '\\'])
+            .map_or(lower.as_str(), |(_, name)| name);
+        let name = match name
+            .strip_suffix(".app")
+            .or_else(|| name.strip_suffix(".exe"))
+        {
             Some(stem) => stem,
             None => name,
         };
         if PROTECTED_APP_NAMES.contains(&name)
-            || SENSITIVE_APP_PATTERNS.iter().any(|pattern| lower.contains(pattern))
+            || SENSITIVE_APP_PATTERNS
+                .iter()
+                .any(|pattern| lower.contains(pattern))
         {
             return Some("This application is protected from desktop automation".to_owned());
         }
     }
     if let Some(title) = window_title {
         let lower = title.trim().to_ascii_lowercase();
-        if SENSITIVE_TITLE_PATTERNS.iter().any(|pattern| lower.contains(pattern)) {
-            return Some("This window contains protected payment or credential information".to_owned());
+        if SENSITIVE_TITLE_PATTERNS
+            .iter()
+            .any(|pattern| lower.contains(pattern))
+        {
+            return Some(
+                "This window contains protected payment or credential information".to_owned(),
+            );
         }
     }
     None
@@ -368,8 +435,9 @@ fn action_target_title(req: &ComputerActionRequest) -> Option<&str> {
 fn format_action_preview(req: &ComputerActionRequest) -> String {
     let (eff_app, eff_wid, _) = effective_action_target(req);
     let app = eff_app.or(eff_wid).unwrap_or("active-window");
-    let untargeted_press =
-        matches!(req.action, ComputerAction::PressKey { .. }) && eff_app.is_none() && eff_wid.is_none();
+    let untargeted_press = matches!(req.action, ComputerAction::PressKey { .. })
+        && eff_app.is_none()
+        && eff_wid.is_none();
     let mode = if req.headed || req.action.requires_foreground_escalation() || untargeted_press {
         "headed/foreground"
     } else {
@@ -378,7 +446,10 @@ fn format_action_preview(req: &ComputerActionRequest) -> String {
     let base = match &req.action {
         ComputerAction::Click { target_ref } => format!("[{mode}] click {target_ref} on {app}"),
         ComputerAction::Type { target_ref, text } => {
-            format!("[{mode}] type ({} chars) into {target_ref} on {app}", text.chars().count())
+            format!(
+                "[{mode}] type ({} chars) into {target_ref} on {app}",
+                text.chars().count()
+            )
         }
         ComputerAction::SetValue { target_ref, value } => format!(
             "[{mode}] set-value ({} chars) on {target_ref} ({app})",
@@ -410,7 +481,12 @@ fn format_action_preview(req: &ComputerActionRequest) -> String {
         }
         other => format!("[{mode}] {} on {app}", other.action_name()),
     };
-    match req.target_label.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    match req
+        .target_label
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         Some(lbl) => format!("{base} (label: {lbl})"),
         None => base,
     }
@@ -440,7 +516,11 @@ pub fn assess_computer_action(req: &ComputerActionRequest) -> ComputerGuardDecis
             };
         }
     }
-    if let ComputerAction::CloseApp { ref app, force: true } = req.action {
+    if let ComputerAction::CloseApp {
+        ref app,
+        force: true,
+    } = req.action
+    {
         return ComputerGuardDecision::HardDeny {
             code: "CMP-042",
             reason: format!(
@@ -450,10 +530,16 @@ pub fn assess_computer_action(req: &ComputerActionRequest) -> ComputerGuardDecis
     }
 
     let preview = format_action_preview(req);
-    let app_display = target_app.or(target_wid).unwrap_or("active foreground window");
+    let app_display = target_app
+        .or(target_wid)
+        .unwrap_or("active foreground window");
 
     // 3. Graceful app close requires Fixed-layer confirmation.
-    if let ComputerAction::CloseApp { ref app, force: false } = req.action {
+    if let ComputerAction::CloseApp {
+        ref app,
+        force: false,
+    } = req.action
+    {
         return ComputerGuardDecision::RequireAsk(ComputerGuardFinding {
             rule_id: "computer_close_app",
             rule_layer: RuleLayer::Fixed,
@@ -523,7 +609,12 @@ pub fn assess_computer_action(req: &ComputerActionRequest) -> ComputerGuardDecis
     }
 
     // 6. Intercept sensitive UI target labels (send / pay / delete / authorize / submit).
-    if let Some(label) = req.target_label.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(label) = req
+        .target_label
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         let lower = label.to_ascii_lowercase();
         if let Some(pat) = HIGH_RISK_LABEL_PATTERNS
             .iter()
@@ -595,32 +686,71 @@ mod tests {
     #[test]
     fn discovery_retains_only_identified_windows_that_pass_the_fixed_privacy_rules() {
         let mut windows: Vec<_> = [
-            ("TextEdit", "Notes"), ("Terminal", "private marker"), ("", "unknown owner"),
-            ("Firefox", "Checkout"), ("PayPal", "Home"), ("Calculator", "Calculator"),
-        ].into_iter().enumerate().map(|(index, (app, title))| ComputerWindowInfo {
-            id: index.to_string(), app_name: app.to_string(), title: title.to_string(),
-            pid: 1, visible: true, is_focused: false, accessible: true, bounds: None,
-        }).collect();
+            ("TextEdit", "Notes"),
+            ("Terminal", "private marker"),
+            ("", "unknown owner"),
+            ("Firefox", "Checkout"),
+            ("PayPal", "Home"),
+            ("Calculator", "Calculator"),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, (app, title))| ComputerWindowInfo {
+            id: index.to_string(),
+            app_name: app.to_string(),
+            title: title.to_string(),
+            pid: 1,
+            visible: true,
+            is_focused: false,
+            accessible: true,
+            bounds: None,
+        })
+        .collect();
         retain_discoverable_windows(&mut windows);
-        let apps: Vec<_> = windows.iter().map(|window| window.app_name.as_str()).collect();
+        let apps: Vec<_> = windows
+            .iter()
+            .map(|window| window.app_name.as_str())
+            .collect();
         assert_eq!(apps, ["TextEdit", "Calculator"]);
     }
 
     #[test]
     fn protected_display_names_and_application_ids_deny_access_before_action_approval() {
         for app in [
-            "com.googlecode.iterm2", "iTerm2", "org.gnome.Console", "WindowsTerminal.exe",
-            "終端機", "终端", "org.gnome.Settings", "SystemSettings.exe", "系統偏好設定",
-            "PayPal", "支付寶", "微信支付", "Alipay", "1Password", "Keychain Access",
+            "com.googlecode.iterm2",
+            "iTerm2",
+            "org.gnome.Console",
+            "WindowsTerminal.exe",
+            "終端機",
+            "终端",
+            "org.gnome.Settings",
+            "SystemSettings.exe",
+            "系統偏好設定",
+            "PayPal",
+            "支付寶",
+            "微信支付",
+            "Alipay",
+            "1Password",
+            "Keychain Access",
         ] {
             let mut request = base_req(ComputerAction::FocusWindow {
-                app: Some(app.to_owned()), window_id: None, title: Some("Home".to_owned()),
+                app: Some(app.to_owned()),
+                window_id: None,
+                title: Some("Home".to_owned()),
             });
             request.window_id = None;
             request.app = None;
             request.window_title = None;
-            assert!(matches!(assess_computer_action(&request),
-                ComputerGuardDecision::HardDeny { code: "CMP-040", .. }), "{app}");
+            assert!(
+                matches!(
+                    assess_computer_action(&request),
+                    ComputerGuardDecision::HardDeny {
+                        code: "CMP-040",
+                        ..
+                    }
+                ),
+                "{app}"
+            );
         }
         let title = "Checkout – private window marker";
         let detail = enforce_computer_target_privacy(Some("Browser"), Some(title)).unwrap_err();
@@ -651,7 +781,10 @@ mod tests {
             (Some("系統設定"), Some("螢幕錄製")),
             (Some("系統設定"), Some("觸控 ID 與密碼")),
             (Some("com.apple.systempreferences"), None),
-            (Some("com.apple.systempreferences"), Some("Privacy & Security")),
+            (
+                Some("com.apple.systempreferences"),
+                Some("Privacy & Security"),
+            ),
             (Some("com.apple.systempreferences"), Some("輔助使用")),
             // Traditional & Simplified Chinese sensitive titles in ordinary apps
             (Some("Safari"), Some("銀行轉帳確認")),
@@ -671,16 +804,16 @@ mod tests {
             );
         }
 
-        assert!(
-            assess_computer_target_privacy(Some("系統設定"), Some("背景圖片")).is_some()
-        );
-        assert!(
-            assess_computer_target_privacy(Some("com.apple.systempreferences"), Some("Wallpaper"))
-                .is_some()
-        );
+        assert!(assess_computer_target_privacy(Some("系統設定"), Some("背景圖片")).is_some());
+        assert!(assess_computer_target_privacy(
+            Some("com.apple.systempreferences"),
+            Some("Wallpaper")
+        )
+        .is_some());
 
         // Traditional Chinese high-risk action labels require Fixed HITL confirmation
-        for label in ["立即轉帳", "刪除檔案", "傳送訊息", "允許存取", "授權登入"] {
+        for label in ["立即轉帳", "刪除檔案", "傳送訊息", "允許存取", "授權登入"]
+        {
             let mut req = base_req(ComputerAction::Click {
                 target_ref: "@s1:e9".to_string(),
             });
@@ -729,7 +862,10 @@ mod tests {
             assert!(
                 matches!(
                     assess_computer_action(&req),
-                    ComputerGuardDecision::HardDeny { code: "CMP-041", .. }
+                    ComputerGuardDecision::HardDeny {
+                        code: "CMP-041",
+                        ..
+                    }
                 ),
                 "expected CMP-041 hard deny for shortcut '{combo}'"
             );
@@ -855,7 +991,9 @@ mod tests {
                     "preview must expose target_label"
                 );
             }
-            other => panic!("expected Fixed foreground escalation for untargeted PressKey, got {other:?}"),
+            other => panic!(
+                "expected Fixed foreground escalation for untargeted PressKey, got {other:?}"
+            ),
         }
 
         // Window-close shortcut (cmd+w) requires confirmation in background mode.

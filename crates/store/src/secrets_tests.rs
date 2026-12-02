@@ -21,10 +21,10 @@ impl KeyringProvider for InMemoryProvider {
     }
 
     fn set_password(&self, service: &str, account: &str, secret: &str) -> Result<(), String> {
-        self.entries
-            .lock()
-            .unwrap()
-            .insert((service.to_string(), account.to_string()), secret.to_string());
+        self.entries.lock().unwrap().insert(
+            (service.to_string(), account.to_string()),
+            secret.to_string(),
+        );
         Ok(())
     }
 
@@ -49,6 +49,8 @@ fn second_uncached_provider_read_panics_via_single_read_counter_guard() {
         root.path().join(FALLBACK_SECRET_FILE_NAME),
         Arc::clone(&provider_dyn),
     );
-    let _first = store.load_from_provider_once(&provider_dyn).expect("first read");
+    let _first = store
+        .load_from_provider_once(&provider_dyn)
+        .expect("first read");
     let _second = store.load_from_provider_once(&provider_dyn);
 }

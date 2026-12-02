@@ -18,12 +18,20 @@ pub mod workspace_edit;
 pub mod workspace_search;
 pub mod workspace_tools;
 
+pub use computer_control::{capture_authorized_screenshot, ComputerCallContext, ComputerControl};
+pub use computer_tools::{
+    computer_act_schema, computer_observe_schema, computer_screenshot_schema, computer_tool_specs,
+    execute_guarded_computer_action, is_computer_tool_name, list_permitted_computer_windows,
+    snapshot_authorized_window, verify_computer_snapshot_after_capture,
+    verify_computer_snapshot_result_privacy, verify_computer_target_privacy,
+    COMPUTER_ACT_TOOL_NAME, COMPUTER_OBSERVE_TOOL_NAME, COMPUTER_SCREENSHOT_TOOL_NAME,
+};
 pub use delegate::{
-    delegate_schema, enforce_evidence_requirement_with_store,
-    is_valid_evidence_ref, parse_delegate_args, BuiltInRole, DelegateRequest, DelegateResult,
-    DelegateStatus, DelegateToolPayload, RoleLimits, BUILDER_ROLE_TEMPLATE, DELEGATE_TOOL_NAME,
-    GENERAL_ROLE_TEMPLATE, OPERATOR_ROLE_TEMPLATE, RESEARCHER_ROLE_TEMPLATE,
-    ROLE_TEMPLATE_VERSION, VERIFIER_ROLE_TEMPLATE,
+    delegate_schema, enforce_evidence_requirement_with_store, is_valid_evidence_ref,
+    parse_delegate_args, BuiltInRole, DelegateRequest, DelegateResult, DelegateStatus,
+    DelegateToolPayload, RoleLimits, BUILDER_ROLE_TEMPLATE, DELEGATE_TOOL_NAME,
+    GENERAL_ROLE_TEMPLATE, OPERATOR_ROLE_TEMPLATE, RESEARCHER_ROLE_TEMPLATE, ROLE_TEMPLATE_VERSION,
+    VERIFIER_ROLE_TEMPLATE,
 };
 pub use plan_tools::{
     is_plan_tool_name, plan_tool_specs, submit_plan_schema, update_plan_step_schema,
@@ -32,8 +40,8 @@ pub use plan_tools::{
 };
 pub use plugin_tool::{
     assess_plugin_tool_call, build_plugin_default_ask_request, execute_plugin_tool,
-    format_plugin_tool_name, sanitize_untrusted_plugin_description,
-    load_run_plugin_context, PluginToolOutcome, PluginToolSnapshot, PluginToolSpec, SnapshotPluginTool,
+    format_plugin_tool_name, load_run_plugin_context, sanitize_untrusted_plugin_description,
+    PluginToolOutcome, PluginToolSnapshot, PluginToolSpec, SnapshotPluginTool,
     MAX_PLUGIN_DESCRIPTION_CHARS, PLUGIN_TOOL_PREFIX,
 };
 pub use remember::{
@@ -48,8 +56,8 @@ pub use retrieve::{
 };
 pub use spec::{
     active_tool_specs_for_run, active_tool_specs_with_flags, all_canonical_tool_specs,
-    delegate_tool_spec, filter_tool_specs_for_role,
-    response_tools, workspace_tool_specs, ActiveToolFlags, ToolSpec,
+    delegate_tool_spec, filter_tool_specs_for_role, response_tools, workspace_tool_specs,
+    ActiveToolFlags, ToolSpec,
 };
 pub use specialist_roles::{
     SpecialistRoleProfile, OPERATIONS_SPECIALIST_ALLOWED_TOOLS, OPERATIONS_SPECIALIST_LIMITS,
@@ -72,19 +80,10 @@ pub use workspace_search::{
     WorkspaceGrepOutput, DEFAULT_GLOB_MAX_RESULTS, DEFAULT_GREP_MAX_MATCHES, MAX_GLOB_RESULTS,
     MAX_GREP_CONTEXT_LINES, MAX_GREP_MATCHES, WORKSPACE_GLOB_TOOL_NAME, WORKSPACE_GREP_TOOL_NAME,
 };
-pub use computer_control::{capture_authorized_screenshot, ComputerCallContext, ComputerControl};
-pub use computer_tools::{
-    computer_act_schema, computer_observe_schema, computer_screenshot_schema, computer_tool_specs,
-    execute_guarded_computer_action, is_computer_tool_name, list_permitted_computer_windows,
-    snapshot_authorized_window,
-    verify_computer_snapshot_after_capture, verify_computer_snapshot_result_privacy,
-    verify_computer_target_privacy, COMPUTER_ACT_TOOL_NAME, COMPUTER_OBSERVE_TOOL_NAME,
-    COMPUTER_SCREENSHOT_TOOL_NAME,
-};
 pub use workspace_tools::{
     authorize_workspace_write, execute_authorized_terminal, execute_workspace_read_file,
-    guard_and_build_terminal_policy, write_authorized_file, workspace_read_schema, workspace_terminal_schema, workspace_write_schema, WorkspaceReadArgs,
-    WorkspaceReadOutput, WorkspaceTerminalArgs, WorkspaceToolContext, WorkspaceWriteArgs,
-    WorkspaceWriteOutput, WORKSPACE_READ_TOOL_NAME, WORKSPACE_TERMINAL_TOOL_NAME,
-    WORKSPACE_WRITE_TOOL_NAME,
+    guard_and_build_terminal_policy, workspace_read_schema, workspace_terminal_schema,
+    workspace_write_schema, write_authorized_file, WorkspaceReadArgs, WorkspaceReadOutput,
+    WorkspaceTerminalArgs, WorkspaceToolContext, WorkspaceWriteArgs, WorkspaceWriteOutput,
+    WORKSPACE_READ_TOOL_NAME, WORKSPACE_TERMINAL_TOOL_NAME, WORKSPACE_WRITE_TOOL_NAME,
 };

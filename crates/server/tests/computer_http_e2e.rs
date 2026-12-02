@@ -26,7 +26,8 @@ async fn send_raw_http(
         .await
         .expect("connect to server");
     let body_bytes = body.unwrap_or("").as_bytes();
-    let mut req = format!("{method} {path} HTTP/1.1\r\nHost: {host_header}\r\nConnection: close\r\n");
+    let mut req =
+        format!("{method} {path} HTTP/1.1\r\nHost: {host_header}\r\nConnection: close\r\n");
     if body.is_some() {
         req.push_str("Content-Type: application/json\r\n");
         req.push_str(&format!("Content-Length: {}\r\n", body_bytes.len()));
@@ -123,19 +124,11 @@ async fn open_session(port: u16) -> (String, String) {
         .trim()
         .to_string();
     let parsed: Value = serde_json::from_str(&resp.body).expect("session json");
-    let csrf = parsed["csrfToken"]
-        .as_str()
-        .expect("csrfToken")
-        .to_string();
+    let csrf = parsed["csrfToken"].as_str().expect("csrfToken").to_string();
     (set_cookie, csrf)
 }
 
-async fn post_command(
-    port: u16,
-    cookie: &str,
-    csrf: &str,
-    payload: &Value,
-) -> (u16, Value) {
+async fn post_command(port: u16, cookie: &str, csrf: &str, payload: &Value) -> (u16, Value) {
     let host = format!("127.0.0.1:{port}");
     let origin = format!("http://{host}");
     let body = payload.to_string();
@@ -153,7 +146,10 @@ async fn post_command(
     )
     .await;
     let json_val: Value = serde_json::from_str(&resp.body).unwrap_or_else(|err| {
-        panic!("non-JSON HTTP response ({}): {} — err={err}", resp.status, resp.body)
+        panic!(
+            "non-JSON HTTP response ({}): {} — err={err}",
+            resp.status, resp.body
+        )
     });
     (resp.status, json_val)
 }
@@ -182,12 +178,17 @@ fn authenticated_http_omits_native_desktop_commands() {
         let port = server.port();
         let (cookie, csrf) = open_session(port).await;
 
-        let (shared_status, _) = post_command(port, &cookie, &csrf, &json!({"cmd": "get_config"})).await;
+        let (shared_status, _) =
+            post_command(port, &cookie, &csrf, &json!({"cmd": "get_config"})).await;
         assert_eq!(shared_status, 200, "authenticated shared command");
 
         let (unknown_status, unknown) = post_command(
-            port, &cookie, &csrf, &json!({"cmd": "missing_m7_contract_command"}),
-        ).await;
+            port,
+            &cookie,
+            &csrf,
+            &json!({"cmd": "missing_m7_contract_command"}),
+        )
+        .await;
         assert_eq!(unknown_status, 404, "unregistered HTTP command");
         let unknown_code = unknown["code"].as_str().expect("structured command error");
 
@@ -206,11 +207,18 @@ fn authenticated_http_omits_native_desktop_commands() {
         for mut command in commands {
             let name = command["cmd"].as_str().expect("command name").to_owned();
             let (valid_status, valid_error) = post_command(port, &cookie, &csrf, &command).await;
-            assert_eq!(valid_status, unknown_status, "desktop command {name} must be absent");
+            assert_eq!(
+                valid_status, unknown_status,
+                "desktop command {name} must be absent"
+            );
             assert_eq!(valid_error["code"].as_str(), Some(unknown_code), "{name}");
             command["args"] = json!(12);
-            let (invalid_status, invalid_error) = post_command(port, &cookie, &csrf, &command).await;
-            assert_eq!(invalid_status, unknown_status, "desktop command arguments for {name} must not be parsed");
+            let (invalid_status, invalid_error) =
+                post_command(port, &cookie, &csrf, &command).await;
+            assert_eq!(
+                invalid_status, unknown_status,
+                "desktop command arguments for {name} must not be parsed"
+            );
             assert_eq!(invalid_error["code"].as_str(), Some(unknown_code), "{name}");
         }
         server.shutdown().await.expect("stop loopback HTTP server");

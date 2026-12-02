@@ -3,8 +3,8 @@ use rusqlite::{params, OptionalExtension, Row};
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::sqlite::SqliteStore;
 use crate::json_column::decode_strict;
+use crate::sqlite::SqliteStore;
 use crate::DbResultExt;
 use kernel::{
     AppError, AppResult, CustomRoleConfig, GuardRuleException, PluginManifest, PluginRecord,
@@ -50,7 +50,8 @@ fn parse_user_rule_action(raw: &str) -> AppResult<UserRuleAction> {
 
 fn row_to_plugin_tool(row: &Row<'_>) -> rusqlite::Result<PluginToolInfo> {
     let schema_raw: String = row.get(3)?;
-    let schema: Value = serde_json::from_str(&schema_raw).unwrap_or_else(|_| Value::Object(Default::default()));
+    let schema: Value =
+        serde_json::from_str(&schema_raw).unwrap_or_else(|_| Value::Object(Default::default()));
     let auto_approve: i64 = row.get(4)?;
     Ok(PluginToolInfo {
         plugin_id: row.get(0)?,
@@ -61,7 +62,10 @@ fn row_to_plugin_tool(row: &Row<'_>) -> rusqlite::Result<PluginToolInfo> {
     })
 }
 
-fn load_plugin_tools(conn: &rusqlite::Connection, plugin_id: &str) -> AppResult<Vec<PluginToolInfo>> {
+fn load_plugin_tools(
+    conn: &rusqlite::Connection,
+    plugin_id: &str,
+) -> AppResult<Vec<PluginToolInfo>> {
     let mut stmt = conn
         .prepare(
             "SELECT plugin_id, name, description, input_schema_json, auto_approve
@@ -217,7 +221,9 @@ impl SqliteStore {
     pub fn upsert_plugin(&self, record: &PluginRecord) -> AppResult<PluginRecord> {
         let id = record.manifest.id.trim().to_string();
         if id.is_empty() {
-            return Err(AppError::InvalidInput("Plugin manifest id cannot be empty".to_string()));
+            return Err(AppError::InvalidInput(
+                "Plugin manifest id cannot be empty".to_string(),
+            ));
         }
         let now = Utc::now().to_rfc3339();
         let args_json = serde_json::to_string(&record.manifest.args)?;
@@ -283,8 +289,11 @@ impl SqliteStore {
 
     pub fn delete_plugin(&self, plugin_id: &str) -> AppResult<bool> {
         let conn = self.lock_conn()?;
-        conn.execute("DELETE FROM plugin_tools WHERE plugin_id = ?1", params![plugin_id])
-            .db()?;
+        conn.execute(
+            "DELETE FROM plugin_tools WHERE plugin_id = ?1",
+            params![plugin_id],
+        )
+        .db()?;
         let affected = conn
             .execute("DELETE FROM plugins WHERE id = ?1", params![plugin_id])
             .db()?;
@@ -302,7 +311,11 @@ impl SqliteStore {
         let affected = conn
             .execute(
                 "UPDATE plugin_tools SET auto_approve = ?1 WHERE plugin_id = ?2 AND name = ?3",
-                params![if auto_approve { 1_i64 } else { 0_i64 }, plugin_id, tool_name],
+                params![
+                    if auto_approve { 1_i64 } else { 0_i64 },
+                    plugin_id,
+                    tool_name
+                ],
             )
             .db()?;
         if affected == 0 {
@@ -363,7 +376,9 @@ impl SqliteStore {
             rule.id.trim().to_string()
         };
         if rule.pattern.trim().is_empty() {
-            return Err(AppError::InvalidInput("User rule pattern cannot be empty".to_string()));
+            return Err(AppError::InvalidInput(
+                "User rule pattern cannot be empty".to_string(),
+            ));
         }
         let now = Utc::now().to_rfc3339();
         let saved = UserGuardRule {
@@ -403,7 +418,10 @@ impl SqliteStore {
     pub fn delete_user_guard_rule(&self, rule_id: &str) -> AppResult<bool> {
         let conn = self.lock_conn()?;
         let affected = conn
-            .execute("DELETE FROM user_guard_rules WHERE id = ?1", params![rule_id])
+            .execute(
+                "DELETE FROM user_guard_rules WHERE id = ?1",
+                params![rule_id],
+            )
             .db()?;
         Ok(affected > 0)
     }
@@ -434,7 +452,10 @@ impl SqliteStore {
         Ok(out)
     }
 
-    pub fn save_guard_rule_exception(&self, ex: &GuardRuleException) -> AppResult<GuardRuleException> {
+    pub fn save_guard_rule_exception(
+        &self,
+        ex: &GuardRuleException,
+    ) -> AppResult<GuardRuleException> {
         let id = if ex.id.trim().is_empty() {
             format!("ex-{}", Uuid::new_v4().simple())
         } else {
@@ -463,7 +484,13 @@ impl SqliteStore {
                 rule_id = excluded.rule_id,
                 scope = excluded.scope,
                 note = excluded.note",
-            params![saved.id, saved.rule_id, saved.scope, saved.note, saved.created_at],
+            params![
+                saved.id,
+                saved.rule_id,
+                saved.scope,
+                saved.note,
+                saved.created_at
+            ],
         )
         .db()?;
         Ok(saved)
@@ -580,7 +607,10 @@ impl SqliteStore {
     pub fn delete_custom_role(&self, role_id: &str) -> AppResult<bool> {
         let conn = self.lock_conn()?;
         let affected = conn
-            .execute("DELETE FROM custom_agent_roles WHERE id = ?1", params![role_id])
+            .execute(
+                "DELETE FROM custom_agent_roles WHERE id = ?1",
+                params![role_id],
+            )
             .db()?;
         Ok(affected > 0)
     }

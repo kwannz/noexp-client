@@ -17,9 +17,9 @@ use std::time::{Duration, Instant};
 use app::AppContext;
 use app::Command;
 use kernel::{
-    BackgroundTaskInfo, BackgroundTaskKind, BackgroundTaskStatus, Conversation,
-    GlobalConfig, RunEvent, PermissionMode, TerminalExecRequest, WorkflowPlanStep,
-    WorkflowStage, WorkflowState, WorkspaceStatus,
+    BackgroundTaskInfo, BackgroundTaskKind, BackgroundTaskStatus, Conversation, GlobalConfig,
+    PermissionMode, RunEvent, TerminalExecRequest, WorkflowPlanStep, WorkflowStage, WorkflowState,
+    WorkspaceStatus,
 };
 use tempfile::tempdir;
 
@@ -63,7 +63,8 @@ fn background_tracker_covers_all_seven_kinds_sorting_broadcast_and_real_cancel()
                 Command::CreateConversation {
                     title: Some("BG Tasks".to_string()),
                     active_model: None,
-                    skill_id: None, workspace_root: None,
+                    skill_id: None,
+                    workspace_root: None,
                 },
                 Arc::clone(&sink),
             )
@@ -257,13 +258,19 @@ fn background_tracker_covers_all_seven_kinds_sorting_broadcast_and_real_cancel()
             .expect("cancel terminal bg task"),
         )
         .expect("parse bool");
-        assert!(term_cancelled, "CancelBackgroundTask must kill live terminal");
+        assert!(
+            term_cancelled,
+            "CancelBackgroundTask must kill live terminal"
+        );
         let term_res = term_handle.await.expect("join term handle");
         assert!(
             cancel_started.elapsed() < Duration::from_secs(1),
             "terminal cancellation must complete in < 1s"
         );
-        assert!(term_res.is_err(), "cancelled terminal must return AppError::Cancelled");
+        assert!(
+            term_res.is_err(),
+            "cancelled terminal must return AppError::Cancelled"
+        );
 
         // Cancel SSH task via callback, and verify finished task honestly returns false
         let ssh_ok: bool = serde_json::from_value(
@@ -300,7 +307,10 @@ fn background_tracker_covers_all_seven_kinds_sorting_broadcast_and_real_cancel()
                 bg_events += 1;
             }
         }
-        assert!(bg_events >= 7, "must broadcast BackgroundTaskUpdated events");
+        assert!(
+            bg_events >= 7,
+            "must broadcast BackgroundTaskUpdated events"
+        );
     });
 }
 
@@ -338,7 +348,8 @@ fn plan_first_workflow_state_machine_auto_checkpoint_verify_and_cancel() {
                 Command::CreateConversation {
                     title: Some("Plan-First Feature".to_string()),
                     active_model: None,
-                    skill_id: None, workspace_root: None,
+                    skill_id: None,
+                    workspace_root: None,
                 },
                 Arc::clone(&sink),
             )
@@ -474,8 +485,14 @@ fn plan_first_workflow_state_machine_auto_checkpoint_verify_and_cancel() {
         )
         .expect("parse verified");
         assert_eq!(verified.stage, WorkflowStage::Verify);
-        assert!(verified.steps[0].done, "allowlisted verify_cmd must pass & mark step done");
-        assert!(!verified.steps[1].done, "Fixed-blocked verify_cmd must remain undone");
+        assert!(
+            verified.steps[0].done,
+            "allowlisted verify_cmd must pass & mark step done"
+        );
+        assert!(
+            !verified.steps[1].done,
+            "Fixed-blocked verify_cmd must remain undone"
+        );
         assert!(
             verified
                 .verified_commands
@@ -524,7 +541,8 @@ fn plan_first_workflow_state_machine_auto_checkpoint_verify_and_cancel() {
                 Command::CreateConversation {
                     title: Some("Cancel Workflow".to_string()),
                     active_model: None,
-                    skill_id: None, workspace_root: None,
+                    skill_id: None,
+                    workspace_root: None,
                 },
                 Arc::clone(&sink),
             )
@@ -577,16 +595,15 @@ fn plan_first_workflow_state_machine_auto_checkpoint_verify_and_cancel() {
         assert_eq!(conv2_state.stage, WorkflowStage::Cancelled);
 
         // Cannot approve a cancelled workflow
-        assert!(
-            ctx.dispatch(
+        assert!(ctx
+            .dispatch(
                 Command::ApproveWorkflowPlan {
                     conversation_id: conv2.id.clone(),
                 },
                 Arc::clone(&sink),
             )
             .await
-            .is_err()
-        );
+            .is_err());
     });
 }
 
@@ -606,7 +623,8 @@ fn workflow_cancel_marks_non_cancellable_ssh_and_plugin_steps_may_still_be_runni
                 Command::CreateConversation {
                     title: Some("Non-cancellable Steps Workflow".to_string()),
                     active_model: None,
-                    skill_id: None, workspace_root: None,
+                    skill_id: None,
+                    workspace_root: None,
                 },
                 Arc::clone(&sink),
             )

@@ -50,7 +50,10 @@ async fn real_qdrant_stores_vectorless_points_and_recalls_them_by_keyword() {
         .json()
         .await
         .expect("point");
-    assert_eq!(point["result"]["payload"]["content"], "Updated searchable phrase");
+    assert_eq!(
+        point["result"]["payload"]["content"],
+        "Updated searchable phrase"
+    );
     assert!(
         point["result"]["vector"].is_null() || point["result"]["vector"] == serde_json::json!({})
     );

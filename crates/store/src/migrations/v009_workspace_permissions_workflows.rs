@@ -102,9 +102,7 @@ pub fn apply(tx: &Transaction<'_>) -> AppResult<()> {
 
 fn table_has_column(tx: &Transaction<'_>, table: &str, col_name: &str) -> AppResult<bool> {
     let mut stmt = tx.prepare(&format!("PRAGMA table_info({table})")).db()?;
-    let rows = stmt
-        .query_map([], |row| row.get::<_, String>(1))
-        .db()?;
+    let rows = stmt.query_map([], |row| row.get::<_, String>(1)).db()?;
     for row in rows {
         if row.db()? == col_name {
             return Ok(true);

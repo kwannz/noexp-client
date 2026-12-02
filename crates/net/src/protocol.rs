@@ -1,5 +1,5 @@
-use serde_json::Value;
 use kernel::{AppError, ErrorClass, StreamAttemptError};
+use serde_json::Value;
 
 use crate::sse::is_retryable_status;
 
@@ -64,18 +64,35 @@ pub(crate) fn gateway_response_error(
         }
         if matches!(
             label.as_str(),
-            "overloaded" | "overloaded_error" | "rate_limit" | "rate_limit_error"
-            | "rate_limit_exceeded" | "rate_limited" | "too_many_requests" | "server_error"
-            | "internal_error" | "internal_server_error" | "api_error" | "service_unavailable"
-            | "temporarily_unavailable" | "request_timeout" | "gateway_timeout"
+            "overloaded"
+                | "overloaded_error"
+                | "rate_limit"
+                | "rate_limit_error"
+                | "rate_limit_exceeded"
+                | "rate_limited"
+                | "too_many_requests"
+                | "server_error"
+                | "internal_error"
+                | "internal_server_error"
+                | "api_error"
+                | "service_unavailable"
+                | "temporarily_unavailable"
+                | "request_timeout"
+                | "gateway_timeout"
         ) {
             return Some(true);
         }
         if matches!(
             label.as_str(),
-            "insufficient_quota" | "quota_exceeded" | "invalid_api_key" | "authentication_error"
-            | "permission_error" | "not_found_error" | "model_not_found" | "invalid_request_error"
-            | "context_length_exceeded"
+            "insufficient_quota"
+                | "quota_exceeded"
+                | "invalid_api_key"
+                | "authentication_error"
+                | "permission_error"
+                | "not_found_error"
+                | "model_not_found"
+                | "invalid_request_error"
+                | "context_length_exceeded"
         ) {
             return Some(false);
         }
@@ -140,15 +157,13 @@ fn extract_json_error_message(value: &Value) -> Option<String> {
             .map(str::trim)
             .filter(|s| !s.is_empty())
         {
-            let code_label = value
-                .get("code")
-                .and_then(|c| {
-                    c.as_str()
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .map(ToString::to_string)
-                        .or_else(|| c.as_i64().map(|n| n.to_string()))
-                });
+            let code_label = value.get("code").and_then(|c| {
+                c.as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(ToString::to_string)
+                    .or_else(|| c.as_i64().map(|n| n.to_string()))
+            });
             if let Some(code) = code_label {
                 return Some(if msg.contains(&code) {
                     msg.to_string()

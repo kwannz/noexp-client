@@ -1,11 +1,8 @@
-
 use chrono::Utc;
 use uuid::Uuid;
 
 use crate::context::rag::{mmr_select, rrf_fuse, DEFAULT_RRF_K};
-use kernel::{
-    AppResult, MemoryEntry, MemorySearchHit, MemorySource, MemoryStore, MessageRole,
-};
+use kernel::{AppResult, MemoryEntry, MemorySearchHit, MemorySource, MemoryStore, MessageRole};
 
 pub const DEFAULT_MEMORY_ROOM: &str = "general";
 pub const MAX_MEMORY_ENTRY_CHARS: usize = 2000;
@@ -95,7 +92,11 @@ pub async fn recall_mounted_memories(
         return Ok(Vec::new());
     }
 
-    let fused = rrf_fuse(&ranked_lists, DEFAULT_RRF_K, limit.saturating_mul(2).max(limit));
+    let fused = rrf_fuse(
+        &ranked_lists,
+        DEFAULT_RRF_K,
+        limit.saturating_mul(2).max(limit),
+    );
     let mut selected = mmr_select(&fused, 0.7, budget_tokens);
     selected.truncate(limit);
     Ok(selected)

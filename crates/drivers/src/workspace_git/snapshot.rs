@@ -16,7 +16,13 @@ struct TreeEntry {
 
 async fn git(dir: &Path, args: &[&str]) -> AppResult<Vec<u8>> {
     // Literal pathspecs: a committed name such as `*.txt` must match only itself.
-    let output = run_git_output(dir, None, args, &[("GIT_LITERAL_PATHSPECS", OsStr::new("1"))]).await?;
+    let output = run_git_output(
+        dir,
+        None,
+        args,
+        &[("GIT_LITERAL_PATHSPECS", OsStr::new("1"))],
+    )
+    .await?;
     if !output.status.success() {
         return Err(AppError::coded(
             "GIT-028",
@@ -31,7 +37,13 @@ async fn git(dir: &Path, args: &[&str]) -> AppResult<Vec<u8>> {
 }
 
 async fn head(dir: &Path) -> AppResult<String> {
-    let output = run_git_output(dir, None, &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], &[]).await?;
+    let output = run_git_output(
+        dir,
+        None,
+        &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
+        &[],
+    )
+    .await?;
     if !output.status.success() {
         return Err(AppError::coded(
             "GIT-028",
@@ -54,12 +66,14 @@ async fn ls_tree(dir: &Path, commit: &str, path: Option<&str>) -> AppResult<Vec<
     for record in out.split(|b| *b == 0).filter(|r| !r.is_empty()) {
         let record = std::str::from_utf8(record)
             .map_err(|_| AppError::InvalidInput("A committed name is not valid UTF-8".into()))?;
-        let (header, path) = record
-            .split_once('\t')
-            .ok_or_else(|| AppError::Internal(format!("Unexpected git ls-tree record: {record}")))?;
+        let (header, path) = record.split_once('\t').ok_or_else(|| {
+            AppError::Internal(format!("Unexpected git ls-tree record: {record}"))
+        })?;
         let fields: Vec<&str> = header.split_whitespace().collect();
         let [mode, _, oid, size] = fields[..] else {
-            return Err(AppError::Internal(format!("Unexpected git ls-tree record: {record}")));
+            return Err(AppError::Internal(format!(
+                "Unexpected git ls-tree record: {record}"
+            )));
         };
         let is_dir = mode == "040000";
         if !is_dir && mode != "100644" && mode != "100755" {
@@ -104,7 +118,12 @@ pub(super) async fn list_entries(cwd: &str, rel_dir: &str) -> AppResult<Vec<Work
         .await?
         .into_iter()
         .map(|entry| WorkspaceFileEntry {
-            name: entry.path.rsplit('/').next().unwrap_or(&entry.path).to_owned(),
+            name: entry
+                .path
+                .rsplit('/')
+                .next()
+                .unwrap_or(&entry.path)
+                .to_owned(),
             rel_path: entry.path,
             is_dir: entry.is_dir,
             size_bytes: entry.size,

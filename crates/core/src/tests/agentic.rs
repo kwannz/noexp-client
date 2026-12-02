@@ -8,7 +8,10 @@ use tokio::net::TcpListener;
 use crate::guard::AskGate;
 use crate::run::RunEngine;
 use crate::tools::SshManager;
-use kernel::{EventSink, ModelClient, RetryMessageRequest, RunDonePayload, RunEvent, SendMessageRequest, Store};
+use kernel::{
+    EventSink, ModelClient, RetryMessageRequest, RunDonePayload, RunEvent, SendMessageRequest,
+    Store,
+};
 use store::SqliteStore;
 
 use super::{accept_generation, setup_runner_with_gateway};
@@ -20,11 +23,17 @@ async fn plain_responses_chat_omits_unavailable_tools() {
 
     let server = tokio::spawn(async move {
         let (mut socket, req) = accept_generation(&listener).await;
-        assert_eq!(req.authorization.as_deref(), Some("Bearer sk-test-gateway-key"));
+        assert_eq!(
+            req.authorization.as_deref(),
+            Some("Bearer sk-test-gateway-key")
+        );
         // Idle chat (browser off, SSH disconnected, 0 offloaded refs) must NOT expose browser/SSH/fetch_ref tools.
         let body = req.body.to_string();
         for hidden in ["ego_browser_run", "ssh_exec", "fetch_ref"] {
-            assert!(!body.contains(&format!("\"{hidden}\"")), "{hidden} offered to an idle chat");
+            assert!(
+                !body.contains(&format!("\"{hidden}\"")),
+                "{hidden} offered to an idle chat"
+            );
         }
 
         let sse = concat!(
@@ -39,8 +48,7 @@ async fn plain_responses_chat_omits_unavailable_tools() {
         socket.write_all(resp.as_bytes()).await.expect("write");
     });
 
-    let (_temp, store, runner) =
-        setup_runner_with_gateway(addr, 1, 10.0);
+    let (_temp, store, runner) = setup_runner_with_gateway(addr, 1, 10.0);
     let conv = store
         .create_conversation(
             Some("Gateway Route".to_string()),
@@ -59,7 +67,9 @@ async fn plain_responses_chat_omits_unavailable_tools() {
         attachments: vec![],
         enable_thinking: false,
         enable_browser: false,
-        reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
+        reasoning_effort: None,
+        direct_delegations: Vec::new(),
+        preload_skills: Vec::new(),
     };
     let (_started, prepared) = runner.prepare_send_message(&req).expect("prepare");
     let outcome = runner.execute_run(prepared, sink).await.expect("ok");
@@ -68,26 +78,45 @@ async fn plain_responses_chat_omits_unavailable_tools() {
     server.await.expect("server join");
 }
 
-
 #[tokio::test]
 #[ignore = "manual NOEXP acceptance with an application database and local file secret storage created for this run"]
 async fn live_gateway_e2e_from_saved_acceptance_config() {
-    let directory = std::env::var_os("NOEXP_ACCEPT_APP_DB").expect("temporary acceptance application database");
+    let directory =
+        std::env::var_os("NOEXP_ACCEPT_APP_DB").expect("temporary acceptance application database");
     let saved_cfg = SqliteStore::open_with_secret_mode(directory, store::SecretBackendMode::File)
-        .expect("open saved acceptance configuration").get_config().expect("load runtime configuration");
+        .expect("open saved acceptance configuration")
+        .get_config()
+        .expect("load runtime configuration");
     assert_eq!(saved_cfg.gateway_base_url, kernel::DEFAULT_GATEWAY_URL);
     assert!(saved_cfg.has_api_key);
     let initial_balance = saved_cfg.balance_usd;
     let store = Arc::new(SqliteStore::open_in_memory().expect("isolated run data"));
-    store.save_config(&saved_cfg).expect("set temporary run configuration");
+    store
+        .save_config(&saved_cfg)
+        .expect("set temporary run configuration");
     let client = Arc::new(net::HttpModelClient::production().expect("HTTP transport"));
-    let models = client.sync_gateway_models(&saved_cfg).await.expect("live model discovery");
-    assert_eq!(models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), [kernel::DEFAULT_MODEL_ID]);
+    let models = client
+        .sync_gateway_models(&saved_cfg)
+        .await
+        .expect("live model discovery");
+    assert_eq!(
+        models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+        [kernel::DEFAULT_MODEL_ID]
+    );
     let primary_model = kernel::DEFAULT_MODEL_ID.to_string();
     let secondary_model = primary_model.clone();
-    let runner = RunEngine::new(client.clone(), store.clone(),
-        Arc::new(drivers::EgoLiteDriver::new(drivers::EgoLiteConfig::test_isolated())),
-        Arc::new(AskGate::new()), Arc::new(SshManager::new(store.clone(), Arc::new(drivers::SystemSshExecutor::default()))));
+    let runner = RunEngine::new(
+        client.clone(),
+        store.clone(),
+        Arc::new(drivers::EgoLiteDriver::new(
+            drivers::EgoLiteConfig::test_isolated(),
+        )),
+        Arc::new(AskGate::new()),
+        Arc::new(SshManager::new(
+            store.clone(),
+            Arc::new(drivers::SystemSshExecutor::default()),
+        )),
+    );
 
     // 3. Live enhance_prompt_via_gateway
     let enhanced = crate::prompt::enhance_prompt_via_gateway(
@@ -219,8 +248,15 @@ async fn live_gateway_e2e_from_saved_acceptance_config() {
     // Verify < 1/2 > sibling branch tree, switch_branch, fork_conversation, mute, and compact
     let user_msg_id = started1.user_message_id.expect("user_message_id");
     let view_after_retry = store.get_tree_view(&conv.id).expect("tree view");
-    let parent_node = view_after_retry.nodes.get(&user_msg_id).expect("user parent");
-    assert_eq!(parent_node.children_ids.len(), 2, "expected < 1/2 > sibling branches");
+    let parent_node = view_after_retry
+        .nodes
+        .get(&user_msg_id)
+        .expect("user parent");
+    assert_eq!(
+        parent_node.children_ids.len(),
+        2,
+        "expected < 1/2 > sibling branches"
+    );
     assert_eq!(
         parent_node.active_child_id.as_deref(),
         Some(started2.assistant_message_id.as_str())
@@ -256,6 +292,4 @@ async fn live_gateway_e2e_from_saved_acceptance_config() {
         compacted.budget.active_compactions_count >= 1,
         "expected active compaction segment after compact_conversation_with_model"
     );
-
 }
-

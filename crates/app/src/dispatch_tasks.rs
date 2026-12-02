@@ -3,9 +3,7 @@
 
 use chrono::Utc;
 
-use kernel::{
-    AppError, AppResult, TodoItem, WorkTaskItem, WorkTaskStatus,
-};
+use kernel::{AppError, AppResult, TodoItem, WorkTaskItem, WorkTaskStatus};
 use store::VersionMilestone;
 
 use crate::wiring::AppContext;
@@ -19,7 +17,9 @@ impl AppContext {
 
     pub fn save_todo(&self, todo: TodoItem) -> AppResult<TodoItem> {
         if todo.title.trim().is_empty() {
-            return Err(AppError::InvalidInput("Todo title cannot be empty".to_string()));
+            return Err(AppError::InvalidInput(
+                "Todo title cannot be empty".to_string(),
+            ));
         }
         let saved = self.store.save_todo(&todo)?;
         tracing::info!(
@@ -53,7 +53,9 @@ impl AppContext {
 
     pub fn save_work_task(&self, mut task: WorkTaskItem) -> AppResult<WorkTaskItem> {
         if task.title.trim().is_empty() {
-            return Err(AppError::InvalidInput("Work task title cannot be empty".to_string()));
+            return Err(AppError::InvalidInput(
+                "Work task title cannot be empty".to_string(),
+            ));
         }
         if let Some(ref role) = task.assigned_role {
             let trimmed = role.trim();
@@ -177,9 +179,13 @@ fn normalize_task_role_alias(raw: &str) -> String {
         "开发" | "開發" | "研发工程师" | "研發工程師" | "software-engineer" | "swe" => {
             "software_engineer".to_string()
         }
-        "运营" | "營運" | "运营专家" | "營運專家" | "运维" | "运维专家" | "operations-specialist" => {
-            "operations_specialist".to_string()
-        }
+        "运营"
+        | "營運"
+        | "运营专家"
+        | "營運專家"
+        | "运维"
+        | "运维专家"
+        | "operations-specialist" => "operations_specialist".to_string(),
         _ => raw.trim().to_string(),
     }
 }

@@ -13,10 +13,7 @@ impl AppContext {
         self.store.delete_skill(skill_id)
     }
 
-    pub fn import_skills(
-        &self,
-        presets: Vec<Skill>,
-    ) -> AppResult<Vec<Skill>> {
+    pub fn import_skills(&self, presets: Vec<Skill>) -> AppResult<Vec<Skill>> {
         let mut saved = Vec::with_capacity(presets.len());
         for preset in presets {
             saved.push(self.store.save_skill(&preset)?);

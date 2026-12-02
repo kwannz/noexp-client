@@ -4,9 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use kernel::{
-    AppResult, EventSink, RunPhase, Store, WorkspaceHost, WorktreeMergeOutcome,
-};
+use kernel::{AppResult, EventSink, RunPhase, Store, WorkspaceHost, WorktreeMergeOutcome};
 
 use crate::guard::mode_policy::{mode_allows, ModeCapability};
 use crate::run::concurrency::KeyedResourceLocks;
@@ -39,10 +37,7 @@ impl OwnedWorktreeHandle {
 
 /// Returns true ONLY when the delegated role can mutate workspace files or run terminal commands.
 /// Read-only roles (`Verifier`, `Researcher`, `ResearchScientist`) never create Git worktrees (R2).
-pub fn role_needs_write_worktree(
-    role: BuiltInRole,
-    custom_allowlist: Option<&[String]>,
-) -> bool {
+pub fn role_needs_write_worktree(role: BuiltInRole, custom_allowlist: Option<&[String]>) -> bool {
     if let Some(list) = custom_allowlist {
         return list.iter().any(|t| {
             matches!(

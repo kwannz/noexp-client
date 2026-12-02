@@ -3,9 +3,7 @@
 //!   for listing/validating built-in + custom roles and resolving delegated roles.
 //! - Freezes enabled plugin tool snapshots at run start (Section 6.9 #6, ready for 7C PluginHost).
 
-use kernel::{
-    AppError, AppResult, CustomRoleConfig, PluginStatus, PluginToolInfo, Store,
-};
+use kernel::{AppError, AppResult, CustomRoleConfig, PluginStatus, PluginToolInfo, Store};
 
 use crate::prompt::custom_roles::{format_custom_role_l3_prompt, validate_custom_role};
 use crate::tools::delegate::{
@@ -15,12 +13,21 @@ use crate::tools::delegate::{
 use crate::tools::plugin_tool::format_plugin_tool_name;
 use crate::tools::spec::all_canonical_tool_specs;
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)] #[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
 pub struct AgentRoleInfo {
-    pub id: String, pub name: String, pub description: String, pub system_prompt: String,
-    pub allowed_tools: Vec<String>, pub max_tool_steps: u32,
-    #[ts(type = "number")] pub max_duration_secs: u64, pub is_builtin: bool,
-    #[serde(default)] #[ts(optional = nullable)] pub template_version: Option<String>,
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub system_prompt: String,
+    pub allowed_tools: Vec<String>,
+    pub max_tool_steps: u32,
+    #[ts(type = "number")]
+    pub max_duration_secs: u64,
+    pub is_builtin: bool,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub template_version: Option<String>,
 }
 
 /// Snapshot of enabled plugin tools captured at run start so mid-run plugin changes

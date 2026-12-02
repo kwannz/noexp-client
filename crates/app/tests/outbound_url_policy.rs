@@ -6,13 +6,15 @@
 
 use std::sync::Arc;
 
-mod support;
 #[path = "../../../tests/support/responses.rs"]
 mod responses;
+mod support;
 
 use app::AppContext;
-use kernel::{AppError, GlobalConfig, RunEvent, RunTraceEvent, DEFAULT_GATEWAY_URL, DEFAULT_MODEL_ID};
 use app::Command;
+use kernel::{
+    AppError, GlobalConfig, RunEvent, RunTraceEvent, DEFAULT_GATEWAY_URL, DEFAULT_MODEL_ID,
+};
 use tokio::net::TcpListener;
 
 async fn refused(ctx: &AppContext, base: &GlobalConfig, target: &str) -> AppError {
@@ -158,13 +160,20 @@ fn named_hosts_other_than_noexp_are_refused_before_any_request() {
 
     rt.block_on(async {
         let dir = tempfile::tempdir().expect("tempdir");
-        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind gateway");
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind gateway");
         let address = listener.local_addr().expect("gateway address");
         // One queued reply keeps the gateway listening, so a leaked request would be counted.
         let directory = responses::directory(&[DEFAULT_MODEL_ID]);
-        let (gw_requests, gateway) = responses::queued(listener, vec![
-            responses::Reply { status: "200 OK", mime: "application/json", body: directory },
-        ]);
+        let (gw_requests, gateway) = responses::queued(
+            listener,
+            vec![responses::Reply {
+                status: "200 OK",
+                mime: "application/json",
+                body: directory,
+            }],
+        );
         let gw_hits = || gw_requests.lock().expect("gateway requests").len();
         let ctx = support::context(dir.path(), address, "sk-test-dns-policy");
 
@@ -181,10 +190,21 @@ fn named_hosts_other_than_noexp_are_refused_before_any_request() {
             "http://metadata.google.internal/computeMetadata/v1/".to_string(),
         ] {
             let err = refused(&ctx, &draft, &target).await;
-            assert_eq!(err.code(), "NET-010", "named host {target} must be refused with NET-010, got: {err}");
+            assert_eq!(
+                err.code(),
+                "NET-010",
+                "named host {target} must be refused with NET-010, got: {err}"
+            );
         }
-        assert_eq!(gw_hits(), 0, "refused named hosts must not send any request");
-        assert!(!gateway.is_finished(), "the gateway was still listening for any leaked request");
+        assert_eq!(
+            gw_hits(),
+            0,
+            "refused named hosts must not send any request"
+        );
+        assert!(
+            !gateway.is_finished(),
+            "the gateway was still listening for any leaked request"
+        );
         gateway.abort();
     });
 }

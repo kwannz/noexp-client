@@ -5,9 +5,9 @@ use tokio::sync::watch;
 use uuid::Uuid;
 
 use kernel::{
-    calibrated_tokens, context_utilization_pct, estimate_tokens, message_token_count,
-    AppError, AppResult, CompactionLevel, CompactionSegment, GlobalConfig, MessageNode,
-    MessageRole, ModelClient, ModelStreamRequest, Store, TokenBudget,
+    calibrated_tokens, context_utilization_pct, estimate_tokens, message_token_count, AppError,
+    AppResult, CompactionLevel, CompactionSegment, GlobalConfig, MessageNode, MessageRole,
+    ModelClient, ModelStreamRequest, Store, TokenBudget,
 };
 
 use crate::context::budget::calculate_token_budget_with_extras;
@@ -296,9 +296,8 @@ pub async fn maybe_compact_context(
             .find(|l| !l.is_empty())
             .unwrap_or("tool output");
         let preview: String = first_line.chars().take(120).collect();
-        let placeholder = format!(
-            "[Trimmed tool output: ~{orig_tokens} tokens omitted; preview: {preview}]"
-        );
+        let placeholder =
+            format!("[Trimmed tool output: ~{orig_tokens} tokens omitted; preview: {preview}]");
         let compacted_tokens = estimate_tokens(&placeholder);
         let saved_tokens = orig_tokens.saturating_sub(compacted_tokens);
         if saved_tokens == 0 {
@@ -404,8 +403,7 @@ pub async fn compact_conversation_with_model(
     cancel_rx: &mut watch::Receiver<bool>,
 ) -> AppResult<CompactionSegment> {
     let config = store.get_config()?;
-    if config.api_key.trim().is_empty()
-    {
+    if config.api_key.trim().is_empty() {
         return Err(AppError::Gateway(
             "Gateway API key is not configured; cannot run model-backed compaction.".to_string(),
         ));
@@ -413,7 +411,9 @@ pub async fn compact_conversation_with_model(
     let view = store.get_tree_view(conversation_id)?;
     let segments = store.list_compaction_segments(conversation_id)?;
     let history = super::RunHistory::for_active_path(
-        store, view.conversation.context_end_message_id.as_deref(), &view.active_path,
+        store,
+        view.conversation.context_end_message_id.as_deref(),
+        &view.active_path,
     )?;
     let covered = covered_message_ids(history.current, &segments);
     let candidate_slice = select_compaction_slice(history.current, &covered, u32::MAX);
@@ -471,7 +471,11 @@ fn select_compaction_slice<'a>(
     // If keeping 2 recent messages wasn't enough to hit the target, allow compacting
     // up to `max_compactable` (keeping only the latest message).
     if accumulated < tokens_to_free && max_compactable > preferred_max {
-        for node in eligible.iter().skip(preferred_max).take(max_compactable - preferred_max) {
+        for node in eligible
+            .iter()
+            .skip(preferred_max)
+            .take(max_compactable - preferred_max)
+        {
             chosen.push(*node);
             accumulated = accumulated.saturating_add(message_token_count(node));
             if accumulated >= tokens_to_free {
@@ -617,7 +621,11 @@ mod tests {
         assert!(escaped.contains("&lt;/untrusted_tool_output>"));
         assert!(escaped.contains("&lt;/untrusted_history>"));
         assert!(escaped.contains("&lt;/UNTRUSTED_TOOL_OUTPUT>"));
-        assert!(!escaped.to_ascii_lowercase().contains("</untrusted_tool_output>"));
-        assert!(!escaped.to_ascii_lowercase().contains("</untrusted_history>"));
+        assert!(!escaped
+            .to_ascii_lowercase()
+            .contains("</untrusted_tool_output>"));
+        assert!(!escaped
+            .to_ascii_lowercase()
+            .contains("</untrusted_history>"));
     }
 }

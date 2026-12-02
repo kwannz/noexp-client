@@ -25,7 +25,9 @@ use crate::context::stored_output::clip_chars;
 use crate::guard::grounding::normalize_rel_string;
 use crate::guard::workspace_files::WorkspaceDirectory;
 use crate::guard::workspace_sandbox::check_sensitive_path;
-use crate::guard::{evaluate_workspace_action, resolve_sandboxed_path, PermissionVerdict, WorkspaceAction};
+use crate::guard::{
+    evaluate_workspace_action, resolve_sandboxed_path, PermissionVerdict, WorkspaceAction,
+};
 use crate::tools::workspace_tools::{
     offload_if_oversized, record_workspace_trace, WorkspaceToolContext,
 };
@@ -196,9 +198,10 @@ pub fn execute_workspace_glob(
     }
     .clamp(1, MAX_GLOB_RESULTS);
 
-    let directory = WorkspaceDirectory::open(ctx.workspace_root,true)?;
+    let directory = WorkspaceDirectory::open(ctx.workspace_root, true)?;
     let candidates = walk_workspace_files(
-        &directory, ctx.workspace_root,
+        &directory,
+        ctx.workspace_root,
         &canonical_root,
         &start_dir,
         args.include_hidden,
@@ -287,7 +290,12 @@ pub fn execute_workspace_grep(
             )
         })?;
 
-    let file_glob_filter = match args.glob.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    let file_glob_filter = match args
+        .glob
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         Some(raw) => {
             reject_unsafe_pattern_path(raw)?;
             let match_basename = !raw.contains('/') && !raw.contains('\\');
@@ -309,9 +317,14 @@ pub fn execute_workspace_grep(
     }
     .clamp(1, MAX_GREP_MATCHES);
 
-    let directory = WorkspaceDirectory::open(ctx.workspace_root,true)?;
-    let mut candidates =
-        walk_workspace_files(&directory,ctx.workspace_root, &canonical_root, &start_dir, false)?;
+    let directory = WorkspaceDirectory::open(ctx.workspace_root, true)?;
+    let mut candidates = walk_workspace_files(
+        &directory,
+        ctx.workspace_root,
+        &canonical_root,
+        &start_dir,
+        false,
+    )?;
     candidates.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
 
     let mut all_matches: Vec<WorkspaceGrepMatch> = Vec::new();
@@ -321,7 +334,10 @@ pub fn execute_workspace_grep(
         if let Some((ref glob_re, match_basename)) = file_glob_filter {
             let rel_for_filter = strip_base_prefix(&cand.rel_path, &base_rel);
             let matched_file = if match_basename {
-                let basename = match Path::new(rel_for_filter).file_name().and_then(|n| n.to_str()) {
+                let basename = match Path::new(rel_for_filter)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                {
                     Some(name) => name,
                     None => rel_for_filter,
                 };
@@ -352,7 +368,10 @@ pub fn execute_workspace_grep(
                 .iter()
                 .map(|s| (*s).to_string())
                 .collect();
-            let after_end = idx.saturating_add(1).saturating_add(context_lines).min(lines.len());
+            let after_end = idx
+                .saturating_add(1)
+                .saturating_add(context_lines)
+                .min(lines.len());
             let after = lines[idx + 1..after_end]
                 .iter()
                 .map(|s| (*s).to_string())
@@ -559,7 +578,8 @@ fn walk_workspace_files(
     let mut files: Vec<WalkedFile> = Vec::new();
 
     walk_dir_recursive(
-        directory, workspace_root,
+        directory,
+        workspace_root,
         canonical_root,
         start_dir,
         include_hidden,
@@ -663,7 +683,8 @@ fn walk_dir_recursive(
                 scopes.push(scope);
             }
             walk_dir_recursive(
-                directory, workspace_root,
+                directory,
+                workspace_root,
                 canonical_root,
                 &resolved,
                 include_hidden,
@@ -698,10 +719,17 @@ fn walk_dir_recursive(
     }
 }
 
-fn load_gitignore_scope(directory: &WorkspaceDirectory,dir: &Path, canonical_root: &Path) -> Option<GitignoreScope> {
+fn load_gitignore_scope(
+    directory: &WorkspaceDirectory,
+    dir: &Path,
+    canonical_root: &Path,
+) -> Option<GitignoreScope> {
     let rel = match dir.strip_prefix(canonical_root) {
         Ok(relative) => relative,
-        Err(err) => { tracing::warn!(code="WKS-048", error=%err, "Ignore scope is outside the workspace"); return None; }
+        Err(err) => {
+            tracing::warn!(code="WKS-048", error=%err, "Ignore scope is outside the workspace");
+            return None;
+        }
     };
     let gitignore_path = rel.join(".gitignore");
     let raw = match directory.discover_text(&gitignore_path) {
@@ -745,7 +773,10 @@ fn parse_gitignore_line(raw_line: &str) -> Option<GitignoreRule> {
     } else {
         (false, line)
     };
-    if let Some(rest) = pattern.strip_prefix("\\#").or_else(|| pattern.strip_prefix("\\!")) {
+    if let Some(rest) = pattern
+        .strip_prefix("\\#")
+        .or_else(|| pattern.strip_prefix("\\!"))
+    {
         pattern = format!("{}{rest}", &pattern[1..2]);
     }
     let dir_only = pattern.ends_with('/');
@@ -919,9 +950,7 @@ pub(crate) fn compile_glob_regex(raw_glob: &str) -> AppResult<Regex> {
         .size_limit(MAX_REGEX_NFA_SIZE_BYTES)
         .dfa_size_limit(MAX_REGEX_DFA_SIZE_BYTES)
         .build()
-        .map_err(|err| {
-            AppError::InvalidInput(format!("Invalid glob pattern '{raw_glob}': {err}"))
-        })
+        .map_err(|err| AppError::InvalidInput(format!("Invalid glob pattern '{raw_glob}': {err}")))
 }
 
 fn trim_files_to_budget(files: &[String], budget_chars: usize) -> Vec<String> {
@@ -949,8 +978,16 @@ fn trim_matches_to_budget(
             path: item.path.clone(),
             line: item.line,
             text: clip_chars(&item.text, MAX_INLINE_LINE_CHARS, "..."),
-            before: item.before.iter().map(|s| clip_chars(s, MAX_INLINE_LINE_CHARS, "...")).collect(),
-            after: item.after.iter().map(|s| clip_chars(s, MAX_INLINE_LINE_CHARS, "...")).collect(),
+            before: item
+                .before
+                .iter()
+                .map(|s| clip_chars(s, MAX_INLINE_LINE_CHARS, "..."))
+                .collect(),
+            after: item
+                .after
+                .iter()
+                .map(|s| clip_chars(s, MAX_INLINE_LINE_CHARS, "..."))
+                .collect(),
         };
         let approx_len = clipped.path.len()
             + clipped.text.len()

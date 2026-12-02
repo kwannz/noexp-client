@@ -96,7 +96,10 @@ printf '%s\n' '__NOEXP_EGO_RESULT__:{{"taskSpaceId":77,"pageLabel":"p1","url":"h
         r1.step_logs
     );
     let spaces = driver.list_spaces().await.expect("list");
-    let s1_state = spaces.iter().find(|s| s.space_id == s1.space_id).expect("s1");
+    let s1_state = spaces
+        .iter()
+        .find(|s| s.space_id == s1.space_id)
+        .expect("s1");
     assert!(
         s1_state
             .notice
@@ -168,10 +171,22 @@ printf '%s\n' '__NOEXP_EGO_RESULT__:{{"taskSpaceId":77,"pageLabel":"p1","url":"h
     tokio::time::sleep(Duration::from_millis(60)).await;
 
     let reclaimed = driver.reclaim_stale_spaces().await;
-    assert_eq!(reclaimed, 1, "only idle agent/unowned space s3 should be reclaimed");
+    assert_eq!(
+        reclaimed, 1,
+        "only idle agent/unowned space s3 should be reclaimed"
+    );
     let remaining = driver.list_spaces().await.expect("list remaining");
     let ids: Vec<&str> = remaining.iter().map(|s| s.space_id.as_str()).collect();
-    assert!(ids.contains(&s1.space_id.as_str()), "HandedOff space must not be reclaimed");
-    assert!(ids.contains(&s2.space_id.as_str()), "User-controlled space must not be reclaimed");
-    assert!(!ids.contains(&s3.space_id.as_str()), "Stale idle space s3 must be reclaimed");
+    assert!(
+        ids.contains(&s1.space_id.as_str()),
+        "HandedOff space must not be reclaimed"
+    );
+    assert!(
+        ids.contains(&s2.space_id.as_str()),
+        "User-controlled space must not be reclaimed"
+    );
+    assert!(
+        !ids.contains(&s3.space_id.as_str()),
+        "Stale idle space s3 must be reclaimed"
+    );
 }

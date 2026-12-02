@@ -193,7 +193,9 @@ pub(crate) fn parse_untrusted_stdout_line(plugin_id: &str, trimmed: &str) -> Par
                     outcome: Err(AppError::coded(
                         "PLG-006",
                         ErrorClass::UserFixable,
-                        format!("Plugin '{plugin_id}' RPC error{code_suffix}: {message}{data_suffix}"),
+                        format!(
+                            "Plugin '{plugin_id}' RPC error{code_suffix}: {message}{data_suffix}"
+                        ),
                     )),
                 };
             }

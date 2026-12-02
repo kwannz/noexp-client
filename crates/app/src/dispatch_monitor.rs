@@ -168,7 +168,10 @@ impl AppContext {
             role: Some("user".to_string()),
             event: "feedback_submitted".to_string(),
             error_code: saved.error_code.clone(),
-            summary: format!("Feedback {} submitted: {}{}", saved.id, saved.title, loc_note),
+            summary: format!(
+                "Feedback {} submitted: {}{}",
+                saved.id, saved.title, loc_note
+            ),
         }) {
             tracing::warn!(code = "MON-003", error = %err, "Failed to append feedback_submitted trace");
         }

@@ -9,18 +9,18 @@ pub mod tools;
 mod tests;
 
 pub use context::{
-    calculate_token_budget_with_extras, mmr_select, store_large_output,
-    rrf_fuse, DEFAULT_RRF_K,
+    calculate_token_budget_with_extras, mmr_select, rrf_fuse, store_large_output, DEFAULT_RRF_K,
 };
 pub use guard::{
     assess_browser_actions, assess_ssh_command, format_action_log_safe, summarize_actions_for_log,
     AskGate, AskOutcome,
 };
 pub use prompt::{
-    compile_prompt_with_segments, enhance_prompt_via_gateway, CompiledMessage, CompiledPrompt, PromptCompileInput,
+    compile_prompt_with_segments, enhance_prompt_via_gateway, CompiledMessage, CompiledPrompt,
+    PromptCompileInput,
 };
 pub use run::{
-    RunEngine, LoopGuard, PreparedRun, RunOutcome, DEFAULT_LOOP_MAX_REPEAT_SIGNATURE,
+    LoopGuard, PreparedRun, RunEngine, RunOutcome, DEFAULT_LOOP_MAX_REPEAT_SIGNATURE,
     DEFAULT_LOOP_MAX_STEPS, MAX_SELF_HEAL_RETRIES,
 };
 pub use tools::ssh_manager::{SshManager, DEFAULT_SSH_TIMEOUT_SECS};

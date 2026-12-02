@@ -91,7 +91,8 @@ struct RawHooksFile {
 }
 
 pub(crate) fn canonical_workspace_key(workspace_root: &Path) -> String {
-    let resolved = fs::canonicalize(workspace_root).unwrap_or_else(|_| workspace_root.to_path_buf());
+    let resolved =
+        fs::canonicalize(workspace_root).unwrap_or_else(|_| workspace_root.to_path_buf());
     let raw = resolved.to_string_lossy();
     let stripped = match raw.strip_prefix(r"\\?\") {
         Some(rest) => rest,
@@ -109,7 +110,10 @@ pub(crate) fn load_global_hooks(data_dir: &Path) -> AppResult<Vec<ParsedHook>> {
         AppError::coded(
             "HOK-004",
             ErrorClass::UserFixable,
-            format!("Failed to inspect global hooks.json '{}': {err}", path.display()),
+            format!(
+                "Failed to inspect global hooks.json '{}': {err}",
+                path.display()
+            ),
         )
     })?;
     if meta.len() > MAX_HOOK_CONFIG_BYTES {
@@ -123,7 +127,10 @@ pub(crate) fn load_global_hooks(data_dir: &Path) -> AppResult<Vec<ParsedHook>> {
         AppError::coded(
             "HOK-004",
             ErrorClass::UserFixable,
-            format!("Failed to read global hooks.json '{}': {err}", path.display()),
+            format!(
+                "Failed to read global hooks.json '{}': {err}",
+                path.display()
+            ),
         )
     })?;
     parse_hooks_bytes(&raw_bytes, "global")
@@ -153,7 +160,9 @@ pub(crate) fn load_workspace_hooks(
         return Err(AppError::coded(
             "HOK-004",
             ErrorClass::UserFixable,
-            format!("{WORKSPACE_HOOKS_REL_PATH} exceeds size limit ({MAX_HOOK_CONFIG_BYTES} bytes)"),
+            format!(
+                "{WORKSPACE_HOOKS_REL_PATH} exceeds size limit ({MAX_HOOK_CONFIG_BYTES} bytes)"
+            ),
         ));
     }
     let raw_bytes = fs::read(&resolved).map_err(|err| {
@@ -278,7 +287,10 @@ pub(crate) fn hook_matches_post_edit_glob(hook: &ParsedHook, norm_rel_path: &str
         return false;
     };
     if !raw_glob.contains('/') && !raw_glob.contains('\\') {
-        let basename = match Path::new(norm_rel_path).file_name().and_then(|n| n.to_str()) {
+        let basename = match Path::new(norm_rel_path)
+            .file_name()
+            .and_then(|n| n.to_str())
+        {
             Some(name) => name,
             None => norm_rel_path,
         };
@@ -296,7 +308,11 @@ mod tests {
     fn pre_commit_hook_is_parsed_and_retained() {
         let json = br#"{"hooks":[{"event":"pre_commit","command":"echo check"}]}"#;
         let parsed = parse_hooks_bytes(json, "global").expect("parse hooks");
-        assert_eq!(parsed.len(), 1, "pre_commit hook must be parsed and retained");
+        assert_eq!(
+            parsed.len(),
+            1,
+            "pre_commit hook must be parsed and retained"
+        );
         assert_eq!(parsed[0].event.as_str(), "pre_commit");
         assert_eq!(parsed[0].command, "echo check");
     }

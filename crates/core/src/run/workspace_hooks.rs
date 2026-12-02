@@ -9,27 +9,25 @@ use serde_json::Value;
 use tokio::sync::watch;
 
 use kernel::{
-    AppError, AppResult, BrowserDriver, CapabilityKind, ComputerDriver, Conversation, EventSink, GlobalConfig, MessageNode,
-    ModelSpec, PermissionMode, ReasoningEffort, RunPhase, Skill, Store, ToolCallRequest,
-    WorkflowStage, WorkflowState, WorkspaceHost,
+    AppError, AppResult, BrowserDriver, CapabilityKind, ComputerDriver, Conversation, EventSink,
+    GlobalConfig, MessageNode, ModelSpec, PermissionMode, ReasoningEffort, RunPhase, Skill, Store,
+    ToolCallRequest, WorkflowStage, WorkflowState, WorkspaceHost,
 };
 
-use crate::guard::mode_policy::{mode_allows, ModeCapability};
 use crate::guard::grounding::RunGroundingLedger;
+use crate::guard::mode_policy::{mode_allows, ModeCapability};
+use crate::prompt::compiler::{build_base_system_prompt_with_skills, BaseSystemPrompt};
 use crate::prompt::project_context::build_project_context_block;
 use crate::prompt::skill_loader::{
     execute_load_skill, load_unified_skills, preload_skills_for_turn, LoadSkillArgs,
     LoadSkillContext, PreloadedSkill, SkillSource, SkillSummary,
 };
-use crate::prompt::compiler::{build_base_system_prompt_with_skills, BaseSystemPrompt};
 use crate::prompt::templates::format_runtime_info;
 use crate::prompt::{compile_prompt_with_segments, CompiledPrompt, PromptCompileInput};
 use crate::run::events::{emit_app_error, emit_attempt_reset, emit_phase, RunTraceRecorder};
 use crate::run::finalize::PartialOutputBuffer;
 use crate::run::grounding_gate::audit_completion_claims_with_mode;
-use crate::run::hooks::{
-    run_post_turn_hooks, HookExecutionContext,
-};
+use crate::run::hooks::{run_post_turn_hooks, HookExecutionContext};
 use crate::run::memory_recall::{
     compute_active_tool_flags, record_untrusted_snippet, UntrustedCorpusRegistry,
 };
@@ -40,8 +38,8 @@ use crate::tools::delegate::BuiltInRole;
 use crate::tools::plan_tools::{execute_plan_tool, plan_tool_specs};
 use crate::tools::plugin_tool::PluginToolSnapshot;
 use crate::tools::spec::{
-    active_tool_specs_for_run, load_skill_tool_spec, response_tools,
-    workspace_tool_specs, ActiveToolFlags, ToolSpec,
+    active_tool_specs_for_run, load_skill_tool_spec, response_tools, workspace_tool_specs,
+    ActiveToolFlags, ToolSpec,
 };
 use crate::tools::SshManager;
 
@@ -179,7 +177,8 @@ pub(crate) async fn refresh_response_tools(
         computer,
         has_plugin_host,
         plugin_snapshot,
-    ).await
+    )
+    .await
 }
 
 /// Loads conversation workspace context and compiles an isolated sub-run prompt + untrusted
@@ -261,7 +260,10 @@ pub(crate) async fn build_response_tools(
     tool_flags.allow_computer_requests = computer_available;
     let computer_granted = store
         .list_conversation_capabilities(&conversation.id)
-        .map(|caps| caps.iter().any(|c| c.capability == CapabilityKind::Computer))
+        .map(|caps| {
+            caps.iter()
+                .any(|c| c.capability == CapabilityKind::Computer)
+        })
         .unwrap_or(false);
     let enable_computer = computer_available && computer_granted;
     if computer_available && !enable_computer {
@@ -375,9 +377,8 @@ pub(crate) async fn execute_skill_agent_tool(
     if *cancel_rx.borrow() {
         return Ok(ToolExecOutcome::Cancelled(None));
     }
-    let args: LoadSkillArgs = serde_json::from_str(&tc.arguments).map_err(|err| {
-        AppError::InvalidInput(format!("Invalid load_skill arguments: {err}"))
-    })?;
+    let args: LoadSkillArgs = serde_json::from_str(&tc.arguments)
+        .map_err(|err| AppError::InvalidInput(format!("Invalid load_skill arguments: {err}")))?;
     let conv = engine.store.get_conversation(conversation_id)?;
     let ws_dir = resolve_active_workspace_dir(&conv);
     let ctx = LoadSkillContext {
@@ -541,11 +542,8 @@ pub(crate) fn evaluate_run_grounding(
     let guard = ledger
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let audit = audit_completion_claims_with_mode(
-        reply_text,
-        &guard,
-        strict_grounding && !already_retried,
-    );
+    let audit =
+        audit_completion_claims_with_mode(reply_text, &guard, strict_grounding && !already_retried);
     (audit.grounding_warnings, audit.strict_follow_up_prompt)
 }
 
@@ -591,8 +589,7 @@ pub(crate) fn finish_or_retry_grounding(
             Some("Strict grounding verification retry".to_string()),
         );
         emit_attempt_reset(sink, prepared, turn, 2);
-        input
-            .push(serde_json::json!({ "role": "assistant", "content": audited_reply }));
+        input.push(serde_json::json!({ "role": "assistant", "content": audited_reply }));
         input.push(serde_json::json!({ "role": "user", "content": prompt }));
         total_content.clear();
         partial_buf.set(total_content, total_reasoning);

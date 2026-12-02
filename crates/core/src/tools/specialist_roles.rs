@@ -134,7 +134,11 @@ mod tests {
         let expected: [(BuiltInRole, usize, u64); 3] = [
             (BuiltInRole::ResearchScientist, 1010, 0xbdde_bbeb_2d09_f325),
             (BuiltInRole::SoftwareEngineer, 1137, 0xfe6b_07f5_4ab1_594a),
-            (BuiltInRole::OperationsSpecialist, 1008, 0x2994_dfff_da96_3dd5),
+            (
+                BuiltInRole::OperationsSpecialist,
+                1008,
+                0x2994_dfff_da96_3dd5,
+            ),
         ];
 
         for (role, expected_len, expected_hash) in expected {

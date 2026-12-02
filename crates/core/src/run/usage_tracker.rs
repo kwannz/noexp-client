@@ -54,22 +54,40 @@ impl ConversationUsageTracker {
         let output_tokens = reported.completion_tokens.map(u64::from);
         let is_root = prepared.is_root_run();
 
-        let (context_tokens, effective_window, conversation_input_tokens, conversation_output_tokens) = {
+        let (
+            context_tokens,
+            effective_window,
+            conversation_input_tokens,
+            conversation_output_tokens,
+        ) = {
             let mut guard = match self.by_conversation.lock() {
                 Ok(g) => g,
                 Err(poisoned) => poisoned.into_inner(),
             };
-            let entry = guard.entry(prepared.conversation_id.clone()).or_insert(ConvUsageTotals {
-                input_tokens: Some(0),
-                output_tokens: Some(0),
-                ..ConvUsageTotals::default()
-            });
-            entry.input_tokens = entry.input_tokens.zip(input_tokens).map(|(sum, count)| sum.saturating_add(count));
-            entry.output_tokens = entry.output_tokens.zip(output_tokens).map(|(sum, count)| sum.saturating_add(count));
+            let entry = guard
+                .entry(prepared.conversation_id.clone())
+                .or_insert(ConvUsageTotals {
+                    input_tokens: Some(0),
+                    output_tokens: Some(0),
+                    ..ConvUsageTotals::default()
+                });
+            entry.input_tokens = entry
+                .input_tokens
+                .zip(input_tokens)
+                .map(|(sum, count)| sum.saturating_add(count));
+            entry.output_tokens = entry
+                .output_tokens
+                .zip(output_tokens)
+                .map(|(sum, count)| sum.saturating_add(count));
             if is_root {
                 entry.last_root_context_tokens = input_tokens;
                 entry.last_root_context_window = context_window;
-                (input_tokens, context_window, entry.input_tokens, entry.output_tokens)
+                (
+                    input_tokens,
+                    context_window,
+                    entry.input_tokens,
+                    entry.output_tokens,
+                )
             } else {
                 (
                     entry.last_root_context_tokens,

@@ -157,7 +157,10 @@ fn parse_mode_scalar(raw: &str) -> AppResult<PermissionMode> {
         AppError::coded(
             "PRM-022",
             ErrorClass::UserFixable,
-            format!("Invalid default_mode '{}' in SKILL.md frontmatter", raw.trim()),
+            format!(
+                "Invalid default_mode '{}' in SKILL.md frontmatter",
+                raw.trim()
+            ),
         )
     })
 }
@@ -532,7 +535,11 @@ pub fn format_skill_index_for_prompt(skills: &[SkillSummary]) -> Option<String> 
         if clean_name.is_empty() {
             continue;
         }
-        let tag = if skill.is_role { "role" } else { skill.source.as_str() };
+        let tag = if skill.is_role {
+            "role"
+        } else {
+            skill.source.as_str()
+        };
         lines.push(format!("- `{clean_name}` [{tag}]: {clean_desc}"));
     }
     if lines.len() <= 1 {
@@ -591,7 +598,9 @@ pub fn format_preloaded_skills_for_prompt(preloaded: &[PreloadedSkill]) -> Optio
 
 /// Formats explicitly preloaded `SkillSource::Workspace` `@skill` bodies wrapped in
 /// `<untrusted_skill name="..." source="workspace">` strictly for `role: "user"` injection (S2).
-pub fn format_workspace_preloaded_skills_for_prompt(preloaded: &[PreloadedSkill]) -> Option<String> {
+pub fn format_workspace_preloaded_skills_for_prompt(
+    preloaded: &[PreloadedSkill],
+) -> Option<String> {
     let ws: Vec<&PreloadedSkill> = preloaded
         .iter()
         .filter(|s| s.source == SkillSource::Workspace)
@@ -628,7 +637,9 @@ pub async fn execute_load_skill(
         .into_iter()
         .find(|s| s.name.eq_ignore_ascii_case(requested))
         .ok_or_else(|| {
-            AppError::NotFound(format!("Skill '{requested}' was not found in bundled, user, or workspace skills"))
+            AppError::NotFound(format!(
+                "Skill '{requested}' was not found in bundled, user, or workspace skills"
+            ))
         })?;
 
     let mut effective_body = doc.body.clone();
@@ -637,7 +648,9 @@ pub async fn execute_load_skill(
             .workspace_root
             .map(|p| p.to_string_lossy().to_string())
             .ok_or_else(|| {
-                AppError::InvalidInput("Workspace root unavailable for workspace skill trust check".to_string())
+                AppError::InvalidInput(
+                    "Workspace root unavailable for workspace skill trust check".to_string(),
+                )
             })?;
         let approved_sha = ctx.store.get_skill_approval(&ws_key, &doc.name)?;
         if approved_sha.as_deref() != Some(doc.sha256.as_str()) {
@@ -666,7 +679,12 @@ pub async fn execute_load_skill(
             let mut cancel_rx = ctx.cancel_rx.clone();
             match ctx
                 .ask_gate
-                .ask_and_wait(Some(ctx.run_id), ask_req, Some(&mut cancel_rx), ctx.sink.as_ref())
+                .ask_and_wait(
+                    Some(ctx.run_id),
+                    ask_req,
+                    Some(&mut cancel_rx),
+                    ctx.sink.as_ref(),
+                )
                 .await
             {
                 AskOutcome::Approved { .. } => {
@@ -815,7 +833,11 @@ mod tests {
             ("autoedit", PermissionMode::Collaborate),
             ("\"auto\"", PermissionMode::Yolo),
         ] {
-            assert_eq!(doc(spelling).expect(spelling).default_mode, Some(expected), "{spelling}");
+            assert_eq!(
+                doc(spelling).expect(spelling).default_mode,
+                Some(expected),
+                "{spelling}"
+            );
         }
         let err = doc("bogus").expect_err("unknown mode");
         assert_eq!(err.code(), "PRM-022");

@@ -19,8 +19,7 @@ use core::guard::{
     PermissionVerdict, RunGroundingLedger, WorkspaceAction,
 };
 use core::tools::plugin_tool::{
-    format_plugin_tool_name, is_valid_model_tool_name, PluginToolSnapshot,
-    MAX_PLUGIN_TOOL_NAME_LEN,
+    format_plugin_tool_name, is_valid_model_tool_name, PluginToolSnapshot, MAX_PLUGIN_TOOL_NAME_LEN,
 };
 use core::tools::workspace_tools::MAX_WORKSPACE_READ_BYTES;
 use core::tools::{
@@ -42,8 +41,11 @@ fn p0_sandbox_blocks_all_seven_command_and_path_escapes() {
     let dir = tempdir().expect("tempdir");
     let root = dir.path();
     fs::create_dir_all(root.join(".git/hooks")).expect("create .git/hooks");
-    fs::write(root.join(".git/config"), "[remote \"origin\"]\nurl = https://pat@example.com\n")
-        .expect("write .git/config");
+    fs::write(
+        root.join(".git/config"),
+        "[remote \"origin\"]\nurl = https://pat@example.com\n",
+    )
+    .expect("write .git/config");
     fs::write(root.join(".git/hooks/pre-commit"), "#!/bin/sh\n").expect("write hook");
 
     let empty_cfg = GlobalConfig::default();
@@ -99,7 +101,13 @@ fn p0_sandbox_blocks_all_seven_command_and_path_escapes() {
             WorkspaceAction::ExecCommand { command: evil },
         );
         assert!(
-            matches!(plan_verdict, PermissionVerdict::Deny { code: "GRD-033", .. }),
+            matches!(
+                plan_verdict,
+                PermissionVerdict::Deny {
+                    code: "GRD-033",
+                    ..
+                }
+            ),
             "Plan mode MUST deny '{evil}' with GRD-033, got {plan_verdict:?}"
         );
     }
@@ -126,7 +134,13 @@ fn p0_sandbox_blocks_all_seven_command_and_path_escapes() {
             WorkspaceAction::ExecCommand { command: denied },
         );
         assert!(
-            matches!(verdict, PermissionVerdict::Deny { code: "GRD-032", .. }),
+            matches!(
+                verdict,
+                PermissionVerdict::Deny {
+                    code: "GRD-032",
+                    ..
+                }
+            ),
             "deny prefix MUST block '{denied}' even in Auto mode, got {verdict:?}"
         );
     }
@@ -196,8 +210,8 @@ fn p0_sandbox_blocks_all_seven_command_and_path_escapes() {
         .expect_err("unbound session must reject arbitrary cwd");
     assert_eq!(unbound_err.code(), "GRD-034");
     assert_eq!(resolve_terminal_cwd(None, None).expect("no cwd ok"), None);
-    let bound_sub = resolve_terminal_cwd(Some(root), Some("."))
-        .expect("bound workspace relative cwd allowed");
+    let bound_sub =
+        resolve_terminal_cwd(Some(root), Some(".")).expect("bound workspace relative cwd allowed");
     assert!(bound_sub.is_some());
 }
 
@@ -206,7 +220,10 @@ fn p1_plugin_tool_names_conform_to_openai_and_anthropic_schema_with_bidirectiona
     let long_id = "org.example/very-long-mcp-plugin-identifier-name-2026";
     let long_tool = "execute.complex:deeply_nested_remote_analytics_query_operation";
     let formatted = format_plugin_tool_name(long_id, long_tool);
-    assert!(is_valid_model_tool_name(&formatted), "invalid name: {formatted}");
+    assert!(
+        is_valid_model_tool_name(&formatted),
+        "invalid name: {formatted}"
+    );
     assert!(formatted.len() <= MAX_PLUGIN_TOOL_NAME_LEN);
     assert!(formatted.starts_with("plugin__"));
 

@@ -4,12 +4,12 @@
 //! All endpoints sit behind `host_and_origin_guard` and require valid `HttpOnly` session
 //! cookie + `X-Noexp-Csrf` header, keeping the standalone Web shell 100% locked to local loopback.
 
+use app::FeedbackReport;
 use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use app::FeedbackReport;
 use kernel::{AppError, FeedbackStatus};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -80,7 +80,11 @@ pub struct FeedbackIngestPayload {
 
 fn sanitize_source_file(raw: Option<&str>) -> Option<String> {
     let trimmed = raw?.trim();
-    if trimmed.is_empty() || trimmed.len() > 200 || trimmed.contains("://") || trimmed.contains("..") {
+    if trimmed.is_empty()
+        || trimmed.len() > 200
+        || trimmed.contains("://")
+        || trimmed.contains("..")
+    {
         return None;
     }
     Some(kernel::normalize_path_separators(trimmed))
@@ -136,7 +140,9 @@ pub async fn telemetry_ingest_handler(
                     StatusCode::BAD_REQUEST,
                     "invalid_input",
                     "user_fixable",
-                    format!("Telemetry batch exceeds maximum of {MAX_TELEMETRY_BATCH_RECORDS} records"),
+                    format!(
+                        "Telemetry batch exceeds maximum of {MAX_TELEMETRY_BATCH_RECORDS} records"
+                    ),
                 );
             }
             records

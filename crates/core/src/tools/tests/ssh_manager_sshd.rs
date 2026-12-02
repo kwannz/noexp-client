@@ -38,7 +38,11 @@ fn start_echo_service() -> u16 {
 }
 
 fn free_port() -> u16 {
-    TcpListener::bind(("127.0.0.1", 0)).expect("bind").local_addr().expect("addr").port()
+    TcpListener::bind(("127.0.0.1", 0))
+        .expect("bind")
+        .local_addr()
+        .expect("addr")
+        .port()
 }
 
 fn echo_through(port: u16, payload: &[u8]) -> std::io::Result<Vec<u8>> {
@@ -50,14 +54,24 @@ fn echo_through(port: u16, payload: &[u8]) -> std::io::Result<Vec<u8>> {
     Ok(got)
 }
 
-async fn wait_for_state(mgr: &SshManager, id: &str, want: SshHostState, within: Duration) -> SshHostSummary {
+async fn wait_for_state(
+    mgr: &SshManager,
+    id: &str,
+    want: SshHostState,
+    within: Duration,
+) -> SshHostSummary {
     let deadline = Instant::now() + within;
     loop {
         let summary = mgr.get_profile(id).await.expect("get profile");
         if summary.state == want {
             return summary;
         }
-        assert!(Instant::now() < deadline, "expected {want:?}, still {:?} ({:?})", summary.state, summary.last_error);
+        assert!(
+            Instant::now() < deadline,
+            "expected {want:?}, still {:?} ({:?})",
+            summary.state,
+            summary.last_error
+        );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
@@ -74,31 +88,52 @@ async fn killed_master_reconnects_with_backoff_restores_forwards_and_stops_after
         Duration::from_secs(4),
     );
     let host = mgr.save_profile(&server.host()).await.expect("save host");
-    assert_eq!(mgr.connect_profile(&host.id, true).await.expect("connect").state, SshHostState::Connected);
+    assert_eq!(
+        mgr.connect_profile(&host.id, true)
+            .await
+            .expect("connect")
+            .state,
+        SshHostState::Connected
+    );
 
     let service = start_echo_service();
     let local = free_port();
-    let with_forward = mgr.add_port_forward(&host.id, local, service).await.expect("add forward");
+    let with_forward = mgr
+        .add_port_forward(&host.id, local, service)
+        .await
+        .expect("add forward");
     assert_eq!(with_forward.forwards.len(), 1);
     let local = with_forward.forwards[0].local_port;
-    assert_eq!(echo_through(local, b"before").expect("forward carries bytes"), b"before");
+    assert_eq!(
+        echo_through(local, b"before").expect("forward carries bytes"),
+        b"before"
+    );
 
     // The network drops: sshd refuses new connections and the master dies.
     server.stop_server();
     let killed = server.kill_master();
-    assert!(echo_through(local, b"x").is_err(), "the forward must be gone with master {killed}");
+    assert!(
+        echo_through(local, b"x").is_err(),
+        "the forward must be gone with master {killed}"
+    );
 
     let err = mgr
         .execute_command_for_conversation(None, &host.id, "echo hi", 4096, None)
         .await
         .expect_err("tool call while the master is dead");
     assert_eq!(err.code(), "SSH-024", "{err}");
-    assert!(err.to_string().contains(SSH_RECONNECTING_ERROR_MESSAGE), "{err}");
+    assert!(
+        err.to_string().contains(SSH_RECONNECTING_ERROR_MESSAGE),
+        "{err}"
+    );
     let again = mgr
         .add_port_forward(&host.id, free_port(), service)
         .await
         .expect_err("forward while reconnecting");
-    assert!(again.to_string().contains(SSH_RECONNECTING_ERROR_MESSAGE), "{again}");
+    assert!(
+        again.to_string().contains(SSH_RECONNECTING_ERROR_MESSAGE),
+        "{again}"
+    );
 
     // Attempts keep failing while sshd is down and the attempt counter advances.
     let deadline = Instant::now() + Duration::from_secs(3);
@@ -108,15 +143,27 @@ async fn killed_master_reconnects_with_backoff_restores_forwards_and_stops_after
         if summary.reconnect_attempt.unwrap_or(0) >= 2 {
             break;
         }
-        assert!(Instant::now() < deadline, "reconnect attempts did not advance: {summary:?}");
+        assert!(
+            Instant::now() < deadline,
+            "reconnect attempts did not advance: {summary:?}"
+        );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 
     // sshd returns: the manager reconnects by itself and restores the forward.
     server.start_server();
-    let back = wait_for_state(&mgr, &host.id, SshHostState::Connected, Duration::from_secs(5)).await;
+    let back = wait_for_state(
+        &mgr,
+        &host.id,
+        SshHostState::Connected,
+        Duration::from_secs(5),
+    )
+    .await;
     assert_eq!(back.forwards.len(), 1, "{back:?}");
-    assert_eq!(echo_through(back.forwards[0].local_port, b"after").expect("restored forward"), b"after");
+    assert_eq!(
+        echo_through(back.forwards[0].local_port, b"after").expect("restored forward"),
+        b"after"
+    );
     let out = mgr
         .execute_command_for_conversation(None, &host.id, "printf reconnected", 4096, None)
         .await
@@ -132,16 +179,32 @@ async fn killed_master_reconnects_with_backoff_restores_forwards_and_stops_after
         .expect_err("dead master again");
     assert_eq!(err.code(), "SSH-024");
     let failed = wait_for_state(&mgr, &host.id, SshHostState::Failed, Duration::from_secs(8)).await;
-    assert!(failed.last_error.as_deref().is_some_and(|e| e.contains("retry manually")), "{failed:?}");
+    assert!(
+        failed
+            .last_error
+            .as_deref()
+            .is_some_and(|e| e.contains("retry manually")),
+        "{failed:?}"
+    );
     tokio::time::sleep(Duration::from_millis(1_200)).await;
-    assert_eq!(mgr.get_profile(&host.id).await.expect("profile").state, SshHostState::Failed, "no retry after the limit");
+    assert_eq!(
+        mgr.get_profile(&host.id).await.expect("profile").state,
+        SshHostState::Failed,
+        "no retry after the limit"
+    );
 
     // Manual retry after sshd returns reconnects and restores the forward again.
     server.start_server();
-    let manual = mgr.connect_profile(&host.id, true).await.expect("manual retry");
+    let manual = mgr
+        .connect_profile(&host.id, true)
+        .await
+        .expect("manual retry");
     assert_eq!(manual.state, SshHostState::Connected);
     assert_eq!(manual.forwards.len(), 1);
-    assert_eq!(echo_through(manual.forwards[0].local_port, b"manual").expect("forward after manual retry"), b"manual");
+    assert_eq!(
+        echo_through(manual.forwards[0].local_port, b"manual").expect("forward after manual retry"),
+        b"manual"
+    );
     mgr.disconnect_profile(&host.id).await.expect("disconnect");
 }
 
@@ -152,24 +215,40 @@ async fn stopped_and_failed_hosts_are_distinct_states_that_refuse_tool_calls_unt
     let store: Arc<dyn Store> = Arc::new(SqliteStore::open_in_memory().expect("store"));
     let mgr = SshManager::new(Arc::clone(&store), Arc::new(server.executor()));
     let host = mgr.save_profile(&server.host()).await.expect("save host");
-    assert_eq!(host.state, SshHostState::Disconnected, "never connected: offline");
+    assert_eq!(
+        host.state,
+        SshHostState::Disconnected,
+        "never connected: offline"
+    );
 
     mgr.connect_profile(&host.id, true).await.expect("connect");
     let stopped = mgr.disconnect_profile(&host.id).await.expect("disconnect");
     assert_eq!(stopped.state, SshHostState::Stopped);
-    assert_eq!(mgr.get_profile(&host.id).await.expect("profile").state, SshHostState::Stopped);
-    assert_eq!(mgr.list_profiles().await.expect("list")[0].state, SshHostState::Stopped);
+    assert_eq!(
+        mgr.get_profile(&host.id).await.expect("profile").state,
+        SshHostState::Stopped
+    );
+    assert_eq!(
+        mgr.list_profiles().await.expect("list")[0].state,
+        SshHostState::Stopped
+    );
     let err = mgr
         .execute_command_for_conversation(None, &host.id, "echo hi", 4096, None)
         .await
         .expect_err("a stopped host must not reconnect behind the user's back");
     assert_eq!(err.code(), "SSH-034", "{err}");
-    assert!(server.master_pid().is_none(), "no master may be opened for a stopped host");
+    assert!(
+        server.master_pid().is_none(),
+        "no master may be opened for a stopped host"
+    );
 
     // A failed connection is Failed, and stays refused after sshd returns until a manual connect.
     server.stop_server();
     assert!(mgr.connect_profile(&host.id, true).await.is_err());
-    assert_eq!(mgr.get_profile(&host.id).await.expect("profile").state, SshHostState::Failed);
+    assert_eq!(
+        mgr.get_profile(&host.id).await.expect("profile").state,
+        SshHostState::Failed
+    );
     server.start_server();
     let err = mgr
         .execute_command_for_conversation(None, &host.id, "echo hi", 4096, None)
@@ -178,7 +257,13 @@ async fn stopped_and_failed_hosts_are_distinct_states_that_refuse_tool_calls_unt
     assert_eq!(err.code(), "SSH-034", "{err}");
     assert!(server.master_pid().is_none());
 
-    assert_eq!(mgr.connect_profile(&host.id, true).await.expect("manual connect").state, SshHostState::Connected);
+    assert_eq!(
+        mgr.connect_profile(&host.id, true)
+            .await
+            .expect("manual connect")
+            .state,
+        SshHostState::Connected
+    );
     let out = mgr
         .execute_command_for_conversation(None, &host.id, "printf ok", 4096, None)
         .await
@@ -202,13 +287,22 @@ async fn disconnect_that_cannot_confirm_remote_commands_stopped_tells_the_user()
             }
         }
     };
-    let mgr = SshManager::new(Arc::clone(&store), Arc::clone(&driver)).with_status_sink(Arc::new(sink));
+    let mgr =
+        SshManager::new(Arc::clone(&store), Arc::clone(&driver)).with_status_sink(Arc::new(sink));
     let host = mgr.save_profile(&server.host()).await.expect("save host");
     mgr.connect_profile(&host.id, true).await.expect("connect");
     let marker = format!("6000.{}5", std::process::id());
     let run = {
-        let (driver, cfg, command) = (Arc::clone(&driver), store.get_ssh_profile(&host.id).expect("cfg"), unrecorded_sleep(&marker));
-        tokio::spawn(async move { driver.run_command(&cfg, &command, Duration::from_secs(60), None).await })
+        let (driver, cfg, command) = (
+            Arc::clone(&driver),
+            store.get_ssh_profile(&host.id).expect("cfg"),
+            unrecorded_sleep(&marker),
+        );
+        tokio::spawn(async move {
+            driver
+                .run_command(&cfg, &command, Duration::from_secs(60), None)
+                .await
+        })
     };
     let deadline = Instant::now() + Duration::from_secs(5);
     while pids_matching(&marker).len() < 2 && Instant::now() < deadline {
@@ -221,8 +315,21 @@ async fn disconnect_that_cannot_confirm_remote_commands_stopped_tells_the_user()
     let err = result.expect_err("an unconfirmed remote stop must reach the user");
     assert_eq!(err.code(), "SSH-033", "{err}");
     assert!(err.to_string().contains("may still be running"), "{err}");
-    let last = emitted.lock().unwrap().last().cloned().expect("a status update");
+    let last = emitted
+        .lock()
+        .unwrap()
+        .last()
+        .cloned()
+        .expect("a status update");
     assert_eq!(last.state, SshHostState::Stopped);
-    assert!(last.last_error.as_deref().is_some_and(|e| e.contains("may still be running")), "{last:?}");
-    assert!(server.master_pid().is_none(), "the connection is still closed");
+    assert!(
+        last.last_error
+            .as_deref()
+            .is_some_and(|e| e.contains("may still be running")),
+        "{last:?}"
+    );
+    assert!(
+        server.master_pid().is_none(),
+        "the connection is still closed"
+    );
 }

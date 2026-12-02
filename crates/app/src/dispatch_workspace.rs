@@ -10,19 +10,19 @@ use chrono::Utc;
 use tokio::sync::watch;
 use uuid::Uuid;
 
-use core::guard::{
-    evaluate_workspace_action, resolve_terminal_cwd, AskOutcome, PermissionVerdict,
-    WorkspaceAction,
-};
 use core::guard::mode_policy::{mode_allows, ModeCapability};
-use core::run::hooks::{approve_workspace_hooks_for_dir, list_workspace_hooks_for_dir, WorkspaceHookSummary};
+use core::guard::{
+    evaluate_workspace_action, resolve_terminal_cwd, AskOutcome, PermissionVerdict, WorkspaceAction,
+};
+use core::run::hooks::{
+    approve_workspace_hooks_for_dir, list_workspace_hooks_for_dir, WorkspaceHookSummary,
+};
 use kernel::{
-    AppError, AppResult, AskRequest, AskKind, BackgroundTaskKind, BackgroundTaskStatus,
-    Conversation, ErrorClass, EventSink, GitCheckpoint, RunEvent,
-    StoredOutput, PermissionMode, RiskCategory, RuleLayer, RunTraceEvent, SandboxAvailability,
-    TerminalExecRequest, TerminalExecResult, TerminalSandboxPolicy, TerminalStreamChunkPayload,
-    WorkflowStage, WorkflowState, WorkspaceHost, WorkspaceStatus,
-    DEFAULT_STORED_OUTPUT_INLINE_CHARS,
+    AppError, AppResult, AskKind, AskRequest, BackgroundTaskKind, BackgroundTaskStatus,
+    Conversation, ErrorClass, EventSink, GitCheckpoint, PermissionMode, RiskCategory, RuleLayer,
+    RunEvent, RunTraceEvent, SandboxAvailability, StoredOutput, TerminalExecRequest,
+    TerminalExecResult, TerminalSandboxPolicy, TerminalStreamChunkPayload, WorkflowStage,
+    WorkflowState, WorkspaceHost, WorkspaceStatus, DEFAULT_STORED_OUTPUT_INLINE_CHARS,
 };
 
 use crate::wiring::AppContext;
@@ -66,8 +66,14 @@ impl AppContext {
             });
         };
 
-        let active_dir = conv.worktree_path.as_deref().map_or(root_path.as_str(), |path| path);
-        core::guard::workspace_files::WorkspaceDirectory::open(Path::new(active_dir), conv.worktree_path.is_some())?;
+        let active_dir = conv
+            .worktree_path
+            .as_deref()
+            .map_or(root_path.as_str(), |path| path);
+        core::guard::workspace_files::WorkspaceDirectory::open(
+            Path::new(active_dir),
+            conv.worktree_path.is_some(),
+        )?;
         if let Some(host) = &self.workspace_host {
             let mut status = host
                 .inspect_workspace(&root_path, conv.worktree_path.as_deref())
@@ -316,20 +322,29 @@ impl AppContext {
                 let conversation = self.store.get_conversation(cid)?;
                 let target = self.runner.workspace_target(&conversation, None)?;
                 let was_bound = conversation.workspace_root.is_some();
-                (Some(conversation.id), conversation.permission_mode, Some(target), was_bound)
+                (
+                    Some(conversation.id),
+                    conversation.permission_mode,
+                    Some(target),
+                    was_bound,
+                )
             }
             Some(_) | None => (None, config.default_permission_mode, None, false),
         };
 
         let effective_cwd = match (&bound_root, req.cwd.as_deref().map(str::trim)) {
             (Some(root), None | Some("") | Some(".")) => root.clone(),
-            (Some(_), Some(_)) if !was_bound => return Err(AppError::coded(
-                "GRD-034", ErrorClass::UserFixable, "A new workspace has no existing subdirectory for this command",
-            )),
+            (Some(_), Some(_)) if !was_bound => {
+                return Err(AppError::coded(
+                    "GRD-034",
+                    ErrorClass::UserFixable,
+                    "A new workspace has no existing subdirectory for this command",
+                ))
+            }
             (root, requested) => match resolve_terminal_cwd(root.as_deref(), requested)? {
                 Some(cwd) => cwd,
                 None => std::env::current_dir()?,
-            }
+            },
         };
 
         let session_key = conv_id_opt.as_deref().unwrap_or("terminal");
@@ -384,12 +399,23 @@ impl AppContext {
 
         let (status, stage) = match &verdict {
             PermissionVerdict::Deny { code, reason, .. } => {
-                return Err(AppError::coded(*code, ErrorClass::UserFixable, reason.clone()));
+                return Err(AppError::coded(
+                    *code,
+                    ErrorClass::UserFixable,
+                    reason.clone(),
+                ));
             }
-            PermissionVerdict::Ask { .. } => (BackgroundTaskStatus::AwaitingApproval, "awaiting_approval"),
+            PermissionVerdict::Ask { .. } => {
+                (BackgroundTaskStatus::AwaitingApproval, "awaiting_approval")
+            }
             PermissionVerdict::Allow => (BackgroundTaskStatus::Running, "running"),
         };
-        let exec_id = match req.exec_id.as_deref().map(str::trim).filter(|id| !id.is_empty()) {
+        let exec_id = match req
+            .exec_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+        {
             Some(id) => id.to_owned(),
             None => format!("term-{}", Uuid::new_v4().simple()),
         };
@@ -419,14 +445,25 @@ impl AppContext {
             None,
             None,
             Some(stage.to_string()),
-            if status == BackgroundTaskStatus::AwaitingApproval { "Waiting for command approval".into() } else { format!("Running in {}", effective_cwd.display()) },
+            if status == BackgroundTaskStatus::AwaitingApproval {
+                "Waiting for command approval".into()
+            } else {
+                format!("Running in {}", effective_cwd.display())
+            },
             true,
             Some(exec_id.clone()),
             Some(Arc::new(move || cancel_tx.send(true).is_ok())),
             sink.as_ref(),
         );
 
-        if let PermissionVerdict::Ask { reason, suggested_prefix, category, rule_layer, rule_id } = verdict {
+        if let PermissionVerdict::Ask {
+            reason,
+            suggested_prefix,
+            category,
+            rule_layer,
+            rule_id,
+        } = verdict
+        {
             let mut actions_preview = vec![format!("Run command: {cmd}")];
             if let Some(ref p) = suggested_prefix {
                 actions_preview.push(format!("session_prefix:{p}"));
@@ -448,32 +485,58 @@ impl AppContext {
                 created_at: Utc::now().to_rfc3339(),
             };
             let request_id = ask_req.request_id.clone();
-            let failure = match self.approval_gate
-                .ask_and_wait(None, ask_req, Some(&mut cancel_rx), sink.as_ref()).await
+            let failure = match self
+                .approval_gate
+                .ask_and_wait(None, ask_req, Some(&mut cancel_rx), sink.as_ref())
+                .await
             {
                 AskOutcome::Approved { .. } => None,
                 AskOutcome::Denied { error, .. } => Some((BackgroundTaskStatus::Failed, error)),
                 AskOutcome::Cancelled => {
                     let note = "Terminal command cancelled while awaiting approval";
                     sink.emit(RunEvent::AskResolved(kernel::AskResolvedPayload {
-                        request_id, approved: false, note: Some(note.into()),
+                        request_id,
+                        approved: false,
+                        note: Some(note.into()),
                     }));
-                    Some((BackgroundTaskStatus::Cancelled, AppError::Cancelled(note.into())))
+                    Some((
+                        BackgroundTaskStatus::Cancelled,
+                        AppError::Cancelled(note.into()),
+                    ))
                 }
             };
             if let Some((status, error)) = failure {
-                self.background_tracker.finish_task(&bg_task_id, status, error.to_string(), sink.as_ref());
+                self.background_tracker.finish_task(
+                    &bg_task_id,
+                    status,
+                    error.to_string(),
+                    sink.as_ref(),
+                );
                 return Err(error);
             }
             self.background_tracker.update_task(
-                &bg_task_id, Some(BackgroundTaskStatus::Running), None, Some(Some("running".into())),
-                Some(format!("Running in {}", effective_cwd.display())), None, sink.as_ref(),
+                &bg_task_id,
+                Some(BackgroundTaskStatus::Running),
+                None,
+                Some(Some("running".into())),
+                Some(format!("Running in {}", effective_cwd.display())),
+                None,
+                sink.as_ref(),
             );
         }
 
         if let (Some(id), Some(target)) = (&conv_id_opt, &bound_root) {
-            if let Err(error) = self.runner.activate_workspace_target(id, mode, target, sink.as_ref()).await {
-                self.background_tracker.finish_task(&bg_task_id, BackgroundTaskStatus::Failed, error.to_string(), sink.as_ref());
+            if let Err(error) = self
+                .runner
+                .activate_workspace_target(id, mode, target, sink.as_ref())
+                .await
+            {
+                self.background_tracker.finish_task(
+                    &bg_task_id,
+                    BackgroundTaskStatus::Failed,
+                    error.to_string(),
+                    sink.as_ref(),
+                );
                 return Err(error);
             }
         }
@@ -481,15 +544,13 @@ impl AppContext {
         let chunk_exec_id = exec_id.clone();
         let chunk_conv_id = conv_id_opt.clone();
         let on_chunk: TerminalChunkCallback = Arc::new(move |stream, chunk| {
-                chunk_sink.emit(RunEvent::TerminalStreamChunk(
-                    TerminalStreamChunkPayload {
-                        exec_id: chunk_exec_id.clone(),
-                        conversation_id: chunk_conv_id.clone(),
-                        stream: stream.to_string(),
-                        chunk: chunk.to_string(),
-                    },
-                ));
-            });
+            chunk_sink.emit(RunEvent::TerminalStreamChunk(TerminalStreamChunkPayload {
+                exec_id: chunk_exec_id.clone(),
+                conversation_id: chunk_conv_id.clone(),
+                stream: stream.to_string(),
+                chunk: chunk.to_string(),
+            }));
+        });
 
         let execution = host.exec_terminal_with_policy(&req, &sandbox_policy, Some(on_chunk));
         tokio::pin!(execution);
@@ -538,7 +599,10 @@ impl AppContext {
         let combined_chars = res.stdout.chars().count() + res.stderr.chars().count();
         if res.stored_output_id.is_none() && combined_chars > DEFAULT_STORED_OUTPUT_INLINE_CHARS {
             let full = format!("STDOUT:\n{}\n\nSTDERR:\n{}", res.stdout, res.stderr);
-            let preview: String = full.chars().take(DEFAULT_STORED_OUTPUT_INLINE_CHARS).collect();
+            let preview: String = full
+                .chars()
+                .take(DEFAULT_STORED_OUTPUT_INLINE_CHARS)
+                .collect();
             let ref_id = format!("ref_term_{}", Uuid::new_v4().simple());
             if let Ok(saved) = self.store.save_stored_output_for_conversation(
                 conv_id_opt.as_deref(),
@@ -589,12 +653,20 @@ impl AppContext {
     }
 
     pub async fn cancel_terminal_command(&self, exec_id: &str) -> AppResult<bool> {
-        if self.background_tracker.prepare_cancel(&core::tools::routed_task_id::RoutedTaskId::Terminal(exec_id).task_id())
+        if self
+            .background_tracker
+            .prepare_cancel(&core::tools::routed_task_id::RoutedTaskId::Terminal(exec_id).task_id())
             .is_some_and(|route| route.callback_triggered)
         {
             return Ok(true);
         }
-        if self.background_tracker.prepare_cancel(&crate::dispatch_ssh::remote_terminal_task_id(exec_id)).is_some_and(|route| route.callback_triggered) { return Ok(true); }
+        if self
+            .background_tracker
+            .prepare_cancel(&crate::dispatch_ssh::remote_terminal_task_id(exec_id))
+            .is_some_and(|route| route.callback_triggered)
+        {
+            return Ok(true);
+        }
         if let Some(host) = &self.workspace_host {
             return host.cancel_terminal(exec_id).await;
         }
@@ -763,15 +835,17 @@ impl AppContext {
                             error = %err,
                             "YOLO preconditions unmet during plan approval; activating Collaborate mode instead"
                         );
-                        let _updated_conv = self
-                            .store
-                            .update_conversation_permission(conversation_id, PermissionMode::Collaborate)?;
+                        let _updated_conv = self.store.update_conversation_permission(
+                            conversation_id,
+                            PermissionMode::Collaborate,
+                        )?;
                     }
                 }
                 PermissionMode::Collaborate | PermissionMode::Plan => {
-                    let _updated_conv = self
-                        .store
-                        .update_conversation_permission(conversation_id, PermissionMode::Collaborate)?;
+                    let _updated_conv = self.store.update_conversation_permission(
+                        conversation_id,
+                        PermissionMode::Collaborate,
+                    )?;
                 }
             }
         }
@@ -856,9 +930,8 @@ impl AppContext {
                     let Some(cmd) = step.verify_cmd.clone() else {
                         continue;
                     };
-                    let session_prefixes = self
-                        .approval_gate
-                        .session_allowed_prefixes(conversation_id);
+                    let session_prefixes =
+                        self.approval_gate.session_allowed_prefixes(conversation_id);
                     let verdict = evaluate_workspace_action(
                         &active_cwd,
                         conv.permission_mode,

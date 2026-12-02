@@ -78,8 +78,24 @@ pub async fn git_diff_stat_and_patch_for_files(
         checked.into_iter().collect()
     };
 
-    let mut stat_args: Vec<&str> = vec!["diff", "--no-color", "--no-ext-diff", "--stat", &base_oid, &wt_oid, "--"];
-    let mut patch_args: Vec<&str> = vec!["diff", "--no-color", "--no-ext-diff", "-U3", &base_oid, &wt_oid, "--"];
+    let mut stat_args: Vec<&str> = vec![
+        "diff",
+        "--no-color",
+        "--no-ext-diff",
+        "--stat",
+        &base_oid,
+        &wt_oid,
+        "--",
+    ];
+    let mut patch_args: Vec<&str> = vec![
+        "diff",
+        "--no-color",
+        "--no-ext-diff",
+        "-U3",
+        &base_oid,
+        &wt_oid,
+        "--",
+    ];
     for p in &pathspecs {
         stat_args.push(p.as_str());
         patch_args.push(p.as_str());
@@ -141,7 +157,8 @@ pub async fn git_commit(cwd: &str, message: &str, files: &[String]) -> AppResult
         )));
     }
 
-    let (head_code, head_out, _head_err) = run_git(&dir, &["rev-parse", "--verify", "HEAD"]).await?;
+    let (head_code, head_out, _head_err) =
+        run_git(&dir, &["rev-parse", "--verify", "HEAD"]).await?;
     let head_sha = if head_code == 0 && !head_out.trim().is_empty() {
         Some(head_out.trim().to_string())
     } else {
@@ -172,11 +189,15 @@ pub async fn git_commit(cwd: &str, message: &str, files: &[String]) -> AppResult
         return Err(AppError::coded(
             "GIT-020",
             ErrorClass::UserFixable,
-            format!("Failed to stage selected files for commit: {}", add_err.trim()),
+            format!(
+                "Failed to stage selected files for commit: {}",
+                add_err.trim()
+            ),
         ));
     }
 
-    let (tree_code, tree_out, tree_err) = run_git_with_env(&dir, &["write-tree"], &env_pair).await?;
+    let (tree_code, tree_out, tree_err) =
+        run_git_with_env(&dir, &["write-tree"], &env_pair).await?;
     if tree_code != 0 {
         return Err(AppError::coded(
             "GIT-020",
@@ -352,11 +373,7 @@ pub async fn resolve_push_target(
 }
 
 /// Pushes `branch` to `remote` via `git push -- <remote> <branch>` (NEVER tags).
-pub async fn git_push(
-    cwd: &str,
-    remote: Option<&str>,
-    branch: Option<&str>,
-) -> AppResult<String> {
+pub async fn git_push(cwd: &str, remote: Option<&str>, branch: Option<&str>) -> AppResult<String> {
     let dir = require_existing_dir(cwd, "Git push cwd")?;
     let (target_remote, target_branch) = resolve_push_target(cwd, remote, branch).await?;
     let (code, stdout, stderr) =
@@ -373,5 +390,7 @@ pub async fn git_push(
             format!("git push to {target_remote}/{target_branch} failed: {detail}"),
         ));
     }
-    Ok(format!("Pushed branch '{target_branch}' to '{target_remote}'"))
+    Ok(format!(
+        "Pushed branch '{target_branch}' to '{target_remote}'"
+    ))
 }

@@ -6,9 +6,8 @@ use serde::Deserialize;
 use tokio::sync::watch;
 
 use kernel::{
-    AppError, AppResult,
-    ErrorClass, GlobalConfig, MessageNode, MessageRole, ModelClient, ModelStreamRequest,
-    Skill,
+    AppError, AppResult, ErrorClass, GlobalConfig, MessageNode, MessageRole, ModelClient,
+    ModelStreamRequest, Skill,
 };
 
 use crate::context::stored_output::clip_chars;
@@ -18,8 +17,13 @@ pub const MAX_COMMIT_STAT_CHARS: usize = 6_000;
 pub const MAX_COMMIT_PATCH_CHARS: usize = 40_000;
 const AUX_TEXT_GEN_TIMEOUT: Duration = Duration::from_secs(20);
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, Deserialize, ts_rs::TS)] #[serde(rename_all = "camelCase")]
-pub struct CommitMessageDraft { pub subject: String, pub body: String, pub model: String }
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitMessageDraft {
+    pub subject: String,
+    pub body: String,
+    pub model: String,
+}
 
 /// Maximum total character budget for `format_title_context` including `<untrusted_history>` tags (M8 / R14d).
 pub const MAX_TITLE_CONTEXT_CHARS: usize = 8_000;
@@ -294,10 +298,7 @@ pub fn decode_commit_message_output(raw: &str, model: &str) -> AppResult<CommitM
 
 /// Builds the `(system_prompt, user_prompt)` pair for Git branch name generation (M8 / M20 §3).
 /// Wraps the user's request inside `<untrusted_user_message>` with boundary neutralization.
-pub fn build_branch_name_prompt(
-    user_message: &str,
-    naming_mode: Option<&str>,
-) -> (String, String) {
+pub fn build_branch_name_prompt(user_message: &str, naming_mode: Option<&str>) -> (String, String) {
     let mode_clean = match naming_mode {
         Some(raw) => {
             let s = sanitize_single_line_metadata(raw);
@@ -309,8 +310,7 @@ pub fn build_branch_name_prompt(
         }
         None => "semantic".to_string(),
     };
-    let system_prompt =
-        BRANCH_NAME_SYSTEM_TEMPLATE.replace("{{BRANCH_NAMING_MODE}}", &mode_clean);
+    let system_prompt = BRANCH_NAME_SYSTEM_TEMPLATE.replace("{{BRANCH_NAMING_MODE}}", &mode_clean);
     let user_prompt = wrap_untrusted_block("untrusted_user_message", "", user_message.trim());
     (system_prompt, user_prompt)
 }
@@ -336,11 +336,7 @@ pub fn decode_branch_name_output(raw: &str) -> AppResult<String> {
             format!("Failed to parse branch name JSON: {err}"),
         )
     })?;
-    let cleaned = parsed
-        .branch
-        .trim()
-        .trim_matches('/')
-        .to_ascii_lowercase();
+    let cleaned = parsed.branch.trim().trim_matches('/').to_ascii_lowercase();
     if cleaned.is_empty() {
         return Err(AppError::coded(
             "PRM-042",
@@ -358,8 +354,7 @@ async fn run_aux_json_turn(
     user_prompt: &str,
     op_label: &str,
 ) -> AppResult<String> {
-    if config.api_key.trim().is_empty()
-    {
+    if config.api_key.trim().is_empty() {
         return Err(AppError::coded(
             "NET-030",
             ErrorClass::UserFixable,
@@ -585,7 +580,8 @@ pub fn format_title_context(messages: &[MessageNode]) -> String {
     }
     // Defensive re-shrink if boundary escaping expanded `<` sequences past 8,000 chars.
     let overflow = wrapped.chars().count() - MAX_TITLE_CONTEXT_CHARS;
-    let tighter_body = truncate_title_chars(&body, body.chars().count().saturating_sub(overflow + 16));
+    let tighter_body =
+        truncate_title_chars(&body, body.chars().count().saturating_sub(overflow + 16));
     wrap_untrusted_block("untrusted_history", "", &tighter_body)
 }
 
@@ -632,8 +628,7 @@ pub(crate) fn is_placeholder_title(title: &str) -> bool {
         .to_ascii_lowercase();
     matches!(
         normalized.as_str(),
-        ""
-            | "title"
+        "" | "title"
             | "new chat"
             | "new conversation"
             | "untitled"
@@ -688,10 +683,29 @@ mod tests {
 
     #[test]
     fn placeholder_titles_cover_english_and_cjk_defaults_only() {
-        for title in ["", "  ", "New Chat", "new conversation", "\"Title\"", "Untitled.", "新对话", "新對話", "标题", "對話標題"] {
-            assert!(is_placeholder_title(title), "{title:?} should be a placeholder");
+        for title in [
+            "",
+            "  ",
+            "New Chat",
+            "new conversation",
+            "\"Title\"",
+            "Untitled.",
+            "新对话",
+            "新對話",
+            "标题",
+            "對話標題",
+        ] {
+            assert!(
+                is_placeholder_title(title),
+                "{title:?} should be a placeholder"
+            );
         }
-        for title in ["Release notes", "新对话框设计", "Chat export bug", "发布清单"] {
+        for title in [
+            "Release notes",
+            "新对话框设计",
+            "Chat export bug",
+            "发布清单",
+        ] {
             assert!(!is_placeholder_title(title), "{title:?} is a real title");
         }
     }
@@ -706,7 +720,8 @@ mod tests {
 
     #[test]
     fn extract_json_object_handles_fences_prose_and_escaped_braces() {
-        let fenced = "Here you go:\n```json\n{\"prompt\":\"Keep {braces} and \\\"quotes\\\"\"}\n```";
+        let fenced =
+            "Here you go:\n```json\n{\"prompt\":\"Keep {braces} and \\\"quotes\\\"\"}\n```";
         let obj = extract_json_object(fenced).expect("extract fenced json");
         let parsed: serde_json::Value = serde_json::from_str(obj).expect("parse extracted");
         assert_eq!(parsed["prompt"], "Keep {braces} and \"quotes\"");

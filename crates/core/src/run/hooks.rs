@@ -31,12 +31,21 @@ use kernel::{
     TerminalExecRequest, TerminalExecResult, TerminalSandboxPolicy, WorkspaceHost,
 };
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)] #[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
 pub struct WorkspaceHookSummary {
-    pub source: String, pub event: String, pub command: String,
-    #[serde(default)] #[ts(optional = nullable)] pub glob: Option<String>,
-    pub timeout_secs: u32, pub trusted: bool, pub approved: bool,
-    #[serde(default)] #[ts(optional = nullable)] pub config_sha256: Option<String>,
+    pub source: String,
+    pub event: String,
+    pub command: String,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub glob: Option<String>,
+    pub timeout_secs: u32,
+    pub trusted: bool,
+    pub approved: bool,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub config_sha256: Option<String>,
 }
 
 pub use crate::run::hooks_config::{DEFAULT_HOOK_TIMEOUT_SECS, MAX_HOOK_TIMEOUT_SECS};
@@ -136,10 +145,7 @@ pub fn approve_workspace_hooks_for_dir(
 
 /// Runs matching `pre_tool` hooks before write/edit/terminal workspace tools.
 /// A non-zero exit code blocks the tool call with `HOK-010`.
-pub async fn run_pre_tool_hooks(
-    ctx: &HookExecutionContext<'_>,
-    tool_name: &str,
-) -> AppResult<()> {
+pub async fn run_pre_tool_hooks(ctx: &HookExecutionContext<'_>, tool_name: &str) -> AppResult<()> {
     if recursion_guard_active()? {
         record_hook_trace(
             ctx,
@@ -155,11 +161,9 @@ pub async fn run_pre_tool_hooks(
         )));
     }
 
-    let hooks = collect_runnable_hooks(
-        ctx,
-        HookEventKind::PreTool,
-        |h| hook_matches_pre_tool(h, tool_name),
-    )
+    let hooks = collect_runnable_hooks(ctx, HookEventKind::PreTool, |h| {
+        hook_matches_pre_tool(h, tool_name)
+    })
     .await?;
 
     for hook in hooks.into_iter().take(MAX_HOOKS_PER_EVENT) {
@@ -284,7 +288,11 @@ pub async fn run_post_edit_hooks(
         }
         Err(err) => {
             let notice = format!("[post_edit] hooks not run [{}]: {err}", err.code());
-            return Some(wrap_untrusted_block("untrusted_tool_output", "kind=\"hook\"", &notice));
+            return Some(wrap_untrusted_block(
+                "untrusted_tool_output",
+                "kind=\"hook\"",
+                &notice,
+            ));
         }
     }
     if *ctx.cancel_rx.borrow() {
@@ -331,7 +339,9 @@ pub async fn run_post_edit_hooks(
             ctx,
             "post_edit",
             None,
-            format!("capped {total_matched} matching post_edit hooks to limit {MAX_HOOKS_PER_EVENT}"),
+            format!(
+                "capped {total_matched} matching post_edit hooks to limit {MAX_HOOKS_PER_EVENT}"
+            ),
         );
     }
 
@@ -345,7 +355,11 @@ pub async fn run_post_edit_hooks(
                     redact_hook_command(&hook.command),
                     res.exit_code,
                     res.duration_ms,
-                    if body.is_empty() { "(no output)" } else { &body }
+                    if body.is_empty() {
+                        "(no output)"
+                    } else {
+                        &body
+                    }
                 ));
             }
             Ok(HookRunOutcome::Blocked { code, reason }) => {
@@ -393,11 +407,20 @@ pub async fn run_post_turn_hooks(ctx: &HookExecutionContext<'_>) {
     match recursion_guard_active() {
         Ok(false) => {}
         Ok(true) => {
-            record_hook_trace(ctx, "post_turn", None, format!("skipped: {HOOK_ACTIVE_ENV}=1 recursion guard"));
+            record_hook_trace(
+                ctx,
+                "post_turn",
+                None,
+                format!("skipped: {HOOK_ACTIVE_ENV}=1 recursion guard"),
+            );
             return;
         }
         Err(err) => {
-            emit_hook_non_terminal_error(ctx, err.code(), format!("post_turn hooks not run: {err}"));
+            emit_hook_non_terminal_error(
+                ctx,
+                err.code(),
+                format!("post_turn hooks not run: {err}"),
+            );
             return;
         }
     }
@@ -599,7 +622,12 @@ async fn request_workspace_hooks_approval(
     let mut cancel_rx = ctx.cancel_rx.clone();
     match ctx
         .ask_gate
-        .ask_and_wait(Some(ctx.run_id), req, Some(&mut cancel_rx), ctx.sink.as_ref())
+        .ask_and_wait(
+            Some(ctx.run_id),
+            req,
+            Some(&mut cancel_rx),
+            ctx.sink.as_ref(),
+        )
         .await
     {
         AskOutcome::Approved { .. } => {
@@ -632,7 +660,9 @@ async fn run_guarded_hook(
     hook: &ParsedHook,
 ) -> AppResult<HookRunOutcome> {
     if *ctx.cancel_rx.borrow() {
-        return Err(AppError::Cancelled("Lifecycle hook cancelled before start".to_string()));
+        return Err(AppError::Cancelled(
+            "Lifecycle hook cancelled before start".to_string(),
+        ));
     }
 
     let cmd = hook.command.as_str();
@@ -644,9 +674,15 @@ async fn run_guarded_hook(
             ctx,
             hook.event.as_str(),
             Some("GRD-033"),
-            format!("source={} blocked_fixed cmd={} reason={}", hook.source, redacted, violation.reason),
+            format!(
+                "source={} blocked_fixed cmd={} reason={}",
+                hook.source, redacted, violation.reason
+            ),
         );
-        return Ok(HookRunOutcome::Blocked { code: "GRD-033", reason: violation.reason });
+        return Ok(HookRunOutcome::Blocked {
+            code: "GRD-033",
+            reason: violation.reason,
+        });
     }
     if matches_any_command_prefix(cmd, &ctx.config.command_deny_prefixes, false) {
         let reason = format!("Hook command blocked by configured deny prefix: {redacted}");
@@ -656,7 +692,10 @@ async fn run_guarded_hook(
             Some("GRD-032"),
             format!("source={} blocked_prefix cmd={}", hook.source, redacted),
         );
-        return Ok(HookRunOutcome::Blocked { code: "GRD-032", reason });
+        return Ok(HookRunOutcome::Blocked {
+            code: "GRD-032",
+            reason,
+        });
     }
     if let PermissionVerdict::Deny { code, reason, .. } = evaluate_workspace_action(
         ctx.workspace_root,
@@ -669,7 +708,10 @@ async fn run_guarded_hook(
             ctx,
             hook.event.as_str(),
             Some(code),
-            format!("source={} blocked_action cmd={} reason={}", hook.source, redacted, reason),
+            format!(
+                "source={} blocked_action cmd={} reason={}",
+                hook.source, redacted, reason
+            ),
         );
         return Ok(HookRunOutcome::Blocked { code, reason });
     }
@@ -681,7 +723,10 @@ async fn run_guarded_hook(
         cmd,
         None,
         None,
-        &[format!("Run lifecycle hook ({}): {redacted}", hook.event.as_str())],
+        &[format!(
+            "Run lifecycle hook ({}): {redacted}",
+            hook.event.as_str()
+        )],
         RiskCategory::HighRiskSsh,
     )
     .into_iter()
@@ -692,9 +737,15 @@ async fn run_guarded_hook(
                 ctx,
                 hook.event.as_str(),
                 Some("GRD-012"),
-                format!("source={} blocked_user_rule cmd={} reason={}", hook.source, redacted, f.summary),
+                format!(
+                    "source={} blocked_user_rule cmd={} reason={}",
+                    hook.source, redacted, f.summary
+                ),
             );
-            return Ok(HookRunOutcome::Blocked { code: "GRD-012", reason: f.summary });
+            return Ok(HookRunOutcome::Blocked {
+                code: "GRD-012",
+                reason: f.summary,
+            });
         }
         let ask_req = AskRequest {
             request_id: Uuid::new_v4().to_string(),
@@ -702,7 +753,10 @@ async fn run_guarded_hook(
             space_id: None,
             kind: AskKind::GuardAction,
             category: f.category,
-            summary: format!("Confirm lifecycle hook ({}): {redacted}", hook.event.as_str()),
+            summary: format!(
+                "Confirm lifecycle hook ({}): {redacted}",
+                hook.event.as_str()
+            ),
             why_asked: f.summary.clone(),
             rule_id: Some(f.matched_rule),
             rule_layer: Some(f.rule_layer),
@@ -715,7 +769,12 @@ async fn run_guarded_hook(
         let mut cancel_rx = ctx.cancel_rx.clone();
         match ctx
             .ask_gate
-            .ask_and_wait(Some(ctx.run_id), ask_req, Some(&mut cancel_rx), ctx.sink.as_ref())
+            .ask_and_wait(
+                Some(ctx.run_id),
+                ask_req,
+                Some(&mut cancel_rx),
+                ctx.sink.as_ref(),
+            )
             .await
         {
             AskOutcome::Approved { .. } => {}
@@ -726,10 +785,15 @@ async fn run_guarded_hook(
                     Some("GRD-012"),
                     format!("source={} user_ask_denied cmd={}", hook.source, redacted),
                 );
-                return Ok(HookRunOutcome::Blocked { code: "GRD-012", reason: error.to_string() });
+                return Ok(HookRunOutcome::Blocked {
+                    code: "GRD-012",
+                    reason: error.to_string(),
+                });
             }
             AskOutcome::Cancelled => {
-                return Err(AppError::Cancelled("Lifecycle hook confirmation cancelled".to_string()));
+                return Err(AppError::Cancelled(
+                    "Lifecycle hook confirmation cancelled".to_string(),
+                ));
             }
         }
     }
@@ -832,7 +896,11 @@ async fn run_guarded_hook(
     record_hook_trace(
         ctx,
         hook.event.as_str(),
-        if result.exit_code == 0 { None } else { Some("HOK-010") },
+        if result.exit_code == 0 {
+            None
+        } else {
+            Some("HOK-010")
+        },
         format!(
             "hook_event={} source={} exit={} ms={} cmd={}",
             hook.event.as_str(),

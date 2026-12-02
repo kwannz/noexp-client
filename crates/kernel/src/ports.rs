@@ -1,20 +1,23 @@
-use std::sync::Arc;
-use std::time::Duration;
 use async_trait::async_trait;
 use serde_json::Value;
+use std::sync::Arc;
+use std::time::Duration;
 use tokio::sync::watch;
 
 use crate::error::{AppError, AppResult};
 use crate::events::{ModelStreamRequest, SshRawOutput, StreamAttemptError, StreamAttemptOutput};
-use crate::trace::RunTraceEvent;
 use crate::group::GroupBot;
+use crate::trace::RunTraceEvent;
 use crate::types::{
-    Attachment, BrowserAction, BrowserControlState, BrowserExecResult, BrowserHandOffInfo, BrowserProfileInfo, BrowserSpaceState, BrowserSpaceStatus, CapabilityKind, CompactionSegment,
-    Conversation, ConversationCapability, ConversationPalaceMount, ConversationTreeView, CustomRoleConfig, GitCheckpoint, GlobalConfig, GuardRuleException,
-    HealthCheckItem, MemoryEntry, MemorySearchHit, MessageNode, MessageQueueSnapshot, MessageRole, ModelCalibration, ModelSpec, PalaceConfig,
-    PluginManifest, PluginRecord, PluginToolInfo, QueuedMessage, ReasoningEffort, RunPhase, SitePermission, Skill, SshConfigAlias, SshHostConfig,
-    SshHostState, SshPortForward, StoredOutput, StructuredDiff, TerminalExecRequest, TerminalExecResult, TokenBudget, TokenUsage, UserGuardRule,
-    FanoutSessionView, WorkflowState, WorkspaceStatus,
+    Attachment, BrowserAction, BrowserControlState, BrowserExecResult, BrowserHandOffInfo,
+    BrowserProfileInfo, BrowserSpaceState, BrowserSpaceStatus, CapabilityKind, CompactionSegment,
+    Conversation, ConversationCapability, ConversationPalaceMount, ConversationTreeView,
+    CustomRoleConfig, FanoutSessionView, GitCheckpoint, GlobalConfig, GuardRuleException,
+    HealthCheckItem, MemoryEntry, MemorySearchHit, MessageNode, MessageQueueSnapshot, MessageRole,
+    ModelCalibration, ModelSpec, PalaceConfig, PluginManifest, PluginRecord, PluginToolInfo,
+    QueuedMessage, ReasoningEffort, RunPhase, SitePermission, Skill, SshConfigAlias, SshHostConfig,
+    SshHostState, SshPortForward, StoredOutput, StructuredDiff, TerminalExecRequest,
+    TerminalExecResult, TokenBudget, TokenUsage, UserGuardRule, WorkflowState, WorkspaceStatus,
 };
 
 /// The persisted nonce belongs to one managed directory reservation and follows its owner.
@@ -43,9 +46,26 @@ pub trait Store: Send + Sync {
     fn require_offered_model(&self, model_id: &str) -> AppResult<()>;
     fn get_skill(&self, skill_id: &str) -> AppResult<Option<Skill>>;
     fn get_conversation(&self, conversation_id: &str) -> AppResult<Conversation>;
-    fn update_conversation_meta(&self, conversation_id: &str, title: Option<&str>, active_model: Option<&str>, skill_id: Option<Option<&str>>, rolling_summary: Option<Option<&str>>) -> AppResult<Conversation>;
-    fn update_message_content_and_usage(&self, message_id: &str, content: &str, reasoning: Option<&str>, token_usage: Option<&TokenUsage>) -> AppResult<MessageNode>;
-    fn update_message_reasoning_duration(&self, message_id: &str, duration_ms: Option<u64>) -> AppResult<MessageNode>;
+    fn update_conversation_meta(
+        &self,
+        conversation_id: &str,
+        title: Option<&str>,
+        active_model: Option<&str>,
+        skill_id: Option<Option<&str>>,
+        rolling_summary: Option<Option<&str>>,
+    ) -> AppResult<Conversation>;
+    fn update_message_content_and_usage(
+        &self,
+        message_id: &str,
+        content: &str,
+        reasoning: Option<&str>,
+        token_usage: Option<&TokenUsage>,
+    ) -> AppResult<MessageNode>;
+    fn update_message_reasoning_duration(
+        &self,
+        message_id: &str,
+        duration_ms: Option<u64>,
+    ) -> AppResult<MessageNode>;
     fn get_message_node(&self, message_id: &str) -> AppResult<MessageNode>;
     fn get_conversation_nodes(&self, conversation_id: &str) -> AppResult<Vec<MessageNode>>;
     fn delete_message_node(&self, message_id: &str) -> AppResult<bool>;
@@ -53,9 +73,25 @@ pub trait Store: Send + Sync {
     fn get_active_path(&self, conversation_id: &str) -> AppResult<Vec<MessageNode>>;
     fn list_group_bots(&self, conversation_id: &str) -> AppResult<Vec<GroupBot>>;
     fn save_group_bots(&self, conversation_id: &str, bots: &[GroupBot]) -> AppResult<()>;
-    fn add_bot_reply(&self, conversation_id: &str, parent_id: &str, bot: &GroupBot, content: String) -> AppResult<MessageNode>;
+    fn add_bot_reply(
+        &self,
+        conversation_id: &str,
+        parent_id: &str,
+        bot: &GroupBot,
+        content: String,
+    ) -> AppResult<MessageNode>;
     #[allow(clippy::too_many_arguments)]
-    fn add_message_branch(&self, conversation_id: &str, parent_id: Option<String>, role: MessageRole, model: Option<String>, content: String, reasoning: Option<String>, attachments: Vec<Attachment>, token_usage: Option<TokenUsage>) -> AppResult<MessageNode>;
+    fn add_message_branch(
+        &self,
+        conversation_id: &str,
+        parent_id: Option<String>,
+        role: MessageRole,
+        model: Option<String>,
+        content: String,
+        reasoning: Option<String>,
+        attachments: Vec<Attachment>,
+        token_usage: Option<TokenUsage>,
+    ) -> AppResult<MessageNode>;
     /// Reads in-memory output inside the fork transaction. The callback must not access storage.
     fn fork_conversation(
         &self,
@@ -64,8 +100,16 @@ pub trait Store: Send + Sync {
         live_messages: &dyn Fn() -> Vec<StreamingMessageSnapshot>,
     ) -> AppResult<Conversation>;
     fn get_token_budget(&self, conversation_id: &str) -> AppResult<TokenBudget>;
-    fn save_stored_output_for_conversation(&self, conversation_id: Option<&str>, entry: &StoredOutput) -> AppResult<StoredOutput>;
-    fn get_stored_output_for_conversation(&self, conversation_id: &str, ref_id: &str) -> AppResult<StoredOutput>;
+    fn save_stored_output_for_conversation(
+        &self,
+        conversation_id: Option<&str>,
+        entry: &StoredOutput,
+    ) -> AppResult<StoredOutput>;
+    fn get_stored_output_for_conversation(
+        &self,
+        conversation_id: &str,
+        ref_id: &str,
+    ) -> AppResult<StoredOutput>;
     fn count_stored_outputs_for_conversation(&self, conversation_id: &str) -> AppResult<usize>;
     fn list_ssh_profiles(&self) -> AppResult<Vec<SshHostConfig>>;
     fn get_ssh_profile(&self, profile_id: &str) -> AppResult<SshHostConfig>;
@@ -74,20 +118,56 @@ pub trait Store: Send + Sync {
     fn list_compaction_segments(&self, conversation_id: &str) -> AppResult<Vec<CompactionSegment>>;
     fn save_compaction_segment(&self, segment: &CompactionSegment) -> AppResult<CompactionSegment>;
     fn get_model_calibration(&self, model_id: &str) -> AppResult<Option<ModelCalibration>>;
-    fn upsert_model_calibration(&self, calibration: &ModelCalibration) -> AppResult<ModelCalibration>;
+    fn upsert_model_calibration(
+        &self,
+        calibration: &ModelCalibration,
+    ) -> AppResult<ModelCalibration>;
     /// Assigns the next per-run sequence in the same write as the append. The input sequence is ignored.
     fn append_run_trace(&self, event: &RunTraceEvent) -> AppResult<()>;
-    fn list_run_trace(&self, run_id: Option<&str>, conversation_id: Option<&str>, limit: usize) -> AppResult<Vec<RunTraceEvent>>;
+    fn list_run_trace(
+        &self,
+        run_id: Option<&str>,
+        conversation_id: Option<&str>,
+        limit: usize,
+    ) -> AppResult<Vec<RunTraceEvent>>;
     #[allow(clippy::too_many_arguments)]
-    fn upsert_run_state(&self, run_id: &str, parent_run_id: Option<&str>, conversation_id: &str, assistant_message_id: &str, model_id: &str, phase: RunPhase) -> AppResult<()>;
+    fn upsert_run_state(
+        &self,
+        run_id: &str,
+        parent_run_id: Option<&str>,
+        conversation_id: &str,
+        assistant_message_id: &str,
+        model_id: &str,
+        phase: RunPhase,
+    ) -> AppResult<()>;
     fn update_run_tool_state(&self, run_id: &str, tool_name: &str, status: &str) -> AppResult<()>;
     fn get_palace(&self, palace_id: &str) -> AppResult<PalaceConfig>;
-    fn list_conversation_palaces(&self, conversation_id: &str) -> AppResult<Vec<ConversationPalaceMount>>;
+    fn list_conversation_palaces(
+        &self,
+        conversation_id: &str,
+    ) -> AppResult<Vec<ConversationPalaceMount>>;
     fn list_site_permissions(&self, conversation_id: &str) -> AppResult<Vec<SitePermission>>;
-    fn grant_site_permission(&self, conversation_id: &str, origin: &str) -> AppResult<SitePermission>;
-    fn list_conversation_capabilities(&self, conversation_id: &str) -> AppResult<Vec<ConversationCapability>>;
-    fn grant_conversation_capability(&self, conversation_id: &str, capability: CapabilityKind) -> AppResult<ConversationCapability>;
-    fn update_conversation_browser_state(&self, conversation_id: &str, profile_id: Option<Option<&str>>, state: Option<BrowserControlState>, space_id: Option<Option<&str>>) -> AppResult<Conversation>;
+    fn grant_site_permission(
+        &self,
+        conversation_id: &str,
+        origin: &str,
+    ) -> AppResult<SitePermission>;
+    fn list_conversation_capabilities(
+        &self,
+        conversation_id: &str,
+    ) -> AppResult<Vec<ConversationCapability>>;
+    fn grant_conversation_capability(
+        &self,
+        conversation_id: &str,
+        capability: CapabilityKind,
+    ) -> AppResult<ConversationCapability>;
+    fn update_conversation_browser_state(
+        &self,
+        conversation_id: &str,
+        profile_id: Option<Option<&str>>,
+        state: Option<BrowserControlState>,
+        space_id: Option<Option<&str>>,
+    ) -> AppResult<Conversation>;
     // Stage 7 persistence ports
     fn list_plugins(&self) -> AppResult<Vec<PluginRecord>>;
     fn upsert_plugin(&self, record: &PluginRecord) -> AppResult<PluginRecord>;
@@ -101,9 +181,22 @@ pub trait Store: Send + Sync {
     fn list_custom_roles(&self) -> AppResult<Vec<CustomRoleConfig>>;
     fn save_custom_role(&self, role: &CustomRoleConfig) -> AppResult<CustomRoleConfig>;
     #[allow(clippy::too_many_arguments)]
-    fn record_telemetry_metric(&self, event: &str, error_code: Option<&str>, source_file: Option<&str>, source_line: Option<u32>, module_path: Option<&str>, duration_ms: u32, tokens: u32) -> AppResult<()>;
+    fn record_telemetry_metric(
+        &self,
+        event: &str,
+        error_code: Option<&str>,
+        source_file: Option<&str>,
+        source_line: Option<u32>,
+        module_path: Option<&str>,
+        duration_ms: u32,
+        tokens: u32,
+    ) -> AppResult<()>;
     // Round 3 v0.4.0 persistence ports: Workspace, Permissions, Checkpoints, Workflow, Terminal history
-    fn update_conversation_reasoning_effort(&self, conversation_id: &str, effort: ReasoningEffort) -> AppResult<Conversation>;
+    fn update_conversation_reasoning_effort(
+        &self,
+        conversation_id: &str,
+        effort: ReasoningEffort,
+    ) -> AppResult<Conversation>;
     fn pending_workspace_root(&self, conversation_id: &str) -> AppResult<Option<String>>;
     fn provision_workspace(
         &self,
@@ -114,30 +207,77 @@ pub trait Store: Send + Sync {
     fn save_git_checkpoint(&self, cp: &GitCheckpoint) -> AppResult<GitCheckpoint>;
     fn get_workflow_state(&self, conversation_id: &str) -> AppResult<Option<WorkflowState>>;
     fn save_workflow_state(&self, state: &WorkflowState) -> AppResult<WorkflowState>;
-    fn save_terminal_history(&self, conversation_id: Option<&str>, res: &TerminalExecResult) -> AppResult<()>;
+    fn save_terminal_history(
+        &self,
+        conversation_id: Option<&str>,
+        res: &TerminalExecResult,
+    ) -> AppResult<()>;
     fn get_hook_approval(&self, workspace_root: &str) -> AppResult<Option<String>>;
     fn save_hook_approval(&self, workspace_root: &str, config_sha256: &str) -> AppResult<()>;
     fn save_fanout_session(&self, session: &FanoutSessionView) -> AppResult<FanoutSessionView>;
-    fn get_fanout_session(&self, session_id: Option<&str>, conversation_id: Option<&str>) -> AppResult<Option<FanoutSessionView>>;
+    fn get_fanout_session(
+        &self,
+        session_id: Option<&str>,
+        conversation_id: Option<&str>,
+    ) -> AppResult<Option<FanoutSessionView>>;
     fn list_message_queue(&self, conversation_id: &str) -> AppResult<MessageQueueSnapshot>;
-    fn enqueue_message(&self, conversation_id: &str, content: &str, attachments: &[Attachment]) -> AppResult<QueuedMessage>;
-    fn claim_queued_message(&self, conversation_id: &str, dispatched_run_id: &str, message_id: Option<&str>) -> AppResult<Option<QueuedMessage>>;
-    fn confirm_run_inputs(&self, run_id: &str, assistant_message_id: &str, queued_ids: &[String]) -> AppResult<bool>;
-    fn set_message_queue_paused(&self, conversation_id: &str, paused: bool, reason: Option<&str>) -> AppResult<MessageQueueSnapshot>;
+    fn enqueue_message(
+        &self,
+        conversation_id: &str,
+        content: &str,
+        attachments: &[Attachment],
+    ) -> AppResult<QueuedMessage>;
+    fn claim_queued_message(
+        &self,
+        conversation_id: &str,
+        dispatched_run_id: &str,
+        message_id: Option<&str>,
+    ) -> AppResult<Option<QueuedMessage>>;
+    fn confirm_run_inputs(
+        &self,
+        run_id: &str,
+        assistant_message_id: &str,
+        queued_ids: &[String],
+    ) -> AppResult<bool>;
+    fn set_message_queue_paused(
+        &self,
+        conversation_id: &str,
+        paused: bool,
+        reason: Option<&str>,
+    ) -> AppResult<MessageQueueSnapshot>;
     fn complete_dispatched_queued_message(&self, run_id: &str) -> AppResult<Option<String>>;
     fn recover_orphaned_dispatched_messages(&self) -> AppResult<Vec<QueuedMessage>>;
     fn has_conversation_file_edit_grant(&self, conversation_id: &str) -> AppResult<bool>;
     fn grant_conversation_file_edit(&self, conversation_id: &str) -> AppResult<()>;
-    fn get_skill_approval(&self, workspace_root: &str, skill_name: &str) -> AppResult<Option<String>>;
-    fn save_skill_approval(&self, workspace_root: &str, skill_name: &str, skill_sha256: &str) -> AppResult<()>;
+    fn get_skill_approval(
+        &self,
+        workspace_root: &str,
+        skill_name: &str,
+    ) -> AppResult<Option<String>>;
+    fn save_skill_approval(
+        &self,
+        workspace_root: &str,
+        skill_name: &str,
+        skill_sha256: &str,
+    ) -> AppResult<()>;
 }
 
 /// 2. Model gateway HTTP/SSE streaming & catalog port (`crates/net`).
 #[async_trait]
 pub trait ModelClient: Send + Sync {
-    async fn stream_turn(&self, req: ModelStreamRequest<'_>, cancel_rx: &mut watch::Receiver<bool>, on_parsed: &(dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync)) -> Result<StreamAttemptOutput, StreamAttemptError>;
+    async fn stream_turn(
+        &self,
+        req: ModelStreamRequest<'_>,
+        cancel_rx: &mut watch::Receiver<bool>,
+        on_parsed: &(dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync),
+    ) -> Result<StreamAttemptOutput, StreamAttemptError>;
     /// The chat model `model_id` from the live directory, or `NET-011` when the directory lacks it.
-    async fn model_spec(&self, config: &GlobalConfig, model_id: &str, refresh: bool) -> AppResult<ModelSpec>;
+    async fn model_spec(
+        &self,
+        config: &GlobalConfig,
+        model_id: &str,
+        refresh: bool,
+    ) -> AppResult<ModelSpec>;
     /// Reads the live directory again and returns every chat model it offers.
     async fn sync_gateway_models(&self, config: &GlobalConfig) -> AppResult<Vec<ModelSpec>>;
 }
@@ -146,78 +286,229 @@ pub trait ModelClient: Send + Sync {
 #[async_trait]
 pub trait MemoryStore: Send + Sync {
     async fn save(&self, entry: &MemoryEntry) -> AppResult<MemoryEntry>;
-    async fn search(&self, palace_id: &str, query: &str, room: Option<&str>, limit: usize) -> AppResult<Vec<MemorySearchHit>>;
-    async fn list(&self, palace_id: &str, room: Option<&str>, query: Option<&str>, limit: usize) -> AppResult<Vec<MemoryEntry>>;
+    async fn search(
+        &self,
+        palace_id: &str,
+        query: &str,
+        room: Option<&str>,
+        limit: usize,
+    ) -> AppResult<Vec<MemorySearchHit>>;
+    async fn list(
+        &self,
+        palace_id: &str,
+        room: Option<&str>,
+        query: Option<&str>,
+        limit: usize,
+    ) -> AppResult<Vec<MemoryEntry>>;
     async fn delete(&self, palace_id: &str, entry_id: &str) -> AppResult<bool>;
-    async fn delete_auto_for_conversation(&self, _conversation_id: &str) -> AppResult<usize> { Ok(0) }
-    async fn export_entries(&self, palace_id: &str) -> AppResult<Vec<MemoryEntry>> { self.list(palace_id, None, None, 10_000).await }
-    async fn import_entries(&self, _palace_id: &str, _entries: &[MemoryEntry]) -> AppResult<usize> { Ok(0) }
-    async fn rebuild_index(&self, _palace_id: &str) -> AppResult<usize> { Ok(0) }
+    async fn delete_auto_for_conversation(&self, _conversation_id: &str) -> AppResult<usize> {
+        Ok(0)
+    }
+    async fn export_entries(&self, palace_id: &str) -> AppResult<Vec<MemoryEntry>> {
+        self.list(palace_id, None, None, 10_000).await
+    }
+    async fn import_entries(&self, _palace_id: &str, _entries: &[MemoryEntry]) -> AppResult<usize> {
+        Ok(0)
+    }
+    async fn rebuild_index(&self, _palace_id: &str) -> AppResult<usize> {
+        Ok(0)
+    }
 }
 
 /// 5. Browser automation driver port (`crates/drivers`, Section 6.7).
 #[async_trait]
 pub trait BrowserDriver: Send + Sync {
-    async fn allocate_space(&self, conversation_id: Option<String>) -> Result<BrowserSpaceState, AppError>;
-    async fn allocate_space_with_profile(&self, conversation_id: Option<String>, _profile_id: Option<String>) -> Result<BrowserSpaceState, AppError> { self.allocate_space(conversation_id).await }
-    async fn is_available(&self) -> bool { true }
+    async fn allocate_space(
+        &self,
+        conversation_id: Option<String>,
+    ) -> Result<BrowserSpaceState, AppError>;
+    async fn allocate_space_with_profile(
+        &self,
+        conversation_id: Option<String>,
+        _profile_id: Option<String>,
+    ) -> Result<BrowserSpaceState, AppError> {
+        self.allocate_space(conversation_id).await
+    }
+    async fn is_available(&self) -> bool {
+        true
+    }
     async fn release_space(&self, space_id: &str) -> Result<bool, AppError>;
     async fn list_spaces(&self) -> Result<Vec<BrowserSpaceState>, AppError>;
-    async fn execute_compound_actions(&self, space_id: &str, actions: &[BrowserAction], task_done_cleanup: bool) -> Result<BrowserExecResult, AppError>;
-    async fn execute_compound_actions_on_page(&self, space_id: &str, _page_label: Option<&str>, actions: &[BrowserAction], task_done_cleanup: bool, _capture_screenshot: bool) -> Result<BrowserExecResult, AppError> { self.execute_compound_actions(space_id, actions, task_done_cleanup).await }
-    async fn allocate_page(&self, _space_id: &str) -> AppResult<String> { Ok("p1".to_string()) }
-    async fn close_page(&self, _space_id: &str, _page_label: &str) -> AppResult<bool> { Ok(false) }
-    async fn set_space_status(&self, _space_id: &str, _status: BrowserSpaceStatus) -> Result<(), AppError> { Ok(()) }
-    async fn list_profiles(&self) -> AppResult<Vec<BrowserProfileInfo>> { Ok(Vec::new()) }
-    async fn hand_off_space(&self, space_id: &str, reason: &str) -> AppResult<BrowserHandOffInfo> { Ok(BrowserHandOffInfo { space_id: space_id.to_string(), reason: reason.to_string(), url: String::new(), instructions: String::new() }) }
-    async fn take_over_space(&self, space_id: &str) -> AppResult<BrowserSpaceState> { Err(AppError::NotFound(format!("Browser space not found: {space_id}"))) }
-    async fn finish_space(&self, space_id: &str) -> AppResult<bool> { self.release_space(space_id).await }
-    async fn pick_element(&self, _space_id: &str) -> AppResult<Value> { Err(AppError::Browser("Browser element picker unavailable".to_string())) }
-    async fn cancel_active(&self, _space_id: &str) -> AppResult<bool> { Ok(false) }
-    async fn health_check(&self) -> Result<String, AppError> { Ok("browser driver ready".to_string()) }
+    async fn execute_compound_actions(
+        &self,
+        space_id: &str,
+        actions: &[BrowserAction],
+        task_done_cleanup: bool,
+    ) -> Result<BrowserExecResult, AppError>;
+    async fn execute_compound_actions_on_page(
+        &self,
+        space_id: &str,
+        _page_label: Option<&str>,
+        actions: &[BrowserAction],
+        task_done_cleanup: bool,
+        _capture_screenshot: bool,
+    ) -> Result<BrowserExecResult, AppError> {
+        self.execute_compound_actions(space_id, actions, task_done_cleanup)
+            .await
+    }
+    async fn allocate_page(&self, _space_id: &str) -> AppResult<String> {
+        Ok("p1".to_string())
+    }
+    async fn close_page(&self, _space_id: &str, _page_label: &str) -> AppResult<bool> {
+        Ok(false)
+    }
+    async fn set_space_status(
+        &self,
+        _space_id: &str,
+        _status: BrowserSpaceStatus,
+    ) -> Result<(), AppError> {
+        Ok(())
+    }
+    async fn list_profiles(&self) -> AppResult<Vec<BrowserProfileInfo>> {
+        Ok(Vec::new())
+    }
+    async fn hand_off_space(&self, space_id: &str, reason: &str) -> AppResult<BrowserHandOffInfo> {
+        Ok(BrowserHandOffInfo {
+            space_id: space_id.to_string(),
+            reason: reason.to_string(),
+            url: String::new(),
+            instructions: String::new(),
+        })
+    }
+    async fn take_over_space(&self, space_id: &str) -> AppResult<BrowserSpaceState> {
+        Err(AppError::NotFound(format!(
+            "Browser space not found: {space_id}"
+        )))
+    }
+    async fn finish_space(&self, space_id: &str) -> AppResult<bool> {
+        self.release_space(space_id).await
+    }
+    async fn pick_element(&self, _space_id: &str) -> AppResult<Value> {
+        Err(AppError::Browser(
+            "Browser element picker unavailable".to_string(),
+        ))
+    }
+    async fn cancel_active(&self, _space_id: &str) -> AppResult<bool> {
+        Ok(false)
+    }
+    async fn health_check(&self) -> Result<String, AppError> {
+        Ok("browser driver ready".to_string())
+    }
 }
 
 /// 6. OpenSSH command driver port (`crates/drivers`, Section 6.8).
 #[async_trait]
 pub trait SshDriver: Send + Sync {
-    fn list_config_aliases(&self) -> AppResult<Vec<SshConfigAlias>> { Ok(Vec::new()) }
+    fn list_config_aliases(&self) -> AppResult<Vec<SshConfigAlias>> {
+        Ok(Vec::new())
+    }
     async fn check_state(&self, host: &SshHostConfig) -> AppResult<SshHostState>;
     async fn connect(&self, host: &SshHostConfig) -> AppResult<SshHostState>;
     async fn disconnect(&self, host: &SshHostConfig) -> AppResult<()>;
-    async fn run_command(&self, host: &SshHostConfig, command: &str, timeout: Duration, cancel_rx: Option<watch::Receiver<bool>>) -> AppResult<SshRawOutput>;
-    async fn forward_port(&self, _host: &SshHostConfig, _local_port: u16, _remote_port: u16) -> AppResult<SshPortForward> { Err(AppError::Ssh("Port forwarding unsupported".to_string())) }
-    async fn cancel_forward(&self, _host: &SshHostConfig, _local_port: u16, _remote_port: u16) -> AppResult<bool> { Ok(false) }
-    async fn host_key_target(&self, _alias: &str) -> AppResult<(String, u16, std::path::PathBuf)> { Err(AppError::Ssh("This SSH driver cannot resolve host key files".to_string())) }
+    async fn run_command(
+        &self,
+        host: &SshHostConfig,
+        command: &str,
+        timeout: Duration,
+        cancel_rx: Option<watch::Receiver<bool>>,
+    ) -> AppResult<SshRawOutput>;
+    async fn forward_port(
+        &self,
+        _host: &SshHostConfig,
+        _local_port: u16,
+        _remote_port: u16,
+    ) -> AppResult<SshPortForward> {
+        Err(AppError::Ssh("Port forwarding unsupported".to_string()))
+    }
+    async fn cancel_forward(
+        &self,
+        _host: &SshHostConfig,
+        _local_port: u16,
+        _remote_port: u16,
+    ) -> AppResult<bool> {
+        Ok(false)
+    }
+    async fn host_key_target(&self, _alias: &str) -> AppResult<(String, u16, std::path::PathBuf)> {
+        Err(AppError::Ssh(
+            "This SSH driver cannot resolve host key files".to_string(),
+        ))
+    }
 }
 
 /// 7. MCP plugin host port (`crates/drivers`, Section 6.9).
 #[async_trait]
 pub trait PluginHost: Send + Sync {
-    async fn start_and_discover(&self, manifest: &PluginManifest) -> AppResult<Vec<PluginToolInfo>>;
+    async fn start_and_discover(&self, manifest: &PluginManifest)
+        -> AppResult<Vec<PluginToolInfo>>;
     async fn stop_plugin(&self, plugin_id: &str) -> AppResult<()>;
     async fn call_tool(&self, plugin_id: &str, tool_name: &str, args: Value) -> AppResult<Value>;
-    async fn call_tool_with_options(&self, manifest: &PluginManifest, tool_name: &str, args: Value, _timeout: Option<Duration>, _cancel_rx: Option<watch::Receiver<bool>>) -> AppResult<Value> { self.call_tool(&manifest.id, tool_name, args).await }
-    async fn is_running(&self, _plugin_id: &str) -> bool { false }
-    async fn health_check_plugins(&self, _enabled_ids: &[String]) -> AppResult<Vec<HealthCheckItem>> { Ok(Vec::new()) }
+    async fn call_tool_with_options(
+        &self,
+        manifest: &PluginManifest,
+        tool_name: &str,
+        args: Value,
+        _timeout: Option<Duration>,
+        _cancel_rx: Option<watch::Receiver<bool>>,
+    ) -> AppResult<Value> {
+        self.call_tool(&manifest.id, tool_name, args).await
+    }
+    async fn is_running(&self, _plugin_id: &str) -> bool {
+        false
+    }
+    async fn health_check_plugins(
+        &self,
+        _enabled_ids: &[String],
+    ) -> AppResult<Vec<HealthCheckItem>> {
+        Ok(Vec::new())
+    }
 }
 
 /// 9. Subsystem health probe port (implemented per crate, wired in Section 7.6).
 #[async_trait]
-pub trait HealthProbe: Send + Sync { fn name(&self) -> &'static str; async fn check(&self) -> AppResult<String>; }
+pub trait HealthProbe: Send + Sync {
+    fn name(&self) -> &'static str;
+    async fn check(&self) -> AppResult<String>;
+}
 
 /// Availability of the host OS terminal sandbox (R1) and OS sandbox policy computed from RunCtx.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SandboxAvailability { Available, Unavailable { reason: String } }
+pub enum SandboxAvailability {
+    Available,
+    Unavailable { reason: String },
+}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalSandboxPolicy {
-    pub workspace_root: Option<std::path::PathBuf>, pub data_dir: Option<std::path::PathBuf>,
-    pub read_only: bool, pub allow_network: bool, pub allow_unsandboxed_once: bool, pub hook_active: bool,
+    pub workspace_root: Option<std::path::PathBuf>,
+    pub data_dir: Option<std::path::PathBuf>,
+    pub read_only: bool,
+    pub allow_network: bool,
+    pub allow_unsandboxed_once: bool,
+    pub hook_active: bool,
 }
 impl TerminalSandboxPolicy {
-    pub fn for_workspace(workspace_root: Option<std::path::PathBuf>, data_dir: Option<std::path::PathBuf>, read_only: bool) -> Self { Self { workspace_root, data_dir, read_only, allow_network: true, allow_unsandboxed_once: false, hook_active: false } }
+    pub fn for_workspace(
+        workspace_root: Option<std::path::PathBuf>,
+        data_dir: Option<std::path::PathBuf>,
+        read_only: bool,
+    ) -> Self {
+        Self {
+            workspace_root,
+            data_dir,
+            read_only,
+            allow_network: true,
+            allow_unsandboxed_once: false,
+            hook_active: false,
+        }
+    }
 }
 /// Explicit outcome of merging a sub-run Git worktree branch back into the parent workspace (R2).
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)] #[serde(tag = "status", rename_all = "snake_case")] pub enum WorktreeMergeOutcome { Merged, Conflict { files: Vec<String> }, Failed { reason: String } }
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum WorktreeMergeOutcome {
+    Merged,
+    Conflict { files: Vec<String> },
+    Failed { reason: String },
+}
 
 /// 10. Local project workspace, Git worktree/diff/checkpoint, managed terminal & external CLI port (`crates/drivers`, v0.4.0).
 #[async_trait]
@@ -226,27 +517,108 @@ pub trait WorkspaceHost: Send + Sync {
     async fn reveal_directory(&self, directory: &str) -> AppResult<()>;
     async fn pick_native_folder(&self) -> AppResult<Option<String>>;
     async fn init_git(&self, root: &str, directory: std::fs::File) -> AppResult<()>;
-    async fn inspect_workspace(&self, root_path: &str, worktree_path: Option<&str>) -> AppResult<WorkspaceStatus>;
-    async fn create_worktree(&self, root_path: &str, branch_name: &str) -> AppResult<(String, String)>;
-    async fn create_worktree_in(&self, root_path: &str, branch_name: &str, parent_dir: Option<&str>, base_ref: Option<&str>) -> AppResult<(String, String)>;
-    async fn remove_worktree(&self, root_path: &str, worktree_path: &str, branch_name: Option<&str>) -> AppResult<()>;
-    async fn merge_worktree_branch(&self, root_path: &str, branch_name: &str) -> AppResult<WorktreeMergeOutcome>;
+    async fn inspect_workspace(
+        &self,
+        root_path: &str,
+        worktree_path: Option<&str>,
+    ) -> AppResult<WorkspaceStatus>;
+    async fn create_worktree(
+        &self,
+        root_path: &str,
+        branch_name: &str,
+    ) -> AppResult<(String, String)>;
+    async fn create_worktree_in(
+        &self,
+        root_path: &str,
+        branch_name: &str,
+        parent_dir: Option<&str>,
+        base_ref: Option<&str>,
+    ) -> AppResult<(String, String)>;
+    async fn remove_worktree(
+        &self,
+        root_path: &str,
+        worktree_path: &str,
+        branch_name: Option<&str>,
+    ) -> AppResult<()>;
+    async fn merge_worktree_branch(
+        &self,
+        root_path: &str,
+        branch_name: &str,
+    ) -> AppResult<WorktreeMergeOutcome>;
     async fn git_diff(&self, cwd: &str) -> AppResult<String>;
     /// HEAD below `cwd`: folder entries, or `(commit, size, bytes when size <= max)` for a regular file.
-    async fn list_committed_entries(&self, cwd: &str, rel_dir: &str) -> AppResult<Vec<crate::WorkspaceFileEntry>>;
-    async fn read_committed_file(&self, cwd: &str, rel_path: &str, max_bytes: u64) -> AppResult<(String, u64, Option<Vec<u8>>)>;
-    async fn structured_diff(&self, cwd: &str, from_ref: Option<&str>, to_ref: Option<&str>, scope: &str) -> AppResult<StructuredDiff>;
-    async fn git_diff_range(&self, cwd: &str, base_ref: &str, head_ref: Option<&str>) -> AppResult<(String, Vec<String>)>;
-    async fn list_worktrees_and_branches(&self, root_path: &str, branch_prefix: &str) -> AppResult<(Vec<String>, Vec<String>)>;
-    async fn create_checkpoint(&self, conversation_id: &str, cwd: &str, label: &str) -> AppResult<GitCheckpoint>;
-    async fn create_turn_checkpoint(&self, conversation_id: &str, cwd: &str, turn_idx: u32, label: &str) -> AppResult<GitCheckpoint>;
+    async fn list_committed_entries(
+        &self,
+        cwd: &str,
+        rel_dir: &str,
+    ) -> AppResult<Vec<crate::WorkspaceFileEntry>>;
+    async fn read_committed_file(
+        &self,
+        cwd: &str,
+        rel_path: &str,
+        max_bytes: u64,
+    ) -> AppResult<(String, u64, Option<Vec<u8>>)>;
+    async fn structured_diff(
+        &self,
+        cwd: &str,
+        from_ref: Option<&str>,
+        to_ref: Option<&str>,
+        scope: &str,
+    ) -> AppResult<StructuredDiff>;
+    async fn git_diff_range(
+        &self,
+        cwd: &str,
+        base_ref: &str,
+        head_ref: Option<&str>,
+    ) -> AppResult<(String, Vec<String>)>;
+    async fn list_worktrees_and_branches(
+        &self,
+        root_path: &str,
+        branch_prefix: &str,
+    ) -> AppResult<(Vec<String>, Vec<String>)>;
+    async fn create_checkpoint(
+        &self,
+        conversation_id: &str,
+        cwd: &str,
+        label: &str,
+    ) -> AppResult<GitCheckpoint>;
+    async fn create_turn_checkpoint(
+        &self,
+        conversation_id: &str,
+        cwd: &str,
+        turn_idx: u32,
+        label: &str,
+    ) -> AppResult<GitCheckpoint>;
     async fn rollback_checkpoint(&self, cwd: &str, snapshot_ref: &str) -> AppResult<String>;
-    async fn revert_file_to_checkpoint(&self, cwd: &str, snapshot_ref: &str, file_path: &str) -> AppResult<String>;
-    async fn delete_conversation_checkpoints(&self, cwd: &str, conversation_id: &str) -> AppResult<u32>;
+    async fn revert_file_to_checkpoint(
+        &self,
+        cwd: &str,
+        snapshot_ref: &str,
+        file_path: &str,
+    ) -> AppResult<String>;
+    async fn delete_conversation_checkpoints(
+        &self,
+        cwd: &str,
+        conversation_id: &str,
+    ) -> AppResult<u32>;
     async fn git_commit(&self, cwd: &str, message: &str, files: &[String]) -> AppResult<String>;
-    async fn git_push(&self, cwd: &str, remote: Option<&str>, branch: Option<&str>) -> AppResult<String>;
-    async fn exec_terminal(&self, req: &TerminalExecRequest, on_chunk: Option<Arc<dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync>>) -> AppResult<TerminalExecResult>;
+    async fn git_push(
+        &self,
+        cwd: &str,
+        remote: Option<&str>,
+        branch: Option<&str>,
+    ) -> AppResult<String>;
+    async fn exec_terminal(
+        &self,
+        req: &TerminalExecRequest,
+        on_chunk: Option<Arc<dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync>>,
+    ) -> AppResult<TerminalExecResult>;
     fn sandbox_availability(&self) -> SandboxAvailability;
-    async fn exec_terminal_with_policy(&self, req: &TerminalExecRequest, policy: &TerminalSandboxPolicy, on_chunk: Option<Arc<dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync>>) -> AppResult<TerminalExecResult>;
+    async fn exec_terminal_with_policy(
+        &self,
+        req: &TerminalExecRequest,
+        policy: &TerminalSandboxPolicy,
+        on_chunk: Option<Arc<dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync>>,
+    ) -> AppResult<TerminalExecResult>;
     async fn cancel_terminal(&self, exec_id: &str) -> AppResult<bool>;
 }

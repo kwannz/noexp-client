@@ -1,4 +1,3 @@
-
 use serde::{Deserialize, Serialize};
 
 use crate::context::recall::{
@@ -51,7 +50,12 @@ pub async fn execute_retrieve_tool(
         });
     }
 
-    let target_palaces: Vec<String> = match input.palace.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    let target_palaces: Vec<String> = match input
+        .palace
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         Some(requested) => {
             if !ctx.mounted_palace_ids.iter().any(|p| p == requested) {
                 return Err(AppError::InvalidInput(format!(

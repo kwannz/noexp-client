@@ -64,7 +64,15 @@ pub(super) fn bound_screenshot(base64_png: &str) -> AppResult<BoundedScreenshot>
     let ratio = f64::from(MAX_SCREENSHOT_LONG_EDGE) / f64::from(long_edge);
     let new_w = ((f64::from(width) * ratio).round() as u32).clamp(1, MAX_SCREENSHOT_LONG_EDGE);
     let new_h = ((f64::from(height) * ratio).round() as u32).clamp(1, MAX_SCREENSHOT_LONG_EDGE);
-    let resized = area_resample(&pixels, frame.line_size, width, height, channels, new_w, new_h);
+    let resized = area_resample(
+        &pixels,
+        frame.line_size,
+        width,
+        height,
+        channels,
+        new_w,
+        new_h,
+    );
 
     let mut out = Vec::new();
     {
@@ -109,10 +117,12 @@ fn area_resample(
     let mut out = vec![0u8; new_w as usize * new_h as usize * channels];
     for dy in 0..new_h {
         let y0 = (u64::from(dy) * u64::from(height) / u64::from(new_h)) as usize;
-        let y1 = ((u64::from(dy + 1) * u64::from(height)).div_ceil(u64::from(new_h)) as usize).max(y0 + 1);
+        let y1 = ((u64::from(dy + 1) * u64::from(height)).div_ceil(u64::from(new_h)) as usize)
+            .max(y0 + 1);
         for dx in 0..new_w {
             let x0 = (u64::from(dx) * u64::from(width) / u64::from(new_w)) as usize;
-            let x1 = ((u64::from(dx + 1) * u64::from(width)).div_ceil(u64::from(new_w)) as usize).max(x0 + 1);
+            let x1 = ((u64::from(dx + 1) * u64::from(width)).div_ceil(u64::from(new_w)) as usize)
+                .max(x0 + 1);
             let mut sums = [0u64; 4];
             for y in y0..y1 {
                 let row = &src[y * line_size..(y + 1) * line_size];
@@ -144,7 +154,12 @@ mod tests {
             encoder.set_color(color);
             encoder.set_depth(BitDepth::Eight);
             let mut writer = encoder.write_header().expect("header");
-            let data: Vec<u8> = pixel.iter().copied().cycle().take(pixel.len() * (width * height) as usize).collect();
+            let data: Vec<u8> = pixel
+                .iter()
+                .copied()
+                .cycle()
+                .take(pixel.len() * (width * height) as usize)
+                .collect();
             writer.write_image_data(&data).expect("data");
             writer.finish().expect("finish");
         }
@@ -153,7 +168,9 @@ mod tests {
 
     fn decode_dims(b64: &str) -> (u32, u32, Vec<u8>) {
         let bytes = STANDARD.decode(b64).expect("b64");
-        let mut reader = Decoder::new(Cursor::new(bytes.as_slice())).read_info().expect("info");
+        let mut reader = Decoder::new(Cursor::new(bytes.as_slice()))
+            .read_info()
+            .expect("info");
         let mut buf = vec![0; reader.output_buffer_size().expect("size")];
         let info = reader.next_frame(&mut buf).expect("frame");
         (info.width, info.height, buf)
@@ -169,7 +186,8 @@ mod tests {
         assert_eq!(&pixels[..4], &[10, 200, 30, 255]);
         assert!((bounded.ratio - 0.5).abs() < 1e-9);
 
-        let tall = bound_screenshot(&encode_png(1000, 4000, ColorType::Rgb, &[1, 2, 3])).expect("tall");
+        let tall =
+            bound_screenshot(&encode_png(1000, 4000, ColorType::Rgb, &[1, 2, 3])).expect("tall");
         assert_eq!((tall.width, tall.height), (392, 1568));
     }
 
@@ -178,12 +196,23 @@ mod tests {
         let input = encode_png(320, 480, ColorType::Rgb, &[5, 6, 7]);
         let bounded = bound_screenshot(&input).expect("bounded");
         assert_eq!(bounded.base64_png, input);
-        assert_eq!((bounded.width, bounded.height, bounded.ratio), (320, 480, 1.0));
+        assert_eq!(
+            (bounded.width, bounded.height, bounded.ratio),
+            (320, 480, 1.0)
+        );
     }
 
     #[test]
     fn non_png_payloads_fail_explicitly() {
-        assert_eq!(bound_screenshot("not base64 !!").expect_err("b64").code(), "CMP-068");
-        assert_eq!(bound_screenshot(&STANDARD.encode(b"GIF89a....")).expect_err("gif").code(), "CMP-068");
+        assert_eq!(
+            bound_screenshot("not base64 !!").expect_err("b64").code(),
+            "CMP-068"
+        );
+        assert_eq!(
+            bound_screenshot(&STANDARD.encode(b"GIF89a...."))
+                .expect_err("gif")
+                .code(),
+            "CMP-068"
+        );
     }
 }

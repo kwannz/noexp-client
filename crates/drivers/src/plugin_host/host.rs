@@ -22,8 +22,8 @@ use tokio::process::Command;
 use tokio::sync::{watch, Mutex, RwLock};
 
 use kernel::{
-    AppError, AppResult, ErrorClass, HealthCheckItem, HealthCheckStatus, HealthProbe,
-    PluginHost, PluginManifest, PluginRecord, PluginStatus, PluginToolInfo,
+    AppError, AppResult, ErrorClass, HealthCheckItem, HealthCheckStatus, HealthProbe, PluginHost,
+    PluginManifest, PluginRecord, PluginStatus, PluginToolInfo,
 };
 
 use super::hash::{stamp_manifest_hashes, verify_entry_with_stamp_blocking, IntegrityCheck};
@@ -232,7 +232,9 @@ impl McpStdioPluginHost {
                     Ok(g) => g,
                     Err(p) => p.into_inner(),
                 };
-                state.defect_disabled.insert(plugin_id.clone(), reason.clone());
+                state
+                    .defect_disabled
+                    .insert(plugin_id.clone(), reason.clone());
                 state.crashed_plugins.remove(&plugin_id);
                 state.restart_exhausted.remove(&plugin_id);
             }
@@ -386,7 +388,13 @@ impl McpStdioPluginHost {
             let mut guard = self.processes.write().await;
             guard.insert(plugin_id.clone(), Arc::clone(&proc));
         }
-        self.spawn_idle_watchdog(plugin_id, instance_id, last_activity, in_flight, shutdown_rx);
+        self.spawn_idle_watchdog(
+            plugin_id,
+            instance_id,
+            last_activity,
+            in_flight,
+            shutdown_rx,
+        );
         proc
     }
 
@@ -538,9 +546,8 @@ impl McpStdioPluginHost {
             let mut m = effective_manifest.clone();
             let stamped = tokio::task::spawn_blocking(move || {
                 stamp_manifest_hashes(&mut m)?;
-                let stamp = super::hash::read_entry_file_stamp(std::path::Path::new(
-                    m.entry_path.trim(),
-                ))?;
+                let stamp =
+                    super::hash::read_entry_file_stamp(std::path::Path::new(m.entry_path.trim()))?;
                 Ok::<_, AppError>((m, Some(stamp)))
             })
             .await
@@ -725,8 +732,10 @@ impl McpStdioPluginHost {
                     self.invalidate_cached_tools(plugin_id).await;
                     return Err(err);
                 }
-                let crashed =
-                    !is_defect && !is_cancelled && !is_timeout && (err.code() == "PLG-004" || !proc.is_alive_flag());
+                let crashed = !is_defect
+                    && !is_cancelled
+                    && !is_timeout
+                    && (err.code() == "PLG-004" || !proc.is_alive_flag());
                 if crashed {
                     proc.stop_and_kill(false, None).await;
                     self.remove_if_same(plugin_id, proc).await;
@@ -744,7 +753,10 @@ impl McpStdioPluginHost {
 
 #[async_trait]
 impl PluginHost for McpStdioPluginHost {
-    async fn start_and_discover(&self, manifest: &PluginManifest) -> AppResult<Vec<PluginToolInfo>> {
+    async fn start_and_discover(
+        &self,
+        manifest: &PluginManifest,
+    ) -> AppResult<Vec<PluginToolInfo>> {
         self.stop_plugin(&manifest.id).await?;
         self.clear_all_fault_flags(&manifest.id);
 
@@ -854,7 +866,10 @@ impl PluginHost for McpStdioPluginHost {
         true
     }
 
-    async fn health_check_plugins(&self, enabled_ids: &[String]) -> AppResult<Vec<HealthCheckItem>> {
+    async fn health_check_plugins(
+        &self,
+        enabled_ids: &[String],
+    ) -> AppResult<Vec<HealthCheckItem>> {
         let mut items = Vec::with_capacity(enabled_ids.len());
         for plugin_id in enabled_ids {
             if let Some(reason) = self.defect_disabled_reason(plugin_id) {
@@ -862,7 +877,9 @@ impl PluginHost for McpStdioPluginHost {
                     subsystem: format!("plugin:{plugin_id}"),
                     status: HealthCheckStatus::Error,
                     error_code: Some("PLG-011".to_string()),
-                    message: format!("Plugin '{plugin_id}' disabled due to protocol defect: {reason}"),
+                    message: format!(
+                        "Plugin '{plugin_id}' disabled due to protocol defect: {reason}"
+                    ),
                 });
                 continue;
             }

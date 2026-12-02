@@ -54,8 +54,10 @@ fn init_temp_git_repo() -> tempfile::TempDir {
 // is covered by r1_sandbox.rs.
 fn approved_policy(host: &LocalWorkspaceHost, cwd: &Path) -> TerminalSandboxPolicy {
     let mut policy = TerminalSandboxPolicy::for_workspace(Some(cwd.to_owned()), None, false);
-    policy.allow_unsandboxed_once =
-        matches!(host.sandbox_availability(), SandboxAvailability::Unavailable { .. });
+    policy.allow_unsandboxed_once = matches!(
+        host.sandbox_availability(),
+        SandboxAvailability::Unavailable { .. }
+    );
     policy
 }
 
@@ -98,11 +100,15 @@ async fn managed_terminal_streams_chunks_respects_cwd_and_detects_large_output()
 
     let captured = chunks.lock().expect("chunks lock");
     assert!(
-        captured.iter().any(|(s, t)| s == "stdout" && t.contains("hello-stdout")),
+        captured
+            .iter()
+            .any(|(s, t)| s == "stdout" && t.contains("hello-stdout")),
         "missing stdout streaming chunk: {captured:?}"
     );
     assert!(
-        captured.iter().any(|(s, t)| s == "stderr" && t.contains("hello-stderr")),
+        captured
+            .iter()
+            .any(|(s, t)| s == "stderr" && t.contains("hello-stderr")),
         "missing stderr streaming chunk: {captured:?}"
     );
 
@@ -176,8 +182,11 @@ async fn cancelling_silent_sleep_30_returns_under_one_second() {
 
     let host_run = Arc::clone(&host);
     let policy = approved_policy(&host, dir.path());
-    let task =
-        tokio::spawn(async move { host_run.exec_terminal_with_policy(&req, &policy, None).await });
+    let task = tokio::spawn(async move {
+        host_run
+            .exec_terminal_with_policy(&req, &policy, None)
+            .await
+    });
 
     // Wait briefly until the execution is registered in the active table
     for _ in 0..40 {
@@ -193,7 +202,10 @@ async fn cancelling_silent_sleep_30_returns_under_one_second() {
         .cancel_terminal(&exec_id)
         .await
         .expect("cancel_terminal call");
-    assert!(cancelled, "cancel_terminal must return true for running exec_id");
+    assert!(
+        cancelled,
+        "cancel_terminal must return true for running exec_id"
+    );
 
     let outcome = task.await.expect("join terminal task");
     let elapsed = cancel_started.elapsed();
@@ -209,7 +221,10 @@ async fn cancelling_silent_sleep_30_returns_under_one_second() {
     assert_eq!(host.terminal().active_count(), 0);
 
     // Cancelling unknown exec_id returns false cleanly
-    assert!(!host.cancel_terminal("nonexistent_exec_id").await.expect("cancel unknown"));
+    assert!(!host
+        .cancel_terminal("nonexistent_exec_id")
+        .await
+        .expect("cancel unknown"));
 }
 
 #[tokio::test]
@@ -259,7 +274,9 @@ async fn workspace_git_inspect_worktree_diff_and_non_destructive_checkpoints() {
         .expect("inspect plain dir");
     assert!(!plain_status.is_git_repo);
     assert_eq!(plain_status.dirty_count, 0);
-    assert!(plain_status.context_files.contains(&"README.md".to_string()));
+    assert!(plain_status
+        .context_files
+        .contains(&"README.md".to_string()));
 
     // 2. Real git repo inspection
     let repo = init_temp_git_repo();
@@ -271,12 +288,22 @@ async fn workspace_git_inspect_worktree_diff_and_non_destructive_checkpoints() {
     assert!(clean_status.is_git_repo);
     assert!(clean_status.branch.is_some());
     assert_eq!(clean_status.dirty_count, 0);
-    assert!(clean_status.context_files.contains(&"CLAUDE.md".to_string()));
-    assert!(clean_status.context_files.contains(&"AGENTS.md".to_string()));
+    assert!(clean_status
+        .context_files
+        .contains(&"CLAUDE.md".to_string()));
+    assert!(clean_status
+        .context_files
+        .contains(&"AGENTS.md".to_string()));
 
     // 3. Create isolated Git worktree & reject unsafe branch names
-    assert!(host.create_worktree(&repo_str, "--evil-flag").await.is_err());
-    assert!(host.create_worktree(&repo_str, "feat/../escape").await.is_err());
+    assert!(host
+        .create_worktree(&repo_str, "--evil-flag")
+        .await
+        .is_err());
+    assert!(host
+        .create_worktree(&repo_str, "feat/../escape")
+        .await
+        .is_err());
 
     let (wt_path, wt_branch) = host
         .create_worktree(&repo_str, "feat/isolated-wt")
@@ -304,12 +331,17 @@ async fn workspace_git_inspect_worktree_diff_and_non_destructive_checkpoints() {
         .expect("inspect dirty worktree");
     assert_eq!(dirty_status.dirty_count, 2);
     assert!(dirty_status.changed_files.contains(&"app.txt".to_string()));
-    assert!(dirty_status.changed_files.contains(&"notes.txt".to_string()));
+    assert!(dirty_status
+        .changed_files
+        .contains(&"notes.txt".to_string()));
 
     let diff = host.git_diff(&wt_path).await.expect("git_diff");
     assert!(diff.contains("-v1-initial"), "diff={diff}");
     assert!(diff.contains("+v2-feature-edit"), "diff={diff}");
-    assert!(diff.contains("?? notes.txt"), "untracked missing in diff={diff}");
+    assert!(
+        diff.contains("?? notes.txt"),
+        "untracked missing in diff={diff}"
+    );
 
     // 5. Non-destructive checkpoint: user working tree and `git stash list` remain untouched
     let stash_before = run_git_sync(wt_dir, &["stash", "list"]);
@@ -322,7 +354,10 @@ async fn workspace_git_inspect_worktree_diff_and_non_destructive_checkpoints() {
     assert_eq!(cp.files_changed, 2);
     assert!(!cp.snapshot_ref.is_empty());
     let stash_after = run_git_sync(wt_dir, &["stash", "list"]);
-    assert_eq!(stash_before, stash_after, "checkpoint must not pollute git stash list");
+    assert_eq!(
+        stash_before, stash_after,
+        "checkpoint must not pollute git stash list"
+    );
     assert_eq!(
         fs::read_to_string(wt_dir.join("app.txt")).expect("read app.txt"),
         "v2-feature-edit\n"
@@ -333,8 +368,11 @@ async fn workspace_git_inspect_worktree_diff_and_non_destructive_checkpoints() {
     fs::write(wt_dir.join("app.txt"), "v3-broken-refactor\n").expect("break app.txt");
     fs::remove_file(wt_dir.join("notes.txt")).expect("delete notes.txt");
     fs::write(wt_dir.join("junk.txt"), "should-be-removed\n").expect("create junk.txt");
-    fs::write(wt_dir.join("committed_after.txt"), "post-checkpoint commit\n")
-        .expect("create committed_after.txt");
+    fs::write(
+        wt_dir.join("committed_after.txt"),
+        "post-checkpoint commit\n",
+    )
+    .expect("create committed_after.txt");
     run_git_sync(wt_dir, &["add", "committed_after.txt"]);
     run_git_sync(wt_dir, &["commit", "-m", "post-checkpoint commit"]);
 
@@ -363,7 +401,8 @@ async fn workspace_git_inspect_worktree_diff_and_non_destructive_checkpoints() {
     // 7. Reject unsafe/missing snapshot refs
     assert!(host.rollback_checkpoint(&wt_path, "--hard").await.is_err());
     assert!(matches!(
-        host.rollback_checkpoint(&wt_path, "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef").await,
+        host.rollback_checkpoint(&wt_path, "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef")
+            .await,
         Err(AppError::NotFound(_))
     ));
 }
@@ -378,14 +417,32 @@ async fn commit_selection_and_single_file_revert_accept_windows_separators() {
     fs::write(dir.join("src/a.txt"), "a1\n").expect("a.txt");
     fs::write(dir.join("src/b.txt"), "b1\n").expect("b.txt");
 
-    git_commit(&cwd, "only a", &[r" src\a.txt ".to_string()]).await.expect("commit backslash path");
-    assert_eq!(run_git_sync(dir, &["show", "--name-only", "--format=", "HEAD"]).trim(), "src/a.txt");
+    git_commit(&cwd, "only a", &[r" src\a.txt ".to_string()])
+        .await
+        .expect("commit backslash path");
+    assert_eq!(
+        run_git_sync(dir, &["show", "--name-only", "--format=", "HEAD"]).trim(),
+        "src/a.txt"
+    );
     assert!(run_git_sync(dir, &["status", "--porcelain"]).contains("?? src/b.txt"));
-    assert!(git_commit(&cwd, "escape", &[r"..\outside.txt".to_string()]).await.is_err());
+    assert!(git_commit(&cwd, "escape", &[r"..\outside.txt".to_string()])
+        .await
+        .is_err());
 
-    let cp = create_checkpoint("conv_win", &cwd, "before edit").await.expect("checkpoint");
+    let cp = create_checkpoint("conv_win", &cwd, "before edit")
+        .await
+        .expect("checkpoint");
     fs::write(dir.join("src/a.txt"), "a2-broken\n").expect("break a.txt");
-    revert_file_to_checkpoint(&cwd, &cp.snapshot_ref, r"src\a.txt").await.expect("revert backslash path");
-    assert_eq!(fs::read_to_string(dir.join("src/a.txt")).expect("read a.txt"), "a1\n");
-    assert!(revert_file_to_checkpoint(&cwd, &cp.snapshot_ref, r"..\src\a.txt").await.is_err());
+    revert_file_to_checkpoint(&cwd, &cp.snapshot_ref, r"src\a.txt")
+        .await
+        .expect("revert backslash path");
+    assert_eq!(
+        fs::read_to_string(dir.join("src/a.txt")).expect("read a.txt"),
+        "a1\n"
+    );
+    assert!(
+        revert_file_to_checkpoint(&cwd, &cp.snapshot_ref, r"..\src\a.txt")
+            .await
+            .is_err()
+    );
 }

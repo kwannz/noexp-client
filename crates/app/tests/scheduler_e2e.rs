@@ -6,14 +6,13 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-mod support;
 #[path = "../../../tests/support/responses.rs"]
 mod responses;
-use chrono::{Duration as ChronoDuration, Utc};
+mod support;
 use app::Command;
+use chrono::{Duration as ChronoDuration, Utc};
 use kernel::{
-    Conversation, GlobalConfig, RunEvent, Skill, ScheduleJob,
-    ScheduleTrigger, SkillCategory,
+    Conversation, GlobalConfig, RunEvent, ScheduleJob, ScheduleTrigger, Skill, SkillCategory,
 };
 use store::ScheduleRunRecord;
 use tempfile::tempdir;
@@ -30,14 +29,27 @@ fn phase2a_skills_multitags_and_background_scheduler_wake_real_harness_runner() 
     rt.block_on(async {
         let dir = tempdir().expect("tempdir");
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("listen");
-        let ctx = support::context(dir.path(), listener.local_addr().expect("address"), "temporary-test-value");
+        let ctx = support::context(
+            dir.path(),
+            listener.local_addr().expect("address"),
+            "temporary-test-value",
+        );
         let sink: Arc<dyn kernel::EventSink> = Arc::new(|_ev: RunEvent| {});
         let replies = [
             ("resp_automatic", "Scheduled audit summary OK."),
             ("resp_manual", "Manual audit finished."),
             ("resp_once", "Once-only research finished."),
-        ].into_iter().map(|(id, text)| responses::streamed(id, "", &[text],
-            Some(serde_json::json!({"input_tokens":20,"output_tokens":8})))).collect();
+        ]
+        .into_iter()
+        .map(|(id, text)| {
+            responses::streamed(
+                id,
+                "",
+                &[text],
+                Some(serde_json::json!({"input_tokens":20,"output_tokens":8})),
+            )
+        })
+        .collect();
         let (requests, gateway) = responses::scripted(listener, replies);
 
         // Configure local loopback gateway
@@ -60,10 +72,18 @@ fn phase2a_skills_multitags_and_background_scheduler_wake_real_harness_runner() 
         )
         .expect("parse presets");
         assert_eq!(presets.len(), 8);
-        assert!(presets.iter().any(|p| p.category == SkillCategory::Research && p.id == "literature-hypothesis"));
-        assert!(presets.iter().any(|p| p.category == SkillCategory::Development && p.id == "regression-hardening"));
-        assert!(presets.iter().any(|p| p.category == SkillCategory::Operations && p.id == "ops-health-audit"));
-        assert!(presets.iter().any(|p| p.category == SkillCategory::General && p.id == "daily-briefing"));
+        assert!(presets
+            .iter()
+            .any(|p| p.category == SkillCategory::Research && p.id == "literature-hypothesis"));
+        assert!(presets
+            .iter()
+            .any(|p| p.category == SkillCategory::Development && p.id == "regression-hardening"));
+        assert!(presets
+            .iter()
+            .any(|p| p.category == SkillCategory::Operations && p.id == "ops-health-audit"));
+        assert!(presets
+            .iter()
+            .any(|p| p.category == SkillCategory::General && p.id == "daily-briefing"));
 
         // 2. Create a due Interval job bound to `ops-health-audit` Skill + `operations_specialist` role
         let past_due = (Utc::now() - ChronoDuration::seconds(5)).to_rfc3339();
@@ -119,7 +139,11 @@ fn phase2a_skills_multitags_and_background_scheduler_wake_real_harness_runner() 
         }
         scheduler.shutdown().await;
 
-        assert_eq!(runs.len(), 1, "background loop must fire due job exactly once");
+        assert_eq!(
+            runs.len(),
+            1,
+            "background loop must fire due job exactly once"
+        );
         assert_eq!(runs[0].status, "completed");
         assert!(runs[0].summary.contains("Scheduled audit summary OK."));
         let run_id = runs[0].run_id.as_deref().expect("real RunEngine run_id");
@@ -153,7 +177,10 @@ fn phase2a_skills_multitags_and_background_scheduler_wake_real_harness_runner() 
             .expect("list scheduled conversations"),
         )
         .expect("parse conversations");
-        assert!(!convs.is_empty(), "scheduled tag search must find auto-created conversation");
+        assert!(
+            !convs.is_empty(),
+            "scheduled tag search must find auto-created conversation"
+        );
         assert!(convs[0].tags.contains(&"scheduled".to_string()));
         assert!(convs[0].tags.contains(&"ops".to_string()));
 
@@ -251,10 +278,15 @@ fn phase2a_skills_multitags_and_background_scheduler_wake_real_harness_runner() 
             .store
             .get_schedule_job(&once_job.id)
             .expect("get once job after run");
-        assert!(!after_once.enabled, "Once trigger must auto-disable after firing");
+        assert!(
+            !after_once.enabled,
+            "Once trigger must auto-disable after firing"
+        );
         assert!(after_once.next_run_at.is_none());
 
-        gateway.await.expect("serve automatic, manual and once-only jobs");
+        gateway
+            .await
+            .expect("serve automatic, manual and once-only jobs");
         assert_eq!(requests.lock().expect("captured requests").len(), 3);
     });
 }
@@ -381,11 +413,15 @@ fn scheduled_job_timeout_stops_execution_marks_timed_out_and_emits_single_termin
 async fn run_job_now(ctx: &app::AppContext, retries: u32) -> ScheduleRunRecord {
     let sink: Arc<dyn kernel::EventSink> = Arc::new(|_ev: RunEvent| {});
     let mut cfg: GlobalConfig = serde_json::from_value(
-        ctx.dispatch(Command::GetConfig, Arc::clone(&sink)).await.expect("get config"),
+        ctx.dispatch(Command::GetConfig, Arc::clone(&sink))
+            .await
+            .expect("get config"),
     )
     .expect("parse config");
     cfg.max_self_heal_retries = retries;
-    ctx.dispatch(Command::SaveConfig { config: cfg }, Arc::clone(&sink)).await.expect("save config");
+    ctx.dispatch(Command::SaveConfig { config: cfg }, Arc::clone(&sink))
+        .await
+        .expect("save config");
     let job = ctx
         .store
         .save_schedule_job(&ScheduleJob {
@@ -419,18 +455,30 @@ async fn run_job_now(ctx: &app::AppContext, retries: u32) -> ScheduleRunRecord {
 async fn reject(listener: &TcpListener, status_and_headers: &str) {
     let (mut socket, _request) = responses::accept(listener).await;
     socket
-        .write_all(format!("HTTP/1.1 {status_and_headers}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes())
+        .write_all(
+            format!(
+                "HTTP/1.1 {status_and_headers}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            )
+            .as_bytes(),
+        )
         .await
         .expect("real gateway rejection");
 }
 
 #[test]
 fn scheduled_job_honours_a_real_retry_after_header_then_completes() {
-    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("tokio runtime");
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
     rt.block_on(async {
         let dir = tempdir().expect("tempdir");
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("listen");
-        let ctx = support::context(dir.path(), listener.local_addr().expect("address"), "temporary-test-value");
+        let ctx = support::context(
+            dir.path(),
+            listener.local_addr().expect("address"),
+            "temporary-test-value",
+        );
         let gateway = tokio::spawn(async move {
             reject(&listener, "429 Too Many Requests\r\nRetry-After: 2").await;
             let ok = responses::streamed("resp_after_wait", "", &["Report summarized."], None);
@@ -442,19 +490,37 @@ fn scheduled_job_honours_a_real_retry_after_header_then_completes() {
         gateway.await.expect("429 then success");
         assert_eq!(rec.status, "completed", "{rec:?}");
         assert!(rec.summary.contains("Report summarized."), "{rec:?}");
-        assert!(elapsed >= Duration::from_secs(2), "the server's 2s Retry-After must be waited out, took {elapsed:?}");
-        let trace = ctx.store.list_run_trace(rec.run_id.as_deref(), None, 100).expect("retry trace");
-        assert!(trace.iter().any(|e| e.event == "attempt_retry" && e.summary.contains("2000ms")), "{trace:?}");
+        assert!(
+            elapsed >= Duration::from_secs(2),
+            "the server's 2s Retry-After must be waited out, took {elapsed:?}"
+        );
+        let trace = ctx
+            .store
+            .list_run_trace(rec.run_id.as_deref(), None, 100)
+            .expect("retry trace");
+        assert!(
+            trace
+                .iter()
+                .any(|e| e.event == "attempt_retry" && e.summary.contains("2000ms")),
+            "{trace:?}"
+        );
     });
 }
 
 #[test]
 fn scheduled_job_retries_a_transient_failure_but_not_a_rejected_credential() {
-    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("tokio runtime");
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
     rt.block_on(async {
         let dir = tempdir().expect("tempdir");
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("listen");
-        let ctx = support::context(dir.path(), listener.local_addr().expect("address"), "temporary-test-value");
+        let ctx = support::context(
+            dir.path(),
+            listener.local_addr().expect("address"),
+            "temporary-test-value",
+        );
         let gateway = tokio::spawn(async move {
             reject(&listener, "503 Service Unavailable").await;
             let ok = responses::streamed("resp_second_run", "", &["Second run finished."], None);
@@ -463,13 +529,18 @@ fn scheduled_job_retries_a_transient_failure_but_not_a_rejected_credential() {
         });
         let rec = run_job_now(&ctx, 0).await;
         let listener = gateway.await.expect("503 then success");
-        assert_eq!(rec.status, "completed", "a transient failure earns one whole-run retry: {rec:?}");
+        assert_eq!(
+            rec.status, "completed",
+            "a transient failure earns one whole-run retry: {rec:?}"
+        );
         assert!(rec.summary.contains("Second run finished."), "{rec:?}");
 
         let gateway = tokio::spawn(async move {
             reject(&listener, "401 Unauthorized").await;
             assert!(
-                tokio::time::timeout(Duration::from_millis(800), listener.accept()).await.is_err(),
+                tokio::time::timeout(Duration::from_millis(800), listener.accept())
+                    .await
+                    .is_err(),
                 "a rejected credential must not be retried"
             );
         });
@@ -484,35 +555,83 @@ fn scheduled_job_retries_a_transient_failure_but_not_a_rejected_credential() {
 /// It gets a failed record in the job's history instead of returning before any record is written.
 #[test]
 fn a_scheduled_run_that_cannot_read_its_conversation_records_a_failed_run() {
-    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("tokio runtime");
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
     rt.block_on(async {
         let dir = tempdir().expect("tempdir");
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("listen");
-        let ctx = support::context(dir.path(), listener.local_addr().expect("address"), "temporary-test-value");
+        let ctx = support::context(
+            dir.path(),
+            listener.local_addr().expect("address"),
+            "temporary-test-value",
+        );
         let sink: Arc<dyn kernel::EventSink> = Arc::new(|_ev: RunEvent| {});
-        let conversation = ctx.store.create_conversation(Some("Nightly".into()), None, None).expect("conversation");
-        let job = ctx.store.save_schedule_job(&ScheduleJob {
-            id: String::new(), name: "Nightly".into(), prompt: "Summarize.".into(), skill_id: None, role_id: None,
-            conversation_id: Some(conversation.id), model: None, timeout_secs: Some(5),
-            trigger: ScheduleTrigger::Interval { secs: 3600 }, enabled: true, tags: Vec::new(),
-            next_run_at: None, last_run_at: None, last_status: None, run_count: 0, updated_at: String::new(),
-        }).expect("save job");
+        let conversation = ctx
+            .store
+            .create_conversation(Some("Nightly".into()), None, None)
+            .expect("conversation");
+        let job = ctx
+            .store
+            .save_schedule_job(&ScheduleJob {
+                id: String::new(),
+                name: "Nightly".into(),
+                prompt: "Summarize.".into(),
+                skill_id: None,
+                role_id: None,
+                conversation_id: Some(conversation.id),
+                model: None,
+                timeout_secs: Some(5),
+                trigger: ScheduleTrigger::Interval { secs: 3600 },
+                enabled: true,
+                tags: Vec::new(),
+                next_run_at: None,
+                last_run_at: None,
+                last_status: None,
+                run_count: 0,
+                updated_at: String::new(),
+            })
+            .expect("save job");
 
         // The conversation store fails: the job's conversation can be neither read nor created.
-        let db = rusqlite::Connection::open(dir.path().join("app.db")).expect("open the real database");
-        db.execute_batch("ALTER TABLE conversations RENAME TO conversations_unavailable;").expect("make conversations unreadable");
-        let err = ctx.dispatch(Command::RunScheduleJobNow { job_id: job.id.clone() }, Arc::clone(&sink)).await
+        let db =
+            rusqlite::Connection::open(dir.path().join("app.db")).expect("open the real database");
+        db.execute_batch("ALTER TABLE conversations RENAME TO conversations_unavailable;")
+            .expect("make conversations unreadable");
+        let err = ctx
+            .dispatch(
+                Command::RunScheduleJobNow {
+                    job_id: job.id.clone(),
+                },
+                Arc::clone(&sink),
+            )
+            .await
             .expect_err("the run cannot start");
-        db.execute_batch("ALTER TABLE conversations_unavailable RENAME TO conversations;").expect("restore conversations");
+        db.execute_batch("ALTER TABLE conversations_unavailable RENAME TO conversations;")
+            .expect("restore conversations");
 
-        let runs = ctx.store.list_schedule_runs(Some(&job.id), 10).expect("runs");
+        let runs = ctx
+            .store
+            .list_schedule_runs(Some(&job.id), 10)
+            .expect("runs");
         assert_eq!(runs.len(), 1, "{runs:?}");
-        assert_eq!((runs[0].status.as_str(), runs[0].run_id.as_deref()), ("failed", None), "{runs:?}");
+        assert_eq!(
+            (runs[0].status.as_str(), runs[0].run_id.as_deref()),
+            ("failed", None),
+            "{runs:?}"
+        );
         assert_eq!(runs[0].error_code.as_deref(), Some(err.code()), "{runs:?}");
         assert!(runs[0].finished_at.is_some(), "{runs:?}");
         let saved = ctx.store.get_schedule_job(&job.id).expect("job");
-        assert_eq!((saved.last_status.as_deref(), saved.run_count), (Some("failed"), 1));
-        assert!(saved.next_run_at.is_some(), "the job moves on to its next trigger");
+        assert_eq!(
+            (saved.last_status.as_deref(), saved.run_count),
+            (Some("failed"), 1)
+        );
+        assert!(
+            saved.next_run_at.is_some(),
+            "the job moves on to its next trigger"
+        );
     });
 }
 
@@ -520,40 +639,102 @@ fn a_scheduled_run_that_cannot_read_its_conversation_records_a_failed_run() {
 /// store cannot read is a store error: the run fails visibly and no replacement conversation is made.
 #[test]
 fn a_scheduled_run_whose_conversation_read_fails_does_not_create_a_new_conversation() {
-    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("tokio runtime");
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
     rt.block_on(async {
         let dir = tempdir().expect("tempdir");
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("listen");
-        let ctx = support::context(dir.path(), listener.local_addr().expect("address"), "temporary-test-value");
+        let ctx = support::context(
+            dir.path(),
+            listener.local_addr().expect("address"),
+            "temporary-test-value",
+        );
         let sink: Arc<dyn kernel::EventSink> = Arc::new(|_ev: RunEvent| {});
-        let conversation = ctx.store.create_conversation(Some("Nightly".into()), None, None).expect("conversation");
-        let job = ctx.store.save_schedule_job(&ScheduleJob {
-            id: String::new(), name: "Nightly".into(), prompt: "Summarize.".into(), skill_id: None, role_id: None,
-            conversation_id: Some(conversation.id.clone()), model: None, timeout_secs: Some(5),
-            trigger: ScheduleTrigger::Interval { secs: 3600 }, enabled: true, tags: Vec::new(),
-            next_run_at: None, last_run_at: None, last_status: None, run_count: 0, updated_at: String::new(),
-        }).expect("save job");
+        let conversation = ctx
+            .store
+            .create_conversation(Some("Nightly".into()), None, None)
+            .expect("conversation");
+        let job = ctx
+            .store
+            .save_schedule_job(&ScheduleJob {
+                id: String::new(),
+                name: "Nightly".into(),
+                prompt: "Summarize.".into(),
+                skill_id: None,
+                role_id: None,
+                conversation_id: Some(conversation.id.clone()),
+                model: None,
+                timeout_secs: Some(5),
+                trigger: ScheduleTrigger::Interval { secs: 3600 },
+                enabled: true,
+                tags: Vec::new(),
+                next_run_at: None,
+                last_run_at: None,
+                last_status: None,
+                run_count: 0,
+                updated_at: String::new(),
+            })
+            .expect("save job");
 
         // The row exists but its title column holds a blob, so reading it fails with a type error.
-        let db = rusqlite::Connection::open(dir.path().join("app.db")).expect("open the real database");
-        db.execute("UPDATE conversations SET title = X'00FF' WHERE id = ?1", [&conversation.id]).expect("corrupt the title");
-        let read = ctx.store.get_conversation(&conversation.id).expect_err("the corrupted row cannot be read");
-        assert_ne!(read.code(), "STO-404", "the read must fail with a store error, not NotFound: {read}");
+        let db =
+            rusqlite::Connection::open(dir.path().join("app.db")).expect("open the real database");
+        db.execute(
+            "UPDATE conversations SET title = X'00FF' WHERE id = ?1",
+            [&conversation.id],
+        )
+        .expect("corrupt the title");
+        let read = ctx
+            .store
+            .get_conversation(&conversation.id)
+            .expect_err("the corrupted row cannot be read");
+        assert_ne!(
+            read.code(),
+            "STO-404",
+            "the read must fail with a store error, not NotFound: {read}"
+        );
 
-        let err = ctx.dispatch(Command::RunScheduleJobNow { job_id: job.id.clone() }, Arc::clone(&sink)).await
+        let err = ctx
+            .dispatch(
+                Command::RunScheduleJobNow {
+                    job_id: job.id.clone(),
+                },
+                Arc::clone(&sink),
+            )
+            .await
             .expect_err("the run must fail instead of starting in a new conversation");
         assert_eq!(err.code(), read.code(), "{err}");
-        let count: i64 = db.query_row("SELECT COUNT(*) FROM conversations", [], |r| r.get(0)).expect("count");
+        let count: i64 = db
+            .query_row("SELECT COUNT(*) FROM conversations", [], |r| r.get(0))
+            .expect("count");
         assert_eq!(count, 1, "no replacement conversation may be created");
 
-        let runs = ctx.store.list_schedule_runs(Some(&job.id), 10).expect("runs");
+        let runs = ctx
+            .store
+            .list_schedule_runs(Some(&job.id), 10)
+            .expect("runs");
         assert_eq!(runs.len(), 1, "{runs:?}");
-        assert_eq!((runs[0].status.as_str(), runs[0].run_id.as_deref()), ("failed", None), "{runs:?}");
+        assert_eq!(
+            (runs[0].status.as_str(), runs[0].run_id.as_deref()),
+            ("failed", None),
+            "{runs:?}"
+        );
         assert_eq!(runs[0].error_code.as_deref(), Some(err.code()), "{runs:?}");
         let saved = ctx.store.get_schedule_job(&job.id).expect("job");
-        assert_eq!(saved.conversation_id.as_deref(), Some(conversation.id.as_str()));
-        assert_eq!((saved.last_status.as_deref(), saved.run_count), (Some("failed"), 1));
-        assert!(saved.next_run_at.is_some(), "the job moves on to its next trigger");
+        assert_eq!(
+            saved.conversation_id.as_deref(),
+            Some(conversation.id.as_str())
+        );
+        assert_eq!(
+            (saved.last_status.as_deref(), saved.run_count),
+            (Some("failed"), 1)
+        );
+        assert!(
+            saved.next_run_at.is_some(),
+            "the job moves on to its next trigger"
+        );
     });
 }
 
@@ -561,22 +742,53 @@ fn a_scheduled_run_whose_conversation_read_fails_does_not_create_a_new_conversat
 /// new conversation and completes normally; only non-NotFound store errors fail the run.
 #[test]
 fn a_scheduled_run_whose_conversation_was_deleted_runs_in_a_new_conversation() {
-    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("tokio runtime");
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
     rt.block_on(async {
         let dir = tempdir().expect("tempdir");
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("listen");
-        let ctx = support::context(dir.path(), listener.local_addr().expect("address"), "temporary-test-value");
+        let ctx = support::context(
+            dir.path(),
+            listener.local_addr().expect("address"),
+            "temporary-test-value",
+        );
         let sink: Arc<dyn kernel::EventSink> = Arc::new(|_ev: RunEvent| {});
-        let conversation = ctx.store.create_conversation(Some("Nightly".into()), None, None).expect("conversation");
-        let job = ctx.store.save_schedule_job(&ScheduleJob {
-            id: String::new(), name: "Nightly".into(), prompt: "Summarize.".into(), skill_id: None, role_id: None,
-            conversation_id: Some(conversation.id.clone()), model: None, timeout_secs: Some(30),
-            trigger: ScheduleTrigger::Interval { secs: 3600 }, enabled: true, tags: Vec::new(),
-            next_run_at: None, last_run_at: None, last_status: None, run_count: 0, updated_at: String::new(),
-        }).expect("save job");
+        let conversation = ctx
+            .store
+            .create_conversation(Some("Nightly".into()), None, None)
+            .expect("conversation");
+        let job = ctx
+            .store
+            .save_schedule_job(&ScheduleJob {
+                id: String::new(),
+                name: "Nightly".into(),
+                prompt: "Summarize.".into(),
+                skill_id: None,
+                role_id: None,
+                conversation_id: Some(conversation.id.clone()),
+                model: None,
+                timeout_secs: Some(30),
+                trigger: ScheduleTrigger::Interval { secs: 3600 },
+                enabled: true,
+                tags: Vec::new(),
+                next_run_at: None,
+                last_run_at: None,
+                last_status: None,
+                run_count: 0,
+                updated_at: String::new(),
+            })
+            .expect("save job");
 
-        assert!(ctx.store.delete_conversation(&conversation.id).expect("delete the conversation"));
-        let read = ctx.store.get_conversation(&conversation.id).expect_err("the conversation is gone");
+        assert!(ctx
+            .store
+            .delete_conversation(&conversation.id)
+            .expect("delete the conversation"));
+        let read = ctx
+            .store
+            .get_conversation(&conversation.id)
+            .expect_err("the conversation is gone");
         assert_eq!(read.code(), "STO-404", "{read}");
 
         let gateway = tokio::spawn(async move {
@@ -584,18 +796,33 @@ fn a_scheduled_run_whose_conversation_was_deleted_runs_in_a_new_conversation() {
             responses::serve(&listener, "200 OK", "text/event-stream", &ok).await;
         });
         let rec: ScheduleRunRecord = serde_json::from_value(
-            ctx.dispatch(Command::RunScheduleJobNow { job_id: job.id.clone() }, Arc::clone(&sink)).await
-                .expect("the run starts in a new conversation"),
-        ).expect("parse run record");
+            ctx.dispatch(
+                Command::RunScheduleJobNow {
+                    job_id: job.id.clone(),
+                },
+                Arc::clone(&sink),
+            )
+            .await
+            .expect("the run starts in a new conversation"),
+        )
+        .expect("parse run record");
         gateway.await.expect("one Responses request");
         assert_eq!(rec.status, "completed", "{rec:?}");
         assert!(rec.summary.contains("Nightly summary."), "{rec:?}");
 
-        let conversations: Vec<Conversation> = ctx.store.list_conversations(None).expect("conversations");
-        assert_eq!(conversations.len(), 1, "exactly one replacement conversation: {conversations:?}");
+        let conversations: Vec<Conversation> =
+            ctx.store.list_conversations(None).expect("conversations");
+        assert_eq!(
+            conversations.len(),
+            1,
+            "exactly one replacement conversation: {conversations:?}"
+        );
         assert_ne!(conversations[0].id, conversation.id);
         assert_eq!(conversations[0].title, "[Scheduled] Nightly");
         let saved = ctx.store.get_schedule_job(&job.id).expect("job");
-        assert_eq!((saved.last_status.as_deref(), saved.run_count), (Some("completed"), 1));
+        assert_eq!(
+            (saved.last_status.as_deref(), saved.run_count),
+            (Some("completed"), 1)
+        );
     });
 }

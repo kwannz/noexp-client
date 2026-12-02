@@ -1,6 +1,6 @@
+use crate::DbResultExt;
 use kernel::AppResult;
 use rusqlite::Transaction;
-use crate::DbResultExt;
 
 /// SSH-01-UI: the SSH server each conversation works on (NULL = local). Deleting the server
 /// makes its conversations local again.

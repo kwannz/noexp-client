@@ -1,11 +1,12 @@
 //! SSH host, trust, forward and command handlers (`crates/app/src/dispatch_ssh.rs`).
 
-use core::tools::ssh_manager::SshExecResult;
 use core::guard::require_ssh_command_mode;
+use core::tools::ssh_manager::SshExecResult;
 use core::{assess_ssh_command, request_trust_host_and_persist, AskOutcome, HostKeyChallenge};
 use kernel::{
-    AppError, AppResult, BackgroundTaskStatus, Conversation, ErrorClass, EventSink, RunEvent, SshConfigAlias, SshExecRequest,
-    SshHostConfig, SshHostSummary, DEFAULT_STORED_OUTPUT_INLINE_CHARS,
+    AppError, AppResult, BackgroundTaskStatus, Conversation, ErrorClass, EventSink, RunEvent,
+    SshConfigAlias, SshExecRequest, SshHostConfig, SshHostSummary,
+    DEFAULT_STORED_OUTPUT_INLINE_CHARS,
 };
 
 use crate::wiring::AppContext;
@@ -74,11 +75,16 @@ impl AppContext {
     }
 
     /// Stores which saved SSH server the conversation works on (`None` = local).
-    pub async fn bind_conversation_ssh(&self, conversation_id: &str, profile_id: Option<&str>) -> AppResult<Conversation> {
+    pub async fn bind_conversation_ssh(
+        &self,
+        conversation_id: &str,
+        profile_id: Option<&str>,
+    ) -> AppResult<Conversation> {
         if let Some(id) = profile_id {
             self.ssh.get_profile(id).await?;
         }
-        self.store.set_conversation_ssh_profile(conversation_id, profile_id)
+        self.store
+            .set_conversation_ssh_profile(conversation_id, profile_id)
     }
 
     /// Shows the scanned SSH host fingerprint through `AskGate(AskKind::TrustHost)` and runs
@@ -152,8 +158,12 @@ impl AppContext {
                         known_hosts_line: challenge.known_hosts_line.clone(),
                     };
                     match refusal {
-                        HostKeyRefusal::Unknown => drivers::ssh::append_trusted_host_key(&known_hosts_path, &entry),
-                        HostKeyRefusal::Changed => drivers::ssh::replace_trusted_host_key(&known_hosts_path, &entry),
+                        HostKeyRefusal::Unknown => {
+                            drivers::ssh::append_trusted_host_key(&known_hosts_path, &entry)
+                        }
+                        HostKeyRefusal::Changed => {
+                            drivers::ssh::replace_trusted_host_key(&known_hosts_path, &entry)
+                        }
                     }
                 },
             )
@@ -185,7 +195,10 @@ impl AppContext {
             Err(err) => match host_key_refusal(&err) {
                 Some(refusal) => {
                     let profile = self.ssh.get_profile(profile_id).await?;
-                    match self.confirm_ssh_host_key(&profile.alias, "", refusal, sink).await {
+                    match self
+                        .confirm_ssh_host_key(&profile.alias, "", refusal, sink)
+                        .await
+                    {
                         Ok(true) => self.ssh.connect_profile(profile_id, read_only_mode).await,
                         Ok(false) => Err(AppError::Cancelled(
                             "SSH host key verification cancelled".to_string(),
@@ -262,18 +275,34 @@ impl AppContext {
             None => String::new(),
         };
         // The conversation's permission mode applies on a server as it does locally.
-        let mode = match req.conversation_id.as_deref().filter(|id| !id.trim().is_empty()) {
+        let mode = match req
+            .conversation_id
+            .as_deref()
+            .filter(|id| !id.trim().is_empty())
+        {
             Some(id) => self.store.get_conversation(id)?.permission_mode,
             None => self.store.get_config()?.default_permission_mode,
         };
         require_ssh_command_mode(mode, &req.command)?;
-        let exec_id = match req.exec_id.as_deref().map(str::trim).filter(|id| !id.is_empty()) {
+        let exec_id = match req
+            .exec_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+        {
             Some(id) => id.to_string(),
             None => format!("ssh-{}", uuid::Uuid::new_v4().simple()),
         };
         let task_id = remote_terminal_task_id(&exec_id);
-        if self.background_tracker.list_tasks().iter().any(|task| task.task_id == task_id && task.cancellable) {
-            return Err(AppError::InvalidInput(format!("Terminal command {exec_id} is already running")));
+        if self
+            .background_tracker
+            .list_tasks()
+            .iter()
+            .any(|task| task.task_id == task_id && task.cancellable)
+        {
+            return Err(AppError::InvalidInput(format!(
+                "Terminal command {exec_id} is already running"
+            )));
         }
 
         let finding = assess_ssh_command(&profile.alias, &req.command, profile.read_only_mode);
@@ -291,12 +320,23 @@ impl AppContext {
         );
         if let Some(finding) = finding {
             self.background_tracker.update_task(
-                &ssh_task_id, None, None, Some(Some("awaiting_approval".to_string())),
-                Some(format!("Waiting for approval to run on {}", profile.alias)), None, sink,
+                &ssh_task_id,
+                None,
+                None,
+                Some(Some("awaiting_approval".to_string())),
+                Some(format!("Waiting for approval to run on {}", profile.alias)),
+                None,
+                sink,
             );
             let approval = finding.into_approval_request(conv_id.clone(), None);
-            let refused = match self.approval_gate.ask_and_wait(None, approval, Some(&mut cancel_rx), sink).await {
-                AskOutcome::Approved { .. } if *cancel_rx.borrow() => Some(stopped_before_running()),
+            let refused = match self
+                .approval_gate
+                .ask_and_wait(None, approval, Some(&mut cancel_rx), sink)
+                .await
+            {
+                AskOutcome::Approved { .. } if *cancel_rx.borrow() => {
+                    Some(stopped_before_running())
+                }
                 AskOutcome::Approved { .. } => None,
                 AskOutcome::Denied { error, .. } => Some(error),
                 AskOutcome::Cancelled => Some(stopped_before_running()),
@@ -307,8 +347,13 @@ impl AppContext {
                     // Nothing reached the host, so the task is plainly cancelled (not "may still run").
                     Err(AppError::Cancelled(msg)) => {
                         self.background_tracker.update_task(
-                            &ssh_task_id, Some(BackgroundTaskStatus::Cancelled), None,
-                            Some(Some("cancelled".to_string())), Some(msg.clone()), None, sink,
+                            &ssh_task_id,
+                            Some(BackgroundTaskStatus::Cancelled),
+                            None,
+                            Some(Some("cancelled".to_string())),
+                            Some(msg.clone()),
+                            None,
+                            sink,
                         );
                     }
                     _ => self.track_ssh_finish(&ssh_task_id, &result, sink),
@@ -316,8 +361,13 @@ impl AppContext {
                 return result;
             }
             self.background_tracker.update_task(
-                &ssh_task_id, None, None, Some(Some("running".to_string())),
-                Some(format!("Executing on {}", profile.alias)), None, sink,
+                &ssh_task_id,
+                None,
+                None,
+                Some(Some("running".to_string())),
+                Some(format!("Executing on {}", profile.alias)),
+                None,
+                sink,
             );
         }
 

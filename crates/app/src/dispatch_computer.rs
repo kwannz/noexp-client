@@ -7,8 +7,9 @@
 use std::sync::Arc;
 
 use core::tools::{
-    capture_authorized_screenshot, execute_guarded_computer_action, list_permitted_computer_windows,
-    snapshot_authorized_window, verify_computer_target_privacy, ComputerCallContext,
+    capture_authorized_screenshot, execute_guarded_computer_action,
+    list_permitted_computer_windows, snapshot_authorized_window, verify_computer_target_privacy,
+    ComputerCallContext,
 };
 use kernel::{
     AppError, AppResult, ComputerActionRequest, ComputerActionResult, ComputerDriver,
@@ -29,17 +30,23 @@ fn cancelled<T>(outcome: Result<T, Option<String>>) -> AppResult<T> {
 
 impl AppContext {
     fn desktop_driver(&self) -> AppResult<&dyn ComputerDriver> {
-        self.runner.computer_driver().ok_or_else(|| AppError::coded(
-            "CMP-044", kernel::ErrorClass::UserFixable,
-            "Native computer control is only available in the desktop app",
-        ))
+        self.runner.computer_driver().ok_or_else(|| {
+            AppError::coded(
+                "CMP-044",
+                kernel::ErrorClass::UserFixable,
+                "Native computer control is only available in the desktop app",
+            )
+        })
     }
 
     /// The approval scope and mode for a desktop IPC call: a named conversation brings its own
     /// permission mode; the desktop panel itself is not a conversation and has no Plan mode.
     fn computer_scope(&self, conversation_id: Option<&str>) -> AppResult<(String, PermissionMode)> {
         match conversation_id.map(str::trim).filter(|s| !s.is_empty()) {
-            Some(id) => Ok((id.to_string(), self.store.get_conversation(id)?.permission_mode)),
+            Some(id) => Ok((
+                id.to_string(),
+                self.store.get_conversation(id)?.permission_mode,
+            )),
             None => Ok((DESKTOP_SCOPE.to_string(), PermissionMode::Collaborate)),
         }
     }

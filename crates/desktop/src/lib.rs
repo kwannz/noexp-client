@@ -1,28 +1,27 @@
 pub mod bridge;
+pub mod bridge_computer;
+pub mod bridge_computer_stop;
+pub mod bridge_files;
 pub mod bridge_monitor;
 pub mod bridge_queue;
 pub mod bridge_schedules;
 pub mod bridge_tasks;
-pub mod bridge_computer;
-pub mod bridge_computer_stop;
-pub mod bridge_files;
 mod bridge_workspace;
-pub mod preview;
 mod desktop_update;
+pub mod preview;
 
 use tauri::Manager;
 
-use app::{
-    init_logging, DesktopProfile, SecretBackendMode,
-    DEFAULT_SCHEDULER_POLL_SECS,
-};
+use app::{init_logging, DesktopProfile, SecretBackendMode, DEFAULT_SCHEDULER_POLL_SECS};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let override_dir = std::env::var_os("NOEXP_DATA_DIR");
     let mut shell = tauri::generate_context!();
     if override_dir.is_some() {
-        for window in &mut shell.config_mut().app.windows { window.incognito = true; }
+        for window in &mut shell.config_mut().app.windows {
+            window.incognito = true;
+        }
     }
     let mut builder = tauri::Builder::default();
     if let Some(key) = desktop_update::public_key() {
@@ -35,8 +34,11 @@ pub fn run() {
         })
         .setup(move |app_handle| {
             let profile = DesktopProfile::resolve(override_dir, || {
-                app_handle.path().app_data_dir().map_err(|err|
-                    kernel::AppError::Storage(format!("Cannot resolve desktop data directory: {err}")))
+                app_handle.path().app_data_dir().map_err(|err| {
+                    kernel::AppError::Storage(format!(
+                        "Cannot resolve desktop data directory: {err}"
+                    ))
+                })
             })?;
             init_logging(profile.root())?;
             let (instance_lock, ctx) = profile.open(SecretBackendMode::from_entrypoint_env)?;

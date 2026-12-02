@@ -159,10 +159,7 @@ pub fn update_plan_step_schema() -> Value {
 /// Returns plan lifecycle `ToolSpec` declarations gated strictly by `PermissionMode` and `WorkflowStage`:
 /// - `submit_plan`: ONLY in `PermissionMode::Plan`.
 /// - `update_plan_step`: ONLY in `WorkflowStage::Execute | Verify` (and never in `Plan` mode).
-pub fn plan_tool_specs(
-    mode: PermissionMode,
-    workflow: Option<&WorkflowState>,
-) -> Vec<ToolSpec> {
+pub fn plan_tool_specs(mode: PermissionMode, workflow: Option<&WorkflowState>) -> Vec<ToolSpec> {
     let mut specs = Vec::new();
     if mode == PermissionMode::Plan {
         specs.push(ToolSpec {
@@ -184,11 +181,20 @@ pub fn plan_tool_specs(
 
 fn format_submitted_plan_markdown(state: &WorkflowState) -> String {
     let mut lines = Vec::new();
-    lines.push(format!("### Plan Submitted for Approval\n\n**Goal:** {}", state.summary));
+    lines.push(format!(
+        "### Plan Submitted for Approval\n\n**Goal:** {}",
+        state.summary
+    ));
     if !state.steps.is_empty() {
         lines.push("\n**Steps:**".to_string());
         for (idx, step) in state.steps.iter().enumerate() {
-            let mut item = format!("{}. `{}` — **{}** (risk: {})", idx + 1, step.id, step.title, step.risk);
+            let mut item = format!(
+                "{}. `{}` — **{}** (risk: {})",
+                idx + 1,
+                step.id,
+                step.title,
+                step.risk
+            );
             if !step.detail.trim().is_empty() {
                 item.push_str(&format!("\n   - {}", step.detail.trim()));
             }
@@ -229,7 +235,9 @@ pub(crate) fn execute_plan_tool(
         UPDATE_PLAN_STEP_TOOL_NAME => {
             execute_update_plan_step(raw_arguments, store, conversation_id, sink)
         }
-        other => Err(AppError::InvalidInput(format!("Unknown plan tool '{other}'"))),
+        other => Err(AppError::InvalidInput(format!(
+            "Unknown plan tool '{other}'"
+        ))),
     }
 }
 
@@ -252,7 +260,9 @@ fn execute_submit_plan(
 
     let goal = args.goal.trim();
     if goal.is_empty() {
-        return Err(AppError::InvalidInput("submit_plan requires a non-empty 'goal'".to_string()));
+        return Err(AppError::InvalidInput(
+            "submit_plan requires a non-empty 'goal'".to_string(),
+        ));
     }
     if args.steps.is_empty() {
         return Err(AppError::InvalidInput(
@@ -323,7 +333,11 @@ fn execute_submit_plan(
 
     let existing = store.get_workflow_state(conversation_id)?;
     let (grounding_warnings, read_files, verified_commands) = match existing {
-        Some(prev) => (prev.grounding_warnings, prev.read_files, prev.verified_commands),
+        Some(prev) => (
+            prev.grounding_warnings,
+            prev.read_files,
+            prev.verified_commands,
+        ),
         None => (Vec::new(), Vec::new(), Vec::new()),
     };
 
@@ -367,8 +381,9 @@ fn execute_update_plan_step(
     conversation_id: &str,
     sink: &dyn EventSink,
 ) -> AppResult<ToolExecOutcome> {
-    let args: UpdatePlanStepArgs = serde_json::from_str(raw_arguments)
-        .map_err(|err| AppError::InvalidInput(format!("Invalid update_plan_step arguments: {err}")))?;
+    let args: UpdatePlanStepArgs = serde_json::from_str(raw_arguments).map_err(|err| {
+        AppError::InvalidInput(format!("Invalid update_plan_step arguments: {err}"))
+    })?;
     let step_id = args.id.trim();
     if step_id.is_empty() {
         return Err(AppError::InvalidInput(
@@ -376,7 +391,10 @@ fn execute_update_plan_step(
         ));
     }
     let status = args.status.trim().to_ascii_lowercase();
-    if !matches!(status.as_str(), "pending" | "in_progress" | "done" | "blocked") {
+    if !matches!(
+        status.as_str(),
+        "pending" | "in_progress" | "done" | "blocked"
+    ) {
         return Err(AppError::InvalidInput(format!(
             "Invalid status '{}' for update_plan_step; expected pending, in_progress, done, or blocked",
             args.status
@@ -547,9 +565,15 @@ mod tests {
         let mut wf_exec = wf;
         wf_exec.stage = WorkflowStage::Execute;
         store.save_workflow_state(&wf_exec).expect("save exec");
-        let ev_err = execute_plan_tool(UPDATE_PLAN_STEP_TOOL_NAME, &done_no_ev, &store, &conv.id, &sink)
-            .err()
-            .expect("done without evidence must fail");
+        let ev_err = execute_plan_tool(
+            UPDATE_PLAN_STEP_TOOL_NAME,
+            &done_no_ev,
+            &store,
+            &conv.id,
+            &sink,
+        )
+        .err()
+        .expect("done without evidence must fail");
         assert_eq!(ev_err.code(), "WFL-022");
 
         // Done WITH evidence succeeds & persists evidence
@@ -562,12 +586,21 @@ mod tests {
             "evidence": evidence
         })
         .to_string();
-        let ok = execute_plan_tool(UPDATE_PLAN_STEP_TOOL_NAME, &done_with_ev, &store, &conv.id, &sink)
-            .expect("done with evidence succeeds");
+        let ok = execute_plan_tool(
+            UPDATE_PLAN_STEP_TOOL_NAME,
+            &done_with_ev,
+            &store,
+            &conv.id,
+            &sink,
+        )
+        .expect("done with evidence succeeds");
         assert!(matches!(ok, ToolExecOutcome::Output(_)));
         drop(store);
-        let reopened = store::SqliteStore::open_with_secret_mode(dir.path().join("core.db"), store::SecretBackendMode::File)
-            .expect("reopen plan database");
+        let reopened = store::SqliteStore::open_with_secret_mode(
+            dir.path().join("core.db"),
+            store::SecretBackendMode::File,
+        )
+        .expect("reopen plan database");
         let wf_after = reopened
             .get_workflow_state(&conv.id)
             .expect("get wf after")

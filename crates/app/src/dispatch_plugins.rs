@@ -1,11 +1,7 @@
 //! MCP Plugins and `diagnose` self-check command handlers (`crates/app/src/dispatch_plugins.rs`).
 
-use drivers::plugin_host::{
-    stamp_manifest_hashes, verify_manifest_integrity, IntegrityCheck,
-};
-use kernel::{
-    AppError, AppResult, ErrorClass, PluginManifest, PluginRecord, PluginStatus,
-};
+use drivers::plugin_host::{stamp_manifest_hashes, verify_manifest_integrity, IntegrityCheck};
+use kernel::{AppError, AppResult, ErrorClass, PluginManifest, PluginRecord, PluginStatus};
 
 use crate::diagnose::{run_all_health_probes, DiagnoseReport};
 use crate::wiring::AppContext;
@@ -16,8 +12,9 @@ impl AppContext {
     pub fn list_plugins(&self) -> AppResult<Vec<PluginRecord>> {
         let mut records = self.store.list_plugins()?;
         for record in &mut records {
-            if let Some(defect_reason) =
-                self.mcp_plugin_host.defect_disabled_reason(&record.manifest.id)
+            if let Some(defect_reason) = self
+                .mcp_plugin_host
+                .defect_disabled_reason(&record.manifest.id)
             {
                 if record.status == PluginStatus::Enabled {
                     record.status = PluginStatus::Disabled;
@@ -60,7 +57,8 @@ impl AppContext {
                     let host = std::sync::Arc::clone(&self.mcp_plugin_host);
                     let id = record.manifest.id.clone();
                     handle.spawn(async move {
-                        if let Err(err) = kernel::PluginHost::stop_plugin(host.as_ref(), &id).await {
+                        if let Err(err) = kernel::PluginHost::stop_plugin(host.as_ref(), &id).await
+                        {
                             tracing::warn!(
                                 module = "PLG",
                                 code = %err.code(),
@@ -76,7 +74,10 @@ impl AppContext {
         Ok(records)
     }
 
-    pub fn register_plugin_manifest(&self, mut manifest: PluginManifest) -> AppResult<PluginRecord> {
+    pub fn register_plugin_manifest(
+        &self,
+        mut manifest: PluginManifest,
+    ) -> AppResult<PluginRecord> {
         if manifest.id.trim().is_empty() || manifest.command.trim().is_empty() {
             return Err(AppError::InvalidInput(
                 "Plugin manifest requires non-empty id and command".to_string(),

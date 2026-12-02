@@ -4,8 +4,8 @@ use serde_json::Value;
 use tauri::{AppHandle, State};
 
 use app::AppContext;
-use kernel::{AppResult, FeedbackStatus};
 use app::Command;
+use kernel::{AppResult, FeedbackStatus};
 
 use crate::bridge::dispatch_tauri;
 

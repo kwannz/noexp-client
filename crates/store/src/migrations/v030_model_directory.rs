@@ -11,5 +11,6 @@ pub fn apply(tx: &Transaction<'_>) -> AppResult<()> {
             model_id TEXT PRIMARY KEY NOT NULL,
             synced_at TEXT NOT NULL
         );",
-    ).db()
+    )
+    .db()
 }

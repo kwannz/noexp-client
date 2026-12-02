@@ -19,21 +19,21 @@ use std::time::Duration;
 
 use app::Command;
 use kernel::{
-    AppErrorPayload, Conversation, GlobalConfig, StoredOutput,
-    Skill, ScheduleJob, ScheduleTrigger, SkillCategory,
+    AppErrorPayload, Conversation, GlobalConfig, ScheduleJob, ScheduleTrigger, Skill,
+    SkillCategory, StoredOutput,
 };
-use store::{MonitorDashboardSnapshot, ScheduleRunRecord};
 use server::start_server_with_context;
+use store::{MonitorDashboardSnapshot, ScheduleRunRecord};
 use tempfile::tempdir;
 use tokio::net::TcpListener;
 
-#[allow(dead_code)] // each binary uses a subset of the shared fixture
-#[path = "../../../tests/support/application.rs"]
-mod support;
 #[path = "../../../tests/support/responses.rs"]
 mod responses;
 #[path = "support/commands.rs"]
 mod shell;
+#[allow(dead_code)] // each binary uses a subset of the shared fixture
+#[path = "../../../tests/support/application.rs"]
+mod support;
 use shell::post_cmd;
 
 #[tokio::test]
@@ -55,7 +55,9 @@ async fn phase2b_skill_import_cron_scheduler_specialist_delegate_verifier_e2e() 
     let store_ref = Arc::clone(&ctx.store);
     let fast_scheduler = ctx.start_scheduler(Duration::from_millis(40));
 
-    let srv = start_server_with_context(ctx, dist_dir, 0, None).await.expect("start HTTP shell");
+    let srv = start_server_with_context(ctx, dist_dir, 0, None)
+        .await
+        .expect("start HTTP shell");
     let port = srv.port();
     let (origin, cookie, csrf) = shell::open_session(port).await;
     let auth_headers = [
@@ -80,7 +82,9 @@ async fn phase2b_skill_import_cron_scheduler_specialist_delegate_verifier_e2e() 
         title: "ArXiv Citation Audit".to_string(),
         subtitle: "Verify primary experimental claims".to_string(),
         icon: "sparkles".to_string(),
-        system_prompt: "Always delegate empirical verification to research_scientist and cite ref_* IDs.".to_string(),
+        system_prompt:
+            "Always delegate empirical verification to research_scientist and cite ref_* IDs."
+                .to_string(),
         enabled_tools: vec!["fetch_ref".to_string()],
         default_model: kernel::DEFAULT_MODEL_ID.into(),
         category: SkillCategory::Research,
@@ -103,13 +107,21 @@ async fn phase2b_skill_import_cron_scheduler_specialist_delegate_verifier_e2e() 
         },
     )
     .await;
-    assert_eq!(import_resp.status, 200, "import skill failed: {}", import_resp.body);
+    assert_eq!(
+        import_resp.status, 200,
+        "import skill failed: {}",
+        import_resp.body
+    );
 
     let export_resp = post_cmd(port, &auth_headers, &Command::ExportSkills).await;
     assert_eq!(export_resp.status, 200);
     let all_skills: Vec<Skill> =
         serde_json::from_str(&export_resp.body).expect("parse exported skills");
-    assert_eq!(all_skills.len(), 9, "8 curated built-ins + 1 imported skill");
+    assert_eq!(
+        all_skills.len(),
+        9,
+        "8 curated built-ins + 1 imported skill"
+    );
     assert!(all_skills.iter().any(|s| s.id == "custom-arxiv-audit"));
 
     // 2. Verify 5-field Cron validation & next_run_at recomputation on edit
@@ -140,7 +152,10 @@ async fn phase2b_skill_import_cron_scheduler_specialist_delegate_verifier_e2e() 
         },
     )
     .await;
-    assert_eq!(bad_cron_resp.status, 400, "invalid 4-field cron must return 400");
+    assert_eq!(
+        bad_cron_resp.status, 400,
+        "invalid 4-field cron must return 400"
+    );
     let bad_err: AppErrorPayload =
         serde_json::from_str(&bad_cron_resp.body).expect("parse AppErrorPayload");
     assert_eq!(bad_err.code, "RUN-040");
@@ -173,7 +188,11 @@ async fn phase2b_skill_import_cron_scheduler_specialist_delegate_verifier_e2e() 
         },
     )
     .await;
-    assert_eq!(cron_resp.status, 200, "valid 5-field cron failed: {}", cron_resp.body);
+    assert_eq!(
+        cron_resp.status, 200,
+        "valid 5-field cron failed: {}",
+        cron_resp.body
+    );
     let mut cron_job: ScheduleJob = serde_json::from_str(&cron_resp.body).expect("parse cron job");
     let first_next = cron_job
         .next_run_at
@@ -224,31 +243,70 @@ async fn phase2b_skill_import_cron_scheduler_specialist_delegate_verifier_e2e() 
         },
     )
     .await;
-    assert_eq!(due_resp.status, 200, "save due job failed: {}", due_resp.body);
+    assert_eq!(
+        due_resp.status, 200,
+        "save due job failed: {}",
+        due_resp.body
+    );
     let due_job: ScheduleJob = serde_json::from_str(&due_resp.body).expect("parse due job");
 
     // The first actual run creates its own conversation. Seed the file observation under that
     // conversation before the response can ask a specialist to read it.
     let (first, request) = tokio::time::timeout(Duration::from_secs(5), responses::accept(&peer))
-        .await.expect("automatic scheduler calls Responses");
+        .await
+        .expect("automatic scheduler calls Responses");
     assert_eq!(request.body["model"], kernel::DEFAULT_MODEL_ID);
-    let conversations = store_ref.list_conversations(Some("scheduled")).expect("scheduled chats");
+    let conversations = store_ref
+        .list_conversations(Some("scheduled"))
+        .expect("scheduled chats");
     assert_eq!(conversations.len(), 1);
-    store_ref.save_stored_output_for_conversation(Some(&conversations[0].id), &StoredOutput {
-        ref_id:"ref_phase2b_primary_01".into(), source:"index.html".into(),
-        preview:"Locally measured file length and digest".into(), total_chars:evidence.chars().count(),
-        content:evidence, created_at:conversations[0].created_at.clone(),
-    }).expect("store observation with its chat");
-    let delegate = responses::tool_call("call_delegate_scientist", "delegate",
-        r#"{"task":"Inspect ref_phase2b_primary_01 and summarize primary findings.","role":"research_scientist"}"#);
+    store_ref
+        .save_stored_output_for_conversation(
+            Some(&conversations[0].id),
+            &StoredOutput {
+                ref_id: "ref_phase2b_primary_01".into(),
+                source: "index.html".into(),
+                preview: "Locally measured file length and digest".into(),
+                total_chars: evidence.chars().count(),
+                content: evidence,
+                created_at: conversations[0].created_at.clone(),
+            },
+        )
+        .expect("store observation with its chat");
+    let delegate = responses::tool_call(
+        "call_delegate_scientist",
+        "delegate",
+        r#"{"task":"Inspect ref_phase2b_primary_01 and summarize primary findings.","role":"research_scientist"}"#,
+    );
     responses::reply(first, "200 OK", "text/event-stream", &delegate).await;
-    let (requests, gateway) = responses::scripted(peer, vec![
-        responses::tool_call("call_fetch_primary", "fetch_ref", r#"{"ref_id":"ref_phase2b_primary_01"}"#),
-        responses::completed("resp_finding", responses::message(&format!("Evidence ref_phase2b_primary_01 gives SHA-256 {digest}."))),
-        responses::completed("resp_verifier", responses::message(r#"{"passed":true,"criteria":[{"text":"Primary source verified","result":"met","checked":"ref_phase2b_primary_01"}],"rework":""}"#)),
-        responses::completed("resp_summary", responses::message("Scheduled Research Scientist briefing verified with ref_phase2b_primary_01.")),
-    ]);
-
+    let (requests, gateway) = responses::scripted(
+        peer,
+        vec![
+            responses::tool_call(
+                "call_fetch_primary",
+                "fetch_ref",
+                r#"{"ref_id":"ref_phase2b_primary_01"}"#,
+            ),
+            responses::completed(
+                "resp_finding",
+                responses::message(&format!(
+                    "Evidence ref_phase2b_primary_01 gives SHA-256 {digest}."
+                )),
+            ),
+            responses::completed(
+                "resp_verifier",
+                responses::message(
+                    r#"{"passed":true,"criteria":[{"text":"Primary source verified","result":"met","checked":"ref_phase2b_primary_01"}],"rework":""}"#,
+                ),
+            ),
+            responses::completed(
+                "resp_summary",
+                responses::message(
+                    "Scheduled Research Scientist briefing verified with ref_phase2b_primary_01.",
+                ),
+            ),
+        ],
+    );
 
     // 4. Wait for background Tokio scheduler to fire -> parent -> research_scientist -> fetch_ref -> verifier
     let mut runs: Vec<ScheduleRunRecord> = Vec::new();
@@ -270,7 +328,11 @@ async fn phase2b_skill_import_cron_scheduler_specialist_delegate_verifier_e2e() 
         tokio::time::sleep(Duration::from_millis(40)).await;
     }
 
-    assert_eq!(runs.len(), 1, "background scheduler must execute due job once");
+    assert_eq!(
+        runs.len(),
+        1,
+        "background scheduler must execute due job once"
+    );
     assert_eq!(runs[0].status, "completed", "run failed: {:?}", runs[0]);
     assert!(
         runs[0].summary.contains("ref_phase2b_primary_01"),
@@ -285,10 +347,18 @@ async fn phase2b_skill_import_cron_scheduler_specialist_delegate_verifier_e2e() 
 
     {
         let captured = requests.lock().expect("Responses capture");
-        let result = captured[1]["input"].as_array().expect("research input").iter()
-            .find(|item| item["type"] == "function_call_output" && item["call_id"] == "call_fetch_primary")
+        let result = captured[1]["input"]
+            .as_array()
+            .expect("research input")
+            .iter()
+            .find(|item| {
+                item["type"] == "function_call_output" && item["call_id"] == "call_fetch_primary"
+            })
             .expect("specialist received fetch_ref output");
-        assert!(result["output"].as_str().expect("tool output").contains(&digest));
+        assert!(result["output"]
+            .as_str()
+            .expect("tool output")
+            .contains(&digest));
     }
 
     // 5. Inspect run_trace: verify specialist sub_run, auto-spawned verifier sub_run, delegate_verified, and schedule_job_finished
@@ -364,10 +434,18 @@ async fn phase2b_skill_import_cron_scheduler_specialist_delegate_verifier_e2e() 
 
     // 7. Verify Monitor dashboard reflects the completed scheduled run
     let mon_resp = shell::request(port, "GET", "/api/monitor/summary", &auth_headers, "").await;
-    assert_eq!(mon_resp.status, 200, "monitor summary failed: {}", mon_resp.body);
+    assert_eq!(
+        mon_resp.status, 200,
+        "monitor summary failed: {}",
+        mon_resp.body
+    );
     let mon: MonitorDashboardSnapshot =
         serde_json::from_str(&mon_resp.body).expect("parse monitor summary");
-    assert!(mon.total_runs >= 1, "expected total_runs >= 1, got {}", mon.total_runs);
+    assert!(
+        mon.total_runs >= 1,
+        "expected total_runs >= 1, got {}",
+        mon.total_runs
+    );
     assert_eq!(
         mon.failed_runs, 0,
         "expected 0 failed runs, got {}",
@@ -375,6 +453,8 @@ async fn phase2b_skill_import_cron_scheduler_specialist_delegate_verifier_e2e() 
     );
 
     fast_scheduler.shutdown().await;
-    gateway.await.expect("all scheduled Responses turns completed");
+    gateway
+        .await
+        .expect("all scheduled Responses turns completed");
     srv.shutdown().await.expect("shutdown server");
 }

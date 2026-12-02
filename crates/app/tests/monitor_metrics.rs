@@ -8,30 +8,41 @@ use std::fs;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-mod support;
 #[path = "../../../tests/support/responses.rs"]
 mod responses;
+mod support;
+use app::Command;
 use chrono::Utc;
 use core::run::prepare::RunStartedResponse;
-use app::Command;
-use kernel::{
-    Conversation, FeedbackStatus, GlobalConfig, RunEvent,
-    SendMessageRequest,
-};
-use store::{FeedbackReport, MonitorDashboardSnapshot};
+use kernel::{Conversation, FeedbackStatus, GlobalConfig, RunEvent, SendMessageRequest};
 use serde_json::Value;
+use store::{FeedbackReport, MonitorDashboardSnapshot};
 use tempfile::tempdir;
 use tokio::net::TcpListener;
 
 async fn spawn_corrupt_and_ok_gateway() -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
-    let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("local gateway");
+    let listener = TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .expect("local gateway");
     let addr = listener.local_addr().expect("gateway address");
     let handle = tokio::spawn(async move {
-        let failure = responses::serve(&listener, "200 OK", "text/event-stream", "data: {corrupt-json-frame\n\n").await;
+        let failure = responses::serve(
+            &listener,
+            "200 OK",
+            "text/event-stream",
+            "data: {corrupt-json-frame\n\n",
+        )
+        .await;
         assert!(failure.has_bearer);
         let event = serde_json::json!({"type":"response.completed","response":{"id":"healthy","status":"completed",
             "output":responses::message("All healthy!"),"usage":{"input_tokens":30,"output_tokens":12,"total_tokens":42}}});
-        let success = responses::serve(&listener, "200 OK", "text/event-stream", &format!("data: {event}\n\n")).await;
+        let success = responses::serve(
+            &listener,
+            "200 OK",
+            "text/event-stream",
+            &format!("data: {event}\n\n"),
+        )
+        .await;
         assert_eq!(success.body["model"], kernel::DEFAULT_MODEL_ID);
     });
     (addr, handle)

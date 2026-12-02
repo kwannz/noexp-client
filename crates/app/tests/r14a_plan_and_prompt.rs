@@ -3,21 +3,19 @@
 //! Uses REAL SQLite (`SecretBackendMode::File`), REAL `AppContext`, REAL Git repos, and a
 //! real loopback HTTP Responses gateway.
 
-mod support;
 #[path = "../../../tests/support/responses.rs"]
 mod responses;
+mod support;
 
 use std::fs;
 use std::process::Command as StdCommand;
 use std::sync::Arc;
 use std::time::Duration;
 
-use core::prompt::{
-    build_project_context_block, escape_untrusted_boundary,
-};
+use core::prompt::{build_project_context_block, escape_untrusted_boundary};
 use kernel::{
-    EventSink, PermissionMode, RunEvent, RunPhase, SendMessageRequest,
-    WorkflowPlanStep, WorkflowStage, WorkflowState, WorkspaceStatus,
+    EventSink, PermissionMode, RunEvent, RunPhase, SendMessageRequest, WorkflowPlanStep,
+    WorkflowStage, WorkflowState, WorkspaceStatus,
 };
 use serde_json::json;
 use tempfile::tempdir;
@@ -96,13 +94,21 @@ fn r14a_approve_workflow_plan_blocks_on_git_checkpoint_failure() {
         // occupies `.git/refs/noexp`, so the real `create_checkpoint` fails (`WFL-002`).
         run_git(&["init", "-q"]);
         fs::write(repo.join("README.md"), "unborn repo\n").expect("write readme");
-        fs::write(repo.join(".git").join("refs").join("noexp"), "not a ref directory\n").expect("block checkpoint refs");
+        fs::write(
+            repo.join(".git").join("refs").join("noexp"),
+            "not a ref directory\n",
+        )
+        .expect("block checkpoint refs");
 
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("listen");
         let ctx = support::open(dir.path(), listener.local_addr().expect("address"));
 
         let conv = ctx
-            .create_conversation(Some("Plan Gate Test".to_string()), Some(kernel::DEFAULT_MODEL_ID.into()), None)
+            .create_conversation(
+                Some("Plan Gate Test".to_string()),
+                Some(kernel::DEFAULT_MODEL_ID.into()),
+                None,
+            )
             .expect("create conv");
         let ws_str = repo.to_string_lossy().to_string();
         ctx.bind_workspace(&conv.id, Some(&ws_str))
@@ -125,9 +131,15 @@ fn r14a_approve_workflow_plan_blocks_on_git_checkpoint_failure() {
         })
         .expect("save workflow");
 
-        let error = ctx.approve_workflow_plan(&conv.id).await.expect_err("the checkpoint ref cannot be written");
+        let error = ctx
+            .approve_workflow_plan(&conv.id)
+            .await
+            .expect_err("the checkpoint ref cannot be written");
         assert_eq!(error.code(), "WFL-002");
-        let conv_after = ctx.store.get_conversation(&conv.id).expect("get conv after");
+        let conv_after = ctx
+            .store
+            .get_conversation(&conv.id)
+            .expect("get conv after");
         assert_eq!(
             conv_after.permission_mode,
             PermissionMode::Plan,

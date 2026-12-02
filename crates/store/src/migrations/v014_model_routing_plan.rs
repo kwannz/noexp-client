@@ -32,11 +32,8 @@ pub fn apply(tx: &Transaction<'_>) -> AppResult<()> {
         .db()?;
     }
     if !table_has_column(tx, "global_config", "commit_model")? {
-        tx.execute(
-            "ALTER TABLE global_config ADD COLUMN commit_model TEXT",
-            [],
-        )
-        .db()?;
+        tx.execute("ALTER TABLE global_config ADD COLUMN commit_model TEXT", [])
+            .db()?;
     }
     if !table_has_column(tx, "global_config", "default_reasoning_effort")? {
         tx.execute(

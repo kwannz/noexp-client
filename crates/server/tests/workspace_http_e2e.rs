@@ -17,24 +17,24 @@ use std::time::{Duration, Instant};
 
 use app::diagnose::DiagnoseReport;
 use app::local_folders::BrowseLocalDirsResult;
-use noexp_core::guard::workspace_files::WorkspaceFileContent;
-use noexp_core::run::prepare::RunStartedResponse;
 use app::Command;
 use kernel::{
     AskDecision, AskRequest, Conversation, GitCheckpoint, GlobalConfig, PermissionMode,
     RunTraceEvent, SendMessageRequest, TerminalExecRequest, WorkspaceStatus,
 };
+use noexp_core::guard::workspace_files::WorkspaceFileContent;
+use noexp_core::run::prepare::RunStartedResponse;
 use server::start_server_with_context;
 use tempfile::tempdir;
 use tokio::net::TcpListener;
 
-#[allow(dead_code)] // each binary uses a subset of the shared fixture
-#[path = "../../../tests/support/application.rs"]
-mod support;
 #[path = "../../../tests/support/responses.rs"]
 mod responses;
 #[path = "support/commands.rs"]
 mod shell;
+#[allow(dead_code)] // each binary uses a subset of the shared fixture
+#[path = "../../../tests/support/application.rs"]
+mod support;
 use shell::{open_session, post_cmd};
 
 async fn wait_for_run_completed(
@@ -87,7 +87,11 @@ async fn wait_and_resolve_pending_approval(
                 },
             )
             .await;
-            assert_eq!(resolve_resp.status, 200, "resolve failed: {}", resolve_resp.body);
+            assert_eq!(
+                resolve_resp.status, 200,
+                "resolve failed: {}",
+                resolve_resp.body
+            );
             return req;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -97,8 +101,11 @@ async fn wait_and_resolve_pending_approval(
 
 fn init_real_git_repo(repo_dir: &Path) {
     fs::create_dir_all(repo_dir).expect("mkdir repo");
-    fs::write(repo_dir.join("CLAUDE.md"), "# Project Rules\nRead before edit.\n")
-        .expect("write CLAUDE.md");
+    fs::write(
+        repo_dir.join("CLAUDE.md"),
+        "# Project Rules\nRead before edit.\n",
+    )
+    .expect("write CLAUDE.md");
     fs::write(repo_dir.join("notes.txt"), "initial line\n").expect("write notes.txt");
     for args in [
         vec!["init"],
@@ -119,8 +126,11 @@ fn init_real_git_repo(repo_dir: &Path) {
 fn write_minimal_dist(dir: &Path) -> PathBuf {
     let dist = dir.join("dist");
     fs::create_dir_all(&dist).expect("mkdir dist");
-    fs::write(dist.join("index.html"), "<!doctype html><html><body>noexp</body></html>")
-        .expect("write index");
+    fs::write(
+        dist.join("index.html"),
+        "<!doctype html><html><body>noexp</body></html>",
+    )
+    .expect("write index");
     dist
 }
 
@@ -130,7 +140,9 @@ async fn round3_phase1c_real_workspace_permissions_terminal_and_checkpoint_e2e()
     let repo_dir = dir.path().join("project-repo");
     init_real_git_repo(&repo_dir);
     let dist_dir = write_minimal_dist(dir.path());
-    let peer = TcpListener::bind("127.0.0.1:0").await.expect("listen for Responses");
+    let peer = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("listen for Responses");
     let ctx = support::open(dir.path(), peer.local_addr().expect("address"));
     let direct_ctx = ctx.clone();
 
@@ -159,8 +171,15 @@ async fn round3_phase1c_real_workspace_permissions_terminal_and_checkpoint_e2e()
             "workspace_write_file",
             r#"{"path":"notes.txt","content":"forbidden in plan"}"#,
         ),
-        responses::completed("resp_text_1", responses::message("Plan mode blocked write as expected.")),
-        responses::tool_call("call_sup_read", "workspace_read_file", r#"{"path":"notes.txt"}"#),
+        responses::completed(
+            "resp_text_1",
+            responses::message("Plan mode blocked write as expected."),
+        ),
+        responses::tool_call(
+            "call_sup_read",
+            "workspace_read_file",
+            r#"{"path":"notes.txt"}"#,
+        ),
         responses::tool_call(
             "call_sup_write",
             "workspace_write_file",
@@ -176,7 +195,10 @@ async fn round3_phase1c_real_workspace_permissions_terminal_and_checkpoint_e2e()
             "workspace_terminal_exec",
             r#"{"command":"git cat-file -t HEAD"}"#,
         ),
-        responses::completed("resp_text_2", responses::message("All workspace steps completed.")),
+        responses::completed(
+            "resp_text_2",
+            responses::message("All workspace steps completed."),
+        ),
     ];
     let (captured_requests, gateway_handle) = responses::scripted(peer, scripts);
 
@@ -196,7 +218,8 @@ async fn round3_phase1c_real_workspace_permissions_terminal_and_checkpoint_e2e()
         &Command::CreateConversation {
             title: Some("Phase 1C E2E".to_string()),
             active_model: Some(kernel::DEFAULT_MODEL_ID.into()),
-            skill_id: None, workspace_root: None,
+            skill_id: None,
+            workspace_root: None,
         },
     )
     .await;
@@ -250,12 +273,7 @@ async fn round3_phase1c_real_workspace_permissions_terminal_and_checkpoint_e2e()
     .await;
     assert_eq!(wt_resp.status, 200, "worktree failed: {}", wt_resp.body);
     let wt_conv: Conversation = serde_json::from_str(&wt_resp.body).expect("wt conv");
-    let wt_path = PathBuf::from(
-        wt_conv
-            .worktree_path
-            .as_deref()
-            .expect("worktree_path set"),
-    );
+    let wt_path = PathBuf::from(wt_conv.worktree_path.as_deref().expect("worktree_path set"));
     assert!(wt_path.join("notes.txt").exists());
 
     // 2. Plan mode blocks Agent workspace_write_file (PRM-010)
@@ -283,7 +301,9 @@ async fn round3_phase1c_real_workspace_permissions_terminal_and_checkpoint_e2e()
                 enable_thinking: false,
                 enable_browser: false,
                 skill_id: None,
-                reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
+                reasoning_effort: None,
+                direct_delegations: Vec::new(),
+                preload_skills: Vec::new(),
             },
         },
     )
@@ -322,7 +342,9 @@ async fn round3_phase1c_real_workspace_permissions_terminal_and_checkpoint_e2e()
                 enable_thinking: false,
                 enable_browser: false,
                 skill_id: None,
-                reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
+                reasoning_effort: None,
+                direct_delegations: Vec::new(),
+                preload_skills: Vec::new(),
             },
         },
     )
@@ -470,7 +492,10 @@ async fn round3_phase1c_real_workspace_permissions_terminal_and_checkpoint_e2e()
     .await;
     assert_eq!(cancel_resp.status, 200);
     let cancelled: bool = serde_json::from_str(&cancel_resp.body).expect("cancel bool");
-    assert!(cancelled, "CancelTerminalCommand must return true for active node wait-child.cjs");
+    assert!(
+        cancelled,
+        "CancelTerminalCommand must return true for active node wait-child.cjs"
+    );
 
     let exec_resp = exec_task.await.expect("join exec task");
     let cancel_elapsed = cancel_started.elapsed();
@@ -478,7 +503,11 @@ async fn round3_phase1c_real_workspace_permissions_terminal_and_checkpoint_e2e()
         cancel_elapsed < Duration::from_secs(1),
         "CancelTerminalCommand must terminate node wait-child.cjs within 1s (took {cancel_elapsed:?})"
     );
-    assert_eq!(exec_resp.status, 409, "cancelled exec must return 409: {}", exec_resp.body);
+    assert_eq!(
+        exec_resp.status, 409,
+        "cancelled exec must return 409: {}",
+        exec_resp.body
+    );
     assert!(
         exec_resp.body.contains("RUN-499"),
         "cancelled exec must carry structured RUN-499 code: {}",
@@ -494,34 +523,123 @@ async fn authenticated_http_folder_picker_and_escape_encoded_five_mib_save() {
     let profile = tempdir().expect("temporary server profile");
     let project = profile.path().join("local-project");
     fs::create_dir(&project).expect("real project folder");
-    let peer = TcpListener::bind("127.0.0.1:0").await.expect("test address");
+    let peer = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("test address");
     let ctx = support::open(profile.path(), peer.local_addr().expect("address"));
     let server = start_server_with_context(ctx, profile.path().into(), 0, None)
-        .await.expect("start isolated HTTP server");
+        .await
+        .expect("start isolated HTTP server");
     let port = server.port();
     let (origin, cookie, csrf) = open_session(port).await;
-    let auth = [("Cookie", cookie.as_str()), ("X-Noexp-Csrf", csrf.as_str()), ("Origin", origin.as_str())];
-    let browse = Command::BrowseLocalDirectories { path: Some(profile.path().to_str().unwrap().to_owned()) };
-    assert_eq!(post_cmd(port, &[("Origin", origin.as_str())], &browse).await.status,401);
-    assert_eq!(post_cmd(port, &[("Cookie",cookie.as_str()),("Origin",origin.as_str())], &browse).await.status,403);
+    let auth = [
+        ("Cookie", cookie.as_str()),
+        ("X-Noexp-Csrf", csrf.as_str()),
+        ("Origin", origin.as_str()),
+    ];
+    let browse = Command::BrowseLocalDirectories {
+        path: Some(profile.path().to_str().unwrap().to_owned()),
+    };
+    assert_eq!(
+        post_cmd(port, &[("Origin", origin.as_str())], &browse)
+            .await
+            .status,
+        401
+    );
+    assert_eq!(
+        post_cmd(
+            port,
+            &[("Cookie", cookie.as_str()), ("Origin", origin.as_str())],
+            &browse
+        )
+        .await
+        .status,
+        403
+    );
     let dirs = post_cmd(port, &auth, &browse).await;
-    assert_eq!(dirs.status,200,"{}",dirs.body);
-    let listing: BrowseLocalDirsResult = serde_json::from_str(&dirs.body).expect("actual directories");
-    assert!(listing.directories.iter().any(|dir| dir.name=="local-project" && !dir.is_git_repo));
-    assert_eq!(post_cmd(port,&auth,&Command::PickNativeFolder).await.status,404);
-    let result = post_cmd(port,&auth,&Command::CreateConversation{title:None,active_model:None,skill_id:None,workspace_root:None}).await;
-    assert_eq!(result.status,200);
-    let conversation: Conversation = serde_json::from_str(&result.body).expect("created conversation");
-    assert_eq!(post_cmd(port,&auth,&Command::BindWorkspace{conversation_id:conversation.id.clone(),workspace_root:Some(project.to_str().unwrap().to_owned())}).await.status,200);
-    assert_eq!(post_cmd(port,&auth,&Command::SetConversationPermission{conversation_id:conversation.id.clone(),mode:PermissionMode::Collaborate}).await.status,200);
-    let text = "\u{0001}".repeat(5*1024*1024);
-    let written = post_cmd(port,&auth,&Command::WriteWorkspaceFile{conversation_id:conversation.id.clone(),rel_path:"escaped.txt".into(),content:text.clone(),expected_revision:None}).await;
-    assert_eq!(written.status,200,"HTTP rejected maximum valid file");
+    assert_eq!(dirs.status, 200, "{}", dirs.body);
+    let listing: BrowseLocalDirsResult =
+        serde_json::from_str(&dirs.body).expect("actual directories");
+    assert!(listing
+        .directories
+        .iter()
+        .any(|dir| dir.name == "local-project" && !dir.is_git_repo));
+    assert_eq!(
+        post_cmd(port, &auth, &Command::PickNativeFolder)
+            .await
+            .status,
+        404
+    );
+    let result = post_cmd(
+        port,
+        &auth,
+        &Command::CreateConversation {
+            title: None,
+            active_model: None,
+            skill_id: None,
+            workspace_root: None,
+        },
+    )
+    .await;
+    assert_eq!(result.status, 200);
+    let conversation: Conversation =
+        serde_json::from_str(&result.body).expect("created conversation");
+    assert_eq!(
+        post_cmd(
+            port,
+            &auth,
+            &Command::BindWorkspace {
+                conversation_id: conversation.id.clone(),
+                workspace_root: Some(project.to_str().unwrap().to_owned())
+            }
+        )
+        .await
+        .status,
+        200
+    );
+    assert_eq!(
+        post_cmd(
+            port,
+            &auth,
+            &Command::SetConversationPermission {
+                conversation_id: conversation.id.clone(),
+                mode: PermissionMode::Collaborate
+            }
+        )
+        .await
+        .status,
+        200
+    );
+    let text = "\u{0001}".repeat(5 * 1024 * 1024);
+    let written = post_cmd(
+        port,
+        &auth,
+        &Command::WriteWorkspaceFile {
+            conversation_id: conversation.id.clone(),
+            rel_path: "escaped.txt".into(),
+            content: text.clone(),
+            expected_revision: None,
+        },
+    )
+    .await;
+    assert_eq!(written.status, 200, "HTTP rejected maximum valid file");
     drop(written);
-    assert_eq!(fs::read(project.join("escaped.txt")).expect("persisted bytes"),text.as_bytes());
-    let reopened = post_cmd(port,&auth,&Command::ReadWorkspaceFile{conversation_id:conversation.id,rel_path:"escaped.txt".into(),committed:None}).await;
-    assert_eq!(reopened.status,200);
-    let read:WorkspaceFileContent=serde_json::from_str(&reopened.body).expect("HTTP read");
-    assert_eq!(read.revision,Some(kernel::sha256_hex(text.as_bytes())));
+    assert_eq!(
+        fs::read(project.join("escaped.txt")).expect("persisted bytes"),
+        text.as_bytes()
+    );
+    let reopened = post_cmd(
+        port,
+        &auth,
+        &Command::ReadWorkspaceFile {
+            conversation_id: conversation.id,
+            rel_path: "escaped.txt".into(),
+            committed: None,
+        },
+    )
+    .await;
+    assert_eq!(reopened.status, 200);
+    let read: WorkspaceFileContent = serde_json::from_str(&reopened.body).expect("HTTP read");
+    assert_eq!(read.revision, Some(kernel::sha256_hex(text.as_bytes())));
     server.shutdown().await.expect("stop isolated server");
 }

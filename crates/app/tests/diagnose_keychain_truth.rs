@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use app::diagnose::DiagnoseReport;
-use kernel::{ HealthCheckStatus, RunEvent};
 use app::Command;
+use kernel::{HealthCheckStatus, RunEvent};
 use store::{KeyringProvider, KeyringSecretStore, SecretBackend, SqliteStore};
 use tempfile::tempdir;
 
@@ -27,7 +27,9 @@ impl KeyringProvider for CountingKeyringProvider {
     fn get_password(&self, service: &str, account: &str) -> Result<Option<String>, String> {
         self.get_calls.fetch_add(1, Ordering::SeqCst);
         let guard = self.entries.lock().expect("lock entries");
-        Ok(guard.get(&(service.to_string(), account.to_string())).cloned())
+        Ok(guard
+            .get(&(service.to_string(), account.to_string()))
+            .cloned())
     }
 
     fn set_password(&self, service: &str, account: &str, secret: &str) -> Result<(), String> {
@@ -36,7 +38,10 @@ impl KeyringProvider for CountingKeyringProvider {
             return Err("Simulated OS keychain locked (errSecInteractionNotAllowed)".to_string());
         }
         let mut guard = self.entries.lock().expect("lock entries");
-        guard.insert((service.to_string(), account.to_string()), secret.to_string());
+        guard.insert(
+            (service.to_string(), account.to_string()),
+            secret.to_string(),
+        );
         Ok(())
     }
 
@@ -74,7 +79,14 @@ fn diagnose_keychain_reports_last_real_op_without_extra_keychain_reads() {
         let closed_gateway = std::net::TcpListener::bind("127.0.0.1:0")
             .and_then(|listener| listener.local_addr())
             .expect("reserve a closed loopback port");
-        let ctx = support::open_with(dir.path(), closed_gateway, support::Ports { store: Some(store), ..support::Ports::default() });
+        let ctx = support::open_with(
+            dir.path(),
+            closed_gateway,
+            support::Ports {
+                store: Some(store),
+                ..support::Ports::default()
+            },
+        );
         let sink: Arc<dyn kernel::EventSink> = Arc::new(|_ev: RunEvent| {});
 
         // 1. Fresh start: zero keychain reads performed so far.
@@ -106,9 +118,14 @@ fn diagnose_keychain_reports_last_real_op_without_extra_keychain_reads() {
         provider.fail_writes.store(true, Ordering::SeqCst);
         let mut cfg = ctx.store.get_config().expect("get config before write");
         let reads_after_get_config = provider.get_calls.load(Ordering::SeqCst);
-        assert_eq!(reads_after_get_config, 1, "first real get_config reads keychain once");
+        assert_eq!(
+            reads_after_get_config, 1,
+            "first real get_config reads keychain once"
+        );
         cfg.api_key = "sk-keychain-fail-probe".to_string();
-        ctx.store.save_config(&cfg).expect("save config degrades cleanly");
+        ctx.store
+            .save_config(&cfg)
+            .expect("save config degrades cleanly");
 
         let report2: DiagnoseReport = serde_json::from_value(
             ctx.dispatch(Command::RunDiagnose, Arc::clone(&sink))

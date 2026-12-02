@@ -23,7 +23,11 @@ use tokio::sync::watch;
 fn fixture_port(dir: &Path) -> u16 {
     let known = fs::read_to_string(dir.join("known_hosts")).expect("fixture known_hosts");
     let (_, rest) = known.split_once("]:").expect("bracketed loopback entry");
-    rest.split_whitespace().next().expect("port").parse().expect("numeric port")
+    rest.split_whitespace()
+        .next()
+        .expect("port")
+        .parse()
+        .expect("numeric port")
 }
 
 #[tokio::test]
@@ -34,26 +38,55 @@ async fn s06_control_master_lifecycle_check_state_disconnect_and_drop_cleanup() 
     // Short directory name: the ControlMaster temp socket path must stay under the Unix limit.
     let sock_dir = dir.path().join("own");
     // A dedicated executor (not a clone of the fixture's) so dropping it runs the cleanup guard.
-    let exec = SystemSshExecutor::new("ssh", 5, sock_dir.clone(), Some(dir.path().join("ssh_config")));
+    let exec = SystemSshExecutor::new(
+        "ssh",
+        5,
+        sock_dir.clone(),
+        Some(dir.path().join("ssh_config")),
+    );
 
-    assert_eq!(exec.check_state(&host).await.expect("initial check_state"), SshHostState::Disconnected);
+    assert_eq!(
+        exec.check_state(&host).await.expect("initial check_state"),
+        SshHostState::Disconnected
+    );
 
-    assert_eq!(exec.connect(&host).await.expect("connect"), SshHostState::Connected);
-    assert_eq!(exec.check_state(&host).await.expect("connected check_state"), SshHostState::Connected);
+    assert_eq!(
+        exec.connect(&host).await.expect("connect"),
+        SshHostState::Connected
+    );
+    assert_eq!(
+        exec.check_state(&host)
+            .await
+            .expect("connected check_state"),
+        SshHostState::Connected
+    );
 
     let out = exec
-        .run_command(&host, "printf '%s' noexp-s06-over-master", Duration::from_secs(5), None)
+        .run_command(
+            &host,
+            "printf '%s' noexp-s06-over-master",
+            Duration::from_secs(5),
+            None,
+        )
         .await
         .expect("run_command");
     assert_eq!(out.exit_code, 0, "stderr: {}", out.stderr);
     assert_eq!(out.stdout, "noexp-s06-over-master");
 
     exec.disconnect(&host).await.expect("disconnect");
-    assert_eq!(exec.check_state(&host).await.expect("disconnected check_state"), SshHostState::Disconnected);
+    assert_eq!(
+        exec.check_state(&host)
+            .await
+            .expect("disconnected check_state"),
+        SshHostState::Disconnected
+    );
 
     exec.connect(&host).await.expect("reconnect");
     let socket = control_socket_path_for(&sock_dir, &host.alias);
-    assert!(socket.exists(), "ControlMaster socket must exist while connected");
+    assert!(
+        socket.exists(),
+        "ControlMaster socket must exist while connected"
+    );
     drop(exec);
     assert!(
         !socket.exists(),
@@ -71,7 +104,10 @@ async fn s06_control_master_lifecycle_check_state_disconnect_and_drop_cleanup() 
         .stderr(Stdio::null())
         .status()
         .expect("run ssh -O check");
-    assert!(!check.success(), "no master may answer after the executor was dropped");
+    assert!(
+        !check.success(),
+        "no master may answer after the executor was dropped"
+    );
 }
 
 #[tokio::test]
@@ -81,7 +117,9 @@ async fn s07_scans_the_real_host_key_without_touching_known_hosts_and_appends_on
     let port = fixture_port(dir.path());
     let known_hosts = dir.path().join("trust").join("known_hosts");
 
-    let scanned = scan_host_key("127.0.0.1", port).await.expect("scan loopback host key");
+    let scanned = scan_host_key("127.0.0.1", port)
+        .await
+        .expect("scan loopback host key");
 
     let expected = Command::new("ssh-keygen")
         .args(["-l", "-E", "sha256", "-f"])
@@ -90,10 +128,16 @@ async fn s07_scans_the_real_host_key_without_touching_known_hosts_and_appends_on
         .expect("ssh-keygen -l on the server key");
     assert!(expected.status.success());
     let expected = String::from_utf8(expected.stdout).expect("utf8");
-    let expected_fingerprint = expected.split_whitespace().nth(1).expect("fingerprint field");
+    let expected_fingerprint = expected
+        .split_whitespace()
+        .nth(1)
+        .expect("fingerprint field");
     assert_eq!(scanned.key_type, "ssh-ed25519");
     assert_eq!(scanned.fingerprint, expected_fingerprint);
-    assert!(!known_hosts.exists(), "S-07: scanning MUST NOT modify known_hosts");
+    assert!(
+        !known_hosts.exists(),
+        "S-07: scanning MUST NOT modify known_hosts"
+    );
 
     append_trusted_host_key(&known_hosts, &scanned).expect("append trusted host key");
     append_trusted_host_key(&known_hosts, &scanned).expect("idempotent second append");
@@ -101,8 +145,15 @@ async fn s07_scans_the_real_host_key_without_touching_known_hosts_and_appends_on
     assert_eq!(content.lines().count(), 1, "append must be idempotent");
     let server_key = fs::read_to_string(dir.path().join("host_ed25519.pub")).expect("server key");
     let key_material = server_key.split_whitespace().nth(1).expect("key material");
-    assert!(content.contains(key_material), "stored line must carry the server's key: {content}");
-    let mode = fs::metadata(&known_hosts).expect("metadata").permissions().mode() & 0o777;
+    assert!(
+        content.contains(key_material),
+        "stored line must carry the server's key: {content}"
+    );
+    let mode = fs::metadata(&known_hosts)
+        .expect("metadata")
+        .permissions()
+        .mode()
+        & 0o777;
     assert_eq!(mode, 0o600, "known_hosts must enforce 0600 permissions");
 }
 
@@ -127,7 +178,10 @@ async fn r03_cancelling_a_running_remote_sleep_returns_under_one_second() {
         .expect_err("cancelled sleep command must return Err(Cancelled)");
     let elapsed = started.elapsed();
 
-    assert!(matches!(err, AppError::Cancelled(_)), "expected AppError::Cancelled, got: {err:?}");
+    assert!(
+        matches!(err, AppError::Cancelled(_)),
+        "expected AppError::Cancelled, got: {err:?}"
+    );
     let err_text = err.to_string();
     assert!(
         err_text.contains("远端命令已停止") && err_text.contains("remote command was stopped"),

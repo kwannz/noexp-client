@@ -50,18 +50,33 @@ fn known_hosts_pattern(host: &str, port: u16) -> String {
 }
 
 /// SHA256 fingerprint of the key `known_hosts_path` holds for `host:port`, if any.
-pub fn known_host_fingerprint(known_hosts_path: &Path, host: &str, port: u16) -> AppResult<Option<String>> {
+pub fn known_host_fingerprint(
+    known_hosts_path: &Path,
+    host: &str,
+    port: u16,
+) -> AppResult<Option<String>> {
     if !known_hosts_path.exists() {
         return Ok(None);
     }
     let out = std::process::Command::new(resolve_ssh_binary("ssh-keygen"))
-        .args(["-l", "-E", "sha256", "-F", &known_hosts_pattern(host, port), "-f"])
+        .args([
+            "-l",
+            "-E",
+            "sha256",
+            "-F",
+            &known_hosts_pattern(host, port),
+            "-f",
+        ])
         .arg(known_hosts_path)
         .stdin(Stdio::null())
         .output()
         .map_err(|err| {
-            AppError::coded("SSH-023", ErrorClass::UserFixable, "Failed to run ssh-keygen -F on known_hosts")
-                .with_cause(err.to_string())
+            AppError::coded(
+                "SSH-023",
+                ErrorClass::UserFixable,
+                "Failed to run ssh-keygen -F on known_hosts",
+            )
+            .with_cause(err.to_string())
         })?;
     // `ssh-keygen -F` exits 1 when the host has no entry.
     if !out.status.success() {
@@ -78,16 +93,27 @@ pub fn known_host_fingerprint(known_hosts_path: &Path, host: &str, port: u16) ->
 /// Replaces every `known_hosts` entry for the scanned host with the scanned key
 /// (`ssh-keygen -R`, which keeps OpenSSH's `known_hosts.old` backup, then append).
 /// MUST ONLY be invoked after the user re-confirmed the changed fingerprint (SSH-01).
-pub fn replace_trusted_host_key(known_hosts_path: &Path, scanned: &ScannedHostKey) -> AppResult<()> {
+pub fn replace_trusted_host_key(
+    known_hosts_path: &Path,
+    scanned: &ScannedHostKey,
+) -> AppResult<()> {
     if known_hosts_path.exists() {
         let out = std::process::Command::new(resolve_ssh_binary("ssh-keygen"))
-            .args(["-R", &known_hosts_pattern(&scanned.host, scanned.port), "-f"])
+            .args([
+                "-R",
+                &known_hosts_pattern(&scanned.host, scanned.port),
+                "-f",
+            ])
             .arg(known_hosts_path)
             .stdin(Stdio::null())
             .output()
             .map_err(|err| {
-                AppError::coded("SSH-031", ErrorClass::UserFixable, "Failed to run ssh-keygen -R on known_hosts")
-                    .with_cause(err.to_string())
+                AppError::coded(
+                    "SSH-031",
+                    ErrorClass::UserFixable,
+                    "Failed to run ssh-keygen -R on known_hosts",
+                )
+                .with_cause(err.to_string())
             })?;
         if !out.status.success() {
             return Err(AppError::coded(
@@ -108,7 +134,14 @@ pub fn replace_trusted_host_key(known_hosts_path: &Path, scanned: &ScannedHostKe
 pub async fn scan_host_key(host: &str, port: u16) -> AppResult<ScannedHostKey> {
     let keyscan_bin = resolve_ssh_binary("ssh-keyscan");
     let keygen_bin = resolve_ssh_binary("ssh-keygen");
-    scan_host_key_with_binaries(&keyscan_bin, &keygen_bin, host, port, Duration::from_secs(8)).await
+    scan_host_key_with_binaries(
+        &keyscan_bin,
+        &keygen_bin,
+        host,
+        port,
+        Duration::from_secs(8),
+    )
+    .await
 }
 
 /// Testable host key scanner accepting explicit `ssh-keyscan` and `ssh-keygen` binary paths.
@@ -253,10 +286,7 @@ pub async fn scan_host_key_with_binaries(
 
 /// Appends a user-approved `ScannedHostKey` to `known_hosts` (`0600` on Unix, idempotent).
 /// MUST ONLY be invoked after explicit `AskGate(AskKind::TrustHost)` approval (S-07).
-pub fn append_trusted_host_key(
-    known_hosts_path: &Path,
-    scanned: &ScannedHostKey,
-) -> AppResult<()> {
+pub fn append_trusted_host_key(known_hosts_path: &Path, scanned: &ScannedHostKey) -> AppResult<()> {
     let clean_line = scanned.known_hosts_line.trim();
     if clean_line.is_empty() || clean_line.contains('\n') || clean_line.contains('\r') {
         return Err(AppError::coded(
@@ -304,7 +334,10 @@ pub fn append_trusted_host_key(
         AppError::coded(
             "SSH-031",
             ErrorClass::UserFixable,
-            format!("Failed to open known_hosts '{}'", known_hosts_path.display()),
+            format!(
+                "Failed to open known_hosts '{}'",
+                known_hosts_path.display()
+            ),
         )
         .with_cause(err.to_string())
     })?;

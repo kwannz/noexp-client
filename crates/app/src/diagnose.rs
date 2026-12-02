@@ -15,16 +15,20 @@ use chrono::Utc;
 
 use core::SshManager;
 use kernel::{
-    AppError, AppResult, BrowserDriver, ErrorClass, HealthCheckItem,
-    HealthCheckStatus, HealthProbe, MemoryBackendKind, MemoryStore, ModelClient, PluginHost,
-    PluginStatus,
+    AppError, AppResult, BrowserDriver, ErrorClass, HealthCheckItem, HealthCheckStatus,
+    HealthProbe, MemoryBackendKind, MemoryStore, ModelClient, PluginHost, PluginStatus,
 };
 use store::{SecretLastOp, SqliteStore};
 
 use crate::wiring::AppContext;
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)] #[serde(rename_all = "camelCase")]
-pub struct DiagnoseReport { pub checked_at: String, pub overall: HealthCheckStatus, pub items: Vec<HealthCheckItem> }
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DiagnoseReport {
+    pub checked_at: String,
+    pub overall: HealthCheckStatus,
+    pub items: Vec<HealthCheckItem>,
+}
 
 struct StoreHealthProbe {
     store: Arc<SqliteStore>,
@@ -94,9 +98,9 @@ impl HealthProbe for KeychainHealthProbe {
                     "Keychain not yet accessed in this session (no extra probe read performed)"
                         .to_string(),
                 ),
-                SecretLastOp::Succeeded { op, backend } => Ok(format!(
-                    "Last secret {op} succeeded ({backend})"
-                )),
+                SecretLastOp::Succeeded { op, backend } => {
+                    Ok(format!("Last secret {op} succeeded ({backend})"))
+                }
                 SecretLastOp::Failed {
                     op,
                     error_code,
@@ -208,7 +212,10 @@ impl HealthProbe for MemoryPalacesHealthProbe {
                 }
             }
             if failed.is_empty() {
-                Ok(format!("All {} memory palace backend(s) reachable", palaces.len()))
+                Ok(format!(
+                    "All {} memory palace backend(s) reachable",
+                    palaces.len()
+                ))
             } else {
                 Err(AppError::coded(
                     "MEM-050",
@@ -403,14 +410,12 @@ pub async fn run_all_health_probes(ctx: &AppContext) -> AppResult<DiagnoseReport
             }),
             Err(err) => {
                 let code = err.code().to_string();
-                let status = if matches!(
-                    code.as_str(),
-                    "STO-010" | "STO-020" | "NET-021" | "BRW-050"
-                ) {
-                    HealthCheckStatus::Warn
-                } else {
-                    HealthCheckStatus::Error
-                };
+                let status =
+                    if matches!(code.as_str(), "STO-010" | "STO-020" | "NET-021" | "BRW-050") {
+                        HealthCheckStatus::Warn
+                    } else {
+                        HealthCheckStatus::Error
+                    };
                 items.push(HealthCheckItem {
                     subsystem: name,
                     status,

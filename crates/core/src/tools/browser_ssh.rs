@@ -1,27 +1,28 @@
 #[path = "browser_review.rs"]
 pub mod review;
 
-
 use chrono::Utc;
 use serde::Deserialize;
 use serde_json::json;
 use tokio::sync::watch;
 use uuid::Uuid;
 
-use crate::context::store_large_output;
 use crate::context::recall::DEFAULT_RECALL_BUDGET_TOKENS;
+use crate::context::store_large_output;
 use kernel::{
     AppError, AppResult, BackgroundTaskInfo, BackgroundTaskKind, BackgroundTaskStatus,
-    BrowserAction, BrowserDriver, BrowserHandOffInfo, CapabilityKind, EventSink,
-    MemoryStore, PluginHost, RunEvent, RunPhase, RunPhasePayload, Store, StoredOutput,
-    ToolCallRequest, DEFAULT_STORED_OUTPUT_INLINE_CHARS,
+    BrowserAction, BrowserDriver, BrowserHandOffInfo, CapabilityKind, EventSink, MemoryStore,
+    PluginHost, RunEvent, RunPhase, RunPhasePayload, Store, StoredOutput, ToolCallRequest,
+    DEFAULT_STORED_OUTPUT_INLINE_CHARS,
 };
 
 use crate::guard::guardrails::{assess_ssh_command_with_policy, AskGate, AskOutcome};
-use crate::guard::mode_policy::{evaluate_mode_policy, require_ssh_command_mode, M5Action, ModePolicyContext, SubsystemAction};
-use crate::guard::workspace_sandbox::PermissionVerdict;
+use crate::guard::mode_policy::{
+    evaluate_mode_policy, require_ssh_command_mode, M5Action, ModePolicyContext, SubsystemAction,
+};
 use crate::guard::rules::GuardPolicy;
 use crate::guard::user_rules::load_guard_policy_for_target;
+use crate::guard::workspace_sandbox::PermissionVerdict;
 use crate::tools::plugin_tool::{
     execute_plugin_tool, PluginToolOutcome, PluginToolSnapshot, PLUGIN_TOOL_PREFIX,
 };
@@ -169,13 +170,27 @@ impl<'a> ToolExecContext<'a> {
             .actions
             .iter()
             .any(|a| matches!(a, BrowserAction::Click { .. } | BrowserAction::Fill { .. }));
-        let sub_act = if has_browser_mutation { SubsystemAction::BrowserMutating } else { SubsystemAction::BrowserReadOnly };
+        let sub_act = if has_browser_mutation {
+            SubsystemAction::BrowserMutating
+        } else {
+            SubsystemAction::BrowserReadOnly
+        };
         let empty_cfg = kernel::GlobalConfig::default();
         if let PermissionVerdict::Deny { code, reason, .. } = evaluate_mode_policy(
-            &ModePolicyContext { workspace_root: std::path::Path::new("."), mode: conv_mode, config: &empty_cfg, session_allowed_prefixes: &[], conversation_file_edits_granted: false },
+            &ModePolicyContext {
+                workspace_root: std::path::Path::new("."),
+                mode: conv_mode,
+                config: &empty_cfg,
+                session_allowed_prefixes: &[],
+                conversation_file_edits_granted: false,
+            },
             M5Action::Subsystem(sub_act),
         ) {
-            return Err(AppError::coded(code, kernel::ErrorClass::UserFixable, reason));
+            return Err(AppError::coded(
+                code,
+                kernel::ErrorClass::UserFixable,
+                reason,
+            ));
         }
 
         let existing_spaces = match self.browser.list_spaces().await {
@@ -199,7 +214,12 @@ impl<'a> ToolExecContext<'a> {
             .browser_space_override
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .or_else(|| args.space_id.as_deref().map(str::trim).filter(|s| !s.is_empty()))
+            .or_else(|| {
+                args.space_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+            })
             .or_else(|| {
                 persisted_space_id
                     .as_deref()
@@ -340,7 +360,9 @@ impl<'a> ToolExecContext<'a> {
         .await?;
 
         match outcome {
-            review::BrowserGuardOutcome::Cancelled(reason) => Ok(ToolExecOutcome::Cancelled(reason)),
+            review::BrowserGuardOutcome::Cancelled(reason) => {
+                Ok(ToolExecOutcome::Cancelled(reason))
+            }
             review::BrowserGuardOutcome::HandedOff(info) => Ok(ToolExecOutcome::HandedOff(info)),
             review::BrowserGuardOutcome::Completed(exec_res) => {
                 let mut finished = false;
@@ -436,7 +458,10 @@ impl<'a> ToolExecContext<'a> {
             self.emit_phase(
                 sink,
                 RunPhase::ExecutingTool,
-                Some(format!("Approval granted; executing ssh_exec on {}", profile.alias)),
+                Some(format!(
+                    "Approval granted; executing ssh_exec on {}",
+                    profile.alias
+                )),
             );
         }
 
@@ -489,7 +514,9 @@ impl<'a> ToolExecContext<'a> {
                 emit_ssh_bg(st, stage, format!("exit={}", res.exit_code));
                 res
             }
-            Err(AppError::Cancelled(msg)) if !crate::tools::ssh_manager::ssh_cancel_left_remote_running(&msg) => {
+            Err(AppError::Cancelled(msg))
+                if !crate::tools::ssh_manager::ssh_cancel_left_remote_running(&msg) =>
+            {
                 emit_ssh_bg(BackgroundTaskStatus::Cancelled, "cancelled", msg.clone());
                 return Ok(ToolExecOutcome::Cancelled(Some(msg)));
             }
@@ -578,7 +605,10 @@ impl<'a> ToolExecContext<'a> {
             self.emit_phase(
                 sink,
                 RunPhase::AwaitingApproval,
-                Some("Confirm saving memory from a turn with untrusted context or tool output".to_string()),
+                Some(
+                    "Confirm saving memory from a turn with untrusted context or tool output"
+                        .to_string(),
+                ),
             );
         }
         let ctx = RememberToolContext {
@@ -608,7 +638,11 @@ impl<'a> ToolExecContext<'a> {
         }
     }
 
-    pub(crate) fn maybe_offload_tool_output(&self, tool_name: &str, raw: String) -> AppResult<String> {
+    pub(crate) fn maybe_offload_tool_output(
+        &self,
+        tool_name: &str,
+        raw: String,
+    ) -> AppResult<String> {
         // Do not re-offload fetch_ref results (caller explicitly asked for full content).
         if tool_name == "fetch_ref" {
             return Ok(raw);
@@ -643,7 +677,11 @@ pub(crate) enum ToolExecOutcome {
     PlanSubmitted(String),
     /// A desktop screenshot: text output for the call plus the image, attached to the next model
     /// turn only. `digest` lets the run notice a screen that stopped changing.
-    Screenshot { output: String, image_data_url: String, digest: u64 },
+    Screenshot {
+        output: String,
+        image_data_url: String,
+        digest: u64,
+    },
     CapabilityGranted {
         capability: CapabilityKind,
         reason: String,
@@ -746,7 +784,11 @@ mod tests {
     async fn r03_cancelling_in_flight_browser_tool_returns_within_one_second() {
         let store = Arc::new(SqliteStore::open_in_memory().expect("in-memory store"));
         let conv = store
-            .create_conversation(Some("Cancel Test".to_string()), Some(kernel::DEFAULT_MODEL_ID.to_string()), None)
+            .create_conversation(
+                Some("Cancel Test".to_string()),
+                Some(kernel::DEFAULT_MODEL_ID.to_string()),
+                None,
+            )
             .expect("create conv");
         store
             .grant_site_permission(&conv.id, "https://example.com")

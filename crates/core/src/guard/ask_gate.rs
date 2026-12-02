@@ -11,8 +11,8 @@ use tokio::sync::{oneshot, watch};
 use uuid::Uuid;
 
 use kernel::{
-    AppError, AskDecision as KernelDecision, AskRequest, AskKind, EventSink,
-    RunEvent, AskResolvedPayload, RiskCategory, RuleLayer,
+    AppError, AskDecision as KernelDecision, AskKind, AskRequest, AskResolvedPayload, EventSink,
+    RiskCategory, RuleLayer, RunEvent,
 };
 
 /// Task-scoped resource lock lease released before entering `AskGate` and re-acquired
@@ -283,10 +283,11 @@ impl AskGate {
                     .state
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
-                if state
-                    .approved_for_run
-                    .contains(&(rid.to_string(), ask_kind_key(req.kind), rule_id.to_string()))
-                {
+                if state.approved_for_run.contains(&(
+                    rid.to_string(),
+                    ask_kind_key(req.kind),
+                    rule_id.to_string(),
+                )) {
                     return AskOutcome::Approved {
                         decision: KernelDecision::ApproveForRun,
                         note: None,
@@ -452,10 +453,9 @@ impl AskGate {
                     && pending.request.rule_layer != Some(RuleLayer::Fixed)
                 {
                     if let Some(ref rule_id) = pending.request.rule_id {
-                        state.approved_for_conversation.insert((
-                            pending.request.conversation_id.clone(),
-                            rule_id.clone(),
-                        ));
+                        state
+                            .approved_for_conversation
+                            .insert((pending.request.conversation_id.clone(), rule_id.clone()));
                     }
                 }
                 if let KernelDecision::AllowSessionPrefix { ref prefix } = decision {
@@ -739,7 +739,11 @@ mod tests {
 
         tokio::time::sleep(Duration::from_millis(20)).await;
         let pending = gate.list_pending();
-        assert_eq!(pending.len(), 1, "same-run same-kind asks must merge into one pending card");
+        assert_eq!(
+            pending.len(),
+            1,
+            "same-run same-kind asks must merge into one pending card"
+        );
         assert_eq!(pending[0].merged_items.len(), 2);
         assert!(pending[0].merged_items.iter().any(|s| s.contains("post-1")));
         assert!(pending[0].merged_items.iter().any(|s| s.contains("post-2")));

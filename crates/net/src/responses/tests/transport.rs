@@ -33,7 +33,10 @@ async fn business_errors_and_unknown_usage_cross_real_http_for_both_response_for
     };
     let (_source, mut cancel) = watch::channel(false);
     let receipts = AtomicUsize::new(0);
-    let accept = || { receipts.fetch_add(1, Ordering::SeqCst); Ok(()) };
+    let accept = || {
+        receipts.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    };
     for (class, retryable, partial) in [
         (ErrorClass::UserFixable, false, ""),
         (ErrorClass::Transient, false, ""),
@@ -47,7 +50,10 @@ async fn business_errors_and_unknown_usage_cross_real_http_for_both_response_for
             .stream_turn(req, &mut cancel, &|_, _| {})
             .await
             .expect_err("wire error must reach caller");
-        assert_eq!(receipts.load(Ordering::SeqCst) - before, usize::from(!partial.is_empty()));
+        assert_eq!(
+            receipts.load(Ordering::SeqCst) - before,
+            usize::from(!partial.is_empty())
+        );
         assert_eq!(
             (
                 e.upstream_response_class,
@@ -64,7 +70,11 @@ async fn business_errors_and_unknown_usage_cross_real_http_for_both_response_for
         .stream_turn(req, &mut cancel, &|_, _| {})
         .await
         .expect("ordered JSON calls");
-    assert_eq!(receipts.load(Ordering::SeqCst) - before, 1, "a valid JSON response acknowledges a request once for both output items");
+    assert_eq!(
+        receipts.load(Ordering::SeqCst) - before,
+        1,
+        "a valid JSON response acknowledges a request once for both output items"
+    );
     let ids: Vec<_> = result
         .tool_calls
         .iter()

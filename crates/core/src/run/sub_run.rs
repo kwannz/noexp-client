@@ -18,41 +18,35 @@ use tokio::sync::watch;
 use tracing::Instrument;
 
 use kernel::{
-    run_span, tool_span, turn_span,
-    AppError, AppResult, CustomRoleConfig, EventSink, MessageNode, MessageRole, ReasoningEffort,
-    RunPhase, Skill,
+    run_span, tool_span, turn_span, AppError, AppResult, CustomRoleConfig, EventSink, MessageNode,
+    MessageRole, ReasoningEffort, RunPhase, Skill,
 };
 
 use crate::prompt::custom_roles::format_custom_role_l3_prompt;
-use crate::run::concurrency::{
-    batch_key_scoped, run_indexed_batch_resilient, ResourceLockScope,
-};
+use crate::run::concurrency::{batch_key_scoped, run_indexed_batch_resilient, ResourceLockScope};
 use crate::run::events::{emit_phase, ReasoningTimer, RunTraceRecorder};
 use crate::run::finalize::CatchUnwindFuture;
 use crate::run::limits::{DEFAULT_LOOP_MAX_REPEAT_SIGNATURE, MAX_SELF_HEAL_RETRIES};
 use crate::run::loop_guard::LoopGuard;
-use crate::run::protocol_helpers::{
-    response_input,
+use crate::run::memory_recall::{
+    compute_active_tool_flags, has_prior_untrusted_tool_output, is_untrusted_tool,
+    load_mounted_palace_context, snapshot_untrusted_sources,
 };
-use crate::run::runner::{ActiveRunGuard, RunEngine, PreparedRun};
+use crate::run::protocol_helpers::response_input;
+use crate::run::runner::{ActiveRunGuard, PreparedRun, RunEngine};
 use crate::run::sub_run_resources::{
-    acquire_sub_run_slot, apply_sub_run_tool_batch_results,
-    emit_sub_phase, ensure_sub_run_page_for_batch, persist_sub_run_evidence_ref,
-    release_sub_run_page, AbortOnDrop, OwnedPageHandle, SubRunForwardingSink,
+    acquire_sub_run_slot, apply_sub_run_tool_batch_results, emit_sub_phase,
+    ensure_sub_run_page_for_batch, persist_sub_run_evidence_ref, release_sub_run_page, AbortOnDrop,
+    OwnedPageHandle, SubRunForwardingSink,
 };
 use crate::run::sub_run_worktree::{
     apply_worktree_merge_outcome, finalize_sub_run_worktree, prepare_sub_run_worktree,
     OwnedWorktreeHandle,
 };
-use crate::run::memory_recall::{
-    compute_active_tool_flags, has_prior_untrusted_tool_output, is_untrusted_tool,
-    load_mounted_palace_context, snapshot_untrusted_sources,
-};
 use crate::run::workspace_execution::execute_workspace_agent_tool_in;
 use crate::run::workspace_hooks::{
-    is_workspace_tool_allowed_for_role, is_workspace_tool_name,
-    lookup_or_create_run_ledger, prepare_sub_run_prompt_and_sources,
-    workspace_specs_for_conversation,
+    is_workspace_tool_allowed_for_role, is_workspace_tool_name, lookup_or_create_run_ledger,
+    prepare_sub_run_prompt_and_sources, workspace_specs_for_conversation,
 };
 use crate::tools::browser_ssh::{ToolExecContext, ToolExecOutcome};
 use crate::tools::delegate::BuiltInRole;
@@ -95,8 +89,27 @@ pub struct SubRunOutcome {
 }
 
 impl SubRunOutcome {
-    fn finished(run_id: String, role: BuiltInRole, content: String, cancelled: bool, produced_refs: Vec<String>, tool_calls_executed: u32, started: Instant) -> Self {
-        Self { run_id, role, content, cancelled, produced_refs, merge_conflict_files: Vec::new(), owned_worktree: None, tool_calls_executed, reported_usage: kernel::GatewayReportedUsage::default(), duration_ms: started.elapsed().as_millis() as u64 }
+    fn finished(
+        run_id: String,
+        role: BuiltInRole,
+        content: String,
+        cancelled: bool,
+        produced_refs: Vec<String>,
+        tool_calls_executed: u32,
+        started: Instant,
+    ) -> Self {
+        Self {
+            run_id,
+            role,
+            content,
+            cancelled,
+            produced_refs,
+            merge_conflict_files: Vec::new(),
+            owned_worktree: None,
+            tool_calls_executed,
+            reported_usage: kernel::GatewayReportedUsage::default(),
+            duration_ms: started.elapsed().as_millis() as u64,
+        }
     }
     fn with_usage(mut self, usage: kernel::GatewayReportedUsage) -> Self {
         self.reported_usage = usage;
@@ -188,19 +201,30 @@ impl RunEngine {
         );
 
         // Acquire a dedicated sub-run slot (separate from tool-call slots) to avoid parent/child deadlock.
-        let _sub_run_permit = match acquire_sub_run_slot(&self.sub_run_slots, &mut spec.cancel_rx).await? {
-            Some(permit) => permit,
-            None => {
-                emit_sub_phase(
-                    sub_sink.as_ref(),
-                    &run_id,
-                    &conversation_id,
-                    RunPhase::Cancelled,
-                    Some(format!("Sub-agent ({role_display}) cancelled while waiting for slot")),
-                );
-                return Ok(SubRunOutcome::finished(run_id, spec.role, String::new(), true, Vec::new(), 0, started));
-            }
-        };
+        let _sub_run_permit =
+            match acquire_sub_run_slot(&self.sub_run_slots, &mut spec.cancel_rx).await? {
+                Some(permit) => permit,
+                None => {
+                    emit_sub_phase(
+                        sub_sink.as_ref(),
+                        &run_id,
+                        &conversation_id,
+                        RunPhase::Cancelled,
+                        Some(format!(
+                            "Sub-agent ({role_display}) cancelled while waiting for slot"
+                        )),
+                    );
+                    return Ok(SubRunOutcome::finished(
+                        run_id,
+                        spec.role,
+                        String::new(),
+                        true,
+                        Vec::new(),
+                        0,
+                        started,
+                    ));
+                }
+            };
 
         let custom_allow_ref: Option<Vec<String>> =
             spec.custom_role.as_ref().map(|c| c.allowed_tools.clone());
@@ -271,7 +295,8 @@ impl RunEngine {
                     deferred_wt_handed_off = true;
                 }
             } else {
-                let accepted = !defer_worktree_finalize && matches!(&res, Ok(out) if !out.cancelled);
+                let accepted =
+                    !defer_worktree_finalize && matches!(&res, Ok(out) if !out.cancelled);
                 if let Some(merge_outcome) = finalize_sub_run_worktree(
                     wt_handle,
                     accepted,
@@ -364,10 +389,8 @@ impl RunEngine {
             .as_ref()
             .map(format_custom_role_l3_prompt)
             .unwrap_or_else(|| spec.role.prompt_template().to_string());
-        let custom_allowlist: Option<Vec<String>> = spec
-            .custom_role
-            .as_ref()
-            .map(|c| c.allowed_tools.clone());
+        let custom_allowlist: Option<Vec<String>> =
+            spec.custom_role.as_ref().map(|c| c.allowed_tools.clone());
         let allows_tool_name = |tool_name: &str| -> bool {
             if tool_name == "delegate" || tool_name == "request_capability" {
                 return false;
@@ -411,12 +434,19 @@ impl RunEngine {
                 None,
                 "Cancelled before sub-run started",
             );
-            return Ok(SubRunOutcome::finished(spec.run_id, spec.role, String::new(), true, Vec::new(), 0, started));
+            return Ok(SubRunOutcome::finished(
+                spec.run_id,
+                spec.role,
+                String::new(),
+                true,
+                Vec::new(),
+                0,
+                started,
+            ));
         }
 
         let config = self.store.get_config()?;
-        if config.api_key.trim().is_empty()
-        {
+        if config.api_key.trim().is_empty() {
             let err = AppError::Gateway(
                 "Gateway API key is not configured for sub-run execution.".to_string(),
             );
@@ -491,10 +521,19 @@ impl RunEngine {
 
         let sub_effort = ReasoningEffort::for_thinking(spec.enable_thinking);
         let (bound_conv, compiled, sub_untrusted_sources) = prepare_sub_run_prompt_and_sources(
-            self.store.as_ref(), self.workspace_host.as_deref(), &config, &spec.conversation_id,
-            &spec.model_id, &model_spec, &role_preset, brief_node, stored_outputs_count,
-            context_window, spec.enable_thinking,
-            spec.enable_browser && allows_tool_name("ego_browser_run"), sub_effort,
+            self.store.as_ref(),
+            self.workspace_host.as_deref(),
+            &config,
+            &spec.conversation_id,
+            &spec.model_id,
+            &model_spec,
+            &role_preset,
+            brief_node,
+            stored_outputs_count,
+            context_window,
+            spec.enable_thinking,
+            spec.enable_browser && allows_tool_name("ego_browser_run"),
+            sub_effort,
         )
         .await;
 
@@ -529,7 +568,8 @@ impl RunEngine {
             };
             filtered_specs.extend(ws_specs);
         }
-        let (plugin_snapshot, plugin_guard_policy) = crate::tools::plugin_tool::load_run_plugin_context(self.store.as_ref())?;
+        let (plugin_snapshot, plugin_guard_policy) =
+            crate::tools::plugin_tool::load_run_plugin_context(self.store.as_ref())?;
         let mut tools = response_tools(&filtered_specs);
         if self.plugin_host.is_some() && custom_allowlist.is_some() && !plugin_snapshot.is_empty() {
             for pspec in plugin_snapshot.to_specs() {
@@ -592,7 +632,15 @@ impl RunEngine {
                     None,
                     "Cancelled by parent run",
                 );
-                return Ok(SubRunOutcome::finished(spec.run_id, spec.role, total_content, true, produced_refs, tool_calls_executed, started));
+                return Ok(SubRunOutcome::finished(
+                    spec.run_id,
+                    spec.role,
+                    total_content,
+                    true,
+                    produced_refs,
+                    tool_calls_executed,
+                    started,
+                ));
             }
             if let Err(dur_err) = loop_guard.check_duration() {
                 trace.record(
@@ -655,7 +703,16 @@ impl RunEngine {
                     None,
                     "Cancelled mid-stream",
                 );
-                return Ok(SubRunOutcome::finished(spec.run_id, spec.role, total_content, true, produced_refs, tool_calls_executed, started).with_usage(reported_usage));
+                return Ok(SubRunOutcome::finished(
+                    spec.run_id,
+                    spec.role,
+                    total_content,
+                    true,
+                    produced_refs,
+                    tool_calls_executed,
+                    started,
+                )
+                .with_usage(reported_usage));
             }
 
             if output.tool_calls.is_empty() {
@@ -674,7 +731,16 @@ impl RunEngine {
                         produced_refs.len()
                     ),
                 );
-                return Ok(SubRunOutcome::finished(spec.run_id, spec.role, total_content, false, produced_refs, tool_calls_executed, started).with_usage(reported_usage));
+                return Ok(SubRunOutcome::finished(
+                    spec.run_id,
+                    spec.role,
+                    total_content,
+                    false,
+                    produced_refs,
+                    tool_calls_executed,
+                    started,
+                )
+                .with_usage(reported_usage));
             }
 
             // Record assistant tool_calls turn
@@ -743,7 +809,16 @@ impl RunEngine {
                             total_content.push_str(&final_out.content);
                         }
                     }
-                    return Ok(SubRunOutcome::finished(spec.run_id, spec.role, total_content, false, produced_refs, tool_calls_executed, started).with_usage(reported_usage));
+                    return Ok(SubRunOutcome::finished(
+                        spec.run_id,
+                        spec.role,
+                        total_content,
+                        false,
+                        produced_refs,
+                        tool_calls_executed,
+                        started,
+                    )
+                    .with_usage(reported_usage));
                 }
                 let lock_key = batch_key_scoped(
                     tc,
@@ -829,7 +904,8 @@ impl RunEngine {
                     let mut cancel_rx = cancel_rx_proto.clone();
                     let sink_ref = Arc::clone(&sink_c);
                     async move {
-                        let permitted = if tc.name == "delegate" || tc.name == "request_capability" {
+                        let permitted = if tc.name == "delegate" || tc.name == "request_capability"
+                        {
                             false
                         } else if let Some(ref list) = *custom_allow {
                             list.iter().any(|n| n == &tc.name)
@@ -845,8 +921,7 @@ impl RunEngine {
                                 step,
                                 Ok(ToolExecOutcome::Output(format!(
                                     "Tool '{}' is not permitted for sub-agent role '{}'.",
-                                    tc.name,
-                                    role_label
+                                    tc.name, role_label
                                 ))),
                                 None,
                             );
@@ -925,7 +1000,16 @@ impl RunEngine {
                 &mut tool_calls_executed,
                 &mut input,
             ) {
-                return Ok(SubRunOutcome::finished(spec.run_id, spec.role, total_content, true, produced_refs, tool_calls_executed, started).with_usage(reported_usage));
+                return Ok(SubRunOutcome::finished(
+                    spec.run_id,
+                    spec.role,
+                    total_content,
+                    true,
+                    produced_refs,
+                    tool_calls_executed,
+                    started,
+                )
+                .with_usage(reported_usage));
             }
             // Refresh cancel receiver snapshot
             let _has_changed = spec.cancel_rx.has_changed();

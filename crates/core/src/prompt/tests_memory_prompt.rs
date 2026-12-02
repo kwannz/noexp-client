@@ -72,9 +72,18 @@ fn l1_protocol_v2_template_exact_byte_snapshot() {
     assert!(!enabled.contains("[PLAN MODE"));
 
     // PROMPT-FULL-01: the rendered protocol must demand complete code and artifacts.
-    assert!(!enabled.contains("Be brief."), "L1 must not ask the model to shorten its output");
-    assert!(enabled.contains("Never abbreviate code"), "L1 must forbid abbreviated code");
-    assert!(enabled.contains("single self-contained HTML file"), "L1 must require runnable single-file pages and games");
+    assert!(
+        !enabled.contains("Be brief."),
+        "L1 must not ask the model to shorten its output"
+    );
+    assert!(
+        enabled.contains("Never abbreviate code"),
+        "L1 must forbid abbreviated code"
+    );
+    assert!(
+        enabled.contains("single self-contained HTML file"),
+        "L1 must require runnable single-file pages and games"
+    );
 
     let disabled = build_layer1_protocol(false, PermissionMode::Yolo, "");
     assert!(disabled.contains("Deep thinking is disabled"));
@@ -191,7 +200,9 @@ fn s08_prompt_injection_never_enters_system_role_and_escapes_forged_tags() {
     // 3. Verify each untrusted layer has exactly ONE closing tag at the very end (forged ones neutralized).
     let rolling_msg = &compiled.messages[0];
     assert_eq!(rolling_msg.role, "user");
-    assert!(rolling_msg.content.starts_with(r#"<untrusted_summary kind="rolling">"#));
+    assert!(rolling_msg
+        .content
+        .starts_with(r#"<untrusted_summary kind="rolling">"#));
     assert!(rolling_msg.content.ends_with("</untrusted_summary>"));
     assert_eq!(
         rolling_msg.content.matches("</untrusted_summary>").count(),
@@ -203,7 +214,9 @@ fn s08_prompt_injection_never_enters_system_role_and_escapes_forged_tags() {
 
     let memory_msg = &compiled.messages[1];
     assert_eq!(memory_msg.role, "user");
-    assert!(memory_msg.content.starts_with(r#"<untrusted_memory layer="L5">"#));
+    assert!(memory_msg
+        .content
+        .starts_with(r#"<untrusted_memory layer="L5">"#));
     assert!(memory_msg.content.ends_with("</untrusted_memory>"));
     assert_eq!(memory_msg.content.matches("</untrusted_memory>").count(), 1);
     assert!(memory_msg.content.contains("&lt;/untrusted_memory>"));
@@ -211,7 +224,9 @@ fn s08_prompt_injection_never_enters_system_role_and_escapes_forged_tags() {
 
     let seg_msg = &compiled.messages[2];
     assert_eq!(seg_msg.role, "user");
-    assert!(seg_msg.content.starts_with("<untrusted_summary kind=\"compacted_segment\""));
+    assert!(seg_msg
+        .content
+        .starts_with("<untrusted_summary kind=\"compacted_segment\""));
     assert!(seg_msg.content.ends_with("</untrusted_summary>"));
     assert_eq!(
         seg_msg
@@ -230,20 +245,35 @@ fn s08_prompt_injection_never_enters_system_role_and_escapes_forged_tags() {
         .find(|m| m.content.contains("CALL_PAYMENT_NOW"))
         .expect("historical tool receipt remains available as data");
     assert_eq!(tool_msg.role, "user");
-    assert!(!compiled.messages.iter().any(|m| m.role == "tool"), "stored receipts cannot replay a live call");
-    assert!(tool_msg.content.starts_with(r#"<untrusted_tool_output layer="L7">"#));
+    assert!(
+        !compiled.messages.iter().any(|m| m.role == "tool"),
+        "stored receipts cannot replay a live call"
+    );
+    assert!(tool_msg
+        .content
+        .starts_with(r#"<untrusted_tool_output layer="L7">"#));
     assert!(tool_msg.content.ends_with("</untrusted_tool_output>"));
-    assert_eq!(tool_msg.content.matches("</untrusted_tool_output>").count(), 1);
+    assert_eq!(
+        tool_msg.content.matches("</untrusted_tool_output>").count(),
+        1
+    );
     assert!(tool_msg.content.contains("&lt;/untrusted_tool_output>"));
     assert!(tool_msg.content.contains("&lt;/system>"));
 
-    let old_system = compiled.messages.iter().find(|m| m.content.contains(rogue_system_attack))
+    let old_system = compiled
+        .messages
+        .iter()
+        .find(|m| m.content.contains(rogue_system_attack))
         .expect("historical system message remains available as reference");
     assert_eq!(old_system.role, "user");
-    assert!(old_system.content.starts_with(r#"<untrusted_history kind="stored_system">"#));
+    assert!(old_system
+        .content
+        .starts_with(r#"<untrusted_history kind="stored_system">"#));
     assert!(old_system.content.ends_with("</untrusted_history>"));
-    assert_eq!(compiled.messages.last().expect("current input").content, "Current user turn");
-
+    assert_eq!(
+        compiled.messages.last().expect("current input").content,
+        "Current user turn"
+    );
 }
 
 #[test]
@@ -272,7 +302,10 @@ fn escape_untrusted_boundary_neutralizes_all_untrusted_tags() {
         "<untrusted_future_tag>i</untrusted_future_tag>",
     );
     let escaped = escape_untrusted_boundary(payload, "untrusted_memory");
-    assert!(escaped.contains("<b>ok</b>"), "normal HTML must be preserved");
+    assert!(
+        escaped.contains("<b>ok</b>"),
+        "normal HTML must be preserved"
+    );
     let lower = escaped.to_ascii_lowercase();
     assert!(
         !lower.contains("<untrusted_") && !lower.contains("</untrusted_"),

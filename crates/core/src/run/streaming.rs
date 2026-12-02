@@ -6,18 +6,16 @@ use tracing::Instrument;
 
 use kernel::{
     attempt_span, AppError, ErrorClass, EventSink, GatewayReportedUsage, GlobalConfig,
-    RunEvent, RunPhase, ModelStreamRequest, StreamAttemptOutput,
+    ModelStreamRequest, RunEvent, RunPhase, StreamAttemptOutput,
 };
 
 use crate::run::concurrency::{is_rate_limit_error, CONCURRENCY_RECOVERY_SUCCESS_STREAK};
 use crate::run::events::{
-    emit_app_error, emit_attempt_reset, emit_delta_pair, emit_phase, log_app_error,
-    ReasoningTimer, RunTraceRecorder,
+    emit_app_error, emit_attempt_reset, emit_delta_pair, emit_phase, log_app_error, ReasoningTimer,
+    RunTraceRecorder,
 };
-use crate::run::limits::{
-    compute_retry_backoff, runtime_jitter_seed, DEFAULT_RETRY_MAX_BACKOFF,
-};
-use crate::run::runner::{RunEngine, PreparedRun};
+use crate::run::limits::{compute_retry_backoff, runtime_jitter_seed, DEFAULT_RETRY_MAX_BACKOFF};
+use crate::run::runner::{PreparedRun, RunEngine};
 
 pub use crate::run::limits::MAX_SELF_HEAL_RETRIES;
 
@@ -87,7 +85,6 @@ impl RunEngine {
                     cancelled: true,
                     output_limited: false,
                     responses_output: Vec::new(),
-
                 });
             }
 
@@ -112,13 +109,30 @@ impl RunEngine {
 
             let prepared_snapshot = prepared.clone();
             let on_notice = |code, warning: &'static str| {
-                let error = AppError::coded(code, ErrorClass::Transient, warning).with_module(module_path!());
-                trace.record(RunPhase::Streaming, turn, attempt, 0, "responses_transport_notice", Some(code), warning.to_owned());
+                let error = AppError::coded(code, ErrorClass::Transient, warning)
+                    .with_module(module_path!());
+                trace.record(
+                    RunPhase::Streaming,
+                    turn,
+                    attempt,
+                    0,
+                    "responses_transport_notice",
+                    Some(code),
+                    warning.to_owned(),
+                );
                 emit_app_error(sink, &prepared_snapshot, &error, error.class(), None, false);
             };
             let on_accepted = || {
-                if self.store.confirm_run_inputs(&prepared_snapshot.run_id, &prepared_snapshot.assistant_message_id, &pending_inputs)? {
-                    crate::run::queue_dispatcher::emit_queue_snapshot(self, &prepared_snapshot.conversation_id, sink);
+                if self.store.confirm_run_inputs(
+                    &prepared_snapshot.run_id,
+                    &prepared_snapshot.assistant_message_id,
+                    &pending_inputs,
+                )? {
+                    crate::run::queue_dispatcher::emit_queue_snapshot(
+                        self,
+                        &prepared_snapshot.conversation_id,
+                        sink,
+                    );
                 }
                 Ok(())
             };
@@ -135,7 +149,13 @@ impl RunEngine {
             };
 
             let on_parsed = |reasoning: &str, content: &str| {
-                emit_delta_pair(reasoning, content, reasoning_timer, &prepared_snapshot, sink);
+                emit_delta_pair(
+                    reasoning,
+                    content,
+                    reasoning_timer,
+                    &prepared_snapshot,
+                    sink,
+                );
             };
 
             let span = attempt_span(&prepared.run_id, turn, attempt);
@@ -185,7 +205,10 @@ impl RunEngine {
                     if let Some(total) = output.reported_usage.total_tokens {
                         trace.record_completion_metric(
                             "stream_turn_ok",
-                            match u32::try_from(elapsed_ms) { Ok(ms) => ms, Err(_) => u32::MAX },
+                            match u32::try_from(elapsed_ms) {
+                                Ok(ms) => ms,
+                                Err(_) => u32::MAX,
+                            },
                             total,
                         );
                     }
@@ -252,12 +275,7 @@ impl RunEngine {
                             heal_summary.clone(),
                         );
                         emit_attempt_reset(sink, prepared, turn, next_attempt);
-                        emit_phase(
-                            sink,
-                            prepared,
-                            RunPhase::SelfHealing,
-                            Some(heal_summary),
-                        );
+                        emit_phase(sink, prepared, RunPhase::SelfHealing, Some(heal_summary));
                         emit_app_error(
                             sink,
                             prepared,
@@ -296,7 +314,10 @@ impl RunEngine {
                         0,
                         "attempt_failed",
                         &attempt_err.error,
-                        match u32::try_from(elapsed_ms) { Ok(ms) => ms, Err(_) => u32::MAX },
+                        match u32::try_from(elapsed_ms) {
+                            Ok(ms) => ms,
+                            Err(_) => u32::MAX,
+                        },
                         0,
                     );
                     // The gateway's own verdict (e.g. 401 is user-fixable) outranks the generic
@@ -304,14 +325,7 @@ impl RunEngine {
                     let class = attempt_err
                         .upstream_response_class
                         .unwrap_or_else(|| attempt_err.error.class());
-                    emit_app_error(
-                        sink,
-                        prepared,
-                        &attempt_err.error,
-                        class,
-                        retry_opt,
-                        true,
-                    );
+                    emit_app_error(sink, prepared, &attempt_err.error, class, retry_opt, true);
                     emit_phase(
                         sink,
                         prepared,
@@ -343,7 +357,14 @@ impl RunEngine {
             0,
             0,
         );
-        emit_app_error(sink, prepared, &fallback_err, fallback_err.class(), None, true);
+        emit_app_error(
+            sink,
+            prepared,
+            &fallback_err,
+            fallback_err.class(),
+            None,
+            true,
+        );
         emit_phase(
             sink,
             prepared,

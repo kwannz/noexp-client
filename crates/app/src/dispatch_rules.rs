@@ -1,13 +1,13 @@
 //! User Guard Rules and Custom Agent Roles command handlers (`crates/app/src/dispatch_rules.rs`).
 
+use core::guard::user_rules::GuardRulesSnapshot;
 use core::guard::user_rules::{
     build_guard_rules_snapshot, delete_rule_exception_with_audit, delete_user_rule_with_audit,
     reset_guard_rules_with_audit, validate_and_save_rule_exception, validate_and_save_user_rule,
 };
+use core::run::role_resolution::AgentRoleInfo;
 use core::run::role_resolution::{list_all_agent_roles, validate_and_save_custom_role};
 use core::tools::delegate::BuiltInRole;
-use core::guard::user_rules::GuardRulesSnapshot;
-use core::run::role_resolution::AgentRoleInfo;
 use kernel::{AppError, AppResult, CustomRoleConfig, GuardRuleException, UserGuardRule};
 
 use crate::wiring::AppContext;

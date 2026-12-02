@@ -14,7 +14,9 @@ const NOT_OFFERED: &str = "MDL-002";
 
 pub(crate) fn require_offered(conn: &Connection, model_id: &str) -> AppResult<()> {
     let id = model_id.trim();
-    let synced: i64 = conn.query_row("SELECT COUNT(*) FROM model_directory", [], |row| row.get(0)).db()?;
+    let synced: i64 = conn
+        .query_row("SELECT COUNT(*) FROM model_directory", [], |row| row.get(0))
+        .db()?;
     if synced == 0 {
         if id == kernel::DEFAULT_MODEL_ID {
             return Ok(());
@@ -24,16 +26,24 @@ pub(crate) fn require_offered(conn: &Connection, model_id: &str) -> AppResult<()
              Test the connection or sync models in Settings → Gateway, then try again; nothing was saved."
         )));
     }
-    let offered: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM model_directory WHERE model_id = ?1", [id], |row| row.get(0),
-    ).db()?;
+    let offered: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM model_directory WHERE model_id = ?1",
+            [id],
+            |row| row.get(0),
+        )
+        .db()?;
     if offered == 1 {
         return Ok(());
     }
-    Err(AppError::coded(NOT_OFFERED, ErrorClass::UserFixable, format!(
-        "Model {id} is not a chat model in the last synced NOEXP model list. \
+    Err(AppError::coded(
+        NOT_OFFERED,
+        ErrorClass::UserFixable,
+        format!(
+            "Model {id} is not a chat model in the last synced NOEXP model list. \
          Choose a listed model or sync models in Settings → Gateway; nothing was saved."
-    )))
+        ),
+    ))
 }
 
 impl SqliteStore {
@@ -47,7 +57,8 @@ impl SqliteStore {
             tx.execute(
                 "INSERT OR IGNORE INTO model_directory (model_id, synced_at) VALUES (?1, ?2)",
                 params![id, now],
-            ).db()?;
+            )
+            .db()?;
         }
         tx.commit().db()
     }

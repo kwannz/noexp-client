@@ -6,20 +6,33 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 
-use kernel::{ ModelSpec, RunEvent, DEFAULT_MODEL_ID};
 use app::Command;
-mod support;
+use kernel::{ModelSpec, RunEvent, DEFAULT_MODEL_ID};
 #[path = "../../../tests/support/responses.rs"]
 mod responses;
+mod support;
 
 /// The live NOEXP directory as observed on 2026-12-02: seven GPT-6 text models and three image models.
-const LIVE_TEXT: [&str; 7] = ["gpt-6-luna", "gpt-6.1-terra", "gpt-6-sol", "gpt-6.1-sol", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6-astra"];
-const LIVE_IMAGE: [&str; 3] = ["gpt-image-2", "gpt-image-2.6-flare", "gpt-image-2.6-sunburst"];
+const LIVE_TEXT: [&str; 7] = [
+    "gpt-6-luna",
+    "gpt-6.1-terra",
+    "gpt-6-sol",
+    "gpt-6.1-sol",
+    "gpt-6.2-sol",
+    "gpt-6.2-astra",
+    "gpt-6-astra",
+];
+const LIVE_IMAGE: [&str; 3] = [
+    "gpt-image-2",
+    "gpt-image-2.6-flare",
+    "gpt-image-2.6-sunburst",
+];
 
 /// The real-shaped live directory, with Luna's `display_name` set to `name`.
 fn live_directory(name: &str) -> String {
     let ids: Vec<&str> = LIVE_TEXT.iter().chain(LIVE_IMAGE.iter()).copied().collect();
-    let mut body: serde_json::Value = serde_json::from_str(&responses::directory(&ids)).expect("directory");
+    let mut body: serde_json::Value =
+        serde_json::from_str(&responses::directory(&ids)).expect("directory");
     body["data"][0]["display_name"] = name.into();
     body.to_string()
 }
@@ -91,80 +104,184 @@ fn save_default(ctx: &app::AppContext, model: &str) -> Command {
 }
 
 fn create(model: Option<&str>) -> Command {
-    Command::CreateConversation { title: None, active_model: model.map(Into::into), skill_id: None, workspace_root: None }
+    Command::CreateConversation {
+        title: None,
+        active_model: model.map(Into::into),
+        skill_id: None,
+        workspace_root: None,
+    }
 }
 
 #[test]
 fn every_live_text_model_is_offered_and_only_synced_models_can_be_chosen() {
-    tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime").block_on(async {
-    let dir = tempfile::tempdir().expect("isolated application");
-    let script = Arc::new(Mutex::new(ModelsScript::OkJson(live_directory("GPT-6 Luna"))));
-    let (port, shutdown, server) = spawn_dynamic_models_gateway(Arc::clone(&script)).await;
-    let ctx = app::AppContext::open_with_secret_mode(dir.path().join("unconfigured.db"), app::SecretBackendMode::File).expect("unconfigured application");
-    let unconfigured: Vec<ModelSpec> = serde_json::from_value(run(&ctx, Command::ListModels).await
-        .expect("unconfigured list")).expect("model list");
-    assert!(unconfigured.is_empty());
-    assert_eq!(run(&ctx, Command::SyncGatewayModels).await
-        .expect_err("explicit synchronization requires a key").code(), "NET-010");
-    drop(ctx);
-    let ctx = support::context(dir.path(), ([127, 0, 0, 1], port).into(), "local-fixture-only");
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime")
+        .block_on(async {
+            let dir = tempfile::tempdir().expect("isolated application");
+            let script = Arc::new(Mutex::new(ModelsScript::OkJson(live_directory(
+                "GPT-6 Luna",
+            ))));
+            let (port, shutdown, server) = spawn_dynamic_models_gateway(Arc::clone(&script)).await;
+            let ctx = app::AppContext::open_with_secret_mode(
+                dir.path().join("unconfigured.db"),
+                app::SecretBackendMode::File,
+            )
+            .expect("unconfigured application");
+            let unconfigured: Vec<ModelSpec> = serde_json::from_value(
+                run(&ctx, Command::ListModels)
+                    .await
+                    .expect("unconfigured list"),
+            )
+            .expect("model list");
+            assert!(unconfigured.is_empty());
+            assert_eq!(
+                run(&ctx, Command::SyncGatewayModels)
+                    .await
+                    .expect_err("explicit synchronization requires a key")
+                    .code(),
+                "NET-010"
+            );
+            drop(ctx);
+            let ctx = support::context(
+                dir.path(),
+                ([127, 0, 0, 1], port).into(),
+                "local-fixture-only",
+            );
 
-    // Before any sync only the default model is accepted, and the error says to sync.
-    for command in [save_default(&ctx, "gpt-6-luna"), create(Some("gpt-6-luna"))] {
-        let error = run(&ctx, command).await.expect_err("an unsynced directory cannot vouch for Luna");
-        assert_eq!(error.code(), "MDL-001");
-        assert!(error.to_string().contains("sync"), "{error}");
-    }
-    assert_eq!(ctx.get_config().expect("config").default_model, DEFAULT_MODEL_ID, "nothing was saved");
-    run(&ctx, create(Some(DEFAULT_MODEL_ID))).await.expect("the default model needs no sync");
+            // Before any sync only the default model is accepted, and the error says to sync.
+            for command in [save_default(&ctx, "gpt-6-luna"), create(Some("gpt-6-luna"))] {
+                let error = run(&ctx, command)
+                    .await
+                    .expect_err("an unsynced directory cannot vouch for Luna");
+                assert_eq!(error.code(), "MDL-001");
+                assert!(error.to_string().contains("sync"), "{error}");
+            }
+            assert_eq!(
+                ctx.get_config().expect("config").default_model,
+                DEFAULT_MODEL_ID,
+                "nothing was saved"
+            );
+            run(&ctx, create(Some(DEFAULT_MODEL_ID)))
+                .await
+                .expect("the default model needs no sync");
 
-    for command in [Command::ListModels, Command::SyncGatewayModels] {
-        let models: Vec<ModelSpec> = serde_json::from_value(run(&ctx, command).await
-            .expect("actual directory response")).expect("models");
-        assert_eq!(models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), LIVE_TEXT, "no image model is offered");
-        assert_eq!(models[0].name, "GPT-6 Luna");
-        // The real directory carries no window: every GPT-6 model's is the figure NOEXP publishes.
-        assert!(models.iter().all(|m| m.context_window == Some(1_050_000) && !m.is_estimated));
-    }
+            for command in [Command::ListModels, Command::SyncGatewayModels] {
+                let models: Vec<ModelSpec> = serde_json::from_value(
+                    run(&ctx, command).await.expect("actual directory response"),
+                )
+                .expect("models");
+                assert_eq!(
+                    models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+                    LIVE_TEXT,
+                    "no image model is offered"
+                );
+                assert_eq!(models[0].name, "GPT-6 Luna");
+                // The real directory carries no window: every GPT-6 model's is the figure NOEXP publishes.
+                assert!(models
+                    .iter()
+                    .all(|m| m.context_window == Some(1_050_000) && !m.is_estimated));
+            }
 
-    let saved: kernel::GlobalConfig = serde_json::from_value(run(&ctx, save_default(&ctx, "gpt-6-luna")).await
-        .expect("a synced model can be the default")).expect("config");
-    assert_eq!(saved.default_model, "gpt-6-luna");
-    let inherited: kernel::Conversation = serde_json::from_value(run(&ctx, create(None)).await
-        .expect("conversation on the default")).expect("conversation");
-    assert_eq!(inherited.active_model, "gpt-6-luna");
-    let chosen: kernel::Conversation = serde_json::from_value(run(&ctx, create(Some("gpt-6.2-astra"))).await
-        .expect("conversation on Astra")).expect("conversation");
-    assert_eq!(chosen.active_model, "gpt-6.2-astra");
-    let switched: kernel::Conversation = serde_json::from_value(run(&ctx, Command::UpdateConversationModel {
-        conversation_id: chosen.id.clone(), model: "gpt-6-sol".into(),
-    }).await.expect("per-conversation model choice")).expect("conversation");
-    assert_eq!(switched.active_model, "gpt-6-sol");
+            let saved: kernel::GlobalConfig = serde_json::from_value(
+                run(&ctx, save_default(&ctx, "gpt-6-luna"))
+                    .await
+                    .expect("a synced model can be the default"),
+            )
+            .expect("config");
+            assert_eq!(saved.default_model, "gpt-6-luna");
+            let inherited: kernel::Conversation = serde_json::from_value(
+                run(&ctx, create(None))
+                    .await
+                    .expect("conversation on the default"),
+            )
+            .expect("conversation");
+            assert_eq!(inherited.active_model, "gpt-6-luna");
+            let chosen: kernel::Conversation = serde_json::from_value(
+                run(&ctx, create(Some("gpt-6.2-astra")))
+                    .await
+                    .expect("conversation on Astra"),
+            )
+            .expect("conversation");
+            assert_eq!(chosen.active_model, "gpt-6.2-astra");
+            let switched: kernel::Conversation = serde_json::from_value(
+                run(
+                    &ctx,
+                    Command::UpdateConversationModel {
+                        conversation_id: chosen.id.clone(),
+                        model: "gpt-6-sol".into(),
+                    },
+                )
+                .await
+                .expect("per-conversation model choice"),
+            )
+            .expect("conversation");
+            assert_eq!(switched.active_model, "gpt-6-sol");
 
-    for refused in ["gpt-image-2", "gpt-9-unlisted"] {
-        let error = run(&ctx, Command::UpdateConversationModel { conversation_id: chosen.id.clone(), model: refused.into() })
-            .await.expect_err("only synced chat models");
-        assert_eq!(error.code(), "MDL-002", "{refused}");
-        assert_eq!(run(&ctx, save_default(&ctx, refused)).await.expect_err("not offered").code(), "MDL-002");
-    }
+            for refused in ["gpt-image-2", "gpt-9-unlisted"] {
+                let error = run(
+                    &ctx,
+                    Command::UpdateConversationModel {
+                        conversation_id: chosen.id.clone(),
+                        model: refused.into(),
+                    },
+                )
+                .await
+                .expect_err("only synced chat models");
+                assert_eq!(error.code(), "MDL-002", "{refused}");
+                assert_eq!(
+                    run(&ctx, save_default(&ctx, refused))
+                        .await
+                        .expect_err("not offered")
+                        .code(),
+                    "MDL-002"
+                );
+            }
 
-    // A failed sync reaches the caller and leaves the last successful directory in force.
-    for (response, code) in [
-        (ModelsScript::OkJson(responses::directory(&LIVE_IMAGE)), "NET-011"),
-        (ModelsScript::Status(500, "gateway unavailable".into()), "NET-012"),
-    ] {
-        *script.lock().expect("script") = response;
-        for command in [Command::ListModels, Command::SyncGatewayModels] {
-            assert_eq!(run(&ctx, command).await.expect_err("no stale list served").code(), code);
-        }
-    }
-    run(&ctx, create(Some("gpt-6-luna"))).await.expect("last synced directory still applies");
+            // A failed sync reaches the caller and leaves the last successful directory in force.
+            for (response, code) in [
+                (
+                    ModelsScript::OkJson(responses::directory(&LIVE_IMAGE)),
+                    "NET-011",
+                ),
+                (
+                    ModelsScript::Status(500, "gateway unavailable".into()),
+                    "NET-012",
+                ),
+            ] {
+                *script.lock().expect("script") = response;
+                for command in [Command::ListModels, Command::SyncGatewayModels] {
+                    assert_eq!(
+                        run(&ctx, command)
+                            .await
+                            .expect_err("no stale list served")
+                            .code(),
+                        code
+                    );
+                }
+            }
+            run(&ctx, create(Some("gpt-6-luna")))
+                .await
+                .expect("last synced directory still applies");
 
-    *script.lock().expect("script") = ModelsScript::OkJson(responses::directory(&[DEFAULT_MODEL_ID]));
-    run(&ctx, Command::SyncGatewayModels).await.expect("narrower directory");
-    assert_eq!(run(&ctx, create(Some("gpt-6-luna"))).await.expect_err("Luna left the directory").code(), "MDL-002");
-    shutdown.send(()).expect("stop directory listener");
-    server.await.expect("directory listener stopped");
-    assert!(run(&ctx, Command::ListModels).await.is_err(), "unreachable directory must be explicit");
-    });
+            *script.lock().expect("script") =
+                ModelsScript::OkJson(responses::directory(&[DEFAULT_MODEL_ID]));
+            run(&ctx, Command::SyncGatewayModels)
+                .await
+                .expect("narrower directory");
+            assert_eq!(
+                run(&ctx, create(Some("gpt-6-luna")))
+                    .await
+                    .expect_err("Luna left the directory")
+                    .code(),
+                "MDL-002"
+            );
+            shutdown.send(()).expect("stop directory listener");
+            server.await.expect("directory listener stopped");
+            assert!(
+                run(&ctx, Command::ListModels).await.is_err(),
+                "unreachable directory must be explicit"
+            );
+        });
 }

@@ -2,12 +2,12 @@ use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use uuid::Uuid;
 
-use kernel::{AppError, AppResult, BrowserControlState, Conversation, ReasoningEffort};
+use crate::json_column::decode_or;
 use crate::palaces_permissions::parse_control_state;
 use crate::sqlite::SqliteStore;
 use crate::workspace::{bind_conversation_workspace, parse_permission_mode};
-use crate::json_column::decode_or;
 use crate::DbResultExt;
+use kernel::{AppError, AppResult, BrowserControlState, Conversation, ReasoningEffort};
 
 pub(crate) fn read_reasoning_effort(
     row: &Row<'_>,
@@ -90,7 +90,11 @@ impl SqliteStore {
                     .unwrap_or_else(|| "New Conversation".to_string())
             });
 
-        let resolved_model = match active_model.as_deref().map(str::trim).filter(|model| !model.is_empty()) {
+        let resolved_model = match active_model
+            .as_deref()
+            .map(str::trim)
+            .filter(|model| !model.is_empty())
+        {
             Some(model) => model.to_string(),
             None => config.default_model.trim().to_string(),
         };
@@ -221,7 +225,8 @@ impl SqliteStore {
                 conv.updated_at,
                 conv.id,
             ],
-        ).db()?;
+        )
+        .db()?;
         Ok(conv)
     }
 
@@ -292,13 +297,22 @@ impl SqliteStore {
     }
 
     /// Binds the conversation to a saved SSH server, or back to local with `None`.
-    pub fn set_conversation_ssh_profile(&self, conversation_id: &str, profile_id: Option<&str>) -> AppResult<Conversation> {
-        let affected = self.lock_conn()?.execute(
-            "UPDATE conversations SET ssh_profile_id = ?1, updated_at = ?2 WHERE id = ?3",
-            params![profile_id, Utc::now().to_rfc3339(), conversation_id],
-        ).db()?;
+    pub fn set_conversation_ssh_profile(
+        &self,
+        conversation_id: &str,
+        profile_id: Option<&str>,
+    ) -> AppResult<Conversation> {
+        let affected = self
+            .lock_conn()?
+            .execute(
+                "UPDATE conversations SET ssh_profile_id = ?1, updated_at = ?2 WHERE id = ?3",
+                params![profile_id, Utc::now().to_rfc3339(), conversation_id],
+            )
+            .db()?;
         if affected == 0 {
-            return Err(AppError::NotFound(format!("Conversation not found: {conversation_id}")));
+            return Err(AppError::NotFound(format!(
+                "Conversation not found: {conversation_id}"
+            )));
         }
         self.get_conversation(conversation_id)
     }
@@ -374,7 +388,10 @@ fn row_to_conversation(row: &Row<'_>) -> rusqlite::Result<Conversation> {
     })
 }
 
-pub(crate) fn insert_conversation(tx: &Transaction<'_>, conversation: &Conversation) -> AppResult<()> {
+pub(crate) fn insert_conversation(
+    tx: &Transaction<'_>,
+    conversation: &Conversation,
+) -> AppResult<()> {
     tx.execute(
         "INSERT INTO conversations (
             id, title, active_model, preset_id, root_message_id,
@@ -411,7 +428,10 @@ pub(crate) fn insert_conversation(tx: &Transaction<'_>, conversation: &Conversat
     Ok(())
 }
 
-pub(crate) fn read_conversation(conn: &Connection, conversation_id: &str) -> AppResult<Conversation> {
+pub(crate) fn read_conversation(
+    conn: &Connection,
+    conversation_id: &str,
+) -> AppResult<Conversation> {
     conn.query_row(
         &format!("SELECT {CONVERSATION_COLUMNS} FROM conversations c LEFT JOIN conversations w ON w.id = COALESCE(c.workspace_owner_id, c.id) WHERE c.id = ?1"),
         params![conversation_id],

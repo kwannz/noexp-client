@@ -7,9 +7,9 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
-mod support;
 #[path = "../../../tests/support/responses.rs"]
 mod responses;
+mod support;
 
 use kernel::{
     AppError, AppResult, BrowserAction, BrowserControlState, BrowserDriver, BrowserExecResult,
@@ -192,12 +192,18 @@ fn m14_space_persists_across_replies_and_closes_only_on_explicit_finish_or_delet
         };
         let replies = vec![
             // Reply 1 Turn 1: navigate (no screenshot by default)
-            browse("call_p1", json!({"actions":[{"type":"navigate","url":"https://docs.example.com/p1"}]})),
+            browse(
+                "call_p1",
+                json!({"actions":[{"type":"navigate","url":"https://docs.example.com/p1"}]}),
+            ),
             // Reply 1 Turn 2: final answer
             responses::streamed("resp_p1_done", "", &["Opened page 1."], None),
             // Reply 2 Turn 1: navigate again WITHOUT specifying space_id -> MUST reuse space-persist-1
-            browse("call_p2", json!({"actions":[{"type":"navigate","url":"https://docs.example.com/p2"}],
-                "capture_screenshot":true})),
+            browse(
+                "call_p2",
+                json!({"actions":[{"type":"navigate","url":"https://docs.example.com/p2"}],
+                "capture_screenshot":true}),
+            ),
             // Reply 2 Turn 2: final answer
             responses::streamed("resp_p2_done", "", &["Opened page 2."], None),
             // Reply 3 Turn 1: explicit finish_space
@@ -214,12 +220,22 @@ fn m14_space_persists_across_replies_and_closes_only_on_explicit_finish_or_delet
         // be observed.
         let dir = tempfile::tempdir().expect("tempdir");
         let browser = Arc::new(RecordingBrowserDriver::new());
-        let ports = support::Ports { browser: Some(browser.clone()), ..support::Ports::default() };
-        let ctx = support::configure(support::open_with(dir.path(), addr, ports), "temporary-test-value");
+        let ports = support::Ports {
+            browser: Some(browser.clone()),
+            ..support::Ports::default()
+        };
+        let ctx = support::configure(
+            support::open_with(dir.path(), addr, ports),
+            "temporary-test-value",
+        );
         let store = Arc::clone(&ctx.store);
 
         let conv = ctx
-            .create_conversation(Some("Persistent Space".to_string()), Some(DEFAULT_MODEL_ID.to_string()), None)
+            .create_conversation(
+                Some("Persistent Space".to_string()),
+                Some(DEFAULT_MODEL_ID.to_string()),
+                None,
+            )
             .expect("conv");
         store
             .grant_site_permission(&conv.id, "https://docs.example.com")
@@ -238,16 +254,27 @@ fn m14_space_persists_across_replies_and_closes_only_on_explicit_finish_or_delet
                 attachments: vec![],
                 enable_thinking: false,
                 enable_browser: true,
-                reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
+                reasoning_effort: None,
+                direct_delegations: Vec::new(),
+                preload_skills: Vec::new(),
             })
             .expect("prep1");
-        ctx.runner.execute_run(p1, Arc::clone(&sink)).await.expect("run1");
+        ctx.runner
+            .execute_run(p1, Arc::clone(&sink))
+            .await
+            .expect("run1");
 
         // Root run normal end MUST NOT close space; browser_space_id is persisted on conversation!
         assert!(browser.finish_calls.lock().expect("lock").is_empty());
         let conv_after_1 = store.get_conversation(&conv.id).expect("conv1");
-        assert_eq!(conv_after_1.browser_space_id.as_deref(), Some("space-persist-1"));
-        assert_eq!(conv_after_1.browser_control_state, BrowserControlState::Agent);
+        assert_eq!(
+            conv_after_1.browser_space_id.as_deref(),
+            Some("space-persist-1")
+        );
+        assert_eq!(
+            conv_after_1.browser_control_state,
+            BrowserControlState::Agent
+        );
 
         // Reply 2: reuses the exact same space_id across replies and honors explicit capture_screenshot
         let (_, p2) = ctx
@@ -261,10 +288,15 @@ fn m14_space_persists_across_replies_and_closes_only_on_explicit_finish_or_delet
                 attachments: vec![],
                 enable_thinking: false,
                 enable_browser: true,
-                reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
+                reasoning_effort: None,
+                direct_delegations: Vec::new(),
+                preload_skills: Vec::new(),
             })
             .expect("prep2");
-        ctx.runner.execute_run(p2, Arc::clone(&sink)).await.expect("run2");
+        ctx.runner
+            .execute_run(p2, Arc::clone(&sink))
+            .await
+            .expect("run2");
 
         assert!(browser.finish_calls.lock().expect("lock").is_empty());
         let execs = browser.exec_calls.lock().expect("lock").clone();
@@ -284,10 +316,15 @@ fn m14_space_persists_across_replies_and_closes_only_on_explicit_finish_or_delet
                 attachments: vec![],
                 enable_thinking: false,
                 enable_browser: true,
-                reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
+                reasoning_effort: None,
+                direct_delegations: Vec::new(),
+                preload_skills: Vec::new(),
             })
             .expect("prep3");
-        ctx.runner.execute_run(p3, Arc::clone(&sink)).await.expect("run3");
+        ctx.runner
+            .execute_run(p3, Arc::clone(&sink))
+            .await
+            .expect("run3");
 
         assert_eq!(
             browser.finish_calls.lock().expect("lock").as_slice(),
@@ -295,7 +332,10 @@ fn m14_space_persists_across_replies_and_closes_only_on_explicit_finish_or_delet
         );
         let conv_after_3 = store.get_conversation(&conv.id).expect("conv3");
         assert_eq!(conv_after_3.browser_space_id, None);
-        assert_eq!(conv_after_3.browser_control_state, BrowserControlState::Idle);
+        assert_eq!(
+            conv_after_3.browser_control_state,
+            BrowserControlState::Idle
+        );
 
         // Also verify user release_browser_space & delete_conversation clear/close spaces
         let sp2 = ctx
@@ -303,17 +343,33 @@ fn m14_space_persists_across_replies_and_closes_only_on_explicit_finish_or_delet
             .await
             .expect("alloc sp2");
         assert_eq!(
-            store.get_conversation(&conv.id).expect("conv").browser_space_id.as_deref(),
+            store
+                .get_conversation(&conv.id)
+                .expect("conv")
+                .browser_space_id
+                .as_deref(),
             Some(sp2.space_id.as_str())
         );
-        assert!(ctx.release_browser_space(&sp2.space_id).await.expect("release"));
-        assert_eq!(store.get_conversation(&conv.id).expect("conv").browser_space_id, None);
+        assert!(ctx
+            .release_browser_space(&sp2.space_id)
+            .await
+            .expect("release"));
+        assert_eq!(
+            store
+                .get_conversation(&conv.id)
+                .expect("conv")
+                .browser_space_id,
+            None
+        );
 
         let sp3 = ctx
             .allocate_browser_space_with_profile(Some(conv.id.clone()), None, sink.as_ref())
             .await
             .expect("alloc sp3");
-        assert!(ctx.delete_conversation(&conv.id).await.expect("delete conv"));
+        assert!(ctx
+            .delete_conversation(&conv.id)
+            .await
+            .expect("delete conv"));
         assert!(
             browser
                 .release_calls
@@ -325,10 +381,17 @@ fn m14_space_persists_across_replies_and_closes_only_on_explicit_finish_or_delet
 
         server.await.expect("server join");
         let requests = requests.lock().expect("captured requests").clone();
-        assert_eq!(requests.len(), 6, "three replies of two Responses turns each");
+        assert_eq!(
+            requests.len(),
+            6,
+            "three replies of two Responses turns each"
+        );
         for (index, call_id) in [(1, "call_p1"), (3, "call_p2"), (5, "call_fin")] {
             assert!(
-                requests[index]["input"].as_array().expect("Responses input").iter()
+                requests[index]["input"]
+                    .as_array()
+                    .expect("Responses input")
+                    .iter()
                     .any(|i| i["type"] == "function_call_output" && i["call_id"] == call_id),
                 "turn {index} must return the browser result for {call_id}"
             );

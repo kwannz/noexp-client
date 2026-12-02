@@ -31,7 +31,10 @@ struct GatewayConcurrencyState {
 }
 
 fn normalize_gateway_key(gateway_url: &str) -> String {
-    let trimmed = gateway_url.trim().trim_end_matches('/').to_ascii_lowercase();
+    let trimmed = gateway_url
+        .trim()
+        .trim_end_matches('/')
+        .to_ascii_lowercase();
     if trimmed.is_empty() {
         DEFAULT_GATEWAY_KEY.to_string()
     } else {
@@ -402,7 +405,10 @@ pub fn extract_resource_lock_key_scoped(
             .filter(|s| !s.is_empty())
         {
             Some(_) => None,
-            None => Some(format!("{ORDER_READ_PREFIX}workspace:conv:{}", scope.conversation_id)),
+            None => Some(format!(
+                "{ORDER_READ_PREFIX}workspace:conv:{}",
+                scope.conversation_id
+            )),
         },
         "submit_plan" | "update_plan_step" => Some(format!("plan:conv:{}", scope.conversation_id)),
         "workspace_edit_file" | "workspace_write_file" | "workspace_terminal_exec" => {
@@ -413,7 +419,10 @@ pub fn extract_resource_lock_key_scoped(
             {
                 Some(root) => Some(workspace_write_lock_key(root)),
                 // BATCH-ORDER-01: same-file edits must apply in the order the model wrote them.
-                None => Some(format!("{ORDER_ONLY_PREFIX}workspace:conv:{}", scope.conversation_id)),
+                None => Some(format!(
+                    "{ORDER_ONLY_PREFIX}workspace:conv:{}",
+                    scope.conversation_id
+                )),
             }
         }
         "computer_observe" | "computer_act" | "computer_screenshot" => {
@@ -436,8 +445,14 @@ impl From<Option<String>> for BatchKey {
     /// An order-only key (`order:` / `order-read:`) orders the item without taking a lock.
     fn from(key: Option<String>) -> Self {
         match key {
-            Some(order) if order_role(&order).is_some() => Self { lock: None, order: Some(order) },
-            lock => Self { order: lock.clone(), lock },
+            Some(order) if order_role(&order).is_some() => Self {
+                lock: None,
+                order: Some(order),
+            },
+            lock => Self {
+                order: lock.clone(),
+                lock,
+            },
         }
     }
 }
@@ -567,13 +582,9 @@ where
                         return Err(format!("batch concurrency semaphore closed: {err}"));
                     }
                 };
-                let out = run_with_optional_resource_lock(
-                    locks_c,
-                    run_id_c,
-                    key,
-                    worker_c(idx, item),
-                )
-                .await;
+                let out =
+                    run_with_optional_resource_lock(locks_c, run_id_c, key, worker_c(idx, item))
+                        .await;
                 drop(permit);
                 if let Some(tx) = next_tx {
                     let _notified = tx.send(());
@@ -629,24 +640,36 @@ mod tests {
                 arguments: r#"{"path":"src/app.rs","old_string":"a","new_string":"b"}"#.to_owned(),
             })
             .collect();
-        let scope = ResourceLockScope { conversation_id: "conv-1", ..ResourceLockScope::default() };
+        let scope = ResourceLockScope {
+            conversation_id: "conv-1",
+            ..ResourceLockScope::default()
+        };
         let items = calls
             .into_iter()
             .map(|tc| (batch_key_scoped(&tc, &scope), tc))
             .collect();
         let applied = Arc::new(StdMutex::new(Vec::new()));
         let applied_c = Arc::clone(&applied);
-        run_indexed_batch_resilient(items, DEFAULT_TOOL_CONCURRENCY, Arc::new(KeyedResourceLocks::new()), Some("run-1".to_owned()), move |idx, tc: ToolCallRequest| {
-            let applied = Arc::clone(&applied_c);
-            async move {
-                if idx == 0 {
-                    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        run_indexed_batch_resilient(
+            items,
+            DEFAULT_TOOL_CONCURRENCY,
+            Arc::new(KeyedResourceLocks::new()),
+            Some("run-1".to_owned()),
+            move |idx, tc: ToolCallRequest| {
+                let applied = Arc::clone(&applied_c);
+                async move {
+                    if idx == 0 {
+                        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+                    }
+                    applied.lock().expect("applied").push(tc.id);
                 }
-                applied.lock().expect("applied").push(tc.id);
-            }
-        })
+            },
+        )
         .await;
-        assert_eq!(*applied.lock().expect("applied"), vec!["first".to_owned(), "second".to_owned()]);
+        assert_eq!(
+            *applied.lock().expect("applied"),
+            vec!["first".to_owned(), "second".to_owned()]
+        );
     }
 
     #[test]

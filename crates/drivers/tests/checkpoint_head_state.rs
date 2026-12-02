@@ -48,8 +48,15 @@ async fn unborn_repository_gets_a_parentless_checkpoint() {
     let cp = create_turn_checkpoint("conv-unborn", &cwd, 1, "Turn 1")
         .await
         .expect("unborn repo must get a checkpoint");
-    let parents = git(dir.path(), &["rev-list", "--parents", "-n1", &cp.snapshot_ref]);
-    assert_eq!(parents.split_whitespace().count(), 1, "snapshot must be parentless");
+    let parents = git(
+        dir.path(),
+        &["rev-list", "--parents", "-n1", &cp.snapshot_ref],
+    );
+    assert_eq!(
+        parents.split_whitespace().count(),
+        1,
+        "snapshot must be parentless"
+    );
 }
 
 #[tokio::test]
@@ -63,7 +70,10 @@ async fn corrupt_head_ref_is_an_error_not_an_unborn_repository() {
 
     let result = create_turn_checkpoint("conv-corrupt", &cwd, 1, "Turn 1").await;
     let err = result.expect_err("corrupt HEAD must not be treated as an unborn repository");
-    assert!(err.to_string().contains("HEAD"), "error must name HEAD: {err}");
+    assert!(
+        err.to_string().contains("HEAD"),
+        "error must name HEAD: {err}"
+    );
 }
 
 #[tokio::test]
@@ -82,5 +92,8 @@ async fn head_pointing_at_a_missing_commit_is_an_error() {
     let err = create_turn_checkpoint("conv-missing", &cwd, 1, "Turn 1")
         .await
         .expect_err("HEAD at a missing commit must be an error");
-    assert!(err.to_string().contains("HEAD"), "error must name HEAD: {err}");
+    assert!(
+        err.to_string().contains("HEAD"),
+        "error must name HEAD: {err}"
+    );
 }
