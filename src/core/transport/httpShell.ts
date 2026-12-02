@@ -6,6 +6,7 @@ import type {
 } from "@/core/bindings";
 import { logError } from "@/core/log";
 import type { CommandOptions } from "@/core/transport/types";
+import { commandBody } from "@/core/transport/keepalive";
 
 export type HarnessEventName = RunEvent["event"];
 export type HarnessEventPayload<K extends HarnessEventName> = Extract<
@@ -586,7 +587,7 @@ export function createHttpShellClient(
         "Content-Type": "application/json",
         "X-Noexp-Csrf": csrf,
       },
-      body: JSON.stringify(command),
+      body: commandBody(command),
     });
 
   const sendCommand = async <T>(command: Command, options?: CommandOptions): Promise<T> => {

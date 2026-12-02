@@ -168,3 +168,28 @@ test("[SIDE-01] a page-hide save waits for the save on the wire so the newer tex
     assert.equal(await textIn("main"), "Newer text");
   });
 });
+
+// Browsers cap a keepalive request body at 64 KiB, so a longer draft cannot be handed over as the
+// page closes. It is saved through the regular request instead, and when that does not reach the
+// server before the page goes away, the reloaded page says so rather than losing it silently.
+test("[SIDE-01] a draft longer than the keepalive limit is not lost silently on reload", async (t) => {
+  await withApp(t, "noexp-side-long-draft-", async ({ page, parent, textIn, type, ready, stored }) => {
+    const long = "x".repeat(70 * 1024);
+    const gate = await holdNextDraftSave(page);
+    await type("main", long);
+    const typedAt = Date.now();
+    await page.call("Page.reload", {});
+    assert.ok(Date.now() - typedAt < 100, "The reload must start inside the typing pause");
+    await ready();
+    const notice = "The last changes to this draft were not saved before the page closed.";
+    const outcome = await until(async () => {
+      if ((await stored(parent.id)).text === long && await textIn("main") === long) return "saved";
+      if (await page.evaluate(`document.body.innerText.includes(${JSON.stringify(notice)})`)) return "reported";
+      return null;
+    }, "A long draft must either reach the server or be reported as not saved", 8000);
+    // The save that went out was held at the browser and dropped by the reload, so nothing reached the server.
+    assert.ok(gate.held(), "The long draft must be sent through the regular save");
+    assert.equal(outcome, "reported");
+    assert.deepEqual(await stored(parent.id), { text: "", revision: 0 });
+  });
+});

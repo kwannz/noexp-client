@@ -580,6 +580,7 @@ export const enExt = {
   "models.outputPrice": "Output · ${price} / 1,000 tokens",
   "chat.reportedTotal": "{count} total",
   "chat.draftReplacedElsewhere": "This draft was also edited in another window. The text shown here was kept.",
+  "chat.draftNotSavedAtClose": "The last changes to this draft were not saved before the page closed.",
   "chat.draftSaveFailed": "Couldn't save this draft. It stays in the input box until you send it or close the app.",
   "effort.xhigh": "Extra high",
   "effort.max": "Max",

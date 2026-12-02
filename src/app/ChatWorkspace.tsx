@@ -65,6 +65,7 @@ export function ChatWorkspace({
   useDraftPersistence(conversationId, {
     onReplacedOtherEdit: () => showToast(t("chat.draftReplacedElsewhere")),
     onSaveFailed: (err) => showToast(t("chat.draftSaveFailed"), "error", { err }),
+    onUnsavedAtClose: () => showToast(t("chat.draftNotSavedAtClose")),
   });
   const ownerApprovals = approvals.filter((item) => item.conversationId === conversationId);
   const quiet = tree && run.harnessPhase === "idle" && !ownerApprovals.length && !tree.interruptedRuns.length && !workflowPlanSlot;

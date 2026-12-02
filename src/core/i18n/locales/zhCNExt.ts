@@ -550,6 +550,7 @@ export const zhCNExt: Record<keyof typeof enExt, string> = {
   "models.outputPrice": "输出 · 每千 token ${price}",
   "chat.reportedTotal": "合计 {count}",
   "chat.draftReplacedElsewhere": "这份草稿也在另一个窗口中被修改过，已保留当前窗口中的文字。",
+  "chat.draftNotSavedAtClose": "页面关闭前，这份草稿的最后改动未能保存。",
   "chat.draftSaveFailed": "草稿未能保存。在发送或关闭应用前，它仍会留在输入框中。",
   "effort.xhigh": "特高",
   "effort.max": "极高",
