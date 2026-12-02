@@ -15,18 +15,34 @@ const BEARER_PREFIXES: &[&str] = &["bearer ", "bearer_"];
 /// AWS access key id prefixes; followed by exactly 16 upper-case letters or digits.
 const AWS_KEY_PREFIXES: &[&str] = &["AKIA", "ASIA"];
 const AWS_KEY_BODY: usize = 16;
-/// A `name=value` / `name: value` / `"name":"value"` pair is a secret when the lower-cased name
-/// CONTAINS one of these words (`api_key`, `API_KEY_ID`, `x-api-key`, `GITHUB_TOKEN`,
-/// `client_secret`, `PASSPHRASE`, `DB_PASSWORD`, `OPENAI_CREDENTIALS`, `Authorization`, ...).
-const SECRET_NAME_WORDS: &[&str] = &[
+/// A `name=value` / `name: value` / `"name":"value"` pair is a secret when one of the name's
+/// segments (split on `_`, `-`, `.`, spaces and camelCase humps, lower-cased) is one of these
+/// words: `api_key`, `API_KEY_ID`, `x-api-key`, `apiKey`, `GITHUB_TOKEN`, `accessToken`,
+/// `client.secret`, `PASSPHRASE`, `DB_PASSWORD`, `OPENAI_CREDENTIALS`, `Authorization`, ...
+/// Whole segments, not substrings, so `author`, `keyboard`, `bypass`, `passed` and
+/// `input_tokens` are ordinary names.
+const SECRET_NAME_SEGMENTS: &[&str] = &[
     "key",
+    "keys",
+    "apikey",
     "token",
     "secret",
+    "secrets",
     "pass",
+    "passwd",
+    "password",
+    "passphrase",
     "pwd",
     "credential",
+    "credentials",
+    "creds",
     "auth",
+    "authorization",
 ];
+/// A name whose LAST segment is one of these measures something (`token_count`, `key_size`)
+/// and is not a secret even when an earlier segment is a secret word.
+const MEASURE_NAME_SEGMENTS: &[&str] =
+    &["count", "counts", "len", "length", "size", "limit", "total"];
 /// `Authorization` schemes whose word stays visible while the credential after it is redacted
 /// (case-insensitive). Any other scheme is redacted together with its credential.
 const AUTH_SCHEMES: &[&str] = &[
@@ -47,8 +63,8 @@ const PRIVATE_KEY_END: &str = "-----END ";
 
 /// Returns `raw` with every known secret shape replaced by `[REDACTED]`: `sk-`, `ghp_`, `gho_`
 /// and `github_pat_` tokens, `Bearer` credentials, AWS access key ids, PEM private key blocks,
-/// and the value of any assignment whose name contains key/token/secret/pass/pwd/credential/
-/// auth. Surrounding text is kept byte for byte.
+/// and the value of any assignment whose name has a secret word as a whole segment (see
+/// [`SECRET_NAME_SEGMENTS`]). Surrounding text is kept byte for byte.
 pub fn redact(raw: &str) -> String {
     let s = redact_private_key_blocks(raw);
     let s = redact_prefixed_tokens(&s);
@@ -56,16 +72,18 @@ pub fn redact(raw: &str) -> String {
     redact_secret_assignments(&s)
 }
 
-/// Redacts a log record of one or more JSON lines field by field: every JSON string value is
-/// decoded, redacted with [`redact`] (or blanked whole when its key is a secret name) and
-/// re-encoded, so JSON escaping (`\n`, `\t`, `\"`) can never hide a secret from the matcher.
-/// Key order and every non-string byte are kept. A line that is not JSON is redacted as text.
+/// Redacts a log record of one or more JSON lines field by field. The whole value of a key
+/// that is a secret name — string, number, boolean, array or object — is replaced by the
+/// string `"[REDACTED]"` (`null` and `""` carry nothing and stay). Every other JSON string is
+/// decoded, redacted with [`redact`] and re-encoded, so JSON escaping (`\n`, `\t`, `\"`) can
+/// never hide a secret from the matcher. Key order and every other byte are kept. A line that
+/// is not JSON is redacted as text.
 pub fn redact_log_record(record: &str) -> String {
     let mut out = String::with_capacity(record.len());
     for line in record.split_inclusive('\n') {
         let body = line.strip_suffix('\n').unwrap_or(line);
         if serde_json::from_str::<serde::de::IgnoredAny>(body).is_ok() {
-            out.push_str(&redact_json_strings(body));
+            out.push_str(&redact_json_values(body));
         } else {
             out.push_str(&redact(body));
         }
@@ -83,48 +101,85 @@ fn json_string_end(bytes: &[u8], start: usize) -> usize {
     i.min(bytes.len() - 1)
 }
 
+/// Exclusive end of the JSON value that starts at `start` in a valid JSON document.
+fn json_value_end(bytes: &[u8], start: usize) -> usize {
+    match bytes[start] {
+        b'"' => json_string_end(bytes, start) + 1,
+        b'[' | b'{' => {
+            let (mut i, mut depth) = (start, 0usize);
+            while i < bytes.len() {
+                match bytes[i] {
+                    b'"' => i = json_string_end(bytes, i),
+                    b'[' | b'{' => depth += 1,
+                    b']' | b'}' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            return i + 1;
+                        }
+                    }
+                    _ => {}
+                }
+                i += 1;
+            }
+            bytes.len()
+        }
+        _ => {
+            start
+                + bytes[start..]
+                    .iter()
+                    .take_while(|b| !b.is_ascii_whitespace() && !matches!(b, b',' | b']' | b'}'))
+                    .count()
+        }
+    }
+}
+
+fn skip_json_whitespace(bytes: &[u8], mut i: usize) -> usize {
+    while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    i
+}
+
 /// `json` must be one valid JSON document (checked by the caller).
-fn redact_json_strings(json: &str) -> String {
+fn redact_json_values(json: &str) -> String {
     let bytes = json.as_bytes();
+    let redacted_literal = serde_json::Value::String(REDACTED.to_string()).to_string();
     let mut out = String::with_capacity(json.len());
     let (mut i, mut copied) = (0usize, 0usize);
-    let mut last_key = String::new();
-    let mut prev = 0u8;
     while i < bytes.len() {
         if bytes[i] != b'"' {
-            if !bytes[i].is_ascii_whitespace() {
-                prev = bytes[i];
-            }
             i += 1;
             continue;
         }
         let end = json_string_end(bytes, i);
         let literal = &json[i..=end];
-        let is_key = bytes[end + 1..]
-            .iter()
-            .find(|b| !b.is_ascii_whitespace())
-            .is_some_and(|b| *b == b':');
-        if let Ok(decoded) = serde_json::from_str::<String>(literal) {
-            if is_key {
-                last_key = decoded;
-            } else {
-                let replacement = if prev == b':'
-                    && is_secret_name(&last_key)
-                    && !decoded.is_empty()
-                    && !decoded.starts_with(REDACTED)
-                {
-                    REDACTED.to_string()
-                } else {
-                    redact(&decoded)
-                };
-                if replacement != decoded {
-                    out.push_str(&json[copied..i]);
-                    out.push_str(&serde_json::Value::String(replacement).to_string());
-                    copied = end + 1;
+        let after = skip_json_whitespace(bytes, end + 1);
+        let is_key = bytes.get(after) == Some(&b':');
+        let Ok(decoded) = serde_json::from_str::<String>(literal) else {
+            i = end + 1;
+            continue;
+        };
+        if is_key {
+            i = end + 1;
+            if is_secret_name(&decoded) {
+                let value_start = skip_json_whitespace(bytes, after + 1);
+                let value_end = json_value_end(bytes, value_start);
+                let value = &json[value_start..value_end];
+                if !matches!(value, "null" | "\"\"") && value != redacted_literal {
+                    out.push_str(&json[copied..value_start]);
+                    out.push_str(&redacted_literal);
+                    copied = value_end;
                 }
+                i = value_end;
             }
+            continue;
         }
-        prev = b'"';
+        let replacement = redact(&decoded);
+        if replacement != decoded {
+            out.push_str(&json[copied..i]);
+            out.push_str(&serde_json::Value::String(replacement).to_string());
+            copied = end + 1;
+        }
         i = end + 1;
     }
     out.push_str(&json[copied..]);
@@ -265,9 +320,44 @@ fn redact_aws_key_ids(input: &str) -> String {
     out
 }
 
+/// Lower-cased segments of `name`, split on `_`, `-`, `.`, spaces and camelCase humps
+/// (`accessToken` -> access, token; `APIKey` -> api, key).
+fn name_segments(name: &str) -> Vec<String> {
+    let chars: Vec<char> = name.chars().collect();
+    let mut segments = Vec::new();
+    let mut current = String::new();
+    for (idx, &c) in chars.iter().enumerate() {
+        if matches!(c, '_' | '-' | '.' | ' ') {
+            segments.push(std::mem::take(&mut current));
+            continue;
+        }
+        let prev = idx.checked_sub(1).map(|p| chars[p]);
+        let next = chars.get(idx + 1);
+        let hump = c.is_ascii_uppercase()
+            && prev.is_some_and(|p| {
+                p.is_ascii_lowercase()
+                    || p.is_ascii_digit()
+                    || (p.is_ascii_uppercase() && next.is_some_and(char::is_ascii_lowercase))
+            });
+        if hump {
+            segments.push(std::mem::take(&mut current));
+        }
+        current.push(c.to_ascii_lowercase());
+    }
+    segments.push(current);
+    segments.retain(|s| !s.is_empty());
+    segments
+}
+
 fn is_secret_name(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
-    SECRET_NAME_WORDS.iter().any(|w| lower.contains(w))
+    let segments = name_segments(name);
+    let measures = segments
+        .last()
+        .is_some_and(|last| MEASURE_NAME_SEGMENTS.contains(&last.as_str()));
+    !measures
+        && segments
+            .iter()
+            .any(|s| SECRET_NAME_SEGMENTS.contains(&s.as_str()))
 }
 
 /// Length of the unquoted value run starting at `from`: up to whitespace or a delimiter.
@@ -328,11 +418,7 @@ fn secret_value_span(input: &str, sep: usize, name: &str) -> Option<std::ops::Ra
     } else {
         let end = p + unquoted_run(bytes, p);
         let value = &input[p..end];
-        if matches!(value, "true" | "false" | "null")
-            // `"input_tokens":120`, `token_count: 5`: a bare number after `:` is a count, not a
-            // credential. After `=` (`DB_PASS=123456`) it is still redacted.
-            || (bytes[sep] == b':' && !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()))
-        {
+        if matches!(value, "true" | "false" | "null") {
             return None;
         }
         // `Authorization: <scheme> <credential>`: extend over the credential word (which an

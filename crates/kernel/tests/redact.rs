@@ -196,3 +196,57 @@ fn authorization_credentials_are_redacted_for_any_scheme() {
         assert_eq!(redact(raw), expected, "input {raw:?}");
     }
 }
+
+#[test]
+fn log_record_values_of_any_type_under_a_secret_name_are_redacted_whole() {
+    for (raw, expected) in [
+        (r#"{"password":123456}"#, r#"{"password":"[REDACTED]"}"#),
+        (
+            r#"{"api_key":["FAKE plain"]}"#,
+            r#"{"api_key":"[REDACTED]"}"#,
+        ),
+        (r#"{"auth":{"x":"FAKE"}}"#, r#"{"auth":"[REDACTED]"}"#),
+        (
+            r#"{"fields":{"access_token":-1.5e3,"pwd":true,"n":1},"t":"x"}"#,
+            r#"{"fields":{"access_token":"[REDACTED]","pwd":"[REDACTED]","n":1},"t":"x"}"#,
+        ),
+        (
+            r#"{"secret": [1, {"a": [2]}] ,"k":"v"}"#,
+            r#"{"secret": "[REDACTED]" ,"k":"v"}"#,
+        ),
+    ] {
+        assert_eq!(kernel::redact_log_record(raw), expected, "input {raw:?}");
+    }
+    assert_eq!(redact("password: 123456 next"), "password: [REDACTED] next");
+}
+
+#[test]
+fn secret_words_match_whole_name_segments_not_substrings() {
+    let plain = concat!(
+        r#"{"input_tokens":120,"output_tokens":7,"total_tokens":127,"max_tokens":4096,"#,
+        r#""token_count":5,"cached_tokens":3,"author":"Ann","keyboard":"US","#,
+        r#""bypass":"on","passed":4,"passive":"yes","monkey":"m"}"#
+    );
+    assert_eq!(kernel::redact_log_record(plain), plain);
+    assert_eq!(
+        redact("author=Ann keyboard=US bypass=1 passed=3 total_tokens=9"),
+        "author=Ann keyboard=US bypass=1 passed=3 total_tokens=9"
+    );
+    for name in [
+        "api_token",
+        "access_token",
+        "refresh_token",
+        "auth_token",
+        "accessToken",
+        "APIKey",
+        "x-api-key",
+        "client.secret",
+        "DB_PASSWORD",
+        "PASSPHRASE",
+        "OPENAI_CREDENTIALS",
+        "authToken",
+    ] {
+        let out = redact(&format!("{name}=FAKEvalue0 tail"));
+        assert_eq!(out, format!("{name}=[REDACTED] tail"), "name {name:?}");
+    }
+}
