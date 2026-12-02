@@ -3,9 +3,14 @@
 import type { TranslationKey } from "@/core/i18n";
 
 export interface ComposerCommand {
-  name: "/slide" | "/narrate" | "/video" | "/transcribe" | "/image" | "/workflow" | "/workflow run";
+  name: "/slide" | "/narrate" | "/video" | "/transcribe" | "/image" | "/workflow" | "/workflow run" | "/compact";
   description: TranslationKey;
   run?: () => void;
+  /**
+   * CTX-UX-01: the command stays in the draft and is carried out when the draft is sent, with the
+   * rest of the draft as its argument (`/compact [instructions]`, read by `parseCompactCommand`).
+   */
+  sentWithDraft?: true;
 }
 
 export interface ComposerCommandActions {
@@ -31,6 +36,7 @@ export function composerCommands({ onOpenSlides, onOpenNarration, onOpenVideo, o
     { name: "/image", description: "composer.commandImage", run: onDraftImage },
     { name: "/workflow", description: "composer.commandWorkflow", run: onOpenWorkflows },
     { name: "/workflow run", description: "composer.commandWorkflowRun", run: onRunWorkflow },
+    { name: "/compact", description: "composer.commandCompact", sentWithDraft: true },
   ];
 }
 

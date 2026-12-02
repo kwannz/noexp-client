@@ -256,6 +256,11 @@ export const composerCatalog = {
     zhCN: "执行这个对话已批准的计划",
     zhTW: "執行這個對話已核准的計畫",
   },
+  "composer.commandCompact": {
+    en: "Summarize older turns now; text after it says what to focus on",
+    zhCN: "立即把较早的对话压缩为摘要；后面的文字说明摘要侧重什么",
+    zhTW: "立即把較早的對話壓縮為摘要；後面的文字說明摘要側重什麼",
+  },
   "composer.commandUnavailable": {
     en: "{command} is not available here. Nothing was sent.",
     zhCN: "{command} 在这里不可用，未发送任何内容。",

@@ -1437,9 +1437,10 @@ Node 脚本、测试与 bench 仍直接读环境变量，名字与登记表一�
 
 合并 main e0dc51a3（CTX-* P1、SEED-SKILLS-DEL-01、M13-CONTEXT-01、SETTINGS-REOPEN-01、PLAT-UPDATE-01）。冲突处理保留两边行为：
 - 迁移：main 用掉 v044、v045、v047–v050；本分支的 `v049_schedule_versions` 改为 `v052_schedule_versions`，`LATEST_SCHEMA_VERSION` 为 52；v051 预留给 NC-CL 账户分支的 `drop_balance_usd`（并行合入），迁移列表与[预留表](integration-progress.md#migration-reservations)都已注明。执行器按已应用集合执行（PAR-02），已记录 v049 的 CREAO 测试库仍会补跑 v052。
+- `/compact` 进入 CREAO-03 的同一张命令表（`composerCommands`），新增 `sentWithDraft`：从 `/` 菜单选中时把 `/compact ` 写进草稿以便接着写说明，回车或发送时不从草稿中取走，交给发送路径的 `parseCompactCommand` 执行；运行中回车也不把 `/compact` 排进队列（CTX-UX-01）。i18n 新增 `composer.commandCompact` 三语。
 - 技能搜索：main 删除了种子技能与 `translatePreset`，`matchesSkillQuery` 去掉只为种子技能译名准备的 `localized` 参数，输入框 `/` 菜单与快捷技能选择器直接用技能自己的标题与副标题。
 - 运行准备同时保留 CREAO-02 的附件校验与 CTX-UX-01 的“手动压缩中拒绝回复”；`ChatWorkspace` 同时挂载压缩进度条与带工作区路径的输入框；`useWorkspaceActions` 同时保留 `handleAppendToDraft`、`handleAttachWorkspaceFile` 与 `queueUntilCompacted`。
-- kernel 导出取并集，去掉 main 已删除的 `calibrated_tokens`、`path_history_tokens`，`context_utilization_pct` 只在 kernel 内部使用不再导出。
+- kernel 导出取并集，去掉 main 已删除的 `calibrated_tokens`、`path_history_tokens`，`context_utilization_pct` 只在 kernel 内部使用不再导出。本分支的两处测试按 main 的接口更新（`PromptCompileInput` 去掉 `rolling_summary`、`calibration_factor`，加 `reported`；`update_conversation_meta` 去掉第五个参数）。
 - ts-rs 绑定由 `scripts/gen-bindings.mjs` 重新导出；i18n 快照按两边键的并集由 `createTranslator` 重新生成，保持原有键序。
 
 测试：`node scripts/check.mjs`、`tsc --noEmit`、`cargo test --workspace`、`node --test tests` 的结果见合并提交说明。真机未测。

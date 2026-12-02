@@ -87,6 +87,7 @@ test.after(async () => {
 // error.compactionNotStopped* (CTX-025 now means what it stopped did not stop in time), reworded
 // toast.compactionWaitBeforeSend for group conversations, and added toast.compactionQueued and
 // budget.compactInstructions for the compact button's instructions field.
+// CREAO-INT-01 added composer.commandCompact, /compact's entry in the slash menu's command list.
 test("[HOTSPOT-I18N-01] the split catalog keeps every key and every text the translator produced before the split", async () => {
   const snapshot = JSON.parse(
     await readFile(path.resolve("tests/data/i18n-catalog-snapshot.json"), "utf8"),

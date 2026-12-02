@@ -185,8 +185,8 @@ test("[CREAO-03] in the real composer a line-start slash finds saved skills and 
 
     // A bare slash lists the available commands first, then every saved skill.
     await type(page, "with", "/");
-    await until(async () => (await options(page, "with")).length === 4, "the slash menu lists commands and skills");
-    assert.deepEqual(await options(page, "with"), ["/slide", "/workflow", "Release brief", "SQL Audit"]);
+    await until(async () => (await options(page, "with")).length === 5, "the slash menu lists commands and skills");
+    assert.deepEqual(await options(page, "with"), ["/slide", "/workflow", "/compact", "Release brief", "SQL Audit"]);
     assert.equal(await page.evaluate(`document.querySelector('#with textarea').getAttribute('aria-controls')`),
       await page.evaluate(`document.querySelector('#with [role=listbox]').id`));
 
@@ -202,7 +202,7 @@ test("[CREAO-03] in the real composer a line-start slash finds saved skills and 
     // By ID, with the arrow keys.
     await clear(page, "with");
     await type(page, "with", "/");
-    await until(async () => (await options(page, "with")).length === 4, "the menu reopens");
+    await until(async () => (await options(page, "with")).length === 5, "the menu reopens");
     await type(page, "with", "sql-");
     await until(async () => (await options(page, "with")).join() === "SQL Audit", "the ID finds the skill");
     await press(page, "Tab");
@@ -224,6 +224,18 @@ test("[CREAO-03] in the real composer a line-start slash finds saved skills and 
     await clickButton(page, "#with", "Send message");
     await until(async () => (await draftOf(page, "with")) === "plan the release", "Send runs the command locally");
     assert.deepEqual((await takeEvents(page)).map((e) => e.event), ["workflow"]);
+
+    // CREAO-INT-01: /compact comes from the same command list; choosing it writes it into the draft for
+    // its instructions, and Enter hands the whole draft to the send path, which compacts (CTX-UX-01).
+    await clear(page, "with");
+    await type(page, "with", "/comp");
+    await until(async () => (await options(page, "with")).join() === "/compact", "/compact is listed");
+    await press(page, "Enter");
+    await until(async () => (await draftOf(page, "with")) === "/compact ", "choosing /compact writes it into the draft");
+    assert.deepEqual(await takeEvents(page), []);
+    await type(page, "with", "keep the API notes");
+    await press(page, "Enter");
+    assert.deepEqual(await takeEvents(page), [{ composer: "with", event: "send", detail: "/compact keep the API notes" }]);
 
     // No match: the menu says so and Enter does not send; after Escape, Enter sends the text as typed.
     await clear(page, "with");
@@ -247,8 +259,8 @@ test("[CREAO-03] in the real composer a line-start slash finds saved skills and 
 
     // Without the surfaces, the commands are not offered, and a typed command is not sent but explained.
     await type(page, "without", "/");
-    await until(async () => (await options(page, "without")).length === 2, "only skills are listed");
-    assert.deepEqual(await options(page, "without"), ["Release brief", "SQL Audit"]);
+    await until(async () => (await options(page, "without")).length === 3, "only /compact and skills are listed");
+    assert.deepEqual(await options(page, "without"), ["/compact", "Release brief", "SQL Audit"]);
     await type(page, "without", "slide");
     await press(page, "Escape");
     await press(page, "Enter");
@@ -281,7 +293,7 @@ test("[CREAO-03] in the real composer a line-start slash finds saved skills and 
     // While a menu is shown, Escape closes it and stays inside the composer.
     await clear(page, "without");
     await type(page, "without", "/");
-    await until(async () => (await options(page, "without")).length === 2, "the slash menu is shown");
+    await until(async () => (await options(page, "without")).length === 3, "the slash menu is shown");
     const shown = await escapes();
     await press(page, "Escape");
     assert.equal(await escapes(), shown, "the menu's Escape does not reach the window");

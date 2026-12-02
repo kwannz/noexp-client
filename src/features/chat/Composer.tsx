@@ -214,7 +214,7 @@ export function Composer({
     if (trigger.marker === "/") {
       // CREAO-03: commands whose surface exists here, then the saved skills that match.
       return [
-        ...commands.filter((c) => c.run && c.name.startsWith(`/${q}`)).map((c) => ({
+        ...commands.filter((c) => (c.run || c.sentWithDraft) && c.name.startsWith(`/${q}`)).map((c) => ({
           id: `command:${c.name}`,
           group: "commands" as const,
           kind: "command" as const,
@@ -222,6 +222,8 @@ export function Composer({
           subtitle: t(c.description),
           badge: t("composer.mentionGroup.commands"),
           run: c.run,
+          // A command carried out on send is written into the draft, ready for its argument.
+          insertText: c.sentWithDraft ? c.name : undefined,
         })),
         ...presets.filter((p) => matchesSkillQuery(p, q)).map((p) => ({
           id: `preset:${p.id}`,
@@ -421,7 +423,7 @@ export function Composer({
   /** A line-start command runs locally and is never sent; anything else goes to `send`. */
   const submitDraft = (send: () => void) => {
     const found = findDraftCommand(value, commands, resolvedRef.current?.selectionStart ?? value.length);
-    if (!found) { send(); return; }
+    if (!found || found.command.sentWithDraft) { send(); return; }
     setTrigger(null);
     if (!found.command.run) {
       setCommandNotice(t("composer.commandUnavailable", { command: found.command.name }));
