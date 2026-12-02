@@ -195,6 +195,23 @@ test("[UX-01] tool panes: unbound empty state, focus after close and cancel, 390
       await click('[data-testid="fanout-launcher-modal"]', "Run Comparison");
     };
 
+    // FLAKY-FANOUT-01: the popover's recent folders load after it opens. Rows that arrive above the
+    // folder tools push "Compare agent results" down under a click already aimed at it.
+    await t.test("the folder tools in the environment popover stay in place when its recent folders arrive", async () => {
+      const recentFolders = await holdCommand(page, "browse_local_directories");
+      await clickElement(page, '[data-testid="environment-switcher"]');
+      await recentFolders.sent();
+      const button = '[data-testid="environment-popover"] [data-testid="workspace-fanout-button"]';
+      await until(() => visible(button), "The folder tools are shown while the recent folders load");
+      const top = () => js(`document.querySelector(${JSON.stringify(button)}).getBoundingClientRect().top`);
+      const before = await top();
+      await recentFolders.release();
+      await until(() => js(`[...document.querySelectorAll('[data-testid="environment-popover"] button[title]')]
+        .some((row) => row.title.endsWith("/repo-second") && row.checkVisibility())`), "The recent folders are listed");
+      assert.equal(await top(), before, "Compare agent results must not move when the recent folders arrive");
+      await closeEnvironmentPopover();
+    });
+
     await t.test("a running comparison can be left, shows a failed agent, and Discard cancels it with focus on the outcome", async () => {
       await launch("[[ux01-fanout-mixed]] compare");
       await until(() => sawRequests >= 2, "Both agents reach the gateway");

@@ -143,11 +143,13 @@ export function EnvironmentSwitcher(props: EnvironmentSwitcherProps) {
           onClick={() => { onOpenChange(false); props.onBrowseLocal(); }}>
           <FolderOpen className="h-3.5 w-3.5 shrink-0" /><span>{t("files.openFolder")}</span>
         </button>
+        {/* The folder tools sit above the recent folders, which load after the popover opens; rows
+            arriving above them would move the tools out from under a click aimed at them. */}
+        {!host && localPath && props.localTools && <div className="my-1">{props.localTools}</div>}
         {recent.filter((path) => host || path !== localPath).slice(0, 5).map((path) => <button key={path} type="button" className={ROW} title={path}
           onClick={() => void step("use_recent_folder_failed", (id) => props.onSelectLocalFolder(id, path))}>
           <span className="w-3.5 shrink-0" /><span className="truncate">{path}</span>
         </button>)}
-        {!host && localPath && props.localTools && <div className="mt-1">{props.localTools}</div>}
       </section>
 
       <section aria-label={t("env.remote")}>
