@@ -16,9 +16,8 @@ struct FanoutTrackedSink {
 impl EventSink for FanoutTrackedSink {
     fn emit(&self, event: RunEvent) {
         if let RunEvent::BackgroundTaskUpdated(ref info) = event {
-            if let Some(sid) = info.task_id.strip_prefix("fanout:") {
-                self.tracker
-                    .record_external_task(info.clone(), Some(sid.to_string()));
+            if let Some(kernel::RoutedTaskId::Fanout(_)) = kernel::RoutedTaskId::parse(&info.task_id) {
+                self.tracker.record_external_task(info.clone());
             }
         }
         self.inner.emit(event);

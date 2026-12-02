@@ -15,7 +15,7 @@ use chrono::Utc;
 
 use kernel::{
     AppResult, BackgroundTaskInfo, BackgroundTaskKind, BackgroundTaskStatus, EventSink,
-    RunEvent, RunPhase, RetryMessageRequest, RunStartedResponse, SendMessageRequest,
+    RoutedTaskId, RunEvent, RunPhase, RetryMessageRequest, RunStartedResponse, SendMessageRequest,
     SshExecResult, WorkflowStage, WorkflowState,
 };
 
@@ -142,7 +142,13 @@ impl BackgroundTaskTracker {
 
     /// Mirrors an externally emitted `BackgroundTaskInfo` (e.g. from `core::tools::workspace_tools`
     /// `workspace_terminal_exec`) into the tracker registry without re-emitting a duplicate event.
-    pub fn record_external_task(&self, mut info: BackgroundTaskInfo, target_id: Option<String>) {
+    /// Records a task reported by another owner through `background:task_updated`. The cancel
+    /// target is the routed owner id for `bgcmd:`/`term:`/`fanout:` tasks and the run id otherwise.
+    pub fn record_external_task(&self, mut info: BackgroundTaskInfo) {
+        let target_id = match RoutedTaskId::parse(&info.task_id) {
+            Some(routed) => Some(routed.owner_id().to_string()),
+            None => info.run_id.clone(),
+        };
         let mut guard = self
             .state
             .lock()
@@ -500,15 +506,16 @@ impl AppContext {
     }
 
     pub async fn cancel_background_task(&self, task_id: &str) -> AppResult<bool> {
-        if let Some(sid) = task_id.strip_prefix("fanout:") {
+        let routed = RoutedTaskId::parse(task_id);
+        if let Some(RoutedTaskId::Fanout(sid)) = routed {
             return match self.discard_fanout(sid, self.broadcast_sink()).await {
                 Ok(_) => Ok(true),
                 Err(kernel::AppError::NotFound(_)) => Ok(false),
                 Err(err) => Err(err),
             };
         }
-        if task_id.starts_with(core::run::background_cmd::BG_CMD_TASK_PREFIX) {
-            let stopped = self.runner.background_commands().stop_job(task_id);
+        if let Some(RoutedTaskId::BackgroundCommand(job_id)) = routed {
+            let stopped = self.runner.background_commands().stop_job(job_id);
             let sink = self.broadcast_sink();
             if stopped {
                 self.background_tracker.finish_task(
@@ -529,7 +536,8 @@ impl AppContext {
                 let exec_id = route
                     .target_id
                     .as_deref()
-                    .unwrap_or_else(|| task_id.strip_prefix("term:").unwrap_or(task_id));
+                    .or(routed.map(RoutedTaskId::owner_id))
+                    .unwrap_or(task_id);
                 if route.callback_triggered { return Ok(true); }
                 match &self.workspace_host {
                     Some(host) => host.cancel_terminal(exec_id).await?,
@@ -884,15 +892,7 @@ impl EventSink for AgentRunTrackingSink {
                 }
             }
             RunEvent::BackgroundTaskUpdated(info) => {
-                let target_id = if info.kind == BackgroundTaskKind::Terminal {
-                    info.task_id
-                        .strip_prefix(core::run::background_cmd::BG_CMD_TASK_PREFIX)
-                        .or_else(|| info.task_id.strip_prefix("term:"))
-                        .map(ToString::to_string)
-                } else {
-                    info.run_id.clone()
-                };
-                self.tracker.record_external_task(info.clone(), target_id);
+                self.tracker.record_external_task(info.clone());
             }
             RunEvent::Done(d) => {
                 self.tracker.finish_task(
@@ -972,5 +972,28 @@ mod tests {
             .finish_task("term:exec-2", BackgroundTaskStatus::Failed, "exit=1", &sink)
             .expect("failed task");
         assert_eq!(failed.stage.as_deref(), Some("failed"));
+    }
+
+    #[test]
+    fn external_task_cancel_target_is_derived_from_the_task_id() {
+        let tracker = BackgroundTaskTracker::new();
+        let event = |task_id: &str, kind, run_id: Option<&str>| BackgroundTaskInfo {
+            task_id: task_id.to_string(), kind, title: "t".to_string(), status: BackgroundTaskStatus::Running,
+            conversation_id: None, run_id: run_id.map(str::to_string), progress_pct: None, stage: None,
+            log_summary: String::new(), started_at: "2026-12-02T00:00:00Z".to_string(),
+            updated_at: "2026-12-02T00:00:00Z".to_string(), cancellable: true,
+        };
+        let cases = [
+            ("bgcmd:bg-1", BackgroundTaskKind::Terminal, None, Some("bg-1")),
+            ("term:exec-9", BackgroundTaskKind::Terminal, None, Some("exec-9")),
+            ("fanout:session-3", BackgroundTaskKind::Workflow, Some("run-x"), Some("session-3")),
+            ("run:run-7", BackgroundTaskKind::AgentRun, Some("run-7"), Some("run-7")),
+            ("ssh:abc", BackgroundTaskKind::Ssh, None, None),
+        ];
+        for (task_id, kind, run_id, expected) in cases {
+            tracker.record_external_task(event(task_id, kind, run_id));
+            let route = tracker.prepare_cancel(task_id).expect("active external task is cancellable");
+            assert_eq!(route.target_id.as_deref(), expected, "cancel target for {task_id}");
+        }
     }
 }

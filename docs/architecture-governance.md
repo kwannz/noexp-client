@@ -117,11 +117,13 @@ SIDE-01 的旧分叉入口复制祖先链和整份滚动摘要后跳转主聊天
 | GOV-001 | 主、子运行使用 Responses 的 `function_call_output.call_id` 续接工具结果 | 已实现协议迁移。完整核验仍须覆盖主、子、工具错误与取消、HTTP SSE 与 WebSocket。主运行、子运行和终止路径仍分别构造工具结果对象，后续复审其重复构造 | 已实现，待全量验证 |
 | GOV-002 | command_registry 中命令名称映射与处理器表双写（名称在变体、147 分支 match、147 行表中写三遍） | `command_table!` 一行声明同时生成 `command_name` 与 `COMMAND_TABLE`；sync/async 两个逐字相同的宏合并为 `direct`。保留未知命令 404、坏参数、blocking 分派与 desktop_only 来源限制。新增测试逐项以 serde 真实反序列化核对声明名即线协议名，故意改错一个名称时测试失败 | 已实现：registry 4 条、server computer_http_e2e 与 http_shell 6 条通过；独立复审逐项比对 147 条无差异 |
 | GOV-003 | Store 曾有固定成功/空值默认，SqliteStore 又逐项覆盖 | 已移除 92 个默认 body；137 方法全部要求具体实现。删 CountingStore 转发器，以真实 SQLite 表故障和 Node 插件验证已有快照执行，编译器拒绝不完整实现 | 已实现，定向验证通过；全量待验 |
-| GOV-004 | 多处拆解 bgcmd/term/fanout 字符串任务 ID | 边界解析为类型，迁移生产者、列表、取消和并发终态 | 待实施 |
+| GOV-004 | 多处拆解 bgcmd/term/fanout 字符串任务 ID；`wiring.rs`、`background_tracker.rs`、`dispatch_fanout.rs` 各自从同一事件推导取消目标且规则不同 | `kernel::RoutedTaskId` 唯一格式化/解析这三种前缀；`record_external_task` 内部推导取消目标，三处调用方只传事件；删除 `BG_CMD_TASK_PREFIX` 与 `stop_job` 的裸 ID 兼容分支。前端 `src/core/backgroundTaskId.ts` 为唯一 TS 解析处，终端、工作流抽屉、扇出栏迁入。`wf:`/`plugin:`/`ssh:`/`run:` 不被解析，保持不透明 | 已实现：新增取消目标测试先编译失败后通过；app lib 17、workflows/workspace/ssh_cancel/plugins/server 后台 e2e 与 17 条 TS 通过。r11 bgcmd 端到端取消测试受 GOV-009 夹具阻塞，迁移后复跑。kernel +13 行（1,733→1,746） |
 | GOV-005 | 工具声明、角色资格和执行权限分散 | 统一登记及当前权限检查，保留插件快照、子运行隔离、固定底线 | 待实施 |
 | GOV-006 | App 的运行与界面组合耦合仍较多 | 测量渲染与事件订阅，按真实状态所有者收敛，避免纯文件搬迁 | 待测量 |
 | GOV-007 | 产品固定 NOEXP 目标，测试构建接受显式回环 Responses 对端 | 核对保存配置、目录同步、连接测试与推理是否共用边界，验证旧配置迁移与错误脱敏。旧基准中任意网关的预期须按现行契约核对 | 已有定向证据，待完整验证 |
 | GOV-008 | 旧 UI 测试读源码、旧 SSE 测试替代客户端、旧测试替代本地可运行进程 | 已接入真实模块渲染、HTTP 重连、临时 OpenSSH、本地进程和独立 Chromium 回归。R2 的浏览器契约要求显式专用配置和真实程序，缺执行条件时记未测。其余旧夹具按实际代码路径复核 | 分项证据见交付表，完整验收待完成 |
+| GOV-009 | 69 条 Rust 测试在 setup 即失败：旧夹具把回环地址或其他模型写进 `save_config`，并手写 Chat Completions SSE；产品只接受固定 NOEXP 网关、`gpt-6.1-terra` 与 Responses 协议 | 按文件迁到 `tests/support/application.rs` + `tests/support/responses.rs` 真实回环 Responses 夹具，保留断言意图；与现行契约冲突的前提逐条记录。`card55_r15_fanout*` 由集成工作树修改，暂不触碰 | 进行中 |
+| GOV-010 | `background_tracker.rs` 同时承载追踪器状态与 `AppContext` 的按类取消路由，已到 1,000 行上限 | 按真实职责拆分（追踪状态 vs. 取消路由），非搬迁凑行 | 待实施 |
 
 ## 可执行检查与证据范围
 

@@ -9,6 +9,7 @@ import type {
   TerminalExecResult,
   TerminalStreamChunkPayload,
 } from "@/core/bindings";
+import { parseRoutedTaskId } from "@/core/backgroundTaskId";
 import { extractErrorMessage } from "@/core/errors";
 import { ipc } from "@/core/transport";
 
@@ -161,11 +162,11 @@ export function applyBackgroundTerminalTask(
   entries: TerminalEntry[],
   task: BackgroundTaskInfo,
 ): TerminalEntry[] {
-  if (task.kind !== "terminal" || !task.taskId.startsWith("term:")) {
+  const routed = parseRoutedTaskId(task.taskId);
+  if (task.kind !== "terminal" || routed?.kind !== "terminal") {
     return entries;
   }
-  const execId = task.taskId.slice("term:".length);
-  if (!execId) return entries;
+  const execId = routed.ownerId;
 
   const parsedCommand = task.title.replace(/^\$\s*/, "").trim();
   const exitMatch = task.logSummary.match(/exit[=\s]+(-?\d+)/i);

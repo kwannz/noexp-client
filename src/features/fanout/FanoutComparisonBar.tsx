@@ -10,6 +10,7 @@ import {
   Trash2,
   XCircle,
 } from "lucide-react";
+import { parseRoutedTaskId } from "@/core/backgroundTaskId";
 import type { FanoutBranchSummary } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
 import { ipc } from "@/core/transport";
@@ -129,7 +130,7 @@ export function FanoutComparisonBar({
         if (disposed) return;
         if (
           payload.conversationId === conversationId &&
-          payload.taskId.startsWith("fanout:") &&
+          parseRoutedTaskId(payload.taskId)?.kind === "fanout" &&
           payload.runId
         ) {
           void refreshSession(payload.runId);

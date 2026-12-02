@@ -436,7 +436,7 @@ impl AppContext {
         req.command = cmd.clone();
 
         let (cancel_tx, mut cancel_rx) = watch::channel(false);
-        let bg_task_id = format!("term:{exec_id}");
+        let bg_task_id = kernel::RoutedTaskId::Terminal(&exec_id).task_id();
         let cmd_title: String = cmd.chars().take(72).collect();
         self.background_tracker.upsert_task(
             bg_task_id.clone(),
@@ -617,7 +617,7 @@ impl AppContext {
     }
 
     pub async fn cancel_terminal_command(&self, exec_id: &str) -> AppResult<bool> {
-        if self.background_tracker.prepare_cancel(&format!("term:{exec_id}"))
+        if self.background_tracker.prepare_cancel(&kernel::RoutedTaskId::Terminal(exec_id).task_id())
             .is_some_and(|route| route.callback_triggered)
         {
             return Ok(true);

@@ -39,8 +39,6 @@ const DEFAULT_BG_TIMEOUT_SECS: u32 = 1_800;
 const MAX_WATCH_REGEX_SIZE_BYTES: usize = 1024 * 1024;
 /// Bounded in-memory rolling output buffer per background job (512 KiB).
 const MAX_BG_BUFFER_BYTES: usize = 512 * 1024;
-/// Task ID prefix distinguishing R11 background commands in `BackgroundTaskInfo`.
-pub const BG_CMD_TASK_PREFIX: &str = "bgcmd:";
 
 /// Tool output returned immediately when `workspace_terminal_exec` is invoked with `background: true`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -171,13 +169,9 @@ impl BackgroundCommandManager {
         guard.values().map(|job| job.info.clone()).collect()
     }
 
-    /// Stops a single background command by `job_id` (or `bgcmd:<job_id>`).
+    /// Stops a single background command by `job_id`.
     /// Returns `true` if an active job was found and signalled to stop.
-    pub fn stop_job(&self, raw_id: &str) -> bool {
-        let job_id = match raw_id.strip_prefix(BG_CMD_TASK_PREFIX) {
-            Some(stripped) => stripped,
-            None => raw_id,
-        };
+    pub fn stop_job(&self, job_id: &str) -> bool {
         let removed = {
             let mut guard = match self.jobs.lock() {
                 Ok(g) => g,
@@ -282,7 +276,7 @@ impl BackgroundCommandManager {
 
         let job_id = format!("bg-{}", Uuid::new_v4().simple());
         let exec_id = format!("bgterm-{job_id}");
-        let task_id = format!("{BG_CMD_TASK_PREFIX}{job_id}");
+        let task_id = kernel::RoutedTaskId::BackgroundCommand(&job_id).task_id();
         let started_at = Utc::now().to_rfc3339();
         let cmd_title: String = format!("$ {} [bg]", command.chars().take(60).collect::<String>());
         let log_summary = match clean_watch.as_deref() {

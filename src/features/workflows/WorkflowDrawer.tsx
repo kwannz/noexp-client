@@ -29,6 +29,7 @@ import type {
   WorkflowPlanStep,
   WorkflowState,
 } from "@/core/bindings";
+import { parseRoutedTaskId } from "@/core/backgroundTaskId";
 import { useI18n } from "@/core/i18n";
 import { isImeComposing } from "@/ui/ime";
 import { Badge, Button, Drawer } from "@/ui/primitives";
@@ -713,6 +714,7 @@ function BackgroundTaskCard({
   const { t: tr } = useI18n();
   const Icon = TASK_KIND_ICON[task.kind] ?? Activity;
   const active = isBackgroundJobActive(task.status);
+  const isBackgroundCommand = parseRoutedTaskId(task.taskId)?.kind === "backgroundCommand";
   const statusVariant =
     task.status === "completed"
       ? "emerald"
@@ -740,14 +742,14 @@ function BackgroundTaskCard({
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
               <Badge variant="neutral">
-                {task.taskId.startsWith("bgcmd:")
+                {isBackgroundCommand
                   ? tr("bg.backgroundCommand")
                   : tr(`bg.kind.${task.kind}`)}
               </Badge>
               <Badge variant={statusVariant}>
                 {tr(`bg.status.${task.status}`)}
               </Badge>
-              {task.stage && !task.taskId.startsWith("bgcmd:") && (
+              {task.stage && !isBackgroundCommand && (
                 <Badge variant="neutral" className="font-mono">
                   {task.stage}
                 </Badge>

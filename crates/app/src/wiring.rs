@@ -276,16 +276,7 @@ impl AppContext {
         let wakeup_tracker = Arc::clone(&background_tracker);
         let wakeup_sink: Arc<dyn EventSink> = Arc::new(move |event: RunEvent| {
             if let RunEvent::BackgroundTaskUpdated(ref info) = event {
-                let target_id = if info.task_id.starts_with(core::run::background_cmd::BG_CMD_TASK_PREFIX) {
-                    info.task_id
-                        .strip_prefix(core::run::background_cmd::BG_CMD_TASK_PREFIX)
-                        .map(ToString::to_string)
-                } else {
-                    info.task_id
-                        .strip_prefix("term:")
-                        .map(ToString::to_string)
-                };
-                wakeup_tracker.record_external_task(info.clone(), target_id);
+                wakeup_tracker.record_external_task(info.clone());
             }
             let _sequenced = wakeup_log.publish(event);
         });
