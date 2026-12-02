@@ -6,6 +6,7 @@ use kernel::{AppError, AppResult, BrowserControlState, Conversation, ReasoningEf
 use crate::palaces_permissions::parse_control_state;
 use crate::sqlite::SqliteStore;
 use crate::workspace::{parse_permission_mode, permission_mode_str};
+use crate::json_column::decode_or;
 use crate::DbResultExt;
 
 pub(crate) fn read_reasoning_effort(
@@ -317,13 +318,7 @@ fn row_to_conversation(row: &Row<'_>) -> rusqlite::Result<Conversation> {
     let state_raw: String = row.get(7)?;
     let tags_raw: String = row.get(8)?;
     let perm_raw: String = row.get(9)?;
-    let tags: Vec<String> = match serde_json::from_str(&tags_raw) {
-        Ok(parsed) => parsed,
-        Err(err) => {
-            tracing::warn!(code = "STO-022", error = %err, "Failed to parse conversations.tags_json");
-            Vec::new()
-        }
-    };
+    let tags: Vec<String> = decode_or(&tags_raw, "conversations.tags_json", Vec::new);
     Ok(Conversation {
         id: row.get(0)?,
         title: row.get(1)?,

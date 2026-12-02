@@ -4,6 +4,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::sqlite::SqliteStore;
+use crate::json_column::decode_strict;
 use crate::DbResultExt;
 use kernel::{
     AppError, AppResult, CustomRoleConfig, GuardRuleException, PluginManifest, PluginRecord,
@@ -45,11 +46,6 @@ fn parse_user_rule_action(raw: &str) -> AppResult<UserRuleAction> {
             "Invalid user_guard_rules.action '{other}' (only ask|deny allowed)"
         ))),
     }
-}
-
-fn parse_string_vec(raw: &str, field: &str) -> AppResult<Vec<String>> {
-    serde_json::from_str(raw)
-        .map_err(|err| AppError::Storage(format!("Invalid JSON in {field}: {err}")))
 }
 
 fn row_to_plugin_tool(row: &Row<'_>) -> rusqlite::Result<PluginToolInfo> {
@@ -136,9 +132,9 @@ impl SqliteStore {
                     version,
                     description,
                     command,
-                    args: parse_string_vec(&args_json, "plugins.args_json")?,
+                    args: decode_strict(&args_json, "plugins.args_json")?,
                     entry_path,
-                    env_allowlist: parse_string_vec(&env_json, "plugins.env_allowlist_json")?,
+                    env_allowlist: decode_strict(&env_json, "plugins.env_allowlist_json")?,
                     manifest_hash,
                     entry_hash,
                 },
@@ -205,9 +201,9 @@ impl SqliteStore {
                 version,
                 description,
                 command,
-                args: parse_string_vec(&args_json, "plugins.args_json")?,
+                args: decode_strict(&args_json, "plugins.args_json")?,
                 entry_path,
-                env_allowlist: parse_string_vec(&env_json, "plugins.env_allowlist_json")?,
+                env_allowlist: decode_strict(&env_json, "plugins.env_allowlist_json")?,
                 manifest_hash,
                 entry_hash,
             },
@@ -525,7 +521,7 @@ impl SqliteStore {
                 name,
                 description,
                 system_prompt,
-                allowed_tools: parse_string_vec(&tools_json, "custom_agent_roles.allowed_tools_json")?,
+                allowed_tools: decode_strict(&tools_json, "custom_agent_roles.allowed_tools_json")?,
                 max_tool_steps: steps.max(1) as u32,
                 max_duration_secs: dur.max(5) as u64,
                 updated_at,

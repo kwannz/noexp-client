@@ -4,9 +4,10 @@
 use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension};
 
-use kernel::{AppError, AppResult, FanoutBranchSummary, FanoutSessionView, WorktreeMergeOutcome};
+use kernel::{AppResult, FanoutBranchSummary, FanoutSessionView, WorktreeMergeOutcome};
 
 use crate::sqlite::SqliteStore;
+use crate::json_column::decode_strict;
 use crate::DbResultExt;
 
 fn parse_u32_col(raw: i64) -> u32 {
@@ -81,11 +82,10 @@ fn load_fanout_branches(conn: &Connection, session_id: &str) -> AppResult<Vec<Fa
             completion_tokens,
             duration_ms,
         ) = item.db()?;
-        let changed_files: Vec<String> = serde_json::from_str(&changed_json).map_err(|err| {
-            AppError::Storage(format!(
-                "Corrupt fanout changed_files_json for branch '{branch_id}': {err}"
-            ))
-        })?;
+        let changed_files: Vec<String> = decode_strict(
+            &changed_json,
+            &format!("fanout_branches.changed_files_json for branch '{branch_id}'"),
+        )?;
         branches.push(FanoutBranchSummary {
             branch_id,
             model_id,
@@ -156,11 +156,10 @@ fn load_fanout_session_by_id(
     };
 
     let merge_outcome: Option<WorktreeMergeOutcome> = match merge_outcome_json {
-        Some(raw) if !raw.trim().is_empty() => Some(serde_json::from_str(&raw).map_err(|err| {
-            AppError::Storage(format!(
-                "Corrupt fanout merge_outcome_json for session '{sid}': {err}"
-            ))
-        })?),
+        Some(raw) if !raw.trim().is_empty() => Some(decode_strict(
+            &raw,
+            &format!("fanout_sessions.merge_outcome_json for session '{sid}'"),
+        )?),
         Some(_) | None => None,
     };
     let branches = load_fanout_branches(conn, &sid)?;

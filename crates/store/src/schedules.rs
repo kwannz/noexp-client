@@ -4,7 +4,8 @@ use chrono::Utc;
 use rusqlite::{params, OptionalExtension, Row};
 use uuid::Uuid;
 
-use crate::skills::{normalize_tags, parse_str_list};
+use crate::json_column::decode_or;
+use crate::skills::normalize_tags;
 use crate::sqlite::SqliteStore;
 use crate::DbResultExt;
 use kernel::{AppError, AppResult, ScheduleJob, ScheduleRunRecord, ScheduleTrigger};
@@ -204,13 +205,9 @@ impl SqliteStore {
 
 fn row_to_schedule_job(row: &Row<'_>) -> rusqlite::Result<ScheduleJob> {
     let trigger_raw: String = row.get(7)?;
-    let trigger: ScheduleTrigger = match serde_json::from_str(&trigger_raw) {
-        Ok(t) => t,
-        Err(err) => {
-            tracing::warn!(code = "STO-026", error = %err, "Failed to parse schedule_jobs.trigger_json");
-            ScheduleTrigger::Interval { secs: 3600 }
-        }
-    };
+    let trigger: ScheduleTrigger = decode_or(&trigger_raw, "schedule_jobs.trigger_json", || {
+        ScheduleTrigger::Interval { secs: 3600 }
+    });
     let enabled_i: i64 = row.get(8)?;
     let tags_raw: String = row.get(9)?;
     let count_i: i64 = row.get(13)?;
@@ -233,7 +230,7 @@ fn row_to_schedule_job(row: &Row<'_>) -> rusqlite::Result<ScheduleJob> {
         timeout_secs,
         trigger,
         enabled: enabled_i != 0,
-        tags: parse_str_list(&tags_raw, "schedule_jobs.tags_json"),
+        tags: decode_or(&tags_raw, "schedule_jobs.tags_json", Vec::new),
         next_run_at: row.get(10)?,
         last_run_at: row.get(11)?,
         last_status: row.get(12)?,

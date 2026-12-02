@@ -5,6 +5,7 @@ use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Row};
 
 use crate::builtin_skills::{default_skills, BUILTIN_SKILLS_VERSION};
 use crate::secrets::{KeyringSecretStore, MemorySecretStore, SecretBackend, SecretBackendMode};
+use crate::json_column::decode_or;
 use crate::DbResultExt;
 use kernel::{AppError, AppResult, GlobalConfig, Skill};
 
@@ -355,13 +356,15 @@ impl SqliteStore {
                     default_model: row.get(3)?,
                     max_self_heal_retries: row.get(4)?,
                     default_permission_mode: crate::workspace::parse_permission_mode(&perm_raw),
-                    command_allow_prefixes: crate::skills::parse_str_list(
+                    command_allow_prefixes: decode_or(
                         &allow_raw,
                         "global_config.command_allow_prefixes_json",
+                        Vec::new,
                     ),
-                    command_deny_prefixes: crate::skills::parse_str_list(
+                    command_deny_prefixes: decode_or(
                         &deny_raw,
                         "global_config.command_deny_prefixes_json",
+                        Vec::new,
                     ),
                     strict_grounding: strict_i != 0,
                     auxiliary_model,
@@ -515,21 +518,6 @@ impl SqliteStore {
     }
 }
 
-fn parse_string_vec_json(raw: &str, col_name: &str) -> Vec<String> {
-    match serde_json::from_str(raw) {
-        Ok(items) => items,
-        Err(err) => {
-            tracing::warn!(
-                code = "STO-021",
-                column = col_name,
-                error = %err,
-                "Failed to parse JSON array column in scenario_presets; using empty list"
-            );
-            Vec::new()
-        }
-    }
-}
-
 fn parse_skill_category(raw: &str) -> kernel::SkillCategory {
     match raw {
         "research" => kernel::SkillCategory::Research,
@@ -554,14 +542,14 @@ fn row_to_preset(row: &Row<'_>) -> rusqlite::Result<Skill> {
         subtitle: row.get(2)?,
         icon: row.get(3)?,
         system_prompt: row.get(4)?,
-        enabled_tools: parse_string_vec_json(&tools_json, "enabled_tools_json"),
+        enabled_tools: decode_or(&tools_json, "scenario_presets.enabled_tools_json", Vec::new),
         default_model: row.get(6)?,
         category: parse_skill_category(&cat_raw),
-        tags: parse_string_vec_json(&tags_json, "tags_json"),
+        tags: decode_or(&tags_json, "scenario_presets.tags_json", Vec::new),
         version: row.get(9)?,
         recommended_role: row.get(10)?,
-        allowed_tools: parse_string_vec_json(&allowed_json, "allowed_tools_json"),
-        checklist: parse_string_vec_json(&checklist_json, "checklist_json"),
+        allowed_tools: decode_or(&allowed_json, "scenario_presets.allowed_tools_json", Vec::new),
+        checklist: decode_or(&checklist_json, "scenario_presets.checklist_json", Vec::new),
         usage_count: u32::try_from(usage_i64.max(0)).unwrap_or(0),
         updated_at: row.get(14)?,
     })

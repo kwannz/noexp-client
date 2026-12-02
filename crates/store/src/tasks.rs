@@ -6,7 +6,8 @@ use chrono::Utc;
 use rusqlite::{params, OptionalExtension, Row};
 use uuid::Uuid;
 
-use crate::skills::{normalize_tags, parse_str_list};
+use crate::json_column::decode_or;
+use crate::skills::normalize_tags;
 use crate::sqlite::SqliteStore;
 use crate::DbResultExt;
 use kernel::{AppError, AppResult, TodoItem, TodoPriority, WorkTaskItem, WorkTaskStatus};
@@ -513,7 +514,7 @@ fn row_to_todo(row: &Row<'_>) -> rusqlite::Result<TodoItem> {
         title: row.get(1)?,
         done: done_i != 0,
         priority: parse_todo_priority(&prio_raw),
-        tags: parse_str_list(&tags_raw, "todo_items.tags_json"),
+        tags: decode_or(&tags_raw, "todo_items.tags_json", Vec::new),
         due_at: row.get(5)?,
         linked_task_id: row.get(6)?,
         created_at: row.get(7)?,
@@ -534,9 +535,9 @@ fn row_to_work_task(row: &Row<'_>) -> rusqlite::Result<WorkTaskItem> {
         description: row.get(3)?,
         status: parse_task_status(&status_raw),
         assigned_role: row.get(5)?,
-        tags: parse_str_list(&tags_raw, "work_tasks.tags_json"),
-        acceptance_criteria: parse_str_list(&criteria_raw, "work_tasks.acceptance_criteria_json"),
-        evidence_refs: parse_str_list(&evidence_raw, "work_tasks.evidence_refs_json"),
+        tags: decode_or(&tags_raw, "work_tasks.tags_json", Vec::new),
+        acceptance_criteria: decode_or(&criteria_raw, "work_tasks.acceptance_criteria_json", Vec::new),
+        evidence_refs: decode_or(&evidence_raw, "work_tasks.evidence_refs_json", Vec::new),
         linked_run_id: row.get(9)?,
         progress_pct: u8::try_from(pct_i.clamp(0, 100)).unwrap_or(0),
         created_at: row.get(11)?,

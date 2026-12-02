@@ -3,7 +3,7 @@
 use chrono::Utc;
 use rusqlite::{params, OptionalExtension, Row};
 
-use crate::skills::parse_str_list;
+use crate::json_column::decode_or;
 use crate::sqlite::SqliteStore;
 use crate::DbResultExt;
 use kernel::{AppError, AppResult, WorkflowPlanStep, WorkflowStage, WorkflowState};
@@ -106,23 +106,17 @@ fn row_to_workflow_state(row: &Row<'_>) -> rusqlite::Result<WorkflowState> {
     let cmds_raw: String = row.get(6)?;
     let verification_raw: String = row.get(8)?;
     let open_questions_raw: String = row.get(9)?;
-    let steps: Vec<WorkflowPlanStep> = match serde_json::from_str(&steps_raw) {
-        Ok(parsed) => parsed,
-        Err(err) => {
-            tracing::warn!(code = "STO-030", error = %err, "Failed to parse workflow_states.steps_json");
-            Vec::new()
-        }
-    };
+    let steps: Vec<WorkflowPlanStep> = decode_or(&steps_raw, "workflow_states.steps_json", Vec::new);
     Ok(WorkflowState {
         conversation_id: row.get(0)?,
         stage: parse_workflow_stage(&stage_raw),
         summary: row.get(2)?,
         steps,
-        verification: parse_str_list(&verification_raw, "workflow_states.verification_json"),
-        open_questions: parse_str_list(&open_questions_raw, "workflow_states.open_questions_json"),
-        grounding_warnings: parse_str_list(&warnings_raw, "workflow_states.grounding_warnings_json"),
-        read_files: parse_str_list(&read_raw, "workflow_states.read_files_json"),
-        verified_commands: parse_str_list(&cmds_raw, "workflow_states.verified_commands_json"),
+        verification: decode_or(&verification_raw, "workflow_states.verification_json", Vec::new),
+        open_questions: decode_or(&open_questions_raw, "workflow_states.open_questions_json", Vec::new),
+        grounding_warnings: decode_or(&warnings_raw, "workflow_states.grounding_warnings_json", Vec::new),
+        read_files: decode_or(&read_raw, "workflow_states.read_files_json", Vec::new),
+        verified_commands: decode_or(&cmds_raw, "workflow_states.verified_commands_json", Vec::new),
         updated_at: row.get(7)?,
     })
 }

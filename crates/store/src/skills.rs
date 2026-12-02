@@ -19,16 +19,6 @@ pub(crate) fn category_str(cat: SkillCategory) -> &'static str {
     }
 }
 
-pub(crate) fn parse_str_list(raw: &str, col: &str) -> Vec<String> {
-    match serde_json::from_str::<Vec<String>>(raw) {
-        Ok(list) => list,
-        Err(err) => {
-            tracing::warn!(code = "STO-025", column = col, error = %err, "Failed to parse JSON string list");
-            Vec::new()
-        }
-    }
-}
-
 pub(crate) fn normalize_tags(tags: &[String]) -> Vec<String> {
     let mut out = Vec::new();
     for raw in tags {

@@ -4,7 +4,8 @@ use chrono::{Duration, Utc};
 use rusqlite::{params, Row};
 use uuid::Uuid;
 
-use crate::skills::{normalize_tags, parse_str_list};
+use crate::json_column::decode_or;
+use crate::skills::normalize_tags;
 use crate::sqlite::SqliteStore;
 use crate::DbResultExt;
 use kernel::{
@@ -390,7 +391,7 @@ impl SqliteStore {
                     title: r.get(2)?,
                     summary: r.get(3)?,
                     released_at: r.get(4)?,
-                    changes: parse_str_list(&changes_raw, "changes_json"),
+                    changes: decode_or(&changes_raw, "version_milestones.changes_json", Vec::new),
                 })
             })
             .db()?;
@@ -444,7 +445,7 @@ fn row_to_feedback(row: &Row<'_>) -> rusqlite::Result<FeedbackReport> {
         module_path: row.get(6)?,
         run_id: row.get(7)?,
         conversation_id: row.get(8)?,
-        tags: parse_str_list(&tags_raw, "feedback_reports.tags_json"),
+        tags: decode_or(&tags_raw, "feedback_reports.tags_json", Vec::new),
         status: parse_feedback_status(&status_raw),
         platform: row.get(11)?,
         app_version: row.get(12)?,
