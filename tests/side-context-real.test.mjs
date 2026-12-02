@@ -7,7 +7,7 @@ import path from "node:path";
 
 import { readAssistant } from "../bench/lib/client.mjs";
 import { newConversation, runTracked, startGroup } from "../bench/lib/group.mjs";
-import { APPROVE_ONCE, toolTurn } from "../bench/lib/tools.mjs";
+import { APPROVE_ONCE, palaceConfig, toolTurn } from "../bench/lib/tools.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 
 const earlyText = "Parent-to-do: write a file named parent-pending.txt later.";
@@ -274,6 +274,62 @@ test("[SIDE-01] the parent's unfinished plan, conversation grant and pending app
     await group.client.command("resolve_ask", { requestId: parentAsk.payload.requestId, approved: false, note: "denied", decision: { decision: "deny" } });
     assert.ok(await group.client.waitTerminal(parentPending.started.runId, 30_000));
     assert.deepEqual((await readdir(workspace)).sort(), ["parent-control.txt", "parent-granted.txt", "side-own.txt"]);
+  } finally {
+    await group.stop();
+  }
+});
+
+test("[SIDE-01] memory recall in a side chat stops at the fork point", async (t) => {
+  const tmpRoot = await mkdtemp(path.join(tmpdir(), "noexp-side-memory-"));
+  const distDir = path.join(tmpRoot, "dist");
+  t.after(() => rm(tmpRoot, { recursive: true, force: true }));
+  await mkdir(distDir);
+  await writeFile(path.join(distDir, "index.html"), "<!doctype html><title>Side chat acceptance</title>");
+  const group = await startGroup({ binary: serverBinary().path, tmpRoot, distDir }, "side-memory");
+  const ancestorFact = "zebra-ledger ancestor fact ANCESTOR-51";
+  const lateFact = "zebra-ledger later fact LATE-93";
+  const lateUnanchored = "zebra-ledger unanchored later fact UNANCHORED-17";
+  const ownFact = "zebra-ledger side own fact SIDE-OWN-28";
+  try {
+    const palace = await group.client.command("save_palace", palaceConfig("side-memory-palace", "Side memory"));
+    const parent = await newConversation(group, "Parent memory boundary");
+    await group.client.command("mount_palaces", { conversationId: parent.id, palaceIds: [palace.id] });
+    const remember = (content, conversationId, messageId) => group.client.command("remember_entry",
+      { palaceId: palace.id, room: "general", content, conversationId, messageId, source: "explicit_model" });
+    const turn = async (conversationId, tag, capture) => {
+      let body;
+      group.gateway.on(tag, (request) => {
+        body = request.body;
+        return { chunks: [`reply ${tag}`] };
+      });
+      const run = await runTracked(group, { conversationId, tag, content: `[[${tag}]] What do we know about zebra-ledger?`, settleMs: 0 });
+      assert.equal(run.storedContent, `reply ${tag}`);
+      return capture ? JSON.stringify(body) : run.assistantMessageId;
+    };
+
+    const anchor = await turn(parent.id, "MEM_EARLY");
+    await remember(ancestorFact, parent.id, anchor);
+    const late = await turn(parent.id, "MEM_LATE");
+    const child = await group.client.command("fork_conversation", { conversationId: parent.id, fromMessageId: anchor });
+    await remember(lateFact, parent.id, late);
+    await remember(lateUnanchored, parent.id, null);
+    await group.client.command("mount_palaces", { conversationId: child.id, palaceIds: [palace.id] });
+
+    const parentWire = await turn(parent.id, "MEM_PARENT_CHECK", true);
+    for (const fact of [ancestorFact, lateFact, lateUnanchored]) {
+      assert.ok(parentWire.includes(fact), `control: the parent recalls "${fact}"`);
+    }
+
+    const sideWire = await turn(child.id, "MEM_SIDE_CHECK", true);
+    assert.ok(sideWire.includes(ancestorFact), "a memory from the fork prefix is still recalled");
+    assert.ok(!sideWire.includes("LATE-93"), "a memory from a parent message after the fork reached the side request");
+    assert.ok(!sideWire.includes("UNANCHORED-17"), "a parent memory recorded after the fork reached the side request");
+
+    const ownReply = (await group.client.command("get_conversation_tree", { conversationId: child.id })).activePath.at(-1).id;
+    await remember(ownFact, child.id, ownReply);
+    const ownWire = await turn(child.id, "MEM_SIDE_OWN", true);
+    assert.ok(ownWire.includes(ownFact), "the side chat recalls what it recorded itself");
+    assert.ok(!ownWire.includes("LATE-93"));
   } finally {
     await group.stop();
   }

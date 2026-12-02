@@ -3,13 +3,14 @@
 //! - Level-4 pure-user automatic distillation after Level-3 compaction (Section 6.6)
 //! - Dynamic active tool flags combining conversation capabilities, browser availability & palaces
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
+use chrono::{DateTime, FixedOffset};
 use kernel::{
-    BrowserDriver, CapabilityKind, CompactionLevel, CompactionSegment, EventSink,
-    RunPhase, MemorySearchHit, MemoryStore, MessageNode, MessageRole, Skill,
-    SshHostState, Store,
+    AppError, AppResult, BrowserDriver, CapabilityKind, CompactionLevel, CompactionSegment,
+    Conversation, EventSink, MemoryEntry, RunPhase, MemorySearchHit, MemoryStore, MessageNode,
+    MessageRole, Skill, SshHostState, Store,
 };
 
 use crate::context::recall::{
@@ -263,11 +264,91 @@ pub(crate) fn load_mounted_palace_context(
     palace_ids
 }
 
+/// What a side chat may recall from the chats it was forked from (SIDE-01): memories recorded
+/// from a source chat's messages up to the fork point, and none recorded there later.
+/// Memories from the side chat itself and from unrelated chats are not affected.
+struct ForkMemoryCutoff {
+    sources: HashMap<String, SourceCutoff>,
+}
+
+struct SourceCutoff {
+    /// The source chat's messages from its root to the fork point.
+    prefix: HashSet<String>,
+    /// When the fork-point message was created; bounds memories with no message.
+    forked_at: Option<DateTime<FixedOffset>>,
+}
+
+impl ForkMemoryCutoff {
+    fn for_conversation(store: &dyn Store, conversation: &Conversation) -> AppResult<Self> {
+        let mut sources = HashMap::new();
+        let mut source_id = conversation.parent_conversation_id.clone();
+        let mut fork_message_id = conversation.fork_message_id.clone();
+        while let Some(id) = source_id {
+            if id == conversation.id || sources.contains_key(&id) {
+                return Err(AppError::Internal(format!(
+                    "Side chat {} has a cycle in its source chats at {id}", conversation.id
+                )));
+            }
+            let nodes: HashMap<String, MessageNode> = store
+                .get_conversation_nodes(&id)?
+                .into_iter()
+                .map(|node| (node.id.clone(), node))
+                .collect();
+            let forked_at = match fork_message_id.as_deref() {
+                Some(message) => Some(parse_memory_time(
+                    &nodes.get(message).ok_or_else(|| AppError::NotFound(format!(
+                        "Fork message {message} in conversation {id}"
+                    )))?.created_at,
+                )?),
+                None => None,
+            };
+            let mut prefix = HashSet::new();
+            let mut cursor = fork_message_id.as_deref();
+            while let Some(message) = cursor {
+                if !prefix.insert(message.to_owned()) {
+                    break;
+                }
+                cursor = nodes.get(message).and_then(|node| node.parent_id.as_deref());
+            }
+            let source = store.get_conversation(&id)?;
+            sources.insert(id, SourceCutoff { prefix, forked_at });
+            source_id = source.parent_conversation_id;
+            fork_message_id = source.fork_message_id;
+        }
+        Ok(Self { sources })
+    }
+
+    fn allows(&self, entry: &MemoryEntry) -> bool {
+        let Some(cutoff) = entry.conversation_id.as_deref().and_then(|id| self.sources.get(id)) else {
+            return true;
+        };
+        if let Some(message) = entry.message_id.as_deref() {
+            return cutoff.prefix.contains(message);
+        }
+        match (cutoff.forked_at, parse_memory_time(&entry.created_at)) {
+            (Some(forked_at), Ok(created_at)) => created_at <= forked_at,
+            (None, _) => false,
+            (Some(_), Err(err)) => {
+                tracing::warn!(code = "MEM-023", entry_id = %entry.id, error = %err,
+                    "Memory from a side chat's source has no readable time; leaving it out of the side chat");
+                false
+            }
+        }
+    }
+}
+
+fn parse_memory_time(raw: &str) -> AppResult<DateTime<FixedOffset>> {
+    DateTime::parse_from_rfc3339(raw)
+        .map_err(|err| AppError::Storage(format!("Invalid timestamp {raw:?}: {err}")))
+}
+
 /// Runs automatic L5 Memory Palace recall for the latest user query and records recalled
 /// palace/entry IDs in `run_trace` (Section 6.6 L484).
 pub(crate) async fn recall_l5_memories_for_turn(
     mounted_palace_ids: &[String],
     memory_store: Option<&Arc<dyn MemoryStore>>,
+    store: &dyn Store,
+    conversation: &Conversation,
     history_nodes: &[MessageNode],
     trace: &RunTraceRecorder<'_>,
 ) -> Vec<MemorySearchHit> {
@@ -287,16 +368,21 @@ pub(crate) async fn recall_l5_memories_for_turn(
         return Vec::new();
     };
 
-    match recall_mounted_memories(
-        mounted_palace_ids,
-        mem_store.as_ref(),
-        latest_user_query,
-        None,
-        DEFAULT_RECALL_BUDGET_TOKENS,
-        DEFAULT_RECALL_LIMIT,
-    )
-    .await
-    {
+    let recalled = async {
+        // A side chat sees its source chats only up to the fork point; that holds for memory too.
+        let cutoff = ForkMemoryCutoff::for_conversation(store, conversation)?;
+        let hits = recall_mounted_memories(
+            mounted_palace_ids,
+            mem_store.as_ref(),
+            latest_user_query,
+            None,
+            DEFAULT_RECALL_BUDGET_TOKENS,
+            DEFAULT_RECALL_LIMIT,
+        )
+        .await?;
+        Ok::<_, AppError>(hits.into_iter().filter(|hit| cutoff.allows(&hit.entry)).collect::<Vec<_>>())
+    };
+    match recalled.await {
         Ok(hits) => {
             if !hits.is_empty() {
                 let ids: Vec<String> = hits
