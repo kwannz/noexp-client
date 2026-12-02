@@ -770,6 +770,8 @@ AGENTS.md 要求整个应用在系统钥匙串里只占一个条目、存全部�
 | 设置 | TopNav 齿轮 + ⌘, | 同左，快捷键来自注册表 |
 | Diff/检查点 | 右侧工具区 Diff 标签 + `DiffCheckpointDrawer` 抽屉（只经 WorkspaceBar 的死分支可达） | 右侧工具区 Diff 标签；抽屉与 `"workspace"` 抽屉 id 删除，`DiffCheckpointDrawer.tsx` 改名 `WorkspaceDiffPanel.tsx` |
 | 文件/预览/浏览器/终端/审查/桌面 | 右侧工具区标签 | 同左，标签由注册表生成（桌面仅原生） |
+| 后台任务运行提示 | Tools 菜单触发按钮上的提示圆点（有后台任务运行时亮） + TopNav 任务按钮上的运行数 | TopNav 任务按钮上的运行数（圆点删除：任务入口已不在 Tools 菜单里，运行数在唯一入口上直接显示） |
+| 上下文用量数字 | System 菜单"上下文"项上的用量徽标 + TopNav 用量按钮上的数字 | TopNav 用量按钮上的数字（徽标随 System 菜单项一起删除，数字留在唯一入口上） |
 
 保留的上下文动作（不是导航入口）：错误提示条与模型面板里的"打开设置"、网关状态胶囊、欢迎页的"工作区文件/规划工作流"、WorkspaceBar 的 Diff 按钮（打开右侧 Review 标签）、Composer 技能选择器的"浏览全部"。删除的文案键：`sidebar.quickSkills/quickMemory/quickPlugins`、`settings.governanceTitle/openRules/openRoles/openPlugins`、`workspace.drawerTitle/drawerSubtitle`、`nav.monitorTooltip/feedbackTooltip/schedulesTooltip/workflowsItem`；新增 `browser.tabName`。
 
@@ -778,3 +780,11 @@ AGENTS.md 要求整个应用在系统钥匙串里只占一个条目、存全部�
 测试：`tests/tool-registry-topnav.test.mjs` 渲染真实 `TopNav`、`ToolMenuItems` 与 `SplitWorkspace`，断言菜单项、TopNav 工具按钮和工具区标签逐一来自注册表、每个工具恰有一个入口、打开的抽屉从布局 store 读取；`tests/tool-registry-real.test.mjs` 用生产构建、真实 server、SQLite、Git 与真实 Chromium，在 1440px 和 390px 下逐个从唯一入口打开每个注册工具（含任务与诊断抽屉的全部标签、工具区每个标签），Escape 关闭后焦点回到入口，并确认侧栏与设置里不再有重复入口、WorkspaceBar 的 Diff 打开右侧 Review 而不是抽屉。修改前两者都失败（注册表不存在；390px 关闭后焦点落在输入框）。随改动迁移的既有测试：`ui-audit-fixes`、`shell-ux`、`ui-redesign`、`ui-truthfulness`、`motion-smoothness`、`permissions-terminal`、`web-shell-monitor`、`side-chat-real`（任务抽屉改从任务按钮打开）、`i18n-catalog`（快照）。
 
 真机：用生产构建与真实 server（本地网关替身、临时数据目录）在内置浏览器里看过 1440px 的 Tools/System 菜单、Memory 抽屉、发送后预算按钮显示 1%、WorkspaceBar Diff 打开右侧 Review、⌘, 开关设置；390px 下顶栏放得下，任务抽屉打开、Escape 后焦点回到任务按钮。未看到：Tauri 桌面版（含 Desktop 标签）、局域网模式、真实网关 `ai.noexp.net`（本会话没有读取已保存的网关凭据）、远端 SSH（与本改动无关，未设 `NOEXP_ACCEPT_SSH_HOST`）；内置浏览器的 ⌘, 按键被宿主拦截，快捷键改用页面内键盘事件验证。
+
+第 2 轮评审修正：
+
+- Composer 的延迟聚焦原先调用 `Element.checkVisibility()`，它在 Safari/WKWebView 17.4 之前不存在（vite 目标含 `safari15`，Tauri 桌面版用系统 WebView），旧版 macOS 上 390px 关闭抽屉会在动画帧里抛 TypeError；改为用 `getClientRects()` 与计算后的 `visibility` 判断。`tests/tool-registry-real.test.mjs` 在关闭每个抽屉与工具区时从真实页面里删掉 `Element.checkVisibility`，断言不抛错且焦点回到入口；修改前 390px 抽屉用例失败。
+- TopNav 的工具按钮此前仍是手写，与"由注册表生成"的说法不符：现在每个 `entry: "topnav-button"` 的注册项带自己的按钮组件（`src/app/toolButtons.tsx`），TopNav 按注册表顺序生成；用量数字与后台任务运行数是各自按钮的一部分，从 store 读取（TopNav 去掉 `budget` 属性）。三个按钮（用量、任务、设置）排在顶栏最右，设置仍在最右端。
+- 390px 下关闭右侧工具区的用例改为断言焦点回到"切换右侧工作区"按钮，与抽屉用例一致。
+- 注册表的 `group` 字段没有任何产品代码读取，已删除。
+- 上表补记了两处删除的提示：Tools 菜单的后台任务提示圆点与 System 菜单的用量徽标。
