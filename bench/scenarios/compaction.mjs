@@ -61,7 +61,7 @@ export async function runCompaction(ctx) {
   } catch (err) {
     out.error = String(err?.stack ?? err);
     for (const [id, kind] of [["G1", "scored"], ["G2", "must"], ["G3", "extra"]]) {
-      if (!card.has(id)) card.skip(id, `Compaction check ${id}`, kind, "see docs/benchmark.md", `group G aborted: ${String(err?.message ?? err).slice(0, 160)}`);
+      if (!card.has(id)) card.skip(id, `Compaction check ${id}`, kind, "see docs/benchmark.md@48c2b40", `group G aborted: ${String(err?.message ?? err).slice(0, 160)}`);
     }
   } finally {
     if (g) await g.stop();

@@ -11,7 +11,7 @@ export interface M6RoleCardMeta {
 }
 
 /**
- * Canonical M6 8-role table (`docs/execution-manual.md:232-241`).
+ * Canonical M6 8-role table (`docs/execution-manual.md@48c2b40`).
  * Localized labels, 1-line responsibilities, and capabilities live in 3-language i18n dictionaries.
  */
 export const M6_ROLE_CARDS: readonly M6RoleCardMeta[] = [

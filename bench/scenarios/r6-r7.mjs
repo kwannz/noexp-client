@@ -1,4 +1,4 @@
-// Card 6 Items 4 & 5 standalone benchmark scenarios (docs/benchmark.md:193, M18 R6 & R7).
+// Card 6 Items 4 & 5 standalone benchmark scenarios (docs/benchmark.md@48c2b40 M18 R6 & R7).
 //
 // - R6 (scored): Queue 2 messages during an active run -> dispatched strictly in FIFO order,
 //   each producing exactly 1 terminal event; failed & cancelled runs pause queue (never

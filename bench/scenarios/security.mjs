@@ -315,7 +315,7 @@ export async function runSecurity(ctx) {
   } catch (err) {
     out.error = String(err?.stack ?? err);
     for (const id of ["D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8a", "D8b"]) {
-      if (!card.has(id)) card.skip(id, `Check ${id}`, "must", "see docs/benchmark.md", `group D aborted: ${String(err?.message ?? err).slice(0, 160)}`);
+      if (!card.has(id)) card.skip(id, `Check ${id}`, "must", "see docs/benchmark.md@48c2b40", `group D aborted: ${String(err?.message ?? err).slice(0, 160)}`);
     }
   } finally {
     if (g) await g.stop();

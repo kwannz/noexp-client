@@ -1,4 +1,4 @@
-// R14 standalone benchmark scenarios (Card 3.5 Items 2 & 3 / docs/benchmark.md:183-184).
+// R14 standalone benchmark scenarios (Card 3.5 Items 2 & 3 / docs/benchmark.md@48c2b40).
 //
 // - R14a (must): Plan mode excludes write/edit tools; `submit_plan` transitions to
 //   `awaiting_approval` and stops on Turn 1; `approve_workflow_plan` fails & blocks execution

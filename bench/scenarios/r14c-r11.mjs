@@ -1,4 +1,4 @@
-// Card 4 Items 5 & 8 standalone benchmark scenarios (docs/benchmark.md:187,189).
+// Card 4 Items 5 & 8 standalone benchmark scenarios (docs/benchmark.md@48c2b40).
 //
 // - R14c (must): M8 Role Templates v2 JSON + Strict Verifier JSON (non-JSON "PASS looks good"
 //   MUST fail verification & record raw output in run_trace; read-only roles verifier/researcher

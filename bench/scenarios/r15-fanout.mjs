@@ -1,6 +1,6 @@
 // R15a · Prompt Fanout (Parallel Agent Comparison) Standalone Benchmark.
 //
-// Spec: docs/benchmark.md:192 (R15a, must-pass)
+// Spec: docs/benchmark.md@48c2b40 (R15a, must-pass)
 //   - 2–3 agents edit the SAME file simultaneously on isolated Git worktrees without interference
 //   - Non-Git workspace explicitly rejected (no silent degrade)
 //   - Pre-merge R3 safety checkpoint created before merge
@@ -288,7 +288,7 @@ export async function runR15Fanout(ctx) {
           "R15a",
           "R15 Prompt Fanout parallel worktree isolation, merge & cleanup",
           "must",
-          "see docs/benchmark.md",
+          "see docs/benchmark.md@48c2b40",
           false,
           `aborted: ${String(err?.message ?? err).slice(0, 160)}`,
         );

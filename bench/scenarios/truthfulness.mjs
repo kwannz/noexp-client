@@ -1,4 +1,4 @@
-// T · Backend truthfulness checks (Card 2.5 Item 4 / repair-plan.md 4.5 / benchmark.md:173-178).
+// T · Backend truthfulness checks (Card 2.5 Item 4 / repair-plan.md 4.5 / docs/benchmark.md@48c2b40).
 //
 // Checks (all scored):
 //   T1  Scheduled job exceeding configured timeout stops within <= 2 s, marked `timed_out`, 1 terminal event
@@ -526,7 +526,7 @@ export async function runTruthfulness(ctx) {
         await fn();
       } catch (err) {
         out[`${id}error`] = String(err?.stack ?? err);
-        if (!card.has(id)) card.skip(id, name, "scored", "see docs/benchmark.md", `scenario aborted: ${String(err?.message ?? err).slice(0, 160)}`);
+        if (!card.has(id)) card.skip(id, name, "scored", "see docs/benchmark.md@48c2b40", `scenario aborted: ${String(err?.message ?? err).slice(0, 160)}`);
       }
     }
   } finally {
@@ -542,7 +542,7 @@ export async function runTruthfulness(ctx) {
       await fn();
     } catch (err) {
       out[`${id}error`] = String(err?.stack ?? err);
-      if (!card.has(id)) card.skip(id, name, "scored", "see docs/benchmark.md", `scenario aborted: ${String(err?.message ?? err).slice(0, 160)}`);
+      if (!card.has(id)) card.skip(id, name, "scored", "see docs/benchmark.md@48c2b40", `scenario aborted: ${String(err?.message ?? err).slice(0, 160)}`);
     }
   }
 }

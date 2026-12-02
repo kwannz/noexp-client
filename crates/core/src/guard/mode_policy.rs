@@ -1,6 +1,6 @@
 //! Centralized M5 3-Mode Permission Policy (`Plan`, `Collaborate`, `Yolo`) (Card 6.1, Layer 0).
 //!
-//! Single source of truth for EVERY cell of the M5 decision table (`docs/execution-manual.md:180-191`):
+//! Single source of truth for EVERY cell of the M5 decision table (`docs/execution-manual.md@48c2b40`):
 //! 1. Read/search workspace files & read-only commands: Allow / Allow / Allow.
 //! 2. Write/edit workspace files (inside workspace): Deny / Ask (conversation grant) / Allow.
 //! 3. Non-readonly commands (inside workspace): Deny / Ask (run/session grant) / Allow.

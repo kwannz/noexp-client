@@ -252,7 +252,7 @@ export async function runReliability(ctx) {
   } catch (err) {
     out.error = String(err?.stack ?? err);
     for (const id of ["B0", "B1", "B2", "B3", "B4", "B5", "B6", "B7", "B8", "B9", "B10", "B11"]) {
-      if (!card.has(id)) card.skip(id, `Scenario ${id}`, ["B3", "B4", "B5", "B6", "B7", "B11"].includes(id) ? "scored" : "must", "see docs/benchmark.md", `group B aborted: ${String(err?.message ?? err).slice(0, 160)}`);
+      if (!card.has(id)) card.skip(id, `Scenario ${id}`, ["B3", "B4", "B5", "B6", "B7", "B11"].includes(id) ? "scored" : "must", "see docs/benchmark.md@48c2b40", `group B aborted: ${String(err?.message ?? err).slice(0, 160)}`);
     }
   } finally {
     if (g) await g.stop();

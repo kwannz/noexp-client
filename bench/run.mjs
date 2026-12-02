@@ -310,7 +310,7 @@ async function main() {
     profile: opts.profile,
     options: { ...opts, only: opts.only ? [...opts.only] : null },
     host: `${os.type()} ${os.release()} ${os.arch()}, ${os.cpus()[0]?.model ?? "cpu"} x${os.cpus().length}, ${Math.round(os.totalmem() / 1024 ** 3)} GB RAM, Node ${process.version}`,
-    thresholdSource: "docs/benchmark.md",
+    thresholdSource: "docs/benchmark.md@48c2b40",
     binary: binaryInfo,
   };
   const resultsDir = path.join(benchDir, "results");
