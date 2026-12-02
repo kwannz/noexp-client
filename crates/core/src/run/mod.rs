@@ -24,6 +24,7 @@ pub mod role_resolution;
 pub mod runner;
 pub mod streaming;
 pub mod sub_run;
+mod sub_run_loop;
 pub mod sub_run_resources;
 pub mod sub_run_worktree;
 pub mod title_refinement;
