@@ -18,9 +18,12 @@ pub const GATEWAY_IS_GRAY: bool = cfg!(feature = "gray-gateway");
 /// their own local data so they never share a database with the official build (ADR-016); the
 /// keychain service name is separate and stays the single `ai.noexp.workspace` entry.
 #[cfg(not(feature = "gray-gateway"))]
-pub const APP_IDENTIFIER: &str = "ai.noexp.workspace";
+pub const APP_IDENTIFIER: &str = BUILD_APP_IDENTIFIERS[0];
 #[cfg(feature = "gray-gateway")]
-pub const APP_IDENTIFIER: &str = "ai.noexp.workspace.gray";
+pub const APP_IDENTIFIER: &str = BUILD_APP_IDENTIFIERS[1];
+/// Every build's identifier (official, gray). Both builds can be installed side by side, so code
+/// that must hide all app data (the terminal sandbox) covers each of them, not only its own.
+pub const BUILD_APP_IDENTIFIERS: [&str; 2] = ["ai.noexp.workspace", "ai.noexp.workspace.gray"];
 /// NOEXP's `/v1/models` entries carry no context window. NOEXP publishes 1,050,000 tokens for every
 /// GPT-6 text model at https://ai.noexp.net/docs/; for any other model the window is unknown.
 pub fn published_context_window(model_id: &str) -> Option<u32> { model_id.starts_with("gpt-6").then_some(1_050_000) }

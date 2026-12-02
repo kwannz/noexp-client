@@ -315,6 +315,18 @@ impl KeyringSecretStore {
             None => Path::new("."),
         };
         let fallback_path = data_dir.join(FALLBACK_SECRET_FILE_NAME);
+        // ADR-016 guard until the keychain entry holds per-gateway slots (STO-DOC-01, NC-CL-03):
+        // the single `ai.noexp.workspace` entry carries the official gateway's key, so a gray
+        // build never reads or writes it. It keeps its key in the 0600 file inside its own data
+        // directory instead, reported as `keychain_degraded` in Settings and logged here.
+        if kernel::GATEWAY_IS_GRAY && mode != SecretBackendMode::File {
+            tracing::warn!(
+                code = "STO-010",
+                fallback = %fallback_path.display(),
+                "Gray build: the shared keychain entry holds the official gateway key; using the local 0600 file"
+            );
+            return Ok(Self::for_file_backend(fallback_path));
+        }
         match mode {
             SecretBackendMode::OsKeychain => Ok(Self::with_provider(
                 KEYRING_SERVICE,

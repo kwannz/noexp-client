@@ -5,10 +5,12 @@
  * It may only be reached through the pass-through chain kernel `gray-gateway = []` <- app
  * `gray = ["kernel/gray-gateway"]` <- desktop/server `gray = ["app/gray"]`. This check fails when
  *   - any other Cargo.toml line mentions gray (a dependency enabling it, a `default` containing it),
- *   - the release workflow mentions gray at all,
+ *   - the release workflow mentions gray or --all-features, or a package.json script it runs
+ *     (`pnpm <script>`) does, or .cargo/config.toml mentions gray,
  *   - the official Tauri config carries the gray identifier, or the gray Tauri overlay keeps the
  *     official identifier or would produce updater artifacts.
- * The release smoke test (scripts/smoke-server.mjs) then asserts the built binary is official.
+ * The release smoke tests (scripts/smoke-server.mjs, scripts/smoke-client.mjs) then assert that
+ * the built server and desktop binaries are official.
  */
 
 import { readdir, readFile, stat } from "node:fs/promises";
@@ -18,6 +20,9 @@ const OFFICIAL_IDENTIFIER = "ai.noexp.workspace";
 const RELEASE_WORKFLOW = ".github/workflows/release.yml";
 const OFFICIAL_TAURI = "crates/desktop/tauri.conf.json";
 const GRAY_TAURI = "crates/desktop/tauri.gray.conf.json";
+const CARGO_CONFIG = ".cargo/config.toml";
+// Turns the gray feature on in a release build without naming it.
+const GRAY_OR_ALL_FEATURES = /gray|--all-features/i;
 // The only Cargo.toml lines allowed to mention gray: the pass-through chain.
 const PASS_THROUGH = new Map([
   ["crates/kernel/Cargo.toml", "gray-gateway = []"],
@@ -76,8 +81,25 @@ export async function checkGrayBuildIsolation(rootDir) {
 
   if (await exists(path.join(rootDir, RELEASE_WORKFLOW))) {
     const lines = (await readFile(path.join(rootDir, RELEASE_WORKFLOW), "utf8")).split("\n");
+    const pkg = await readJson(rootDir, "package.json", findings);
     lines.forEach((raw, index) => {
-      if (/gray/i.test(raw)) add(RELEASE_WORKFLOW, index + 1, "the release workflow always builds the official gateway; it must not mention gray");
+      if (GRAY_OR_ALL_FEATURES.test(raw)) {
+        add(RELEASE_WORKFLOW, index + 1, "the release workflow always builds the official gateway; it must not mention gray or --all-features");
+      }
+      // The package.json scripts the release runs are part of the release build.
+      for (const [, name] of raw.matchAll(/\bpnpm\s+(?:run\s+)?([\w:.-]+)/g)) {
+        const script = pkg?.scripts?.[name];
+        if (script && GRAY_OR_ALL_FEATURES.test(script)) {
+          add("package.json", 1, `script "${name}" runs in the release workflow (line ${index + 1}); it must not mention gray or --all-features: ${script}`);
+        }
+      }
+    });
+  }
+
+  if (await exists(path.join(rootDir, CARGO_CONFIG))) {
+    const lines = (await readFile(path.join(rootDir, CARGO_CONFIG), "utf8")).split("\n");
+    lines.forEach((raw, index) => {
+      if (/gray/i.test(raw.replace(/#.*$/, ""))) add(CARGO_CONFIG, index + 1, "cargo configuration applies to every build; it must not mention gray");
     });
   }
 

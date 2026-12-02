@@ -456,13 +456,13 @@ SIDE-01 的旧分叉入口复制祖先链和整份滚动摘要后跳转主聊天
   - 唯一来源是 kernel 的 `gateway_origin!()`（本次派生 `DEFAULT_GATEWAY_URL`、`GATEWAY_IS_GRAY`；裸源常量 `GATEWAY_ORIGIN` 随它的第一个产品调用方加入），由 cargo 特性 `gray-gateway` 选择，只能经 app/desktop/server 的 `gray` 透传特性开启。之后的 `/api/v1/client/*`、OAuth 发现与充值页都从它派生。
 - 没有运行时切换。`load_config_row` 总是返回本构建的网关，不信任数据库列；配置里的 `gatewayGray` 只读，由构建决定。前端不再有自己的网关常量，界面显示配置返回的地址。
 - 灰度构建在顶栏和设置的网关卡片显示“灰度版”标识（文字加 aria-label，三种语言）。
-- 灰度版与正式版本地数据分开：应用标识随构建变化（`kernel::APP_IDENTIFIER`，正式 `ai.noexp.workspace`，灰度 `ai.noexp.workspace.gray`），由它决定默认数据目录、实例锁和终端沙箱拒读的数据目录；灰度桌面包用 `crates/desktop/tauri.gray.conf.json` 设置同一标识，桌面启动时核对包标识与编译标识一致，不一致即拒绝启动。两种构建可以同时运行。
-- 灰度桌面包不安装自动更新（编译期关闭更新公钥，覆盖配置不产出更新包），防止官方更新源把灰度包静默替换。
-- 正式发布永远是官方网关，三处保证：`pnpm check` 规则 17（`scripts/check-gray.mjs`：透传链以外任何 Cargo.toml 不得提到 gray，`default` 不得含 gray，release.yml 不得出现 gray，灰度包标识与更新设置）；release.yml 不带任何 features；发布流程对真实 release 二进制运行 `scripts/smoke-server.mjs`，断言 `gatewayGray === false` 且网关为 `https://ai.noexp.net/v1`。不用 `compile_error!(not(debug_assertions))`，以免灰度构建被迫开启 debug 断言、行为偏离 release。
+- 灰度版与正式版本地数据分开：应用标识随构建变化（`kernel::APP_IDENTIFIER`，正式 `ai.noexp.workspace`，灰度 `ai.noexp.workspace.gray`），由它决定默认数据目录和实例锁；终端沙箱拒读两种构建的数据目录（`kernel::BUILD_APP_IDENTIFIERS`），任一构建的智能体都读不到另一构建的数据库和记忆宫殿密钥；灰度桌面包用 `crates/desktop/tauri.gray.conf.json` 设置同一标识，桌面启动时核对包标识与编译标识一致，不一致即拒绝启动。两种构建可以同时运行。
+- 灰度桌面包不安装自动更新（编译期关闭更新公钥，覆盖配置不产出更新包），防止官方更新源把灰度包静默替换。在配置了发布签名环境的机器上同样成立：`clients/build-args.mjs` 识别灰度构建（`gray` 特性、`--all-features` 或灰度覆盖配置）时不加签名覆盖，并以 `createUpdaterArtifacts: false` 作为最后一个 `--config`；`clients/stage-release.mjs` 拒绝暂存灰度产品名的安装包。
+- 正式发布永远是官方网关，三处保证：`pnpm check` 规则 17（`scripts/check-gray.mjs`：透传链以外任何 Cargo.toml 不得提到 gray，`default` 不得含 gray，release.yml 及它以 `pnpm <script>` 运行的 package.json 脚本不得出现 gray 或 `--all-features`，`.cargo/config.toml` 不得提到 gray，灰度包标识与更新设置）；release.yml 不带任何 features；发布流程对真实 release 二进制运行 `scripts/smoke-server.mjs`，断言 `gatewayGray === false` 且网关为 `https://ai.noexp.net/v1`，并以 `scripts/smoke-client.mjs` 启动打包后的桌面，断言它为新配置写入的网关为 `https://ai.noexp.net/v1`。不用 `compile_error!(not(debug_assertions))`，以免灰度构建被迫开启 debug 断言、行为偏离 release。
 - 构建命令：`pnpm tauri:build:gray`、`pnpm server:build:gray`（灰度 server 产物放在 cargo 目标目录的 `gray/` 子目录，不覆盖官方产物）。
 
 保留不变：
-- 系统钥匙串只有一个条目 `ai.noexp.workspace` / `gateway_api_key`，不按构建新建条目。按网关源分槽的结构化文档由 STO-DOC-01 实现；在它合入之前，灰度构建读到的是同一条目里的官方 Key。
+- 系统钥匙串只有一个条目 `ai.noexp.workspace` / `gateway_api_key`，不按构建新建条目。按网关源分槽的结构化文档由 STO-DOC-01 实现；在它合入之前，这个条目里只有官方网关的 Key，灰度构建既不读也不写它，而是把自己的 Key 存在自己数据目录里的 0600 文件中，设置里按现有的 `keychainDegraded` 提示告知用户，并记 STO-010 日志。
 - 带凭据的请求不跟随重定向。
 - 配置字段不变：Key、传输方式、默认模型、默认推理强度。
 

@@ -10,6 +10,8 @@ import { requireUpdatePublicKey, signingOverlay } from "./signing.mjs";
 const [client, bundleDir, destination] = process.argv.slice(2);
 const config = new URL("../crates/desktop/tauri.conf.json", import.meta.url);
 const version = JSON.parse(readFileSync(config)).version;
+// ADR-016: a gray bundle must never be signed with the official update key or staged as a release.
+const grayProduct = JSON.parse(readFileSync(new URL("../crates/desktop/tauri.gray.conf.json", import.meta.url))).productName;
 const signing = signingOverlay(process.env);
 const pubkey = signing ? requireUpdatePublicKey(process.env) : undefined;
 const outputs = {
@@ -24,6 +26,7 @@ for (const [folder, suffix, update] of outputs[client]) {
   const dir = path.join(bundleDir, folder);
   const files = readdirSync(dir).filter(name => name.endsWith(suffix));
   if (files.length !== 1) throw new Error("Expected one " + suffix + " in " + dir);
+  if (files[0].startsWith(grayProduct)) throw new Error("Refusing to stage the gray build " + files[0] + ": releases are official builds only (ADR-016).");
   const file = path.resolve(dir, files[0]);
   if (signing && update) {
     if (!existsSync(file + ".sig")) {

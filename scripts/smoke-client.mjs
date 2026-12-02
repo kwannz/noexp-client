@@ -1,8 +1,10 @@
 // Exercise the packaged native desktop with the unified application’s isolated profile.
+import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdtemp, open, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 
 const release = path.resolve(process.argv[2]);
@@ -62,8 +64,17 @@ try {
       await delay(200, undefined, { signal });
     }
     await delay(1000, undefined, { signal });
+    // The running desktop seeds a fresh profile with the gateway compiled into it (ADR-016):
+    // a release is always the official build, never the gray one.
+    const sqlite = new DatabaseSync(db, { readOnly: true });
+    try {
+      const row = sqlite.prepare("SELECT gateway_base_url FROM global_config WHERE id = 1").get();
+      assert.equal(row?.gateway_base_url, "https://ai.noexp.net/v1", "the release desktop talks to the official gateway");
+    } finally {
+      sqlite.close();
+    }
   });
-  process.stdout.write("Native desktop opened its isolated SQLite database.\n");
+  process.stdout.write("Native desktop opened its isolated SQLite database with the official gateway.\n");
 } finally {
   await rm(data, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
