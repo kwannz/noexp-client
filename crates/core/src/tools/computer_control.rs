@@ -484,6 +484,11 @@ pub(crate) async fn action_target_window(
         return ref_owner_window(ctx, target_ref, app, window_id).await;
     }
     match action {
+        // Focusing changes which window receives the user's input, so it never defaults to
+        // whatever window is focused now; a title alone does not identify one window.
+        ComputerAction::FocusWindow { .. } if clean(app).is_none() && clean(window_id).is_none() => {
+            Err(unresolved("name the app or window_id of the window to focus"))
+        }
         // A named window is proven to receive the point by `prove_physical_receiver`.
         ComputerAction::MouseClick { x, y, .. } if clean(app).is_none() && clean(window_id).is_none() => {
             window_at_point(driver, *x, *y).await

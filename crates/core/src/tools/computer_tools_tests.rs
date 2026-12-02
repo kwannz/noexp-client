@@ -652,3 +652,24 @@ async fn headed_typing_is_refused_when_keyboard_focus_moved_to_another_window_du
     assert!(err.to_string().contains("Notes"), "{err}");
     assert_eq!(desk.delivered(), 0);
 }
+
+#[tokio::test]
+async fn focusing_a_window_without_naming_its_app_or_window_is_refused() {
+    let desk = Desk::two_apps();
+    let ctx = desk.ctx(PermissionMode::Collaborate, None);
+    for title in [None, Some("Calculator".to_string())] {
+        let focus = ComputerActionRequest {
+            action: ComputerAction::FocusWindow { app: None, window_id: None, title },
+            app: None,
+            ..click("x")
+        };
+        let refused = tokio::time::timeout(Duration::from_secs(5), execute_guarded_computer_action(&ctx, focus, None))
+            .await
+            .expect("refused without asking");
+        let err = refused.expect_err("no named window");
+        assert_eq!(err.code(), "CMP-045", "{err}");
+        assert!(err.to_string().contains("name the app or window_id"), "{err}");
+    }
+    assert!(desk.gate.list_pending().is_empty());
+    assert_eq!(desk.delivered(), 0);
+}
