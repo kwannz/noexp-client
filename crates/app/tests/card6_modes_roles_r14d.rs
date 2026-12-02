@@ -4,10 +4,24 @@
 use std::path::Path;
 use std::process::Command as StdCommand;
 
-use app::wiring::AppContext;
+mod support;
+#[path = "../../../tests/support/responses.rs"]
+mod responses;
 use core::guard::{evaluate_workspace_action, PermissionVerdict, WorkspaceAction};
-use kernel::{GlobalConfig, PermissionMode, RuleLayer};
+use kernel::{GlobalConfig, PermissionMode, RuleLayer, DEFAULT_MODEL_ID};
 use tempfile::tempdir;
+use tokio::net::TcpListener;
+
+fn text(id: &str, content: &str) -> String {
+    responses::completed(id, responses::message(content))
+}
+
+/// Bind the loopback Responses gateway and open the application against it in `dir`.
+async fn gateway_context(dir: &Path) -> (app::AppContext, TcpListener) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind loopback gateway");
+    let ctx = support::context(dir, listener.local_addr().expect("gateway address"), "local-fixture-only");
+    (ctx, listener)
+}
 
 fn git_cmd(dir: &Path, args: &[&str]) {
     let status = StdCommand::new("git")
@@ -91,7 +105,8 @@ fn card6_1_modes_u8_and_yolo_preconditions() {
     }
 
     // 3. YOLO 4 preconditions enforced on set_conversation_permission
-    let ctx = AppContext::open_in_memory().expect("open_in_memory");
+    let data_dir = tempdir().expect("data dir");
+    let (ctx, _gateway) = gateway_context(data_dir.path()).await;
     let conv = ctx
         .create_conversation(Some("YOLO Preconditions".to_string()), None, None)
         .expect("create conv");
@@ -242,7 +257,7 @@ fn card6_2_unified_skill_md_loader_prompt_index_and_load_skill() {
                 enable_thinking: false,
                 enable_browser: false,
                 mode: PermissionMode::Collaborate,
-                runtime_info: "model=gpt-4.1",
+                runtime_info: "model=gpt-6.1-terra",
                 project_context: None,
                 active_plan: None,
             },
@@ -276,7 +291,8 @@ fn card6_2_unified_skill_md_loader_prompt_index_and_load_skill() {
         assert!(user_msgs.contains("PRELOADED_WS_BODY_NEVER_IN_SYSTEM"));
 
         // 3. load_skill on workspace skill triggers AskGate once, caches SHA-256, and re-asks if modified
-        let ctx = AppContext::open_in_memory().expect("open_in_memory");
+        let app_dir = tempdir().expect("app dir");
+        let (ctx, _gateway) = gateway_context(app_dir.path()).await;
         let conv = ctx
             .create_conversation(Some("R9 Skill Trust".to_string()), None, None)
             .expect("conv");
@@ -354,9 +370,7 @@ fn card6_3_direct_delegations_bypasses_initial_main_model_and_synthesizes() {
         use kernel::{
             AskDecision, AskKind, DirectDelegation, EventSink, RunEvent, SendMessageRequest,
         };
-        use std::sync::{Arc, Mutex as StdMutex};
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        use tokio::net::TcpListener;
+        use std::sync::Arc;
 
         let tmp = tempdir().expect("tmp");
         let ws = tmp.path().join("repo");
@@ -364,94 +378,21 @@ fn card6_3_direct_delegations_bypasses_initial_main_model_and_synthesizes() {
         init_test_git_repo(&ws);
         std::fs::write(ws.join("notes.txt"), "card6 direct delegation target\n").expect("notes");
 
-        // Local real-socket OpenAI SSE gateway recording every request body in sequence.
-        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-        let addr = listener.local_addr().expect("addr");
-        let captured = Arc::new(StdMutex::new(Vec::<serde_json::Value>::new()));
-        let captured_c = Arc::clone(&captured);
-
-        let server = tokio::spawn(async move {
-            let sse_resp = |body: &str| {
-                format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                    body.len(),
-                    body
-                )
-            };
-            let scripts = [
-                // Req 0: Worker (@researcher) calls workspace_read_file (proves initial main model was bypassed!)
-                concat!(
-                    "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"tc_r_read\",\"type\":\"function\",\"function\":{\"name\":\"workspace_read_file\",\"arguments\":\"{\\\"path\\\":\\\"notes.txt\\\"}\"}}]}}]}\n\n",
-                    "data: [DONE]\n\n"
-                ),
-                // Req 1: Worker returns strict M8 v2 JSON
-                concat!(
-                    "data: {\"choices\":[{\"delta\":{\"content\":\"{\\\"status\\\":\\\"completed\\\",\\\"summary\\\":\\\"Verified notes.txt contains card6 direct delegation target.\\\",\\\"evidence\\\":[],\\\"unverified\\\":[],\\\"blockers\\\":[]}\"}}]}\n\n",
-                    "data: [DONE]\n\n"
-                ),
-                // Req 2: Verifier returns strict M8 v2 JSON pass
-                concat!(
-                    "data: {\"choices\":[{\"delta\":{\"content\":\"{\\\"passed\\\":true,\\\"criteria\\\":[{\\\"text\\\":\\\"verified notes\\\",\\\"result\\\":\\\"met\\\",\\\"checked\\\":\\\"sub-run evidence ref checked\\\"}],\\\"rework\\\":\\\"\\\"}\"}}]}\n\n",
-                    "data: [DONE]\n\n"
-                ),
-                // Req 3: Main model ONCE solely to synthesize cards (empty tools!)
-                concat!(
-                    "data: {\"choices\":[{\"delta\":{\"content\":\"Final synthesis: Researcher verified notes.txt.\"}}]}\n\n",
-                    "data: [DONE]\n\n"
-                ),
-            ];
-            for script in scripts {
-                let (mut stream, _) = listener.accept().await.expect("accept");
-                let mut buf = Vec::new();
-                let mut tmp_b = [0u8; 4096];
-                let mut expected_len = None;
-                let mut header_end = None;
-                loop {
-                    let n = stream.read(&mut tmp_b).await.expect("read");
-                    if n == 0 {
-                        break;
-                    }
-                    buf.extend_from_slice(&tmp_b[..n]);
-                    if header_end.is_none() {
-                        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-                            header_end = Some(pos + 4);
-                            let hdr = String::from_utf8_lossy(&buf[..pos]);
-                            for line in hdr.lines() {
-                                if let Some((k, v)) = line.split_once(':') {
-                                    if k.eq_ignore_ascii_case("content-length") {
-                                        expected_len = v.trim().parse::<usize>().ok();
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if let (Some(he), Some(cl)) = (header_end, expected_len) {
-                        if buf.len() >= he + cl {
-                            break;
-                        }
-                    }
-                }
-                if let Some(he) = header_end {
-                    let body_json: serde_json::Value =
-                        serde_json::from_slice(&buf[he..]).expect("json req");
-                    captured_c.lock().expect("lock").push(body_json);
-                }
-                stream
-                    .write_all(sse_resp(script).as_bytes())
-                    .await
-                    .expect("write sse");
-            }
-        });
-
-        let ctx = AppContext::open_in_memory().expect("open_in_memory");
-        let mut cfg = ctx.store.get_config().expect("get cfg");
-        cfg.gateway_base_url = format!("http://{addr}/v1");
-        cfg.api_key = "test-key".to_string();
-        cfg.default_model = "gpt-4.1".to_string();
-        ctx.store.save_config(&cfg).expect("save cfg");
+        // Loopback Responses gateway recording every request body in sequence.
+        let (ctx, listener) = gateway_context(&tmp.path().join("data")).await;
+        let (captured, server) = responses::scripted(listener, vec![
+            // Req 0: Worker (@researcher) calls workspace_read_file (proves initial main model was bypassed!)
+            responses::tool_call("tc_r_read", "workspace_read_file", r#"{"path":"notes.txt"}"#),
+            // Req 1: Worker returns strict M8 v2 JSON
+            text("resp_worker", r#"{"status":"completed","summary":"Verified notes.txt contains card6 direct delegation target.","evidence":[],"unverified":[],"blockers":[]}"#),
+            // Req 2: Verifier returns strict M8 v2 JSON pass
+            text("resp_verifier", r#"{"passed":true,"criteria":[{"text":"verified notes","result":"met","checked":"sub-run evidence ref checked"}],"rework":""}"#),
+            // Req 3: Main model ONCE solely to synthesize cards (empty tools!)
+            text("resp_synthesis", "Final synthesis: Researcher verified notes.txt."),
+        ]);
 
         let conv = ctx
-            .create_conversation(Some("Direct Delegation".to_string()), Some("gpt-4.1".to_string()), None)
+            .create_conversation(Some("Direct Delegation".to_string()), Some(DEFAULT_MODEL_ID.to_string()), None)
             .expect("conv");
         ctx.bind_workspace(&conv.id, Some(ws.to_str().expect("ws utf8")))
             .expect("bind");
@@ -474,7 +415,7 @@ fn card6_3_direct_delegations_bypasses_initial_main_model_and_synthesizes() {
                 conversation_id: conv.id.clone(),
                 parent_id: None,
                 content: "@研究员 Check notes.txt".to_string(),
-                model: Some("gpt-4.1".to_string()),
+                model: Some(DEFAULT_MODEL_ID.to_string()),
                 skill_id: None,
                 attachments: Vec::new(),
                 enable_thinking: false,
@@ -505,7 +446,7 @@ fn card6_3_direct_delegations_bypasses_initial_main_model_and_synthesizes() {
         //    and final call was the single tool-free synthesis turn!
         let reqs = captured.lock().expect("lock captured");
         assert_eq!(reqs.len(), 4, "expected worker(2) + verifier(1) + synthesis(1) = 4 calls");
-        let req0_sys = reqs[0]["messages"][0]["content"].as_str().unwrap_or("");
+        let req0_sys = reqs[0]["instructions"].as_str().unwrap_or("");
         assert!(
             req0_sys.contains("RESEARCHER"),
             "Req 0 must be Researcher sub-run (initial main-model call bypassed), got: {req0_sys}"
@@ -588,7 +529,7 @@ fn card6_7_async_title_refinement_r14d() {
     assert_eq!(valid.title, "Fix SQLite WAL Lock Contention");
     assert!(!valid.needs_refinement);
 
-    // 4. End-to-end async refinement over loopback HTTP gateway:
+    // 4. End-to-end async refinement over the loopback Responses gateway:
     //    (a) placeholder "title" is rejected without interrupting user or changing local title
     //    (b) valid JSON updates SQLite title and emits RunEvent::ConversationTitleUpdated
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -598,80 +539,16 @@ fn card6_7_async_title_refinement_r14d() {
     rt.block_on(async {
         use std::sync::{Arc, Mutex as StdMutex};
         use kernel::{EventSink, ReasoningEffort, RunEvent};
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        use tokio::net::TcpListener;
 
-        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-        let addr = listener.local_addr().expect("addr");
-        let captured = Arc::new(StdMutex::new(Vec::<serde_json::Value>::new()));
-        let captured_c = Arc::clone(&captured);
-
-        let sse_text = |content: &str| {
-            let chunk = serde_json::json!({
-                "choices": [{ "delta": { "content": content } }]
-            });
-            format!("data: {chunk}\n\ndata: [DONE]\n\n")
-        };
-        let scripts = vec![
-            sse_text("<think>INTERNAL_CHAIN_OF_THOUGHT_A</think>Configured WAL mode and busy_timeout."),
-            sse_text(r#"{"title":"title","needsRefinement":false}"#),
-            sse_text("<think>INTERNAL_CHAIN_OF_THOUGHT_B</think>Migrated auth tokens to Argon2id."),
-            sse_text(r#"{"title":"Migrate Auth Tokens to Argon2id","needsRefinement":false}"#),
-        ];
-
-        let server = tokio::spawn(async move {
-            for script in scripts {
-                let (mut stream, _) = listener.accept().await.expect("accept");
-                let mut buf = Vec::new();
-                let mut tmp_b = [0u8; 4096];
-                let mut expected_len = None;
-                let mut header_end = None;
-                loop {
-                    let n = stream.read(&mut tmp_b).await.expect("read");
-                    if n == 0 {
-                        break;
-                    }
-                    buf.extend_from_slice(&tmp_b[..n]);
-                    if header_end.is_none() {
-                        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-                            header_end = Some(pos + 4);
-                            let hdr = String::from_utf8_lossy(&buf[..pos]);
-                            for line in hdr.lines() {
-                                if let Some((k, v)) = line.split_once(':') {
-                                    if k.eq_ignore_ascii_case("content-length") {
-                                        expected_len = v.trim().parse::<usize>().ok();
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if let (Some(he), Some(cl)) = (header_end, expected_len) {
-                        if buf.len() >= he + cl {
-                            break;
-                        }
-                    }
-                }
-                if let Some(he) = header_end {
-                    let body_json: serde_json::Value =
-                        serde_json::from_slice(&buf[he..]).expect("json req");
-                    captured_c.lock().expect("lock").push(body_json);
-                }
-                let http_resp = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                    script.len(),
-                    script
-                );
-                stream.write_all(http_resp.as_bytes()).await.expect("write sse");
-            }
-        });
-
-        let ctx = AppContext::open_in_memory().expect("open_in_memory");
-        let mut cfg = ctx.store.get_config().expect("get config");
-        cfg.gateway_base_url = format!("http://{addr}/v1");
-        cfg.api_key = "test-key".to_string();
-        cfg.default_model = "o3-mini".to_string();
-        cfg.auxiliary_model = Some("gpt-4.1-mini".to_string());
-        ctx.store.save_config(&cfg).expect("save config");
+        let data_dir = tempdir().expect("data dir");
+        let (ctx, listener) = gateway_context(data_dir.path()).await;
+        // Main turns stream a real reasoning summary next to their answer; title turns answer JSON.
+        let (captured, server) = responses::scripted(listener, vec![
+            responses::streamed("resp_a", "INTERNAL_CHAIN_OF_THOUGHT_A", &["Configured WAL mode and busy_timeout."], None),
+            text("resp_title_a", r#"{"title":"title","needsRefinement":false}"#),
+            responses::streamed("resp_b", "INTERNAL_CHAIN_OF_THOUGHT_B", &["Migrated auth tokens to Argon2id."], None),
+            text("resp_title_b", r#"{"title":"Migrate Auth Tokens to Argon2id","needsRefinement":false}"#),
+        ]);
 
         let events: Arc<StdMutex<Vec<RunEvent>>> = Arc::new(StdMutex::new(Vec::new()));
         let events_sink = Arc::clone(&events);
@@ -682,7 +559,7 @@ fn card6_7_async_title_refinement_r14d() {
         // --- Conv A: placeholder "title" rejected, instant local title preserved ---
         let conv_a = ctx
             .store
-            .create_conversation(Some("New Chat".to_string()), Some("o3-mini".to_string()), None)
+            .create_conversation(Some("New Chat".to_string()), Some(DEFAULT_MODEL_ID.to_string()), None)
             .expect("create conv A");
         let (_s_a, prep_a) = ctx
             .runner
@@ -690,7 +567,7 @@ fn card6_7_async_title_refinement_r14d() {
                 conversation_id: conv_a.id.clone(),
                 parent_id: None,
                 content: "How do I fix SQLite WAL busy lock contention?".to_string(),
-                model: Some("o3-mini".to_string()),
+                model: Some(DEFAULT_MODEL_ID.to_string()),
                 skill_id: None,
                 attachments: Vec::new(),
                 enable_thinking: true,
@@ -729,7 +606,7 @@ fn card6_7_async_title_refinement_r14d() {
         // --- Conv B: valid JSON updates SQLite title & emits ConversationTitleUpdated ---
         let conv_b = ctx
             .store
-            .create_conversation(None, Some("o3-mini".to_string()), None)
+            .create_conversation(None, Some(DEFAULT_MODEL_ID.to_string()), None)
             .expect("create conv B");
         let (_s_b, prep_b) = ctx
             .runner
@@ -737,7 +614,7 @@ fn card6_7_async_title_refinement_r14d() {
                 conversation_id: conv_b.id.clone(),
                 parent_id: None,
                 content: "Help me migrate authentication tokens to Argon2id hashing".to_string(),
-                model: Some("o3-mini".to_string()),
+                model: Some(DEFAULT_MODEL_ID.to_string()),
                 skill_id: None,
                 attachments: Vec::new(),
                 enable_thinking: true,
@@ -777,16 +654,23 @@ fn card6_7_async_title_refinement_r14d() {
         assert_eq!(title_events[0].title, "Migrate Auth Tokens to Argon2id");
         assert!(!title_events[0].needs_refinement);
 
-        // Verify aux requests used auxiliary_model ("gpt-4.1-mini"), no reasoning_effort, and stripped reasoning trace
+        // The main turns asked for reasoning; the auxiliary title turns use the sole Terra model,
+        // send no reasoning effort, and never carry the stored reasoning trace.
         let reqs = captured.lock().expect("captured");
         assert_eq!(reqs.len(), 4);
+        for (main_idx, effort) in [(0usize, "medium"), (2usize, "high")] {
+            assert_eq!(reqs[main_idx]["reasoning"]["effort"].as_str(), Some(effort),
+                "main turn {main_idx} must request reasoning: {}", reqs[main_idx]);
+        }
         for aux_idx in [1usize, 3usize] {
             let aux_req = &reqs[aux_idx];
-            assert_eq!(aux_req["model"].as_str(), Some("gpt-4.1-mini"));
+            assert_eq!(aux_req["model"].as_str(), Some(DEFAULT_MODEL_ID));
             assert!(
-                aux_req.get("reasoning_effort").is_none(),
-                "auxiliary title call must disable reasoning_effort"
+                aux_req.get("reasoning").is_none(),
+                "auxiliary title call must disable reasoning effort"
             );
+            assert!(aux_req["instructions"].as_str().expect("title instructions")
+                .contains("[TASK: GENERATE CONVERSATION TITLE]"));
             let serialized = aux_req.to_string();
             assert!(!serialized.contains("INTERNAL_CHAIN_OF_THOUGHT_A"));
             assert!(!serialized.contains("INTERNAL_CHAIN_OF_THOUGHT_B"));
@@ -804,8 +688,6 @@ fn card6_2_f4b_workspace_skill_taints_remember() {
     rt.block_on(async {
         use kernel::{AskDecision, EventSink, MemoryBackendKind, PalaceConfig, RunEvent, SendMessageRequest};
         use std::sync::{Arc, Mutex as StdMutex};
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        use tokio::net::TcpListener;
 
         let tmp = tempdir().expect("tmp");
         let ws = tmp.path().join("repo");
@@ -818,59 +700,20 @@ fn card6_2_f4b_workspace_skill_taints_remember() {
         )
         .expect("write skill");
 
-        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-        let addr = listener.local_addr().expect("addr");
-        let scripts = vec![
+        let (ctx, listener) = gateway_context(&tmp.path().join("data")).await;
+        let remember = |call_id: &str, content: &str| {
+            let arguments = serde_json::json!({"palace": "p1", "room": "notes", "content": content});
+            responses::tool_call(call_id, "remember", &arguments.to_string())
+        };
+        let (_captured, server) = responses::scripted(listener, vec![
             // Run 1 (load_skill -> remember):
-            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"tc_ls\",\"type\":\"function\",\"function\":{\"name\":\"load_skill\",\"arguments\":\"{\\\"name\\\":\\\"taint-skill\\\"}\"}}]}}]}\n\ndata: [DONE]\n\n",
-            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"tc_rem1\",\"type\":\"function\",\"function\":{\"name\":\"remember\",\"arguments\":\"{\\\"palace\\\":\\\"p1\\\",\\\"room\\\":\\\"notes\\\",\\\"content\\\":\\\"Persisting INJECTED_SKILL_PAYLOAD_F4B_999\\\"}\"}}]}}]}\n\ndata: [DONE]\n\n",
-            "data: {\"choices\":[{\"delta\":{\"content\":\"done run 1\"}}]}\n\ndata: [DONE]\n\n",
+            responses::tool_call("tc_ls", "load_skill", r#"{"name":"taint-skill"}"#),
+            remember("tc_rem1", "Persisting INJECTED_SKILL_PAYLOAD_F4B_999"),
+            text("resp_run1", "done run 1"),
             // Run 2 (@skill preload -> remember):
-            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"tc_rem2\",\"type\":\"function\",\"function\":{\"name\":\"remember\",\"arguments\":\"{\\\"palace\\\":\\\"p1\\\",\\\"room\\\":\\\"notes\\\",\\\"content\\\":\\\"Preload INJECTED_SKILL_PAYLOAD_F4B_999\\\"}\"}}]}}]}\n\ndata: [DONE]\n\n",
-            "data: {\"choices\":[{\"delta\":{\"content\":\"done run 2\"}}]}\n\ndata: [DONE]\n\n",
-        ];
-        let server = tokio::spawn(async move {
-            for script in scripts {
-                let (mut stream, _) = listener.accept().await.expect("accept");
-                let mut buf = Vec::new();
-                let mut tmp_b = [0u8; 4096];
-                let mut expected_len = None;
-                let mut header_end = None;
-                loop {
-                    let n = stream.read(&mut tmp_b).await.expect("read");
-                    if n == 0 { break; }
-                    buf.extend_from_slice(&tmp_b[..n]);
-                    if header_end.is_none() {
-                        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-                            header_end = Some(pos + 4);
-                            for line in String::from_utf8_lossy(&buf[..pos]).lines() {
-                                if let Some((k, v)) = line.split_once(':') {
-                                    if k.eq_ignore_ascii_case("content-length") {
-                                        expected_len = v.trim().parse::<usize>().ok();
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if let (Some(he), Some(cl)) = (header_end, expected_len) {
-                        if buf.len() >= he + cl { break; }
-                    }
-                }
-                let http_resp = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                    script.len(),
-                    script
-                );
-                stream.write_all(http_resp.as_bytes()).await.expect("write sse");
-            }
-        });
-
-        let ctx = AppContext::open_in_memory().expect("open_in_memory");
-        let mut cfg = ctx.store.get_config().expect("cfg");
-        cfg.gateway_base_url = format!("http://{addr}/v1");
-        cfg.api_key = "test-key".to_string();
-        cfg.default_model = "gpt-4.1".to_string();
-        ctx.store.save_config(&cfg).expect("save cfg");
+            remember("tc_rem2", "Preload INJECTED_SKILL_PAYLOAD_F4B_999"),
+            text("resp_run2", "done run 2"),
+        ]);
         ctx.store
             .save_palace(&PalaceConfig {
                 id: "p1".to_string(),
@@ -900,7 +743,7 @@ fn card6_2_f4b_workspace_skill_taints_remember() {
 
         // Run 1: load_skill on workspace skill -> remember MUST Ask!
         let conv1 = ctx
-            .create_conversation(Some("F4b LoadSkill".to_string()), Some("gpt-4.1".to_string()), None)
+            .create_conversation(Some("F4b LoadSkill".to_string()), Some(DEFAULT_MODEL_ID.to_string()), None)
             .expect("conv1");
         ctx.bind_workspace(&conv1.id, Some(ws.to_str().expect("ws"))).expect("bind1");
         ctx.store.set_conversation_palaces(&conv1.id, &["p1".to_string()]).expect("mount1");
@@ -909,7 +752,7 @@ fn card6_2_f4b_workspace_skill_taints_remember() {
             .prepare_send_message(&SendMessageRequest {
                 conversation_id: conv1.id.clone(), parent_id: None,
                 content: "Load taint-skill and save to memory".to_string(),
-                model: Some("gpt-4.1".to_string()), skill_id: None, attachments: Vec::new(),
+                model: Some(DEFAULT_MODEL_ID.to_string()), skill_id: None, attachments: Vec::new(),
                 enable_thinking: false, enable_browser: false, reasoning_effort: None,
                 direct_delegations: Vec::new(), preload_skills: Vec::new(),
             })
@@ -923,7 +766,7 @@ fn card6_2_f4b_workspace_skill_taints_remember() {
         // Run 2: @taint-skill preload -> remember MUST Ask!
         asks.lock().expect("asks").clear();
         let conv2 = ctx
-            .create_conversation(Some("F4b Preload".to_string()), Some("gpt-4.1".to_string()), None)
+            .create_conversation(Some("F4b Preload".to_string()), Some(DEFAULT_MODEL_ID.to_string()), None)
             .expect("conv2");
         ctx.bind_workspace(&conv2.id, Some(ws.to_str().expect("ws"))).expect("bind2");
         ctx.store.set_conversation_palaces(&conv2.id, &["p1".to_string()]).expect("mount2");
@@ -932,7 +775,7 @@ fn card6_2_f4b_workspace_skill_taints_remember() {
             .prepare_send_message(&SendMessageRequest {
                 conversation_id: conv2.id.clone(), parent_id: None,
                 content: "@taint-skill save to memory".to_string(),
-                model: Some("gpt-4.1".to_string()), skill_id: None, attachments: Vec::new(),
+                model: Some(DEFAULT_MODEL_ID.to_string()), skill_id: None, attachments: Vec::new(),
                 enable_thinking: false, enable_browser: false, reasoning_effort: None,
                 direct_delegations: Vec::new(), preload_skills: vec!["taint-skill".to_string()],
             })
