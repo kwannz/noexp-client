@@ -783,13 +783,18 @@ pub(crate) fn run_blocking(
     for reader in &readers {
         wait_finished(reader, drain_until);
     }
-    if let Some(thread) = &stdin_thread {
-        wait_finished(thread, drain_until);
-    }
-    if let Some(thread) = stdin_thread.filter(std::thread::JoinHandle::is_finished) {
-        let written = thread
-            .join()
-            .unwrap_or_else(|_| Err(std::io::Error::other("stdin writer panicked")));
+    if let Some(thread) = stdin_thread {
+        wait_finished(&thread, drain_until);
+        // A writer still blocked (a background process holds the read end without reading)
+        // cannot be joined without hanging; it is reported like the async path, and the
+        // thread ends once that process closes the pipe.
+        let written = if thread.is_finished() {
+            thread
+                .join()
+                .unwrap_or_else(|_| Err(std::io::Error::other("stdin writer panicked")))
+        } else {
+            Err(std::io::Error::other("stdin still blocked after exit"))
+        };
         stdin_write_outcome(&program, status, written)?;
     }
     Ok(ProcessOutput {

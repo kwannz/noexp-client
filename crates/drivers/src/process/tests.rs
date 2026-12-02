@@ -195,3 +195,24 @@ fn a_successful_child_that_stops_reading_stdin_is_not_a_failure_blocking() {
     assert!(out.status.success());
     assert_eq!(out.stdout, b"done");
 }
+
+#[test]
+fn a_stdin_writer_still_blocked_after_exit_is_reported_not_dropped() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let pid_file = dir.path().join("pid");
+    // The child exits 0 at once, but a background process keeps the stdin read end open
+    // without reading, so the 1 MiB write stays blocked past the drain grace.
+    let spec = ProcessSpec::new("/bin/sh")
+        .arg("-c")
+        .arg("sleep 5 <&0 >/dev/null 2>&1 & echo $! > \"$1\"; exit 0")
+        .arg("sh")
+        .arg(&pid_file)
+        .stdin_bytes(vec![b'x'; UNREAD_STDIN_BYTES]);
+    let result = run_blocking(spec, Some(Duration::from_secs(10)));
+    let holder = read_pid(&pid_file);
+    let cleanup = rustix::process::kill_process(pid(holder), rustix::process::Signal::KILL);
+    let err = result.expect_err("a blocked stdin write is reported");
+    assert_eq!(err.code(), "PRC-004", "{err}");
+    assert!(err.to_string().contains("writing stdin"), "{err}");
+    cleanup.expect("stop the process holding stdin");
+}
