@@ -151,7 +151,7 @@ test("[A-01][A-08] HTTP shell issues a session without a code and reads the NOEX
 
     const palace = await client.sendCommand({ cmd: "save_palace", args: { palace: {
       id: "transport", name: "Transport", backend: "embedded_sqlite",
-      embeddingDim: 1536, chunkSize: 500, chunkOverlap: 50, keywordOnly: true,
+      chunkSize: 500, chunkOverlap: 50,
     } } });
     const opened = once(events, "stream-open", { signal: AbortSignal.timeout(10000) });
     unlisten = await client.listen("memory:remembered", (payload) => events.emit("entry", payload));

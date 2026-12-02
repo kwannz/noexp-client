@@ -452,11 +452,8 @@ fn sub_run_project_context_remember_overlap_routes_through_ask_gate() {
             external_url: None,
             external_api_key: None,
             has_external_api_key: false,
-            embedding_model: String::new(),
-            embedding_dim: 1536,
             chunk_size: 800,
             chunk_overlap: 120,
-            keyword_only: true,
             updated_at: String::new(),
         })
         .expect("save palace");

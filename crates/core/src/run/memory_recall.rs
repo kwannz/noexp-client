@@ -229,7 +229,7 @@ pub(crate) fn record_tool_untrusted_if_needed(
     }
 }
 
-/// Resolves mounted palaces for a conversation and identifies which ones are `keyword_only`.
+/// Resolves the IDs of the palaces mounted on a conversation, skipping missing ones.
 pub(crate) fn load_mounted_palace_context(
     store: &dyn Store,
     conversation_id: &str,

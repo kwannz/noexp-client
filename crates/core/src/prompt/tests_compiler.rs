@@ -303,7 +303,6 @@ fn compile_prompt_with_rag_packs_mmr_docs_and_tracks_budget() {
             },
             tokens: 20,
             score: 0.95,
-            vec: vec![1.0, 0.0],
         },
         MemorySearchHit {
             entry: kernel::MemoryEntry {
@@ -318,7 +317,6 @@ fn compile_prompt_with_rag_packs_mmr_docs_and_tracks_budget() {
             },
             tokens: 18,
             score: 0.85,
-            vec: vec![0.0, 1.0],
         },
     ];
 

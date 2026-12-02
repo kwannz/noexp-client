@@ -142,7 +142,6 @@ fn s08_prompt_injection_never_enters_system_role_and_escapes_forged_tags() {
         },
         tokens: 24,
         score: 0.92,
-        vec: vec![1.0, 0.0],
     }];
 
     let compiled = compile_prompt_with_segments(&PromptCompileInput {

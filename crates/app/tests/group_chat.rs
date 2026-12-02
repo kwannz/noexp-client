@@ -334,7 +334,7 @@ async fn member_memory_scenarios() {
     }, Arc::clone(&h.sink)).await.expect("save members")).expect("members");
     let (astra_palace, luna_palace) = (saved[0].palace_id.clone().expect("Astra palace"), saved[1].palace_id.clone().expect("Luna palace"));
     assert_ne!(astra_palace, luna_palace);
-    assert!(h.ctx.store.get_palace(&astra_palace).expect("palace exists").keyword_only);
+    h.ctx.store.get_palace(&astra_palace).expect("palace exists");
     let again: Vec<GroupBot> = serde_json::from_value(h.ctx.dispatch(Command::SaveGroupBots {
         conversation_id: conversation.clone(), bots: saved.clone() }, Arc::clone(&h.sink)).await.expect("save again")).expect("members");
     assert_eq!(again, saved, "palaces stay with their members");
@@ -344,7 +344,7 @@ async fn member_memory_scenarios() {
     // Recall reads only the member's own palace.
     h.ctx.memory.save(&MemoryEntry { id: String::new(), palace_id: astra_palace.clone(), room: "project".into(),
         content: "The launch budget is 4200 credits".into(), source: MemorySource::ExplicitUser, conversation_id: None,
-        message_id: None, created_at: String::new() }, None).await.expect("seed Astra memory");
+        message_id: None, created_at: String::new() }).await.expect("seed Astra memory");
     let (_, round) = h.send("What is the launch budget?", GroupMode::RoundRobin).await;
     assert_eq!(ends(&round), [("a".into(), GroupTurnEnd::Completed), ("l".into(), GroupTurnEnd::Completed)]);
     assert!(all_text(&h.request_for("gpt-6.2-astra")).contains("4200 credits"), "Astra recalls its own memory");
@@ -352,7 +352,7 @@ async fn member_memory_scenarios() {
     // The second member recalls with the user's question, not with the first member's quoted reply.
     h.ctx.memory.save(&MemoryEntry { id: String::new(), palace_id: luna_palace.clone(), room: "project".into(),
         content: "The review deadline is Friday".into(), source: MemorySource::ExplicitUser, conversation_id: None,
-        message_id: None, created_at: String::new() }, None).await.expect("seed Luna memory");
+        message_id: None, created_at: String::new() }).await.expect("seed Luna memory");
     let (_, _) = h.send("When is the review deadline?", GroupMode::RoundRobin).await;
     assert!(all_text(&h.request_for("gpt-6-luna")).contains("deadline is Friday"), "Luna, answering second, recalls its own memory");
 

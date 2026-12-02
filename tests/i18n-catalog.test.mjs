@@ -14,7 +14,9 @@ test.after(async () => {
 
 // tests/data/i18n-catalog-snapshot.json was written by running createTranslator over every
 // key of the catalogs as they were before HOTSPOT-I18N-01 split them by namespace
-// (src/core/i18n/en.ts, zh-CN.ts, zh-TW.ts and locales/*.ts at 00065ef0).
+// (src/core/i18n/en.ts, zh-CN.ts, zh-TW.ts and locales/*.ts at 00065ef0). Keys deleted since
+// are removed from the snapshot in the same commit (EMBED-DEL-01: memory.embeddingModel,
+// memory.embeddingDim, memory.keywordOnly).
 test("[HOTSPOT-I18N-01] the split catalog keeps every key and every text the translator produced before the split", async () => {
   const snapshot = JSON.parse(
     await readFile(path.resolve("tests/data/i18n-catalog-snapshot.json"), "utf8"),
@@ -27,7 +29,7 @@ test("[HOTSPOT-I18N-01] the split catalog keeps every key and every text the tra
   ]);
 
   const expectedKeys = Object.keys(snapshot.en).sort();
-  assert.equal(expectedKeys.length, 1544);
+  assert.equal(expectedKeys.length, 1541);
   for (const [locale, dict] of [["en", en], ["zh-CN", zhCN], ["zh-TW", zhTW]]) {
     assert.deepEqual(Object.keys(dict).sort(), expectedKeys, `${locale} key set`);
     assert.deepEqual(Object.keys(snapshot[locale]).sort(), expectedKeys);

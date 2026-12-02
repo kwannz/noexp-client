@@ -52,11 +52,7 @@ impl RoutedMemoryStore {
                 })?
                 .to_string();
             let api_key = secrets_for_resolve.get_api_key(palace_id)?;
-            Ok(QdrantPalaceEndpoint {
-                base_url,
-                api_key,
-                embedding_dim: cfg.embedding_dim.max(1),
-            })
+            Ok(QdrantPalaceEndpoint { base_url, api_key })
         });
 
         let store_for_list = Arc::clone(&store);
@@ -183,7 +179,7 @@ impl RoutedMemoryStore {
             message_id,
             created_at: Utc::now().to_rfc3339(),
         };
-        let saved = self.save(&entry, None).await?;
+        let saved = self.save(&entry).await?;
         sink.emit(RunEvent::MemoryRemembered(MemoryRememberedPayload {
             conversation_id: saved.conversation_id.clone().unwrap_or_else(String::new),
             entry: saved.clone(),
@@ -233,31 +229,28 @@ use std::future::Future;
 use std::pin::Pin;
 
 impl MemoryStore for RoutedMemoryStore {
-    fn save<'life0, 'life1, 'life2, 'async_trait>(
+    fn save<'life0, 'life1, 'async_trait>(
         &'life0 self,
         entry: &'life1 MemoryEntry,
-        embedding: Option<&'life2 [f32]>,
     ) -> Pin<Box<dyn Future<Output = AppResult<MemoryEntry>> + Send + 'async_trait>>
     where
         'life0: 'async_trait,
         'life1: 'async_trait,
-        'life2: 'async_trait,
         Self: 'async_trait,
     {
         Box::pin(async move {
             match self.backend_for(&entry.palace_id)? {
-                MemoryBackendKind::EmbeddedSqlite => self.embedded.save(entry, embedding).await,
-                MemoryBackendKind::Qdrant => self.qdrant.save(entry, embedding).await,
+                MemoryBackendKind::EmbeddedSqlite => self.embedded.save(entry).await,
+                MemoryBackendKind::Qdrant => self.qdrant.save(entry).await,
             }
         })
     }
 
-    fn search<'life0, 'life1, 'life2, 'life3, 'life4, 'async_trait>(
+    fn search<'life0, 'life1, 'life2, 'life3, 'async_trait>(
         &'life0 self,
         palace_id: &'life1 str,
         query: &'life2 str,
-        query_vec: Option<&'life3 [f32]>,
-        room: Option<&'life4 str>,
+        room: Option<&'life3 str>,
         limit: usize,
     ) -> Pin<Box<dyn Future<Output = AppResult<Vec<MemorySearchHit>>> + Send + 'async_trait>>
     where
@@ -265,19 +258,18 @@ impl MemoryStore for RoutedMemoryStore {
         'life1: 'async_trait,
         'life2: 'async_trait,
         'life3: 'async_trait,
-        'life4: 'async_trait,
         Self: 'async_trait,
     {
         Box::pin(async move {
             match self.backend_for(palace_id)? {
                 MemoryBackendKind::EmbeddedSqlite => {
                     self.embedded
-                        .search(palace_id, query, query_vec, room, limit)
+                        .search(palace_id, query, room, limit)
                         .await
                 }
                 MemoryBackendKind::Qdrant => {
                     self.qdrant
-                        .search(palace_id, query, query_vec, room, limit)
+                        .search(palace_id, query, room, limit)
                         .await
                 }
             }

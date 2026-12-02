@@ -13,10 +13,8 @@ export function createEmptyPalaceDraft(): PalaceConfig {
     externalUrl: null,
     externalApiKey: "",
     hasExternalApiKey: false,
-    embeddingDim: 1536,
     chunkSize: 512,
     chunkOverlap: 64,
-    keywordOnly: true,
     updatedAt: "",
   };
 }
@@ -41,9 +39,6 @@ export function validatePalaceDraft(draft: PalaceConfig): string | null {
     } catch {
       return "Qdrant URL is not a valid URL.";
     }
-  }
-  if (!Number.isFinite(draft.embeddingDim) || draft.embeddingDim < 1) {
-    return "Vector dimension must be a positive integer.";
   }
   if (!Number.isFinite(draft.chunkSize) || draft.chunkSize < 64) {
     return "Chunk size must be at least 64 characters.";

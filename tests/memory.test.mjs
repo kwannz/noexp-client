@@ -104,11 +104,8 @@ test("[6.6] useMemoryStore tracks per-conversation mounted palaces with index-0 
       name: "Palace A",
       backend: "embedded_sqlite",
       externalUrl: null,
-      embeddingModel: "text-embedding-3-small",
-      embeddingDim: 1536,
       chunkSize: 512,
       chunkOverlap: 64,
-      keywordOnly: true,
       updatedAt: "2026-12-01T00:00:00Z",
     },
     {
@@ -116,11 +113,8 @@ test("[6.6] useMemoryStore tracks per-conversation mounted palaces with index-0 
       name: "Palace B",
       backend: "qdrant",
       externalUrl: "http://127.0.0.1:6333",
-      embeddingModel: "text-embedding-3-small",
-      embeddingDim: 1536,
       chunkSize: 512,
       chunkOverlap: 64,
-      keywordOnly: false,
       updatedAt: "2026-12-01T00:00:00Z",
     },
   ]);

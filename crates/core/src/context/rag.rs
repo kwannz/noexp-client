@@ -29,9 +29,6 @@ pub fn rrf_fuse(lists: &[Vec<MemorySearchHit>], k: f32, limit: usize) -> Vec<Mem
                 .entry(doc.entry.id.clone())
                 .and_modify(|(existing, total)| {
                     *total += contribution;
-                    if existing.vec.is_empty() && !doc.vec.is_empty() {
-                        existing.vec = doc.vec.clone();
-                    }
                     if existing.tokens == 0 && doc.tokens > 0 {
                         existing.tokens = doc.tokens;
                     }
@@ -58,8 +55,8 @@ pub fn rrf_fuse(lists: &[Vec<MemorySearchHit>], k: f32, limit: usize) -> Vec<Mem
 }
 
 /// Maximal Marginal Relevance (MMR) selection under a strict token budget.
-/// Balances relevance (`lambda`) against redundancy (`1.0 - lambda`) using cosine similarity
-/// on `MemorySearchHit.vec` when available, falling back to lexical Jaccard similarity.
+/// Balances relevance (`lambda`) against redundancy (`1.0 - lambda`) using lexical Jaccard
+/// similarity between the candidates' contents.
 pub fn mmr_select(
     candidates: &[MemorySearchHit],
     lambda: f32,
@@ -131,14 +128,7 @@ pub fn mmr_select(
             } else {
                 selected_indices
                     .iter()
-                    .map(|&sel_idx| {
-                        doc_similarity(
-                            &candidates[idx],
-                            &token_sets[idx],
-                            &candidates[sel_idx],
-                            &token_sets[sel_idx],
-                        )
-                    })
+                    .map(|&sel_idx| jaccard_similarity(&token_sets[idx], &token_sets[sel_idx]))
                     .fold(0.0_f32, f32::max)
             };
 
@@ -170,35 +160,6 @@ pub fn mmr_select(
         .into_iter()
         .map(|idx| candidates[idx].clone())
         .collect()
-}
-
-fn doc_similarity(
-    a: &MemorySearchHit,
-    a_tokens: &HashSet<String>,
-    b: &MemorySearchHit,
-    b_tokens: &HashSet<String>,
-) -> f32 {
-    if !a.vec.is_empty() && a.vec.len() == b.vec.len() {
-        return cosine_similarity(&a.vec, &b.vec);
-    }
-    jaccard_similarity(a_tokens, b_tokens)
-}
-
-fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
-    let mut dot = 0.0_f32;
-    let mut norm_a = 0.0_f32;
-    let mut norm_b = 0.0_f32;
-    for (&x, &y) in a.iter().zip(b.iter()) {
-        dot += x * y;
-        norm_a += x * x;
-        norm_b += y * y;
-    }
-    let denom = norm_a.sqrt() * norm_b.sqrt();
-    if denom <= 1e-8 || !denom.is_finite() {
-        0.0
-    } else {
-        (dot / denom).clamp(0.0, 1.0)
-    }
 }
 
 fn tokenize_for_similarity(text: &str) -> HashSet<String> {

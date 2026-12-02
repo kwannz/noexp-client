@@ -32,8 +32,8 @@ impl AppContext {
             }
             let palace = self.memory.save_palace(&PalaceConfig {
                 id: String::new(), name: format!("{} · {}", bot.name.trim(), bot.model_id.trim()), backend: MemoryBackendKind::EmbeddedSqlite,
-                external_url: None, external_api_key: None, has_external_api_key: false, embedding_model: String::new(),
-                embedding_dim: 1536, chunk_size: 512, chunk_overlap: 64, keyword_only: true, updated_at: String::new(),
+                external_url: None, external_api_key: None, has_external_api_key: false,
+                chunk_size: 512, chunk_overlap: 64, updated_at: String::new(),
             });
             match palace {
                 Ok(palace) => {

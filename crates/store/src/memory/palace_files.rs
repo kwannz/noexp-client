@@ -114,8 +114,8 @@ impl PalaceFiles {
             let tx = target.transaction().db()?;
             tx.execute(
                 "INSERT OR IGNORE INTO memories
-                 (id, palace_id, room, content, source, conversation_id, message_id, created_at, embedding)
-                 SELECT id, palace_id, room, content, source, conversation_id, message_id, created_at, embedding
+                 (id, palace_id, room, content, source, conversation_id, message_id, created_at)
+                 SELECT id, palace_id, room, content, source, conversation_id, message_id, created_at
                  FROM legacy.memories WHERE palace_id = ?1", params![owner],
             ).db()?;
             tx.execute_batch("DELETE FROM memories_fts;

@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 #[tokio::test]
 #[ignore = "requires an explicitly configured temporary Qdrant container"]
-async fn real_qdrant_keeps_existing_vectors_and_new_keyword_entries_have_none() {
+async fn real_qdrant_stores_vectorless_points_and_recalls_them_by_keyword() {
     let address: std::net::SocketAddr = std::env::var("NOEXP_TEST_QDRANT_ADDR")
         .expect("temporary Qdrant address")
         .parse()
@@ -19,7 +19,6 @@ async fn real_qdrant_keeps_existing_vectors_and_new_keyword_entries_have_none() 
             Ok(QdrantPalaceEndpoint {
                 base_url: endpoint.clone(),
                 api_key: None,
-                embedding_dim: 2,
             })
         }),
         Arc::new(move || Ok(vec![owned.clone()])),
@@ -35,34 +34,12 @@ async fn real_qdrant_keeps_existing_vectors_and_new_keyword_entries_have_none() 
         message_id: None,
         created_at: String::new(),
     };
-    store
-        .save(&entry, Some(&[1., 0.]))
-        .await
-        .expect("store historical vector");
+    store.save(&entry).await.expect("store first version");
     entry.content = "Updated searchable phrase".into();
-    store.save(&entry, None).await.expect("update payload");
+    store.save(&entry).await.expect("update payload");
     let collection = qdrant_collection_name(&palace).expect("collection");
     let client = reqwest::Client::new();
-    let url = format!(
-        "{origin}/collections/{collection}/points/{}?with_vector=true",
-        entry.id
-    );
-    let result: serde_json::Value = client
-        .get(url)
-        .send()
-        .await
-        .expect("get")
-        .json()
-        .await
-        .expect("response");
-    assert_eq!(result["result"]["vector"], serde_json::json!([1.0, 0.0]));
-    entry.id = uuid::Uuid::new_v4().to_string();
-    entry.content = "Independent keyword-only entry".into();
-    store
-        .save(&entry, None)
-        .await
-        .expect("new vectorless point");
-    let result: serde_json::Value = client
+    let point: serde_json::Value = client
         .get(format!(
             "{origin}/collections/{collection}/points/{}?with_vector=true",
             entry.id
@@ -73,14 +50,20 @@ async fn real_qdrant_keeps_existing_vectors_and_new_keyword_entries_have_none() 
         .json()
         .await
         .expect("point");
+    assert_eq!(point["result"]["payload"]["content"], "Updated searchable phrase");
     assert!(
-        result["result"]["vector"].is_null() || result["result"]["vector"] == serde_json::json!({})
+        point["result"]["vector"].is_null() || point["result"]["vector"] == serde_json::json!({})
     );
     let hits = store
-        .search(&palace, "Independent", None, Some("ops"), 8)
+        .search(&palace, "searchable", Some("ops"), 8)
         .await
         .expect("real keyword search");
     assert_eq!(hits[0].entry.id, entry.id);
+    assert!(store
+        .search(&palace, "Original", Some("ops"), 8)
+        .await
+        .expect("search for the replaced text")
+        .is_empty());
     client
         .delete(format!("{origin}/collections/{collection}"))
         .send()

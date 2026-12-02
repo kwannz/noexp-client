@@ -723,11 +723,8 @@ fn card6_2_f4b_workspace_skill_taints_remember() {
                 external_url: None,
                 external_api_key: None,
                 has_external_api_key: false,
-                embedding_model: "text-embedding-3-small".to_string(),
-                embedding_dim: 1536,
                 chunk_size: 512,
                 chunk_overlap: 64,
-                keyword_only: true,
                 updated_at: "2026-12-01T00:00:00Z".to_string(),
             })
             .expect("save palace");

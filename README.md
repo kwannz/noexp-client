@@ -179,8 +179,9 @@ The existing conversation store owns the directory binding. Renaming a chat, con
 
 - Open **Memory Palace** to create isolated knowledge stores (**Palaces**) organized into **rooms**.
 - **Backends**:
-  - **Embedded SQLite** (default): one physical `.db` file per palace with FTS5 keyword retrieval. Existing vector data is preserved; the NOEXP model key is not used to call an embeddings endpoint.
-  - **External Qdrant**: REST v1 backend with one isolated collection per palace (`noexp_palace_<id>`) and API keys stored in the OS keychain.
+  - **Embedded SQLite** (default): one physical `.db` file per palace with FTS5 keyword retrieval.
+  - **External Qdrant**: REST v1 backend with one isolated collection per palace (`noexp_palace_<id>`) and API keys stored in the OS keychain. Memories are stored as points without vectors and found by keyword over their text.
+- Recall is keyword search only. noexp computes no embeddings and calls no embeddings endpoint; vectors written by older versions stay on disk unused.
 - **Multi-read / Single-write**: Mount multiple palaces to a conversation for recall; index `0` is the sole default write target.
 - **Anti-injection hardening**: Automatic memory distillation extracts only untainted user turns; tainted `remember` tool calls require explicit user confirmation; explicit remembers emit a 1-click Undo banner; deleting a conversation removes only auto-distilled entries and preserves explicit memories.
 

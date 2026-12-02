@@ -514,7 +514,7 @@ fn rag_rrf_mmr_and_utf8_offload() {
     use crate::context::{mmr_select, rrf_fuse};
     use kernel::{MemoryEntry, MemorySearchHit, MemorySource};
 
-    let make_hit = |id: &str, content: &str, tokens: usize, score: f32, vec: Vec<f32>| {
+    let make_hit = |id: &str, content: &str, tokens: usize, score: f32| {
         MemorySearchHit {
             entry: MemoryEntry {
                 id: id.to_string(),
@@ -528,7 +528,6 @@ fn rag_rrf_mmr_and_utf8_offload() {
             },
             tokens,
             score,
-            vec,
         }
     };
 
@@ -538,14 +537,12 @@ fn rag_rrf_mmr_and_utf8_offload() {
             "Rust tokio async cancellation guide",
             40,
             0.9,
-            vec![1.0, 0.0],
         ),
         make_hit(
             "doc-2",
             "SQLite WAL concurrency patterns",
             50,
             0.7,
-            vec![0.0, 1.0],
         ),
     ];
     let list_b = vec![
@@ -554,14 +551,12 @@ fn rag_rrf_mmr_and_utf8_offload() {
             "SQLite WAL concurrency patterns",
             50,
             0.95,
-            vec![0.0, 1.0],
         ),
         make_hit(
             "doc-1-dup",
             "Rust tokio async cancellation guide duplicate",
             40,
             0.85,
-            vec![1.0, 0.0],
         ),
     ];
 

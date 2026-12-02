@@ -126,7 +126,7 @@ export async function plainTurn(g, conversationId, tag, text, reply, opts = {}) 
   return toolTurn(g, conversationId, tag, [], { ...opts, content: `[[${tag}]] ${text}`, script: typeof reply === "function" ? reply : () => (Array.isArray(reply) ? { chunks: reply, yieldEvery: 5 } : { chunks: [reply] }) });
 }
 
-export const palaceConfig = (id, name) => ({ palace: { id, name, backend: "embedded_sqlite", embeddingModel: "none", embeddingDim: 0, chunkSize: 800, chunkOverlap: 0, keywordOnly: true, updatedAt: "" } });
+export const palaceConfig = (id, name) => ({ palace: { id, name, backend: "embedded_sqlite", chunkSize: 800, chunkOverlap: 0, updatedAt: "" } });
 
 export async function listMemories(g, palaceId) {
   const res = await g.client.commandRaw("list_memories", { palaceId, room: null, query: null, limit: 200 });
