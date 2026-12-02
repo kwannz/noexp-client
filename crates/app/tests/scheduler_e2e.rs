@@ -556,3 +556,46 @@ fn a_scheduled_run_whose_conversation_read_fails_does_not_create_a_new_conversat
         assert!(saved.next_run_at.is_some(), "the job moves on to its next trigger");
     });
 }
+
+/// SCHED-ERR-02 guard: a job whose conversation was really deleted (STO-404) still runs. It gets a
+/// new conversation and completes normally; only non-NotFound store errors fail the run.
+#[test]
+fn a_scheduled_run_whose_conversation_was_deleted_runs_in_a_new_conversation() {
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("tokio runtime");
+    rt.block_on(async {
+        let dir = tempdir().expect("tempdir");
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("listen");
+        let ctx = support::context(dir.path(), listener.local_addr().expect("address"), "temporary-test-value");
+        let sink: Arc<dyn kernel::EventSink> = Arc::new(|_ev: RunEvent| {});
+        let conversation = ctx.store.create_conversation(Some("Nightly".into()), None, None).expect("conversation");
+        let job = ctx.store.save_schedule_job(&ScheduleJob {
+            id: String::new(), name: "Nightly".into(), prompt: "Summarize.".into(), skill_id: None, role_id: None,
+            conversation_id: Some(conversation.id.clone()), model: None, timeout_secs: Some(30),
+            trigger: ScheduleTrigger::Interval { secs: 3600 }, enabled: true, tags: Vec::new(),
+            next_run_at: None, last_run_at: None, last_status: None, run_count: 0, updated_at: String::new(),
+        }).expect("save job");
+
+        assert!(ctx.store.delete_conversation(&conversation.id).expect("delete the conversation"));
+        let read = ctx.store.get_conversation(&conversation.id).expect_err("the conversation is gone");
+        assert_eq!(read.code(), "STO-404", "{read}");
+
+        let gateway = tokio::spawn(async move {
+            let ok = responses::streamed("resp_new_conversation", "", &["Nightly summary."], None);
+            responses::serve(&listener, "200 OK", "text/event-stream", &ok).await;
+        });
+        let rec: ScheduleRunRecord = serde_json::from_value(
+            ctx.dispatch(Command::RunScheduleJobNow { job_id: job.id.clone() }, Arc::clone(&sink)).await
+                .expect("the run starts in a new conversation"),
+        ).expect("parse run record");
+        gateway.await.expect("one Responses request");
+        assert_eq!(rec.status, "completed", "{rec:?}");
+        assert!(rec.summary.contains("Nightly summary."), "{rec:?}");
+
+        let conversations: Vec<Conversation> = ctx.store.list_conversations(None).expect("conversations");
+        assert_eq!(conversations.len(), 1, "exactly one replacement conversation: {conversations:?}");
+        assert_ne!(conversations[0].id, conversation.id);
+        assert_eq!(conversations[0].title, "[Scheduled] Nightly");
+        let saved = ctx.store.get_schedule_job(&job.id).expect("job");
+        assert_eq!((saved.last_status.as_deref(), saved.run_count), (Some("completed"), 1));
+    });
+}
