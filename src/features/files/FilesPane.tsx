@@ -4,7 +4,7 @@ import type { PermissionMode, WorkspaceEntryOp, WorkspaceFileEntry } from "@/cor
 import { useI18n } from "@/core/i18n";
 import { ipc } from "@/core/transport";
 import { describeAppError, extractErrorMessage } from "@/core/errors";
-import { Button, Dialog } from "@/ui/primitives";
+import { Button, Dialog, SegmentedControl } from "@/ui/primitives";
 import { FileTree } from "./FileTree";
 import { formatFileReference } from "./fileReferences";
 import { EMPTY_FILE_SESSION, useFilesStore } from "./store";
@@ -24,7 +24,12 @@ interface FilesPaneProps {
 export function FilesPane({ conversationId, cwd, isGitRepo, permissionMode, visible,
   onOpenFolder, onWorkspaceChanged, sideConversationId, onReference }: FilesPaneProps) {
   const { t } = useI18n();
-  const scope = useMemo(() => ({ key: JSON.stringify([conversationId, cwd]), conversationId: conversationId ?? "" }), [conversationId, cwd]);
+  const [committed, setCommitted] = useState(false);
+  const scope = useMemo(() => ({
+    key: JSON.stringify(committed ? [conversationId, cwd, "committed"] : [conversationId, cwd]),
+    conversationId: conversationId ?? "", committed,
+  }), [conversationId, cwd, committed]);
+  const editable = permissionMode !== "plan" && !committed;
   const session = useFilesStore((state) => state.sessions[scope.key] ?? EMPTY_FILE_SESSION);
   const { loadDirectory, toggleDirectory, openFile, edit, save, forgetPath } = useFilesStore();
   const [filter, setFilter] = useState("");
@@ -40,7 +45,7 @@ export function FilesPane({ conversationId, cwd, isGitRepo, permissionMode, visi
   const selected = session.selected;
   const document = selected ? session.documents[selected] : null;
   const dirtyPaths = Object.entries(session.documents).filter(([, doc]) => doc.draft !== doc.saved.content).map(([path]) => path);
-  const readOnly = permissionMode === "plan" || Boolean(document?.saved.isBinary || document?.saved.truncated);
+  const readOnly = !editable || Boolean(document?.saved.isBinary || document?.saved.truncated);
   const displayedError = error || session.error;
   const errorView = displayedError ? describeAppError(displayedError, t) : null;
 
@@ -113,24 +118,31 @@ export function FilesPane({ conversationId, cwd, isGitRepo, permissionMode, visi
         <FolderOpen className="h-3.5 w-3.5 shrink-0" /><span className="truncate">{cwd.split(/[\\/]/).filter(Boolean).slice(-1)[0] || cwd}</span>
       </Button>
       {([ ["create_file", FilePlus2, "files.newFile"], ["create_dir", FolderPlus, "files.newFolder"] ] as const).map(([op, Icon, key]) =>
-        <Button key={op} variant="ghost" size="icon" aria-label={t(key)} title={t(key)} disabled={permissionMode === "plan" || busy}
+        <Button key={op} variant="ghost" size="icon" aria-label={t(key)} title={t(key)} disabled={!editable || busy}
           onClick={() => { setPathDraft(target?.isDir ? `${target.relPath}/` : ""); setOperation({ op, path: "" }); setError(null); }}>
           <Icon className="h-3.5 w-3.5" />
         </Button>)}
       <Button size="icon" variant="ghost" aria-label={t("files.rename")} title={t("files.rename")}
-        disabled={!target || permissionMode === "plan" || busy || Boolean(session.saving) || session.loading.length > 0 || dirtyPaths.some((p) => p === target.relPath || p.startsWith(`${target.relPath}/`))}
+        disabled={!target || !editable || busy || Boolean(session.saving) || session.loading.length > 0 || dirtyPaths.some((p) => p === target.relPath || p.startsWith(`${target.relPath}/`))}
         onClick={() => { if (target) { setPathDraft(target.relPath); setOperation({ op: "rename", path: target.relPath }); setError(null); } }}><Pencil className="h-3.5 w-3.5" /></Button>
       <Button size="icon" variant="ghost" aria-label={t("files.delete")} title={t("files.delete")}
-        disabled={!target || permissionMode === "plan" || busy || Boolean(session.saving) || session.loading.length > 0} onClick={() => { if (target) { setOperation({ op: "delete", path: target.relPath }); setError(null); } }}><Trash2 className="h-3.5 w-3.5" /></Button>
+        disabled={!target || !editable || busy || Boolean(session.saving) || session.loading.length > 0} onClick={() => { if (target) { setOperation({ op: "delete", path: target.relPath }); setError(null); } }}><Trash2 className="h-3.5 w-3.5" /></Button>
       <Button size="icon" variant="ghost" aria-label={t("files.refresh")} title={t("files.refresh")} disabled={session.loading.length > 0}
         onClick={() => { void Promise.all(session.expanded.map((path) => loadDirectory(scope, path))); }}><RefreshCw className="h-3.5 w-3.5" /></Button>
+      {isGitRepo && <SegmentedControl size="xs" value={committed ? "committed" : "working"} onChange={(next) => {
+        setCommitted(next === "committed"); setTarget(null); setNotice(null); setError(null);
+      }} options={[
+        { value: "working", label: t("files.workingTree") },
+        { value: "committed", label: t("files.lastCommit") },
+      ]} />}
       {!isGitRepo && <Button size="xs" variant="outline" disabled={permissionMode === "plan" || busy} onClick={() => {
         setBusy(true); setError(null);
         void ipc.initWorkspaceGit(conversationId).then(() => { setNotice(t("files.gitReady")); onWorkspaceChanged?.(); },
           (reason: unknown) => setError(extractErrorMessage(reason))).finally(() => setBusy(false));
       }}><GitBranch className="h-3 w-3" />{t("files.initGit")}</Button>}
     </div>
-    {permissionMode === "plan" && <p className="px-3 py-2 text-[12px] text-ink-secondary border-b border-hairline">{t("files.planReadOnly")}</p>}
+    {committed && <p className="px-3 py-2 text-[12px] text-ink-secondary border-b border-hairline">{t("files.lastCommitReadOnly")}</p>}
+    {permissionMode === "plan" && !committed && <p className="px-3 py-2 text-[12px] text-ink-secondary border-b border-hairline">{t("files.planReadOnly")}</p>}
     {errorView && <p role="alert" className="px-3 py-2 text-[12px] text-accent-rose break-words">{errorView.summary} {errorView.nextStep}</p>}
     {notice && <p role="status" className="px-3 py-1 text-[12px] text-ink-secondary">{notice}</p>}
     <div className="flex-1 min-h-0 grid grid-cols-[minmax(120px,30%)_minmax(0,1fr)]">
@@ -160,13 +172,15 @@ export function FilesPane({ conversationId, cwd, isGitRepo, permissionMode, visi
                 disabled={document.saved.isBinary || document.saved.truncated || dirtyPaths.includes(selected)}
                 onClick={() => {
                   const editor = editorRef.current;
-                  onReference(formatFileReference(selected, document.draft, editor?.selectionStart ?? 0, editor?.selectionEnd ?? 0), owner);
+                  onReference(formatFileReference(selected, document.draft, editor?.selectionStart ?? 0, editor?.selectionEnd ?? 0,
+                    committed ? document.saved.revision ?? undefined : undefined), owner);
                 }}>
                 <Quote className="h-3.5 w-3.5" />{t(label)}
               </Button>
             ))}
-            <Button size="xs" variant="outline" disabled={readOnly || !dirtyPaths.includes(selected) || Boolean(session.saving) || session.loading.includes(`file:${selected}`)} onClick={() => { void saveSelected(); }}>
-              {session.saving === selected ? <Loader2 className="h-3 w-3 animate-spin" /> : <Save className="h-3 w-3" />}{t("files.save")}</Button>
+            {committed && document.saved.revision && <code className="text-[11px] text-ink-muted" title={document.saved.revision}>{document.saved.revision.slice(0, 12)}</code>}
+            {!committed && <Button size="xs" variant="outline" disabled={readOnly || !dirtyPaths.includes(selected) || Boolean(session.saving) || session.loading.includes(`file:${selected}`)} onClick={() => { void saveSelected(); }}>
+              {session.saving === selected ? <Loader2 className="h-3 w-3 animate-spin" /> : <Save className="h-3 w-3" />}{t("files.save")}</Button>}
           </div>
           {document.saved.isBinary ? <p className="p-4 text-[12px] text-ink-secondary">{t("files.binary")}</p> : <>
             {document.saved.truncated && <p className="p-2 text-[12px] text-ink-secondary">{t("files.truncated")}</p>}

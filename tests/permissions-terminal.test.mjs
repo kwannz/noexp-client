@@ -439,12 +439,13 @@ test("[R3-1B-4] Workspace branch validation, unified diff parser, and two-step c
     "+new",
   ].join("\n");
 
-  assert.deepEqual(wsMod.parseUnifiedDiffStats(sampleDiff), {
+  const { parseWorkspaceDiff } = await loadTsModule("src/features/workspace/diff.ts", "workspaceDiff.mjs");
+  assert.deepEqual(parseWorkspaceDiff(sampleDiff).stats, {
     filesChanged: 2,
     additions: 3,
     deletions: 2,
   });
-  assert.deepEqual(wsMod.parseUnifiedDiffStats(""), {
+  assert.deepEqual(parseWorkspaceDiff("").stats, {
     filesChanged: 0,
     additions: 0,
     deletions: 0,

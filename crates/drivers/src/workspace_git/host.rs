@@ -116,6 +116,14 @@ impl WorkspaceHost for LocalWorkspaceHost {
         workspace_git::merge_worktree_branch(root_path, branch_name).await
     }
 
+    async fn list_committed_entries(&self, cwd: &str, rel_dir: &str) -> AppResult<Vec<kernel::WorkspaceFileEntry>> {
+        workspace_git::snapshot::list_entries(cwd, rel_dir).await
+    }
+
+    async fn read_committed_file(&self, cwd: &str, rel_path: &str, max_bytes: u64) -> AppResult<(String, u64, Option<Vec<u8>>)> {
+        workspace_git::snapshot::read_file(cwd, rel_path, max_bytes).await
+    }
+
     async fn git_diff(&self, cwd: &str) -> AppResult<String> {
         workspace_git::git_diff(cwd).await
     }

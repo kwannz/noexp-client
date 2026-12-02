@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
   AlertTriangle,
@@ -8,26 +8,30 @@ import {
   GitCommitHorizontal,
   History,
   Loader2,
+  Quote,
   RefreshCw,
   RotateCcw,
   Webhook,
 } from "lucide-react";
 import { useI18n } from "@/core/i18n";
+import { formatQuote } from "@/core/quote";
 import { isImeComposing } from "@/ui/ime";
 import { Badge, Button, Drawer, SegmentedControl } from "@/ui/primitives";
 import { cn } from "@/ui/utils";
 import {
   isWorkspaceBound,
-  parseUnifiedDiffStats,
   useWorkspaceStore,
   useWorkspaceSnapshot,
 } from "@/features/workspace/store";
 import { WorkspaceHooksSection } from "@/features/workspace/WorkspaceHooksSection";
+import { parseWorkspaceDiff } from "@/features/workspace/diff";
 
 export interface WorkspaceDiffPanelProps {
   conversationId: string | null;
   active: boolean;
   mode?: "drawer" | "split";
+  /** Adds a quoted changed line to the draft of the task that owns this workspace. */
+  onQuote?: (quote: string) => void;
 }
 
 export interface DiffCheckpointDrawerProps {
@@ -42,6 +46,7 @@ export function WorkspaceDiffPanel({
   conversationId,
   active,
   mode = "drawer",
+  onQuote,
 }: WorkspaceDiffPanelProps) {
   const { t: tr } = useI18n();
   const { status, diffText, hooks, loadingDiff, loadingStatus, mutating, error } = useWorkspaceSnapshot(conversationId);
@@ -73,9 +78,17 @@ export function WorkspaceDiffPanel({
     void refresh();
   }, [active, refresh]);
 
-  const diffStats = parseUnifiedDiffStats(diffText);
+  const { rows, stats: diffStats } = useMemo(() => parseWorkspaceDiff(diffText), [diffText]);
+  const [selection, setSelection] = useState<{ owner: string; row: (typeof rows)[number] } | null>(null);
+  // A selection belongs to one task and one diff read; a refresh or task switch drops it.
+  const selected = selection && selection.owner === conversationId && rows.includes(selection.row) ? selection.row : null;
+  const anchor = selected?.anchor;
+  const location = anchor && tr(selected.kind === "addition" ? "workspace.addedLine" : "workspace.removedLine", {
+    path: /[\u0000-\u001f\u007f]/.test(anchor.path) ? JSON.stringify(anchor.path) : anchor.path,
+    line: anchor.line,
+  });
+  const source = location && (anchor.revision ? `${location} · Git ${anchor.revision}` : location);
   const checkpoints = status?.checkpoints ?? [];
-  const diffLines = diffText ? diffText.split(/\r?\n/) : [];
 
   const handleCreateCheckpoint = async () => {
     if (!conversationId || !checkpointLabel.trim() || mutating) return;
@@ -222,7 +235,7 @@ export function WorkspaceDiffPanel({
               <div className="flex items-center justify-center py-10 text-ink-muted">
                 <Loader2 className="h-5 w-5 animate-spin" />
               </div>
-            ) : diffLines.length === 0 ? (
+            ) : rows.length === 0 ? (
               <div className="rounded-xl border border-hairline bg-elevated/40 px-4 py-8 text-center text-[12.5px] text-ink-muted">
                 {tr("workspace.diffEmpty")}
               </div>
@@ -231,35 +244,45 @@ export function WorkspaceDiffPanel({
                 data-testid="workspace-diff-viewer"
                 className="rounded-xl border border-hairline bg-canvas overflow-x-auto max-h-[58vh] overflow-y-auto font-mono text-[11.5px] leading-relaxed"
               >
-                {diffLines.map((line, idx) => {
-                  const isAdd =
-                    line.startsWith("+") && !line.startsWith("+++");
-                  const isDel =
-                    line.startsWith("-") && !line.startsWith("---");
-                  const isHunk = line.startsWith("@@");
-                  const isHeader =
-                    line.startsWith("diff --git") ||
-                    line.startsWith("+++") ||
-                    line.startsWith("---");
+                {rows.map((row, idx) => {
+                  const style = cn(
+                    "block min-w-full px-3 py-0.5 whitespace-pre text-left",
+                    row.kind === "addition" && "bg-[var(--accent-emerald-soft)]/60 text-accent-emerald",
+                    row.kind === "deletion" && "bg-[var(--accent-rose-soft)]/60 text-accent-rose",
+                    row.kind === "hunk" && "bg-[var(--accent-cool-soft)]/50 text-accent-cool",
+                    row.kind === "header" && "font-semibold text-ink-primary bg-subtle/60",
+                    row.kind === "plain" && "text-ink-secondary",
+                    row === selected && "ring-1 ring-inset ring-accent-cool",
+                  );
+                  if (!row.anchor || !onQuote || !conversationId || mutating) {
+                    return <div key={idx} className={style}>{row.text || " "}</div>;
+                  }
                   return (
-                    <div
-                      key={idx}
-                      className={cn(
-                        "px-3 py-0.5 whitespace-pre",
-                        isAdd &&
-                          "bg-[var(--accent-emerald-soft)]/60 text-accent-emerald",
-                        isDel &&
-                          "bg-[var(--accent-rose-soft)]/60 text-accent-rose",
-                        isHunk &&
-                          "bg-[var(--accent-cool-soft)]/50 text-accent-cool",
-                        isHeader && "font-semibold text-ink-primary bg-subtle/60",
-                        !isAdd && !isDel && !isHunk && !isHeader && "text-ink-secondary",
-                      )}
-                    >
-                      {line || " "}
-                    </div>
+                    <button key={idx} type="button" aria-pressed={row === selected} className={style}
+                      onClick={() => {
+                        setSelection(row === selected ? null : { owner: conversationId, row });
+                        setActionNotice(null);
+                      }}>
+                      <span className="mr-3 inline-block min-w-[3ch] text-right opacity-70">{row.anchor.line}</span>
+                      {row.text}
+                    </button>
                   );
                 })}
+              </div>
+            )}
+            {source && selected && onQuote && !loadingDiff && !mutating && (
+              <div className="flex flex-wrap items-center gap-2 rounded-lg bg-elevated px-3 py-2">
+                <span className="min-w-0 flex-1 break-words text-xs text-ink-secondary" title={source}>
+                  {location}{anchor?.revision && ` · Git ${anchor.revision.slice(0, 12)}`}
+                </span>
+                <Button type="button" size="sm" variant="accent" onClick={() => {
+                  onQuote(formatQuote(source, selected.text));
+                  setSelection(null);
+                  setActionNotice(tr("workspace.quoteAdded"));
+                }}>
+                  <Quote className="h-3.5 w-3.5" />
+                  {tr("workspace.quoteLine")}
+                </Button>
               </div>
             )}
           </div>

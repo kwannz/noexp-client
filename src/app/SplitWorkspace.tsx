@@ -47,6 +47,7 @@ import { FilesPane } from "@/features/files/FilesPane";
 import { TerminalPane } from "@/features/terminal/TerminalPane";
 import { ComputerPane } from "@/features/computer/ComputerPane";
 import { WorkspaceDiffPanel } from "@/features/workspace/DiffCheckpointDrawer";
+import { ToolSelectionQuote } from "@/app/ToolSelectionQuote";
 import { useWorkspaceStore, useWorkspaceSnapshot } from "@/features/workspace/store";
 
 export type SplitWorkspaceTab = SplitPaneTab;
@@ -226,6 +227,7 @@ export function SplitWorkspace({
   const panelBody = (
     <div
       ref={containerRef}
+      data-workbench=""
       className={cn(
         "w-full h-full flex flex-col bg-surface border-hairline",
         !isOverlay && (region === "a" ? "border-r" : "border-l"),
@@ -368,6 +370,7 @@ export function SplitWorkspace({
             conversationId={activeConvId}
             active={open && tab === "diff"}
             mode="split"
+            onQuote={activeConvId && onFileReference ? (quote) => onFileReference(quote, activeConvId) : undefined}
           />
         </div>
 
@@ -465,6 +468,10 @@ export function SplitWorkspace({
         )}
       </div>
 
+      {open && activeConvId && onFileReference && (tab === "terminal" || tab === "browser") && (
+        <ToolSelectionQuote key={activeConvId + tab} owner={activeConvId}
+          onQuote={(quote) => onFileReference(quote, activeConvId)} />
+      )}
       <AskBanner
         approvals={pendingApprovals}
         onResolve={onResolveApproval}

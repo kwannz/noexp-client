@@ -306,6 +306,9 @@ pub trait WorkspaceHost: Send + Sync {
     async fn remove_worktree(&self, _root_path: &str, _worktree_path: &str, _branch_name: Option<&str>) -> AppResult<()> { Ok(()) }
     async fn merge_worktree_branch(&self, _root_path: &str, _branch_name: &str) -> AppResult<WorktreeMergeOutcome> { Ok(WorktreeMergeOutcome::Failed { reason: "worktree merge unsupported".to_string() }) }
     async fn git_diff(&self, cwd: &str) -> AppResult<String>;
+    /// HEAD below `cwd`: folder entries, or `(commit, size, bytes when size <= max)` for a regular file.
+    async fn list_committed_entries(&self, _cwd: &str, _rel_dir: &str) -> AppResult<Vec<crate::WorkspaceFileEntry>> { Err(AppError::InvalidInput("Committed snapshot unsupported".to_string())) }
+    async fn read_committed_file(&self, _cwd: &str, _rel_path: &str, _max_bytes: u64) -> AppResult<(String, u64, Option<Vec<u8>>)> { Err(AppError::InvalidInput("Committed snapshot unsupported".to_string())) }
     async fn structured_diff(&self, _cwd: &str, _from_ref: Option<&str>, _to_ref: Option<&str>, _scope: &str) -> AppResult<StructuredDiff> { Err(AppError::InvalidInput("Structured diff unsupported".to_string())) }
     async fn git_diff_range(&self, cwd: &str, _base_ref: &str, _head_ref: Option<&str>) -> AppResult<(String, Vec<String>)> { Ok((self.git_diff(cwd).await?, Vec::new())) }
     async fn list_worktrees_and_branches(&self, _root_path: &str, _branch_prefix: &str) -> AppResult<(Vec<String>, Vec<String>)> { Ok((Vec::new(), Vec::new())) }

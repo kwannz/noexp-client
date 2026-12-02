@@ -249,8 +249,8 @@ command_table! {
     // --- Workspace, Git, Permissions, Managed Terminal, Workflows & Background Tasks ---
     direct "browse_local_directories", BrowseLocalDirectories { path } => |ctx| ctx.browse_local_directories(path.as_deref()).await?;
     direct "pick_native_folder", PickNativeFolder {} => |ctx| ctx.pick_native_folder().await?, desktop_only;
-    direct "list_workspace_entries", ListWorkspaceEntries { conversation_id, rel_dir } => |ctx, sink| ctx.list_workspace_entries(&conversation_id, rel_dir.as_deref(), sink.as_ref()).await?;
-    direct "read_workspace_file", ReadWorkspaceFile { conversation_id, rel_path } => |ctx, sink| ctx.read_workspace_file(&conversation_id, &rel_path, sink.as_ref()).await?;
+    direct "list_workspace_entries", ListWorkspaceEntries { conversation_id, rel_dir, committed } => |ctx, sink| if committed == Some(true) { ctx.list_committed_entries(&conversation_id, rel_dir.as_deref().unwrap_or("")).await? } else { ctx.list_workspace_entries(&conversation_id, rel_dir.as_deref(), sink.as_ref()).await? };
+    direct "read_workspace_file", ReadWorkspaceFile { conversation_id, rel_path, committed } => |ctx, sink| if committed == Some(true) { ctx.read_committed_file(&conversation_id, &rel_path).await? } else { ctx.read_workspace_file(&conversation_id, &rel_path, sink.as_ref()).await? };
     direct "write_workspace_file", WriteWorkspaceFile { conversation_id, rel_path, content, expected_revision } => |ctx, sink| ctx.write_workspace_file(&conversation_id, &rel_path, content, expected_revision.as_deref(), sink.as_ref()).await?;
     direct "mutate_workspace_entry", MutateWorkspaceEntry { conversation_id, op, rel_path, target_rel_path, confirm_recursive } => |ctx, sink| ctx.mutate_workspace_entry(&conversation_id, op, &rel_path, target_rel_path.as_deref(), confirm_recursive == Some(true), sink.as_ref()).await?;
     direct "init_workspace_git", InitWorkspaceGit { conversation_id } => |ctx, sink| ctx.init_workspace_git(&conversation_id, sink.as_ref()).await?;

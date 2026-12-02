@@ -1,7 +1,9 @@
 use crate::local_folders::has_git_marker;
 use crate::AppContext;
 use core::guard::mode_policy::{require_mode_capability, ModeCapability};
-use core::guard::workspace_files::WorkspaceDirectory;
+use core::guard::workspace_files::{
+    protected, snapshot_path, text_content, WorkspaceDirectory, MAX_WORKSPACE_READ_BYTES,
+};
 use core::run::concurrency::workspace_write_lock_key;
 use core::guard::workspace_files::{WorkspaceFileContent, WorkspaceFileEntry};
 use kernel::{
@@ -128,6 +130,26 @@ impl AppContext {
         };
         file_io(move || directory.entries(path.as_deref(), &changed)).await
     }
+    /// The last commit is read through the workspace host's Git, never the file system, and
+    /// only below the folder already bound to this conversation; it never binds one.
+    pub(crate) async fn list_committed_entries(&self, id: &str, raw: &str) -> AppResult<Vec<WorkspaceFileEntry>> {
+        let (root, _) = Self::editor_folder(&self.store.get_conversation(id)?)?;
+        let path = snapshot_path(raw, true)?;
+        let entries = self.require_workspace_host()?.list_committed_entries(&root, &path).await?;
+        Ok(entries.into_iter().filter(|entry| protected(Path::new(&entry.rel_path)).is_none()).collect())
+    }
+
+    pub(crate) async fn read_committed_file(&self, id: &str, raw: &str) -> AppResult<WorkspaceFileContent> {
+        let (root, _) = Self::editor_folder(&self.store.get_conversation(id)?)?;
+        let path = snapshot_path(raw, false)?;
+        let (commit, size, bytes) = self
+            .require_workspace_host()?
+            .read_committed_file(&root, &path, MAX_WORKSPACE_READ_BYTES)
+            .await?;
+        // The commit, not the content hash, identifies what a quote from this view refers to.
+        Ok(WorkspaceFileContent { revision: Some(commit), ..text_content(path, size, bytes) })
+    }
+
     pub(crate) async fn init_workspace_git(&self, id: &str, sink: &dyn EventSink) -> AppResult<WorkspaceStatus> {
         let (root, directory, _lock) = self.writable_folder(id, sink).await?;
         let host = self.require_workspace_host()?;

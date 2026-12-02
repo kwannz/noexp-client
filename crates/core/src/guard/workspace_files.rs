@@ -197,6 +197,43 @@ fn display_name(path: &Path) -> AppResult<String> {
         .map(|parts| parts.join("/"))
 }
 
+/// A path into the committed snapshot passes the same relative-path and protection checks as
+/// the working-tree editor and is returned with `/` separators for Git.
+pub fn snapshot_path(raw: &str, allow_root: bool) -> AppResult<String> {
+    display_name(&relative(raw, allow_root)?)
+}
+
+/// One rule turns read bytes into editor content: `None` or more than the read limit is
+/// truncated, NUL or invalid UTF-8 is binary, and text carries its content hash as revision.
+pub fn text_content(rel_path: String, size_bytes: u64, bytes: Option<Vec<u8>>) -> WorkspaceFileContent {
+    let mut result = WorkspaceFileContent {
+        rel_path,
+        content: String::new(),
+        size_bytes,
+        is_binary: false,
+        truncated: true,
+        revision: None,
+    };
+    let Some(bytes) = bytes else { return result };
+    result.size_bytes = bytes.len() as u64;
+    result.truncated = result.size_bytes > MAX_WORKSPACE_READ_BYTES;
+    if result.truncated {
+        return result;
+    }
+    if bytes.contains(&0) {
+        result.is_binary = true;
+    } else {
+        match String::from_utf8(bytes) {
+            Ok(text) => {
+                result.revision = Some(sha256_hex(text.as_bytes()));
+                result.content = text;
+            }
+            Err(_) => result.is_binary = true,
+        }
+    }
+    result
+}
+
 fn parent<'a>(root: &Dir, path: &'a Path, create_missing: bool) -> AppResult<(Dir, &'a OsStr)> {
     let name = path
         .file_name()
@@ -241,35 +278,15 @@ fn read_text(
             "Only regular files with a single directory entry can be opened",
         ));
     }
-    let mut result = WorkspaceFileContent {
-        rel_path: label,
-        content: String::new(),
-        size_bytes: meta.len(),
-        is_binary: false,
-        truncated: meta.len() > MAX_WORKSPACE_READ_BYTES,
-        revision: None,
-    };
-    if !result.truncated {
+    let bytes = if meta.len() > MAX_WORKSPACE_READ_BYTES {
+        None
+    } else {
         let mut bytes = Vec::with_capacity(meta.len() as usize);
         file.take(MAX_WORKSPACE_READ_BYTES + 1)
             .read_to_end(&mut bytes)?;
-        result.size_bytes = bytes.len() as u64;
-        result.truncated = result.size_bytes > MAX_WORKSPACE_READ_BYTES;
-        if !result.truncated {
-            if bytes.contains(&0) {
-                result.is_binary = true;
-            } else {
-                match String::from_utf8(bytes) {
-                    Ok(text) => {
-                        result.revision = Some(sha256_hex(text.as_bytes()));
-                        result.content = text;
-                    }
-                    Err(_) => result.is_binary = true,
-                }
-            }
-        }
-    }
-    Ok((result, meta.permissions()))
+        Some(bytes)
+    };
+    Ok((text_content(label, meta.len(), bytes), meta.permissions()))
 }
 
 enum ExpectedFile<'a> {

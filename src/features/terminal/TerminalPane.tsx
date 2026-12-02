@@ -265,6 +265,8 @@ function TerminalEntryCard({
 }) {
   const { t: tr } = useI18n();
   const addressProps = { entryOwner: entry.conversationId, activeOwner, onOpen: onOpenAddress };
+  // ToolSelectionQuote names this command when its output is added to the owning task's draft.
+  const quoteOrigin = [`$ ${(entry.command || entry.execId).split("\n", 1)[0]}`, entry.cwd].filter(Boolean).join(" · ");
   const exitVariant =
     entry.status === "running"
       ? "warm"
@@ -303,13 +305,13 @@ function TerminalEntryCard({
       </div>
 
       {entry.stdout && (
-        <pre className="whitespace-pre-wrap break-words text-[11.5px] leading-relaxed text-ink-primary bg-canvas/60 rounded-md px-2.5 py-2 border border-hairline/60 max-h-[260px] overflow-y-auto">
+        <pre data-quote-owner={entry.conversationId ?? undefined} data-quote-origin={quoteOrigin} className="whitespace-pre-wrap break-words text-[11.5px] leading-relaxed text-ink-primary bg-canvas/60 rounded-md px-2.5 py-2 border border-hairline/60 max-h-[260px] overflow-y-auto">
           <TerminalOutput {...addressProps} text={entry.stdout} />
         </pre>
       )}
 
       {entry.stderr && (
-        <pre className="whitespace-pre-wrap break-words text-[11.5px] leading-relaxed text-accent-rose bg-[var(--accent-rose-soft)]/50 rounded-md px-2.5 py-2 border border-accent-rose/25 max-h-[220px] overflow-y-auto">
+        <pre data-quote-owner={entry.conversationId ?? undefined} data-quote-origin={quoteOrigin} className="whitespace-pre-wrap break-words text-[11.5px] leading-relaxed text-accent-rose bg-[var(--accent-rose-soft)]/50 rounded-md px-2.5 py-2 border border-accent-rose/25 max-h-[220px] overflow-y-auto">
           <TerminalOutput {...addressProps} text={entry.stderr} />
         </pre>
       )}
@@ -351,7 +353,7 @@ function TerminalEntryCard({
           )}
 
           {expanded?.open && expanded.content !== null && (
-            <pre className="whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-ink-primary bg-canvas rounded-md px-2.5 py-2 border border-hairline max-h-[360px] overflow-y-auto">
+            <pre data-quote-owner={entry.conversationId ?? undefined} data-quote-origin={quoteOrigin} className="whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-ink-primary bg-canvas rounded-md px-2.5 py-2 border border-hairline max-h-[360px] overflow-y-auto">
               <TerminalOutput {...addressProps} text={expanded.content} />
             </pre>
           )}

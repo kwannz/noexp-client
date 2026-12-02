@@ -723,7 +723,13 @@ export function BrowserPane({
                   />
                 </div>
               ) : (
-                <div className="p-3.5 text-[12px] leading-relaxed font-mono text-ink-secondary whitespace-pre-wrap">
+                <div
+                  data-quote-owner={activeSpace.conversationId ?? undefined}
+                  data-quote-origin={(activeExec?.semanticSnapshot || activeSpace.lastSnapshotSummary)
+                    ? [activeExec?.title ?? activeSpace.title, activeExec?.url ?? activeSpace.url].filter(Boolean).join(" · ")
+                    : undefined}
+                  className="p-3.5 text-[12px] leading-relaxed font-mono text-ink-secondary whitespace-pre-wrap"
+                >
                   {activeExec
                     ? activeExec.semanticSnapshot
                     : activeSpace.lastSnapshotSummary ||

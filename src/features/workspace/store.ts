@@ -13,12 +13,6 @@ import type {
 import { extractErrorMessage } from "@/core/errors";
 import { ipc } from "@/core/transport";
 
-export interface UnifiedDiffStats {
-  filesChanged: number;
-  additions: number;
-  deletions: number;
-}
-
 /**
  * Backend `get_workspace_status` returns `{ rootPath: "", ... }` when a conversation
  * has no bound workspace. Only treat a workspace as bound when `rootPath` is non-empty.
@@ -51,45 +45,6 @@ export function validateBranchName(raw: string): boolean {
     return false;
   }
   return true;
-}
-
-/**
- * Pure parser for unified `git diff` output stats (+additions / -deletions / changed file count).
- */
-export function parseUnifiedDiffStats(diffText: string): UnifiedDiffStats {
-  if (!diffText.trim()) {
-    return { filesChanged: 0, additions: 0, deletions: 0 };
-  }
-  const lines = diffText.split(/\r?\n/);
-  let gitHeaders = 0;
-  let plusHeaders = 0;
-  let additions = 0;
-  let deletions = 0;
-
-  for (const line of lines) {
-    if (line.startsWith("diff --git ")) {
-      gitHeaders += 1;
-      continue;
-    }
-    if (line.startsWith("+++ ")) {
-      plusHeaders += 1;
-      continue;
-    }
-    if (line.startsWith("--- ")) {
-      continue;
-    }
-    if (line.startsWith("+")) {
-      additions += 1;
-    } else if (line.startsWith("-")) {
-      deletions += 1;
-    }
-  }
-
-  return {
-    filesChanged: gitHeaders > 0 ? gitHeaders : plusHeaders,
-    additions,
-    deletions,
-  };
 }
 
 interface WorkspaceSnapshot {

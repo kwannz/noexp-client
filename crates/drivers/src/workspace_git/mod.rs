@@ -10,6 +10,7 @@ pub mod commit;
 pub mod diff;
 mod folder_picker;
 pub mod host;
+mod snapshot;
 pub mod worktree_ops;
 
 use std::ffi::OsStr;
@@ -154,6 +155,21 @@ async fn run_git_at(
     args: &[&str],
     extra_env: &[(&str, &OsStr)],
 ) -> AppResult<(i32, String, String)> {
+    let output = run_git_output(cwd, directory, args, extra_env).await?;
+    Ok((
+        output.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    ))
+}
+
+/// Raw process output for callers that must see stdout bytes (Git blobs may not be UTF-8).
+async fn run_git_output(
+    cwd: &Path,
+    directory: Option<std::fs::File>,
+    args: &[&str],
+    extra_env: &[(&str, &OsStr)],
+) -> AppResult<std::process::Output> {
     let git_bin = resolve_git_binary();
     let mut cmd = Command::new(&git_bin);
     #[cfg(unix)]
@@ -188,7 +204,7 @@ async fn run_git_at(
         )
     })?;
 
-    let output = tokio::time::timeout(GIT_CMD_TIMEOUT, child.wait_with_output())
+    tokio::time::timeout(GIT_CMD_TIMEOUT, child.wait_with_output())
         .await
         .map_err(|_| {
             AppError::coded(
@@ -203,13 +219,7 @@ async fn run_git_at(
                 ErrorClass::Transient,
                 format!("git {:?} wait failed: {err}", args),
             )
-        })?;
-
-    Ok((
-        output.status.code().unwrap_or(-1),
-        String::from_utf8_lossy(&output.stdout).into_owned(),
-        String::from_utf8_lossy(&output.stderr).into_owned(),
-    ))
+        })
 }
 
 pub(crate) async fn run_git(cwd: &Path, args: &[&str]) -> AppResult<(i32, String, String)> {
@@ -364,6 +374,26 @@ pub async fn create_worktree(root_path: &str, branch_name: &str) -> AppResult<(S
     create_worktree_in(root_path, branch_name, None, None).await
 }
 
+/// The review panel anchors quoted lines to full Git object IDs and `a/`/`b/` paths, so the
+/// patch format must not depend on user diff configuration.
+async fn review_patch(dir: &Path, base: Option<&str>) -> AppResult<String> {
+    let mut args = vec![
+        "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--full-index",
+        "--src-prefix=a/", "--dst-prefix=b/",
+    ];
+    args.extend(base);
+    args.extend(["--", ".", ":(exclude).worktrees"]);
+    let (code, out, err) = run_git(dir, &args).await?;
+    if code != 0 {
+        return Err(AppError::coded(
+            "GIT-007",
+            ErrorClass::Transient,
+            format!("git diff failed: {}", err.trim()),
+        ));
+    }
+    Ok(out)
+}
+
 /// Returns unified diff against `HEAD` (including untracked file summary), capped at 512 KiB.
 pub async fn git_diff(cwd: &str) -> AppResult<String> {
     let dir = require_existing_dir(cwd, "Git diff cwd")?;
@@ -378,20 +408,10 @@ pub async fn git_diff(cwd: &str) -> AppResult<String> {
 
     let (has_head, _, _) = run_git(&dir, &["rev-parse", "--verify", "HEAD"]).await?;
     let mut combined = if has_head == 0 {
-        let (code, out, err) =
-            run_git(&dir, &["diff", "HEAD", "--", ".", ":(exclude).worktrees"]).await?;
-        if code != 0 {
-            return Err(AppError::coded(
-                "GIT-007",
-                ErrorClass::Transient,
-                format!("git diff failed: {}", err.trim()),
-            ));
-        }
-        out
+        review_patch(&dir, Some("HEAD")).await?
     } else {
-        let (_, unstaged, _) = run_git(&dir, &["diff", "--", ".", ":(exclude).worktrees"]).await?;
-        let (_, staged, _) =
-            run_git(&dir, &["diff", "--cached", "--", ".", ":(exclude).worktrees"]).await?;
+        let staged = review_patch(&dir, Some("--cached")).await?;
+        let unstaged = review_patch(&dir, None).await?;
         format!("{staged}{unstaged}")
     };
 

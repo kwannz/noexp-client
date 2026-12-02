@@ -18,7 +18,8 @@ interface FileSession {
   error: string | null;
 }
 
-export interface FileScope { key: string; conversationId: string }
+/** `committed` scopes read the last commit: a separate read-only session per conversation. */
+export interface FileScope { key: string; conversationId: string; committed?: boolean }
 
 interface FileStore {
   sessions: Record<string, FileSession>;
@@ -46,7 +47,7 @@ export const useFilesStore = create<FileStore>((set, get) => {
       const marker = `directory:${path}`;
       if (get().sessions[scope.key]?.loading.includes(marker)) return;
       update(scope, (s) => ({ ...s, loading: [...s.loading, marker], error: null }));
-      await ipc.listWorkspaceEntries(scope.conversationId, path).then(
+      await ipc.listWorkspaceEntries(scope.conversationId, path, scope.committed ?? null).then(
         (entries) => update(scope, (s) => ({ ...s, directories: { ...s.directories, [path]: entries } })),
         (error: unknown) => update(scope, (s) => ({ ...s, error: extractErrorMessage(error) })),
       );
@@ -66,7 +67,7 @@ export const useFilesStore = create<FileStore>((set, get) => {
       if (session.loading.includes(marker)) return;
       const draftAtStart = session.documents[path]?.draft;
       update(scope, (s) => ({ ...s, loading: [...s.loading, marker] }));
-      await ipc.readWorkspaceFile(scope.conversationId, path).then(
+      await ipc.readWorkspaceFile(scope.conversationId, path, scope.committed ?? null).then(
         (file) => update(scope, (s) => {
           const currentDraft = s.documents[path]?.draft;
           return { ...s, documents: { ...s.documents, [path]: {
@@ -88,7 +89,7 @@ export const useFilesStore = create<FileStore>((set, get) => {
     async save(scope, path) {
       const session = get().sessions[scope.key];
       const document = session?.documents[path];
-      if (!document || session.saving || session.loading.includes(`file:${path}`) || document.saved.isBinary || document.saved.truncated) return false;
+      if (scope.committed || !document || session.saving || session.loading.includes(`file:${path}`) || document.saved.isBinary || document.saved.truncated) return false;
       const draft = document.draft;
       update(scope, (s) => ({ ...s, saving: path, error: null }));
       const success = await ipc.writeWorkspaceFile(scope.conversationId, path, draft, document.saved.revision).then(

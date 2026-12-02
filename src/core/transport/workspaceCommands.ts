@@ -32,14 +32,16 @@ export function createWorkspaceTransport(callCommand: CommandInvoker) {
     listWorkspaceEntries(
       conversationId: Args<"list_workspace_entries">["conversationId"],
       relDir: Args<"list_workspace_entries">["relDir"],
+      committed: Args<"list_workspace_entries">["committed"] = null,
     ): Promise<WorkspaceFileEntry[]> {
-      return callCommand({ cmd: "list_workspace_entries", args: { conversationId, relDir } });
+      return callCommand({ cmd: "list_workspace_entries", args: { conversationId, relDir, committed } });
     },
     readWorkspaceFile(
       conversationId: Args<"read_workspace_file">["conversationId"],
       relPath: Args<"read_workspace_file">["relPath"],
+      committed: Args<"read_workspace_file">["committed"] = null,
     ): Promise<WorkspaceFileContent> {
-      return callCommand({ cmd: "read_workspace_file", args: { conversationId, relPath } });
+      return callCommand({ cmd: "read_workspace_file", args: { conversationId, relPath, committed } });
     },
     writeWorkspaceFile(
       conversationId: Args<"write_workspace_file">["conversationId"],

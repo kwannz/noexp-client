@@ -313,9 +313,10 @@ pub enum Command {
     ListWorkspaceEntries {
         conversation_id: String,
         #[serde(default)] #[ts(optional = nullable)] rel_dir: Option<String>,
+        #[serde(default)] #[ts(optional = nullable)] committed: Option<bool>,
     },
     #[serde(rename_all = "camelCase")]
-    ReadWorkspaceFile { conversation_id: String, rel_path: String },
+    ReadWorkspaceFile { conversation_id: String, rel_path: String, #[serde(default)] #[ts(optional = nullable)] committed: Option<bool> },
     #[serde(rename_all = "camelCase")]
     WriteWorkspaceFile {
         conversation_id: String,
