@@ -26,7 +26,8 @@ interface ReviewState {
 
   setScope: (scope: ReviewDiffScope) => void;
   setSelectedCheckpointId: (checkpointId: string | null) => void;
-  clearFeedback: () => void;
+  /** Drops the revert or rollback result kept for `owner`; called when that task is left after being shown. */
+  clearFeedback: (owner: string) => void;
   refresh: (
     conversationId: string,
     overrideScope?: ReviewDiffScope,
@@ -81,7 +82,7 @@ export const useReviewStore = create<ReviewState>((set, get) => {
 
     setScope: (scope) => set({ scope }),
     setSelectedCheckpointId: (selectedCheckpointId) => set({ selectedCheckpointId }),
-    clearFeedback: () => set({ error: null, feedback: null }),
+    clearFeedback: (owner) => set((state) => (state.feedback?.owner === owner ? { feedback: null } : {})),
 
     async refresh(conversationId, overrideScope, overrideCheckpointId) {
       if (!conversationId.trim()) {

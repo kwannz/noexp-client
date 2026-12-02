@@ -278,6 +278,14 @@ test("[UX-01] tool panes: unbound empty state, focus after close and cancel, 390
       assert.equal(await js(`document.querySelector(${JSON.stringify(pane)}).textContent.includes("b.txt")`), true, "Task B keeps its own review");
       await select(reviewA.title);
       await until(() => visible(notice), "Task A shows its rollback result when shown again");
+      // Once seen, the result is not reported again: leaving A and coming back shows no stale notice.
+      await select(reviewB.title);
+      await until(() => js(`document.querySelector(${JSON.stringify(pane)})?.textContent.includes("b.txt")`), "Task B shows its own change again");
+      assert.equal(await visible(notice), false, "Task B still shows no rollback result");
+      await select(reviewA.title);
+      await until(() => js(`!document.querySelector(${JSON.stringify(pane)})?.textContent.includes("b.txt")`), "Task A's own review is shown");
+      await js("new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))");
+      assert.equal(await visible(notice), false, "Task A's earlier rollback result does not reappear after A was left");
     });
   } finally {
     await browser?.stop();

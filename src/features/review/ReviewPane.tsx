@@ -61,6 +61,7 @@ export function ReviewPane({
   const setScope = useReviewStore((s) => s.setScope);
   const setSelectedCheckpointId = useReviewStore((s) => s.setSelectedCheckpointId);
   const refresh = useReviewStore((s) => s.refresh);
+  const clearFeedback = useReviewStore((s) => s.clearFeedback);
   const addAnnotation = useReviewStore((s) => s.addAnnotation);
   const removeAnnotation = useReviewStore((s) => s.removeAnnotation);
   const clearAnnotations = useReviewStore((s) => s.clearAnnotations);
@@ -74,6 +75,12 @@ export function ReviewPane({
     if (!visible || !conversationId || !workspaceCwd) return;
     void refresh(conversationId);
   }, [visible, conversationId, workspaceCwd, refresh]);
+
+  // A result is reported once in its own task: leaving that task drops it, so it does not reappear later.
+  useEffect(() => {
+    if (!conversationId) return;
+    return () => clearFeedback(conversationId);
+  }, [conversationId, clearFeedback]);
 
   const effectiveCheckpointId = useMemo(
     () =>
