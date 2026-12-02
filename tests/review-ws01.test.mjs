@@ -55,7 +55,8 @@ function render(mod, locale, props = {}) {
 
 test("[WS-01] a rollback refused during a run shows the localized explanation in all three languages", async () => {
   const mod = await loadReview();
-  mod.useReviewStore.setState({ error: RUN_ACTIVE, loading: false });
+  // The failure belongs to the task whose read or rollback produced it.
+  mod.useReviewStore.setState({ owner: "conv-a", error: RUN_ACTIVE, loading: false });
   const expected = {
     en: "This conversation is still running, so its files can&#x27;t be rolled back, reverted or committed yet.",
     "zh-CN": "这个对话仍在运行，暂时不能退回、退回文件或提交。",

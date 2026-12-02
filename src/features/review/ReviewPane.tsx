@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AlertCircle,
   Check,
@@ -17,7 +17,7 @@ import { Badge, Button, SegmentedControl } from "@/ui/primitives";
 import { cn } from "@/ui/utils";
 import { CommitFooter } from "@/features/review/CommitFooter";
 import { DiffFileBlock } from "@/features/review/DiffFileBlock";
-import { reviewAnnotationKey, useReviewStore } from "@/features/review/store";
+import { reviewAnnotationKey, useReviewStore, type ReviewFeedback } from "@/features/review/store";
 import {
   formatReviewAnnotationsMessage,
   resolveEffectiveCheckpointId,
@@ -26,6 +26,7 @@ import {
 } from "@/features/review/types";
 
 const NO_ANNOTATIONS: ReviewAnnotation[] = [];
+const NO_CHECKPOINTS: ReturnType<typeof useReviewStore.getState>["checkpoints"] = [];
 
 export interface ReviewPaneProps {
   visible: boolean;
@@ -50,8 +51,17 @@ export function ReviewPane({
   const { t } = useI18n();
   const scope = useReviewStore((s) => s.scope);
   const selectedCheckpointId = useReviewStore((s) => s.selectedCheckpointId);
-  const diff = useReviewStore((s) => s.diff);
-  const checkpoints = useReviewStore((s) => s.checkpoints);
+  // Results belong to the task that read them; an unbound or different task sees none of them.
+  const ownsResults = useReviewStore((s) => Boolean(workspaceCwd) && s.owner !== null && s.owner === conversationId);
+  const storedDiff = useReviewStore((s) => s.diff);
+  const storedCheckpoints = useReviewStore((s) => s.checkpoints);
+  const storedError = useReviewStore((s) => s.error);
+  // A revert or rollback result belongs to the task it changed, even if it finished while another was shown.
+  const feedback = useReviewStore((s) => (workspaceCwd && conversationId ? s.feedback[conversationId] ?? null : null));
+  const diff = ownsResults ? storedDiff : null;
+  const checkpoints = ownsResults ? storedCheckpoints : NO_CHECKPOINTS;
+  const error = (ownsResults ? storedError : null) ?? feedback?.error ?? null;
+  const notice = feedback?.notice ?? null;
   const annotationKey =
     conversationId && workspaceCwd ? reviewAnnotationKey(conversationId, workspaceCwd) : null;
   const annotations = useReviewStore((s) =>
@@ -59,15 +69,14 @@ export function ReviewPane({
   );
   const loading = useReviewStore((s) => s.loading);
   const mutating = useReviewStore((s) => s.mutating);
-  const error = useReviewStore((s) => s.error);
   const [initGitFailure, setInitGitFailure] = useState<{ error: unknown } | null>(null);
   const [initializingGit, setInitializingGit] = useState(false);
   const shownFailure = initGitFailure ?? (error ? { error } : null);
   const errorView = shownFailure ? describeAppError(shownFailure.error, t) : null;
-  const notice = useReviewStore((s) => s.notice);
   const setScope = useReviewStore((s) => s.setScope);
   const setSelectedCheckpointId = useReviewStore((s) => s.setSelectedCheckpointId);
   const refresh = useReviewStore((s) => s.refresh);
+  const clearFeedback = useReviewStore((s) => s.clearFeedback);
   const addAnnotationFor = useReviewStore((s) => s.addAnnotation);
   const removeAnnotationFor = useReviewStore((s) => s.removeAnnotation);
   const clearAnnotationsFor = useReviewStore((s) => s.clearAnnotations);
@@ -87,6 +96,20 @@ export function ReviewPane({
     if (!visible || !conversationId || !workspaceCwd) return;
     void refresh(conversationId);
   }, [visible, conversationId, workspaceCwd, refresh]);
+
+  // A result is reported once in its own task: leaving that task drops it only if Review showed it,
+  // so a result that landed while Review was hidden waits for the user to see it.
+  const seenFeedback = useRef<ReviewFeedback | null>(null);
+  useEffect(() => {
+    if (visible && feedback) seenFeedback.current = feedback;
+  }, [visible, feedback]);
+  useEffect(() => {
+    if (!conversationId) return;
+    return () => {
+      if (seenFeedback.current) clearFeedback(seenFeedback.current);
+      seenFeedback.current = null;
+    };
+  }, [conversationId, clearFeedback]);
 
   const effectiveCheckpointId = useMemo(
     () =>

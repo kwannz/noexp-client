@@ -637,6 +637,11 @@ export const zhTWExt: Record<keyof typeof enExt, string> = {
   "fanout.mergedBanner": "已將所選候選合併至工作區，並徹底清理全部暫存工作樹與分支。",
   "fanout.interruptedBanner": "並行對比因重新啟動而中斷。可檢視部分結果或全部丟棄以清理暫存分支。",
   "fanout.emptySession": "目前沒有進行中的並行對比。",
+  "fanout.loadFailed": "無法讀取此任務的並行對比：{reason}",
+  "fanout.lateActionFailed": "離開此任務後，這次並行對比的合併或丟棄失敗了：{reason}",
+  "fanout.retry": "重試",
+  "fanout.discardedNotice": "已丟棄這次並行對比。執行中的代理已停止，暫存分支已刪除。",
+  "fanout.keepsRunning": "關閉此視窗後代理會繼續執行，可在「改動審查」中查看進度。",
 
   "queue.headerTitle": "排隊訊息（{count}）",
   "queue.pausedBannerTitle": "佇列已暫停 — 上一次執行未完成",

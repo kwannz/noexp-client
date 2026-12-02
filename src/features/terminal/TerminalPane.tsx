@@ -57,6 +57,8 @@ export function TerminalPane({
   const commandInput = drafts[draftKey] ?? "";
   const setCommandInput = (value: string) => setDrafts((previous) => ({ ...previous, [draftKey]: value }));
   const scrollRef = useRef<HTMLDivElement>(null);
+  const paneRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     let disposed = false;
@@ -90,6 +92,16 @@ export function TerminalPane({
   const isRunning = Boolean(active);
   const isCancelling = active?.manualControl === "cancelling";
 
+  // Stop disappears when the run ends; keyboard focus that was on it (or lost) goes back to the input.
+  const wasRunning = useRef(isRunning);
+  useEffect(() => {
+    const ended = wasRunning.current && !isRunning;
+    wasRunning.current = isRunning;
+    const pane = paneRef.current, focused = document.activeElement;
+    if (!ended || !pane || pane.closest("[inert]")) return;
+    if (!focused || focused === document.body || pane.contains(focused)) inputRef.current?.focus({ preventScroll: true });
+  }, [isRunning]);
+
   const handleRun = async () => {
     const trimmed = commandInput.trim();
     if (!trimmed || isRunning) return;
@@ -108,6 +120,7 @@ export function TerminalPane({
 
   return (
     <div
+      ref={paneRef}
       data-testid="terminal-pane"
       className={cn(
         "flex h-full min-h-[260px] flex-col rounded-xl border border-hairline bg-surface overflow-hidden",
@@ -209,6 +222,7 @@ export function TerminalPane({
       <div className="flex items-center gap-2 px-3 py-2.5 border-t border-hairline bg-elevated/40">
         <span className="font-mono text-[12px] text-accent-cool select-none">$</span>
         <input
+          ref={inputRef}
           type="text"
           data-testid="terminal-command-input"
           value={commandInput}
@@ -222,9 +236,11 @@ export function TerminalPane({
               }
             }
           }}
-          disabled={isRunning}
+          // Read-only rather than disabled: keyboard focus stays here so Tab reaches Stop.
+          readOnly={isRunning}
+          aria-label={tr("terminal.commandPlaceholder")}
           placeholder={tr("terminal.commandPlaceholder")}
-          className="flex-1 min-w-0 bg-transparent font-mono text-[12.5px] text-ink-primary placeholder:text-ink-muted focus:outline-none disabled:opacity-50"
+          className="flex-1 min-w-0 bg-transparent font-mono text-[12.5px] text-ink-primary placeholder:text-ink-muted focus:outline-none read-only:opacity-50"
         />
 
         {isRunning ? (

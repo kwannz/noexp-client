@@ -89,3 +89,115 @@ export async function startTestChromium(binary, profile) {
     throw err;
   }
 }
+
+/** Polls `check` until it returns a truthy value, failing with `description` after `timeout` ms. */
+export async function until(check, description, timeout = 15000) {
+  const deadline = Date.now() + timeout;
+  do {
+    const result = await check();
+    if (result) return result;
+    await delay(50);
+  } while (Date.now() < deadline);
+  assert.fail(description);
+}
+
+// Resolves `find` (an expression yielding an element or null) to a stable, uncovered point and clicks it.
+async function clickFound(page, find, description) {
+  const point = await until(() => page.evaluate(`(async () => {
+    const el = ${find};
+    if (!el) return null;
+    el.scrollIntoView({ block: "nearest" });
+    const first = el.getBoundingClientRect();
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    if (!el.isConnected) return null;
+    const rect = el.getBoundingClientRect(), x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+    if (Math.abs(rect.x - first.x) + Math.abs(rect.y - first.y) > 0.2) return null;
+    return el.contains(document.elementFromPoint(x, y)) ? { x, y } : null;
+  })()`), description);
+  await page.call("Input.dispatchMouseEvent", { type: "mouseMoved", ...point });
+  await page.call("Input.dispatchMouseEvent", { type: "mousePressed", button: "left", clickCount: 1, ...point });
+  await page.call("Input.dispatchMouseEvent", { type: "mouseReleased", button: "left", clickCount: 1, ...point });
+}
+
+/**
+ * Clicks the visible, enabled button in `scope` whose text, first child text or aria-label is `label`,
+ * with real mouse events at a point that is not covered and no longer moving.
+ */
+export function clickButton(page, scope, label) {
+  return clickFound(page, `[...(document.querySelector(${JSON.stringify(scope)})?.querySelectorAll('button') ?? [])]
+      .find((b) => b.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && !b.disabled &&
+        (b.textContent.trim() === ${JSON.stringify(label)} || b.firstElementChild?.textContent.trim() === ${JSON.stringify(label)} || b.getAttribute("aria-label") === ${JSON.stringify(label)}))`,
+  `The ${label} action should be visible and reachable in ${scope}`);
+}
+
+/** Clicks the first visible element matching `selector` with real mouse events. */
+export function clickElement(page, selector) {
+  return clickFound(page, `[...document.querySelectorAll(${JSON.stringify(selector)})].find((el) => el.checkVisibility())`,
+    `${selector} should be visible and reachable`);
+}
+
+/** Presses and releases one key through the real input pipeline. */
+export async function pressKey(page, key, code, modifiers = 0) {
+  for (const type of ["keyDown", "keyUp"]) {
+    await page.call("Input.dispatchKeyEvent", { type, key, code, modifiers });
+  }
+}
+
+/** The centre of the visible history entry titled `title`, or null while it is not shown. */
+export function historyItemPoint(page, title) {
+  return page.evaluate(`(async () => {
+    const el = [...document.querySelectorAll('aside span')].find((s) => !s.childElementCount && s.textContent.trim() === ${JSON.stringify(title)} && s.checkVisibility());
+    if (!el) return null;
+    const first = el.getBoundingClientRect();
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    const rect = el.getBoundingClientRect(), x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+    // A sidebar that is still sliding in would move the row away from the click.
+    if (Math.abs(rect.x - first.x) + Math.abs(rect.y - first.y) > 0.2) return null;
+    return el.contains(document.elementFromPoint(x, y)) ? { x, y } : null;
+  })()`);
+}
+
+/** Selects a conversation from the history list with a real mouse click. */
+export async function selectHistoryItem(page, title) {
+  const point = await until(() => historyItemPoint(page, title), "The chat must be selectable in history: " + title);
+  await page.call("Input.dispatchMouseEvent", { type: "mouseMoved", ...point });
+  for (const type of ["mousePressed", "mouseReleased"]) {
+    await page.call("Input.dispatchMouseEvent", { type, button: "left", clickCount: 1, ...point });
+  }
+}
+
+/**
+ * Holds the page's next `/api/command` request for `cmd` in Chromium's network stack. The real server
+ * answers it only after `release()`, which resolves once that real response has reached the page.
+ */
+export async function holdCommand(page, cmd) {
+  let held = null, failure = null;
+  const off = page.on("Fetch.requestPaused", ({ requestId, networkId, request }) => {
+    if (!held && request.postData && JSON.parse(request.postData).cmd === cmd) {
+      held = { requestId, networkId };
+      return;
+    }
+    page.call("Fetch.continueRequest", { requestId }).catch((err) => { failure ??= err; });
+  });
+  await page.call("Network.enable");
+  await page.call("Fetch.enable", { patterns: [{ urlPattern: "*/api/command", requestStage: "Request" }] });
+  return {
+    sent: () => until(() => { if (failure) throw failure; return held; }, `The ${cmd} command should be sent`),
+    async release() {
+      const arrived = new Promise((resolve) => {
+        const stop = page.on("Network.loadingFinished", ({ requestId }) => {
+          if (requestId === held.networkId) { stop(); resolve(); }
+        });
+      });
+      await page.call("Fetch.continueRequest", { requestId: held.requestId });
+      await page.call("Fetch.disable");
+      off();
+      if (failure) throw failure;
+      await arrived;
+      // Let the page parse the response and commit the render it causes.
+      await page.evaluate("new Promise((r) => setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(r)), 50))");
+    },
+  };
+}

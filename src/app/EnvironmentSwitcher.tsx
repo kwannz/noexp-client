@@ -58,7 +58,11 @@ export function EnvironmentSwitcher(props: EnvironmentSwitcherProps) {
       setError(extractErrorMessage(err));
     });
     const onPointer = (event: PointerEvent) => {
-      if (rootRef.current && !rootRef.current.contains(event.target as Node)) onOpenChange(false);
+      const target = event.target as Node;
+      // A dialog opened from the popover's folder tools sits on top of it; working in that dialog
+      // keeps the popover, so closing the dialog can return focus to the control that opened it.
+      if (target instanceof Element && target.closest('[aria-modal="true"]')) return;
+      if (rootRef.current && !rootRef.current.contains(target)) onOpenChange(false);
     };
     const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") onOpenChange(false); };
     window.addEventListener("pointerdown", onPointer);

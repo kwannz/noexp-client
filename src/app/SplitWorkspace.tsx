@@ -34,9 +34,11 @@ import type { RegionId } from "@/core/layoutModel";
 import { useI18n } from "@/core/i18n";
 import type { ResolvedTheme } from "@/core/theme";
 import { cn } from "@/ui/utils";
-import { Button, SegmentedControl, Tooltip } from "@/ui/primitives";
+import { Button, SegmentedControl, Tooltip, useReturnFocus } from "@/ui/primitives";
 import {
   BrowserPane,
+  EMPTY_BROWSER_DRAFT,
+  type BrowserInputDraft,
   buildManualBrowserActions,
   normalizeBrowserUrlInput,
 } from "@/features/browser/BrowserPane";
@@ -74,6 +76,8 @@ interface SplitWorkspaceProps {
   tab: SplitWorkspaceTab;
   onTabChange: (tab: SplitWorkspaceTab) => void;
   onClose: () => void;
+  /** Receives keyboard focus on close when the control that opened the workspace is gone. */
+  focusFallback?: () => HTMLElement | null;
   onBrowserNotice: (message: string, kind: "info" | "error", meta?: { err?: unknown }) => void;
   // Managed Local Terminal & Review props
   activeConvId?: string | null;
@@ -133,6 +137,7 @@ export function SplitWorkspace({
   tab,
   onTabChange,
   onClose,
+  focusFallback,
   onBrowserNotice,
   activeConvId = null,
   workspaceCwd = null,
@@ -178,6 +183,9 @@ export function SplitWorkspace({
   const activeConvIdRef = useRef(activeConvId);
   activeConvIdRef.current = activeConvId;
   const openingTerminalAddress = useRef(new Set<string>());
+  useReturnFocus(open, containerRef, focusFallback);
+  // The browser pane remounts per task; each task's typed address and selector live here.
+  const [browserDrafts, setBrowserDrafts] = useState<Record<string, BrowserInputDraft>>({});
 
   const changeTab = (next: SplitWorkspaceTab) => {
     onTabChange(next);
@@ -389,6 +397,8 @@ export function SplitWorkspace({
         <BrowserPane
           key={activeConvId ?? ""}
           visible={open && tab === "browser"}
+          draft={browserDrafts[activeConvId ?? ""] ?? EMPTY_BROWSER_DRAFT}
+          onDraftChange={(draft) => setBrowserDrafts((drafts) => ({ ...drafts, [activeConvId ?? ""]: draft }))}
           spaces={spaces}
           activeSpaceId={activeSpaceId}
           onSelectSpace={onSelectSpace}

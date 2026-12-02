@@ -65,8 +65,19 @@ export function buildManualBrowserActions(
   ];
 }
 
+/** Typed but not yet run address and selector. A null address follows the session's page. */
+export interface BrowserInputDraft {
+  url: string | null;
+  selector: string;
+}
+
+export const EMPTY_BROWSER_DRAFT: BrowserInputDraft = { url: null, selector: "" };
+
 interface BrowserPaneProps {
   visible: boolean;
+  /** The task's own address and selector draft, held by the workbench across task switches. */
+  draft: BrowserInputDraft;
+  onDraftChange: (draft: BrowserInputDraft) => void;
   spaces: BrowserSpaceState[];
   activeSpaceId: string | null;
   onSelectSpace: (spaceId: string) => void;
@@ -83,6 +94,8 @@ interface BrowserPaneProps {
 
 export function BrowserPane({
   visible,
+  draft,
+  onDraftChange,
   spaces,
   activeSpaceId,
   onSelectSpace,
@@ -131,10 +144,10 @@ export function BrowserPane({
     [spaces, activeSpaceId],
   );
 
-  const [urlInput, setUrlInput] = useState(() =>
-    normalizeBrowserUrlInput(activeSpace?.url),
-  );
-  const [selectorInput, setSelectorInput] = useState("");
+  const urlInput = draft.url ?? normalizeBrowserUrlInput(activeSpace?.url);
+  const selectorInput = draft.selector;
+  const setUrlInput = (url: string) => onDraftChange({ ...draft, url });
+  const setSelectorInput = (selector: string) => onDraftChange({ ...draft, selector });
   const [cleanupAfterRead, setCleanupAfterRead] = useState(true);
   const [showBrowserOptions, setShowBrowserOptions] = useState(false);
   const [runningBrowser, setRunningBrowser] = useState(false);
@@ -159,8 +172,21 @@ export function BrowserPane({
     if (el) el.inert = !visible;
   }, [visible]);
 
+  // A navigation or a switch between sessions shows that session's page again. The pane remounts per task,
+  // so the first render of a task keeps the draft it left behind.
+  const lastSpace = useRef({ spaceId: activeSpace?.spaceId, url: activeSpace?.url });
+  const latestDraft = useRef({ draft, onDraftChange });
+  latestDraft.current = { draft, onDraftChange };
   useEffect(() => {
-    setUrlInput(normalizeBrowserUrlInput(activeSpace?.url));
+    const previous = lastSpace.current;
+    lastSpace.current = { spaceId: activeSpace?.spaceId, url: activeSpace?.url };
+    const switched = Boolean(previous.spaceId) && previous.spaceId !== activeSpace?.spaceId;
+    const navigated = previous.spaceId === activeSpace?.spaceId && previous.url !== activeSpace?.url
+      && normalizeBrowserUrlInput(activeSpace?.url) !== "";
+    // A session that only just started (blank page) leaves an address typed while it was starting.
+    if (!switched && !navigated) return;
+    const { draft: current, onDraftChange: change } = latestDraft.current;
+    if (current.url !== null) change({ ...current, url: null });
   }, [activeSpace?.spaceId, activeSpace?.url]);
 
   useEffect(() => {
@@ -218,6 +244,17 @@ export function BrowserPane({
       cancelled = true;
     };
   }, [visible, activeConversationId, lastExecResult]);
+
+  // When a run ends, keyboard focus that was on Stop (or lost) returns to the address field.
+  const urlInputRef = useRef<HTMLInputElement | null>(null);
+  const wasRunning = useRef(runningBrowser);
+  useEffect(() => {
+    const ended = wasRunning.current && !runningBrowser;
+    wasRunning.current = runningBrowser;
+    const pane = paneRootRef.current, focused = document.activeElement;
+    if (!ended || !pane || pane.closest("[inert]")) return;
+    if (!focused || focused === document.body || pane.contains(focused)) urlInputRef.current?.focus({ preventScroll: true });
+  }, [runningBrowser]);
 
   const actionControl = resolveBrowserActionControl({
     hasActiveSpace: Boolean(activeSpace),
@@ -396,6 +433,8 @@ export function BrowserPane({
       <div className="p-3 space-y-2 border-b border-hairline shrink-0">
         <div className="flex items-center gap-1.5">
           <input
+            ref={urlInputRef}
+            aria-label={t("browser.urlAria")}
             value={urlInput}
             onChange={(e) => setUrlInput(e.target.value)}
             onKeyDown={(e) => {
@@ -480,6 +519,7 @@ export function BrowserPane({
           <div className="space-y-2.5 pt-1 text-[11px] animate-surface-enter">
             <div className="flex items-center justify-between gap-2">
               <input
+                aria-label={t("browser.selectorPlaceholder")}
                 value={selectorInput}
                 onChange={(e) => setSelectorInput(e.target.value)}
                 placeholder={t("browser.selectorPlaceholder")}

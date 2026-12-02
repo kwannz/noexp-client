@@ -277,6 +277,7 @@ export const en = {
   "browser.newSpace": "New Session",
   "browser.optionsTitle": "Browser options",
   "browser.optionsAria": "Toggle browser options",
+  "browser.urlAria": "Browser address",
   "browser.selectorPlaceholder": "Optional CSS selector to click…",
   "browser.autoClearAria": "Auto-clear snapshot after reading",
   "browser.autoClear": "Auto-clear",

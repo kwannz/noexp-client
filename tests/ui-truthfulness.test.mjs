@@ -190,6 +190,8 @@ test("[T-04] browser panel removes user-facing Test HITL debug button and i18n k
       onReleaseSpace: async () => {},
       onRunBrowserActions: async () => null,
       lastExecResult: null,
+      draft: { url: null, selector: "" },
+      onDraftChange: () => {},
     }),
   );
   assert.doesNotMatch(html, /Test HITL|cs_test_demo/);
@@ -226,6 +228,8 @@ test("[T-05] browser panel removes hardcoded default URL and blocks running with
       onReleaseSpace: async () => {},
       onRunBrowserActions: async () => null,
       lastExecResult: null,
+      draft: { url: null, selector: "" },
+      onDraftChange: () => {},
     }),
   );
   assert.doesNotMatch(html, /docs\.tauri\.app/);

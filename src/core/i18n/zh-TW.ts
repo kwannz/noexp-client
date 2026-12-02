@@ -278,6 +278,7 @@ export const zhTW: Dictionary = {
   "browser.newSpace": "新增瀏覽工作階段",
   "browser.optionsTitle": "瀏覽器選項",
   "browser.optionsAria": "切換瀏覽器選項",
+  "browser.urlAria": "瀏覽器網址",
   "browser.selectorPlaceholder": "選填：要點擊的 CSS 選擇器…",
   "browser.autoClearAria": "讀取後自動清理快照",
   "browser.autoClear": "自動清理",

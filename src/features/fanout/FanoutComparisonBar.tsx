@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -7,6 +7,7 @@ import {
   GitMerge,
   Layers,
   Loader2,
+  RefreshCw,
   Trash2,
   XCircle,
 } from "lucide-react";
@@ -99,10 +100,15 @@ export function FanoutComparisonBar({
   className,
 }: FanoutComparisonBarProps) {
   const { t } = useI18n();
-  const session = useFanoutStore((s) => s.session);
+  const owned = useFanoutStore((s) => s.owner === conversationId);
+  const starting = useFanoutStore((s) => s.starting);
+  const outcome = useFanoutStore((s) => s.outcome);
+  // A comparison is shown only in the task it belongs to.
+  const session = useFanoutStore((s) => (s.session?.conversationId === conversationId ? s.session : null));
   const selectedBranchId = useFanoutStore((s) => s.selectedBranchId);
   const mutating = useFanoutStore((s) => s.mutating);
   const error = useFanoutStore((s) => s.error);
+  const lateError = useFanoutStore((s) => s.lateError);
   const loadForConversation = useFanoutStore((s) => s.loadForConversation);
   const refreshSession = useFanoutStore((s) => s.refreshSession);
   const selectBranch = useFanoutStore((s) => s.selectBranch);
@@ -161,8 +167,51 @@ export function FanoutComparisonBar({
     [activeBranch?.diff],
   );
 
-  if (!session || session.conversationId !== conversationId) {
-    return null;
+  // Discard removes the button that had focus; keyboard focus moves to the outcome it produced.
+  const outcomeRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = outcomeRef.current, focused = document.activeElement;
+    if (!el || el.closest("[inert]") || el.getClientRects().length === 0) return;
+    if (!focused || focused === document.body) el.focus({ preventScroll: true });
+  }, [outcome, owned, session]);
+
+  if (!owned) return null;
+  // A merge or discard that failed while another task was shown is reported here, beside any read failure.
+  const lateAlert = lateError ? (
+    <div role="alert" data-testid="fanout-late-error" className="flex items-start gap-2 text-accent-rose">
+      <XCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+      <span className="min-w-0 flex-1 break-words">{t("fanout.lateActionFailed", { reason: lateError })}</span>
+    </div>
+  ) : null;
+  if (!session) {
+    // Empty is the only state with nothing to say: no comparison, no failure, nothing running.
+    if (!error && !lateError && !outcome && !starting) return null;
+    return (
+      <section data-testid="fanout-comparison-bar"
+        className={cn("flex flex-col gap-2 rounded-xl border border-hairline bg-surface/95 p-3 text-xs", className)}>
+        {lateAlert}
+        {error ? (
+          <div role="alert" className="flex flex-wrap items-center gap-2 text-accent-rose">
+            <XCircle className="h-3.5 w-3.5 shrink-0" />
+            <span className="min-w-0 flex-1 break-words">{t("fanout.loadFailed", { reason: error })}</span>
+            <Button type="button" variant="outline" size="xs" onClick={() => void loadForConversation(conversationId)}>
+              <RefreshCw className="h-3 w-3" />
+              <span>{t("fanout.retry")}</span>
+            </Button>
+          </div>
+        ) : starting ? (
+          <div role="status" className="flex items-center gap-2 text-ink-secondary">
+            <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+            <span>{t("fanout.starting")}</span>
+          </div>
+        ) : !outcome ? null : (
+          <div ref={outcomeRef} role="status" tabIndex={-1} className="flex items-center gap-2 text-ink-secondary focus:outline-none">
+            <Trash2 className="h-3.5 w-3.5 shrink-0" />
+            <span>{t("fanout.discardedNotice")}</span>
+          </div>
+        )}
+      </section>
+    );
   }
 
   const canMerge =
@@ -214,7 +263,6 @@ export function FanoutComparisonBar({
   };
 
   const handleDiscard = async () => {
-    if (mutating) return;
     const discarded = await discardSession();
     if (discarded) {
       onWorkspaceMutated?.();
@@ -376,8 +424,9 @@ export function FanoutComparisonBar({
         </div>
       )}
 
+      {lateAlert}
       {error && (
-        <div className="flex items-start gap-2 rounded-lg border border-accent-rose/40 bg-accent-rose/10 px-2.5 py-1.5 text-[11.5px] text-accent-rose">
+        <div role="alert" className="flex items-start gap-2 rounded-lg border border-accent-rose/40 bg-accent-rose/10 px-2.5 py-1.5 text-[11.5px] text-accent-rose">
           <XCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
           <span>{error}</span>
         </div>

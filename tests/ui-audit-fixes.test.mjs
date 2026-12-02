@@ -34,6 +34,10 @@ const ui = await bundleHarness(outDir, "audit", [
   'export { LiveStudioPane } from "@/features/preview/LiveStudioPane";',
   'export { Sidebar } from "@/features/sidebar/Sidebar";',
   'export { InlineNotice } from "@/ui/primitives";',
+  'export { ReviewPane } from "@/features/review/ReviewPane";',
+  'export { useReviewStore } from "@/features/review/store";',
+  'export { TerminalPane } from "@/features/terminal/TerminalPane";',
+  'export { FilesPane } from "@/features/files/FilesPane";',
 ], { liveZustand: true });
 const h = React.createElement;
 const en = ui.createTranslator("en");
@@ -64,6 +68,29 @@ test("[UI-Audit-10] unbound, loading and failed workspace reads never claim an e
     else if (state.error) assert.ok(html.includes(state.error.message));
     else assert.ok(html.includes(en("review.noWorkspaceBody")));
   }
+});
+test("[UX-01] an unbound task shows the bind prompt in Review, Files and Terminal, never another task's failure", (ctx) => {
+  const previous = ui.useReviewStore.getState();
+  ctx.after(() => ui.useReviewStore.setState(previous));
+  const otherTaskRead = {
+    owner: "bound-task", error: "Workspace read failed for bound-task", notice: "Restored bound-task",
+    diff: { isGitRepo: true, files: [], notice: "bound-task diff notice" }, checkpoints: [], loading: false,
+  };
+  ui.useReviewStore.setState(otherTaskRead);
+  for (const [conversationId, workspaceCwd] of [["unbound-task", null], ["second-bound-task", "/tmp/second"]]) {
+    const html = render(ui.ReviewPane, { visible: false, conversationId, workspaceCwd, onSendAnnotations: noop });
+    assert.ok(!html.includes("bound-task"), "Another task's review result must not appear in " + conversationId);
+    assert.ok(!html.includes('data-testid="review-error"'), "No failure is shown for " + conversationId);
+    assert.ok(!html.includes(en("review.filesChanged", { count: 0 })), "No fabricated zero count for " + conversationId);
+    if (!workspaceCwd) assert.ok(html.includes(en("review.noWorkspaceTitle")));
+  }
+  const terminal = render(ui.TerminalPane, { conversationId: "unbound-task", cwd: null });
+  assert.ok(terminal.includes(en("terminal.noWorkspace")) && terminal.includes(en("terminal.empty")));
+  assert.ok(!/role="alert"|accent-rose/.test(terminal), "An unbound terminal is an empty state, not an error");
+  const files = render(ui.FilesPane, { conversationId: "unbound-task", cwd: null, isGitRepo: false, permissionMode: "ask",
+    visible: true, onOpenFolder: noop });
+  assert.ok(files.includes(en("files.chooseFolder")) && files.includes('data-testid="files-open-folder"'));
+  assert.ok(!files.includes('role="alert"'), "An unbound Files view is an empty state, not an error");
 });
 function render(component, props) {
   return renderToStaticMarkup(h(ui.I18nProvider, null, h(component, props)));
@@ -274,7 +301,7 @@ test("[UI-Audit-7] overlays preserve access to approvals and live drag respects 
 
 test("[UI-Audit-8] Browser, Preview and split containers exclude inactive content from focus", (ctx) => {
   for (const [component, props] of [
-    [ui.BrowserPane, { spaces: [], activeSpaceId: null, lastExecResult: null }],
+    [ui.BrowserPane, { spaces: [], activeSpaceId: null, lastExecResult: null, draft: { url: null, selector: "" }, onDraftChange: noop }],
     [ui.LiveStudioPane, { open: true, widthPx: 480, resolvedTheme: "dark", artifact: null, artifacts: [] }],
   ]) {
     const hidden = render(component, { ...props, visible: false }).match(/^<[^>]+>/)[0];
