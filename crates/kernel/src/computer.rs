@@ -481,9 +481,7 @@ pub trait ComputerDriver: Send + Sync {
         &self,
         req: &ComputerScreenshotRequest,
     ) -> AppResult<ComputerScreenshotResult>;
-    async fn cancel_active(&self) -> AppResult<bool> {
-        Ok(false)
-    }
+    async fn cancel_active(&self) -> AppResult<bool>;
     async fn health_check(&self) -> AppResult<String> {
         let st = self.status().await?;
         Ok(if st.available {
