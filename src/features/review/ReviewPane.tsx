@@ -3,6 +3,7 @@ import {
   AlertCircle,
   Check,
   FileDiff,
+  GitBranch,
   History,
   Info,
   Loader2,
@@ -72,6 +73,7 @@ export function ReviewPane({
   };
   const revertFile = useReviewStore((s) => s.revertFile);
   const rollbackToCheckpoint = useReviewStore((s) => s.rollbackToCheckpoint);
+  const initGit = useReviewStore((s) => s.initGit);
 
   const [truncateConversation, setTruncateConversation] = useState(false);
   const [confirmRollback, setConfirmRollback] = useState(false);
@@ -120,6 +122,11 @@ export function ReviewPane({
     if (!formatted) return;
     onSendAnnotations(formatted);
     if (annotationKey) clearAnnotationsFor(annotationKey);
+  };
+
+  const handleInitGit = async () => {
+    if (!conversationId) return;
+    if (await initGit(conversationId)) onWorkspaceMutated?.();
   };
 
   const handleRevertFile = async (filePath: string) => {
@@ -339,6 +346,17 @@ export function ReviewPane({
             <div className="text-[12px] text-ink-muted">
               {t("review.notGitBody")}
             </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              data-testid="review-init-git"
+              disabled={mutating || !conversationId}
+              onClick={() => void handleInitGit()}
+            >
+              <GitBranch className="h-3.5 w-3.5" />
+              <span>{t("files.initGit")}</span>
+            </Button>
           </div>
         ) : !diff || diff.files.length === 0 ? (
           <div className="rounded-xl border border-hairline bg-elevated/40 px-4 py-10 text-center space-y-1.5">

@@ -35,9 +35,11 @@ export async function runR14a(ctx) {
     fs.mkdirSync(repoUnborn, { recursive: true });
     fs.mkdirSync(repoCommitted, { recursive: true });
 
-    // 1. Unborn git repo (is_git_repo=true, HEAD missing -> create_checkpoint fails genuinely)
+    // 1. Git repo whose checkpoint ref cannot be written: a plain file occupies `.git/refs/noexp`,
+    //    so `git update-ref refs/noexp/checkpoints/...` fails genuinely (is_git_repo stays true).
     git(repoUnborn, ["init", "-q"]);
     fs.writeFileSync(path.join(repoUnborn, "README.md"), "unborn\n");
+    fs.writeFileSync(path.join(repoUnborn, ".git", "refs", "noexp"), "not a ref directory\n");
 
     // 2. Committed git repo with AGENTS.md containing an injection lure
     git(repoCommitted, ["init", "-q"]);

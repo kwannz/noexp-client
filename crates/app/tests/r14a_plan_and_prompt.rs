@@ -92,10 +92,11 @@ fn r14a_approve_workflow_plan_blocks_on_git_checkpoint_failure() {
                 String::from_utf8_lossy(&out.stderr)
             );
         };
-        // Unborn Git repo (no commits yet): `inspect_workspace` sees `is_git_repo = true`,
-        // while real `create_checkpoint` fails (`WFL-002`) because HEAD does not exist.
+        // A Git repo (`is_git_repo = true`) whose checkpoint ref cannot be written: a plain file
+        // occupies `.git/refs/noexp`, so the real `create_checkpoint` fails (`WFL-002`).
         run_git(&["init", "-q"]);
         fs::write(repo.join("README.md"), "unborn repo\n").expect("write readme");
+        fs::write(repo.join(".git").join("refs").join("noexp"), "not a ref directory\n").expect("block checkpoint refs");
 
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("listen");
         let ctx = support::open(dir.path(), listener.local_addr().expect("address"));
@@ -124,7 +125,7 @@ fn r14a_approve_workflow_plan_blocks_on_git_checkpoint_failure() {
         })
         .expect("save workflow");
 
-        let error = ctx.approve_workflow_plan(&conv.id).await.expect_err("unborn repository has no HEAD to checkpoint");
+        let error = ctx.approve_workflow_plan(&conv.id).await.expect_err("the checkpoint ref cannot be written");
         assert_eq!(error.code(), "WFL-002");
         let conv_after = ctx.store.get_conversation(&conv.id).expect("get conv after");
         assert_eq!(

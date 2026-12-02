@@ -239,12 +239,9 @@ pub async fn create_turn_checkpoint(
     label: &str,
 ) -> AppResult<GitCheckpoint> {
     let dir = require_existing_dir(cwd, "Checkpoint cwd")?;
+    // WS-01: a folder whose Git was just initialized has no commit yet; its checkpoint is a
+    // parentless snapshot commit, so a plain folder gets per-turn checkpoints right after init.
     let (head_opt, index_before) = capture_head_and_index_state(&dir).await?;
-    let Some(head_sha) = head_opt else {
-        return Err(AppError::InvalidInput(
-            "Cannot create checkpoint without an initial Git commit (HEAD does not exist)".to_string(),
-        ));
-    };
 
     let (st_code, st_out, st_err) = run_git(
         &dir,
@@ -279,19 +276,24 @@ pub async fn create_turn_checkpoint(
         label.trim().to_string()
     };
 
-    let tree_sha = capture_working_tree_oid(&dir, Some(&head_sha)).await?;
-    let (ht_code, ht_out, ht_err) = run_git(&dir, &["rev-parse", "HEAD^{tree}"]).await?;
-    if ht_code != 0 {
-        return Err(AppError::coded(
-            "GIT-008",
-            ErrorClass::Transient,
-            format!("git rev-parse HEAD^{{tree}} failed: {}", ht_err.trim()),
-        ));
-    }
-    let head_tree_sha = ht_out.trim();
+    let tree_sha = capture_working_tree_oid(&dir, head_opt.as_deref()).await?;
+    let unchanged_head = match &head_opt {
+        Some(head_sha) => {
+            let (ht_code, ht_out, ht_err) = run_git(&dir, &["rev-parse", "HEAD^{tree}"]).await?;
+            if ht_code != 0 {
+                return Err(AppError::coded(
+                    "GIT-008",
+                    ErrorClass::Transient,
+                    format!("git rev-parse HEAD^{{tree}} failed: {}", ht_err.trim()),
+                ));
+            }
+            (ht_out.trim() == tree_sha).then(|| head_sha.clone())
+        }
+        None => None,
+    };
 
-    let snapshot_sha = if tree_sha == head_tree_sha {
-        head_sha.clone()
+    let snapshot_sha = if let Some(head_sha) = unchanged_head {
+        head_sha
     } else {
         let commit_msg = format!("noexp checkpoint: {clean_label}");
         let author_env = [
@@ -300,12 +302,13 @@ pub async fn create_turn_checkpoint(
             ("GIT_COMMITTER_NAME", OsStr::new("noexp")),
             ("GIT_COMMITTER_EMAIL", OsStr::new("checkpoint@noexp.local")),
         ];
-        let (commit_code, commit_out, commit_err) = run_git_with_env(
-            &dir,
-            &["commit-tree", &tree_sha, "-p", &head_sha, "-m", &commit_msg],
-            &author_env,
-        )
-        .await?;
+        let mut commit_args = vec!["commit-tree", tree_sha.as_str()];
+        if let Some(head_sha) = head_opt.as_deref() {
+            commit_args.extend(["-p", head_sha]);
+        }
+        commit_args.extend(["-m", commit_msg.as_str()]);
+        let (commit_code, commit_out, commit_err) =
+            run_git_with_env(&dir, &commit_args, &author_env).await?;
         if commit_code != 0 {
             return Err(AppError::coded(
                 "GIT-008",
@@ -331,7 +334,7 @@ pub async fn create_turn_checkpoint(
 
     assert_head_and_index_unchanged(
         &dir,
-        Some(&head_sha),
+        head_opt.as_deref(),
         index_before.as_deref(),
         "create_checkpoint",
     )

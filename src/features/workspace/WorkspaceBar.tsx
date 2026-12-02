@@ -49,6 +49,7 @@ export function WorkspaceBar({
   const refreshStatus = useWorkspaceStore((s) => s.refreshStatus);
   const bindWorkspace = useWorkspaceStore((s) => s.bindWorkspace);
   const createWorktree = useWorkspaceStore((s) => s.createWorktree);
+  const initGit = useWorkspaceStore((s) => s.initGit);
 
   const [worktreeOpen, setWorktreeOpen] = useState(false);
   const [branchDraft, setBranchDraft] = useState("");
@@ -86,6 +87,15 @@ export function WorkspaceBar({
       setBranchDraft("");
       setWorktreeOpen(false);
       setBarNotice(tr("workspace.worktreeCreated"));
+      onWorkspaceChanged?.();
+    }
+  };
+
+  const handleInitGit = async () => {
+    if (!conversationId || mutating) return;
+    setBarNotice(null);
+    if (await initGit(conversationId)) {
+      setBarNotice(tr("files.gitReady"));
       onWorkspaceChanged?.();
     }
   };
@@ -198,6 +208,22 @@ export function WorkspaceBar({
             </>
           )}
 
+          {isBound && status && !status.isGitRepo && (
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              data-testid="workspace-init-git"
+              disabled={mutating}
+              onClick={() => {
+                void handleInitGit();
+              }}
+            >
+              <GitBranch className="h-3 w-3" />
+              <span>{tr("files.initGit")}</span>
+            </Button>
+          )}
+
           {onOpenTerminal && (
             <Button
               type="button"
@@ -246,6 +272,16 @@ export function WorkspaceBar({
           )}
         </div>
       </div>
+
+      {isBound && status && !status.isGitRepo && (
+        <div
+          data-testid="workspace-no-checkpoints"
+          className="flex items-center gap-1.5 text-[11px] text-ink-secondary"
+        >
+          <AlertCircle className="h-3.5 w-3.5 shrink-0 text-accent-warm" />
+          <span>{tr("workspace.noCheckpoints")}</span>
+        </div>
+      )}
 
       {/* Inline Worktree Creator Popover */}
       {worktreeOpen && isBound && status?.isGitRepo && (

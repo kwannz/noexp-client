@@ -384,10 +384,10 @@ fn card55_r3_safety_checkpoint_failure_aborts_rollback() {
         .expect("parse cp");
 
         fs::write(dir.path().join("app.txt"), "unsaved work\n").expect("write unsaved");
-        // Corrupt HEAD ref so pre-rollback safety checkpoint fails genuinely.
+        // Corrupt HEAD (git no longer recognizes the repository) so the safety checkpoint fails genuinely.
         let head_file = dir.path().join(".git").join("HEAD");
         let orig_head = fs::read_to_string(&head_file).expect("read HEAD");
-        fs::write(&head_file, "ref: refs/heads/nonexistent-unborn\n").expect("corrupt HEAD");
+        fs::write(&head_file, "not a ref\n").expect("corrupt HEAD");
 
         let err = ctx
             .dispatch(
@@ -599,7 +599,7 @@ fn card55_r4_structured_diff_scopes_untracked_staged_empty_and_non_git() {
 }
 
 #[test]
-fn card55_r3_non_git_and_empty_repo_return_honest_errors() {
+fn card55_r3_non_git_errors_and_empty_repo_checkpoints_without_a_parent() {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -639,20 +639,32 @@ fn card55_r3_non_git_and_empty_repo_return_honest_errors() {
             )
             .await
             .expect("bind");
-            let err = ctx
+            let result = ctx
                 .dispatch(
                     Command::CreateCheckpoint {
                         conversation_id: conv.id.clone(),
-                        label: "should fail".to_string(),
+                        label: "Turn 1".to_string(),
                     },
                     Arc::clone(&sink),
                 )
-                .await
-                .expect_err(&format!("{label} must return honest error on CreateCheckpoint"));
-            assert!(
-                !err.to_string().is_empty(),
-                "error message must be descriptive for {label}"
-            );
+                .await;
+            if label == "non-git" {
+                let err = result.expect_err("non-git must return honest error on CreateCheckpoint");
+                assert!(!err.to_string().is_empty(), "error message must be descriptive for {label}");
+                continue;
+            }
+            // WS-01: a repository without commits (right after "Initialize Git") gets a parentless
+            // snapshot commit and keeps HEAD unborn.
+            let cp: GitCheckpoint = serde_json::from_value(result.expect("empty repo checkpoint"))
+                .expect("parse cp");
+            let parents = run_git_sync(path, &["rev-list", "--parents", "-n", "1", &cp.snapshot_ref]);
+            assert_eq!(parents, cp.snapshot_ref, "the snapshot of an empty repository has no parent");
+            let head = StdCommand::new("git")
+                .args(["rev-parse", "--verify", "-q", "HEAD"])
+                .current_dir(path)
+                .output()
+                .expect("git rev-parse");
+            assert!(!head.status.success(), "HEAD stays unborn");
         }
     });
 }

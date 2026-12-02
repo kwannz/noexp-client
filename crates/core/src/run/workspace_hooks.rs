@@ -668,7 +668,8 @@ pub(crate) fn sync_ledger_to_workflow_state(
 }
 
 /// R3: Automatically creates a non-destructive temp-index checkpoint at the start of every root
-/// turn when the conversation is bound to a Git repository with an existing `HEAD`.
+/// turn when the conversation is bound to a Git repository (a repository without commits gets a
+/// parentless snapshot). A plain folder records `turn_checkpoint_unavailable` instead.
 pub(crate) async fn maybe_create_turn_checkpoint(
     engine: &RunEngine,
     conversation: &Conversation,
@@ -707,6 +708,22 @@ pub(crate) async fn maybe_create_turn_checkpoint(
         }
     };
     if !status.is_git_repo {
+        // WS-01: a plain folder is valid, but the turn has no checkpoint to roll back to. Record it
+        // so the gap is visible in the run trace; the workspace bar tells the user and offers Git.
+        tracing::info!(
+            module = "GIT",
+            conversation_id = %prepared.conversation_id,
+            "Per-turn checkpoint unavailable: the bound folder is not a Git repository"
+        );
+        trace.record(
+            RunPhase::CompilingPrompt,
+            0,
+            0,
+            0,
+            "turn_checkpoint_unavailable",
+            None,
+            "bound folder is not a Git repository".to_string(),
+        );
         return;
     }
 

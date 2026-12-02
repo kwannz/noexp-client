@@ -78,6 +78,8 @@ interface WorkspaceStoreState {
     conversationId: string,
     branchName: string,
   ) => Promise<boolean>;
+  /** Runs `git init` in the bound plain folder (no commit) so turns get checkpoints. */
+  initGit: (conversationId: string) => Promise<boolean>;
   createCheckpoint: (
     conversationId: string,
     label: string,
@@ -245,6 +247,24 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         await ipc.createGitWorktree(conversationId, trimmed);
         invalidateReads(conversationId);
         update(conversationId, { ...EMPTY_WORKSPACE, mutating: true });
+        await get().refreshStatus(conversationId);
+        update(conversationId, { mutating: false });
+        return true;
+      } catch (err) {
+        update(conversationId, {
+          mutating: false,
+          error: extractErrorMessage(err),
+        });
+        return false;
+      }
+    },
+
+    async initGit(conversationId) {
+      if (!conversationId) return false;
+      update(conversationId, { mutating: true, error: null });
+      try {
+        await ipc.initWorkspaceGit(conversationId);
+        invalidateReads(conversationId);
         await get().refreshStatus(conversationId);
         update(conversationId, { mutating: false });
         return true;
