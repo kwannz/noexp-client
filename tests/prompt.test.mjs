@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "vite";
+import { importBuiltFile } from "../scripts/lib/import-built.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, "..");
@@ -56,7 +57,7 @@ async function loadTsModule(entryRelPath, outFileName, { liveZustand = false } =
       },
     },
   });
-  return import(`${path.join(outDir, outFileName)}?t=${Date.now()}-${Math.random()}`);
+  return importBuiltFile(path.join(outDir, outFileName));
 }
 
 test.after(async () => {

@@ -52,6 +52,7 @@ import {
 import {
   mainConversations,
   selectChatDraft,
+  settleDraftSend,
   shouldReuseEmptyConversation,
   useChatStore,
 } from "@/features/chat/store";
@@ -542,7 +543,10 @@ export function useWorkspaceActions({
       const parsedMentions = options?.returnToParent
         ? { directDelegations: [], preloadSkills: [] }
         : parseAtMentions(content, presets);
-      const started = await ipc.sendMessage({
+      // Only clear the user's draft & attachments AFTER IPC send succeeds (D-02)
+      // and never wipe the draft when sending a quick-starter override prompt (D-03).
+      const sentDraft = isOverrideSend ? null : { text: draft.text, content, attachments: sentAttachments };
+      const started = await settleDraftSend(owner, sentDraft, ipc.sendMessage({
         conversationId: convId,
         parentId,
         content,
@@ -554,17 +558,7 @@ export function useWorkspaceActions({
         reasoningEffort,
         directDelegations: parsedMentions.directDelegations,
         preloadSkills: parsedMentions.preloadSkills,
-      });
-
-      // Only clear the user's draft & attachments AFTER IPC send succeeds (D-02)
-      // and never wipe the draft when sending a quick-starter override prompt (D-03).
-      if (!isOverrideSend) {
-        updateDraft(owner, (current) => ({
-          text: current.text.trim() === content && current.text === draft.text ? "" : current.text,
-          attachments: current.attachments.filter((item) => !sentAttachments.some((sent) => sent.id === item.id)),
-          enhancedSnapshot: null,
-        }));
-      }
+      }));
 
       // M13 #8: Insert user + assistant placeholder nodes synchronously upon send_message
       // response so early run:delta chunks are never dropped waiting for getConversationTree.

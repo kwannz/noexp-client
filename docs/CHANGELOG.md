@@ -4,6 +4,8 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 ## [v0.1.0] - 2026-12-02 integration changes
 
+- **PORT-A02 (A-02 / R1 / K2).** `pnpm test:ts` passes its test pattern to Node instead of the shell, and every test and benchmark that loads a freshly bundled module goes through one file-URL loader, so Windows drive paths and `#`/`%` in paths load. The benchmark's static group runs the workspace scripts without `sh`. CI runs the Node tests, gates and build on Ubuntu, macOS and Windows, and the Rust matrix uses the same `pnpm test:rust` launcher. Driver terminal tests now carry the per-command approval that Linux and Windows require before an unsandboxed spawn. Benchmark K2 sends through the composer's draft settlement to the real server: an accepted send clears its draft, a rejected send keeps the text and attachment. Windows and Linux CI runs are not yet observed.
+
 - **GOV-011.** Boolean environment flags (`NOEXP_TEST_MODE`, `NOEXP_ALLOW_LAN`, `NOEXP_LOG_CONSOLE`, `NOEXP_HOOK_ACTIVE`) are read through one kernel parser accepting `1`/`true` and `0`/`false`. Any other value fails with `CFG-001` naming the variable instead of being read as off; `yes`/`on` for `NOEXP_ALLOW_LAN` are no longer accepted. Desktop and server startup now stop when logging cannot be initialised instead of continuing without logs.
 
 - **UI-Browser-2.** The existing ego driver now accepts framed results from stdout or stderr while retaining diagnostic notices and private-destination restrictions. The real integrated Web flow retrieves the public page DOM without losing either chat draft; loopback remains blocked. [Evidence](../bench/results/integration-2026-12-02/browser-framed-integration.json)

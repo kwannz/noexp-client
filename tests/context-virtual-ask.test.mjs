@@ -7,6 +7,7 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "vite";
 import { bundleHarness } from "./helpers/ssr.mjs";
+import { importBuiltFile } from "../scripts/lib/import-built.mjs";
 
 const rootDir = path.resolve(".");
 const outDir = path.resolve(".test-cache-stage4-frontend");
@@ -26,7 +27,7 @@ async function loadTsModule(entryRelPath, outFileName) {
       },
     },
   });
-  return import(`${path.join(outDir, outFileName)}?t=${Date.now()}-${Math.random()}`);
+  return importBuiltFile(path.join(outDir, outFileName));
 }
 
 test.after(async () => {

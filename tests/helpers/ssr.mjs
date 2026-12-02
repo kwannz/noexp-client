@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { build } from "vite";
+import { importBuiltFile } from "../../scripts/lib/import-built.mjs";
 
 /**
  * Vite SSR plugin that routes Zustand's `useSyncExternalStore` server snapshot
@@ -55,7 +56,7 @@ export async function bundleAndImport(
       },
     },
   });
-  return import(`${path.join(outDir, outFileName)}?t=${Date.now()}-${Math.random()}`);
+  return importBuiltFile(path.join(outDir, outFileName));
 }
 
 export async function bundleHarness(outDir, name, exportLines, opts = {}) {

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { rm } from "node:fs/promises";
 import path from "node:path";
 import { build } from "vite";
+import { importBuiltFile } from "../scripts/lib/import-built.mjs";
 
 const rootDir = path.resolve(".");
 const outDir = path.resolve(".test-cache-stage5-memory");
@@ -22,7 +23,7 @@ async function loadTsModule(entryRelPath, outFileName) {
       },
     },
   });
-  return import(`${path.join(outDir, outFileName)}?t=${Date.now()}-${Math.random()}`);
+  return importBuiltFile(path.join(outDir, outFileName));
 }
 
 test.after(async () => {

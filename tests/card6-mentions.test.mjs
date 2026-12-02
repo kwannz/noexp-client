@@ -2,8 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { rm } from "node:fs/promises";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 import { build } from "vite";
+import { importBuiltFile } from "../scripts/lib/import-built.mjs";
 
 const outDir = path.resolve(".test-cache-card6-mentions");
 
@@ -22,7 +22,7 @@ async function loadTsModule(entryRelPath, outFileName) {
       },
     },
   });
-  return import(`${pathToFileURL(path.join(outDir, outFileName)).href}?t=${Date.now()}`);
+  return importBuiltFile(path.join(outDir, outFileName));
 }
 
 test.after(async () => {

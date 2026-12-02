@@ -12,7 +12,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use drivers::{is_large_terminal_output, resolve_git_binary, LocalWorkspaceHost};
-use kernel::{AppError, TerminalExecRequest, WorkspaceHost};
+use kernel::{
+    AppError, SandboxAvailability, TerminalExecRequest, TerminalSandboxPolicy, WorkspaceHost,
+};
 use tempfile::tempdir;
 
 fn run_git_sync(dir: &Path, args: &[&str]) -> String {
@@ -46,6 +48,17 @@ fn init_temp_git_repo() -> tempfile::TempDir {
     dir
 }
 
+// These tests exercise real process I/O, cancellation and timeout of a command the user has
+// already approved. Where the OS sandbox is unavailable (Linux, Windows) the platform requires a
+// per-command approval before any spawn; this policy carries that approval. Refusal without it
+// is covered by r1_sandbox.rs.
+fn approved_policy(host: &LocalWorkspaceHost, cwd: &Path) -> TerminalSandboxPolicy {
+    let mut policy = TerminalSandboxPolicy::for_workspace(Some(cwd.to_owned()), None, false);
+    policy.allow_unsandboxed_once =
+        matches!(host.sandbox_availability(), SandboxAvailability::Unavailable { .. });
+    policy
+}
+
 #[tokio::test]
 async fn managed_terminal_streams_chunks_respects_cwd_and_detects_large_output() {
     let dir = tempdir().expect("tempdir");
@@ -73,7 +86,7 @@ async fn managed_terminal_streams_chunks_respects_cwd_and_detects_large_output()
     };
 
     let res = host
-        .exec_terminal(&req, Some(on_chunk))
+        .exec_terminal_with_policy(&req, &approved_policy(&host, dir.path()), Some(on_chunk))
         .await
         .expect("exec_terminal succeeded");
     assert_eq!(res.exec_id, "exec_stream_01");
@@ -97,12 +110,12 @@ async fn managed_terminal_streams_chunks_respects_cwd_and_detects_large_output()
     // Bounded capture & large-output marker
     let bounded_host = LocalWorkspaceHost::with_terminal_limits(Duration::from_secs(10), 2048);
     let big_cmd = if cfg!(windows) {
-        "for /L %i in (1,1,400) do @echo 0123456789abcdef0123456789abcdef"
+        "for /L %i in (1,1,600) do @echo 0123456789abcdef0123456789abcdef"
     } else {
         "i=0; while [ $i -lt 500 ]; do echo 0123456789abcdef0123456789abcdef0123456789; i=$((i+1)); done"
     };
     let big_res = bounded_host
-        .exec_terminal(
+        .exec_terminal_with_policy(
             &TerminalExecRequest {
                 exec_id: Some("exec_big_01".to_string()),
                 conversation_id: None,
@@ -110,6 +123,7 @@ async fn managed_terminal_streams_chunks_respects_cwd_and_detects_large_output()
                 command: big_cmd.to_string(),
                 timeout_secs: Some(10),
             },
+            &approved_policy(&bounded_host, dir.path()),
             None,
         )
         .await
@@ -122,7 +136,7 @@ async fn managed_terminal_streams_chunks_respects_cwd_and_detects_large_output()
 
     // Full host detects output > 16 KiB via `is_large_terminal_output`
     let full_big = host
-        .exec_terminal(
+        .exec_terminal_with_policy(
             &TerminalExecRequest {
                 exec_id: None,
                 conversation_id: None,
@@ -130,6 +144,7 @@ async fn managed_terminal_streams_chunks_respects_cwd_and_detects_large_output()
                 command: big_cmd.to_string(),
                 timeout_secs: Some(10),
             },
+            &approved_policy(&host, dir.path()),
             None,
         )
         .await
@@ -157,7 +172,9 @@ async fn cancelling_silent_sleep_30_returns_under_one_second() {
     };
 
     let host_run = Arc::clone(&host);
-    let task = tokio::spawn(async move { host_run.exec_terminal(&req, None).await });
+    let policy = approved_policy(&host, dir.path());
+    let task =
+        tokio::spawn(async move { host_run.exec_terminal_with_policy(&req, &policy, None).await });
 
     // Wait briefly until the execution is registered in the active table
     for _ in 0..40 {
@@ -204,7 +221,7 @@ async fn managed_terminal_enforces_timeout() {
 
     let started = Instant::now();
     let res = host
-        .exec_terminal(
+        .exec_terminal_with_policy(
             &TerminalExecRequest {
                 exec_id: Some("exec_timeout_01".to_string()),
                 conversation_id: None,
@@ -212,6 +229,7 @@ async fn managed_terminal_enforces_timeout() {
                 command: sleep_cmd.to_string(),
                 timeout_secs: Some(1),
             },
+            &approved_policy(&host, dir.path()),
             None,
         )
         .await;

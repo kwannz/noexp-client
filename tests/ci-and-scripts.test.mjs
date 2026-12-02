@@ -1,7 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
+import { importBuiltFile } from "../scripts/lib/import-built.mjs";
 
 const rootDir = path.resolve(".");
 
@@ -54,4 +57,29 @@ test("GitHub Actions CI defines a macOS strict benchmark job [2.5.3]", async () 
     /benchmark:[\s\S]*?node bench\/run\.mjs --strict/,
     "CI benchmark job must execute node bench/run.mjs --strict",
   );
+});
+
+test("[A-02] the Rust test entry point runs cargo without a shell and reports its exit status", { timeout: 600_000 }, () => {
+  const launch = (...args) => spawnSync(process.execPath, ["scripts/test-rust.mjs", ...args], {
+    cwd: rootDir, encoding: "utf8", maxBuffer: 64 * 1024 * 1024,
+  });
+  const passed = launch("-p", "kernel", "--test", "env_flag");
+  assert.equal(passed.status, 0, passed.stderr);
+  assert.match(passed.stdout, /test env_flag_accepts_one_vocabulary_and_rejects_everything_else \.\.\. ok/);
+  const missing = launch("-p", "kernel", "--test", "a02_no_such_test_target");
+  assert.notEqual(missing.status, 0);
+  assert.match(missing.stderr, /a02_no_such_test_target/);
+});
+
+test("[A-02] rebuilt modules load again from real paths containing URL punctuation", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "noexp test #"));
+  const filename = path.join(dir, "module %1.mjs");
+  try {
+    await writeFile(filename, "export const revision = 1;");
+    assert.equal((await importBuiltFile(filename)).revision, 1);
+    await writeFile(filename, "export const revision = 2;");
+    assert.equal((await importBuiltFile(filename)).revision, 2);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

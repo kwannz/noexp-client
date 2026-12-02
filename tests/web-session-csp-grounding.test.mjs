@@ -5,6 +5,7 @@ import { readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { build } from "vite";
 import { runAllChecks } from "../scripts/check.mjs";
+import { importBuiltFile } from "../scripts/lib/import-built.mjs";
 
 const outDir = path.resolve(".test-cache-v041-audit-fixes");
 
@@ -23,9 +24,7 @@ async function loadTsModule(entryRelPath, outFileName) {
       },
     },
   });
-  return import(
-    `${path.join(outDir, outFileName)}?t=${Date.now()}-${Math.random()}`
-  );
+  return importBuiltFile(path.join(outDir, outFileName));
 }
 
 test.after(async () => {

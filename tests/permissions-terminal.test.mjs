@@ -8,6 +8,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "vite";
 import { runAllChecks } from "../scripts/check.mjs";
 import { bundleHarness } from "./helpers/ssr.mjs";
+import { importBuiltFile } from "../scripts/lib/import-built.mjs";
 
 const outDir = path.resolve(".test-cache-round3-p1-ui");
 
@@ -26,9 +27,7 @@ async function loadTsModule(entryRelPath, outFileName) {
       },
     },
   });
-  return import(
-    `${path.join(outDir, outFileName)}?t=${Date.now()}-${Math.random()}`
-  );
+  return importBuiltFile(path.join(outDir, outFileName));
 }
 
 test.after(async () => {

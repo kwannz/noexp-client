@@ -5,6 +5,7 @@ import path from "node:path";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "vite";
+import { importBuiltFile } from "../scripts/lib/import-built.mjs";
 
 const rootDir = path.resolve(".");
 const outDir = path.resolve(".test-cache-goal-p1-ui");
@@ -24,9 +25,7 @@ async function loadTsModule(entryRelPath, outFileName) {
       },
     },
   });
-  return import(
-    `${path.join(outDir, outFileName)}?t=${Date.now()}-${Math.random()}`
-  );
+  return importBuiltFile(path.join(outDir, outFileName));
 }
 
 test.after(async () => {
@@ -48,7 +47,7 @@ test("[Goal-1B] CI workflow runs three-platform Rust locked matrix without confl
     "ci.yml must not install conflicting libappindicator3-dev",
   );
   assert.match(ciYaml, /cargo check --workspace --locked/);
-  assert.match(ciYaml, /cargo test --workspace --locked/);
+  assert.match(ciYaml, /node scripts\/test-rust\.mjs/);
 });
 
 test("[Goal-1B] httpShell preserves structured AppErrorPayload fields, emits 401 authRequired + exchangeAccessCode unlock, and triggers onTransportResync on system:lagged and reconnect", async () => {

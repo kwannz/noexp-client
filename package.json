@@ -8,7 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --port 1420 --strictPort",
     "typecheck": "tsc --noEmit",
-    "test:ts": "node --test tests",
+    "test:ts": "node --test \"tests/*.test.mjs\"",
     "test:rust": "node scripts/test-rust.mjs",
     "test": "pnpm typecheck && pnpm test:ts && pnpm test:rust",
     "check": "node scripts/check.mjs",

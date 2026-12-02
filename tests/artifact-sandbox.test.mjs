@@ -8,6 +8,7 @@ import { copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { startServer } from "../bench/lib/server.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { build } from "vite";
+import { importBuiltFile } from "../scripts/lib/import-built.mjs";
 
 const rootDir = path.resolve(".");
 const outDir = path.resolve(".test-cache-artifact-sandbox");
@@ -27,7 +28,7 @@ async function buildAndImport(relInput, outName) {
       },
     },
   });
-  return import(`${path.join(outDir, outName)}?t=${Date.now()}`);
+  return importBuiltFile(path.join(outDir, outName));
 }
 
 test.after(async () => {

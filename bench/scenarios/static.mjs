@@ -2,6 +2,7 @@
 // ten largest source files. Recorded only, never scored.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 const SKIP = new Set(["node_modules", "target", "dist", ".git", "gen", "bench", ".worktrees", ".claude", ".test-cache"]);
@@ -63,18 +64,40 @@ export function splitRustFile(rel, text) {
   return { prod: total - test, test };
 }
 
-function run(repo, args) {
+/**
+ * Runs the package.json script `name` without a shell, so it behaves the same on macOS, Linux
+ * and Windows. The workspace scripts it reports on are `node <file>` commands; they run under
+ * this Node. stdout and stderr share one file descriptor so the transcript keeps its real order.
+ */
+function run(repo, name) {
   const t0 = Date.now();
-  // stderr is folded into stdout by the shell so the transcript keeps its real order.
-  const res = spawnSync("sh", ["-c", `pnpm ${args.join(" ")} 2>&1`], { cwd: repo, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
-  return { command: `pnpm ${args.join(" ")}`, exitCode: res.status, seconds: (Date.now() - t0) / 1000, output: res.stdout ?? "", spawnError: res.error ? String(res.error.message) : null };
+  const script = JSON.parse(fs.readFileSync(path.join(repo, "package.json"), "utf8")).scripts?.[name] ?? "";
+  const command = `pnpm ${name}`;
+  const [bin, ...args] = script.split(" ");
+  if (bin !== "node" || args.length === 0) {
+    return { command, exitCode: null, seconds: 0, output: "", spawnError: `"${script}" is not a node script this benchmark can run without a shell` };
+  }
+  const logDir = fs.mkdtempSync(path.join(os.tmpdir(), "noexp-bench-static-"));
+  try {
+    const logPath = path.join(logDir, "output.log");
+    const fd = fs.openSync(logPath, "w");
+    let res;
+    try {
+      res = spawnSync(process.execPath, args, { cwd: repo, stdio: ["ignore", fd, fd] });
+    } finally {
+      fs.closeSync(fd);
+    }
+    return { command: `${command} (${script})`, exitCode: res.status, seconds: (Date.now() - t0) / 1000, output: fs.readFileSync(logPath, "utf8"), spawnError: res.error ? String(res.error.message) : null };
+  } finally {
+    fs.rmSync(logDir, { recursive: true, force: true });
+  }
 }
 
 export async function runStatic(ctx) {
   const { card, raw, repo } = ctx;
   const out = (raw.E = {});
-  out.check = run(repo, ["check"]);
-  out.metrics = run(repo, ["metrics"]);
+  out.check = run(repo, "check");
+  out.metrics = run(repo, "metrics");
   const summaryLine = (out.check.output.split("\n").find((l) => l.startsWith("Summary:")) ?? "").trim();
   card.info("E1", "`pnpm check` (verbatim output in the appendix and JSON)", `exit ${out.check.exitCode}; ${summaryLine || "no summary line"}`, "The file-size gate also walks bench/, so this run includes the benchmark's own files.");
   const pick = (label) => (out.metrics.output.split("\n").find((l) => l.includes(label)) ?? "").replace(/\s*\|\s*/g, " ").trim();

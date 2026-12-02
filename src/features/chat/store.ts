@@ -129,3 +129,26 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
   },
   clearPendingGatewaySends: () => set({ pendingGatewaySends: {} }),
 }));
+
+/** What one send took from a conversation's draft: the draft text at send time and its payload. */
+export interface SentDraft {
+  text: string;
+  content: string;
+  attachments: Attachment[];
+}
+
+/**
+ * Waits for the backend's send receipt, then removes exactly what was sent from the draft.
+ * A rejected send throws before the draft is touched, so its text and attachments stay (D-02);
+ * text typed while the send was in flight is kept. `sent` is null for sends that never came
+ * from the draft (quick-starter overrides, D-03).
+ */
+export async function settleDraftSend<T>(id: string | null, sent: SentDraft | null, receipt: Promise<T>): Promise<T> {
+  const accepted = await receipt;
+  if (sent) useChatStore.getState().updateDraft(id, (current) => ({
+    text: current.text.trim() === sent.content && current.text === sent.text ? "" : current.text,
+    attachments: current.attachments.filter((item) => !sent.attachments.some((done) => done.id === item.id)),
+    enhancedSnapshot: null,
+  }));
+  return accepted;
+}

@@ -7,9 +7,16 @@ on:
 
 jobs:
   frontend:
-    name: Frontend typecheck, tests & build
-    runs-on: ubuntu-22.04
+    name: Frontend typecheck, tests & build (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
+      # Sources are read byte-for-byte by the gates and tests; keep LF on Windows too.
+      - run: git config --global core.autocrlf false
+
       - uses: actions/checkout@v4
 
       - uses: pnpm/action-setup@v4
@@ -54,6 +61,8 @@ jobs:
         os: [ubuntu-22.04, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
+      - run: git config --global core.autocrlf false
+
       - uses: actions/checkout@v4
 
       - name: Install Tauri Linux system dependencies
@@ -78,11 +87,9 @@ jobs:
       - name: Cargo check (locked)
         run: cargo check --workspace --locked
 
+      # The same shell-free entry point as `pnpm test:rust`: --locked, test mode, file secrets.
       - name: Cargo test (locked)
-        env:
-          NOEXP_TEST_MODE: "1"
-          NOEXP_SECRET_BACKEND: file
-        run: cargo test --workspace --locked
+        run: node scripts/test-rust.mjs
 
   benchmark:
     name: Strict black-box benchmark (macOS)

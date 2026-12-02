@@ -3,10 +3,13 @@
 // (including a live HTTP 401 gateway run for K4).
 import fs from "node:fs";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "vite";
-import { runTracked, startGroup } from "../lib/group.mjs";
+import { CommandError } from "../lib/client.mjs";
+import { newConversation, runTracked, startGroup } from "../lib/group.mjs";
+import { importBuiltFile } from "../../scripts/lib/import-built.mjs";
 
 async function loadFrontendModule(ctx, outDir, entryRelPath, outFileName) {
   await build({
@@ -23,7 +26,7 @@ async function loadFrontendModule(ctx, outDir, entryRelPath, outFileName) {
       },
     },
   });
-  return import(`${path.join(outDir, outFileName)}?t=${Date.now()}-${Math.random()}`);
+  return importBuiltFile(path.join(outDir, outFileName));
 }
 
 export async function runUi(ctx) {
@@ -59,34 +62,29 @@ export async function runUi(ctx) {
       `Evaluated real src/ui/ime.ts isImeComposing across isComposing, WKWebView keyCode 229, Process key, and plain Enter.`,
     );
 
-    // K2 & K3: Unconfigured gateway send guide preserves draft & auto-sends once valid config is saved
+    g = await startGroup(ctx, "K");
+    const task = await newConversation(g, "K: preserved draft");
+
+    // K3: an unconfigured gateway keeps the send pending for its task until a valid save.
     const store = chatStoreMod.useChatStore;
-    const unconfigured = chatStoreMod.isGatewayConfigured({
-      gatewayBaseUrl: "https://api.openai.com/v1",
-      apiKey: "",
-      hasApiKey: false,
-    });
     const draft = "Keep my draft safe while configuring gateway";
-    store.getState().setCurrentDraft(draft);
-    store.getState().setPendingGatewaySend({ content: draft, attachments: [], isOverride: false });
-    const blockedOnBadSave = chatStoreMod.resolvePostGatewaySaveSend(
-      { gatewayBaseUrl: "https://api.openai.com/v1", apiKey: "", hasApiKey: false },
-      store.getState().pendingGatewaySend,
-    );
-    const readyOnValidSave = chatStoreMod.resolvePostGatewaySaveSend(
-      { gatewayBaseUrl: "https://api.openai.com/v1", apiKey: "", hasApiKey: true },
-      store.getState().pendingGatewaySend,
-    );
-    const consumed = store.getState().consumePendingGatewaySend();
-    const afterConsume = store.getState().pendingGatewaySend;
+    const attachment = { id: "k2-file", kind: "file", name: "note.txt", mimeType: "text/plain",
+      dataUrlOrPath: "data:text/plain;base64,aGVsbG8=", sizeBytes: 5 };
+    const unsaved = { gatewayBaseUrl: "https://ai.noexp.net/v1", apiKey: "", hasApiKey: false };
+    const saved = { ...unsaved, hasApiKey: true };
+    const unconfigured = chatStoreMod.isGatewayConfigured(unsaved);
+    const pending = { conversationId: task.id, content: draft, attachments: [attachment], isOverride: false };
+    store.getState().setPendingGatewaySend(pending);
+    const blockedOnBadSave = store.getState().takeConfiguredGatewaySends(unsaved);
+    const readyOnValidSave = store.getState().takeConfiguredGatewaySends(saved);
+    const afterConsume = store.getState().takeConfiguredGatewaySends(saved);
     const tZh = i18nMod.createTranslator("zh-CN");
     const guideText = tZh("settings.gatewaySendGuide");
     const k3Ok =
       unconfigured === false &&
-      blockedOnBadSave === null &&
-      readyOnValidSave?.content === draft &&
-      consumed?.content === draft &&
-      afterConsume === null &&
+      blockedOnBadSave.length === 0 &&
+      isDeepStrictEqual(readyOnValidSave, [pending]) &&
+      afterConsume.length === 0 &&
       guideText.includes("先连上网关，你的消息还在");
     out.K3 = { unconfigured, blockedOnBadSave, readyOnValidSave, guideText };
     card.check(
@@ -99,8 +97,46 @@ export async function runUi(ctx) {
       `Guide banner (zh-CN): "${guideText}". Pending send blocked on invalid save and consumed once on keychain-backed save.`,
     );
 
-    // K2 & K4: Live server HTTP 401 run -> real harness:error payload -> real describeAppError + ErrorToast
-    g = await startGroup(ctx, "K");
+    // K2: the composer settles a send through settleDraftSend. An accepted send clears what it
+    // took; a send the real server rejects (task deleted while the composer was open) leaves
+    // the text and the attachment in place.
+    const submission = { text: draft, attachments: [attachment] };
+    const sendRequest = (conversationId) => g.client.command("send_message", { req: {
+      conversationId, parentId: null, content: `[[K2]] ${draft}`, model: null, skillId: null,
+      attachments: submission.attachments, enableThinking: false, enableBrowser: false,
+    } });
+    const sentDraft = { text: submission.text, content: submission.text, attachments: submission.attachments };
+    const draftOf = (id) => chatStoreMod.selectChatDraft(store.getState(), id);
+    const accepted = await newConversation(g, "K: accepted send");
+    store.getState().updateDraft(accepted.id, structuredClone(submission));
+    const acceptedReceipt = await chatStoreMod.settleDraftSend(accepted.id, sentDraft, sendRequest(accepted.id));
+    const acceptedCleared = draftOf(accepted.id).text === "" && draftOf(accepted.id).attachments.length === 0;
+    if (acceptedReceipt?.runId) await g.client.waitTerminal(acceptedReceipt.runId, 30_000);
+
+    store.getState().updateDraft(task.id, structuredClone(submission));
+    await g.client.command("delete_conversation", { conversationId: task.id });
+    let rejectionStatus = null;
+    try {
+      await chatStoreMod.settleDraftSend(task.id, sentDraft, sendRequest(task.id));
+    } catch (error) {
+      if (!(error instanceof CommandError)) throw error;
+      rejectionStatus = error.status;
+    }
+    const kept = draftOf(task.id);
+    const draftIntact = kept.text === submission.text && isDeepStrictEqual(kept.attachments, submission.attachments);
+    const k2Ok = acceptedCleared && rejectionStatus === 404 && draftIntact;
+    out.K2 = { acceptedRunId: acceptedReceipt?.runId ?? null, acceptedCleared, rejectionStatus, draftIntact };
+    card.check(
+      "K2",
+      "Composer draft and attachment survive a rejected send",
+      "must",
+      "accepted send clears its draft; HTTP 404 send keeps the original text and attachment",
+      k2Ok,
+      `accepted send cleared draft: ${acceptedCleared}; rejected send HTTP ${rejectionStatus ?? "accepted"}; draft intact: ${draftIntact}`,
+      "Both sends went to the real server and were settled through src/features/chat/store.ts settleDraftSend, the composer's send path.",
+    );
+
+    // K4: Live server HTTP 401 run -> real harness:error payload -> real describeAppError + ErrorToast
     g.gateway.on("K4", {
       status: 401,
       jsonBody: {
@@ -113,19 +149,6 @@ export async function runUi(ctx) {
     });
     const k4Run = await runTracked(g, { tag: "K4" });
     const termErr = k4Run.summary?.terminalErrors?.[0] ?? null;
-
-    // Draft stays preserved when backend send fails (K2 check)
-    const k2Ok = k4Run.started && termErr !== null && store.getState().currentDraft === draft;
-    out.K2 = { runStarted: k4Run.started, errorCode: termErr?.errorCode ?? null, draftIntact: store.getState().currentDraft === draft };
-    card.check(
-      "K2",
-      "Composer draft remains intact on send/run failure",
-      "must",
-      "draft still present after failure",
-      k2Ok,
-      k2Ok ? "draft intact after failed run" : "draft lost or run did not fail",
-      `Verified draft remains in useChatStore after terminal error (${termErr?.errorCode ?? "none"}).`,
-    );
 
     // K4: UI renders credential wording ("网关拒绝了密钥") + Open Settings button instead of generic copy
     const viewZh = termErr ? errorsMod.describeAppError(termErr, tZh, termErr.runId) : null;
@@ -172,7 +195,7 @@ export async function runUi(ctx) {
     out.error = String(err?.stack ?? err);
     for (const [id, name, kind] of [
       ["K1", "IME candidate selection Enter does not send", "must"],
-      ["K2", "Composer draft remains intact on send/run failure", "must"],
+      ["K2", "Composer draft and attachment survive a rejected send", "must"],
       ["K3", "Send without configured gateway guides to Settings and keeps draft", "scored"],
       ["K4", "Gateway 401 displays credential wording and Open Settings action in UI", "scored"],
     ]) {

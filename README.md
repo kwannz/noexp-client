@@ -90,8 +90,8 @@ All workspace scripts are defined in [`package.json`](package.json):
 | `pnpm build` | Run TypeScript typecheck (`tsc --noEmit`) and production Vite bundle (`dist/`) |
 | `pnpm preview` | Serve the built `dist/` bundle locally on port `1420` |
 | `pnpm typecheck` | Run TypeScript type checking without emitting files |
-| `pnpm test:ts` | Run all Node/TypeScript unit & contract tests (`node --test tests`) |
-| `pnpm test:rust` | Run all Rust workspace tests (`cargo test --workspace`) |
+| `pnpm test:ts` | Run all Node/TypeScript unit & contract tests (`node --test "tests/*.test.mjs"`; Node expands the pattern itself, so it behaves the same under cmd.exe, PowerShell and POSIX shells) |
+| `pnpm test:rust` | Run all Rust workspace tests (`node scripts/test-rust.mjs` → `cargo test --workspace --locked` with `NOEXP_TEST_MODE=1 NOEXP_SECRET_BACKEND=file`, no shell variable syntax) |
 | `pnpm test` | Run full verification: `typecheck` + `test:ts` + `test:rust` |
 | `pnpm check` | Run all 12 enforced architecture, isolation, terminology, export, test-truthfulness, hotpath-sleep, and code-hygiene gates (`scripts/check.mjs`) |
 | `pnpm metrics` | Print live workspace LOC, `kernel` budget, Rule 10 max file size, shared-module reuse heat, and completeness report (`node scripts/metrics.mjs`) |

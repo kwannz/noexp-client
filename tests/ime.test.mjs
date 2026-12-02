@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { rm } from "node:fs/promises";
 import path from "node:path";
 import { build } from "vite";
+import { importBuiltFile } from "../scripts/lib/import-built.mjs";
 
 const outDir = path.resolve(".test-cache-ime");
 
@@ -21,7 +22,7 @@ async function loadImeModule() {
       },
     },
   });
-  return import(`${path.join(outDir, "ime.mjs")}?t=${Date.now()}`);
+  return importBuiltFile(path.join(outDir, "ime.mjs"));
 }
 
 test.after(async () => {

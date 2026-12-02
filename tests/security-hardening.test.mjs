@@ -7,6 +7,7 @@ import path from "node:path";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { build, loadConfigFromFile } from "vite";
+import { importBuiltFile } from "../scripts/lib/import-built.mjs";
 
 const ROOT = process.cwd();
 const outDir = path.resolve(".test-cache-security-hardening");
@@ -26,7 +27,7 @@ async function loadTsModule(entryRelPath, outFileName) {
       },
     },
   });
-  return import(`${path.join(outDir, outFileName)}?t=${Date.now()}-${Math.random()}`);
+  return importBuiltFile(path.join(outDir, outFileName));
 }
 
 test.after(async () => {
