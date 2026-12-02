@@ -1312,3 +1312,17 @@ UI 触发路径：打开右侧 ego lite 面板或执行浏览动作，若 CLI �
 
 
 EGO-READY-01 渲染闭环补充：交付前沿真实调用路径发现自检条目直接渲染 `HealthCheckItem.message`，共享三语 mapper 尚未接进该处。新增 `tests/ego-diagnostics.test.mjs` 实际 SSR 渲染 `DiagnosticsDrawer`，旧版在第一条 localized summary 断言失败；现所有带 errorCode 的自检条目复用 `describeAppError`，显示本地化摘要与恢复步骤，保留 code 标记和可展开的原始诊断消息，不新增浏览器专用分支。三个语言、051/052 的实际组件回归通过，与浏览器/共享错误/i18n 合计 10/10；typecheck 通过。红绿日志为本机证据目录的 `diagnostics-ui-red.log` / `diagnostics-ui-green.log`。这仍是组件渲染验证，不是实际 Ego 服务或首次引导 GUI 验收。
+<a id="nc-cl-10-browser-03"></a>
+### NC-CL-10-BROWSER-03（GATE-01）：按真实进程状态清理 Chromium，不依赖退出通知或调试响应
+
+来源：`dd79ae11` 全量 Node 393/394，AUTH-OPEN-01 行为断言通过但清理误报或实际发生强停。原日志没有进程状态与最终退出结果，因此无法确认那一次的唯一原因。`2912ee95` 上四文件真实浏览器并发 41/41，随后 120 次 AUTH 定向运行有 119 次成功、1 次独立的启动端口文件读取竞态，均未复现原退出现场；不把正常样本当作排除问题的证据。
+
+确定性真实反例一：让真实 Chrome 收到 `Browser.close`，在其页面调试连接关闭后阻塞测试 Node 线程 5.2 秒。Chrome 已正常退出，`ps` 显示主 PID 为 `Z`；5 秒回调却因 Node 尚未派发 exit 事件而发送 SIGKILL，系统对 zombie 的 kill 返回成功，原 helper 因此报告 forced；紧接着派发的 exit/close 仍为 `code=0, signal=null`。这反证了 [NC-CL-10-BROWSER-02](#nc-cl-10-browser-02) 中“不会把已经退出的主进程误记为强停”的旧断言。红灯 `/tmp/nc-chromium-zombie-red.log` 与现场 `/tmp/nc-chromium-pending-block-repro.log`。
+
+确定性真实反例二：在 stop 前 SIGSTOP 本次 Chrome 主进程及其 utility。原 helper 先等待 `SystemInfo.getProcessInfo`，该请求无法回复，owned 列表仍空，5 秒只强杀主进程，漏掉仍存活的 utility。红灯 `/tmp/nc-chromium-stalled-cdp-red.log`，测试最终恢复了该测试拥有的暂停进程。
+
+修复复用 `bench/lib/processes.mjs` 唯一进程读取入口，POSIX 在 stop 开始后直接读取本实例 Chrome 执行子进程及启动身份，不依赖 CDP 回复；watchdog 与退出后的等待共用同一运行态判据，`Z`/已消失不当活进程，存活的暂停进程仍须被终止。子进程以 PID 与 `lstart` 比较身份，不能用可能因重托管而变化的父 PID 排除孤儿。`lstart` 为秒级且 ps→signal 并非原子进程句柄，只降低旧 PID 复用风险，不宣称消除所有竞态。进程表失败报告清理错误，不当成退出；watchdog 错误路径仍收集强停失败。5 秒 timer 仍在查询前创建，未延时、重试或忽略真正强杀。强停错误现含受控 PID、类别、状态和最终 code/signal，不打印命令路径。Windows 保留原 CDP/OS liveness 分支，本轮未实测 Windows/Linux。
+
+候选实现曾错误地把所有物理后代作为 profile 资源：四文件 40/41、侧聊独立复验均在 main 正常退出后强停了两项仍运行的 GoogleUpdater `--wake-all`/`--wake`。该安装级更新器不是本次临时 profile 的资源。最终所有权限定为 main 与其带 `--type` 的 Chrome 执行子进程，不向安装级 updater 发信号；并按 [Chromium 官方开关](https://chromium.googlesource.com/chromium/src/+/refs/heads/main/chrome/common/chrome_switches.h)及[官方浏览器测试](https://chromium.googlesource.com/chromium/src/+/4a136627abe8f89cf403b13cf55689f01bc05826/chrome/test/base/in_process_browser_test.cc)加入本次启动参数 `--disable-updater-scheduler`，避免本测试唤起 updater，不修改系统更新配置。失败日志 `/tmp/nc-chromium-03-focused-green.log`、`/tmp/nc-chromium-extra-children-diagnostic.log` 保留。
+
+真实 Chrome 与进程读取回归 8/8：通知延迟后正常退出、请求前/后分别暂停真实 main+utility 且原 5 秒强杀继续失败、未完成 CDP 立即断线、共享清理及缓存删除、第二浏览器不受影响、真实崩溃仍失败、进程表读取错误仍失败。日志 `/tmp/nc-chromium-whole-tree-green.log`。收紧所有权与加入 updater 启动开关后，四文件浏览器清理均正常，但 SIDE-01 的既有“Side two 预览历史”子断言超时，计 38/41（三层失败属于同一断言），保留 `/tmp/nc-chromium-03-owned-green.log`；随后关闭/进程读取与完整侧聊二并发复验 29/29，含该预览断言，日志 `/tmp/nc-chromium-03-final-targeted.log`。未改侧聊产品代码或断言。`pnpm check` 21 项零错误、零警告，独立只读复审未发现阻断。所有浏览器使用临时 profile，没有操作用户浏览器或读取用户凭据。最终完整门禁由集成树执行；原 AUTH 失败的现场因果仍未证明。

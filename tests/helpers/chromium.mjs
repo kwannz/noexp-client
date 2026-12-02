@@ -5,6 +5,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { cleanupResources } from "./cleanup.mjs";
+import { descendantProcesses, processStates } from "../../bench/lib/processes.mjs";
 
 export function chromiumExecutable() {
   const explicit = process.env.NOEXP_TEST_CHROMIUM_BIN;
@@ -23,7 +24,7 @@ export function chromiumExecutable() {
 export async function startTestChromium(binary, profile) {
   const child = spawn(binary, [
     "--headless=new", "--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1", "--window-size=1440,940",
-    `--user-data-dir=${profile}`, "--disable-background-networking", "--disable-component-update",
+    `--user-data-dir=${profile}`, "--disable-background-networking", "--disable-component-update", "--disable-updater-scheduler",
     "--disable-extensions", "--disable-sync", "--no-first-run", "--no-default-browser-check", "about:blank",
   ], { stdio: "ignore" });
   const closed = new Promise((resolve) => child.once("close", (code, signal) => resolve({ code, signal })));
@@ -34,51 +35,88 @@ export async function startTestChromium(binary, profile) {
   function stop() {
     if (stopping) return stopping;
     stopping = (async () => {
-      let forced = false, shutdownError = null, closeRequested = false;
-      let owned = [];
+      let shutdownError = null, closeRequested = false;
+      const owned = new Map();
+      const forced = [];
       const killErrors = [];
-      const kill = setTimeout(() => {
-        if (child.exitCode === null && child.signalCode === null) {
-          forced = true;
-          child.kill("SIGKILL");
+      function runningOwned() {
+        const pids = [...owned.keys()].filter((pid) => pid !== child.pid);
+        if (child.pid && child.exitCode === null && child.signalCode === null) pids.push(child.pid);
+        if (process.platform === "win32") {
+          // Windows has no POSIX zombies; retain its existing OS liveness check.
+          return pids.filter((pid) => {
+            try { process.kill(pid, 0); return true; }
+            catch (error) { if (error.code === "ESRCH") return false; throw error; }
+          }).map((pid) => ({ pid, state: "running" }));
         }
-        // These IDs came from this isolated browser, never a machine-wide name match.
-        for (const pid of owned.filter((pid) => pid !== child.pid)) {
-          try { globalThis.process.kill(pid, "SIGKILL"); forced = true; }
-          catch (error) { if (error.code !== "ESRCH") killErrors.push(error); }
+        return processStates(pids).filter((p) => !p.state.startsWith("Z") &&
+          // Node owns/reaps the main child. Other PIDs can be reused after their process exits;
+          // compare start identity, not parent PID (live children may have been reparented).
+          (p.pid === child.pid || owned.get(p.pid)?.startedAt === p.startedAt));
+      }
+      function force(p) {
+        let sent = true;
+        if (p.pid === child.pid) sent = child.kill("SIGKILL");
+        else process.kill(p.pid, "SIGKILL");
+        if (sent) forced.push({ pid: p.pid, type: owned.get(p.pid)?.type ?? "browser", state: p.state });
+      }
+      const kill = setTimeout(() => {
+        try {
+          // A delayed JS exit callback is not proof that an OS process is still running.
+          for (const p of runningOwned()) {
+            try { force(p); }
+            catch (error) { if (error.code !== "ESRCH") killErrors.push(error); }
+          }
+        } catch (error) {
+          killErrors.push(error);
+          // A process-table failure is a cleanup failure, never evidence of graceful exit.
+          // The unreaped main child is still ours; do not signal unverified descendant PIDs.
+          if (child.pid && child.exitCode === null && child.signalCode === null) {
+            try { force({ pid: child.pid, state: "unknown" }); }
+            catch (killError) { killErrors.push(killError); }
+          }
         }
       }, 5000);
       try {
-        if (child.exitCode === null && child.signalCode === null) {
-          if (control) {
-            try {
-              owned = (await control.call("SystemInfo.getProcessInfo")).processInfo.map(({ id }) => id);
+        if (child.pid && child.exitCode === null && child.signalCode === null) {
+          try {
+            if (process.platform !== "win32") {
+              // Read our actual process tree even if Chromium's CDP thread is unresponsive.
+              owned.set(child.pid, { type: "browser" });
+              for (const p of descendantProcesses(child.pid)) {
+                // Chrome's execution subprocesses carry --type. Installation-wide helpers such
+                // as GoogleUpdater can also descend from Chrome; they do not belong to this profile.
+                const type = p.command.match(/(?:^|\s)--type=(\S+)/)?.[1];
+                if (type) owned.set(p.pid, { type });
+              }
+              for (const p of processStates([...owned.keys()])) owned.get(p.pid).startedAt = p.startedAt;
+            } else if (control) {
+              const info = (await control.call("SystemInfo.getProcessInfo")).processInfo;
+              for (const { id, type } of info) owned.set(id, { type });
+            }
+            if (control) {
               // Chrome coordinates renderer/network/cache shutdown before its main process exits.
               closeRequested = true;
               await control.call("Browser.close");
-            } catch (error) {
-              shutdownError = error;
-              // Browser.close may close its socket before its reply reaches us. The process
-              // exit below is authoritative; a rejected command still remains an error.
-              if (error.code !== "CDP_CONNECTION_CLOSED") child.kill("SIGTERM");
-            }
-          } else child.kill("SIGTERM");
+            } else child.kill("SIGTERM");
+          } catch (error) {
+            shutdownError = error;
+            // Browser.close may close its socket before its reply reaches us. The process
+            // exit below is authoritative; a rejected command still remains an error.
+            if (error.code !== "CDP_CONNECTION_CLOSED") child.kill("SIGTERM");
+          }
         }
         // Release our debugger connections after requesting browser shutdown; Chrome may
         // still be finishing those sessions while its subprocesses are exiting.
         for (const socket of sockets) socket.close();
         const result = await closed;
         const deadline = Date.now() + 5000;
-        const alive = (pid) => {
-          try { globalThis.process.kill(pid, 0); return true; }
-          catch (error) { if (error.code === "ESRCH") return false; throw error; }
-        };
-        while (owned.some(alive)) {
+        while (runningOwned().length) {
           assert.ok(Date.now() < deadline, "Chromium child processes must stop before the isolated profile is removed");
           await delay(20);
         }
         if (killErrors.length) throw new AggregateError(killErrors, "Chromium child processes could not be stopped");
-        assert.equal(forced, false, "Chromium required a forced shutdown");
+        assert.equal(forced.length, 0, `Chromium required a forced shutdown: ${JSON.stringify({ processes: forced, exit: result })}`);
         assert.ok(result.code === 0 && result.signal === null, `Chromium exited abnormally: ${JSON.stringify(result)}`);
         if (shutdownError && !(closeRequested && shutdownError.code === "CDP_CONNECTION_CLOSED")) throw new Error("Chromium rejected graceful shutdown", { cause: shutdownError });
         return result;
