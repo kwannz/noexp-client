@@ -17,12 +17,14 @@ interface FilesPaneProps {
   visible: boolean;
   onOpenFolder: () => void;
   onWorkspaceChanged?: () => void;
+  /** The app's single "Initialize Git" action (owned by the workspace store); rejects on failure. */
+  onInitGit: (conversationId: string) => Promise<void>;
   sideConversationId?: string | null;
   onReference?: (reference: string, owner: string) => void;
 }
 
 export function FilesPane({ conversationId, cwd, isGitRepo, permissionMode, visible,
-  onOpenFolder, onWorkspaceChanged, sideConversationId, onReference }: FilesPaneProps) {
+  onOpenFolder, onWorkspaceChanged, onInitGit, sideConversationId, onReference }: FilesPaneProps) {
   const { t } = useI18n();
   const [committed, setCommitted] = useState(false);
   const scope = useMemo(() => ({
@@ -135,9 +137,9 @@ export function FilesPane({ conversationId, cwd, isGitRepo, permissionMode, visi
         { value: "working", label: t("files.workingTree") },
         { value: "committed", label: t("files.lastCommit") },
       ]} />}
-      {!isGitRepo && <Button size="xs" variant="outline" disabled={permissionMode === "plan" || busy} onClick={() => {
+      {!isGitRepo && <Button size="xs" variant="outline" data-testid="files-init-git" disabled={permissionMode === "plan" || busy} onClick={() => {
         setBusy(true); setError(null);
-        void ipc.initWorkspaceGit(conversationId).then(() => { setNotice(t("files.gitReady")); onWorkspaceChanged?.(); },
+        void onInitGit(conversationId).then(() => { setNotice(t("files.gitReady")); onWorkspaceChanged?.(); },
           (reason: unknown) => setError(extractErrorMessage(reason))).finally(() => setBusy(false));
       }}><GitBranch className="h-3 w-3" />{t("files.initGit")}</Button>}
     </div>

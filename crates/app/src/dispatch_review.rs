@@ -18,7 +18,7 @@ use core::prompt::text_gen::{
 };
 use core::run::hooks::{run_pre_commit_hooks, HookExecutionContext};
 use kernel::{
-    AppError, AppResult, AskKind, AskRequest, Conversation, ErrorClass,
+    AppError, AppResult, AskKind, AskRequest, ErrorClass,
     EventSink, MessageNode, MessageRole, RiskCategory, RuleLayer, RunErrorPayload,
     RunEvent, Store, StructuredDiff,
 };
@@ -26,16 +26,6 @@ use kernel::{
 use crate::wiring::AppContext;
 
 impl AppContext {
-    pub(crate) fn active_review_workspace_dir(conv: &Conversation) -> AppResult<String> {
-        conv.worktree_path
-            .clone()
-            .or_else(|| conv.workspace_root.clone())
-            .filter(|s| !s.trim().is_empty())
-            .ok_or_else(|| {
-                AppError::InvalidInput("No workspace bound to this conversation".to_string())
-            })
-    }
-
     /// U13 one-time migration hook: migrates any legacy `refs/noexp-checkpoints/<id>` refs
     /// belonging to `conversation_id` to `refs/noexp/checkpoints/<conv>/<turn>/<id>`.
     /// On failure, leaves legacy refs intact, logs `GIT-015`, and notifies the user via `EventSink`.
@@ -106,6 +96,19 @@ impl AppContext {
         }
     }
 
+    /// Rollback, single-file revert and commit change the files a run of this chat may be writing
+    /// (or waiting for approval to write), so they are refused until the run ends; nothing queues.
+    fn refuse_while_run_active(&self, conversation_id: &str) -> AppResult<()> {
+        if self.runner.is_conversation_active(conversation_id) {
+            return Err(AppError::coded(
+                "WKS-060",
+                ErrorClass::UserFixable,
+                "This conversation is still running. Wait for it to finish or stop it, then roll back, revert or commit.",
+            ));
+        }
+        Ok(())
+    }
+
     /// Cleans up all `refs/noexp/checkpoints/<conv_id>/*` refs before deleting a conversation.
     pub(crate) async fn cleanup_conversation_checkpoints(&self, conversation_id: &str) {
         let Some(host) = &self.workspace_host else {
@@ -150,8 +153,8 @@ impl AppContext {
         truncate_conversation: bool,
         sink: Option<&dyn EventSink>,
     ) -> AppResult<String> {
-        let conv = self.store.get_conversation(conversation_id)?;
-        let active_cwd = Self::active_review_workspace_dir(&conv)?;
+        let (_conv, active_cwd, _write_lock) = self.lock_bound_folder_for_write(conversation_id).await?;
+        self.refuse_while_run_active(conversation_id)?;
         self.maybe_migrate_legacy_checkpoints_for_conv(conversation_id, &active_cwd, sink)
             .await;
 
@@ -213,8 +216,8 @@ impl AppContext {
         file_path: &str,
         sink: Option<&dyn EventSink>,
     ) -> AppResult<String> {
-        let conv = self.store.get_conversation(conversation_id)?;
-        let active_cwd = Self::active_review_workspace_dir(&conv)?;
+        let (_conv, active_cwd, _write_lock) = self.lock_bound_folder_for_write(conversation_id).await?;
+        self.refuse_while_run_active(conversation_id)?;
         self.maybe_migrate_legacy_checkpoints_for_conv(conversation_id, &active_cwd, sink)
             .await;
 
@@ -270,7 +273,7 @@ impl AppContext {
         sink: Option<&dyn EventSink>,
     ) -> AppResult<StructuredDiff> {
         let conv = self.store.get_conversation(conversation_id)?;
-        let active_cwd = Self::active_review_workspace_dir(&conv)?;
+        let active_cwd = Self::active_workspace_dir(&conv)?;
         self.maybe_migrate_legacy_checkpoints_for_conv(conversation_id, &active_cwd, sink)
             .await;
 
@@ -345,7 +348,7 @@ impl AppContext {
         files: &[String],
     ) -> AppResult<CommitMessageDraft> {
         let conv = self.store.get_conversation(conversation_id)?;
-        let active_cwd = Self::active_review_workspace_dir(&conv)?;
+        let active_cwd = Self::active_workspace_dir(&conv)?;
         let config = self.store.get_config()?;
         let (stat, patch) =
             drivers::workspace_git::git_diff_stat_and_patch_for_files(&active_cwd, files).await?;
@@ -394,6 +397,7 @@ impl AppContext {
     ) -> AppResult<String> {
         let conv = self.store.get_conversation(conversation_id)?;
         require_mode_capability(conv.permission_mode, ModeCapability::GitCommit)?;
+        self.refuse_while_run_active(conversation_id)?;
         let clean_subject = subject.trim();
         if clean_subject.is_empty() {
             return Err(AppError::InvalidInput(
@@ -406,7 +410,7 @@ impl AppContext {
             ));
         }
 
-        let active_cwd = Self::active_review_workspace_dir(&conv)?;
+        let active_cwd = Self::active_workspace_dir(&conv)?;
         let config = self.store.get_config()?;
         let host = self.workspace_host.as_ref().ok_or_else(|| {
             AppError::coded(
@@ -474,7 +478,7 @@ impl AppContext {
         sink: Arc<dyn EventSink>,
     ) -> AppResult<String> {
         let conv = self.store.get_conversation(conversation_id)?;
-        let active_cwd = Self::active_review_workspace_dir(&conv)?;
+        let active_cwd = Self::active_workspace_dir(&conv)?;
         let host = self.workspace_host.as_ref().ok_or_else(|| {
             AppError::coded(
                 "WKS-010",

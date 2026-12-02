@@ -24,7 +24,7 @@ use crate::prompt::skill_loader::{
 use crate::prompt::compiler::{build_base_system_prompt_with_skills, BaseSystemPrompt};
 use crate::prompt::templates::format_runtime_info;
 use crate::prompt::{compile_prompt_with_segments, CompiledPrompt, PromptCompileInput};
-use crate::run::events::{emit_attempt_reset, emit_phase, RunTraceRecorder};
+use crate::run::events::{emit_app_error, emit_attempt_reset, emit_phase, RunTraceRecorder};
 use crate::run::finalize::PartialOutputBuffer;
 use crate::run::grounding_gate::audit_completion_claims_with_mode;
 use crate::run::hooks::{
@@ -668,7 +668,8 @@ pub(crate) fn sync_ledger_to_workflow_state(
 }
 
 /// R3: Automatically creates a non-destructive temp-index checkpoint at the start of every root
-/// turn when the conversation is bound to a Git repository with an existing `HEAD`.
+/// turn when the conversation is bound to a Git repository (a repository without commits gets a
+/// parentless snapshot). A plain folder records `turn_checkpoint_unavailable` instead.
 pub(crate) async fn maybe_create_turn_checkpoint(
     engine: &RunEngine,
     conversation: &Conversation,
@@ -676,6 +677,7 @@ pub(crate) async fn maybe_create_turn_checkpoint(
     prepared: &PreparedRun,
     has_bound_workspace: bool,
     trace: &RunTraceRecorder<'_>,
+    sink: &dyn EventSink,
 ) {
     if !prepared.is_root_run() || !has_bound_workspace {
         return;
@@ -696,17 +698,50 @@ pub(crate) async fn maybe_create_turn_checkpoint(
     {
         Ok(st) => st,
         Err(err) => {
+            // WS-01: the turn still runs, but without a checkpoint. Same trace event as a plain
+            // folder with its own reason, and the user sees the error instead of a silent skip.
             tracing::warn!(
                 module = "GIT",
                 code = %err.code(),
                 conversation_id = %prepared.conversation_id,
                 error = %err,
-                "Failed to inspect workspace before auto turn checkpoint"
+                "Per-turn checkpoint unavailable: could not inspect the bound folder"
             );
+            trace.record(
+                RunPhase::CompilingPrompt,
+                0,
+                0,
+                0,
+                "turn_checkpoint_unavailable",
+                Some(err.code()),
+                format!("could not inspect the bound folder: {err}"),
+            );
+            let notice = AppError::coded(
+                err.code(),
+                err.class(),
+                format!("This turn has no checkpoint and cannot be rolled back: could not inspect the bound folder ({err})"),
+            );
+            emit_app_error(sink, prepared, &notice, notice.class(), None, false);
             return;
         }
     };
     if !status.is_git_repo {
+        // WS-01: a plain folder is valid, but the turn has no checkpoint to roll back to. Record it
+        // so the gap is visible in the run trace; the workspace bar tells the user and offers Git.
+        tracing::info!(
+            module = "GIT",
+            conversation_id = %prepared.conversation_id,
+            "Per-turn checkpoint unavailable: the bound folder is not a Git repository"
+        );
+        trace.record(
+            RunPhase::CompilingPrompt,
+            0,
+            0,
+            0,
+            "turn_checkpoint_unavailable",
+            None,
+            "bound folder is not a Git repository".to_string(),
+        );
         return;
     }
 

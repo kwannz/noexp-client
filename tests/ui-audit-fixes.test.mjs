@@ -53,14 +53,15 @@ test("[UI-Audit-10] unbound, loading and failed workspace reads never claim an e
   for (const state of [
     { status: null, loadingStatus: false, error: null },
     { status: null, loadingStatus: true, error: null },
-    { status: null, loadingStatus: false, error: "Workspace read failed" },
+    // The error object the server sends; the panel renders it through `describeAppError`.
+    { status: null, loadingStatus: false, error: { code: "GIT-007", class: "transient", message: "Workspace read failed", detail: "Workspace read failed", causes: [] } },
   ]) {
     ui.useWorkspaceStore.setState({ byConversation: { unbound: { ...state, diffText: "", hooks: [] } } });
     const html = render(ui.WorkspaceDiffPanel, { conversationId: "unbound", active: true });
     assert.ok(!html.includes(en("workspace.changedFiles", { count: 0 })), "No fabricated zero count");
     assert.ok(!html.includes(en("workspace.diffEmpty")), "No successful empty state before a successful read");
     if (state.loadingStatus) assert.match(html, /role="status"/);
-    else if (state.error) assert.ok(html.includes(state.error));
+    else if (state.error) assert.ok(html.includes(state.error.message));
     else assert.ok(html.includes(en("review.noWorkspaceBody")));
   }
 });

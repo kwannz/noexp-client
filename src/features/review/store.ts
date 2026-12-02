@@ -1,7 +1,6 @@
 import { create } from "zustand";
 import type { GitCheckpoint, StructuredDiff } from "@/core/bindings";
 import { ipc } from "@/core/transport";
-import { extractErrorMessage } from "@/ui/utils";
 import type { ReviewAnnotation, ReviewDiffScope } from "@/features/review/types";
 
 interface ReviewState {
@@ -9,10 +8,16 @@ interface ReviewState {
   selectedCheckpointId: string | null;
   diff: StructuredDiff | null;
   checkpoints: GitCheckpoint[];
-  annotations: ReviewAnnotation[];
+  /**
+   * Draft line annotations, kept per conversation and bound folder (`reviewAnnotationKey`) so a
+   * conversation switch neither loses them nor shows them in another conversation. Like file
+   * editor drafts they live in memory only and do not survive a reload.
+   */
+  annotationsByKey: Record<string, ReviewAnnotation[]>;
   loading: boolean;
   mutating: boolean;
-  error: string | null;
+  /** The raw failure, rendered through `describeAppError` so coded errors show localized copy. */
+  error: unknown;
   notice: string | null;
 
   setScope: (scope: ReviewDiffScope) => void;
@@ -23,9 +28,9 @@ interface ReviewState {
     overrideScope?: ReviewDiffScope,
     overrideCheckpointId?: string | null,
   ) => Promise<void>;
-  addAnnotation: (annotation: Omit<ReviewAnnotation, "id">) => void;
-  removeAnnotation: (id: string) => void;
-  clearAnnotations: () => void;
+  addAnnotation: (key: string, annotation: Omit<ReviewAnnotation, "id">) => void;
+  removeAnnotation: (key: string, id: string) => void;
+  clearAnnotations: (key: string) => void;
   revertFile: (
     conversationId: string,
     checkpointId: string,
@@ -40,12 +45,17 @@ interface ReviewState {
 
 let annotationSeq = 0;
 
+/** The draft-annotation slot for one conversation in one bound folder. */
+export function reviewAnnotationKey(conversationId: string, workspaceCwd: string): string {
+  return `${conversationId}\u0000${workspaceCwd}`;
+}
+
 export const useReviewStore = create<ReviewState>((set, get) => ({
   scope: "this_turn",
   selectedCheckpointId: null,
   diff: null,
   checkpoints: [],
-  annotations: [],
+  annotationsByKey: {},
   loading: false,
   mutating: false,
   error: null,
@@ -94,26 +104,37 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
     } catch (err) {
       set({
         loading: false,
-        error: extractErrorMessage(err),
+        error: err,
       });
     }
   },
 
-  addAnnotation: (annotation) => {
+  addAnnotation: (key, annotation) => {
     annotationSeq += 1;
     const id = `ann-${Date.now()}-${annotationSeq}`;
     set((state) => ({
-      annotations: [...state.annotations, { ...annotation, id }],
+      annotationsByKey: {
+        ...state.annotationsByKey,
+        [key]: [...(state.annotationsByKey[key] ?? []), { ...annotation, id }],
+      },
     }));
   },
 
-  removeAnnotation: (id) => {
+  removeAnnotation: (key, id) => {
     set((state) => ({
-      annotations: state.annotations.filter((a) => a.id !== id),
+      annotationsByKey: {
+        ...state.annotationsByKey,
+        [key]: (state.annotationsByKey[key] ?? []).filter((a) => a.id !== id),
+      },
     }));
   },
 
-  clearAnnotations: () => set({ annotations: [] }),
+  clearAnnotations: (key) => {
+    set((state) => {
+      const { [key]: _cleared, ...rest } = state.annotationsByKey;
+      return { annotationsByKey: rest };
+    });
+  },
 
   async revertFile(conversationId, checkpointId, filePath) {
     if (!conversationId.trim() || !checkpointId.trim() || !filePath.trim()) {
@@ -130,7 +151,7 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
       await get().refresh(conversationId);
       return true;
     } catch (err) {
-      set({ mutating: false, error: extractErrorMessage(err) });
+      set({ mutating: false, error: err });
       return false;
     }
   },
@@ -150,7 +171,7 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
       await get().refresh(conversationId);
       return true;
     } catch (err) {
-      set({ mutating: false, error: extractErrorMessage(err) });
+      set({ mutating: false, error: err });
       return false;
     }
   },

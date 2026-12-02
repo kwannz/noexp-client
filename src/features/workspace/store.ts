@@ -10,7 +10,6 @@ import type {
   WorkspaceHookSummary,
   WorkspaceStatus,
 } from "@/core/bindings";
-import { extractErrorMessage } from "@/core/errors";
 import { ipc } from "@/core/transport";
 
 /**
@@ -56,7 +55,8 @@ interface WorkspaceSnapshot {
   loadingDiff: boolean;
   loadingHooks: boolean;
   mutating: boolean;
-  error: string | null;
+  /** The raw failure, rendered through `describeAppError` so coded errors show localized copy. */
+  error: unknown;
 }
 
 interface WorkspaceStoreState {
@@ -78,6 +78,8 @@ interface WorkspaceStoreState {
     conversationId: string,
     branchName: string,
   ) => Promise<boolean>;
+  /** Runs `git init` in the bound plain folder (no commit) so turns get checkpoints. */
+  initGit: (conversationId: string) => Promise<boolean>;
   createCheckpoint: (
     conversationId: string,
     label: string,
@@ -146,7 +148,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         finish({
           status: null,
           loadingStatus: false,
-          error: extractErrorMessage(err),
+          error: err,
         });
         return null;
       }
@@ -165,7 +167,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       } catch (err) {
         finish({
           loadingDiff: false,
-          error: extractErrorMessage(err),
+          error: err,
         });
         return null;
       }
@@ -185,7 +187,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         finish({
           hooks: [],
           loadingHooks: false,
-          error: extractErrorMessage(err),
+          error: err,
         });
         return [];
       }
@@ -204,7 +206,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       } catch (err) {
         update(conversationId, {
           mutating: false,
-          error: extractErrorMessage(err),
+          error: err,
         });
         return false;
       }
@@ -228,7 +230,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       } catch (err) {
         update(conversationId, {
           mutating: false,
-          error: extractErrorMessage(err),
+          error: err,
         });
         return false;
       }
@@ -251,7 +253,25 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       } catch (err) {
         update(conversationId, {
           mutating: false,
-          error: extractErrorMessage(err),
+          error: err,
+        });
+        return false;
+      }
+    },
+
+    async initGit(conversationId) {
+      if (!conversationId) return false;
+      update(conversationId, { mutating: true, error: null });
+      try {
+        await ipc.initWorkspaceGit(conversationId);
+        invalidateReads(conversationId);
+        await get().refreshStatus(conversationId);
+        update(conversationId, { mutating: false });
+        return true;
+      } catch (err) {
+        update(conversationId, {
+          mutating: false,
+          error: err,
         });
         return false;
       }
@@ -270,7 +290,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       } catch (err) {
         update(conversationId, {
           mutating: false,
-          error: extractErrorMessage(err),
+          error: err,
         });
         return null;
       }
@@ -290,7 +310,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       } catch (err) {
         update(conversationId, {
           mutating: false,
-          error: extractErrorMessage(err),
+          error: err,
         });
         return false;
       }

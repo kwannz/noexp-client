@@ -662,6 +662,7 @@ impl RunEngine {
             &prepared,
             has_bound_workspace,
             &trace,
+            sink.as_ref(),
         )
         .await;
 

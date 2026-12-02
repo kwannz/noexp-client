@@ -3,6 +3,7 @@ import {
   AlertCircle,
   Check,
   FileDiff,
+  GitBranch,
   History,
   Info,
   Loader2,
@@ -10,17 +11,21 @@ import {
   RotateCcw,
   Send,
 } from "lucide-react";
+import { describeAppError } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
 import { Badge, Button, SegmentedControl } from "@/ui/primitives";
 import { cn } from "@/ui/utils";
 import { CommitFooter } from "@/features/review/CommitFooter";
 import { DiffFileBlock } from "@/features/review/DiffFileBlock";
-import { useReviewStore } from "@/features/review/store";
+import { reviewAnnotationKey, useReviewStore } from "@/features/review/store";
 import {
   formatReviewAnnotationsMessage,
   resolveEffectiveCheckpointId,
+  type ReviewAnnotation,
   type ReviewDiffScope,
 } from "@/features/review/types";
+
+const NO_ANNOTATIONS: ReviewAnnotation[] = [];
 
 export interface ReviewPaneProps {
   visible: boolean;
@@ -28,6 +33,8 @@ export interface ReviewPaneProps {
   workspaceCwd: string | null;
   onSendAnnotations: (formattedMessage: string) => void;
   onWorkspaceMutated?: () => void;
+  /** The app's single "Initialize Git" action (owned by the workspace store); rejects on failure. */
+  onInitGit: (conversationId: string) => Promise<void>;
   footerSlot?: ReactNode;
 }
 
@@ -37,6 +44,7 @@ export function ReviewPane({
   workspaceCwd,
   onSendAnnotations,
   onWorkspaceMutated,
+  onInitGit,
   footerSlot,
 }: ReviewPaneProps) {
   const { t } = useI18n();
@@ -44,17 +52,31 @@ export function ReviewPane({
   const selectedCheckpointId = useReviewStore((s) => s.selectedCheckpointId);
   const diff = useReviewStore((s) => s.diff);
   const checkpoints = useReviewStore((s) => s.checkpoints);
-  const annotations = useReviewStore((s) => s.annotations);
+  const annotationKey =
+    conversationId && workspaceCwd ? reviewAnnotationKey(conversationId, workspaceCwd) : null;
+  const annotations = useReviewStore((s) =>
+    annotationKey ? (s.annotationsByKey[annotationKey] ?? NO_ANNOTATIONS) : NO_ANNOTATIONS,
+  );
   const loading = useReviewStore((s) => s.loading);
   const mutating = useReviewStore((s) => s.mutating);
   const error = useReviewStore((s) => s.error);
+  const [initGitFailure, setInitGitFailure] = useState<{ error: unknown } | null>(null);
+  const [initializingGit, setInitializingGit] = useState(false);
+  const shownFailure = initGitFailure ?? (error ? { error } : null);
+  const errorView = shownFailure ? describeAppError(shownFailure.error, t) : null;
   const notice = useReviewStore((s) => s.notice);
   const setScope = useReviewStore((s) => s.setScope);
   const setSelectedCheckpointId = useReviewStore((s) => s.setSelectedCheckpointId);
   const refresh = useReviewStore((s) => s.refresh);
-  const addAnnotation = useReviewStore((s) => s.addAnnotation);
-  const removeAnnotation = useReviewStore((s) => s.removeAnnotation);
-  const clearAnnotations = useReviewStore((s) => s.clearAnnotations);
+  const addAnnotationFor = useReviewStore((s) => s.addAnnotation);
+  const removeAnnotationFor = useReviewStore((s) => s.removeAnnotation);
+  const clearAnnotationsFor = useReviewStore((s) => s.clearAnnotations);
+  const addAnnotation = (annotation: Omit<ReviewAnnotation, "id">) => {
+    if (annotationKey) addAnnotationFor(annotationKey, annotation);
+  };
+  const removeAnnotation = (id: string) => {
+    if (annotationKey) removeAnnotationFor(annotationKey, id);
+  };
   const revertFile = useReviewStore((s) => s.revertFile);
   const rollbackToCheckpoint = useReviewStore((s) => s.rollbackToCheckpoint);
 
@@ -104,7 +126,23 @@ export function ReviewPane({
     const formatted = formatReviewAnnotationsMessage(annotations);
     if (!formatted) return;
     onSendAnnotations(formatted);
-    clearAnnotations();
+    if (annotationKey) clearAnnotationsFor(annotationKey);
+  };
+
+  const handleInitGit = async () => {
+    if (!conversationId) return;
+    setInitGitFailure(null);
+    setInitializingGit(true);
+    try {
+      await onInitGit(conversationId);
+    } catch (err) {
+      setInitGitFailure({ error: err });
+      return;
+    } finally {
+      setInitializingGit(false);
+    }
+    await refresh(conversationId);
+    onWorkspaceMutated?.();
   };
 
   const handleRevertFile = async (filePath: string) => {
@@ -274,13 +312,13 @@ export function ReviewPane({
 
       {/* Main Scrollable Diff Area */}
       <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-3">
-        {error && (
+        {errorView && (
           <div
             data-testid="review-error"
             className="flex items-center gap-2 rounded-lg border border-accent-rose/35 bg-[var(--accent-rose-soft)] px-3 py-2 text-[12px] text-accent-rose"
           >
             <AlertCircle className="h-4 w-4 shrink-0" />
-            <span className="break-words">{error}</span>
+            <span className="break-words">{errorView.summary} {errorView.nextStep}</span>
           </div>
         )}
 
@@ -324,6 +362,17 @@ export function ReviewPane({
             <div className="text-[12px] text-ink-muted">
               {t("review.notGitBody")}
             </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              data-testid="review-init-git"
+              disabled={mutating || initializingGit || !conversationId}
+              onClick={() => void handleInitGit()}
+            >
+              <GitBranch className="h-3.5 w-3.5" />
+              <span>{t("files.initGit")}</span>
+            </Button>
           </div>
         ) : !diff || diff.files.length === 0 ? (
           <div className="rounded-xl border border-hairline bg-elevated/40 px-4 py-10 text-center space-y-1.5">
