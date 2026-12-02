@@ -201,9 +201,6 @@ pub trait PluginHost: Send + Sync {
     async fn health_check_plugins(&self, _enabled_ids: &[String]) -> AppResult<Vec<HealthCheckItem>> { Ok(Vec::new()) }
 }
 
-/// 8. Structured log sink port (`crates/app`, `crates/net`, Section 7.3).
-pub trait LogSink: Send + Sync { fn write_record(&self, level: &str, module: &str, message: &str); }
-
 /// 9. Subsystem health probe port (implemented per crate, wired in Section 7.6).
 #[async_trait]
 pub trait HealthProbe: Send + Sync { fn name(&self) -> &'static str; async fn check(&self) -> AppResult<String>; }

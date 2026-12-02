@@ -22,7 +22,7 @@ use tokio::process::Command;
 use tokio::sync::{watch, Mutex, RwLock};
 
 use kernel::{
-    AppError, AppResult, ErrorClass, HealthCheckItem, HealthCheckStatus, HealthProbe, LogSink,
+    AppError, AppResult, ErrorClass, HealthCheckItem, HealthCheckStatus, HealthProbe,
     PluginHost, PluginManifest, PluginRecord, PluginStatus, PluginToolInfo,
 };
 
@@ -63,7 +63,6 @@ pub struct McpStdioPluginHost {
     rpc_timeout: Duration,
     idle_timeout: Duration,
     env_overrides: Arc<HashMap<String, String>>,
-    log_sink: Option<Arc<dyn LogSink>>,
     defect_listener: Arc<StdMutex<Option<PluginDefectListener>>>,
 }
 
@@ -85,15 +84,8 @@ impl McpStdioPluginHost {
             rpc_timeout: Duration::from_millis(DEFAULT_PLUGIN_RPC_TIMEOUT_MS),
             idle_timeout: Duration::from_secs(DEFAULT_PLUGIN_IDLE_TIMEOUT_SECS),
             env_overrides: Arc::new(HashMap::new()),
-            log_sink: None,
             defect_listener: Arc::new(StdMutex::new(None)),
         }
-    }
-
-    /// Attaches a unified `LogSink` for plugin defects, stderr lines, and notifications.
-    pub fn with_log_sink(mut self, sink: Arc<dyn LogSink>) -> Self {
-        self.log_sink = Some(sink);
-        self
     }
 
     /// Registers a listener invoked immediately whenever a plugin triggers a `PLG-011` protocol
@@ -632,7 +624,6 @@ impl McpStdioPluginHost {
             stdin,
             stdout,
             stderr,
-            self.log_sink.clone(),
             on_defect,
             on_exit,
         );

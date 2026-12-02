@@ -19,7 +19,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout};
 use tokio::sync::{oneshot, watch, Mutex};
 
-use kernel::{AppError, AppResult, ErrorClass, LogSink, PluginManifest};
+use kernel::{AppError, AppResult, ErrorClass, PluginManifest};
 
 use super::hash::{sanitize_plugin_tool_description, EntryFileStamp};
 use super::rpc::{emit_plugin_log, parse_untrusted_stdout_line, ParsedInboundLine, ToolsListPage};
@@ -83,7 +83,6 @@ pub(crate) struct PluginProcess {
     pub(crate) last_activity: Arc<StdMutex<Instant>>,
     pub(crate) in_flight: Arc<AtomicUsize>,
     pub(crate) shutdown_tx: watch::Sender<bool>,
-    log_sink: Option<Arc<dyn LogSink>>,
 }
 
 pub(crate) fn lock_instant(cell: &StdMutex<Instant>) -> std::sync::MutexGuard<'_, Instant> {
@@ -109,13 +108,11 @@ impl PluginProcess {
         stdin: ChildStdin,
         stdout: ChildStdout,
         stderr: ChildStderr,
-        log_sink: Option<Arc<dyn LogSink>>,
         on_defect: DefectCallback,
         on_exit: ExitCallback,
     ) -> Arc<Self> {
         let (shutdown_tx, _shutdown_rx) = watch::channel(false);
         let plugin_id = manifest.id.clone();
-        let stderr_sink = log_sink.clone();
         let proc = Arc::new(Self {
             instance_id,
             manifest,
@@ -130,19 +127,14 @@ impl PluginProcess {
             last_activity: Arc::new(StdMutex::new(Instant::now())),
             in_flight: Arc::new(AtomicUsize::new(0)),
             shutdown_tx,
-            log_sink,
         });
 
-        Self::spawn_stderr_reader(plugin_id, stderr, stderr_sink);
+        Self::spawn_stderr_reader(plugin_id, stderr);
         Self::spawn_stdout_reader(Arc::clone(&proc), stdout, on_defect, on_exit);
         proc
     }
 
-    fn spawn_stderr_reader(
-        plugin_id: String,
-        stderr: ChildStderr,
-        log_sink: Option<Arc<dyn LogSink>>,
-    ) {
+    fn spawn_stderr_reader(plugin_id: String, stderr: ChildStderr) {
         tokio::spawn(async move {
             let mut reader = BufReader::new(stderr);
             let mut line = String::new();
@@ -152,7 +144,6 @@ impl PluginProcess {
                     Ok(0) => break,
                     Err(err) => {
                         emit_plugin_log(
-                            log_sink.as_ref(),
                             "debug",
                             &plugin_id,
                             &format!("[stderr] stream closed: {err}"),
@@ -164,12 +155,7 @@ impl PluginProcess {
                         if trimmed.is_empty() {
                             continue;
                         }
-                        emit_plugin_log(
-                            log_sink.as_ref(),
-                            "warn",
-                            &plugin_id,
-                            &format!("[stderr] {trimmed}"),
-                        );
+                        emit_plugin_log("warn", &plugin_id, &format!("[stderr] {trimmed}"));
                     }
                 }
             }
@@ -353,7 +339,6 @@ impl PluginProcess {
             .await
         {
             emit_plugin_log(
-                self.log_sink.as_ref(),
                 "warn",
                 &self.manifest.id,
                 &format!("Failed to send notifications/cancelled for id {rpc_id}: {err}"),
@@ -369,7 +354,6 @@ impl PluginProcess {
             }
             Err(_unresponsive) => {
                 emit_plugin_log(
-                    self.log_sink.as_ref(),
                     "warn",
                     &self.manifest.id,
                     &format!(
@@ -667,7 +651,6 @@ impl PluginProcess {
                                     None => "{}".to_string(),
                                 };
                                 emit_plugin_log(
-                                    proc.log_sink.as_ref(),
                                     "info",
                                     &plugin_id,
                                     &format!("[notification:{method}] {preview}"),
@@ -701,12 +684,7 @@ impl PluginProcess {
                                         }
                                     }
                                     Err(defect_reason) => {
-                                        emit_plugin_log(
-                                            proc.log_sink.as_ref(),
-                                            "error",
-                                            &plugin_id,
-                                            &defect_reason,
-                                        );
+                                        emit_plugin_log("error", &plugin_id, &defect_reason);
                                         on_defect(
                                             plugin_id.clone(),
                                             proc.instance_id,
@@ -728,12 +706,7 @@ impl PluginProcess {
                                 let defect_reason = format!(
                                     "PLG-011 protocol defect: invalid/unregistered JSON-RPC response id {raw_id}"
                                 );
-                                emit_plugin_log(
-                                    proc.log_sink.as_ref(),
-                                    "error",
-                                    &plugin_id,
-                                    &defect_reason,
-                                );
+                                emit_plugin_log("error", &plugin_id, &defect_reason);
                                 on_defect(
                                     plugin_id.clone(),
                                     proc.instance_id,
@@ -751,7 +724,6 @@ impl PluginProcess {
                             }
                             ParsedInboundLine::ParseFailure { maybe_id, error } => {
                                 emit_plugin_log(
-                                    proc.log_sink.as_ref(),
                                     "warn",
                                     &plugin_id,
                                     &format!("[parse_error] {error}"),

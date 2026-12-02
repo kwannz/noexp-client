@@ -566,3 +566,8 @@ AUTH-OPEN-01 删除 Web 解锁后，几处测试名与变量仍写着一次性�
 
 FLAKY-FANOUT-01 验证时，全量 Node 三次中一次（316/318）失败于 `tests/side-chat-real.test.mjs` 的 "an explicit side return enters its parent's queue before the original send acknowledgement arrives"，单独运行 20/20 通过。待查是否为测试等待条件依赖时序，或回传排队与发送确认之间存在产品竞态；修复前不计为回归，不放宽超时。
 
+<a id="xc-11"></a>
+
+### XC-11：删除只有一个调用方的 `LogSink` 端口，插件记录只走 `tracing`
+
+审计结论属实：`kernel::LogSink`（`crates/kernel/src/ports.rs`）全仓只有一个调用方，即插件宿主的 `emit_plugin_log`（`crates/drivers/src/plugin_host/rpc.rs`）；唯一实现是 `crates/app/src/logging.rs` 的 `TracingLogSink`，由 `wiring.rs` 经 `McpStdioPluginHost::with_log_sink` 挂上，它做的只是再调一次 `tracing`。而 `emit_plugin_log` 调完接收端后本来就直接调用 `tracing`，所以应用里每条插件记录（stderr 行、通知、PLG-011 协议缺陷、取消通知发送失败与无响应）进日志两次：一次是 `[plugin:<id>] <message>`，一次带 `plugin_id` 字段。删除：`LogSink` trait 与 kernel 导出、`TracingLogSink` 与 app 导出、`with_log_sink`，以及宿主与进程结构里的 `log_sink` 字段和参数；`emit_plugin_log` 只保留直接的 `tracing` 调用（级别、`module = "PLG"`、`plugin_id`、消息不变），每条记录现在只出现一次。`crates/drivers/tests/plugin_host_m15.rs` 的两个用例原先注入测试用接收端来断言记录，现改为在测试线程上装一个 `tracing_subscriber` 层，捕获宿主真实发出的事件，断言同样的级别、模块、插件 id 和消息内容（drivers 新增开发依赖 `tracing-subscriber`，版本已在锁文件中）。纯删除，没有新增的先失败测试。运行：`cargo test -p drivers --test plugin_host_m15`（13/13）、`cargo test -p drivers --lib plugin_host`（2/2）、`cargo test -p app --lib logging`（3/3）、`cargo test -p app --test card5_plugins_e2e --test plugin_snapshot_freshness`（5/5）、`node scripts/check.mjs`、`tsc --noEmit` 通过。真机双形态验收未测：在隔离工作树中运行，没有运行中的应用。
