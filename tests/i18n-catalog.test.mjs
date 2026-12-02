@@ -38,6 +38,7 @@ test.after(async () => {
 // CREAO-07 added the Files tool's files.attach/attachHint/attached and the device copy keys
 // files.copyHere/copyDoneOne/copyDoneOther/copyNotText/copyFailed.
 // CREAO-06 added the @ menu's MCP tool keys composer.mentionKind.mcp and composer.mcpLoading/mcpEmpty/mcpError.
+// CREAO-08 added the video.* keys of Preview's video studio and the slash menu's composer.commandVideo.
 test("[HOTSPOT-I18N-01] the split catalog keeps every key and every text the translator produced before the split", async () => {
   const snapshot = JSON.parse(
     await readFile(path.resolve("tests/data/i18n-catalog-snapshot.json"), "utf8"),

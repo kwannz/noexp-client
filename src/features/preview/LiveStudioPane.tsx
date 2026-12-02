@@ -27,6 +27,7 @@ import {
 } from "@/ui/primitives";
 import { logError } from "@/core/log";
 import { loopbackPreviewUrl } from "@/core/loopbackPreview";
+import { LocalVideoStudio } from "./LocalVideoStudio";
 import { NarrationPane } from "./NarrationPane";
 import { SlideEditor } from "./SlideEditor";
 
@@ -81,7 +82,12 @@ export function LiveStudioPane({
   const isDeck = artifact?.language === "slides";
   // CREAO-09: a narration is rendered by the host's speech engine in its own tool.
   const isNarration = artifact?.language === "narration";
-  const isLocalTool = isDeck || isNarration;
+  // CREAO-08: the video studio edits device images. It stays mounted once opened, so moving to another
+  // Preview item and back keeps the loaded sequence.
+  const isVideo = artifact?.language === "video";
+  const [videoOpened, setVideoOpened] = useState(isVideo);
+  useEffect(() => { if (isVideo) setVideoOpened(true); }, [isVideo]);
+  const isLocalTool = isDeck || isNarration || isVideo;
   const [previewMode, setPreviewMode] = useState<"preview" | "code">("preview");
   const [viewportPreset, setViewportPreset] = useState<ViewportPreset>("full");
   const [reloadNonce, setReloadNonce] = useState(0);
@@ -437,6 +443,11 @@ export function LiveStudioPane({
 
       {/* Stage + Code Container (iframe stays mounted when toggling Code view!) */}
       <div className="relative flex-1 min-h-0 bg-canvas overflow-hidden">
+        {videoOpened && (
+          <div className="h-full" hidden={!isVideo || !!validatedLocalPreviewUrl}>
+            <LocalVideoStudio />
+          </div>
+        )}
         {validatedLocalPreviewUrl ? (
           <div
             data-testid="studio-local-preview"
@@ -484,7 +495,7 @@ export function LiveStudioPane({
               {t("studio.emptyDescription")}
             </p>
           </div>
-        ) : isNarration ? (
+        ) : isVideo ? null : isNarration ? (
           <NarrationPane key={artifact.id} initial={artifact.code} />
         ) : isDeck ? (
           <SlideEditor

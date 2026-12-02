@@ -236,6 +236,11 @@ export const composerCatalog = {
     zhCN: "为最新回复配音",
     zhTW: "為最新回覆配音",
   },
+  "composer.commandVideo": {
+    en: "Open the video studio",
+    zhCN: "打开视频工作室",
+    zhTW: "開啟影片工作室",
+  },
   "composer.commandWorkflow": {
     en: "Open Workflows",
     zhCN: "打开工作流",

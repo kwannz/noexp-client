@@ -3,7 +3,7 @@
 import type { TranslationKey } from "@/core/i18n";
 
 export interface ComposerCommand {
-  name: "/slide" | "/narrate" | "/workflow";
+  name: "/slide" | "/narrate" | "/video" | "/workflow";
   description: TranslationKey;
   run?: () => void;
 }
@@ -11,13 +11,16 @@ export interface ComposerCommand {
 export interface ComposerCommandActions {
   onOpenSlides?: () => void;
   onOpenNarration?: () => void;
+  /** CREAO-08: Preview's local video studio for this conversation. */
+  onOpenVideo?: () => void;
   onOpenWorkflows?: () => void;
 }
 
-export function composerCommands({ onOpenSlides, onOpenNarration, onOpenWorkflows }: ComposerCommandActions): ComposerCommand[] {
+export function composerCommands({ onOpenSlides, onOpenNarration, onOpenVideo, onOpenWorkflows }: ComposerCommandActions): ComposerCommand[] {
   return [
     { name: "/slide", description: "composer.commandSlides", run: onOpenSlides },
     { name: "/narrate", description: "composer.commandNarrate", run: onOpenNarration },
+    { name: "/video", description: "composer.commandVideo", run: onOpenVideo },
     { name: "/workflow", description: "composer.commandWorkflow", run: onOpenWorkflows },
   ];
 }

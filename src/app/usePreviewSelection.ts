@@ -25,8 +25,9 @@ export function usePreviewSelection(root: string | null, onError: (error: unknow
     const chat = useChatStore.getState().trees[owner]?.conversation;
     if (owner !== root && chat?.parentConversationId !== root) return;
     const pin: PreviewPin = { root, owner, artifactId: artifact.id };
-    // Offloaded artifacts, reply decks and reply narrations are not fenced blocks of the reply, so the pin keeps them.
-    if (artifact.offloadRefId || artifact.wholeReply) pin.offloaded = artifact;
+    // Offloaded artifacts, reply decks, reply narrations and the video studio are not fenced blocks of a
+    // reply, so the pin keeps them.
+    if (artifact.offloadRefId || artifact.wholeReply || artifact.localTool) pin.offloaded = artifact;
     setPins(previous => [pin, ...previous.filter(item => item.owner !== owner)]);
 
   }, [root]);

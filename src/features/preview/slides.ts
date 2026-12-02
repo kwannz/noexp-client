@@ -20,6 +20,9 @@ const PALETTES: Record<SlideTheme, { background: Rgb; text: Rgb; accent: Rgb }> 
 const css = ([r, g, b]: Rgb) => `rgb(${r} ${g} ${b})`;
 const hex = (rgb: Rgb) => rgb.map((v) => v.toString(16).padStart(2, "0")).join("").toUpperCase();
 
+/** The Ink background as a CSS colour; the local video studio letterboxes with it (CREAO-08). */
+export const inkBackground = () => css(PALETTES.ink.background);
+
 /** Splits an outline into pages at lines holding only `---`; each page's first line is its title. */
 export function parseSlides(source: string): Slide[] {
   return source.replace(/\r\n?/g, "\n").split(/^[ \t]*---[ \t]*$/m)
