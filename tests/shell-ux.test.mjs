@@ -205,13 +205,13 @@ test("[D-07][U-09][U-10] useRunEvents responsive preview split threshold", async
   assert.equal(eventsMod.shouldAutoOpenPreviewSplit(1440), true);
 });
 
-test("[U-03][U-04][U-08][U-13] TopNav hides empty context pill, drops gateway pulse, adapts shortcuts & opens Diagnostics from System", async () => {
+test("[U-03][U-04][U-08][U-13] TopNav hides the empty context figure, drops gateway pulse, adapts shortcuts & opens Diagnostics from System", async () => {
   const navHarness = await bundleHarness(
     outDir,
     "topnav-ux-harness",
     [
       `export { TopNav } from "@/app/TopNav";`,
-      `export { buildTopNavSystemMenuEntries } from "@/app/topNavLogic";`,
+      `export { toggleDrawerTool } from "@/app/toolRegistry";`,
       `export { useLayoutStore } from "@/core/layoutStore";`,
       `export { I18nProvider, createTranslator } from "@/core/i18n";`,
     ],
@@ -244,19 +244,12 @@ test("[U-03][U-04][U-08][U-13] TopNav hides empty context pill, drops gateway pu
     onToggleSidebar: () => {},
     activeModelId: catalogModel.id,
     activeModel: catalogModel,
-    modelPaletteOpen: false,
     onToggleModelPalette: () => {},
     budget,
-    budgetOpen: false,
-    onToggleBudgetDrawer: () => {},
-    onToggleDiagnostics: () => navHarness.useLayoutStore.getState().openDiagnosticsTab("trace"),
     splitOpen: false,
-    splitTab: "browser",
     hasReadyArtifact: false,
     onToggleSplit: () => {},
     config: null,
-    settingsOpen: false,
-    onToggleSettings: () => {},
     resolvedTheme: "light",
     onToggleQuickTheme: () => {},
     pendingApprovalCount: 0,
@@ -278,6 +271,8 @@ test("[U-03][U-04][U-08][U-13] TopNav hides empty context pill, drops gateway pu
   const tEn = navHarness.createTranslator("en");
   const budgetLabel = `aria-label="${tEn("nav.toggleBudgetAria")} 3%"`;
   assert.equal(emptyHtml.includes(budgetLabel), false);
+  // UI-04: the budget button is the drawer's single entry, so an empty task keeps it, without a figure.
+  assert.ok(emptyHtml.includes(`aria-label="${tEn("nav.toggleBudgetAria")}"`));
 
   const activeHtml = renderToStaticMarkup(
     React.createElement(
@@ -300,18 +295,14 @@ test("[U-03][U-04][U-08][U-13] TopNav hides empty context pill, drops gateway pu
   assert.match(systemTrigger, /aria-expanded="false"/);
   assert.ok(systemTrigger.includes(`aria-label="${tEn("nav.systemMenu")}"`));
 
+  // The System menu's Diagnostics entry opens the trace, whichever tab was left open.
   const layout = navHarness.useLayoutStore;
   layout.getState().setDiagnosticsTab("monitor");
-  const menuInput = {
-    ...baseProps, budgetCompactLabel: "3%", diagnosticsOpen: false,
-    monitorOpen: false, feedbackOpen: false, rulesOpen: false, rolesOpen: false,
-  };
-  const diagnostics = navHarness.buildTopNavSystemMenuEntries(menuInput).find((entry) => entry.id === "diagnostics");
-  assert.ok(diagnostics);
-  assert.equal(diagnostics.active, false);
-  diagnostics.onSelect();
+  assert.equal(layout.getState().activeDrawer, null);
+  navHarness.toggleDrawerTool("diagnostics");
   assert.equal(layout.getState().activeDrawer, "diagnostics");
   assert.equal(layout.getState().diagnosticsTab, "trace");
+  layout.getState().closeAllOverlays();
 });
 
 test("[U-12] Dialog and Drawer render ARIA role=dialog and aria-modal=true", async () => {

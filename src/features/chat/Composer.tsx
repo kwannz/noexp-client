@@ -104,11 +104,17 @@ export function Composer({
   const localTextareaRef = useRef<HTMLTextAreaElement>(null);
   const resolvedRef = inputRef ?? localTextareaRef;
   useEffect(() => {
-    const input = resolvedRef.current;
-    if (autoFocus && input) {
+    if (!autoFocus) return;
+    // After the commit, so a closing drawer has handed focus back to the control that opened it
+    // (UI-04-REG); the composer only takes focus that no visible control holds.
+    const frame = requestAnimationFrame(() => {
+      const input = resolvedRef.current;
+      const held = document.activeElement as HTMLElement | null;
+      if (!input || (held && held !== document.body && held !== input && held.checkVisibility())) return;
       input.focus({ preventScroll: true });
       input.setSelectionRange(input.value.length, input.value.length);
-    }
+    });
+    return () => cancelAnimationFrame(frame);
   }, [autoFocus, resolvedRef]);
   const gatewayConfigured = useChatStore((s) => s.gatewayConfigured);
   const { stashedDraft, enhancedSnapshot } = useChatStore((state) => selectChatDraft(state, conversationId));

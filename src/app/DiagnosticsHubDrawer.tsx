@@ -1,6 +1,4 @@
 import { Activity, BarChart3, Bug } from "lucide-react";
-import type { ReportContext } from "@/core/errors";
-import type { ErrorHotspot } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
 import { useLayoutStore, type DiagnosticsHubTab } from "@/core/layoutStore";
 import { Drawer, SegmentedControl } from "@/ui/primitives";
@@ -8,15 +6,17 @@ import { DiagnosticsDrawer } from "@/features/diagnostics/DiagnosticsDrawer";
 import { useDiagnosticsStore } from "@/features/diagnostics/store";
 import { FeedbackDrawer } from "@/features/feedback/FeedbackDrawer";
 import { MonitorDrawer } from "@/features/monitor/MonitorDrawer";
+import {
+  inspectHotspot,
+  inspectRun,
+  openFeedbackInbox,
+  reportFromDiagnostics,
+  reportHotspot,
+} from "@/app/diagnosticsRouting";
 
 export interface DiagnosticsHubDrawerProps {
   open: boolean;
   onClose: () => void;
-  onInspectRun: (runId: string) => void;
-  onReportFromDiagnostics: (prefill: ReportContext) => void;
-  onInspectHotspot: (hotspot: ErrorHotspot) => void;
-  onReportHotspot: (hotspot: ErrorHotspot) => void;
-  onOpenFeedbackInbox: () => void;
 }
 
 /**
@@ -24,15 +24,7 @@ export interface DiagnosticsHubDrawerProps {
  * Composes Diagnostics trace/self-check, Activity Monitor, and Feedback inside
  * one tabbed drawer in `src/app/` while preserving zero cross-`features/` imports.
  */
-export function DiagnosticsHubDrawer({
-  open,
-  onClose,
-  onInspectRun,
-  onReportFromDiagnostics,
-  onInspectHotspot,
-  onReportHotspot,
-  onOpenFeedbackInbox,
-}: DiagnosticsHubDrawerProps) {
+export function DiagnosticsHubDrawer({ open, onClose }: DiagnosticsHubDrawerProps) {
   const { t } = useI18n();
   const activeTab = useLayoutStore((s) => s.diagnosticsTab);
   const setDiagnosticsTab = useLayoutStore((s) => s.setDiagnosticsTab);
@@ -84,7 +76,7 @@ export function DiagnosticsHubDrawer({
             embedded
             open={open}
             onClose={onClose}
-            onReportIssue={onReportFromDiagnostics}
+            onReportIssue={reportFromDiagnostics}
           />
         )}
 
@@ -93,10 +85,10 @@ export function DiagnosticsHubDrawer({
             embedded
             open={open}
             onClose={onClose}
-            onInspectRun={onInspectRun}
-            onInspectHotspot={onInspectHotspot}
-            onReportHotspot={onReportHotspot}
-            onOpenFeedbackInbox={onOpenFeedbackInbox}
+            onInspectRun={inspectRun}
+            onInspectHotspot={inspectHotspot}
+            onReportHotspot={reportHotspot}
+            onOpenFeedbackInbox={openFeedbackInbox}
           />
         )}
 

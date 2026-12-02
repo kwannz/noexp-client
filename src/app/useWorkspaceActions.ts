@@ -57,10 +57,9 @@ import {
   insertRetryPlaceholderNode,
   insertSendPlaceholderNodes,
 } from "@/app/runStreamBuffer";
+import type { MainChatSelection } from "@/app/shellStore";
+import { openSettingsForGateway } from "@/app/toolRegistry";
 
-export type MainChatSelection =
-  | { id: string | null; phase: "loading" | "ready" }
-  | { id: null; phase: "failed"; error: unknown };
 
 interface UseWorkspaceActionsParams {
   config: GlobalConfig | null;
@@ -87,7 +86,6 @@ interface UseWorkspaceActionsParams {
   setPendingApprovals: Dispatch<SetStateAction<AskRequest[]>>;
   handleSyncModels: (silent?: boolean) => Promise<void>;
   resetCatalog: (config: GlobalConfig) => void;
-  onOpenSettingsForGateway: () => void;
   focusComposer: () => void;
   showToast: (
     text: string,
@@ -119,7 +117,6 @@ export function useWorkspaceActions({
   setPendingApprovals,
   handleSyncModels,
   resetCatalog,
-  onOpenSettingsForGateway,
   focusComposer,
   showToast,
 }: UseWorkspaceActionsParams) {
@@ -500,7 +497,7 @@ export function useWorkspaceActions({
         returnToParent: options?.returnToParent,
         isOverride: isOverrideSend,
       });
-      onOpenSettingsForGateway();
+      openSettingsForGateway();
       return;
     }
 
@@ -623,7 +620,7 @@ export function useWorkspaceActions({
   ) => {
     if (!owner) return;
     if (!isGatewayConfigured(config)) {
-      onOpenSettingsForGateway();
+      openSettingsForGateway();
       return;
     }
     try {

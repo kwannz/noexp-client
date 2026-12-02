@@ -352,8 +352,8 @@ test("[SIDE-01] two chat panes keep their drafts and runs, queue an explicit ret
       assert.equal(observed.conversationId, child.id);
       assert.equal(observed.runId, null);
 
-      await click("body", "Tools");
-      await click("body", "Tasks (Todos · Workflows · Schedules)");
+      // UI-04-REG: the task drawer's single entry is the TopNav background-task button.
+      await click("body", "Toggle Todos and Work Tasks");
       await click("body", "Workflows");
       await click('[data-testid="bg-task-card-term:side-trace-check"]', "Trace");
       await until(() => page.evaluate('[...document.querySelectorAll("button")].some((el) => el.checkVisibility() && el.textContent.trim() === "Report Issue")'), "Trace must open for a task with only a conversation ID");

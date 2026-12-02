@@ -106,21 +106,6 @@ export const sidebarCatalog = {
     zhCN: "已恢复对话",
     zhTW: "已還原對話",
   },
-  "sidebar.quickSkills": {
-    en: "Skills",
-    zhCN: "技能",
-    zhTW: "技能",
-  },
-  "sidebar.quickMemory": {
-    en: "Memory",
-    zhCN: "记忆",
-    zhTW: "記憶",
-  },
-  "sidebar.quickPlugins": {
-    en: "Plugins",
-    zhCN: "插件",
-    zhTW: "外掛",
-  },
   "sidebar.statusRunning": {
     en: "Running",
     zhCN: "运行中",

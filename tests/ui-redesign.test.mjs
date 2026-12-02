@@ -20,7 +20,7 @@ const ui = await bundleHarness(outDir, "redesign", [
   'export { zhCN } from "@/core/i18n/zh-CN";',
   'export { zhTW } from "@/core/i18n/zh-TW";',
   'export { useLayoutStore } from "@/core/layoutStore";',
-  'export { deriveTopNavGroupIndicators, buildTopNavSystemMenuEntries } from "@/app/topNavLogic";',
+  'export { DRAWER_TOOLS, toggleDrawerTool } from "@/app/toolRegistry";',
   'export { BrandMark } from "@/ui/BrandMark";',
   'export { Sidebar } from "@/features/sidebar/Sidebar";',
   'export { MarkdownMessage } from "@/features/chat/MarkdownMessage";',
@@ -117,46 +117,28 @@ test("[UI-Redesign-3] the sidebar renders the same n_ artwork and wordmark as th
   assert.doesNotMatch(sidebar, />\s*[PN]\s*<\/span>/);
 });
 
-test("[UI-Sidebar-1] the sidebar leaves conversation space free of skill preset cards", () => {
+test("[UI-Sidebar-1] the sidebar leaves conversation space free of skill preset cards and of tool entries", () => {
   const sidebar = render(ui.Sidebar, {
     open: true, isOverlay: false, searchQuery: "", conversations: [], activeConversationId: null,
     presets: [{ id: "custom-sidebar-skill", title: "Sidebar preset regression", subtitle: "Card detail", icon: "code" }],
-    activePresetId: null, onOpenSkillsDrawer() {},
+    activePresetId: null,
   });
   assert.doesNotMatch(sidebar, /Sidebar preset regression|Card detail/);
-  assert.ok(sidebar.includes(ui.createTranslator("en")("sidebar.quickSkills")));
+  // UI-04 / ADR-010: the left area lists projects; Skills, Memory and Plugins open from the TopNav Tools menu only.
+  const buttons = [...sidebar.matchAll(/<button\b[^>]*>([\s\S]*?)<\/button>/g)].map((match) => match[1].replace(/<[^>]+>/g, "").trim());
+  for (const label of ["Skills", "Memory", "Plugins"]) assert.ok(!buttons.includes(label), label);
 });
 
-test("[UI-Redesign-4] live menu indicators, shared drawer selection and commands use the three locale dictionaries", () => {
-  const tools = ["skillsOpen", "schedulesOpen", "tasksOpen", "memoryOpen", "pluginsOpen", "workflowsOpen"];
-  const system = ["budgetOpen", "diagnosticsOpen", "monitorOpen", "feedbackOpen", "rulesOpen", "rolesOpen"];
-  const idle = Object.fromEntries([...tools, ...system].map((key) => [key, false]));
-  Object.assign(idle, { runningBackgroundTasks: 0 });
-  for (const key of [...tools, ...system]) {
-    const state = ui.deriveTopNavGroupIndicators({ ...idle, [key]: true });
-    assert.equal(state.toolsActive, tools.includes(key), key);
-    assert.equal(state.systemActive, system.includes(key), key);
-  }
-  for (const [signals, tone] of [
-    [{}, null], [{ runningBackgroundTasks: 2 }, "cool"],
-  ]) assert.equal(ui.deriveTopNavGroupIndicators({ ...idle, ...signals }).toolsAttentionTone, tone);
-
+test("[UI-Redesign-4] every drawer tool opens from the registry and its words exist in the three locale dictionaries", () => {
   const layout = ui.useLayoutStore.getState();
-  const entries = ui.buildTopNavSystemMenuEntries({
-    ...idle, budgetCompactLabel: "14%", onToggleBudgetDrawer: () => layout.openDrawer("budget"),
-    onToggleDiagnostics: () => layout.openDiagnosticsTab("trace"),
-    onToggleMonitor: () => layout.openDiagnosticsTab("monitor"),
-    onToggleFeedback: () => layout.openDiagnosticsTab("feedback"),
-    onOpenRules: () => layout.openDrawer("rules"), onOpenRoles: () => layout.openDrawer("roles"),
-  });
-  assert.deepEqual(entries.map((entry) => entry.id), ["budget", "diagnostics", "monitor", "feedback", "rules", "roles"]);
-  for (const entry of entries) {
-    entry.onSelect();
+  for (const tool of ui.DRAWER_TOOLS.filter((candidate) => candidate.id !== "settings")) {
+    layout.setDiagnosticsTab("monitor");
+    ui.toggleDrawerTool(tool.id);
     const current = ui.useLayoutStore.getState();
-    if (["diagnostics", "monitor", "feedback"].includes(entry.id)) {
-      assert.equal(current.activeDrawer, "diagnostics");
-      assert.equal(current.diagnosticsTab, entry.id === "diagnostics" ? "trace" : entry.id);
-    } else assert.equal(current.activeDrawer, entry.id);
+    assert.equal(current.activeDrawer, tool.id, tool.id);
+    if (tool.id === "diagnostics") assert.equal(current.diagnosticsTab, "trace");
+    ui.toggleDrawerTool(tool.id);
+    assert.equal(ui.useLayoutStore.getState().activeDrawer, null, tool.id + " closes from the same entry");
   }
   layout.closeAllOverlays();
   for (const [locale, dictionary] of [["en", ui.en], ["zh-CN", ui.zhCN], ["zh-TW", ui.zhTW]]) {
@@ -164,8 +146,7 @@ test("[UI-Redesign-4] live menu indicators, shared drawer selection and commands
     for (const key of [
       "settings.themePreset", "settings.themePresetDesc", "settings.preset.warm", "settings.preset.warmDesc",
       "settings.preset.codex", "settings.preset.codexDesc", "settings.preset.orchid", "settings.preset.orchidDesc",
-      "nav.toolsMenu", "nav.systemMenu", "nav.diffTab", "nav.languageLabel", "nav.rulesItem", "nav.rolesItem",
-      "sidebar.quickSkills", "sidebar.quickMemory", "sidebar.quickPlugins",
+      "nav.toolsMenu", "nav.systemMenu", "nav.languageLabel", ...ui.DRAWER_TOOLS.map((tool) => tool.labelKey),
     ]) {
       assert.ok(Object.hasOwn(dictionary, key), locale + " " + key);
       assert.equal(t(key), dictionary[key]);

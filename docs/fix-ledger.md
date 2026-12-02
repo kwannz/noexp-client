@@ -747,3 +747,34 @@ AGENTS.md 要求整个应用在系统钥匙串里只占一个条目、存全部�
 | `crates/core/src/tools/workspace_search.rs`（1,005） | 沙箱内、遵守 `.gitignore` 的文件遍历（含嵌套 `.gitignore` 解析与 `MAX_WALK_FILES`）移到私有子模块 `workspace_search/walk.rs`（689 / 336 行） |
 
 每次拆分后运行 `cargo build` 与所在 crate 的全部测试，均通过；测试数与拆分前相同（core 库 202 过 2 忽略；app 全部 45 个测试目标通过，`group_chat` 2 个、`group_chat_memory` 1 个）。拆分后全部 `.rs` 文件中最大的非 kernel 文件为 `crates/core/src/run/events.rs` 997 行。没有新增失败测试：行为不变，判据是规则 1 由 12 条降为 0 条。真机验收不适用（无产品行为变化）。
+
+<a id="ui-04-reg"></a>
+
+### UI-04-REG（审计 UI-04，用户决定 D7 / ADR-010）：工具注册表成为应用壳唯一的工具入口来源，删除重复入口
+
+审计指出应用壳靠深层 prop drilling 接线：`AppDrawersProps` 41 个字段（审计时 66），`TopNav` 44 个属性、17 个 `onToggleX` 回调（不传就静默隐藏菜单项），`App.tsx` 268 个 JSX 属性赋值（按 `\w+={` 计 230，审计时 225），新增一个抽屉要改 4 个以上文件；同一能力有多个入口。本次为第 1 步：
+
+- `src/app/toolRegistry.tsx` 是唯一的工具表：`id → {component, labelKey, icon, group, shortcut, opens（drawer / tool-area）, entry（tools-menu / system-menu / topnav-button / tool-area）}`。TopNav 的 Tools/System 菜单（`ToolMenuItems`）、TopNav 的工具按钮、右侧工具区的标签（`SplitWorkspace`）、抽屉层（`AppDrawers`）和快捷键（`useGlobalShortcuts`，Settings 的 ⌘,/Ctrl+, 从注册表取，不再写死在 `nav.settingsTooltip` 文案里）都由它生成；`openTool` / `toggleDrawerTool` / `closeTool` / `requestCloseTool` 是打开关闭工具的唯一路径，取代 `useLayoutOverlays` 的 `openDrawerExclusive`、`toggleDrawerExclusive`、`handleCloseDrawer`、`toggleDiagnosticsDrawer`、`openDiagnosticsForRun`。
+- 抽屉从自己的 store 取数：新增 `src/app/shellStore.ts`（当前主任务、配置、提示条、Skills 归属任务、API Key 聚焦），`App` 的对应 `useState` 移入；`useShowToast` 是唯一的提示入口。诊断的跳转与上报（原 `useWebSessionBridge` 中五个回调）移到 `src/app/diagnosticsRouting.ts`，诊断与任务抽屉直接调用。只有 App 自己的 hook 能完成的动作（模型目录、主题、保存配置、技能应用、上下文压缩、工作流刷新）经 `ToolServicesContext` 注入一次。
+- 计数（之后）：`AppDrawersProps` 删除，`AppDrawers` 无属性；`TopNav` 17 个属性、4 个 `on*` 回调，不再有任何按工具的属性；`App.tsx` JSX 属性赋值 210（按 `\w+={` 计 172），796 行（原 876）。
+
+入口前后（ADR-010：左项目、中主任务、单一右工具区）：
+
+| 能力 | 之前的入口 | 之后的唯一入口 |
+| --- | --- | --- |
+| Skills / Memory / Plugins | Tools 菜单 + 侧栏底部快捷按钮 | Tools 菜单（侧栏底部按钮删除） |
+| Rules / Roles | System 菜单 + 设置抽屉"治理"按钮 | System 菜单（设置内按钮删除；Plugins 同样删除） |
+| 任务（待办/工作流/定时） | Tools 菜单 Tasks + TopNav 任务按钮；Workflows、Schedules 菜单项从未接线 | TopNav 后台任务按钮（含运行数）；工作流、定时在抽屉标签内 |
+| 上下文预算 | System 菜单 + TopNav 用量按钮（空任务时隐藏） | TopNav 用量按钮，空任务时也显示（不带数字，U-03） |
+| 诊断（追踪/监控/反馈） | System 菜单；Monitor、Feedback 菜单项从未接线 | System 菜单，监控与反馈在抽屉标签内 |
+| 设置 | TopNav 齿轮 + ⌘, | 同左，快捷键来自注册表 |
+| Diff/检查点 | 右侧工具区 Diff 标签 + `DiffCheckpointDrawer` 抽屉（只经 WorkspaceBar 的死分支可达） | 右侧工具区 Diff 标签；抽屉与 `"workspace"` 抽屉 id 删除，`DiffCheckpointDrawer.tsx` 改名 `WorkspaceDiffPanel.tsx` |
+| 文件/预览/浏览器/终端/审查/桌面 | 右侧工具区标签 | 同左，标签由注册表生成（桌面仅原生） |
+
+保留的上下文动作（不是导航入口）：错误提示条与模型面板里的"打开设置"、网关状态胶囊、欢迎页的"工作区文件/规划工作流"、WorkspaceBar 的 Diff 按钮（打开右侧 Review 标签）、Composer 技能选择器的"浏览全部"。删除的文案键：`sidebar.quickSkills/quickMemory/quickPlugins`、`settings.governanceTitle/openRules/openRoles/openPlugins`、`workspace.drawerTitle/drawerSubtitle`、`nav.monitorTooltip/feedbackTooltip/schedulesTooltip/workflowsItem`；新增 `browser.tabName`。
+
+窄屏焦点：Composer 的 `autoFocus` 原先在抽屉关闭的同一提交里把焦点抢到输入框，390px 下关闭抽屉后焦点不回触发按钮；现在推迟一帧，只在没有可见控件持有焦点时才聚焦输入框。
+
+测试：`tests/tool-registry-topnav.test.mjs` 渲染真实 `TopNav`、`ToolMenuItems` 与 `SplitWorkspace`，断言菜单项、TopNav 工具按钮和工具区标签逐一来自注册表、每个工具恰有一个入口、打开的抽屉从布局 store 读取；`tests/tool-registry-real.test.mjs` 用生产构建、真实 server、SQLite、Git 与真实 Chromium，在 1440px 和 390px 下逐个从唯一入口打开每个注册工具（含任务与诊断抽屉的全部标签、工具区每个标签），Escape 关闭后焦点回到入口，并确认侧栏与设置里不再有重复入口、WorkspaceBar 的 Diff 打开右侧 Review 而不是抽屉。修改前两者都失败（注册表不存在；390px 关闭后焦点落在输入框）。随改动迁移的既有测试：`ui-audit-fixes`、`shell-ux`、`ui-redesign`、`ui-truthfulness`、`motion-smoothness`、`permissions-terminal`、`web-shell-monitor`、`side-chat-real`（任务抽屉改从任务按钮打开）、`i18n-catalog`（快照）。
+
+真机：用生产构建与真实 server（本地网关替身、临时数据目录）在内置浏览器里看过 1440px 的 Tools/System 菜单、Memory 抽屉、发送后预算按钮显示 1%、WorkspaceBar Diff 打开右侧 Review、⌘, 开关设置；390px 下顶栏放得下，任务抽屉打开、Escape 后焦点回到任务按钮。未看到：Tauri 桌面版（含 Desktop 标签）、局域网模式、真实网关 `ai.noexp.net`（本会话没有读取已保存的网关凭据）、远端 SSH（与本改动无关，未设 `NOEXP_ACCEPT_SSH_HOST`）；内置浏览器的 ⌘, 按键被宿主拦截，快捷键改用页面内键盘事件验证。

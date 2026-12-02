@@ -21,10 +21,12 @@ const ui = await bundleHarness(outDir, "audit", [
   'export { TopNav } from "@/app/TopNav";',
   'export { AppDrawers } from "@/app/AppDrawers";',
   'export { ErrorToast } from "@/app/ErrorToast";',
-  'export { buildTopNavSystemMenuEntries } from "@/app/topNavLogic";',
+  'export { toggleDrawerTool } from "@/app/toolRegistry";',
+  'export { ToolServicesContext } from "@/app/toolServices";',
+  'export { useShellStore } from "@/app/shellStore";',
   'export { SplitWorkspace } from "@/app/SplitWorkspace";',
   'export { WorkspaceBar } from "@/features/workspace/WorkspaceBar";',
-  'export { WorkspaceDiffPanel } from "@/features/workspace/DiffCheckpointDrawer";',
+  'export { WorkspaceDiffPanel } from "@/features/workspace/WorkspaceDiffPanel";',
   'export { useWorkspaceStore } from "@/features/workspace/store";',
   'export { appendTerminalChunk, applyBackgroundTerminalTask } from "@/features/terminal/store";',
   'export { AskBanner, deriveSessionCommandPrefix } from "@/features/ask/AskBanner";',
@@ -119,7 +121,7 @@ test("[UI-Nav-1] workspace tabs have one owner and the global bar only toggles w
   for (const splitOpen of [false, true]) {
     const html = render(ui.TopNav, {
       sidebarOpen: false, activeModel: null, budget: null,
-      splitOpen, splitTab: "terminal", hasReadyArtifact: false, dirtyDiffCount: 0,
+      splitOpen, hasReadyArtifact: false,
       onToggleSplit: noop, config: null, resolvedTheme: "dark", pendingApprovalCount: 0,
     });
     for (const key of ["nav.diffTab", "studio.title", "nav.terminalShort", "review.tabTitle"]) {
@@ -147,12 +149,11 @@ test("[UI-Audit-1] medium viewport preserves chat on drag, Tools stays on one li
   const dragged = ui.resizeRegionsFromPointer(layout, 0, 1024, 0);
   assert.ok(chatPixels(dragged, 1024) >= 360, "Chat must retain 360px when dragging all the way left at 1024px");
   const html = render(ui.TopNav, {
-    sidebarOpen: false, onToggleSidebar: noop, activeModelId: model.id, activeModel: model, modelPaletteOpen: false,
+    sidebarOpen: false, onToggleSidebar: noop, activeModelId: model.id, activeModel: model,
     onToggleModelPalette: noop, budget: { totalContextTokens: 2000, contextWindow: 200000, utilizationPct: 1 },
-    hasMessages: true, budgetOpen: false, onToggleBudgetDrawer: noop,
-    splitOpen: false, splitTab: "diff",
-    hasReadyArtifact: false, onToggleSplit: noop, config: null, settingsOpen: false,
-    onToggleSettings: noop, resolvedTheme: "dark", onToggleQuickTheme: noop, pendingApprovalCount: 0,
+    hasMessages: true, splitOpen: false,
+    hasReadyArtifact: false, onToggleSplit: noop, config: null,
+    resolvedTheme: "dark", onToggleQuickTheme: noop, pendingApprovalCount: 0,
     gatewayConnected: false,
   });
   assert.ok(!html.includes(en("computer.tabTitle")), "HTTP navigation excludes Desktop");
@@ -175,7 +176,7 @@ test("[UI-Audit-2] a bound Git workspace renders wrapping actions and a refresh 
     rootPath: root, worktreePath: null, branch: branch.trim(), isGitRepo: true, dirtyCount: changes.length,
     changedFiles: changes.map((line) => line.slice(3)), contextFiles: ["AGENTS.md"], checkpoints: [],
   } } } });
-  const html = render(ui.WorkspaceBar, { conversationId: "workspace-audit", onOpenTerminal: noop });
+  const html = render(ui.WorkspaceBar, { conversationId: "workspace-audit", onOpenReview: noop, onOpenTerminal: noop });
   assert.ok(html.includes(root));
   assert.match(html, /data-testid="workspace-bar"[^>]*overflow-hidden[^>]*min-w-0/);
   assert.match(html, /class="flex flex-wrap items-center gap-1\.5 min-w-0 max-w-full">\s*<button/);
@@ -245,14 +246,23 @@ test("[UI-Audit-5] drawer errors use a centered toast and approval feedback is l
     assert.notEqual(ui.createTranslator("zh-CN")(key), en(key));
     assert.notEqual(ui.createTranslator("zh-TW")(key), en(key));
   }
-  const props = {
-    activeConvId: null, treeView: null, config: null, theme: "system", themePreset: "warm",
-    selectedPresetId: null, catalogModels: [], pinnedModelIds: [], customModelIds: [], selectedModelId: "",
-    modelCatalogStatus: "idle", modelCatalogError: null, isLiveSynced: false, isSyncingModels: false,
-    toast, onCloseDrawer: noop,
-    onDismissToast: noop, onInspectRun: noop,
+  // UI-04: the overlay layer takes no props; it shows the toast the shell store holds.
+  const services = {
+    catalog: { models: [], status: "idle", error: null, syncing: false, sync: async () => {} },
+    activeModelId: null, selectModel: noop,
+    theme: { preference: "system", setPreference: noop, preset: "warm", setPreset: noop },
+    saveConfig: async () => true, selectedPresetId: null, applySkill: noop, toggleMute: noop,
+    compactHistory: async () => {}, listCompactionSegments: async () => [], restoreCompactedSegment: async () => false,
+    workflowChanged: noop,
   };
-  assert.ok(render(ui.AppDrawers, props).includes(toast.text));
+  const previous = ui.useShellStore.getState().toast;
+  ui.useShellStore.setState({ toast });
+  try {
+    assert.ok(renderToStaticMarkup(h(ui.I18nProvider, null,
+      h(ui.ToolServicesContext.Provider, { value: services }, h(ui.AppDrawers)))).includes(toast.text));
+  } finally {
+    ui.useShellStore.setState({ toast: previous });
+  }
 });
 
 test("[UI-Audit-6] the skill trigger localizes built-ins, sidebars are inert only while closed, and favicon assets carry the cursor artwork", async () => {
@@ -340,12 +350,8 @@ test("[UI-Audit-8] Browser, Preview and split containers exclude inactive conten
 
 test("[UI-Audit-9] the System budget command selects its real drawer, pending approval wins over running, and web and desktop icons agree", async () => {
   const layout = ui.useLayoutStore.getState();
-  const items = ui.buildTopNavSystemMenuEntries({
-    budgetOpen: false, budgetCompactLabel: "14%", onToggleBudgetDrawer: () => layout.openDrawer("budget"),
-  });
-  assert.equal(items[0].id, "budget");
-  assert.equal(items[0].badgeText, "14%");
-  items[0].onSelect();
+  // UI-04: the context budget's single entry (the TopNav budget button) opens its real drawer.
+  ui.toggleDrawerTool("budget");
   assert.equal(ui.useLayoutStore.getState().activeDrawer, "budget");
   layout.closeAllOverlays();
   const conversation = {

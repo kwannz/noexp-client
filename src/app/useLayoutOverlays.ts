@@ -5,7 +5,6 @@ import {
   useState,
   type Dispatch,
   type PointerEvent as ReactPointerEvent,
-  type RefObject,
   type SetStateAction,
 } from "react";
 import {
@@ -14,16 +13,10 @@ import {
   shouldSwapOnHeaderDrop,
   type RegionId,
 } from "@/core/layoutModel";
-import { useLayoutStore, type DrawerId } from "@/core/layoutStore";
-import { getActiveRunIdForConversation } from "@/core/runStore";
-import { useChatStore } from "@/features/chat/store";
-import { useDiagnosticsStore } from "@/features/diagnostics/store";
+import { useLayoutStore } from "@/core/layoutStore";
 
-export interface UseLayoutOverlaysOptions {
-  activeConvIdRef: RefObject<string | null>;
-}
-
-export function useLayoutOverlays({ activeConvIdRef }: UseLayoutOverlaysOptions) {
+/** Layout state and pointer handling for the regions; tools open through the tool registry. */
+export function useLayoutOverlays() {
   const splitOpen = useLayoutStore((s) => s.splitOpen);
   const setSplitOpen = useLayoutStore((s) => s.setSplitOpen);
   const splitTab = useLayoutStore((s) => s.splitTab);
@@ -46,8 +39,6 @@ export function useLayoutOverlays({ activeConvIdRef }: UseLayoutOverlaysOptions)
 
   const activeDrawer = useLayoutStore((s) => s.activeDrawer);
   const modelPaletteOpen = useLayoutStore((s) => s.modelPaletteOpen);
-  const openDrawer = useLayoutStore((s) => s.openDrawer);
-  const closeDrawer = useLayoutStore((s) => s.closeDrawer);
   const setModelPaletteOpen = useLayoutStore((s) => s.setModelPaletteOpen);
   const toggleModelPalette = useLayoutStore((s) => s.toggleModelPalette);
   const closeAllOverlays = useLayoutStore((s) => s.closeAllOverlays);
@@ -64,55 +55,6 @@ export function useLayoutOverlays({ activeConvIdRef }: UseLayoutOverlaysOptions)
     },
     [setLayoutSidebarOpen],
   );
-
-  const collapseCompactChrome = useCallback(() => {
-    if (isCompactViewport) setSidebarOpen(false);
-  }, [isCompactViewport, setSidebarOpen]);
-
-  const handleCloseDrawer = useCallback(() => {
-    if (useLayoutStore.getState().activeDrawer === "settings") {
-      useChatStore.getState().clearPendingGatewaySends();
-    }
-    closeDrawer();
-  }, [closeDrawer]);
-
-  const openDrawerExclusive = useCallback(
-    (id: DrawerId) => {
-      collapseCompactChrome();
-      openDrawer(id);
-    },
-    [collapseCompactChrome, openDrawer],
-  );
-
-  const toggleDrawerExclusive = useCallback(
-    (id: DrawerId) => {
-      if (useLayoutStore.getState().activeDrawer === id) {
-        handleCloseDrawer();
-        return;
-      }
-      collapseCompactChrome();
-      openDrawer(id);
-    },
-    [collapseCompactChrome, handleCloseDrawer, openDrawer],
-  );
-
-  const openDiagnosticsForRun = useCallback(
-    (runId?: string | null, conversationId?: string | null) => {
-      collapseCompactChrome();
-      useLayoutStore.getState().openDiagnosticsTab("trace");
-      void useDiagnosticsStore.getState().loadForRun(runId, conversationId);
-    },
-    [collapseCompactChrome],
-  );
-
-  const toggleDiagnosticsDrawer = useCallback(() => {
-    if (useLayoutStore.getState().activeDrawer === "diagnostics") {
-      handleCloseDrawer();
-      return;
-    }
-    const activeRunId = getActiveRunIdForConversation(activeConvIdRef.current);
-    openDiagnosticsForRun(activeRunId);
-  }, [activeConvIdRef, handleCloseDrawer, openDiagnosticsForRun]);
 
   const toggleSidebar = useCallback(() => {
     const prev = useLayoutStore.getState().layout.sidebar.open;
@@ -257,11 +199,6 @@ export function useLayoutOverlays({ activeConvIdRef }: UseLayoutOverlaysOptions)
     setModelPaletteOpen,
     anyDrawerOpen,
     closeAllOverlays,
-    handleCloseDrawer,
-    openDrawerExclusive,
-    toggleDrawerExclusive,
-    openDiagnosticsForRun,
-    toggleDiagnosticsDrawer,
     toggleModelPalette,
     toggleSidebar,
   };

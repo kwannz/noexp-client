@@ -70,7 +70,7 @@ export function WorkspaceEnvironment({ welcome, conversationId, workspaceRoot, f
       if (conversationId && current.current.conversationId === conversationId) current.current.onWorkspaceChanged(conversationId);
     }}
       onOpenFolder={() => setSwitcherOpen(true)}
-      onOpenDiffDrawer={() => onOpenPane("review")} onOpenTerminal={() => onOpenPane("terminal")}
+      onOpenReview={() => onOpenPane("review")} onOpenTerminal={() => onOpenPane("terminal")}
       onOpenFanout={onOpenFanout} />;
   const switcher = <EnvironmentSwitcher conversationId={conversationId} localPath={boundPath} open={switcherOpen}
     onOpenChange={setSwitcherOpen} pill={welcome} localTools={welcome ? toolbar : undefined}

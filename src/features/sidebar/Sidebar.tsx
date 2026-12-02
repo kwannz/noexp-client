@@ -1,7 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  BookOpen,
-  Brain,
   Check,
   Download,
   FolderOpen,
@@ -10,7 +8,6 @@ import {
   PanelLeft,
   PanelRight,
   Pencil,
-  Plug,
   Plus,
   RotateCcw,
   Search,
@@ -56,9 +53,6 @@ interface SidebarProps {
   onExportConversation: (id: string) => void;
   onDeleteConversation: (id: string) => void;
   onUpdateConversationTags?: (id: string, tags: string[]) => Promise<void> | void;
-  onOpenSkillsDrawer?: () => void;
-  onOpenMemoryDrawer?: () => void;
-  onOpenPluginsDrawer?: () => void;
 }
 
 function workspaceBasename(rawPath: string | null | undefined): string | null {
@@ -109,9 +103,6 @@ export function Sidebar({
   onExportConversation,
   onDeleteConversation,
   onUpdateConversationTags,
-  onOpenSkillsDrawer,
-  onOpenMemoryDrawer,
-  onOpenPluginsDrawer,
 }: SidebarProps) {
   const { t } = useI18n();
   const tp = t;
@@ -692,55 +683,6 @@ export function Sidebar({
           </div>
         </div>
       )}
-
-      <div className="p-3 border-t border-hairline bg-sidebar">
-        {/* Quick utility footer (Skills, Memory, Plugins) */}
-        {(onOpenSkillsDrawer ||
-          onOpenMemoryDrawer ||
-          onOpenPluginsDrawer) && (
-          <div className="grid grid-cols-2 gap-1.5">
-            {onOpenSkillsDrawer && (
-              <button
-                type="button"
-                onClick={() => {
-                  onOpenSkillsDrawer();
-                  if (isOverlay) onCloseOverlay();
-                }}
-                className="flex items-center gap-1.5 h-7 px-2 rounded-[6px] text-[11.5px] font-medium text-ink-secondary hover:text-ink-primary hover:bg-surface border border-transparent hover:border-hairline transition-colors"
-              >
-                <BookOpen className="h-3.5 w-3.5 text-ink-muted shrink-0" strokeWidth={1.5} />
-                <span className="truncate">{t("sidebar.quickSkills")}</span>
-              </button>
-            )}
-            {onOpenMemoryDrawer && (
-              <button
-                type="button"
-                onClick={() => {
-                  onOpenMemoryDrawer();
-                  if (isOverlay) onCloseOverlay();
-                }}
-                className="flex items-center gap-1.5 h-7 px-2 rounded-[6px] text-[11.5px] font-medium text-ink-secondary hover:text-ink-primary hover:bg-surface border border-transparent hover:border-hairline transition-colors"
-              >
-                <Brain className="h-3.5 w-3.5 text-ink-muted shrink-0" strokeWidth={1.5} />
-                <span className="truncate">{t("sidebar.quickMemory")}</span>
-              </button>
-            )}
-            {onOpenPluginsDrawer && (
-              <button
-                type="button"
-                onClick={() => {
-                  onOpenPluginsDrawer();
-                  if (isOverlay) onCloseOverlay();
-                }}
-                className="flex items-center gap-1.5 h-7 px-2 rounded-[6px] text-[11.5px] font-medium text-ink-secondary hover:text-ink-primary hover:bg-surface border border-transparent hover:border-hairline transition-colors"
-              >
-                <Plug className="h-3.5 w-3.5 text-ink-muted shrink-0" strokeWidth={1.5} />
-                <span className="truncate">{t("sidebar.quickPlugins")}</span>
-              </button>
-            )}
-          </div>
-        )}
-      </div>
     </div>
   );
 
