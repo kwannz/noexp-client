@@ -137,6 +137,7 @@ export type { VersionMilestone } from "./VersionMilestone";
 export type { WorkflowPlanStep } from "./WorkflowPlanStep";
 export type { WorkflowStage } from "./WorkflowStage";
 export type { WorkflowState } from "./WorkflowState";
+export type { WorkspaceBinding } from "./WorkspaceBinding";
 export type { WorkspaceEntryOp } from "./WorkspaceEntryOp";
 export type { WorkspaceFileContent } from "./WorkspaceFileContent";
 export type { WorkspaceFileEntry } from "./WorkspaceFileEntry";

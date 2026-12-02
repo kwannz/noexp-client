@@ -239,8 +239,9 @@ fn choosing_a_local_folder_leaves_the_server_in_the_same_step_or_changes_nothing
         let second = dir.path().join("second folder");
         std::fs::create_dir(&second).unwrap();
         let bound = ctx.bind_workspace(&conversation.id, Some(second.to_str().unwrap())).unwrap();
-        assert_eq!(bound.ssh_profile_id, None, "choosing a local folder makes the conversation local");
+        assert!(bound.cleanup_error.is_none());
+        assert_eq!(bound.conversation.ssh_profile_id, None, "choosing a local folder makes the conversation local");
         assert_eq!(ctx.store.get_conversation(&conversation.id).unwrap().ssh_profile_id, None);
-        assert_ne!(bound.workspace_root, before.workspace_root);
+        assert_ne!(bound.conversation.workspace_root, before.workspace_root);
     });
 }

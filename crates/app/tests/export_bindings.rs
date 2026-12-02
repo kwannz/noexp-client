@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use app::code_metrics::{CodeMetricsSnapshot, ReuseMetric};
 use app::diagnose::DiagnoseReport;
-use app::local_folders::{BrowseLocalDirsResult, LocalDirEntry};
+use app::local_folders::{BrowseLocalDirsResult, LocalDirEntry, WorkspaceBinding};
 use core::guard::user_rules::{GuardRuleSummary, GuardRulesSnapshot};
 use core::guard::workspace_files::WorkspaceFileContent;
 use app::Command;
@@ -146,6 +146,7 @@ fn export_all_to_dir(dir: &Path) {
     WorkspaceStatus::export_all_to(dir).expect("export WorkspaceStatus");
     BrowseLocalDirsResult::export_all_to(dir).expect("export BrowseLocalDirsResult");
     LocalDirEntry::export_all_to(dir).expect("export LocalDirEntry");
+    WorkspaceBinding::export_all_to(dir).expect("export WorkspaceBinding");
     WorkspaceEntryOp::export_all_to(dir).expect("export WorkspaceEntryOp");
     WorkspaceFileContent::export_all_to(dir).expect("export WorkspaceFileContent");
     WorkspaceFileEntry::export_all_to(dir).expect("export WorkspaceFileEntry");

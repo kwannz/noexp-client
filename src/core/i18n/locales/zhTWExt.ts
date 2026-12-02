@@ -71,6 +71,7 @@ export const zhTWExt: Record<keyof typeof enExt, string> = {
   "files.useFolder": "開啟此資料夾",
   "files.createConversation": "無法建立對話，請重試。",
   "files.bindFailed": "無法開啟資料夾。",
+  "files.cleanupPending": "資料夾已切換，但清理上一個工作區的建立標記失敗，下次切換資料夾或重新啟動時會重試：{error}",
 
   "nav.monitorTooltip": "執行監控與錯誤熱區",
   "nav.toggleMonitorAria": "切換執行監控面板",

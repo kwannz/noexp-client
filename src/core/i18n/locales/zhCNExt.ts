@@ -71,6 +71,7 @@ export const zhCNExt: Record<keyof typeof enExt, string> = {
   "files.useFolder": "打开此文件夹",
   "files.createConversation": "无法创建对话，请重试。",
   "files.bindFailed": "无法打开文件夹。",
+  "files.cleanupPending": "文件夹已切换，但清理上一个工作区的创建标记失败，下次切换文件夹或重启时会重试：{error}",
 
   "nav.monitorTooltip": "运行监控与错误热区",
   "nav.toggleMonitorAria": "切换运行监控面板",

@@ -12,6 +12,7 @@ import type {
   BrowseLocalDirsResult,
   WorkspaceFileContent,
   WorkspaceFileEntry,
+  WorkspaceBinding,
 } from "@/core/bindings";
 import type {
   CommandArgs as Args,
@@ -77,8 +78,8 @@ export function createWorkspaceTransport(callCommand: CommandInvoker) {
     async bindWorkspace(
       conversationId: Args<"bind_workspace">["conversationId"],
       workspaceRoot: Args<"bind_workspace">["workspaceRoot"],
-    ): Promise<Conversation> {
-      return callCommand<Conversation>({
+    ): Promise<WorkspaceBinding> {
+      return callCommand<WorkspaceBinding>({
         cmd: "bind_workspace",
         args: { conversationId, workspaceRoot },
       });

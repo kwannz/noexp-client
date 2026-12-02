@@ -18,7 +18,7 @@ use core::guard::mode_policy::{mode_allows, ModeCapability};
 use core::run::hooks::{approve_workspace_hooks_for_dir, list_workspace_hooks_for_dir, WorkspaceHookSummary};
 use kernel::{
     AppError, AppResult, AskRequest, AskKind, BackgroundTaskKind, BackgroundTaskStatus,
-    Conversation, ErrorClass, EventSink, GitCheckpoint, RunEvent, Store,
+    Conversation, ErrorClass, EventSink, GitCheckpoint, RunEvent,
     StoredOutput, PermissionMode, RiskCategory, RuleLayer, RunTraceEvent, SandboxAvailability,
     TerminalExecRequest, TerminalExecResult, TerminalSandboxPolicy, TerminalStreamChunkPayload,
     WorkflowStage, WorkflowState, WorkspaceHost, WorkspaceStatus,
@@ -48,28 +48,6 @@ impl AppContext {
             .ok_or_else(|| {
                 AppError::InvalidInput("No workspace bound to this conversation".to_string())
             })
-    }
-
-    pub fn bind_workspace(
-        &self,
-        conversation_id: &str,
-        workspace_root: Option<&str>,
-    ) -> AppResult<Conversation> {
-        let normalized = workspace_root.map(str::trim).filter(|s| !s.is_empty())
-            .map(core::guard::workspace_files::bindable_directory).transpose()?;
-        let previous = self.store.pending_workspace_root(conversation_id)?;
-        let updated = self.store.bind_local_workspace(
-            conversation_id, normalized.as_deref(),
-        )?;
-        self.store.discard_workspace_receipts(previous.as_deref(), &core::guard::workspace_files::create_reserved_directory)?;
-        tracing::info!(
-            module = "WKS",
-            code = "WKS-001",
-            conversation_id,
-            workspace_root = updated.workspace_root.as_deref().unwrap_or(""),
-            "Updated conversation workspace binding"
-        );
-        Ok(updated)
     }
 
     pub async fn get_workspace_status(&self, conversation_id: &str) -> AppResult<WorkspaceStatus> {

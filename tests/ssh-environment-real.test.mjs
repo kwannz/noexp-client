@@ -12,7 +12,9 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { DatabaseSync } from "node:sqlite";
 import { build } from "vite";
+import { ShellClient } from "../bench/lib/client.mjs";
 import { startServer } from "../bench/lib/server.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { bundleHarness } from "./helpers/ssr.mjs";
@@ -365,7 +367,7 @@ test("[SSH-01-UI] at 390px the real app switches a conversation to an SSH host a
     const distDir = path.join(dir, "dist");
     await build({ logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
     server = await startServer({ binary: serverBinary().path, distDir, dataDir: path.join(dir, "appdata"),
-      extraEnv: { HOME: home, USER: `noexp-ssh-env-ui-${process.pid}` } });
+      extraEnv: { HOME: home, USER: `noexp-ssh-env-ui-${process.pid}`, NOEXP_WORKSPACE_DOCUMENTS_DIR: path.join(dir, "Documents") } });
     browser = await startTestChromium(executable, path.join(dir, "chromium"));
     const page = await browser.open("about:blank");
     await page.call("Page.enable");
@@ -445,6 +447,20 @@ test("[SSH-01-UI] at 390px the real app switches a conversation to an SSH host a
     await until(async () => (await trigger()).includes(LOOPBACK_ALIAS) && (await trigger()).includes(path.basename(canonical)),
       "after the failed switch and a reload the trigger still shows the server");
 
+    // The conversation also holds a workspace reservation from an interrupted creation (real
+    // SQLite triggers on the app's database). Switching to a local folder abandons it, and its
+    // cleanup fails after the switch was stored: the switch must still show as done, with a warning.
+    const db = new DatabaseSync(server.dbPath);
+    t.after(() => db.close());
+    const { id: conversationId } = db.prepare("SELECT id FROM conversations WHERE ssh_profile_id IS NOT NULL").get();
+    const backend = new ShellClient(server.port);
+    t.after(() => backend.close());
+    assert.equal((await backend.exchange(server.bootstrapToken)).status, 200);
+    db.exec("CREATE TRIGGER pause_creation BEFORE UPDATE OF workspace_creation_pending ON conversations WHEN OLD.workspace_creation_pending = 1 AND NEW.workspace_creation_pending = 0 BEGIN SELECT RAISE(ABORT, 'published before switching'); END;");
+    assert.match((await backend.commandRaw("create_workspace", { conversationId })).text, /published before switching/);
+    db.exec("DROP TRIGGER pause_creation");
+    db.exec("CREATE TRIGGER interrupt_release BEFORE DELETE ON abandoned_workspace_receipts BEGIN SELECT RAISE(ABORT, 'release interrupted'); END;");
+
     // Back to local: the host is released.
     await click("[data-testid=narrow-pane-switcher] button", "Main task");
     await click("[data-testid=environment-switcher]");
@@ -461,6 +477,17 @@ test("[SSH-01-UI] at 390px the real app switches a conversation to an SSH host a
       "Files must show the local folder");
     await click("[data-testid=narrow-pane-switcher] button", "Main task");
     await until(() => page.evaluate('document.body.innerText.includes("Disconnected noexp-loopback")'), "releasing the host is announced");
+    await until(() => page.evaluate(`[...document.querySelectorAll("[role=alert]")].some((el) => el.checkVisibility() && el.textContent.includes("cleaning up the previous workspace's creation marker failed"))`),
+      "the pending cleanup is shown as a warning");
+    // The backend and the UI agree: the conversation is local in the stored record, and the
+    // abandoned reservation is still waiting for its cleanup.
+    const stored = db.prepare("SELECT ssh_profile_id AS server, workspace_root AS root FROM conversations WHERE id = ?").get(conversationId);
+    assert.deepEqual({ ...stored }, { server: null, root: await realpath(local) });
+    assert.equal(db.prepare("SELECT count(*) AS n FROM abandoned_workspace_receipts").get().n, 1);
+    db.exec("DROP TRIGGER interrupt_release");
+    await page.call("Page.reload");
+    await until(async () => (await trigger()).includes("local project") && !(await trigger()).includes(LOOPBACK_ALIAS),
+      "after a reload the trigger still shows the local folder");
     await click("[data-testid=environment-switcher]");
     await until(() => page.evaluate('[...document.querySelectorAll("[data-testid=environment-popover] button")].some((b) => b.textContent.includes("noexp-loopback") && b.textContent.includes("Stopped"))'),
       "the released host is listed as Stopped");

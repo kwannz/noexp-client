@@ -14,6 +14,8 @@ import {
   X,
 } from "lucide-react";
 import { useI18n } from "@/core/i18n";
+import { extractErrorMessage } from "@/core/errors";
+import { logWarn } from "@/core/log";
 import { useLayoutStore } from "@/core/layoutStore";
 import { isImeComposing } from "@/ui/ime";
 import { Badge, Button } from "@/ui/primitives";
@@ -54,6 +56,7 @@ export function WorkspaceBar({
   const [branchDraft, setBranchDraft] = useState("");
   const [branchError, setBranchError] = useState<string | null>(null);
   const [barNotice, setBarNotice] = useState<string | null>(null);
+  const [barWarning, setBarWarning] = useState<string | null>(null);
 
   useEffect(() => {
     if (conversationId) {
@@ -66,8 +69,13 @@ export function WorkspaceBar({
   const handleUnbind = async () => {
     if (!conversationId || mutating) return;
     setBarNotice(null);
-    const ok = await bindWorkspace(conversationId, null);
-    if (ok) {
+    setBarWarning(null);
+    const bound = await bindWorkspace(conversationId, null);
+    if (bound) {
+      if (bound.cleanupError) {
+        logWarn("workspace", "receipt_cleanup_pending", bound.cleanupError);
+        setBarWarning(tr("files.cleanupPending", { error: extractErrorMessage(bound.cleanupError) }));
+      }
       setWorktreeOpen(false);
       onWorkspaceChanged?.();
     }
@@ -311,6 +319,13 @@ export function WorkspaceBar({
         <div className="flex items-center gap-1.5 text-[11px] text-accent-rose">
           <AlertCircle className="h-3.5 w-3.5 shrink-0" />
           <span className="break-all">{error}</span>
+        </div>
+      )}
+
+      {barWarning && (
+        <div role="alert" className="flex items-center gap-1.5 text-[11px] text-accent-rose">
+          <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+          <span className="break-words">{barWarning}</span>
         </div>
       )}
 

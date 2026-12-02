@@ -69,6 +69,8 @@ export const enExt = {
   "files.useFolder": "Open this folder",
   "files.createConversation": "Could not create a conversation. Try again.",
   "files.bindFailed": "Could not open the folder.",
+  "files.cleanupPending":
+    "The folder change was saved, but cleaning up the previous workspace's creation marker failed. It will be retried on the next folder change or restart: {error}",
 
   // Navigation & Toast shortcuts
   "nav.monitorTooltip": "Activity & Error Monitor",

@@ -26,6 +26,7 @@ export interface EnvironmentSwitcherProps {
   localTools?: ReactNode;
   onRequireConversation: () => Promise<string | null>;
   onBrowseLocal: () => void;
+  /** Binds a local folder and moves the conversation off its server; reports its own outcome. */
   onSelectLocalFolder: (conversationId: string, path: string) => Promise<void>;
   onRemoteSelected: () => void;
   onOpenForwardPreview: (localPort: number) => void;
@@ -139,14 +140,7 @@ export function EnvironmentSwitcher(props: EnvironmentSwitcherProps) {
           <FolderOpen className="h-3.5 w-3.5 shrink-0" /><span>{t("files.openFolder")}</span>
         </button>
         {recent.filter((path) => host || path !== localPath).slice(0, 5).map((path) => <button key={path} type="button" className={ROW} title={path}
-          onClick={() => void step("use_recent_folder_failed", async (id) => {
-            // Binding the folder also moved the conversation off its server (one backend step).
-            await props.onSelectLocalFolder(id, path);
-            const released = await ssh.boundLocally(id).catch((err: unknown) => {
-              throw new Error(t("env.releaseFailed", { error: extractErrorMessage(err) }));
-            });
-            if (released) setNotice(t("env.released", { host: released.label }));
-          })}>
+          onClick={() => void step("use_recent_folder_failed", (id) => props.onSelectLocalFolder(id, path))}>
           <span className="w-3.5 shrink-0" /><span className="truncate">{path}</span>
         </button>)}
         {!host && localPath && props.localTools && <div className="mt-1">{props.localTools}</div>}
