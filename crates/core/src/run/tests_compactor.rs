@@ -577,6 +577,7 @@ async fn c03_compaction_failure_warns_when_fits_and_errors_when_overflows() {
         model.context_window.expect("published window"),
         false,
         0,
+        &crate::context::UnsentRunItems::default(),
         &mut cancel_rx,
     )
     .await

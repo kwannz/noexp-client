@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
 
-use kernel::{EventSink, RunEvent, RunItem, NO_RESULT_PROVIDED};
+use kernel::{EventSink, RunEvent, RunItem, Store, NO_RESULT_PROVIDED};
 use store::SqliteStore;
 
 use crate::run::RunEngine;
@@ -298,22 +298,7 @@ async fn a_reply_whose_run_items_do_not_fit_the_window_sends_its_text_without_th
         .expect("conversation")
         .id;
     let reply = send(&runner, &conversation, None, "Look it up.").await;
-    let window = kernel::published_context_window(kernel::DEFAULT_MODEL_ID).expect("window");
-    for item in [
-        RunItem::FunctionCall {
-            call_id: "call_huge".into(),
-            name: "read_file".into(),
-            arguments: "{}".into(),
-        },
-        RunItem::FunctionCallOutput {
-            call_id: "call_huge".into(),
-            output: "x".repeat(window as usize * 4 + 4_000),
-        },
-    ] {
-        store
-            .append_run_item(&reply, "run-earlier", 1, &item)
-            .expect("store an oversized item");
-    }
+    store_oversized_items(&store, &reply, "call_huge");
     let (_, events) = send_recorded(&runner, &conversation, Some(reply), "And again?").await;
     peer.await.expect("gateway served every request");
 
@@ -328,4 +313,263 @@ async fn a_reply_whose_run_items_do_not_fit_the_window_sends_its_text_without_th
         .filter(|(code, _)| code.as_deref() == Some("CTX-023"))
         .count();
     assert_eq!(left_out, 1, "{:?}", notices(&events));
+}
+
+/// Two oversized items for `reply`: a call and an output larger than the whole window.
+fn store_oversized_items(store: &SqliteStore, reply: &str, call_id: &str) {
+    let window = kernel::published_context_window(kernel::DEFAULT_MODEL_ID).expect("window");
+    for item in [
+        RunItem::FunctionCall {
+            call_id: call_id.into(),
+            name: "read_file".into(),
+            arguments: "{}".into(),
+        },
+        RunItem::FunctionCallOutput {
+            call_id: call_id.into(),
+            output: "x".repeat(window as usize * 4 + 4_000),
+        },
+    ] {
+        store
+            .append_run_item(reply, "run-earlier", 1, &item)
+            .expect("store an oversized item");
+    }
+}
+
+/// The request that wrote a reply whose items are left out measured them: its reported context
+/// is at least as large as they are. Anchoring the count on it would still call for a
+/// compaction that, with nothing older to summarise, refuses the request (CTX-023 review).
+#[tokio::test]
+async fn a_left_out_replys_reported_context_does_not_anchor_the_next_count() {
+    let window = kernel::published_context_window(kernel::DEFAULT_MODEL_ID).expect("window");
+    let (_dir, store, runner, requests, peer) = gateway(vec![
+        crate::run::tests_compaction_trigger::with_usage(
+            "resp_first",
+            responses::message("First answer."),
+            window + 5_000,
+        ),
+        responses::completed("resp_second", responses::message("Second answer.")),
+    ])
+    .await;
+    let conversation = store
+        .create_conversation(Some("Anchored".into()), None, None)
+        .expect("conversation")
+        .id;
+    let reply = send(&runner, &conversation, None, "Look it up.").await;
+    crate::run::context_gather::wait_for_post_turn_compaction(
+        &runner.compacting_conversations,
+        &conversation,
+    )
+    .await;
+    let reported = store.reported_context(&conversation).expect("reported");
+    assert_eq!(
+        reported
+            .iter()
+            .map(|r| (r.message_id.as_str(), r.tokens))
+            .collect::<Vec<_>>(),
+        vec![(reply.as_str(), window + 5_000)],
+        "the gateway reported the large context for the reply"
+    );
+    store_oversized_items(&store, &reply, "call_huge");
+    let (_, events) = send_recorded(&runner, &conversation, Some(reply), "And again?").await;
+    peer.await.expect("gateway served every request");
+
+    let requests = requests.lock().expect("requests").clone();
+    assert_eq!(requests.len(), 2, "no summary request, no refusal");
+    let next = requests[1]["input"].to_string();
+    assert!(!next.contains("call_huge"));
+    assert!(next.contains("First answer."));
+    let codes: Vec<_> = notices(&events).into_iter().map(|(code, _)| code).collect();
+    assert_eq!(
+        codes,
+        vec![Some("CTX-023".to_owned())],
+        "{:?}",
+        notices(&events)
+    );
+}
+
+fn member(id: &str, name: &str) -> kernel::GroupBot {
+    kernel::GroupBot {
+        id: id.into(),
+        name: name.into(),
+        model_id: kernel::DEFAULT_MODEL_ID.into(),
+        role: None,
+        reasoning_effort: kernel::ReasoningEffort::Default,
+        palace_id: None,
+    }
+}
+
+/// Runs `speaker`'s turn below `parent` in a group of `roster` and returns its events.
+async fn member_turn(
+    runner: &RunEngine,
+    conversation: &str,
+    parent: &str,
+    speaker: &kernel::GroupBot,
+    roster: Vec<kernel::GroupBot>,
+) -> Vec<RunEvent> {
+    let prepared = runner
+        .prepare_bot_reply(
+            conversation,
+            parent,
+            crate::run::group_turn::BotTurn {
+                bot: speaker.clone(),
+                roster,
+                history_end: None,
+                read_only: false,
+                allowed_tools: None,
+            },
+        )
+        .expect("member reply");
+    let sink = Arc::new(RecordingSink::default());
+    runner
+        .execute_run(prepared, sink.clone())
+        .await
+        .expect("member turn");
+    let events = std::mem::take(&mut *sink.0.lock().expect("events"));
+    events
+}
+
+/// Another member's reply reaches this speaker quoted as text, without its tool items; its
+/// stored count (which includes them) and the usage of the request that wrote it (which
+/// measured that member's context) must not make this speaker's turn compact.
+#[tokio::test]
+async fn another_members_tool_items_do_not_count_toward_this_speakers_compaction() {
+    let (_dir, store, runner, requests, peer) = gateway(vec![responses::completed(
+        "resp_luna",
+        responses::message("Luna answers."),
+    )])
+    .await;
+    crate::run::tests_compaction_trigger::compact_above(
+        &store,
+        kernel::DEFAULT_MODEL_ID,
+        20_000,
+        2_000,
+    );
+    let conversation = store
+        .create_conversation(Some("Group".into()), None, None)
+        .expect("conversation")
+        .id;
+    let (terra, luna) = (member("terra", "Terra"), member("luna", "Luna"));
+    let question = store
+        .add_message_branch(
+            &conversation,
+            None,
+            kernel::MessageRole::User,
+            None,
+            "Look it up, both of you.".into(),
+            None,
+            vec![],
+            None,
+        )
+        .expect("question")
+        .id;
+    let terras = store
+        .add_bot_reply(&conversation, &question, &terra, "Terra found it.".into())
+        .expect("terra's reply")
+        .id;
+    // About 30,000 tokens of Terra's own tool output, and the usage of Terra's request.
+    for item in [
+        RunItem::FunctionCall {
+            call_id: "call_terra".into(),
+            name: "read_file".into(),
+            arguments: "{}".into(),
+        },
+        RunItem::FunctionCallOutput {
+            call_id: "call_terra".into(),
+            output: "abcd ".repeat(24_000),
+        },
+    ] {
+        store
+            .append_run_item(&terras, "run-terra", 1, &item)
+            .expect("terra's item");
+    }
+    let epoch = store.context_epoch(&conversation).expect("epoch");
+    store
+        .record_request_usage(
+            &conversation,
+            "run-terra",
+            &terras,
+            epoch,
+            &kernel::GatewayReportedUsage {
+                prompt_tokens: Some(35_000),
+                completion_tokens: Some(100),
+                total_tokens: Some(35_100),
+                cached_tokens: None,
+                reasoning_tokens: None,
+            },
+            kernel::PromptCacheKey::Sent,
+        )
+        .expect("terra's usage");
+
+    let events = member_turn(
+        &runner,
+        &conversation,
+        &terras,
+        &luna,
+        vec![terra, luna.clone()],
+    )
+    .await;
+    crate::run::context_gather::wait_for_post_turn_compaction(
+        &runner.compacting_conversations,
+        &conversation,
+    )
+    .await;
+    peer.await.expect("gateway served every request");
+    let requests = requests.lock().expect("requests").clone();
+    assert_eq!(requests.len(), 1, "Luna's request only, no summary request");
+    let sent = requests[0]["input"].to_string();
+    assert!(sent.contains("Terra found it."));
+    assert!(!sent.contains("call_terra"));
+    assert!(notices(&events).is_empty(), "{:?}", notices(&events));
+    assert!(store
+        .list_compaction_segments(&conversation)
+        .expect("segments")
+        .is_empty());
+}
+
+/// Another member's reply whose items alone pass the window is quoted as text anyway; this
+/// speaker is not told that it was sent without them (`CTX-023` is about its own replies).
+#[tokio::test]
+async fn another_members_oversized_items_raise_no_left_out_notice() {
+    let (_dir, store, runner, requests, peer) = gateway(vec![responses::completed(
+        "resp_luna",
+        responses::message("Luna answers."),
+    )])
+    .await;
+    let conversation = store
+        .create_conversation(Some("Group".into()), None, None)
+        .expect("conversation")
+        .id;
+    let (terra, luna) = (member("terra", "Terra"), member("luna", "Luna"));
+    let question = store
+        .add_message_branch(
+            &conversation,
+            None,
+            kernel::MessageRole::User,
+            None,
+            "Look it up, both of you.".into(),
+            None,
+            vec![],
+            None,
+        )
+        .expect("question")
+        .id;
+    let terras = store
+        .add_bot_reply(&conversation, &question, &terra, "Terra found it.".into())
+        .expect("terra's reply")
+        .id;
+    store_oversized_items(&store, &terras, "call_terra");
+
+    let events = member_turn(
+        &runner,
+        &conversation,
+        &terras,
+        &luna,
+        vec![terra, luna.clone()],
+    )
+    .await;
+    peer.await.expect("gateway served every request");
+    let requests = requests.lock().expect("requests").clone();
+    assert_eq!(requests.len(), 1);
+    assert!(!requests[0]["input"].to_string().contains("call_terra"));
+    assert!(notices(&events).is_empty(), "{:?}", notices(&events));
 }

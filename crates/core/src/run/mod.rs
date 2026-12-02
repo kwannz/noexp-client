@@ -23,6 +23,7 @@ pub mod prepare;
 pub mod protocol_helpers;
 pub mod queue_dispatcher;
 pub mod role_resolution;
+mod run_compaction;
 pub mod runner;
 pub mod streaming;
 pub mod sub_run;

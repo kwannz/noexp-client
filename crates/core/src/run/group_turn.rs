@@ -117,15 +117,29 @@ pub(crate) fn cut_history(mut nodes: Vec<MessageNode>, turn: Option<&BotTurn>) -
     nodes
 }
 
+/// Whether `node` is another speaker's reply, which this run's speaker sees quoted.
+fn is_foreign_reply(prepared: &PreparedRun, node: &MessageNode) -> bool {
+    let own = prepared.bot_turn.as_ref().map(|turn| turn.bot.id.as_str());
+    node.role == MessageRole::Assistant && node.bot_id.as_deref() != own
+}
+
+/// The ids of the replies [`speaker_view`] quotes: they reach this speaker as text, without
+/// their run items (CTX-ITEMS-01), so the compaction checks count their text only.
+pub(crate) fn quoted_reply_ids(prepared: &PreparedRun, nodes: &[MessageNode]) -> Vec<String> {
+    nodes
+        .iter()
+        .filter(|node| is_foreign_reply(prepared, node))
+        .map(|node| node.id.clone())
+        .collect()
+}
+
 /// Rewrites other speakers' replies as quoted user content. `None` when nothing changes.
 pub(crate) fn speaker_view(
     store: &dyn Store,
     prepared: &PreparedRun,
     nodes: &[MessageNode],
 ) -> AppResult<Option<Vec<MessageNode>>> {
-    let own = prepared.bot_turn.as_ref().map(|turn| turn.bot.id.as_str());
-    let foreign =
-        |node: &MessageNode| node.role == MessageRole::Assistant && node.bot_id.as_deref() != own;
+    let foreign = |node: &MessageNode| is_foreign_reply(prepared, node);
     if !nodes.iter().any(foreign) {
         return Ok(None);
     }

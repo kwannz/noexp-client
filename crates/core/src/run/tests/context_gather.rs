@@ -340,6 +340,7 @@ async fn parallel_gather_emits_explicit_omission_notices_on_timeout() {
             prepared: &prepared,
             base_system_prompt: "system",
             history_nodes: &[user_node],
+            unsent: &crate::context::UnsentRunItems::default(),
             mounted_palace_ids: &mounted,
             stored_outputs_count: 0,
             context_window: 128_000,

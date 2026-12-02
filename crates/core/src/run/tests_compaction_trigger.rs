@@ -60,7 +60,7 @@ impl RecordingSink {
 }
 
 /// A completed response with `output` and the gateway's usage, whose total is `total` tokens.
-fn with_usage(id: &str, output: Value, total: u32) -> String {
+pub(super) fn with_usage(id: &str, output: Value, total: u32) -> String {
     let event = json!({"type":"response.completed","response":{
         "id":id,"status":"completed","output":output,
         "usage":{"input_tokens":total - 20,"output_tokens":20,"total_tokens":total}}});
@@ -73,7 +73,12 @@ fn call(call_id: &str, name: &str) -> Value {
 }
 
 /// Sets the settings that make `model` compact above `threshold` tokens of its 1,050,000 window.
-fn compact_above(store: &SqliteStore, model: &str, threshold: u32, keep_recent_tokens: u32) {
+pub(super) fn compact_above(
+    store: &SqliteStore,
+    model: &str,
+    threshold: u32,
+    keep_recent_tokens: u32,
+) {
     let mut config = store.get_config().expect("config");
     config.compaction = CompactionSettings {
         keep_recent_tokens,

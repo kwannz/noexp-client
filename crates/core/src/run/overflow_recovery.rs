@@ -22,8 +22,9 @@ use serde_json::Value;
 use kernel::{AppError, AppResult, ErrorClass, EventSink, GlobalConfig, RunPhase};
 
 use crate::prompt::compiler::CompiledPrompt;
-use crate::run::agent_loop::{PromptSources, RunCompaction};
+use crate::run::agent_loop::PromptSources;
 use crate::run::events::{emit_app_error, RunTraceRecorder};
+use crate::run::run_compaction::RunCompaction;
 use crate::run::runner::{PreparedRun, RunEngine};
 use crate::run::streaming::report_stream_failure;
 

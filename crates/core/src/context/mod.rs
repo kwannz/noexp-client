@@ -8,12 +8,10 @@ pub mod recall;
 pub mod stored_output;
 
 pub use budget::model_context_window;
-pub(crate) use compactor::{
-    assess_compaction_need, count_without_run_items, leave_out_run_items_that_do_not_fit,
-};
+mod unsent_items;
+pub(crate) use compactor::{assess_compaction_need, compact_context};
 pub use compactor::{
-    compact_context, compact_conversation_with_model, validate_single_message_fits,
-    CompactionReport,
+    compact_conversation_with_model, validate_single_message_fits, CompactionReport,
 };
 pub use rag::{mmr_select, rrf_fuse, DEFAULT_RRF_K};
 pub use recall::{
@@ -23,3 +21,4 @@ pub use recall::{
     DEFAULT_RECALL_LIMIT,
 };
 pub use stored_output::store_large_output;
+pub(crate) use unsent_items::{leave_out_run_items_that_do_not_fit, UnsentRunItems};

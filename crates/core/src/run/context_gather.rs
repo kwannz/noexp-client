@@ -23,7 +23,7 @@ use kernel::{
     Skill, Store, WorkspaceHost,
 };
 
-use crate::context::{assess_compaction_need, compact_context, CompactionReport};
+use crate::context::{assess_compaction_need, compact_context, CompactionReport, UnsentRunItems};
 use crate::run::events::{emit_error, emit_phase, RunTraceRecorder};
 use crate::run::latency::PreRequestTimings;
 use crate::run::memory_recall::{
@@ -92,6 +92,8 @@ pub(crate) struct GatherContextInput<'a> {
     pub prepared: &'a PreparedRun,
     pub base_system_prompt: &'a str,
     pub history_nodes: &'a [MessageNode],
+    /// The history replies whose run items this request does not send (CTX-ITEMS-01).
+    pub unsent: &'a UnsentRunItems,
     pub mounted_palace_ids: &'a [String],
     pub stored_outputs_count: usize,
     pub context_window: u32,
@@ -202,6 +204,7 @@ pub(crate) async fn gather_pre_request_context(
                 input.window_is_estimated,
                 &input.config.compaction,
                 &input.prepared.model_id,
+                input.unsent,
             )
         })
         .await;
@@ -326,6 +329,7 @@ pub(crate) async fn gather_pre_request_context(
                     input.context_window,
                     input.window_is_estimated,
                     0,
+                    input.unsent,
                     &mut compact_cancel_rx,
                 )
                 .await?;
@@ -399,8 +403,8 @@ pub(crate) struct PostTurnCompactionJob {
     pub stored_outputs_count: usize,
     pub context_window: u32,
     pub window_is_estimated: bool,
-    /// History replies whose run items alone pass the window; they count their text only, as
-    /// in the run's own compaction check (CTX-023).
+    /// This speaker's history replies whose run items alone pass the window; they count their
+    /// text only, as in the run's own compaction check (CTX-023).
     pub run_items_left_out: Vec<String>,
     pub notice_sink: Arc<dyn EventSink>,
 }
@@ -486,9 +490,22 @@ pub(crate) fn spawn_post_turn_compaction(job: PostTurnCompactionJob) {
 
     handle.spawn(async move {
         let _guard = guard;
-        let active_path = match job.store.get_active_path(&job.prepared.conversation_id) {
-            Ok(path) if job.run_items_left_out.is_empty() => path,
-            Ok(path) => crate::context::count_without_run_items(&path, &job.run_items_left_out),
+        let (active_path, unsent) = match job.store.get_active_path(&job.prepared.conversation_id) {
+            Ok(path) => {
+                // Counted as the run counted it: its left-out replies and the replies of other
+                // members (also those written while it ran) by their text only (CTX-ITEMS-01).
+                let unsent = UnsentRunItems::new(
+                    job.run_items_left_out.clone(),
+                    crate::run::group_turn::quoted_reply_ids(&job.prepared, &path),
+                    &job.prepared.assistant_message_id,
+                );
+                let path = if unsent.is_empty() {
+                    path
+                } else {
+                    unsent.text_only(&path)
+                };
+                (path, unsent)
+            }
             Err(err) => {
                 tracing::warn!(
                     code = "CMP-012",
@@ -522,6 +539,7 @@ pub(crate) fn spawn_post_turn_compaction(job: PostTurnCompactionJob) {
                 job.context_window,
                 job.window_is_estimated,
                 0,
+                &unsent,
                 &mut cancel_rx,
             )
             .await?;

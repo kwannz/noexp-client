@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use kernel::{AppError, AppResult, ErrorClass, EventSink, RunPhase};
 
-use crate::context::{count_without_run_items, history_before_reply, RunHistory};
+use crate::context::{history_before_reply, RunHistory, UnsentRunItems};
 use crate::prompt::compiler::{compile_prompt_with_base_system, compile_side_reference};
 use crate::run::agent_loop::{AgentLoop, PromptSources};
 use crate::run::browser_lifecycle::resume_handed_off_browser_if_needed;
@@ -156,8 +156,9 @@ impl RunEngine {
         // speaker view, so a quoted member reply never counts as the user's words.
         let history_nodes = history.current;
         let prompt_nodes = speaker_view.as_deref().unwrap_or(history.current);
-        // CTX-ITEMS-01: the history replies' function calls and tool outputs, sent again.
-        let reply_ids: Vec<&str> = history_nodes
+        // CTX-ITEMS-01: the history replies' function calls and tool outputs, sent again. Only
+        // this speaker's own replies send theirs; other members' replies are quoted as text.
+        let reply_ids: Vec<&str> = prompt_nodes
             .iter()
             .filter(|node| node.role == kernel::MessageRole::Assistant)
             .map(|node| node.id.as_str())
@@ -232,15 +233,12 @@ impl RunEngine {
         };
         let reference_reserve = context_window - local_window;
         let items_left_out = crate::context::leave_out_run_items_that_do_not_fit(
-            history_nodes,
+            prompt_nodes,
             &mut run_items,
             kernel::estimate_tokens(&base_system.system_prompt),
             local_window,
         );
-        let (history_counted, prompt_counted);
-        let (history_nodes, prompt_nodes) = if items_left_out.is_empty() {
-            (history_nodes, prompt_nodes)
-        } else {
+        if !items_left_out.is_empty() {
             report_run_items_left_out(
                 &prepared,
                 &items_left_out,
@@ -248,8 +246,18 @@ impl RunEngine {
                 &trace,
                 sink.as_ref(),
             );
-            history_counted = count_without_run_items(history_nodes, &items_left_out);
-            prompt_counted = count_without_run_items(prompt_nodes, &items_left_out);
+        }
+        let unsent = UnsentRunItems::new(
+            items_left_out,
+            crate::run::group_turn::quoted_reply_ids(&prepared, history_nodes),
+            &prepared.assistant_message_id,
+        );
+        let (history_counted, prompt_counted);
+        let (history_nodes, prompt_nodes) = if unsent.is_empty() {
+            (history_nodes, prompt_nodes)
+        } else {
+            history_counted = unsent.text_only(history_nodes);
+            prompt_counted = unsent.text_only(prompt_nodes);
             (history_counted.as_slice(), prompt_counted.as_slice())
         };
 
@@ -267,6 +275,7 @@ impl RunEngine {
                 prepared: &prepared,
                 base_system_prompt: &base_system.system_prompt,
                 history_nodes,
+                unsent: &unsent,
                 mounted_palace_ids: &mounted_palace_ids,
                 stored_outputs_count,
                 context_window: local_window,
@@ -343,7 +352,10 @@ impl RunEngine {
 
         let t_compile = Instant::now();
         // Read after the pre-request compaction above, which makes earlier usage stale.
-        let reported = self.store.reported_context(&prepared.conversation_id)?;
+        let reported = unsent.anchors(
+            self.store.reported_context(&prepared.conversation_id)?,
+            prompt_nodes,
+        );
         prepared.context_epoch = self.compiled_context_epoch(
             &prepared,
             read_epoch,
@@ -452,7 +464,7 @@ impl RunEngine {
                 reference_reserve,
                 window_is_estimated,
                 run_items: &run_items,
-                run_items_left_out: &items_left_out,
+                unsent: &unsent,
             },
             compiled,
             input,

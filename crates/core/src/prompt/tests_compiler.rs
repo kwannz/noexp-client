@@ -574,6 +574,7 @@ fn store_compiler_and_compactor_budgets_agree_on_the_effective_context() {
         false,
         &config.compaction,
         kernel::DEFAULT_MODEL_ID,
+        &crate::context::UnsentRunItems::default(),
     )
     .expect("compaction assessment");
     assert_eq!(assessed.segments.len(), segments.len());
