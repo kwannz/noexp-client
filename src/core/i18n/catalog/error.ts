@@ -246,6 +246,16 @@ export const errorCatalog = {
     zhCN: "这条回复会继续。之后的回复看不到这次调用或结果；如果再次出现，请检查磁盘剩余空间。",
     zhTW: "這則回覆會繼續。之後的回覆看不到這次呼叫或結果；如果再次出現，請檢查磁碟剩餘空間。",
   },
+  "error.compactionSummaryRefused.summary": {
+    en: "The model's summary of earlier messages was incomplete, so nothing was compacted.",
+    zhCN: "模型给出的较早消息摘要不完整，这次没有压缩。",
+    zhTW: "模型給出的較早訊息摘要不完整，這次沒有壓縮。",
+  },
+  "error.compactionSummaryRefused.next": {
+    en: "The original messages are unchanged. Try compacting again; if it keeps failing, check the details below.",
+    zhCN: "原始消息没有变化。请再试一次压缩；如果一直失败，请查看下面的详情。",
+    zhTW: "原始訊息沒有變化。請再試一次壓縮；如果一直失敗，請查看下面的詳情。",
+  },
   "error.runItemsLeftOut.summary": {
     en: "An earlier reply's tool calls and results no longer fit this model's context window.",
     zhCN: "较早一条回复的工具调用与结果已经放不进这个模型的上下文窗口。",

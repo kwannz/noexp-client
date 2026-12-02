@@ -381,6 +381,7 @@ impl RunEngine {
         run_model_compaction(
             self.store.as_ref(),
             self.model_client.as_ref(),
+            &crate::tools::registry::SUMMARY_FILE_TOOLS,
             conversation_id,
             &mut cancel_rx,
         )

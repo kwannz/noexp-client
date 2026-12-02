@@ -74,17 +74,19 @@ fn text_then_call(id: &str, text: &str, call_id: &str) -> String {
     responses::completed(id, output)
 }
 
-/// Keeps the threshold out of reach so only the overflow compacts, and keeps 2,000 tokens.
+/// Keeps the threshold out of reach so only the overflow compacts, and keeps 6,000 tokens.
 fn settings(store: &SqliteStore, enabled: bool) {
     settings_with_threshold(store, enabled, 1_000_000);
 }
 
-/// Compacts past `threshold` tokens and keeps 2,000 tokens verbatim.
+/// Compacts past `threshold` tokens and keeps 6,000 tokens verbatim: the newest message, `[h3]`
+/// and `[h2]`, so the cut lands on the `[h2]` user message and `[h0]`/`[h1]` are summarised in one
+/// request (CTX-SUM-01: 2,000 would cut at the `[h3]` reply and add a split-turn request).
 fn settings_with_threshold(store: &SqliteStore, enabled: bool, threshold: u32) {
     let mut config = store.get_config().expect("config");
     config.compaction = CompactionSettings {
         enabled,
-        keep_recent_tokens: 2_000,
+        keep_recent_tokens: 6_000,
         model_overrides: vec![CompactionModelOverride {
             model_id: kernel::DEFAULT_MODEL_ID.into(),
             reserve: CompactionReserve::Tokens(WINDOW - threshold),
@@ -182,7 +184,7 @@ async fn an_overflow_before_any_output_compacts_once_and_retries_once() {
     assert!(requests[2]["instructions"]
         .as_str()
         .expect("compactor instructions")
-        .contains("SUMMARISE"));
+        .contains("context summarization assistant"));
     let retry = requests[3]["input"].to_string();
     assert!(retry.contains("COMPACTED CONTEXT SUMMARY"), "{retry}");
     assert!(!retry.contains("[h0]"), "older history is summarised");
@@ -363,7 +365,7 @@ async fn an_overflow_after_a_failed_compaction_still_compacts_once_and_retries_o
     assert!(requests[2]["instructions"]
         .as_str()
         .expect("compactor instructions")
-        .contains("SUMMARISE"));
+        .contains("context summarization assistant"));
     assert!(requests[3]["input"]
         .to_string()
         .contains("COMPACTED CONTEXT SUMMARY"));
@@ -504,7 +506,7 @@ async fn a_silent_overflow_keeps_the_reply_says_so_and_compacts_after_the_run() 
     assert!(requests[1]["instructions"]
         .as_str()
         .expect("compactor instructions")
-        .contains("SUMMARISE"));
+        .contains("context summarization assistant"));
     assert_eq!(
         store
             .list_compaction_segments(&conversation)

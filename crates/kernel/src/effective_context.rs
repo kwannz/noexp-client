@@ -7,10 +7,11 @@
 //! Portions ported from pi-mono (https://github.com/badlogic/pi-mono), Copyright (c) 2026 Earendil Inc., MIT License.
 //! (From `buildContextEntries` in `packages/coding-agent/src/core/session-manager.ts`: a summary
 //! takes the place of the messages it covers and the model sees it, then every kept message.
-//! Unlike pi, which keeps only the latest compaction and drops everything before its first kept
-//! entry, this keeps noexp's per-segment cover: every unrestored segment whose ends lie on the
-//! path becomes its own summary entry and counts toward `summary_tokens`, so two compactions
-//! send two summaries. Keeping a single updatable summary is CTX-SUM-01.)
+//! pi keeps only the latest compaction and drops everything before its first kept entry. noexp
+//! keeps every segment so each can be restored: a new compaction updates the previous summary
+//! into a segment that covers the previous one's range too (CTX-SUM-01), and a segment whose
+//! range lies inside another segment in the context is folded into it, so the model sees one
+//! summary. Restoring the newer segment brings the folded one back.)
 
 use std::collections::{HashMap, HashSet};
 
@@ -48,6 +49,9 @@ pub struct EffectiveContext<'a> {
     pub compacted_saved_tokens: u32,
     /// Summaries in the context.
     pub active_compactions_count: u32,
+    /// Unrestored segments on the path whose range lies inside a later summary in the context,
+    /// so the model sees that summary instead (CTX-SUM-01).
+    pub superseded_segment_ids: Vec<&'a str>,
 }
 
 /// The parts of a prompt that do not come from the conversation path, and what the gateway
@@ -76,19 +80,37 @@ pub fn effective_context<'a>(
         .enumerate()
         .map(|(idx, node)| (node.id.as_str(), idx))
         .collect();
+    let on_path: Vec<(usize, usize, &'a CompactionSegment)> = segments
+        .iter()
+        .filter(|segment| !segment.restored)
+        .filter_map(|segment| {
+            let start = *index_of.get(segment.start_message_id.as_str())?;
+            let end = *index_of.get(segment.end_message_id.as_str())?;
+            Some((start.min(end), start.max(end), segment))
+        })
+        .collect();
     let mut summaries_at: HashMap<usize, Vec<&'a CompactionSegment>> = HashMap::new();
     let mut covered: HashSet<usize> = HashSet::new();
+    let mut superseded_segment_ids = Vec::new();
     let mut summary_tokens = 0_u32;
     let mut compacted_saved_tokens = 0_u32;
     let mut active_compactions_count = 0_u32;
-    for segment in segments.iter().filter(|segment| !segment.restored) {
-        let (Some(&start), Some(&end)) = (
-            index_of.get(segment.start_message_id.as_str()),
-            index_of.get(segment.end_message_id.as_str()),
-        ) else {
+    for (position, &(first, last, segment)) in on_path.iter().enumerate() {
+        // `segments` is oldest first, so of two segments with the same range the later one wins.
+        let folded =
+            on_path
+                .iter()
+                .enumerate()
+                .any(|(other_position, &(other_first, other_last, _))| {
+                    other_position != position
+                        && other_first <= first
+                        && last <= other_last
+                        && (other_first < first || last < other_last || other_position > position)
+                });
+        if folded {
+            superseded_segment_ids.push(segment.id.as_str());
             continue;
-        };
-        let (first, last) = (start.min(end), start.max(end));
+        }
         summaries_at.entry(first).or_default().push(segment);
         covered.extend(first..=last);
         summary_tokens = summary_tokens.saturating_add(segment.compacted_tokens);
@@ -126,6 +148,7 @@ pub fn effective_context<'a>(
         summary_tokens,
         compacted_saved_tokens,
         active_compactions_count,
+        superseded_segment_ids,
     }
 }
 
@@ -182,6 +205,11 @@ impl<'a> EffectiveContext<'a> {
             trailing_estimate_tokens: measured.map_or(0, |(_, trailing)| trailing),
             window_is_estimated: layers.window_is_estimated,
             last_request_cache: None,
+            superseded_compaction_ids: self
+                .superseded_segment_ids
+                .iter()
+                .map(|id| (*id).to_string())
+                .collect(),
         };
         budget.settle_total();
         budget

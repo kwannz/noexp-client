@@ -397,6 +397,7 @@ fn scheduler_timeout_cancels_orphan_run_and_desktop_forwarder_delivers_scheduler
                 trailing_estimate_tokens: 0,
                 window_is_estimated: false,
                 last_request_cache: None,
+                superseded_compaction_ids: Vec::new(),
             },
             reasoning_duration_ms: None,
             grounding_warnings: Vec::new(),

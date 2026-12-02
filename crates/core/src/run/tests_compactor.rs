@@ -537,7 +537,7 @@ async fn c03_compaction_failure_warns_when_fits_and_errors_when_overflows() {
     assert!(a[0].body["instructions"]
         .as_str()
         .expect("compactor instructions")
-        .contains("SUMMARISE"));
+        .contains("context summarization assistant"));
     let CompactionCase {
         _directory: _dir_b,
         store: store_b,
@@ -570,6 +570,7 @@ async fn c03_compaction_failure_warns_when_fits_and_errors_when_overflows() {
         store_b.as_ref(),
         runner_b.model_client.as_ref(),
         &cfg_b,
+        &crate::tools::registry::SUMMARY_FILE_TOOLS,
         "",
         &conv_b,
         &view_b.active_path,
@@ -591,7 +592,10 @@ async fn c03_compaction_failure_warns_when_fits_and_errors_when_overflows() {
 async fn t07_model_backed_compaction_and_lossless_segment_restore() {
     let CompactionCase { _directory: _dir, store, runner, conversation: conv_id, model, requests } =
         CompactionCase::start(vec![
-            Reply::Text("## Goal & Constraints\n- Migrate SQLite schema.\n## Confirmed Facts\n- v005 landed.\n## Key State / Refs\n- ref_123"),
+            Reply::Text("## Goal\n- Migrate SQLite schema.\n## Confirmed Facts\n- v005 landed.\n## Key State / Refs\n- ref_123"),
+            // CTX-SUM-01: the newest 20,000 tokens end inside the msg4/msg5 turn, so msg4 is
+            // summarised as that turn's start in a second request (pi split turn).
+            Reply::Text("## Original Request\n- msg4."),
             Reply::Text("Proceeding with compacted context.")]).await;
 
     let mut parent = None;
@@ -693,7 +697,7 @@ async fn t07_model_backed_compaction_and_lossless_segment_restore() {
             .await
             .expect("compaction and foreground requests")
             .len(),
-        2
+        3
     );
 }
 
@@ -710,7 +714,7 @@ async fn compaction_before_the_request_emits_the_compacting_status_past_the_wind
         requests,
         model,
     } = CompactionCase::start(vec![
-        Reply::Text("## Summary\n- Compacted overflow turns."),
+        Reply::Text("## Goal\n- Compacted overflow turns."),
         Reply::WithUsage("Main reply after sync overflow compaction."),
     ])
     .await;
@@ -780,7 +784,7 @@ async fn compaction_before_the_request_emits_the_compacting_status_past_the_wind
     assert!(calls[0].body["instructions"]
         .as_str()
         .expect("compactor instructions")
-        .contains("SUMMARISE"));
+        .contains("context summarization assistant"));
 }
 
 /// Stage 4 acceptance benchmark: Terra's published 1,050,000-token window loaded with
@@ -794,7 +798,10 @@ async fn compaction_before_the_request_emits_the_compacting_status_past_the_wind
 async fn benchmark_1m_window_900k_tokens_single_compaction_drops_below_50_pct() {
     let CompactionCase { _directory: _dir, store, runner, conversation: conv_id, model, requests } =
         CompactionCase::start(vec![
-            Reply::Text("## Goal & Constraints\n- Complete the 1M-token architecture audit.\n## Confirmed Facts\n- Verified earlier turns.\n## Key State / Refs\n- audit_ref_001"),
+            Reply::Text("## Goal\n- Complete the 1M-token architecture audit.\n## Confirmed Facts\n- Verified earlier turns.\n## Key State / Refs\n- audit_ref_001"),
+            // CTX-SUM-01: the cut keeps the turn_17 reply, so turn_16 is summarised as its turn's
+            // start in a second request (pi split turn).
+            Reply::Text("## Original Request\n- turn_16."),
             Reply::Text("Turn 1 completed after compacting at 90% utilization."),
             Reply::Text("1M-token benchmark turn completed cleanly after single compaction."),
         ]).await;
@@ -908,25 +915,26 @@ async fn benchmark_1m_window_900k_tokens_single_compaction_drops_below_50_pct() 
         .collect();
     assert_eq!(
         reqs.len(),
-        3,
-        "expected compaction + Turn 1 compacted main + Turn 2 compacted main"
+        4,
+        "expected compaction (history + split turn) + Turn 1 compacted main + Turn 2 compacted main"
     );
-    assert!(reqs[0].contains("SUMMARISE AN EARLIER PART OF A CONVERSATION"));
-    assert!(reqs[0].contains("<untrusted_history>"));
-    assert!(reqs[1].contains("COMPACTED CONTEXT SUMMARY"));
-    assert!(!reqs[1].contains("[turn_00]"));
+    assert!(reqs[0].contains("You are a context summarization assistant."));
+    assert!(reqs[0].contains("<conversation>"));
+    assert!(reqs[1].contains("## Original Request") && reqs[1].contains("[turn_16]"));
     assert!(reqs[2].contains("COMPACTED CONTEXT SUMMARY"));
+    assert!(!reqs[2].contains("[turn_00]"));
+    assert!(reqs[3].contains("COMPACTED CONTEXT SUMMARY"));
     assert!(
-        !reqs[2].contains("[turn_00]"),
+        !reqs[3].contains("[turn_00]"),
         "compacted older turn [turn_00] must be replaced by summary"
     );
     assert!(
-        reqs[2].contains("[turn_17]"),
+        reqs[3].contains("[turn_17]"),
         "recent uncompacted turn [turn_17] must remain verbatim"
     );
     assert!(
-        reqs[2].len() < share(&model, 500) * 4 + 100_000,
+        reqs[3].len() < share(&model, 500) * 4 + 100_000,
         "post-compaction main turn payload (<50% of the window, ~4 bytes per token) was {} bytes",
-        reqs[2].len()
+        reqs[3].len()
     );
 }

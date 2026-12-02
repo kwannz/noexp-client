@@ -3,9 +3,11 @@ mod history;
 pub(crate) use history::{ancestors_through, history_before_reply, RunHistory};
 pub mod budget;
 pub mod compactor;
+mod cut_point;
 pub mod rag;
 pub mod recall;
 pub mod stored_output;
+mod summary_prompt;
 
 pub use budget::model_context_window;
 mod unsent_items;
@@ -21,4 +23,5 @@ pub use recall::{
     DEFAULT_RECALL_LIMIT,
 };
 pub use stored_output::store_large_output;
+pub use summary_prompt::FileTools;
 pub(crate) use unsent_items::{leave_out_run_items_that_do_not_fit, UnsentRunItems};

@@ -419,6 +419,9 @@ pub struct TokenBudget {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub last_request_cache: Option<crate::events::LastRequestCache>,
+    /// Unrestored compaction segments folded into a later summary in this context (CTX-SUM-01).
+    #[serde(default)]
+    pub superseded_compaction_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]

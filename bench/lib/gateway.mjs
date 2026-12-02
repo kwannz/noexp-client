@@ -66,7 +66,11 @@ export async function createGateway({ models = [BENCH_MODEL] } = {}) {
   const handlers = new Map();
   const openSockets = new Set();
   const state = { lastTools: null, captureText: false };
-  let defaultHandler = () => ({ chunks: ["BENCH-DEFAULT-REPLY (untagged request)"] });
+  // A compaction summary request (CTX-SUM-01) is answered in the template the client checks
+  // for, so an untagged default does not count as a summary that skipped the template.
+  let defaultHandler = (rec) => rec.summaryRequest
+    ? { chunks: ["## Goal\n- BENCH-DEFAULT-SUMMARY\n\n## Original Request\n- BENCH-DEFAULT-SUMMARY"] }
+    : { chunks: ["BENCH-DEFAULT-REPLY (untagged request)"] };
 
   const server = http.createServer((req, res) => {
     const rec = {
@@ -192,6 +196,8 @@ export async function createGateway({ models = [BENCH_MODEL] } = {}) {
       else if (item.role) messages.push({ role: item.role, content: item.content });
     }
     const body = { ...request, messages };
+    rec.summaryRequest = typeof request.instructions === "string" &&
+      request.instructions.startsWith("You are a context summarization assistant.");
     rec.stream = body.stream === true;
     rec.model = body.model ?? null;
     rec.messageCount = Array.isArray(body.messages) ? body.messages.length : null;

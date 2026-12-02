@@ -40,6 +40,8 @@ test.after(async () => {
 // the drawer's prompt cache line, and error.cacheKeyRejected* for the refused cache key (NET-024).
 // CTX-ITEMS-01 added error.runItemNotSaved* (CTX-022, a run item that could not be saved) and
 // error.runItemsLeftOut* (CTX-023, a reply sent without run items that pass the window).
+// CTX-SUM-01 added budget.compactionSuperseded and budget.compactionSupersededHint for a segment
+// folded into a newer summary, and error.compactionSummaryRefused* for a refused summary (CTX-024).
 test("[HOTSPOT-I18N-01] the split catalog keeps every key and every text the translator produced before the split", async () => {
   const snapshot = JSON.parse(
     await readFile(path.resolve("tests/data/i18n-catalog-snapshot.json"), "utf8"),

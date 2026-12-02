@@ -123,12 +123,14 @@ fn token_budget_with_attachments_segments_and_reported_usage_is_stable() {
     // CTX-DEAD-01 removed the rolling summary (11 tokens) and the tool-output trim of m4 (saved 7):
     // summary 20 -> 9, history 356 -> 363, one segment saving 31. CTX-ACCT-01 removed the 1.37
     // calibration factor, so with no gateway usage the total is the plain sum 438 (was 600).
+    // CTX-SUM-01 added the segments folded into a newer summary: none here.
     let expected = serde_json::json!({
         "activeCompactionsCount": 1, "compactedSavedTokens": 31,
         "contextWindow": 1050000, "globalRulesTokens": 13, "historyTokens": 363,
         "lastRequestCache": null,
         "mutedSavedTokens": 87, "ragTokens": 0, "reportedContextTokens": null,
         "skillTokens": 53, "storedOutputsCount": 0, "summaryTokens": 9,
+        "supersededCompactionIds": [],
         "systemProtocolTokens": 0, "totalContextTokens": 438, "trailingEstimateTokens": 0,
         "utilizationPct": 0.04, "windowIsEstimated": false
     });

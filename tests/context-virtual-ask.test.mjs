@@ -339,6 +339,7 @@ test("[C-05] context drawer summarizes per-level compaction savings and provides
 
   assert.equal(summary.activeSegmentsCount, 2);
   assert.equal(summary.restoredSegmentsCount, 1);
+  assert.equal(summary.supersededSegmentsCount, 0);
   assert.equal(summary.totalSavedTokens, 152000);
 
   const transportMod = await loadTsModule(
@@ -347,6 +348,29 @@ test("[C-05] context drawer summarizes per-level compaction savings and provides
   );
   assert.equal(typeof transportMod.ipc.restoreCompactedSegment, "function");
   assert.equal(typeof transportMod.ipc.listCompactionSegments, "function");
+});
+
+test("[CTX-SUM-01] a segment folded into a newer summary saves nothing on its own and shows as folded", async () => {
+  const { summarizeCompactionSegments, compactionSegmentState } = await loadTsModule(
+    "src/features/context/contextLogic.ts",
+    "contextLogicSum01.mjs",
+  );
+  const segment = (id, savedTokens, restored = false) => ({
+    id, conversationId: "c1", level: "summary", startMessageId: "m1", endMessageId: "m9",
+    messageCount: 4, originalTokens: savedTokens + 100, compactedTokens: 100, savedTokens,
+    summaryText: "## Goal", restored, createdAt: "2026-12-01T00:00:00Z",
+  });
+  const older = segment("seg-old", 1000);
+  const newer = segment("seg-new", 3000);
+  const summary = summarizeCompactionSegments([older, newer], ["seg-old"]);
+  assert.equal(summary.activeSegmentsCount, 1);
+  assert.equal(summary.supersededSegmentsCount, 1);
+  assert.equal(summary.totalSavedTokens, 3000);
+  assert.equal(compactionSegmentState(older, ["seg-old"]), "superseded");
+  assert.equal(compactionSegmentState(newer, ["seg-old"]), "active");
+  assert.equal(compactionSegmentState(segment("seg-r", 5, true), ["seg-r"]), "restored");
+  // Once the newer one is restored the budget no longer lists the older one as folded.
+  assert.equal(compactionSegmentState(older, []), "active");
 });
 
 test("[R-04] harness:attempt_reset rolls back only current attempt delta and preserves earlier turns", async () => {

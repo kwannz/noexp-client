@@ -22,6 +22,7 @@ import { PRESS_TRANSITION } from "@/ui/motion";
 import { Badge, Button, Drawer } from "@/ui/primitives";
 import {
   resolveBudgetWindowDisplay,
+  compactionSegmentState,
   summarizeCompactionSegments,
 } from "@/features/context/contextLogic";
 
@@ -79,9 +80,13 @@ export function TokenBudgetDrawer({
     void refreshSegments();
   }, [open, conversationId, budget?.activeCompactionsCount, refreshSegments]);
 
+  const supersededIds = useMemo(
+    () => budget?.supersededCompactionIds ?? [],
+    [budget?.supersededCompactionIds],
+  );
   const compactionBreakdown = useMemo(
-    () => summarizeCompactionSegments(segments),
-    [segments],
+    () => summarizeCompactionSegments(segments, supersededIds),
+    [segments, supersededIds],
   );
   const compactedSavedTokens =
     budget?.compactedSavedTokens ?? compactionBreakdown.totalSavedTokens;
@@ -412,7 +417,17 @@ export function TokenBudgetDrawer({
                 )}
 
                 <div className="flex items-center justify-end">
-                  {seg.restored ? (
+                  {compactionSegmentState(seg, supersededIds) ===
+                  "superseded" ? (
+                    <Badge
+                      variant="neutral"
+                      className="text-[10px]"
+                      title={t("budget.compactionSupersededHint")}
+                    >
+                      <Layers className="h-3 w-3" />
+                      {t("budget.compactionSuperseded")}
+                    </Badge>
+                  ) : seg.restored ? (
                     <Badge variant="emerald" className="text-[10px]">
                       <Check className="h-3 w-3" />
                       {t("budget.compactionRestored")}

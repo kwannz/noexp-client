@@ -52,6 +52,7 @@ test("[CTX-OVF-01] context overflow codes show their own localized explanation, 
     ["CTX-021", "transient", "contextSilentOverflow"],
     ["CTX-022", "transient", "runItemNotSaved"],
     ["CTX-023", "transient", "runItemsLeftOut"],
+    ["CTX-024", "transient", "compactionSummaryRefused"],
   ];
   for (const [code, cls, key] of cases) {
     const view = describeAppError({ code, class: cls, message: `[${code}] gateway words`, detail: "gateway words", causes: [] }, t);

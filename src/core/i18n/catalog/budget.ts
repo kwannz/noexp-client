@@ -211,6 +211,16 @@ export const budgetCatalog = {
     zhCN: "已重新纳入",
     zhTW: "已重新納入",
   },
+  "budget.compactionSuperseded": {
+    en: "Folded into a newer summary",
+    zhCN: "已并入较新的摘要",
+    zhTW: "已併入較新的摘要",
+  },
+  "budget.compactionSupersededHint": {
+    en: "The newer summary covers these messages. Restore the newer one to use this summary again.",
+    zhCN: "较新的摘要已经涵盖这些消息。重新纳入那段较新的，这段摘要就会重新生效。",
+    zhTW: "較新的摘要已經涵蓋這些訊息。重新納入那段較新的，這段摘要就會重新生效。",
+  },
   "budget.compactionRestoredToast": {
     en: "Compacted segment restored to context",
     zhCN: "已将该压缩段落重新纳入上下文",

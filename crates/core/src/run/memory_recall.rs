@@ -8,9 +8,8 @@ use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, FixedOffset};
 use kernel::{
-    AppError, AppResult, BrowserDriver, CapabilityKind, CompactionSegment, Conversation, EventSink,
-    MemoryEntry, MemorySearchHit, MemoryStore, MessageNode, MessageRole, RunPhase, Skill,
-    SshHostState, Store,
+    AppError, AppResult, BrowserDriver, CapabilityKind, Conversation, EventSink, MemoryEntry,
+    MemorySearchHit, MemoryStore, MessageNode, MessageRole, RunPhase, Skill, SshHostState, Store,
 };
 
 use crate::context::ancestors_through;
@@ -455,15 +454,17 @@ pub(crate) fn build_distill_turns_for_segment(slice: &[MessageNode]) -> Vec<Dist
 }
 
 /// Level 4 automatic memory distillation triggered after Level 3 compaction (Section 6.6 L477):
-/// Extracts ONLY pure untainted `MessageRole::User` utterances from compacted segments and
-/// writes them to `mounted_palace_ids[0]`. Failure never blocks compaction or the turn,
-/// but emits a non-blocking notice and records the failure in logs + `run_trace`.
+/// Extracts ONLY pure untainted `MessageRole::User` utterances from the messages a compaction
+/// just summarised (`summarized_message_ids`; messages an earlier summary already covered were
+/// distilled then, CTX-SUM-01) and writes them to `mounted_palace_ids[0]`. Failure never blocks
+/// compaction or the turn, but emits a non-blocking notice and records the failure in logs +
+/// `run_trace`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn maybe_auto_distill_level4_after_compaction(
     mounted_palace_ids: &[String],
     memory_store: Option<&Arc<dyn MemoryStore>>,
     history_nodes: &[MessageNode],
-    segments_created: &[CompactionSegment],
+    summarized_message_ids: &[String],
     prepared: &PreparedRun,
     trace: &RunTraceRecorder<'_>,
     sink: &dyn EventSink,
@@ -474,33 +475,12 @@ pub(crate) async fn maybe_auto_distill_level4_after_compaction(
     let Some(mem_store) = memory_store else {
         return;
     };
-    let summary_segments: Vec<&CompactionSegment> = segments_created.iter().collect();
-    if summary_segments.is_empty() {
-        return;
-    }
-
-    let idx_by_id: HashMap<&str, usize> = history_nodes
+    let summarized: Vec<MessageNode> = history_nodes
         .iter()
-        .enumerate()
-        .map(|(i, n)| (n.id.as_str(), i))
+        .filter(|node| summarized_message_ids.contains(&node.id))
+        .cloned()
         .collect();
-
-    let mut distill_turns: Vec<DistillableTurn> = Vec::new();
-    for seg in summary_segments {
-        let (Some(&s_idx), Some(&e_idx)) = (
-            idx_by_id.get(seg.start_message_id.as_str()),
-            idx_by_id.get(seg.end_message_id.as_str()),
-        ) else {
-            continue;
-        };
-        let (lo, hi) = if s_idx <= e_idx {
-            (s_idx, e_idx)
-        } else {
-            (e_idx, s_idx)
-        };
-        let slice = &history_nodes[lo..=hi];
-        distill_turns.extend(build_distill_turns_for_segment(slice));
-    }
+    let distill_turns = build_distill_turns_for_segment(&summarized);
 
     if distill_turns.is_empty() {
         return;

@@ -15,4 +15,8 @@ trailingEstimateTokens: number, windowIsEstimated: boolean,
  * Prompt cache figures of the conversation's last recorded request (CTX-CACHE-01); `None`
  * when none was recorded. Only the stored budget reads them.
  */
-lastRequestCache?: LastRequestCache | null, };
+lastRequestCache?: LastRequestCache | null, 
+/**
+ * Unrestored compaction segments folded into a later summary in this context (CTX-SUM-01).
+ */
+supersededCompactionIds: Array<string>, };

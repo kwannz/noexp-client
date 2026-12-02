@@ -72,22 +72,46 @@ export interface CompactionBreakdown {
   totalSavedTokens: number;
   activeSegmentsCount: number;
   restoredSegmentsCount: number;
+  supersededSegmentsCount: number;
+}
+
+export type CompactionSegmentState = "active" | "restored" | "superseded";
+
+/**
+ * Where a compaction segment stands (CTX-SUM-01): restored, folded into a newer summary that
+ * the budget reports in `supersededCompactionIds`, or its summary in use.
+ */
+export function compactionSegmentState(
+  segment: CompactionSegment,
+  supersededIds: ReadonlyArray<string>,
+): CompactionSegmentState {
+  if (segment.restored) return "restored";
+  if (supersededIds.includes(segment.id)) return "superseded";
+  return "active";
 }
 
 /**
- * Summarizes automatic compaction savings across non-restored
- * CompactionSegment records (C-05), separate from manually excluded messages.
+ * Summarizes automatic compaction savings across the segments whose summary is in use
+ * (C-05), separate from manually excluded messages. A segment folded into a newer summary
+ * saves nothing on its own: the newer one covers its messages too.
  */
 export function summarizeCompactionSegments(
   segments: ReadonlyArray<CompactionSegment>,
+  supersededIds: ReadonlyArray<string> = [],
 ): CompactionBreakdown {
   let totalSavedTokens = 0;
   let activeSegmentsCount = 0;
   let restoredSegmentsCount = 0;
+  let supersededSegmentsCount = 0;
 
   for (const seg of segments) {
-    if (seg.restored) {
+    const state = compactionSegmentState(seg, supersededIds);
+    if (state === "restored") {
       restoredSegmentsCount += 1;
+      continue;
+    }
+    if (state === "superseded") {
+      supersededSegmentsCount += 1;
       continue;
     }
     activeSegmentsCount += 1;
@@ -99,5 +123,6 @@ export function summarizeCompactionSegments(
     totalSavedTokens,
     activeSegmentsCount,
     restoredSegmentsCount,
+    supersededSegmentsCount,
   };
 }

@@ -441,6 +441,7 @@ impl RunEngine {
             trailing_estimate_tokens: 0,
             window_is_estimated,
             last_request_cache: None,
+            superseded_compaction_ids: Vec::new(),
         };
         synth_budget.settle_total();
         let synth_compiled = CompiledPrompt {

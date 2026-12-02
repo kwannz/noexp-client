@@ -73,7 +73,7 @@ test("side chat sends the fork prefix as reference, excludes later messages and 
     const beforeCompaction = group.gateway.requests.length;
     const noOwnTurns = await group.client.commandRaw("compact_conversation", { conversationId: child.id });
     assert.ok(noOwnTurns.status >= 400, "manual compaction cannot consume only inherited messages");
-    assert.ok(!group.gateway.requests.slice(beforeCompaction).some((r) => r.systemText?.includes("[TASK: SUMMARISE")),
+    assert.ok(!group.gateway.requests.slice(beforeCompaction).some((r) => r.systemText?.includes("You are a context summarization assistant.")),
       "inherited instructions must not enter a model-backed compaction request");
 
     let childInput;
@@ -127,7 +127,7 @@ test("side chat sends the fork prefix as reference, excludes later messages and 
     assert.ok(child.contextEndMessageId && copiedUser.id !== child.contextEndMessageId);
     const beforePositive = group.gateway.requests.length;
     await group.client.command("compact_conversation", { conversationId: child.id });
-    const summaryRequest = group.gateway.requests.slice(beforePositive).find((r) => r.systemText?.includes("[TASK: SUMMARISE"));
+    const summaryRequest = group.gateway.requests.slice(beforePositive).find((r) => r.systemText?.includes("You are a context summarization assistant."));
     assert.ok(summaryRequest?.allText.includes("Explain the earlier request"), "real compaction sees the side chat turn");
     assert.ok(!summaryRequest.allText.includes(earlyText), "compaction must never promote a copied instruction");
 

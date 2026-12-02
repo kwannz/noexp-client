@@ -170,6 +170,7 @@ async fn context_compaction_summary_reports_a_gateway_quota_denial_like_every_au
     let err = crate::context::compact_conversation_with_model(
         store.as_ref(),
         &client,
+        &crate::tools::registry::SUMMARY_FILE_TOOLS,
         &conv_id,
         &mut cancel_rx,
     )
@@ -181,7 +182,7 @@ async fn context_compaction_summary_reports_a_gateway_quota_denial_like_every_au
     assert!(request.body["instructions"]
         .as_str()
         .expect("instructions")
-        .contains("SUMMARISE AN EARLIER PART OF A CONVERSATION"));
+        .starts_with("You are a context summarization assistant."));
     assert!(store
         .list_compaction_segments(&conv_id)
         .expect("segments")
@@ -212,6 +213,7 @@ async fn context_compaction_summary_call_stops_when_the_caller_cancels() {
     let compaction = crate::context::compact_conversation_with_model(
         store.as_ref(),
         &client,
+        &crate::tools::registry::SUMMARY_FILE_TOOLS,
         &conv_id,
         &mut cancel_rx,
     );
@@ -222,7 +224,7 @@ async fn context_compaction_summary_call_stops_when_the_caller_cancels() {
         assert!(request.body["instructions"]
             .as_str()
             .expect("instructions")
-            .contains("SUMMARISE AN EARLIER PART OF A CONVERSATION"));
+            .starts_with("You are a context summarization assistant."));
         cancel_tx.send(true).expect("cancel");
     };
     let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(10), async {

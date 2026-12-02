@@ -329,7 +329,7 @@ impl RunEngine {
                 &mounted_palace_ids,
                 self.memory_store.as_ref(),
                 history_nodes,
-                &compact_report.segments_created,
+                &compact_report.summarized_message_ids,
                 &prepared,
                 &trace,
                 sink.as_ref(),

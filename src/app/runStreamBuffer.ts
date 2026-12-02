@@ -82,6 +82,7 @@ function createInitialBudget(): TokenBudget {
     reportedContextTokens: null,
     trailingEstimateTokens: 0,
     windowIsEstimated: true,
+    supersededCompactionIds: [],
   };
 }
 

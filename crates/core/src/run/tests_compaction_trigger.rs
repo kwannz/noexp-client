@@ -93,6 +93,11 @@ pub(super) fn compact_above(
         .expect("save compaction settings");
 }
 
+/// Keeps the newest user message, `[h3]` and the newest `[h2]` request verbatim, so the cut lands on
+/// `[h2]`, a user message, and only `[h0]`/`[h1]` are summarised in one request (CTX-SUM-01: a
+/// smaller amount would cut at the `[h3]` reply and summarise `[h2]` as a split turn).
+const KEEP_PAST_LAST_TURN: u32 = 6_000;
+
 /// Appends `count` alternating user/assistant messages of about `tokens` each, tagged `[h<i>]`.
 fn history(store: &SqliteStore, conversation: &str, count: usize, tokens: usize) -> String {
     let mut parent = None;
@@ -155,7 +160,12 @@ async fn a_tool_batch_past_the_threshold_compacts_before_the_next_request() {
         ],
     )
     .await;
-    compact_above(&store, kernel::DEFAULT_MODEL_ID, 30_000, 2_000);
+    compact_above(
+        &store,
+        kernel::DEFAULT_MODEL_ID,
+        30_000,
+        KEEP_PAST_LAST_TURN,
+    );
     let conversation = store
         .create_conversation(Some("Trigger".into()), None, None)
         .expect("conversation")
@@ -178,7 +188,7 @@ async fn a_tool_batch_past_the_threshold_compacts_before_the_next_request() {
     assert!(requests[1]["instructions"]
         .as_str()
         .expect("compactor instructions")
-        .contains("SUMMARISE"));
+        .contains("context summarization assistant"));
     let next = input_text(&requests[2]);
     assert!(next.contains("COMPACTED CONTEXT SUMMARY"), "{next}");
     assert!(!next.contains("[h0]"), "older history is summarised");
@@ -217,7 +227,12 @@ async fn with_automatic_compaction_off_the_tool_loop_does_not_compact() {
         ],
     )
     .await;
-    compact_above(&store, kernel::DEFAULT_MODEL_ID, 30_000, 2_000);
+    compact_above(
+        &store,
+        kernel::DEFAULT_MODEL_ID,
+        30_000,
+        KEEP_PAST_LAST_TURN,
+    );
     let mut config = store.get_config().expect("config");
     config.compaction.enabled = false;
     store.save_config(&config).expect("turn compaction off");
@@ -327,7 +342,12 @@ async fn a_sub_run_past_the_threshold_after_its_tools_wraps_up_without_tools() {
         ],
     )
     .await;
-    compact_above(&store, kernel::DEFAULT_MODEL_ID, 30_000, 2_000);
+    compact_above(
+        &store,
+        kernel::DEFAULT_MODEL_ID,
+        30_000,
+        KEEP_PAST_LAST_TURN,
+    );
     let conversation = store
         .create_conversation(Some("Sub".into()), None, None)
         .expect("conversation")
@@ -366,7 +386,12 @@ async fn a_failed_wrap_up_report_is_stated_to_the_parent_and_the_user() {
         ],
     )
     .await;
-    compact_above(&store, kernel::DEFAULT_MODEL_ID, 30_000, 2_000);
+    compact_above(
+        &store,
+        kernel::DEFAULT_MODEL_ID,
+        30_000,
+        KEEP_PAST_LAST_TURN,
+    );
     let conversation = store
         .create_conversation(Some("Sub".into()), None, None)
         .expect("conversation")
@@ -441,7 +466,7 @@ async fn a_group_member_compacts_against_its_own_models_threshold() {
     assert!(requests[0]["instructions"]
         .as_str()
         .expect("compactor instructions")
-        .contains("SUMMARISE"));
+        .contains("context summarization assistant"));
     assert_eq!(requests[1]["model"], LUNA);
     assert!(!input_text(&requests[1]).contains("[h0]"));
     assert_eq!(
@@ -470,7 +495,12 @@ async fn a_run_that_ends_past_the_threshold_compacts_once_in_the_background() {
         ],
     )
     .await;
-    compact_above(&store, kernel::DEFAULT_MODEL_ID, 30_000, 2_000);
+    compact_above(
+        &store,
+        kernel::DEFAULT_MODEL_ID,
+        30_000,
+        KEEP_PAST_LAST_TURN,
+    );
     let conversation = store
         .create_conversation(Some("After".into()), None, None)
         .expect("conversation")
@@ -501,7 +531,7 @@ async fn a_run_that_ends_past_the_threshold_compacts_once_in_the_background() {
     assert!(requests[1]["instructions"]
         .as_str()
         .expect("compactor instructions")
-        .contains("SUMMARISE"));
+        .contains("context summarization assistant"));
     let mut segments = Vec::new();
     for _ in 0..100 {
         segments = store
@@ -536,7 +566,9 @@ async fn the_check_after_the_run_counts_the_tool_items_the_next_request_carries(
         ],
     )
     .await;
-    compact_above(&store, kernel::DEFAULT_MODEL_ID, 30_000, 2_000);
+    // The reply carries about 9,000 tokens of items: keeping 16,000 reaches past it, `[h3]` and
+    // `[h2]`, so the cut lands on the `[h2]` user message (CTX-SUM-01).
+    compact_above(&store, kernel::DEFAULT_MODEL_ID, 30_000, 16_000);
     let conversation = store
         .create_conversation(Some("Items".into()), None, None)
         .expect("conversation")
@@ -562,7 +594,7 @@ async fn the_check_after_the_run_counts_the_tool_items_the_next_request_carries(
     assert!(served[2]["instructions"]
         .as_str()
         .expect("compactor instructions")
-        .contains("SUMMARISE"));
+        .contains("context summarization assistant"));
     assert_eq!(
         store
             .list_compaction_segments(&conversation)

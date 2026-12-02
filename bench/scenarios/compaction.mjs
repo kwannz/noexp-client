@@ -17,7 +17,7 @@ export async function runCompaction(ctx) {
     g.gateway.setDefault((rec) => {
       const saw = rec.allText.includes(TOKEN);
       summaries.push({ bodyBytes: rec.bodySize, sawToken: saw, stream: rec.stream });
-      return { chunks: [saw ? `Summary: the user stated that the vault code is ${TOKEN}; the remaining turns were filler text.` : "Summary: filler text only."] };
+      return { chunks: [saw ? `## Goal\n- The user stated that the vault code is ${TOKEN}; the remaining turns were filler text.` : "## Goal\n- Filler text only.\n\n## Original Request\n- Filler."] };
     });
     const conv = (await newConversation(g, "compaction")).id;
     const budget = async () => (await g.client.commandRaw("get_token_budget", { conversationId: conv })).json ?? {};

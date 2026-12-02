@@ -159,14 +159,14 @@ async function largeHistory(g, out, card, opts) {
     // A summarisation request quotes old turns (and their tags); only the short live message is a real turn.
     if (rec.lastUserChars > 400) {
       rec.kind = "summary";
-      return { chunks: ["BENCH-SUMMARY: earlier turns contained generated filler words."] };
+      return { chunks: ["## Goal\n- BENCH-SUMMARY: earlier turns contained generated filler words.\n\n## Original Request\n- BENCH-SUMMARY"] };
     }
     rec.kind = "main";
     return { chunks: bigReplyChunks(currentTurn, perTurnTokens * 4), yieldEvery: 5 };
   });
   g.gateway.setDefault((rec) => {
     rec.kind = "untagged";
-    return { chunks: ["BENCH-SUMMARY: earlier turns contained generated filler words."] };
+    return { chunks: ["## Goal\n- BENCH-SUMMARY: earlier turns contained generated filler words.\n\n## Original Request\n- BENCH-SUMMARY"] };
   });
   const conv = await newConversation(g, "bench large history", model);
   const tStart = performance.now();
