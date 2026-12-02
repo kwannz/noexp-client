@@ -1,3 +1,0 @@
-sandbox ps exit: 71
-stderr: sandbox-exec: execvp() of 'ps' failed: Operation not permitted
-

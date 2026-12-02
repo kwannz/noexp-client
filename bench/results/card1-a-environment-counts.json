@@ -1,9 +1,0 @@
-{
-  "service": "ai.noexp.workspace",
-  "start_count_observed": 85,
-  "end_count": 0,
-  "end_query_exit": 0,
-  "automation_isolation": "sandbox-exec profile denies securityd and real Keychains, appdata, SSH and browser profiles",
-  "NOEXP_ACCEPT_SSH_HOST_present": false,
-  "count_change_attribution": "unknown; concurrent execution exists; no claim about other executors"
-}

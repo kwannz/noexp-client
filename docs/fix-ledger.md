@@ -286,23 +286,23 @@
 
 ### RUN-TRACE-01（GATE-01）：诊断序号由存储唯一分配
 
-旧生产者分别用局部计数、时间戳、0 或查询末条后加一，导致同一运行重复/倒序。append_run_trace 在 SQLite 单次写入中分配序号，恢复和普通写入共用实现，删除调用方计数。v026 仅按原插入顺序校正旧 seq 并加唯一索引，保留所有记录及其余字段。真实 v025 红灯→迁移/并发/重开通过；v019 用户数据迁移及应用恢复亦通过。证据：[旧库红灯](../bench/results/integration-2026-12-02/noexp-trace-order-root-red.log)、[迁移与并发](../bench/results/integration-2026-12-02/noexp-trace-order-root-green2.log)、[生命周期](../bench/results/integration-2026-12-02/noexp-trace-lifecycle-root.log)、[独立字段核对](../bench/results/integration-2026-12-02/v026-independent.json)。首次联合编译缺测试 import 的失败记录也保留。最终应用与全量门禁待验。
+旧生产者分别用局部计数、时间戳、0 或查询末条后加一，导致同一运行重复/倒序。append_run_trace 在 SQLite 单次写入中分配序号，恢复和普通写入共用实现，删除调用方计数。v026 仅按原插入顺序校正旧 seq 并加唯一索引，保留所有记录及其余字段。真实 v025 红灯→迁移/并发/重开通过；v019 用户数据迁移及应用恢复亦通过。证据：旧库红灯（存档 `client@bd7762a:bench/results/integration-2026-12-02/noexp-trace-order-root-red.log`）、迁移与并发（存档 `client@bd7762a:bench/results/integration-2026-12-02/noexp-trace-order-root-green2.log`）、生命周期（存档 `client@bd7762a:bench/results/integration-2026-12-02/noexp-trace-lifecycle-root.log`）、独立字段核对（存档 `client@bd7762a:bench/results/integration-2026-12-02/v026-independent.json`）。首次联合编译缺测试 import 的失败记录也保留。最终应用与全量门禁待验。
 
 ### GW-SCHEDULE-01（GW-01）：定时任务遵循唯一模型入口
 
-新建技能的空 defaultModel 或导入技能的旧模型标记被当作新会话模型，真实 HTTP 返回 400。定时任务创建会话不再继承技能模型字段，显式任务模型仍由 Store 校验，省略时沿统一 Terra 默认值。根复现新建/导入/重启三个场景失败、已有绑定通过；修复后 5/5（含父测试）通过，技能元数据、主侧目录与会话绑定保留。[红灯](../bench/results/integration-2026-12-02/noexp-scheduled-skill-root-red.log) · [绿灯](../bench/results/integration-2026-12-02/noexp-scheduled-skill-root-green.log)。真实 NOEXP 定时运行与桌面 UI 待验。
+新建技能的空 defaultModel 或导入技能的旧模型标记被当作新会话模型，真实 HTTP 返回 400。定时任务创建会话不再继承技能模型字段，显式任务模型仍由 Store 校验，省略时沿统一 Terra 默认值。根复现新建/导入/重启三个场景失败、已有绑定通过；修复后 5/5（含父测试）通过，技能元数据、主侧目录与会话绑定保留。红灯（存档 `client@bd7762a:bench/results/integration-2026-12-02/noexp-scheduled-skill-root-red.log`） · 绿灯（存档 `client@bd7762a:bench/results/integration-2026-12-02/noexp-scheduled-skill-root-green.log`）。真实 NOEXP 定时运行与桌面 UI 待验。
 
 ### GATE-REAL-02（GATE-01）：执行与工作区测试迁移到真实统一入口
 
-删除旧多模型/Chat Completions 的局部协议程序，复用 tests/support/responses.rs 及真实应用配置、HTTP 命令辅助。Git 提交钩子、并行工作树和定时任务 7/7；服务器真实工作区、5MiB 文件、终端取消、完整工作流、定时委派与多任务 5 通过/1 失败。失败为保留的 kernel 总量 1,733 > 1,500 硬门，无改阈值。core 全组本批 163 通过/7 失败/2 忽略；其中取消连接被 Darwin ECONNRESET 误判为夹具错误已修，委派组 5/5 再过，其他失败仍待收口。不得合并成全量通过。[app](../bench/results/integration-2026-12-02/noexp-app23-28-root.log) · [server](../bench/results/integration-2026-12-02/noexp-server23-26-root.log) · [core](../bench/results/integration-2026-12-02/noexp-core-current-full.log) · [取消](../bench/results/integration-2026-12-02/noexp-delegation-close-root.log)。
+删除旧多模型/Chat Completions 的局部协议程序，复用 tests/support/responses.rs 及真实应用配置、HTTP 命令辅助。Git 提交钩子、并行工作树和定时任务 7/7；服务器真实工作区、5MiB 文件、终端取消、完整工作流、定时委派与多任务 5 通过/1 失败。失败为保留的 kernel 总量 1,733 > 1,500 硬门，无改阈值。core 全组本批 163 通过/7 失败/2 忽略；其中取消连接被 Darwin ECONNRESET 误判为夹具错误已修，委派组 5/5 再过，其他失败仍待收口。不得合并成全量通过。app（存档 `client@bd7762a:bench/results/integration-2026-12-02/noexp-app23-28-root.log`） · server（存档 `client@bd7762a:bench/results/integration-2026-12-02/noexp-server23-26-root.log`） · core（存档 `client@bd7762a:bench/results/integration-2026-12-02/noexp-core-current-full.log`） · 取消（存档 `client@bd7762a:bench/results/integration-2026-12-02/noexp-delegation-close-root.log`）。
 
 ### PROMPT-HISTORY-01（GW-01）：历史系统行只作参考
 
-正规会话中的持久 System 行原先被降成裸 user 文本，未明确参考边界。编译器复用 wrap_untrusted_block 将其包为 untrusted_history；历史 Tool 回执继续包为 L7 引用，不重放缺失 call_id 的工具调用，当前用户输入原样保留。真实编译/Responses 增强回归 9过1败→10/10。仅编译当前输入，不改历史数据库。[红灯](../bench/results/integration-2026-12-02/noexp-prompt08-root-red.log) · [绿灯](../bench/results/integration-2026-12-02/noexp-prompt08-root-green.log)。
+正规会话中的持久 System 行原先被降成裸 user 文本，未明确参考边界。编译器复用 wrap_untrusted_block 将其包为 untrusted_history；历史 Tool 回执继续包为 L7 引用，不重放缺失 call_id 的工具调用，当前用户输入原样保留。真实编译/Responses 增强回归 9过1败→10/10。仅编译当前输入，不改历史数据库。红灯（存档 `client@bd7762a:bench/results/integration-2026-12-02/noexp-prompt08-root-red.log`） · 绿灯（存档 `client@bd7762a:bench/results/integration-2026-12-02/noexp-prompt08-root-green.log`）。
 
 ### UX-APPROVED-01（UX-01 / SIDE-01）：批准布局与预览归属
 
-统一上工具/下侧聊及窄屏三视图，删除旧并排区域切换的重复状态；文件选区引用复用同一聊天草稿入口。空侧聊不重复首页示例，新预览只提示，不抢用户所选版本。真实 iframe/SQLite 回归 20/20，布局/文件联合 17/17，检查与构建通过。真实 Web NOEXP 回复、目录引用和 pwd 已操作，最终双端验收未完成。[定向回归](../bench/results/integration-2026-12-02/noexp-approved-side20-root.log) · [部分 Web 记录](../bench/results/integration-2026-12-02/approved-root-web-partial.json)。
+统一上工具/下侧聊及窄屏三视图，删除旧并排区域切换的重复状态；文件选区引用复用同一聊天草稿入口。空侧聊不重复首页示例，新预览只提示，不抢用户所选版本。真实 iframe/SQLite 回归 20/20，布局/文件联合 17/17，检查与构建通过。真实 Web NOEXP 回复、目录引用和 pwd 已操作，最终双端验收未完成。定向回归（存档 `client@bd7762a:bench/results/integration-2026-12-02/noexp-approved-side20-root.log`） · 部分 Web 记录（存档 `client@bd7762a:bench/results/integration-2026-12-02/approved-root-web-partial.json`）。
 
 ### SIDE-DRAFT-01（SIDE-01）：未发送正文跨刷新丢失
 
@@ -310,11 +310,11 @@
 
 ### PLAT-UPDATE-01（PLAT-01）：唯一设置保存与更新确认
 
-复用原生更新入口与单一设置抽屉，加入更新源/坏源恢复/未保存状态，异步保存回执只影响原打开会话。Ctrl/Cmd+,、顶栏、遮罩和重复 Escape 全部经过同一关闭关口，只有显式放弃才丢草稿；长按 Enter 不跳过“稍后”焦点。状态 6/6，根全 Node 232/232，检查/构建通过。真实 Chrome/HTTP/SQLite 关闭红绿及独立 Linux AppImage 签名升级证据分别记录，不能当成同版原生验收。[证据范围](../bench/results/integration-2026-12-02/settings-r4-integration.json)。
+复用原生更新入口与单一设置抽屉，加入更新源/坏源恢复/未保存状态，异步保存回执只影响原打开会话。Ctrl/Cmd+,、顶栏、遮罩和重复 Escape 全部经过同一关闭关口，只有显式放弃才丢草稿；长按 Enter 不跳过“稍后”焦点。状态 6/6，根全 Node 232/232，检查/构建通过。真实 Chrome/HTTP/SQLite 关闭红绿及独立 Linux AppImage 签名升级证据分别记录，不能当成同版原生验收。证据范围（存档 `client@bd7762a:bench/results/integration-2026-12-02/settings-r4-integration.json`）。
 
 ### UI-Browser-2（UX-01）：真实 ego stderr 回执引发 502
 
-实际 ego lite 2.2.1 将带标记结果输出 stderr，原链路只解析 stdout，公开网页经批准仍报 BRW-001/502。统一脚本输出按标记选择流，全部现有浏览器调用者复用，保留 stderr notice 和私网策略。根驱动 12/12；真实 Chrome/Rust/ego 公开网页 200 且读取实际 DOM，BRW-021 拒绝未触及私网目标，双草稿保持。全新 QA profile 需 onboarding 的失败保留，复用已存在独立 QA profile 后通过。[证据](../bench/results/integration-2026-12-02/browser-framed-integration.json) · [真实流程](../bench/results/integration-2026-12-02/noexp-browser-root-real-green.log)。
+实际 ego lite 2.2.1 将带标记结果输出 stderr，原链路只解析 stdout，公开网页经批准仍报 BRW-001/502。统一脚本输出按标记选择流，全部现有浏览器调用者复用，保留 stderr notice 和私网策略。根驱动 12/12；真实 Chrome/Rust/ego 公开网页 200 且读取实际 DOM，BRW-021 拒绝未触及私网目标，双草稿保持。全新 QA profile 需 onboarding 的失败保留，复用已存在独立 QA profile 后通过。证据（存档 `client@bd7762a:bench/results/integration-2026-12-02/browser-framed-integration.json`） · 真实流程（存档 `client@bd7762a:bench/results/integration-2026-12-02/noexp-browser-root-real-green.log`）。
 | SEC-F4b-1 | 同一进程内，对话读过不可信工具输出后，下一次运行的 remember 只按文本重叠判断是否需确认；重启后同一对话却因 run_trace 回退被整轮标记为受污染。安全判定随进程寿命变化，改写措辞即可绕过记忆写入确认 | `has_prior_untrusted_tool_output` 把内存语料非空与 run_trace 命中视为同一证据，主运行与子运行共用。真实 HTTP/SQLite 的 F4b 服务端测试（GOV-009 迁移后）先红后绿 |
 
 - DESK-URL：当前对话的终端输出中 HTTP(S) 地址成为显式按钮，点击后在该对话自己的浏览会话中打开：复用闲置会话或新分配，走与地址栏相同的导航，站点确认与私网限制不变（回环地址返回 BRW-021 并提示）。会话忙时不抢占，提示稍后再试。真实服务端测试先红后绿。
@@ -363,10 +363,10 @@
 
 在账户接口上线前，以应用已保存的 NOEXP Key 对真实网关跑通现有系统流程，作为 ACCT-01 接入前的基线。
 
-- 自动化（仅文档改动，代码同 291798e）：`pnpm check` 12/12；`pnpm test` Node 232/232，Rust 在 `crates/app/tests/backend_regressions.rs` 4 项失败（`save_config` 回环网关被拒，属 GATE-01 旧测试契约），之后的 Rust 目标未执行；`node bench/run.mjs` 必过 52 过/2 失败（W1、S1）/2 跳过，计分 34/3/5（B7、T4、L1 p95 170.3ms）。沙箱内首跑因禁止回环监听与写 `.git/hooks` 失败，已在沙箱外重跑。[check](../bench/results/integration-2026-12-02/acct-live-check.log) · [test](../bench/results/integration-2026-12-02/acct-live-test.log) · [bench](../bench/results/integration-2026-12-02/acct-live-bench.log)
-- Web 真实网关：空状态、WebSocket 回复、切换 HTTP 回复、`max` 档、打开目录后读文件工具续接、停止生成、无效 Key 的 NET-401 均通过。[记录](../bench/results/integration-2026-12-02/acct-live-web.json)
+- 自动化（仅文档改动，代码同 291798e）：`pnpm check` 12/12；`pnpm test` Node 232/232，Rust 在 `crates/app/tests/backend_regressions.rs` 4 项失败（`save_config` 回环网关被拒，属 GATE-01 旧测试契约），之后的 Rust 目标未执行；`node bench/run.mjs` 必过 52 过/2 失败（W1、S1）/2 跳过，计分 34/3/5（B7、T4、L1 p95 170.3ms）。沙箱内首跑因禁止回环监听与写 `.git/hooks` 失败，已在沙箱外重跑。check `bench/results/integration-2026-12-02/acct-live-check.log`（本地证据，未入库） · test `bench/results/integration-2026-12-02/acct-live-test.log`（本地证据，未入库） · bench `bench/results/integration-2026-12-02/acct-live-bench.log`（本地证据，未入库）
+- Web 真实网关：空状态、WebSocket 回复、切换 HTTP 回复、`max` 档、打开目录后读文件工具续接、停止生成、无效 Key 的 NET-401 均通过。记录（存档 `client@bd7762a:bench/results/integration-2026-12-02/acct-live-web.json`）
 - 未测：局域网第二台设备、图片输入、WebSocket 回落、逐档五档（本批仅 `max`）。
-- 桌面原生：**未测**。调试应用包（`ai.noexp.workspace`）以隔离目录 `.claude/acct-live-desktop` 启动成功、界面为空库无 Key，但验收驱动无法把输入送进原生 WebView（后台按键部分丢失，后续按键与点击无效），全屏控制被另一会话占用；用户决定本批记为未测，未保存 Key、`run_trace` 0 行。复验步骤见[记录](../bench/results/integration-2026-12-02/acct-live-desktop.json)。
+- 桌面原生：**未测**。调试应用包（`ai.noexp.workspace`）以隔离目录 `.claude/acct-live-desktop` 启动成功、界面为空库无 Key，但验收驱动无法把输入送进原生 WebView（后台按键部分丢失，后续按键与点击无效），全屏控制被另一会话占用；用户决定本批记为未测，未保存 Key、`run_trace` 0 行。复验步骤见记录（存档 `client@bd7762a:bench/results/integration-2026-12-02/acct-live-desktop.json`）。
 - 本批发现：[SRV-ISO-01](#srv-iso-01)、ACCT-BAL-01、WS-CKPT-01；运行记录不含实际传输方式，无法从证据区分 HTTP 与 WebSocket；无效 Key 保存时不校验。
 
 <a id="acct-bal-01"></a>
@@ -415,7 +415,7 @@ L1 v2 第 9 条为 "Lead with the result. Be brief."，只要求可预览作品�
 
 #### 2026-12-02 PREVIEW-CDN-01 / PROMPT-FULL-01 / OUT-CONT-01 / UX-UNLOCK-01 结果
 
-均先写失败测试再修：`tests/preview-external-script.test.mjs`（真实 `/__preview_sandbox` + 隔离 Chromium，修前预览控制台收不到任何报告）、`l1_protocol_v2_template_exact_byte_snapshot` 新增断言（修前含 "Be brief."）、`crates/net/src/responses/tests/continuation.rs` 三项（修前续写与上限两项失败，其他原因一项本就通过）、`tests/web-unlock-link.test.mjs`（修前粘贴整条链接提示口令无效）。续写使用新码 NET-017（NET-016 已用于 WebSocket 恢复）。真实网关：Terra 按新提示词生成 422 行完整单文件 Three.js 游戏，经真实沙箱在隔离 Chromium 中加载 jsdelivr 并可操作（分数 0→41）；Claude 内置浏览器面板以 `ERR_BLOCKED_BY_CLIENT` 拦截沙箱页，不能用于预览验收。OUT-CONT-01 真实网关未测（客户端无法得知网关默认输出上限）。[记录](../bench/results/integration-2026-12-02/full-output-live.json)
+均先写失败测试再修：`tests/preview-external-script.test.mjs`（真实 `/__preview_sandbox` + 隔离 Chromium，修前预览控制台收不到任何报告）、`l1_protocol_v2_template_exact_byte_snapshot` 新增断言（修前含 "Be brief."）、`crates/net/src/responses/tests/continuation.rs` 三项（修前续写与上限两项失败，其他原因一项本就通过）、`tests/web-unlock-link.test.mjs`（修前粘贴整条链接提示口令无效）。续写使用新码 NET-017（NET-016 已用于 WebSocket 恢复）。真实网关：Terra 按新提示词生成 422 行完整单文件 Three.js 游戏，经真实沙箱在隔离 Chromium 中加载 jsdelivr 并可操作（分数 0→41）；Claude 内置浏览器面板以 `ERR_BLOCKED_BY_CLIENT` 拦截沙箱页，不能用于预览验收。OUT-CONT-01 真实网关未测（客户端无法得知网关默认输出上限）。记录（存档 `client@bd7762a:bench/results/integration-2026-12-02/full-output-live.json`）
 
 <a id="auth-open-01"></a>
 
@@ -426,7 +426,7 @@ L1 v2 第 9 条为 "Lead with the result. Be brief."，只要求可预览作品�
 
 #### 2026-12-02 AUTH-OPEN-01 结果
 
-失败测试 `tests/web-open-session.test.mjs`：修前直接打开出现解锁页，修后进入应用、签发会话可执行命令、缺 CSRF 仍 403。会话相关 Node 与 server Rust 测试通过（server 另有 2 项卡在旧网关契约：回环网关地址、`gpt-4.1` 建对话，未到会话步骤之外）。全量：check 12/12、Node 234/234；Rust 仍为 `backend_regressions` 4 项已知旧契约失败。基准必过 51/2/2（W1、S1，同基线），D1 改口径、D5 删除。真机：重启后带旧 Cookie 的标签页直接进入，32 个请求 200，真实网关回复 `OPEN_SESSION_OK`。[记录](../bench/results/integration-2026-12-02/auth-open-live.json)。局域网第二台设备未测。
+失败测试 `tests/web-open-session.test.mjs`：修前直接打开出现解锁页，修后进入应用、签发会话可执行命令、缺 CSRF 仍 403。会话相关 Node 与 server Rust 测试通过（server 另有 2 项卡在旧网关契约：回环网关地址、`gpt-4.1` 建对话，未到会话步骤之外）。全量：check 12/12、Node 234/234；Rust 仍为 `backend_regressions` 4 项已知旧契约失败。基准必过 51/2/2（W1、S1，同基线），D1 改口径、D5 删除。真机：重启后带旧 Cookie 的标签页直接进入，32 个请求 200，真实网关回复 `OPEN_SESSION_OK`。记录（存档 `client@bd7762a:bench/results/integration-2026-12-02/auth-open-live.json`）。局域网第二台设备未测。
 
 <a id="merge-main-01"></a>
 
