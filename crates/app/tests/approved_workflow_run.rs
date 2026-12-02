@@ -272,7 +272,7 @@ fn a_dispatched_plan_cannot_be_jumped_back_to_execute_without_review() {
             .create_conversation(Some("Retired".into()), None, None)
             .unwrap();
         ctx.store
-            .update_conversation_meta(&retired.id, None, Some("retired-model"), None, None)
+            .update_conversation_meta(&retired.id, None, Some("retired-model"), None)
             .unwrap();
         let mut plan = ctx.get_workflow_state(&retired.id).unwrap();
         plan.summary = "Run on a retired model.".into();
