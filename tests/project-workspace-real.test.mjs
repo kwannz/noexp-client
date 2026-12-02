@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import React from "react";
@@ -17,7 +18,10 @@ test("[PORT-DESK-PROJECT] a chat started from a workspace is bound at creation a
   const distDir = path.join(dir, "dist");
   await mkdir(distDir);
   await writeFile(path.join(distDir, "index.html"), "<!doctype html><title>Local HTTP shell</title>");
-  const project = path.join(dir, "northline");
+  // The project folder lives outside the checkout: a checkout under `.worktrees/` is Git
+  // metadata the product refuses to bind (GRD-031).
+  const projectParent = await mkdtemp(path.join(os.tmpdir(), "noexp-project-workspace-"));
+  const project = path.join(projectParent, "northline");
   await mkdir(project);
   const server = await startServer({ binary: serverBinary().path, distDir, dataDir: path.join(dir, "app") });
   const realFetch = globalThis.fetch;
@@ -27,6 +31,7 @@ test("[PORT-DESK-PROJECT] a chat started from a workspace is bound at creation a
     if (!hadWindow) delete globalThis.window;
     await server.stop();
     await rm(dir, { recursive: true, force: true });
+    await rm(projectParent, { recursive: true, force: true });
   });
 
   // The product HTTP transport runs unchanged against the real server; Node fetch has no
@@ -74,7 +79,7 @@ test("[PORT-DESK-PROJECT] a chat started from a workspace is bound at creation a
   assert.equal(bound.workspaceRoot, await realpath(project), "bound in the creating call, no separate bind");
 
   await assert.rejects(
-    ui.ipc.createConversation({ title: "Gone", workspaceRoot: path.join(dir, "missing") }),
+    ui.ipc.createConversation({ title: "Gone", workspaceRoot: path.join(projectParent, "missing") }),
     "a folder that cannot be bound is refused",
   );
   await list().refresh();
