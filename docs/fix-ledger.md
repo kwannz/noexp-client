@@ -1249,3 +1249,14 @@ Node 脚本、测试与 bench 仍直接读环境变量，名字与登记表一�
 先失败：新增 3 条真实 AppContext/桌面 JSON 命令回归在旧实现全部返回 STO-404，组件回归仍得到原生 `<a>`，因此失败；关设置再开后的按钮恢复回归亦先红后绿。修后登录生命周期 18/18 通过；新增用例通过真实 HTTP 网关协议与回环回调覆盖等待、旧 ID、取消、超时、令牌交换阻塞、bootstrap 阻塞与完成，并验证重开不增加网关请求、不改变待授权状态，HTTP 来源（含本机）不能调用桌面 launcher。测试使用临时 SQLite 与显式文件密钥后端；真实 launcher 对本地测试 URL 返回 ACC-117，未打开用户浏览器，这只证明真实调用与校验边界，不冒充成功打开的真机证据。组件/真实 HTTP 链接 12/12、三语快照与 launcher 2/2 通过；`pnpm check` 21 项零错误，前端、默认 features server 与正式 macOS debug `.app` 构建通过。构建日志为 `/tmp/nc-native-open-{build,server,native}.log`；独立只读复审覆盖锁顺序、URL 所有权与关闭恢复。完整基准（含 S1 全量测试）与新版桌面真机结果由本次最终验收补记。
 
 2026-12-03 `4e0e3f1e` 正式原生复验已完成：关闭/重开设置后按钮恢复，点击实际打开系统 Chrome，取消后重新登录成功并恢复同一 App Key，余额手动刷新成功。最终同意点击未由 agent 记录；完整基准及双壳同版证据统一见 [当前验收](integration-progress.md#nc-cl-parallel)。
+
+<a id="l1-01"></a>
+### L1-01：测准检查点耗时，并行无依赖的 Git 读取
+
+来源：L1 原始 150 ms 验收线；`875e6eea` 总检的 warm p95 314.4 ms、独立 250.3 ms，以及旧 `031992f6` 独立 243.4 ms 均未达标。请求前计时在 `maybe_create_turn_checkpoint` 之前结束，基准把整个检查点阶段算进所谓 `http_connect_ms`。独立临时工作区实测该阶段才是主要等待：仅补测量、尚未优化的一轮检查点 p50 86.0 ms，测量区间外残差 p50 1.58 ms。真实 Git Trace2 还观察到每轮 17 次进程；Git 内部中位耗时 1.862 ms，不能把总等待解释成真实 HTTP 连接耗时。
+
+最小改动：HEAD 与 Git 目录读取并行；初始 HEAD/index 状态与禁止刷新 index 的 status 并行；用已捕获 HEAD 的 SHA 查询 tree，与独立临时 index 建树并行。三处均用 `join!` 等待两支收尾后按原次序处理错误，避免短路取消写树支路。`read-tree → add → write-tree`、`commit-tree → update-ref → 后置 HEAD/index 校验` 仍按依赖串行，模型请求仍等待完整检查点完成。没有缓存工作区状态、删安全检查、延后快照或改变 150 ms 阈值。运行 trace 新增真实 `checkpoint_ms` 并将总时间边界移到检查点后；原 HTTP 标签改为明确的 `unattributed_ms` 残差。L1 同时要求每轮存在成功检查点，不能靠跳过检查点达标。
+
+先失败的真实 AppContext 回归在收到完整 HTTP 模型请求时已能读到检查点，但缺 `checkpoint_ms`；修后通过，并验证快照保存工作区当前字节与未跟踪文件、HEAD 和用户暂存区字节不变。app 检查点套件 3/3、driver 的无提交仓库/损坏引用/worktree/回滚套件 16/16 通过；`pnpm check` 21 项零错误、零警告。只读独立复审未发现安全阻断。所有测试使用临时 SQLite、真实 Git、真实 HTTP/SSE 与显式文件密钥后端，未读取用户 profile、钥匙串或浏览器。
+
+完整 L 组做了五组配对，每轮为 1 cold + 10 warm；保留全部结果，未挑选过线结果。按前后对应的 warm p95，前三组为 `332.5 → 274.9`、`168.1 → 280.0`、`130.6 → 91.1` ms，最后两组为 `215.3 → 194.1`、`150.5 → 108.0` ms。各轮都有成功检查点；负载变化仍能让修后超线，因此这里只记录局部改善，不宣称 L1 最终验收通过。原始 JSON 与汇总位于本隔离工作树的 `bench/results/*-nc-l1-{pair,final-pair}-*.json`、`bench/results/nc-l1-comparison.md`（本地证据，未入库）。未测：本批桌面/Web 真机路径；完整 `pnpm test` 与冻结最终二进制的全量 strict 基准由集成树统一执行并记录。

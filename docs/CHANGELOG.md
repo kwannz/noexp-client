@@ -4,6 +4,8 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 ## [v0.1.0] - 2026-12-03 integration changes
 
+- **L1-01.** Pre-turn checkpoints now overlap independent Git reads while retaining the ordered snapshot, reference and HEAD/index safety checks before the model request. Latency traces include checkpoint cost; the benchmark labels its unmeasured remainder as a residual and requires an actual checkpoint on each measured turn. The 150 ms target is unchanged. Targeted comparisons improve latency but still show failures under concurrent system load; final integrated acceptance remains separate. [Ledger](fix-ledger.md#l1-01)
+
 - **NC-CL-09-NATIVE-OPEN.** Desktop's **Open sign-in page** now uses the existing system launcher through a desktop-only command, rather than a new-window HTML link inside the native WebView. The command accepts only the current login ID; the account service owns the in-memory URL and retires it on callback, cancellation or timeout. Web keeps its browser link. Launcher errors remain visible without returning authorization parameters. Targeted protocol and component regressions cover the boundary; live native opening and the full release gate are recorded separately. [Ledger](fix-ledger.md#nc-cl-09-native-open)
 
 ## [v0.1.0] - 2026-12-02 integration changes

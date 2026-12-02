@@ -392,8 +392,6 @@ impl RunEngine {
         }
 
         let mut input = response_input(&compiled);
-        timings.pre_request_total_ms = PreRequestTimings::elapsed_ms(t_pre_start);
-        timings.record_trace(&trace);
 
         let mut loop_guard = LoopGuard::with_duration(
             DEFAULT_LOOP_MAX_STEPS,
@@ -412,6 +410,7 @@ impl RunEngine {
         // Desktop screenshots are single-use model input: replaced after the turn that saw them.
         let mut shown_images: Vec<usize> = Vec::new();
 
+        let checkpoint_started = Instant::now();
         // Read-only members never write, and parallel members would race to checkpoint one workspace.
         if !prepared
             .bot_turn
@@ -429,6 +428,9 @@ impl RunEngine {
             )
             .await;
         }
+        timings.checkpoint_ms = PreRequestTimings::elapsed_ms(checkpoint_started);
+        timings.pre_request_total_ms = PreRequestTimings::elapsed_ms(t_pre_start);
+        timings.record_trace(&trace);
 
         loop {
             turn = turn.saturating_add(1);

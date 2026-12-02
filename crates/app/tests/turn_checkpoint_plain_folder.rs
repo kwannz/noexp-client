@@ -77,6 +77,102 @@ async fn turn_with_sink(
     ctx.runner.execute_run(prepared, sink).await.expect("run");
 }
 
+/// L1-01: receiving a complete real model request must observe the checkpoint, including its
+/// measured cost. Capturing dirty worktree bytes must preserve the user's distinct staged bytes.
+#[test]
+fn gateway_arrival_observes_checkpoint_and_its_measured_cost() {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime")
+        .block_on(async {
+            let dir = tempfile::tempdir().expect("data dir");
+            let root = dir.path().join("repo");
+            fs::create_dir(&root).expect("repo");
+            git(&root, &["init"]);
+            git(&root, &["config", "user.name", "checkpoint-test"]);
+            git(&root, &["config", "user.email", "test@localhost"]);
+            fs::write(root.join("notes.txt"), "committed\n").expect("initial file");
+            git(&root, &["add", "."]);
+            git(&root, &["commit", "-m", "initial"]);
+            fs::write(root.join("notes.txt"), "staged\n").expect("stage edit");
+            git(&root, &["add", "."]);
+            fs::write(root.join("notes.txt"), "working\n").expect("working edit");
+            fs::write(root.join("untracked.txt"), "draft\n").expect("untracked");
+            let head_before = git(&root, &["rev-parse", "HEAD"]);
+            let index_before = fs::read(root.join(".git/index")).expect("index bytes");
+
+            let listener = TcpListener::bind("127.0.0.1:0").await.expect("gateway");
+            let ctx = support::context(
+                dir.path(),
+                listener.local_addr().expect("addr"),
+                "local-fixture-only",
+            );
+            let conv = ctx
+                .create_conversation(
+                    Some("L1 checkpoint".into()),
+                    Some(DEFAULT_MODEL_ID.into()),
+                    None,
+                )
+                .expect("conversation");
+            ctx.bind_workspace(&conv.id, Some(root.to_str().expect("path")))
+                .expect("bind");
+            let store = Arc::clone(&ctx.store);
+            let conv_id = conv.id.clone();
+            let gateway = tokio::spawn(async move {
+                let (socket, _) = responses::accept(&listener).await;
+                let checkpoints = store.list_git_checkpoints(&conv_id).expect("checkpoints");
+                assert_eq!(
+                    checkpoints.len(),
+                    1,
+                    "checkpoint completed when the full model request is received"
+                );
+                let snapshot = &checkpoints[0].snapshot_ref;
+                assert_eq!(
+                    git(&root, &["show", &format!("{snapshot}:notes.txt")]),
+                    "working"
+                );
+                assert_eq!(
+                    git(&root, &["show", &format!("{snapshot}:untracked.txt")]),
+                    "draft"
+                );
+                assert_eq!(git(&root, &["rev-parse", "HEAD"]), head_before);
+                assert_eq!(
+                    fs::read(root.join(".git/index")).expect("index"),
+                    index_before
+                );
+                let trace = store
+                    .list_run_trace(None, Some(&conv_id), 200)
+                    .expect("trace");
+                let timing = trace
+                    .iter()
+                    .find(|e| e.event == "latency_breakdown")
+                    .expect("timing");
+                let value = |key: &str| -> f64 {
+                    timing
+                        .summary
+                        .split_whitespace()
+                        .find_map(|part| part.strip_prefix(key))
+                        .unwrap_or_else(|| panic!("missing {key} in {}", timing.summary))
+                        .parse()
+                        .expect("measured milliseconds")
+                };
+                let checkpoint_ms = value("checkpoint_ms=");
+                assert!(
+                    checkpoint_ms > 0.0,
+                    "real checkpoint must have measured duration"
+                );
+                assert!(value("pre_request_total_ms=") >= checkpoint_ms);
+                let done = responses::completed("resp_done", responses::message("Done."));
+                responses::reply(socket, "200 OK", "text/event-stream", &done).await;
+            });
+            turn(&ctx, &conv.id, "Read this workspace").await;
+            gateway
+                .await
+                .expect("gateway observes completed checkpoint");
+        });
+}
+
 #[test]
 fn plain_folder_reports_missing_turn_checkpoints_until_git_is_initialized() {
     tokio::runtime::Builder::new_current_thread()
