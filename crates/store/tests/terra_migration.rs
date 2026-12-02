@@ -1,7 +1,7 @@
 #[path = "support/historical_db.rs"]
 mod historical_db;
 
-use kernel::{GatewayTransport, ReasoningEffort, DEFAULT_GATEWAY_URL, DEFAULT_MODEL_ID};
+use kernel::{GatewayTransport, PermissionMode, ReasoningEffort, DEFAULT_GATEWAY_URL, DEFAULT_MODEL_ID};
 use rusqlite::Connection;
 use store::{SecretBackendMode, SqliteStore};
 
@@ -105,4 +105,35 @@ fn real_v19_database_migrates_and_preserves_historical_model_usage_and_shared_se
         )
         .expect("old index metadata");
     assert_eq!(legacy_model, "old-vector-model");
+}
+
+#[test]
+fn legacy_permission_mode_spellings_read_through_the_kernel_alias_table() {
+    let dir = tempfile::tempdir().expect("temporary app");
+    let db = dir.path().join("state.sqlite3");
+    let app = SqliteStore::open_with_secret_mode(&db, SecretBackendMode::File).expect("app");
+    let cases = [
+        ("PLAN", PermissionMode::Plan),
+        (" AutoEdit ", PermissionMode::Collaborate),
+        ("auto_edit", PermissionMode::Collaborate),
+        ("supervised", PermissionMode::Collaborate),
+        ("Auto", PermissionMode::Yolo),
+        ("", PermissionMode::Collaborate),
+        ("bogus", PermissionMode::Collaborate),
+    ];
+    let raw = Connection::open(&db).expect("raw sqlite");
+    for (spelling, expected) in cases {
+        let conv = app.create_conversation(None, None, None).expect("conversation");
+        raw.execute("UPDATE conversations SET permission_mode=?1 WHERE id=?2", (spelling, &conv.id))
+            .expect("legacy row");
+        assert_eq!(app.get_conversation(&conv.id).expect("read").permission_mode, expected, "{spelling:?}");
+    }
+    raw.execute("UPDATE global_config SET default_permission_mode='auto'", []).expect("legacy config");
+    let cfg = app.get_config().expect("config");
+    assert_eq!(cfg.default_permission_mode, PermissionMode::Yolo);
+    app.save_config(&cfg).expect("save config");
+    let stored: String = raw
+        .query_row("SELECT default_permission_mode FROM global_config", [], |r| r.get(0))
+        .expect("stored mode");
+    assert_eq!(stored, "yolo");
 }

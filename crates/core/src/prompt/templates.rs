@@ -43,15 +43,6 @@ Phase 3 — Structured Plan & Exit Gate:
 const THINKING_ENABLED_LINE: &str = "Chain-of-Thought Protocol: Deep thinking is ENABLED. Wrap your internal step-by-step reasoning inside `<think>...</think>` tags before writing the final answer. Keep the user-facing answer outside `<think>`.";
 const THINKING_DISABLED_LINE: &str = "Chain-of-Thought Protocol: Deep thinking is disabled. Respond directly and concisely without emitting `<think>...</think>` blocks unless explicitly required by the model.";
 
-/// Maps `PermissionMode` to the canonical M8 mode name (`plan | collaborate | yolo`).
-pub fn permission_mode_prompt_label(mode: PermissionMode) -> &'static str {
-    match mode {
-        PermissionMode::Plan => "plan",
-        PermissionMode::Collaborate => "collaborate",
-        PermissionMode::Yolo => "yolo",
-    }
-}
-
 /// Sanitizes metadata for single-line `<runtime_info>` and workspace headers:
 /// strips `<` / `>` (preventing forged closing tags) and collapses newlines, Unicode line
 /// separators, and control characters into single ASCII spaces.
@@ -111,7 +102,7 @@ pub fn render_layer1_protocol(
     };
     let mut rendered = L1_PROTOCOL_TEMPLATE
         .trim_end()
-        .replace("{{MODE}}", permission_mode_prompt_label(mode))
+        .replace("{{MODE}}", mode.as_str())
         .replace("{{RUNTIME_INFO}}", &runtime_value)
         .replace("{{THINKING_PROTOCOL}}", thinking_line);
     if mode == PermissionMode::Plan {

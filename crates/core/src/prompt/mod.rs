@@ -20,7 +20,7 @@ pub use project_context::{
     DEFAULT_MAX_CONTEXT_CHANGED_FILES, DEFAULT_MAX_PROJECT_DOC_CHARS, PROJECT_CONTEXT_TAG,
 };
 pub use templates::{
-    escape_untrusted_boundary, format_runtime_info, permission_mode_prompt_label,
+    escape_untrusted_boundary, format_runtime_info,
     render_layer1_protocol, sanitize_single_line_metadata, wrap_untrusted_block,
     L1_PROTOCOL_TEMPLATE, L1_PROTOCOL_VERSION, PLAN_MODE_PROTOCOL_APPENDIX,
 };

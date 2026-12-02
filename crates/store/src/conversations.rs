@@ -5,7 +5,7 @@ use uuid::Uuid;
 use kernel::{AppError, AppResult, BrowserControlState, Conversation, ReasoningEffort};
 use crate::palaces_permissions::parse_control_state;
 use crate::sqlite::SqliteStore;
-use crate::workspace::{parse_permission_mode, permission_mode_str};
+use crate::workspace::parse_permission_mode;
 use crate::json_column::decode_or;
 use crate::DbResultExt;
 
@@ -364,7 +364,7 @@ pub(crate) fn insert_conversation(tx: &Transaction<'_>, conversation: &Conversat
             "idle",
             conversation.browser_space_id,
             "[]",
-            permission_mode_str(conversation.permission_mode),
+            conversation.permission_mode.as_str(),
             conversation.reasoning_effort.as_str(),
             conversation.workspace_root,
             conversation.worktree_path,

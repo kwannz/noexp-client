@@ -48,8 +48,27 @@ pub struct MessageNode {
     pub attachments: Vec<Attachment>, pub token_usage: Option<TokenUsage>, pub created_at: String,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
-pub enum PermissionMode { Plan, #[default] #[serde(alias = "supervised", alias = "auto_edit")] Collaborate, #[serde(alias = "auto")] Yolo }
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, TS)] #[ts(rename_all = "snake_case")]
+pub enum PermissionMode { Plan, #[default] Collaborate, Yolo }
+impl PermissionMode {
+    pub fn as_str(self) -> &'static str { match self { Self::Plan => "plan", Self::Collaborate => "collaborate", Self::Yolo => "yolo" } }
+    /// The single spelling table (serde, SQLite rows, SKILL.md): canonical names plus legacy 4-tier aliases.
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "plan" => Some(Self::Plan),
+            "collaborate" | "supervised" | "auto_edit" | "autoedit" => Some(Self::Collaborate),
+            "yolo" | "auto" => Some(Self::Yolo),
+            _ => None,
+        }
+    }
+}
+impl Serialize for PermissionMode { fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> { s.serialize_str(self.as_str()) } }
+impl<'de> Deserialize<'de> for PermissionMode {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let raw = String::deserialize(d)?;
+        Self::parse(&raw).ok_or_else(|| serde::de::Error::unknown_variant(&raw, &["plan", "collaborate", "yolo"]))
+    }
+}
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
 pub enum ReasoningEffort {
     #[default]

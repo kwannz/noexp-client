@@ -153,16 +153,13 @@ fn parse_yaml_inline_list(raw: &str) -> Vec<String> {
 }
 
 fn parse_mode_scalar(raw: &str) -> AppResult<PermissionMode> {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "plan" => Ok(PermissionMode::Plan),
-        "collaborate" | "supervised" | "auto_edit" => Ok(PermissionMode::Collaborate),
-        "yolo" | "auto" => Ok(PermissionMode::Yolo),
-        other => Err(AppError::coded(
+    PermissionMode::parse(raw).ok_or_else(|| {
+        AppError::coded(
             "PRM-022",
             ErrorClass::UserFixable,
-            format!("Invalid default_mode '{other}' in SKILL.md frontmatter"),
-        )),
-    }
+            format!("Invalid default_mode '{}' in SKILL.md frontmatter", raw.trim()),
+        )
+    })
 }
 
 /// Parses a unified `SKILL.md` document (YAML frontmatter + markdown body).
@@ -801,5 +798,26 @@ mod tests {
         assert!(ws_idx.contains("Workspace linter"));
         assert!(!ws_idx.contains("WORKSPACE_BODY_SECRET"));
         assert!(!ws_idx.contains("USER_BODY_SECRET"));
+    }
+
+    #[test]
+    fn default_mode_accepts_every_kernel_alias_and_rejects_unknown_with_prm_022() {
+        let doc = |mode: &str| {
+            parse_skill_md(
+                &format!("---\nname: r\ndescription: d\ndefault_mode: {mode}\n---\nbody\n"),
+                SkillSource::User,
+                None,
+            )
+        };
+        for (spelling, expected) in [
+            ("plan", PermissionMode::Plan),
+            ("Supervised", PermissionMode::Collaborate),
+            ("autoedit", PermissionMode::Collaborate),
+            ("\"auto\"", PermissionMode::Yolo),
+        ] {
+            assert_eq!(doc(spelling).expect(spelling).default_mode, Some(expected), "{spelling}");
+        }
+        let err = doc("bogus").expect_err("unknown mode");
+        assert_eq!(err.code(), "PRM-022");
     }
 }

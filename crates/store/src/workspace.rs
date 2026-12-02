@@ -9,28 +9,15 @@ use crate::sqlite::SqliteStore;
 use crate::DbResultExt;
 use kernel::{AppError, AppResult, Conversation, GitCheckpoint, PermissionMode, TerminalExecResult, WorkspaceProvisionStep};
 
-pub(crate) fn permission_mode_str(mode: PermissionMode) -> &'static str {
-    match mode {
-        PermissionMode::Plan => "plan",
-        PermissionMode::Collaborate => "collaborate",
-        PermissionMode::Yolo => "yolo",
-    }
-}
-
 pub(crate) fn parse_permission_mode(raw: &str) -> PermissionMode {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "plan" => PermissionMode::Plan,
-        "yolo" | "auto" => PermissionMode::Yolo,
-        "collaborate" | "supervised" | "auto_edit" | "autoedit" | "" => PermissionMode::Collaborate,
-        other => {
-            tracing::warn!(
-                code = "STO-040",
-                raw_mode = other,
-                "Unknown persisted permission_mode; defaulting to Collaborate"
-            );
-            PermissionMode::Collaborate
-        }
-    }
+    PermissionMode::parse(raw).unwrap_or_else(|| {
+        tracing::warn!(
+            code = "STO-040",
+            raw_mode = raw,
+            "Unknown persisted permission_mode; defaulting to Collaborate"
+        );
+        PermissionMode::Collaborate
+    })
 }
 
 fn record_workspace_visit(tx: &Transaction<'_>, path: &str) -> AppResult<()> {
@@ -282,7 +269,7 @@ impl SqliteStore {
         let affected = conn
             .execute(
                 "UPDATE conversations SET permission_mode = ?1, updated_at = ?2 WHERE id = ?3",
-                params![permission_mode_str(mode), now, conversation_id],
+                params![mode.as_str(), now, conversation_id],
             )
             .db()?;
         drop(conn);

@@ -1,4 +1,21 @@
-use kernel::{AppError, AppErrorPayload, ErrorClass, Secret};
+use kernel::{AppError, AppErrorPayload, ErrorClass, PermissionMode, Secret};
+
+#[test]
+fn permission_mode_serde_and_parse_share_one_spelling_table() {
+    for mode in [PermissionMode::Plan, PermissionMode::Collaborate, PermissionMode::Yolo] {
+        let json = serde_json::to_string(&mode).expect("serialize");
+        assert_eq!(json, format!("\"{}\"", mode.as_str()));
+        assert_eq!(serde_json::from_str::<PermissionMode>(&json).expect("round trip"), mode);
+        assert_eq!(PermissionMode::parse(mode.as_str()), Some(mode));
+    }
+    for spelling in ["plan", "Collaborate", "supervised", "auto_edit", "autoedit", " YOLO ", "auto", "", "bogus"] {
+        let via_serde = serde_json::from_value::<PermissionMode>(serde_json::Value::from(spelling)).ok();
+        assert_eq!(via_serde, PermissionMode::parse(spelling), "{spelling:?}");
+    }
+    assert_eq!(PermissionMode::parse(" AutoEdit "), Some(PermissionMode::Collaborate));
+    assert_eq!(PermissionMode::parse("auto"), Some(PermissionMode::Yolo));
+    assert_eq!(PermissionMode::parse(""), None);
+}
 
 #[test]
 fn app_error_serializes_with_7_1_fields_and_legacy_message() {

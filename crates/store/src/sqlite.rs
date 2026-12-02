@@ -405,7 +405,7 @@ impl SqliteStore {
 
         let allow_json = serde_json::to_string(&config.command_allow_prefixes)?;
         let deny_json = serde_json::to_string(&config.command_deny_prefixes)?;
-        let perm_str = crate::workspace::permission_mode_str(config.default_permission_mode);
+        let perm_str = config.default_permission_mode.as_str();
         let strict_i = if config.strict_grounding { 1 } else { 0 };
         let gateway_transport=match config.gateway_transport {
             kernel::GatewayTransport::Websocket=>"websocket", kernel::GatewayTransport::Http=>"http",
