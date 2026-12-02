@@ -2,7 +2,9 @@
 //! `cargo test -p store --features kernel/gray-gateway`; the official build runs it too.
 use kernel::{DEFAULT_GATEWAY_URL, GATEWAY_IS_GRAY};
 use rusqlite::Connection;
-use store::{SecretBackendMode, SqliteStore};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use store::{KeyringProvider, KeyringSecretStore, SecretBackendMode, SqliteStore};
 
 /// The URL a build that is *not* this one wrote into `global_config.gateway_base_url`.
 fn other_build_gateway_url() -> &'static str {
@@ -95,38 +97,82 @@ fn gray_and_official_builds_keep_separate_default_data_directories_and_locks() {
     );
 }
 
+/// The single keychain entry, held in memory: tests never reach the user's real keychain.
+#[derive(Default)]
+struct Keychain {
+    entries: Mutex<HashMap<(String, String), String>>,
+}
+
+impl KeyringProvider for Keychain {
+    fn get_password(&self, service: &str, account: &str) -> Result<Option<String>, String> {
+        let key = (service.to_string(), account.to_string());
+        Ok(self.entries.lock().unwrap().get(&key).cloned())
+    }
+
+    fn set_password(&self, service: &str, account: &str, secret: &str) -> Result<(), String> {
+        let key = (service.to_string(), account.to_string());
+        self.entries.lock().unwrap().insert(key, secret.to_string());
+        Ok(())
+    }
+
+    fn delete_password(&self, service: &str, account: &str) -> Result<(), String> {
+        let key = (service.to_string(), account.to_string());
+        self.entries.lock().unwrap().remove(&key);
+        Ok(())
+    }
+}
+
 #[test]
-fn gray_build_never_uses_the_shared_keychain_entry_for_its_gateway_key() {
-    // `TestBlockedOsKeychain` is the keychain mode with a provider that panics (STO-016) the moment
-    // it is reached, so this exercises the real keychain routing without touching the user's keychain.
+fn both_builds_keep_their_key_in_their_own_slot_of_the_single_keychain_entry() {
+    let other_origin = other_build_gateway_url().trim_end_matches("/v1");
+    let keychain = Arc::new(Keychain::default());
+    keychain
+        .set_password(
+            "ai.noexp.workspace",
+            "gateway_api_key",
+            &serde_json::json!({"v": 1, "gateways": {other_origin: {"api_key": "sk-other-build"}}})
+                .to_string(),
+        )
+        .unwrap();
     let dir = tempfile::tempdir().expect("temporary data directory");
     let db = dir.path().join("state.sqlite3");
-    let attempt = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let app = SqliteStore::open_with_secret_mode(&db, SecretBackendMode::TestBlockedOsKeychain)
-            .expect("open");
-        let cfg = app.get_config().expect("config");
-        app.save_config(&kernel::GlobalConfig {
-            api_key: "sk-gray-only".into(),
+    let secrets = Arc::new(KeyringSecretStore::with_provider(
+        "ai.noexp.workspace",
+        "gateway_api_key",
+        dir.path().join(".noexp_secret"),
+        Arc::clone(&keychain) as Arc<dyn KeyringProvider>,
+    ));
+    let app = SqliteStore::open_with_secret_backend(&db, secrets).expect("open");
+    let cfg = app.get_config().expect("config");
+    assert!(
+        !cfg.has_api_key,
+        "the other build's key is never this build's"
+    );
+
+    let saved = app
+        .save_config(&kernel::GlobalConfig {
+            api_key: "sk-this-build".into(),
             ..cfg
         })
-        .expect("save key")
-    }));
-    if GATEWAY_IS_GRAY {
-        // The single keychain entry holds the official gateway's key until per-gateway slots
-        // exist, so the gray key stays in this build's own data directory and Settings says so.
-        let saved = attempt.expect("gray build stores its key without reaching the keychain");
-        assert!(saved.has_api_key);
-        assert!(
-            saved.keychain_degraded,
-            "the file fallback is reported to the user"
-        );
-        let file =
-            std::fs::read_to_string(dir.path().join(".noexp_secret")).expect("0600 key file");
-        assert!(file.contains("sk-gray-only"));
-    } else {
-        assert!(
-            attempt.is_err(),
-            "the official build still routes its key to the keychain entry"
-        );
-    }
+        .expect("save key");
+    assert!(saved.has_api_key);
+    assert!(
+        !saved.keychain_degraded,
+        "a working keychain is not degraded"
+    );
+    assert!(
+        !dir.path().join(".noexp_secret").exists(),
+        "no secret file while the keychain works"
+    );
+    let entries = keychain.entries.lock().unwrap().clone();
+    assert_eq!(entries.len(), 1, "one keychain entry for both builds");
+    let document: serde_json::Value =
+        serde_json::from_str(entries.values().next().unwrap()).unwrap();
+    assert_eq!(
+        document,
+        serde_json::json!({"v": 1, "gateways": {
+            other_origin: {"api_key": "sk-other-build"},
+            kernel::GATEWAY_ORIGIN: {"api_key": "sk-this-build"},
+        }})
+    );
 }

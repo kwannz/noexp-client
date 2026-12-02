@@ -112,6 +112,8 @@ impl HealthProbe for KeychainHealthProbe {
                         "STO-013" => "STO-013",
                         "STO-014" => "STO-014",
                         "STO-017" => "STO-017",
+                        "STO-025" => "STO-025",
+                        "STO-026" => "STO-026",
                         other => {
                             tracing::warn!(
                                 code = "STO-020",

@@ -17,6 +17,7 @@ mod palaces_permissions;
 mod plugins_rules_roles;
 pub mod run_trace;
 mod schedules;
+mod secret_document;
 pub mod secrets;
 mod skills;
 pub mod sqlite;

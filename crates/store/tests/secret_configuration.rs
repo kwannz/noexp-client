@@ -36,21 +36,10 @@ fn file_configuration_persists_credentials_outside_sqlite() {
 fn test_configuration_panics_before_every_os_keychain_operation() {
     for operation in ["os-read", "os-write", "os-delete"] {
         let output = run_child(operation, "os");
-        let reached = String::from_utf8_lossy(&output.stderr).contains(
-            "STO-016 run=none conversation=none: test configuration reached the OS keychain",
-        );
-        if kernel::GATEWAY_IS_GRAY {
-            // ADR-016: until per-gateway slots exist a gray build never opens the shared keychain
-            // entry; the operation runs on the 0600 file in the (temporary) data directory.
-            assert!(
-                output.status.success() && !reached,
-                "{operation}: {}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-        } else {
-            assert!(!output.status.success(), "{operation} must panic");
-            assert!(reached);
-        }
+        assert!(!output.status.success(), "{operation} must panic");
+        assert!(String::from_utf8_lossy(&output.stderr).contains(
+            "STO-016 run=none conversation=none: test configuration reached the OS keychain"
+        ));
     }
 }
 
@@ -115,7 +104,12 @@ fn keyring_secret_store_caches_single_read_and_updates_on_write_and_delete() {
     let dir = tempfile::tempdir().unwrap();
     let provider = Arc::new(CountingKeyring::default());
     provider
-        .set_password("ai.noexp.workspace", "gateway_api_key", "sk-cached-1111")
+        .set_password(
+            "ai.noexp.workspace",
+            "gateway_api_key",
+            &serde_json::json!({"v": 1, "gateways": {kernel::GATEWAY_ORIGIN: {"api_key": "sk-cached-1111"}}})
+                .to_string(),
+        )
         .unwrap();
     let backend = KeyringSecretStore::with_provider(
         "ai.noexp.workspace",

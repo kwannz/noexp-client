@@ -453,7 +453,7 @@ SIDE-01 的旧分叉入口复制祖先链和整份滚动摘要后跳转主聊天
 - GW-01 的“唯一模型网关”改为“每个构建只有一个模型网关，在编译时选定”。
   - 官方构建：`https://ai.noexp.net`（模型路径 `https://ai.noexp.net/v1`，WS 为 `wss://ai.noexp.net/v1/responses`）。
   - 灰度构建：`https://pro.noexp.net`，路径同样派生。
-  - 唯一来源是 kernel 的 `gateway_origin!()`（本次派生 `DEFAULT_GATEWAY_URL`、`GATEWAY_IS_GRAY`；裸源常量 `GATEWAY_ORIGIN` 随它的第一个产品调用方加入），由 cargo 特性 `gray-gateway` 选择，只能经 app/desktop/server 的 `gray` 透传特性开启。之后的 `/api/v1/client/*`、OAuth 发现与充值页都从它派生。
+  - 唯一来源是 kernel 的 `gateway_origin!()`（派生 `DEFAULT_GATEWAY_URL`、`GATEWAY_IS_GRAY`，以及钥匙串分槽用的裸源常量 `GATEWAY_ORIGIN`），由 cargo 特性 `gray-gateway` 选择，只能经 app/desktop/server 的 `gray` 透传特性开启。之后的 `/api/v1/client/*`、OAuth 发现与充值页都从它派生。
 - 没有运行时切换。`load_config_row` 总是返回本构建的网关，不信任数据库列；配置里的 `gatewayGray` 只读，由构建决定。前端不再有自己的网关常量，界面显示配置返回的地址。
 - 灰度构建在顶栏和设置的网关卡片显示“灰度版”标识（文字加 aria-label，三种语言）。
 - 灰度版与正式版本地数据分开：应用标识随构建变化（`kernel::APP_IDENTIFIER`，正式 `ai.noexp.workspace`，灰度 `ai.noexp.workspace.gray`），由它决定默认数据目录和实例锁；终端沙箱拒读两种构建的数据目录（`kernel::BUILD_APP_IDENTIFIERS`），任一构建的智能体都读不到另一构建的数据库和记忆宫殿密钥；灰度桌面包用 `crates/desktop/tauri.gray.conf.json` 设置同一标识，桌面启动时核对包标识与编译标识一致，不一致即拒绝启动。两种构建可以同时运行。
@@ -462,7 +462,7 @@ SIDE-01 的旧分叉入口复制祖先链和整份滚动摘要后跳转主聊天
 - 构建命令：`pnpm tauri:build:gray`、`pnpm server:build:gray`（灰度 server 产物放在 cargo 目标目录的 `gray/` 子目录，不覆盖官方产物）。
 
 保留不变：
-- 系统钥匙串只有一个条目 `ai.noexp.workspace` / `gateway_api_key`，不按构建新建条目。按网关源分槽的结构化文档由 STO-DOC-01 实现；在它合入之前，这个条目里只有官方网关的 Key，灰度构建既不读也不写它，而是把自己的 Key 存在自己数据目录里的 0600 文件中，设置里按现有的 `keychainDegraded` 提示告知用户，并记 STO-010 日志。
+- 系统钥匙串只有一个条目 `ai.noexp.workspace` / `gateway_api_key`，不按构建新建条目。条目的值是按网关源分槽的文档 `{"v":1,"gateways":{"<源>":{"api_key":…}}}`（`crates/store/src/secret_document.rs`），每个构建只读写键名等于 `kernel::GATEWAY_ORIGIN` 的槽，官方 Key 不会发到灰度网关，反之亦然；保存、删除只改本构建的槽，其他槽和不认识的字段原样保留。分槽前存的原始 Key 只可能是官方的（GW-01），首次读取时放进官方槽并写回一次；写回失败时原值不动、本次用读到的值、设置显示 `keychainDegraded`。钥匙串可用时不写任何密钥文件；只在钥匙串不可用时用该条目自身的 0600 降级文件（AGENTS 允许的那一个），文件里存同样的文档；钥匙串恢复后按槽并入条目再删文件：文件里本构建的槽以文件为准，其他槽只补条目里没有的。版本号高于 1 的文档报 STO-025、无法解析的报 STO-026，都不覆盖。
 - 带凭据的请求不跟随重定向。
 - 配置字段不变：Key、传输方式、默认模型、默认推理强度。
 

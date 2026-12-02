@@ -150,9 +150,11 @@ fn creating_a_qdrant_palace_writes_a_0600_key_file_and_nothing_into_the_single_s
         "the keychain holds exactly one entry: {:?}",
         entries.keys()
     );
+    let document: serde_json::Value =
+        serde_json::from_str(entries.values().next().expect("the entry")).expect("slot document");
     assert_eq!(
-        entries.values().next().map(String::as_str),
-        Some(GATEWAY_KEY)
+        document,
+        serde_json::json!({"v": 1, "gateways": {kernel::GATEWAY_ORIGIN: {"api_key": GATEWAY_KEY}}})
     );
 
     // No other file in the data directory (SQLite, WAL, shared fallback, palace DBs) holds the key.

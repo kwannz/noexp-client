@@ -8,10 +8,15 @@ pub const DEFAULT_MODEL_ID: &str = "gpt-6.1-terra";
 /// The one NOEXP gateway origin of this build, fixed at compile time (GW-01, ADR-016): the
 /// official build talks only to ai.noexp.net, a build with the `gray-gateway` feature only to the
 /// gray gateway pro.noexp.net. There is no runtime switch; every gateway URL derives from here.
+macro_rules! official_gateway_origin {
+    () => {
+        "https://ai.noexp.net"
+    };
+}
 #[cfg(not(feature = "gray-gateway"))]
 macro_rules! gateway_origin {
     () => {
-        "https://ai.noexp.net"
+        official_gateway_origin!()
     };
 }
 #[cfg(feature = "gray-gateway")]
@@ -21,6 +26,10 @@ macro_rules! gateway_origin {
     };
 }
 pub const DEFAULT_GATEWAY_URL: &str = concat!(gateway_origin!(), "/v1");
+/// This build's gateway origin; names its slot in the single keychain entry (ADR-016).
+pub const GATEWAY_ORIGIN: &str = gateway_origin!();
+/// The official build's origin. A key stored before per-gateway slots existed belongs to it.
+pub const OFFICIAL_GATEWAY_ORIGIN: &str = official_gateway_origin!();
 pub const GATEWAY_IS_GRAY: bool = cfg!(feature = "gray-gateway");
 /// Application identifier naming this build's data directory and instance lock. Gray builds keep
 /// their own local data so they never share a database with the official build (ADR-016); the

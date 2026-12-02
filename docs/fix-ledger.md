@@ -722,7 +722,7 @@ AGENTS.md 要求整个应用在系统钥匙串里只占一个条目、存全部�
 
 原因：用户决定做灰度环境（网关 `pro.noexp.net`），并要求灰度版与正式版本地数据分开、正式发布永远是官方网关。原先网关地址写死在 kernel 常量，存储层把数据库列当作网关地址并与常量比对，前端另有一份 `NOEXP_GATEWAY_URL` 副本，应用标识 `ai.noexp.workspace` 写死在 store 与终端沙箱里。
 
-修法：kernel 的 `gateway_origin!()` 由 cargo 特性 `gray-gateway` 选择，派生 `DEFAULT_GATEWAY_URL`、`GATEWAY_IS_GRAY` 和 `APP_IDENTIFIER`（裸源常量 `GATEWAY_ORIGIN` 与授权主机表此时还没有产品调用方，按“不为将来写代码”留给 EXT-OPEN-01/ACCT-SIGNIN-01）；app/desktop/server 用 `gray` 特性透传。`load_config_row` 返回本构建的网关和只读的 `gatewayGray`，不再读数据库列；删除前端的网关常量，顶栏与设置显示配置返回的地址，灰度构建显示三语“灰度版”标识。默认数据目录和实例锁随 `APP_IDENTIFIER` 变化，终端沙箱拒读两种构建的数据目录；灰度桌面包覆盖配置 `tauri.gray.conf.json` 用 `ai.noexp.workspace.gray` 标识并关闭更新，桌面启动核对包标识与编译标识。钥匙串仍只用 `ai.noexp.workspace` 一个条目；分槽前灰度构建不读写它，Key 存在自己数据目录的 0600 文件里。正式发布的保证：`pnpm check` 规则 18（`scripts/check-gray.mjs`）、release.yml 不带特性、`scripts/smoke-server.mjs` 对 release 二进制断言官方网关。
+修法：kernel 的 `gateway_origin!()` 由 cargo 特性 `gray-gateway` 选择，派生 `DEFAULT_GATEWAY_URL`、`GATEWAY_IS_GRAY` 和 `APP_IDENTIFIER`（裸源常量 `GATEWAY_ORIGIN` 随评审修正二的钥匙串分槽加入；授权主机表此时还没有产品调用方，按“不为将来写代码”留给 EXT-OPEN-01/ACCT-SIGNIN-01）；app/desktop/server 用 `gray` 特性透传。`load_config_row` 返回本构建的网关和只读的 `gatewayGray`，不再读数据库列；删除前端的网关常量，顶栏与设置显示配置返回的地址，灰度构建显示三语“灰度版”标识。默认数据目录和实例锁随 `APP_IDENTIFIER` 变化，终端沙箱拒读两种构建的数据目录；灰度桌面包覆盖配置 `tauri.gray.conf.json` 用 `ai.noexp.workspace.gray` 标识并关闭更新，桌面启动核对包标识与编译标识。钥匙串仍只用 `ai.noexp.workspace` 一个条目，按网关源分槽（见下方评审修正二）。正式发布的保证：`pnpm check` 规则 18（`scripts/check-gray.mjs`）、release.yml 不带特性、`scripts/smoke-server.mjs` 对 release 二进制断言官方网关。
 
 先失败的测试：`crates/store/tests/gray_gateway.rs`（`cargo test -p store --features kernel/gray-gateway`）在只改 kernel 时失败：官方构建写入的行读出 `https://ai.noexp.net/v1` 而不是 `https://pro.noexp.net/v1`，默认数据目录仍为 `ai.noexp.workspace`；`tests/gray-badge.test.mjs` 在改顶栏前失败（灰度 server 的配置下没有标识）。另加 `crates/net/tests/gray_origin.rs`（模型客户端只接受本构建网关）、`tests/check-gray.test.mjs`（三种灰度泄漏夹具都被规则 18 拒绝，真实仓库通过）；`scripts/test-rust.mjs` 增加一轮 `cargo test -p store -p net --features kernel/gray-gateway`。SRV-ISO-01 已在 main 由 LEGACY-DEL-01a 解决，本项不涉及。灰度网关真机验收未测：pro.noexp.net 尚未部署，且没有网关测试账户。
 
@@ -737,6 +737,12 @@ AGENTS.md 要求整个应用在系统钥匙串里只占一个条目、存全部�
 - 分槽（STO-DOC-01）前两种构建共用钥匙串里同一个 Key：灰度版会把官方 Key 发给 pro.noexp.net，灰度版保存 Key 又会覆盖官方 Key。`KeyringSecretStore::for_db_path_with_mode` 在灰度构建中不走钥匙串，改用本构建数据目录里的 0600 文件，`keychainDegraded` 告知用户并记 STO-010。先失败：`gray_gateway.rs` 的 `gray_build_never_uses_the_shared_keychain_entry_for_its_gateway_key` 在灰度构建下撞上 TestBlockedOsKeychain 的 STO-016。
 - 配置了签名环境时 `pnpm tauri:build:gray` 仍产出用官方更新密钥签名的更新包。`clientArgs` 移到 `clients/build-args.mjs`，识别灰度构建时不加签名覆盖并以关闭更新包的覆盖收尾；`stage-release.mjs` 拒绝灰度产品名的安装包。先失败：`tests/update-release.test.mjs` 两项（旧 `stage-release.mjs` 会暂存灰度包）。
 - 发布保证只覆盖 server。`scripts/smoke-client.mjs` 读取打包桌面新建配置里的网关并断言官方；规则 18 另查 release.yml 运行的 package.json 脚本、`--all-features` 和 `.cargo/config.toml`。先失败：`tests/check-gray.test.mjs` 新增三项在旧规则下失败；smoke-client 对灰度桌面二进制失败于 `https://pro.noexp.net/v1`，对官方桌面二进制通过。
+
+#### 2026-12-02 评审修正（二）：钥匙串条目按网关源分槽
+
+评审确认：上面第二项的做法让灰度构建在钥匙串可用时也把 Key 写进 0600 文件，违反 AGENTS 的密钥文件规则和用户决定 (a)，并把非钥匙串故障报成 `keychainDegraded`/STO-010；分槽后该文件还会被整条提升进钥匙串，覆盖官方 Key。修法：删除灰度构建绕开钥匙串的分支，单一条目改存按网关源分槽的文档（`crates/store/src/secret_document.rs`，键为 kernel 新增的 `GATEWAY_ORIGIN`；`OFFICIAL_GATEWAY_ORIGIN` 标明分槽前原始值的归属，两者都由 `gateway_origin!()` 这一处派生）。`KeyringSecretStore` 只读写本构建的槽：钥匙串里的原始值放进官方槽并写回；降级文件（含灰度构建此前写在自己数据目录里的原始 Key）在钥匙串可用时按槽并入、再删除，本构建的槽以文件为准，其他槽只补缺；钥匙串写失败时把整份文档写进 0600 降级文件；删除只清本构建的槽，文档为空才删条目。STO-025（新版本文档）与 STO-026（无法解析）不覆盖原值，接入自检映射与 `check-error-codes.mjs` 共享码表。宫殿密钥文件（ADR-017）仍按原值存取，不做格式识别。
+
+先失败：`gray_gateway.rs` 的 `both_builds_keep_their_key_in_their_own_slot_of_the_single_keychain_entry` 在旧实现下官方、灰度两种构建都失败（另一构建槽里的文档被当成本构建的 Key）。`secrets_tests.rs` 新增 7 项、`secret_document_tests.rs` 5 项，覆盖分槽、原始值迁移与写回失败、降级文件并入、钥匙串写失败、STO-025/026 不覆盖、文件模式与宫殿原值。`secret_configuration.rs` 恢复为两种构建在测试配置下都撞上 STO-016；`palace_key_file.rs` 断言条目里是分槽文档。`cargo test -p store` 与加 `--features kernel/gray-gateway` 一轮全部通过，`cargo test -p app --test palace_key_file --test diagnose_keychain_truth` 两种构建通过。未测：真机钥匙串上灰度与官方构建并存（pro.noexp.net 未部署、缺网关测试账户）。已知限制：本次之前的官方构建会把分槽文档当作原始 Key 读出，两种构建并存时须都用本次之后的版本。
 
 <a id="lint-fmt-01"></a>
 

@@ -1,0 +1,200 @@
+//! The value of the single keychain entry (`ai.noexp.workspace` / `gateway_api_key`) and of its
+//! own `0600` fallback file: one document with a slot per gateway origin (ADR-016).
+//!
+//! ```json
+//! {"v":1,"gateways":{"https://ai.noexp.net":{"api_key":"sk-..."},"https://pro.noexp.net":{...}}}
+//! ```
+//!
+//! A build reads and writes only the slot named by `kernel::GATEWAY_ORIGIN`, so the official
+//! key is never sent to the gray gateway and the reverse. Slots and fields this version does not
+//! know are kept untouched when the document is rewritten.
+use kernel::{AppError, AppResult, ErrorClass};
+use serde_json::{Map, Value};
+
+const VERSION: u64 = 1;
+const VERSION_FIELD: &str = "v";
+const GATEWAYS: &str = "gateways";
+const API_KEY: &str = "api_key";
+
+/// Written by a newer noexp: left as is, never overwritten.
+pub(crate) const NEWER_DOCUMENT_CODE: &str = "STO-025";
+/// Starts like a document but cannot be read as one: left as is, never overwritten.
+pub(crate) const UNREADABLE_DOCUMENT_CODE: &str = "STO-026";
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct GatewayDocument {
+    root: Map<String, Value>,
+}
+
+/// A parsed entry value and whether it was in the pre-slot format and should be written back.
+pub(crate) struct Decoded {
+    pub document: GatewayDocument,
+    pub legacy: bool,
+}
+
+fn unreadable(detail: impl Into<String>) -> AppError {
+    AppError::coded(
+        UNREADABLE_DOCUMENT_CODE,
+        ErrorClass::UserFixable,
+        format!(
+            "The saved NOEXP key entry cannot be read and was left unchanged: {}",
+            detail.into()
+        ),
+    )
+}
+
+impl GatewayDocument {
+    pub fn empty() -> Self {
+        let mut root = Map::new();
+        root.insert(VERSION_FIELD.into(), Value::from(VERSION));
+        root.insert(GATEWAYS.into(), Value::Object(Map::new()));
+        Self { root }
+    }
+
+    /// Parses an entry value. A value that is not a JSON object is a key saved before slots
+    /// existed; it belongs to `legacy_origin` (the official gateway for the keychain entry, this
+    /// build's gateway for its own fallback file, which lives in its own data directory).
+    pub fn parse(raw: &str, legacy_origin: &str) -> AppResult<Decoded> {
+        let trimmed = raw.trim();
+        let mut document = Self::empty();
+        if trimmed.is_empty() {
+            return Ok(Decoded {
+                document,
+                legacy: false,
+            });
+        }
+        if !trimmed.starts_with('{') {
+            document.set_api_key(legacy_origin, Some(trimmed));
+            return Ok(Decoded {
+                document,
+                legacy: true,
+            });
+        }
+        let Value::Object(root) =
+            serde_json::from_str::<Value>(trimmed).map_err(|e| unreadable(e.to_string()))?
+        else {
+            return Err(unreadable("not a JSON object"));
+        };
+        match root.get(VERSION_FIELD).and_then(Value::as_u64) {
+            Some(VERSION) => {}
+            Some(newer) if newer > VERSION => {
+                return Err(AppError::coded(
+                    NEWER_DOCUMENT_CODE,
+                    ErrorClass::UserFixable,
+                    format!(
+                        "The saved NOEXP key entry was written by a newer noexp (format {newer}) and was left unchanged; update noexp"
+                    ),
+                ))
+            }
+            _ => return Err(unreadable("missing or invalid format version")),
+        }
+        let Some(Value::Object(gateways)) = root.get(GATEWAYS) else {
+            return Err(unreadable("missing gateway slots"));
+        };
+        for (origin, slot) in gateways {
+            let Value::Object(fields) = slot else {
+                return Err(unreadable(format!("slot {origin} is not an object")));
+            };
+            if fields.get(API_KEY).is_some_and(|key| !key.is_string()) {
+                return Err(unreadable(format!("slot {origin} has a non-text key")));
+            }
+        }
+        Ok(Decoded {
+            document: Self { root },
+            legacy: false,
+        })
+    }
+
+    fn gateways(&self) -> &Map<String, Value> {
+        match self.root.get(GATEWAYS) {
+            Some(Value::Object(map)) => map,
+            _ => unreachable!("a GatewayDocument always holds a gateways object"),
+        }
+    }
+
+    fn gateways_mut(&mut self) -> &mut Map<String, Value> {
+        match self.root.get_mut(GATEWAYS) {
+            Some(Value::Object(map)) => map,
+            _ => unreachable!("a GatewayDocument always holds a gateways object"),
+        }
+    }
+
+    pub fn api_key(&self, origin: &str) -> Option<String> {
+        self.gateways()
+            .get(origin)
+            .and_then(|slot| slot.get(API_KEY))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|key| !key.is_empty())
+            .map(str::to_string)
+    }
+
+    /// Sets or clears the key in `origin`'s slot; a slot left with no fields is removed.
+    pub fn set_api_key(&mut self, origin: &str, key: Option<&str>) {
+        let gateways = self.gateways_mut();
+        match key.map(str::trim).filter(|k| !k.is_empty()) {
+            Some(key) => {
+                let slot = gateways
+                    .entry(origin.to_string())
+                    .or_insert_with(|| Value::Object(Map::new()));
+                if let Value::Object(fields) = slot {
+                    fields.insert(API_KEY.into(), Value::from(key));
+                }
+            }
+            None => {
+                let now_empty = match gateways.get_mut(origin) {
+                    Some(Value::Object(fields)) => {
+                        fields.remove(API_KEY);
+                        fields.is_empty()
+                    }
+                    _ => false,
+                };
+                if now_empty {
+                    gateways.remove(origin);
+                }
+            }
+        }
+    }
+
+    /// Folds in the fallback file left by a run whose keychain write failed. That file was
+    /// written after the keychain value, so it decides `own_origin`'s slot (including its
+    /// absence); other slots are taken from it only where the keychain has none.
+    pub fn absorb_fallback(&mut self, fallback: &GatewayDocument, own_origin: &str) {
+        let own = fallback.gateways().get(own_origin).cloned();
+        let others: Vec<(String, Value)> = fallback
+            .gateways()
+            .iter()
+            .filter(|(origin, _)| origin.as_str() != own_origin)
+            .map(|(origin, slot)| (origin.clone(), slot.clone()))
+            .collect();
+        let gateways = self.gateways_mut();
+        match own {
+            Some(slot) => {
+                gateways.insert(own_origin.to_string(), slot);
+            }
+            None => {
+                gateways.remove(own_origin);
+            }
+        }
+        for (origin, slot) in others {
+            gateways.entry(origin).or_insert(slot);
+        }
+    }
+
+    /// True when nothing worth keeping is left, so the entry itself can be removed.
+    pub fn is_empty(&self) -> bool {
+        self.gateways().is_empty()
+            && self
+                .root
+                .keys()
+                .all(|k| k == VERSION_FIELD || k == GATEWAYS)
+    }
+
+    pub fn encode(&self) -> String {
+        Value::Object(self.root.clone()).to_string()
+    }
+}
+
+#[cfg(test)]
+#[path = "secret_document_tests.rs"]
+mod tests;
