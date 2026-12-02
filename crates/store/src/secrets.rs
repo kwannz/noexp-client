@@ -5,8 +5,9 @@ use std::sync::{Arc, Mutex};
 use kernel::{AppError, AppResult, ErrorClass, Secret, GATEWAY_ORIGIN, OFFICIAL_GATEWAY_ORIGIN};
 
 use crate::secret_document::{
-    Decoded, GatewayDocument, NEWER_DOCUMENT_CODE, UNREADABLE_DOCUMENT_CODE,
+    Decoded, GatewayDocument, GatewaySignIn, NEWER_DOCUMENT_CODE, UNREADABLE_DOCUMENT_CODE,
 };
+pub use crate::secret_memory::MemorySecretStore;
 
 /// Outcome of the most recent real secret/keychain operation (read, write, or delete).
 /// Reported by `diagnose` without re-reading a config flag or performing an extra keychain read.
@@ -39,6 +40,11 @@ pub trait SecretBackend: Send + Sync {
     fn get_cached_api_key(&self) -> Option<String>;
     fn set_api_key(&self, key: &str) -> AppResult<()>;
     fn delete_api_key(&self) -> AppResult<()>;
+    /// This build's NOEXP account sign-in, kept in the same entry as the key (ACCT-SIGNIN-01).
+    fn get_sign_in(&self) -> AppResult<Option<GatewaySignIn>>;
+    /// Saves this build's sign-in next to its key. An error means it is in neither the keychain
+    /// nor the `0600` fallback file.
+    fn set_sign_in(&self, sign_in: &GatewaySignIn) -> AppResult<()>;
     fn is_degraded(&self) -> bool;
     /// Returns the recorded outcome of the last real read/write/delete without extra I/O.
     fn last_op(&self) -> SecretLastOp;
@@ -155,6 +161,29 @@ enum SecretCache {
     Unreadable { code: String, detail: String },
 }
 
+/// One change to this build's slot.
+#[derive(Clone, Copy)]
+enum SlotChange<'a> {
+    Key(Option<&'a str>),
+    SignIn(&'a GatewaySignIn),
+}
+
+impl SlotChange<'_> {
+    fn op(self) -> &'static str {
+        match self {
+            SlotChange::Key(None) => "delete",
+            SlotChange::Key(Some(_)) | SlotChange::SignIn(_) => "write",
+        }
+    }
+
+    fn apply(self, document: &mut GatewayDocument) {
+        match self {
+            SlotChange::Key(key) => document.set_api_key(GATEWAY_ORIGIN, key),
+            SlotChange::SignIn(sign_in) => document.set_sign_in(GATEWAY_ORIGIN, Some(sign_in)),
+        }
+    }
+}
+
 /// How the stored value maps to the key this store hands out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ValueFormat {
@@ -233,95 +262,6 @@ impl KeyringProvider for OsKeyringProvider {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(err) => Err(err.to_string()),
         }
-    }
-}
-
-/// In-memory secret backend used by `SqliteStore::open_in_memory()` so unit tests
-/// remain completely isolated from the host OS keychain. It holds the same slot document as
-/// the keychain entry and uses this build's slot.
-pub struct MemorySecretStore {
-    document: Mutex<GatewayDocument>,
-    last_op: Mutex<SecretLastOp>,
-}
-
-impl Default for MemorySecretStore {
-    fn default() -> Self {
-        Self {
-            document: Mutex::new(GatewayDocument::empty()),
-            last_op: Mutex::new(SecretLastOp::NotYetAccessed),
-        }
-    }
-}
-
-impl MemorySecretStore {
-    fn record_op(&self, op: SecretLastOp) {
-        let mut guard = self
-            .last_op
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        *guard = op;
-    }
-}
-
-impl SecretBackend for MemorySecretStore {
-    fn get_api_key(&self) -> AppResult<Option<String>> {
-        let guard = self
-            .document
-            .lock()
-            .map_err(|e| AppError::Storage(format!("Secret mutex poisoned: {e}")))?;
-        let val = guard.api_key(GATEWAY_ORIGIN);
-        drop(guard);
-        self.record_op(SecretLastOp::Succeeded {
-            op: "read".to_string(),
-            backend: "memory".to_string(),
-        });
-        Ok(val)
-    }
-
-    fn get_cached_api_key(&self) -> Option<String> {
-        self.document
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .api_key(GATEWAY_ORIGIN)
-    }
-
-    fn set_api_key(&self, key: &str) -> AppResult<()> {
-        let mut guard = self
-            .document
-            .lock()
-            .map_err(|e| AppError::Storage(format!("Secret mutex poisoned: {e}")))?;
-        guard.set_api_key(GATEWAY_ORIGIN, Some(key));
-        drop(guard);
-        self.record_op(SecretLastOp::Succeeded {
-            op: "write".to_string(),
-            backend: "memory".to_string(),
-        });
-        Ok(())
-    }
-
-    fn delete_api_key(&self) -> AppResult<()> {
-        let mut guard = self
-            .document
-            .lock()
-            .map_err(|e| AppError::Storage(format!("Secret mutex poisoned: {e}")))?;
-        guard.set_api_key(GATEWAY_ORIGIN, None);
-        drop(guard);
-        self.record_op(SecretLastOp::Succeeded {
-            op: "delete".to_string(),
-            backend: "memory".to_string(),
-        });
-        Ok(())
-    }
-
-    fn is_degraded(&self) -> bool {
-        false
-    }
-
-    fn last_op(&self) -> SecretLastOp {
-        self.last_op
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone()
     }
 }
 
@@ -730,12 +670,12 @@ impl KeyringSecretStore {
         self.write_fallback_file(&document.only_slot(GATEWAY_ORIGIN).encode())
     }
 
-    /// Sets (`Some`) or clears (`None`) this store's key, keeping every other slot.
-    fn update_key(&self, key: Option<&str>) -> AppResult<()> {
-        let op = if key.is_some() { "write" } else { "delete" };
+    /// Changes this build's slot, keeping every other slot.
+    fn update_slot(&self, change: SlotChange<'_>) -> AppResult<()> {
+        let op = change.op();
         match &self.provider {
             SecretProvider::File => {
-                let res = self.update_file(key);
+                let res = self.update_file(change);
                 let mut guard = self
                     .cache
                     .lock()
@@ -777,7 +717,7 @@ impl KeyringSecretStore {
                             }
                             None => GatewayDocument::empty(),
                         };
-                        document.set_api_key(GATEWAY_ORIGIN, key);
+                        change.apply(&mut document);
                         self.store_in_keychain(&mut guard, provider, op, document)
                     }
                     Err(err) => {
@@ -789,7 +729,7 @@ impl KeyringSecretStore {
                             }
                             None => GatewayDocument::empty(),
                         };
-                        document.set_api_key(GATEWAY_ORIGIN, key);
+                        change.apply(&mut document);
                         self.record_degraded(
                             op,
                             format!("OS keychain read before {op} failed ({err}); the keychain entry was left unchanged and this build's slot was saved to the local 0600 fallback file"),
@@ -824,10 +764,11 @@ impl KeyringSecretStore {
     /// is read again first, so a newer (STO-025) or unreadable (STO-026) document written since
     /// is reported and left as is. A directory in the file's place holds no document; replacing
     /// it fails and is reported as the write failure (STO-013).
-    fn update_file(&self, key: Option<&str>) -> AppResult<Option<Secret>> {
-        let content = match self.format {
-            ValueFormat::Raw => key.map(Secret::new),
-            ValueFormat::GatewayDocument => {
+    fn update_file(&self, change: SlotChange<'_>) -> AppResult<Option<Secret>> {
+        let content = match (self.format, change) {
+            (ValueFormat::Raw, SlotChange::Key(key)) => key.map(Secret::new),
+            (ValueFormat::Raw, SlotChange::SignIn(_)) => return Err(not_a_gateway_entry()),
+            (ValueFormat::GatewayDocument, _) => {
                 let current = if self.fallback_path.is_dir() {
                     None
                 } else {
@@ -839,7 +780,7 @@ impl KeyringSecretStore {
                     }
                     None => GatewayDocument::empty(),
                 };
-                document.set_api_key(GATEWAY_ORIGIN, key);
+                change.apply(&mut document);
                 (!document.is_empty()).then(|| Secret::new(document.encode()))
             }
         };
@@ -848,6 +789,45 @@ impl KeyringSecretStore {
             None => self.remove_fallback_file()?,
         }
         Ok(content)
+    }
+
+    /// The stored entry value: read from the file each time for the file backend, from the
+    /// keychain once (then the cache) for the keychain backend.
+    fn read_content(&self) -> AppResult<Option<Secret>> {
+        let provider = match &self.provider {
+            SecretProvider::File => {
+                let res = self.read_file_content();
+                return match res {
+                    Ok(content) => {
+                        let mut guard = self
+                            .cache
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        *guard = SecretCache::Loaded(content.clone());
+                        self.record_op(SecretLastOp::Succeeded {
+                            op: "read".to_string(),
+                            backend: "file_0600".to_string(),
+                        });
+                        Ok(content)
+                    }
+                    Err(err) => {
+                        let mut guard = self
+                            .cache
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        self.mark_if_unreadable(&mut guard, &err);
+                        self.record_failure("read", &err);
+                        Err(err)
+                    }
+                };
+            }
+            SecretProvider::Keyring(provider) => provider,
+        };
+        let mut guard = self
+            .cache
+            .lock()
+            .map_err(|e| AppError::Storage(format!("Secret cache mutex poisoned: {e}")))?;
+        self.loaded(&mut guard, provider)
     }
 
     /// The cached entry value, reading the keychain the first (and only) time it is needed.
@@ -883,41 +863,7 @@ impl KeyringSecretStore {
 
 impl SecretBackend for KeyringSecretStore {
     fn get_api_key(&self) -> AppResult<Option<String>> {
-        let provider = match &self.provider {
-            SecretProvider::File => {
-                let res = self.read_file_content();
-                return match res {
-                    Ok(content) => {
-                        let key = self.key_of(content.as_ref())?;
-                        let mut guard = self
-                            .cache
-                            .lock()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner());
-                        *guard = SecretCache::Loaded(content);
-                        self.record_op(SecretLastOp::Succeeded {
-                            op: "read".to_string(),
-                            backend: "file_0600".to_string(),
-                        });
-                        Ok(key)
-                    }
-                    Err(err) => {
-                        let mut guard = self
-                            .cache
-                            .lock()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner());
-                        self.mark_if_unreadable(&mut guard, &err);
-                        self.record_failure("read", &err);
-                        Err(err)
-                    }
-                };
-            }
-            SecretProvider::Keyring(provider) => provider,
-        };
-        let mut guard = self
-            .cache
-            .lock()
-            .map_err(|e| AppError::Storage(format!("Secret cache mutex poisoned: {e}")))?;
-        let content = self.loaded(&mut guard, provider)?;
+        let content = self.read_content()?;
         self.key_of(content.as_ref())
     }
 
@@ -939,11 +885,27 @@ impl SecretBackend for KeyringSecretStore {
         if trimmed.is_empty() {
             return self.delete_api_key();
         }
-        self.update_key(Some(trimmed))
+        self.update_slot(SlotChange::Key(Some(trimmed)))
     }
 
     fn delete_api_key(&self) -> AppResult<()> {
-        self.update_key(None)
+        self.update_slot(SlotChange::Key(None))
+    }
+
+    fn get_sign_in(&self) -> AppResult<Option<GatewaySignIn>> {
+        if self.format == ValueFormat::Raw {
+            return Err(not_a_gateway_entry());
+        }
+        let Some(content) = self.read_content()? else {
+            return Ok(None);
+        };
+        Ok(GatewayDocument::parse(content.expose(), GATEWAY_ORIGIN)?
+            .document
+            .sign_in(GATEWAY_ORIGIN))
+    }
+
+    fn set_sign_in(&self, sign_in: &GatewaySignIn) -> AppResult<()> {
+        self.update_slot(SlotChange::SignIn(sign_in))
     }
 
     fn is_degraded(&self) -> bool {
@@ -956,6 +918,14 @@ impl SecretBackend for KeyringSecretStore {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone()
     }
+}
+
+/// A sign-in asked of a store that holds one raw secret (a palace key file) is a defect.
+fn not_a_gateway_entry() -> AppError {
+    kernel::bug!(
+        "STO-027",
+        "run=none conversation=none: a NOEXP sign-in was asked of a raw secret file"
+    )
 }
 
 #[path = "secret_file.rs"]

@@ -519,6 +519,7 @@ impl EventSink for TerminalTrackingSink {
                 | RunEvent::ConversationWorkspaceCreated(_)
                 | RunEvent::ComputerControl(_)
                 | RunEvent::GroupRound(_)
+                | RunEvent::AccountSignIn(_)
                 | RunEvent::ConversationTitleUpdated(_) => true,
             };
             (emit_ok, action)

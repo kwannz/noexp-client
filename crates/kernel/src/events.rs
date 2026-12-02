@@ -164,6 +164,31 @@ pub struct ConversationWorkspaceCreatedPayload {
     pub workspace_root: String,
 }
 
+/// Where a NOEXP sign-in stands (ACCT-SIGNIN-01). `Done`, `Declined`, `Cancelled`, `TimedOut`
+/// and `Failed` end the sign-in; the cancel family (`Declined`, `Cancelled`) is not an error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum SignInPhase {
+    Opening,
+    WaitingBrowser,
+    Exchanging,
+    Done,
+    Declined,
+    Cancelled,
+    TimedOut,
+    Failed,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountSignInPayload {
+    pub login_id: String,
+    pub phase: SignInPhase,
+    /// The `ACC-…` code of a `TimedOut` or `Failed` sign-in; never a gateway message.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub error_code: Option<String>,
+}
+
 /// Declares `RunEvent` so each wire tag is written once: serde's `event` tag (HTTP/SSE shell)
 /// and `event_name()` (what Tauri emits) expand from the same literal (GOV-028).
 macro_rules! run_events {
@@ -196,6 +221,7 @@ run_events! {
     "conversation:workspace_created" => ConversationWorkspaceCreated(ConversationWorkspaceCreatedPayload),
     "computer:control" => ComputerControl(ComputerControlPayload),
     "group:round" => GroupRound(GroupRoundPayload),
+    "account:sign_in" => AccountSignIn(AccountSignInPayload),
 }
 
 impl RunEvent {
@@ -218,7 +244,8 @@ impl RunEvent {
             | Self::ConversationTitleUpdated(_)
             | Self::ConversationWorkspaceCreated(_)
             | Self::ComputerControl(_)
-            | Self::GroupRound(_) => None,
+            | Self::GroupRound(_)
+            | Self::AccountSignIn(_) => None,
         }
     }
     pub fn seq(&self) -> Option<u64> {
@@ -240,7 +267,8 @@ impl RunEvent {
             | Self::ConversationTitleUpdated(_)
             | Self::ConversationWorkspaceCreated(_)
             | Self::ComputerControl(_)
-            | Self::GroupRound(_) => None,
+            | Self::GroupRound(_)
+            | Self::AccountSignIn(_) => None,
         }
     }
 }

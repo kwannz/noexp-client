@@ -15,11 +15,12 @@ pub use computer::*;
 pub use env_flag::{env_flag, home_dir, test_mode};
 pub use error::{normalize_path_separators, AppError, AppErrorPayload, AppResult, ErrorClass};
 pub use events::{
-    AskResolvedPayload, ComputerControlPayload, ConversationTitleUpdatedPayload,
-    ConversationWorkspaceCreatedPayload, EventSink, GatewayReportedUsage, MemoryRememberedPayload,
-    ModelStreamRequest, RunAttemptResetPayload, RunDeltaPayload, RunDonePayload, RunErrorPayload,
-    RunEvent, RunPhasePayload, RunUsagePayload, SshRawOutput, StreamAttemptError,
-    StreamAttemptOutput, TerminalStreamChunkPayload, ToolCallRequest,
+    AccountSignInPayload, AskResolvedPayload, ComputerControlPayload,
+    ConversationTitleUpdatedPayload, ConversationWorkspaceCreatedPayload, EventSink,
+    GatewayReportedUsage, MemoryRememberedPayload, ModelStreamRequest, RunAttemptResetPayload,
+    RunDeltaPayload, RunDonePayload, RunErrorPayload, RunEvent, RunPhasePayload, RunUsagePayload,
+    SignInPhase, SshRawOutput, StreamAttemptError, StreamAttemptOutput, TerminalStreamChunkPayload,
+    ToolCallRequest,
 };
 pub use group::*;
 pub use ports::{
@@ -30,8 +31,9 @@ pub use ports::{
 pub use redact::{redact, redact_log_record};
 pub use secret::Secret;
 pub use text::{
-    calibrated_tokens, context_utilization_pct, estimate_message_tokens, estimate_tokens,
-    message_token_count, path_history_tokens, sha256_hex, DEFAULT_STORED_OUTPUT_INLINE_CHARS,
+    calibrated_tokens, constant_time_eq, context_utilization_pct, estimate_message_tokens,
+    estimate_tokens, message_token_count, path_history_tokens, sha256_hex,
+    DEFAULT_STORED_OUTPUT_INLINE_CHARS,
 };
 pub use trace::{attempt_span, run_span, tool_span, turn_span, ClientLogEntry, RunTraceEvent};
 pub use types::*;

@@ -97,7 +97,7 @@ fn d8a_and_d8b_outbound_policy_and_upstream_error_redaction() {
                         "cmd": "save_telemetry_config",
                         "args": { "config": { "mode": "stats", "endpoint": target, "updatedAt": "" } }
                     }),
-                    Arc::clone(&sink),
+                    Arc::clone(&sink), true,
                 )
                 .await
                 .expect_err("deleted save_telemetry_config must return NotFound");
@@ -106,7 +106,7 @@ fn d8a_and_d8b_outbound_policy_and_upstream_error_redaction() {
                 "D8a save_telemetry_config must return NotFound, got: {save_err:?}"
             );
             let flush_err = ctx
-                .dispatch_raw(serde_json::json!({ "cmd": "flush_telemetry_now" }), Arc::clone(&sink))
+                .dispatch_raw(serde_json::json!({ "cmd": "flush_telemetry_now" }), Arc::clone(&sink), true)
                 .await
                 .expect_err("deleted flush_telemetry_now must return NotFound");
             assert!(

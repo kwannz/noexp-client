@@ -764,7 +764,11 @@ fn stage7a_dispatch_plugins_rules_roles_telemetry_and_diagnose() {
             "flush_telemetry_now",
         ] {
             let err = ctx
-                .dispatch_raw(serde_json::json!({ "cmd": removed }), Arc::clone(&sink))
+                .dispatch_raw(
+                    serde_json::json!({ "cmd": removed }),
+                    Arc::clone(&sink),
+                    true,
+                )
                 .await
                 .expect_err("removed telemetry command must fail");
             assert!(

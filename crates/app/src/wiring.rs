@@ -16,6 +16,7 @@ use kernel::{
 use net::HttpModelClient;
 use store::{SecretBackendMode, SqliteStore};
 
+use crate::account::AccountService;
 use crate::background_tracker::BackgroundTaskTracker;
 use crate::event_log::{EventReplayBatch, EventReplayLog, EventSubscription};
 use crate::memory_router::RoutedMemoryStore;
@@ -39,6 +40,8 @@ pub struct AppContext {
     pub plugin_host: Option<Arc<dyn PluginHost>>,
     pub workspace_host: Option<Arc<dyn WorkspaceHost>>,
     pub background_tracker: Arc<BackgroundTaskTracker>,
+    /// NOEXP account sign-in (ACCT-SIGNIN-01), on the model client's gateway origin.
+    pub(crate) account: Arc<AccountService>,
     event_log: Arc<EventReplayLog>,
 }
 
@@ -120,7 +123,6 @@ impl AppContext {
                 HttpModelClient::for_loopback(address)?
             }
         };
-        let model_client: Arc<dyn ModelClient> = Arc::new(model_client);
         let browser: Arc<dyn BrowserDriver> = Arc::new(EgoLiteDriver::default());
         let ssh_driver: Arc<dyn SshDriver> = Arc::new(SystemSshExecutor::default());
         let documents = match std::env::var_os("NOEXP_WORKSPACE_DOCUMENTS_DIR") {
@@ -161,7 +163,7 @@ impl AppContext {
 
     pub fn open_in_memory() -> AppResult<Self> {
         let store = Arc::new(SqliteStore::open_in_memory()?);
-        let model_client: Arc<dyn ModelClient> = Arc::new(HttpModelClient::production()?);
+        let model_client = HttpModelClient::production()?;
         let browser: Arc<dyn BrowserDriver> =
             Arc::new(EgoLiteDriver::new(EgoLiteConfig::test_isolated()));
         let ssh_driver: Arc<dyn SshDriver> = Arc::new(SystemSshExecutor::default());
@@ -170,7 +172,7 @@ impl AppContext {
 
     pub fn with_ports(
         store: Arc<SqliteStore>,
-        model_client: Arc<dyn ModelClient>,
+        model_client: HttpModelClient,
         browser: Arc<dyn BrowserDriver>,
         ssh_driver: Arc<dyn SshDriver>,
     ) -> Self {
@@ -186,9 +188,11 @@ impl AppContext {
         .expect("ephemeral temp memory router initialization")
     }
 
+    /// The model client also gives the account API its gateway origin, so both always talk to
+    /// the same gateway (the build's, or the loopback test peer).
     pub fn with_ports_and_dirs(
         store: Arc<SqliteStore>,
-        model_client: Arc<dyn ModelClient>,
+        model_client: HttpModelClient,
         browser: Arc<dyn BrowserDriver>,
         ssh_driver: Arc<dyn SshDriver>,
         palaces_dir: impl AsRef<Path>,
@@ -209,7 +213,7 @@ impl AppContext {
 
     fn compose(
         store: Arc<SqliteStore>,
-        model_client: Arc<dyn ModelClient>,
+        model_client: HttpModelClient,
         browser: Arc<dyn BrowserDriver>,
         ssh_driver: Arc<dyn SshDriver>,
         computer: Option<Arc<dyn ComputerDriver>>,
@@ -219,6 +223,8 @@ impl AppContext {
     ) -> AppResult<Self> {
         // Card 2.3 / M12 #4, HOTSPOT-CMD-01: every Command variant is declared exactly once.
         crate::command_registry::validate_command_registry()?;
+        let account = Arc::new(AccountService::new(model_client.account_client())?);
+        let model_client: Arc<dyn ModelClient> = Arc::new(model_client);
 
         // R5 Startup Crash Recovery (Card 1.7 / M18): transition any lingering in-progress
         // runs to `interrupted` without auto-continuing, and assert zero remain in-progress.
@@ -393,6 +399,7 @@ impl AppContext {
             plugin_host: Some(plugin_host_dyn),
             workspace_host: Some(workspace_host_dyn),
             background_tracker,
+            account,
             event_log,
         })
     }

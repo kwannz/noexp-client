@@ -49,7 +49,7 @@ fn debug_output_never_shows_a_key() {
 
 #[test]
 fn slots_are_independent_and_unknown_fields_survive_a_rewrite() {
-    let raw = r#"{"v":1,"device_id":"d-1","gateways":{"https://ai.noexp.net":{"api_key":"sk-off","key_source":"manual","oauth":{"x":1}}}}"#;
+    let raw = r#"{"v":1,"device_id":"d-1","gateways":{"https://ai.noexp.net":{"api_key":"sk-off","key_source":"manual","later":{"x":1}}}}"#;
     let mut doc = GatewayDocument::parse(raw, OFFICIAL)
         .expect("parse")
         .document;
@@ -61,12 +61,12 @@ fn slots_are_independent_and_unknown_fields_survive_a_rewrite() {
     assert_eq!(reread.api_key(OFFICIAL), None);
     assert_eq!(reread.api_key(GRAY).as_deref(), Some("sk-gray"));
     let encoded = reread.encode();
-    assert!(encoded.contains(r#""oauth":{"x":1}"#), "{encoded}");
+    assert!(encoded.contains(r#""later":{"x":1}"#), "{encoded}");
     assert!(encoded.contains(r#""device_id":"d-1""#), "{encoded}");
     let value: serde_json::Value = serde_json::from_str(&encoded).expect("JSON");
     assert_eq!(
         value["gateways"][OFFICIAL],
-        serde_json::json!({"oauth": {"x": 1}}),
+        serde_json::json!({"later": {"x": 1}}),
         "key_source is cleared with the key"
     );
     assert!(!reread.is_empty());

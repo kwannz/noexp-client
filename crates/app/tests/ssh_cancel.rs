@@ -72,7 +72,7 @@ fn cancelling_manual_ssh_stops_the_local_client_and_the_remote_process() {
         ).unwrap());
         let ssh_driver = Arc::new(server.executor());
         let ctx = AppContext::with_ports_and_dirs(
-            store, Arc::new(HttpModelClient::production().expect("HTTP transport")), Arc::new(EgoLiteDriver::default()),
+            store, HttpModelClient::production().expect("HTTP transport"), Arc::new(EgoLiteDriver::default()),
             ssh_driver.clone(), dir.path().join("palaces"), dir.path(),
         ).unwrap();
         let sink: Arc<dyn EventSink> = Arc::new(|_| {});

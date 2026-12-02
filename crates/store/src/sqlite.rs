@@ -303,6 +303,16 @@ impl SqliteStore {
         self.secrets.last_op()
     }
 
+    /// This build's NOEXP account sign-in, from the single secret entry (ACCT-SIGNIN-01).
+    pub fn gateway_sign_in(&self) -> AppResult<Option<crate::GatewaySignIn>> {
+        self.secrets.get_sign_in()
+    }
+
+    /// Saves this build's sign-in; an error means it was saved nowhere.
+    pub fn save_gateway_sign_in(&self, sign_in: &crate::GatewaySignIn) -> AppResult<()> {
+        self.secrets.set_sign_in(sign_in)
+    }
+
     fn load_config_row(&self, stored_key: String) -> AppResult<GlobalConfig> {
         let secret = kernel::Secret::new(stored_key.clone());
         let has_api_key = !secret.is_empty();

@@ -708,6 +708,15 @@ pub enum Command {
     },
     PickNativeFolder,
     NoexpAccountStatus,
+    #[serde(rename_all = "camelCase")]
+    NoexpSignInStart {
+        device_name: String,
+        callback_copy: crate::account::CallbackCopy,
+    },
+    #[serde(rename_all = "camelCase")]
+    NoexpSignInCancel {
+        login_id: String,
+    },
     OpenNoexpPage {
         page: crate::account::GatewayPage,
     },

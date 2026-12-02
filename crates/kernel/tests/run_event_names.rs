@@ -105,6 +105,10 @@ fn wire_samples() -> Vec<(&'static str, Value)> {
             "computer:control",
             json!({"runId": null, "conversationId": "c1", "active": true, "action": "click", "app": "Calculator"}),
         ),
+        (
+            "account:sign_in",
+            json!({"loginId": "l1", "phase": "timed_out", "errorCode": "ACC-002"}),
+        ),
     ]
 }
 

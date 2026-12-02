@@ -34,8 +34,12 @@ fn git(dir: &Path, args: &[&str]) -> String {
 
 async fn call(ctx: &AppContext, id: &str, name: &str, mut args: Value) -> AppResult<Value> {
     args["conversationId"] = json!(id);
-    ctx.dispatch_raw(json!({"cmd": name, "args": args}), ctx.broadcast_sink())
-        .await
+    ctx.dispatch_raw(
+        json!({"cmd": name, "args": args}),
+        ctx.broadcast_sink(),
+        true,
+    )
+    .await
 }
 
 async fn turn(ctx: &AppContext, conversation_id: &str, content: &str) {

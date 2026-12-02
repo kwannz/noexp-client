@@ -1,4 +1,4 @@
-use std::net::{IpAddr, UdpSocket};
+use std::net::{IpAddr, SocketAddr, UdpSocket};
 
 use axum::extract::{Request, State};
 use axum::http::header::{HOST, ORIGIN};
@@ -194,4 +194,35 @@ fn forbidden(message: &str) -> Response {
         })),
     )
         .into_response()
+}
+
+/// True when the TCP peer is this machine: IPv4 or IPv6 loopback, including IPv4-mapped IPv6
+/// loopback. Decides `loopback_peer_only` commands; the `Host` header is never consulted.
+pub(crate) fn is_loopback_peer(peer: &SocketAddr) -> bool {
+    match peer.ip() {
+        IpAddr::V4(ip) => ip.is_loopback(),
+        IpAddr::V6(ip) => {
+            ip.is_loopback() || ip.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback())
+        }
+    }
+}
+
+#[cfg(test)]
+mod loopback_peer_tests {
+    use super::*;
+
+    #[test]
+    fn only_this_machine_is_a_loopback_peer() {
+        for (peer, loopback) in [
+            ("127.0.0.1:50000", true),
+            ("[::1]:50000", true),
+            ("[::ffff:127.0.0.1]:50000", true),
+            ("192.168.1.5:50000", false),
+            ("[::ffff:10.0.0.1]:50000", false),
+            ("[fe80::1]:50000", false),
+        ] {
+            let addr: SocketAddr = peer.parse().expect(peer);
+            assert_eq!(is_loopback_peer(&addr), loopback, "{peer}");
+        }
+    }
 }

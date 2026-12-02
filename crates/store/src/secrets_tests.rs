@@ -724,3 +724,91 @@ fn a_fallback_file_left_behind_by_a_keychain_write_is_reported_not_hidden() {
         SecretLastOp::Failed { error_code, .. } if error_code == "STO-014"
     ));
 }
+
+fn sign_in(refresh_token: &str) -> GatewaySignIn {
+    GatewaySignIn {
+        client_id: "mcp_client_1".into(),
+        refresh_token: Secret::new(refresh_token),
+    }
+}
+
+/// ACCT-SIGNIN-01: the sign-in lives in this build's slot of the single entry, next to the key,
+/// and survives a restart (a new store reading the same entry) and a key deletion.
+#[test]
+fn the_sign_in_is_saved_in_this_builds_slot_next_to_the_key() {
+    let root = tempdir().expect("tempdir");
+    let other = other_origin();
+    let keychain = Keychain::holding(
+        &serde_json::json!({"v": 1, "gateways": {other: {"api_key": "sk-other-build"}}})
+            .to_string(),
+    );
+    let store = store_on(&keychain, root.path());
+    assert!(store.get_sign_in().unwrap().is_none(), "not signed in yet");
+    store.set_api_key("sk-this-build").unwrap();
+    store.set_sign_in(&sign_in("app_rt_first")).unwrap();
+    assert_eq!(
+        keychain.document(),
+        serde_json::json!({"v": 1, "gateways": {
+            other: {"api_key": "sk-other-build"},
+            kernel::GATEWAY_ORIGIN: {"api_key": "sk-this-build", "key_source": "manual",
+                "oauth": {"client_id": "mcp_client_1", "refresh_token": "app_rt_first"}},
+        }})
+    );
+    assert_eq!(keychain.inner.entries.lock().unwrap().len(), 1);
+
+    let restarted = store_on(&keychain, root.path());
+    let saved = restarted.get_sign_in().unwrap().expect("signed in");
+    assert_eq!(saved.client_id, "mcp_client_1");
+    assert_eq!(saved.refresh_token.expose(), "app_rt_first");
+
+    restarted.delete_api_key().unwrap();
+    let kept = restarted.get_sign_in().unwrap().expect("still signed in");
+    assert_eq!(kept.refresh_token.expose(), "app_rt_first");
+    assert_eq!(
+        keychain.document()["gateways"][kernel::GATEWAY_ORIGIN],
+        serde_json::json!({"oauth": {"client_id": "mcp_client_1", "refresh_token": "app_rt_first"}}),
+        "deleting the key clears only the key fields"
+    );
+}
+
+/// A refused keychain write keeps the sign-in in this build's 0600 fallback file; when that file
+/// cannot be written either the save is an error, so the caller never uses an unsaved token.
+#[test]
+fn a_sign_in_that_reaches_neither_the_keychain_nor_the_fallback_file_is_an_error() {
+    let root = tempdir().expect("tempdir");
+    let keychain = Arc::new(Keychain::default());
+    keychain.refuse_writes.store(true, Ordering::SeqCst);
+    let store = store_on(&keychain, root.path());
+    store.set_sign_in(&sign_in("app_rt_saved")).unwrap();
+    assert!(store.is_degraded());
+    let fallback = root.path().join(FALLBACK_SECRET_FILE_NAME);
+    let file: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&fallback).unwrap()).unwrap();
+    assert_eq!(
+        file["gateways"][kernel::GATEWAY_ORIGIN]["oauth"]["refresh_token"],
+        "app_rt_saved"
+    );
+
+    std::fs::remove_file(&fallback).unwrap();
+    std::fs::create_dir(&fallback).unwrap();
+    std::fs::write(fallback.join("keep"), "x").unwrap();
+    let err = store.set_sign_in(&sign_in("app_rt_lost")).unwrap_err();
+    assert_eq!(err.code(), "STO-013", "{err}");
+}
+
+#[test]
+fn a_slot_with_an_unreadable_sign_in_is_left_unchanged() {
+    let root = tempdir().expect("tempdir");
+    let stored = serde_json::json!({"v": 1, "gateways": {
+        kernel::GATEWAY_ORIGIN: {"api_key": "sk-x", "oauth": {"client_id": 7}},
+    }})
+    .to_string();
+    let keychain = Keychain::holding(&stored);
+    let store = store_on(&keychain, root.path());
+    assert_eq!(store.get_sign_in().unwrap_err().code(), "STO-026");
+    assert_eq!(
+        store.set_sign_in(&sign_in("app_rt_x")).unwrap_err().code(),
+        "STO-026"
+    );
+    assert_eq!(keychain.value().as_deref(), Some(stored.as_str()));
+}

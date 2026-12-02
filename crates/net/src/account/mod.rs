@@ -1,0 +1,9 @@
+//! The NOEXP account API of this build's gateway (ACCT-01): OAuth sign-in and its loopback
+//! callback listener. Sign-in state and storage live in `app`; this module only speaks HTTP.
+mod callback;
+mod oauth;
+mod origin;
+
+pub use callback::{sign_in_wait, CallbackListener, CallbackOutcome, CallbackPage};
+pub use oauth::{new_state, AccountClient, OAuthEndpoints, Pkce, TokenSet};
+pub use origin::GatewayOrigin;

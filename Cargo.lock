@@ -2445,13 +2445,16 @@ name = "net"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "base64 0.22.1",
  "bytes",
  "futures-util",
+ "getrandom 0.4.3",
  "kernel",
  "reqwest 0.12.28",
  "reqwest 0.13.5",
  "serde",
  "serde_json",
+ "sha2",
  "tokio",
  "tokio-tungstenite",
  "tracing",

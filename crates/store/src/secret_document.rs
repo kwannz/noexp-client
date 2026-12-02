@@ -2,13 +2,14 @@
 //! own `0600` fallback file: one document with a slot per gateway origin (ADR-016).
 //!
 //! ```json
-//! {"v":1,"gateways":{"https://ai.noexp.net":{"api_key":"sk-...","key_source":"manual"},"https://pro.noexp.net":{...}}}
+//! {"v":1,"gateways":{"https://ai.noexp.net":{"api_key":"sk-...","key_source":"manual",
+//!   "oauth":{"client_id":"...","refresh_token":"app_rt_..."}},"https://pro.noexp.net":{...}}}
 //! ```
 //!
 //! A build reads and writes only the slot named by `kernel::GATEWAY_ORIGIN`, so the official
 //! key is never sent to the gray gateway and the reverse. Slots and fields this version does not
 //! know are kept untouched when the document is rewritten.
-use kernel::{AppError, AppResult, ErrorClass};
+use kernel::{AppError, AppResult, ErrorClass, Secret};
 use serde_json::{Map, Value};
 
 const VERSION: u64 = 1;
@@ -19,6 +20,19 @@ const API_KEY: &str = "api_key";
 const KEY_SOURCE: &str = "key_source";
 /// Typed into settings by the user (every key saved so far, including pre-slot values).
 const KEY_SOURCE_MANUAL: &str = "manual";
+
+/// The NOEXP account sign-in of the slot's gateway (ACCT-SIGNIN-01): the OAuth public client
+/// registered for it and the refresh token. Access tokens are never stored.
+const OAUTH: &str = "oauth";
+const CLIENT_ID: &str = "client_id";
+const REFRESH_TOKEN: &str = "refresh_token";
+
+/// A gateway sign-in as kept in this build's slot. `Debug` shows the token as `[REDACTED]`.
+#[derive(Debug, Clone)]
+pub struct GatewaySignIn {
+    pub client_id: String,
+    pub refresh_token: Secret,
+}
 
 /// Written by a newer noexp: left as is, never overwritten.
 pub(crate) const NEWER_DOCUMENT_CODE: &str = "STO-025";
@@ -116,6 +130,14 @@ impl GatewayDocument {
                     "slot {origin} has a non-text key source"
                 )));
             }
+            if let Some(oauth) = fields.get(OAUTH) {
+                let text = |name| oauth.get(name).and_then(Value::as_str).is_some();
+                if !oauth.is_object() || !text(CLIENT_ID) || !text(REFRESH_TOKEN) {
+                    return Err(unreadable(format!(
+                        "slot {origin} has an unreadable sign-in"
+                    )));
+                }
+            }
         }
         Ok(Decoded {
             document: Self { root },
@@ -166,6 +188,49 @@ impl GatewayDocument {
                     Some(Value::Object(fields)) => {
                         fields.remove(API_KEY);
                         fields.remove(KEY_SOURCE);
+                        fields.is_empty()
+                    }
+                    _ => false,
+                };
+                if now_empty {
+                    gateways.remove(origin);
+                }
+            }
+        }
+    }
+
+    pub fn sign_in(&self, origin: &str) -> Option<GatewaySignIn> {
+        let oauth = self.gateways().get(origin)?.get(OAUTH)?;
+        let text = |name| oauth.get(name).and_then(Value::as_str).map(str::to_string);
+        Some(GatewaySignIn {
+            client_id: text(CLIENT_ID)?,
+            refresh_token: Secret::new(text(REFRESH_TOKEN)?),
+        })
+    }
+
+    /// Sets or clears the sign-in in `origin`'s slot, keeping its key; a slot left with no
+    /// fields is removed.
+    pub fn set_sign_in(&mut self, origin: &str, sign_in: Option<&GatewaySignIn>) {
+        let gateways = self.gateways_mut();
+        match sign_in {
+            Some(sign_in) => {
+                let slot = gateways
+                    .entry(origin.to_string())
+                    .or_insert_with(|| Value::Object(Map::new()));
+                if let Value::Object(fields) = slot {
+                    let mut oauth = Map::new();
+                    oauth.insert(CLIENT_ID.into(), Value::from(sign_in.client_id.as_str()));
+                    oauth.insert(
+                        REFRESH_TOKEN.into(),
+                        Value::from(sign_in.refresh_token.expose()),
+                    );
+                    fields.insert(OAUTH.into(), Value::Object(oauth));
+                }
+            }
+            None => {
+                let now_empty = match gateways.get_mut(origin) {
+                    Some(Value::Object(fields)) => {
+                        fields.remove(OAUTH);
                         fields.is_empty()
                     }
                     _ => false,
