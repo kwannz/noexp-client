@@ -421,6 +421,8 @@ export const enExt = {
   "terminal.exitCode": "Exit {code}",
   "terminal.viewFullOutput": "View full stored output",
   "terminal.hideFullOutput": "Hide full output",
+  "terminal.openAddress": "Open in ego lite",
+  "terminal.browserBusy": "This conversation's ego lite session is busy. Open the address again when it finishes.",
   "terminal.loadingOutput": "Loading stored output…",
 
   // Workspace Bar, Worktree, Diff & Checkpoints (workspace.*)

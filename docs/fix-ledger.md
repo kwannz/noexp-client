@@ -315,3 +315,5 @@
 
 实际 ego lite 2.2.1 将带标记结果输出 stderr，原链路只解析 stdout，公开网页经批准仍报 BRW-001/502。统一脚本输出按标记选择流，全部现有浏览器调用者复用，保留 stderr notice 和私网策略。根驱动 12/12；真实 Chrome/Rust/ego 公开网页 200 且读取实际 DOM，BRW-021 拒绝未触及私网目标，双草稿保持。全新 QA profile 需 onboarding 的失败保留，复用已存在独立 QA profile 后通过。[证据](../bench/results/integration-2026-12-02/browser-framed-integration.json) · [真实流程](../bench/results/integration-2026-12-02/noexp-browser-root-real-green.log)。
 | SEC-F4b-1 | 同一进程内，对话读过不可信工具输出后，下一次运行的 remember 只按文本重叠判断是否需确认；重启后同一对话却因 run_trace 回退被整轮标记为受污染。安全判定随进程寿命变化，改写措辞即可绕过记忆写入确认 | `has_prior_untrusted_tool_output` 把内存语料非空与 run_trace 命中视为同一证据，主运行与子运行共用。真实 HTTP/SQLite 的 F4b 服务端测试（GOV-009 迁移后）先红后绿 |
+
+- DESK-URL：当前对话的终端输出中 HTTP(S) 地址成为显式按钮，点击后在该对话自己的浏览会话中打开：复用闲置会话或新分配，走与地址栏相同的导航，站点确认与私网限制不变（回环地址返回 BRW-021 并提示）。会话忙时不抢占，提示稍后再试。真实服务端测试先红后绿。

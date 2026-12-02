@@ -20,8 +20,11 @@ import {
   useTerminalStore,
   type TerminalEntry,
 } from "@/features/terminal/store";
+import { TerminalOutput } from "@/features/terminal/TerminalOutput";
 
 export interface TerminalPaneProps {
+  /** Opens an address printed by `owner`'s command in that conversation's browser. */
+  onOpenAddress?: (owner: string, url: string) => void;
   conversationId?: string | null;
   cwd?: string | null;
   branch?: string | null;
@@ -29,6 +32,7 @@ export interface TerminalPaneProps {
 }
 
 export function TerminalPane({
+  onOpenAddress,
   conversationId = null,
   cwd = null,
   branch = null,
@@ -168,6 +172,8 @@ export function TerminalPane({
             <TerminalEntryCard
               key={entry.execId}
               entry={entry}
+              activeOwner={conversationId}
+              onOpenAddress={onOpenAddress}
               expanded={expandedOutputs[entry.execId]}
               onToggleFullOutput={() => {
                 if (entry.storedOutputId) {
@@ -241,10 +247,14 @@ export function TerminalPane({
 
 function TerminalEntryCard({
   entry,
+  activeOwner,
+  onOpenAddress,
   expanded,
   onToggleFullOutput,
 }: {
   entry: TerminalEntry;
+  activeOwner: string | null;
+  onOpenAddress?: TerminalPaneProps["onOpenAddress"];
   expanded?: {
     open: boolean;
     loading: boolean;
@@ -254,6 +264,7 @@ function TerminalEntryCard({
   onToggleFullOutput: () => void;
 }) {
   const { t: tr } = useI18n();
+  const addressProps = { entryOwner: entry.conversationId, activeOwner, onOpen: onOpenAddress };
   const exitVariant =
     entry.status === "running"
       ? "warm"
@@ -293,13 +304,13 @@ function TerminalEntryCard({
 
       {entry.stdout && (
         <pre className="whitespace-pre-wrap break-words text-[11.5px] leading-relaxed text-ink-primary bg-canvas/60 rounded-md px-2.5 py-2 border border-hairline/60 max-h-[260px] overflow-y-auto">
-          {entry.stdout}
+          <TerminalOutput {...addressProps} text={entry.stdout} />
         </pre>
       )}
 
       {entry.stderr && (
         <pre className="whitespace-pre-wrap break-words text-[11.5px] leading-relaxed text-accent-rose bg-[var(--accent-rose-soft)]/50 rounded-md px-2.5 py-2 border border-accent-rose/25 max-h-[220px] overflow-y-auto">
-          {entry.stderr}
+          <TerminalOutput {...addressProps} text={entry.stderr} />
         </pre>
       )}
 
@@ -341,7 +352,7 @@ function TerminalEntryCard({
 
           {expanded?.open && expanded.content !== null && (
             <pre className="whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-ink-primary bg-canvas rounded-md px-2.5 py-2 border border-hairline max-h-[360px] overflow-y-auto">
-              {expanded.content}
+              <TerminalOutput {...addressProps} text={expanded.content} />
             </pre>
           )}
         </div>

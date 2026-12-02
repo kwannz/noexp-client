@@ -397,6 +397,8 @@ export const zhCNExt: Record<keyof typeof enExt, string> = {
   "terminal.exitCode": "退出码 {code}",
   "terminal.viewFullOutput": "查看完整已保存输出",
   "terminal.hideFullOutput": "收起完整输出",
+  "terminal.openAddress": "在 ego lite 中打开",
+  "terminal.browserBusy": "这个对话的浏览会话正在运行。结束后可再次打开这个地址。",
   "terminal.loadingOutput": "正在加载已保存输出…",
 
   "workspace.bindPlaceholder": "输入本地项目目录路径以绑定…",

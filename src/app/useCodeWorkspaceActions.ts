@@ -103,7 +103,7 @@ export interface UseCodeWorkspaceActionsParams {
   setSplitOpen: (open: boolean) => void;
   setSidebarOpen: (open: boolean) => void;
   closeAllOverlays: () => void;
-  handleAllocateSpace: () => Promise<void>;
+  handleAllocateSpace: () => Promise<unknown>;
   onRefreshConversation: (conversationId: string) => Promise<void>;
   showToast: (text: string, kind?: "info" | "error", meta?: { err?: unknown }) => void;
 }

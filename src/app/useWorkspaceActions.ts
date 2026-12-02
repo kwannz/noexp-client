@@ -243,22 +243,24 @@ export function useWorkspaceActions({
   handleNewChatRef.current = handleNewChat;
 
   const handleAllocateSpace = useCallback(
-    async (profileId?: string | null) => {
+    async (profileId?: string | null): Promise<BrowserSpaceState | null> => {
       try {
         const created = await ipc.allocateBrowserSpace(
           activeConvId,
           profileId ?? null,
         );
-      setSpaces((prev) =>
-        prev.some((s) => s.spaceId === created.spaceId)
-          ? prev
-          : [...prev, created],
-      );
-      setActiveSpaceId(created.spaceId);
-    } catch (err) {
-      showToast(extractErrorMessage(err), "error", { err });
-    }
-  }, [activeConvId, setActiveSpaceId, setSpaces, showToast]);
+        setSpaces((prev) =>
+          prev.some((s) => s.spaceId === created.spaceId)
+            ? prev
+            : [...prev, created],
+        );
+        setActiveSpaceId(created.spaceId);
+        return created;
+      } catch (err) {
+        showToast(extractErrorMessage(err), "error", { err });
+        return null;
+      }
+    }, [activeConvId, setActiveSpaceId, setSpaces, showToast]);
 
   const handleSelectPreset = async (preset: Skill | null, conversationId = activeConvId) => {
     if (conversationId === activeConvId) setSelectedPresetId(preset?.id ?? null);

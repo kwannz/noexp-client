@@ -1,4 +1,5 @@
 import { WorkspacePanelHeader } from "@/app/WorkspacePanelHeader";
+import { openTerminalAddress } from "@/app/terminalAddress";
 import type { SplitPaneTab } from "@/core/layoutModel";
 import { isTauriRuntime } from "@/core/transport";
 import {
@@ -71,6 +72,7 @@ interface SplitWorkspaceProps {
   tab: SplitWorkspaceTab;
   onTabChange: (tab: SplitWorkspaceTab) => void;
   onClose: () => void;
+  onBrowserNotice: (message: string, kind: "info" | "error", meta?: { err?: unknown }) => void;
   // Managed Local Terminal & Review props
   activeConvId?: string | null;
   workspaceCwd?: string | null;
@@ -85,7 +87,7 @@ interface SplitWorkspaceProps {
   spaces: BrowserSpaceState[];
   activeSpaceId: string | null;
   onSelectSpace: (spaceId: string) => void;
-  onAllocateSpace: (profileId?: string | null) => Promise<void>;
+  onAllocateSpace: (profileId?: string | null) => Promise<BrowserSpaceState | null>;
   onReleaseSpace: (spaceId: string) => Promise<void>;
   onRunBrowserActions: (
     spaceId: string,
@@ -125,6 +127,7 @@ export function SplitWorkspace({
   tab,
   onTabChange,
   onClose,
+  onBrowserNotice,
   activeConvId = null,
   workspaceCwd = null,
   workspaceBranch = null,
@@ -164,6 +167,29 @@ export function SplitWorkspace({
   const diffTabRef = useRef<HTMLDivElement | null>(null);
   const terminalTabRef = useRef<HTMLDivElement | null>(null);
   const desktopTabRef = useRef<HTMLDivElement | null>(null);
+  const activeConvIdRef = useRef(activeConvId);
+  activeConvIdRef.current = activeConvId;
+  const openingTerminalAddress = useRef(new Set<string>());
+
+  const changeTab = (next: SplitWorkspaceTab) => {
+    onTabChange(next);
+    if (next === "browser" && spaces.length === 0) void onAllocateSpace();
+  };
+
+  // The workbench owns link navigation: a terminal address opens in its own task's browser space.
+  const handleOpenTerminalAddress = (owner: string, url: string) => {
+    void openTerminalAddress(openingTerminalAddress.current, owner, url, {
+      activeOwner: () => activeConvIdRef.current,
+      spaces,
+      activeSpaceId,
+      showBrowser: () => onTabChange("browser"),
+      allocateSpace: () => onAllocateSpace(),
+      selectSpace: onSelectSpace,
+      runActions: onRunBrowserActions,
+      notify: (message, kind, err) => onBrowserNotice(message, kind, { err }),
+      busyMessage: t("terminal.browserBusy"),
+    });
+  };
 
   useEffect(() => {
     const root = splitContainerRef.current as (HTMLElement & { inert?: boolean }) | null;
@@ -265,7 +291,7 @@ export function SplitWorkspace({
           size="xs"
           className="workspace-tool-tabs"
           value={tab}
-          onChange={onTabChange}
+          onChange={changeTab}
           options={[
             { value: "files", label: t("files.tab"), icon: <FolderOpen className="h-3.5 w-3.5" /> },
             {
@@ -351,7 +377,7 @@ export function SplitWorkspace({
           spaces={spaces}
           activeSpaceId={activeSpaceId}
           onSelectSpace={onSelectSpace}
-          onAllocateSpace={onAllocateSpace}
+          onAllocateSpace={async (profileId) => { await onAllocateSpace(profileId); }}
           onReleaseSpace={onReleaseSpace}
           onRunBrowserActions={onRunBrowserActions}
           onPickElement={onPickBrowserElement}
@@ -386,6 +412,7 @@ export function SplitWorkspace({
           )}
         >
           <TerminalPane
+            onOpenAddress={handleOpenTerminalAddress}
             conversationId={activeConvId}
             cwd={workspaceCwd}
             branch={workspaceBranch}

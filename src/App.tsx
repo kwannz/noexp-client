@@ -659,13 +659,9 @@ export function App() {
               }
               resolvedTheme={resolvedTheme}
               tab={splitTab}
-              onTabChange={(next) => {
-                setSplitTab(next);
-                if (next === "browser" && spaces.length === 0) {
-                  void handleAllocateSpace();
-                }
-              }}
+              onTabChange={setSplitTab}
               onClose={() => setSplitOpen(false)}
+              onBrowserNotice={showToast}
               activeConvId={activeConvId}
               workspaceCwd={activeWorkspaceCwd}
               workspaceBranch={activeWorkspaceBranch}
