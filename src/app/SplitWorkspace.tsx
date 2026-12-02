@@ -112,7 +112,7 @@ interface SplitWorkspaceProps {
     requestId: string,
     approved: boolean,
     decision?: AskDecision,
-  ) => void;
+  ) => Promise<boolean>;
   // R15 Prompt Fanout candidate comparison switcher bar mounted at top of workspace/review pane
   fanoutBar?: ReactNode;
 }

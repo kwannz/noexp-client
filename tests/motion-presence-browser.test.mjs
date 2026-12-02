@@ -1,5 +1,5 @@
-// MOTION-01: presence motion in a real browser. The page loads the real Drawer, Dialog
-// and approval components with the stylesheet built from the real src/index.css and
+// MOTION-01: presence motion in a real browser. The page loads the real Drawer, queue,
+// toast and Presence components with the stylesheet built from the real src/index.css and
 // Tailwind config, and is driven with real input events over the DevTools protocol.
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -20,23 +20,13 @@ import React, { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { I18nProvider } from "@/core/i18n";
 import { Drawer, DrawerBackdrop } from "@/ui/primitives";
-import { AskBanner } from "@/features/ask/AskBanner";
 import { MessageQueueBar } from "@/features/chat/MessageQueueBar";
 import { ErrorToast, type ToastMessage } from "@/app/ErrorToast";
 import { Presence } from "@/ui/motion";
-import type { AskRequest, MessageQueueSnapshot, QueuedMessage } from "@/core/bindings";
+import type { MessageQueueSnapshot, QueuedMessage } from "@/core/bindings";
 
-const w = window as unknown as Record<string, unknown> & { behindClicks: number; resolved: Array<{ id: string; at: number }> };
+const w = window as unknown as Record<string, unknown> & { behindClicks: number };
 w.behindClicks = 0;
-w.resolved = [];
-
-function ask(id: string, summary: string): AskRequest {
-  return {
-    requestId: id, conversationId: "c1", spaceId: null, kind: "guard_action", category: "external_submit",
-    summary, whyAsked: "", mergedItems: [], targetUrl: null, actionsPreview: [], createdAt: "2026-12-02T00:00:00Z",
-  };
-}
-w.ask = ask;
 w.queued = (id: string, content: string): QueuedMessage => ({
   id, conversationId: "c1", content, attachments: [], status: "pending",
   createdAt: "2026-12-02T00:00:00Z", updatedAt: "2026-12-02T00:00:00Z",
@@ -45,8 +35,6 @@ w.toast = (id: number, text: string): ToastMessage => ({ id, kind: "info", text 
 
 function Harness() {
   const [open, setOpen] = useState(false);
-  const [approvals, setApprovals] = useState<AskRequest[]>([]);
-  w.setApprovals = setApprovals;
   const [queue, setQueue] = useState<MessageQueueSnapshot | null>(null);
   w.setQueue = (items: QueuedMessage[] | null) =>
     setQueue(items && { conversationId: "c1", paused: false, items });
@@ -64,10 +52,6 @@ function Harness() {
       <Drawer open={open} onClose={() => setOpen(false)} title="Harness drawer">
         <button id="inside" type="button">Inside</button>
       </Drawer>
-      <AskBanner floating approvals={approvals} onResolve={(id) => {
-        w.resolved.push({ id, at: performance.now() });
-        setApprovals((list) => list.filter((item) => item.requestId !== id));
-      }} />
       <div style={{ position: "fixed", left: 20, bottom: 20, width: 420 }}>
         <MessageQueueBar queue={queue} isStreaming={false} onUpdate={settle} onDelete={settle}
           onInjectNow={settle} onResume={settle} onClear={settle} />
@@ -224,53 +208,7 @@ test("[MOTION-01] an OS reduced-motion change while the drawer is open or closin
   });
 });
 
-const BANNER = `document.querySelector('[role=alertdialog]')`;
-const approveOnce = `[...document.querySelectorAll('[role=alertdialog] button')].find((b) => b.textContent.includes("Approve once"))`;
-
-test("[MOTION-01] an answered approval exits without delaying the answer, and a new request interrupts the exit", { timeout: 120_000 }, async (t) => {
-  await withPage(t, async ({ page, until }) => {
-    await reducedMotionOff(page);
-    const clickApprove = async () => {
-      const box = await page.evaluate(
-        `(() => { const r = ${approveOnce}.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`,
-      );
-      for (const type of ["mousePressed", "mouseReleased"]) {
-        await page.call("Input.dispatchMouseEvent", { type, x: box.x, y: box.y, button: "left", clickCount: 1 });
-      }
-    };
-    await page.evaluate(`window.setApprovals([window.ask("a1", "Submit the first form")])`);
-    await until(`${BANNER}?.textContent.includes("Submit the first form")`, "the approval appears");
-    await delay(300);
-
-    await clickApprove();
-    assert.deepEqual(
-      await page.evaluate("window.resolved.map((r) => r.id)"),
-      ["a1"],
-      "the answer is sent on the click, not after the exit",
-    );
-    assert.equal(
-      await page.evaluate(`${BANNER}?.hasAttribute("inert") === true && ${BANNER}.textContent.includes("Submit the first form")`),
-      true,
-      "the answered card stays on screen, inert, while it exits",
-    );
-    await clickApprove();
-    assert.equal(await page.evaluate("window.resolved.length"), 1, "an exiting card cannot be answered twice");
-
-    await page.evaluate(`window.setApprovals([window.ask("a2", "Send the second message")])`);
-    await until(
-      `${BANNER} && !${BANNER}.hasAttribute("inert") && ${BANNER}.textContent.includes("Send the second message")`,
-      "a new request replaces the exiting card at once",
-      200,
-    );
-    await delay(400);
-    assert.equal(await page.evaluate(`!!${BANNER} && !${BANNER}.hasAttribute("inert")`), true, "the new request stays");
-
-    await clickApprove();
-    assert.deepEqual(await page.evaluate("window.resolved.map((r) => r.id)"), ["a1", "a2"]);
-    assert.equal(await page.evaluate(`!!${BANNER}`), true, "the card plays its exit");
-    await until(`!${BANNER}`, "the card unmounts after the exit", 2000);
-  });
-});
+// Approvals and the plan approval card are covered in the real app: tests/motion-app-real.test.mjs.
 
 const ROWS = `[...document.querySelectorAll('[data-testid=queued-message-item]')].map((r) => ({ text: r.textContent, exiting: r.hasAttribute("inert") }))`;
 

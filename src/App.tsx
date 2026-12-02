@@ -714,9 +714,7 @@ export function App() {
               onOpenLocalPreview={(owner, url) => setLocalPreview({ url, owner })}
               onCloseLocalPreview={() => setLocalPreview(null)}
               pendingApprovals={[]}
-              onResolveApproval={(reqId, approved, decision) =>
-                void handleResolveApproval(reqId, approved, decision)
-              }
+              onResolveApproval={handleResolveApproval}
               fanoutBar={
                 <FanoutComparisonBar
                   conversationId={activeConvId}
@@ -781,7 +779,7 @@ export function App() {
       <AskBanner
         floating
         approvals={floatingApprovals}
-        onResolve={(reqId, approved, decision) => void handleResolveApproval(reqId, approved, decision)}
+        onResolve={handleResolveApproval}
       />
 
       <AppDrawers

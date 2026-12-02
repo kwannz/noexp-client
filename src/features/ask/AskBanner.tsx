@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from "react";
 import {
   CheckCircle2,
   Fingerprint,
@@ -53,25 +54,59 @@ const RISK_META: Record<
 
 interface AskBannerProps {
   approvals: AskRequest[];
+  /** Sends the answer; resolves to false when it did not go through (the caller reports why). */
   onResolve: (
     requestId: string,
     approved: boolean,
     decision?: AskDecision,
-  ) => void;
+  ) => Promise<boolean>;
   floating?: boolean;
   docked?: boolean;
 }
 
 // Unified 6.2 Confirmation Card (docked above Composer, inside SplitWorkspace, OR floating z-[70] above drawers).
-// The answer goes out on the click; the answered card then plays its exit, inert, unless
-// a new request arrives first and takes its place.
+// The answer goes out on the click and the answered request leaves the card at once: the
+// card plays its exit, inert, while the answer is in flight, so it cannot be answered twice.
+// A new request arriving first takes its place. If the answer fails, the request comes back.
 export function AskBanner(props: AskBannerProps) {
+  const { approvals, onResolve } = props;
+  const [answered, setAnswered] = useState<ReadonlySet<string>>(() => new Set());
+  const answering = useRef(new Set<string>());
+
+  // Forget answers once their request has left the list.
+  useEffect(() => {
+    const live = new Set(approvals.map((req) => req.requestId));
+    for (const id of answering.current) if (!live.has(id)) answering.current.delete(id);
+    setAnswered((prev) =>
+      [...prev].every((id) => live.has(id))
+        ? prev
+        : new Set([...prev].filter((id) => live.has(id))),
+    );
+  }, [approvals]);
+
+  const unanswered = approvals.filter((req) => !answered.has(req.requestId));
   const { value: shown, exiting } = usePresentValue(
-    props.approvals.length > 0 ? props.approvals : null,
+    unanswered.length > 0 ? unanswered : null,
     "base",
   );
+
+  const resolve = (requestId: string, approved: boolean, decision?: AskDecision) => {
+    if (answering.current.has(requestId)) return;
+    answering.current.add(requestId);
+    setAnswered((prev) => new Set(prev).add(requestId));
+    void onResolve(requestId, approved, decision).then((sent) => {
+      if (sent) return;
+      answering.current.delete(requestId);
+      setAnswered((prev) => {
+        const next = new Set(prev);
+        next.delete(requestId);
+        return next;
+      });
+    });
+  };
+
   if (!shown) return null;
-  return <AskCard {...props} approvals={shown} exiting={exiting} />;
+  return <AskCard {...props} approvals={shown} onResolve={resolve} exiting={exiting} />;
 }
 
 function AskCard({
@@ -80,7 +115,10 @@ function AskCard({
   floating = false,
   docked = false,
   exiting,
-}: AskBannerProps & { exiting: boolean }) {
+}: Omit<AskBannerProps, "onResolve"> & {
+  onResolve: (requestId: string, approved: boolean, decision?: AskDecision) => void;
+  exiting: boolean;
+}) {
   const { t } = useI18n();
   const tr = t;
 

@@ -86,7 +86,7 @@ export function ChatWorkspace({
   return <>
     {welcomeActions ? <h1 className="workspace-home-title">{t("home.question")}</h1> : stream}
     <AskBanner approvals={ownerApprovals} docked
-      onResolve={(id, approved, decision) => void actions.handleResolveApproval(id, approved, decision)} />
+      onResolve={actions.handleResolveApproval} />
     <Composer conversationId={conversationId} value={draft.text} onChange={setText} inputRef={inputRef} autoFocus={autoFocus}
       dismissPopovers={dismissPopovers} attachments={draft.attachments}
       onAddAttachments={(files) => updateDraft(conversationId, (current) => ({ attachments: [...current.attachments, ...files] }))}
