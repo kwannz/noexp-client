@@ -3,10 +3,9 @@ use tokio::net::TcpListener;
 
 use super::*;
 use kernel::{
-    Attachment, GlobalConfig, MemorySearchHit, MessageNode, MessageRole, PermissionMode,
-    WorkflowPlanStep, WorkflowStage, WorkflowState,
+    Attachment, GlobalConfig, MemorySearchHit, MessageNode, MessageRole, PermissionMode, Skill,
+    SkillCategory, WorkflowPlanStep, WorkflowStage, WorkflowState,
 };
-use store::default_skills;
 
 fn make_node(
     id: &str,
@@ -68,11 +67,23 @@ fn four_layer_priority_muted_filter_summary_and_attachments() {
         ..Default::default()
     };
 
-    let presets = default_skills();
-    let code_review = presets
-        .iter()
-        .find(|p| p.id == "code-review")
-        .expect("preset");
+    let code_review = &Skill {
+        id: "skill-review".to_string(),
+        title: "Code Review".to_string(),
+        subtitle: "Audit diffs".to_string(),
+        icon: "code".to_string(),
+        system_prompt: "Review the diff for correctness bugs and cite concrete lines.".to_string(),
+        enabled_tools: vec![],
+        default_model: kernel::DEFAULT_MODEL_ID.to_string(),
+        category: SkillCategory::Development,
+        tags: vec!["review".to_string()],
+        version: "1.0.0".to_string(),
+        recommended_role: Some("software_engineer".to_string()),
+        allowed_tools: vec!["fetch_ref".to_string(), "retrieve".to_string()],
+        checklist: vec!["Verify edge cases".to_string()],
+        usage_count: 0,
+        updated_at: String::new(),
+    };
 
     let nodes = vec![
         make_node("m1", MessageRole::User, "First question", false, vec![]),

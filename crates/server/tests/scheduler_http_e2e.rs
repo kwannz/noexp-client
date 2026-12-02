@@ -119,8 +119,8 @@ async fn phase2b_skill_import_cron_scheduler_specialist_delegate_verifier_e2e() 
         serde_json::from_str(&export_resp.body).expect("parse exported skills");
     assert_eq!(
         all_skills.len(),
-        9,
-        "8 curated built-ins + 1 imported skill"
+        1,
+        "the app ships no skills, so only the imported one is listed"
     );
     assert!(all_skills.iter().any(|s| s.id == "custom-arxiv-audit"));
 

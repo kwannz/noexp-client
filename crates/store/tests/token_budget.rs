@@ -2,6 +2,7 @@
 //! produced before the counting rules moved to `kernel::text`, so the move is behaviour-neutral.
 use kernel::{
     Attachment, CompactionLevel, CompactionSegment, GlobalConfig, MessageRole, ModelCalibration,
+    Skill, SkillCategory,
 };
 use store::{SecretBackendMode, SqliteStore, TreeEngine};
 
@@ -35,11 +36,36 @@ fn token_budget_with_attachments_segments_and_calibration_is_stable() {
             ..GlobalConfig::default()
         })
         .expect("rules");
+    // A user skill carrying the prompt of the seed skill this test used before
+    // SEED-SKILLS-DEL-01, so the pinned skill and total counts below are unchanged.
+    let skill = store
+        .save_skill(&Skill {
+            id: "architecture-notes".into(),
+            title: "Architecture Notes".into(),
+            subtitle: String::new(),
+            icon: String::new(),
+            system_prompt:
+                "You are a staff systems architect. Design minimal, high-cohesion architectures. \
+State explicit trade-offs, data contracts, concurrency invariants, and failure recovery paths. \
+Avoid speculative over-abstraction."
+                    .into(),
+            enabled_tools: vec![],
+            default_model: kernel::DEFAULT_MODEL_ID.into(),
+            category: SkillCategory::Development,
+            tags: vec![],
+            version: String::new(),
+            recommended_role: None,
+            allowed_tools: vec![],
+            checklist: vec![],
+            usage_count: 0,
+            updated_at: String::new(),
+        })
+        .expect("user skill");
     let conv = store
         .create_conversation(
             Some("Budget".into()),
             Some(kernel::DEFAULT_MODEL_ID.into()),
-            Some("architecture-design".into()),
+            Some(skill.id),
         )
         .expect("conversation");
     store

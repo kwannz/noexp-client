@@ -1,4 +1,3 @@
-pub mod builtin_skills;
 mod chat_drafts;
 mod compaction;
 mod conversations;
@@ -28,7 +27,6 @@ pub mod tree;
 mod workflows;
 mod workspace;
 
-pub use builtin_skills::default_skills;
 pub use feedback_monitor::{
     ErrorHotspot, FeedbackReport, MetricBucket, MonitorDashboardSnapshot, VersionMilestone,
 };

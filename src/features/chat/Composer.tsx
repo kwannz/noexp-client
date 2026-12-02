@@ -9,7 +9,7 @@ import type {
 import {
   formatAtomicRoleToken, M6_ROLE_CARDS, removeAtomicRoleTokenBeforeCursor,
 } from "@/core/atMentions";
-import { translatePreset, useI18n } from "@/core/i18n";
+import { useI18n } from "@/core/i18n";
 import { cyclePermissionMode } from "@/core/permissionHelpers";
 import { mergeSkillIntoDraft } from "@/core/skillHelpers";
 import { isImeComposing } from "@/ui/ime";
@@ -743,7 +743,7 @@ export function Composer({
                 <Badge variant="warm" className="h-7 px-2 gap-1.5 text-[11px] animate-surface-enter">
                   <Sparkles className="h-3 w-3" />
                   <span className="truncate max-w-[120px]">
-                    {translatePreset(activePreset, t).title}
+                    {activePreset.title}
                   </span>
                   <button type="button" onClick={onClearPreset} className="hover:opacity-75" aria-label={t("composer.removePresetAria")}>
                     <X className="h-3 w-3" />

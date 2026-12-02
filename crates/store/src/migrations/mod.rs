@@ -37,6 +37,7 @@ mod v030_model_directory;
 mod v032_ssh_remote_dir;
 mod v040_conversation_ssh_host;
 mod v043_group_bots;
+mod v048_delete_seed_skills;
 
 pub struct Migration {
     pub version: u32,
@@ -211,9 +212,15 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "group_bots",
         apply: v043_group_bots::apply,
     },
+    // v044-v047 are reserved for another branch (docs/integration-progress.md).
+    Migration {
+        version: 48,
+        name: "delete_seed_skills",
+        apply: v048_delete_seed_skills::apply,
+    },
 ];
 
-pub const LATEST_SCHEMA_VERSION: u32 = 43;
+pub const LATEST_SCHEMA_VERSION: u32 = 48;
 
 /// Ensures `schema_migrations` exists and applies every migration whose version is not yet
 /// recorded, in ascending version order, each in its own transaction (PAR-02). A migration

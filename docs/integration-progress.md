@@ -86,6 +86,7 @@
 | v040 | conversation_ssh_host | SSH-01-UI | 已用，不重编号 |
 | v041–v042 | schedule_job_origin、queued_message_origin | M9-01（停放） | 预留 |
 | v043 | group_bots | GC-01 多 bot 群聊（`claude/multi-bot-group-chat-plan-96152b`） | 已用 |
+| v048 | delete_seed_skills | SEED-SKILLS-DEL-01（`claude/seed-skills-delete-20261202`） | 已用 |
 
 
 历史批次（旧状态表、当批验证流水、独立复审待修项、12 维巡检池）已迁入 [CHANGELOG 的整合批次历史记录](CHANGELOG.md#integration-history)，本页只维护当前状态。

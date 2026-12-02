@@ -77,7 +77,7 @@
 | D-13 | **已修。** 附件读取失败没有提示，也没有大小上限（`processAttachmentFiles` 强校验 10MB/25MB/10 文件上限并内联提示失败项） | 输入框 | 实测 | 3 |
 | D-14 | **已修。** 导出文件名对中文标题失效，全部同名互相覆盖（`src/ui/download.ts` 保留 Unicode/CJK 字符仅清洗非法路径符号） | 导出处理 | 实测 | 3 |
 | D-15 | **已修。** 已保存的工具输出只增不减，删除对话也不清理（`v003` 迁移绑定 `conversation_id` 并在删除对话事务内级联清理） | 存储 | 实测 | 3 |
-| D-16 | **已修。** 内置技能改了文案，老用户的数据库永远不更新（`v004` 迁移引入 `builtin_version`/`is_custom`，启动自动升级未修改内置技能） | 存储的种子数据 | 实测 | 3 |
+| D-16 | **已修。** 内置技能改了文案，老用户的数据库永远不更新（`v004` 迁移引入 `builtin_version`/`is_custom`，启动自动升级未修改内置技能；SEED-SKILLS-DEL-01 删除内置技能后，启动种子与升级逻辑随之删除） | 存储的种子数据 | 实测 | 3 |
 
 ## S 安全
 
@@ -1080,3 +1080,15 @@ Node 脚本、测试与 bench 仍直接读环境变量，名字与登记表一�
 #### CREAO-UI-01d：侧栏「新对话」按钮的可访问名称
 
 侧栏「新对话」按钮把快捷键提示（⌘⇧O）写在按钮文字里，读屏与按名称定位都读到「新对话⌘⇧O」，`tests/side-chat-real.test.mjs` 按名称「New Chat」找不到按钮而失败。按钮改为 `aria-label` 只写名称，快捷键用 `aria-keyshortcuts` 声明。测试：上述侧聊套件在改动前失败、改动后 20/20 通过。
+
+<a id="seed-skills-del-01"></a>
+
+### SEED-SKILLS-DEL-01（用户决定 2026-12-02）：删除应用自带的种子技能
+
+用户决定（2026-12-02）：只删除应用自带、启动时写进数据库的内置种子技能；技能机制本身保留（技能加载器、`load_skill` 工具、提示词的技能层、技能命令、技能抽屉、用户与工作区技能）。
+
+删除的 8 个种子技能：`code-review`、`academic-translation`、`architecture-design`、`browser-research`、`literature-hypothesis`、`regression-hardening`、`ops-health-audit`、`daily-briefing`。
+
+改动：删除 `crates/store/src/builtin_skills.rs`（`default_skills`、`BUILTIN_SKILLS_VERSION`）、`SqliteStore::init_schema` 里逐条插入与按 `builtin_version` 升级种子的循环、`store` 对 `default_skills` 的导出。新增迁移 v048 `delete_seed_skills`（`crates/store/src/migrations/v048_delete_seed_skills.rs`，号码登记在[迁移版本预留表](integration-progress.md#migration-reservations)，v044–v047 留给另一分支）：`DELETE FROM scenario_presets WHERE is_custom = 0`。旧启动代码写入的种子行 `is_custom = 0`，而 `save_skill`（新建、编辑、导入都走它）总是写 `is_custom = 1`，所以只删除用户从未改过的种子，用户新建的技能和用户改过的种子都保留。前端删除只服务于种子技能的翻译：`src/core/i18n/catalog/preset.ts`（`preset.*` 五组标题与副标题，其中 `interactive-studio` 早已没有对应的种子）、`PRESET_KEY_MAP` 与 `translatePreset`、`resolveQuickSkillDisplayTitle`；技能选择器与输入框徽标直接显示技能保存的标题。`scripts/check-tool-names.mjs` 删除为种子文件设的豁免及 `exempted` 输出，`scripts/check.mjs` 规则 20 的说明与报告同步。`schema_init_config_balance_and_presets` 不再断言 8 个种子，改为新库技能为空、保存一个用户技能后列表与单条读取一致；D-16 的升级测试随机制删除。依赖种子内容的测试改为自己保存用户技能（`token_budget.rs` 用原种子的提示词文本，固定的计数不变；`scheduler_e2e.rs` 先导入两个用户技能；`tests_dispatch.rs`、`scheduler_http_e2e.rs`、`side-chat-real.test.mjs`、`skills-catalog-real.test.mjs` 按空库调整）。
+
+测试：`crates/store/src/migrations/tests.rs` 的 `upgrade_deletes_the_seeded_skills_and_keeps_the_users_own`：真实 SQLite 文件按 v001–v043 建库，写入三条旧种子行（`builtin_version` 3、`is_custom` 0）、一条被用户改过的种子与一条用户技能，经 `SqliteStore` 升级后只剩后两条且内容不变，再次打开不会补回种子。改动前失败（列表里仍有 8 个种子加用户技能），改动后通过。

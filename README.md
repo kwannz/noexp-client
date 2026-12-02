@@ -237,7 +237,7 @@ The desktop integration exists, and HTTP rejection has executable coverage. Per-
 
 ### Skills Library, Specialist Agents, Scheduled Loops & Work Tasks
 
-- **Skills Library & Multi-Tagging**: Browse curated Skills across Research, Engineering, Operations, Analysis, and General categories, customize or import/export via JSON or Markdown, filter conversations by multi-tags in the sidebar, and non-destructively attach Skill checklists in the composer.
+- **Skills Library & Multi-Tagging**: Create your own Skills (the app ships none) in Research, Engineering, Operations, Analysis, and General categories, edit or import/export them via JSON or Markdown, filter conversations by multi-tags in the sidebar, and non-destructively attach Skill checklists in the composer.
 - **Specialist Agents**: Delegate complex work to built-in roles (`researcher`, `builder`, `operator`, `verifier`, `general`) or domain specialist roles (`research_scientist`, `software_engineer`, `operations_specialist`) with automatic evidence verification and single-round rework.
 - **Persistent Scheduled Tasks Loop**: Create interval, standard 5-field Cron, or one-shot jobs bound to a Skill and specialist role; jobs execute automatically in the background across both Desktop and HTTP shells with persistent run history.
 - **TodoList & Hierarchical TaskList**: Track quick priority/tag-filtered todos alongside parent-child work task trees with automatic bottom-up progress aggregation, acceptance criteria, evidence references, and 1-click splitting from Skill checklists.
