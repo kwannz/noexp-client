@@ -155,8 +155,7 @@ test("[UI-04-REG] each registered tool opens from its single entry at 1440px and
         await js("__withoutCheckVisibility(true)");
         for (const type of ["mousePressed", "mouseReleased"]) await page.call("Input.dispatchMouseEvent", { type, button: "left", clickCount: 1, ...close });
         await until(async () => !(await visible(TOOLS)), "The tool area closes");
-        if (width >= 1024) await until(() => focusedOn(toggle), "Closing the tool area returns focus to its toggle", 2000);
-        else await until(() => js(`document.activeElement !== document.body && __shown(document.activeElement)`), "Closing the tool area at 390px leaves focus on a visible control", 2000);
+        await until(() => focusedOn(toggle), `Closing the tool area at ${width}px returns focus to its toggle`, 2000);
         await js("__withoutCheckVisibility(false)");
         assert.deepEqual(errors, [], "closing the tool area without Element.checkVisibility must not throw");
       });
