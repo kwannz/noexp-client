@@ -16,6 +16,21 @@ export const schedulesCatalog = {
     zhCN: "持久化周期或单次后台任务，到期自动唤醒执行并记录轨迹",
     zhTW: "持久化週期或單次背景任務，到期自動喚醒執行並記錄軌跡",
   },
+  "schedules.reuseRequest": {
+    en: "Reuse a request from this conversation",
+    zhCN: "从当前对话创建任务",
+    zhTW: "從目前對話建立任務",
+  },
+  "schedules.chooseRequest": {
+    en: "Choose a request to edit…",
+    zhCN: "选择一条请求并编辑…",
+    zhTW: "選擇一則請求並編輯…",
+  },
+  "schedules.enableAutomatic": {
+    en: "Run automatically on this schedule",
+    zhCN: "按此计划自动运行",
+    zhTW: "依此排程自動執行",
+  },
   "schedules.newJob": {
     en: "New Schedule",
     zhCN: "新建定时任务",

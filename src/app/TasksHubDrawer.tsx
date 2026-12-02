@@ -4,6 +4,7 @@ import { useLayoutStore, type TasksHubTab } from "@/core/layoutStore";
 import { Drawer, SegmentedControl } from "@/ui/primitives";
 import { SchedulesDrawer } from "@/features/schedules/SchedulesDrawer";
 import { TasksDrawer } from "@/features/tasks/TasksDrawer";
+import { useChatStore } from "@/features/chat/store";
 import { WorkflowDrawer } from "@/features/workflows/WorkflowDrawer";
 import {
   partitionBackgroundJobs,
@@ -26,6 +27,7 @@ export interface TasksHubDrawerProps {
 export function TasksHubDrawer({ open, onClose }: TasksHubDrawerProps) {
   const { t } = useI18n();
   const activeConvId = useShellStore(selectActiveConversationId);
+  const activeTree = useChatStore((s) => (activeConvId ? s.trees[activeConvId] ?? null : null));
   const { workflowChanged } = useToolServices();
   const activeTab = useLayoutStore((s) => s.tasksTab);
   const setTasksTab = useLayoutStore((s) => s.setTasksTab);
@@ -95,6 +97,7 @@ export function TasksHubDrawer({ open, onClose }: TasksHubDrawerProps) {
             open={open}
             onClose={onClose}
             activeConversationId={activeConvId}
+            activeTree={activeTree}
             onInspectRun={inspectRun}
           />
         )}

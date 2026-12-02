@@ -29,7 +29,7 @@ test("[GW-01] scheduled skills use Terra and keep saved skill metadata and works
     extraEnv: { NOEXP_WORKSPACE_DOCUMENTS_DIR: documents } };
   const modules = path.join(dir, "modules");
   const { createBlankSkillDraft } = await bundleAndImport(modules, "src/features/skills/skillLogic.ts", "skills.mjs");
-  const { createBlankScheduleJob } = await bundleAndImport(modules, "src/features/schedules/scheduleLogic.ts", "jobs.mjs");
+  const { createBlankScheduleJob, createScheduleFromRequest, listReusableRequests } = await bundleAndImport(modules, "src/features/schedules/scheduleLogic.ts", "jobs.mjs");
   const newSkill = (id) => ({ ...createBlankSkillDraft(), id, title: id, systemPrompt: `Instruction from ${id}.` });
   const newJob = (skill) => ({ ...createBlankScheduleJob(), id: `job-${skill.id}`, name: skill.title,
     skillId: skill.id, prompt: `[[${skill.id}]] Resolve the scheduled request.` });
@@ -110,5 +110,32 @@ test("[GW-01] scheduled skills use Terra and keep saved skill metadata and works
     assert.equal(child.conversation.workspaceRoot, bound.workspaceRoot);
     assert.equal(child.conversation.parentConversationId, parent.id);
     assert.equal(child.activePath.length, 0);
+  });
+
+  await t.test("[CREAO-04] a request reused from a conversation saves paused and Run now answers it in that conversation", async () => {
+    const conversation = await client.command("create_conversation", { title: "Delivery check" });
+    gateway.on("reuse-first", { chunks: ["First answer."] });
+    const { started } = await client.send(conversation.id, "[[reuse-first]] List the failing checks.");
+    assert.ok(started && await client.waitTerminal(started.runId, 30_000));
+    const tree = await client.command("get_conversation_tree", { conversationId: conversation.id });
+    const [request] = listReusableRequests(tree, conversation.id);
+    assert.equal(request.content, "[[reuse-first]] List the failing checks.");
+    const draft = createScheduleFromRequest(tree.conversation, request);
+    const saved = await client.command("save_schedule_job", { job: draft });
+    assert.equal(saved.enabled, false);
+    assert.equal(saved.conversationId, conversation.id);
+    assert.equal(saved.model, tree.conversation.activeModel);
+    const before = gateway.byTag("reuse-first").length;
+    const run = await client.command("run_schedule_job_now", { jobId: saved.id });
+    assert.equal(run.status, "completed");
+    const requests = gateway.byTag("reuse-first");
+    assert.equal(requests.length, before + 1);
+    assert.ok(requests.at(-1).lastUserText.includes("List the failing checks."));
+    const after = await client.command("get_conversation_tree", { conversationId: conversation.id });
+    assert.equal(after.activePath.at(-1)?.content, "First answer.");
+    assert.ok(after.activePath.length > tree.activePath.length);
+    const stored = (await client.command("list_schedule_jobs")).find((job) => job.id === saved.id);
+    assert.equal(stored.enabled, false, "Run now does not switch automatic runs on");
+    assert.equal(stored.runCount, 1);
   });
 });

@@ -12,7 +12,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import type { ScheduleJob, ScheduleTrigger } from "@/core/bindings";
+import type { ConversationTreeView, ScheduleJob, ScheduleTrigger } from "@/core/bindings";
 import { SPECIALIST_ROLE_IDS } from "@/core/delegateRoles";
 import { describeErrorSummary } from "@/core/errors";
 import { useI18n, type TranslationKey } from "@/core/i18n";
@@ -21,9 +21,11 @@ import { isImeComposing } from "@/ui/ime";
 import { Badge, Button, Drawer, Switch, InlineNotice } from "@/ui/primitives";
 import {
   createBlankScheduleJob,
+  createScheduleFromRequest,
   CRON_PRESETS,
   formatTriggerSummary,
   fromIntervalSeconds,
+  listReusableRequests,
   toIntervalSeconds,
   validateCronExpr,
   validateScheduleJob,
@@ -37,6 +39,8 @@ export interface SchedulesDrawerProps {
   onClose: () => void;
   embedded?: boolean;
   activeConversationId?: string | null;
+  /** The open conversation's tree, whose user requests can become jobs. */
+  activeTree?: ConversationTreeView | null;
   onInspectRun?: (runId: string) => void;
 }
 
@@ -45,6 +49,7 @@ export function SchedulesDrawer({
   onClose,
   embedded = false,
   activeConversationId = null,
+  activeTree = null,
   onInspectRun,
 }: SchedulesDrawerProps) {
   const { t: tp } = useI18n();
@@ -86,6 +91,10 @@ export function SchedulesDrawer({
   >(null);
 
   const cronValidation = useMemo(() => validateCronExpr(cronExpr), [cronExpr]);
+  const requests = useMemo(
+    () => listReusableRequests(activeTree, activeConversationId),
+    [activeTree, activeConversationId],
+  );
 
   const roleOptions = useMemo(() => {
     const builtin = SPECIALIST_ROLE_IDS.map((id) => ({
@@ -215,6 +224,28 @@ export function SchedulesDrawer({
           </Button>
         </div>
 
+        {activeTree && requests.length > 0 && !editingJob && (
+          <label className="block space-y-1 text-xs text-ink-secondary">
+            <span>{tp("schedules.reuseRequest")}</span>
+            <select
+              value=""
+              onChange={(e) => {
+                const request = requests.find((msg) => msg.id === e.target.value);
+                const job = request && createScheduleFromRequest(activeTree.conversation, request);
+                if (job) openEditor(job);
+              }}
+              className="h-8 w-full rounded-lg border border-hairline bg-elevated px-2 text-xs text-ink-primary focus:border-accent-warm focus:outline-none"
+            >
+              <option value="">{tp("schedules.chooseRequest")}</option>
+              {requests.map((msg) => (
+                <option key={msg.id} value={msg.id}>
+                  {msg.content.trim().slice(0, 140)}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+
         {noticeText && (
           <InlineNotice tone="success">{noticeText}</InlineNotice>
         )}
@@ -299,6 +330,15 @@ export function SchedulesDrawer({
                   ))}
                 </select>
               </label>
+            </div>
+
+            <div className="flex items-center gap-2 text-ink-secondary">
+              <Switch
+                checked={editingJob.enabled}
+                onCheckedChange={(enabled) => setEditingJob({ ...editingJob, enabled })}
+                label={tp("schedules.enableAutomatic")}
+              />
+              <span>{tp("schedules.enableAutomatic")}</span>
             </div>
 
             {/* Trigger Mode Selector */}

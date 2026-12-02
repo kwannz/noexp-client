@@ -1,4 +1,10 @@
-import type { ScheduleJob, ScheduleTrigger } from "@/core/bindings";
+import type {
+  Conversation,
+  ConversationTreeView,
+  MessageNode,
+  ScheduleJob,
+  ScheduleTrigger,
+} from "@/core/bindings";
 
 export type IntervalUnit = "seconds" | "minutes" | "hours";
 
@@ -164,6 +170,40 @@ export function createBlankScheduleJob(): ScheduleJob {
     lastStatus: null,
     runCount: 0,
     updatedAt: new Date().toISOString(),
+  };
+}
+
+/** User requests on the active branch of the open conversation, newest first. */
+export function listReusableRequests(
+  tree: Pick<ConversationTreeView, "conversation" | "activePath"> | null | undefined,
+  activeConversationId: string | null,
+): MessageNode[] {
+  if (!tree || !activeConversationId || tree.conversation.id !== activeConversationId) return [];
+  return tree.activePath
+    .filter((msg) => msg.role === "user" && msg.content.trim() !== "")
+    .reverse();
+}
+
+/**
+ * A paused job that reruns `message` in its own conversation with the
+ * conversation's model and skill. Attachments are not copied.
+ */
+export function createScheduleFromRequest(
+  conversation: Pick<Conversation, "id" | "title" | "skillId" | "activeModel">,
+  message: Pick<MessageNode, "role" | "content" | "conversationId">,
+): ScheduleJob | null {
+  const prompt = message.content.trim();
+  if (!prompt || message.role !== "user" || message.conversationId !== conversation.id) {
+    return null;
+  }
+  return {
+    ...createBlankScheduleJob(),
+    name: conversation.title,
+    prompt,
+    conversationId: conversation.id,
+    skillId: conversation.skillId,
+    model: conversation.activeModel,
+    enabled: false,
   };
 }
 

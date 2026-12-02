@@ -300,3 +300,68 @@ test("[Goal-2B] Composer non-destructive Skill injection, Sidebar multi-tags, sp
   assert.equal(report.totalErrors, 0, "All ENFORCED gates must report 0 errors");
   assert.equal(report.totalWarnings, 0, "All ENFORCED gates must report 0 warnings");
 });
+
+test("[CREAO-04] reuse a chosen chat request as a paused, editable job in its original conversation", async () => {
+  const schedMod = await loadTsModule(
+    "src/features/schedules/scheduleLogic.ts",
+    "scheduleFromRequest.mjs",
+  );
+  const conversation = { id: "main", title: "交付检查", skillId: "review", activeModel: "local-model" };
+  const node = (id, role, content, conversationId = "main") => ({ id, role, content, conversationId });
+  const tree = {
+    conversation,
+    activePath: [
+      node("u1", "user", "  列出还未通过的检查\n并注明负责人。  "),
+      node("a1", "assistant", "好的"),
+      node("u2", "user", "   "),
+      node("u3", "user", "再按严重程度排序"),
+    ],
+  };
+
+  const requests = schedMod.listReusableRequests(tree, "main");
+  assert.deepEqual(requests.map((m) => m.id), ["u3", "u1"], "newest user request first, blank and assistant turns skipped");
+  assert.deepEqual(schedMod.listReusableRequests(tree, "other"), [], "a tree of another conversation offers nothing");
+  assert.deepEqual(schedMod.listReusableRequests(null, "main"), []);
+
+  const job = schedMod.createScheduleFromRequest(conversation, requests[1]);
+  assert.equal(job.prompt, "列出还未通过的检查\n并注明负责人。");
+  assert.equal(job.name, conversation.title);
+  assert.equal(job.model, conversation.activeModel);
+  assert.equal(job.skillId, conversation.skillId);
+  assert.equal(job.conversationId, conversation.id);
+  assert.equal(job.enabled, false, "a reused request starts paused");
+  assert.equal(job.nextRunAt, null);
+  assert.equal(schedMod.validateScheduleJob(job), null, "the prefilled job is saveable as-is");
+  assert.equal(schedMod.createScheduleFromRequest(conversation, { ...requests[1], conversationId: "side" }), null);
+  assert.equal(schedMod.createScheduleFromRequest(conversation, { ...requests[1], content: "  " }), null);
+  assert.equal(schedMod.createScheduleFromRequest(conversation, { ...requests[1], role: "assistant" }), null);
+});
+
+test("[CREAO-04] the schedules panel offers the open conversation's requests and hides them for another conversation", async () => {
+  const drawerMod = await loadTsModule(
+    "src/features/schedules/SchedulesDrawer.tsx",
+    "schedulesDrawerReuse.mjs",
+  );
+  const conversation = { id: "main", title: "交付检查", skillId: null, activeModel: "local-model" };
+  const activeTree = {
+    conversation,
+    activePath: [
+      { id: "u1", role: "user", content: "列出还未通过的检查", conversationId: "main" },
+      { id: "a1", role: "assistant", content: "好的", conversationId: "main" },
+    ],
+  };
+  const render = (activeConversationId) =>
+    renderToStaticMarkup(
+      React.createElement(drawerMod.SchedulesDrawer, {
+        open: true,
+        onClose: () => {},
+        embedded: true,
+        activeConversationId,
+        activeTree,
+      }),
+    );
+  const shown = render("main");
+  assert.match(shown, /<option value="u1">列出还未通过的检查<\/option>/);
+  assert.doesNotMatch(shown, /<option value="a1">/);
+  assert.doesNotMatch(render("other"), /<option value="u1">/);
+});

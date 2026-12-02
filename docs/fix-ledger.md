@@ -1080,3 +1080,13 @@ Node 脚本、测试与 bench 仍直接读环境变量，名字与登记表一�
 #### CREAO-UI-01d：侧栏「新对话」按钮的可访问名称
 
 侧栏「新对话」按钮把快捷键提示（⌘⇧O）写在按钮文字里，读屏与按名称定位都读到「新对话⌘⇧O」，`tests/side-chat-real.test.mjs` 按名称「New Chat」找不到按钮而失败。按钮改为 `aria-label` 只写名称，快捷键用 `aria-keyshortcuts` 声明。测试：上述侧聊套件在改动前失败、改动后 20/20 通过。
+
+<a id="creao-04"></a>
+### CREAO-04（来源 codex/creao-home-visual fbfda472）：对话请求转为可重复运行的定时任务
+
+来源分支的做法按今天的结构重做：不改后端，调度器本来就按任务的 `conversationId`、`model`、`skillId` 回到原对话运行并记录运行历史。`scheduleLogic.ts` 新增 `listReusableRequests`（当前对话活动分支上的非空用户请求，最新在前；树不属于当前对话时为空）与 `createScheduleFromRequest`（名称取对话标题，提示词取请求文字，模型与技能取对话的 `activeModel`/`skillId`，默认暂停；来源用的 `presetId` 字段今天已改名为 `skillId`）。`TasksHubDrawer`（app 层）从聊天 store 取当前对话的树传给 `SchedulesDrawer`，features 之间不互相引用。定时任务页在未编辑时显示「从当前对话创建任务」下拉，选中后在既有编辑器里打开；编辑器新增「按此计划自动运行」开关（新建空白任务仍默认启用，转来的任务默认暂停）。源附件不克隆。i18n 三语新增 `schedules.reuseRequest`、`schedules.chooseRequest`、`schedules.enableAutomatic`。
+
+测试：`tests/skills-schedules.test.mjs` 两条 `[CREAO-04]`：真实构建的 `scheduleLogic` 断言请求筛选顺序、跨对话为空、生成任务的字段与暂停状态、可直接通过校验，以及助手消息、空白、别的对话的消息被拒绝；真实构建的 `SchedulesDrawer` 服务端渲染断言当前对话的请求出现在下拉里、助手消息不出现、别的对话不出现。改动前两条都失败（函数不存在）。`tests/scheduled-skill-real.test.mjs` 新增子测试 `[CREAO-04]`：真实服务端进程、临时 SQLite、本机 Responses 协议测试网关，发一条消息后从真实对话树取请求生成任务，保存后仍为暂停，「立即运行」把回答追加到同一对话，任务仍暂停、运行次数 1。
+
+验收：浏览器形态（真实 `server` 进程、临时数据目录、本机协议测试网关，1440px）走过：定时页出现下拉，选中请求后编辑器带对话标题、请求文字与关闭的自动运行开关；保存后列表显示「已暂停」；立即运行完成，回答出现在原对话；从下拉打开后取消回到列表。桌面（Tauri）形态、真实 `ai.noexp.net` 网关与远端 SSH 未测：本次没有启动桌面应用，也没有读取已保存的网关凭据。
+
