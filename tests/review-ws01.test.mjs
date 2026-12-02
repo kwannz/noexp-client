@@ -18,7 +18,7 @@ async function loadReview() {
     "review-ws01-harness",
     [
       `export { ReviewPane } from "@/features/review/ReviewPane";`,
-      `export { useReviewStore } from "@/features/review/store";`,
+      `export { useReviewStore, reviewAnnotationKey } from "@/features/review/store";`,
       `export { I18nProvider } from "@/core/i18n";`,
     ],
     { liveZustand: true },
@@ -66,4 +66,23 @@ test("[WS-01] a rollback refused during a run shows the localized explanation in
   }
   assert.ok(!render(mod, "zh-CN").includes(RUN_ACTIVE.message), "the English backend text is not shown in Chinese");
   mod.useReviewStore.setState({ error: null });
+});
+
+test("[WS-01] review annotations belong to one conversation and folder and survive switching away and back", async () => {
+  const mod = await loadReview();
+  const store = mod.useReviewStore;
+  const note = { filePath: "src/app.ts", startLine: 3, endLine: 3, quotedLines: ["const a = 1;"], comment: "Rename a" };
+  store.getState().addAnnotation(mod.reviewAnnotationKey("conv-a", "/work/a"), note);
+
+  const send = 'data-testid="review-send-annotations"';
+  assert.ok(render(mod, "en").includes(send), "conversation A shows its draft annotation");
+  assert.ok(
+    !render(mod, "en", { conversationId: "conv-b" }).includes(send),
+    "conversation B on the same folder does not see A's note",
+  );
+  assert.ok(!render(mod, "en", { workspaceCwd: "/work/other" }).includes(send), "a rebound folder starts clean");
+  assert.ok(render(mod, "en").includes(send), "switching back to A keeps the note");
+
+  store.getState().clearAnnotations(mod.reviewAnnotationKey("conv-a", "/work/a"));
+  assert.ok(!render(mod, "en").includes(send), "sending clears A's draft");
 });

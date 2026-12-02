@@ -16,12 +16,15 @@ import { Badge, Button, SegmentedControl } from "@/ui/primitives";
 import { cn } from "@/ui/utils";
 import { CommitFooter } from "@/features/review/CommitFooter";
 import { DiffFileBlock } from "@/features/review/DiffFileBlock";
-import { useReviewStore } from "@/features/review/store";
+import { reviewAnnotationKey, useReviewStore } from "@/features/review/store";
 import {
   formatReviewAnnotationsMessage,
   resolveEffectiveCheckpointId,
+  type ReviewAnnotation,
   type ReviewDiffScope,
 } from "@/features/review/types";
+
+const NO_ANNOTATIONS: ReviewAnnotation[] = [];
 
 export interface ReviewPaneProps {
   visible: boolean;
@@ -45,7 +48,11 @@ export function ReviewPane({
   const selectedCheckpointId = useReviewStore((s) => s.selectedCheckpointId);
   const diff = useReviewStore((s) => s.diff);
   const checkpoints = useReviewStore((s) => s.checkpoints);
-  const annotations = useReviewStore((s) => s.annotations);
+  const annotationKey =
+    conversationId && workspaceCwd ? reviewAnnotationKey(conversationId, workspaceCwd) : null;
+  const annotations = useReviewStore((s) =>
+    annotationKey ? (s.annotationsByKey[annotationKey] ?? NO_ANNOTATIONS) : NO_ANNOTATIONS,
+  );
   const loading = useReviewStore((s) => s.loading);
   const mutating = useReviewStore((s) => s.mutating);
   const error = useReviewStore((s) => s.error);
@@ -54,9 +61,15 @@ export function ReviewPane({
   const setScope = useReviewStore((s) => s.setScope);
   const setSelectedCheckpointId = useReviewStore((s) => s.setSelectedCheckpointId);
   const refresh = useReviewStore((s) => s.refresh);
-  const addAnnotation = useReviewStore((s) => s.addAnnotation);
-  const removeAnnotation = useReviewStore((s) => s.removeAnnotation);
-  const clearAnnotations = useReviewStore((s) => s.clearAnnotations);
+  const addAnnotationFor = useReviewStore((s) => s.addAnnotation);
+  const removeAnnotationFor = useReviewStore((s) => s.removeAnnotation);
+  const clearAnnotationsFor = useReviewStore((s) => s.clearAnnotations);
+  const addAnnotation = (annotation: Omit<ReviewAnnotation, "id">) => {
+    if (annotationKey) addAnnotationFor(annotationKey, annotation);
+  };
+  const removeAnnotation = (id: string) => {
+    if (annotationKey) removeAnnotationFor(annotationKey, id);
+  };
   const revertFile = useReviewStore((s) => s.revertFile);
   const rollbackToCheckpoint = useReviewStore((s) => s.rollbackToCheckpoint);
 
@@ -106,7 +119,7 @@ export function ReviewPane({
     const formatted = formatReviewAnnotationsMessage(annotations);
     if (!formatted) return;
     onSendAnnotations(formatted);
-    clearAnnotations();
+    if (annotationKey) clearAnnotationsFor(annotationKey);
   };
 
   const handleRevertFile = async (filePath: string) => {
