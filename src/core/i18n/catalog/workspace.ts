@@ -91,16 +91,6 @@ export const workspaceCatalog = {
     zhCN: "Diff 与检查点",
     zhTW: "Diff 與檢查點",
   },
-  "workspace.drawerTitle": {
-    en: "Workspace Diff & Checkpoints",
-    zhCN: "工作区 Diff 与检查点",
-    zhTW: "工作區 Diff 與檢查點",
-  },
-  "workspace.drawerSubtitle": {
-    en: "Inspect uncommitted Git changes and safely roll back turn checkpoints",
-    zhCN: "查看未提交的 Git 变更，并在需要时安全回退至历史检查点",
-    zhTW: "檢視未提交的 Git 變更，並在需要時安全回退至歷史檢查點",
-  },
   "workspace.tabDiff": {
     en: "Git Diff",
     zhCN: "Git Diff",

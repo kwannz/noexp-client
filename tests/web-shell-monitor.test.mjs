@@ -181,7 +181,6 @@ test("[Goal-1B] useGlobalShortcuts Escape stack covers all drawers via unified a
     "roles",
     "skills",
     "tasks",
-    "workspace",
     "settings",
     "budget",
   ]) {

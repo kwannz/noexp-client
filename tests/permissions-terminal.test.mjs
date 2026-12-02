@@ -455,7 +455,7 @@ test("[R3-1B-4] Workspace branch validation, unified diff parser, and two-step c
     outDir,
     "workspace-ui-harness",
     [
-      `export { DiffCheckpointDrawer } from "@/features/workspace/DiffCheckpointDrawer";`,
+      `export { WorkspaceDiffPanel } from "@/features/workspace/WorkspaceDiffPanel";`,
       `export { WorkspaceBar } from "@/features/workspace/WorkspaceBar";`,
       `export { useWorkspaceStore } from "@/features/workspace/store";`,
       `export { I18nProvider } from "@/core/i18n";`,
@@ -491,17 +491,15 @@ test("[R3-1B-4] Workspace branch validation, unified diff parser, and two-step c
     React.createElement(
       wsHarness.I18nProvider,
       null,
-      React.createElement(wsHarness.DiffCheckpointDrawer, {
-        open: true,
-        onClose: () => {},
+      React.createElement(wsHarness.WorkspaceDiffPanel, {
+        active: true,
         conversationId: "conv-1",
       }),
     ),
   );
-  assert.ok(drawerHtml.includes('role="dialog"'), "DiffCheckpointDrawer must render dialog");
   assert.ok(
     drawerHtml.includes("(1)"),
-    "DiffCheckpointDrawer must display checkpoint count from workspace store",
+    "The workspace diff panel must display checkpoint count from workspace store",
   );
 
   const barHtml = renderToStaticMarkup(
@@ -510,6 +508,7 @@ test("[R3-1B-4] Workspace branch validation, unified diff parser, and two-step c
       null,
       React.createElement(wsHarness.WorkspaceBar, {
         conversationId: "conv-1",
+        onOpenReview: () => {},
       }),
     ),
   );

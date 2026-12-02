@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import type { DrawerId } from "@/core/layoutStore";
+import { toggleDrawerTool, toolForShortcut } from "@/app/toolRegistry";
 
 export type EscapeSurfaceId =
   | "modelPalette"
@@ -54,7 +55,6 @@ export interface UseGlobalShortcutsParams extends EscapeStackState {
   setSidebarOpen: (open: boolean) => void;
   toggleModelPalette: () => void;
   toggleSidebar: () => void;
-  toggleSettingsDrawer: () => void;
   onNewChat: () => Promise<void>;
   onSwapPanels?: () => void;
 }
@@ -73,7 +73,6 @@ export function useGlobalShortcuts(params: UseGlobalShortcutsParams) {
     setSidebarOpen,
     toggleModelPalette,
     toggleSidebar,
-    toggleSettingsDrawer,
     onNewChat,
     onSwapPanels,
   } = params;
@@ -103,9 +102,11 @@ export function useGlobalShortcuts(params: UseGlobalShortcutsParams) {
         toggleSidebar();
         return;
       }
-      if (mod && e.key === ",") {
+      // Tool shortcuts come from the tool registry (UI-04).
+      const tool = toolForShortcut(e);
+      if (tool) {
         e.preventDefault();
-        toggleSettingsDrawer();
+        toggleDrawerTool(tool.id);
         return;
       }
       if (e.key === "Escape") {
@@ -145,7 +146,6 @@ export function useGlobalShortcuts(params: UseGlobalShortcutsParams) {
     sidebarOpen,
     splitOpen,
     toggleModelPalette,
-    toggleSettingsDrawer,
     toggleSidebar,
   ]);
 }

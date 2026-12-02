@@ -1,208 +1,53 @@
-import type {
-  CompactionSegment,
-  ConversationTreeView,
-  ErrorHotspot,
-  GlobalConfig,
-  ModelSpec,
-  Skill,
-} from "@/core/bindings";
-import type { ReportContext, ThreePartErrorView } from "@/core/errors";
 import { useLayoutStore } from "@/core/layoutStore";
-import type { ModelCatalogStatus } from "@/core/models";
-import type { ThemePreference, ThemePreset } from "@/core/theme";
-import type { GatewayTestResult } from "@/core/transport";
 import { DrawerBackdrop } from "@/ui/primitives";
-import { DiagnosticsHubDrawer } from "@/app/DiagnosticsHubDrawer";
-import { ErrorToast, type ToastMessage } from "@/app/ErrorToast";
-import { TasksHubDrawer } from "@/app/TasksHubDrawer";
+import { ErrorToast } from "@/app/ErrorToast";
+import { inspectRun, reportErrorView } from "@/app/diagnosticsRouting";
+import { useShellStore } from "@/app/shellStore";
+import { DRAWER_TOOLS, closeTool, openSettingsForGateway, openTool, requestCloseTool } from "@/app/toolRegistry";
+import { useToolServices } from "@/app/toolServices";
 import { ModelCommandPalette } from "@/features/models/ModelCommandPalette";
-import { TokenBudgetDrawer } from "@/features/context/TokenBudgetDrawer";
-import { DesktopUpdateProvider } from "@/features/settings/DesktopUpdates";
-import { SettingsDrawer, requestSettingsClose } from "@/features/settings/SettingsDrawer";
-import { MemoryPalaceDrawer } from "@/features/memory/MemoryPalaceDrawer";
-import { RulesDrawer } from "@/features/rules/RulesDrawer";
-import { RolesDrawer } from "@/features/roles/RolesDrawer";
-import { PluginsDrawer } from "@/features/plugins/PluginsDrawer";
-import { SkillsDrawer } from "@/features/skills/SkillsDrawer";
-import { DiffCheckpointDrawer } from "@/features/workspace/DiffCheckpointDrawer";
 
-export interface AppDrawersProps {
-  onCloseDrawer: () => void;
-  onOpenRulesDrawer: () => void;
-  onOpenRolesDrawer: () => void;
-  onOpenPluginsDrawer: () => void;
-
-  catalogModels: ModelSpec[];
-  activeModelId: string | null;
-  canChooseModel: boolean;
-  onSelectModel: (modelId: string) => void;
-  modelCatalogStatus: ModelCatalogStatus;
-  modelCatalogError: string | null;
-  onOpenSettings: () => void;
-  onSyncModels: () => Promise<void>;
-  isSyncingModels: boolean;
-
-  activeConvId: string | null;
-  treeView: ConversationTreeView | null;
-  onToggleMute: (msgId: string, muted: boolean) => void;
-  onCompactHistory: () => Promise<void>;
-  onListCompactionSegments: (conversationId: string) => Promise<CompactionSegment[]>;
-  onRestoreCompactedSegment: (segmentId: string) => Promise<boolean>;
-
-
-  settingsFocusApiKeyNonce?: number;
-  showGatewaySendGuide?: boolean;
-  config: GlobalConfig | null;
-  theme: ThemePreference;
-  onThemeChange: (next: ThemePreference) => void;
-  themePreset: ThemePreset;
-  onThemePresetChange: (next: ThemePreset) => void;
-  onSaveConfig: (next: GlobalConfig) => Promise<true | { error: unknown }>;
-  onTestConnection: (draftConfig: GlobalConfig) => Promise<GatewayTestResult>;
-
-  onWorkflowChanged?: () => void;
-
-  selectedPresetId: string | null;
-  onApplySkill: (skill: Skill) => void;
-
-  showToast: (text: string) => void;
-  toast: ToastMessage | null;
-  onDismissToast: () => void;
-  onInspectRun: (runId: string | null, conversationId?: string | null) => void;
-  onReportErrorView: (view: ThreePartErrorView) => void;
-  onOpenSettingsFromToast?: () => void;
-  onReportFromDiagnostics: (prefill: ReportContext) => void;
-  onInspectHotspot: (hotspot: ErrorHotspot) => void;
-  onReportHotspot: (hotspot: ErrorHotspot) => void;
-  onOpenFeedbackInbox: () => void;
-}
-
-export function AppDrawers(props: AppDrawersProps) {
+/**
+ * The overlay layer: the model palette, every drawer tool of the tool registry (UI-04) and the
+ * toast. Nothing is passed in; each drawer reads its own data.
+ */
+export function AppDrawers() {
   const activeDrawer = useLayoutStore((s) => s.activeDrawer);
   const modelPaletteOpen = useLayoutStore((s) => s.modelPaletteOpen);
   const setModelPaletteOpen = useLayoutStore((s) => s.setModelPaletteOpen);
+  const canChooseModel = useShellStore((s) => s.mainSelection.id !== null);
+  const toast = useShellStore((s) => s.toast);
+  const dismissToast = useShellStore((s) => s.dismissToast);
+  const services = useToolServices();
 
   return (
     <>
       <ModelCommandPalette
         open={modelPaletteOpen}
         onClose={() => setModelPaletteOpen(false)}
-        models={props.catalogModels}
-        activeModelId={props.activeModelId}
-        canChoose={props.canChooseModel}
-        onSelect={props.onSelectModel}
-        catalogStatus={props.modelCatalogStatus}
-        catalogError={props.modelCatalogError}
-        onOpenSettings={props.onOpenSettings}
-        onSyncModels={props.onSyncModels}
+        models={services.catalog.models}
+        activeModelId={services.activeModelId}
+        canChoose={canChooseModel}
+        onSelect={services.selectModel}
+        catalogStatus={services.catalog.status}
+        catalogError={services.catalog.error}
+        onOpenSettings={() => openTool("settings")}
+        onSyncModels={services.catalog.sync}
       />
 
       {/* Single shared backdrop for all slide-over drawers (M12 #6) */}
-      <DrawerBackdrop
-        open={activeDrawer !== null}
-        onClose={activeDrawer === "settings" ? requestSettingsClose : props.onCloseDrawer}
-      />
+      <DrawerBackdrop open={activeDrawer !== null} onClose={requestCloseTool} />
 
-      <TokenBudgetDrawer
-        open={activeDrawer === "budget"}
-        onClose={props.onCloseDrawer}
-        conversationId={props.activeConvId}
-        budget={props.treeView?.budget ?? null}
-        rollingSummary={props.treeView?.conversation.rollingSummary ?? null}
-        activePath={props.treeView?.activePath ?? []}
-        onToggleMute={props.onToggleMute}
-        onCompactHistory={props.onCompactHistory}
-        onListCompactionSegments={props.onListCompactionSegments}
-        onRestoreCompactedSegment={props.onRestoreCompactedSegment}
-      />
-
-
-      <DesktopUpdateProvider settingsOpen={activeDrawer === "settings"}>
-        <SettingsDrawer
-          isSyncingModels={props.isSyncingModels}
-          open={activeDrawer === "settings"}
-          onClose={props.onCloseDrawer}
-          focusApiKeyNonce={props.settingsFocusApiKeyNonce}
-          showGatewaySendGuide={props.showGatewaySendGuide}
-          config={props.config}
-          models={props.catalogModels}
-          modelCatalogStatus={props.modelCatalogStatus}
-          modelCatalogError={props.modelCatalogError}
-          theme={props.theme}
-          onThemeChange={props.onThemeChange}
-          themePreset={props.themePreset}
-          onThemePresetChange={props.onThemePresetChange}
-          onSaveConfig={props.onSaveConfig}
-          onSyncModels={props.onSyncModels}
-          onTestConnection={props.onTestConnection}
-          onOpenRules={props.onOpenRulesDrawer}
-          onOpenRoles={props.onOpenRolesDrawer}
-          onOpenPlugins={props.onOpenPluginsDrawer}
-        />
-      </DesktopUpdateProvider>
-
-      <MemoryPalaceDrawer
-        open={activeDrawer === "memory"}
-        onClose={props.onCloseDrawer}
-        conversationId={props.activeConvId}
-        onNotice={props.showToast}
-      />
-
-      <RulesDrawer
-        open={activeDrawer === "rules"}
-        onClose={props.onCloseDrawer}
-        onNotice={props.showToast}
-      />
-
-      <RolesDrawer
-        open={activeDrawer === "roles"}
-        onClose={props.onCloseDrawer}
-        onNotice={props.showToast}
-      />
-
-      <PluginsDrawer
-        open={activeDrawer === "plugins"}
-        onClose={props.onCloseDrawer}
-        onNotice={props.showToast}
-      />
-
-      <DiagnosticsHubDrawer
-        open={activeDrawer === "diagnostics"}
-        onClose={props.onCloseDrawer}
-        onInspectRun={props.onInspectRun}
-        onReportFromDiagnostics={props.onReportFromDiagnostics}
-        onInspectHotspot={props.onInspectHotspot}
-        onReportHotspot={props.onReportHotspot}
-        onOpenFeedbackInbox={props.onOpenFeedbackInbox}
-      />
-
-      <SkillsDrawer
-        open={activeDrawer === "skills"}
-        onClose={props.onCloseDrawer}
-        activeSkillId={props.selectedPresetId}
-        onApplySkill={props.onApplySkill}
-      />
-
-      <TasksHubDrawer
-        open={activeDrawer === "tasks"}
-        onClose={props.onCloseDrawer}
-        activeConvId={props.activeConvId}
-        onInspectRun={props.onInspectRun}
-        onWorkflowChanged={props.onWorkflowChanged}
-      />
-
-      <DiffCheckpointDrawer
-        open={activeDrawer === "workspace"}
-        onClose={props.onCloseDrawer}
-        conversationId={props.activeConvId}
-      />
+      {DRAWER_TOOLS.map(({ id, component: Tool }) => (
+        <Tool key={id} open={activeDrawer === id} onClose={closeTool} />
+      ))}
 
       <ErrorToast
-        toast={props.toast}
-        onDismiss={props.onDismissToast}
-        onInspectRun={props.onInspectRun}
-        onReportIssue={props.onReportErrorView}
-        onOpenSettings={props.onOpenSettingsFromToast}
+        toast={toast}
+        onDismiss={dismissToast}
+        onInspectRun={inspectRun}
+        onReportIssue={reportErrorView}
+        onOpenSettings={openSettingsForGateway}
       />
     </>
   );

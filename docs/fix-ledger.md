@@ -812,3 +812,43 @@ AGENTS.md 要求整个应用在系统钥匙串里只占一个条目、存全部�
 复核第二轮：`context/compactor.rs` 的 `summarize_slice_with_model` 还有第五份辅助调用（`ModelStreamRequest::auxiliary` + `stream_turn`，用调用方的取消信号，不设时限，错误直接透传为 NET-001）。它与另外四个是同一件事——一次辅助单轮模型调用——差别只在取消与时限，于是合并：`aux_turn` 移到 Layer 0 的 `crates/core/src/context/aux_turn.rs`（compactor 在 Layer 0，不能向上引用 `prompt`；规则 3），新增两个参数 `timeout: Option<Duration>` 与 `cancel_rx: Option<&mut watch::Receiver<bool>>`。四个短任务传 `Some(AUX_TURN_TIMEOUT)`（20 秒，不变）与 `None`；上下文压缩传 `None`（不设时限，与原来相同）与调用方的取消信号，取消时 `aux_turn` 返回 `AppError::Cancelled`，压缩把它还原成原来的 `ModelSummaryOutcome::Cancelled`（自动压缩记 `report.cancelled`，手动压缩报 RUN-499）。`compact_conversation_with_model` 自己的密钥检查（AppError::Gateway）删除，由 `aux_turn` 的 NET-030 承担；顺序上的差别：未配置密钥且没有可压缩的旧消息时，现在先报"没有可压缩的消息"（InvalidInput）。可见变化：压缩摘要失败的错误码由 NET-001 改为 NET-030/031/032（网关拒绝保留其类别）；自动压缩失败时的告警文字与超窗报错的外层文字不变，只是内含的错误文本带上了这些码。
 
 测试：同文件新增 "context_compaction_summary_reports_a_gateway_quota_denial_like_every_auxiliary_call"——回环 Responses 对端对手动压缩的摘要请求回 200 + `insufficient_quota`，断言 NET-032、UserFixable、请求模型是 Terra、指令是摘要任务、没有写入压缩段；改动前失败（`left: "NET-001", right: "NET-032"`），改动后通过。新增 "context_compaction_summary_call_stops_when_the_caller_cancels"——对端读到摘要请求后挂住连接不回答，测试随即发取消，断言 10 秒内以 `AppError::Cancelled` 结束、没有写入压缩段；它守的是合并后取消仍然生效，改动前后都通过。core 库全部测试 205 过 2 忽略（含 `tests_compactor` 的 C-03 失败告警与超窗报错）。真机验收（真实网关下的压缩与取消）：未测，本工作树无应用已保存的网关凭据。
+<a id="ui-04-reg"></a>
+
+### UI-04-REG（审计 UI-04，用户决定 D7 / ADR-010）：工具注册表成为应用壳唯一的工具入口来源，删除重复入口
+
+审计指出应用壳靠深层 prop drilling 接线：`AppDrawersProps` 41 个字段（审计时 66），`TopNav` 44 个属性、17 个 `onToggleX` 回调（不传就静默隐藏菜单项），`App.tsx` 268 个 JSX 属性赋值（按 `\w+={` 计 230，审计时 225），新增一个抽屉要改 4 个以上文件；同一能力有多个入口。本次为第 1 步：
+
+- `src/app/toolRegistry.tsx` 是唯一的工具表：`id → {component, labelKey, icon, shortcut, opens（drawer / tool-area）, entry（tools-menu / system-menu / topnav-button / tool-area）}`。TopNav 的 Tools/System 菜单（`ToolMenuItems`）、TopNav 的工具按钮、右侧工具区的标签（`SplitWorkspace`）、抽屉层（`AppDrawers`）和快捷键（`useGlobalShortcuts`，Settings 的 ⌘,/Ctrl+, 从注册表取，不再写死在 `nav.settingsTooltip` 文案里）都由它生成；`openTool` / `toggleDrawerTool` / `closeTool` / `requestCloseTool` 是打开关闭工具的唯一路径，取代 `useLayoutOverlays` 的 `openDrawerExclusive`、`toggleDrawerExclusive`、`handleCloseDrawer`、`toggleDiagnosticsDrawer`、`openDiagnosticsForRun`。
+- 抽屉从自己的 store 取数：新增 `src/app/shellStore.ts`（当前主任务、配置、提示条、Skills 归属任务、API Key 聚焦），`App` 的对应 `useState` 移入；`useShowToast` 是唯一的提示入口。诊断的跳转与上报（原 `useWebSessionBridge` 中五个回调）移到 `src/app/diagnosticsRouting.ts`，诊断与任务抽屉直接调用。只有 App 自己的 hook 能完成的动作（模型目录、主题、保存配置、技能应用、上下文压缩、工作流刷新）经 `ToolServicesContext` 注入一次。
+- 计数（之后）：`AppDrawersProps` 删除，`AppDrawers` 无属性；`TopNav` 17 个属性、4 个 `on*` 回调，不再有任何按工具的属性；`App.tsx` JSX 属性赋值 210（按 `\w+={` 计 172），796 行（原 876）。
+
+入口前后（ADR-010：左项目、中主任务、单一右工具区）：
+
+| 能力 | 之前的入口 | 之后的唯一入口 |
+| --- | --- | --- |
+| Skills / Memory / Plugins | Tools 菜单 + 侧栏底部快捷按钮 | Tools 菜单（侧栏底部按钮删除） |
+| Rules / Roles | System 菜单 + 设置抽屉"治理"按钮 | System 菜单（设置内按钮删除；Plugins 同样删除） |
+| 任务（待办/工作流/定时） | Tools 菜单 Tasks + TopNav 任务按钮；Workflows、Schedules 菜单项从未接线 | TopNav 后台任务按钮（含运行数）；工作流、定时在抽屉标签内 |
+| 上下文预算 | System 菜单 + TopNav 用量按钮（空任务时隐藏） | TopNav 用量按钮，空任务时也显示（不带数字，U-03） |
+| 诊断（追踪/监控/反馈） | System 菜单；Monitor、Feedback 菜单项从未接线 | System 菜单，监控与反馈在抽屉标签内 |
+| 设置 | TopNav 齿轮 + ⌘, | 同左，快捷键来自注册表 |
+| Diff/检查点 | 右侧工具区 Diff 标签 + `DiffCheckpointDrawer` 抽屉（只经 WorkspaceBar 的死分支可达） | 右侧工具区 Diff 标签；抽屉与 `"workspace"` 抽屉 id 删除，`DiffCheckpointDrawer.tsx` 改名 `WorkspaceDiffPanel.tsx` |
+| 文件/预览/浏览器/终端/审查/桌面 | 右侧工具区标签 | 同左，标签由注册表生成（桌面仅原生） |
+| 后台任务运行提示 | Tools 菜单触发按钮上的提示圆点（有后台任务运行时亮） + TopNav 任务按钮上的运行数 | TopNav 任务按钮上的运行数（圆点删除：任务入口已不在 Tools 菜单里，运行数在唯一入口上直接显示） |
+| 上下文用量数字 | System 菜单"上下文"项上的用量徽标 + TopNav 用量按钮上的数字 | TopNav 用量按钮上的数字（徽标随 System 菜单项一起删除，数字留在唯一入口上） |
+
+保留的上下文动作（不是导航入口）：错误提示条与模型面板里的"打开设置"、网关状态胶囊、欢迎页的"工作区文件/规划工作流"、WorkspaceBar 的 Diff 按钮（打开右侧 Review 标签）、Composer 技能选择器的"浏览全部"。删除的文案键：`sidebar.quickSkills/quickMemory/quickPlugins`、`settings.governanceTitle/openRules/openRoles/openPlugins`、`workspace.drawerTitle/drawerSubtitle`、`nav.monitorTooltip/feedbackTooltip/schedulesTooltip/workflowsItem`；新增 `browser.tabName`。
+
+窄屏焦点：Composer 的 `autoFocus` 原先在抽屉关闭的同一提交里把焦点抢到输入框，390px 下关闭抽屉后焦点不回触发按钮；现在推迟一帧，只在没有可见控件持有焦点时才聚焦输入框。
+
+测试：`tests/tool-registry-topnav.test.mjs` 渲染真实 `TopNav`、`ToolMenuItems` 与 `SplitWorkspace`，断言菜单项、TopNav 工具按钮和工具区标签逐一来自注册表、每个工具恰有一个入口、打开的抽屉从布局 store 读取；`tests/tool-registry-real.test.mjs` 用生产构建、真实 server、SQLite、Git 与真实 Chromium，在 1440px 和 390px 下逐个从唯一入口打开每个注册工具（含任务与诊断抽屉的全部标签、工具区每个标签），Escape 关闭后焦点回到入口，并确认侧栏与设置里不再有重复入口、WorkspaceBar 的 Diff 打开右侧 Review 而不是抽屉。修改前两者都失败（注册表不存在；390px 关闭后焦点落在输入框）。随改动迁移的既有测试：`ui-audit-fixes`、`shell-ux`、`ui-redesign`、`ui-truthfulness`、`motion-smoothness`、`permissions-terminal`、`web-shell-monitor`、`side-chat-real`（任务抽屉改从任务按钮打开）、`i18n-catalog`（快照）。
+
+真机：用生产构建与真实 server（本地网关替身、临时数据目录）在内置浏览器里看过 1440px 的 Tools/System 菜单、Memory 抽屉、发送后预算按钮显示 1%、WorkspaceBar Diff 打开右侧 Review、⌘, 开关设置；390px 下顶栏放得下，任务抽屉打开、Escape 后焦点回到任务按钮。未看到：Tauri 桌面版（含 Desktop 标签）、局域网模式、真实网关 `ai.noexp.net`（本会话没有读取已保存的网关凭据）、远端 SSH（与本改动无关，未设 `NOEXP_ACCEPT_SSH_HOST`）；内置浏览器的 ⌘, 按键被宿主拦截，快捷键改用页面内键盘事件验证。
+
+第 2 轮评审修正：
+
+- Composer 的延迟聚焦原先调用 `Element.checkVisibility()`，它在 Safari/WKWebView 17.4 之前不存在（vite 目标含 `safari15`，Tauri 桌面版用系统 WebView），旧版 macOS 上 390px 关闭抽屉会在动画帧里抛 TypeError；改为用 `getClientRects()` 与计算后的 `visibility` 判断。`tests/tool-registry-real.test.mjs` 在关闭每个抽屉与工具区时从真实页面里删掉 `Element.checkVisibility`，断言不抛错且焦点回到入口；修改前 390px 抽屉用例失败。
+- TopNav 的工具按钮此前仍是手写，与"由注册表生成"的说法不符：现在每个 `entry: "topnav-button"` 的注册项带自己的按钮组件（`src/app/toolButtons.tsx`），TopNav 按注册表顺序生成；用量数字与后台任务运行数是各自按钮的一部分，从 store 读取（TopNav 去掉 `budget` 属性）。三个按钮（用量、任务、设置）排在顶栏最右，设置仍在最右端。
+- 390px 下关闭右侧工具区的用例改为断言焦点回到"切换右侧工作区"按钮，与抽屉用例一致。
+- 注册表的 `group` 字段没有任何产品代码读取，已删除。
+- 上表补记了两处删除的提示：Tools 菜单的后台任务提示圆点与 System 菜单的用量徽标。

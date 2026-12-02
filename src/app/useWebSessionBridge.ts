@@ -4,21 +4,11 @@ import {
   useState,
   type RefObject,
 } from "react";
-import type { ErrorHotspot } from "@/core/bindings";
-import {
-  buildFeedbackPrefill,
-  type ThreePartErrorView,
-  type ReportContext,
-} from "@/core/errors";
-import { useLayoutStore } from "@/core/layoutStore";
-import { useRunStore } from "@/core/runStore";
 import { isTauriRuntime } from "@/core/transport";
 import { subscribeTransportResync } from "@/core/transport/httpShell";
 import { refreshOpenChatTree } from "@/app/refreshChatTree";
 import { useChatStore } from "@/features/chat/store";
 import { usePendingAsks } from "@/features/ask/store";
-import { useDiagnosticsStore } from "@/features/diagnostics/store";
-import { useFeedbackStore } from "@/features/feedback/store";
 import { useWorkflowStore } from "@/features/workflows/store";
 import { useWorkspaceStore } from "@/features/workspace/store";
 import { logWarn } from "@/core/log";
@@ -78,66 +68,8 @@ export function useWebSessionBridge({
     };
   }, [activeConvIdRef, loadSpaces]);
 
-  const handleReportErrorView = useCallback(
-    (view: ThreePartErrorView) => {
-      const owner = view.runId ? useRunStore.getState().runs[view.runId]?.conversationId
-        ?? useDiagnosticsStore.getState().events.find((event) => event.runId === view.runId)?.conversationId : null;
-      useLayoutStore.getState().openDiagnosticsTab("feedback");
-      void useFeedbackStore
-        .getState()
-        .prepareFromError(
-          buildFeedbackPrefill(view, view.runId, owner),
-        );
-    },
-    [],
-  );
-
-  const handleReportFromDiagnostics = useCallback(
-    (prefill: ReportContext) => {
-      useLayoutStore.getState().openDiagnosticsTab("feedback");
-      void useFeedbackStore.getState().prepareFromError({
-        title: prefill.errorCode ? `[${prefill.errorCode}]` : "",
-        ...prefill,
-      });
-    },
-    [],
-  );
-
-  const handleReportHotspot = useCallback(
-    (hotspot: ErrorHotspot) => {
-      useLayoutStore.getState().openDiagnosticsTab("feedback");
-      const loc = hotspot.sourceFile
-        ? `${hotspot.sourceFile}${hotspot.sourceLine ? `:${hotspot.sourceLine}` : ""}`
-        : (hotspot.modulePath ?? "");
-      void useFeedbackStore.getState().prepareFromError({
-        title: `[${hotspot.errorCode}]${loc ? ` (${loc})` : ""}`,
-        errorCode: hotspot.errorCode,
-        sourceFile: hotspot.sourceFile ?? null,
-        sourceLine: hotspot.sourceLine ?? null,
-        modulePath: hotspot.modulePath ?? null,
-        tags: ["hotspot"],
-      });
-    },
-    [],
-  );
-
-  const handleInspectHotspot = useCallback((_hotspot: ErrorHotspot) => {
-    useLayoutStore.getState().openDiagnosticsTab("trace");
-    void useDiagnosticsStore.getState().loadForRun(null);
-  }, []);
-
-  const handleOpenFeedbackInbox = useCallback(() => {
-    useLayoutStore.getState().openDiagnosticsTab("feedback");
-    void useFeedbackStore.getState().prepareInbox();
-  }, []);
-
   return {
     bootstrapNonce,
     reloadSession,
-    handleReportErrorView,
-    handleReportFromDiagnostics,
-    handleReportHotspot,
-    handleInspectHotspot,
-    handleOpenFeedbackInbox,
   };
 }

@@ -4,7 +4,6 @@ import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction 
 import type {
   Attachment,
   ConversationTreeView,
-  GlobalConfig,
   Skill,
 } from "@/core/bindings";
 import type { ArtifactPreview } from "@/core/artifacts";
@@ -21,10 +20,11 @@ import { useSkillsCatalog } from "@/core/skillsCatalog";
 import { canSwapPanels } from "@/core/layoutModel";
 import { useTheme } from "@/core/theme";
 import { extractErrorMessage } from "@/ui/utils";
-import { type ToastMessage } from "@/app/ErrorToast";
 import { StaleBuildBanner } from "@/app/StaleBuildBanner";
-import { requestSettingsClose } from "@/features/settings/SettingsDrawer";
 import { AppDrawers } from "@/app/AppDrawers";
+import { useShellStore, useShowToast } from "@/app/shellStore";
+import { closeTool, openTool } from "@/app/toolRegistry";
+import { ToolServicesContext, type ToolServices } from "@/app/toolServices";
 import { ComputerControlIndicator } from "@/features/computer/ComputerControlIndicator";
 import { DualRegionContainer } from "@/app/DualRegionContainer";
 import { useGlobalShortcuts } from "@/app/useGlobalShortcuts";
@@ -34,7 +34,7 @@ import { isCenterApprovalCovered } from "@/core/layoutModel";
 import { useModelCatalog } from "@/app/useModelCatalog";
 import { useWebSessionBridge } from "@/app/useWebSessionBridge";
 import { useCodeWorkspaceActions } from "@/app/useCodeWorkspaceActions";
-import { useWorkspaceActions, type MainChatSelection } from "@/app/useWorkspaceActions";
+import { useWorkspaceActions } from "@/app/useWorkspaceActions";
 import { TopNav } from "@/app/TopNav";
 import { LanModeNotice } from "@/app/LanModeNotice";
 import { Sidebar } from "@/features/sidebar/Sidebar";
@@ -65,12 +65,14 @@ export function App() {
     useTheme();
 
   // Core domain state
-  const [config, setConfig] = useState<GlobalConfig | null>(null);
+  const config = useShellStore((s) => s.config);
+  const setConfig = useShellStore((s) => s.setConfig);
   const presets = useSkillsCatalog((s) => s.skills);
   const conversations = useConversationList((s) => s.conversations);
   const searchQuery = useConversationList((s) => s.query);
   const setSearchQuery = useConversationList((s) => s.setQuery);
-  const [mainSelection, setMainSelection] = useState<MainChatSelection>({ phase: "loading", id: null });
+  const mainSelection = useShellStore((s) => s.mainSelection);
+  const setMainSelection = useShellStore((s) => s.setMainSelection);
   const activeConvId = mainSelection.id;
   const bootstrapError = mainSelection.phase === "failed" ? describeAppError(mainSelection.error, t) : null;
   const selectionRef = useRef(mainSelection);
@@ -83,8 +85,7 @@ export function App() {
     if (id) useChatStore.getState().updateTree(update, id);
   }, []);
   const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null);
-  const [skillsOwner, setSkillsOwner] = useState<string | null>(null);
-  const drawerSkillId = useChatStore((state) => skillsOwner ? state.trees[skillsOwner]?.conversation.skillId ?? null : selectedPresetId);
+  const skillsOwner = useShellStore((s) => s.skillsOwner);
 
   // Composer state
   const draft = useChatStore((state) => selectChatDraft(state, activeConvId));
@@ -132,14 +133,9 @@ export function App() {
     setModelPaletteOpen,
     anyDrawerOpen,
     closeAllOverlays,
-    handleCloseDrawer,
-    openDrawerExclusive,
-    toggleDrawerExclusive,
-    openDiagnosticsForRun,
-    toggleDiagnosticsDrawer,
     toggleModelPalette,
     toggleSidebar,
-  } = useLayoutOverlays({ activeConvIdRef });
+  } = useLayoutOverlays();
 
   // Right split pane & SSH data
   const {
@@ -155,32 +151,13 @@ export function App() {
   const localPreviewUrl = localPreview && (localPreview.owner === null || localPreview.owner === activeConvId)
     ? localPreview.url : null;
 
-  // Non-disruptive toast state (auto-dismiss & hover pause owned by ErrorToast)
-  const [toast, setToast] = useState<ToastMessage | null>(null);
-  const toastSeqRef = useRef(0);
   const [fanoutLauncherOpen, setFanoutLauncherOpen] = useState(false);
   const [folderPickerOpen, setFolderPickerOpen] = useState(false);
-  const [settingsFocusApiKeyNonce, setSettingsFocusApiKeyNonce] = useState(0);
-  const hasPendingGatewaySend = useChatStore((s) => Object.keys(s.pendingGatewaySends).length > 0);
-
-  const openSettingsForGateway = useCallback(() => {
-    openDrawerExclusive("settings");
-    setSettingsFocusApiKeyNonce((n) => n + 1);
-  }, [openDrawerExclusive]);
-
   const focusComposer = useCallback(() => {
     requestAnimationFrame(() => composerInputRef.current?.focus());
   }, []);
 
-  const showToast = useCallback(
-    (text: string, kind: "info" | "error" = "info", meta?: { err?: unknown; runId?: string | null }) => {
-      toastSeqRef.current += 1;
-      const id = toastSeqRef.current;
-      const errorView = kind === "error" ? describeAppError(meta?.err ?? text, t, meta?.runId) : undefined;
-      setToast({ id, kind, text, errorView });
-    },
-    [t],
-  );
+  const showToast = useShowToast();
 
   const { models, isSyncingModels, catalogStatus, catalogError, handleSyncModels, resetCatalog } =
     useModelCatalog(showToast);
@@ -225,7 +202,6 @@ export function App() {
     setPendingApprovals,
     handleSyncModels,
     resetCatalog,
-    onOpenSettingsForGateway: openSettingsForGateway,
     focusComposer,
     showToast,
   });
@@ -251,32 +227,24 @@ export function App() {
     handleResolveApproval,
   } = actions;
 
-  const {
-    bootstrapNonce,
-    reloadSession,
-    handleReportErrorView,
-    handleReportFromDiagnostics,
-    handleReportHotspot,
-    handleInspectHotspot,
-    handleOpenFeedbackInbox,
-  } = useWebSessionBridge({
+  const { bootstrapNonce, reloadSession } = useWebSessionBridge({
     activeConvIdRef,
     loadSpaces,
   });
 
   const openSkillsFor = (owner: string | null) => {
-    setSkillsOwner(owner);
-    openDrawerExclusive("skills");
+    useShellStore.getState().setSkillsOwner(owner);
+    openTool("skills");
   };
   const skillsOwnerIsCurrent = mainSelection.phase === "ready" && (skillsOwner === activeConvId || (skillsOwner !== null && skillsOwner === sideId));
   useEffect(() => {
-    if (activeDrawer === "skills" && !skillsOwnerIsCurrent) handleCloseDrawer();
-  }, [activeDrawer, skillsOwnerIsCurrent, handleCloseDrawer]);
+    if (activeDrawer === "skills" && !skillsOwnerIsCurrent) closeTool();
+  }, [activeDrawer, skillsOwnerIsCurrent]);
 
   const handleApplySkillFromDrawer = (skill: Skill) => {
     if (!skillsOwnerIsCurrent) return;
     void handleSelectPreset(skill, skillsOwner);
-    handleCloseDrawer();
+    closeTool();
     if (skillsOwner && skillsOwner === sideId && isCompactViewport) setNarrowActivePane("side");
   };
 
@@ -408,16 +376,11 @@ export function App() {
     [handleNewChat],
   );
 
-  const toggleSettingsDrawer = useCallback(
-    () => activeDrawer === "settings" ? requestSettingsClose() : toggleDrawerExclusive("settings"),
-    [activeDrawer, toggleDrawerExclusive],
-  );
-
   useGlobalShortcuts({
     modelPaletteOpen,
     setModelPaletteOpen,
     activeDrawer,
-    onCloseDrawer: handleCloseDrawer,
+    onCloseDrawer: closeTool,
     isCompactViewport,
     splitOpen: isCompactViewport ? pane !== "chat" && !sidebarOpen : dockOpen,
     setSplitOpen: () => { setNarrowActivePane("chat"); focusComposer(); },
@@ -425,7 +388,6 @@ export function App() {
     setSidebarOpen,
     toggleModelPalette,
     toggleSidebar,
-    toggleSettingsDrawer,
     onNewChat: handleShortcutNewChat,
     onSwapPanels: swapPanels,
   });
@@ -503,14 +465,31 @@ export function App() {
     ? [pane === "chat" ? activeConvId : pane === "side" ? sideId : null] : [activeConvId, sideId]);
   const floatingApprovals = pendingApprovals.filter((ask) => centerApprovalCovered || !visibleApprovals.has(ask.conversationId));
 
+  // What the drawer tools need from App's own hooks (UI-04); their data comes from the stores.
+  const toolServices: ToolServices = {
+    catalog: { models, status: catalogStatus, error: catalogError, syncing: isSyncingModels, sync: () => handleSyncModels(false) },
+    activeModelId,
+    selectModel: (modelId) => void handleSelectModel(modelId),
+    theme: { preference: theme, setPreference: setTheme, preset, setPreset },
+    saveConfig: handleSaveConfig,
+    selectedPresetId,
+    applySkill: handleApplySkillFromDrawer,
+    toggleMute: (messageId, muted) => void actions.handleToggleMute(messageId, muted),
+    compactHistory: handleCompactHistory,
+    listCompactionSegments: handleListCompactionSegments,
+    restoreCompactedSegment: handleRestoreCompactedSegment,
+    workflowChanged: () => handleWorkflowChanged(),
+  };
+
   return (
+    <ToolServicesContext.Provider value={toolServices}>
     <div className="h-dvh w-screen flex flex-col bg-canvas text-ink-primary overflow-hidden">
       {/* 52px Frosted-Glass Top Navbar */}
       <LanModeNotice />
       <StaleBuildBanner />
       {config?.gatewayMigrationNotice && <div role="status" className="flex items-center justify-between gap-2 bg-subtle px-4 py-2 text-xs text-ink-secondary">
         <span>{t("settings.gatewayMigrated")}</span>
-        <button type="button" onClick={() => openDrawerExclusive("settings")} className="text-accent-warm">{t("settings.title")}</button>
+        <button type="button" onClick={() => openTool("settings")} className="text-accent-warm">{t("settings.title")}</button>
       </div>}
       <TopNav
         sidebarOpen={sidebarOpen}
@@ -519,29 +498,13 @@ export function App() {
         activeModelId={activeModelId}
         activeModel={activeModel}
         modelCatalogStatus={catalogStatus}
-        modelPaletteOpen={modelPaletteOpen}
         onToggleModelPalette={toggleModelPalette}
-        budget={treeView?.budget ?? null}
         hasMessages={(treeView?.activePath.length ?? 0) > 0}
-        budgetOpen={activeDrawer === "budget"}
-        onToggleBudgetDrawer={() => toggleDrawerExclusive("budget")}
-        memoryOpen={activeDrawer === "memory"}
-        onToggleMemoryDrawer={() => toggleDrawerExclusive("memory")}
-        skillsOpen={activeDrawer === "skills"}
-        onToggleSkills={() => { setSkillsOwner(activeConvId); toggleDrawerExclusive("skills"); }}
-        tasksOpen={activeDrawer === "tasks"}
-        onToggleTasks={() => toggleDrawerExclusive("tasks")}
-        pluginsOpen={activeDrawer === "plugins"}
-        onTogglePluginsDrawer={() => toggleDrawerExclusive("plugins")}
-        diagnosticsOpen={activeDrawer === "diagnostics"}
-        onToggleDiagnostics={toggleDiagnosticsDrawer}
         splitOpen={splitOpen && (!isCompactViewport || pane === "workspace")}
         hasReadyArtifact={artifact !== null}
         onToggleSplit={() => handleToggleSplit()}
         config={config}
         gatewayConnected={gatewayConnected}
-        settingsOpen={activeDrawer === "settings"}
-        onToggleSettings={toggleSettingsDrawer}
         resolvedTheme={resolvedTheme}
         onToggleQuickTheme={toggleQuickTheme}
         pendingApprovalCount={pendingApprovals.length}
@@ -562,8 +525,6 @@ export function App() {
               activeConversationId={activeConvId}
               runningConversationIds={runningConversationIds}
               approvalConversationIds={approvalConversationIds}
-              onOpenMemoryDrawer={() => openDrawerExclusive("memory")}
-              onOpenPluginsDrawer={() => openDrawerExclusive("plugins")}
               searchQuery={searchQuery}
               onSearchChange={setSearchQuery}
               onSelectConversation={(id) => void loadConversationTree(id)}
@@ -575,7 +536,6 @@ export function App() {
               }
               onExportConversation={(id) => void handleExportConversation(id)}
               onUpdateConversationTags={handleUpdateConversationTags}
-              onOpenSkillsDrawer={() => openSkillsFor(activeConvId)}
             />
           );
           const allowSwap = canSwapPanels(viewportTier) && dockOpen;
@@ -584,7 +544,7 @@ export function App() {
             dismissPopovers: anyDrawerOpen || modelPaletteOpen,
             approvals: centerApprovalCovered ? [] : pendingApprovals,
             onPreviewArtifact: (artifact: ArtifactPreview) => { setLocalPreview(null); actions.handlePreviewArtifact(artifact); },
-            onOpenSettings: () => openDrawerExclusive("settings"),
+            onOpenSettings: () => openTool("settings"),
             onOpenSkillsDrawer: openSkillsFor,
           };
           const welcome = showMainWelcome({
@@ -652,7 +612,7 @@ export function App() {
                   }}
                   onWorkflow={() => {
                     useLayoutStore.getState().setTasksTab("workflows");
-                    openDrawerExclusive("tasks");
+                    openTool("tasks");
                   }} /> : undefined}
                 selectedPresetId={selectedPresetId} inputRef={composerInputRef}
                 autoFocus={isCompactViewport && pane === "chat" && !overlaysCoverChat}
@@ -814,49 +774,7 @@ export function App() {
 
       <ComputerControlIndicator />
 
-      <AppDrawers
-        onCloseDrawer={handleCloseDrawer}
-        onOpenRulesDrawer={() => openDrawerExclusive("rules")}
-        onOpenRolesDrawer={() => openDrawerExclusive("roles")}
-        onOpenPluginsDrawer={() => openDrawerExclusive("plugins")}
-        catalogModels={models}
-        activeModelId={activeModelId}
-        canChooseModel={activeConvId !== null}
-        onSelectModel={(modelId) => void handleSelectModel(modelId)}
-        modelCatalogStatus={catalogStatus}
-        modelCatalogError={catalogError}
-        onOpenSettings={() => openDrawerExclusive("settings")}
-        onSyncModels={() => handleSyncModels(false)}
-        isSyncingModels={isSyncingModels}
-        activeConvId={activeConvId}
-        treeView={treeView}
-        onToggleMute={(msgId, muted) => void actions.handleToggleMute(msgId, muted)}
-        onCompactHistory={handleCompactHistory}
-        onListCompactionSegments={handleListCompactionSegments}
-        onRestoreCompactedSegment={handleRestoreCompactedSegment}
-        settingsFocusApiKeyNonce={settingsFocusApiKeyNonce}
-        showGatewaySendGuide={hasPendingGatewaySend}
-        config={config}
-        theme={theme}
-        onThemeChange={setTheme}
-        themePreset={preset}
-        onThemePresetChange={setPreset}
-        onSaveConfig={handleSaveConfig}
-        onTestConnection={ipc.testGatewayConnection}
-        onWorkflowChanged={() => handleWorkflowChanged()}
-        selectedPresetId={drawerSkillId}
-        onApplySkill={handleApplySkillFromDrawer}
-        showToast={showToast}
-        toast={toast}
-        onDismissToast={() => setToast(null)}
-        onInspectRun={openDiagnosticsForRun}
-        onReportErrorView={handleReportErrorView}
-        onOpenSettingsFromToast={openSettingsForGateway}
-        onReportFromDiagnostics={handleReportFromDiagnostics}
-        onInspectHotspot={handleInspectHotspot}
-        onReportHotspot={handleReportHotspot}
-        onOpenFeedbackInbox={handleOpenFeedbackInbox}
-      />
+      <AppDrawers />
       <FanoutLauncherModal
         open={fanoutLauncherOpen}
         conversationId={activeConvId}
@@ -871,6 +789,7 @@ export function App() {
         }}
       />
     </div>
+    </ToolServicesContext.Provider>
   );
 }
 export default App;

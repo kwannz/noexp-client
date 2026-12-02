@@ -17,7 +17,7 @@ import { describeAppError } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
 import { formatQuote } from "@/core/quote";
 import { isImeComposing } from "@/ui/ime";
-import { Badge, Button, Drawer, SegmentedControl } from "@/ui/primitives";
+import { Badge, Button, SegmentedControl } from "@/ui/primitives";
 import { cn } from "@/ui/utils";
 import {
   isWorkspaceBound,
@@ -30,23 +30,15 @@ import { parseWorkspaceDiff } from "@/features/workspace/diff";
 export interface WorkspaceDiffPanelProps {
   conversationId: string | null;
   active: boolean;
-  mode?: "drawer" | "split";
   /** Adds a quoted changed line to the draft of the task that owns this workspace. */
   onQuote?: (quote: string) => void;
 }
 
-export interface DiffCheckpointDrawerProps {
-  open: boolean;
-  onClose: () => void;
-  conversationId: string | null;
-}
-
-type DrawerTab = "diff" | "checkpoints" | "hooks";
+type DiffPanelTab = "diff" | "checkpoints" | "hooks";
 
 export function WorkspaceDiffPanel({
   conversationId,
   active,
-  mode = "drawer",
   onQuote,
 }: WorkspaceDiffPanelProps) {
   const { t: tr } = useI18n();
@@ -57,7 +49,7 @@ export function WorkspaceDiffPanel({
   const createCheckpoint = useWorkspaceStore((s) => s.createCheckpoint);
   const rollbackCheckpoint = useWorkspaceStore((s) => s.rollbackCheckpoint);
 
-  const [tab, setTab] = useState<DrawerTab>("diff");
+  const [tab, setTab] = useState<DiffPanelTab>("diff");
   const [checkpointLabel, setCheckpointLabel] = useState("");
   const [pendingRollbackId, setPendingRollbackId] = useState<string | null>(
     null,
@@ -141,13 +133,10 @@ export function WorkspaceDiffPanel({
 
   return (
     <div
-      className={cn(
-        "space-y-4",
-        mode === "split" && "h-full flex flex-col p-3.5 overflow-y-auto",
-      )}
+      className="space-y-4 h-full flex flex-col p-3.5 overflow-y-auto"
     >
         <div className="flex items-center justify-between gap-2">
-          <SegmentedControl<DrawerTab>
+          <SegmentedControl<DiffPanelTab>
             value={tab}
             onChange={(next) => {
               setTab(next);
@@ -420,28 +409,5 @@ export function WorkspaceDiffPanel({
           </div>
         )}
       </div>
-  );
-}
-
-export function DiffCheckpointDrawer({
-  open,
-  onClose,
-  conversationId,
-}: DiffCheckpointDrawerProps) {
-  const { t: tr } = useI18n();
-  return (
-    <Drawer
-      open={open}
-      onClose={onClose}
-      title={tr("workspace.drawerTitle")}
-      subtitle={tr("workspace.drawerSubtitle")}
-      widthClass="w-full sm:w-[560px]"
-    >
-      <WorkspaceDiffPanel
-        conversationId={conversationId}
-        active={open}
-        mode="drawer"
-      />
-    </Drawer>
   );
 }
