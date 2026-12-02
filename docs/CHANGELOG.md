@@ -492,7 +492,7 @@ UI/设计系统、领域逻辑、API 契约、状态数据流、存储缓存、�
 
 **codex 分支分诊。** 16 条旧基线分支共 236 个提交：已在目标 58、被替代 28、与决定冲突 22、仅文档 17、确认缺失 91。桌面/平台功能按当前结构重写移植（PORT-A02、DESK-URL、DESK-PROJECT、DESK-QUOTE、INT-WIP）；16 个 CREAO 创作功能（全局搜索、幻灯片、视频、配音、离线转写、FFmpeg 导出、计划导入与版本恢复、Composer 动作等）按 ADR-010 需先有批准的设计稿，未批准前不实施，原分支保留。
 
-**仍待确认。** GOV-011 后 `NOEXP_ALLOW_LAN` 只接受 `1/true/0/false`（`yes/on` 使启动失败），日志目录 I/O 错误阻止启动；GOV-016 把 140/150 ms 归并到 120 ms、200/220 ms 归并到 180 ms，需真机目测。尚未实施的候选：Tauri 桥接为每条命令各写转发包装（桌面层归平台线程，需协调）；`background:task_updated` 在三处订阅且处理不同；测试内浏览器替身 `RecordingBrowserDriver`、`TrackingBrowser` 应换成隔离的真实 ego-lite。
+**仍待确认。** ~~GOV-011 后 `NOEXP_ALLOW_LAN` 只接受 `1/true/0/false`（`yes/on` 使启动失败）~~（不再适用：LAN-HARDEN-01 已删除该环境变量，局域网模式只由命令行 `--lan`/非回环 `--bind` 打开）；日志目录 I/O 错误阻止启动；GOV-016 把 140/150 ms 归并到 120 ms、200/220 ms 归并到 180 ms，需真机目测。尚未实施的候选：Tauri 桥接为每条命令各写转发包装（桌面层归平台线程，需协调）；`background:task_updated` 在三处订阅且处理不同；测试内浏览器替身 `RecordingBrowserDriver`、`TrackingBrowser` 应换成隔离的真实 ego-lite。
 
 **真实网关验收（Web 形态，本机 HTTP 壳，临时数据目录与文件密钥后端）。** 未配置网关时发送会打开设置并保留草稿。首次保存的密钥带了说明行（497 字符）得到 NET-401，此后 UX-KEY-1 在保存时拒绝此类值；只粘贴密钥后连接测试成功（220 ms）。WebSocket 与 HTTP SSE 均有真实回复和用量；六个推理档位可选，“极高”下 17×23=391；停止约 1 秒生效。GW-MODELS：模型列表显示 7 个文本模型、不含图像模型，切换到 GPT-6 Luna 后回复并标注 `gpt-6-luna`。首条消息首字延迟约 15–20 秒待查；服务重启后仍打开的旧页面因字段删除白屏，刷新后正常，待加固为明确错误。未测：桌面（Tauri）、Windows、Linux、远端 SSH（公钥未安装）。
 

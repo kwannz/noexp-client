@@ -74,10 +74,10 @@ Optional flags:
 - `--lan` — enable **Local + LAN dual-mode** (binds `0.0.0.0:<PORT>` so both `http://127.0.0.1:<PORT>` and `http://<LAN-IP>:<PORT>` are accessible; Host/Origin checks still apply, but sessions are issued to anyone who opens the address, see below)
 - `--bind <IP>` — explicit bind address; a non-loopback address also turns on LAN mode
 - `--allowed-host <HOST>` — additional allowed Host header (also configurable via `NOEXP_ALLOWED_HOSTS`, which never changes the bind address)
-
-LAN mode is only turned on by typing `--lan` or a non-loopback `--bind` on the command line each time; no environment variable exposes the shell beyond `127.0.0.1`.
 - `--db <PATH>` — custom SQLite database path
 - `--dist <DIR>` — built frontend directory (defaults to `./dist`)
+
+LAN mode is only turned on by typing `--lan` or a non-loopback `--bind` on the command line each time; no environment variable exposes the shell beyond `127.0.0.1`.
 
 On startup, `server` prints the local URL and any LAN URLs (in `--lan` mode). There is no access code: opening the URL issues an `HttpOnly` session cookie with CSRF protection automatically, and Host/Origin checks still block other websites. With `--lan`, any device on the same network can operate this machine through the shell without signing in (ADR-011), and the Web UI shows a standing notice saying so for as long as the server runs in LAN mode.
 
