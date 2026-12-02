@@ -31,13 +31,31 @@ use crate::run::sub_run_resources::{
     apply_sub_run_tool_batch_results, ensure_sub_run_page_for_batch, persist_sub_run_evidence_ref,
     OwnedPageHandle,
 };
-use crate::run::workspace_execution::execute_workspace_agent_tool_in;
+use crate::run::tool_dispatch::{RunScope, ToolCallScope};
 use crate::run::workspace_hooks::{
-    is_workspace_tool_allowed_for_role, is_workspace_tool_name, lookup_or_create_run_ledger,
-    prepare_sub_run_prompt_and_sources, workspace_specs_for_conversation,
+    lookup_or_create_run_ledger, prepare_sub_run_prompt_and_sources,
+    workspace_specs_for_conversation,
 };
-use crate::tools::browser_ssh::{ToolExecContext, ToolExecOutcome};
+use crate::tools::browser_ssh::{offload_tool_output, ToolExecOutcome};
+use crate::tools::delegate::BuiltInRole;
+use crate::tools::registry::{self, EGO_BROWSER_RUN_TOOL_NAME, FETCH_REF_TOOL_NAME};
 use crate::tools::spec::{active_tool_specs_for_run, response_tools};
+
+/// Whether a delegated child run may call `tool_name`: the registry must allow child runs to call
+/// it, and the custom role's list (or else the built-in role) must name it.
+fn sub_run_may_call(
+    tool_name: &str,
+    role: BuiltInRole,
+    custom_allowlist: Option<&[String]>,
+) -> bool {
+    if registry::lookup(tool_name).is_some_and(|tool| !tool.child_runs_may_call()) {
+        return false;
+    }
+    match custom_allowlist {
+        Some(list) => list.iter().any(|allowed| allowed == tool_name),
+        None => role.allows_tool(tool_name),
+    }
+}
 
 impl RunEngine {
     pub(super) async fn execute_sub_run_inner(
@@ -66,13 +84,7 @@ impl RunEngine {
         let custom_allowlist: Option<Vec<String>> =
             spec.custom_role.as_ref().map(|c| c.allowed_tools.clone());
         let allows_tool_name = |tool_name: &str| -> bool {
-            if tool_name == "delegate" || tool_name == "request_capability" {
-                return false;
-            }
-            match &custom_allowlist {
-                Some(list) => list.iter().any(|allowed| allowed == tool_name),
-                None => spec.role.allows_tool(tool_name),
-            }
+            sub_run_may_call(tool_name, spec.role, custom_allowlist.as_deref())
         };
 
         let trace = RunTraceRecorder::with_parent_and_role(
@@ -206,7 +218,7 @@ impl RunEngine {
             stored_outputs_count,
             context_window,
             spec.enable_thinking,
-            spec.enable_browser && allows_tool_name("ego_browser_run"),
+            spec.enable_browser && allows_tool_name(EGO_BROWSER_RUN_TOOL_NAME),
             sub_effort,
         )
         .await;
@@ -217,8 +229,8 @@ impl RunEngine {
             self.ssh.as_ref(),
             &spec.conversation_id,
             None,
-            spec.enable_browser && allows_tool_name("ego_browser_run"),
-            stored_outputs_count > 0 || allows_tool_name("fetch_ref"),
+            spec.enable_browser && allows_tool_name(EGO_BROWSER_RUN_TOOL_NAME),
+            stored_outputs_count > 0 || allows_tool_name(FETCH_REF_TOOL_NAME),
             &mounted_palace_ids,
             self.memory_store.is_some(),
         )
@@ -424,7 +436,7 @@ impl RunEngine {
             let batch_uses_browser = output
                 .tool_calls
                 .iter()
-                .any(|tc| tc.name == "ego_browser_run" && allows_tool_name(&tc.name));
+                .any(|tc| tc.name == EGO_BROWSER_RUN_TOOL_NAME && allows_tool_name(&tc.name));
             let (page_space_id, page_label_opt) = ensure_sub_run_page_for_batch(
                 batch_uses_browser,
                 &owned_page_slot,
@@ -575,20 +587,10 @@ impl RunEngine {
                     let page_space = Arc::clone(&page_space_arc);
                     let page_label = Arc::clone(&page_label_arc);
                     let wt_override_c = Arc::clone(&wt_override_arc);
-                    let mut cancel_rx = cancel_rx_proto.clone();
+                    let cancel_rx = cancel_rx_proto.clone();
                     let sink_ref = Arc::clone(&sink_c);
                     async move {
-                        let permitted = if tc.name == "delegate" || tc.name == "request_capability"
-                        {
-                            false
-                        } else if let Some(ref list) = *custom_allow {
-                            list.iter().any(|n| n == &tc.name)
-                        } else if is_workspace_tool_name(&tc.name) {
-                            is_workspace_tool_allowed_for_role(role, &tc.name)
-                        } else {
-                            role.allows_tool(&tc.name)
-                        };
-                        if !permitted {
+                        if !sub_run_may_call(&tc.name, role, custom_allow.as_ref().as_deref()) {
                             return (
                                 tc.id,
                                 tc.name.clone(),
@@ -601,44 +603,27 @@ impl RunEngine {
                             );
                         }
                         let tl_span = tool_span(&run_id, turn, step, &tc.name);
-                        let mut ctx = ToolExecContext {
-                            store: runner.store.as_ref(),
-                            browser: runner.browser.as_ref(),
-                            computer: None,
-                            approvals: runner.approvals.as_ref(),
-                            ssh: runner.ssh.as_ref(),
-                            memory_store: runner.memory_store.as_deref(),
-                            plugin_host: runner.plugin_host.as_deref(),
-                            plugin_snapshot: Some(plugin_snap.as_ref()),
-                            plugin_guard_policy: Some(plugin_policy.as_ref()),
-                            mounted_palace_ids: mounted.as_slice(),
-                            tainted_by_untrusted: effective_tainted,
-                            untrusted_sources: untrusted.as_slice(),
+                        let scope = ToolCallScope {
                             run_id: &run_id,
                             conversation_id: &conv_id,
                             message_id: &msg_id,
-                            browser_space_override: page_space.as_deref(),
-                            browser_page_label: page_label.as_deref(),
-                            cancel_rx: &mut cancel_rx,
+                            mounted_palace_ids: mounted.as_slice(),
+                            tainted_by_untrusted: effective_tainted,
+                            untrusted_sources: untrusted.as_slice(),
+                            plugin_snapshot: plugin_snap.as_ref(),
+                            plugin_guard_policy: plugin_policy.as_ref(),
+                            grounding_ledger: &ledger_ref,
+                            sink: sink_ref,
+                            run: RunScope::Sub {
+                                browser_space: page_space.as_deref(),
+                                browser_page_label: page_label.as_deref(),
+                                worktree: wt_override_c.as_deref(),
+                            },
                         };
-                        let raw_res = if is_workspace_tool_name(&tc.name) {
-                            execute_workspace_agent_tool_in(
-                                &tc,
-                                &runner,
-                                wt_override_c.as_deref(),
-                                &ledger_ref,
-                                &conv_id,
-                                &run_id,
-                                Arc::clone(&sink_ref),
-                                ctx.cancel_rx.clone(),
-                            )
+                        let raw_res = runner
+                            .dispatch_tool_call(&tc, &scope, cancel_rx)
                             .instrument(tl_span)
-                            .await
-                        } else {
-                            ctx.execute_agent_tool(&tc, sink_ref.as_ref())
-                                .instrument(tl_span)
-                                .await
-                        };
+                            .await;
                         let (res, stored_ref_id) = match raw_res {
                             Ok(ToolExecOutcome::Output(raw)) => {
                                 let evidence_ref = persist_sub_run_evidence_ref(
@@ -649,9 +634,13 @@ impl RunEngine {
                                     &raw,
                                 );
                                 // M14: sub-run tool outputs also pass through StoredOutput offloading.
-                                let offloaded = ctx
-                                    .maybe_offload_tool_output(&tc.name, raw)
-                                    .map(ToolExecOutcome::Output);
+                                let offloaded = offload_tool_output(
+                                    runner.store.as_ref(),
+                                    &conv_id,
+                                    &tc.name,
+                                    raw,
+                                )
+                                .map(ToolExecOutcome::Output);
                                 (offloaded, evidence_ref)
                             }
                             other => (other, None),

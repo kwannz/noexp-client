@@ -19,8 +19,6 @@ use kernel::{
     RunEvent, RunPhase, Store, ToolCallRequest,
 };
 
-pub const REQUEST_CAPABILITY_TOOL_NAME: &str = "request_capability";
-
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RequestCapabilityArgs {

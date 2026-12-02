@@ -224,7 +224,7 @@ async fn r03_cancelling_in_flight_browser_tool_returns_within_one_second() {
     };
 
     let outcome = ctx
-        .execute_agent_tool(&tc, sink.as_ref())
+        .run_browser_tool(&tc, sink.as_ref())
         .await
         .expect("cancel must return Ok(Cancelled)");
     let elapsed = started.elapsed();
@@ -272,7 +272,7 @@ async fn s06_ssh_tool_rejects_model_supplied_alias_or_extra_ssh_options() {
         arguments: r#"{"profile_id":"h1","command":"uptime","alias":"evil","ssh_options":["-oProxyCommand=id"]}"#
             .to_string(),
     };
-    let err = match ctx.execute_agent_tool(&tc, sink.as_ref()).await {
+    let err = match ctx.run_ssh_tool(&tc, sink.as_ref()).await {
         Ok(_) => panic!("model-supplied alias/options must be rejected"),
         Err(err) => err,
     };
@@ -306,7 +306,6 @@ async fn p1_fetch_ref_rejects_cross_conversation_read_with_sto_404() {
     let approvals = AskGate::new();
     let ssh = SshManager::new(store.clone(), Arc::new(IdleSshDriver));
     let (_cancel_tx, mut cancel_rx) = watch::channel(false);
-    let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
     let empty_palaces: Vec<String> = Vec::new();
 
     let tc = ToolCallRequest {
@@ -316,7 +315,7 @@ async fn p1_fetch_ref_rejects_cross_conversation_read_with_sto_404() {
     };
 
     // 1. Conversation B MUST be rejected with STO-404 (NotFound) and zero content leak
-    let mut ctx_b = ToolExecContext {
+    let ctx_b = ToolExecContext {
         store: store.as_ref(),
         browser: &browser,
         computer: None,
@@ -336,7 +335,7 @@ async fn p1_fetch_ref_rejects_cross_conversation_read_with_sto_404() {
         browser_page_label: None,
         cancel_rx: &mut cancel_rx,
     };
-    let err_b = match ctx_b.execute_agent_tool(&tc, sink.as_ref()).await {
+    let err_b = match ctx_b.run_fetch_ref_tool(&tc) {
         Ok(_) => panic!("cross-conversation fetch_ref must be rejected"),
         Err(err) => err,
     };
@@ -344,7 +343,7 @@ async fn p1_fetch_ref_rejects_cross_conversation_read_with_sto_404() {
     assert!(!err_b.to_string().contains("OWNER-A-SECRET"));
 
     // 2. Owner conversation A MUST succeed
-    let mut ctx_a = ToolExecContext {
+    let ctx_a = ToolExecContext {
         store: store.as_ref(),
         browser: &browser,
         computer: None,
@@ -365,8 +364,7 @@ async fn p1_fetch_ref_rejects_cross_conversation_read_with_sto_404() {
         cancel_rx: &mut cancel_rx,
     };
     let out_a = ctx_a
-        .execute_agent_tool(&tc, sink.as_ref())
-        .await
+        .run_fetch_ref_tool(&tc)
         .expect("owner fetch_ref must succeed");
     match out_a {
         ToolExecOutcome::Output(json_str) => assert!(json_str.contains("OWNER-A-SECRET-5512")),

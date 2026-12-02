@@ -22,6 +22,7 @@ use crate::run::events::{emit_error, RunTraceRecorder};
 use crate::run::protocol_helpers::is_browser_tool_enabled;
 use crate::run::runner::PreparedRun;
 use crate::tools::plugin_tool::{LEGACY_PLUGIN_TOOL_PREFIX, PLUGIN_TOOL_PREFIX};
+use crate::tools::registry::{self, ToolOutputTrust};
 use crate::tools::spec::ActiveToolFlags;
 use crate::tools::SshManager;
 
@@ -37,21 +38,20 @@ const MAX_UNTRUSTED_SNIPPET_CHARS: usize = 8_000;
 /// MCP plugins). Executing any of these marks the current run as `tainted_by_untrusted = true`
 /// and records its output for cross-turn overlap detection so `remember` requires `AskGate` (F4b).
 pub(crate) fn is_untrusted_tool(tool_name: &str) -> bool {
-    matches!(
-        tool_name,
-        "ego_browser_run"
-            | "ssh_exec"
-            | "fetch_ref"
-            | "load_skill"
-            | "workspace_read_file"
-            | "workspace_terminal_exec"
-            | "workspace_glob"
-            | "workspace_grep"
-            | "computer_observe"
-            | "computer_act"
-            | "computer_screenshot"
-    ) || tool_name.starts_with(PLUGIN_TOOL_PREFIX)
-        || tool_name.starts_with(LEGACY_PLUGIN_TOOL_PREFIX)
+    match registry::lookup(tool_name) {
+        Some(tool) => tool.output == ToolOutputTrust::Untrusted,
+        None => {
+            tool_name.starts_with(PLUGIN_TOOL_PREFIX)
+                || tool_name.starts_with(LEGACY_PLUGIN_TOOL_PREFIX)
+        }
+    }
+}
+
+/// True when calling `tool_name` taints the run: its output is untrusted, or it is a child run's
+/// report (`delegate`).
+pub(crate) fn output_taints_run(tool_name: &str) -> bool {
+    is_untrusted_tool(tool_name)
+        || registry::lookup(tool_name).is_some_and(|tool| tool.output == ToolOutputTrust::ChildRun)
 }
 
 /// Appends a bounded untrusted tool output snippet to a conversation's in-memory corpus
@@ -228,7 +228,7 @@ pub(crate) fn record_tool_untrusted_if_needed(
     raw: &str,
     untrusted_sources: &mut Vec<String>,
 ) {
-    if is_untrusted_tool(tool_name) || tool_name == "delegate" {
+    if output_taints_run(tool_name) {
         record_untrusted_snippet(corpus, conversation_id, raw);
         let clipped: String = raw
             .trim()

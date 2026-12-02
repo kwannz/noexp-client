@@ -17,6 +17,7 @@ use tokio::sync::{oneshot, watch, Mutex as AsyncMutex, OwnedMutexGuard, Semaphor
 use kernel::ToolCallRequest;
 
 use crate::guard::ask_gate::{scope_ask_lock_lease, HeldLockCounter, TaskResourceLockLease};
+use crate::tools::registry::{self, ContextTool, ToolExecutor, WorkspaceOp};
 
 pub const DEFAULT_TOOL_CONCURRENCY: usize = 3;
 pub const DEFAULT_SUB_RUN_CONCURRENCY: usize = 3;
@@ -347,8 +348,9 @@ pub fn extract_resource_lock_key_scoped(
         Ok(v) => Some(v),
         Err(_) => None,
     };
-    match tc.name.as_str() {
-        "ego_browser_run" => {
+    let exec = registry::lookup(&tc.name).map(|tool| tool.exec)?;
+    match exec {
+        ToolExecutor::Context(ContextTool::Browser) => {
             let arg_space = parsed
                 .as_ref()
                 .and_then(|v| v.get("space_id").or_else(|| v.get("spaceId")))
@@ -372,7 +374,7 @@ pub fn extract_resource_lock_key_scoped(
                 )),
             }
         }
-        "ssh_exec" => {
+        ToolExecutor::Context(ContextTool::Ssh) => {
             let profile_id = match parsed
                 .as_ref()
                 .and_then(|v| v.get("profile_id").or_else(|| v.get("profileId")))
@@ -385,7 +387,7 @@ pub fn extract_resource_lock_key_scoped(
             };
             Some(format!("ssh:host:{profile_id}"))
         }
-        "remember" => {
+        ToolExecutor::Context(ContextTool::Remember) => {
             let palace = parsed
                 .as_ref()
                 .and_then(|v| v.get("palace").or_else(|| v.get("palace_id")))
@@ -399,19 +401,21 @@ pub fn extract_resource_lock_key_scoped(
             }
         }
         // Reads take no lock; without a known root they follow earlier writes in the batch.
-        "workspace_read_file" | "workspace_glob" | "workspace_grep" => match scope
-            .workspace_write_root
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            Some(_) => None,
-            None => Some(format!(
-                "{ORDER_READ_PREFIX}workspace:conv:{}",
-                scope.conversation_id
-            )),
-        },
-        "submit_plan" | "update_plan_step" => Some(format!("plan:conv:{}", scope.conversation_id)),
-        "workspace_edit_file" | "workspace_write_file" | "workspace_terminal_exec" => {
+        ToolExecutor::Workspace(WorkspaceOp::Read | WorkspaceOp::Glob | WorkspaceOp::Grep) => {
+            match scope
+                .workspace_write_root
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                Some(_) => None,
+                None => Some(format!(
+                    "{ORDER_READ_PREFIX}workspace:conv:{}",
+                    scope.conversation_id
+                )),
+            }
+        }
+        ToolExecutor::Plan => Some(format!("plan:conv:{}", scope.conversation_id)),
+        ToolExecutor::Workspace(WorkspaceOp::Edit | WorkspaceOp::Write | WorkspaceOp::Terminal) => {
             match scope
                 .workspace_write_root
                 .map(str::trim)
@@ -425,10 +429,12 @@ pub fn extract_resource_lock_key_scoped(
                 )),
             }
         }
-        "computer_observe" | "computer_act" | "computer_screenshot" => {
-            Some("computer:host".to_string())
-        }
-        _ => None,
+        ToolExecutor::Computer => Some("computer:host".to_string()),
+        ToolExecutor::Context(
+            ContextTool::FetchRef | ContextTool::Retrieve | ContextTool::RequestCapability,
+        )
+        | ToolExecutor::Delegate
+        | ToolExecutor::LoadSkill => None,
     }
 }
 

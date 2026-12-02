@@ -17,10 +17,10 @@ use kernel::{
 };
 
 use crate::tools::browser_ssh::ToolExecOutcome;
-use crate::tools::spec::ToolSpec;
-
-pub const SUBMIT_PLAN_TOOL_NAME: &str = "submit_plan";
-pub const UPDATE_PLAN_STEP_TOOL_NAME: &str = "update_plan_step";
+use crate::tools::registry::{
+    SUBMIT_PLAN, SUBMIT_PLAN_TOOL_NAME, UPDATE_PLAN_STEP, UPDATE_PLAN_STEP_TOOL_NAME,
+};
+use crate::tools::spec::{ActiveToolFlags, ToolSpec};
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -65,10 +65,6 @@ pub struct UpdatePlanStepOutput {
     pub evidence: Option<String>,
     pub completed_steps: usize,
     pub total_steps: usize,
-}
-
-pub fn is_plan_tool_name(name: &str) -> bool {
-    matches!(name, SUBMIT_PLAN_TOOL_NAME | UPDATE_PLAN_STEP_TOOL_NAME)
 }
 
 pub fn submit_plan_schema() -> Value {
@@ -162,21 +158,29 @@ pub fn update_plan_step_schema() -> Value {
 pub fn plan_tool_specs(mode: PermissionMode, workflow: Option<&WorkflowState>) -> Vec<ToolSpec> {
     let mut specs = Vec::new();
     if mode == PermissionMode::Plan {
-        specs.push(ToolSpec {
-            name: SUBMIT_PLAN_TOOL_NAME,
-            description: "Submit a decision-complete structured plan for user approval and stop immediately (Plan Mode only).",
-            parameters: submit_plan_schema(),
-        });
+        specs.push(SUBMIT_PLAN.spec(&ActiveToolFlags::default()));
     } else if let Some(wf) = workflow {
         if matches!(wf.stage, WorkflowStage::Execute | WorkflowStage::Verify) {
-            specs.push(ToolSpec {
-                name: UPDATE_PLAN_STEP_TOOL_NAME,
-                description: "Update progress on an approved plan step. Marking a step 'done' requires non-empty verifiable evidence.",
-                parameters: update_plan_step_schema(),
-            });
+            specs.push(UPDATE_PLAN_STEP.spec(&ActiveToolFlags::default()));
         }
     }
     specs
+}
+
+pub(crate) fn submit_plan_tool_spec(_: &ActiveToolFlags) -> ToolSpec {
+    ToolSpec {
+        name: SUBMIT_PLAN_TOOL_NAME,
+        description: "Submit a decision-complete structured plan for user approval and stop immediately (Plan Mode only).",
+        parameters: submit_plan_schema(),
+    }
+}
+
+pub(crate) fn update_plan_step_tool_spec(_: &ActiveToolFlags) -> ToolSpec {
+    ToolSpec {
+        name: UPDATE_PLAN_STEP_TOOL_NAME,
+        description: "Update progress on an approved plan step. Marking a step 'done' requires non-empty verifiable evidence.",
+        parameters: update_plan_step_schema(),
+    }
 }
 
 fn format_submitted_plan_markdown(state: &WorkflowState) -> String {

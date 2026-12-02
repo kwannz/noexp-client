@@ -21,6 +21,9 @@ use crate::guard::{
     evaluate_workspace_action_with_grants, AskGate, AskOutcome, PermissionVerdict, WorkspaceAction,
     RULE_COLLABORATE_WRITE,
 };
+use crate::tools::registry::{
+    WORKSPACE_READ_TOOL_NAME, WORKSPACE_TERMINAL_TOOL_NAME, WORKSPACE_WRITE_TOOL_NAME,
+};
 use kernel::{
     AppError, AppResult, AskKind, AskRequest, BackgroundTaskInfo, BackgroundTaskKind,
     BackgroundTaskStatus, ErrorClass, EventSink, GlobalConfig, PermissionMode, RiskCategory,
@@ -31,9 +34,6 @@ use kernel::{
 
 type TerminalChunkCallback = Arc<dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync>;
 
-pub const WORKSPACE_READ_TOOL_NAME: &str = "workspace_read_file";
-pub const WORKSPACE_WRITE_TOOL_NAME: &str = "workspace_write_file";
-pub const WORKSPACE_TERMINAL_TOOL_NAME: &str = "workspace_terminal_exec";
 pub use crate::guard::workspace_files::MAX_WORKSPACE_READ_BYTES;
 
 /// Execution context for sandboxed workspace tools.
@@ -187,11 +187,11 @@ pub fn execute_workspace_read_file(
     let sliced = all_lines[start_idx..end_idx].join("\n");
 
     let (content, truncated, stored_output_id) =
-        offload_if_oversized(ctx, "workspace_read_file", &sliced)?;
+        offload_if_oversized(ctx, WORKSPACE_READ_TOOL_NAME, &sliced)?;
 
     record_workspace_trace(
         ctx,
-        "workspace_read_file",
+        WORKSPACE_READ_TOOL_NAME,
         None,
         format!(
             "path={} lines={total_lines} truncated={truncated}",
@@ -275,7 +275,7 @@ pub fn write_authorized_file(
 
     record_workspace_trace(
         ctx,
-        "workspace_write_file",
+        WORKSPACE_WRITE_TOOL_NAME,
         None,
         format!("path={trimmed} bytes={}", written.size_bytes),
     );
@@ -538,7 +538,7 @@ pub async fn execute_authorized_terminal(
     {
         let combined = format!("STDOUT:\n{}\n\nSTDERR:\n{}", result.stdout, result.stderr);
         let (preview_stdout, _, ref_id) =
-            offload_if_oversized(ctx, "workspace_terminal_exec", &combined)?;
+            offload_if_oversized(ctx, WORKSPACE_TERMINAL_TOOL_NAME, &combined)?;
         result.stdout = preview_stdout;
         result.stored_output_id = ref_id;
     }
@@ -556,7 +556,7 @@ pub async fn execute_authorized_terminal(
 
     record_workspace_trace(
         ctx,
-        "workspace_terminal_exec",
+        WORKSPACE_TERMINAL_TOOL_NAME,
         if result.exit_code == 0 {
             None
         } else {
