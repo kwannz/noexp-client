@@ -85,8 +85,19 @@ test("[GOV-019] a skill saved through the skills store reaches the shared catalo
   assert.match(markup, /Split from Skill/, "the tasks drawer offers the newly saved checklist skill");
   assert.deepEqual(ui.useSkillsCatalog.getState().skills.map((s) => s.id), ["release-review"]);
 
+  const second = await ui.useSkillsStore.getState().saveSkill({
+    ...ui.createBlankSkillDraft(), id: "triage", title: "Triage", systemPrompt: "Triage issues.",
+  });
+  assert.equal(second?.id, "triage");
+  assert.deepEqual(ui.useSkillsCatalog.getState().skills.map((s) => s.id), ["triage", "release-review"]);
+  const edited = await ui.useSkillsStore.getState().saveSkill({ ...saved, title: "Release review v2" });
+  assert.equal(edited?.title, "Release review v2");
+  assert.deepEqual(ui.useSkillsCatalog.getState().skills.map((s) => s.id), ["triage", "release-review"],
+    "editing a skill keeps its place instead of moving it to the top");
+  assert.equal(await ui.useSkillsStore.getState().deleteSkill("triage"), true);
+
   assert.equal(await ui.useSkillsStore.getState().deleteSkill("release-review"), true);
   assert.deepEqual(ui.useSkillsCatalog.getState().skills, []);
   assert.doesNotMatch(renderTasks(), /Split from Skill/, "a deleted skill disappears from tasks");
-  assert.deepEqual(commands.slice(before), ["save_skill", "delete_skill"]);
+  assert.deepEqual(commands.slice(before), ["save_skill", "save_skill", "save_skill", "delete_skill", "delete_skill"]);
 });

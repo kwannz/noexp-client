@@ -25,9 +25,13 @@ export const useSkillsCatalog = create<SkillsCatalogState>((set) => ({
     return skills;
   },
 
+  // An edited skill keeps its place in the backend order (sort_order, id); a new skill
+  // is shown first until the next refresh, as the Skills drawer always did.
   upsert: (skill) =>
     set((state) => ({
-      skills: [skill, ...state.skills.filter((s) => s.id !== skill.id)],
+      skills: state.skills.some((s) => s.id === skill.id)
+        ? state.skills.map((s) => (s.id === skill.id ? skill : s))
+        : [skill, ...state.skills],
     })),
 
   remove: (skillId) =>

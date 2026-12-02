@@ -1,7 +1,7 @@
 import type { Command } from "@/core/bindings";
 
 /** Every command name in the generated `Command` binding. */
-export type CommandName = Command["cmd"];
+type CommandName = Command["cmd"];
 
 /** The argument object the generated binding declares for command `C`. */
 export type CommandArgs<C extends CommandName> =
