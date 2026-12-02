@@ -45,7 +45,7 @@ use crate::run::sub_run_worktree::{
     OwnedWorktreeHandle,
 };
 use crate::run::memory_recall::{
-    compute_active_tool_flags, has_prior_untrusted_tool_trace_without_corpus, is_untrusted_tool,
+    compute_active_tool_flags, has_prior_untrusted_tool_output, is_untrusted_tool,
     load_mounted_palace_context, snapshot_untrusted_sources,
 };
 use crate::run::workspace_execution::execute_workspace_agent_tool_in;
@@ -575,7 +575,7 @@ impl RunEngine {
         let mut produced_refs: Vec<String> = Vec::new();
         let mut tool_calls_executed: u32 = 0;
         let mut tainted_by_untrusted = spec.parent_tainted_by_untrusted
-            || has_prior_untrusted_tool_trace_without_corpus(
+            || has_prior_untrusted_tool_output(
                 self.store.as_ref(),
                 &self.untrusted_corpus,
                 &spec.conversation_id,

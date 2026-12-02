@@ -131,9 +131,10 @@ pub(crate) fn snapshot_untrusted_sources(
     sources
 }
 
-/// Checks whether a conversation executed any untrusted tool in an earlier run (via `run_trace`)
-/// when the in-memory corpus has no snippets (for example after a server restart).
-pub(crate) fn has_prior_untrusted_tool_trace_without_corpus(
+/// Checks whether a conversation saw untrusted tool output in an earlier run. The in-memory
+/// corpus answers within this process; `run_trace` answers after a restart. Both give the same
+/// verdict, so a later `remember` is gated the same way whether or not the server restarted.
+pub(crate) fn has_prior_untrusted_tool_output(
     store: &dyn Store,
     corpus: &UntrustedCorpusRegistry,
     conversation_id: &str,
@@ -147,7 +148,7 @@ pub(crate) fn has_prior_untrusted_tool_trace_without_corpus(
             .is_some_and(|list| !list.is_empty())
     };
     if has_in_memory {
-        return false;
+        return true;
     }
     match store.list_run_trace(None, Some(conversation_id), 200) {
         Ok(traces) => traces.iter().any(|ev| {
@@ -204,7 +205,7 @@ pub(crate) fn init_run_untrusted_state(
         .any(|n| contains_untrusted_element_tag(&n.content));
     let tainted = current_turn_is_untrusted
         || has_untrusted_element
-        || has_prior_untrusted_tool_trace_without_corpus(store, corpus, conversation_id);
+        || has_prior_untrusted_tool_output(store, corpus, conversation_id);
     (sources, tainted)
 }
 
