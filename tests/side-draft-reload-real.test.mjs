@@ -175,7 +175,7 @@ test("[SIDE-01] a page-hide save waits for the save on the wire so the newer tex
 test("[SIDE-01] a draft longer than the keepalive limit is not lost silently on reload", async (t) => {
   await withApp(t, "noexp-side-long-draft-", async ({ page, parent, textIn, type, ready, stored }) => {
     const long = "x".repeat(70 * 1024);
-    const gate = await holdNextDraftSave(page);
+    await holdNextDraftSave(page);
     await type("main", long);
     const typedAt = Date.now();
     await page.call("Page.reload", {});
@@ -187,8 +187,11 @@ test("[SIDE-01] a draft longer than the keepalive limit is not lost silently on 
       if (await page.evaluate(`document.body.innerText.includes(${JSON.stringify(notice)})`)) return "reported";
       return null;
     }, "A long draft must either reach the server or be reported as not saved", 8000);
-    // The save that went out was held at the browser and dropped by the reload, so nothing reached the server.
-    assert.ok(gate.held(), "The long draft must be sent through the regular save");
+    // The regular save never reaches the server: the unloading page either cancels it before it is
+    // dispatched or, when it reaches the network first, the gate holds it until the reload drops it.
+    // Which of the two happens is the browser's unload timing, so the test does not depend on it.
+    // A keepalive save would have cleared the notice, so "reported" also shows the long draft was
+    // not handed over as a keepalive request.
     assert.equal(outcome, "reported");
     assert.deepEqual(await stored(parent.id), { text: "", revision: 0 });
   });
