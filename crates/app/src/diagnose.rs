@@ -15,12 +15,15 @@ use chrono::Utc;
 
 use core::SshManager;
 use kernel::{
-    AppError, AppResult, BrowserDriver, DiagnoseReport, ErrorClass, HealthCheckItem,
+    AppError, AppResult, BrowserDriver, ErrorClass, HealthCheckItem,
     HealthCheckStatus, HealthProbe, MemoryBackendKind, MemoryStore, ModelClient, PluginHost,
     PluginStatus, SecretLastOp, Store,
 };
 
 use crate::wiring::AppContext;
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)] #[serde(rename_all = "camelCase")]
+pub struct DiagnoseReport { pub checked_at: String, pub overall: HealthCheckStatus, pub items: Vec<HealthCheckItem> }
 
 struct StoreHealthProbe {
     store: Arc<dyn Store>,

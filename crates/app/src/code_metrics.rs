@@ -11,8 +11,17 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use kernel::{
-    AppError, AppResult, CodeMetricsSnapshot, ErrorClass, ReuseMetric, Store, WorkTaskStatus,
+    AppError, AppResult, ErrorClass, Store, WorkTaskStatus,
 };
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)] #[serde(rename_all = "camelCase")]
+pub struct ReuseMetric { pub module_path: String, pub import_count: u32, pub lines: u32 }
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)] #[serde(rename_all = "camelCase")]
+pub struct CodeMetricsSnapshot {
+    pub total_files: u32, pub total_loc: u32, pub rust_loc: u32, pub ts_loc: u32, pub test_loc: u32,
+    pub kernel_loc: u32, pub max_file_loc: u32, pub max_file_path: String, pub completeness_pct: u8,
+    pub top_reused: Vec<ReuseMetric>, pub generated_at: String,
+}
 
 const SKIP_DIRS: &[&str] = &[
     "target",

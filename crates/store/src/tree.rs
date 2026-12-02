@@ -7,10 +7,14 @@ use kernel::{AppError, AppResult};
 use kernel::{
     calibrated_tokens, context_utilization_pct, estimate_message_tokens, estimate_tokens, path_history_tokens, Attachment,
     CompactionLevel, CompactionSegment, Conversation, ConversationTreeView, MessageNode,
-    MessageRole, TokenBudget, TokenUsage, DEFAULT_SYSTEM_PROTOCOL,
+    MessageRole, TokenBudget, TokenUsage,
 };
 use crate::sqlite::SqliteStore;
 use crate::DbResultExt;
+
+const DEFAULT_SYSTEM_PROTOCOL: &str = "You are noexp, a precise, helpful AI assistant. \
+Follow user instructions carefully, respect context constraints, keep responses clear and well-structured, \
+and use fenced code blocks with explicit language tags when outputting code or previewable artifacts.";
 
 #[derive(Clone)]
 pub struct TreeEngine {

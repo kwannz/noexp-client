@@ -29,4 +29,4 @@ pub use text::{
 };
 pub use trace::{attempt_span, run_span, tool_span, turn_span, ClientLogEntry, RunTraceEvent};
 pub use types::*;
-pub use workspace_files::{BrowseLocalDirsResult, LocalDirEntry, WorkspaceEntryOp, WorkspaceFileContent, WorkspaceFileEntry};
+pub use workspace_files::WorkspaceEntryOp;

@@ -12,9 +12,10 @@ mod support;
 #[path = "../../../tests/support/responses.rs"]
 mod responses;
 use chrono::Utc;
+use core::run::prepare::RunStartedResponse;
 use kernel::{
     Command, Conversation, FeedbackReport, FeedbackStatus, GlobalConfig, RunEvent,
-    MonitorDashboardSnapshot, RunStartedResponse, SendMessageRequest,
+    MonitorDashboardSnapshot, SendMessageRequest,
 };
 use serde_json::Value;
 use tempfile::tempdir;

@@ -15,10 +15,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use app::diagnose::DiagnoseReport;
+use app::local_folders::BrowseLocalDirsResult;
+use noexp_core::guard::workspace_files::WorkspaceFileContent;
+use noexp_core::run::prepare::RunStartedResponse;
 use kernel::{
-    AskDecision, AskRequest, Command, Conversation, DiagnoseReport, GitCheckpoint,
-    GlobalConfig, PermissionMode, RunStartedResponse, RunTraceEvent, SendMessageRequest,
-    TerminalExecRequest, WorkspaceStatus,
+    AskDecision, AskRequest, Command, Conversation, GitCheckpoint, GlobalConfig, PermissionMode,
+    RunTraceEvent, SendMessageRequest, TerminalExecRequest, WorkspaceStatus,
 };
 use server::start_server_with_context;
 use tempfile::tempdir;
@@ -502,7 +505,7 @@ async fn authenticated_http_folder_picker_and_escape_encoded_five_mib_save() {
     assert_eq!(post_cmd(port, &[("Cookie",cookie.as_str()),("Origin",origin.as_str())], &browse).await.status,403);
     let dirs = post_cmd(port, &auth, &browse).await;
     assert_eq!(dirs.status,200,"{}",dirs.body);
-    let listing: kernel::BrowseLocalDirsResult = serde_json::from_str(&dirs.body).expect("actual directories");
+    let listing: BrowseLocalDirsResult = serde_json::from_str(&dirs.body).expect("actual directories");
     assert!(listing.directories.iter().any(|dir| dir.name=="local-project" && !dir.is_git_repo));
     assert_eq!(post_cmd(port,&auth,&Command::PickNativeFolder).await.status,404);
     let result = post_cmd(port,&auth,&Command::CreateConversation{title:None,active_model:None,skill_id:None}).await;
@@ -517,7 +520,7 @@ async fn authenticated_http_folder_picker_and_escape_encoded_five_mib_save() {
     assert_eq!(fs::read(project.join("escaped.txt")).expect("persisted bytes"),text.as_bytes());
     let reopened = post_cmd(port,&auth,&Command::ReadWorkspaceFile{conversation_id:conversation.id,rel_path:"escaped.txt".into()}).await;
     assert_eq!(reopened.status,200);
-    let read:kernel::WorkspaceFileContent=serde_json::from_str(&reopened.body).expect("HTTP read");
+    let read:WorkspaceFileContent=serde_json::from_str(&reopened.body).expect("HTTP read");
     assert_eq!(read.revision,Some(kernel::sha256_hex(text.as_bytes())));
     server.shutdown().await.expect("stop isolated server");
 }

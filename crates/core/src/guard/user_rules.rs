@@ -10,11 +10,19 @@ use chrono::Utc;
 use uuid::Uuid;
 
 use kernel::{
-    AppError, AppResult, ErrorClass, GuardRuleException, GuardRuleSummary, GuardRulesSnapshot,
+    AppError, AppResult, ErrorClass, GuardRuleException,
     RiskCategory, RuleLayer, RunTraceEvent, Store, UserGuardRule,
 };
 
 use crate::guard::rules::{GuardPolicy, UserRule, DEFAULT_RULE_IDS, FIXED_RULE_IDS};
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)] #[serde(rename_all = "camelCase")]
+pub struct GuardRuleSummary { pub id: String, pub layer: RuleLayer, pub category: RiskCategory, pub description: String, pub editable: bool }
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)] #[serde(rename_all = "camelCase")]
+pub struct GuardRulesSnapshot {
+    pub fixed_rules: Vec<GuardRuleSummary>, pub default_rules: Vec<GuardRuleSummary>,
+    pub exceptions: Vec<GuardRuleException>, pub user_rules: Vec<UserGuardRule>,
+}
 
 pub const GUARD_RULES_TRACE_RUN_ID: &str = "guard-rules";
 pub const GUARD_RULES_TRACE_CONV_ID: &str = "system";

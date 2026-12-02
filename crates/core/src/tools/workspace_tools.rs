@@ -431,7 +431,7 @@ pub(crate) async fn execute_authorized_terminal(
         )));
     }
 
-    let bg_task_id = kernel::RoutedTaskId::Terminal(&exec_id).task_id();
+    let bg_task_id = crate::tools::routed_task_id::RoutedTaskId::Terminal(&exec_id).task_id();
     let started_at = Utc::now().to_rfc3339();
     let cmd_title: String = format!("$ {}", cmd.chars().take(70).collect::<String>());
     let emit_bg = |status: BackgroundTaskStatus, stage: &str, log_summary: String, progress: Option<u8>| {

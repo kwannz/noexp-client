@@ -3,7 +3,10 @@ use std::sync::Arc;
 use serde_json::Value;
 use tokio::sync::watch;
 
+use core::prompt::compiler::PromptEnhanceResult;
+use core::run::prepare::RunStartedResponse;
 use core::tools::browser_ssh::review::{run_guarded_browser_actions, BrowserGuardOutcome};
+use core::tools::ssh_manager::SshExecResult;
 use core::{
     assess_ssh_command, enhance_prompt_via_gateway, request_trust_host_and_persist, AskOutcome,
     HostKeyChallenge,
@@ -12,9 +15,9 @@ use kernel::{
     AppError, AppResult, AskDecision, AskRequest, BrowserExecRequest, BrowserExecResult,
     BrowserSpaceState, ClientLogEntry, Command, CompactionSegment, Conversation,
     ConversationTreeView, EventSink, GlobalConfig, RunEvent, AskResolvedPayload,
-    MemoryStore, ModelSpec, StoredOutput, PromptEnhanceResult, RetryMessageRequest,
-    RunStartedResponse, RunTraceEvent, Skill, SendMessageRequest, SshConfigAlias,
-    SshExecRequest, SshExecResult, SshHostConfig, SshHostSummary, TokenBudget,
+    MemoryStore, ModelSpec, StoredOutput, RetryMessageRequest,
+    RunTraceEvent, Skill, SendMessageRequest, SshConfigAlias,
+    SshExecRequest, SshHostConfig, SshHostSummary, TokenBudget,
     DEFAULT_STORED_OUTPUT_INLINE_CHARS,
 };
 

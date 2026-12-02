@@ -3,9 +3,9 @@ use crate::AppContext;
 use core::guard::mode_policy::{require_mode_capability, ModeCapability};
 use core::guard::workspace_files::WorkspaceDirectory;
 use core::run::concurrency::workspace_write_lock_key;
+use core::guard::workspace_files::{WorkspaceFileContent, WorkspaceFileEntry};
 use kernel::{
-    AppError, AppResult, Conversation, ErrorClass, EventSink, WorkspaceEntryOp,
-    WorkspaceFileContent, WorkspaceFileEntry, WorkspaceStatus,
+    AppError, AppResult, Conversation, ErrorClass, EventSink, WorkspaceEntryOp, WorkspaceStatus,
 };
 use std::path::Path;
 use tokio::sync::OwnedMutexGuard;

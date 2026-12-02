@@ -90,7 +90,7 @@ fn emit_fanout_task_update(
         }
     };
     sink.emit(RunEvent::BackgroundTaskUpdated(BackgroundTaskInfo {
-        task_id: kernel::RoutedTaskId::Fanout(&session.session_id).task_id(),
+        task_id: crate::tools::routed_task_id::RoutedTaskId::Fanout(&session.session_id).task_id(),
         kind: BackgroundTaskKind::Workflow,
         title: format!("Prompt Fanout ({} agents)", session.branches.len()),
         status,

@@ -8,9 +8,10 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
+use app::diagnose::DiagnoseReport;
 use app::AppContext;
 use kernel::{
-    AppResult, AskDecision, Command, Conversation, DiagnoseReport, EventSink,
+    AppResult, AskDecision, Command, Conversation, EventSink,
     GitCheckpoint, RunEvent, PermissionMode, SandboxAvailability,
     TerminalExecRequest, TerminalExecResult, WorkspaceHost, WorkspaceStatus,
     DEFAULT_STORED_OUTPUT_INLINE_CHARS,

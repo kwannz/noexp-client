@@ -4,10 +4,10 @@ use drivers::plugin_host::{
     stamp_manifest_hashes, verify_manifest_integrity, IntegrityCheck,
 };
 use kernel::{
-    AppError, AppResult, DiagnoseReport, ErrorClass, PluginManifest, PluginRecord, PluginStatus,
+    AppError, AppResult, ErrorClass, PluginManifest, PluginRecord, PluginStatus,
 };
 
-use crate::diagnose::run_all_health_probes;
+use crate::diagnose::{run_all_health_probes, DiagnoseReport};
 use crate::wiring::AppContext;
 
 impl AppContext {

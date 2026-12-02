@@ -7,9 +7,6 @@ use crate::error::AppError;
 pub const DEFAULT_MODEL_ID: &str = "gpt-6.1-terra";
 pub const DEFAULT_GATEWAY_URL: &str = "https://ai.noexp.net/v1";
 pub const DEFAULT_CONTEXT_WINDOW: u32 = 200_000;
-pub const DEFAULT_SYSTEM_PROTOCOL: &str = "You are noexp, a precise, helpful AI assistant. \
-Follow user instructions carefully, respect context constraints, keep responses clear and well-structured, \
-and use fenced code blocks with explicit language tags when outputting code or previewable artifacts.";
 
 fn default_true() -> bool { true }
 fn default_calibration_factor() -> f64 { 1.0 }
@@ -321,14 +318,6 @@ pub struct RetryMessageRequest {
     #[serde(default)] pub enable_thinking: bool, #[serde(default)] pub enable_browser: bool,
     #[serde(default)] #[ts(optional = nullable)] pub reasoning_effort: Option<ReasoningEffort>,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
-pub struct RunStartedResponse {
-    pub run_id: String,
-    #[serde(skip_serializing_if = "Option::is_none")] #[ts(optional = nullable)] pub user_message_id: Option<String>,
-    pub assistant_message_id: String,
-}
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
-pub struct PromptEnhanceResult { pub enhanced_prompt: String, pub model: String }
 
 // --- Stage 5 Contracts: 6.4 Capabilities, 6.6 Memory Palace, 6.7 Browser ---
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
@@ -394,12 +383,6 @@ pub struct SshHostSummary {
 pub struct SshConfigAlias { pub alias: String, pub host_name: Option<String>, pub user: Option<String>, pub port: Option<u16> }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct SshExecRequest { pub conversation_id: Option<String>, pub profile_id: String, pub command: String }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
-pub struct SshExecResult {
-    pub profile_id: String, pub host: String, pub command: String, pub exit_code: i32,
-    pub stdout: String, pub stderr: String, #[serde(alias = "offloadedRefId")] pub stored_output_id: Option<String>,
-    #[ts(type = "number")] pub duration_ms: u64,
-}
 
 // --- Stage 7 Contracts: 6.9 MCP Plugins, 6.10 Rules/Roles, 7.3 Telemetry, 7.6 Diagnose ---
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
@@ -425,8 +408,6 @@ pub struct PluginRecord {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
 pub enum UserRuleAction { Ask, Deny }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
-pub struct GuardRuleSummary { pub id: String, pub layer: RuleLayer, pub category: RiskCategory, pub description: String, pub editable: bool }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct UserGuardRule {
     pub id: String, pub name: String, pub target: String, pub pattern: String,
     pub action: UserRuleAction, #[serde(default = "default_true")] pub enabled: bool, #[serde(default)] pub updated_at: String,
@@ -437,22 +418,10 @@ pub struct GuardRuleException {
     #[serde(default)] pub note: String, #[serde(default)] pub created_at: String,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
-pub struct GuardRulesSnapshot {
-    pub fixed_rules: Vec<GuardRuleSummary>, pub default_rules: Vec<GuardRuleSummary>,
-    pub exceptions: Vec<GuardRuleException>, pub user_rules: Vec<UserGuardRule>,
-}
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct CustomRoleConfig {
     pub id: String, pub name: String, pub description: String, pub system_prompt: String,
     pub allowed_tools: Vec<String>, pub max_tool_steps: u32,
     #[ts(type = "number")] pub max_duration_secs: u64, #[serde(default)] pub updated_at: String,
-}
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
-pub struct AgentRoleInfo {
-    pub id: String, pub name: String, pub description: String, pub system_prompt: String,
-    pub allowed_tools: Vec<String>, pub max_tool_steps: u32,
-    #[ts(type = "number")] pub max_duration_secs: u64, pub is_builtin: bool,
-    #[serde(default)] #[ts(optional = nullable)] pub template_version: Option<String>,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
 pub enum HealthCheckStatus { Ok, Warn, Error }
@@ -461,8 +430,6 @@ pub struct HealthCheckItem {
     pub subsystem: String, pub status: HealthCheckStatus, pub message: String,
     #[serde(default)] #[ts(optional = nullable)] pub error_code: Option<String>,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
-pub struct DiagnoseReport { pub checked_at: String, pub overall: HealthCheckStatus, pub items: Vec<HealthCheckItem> }
 
 // --- Goal v0.3.0 Contracts: Feedback, Monitor, Schedules, Todos, Tasks, Code Metrics, Versions ---
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
@@ -540,14 +507,6 @@ pub struct WorkTaskItem {
     #[serde(default)] #[ts(optional = nullable)] pub linked_run_id: Option<String>,
     #[serde(default)] pub progress_pct: u8, #[serde(default)] pub created_at: String, #[serde(default)] pub updated_at: String,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
-pub struct ReuseMetric { pub module_path: String, pub import_count: u32, pub lines: u32 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
-pub struct CodeMetricsSnapshot {
-    pub total_files: u32, pub total_loc: u32, pub rust_loc: u32, pub ts_loc: u32, pub test_loc: u32,
-    pub kernel_loc: u32, pub max_file_loc: u32, pub max_file_path: String, pub completeness_pct: u8,
-    pub top_reused: Vec<ReuseMetric>, pub generated_at: String,
-}
 
 // --- Round 3 v0.4.0 Contracts: Workspace/Git/CLI, Managed Terminal, Plan-First Workflow, Background Tasks ---
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
@@ -606,26 +565,6 @@ pub struct BackgroundTaskInfo {
     #[serde(default)] #[ts(optional = nullable)] pub stage: Option<String>,
     #[serde(default)] pub log_summary: String, pub started_at: String, pub updated_at: String,
     #[serde(default)] pub cancellable: bool,
-}
-/// `BackgroundTaskInfo.task_id` values whose suffix names the owner that can cancel them
-/// (GOV-004). This is the only place that formats or parses these prefixes in Rust.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RoutedTaskId<'a> { BackgroundCommand(&'a str), Terminal(&'a str), Fanout(&'a str) }
-impl<'a> RoutedTaskId<'a> {
-    fn prefix(self) -> &'static str { match self { Self::BackgroundCommand(_) => "bgcmd:", Self::Terminal(_) => "term:", Self::Fanout(_) => "fanout:" } }
-    pub fn owner_id(self) -> &'a str { match self { Self::BackgroundCommand(id) | Self::Terminal(id) | Self::Fanout(id) => id } }
-    pub fn task_id(self) -> String { format!("{}{}", self.prefix(), self.owner_id()) }
-    pub fn parse(task_id: &'a str) -> Option<Self> {
-        let kinds: [fn(&'a str) -> Self; 3] = [Self::BackgroundCommand, Self::Terminal, Self::Fanout];
-        kinds.into_iter().find_map(|make| task_id.strip_prefix(make("").prefix()).filter(|id| !id.is_empty()).map(make))
-    }
-}
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
-pub struct WorkspaceHookSummary {
-    pub source: String, pub event: String, pub command: String,
-    #[serde(default)] #[ts(optional = nullable)] pub glob: Option<String>,
-    pub timeout_secs: u32, pub trusted: bool, pub approved: bool,
-    #[serde(default)] #[ts(optional = nullable)] pub config_sha256: Option<String>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")] pub struct DiffLine { pub kind: String, #[ts(optional = nullable)] pub old_line: Option<u32>, #[ts(optional = nullable)] pub new_line: Option<u32>, pub text: String }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")] pub struct DiffHunk { pub header: String, pub lines: Vec<DiffLine> }

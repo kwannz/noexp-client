@@ -6,10 +6,9 @@ use core::guard::user_rules::{
 };
 use core::run::role_resolution::{list_all_agent_roles, validate_and_save_custom_role};
 use core::tools::delegate::BuiltInRole;
-use kernel::{
-    AgentRoleInfo, AppError, AppResult, CustomRoleConfig, GuardRuleException, GuardRulesSnapshot,
-    UserGuardRule,
-};
+use core::guard::user_rules::GuardRulesSnapshot;
+use core::run::role_resolution::AgentRoleInfo;
+use kernel::{AppError, AppResult, CustomRoleConfig, GuardRuleException, UserGuardRule};
 
 use crate::wiring::AppContext;
 

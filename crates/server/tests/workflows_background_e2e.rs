@@ -15,9 +15,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use noexp_core::run::prepare::RunStartedResponse;
 use kernel::{
     BackgroundTaskInfo, BackgroundTaskKind, Command, Conversation, GlobalConfig, RunEvent,
-    PermissionMode, RunStartedResponse, RunTraceEvent, SendMessageRequest, TerminalExecRequest,
+    PermissionMode, RunTraceEvent, SendMessageRequest, TerminalExecRequest,
     WorkflowPlanStep, WorkflowStage, WorkflowState, WorkspaceStatus,
 };
 use server::start_server_with_context;

@@ -15,13 +15,13 @@ use core::guard::{
     WorkspaceAction,
 };
 use core::guard::mode_policy::{mode_allows, ModeCapability};
-use core::run::hooks::{approve_workspace_hooks_for_dir, list_workspace_hooks_for_dir};
+use core::run::hooks::{approve_workspace_hooks_for_dir, list_workspace_hooks_for_dir, WorkspaceHookSummary};
 use kernel::{
     AppError, AppResult, AskRequest, AskKind, BackgroundTaskKind, BackgroundTaskStatus,
     Conversation, ErrorClass, EventSink, GitCheckpoint, RunEvent,
     StoredOutput, PermissionMode, RiskCategory, RuleLayer, RunTraceEvent, SandboxAvailability,
     TerminalExecRequest, TerminalExecResult, TerminalSandboxPolicy, TerminalStreamChunkPayload,
-    WorkflowStage, WorkflowState, WorkspaceHookSummary, WorkspaceHost, WorkspaceStatus,
+    WorkflowStage, WorkflowState, WorkspaceHost, WorkspaceStatus,
     DEFAULT_STORED_OUTPUT_INLINE_CHARS,
 };
 
@@ -437,7 +437,7 @@ impl AppContext {
         req.command = cmd.clone();
 
         let (cancel_tx, mut cancel_rx) = watch::channel(false);
-        let bg_task_id = kernel::RoutedTaskId::Terminal(&exec_id).task_id();
+        let bg_task_id = core::tools::routed_task_id::RoutedTaskId::Terminal(&exec_id).task_id();
         let cmd_title: String = cmd.chars().take(72).collect();
         self.background_tracker.upsert_task(
             bg_task_id.clone(),
@@ -618,7 +618,7 @@ impl AppContext {
     }
 
     pub async fn cancel_terminal_command(&self, exec_id: &str) -> AppResult<bool> {
-        if self.background_tracker.prepare_cancel(&kernel::RoutedTaskId::Terminal(exec_id).task_id())
+        if self.background_tracker.prepare_cancel(&core::tools::routed_task_id::RoutedTaskId::Terminal(exec_id).task_id())
             .is_some_and(|route| route.callback_triggered)
         {
             return Ok(true);

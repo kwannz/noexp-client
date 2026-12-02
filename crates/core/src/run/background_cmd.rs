@@ -276,7 +276,7 @@ impl BackgroundCommandManager {
 
         let job_id = format!("bg-{}", Uuid::new_v4().simple());
         let exec_id = format!("bgterm-{job_id}");
-        let task_id = kernel::RoutedTaskId::BackgroundCommand(&job_id).task_id();
+        let task_id = crate::tools::routed_task_id::RoutedTaskId::BackgroundCommand(&job_id).task_id();
         let started_at = Utc::now().to_rfc3339();
         let cmd_title: String = format!("$ {} [bg]", command.chars().take(60).collect::<String>());
         let log_summary = match clean_watch.as_deref() {

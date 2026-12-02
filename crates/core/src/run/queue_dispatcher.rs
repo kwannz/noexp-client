@@ -16,11 +16,12 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use kernel::{
-    AppError, AppResult, EventSink, MessageQueueSnapshot, QueuedMessageStatus, RunEvent, RunPhase, RunStartedResponse, SendMessageRequest,
+    AppError, AppResult, EventSink, MessageQueueSnapshot, QueuedMessageStatus, RunEvent, RunPhase, SendMessageRequest,
 };
 
 use crate::prompt::compiler::format_attachment_index;
 use crate::run::events::{RunIdentity, RunTraceRecorder};
+use crate::run::prepare::RunStartedResponse;
 use crate::run::memory_recall::{is_untrusted_user_node, record_untrusted_snippet};
 use crate::run::protocol_helpers::response_message;
 use crate::run::inject::{inject, InjectOutcome, InjectedMessage};

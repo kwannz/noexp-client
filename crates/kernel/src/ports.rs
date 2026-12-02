@@ -59,7 +59,6 @@ pub trait Store: Send + Sync {
     fn rename_conversation(&self, conversation_id: &str, title: &str) -> AppResult<Conversation>;
     fn update_conversation_model(&self, conversation_id: &str, model: &str) -> AppResult<Conversation>;
     fn update_conversation_skill(&self, conversation_id: &str, skill_id: Option<&str>) -> AppResult<Conversation>;
-    fn update_conversation_rolling_summary(&self, conversation_id: &str, summary: Option<&str>) -> AppResult<Conversation>;
     fn delete_conversation(&self, conversation_id: &str) -> AppResult<bool>;
     fn insert_message_node(&self, node: &MessageNode) -> AppResult<MessageNode>;
     fn update_message_content_and_usage(&self, message_id: &str, content: &str, reasoning: Option<&str>, token_usage: Option<&TokenUsage>) -> AppResult<MessageNode>;
@@ -83,7 +82,6 @@ pub trait Store: Send + Sync {
     ) -> AppResult<Conversation>;
     fn set_message_muted_and_budget(&self, conversation_id: &str, message_id: &str, muted: bool) -> AppResult<TokenBudget>;
     fn get_token_budget(&self, conversation_id: &str) -> AppResult<TokenBudget>;
-    fn save_stored_output(&self, entry: &StoredOutput) -> AppResult<StoredOutput>;
     fn save_stored_output_for_conversation(&self, conversation_id: Option<&str>, entry: &StoredOutput) -> AppResult<StoredOutput>;
     fn get_stored_output(&self, ref_id: &str) -> AppResult<StoredOutput>;
     fn get_stored_output_for_conversation(&self, conversation_id: &str, ref_id: &str) -> AppResult<StoredOutput>;

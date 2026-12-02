@@ -13,10 +13,17 @@ use crate::tools::ssh_reconnect::{
     SSH_RECONNECT_BASE_BACKOFF, SSH_RECONNECT_MAX_BACKOFF, SSH_RECONNECT_MAX_DURATION,
 };
 use kernel::{
-    AppError, AppResult, ErrorClass, EventSink, RunEvent, SshConfigAlias, SshDriver, SshExecResult,
+    AppError, AppResult, ErrorClass, EventSink, RunEvent, SshConfigAlias, SshDriver,
     SshHostConfig, SshHostState, SshHostSummary, SshPortForward, Store, StoredOutput,
     DEFAULT_STORED_OUTPUT_INLINE_CHARS,
 };
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)] #[serde(rename_all = "camelCase")]
+pub struct SshExecResult {
+    pub profile_id: String, pub host: String, pub command: String, pub exit_code: i32,
+    pub stdout: String, pub stderr: String, #[serde(alias = "offloadedRefId")] pub stored_output_id: Option<String>,
+    #[ts(type = "number")] pub duration_ms: u64,
+}
 
 pub const DEFAULT_SSH_TIMEOUT_SECS: u64 = 30;
 /// M13 #5: how long a live probe of one host is reused on the Send hot path.

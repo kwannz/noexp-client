@@ -17,7 +17,7 @@ pub mod dispatch_schedules;
 pub mod dispatch_skills;
 pub mod dispatch_tasks;
 mod dispatch_files;
-mod local_folders;
+pub mod local_folders;
 pub mod dispatch_workspace;
 pub mod event_log;
 pub mod logging;

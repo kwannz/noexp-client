@@ -243,15 +243,6 @@ impl SqliteStore {
         self.update_conversation_meta(conversation_id, None, None, Some(normalized), None)
     }
 
-    pub fn update_conversation_rolling_summary(
-        &self,
-        conversation_id: &str,
-        summary: Option<&str>,
-    ) -> AppResult<Conversation> {
-        let normalized = summary.map(str::trim).filter(|s| !s.is_empty());
-        self.update_conversation_meta(conversation_id, None, None, None, Some(normalized))
-    }
-
     pub fn update_conversation_reasoning_effort(
         &self,
         conversation_id: &str,

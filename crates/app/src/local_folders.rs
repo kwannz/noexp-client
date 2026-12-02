@@ -3,9 +3,28 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use core::guard::workspace_files::{bindable_directory, protected, text_path, WorkspaceDirectory};
-use kernel::{AppError, AppResult, BrowseLocalDirsResult, LocalDirEntry};
+use kernel::{AppError, AppResult};
 
 use crate::AppContext;
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalDirEntry {
+    pub name: String,
+    pub path: String,
+    pub is_git_repo: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowseLocalDirsResult {
+    pub current_path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub parent_path: Option<String>,
+    pub directories: Vec<LocalDirEntry>,
+    pub recent_folders: Vec<String>,
+}
 
 pub(super) fn has_git_marker(path: &Path) -> AppResult<bool> {
     match fs::symlink_metadata(path.join(".git")) {

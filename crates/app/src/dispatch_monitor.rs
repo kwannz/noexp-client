@@ -4,10 +4,11 @@ use chrono::Utc;
 use serde_json::{json, Value};
 
 use kernel::{
-    normalize_path_separators, AppError, AppResult, CodeMetricsSnapshot, FeedbackReport, FeedbackStatus,
+    normalize_path_separators, AppError, AppResult, FeedbackReport, FeedbackStatus,
     MonitorDashboardSnapshot, RunTraceEvent, VersionMilestone,
 };
 
+use crate::code_metrics::CodeMetricsSnapshot;
 use crate::logging::{read_recent_log_lines, sanitize_log_line};
 use crate::wiring::AppContext;
 

@@ -28,9 +28,16 @@ use crate::run::hooks_config::{
 use kernel::{
     AppError, AppResult, AskKind, AskRequest, ErrorClass, EventSink, GlobalConfig, PermissionMode,
     RiskCategory, RuleLayer, RunErrorPayload, RunEvent, RunTraceEvent, SandboxAvailability, Store,
-    TerminalExecRequest, TerminalExecResult, TerminalSandboxPolicy, WorkspaceHookSummary,
-    WorkspaceHost,
+    TerminalExecRequest, TerminalExecResult, TerminalSandboxPolicy, WorkspaceHost,
 };
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)] #[serde(rename_all = "camelCase")]
+pub struct WorkspaceHookSummary {
+    pub source: String, pub event: String, pub command: String,
+    #[serde(default)] #[ts(optional = nullable)] pub glob: Option<String>,
+    pub timeout_secs: u32, pub trusted: bool, pub approved: bool,
+    #[serde(default)] #[ts(optional = nullable)] pub config_sha256: Option<String>,
+}
 
 pub use crate::run::hooks_config::{DEFAULT_HOOK_TIMEOUT_SECS, MAX_HOOK_TIMEOUT_SECS};
 pub const HOOK_ACTIVE_ENV: &str = "NOEXP_HOOK_ACTIVE";

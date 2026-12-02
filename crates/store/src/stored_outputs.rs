@@ -8,11 +8,6 @@ use crate::DbResultExt;
 use kernel::{AppError, AppResult, StoredOutput};
 
 impl SqliteStore {
-
-    pub fn save_stored_output(&self, entry: &StoredOutput) -> AppResult<StoredOutput> {
-        self.save_stored_output_for_conversation(None, entry)
-    }
-
     pub fn save_stored_output_for_conversation(
         &self,
         conversation_id: Option<&str>,

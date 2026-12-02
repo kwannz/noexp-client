@@ -7,6 +7,7 @@ pub mod plugin_tool;
 pub mod remember;
 pub mod request_capability;
 pub mod retrieve;
+pub mod routed_task_id;
 pub mod spec;
 pub mod specialist_roles;
 pub mod ssh_manager;

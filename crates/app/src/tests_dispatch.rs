@@ -683,7 +683,7 @@ fn stage7a_dispatch_plugins_rules_roles_telemetry_and_diagnose() {
             .dispatch(Command::ListGuardRules, Arc::clone(&sink))
             .await
             .expect("list guard rules");
-        let snap: kernel::GuardRulesSnapshot =
+        let snap: core::guard::user_rules::GuardRulesSnapshot =
             serde_json::from_value(rules_val).expect("parse guard rules snapshot");
         assert!(!snap.fixed_rules.is_empty());
         assert_eq!(snap.exceptions.len(), 1);
@@ -693,7 +693,7 @@ fn stage7a_dispatch_plugins_rules_roles_telemetry_and_diagnose() {
             .dispatch(Command::ResetGuardRules, Arc::clone(&sink))
             .await
             .expect("reset rules");
-        let reset_snap: kernel::GuardRulesSnapshot =
+        let reset_snap: core::guard::user_rules::GuardRulesSnapshot =
             serde_json::from_value(reset_val).expect("parse reset snapshot");
         assert!(reset_snap.exceptions.is_empty());
         assert!(reset_snap.user_rules.is_empty());
@@ -741,7 +741,7 @@ fn stage7a_dispatch_plugins_rules_roles_telemetry_and_diagnose() {
             .dispatch(Command::ListAgentRoles, Arc::clone(&sink))
             .await
             .expect("list roles");
-        let roles: Vec<kernel::AgentRoleInfo> =
+        let roles: Vec<core::run::role_resolution::AgentRoleInfo> =
             serde_json::from_value(roles_val).expect("parse roles");
         assert_eq!(roles.len(), 9);
         assert_eq!(roles.iter().filter(|r| r.is_builtin).count(), 8);
@@ -768,7 +768,7 @@ fn stage7a_dispatch_plugins_rules_roles_telemetry_and_diagnose() {
             .dispatch(Command::RunDiagnose, Arc::clone(&sink))
             .await
             .expect("run diagnose");
-        let diag: kernel::DiagnoseReport =
+        let diag: crate::diagnose::DiagnoseReport =
             serde_json::from_value(diag_val).expect("parse diagnose");
         let subsystems: Vec<&str> = diag.items.iter().map(|i| i.subsystem.as_str()).collect();
         for expected in [

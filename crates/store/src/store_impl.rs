@@ -91,14 +91,6 @@ impl Store for SqliteStore {
         SqliteStore::update_conversation_skill(self, conversation_id, preset_id)
     }
 
-    fn update_conversation_rolling_summary(
-        &self,
-        conversation_id: &str,
-        summary: Option<&str>,
-    ) -> AppResult<Conversation> {
-        SqliteStore::update_conversation_rolling_summary(self, conversation_id, summary)
-    }
-
     fn delete_conversation(&self, conversation_id: &str) -> AppResult<bool> {
         SqliteStore::delete_conversation(self, conversation_id)
     }
@@ -223,9 +215,6 @@ impl Store for SqliteStore {
         TreeEngine::new(self.clone()).get_token_budget(conversation_id)
     }
 
-    fn save_stored_output(&self, entry: &StoredOutput) -> AppResult<StoredOutput> {
-        SqliteStore::save_stored_output(self, entry)
-    }
     fn save_stored_output_for_conversation(
         &self,
         conversation_id: Option<&str>,

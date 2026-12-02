@@ -1,34 +1,46 @@
+//! The one TypeScript binding export for every `#[derive(TS)]` type: kernel's shared contracts
+//! plus the types owned by `core` and `app` (`pnpm gen:bindings` runs this test).
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use app::code_metrics::{CodeMetricsSnapshot, ReuseMetric};
+use app::diagnose::DiagnoseReport;
+use app::local_folders::{BrowseLocalDirsResult, LocalDirEntry};
+use core::guard::user_rules::{GuardRuleSummary, GuardRulesSnapshot};
+use core::guard::workspace_files::{WorkspaceFileContent, WorkspaceFileEntry};
+use core::prompt::compiler::PromptEnhanceResult;
+use core::run::hooks::WorkspaceHookSummary;
+use core::run::prepare::RunStartedResponse;
+use core::run::role_resolution::AgentRoleInfo;
+use core::tools::ssh_manager::SshExecResult;
 use kernel::{
-    AgentRoleInfo, AppErrorPayload, AskDecision, AskKind, AskRequest, AskResolvedPayload,
+    AppErrorPayload, AskDecision, AskKind, AskRequest, AskResolvedPayload,
     Attachment, BackgroundTaskInfo, BackgroundTaskKind, BackgroundTaskStatus, BrowserAction,
     BrowserControlState, BrowserExecRequest, BrowserExecResult, BrowserHandOffInfo,
     BrowserProfileInfo, BrowserSpaceState, BrowserSpaceStatus, CapabilityKind, ClientLogEntry,
-    CodeMetricsSnapshot, Command, CommitMessageDraft, CompactionLevel, CompactionSegment, Conversation,
+    Command, CommitMessageDraft, CompactionLevel, CompactionSegment, Conversation,
     ConversationCapability, ConversationPalaceMount, ConversationTitleUpdatedPayload, ConversationWorkspaceCreatedPayload, ConversationTreeView, CustomRoleConfig,
-    DiagnoseReport, DiffFile, DiffHunk, DiffLine, DirectDelegation, ErrorClass, ErrorHotspot, FeedbackReport, FeedbackStatus,
+    DiffFile, DiffHunk, DiffLine, DirectDelegation, ErrorClass, ErrorHotspot, FeedbackReport, FeedbackStatus,
     ComputerAction, ComputerActionRequest, ComputerActionResult, ComputerBounds,
     ComputerPermissionState, ComputerPermissions, ComputerScreenshotRequest,
     ComputerScreenshotResult, ComputerSnapshotRequest, ComputerSnapshotResult, ComputerStatus,
     ComputerTreeDiff, ComputerTreeDiffEntry, ComputerTreeDiffKind, ComputerWindowInfo,
-    GitCheckpoint, GlobalConfig, GuardRuleException, GuardRuleSummary, GuardRulesSnapshot,
+    GitCheckpoint, GlobalConfig, GuardRuleException,
     HealthCheckItem, HealthCheckStatus, InterruptedRunInfo, MemoryBackendKind, MemoryEntry,
     MemoryRememberedPayload, MemorySearchHit, MemorySource, MessageNode, MessageQueueSnapshot,
     MessageRole, MetricBucket, ModelCalibration, ModelSpec, MonitorDashboardSnapshot, PalaceConfig,
-    PermissionMode, PluginManifest, PluginRecord, PluginStatus, PluginToolInfo, PromptEnhanceResult,
-    QueuedMessage, QueuedMessageStatus, ReasoningEffort, RetryMessageRequest, ReuseMetric, RiskCategory, RuleLayer, RunAttemptResetPayload,
+    PermissionMode, PluginManifest, PluginRecord, PluginStatus, PluginToolInfo,
+    QueuedMessage, QueuedMessageStatus, ReasoningEffort, RetryMessageRequest, RiskCategory, RuleLayer, RunAttemptResetPayload,
     RunDeltaPayload, RunDonePayload, RunErrorPayload, RunEvent, RunPhase, RunPhasePayload,
-    RunStartedResponse, RunTraceEvent, RunUsagePayload, ScheduleJob, ScheduleRunRecord, ScheduleTrigger,
+    RunTraceEvent, RunUsagePayload, ScheduleJob, ScheduleRunRecord, ScheduleTrigger,
     SendMessageRequest, SitePermission, Skill, SkillCategory, SshConfigAlias, SshExecRequest,
-    SshExecResult, SshHostConfig, SshHostState, SshHostSummary, SshPortForward, StoredOutput, StructuredDiff, TerminalExecRequest,
+    SshHostConfig, SshHostState, SshHostSummary, SshPortForward, StoredOutput, StructuredDiff, TerminalExecRequest,
     TerminalExecResult, TerminalStreamChunkPayload, TodoItem, TodoPriority, TokenBudget,
     TokenUsage, UserGuardRule, UserRuleAction, VersionMilestone, WorkTaskItem, WorkTaskStatus,
-    WorkflowPlanStep, WorkflowStage, WorkflowState, WorkspaceHookSummary, WorkspaceStatus,
-    WorktreeMergeOutcome, FanoutBranchSummary, FanoutSessionView,
+    WorkflowPlanStep, WorkflowStage, WorkflowState, WorkspaceStatus,
+    WorktreeMergeOutcome, FanoutBranchSummary, FanoutSessionView, WorkspaceEntryOp,
 };
-use kernel::{BrowseLocalDirsResult, LocalDirEntry, WorkspaceEntryOp, WorkspaceFileContent, WorkspaceFileEntry};
 use ts_rs::TS;
 
 fn export_all_to_dir(dir: &Path) {
@@ -235,6 +247,6 @@ fn export_all_ts_bindings() {
 
     assert_eq!(
         actual, expected,
-        "Committed src/core/bindings/*.ts is out of sync with crates/kernel; run `pnpm gen:bindings`"
+        "Committed src/core/bindings/*.ts is out of sync with the Rust types; run `pnpm gen:bindings`"
     );
 }

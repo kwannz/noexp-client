@@ -7,7 +7,8 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use kernel::{Command, DiagnoseReport, HealthCheckStatus, RunEvent, Store};
+use app::diagnose::DiagnoseReport;
+use kernel::{Command, HealthCheckStatus, RunEvent, Store};
 use store::{KeyringProvider, KeyringSecretStore, SecretBackend, SqliteStore};
 use tempfile::tempdir;
 

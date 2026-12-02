@@ -7,7 +7,7 @@ use kernel::{
     estimate_message_tokens, estimate_tokens, AppError, AppResult,
     Attachment, CompactionLevel, CompactionSegment, ErrorClass, GlobalConfig, MemorySearchHit,
     MessageNode, MessageRole, ModelClient, ModelStreamRequest, PermissionMode,
-    PromptEnhanceResult, Skill, TokenBudget, WorkflowStage, WorkflowState,
+    Skill, TokenBudget, WorkflowStage, WorkflowState,
 };
 use crate::context::{calculate_token_budget_with_extras, mmr_select};
 use crate::prompt::project_context::PROJECT_CONTEXT_TAG;
@@ -23,6 +23,9 @@ use crate::prompt::templates::{
 use crate::prompt::text_gen::{
     build_enhance_prompt, decode_enhanced_prompt_output,
 };
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)] #[serde(rename_all = "camelCase")]
+pub struct PromptEnhanceResult { pub enhanced_prompt: String, pub model: String }
 
 const DEFAULT_RAG_MMR_LAMBDA: f32 = 0.7;
 const RAG_GENERATION_RESERVE_TOKENS: u32 = 4_096;

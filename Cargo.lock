@@ -85,6 +85,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "ts-rs",
  "uuid",
 ]
 
@@ -576,6 +577,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
+ "ts-rs",
  "uuid",
  "windows-sys 0.61.2",
 ]
@@ -3685,6 +3687,7 @@ dependencies = [
  "app",
  "axum",
  "base64 0.22.1",
+ "core",
  "drivers",
  "futures-util",
  "kernel",
