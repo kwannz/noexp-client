@@ -17,7 +17,7 @@ import {
 } from "@/core/transport/httpShell";
 import { isImeComposing } from "@/ui/ime";
 import { BrandMark } from "@/ui/BrandMark";
-import { Badge, Button } from "@/ui/primitives";
+import { Badge, Button, Dialog } from "@/ui/primitives";
 
 export interface WebUnlockScreenProps {
   open: boolean;
@@ -65,27 +65,23 @@ export function WebUnlockScreen({
     }
   }, [code, exchangeCode, onUnlocked, tg]);
 
-  if (!open) return null;
-
+  // No onClose: the unlock screen cannot be dismissed until a code is accepted.
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="web-unlock-title"
-      data-testid="web-unlock-screen"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-canvas/90 backdrop-blur-sm p-4"
+    <Dialog
+      open={open}
+      onClose={undefined}
+      ariaLabel={tg("auth.unlockTitle")}
+      overlayClassName="items-center py-4 bg-canvas/90 backdrop-blur-sm"
+      className="max-w-[440px] rounded-2xl"
     >
-      <div className="w-full max-w-[440px] rounded-2xl border border-hairline bg-surface p-6 shadow-popover animate-surface-enter">
+      <div data-testid="web-unlock-screen" className="p-6">
         <div className="flex items-start gap-3">
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-hairline bg-elevated">
             <BrandMark size={20} />
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <h2
-                id="web-unlock-title"
-                className="text-[16px] font-semibold text-ink-primary"
-              >
+              <h2 className="text-[16px] font-semibold text-ink-primary">
                 {tg("auth.unlockTitle")}
               </h2>
               <Badge variant="cool">Web</Badge>
@@ -204,6 +200,6 @@ export function WebUnlockScreen({
           </Button>
         </div>
       </div>
-    </div>
+    </Dialog>
   );
 }

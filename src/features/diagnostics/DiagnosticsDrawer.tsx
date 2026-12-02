@@ -26,6 +26,7 @@ import {
 } from "@/core/delegateRoles";
 import { copyToClipboard } from "@/ui/utils";
 import { Badge, Button, Drawer, InlineNotice } from "@/ui/primitives";
+import { statusTone } from "@/ui/status";
 import { useDiagnosticsStore } from "@/features/diagnostics/store";
 import {
   buildRunTraceTree,
@@ -52,22 +53,6 @@ function RoleIcon({ role }: { role: string }) {
       return <Wrench className="h-2.5 w-2.5" />;
     default:
       return <Bot className="h-2.5 w-2.5" />;
-  }
-}
-
-function outcomeBadgeVariant(
-  outcome: RunTraceOutcome,
-): "emerald" | "danger" | "neutral" | "warm" {
-  switch (outcome) {
-    case "completed":
-      return "emerald";
-    case "failed":
-      return "danger";
-    case "cancelled":
-      return "neutral";
-    case "running":
-    default:
-      return "warm";
   }
 }
 
@@ -155,7 +140,7 @@ function RunTraceBranch({
                 </span>
               </Badge>
             )}
-            <Badge variant={outcomeBadgeVariant(group.outcome)}>
+            <Badge variant={statusTone(group.outcome)}>
               {t(outcomeKey(group.outcome))}
             </Badge>
           </button>

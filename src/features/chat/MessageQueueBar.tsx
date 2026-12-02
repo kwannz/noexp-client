@@ -12,7 +12,7 @@ import {
 import type { MessageQueueSnapshot, QueuedMessage } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
 import { isImeComposing } from "@/ui/ime";
-import { Tooltip } from "@/ui/primitives";
+import { Button, Tooltip } from "@/ui/primitives";
 
 interface MessageQueueBarProps {
   queue: MessageQueueSnapshot | null;
@@ -166,23 +166,27 @@ export function MessageQueueBar({
               <div className="flex items-center gap-1 shrink-0">
                 {isEditing ? (
                   <>
-                    <button
+                    <Button
                       type="button"
+                      variant="accent"
+                      size="icon"
                       disabled={isBusy || !editDraft.trim()}
                       onClick={() => void commitEdit(item.id)}
                       aria-label={t("queue.saveEditAria")}
-                      className="inline-flex items-center justify-center h-6 w-6 rounded-md bg-accent-warm text-accent-warm-ink hover:opacity-90 disabled:opacity-40"
+                      className="h-6 w-6"
                     >
                       <Check className="h-3 w-3" />
-                    </button>
-                    <button
+                    </Button>
+                    <Button
                       type="button"
+                      variant="ghost"
+                      size="icon"
                       onClick={() => setEditingId(null)}
                       aria-label={t("queue.cancelEditAria")}
-                      className="inline-flex items-center justify-center h-6 w-6 rounded-md text-ink-muted hover:text-ink-primary hover:bg-subtle"
+                      className="h-6 w-6 text-ink-muted"
                     >
                       <X className="h-3 w-3" />
-                    </button>
+                    </Button>
                   </>
                 ) : isPending ? (
                   <>
@@ -200,26 +204,30 @@ export function MessageQueueBar({
                       </Tooltip>
                     )}
                     <Tooltip label={t("queue.editTooltip")} side="top">
-                      <button
+                      <Button
                         type="button"
+                        variant="ghost"
+                        size="icon"
                         disabled={isBusy}
                         onClick={() => startEdit(item)}
                         aria-label={t("queue.editTooltip")}
-                        className="inline-flex items-center justify-center h-6 w-6 rounded-md text-ink-muted hover:text-ink-primary hover:bg-subtle"
+                        className="h-6 w-6 text-ink-muted"
                       >
                         <Pencil className="h-3 w-3" />
-                      </button>
+                      </Button>
                     </Tooltip>
                     <Tooltip label={t("queue.deleteTooltip")} side="top">
-                      <button
+                      <Button
                         type="button"
+                        variant="ghost"
+                        size="icon"
                         disabled={isBusy}
                         onClick={() => void onDelete(item.id)}
                         aria-label={t("queue.deleteTooltip")}
-                        className="inline-flex items-center justify-center h-6 w-6 rounded-md text-ink-muted hover:text-accent-rose hover:bg-subtle"
+                        className="h-6 w-6 text-ink-muted hover:text-accent-rose"
                       >
                         <Trash2 className="h-3 w-3" />
-                      </button>
+                      </Button>
                     </Tooltip>
                   </>
                 ) : (

@@ -29,6 +29,7 @@ import {
 } from "@/core/delegateRoles";
 import { copyToClipboard } from "@/ui/utils";
 import { Badge, Button } from "@/ui/primitives";
+import { statusTone } from "@/ui/status";
 import type {
   DelegateEvidenceItem,
   DelegateStatusKind,
@@ -59,55 +60,52 @@ function RoleIcon({ role }: { role: string }) {
   }
 }
 
-function statusBadgeProps(
+// Delegate-only states; shared lifecycle words come from the shared tones.
+const DELEGATE_TONES = {
+  incomplete: "warm",
+  reworked_passed: "emerald",
+} as const;
+
+function statusKey(
   status: DelegateStatusKind,
   missingEvidenceDowngraded: boolean,
-): {
-  variant: "emerald" | "warm" | "danger" | "neutral";
-  key:
-    | "delegate.status.completed"
-    | "delegate.status.incomplete"
-    | "delegate.status.incompleteNoEvidence"
-    | "delegate.status.failed"
-    | "delegate.status.cancelled";
-} {
-  if (status === "completed") {
-    return { variant: "emerald", key: "delegate.status.completed" };
-  }
-  if (status === "incomplete") {
-    return {
-      variant: "warm",
-      key: missingEvidenceDowngraded
+):
+  | "delegate.status.completed"
+  | "delegate.status.incomplete"
+  | "delegate.status.incompleteNoEvidence"
+  | "delegate.status.failed"
+  | "delegate.status.cancelled" {
+  switch (status) {
+    case "completed":
+      return "delegate.status.completed";
+    case "incomplete":
+      return missingEvidenceDowngraded
         ? "delegate.status.incompleteNoEvidence"
-        : "delegate.status.incomplete",
-    };
+        : "delegate.status.incomplete";
+    case "failed":
+      return "delegate.status.failed";
+    case "cancelled":
+      return "delegate.status.cancelled";
   }
-  if (status === "failed") {
-    return { variant: "danger", key: "delegate.status.failed" };
-  }
-  return { variant: "neutral", key: "delegate.status.cancelled" };
 }
 
-function verificationBadgeProps(status: VerificationStatusKind): {
-  variant: "emerald" | "warm" | "danger" | "cool";
-  key:
-    | "delegate.verification.passed"
-    | "delegate.verification.reworkedPassed"
-    | "delegate.verification.failed"
-    | "delegate.verification.pending";
-} | null {
+function verificationKey(
+  status: VerificationStatusKind,
+):
+  | "delegate.verification.passed"
+  | "delegate.verification.reworkedPassed"
+  | "delegate.verification.failed"
+  | "delegate.verification.pending"
+  | null {
   switch (status) {
     case "passed":
-      return { variant: "emerald", key: "delegate.verification.passed" };
+      return "delegate.verification.passed";
     case "reworked_passed":
-      return {
-        variant: "emerald",
-        key: "delegate.verification.reworkedPassed",
-      };
+      return "delegate.verification.reworkedPassed";
     case "failed":
-      return { variant: "danger", key: "delegate.verification.failed" };
+      return "delegate.verification.failed";
     case "pending":
-      return { variant: "cool", key: "delegate.verification.pending" };
+      return "delegate.verification.pending";
     default:
       return null;
   }
@@ -137,11 +135,11 @@ export function DelegateCard({
   >({});
   const [copiedRefId, setCopiedRefId] = useState<string | null>(null);
 
-  const statusMeta = statusBadgeProps(
+  const statusLabelKey = statusKey(
     result.status,
     result.missingEvidenceDowngraded,
   );
-  const verifyMeta = verificationBadgeProps(result.verificationStatus);
+  const verifyLabelKey = verificationKey(result.verificationStatus);
   const roleVariant = getDelegateRoleBadgeVariant(result.role);
 
   const handleInspectEvidence = useCallback(
@@ -212,7 +210,7 @@ export function DelegateCard({
             <span>{formatDelegateRoleLabel(t, result.role, false)}</span>
           </Badge>
 
-          <Badge variant={statusMeta.variant}>
+          <Badge variant={statusTone(result.status, DELEGATE_TONES)}>
             {result.status === "completed" ? (
               <CheckCircle2 className="h-2.5 w-2.5" />
             ) : result.status === "failed" ? (
@@ -220,13 +218,13 @@ export function DelegateCard({
             ) : (
               <AlertTriangle className="h-2.5 w-2.5" />
             )}
-            <span>{t(statusMeta.key)}</span>
+            <span>{t(statusLabelKey)}</span>
           </Badge>
 
-          {verifyMeta && (
-            <Badge variant={verifyMeta.variant}>
+          {verifyLabelKey && result.verificationStatus && (
+            <Badge variant={statusTone(result.verificationStatus, DELEGATE_TONES)}>
               <ShieldCheck className="h-2.5 w-2.5" />
-              <span>{t(verifyMeta.key)}</span>
+              <span>{t(verifyLabelKey)}</span>
             </Badge>
           )}
 

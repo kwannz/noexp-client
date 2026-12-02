@@ -26,6 +26,7 @@ import {
 import { normalizeEntityTag } from "@/core/skillHelpers";
 import { ipc } from "@/core/transport";
 import { BrandMark } from "@/ui/BrandMark";
+import { Button } from "@/ui/primitives";
 import { isImeComposing } from "@/ui/ime";
 import { formatShortcut } from "@/ui/platform";
 import { cn } from "@/ui/utils";
@@ -205,40 +206,45 @@ export function Sidebar({
           </div>
           <div className="flex items-center gap-0.5">
             {!isOverlay && onFlipSide && (
-              <button
+              <Button
                 type="button"
+                variant="ghost"
+                size="icon"
                 onClick={onFlipSide}
                 title={t("layout.flipSidebar")}
                 aria-label={t("layout.flipSidebar")}
-                className="h-7 w-7 flex items-center justify-center rounded-lg text-ink-muted hover:text-ink-primary hover:bg-subtle transition-colors"
+                className="text-ink-muted"
               >
                 {side === "right" ? (
                   <PanelLeft className="h-3.5 w-3.5" />
                 ) : (
                   <PanelRight className="h-3.5 w-3.5" />
                 )}
-              </button>
+              </Button>
             )}
             {!isOverlay && onResetLayout && (
-              <button
+              <Button
                 type="button"
+                variant="ghost"
+                size="icon"
                 onClick={onResetLayout}
                 title={t("layout.resetLayout")}
                 aria-label={t("layout.resetLayout")}
-                className="h-7 w-7 flex items-center justify-center rounded-lg text-ink-muted hover:text-ink-primary hover:bg-subtle transition-colors"
+                className="text-ink-muted"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
-              </button>
+              </Button>
             )}
             {isOverlay && (
-              <button
+              <Button
                 type="button"
+                variant="ghost"
+                size="icon"
                 onClick={onCloseOverlay}
                 aria-label={t("sidebar.closeAria")}
-                className="h-7 w-7 flex items-center justify-center rounded-lg text-ink-secondary hover:text-ink-primary hover:bg-subtle transition-colors"
               >
                 <X className="h-4 w-4" />
-              </button>
+              </Button>
             )}
           </div>
         </div>

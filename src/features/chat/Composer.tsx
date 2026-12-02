@@ -15,7 +15,7 @@ import { mergeSkillIntoDraft } from "@/core/skillHelpers";
 import { isImeComposing } from "@/ui/ime";
 import { getRunPhaseLabel, shouldShowComposerPhaseChip } from "@/ui/phase";
 import { cn } from "@/ui/utils";
-import { Badge, Tooltip } from "@/ui/primitives";
+import { Badge, Button, Tooltip } from "@/ui/primitives";
 import { AtMentionMenu, type MentionItem } from "@/features/chat/AtMentionMenu";
 import { PermissionModePill, QuickSkillPicker } from "@/features/chat/QuickSkillPicker";
 import { ReasoningEffortPill } from "@/features/chat/ReasoningEffortPill";
@@ -729,30 +729,34 @@ export function Composer({
                 className="hidden"
               />
               <Tooltip label={t("composer.attachTooltip")} side="top" align="start">
-                <button
+                <Button
                   type="button"
+                  variant="ghost"
+                  size="icon"
                   onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex items-center justify-center h-7 w-7 rounded-[6px] text-ink-muted hover:text-ink-primary hover:bg-subtle transition-all duration-fast active:scale-[0.95]"
+                  className="text-ink-muted"
                   aria-label={t("composer.attachAria")}
                 >
                   <Paperclip className="h-3.5 w-3.5" strokeWidth={1.5} />
-                </button>
+                </Button>
               </Tooltip>
 
               <Tooltip label={t("composer.mentionTooltip")} side="top" align="start">
-                <button
+                <Button
                   type="button"
+                  variant="ghost"
+                  size="icon"
                   onClick={() => {
                     const next = value && !value.endsWith(" ") ? `${value} @` : `${value}@`;
                     onChange(next);
                     setMentionQuery("");
                     requestAnimationFrame(() => resolvedRef.current?.focus());
                   }}
-                  className="inline-flex items-center justify-center h-7 w-7 rounded-[6px] text-ink-muted hover:text-ink-primary hover:bg-subtle transition-all duration-fast active:scale-[0.95]"
+                  className="text-ink-muted"
                   aria-label={t("composer.mentionAria")}
                 >
                   <AtSign className="h-3.5 w-3.5" strokeWidth={1.5} />
-                </button>
+                </Button>
               </Tooltip>
 
               {/* ego lite Browser Toggle Pill */}

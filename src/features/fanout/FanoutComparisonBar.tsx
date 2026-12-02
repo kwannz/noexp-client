@@ -15,6 +15,7 @@ import type { FanoutBranchSummary } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
 import { ipc } from "@/core/transport";
 import { Badge, Button } from "@/ui/primitives";
+import { statusTone } from "@/ui/status";
 import { cn } from "@/ui/utils";
 import { useFanoutStore } from "@/features/fanout/store";
 import { logWarn } from "@/core/log";
@@ -61,28 +62,12 @@ function formatDuration(ms: number): string {
   return `${(ms / 1000).toFixed(1)}s`;
 }
 
-function statusBadgeVariant(
-  status: string,
-): "neutral" | "warm" | "cool" | "emerald" | "danger" {
-  switch (status) {
-    case "completed":
-    case "passed":
-    case "merged":
-      return "emerald";
-    case "running":
-      return "cool";
-    case "conflict":
-    case "interrupted":
-    case "incomplete":
-      return "warm";
-    case "failed":
-    case "merge_failed":
-      return "danger";
-    case "unverified":
-    default:
-      return "neutral";
-  }
-}
+const FANOUT_TONES = {
+  conflict: "warm",
+  interrupted: "warm",
+  incomplete: "warm",
+  merge_failed: "danger",
+} as const;
 
 function BranchStatusIcon({ status }: { status: string }) {
   if (status === "running") {
@@ -247,7 +232,7 @@ export function FanoutComparisonBar({
           <span className="font-semibold text-ink-primary truncate">
             {t("fanout.title")}
           </span>
-          <Badge variant={statusBadgeVariant(session.status)}>
+          <Badge variant={statusTone(session.status, FANOUT_TONES)}>
             {statusLabel(session.status)}
           </Badge>
         </div>
@@ -401,7 +386,7 @@ export function FanoutComparisonBar({
                 {t("fanout.replyHeading")}
               </span>
               <div className="flex items-center gap-2 text-[10.5px] text-ink-muted">
-                <Badge variant={statusBadgeVariant(activeBranch.verificationStatus)}>
+                <Badge variant={statusTone(activeBranch.verificationStatus, FANOUT_TONES)}>
                   {statusLabel(activeBranch.verificationStatus)}
                 </Badge>
                 <span>{formatDuration(activeBranch.durationMs)}</span>

@@ -33,6 +33,7 @@ import { parseRoutedTaskId } from "@/core/backgroundTaskId";
 import { useI18n } from "@/core/i18n";
 import { isImeComposing } from "@/ui/ime";
 import { Badge, Button, Drawer } from "@/ui/primitives";
+import { statusTone } from "@/ui/status";
 import { cn } from "@/ui/utils";
 import { PlanApprovalCard } from "@/features/workflows/PlanApprovalCard";
 import {
@@ -715,18 +716,6 @@ function BackgroundTaskCard({
   const Icon = TASK_KIND_ICON[task.kind] ?? Activity;
   const active = isBackgroundJobActive(task.status);
   const isBackgroundCommand = parseRoutedTaskId(task.taskId)?.kind === "backgroundCommand";
-  const statusVariant =
-    task.status === "completed"
-      ? "emerald"
-      : task.status === "failed"
-        ? "danger"
-        : task.status === "running"
-          ? "cool"
-          : task.status === "awaiting_approval" ||
-              task.status === "queued" ||
-              task.status === "may_still_be_running"
-            ? "warm"
-            : "neutral";
 
   return (
     <div
@@ -746,7 +735,7 @@ function BackgroundTaskCard({
                   ? tr("bg.backgroundCommand")
                   : tr(`bg.kind.${task.kind}`)}
               </Badge>
-              <Badge variant={statusVariant}>
+              <Badge variant={statusTone(task.status)}>
                 {tr(`bg.status.${task.status}`)}
               </Badge>
               {task.stage && !isBackgroundCommand && (

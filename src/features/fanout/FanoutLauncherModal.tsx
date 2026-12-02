@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { AlertCircle, Layers, Loader2, X } from "lucide-react";
 import { NOEXP_MODEL_ID } from "@/core/models";
 import { useI18n } from "@/core/i18n";
-import { Button } from "@/ui/primitives";
+import { Button, Dialog } from "@/ui/primitives";
 import { useFanoutStore } from "@/features/fanout/store";
 
 export interface FanoutLauncherModalProps {
@@ -39,8 +39,6 @@ export function FanoutLauncherModal({
     }
   }, [open, conversationId, initialPrompt, clearError]);
 
-  if (!open) return null;
-
   const canSubmit =
     Boolean(conversationId) &&
     hasGitWorkspace &&
@@ -61,20 +59,16 @@ export function FanoutLauncherModal({
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={t("fanout.title")}
-      data-testid="fanout-launcher-modal"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+    <Dialog
+      open={open}
+      onClose={mutating ? undefined : onClose}
+      ariaLabel={t("fanout.title")}
+      className="rounded-2xl"
     >
       <div
-        className="absolute inset-0 bg-[var(--bg-backdrop)] backdrop-blur-[2px]"
-        onMouseDown={() => {
-          if (!mutating) onClose();
-        }}
-      />
-      <div className="relative z-10 w-full max-w-[560px] rounded-2xl border border-hairline bg-surface shadow-popover p-4 flex flex-col gap-3">
+        data-testid="fanout-launcher-modal"
+        className="p-4 flex flex-col gap-3"
+      >
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2">
             <Layers className="h-4 w-4 text-accent-warm shrink-0" />
@@ -169,6 +163,6 @@ export function FanoutLauncherModal({
           </Button>
         </div>
       </div>
-    </div>
+    </Dialog>
   );
 }

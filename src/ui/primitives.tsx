@@ -417,7 +417,7 @@ const FOCUSABLE_SELECTOR =
 function useFocusTrap(
   open: boolean,
   containerRef: React.RefObject<HTMLDivElement | null>,
-  onClose: () => void,
+  onClose: (() => void) | undefined,
 ) {
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -443,7 +443,7 @@ function useFocusTrap(
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
-        onCloseRef.current();
+        onCloseRef.current?.();
         return;
       }
       if (e.key !== "Tab") return;
@@ -481,17 +481,21 @@ function useFocusTrap(
 }
 
 // --- Dialog / Modal (z-[60], above TopNav) ---
+// Without `onClose` the dialog cannot be dismissed: Escape and backdrop clicks
+// do nothing. Pass `undefined` while busy to block closing for that time.
 export function Dialog({
   open,
   onClose,
   children,
   className,
+  overlayClassName,
   ariaLabel,
 }: {
   open: boolean;
-  onClose: () => void;
+  onClose: (() => void) | undefined;
   children: React.ReactNode;
   className?: string;
+  overlayClassName?: string;
   ariaLabel?: string;
 }) {
   const { mounted, visible } = useAnimatedMount(open, 200);
@@ -505,9 +509,10 @@ export function Dialog({
       className={cn(
         "fixed inset-0 z-[60] flex items-start justify-center bg-[var(--bg-backdrop)] backdrop-blur-[3px] pt-[11vh] px-4 transition-opacity duration-base ease-apple-out",
         visible ? "opacity-100" : "opacity-0 pointer-events-none",
+        overlayClassName,
       )}
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (onClose && e.target === e.currentTarget) onClose();
       }}
     >
       <div
