@@ -91,6 +91,8 @@ interface SplitWorkspaceProps {
   onReviewWorkspaceMutated?: () => void;
   // ego lite Browser View props
   spaces: BrowserSpaceState[];
+  spacesError: string | null;
+  onRetrySpaces: () => Promise<void>;
   activeSpaceId: string | null;
   onSelectSpace: (spaceId: string) => void;
   onAllocateSpace: (profileId?: string | null) => Promise<BrowserSpaceState | null>;
@@ -149,6 +151,8 @@ export function SplitWorkspace({
   onSendReviewAnnotations,
   onReviewWorkspaceMutated,
   spaces,
+  spacesError,
+  onRetrySpaces,
   activeSpaceId,
   onSelectSpace,
   onAllocateSpace,
@@ -189,7 +193,9 @@ export function SplitWorkspace({
 
   const changeTab = (next: SplitWorkspaceTab) => {
     onTabChange(next);
-    if (next === "browser" && spaces.length === 0) void onAllocateSpace();
+    // An empty list only means "no session yet" when it was read; after a failed read the
+    // sessions may exist, so the pane shows the error and its retry instead of opening another.
+    if (next === "browser" && spaces.length === 0 && spacesError === null) void onAllocateSpace();
   };
 
   // The workbench owns link navigation: a terminal address opens in its own task's preview (local
@@ -400,6 +406,8 @@ export function SplitWorkspace({
           draft={browserDrafts[activeConvId ?? ""] ?? EMPTY_BROWSER_DRAFT}
           onDraftChange={(draft) => setBrowserDrafts((drafts) => ({ ...drafts, [activeConvId ?? ""]: draft }))}
           spaces={spaces}
+          spacesError={spacesError}
+          onRetrySpaces={onRetrySpaces}
           activeSpaceId={activeSpaceId}
           onSelectSpace={onSelectSpace}
           onAllocateSpace={async (profileId) => { await onAllocateSpace(profileId); }}

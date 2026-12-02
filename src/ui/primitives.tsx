@@ -84,9 +84,11 @@ export function Badge({
 export interface InlineNoticeProps {
   tone: "success" | "error";
   children: React.ReactNode;
+  /** A follow-up control shown after the text, e.g. the retry of a failed read. */
+  action?: React.ReactNode;
 }
 
-export function InlineNotice({ tone, children }: InlineNoticeProps) {
+export function InlineNotice({ tone, children, action }: InlineNoticeProps) {
   const success = tone === "success";
   const Icon = success ? Check : AlertTriangle;
   return (
@@ -101,6 +103,7 @@ export function InlineNotice({ tone, children }: InlineNoticeProps) {
     >
       <Icon className={cn("h-3.5 w-3.5 shrink-0", !success && "mt-0.5")} />
       <span>{children}</span>
+      {action && <span className="ml-auto shrink-0">{action}</span>}
     </div>
   );
 }

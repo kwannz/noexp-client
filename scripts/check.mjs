@@ -25,6 +25,7 @@ import { checkHotpathSleep } from "./check-hotpath-sleep.mjs";
 import { checkErrorCodeMeanings } from "./check-error-codes.mjs";
 import { checkMotionTransitions } from "./check-motion.mjs";
 import { checkI18nCatalog } from "./check-i18n.mjs";
+import { findLiteralCatches } from "./check-catch-literal.mjs";
 import { checkKernelFileLines, isKernelSourceFile, KERNEL_MAX_FILE_LINES } from "./check-kernel-files.mjs";
 
 export {
@@ -703,7 +704,8 @@ export async function checkErrorSwallowingAndPlaceholders(rootDir) {
 
     const relFile = rel(rootDir, file);
     const inClientLog = relFile.startsWith(CLIENT_LOG_DIR);
-    const codeLines = maskTsNonCode(text).split("\n");
+    const maskedCode = maskTsNonCode(text);
+    const codeLines = maskedCode.split("\n");
     for (let i = 0; i < codeLines.length; i += 1) {
       const code = codeLines[i];
       if (inClientLog ? /\bconsole\.(log|debug)\s*\(/.test(code) : /(?<![.\w$])console\b/.test(code)) {
@@ -731,14 +733,14 @@ export async function checkErrorSwallowingAndPlaceholders(rootDir) {
           message: `debugger statement`,
         });
       }
-      if (/\.catch\s*\(\s*\(\s*\)\s*=>\s*(?:\{\s*\}|undefined|null|void\s+0)\s*\)/.test(line)) {
-        findings.push({
-          rule: "swallow-or-placeholder",
-          file: rel(rootDir, file),
-          line: i + 1,
-          message: `no-op promise '.catch(() => ...)' swallows rejection`,
-        });
-      }
+    }
+    for (const line of findLiteralCatches(maskedCode)) {
+      findings.push({
+        rule: "swallow-or-placeholder",
+        file: relFile,
+        line,
+        message: `promise '.catch' callback only yields a literal, hiding the rejection; log it and show the error`,
+      });
     }
   }
 

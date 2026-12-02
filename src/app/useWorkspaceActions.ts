@@ -76,6 +76,8 @@ interface UseWorkspaceActionsParams {
   setAttachments: Dispatch<SetStateAction<Attachment[]>>;
   spaces: BrowserSpaceState[];
   setSpaces: Dispatch<SetStateAction<BrowserSpaceState[]>>;
+  /** Reads the open browser sessions again; a failure is shown in the browser pane. */
+  loadSpaces: () => Promise<void>;
   setActiveSpaceId: (spaceId: string) => void;
   setLastExecResult: (result: BrowserExecResult) => void;
   choosePreview: (artifact: ArtifactPreview) => void;
@@ -108,6 +110,7 @@ export function useWorkspaceActions({
   setAttachments,
   spaces,
   setSpaces,
+  loadSpaces,
   setActiveSpaceId,
   setLastExecResult,
   choosePreview, forgetPreview,
@@ -810,9 +813,7 @@ export function useWorkspaceActions({
       taskDoneCleanup,
     });
     setLastExecResult(result);
-    void ipc.listBrowserSpaces().then(setSpaces).catch((err) => {
-      showToast(extractErrorMessage(err), "error", { err });
-    });
+    void loadSpaces();
     return result;
   };
 
