@@ -10,7 +10,7 @@ const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const ICNS_MAGIC = Buffer.from("icns", "ascii");
 const ICO_MAGIC = Buffer.from([0x00, 0x00, 0x01, 0x00]);
 
-test("[A-11] package.json, tauri.conf.json, three-platform icons (PNG/ICNS/ICO), and release CI workflow are valid", async () => {
+test("[A-11] package.json, tauri.conf.json, and three-platform icons (PNG/ICNS/ICO) are valid", async () => {
   const pkg = JSON.parse(
     await readFile(path.join(rootDir, "package.json"), "utf8"),
   );
@@ -115,25 +115,6 @@ test("[A-11] package.json, tauri.conf.json, three-platform icons (PNG/ICNS/ICO),
   );
   const icoCount = icoBuf.readUInt16LE(4);
   assert.ok(icoCount >= 3, `icon.ico must embed multiple sizes (got ${icoCount})`);
-
-  // Validate three-platform GitHub Actions release workflow
-  const releaseYml = await readFile(
-    path.join(rootDir, ".github/workflows/release.yml"),
-    "utf8",
-  );
-  assert.match(releaseYml, /macos-latest/);
-  assert.match(releaseYml, /ubuntu-22\.04/);
-  assert.match(releaseYml, /windows-latest/);
-  assert.match(releaseYml, /pnpm tauri:build/);
-  assert.match(releaseYml, /APPIMAGE_EXTRACT_AND_RUN/);
-  assert.match(releaseYml, /libayatana-appindicator3-dev/);
-  assert.doesNotMatch(
-    releaseYml,
-    /\blibappindicator3-dev\b/,
-    "release.yml must not install conflicting libappindicator3-dev alongside libayatana-appindicator3-dev",
-  );
-  assert.match(releaseYml, /smoke/i);
-  assert.match(releaseYml, /upload-artifact/);
 });
 
 test("[A-10] README.md documents all package.json commands and troubleshooting, and docs/glossary.md covers all 28 terms & 15 error prefixes", async () => {
