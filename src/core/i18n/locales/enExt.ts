@@ -46,6 +46,8 @@ export const enExt = {
   "error.sideContext.next": "Open it from an earlier message or shorten your current message. Your history is kept.",
   "error.sideReference.summary": "This reply belongs to the shared reference history.",
   "error.sideReference.next": "Send a new message in the side chat to discuss it or request further work.",
+  "error.sshRemoteMayRun.summary": "Disconnected, but the remote commands could not be confirmed stopped. They may still be running.",
+  "error.sshRemoteMayRun.next": "Connect again and check the remote host, and stop those commands there if needed.",
   "files.saveBeforeReference": "Save the file before referencing its lines",
   "files.save": "Save",
   "files.binary": "Binary files cannot be edited here.",

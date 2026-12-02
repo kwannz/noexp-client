@@ -556,6 +556,12 @@ export function resolveErrorDisplay(
       nextStep: t("error.brw.next"),
     };
   }
+  if (code === "SSH-033") {
+    return {
+      summary: t("error.sshRemoteMayRun.summary"),
+      nextStep: t("error.sshRemoteMayRun.next"),
+    };
+  }
   if (code.startsWith("SSH-")) {
     return {
       summary: t("error.ssh.summary"),

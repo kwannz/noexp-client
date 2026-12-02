@@ -10,8 +10,8 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use kernel::{SshDriver, SshHostState, SshHostSummary, Store};
-use local_sshd::LocalSshd;
+use kernel::{RunEvent, SshDriver, SshHostState, SshHostSummary, Store};
+use local_sshd::{kill_matching, pids_matching, unrecorded_sleep, LocalSshd};
 use store::SqliteStore;
 
 use super::SshManager;
@@ -185,4 +185,44 @@ async fn stopped_and_failed_hosts_are_distinct_states_that_refuse_tool_calls_unt
         .expect("command after manual connect");
     assert_eq!(out.stdout, "ok");
     mgr.disconnect_profile(&host.id).await.expect("disconnect");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn disconnect_that_cannot_confirm_remote_commands_stopped_tells_the_user() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let server = LocalSshd::start(dir.path());
+    let store: Arc<dyn Store> = Arc::new(SqliteStore::open_in_memory().expect("store"));
+    let driver: Arc<dyn SshDriver> = Arc::new(server.executor());
+    let emitted = Arc::new(std::sync::Mutex::new(Vec::<SshHostSummary>::new()));
+    let sink = {
+        let emitted = Arc::clone(&emitted);
+        move |event: RunEvent| {
+            if let RunEvent::SshStatusUpdated(summary) = event {
+                emitted.lock().unwrap().push(summary);
+            }
+        }
+    };
+    let mgr = SshManager::new(Arc::clone(&store), Arc::clone(&driver)).with_status_sink(Arc::new(sink));
+    let host = mgr.save_profile(&server.host()).await.expect("save host");
+    mgr.connect_profile(&host.id, true).await.expect("connect");
+    let marker = format!("6000.{}5", std::process::id());
+    let run = {
+        let (driver, cfg, command) = (Arc::clone(&driver), store.get_ssh_profile(&host.id).expect("cfg"), unrecorded_sleep(&marker));
+        tokio::spawn(async move { driver.run_command(&cfg, &command, Duration::from_secs(60), None).await })
+    };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while pids_matching(&marker).len() < 2 && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    let result = mgr.disconnect_profile(&host.id).await;
+    kill_matching(&marker);
+    let _ = tokio::time::timeout(Duration::from_secs(5), run).await;
+    let err = result.expect_err("an unconfirmed remote stop must reach the user");
+    assert_eq!(err.code(), "SSH-033", "{err}");
+    assert!(err.to_string().contains("may still be running"), "{err}");
+    let last = emitted.lock().unwrap().last().cloned().expect("a status update");
+    assert_eq!(last.state, SshHostState::Stopped);
+    assert!(last.last_error.as_deref().is_some_and(|e| e.contains("may still be running")), "{last:?}");
+    assert!(server.master_pid().is_none(), "the connection is still closed");
 }

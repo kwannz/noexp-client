@@ -31,6 +31,10 @@ pub const DEFAULT_SSH_SOCKET_DIR: &str = "/tmp/noexp-ssh";
 pub const SSH_CANCELLED_REMOTE_WARNING: &str =
     "Stopped waiting for SSH command; the remote command may still be running (已停止等待，远端命令可能仍在运行)";
 
+/// Disconnect notice when running remote commands could not be confirmed stopped.
+const SSH_DISCONNECT_REMOTE_WARNING: &str =
+    "Disconnected, but could not confirm the remote commands stopped; they may still be running (已断开，但无法确认远端命令已停止，可能仍在运行)";
+
 /// Returns a per-user isolated socket directory:
 /// - Unix: `/tmp/noexp-ssh-<hash8>` (keeps full ControlPath well under macOS 104-byte sun_path limit)
 /// - Windows: `<temp_dir>/noexp-ssh-<hash8>`
@@ -577,9 +581,7 @@ impl SshDriver for SystemSshExecutor {
 
         // Stop remote commands still running on this host before their channels close.
         let running = self.cleanup.jobs.running(&host.alias);
-        if !running.is_empty() {
-            self.stop_remote_jobs(&host.alias, &running).await;
-        }
+        let remote_stopped = running.is_empty() || self.stop_remote_jobs(&host.alias, &running).await;
 
         let sock = control_socket_path_for(&self.socket_dir, &host.alias);
         let args = self.build_control_args("exit", &host.alias);
@@ -636,6 +638,15 @@ impl SshDriver for SystemSshExecutor {
                     "Failed to remove stale SSH control socket"
                 );
             }
+        }
+        if !remote_stopped {
+            // The connection is closed either way; the user must still learn that remote work
+            // may outlive it (stop_remote_jobs already logged the detail).
+            return Err(AppError::coded(
+                "SSH-033",
+                ErrorClass::Transient,
+                format!("{SSH_DISCONNECT_REMOTE_WARNING} [host: {}]", host.alias),
+            ));
         }
         Ok(())
     }

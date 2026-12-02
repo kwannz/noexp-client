@@ -413,11 +413,14 @@ impl SshManager {
     pub async fn disconnect_profile(&self, profile_id: &str) -> AppResult<SshHostSummary> {
         let cfg = self.store.get_ssh_profile(profile_id)?;
         self.runtime.mark_stopped(&cfg.id);
-        self.executor.disconnect(&cfg).await?;
+        // A disconnect that closed the host but could not confirm its remote commands stopped
+        // still reports the stopped host, with the warning, before returning the error.
+        let result = self.executor.disconnect(&cfg).await;
         self.probe_records().remove(&cfg.id);
-        let summary = self.summary_from_runtime(&cfg, Some(SshHostState::Stopped), None);
+        let warning = result.as_ref().err().map(ToString::to_string);
+        let summary = self.summary_from_runtime(&cfg, Some(SshHostState::Stopped), warning);
         self.emit_summary(&summary);
-        Ok(summary)
+        result.map(|()| summary)
     }
 
     /// Adds a local port forward (`ssh -O forward -L <local>:localhost:<remote> <alias>`)

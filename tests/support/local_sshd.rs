@@ -199,6 +199,21 @@ pub fn process_running(pid: u32) -> bool {
     !state.trim().is_empty() && !state.trim_start().starts_with('Z')
 }
 
+/// A remote `sleep <marker>` that first deletes its own process-group record (as a cleaned
+/// remote /tmp would), so noexp cannot find it to stop it.
+pub fn unrecorded_sleep(marker: &str) -> String {
+    format!(
+        "for f in /tmp/noexp-ssh-*.pid; do [ \"$(cat \"$f\")\" = \"$PPID\" ] && rm -f \"$f\"; done; sleep {marker}; echo never"
+    )
+}
+
+/// Kills every process whose command line contains `marker` (remote processes of a loopback sshd).
+pub fn kill_matching(marker: &str) {
+    for pid in pids_matching(marker) {
+        let _ = Command::new("kill").args(["-9", &pid.to_string()]).status();
+    }
+}
+
 /// Process ids whose full command line contains `needle`, read from real `ps`.
 pub fn pids_matching(needle: &str) -> Vec<u32> {
     let output = Command::new("ps")

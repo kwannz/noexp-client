@@ -398,3 +398,25 @@ test("[1.8c] ErrorToast separates enter/shake animations, exports 1.8s copied re
   );
   assert.ok(html.includes("NET-001"), "ErrorToast must display backend error code");
 });
+
+test("[SSH-01] a disconnect whose remote commands may still be running says so in every language", async () => {
+  const [errorsMod, i18nMod] = await Promise.all([
+    loadTsModule("src/core/errors/index.ts", "errors-ssh033.mjs"),
+    loadTsModule("src/core/i18n/index.ts", "i18n-ssh033.mjs"),
+  ]);
+  const payload = {
+    code: "SSH-033",
+    class: "transient",
+    message:
+      "Disconnected, but could not confirm the remote commands stopped; they may still be running [host: prod]",
+  };
+  for (const locale of ["en", "zh-CN", "zh-TW"]) {
+    const t = i18nMod.createTranslator(locale);
+    const view = errorsMod.describeAppError(payload, t);
+    assert.equal(view.code, "SSH-033");
+    assert.equal(view.summary, t("error.sshRemoteMayRun.summary"), locale);
+    assert.equal(view.nextStep, t("error.sshRemoteMayRun.next"), locale);
+    assert.notEqual(view.summary, "error.sshRemoteMayRun.summary", `${locale} has the text`);
+    assert.notEqual(view.summary, t("error.ssh.summary"), `${locale} must not claim the command failed`);
+  }
+});
