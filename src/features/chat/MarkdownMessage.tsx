@@ -66,7 +66,9 @@ function CodeBlockView({
 
   const handleDownload = () => {
     const ext =
-      language === "svg"
+      language === "slides"
+        ? "md"
+        : language === "svg"
         ? "svg"
         : language === "tsx" || language === "jsx"
           ? language

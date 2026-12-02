@@ -58,10 +58,13 @@ export function triggerTextDownload(
   filename: string,
   mimeType = "text/plain;charset=utf-8",
 ): void {
+  triggerBlobDownload(new Blob([content], { type: mimeType }), filename);
+}
+
+export function triggerBlobDownload(blob: Blob, filename: string): void {
   if (typeof document === "undefined" || typeof URL === "undefined") {
     return;
   }
-  const blob = new Blob([content], { type: mimeType });
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
   anchor.href = url;

@@ -53,6 +53,7 @@ import { sideCatalog } from "./side";
 import { sidebarCatalog } from "./sidebar";
 import { sidebarTagsCatalog } from "./sidebarTags";
 import { skillsCatalog } from "./skills";
+import { slidesCatalog } from "./slides";
 import { splitCatalog } from "./split";
 import { sshCatalog } from "./ssh";
 import { staleBuildCatalog } from "./staleBuild";
@@ -121,6 +122,7 @@ const CATALOG = {
   ...sidebarCatalog,
   ...sidebarTagsCatalog,
   ...skillsCatalog,
+  ...slidesCatalog,
   ...splitCatalog,
   ...sshCatalog,
   ...staleBuildCatalog,

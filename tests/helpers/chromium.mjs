@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -88,6 +88,14 @@ export async function startTestChromium(binary, profile) {
     await stop();
     throw err;
   }
+}
+
+/** Waits for the browser to finish writing download `name` into `dir` and returns its bytes. */
+export async function downloadedFile(dir, name) {
+  const target = path.join(dir, name);
+  await until(async () => existsSync(target) && !(await readdir(dir)).some((f) => f.endsWith(".crdownload")),
+    `${name} should be downloaded`);
+  return readFile(target);
 }
 
 /** Polls `check` until it returns a truthy value, failing with `description` after `timeout` ms. */

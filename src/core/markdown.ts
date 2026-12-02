@@ -4,6 +4,7 @@ import type { ArtifactPreview } from "@/core/artifacts";
 import type { ResolvedTheme } from "@/core/theme";
 
 const PREVIEWABLE_LANGS = new Set([
+  "slides",
   "html",
   "htm",
   "svg",
@@ -22,6 +23,8 @@ export function isPreviewableLanguage(lang: string): boolean {
  */
 export function extractArtifactTitle(language: string, code: string): string {
   const lang = (language.trim().toLowerCase().split(/\s+/)[0] ?? "").toLowerCase();
+  // CREAO-05: a slide outline's first line is the deck title.
+  if (lang === "slides") return (code.trim().split("\n")[0] ?? "").replace(/^#{1,6}\s+/, "").trim().slice(0, 100);
   if (lang === "html" || lang === "htm") {
     const titleMatch = /<title[^>]*>([^<]{1,80})<\/title>/i.exec(code);
     if (titleMatch?.[1]?.trim()) return titleMatch[1].trim();

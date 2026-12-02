@@ -456,6 +456,14 @@ export function useWorkspaceActions({
     if (owner === activeConvId) focusComposer();
   };
 
+  /** Adds text after the owner's draft, keeping what the user already typed (CREAO-05 slide decks). */
+  const handleAppendToDraft = (text: string, owner = activeConvId) => {
+    updateDraft(owner, (current) => ({
+      text: current.text.trim() ? current.text.trimEnd() + "\n\n" + text : text,
+    }));
+    if (owner === activeConvId) focusComposer();
+  };
+
   const handleSend = async (
     overrideText?: string,
     options?: {
@@ -871,7 +879,7 @@ export function useWorkspaceActions({
     handleAllocateSpace, handleSelectPreset, handleClearPreset,
     handleCompactHistory, handleListCompactionSegments, handleRestoreCompactedSegment,
     handleDeleteConversation, handleRenameConversation, handleExportConversation,
-    handleAskFixError, handleSend, handleRetryWithModel, handleCancel,
+    handleAskFixError, handleAppendToDraft, handleSend, handleRetryWithModel, handleCancel,
     handleSwitchBranch, handleToggleMute,
     handleEnhancePrompt, handleSaveConfig, handlePreviewArtifact,
     handleReleaseSpace, handleRunBrowserActions, handlePickBrowserElement,

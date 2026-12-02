@@ -226,6 +226,7 @@ export function App() {
     handleRenameConversation,
     handleExportConversation,
     handleAskFixError,
+    handleAppendToDraft,
     handleSend,
     handleSaveConfig,
     handleReleaseSpace,
@@ -461,6 +462,13 @@ export function App() {
     setSplitTab("preview");
     setSplitOpen(true);
   }, [showToast, t, setSplitTab, setSplitOpen]);
+  // A preview writes into the draft of the conversation it came from and shows that conversation.
+  const draftForPreviewOwner = (write: (owner: string | null) => void) => {
+    const owner = artifact?.conversationId ?? activeConvId;
+    write(owner);
+    if (owner && owner !== activeConvId) void side.open({ childId: owner });
+    else if (isCompactViewport) setNarrowActivePane("chat");
+  };
   const approvalConversationIds = useMemo(
     () => new Set(pendingApprovals.map((req) => req.conversationId).filter(Boolean)),
     [pendingApprovals],
@@ -689,12 +697,8 @@ export function App() {
                 setLocalPreview(null);
                 choosePreview(next);
               }}
-              onAskFixError={(error) => {
-                const owner = artifact?.conversationId ?? activeConvId;
-                handleAskFixError(error, owner);
-                if (owner && owner !== activeConvId) void side.open({ childId: owner });
-                else if (isCompactViewport) setNarrowActivePane("chat");
-              }}
+              onAskFixError={(error) => draftForPreviewOwner((owner) => handleAskFixError(error, owner))}
+              onSlideDraft={(text) => draftForPreviewOwner((owner) => handleAppendToDraft(text, owner))}
               localPreviewUrl={localPreviewUrl}
               onOpenLocalPreview={(owner, url) => setLocalPreview({ url, owner })}
               onCloseLocalPreview={() => setLocalPreview(null)}

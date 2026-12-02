@@ -101,6 +101,7 @@ interface SplitWorkspaceProps {
   artifacts?: ArtifactPreview[];
   onSelectArtifact?: (artifact: ArtifactPreview) => void;
   onAskFixError?: (errorSummary: string) => void;
+  onSlideDraft?: (instructions: string) => void;
   localPreviewUrl?: string | null;
   /** Shows a local web server printed in `owner`'s terminal in that task's preview. */
   onOpenLocalPreview: (owner: string, url: string) => void;
@@ -156,6 +157,7 @@ export function SplitWorkspace({
   artifacts = [],
   onSelectArtifact,
   onAskFixError,
+  onSlideDraft,
   localPreviewUrl = null,
   onOpenLocalPreview,
   onCloseLocalPreview,
@@ -394,6 +396,7 @@ export function SplitWorkspace({
           artifacts={artifacts}
           onSelectArtifact={onSelectArtifact}
           onAskFixError={onAskFixError}
+          onSlideDraft={onSlideDraft}
           onErrorCountChange={setErrorCount}
           localPreviewUrl={localPreviewUrl}
           onCloseLocalPreview={onCloseLocalPreview}

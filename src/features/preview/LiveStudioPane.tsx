@@ -27,6 +27,7 @@ import {
 } from "@/ui/primitives";
 import { logError } from "@/core/log";
 import { loopbackPreviewUrl } from "@/core/loopbackPreview";
+import { SlideEditor } from "./SlideEditor";
 
 export function createPreviewRenderMessage(html: string) {
   return { type: "noexp-preview-render" as const, html };
@@ -51,6 +52,8 @@ interface LiveStudioPaneProps {
   artifacts: ArtifactPreview[];
   onSelectArtifact?: (artifact: ArtifactPreview) => void;
   onAskFixError?: (errorSummary: string) => void;
+  /** Puts a slide deck's instructions in the deck's conversation draft (CREAO-05). */
+  onSlideDraft?: (instructions: string) => void;
   onErrorCountChange: (count: number) => void;
   localPreviewUrl?: string | null;
   onCloseLocalPreview?: () => void;
@@ -67,11 +70,14 @@ export function LiveStudioPane({
   artifacts,
   onSelectArtifact,
   onAskFixError,
+  onSlideDraft,
   onErrorCountChange,
   localPreviewUrl = null,
   onCloseLocalPreview,
 }: LiveStudioPaneProps) {
   const { t } = useI18n();
+  // CREAO-05: a slide deck is edited and exported in its own editor, not run in the sandbox.
+  const isDeck = artifact?.language === "slides";
   const [previewMode, setPreviewMode] = useState<"preview" | "code">("preview");
   const [viewportPreset, setViewportPreset] = useState<ViewportPreset>("full");
   const [reloadNonce, setReloadNonce] = useState(0);
@@ -109,7 +115,7 @@ export function LiveStudioPane({
   // Theme updates are synced live via postMessage so WebGL/Three.js contexts stay alive.
   const artifactSrcDoc = useMemo(
     () =>
-      artifact
+      artifact && artifact.language !== "slides"
         ? buildArtifactSrcDoc(
             artifact.language,
             artifact.code,
@@ -316,7 +322,7 @@ export function LiveStudioPane({
           )}
         </div>
 
-        {artifact && (
+        {artifact && !isDeck && (
           <div className="flex items-center gap-1 shrink-0">
             <SegmentedControl
               size="xs"
@@ -474,6 +480,8 @@ export function LiveStudioPane({
               {t("studio.emptyDescription")}
             </p>
           </div>
+        ) : isDeck ? (
+          <SlideEditor key={artifact.id} documentId={artifact.id} initial={artifact.code} onDraft={onSlideDraft} />
         ) : (
           <>
             {/* Always-Mounted Live Iframe Layer */}
