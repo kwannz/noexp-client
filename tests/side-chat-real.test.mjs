@@ -10,17 +10,8 @@ import { connect } from "../bench/lib/client.mjs";
 import { BENCH_MODEL, createGateway } from "../bench/lib/gateway.mjs";
 import { startServer } from "../bench/lib/server.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
-import { chromiumExecutable, startTestChromium } from "./helpers/chromium.mjs";
+import { chromiumExecutable, clickButton, historyItemPoint, pressKey, selectHistoryItem, startTestChromium, until } from "./helpers/chromium.mjs";
 
-async function until(check, description, timeout = 15000) {
-  const deadline = Date.now() + timeout;
-  do {
-    const result = await check();
-    if (result) return result;
-    await delay(50);
-  } while (Date.now() < deadline);
-  assert.fail(description);
-}
 
 // The sandbox has an opaque origin. Read its rendered document through the real frame's CDP target.
 async function previewBody(page) {
@@ -87,42 +78,10 @@ test("[SIDE-01] two chat panes keep their drafts and runs, queue an explicit ret
     await page.call("Page.enable");
     await page.call("Page.addScriptToEvaluateOnNewDocument", { source: 'localStorage.setItem("noexp-locale","en")' });
     const wide = "main", side = 'section[aria-label="Side chat"]';
-    const click = async (scope, label) => {
-      const point = await until(() => page.evaluate(`(async () => {
-        const el = [...(document.querySelector(${JSON.stringify(scope)})?.querySelectorAll('button') ?? [])]
-          .find((b) => b.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && !b.disabled &&
-            (b.textContent.trim() === ${JSON.stringify(label)} || b.firstElementChild?.textContent.trim() === ${JSON.stringify(label)} || b.getAttribute("aria-label") === ${JSON.stringify(label)}));
-        if (!el) return null;
-        el.scrollIntoView({ block: "nearest" });
-        const first = el.getBoundingClientRect();
-        await new Promise(requestAnimationFrame);
-        await new Promise(requestAnimationFrame);
-        if (!el.isConnected) return null;
-        const rect = el.getBoundingClientRect(), x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
-        if (Math.abs(rect.x - first.x) + Math.abs(rect.y - first.y) > 0.2) return null;
-        return el.contains(document.elementFromPoint(x, y)) ? { x, y } : null;
-      })()`), `The ${label} action should be visible and reachable in ${scope}`);
-      await page.call("Input.dispatchMouseEvent", { type: "mouseMoved", ...point });
-      await page.call("Input.dispatchMouseEvent", { type: "mousePressed", button: "left", clickCount: 1, ...point });
-      await page.call("Input.dispatchMouseEvent", { type: "mouseReleased", button: "left", clickCount: 1, ...point });
-    };
-    const key = async (value, code, modifiers = 0) => {
-      for (const type of ["keyDown", "keyUp"]) {
-        await page.call("Input.dispatchKeyEvent", { type, key: value, code, modifiers });
-      }
-    };
-    const historyPoint = (title) => page.evaluate(`(() => {
-      const el = [...document.querySelectorAll('aside span')].find((s) => !s.childElementCount && s.textContent.trim() === ${JSON.stringify(title)} && s.checkVisibility());
-      if (!el) return null;
-      const rect = el.getBoundingClientRect();
-      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
-    })()`);
-    const selectHistory = async (title) => {
-      const point = await until(() => historyPoint(title), "The chat must be selectable in history: " + title);
-      for (const type of ["mousePressed", "mouseReleased"]) {
-        await page.call("Input.dispatchMouseEvent", { type, button: "left", clickCount: 1, ...point });
-      }
-    };
+    const click = (scope, label) => clickButton(page, scope, label);
+    const key = (value, code, modifiers = 0) => pressKey(page, value, code, modifiers);
+    const historyPoint = (title) => historyItemPoint(page, title);
+    const selectHistory = (title) => selectHistoryItem(page, title);
     const report = async (description) => {
       await until(() => page.evaluate('document.querySelector("#feedback-desc-input")?.checkVisibility()'), "A report form must open");
       await page.evaluate('document.querySelector("#feedback-desc-input").focus(); document.querySelector("#feedback-desc-input").select()');
