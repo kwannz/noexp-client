@@ -83,7 +83,7 @@ export async function runSmoke(ctx) {
     out.error = String(err?.stack ?? err);
     for (const [id, name, kind, thr] of [
       ["A1", "Server start to first successful HTTP response", "scored", "<= 3 s"],
-      ["A2", "Bootstrap handshake", "must", "succeeds"],
+      ["A2", "Issued session cookie + CSRF handshake", "must", "succeeds"],
       ["A3", "Create conversation, send, receive streamed text", "must", "received text equals what the gateway sent"],
       ["A4", "Restart persistence", "must", "identical"],
     ]) {

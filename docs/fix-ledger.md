@@ -526,3 +526,8 @@ L1 v2 第 9 条为 "Lead with the result. Be brief."，只要求可预览作品�
 ### SCHED-ERR-02：定时任务读取会话失败不再当作会话已删除
 
 `crates/app/src/scheduler.rs` 的 `prepare_schedule_run` 读取任务绑定的会话时用 `Err(_) =>` 吞掉全部错误并新建一个会话，真实的存储错误与会话已被删除无法区分，运行落到一个新会话里继续。修复：只有 `NotFound` 才新建会话，其他错误原样返回，经 SCHED-FAIL-01 的失败路径写入失败的运行记录（带错误码）、推进下一次触发并记日志。失败测试 `a_scheduled_run_whose_conversation_read_fails_does_not_create_a_new_conversation`：在真实 SQLite 文件里把会话的 title 列写成 blob，使读取报类型错误；修前运行另建会话并一直跑到超时（`SCH-011`，红灯），修后运行以存储错误失败、会话数仍为 1、存在一条失败记录且任务的下次触发已推进。
+<a id="test-name-01"></a>
+
+### TEST-NAME-01（GOV-01）：AUTH-OPEN-01 之后仍按解锁流程命名的测试
+
+AUTH-OPEN-01 删除 Web 解锁后，几处测试名与变量仍写着一次性令牌、解锁或令牌交换，与测试体实际执行的内容不符（AGENTS.md：测试名说覆盖了什么，测试体就必须真的执行到它）。只改名，不改行为：`http_shell.rs` 的 `auth_one_time_token_replay_csrf_and_refresh_session_recovery` 改为 `auth_session_issued_without_code_rejects_bad_csrf_and_recovers_on_refresh`，步骤注释按实际顺序重编为 1–5，第 1 步不再声称检查 `/api/auth/session` 的 401；`monitor_e2e.rs` 的 `phase1c_full_chain_web_unlock_…` 改为 `phase1c_full_chain_web_session_…`，变量 `ex_resp`/`ex_json` 改为 `session_resp`/`session_json`；`web_monitor_routes.rs` 的 `unlock1`/`unlock2` 改为 `tab1_session`/`tab2_session`；基准 A2 在组中止时的记分卡标题由 "Bootstrap handshake" 改为与正常路径一致的 "Issued session cookie + CSRF handshake"，`bench/run.mjs` 头注释不再写 bootstrap-token。i18n 文案中没有残留的解锁用语。命名项不要求先红后绿；改名后上述三个测试文件全部 9 项通过。

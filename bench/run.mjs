@@ -4,7 +4,7 @@
 // What it does: builds the frontend and the `server` crate, starts a scripted fake model
 // gateway on 127.0.0.1, starts the real server binary on an ephemeral loopback port with a
 // database inside a fresh temp directory (one per scenario group), performs the real
-// bootstrap-token -> cookie + CSRF handshake, subscribes to the real event stream, runs the
+// codeless session request -> cookie + CSRF handshake (ADR-011), subscribes to the real event stream, runs the
 // scenarios and writes bench/results/<timestamp>.json and bench/results/latest.md.
 //
 // Options:

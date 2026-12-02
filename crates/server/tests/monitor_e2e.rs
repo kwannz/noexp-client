@@ -130,7 +130,7 @@ async fn spawn_corrupt_sse_gateway() -> (std::net::SocketAddr, tokio::task::Join
 }
 
 #[tokio::test]
-async fn phase1c_full_chain_web_unlock_lagged_error_parity_feedback_and_monitor_e2e() {
+async fn phase1c_full_chain_web_session_lagged_error_parity_feedback_and_monitor_e2e() {
     let dir = tempdir().expect("tempdir");
     let dist_dir = dir.path().join("dist");
     fs::create_dir_all(&dist_dir).expect("dist dir");
@@ -160,9 +160,9 @@ async fn phase1c_full_chain_web_unlock_lagged_error_parity_feedback_and_monitor_
     .await;
     assert_eq!(unauth.status, 401, "missing cookie must return 401");
 
-    let ex_resp = raw_http(port, "GET", "/api/auth/session", &[("Origin", origin.as_str())], None).await;
-    assert_eq!(ex_resp.status, 200, "session issue failed: {}", ex_resp.body);
-    let cookie = ex_resp
+    let session_resp = raw_http(port, "GET", "/api/auth/session", &[("Origin", origin.as_str())], None).await;
+    assert_eq!(session_resp.status, 200, "session issue failed: {}", session_resp.body);
+    let cookie = session_resp
         .headers
         .get("set-cookie")
         .expect("Set-Cookie header")
@@ -171,8 +171,8 @@ async fn phase1c_full_chain_web_unlock_lagged_error_parity_feedback_and_monitor_
         .expect("cookie pair")
         .trim()
         .to_string();
-    let ex_json: Value = serde_json::from_str(&ex_resp.body).expect("session json");
-    let csrf = ex_json["csrfToken"].as_str().expect("csrfToken").to_string();
+    let session_json: Value = serde_json::from_str(&session_resp.body).expect("session json");
+    let csrf = session_json["csrfToken"].as_str().expect("csrfToken").to_string();
     let auth_headers = [
         ("Origin", origin.as_str()),
         ("Cookie", cookie.as_str()),
