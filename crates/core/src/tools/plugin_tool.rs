@@ -589,56 +589,53 @@ pub async fn execute_plugin_tool(
 
 #[cfg(test)]
 mod tests {
+    use std::path::{Path, PathBuf};
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
-    use async_trait::async_trait;
-    use kernel::{AskDecision, RunEvent, PluginManifest, PluginToolInfo};
+    use drivers::{stamp_manifest_hashes, McpStdioPluginHost};
+    use kernel::{AskDecision, PluginManifest, PluginToolInfo, RunEvent};
     use store::SqliteStore;
 
     use super::*;
 
-    struct FakePluginHost {
-        calls: Mutex<Vec<(String, String, Value)>>,
-        next_error_code: Mutex<Option<&'static str>>,
+    /// Copies the real zero-dependency MCP stdio plugin into `dir` (so the test can tamper
+    /// with its entry file) and returns a hash-stamped manifest that launches it with `node`.
+    fn real_plugin_manifest(id: &str, dir: &Path) -> PluginManifest {
+        let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/mcp-demo-plugin/m15-server.mjs");
+        let entry = dir.join("m15-server.mjs");
+        std::fs::copy(&source, &entry).expect("copy real m15 plugin entry");
+        let entry_str = entry.to_string_lossy().to_string();
+        let mut manifest = PluginManifest {
+            id: id.to_string(),
+            name: format!("Plugin {id}"),
+            version: "0.1.0".to_string(),
+            description: "Real MCP stdio plugin process".to_string(),
+            command: "node".to_string(),
+            args: vec![entry_str.clone()],
+            entry_path: entry_str,
+            env_allowlist: Vec::new(),
+            manifest_hash: String::new(),
+            entry_hash: String::new(),
+        };
+        stamp_manifest_hashes(&mut manifest).expect("stamp manifest hashes");
+        manifest
     }
 
-    impl FakePluginHost {
-        fn new() -> Self {
-            Self {
-                calls: Mutex::new(Vec::new()),
-                next_error_code: Mutex::new(None),
-            }
-        }
-    }
-
-    #[async_trait]
-    impl PluginHost for FakePluginHost {
-        async fn start_and_discover(
-            &self,
-            _manifest: &PluginManifest,
-        ) -> AppResult<Vec<PluginToolInfo>> {
-            Ok(Vec::new())
-        }
-
-        async fn stop_plugin(&self, _plugin_id: &str) -> AppResult<()> {
-            Ok(())
-        }
-
-        async fn call_tool(&self, plugin_id: &str, tool_name: &str, args: Value) -> AppResult<Value> {
-            if let Some(code) = self.next_error_code.lock().unwrap().take() {
-                return Err(AppError::coded(
-                    code,
-                    ErrorClass::UserFixable,
-                    "Entry file changed on disk",
-                ));
-            }
-            self.calls
-                .lock()
-                .unwrap()
-                .push((plugin_id.to_string(), tool_name.to_string(), args.clone()));
-            Ok(json!({ "ok": true, "echo": args }))
-        }
+    /// Counts the plugin calls `execute_plugin_tool` actually dispatched to the host
+    /// (each dispatch emits exactly one `Running` background-task update first).
+    fn dispatched_calls(events: &Mutex<Vec<RunEvent>>) -> usize {
+        events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|ev| {
+                matches!(ev, RunEvent::BackgroundTaskUpdated(info)
+                    if info.kind == BackgroundTaskKind::Plugin
+                        && info.status == BackgroundTaskStatus::Running)
+            })
+            .count()
     }
 
     fn make_record(id: &str, status: PluginStatus, auto_approve: bool) -> PluginRecord {
@@ -734,19 +731,40 @@ mod tests {
 
     #[tokio::test]
     async fn stage7_plugin_tool_default_ask_auto_approve_guardrail_override_and_tamper_reset() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let manifest = real_plugin_manifest("mcp-demo", tmp.path());
+        let host = McpStdioPluginHost::new();
+        // Tool discovery runs against the real plugin process; every discovered tool
+        // starts with the default auto_approve=false.
+        let tools = host
+            .start_and_discover(&manifest)
+            .await
+            .expect("discover tools from real plugin process");
+        assert!(tools.iter().any(|t| t.name == "echo_text" && !t.auto_approve));
+        host.stop_plugin("mcp-demo").await.expect("stop after discovery");
+        assert!(!host.is_running("mcp-demo").await);
+
         let store = SqliteStore::open_in_memory().expect("store");
         let conv = store.create_conversation(None, None, None).expect("conv");
-        let rec = make_record("mcp-demo", PluginStatus::Enabled, false);
+        let rec = PluginRecord {
+            manifest,
+            status: PluginStatus::Enabled,
+            tools,
+            last_error: None,
+            updated_at: String::new(),
+        };
         store.upsert_plugin(&rec).expect("upsert plugin");
 
-        let host = FakePluginHost::new();
         let gate = AskGate::new();
         let policy = GuardPolicy::default();
         let (_tx, mut cancel_rx) = watch::channel(false);
-        let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
+        let events = Arc::new(Mutex::new(Vec::<RunEvent>::new()));
+        let events_sink = events.clone();
+        let sink: Arc<dyn EventSink> =
+            Arc::new(move |ev: RunEvent| events_sink.lock().unwrap().push(ev));
 
         // 1. Default auto_approve=false -> asks via AskGate; denying blocks execution.
-        let snap_default = PluginToolSnapshot::from_records(&[rec.clone()]);
+        let snap_default = PluginToolSnapshot::from_records(std::slice::from_ref(&rec));
         let gate_deny = gate.clone();
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -777,7 +795,11 @@ mod tests {
         .await
         .expect_err("denied default ask must fail");
         assert!(matches!(deny_err, AppError::ApprovalRejected(_)));
-        assert!(host.calls.lock().unwrap().is_empty());
+        assert_eq!(dispatched_calls(&events), 0);
+        assert!(
+            !host.is_running("mcp-demo").await,
+            "a denied call must never start the plugin process"
+        );
 
         // 2. Enabling auto_approve=true skips default confirmation for benign calls.
         let updated = store
@@ -800,8 +822,20 @@ mod tests {
         )
         .await
         .expect("benign auto_approve call succeeds");
-        assert!(matches!(ok_outcome, PluginToolOutcome::Output(_)));
-        assert_eq!(host.calls.lock().unwrap().len(), 1);
+        let PluginToolOutcome::Output(output) = ok_outcome else {
+            panic!("benign auto_approve call must produce output");
+        };
+        let payload: Value = serde_json::from_str(&output).expect("output payload JSON");
+        assert_eq!(payload["qualifiedName"], "plugin__mcp-demo__echo_text");
+        let echoed: Value = serde_json::from_str(
+            payload["result"]["content"][0]["text"]
+                .as_str()
+                .expect("plugin result text"),
+        )
+        .expect("plugin echo JSON");
+        assert_eq!(echoed["echo"], "benign hello");
+        assert!(host.is_running("mcp-demo").await);
+        assert_eq!(dispatched_calls(&events), 1);
 
         // 3. Even with auto_approve=true, noexp-side fixed guardrail STILL intercepts payment!
         let gate_pay = gate.clone();
@@ -831,11 +865,15 @@ mod tests {
         .await
         .expect_err("guardrail must still intercept payment even with auto_approve=true");
         assert!(matches!(pay_err, AppError::ApprovalRejected(_)));
-        assert_eq!(host.calls.lock().unwrap().len(), 1);
+        assert_eq!(dispatched_calls(&events), 1);
 
-        // 4. Host returning PLG-010 (tampered entry) transitions persisted record to Tampered
-        //    and clears auto_approve=false automatically.
-        *host.next_error_code.lock().unwrap() = Some("PLG-010");
+        // 4. Tampering with the real entry file on disk makes the host refuse with PLG-010,
+        //    which transitions the persisted record to Tampered and clears auto_approve.
+        std::fs::write(
+            &rec.manifest.entry_path,
+            "// TAMPERED ENTRY\nprocess.exit(0);\n",
+        )
+        .expect("tamper plugin entry file");
         let tamper_err = execute_plugin_tool(
             &store,
             &host,
@@ -852,6 +890,7 @@ mod tests {
         .await
         .expect_err("PLG-010 must propagate");
         assert_eq!(tamper_err.code(), "PLG-010");
+        assert!(!host.is_running("mcp-demo").await);
 
         let reloaded = store.get_plugin("mcp-demo").expect("reload plugin");
         assert_eq!(reloaded.status, PluginStatus::Tampered);
