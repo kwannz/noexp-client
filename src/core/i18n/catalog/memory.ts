@@ -67,9 +67,9 @@ export const memoryCatalog = {
     zhTW: "http://127.0.0.1:6333",
   },
   "memory.externalApiKey": {
-    en: "Qdrant API Key (stored in OS keychain)",
-    zhCN: "Qdrant 密钥（存入系统钥匙串）",
-    zhTW: "Qdrant 金鑰（存入系統鑰匙圈）",
+    en: "Qdrant API Key (kept in a protected file in the app's data folder that only you can read)",
+    zhCN: "Qdrant 密钥（存在应用数据文件夹里一个仅你可读的受保护文件中）",
+    zhTW: "Qdrant 金鑰（存在應用程式資料夾裡一個僅你可讀的受保護檔案中）",
   },
   "memory.externalApiKeyPlaceholder": {
     en: "Leave empty if unauthenticated",
@@ -77,9 +77,9 @@ export const memoryCatalog = {
     zhTW: "無驗證可留空",
   },
   "memory.externalApiKeySaved": {
-    en: "API key saved in keychain",
-    zhCN: "密钥已存入系统钥匙串",
-    zhTW: "金鑰已存入系統鑰匙圈",
+    en: "API key saved in a protected file",
+    zhCN: "密钥已存入受保护文件",
+    zhTW: "金鑰已存入受保護檔案",
   },
   "memory.embeddingModel": {
     en: "Embedding Model",

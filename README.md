@@ -138,7 +138,7 @@ noexp separates pure domain logic from external side effects across **8 Rust cra
 | Crate | Responsibility | Exclusive External Capability |
 |---|---|---|
 | `kernel` | Cross-boundary DTOs, trait ports, `AppError`, `Secret`, token estimation, URL validation | None (pure) |
-| `store` | SQLite conversations, message tree, settings, `run_trace`, stored outputs, embedded Memory Palaces, OS keychain secrets | Database & OS keychain |
+| `store` | SQLite conversations, message tree, settings, `run_trace`, stored outputs, embedded Memory Palaces, OS keychain secrets (one exception: each Memory Palace's Qdrant API key is a per-palace `0600` file in the app data directory, see [ADR-017](docs/integration-progress.md#adr-017)) | Database & OS keychain |
 | `net` | NOEXP Responses HTTP/SSE and WebSocket, Qdrant REST v1, real Terra catalog metadata | Network |
 | `drivers` | `ego lite` browser driver, `agent-desktop` Computer Use driver, managed local terminal/sandbox, OpenSSH executor, MCP stdio plugin host | Spawning processes |
 | `core` | Run loop & state machine, L1–L7 prompt compiler, 4-level context compaction, guardrails & `AskGate`, tools & Layer 3 multi-agent orchestration | None (uses ports only) |
@@ -180,7 +180,7 @@ The existing conversation store owns the directory binding. Renaming a chat, con
 - Open **Memory Palace** to create isolated knowledge stores (**Palaces**) organized into **rooms**.
 - **Backends**:
   - **Embedded SQLite** (default): one physical `.db` file per palace with FTS5 keyword retrieval. Existing vector data is preserved; the NOEXP model key is not used to call an embeddings endpoint.
-  - **External Qdrant**: REST v1 backend with one isolated collection per palace (`noexp_palace_<id>`) and API keys stored in the OS keychain.
+  - **External Qdrant**: REST v1 backend with one isolated collection per palace (`noexp_palace_<id>`) and its API key stored in its own owner-only (`0600`) file in the app data directory, not the OS keychain (ADR-017, the one approved exception to the single keychain entry).
 - **Multi-read / Single-write**: Mount multiple palaces to a conversation for recall; index `0` is the sole default write target.
 - **Anti-injection hardening**: Automatic memory distillation extracts only untainted user turns; tainted `remember` tool calls require explicit user confirmation; explicit remembers emit a 1-click Undo banner; deleting a conversation removes only auto-distilled entries and preserves explicit memories.
 

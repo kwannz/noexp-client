@@ -442,6 +442,15 @@ SIDE-01 的旧分叉入口复制祖先链和整份滚动摘要后跳转主聊天
 
 待确认：广场页是公开列表，某个密钥所属分组的 `/v1/models` 实际返回哪些模型，仍需用已保存的凭据确认。只返回默认模型时，群聊仍可用，但所有成员只能用同一模型，多模型的真实验收记为未测。[契约](repair-plan.md#gc-01) · [取证](integration-progress.md#gc-evidence)
 
+<a id="adr-017"></a>
+#### ADR-017 记忆宫殿密钥按宫殿存 0600 文件（AGENTS 例外）
+
+2026-12-02 用户决定（D5 选 B）：记忆宫殿外部（Qdrant）后端的 API 密钥保持现状，每个宫殿一个文件，不并入系统钥匙串里的唯一条目。这是 AGENTS.md“整个应用在系统钥匙串里只占一个条目，里面存全部密钥”的唯一获准例外，例外原文写在 AGENTS.md 该条之下。
+
+现状（`crates/store/src/memory/embedded.rs` 的 `PalaceSecretStore`）：密钥写在应用数据目录下的 `.noexp_palace_<宫殿 ID>.secret`（宫殿 ID 中字母数字、`-`、`_` 以外的字符替换为 `_`），文件权限 `0600`，复用 `KeyringSecretStore::for_file_backend` 的文件读写，从不访问钥匙串；保存宫殿时密钥从配置中取出后才写 SQLite，返回给前端的配置只带 `has_external_api_key`；删除宫殿时删除该文件（失败记 `MEM-032`）。宫殿数据库在同一数据目录的 `palaces/` 下，密钥文件不在其中。用户选择的是 B 方案本身；下面的理由是我们的工程理由，随用户决定 D5=B 一并记录：密钥与宫殿同生同灭，删除宫殿即删除密钥，不需要在唯一条目里维护按宫殿的子键。
+
+边界：除这一例外与唯一条目在钥匙串不可用时自身的 `0600` 降级文件（`.noexp_secret`）外，任何密钥都不得用文件存放。`pnpm check` 的依赖与能力检查（`crate-deps`）只允许 `crates/store/src/secrets.rs` 与 `crates/store/src/memory/embedded.rs` 在产品代码中调用 `for_file_backend`。已知局限：该检查只匹配字面的 `for_file_backend(` 调用，不能发现绕开这个函数、直接用文件读写存放密钥的代码；更宽的密钥文件扫描记为后续项 PALACE-KEY-02，本次不实现。回归测试 `crates/app/tests/palace_key_file.rs` 经组合根同样的接线（`RoutedMemoryStore::open(store, 数据目录/palaces, 数据目录)`）创建 Qdrant 宫殿，断言密钥文件存在且为 `0600`、唯一条目未被读写且只含网关密钥、数据目录中其他文件不含该密钥，删除宫殿后文件消失。编号 [PALACE-KEY-01](fix-ledger.md#palace-key-01)。
+
 <a id="gov-task-pool"></a>
 ### 优化任务池
 

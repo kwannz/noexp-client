@@ -730,3 +730,43 @@ test("[FE-STATE-03] check rejects a promise .catch callback that only yields a l
     await rm(tmp, { recursive: true, force: true });
   }
 });
+
+test("[PALACE-KEY-01] crate-deps lets only the single secret store and the palace key store build secret files (ADR-017)", async () => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), "noexp-check-secret-files-"));
+  try {
+    const call = 'fn key() { let _s = KeyringSecretStore::for_file_backend(dir.join(".k")); }\n';
+    for (const crate of ["store", "app"]) {
+      await mkdir(path.join(tmp, "crates", crate, "src", "memory"), { recursive: true });
+      await writeFile(path.join(tmp, "crates", crate, "Cargo.toml"), `[package]\nname = "${crate}"\n`);
+    }
+    await writeFile(path.join(tmp, "crates", "store", "src", "secrets.rs"), `pub ${call}`);
+    await writeFile(path.join(tmp, "crates", "store", "src", "memory", "embedded.rs"), call);
+    await writeFile(
+      path.join(tmp, "crates", "store", "src", "lib.rs"),
+      `// for_file_backend( in a comment is fine\n#[cfg(test)]\nmod tests {\n    ${call}}\n`,
+    );
+    const allowed = await checkCrateDependencies(tmp);
+    assert.deepEqual(allowed.findings, [], "the two approved writers, comments and test modules pass");
+
+    await writeFile(path.join(tmp, "crates", "store", "src", "settings.rs"), call);
+    await writeFile(path.join(tmp, "crates", "app", "src", "memory", "router.rs"), `\n${call}`);
+    const blocked = await checkCrateDependencies(tmp);
+    assert.deepEqual(
+      blocked.findings.map((f) => `${f.file}:${f.line}`).sort(),
+      ["crates/app/src/memory/router.rs:2", "crates/store/src/settings.rs:1"],
+    );
+    for (const finding of blocked.findings) {
+      assert.equal(finding.rule, "crate-deps");
+      assert.match(
+        finding.message,
+        /secret files may only be written by crates\/store\/src\/secrets\.rs and crates\/store\/src\/memory\/embedded\.rs \(ADR-017\)/,
+      );
+    }
+    await assert.rejects(
+      execFileAsync(process.execPath, [scriptPath], { cwd: tmp }),
+      (error) => error.code === 1 && /crates\/store\/src\/settings\.rs:1 .*ADR-017/.test(error.stdout),
+    );
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
