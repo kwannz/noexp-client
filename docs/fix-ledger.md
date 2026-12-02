@@ -321,3 +321,7 @@
 ### PAR-02（GOV-01）：迁移执行器按最高版本跳过，合并进来的低号迁移被静默跳过
 
 执行器原来只执行版本高于 `MAX(version)` 的迁移。各分支各自编号，例如治理分支到 v040、停放的 M9/M10 用 v034–v039；一个已经记到 v040 的库，之后合入的 v032 之类低号迁移不会执行，也不报错。改为按"已应用集合"执行：凡是 `schema_migrations` 里没有记录的版本都按升序执行，各自一个事务；同一份迁移表里出现重复版本号时，在执行任何迁移之前以 STO-043 拒绝。版本号只要求唯一并在[迁移版本预留表](integration-progress.md#migration-reservations)登记，不要求连续或递增；v040 保留原号。真实 SQLite 文件测试 `a_migration_merged_below_the_recorded_version_still_runs` 与 `a_migration_list_that_repeats_a_version_is_refused_before_anything_runs` 先红后绿。
+
+### SCHED-FAIL-01：定时任务无法开始时不留运行记录
+
+`execute_schedule_job_with_timeout` 在加载技能（`get_skill`）或新建对话（`create_scheduled_conversation`）失败时用 `?` 提前返回，此前没有写任何 `ScheduleRunRecord`：任务历史里什么都没有，`last_status`/`run_count` 不变，任务一直处于到期状态，每次轮询只记一条日志。移植停放分支 23788b85 的通用修复（不含远程控制代码）：这两步移入 `prepare_schedule_run`；失败时写一条失败记录（`run_id` 为空、错误码取自该错误），并经正常路径同一个 `finish_schedule_run` 推进到下一次触发，错误仍返回并记日志。真实 SQLite 文件测试 `a_scheduled_run_that_cannot_read_its_conversation_records_a_failed_run` 先红后绿。

@@ -175,47 +175,32 @@ pub async fn execute_schedule_job_with_timeout(
     let started_iso = started_at.to_rfc3339();
     let timer = Instant::now();
 
-    // Load optional Skill preset and increment usage count.
-    let skill = match job.skill_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        Some(skill_id) => {
-            if let Err(err) = ctx.store.increment_skill_usage(skill_id) {
-                tracing::warn!(
-                    code = "SCH-003",
-                    job_id = %job.id,
-                    skill_id = %skill_id,
-                    error = %err,
-                    "Failed to increment Skill usage_count for scheduled job"
-                );
+    let (conversation_id, effective_prompt) = match prepare_schedule_run(ctx, &job) {
+        Ok(prepared) => prepared,
+        Err(err) => {
+            // Nothing was started, but the run still gets a failed record the user sees in the
+            // job's history, and the job moves on to its next trigger (SCHED-FAIL-01).
+            tracing::error!(module = "SCH", code = %err.code(), job_id = %job.id, trigger_source, "Scheduled job could not start: {err}");
+            let record = ScheduleRunRecord {
+                id: String::new(),
+                job_id: job.id.clone(),
+                run_id: None,
+                status: ScheduleFinalStatus::Failed.as_str().to_string(),
+                summary: err.to_string(),
+                error_code: Some(err.code().to_string()),
+                started_at: started_iso,
+                finished_at: None,
+                duration_ms: 0,
+            };
+            if let Err(save_err) = finish_schedule_run(ctx, &mut job, record, timer, Utc::now()) {
+                tracing::error!(module = "SCH", code = %save_err.code(), job_id = %job.id, "Recording the scheduled job's failed start failed: {save_err}");
             }
-            ctx.store.get_skill(skill_id)?
+            return Err(err);
         }
-        None => None,
-    };
-
-    // Resolve or auto-create target conversation.
-    let conversation_id = match job
-        .conversation_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        Some(cid) => match ctx.store.get_conversation(cid) {
-            Ok(conv) => conv.id,
-            Err(_) => create_scheduled_conversation(ctx, &job)?,
-        },
-        None => create_scheduled_conversation(ctx, &job)?,
     };
     if job.conversation_id.as_deref() != Some(conversation_id.as_str()) {
         job.conversation_id = Some(conversation_id.clone());
     }
-
-    // Build effective user prompt preserving L1 primacy (Skill/Role instructions sit at L3).
-    let l3_context = compose_skill_and_role_prompt(skill.as_ref(), job.role_id.as_deref(), &[]);
-    let effective_prompt = if l3_context.is_empty() {
-        job.prompt.clone()
-    } else {
-        format!("{l3_context}\n\n[SCHEDULED TASK PROMPT]\n{}", job.prompt)
-    };
 
     let mut last_run_id: Option<String> = None;
     let mut final_status = ScheduleFinalStatus::Failed;
@@ -403,11 +388,6 @@ pub async fn execute_schedule_job_with_timeout(
         }
     }
 
-    let finished_at = Utc::now();
-    let duration_ms = match u32::try_from(timer.elapsed().as_millis()) {
-        Ok(ms) => ms,
-        Err(_) => u32::MAX,
-    };
     let final_status_str = final_status.as_str().to_string();
     let bg_final_status = final_status.background_status();
     ctx.background_tracker.update_task(
@@ -424,7 +404,7 @@ pub async fn execute_schedule_job_with_timeout(
         bg_sink.as_ref(),
     );
 
-    let saved_run = ctx.store.save_schedule_run(&ScheduleRunRecord {
+    let record = ScheduleRunRecord {
         id: String::new(),
         job_id: job.id.clone(),
         run_id: last_run_id.clone(),
@@ -432,28 +412,12 @@ pub async fn execute_schedule_job_with_timeout(
         summary: final_summary.clone(),
         error_code: final_error_code.clone(),
         started_at: started_iso.clone(),
-        finished_at: Some(finished_at.to_rfc3339()),
-        duration_ms,
-    })?;
-
-    // Advance job scheduling state.
-    job.last_run_at = Some(finished_at.to_rfc3339());
-    job.last_status = Some(final_status_str.clone());
-    job.run_count = job.run_count.saturating_add(1);
-    match &job.trigger {
-        ScheduleTrigger::Once { .. } => {
-            job.enabled = false;
-            job.next_run_at = None;
-        }
-        other => {
-            job.next_run_at = if job.enabled {
-                compute_next_run_at(other, finished_at)?
-            } else {
-                None
-            };
-        }
-    }
-    ctx.store.save_schedule_job(&job)?;
+        finished_at: None,
+        duration_ms: 0,
+    };
+    let finished_at = Utc::now();
+    let saved_run = finish_schedule_run(ctx, &mut job, record, timer, finished_at)?;
+    let duration_ms = saved_run.duration_ms;
 
     // Record trace entry linked to the run (or job) for Diagnostics visibility.
     let trace_run_id = last_run_id
@@ -493,6 +457,81 @@ pub async fn execute_schedule_job_with_timeout(
         duration_ms,
         "Completed scheduled job execution"
     );
+    Ok(saved_run)
+}
+
+/// Loads the job's Skill and resolves (or creates) the conversation it runs in; returns that
+/// conversation and the prompt to send.
+fn prepare_schedule_run(ctx: &AppContext, job: &ScheduleJob) -> AppResult<(String, String)> {
+    // Load optional Skill preset and increment usage count.
+    let skill = match job.skill_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(skill_id) => {
+            if let Err(err) = ctx.store.increment_skill_usage(skill_id) {
+                tracing::warn!(
+                    code = "SCH-003",
+                    job_id = %job.id,
+                    skill_id = %skill_id,
+                    error = %err,
+                    "Failed to increment Skill usage_count for scheduled job"
+                );
+            }
+            ctx.store.get_skill(skill_id)?
+        }
+        None => None,
+    };
+
+    // Resolve or auto-create target conversation.
+    let conversation_id = match job
+        .conversation_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(cid) => match ctx.store.get_conversation(cid) {
+            Ok(conv) => conv.id,
+            Err(_) => create_scheduled_conversation(ctx, job)?,
+        },
+        None => create_scheduled_conversation(ctx, job)?,
+    };
+    // Build effective user prompt preserving L1 primacy (Skill/Role instructions sit at L3).
+    let l3_context = compose_skill_and_role_prompt(skill.as_ref(), job.role_id.as_deref(), &[]);
+    let effective_prompt = if l3_context.is_empty() {
+        job.prompt.clone()
+    } else {
+        format!("{l3_context}\n\n[SCHEDULED TASK PROMPT]\n{}", job.prompt)
+    };
+    Ok((conversation_id, effective_prompt))
+}
+
+/// Saves the run's record, finished at `finished_at`, and advances the job to its next trigger.
+fn finish_schedule_run(
+    ctx: &AppContext,
+    job: &mut ScheduleJob,
+    mut record: ScheduleRunRecord,
+    timer: Instant,
+    finished_at: DateTime<Utc>,
+) -> AppResult<ScheduleRunRecord> {
+    record.finished_at = Some(finished_at.to_rfc3339());
+    record.duration_ms = u32::try_from(timer.elapsed().as_millis()).unwrap_or(u32::MAX);
+    let saved_run = ctx.store.save_schedule_run(&record)?;
+
+    job.last_run_at = Some(finished_at.to_rfc3339());
+    job.last_status = Some(record.status.clone());
+    job.run_count = job.run_count.saturating_add(1);
+    match &job.trigger {
+        ScheduleTrigger::Once { .. } => {
+            job.enabled = false;
+            job.next_run_at = None;
+        }
+        other => {
+            job.next_run_at = if job.enabled {
+                compute_next_run_at(other, finished_at)?
+            } else {
+                None
+            };
+        }
+    }
+    ctx.store.save_schedule_job(job)?;
     Ok(saved_run)
 }
 
