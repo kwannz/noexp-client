@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { startServer } from "../bench/lib/server.mjs";
-import { buildServer } from "./helpers/server.mjs";
+import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { build } from "vite";
 
 const rootDir = path.resolve(".");
@@ -107,7 +107,7 @@ test("[A-01][A-08] HTTP shell exchanges its bootstrap token and reads the NOEXP 
     const distDir = path.join(dir, "dist");
     await mkdir(distDir);
     await copyFile(path.join(rootDir, "index.html"), path.join(distDir, "index.html"));
-    server = await startServer({ binary: await buildServer(), dataDir: path.join(dir, "data"), distDir });
+    server = await startServer({ binary: serverBinary().path, dataDir: path.join(dir, "data"), distDir });
     const { baseUrl } = server;
     const events = new EventEmitter();
     const requests = [];

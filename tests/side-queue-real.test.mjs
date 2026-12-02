@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import { readAssistant, summariseRun } from "../bench/lib/client.mjs";
 import { newConversation, runTracked, startGroup } from "../bench/lib/group.mjs";
-import { buildServer } from "./helpers/server.mjs";
+import { serverBinary } from "../scripts/lib/server-binary.mjs";
 
 async function queueGroup(t, name) {
   const tmpRoot = await mkdtemp(path.join(tmpdir(), "noexp-side-queue-"));
@@ -20,7 +20,7 @@ async function queueGroup(t, name) {
     }
   });
   await writeFile(path.join(tmpRoot, "index.html"), "<!doctype html><title>Side chat queues</title>");
-  group = await startGroup({ binary: await buildServer(), tmpRoot, distDir: tmpRoot }, name);
+  group = await startGroup({ binary: serverBinary().path, tmpRoot, distDir: tmpRoot }, name);
   return group;
 }
 

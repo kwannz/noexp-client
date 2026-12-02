@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { ShellClient } from "../bench/lib/client.mjs";
 import { startServer } from "../bench/lib/server.mjs";
-import { buildServer } from "./helpers/server.mjs";
+import { serverBinary } from "../scripts/lib/server-binary.mjs";
 
 const east = "Pacific/Kiritimati";
 const west = "Pacific/Honolulu";
@@ -33,7 +33,7 @@ async function freshProfile(t) {
   const dist = path.join(root, "dist");
   await Promise.all([mkdir(documents), mkdir(dist)]);
   await writeFile(path.join(dist, "index.html"), "<!doctype html><title>Workspace</title>");
-  const binary = await buildServer();
+  const binary = serverBinary().path;
   async function reopen(timeZone = east) {
     client?.close();
     if (server) await server.stop();

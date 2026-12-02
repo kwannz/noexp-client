@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { connect } from "../bench/lib/client.mjs";
 import { startServer } from "../bench/lib/server.mjs";
-import { buildServer } from "./helpers/server.mjs";
+import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { bundleAndImport } from "./helpers/ssr.mjs";
 
 test("[Browser] closing tabs preserves each chat's live binding and per-tab UI results", async () => {
@@ -18,7 +18,7 @@ test("[Browser] closing tabs preserves each chat's live binding and per-tab UI r
     await mkdir(distDir);
     await writeFile(path.join(distDir, "index.html"), "<!doctype html><title>Browser workspace test</title>");
     server = await startServer({
-      binary: await buildServer(), dataDir: path.join(dir, "data"), distDir,
+      binary: serverBinary().path, dataDir: path.join(dir, "data"), distDir,
       extraEnv: { NOEXP_TEST_MODE: "1", NOEXP_SECRET_BACKEND: "file" },
     });
     client = await connect(server);

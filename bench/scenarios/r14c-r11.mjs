@@ -17,6 +17,7 @@ import { BENCH_MODEL, createGateway } from "../lib/gateway.mjs";
 import { Scorecard } from "../lib/scorecard.mjs";
 import { waitForRunWithApprovals } from "../lib/tools.mjs";
 import { killAllServers, startServer } from "../lib/server.mjs";
+import { serverBinary } from "../../scripts/lib/server-binary.mjs";
 
 export async function runR14c(ctx) {
   const { card, raw } = ctx;
@@ -453,12 +454,7 @@ const isMain =
 
 if (isMain) {
   const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-  const binary = path.join(
-    repo,
-    "target",
-    "debug",
-    process.platform === "win32" ? "server.exe" : "server",
-  );
+  const binary = serverBinary({ build: false }).path;
   const distDir = path.join(repo, "dist");
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "noexp-bench-r14c-r11-"));
   const card = new Scorecard();

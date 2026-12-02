@@ -16,6 +16,7 @@ import { newConversation } from "../lib/group.mjs";
 import { Scorecard } from "../lib/scorecard.mjs";
 import { killAllServers, startServer } from "../lib/server.mjs";
 import { toolTurn } from "../lib/tools.mjs";
+import { serverBinary } from "../../scripts/lib/server-binary.mjs";
 
 const listPs = () =>
   execFileSync("ps", ["-axo", "pid=,ppid=,command="], { encoding: "utf8" })
@@ -273,12 +274,7 @@ export async function runCard5Plugins(ctx) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
-  const binary = path.join(
-    repo,
-    "target",
-    "debug",
-    process.platform === "win32" ? "server.exe" : "server",
-  );
+  const binary = serverBinary({ build: false }).path;
   const distDir = path.join(repo, "dist");
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "noexp-bench-card5-plugins-"));
   const card = new Scorecard();

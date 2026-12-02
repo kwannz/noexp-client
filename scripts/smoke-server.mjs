@@ -5,8 +5,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { startServer } from "../bench/lib/server.mjs";
 import { ShellClient, rawRequest } from "../bench/lib/client.mjs";
+import { serverBinary } from "./lib/server-binary.mjs";
 
-const binary = path.resolve(process.argv[2] ?? `target/release/server${process.platform === "win32" ? ".exe" : ""}`);
+// Usage: node scripts/smoke-server.mjs [path/to/server]. Without a path, the installer build
+// (release, no test features) is built and its executable taken from cargo.
+const binary = process.argv[2] ? path.resolve(process.argv[2]) : serverBinary({ profile: "release", features: [] }).path;
 const dataDir = await mkdtemp(path.join(tmpdir(), "noexp-installer-smoke-"));
 let server;
 let client;

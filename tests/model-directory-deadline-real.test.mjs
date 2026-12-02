@@ -7,7 +7,7 @@ import path from "node:path";
 import test from "node:test";
 import { connect } from "../bench/lib/client.mjs";
 import { startServer } from "../bench/lib/server.mjs";
-import { buildServer } from "./helpers/server.mjs";
+import { serverBinary } from "../scripts/lib/server-binary.mjs";
 
 test("a queued RunEngine turn terminates while its cold model directory is unresponsive", async (t) => {
   const home = await mkdtemp(path.join(tmpdir(), "noexp-directory-timeout-"));
@@ -34,7 +34,7 @@ test("a queued RunEngine turn terminates while its cold model directory is unres
   });
   const port = gateway.address().port;
   server = await startServer({
-    binary: await buildServer(), dataDir: path.join(home, "profile"), distDir,
+    binary: serverBinary().path, dataDir: path.join(home, "profile"), distDir,
     gatewayPort: port, extraEnv: { NOEXP_TEST_GATEWAY_FIRST_BYTE_MS: "200" },
   });
   client = await connect(server, `http://127.0.0.1:${port}/v1`);

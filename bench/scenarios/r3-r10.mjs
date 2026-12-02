@@ -19,6 +19,7 @@ import { Scorecard } from "../lib/scorecard.mjs";
 import { newConversation, startGroup } from "../lib/group.mjs";
 import { killAllServers } from "../lib/server.mjs";
 import { APPROVE_ONCE, DENY, bindWorkspace, git, makeWorkspace, plainTurn } from "../lib/tools.mjs";
+import { serverBinary } from "../../scripts/lib/server-binary.mjs";
 
 function sha256File(filePath) {
   return crypto.createHash("sha256").update(fs.readFileSync(filePath)).digest("hex");
@@ -406,7 +407,7 @@ export async function runR3R10(ctx) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
-  const binary = path.join(repo, "target", "debug", process.platform === "win32" ? "server.exe" : "server");
+  const binary = serverBinary({ build: false }).path;
   const distDir = path.join(repo, "dist");
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "noexp-bench-r3-r10-"));
   const card = new Scorecard();

@@ -16,6 +16,7 @@ import { ShellClient, pointAtGateway } from "../lib/client.mjs";
 import { BENCH_MODEL, createGateway } from "../lib/gateway.mjs";
 import { Scorecard } from "../lib/scorecard.mjs";
 import { killAllServers, startServer } from "../lib/server.mjs";
+import { serverBinary } from "../../scripts/lib/server-binary.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -442,12 +443,7 @@ const isMain =
 
 if (isMain) {
   const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-  const binary = path.join(
-    repo,
-    "target",
-    "debug",
-    process.platform === "win32" ? "server.exe" : "server",
-  );
+  const binary = serverBinary({ build: false }).path;
   const distDir = path.join(repo, "dist");
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "noexp-bench-r6-r7-"));
   const card = new Scorecard();

@@ -6,7 +6,7 @@ import path from "node:path";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { startServer } from "../bench/lib/server.mjs";
-import { buildServer } from "./helpers/server.mjs";
+import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { bundleHarness } from "./helpers/ssr.mjs";
 
 test("[B-Files-2] real file drafts survive scope switches, save through HTTP and preserve conflicts", async () => {
@@ -21,7 +21,7 @@ test("[B-Files-2] real file drafts survive scope switches, save through HTTP and
     await mkdir(workspace); await mkdir(distDir);
     await writeFile(path.join(distDir, "index.html"), "<!doctype html><title>Files integration test</title>");
     await writeFile(path.join(workspace, "note.txt"), "one\ntwo\nthree\n");
-    server = await startServer({ binary: await buildServer(), dataDir: path.join(dir, "data"), distDir });
+    server = await startServer({ binary: serverBinary().path, dataDir: path.join(dir, "data"), distDir });
     const auth = await originalFetch(server.baseUrl + "/api/auth/exchange", {
       method: "POST", headers: { "content-type": "application/json", origin: server.baseUrl },
       body: JSON.stringify({ token: server.bootstrapToken }),

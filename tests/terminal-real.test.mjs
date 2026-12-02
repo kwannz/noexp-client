@@ -8,7 +8,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { connect } from "../bench/lib/client.mjs";
 import { startServer } from "../bench/lib/server.mjs";
 import { makeWorkspace } from "../bench/lib/tools.mjs";
-import { buildServer } from "./helpers/server.mjs";
+import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { bundleHarness } from "./helpers/ssr.mjs";
 
 test("[Terminal] separate chats run simultaneous commands and stop their own process, including while approval is pending", async () => {
@@ -21,7 +21,7 @@ test("[Terminal] separate chats run simultaneous commands and stop their own pro
     await mkdir(distDir);
     await writeFile(path.join(distDir, "index.html"), "<!doctype html><title>Terminal scope test</title>");
     server = await startServer({
-      binary: await buildServer(), dataDir: path.join(dir, "app"), distDir,
+      binary: serverBinary().path, dataDir: path.join(dir, "app"), distDir,
       extraEnv: { NOEXP_TEST_MODE: "1", NOEXP_SECRET_BACKEND: "file" },
     });
     client = await connect(server);

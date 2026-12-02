@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { startServer } from "../bench/lib/server.mjs";
-import { buildServer } from "./helpers/server.mjs";
+import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { bundleAndImport } from "./helpers/ssr.mjs";
 
 async function waitFor(condition, description) {
@@ -44,7 +44,7 @@ test("[GOV-020] logWarn/logError print to the console and land in the real backe
   try {
     await mkdir(distDir);
     await writeFile(path.join(distDir, "index.html"), "<!doctype html><title>Local HTTP shell</title>");
-    server = await startServer({ binary: await buildServer(), distDir, dataDir });
+    server = await startServer({ binary: serverBinary().path, distDir, dataDir });
 
     // The production transport talks to its page origin and unlocks with the URL token.
     // Node has neither a page nor a cookie jar: resolve relative URLs against the real

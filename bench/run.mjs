@@ -14,8 +14,9 @@
 //                         T backend truthfulness (T1-T6), M dynamic model catalog (M1),
 //                         L first-token latency breakdown (L1), R code/plan/hooks (R13/R14/R16),
 //                         S keychain & context isolation: second wave.
-//   --skip-build          use the existing dist/ and target/<profile>/server
-//   --profile=release     benchmark target/release/server (default: debug, as in the README)
+//   --skip-build          use the existing dist/ and the already-built server for <profile>
+//                         (NOEXP_SERVER_BIN, when set, names the server binary to use)
+//   --profile=release     benchmark the release server build (default: debug, as in the README)
 //   --quick               skip the two "hangs forever" scenarios and stop the large-history
 //                         test at ~150k tokens (for harness development; rows become SKIP)
 //   --hang-cap=300        seconds to wait in the "hangs forever" scenarios
@@ -37,6 +38,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Scorecard, renderMarkdown } from "./lib/scorecard.mjs";
 import { killAllServers, listFiles } from "./lib/server.mjs";
+import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { runSmoke } from "./scenarios/smoke.mjs";
 import { runReliability } from "./scenarios/reliability.mjs";
 import { runPerformance } from "./scenarios/performance.mjs";
@@ -106,6 +108,20 @@ function step(label, cmd, args) {
   return { command: `${cmd} ${args.join(" ")}`, exitCode: res.status, seconds: (Date.now() - t0) / 1000, tail, spawnError: res.error ? String(res.error.message) : null };
 }
 
+/** Builds (or with --skip-build only locates) the server through the shared helper. */
+function serverStep(opts) {
+  say(`${opts.skipBuild ? "locate" : "build"} server (${opts.profile})`);
+  const t0 = Date.now();
+  try {
+    const found = serverBinary({ build: !opts.skipBuild, profile: opts.profile, offline: opts.offline });
+    const record = { command: found.command ?? "NOEXP_SERVER_BIN", exitCode: 0, seconds: (Date.now() - t0) / 1000, tail: found.path, spawnError: null };
+    return { binary: found.path, record };
+  } catch (err) {
+    const record = { command: "server binary", exitCode: 1, seconds: (Date.now() - t0) / 1000, tail: String(err.message), spawnError: null };
+    return { binary: null, record };
+  }
+}
+
 /** Read-only snapshot (names, sizes, mtimes) used to prove a directory was not touched. */
 function snapshot(dir) {
   if (!fs.existsSync(dir)) return { exists: false, entries: [] };
@@ -145,21 +161,17 @@ async function main() {
   const raw = {};
   const appendix = [];
   const want = (g) => !opts.only || opts.only.has(g);
-  const binary = path.join(repo, "target", opts.profile, process.platform === "win32" ? "server.exe" : "server");
   const distDir = path.join(repo, "dist");
 
   const builds = [];
-  if (!opts.skipBuild) {
-    builds.push(step("build frontend", "pnpm", ["build"]));
-    const cargoArgs = ["build", "-p", "server", "--features", "test-gateway"];
-    if (opts.profile === "release") cargoArgs.push("--release");
-    if (opts.offline) cargoArgs.push("--offline");
-    builds.push(step("build server", "cargo", cargoArgs));
-  }
+  if (!opts.skipBuild) builds.push(step("build frontend", "pnpm", ["build"]));
+  const server = serverStep(opts);
+  builds.push(server.record);
+  const binary = server.binary;
   raw.builds = builds;
   const buildFailed = builds.find((b) => b.exitCode !== 0);
-  if (buildFailed || !fs.existsSync(binary) || !fs.existsSync(path.join(distDir, "index.html"))) {
-    const why = buildFailed ? `\`${buildFailed.command}\` exited ${buildFailed.exitCode}: ${buildFailed.tail.slice(-300)}` : `missing ${fs.existsSync(binary) ? "dist/index.html" : binary}`;
+  if (buildFailed || !fs.existsSync(path.join(distDir, "index.html"))) {
+    const why = buildFailed ? `\`${buildFailed.command}\` exited ${buildFailed.exitCode}: ${buildFailed.tail.slice(-300)}` : "missing dist/index.html";
     card.skip("A1", "Server start", "scored", "<= 3 s", `build step failed, nothing could be started: ${why}`);
     say(`cannot run: ${why}`);
   }
@@ -175,7 +187,7 @@ async function main() {
   const tmpNoexpBefore = new Set(fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith("noexp-")));
   // Run a private copy of the binary so a concurrent rebuild cannot swap it mid-benchmark, and
   // record exactly which build was measured.
-  const binaryInfo = { path: path.relative(repo, binary), exists: fs.existsSync(binary) };
+  const binaryInfo = binary ? { path: path.relative(repo, binary), exists: fs.existsSync(binary) } : { path: null, exists: false };
   let pinned = binary;
   if (binaryInfo.exists) {
     pinned = path.join(tmpRoot, "server-under-test");

@@ -9,7 +9,7 @@ import { build } from "vite";
 import { connect } from "../bench/lib/client.mjs";
 import { BENCH_MODEL, createGateway } from "../bench/lib/gateway.mjs";
 import { startServer } from "../bench/lib/server.mjs";
-import { buildServer } from "./helpers/server.mjs";
+import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { chromiumExecutable, startTestChromium } from "./helpers/chromium.mjs";
 
 async function until(check, description, timeout = 15000) {
@@ -59,7 +59,7 @@ test("[SIDE-01] two chat panes keep their drafts and runs, queue an explicit ret
   const gateway = await createGateway();
   let server, client, browser;
   try {
-    const binary = await buildServer();
+    const binary = serverBinary().path;
     const distDir = path.join(dir, "dist");
     await build({ logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
     const documents = path.join(dir, "documents");

@@ -8,7 +8,7 @@ import path from "node:path";
 import { readAssistant } from "../bench/lib/client.mjs";
 import { newConversation, runTracked, startGroup } from "../bench/lib/group.mjs";
 import { APPROVE_ONCE, toolTurn } from "../bench/lib/tools.mjs";
-import { buildServer } from "./helpers/server.mjs";
+import { serverBinary } from "../scripts/lib/server-binary.mjs";
 
 const earlyText = "Parent-to-do: write a file named parent-pending.txt later.";
 const lateText = "Future-only observation from the parent's second turn.";
@@ -38,7 +38,7 @@ test("side chat sends the fork prefix as reference, excludes later messages, ima
   t.after(() => rm(tmpRoot, { recursive: true, force: true }));
   for (const directory of [distDir, documents, workspace]) await mkdir(directory);
   await writeFile(path.join(distDir, "index.html"), "<!doctype html><title>Side chat acceptance</title>");
-  const group = await startGroup({ binary: await buildServer(), tmpRoot, distDir }, "side-context",
+  const group = await startGroup({ binary: serverBinary().path, tmpRoot, distDir }, "side-context",
     { extraEnv: { NOEXP_WORKSPACE_DOCUMENTS_DIR: documents } });
   try {
     group.gateway.state.captureText = true;

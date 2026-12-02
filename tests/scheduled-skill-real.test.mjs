@@ -6,7 +6,7 @@ import test from "node:test";
 import { connect } from "../bench/lib/client.mjs";
 import { BENCH_MODEL, createGateway } from "../bench/lib/gateway.mjs";
 import { startServer } from "../bench/lib/server.mjs";
-import { buildServer } from "./helpers/server.mjs";
+import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { bundleAndImport } from "./helpers/ssr.mjs";
 
 test("[GW-01] scheduled skills use Terra and keep saved skill metadata and workspace bindings", async (t) => {
@@ -24,7 +24,7 @@ test("[GW-01] scheduled skills use Terra and keep saved skill metadata and works
   await mkdir(distDir);
   await mkdir(documents);
   await writeFile(path.join(distDir, "index.html"), "<!doctype html><title>Local HTTP shell</title>");
-  const binary = await buildServer();
+  const binary = serverBinary().path;
   const options = { binary, distDir, dataDir: path.join(dir, "app"), gatewayPort: gateway.port,
     extraEnv: { NOEXP_WORKSPACE_DOCUMENTS_DIR: documents } };
   const modules = path.join(dir, "modules");

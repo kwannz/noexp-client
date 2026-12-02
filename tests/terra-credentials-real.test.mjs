@@ -8,7 +8,7 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ShellClient } from "../bench/lib/client.mjs";
 import { startServer } from "../bench/lib/server.mjs";
-import { buildServer } from "./helpers/server.mjs";
+import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { bundleHarness } from "./helpers/ssr.mjs";
 
 test("settings describes a real file-backed gateway credential in all three locales", async (t) => {
@@ -17,7 +17,7 @@ test("settings describes a real file-backed gateway credential in all three loca
   const dist = path.join(scratch, "dist");
   await mkdir(dist);
   await writeFile(path.join(dist,"index.html"), "<!doctype html><title>Settings test</title>");
-  const server = await startServer({ binary: await buildServer(), dataDir: path.join(scratch, "data"), distDir: dist });
+  const server = await startServer({ binary: serverBinary().path, dataDir: path.join(scratch, "data"), distDir: dist });
   t.after(() => server.stop());
   const client = new ShellClient(server.port);
   await client.exchange(server.bootstrapToken);

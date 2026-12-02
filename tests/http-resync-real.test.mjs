@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { startServer } from "../bench/lib/server.mjs";
-import { buildServer } from "./helpers/server.mjs";
+import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { bundleAndImport } from "./helpers/ssr.mjs";
 
 async function waitFor(condition, description) {
@@ -24,7 +24,7 @@ test("[UI-Audit-10] HTTP transport accepts lower live stream IDs after a real se
   try {
     await mkdir(distDir);
     await writeFile(path.join(distDir, "index.html"), "<!doctype html><title>Local HTTP shell</title>");
-    const binary = await buildServer();
+    const binary = serverBinary().path;
     for (const generation of ["prior", "fresh"]) {
       servers.push(await startServer({
         binary, distDir, dataDir: path.join(dir, generation),

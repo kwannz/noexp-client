@@ -6,7 +6,7 @@ import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { startServer } from "../bench/lib/server.mjs";
 import { chromiumExecutable, startTestChromium } from "./helpers/chromium.mjs";
-import { buildServer } from "./helpers/server.mjs";
+import { serverBinary } from "../scripts/lib/server-binary.mjs";
 
 test("[HTTP shell] two local ports keep independent browser sessions after login and logout", { timeout: 90_000 }, async (t) => {
   const chromium = chromiumExecutable();
@@ -19,7 +19,7 @@ test("[HTTP shell] two local ports keep independent browser sessions after login
     const distDir = path.join(dir, "dist");
     await mkdir(distDir);
     await writeFile(path.join(distDir, "index.html"), "<!doctype html><title>Browser session test</title>");
-    const binary = await buildServer();
+    const binary = serverBinary().path;
     for (const name of ["first", "second"]) {
       servers.push(await startServer({ binary, distDir, dataDir: path.join(dir, name) }));
     }

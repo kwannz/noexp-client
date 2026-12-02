@@ -20,6 +20,7 @@ import { BENCH_MODEL } from "../lib/gateway.mjs";
 import { newConversation, startGroup } from "../lib/group.mjs";
 import { killAllServers, startServer } from "../lib/server.mjs";
 import { APPROVE_ONCE, bindWorkspace, makeWorkspace, toolTurn } from "../lib/tools.mjs";
+import { serverBinary } from "../../scripts/lib/server-binary.mjs";
 
 const SLOW_PLUGIN_SCRIPT = `
 import readline from "node:readline";
@@ -550,7 +551,7 @@ export async function runTruthfulness(ctx) {
 // Standalone runner: `node bench/scenarios/truthfulness.mjs`
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
-  const binary = path.join(repo, "target", "debug", process.platform === "win32" ? "server.exe" : "server");
+  const binary = serverBinary({ build: false }).path;
   const distDir = path.join(repo, "dist");
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "noexp-bench-truth-"));
   const card = new Scorecard();

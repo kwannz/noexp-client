@@ -18,6 +18,7 @@ import { newConversation, startGroup } from "../lib/group.mjs";
 import { Scorecard, fmtMs } from "../lib/scorecard.mjs";
 import { killAllServers } from "../lib/server.mjs";
 import { bindWorkspace, makeWorkspace, palaceConfig } from "../lib/tools.mjs";
+import { serverBinary } from "../../scripts/lib/server-binary.mjs";
 
 export const L1_TARGET_MS = 150;
 
@@ -331,12 +332,14 @@ async function runStandalone() {
     else if (arg.startsWith("--samples=")) latencySamples = Math.max(1, Number(arg.slice(10)) || 10);
     else if (arg === "--strict") strict = true;
   }
-  const binary = path.join(repo, "target", profile, process.platform === "win32" ? "server.exe" : "server");
-  const distDir = path.join(repo, "dist");
-  if (!fs.existsSync(binary)) {
-    process.stderr.write(`Missing server binary at ${binary}. Run \`cargo build -p server --offline\` first.\n`);
+  let binary;
+  try {
+    binary = serverBinary({ build: false, profile }).path;
+  } catch (err) {
+    process.stderr.write(`${err.message}\n`);
     process.exit(2);
   }
+  const distDir = path.join(repo, "dist");
   if (!fs.existsSync(path.join(distDir, "index.html"))) {
     process.stderr.write(`Missing frontend dist at ${distDir}. Run \`pnpm build\` first.\n`);
     process.exit(2);

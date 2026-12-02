@@ -6,7 +6,7 @@ import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { startServer } from "../bench/lib/server.mjs";
-import { buildServer } from "./helpers/server.mjs";
+import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { bundleHarness } from "./helpers/ssr.mjs";
 
 test("[GOV-019] a skill saved through the skills store reaches the shared catalog and the tasks drawer without another fetch", async (t) => {
@@ -17,7 +17,7 @@ test("[GOV-019] a skill saved through the skills store reaches the shared catalo
   const distDir = path.join(dir, "dist");
   await mkdir(distDir);
   await writeFile(path.join(distDir, "index.html"), "<!doctype html><title>Local HTTP shell</title>");
-  const server = await startServer({ binary: await buildServer(), distDir, dataDir: path.join(dir, "app") });
+  const server = await startServer({ binary: serverBinary().path, distDir, dataDir: path.join(dir, "app") });
   const realFetch = globalThis.fetch;
   const hadWindow = "window" in globalThis;
   t.after(async () => {
