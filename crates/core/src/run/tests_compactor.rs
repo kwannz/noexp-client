@@ -124,6 +124,41 @@ async fn c02_window_estimation_flag_and_prompt_tokens_calibration() {
     }
 }
 
+/// GOV-045: the stored budget cannot see the compiled system prompt, so it reports the
+/// system layer as unmeasured (0); the run's live budget carries the tokens of the Layer 1
+/// protocol that was actually sent to the gateway.
+#[tokio::test]
+async fn gov045_system_prompt_tokens_come_from_the_compiled_prompt_only() {
+    let case = CompactionCase::start(Some(128_000), vec![Reply::Text("Measured.")]).await;
+    let stored_before = case.store.get_token_budget(&case.conversation).expect("stored budget before send");
+    assert_eq!(stored_before.system_protocol_tokens, 0, "store must not guess the system prompt");
+
+    let request = crate::tests::message_request(&case.conversation, "Measure the system prompt");
+    let (_, work) = case.runner.prepare_send_message(&request).expect("prepare");
+    let sink = Arc::new(RecordingSink::default());
+    case.runner.execute_run(work, sink.clone()).await.expect("run");
+    let sent = case.requests.await.expect("gateway requests");
+    let instructions = sent[0].body["instructions"].as_str().expect("sent system prompt");
+    let runtime_line = instructions.lines()
+        .find_map(|line| line.strip_prefix("<runtime_info>").and_then(|rest| rest.strip_suffix("</runtime_info>")))
+        .expect("runtime line in the sent prompt");
+    let mode = case.store.get_conversation(&case.conversation).expect("conversation").permission_mode;
+    let layer1 = crate::prompt::render_layer1_protocol(request.enable_thinking, mode, runtime_line);
+    assert!(instructions.starts_with(&layer1), "Layer 1 rebuilt from the sent runtime line is what was sent");
+
+    let done = sink.events().into_iter()
+        .find_map(|ev| if let RunEvent::Done(done) = ev { Some(done.budget) } else { None })
+        .expect("live budget");
+    assert_eq!(done.system_protocol_tokens, kernel::estimate_tokens(&layer1));
+    let raw = done.system_protocol_tokens + done.global_rules_tokens + done.skill_tokens
+        + done.summary_tokens + done.history_tokens + u32::try_from(done.rag_tokens).expect("rag fits");
+    assert_eq!(done.total_context_tokens, kernel::calibrated_tokens(raw, done.calibration_factor));
+
+    let stored_after = case.store.get_token_budget(&case.conversation).expect("stored budget after send");
+    assert_eq!(stored_after.system_protocol_tokens, 0, "store still reports the system layer as unmeasured");
+    assert_eq!(stored_after.history_tokens, done.history_tokens);
+}
+
 #[tokio::test]
 async fn single_message_exceeding_window_returns_explicit_invalid_input() {
     let CompactionCase { _directory: _dir, runner, conversation: conv_id, requests, .. } =

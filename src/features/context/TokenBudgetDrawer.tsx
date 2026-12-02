@@ -94,11 +94,19 @@ export function TokenBudgetDrawer({
   const total = budgetDisplay.totalTokens;
   const pct = budgetDisplay.utilizationPct;
 
-  const layers = [
+  const layers: Array<{
+    key: string;
+    label: string;
+    tokens: number;
+    color: string;
+    dot: string;
+    unmeasured?: boolean;
+  }> = [
     {
       key: "system",
       label: t("budget.layer.system"),
       tokens: budget?.systemProtocolTokens ?? 0,
+      unmeasured: budget !== null && !budgetDisplay.systemProtocolMeasured,
       color: "bg-accent-cool",
       dot: "bg-accent-cool",
     },
@@ -203,6 +211,11 @@ export function TokenBudgetDrawer({
                     })}
                   </span>
                 )}
+                {!budgetDisplay.systemProtocolMeasured && (
+                  <span className="basis-full text-[11px] text-ink-muted">
+                    {t("budget.totalExcludesSystem")}
+                  </span>
+                )}
               </div>
             ) : (
               <div className="mt-1 space-y-0.5">
@@ -247,7 +260,11 @@ export function TokenBudgetDrawer({
                   layer.color,
                   "h-full transition-[width] duration-panel ease-spring",
                 )}
-                title={`${layer.label}: ${formatTokens(layer.tokens)} tok`}
+                title={
+                  layer.unmeasured
+                    ? `${layer.label}: ${t("budget.layer.systemUnmeasured")}`
+                    : `${layer.label}: ${formatTokens(layer.tokens)} tok`
+                }
               />
             );
           })}
@@ -264,9 +281,15 @@ export function TokenBudgetDrawer({
                 <span className={cn("h-2 w-2 rounded-full", layer.dot)} />
                 {layer.label}
               </span>
-              <span className="font-mono tabular-nums text-ink-primary">
-                {formatTokens(layer.tokens)} tok
-              </span>
+              {layer.unmeasured ? (
+                <span className="text-[11px] text-ink-muted">
+                  {t("budget.layer.systemUnmeasured")}
+                </span>
+              ) : (
+                <span className="font-mono tabular-nums text-ink-primary">
+                  {formatTokens(layer.tokens)} tok
+                </span>
+              )}
             </div>
           ))}
 

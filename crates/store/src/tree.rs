@@ -12,10 +12,6 @@ use kernel::{
 use crate::sqlite::SqliteStore;
 use crate::DbResultExt;
 
-const DEFAULT_SYSTEM_PROTOCOL: &str = "You are noexp, a precise, helpful AI assistant. \
-Follow user instructions carefully, respect context constraints, keep responses clear and well-structured, \
-and use fenced code blocks with explicit language tags when outputting code or previewable artifacts.";
-
 impl SqliteStore {
     pub fn switch_branch(&self, conversation_id: &str, parent_id: &str, child_id: &str) -> AppResult<ConversationTreeView> {
         TreeEngine::new(self.clone()).switch_branch(conversation_id, parent_id, child_id)
@@ -234,6 +230,9 @@ impl TreeEngine {
         self.compute_budget_for(&conversation, &active_path)
     }
 
+    /// Budget from persisted state only. The system prompt is compiled by `core` per turn
+    /// (mode, runtime, workspace), so it cannot be known here: `system_protocol_tokens` is 0,
+    /// meaning "not measured", and the total excludes it. Run budgets carry the compiled figure.
     fn compute_budget_for(
         &self,
         conversation: &Conversation,
@@ -265,7 +264,6 @@ impl TreeEngine {
             .cloned()
             .collect();
 
-        let system_protocol_tokens = estimate_tokens(DEFAULT_SYSTEM_PROTOCOL);
         let global_rules_tokens = estimate_tokens(&config.global_user_rules);
         let skill_tokens = preset_prompt.as_deref().map_or(0, estimate_tokens);
         let mut summary_tokens = conversation
@@ -294,15 +292,14 @@ impl TreeEngine {
         history_tokens = history_tokens.saturating_sub(trim_saved_tokens);
         summary_tokens = summary_tokens.saturating_add(summary_segment_tokens);
 
-        let raw_total = system_protocol_tokens
-            .saturating_add(global_rules_tokens)
+        let raw_total = global_rules_tokens
             .saturating_add(skill_tokens)
             .saturating_add(summary_tokens)
             .saturating_add(history_tokens);
         let calibrated_total = calibrated_tokens(raw_total, calibration_factor);
         let utilization_pct = context_utilization_pct(calibrated_total, context_window);
         Ok(TokenBudget {
-            system_protocol_tokens,
+            system_protocol_tokens: 0,
             global_rules_tokens,
             skill_tokens,
             history_tokens,

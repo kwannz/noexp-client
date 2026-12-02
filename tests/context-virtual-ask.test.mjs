@@ -206,6 +206,41 @@ test("[C-01] context drawer never fabricates a 200k window when budget is unavai
   );
 });
 
+test("[GOV-045] stored budget shows the system protocol as unmeasured; a run budget shows its compiled tokens", async () => {
+  const { resolveBudgetWindowDisplay } = await loadTsModule(
+    "src/features/context/contextLogic.ts",
+    "contextLogicGov045.mjs",
+  );
+  const drawerMod = await loadTsModule(
+    "src/features/context/TokenBudgetDrawer.tsx",
+    "tokenBudgetDrawer-gov045.mjs",
+  );
+  const base = {
+    globalRulesTokens: 13, skillTokens: 53, historyTokens: 356, mutedSavedTokens: 0,
+    compactedSavedTokens: 0, activeCompactionsCount: 0, summaryTokens: 20, ragTokens: 0,
+    storedOutputsCount: 0, contextWindow: 128000, calibrationFactor: 1, windowIsEstimated: false,
+  };
+  const stored = { ...base, systemProtocolTokens: 0, totalContextTokens: 442, utilizationPct: 0.35 };
+  const compiled = { ...base, systemProtocolTokens: 1234, totalContextTokens: 1676, utilizationPct: 1.31 };
+  assert.equal(resolveBudgetWindowDisplay(stored).systemProtocolMeasured, false);
+  assert.equal(resolveBudgetWindowDisplay(compiled).systemProtocolMeasured, true);
+
+  const render = (budget) =>
+    renderToStaticMarkup(
+      React.createElement(drawerMod.TokenBudgetDrawer, {
+        open: true, onClose: () => {}, budget, rollingSummary: null, activePath: [],
+        onToggleMute: () => {}, onCompactHistory: async () => {},
+      }),
+    );
+  const storedHtml = render(stored);
+  assert.match(storedHtml, /Measured on next send/);
+  assert.match(storedHtml, /Excludes the system protocol until the next message is sent/);
+  assert.doesNotMatch(storedHtml, /System Protocol: 0 tok/);
+  const compiledHtml = render(compiled);
+  assert.match(compiledHtml, /System Protocol: 1\.2k tok|System Protocol: 1,234 tok/);
+  assert.doesNotMatch(compiledHtml, /Measured on next send|Excludes the system protocol/);
+});
+
 test("[C-05] context drawer summarizes per-level compaction savings and provides 1-click segment restore", async () => {
   const { summarizeCompactionSegments } = await loadTsModule(
     "src/features/context/contextLogic.ts",

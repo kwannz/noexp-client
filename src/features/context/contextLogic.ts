@@ -11,6 +11,12 @@ export interface BudgetWindowDisplay {
   utilizationPct: number | null;
   isEstimated: boolean;
   calibrationLabel: string | null;
+  /**
+   * False when the budget comes from stored state only: the system protocol is compiled
+   * per turn and only measured when a message is sent, so a 0 there means "not measured"
+   * and the total excludes it (GOV-045).
+   */
+  systemProtocolMeasured: boolean;
 }
 
 /**
@@ -25,6 +31,7 @@ export function resolveBudgetWindowDisplay(
     | "utilizationPct"
     | "windowIsEstimated"
     | "calibrationFactor"
+    | "systemProtocolTokens"
   > | null,
 ): BudgetWindowDisplay {
   if (!budget || !Number.isFinite(budget.contextWindow) || budget.contextWindow <= 0) {
@@ -35,6 +42,7 @@ export function resolveBudgetWindowDisplay(
       utilizationPct: null,
       isEstimated: false,
       calibrationLabel: null,
+      systemProtocolMeasured: (budget?.systemProtocolTokens ?? 0) > 0,
     };
   }
   const cal =
@@ -53,6 +61,7 @@ export function resolveBudgetWindowDisplay(
       : 0,
     isEstimated: Boolean(budget.windowIsEstimated),
     calibrationLabel: cal,
+    systemProtocolMeasured: budget.systemProtocolTokens > 0,
   };
 }
 

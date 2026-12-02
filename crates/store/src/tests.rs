@@ -323,7 +323,8 @@ fn mute_from_context_and_layered_token_budget() {
         .expect("m2");
 
     let before = tree.get_token_budget(&conv.id).expect("budget before mute");
-    assert!(before.system_protocol_tokens > 0);
+    // GOV-045: the system prompt is compiled by core; the store reports it as unmeasured.
+    assert_eq!(before.system_protocol_tokens, 0);
     assert!(before.global_rules_tokens > 0);
     assert!(before.skill_tokens > 0);
     assert!(before.summary_tokens > 0);
@@ -332,8 +333,7 @@ fn mute_from_context_and_layered_token_budget() {
     assert_eq!(before.context_window, 200_000);
     assert_eq!(
         before.total_context_tokens,
-        before.system_protocol_tokens
-            + before.global_rules_tokens
+        before.global_rules_tokens
             + before.skill_tokens
             + before.summary_tokens
             + before.history_tokens

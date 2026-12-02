@@ -68,13 +68,14 @@ fn token_budget_with_attachments_segments_and_calibration_is_stable() {
 
     let budget = tree.get_token_budget(&conv.id).expect("budget");
     let actual = serde_json::to_value(&budget).expect("json");
-    // Captured from the store's own budget computation before GOV-013 (commit 98a5c30).
+    // Captured from the store's own budget computation before GOV-013 (commit 98a5c30); GOV-045
+    // dropped the guessed system prompt (was 64), so the system layer is 0 and the total excludes it.
     let expected = serde_json::json!({
         "activeCompactionsCount": 2, "calibrationFactor": 1.37, "compactedSavedTokens": 38,
         "contextWindow": 200000, "globalRulesTokens": 13, "historyTokens": 356,
         "mutedSavedTokens": 87, "ragTokens": 0, "skillTokens": 53, "storedOutputsCount": 0,
-        "summaryTokens": 20, "systemProtocolTokens": 64, "totalContextTokens": 693,
-        "utilizationPct": 0.35, "windowIsEstimated": true
+        "summaryTokens": 20, "systemProtocolTokens": 0, "totalContextTokens": 606,
+        "utilizationPct": 0.3, "windowIsEstimated": true
     });
     assert_eq!(actual, expected);
 }

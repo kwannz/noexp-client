@@ -52,6 +52,7 @@ import {
   Tooltip,
 } from "@/ui/primitives";
 import { BackgroundTasksPill } from "@/features/workflows/BackgroundTasksPill";
+import { resolveBudgetWindowDisplay } from "@/features/context/contextLogic";
 import { useWorkflowStore, partitionBackgroundJobs } from "@/features/workflows/store";
 import {
   buildTopNavSystemMenuEntries,
@@ -246,8 +247,12 @@ export function TopNav({
     runningBackgroundTasks,
   });
 
+  const budgetTooltipKey = resolveBudgetWindowDisplay(budget)
+    .systemProtocolMeasured
+    ? "nav.contextTooltip"
+    : "nav.contextTooltipNoSystem";
   const budgetTooltip = budget
-    ? t("nav.contextTooltip", {
+    ? t(budgetTooltipKey, {
         used: formatTokens(budget.totalContextTokens),
         total: formatContextWindow(budget.contextWindow),
         pct: utilPct.toFixed(1),

@@ -308,37 +308,26 @@ impl RunEngine {
             reported_usage.prompt_tokens,
         );
         let mut budget = self.store.get_token_budget(&prepared.conversation_id)?;
-        // SQLite provides the final message counts. The running request owns the window
-        // reported by the gateway and its compiled prompt contributions.
-        if compiled.budget.context_window != budget.context_window
-            || compiled.budget.window_is_estimated != budget.window_is_estimated
-            || compiled.budget.system_protocol_tokens > budget.system_protocol_tokens
-            || compiled.budget.skill_tokens > budget.skill_tokens
-            || compiled.budget.summary_tokens > budget.summary_tokens
-            || compiled.budget.rag_tokens > budget.rag_tokens
-        {
-            budget.context_window = compiled.budget.context_window;
-            budget.window_is_estimated = compiled.budget.window_is_estimated;
-            budget.system_protocol_tokens =
-                budget.system_protocol_tokens.max(compiled.budget.system_protocol_tokens);
-            budget.skill_tokens = budget.skill_tokens.max(compiled.budget.skill_tokens);
-            budget.summary_tokens = budget.summary_tokens.max(compiled.budget.summary_tokens);
-            budget.rag_tokens = budget.rag_tokens.max(compiled.budget.rag_tokens);
-            let rag_u32 = match u32::try_from(budget.rag_tokens) {
-                Ok(v) => v,
-                Err(_) => u32::MAX,
-            };
-            let raw_total = budget
-                .system_protocol_tokens
-                .saturating_add(budget.global_rules_tokens)
-                .saturating_add(budget.skill_tokens)
-                .saturating_add(budget.summary_tokens)
-                .saturating_add(budget.history_tokens)
-                .saturating_add(rag_u32);
-            budget.total_context_tokens = kernel::calibrated_tokens(raw_total, budget.calibration_factor);
-            budget.utilization_pct =
-                kernel::context_utilization_pct(budget.total_context_tokens, budget.context_window);
-        }
+        // SQLite provides the final message counts but cannot see the compiled system prompt
+        // (it reports it as unmeasured). The running request owns the window reported by the
+        // gateway, the system prompt it actually sent, and its compiled layer contributions.
+        budget.context_window = compiled.budget.context_window;
+        budget.window_is_estimated = compiled.budget.window_is_estimated;
+        budget.system_protocol_tokens = compiled.budget.system_protocol_tokens;
+        budget.skill_tokens = budget.skill_tokens.max(compiled.budget.skill_tokens);
+        budget.summary_tokens = budget.summary_tokens.max(compiled.budget.summary_tokens);
+        budget.rag_tokens = budget.rag_tokens.max(compiled.budget.rag_tokens);
+        let rag_u32 = u32::try_from(budget.rag_tokens).unwrap_or(u32::MAX);
+        let raw_total = budget
+            .system_protocol_tokens
+            .saturating_add(budget.global_rules_tokens)
+            .saturating_add(budget.skill_tokens)
+            .saturating_add(budget.summary_tokens)
+            .saturating_add(budget.history_tokens)
+            .saturating_add(rag_u32);
+        budget.total_context_tokens = kernel::calibrated_tokens(raw_total, budget.calibration_factor);
+        budget.utilization_pct =
+            kernel::context_utilization_pct(budget.total_context_tokens, budget.context_window);
 
         trace.record(
             RunPhase::Completed,
