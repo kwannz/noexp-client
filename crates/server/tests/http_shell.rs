@@ -559,7 +559,6 @@ async fn http_shell_e2e_conversation_with_responses_peer_and_event_stream() {
                 "gatewayTransport": "http",
                 "apiKey": "sk-http-shell-e2e",
                 "globalUserRules": "Be concise.",
-                "balanceUsd": 0.0,
                 "defaultModel": kernel::DEFAULT_MODEL_ID,
                 "maxSelfHealRetries": 1
             }
@@ -584,6 +583,11 @@ async fn http_shell_e2e_conversation_with_responses_peer_and_event_stream() {
     assert_eq!(saved_cfg_json["apiKey"].as_str(), Some(""));
     assert_eq!(saved_cfg_json["hasApiKey"].as_bool(), Some(true));
     assert_eq!(saved_cfg_json["apiKeyHint"].as_str(), Some("sk-...-e2e"));
+    // ACCT-BAL-01: no stored balance travels with the configuration.
+    assert!(
+        saved_cfg_json.get("balanceUsd").is_none(),
+        "{saved_cfg_json}"
+    );
 
     // 4. Create conversation via POST /api/command.
     let create_conv_body = json!({
@@ -783,7 +787,6 @@ async fn http_shell_e2e_conversation_with_responses_peer_and_event_stream() {
                 "apiKey": "",
                 "hasApiKey": false,
                 "globalUserRules": "Be concise.",
-                "balanceUsd": 0.0,
                 "defaultModel": kernel::DEFAULT_MODEL_ID,
                 "maxSelfHealRetries": 1
             }

@@ -4,7 +4,6 @@ import type { UnlistenFn } from "@tauri-apps/api/event";
 import type {
   AskRequest,
   BrowserSpaceState,
-  GlobalConfig,
   RunAttemptResetPayload,
   RunDeltaPayload,
   RunDonePayload,
@@ -42,7 +41,6 @@ interface UseRunEventsParams {
   activeConvIdRef: MutableRefObject<string | null>;
   autoPreviewOwnerRef: MutableRefObject<string | null>;
   setTreeView: RunStreamCoordinatorOptions["setTreeView"];
-  setConfig: Dispatch<SetStateAction<GlobalConfig | null>>;
   setSplitTab: Dispatch<SetStateAction<SplitPaneTab>>;
   setSplitOpen: Dispatch<SetStateAction<boolean>>;
   setPendingApprovals: Dispatch<SetStateAction<AskRequest[]>>;
@@ -62,7 +60,6 @@ export function useRunEvents({
   activeConvIdRef,
   autoPreviewOwnerRef,
   setTreeView,
-  setConfig,
   setSplitTab,
   setSplitOpen,
   setPendingApprovals,
@@ -144,11 +141,6 @@ export function useRunEvents({
     const handleDoneEvent = (ev: RunDonePayload) => {
       const done = coordinatorRef?.handleDone(ev);
       if (!done?.applied) return;
-
-      if (typeof ev.balanceUsd === "number") {
-        const nextBal = ev.balanceUsd;
-        setConfig((c) => (c ? { ...c, balanceUsd: nextBal } : c));
-      }
 
       onGroundingWarningsRef.current?.(
         ev.messageId,
@@ -353,7 +345,6 @@ export function useRunEvents({
   }, [
     activeConvIdRef,
     autoPreviewOwnerRef,
-    setConfig,
     setPendingApprovals,
     setSpaces,
     setSplitOpen,

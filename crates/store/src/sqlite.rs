@@ -152,12 +152,11 @@ impl SqliteStore {
             conn.execute(
                 "INSERT INTO global_config (
                     id, gateway_base_url, api_key, global_user_rules,
-                    balance_usd, default_model, max_self_heal_retries,auxiliary_model,commit_model
-                ) VALUES (1, ?1, '', ?2, ?3, ?4, ?5,?4,?4)",
+                    default_model, max_self_heal_retries,auxiliary_model,commit_model
+                ) VALUES (1, ?1, '', ?2, ?3, ?4,?3,?3)",
                 params![
                     defaults.gateway_base_url,
                     defaults.global_user_rules,
-                    defaults.balance_usd,
                     defaults.default_model,
                     defaults.max_self_heal_retries,
                 ],
@@ -313,7 +312,7 @@ impl SqliteStore {
         let conn = self.lock_read_conn()?;
         conn.query_row(
             "SELECT NULL, global_user_rules,
-                    balance_usd, default_model, max_self_heal_retries,
+                    default_model, max_self_heal_retries,
                     default_permission_mode, command_allow_prefixes_json,
                     command_deny_prefixes_json, strict_grounding,
                     auxiliary_model, commit_model, default_reasoning_effort, commit_style,
@@ -321,19 +320,19 @@ impl SqliteStore {
              FROM global_config WHERE id = 1",
             [],
             |row| {
-                let perm_raw: String = row.get(5)?;
-                let allow_raw: String = row.get(6)?;
-                let deny_raw: String = row.get(7)?;
-                let strict_i: i64 = row.get(8)?;
+                let perm_raw: String = row.get(4)?;
+                let allow_raw: String = row.get(5)?;
+                let deny_raw: String = row.get(6)?;
+                let strict_i: i64 = row.get(7)?;
                 let auxiliary_model: Option<String> = row
-                    .get::<_, Option<String>>(9)?
+                    .get::<_, Option<String>>(8)?
                     .map(|s| s.trim().to_string())
                     .filter(|s| !s.is_empty());
                 let commit_model: Option<String> = row
-                    .get::<_, Option<String>>(10)?
+                    .get::<_, Option<String>>(9)?
                     .map(|s| s.trim().to_string())
                     .filter(|s| !s.is_empty());
-                let commit_style_raw: String = row.get(12)?;
+                let commit_style_raw: String = row.get(11)?;
                 let commit_style = {
                     let trimmed = commit_style_raw.trim();
                     if trimmed.is_empty() {
@@ -342,14 +341,14 @@ impl SqliteStore {
                         trimmed.to_string()
                     }
                 };
-                let needs_key: bool = row.get(15)?;
-                let transport: String = row.get(13)?;
+                let needs_key: bool = row.get(14)?;
+                let transport: String = row.get(12)?;
                 let gateway_transport = match transport.as_str() {
                     "websocket" => kernel::GatewayTransport::Websocket,
                     "http" => kernel::GatewayTransport::Http,
                     other => {
                         return Err(rusqlite::Error::FromSqlConversionFailure(
-                            13,
+                            12,
                             rusqlite::types::Type::Text,
                             format!("Unsupported saved gateway transport {other}").into(),
                         ))
@@ -359,7 +358,7 @@ impl SqliteStore {
                     // GW-01/ADR-016: the build fixes the gateway; the stored column is never trusted.
                     gateway_base_url: kernel::DEFAULT_GATEWAY_URL.to_string(),
                     gateway_transport,
-                    gateway_migration_notice: row.get(14)?,
+                    gateway_migration_notice: row.get(13)?,
                     api_key: if needs_key {
                         String::new()
                     } else {
@@ -373,9 +372,8 @@ impl SqliteStore {
                     },
                     keychain_degraded,
                     global_user_rules: row.get(1)?,
-                    balance_usd: row.get(2)?,
-                    default_model: row.get(3)?,
-                    max_self_heal_retries: row.get(4)?,
+                    default_model: row.get(2)?,
+                    max_self_heal_retries: row.get(3)?,
                     default_permission_mode: crate::workspace::parse_permission_mode(&perm_raw),
                     command_allow_prefixes: decode_or(
                         &allow_raw,
@@ -390,7 +388,7 @@ impl SqliteStore {
                     strict_grounding: strict_i != 0,
                     auxiliary_model,
                     commit_model,
-                    default_reasoning_effort: crate::conversations::read_reasoning_effort(row, 11)?,
+                    default_reasoning_effort: crate::conversations::read_reasoning_effort(row, 10)?,
                     commit_style,
                     gateway_gray: kernel::GATEWAY_IS_GRAY,
                 })
@@ -416,11 +414,6 @@ impl SqliteStore {
         .flatten()
         {
             self.require_offered_model(model)?;
-        }
-        if !config.balance_usd.is_finite() || config.balance_usd < 0.0 {
-            return Err(AppError::InvalidInput(
-                "balanceUsd must be a non-negative finite number".to_string(),
-            ));
         }
 
         // S-04: Never persist plaintext API keys in SQLite.
@@ -466,24 +459,22 @@ impl SqliteStore {
              SET gateway_base_url = ?1,
                  api_key = '',
                  global_user_rules = ?2,
-                 balance_usd = ?3,
-                 default_model = ?4,
-                 max_self_heal_retries = ?5,
-                 default_permission_mode = ?6,
-                 command_allow_prefixes_json = ?7,
-                 command_deny_prefixes_json = ?8,
-                 strict_grounding = ?9,
-                 auxiliary_model = ?10,
-                 commit_model = ?11,
-                 default_reasoning_effort = ?12,
-                 commit_style = ?13, gateway_transport = ?14,
-                 gateway_migration_notice = ?15 OR (gateway_key_needs_replacement AND NOT ?16),
-                 gateway_key_needs_replacement = gateway_key_needs_replacement AND NOT ?16
+                 default_model = ?3,
+                 max_self_heal_retries = ?4,
+                 default_permission_mode = ?5,
+                 command_allow_prefixes_json = ?6,
+                 command_deny_prefixes_json = ?7,
+                 strict_grounding = ?8,
+                 auxiliary_model = ?9,
+                 commit_model = ?10,
+                 default_reasoning_effort = ?11,
+                 commit_style = ?12, gateway_transport = ?13,
+                 gateway_migration_notice = ?14 OR (gateway_key_needs_replacement AND NOT ?15),
+                 gateway_key_needs_replacement = gateway_key_needs_replacement AND NOT ?15
              WHERE id = 1",
             params![
                 normalized_url,
                 config.global_user_rules,
-                config.balance_usd,
                 config.default_model.trim(),
                 config.max_self_heal_retries,
                 perm_str,

@@ -74,7 +74,6 @@ pub struct RunOutcome {
     pub reasoning_duration_ms: Option<u64>,
     pub cancelled: bool,
     pub usage: Option<TokenUsage>,
-    pub balance_usd: f64,
 }
 
 pub(crate) struct ActiveRunGuard {

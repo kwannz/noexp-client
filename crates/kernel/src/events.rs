@@ -52,7 +52,6 @@ pub struct RunDonePayload {
     pub conversation_id: String,
     pub message_id: String,
     pub usage: Option<TokenUsage>,
-    pub balance_usd: f64,
     pub budget: TokenBudget,
     #[ts(optional = nullable, type = "number | null")]
     pub reasoning_duration_ms: Option<u64>,

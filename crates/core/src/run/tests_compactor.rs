@@ -51,7 +51,7 @@ impl CompactionCase {
             .await
             .expect("local model gateway");
         let (directory, store, runner) =
-            setup_runner_with_gateway(listener.local_addr().expect("address"), 0, 0.0);
+            setup_runner_with_gateway(listener.local_addr().expect("address"), 0);
         let requests = tokio::spawn(async move {
             let (socket, request) = responses::read(&listener).await;
             assert_eq!(request.line, "GET /v1/models HTTP/1.1");

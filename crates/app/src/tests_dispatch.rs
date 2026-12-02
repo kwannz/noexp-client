@@ -38,8 +38,9 @@ fn unified_command_dispatch_covers_config_models_conversations_and_ssh() {
             .dispatch(Command::GetConfig, Arc::clone(&sink))
             .await
             .expect("get_config");
+        // ACCT-BAL-01: the configuration carries no stored balance.
+        assert!(cfg_val.get("balanceUsd").is_none(), "{cfg_val}");
         let mut cfg: GlobalConfig = serde_json::from_value(cfg_val).expect("parse GlobalConfig");
-        assert_eq!(cfg.balance_usd, 0.0);
 
         cfg.global_user_rules = "Be concise".to_string();
         cfg.api_key = "sk-secret-dispatch-9911".to_string();

@@ -39,7 +39,7 @@ fn wire_samples() -> Vec<(&'static str, Value)> {
             "run:done",
             with(
                 run_ids(),
-                json!({"usage": null, "balanceUsd": 0.0, "budget": budget, "reasoningDurationMs": null}),
+                json!({"usage": null, "budget": budget, "reasoningDurationMs": null}),
             ),
         ),
         (

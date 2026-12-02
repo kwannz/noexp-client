@@ -376,7 +376,6 @@ fn scheduler_timeout_cancels_orphan_run_and_desktop_forwarder_delivers_scheduler
                 total_tokens: Some(15),
                 cost_usd: Some(0.0),
             }),
-            balance_usd: 0.0,
             budget: TokenBudget {
                 system_protocol_tokens: 0,
                 global_rules_tokens: 0,

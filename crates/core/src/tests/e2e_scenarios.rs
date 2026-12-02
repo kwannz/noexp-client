@@ -68,7 +68,7 @@ async fn responses_recovery_multiturn_context_and_retry_survive_sqlite_reopen() 
         assert!(!retry_input.contains("Summarize that answer."));
     });
 
-    let (directory, store, runner) = super::setup_runner_with_gateway(address, 1, 0.0);
+    let (directory, store, runner) = super::setup_runner_with_gateway(address, 1);
     let chat = store
         .create_conversation(Some("New Chat".into()), None, None)
         .expect("create chat");
@@ -196,7 +196,7 @@ async fn ssh_approval_controls_real_loopback_write_and_stores_the_full_output() 
         .await
         .expect("loopback gateway");
     let (dir, store, mut runner) =
-        super::setup_runner_with_gateway(listener.local_addr().expect("address"), 0, 0.0);
+        super::setup_runner_with_gateway(listener.local_addr().expect("address"), 0);
     let sshd = local_sshd::LocalSshd::start(dir.path());
     let host = sshd.host();
     store
@@ -350,7 +350,7 @@ async fn payment_denial_ends_at_the_guard_before_the_unavailable_browser_driver(
         .await
         .expect("loopback address");
     let (_dir, store, runner) =
-        super::setup_runner_with_gateway(listener.local_addr().expect("address"), 0, 0.0);
+        super::setup_runner_with_gateway(listener.local_addr().expect("address"), 0);
     let chat = store
         .create_conversation(None, None, None)
         .expect("isolated conversation");
@@ -444,7 +444,7 @@ async fn dedicated_browser_navigation_and_local_ssh_feed_a_single_responses_run(
         .await
         .expect("loopback gateway");
     let (dir, store, mut runner) =
-        super::setup_runner_with_gateway(listener.local_addr().expect("bound address"), 0, 0.0);
+        super::setup_runner_with_gateway(listener.local_addr().expect("bound address"), 0);
     let sshd = local_sshd::LocalSshd::start(dir.path());
     let host = sshd.host();
     store

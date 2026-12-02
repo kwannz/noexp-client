@@ -330,7 +330,6 @@ test("[Card 3.6] sequence gap triggers replay and run:done flushes pending delta
       totalTokens: 59,
       costUsd: null,
     },
-    balanceUsd: 9.99,
     budget: {
       ...tree.budget,
       totalContextTokens: 59,

@@ -163,7 +163,6 @@ export function SettingsDrawer({
   }, [open, focusApiKeyNonce]);
 
   const updates = useDesktopUpdateEditor(open);
-  const liveBalanceUsd = config?.balanceUsd ?? draft?.balanceUsd ?? 0;
 
   const configChanged = isSettingsDraftDirty(draft, config);
   const isDirty = configChanged || !!updates?.edited;
@@ -198,7 +197,7 @@ export function SettingsDrawer({
     try {
       if (updates?.edited && !(await updates.updater.saveDraft())) return;
       if (saveSession.current !== session) return;
-      if ((configChanged || !updates?.edited) && !(await saveDraft({ ...draft, gatewayMigrationNotice: false, balanceUsd: liveBalanceUsd }))) return;
+      if ((configChanged || !updates?.edited) && !(await saveDraft({ ...draft, gatewayMigrationNotice: false }))) return;
       if (saveSession.current !== session) return;
       setConfirmDiscard(false);
       onClose();
@@ -211,10 +210,7 @@ export function SettingsDrawer({
     setTesting(true);
     setTestResult(null);
     try {
-      const res = await onTestConnection({
-        ...draft,
-        balanceUsd: liveBalanceUsd,
-      });
+      const res = await onTestConnection(draft);
       setTestResult(res);
     } finally {
       setTesting(false);
@@ -228,7 +224,7 @@ export function SettingsDrawer({
       (draft.apiKey !== config.apiKey ||
         draft.hasApiKey !== config.hasApiKey)
     ) {
-      const saved = await saveDraft({ ...draft, gatewayMigrationNotice: false, balanceUsd: liveBalanceUsd });
+      const saved = await saveDraft({ ...draft, gatewayMigrationNotice: false });
       if (saved) setConfirmDiscard(false);
       return;
     }

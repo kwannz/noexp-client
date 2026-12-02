@@ -66,7 +66,7 @@ fn config_reports_this_builds_gateway_even_when_the_row_came_from_the_other_buil
 #[test]
 fn gateway_gray_is_never_taken_from_client_input() {
     let parsed: kernel::GlobalConfig = serde_json::from_value(serde_json::json!({
-        "gatewayBaseUrl": DEFAULT_GATEWAY_URL, "globalUserRules": "", "balanceUsd": 0.0,
+        "gatewayBaseUrl": DEFAULT_GATEWAY_URL, "globalUserRules": "",
         "defaultModel": kernel::DEFAULT_MODEL_ID, "maxSelfHealRetries": 2,
         "gatewayGray": !GATEWAY_IS_GRAY,
     }))

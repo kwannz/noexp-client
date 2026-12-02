@@ -363,7 +363,6 @@ pub struct GlobalConfig {
     #[serde(default)]
     pub keychain_degraded: bool,
     pub global_user_rules: String,
-    pub balance_usd: f64,
     pub default_model: String,
     pub max_self_heal_retries: u32,
     #[serde(default)]
@@ -399,7 +398,6 @@ impl Default for GlobalConfig {
             api_key_hint: None,
             keychain_degraded: false,
             global_user_rules: String::new(),
-            balance_usd: 0.0,
             default_model: DEFAULT_MODEL_ID.to_string(),
             max_self_heal_retries: 2,
             default_permission_mode: PermissionMode::Collaborate,

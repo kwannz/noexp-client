@@ -20,7 +20,7 @@
 | PLAT-01 | CI-Platforms，分平台构建、安装、启动和适用流程 |
 | GOV-01 | INT-BASE-01、GOV-001 至 GOV-008，覆盖单一实现、来源、迁移范围及独立复核 |
 | DOC-01 | 五份工程文档（DOC-02 起）与 README 的范围、契约、验收、现状和历史索引对齐 |
-| ACCT-01 | ACCT-PLAN-01、ACCT-LIVE-01，NOEXP 账户登录、设备 Key、内测额度、余额与充值 |
+| ACCT-01 | ACCT-PLAN-01、ACCT-LIVE-01、[ACCT-BAL-01](#acct-bal-01)，NOEXP 账户登录、设备 Key、内测额度、余额与充值 |
 | GATE-01 | 完整静态检查、完整测试、非 quick strict 基准、双端真机与本地整合 |
 
 ### 历史主表的统计口径
@@ -412,6 +412,14 @@ BATCH-ORDER-01 之后，读工具（`workspace_read_file`、`workspace_glob`、`
 ### ACCT-BAL-01（ACCT-01 / GW-01）：`balance_usd` 恒为 0 且无真实来源
 
 `GlobalConfig.balance_usd` 为非可选 `f64`，默认 0.0，产品代码无任何网关余额来源写入，却随运行结束事件下发、并在设置保存时回写。界面当前未渲染，故无可见假值，但违反"每个数字都有真实来源"。处置随 ACCT-01：改为可选并只由 `/api/v1/client/account` 写入，或在接入前删除字段及其传递。
+
+结论：删除字段（台账允许的选项之一；用户 2026-12-02 决定其余开放问题按设计默认，设计取删除）。迁移 v044（`drop_balance_usd`，已登记[迁移版本预留](integration-progress.md#migration-reservations)）删除 `global_config.balance_usd` 列；`GlobalConfig`、`RunDonePayload`、`RunOutcome` 去掉该字段，存储层不再读写、不再校验它，运行结束与取消时不再为它读配置（取消路径因此少一次密钥读取）；前端删除 `run:done` 回写配置与设置保存、测试连接时带回的 `balanceUsd`，`useRunEvents` 不再需要 `setConfig`。绑定重新生成，无 `bigint`。降级到旧客户端的数据库读不回该列，版本仍为 0.1.0，按设计接受。界面在 ACCT-SUMMARY-01 接入账户接口之前不显示任何余额。
+
+先失败的测试：`crates/store/tests/terra_migration.rs` 的 `real_v19_database_migrates_drops_the_stored_balance_and_preserves_historical_model_usage_and_shared_secrets`（真实 v19 SQLite 文件写入 `balance_usd=14.5`，打开后 `get_config` 的 JSON 仍含 `"balanceUsd":14.5`）；`crates/server/tests/dual_shell_parity.rs` 在桌面与 HTTP 两种外壳里各跑一次回环 Responses 对端对话，桌面外壳的 `save_config` 结果含 `balanceUsd` 而失败。改写的测试：`crates/store/src/tests.rs`（新库无该列、配置 JSON 无该键）、`crates/app/src/tests_dispatch.rs`、`crates/server/tests/http_shell.rs`（配置结果无该键）、`crates/core/src/tests/streaming.rs` 与手动验收 `agentic.rs`（`run:done` JSON 无该键）、`crates/kernel/tests/run_event_names.rs`、`crates/app/tests/backend_regressions.rs`、`crates/store/tests/gray_gateway.rs`、`tests/streaming-raf-coalescing.test.mjs`（样例去掉该字段）。
+
+#### 2026-12-02 ACCT-BAL-01 结果
+
+`pnpm check` 18 项 0 错误；`pnpm test` 通过（前端 337/337，Rust 工作区与灰度一轮全部通过）。两项先失败的测试实现后通过：v19 库打开后 `PRAGMA table_info(global_config)` 无 `balance_usd`、`global_user_rules` 保留、配置 JSON 无 `balanceUsd`；双外壳对话的 `save_config` 结果与 `run:done` 在两种外壳里都不含 `balanceUsd`，两外壳结果一致。`node bench/run.mjs`：必过 54 过/0 失败/1 跳过（M14b，缺浏览器隔离环境），计分 37/1/4；唯一计分失败 T5（钥匙串诊断在降级文件被换成目录后报 STO-012 而不是 STO-013）在 main `677aa0e3` 上通过，本项未改密钥代码，推测由本分支此前 NC-CL-01 评审修正二的分槽文档引起（写入前先读降级文件，读目录即报 STO-012；未单独复现），留给 NC-CL-01 处理。test `bench/results/integration-2026-12-02/acct-bal-01-test.log`（本地证据，未入库） · bench `bench/results/integration-2026-12-02/acct-bal-01-bench.log`（本地证据，未入库）。未测：桌面与 Web 真机四态（本批由子代理执行，未读取应用已保存的网关凭据，未在真实应用里走设置保存与真实网关对话）。
 
 <a id="ws-ckpt-01"></a>
 
