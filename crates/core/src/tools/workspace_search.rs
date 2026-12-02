@@ -21,6 +21,7 @@ use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::context::stored_output::clip_chars;
 use crate::guard::grounding::normalize_rel_string;
 use crate::guard::workspace_files::WorkspaceDirectory;
 use crate::guard::workspace_sandbox::check_sensitive_path;
@@ -947,9 +948,9 @@ fn trim_matches_to_budget(
         let clipped = WorkspaceGrepMatch {
             path: item.path.clone(),
             line: item.line,
-            text: clip_inline_line(&item.text),
-            before: item.before.iter().map(|s| clip_inline_line(s)).collect(),
-            after: item.after.iter().map(|s| clip_inline_line(s)).collect(),
+            text: clip_chars(&item.text, MAX_INLINE_LINE_CHARS, "..."),
+            before: item.before.iter().map(|s| clip_chars(s, MAX_INLINE_LINE_CHARS, "...")).collect(),
+            after: item.after.iter().map(|s| clip_chars(s, MAX_INLINE_LINE_CHARS, "...")).collect(),
         };
         let approx_len = clipped.path.len()
             + clipped.text.len()
@@ -963,12 +964,4 @@ fn trim_matches_to_budget(
         used += approx_len;
     }
     out
-}
-
-fn clip_inline_line(line: &str) -> String {
-    if line.chars().count() <= MAX_INLINE_LINE_CHARS {
-        return line.to_string();
-    }
-    let prefix: String = line.chars().take(MAX_INLINE_LINE_CHARS).collect();
-    format!("{prefix}...")
 }

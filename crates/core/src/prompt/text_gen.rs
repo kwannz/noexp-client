@@ -12,7 +12,7 @@ use kernel::{
 };
 
 
-use crate::prompt::project_context::truncate_chars;
+use crate::context::stored_output::clip_chars;
 use crate::prompt::templates::{sanitize_single_line_metadata, wrap_untrusted_block};
 
 pub const MAX_COMMIT_STAT_CHARS: usize = 6_000;
@@ -223,8 +223,16 @@ pub fn build_commit_message_prompt(
         .replace("{{COMMIT_STYLE}}", style)
         .replace("{{CUSTOM_INSTRUCTIONS}}", &custom_clean);
 
-    let bounded_stat = truncate_chars(stat.trim(), MAX_COMMIT_STAT_CHARS);
-    let bounded_patch = truncate_chars(patch.trim(), MAX_COMMIT_PATCH_CHARS);
+    let bounded_stat = clip_chars(
+        stat.trim(),
+        MAX_COMMIT_STAT_CHARS,
+        &format!("\n...[truncated to {MAX_COMMIT_STAT_CHARS} chars]"),
+    );
+    let bounded_patch = clip_chars(
+        patch.trim(),
+        MAX_COMMIT_PATCH_CHARS,
+        &format!("\n...[truncated to {MAX_COMMIT_PATCH_CHARS} chars]"),
+    );
     let mut payload = String::new();
     if !bounded_stat.is_empty() {
         payload.push_str("## Diff Stat\n");
@@ -460,16 +468,13 @@ fn strip_inline_think_blocks(input: &str) -> String {
     out
 }
 
+/// Title budgets include the `...` marker; budgets of 3 or fewer chars cut without a marker.
 fn truncate_title_chars(text: &str, max_chars: usize) -> String {
-    let count = text.chars().count();
-    if count <= max_chars {
+    if text.chars().count() <= max_chars {
         return text.to_string();
     }
-    if max_chars <= 3 {
-        return text.chars().take(max_chars).collect();
-    }
-    let prefix: String = text.chars().take(max_chars - 3).collect();
-    format!("{prefix}...")
+    let marker = if max_chars <= 3 { "" } else { "..." };
+    clip_chars(text, max_chars - marker.len(), marker)
 }
 
 /// Formats conversation history for async title refinement (M8 / R14d):
@@ -675,6 +680,14 @@ pub fn decode_conversation_title_output(raw: &str) -> AppResult<ConversationTitl
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn truncate_title_chars_counts_marker_inside_budget() {
+        assert_eq!(truncate_title_chars("你好世界", 4), "你好世界");
+        assert_eq!(truncate_title_chars("你好世界项目", 5), "你好...");
+        assert_eq!(truncate_title_chars("你好世界", 3), "你好世");
+        assert_eq!(truncate_title_chars("你好世界", 0), "");
+    }
 
     #[test]
     fn extract_json_object_handles_fences_prose_and_escaped_braces() {

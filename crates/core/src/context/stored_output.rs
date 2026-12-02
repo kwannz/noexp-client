@@ -32,3 +32,47 @@ pub fn store_large_output(ref_id: &str, raw: &str, max_inline_chars: usize) -> (
 
     (summary, true)
 }
+
+/// Keeps the first `max_chars` Unicode scalars of `text` and appends `marker` when anything
+/// was cut; text within the budget is returned unchanged. Never splits a multi-byte char.
+pub(crate) fn clip_chars(text: &str, max_chars: usize, marker: &str) -> String {
+    match text.char_indices().nth(max_chars) {
+        None => text.to_string(),
+        Some((cut, _)) => format!("{}{marker}", &text[..cut]),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clip_chars;
+
+    #[test]
+    fn clip_chars_keeps_text_within_budget_unchanged() {
+        assert_eq!(clip_chars("你好世界", 4, "..."), "你好世界");
+        assert_eq!(clip_chars("", 0, "..."), "");
+        assert_eq!(
+            clip_chars("  padded  ", 10, "\n...[hook output truncated]"),
+            "  padded  "
+        );
+    }
+
+    #[test]
+    fn clip_chars_cuts_on_multibyte_boundaries_with_each_caller_marker() {
+        let text = "你好世界Rust项目测试";
+        assert_eq!(
+            clip_chars(text, 4, "\n...[truncated to 4 chars]"),
+            "你好世界\n...[truncated to 4 chars]"
+        );
+        assert_eq!(clip_chars("😀😁😂🤣", 3, "..."), "😀😁😂...");
+        assert_eq!(
+            clip_chars("é日本語", 2, "\n...[hook output truncated]"),
+            "é日\n...[hook output truncated]"
+        );
+        assert_eq!(
+            clip_chars("中文diff预览", 3, "\n...[diff preview truncated]"),
+            "中文d\n...[diff preview truncated]"
+        );
+        assert_eq!(clip_chars("标题过长", 2, ""), "标题");
+        assert_eq!(clip_chars("abc", 0, "..."), "...");
+    }
+}

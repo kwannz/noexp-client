@@ -16,7 +16,7 @@ pub use compiler::{
     enhance_prompt_via_gateway, CompiledMessage, CompiledPrompt, PromptCompileInput,
 };
 pub use project_context::{
-    build_project_context_block, build_project_context_block_with_limit, truncate_chars,
+    build_project_context_block, build_project_context_block_with_limit,
     DEFAULT_MAX_CONTEXT_CHANGED_FILES, DEFAULT_MAX_PROJECT_DOC_CHARS, PROJECT_CONTEXT_TAG,
 };
 pub use templates::{

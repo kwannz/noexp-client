@@ -11,6 +11,7 @@ use chrono::Utc;
 use tokio::sync::watch;
 use uuid::Uuid;
 
+use crate::context::stored_output::clip_chars;
 use crate::guard::grounding::normalize_rel_string;
 use crate::guard::rules::evaluate_user_rules;
 use crate::guard::user_rules::load_guard_policy_for_target;
@@ -34,6 +35,7 @@ pub use crate::run::hooks_config::{DEFAULT_HOOK_TIMEOUT_SECS, MAX_HOOK_TIMEOUT_S
 pub const HOOK_ACTIVE_ENV: &str = "NOEXP_HOOK_ACTIVE";
 pub const MAX_HOOKS_PER_EVENT: usize = 3;
 const MAX_HOOK_OUTPUT_CHARS: usize = 2_400;
+const HOOK_OUTPUT_TRUNCATED_MARKER: &str = "\n...[hook output truncated]";
 
 #[derive(Clone)]
 pub struct HookExecutionContext<'a> {
@@ -301,7 +303,7 @@ pub async fn run_post_edit_hooks(
                 "[post_edit] hooks configuration error [{}]: {err}",
                 err.code()
             );
-            let clipped = clip_chars(&notice, MAX_HOOK_OUTPUT_CHARS);
+            let clipped = clip_chars(&notice, MAX_HOOK_OUTPUT_CHARS, HOOK_OUTPUT_TRUNCATED_MARKER);
             return Some(wrap_untrusted_block(
                 "untrusted_tool_output",
                 "kind=\"hook\"",
@@ -364,7 +366,11 @@ pub async fn run_post_edit_hooks(
         return None;
     }
 
-    let joined = clip_chars(&sections.join("\n\n"), MAX_HOOK_OUTPUT_CHARS);
+    let joined = clip_chars(
+        &sections.join("\n\n"),
+        MAX_HOOK_OUTPUT_CHARS,
+        HOOK_OUTPUT_TRUNCATED_MARKER,
+    );
     Some(wrap_untrusted_block(
         "untrusted_tool_output",
         "kind=\"hook\"",
@@ -839,18 +845,14 @@ fn combine_hook_output(res: &TerminalExecResult) -> String {
     let stderr = res.stderr.trim();
     match (stdout.is_empty(), stderr.is_empty()) {
         (true, true) => String::new(),
-        (false, true) => clip_chars(stdout, MAX_HOOK_OUTPUT_CHARS),
-        (true, false) => clip_chars(stderr, MAX_HOOK_OUTPUT_CHARS),
-        (false, false) => clip_chars(&format!("{stdout}\n{stderr}"), MAX_HOOK_OUTPUT_CHARS),
+        (false, true) => clip_chars(stdout, MAX_HOOK_OUTPUT_CHARS, HOOK_OUTPUT_TRUNCATED_MARKER),
+        (true, false) => clip_chars(stderr, MAX_HOOK_OUTPUT_CHARS, HOOK_OUTPUT_TRUNCATED_MARKER),
+        (false, false) => clip_chars(
+            &format!("{stdout}\n{stderr}"),
+            MAX_HOOK_OUTPUT_CHARS,
+            HOOK_OUTPUT_TRUNCATED_MARKER,
+        ),
     }
-}
-
-fn clip_chars(text: &str, max_chars: usize) -> String {
-    if text.chars().count() <= max_chars {
-        return text.to_string();
-    }
-    let head: String = text.chars().take(max_chars).collect();
-    format!("{head}\n...[hook output truncated]")
 }
 
 fn redact_hook_command(cmd: &str) -> String {
@@ -874,7 +876,7 @@ fn redact_hook_command(cmd: &str) -> String {
             parts.push(tok.to_string());
         }
     }
-    clip_chars(&parts.join(" "), 160)
+    clip_chars(&parts.join(" "), 160, HOOK_OUTPUT_TRUNCATED_MARKER)
 }
 
 fn record_hook_trace(

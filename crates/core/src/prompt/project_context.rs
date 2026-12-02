@@ -9,6 +9,7 @@ use std::path::Path;
 
 use kernel::WorkspaceStatus;
 
+use crate::context::stored_output::clip_chars;
 use crate::guard::workspace_files::WorkspaceDirectory;
 use crate::prompt::templates::{sanitize_single_line_metadata, wrap_untrusted_block};
 
@@ -20,21 +21,6 @@ pub const DEFAULT_MAX_PROJECT_DOC_CHARS: usize = 6_000;
 pub const DEFAULT_MAX_CONTEXT_CHANGED_FILES: usize = 40;
 
 const PROJECT_INSTRUCTION_FILES: &[&str] = &["CLAUDE.md", "AGENTS.md", ".claude/CLAUDE.md"];
-
-/// UTF-8 scalar-safe character truncation (never panics on CJK or emoji boundaries).
-pub fn truncate_chars(text: &str, max_chars: usize) -> String {
-    let trimmed = text.trim();
-    if max_chars == 0 {
-        return String::new();
-    }
-    let mut iter = trimmed.chars();
-    let prefix: String = iter.by_ref().take(max_chars).collect();
-    if iter.next().is_some() {
-        format!("{prefix}\n...[truncated to {max_chars} chars]")
-    } else {
-        prefix
-    }
-}
 
 /// Builds a sandboxed, boundary-escaped `<untrusted_project_context>` prompt block for the
 /// bound workspace using the default per-document character limit (`6,000` chars).
@@ -134,7 +120,14 @@ pub fn build_project_context_block_with_limit(
                 continue;
             }
         };
-        let clipped = truncate_chars(&raw, max_doc_chars);
+        if max_doc_chars == 0 {
+            continue;
+        }
+        let clipped = clip_chars(
+            raw.trim(),
+            max_doc_chars,
+            &format!("\n...[truncated to {max_doc_chars} chars]"),
+        );
         if clipped.is_empty() {
             continue;
         }
@@ -154,18 +147,4 @@ pub fn build_project_context_block_with_limit(
         r#"layer="L4""#,
         &body,
     ))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn truncate_chars_handles_multibyte_cjk_safely() {
-        let text = "你好世界Rust项目测试";
-        assert_eq!(truncate_chars(text, 20), text);
-        let cut = truncate_chars(text, 4);
-        assert!(cut.starts_with("你好世界"));
-        assert!(cut.contains("truncated to 4 chars"));
-    }
 }

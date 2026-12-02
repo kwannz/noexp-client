@@ -17,6 +17,7 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use crate::context::stored_output::clip_chars;
 use crate::guard::workspace_files::WorkspaceTextFile;
 
 use crate::guard::grounding::{check_read_before_edit, RunGroundingLedger};
@@ -285,10 +286,6 @@ fn build_diff_summary(path: &str, original: &str, updated: &str) -> (usize, usiz
         preview.push('\n');
     }
 
-    if preview.chars().count() > MAX_DIFF_PREVIEW_CHARS {
-        let clipped: String = preview.chars().take(MAX_DIFF_PREVIEW_CHARS).collect();
-        preview = format!("{clipped}\n...[diff preview truncated]");
-    }
-
+    let preview = clip_chars(&preview, MAX_DIFF_PREVIEW_CHARS, "\n...[diff preview truncated]");
     (lines_added, lines_removed, preview)
 }
