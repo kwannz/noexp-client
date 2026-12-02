@@ -24,6 +24,7 @@ struct ConvUsageTotals {
     output_tokens: Option<u64>,
     last_root_context_tokens: Option<u64>,
     last_root_context_window: Option<u64>,
+    last_root_compaction_threshold: Option<u64>,
 }
 
 #[derive(Default)]
@@ -47,6 +48,9 @@ impl ConversationUsageTracker {
     /// Records gateway-reported usage for a finished model call and constructs the
     /// structured `RunUsagePayload` with zero estimation fallback. `context_request` is the last
     /// HTTP request's own usage when the call sent the conversation's context, `None` otherwise.
+    /// `compaction_threshold` is the size above which that context compacts on its own, kept with
+    /// the window so the meter marks the real trigger.
+    #[allow(clippy::too_many_arguments)]
     pub fn record_turn_usage(
         &self,
         prepared: &PreparedRun,
@@ -54,6 +58,7 @@ impl ConversationUsageTracker {
         reported: GatewayReportedUsage,
         context_request: Option<&GatewayReportedUsage>,
         context_window: Option<u64>,
+        compaction_threshold: Option<u64>,
     ) -> RunUsagePayload {
         let input_tokens = reported.prompt_tokens.map(u64::from);
         let output_tokens = reported.completion_tokens.map(u64::from);
@@ -61,6 +66,7 @@ impl ConversationUsageTracker {
         let (
             context_tokens,
             effective_window,
+            effective_threshold,
             conversation_input_tokens,
             conversation_output_tokens,
         ) = {
@@ -87,9 +93,11 @@ impl ConversationUsageTracker {
                 let context_tokens = request.context_tokens().map(u64::from);
                 entry.last_root_context_tokens = context_tokens;
                 entry.last_root_context_window = context_window;
+                entry.last_root_compaction_threshold = compaction_threshold;
                 (
                     context_tokens,
                     context_window,
+                    compaction_threshold,
                     entry.input_tokens,
                     entry.output_tokens,
                 )
@@ -97,6 +105,7 @@ impl ConversationUsageTracker {
                 (
                     entry.last_root_context_tokens,
                     entry.last_root_context_window,
+                    entry.last_root_compaction_threshold,
                     entry.input_tokens,
                     entry.output_tokens,
                 )
@@ -112,6 +121,7 @@ impl ConversationUsageTracker {
             output_tokens,
             context_tokens,
             context_window: effective_window,
+            compaction_threshold: effective_threshold,
             conversation_input_tokens,
             conversation_output_tokens,
             seq: None,
@@ -165,8 +175,14 @@ mod tests {
             cached_tokens: None,
             reasoning_tokens: None,
         };
-        let root_payload =
-            tracker.record_turn_usage(&root, 1, root_usage, Some(&root_usage), Some(128_000));
+        let root_payload = tracker.record_turn_usage(
+            &root,
+            1,
+            root_usage,
+            Some(&root_usage),
+            Some(128_000),
+            Some(108_800),
+        );
         assert_eq!(root_payload.context_tokens, Some(72_400));
         assert_eq!(root_payload.context_window, Some(128_000));
         assert_eq!(root_payload.conversation_input_tokens, Some(72_000));
@@ -185,12 +201,14 @@ mod tests {
             },
             None,
             Some(32_000),
+            Some(27_200),
         );
         assert_eq!(child_payload.input_tokens, Some(600));
         assert_eq!(child_payload.output_tokens, Some(150));
         // Root context occupancy & window MUST NOT be overwritten by the child sub-run!
         assert_eq!(child_payload.context_tokens, Some(72_400));
         assert_eq!(child_payload.context_window, Some(128_000));
+        assert_eq!(child_payload.compaction_threshold, Some(108_800));
         // Cumulative conversation totals include the child sub-run's real gateway tokens.
         assert_eq!(child_payload.conversation_input_tokens, Some(72_600));
         assert_eq!(child_payload.conversation_output_tokens, Some(550));

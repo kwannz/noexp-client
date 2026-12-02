@@ -52,8 +52,13 @@ export const usageCatalog = {
     zhTW: "累計輸出",
   },
   "usage.thresholdLegend": {
-    en: "Compaction thresholds",
-    zhCN: "压缩阈值",
-    zhTW: "壓縮閾值",
+    en: "Compacts automatically past",
+    zhCN: "超过此值自动压缩",
+    zhTW: "超過此值自動壓縮",
+  },
+  "usage.compactionOff": {
+    en: "Automatic compaction off",
+    zhCN: "自动压缩已关闭",
+    zhTW: "自動壓縮已關閉",
   },
 } satisfies Catalog;

@@ -230,79 +230,57 @@ test("[6.6 M17] keyboard shortcut matcher recognizes Cmd/Ctrl+Shift+\\ without c
   );
 });
 
-test("[6.5 R7] computeUsageMeterMetrics preserves null when gateway omits usage and marks 60%/80% thresholds", async () => {
+test("[6.5 R7][CTX-TRIG-01] computeUsageMeterMetrics preserves null when gateway omits usage and marks the run's real compaction threshold", async () => {
   const { computeUsageMeterMetrics } = await loadTsModule(
     "src/features/chat/usageMetrics.ts",
     "usageMetricsR7.mjs",
   );
+  const usage = (contextTokens, compactionThreshold, contextWindow = 1050000) => ({
+    runId: "r",
+    conversationId: "c1",
+    messageId: "m",
+    turn: 1,
+    inputTokens: contextTokens,
+    outputTokens: 500,
+    contextTokens,
+    contextWindow,
+    compactionThreshold,
+    conversationInputTokens: contextTokens,
+    conversationOutputTokens: 500,
+    seq: 1,
+  });
 
   const empty = computeUsageMeterMetrics(null);
   assert.equal(empty.ratioPct, null);
   assert.equal(empty.tone, "unknown");
   assert.equal(empty.fillPct, 0);
+  assert.equal(empty.compactionThresholdPct, null);
 
-  const nullGateway = computeUsageMeterMetrics({
-    runId: "r1",
-    conversationId: "c1",
-    messageId: "m1",
-    turn: 1,
-    inputTokens: null,
-    outputTokens: null,
-    contextTokens: null,
-    contextWindow: 128000,
-    conversationInputTokens: null,
-    conversationOutputTokens: null,
-    seq: 1,
-  });
+  const nullGateway = computeUsageMeterMetrics({ ...usage(null, 892500), inputTokens: null, conversationInputTokens: null });
   assert.equal(nullGateway.ratioPct, null);
   assert.equal(nullGateway.tone, "unknown");
   assert.equal(nullGateway.conversationInputTokens, null);
 
-  const normal = computeUsageMeterMetrics({
-    runId: "r2",
-    conversationId: "c1",
-    messageId: "m2",
-    turn: 1,
-    inputTokens: 40000,
-    outputTokens: 500,
-    contextTokens: 40000,
-    contextWindow: 100000,
-    conversationInputTokens: 40000,
-    conversationOutputTokens: 500,
-    seq: 2,
-  });
-  assert.equal(normal.ratioPct, 40);
-  assert.equal(normal.tone, "normal");
+  // Default reserve on the 1,050,000 window: compaction past 892,500 (85%). 84% and 61% / 81%
+  // (the old 60/80 marks) are all below it.
+  for (const tokens of [640500, 850500, 882000]) {
+    const below = computeUsageMeterMetrics(usage(tokens, 892500));
+    assert.equal(below.tone, "normal", `${tokens}`);
+    assert.equal(below.compactionThreshold, 892500);
+    assert.equal(below.compactionThresholdPct, 85);
+  }
+  const past = computeUsageMeterMetrics(usage(892501, 892500));
+  assert.equal(past.tone, "critical");
 
-  const warn = computeUsageMeterMetrics({
-    runId: "r3",
-    conversationId: "c1",
-    messageId: "m3",
-    turn: 2,
-    inputTokens: 65000,
-    outputTokens: 500,
-    contextTokens: 65000,
-    contextWindow: 100000,
-    conversationInputTokens: 105000,
-    conversationOutputTokens: 1000,
-    seq: 3,
-  });
-  assert.equal(warn.ratioPct, 65);
-  assert.equal(warn.tone, "warn");
+  // A per-model reserve moves the mark with it.
+  const override = computeUsageMeterMetrics(usage(40000, 30000));
+  assert.equal(override.tone, "critical");
+  assert.equal(Math.round(override.compactionThresholdPct * 100) / 100, 2.86);
 
-  const critical = computeUsageMeterMetrics({
-    runId: "r4",
-    conversationId: "c1",
-    messageId: "m4",
-    turn: 3,
-    inputTokens: 85000,
-    outputTokens: 500,
-    contextTokens: 85000,
-    contextWindow: 100000,
-    conversationInputTokens: 190000,
-    conversationOutputTokens: 1500,
-    seq: 4,
-  });
-  assert.equal(critical.ratioPct, 85);
-  assert.equal(critical.tone, "critical");
+  // Automatic compaction off: no mark and nothing to warn about.
+  const off = computeUsageMeterMetrics(usage(1000000, null));
+  assert.equal(off.ratioPct, 95.2);
+  assert.equal(off.compactionThreshold, null);
+  assert.equal(off.compactionThresholdPct, null);
+  assert.equal(off.tone, "normal");
 });

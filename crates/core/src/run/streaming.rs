@@ -291,12 +291,18 @@ impl RunEngine {
                         );
                     }
                     if !output.cancelled {
+                        let window = gateway_window.filter(|window| *window > 0);
+                        let compaction_threshold =
+                            window.filter(|_| config.compaction.enabled).map(|window| {
+                                u64::from(config.compaction.threshold(&prepared.model_id, window))
+                            });
                         let usage_payload = self.usage_tracker.record_turn_usage(
                             prepared,
                             turn,
                             output.reported_usage,
                             prepared.context_epoch.and(output.request_usages.last()),
-                            gateway_window.filter(|window| *window > 0).map(u64::from),
+                            window.map(u64::from),
+                            compaction_threshold,
                         );
                         sink.emit(RunEvent::UsageUpdate(usage_payload));
                         self.record_context_request_usage(prepared, &output, sink);

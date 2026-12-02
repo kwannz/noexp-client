@@ -136,6 +136,12 @@ pub struct RunUsagePayload {
     pub context_tokens: Option<u64>,
     #[ts(optional = nullable, type = "number | null")]
     pub context_window: Option<u64>,
+    /// The context size above which this conversation's model compacts on its own
+    /// (`CompactionSettings::threshold`); `None` when the window is unknown or automatic
+    /// compaction is off.
+    #[serde(default)]
+    #[ts(optional = nullable, type = "number | null")]
+    pub compaction_threshold: Option<u64>,
     #[ts(optional = nullable, type = "number | null")]
     pub conversation_input_tokens: Option<u64>,
     #[ts(optional = nullable, type = "number | null")]

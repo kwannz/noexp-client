@@ -777,7 +777,8 @@ impl RunEngine {
 
     /// One last request without tools that asks the sub-agent to report what it found, after a
     /// limit stopped it. `pending` calls get the notice as their output first. A failed request
-    /// leaves the content gathered so far; the outcome still reports it.
+    /// leaves the content gathered so far plus a statement that the report failed (`CTX-018`),
+    /// also shown to the user as a phase and logged.
     #[allow(clippy::too_many_arguments)]
     async fn wrap_up_sub_run(
         &self,
@@ -824,11 +825,33 @@ impl RunEngine {
                     total_content.push_str(&final_out.content);
                 }
             }
-            Err((err, _, _)) => tracing::warn!(
-                run_id = %prepared.run_id,
-                error = %err,
-                "Sub-run wrap-up request failed; reporting the content gathered so far"
-            ),
+            Err((err, _, _)) => {
+                // Never a silently weaker result: the parent's model reads the statement in the
+                // outcome, the user sees it as a phase in the parent's view, and it is logged.
+                let notice = format!(
+                    "The sub-agent's final report failed ({err}); only the content it produced before stopping is returned."
+                );
+                tracing::warn!(
+                    code = "CTX-018",
+                    run_id = %prepared.run_id,
+                    error = %err,
+                    "Sub-run wrap-up request failed; reporting the content gathered so far"
+                );
+                trace.record(
+                    RunPhase::Completed,
+                    turn,
+                    0,
+                    0,
+                    "sub_run_wrap_up_failed",
+                    Some("CTX-018"),
+                    notice.clone(),
+                );
+                emit_phase(sink, prepared, RunPhase::Streaming, Some(notice.clone()));
+                if !total_content.is_empty() {
+                    total_content.push('\n');
+                }
+                total_content.push_str(&format!("[{notice}]"));
+            }
         }
     }
 }

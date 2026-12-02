@@ -42,6 +42,21 @@ impl RecordingSink {
             .filter(|event| matches!(event, RunEvent::Phase(p) if p.detail.as_deref() == Some(COMPACTING_STATUS_DETAIL)))
             .count()
     }
+
+    /// `(context_window, compaction_threshold)` of every usage update, the meter's two marks.
+    fn usage_limits(&self) -> Vec<(Option<u64>, Option<u64>)> {
+        self.0
+            .lock()
+            .expect("events")
+            .iter()
+            .filter_map(|event| match event {
+                RunEvent::UsageUpdate(usage) => {
+                    Some((usage.context_window, usage.compaction_threshold))
+                }
+                _ => None,
+            })
+            .collect()
+    }
 }
 
 /// A completed response with `output` and the gateway's usage, whose total is `total` tokens.
@@ -175,6 +190,15 @@ async fn a_tool_batch_past_the_threshold_compacts_before_the_next_request() {
         1
     );
     assert_eq!(sink.compacting_phases(), 1);
+    // The usage meter marks the threshold the run actually compacts at, not a fixed percentage.
+    let limits = sink.usage_limits();
+    assert!(!limits.is_empty());
+    assert!(
+        limits
+            .iter()
+            .all(|limit| *limit == (Some(u64::from(WINDOW)), Some(30_000))),
+        "{limits:?}"
+    );
 }
 
 /// With automatic compaction off the same tool loop never compacts (pi `enabled: false`).
@@ -200,11 +224,21 @@ async fn with_automatic_compaction_off_the_tool_loop_does_not_compact() {
     let mut request = message_request(&conversation, "Look it up.");
     request.parent_id = Some(parent);
     let (_, prepared) = runner.prepare_send_message(&request).expect("prepare");
+    let sink = Arc::new(RecordingSink::default());
     let outcome = runner
-        .execute_run(prepared, Arc::new(RecordingSink::default()))
+        .execute_run(prepared, sink.clone())
         .await
         .expect("run");
     assert_eq!(outcome.content, "Done without compaction.");
+    // The window is known but nothing compacts on its own, so the meter has no threshold to mark.
+    let limits = sink.usage_limits();
+    assert!(!limits.is_empty());
+    assert!(
+        limits
+            .iter()
+            .all(|limit| *limit == (Some(u64::from(WINDOW)), None)),
+        "{limits:?}"
+    );
     peer.await.expect("gateway served every request");
     let requests = requests.lock().expect("requests").clone();
     assert_eq!(requests.len(), 2);
@@ -309,6 +343,45 @@ async fn a_sub_run_past_the_threshold_after_its_tools_wraps_up_without_tools() {
     assert!(input_text(&requests[1]).contains("stops calling tools"));
     assert!(sink.0.lock().expect("events").iter().any(
         |event| matches!(event, RunEvent::Phase(p) if p.detail.as_deref().is_some_and(|d| d.contains("stops calling tools")))
+    ));
+}
+
+/// AGENTS.md (no silent downgrade): when the no-tools report request fails after the threshold
+/// stop, the parent gets what was gathered plus a statement that the final report failed, and
+/// the parent's view gets the same notice as a phase.
+#[tokio::test]
+async fn a_failed_wrap_up_report_is_stated_to_the_parent_and_the_user() {
+    let failed = json!({"type":"response.failed","response":{"id":"resp_report","status":"failed",
+        "error":{"code":"invalid_request_error","message":"wrap-up request rejected"}}});
+    let (_dir, store, runner, requests, peer) = gateway(
+        &[kernel::DEFAULT_MODEL_ID],
+        vec![
+            with_usage("resp_sub_tools", call("call_sub", "no_such_tool"), 40_000),
+            format!("data: {failed}\n\n"),
+        ],
+    )
+    .await;
+    compact_above(&store, kernel::DEFAULT_MODEL_ID, 30_000, 2_000);
+    let conversation = store
+        .create_conversation(Some("Sub".into()), None, None)
+        .expect("conversation")
+        .id;
+    let (_cancel, spec) = sub_run_spec(&conversation, "Look into the build.".into());
+    let sink = Arc::new(RecordingSink::default());
+    let outcome = runner
+        .execute_sub_run(spec, sink.clone())
+        .await
+        .expect("sub-run still returns what it gathered");
+    peer.await.expect("gateway served every request");
+    assert_eq!(requests.lock().expect("requests").len(), 2);
+    assert!(
+        outcome.content.contains("final report failed")
+            && outcome.content.contains("wrap-up request rejected"),
+        "the parent is told the report failed: {:?}",
+        outcome.content
+    );
+    assert!(sink.0.lock().expect("events").iter().any(
+        |event| matches!(event, RunEvent::Phase(p) if p.detail.as_deref().is_some_and(|d| d.contains("final report failed")))
     ));
 }
 

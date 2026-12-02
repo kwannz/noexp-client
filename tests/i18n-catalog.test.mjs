@@ -30,7 +30,8 @@ test.after(async () => {
 // budget.compactionLevel.segment_summary to budget.compactionLevel.summary.
 // CTX-ACCT-01 replaced budget.calibration with budget.totalReported and budget.totalEstimated and
 // added chat.cachedTokens and chat.reasoningTokens.
-// CTX-TRIG-01 added the settings.compaction* keys of the automatic compaction settings.
+// CTX-TRIG-01 added the settings.compaction* keys of the automatic compaction settings, reworded
+// usage.thresholdLegend (the meter now shows the run's real threshold) and added usage.compactionOff.
 test("[HOTSPOT-I18N-01] the split catalog keeps every key and every text the translator produced before the split", async () => {
   const snapshot = JSON.parse(
     await readFile(path.resolve("tests/data/i18n-catalog-snapshot.json"), "utf8"),
