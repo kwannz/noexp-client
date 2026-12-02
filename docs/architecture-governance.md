@@ -120,6 +120,16 @@ SIDE-01 的旧分叉入口复制祖先链和整份滚动摘要后跳转主聊天
 
 2026-12-02 用户决定：“Yes, all 7 models”。本决定取代集成线程中“`gpt-6.1-terra` 为唯一模型”的锁定。可选模型是最近一次成功同步的 `GET /v1/models` 中的对话模型。目录没有能力字段（每项 `type` 都是 `model`），故 `net::catalog::is_chat_model` 按 id 排除 `gpt-image*` 图像模型（它们走产品未实现的 `/v1/images/*`），其余条目即为对话模型；产品代码中没有静态模型列表。同步成功后由 `AppContext::sync_model_directory` 把对话模型写入 SQLite `model_directory` 表（迁移 v030）；`store::model_directory::require_offered` 是唯一校验，保存设置、新建或修改会话模型、定时任务、重试与 Prompt Fanout 都经它。从未同步时只接受 `kernel::DEFAULT_MODEL_ID`（`MDL-001`，提示去设置测试连接或同步模型）；已同步但不在目录中报 `MDL-002`；两者都不保存。同步失败保留上一次成功的目录。上下文窗口与推理档位（low/medium/high/xhigh/max）按 https://ai.noexp.net/docs/ 对 GPT-6 文本模型统一公布，规则并列于 `kernel::published_context_window` 与 `kernel::published_reasoning_efforts`。Responses 请求的 `model` 为会话自己的模型；辅助生成任务仍固定默认模型（术语表第 31 条）。目录不提供价格，界面显示“未提供价格”。NOEXP 唯一网关限制不变。
 
+<a id="adr-013"></a>
+### ADR-013 第一波功能开发的四项默认
+
+2026-12-02 维护者确认（“同意这四个默认，继续”）：
+
+1. 对话草稿只持久化文字；附件、浏览器开关与推理强度仍只保存在内存中，整页刷新后不恢复。
+2. 对话有正在写文件的运行时，回滚、单文件撤销与提交直接拒绝并说明原因，不排队。
+3. SSH 端口转发不在应用重启后自动恢复，界面明确告知需要重新建立。
+4. M10 团队协作不引入账号或组织层级，成员身份来自 M9 配对的设备。
+
 ## 优化任务池
 
 | 编号 | 证据与问题 | 完整迁移范围及验证要求 | 状态 |
