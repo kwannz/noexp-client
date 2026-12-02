@@ -4,7 +4,7 @@ import type {
   ErrorClass,
   RunEvent,
 } from "@/core/bindings";
-import { logError } from "@/core/log";
+import { logError, logWarn } from "@/core/log";
 import type { CommandOptions } from "@/core/transport/types";
 import { commandBody } from "@/core/transport/keepalive";
 
@@ -17,6 +17,17 @@ export type HarnessEventPayload<K extends HarnessEventName> = Extract<
 export type TransportResyncReason =
   | { kind: "lagged"; skipped: number }
   | { kind: "reconnected"; attempt: number };
+
+/** Set by `vite build` (see `vite.config.ts`); absent under the dev server and in Node bundles. */
+declare const __NOEXP_BUILD__: string | null | undefined;
+const PAGE_BUILD: string | null =
+  typeof __NOEXP_BUILD__ === "string" ? __NOEXP_BUILD__ : null;
+
+/** The server now serves a different bundle than the one running in this page. */
+export interface StaleBuild {
+  pageBuild: string;
+  serverBuild: string;
+}
 
 export class HttpShellAppError extends Error implements AppErrorPayload {
   readonly code: string;
@@ -50,6 +61,8 @@ export interface HttpShellClientOptions {
   onTransportResync?: (reason: TransportResyncReason) => void;
   /** When false, skip publishing to module-level global listeners (useful for isolated unit tests). */
   useGlobalBus?: boolean;
+  /** The build of the bundle running in this page; defaults to the one `vite build` compiled in. */
+  pageBuild?: string | null;
 }
 
 export interface EventReplayBatchResponse {
@@ -89,6 +102,21 @@ export function subscribeTransportResync(
   globalResyncListeners.add(handler);
   return () => {
     globalResyncListeners.delete(handler);
+  };
+}
+
+let staleBuild: StaleBuild | null = null;
+const staleBuildListeners = new Set<() => void>();
+
+/** The build mismatch found on an event-stream connect, or null while the page is current. */
+export function getStaleBuild(): StaleBuild | null {
+  return staleBuild;
+}
+
+export function subscribeStaleBuild(handler: () => void): () => void {
+  staleBuildListeners.add(handler);
+  return () => {
+    staleBuildListeners.delete(handler);
   };
 }
 
@@ -274,6 +302,7 @@ export function createHttpShellClient(
   const baseUrl = (options.baseUrl ?? "").replace(/\/+$/, "");
   const fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
   const useGlobalBus = options.useGlobalBus ?? options.fetchImpl === undefined;
+  const pageBuild = options.pageBuild === undefined ? PAGE_BUILD : options.pageBuild;
 
   let csrfToken: string | null = null;
   let pendingSession: Promise<string> | null = null;
@@ -292,6 +321,8 @@ export function createHttpShellClient(
   let hasConnectedOnce = false;
   let reconnectAttempt = 0;
   let lastEventId: number | null = null;
+  let stoppedAsStale = false;
+  let warnedUnknownServerBuild = false;
   const lastSeqByRun = new Map<string, number>();
   const replayInFlightByRun = new Set<string>();
 
@@ -304,6 +335,31 @@ export function createHttpShellClient(
         cb(reason);
       }
     }
+  };
+
+  /**
+   * Compares the server's build with this page's on every stream connect. A mismatch means the
+   * server was upgraded under an open page: its responses may no longer match this bundle, so the
+   * stream stops and the page asks to be reloaded instead of rendering data it cannot read.
+   */
+  const pageIsStale = (resp: Response): boolean => {
+    if (pageBuild === null) return false;
+    const serverBuild = resp.headers.get("x-noexp-build");
+    if (serverBuild === null) {
+      if (!warnedUnknownServerBuild) {
+        warnedUnknownServerBuild = true;
+        logWarn("transport", "server_build_unknown", "The server reports no build identity; a stale page cannot be detected");
+      }
+      return false;
+    }
+    if (serverBuild === pageBuild) return false;
+    stoppedAsStale = true;
+    logError("transport", "stale_page_build", `Page build ${pageBuild} differs from server build ${serverBuild}`);
+    if (useGlobalBus && staleBuild === null) {
+      staleBuild = { pageBuild, serverBuild };
+      for (const cb of staleBuildListeners) cb();
+    }
+    return true;
   };
 
   const totalListeners = (): number => {
@@ -565,7 +621,7 @@ export function createHttpShellClient(
   };
 
   const startEventLoop = () => {
-    if (streamRunning) return;
+    if (streamRunning || stoppedAsStale) return;
     streamRunning = true;
 
     const run = async () => {
@@ -599,6 +655,11 @@ export function createHttpShellClient(
               resp,
               `Event stream failed with HTTP ${resp.status}`,
             );
+          }
+
+          if (pageIsStale(resp)) {
+            controller.abort();
+            break;
           }
 
           if (hasConnectedOnce) {

@@ -25,6 +25,8 @@ export const zhCN: Dictionary = {
   "update.loading": "正在读取更新配置…",
   "update.checking": "正在检查…",
   "update.current": "已是最新版本。",
+  "staleBuild.message": "noexp 已更新，请重新加载后继续。",
+  "staleBuild.reload": "重新加载",
   "app.title": "noexp",
   "home.question": "有什么可以帮你的？",
   "home.localWorkspace": "本地工作区",
