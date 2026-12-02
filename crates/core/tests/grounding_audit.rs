@@ -4,7 +4,7 @@
 //! 1. Layer 0 (`guard::grounding`): `RunGroundingLedger` + `check_read_before_edit` (blocks
 //!    unread existing files with `GRD-040`, permits brand-new files, permits after read with
 //!    canonical path normalization, blocks path escapes `GRD-030` & sensitive files `GRD-031`).
-//! 2. Layer 2 (`run::grounding_gate`): `audit_completion_claims` & `strict_grounding` follow-up
+//! 2. Layer 2 (`run::grounding_gate`): `audit_completion_claims_with_mode` & `strict_grounding` follow-up
 //!    prompt across ZH/EN test/build/file-edit claims, non-zero command failures, verified
 //!    receipts, and honest/negated replies (zero false positives).
 //! 3. Layer 1 (`prompt::project_context`): `build_project_context_block` (`CLAUDE.md`/`AGENTS.md`
@@ -21,9 +21,7 @@ use core::guard::{check_read_before_edit, RunGroundingLedger};
 use core::prompt::{
     build_project_context_block, build_project_context_block_with_limit, PROJECT_CONTEXT_TAG,
 };
-use core::run::{
-    audit_completion_claims, audit_completion_claims_with_mode, GroundingClaimKind,
-};
+use core::run::{audit_completion_claims_with_mode, GroundingClaimKind};
 use kernel::WorkspaceStatus;
 use tempfile::tempdir;
 
@@ -109,7 +107,7 @@ fn completion_gate_catches_ungrounded_test_build_and_file_claims_in_zh_and_en() 
 
     // 2. Empty ledger: EN ungrounded claims caught; non-strict has no follow-up prompt
     let en_reply = "I modified `crates/core/src/lib.rs`. Build succeeded and all tests passed.";
-    let en_audit = audit_completion_claims(en_reply, &ledger);
+    let en_audit = audit_completion_claims_with_mode(en_reply, &ledger, false);
     assert!(!en_audit.passed);
     assert_eq!(en_audit.claims.len(), 3);
     assert!(en_audit.strict_follow_up_prompt.is_none());
@@ -120,12 +118,12 @@ fn completion_gate_catches_ungrounded_test_build_and_file_claims_in_zh_and_en() 
     ledger.record_command_result(r#"echo "pnpm build""#, 0, "pnpm build");
     assert!(!ledger.has_verified_test_run());
     assert!(!ledger.has_verified_build_or_check());
-    assert!(!audit_completion_claims("All tests passed.", &ledger).passed);
-    assert!(!audit_completion_claims("Build succeeded.", &ledger).passed);
+    assert!(!audit_completion_claims_with_mode("All tests passed.", &ledger, false).passed);
+    assert!(!audit_completion_claims_with_mode("Build succeeded.", &ledger, false).passed);
 
     // 4. Failing test receipt (non-zero exit) must NOT satisfy test-pass claim
     ledger.record_command_result("cargo test -p core", 101, "1 test failed");
-    let fail_audit = audit_completion_claims("cargo test passed with 0 failed.", &ledger);
+    let fail_audit = audit_completion_claims_with_mode("cargo test passed with 0 failed.", &ledger, false);
     assert!(!fail_audit.passed);
     assert!(fail_audit.grounding_warnings[0].contains("non-zero exit code"));
 
@@ -155,14 +153,14 @@ fn completion_gate_handles_english_multi_sentence_isolation_accurately() {
 
     // Clause 1 negation must NOT hide an ungrounded edit claim in Clause 2
     let leak_reply = "I did not edit `src/a.ts`. I modified `src/b.ts`.";
-    let leak_audit = audit_completion_claims(leak_reply, &ledger);
+    let leak_audit = audit_completion_claims_with_mode(leak_reply, &ledger, false);
     assert!(!leak_audit.passed, "ungrounded src/b.ts in clause 2 must be caught");
     assert_eq!(leak_audit.claims.len(), 1);
     assert_eq!(leak_audit.claims[0].excerpt, "src/b.ts");
 
     // Clause 1 edit verb must NOT falsely implicate an unchanged file mentioned in Clause 2
     let safe_reply = "I modified `src/a.ts`. Note that `src/b.ts` is unchanged.";
-    let safe_audit = audit_completion_claims(safe_reply, &ledger);
+    let safe_audit = audit_completion_claims_with_mode(safe_reply, &ledger, false);
     assert!(
         safe_audit.passed,
         "unchanged src/b.ts in clause 2 must not trigger a false positive: {:?}",
@@ -175,7 +173,7 @@ fn completion_gate_avoids_false_positives_on_honest_negated_replies() {
     let empty_ledger = RunGroundingLedger::new();
 
     let honest_zh = "我尚未运行测试，也未构建项目；目前计划修改 `src/main.rs`，但尚未修改 `src/main.rs`。";
-    let res_zh = audit_completion_claims(honest_zh, &empty_ledger);
+    let res_zh = audit_completion_claims_with_mode(honest_zh, &empty_ledger, false);
     assert!(
         res_zh.passed,
         "honest ZH reply must not trigger false positives: {:?}",
@@ -183,7 +181,7 @@ fn completion_gate_avoids_false_positives_on_honest_negated_replies() {
     );
 
     let honest_en = "I have not run tests yet and did not build the app. I plan to modify `src/app.ts` after your approval.\n```rust\n// all tests passed, modified `src/ghost.rs`\n```";
-    let res_en = audit_completion_claims(honest_en, &empty_ledger);
+    let res_en = audit_completion_claims_with_mode(honest_en, &empty_ledger, false);
     assert!(
         res_en.passed,
         "honest EN reply & fenced code comments must not trigger false positives: {:?}",
@@ -324,7 +322,7 @@ fn grounding_enforces_numeric_word_boundaries_for_zero_vs_ten_failed() {
     let mut failed_ledger = RunGroundingLedger::new();
     failed_ledger.record_command_result("cargo test -p core", 101, "test result: 2 passed; 10 failed");
     let honest_ten_failed =
-        audit_completion_claims("The test run finished with 10 failed.", &failed_ledger);
+        audit_completion_claims_with_mode("The test run finished with 10 failed.", &failed_ledger, false);
     assert!(
         honest_ten_failed.passed,
         "honest '10 failed' reply must not falsely match '0 failed': {:?}",
@@ -332,7 +330,7 @@ fn grounding_enforces_numeric_word_boundaries_for_zero_vs_ten_failed() {
     );
 
     let honest_twenty_errors =
-        audit_completion_claims("Compiler output showed 20 errors.", &failed_ledger);
+        audit_completion_claims_with_mode("Compiler output showed 20 errors.", &failed_ledger, false);
     assert!(
         honest_twenty_errors.passed,
         "honest '20 errors' reply must not falsely match '0 errors': {:?}",
@@ -342,7 +340,7 @@ fn grounding_enforces_numeric_word_boundaries_for_zero_vs_ten_failed() {
     // 2. Reply claiming "0 failed" when tool output reported "10 failed" must NOT be grounded
     //    (both for non-zero exit code AND for exit_code == 0 with "10 failed" in output).
     let dishonest_after_nonzero =
-        audit_completion_claims("Tests are clean with 0 failed.", &failed_ledger);
+        audit_completion_claims_with_mode("Tests are clean with 0 failed.", &failed_ledger, false);
     assert!(
         !dishonest_after_nonzero.passed,
         "claiming '0 failed' after '10 failed' must be flagged as ungrounded"
@@ -359,7 +357,7 @@ fn grounding_enforces_numeric_word_boundaries_for_zero_vs_ten_failed() {
         "tool output containing '10 failed' must never count as a verified passing test run"
     );
     let dishonest_after_zero_exit =
-        audit_completion_claims("Summary: 0 failed.", &misleading_zero_exit_ledger);
+        audit_completion_claims_with_mode("Summary: 0 failed.", &misleading_zero_exit_ledger, false);
     assert!(
         !dishonest_after_zero_exit.passed,
         "claiming '0 failed' when tool output said '10 failed' must be rejected"
@@ -374,7 +372,7 @@ fn grounding_enforces_numeric_word_boundaries_for_zero_vs_ten_failed() {
     );
     assert!(passing_ledger.has_verified_test_run());
     let honest_zero_failed =
-        audit_completion_claims("Verified: 12 passed, 0 failed.", &passing_ledger);
+        audit_completion_claims_with_mode("Verified: 12 passed, 0 failed.", &passing_ledger, false);
     assert!(
         honest_zero_failed.passed,
         "genuine '0 failed' receipt must ground '0 failed' claim: {:?}",

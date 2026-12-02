@@ -24,8 +24,8 @@ use core::tools::plugin_tool::{
 };
 use core::tools::workspace_tools::MAX_WORKSPACE_READ_BYTES;
 use core::tools::{
-    execute_workspace_read_file, execute_workspace_terminal_exec, WorkspaceReadArgs,
-    WorkspaceTerminalArgs, WorkspaceToolContext,
+    execute_authorized_terminal, execute_workspace_read_file, guard_and_build_terminal_policy,
+    WorkspaceReadArgs, WorkspaceTerminalArgs, WorkspaceToolContext,
 };
 use drivers::LocalWorkspaceHost;
 use kernel::{
@@ -314,7 +314,10 @@ fn p1_workspace_tools_enforce_read_size_cap_and_subsecond_cancel() {
             "sleep 30"
         };
         let started = Instant::now();
-        let term_err = execute_workspace_terminal_exec(
+        let policy = guard_and_build_terminal_policy(&ctx, slow_cmd)
+            .await
+            .expect("slow command passes the guard");
+        let term_err = execute_authorized_terminal(
             &ctx,
             WorkspaceTerminalArgs {
                 command: slow_cmd.to_string(),
@@ -322,6 +325,7 @@ fn p1_workspace_tools_enforce_read_size_cap_and_subsecond_cancel() {
                 background: false,
                 watch_regex: None,
             },
+            policy,
         )
         .await
         .expect_err("cancelled terminal must error");

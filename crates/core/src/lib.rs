@@ -9,7 +9,7 @@ pub mod tools;
 mod tests;
 
 pub use context::{
-    calculate_token_budget, calculate_token_budget_with_extras, mmr_select, store_large_output,
+    calculate_token_budget_with_extras, mmr_select, store_large_output,
     rrf_fuse, DEFAULT_RRF_K,
 };
 pub use guard::{

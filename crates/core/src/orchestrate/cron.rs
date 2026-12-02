@@ -366,12 +366,6 @@ pub fn compute_next_trigger(trigger: &ScheduleTrigger, now_unix: i64) -> AppResu
     }
 }
 
-/// Validates a `ScheduleTrigger` eagerly (used on job save so invalid Cron/Interval/Once fails fast).
-pub fn validate_schedule_trigger(trigger: &ScheduleTrigger) -> AppResult<()> {
-    let now_unix = Utc::now().timestamp();
-    compute_next_trigger(trigger, now_unix).map(|_| ())
-}
-
 /// Convenience helper returning the next trigger formatted as an RFC 3339 UTC timestamp string.
 pub fn compute_next_trigger_rfc3339(
     trigger: &ScheduleTrigger,

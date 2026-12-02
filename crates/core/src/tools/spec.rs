@@ -218,18 +218,6 @@ pub fn workspace_tool_specs() -> Vec<ToolSpec> {
     ]
 }
 
-/// Builds canonical tool specs including local workspace tools when a project directory is bound.
-pub fn active_tool_specs_with_workspace(
-    flags: ActiveToolFlags,
-    enable_workspace: bool,
-) -> Vec<ToolSpec> {
-    let mut specs = active_tool_specs_with_flags(flags);
-    if enable_workspace {
-        specs.extend(workspace_tool_specs());
-    }
-    specs
-}
-
 /// Canonical `ToolSpec` for R9 on-demand `load_skill(name)` tool (Card 6.2).
 pub fn load_skill_tool_spec() -> ToolSpec {
     ToolSpec {
@@ -301,20 +289,6 @@ pub fn all_canonical_tool_specs() -> Vec<ToolSpec> {
         true,
         None,
     )
-}
-
-/// Backwards-compatible wrapper for callers passing the 3 legacy capability booleans.
-pub fn active_tool_specs(
-    enable_browser: bool,
-    enable_ssh: bool,
-    has_offloaded_refs: bool,
-) -> Vec<ToolSpec> {
-    active_tool_specs_with_flags(ActiveToolFlags {
-        enable_browser,
-        enable_ssh,
-        has_offloaded_refs,
-        ..Default::default()
-    })
 }
 
 pub fn response_tools(specs: &[ToolSpec]) -> Vec<Value> {

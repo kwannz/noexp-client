@@ -14,8 +14,7 @@ use uuid::Uuid;
 use crate::binary_lookup::{resolve_binary, user_tool_candidates, BinarySpec};
 use crate::ego::script::build_finish_script;
 pub use crate::ego::script::{
-    build_compound_script, clean_and_truncate_snapshot, summarize_snapshot,
-    DEFAULT_MAX_SNAPSHOT_CHARS,
+    clean_and_truncate_snapshot, summarize_snapshot, DEFAULT_MAX_SNAPSHOT_CHARS,
 };
 #[cfg(test)]
 use crate::ego::BrowserDriver;

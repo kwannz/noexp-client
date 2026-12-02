@@ -144,50 +144,9 @@ console.log("{RESULT_SENTINEL}" + JSON.stringify({{
     ))
 }
 
-/// Builds a single-shot ESM script for `ego-browser nodejs` using the verified v2.2.1 API.
-pub fn build_compound_script(
-    target_space_id: Option<i64>,
-    space_name: &str,
-    preferred_page_label: &str,
-    actions: &[BrowserAction],
-    capture_screenshot: bool,
-    timeout_ms: u64,
-) -> Result<String, AppError> {
-    build_compound_script_with_profile(
-        target_space_id,
-        space_name,
-        None,
-        preferred_page_label,
-        actions,
-        capture_screenshot,
-        timeout_ms,
-    )
-}
-
-/// Builds a compound ESM script supporting optional `profileId` isolation (Section 6.7 / M14).
-pub fn build_compound_script_with_profile(
-    target_space_id: Option<i64>,
-    space_name: &str,
-    profile_id: Option<&str>,
-    preferred_page_label: &str,
-    actions: &[BrowserAction],
-    capture_screenshot: bool,
-    timeout_ms: u64,
-) -> Result<String, AppError> {
-    build_compound_script_for_page(
-        target_space_id,
-        space_name,
-        profile_id,
-        preferred_page_label,
-        actions,
-        capture_screenshot,
-        false,
-        timeout_ms,
-    )
-}
-
-/// Builds a compound ESM script with merged preamble (`page.info()`, single `task.tabs()`),
-/// inner step timeout strictly less than process timeout, explicit-only screenshot capture,
+/// Builds the single-shot ESM script for `ego-browser nodejs` (verified v2.2.1 API) with
+/// optional `profileId` isolation (Section 6.7 / M14), merged preamble (`page.info()`, single
+/// `task.tabs()`), inner step timeout strictly less than process timeout, explicit-only screenshot capture,
 /// and optional post-timeout state probe (M14).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn build_compound_script_for_page(

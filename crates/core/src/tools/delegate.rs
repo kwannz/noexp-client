@@ -515,19 +515,12 @@ fn downgrade_missing_evidence(mut result: DelegateResult, valid_evidence: Vec<St
     result
 }
 
-/// Code-enforced evidence rule (Section 6.3):
-/// A `DelegateResult` claiming `DelegateStatus::Completed` without at least one structurally
-/// valid `StoredOutput` / artifact reference ID is unconditionally downgraded to `Incomplete`.
-/// Purely verbal conclusions are never accepted as completed.
-pub fn enforce_evidence_requirement(result: DelegateResult) -> DelegateResult {
-    let valid_evidence = filter_valid_evidence(result.evidence.clone(), |_| true);
-    downgrade_missing_evidence(result, valid_evidence)
-}
-
-/// Store-backed variant of `enforce_evidence_requirement` that verifies every candidate
-/// evidence reference ID (including `ref_*`, `artifact_*`, `out_*`, etc.) actually exists in
-/// `store` AND belongs to `conversation_id` (P1 ownership isolation) so fabricated or
-/// cross-conversation reference strings of any prefix are unconditionally rejected.
+/// Code-enforced evidence rule (Section 6.3): a `DelegateResult` claiming
+/// `DelegateStatus::Completed` keeps that status only when at least one structurally valid
+/// evidence reference ID (`ref_*`, `artifact_*`, `out_*`, etc.) actually exists in `store` AND
+/// belongs to `conversation_id` (P1 ownership isolation); otherwise it is downgraded to
+/// `Incomplete`. Purely verbal conclusions and fabricated or cross-conversation reference
+/// strings of any prefix are never accepted as completed.
 pub fn enforce_evidence_requirement_with_store(
     result: DelegateResult,
     store: &dyn Store,
@@ -707,52 +700,7 @@ mod tests {
     }
 
     #[test]
-    fn stage6_enforce_evidence_requirement_downgrades_verbal_only_completion_to_incomplete() {
-        // 1. Empty evidence -> forced Incomplete.
-        let verbal_only = enforce_evidence_requirement(DelegateResult::new(
-            DelegateStatus::Completed,
-            "All checks passed.",
-            Vec::new(),
-        ));
-        assert_eq!(verbal_only.status, DelegateStatus::Incomplete);
-        assert!(verbal_only.evidence.is_empty());
-        assert!(verbal_only.conclusion.contains("Evidence check failed"));
-
-        // 2. Non-reference prose strings -> filtered out and forced Incomplete.
-        let fake_prose = enforce_evidence_requirement(DelegateResult::new(
-            DelegateStatus::Completed,
-            "Done!",
-            vec![
-                "verified by me".to_string(),
-                "ok".to_string(),
-                "ref_".to_string(),
-                "   ".to_string(),
-            ],
-        ));
-        assert_eq!(fake_prose.status, DelegateStatus::Incomplete);
-        assert!(fake_prose.evidence.is_empty());
-
-        // 3. Valid StoredOutput / artifact IDs -> stays Completed & deduplicates.
-        let backed = enforce_evidence_requirement(DelegateResult::new(
-            DelegateStatus::Completed,
-            "Verified nginx active.",
-            vec![
-                "ref_ssh_12ab34".to_string(),
-                "ref_ssh_12ab34".to_string(),
-                "not a ref".to_string(),
-                "artifact_report_01".to_string(),
-            ],
-        ));
-        assert_eq!(backed.status, DelegateStatus::Completed);
-        assert_eq!(
-            backed.evidence,
-            vec![
-                "ref_ssh_12ab34".to_string(),
-                "artifact_report_01".to_string()
-            ]
-        );
-
-        // 4. Store-backed check rejects fabricated IDs of ANY prefix AND cross-conversation refs (P1).
+    fn stage6_store_backed_evidence_check_downgrades_verbal_only_completion_to_incomplete() {
         let store = SqliteStore::open_in_memory().expect("store");
         let conv_a = store
             .create_conversation(Some("Conv A".to_string()), None, None)
@@ -760,6 +708,36 @@ mod tests {
         let conv_b = store
             .create_conversation(Some("Conv B".to_string()), None, None)
             .expect("conv B");
+
+        // 1. Empty evidence -> forced Incomplete.
+        let verbal_only = enforce_evidence_requirement_with_store(
+            DelegateResult::new(DelegateStatus::Completed, "All checks passed.", Vec::new()),
+            &store,
+            &conv_a.id,
+        );
+        assert_eq!(verbal_only.status, DelegateStatus::Incomplete);
+        assert!(verbal_only.evidence.is_empty());
+        assert!(verbal_only.conclusion.contains("Evidence check failed"));
+
+        // 2. Non-reference prose strings -> filtered out and forced Incomplete.
+        let fake_prose = enforce_evidence_requirement_with_store(
+            DelegateResult::new(
+                DelegateStatus::Completed,
+                "Done!",
+                vec![
+                    "verified by me".to_string(),
+                    "ok".to_string(),
+                    "ref_".to_string(),
+                    "   ".to_string(),
+                ],
+            ),
+            &store,
+            &conv_a.id,
+        );
+        assert_eq!(fake_prose.status, DelegateStatus::Incomplete);
+        assert!(fake_prose.evidence.is_empty());
+
+        // 3. Fabricated IDs of ANY prefix AND cross-conversation refs are rejected (P1).
         let fabricated = enforce_evidence_requirement_with_store(
             DelegateResult::new(
                 DelegateStatus::Completed,
@@ -807,16 +785,39 @@ mod tests {
         );
         assert!(cross_conv.evidence.is_empty());
 
+        // 4. Stored outputs of this conversation keep it Completed; prose is dropped and
+        //    repeated IDs are deduplicated in first-seen order.
+        store
+            .save_stored_output_for_conversation(
+                Some(&conv_a.id),
+                &StoredOutput {
+                    ref_id: "ref_tool_real02".to_string(),
+                    source: "tool:ssh_exec".to_string(),
+                    preview: "disk ok".to_string(),
+                    content: "/dev/sda1 40%".to_string(),
+                    total_chars: 13,
+                    created_at: "2026-12-01T00:00:00Z".to_string(),
+                },
+            )
+            .expect("save second offloaded ref");
         let real_backed = enforce_evidence_requirement_with_store(
             DelegateResult::new(
                 DelegateStatus::Completed,
                 "Confirmed active",
-                vec!["ref_tool_real01".to_string()],
+                vec![
+                    "ref_tool_real01".to_string(),
+                    "ref_tool_real01".to_string(),
+                    "not a ref".to_string(),
+                    "ref_tool_real02".to_string(),
+                ],
             ),
             &store,
             &conv_a.id,
         );
         assert_eq!(real_backed.status, DelegateStatus::Completed);
-        assert_eq!(real_backed.evidence, vec!["ref_tool_real01".to_string()]);
+        assert_eq!(
+            real_backed.evidence,
+            vec!["ref_tool_real01".to_string(), "ref_tool_real02".to_string()]
+        );
     }
 }

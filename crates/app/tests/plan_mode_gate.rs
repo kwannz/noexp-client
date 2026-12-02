@@ -7,7 +7,7 @@ use std::sync::Arc;
 use app::{AppContext, SecretBackendMode};
 use core::guard::AskGate;
 use core::run::hooks::{run_pre_commit_hooks, HookExecutionContext};
-use core::tools::{execute_workspace_write_file, WorkspaceToolContext, WorkspaceWriteArgs};
+use core::tools::{authorize_workspace_write, WorkspaceToolContext};
 use kernel::{AppError, AppResult, Conversation, EventSink, PermissionMode, RunEvent};
 use app::Command;
 use serde_json::{json, Value};
@@ -108,15 +108,9 @@ fn plan_mode_write_and_commit_are_refused_identically_by_app_and_core() {
                 sink: Arc::clone(&sink),
                 cancel_rx: cancel_rx.clone(),
             };
-            let core_write = execute_workspace_write_file(
-                &tool_ctx,
-                WorkspaceWriteArgs {
-                    path: "notes.txt".into(),
-                    content: "changed\n".into(),
-                },
-            )
-            .await
-            .expect_err("core tool refuses Plan write");
+            let core_write = authorize_workspace_write(&tool_ctx, "notes.txt", false)
+                .await
+                .expect_err("core tool refuses Plan write");
 
             let hook_ctx = HookExecutionContext {
                 workspace_root: &root,

@@ -17,9 +17,9 @@ use core::guard::{
     PermissionVerdict, WorkspaceAction,
 };
 use core::tools::{
-    execute_workspace_read_file, execute_workspace_terminal_exec, execute_workspace_write_file,
-    response_tools, workspace_tool_specs, WorkspaceReadArgs,
-    WorkspaceTerminalArgs, WorkspaceToolContext, WorkspaceWriteArgs,
+    authorize_workspace_write, execute_authorized_terminal, execute_workspace_read_file,
+    guard_and_build_terminal_policy, response_tools, workspace_tool_specs, write_authorized_file,
+    WorkspaceReadArgs, WorkspaceTerminalArgs, WorkspaceToolContext, WorkspaceWriteArgs,
 };
 use drivers::{resolve_git_binary, LocalWorkspaceHost};
 use kernel::{
@@ -67,6 +67,22 @@ fn init_temp_git_repo() -> tempfile::TempDir {
     run_git_sync(dir.path(), &["add", "-A"]);
     run_git_sync(dir.path(), &["commit", "-m", "initial commit"]);
     dir
+}
+
+/// Runs a foreground command through the guard-then-execute steps the agent's
+/// `workspace_terminal_exec` tool takes in `run::workspace_execution`.
+async fn run_terminal(
+    ctx: &WorkspaceToolContext<'_>,
+    command: &str,
+) -> kernel::AppResult<kernel::TerminalExecResult> {
+    let policy = guard_and_build_terminal_policy(ctx, command).await?;
+    let args = WorkspaceTerminalArgs {
+        command: command.to_string(),
+        timeout_secs: Some(30),
+        background: false,
+        watch_regex: None,
+    };
+    execute_authorized_terminal(ctx, args, policy).await
 }
 
 fn spawn_single_ask_resolver(gate: AskGate, decision: AskDecision) -> tokio::task::JoinHandle<()> {
@@ -432,14 +448,16 @@ fn workspace_tools_ask_gate_allow_session_prefix_and_spec_parity() {
             sink: Arc::clone(&sink),
             cancel_rx: cancel_rx.clone(),
         };
-        let wrote = execute_workspace_write_file(
+        authorize_workspace_write(&auto_edit_ctx, "src/demo.txt", false)
+            .await
+            .expect("write allowed in AutoEdit");
+        let wrote = write_authorized_file(
             &auto_edit_ctx,
             WorkspaceWriteArgs {
                 path: "src/demo.txt".to_string(),
                 content: "line1\nline2\nline3".to_string(),
             },
         )
-        .await
         .expect("write file in AutoEdit");
         assert_eq!(wrote.bytes_written, 17);
         assert_eq!(
@@ -477,15 +495,7 @@ fn workspace_tools_ask_gate_allow_session_prefix_and_spec_parity() {
         } else {
             Some(spawn_single_ask_resolver(gate.clone(), AskDecision::ApproveOnce))
         };
-        let status_res = execute_workspace_terminal_exec(
-            &plan_ctx,
-            WorkspaceTerminalArgs {
-                command: "git status -s -uall".to_string(),
-                timeout_secs: Some(30),
-                background: false,
-                watch_regex: None,
-            },
-        )
+        let status_res = run_terminal(&plan_ctx, "git status -s -uall")
         .await
         .expect("Plan mode allows real read-only git status");
         if let Some(handle) = plan_resolver {
@@ -503,15 +513,7 @@ fn workspace_tools_ask_gate_allow_session_prefix_and_spec_parity() {
         } else {
             "touch plan_mutated.txt"
         };
-        let plan_err = execute_workspace_terminal_exec(
-            &plan_ctx,
-            WorkspaceTerminalArgs {
-                command: plan_mutate_cmd.to_string(),
-                timeout_secs: Some(30),
-                background: false,
-                watch_regex: None,
-            },
-        )
+        let plan_err = run_terminal(&plan_ctx, plan_mutate_cmd)
         .await
         .expect_err("Plan mode must deny mutating terminal command");
         assert_eq!(plan_err.code(), "PRM-012");
@@ -520,15 +522,7 @@ fn workspace_tools_ask_gate_allow_session_prefix_and_spec_parity() {
             "denied Plan command must NOT create plan_mutated.txt on disk"
         );
 
-        let plan_branch_err = execute_workspace_terminal_exec(
-            &plan_ctx,
-            WorkspaceTerminalArgs {
-                command: "git branch -D nonexistent".to_string(),
-                timeout_secs: Some(30),
-                background: false,
-                watch_regex: None,
-            },
-        )
+        let plan_branch_err = run_terminal(&plan_ctx, "git branch -D nonexistent")
         .await
         .expect_err("Plan mode must deny git branch -D");
         assert_eq!(plan_branch_err.code(), "PRM-012");
@@ -555,15 +549,7 @@ fn workspace_tools_ask_gate_allow_session_prefix_and_spec_parity() {
         ] {
             let deny_resolver =
                 spawn_single_ask_resolver(gate.clone(), AskDecision::Deny { note: None });
-            let err = execute_workspace_terminal_exec(
-                &auto_ctx,
-                WorkspaceTerminalArgs {
-                    command: bypass_cmd.to_string(),
-                    timeout_secs: Some(30),
-                    background: false,
-                    watch_regex: None,
-                },
-            )
+            let err = run_terminal(&auto_ctx, bypass_cmd)
             .await
             .expect_err(&format!("YOLO mode must gate destructive command via AskGate: {bypass_cmd}"));
             let _asked_id = deny_resolver.await.expect("ask resolver");
@@ -600,15 +586,7 @@ fn workspace_tools_ask_gate_allow_session_prefix_and_spec_parity() {
         } else {
             "touch denied_marker.txt"
         };
-        let deny_err = execute_workspace_terminal_exec(
-            &auto_ctx,
-            WorkspaceTerminalArgs {
-                command: deny_cmd.to_string(),
-                timeout_secs: Some(30),
-                background: false,
-                watch_regex: None,
-            },
-        )
+        let deny_err = run_terminal(&auto_ctx, deny_cmd)
         .await
         .expect_err("User Deny rule must block terminal execution");
         assert!(
@@ -645,15 +623,7 @@ fn workspace_tools_ask_gate_allow_session_prefix_and_spec_parity() {
         };
         let reject_resolver =
             spawn_single_ask_resolver(gate.clone(), AskDecision::Deny { note: None });
-        let reject_err = execute_workspace_terminal_exec(
-            &sup_ctx,
-            WorkspaceTerminalArgs {
-                command: reject_cmd.to_string(),
-                timeout_secs: Some(30),
-                background: false,
-                watch_regex: None,
-            },
-        )
+        let reject_err = run_terminal(&sup_ctx, reject_cmd)
         .await
         .expect_err("Rejected command must error");
         reject_resolver.await.expect("reject resolver joined");
@@ -669,15 +639,7 @@ fn workspace_tools_ask_gate_allow_session_prefix_and_spec_parity() {
             "touch allowed_marker.txt"
         };
         let allow_resolver = spawn_single_ask_resolver(gate.clone(), AskDecision::ApproveOnce);
-        let allow_res = execute_workspace_terminal_exec(
-            &sup_ctx,
-            WorkspaceTerminalArgs {
-                command: allow_cmd.to_string(),
-                timeout_secs: Some(30),
-                background: false,
-                watch_regex: None,
-            },
-        )
+        let allow_res = run_terminal(&sup_ctx, allow_cmd)
         .await
         .expect("Approved command must execute on real terminal");
         allow_resolver.await.expect("allow resolver joined");
@@ -689,15 +651,7 @@ fn workspace_tools_ask_gate_allow_session_prefix_and_spec_parity() {
 
         // --- F. Collaborate mode: read-only `git show` runs without asking & offloads oversized stdout;
         //        non-readonly `git cat-file` asks and honors AllowSessionPrefix ---
-        let res_ro = execute_workspace_terminal_exec(
-            &sup_ctx,
-            WorkspaceTerminalArgs {
-                command: "git show HEAD:big_fixture.txt".to_string(),
-                timeout_secs: Some(30),
-                background: false,
-                watch_regex: None,
-            },
-        )
+        let res_ro = run_terminal(&sup_ctx, "git show HEAD:big_fixture.txt")
         .await
         .expect("read-only git show allowed in Collaborate mode");
         assert_eq!(res_ro.exit_code, 0);
@@ -712,15 +666,7 @@ fn workspace_tools_ask_gate_allow_session_prefix_and_spec_parity() {
                 prefix: "git cat-file:*".to_string(),
             },
         );
-        let res1 = execute_workspace_terminal_exec(
-            &sup_ctx,
-            WorkspaceTerminalArgs {
-                command: "git cat-file -p HEAD:notes.txt".to_string(),
-                timeout_secs: Some(30),
-                background: false,
-                watch_regex: None,
-            },
-        )
+        let res1 = run_terminal(&sup_ctx, "git cat-file -p HEAD:notes.txt")
         .await
         .expect("first Collaborate git cat-file approved");
         resolver.await.expect("resolver joined");
@@ -736,15 +682,7 @@ fn workspace_tools_ask_gate_allow_session_prefix_and_spec_parity() {
         } else {
             Some(spawn_single_ask_resolver(gate.clone(), AskDecision::ApproveOnce))
         };
-        let res2 = execute_workspace_terminal_exec(
-            &sup_ctx,
-            WorkspaceTerminalArgs {
-                command: "git cat-file -p HEAD:notes.txt".to_string(),
-                timeout_secs: Some(30),
-                background: false,
-                watch_regex: None,
-            },
-        )
+        let res2 = run_terminal(&sup_ctx, "git cat-file -p HEAD:notes.txt")
         .await
         .expect("second git cat-file auto-allowed by session prefix");
         if let Some(handle) = res2_resolver {
@@ -761,15 +699,7 @@ fn workspace_tools_ask_gate_allow_session_prefix_and_spec_parity() {
                     prefix: unsafe_prefix.to_string(),
                 },
             );
-            let rev_res = execute_workspace_terminal_exec(
-                &sup_ctx,
-                WorkspaceTerminalArgs {
-                    command: "git rev-list --count HEAD".to_string(),
-                    timeout_secs: Some(30),
-                    background: false,
-                    watch_regex: None,
-                },
-            )
+            let rev_res = run_terminal(&sup_ctx, "git rev-list --count HEAD")
             .await
             .expect("single real git rev-list allowed");
             resolver_unsafe.await.expect("resolver joined");

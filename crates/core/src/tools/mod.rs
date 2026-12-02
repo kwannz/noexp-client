@@ -19,7 +19,7 @@ pub mod workspace_search;
 pub mod workspace_tools;
 
 pub use delegate::{
-    delegate_schema, enforce_evidence_requirement, enforce_evidence_requirement_with_store,
+    delegate_schema, enforce_evidence_requirement_with_store,
     is_valid_evidence_ref, parse_delegate_args, BuiltInRole, DelegateRequest, DelegateResult,
     DelegateStatus, DelegateToolPayload, RoleLimits, BUILDER_ROLE_TEMPLATE, DELEGATE_TOOL_NAME,
     GENERAL_ROLE_TEMPLATE, OPERATOR_ROLE_TEMPLATE, RESEARCHER_ROLE_TEMPLATE,
@@ -32,7 +32,7 @@ pub use plan_tools::{
 };
 pub use plugin_tool::{
     assess_plugin_tool_call, build_plugin_default_ask_request, execute_plugin_tool,
-    format_plugin_tool_name, parse_plugin_tool_name, sanitize_untrusted_plugin_description,
+    format_plugin_tool_name, sanitize_untrusted_plugin_description,
     load_run_plugin_context, PluginToolOutcome, PluginToolSnapshot, PluginToolSpec, SnapshotPluginTool,
     MAX_PLUGIN_DESCRIPTION_CHARS, PLUGIN_TOOL_PREFIX,
 };
@@ -47,9 +47,8 @@ pub use retrieve::{
     execute_retrieve_tool, RetrieveToolContext, RetrieveToolInput, RetrieveToolOutput,
 };
 pub use spec::{
-    active_tool_specs, active_tool_specs_for_run, active_tool_specs_with_flags,
-    active_tool_specs_with_workspace, all_canonical_tool_specs,
-     delegate_tool_spec, filter_tool_specs_for_role,
+    active_tool_specs_for_run, active_tool_specs_with_flags, all_canonical_tool_specs,
+    delegate_tool_spec, filter_tool_specs_for_role,
     response_tools, workspace_tool_specs, ActiveToolFlags, ToolSpec,
 };
 pub use specialist_roles::{
@@ -83,8 +82,8 @@ pub use computer_tools::{
     COMPUTER_SCREENSHOT_TOOL_NAME,
 };
 pub use workspace_tools::{
-    execute_workspace_read_file, execute_workspace_terminal_exec, execute_workspace_write_file,
-    workspace_read_schema, workspace_terminal_schema, workspace_write_schema, WorkspaceReadArgs,
+    authorize_workspace_write, execute_authorized_terminal, execute_workspace_read_file,
+    guard_and_build_terminal_policy, write_authorized_file, workspace_read_schema, workspace_terminal_schema, workspace_write_schema, WorkspaceReadArgs,
     WorkspaceReadOutput, WorkspaceTerminalArgs, WorkspaceToolContext, WorkspaceWriteArgs,
     WorkspaceWriteOutput, WORKSPACE_READ_TOOL_NAME, WORKSPACE_TERMINAL_TOOL_NAME,
     WORKSPACE_WRITE_TOOL_NAME,

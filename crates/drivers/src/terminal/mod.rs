@@ -35,18 +35,10 @@ type StreamChunkCallback = Arc<dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Syn
 pub const DEFAULT_TERMINAL_TIMEOUT_SECS: u64 = 120;
 /// Upper bound for caller-requested timeout seconds.
 pub const MAX_TERMINAL_TIMEOUT_SECS: u64 = 1_800;
-/// Threshold above which upper layers should offload terminal output to `StoredOutput`.
-pub const LARGE_OUTPUT_THRESHOLD_BYTES: usize = 16 * 1024;
 /// Hard per-stream in-memory capture limit to protect the host against runaway output.
 pub const DEFAULT_MAX_CAPTURE_BYTES: usize = 512 * 1024;
 /// Chunk size for incremental streaming reads.
 const STREAM_READ_BUF_BYTES: usize = 4096;
-
-/// Returns `true` when combined stdout/stderr exceeds the inline threshold so upper layers
-/// can offload full text into `StoredOutput` (`stored_output_id`).
-pub fn is_large_terminal_output(result: &TerminalExecResult) -> bool {
-    result.stdout.len().saturating_add(result.stderr.len()) > LARGE_OUTPUT_THRESHOLD_BYTES
-}
 
 /// Cross-platform shell launcher resolution (Unix `sh -c`, Windows `cmd.exe /C`).
 pub fn resolve_shell_invocation(command: &str, is_windows: bool) -> (String, Vec<String>) {

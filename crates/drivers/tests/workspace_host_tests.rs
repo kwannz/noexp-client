@@ -11,7 +11,7 @@ use std::process::Command as StdCommand;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use drivers::{is_large_terminal_output, resolve_git_binary, LocalWorkspaceHost};
+use drivers::{resolve_git_binary, LocalWorkspaceHost};
 use kernel::{
     AppError, SandboxAvailability, TerminalExecRequest, TerminalSandboxPolicy, WorkspaceHost,
 };
@@ -94,7 +94,6 @@ async fn managed_terminal_streams_chunks_respects_cwd_and_detects_large_output()
     assert!(res.stdout.contains("hello-stdout"), "stdout={}", res.stdout);
     assert!(res.stderr.contains("hello-stderr"), "stderr={}", res.stderr);
     assert!(res.stored_output_id.is_none());
-    assert!(!is_large_terminal_output(&res));
     assert_eq!(host.terminal().active_count(), 0);
 
     let captured = chunks.lock().expect("chunks lock");
@@ -107,7 +106,7 @@ async fn managed_terminal_streams_chunks_respects_cwd_and_detects_large_output()
         "missing stderr streaming chunk: {captured:?}"
     );
 
-    // Bounded capture & large-output marker
+    // Bounded capture truncates with a footer
     let bounded_host = LocalWorkspaceHost::with_terminal_limits(Duration::from_secs(10), 2048);
     let big_cmd = if cfg!(windows) {
         "for /L %i in (1,1,600) do @echo 0123456789abcdef0123456789abcdef"
@@ -134,7 +133,7 @@ async fn managed_terminal_streams_chunks_respects_cwd_and_detects_large_output()
         big_res.stdout.len()
     );
 
-    // Full host detects output > 16 KiB via `is_large_terminal_output`
+    // The default host keeps the same > 16 KiB output whole; core offloads it to a StoredOutput
     let full_big = host
         .exec_terminal_with_policy(
             &TerminalExecRequest {
@@ -149,7 +148,11 @@ async fn managed_terminal_streams_chunks_respects_cwd_and_detects_large_output()
         )
         .await
         .expect("full big output");
-    assert!(is_large_terminal_output(&full_big));
+    assert!(
+        full_big.stdout.len() > 16 * 1024 && !full_big.stdout.contains("output truncated"),
+        "default capture limit must keep the whole output, got len={}",
+        full_big.stdout.len()
+    );
 }
 
 #[tokio::test]

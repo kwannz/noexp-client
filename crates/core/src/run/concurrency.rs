@@ -4,7 +4,7 @@
 //!   back up to the default cap, tracked independently per gateway URL.
 //! - `KeyedResourceLocks`: serializes concurrent calls targeting the same BrowserSpace or same
 //!   SSH host while allowing independent targets to run in parallel.
-//! - `extract_resource_lock_key`: derives the resource serialization key for a tool call.
+//! - `extract_resource_lock_key_scoped`: derives the resource serialization key for a tool call.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -450,19 +450,6 @@ pub fn batch_key_scoped(tc: &ToolCallRequest, scope: &ResourceLockScope<'_>) -> 
     extract_resource_lock_key_scoped(tc, scope).into()
 }
 
-pub fn extract_resource_lock_key(tc: &ToolCallRequest, conversation_id: &str) -> Option<String> {
-    extract_resource_lock_key_scoped(
-        tc,
-        &ResourceLockScope {
-            conversation_id,
-            browser_space_id: None,
-            browser_page_label: None,
-            workspace_write_root: None,
-            default_palace_id: None,
-        },
-    )
-}
-
 pub(crate) async fn run_with_optional_resource_lock<R, Fut>(
     locks: Arc<KeyedResourceLocks>,
     run_id: Option<String>,
@@ -612,35 +599,6 @@ where
 enum EitherLockGuard {
     Plain { _guard: OwnedMutexGuard<()> },
     Tracked { _guard: TrackedResourceLockGuard },
-}
-
-/// Runs a batch of indexed tasks concurrently up to `cap`, serializing tasks that share
-/// a non-`None` `resource_key` via `locks`, and ALWAYS returning outputs in exact original
-/// input index order `0..items.len()` regardless of completion order.
-pub async fn run_indexed_batch<T, R, F, Fut>(
-    items: Vec<(Option<String>, T)>,
-    cap: usize,
-    locks: Arc<KeyedResourceLocks>,
-    worker: F,
-) -> Vec<R>
-where
-    T: Send + 'static,
-    R: Send + 'static,
-    F: Fn(usize, T) -> Fut + Send + Sync + 'static,
-    Fut: Future<Output = R> + Send + 'static,
-{
-    let total = items.len();
-    if total == 0 {
-        return Vec::new();
-    }
-    let outcomes = run_indexed_batch_resilient(items, cap, locks, None, worker).await;
-    let mut results = Vec::with_capacity(outcomes.len());
-    for outcome in outcomes {
-        if let Ok(val) = outcome {
-            results.push(val);
-        }
-    }
-    results
 }
 
 /// Checks whether a gateway error message indicates HTTP 429 / rate limiting so the

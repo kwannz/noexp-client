@@ -33,15 +33,14 @@ mod workspace_execution;
 pub mod workspace_hooks;
 
 pub use concurrency::{
-    extract_resource_lock_key, extract_resource_lock_key_scoped, is_rate_limit_error,
-    run_indexed_batch, run_indexed_batch_resilient, AdaptiveConcurrency, KeyedResourceLocks,
-    ResourceLockScope, TrackedResourceLockGuard, DEFAULT_SUB_RUN_CONCURRENCY,
+    extract_resource_lock_key_scoped, is_rate_limit_error, run_indexed_batch_resilient,
+    AdaptiveConcurrency, KeyedResourceLocks, ResourceLockScope, TrackedResourceLockGuard, DEFAULT_SUB_RUN_CONCURRENCY,
     DEFAULT_TOOL_CONCURRENCY, MIN_TOOL_CONCURRENCY,
 };
 pub use delegate_port::{DelegateExecutionRequest, DelegateExecutor};
 pub use events::transition_run_phase;
 pub use grounding_gate::{
-    audit_completion_claims, audit_completion_claims_with_mode, GroundingAuditResult,
+    audit_completion_claims_with_mode, GroundingAuditResult,
     GroundingClaimKind, UngroundedClaim,
 };
 pub use limits::{

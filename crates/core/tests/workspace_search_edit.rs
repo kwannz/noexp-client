@@ -9,8 +9,8 @@ use tokio::sync::watch;
 
 use core::guard::grounding::RunGroundingLedger;
 use core::guard::AskGate;
-use core::run::concurrency::extract_resource_lock_key;
-use core::run::grounding_gate::audit_completion_claims;
+use core::run::concurrency::{extract_resource_lock_key_scoped, ResourceLockScope};
+use core::run::grounding_gate::audit_completion_claims_with_mode;
 use core::tools::spec::{response_tools, workspace_tool_specs};
 use core::tools::{
     execute_workspace_edit_file, execute_workspace_glob, execute_workspace_grep,
@@ -71,35 +71,35 @@ fn r13_specs_lock_keys_and_responses_schema() {
     // Read-only tools take no lock; without a known root they only follow earlier writes in their
     // batch (BATCH-ORDER-02). A write takes its actual workspace lock after resolving the directory.
     assert_eq!(
-        extract_resource_lock_key(
+        extract_resource_lock_key_scoped(
             &ToolCallRequest {
                 id: "1".into(),
                 name: WORKSPACE_GLOB_TOOL_NAME.into(),
                 arguments: r#"{"pattern":"**/*.rs"}"#.into(),
             },
-            "conv-1",
+            &ResourceLockScope { conversation_id: "conv-1", ..ResourceLockScope::default() },
         ),
         Some("order-read:workspace:conv:conv-1".to_string())
     );
     assert_eq!(
-        extract_resource_lock_key(
+        extract_resource_lock_key_scoped(
             &ToolCallRequest {
                 id: "2".into(),
                 name: WORKSPACE_GREP_TOOL_NAME.into(),
                 arguments: r#"{"pattern":"fn main"}"#.into(),
             },
-            "conv-1",
+            &ResourceLockScope { conversation_id: "conv-1", ..ResourceLockScope::default() },
         ),
         Some("order-read:workspace:conv:conv-1".to_string())
     );
     assert_eq!(
-        extract_resource_lock_key(
+        extract_resource_lock_key_scoped(
             &ToolCallRequest {
                 id: "3".into(),
                 name: WORKSPACE_EDIT_TOOL_NAME.into(),
                 arguments: r#"{"path":"a.rs","old_string":"a","new_string":"b"}"#.into(),
             },
-            "conv-1",
+            &ResourceLockScope { conversation_id: "conv-1", ..ResourceLockScope::default() },
         ),
         // BATCH-ORDER-01: ordered within its batch, without a lock.
         Some("order:workspace:conv:conv-1".to_string())
@@ -374,7 +374,7 @@ fn r13b_edit_file_enforces_read_before_edit_uniqueness_atomic_write_and_ledger()
         assert!(ledger.lock().expect("lock").has_edited("src/lib.rs"));
 
         // Verify grounding_gate accepts edited claim now
-        let audit = audit_completion_claims("Updated `src/lib.rs` with new logic.", &ledger.lock().expect("lock"));
+        let audit = audit_completion_claims_with_mode("Updated `src/lib.rs` with new logic.", &ledger.lock().expect("lock"), false);
         assert!(audit.passed, "expected grounded claim, got {:?}", audit.grounding_warnings);
 
         // 8. Supervised mode routes edit through AskGate
@@ -492,8 +492,15 @@ fn model_file_tools_use_the_workspace_editor_file_boundary() {
         let events: Arc<dyn EventSink> = Arc::new(|_:RunEvent| {});
         let (_tx,rx)=watch::channel(false);
         let context = make_ctx(&workspace,&conversation.id,PermissionMode::Yolo,&cfg,&store,&asks,events,rx);
-        let write = |path:&str,content:String| core::tools::execute_workspace_write_file(&context,
-            core::tools::WorkspaceWriteArgs{path:path.into(),content});
+        let write = |path:&str,content:String| {
+            let context = &context;
+            let path = path.to_owned();
+            async move {
+                core::tools::authorize_workspace_write(context, &path, false).await.and_then(|()| {
+                    core::tools::write_authorized_file(context, core::tools::WorkspaceWriteArgs{path,content})
+                })
+            }
+        };
         let read = |path:&str| execute_workspace_read_file(&context,WorkspaceReadArgs{path:path.into(),start_line:None,max_lines:None});
         fs::write(workspace.join("binary"),b"binary\0payload").unwrap();
         assert!(read("binary").is_err());

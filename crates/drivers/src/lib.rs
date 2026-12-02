@@ -12,7 +12,7 @@ pub use computer::{
     DEFAULT_COMPUTER_TIMEOUT_MS, ENV_AGENT_DESKTOP_BIN, MAX_TREE_DIFF_ENTRIES,
 };
 pub use ego::{
-    build_compound_script, clean_and_truncate_snapshot, summarize_snapshot, EgoLiteConfig,
+    clean_and_truncate_snapshot, summarize_snapshot, EgoLiteConfig,
     EgoLiteDriver, DEFAULT_MAX_SNAPSHOT_CHARS, DEFAULT_SCRIPT_TIMEOUT_MS,
 };
 pub use plugin_host::{
@@ -22,10 +22,10 @@ pub use plugin_host::{
 };
 pub use ssh::{resolve_ssh_binary, SystemSshExecutor, DEFAULT_SSH_TIMEOUT_SECS};
 pub use terminal::{
-    build_macos_sandbox_profile, is_large_terminal_output, probe_sandbox_availability,
+    build_macos_sandbox_profile, probe_sandbox_availability,
     resolve_shell_invocation, spawn_sandboxed, strip_verbatim_prefix, ManagedTerminal,
     DEFAULT_MAX_CAPTURE_BYTES, DEFAULT_TERMINAL_TIMEOUT_SECS, ENV_SANDBOX_EXEC_BIN,
-    LARGE_OUTPUT_THRESHOLD_BYTES, MAX_TERMINAL_TIMEOUT_SECS,
+    MAX_TERMINAL_TIMEOUT_SECS,
 };
 pub use workspace_git::{
     cleanup_orphaned_worktrees_sync, resolve_git_binary, sanitize_worktree_dir_name,

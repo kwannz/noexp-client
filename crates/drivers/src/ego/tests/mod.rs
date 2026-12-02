@@ -12,7 +12,7 @@ mod ego_unit_tests {
     use tempfile::tempdir;
 
     use crate::ego::ego_lite::{EgoLiteConfig, EgoLiteDriver, DEFAULT_SCRIPT_TIMEOUT_MS};
-    use crate::ego::script::{build_compound_script, clean_and_truncate_snapshot};
+    use crate::ego::script::{build_compound_script_for_page, clean_and_truncate_snapshot};
     use crate::ego::BrowserDriver;
     use kernel::AppError;
     use kernel::{BrowserAction, BrowserSpaceStatus};
@@ -194,9 +194,10 @@ mod ego_unit_tests {
         assert_eq!(cfg.timeout_ms, DEFAULT_SCRIPT_TIMEOUT_MS);
         assert_eq!(cfg.timeout_ms, 30_000);
 
-        let script = build_compound_script(
+        let script = build_compound_script_for_page(
             None,
             "noexp-test",
+            None,
             "p1",
             &[
                 BrowserAction::Navigate {
@@ -207,6 +208,7 @@ mod ego_unit_tests {
                 },
             ],
             cfg.capture_screenshot,
+            false,
             cfg.timeout_ms,
         )
         .expect("build script");
@@ -328,9 +330,10 @@ mod ego_unit_tests {
         .expect_err("BrowserExecRequest must reject eval_js at deserialization");
         assert!(raw_req_err.to_string().contains("eval_js"));
 
-        let valid_script = build_compound_script(
+        let valid_script = build_compound_script_for_page(
             None,
             "sec-test",
+            None,
             "p1",
             &[
                 BrowserAction::Navigate {
@@ -340,6 +343,7 @@ mod ego_unit_tests {
                     max_chars: Some(500),
                 },
             ],
+            false,
             false,
             5_000,
         )
@@ -487,11 +491,13 @@ printf '%s\n' '__NOEXP_EGO_RESULT__:{{"taskSpaceId":88,"pageLabel":"p1","url":"h
             !log_after_blocked.contains("OP:TAKEOVER"),
             "rejected HandedOff run must never call takeOverTaskSpace"
         );
-        let compound_src = build_compound_script(
+        let compound_src = build_compound_script_for_page(
             Some(88),
             "noexp-test",
+            None,
             "p1",
             &[BrowserAction::Snapshot { max_chars: Some(200) }],
+            false,
             false,
             5_000,
         )
@@ -561,5 +567,54 @@ printf '%s\n' '__NOEXP_EGO_RESULT__:{{"taskSpaceId":88,"pageLabel":"p1","url":"h
         assert!(final_log.contains("OP:PROFILE_CLEAN"));
         assert!(final_log.contains("OP:TAKEOVER"));
         assert!(final_log.contains("OP:FINISH"));
+    }
+
+    #[test]
+    fn m14_compound_script_merges_preamble_with_page_info_single_tabs_and_bounded_step_timeout() {
+        let script = build_compound_script_for_page(
+            Some(42),
+            "noexp-test",
+            None,
+            "p1",
+            &[
+                BrowserAction::Fill {
+                    selector: "#q".to_string(),
+                    value: "rust".to_string(),
+                },
+                BrowserAction::Click {
+                    selector: "button[type=submit]".to_string(),
+                },
+            ],
+            false,
+            false,
+            30_000,
+        )
+        .expect("build compound script");
+
+        assert!(
+            script.contains("page.info()"),
+            "M14: compound script must merge url/title via page.info()"
+        );
+        assert!(
+            !script.contains("await page.url()") && !script.contains("await page.title()"),
+            "M14: compound script must not make separate page.url() + page.title() calls"
+        );
+        let tabs_calls = script.matches("task.tabs()").count();
+        assert!(
+            tabs_calls <= 1,
+            "M14: compound script must call task.tabs() at most once, found {tabs_calls}"
+        );
+        // Extract embedded INPUT json and verify step timeout < process timeout (30_000).
+        let first_line = script.lines().next().expect("INPUT line");
+        let json_part = first_line
+            .strip_prefix("const INPUT = ")
+            .and_then(|s| s.strip_suffix(';'))
+            .expect("INPUT JSON");
+        let input_val: serde_json::Value = serde_json::from_str(json_part).expect("parse INPUT");
+        let step_timeout = input_val["timeoutMs"].as_u64().expect("timeoutMs");
+        assert!(
+            step_timeout < 30_000,
+            "M14: inner step timeout ({step_timeout}ms) must be strictly less than process timeout (30000ms)"
+        );
     }
 }

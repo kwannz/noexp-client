@@ -90,23 +90,6 @@ pub fn format_plugin_tool_name(plugin_id: &str, tool_name: &str) -> String {
     out
 }
 
-/// Parses a qualified plugin tool name (`plugin__<id>__<tool>` or legacy `plugin.<id>.<tool>`).
-pub fn parse_plugin_tool_name(qualified: &str) -> Option<(&str, &str)> {
-    let (plugin_id, tool_name) = if let Some(rest) = qualified.strip_prefix(PLUGIN_TOOL_PREFIX) {
-        rest.split_once("__")?
-    } else {
-        qualified.strip_prefix(LEGACY_PLUGIN_TOOL_PREFIX)?.split_once('.')?
-    };
-    if plugin_id.is_empty()
-        || tool_name.is_empty()
-        || plugin_id.chars().any(char::is_whitespace)
-        || tool_name.chars().any(char::is_whitespace)
-    {
-        return None;
-    }
-    Some((plugin_id, tool_name))
-}
-
 /// Treats plugin tool descriptions as untrusted text: neutralizes XML/HTML tags, strips
 /// control characters, collapses whitespace, and truncates safely (Section 6.4 L400).
 pub fn sanitize_untrusted_plugin_description(raw: &str) -> String {
@@ -682,16 +665,6 @@ mod tests {
             "mcp-demo",
             "echo_text"
         )));
-        assert_eq!(
-            parse_plugin_tool_name("plugin__mcp-demo__echo_text"),
-            Some(("mcp-demo", "echo_text"))
-        );
-        // Legacy dot-qualified format still parses cleanly for backward compatibility
-        assert_eq!(
-            parse_plugin_tool_name("plugin.mcp-demo.echo_text"),
-            Some(("mcp-demo", "echo_text"))
-        );
-        assert_eq!(parse_plugin_tool_name("ego_browser_run"), None);
 
         // Special characters and >64-char names are sanitized to `^[a-zA-Z0-9_-]{1,64}$`
         let weird = format_plugin_tool_name("org.my/plugin:v1", "run.cmd:now!");

@@ -11,9 +11,32 @@ use tokio::net::TcpListener;
 use tokio::sync::watch;
 
 use crate::orchestrate::{compute_remaining_child_budget, wire_orchestrator, AdaptiveConcurrency,
-    BatchToolScheduler, BuiltInRole, DelegateToolPayload};
+    BuiltInRole, DelegateToolPayload, KeyedResourceLocks};
+use crate::run::concurrency::{batch_key_scoped, run_indexed_batch_resilient, ResourceLockScope};
 use crate::run::SubRunSpec;
 use crate::tests::{message_request, responses, setup_runner_with_gateway};
+
+/// Schedules one turn's tool calls with the key function and batch runner that
+/// `RunEngine::execute_turn_tool_batch` uses, returning each worker's output in emission order.
+async fn run_turn_batch<R, F, Fut>(
+    conversation_id: &str,
+    cap: usize,
+    calls: Vec<ToolCallRequest>,
+    worker: F,
+) -> Vec<R>
+where
+    R: Send + 'static,
+    F: Fn(usize, ToolCallRequest) -> Fut + Send + Sync + 'static,
+    Fut: std::future::Future<Output = R> + Send + 'static,
+{
+    let scope = ResourceLockScope { conversation_id, ..ResourceLockScope::default() };
+    let items = calls.into_iter().map(|tc| (batch_key_scoped(&tc, &scope), tc)).collect();
+    run_indexed_batch_resilient(items, cap, Arc::new(KeyedResourceLocks::new()), None, worker)
+        .await
+        .into_iter()
+        .map(|outcome| outcome.expect("batch worker finished"))
+        .collect()
+}
 
 #[cfg(unix)]
 #[tokio::test]
@@ -120,32 +143,28 @@ async fn scenario2_same_turn_concurrency_cap1_vs_cap3_identical_order_and_429_th
     ];
     let delays_ms = [60_u64, 30_u64, 5_u64];
 
-    let sched_serial = BatchToolScheduler::new(1);
-    let serial_out = sched_serial
-        .execute_turn_calls("conv-1", calls.clone(), move |idx, tc| async move {
-            tokio::time::sleep(Duration::from_millis(delays_ms[idx])).await;
-            format!("{}:{}", tc.id, tc.arguments)
-        })
-        .await;
+    let serial_out = run_turn_batch("conv-1", 1, calls.clone(), move |idx, tc| async move {
+        tokio::time::sleep(Duration::from_millis(delays_ms[idx])).await;
+        format!("{}:{}", tc.id, tc.arguments)
+    })
+    .await;
 
     let active = Arc::new(AtomicUsize::new(0));
     let peak = Arc::new(AtomicUsize::new(0));
     let active_c = Arc::clone(&active);
     let peak_c = Arc::clone(&peak);
-    let sched_parallel = BatchToolScheduler::new(3);
-    let parallel_out = sched_parallel
-        .execute_turn_calls("conv-1", calls, move |idx, tc| {
-            let a = Arc::clone(&active_c);
-            let p = Arc::clone(&peak_c);
-            async move {
-                let now = a.fetch_add(1, Ordering::SeqCst) + 1;
-                p.fetch_max(now, Ordering::SeqCst);
-                tokio::time::sleep(Duration::from_millis(delays_ms[idx])).await;
-                a.fetch_sub(1, Ordering::SeqCst);
-                format!("{}:{}", tc.id, tc.arguments)
-            }
-        })
-        .await;
+    let parallel_out = run_turn_batch("conv-1", 3, calls, move |idx, tc| {
+        let a = Arc::clone(&active_c);
+        let p = Arc::clone(&peak_c);
+        async move {
+            let now = a.fetch_add(1, Ordering::SeqCst) + 1;
+            p.fetch_max(now, Ordering::SeqCst);
+            tokio::time::sleep(Duration::from_millis(delays_ms[idx])).await;
+            a.fetch_sub(1, Ordering::SeqCst);
+            format!("{}:{}", tc.id, tc.arguments)
+        }
+    })
+    .await;
 
     assert_eq!(
         serial_out, parallel_out,
@@ -237,7 +256,6 @@ async fn scenario3_limit_clamping_cascade_cancel_same_resource_queue_and_sub_run
     );
 
     // 2. Same SSH host serialized, distinct SSH hosts concurrent
-    let sched = BatchToolScheduler::new(3);
     let active_host_a = Arc::new(AtomicUsize::new(0));
     let peak_host_a = Arc::new(AtomicUsize::new(0));
     let active_total = Arc::new(AtomicUsize::new(0));
@@ -265,29 +283,28 @@ async fn scenario3_limit_clamping_cascade_cancel_same_resource_queue_and_sub_run
     let a_t = Arc::clone(&active_total);
     let p_t = Arc::clone(&peak_total);
 
-    let out = sched
-        .execute_turn_calls("conv-q", calls, move |_idx, tc| {
-            let a_a = Arc::clone(&a_a);
-            let p_a = Arc::clone(&p_a);
-            let a_t = Arc::clone(&a_t);
-            let p_t = Arc::clone(&p_t);
-            async move {
-                let is_a = tc.arguments.contains("host-a");
-                let tot = a_t.fetch_add(1, Ordering::SeqCst) + 1;
-                p_t.fetch_max(tot, Ordering::SeqCst);
-                if is_a {
-                    let cur = a_a.fetch_add(1, Ordering::SeqCst) + 1;
-                    p_a.fetch_max(cur, Ordering::SeqCst);
-                }
-                tokio::time::sleep(Duration::from_millis(40)).await;
-                if is_a {
-                    a_a.fetch_sub(1, Ordering::SeqCst);
-                }
-                a_t.fetch_sub(1, Ordering::SeqCst);
-                tc.id
+    let out = run_turn_batch("conv-q", 3, calls, move |_idx, tc| {
+        let a_a = Arc::clone(&a_a);
+        let p_a = Arc::clone(&p_a);
+        let a_t = Arc::clone(&a_t);
+        let p_t = Arc::clone(&p_t);
+        async move {
+            let is_a = tc.arguments.contains("host-a");
+            let tot = a_t.fetch_add(1, Ordering::SeqCst) + 1;
+            p_t.fetch_max(tot, Ordering::SeqCst);
+            if is_a {
+                let cur = a_a.fetch_add(1, Ordering::SeqCst) + 1;
+                p_a.fetch_max(cur, Ordering::SeqCst);
             }
-        })
-        .await;
+            tokio::time::sleep(Duration::from_millis(40)).await;
+            if is_a {
+                a_a.fetch_sub(1, Ordering::SeqCst);
+            }
+            a_t.fetch_sub(1, Ordering::SeqCst);
+            tc.id
+        }
+    })
+    .await;
     assert_eq!(out, vec!["ssh-a1", "ssh-a2", "ssh-b1"]);
     assert_eq!(
         peak_host_a.load(Ordering::SeqCst),

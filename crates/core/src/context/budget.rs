@@ -13,26 +13,6 @@ pub fn model_context_window(model: &ModelSpec) -> AppResult<u32> {
 }
 
 /// Computes the layered `TokenBudget` for a compiled prompt (moved out of `kernel` in Stage 5A).
-pub fn calculate_token_budget(
-    system_protocol: &str,
-    global_user_rules: &str,
-    preset_prompt: Option<&str>,
-    rolling_summary: Option<&str>,
-    active_path: &[MessageNode],
-    context_window: u32,
-) -> TokenBudget {
-    calculate_token_budget_with_extras(
-        system_protocol,
-        global_user_rules,
-        preset_prompt,
-        rolling_summary,
-        active_path,
-        context_window,
-        0,
-        0,
-    )
-}
-
 #[allow(clippy::too_many_arguments)]
 pub fn calculate_token_budget_with_extras(
     system_protocol: &str,

@@ -221,15 +221,9 @@ pub(crate) fn conversation_has_file_edit_grant(ctx: &WorkspaceToolContext<'_>) -
     }
 }
 
-pub async fn execute_workspace_write_file(
-    ctx: &WorkspaceToolContext<'_>,
-    args: WorkspaceWriteArgs,
-) -> AppResult<WorkspaceWriteOutput> {
-    authorize_workspace_write(ctx, &args.path, false).await?;
-    write_authorized_file(ctx, args)
-}
-
-pub(crate) async fn authorize_workspace_write(
+/// Permission step of `workspace_write_file`: resolves the mode, user rules and AskGate verdict
+/// for writing `path`. `unbound` marks a conversation whose workspace folder is not chosen yet.
+pub async fn authorize_workspace_write(
     ctx: &WorkspaceToolContext<'_>,
     path: &str,
     unbound: bool,
@@ -253,7 +247,8 @@ pub(crate) async fn authorize_workspace_write(
     enforce_verdict(ctx, verdict, format!("Write file: {trimmed}")).await
 }
 
-pub(crate) fn write_authorized_file(ctx: &WorkspaceToolContext<'_>, args: WorkspaceWriteArgs) -> AppResult<WorkspaceWriteOutput> {
+/// Write step of `workspace_write_file`, run only after `authorize_workspace_write` allowed it.
+pub fn write_authorized_file(ctx: &WorkspaceToolContext<'_>, args: WorkspaceWriteArgs) -> AppResult<WorkspaceWriteOutput> {
     let trimmed = args.path.trim();
     let raw = Path::new(trimmed);
     let file = WorkspaceTextFile::for_model(ctx.workspace_root, raw)?;
@@ -274,8 +269,8 @@ pub(crate) fn write_authorized_file(ctx: &WorkspaceToolContext<'_>, args: Worksp
 }
 
 /// Shared permission, user-rule, sandbox-availability, and AskGate evaluation for both
-/// foreground (`execute_workspace_terminal_exec`) and R11 background terminal commands.
-pub(crate) async fn guard_and_build_terminal_policy(
+/// foreground (`execute_authorized_terminal`) and R11 background terminal commands.
+pub async fn guard_and_build_terminal_policy(
     ctx: &WorkspaceToolContext<'_>,
     cmd: &str,
 ) -> AppResult<TerminalSandboxPolicy> {
@@ -381,15 +376,8 @@ pub(crate) async fn guard_and_build_terminal_policy(
     Ok(sandbox_policy)
 }
 
-pub async fn execute_workspace_terminal_exec(
-    ctx: &WorkspaceToolContext<'_>,
-    args: WorkspaceTerminalArgs,
-) -> AppResult<TerminalExecResult> {
-    let policy = guard_and_build_terminal_policy(ctx, args.command.trim()).await?;
-    execute_authorized_terminal(ctx, args, policy).await
-}
-
-pub(crate) async fn execute_authorized_terminal(
+/// Runs a foreground command with the sandbox policy `guard_and_build_terminal_policy` returned.
+pub async fn execute_authorized_terminal(
     ctx: &WorkspaceToolContext<'_>, args: WorkspaceTerminalArgs, sandbox_policy: TerminalSandboxPolicy,
 ) -> AppResult<TerminalExecResult> {
     let cmd = args.command.trim();

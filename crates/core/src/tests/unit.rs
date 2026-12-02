@@ -10,7 +10,7 @@ use kernel::{EventSink, RunEvent};
 use crate::run::LoopGuard;
 use kernel::ToolCallRequest;
 use crate::run::protocol_helpers::response_input;
-use crate::tools::spec::{active_tool_specs, response_tools};
+use crate::tools::spec::{active_tool_specs_with_flags, response_tools, ActiveToolFlags};
 use crate::run::PreparedRun;
 use super::{accept_generation, setup_runner_with_gateway};
 use kernel::{Attachment, RunPhase, RetryMessageRequest, SendMessageRequest, Store};
@@ -106,7 +106,7 @@ fn multimodal_prompt_serializes_native_responses_image_and_text() {
     let input = response_input(&CompiledPrompt {
         system_prompt: "Describe an image".into(),
         messages: vec![msg],
-        budget: calculate_token_budget("Describe an image", "", None, None, &[], 128_000),
+        budget: calculate_token_budget_with_extras("Describe an image", "", None, None, &[], 128_000, 0, 0),
     });
     let parts = input[0]["content"].as_array().expect("multimodal message");
     assert_eq!(parts.len(), 2);
@@ -119,7 +119,10 @@ fn multimodal_prompt_serializes_native_responses_image_and_text() {
 
 #[tokio::test]
 async fn browser_tool_declarations_and_execution_reject_eval_js() {
-    let tools = response_tools(&active_tool_specs(true, false, false));
+    let tools = response_tools(&active_tool_specs_with_flags(ActiveToolFlags {
+        enable_browser: true,
+        ..Default::default()
+    }));
     let browser = tools.iter().find(|tool| tool["name"] == "ego_browser_run").expect("browser tool");
     assert!(!browser["parameters"].to_string().contains("eval_js"));
     let (_temp, store, runner) =
@@ -470,7 +473,7 @@ async fn spawn_send_message_defers_fast_fail_terminal_events_past_return() {
 }
 
 // --- Migrated core unit tests (token estimator, RAG, SSH manager) ---
-use crate::context::calculate_token_budget;
+use crate::context::calculate_token_budget_with_extras;
 use kernel::{estimate_tokens, BrowserAction, RiskCategory};
 
 #[test]
@@ -480,7 +483,7 @@ fn token_estimator_and_shared_dto_serialization() {
     assert!(estimate_tokens("hello world") >= 3);
     assert!(estimate_tokens("人工智能桌面工作区") >= 9);
 
-    let budget = calculate_token_budget("sys", "rules", Some("preset"), None, &[], 1000);
+    let budget = calculate_token_budget_with_extras("sys", "rules", Some("preset"), None, &[], 1000, 0, 0);
     assert_eq!(budget.context_window, 1000);
     assert!(budget.utilization_pct > 0.0);
 

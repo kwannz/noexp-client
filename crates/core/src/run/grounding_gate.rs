@@ -175,14 +175,6 @@ const KNOWN_CODE_EXTENSIONS: &[&str] = &[
     ".txt",
 ];
 
-/// Audits `reply_text` against `ledger` with `strict_grounding = false` (non-blocking warnings).
-pub fn audit_completion_claims(
-    reply_text: &str,
-    ledger: &RunGroundingLedger,
-) -> GroundingAuditResult {
-    audit_completion_claims_with_mode(reply_text, ledger, false)
-}
-
 /// Audits `reply_text` against `ledger`, generating `strict_follow_up_prompt` when
 /// `strict_grounding == true` and one or more unverified claims are detected.
 pub fn audit_completion_claims_with_mode(
