@@ -125,6 +125,52 @@ fn stop_cancels_exactly_the_remote_command_it_belongs_to() {
 }
 
 #[test]
+fn stop_while_a_remote_command_awaits_approval_cancels_it_and_it_never_runs() {
+    runtime().block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let server = LocalSshd::start(dir.path());
+        let ctx = context(dir.path(), &server);
+        let resolved = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = Arc::clone(&resolved);
+        let sink: Arc<dyn EventSink> = Arc::new(move |event: kernel::RunEvent| {
+            if let kernel::RunEvent::AskResolved(ask) = event { seen.lock().unwrap().push((ask.request_id, ask.approved)); }
+        });
+        // Read-only host: a command writing a file needs the user's confirmation first.
+        let saved = ctx.save_ssh_profile(&server.host(), sink.as_ref()).await.unwrap();
+        assert!(saved.read_only_mode);
+        ctx.connect_ssh_profile(&saved.id, true, sink.as_ref()).await.unwrap();
+        let conversation = ctx.store.create_conversation(Some("Stop before approval".into()), None, None).unwrap();
+        ctx.set_conversation_permission(&conversation.id, PermissionMode::Collaborate).await.unwrap();
+        let marker = dir.path().join("approved-later");
+        let quoted = marker.to_string_lossy().replace('\'', "'\\''");
+        let req = SshExecRequest {
+            conversation_id: Some(conversation.id.clone()), profile_id: saved.id.clone(),
+            command: format!("echo ran > '{quoted}'"), exec_id: Some("term-awaiting".into()),
+        };
+        let running = { let (ctx, sink) = (ctx.clone(), Arc::clone(&sink)); tokio::spawn(async move { ctx.execute_ssh_command(req, sink.as_ref()).await }) };
+        let ask = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let Some(ask) = ctx.list_pending_asks().into_iter().next() { return ask; }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }).await.expect("the command waits for confirmation");
+
+        assert!(ctx.cancel_terminal_command("term-awaiting").await.unwrap(), "Stop reaches a command awaiting approval");
+        let outcome = tokio::time::timeout(Duration::from_secs(3), running).await.unwrap().unwrap();
+        assert!(matches!(&outcome, Err(AppError::Cancelled(msg)) if msg.contains("did not run")), "{outcome:?}");
+        assert!(ctx.list_pending_asks().is_empty(), "the confirmation is withdrawn");
+        assert_eq!(resolved.lock().unwrap().as_slice(), &[(ask.request_id.clone(), false)], "the open card is closed");
+        assert!(!ctx.resolve_approval(&ask.request_id, true, None, sink.as_ref()).unwrap(), "approving afterwards resolves nothing");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(!marker.exists(), "the stopped command never ran on the host");
+        let task = ctx.list_background_tasks().unwrap().into_iter().find(|t| t.task_id == "ssh:term-awaiting").unwrap();
+        assert_eq!(task.status, BackgroundTaskStatus::Cancelled);
+        assert!(!ctx.cancel_terminal_command("term-awaiting").await.unwrap(), "nothing is left to stop");
+        ctx.disconnect_ssh_profile(&saved.id, sink.as_ref()).await.unwrap();
+    });
+}
+
+#[test]
 fn conversation_server_binding_is_stored_with_the_conversation_and_survives_a_restart() {
     runtime().block_on(async {
         let dir = tempfile::tempdir().unwrap();

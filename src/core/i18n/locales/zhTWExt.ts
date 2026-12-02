@@ -398,6 +398,7 @@ export const zhTWExt: Record<keyof typeof enExt, string> = {
   "terminal.commandPlaceholder": "輸入本機命令並按 Enter 執行…",
   "terminal.runButton": "執行",
   "terminal.stopButton": "停止",
+  "terminal.stopFoundNothing": "沒有停止任何命令：應用程式裡沒有這筆紀錄對應的執行中命令，它可能已經結束。",
   "terminal.clearButton": "清空",
   "terminal.empty": "在下方輸入命令以檢視即時 stdout/stderr 串流輸出。",
   "terminal.runningBadge": "執行中",

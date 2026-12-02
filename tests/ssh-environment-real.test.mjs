@@ -203,6 +203,35 @@ test("[SSH-01-UI] environment switcher connects, browses, runs, forwards and rel
       assert.equal(ps.stdout.trim(), "0", "the remote process group is gone");
     });
 
+    await t.test("Stop while a remote command awaits approval withdraws it; a Stop that finds nothing says so", async () => {
+      const store = useTerminalStore.getState();
+      const marker = path.join(canonical, "approved-later.txt");
+      // The host is read-only: writing a file waits for the user's confirmation.
+      const running = store.runCommand({ conversationId: conversation.id, cwd: `Loopback:${canonical}`, command: "echo ran > approved-later.txt", remoteProfileId: host().id });
+      const ask = await until(async () => (await ipc.listPendingAsks()).find((a) => a.kind !== "trust_host"), "the write asks for confirmation");
+      const entry = useTerminalStore.getState().entries.find((e) => e.command === "echo ran > approved-later.txt");
+      assert.equal(await store.cancelActive(entry.execId), true, "Stop reaches the command awaiting approval");
+      assert.equal(await running, null);
+      const done = useTerminalStore.getState().entries.find((e) => e.execId === entry.execId);
+      assert.equal(done.status, "cancelled");
+      assert.match(done.errorMessage ?? "", /did not run/);
+      assert.deepEqual(await ipc.listPendingAsks(), [], "the confirmation is withdrawn");
+      assert.equal(await ipc.resolveAsk({ requestId: ask.requestId, approved: true }).catch(() => false), false, "approving afterwards runs nothing");
+      await delay(300);
+      await assert.rejects(readFile(marker), /ENOENT/, "the command never ran on the host");
+
+      // An entry the backend no longer runs (as after a server restart): Stop must say nothing was stopped.
+      const orphan = { ...done, execId: "term-orphan", status: "running", manualControl: "running", errorMessage: null, command: "sleep 99" };
+      useTerminalStore.setState((state) => ({ entries: [...state.entries, orphan] }));
+      assert.equal(await store.cancelActive("term-orphan"), false);
+      const after = useTerminalStore.getState().entries.find((e) => e.execId === "term-orphan");
+      assert.equal(after.stopFoundNothing, true);
+      assert.equal(after.manualControl, "running", "the entry is not pretended to be stopped");
+      const pane = render(ui.TerminalPane, { conversationId: conversation.id, remote: { profileId: host().id, label: "Loopback", dir: canonical } });
+      assert.ok(pane.includes("Nothing was stopped: the app has no running command for this entry."), "the user is told");
+      useTerminalStore.setState((state) => ({ entries: state.entries.filter((e) => e.execId !== "term-orphan") }));
+    });
+
     await t.test("port forwards carry bytes, reselect a busy local port with a notice, and are cancellable", async () => {
       const local = await freePort();
       let updated = await ssh().addForward(host().id, local, remotePort);

@@ -422,6 +422,7 @@ export const enExt = {
   "terminal.commandPlaceholder": "Run a local shell command and press Enter…",
   "terminal.runButton": "Run",
   "terminal.stopButton": "Stop",
+  "terminal.stopFoundNothing": "Nothing was stopped: the app has no running command for this entry. It may have already finished.",
   "terminal.clearButton": "Clear",
   "terminal.empty": "Run a command below to inspect live stdout/stderr output.",
   "terminal.runningBadge": "Running",

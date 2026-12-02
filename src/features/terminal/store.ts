@@ -12,6 +12,7 @@ import type {
 import { parseRoutedTaskId } from "@/core/backgroundTaskId";
 import { extractErrorMessage } from "@/core/errors";
 import { ipc } from "@/core/transport";
+import { logWarn } from "@/core/log";
 
 export type TerminalEntryStatus = "running" | "done" | "cancelled" | "error";
 
@@ -31,6 +32,8 @@ export interface TerminalEntry {
   startedAt: string;
   /** Set when the command ran on an SSH host through the guarded SSH command path. */
   remoteProfileId?: string;
+  /** Stop found no running command with this exec id in the app (it had already ended or was never started there). */
+  stopFoundNothing?: boolean;
 }
 
 export interface ExpandedOutputState {
@@ -325,10 +328,12 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => {
   async cancelActive(execId) {
     const active = get().entries.find((entry) => entry.execId === execId);
     if (active?.manualControl !== "running") return false;
-    updateEntry(execId, (entry) => ({ ...entry, manualControl: "cancelling", errorMessage: null }));
+    updateEntry(execId, (entry) => ({ ...entry, manualControl: "cancelling", errorMessage: null, stopFoundNothing: undefined }));
     try {
-      // Local and remote commands are both stopped by their exec id.
+      // Local and remote commands are both stopped by their exec id, also while awaiting approval.
       if (await ipc.cancelTerminalCommand(execId)) return true;
+      logWarn("terminal", "stop_found_nothing", execId);
+      updateEntry(execId, (entry) => ({ ...entry, stopFoundNothing: true }));
     } catch (err) {
       updateEntry(execId, (entry) => ({ ...entry, errorMessage: extractErrorMessage(err) }));
     }

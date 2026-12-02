@@ -398,6 +398,7 @@ export const zhCNExt: Record<keyof typeof enExt, string> = {
   "terminal.commandPlaceholder": "输入本地命令并按回车执行…",
   "terminal.runButton": "执行",
   "terminal.stopButton": "停止",
+  "terminal.stopFoundNothing": "没有停止任何命令：应用里没有这条记录对应的运行中命令，它可能已经结束。",
   "terminal.clearButton": "清空",
   "terminal.empty": "在下方输入命令以查看实时 stdout/stderr 流式输出。",
   "terminal.runningBadge": "运行中",

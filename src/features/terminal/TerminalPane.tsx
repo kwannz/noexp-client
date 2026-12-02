@@ -337,6 +337,13 @@ function TerminalEntryCard({
         </pre>
       )}
 
+      {entry.stopFoundNothing && (
+        <div role="alert" data-testid="terminal-stop-found-nothing" className="flex items-center gap-1.5 font-sans text-[11.5px] text-accent-rose">
+          <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+          <span>{tr("terminal.stopFoundNothing")}</span>
+        </div>
+      )}
+
       {entry.errorMessage && (
         <div className="flex items-center gap-1.5 font-sans text-[11.5px] text-accent-rose">
           <AlertCircle className="h-3.5 w-3.5 shrink-0" />

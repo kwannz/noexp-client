@@ -4,7 +4,7 @@ use core::tools::ssh_manager::SshExecResult;
 use core::guard::require_ssh_command_mode;
 use core::{assess_ssh_command, request_trust_host_and_persist, AskOutcome, HostKeyChallenge};
 use kernel::{
-    AppError, AppResult, Conversation, ErrorClass, EventSink, RunEvent, SshConfigAlias, SshExecRequest,
+    AppError, AppResult, BackgroundTaskStatus, Conversation, ErrorClass, EventSink, RunEvent, SshConfigAlias, SshExecRequest,
     SshHostConfig, SshHostSummary, DEFAULT_STORED_OUTPUT_INLINE_CHARS,
 };
 
@@ -26,6 +26,11 @@ fn host_key_refusal(err: &AppError) -> Option<HostKeyRefusal> {
     } else {
         None
     }
+}
+
+/// The remote command was stopped while it waited for confirmation; it never ran.
+fn stopped_before_running() -> AppError {
+    AppError::Cancelled("SSH command stopped before it was approved; it did not run".to_string())
 }
 
 /// Background task id of a remote terminal command, keyed by the terminal's exec id so Stop
@@ -271,29 +276,12 @@ impl AppContext {
             return Err(AppError::InvalidInput(format!("Terminal command {exec_id} is already running")));
         }
 
-        if let Some(finding) =
-            assess_ssh_command(&profile.alias, &req.command, profile.read_only_mode)
-        {
-            if finding.denied_by_policy {
-                return Err(AppError::ApprovalRejected(finding.summary));
-            }
-            let approval = finding.into_approval_request(conv_id.clone(), None);
-            match self
-                .approval_gate
-                .ask_and_wait(None, approval, None, sink)
-                .await
-            {
-                AskOutcome::Approved { .. } => {}
-                AskOutcome::Denied { error, .. } => return Err(error),
-                AskOutcome::Cancelled => {
-                    return Err(AppError::Cancelled(
-                        "SSH command confirmation cancelled".to_string(),
-                    ));
-                }
-            }
+        let finding = assess_ssh_command(&profile.alias, &req.command, profile.read_only_mode);
+        if let Some(finding) = finding.as_ref().filter(|f| f.denied_by_policy) {
+            return Err(AppError::ApprovalRejected(finding.summary.clone()));
         }
-
-        let (ssh_task_id, cancel_rx) = self.track_ssh_start(
+        // Tracked before any confirmation so Stop reaches a command still waiting for approval.
+        let (ssh_task_id, mut cancel_rx) = self.track_ssh_start(
             task_id,
             &req.profile_id,
             &profile.alias,
@@ -301,6 +289,38 @@ impl AppContext {
             req.conversation_id.clone(),
             sink,
         );
+        if let Some(finding) = finding {
+            self.background_tracker.update_task(
+                &ssh_task_id, None, None, Some(Some("awaiting_approval".to_string())),
+                Some(format!("Waiting for approval to run on {}", profile.alias)), None, sink,
+            );
+            let approval = finding.into_approval_request(conv_id.clone(), None);
+            let refused = match self.approval_gate.ask_and_wait(None, approval, Some(&mut cancel_rx), sink).await {
+                AskOutcome::Approved { .. } if *cancel_rx.borrow() => Some(stopped_before_running()),
+                AskOutcome::Approved { .. } => None,
+                AskOutcome::Denied { error, .. } => Some(error),
+                AskOutcome::Cancelled => Some(stopped_before_running()),
+            };
+            if let Some(err) = refused {
+                let result = Err(err);
+                match &result {
+                    // Nothing reached the host, so the task is plainly cancelled (not "may still run").
+                    Err(AppError::Cancelled(msg)) => {
+                        self.background_tracker.update_task(
+                            &ssh_task_id, Some(BackgroundTaskStatus::Cancelled), None,
+                            Some(Some("cancelled".to_string())), Some(msg.clone()), None, sink,
+                        );
+                    }
+                    _ => self.track_ssh_finish(&ssh_task_id, &result, sink),
+                }
+                return result;
+            }
+            self.background_tracker.update_task(
+                &ssh_task_id, None, None, Some(Some("running".to_string())),
+                Some(format!("Executing on {}", profile.alias)), None, sink,
+            );
+        }
+
         let exec_res = self
             .ssh
             .execute_command_for_conversation(
