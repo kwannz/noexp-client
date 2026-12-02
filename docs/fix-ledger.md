@@ -747,3 +747,13 @@ AGENTS.md 要求整个应用在系统钥匙串里只占一个条目、存全部�
 | `crates/core/src/tools/workspace_search.rs`（1,005） | 沙箱内、遵守 `.gitignore` 的文件遍历（含嵌套 `.gitignore` 解析与 `MAX_WALK_FILES`）移到私有子模块 `workspace_search/walk.rs`（689 / 336 行） |
 
 每次拆分后运行 `cargo build` 与所在 crate 的全部测试，均通过；测试数与拆分前相同（core 库 202 过 2 忽略；app 全部 45 个测试目标通过，`group_chat` 2 个、`group_chat_memory` 1 个）。拆分后全部 `.rs` 文件中最大的非 kernel 文件为 `crates/core/src/run/events.rs` 997 行。没有新增失败测试：行为不变，判据是规则 1 由 12 条降为 0 条。真机验收不适用（无产品行为变化）。
+
+<a id="core-05"></a>
+
+### CORE-05（审计 CORE-05）：辅助模型调用只剩一份 `text_gen::aux_turn`
+
+审计指出辅助模型调用写了三份：`prompt/text_gen.rs` 的 `run_aux_json_turn`（提交说明、分支名）、`prompt/compiler.rs` 中 `enhance_prompt_via_gateway` 内联的一份（NET-030/031/032 与前者逐行重复）、`run/title_refinement.rs` 的第三份（RUN-047）。复核当前代码：三份都用 `ModelStreamRequest::auxiliary`（Terra、默认 effort、不等目录）与 20 秒超时，都不记用量；差别在错误分类——提示词增强保留网关回答自带的类别（额度、鉴权拒绝为 UserFixable，记 NET-032），传输失败记 NET-031；提交说明与分支名把所有失败都记成 NET-032 Transient，于是网关明确拒绝（如 `insufficient_quota`）被当作可重试；标题细化直接透传底层错误，超时记 RUN-047。
+
+改动：`text_gen.rs` 中唯一的 `pub(crate) async fn aux_turn(model_client, config, system_prompt, user_prompt, op_label)` 承担密钥检查（NET-030 UserFixable）、请求构造、20 秒超时（NET-031 Transient）与错误分类（网关回答保留其类别记 NET-032，无网关回答记 NET-031 Transient），取的是三份中最完整的提示词增强那份。提示词增强、提交说明、分支名、标题细化四个调用方都改为调用它；`compiler.rs` 的内联实现与 `ENHANCE_PROMPT_TIMEOUT`、`title_refinement.rs` 的内联实现与 `TITLE_REFINEMENT_TIMEOUT` 删除，`run_aux_json_turn` 改名为 `aux_turn`。各调用方原有的前置判断不变：空草稿直接返回空结果，空 diff/空请求报 InvalidInput，标题细化在未配置密钥或无历史时不发请求（后台任务，失败只记日志）。可见变化：提交说明与分支名遇到网关拒绝时报 UserFixable 而非 Transient；标题细化的失败码改为 NET-030/031/032（只出现在 RUN-047 的 warn 日志里）。NET-030/031/032 现在只出现在 `text_gen.rs` 一个产品文件中，`scripts/check-error-codes.mjs` 中这三个跨文件共享码的登记随之删除（规则 13 要求）。
+
+测试：`crates/core/src/tests/aux_turn.rs` 的 "every_auxiliary_caller_reports_a_gateway_quota_denial_as_user_fixable" 用回环 Responses 对端（`tests/support/responses.rs`）对四个调用方各回一次 200 + `insufficient_quota` 错误信封，断言四者都得到 NET-032、UserFixable、包含网关原文，请求模型都是 Terra，指令依次是四个任务，且标题未被改动。改动前该测试在提交说明处失败（`left: Transient, right: UserFixable`），改动后通过。另跑 core 的 prompt 测试、`tests_browser_and_memory`、`e2e_scenarios`（含标题细化成功路径）与 app 的 `r14b_routing_and_effort`、`card6_modes_roles_r14d`，均通过。真机验收（提交说明、分支名在真实网关下的拒绝提示）：未测，本工作树无应用已保存的网关凭据。

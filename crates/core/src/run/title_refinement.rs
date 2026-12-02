@@ -2,25 +2,19 @@
 //!
 //! Turn 1 keeps instant 0ms local `derive_conversation_title` during `prepare_send_message`.
 //! After Turn 1 completes, this module spawns a non-blocking background task that routes through
-//! the configured Terra model and the sole `ModelClient::stream_turn`
-//! entrypoint with thinking disabled, validates strict `{ title, needsRefinement }` JSON, updates
-//! SQLite, and emits `RunEvent::ConversationTitleUpdated`. Failures are logged ONLY and never
+//! the shared auxiliary model call `text_gen::aux_turn` (Terra, thinking disabled, CORE-05),
+//! validates strict `{ title, needsRefinement }` JSON, updates SQLite, and emits `RunEvent::ConversationTitleUpdated`. Failures are logged ONLY and never
 //! interrupt the user or emit `RunEvent::Error`.
 
 use std::sync::Arc;
-use std::time::Duration;
 
-use tokio::sync::watch;
-
-use kernel::{AppResult, ConversationTitleUpdatedPayload, EventSink, ModelStreamRequest, RunEvent};
+use kernel::{AppResult, ConversationTitleUpdatedPayload, EventSink, RunEvent};
 
 use crate::prompt::text_gen::{
-    build_conversation_title_prompt, decode_conversation_title_output, format_title_context,
-    ConversationTitleOutput,
+    aux_turn, build_conversation_title_prompt, decode_conversation_title_output,
+    format_title_context, ConversationTitleOutput,
 };
 use crate::run::runner::RunEngine;
-
-const TITLE_REFINEMENT_TIMEOUT: Duration = Duration::from_secs(20);
 
 impl RunEngine {
     /// Spawns a non-blocking background task to refine the conversation title after Turn 1.
@@ -70,7 +64,7 @@ impl RunEngine {
         });
     }
 
-    async fn refine_conversation_title_once(
+    pub(crate) async fn refine_conversation_title_once(
         &self,
         conversation_id: &str,
         sink: &dyn EventSink,
@@ -90,30 +84,16 @@ impl RunEngine {
         let (system_prompt, user_prompt) =
             build_conversation_title_prompt(&history_block, Some(&expected_previous_title));
 
-        let (_cancel_tx, mut cancel_rx) = watch::channel(false);
-        let stream_req = ModelStreamRequest::auxiliary(&config, &system_prompt, &user_prompt);
-
-        let on_chunk = |_reasoning_delta: &str, _content_delta: &str| {};
-        let timed = tokio::time::timeout(
-            TITLE_REFINEMENT_TIMEOUT,
-            self.model_client
-                .stream_turn(stream_req, &mut cancel_rx, &on_chunk),
+        let content = aux_turn(
+            self.model_client.as_ref(),
+            &config,
+            &system_prompt,
+            &user_prompt,
+            "conversation title refinement",
         )
-        .await;
+        .await?;
 
-        let stream_out = match timed {
-            Ok(Ok(out)) => out,
-            Ok(Err(stream_err)) => return Err(stream_err.error),
-            Err(_) => {
-                return Err(kernel::AppError::coded(
-                    "RUN-047",
-                    kernel::ErrorClass::Transient,
-                    "Async conversation title refinement timed out",
-                ));
-            }
-        };
-
-        let decoded = decode_conversation_title_output(&stream_out.content)?;
+        let decoded = decode_conversation_title_output(&content)?;
 
         // Do not overwrite if the user manually renamed the conversation while refinement was in flight.
         let latest = self.store.get_conversation(conversation_id)?;

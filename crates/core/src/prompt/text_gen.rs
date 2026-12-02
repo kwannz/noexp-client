@@ -15,7 +15,7 @@ use crate::prompt::templates::{sanitize_single_line_metadata, wrap_untrusted_blo
 
 pub const MAX_COMMIT_STAT_CHARS: usize = 6_000;
 pub const MAX_COMMIT_PATCH_CHARS: usize = 40_000;
-const AUX_TEXT_GEN_TIMEOUT: Duration = Duration::from_secs(20);
+const AUX_TURN_TIMEOUT: Duration = Duration::from_secs(20);
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
@@ -347,7 +347,11 @@ pub fn decode_branch_name_output(raw: &str) -> AppResult<String> {
     Ok(cleaned)
 }
 
-async fn run_aux_json_turn(
+/// The one auxiliary model call (CORE-05): prompt enhancement, commit messages, branch names and
+/// conversation titles all go through here, so they share the key check, the Terra model from
+/// `ModelStreamRequest::auxiliary`, the timeout and the error classification.
+/// `op_label` names the operation in error text, e.g. "prompt enhancement".
+pub(crate) async fn aux_turn(
     model_client: &dyn ModelClient,
     config: &GlobalConfig,
     system_prompt: &str,
@@ -365,7 +369,7 @@ async fn run_aux_json_turn(
     let req = ModelStreamRequest::auxiliary(config, system_prompt, user_prompt);
 
     let attempt = match tokio::time::timeout(
-        AUX_TEXT_GEN_TIMEOUT,
+        AUX_TURN_TIMEOUT,
         model_client.stream_turn(req, &mut cancel_rx, &|_, _| {}),
     )
     .await
@@ -375,26 +379,30 @@ async fn run_aux_json_turn(
             return Err(AppError::coded(
                 "NET-031",
                 ErrorClass::Transient,
-                format!(
-                    "{op_label} timed out after {}s",
-                    AUX_TEXT_GEN_TIMEOUT.as_secs()
-                ),
+                format!("{op_label} timed out after {}s", AUX_TURN_TIMEOUT.as_secs()),
             ));
         }
     };
 
-    let output = attempt.map_err(|attempt_err| {
-        AppError::coded(
+    // A gateway answer keeps its own class (quota and auth denials are UserFixable);
+    // a transport failure that never produced one is Transient.
+    let output = attempt.map_err(|attempt_err| match attempt_err.upstream_response_class {
+        Some(class) => AppError::coded(
             "NET-032",
-            ErrorClass::Transient,
+            class,
             format!("{op_label} failed: {}", attempt_err.error),
-        )
+        ),
+        None => AppError::coded(
+            "NET-031",
+            ErrorClass::Transient,
+            format!("{op_label} request failed: {}", attempt_err.error),
+        ),
     })?;
     Ok(output.content)
 }
 
 /// Generates a structured commit message draft with the configured Terra model
-/// and the single `ModelClient::stream_turn` entry with thinking disabled (M8 / M20 §3 / R10).
+/// through the shared auxiliary call `aux_turn` with thinking disabled (M8 / M20 §3 / R10).
 pub async fn generate_commit_message_via_gateway(
     model_client: &dyn ModelClient,
     config: &GlobalConfig,
@@ -409,19 +417,19 @@ pub async fn generate_commit_message_via_gateway(
     }
     let (system_prompt, user_prompt) =
         build_commit_message_prompt(stat, patch, &config.commit_style, custom_instructions);
-    let raw = run_aux_json_turn(
+    let raw = aux_turn(
         model_client,
         config,
         &system_prompt,
         &user_prompt,
-        "Commit message generation",
+        "commit message generation",
     )
     .await?;
     decode_commit_message_output(&raw, kernel::DEFAULT_MODEL_ID)
 }
 
 /// Generates a Git branch name with the configured Terra model and the single
-/// `ModelClient::stream_turn` entry with thinking disabled (M8 / M20 §3 / R10).
+/// auxiliary call `aux_turn` with thinking disabled (M8 / M20 §3 / R10).
 pub async fn generate_branch_name_via_gateway(
     model_client: &dyn ModelClient,
     config: &GlobalConfig,
@@ -434,12 +442,12 @@ pub async fn generate_branch_name_via_gateway(
         ));
     }
     let (system_prompt, user_prompt) = build_branch_name_prompt(user_message, naming_mode);
-    let raw = run_aux_json_turn(
+    let raw = aux_turn(
         model_client,
         config,
         &system_prompt,
         &user_prompt,
-        "Branch name generation",
+        "branch name generation",
     )
     .await?;
     decode_branch_name_output(&raw)
