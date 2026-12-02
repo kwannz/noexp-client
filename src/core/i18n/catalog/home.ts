@@ -56,6 +56,16 @@ export const homeCatalog = {
     zhCN: "不知道从哪开始？试试这几个。",
     zhTW: "不知道從哪開始？試試這幾個。",
   },
+  "home.videoDesc": {
+    en: "Put images from this device in order, set how long each shows, and export a video.",
+    zhCN: "把本机图片排好顺序、设定每张的时长，导出成视频。",
+    zhTW: "把本機圖片排好順序、設定每張的時長，匯出成影片。",
+  },
+  "home.videoAction": {
+    en: "Open video studio",
+    zhCN: "打开视频工作室",
+    zhTW: "開啟影片工作室",
+  },
   "home.workflowDesc": {
     en: "Break a goal into steps, approve the plan, then let it run.",
     zhCN: "把目标拆成步骤，审批计划后再执行。",

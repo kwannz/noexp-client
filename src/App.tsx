@@ -682,7 +682,7 @@ export function App() {
                 onRunWorkflow={(id) => void handleRunApprovedPlan(id).then((next) => {
                   if (next === "review") commonChat.onOpenWorkflows();
                 })}
-                welcomeActions={welcome ? <WorkspaceHomeActions bound={Boolean(activeWorkspaceCwd)}
+                welcomeActions={welcome ? (open) => <WorkspaceHomeActions bound={Boolean(activeWorkspaceCwd)} onVideo={open.video}
                   onFiles={() => {
                     if (!activeWorkspaceCwd) { setFolderPickerOpen(true); return; }
                     setSplitTab("files"); setSplitOpen(true);

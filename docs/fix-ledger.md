@@ -1400,3 +1400,34 @@ Node 脚本、测试与 bench 仍直接读环境变量，名字与登记表一�
 
 验收（浏览器形态，已走）：真实 `server` 进程、临时数据目录，界面中文，1440×900；页面里删掉 `window.MediaRecorder` 模拟桌面 WebView 没有录制能力（浏览器面板打不开系统文件选择器，图片由页面脚本放进真实的文件输入框）。空状态：`/video` 打开工作室，写明「由运行 noexp 的电脑上的 ffmpeg（libx264）编码 MP4。最多 64 张图片、300 秒」，导出按钮在没有图片时禁用；broken.png 被指名为无法读取。取消：红图设为 290 秒后导出，状态为「正在用运行 noexp 的电脑上的 FFmpeg 编码…」，停止后显示「已停止。没有生成文件」；一次停在上传帧时，一次停在编码中，服务端日志显示 FFmpeg 被取消，进程不在、临时目录已删。成功：蓝 0.6 秒在前、红 1 秒在后导出 blue.mp4（在页面里截下文件数据，没有写进你的「下载」目录），video/mp4、4 KB、1280×720、1.58 秒，0.3 秒处为蓝、1.2 秒处为红、左侧边框为 Ink 背景。失败：服务端指向一个列出 libx264 但编码失败的脚本，导出显示「无法用 FFmpeg 编码这段视频。原因：…exited with exit status: 1: Conversion failed: disk full」；指向不存在的程序时显示「此窗口无法录制视频，因此不能导出」与 `NOEXP_FFMPEG_BIN` 不存在的原因，导出禁用，控制台只有预期的 400。手动验收中发现用户停止也被记成警告，改为 info。
 未测：桌面（Tauri / WKWebView）形态未启动，命令经同一个 `invoke_command` 与注册表，WKWebView 是否缺少 MediaRecorder 未在本机确认；「浏览器录制自身失败后改用 FFmpeg」这条路径没有自动化测试也没有手动走（Chromium 的 MediaRecorder 不会自行失败，伪造失败就是替身）；真实 `ai.noexp.net` 网关与远端 SSH 不涉及。
+
+<a id="creao-17"></a>
+### CREAO-17（来源 codex/creao-home-visual dfaf1891）：首页「noexp 能做什么」加入视频工作室卡片；其余元素逐项记录
+
+来源提交另起一套首页（`WorkspaceHome.tsx` 的 `HomeToolbar`/`HomeScope`/`HomeLaunchers`、`isWorkspaceHome.ts`、写死颜色的 `workspaceHome.css`、三张 `public/home/*.webp` 插图），并改 `Sidebar.tsx`、`TopNav.tsx`、`ChatStream.tsx`、`Composer.tsx`、`ComposerActions.tsx`。今天已有 CREAO-UI-01c 的首页（ADR-019），不再起第二个首页组件。按 CREAO 实际首页（`.claude/reports/creao-full-capture-2026-12-02.md`「Center column — home」）逐项对照，只挂到 noexp 真实有的能力上：
+
+| 来源元素 | 处理 | 原因 |
+| --- | --- | --- |
+| `isWorkspaceHome`（空闲、无消息、无运行、无待批、工具区关闭、不在切换中才显示首页） | 已覆盖 | `showMainWelcome` 判断同样的条件，并且还要求对话已载入、不是侧聊、没有中断的运行 |
+| `HomeScope`：标题上方的工作区药丸，展开后放 `WorkspaceBar` | 已覆盖 | CREAO-UI-01c 的环境切换药丸（`WorkspaceEnvironment welcome`，本机文件夹 / SSH 服务器），对应 CREAO 的团队药丸 |
+| 衬线问候 `home.question` | 已覆盖 | CREAO-UI-01c 已有同一文案键与衬线标题 |
+| `HomeToolbar`：首页把整条顶栏收进「…」弹层，侧栏收起时显示重新打开按钮 | 不移植 | CREAO 首页的顶栏一直可见（模型档位与媒体下拉），这是来源自己的设计；顶栏的模型与推理档位按 ADR-019 保留；侧栏收起后的入口已由 CREAO-UI-01b 提供 |
+| 常用卡「制作一段视频 / 打开视频工作室」 | **移植** | CREAO「能做什么」第一张就是视频卡；视频工作室已是真实能力（CREAO-08/14），ADR-019 当时因它尚未合入才没有放 |
+| 常用卡「设计一套幻灯片 / 创建幻灯片」 | 跳过 | noexp 的幻灯片编辑器只能从一条回复打开（「将这条回复做成幻灯片」与 `/slide`，CREAO-05/03），没有从空白新建的能力；空对话的首页上没有回复，放这张卡只能做成空按钮 |
+| 常用卡「规划一个工作流 / 开始规划」 | 已覆盖 | 首页已有「规划工作流」卡，打开任务里的工作流 |
+| 三张卡片插图 `public/home/{video,slides,workflow}.webp` | 不移植 | 提交没有记录来源与许可，来历不明的图片不进产品；首页卡片按 CREAO-UI-01c 用该能力的步骤线条图标，不放示例媒体 |
+| `workspaceHome.css` 的暖色底与写死的颜色、字号 | 已覆盖 | CREAO-UI-01a 的「纸 / 墨」主题令牌与 CREAO-UI-01c 的首页样式；不写死颜色 |
+| `ChatStream`：首页去掉旧的大标题，未连网关时一个「配置网关」按钮，示例收进「示例提示」折叠 | 已覆盖 | `ChatWorkspace` 的首页已是：问候、未连网关时的设置按钮、`home.examples` 折叠的对话示例 |
+| `Composer` 首页占位文字 `home.placeholder` | 已覆盖 | `chat.placeholder` 已写明 `/` 与 `@`（CREAO-03），不再分首页与对话两份 |
+| `Composer` 首页隐藏 @ 按钮、把侧聊和 ego lite 开关挪进「+」菜单、隐藏麦克风、加「转写」按钮、空草稿隐藏「润色」 | 不移植 | ADR-019 的输入框是「+、@、noexp 已有的开关、发送」；侧聊入口在对话栏标题（SIDE-01）；语音输入已按用户要求删除；转写的唯一入口是 `/transcribe`（CREAO-15，UI-04-REG 每种能力一个入口） |
+| `ComposerActions` 的 `data-composer-menu` 与首页「+」菜单向下展开 | 不移植 | 只服务于上面的首页顶栏布局；今天首页的输入框在问候下方，菜单位置沿用对话视图 |
+| `Sidebar`：字标、搜索、收起、新对话、底部「本地」与设置 | 已覆盖 | CREAO-UI-01b |
+| `Sidebar` 导航行：文件、任务 | 已覆盖 | 文件是右侧工具区的标签（首页「工作区文件」卡也能打开），任务是顶栏按钮；按 UI-04-REG 每个工具一个入口，不加第二个 |
+| `Sidebar` 导航行：视频工作室 | 本次不做 | 工作室属于某个对话的 Preview，不是工具注册表里的工具，侧栏行由注册表生成；做成侧栏行需要先决定它在注册表里的形态，另立编号 |
+| `Sidebar` 底部技能预设折叠 | 不移植 | 侧栏已没有技能预设（种子技能删除） |
+| README 与 CHANGELOG 的「本地工作区首页」段 | 改写 | 只写本次真实发生的变化 |
+| `tests/creao-home.test.mjs`（只调用 `isWorkspaceHome` 纯函数） | 改为真实界面测试 | 见下 |
+
+改动：首页「noexp 能做什么」第一张卡是「视频工作室」（步骤图标：图片 → 时长 → 影片），说明「把本机图片排好顺序、设定每张的时长，导出成视频」，按钮「打开视频工作室」，点击在 Preview 打开本对话的视频工作室，右侧工具区打开后中间栏照常离开首页。打开动作只有一份：`ChatWorkspace` 里 `/video` 用的同一个 `openVideoStudio`，经 `welcomeActions` 改为接收本对话打开器的渲染函数交给 `WorkspaceHomeActions`；没有对话时打开器不存在，卡片不显示。四张卡时排成两列。i18n 新增 `home.videoDesc`、`home.videoAction`，三种语言，快照同步；卡片标题复用 `video.title`。
+
+测试：`tests/creao-home-real.test.mjs` 一条 `[CREAO-17]`：构建真实应用，真实 `server` 进程（临时数据目录、真实 SQLite），隔离的无头 Chromium 1440×900；选中一个空对话，首页的卡片依次为视频工作室、工作流、技能、浏览器，第一张标题与按钮文字正确；用真实鼠标点「Open video studio」，Preview 出现「Add images」与空状态说明，中间栏离开首页，页面无异常。改动前在卡片列表处失败（只有工作流、技能、浏览器）。

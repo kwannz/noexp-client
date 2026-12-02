@@ -3,13 +3,16 @@ import {
   ArrowRight,
   BookOpen,
   CornerDownRight,
+  Film,
   FolderOpen,
+  Images,
   Globe,
   ListChecks,
   MousePointerClick,
   Play,
   ShieldCheck,
   Sparkles,
+  Timer,
   type LucideProps,
 } from "lucide-react";
 import type { ConversationTreeView } from "@/core/bindings";
@@ -51,19 +54,22 @@ interface StartingPoint {
 
 /**
  * What the empty-chat home offers under the composer (CREAO-UI-01 / ADR-019). Every entry opens a
- * real noexp capability: the workspace folder, the workflow planner, the skills library and the
- * browser of the right tool area. The card pictures are the steps of that capability drawn with
+ * real noexp capability: the workspace folder, this chat's video studio (CREAO-17; absent until the
+ * chat exists), the workflow planner, the skills library and the browser of the right tool area. The card pictures are the steps of that capability drawn with
  * line icons, not sample content.
  */
-export function WorkspaceHomeActions({ bound, onFiles, onWorkflow, onSkills, onBrowser }: {
+export function WorkspaceHomeActions({ bound, onFiles, onVideo, onWorkflow, onSkills, onBrowser }: {
   bound: boolean;
   onFiles: () => void;
+  onVideo?: () => void;
   onWorkflow: () => void;
   onSkills: () => void;
   onBrowser: () => void;
 }) {
   const { t } = useI18n();
   const points: StartingPoint[] = [
+    ...(onVideo ? [{ id: "video", title: "video.title", description: "home.videoDesc", action: "home.videoAction",
+      steps: [Images, Timer, Film], onClick: onVideo } satisfies StartingPoint] : []),
     { id: "workflow", title: "home.workflow", description: "home.workflowDesc", action: "home.workflowAction",
       steps: [ListChecks, ShieldCheck, Play], onClick: onWorkflow },
     { id: "skills", title: "nav.skillsTooltip", description: "home.skillsDesc", action: "home.skillsAction",
@@ -93,7 +99,7 @@ export function WorkspaceHomeActions({ bound, onFiles, onWorkflow, onSkills, onB
         {t("home.canDo")}
       </h2>
       <p className="mt-1.5 text-sm text-ink-secondary">{t("home.canDoHint")}</p>
-      <div className="mt-4 grid grid-cols-3 gap-3 max-md:grid-cols-1">
+      <div className={cn("mt-4 grid gap-3 max-md:grid-cols-1", points.length === 4 ? "grid-cols-2" : "grid-cols-3")}>
         {points.map((point) => (
           <article key={point.id} data-home-start={point.id}
             className="flex min-w-0 flex-col overflow-hidden rounded-lg border border-hairline bg-surface hover:shadow-card-hover transition-shadow duration-base">

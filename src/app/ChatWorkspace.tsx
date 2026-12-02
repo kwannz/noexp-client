@@ -23,7 +23,8 @@ type Actions = Pick<ReturnType<typeof useWorkspaceActions>,
   "handleSwitchBranch" | "handleSelectPreset" | "handleResolveApproval" | "handleAppendToDraft">;
 
 interface ChatWorkspaceProps {
-  welcomeActions?: ReactNode;
+  /** The empty-chat home's starting points, given this chat's own openers (CREAO-17: the video studio). */
+  welcomeActions?: (open: { video?: () => void }) => ReactNode;
   conversationId: string | null;
   actions: Actions;
   config: GlobalConfig | null;
@@ -155,7 +156,7 @@ export function ChatWorkspace({
       reasoningEffort={draft.reasoningEffort ?? tree?.conversation.reasoningEffort ?? config?.defaultReasoningEffort ?? "default"}
       onChangeReasoningEffort={(reasoningEffort) => updateDraft(conversationId, { reasoningEffort })} />
     {welcomeActions && <div className="workspace-home-shortcuts">
-      {welcomeActions}
+      {welcomeActions({ video: openVideoStudio })}
       <div className="workspace-home-secondary">
         {/* Connected, the top bar's pill names the gateway; only the missing setup is repeated here. */}
         {!gatewayConnected && <button type="button" onClick={onOpenSettings}>{t("chat.configureGatewayTitle")}</button>}

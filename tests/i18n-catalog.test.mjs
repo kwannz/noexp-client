@@ -57,6 +57,7 @@ test.after(async () => {
 // versionRestored/versionStale and schedules.missingReferenceRestore.
 // CREAO-14 added the video studio's FFmpeg export keys video.ffmpegChecking/ffmpegReady/ffmpegExporting/ffmpegFallback
 // and error.vid.summary/next for FFmpeg export (VID-*) failures.
+// CREAO-17 added the home's video studio card keys home.videoDesc and home.videoAction.
 test("[HOTSPOT-I18N-01] the split catalog keeps every key and every text the translator produced before the split", async () => {
   const snapshot = JSON.parse(
     await readFile(path.resolve("tests/data/i18n-catalog-snapshot.json"), "utf8"),
