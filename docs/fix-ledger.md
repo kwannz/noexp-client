@@ -547,3 +547,9 @@ AUTH-OPEN-01 删除 Web 解锁后，几处测试名与变量仍写着一次性�
 
 `tests/tool-panes-real.test.mjs` 中"a running comparison can be left, shows a failed agent, and Discard cancels it with focus on the outcome"在 `ea499ee5` 的全量 Node 运行中 15 秒超时失败，单独运行三次 14/14 通过。待查：等待条件是否依赖固定时长，或全量并发下服务器/浏览器资源争用。修复前不计为回归，也不放宽超时充数。
 
+
+<a id="hotspot-cmd-01"></a>
+
+### HOTSPOT-CMD-01：命令声明按领域拆分，注册表仍只有一份
+
+`crates/app/src/command_registry.rs` 的 `command_table!` 在一个文件里声明全部 157 条命令，几乎每个功能分支都要改它，合并时反复冲突。修复：声明按领域拆到 `crates/app/src/command_registry/` 下 13 个文件（approvals、browser、chat、computer、config、group、memory、plugins、schedule、skills、ssh、tasks、workspace），每个文件一个 `command_domain!` 块，生成该领域的 `DOMAIN`（条目表与变体到线协议名的映射）；子模块因此可直接使用注册表的私有项，不新增公开项。注册表仍是唯一入口：一个条目类型、一张 `COMMAND_DOMAINS` 列表、一次查找、一个 `validate_command_registry`（启动时由 `AppContext` 调用，替代 `assert_command_table_unique`）。拆分前 `command_name` 是一个穷尽的 `match`，漏声明是编译错误；拆分后这项保证改由运行时校验承担：校验从 `Command` 的派生 `Deserialize` 读出全部线协议名（以自定义 serde 错误类型截获 `unknown_variant` 给出的变体表，不读源码），要求每个名称恰好在一个领域声明、每个声明名都是线协议名、名称非空且不重复（重复时报出两个领域名），任一不成立即以 `APP-010` 拒绝启动。157 行声明逐字未变（排序后与原表逐行比对一致），线协议名、`desktop_only`、`direct`/`blocking` 与处理器不变，`src/core/bindings` 无差异。新测试 `every_command_variant_is_declared_in_exactly_one_domain`、`a_domain_left_out_of_the_registry_fails_validation`、`registry_is_valid_and_indexes_every_command_variant`，重复检查改为跨领域；拆分前领域不存在，这些测试无法编译；临时删去 `export_skills` 的声明时三项失败（含启动校验），恢复后通过。行数：`command_registry.rs` 472 → 461（含新增校验与测试），领域文件 10–37 行，共 241 行。`cargo test -p app`（137 项）、`cargo test -p server`（23 项）、`node scripts/check.mjs`、`tsc --noEmit` 通过。纯重构，真机双形态验收未做（隔离工作树中运行，无运行中的应用）。

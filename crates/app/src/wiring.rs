@@ -182,8 +182,8 @@ impl AppContext {
         secrets_dir: impl AsRef<Path>,
         workspace_documents: Option<PathBuf>,
     ) -> AppResult<Self> {
-        // Card 2.3 / M12 #4 startup assertion: single static command table has zero duplicates.
-        crate::command_registry::assert_command_table_unique()?;
+        // Card 2.3 / M12 #4, HOTSPOT-CMD-01: every Command variant is declared exactly once.
+        crate::command_registry::validate_command_registry()?;
 
         // R5 Startup Crash Recovery (Card 1.7 / M18): transition any lingering in-progress
         // runs to `interrupted` without auto-continuing, and assert zero remain in-progress.
