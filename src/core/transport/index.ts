@@ -766,7 +766,7 @@ export const ipc = {
 
   /** INFRA-07b: steps of this server's startup worktree cleanup that failed. */
   async listStartupCleanupFailures(): Promise<StartupCleanupFailure[]> {
-    return callCommand<StartupCleanupFailure[]>({ cmd: "list_startup_cleanup_failures" });
+    return callCommand({ cmd: "list_startup_cleanup_failures" });
   },
 
   ...createDiagnosticsTransport(callCommand),

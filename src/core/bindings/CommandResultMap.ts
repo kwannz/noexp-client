@@ -47,6 +47,7 @@ import type { SshExecResult } from "./SshExecResult";
 import type { SshHostSummary } from "./SshHostSummary";
 import type { SshRemoteFile } from "./SshRemoteFile";
 import type { SshRemoteListing } from "./SshRemoteListing";
+import type { StartupCleanupFailure } from "./StartupCleanupFailure";
 import type { StoredChatDraft } from "./StoredChatDraft";
 import type { StoredOutput } from "./StoredOutput";
 import type { StructuredDiff } from "./StructuredDiff";
@@ -158,6 +159,7 @@ export type CommandResultMap = {
   list_ssh_config_aliases: Array<SshConfigAlias>,
   list_ssh_profiles: Array<SshHostSummary>,
   list_ssh_remote_dir: SshRemoteListing,
+  list_startup_cleanup_failures: Array<StartupCleanupFailure>,
   list_todos: Array<TodoItem>,
   list_version_milestones: Array<VersionMilestone>,
   list_work_tasks: Array<WorkTaskItem>,
