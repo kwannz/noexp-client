@@ -8,6 +8,7 @@
  *   - Crate dependency allowlist & capability isolation incl. process spawning only in `drivers` (Rules 1 & 2)
  *   - `core` internal module downward-only layer direction (Rule 3)
  *   - No hand-written `src/types/ipc.ts` (Rule 5 / A-04)
+ *   - `crates/kernel/src` total line cap (AGENTS.md / ADR-012, KERNEL-CAP-01)
  * Remaining checks stay in `warn` mode until their target stages land.
  * Pass `--strict` to also exit non-zero on warnings.
  * Pass `--json` to print machine-readable JSON output.
@@ -22,6 +23,7 @@ import { checkTestTruthfulness } from "./check-test-truthfulness.mjs";
 import { checkHotpathSleep } from "./check-hotpath-sleep.mjs";
 import { checkErrorCodeMeanings } from "./check-error-codes.mjs";
 import { checkMotionTransitions } from "./check-motion.mjs";
+import { checkKernelTotalLines, KERNEL_MAX_TOTAL_LINES } from "./check-kernel-total.mjs";
 
 export {
   checkGlossaryCodeTerms,
@@ -885,6 +887,7 @@ export async function runAllChecks(rootDir) {
     "hotpath-sleep": await checkHotpathSleep(rootDir, stripRustTestModules),
     "error-code-meaning": await checkErrorCodeMeanings(rootDir, stripRustTestModules),
     "motion-transitions": await checkMotionTransitions(rootDir),
+    "kernel-total": await checkKernelTotalLines(rootDir),
   };
 
   let totalErrors = 0;
@@ -924,6 +927,7 @@ function printReport(report) {
     "hotpath-sleep": "12. Zero sleep on Send -> gateway hot path (Card 3 / M13 #6) [ENFORCED]",
     "error-code-meaning": "13. One meaning per error code across production files (GOV-023) [ENFORCED]",
     "motion-transitions": "14. No transition-all in src/ and no inlined copy of PRESS_TRANSITION outside src/ui; animate only the properties that change (MOTION-01) [ENFORCED]",
+    "kernel-total": `15. crates/kernel/src total within ${KERNEL_MAX_TOTAL_LINES.toLocaleString("en-US")} lines, subdirectories included (AGENTS.md / ADR-012) [ENFORCED]`,
   };
 
   console.log(`=== noexp pnpm check (Stage ${report.stage}: ${report.mode}) ===\n`);

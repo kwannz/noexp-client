@@ -364,7 +364,7 @@ export const zhCNExt: Record<keyof typeof enExt, string> = {
   "codeMetrics.tsLoc": "TypeScript 行数",
   "codeMetrics.testLoc": "测试代码行数",
   "codeMetrics.kernelBudget": "Kernel 预算水位",
-  "codeMetrics.kernelLimit": "{loc} / 1,500 行",
+  "codeMetrics.kernelLimit": "{loc} / {limit} 行",
   "codeMetrics.maxFile": "最大单文件",
   "codeMetrics.maxFileLimit": "{loc} / 1,000 行",
   "codeMetrics.completeness": "进度完整度",

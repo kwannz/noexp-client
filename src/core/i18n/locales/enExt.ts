@@ -385,7 +385,7 @@ export const enExt = {
   "codeMetrics.tsLoc": "TypeScript LOC",
   "codeMetrics.testLoc": "Test LOC",
   "codeMetrics.kernelBudget": "Kernel Budget",
-  "codeMetrics.kernelLimit": "{loc} / 1,500 lines",
+  "codeMetrics.kernelLimit": "{loc} / {limit} lines",
   "codeMetrics.maxFile": "Largest File",
   "codeMetrics.maxFileLimit": "{loc} / 1,000 lines",
   "codeMetrics.completeness": "Delivery Completeness",

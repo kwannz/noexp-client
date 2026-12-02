@@ -605,3 +605,32 @@ test("[MOTION-01] check rule 14 rejects a reintroduced transition-all or an inli
     await rm(tmp, { recursive: true, force: true });
   }
 });
+
+test("[KERNEL-CAP-01] check rule 15 blocks when crates/kernel/src totals more than 2,500 lines, subdirectories included", async () => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), "noexp-check-kernel-total-"));
+  try {
+    const kernelSrc = path.join(tmp, "crates", "kernel", "src");
+    await mkdir(path.join(kernelSrc, "nested"), { recursive: true });
+    await writeFile(path.join(kernelSrc, "lib.rs"), "pub const A: u8 = 1;\n".repeat(900));
+    await writeFile(path.join(kernelSrc, "types.rs"), "pub const B: u8 = 2;\n".repeat(900));
+    await writeFile(path.join(kernelSrc, "nested", "more.rs"), "pub const C: u8 = 3;\n".repeat(700));
+
+    const atLimit = await runAllChecks(tmp);
+    assert.equal(atLimit.checks["kernel-total"].total, 2500);
+    assert.equal(atLimit.checks["kernel-total"].findings.length, 0, "exactly 2,500 lines is within the cap");
+    await execFileAsync(process.execPath, [scriptPath], { cwd: tmp });
+
+    await writeFile(path.join(kernelSrc, "nested", "more.rs"), "pub const C: u8 = 3;\n".repeat(701));
+    const over = await runAllChecks(tmp);
+    const findings = over.checks["kernel-total"].findings;
+    assert.equal(over.checks["kernel-total"].severity, "error");
+    assert.equal(findings.length, 1);
+    assert.match(findings[0].message, /2501 lines \(limit 2500/);
+    await assert.rejects(
+      execFileAsync(process.execPath, [scriptPath], { cwd: tmp }),
+      (error) => error.code === 1 && /kernel total is 2501 lines/.test(error.stdout),
+    );
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});

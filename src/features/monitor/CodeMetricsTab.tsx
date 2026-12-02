@@ -13,7 +13,8 @@ import { useI18n } from "@/core/i18n";
 import { ipc } from "@/core/transport";
 import { Badge, Button, InlineNotice, Meter } from "@/ui/primitives";
 
-const KERNEL_LOC_LIMIT = 1500;
+// AGENTS.md / ADR-012: crates/kernel/src totals at most 2,500 lines (enforced by `pnpm check` rule 15).
+const KERNEL_LOC_LIMIT = 2500;
 const MAX_FILE_LOC_LIMIT = 1000;
 
 export function computeLocBreakdown(snapshot: CodeMetricsSnapshot): Array<{
@@ -165,7 +166,7 @@ export function CodeMetricsTab() {
                 </Badge>
               </div>
               <div className="text-[10.5px] text-ink-muted">
-                {t3("codeMetrics.kernelLimit", { loc: metrics.kernelLoc })}
+                {t3("codeMetrics.kernelLimit", { loc: metrics.kernelLoc, limit: KERNEL_LOC_LIMIT.toLocaleString("en-US") })}
               </div>
             </div>
 

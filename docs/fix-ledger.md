@@ -331,3 +331,9 @@
 ### ADR-RENUM-01（DOC-01）：本分支 ADR 编号与主线冲突
 
 主线已把 ADR-011 用于“Web 壳取消口令解锁（含局域网）”，本分支的 ADR-011（kernel 行数上限）、ADR-012（可选模型取自实时 NOEXP 目录）、ADR-013（第一波功能的四项默认）与之重号，合并后同一编号会指向两条决定。本分支三条顺延为 ADR-012、ADR-013、ADR-014，按 013→014、012→013、011→012 的顺序替换，文档、锚点、代码注释、测试与基准脚本中的引用一并改写。ADR-015 预留给多 bot 群聊分支（群聊成员可使用不同模型），此处不占用。主线 ADR-011 的正文随合并进入。
+
+<a id="kernel-cap-01"></a>
+
+### KERNEL-CAP-01（GOV-01）：kernel 上限改为合计 2,500 行，并由检查脚本强制
+
+2026-12-02 用户决定（D3）把 kernel 行数上限从 1,500 改为 2,500。用户没有说明按单个文件还是按总量计，在用户另行说明前取较严格的总量读法：`crates/kernel/src` 下全部 `.rs`（含子目录）合计不超过 2,500 行。此前 AGENTS.md 称其为硬约束，`pnpm check` 却没有任何一项检查总量。新增规则 15（`scripts/check-kernel-total.mjs`），超过即阻断；`scripts/metrics.mjs`、应用内代码指标页与 `multitask_full_e2e` 的预算断言改用同一上限。`tests/check-script.test.mjs` 的 `[KERNEL-CAP-01]` 用临时目录中 2,500 行与 2,501 行的 kernel 先红后绿；在真实仓库把上限临时改为 1,400 时 `node scripts/check.mjs` 报 1,453 行并以 1 退出，恢复后 0 错误。[ADR-012](architecture-governance.md#adr-012)

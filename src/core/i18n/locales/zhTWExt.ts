@@ -364,7 +364,7 @@ export const zhTWExt: Record<keyof typeof enExt, string> = {
   "codeMetrics.tsLoc": "TypeScript 行數",
   "codeMetrics.testLoc": "測試程式碼行數",
   "codeMetrics.kernelBudget": "Kernel 預算水位",
-  "codeMetrics.kernelLimit": "{loc} / 1,500 行",
+  "codeMetrics.kernelLimit": "{loc} / {limit} 行",
   "codeMetrics.maxFile": "最大單檔",
   "codeMetrics.maxFileLimit": "{loc} / 1,000 行",
   "codeMetrics.completeness": "進度完整度",

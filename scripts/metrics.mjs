@@ -8,6 +8,7 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { KERNEL_MAX_TOTAL_LINES } from "./check-kernel-total.mjs";
 
 const SKIP_DIRS = new Set([
   "target",
@@ -370,7 +371,7 @@ function formatMarkdownReport(m) {
   lines.push(`| Production Rust LOC | ${m.rustLoc.toLocaleString()} |`);
   lines.push(`| Production TS/TSX LOC | ${m.tsLoc.toLocaleString()} |`);
   lines.push(`| Test LOC (Rust + Node) | ${m.testLoc.toLocaleString()} |`);
-  lines.push(`| Frozen kernel budget | ${m.kernelLoc} / 1,500 LOC |`);
+  lines.push(`| Kernel total cap (ADR-012) | ${m.kernelLoc} / ${KERNEL_MAX_TOTAL_LINES.toLocaleString("en-US")} LOC |`);
   lines.push(`| Largest file (Rule 10 <= 1,000) | ${m.maxFileLoc} LOC (${m.maxFilePath}) |`);
   lines.push(`| Repair ledger closure | ${m.ledger.closed} / ${m.ledger.total} |`);
   lines.push(`| Completeness score (Ledger + Rule 17) | ${m.completenessPct}% (Rule 17: ${m.rule17ScorePct}%) |`);

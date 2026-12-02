@@ -426,7 +426,7 @@ async fn dual_shell_feedback_telemetry_tasks_and_code_metrics_e2e() {
     assert!(snap.rust_loc > 10_000);
     assert!(snap.ts_loc > 5_000);
     assert!(snap.test_loc > 2_000);
-    assert!(snap.kernel_loc > 1_000 && snap.kernel_loc <= 1_500, "kernel_loc={}", snap.kernel_loc);
+    assert!(snap.kernel_loc > 1_000 && snap.kernel_loc <= 2_500, "kernel_loc={}", snap.kernel_loc);
     assert!(snap.max_file_loc > 0 && snap.max_file_loc <= 1_000, "Rule 10: {}={}", snap.max_file_path, snap.max_file_loc);
     assert!(snap.generated_at.ends_with('Z'));
     assert!(snap.top_reused.iter().any(|m| m.module_path == "crates/kernel" && m.import_count > 10));
@@ -454,7 +454,7 @@ async fn dual_shell_feedback_telemetry_tasks_and_code_metrics_e2e() {
     assert_eq!(http_metrics.total_loc, desktop_metrics.total_loc);
     assert_eq!(http_metrics.total_files, desktop_metrics.total_files);
     assert_eq!(http_metrics.kernel_loc, desktop_metrics.kernel_loc);
-    assert!(http_metrics.kernel_loc > 1_000 && http_metrics.kernel_loc <= 1_500);
+    assert!(http_metrics.kernel_loc > 1_000 && http_metrics.kernel_loc <= 2_500);
     assert!(http_metrics.total_loc > 10_000);
     assert!(!http_metrics.top_reused.is_empty());
 
