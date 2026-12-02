@@ -1,23 +1,29 @@
 # 全量交付进度
 
 <a id="nc-cl-parallel"></a>
-## NC-CL-05～10 并行集成（2026-12-02）
+## NC-CL-05～10 并行集成（2026-12-02 开发，12-03 总检）
 
-账户客户端已接线，整体验收未完成。本节为当前状态的唯一记录。集成树为 `/Users/leon/.codex/worktrees/nc-client-parallel/client`，分支 `codex/nc-client-parallel-20261202`；原账户 WIP 以 `afef498a` 隔离，原树未修改。没有修改本仓库 main、推送或创建 tag。共享契约仍只在 sub2api 的 `docs/noexp-client/contract.md`，客户端不复制。
+账户客户端已实现并集成，全量测试通过；完整基准有一项必过环境缺失，真实账户整体验收未完成。本节为当前状态的唯一记录。集成树为 `/Users/leon/.codex/worktrees/nc-client-parallel/client`，分支 `codex/nc-client-parallel-20261202`；原账户 WIP 以 `afef498a` 隔离，原树未修改。本会话未修改本仓库 main、推送或创建 tag。共享契约仍只在 sub2api 的 `docs/noexp-client/contract.md`，客户端不复制。
 
 | 项目 | 实现状态 | 当前行为 |
 | --- | --- | --- |
-| NC-CL-05 OAuth | 已接线，待最终验收 | 发现、动态注册、PKCE、单次本机回调；浏览器打开失败可使用授权链接；提交设备设置前可取消。 |
-| NC-CL-06 App Key | 已接线，待最终验收 | 同槽持久设备号；bootstrap 成功后切换到 App Key，失败保留手填 Key；停用 Key 明确报错并可在处理后重试。 |
-| NC-CL-07+08 账户与退出 | 已接线，待最终验收 | 真实账户摘要、单次 401 刷新重试、令牌轮换；退出清本地授权，可选只清本地 App Key；远端撤销失败明确提示。 |
-| NC-CL-09 双壳设置 | 已接线，待最终验收 | 三语 NOEXP 账户页共用生命周期；余额、实际扣费、用量及额度来自账户接口；本机可登录，LAN 其他设备沿用手动 Key。 |
-| NC-CL-10 文档与总检 | 进行中 | 旧状态已归一；同版全量门禁和真实账户四态尚未收口。 |
+| NC-CL-05 OAuth | 已实现，待真机完整验收 | 发现、动态注册、PKCE、单次本机回调；浏览器打开失败可使用授权链接；提交设备设置前可取消。 |
+| NC-CL-06 App Key | 已实现，待真机完整验收 | 同槽持久设备号；bootstrap 成功后切换到 App Key，失败保留手填 Key；停用 Key 明确报错并可在处理后重试。 |
+| NC-CL-07+08 账户与退出 | 已实现，待真机完整验收 | 真实账户摘要、单次 401 刷新重试、令牌轮换；退出清本地授权，可选只清本地 App Key；远端撤销失败明确提示。 |
+| NC-CL-09 双壳设置 | 已实现，待真机完整验收 | 三语 NOEXP 账户页共用生命周期；余额、实际扣费、用量及额度来自账户接口；本机可登录，LAN 其他设备沿用手动 Key。 |
+| NC-CL-10 文档与总检 | 文档与自动检查已记录；验收有缺项 | 全量测试通过，基准必过 54 通过/0 失败/1 未测；真实账户四态待验。 |
 
 架构所有权：`net/account` 负责协议；`app/account` 持有双壳共用的登录与令牌生命周期；`store` 持有唯一凭据文档；前端只收无凭据 DTO 和事件。账户操作串行提交，刷新前消费本地旧令牌，结果不确定时要求重新登录，不重放旧令牌；中断 HTTP 请求不放弃正在提交的凭据写入。账户变化只同步设置中的凭据状态，保留其他未保存草稿。
 
-验证边界：局部真实 socket、临时 SQLite 与隔离密钥文件回归见 [设备 Key](fix-ledger.md#nc-cl-06)、[账户生命周期](fix-ledger.md#nc-cl-07-08)、[双壳设置](fix-ledger.md#nc-cl-09)；它们不等于真实 OAuth 授权验收。当前集成快照 `pnpm check` 21 项零错误/零警告，`pnpm build` 通过，macOS 原生 debug 应用构建并启动。Rust 两种构建合计 849 项通过、0 失败、5 次人工/外部环境用例忽略。最新完整基准（`fc5e495c`）必过 53 PASS/1 FAIL/1 SKIP；S1 中 Node 390 项有 7 项浏览器退出失败，钥匙串条目数 0→0。宿主日志配置影响已修，T6 已通过；计分 L1 本轮 p95 186.5ms 超过 150ms 阈值，保留该失败样本。浏览器连接释放已修、文件并发上限设为 4；对照运行未再发生浏览器退出失败，但两个服务启动因 Cargo 公共二进制路径消失而失败，同期有外部工作树清理，但未证明它是根因；本机依赖产物位于 `build/.../out`，不以 `deps` 缺失推断删除。换用独立 target 后完整 Node 390/390 通过、0 跳过，Rust 与完整基准复验中。最终同版完整复跑结果待记录，不把局部通过累计成完整通过。
+验证边界：局部真实 socket、临时 SQLite 与隔离密钥文件回归见 [设备 Key](fix-ledger.md#nc-cl-06)、[账户生命周期](fix-ledger.md#nc-cl-07-08)、[双壳设置](fix-ledger.md#nc-cl-09)；它们不等于真实 OAuth 授权验收。
 
-真实环境（2026-12-02）：正式 `ai.noexp.net` 的资源发现为 HTTP 200 HTML，授权服务器发现为 HTTP 503。真实 macOS Tauri 与本机 Web 均显示账户空状态；点击登录时保存按钮禁用，ACC-030 后显示正确的配置提示并恢复操作。灰度 `pro.noexp.net` 已在真实 Web 完成发现、动态注册、PKCE 授权链接生成、等待、关闭重开和取消，保存按钮随等待禁用、取消后恢复；未完成用户授权。本地 `127.0.0.1:8181` 曾可达，随后下线，不把旧探测计为当前可用。
+最终自动化（2026-12-03，源码快照 `142f2976`、运行起点工作树干净）：`pnpm check` 21 项零错误/零警告，`pnpm build` 通过；完整 `pnpm test` 通过，Node 390/390、零跳过，Rust 工作区与灰度附加套件合计 849 次通过、0 失败、5 次忽略。忽略项为人工网关、专用浏览器/本机 SSH 联合路径、指定桌面窗口和真实 Qdrant（含一次灰度复跑），没有将其计为通过。完整基准再次执行全量测试，S1 通过，系统钥匙串条目数 0→0。报告：`bench/results/2026-12-02T16-01-16-nc-client-final-verified.json` 与 `bench/results/latest-nc-client-final-verified.md`（本地证据，未入库）。
+
+基准结果：必过 54 PASS/0 FAIL/1 SKIP，计分 38 PASS/0 FAIL/4 SKIP，额外 8 PASS/0 FAIL/2 SKIP。唯一必过缺项 M14b 缺 `NOEXP_EGO_CONTRACT_PROFILE` 与 `EGO_BROWSER_BIN`，与此前基线相同；因此报告判定仍是 INCOMPLETE，不能称整体验收通过。计分 F5/G1 未触发压缩、J4 缺专用浏览器环境、J5 缺隔离 SSH 配置入口；额外 G3 无可恢复压缩段、P4 的旧上报命令返回 404，均保留未测。T6 日志保留通过，L1 首 token 发出前延迟 p95 93.8ms，低于 150ms 阈值。前次 L1 186.5ms 和 S1 浏览器清理失败的报告 `2026-12-02T15-41-57-nc-client-verified.json` 仍保留；构建路径消失的原因未确认及后续完整复验见 [测试资源台账](fix-ledger.md#nc-cl-10-test-resources)。
+
+证据目录为 `bench/results/nc-client-20261202/`，包含完整测试、基准、构建、静态检查、真实走查截图、最新发现接口探测及文档链接检查；只读独立复审未发现本批已实现范围的新增阻断。
+
+真实环境（2026-12-02 走查，12-03 再次探测发现接口）：正式 `ai.noexp.net` 的资源发现为 HTTP 200 HTML，授权服务器发现为 HTTP 503。真实 macOS Tauri 与本机 Web 均显示账户空状态；点击登录时保存按钮禁用，ACC-030 后显示正确的配置提示并恢复操作。灰度 `pro.noexp.net` 已在真实 Web 完成发现、动态注册、PKCE 授权链接生成、等待、关闭重开和取消，保存按钮随等待禁用、取消后恢复；未完成用户授权。本地 `127.0.0.1:8181` 曾可达，随后下线，不把旧探测计为当前可用。
 
 LAN 在同一 Mac 用实际私网 IP 访问真实 HTTP 服务，发现普通 HTTP 缺少 `crypto.randomUUID` 导致群聊组件在初始渲染白屏；[NC-CL-09-LAN-01](fix-ledger.md#nc-cl-09-lan-01) 修复后已重建完整应用并复验：账户显示网络访问指引、不显示本机登录按钮，设置可保存且整页刷新后仍保留。此项没有使用第二台物理设备。全部走查使用临时 SQLite 与文件凭据后端，没有改用户配置或系统钥匙串。
 
@@ -25,7 +31,7 @@ LAN 在同一 Mac 用实际私网 IP 访问真实 HTTP 服务，发现普通 HTT
 
 后续任务池（NC-CL-10）：
 
-- 在同一最终快照记录全量 check/test/build/bench 的结果与日志，逐项保留失败和跳过原因。
+- 已完成：同一源码快照的 check/test/build/bench 与结果存档；不把基准缺项或人工步骤计为通过。
 - 由网关侧恢复正式发现 JSON 与授权服务；灰度发现通过不替代正式部署验收。
 - 获得真实登录授权后，在桌面与本机 Web 完成登录、重复 bootstrap、摘要刷新、消费到账、退出/重新登录四态；另走查关闭重开设置、并发刷新与保存草稿，确认凭据不会被旧请求覆盖。
 - 远端 SSH 验收等 `NOEXP_ACCEPT_SSH_HOST` 提供后执行；缺环境时继续标记未测。
@@ -49,10 +55,10 @@ LAN 在同一 Mac 用实际私网 IP 访问真实 HTTP 服务，发现普通 HTT
 | GC-02 群成员独立上下文与记忆 | 已实现待真实网关验收 | [契约](repair-plan.md#gc-02)；GC-02-MEM-01 的端到端、存储、前端与真实服务器测试通过，四视角复审的缺陷已修，见[问题台账](fix-ledger.md)。 | 无已知开发余项。 | 真实 NOEXP 网关上的成员工具与记忆、桌面原生壳四态未测。2026-12-02 尝试真实网关验收：应用保存的配置里没有网关密钥（系统钥匙串固定条目不存在，`global_config.api_key` 为空，数据库仍为 v10），按规则记为未测；需用户在应用设置中保存 NOEXP 密钥后重跑。为避免改动用户真实数据，验收计划在数据库副本上进行，副本已删除。 |
 | UX-01 交互与会话 | 开发完成部分，继续补齐 | 批准的首页、单一右工具区上工具/下侧聊、390px 主任务/工具/侧聊三视图、文件选区引用、空态和新预览提示均已接入。根 side/files 17/17，预览扩展 20/20；check 与生产构建通过。布局/文件（存档 `client@bd7762a:bench/results/integration-2026-12-02/noexp-approved-files-side-root.log`） · [设计批准](integration-progress.md#adr-010) | 浏览器 stderr 回执的 502 已修，根真实公开网页 200/实际 DOM、私网 BRW-021 及双草稿保持通过。浏览器记录（存档 `client@bd7762a:bench/results/integration-2026-12-02/browser-framed-integration.json`）。草稿持久化及未完成功能与底层并行。本轮补齐：未绑定任务在改动审查、终端和文件中只显示绑定提示，不再混入其他任务的失败；关闭工作区、停止终端命令、关闭 SSH 抽屉与并行对比窗口后键盘焦点回到打开它的控件；390px 下文件、终端、改动审查、浏览器与 SSH 抽屉无横向溢出；并行对比可在运行中离开，显示运行、代理失败、读取失败与重试、丢弃结果和空态；浏览器地址与选择器按任务保留（仅内存，不跨重载）。真实服务端、真实 SQLite/Git 与独立 Chromium 的 `tests/tool-panes-real.test.mjs` 8/8 通过。 | 真实 Web 390/1440 无横向溢出，文件引用、真实 pwd 与 NOEXP 侧聊已操作；最终桌面与 Web 四态/三语/主题等待功能汇合后的固定快照。 |
 | MOTION-01 布局与动效 | 开发中（设计已批准） | 1024px 窗口的窄聊天区从实测 212.8px 恢复到 360px，390px Web 文件视图已截图。修复前（存档 `client@bd7762a:bench/results/integration-2026-12-02/noexp-ui-chat-minimum-before.png`） · 修复后（存档 `client@bd7762a:bench/results/integration-2026-12-02/noexp-ui-chat-minimum-after.png`） · 390px 文件视图（存档 `client@bd7762a:bench/results/integration-2026-12-02/noexp-files-390.png`） | 在受影响流程接入统一动效，并补齐可中断和减弱动效行为。 | 在多尺寸深浅主题下实测帧率，并操作中断与减弱动效。 |
-| GOV-01 架构治理 | 开发中 | `pnpm check` 现为 17 项（LINT-FMT-01 新增规则 17：`cargo fmt --all -- --check`，cargo 或 rustfmt 缺失也判失败；格式化后按职责拆分 12 个超限文件，见 [LINT-FMT-02](fix-ledger.md#lint-fmt-02)）、0 错误、0 警告，其中规则 15 阻断超过 1,500 行的 kernel 文件；2026-12-02 用户明确上限按单个文件计、不设合计上限（ADR-012），rustfmt 格式化后 `crates/kernel/src` 最大文件 `types.rs` 1,438 行（格式化前 534 行，原先一行多语句），合计 3,602 行（仅为测量）。此前已生成 142 个类型。模型目录统一校验和缓存已接入。检查记录 `bench/results/integration-2026-12-02/noexp-side-current-check.log`（本地证据，未入库） · 绑定 `bench/results/integration-2026-12-02/noexp-side-bindings.log`（本地证据，未入库） | 收敛 kernel 职责和重复实现；ADR-007 装配依赖差异仍待确认；继续真实路径替换旧 Mock 测试。 | 最终同一快照检查、总行数、绑定及 12 维独立复审。 |
-| PLAT-01 平台 | 开发完成待统一验收 | 原生/打包 r2 和唯一设置 r4 已接入。单一底部保存、源持久化、旧回执保护、默认“稍后”、重复 Enter 和 dirty 关闭入口已收口。根状态 6/6，当前全 Node 232/232、check 12/12 与构建通过；Chrome/真实 HTTP 的关闭保护红绿已复验。集成记录（存档 `client@bd7762a:bench/results/integration-2026-12-02/settings-r4-integration.json`） | 独立平台功能快照已有真实 AppImage / Deb 升级证据；待所有功能与 UI 汇合后给平台统一不可变源码重新构建，避免重复打包漂移版本。 | 三平台编译/包/安装/升级分项；最新两项键盘/关闭修复仍待同版原生复验。Windows 实机、Intel Mac、Linux 物理机和正式 HTTPS 更新源缺环境，未测。 |
+| GOV-01 架构治理 | 开发中 | 旧治理检查点 `pnpm check` 为 17 项（本批当前 21 项见 [NC-CL-10](#nc-cl-parallel)）（LINT-FMT-01 新增规则 17：`cargo fmt --all -- --check`，cargo 或 rustfmt 缺失也判失败；格式化后按职责拆分 12 个超限文件，见 [LINT-FMT-02](fix-ledger.md#lint-fmt-02)）、0 错误、0 警告，其中规则 15 阻断超过 1,500 行的 kernel 文件；2026-12-02 用户明确上限按单个文件计、不设合计上限（ADR-012），rustfmt 格式化后 `crates/kernel/src` 最大文件 `types.rs` 1,438 行（格式化前 534 行，原先一行多语句），合计 3,602 行（仅为测量）。此前已生成 142 个类型。模型目录统一校验和缓存已接入。检查记录 `bench/results/integration-2026-12-02/noexp-side-current-check.log`（本地证据，未入库） · 绑定 `bench/results/integration-2026-12-02/noexp-side-bindings.log`（本地证据，未入库） | 收敛 kernel 职责和重复实现；ADR-007 装配依赖差异仍待确认；继续真实路径替换旧 Mock 测试。 | 最终同一快照检查、总行数、绑定及 12 维独立复审。 |
+| PLAT-01 平台 | 开发完成待统一验收 | 原生/打包 r2 和唯一设置 r4 已接入。单一底部保存、源持久化、旧回执保护、默认“稍后”、重复 Enter 和 dirty 关闭入口已收口。旧平台检查点根状态 6/6、全 Node 232/232、check 12/12 与构建通过；Chrome/真实 HTTP 的关闭保护红绿已复验。集成记录（存档 `client@bd7762a:bench/results/integration-2026-12-02/settings-r4-integration.json`） | 独立平台功能快照已有真实 AppImage / Deb 升级证据；待所有功能与 UI 汇合后给平台统一不可变源码重新构建，避免重复打包漂移版本。 | 三平台编译/包/安装/升级分项；最新两项键盘/关闭修复仍待同版原生复验。Windows 实机、Intel Mac、Linux 物理机和正式 HTTPS 更新源缺环境，未测。 |
 | GATE-01 自动化与严格基准 | 本批结果见 [NC-CL-10](#nc-cl-parallel) | 以下为旧 bd7762a 检查点，保留历史，不是本批最终结果：完整 Node 232 PASS/0 FAIL（前次 230/2 为旧图标标题断言，已按批准的可见文字契约运行修复）；完整 Rust 审计 368 PASS/94 FAIL/3 ignored、30 目标失败。其后 app lib 15/15、手动压缩 5/5、目录动态响应 1/1 等定向修复已过；完整测试尚未重跑。该旧检查点完整 strict 为必过 47 PASS/5 FAIL/4 SKIP。单子 Agent 栈溢出已修，稳定默认栈副本 H/R14c 六项通过，H2 两子连接 1.2/1.3ms 取消。Rust 审计 `bench/results/integration-2026-12-02/noexp-side-full-rust-audit.log`（本地证据，未入库） · app `bench/results/integration-2026-12-02/noexp-app-dispatch-noexp-green.log`（本地证据，未入库） · 目录 `bench/results/integration-2026-12-02/noexp-catalog-contract-green.log`（本地证据，未入库） · H/R14c（存档 `client@bd7762a:bench/results/integration-2026-12-02/delegation-default-stack.json`） · 完整严格旧快照（存档 `client@bd7762a:bench/results/2026-12-01T19-36-16-terra-integration.json`） | 继续迁移旧测试契约并保留实际行为覆盖；C7 完整输入估算已修订，根 C/D 严格（存档 `client@bd7762a:bench/results/2026-12-01T20-49-55-responses-input-complete.json`）必过 11/11、计分 7/7，C4 p95 16.4ms。之前 C4 68.7ms 失败及不完整 C7 证据仍保留。本地整合索引已登记并提交；禁止恢复其他模型或降低阈值。 | 同一最终快照全量 check/test/build/bindings 和非 quick strict，以及两端真机。本次 main 合入是用户另行授权的开发检查点，不关闭本门禁。 |
-| ACCT-01 NOEXP 账户 | 客户端已接线；整体验收未完成 | OAuth、设备 App Key、摘要、刷新、退出和三语双壳设置已集成，当前证据见 [NC-CL-05～10](#nc-cl-parallel)。共享契约只在 sub2api 维护。历史手动 Key 的 Web 基线见 [ACCT-LIVE-01](fix-ledger.md#acct-live-01)，不作为 OAuth 成功证据。 | 网关正式发现/授权服务可用性与客户端最终门禁，见本批任务池。 | 尚无真实登录授权；成功登录、余额消费和两端四态未全部验收。 |
+| ACCT-01 NOEXP 账户 | 客户端已接线；整体验收未完成 | OAuth、设备 App Key、摘要、刷新、退出和三语双壳设置已集成，当前证据见 [NC-CL-05～10](#nc-cl-parallel)。共享契约只在 sub2api 维护。历史手动 Key 的 Web 基线见 [ACCT-LIVE-01](fix-ledger.md#acct-live-01)，不作为 OAuth 成功证据。 | 网关正式发现/授权服务可用性及真实账户验收，见本批任务池。 | 尚无真实登录授权；成功登录、余额消费和两端四态未全部验收。 |
 
 **执行顺序（用户最新决定）：** 先补齐未开发完的既定功能，与批准 UI/平台并行。根负责集成和浏览器修复；电脑操作线负责 M7；协议线先收口任务模型再核对 Git/SSH；身份线先 M9 再 M10；界面线沿既有 SQLite/chat store 补草稿。每批保留必要回归与复审，功能/UI/平台汇合后固定同一源码与构建进行最终验收。缺环境记未测，不能阻塞其他可开发项。
 
@@ -64,7 +70,7 @@ LAN 在同一 Mac 用实际私网 IP 访问真实 HTTP 服务，发现普通 HTT
 
 ### 本地整合检查点的验证范围
 
-本检查点 `pnpm check` 12/12、TypeScript/Vite 构建通过；主包仍有大于 500KB 的构建提示。969 份文本的高风险密钥模式及冲突标记扫描无发现。最新完整 Node/Rust/strict 仍采用表中旧批次的失败状态，以下定向结果不叠加成完整通过。
+本检查点 `pnpm check` 12/12、TypeScript/Vite 构建通过；主包仍有大于 500KB 的构建提示。969 份文本的高风险密钥模式及冲突标记扫描无发现。该历史检查点当时采用表中旧批次的 Node/Rust/strict 失败状态，以下定向结果不叠加成完整通过；本批当前结果见 [NC-CL-10](#nc-cl-parallel)。
 
 - 压缩真实 Responses 6/6，修复完成事件覆盖目录窗口来源；插件/计划 8/8、委派 5/5、app 生命周期/监控 10/10、server HTTP/监控/双壳 7/7。压缩 `bench/results/integration-2026-12-02/noexp-compactor04-root-green.log`（本地证据，未入库） · 插件与计划 `bench/results/integration-2026-12-02/noexp-plugin-plan-root.log`（本地证据，未入库） · 委派 `bench/results/integration-2026-12-02/noexp-delegation05-root-green.log`（本地证据，未入库） · app `bench/results/integration-2026-12-02/noexp-app20-root.log`（本地证据，未入库） · server `bench/results/integration-2026-12-02/noexp-server21-root.log`（本地证据，未入库）
 - 循环/重试原 3 通过/2 失败已由 RUN-RECOVERY-01 / RUN-TRACE-01 修复：联合回归 5/5，SQLite 迁移/并发 2/2，应用生命周期 3/3；首次迁移联合编译缺测试 import 已补正。均为真实本地协议和临时数据库测试，不代替最终应用验收。原失败 `bench/results/integration-2026-12-02/noexp-loop06-root.log`（本地证据，未入库） · 修复后（存档 `client@bd7762a:bench/results/integration-2026-12-02/noexp-loop06-root-green.log`） · 迁移（存档 `client@bd7762a:bench/results/integration-2026-12-02/noexp-trace-order-root-green2.log`） · 生命周期（存档 `client@bd7762a:bench/results/integration-2026-12-02/noexp-trace-lifecycle-root.log`）
