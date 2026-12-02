@@ -60,6 +60,9 @@ const SKIP_DIRS = new Set([
 /** ADR-017: the single secret store's own 0600 fallback and the per-palace key files are the only secret files. */
 const SECRET_FILE_WRITERS = ["crates/store/src/secrets.rs", "crates/store/src/memory/embedded.rs"];
 
+/** INFRA-06: the one file in `drivers` that starts child processes (process group/job, tree kill, caps). */
+const PROCESS_BOUNDARY = "crates/drivers/src/process.rs";
+
 /**
  * Rule 3: `crates/core/src/` downward-only module hierarchy.
  * A module may only import modules with strictly lower rank (or itself).
@@ -233,59 +236,65 @@ export async function checkCrateDependencies(rootDir) {
       }
     }
 
-    // Card 1 R1 invariant: inside `crates/drivers/src/terminal/`, terminal command execution
-    // must go through the single `spawn_sandboxed` spawn site in `terminal/sandbox.rs`.
     if (crateName === "drivers") {
-      const terminalDir = path.join(crateDir, "src", "terminal");
-      if (await pathExists(terminalDir)) {
-        const termFiles = await walkFiles(terminalDir);
-        const directSpawns = [];
-        for (const file of termFiles) {
-          if (path.extname(file) !== ".rs") continue;
-          const relPath = rel(rootDir, file);
-          const raw = await readFile(file, "utf8");
-          const lines = stripRustTestModules(raw);
-          for (let i = 0; i < lines.length; i += 1) {
-            const line = lines[i];
-            const trimmed = line.trim();
-            if (!trimmed || trimmed.startsWith("//")) continue;
-            if (/\bCommand::new\s*\(/.test(line)) {
-              if (
-                relPath === "crates/drivers/src/terminal/mod.rs" &&
-                /Command::new\s*\(\s*"(?:kill|taskkill)"\s*\)/.test(line)
-              ) {
-                continue;
-              }
-              directSpawns.push({ file: relPath, line: i + 1, text: trimmed });
-            }
-          }
-        }
-        for (const s of directSpawns) {
-          if (s.file !== "crates/drivers/src/terminal/sandbox.rs") {
-            findings.push({
-              rule: "crate-deps",
-              file: s.file,
-              line: s.line,
-              message: `terminal command spawn outside sandbox.rs::spawn_sandboxed (${s.text})`,
-            });
-          }
-        }
-        const sandboxSpawns = directSpawns.filter(
-          (s) => s.file === "crates/drivers/src/terminal/sandbox.rs"
-        );
-        if (sandboxSpawns.length !== 1) {
-          findings.push({
-            rule: "crate-deps",
-            file: "crates/drivers/src/terminal/sandbox.rs",
-            line: sandboxSpawns[0]?.line ?? 1,
-            message: `expected exactly 1 terminal Command::new spawn site in sandbox.rs::spawn_sandboxed, found ${sandboxSpawns.length}`,
-          });
-        }
-      }
+      findings.push(...(await checkDriverProcessBoundary(rootDir, crateDir, processSpawnRe)));
     }
   }
 
   return { status: "active", severity: "error", findings };
+}
+
+/**
+ * INFRA-06: inside `drivers`, `Command::new` (std or tokio) and process `Command` imports appear
+ * only in `crates/drivers/src/process.rs`, the module that gives every child a process group /
+ * job object, tree termination on timeout, cancel and drop, and capped output. Test code is
+ * exempt. Card 1 R1 on top: the terminal starts its shell only via `terminal/sandbox.rs`, which
+ * holds exactly one `process::spawn(` call.
+ */
+async function checkDriverProcessBoundary(rootDir, crateDir, processSpawnRe) {
+  const findings = [];
+  const sandboxFile = "crates/drivers/src/terminal/sandbox.rs";
+  const terminalSpawns = [];
+  for (const file of await walkFiles(path.join(crateDir, "src"))) {
+    const relPath = rel(rootDir, file);
+    if (path.extname(file) !== ".rs" || relPath === PROCESS_BOUNDARY) continue;
+    if (relPath.includes("/tests/") || path.basename(file) === "tests.rs") continue;
+    const lines = stripRustTestModules(await readFile(file, "utf8"));
+    for (let i = 0; i < lines.length; i += 1) {
+      const trimmed = lines[i].trim();
+      if (!trimmed || trimmed.startsWith("//")) continue;
+      if (/\b(?:Std|Tokio)?Command::new\s*\(/.test(trimmed) || processSpawnRe.test(trimmed)) {
+        findings.push({
+          rule: "crate-deps",
+          file: relPath,
+          line: i + 1,
+          message: `child processes are started only in ${PROCESS_BOUNDARY} (INFRA-06): ${trimmed}`,
+        });
+      }
+      if (relPath.startsWith("crates/drivers/src/terminal/") && /\bprocess::(?:spawn|run|output|run_blocking)\s*\(/.test(trimmed)) {
+        terminalSpawns.push({ file: relPath, line: i + 1, text: trimmed });
+      }
+    }
+  }
+  if (!(await pathExists(path.join(crateDir, "src", "terminal")))) return findings;
+  for (const s of terminalSpawns.filter((s) => s.file !== sandboxFile)) {
+    findings.push({
+      rule: "crate-deps",
+      file: s.file,
+      line: s.line,
+      message: `terminal command spawn outside sandbox.rs::spawn_sandboxed (${s.text})`,
+    });
+  }
+  const sandboxSpawns = terminalSpawns.filter((s) => s.file === sandboxFile);
+  if (sandboxSpawns.length !== 1) {
+    findings.push({
+      rule: "crate-deps",
+      file: sandboxFile,
+      line: sandboxSpawns[0]?.line ?? 1,
+      message: `expected exactly 1 terminal process::spawn site in sandbox.rs::spawn_sandboxed, found ${sandboxSpawns.length}`,
+    });
+  }
+  return findings;
 }
 
 /**

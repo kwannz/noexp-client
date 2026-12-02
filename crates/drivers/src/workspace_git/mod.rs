@@ -15,14 +15,12 @@ pub mod worktree_ops;
 
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
-use std::process::Stdio;
 use std::time::Duration;
-
-use tokio::process::Command;
 
 use kernel::{AppError, AppResult, ErrorClass, WorkspaceStatus};
 
 use crate::binary_lookup::path_candidates;
+use crate::process::{self, ProcessError, ProcessSpec, RunLimits};
 use crate::terminal::strip_verbatim_prefix;
 
 pub use checkpoint::{
@@ -179,45 +177,24 @@ async fn run_git_output(
     extra_env: &[(&str, &OsStr)],
 ) -> AppResult<std::process::Output> {
     let git_bin = resolve_git_binary();
-    let mut cmd = Command::new(&git_bin);
-    #[cfg(unix)]
-    if let Some(directory) = directory {
-        // fchdir is async-signal-safe. The File remains owned by this closure until spawn.
-        unsafe {
-            cmd.pre_exec(move || rustix::process::fchdir(&directory).map_err(std::io::Error::from));
-        }
-    } else {
-        cmd.current_dir(cwd);
-    }
-    #[cfg(not(unix))]
-    {
-        // cap-std keeps the Windows directory handle open without FILE_SHARE_DELETE.
-        let _keep_directory_open = &directory;
-        cmd.current_dir(cwd);
-    }
-    cmd.args(args)
+    let mut spec = ProcessSpec::new(&git_bin)
+        .current_dir_handle(directory, cwd)
+        .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
-        .env("LC_ALL", "C")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
+        .env("LC_ALL", "C");
     for (k, v) in extra_env {
-        cmd.env(k, v);
+        spec = spec.env(k, v);
     }
 
-    let child = cmd.spawn().map_err(|err| {
-        AppError::coded(
-            "GIT-001",
-            ErrorClass::UserFixable,
-            format!("Failed to launch git binary '{git_bin}': {err}"),
-        )
-    })?;
-
-    tokio::time::timeout(GIT_CMD_TIMEOUT, child.wait_with_output())
+    process::output(spec, RunLimits::new(Some(GIT_CMD_TIMEOUT)))
         .await
-        .map_err(|_| {
-            AppError::coded(
+        .map_err(|err| match err {
+            ProcessError::Spawn { .. } => AppError::coded(
+                "GIT-001",
+                ErrorClass::UserFixable,
+                format!("Failed to launch git binary '{git_bin}': {err}"),
+            ),
+            ProcessError::TimedOut { .. } => AppError::coded(
                 "GIT-002",
                 ErrorClass::Transient,
                 format!(
@@ -225,14 +202,12 @@ async fn run_git_output(
                     args,
                     GIT_CMD_TIMEOUT.as_secs()
                 ),
-            )
-        })?
-        .map_err(|err| {
-            AppError::coded(
+            ),
+            err => AppError::coded(
                 "GIT-003",
                 ErrorClass::Transient,
                 format!("git {:?} wait failed: {err}", args),
-            )
+            ),
         })
 }
 

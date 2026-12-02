@@ -11,12 +11,11 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
-
-use tokio::process::{Child, Command};
 use uuid::Uuid;
 
 use kernel::{AppError, AppResult, ErrorClass, SandboxAvailability, TerminalSandboxPolicy};
+
+use crate::process::{self, ManagedChild, ProcessSpec};
 
 /// Optional override path for the macOS `sandbox-exec` binary (default: `/usr/bin/sandbox-exec`).
 pub const ENV_SANDBOX_EXEC_BIN: &str = "NOEXP_SANDBOX_EXEC_BIN";
@@ -67,7 +66,7 @@ impl Drop for RunTempDirGuard {
 
 /// Handle returned by `spawn_sandboxed` pairing the child process with its RAII temp-dir guard.
 pub struct SandboxedSpawn {
-    pub child: Child,
+    pub(crate) child: ManagedChild,
     pub sandboxed: bool,
     _temp_dir_guard: Option<RunTempDirGuard>,
 }
@@ -262,29 +261,18 @@ fn spawn_child_process(
     cwd: &Path,
     temp_dir: Option<&Path>,
     hook_active: bool,
-) -> AppResult<Child> {
-    let mut cmd = Command::new(program);
-    cmd.args(args)
-        .current_dir(cwd)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
+) -> AppResult<ManagedChild> {
+    // `process::spawn` isolates the shell and everything it starts in one process group
+    // (job object on Windows) so cancellation and timeouts terminate the entire tree.
+    let mut spec = ProcessSpec::new(program).args(args).current_dir(cwd);
     if let Some(tmp) = temp_dir {
-        cmd.env("TMPDIR", tmp);
+        spec = spec.env("TMPDIR", tmp);
     }
     if hook_active {
-        cmd.env("NOEXP_HOOK_ACTIVE", "1");
+        spec = spec.env("NOEXP_HOOK_ACTIVE", "1");
     }
 
-    #[cfg(unix)]
-    {
-        // Isolate child shell and any spawned subprocesses into their own process group
-        // so forced cancellation terminates the entire tree immediately.
-        cmd.process_group(0);
-    }
-
-    cmd.spawn().map_err(|err| {
+    process::spawn(spec).map_err(|err| {
         AppError::coded(
             "TRM-001",
             ErrorClass::UserFixable,

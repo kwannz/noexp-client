@@ -1,14 +1,13 @@
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use tokio::process::Command;
 use tokio::sync::watch;
 
+use crate::process::{self, ProcessError, ProcessSpec, RunLimits};
 use crate::ssh::binary::resolve_ssh_binary;
 use crate::ssh::config::{default_ssh_config_path, parse_ssh_config_file, validate_ssh_alias};
 use crate::ssh::forward::{format_local_forward_spec, pick_local_forward_port};
@@ -133,27 +132,9 @@ impl MasterCleanupGuard {
     /// Stops remote commands whose command future was dropped while they ran (task aborted or
     /// app closing), blocking for at most a few seconds.
     fn stop_jobs_blocking(&self, alias: &str, job_ids: &[String]) {
-        let spawned = std::process::Command::new(&self.binary)
-            .args(self.stop_jobs_args(alias, job_ids))
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn();
-        let stopped = spawned.map(|mut child| {
-            let deadline = Instant::now() + Duration::from_secs(4);
-            loop {
-                match child.try_wait() {
-                    Ok(Some(status)) => break status.success(),
-                    Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
-                    _ => {
-                        if let Err(err) = child.kill().and_then(|()| child.wait().map(drop)) {
-                            tracing::debug!(module = "SSH", code = "SSH-033", error = %err, "Stopping the remote-stop ssh client failed");
-                        }
-                        break false;
-                    }
-                }
-            }
-        });
+        let spec = ProcessSpec::new(&self.binary).args(self.stop_jobs_args(alias, job_ids));
+        let stopped = process::run_blocking(spec, Some(Duration::from_secs(4)))
+            .map(|out| out.status.success());
         if !matches!(stopped, Ok(true)) {
             tracing::warn!(
                 module = "SSH",
@@ -196,16 +177,12 @@ impl Drop for MasterCleanupGuard {
         };
         for alias in aliases {
             let sock = control_socket_path_for(&self.socket_dir, &alias);
-            let status = std::process::Command::new(&self.binary)
+            let spec = ProcessSpec::new(&self.binary)
                 .args(["-O", "exit", "-S"])
                 .arg(&sock)
                 .arg("--")
-                .arg(&alias)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
-            if let Err(err) = status {
+                .arg(&alias);
+            if let Err(err) = process::run_blocking(spec, None) {
                 tracing::debug!(
                     module = "SSH",
                     code = "SSH-014",
@@ -305,28 +282,24 @@ impl SystemSshExecutor {
         &self.socket_dir
     }
 
+    /// Runs one short local `ssh` invocation (`-O forward|cancel`, `-G`) under the probe timeout.
+    async fn probe_output(&self, args: &[String]) -> Result<std::process::Output, ProcessError> {
+        let limits = RunLimits::new(Some(Duration::from_secs(SSH_PROBE_TIMEOUT_SECS)));
+        process::output(ProcessSpec::new(&self.binary).args(args), limits).await
+    }
+
     /// Stops the remote process groups of `job_ids` on `alias`; true only when confirmed gone.
     async fn stop_remote_jobs(&self, alias: &str, job_ids: &[String]) -> bool {
-        let out = tokio::time::timeout(
-            Duration::from_secs(3),
-            Command::new(&self.binary)
-                .args(self.cleanup.stop_jobs_args(alias, job_ids))
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::piped())
-                .kill_on_drop(true)
-                .output(),
-        )
-        .await;
+        let spec = ProcessSpec::new(&self.binary).args(self.cleanup.stop_jobs_args(alias, job_ids));
+        let out = process::output(spec, RunLimits::new(Some(Duration::from_secs(3)))).await;
         let detail = match out {
-            Ok(Ok(output)) if output.status.success() => return true,
-            Ok(Ok(output)) => format!(
+            Ok(output) if output.status.success() => return true,
+            Ok(output) => format!(
                 "exit {}: {}",
                 output.status,
                 String::from_utf8_lossy(&output.stderr).trim()
             ),
-            Ok(Err(err)) => err.to_string(),
-            Err(_) => "timed out".to_string(),
+            Err(err) => err.to_string(),
         };
         tracing::warn!(
             module = "SSH",
@@ -538,20 +511,14 @@ impl SshDriver for SystemSshExecutor {
         }
 
         let args = self.build_control_args("check", &host.alias);
-        let output = tokio::time::timeout(
-            Duration::from_secs(5),
-            Command::new(&self.binary)
-                .args(&args)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .kill_on_drop(true)
-                .status(),
+        let output = process::run(
+            ProcessSpec::new(&self.binary).args(&args),
+            RunLimits::new(Some(Duration::from_secs(5))),
         )
         .await;
 
         match output {
-            Ok(Ok(status)) if status.success() => Ok(SshHostState::Connected),
+            Ok(out) if out.status.success() => Ok(SshHostState::Connected),
             _ => Ok(SshHostState::Disconnected),
         }
     }
@@ -603,20 +570,14 @@ impl SshDriver for SystemSshExecutor {
 
         let sock = control_socket_path_for(&self.socket_dir, &host.alias);
         let args = self.build_control_args("exit", &host.alias);
-        let res = tokio::time::timeout(
-            Duration::from_secs(5),
-            Command::new(&self.binary)
-                .args(&args)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::piped())
-                .kill_on_drop(true)
-                .output(),
+        let res = process::output(
+            ProcessSpec::new(&self.binary).args(&args),
+            RunLimits::new(Some(Duration::from_secs(5))),
         )
         .await;
 
         match res {
-            Ok(Ok(output)) if !output.status.success() => {
+            Ok(output) if !output.status.success() => {
                 let stderr = String::from_utf8_lossy(&output.stderr);
                 tracing::debug!(
                     module = "SSH",
@@ -626,24 +587,16 @@ impl SshDriver for SystemSshExecutor {
                     "ssh -O exit returned non-zero (master may already be stopped)"
                 );
             }
-            Ok(Err(err)) => {
+            Err(err) => {
                 tracing::warn!(
                     module = "SSH",
                     code = "SSH-015",
                     alias = %host.alias,
                     error = %err,
-                    "Failed to spawn ssh -O exit"
+                    "ssh -O exit did not complete"
                 );
             }
-            Err(_) => {
-                tracing::warn!(
-                    module = "SSH",
-                    code = "SSH-015",
-                    alias = %host.alias,
-                    "Timed out waiting for ssh -O exit"
-                );
-            }
-            Ok(Ok(_)) => {}
+            Ok(_) => {}
         }
 
         if sock.exists() {
@@ -674,7 +627,7 @@ impl SshDriver for SystemSshExecutor {
         host: &SshHostConfig,
         command: &str,
         timeout: Duration,
-        mut cancel_rx: Option<watch::Receiver<bool>>,
+        cancel_rx: Option<watch::Receiver<bool>>,
     ) -> AppResult<SshRawOutput> {
         validate_ssh_alias(&host.alias)?;
         self.ensure_socket_dir()?;
@@ -686,43 +639,22 @@ impl SshDriver for SystemSshExecutor {
         let mut job = RunningJob::start(&self.cleanup, &host.alias, &job_id);
         let started = Instant::now();
 
-        let child = Command::new(&self.binary)
-            .args(&args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .map_err(|err| {
-                AppError::Ssh(format!(
+        // The whole local ssh tree is killed on timeout or cancel inside `process::run`.
+        let limits = RunLimits::new(Some(timeout)).cancel_on(cancel_rx);
+        let output = match process::output(ProcessSpec::new(&self.binary).args(&args), limits).await
+        {
+            Ok(output) => {
+                job.settled = true;
+                output
+            }
+            Err(err @ ProcessError::Spawn { .. }) => {
+                job.settled = true;
+                return Err(AppError::Ssh(format!(
                     "Failed to launch SSH binary '{}': {err}",
                     self.binary
-                ))
-            })?;
-
-        // The local client is killed (kill_on_drop) as soon as the wait future is dropped below.
-        let wait_fut = tokio::time::timeout(timeout, child.wait_with_output());
-        let finished = if let Some(ref mut rx) = cancel_rx {
-            tokio::select! {
-                biased;
-                _ = async {
-                    while !*rx.borrow() {
-                        if rx.changed().await.is_err() {
-                            std::future::pending::<()>().await;
-                        }
-                    }
-                } => None,
-                res = wait_fut => Some(res),
+                )));
             }
-        } else {
-            Some(wait_fut.await)
-        };
-        let output = match finished {
-            Some(Ok(res)) => {
-                job.settled = true;
-                res.map_err(|err| AppError::Ssh(format!("SSH process wait failed: {err}")))?
-            }
-            Some(Err(_elapsed)) => {
+            Err(ProcessError::TimedOut { .. }) => {
                 let stopped = self
                     .stop_remote_jobs(&host.alias, std::slice::from_ref(&job.job_id))
                     .await;
@@ -738,7 +670,7 @@ impl SshDriver for SystemSshExecutor {
                     host.alias
                 )));
             }
-            None => {
+            Err(ProcessError::Cancelled { .. }) => {
                 let stopped = self
                     .stop_remote_jobs(&host.alias, std::slice::from_ref(&job.job_id))
                     .await;
@@ -753,6 +685,10 @@ impl SshDriver for SystemSshExecutor {
                     "{notice} [host: {}]",
                     host.alias
                 )));
+            }
+            Err(err) => {
+                job.settled = true;
+                return Err(AppError::Ssh(format!("SSH process wait failed: {err}")));
             }
         };
 
@@ -793,28 +729,15 @@ impl SshDriver for SystemSshExecutor {
         }
         let (actual_local_port, notice) = pick_local_forward_port(local_port)?;
         let args = self.build_forward_args("forward", actual_local_port, remote_port, &host.alias);
-        let output = tokio::time::timeout(
-            Duration::from_secs(SSH_PROBE_TIMEOUT_SECS),
-            Command::new(&self.binary)
-                .args(&args)
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .kill_on_drop(true)
-                .output(),
-        )
-        .await
-        .map_err(|_| {
-            AppError::Ssh(format!(
+        let output = self.probe_output(&args).await.map_err(|err| match err {
+            ProcessError::TimedOut { .. } => AppError::Ssh(format!(
                 "Timed out waiting for ssh -O forward on {}",
                 host.alias
-            ))
-        })?
-        .map_err(|err| {
-            AppError::Ssh(format!(
+            )),
+            err => AppError::Ssh(format!(
                 "Failed to spawn ssh -O forward on {}: {err}",
                 host.alias
-            ))
+            )),
         })?;
 
         if !output.status.success() {
@@ -862,17 +785,12 @@ impl SshDriver for SystemSshExecutor {
             }
         }
         args.extend(["-G".to_string(), "--".to_string(), alias.to_string()]);
-        let out = tokio::time::timeout(
-            Duration::from_secs(SSH_PROBE_TIMEOUT_SECS),
-            Command::new(&self.binary)
-                .args(&args)
-                .stdin(Stdio::null())
-                .kill_on_drop(true)
-                .output(),
-        )
-        .await
-        .map_err(|_| AppError::Ssh(format!("Timed out resolving SSH settings for {alias}")))?
-        .map_err(|err| AppError::Ssh(format!("Failed to run ssh -G for {alias}: {err}")))?;
+        let out = self.probe_output(&args).await.map_err(|err| match err {
+            ProcessError::TimedOut { .. } => {
+                AppError::Ssh(format!("Timed out resolving SSH settings for {alias}"))
+            }
+            err => AppError::Ssh(format!("Failed to run ssh -G for {alias}: {err}")),
+        })?;
         if !out.status.success() {
             return Err(AppError::Ssh(format!(
                 "ssh -G failed for {alias}: {}",
@@ -916,28 +834,15 @@ impl SshDriver for SystemSshExecutor {
             return Ok(false);
         }
         let args = self.build_forward_args("cancel", local_port, remote_port, &host.alias);
-        let output = tokio::time::timeout(
-            Duration::from_secs(SSH_PROBE_TIMEOUT_SECS),
-            Command::new(&self.binary)
-                .args(&args)
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .kill_on_drop(true)
-                .output(),
-        )
-        .await
-        .map_err(|_| {
-            AppError::Ssh(format!(
+        let output = self.probe_output(&args).await.map_err(|err| match err {
+            ProcessError::TimedOut { .. } => AppError::Ssh(format!(
                 "Timed out waiting for ssh -O cancel on {}",
                 host.alias
-            ))
-        })?
-        .map_err(|err| {
-            AppError::Ssh(format!(
+            )),
+            err => AppError::Ssh(format!(
                 "Failed to spawn ssh -O cancel on {}: {err}",
                 host.alias
-            ))
+            )),
         })?;
 
         if !output.status.success() {

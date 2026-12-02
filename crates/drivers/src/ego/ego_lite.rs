@@ -1,13 +1,10 @@
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
-use tokio::io::AsyncWriteExt;
-use tokio::process::Command;
 use tokio::sync::{watch, Mutex, OwnedSemaphorePermit, RwLock, Semaphore};
 use uuid::Uuid;
 
@@ -18,6 +15,7 @@ pub use crate::ego::script::{
 };
 #[cfg(test)]
 use crate::ego::BrowserDriver;
+use crate::process::{self, ProcessError, ProcessSpec, RunLimits};
 use kernel::{AppError, AppResult, BrowserControlState, BrowserSpaceState, BrowserSpaceStatus};
 
 pub const DEFAULT_SCRIPT_TIMEOUT_MS: u64 = 30_000;
@@ -160,40 +158,21 @@ impl Drop for EgoCleanupGuard {
         };
         for ego_id in ego_ids {
             let script = build_finish_script(ego_id);
-            let mut cmd = std::process::Command::new(&bin);
+            let mut spec = ProcessSpec::new(&bin);
             if let Some(ref server_name) = self.config.server_name {
                 if !server_name.trim().is_empty() {
-                    cmd.arg(format!("--ego-server-name={}", server_name.trim()));
+                    spec = spec.arg(format!("--ego-server-name={}", server_name.trim()));
                 }
             }
-            let spawned = cmd
-                .arg("nodejs")
-                .stdin(Stdio::piped())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn();
-            if let Ok(mut child) = spawned {
-                if let Some(mut stdin) = child.stdin.take() {
-                    use std::io::Write;
-                    if let Err(err) = stdin.write_all(script.as_bytes()) {
-                        tracing::debug!(
-                            module = "BRW",
-                            code = "BRW-010",
-                            ego_id,
-                            error = %err,
-                            "Best-effort finish stdin write failed during exit cleanup"
-                        );
-                    }
-                }
-                if let Err(err) = child.wait() {
-                    tracing::debug!(
-                        module = "BRW",
-                        code = "BRW-010",
-                        ego_id,
-                        error = %err,
-                        "Best-effort finish wait failed during exit cleanup"
-                    );
-                }
+            let spec = spec.arg("nodejs").stdin_bytes(script.into_bytes());
+            if let Err(err) = process::run_blocking(spec, None) {
+                tracing::debug!(
+                    module = "BRW",
+                    code = "BRW-010",
+                    ego_id,
+                    error = %err,
+                    "Best-effort finish failed during exit cleanup"
+                );
             }
         }
     }
@@ -524,27 +503,19 @@ impl EgoLiteDriver {
     /// Probes the local `ego-browser --version` binary, caches it, and logs version info (Section 6.7).
     pub async fn health_check(&self) -> AppResult<String> {
         let bin = self.resolve_binary_path()?;
-        let mut cmd = Command::new(&bin);
-        cmd.arg("--version")
-            .kill_on_drop(true)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-
         let probe_timeout = Duration::from_millis(self.config.timeout_ms.clamp(500, 10_000));
-        let output = tokio::time::timeout(probe_timeout, cmd.output())
+        let spec = ProcessSpec::new(&bin).arg("--version");
+        let output = process::output(spec, RunLimits::new(Some(probe_timeout)))
             .await
-            .map_err(|_| {
-                AppError::Browser(format!(
+            .map_err(|err| match err {
+                ProcessError::TimedOut { .. } => AppError::Browser(format!(
                     "ego-browser health check timed out after {}ms",
                     probe_timeout.as_millis()
-                ))
-            })?
-            .map_err(|err| {
-                AppError::Browser(format!(
+                )),
+                err => AppError::Browser(format!(
                     "Failed to run ego-browser --version ({}): {err}",
                     bin.display()
-                ))
+                )),
             })?;
 
         let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
@@ -600,78 +571,34 @@ impl EgoLiteDriver {
     pub(super) async fn run_node_script(
         &self,
         script: &str,
-        mut cancel_rx: Option<watch::Receiver<bool>>,
+        cancel_rx: Option<watch::Receiver<bool>>,
     ) -> Result<ScriptRunOutput, AppError> {
         let bin = self.resolve_binary_path()?;
-        let mut cmd = Command::new(&bin);
+        let mut spec = ProcessSpec::new(&bin);
         if let Some(server_name) = &self.config.server_name {
             if !server_name.trim().is_empty() {
-                cmd.arg(format!("--ego-server-name={}", server_name.trim()));
+                spec = spec.arg(format!("--ego-server-name={}", server_name.trim()));
             }
         }
-        cmd.arg("nodejs")
-            .kill_on_drop(true)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-
-        let mut child = cmd.spawn().map_err(|err| {
-            AppError::Browser(format!(
-                "Failed to spawn ego-browser ({}): {err}",
-                bin.display()
-            ))
-        })?;
-
-        if let Some(mut stdin) = child.stdin.take() {
-            stdin.write_all(script.as_bytes()).await.map_err(|err| {
-                AppError::Browser(format!("Failed writing script to ego-browser stdin: {err}"))
-            })?;
-            stdin.shutdown().await.map_err(|err| {
-                AppError::Browser(format!("Failed closing ego-browser stdin: {err}"))
-            })?;
-        }
+        let spec = spec.arg("nodejs").stdin_bytes(script.as_bytes());
 
         let timeout_ms = self.config.timeout_ms.max(100);
-        let wait_fut = child.wait_with_output();
-
-        let output = if let Some(ref mut rx) = cancel_rx {
-            tokio::select! {
-                biased;
-                _ = async {
-                    while !*rx.borrow() {
-                        if rx.changed().await.is_err() {
-                            std::future::pending::<()>().await;
-                        }
-                    }
-                } => {
-                    // Dropping `wait_fut` triggers `kill_on_drop(true)` immediately.
-                    return Err(AppError::Cancelled(
-                        "Browser action cancelled by user".to_string(),
-                    ));
+        let limits = RunLimits::new(Some(Duration::from_millis(timeout_ms))).cancel_on(cancel_rx);
+        let output = process::output(spec, limits)
+            .await
+            .map_err(|err| match err {
+                ProcessError::Spawn { .. } => AppError::Browser(format!(
+                    "Failed to spawn ego-browser ({}): {err}",
+                    bin.display()
+                )),
+                ProcessError::Cancelled { .. } => {
+                    AppError::Cancelled("Browser action cancelled by user".to_string())
                 }
-                res = tokio::time::timeout(Duration::from_millis(timeout_ms), wait_fut) => {
-                    res.map_err(|_| {
-                        AppError::Browser(format!(
-                            "ego-browser command timed out after {timeout_ms}ms"
-                        ))
-                    })?
-                    .map_err(|err| {
-                        AppError::Browser(format!("Failed waiting for ego-browser process: {err}"))
-                    })?
-                }
-            }
-        } else {
-            tokio::time::timeout(Duration::from_millis(timeout_ms), wait_fut)
-                .await
-                .map_err(|_| {
-                    AppError::Browser(format!(
-                        "ego-browser command timed out after {timeout_ms}ms"
-                    ))
-                })?
-                .map_err(|err| {
-                    AppError::Browser(format!("Failed waiting for ego-browser process: {err}"))
-                })?
-        };
+                ProcessError::TimedOut { .. } => AppError::Browser(format!(
+                    "ego-browser command timed out after {timeout_ms}ms"
+                )),
+                err => AppError::Browser(format!("Failed running ego-browser process: {err}")),
+            })?;
 
         let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
         let stderr = String::from_utf8_lossy(&output.stderr).into_owned();

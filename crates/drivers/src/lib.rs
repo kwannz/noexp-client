@@ -2,6 +2,7 @@ mod binary_lookup;
 pub mod computer;
 pub mod ego;
 pub mod plugin_host;
+mod process;
 pub mod ssh;
 pub mod terminal;
 pub mod workspace_git;

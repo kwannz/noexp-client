@@ -213,7 +213,7 @@ test("check scanners accurately detect synthetic violations across all 8 rule gr
       ].join("\n")
     );
     await writeFile(
-      path.join(tmp, "crates", "drivers", "src", "ok.rs"),
+      path.join(tmp, "crates", "drivers", "src", "process.rs"),
       `pub fn ok_spawn() { let _c = tokio::process::Command::new("ssh"); }\n`
     );
 
