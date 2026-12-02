@@ -8,9 +8,9 @@ use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, FixedOffset};
 use kernel::{
-    AppError, AppResult, BrowserDriver, CapabilityKind, CompactionLevel, CompactionSegment,
-    Conversation, EventSink, MemoryEntry, MemorySearchHit, MemoryStore, MessageNode, MessageRole,
-    RunPhase, Skill, SshHostState, Store,
+    AppError, AppResult, BrowserDriver, CapabilityKind, CompactionSegment, Conversation, EventSink,
+    MemoryEntry, MemorySearchHit, MemoryStore, MessageNode, MessageRole, RunPhase, Skill,
+    SshHostState, Store,
 };
 
 use crate::context::ancestors_through;
@@ -474,15 +474,7 @@ pub(crate) async fn maybe_auto_distill_level4_after_compaction(
     let Some(mem_store) = memory_store else {
         return;
     };
-    let summary_segments: Vec<&CompactionSegment> = segments_created
-        .iter()
-        .filter(|s| {
-            matches!(
-                s.level,
-                CompactionLevel::SegmentSummary | CompactionLevel::DeepSummary
-            )
-        })
-        .collect();
+    let summary_segments: Vec<&CompactionSegment> = segments_created.iter().collect();
     if summary_segments.is_empty() {
         return;
     }

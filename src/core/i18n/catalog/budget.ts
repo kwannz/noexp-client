@@ -47,9 +47,9 @@ export const budgetCatalog = {
     zhTW: "檢索增強上下文",
   },
   "budget.layer.summary": {
-    en: "Rolling Summary",
-    zhCN: "滚动摘要",
-    zhTW: "滾動摘要",
+    en: "Compacted Summaries",
+    zhCN: "压缩摘要",
+    zhTW: "壓縮摘要",
   },
   "budget.layer.history": {
     en: "Conversation History",
@@ -85,11 +85,6 @@ export const budgetCatalog = {
     en: "Compact History",
     zhCN: "压缩历史",
     zhTW: "壓縮歷史",
-  },
-  "budget.rollingSummary": {
-    en: "Rolling Summary",
-    zhCN: "滚动摘要",
-    zhTW: "滾動摘要",
   },
   "budget.activeTurns": {
     en: "Active Turns ({count})",
@@ -161,20 +156,10 @@ export const budgetCatalog = {
     zhCN: "自动压缩已节省",
     zhTW: "自動壓縮已節省",
   },
-  "budget.compactionLevel.tool_output_trim": {
-    en: "Level 2 · Cleared Tool Outputs",
-    zhCN: "第 2 级 · 旧工具输出清理",
-    zhTW: "第 2 級 · 舊工具輸出清理",
-  },
   "budget.compactionLevel.segment_summary": {
-    en: "Level 3 · Model Summary",
-    zhCN: "第 3 级 · 模型分段摘要",
-    zhTW: "第 3 級 · 模型分段摘要",
-  },
-  "budget.compactionLevel.deep_summary": {
-    en: "Level 3 · Deep Summary",
-    zhCN: "第 3 级 · 深度摘要",
-    zhTW: "第 3 級 · 深度摘要",
+    en: "Model Summary",
+    zhCN: "模型分段摘要",
+    zhTW: "模型分段摘要",
   },
   "budget.compactionSegments": {
     en: "Compacted Segments ({count})",

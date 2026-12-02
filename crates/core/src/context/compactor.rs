@@ -13,10 +13,9 @@ use kernel::{
 use crate::context::aux_turn::aux_turn;
 use crate::context::budget::calculate_token_budget_with_extras;
 
-pub const LEVEL2_TRIM_THRESHOLD_PCT: f64 = 60.0;
+pub const DEFER_COMPACTION_THRESHOLD_PCT: f64 = 60.0;
 pub const LEVEL3_SUMMARY_THRESHOLD_PCT: f64 = 80.0;
 pub const LEVEL3_TARGET_PCT: f64 = 50.0;
-const TOOL_TRIM_MIN_TOKENS: u32 = 300;
 const ESTIMATED_SUMMARY_TOKENS: u32 = 450;
 
 #[derive(Debug, Clone, Default)]
@@ -56,7 +55,6 @@ pub(crate) fn assess_compaction_need(
     store: &dyn Store,
     fixed_system_prompt: &str,
     conversation_id: &str,
-    rolling_summary: Option<&str>,
     active_path: &[MessageNode],
     stored_outputs_count: usize,
     context_window: u32,
@@ -66,7 +64,6 @@ pub(crate) fn assess_compaction_need(
     let segments = store.list_compaction_segments(conversation_id)?;
     let budget = compute_effective_budget(
         fixed_system_prompt,
-        rolling_summary,
         active_path,
         &segments,
         stored_outputs_count,
@@ -81,7 +78,7 @@ pub(crate) fn assess_compaction_need(
             utilization_pct: budget.utilization_pct,
             total_context_tokens: budget.total_context_tokens,
         }
-    } else if budget.utilization_pct > LEVEL2_TRIM_THRESHOLD_PCT {
+    } else if budget.utilization_pct > DEFER_COMPACTION_THRESHOLD_PCT {
         CompactionDecision::DeferAfterTurn {
             utilization_pct: budget.utilization_pct,
             total_context_tokens: budget.total_context_tokens,
@@ -155,7 +152,6 @@ fn covered_message_ids(
 #[allow(clippy::too_many_arguments)]
 fn compute_effective_budget(
     fixed_system_prompt: &str,
-    rolling_summary: Option<&str>,
     active_path: &[MessageNode],
     segments: &[CompactionSegment],
     stored_outputs_count: usize,
@@ -172,7 +168,6 @@ fn compute_effective_budget(
         .collect();
     let mut summarized_ids: HashSet<&str> = HashSet::new();
     let mut summary_segment_tokens: u32 = 0;
-    let mut trim_saved_tokens: u32 = 0;
     let mut compacted_saved_tokens: u32 = 0;
 
     for seg in &active_segments {
@@ -188,17 +183,9 @@ fn compute_effective_budget(
         } else {
             (e_idx, s_idx)
         };
-        match seg.level {
-            CompactionLevel::ToolOutputTrim => {
-                trim_saved_tokens = trim_saved_tokens.saturating_add(seg.saved_tokens);
-            }
-            CompactionLevel::SegmentSummary | CompactionLevel::DeepSummary => {
-                summary_segment_tokens =
-                    summary_segment_tokens.saturating_add(seg.compacted_tokens);
-                for node in &active_path[lo..=hi] {
-                    summarized_ids.insert(node.id.as_str());
-                }
-            }
+        summary_segment_tokens = summary_segment_tokens.saturating_add(seg.compacted_tokens);
+        for node in &active_path[lo..=hi] {
+            summarized_ids.insert(node.id.as_str());
         }
     }
 
@@ -211,13 +198,11 @@ fn compute_effective_budget(
         fixed_system_prompt,
         "",
         None,
-        rolling_summary,
         &effective_nodes,
         context_window,
         0,
         stored_outputs_count,
     );
-    budget.history_tokens = budget.history_tokens.saturating_sub(trim_saved_tokens);
     budget.summary_tokens = budget.summary_tokens.saturating_add(summary_segment_tokens);
     budget.compacted_saved_tokens = compacted_saved_tokens;
     budget.active_compactions_count = active_segments.len() as u32;
@@ -235,7 +220,7 @@ fn compute_effective_budget(
 
 /// Runs multi-level automatic context compaction (Section 6.5 / T-07 / C-03):
 /// - Rejects any single message that alone exceeds `context_window` (no silent truncation).
-/// - Level 2 (>60%): trims consumed older tool outputs into `ToolOutputTrim` segments.
+/// - Above 60% the run is flagged for compaction after the turn; nothing is trimmed (CTX-DEAD-01).
 /// - Level 3 (>80% -> <50%): calls the unified `ModelClient::stream_turn` to produce a
 ///   structured summary saved as a restorable `CompactionSegment` (original messages untouched).
 /// - C-03 / Rule 15: if model summarization fails, NEVER falls back to character truncation:
@@ -248,7 +233,6 @@ pub async fn maybe_compact_context(
     config: &GlobalConfig,
     fixed_system_prompt: &str,
     conversation_id: &str,
-    rolling_summary: Option<&str>,
     active_path: &[MessageNode],
     stored_outputs_count: usize,
     context_window: u32,
@@ -257,11 +241,10 @@ pub async fn maybe_compact_context(
     cancel_rx: &mut watch::Receiver<bool>,
 ) -> AppResult<CompactionReport> {
     let mut report = CompactionReport::default();
-    let mut segments = store.list_compaction_segments(conversation_id)?;
+    let segments = store.list_compaction_segments(conversation_id)?;
 
-    let mut current_budget = compute_effective_budget(
+    let current_budget = compute_effective_budget(
         fixed_system_prompt,
-        rolling_summary,
         active_path,
         &segments,
         stored_outputs_count,
@@ -271,70 +254,6 @@ pub async fn maybe_compact_context(
     );
     let fixed_overhead = current_budget.system_protocol_tokens;
     validate_single_message_fits(active_path, fixed_overhead, context_window)?;
-
-    if current_budget.utilization_pct <= LEVEL2_TRIM_THRESHOLD_PCT {
-        return Ok(report);
-    }
-
-    // Level 2 (>60%): trim older consumed tool outputs without deleting original messages.
-    let covered = covered_message_ids(active_path, &segments);
-    let recent_cutoff = active_path.len().saturating_sub(2);
-    for node in active_path.iter().take(recent_cutoff) {
-        if node.muted_from_context || covered.contains(&node.id) {
-            continue;
-        }
-        if node.role != MessageRole::Tool {
-            continue;
-        }
-        let orig_tokens = message_token_count(node);
-        if orig_tokens < TOOL_TRIM_MIN_TOKENS {
-            continue;
-        }
-        let first_line = node
-            .content
-            .lines()
-            .map(str::trim)
-            .find(|l| !l.is_empty())
-            .unwrap_or("tool output");
-        let preview: String = first_line.chars().take(120).collect();
-        let placeholder =
-            format!("[Trimmed tool output: ~{orig_tokens} tokens omitted; preview: {preview}]");
-        let compacted_tokens = estimate_tokens(&placeholder);
-        let saved_tokens = orig_tokens.saturating_sub(compacted_tokens);
-        if saved_tokens == 0 {
-            continue;
-        }
-        let seg = CompactionSegment {
-            id: Uuid::new_v4().to_string(),
-            conversation_id: conversation_id.to_string(),
-            level: CompactionLevel::ToolOutputTrim,
-            start_message_id: node.id.clone(),
-            end_message_id: node.id.clone(),
-            message_count: 1,
-            original_tokens: orig_tokens,
-            compacted_tokens,
-            saved_tokens,
-            summary_text: placeholder,
-            restored: false,
-            created_at: Utc::now().to_rfc3339(),
-        };
-        let saved = store.save_compaction_segment(&seg)?;
-        segments.push(saved.clone());
-        report.segments_created.push(saved);
-    }
-
-    if !report.segments_created.is_empty() {
-        current_budget = compute_effective_budget(
-            fixed_system_prompt,
-            rolling_summary,
-            active_path,
-            &segments,
-            stored_outputs_count,
-            context_window,
-            calibration_factor,
-            window_is_estimated,
-        );
-    }
 
     if current_budget.utilization_pct <= LEVEL3_SUMMARY_THRESHOLD_PCT {
         return Ok(report);
@@ -590,16 +509,11 @@ tool result. Drop pleasantries, dead ends and repeated content. Stay under\n\
 
     let compacted_tokens = estimate_tokens(&summary_text);
     let saved_tokens = original_tokens.saturating_sub(compacted_tokens);
-    let level = if original_tokens >= 200_000 {
-        CompactionLevel::DeepSummary
-    } else {
-        CompactionLevel::SegmentSummary
-    };
 
     Ok(ModelSummaryOutcome::Summary(CompactionSegment {
         id: Uuid::new_v4().to_string(),
         conversation_id: conversation_id.to_string(),
-        level,
+        level: CompactionLevel::SegmentSummary,
         start_message_id: first.id.clone(),
         end_message_id: last.id.clone(),
         message_count: slice.len() as u32,

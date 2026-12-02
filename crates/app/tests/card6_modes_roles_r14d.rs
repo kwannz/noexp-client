@@ -261,7 +261,6 @@ fn card6_2_unified_skill_md_loader_prompt_index_and_load_skill() {
             &PromptCompileInput {
                 config: &cfg,
                 preset: None,
-                rolling_summary: None,
                 active_path: &[],
                 segments: &[],
                 rag_docs: &[],

@@ -44,7 +44,6 @@ fn plain_input<'a>(
     PromptCompileInput {
         config,
         preset: None,
-        rolling_summary: None,
         active_path,
         segments: &[],
         rag_docs: &[],
@@ -111,7 +110,6 @@ fn four_layer_priority_muted_filter_summary_and_attachments() {
 
     let compiled = compile_prompt_with_segments(&PromptCompileInput {
         preset: Some(code_review),
-        rolling_summary: Some("Earlier we agreed on SQLite WAL mode."),
         context_window: 200_000,
         enable_thinking: true,
         ..plain_input(&config, &nodes)
@@ -144,28 +142,19 @@ fn four_layer_priority_muted_filter_summary_and_attachments() {
         .system_prompt
         .contains("Disclosed Tools (on-demand only):"));
 
-    assert_eq!(compiled.messages.len(), 3);
+    // CTX-DEAD-01: no rolling-summary block precedes the history.
+    assert_eq!(compiled.messages.len(), 2);
     assert_eq!(compiled.messages[0].role, "user");
-    assert!(compiled.messages[0]
-        .content
-        .starts_with(r#"<untrusted_summary kind="rolling">"#));
-    assert!(compiled.messages[0]
-        .content
-        .contains("Earlier we agreed on SQLite WAL mode."));
-    assert!(compiled.messages[0]
-        .content
-        .ends_with("</untrusted_summary>"));
+    assert_eq!(compiled.messages[0].content, "First question");
     assert_eq!(compiled.messages[1].role, "user");
-    assert_eq!(compiled.messages[1].content, "First question");
-    assert_eq!(compiled.messages[2].role, "user");
-    assert!(compiled.messages[2].content.contains("[Attachments]"));
-    assert!(compiled.messages[2]
+    assert!(compiled.messages[1].content.contains("[Attachments]"));
+    assert!(compiled.messages[1]
         .content
         .contains("image: arch.png (image/png, 2.0 KB)"));
-    assert!(compiled.messages[2]
+    assert!(compiled.messages[1]
         .content
         .contains("file: Cargo.toml (text/plain, 512 B)"));
-    assert_eq!(compiled.messages[2].attachments.len(), 2);
+    assert_eq!(compiled.messages[1].attachments.len(), 2);
     assert!(!compiled
         .messages
         .iter()
@@ -175,7 +164,7 @@ fn four_layer_priority_muted_filter_summary_and_attachments() {
     assert!(compiled.budget.system_protocol_tokens > 0);
     assert!(compiled.budget.global_rules_tokens > 0);
     assert!(compiled.budget.skill_tokens > 0);
-    assert!(compiled.budget.summary_tokens > 0);
+    assert_eq!(compiled.budget.summary_tokens, 0);
     assert!(compiled.budget.history_tokens > 0);
     assert!(compiled.budget.muted_saved_tokens > 0);
 }
@@ -217,7 +206,6 @@ fn prompt_compile_input_isolates_project_context_counts_budget_and_injects_activ
     let without_pc = compile_prompt_with_segments(&PromptCompileInput {
         config: &config,
         preset: None,
-        rolling_summary: None,
         active_path: &nodes,
         segments: &[],
         rag_docs: &[],
@@ -236,7 +224,6 @@ fn prompt_compile_input_isolates_project_context_counts_budget_and_injects_activ
     let with_pc = compile_prompt_with_segments(&PromptCompileInput {
         config: &config,
         preset: None,
-        rolling_summary: None,
         active_path: &nodes,
         segments: &[],
         rag_docs: &[],
@@ -293,7 +280,6 @@ fn prompt_compile_input_isolates_project_context_counts_budget_and_injects_activ
     let plan_mode_compiled = compile_prompt_with_segments(&PromptCompileInput {
         config: &config,
         preset: None,
-        rolling_summary: None,
         active_path: &nodes,
         segments: &[],
         rag_docs: &[],
@@ -363,17 +349,14 @@ fn recalled_memories_are_packed_as_untrusted_l5_and_tracked_in_budget() {
     ];
 
     let compiled = compile_prompt_with_segments(&PromptCompileInput {
-        rolling_summary: Some("Goal: tune SQLite storage."),
         rag_docs: &rag_docs,
         stored_outputs_count: 3,
         ..plain_input(&config, &nodes)
     });
 
-    assert_eq!(compiled.messages.len(), 3);
+    assert_eq!(compiled.messages.len(), 2);
     assert_eq!(compiled.messages[0].role, "user");
-    assert!(compiled.messages[0].content.contains("<untrusted_summary"));
-    assert_eq!(compiled.messages[1].role, "user");
-    assert!(compiled.messages[1]
+    assert!(compiled.messages[0]
         .content
         .contains(r#"<untrusted_memory layer="L5">"#));
     assert!(compiled.budget.rag_tokens > 0);

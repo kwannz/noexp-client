@@ -21,7 +21,6 @@ pub fn calculate_token_budget_with_extras(
     system_protocol: &str,
     global_user_rules: &str,
     preset_prompt: Option<&str>,
-    rolling_summary: Option<&str>,
     active_path: &[MessageNode],
     context_window: u32,
     rag_tokens: usize,
@@ -30,7 +29,6 @@ pub fn calculate_token_budget_with_extras(
     let system_protocol_tokens = estimate_tokens(system_protocol);
     let global_rules_tokens = estimate_tokens(global_user_rules);
     let skill_tokens = preset_prompt.map_or(0, estimate_tokens);
-    let summary_tokens = rolling_summary.map(estimate_tokens).unwrap_or(0);
 
     let (history_tokens, muted_saved_tokens) = path_history_tokens(active_path);
 
@@ -38,7 +36,6 @@ pub fn calculate_token_budget_with_extras(
     let total_context_tokens = system_protocol_tokens
         .saturating_add(global_rules_tokens)
         .saturating_add(skill_tokens)
-        .saturating_add(summary_tokens)
         .saturating_add(history_tokens)
         .saturating_add(rag_tokens_u32);
 
@@ -52,7 +49,7 @@ pub fn calculate_token_budget_with_extras(
         muted_saved_tokens,
         compacted_saved_tokens: 0,
         active_compactions_count: 0,
-        summary_tokens,
+        summary_tokens: 0,
         rag_tokens,
         stored_outputs_count,
         total_context_tokens,

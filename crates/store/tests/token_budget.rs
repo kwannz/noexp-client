@@ -42,15 +42,6 @@ fn token_budget_with_attachments_segments_and_calibration_is_stable() {
             Some("architecture-design".into()),
         )
         .expect("conversation");
-    store
-        .update_conversation_meta(
-            &conv.id,
-            None,
-            None,
-            None,
-            Some(Some("Earlier: chose SQLite WAL, 已确认。")),
-        )
-        .expect("summary");
 
     let m1 = tree
         .add_message_branch(
@@ -91,18 +82,17 @@ fn token_budget_with_attachments_segments_and_calibration_is_stable() {
             None,
         )
         .expect("m3");
-    let m4 = tree
-        .add_message_branch(
-            &conv.id,
-            Some(m3.id.clone()),
-            MessageRole::Assistant,
-            Some(kernel::DEFAULT_MODEL_ID.into()),
-            "Acknowledged; continuing with the remaining review items.".into(),
-            None,
-            vec![],
-            None,
-        )
-        .expect("m4");
+    tree.add_message_branch(
+        &conv.id,
+        Some(m3.id.clone()),
+        MessageRole::Assistant,
+        Some(kernel::DEFAULT_MODEL_ID.into()),
+        "Acknowledged; continuing with the remaining review items.".into(),
+        None,
+        vec![],
+        None,
+    )
+    .expect("m4");
     tree.set_message_muted(&conv.id, &m3.id, true)
         .expect("mute m3");
 
@@ -130,15 +120,6 @@ fn token_budget_with_attachments_segments_and_calibration_is_stable() {
         ))
         .expect("summary segment");
     store
-        .save_compaction_segment(&segment(
-            CompactionLevel::ToolOutputTrim,
-            &m4.id,
-            &m4.id,
-            12,
-            5,
-        ))
-        .expect("trim segment");
-    store
         .upsert_model_calibration(&ModelCalibration {
             model_id: kernel::DEFAULT_MODEL_ID.into(),
             factor: 1.37,
@@ -152,11 +133,13 @@ fn token_budget_with_attachments_segments_and_calibration_is_stable() {
     // Captured from the store's own budget computation before GOV-013 (commit 98a5c30); GOV-045
     // dropped the guessed system prompt (was 64), so the system layer is 0 and the total excludes it.
     // GW-CTX: the window is NOEXP's published Terra window (was a guessed 200,000 marked estimated).
+    // CTX-DEAD-01 removed the rolling summary (11 tokens) and the tool-output trim of m4 (saved 7):
+    // summary 20 -> 9, history 356 -> 363, one segment saving 31, total round(438 x 1.37) = 600.
     let expected = serde_json::json!({
-        "activeCompactionsCount": 2, "calibrationFactor": 1.37, "compactedSavedTokens": 38,
-        "contextWindow": 1050000, "globalRulesTokens": 13, "historyTokens": 356,
+        "activeCompactionsCount": 1, "calibrationFactor": 1.37, "compactedSavedTokens": 31,
+        "contextWindow": 1050000, "globalRulesTokens": 13, "historyTokens": 363,
         "mutedSavedTokens": 87, "ragTokens": 0, "skillTokens": 53, "storedOutputsCount": 0,
-        "summaryTokens": 20, "systemProtocolTokens": 0, "totalContextTokens": 606,
+        "summaryTokens": 9, "systemProtocolTokens": 0, "totalContextTokens": 600,
         "utilizationPct": 0.06, "windowIsEstimated": false
     });
     assert_eq!(actual, expected);

@@ -5,7 +5,6 @@ import {
   Database,
   Eye,
   EyeOff,
-  FileText,
   Layers,
   Loader2,
   RotateCcw,
@@ -31,7 +30,6 @@ interface TokenBudgetDrawerProps {
   onClose: () => void;
   conversationId?: string | null;
   budget: TokenBudget | null;
-  rollingSummary: string | null;
   activePath: MessageNode[];
   onToggleMute: (messageId: string, muted: boolean) => void;
   onCompactHistory: () => Promise<void>;
@@ -42,9 +40,7 @@ interface TokenBudgetDrawerProps {
 }
 
 const COMPACTION_LEVEL_KEY: Record<CompactionLevel, TranslationKey> = {
-  tool_output_trim: "budget.compactionLevel.tool_output_trim",
   segment_summary: "budget.compactionLevel.segment_summary",
-  deep_summary: "budget.compactionLevel.deep_summary",
 };
 
 export function TokenBudgetDrawer({
@@ -52,7 +48,6 @@ export function TokenBudgetDrawer({
   onClose,
   conversationId = null,
   budget,
-  rollingSummary,
   activePath,
   onToggleMute,
   onCompactHistory,
@@ -304,9 +299,7 @@ export function TokenBudgetDrawer({
                 -{formatTokens(compactedSavedTokens)} tok
               </span>
             </div>
-            {(
-              ["tool_output_trim", "segment_summary", "deep_summary"] as const
-            ).map((level) => {
+            {(["segment_summary"] as const).map((level) => {
               const saved = compactionBreakdown.savedByLevel[level];
               if (saved <= 0) return null;
               return (
@@ -364,27 +357,6 @@ export function TokenBudgetDrawer({
           </Button>
         </div>
       </div>
-
-      {/* Structured Rolling Summary Preview */}
-      {rollingSummary && (
-        <div className="mt-4 rounded-xl bg-canvas border border-hairline p-3.5 space-y-1.5 animate-surface-enter">
-          <div className="flex items-center justify-between">
-            <span className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-accent-cool">
-              <FileText className="h-3.5 w-3.5" />
-              {t("budget.rollingSummary")}
-            </span>
-            <span className="font-mono text-[10.5px] tabular-nums text-ink-muted">
-              {formatTokens(
-                budget?.summaryTokens ?? estimateTokens(rollingSummary),
-              )}{" "}
-              tok
-            </span>
-          </div>
-          <pre className="text-[11.5px] leading-relaxed font-mono text-ink-secondary whitespace-pre-wrap max-h-[160px] overflow-y-auto">
-            {rollingSummary}
-          </pre>
-        </div>
-      )}
 
       {/* Compacted Segments List with 1-Click Restore (C-05) */}
       <div className="mt-5">

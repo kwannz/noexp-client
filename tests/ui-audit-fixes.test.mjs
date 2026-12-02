@@ -364,7 +364,7 @@ test("[UI-Audit-9] the System budget command selects its real drawer, pending ap
   layout.closeAllOverlays();
   const conversation = {
     id: "chat-1", title: "Working directory", activeModel: model.id, skillId: null, rootMessageId: null,
-    rollingSummary: null, browserControlState: "idle", tags: [], permissionMode: "collaborate",
+    browserControlState: "idle", tags: [], permissionMode: "collaborate",
     reasoningEffort: "default", workspaceRoot: "/tmp/workspace", worktreePath: null, worktreeBranch: null,
     createdAt: "2026-01-02T10:00:00Z", updatedAt: "2026-01-02T10:00:00Z",
   };

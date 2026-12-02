@@ -9,7 +9,7 @@ import type { ReasoningEffort } from "./ReasoningEffort";
  * the previous workspace's creation receipt failed after the binding was saved; the switch
  * itself succeeded and the cleanup retries on the next binding change or start.
  */
-export type WorkspaceBinding = { cleanupError?: AppErrorPayload | null, id: string, title: string, activeModel: string, skillId: string | null, rootMessageId: string | null, rollingSummary: string | null, parentConversationId?: string | null, forkMessageId?: string | null, contextEndMessageId?: string | null, workspaceOwnerId?: string | null, browserProfileId?: string | null, browserControlState: BrowserControlState, browserSpaceId?: string | null, tags: Array<string>, permissionMode: PermissionMode, reasoningEffort: ReasoningEffort, workspaceRoot?: string | null, worktreePath?: string | null, worktreeBranch?: string | null, 
+export type WorkspaceBinding = { cleanupError?: AppErrorPayload | null, id: string, title: string, activeModel: string, skillId: string | null, rootMessageId: string | null, parentConversationId?: string | null, forkMessageId?: string | null, contextEndMessageId?: string | null, workspaceOwnerId?: string | null, browserProfileId?: string | null, browserControlState: BrowserControlState, browserSpaceId?: string | null, tags: Array<string>, permissionMode: PermissionMode, reasoningEffort: ReasoningEffort, workspaceRoot?: string | null, worktreePath?: string | null, worktreeBranch?: string | null, 
 /**
  * The SSH server this conversation works on; `None` is the local machine.
  */

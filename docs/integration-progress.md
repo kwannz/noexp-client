@@ -86,7 +86,7 @@
 | v040 | conversation_ssh_host | SSH-01-UI | 已用，不重编号 |
 | v041–v042 | schedule_job_origin、queued_message_origin | M9-01（停放） | 预留 |
 | v043 | group_bots | GC-01 多 bot 群聊（`claude/multi-bot-group-chat-plan-96152b`） | 已用 |
-| v044 | drop_rolling_summary（含 `compaction_segments.level` 收敛） | CTX-DEAD-01（ADR-018 P1，`claude/ctx-p1-20261202`） | 预留 |
+| v044 | drop_rolling_summary（含 `compaction_segments.level` 收敛） | CTX-DEAD-01（ADR-018 P1，`claude/ctx-p1-20261202`） | 已用 |
 | v045 | run_request_usage（按请求 usage，删除 `model_calibration`） | CTX-ACCT-01 | 预留 |
 | v046 | context_edits | CTX-OVF-01 | 预留 |
 | v047 | run_items | CTX-ITEMS-01 | 预留 |
@@ -605,7 +605,7 @@ SIDE-01 的旧分叉入口复制祖先链和整份滚动摘要后跳转主聊天
 | GOV-040 | `Command` 枚举只由 app 分派、只由 desktop/server 发送，却占 kernel 151 行 | 迁入 `crates/app/src/command.rs`，`app::Command` 为唯一定义；ADR-012 措辞更正 | 已实现：kernel 1,610 → 1,449 行，`multitask_full_e2e` 预算断言通过；全量 Rust 退出 0 |
 | GOV-041 | net `qdrant.rs` 测试中的 `FakeQdrantState`/`spawn_fake_qdrant` 违反禁用 `Fake*` 命名；它是 127.0.0.1 上说 Qdrant REST 协议的本地对端，仅在 `#[cfg(test)]` 中编译 | 改名 `QdrantPeerState`/`spawn_qdrant_peer`/`handle_qdrant_peer_request`，测试名改为 `qdrant_peer_end_to_end_*`，注释说明其为允许的协议对端；`QdrantMemoryStore` 经真实套接字访问，产品代码不变 | 已实现；改名前后同一测试均通过 |
 | GW-MODELS | 产品只允许 `gpt-6.1-terra`（store 的保存设置、会话创建与改模型、定时任务，core 的发送、重试与扇出各自硬编码），而实时目录列出 7 个文本模型与 3 个图像模型；目录解析还保留实际从不下发的价格、倍率与标签字段 | ADR-013：对话模型规则在 `net::catalog`；可选集合为最近一次同步并持久化于 `model_directory`，唯一校验 `require_offered`；Responses 请求携带会话模型；`ModelSpec` 删除价格、倍率与标签；顶栏模型胶囊、模型面板、设置默认模型与扇出各代理模型列出同步模型并标明是否经目录验证 | 已实现；app/net 新契约测试先红后绿，M1 基准改为多模型 |
-| CTX-DEAD-01 | ADR-018 缺陷 #3：`rolling_summary` 无写入方却被预算、编译器、抽屉等读取；`DeepSummary` 与 `ToolOutputTrim`（二级裁剪）在真实会话中无效或与摘要重复 | 纯删除：`rolling_summary` 全部读取方（含 `context/budget.rs`、`run/context_gather.rs`、`run/turn_loop.rs`、`run/workspace_hooks.rs`、`prompt/custom_roles.rs`、`prompt/compiler.rs`、`store/tree.rs`、`TokenBudgetDrawer`、i18n 三语与 app 测试），`DeepSummary`、`ToolOutputTrim`、`TOOL_TRIM_MIN_TOKENS`；迁移 v044，真实旧库升级后对话与摘要段保留 | 未开始 |
+| CTX-DEAD-01 | ADR-018 缺陷 #3：`rolling_summary` 无写入方却被预算、编译器、抽屉等读取；`DeepSummary` 与 `ToolOutputTrim`（二级裁剪）在真实会话中无效或与摘要重复 | 纯删除：`rolling_summary` 全部读取方（含 `context/budget.rs`、`run/context_gather.rs`、`run/turn_loop.rs`、`run/workspace_hooks.rs`、`prompt/custom_roles.rs`、`prompt/compiler.rs`、`store/tree.rs`、`TokenBudgetDrawer`、i18n 三语与 app 测试），`DeepSummary`、`ToolOutputTrim`、`TOOL_TRIM_MIN_TOKENS`；迁移 v044，真实旧库升级后对话与摘要段保留 | 已实现（`claude/ctx-p1-20261202`）：v044 升级测试先红后绿；store、core、app 的 Rust 测试与受影响的 node 测试通过；真机验收未测 |
 | CTX-DUP-01 | ADR-018 缺陷 #4：有效上下文计算四份（compactor、`context/budget.rs`、compiler、`store/tree.rs`）加 `finalize.rs` 手工拼总数 | `core/src/context/effective.rs` 唯一函数（pi context-building），各调用方改调；三个调用方结果一致的测试 | 未开始 |
 | CTX-ACCT-01 | ADR-018 缺陷 #5：计数乘有偏的校准系数；`cached_tokens` 被丢弃 | net 解析 cached/reasoning，`GatewayReportedUsage` 扩展（number）；按请求记录 usage（v045），计数 = 上次 usage + 增量估算，压缩后作废；删除 `model_calibration`（pi token-estimation） | 未开始 |
 | CTX-TRIG-01 | ADR-018 缺陷 #1、#7：工具循环内从不检查；60/80/50 与 Defer/Sync 二分；子运行与群聊无对应阈值 | 单一 `should_compact`（窗口 − `max(16,384, 15%)`，可按模型覆盖、可关闭）；每批工具后检查（`turn_loop.rs` 先拆出 `agent_loop.rs`）；`kernel/src/context_settings.rs`；设置页三语；子运行同判断、简报超量拒绝；群聊按发言成员模型窗口 | 未开始 |

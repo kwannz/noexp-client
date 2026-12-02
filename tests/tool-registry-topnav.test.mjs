@@ -103,7 +103,7 @@ test("[UI-04-REG] TopNav draws each topnav-button tool with the registry entry's
   // A task with context and one running background job: the budget figure and the task count are live.
   ui.useShellStore.setState({ mainSelection: { id: "task-1", phase: "ready" } });
   ui.useChatStore.setState({ trees: { "task-1": {
-    conversation: { id: "task-1", rollingSummary: null }, activePath: ["m1"],
+    conversation: { id: "task-1" }, activePath: ["m1"],
     budget: { totalContextTokens: 2000, contextWindow: 200000, utilizationPct: 1, systemProtocolTokens: 0 },
   } } });
   ui.useWorkflowStore.setState({ backgroundJobs: [{

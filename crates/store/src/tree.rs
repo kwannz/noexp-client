@@ -7,8 +7,8 @@ use crate::sqlite::SqliteStore;
 use crate::DbResultExt;
 use kernel::{
     calibrated_tokens, context_utilization_pct, estimate_message_tokens, estimate_tokens,
-    path_history_tokens, Attachment, CompactionLevel, CompactionSegment, Conversation,
-    ConversationTreeView, MessageNode, MessageRole, TokenBudget, TokenUsage,
+    path_history_tokens, Attachment, CompactionSegment, Conversation, ConversationTreeView,
+    MessageNode, MessageRole, TokenBudget, TokenUsage,
 };
 use kernel::{AppError, AppResult};
 
@@ -193,7 +193,6 @@ impl TreeEngine {
         });
         forked.workspace_root = None;
         forked.root_message_id = None;
-        forked.rolling_summary = None;
         forked.skill_id = None;
         forked.browser_profile_id = None;
         forked.browser_space_id = None;
@@ -295,31 +294,14 @@ impl TreeEngine {
 
         let global_rules_tokens = estimate_tokens(&config.global_user_rules);
         let skill_tokens = preset_prompt.as_deref().map_or(0, estimate_tokens);
-        let mut summary_tokens = conversation
-            .rolling_summary
-            .as_deref()
-            .map(estimate_tokens)
-            .unwrap_or(0);
-        let (mut history_tokens, muted_saved_tokens) = path_history_tokens(&effective_path);
+        let (history_tokens, muted_saved_tokens) = path_history_tokens(&effective_path);
 
-        let mut summary_segment_tokens: u32 = 0;
-        let mut trim_saved_tokens: u32 = 0;
+        let mut summary_tokens: u32 = 0;
         let mut compacted_saved_tokens: u32 = 0;
         for seg in &active_segments {
             compacted_saved_tokens = compacted_saved_tokens.saturating_add(seg.saved_tokens);
-            match seg.level {
-                CompactionLevel::ToolOutputTrim => {
-                    trim_saved_tokens = trim_saved_tokens.saturating_add(seg.saved_tokens);
-                }
-                CompactionLevel::SegmentSummary | CompactionLevel::DeepSummary => {
-                    summary_segment_tokens =
-                        summary_segment_tokens.saturating_add(seg.compacted_tokens);
-                }
-            }
+            summary_tokens = summary_tokens.saturating_add(seg.compacted_tokens);
         }
-
-        history_tokens = history_tokens.saturating_sub(trim_saved_tokens);
-        summary_tokens = summary_tokens.saturating_add(summary_segment_tokens);
 
         let raw_total = global_rules_tokens
             .saturating_add(skill_tokens)
@@ -361,9 +343,6 @@ fn collect_summarized_message_ids(
         .map(|(idx, node)| (node.id.as_str(), idx))
         .collect();
     for seg in active_segments {
-        if matches!(seg.level, CompactionLevel::ToolOutputTrim) {
-            continue;
-        }
         let Some(&start_idx) = idx_by_id.get(seg.start_message_id.as_str()) else {
             continue;
         };

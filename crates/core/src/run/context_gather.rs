@@ -25,7 +25,7 @@ use kernel::{
 
 use crate::context::{
     assess_compaction_need, maybe_compact_context, CompactionDecision, CompactionReport,
-    LEVEL2_TRIM_THRESHOLD_PCT,
+    DEFER_COMPACTION_THRESHOLD_PCT,
 };
 use crate::run::events::{emit_error, emit_phase, RunTraceRecorder};
 use crate::run::latency::PreRequestTimings;
@@ -199,7 +199,6 @@ pub(crate) async fn gather_pre_request_context(
                 input.store,
                 input.base_system_prompt,
                 &input.prepared.conversation_id,
-                input.conversation.rolling_summary.as_deref(),
                 input.history_nodes,
                 input.stored_outputs_count,
                 input.context_window,
@@ -255,8 +254,7 @@ pub(crate) async fn gather_pre_request_context(
                         input.config,
                         input.base_system_prompt,
                         &input.prepared.conversation_id,
-                        input.conversation.rolling_summary.as_deref(),
-                        input.history_nodes,
+                                input.history_nodes,
                         input.stored_outputs_count,
                         input.context_window,
                         input.calibration_factor,
@@ -411,7 +409,6 @@ pub(crate) struct PostTurnCompactionJob {
     pub config: GlobalConfig,
     pub base_system_prompt: String,
     pub prepared: PreparedRun,
-    pub rolling_summary: Option<String>,
     pub reference_end_id: Option<String>,
     pub mounted_palace_ids: Vec<String>,
     pub stored_outputs_count: usize,
@@ -436,7 +433,7 @@ pub(crate) fn maybe_schedule_post_turn_compaction(
     } else {
         0.0
     };
-    if defer_from_pre_turn || post_pct > LEVEL2_TRIM_THRESHOLD_PCT {
+    if defer_from_pre_turn || post_pct > DEFER_COMPACTION_THRESHOLD_PCT {
         spawn_post_turn_compaction(job);
     }
 }
@@ -522,7 +519,6 @@ pub(crate) fn spawn_post_turn_compaction(job: PostTurnCompactionJob) {
                 &job.config,
                 &job.base_system_prompt,
                 &job.prepared.conversation_id,
-                job.rolling_summary.as_deref(),
                 history.current,
                 job.stored_outputs_count,
                 job.context_window,

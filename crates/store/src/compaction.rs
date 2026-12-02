@@ -8,17 +8,13 @@ use kernel::{AppError, AppResult, CompactionLevel, CompactionSegment, ModelCalib
 
 fn compaction_level_to_str(level: CompactionLevel) -> &'static str {
     match level {
-        CompactionLevel::ToolOutputTrim => "tool_output_trim",
         CompactionLevel::SegmentSummary => "segment_summary",
-        CompactionLevel::DeepSummary => "deep_summary",
     }
 }
 
 fn parse_compaction_level(raw: &str) -> AppResult<CompactionLevel> {
     match raw {
-        "tool_output_trim" => Ok(CompactionLevel::ToolOutputTrim),
         "segment_summary" => Ok(CompactionLevel::SegmentSummary),
-        "deep_summary" => Ok(CompactionLevel::DeepSummary),
         other => Err(AppError::Storage(format!(
             "Unknown compaction level: {other}"
         ))),

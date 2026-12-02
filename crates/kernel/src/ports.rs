@@ -52,7 +52,6 @@ pub trait Store: Send + Sync {
         title: Option<&str>,
         active_model: Option<&str>,
         skill_id: Option<Option<&str>>,
-        rolling_summary: Option<Option<&str>>,
     ) -> AppResult<Conversation>;
     fn update_message_content_and_usage(
         &self,

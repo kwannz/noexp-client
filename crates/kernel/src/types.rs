@@ -210,7 +210,6 @@ pub struct Conversation {
     pub active_model: String,
     pub skill_id: Option<String>,
     pub root_message_id: Option<String>,
-    pub rolling_summary: Option<String>,
     #[serde(default)]
     #[ts(optional = nullable)]
     pub parent_conversation_id: Option<String>,
@@ -408,9 +407,7 @@ pub struct TokenBudget {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum CompactionLevel {
-    ToolOutputTrim,
     SegmentSummary,
-    DeepSummary,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

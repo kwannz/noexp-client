@@ -226,7 +226,6 @@ pub(crate) async fn prepare_sub_run_prompt_and_sources(
     let compiled = compile_prompt_with_segments(&PromptCompileInput {
         config,
         preset: Some(role_preset),
-        rolling_summary: None,
         active_path: &brief_nodes,
         segments: &[],
         rag_docs: &[],

@@ -337,7 +337,6 @@ impl RunEngine {
         let project_context_block = gathered.project_context_block;
         let compiled = compile_prompt_with_base_system(
             &base_system,
-            conversation.rolling_summary.as_deref(),
             side_reference,
             prompt_nodes,
             &gathered.segments,
@@ -567,7 +566,6 @@ impl RunEngine {
                         config: config.clone(),
                         base_system_prompt: base_system.system_prompt.clone(),
                         prepared: prepared.clone(),
-                        rolling_summary: conversation.rolling_summary.clone(),
                         reference_end_id: conversation.context_end_message_id.clone(),
                         mounted_palace_ids,
                         stored_outputs_count,

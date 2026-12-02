@@ -127,7 +127,6 @@ impl RunEngine {
                 auto_title.as_deref(),
                 Some(&resolved_model),
                 Some(resolved_skill.as_deref()),
-                None,
             )?;
         }
 
@@ -287,7 +286,6 @@ impl RunEngine {
                 &req.conversation_id,
                 None,
                 Some(model_clean),
-                None,
                 None,
             )?;
         }

@@ -193,7 +193,6 @@ test("[C-01] context drawer never fabricates a 200k window when budget is unavai
       open: true,
       onClose: () => {},
       budget: null,
-      rollingSummary: null,
       activePath: [],
       onToggleMute: () => {},
       onCompactHistory: async () => {},
@@ -228,7 +227,7 @@ test("[GOV-045] stored budget shows the system protocol as unmeasured; a run bud
   const render = (budget) =>
     renderToStaticMarkup(
       React.createElement(drawerMod.TokenBudgetDrawer, {
-        open: true, onClose: () => {}, budget, rollingSummary: null, activePath: [],
+        open: true, onClose: () => {}, budget, activePath: [],
         onToggleMute: () => {}, onCompactHistory: async () => {},
       }),
     );
@@ -251,14 +250,14 @@ test("[C-05] context drawer summarizes per-level compaction savings and provides
     {
       id: "seg-1",
       conversationId: "c1",
-      level: "tool_output_trim",
+      level: "segment_summary",
       startMessageId: "m1",
       endMessageId: "m3",
       messageCount: 3,
       originalTokens: 40000,
       compactedTokens: 2000,
       savedTokens: 38000,
-      summaryText: "Cleared 3 old tool outputs",
+      summaryText: "Summary of the opening turns",
       restored: false,
       createdAt: "2026-12-01T00:00:00Z",
     },
@@ -279,7 +278,7 @@ test("[C-05] context drawer summarizes per-level compaction savings and provides
     {
       id: "seg-3",
       conversationId: "c1",
-      level: "deep_summary",
+      level: "segment_summary",
       startMessageId: "m21",
       endMessageId: "m30",
       messageCount: 10,
@@ -295,9 +294,8 @@ test("[C-05] context drawer summarizes per-level compaction savings and provides
   assert.equal(summary.activeSegmentsCount, 2);
   assert.equal(summary.restoredSegmentsCount, 1);
   assert.equal(summary.totalSavedTokens, 152000);
-  assert.equal(summary.savedByLevel.tool_output_trim, 38000);
-  assert.equal(summary.savedByLevel.segment_summary, 114000);
-  assert.equal(summary.savedByLevel.deep_summary, 0);
+  assert.equal(summary.savedByLevel.segment_summary, 152000);
+  assert.deepEqual(Object.keys(summary.savedByLevel), ["segment_summary"]);
 
   const transportMod = await loadTsModule(
     "src/core/transport/index.ts",

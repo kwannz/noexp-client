@@ -34,16 +34,8 @@ impl Store for SqliteStore {
         title: Option<&str>,
         active_model: Option<&str>,
         preset_id: Option<Option<&str>>,
-        rolling_summary: Option<Option<&str>>,
     ) -> AppResult<Conversation> {
-        SqliteStore::update_conversation_meta(
-            self,
-            conversation_id,
-            title,
-            active_model,
-            preset_id,
-            rolling_summary,
-        )
+        SqliteStore::update_conversation_meta(self, conversation_id, title, active_model, preset_id)
     }
 
     fn update_message_content_and_usage(

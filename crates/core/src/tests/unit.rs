@@ -121,7 +121,6 @@ fn multimodal_prompt_serializes_native_responses_image_and_text() {
             "Describe an image",
             "",
             None,
-            None,
             &[],
             128_000,
             0,
@@ -530,7 +529,7 @@ fn token_estimator_and_shared_dto_serialization() {
     assert!(estimate_tokens("人工智能桌面工作区") >= 9);
 
     let budget =
-        calculate_token_budget_with_extras("sys", "rules", Some("preset"), None, &[], 1000, 0, 0);
+        calculate_token_budget_with_extras("sys", "rules", Some("preset"), &[], 1000, 0, 0);
     assert_eq!(budget.context_window, 1000);
     assert!(budget.utilization_pct > 0.0);
 

@@ -53,15 +53,6 @@ fn fork_persists_its_source_without_later_summary_or_broader_permissions() {
     )
     .expect("later");
     store
-        .update_conversation_meta(
-            &parent.id,
-            None,
-            None,
-            None,
-            Some(Some("LATER_FACT in parent summary")),
-        )
-        .expect("summary");
-    store
         .update_conversation_permission(&parent.id, PermissionMode::Plan)
         .expect("permission");
     store
@@ -87,10 +78,6 @@ fn fork_persists_its_source_without_later_summary_or_broader_permissions() {
     assert_eq!(
         serde_json::to_value(&child).expect("json")["contextEndMessageId"],
         json!(view.active_path[0].id)
-    );
-    assert_eq!(
-        child.rolling_summary, None,
-        "a current parent summary can disclose future messages"
     );
     assert_eq!(child.permission_mode, PermissionMode::Plan);
     assert_eq!(child.reasoning_effort, ReasoningEffort::XHigh);

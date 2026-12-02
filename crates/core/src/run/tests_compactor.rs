@@ -424,7 +424,6 @@ async fn c03_compaction_failure_warns_when_fits_and_errors_when_overflows() {
         &cfg_b,
         "",
         &conv_b,
-        None,
         &view_b.active_path,
         0,
         model.context_window.expect("published window"),
@@ -487,8 +486,8 @@ async fn t07_model_backed_compaction_and_lossless_segment_restore() {
 
     let segments = store.list_compaction_segments(&conv_id).expect("segments");
     assert_eq!(segments.len(), 1);
-    // At Terra's published window the summarised span exceeds 200k tokens, so it is a deep summary.
-    assert_eq!(segments[0].level, CompactionLevel::DeepSummary);
+    // CTX-DEAD-01: every model summary is one level, however large the summarised span.
+    assert_eq!(segments[0].level, CompactionLevel::SegmentSummary);
     assert!(
         segments[0].saved_tokens as usize > share(&model, 390),
         "saved {}",
@@ -521,7 +520,6 @@ async fn t07_model_backed_compaction_and_lossless_segment_restore() {
     let compiled = compile_prompt_with_segments(&PromptCompileInput {
         config: &cfg,
         preset: None,
-        rolling_summary: None,
         active_path: &restored_view.active_path,
         segments: &restored_segments,
         rag_docs: &[],

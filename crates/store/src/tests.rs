@@ -306,16 +306,6 @@ fn mute_from_context_and_layered_token_budget() {
         )
         .expect("create conv");
 
-    store
-        .update_conversation_meta(
-            &conv.id,
-            None,
-            None,
-            None,
-            Some(Some("Earlier discussion covered SQLite WAL mode.")),
-        )
-        .expect("set summary");
-
     let m1 = tree
         .add_message_branch(
             &conv.id,
@@ -348,7 +338,8 @@ fn mute_from_context_and_layered_token_budget() {
     assert_eq!(before.system_protocol_tokens, 0);
     assert!(before.global_rules_tokens > 0);
     assert!(before.skill_tokens > 0);
-    assert!(before.summary_tokens > 0);
+    // No compaction segment yet, so nothing counts as summary (CTX-DEAD-01).
+    assert_eq!(before.summary_tokens, 0);
     assert!(before.history_tokens > 0);
     assert_eq!(before.muted_saved_tokens, 0);
     // Terra's window is the one NOEXP publishes, not an estimate.

@@ -14,9 +14,9 @@ use crate::prompt::templates::{
 };
 use crate::prompt::text_gen::{build_enhance_prompt, decode_enhanced_prompt_output};
 use kernel::{
-    estimate_message_tokens, estimate_tokens, AppError, AppResult, Attachment, CompactionLevel,
-    CompactionSegment, ErrorClass, GlobalConfig, MemorySearchHit, MessageNode, MessageRole,
-    ModelClient, PermissionMode, Skill, TokenBudget, WorkflowStage, WorkflowState,
+    estimate_message_tokens, estimate_tokens, AppError, AppResult, Attachment, CompactionSegment,
+    ErrorClass, GlobalConfig, MemorySearchHit, MessageNode, MessageRole, ModelClient,
+    PermissionMode, Skill, TokenBudget, WorkflowStage, WorkflowState,
 };
 use serde::{Deserialize, Serialize};
 
@@ -52,7 +52,6 @@ pub struct CompiledPrompt {
 pub struct PromptCompileInput<'a> {
     pub config: &'a GlobalConfig,
     pub preset: Option<&'a Skill>,
-    pub rolling_summary: Option<&'a str>,
     pub active_path: &'a [MessageNode],
     pub segments: &'a [CompactionSegment],
     pub rag_docs: &'a [MemorySearchHit],
@@ -476,7 +475,6 @@ pub fn compile_prompt_with_skills(
     );
     compile_prompt_with_base_system(
         &base,
-        input.rolling_summary,
         None,
         input.active_path,
         input.segments,
@@ -500,7 +498,6 @@ pub fn compile_prompt_with_segments(input: &PromptCompileInput<'_>) -> CompiledP
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn compile_prompt_with_base_system(
     base: &BaseSystemPrompt,
-    rolling_summary: Option<&str>,
     side_reference: Option<SideReference>,
     active_path: &[MessageNode],
     segments: &[CompactionSegment],
@@ -517,7 +514,6 @@ pub(crate) fn compile_prompt_with_base_system(
         None => "",
     };
 
-    let clean_summary = rolling_summary.map(str::trim).filter(|s| !s.is_empty());
     let project_context_msg = project_context.and_then(normalize_project_context_user_block);
     let project_context_tokens = match project_context_msg.as_deref() {
         Some(pc) => estimate_tokens(pc),
@@ -538,9 +534,7 @@ pub(crate) fn compile_prompt_with_base_system(
 
     let mut summarized_ids: HashSet<&str> = HashSet::new();
     let mut summary_at_start: HashMap<usize, Vec<&CompactionSegment>> = HashMap::new();
-    let mut trimmed_by_id: HashMap<&str, &str> = HashMap::new();
     let mut summary_segment_tokens: u32 = 0;
-    let mut trim_saved_tokens: u32 = 0;
     let mut compacted_saved_tokens: u32 = 0;
 
     for seg in &active_segments {
@@ -556,21 +550,10 @@ pub(crate) fn compile_prompt_with_base_system(
         } else {
             (e_idx, s_idx)
         };
-        match seg.level {
-            CompactionLevel::ToolOutputTrim => {
-                trim_saved_tokens = trim_saved_tokens.saturating_add(seg.saved_tokens);
-                for node in &active_path[lo..=hi] {
-                    trimmed_by_id.insert(node.id.as_str(), seg.summary_text.as_str());
-                }
-            }
-            CompactionLevel::SegmentSummary | CompactionLevel::DeepSummary => {
-                summary_segment_tokens =
-                    summary_segment_tokens.saturating_add(seg.compacted_tokens);
-                summary_at_start.entry(lo).or_default().push(*seg);
-                for node in &active_path[lo..=hi] {
-                    summarized_ids.insert(node.id.as_str());
-                }
-            }
+        summary_segment_tokens = summary_segment_tokens.saturating_add(seg.compacted_tokens);
+        summary_at_start.entry(lo).or_default().push(*seg);
+        for node in &active_path[lo..=hi] {
+            summarized_ids.insert(node.id.as_str());
         }
     }
 
@@ -584,13 +567,11 @@ pub(crate) fn compile_prompt_with_base_system(
         &base.layer1,
         layer2_str,
         base.layer3.as_deref(),
-        clean_summary,
         &effective_nodes,
         context_window,
         0,
         stored_outputs_count,
     );
-    budget.history_tokens = budget.history_tokens.saturating_sub(trim_saved_tokens);
     if let Some(reference) = &side_reference {
         budget.history_tokens = budget.history_tokens.saturating_add(reference.tokens);
     }
@@ -618,17 +599,9 @@ pub(crate) fn compile_prompt_with_base_system(
         (remaining_window / 2) as usize
     };
 
-    // L4 (rolling summary), L5 (recalled memory), L4 project context, and compacted segments
+    // L5 (recalled memory), L4 project context, and compacted segments
     // MUST NEVER be emitted as `role: "system"` (Section 6.4 / S-08 / M20 §1).
     let mut messages: Vec<CompiledMessage> = Vec::new();
-    if let Some(summary) = clean_summary {
-        let body = format!("[LAYER 4: ROLLING CONTEXT SUMMARY]\n{summary}");
-        messages.push(CompiledMessage {
-            role: "user".to_string(),
-            content: wrap_untrusted_block("untrusted_summary", r#"kind="rolling""#, &body),
-            attachments: Vec::new(),
-        });
-    }
 
     let mut rag_tokens: usize = 0;
     if !rag_docs.is_empty() && rag_budget_tokens > 0 {
@@ -687,10 +660,7 @@ pub(crate) fn compile_prompt_with_base_system(
         if summarized_ids.contains(node.id.as_str()) || node.muted_from_context {
             continue;
         }
-        let mut content = match trimmed_by_id.get(node.id.as_str()) {
-            Some(trimmed_text) => (*trimmed_text).to_string(),
-            None => node.content.clone(),
-        };
+        let mut content = node.content.clone();
         if node.role == MessageRole::Assistant
             && content.trim().is_empty()
             && node.attachments.is_empty()

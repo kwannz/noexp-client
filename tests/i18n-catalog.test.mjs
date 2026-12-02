@@ -25,6 +25,8 @@ test.after(async () => {
 // INFRA-07c added the six worktreeCleanup.step.* labels, worktreeCleanup.repository, worktreeCleanup.branch and worktreeCleanup.notCheckedAgain.
 // CREAO-UI-01 deleted nav.systemMenu (the System menu became the sidebar's More menu), added the
 // sidebar, nav and settings.preset.paper keys and shortened some sidebar texts.
+// CTX-DEAD-01 deleted budget.rollingSummary and budget.compactionLevel.deep_summary/tool_output_trim,
+// and reworded budget.layer.summary, toast.historyCompacted and budget.compactionLevel.segment_summary.
 test("[HOTSPOT-I18N-01] the split catalog keeps every key and every text the translator produced before the split", async () => {
   const snapshot = JSON.parse(
     await readFile(path.resolve("tests/data/i18n-catalog-snapshot.json"), "utf8"),

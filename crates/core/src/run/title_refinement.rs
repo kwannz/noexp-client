@@ -109,7 +109,6 @@ impl RunEngine {
             Some(decoded.title.as_str()),
             None,
             None,
-            None,
         )?;
         sink.emit(RunEvent::ConversationTitleUpdated(
             ConversationTitleUpdatedPayload {

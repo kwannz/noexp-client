@@ -1,0 +1,60 @@
+use kernel::AppResult;
+use rusqlite::Transaction;
+
+use super::table_has_column;
+use crate::DbResultExt;
+
+/// CTX-DEAD-01 (ADR-018 defect #3): `conversations.rolling_summary` had no writer in the product,
+/// so it is dropped. `compaction_segments.level` narrows to `segment_summary`: `deep_summary` rows
+/// were model summaries like any other and are kept under that level; `tool_output_trim` rows
+/// never changed the original message, so deleting them returns that message to context.
+pub fn apply(tx: &Transaction<'_>) -> AppResult<()> {
+    if table_has_column(tx, "conversations", "rolling_summary")? {
+        tx.execute_batch("ALTER TABLE conversations DROP COLUMN rolling_summary;")
+            .db()?;
+    }
+    let folded = tx
+        .execute(
+            "UPDATE compaction_segments SET level = 'segment_summary' WHERE level = 'deep_summary'",
+            [],
+        )
+        .db()?;
+    let dropped = tx
+        .execute(
+            "DELETE FROM compaction_segments WHERE level <> 'segment_summary'",
+            [],
+        )
+        .db()?;
+    tx.execute_batch(
+        "CREATE TABLE compaction_segments_v044 (
+             id TEXT PRIMARY KEY,
+             conversation_id TEXT NOT NULL,
+             level TEXT NOT NULL CHECK (level = 'segment_summary'),
+             start_message_id TEXT NOT NULL,
+             end_message_id TEXT NOT NULL,
+             message_count INTEGER NOT NULL DEFAULT 0,
+             original_tokens INTEGER NOT NULL DEFAULT 0,
+             compacted_tokens INTEGER NOT NULL DEFAULT 0,
+             saved_tokens INTEGER NOT NULL DEFAULT 0,
+             summary_text TEXT NOT NULL,
+             restored INTEGER NOT NULL DEFAULT 0,
+             created_at TEXT NOT NULL
+         );
+         INSERT INTO compaction_segments_v044
+             SELECT id, conversation_id, level, start_message_id, end_message_id, message_count,
+                    original_tokens, compacted_tokens, saved_tokens, summary_text, restored, created_at
+             FROM compaction_segments;
+         DROP TABLE compaction_segments;
+         ALTER TABLE compaction_segments_v044 RENAME TO compaction_segments;
+         CREATE INDEX IF NOT EXISTS idx_compaction_segments_conv
+             ON compaction_segments(conversation_id, created_at);",
+    )
+    .db()?;
+    tracing::info!(
+        target: "noexp::migrations",
+        deep_summary_rows_kept_as_segment_summary = folded,
+        tool_output_trim_rows_removed = dropped,
+        "v044 dropped conversations.rolling_summary and narrowed compaction_segments.level"
+    );
+    Ok(())
+}

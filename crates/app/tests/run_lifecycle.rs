@@ -214,7 +214,6 @@ fn mid_stream_cancel_preserves_received_chunks_while_compiler_filters_empty_assi
         let compiled = compile_prompt_with_segments(&PromptCompileInput {
             config: &config,
             preset: None,
-            rolling_summary: None,
             active_path: &history,
             segments: &[],
             rag_docs: &[],

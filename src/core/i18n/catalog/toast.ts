@@ -52,9 +52,9 @@ export const toastCatalog = {
     zhTW: "已清除技能",
   },
   "toast.historyCompacted": {
-    en: "History compacted into rolling summary",
-    zhCN: "历史对话已压缩为滚动摘要",
-    zhTW: "歷史對話已壓縮為滾動摘要",
+    en: "Earlier history compacted into a summary",
+    zhCN: "较早的对话已压缩为摘要",
+    zhTW: "較早的對話已壓縮為摘要",
   },
   "toast.threadRenamed": {
     en: "Thread renamed",

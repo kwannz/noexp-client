@@ -37,7 +37,7 @@
 | 25 | 房间：宫殿里的一个分区 | `room` | 房间 | — | 宫殿内的主题分区标签 |
 | 26 | 记忆：一条可检索的内容，带来源 | `Memory` | 记忆 | `RAG`、`rolling summary` | 带来源元数据与防注入标记的持久化条目 |
 | 27 | 上下文预算 | `ContextBudget` | 上下文占用 | `token budget` | L1–L7 提示内容的内部预算。展示估算时标明来源，目录窗口与网关实报用量分别取其实际字段 |
-| 28 | 压缩 | `compaction` | 压缩 | `compact`、`offload` | 4 级自动上下文压缩机制 |
+| 28 | 压缩 | `compaction` | 压缩 | `compact`、`offload` | 用模型摘要替换较早的对话，原文保留、可一键恢复 |
 | 29 | 通知 | `Notice` | — | `event` | 广播型非关键界面刷新信号 |
 | 30 | 推理强度 | `ReasoningEffort` | 推理强度 | `thinking budget` | Terra 的五档原值为 `low`、`medium`、`high`、`xhigh`、`max`。“默认”省略推理字段。见 [GW-01](repair-plan.md#gw-01) |
 | 31 | 辅助生成任务 | `ModelStreamRequest::auxiliary` | 优化提示词、压缩上下文、生成提交说明、生成分支名、生成标题 | 辅助模型、`AuxiliaryModel`、`text_gen_model` | 通过同一模型入口使用固定 Terra 和默认推理强度。界面使用相应任务名称 |
@@ -71,7 +71,7 @@
 | `SRV` | HTTP 壳 | 本机 HTTP 服务监听、自动签发会话 Cookie、CSRF、SSE 流（无口令，见 ADR-011） |
 | `IPC` | 桌面壳 | Tauri 命令桥接与事件转发 |
 | `UI` | 前端 | React 视图与前端交互错误（后接功能名） |
-| `CTX` | 上下文与压缩 | 窗口预算估算、模型校准系数、四级压缩与段恢复 |
+| `CTX` | 上下文与压缩 | 窗口预算估算、模型校准系数、摘要压缩与段恢复 |
 | `PRC` | 子进程边界 | `crates/drivers/src/process.rs` 的子进程启停：启动失败（`PRC-001`）、超时（`PRC-002`）、取消（`PRC-003`）、等待或管道失败（`PRC-004`）、输出超过上限被截断（`PRC-005`）；超时、取消与句柄释放时整棵进程树一起终止 |
 | `TRM` | 本地终端与沙箱 | 终端进程启停/取消/超时、R1 操作系统级沙箱（`TRM-020` 不可用拒绝、`TRM-021` 单次豁免、`TRM-022` 临时目录、`TRM-023` 路径校验） |
 | `GIT` | 工作区 Git 操作 | 仓库探测、状态/差异查询、工作树创建与清理、存档点创建与回滚（`GIT-001`–`GIT-012`） |

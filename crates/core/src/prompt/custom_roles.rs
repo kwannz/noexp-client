@@ -231,7 +231,6 @@ mod tests {
         let compiled = compile_prompt_with_segments(&PromptCompileInput {
             config: &cfg,
             preset: Some(&preset),
-            rolling_summary: None,
             active_path: &msgs,
             segments: &[],
             rag_docs: &[],
