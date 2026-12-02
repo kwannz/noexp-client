@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use app::{
     init_logging, AppContext, InstanceLock, SchedulerHandle, SecretBackendMode,
-    DEFAULT_DB_FILE_NAME, DEFAULT_SCHEDULER_POLL_SECS,
+    DEFAULT_SCHEDULER_POLL_SECS,
 };
 use kernel::{AppError, AppResult};
 use tokio::net::TcpListener;
@@ -209,11 +209,6 @@ pub async fn start_server(config: ServerConfig) -> AppResult<StartedServer> {
         init_logging(parent)?;
     }
     let instance_lock = InstanceLock::acquire_for_db(&config.db_path)?;
-    if config.db_path.file_name().and_then(|s| s.to_str()) == Some(DEFAULT_DB_FILE_NAME) {
-        if let Some(parent) = config.db_path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            let _migrated = InstanceLock::migrate_default_legacy_data_if_needed(parent)?;
-        }
-    }
     let ctx = AppContext::open_with_secret_mode(&config.db_path, config.secret_backend)?;
     start_server_with_context_and_config(ctx, config, Some(instance_lock)).await
 }

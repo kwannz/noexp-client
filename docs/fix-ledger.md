@@ -566,3 +566,9 @@ AUTH-OPEN-01 删除 Web 解锁后，几处测试名与变量仍写着一次性�
 
 FLAKY-FANOUT-01 验证时，全量 Node 三次中一次（316/318）失败于 `tests/side-chat-real.test.mjs` 的 "an explicit side return enters its parent's queue before the original send acknowledgement arrives"，单独运行 20/20 通过。待查是否为测试等待条件依赖时序，或回传排队与发送确认之间存在产品竞态；修复前不计为回归，不放宽超时。
 
+
+<a id="legacy-del-01a"></a>
+
+### LEGACY-DEL-01a（D4）：删除 Prism 旧应用数据目录的迁移
+
+用户决定 D4（2026-12-02）：不存在早于本仓库的安装数据，旧数据已全部删除，所有为仓库之前的数据保留的迁移与兼容层一律删除。本条删除 A-12 改名时加入的 Prism 数据目录迁移：`crates/store/src/instance_lock.rs` 的 `LEGACY_APP_IDENTIFIER`（`ai.prism.workspace`）、`LEGACY_DB_FILE_NAME`（`prism_workspace.db`）、`legacy_data_dir`、`migrate_legacy_data_if_needed`、`migrate_default_legacy_data_if_needed`（含日志码 STO-015）及其测试；桌面端 `DesktopProfile::open` 与服务端 `start_server` 的调用；终端沙箱对 `ai.prism.workspace` 的读取屏蔽项；`crates/app/tests/isolated_desktop_profile.rs` 中只验证这条迁移的用例；`app` 对 `DEFAULT_DB_FILE_NAME` 的再导出（唯一使用者是服务端的迁移判断）。启动时不再查找或复制 `prism_workspace.db`。这同时消除了 [SRV-ISO-01](#srv-iso-01) 的成因：服务端以 `--db <目录>/noexp_workspace.db` 启动时不再回落到用户真实的旧目录导入数据；迁移代码已不存在，无法写出会失败的测试，不另加测试。纯删除，`cargo test -p store --lib instance_lock`、`cargo test -p app --test isolated_desktop_profile`、`cargo test -p drivers --lib sandbox` 余下用例全部通过。真机验收未做（隔离工作树，无运行中的应用）。

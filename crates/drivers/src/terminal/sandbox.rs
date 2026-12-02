@@ -134,7 +134,6 @@ fn collect_denied_read_dirs(
         home.join(".ssh"),
         home.join("Library").join("Keychains"),
         app_support.join("ai.noexp.workspace"),
-        app_support.join("ai.prism.workspace"),
     ];
     denied.push(PathBuf::from("/Library/Keychains"));
 
