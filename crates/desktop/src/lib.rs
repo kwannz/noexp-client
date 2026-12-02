@@ -2,6 +2,7 @@ pub mod bridge;
 pub mod bridge_computer;
 pub mod bridge_computer_stop;
 pub mod bridge_files;
+mod bridge_memory;
 pub mod bridge_monitor;
 pub mod bridge_queue;
 pub mod bridge_schedules;
@@ -111,17 +112,17 @@ pub fn run() {
             bridge::bind_conversation_ssh,
             bridge::get_run_trace,
             bridge::report_client_log,
-            bridge::list_palaces,
-            bridge::save_palace,
-            bridge::delete_palace,
-            bridge::mount_palaces,
-            bridge::list_mounted_palaces,
-            bridge::list_memories,
-            bridge::remember_entry,
-            bridge::delete_memory,
-            bridge::export_palace,
-            bridge::import_palace,
-            bridge::rebuild_palace_index,
+            bridge_memory::list_palaces,
+            bridge_memory::save_palace,
+            bridge_memory::delete_palace,
+            bridge_memory::mount_palaces,
+            bridge_memory::list_mounted_palaces,
+            bridge_memory::list_memories,
+            bridge_memory::remember_entry,
+            bridge_memory::delete_memory,
+            bridge_memory::export_palace,
+            bridge_memory::import_palace,
+            bridge_memory::rebuild_palace_index,
             bridge::list_browser_profiles,
             bridge::cancel_browser_exec,
             bridge::list_site_permissions,
