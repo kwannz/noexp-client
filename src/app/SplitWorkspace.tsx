@@ -103,6 +103,8 @@ interface SplitWorkspaceProps {
   onSelectArtifact?: (artifact: ArtifactPreview) => void;
   onAskFixError?: (errorSummary: string) => void;
   localPreviewUrl?: string | null;
+  /** Shows a local web server printed in `owner`'s terminal in that task's preview. */
+  onOpenLocalPreview: (owner: string, url: string) => void;
   onCloseLocalPreview?: () => void;
   // Approvals
   pendingApprovals: AskRequest[];
@@ -151,6 +153,7 @@ export function SplitWorkspace({
   onSelectArtifact,
   onAskFixError,
   localPreviewUrl = null,
+  onOpenLocalPreview,
   onCloseLocalPreview,
   pendingApprovals,
   onResolveApproval,
@@ -177,12 +180,17 @@ export function SplitWorkspace({
     if (next === "browser" && spaces.length === 0) void onAllocateSpace();
   };
 
-  // The workbench owns link navigation: a terminal address opens in its own task's browser space.
+  // The workbench owns link navigation: a terminal address opens in its own task's preview (local
+  // web servers) or browser space (everything else).
   const handleOpenTerminalAddress = (owner: string, url: string) => {
     void openTerminalAddress(openingTerminalAddress.current, owner, url, {
       activeOwner: () => activeConvIdRef.current,
       spaces,
       activeSpaceId,
+      openPreview: (previewUrl) => {
+        onOpenLocalPreview(owner, previewUrl);
+        onTabChange("preview");
+      },
       showBrowser: () => onTabChange("browser"),
       allocateSpace: () => onAllocateSpace(),
       selectSpace: onSelectSpace,

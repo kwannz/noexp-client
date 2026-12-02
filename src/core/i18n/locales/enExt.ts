@@ -430,6 +430,7 @@ export const enExt = {
   "terminal.viewFullOutput": "View full stored output",
   "terminal.hideFullOutput": "Hide full output",
   "terminal.openAddress": "Open in ego lite",
+  "terminal.openAddressInPreview": "Open in preview",
   "terminal.browserBusy": "This conversation's ego lite session is busy. Open the address again when it finishes.",
   "terminal.loadingOutput": "Loading stored output…",
 

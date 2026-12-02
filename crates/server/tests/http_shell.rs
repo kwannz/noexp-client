@@ -422,10 +422,13 @@ async fn preview_sandbox_and_static_dist_serving_enforce_csp_and_path_safety() {
         .map(str::trim)
         .find(|d| d.starts_with("frame-src "))
         .expect("frame-src directive in app CSP");
-    assert!(
-        frame_src.contains("http://127.0.0.1:*"),
-        "app CSP frame-src must allow loopback forwarded ports; got: {frame_src}"
-    );
+    let frame_sources: Vec<&str> = frame_src.split_whitespace().skip(1).collect();
+    for loopback in ["http://127.0.0.1:*", "http://localhost:*"] {
+        assert!(
+            frame_sources.contains(&loopback),
+            "app CSP frame-src must allow local web servers ({loopback}); got: {frame_src}"
+        );
+    }
     assert!(
         !frame_src.contains("https:") && !frame_src.contains(" http://*"),
         "app CSP frame-src must keep external hosts blocked; got: {frame_src}"

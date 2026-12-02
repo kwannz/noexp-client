@@ -624,7 +624,7 @@ export const zhCN: Dictionary = {
     "已转发 127.0.0.1:{localPort} -> localhost:{remotePort}",
   "ssh.portForwards.cancelledToast":
     "已取消转发 127.0.0.1:{localPort} -> localhost:{remotePort}",
-  "studio.localPreviewBadge": "转发端口",
+  "studio.localPreviewBadge": "本地服务",
   "studio.closeLocalPreview": "返回产物视图",
   "ssh.directAvailableHint":
     "当前平台按命令直连执行（无需常驻后台复用套接字）。",

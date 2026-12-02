@@ -406,6 +406,7 @@ export const zhTWExt: Record<keyof typeof enExt, string> = {
   "terminal.viewFullOutput": "檢視完整已儲存輸出",
   "terminal.hideFullOutput": "收起完整輸出",
   "terminal.openAddress": "在 ego lite 中開啟",
+  "terminal.openAddressInPreview": "在預覽中開啟",
   "terminal.browserBusy": "這個對話的瀏覽會話正在執行。結束後可再次開啟這個網址。",
   "terminal.loadingOutput": "正在載入已儲存輸出…",
 

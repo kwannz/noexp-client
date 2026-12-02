@@ -26,6 +26,7 @@ import {
   Tooltip,
 } from "@/ui/primitives";
 import { logError } from "@/core/log";
+import { loopbackPreviewUrl } from "@/core/loopbackPreview";
 
 export function createPreviewRenderMessage(html: string) {
   return { type: "noexp-preview-render" as const, html };
@@ -272,15 +273,7 @@ export function LiveStudioPane({
         ? "w-[768px] max-w-full rounded-xl border border-hairline shadow-popover"
         : "w-full";
 
-  const validatedLocalPreviewUrl = (() => {
-    if (!localPreviewUrl) return null;
-    const match = /^http:\/\/127\.0\.0\.1:(\d{1,5})$/.exec(localPreviewUrl);
-    if (!match) return null;
-    const port = Number(match[1]);
-    return Number.isInteger(port) && port >= 1 && port <= 65535
-      ? `http://127.0.0.1:${port}`
-      : null;
-  })();
+  const validatedLocalPreviewUrl = localPreviewUrl ? loopbackPreviewUrl(localPreviewUrl) : null;
 
   return (
     <div

@@ -143,7 +143,11 @@ export function App() {
   const [pendingApprovals, setPendingApprovals] = useState<AskRequest[]>([]);
   const [sshProfiles, setSshProfiles] = useState<SshHostSummary[]>([]);
   const [activeSshProfileId, setActiveSshProfileId] = useState<string | null>(null);
-  const [localPreviewUrl, setLocalPreviewUrl] = useState<string | null>(null);
+  // A local web server shown in the preview. `owner` is the task whose terminal printed it, so it
+  // stays with that task; a forwarded SSH port has no owner and shows for every task.
+  const [localPreview, setLocalPreview] = useState<{ url: string; owner: string | null } | null>(null);
+  const localPreviewUrl = localPreview && (localPreview.owner === null || localPreview.owner === activeConvId)
+    ? localPreview.url : null;
 
   // Non-disruptive toast state (auto-dismiss & hover pause owned by ErrorToast)
   const [toast, setToast] = useState<ToastMessage | null>(null);
@@ -559,7 +563,7 @@ export function App() {
             actions, config, presets, spaces, gatewayConnected, gatewayHostLabel, groundingWarningsByMessage, showToast,
             dismissPopovers: anyDrawerOpen || modelPaletteOpen,
             approvals: centerApprovalCovered ? [] : pendingApprovals,
-            onPreviewArtifact: (artifact: ArtifactPreview) => { setLocalPreviewUrl(null); actions.handlePreviewArtifact(artifact); },
+            onPreviewArtifact: (artifact: ArtifactPreview) => { setLocalPreview(null); actions.handlePreviewArtifact(artifact); },
             onOpenSettings: () => openDrawerExclusive("settings"),
             onOpenSkillsDrawer: openSkillsFor,
           };
@@ -697,7 +701,7 @@ export function App() {
               artifact={artifact}
               artifacts={conversationArtifacts}
               onSelectArtifact={(next) => {
-                setLocalPreviewUrl(null);
+                setLocalPreview(null);
                 choosePreview(next);
               }}
               onAskFixError={(error) => {
@@ -707,7 +711,8 @@ export function App() {
                 else if (isCompactViewport) setNarrowActivePane("chat");
               }}
               localPreviewUrl={localPreviewUrl}
-              onCloseLocalPreview={() => setLocalPreviewUrl(null)}
+              onOpenLocalPreview={(owner, url) => setLocalPreview({ url, owner })}
+              onCloseLocalPreview={() => setLocalPreview(null)}
               pendingApprovals={[]}
               onResolveApproval={(reqId, approved, decision) =>
                 void handleResolveApproval(reqId, approved, decision)
@@ -812,7 +817,7 @@ export function App() {
           if (!Number.isInteger(localPort) || localPort < 1 || localPort > 65535) {
             return;
           }
-          setLocalPreviewUrl(`http://127.0.0.1:${localPort}`);
+          setLocalPreview({ url: `http://127.0.0.1:${localPort}`, owner: null });
           setSplitTab("preview");
           setSplitOpen(true);
           handleCloseDrawer();

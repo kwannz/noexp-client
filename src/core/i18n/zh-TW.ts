@@ -624,7 +624,7 @@ export const zhTW: Dictionary = {
     "已轉發 127.0.0.1:{localPort} -> localhost:{remotePort}",
   "ssh.portForwards.cancelledToast":
     "已取消轉發 127.0.0.1:{localPort} -> localhost:{remotePort}",
-  "studio.localPreviewBadge": "轉發連接埠",
+  "studio.localPreviewBadge": "本機服務",
   "studio.closeLocalPreview": "返回產物檢視",
   "ssh.directAvailableHint":
     "目前平台依指令直連執行（無需常駐背景複用 Socket）。",

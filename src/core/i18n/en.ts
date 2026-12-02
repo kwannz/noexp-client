@@ -625,7 +625,7 @@ export const en = {
     "Forwarded 127.0.0.1:{localPort} -> localhost:{remotePort}",
   "ssh.portForwards.cancelledToast":
     "Cancelled forward 127.0.0.1:{localPort} -> localhost:{remotePort}",
-  "studio.localPreviewBadge": "Forwarded Port",
+  "studio.localPreviewBadge": "Local server",
   "studio.closeLocalPreview": "Return to artifact",
   "ssh.directAvailableHint":
     "Direct per-command connection on this platform (no persistent background socket needed).",

@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { useI18n } from "@/core/i18n";
+import { loopbackPreviewUrl } from "@/core/loopbackPreview";
 
 interface TerminalOutputProps {
   text: string;
@@ -33,7 +34,7 @@ function openableAddress(address: string): boolean {
 }
 
 // The transcript stays selectable text. Only a deliberate click on an address of the task that is
-// in front hands it to the workbench; the browser's own navigation guard decides what may load.
+// in front hands it to the workbench, and its label says whether it opens in the preview or ego lite.
 export function TerminalOutput({ text, entryOwner, activeOwner, onOpen }: TerminalOutputProps) {
   const { t } = useI18n();
   if (!entryOwner || entryOwner !== activeOwner || !onOpen) return <>{text}</>;
@@ -44,13 +45,14 @@ export function TerminalOutput({ text, entryOwner, activeOwner, onOpen }: Termin
     const start = match.index;
     const address = trimAddress(match[0]);
     if (!openableAddress(address)) continue;
+    const label = t(loopbackPreviewUrl(address) ? "terminal.openAddressInPreview" : "terminal.openAddress");
     parts.push(
       text.slice(offset, start),
       <button
         key={start}
         type="button"
-        title={t("terminal.openAddress")}
-        aria-label={`${t("terminal.openAddress")} · ${address}`}
+        title={label}
+        aria-label={`${label} · ${address}`}
         className="inline cursor-pointer select-text break-all bg-transparent p-0 text-current underline decoration-dotted underline-offset-2 hover:text-accent-cool"
         onClick={(event) => {
           const selection = window.getSelection();
