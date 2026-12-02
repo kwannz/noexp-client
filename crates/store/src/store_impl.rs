@@ -210,15 +210,6 @@ impl Store for SqliteStore {
         SqliteStore::reported_context(self, conversation_id)
     }
 
-    fn omit_from_context(
-        &self,
-        conversation_id: &str,
-        message_id: &str,
-        run_id: &str,
-    ) -> AppResult<()> {
-        SqliteStore::omit_from_context(self, conversation_id, message_id, run_id)
-    }
-
     fn append_run_trace(&self, event: &RunTraceEvent) -> AppResult<()> {
         SqliteStore::append_run_trace(self, event)
     }

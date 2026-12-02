@@ -1,16 +1,19 @@
 //! Context overflow recovery of a root run (CTX-OVF-01, ADR-018 F): when the gateway refuses a
 //! request as larger than the model's window before any output, the run compacts once and
 //! retries once; a second overflow, or one it cannot compact away, ends the run with a clear
-//! error, and the reply the run leaves behind is moved out of later requests by a context edit.
+//! error. A step that succeeds in between makes the next overflow a fresh one (pi resets
+//! `_overflowRecoveryAttempted` after every reply that did not end in an error).
 //!
 //! Portions ported from pi-mono (https://github.com/badlogic/pi-mono), Copyright (c) 2026 Earendil Inc., MIT License.
 //! (The overflow case of `_checkCompaction`, `_overflowRecoveryAttempted` and
 //! `_omitRecoveryAttempt` in `packages/coding-agent/src/core/agent-session.ts`.)
 //!
-//! Unlike pi, the failed attempt is not stored before the retry: noexp writes a reply to the
-//! conversation only when the run ends, and an overflow before any output leaves nothing of the
-//! attempt behind. The context edit is therefore made when the run ends on the overflow and its
-//! reply (text from earlier steps of the run) is kept in the history.
+//! pi omits the failed attempt (its assistant message and tool results) with a context edit
+//! before compacting, and writes nothing on the second failure. Here the failed attempt is never
+//! stored: noexp writes a run's reply only when the run ends, the overflow is recovered only
+//! when the attempt produced no output, and the retry is built without it. So no edit is needed
+//! before the retry, and on the final failure the reply keeps, in the history and in the
+//! context, the text of the steps that succeeded, as pi keeps them.
 
 use serde_json::Value;
 
@@ -18,7 +21,7 @@ use kernel::{AppError, AppResult, ErrorClass, EventSink, GlobalConfig, RunPhase}
 
 use crate::prompt::compiler::CompiledPrompt;
 use crate::run::agent_loop::{PromptSources, RunCompaction};
-use crate::run::events::{emit_app_error, emit_error, RunTraceRecorder};
+use crate::run::events::{emit_app_error, RunTraceRecorder};
 use crate::run::runner::{PreparedRun, RunEngine};
 use crate::run::streaming::report_stream_failure;
 
@@ -41,13 +44,11 @@ pub(super) struct OverflowState<'s, 'a> {
     pub shown_images: &'s mut [usize],
     pub compiled: &'s mut CompiledPrompt,
     pub mounted_palace_ids: &'s [String],
-    /// Set once this run has compacted for an overflow; the run retries only once.
+    /// Set when this run compacted for an overflow; cleared by the next step that succeeds, so
+    /// each overflow is retried only once.
     pub overflow_retried: &'s mut bool,
     /// Set once an automatic compaction of this run failed.
     pub compaction_failed: &'s mut bool,
-    /// The reply text and reasoning the run has so far, kept in the history if it ends here.
-    pub content: &'s str,
-    pub reasoning: &'s str,
 }
 
 impl RunEngine {
@@ -154,27 +155,6 @@ impl RunEngine {
             ErrorClass::UserFixable,
             0,
         );
-        if !state.content.trim().is_empty() || !state.reasoning.trim().is_empty() {
-            if let Err(err) = self.store.omit_from_context(
-                &prepared.conversation_id,
-                &prepared.assistant_message_id,
-                &prepared.run_id,
-            ) {
-                tracing::warn!(
-                    code = "CTX-020",
-                    run_id = %prepared.run_id,
-                    error = %err,
-                    "Could not move the overflowed reply out of the context"
-                );
-                emit_error(
-                    sink,
-                    prepared,
-                    &format!("Could not leave this reply out of later requests ({err}); mute it to keep it out of the context."),
-                    None,
-                    false,
-                );
-            }
-        }
         Err(failure)
     }
 }

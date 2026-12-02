@@ -511,10 +511,14 @@ pub(crate) fn report_stream_failure(
     emit_phase(sink, prepared, RunPhase::Failed, Some(error.to_string()));
 }
 
+/// The code of a silent overflow: its notice, its trace entry, and the compaction it causes.
+pub(crate) const SILENT_OVERFLOW_CODE: &str = "CTX-021";
+
 /// pi's silent overflow: the gateway answered a request whose reported input is larger than the
-/// model's window. The reply is kept (pi compacts without retrying a completed reply; the next
-/// check compacts, as the reported context is past any threshold); the user is told that part
-/// of the context may have been dropped (`CTX-021`).
+/// model's window. The reply is kept and not retried; the user is told that part of the context
+/// may have been dropped (`CTX-021`). A root run then compacts for the overflow whatever the
+/// threshold says (pi `_runAutoCompaction("overflow", false)`): after the tool batch, or after
+/// the run when the reply was its last.
 fn report_silent_overflow(
     prepared: &PreparedRun,
     output: &StreamAttemptOutput,
@@ -534,7 +538,7 @@ fn report_silent_overflow(
         _ => "more input tokens for this request than the model's window holds".to_string(),
     };
     let notice = AppError::coded(
-        "CTX-021",
+        SILENT_OVERFLOW_CODE,
         ErrorClass::Transient,
         format!(
             "The gateway reported {figures}; part of the context may have been left out of this reply."
@@ -542,7 +546,7 @@ fn report_silent_overflow(
     )
     .with_module(module_path!());
     tracing::warn!(
-        code = "CTX-021",
+        code = SILENT_OVERFLOW_CODE,
         run_id = %prepared.run_id,
         input = ?input,
         window = ?gateway_window,
@@ -554,7 +558,7 @@ fn report_silent_overflow(
         0,
         0,
         "silent_context_overflow",
-        Some("CTX-021"),
+        Some(SILENT_OVERFLOW_CODE),
         notice.to_string(),
     );
     emit_app_error(sink, prepared, &notice, notice.class(), None, false);

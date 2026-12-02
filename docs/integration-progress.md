@@ -88,7 +88,7 @@
 | v043 | group_bots | GC-01 多 bot 群聊（`claude/multi-bot-group-chat-plan-96152b`） | 已用 |
 | v044 | drop_rolling_summary（含 `compaction_segments.level` 收敛） | CTX-DEAD-01（ADR-018 P1，`claude/ctx-p1-20261202`） | 已用 |
 | v045 | run_request_usage（按请求 usage 表 `request_usage`、`conversations.context_epoch`，删除 `model_calibration`） | CTX-ACCT-01（`claude/ctx-p1-20261202`） | 已用 |
-| v046 | context_edits（`context_edits` 表，最新一行为准，移出时 `muted_from_context` 读作真） | CTX-OVF-01（`claude/ctx-p1-20261202`） | 已用 |
+| v046 | context_edits（pi `context_edit`，静音迁移为 `context_edit(null)`） | P4 pi-context-edit（CTX-OVF-01 不需要：失败的尝试从未存下，见[台账](fix-ledger.md#ctx-ovf-01)） | 预留 |
 | v047 | run_items | CTX-ITEMS-01 | 预留 |
 | v048 | compaction_settings（`global_config.compaction_settings_json`） | CTX-TRIG-01（`claude/ctx-p1-20261202`） | 已用 |
 
@@ -527,7 +527,7 @@ SIDE-01 的旧分叉入口复制祖先链和整份滚动摘要后跳转主聊天
 | 2 | [CTX-DUP-01](fix-ledger.md#ctx-dup-01) | #4 | 四份有效上下文计算合并为一个函数（store 只能依赖 kernel，落在 `kernel/src/effective_context.rs`） | — |
 | 3 | [CTX-ACCT-01](fix-ledger.md#ctx-acct-01) | #5 | 解析 cached/reasoning，按请求记录网关 usage，计数改为 usage 加增量估算，删除校准表 | v045 |
 | 4 | [CTX-TRIG-01](fix-ledger.md#ctx-trig-01) | #1、#7 | 预留设置与单一 `should_compact`，每批工具后检查；子运行与群聊（G） | — |
-| 5 | [CTX-OVF-01](fix-ledger.md#ctx-ovf-01) | #1 | 超窗分类，`context_edit` 移出失败尝试，压缩并只重试一次 | v046 |
+| 5 | [CTX-OVF-01](fix-ledger.md#ctx-ovf-01) | #1 | 超窗分类，失败尝试不进入上下文，压缩并只重试一次 | — |
 | 6 | [CTX-CACHE-01](fix-ledger.md#ctx-cache-01) | #6 | 稳定前缀顺序、`prompt_cache_key`、抽屉显示缓存命中，网关实测 | — |
 | 7 | [CTX-ITEMS-01](fix-ledger.md#ctx-items-01) | #2 | 运行条目保存与重放（工具结果跨回合可见），孤儿调用补齐 | v047 |
 | 8 | [CTX-SUM-01](fix-ledger.md#ctx-sum-01) | #2、#3 | pi 切点与摘要模板，在旧摘要上更新，文件清单，标题校验与 nudge | — |
@@ -610,7 +610,7 @@ SIDE-01 的旧分叉入口复制祖先链和整份滚动摘要后跳转主聊天
 | CTX-DUP-01 | ADR-018 缺陷 #4：有效上下文计算四份（compactor、`context/budget.rs`、compiler、`store/tree.rs`）加 `finalize.rs` 手工拼总数 | 唯一函数（pi context-building），各调用方改调；三个调用方结果一致的测试 | 代码完成，待真机验收（`claude/ctx-p1-20261202`）：因 store 只能依赖 kernel，函数放在 `kernel/src/effective_context.rs`；存储、编译器、压缩器三方预算一致的测试先红后绿；预算抽屉的成功、空状态、切换分支、恢复摘要段尚未在真实应用中走过 |
 | CTX-ACCT-01 | ADR-018 缺陷 #5：计数乘有偏的校准系数；`cached_tokens` 被丢弃 | net 解析 cached/reasoning，`GatewayReportedUsage` 扩展（number）；按请求记录 usage（v045），计数 = 上次 usage + 增量估算，压缩后作废；删除 `model_calibration`（pi token-estimation） | 代码完成，待真机验收（`claude/ctx-p1-20261202`）：v045 新增 `request_usage` 与 `conversations.context_epoch`（压缩、恢复、静音时加一，旧纪元的 usage 不再计入）；只记发送对话上下文的请求（根运行且非直接委派）；`TokenBudget` 以 `reportedContextTokens`/`trailingEstimateTokens` 取代 `calibrationFactor`，抽屉写明实报或估算；消息用量行显示缓存与推理。真机未测，见[台账](fix-ledger.md#ctx-acct-01) |
 | CTX-TRIG-01 | ADR-018 缺陷 #1、#7：工具循环内从不检查；60/80/50 与 Defer/Sync 二分；子运行与群聊无对应阈值 | 单一 `should_compact`（窗口 − `max(16,384, 15%)`，可按模型覆盖、可关闭）；每批工具后检查（`turn_loop.rs` 先拆出 `agent_loop.rs`）；`kernel/src/context_settings.rs`；设置页三语；子运行同判断、简报超量拒绝；群聊按发言成员模型窗口 | 代码完成，待真机验收（`claude/ctx-p1-20261202`）：`kernel::should_compact` 与 `CompactionSettings`（v048 存设置）；请求前、每批工具后、运行后三处检查；拆出 `agent_loop.rs`；子运行简报超量以 `CTX-015` 拒绝、工具后超量收尾；群聊用成员模型；设置页三语。真机未测，见[台账](fix-ledger.md#ctx-trig-01) |
-| CTX-OVF-01 | ADR-018 缺陷 #1：`context_length_exceeded` 被归为不可重试，直接失败 | 超窗分类；pi `context_edit` 移出失败尝试（`context_edits`，v046），压缩一次、重试一次，第二次失败报明确错误；回环对端真实返回该错误 | 代码完成，待真机验收（`claude/ctx-p1-20261202`）：pi 超窗正则表与结构化标签、HTTP 413 与非 2xx 回复体、静默超窗（`NET-018`/`CTX-021`）；根运行压缩一次重试一次（`CTX-019`），再失败 `CTX-020`；运行以超窗结束时其回复经 `context_edits`（v046）排除出上下文；三语说明。真机未测，见[台账](fix-ledger.md#ctx-ovf-01) |
+| CTX-OVF-01 | ADR-018 缺陷 #1：`context_length_exceeded` 被归为不可重试，直接失败 | 超窗分类；pi `context_edit` 移出失败尝试（`context_edits`，v046），压缩一次、重试一次，第二次失败报明确错误；回环对端真实返回该错误 | 代码完成，待真机验收（`claude/ctx-p1-20261202`）：pi 超窗正则表与结构化标签、HTTP 413 与非 2xx 回复体、静默超窗（`NET-018`/`CTX-021`）；根运行压缩一次重试一次（`CTX-019`），再失败 `CTX-020`，成功一步后的新超窗重新计；失败尝试从未存下，不需要 context edit（v046 退回预留），已完成步骤的文字留在上下文；静默超窗不看阈值立即压缩；三语说明。真机未测，见[台账](fix-ledger.md#ctx-ovf-01) |
 | CTX-CACHE-01 | ADR-018 缺陷 #6：易变块插在历史之前；无 `prompt_cache_key` | 易变块移到历史之后；发 `prompt_cache_key`（会话 id，≤64 字符）；抽屉显示缓存命中；网关拒绝时告知并记日志；真机实测 `cached_tokens`，缺凭据记未测。排在 CTX-ITEMS-01 之前 | 未开始 |
 | CTX-ITEMS-01 | ADR-018 缺陷 #2：工具调用与结果不保存，下一回合不可见 | 运行条目表（v047），写入方 `run/tool_dispatch.rs`、`finalize.rs`，在 `turn_loop.rs`/`sub_run_loop.rs`/`finalize.rs` 组装 input 时重放；孤儿调用补 "No result provided"（pi） | 未开始 |
 | CTX-SUM-01 | ADR-018 缺陷 #2、#3：摘要叠加多段，切点可能落在工具结果上 | pi `cut_point.rs`（保留 20k，按消息边界，跨回合切分）与 `summary_prompt.rs`（六栏加文件清单，`<previous-summary>` 更新），opencode 标题校验与一次 nudge；工具结果序列化截到 2,000 字；旧段可恢复 | 未开始 |

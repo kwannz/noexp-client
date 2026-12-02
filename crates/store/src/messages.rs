@@ -1,7 +1,6 @@
 use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 
-use crate::context_edits::muted_from_context_sql;
 use crate::message_tree::{load_branches, touch_conversation, write_branches};
 use crate::sqlite::SqliteStore;
 use crate::DbResultExt;
@@ -111,18 +110,14 @@ impl SqliteStore {
         let conn = self.lock_read_conn()?;
         let row = conn
             .query_row(
-                concat!(
-                    "SELECT id, conversation_id, parent_id, children_ids_json, active_child_id,
-                        role, model, content, reasoning, reasoning_duration_ms, ",
-                    muted_from_context_sql!(),
-                    ", token_count, attachments_json, token_usage_json, created_at, bot_id
-                 FROM message_nodes WHERE id = ?1"
-                ),
+                "SELECT id, conversation_id, parent_id, children_ids_json, active_child_id,
+                        role, model, content, reasoning, reasoning_duration_ms,
+                        muted_from_context, token_count, attachments_json, token_usage_json, created_at, bot_id
+                 FROM message_nodes WHERE id = ?1",
                 params![message_id],
                 row_to_raw_message,
             )
-            .optional()
-            .db()?
+            .optional().db()?
             .ok_or_else(|| AppError::NotFound(format!("Message not found: {message_id}")))?;
         raw_message_to_node(row)
     }
@@ -154,14 +149,13 @@ impl SqliteStore {
         };
 
         let mut stmt = conn
-            .prepare_cached(concat!(
+            .prepare_cached(
                 "SELECT id, conversation_id, parent_id, children_ids_json, active_child_id,
-                        role, model, content, reasoning, reasoning_duration_ms, ",
-                muted_from_context_sql!(),
-                ", token_count, attachments_json, token_usage_json, created_at, bot_id
+                        role, model, content, reasoning, reasoning_duration_ms,
+                        muted_from_context, token_count, attachments_json, token_usage_json, created_at, bot_id
                  FROM message_nodes
-                 WHERE id = ?1 AND conversation_id = ?2"
-            ))
+                 WHERE id = ?1 AND conversation_id = ?2",
+            )
             .db()?;
 
         let mut path: Vec<MessageNode> = Vec::new();
@@ -326,9 +320,6 @@ impl SqliteStore {
             params![if muted { 1_i64 } else { 0_i64 }, message_id],
         )
         .db()?;
-        if !muted {
-            crate::context_edits::restore_if_omitted(&tx, conversation_id, message_id)?;
-        }
         crate::request_usage::bump_context_epoch(&tx, conversation_id)?;
         touch_conversation(&tx, conversation_id, &now)?;
         tx.commit().db()?;
@@ -499,17 +490,14 @@ pub(crate) fn read_conversation_nodes(
     conn: &Connection,
     conversation_id: &str,
 ) -> AppResult<Vec<MessageNode>> {
-    let mut stmt = conn
-        .prepare(concat!(
-            "SELECT id, conversation_id, parent_id, children_ids_json, active_child_id,
-                role, model, content, reasoning, reasoning_duration_ms, ",
-            muted_from_context_sql!(),
-            ", token_count, attachments_json, token_usage_json, created_at, bot_id
+    let mut stmt = conn.prepare(
+        "SELECT id, conversation_id, parent_id, children_ids_json, active_child_id,
+                role, model, content, reasoning, reasoning_duration_ms,
+                muted_from_context, token_count, attachments_json, token_usage_json, created_at, bot_id
          FROM message_nodes
          WHERE conversation_id = ?1
-         ORDER BY created_at ASC, rowid ASC"
-        ))
-        .db()?;
+         ORDER BY created_at ASC, rowid ASC",
+    ).db()?;
     let rows = stmt
         .query_map(params![conversation_id], row_to_raw_message)
         .db()?;

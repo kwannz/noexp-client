@@ -13,6 +13,7 @@ use kernel::{
 };
 use store::SqliteStore;
 
+use crate::run::context_gather::wait_for_post_turn_compaction;
 use crate::run::RunEngine;
 use crate::tests::{message_request, responses, setup_runner_with_gateway};
 
@@ -191,10 +192,11 @@ async fn an_overflow_before_any_output_compacts_once_and_retries_once() {
     );
 }
 
-/// pi: a second overflow after the one compact-and-retry gives a clear error, and the failed
-/// reply is moved out of the context by a context edit while the history keeps it.
+/// pi: a second overflow after the one compact-and-retry gives a clear error and writes no
+/// context edit (`_checkCompaction` returns after `compaction_end`). The reply keeps the text of
+/// the step that succeeded, and later requests still send it.
 #[tokio::test]
-async fn a_second_overflow_fails_clearly_and_its_reply_leaves_the_context() {
+async fn a_second_overflow_fails_clearly_and_keeps_the_successful_text_in_context() {
     let (_dir, store, runner, requests, peer) = gateway(vec![
         text_then_call("resp_tools", "Checking the files first.", "call_b"),
         overflow("resp_overflow_1"),
@@ -235,11 +237,12 @@ async fn a_second_overflow_fails_clearly_and_its_reply_leaves_the_context() {
         "exactly one retry after the overflow"
     );
 
-    // The history keeps the failed reply; the model no longer sees it.
     let reply = store.get_message_node(&failed_reply).expect("failed reply");
     assert_eq!(reply.content, "Checking the files first.");
-    assert!(reply.muted_from_context, "a context edit omits the reply");
-    let epoch_after_edit = store.context_epoch(&conversation).expect("epoch");
+    assert!(
+        !reply.muted_from_context,
+        "text of a step that succeeded stays in the context"
+    );
 
     let mut next = message_request(&conversation, "Try again.");
     next.parent_id = Some(failed_reply.clone());
@@ -253,16 +256,175 @@ async fn a_second_overflow_fails_clearly_and_its_reply_leaves_the_context() {
     let next_input = requests[4]["input"].to_string();
     assert!(next_input.contains("Try again."));
     assert!(
-        !next_input.contains("Checking the files first."),
+        next_input.contains("Checking the files first."),
         "{next_input}"
     );
+}
 
-    // Unmuting the reply by hand returns it to the context: the latest edit wins.
-    let restored = store
-        .set_message_muted(&conversation, &failed_reply, false)
-        .expect("unmute");
-    assert!(!restored.muted_from_context);
-    assert!(store.context_epoch(&conversation).expect("epoch") > epoch_after_edit);
+/// pi resets `_overflowRecoveryAttempted` after every reply that did not end in an error: a run
+/// that recovered once and then went on with successful steps meets a fresh overflow with a
+/// fresh compact-and-retry, not with "failed after one compact-and-retry attempt". Here the
+/// first compaction already summarised all older history, so the second one has nothing left
+/// to summarise and the run ends saying exactly that.
+#[tokio::test]
+async fn a_fresh_overflow_after_successful_steps_gets_its_own_recovery() {
+    let (_dir, store, runner, requests, peer) = gateway(vec![
+        responses::tool_call("call_a", "no_such_tool", r#"{"step":1}"#),
+        overflow("resp_overflow_1"),
+        responses::completed(
+            "resp_summary_1",
+            responses::message("## Goal\n- Earlier work."),
+        ),
+        responses::tool_call("call_b", "no_such_tool", r#"{"step":2}"#),
+        responses::tool_call("call_c", "no_such_tool", r#"{"step":3}"#),
+        overflow("resp_overflow_2"),
+    ])
+    .await;
+    settings(&store, true);
+    let (conversation, parent) = conversation_with_history(&store, "Overflow, steps, overflow");
+    let mut request = message_request(&conversation, "Look it up.");
+    request.parent_id = Some(parent);
+    let (_, prepared) = runner.prepare_send_message(&request).expect("prepare");
+    let sink = Arc::new(RecordingSink::default());
+    let err = runner
+        .execute_run(prepared, sink.clone())
+        .await
+        .expect_err("nothing is left to compact for the second overflow");
+    peer.await.expect("gateway served every request");
+    assert_eq!(err.code(), "CTX-020");
+    let message = err.to_string();
+    assert!(
+        message.contains("Context overflow recovery failed: ")
+            && message.contains("nothing was compacted")
+            && !message.contains("after one compact-and-retry"),
+        "{message}"
+    );
+    assert_eq!(
+        sink.errors(),
+        vec![
+            ("CTX-019".to_string(), false),
+            ("CTX-019".to_string(), false),
+            ("CTX-020".to_string(), true)
+        ],
+        "each overflow is announced as a compact-and-retry"
+    );
+    assert_eq!(requests.lock().expect("requests").len(), 6);
+}
+
+fn silent_overflow_usage() -> Value {
+    json!({"input_tokens": WINDOW + 50_000, "output_tokens": 5, "total_tokens": WINDOW + 50_005})
+}
+
+fn silent_overflow_trace(store: &SqliteStore, conversation: &str) -> Vec<String> {
+    store
+        .list_run_trace(None, Some(conversation), 200)
+        .expect("trace")
+        .into_iter()
+        .filter(|event| event.error_code.as_deref() == Some("CTX-021"))
+        .map(|event| event.event)
+        .collect()
+}
+
+/// pi case 2: the gateway answered a request whose reported input is past the model's window.
+/// The reply is kept and not retried, the user is told (`CTX-021`, not terminal), and the
+/// conversation is compacted for the overflow right after the run.
+#[tokio::test]
+async fn a_silent_overflow_keeps_the_reply_says_so_and_compacts_after_the_run() {
+    let (_dir, store, runner, requests, peer) = gateway(vec![
+        responses::streamed(
+            "resp_full",
+            "",
+            &["Answer from a full window."],
+            Some(silent_overflow_usage()),
+        ),
+        responses::completed(
+            "resp_summary",
+            responses::message("## Goal\n- Earlier work."),
+        ),
+    ])
+    .await;
+    settings(&store, true);
+    let (conversation, parent) = conversation_with_history(&store, "Silent overflow");
+    let mut request = message_request(&conversation, "Look it up.");
+    request.parent_id = Some(parent);
+    let (_, prepared) = runner.prepare_send_message(&request).expect("prepare");
+    let sink = Arc::new(RecordingSink::default());
+    let outcome = runner
+        .execute_run(prepared, sink.clone())
+        .await
+        .expect("a silent overflow keeps the reply");
+    assert_eq!(outcome.content, "Answer from a full window.");
+    assert_eq!(sink.errors(), vec![("CTX-021".to_string(), false)]);
+    wait_for_post_turn_compaction(&runner.compacting_conversations, &conversation).await;
+    peer.await.expect("gateway served every request");
+    let requests = requests.lock().expect("requests").clone();
+    assert_eq!(
+        requests.len(),
+        2,
+        "the reply, then the compaction; no retry"
+    );
+    assert!(requests[1]["instructions"]
+        .as_str()
+        .expect("compactor instructions")
+        .contains("SUMMARISE"));
+    assert_eq!(
+        store
+            .list_compaction_segments(&conversation)
+            .expect("segments")
+            .len(),
+        1
+    );
+    let trace = silent_overflow_trace(&store, &conversation);
+    assert!(
+        trace.contains(&"silent_context_overflow".to_string()),
+        "{trace:?}"
+    );
+    assert!(
+        trace.contains(&"compaction_after_silent_overflow".to_string()),
+        "{trace:?}"
+    );
+}
+
+/// The same inside a tool loop: the overflow compacts before the next request, whatever the
+/// threshold says, and that request carries the summary and this run's own items.
+#[tokio::test]
+async fn a_silent_overflow_inside_a_tool_loop_compacts_before_the_next_request() {
+    let call = json!([{"type":"function_call","status":"completed","id":"fc_call_s",
+        "call_id":"call_s","name":"no_such_tool","arguments":"{}"}]);
+    let event = json!({"type":"response.completed","response":{"id":"resp_call","status":"completed",
+        "output":call,"usage":silent_overflow_usage()}});
+    let (_dir, store, runner, requests, peer) = gateway(vec![
+        format!("data: {event}\n\n"),
+        responses::completed(
+            "resp_summary",
+            responses::message("## Goal\n- Earlier work."),
+        ),
+        responses::completed("resp_done", responses::message("Done.")),
+    ])
+    .await;
+    settings(&store, true);
+    let (conversation, parent) = conversation_with_history(&store, "Silent overflow in tools");
+    let mut request = message_request(&conversation, "Look it up.");
+    request.parent_id = Some(parent);
+    let (_, prepared) = runner.prepare_send_message(&request).expect("prepare");
+    let sink = Arc::new(RecordingSink::default());
+    let outcome = runner
+        .execute_run(prepared, sink.clone())
+        .await
+        .expect("the run goes on after a silent overflow");
+    assert_eq!(outcome.content, "Done.");
+    peer.await.expect("gateway served every request");
+    assert_eq!(sink.errors(), vec![("CTX-021".to_string(), false)]);
+    let requests = requests.lock().expect("requests").clone();
+    assert_eq!(requests.len(), 3);
+    let next = requests[2]["input"].to_string();
+    assert!(next.contains("COMPACTED CONTEXT SUMMARY"), "{next}");
+    assert!(next.contains("call_s"), "{next}");
+    let trace = silent_overflow_trace(&store, &conversation);
+    assert!(
+        trace.contains(&"compaction_after_silent_overflow".to_string()),
+        "{trace:?}"
+    );
 }
 
 /// pi `enabled: false`: with automatic compaction off an overflow is not recovered; the run

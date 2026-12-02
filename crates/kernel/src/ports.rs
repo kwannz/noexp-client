@@ -119,8 +119,8 @@ pub trait Store: Send + Sync {
     fn delete_ssh_profile(&self, profile_id: &str) -> AppResult<bool>;
     fn list_compaction_segments(&self, conversation_id: &str) -> AppResult<Vec<CompactionSegment>>;
     fn save_compaction_segment(&self, segment: &CompactionSegment) -> AppResult<CompactionSegment>;
-    /// The conversation's context epoch, raised by every compaction save or restore, every
-    /// mute or unmute (CTX-ACCT-01) and every context edit (CTX-OVF-01).
+    /// The conversation's context epoch, raised by every compaction save or restore and every
+    /// mute or unmute (CTX-ACCT-01).
     fn context_epoch(&self, conversation_id: &str) -> AppResult<i64>;
     /// Records the gateway usage of one model request that sent `message_id`'s conversation
     /// context (CTX-ACCT-01), stamped with `context_epoch`: the epoch of the context the request
@@ -136,15 +136,6 @@ pub trait Store: Send + Sync {
     /// For each message, the context its last recorded request reported, when that request was
     /// made in the conversation's current context epoch (no compaction, restore or mute since).
     fn reported_context(&self, conversation_id: &str) -> AppResult<Vec<ReportedContext>>;
-    /// Moves `message_id`, the reply of run `run_id` that ended on a context overflow, out of
-    /// what later requests send (CTX-OVF-01, pi `context_edit`). The history keeps it, it reads
-    /// as muted, and unmuting returns it. Raises the context epoch.
-    fn omit_from_context(
-        &self,
-        conversation_id: &str,
-        message_id: &str,
-        run_id: &str,
-    ) -> AppResult<()>;
     /// Assigns the next per-run sequence in the same write as the append. The input sequence is ignored.
     fn append_run_trace(&self, event: &RunTraceEvent) -> AppResult<()>;
     fn list_run_trace(

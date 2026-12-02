@@ -34,6 +34,8 @@ test.after(async () => {
 // usage.thresholdLegend (the meter now shows the run's real threshold) and added usage.compactionOff.
 // CTX-OVF-01 added error.contextOverflow*, error.contextOverflowRetry*, error.contextOverflowFailed*
 // and error.contextSilentOverflow* for the context overflow codes NET-018 and CTX-019 to CTX-021.
+// Its follow-up reworded error.contextOverflow.next, error.contextOverflowFailed.* and
+// error.contextSilentOverflow.next so they claim no retry or context exclusion that did not happen.
 test("[HOTSPOT-I18N-01] the split catalog keeps every key and every text the translator produced before the split", async () => {
   const snapshot = JSON.parse(
     await readFile(path.resolve("tests/data/i18n-catalog-snapshot.json"), "utf8"),

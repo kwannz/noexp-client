@@ -39,6 +39,7 @@ use crate::run::overflow_recovery::{OverflowRecovery, OverflowState};
 use crate::run::protocol_helpers::{estimate_response_items_tokens, response_input};
 use crate::run::queue_dispatcher::drain_injected_into_messages;
 use crate::run::runner::{PreparedRun, RunEngine, RunOutcome};
+use crate::run::streaming::SILENT_OVERFLOW_CODE;
 use crate::run::tool_batch::TurnBatchSchedule;
 use crate::run::workspace_hooks::{
     append_plan_markdown, finish_or_retry_grounding, maybe_run_post_turn_hooks,
@@ -209,8 +210,6 @@ impl RunEngine {
                                 mounted_palace_ids: &mounted_palace_ids,
                                 overflow_retried: &mut overflow_retried,
                                 compaction_failed: &mut compaction_failed,
-                                content: &total_content,
-                                reasoning: &total_reasoning,
                             },
                             &mut prepared,
                             turn,
@@ -262,6 +261,11 @@ impl RunEngine {
                 }
             };
 
+            // pi: a reply that did not end in an error or a length stop ends the overflow
+            // recovery, so the next overflow gets its own compact-and-retry.
+            if !output.output_limited {
+                overflow_retried = false;
+            }
             total_reported_usage.accumulate(output.reported_usage);
             if !output.reasoning.is_empty() {
                 total_reasoning.push_str(&output.reasoning);
@@ -355,9 +359,10 @@ impl RunEngine {
                             .saturating_add(kernel::estimate_tokens(&outcome.content))
                     })
                     .saturating_sub(sources.reference_reserve);
-                maybe_schedule_post_turn_compaction(
+                if maybe_schedule_post_turn_compaction(
                     left_behind,
                     compaction_failed,
+                    output.context_overflow,
                     PostTurnCompactionJob {
                         store: Arc::clone(&self.store),
                         model_client: Arc::clone(&self.model_client),
@@ -373,7 +378,18 @@ impl RunEngine {
                         window_is_estimated: sources.window_is_estimated,
                         notice_sink: raw_sink,
                     },
-                );
+                ) && output.context_overflow
+                {
+                    trace.record(
+                        RunPhase::CompilingPrompt,
+                        turn,
+                        0,
+                        0,
+                        "compaction_after_silent_overflow",
+                        Some(SILENT_OVERFLOW_CODE),
+                        format!("context_tokens={left_behind}"),
+                    );
+                }
                 return Ok(outcome);
             }
 
@@ -708,6 +724,7 @@ impl RunEngine {
                         .last()
                         .and_then(GatewayReportedUsage::context_tokens),
                     items_since_request,
+                    output.context_overflow,
                     &mut prompt_len,
                     &mut input,
                     &mut shown_images,
@@ -752,6 +769,7 @@ impl RunEngine {
     /// plus an estimate of the items added since (pi `estimateContextTokens`), or the whole
     /// estimate when the gateway reported none. Past `kernel::should_compact`, older history is
     /// summarised and the prompt compiled again, keeping this run's own items after it.
+    /// After a silent overflow (CTX-OVF-01) it compacts without the threshold check.
     #[allow(clippy::too_many_arguments)]
     async fn compact_after_tool_batch(
         &self,
@@ -760,6 +778,7 @@ impl RunEngine {
         prepared: &mut PreparedRun,
         last_request_context: Option<u32>,
         items_since_request: usize,
+        silent_overflow: bool,
         prompt_len: &mut usize,
         input: &mut Vec<Value>,
         shown_images: &mut [usize],
@@ -787,21 +806,33 @@ impl RunEngine {
         let threshold = config
             .compaction
             .threshold(&prepared.model_id, sources.local_window);
-        if !kernel::should_compact(
-            context_tokens,
-            sources.local_window,
-            &config.compaction,
-            &prepared.model_id,
-        ) {
+        // pi case 2: a silent overflow compacts whatever the threshold says.
+        let overflow = silent_overflow && config.compaction.enabled;
+        if !overflow
+            && !kernel::should_compact(
+                context_tokens,
+                sources.local_window,
+                &config.compaction,
+                &prepared.model_id,
+            )
+        {
             return Ok(MidRunCompaction::Continue);
         }
+        let (event, code) = if overflow {
+            (
+                "compaction_after_silent_overflow",
+                Some(SILENT_OVERFLOW_CODE),
+            )
+        } else {
+            ("compaction_threshold_after_tools", None)
+        };
         trace.record(
             RunPhase::CompilingPrompt,
             turn,
             0,
             0,
-            "compaction_threshold_after_tools",
-            None,
+            event,
+            code,
             format!(
                 "context_tokens={context_tokens} threshold={threshold} window={} in_run_tokens={in_run_tokens}",
                 sources.local_window

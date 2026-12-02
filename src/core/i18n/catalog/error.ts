@@ -202,9 +202,9 @@ export const errorCatalog = {
     zhTW: "模型拒絕了這次請求：內容超出了模型的上下文視窗。",
   },
   "error.contextOverflow.next": {
-    en: "Compact the conversation in the context panel, exclude long messages from the context, or switch to a model with a larger window. With automatic compaction on, a reply compacts and retries once by itself.",
-    zhCN: "请在上下文面板压缩对话、把较长的消息排除出上下文，或换用窗口更大的模型。开启自动压缩时，回复会自行压缩并重试一次。",
-    zhTW: "請在上下文面板壓縮對話、把較長的訊息排除出上下文，或換用視窗更大的模型。開啟自動壓縮時，回覆會自行壓縮並重試一次。",
+    en: "Compact the conversation in the context panel, exclude long messages from the context, or switch to a model with a larger window. This request was not retried.",
+    zhCN: "请在上下文面板压缩对话、把较长的消息排除出上下文，或换用窗口更大的模型。这次请求没有重试。",
+    zhTW: "請在上下文面板壓縮對話、把較長的訊息排除出上下文，或換用視窗更大的模型。這次請求沒有重試。",
   },
   "error.contextOverflowRetry.summary": {
     en: "The request was larger than the model's context window.",
@@ -217,14 +217,14 @@ export const errorCatalog = {
     zhTW: "正在壓縮對話並重試一次。原文保留，可以恢復。",
   },
   "error.contextOverflowFailed.summary": {
-    en: "Compacting and retrying once did not make the request fit the model's context window.",
-    zhCN: "压缩并重试一次后，请求仍超出模型的上下文窗口。",
-    zhTW: "壓縮並重試一次後，請求仍超出模型的上下文視窗。",
+    en: "Automatic compaction could not make the request fit the model's context window.",
+    zhCN: "自动压缩未能让请求放进模型的上下文窗口。",
+    zhTW: "自動壓縮未能讓請求放進模型的上下文視窗。",
   },
   "error.contextOverflowFailed.next": {
-    en: "Any text this reply produced stays in the history but is excluded from the context. Exclude long messages, start a new chat, or switch to a model with a larger window.",
-    zhCN: "这条回复已产生的文字保留在历史中，但已排除出上下文。请把较长的消息排除出上下文、开启新对话，或换用窗口更大的模型。",
-    zhTW: "這則回覆已產生的文字保留在歷史中，但已排除出上下文。請把較長的訊息排除出上下文、開啟新對話，或換用視窗更大的模型。",
+    en: "Text from the steps of this reply that finished is kept, and later requests still send it. Exclude long messages from the context, start a new chat, or switch to a model with a larger window.",
+    zhCN: "这条回复中已完成步骤的文字会保留，之后的请求仍会发送。请把较长的消息排除出上下文、开启新对话，或换用窗口更大的模型。",
+    zhTW: "這則回覆中已完成步驟的文字會保留，之後的請求仍會傳送。請把較長的訊息排除出上下文、開啟新對話，或換用視窗更大的模型。",
   },
   "error.contextSilentOverflow.summary": {
     en: "The gateway reported more input for this request than the model's context window holds.",
@@ -232,9 +232,9 @@ export const errorCatalog = {
     zhTW: "閘道回報這次請求的輸入量超過了模型的上下文視窗。",
   },
   "error.contextSilentOverflow.next": {
-    en: "Part of the context may have been left out of this reply. With automatic compaction on, the conversation is compacted at the next check.",
-    zhCN: "这条回复可能没有看到部分上下文。开启自动压缩时，对话会在下一次检查时压缩。",
-    zhTW: "這則回覆可能沒有看到部分上下文。開啟自動壓縮時，對話會在下一次檢查時壓縮。",
+    en: "Part of the context may have been left out of this reply. The reply is kept and was not retried.",
+    zhCN: "这条回复可能没有看到部分上下文。回复已保留，没有重试。",
+    zhTW: "這則回覆可能沒有看到部分上下文。回覆已保留，沒有重試。",
   },
   "error.sideReference.summary": {
     en: "This reply belongs to the shared reference history.",

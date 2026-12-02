@@ -407,23 +407,29 @@ pub(crate) struct PostTurnCompactionJob {
 /// `context_tokens` is the last request's reported context less the estimate of this run's own
 /// function calls and tool outputs (not stored, so not sent again until CTX-ITEMS-01), or the
 /// estimate when the gateway reported none. A run whose own automatic compaction already failed
-/// does not try again.
+/// does not try again. Returns whether a compaction was scheduled.
 pub(crate) fn maybe_schedule_post_turn_compaction(
     context_tokens: u32,
     compaction_failed_this_run: bool,
+    silent_overflow: bool,
     job: PostTurnCompactionJob,
-) {
-    if compaction_failed_this_run
-        || !kernel::should_compact(
+) -> bool {
+    // pi case 2 (CTX-OVF-01): a silent overflow compacts whatever the threshold says.
+    let due = if silent_overflow {
+        job.config.compaction.enabled
+    } else {
+        kernel::should_compact(
             context_tokens,
             job.context_window,
             &job.config.compaction,
             &job.prepared.model_id,
         )
-    {
-        return;
+    };
+    if compaction_failed_this_run || !due {
+        return false;
     }
     spawn_post_turn_compaction(job);
+    true
 }
 
 #[cfg(test)]
