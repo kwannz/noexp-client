@@ -2,6 +2,7 @@
 // Covers the unbound empty state, focus after close and cancel, the 390px layout, the fanout
 // states and per-conversation tool input drafts.
 import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -11,7 +12,7 @@ import { build } from "vite";
 import { connect } from "../bench/lib/client.mjs";
 import { BENCH_MODEL, createGateway } from "../bench/lib/gateway.mjs";
 import { startServer } from "../bench/lib/server.mjs";
-import { makeWorkspace } from "../bench/lib/tools.mjs";
+import { makeWorkspace, plainTurn } from "../bench/lib/tools.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { chromiumExecutable, clickButton, clickElement, holdCommand, pressKey, selectHistoryItem, startTestChromium, until } from "./helpers/chromium.mjs";
 
@@ -39,6 +40,13 @@ test("[UX-01] tool panes: unbound empty state, focus after close and cancel, 390
     const bound = await client.command("create_conversation", { title: "Bound task", activeModel: BENCH_MODEL });
     const repo = makeWorkspace(dir, "repo", { "notes.txt": "fanout fixture\n" });
     await client.command("bind_workspace", { conversationId: bound.id, workspaceRoot: repo });
+    // Two more bound tasks for Review: the first gets a real turn checkpoint, the second its own change.
+    const reviewA = await client.command("create_conversation", { title: "Review task A", activeModel: BENCH_MODEL });
+    const reviewB = await client.command("create_conversation", { title: "Review task B", activeModel: BENCH_MODEL });
+    await client.command("bind_workspace", { conversationId: reviewA.id, workspaceRoot: makeWorkspace(dir, "repo-a", { "a.txt": "a\n" }) });
+    const repoB = makeWorkspace(dir, "repo-b", { "b.txt": "b\n" });
+    await client.command("bind_workspace", { conversationId: reviewB.id, workspaceRoot: repoB });
+    writeFileSync(path.join(repoB, "b.txt"), "changed only in task B\n");
 
     browser = await startTestChromium(executable, path.join(dir, "chromium"));
     const page = await browser.open("about:blank");
@@ -249,6 +257,27 @@ test("[UX-01] tool panes: unbound empty state, focus after close and cancel, 390
       await select(bound.title);
       await until(() => js(`document.querySelector(${JSON.stringify(BAR)})?.textContent.includes("The comparison was discarded")`),
         "The discard outcome is shown when its own task is shown again");
+    });
+
+    await t.test("a rollback that finishes after leaving its task reports only in that task", async () => {
+      const turn = await plainTurn({ client, gateway }, reviewA.id, "ux01-review-turn", "look", "Looked.");
+      assert.equal(turn.timedOut, false, "The real turn finishes");
+      const status = await client.command("get_workspace_status", { conversationId: reviewA.id });
+      assert.ok(status.checkpoints?.length > 0, "The real turn leaves a checkpoint");
+      const pane = '[data-testid="review-pane"]', notice = '[data-testid="review-notice"]';
+      await select(reviewA.title);
+      await openTool("Review");
+      await clickElement(page, '[data-testid="review-rollback-button"]');
+      const rollback = await holdCommand(page, "rollback_checkpoint");
+      await clickElement(page, '[data-testid="review-confirm-rollback"]');
+      await rollback.sent();
+      await select(reviewB.title);
+      await until(() => js(`document.querySelector(${JSON.stringify(pane)})?.textContent.includes("b.txt")`), "Task B shows its own change");
+      await rollback.release();
+      assert.equal(await visible(notice), false, "Task B never shows task A's rollback result");
+      assert.equal(await js(`document.querySelector(${JSON.stringify(pane)}).textContent.includes("b.txt")`), true, "Task B keeps its own review");
+      await select(reviewA.title);
+      await until(() => visible(notice), "Task A shows its rollback result when shown again");
     });
   } finally {
     await browser?.stop();
