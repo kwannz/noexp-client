@@ -1,10 +1,11 @@
 //! Workspace tool execution resolves the directory before choosing its resource lock.
-use kernel::{AppError, AppResult, EventSink, PermissionMode, ToolCallRequest};
+use kernel::{AppError, AppResult, EventSink, ToolCallRequest};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use tokio::sync::watch;
 
 use crate::guard::grounding::{check_read_before_edit, RunGroundingLedger};
+use crate::guard::mode_policy::{mode_allows, ModeCapability};
 use crate::guard::workspace_files::{text_path, WorkspaceDirectory};
 use crate::run::concurrency::{
     extract_resource_lock_key_scoped, run_with_optional_resource_lock, ResourceLockScope,
@@ -171,7 +172,7 @@ pub(crate) async fn execute_workspace_agent_tool_in(
                             ))
                         })?;
                     if unbound {
-                        if conv.permission_mode == PermissionMode::Plan {
+                        if !mode_allows(conv.permission_mode, ModeCapability::FileWrite) {
                             authorize_workspace_write(&ctx, &args.path, true).await?;
                         }
                         return Err(AppError::NotFound(format!(

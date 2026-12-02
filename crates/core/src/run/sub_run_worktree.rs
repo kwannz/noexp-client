@@ -5,9 +5,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use kernel::{
-    AppResult, EventSink, PermissionMode, RunPhase, Store, WorkspaceHost, WorktreeMergeOutcome,
+    AppResult, EventSink, RunPhase, Store, WorkspaceHost, WorktreeMergeOutcome,
 };
 
+use crate::guard::mode_policy::{mode_allows, ModeCapability};
 use crate::run::concurrency::KeyedResourceLocks;
 use crate::run::sub_run_resources::{emit_sub_phase, RunResourceRegistry};
 use crate::run::workspace_hooks::resolve_active_workspace_dir;
@@ -63,7 +64,7 @@ pub fn role_needs_write_worktree(
 /// Sets up an isolated `<data_dir>/worktrees/<run_id>` worktree (branch `noexp/<run_id>`)
 /// for write-capable sub-runs when the bound conversation workspace is a Git repo (R2 / U11 / U16).
 ///
-/// - Read-only roles and `PermissionMode::Plan` return `Ok(None)`.
+/// - Read-only roles and modes without `ModeCapability::FileWrite` (Plan) return `Ok(None)`.
 /// - Non-Git workspaces fall back to serial writes with an explicit user-facing notice + warning log.
 /// - Parent uncommitted changes are captured via existing Round-3 `create_checkpoint` (U16).
 #[allow(clippy::too_many_arguments)]
@@ -89,7 +90,7 @@ pub(crate) async fn prepare_sub_run_worktree(
         Ok(c) => c,
         Err(_) => return Ok(None),
     };
-    if conv.permission_mode == PermissionMode::Plan {
+    if !mode_allows(conv.permission_mode, ModeCapability::FileWrite) {
         return Ok(None);
     }
     let Some(active_dir) = resolve_active_workspace_dir(&conv) else {

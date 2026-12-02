@@ -1,9 +1,10 @@
 use crate::local_folders::has_git_marker;
 use crate::AppContext;
+use core::guard::mode_policy::{require_mode_capability, ModeCapability};
 use core::guard::workspace_files::WorkspaceDirectory;
 use core::run::concurrency::workspace_write_lock_key;
 use kernel::{
-    AppError, AppResult, Conversation, ErrorClass, EventSink, PermissionMode, WorkspaceEntryOp,
+    AppError, AppResult, Conversation, ErrorClass, EventSink, WorkspaceEntryOp,
     WorkspaceFileContent, WorkspaceFileEntry, WorkspaceStatus,
 };
 use std::path::Path;
@@ -25,17 +26,6 @@ impl AppContext {
         Ok((root, directory))
     }
 
-    fn require_folder_edit(conversation: &Conversation) -> AppResult<()> {
-        if conversation.permission_mode == PermissionMode::Plan {
-            return Err(AppError::coded(
-                "PRM-010",
-                ErrorClass::UserFixable,
-                "Plan mode allows only read operations on workspace files",
-            ));
-        }
-        Ok(())
-    }
-
     async fn writable_folder(
         &self,
         id: &str,
@@ -43,7 +33,7 @@ impl AppContext {
     ) -> AppResult<(String, WorkspaceDirectory, OwnedMutexGuard<()>)> {
         let mut conversation = self.store.get_conversation(id)?;
         if conversation.workspace_root.is_none() {
-            Self::require_folder_edit(&conversation)?;
+            require_mode_capability(conversation.permission_mode, ModeCapability::FileWrite)?;
             conversation = self.runner.ensure_workspace(conversation, None, sink).await?;
         }
         let key = Self::active_workspace_dir(&conversation)?;
@@ -53,7 +43,7 @@ impl AppContext {
             .lock_key(&workspace_write_lock_key(&key))
             .await;
         let conversation = self.store.get_conversation(id)?;
-        Self::require_folder_edit(&conversation)?;
+        require_mode_capability(conversation.permission_mode, ModeCapability::FileWrite)?;
         let (root, directory) = Self::editor_folder(&conversation)?;
         if root != key {
             return Err(AppError::coded(

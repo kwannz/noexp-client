@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 use crate::context::stored_output::clip_chars;
 use crate::guard::grounding::normalize_rel_string;
+use crate::guard::mode_policy::{mode_allows, require_mode_capability, ModeCapability};
 use crate::guard::rules::evaluate_user_rules;
 use crate::guard::user_rules::load_guard_policy_for_target;
 use crate::guard::{
@@ -182,20 +183,14 @@ pub async fn run_pre_tool_hooks(
 }
 
 /// Runs matching `pre_commit` hooks before R10 `git commit` (M21 / R16).
-/// Disabled in `PermissionMode::Plan`, enforced by R1 OS sandbox + M3 fixed baseline & user rules,
+/// Refused unless `mode_allows(mode, GitCommit)` (Plan withholds it, PRM-012), enforced by R1 OS sandbox + M3 fixed baseline & user rules,
 /// `NOEXP_HOOK_ACTIVE=1` recursion guard, timeout <= 60s, max 3 hooks, and < 1s cancellation.
 /// Any non-zero exit code or security policy block aborts the commit with an explicit reason.
 pub async fn run_pre_commit_hooks(
     ctx: &HookExecutionContext<'_>,
     files: &[String],
 ) -> AppResult<()> {
-    if ctx.permission_mode == PermissionMode::Plan {
-        return Err(AppError::coded(
-            "PRM-012",
-            ErrorClass::UserFixable,
-            "Git commit and pre_commit hooks are disabled in Plan mode.",
-        ));
-    }
+    require_mode_capability(ctx.permission_mode, ModeCapability::GitCommit)?;
     if recursion_guard_active()? {
         record_hook_trace(
             ctx,
@@ -260,13 +255,13 @@ pub async fn run_pre_commit_hooks(
 }
 
 /// Runs matching `post_edit` hooks after `workspace_edit_file` / `workspace_write_file`.
-/// Disabled in `PermissionMode::Plan`. Returns bounded output wrapped in
+/// Skipped unless `mode_allows(mode, FileWrite)` (Plan withholds it). Returns bounded output wrapped in
 /// `<untrusted_tool_output kind="hook">` when any hook produced diagnostics or a policy/config notice.
 pub async fn run_post_edit_hooks(
     ctx: &HookExecutionContext<'_>,
     edited_rel_path: &str,
 ) -> Option<String> {
-    if ctx.permission_mode == PermissionMode::Plan {
+    if !mode_allows(ctx.permission_mode, ModeCapability::FileWrite) {
         return None;
     }
     match recursion_guard_active() {
@@ -769,7 +764,7 @@ async fn run_guarded_hook(
     let mut sandbox_policy = TerminalSandboxPolicy::for_workspace(
         Some(ctx.workspace_root.to_path_buf()),
         ctx.data_dir.map(Path::to_path_buf),
-        ctx.permission_mode == PermissionMode::Plan,
+        !mode_allows(ctx.permission_mode, ModeCapability::FileWrite),
     );
     sandbox_policy.hook_active = true;
 

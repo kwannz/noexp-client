@@ -11,6 +11,7 @@ use chrono::Utc;
 use tokio::sync::watch;
 use uuid::Uuid;
 
+use core::guard::mode_policy::{require_mode_capability, ModeCapability};
 use core::guard::AskOutcome;
 use core::prompt::text_gen::{
     generate_branch_name_via_gateway, generate_commit_message_via_gateway,
@@ -18,7 +19,7 @@ use core::prompt::text_gen::{
 use core::run::hooks::{run_pre_commit_hooks, HookExecutionContext};
 use kernel::{
     AppError, AppResult, AskKind, AskRequest, CommitMessageDraft, Conversation, ErrorClass,
-    EventSink, MessageNode, MessageRole, PermissionMode, RiskCategory, RuleLayer, RunErrorPayload,
+    EventSink, MessageNode, MessageRole, RiskCategory, RuleLayer, RunErrorPayload,
     RunEvent, StructuredDiff,
 };
 
@@ -391,13 +392,7 @@ impl AppContext {
         sink: Arc<dyn EventSink>,
     ) -> AppResult<String> {
         let conv = self.store.get_conversation(conversation_id)?;
-        if conv.permission_mode == PermissionMode::Plan {
-            return Err(AppError::coded(
-                "PRM-012",
-                ErrorClass::UserFixable,
-                "Git commit is disabled in Plan mode.",
-            ));
-        }
+        require_mode_capability(conv.permission_mode, ModeCapability::GitCommit)?;
         let clean_subject = subject.trim();
         if clean_subject.is_empty() {
             return Err(AppError::InvalidInput(

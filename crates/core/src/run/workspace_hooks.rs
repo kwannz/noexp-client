@@ -14,6 +14,7 @@ use kernel::{
     WorkflowStage, WorkflowState, WorkspaceHost,
 };
 
+use crate::guard::mode_policy::{mode_allows, ModeCapability};
 use crate::guard::grounding::RunGroundingLedger;
 use crate::prompt::project_context::build_project_context_block;
 use crate::prompt::skill_loader::{
@@ -477,7 +478,7 @@ pub(crate) fn workspace_specs_for_conversation(
     child_role: Option<BuiltInRole>,
 ) -> Vec<ToolSpec> {
     let mut specs = workspace_tool_specs();
-    if conv.permission_mode == PermissionMode::Plan {
+    if !mode_allows(conv.permission_mode, ModeCapability::FileWrite) {
         specs.retain(|spec| {
             spec.name != "workspace_write_file" && spec.name != "workspace_edit_file"
         });

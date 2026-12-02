@@ -12,7 +12,7 @@
 
 use std::path::{Path, PathBuf};
 
-use kernel::{GlobalConfig, PermissionMode, RiskCategory, RuleLayer};
+use kernel::{AppError, AppResult, ErrorClass, GlobalConfig, PermissionMode, RiskCategory, RuleLayer};
 
 use crate::guard::workspace_sandbox::{
     check_fixed_command_baseline, extract_effective_command_segments,
@@ -304,33 +304,71 @@ pub fn command_targets_outside_workspace(command: &str, workspace_root: &Path) -
     false
 }
 
+/// Capabilities withheld by the M5 "Plan mode is read-only" rule. Every gate that decides
+/// whether a mode may write files or commit asks `mode_allows` or `require_mode_capability`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModeCapability {
+    /// Write, create, rename or delete workspace files, including write worktrees, file-mutating
+    /// tools, `post_edit` hooks and a writable terminal sandbox (`PRM-010`).
+    FileWrite,
+    /// Create a Git commit and run its `pre_commit` hooks (`PRM-012`).
+    GitCommit,
+}
+
+impl ModeCapability {
+    /// The rule's single code, user-facing message and rule id when Plan withholds it.
+    fn plan_denial(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Self::FileWrite => (
+                "PRM-010",
+                "Plan mode is read-only and blocks all file writes. Switch to Collaborate or YOLO to modify files.",
+                RULE_PLAN_READONLY,
+            ),
+            Self::GitCommit => (
+                "PRM-012",
+                "Git commit and pre_commit hooks are disabled in Plan mode.",
+                RULE_PLAN_READONLY_CMD,
+            ),
+        }
+    }
+}
+
+/// Whether `mode` may exercise `capability`.
+pub fn mode_allows(mode: PermissionMode, capability: ModeCapability) -> bool {
+    match (mode, capability) {
+        (PermissionMode::Plan, ModeCapability::FileWrite | ModeCapability::GitCommit) => false,
+        (PermissionMode::Collaborate | PermissionMode::Yolo, _) => true,
+    }
+}
+
+/// Fails with the rule's single code and message when `mode` withholds `capability`.
+pub fn require_mode_capability(mode: PermissionMode, capability: ModeCapability) -> AppResult<()> {
+    if mode_allows(mode, capability) {
+        return Ok(());
+    }
+    let (code, message, _) = capability.plan_denial();
+    Err(AppError::coded(code, ErrorClass::UserFixable, message))
+}
+
 /// M5 file-edit rule after validating the target within an existing or newly proposed workspace.
 pub(crate) fn file_write_permission(mode: PermissionMode, granted: bool, path: &Path) -> PermissionVerdict {
-    match mode {
-        PermissionMode::Plan => deny(
-            "PRM-010",
-            "Plan mode is read-only and blocks all file writes. Switch to Collaborate or YOLO to modify files.",
-            RuleLayer::Default,
-            RULE_PLAN_READONLY,
-        ),
-        PermissionMode::Collaborate => {
-            if granted {
-                PermissionVerdict::Allow
-            } else {
-                PermissionVerdict::Ask {
-                    reason: format!(
-                        "Collaborate mode requires confirmation before writing '{}'",
-                        path.display()
-                    ),
-                    suggested_prefix: None,
-                    category: RiskCategory::DeleteData,
-                    rule_layer: RuleLayer::Default,
-                    rule_id: RULE_COLLABORATE_WRITE.to_string(),
-                }
-            }
-        }
-        PermissionMode::Yolo => PermissionVerdict::Allow,
+    if !mode_allows(mode, ModeCapability::FileWrite) {
+        let (code, message, rule_id) = ModeCapability::FileWrite.plan_denial();
+        return deny(code, message, RuleLayer::Default, rule_id);
     }
+    if mode == PermissionMode::Collaborate && !granted {
+        return PermissionVerdict::Ask {
+            reason: format!(
+                "Collaborate mode requires confirmation before writing '{}'",
+                path.display()
+            ),
+            suggested_prefix: None,
+            category: RiskCategory::DeleteData,
+            rule_layer: RuleLayer::Default,
+            rule_id: RULE_COLLABORATE_WRITE.to_string(),
+        };
+    }
+    PermissionVerdict::Allow
 }
 
 /// Single centralized M5 decision function covering every cell of the 3-mode permission table.

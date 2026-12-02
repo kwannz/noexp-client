@@ -18,6 +18,7 @@ use crate::guard::{
     evaluate_workspace_action_with_grants, AskGate, AskOutcome,
     PermissionVerdict, WorkspaceAction, RULE_COLLABORATE_WRITE,
 };
+use crate::guard::mode_policy::{mode_allows, ModeCapability};
 use crate::guard::rules::evaluate_user_rules;
 use crate::guard::user_rules::load_guard_policy_for_target;
 use kernel::{
@@ -374,7 +375,7 @@ pub(crate) async fn guard_and_build_terminal_policy(
     let mut sandbox_policy = TerminalSandboxPolicy::for_workspace(
         Some(ctx.workspace_root.to_path_buf()),
         None,
-        ctx.permission_mode == PermissionMode::Plan,
+        !mode_allows(ctx.permission_mode, ModeCapability::FileWrite),
     );
     sandbox_policy.allow_unsandboxed_once = allow_unsandboxed_once;
     Ok(sandbox_policy)

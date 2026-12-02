@@ -14,6 +14,7 @@ use core::guard::{
     evaluate_workspace_action, resolve_terminal_cwd, AskOutcome, PermissionVerdict,
     WorkspaceAction,
 };
+use core::guard::mode_policy::{mode_allows, ModeCapability};
 use core::run::hooks::{approve_workspace_hooks_for_dir, list_workspace_hooks_for_dir};
 use kernel::{
     AppError, AppResult, AskRequest, AskKind, BackgroundTaskKind, BackgroundTaskStatus,
@@ -429,7 +430,7 @@ impl AppContext {
         let mut sandbox_policy = TerminalSandboxPolicy::for_workspace(
             Some(sandbox_workspace),
             Some(self.data_dir.clone()),
-            mode == PermissionMode::Plan,
+            !mode_allows(mode, ModeCapability::FileWrite),
         );
         sandbox_policy.allow_unsandboxed_once = allow_unsandboxed_once;
         req.cwd = Some(effective_cwd.to_string_lossy().to_string());
