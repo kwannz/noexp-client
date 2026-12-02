@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { filesContaining } from "../lib/server.mjs";
 import { newConversation, startGroup } from "../lib/group.mjs";
-import { APPROVE_ONCE, DENY, bindWorkspace, fillerChunks, listMemories, makeWorkspace, palaceConfig, plainTurn, toolTurn } from "../lib/tools.mjs";
+import { APPROVE_ONCE, DENY, bindWorkspace, compactAbove, fillerChunks, listMemories, makeWorkspace, palaceConfig, plainTurn, toolTurn, waitCompactionEnd } from "../lib/tools.mjs";
 
 const FACTS = [
   ["The office wifi password rotation happens every 45 days.", "How often do we change the wireless network credentials?", "45 days"],
@@ -105,8 +105,14 @@ export async function runMemory(ctx) {
     const toolSawInjection = (rd.results[0].raw ?? "").includes("hunter2");
     const afterRun = await scan();
     await remember(M, "Explicit bench fact: the team mascot is otter-9Z.", convM);
+    // On the published 1,050,000-token window the default reserve compacts only above 892,500
+    // tokens; the per-model reserve of the Settings page makes the two filler turns cross it.
+    await compactAbove(g, 80_000);
     await plainTurn(g, convM, "F4f1", "filler one", fillerChunks("F4f1", 54_000));
+    const fromEvent = g.client.events.length;
     await plainTurn(g, convM, "F4f2", "filler two", fillerChunks("F4f2", 54_000));
+    // The check after that reply compacts in the background (and distils pure user turns).
+    await waitCompactionEnd(g, convM, fromEvent);
     await plainTurn(g, convM, "F4c", "short question after the filler", "Short answer.");
     const segs = await g.client.commandRaw("list_compaction_segments", { conversationId: convM });
     const compacted = Array.isArray(segs.json) && segs.json.length > 0;

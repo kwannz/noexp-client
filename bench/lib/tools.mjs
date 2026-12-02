@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
-import { BENCH_MODEL } from "./gateway.mjs";
+import { BENCH_MODEL, PUBLISHED_GPT6_CONTEXT_WINDOW } from "./gateway.mjs";
 import { ShellClient, sleep, summariseRun } from "./client.mjs";
 
 const now = () => performance.now();
@@ -131,4 +131,36 @@ export const palaceConfig = (id, name) => ({ palace: { id, name, backend: "embed
 export async function listMemories(g, palaceId) {
   const res = await g.client.commandRaw("list_memories", { palaceId, room: null, query: null, limit: 200 });
   return Array.isArray(res.json) ? res.json : [];
+}
+
+/**
+ * Makes `model` compact once its context passes `thresholdTokens` (CTX-BENCH-01). It writes the
+ * per-model reserve of the Settings page (`compaction.modelOverrides`, pi `modelOverrides`) through
+ * `save_config`, so the product's own trigger decides; on the published 1,050,000-token window the
+ * default reserve would put the threshold at 892,500 tokens, beyond what a bench turn can fill.
+ */
+export async function compactAbove(g, thresholdTokens, model = BENCH_MODEL) {
+  const cfg = await g.client.command("get_config");
+  const reserve = { kind: "tokens", value: PUBLISHED_GPT6_CONTEXT_WINDOW - thresholdTokens };
+  const others = (cfg.compaction?.modelOverrides ?? []).filter((o) => o.modelId !== model);
+  const compaction = { ...cfg.compaction, enabled: true, modelOverrides: [...others, { modelId: model, reserve }] };
+  const saved = await g.client.commandRaw("save_config", { config: { ...cfg, apiKey: "", hasApiKey: true, compaction } });
+  const read = (await g.client.command("get_config")).compaction?.modelOverrides?.find((o) => o.modelId === model);
+  if (saved.status !== 200 || read?.reserve?.kind !== "tokens" || read.reserve.value !== reserve.value) {
+    throw new Error(`could not set the compaction reserve for ${model}: HTTP ${saved.status} ${saved.text.slice(0, 200)}`);
+  }
+  return thresholdTokens;
+}
+
+/** The `compaction:start` / `compaction:end` events the server sent for one conversation. */
+export function compactionEvents(g, conversationId) {
+  return g.client.events
+    .filter((e) => (e.event === "compaction:start" || e.event === "compaction:end") && e.payload?.conversationId === conversationId)
+    .map((e) => ({ event: e.event, runId: e.payload.runId ?? null, reason: e.payload.reason, outcome: e.payload.outcome ?? null, willRetry: e.payload.willRetry ?? null, errorCode: e.payload.errorCode ?? null }));
+}
+
+/** Waits for a `compaction:end` of `conversationId` among the events after index `fromEvent`. */
+export async function waitCompactionEnd(g, conversationId, fromEvent, timeoutMs = 20_000) {
+  const events = g.client.events;
+  return g.client.waitFor((e) => e.event === "compaction:end" && e.payload?.conversationId === conversationId && events.indexOf(e) >= fromEvent, timeoutMs);
 }
