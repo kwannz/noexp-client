@@ -13,12 +13,20 @@
  * an empty `Vec`, a built struct or a fixed error) and is rejected: remove the body so each
  * implementor provides the real behaviour or its own explicit coded error.
  *
- * A body that mentions `self` is still rejected when the value it returns is fixed: the tail
- * expression, or a top-level `return`, is a literal or a literal wrapped in constructors and
- * conversions (`Ok("p1".into())`, `Some(3)`, `vec![]`, `Vec::new()`, `String::new()`, `0`,
- * `true`, `Err(AppError::X("..".into()))`), so `{ let _ = self; Ok("p1".into()) }` cannot pass by
- * naming `self`. A default that delegates through `self` but drops an argument is not detected
- * statically (follow-up INFRA-01c in the fix ledger).
+ * A body that mentions `self` is still rejected when ANY value it can return is fixed. The return
+ * positions are the tail expression, every `return` expression (nested ones included), and,
+ * recursively, the tails of `if`/`else` branches, `match` arms and blocks in those positions, also
+ * when wrapped in a one-argument call such as `Ok(if .. { .. } else { .. })`. A value is fixed when
+ * it is a literal or a literal wrapped in constructors and conversions (`Ok("p1".into())`,
+ * `Some(3)`, `vec![]`, `Vec::new()`, `String::new()`, `0`, `true`,
+ * `Err(AppError::X("..".into()))`, `Ok(("p1").into())`), or `format!` with only a literal and no
+ * `{..}` placeholder (`Ok(format!("p1"))`). So `{ let _ = self; Ok("p1".into()) }` cannot pass by
+ * naming `self`, and neither can a literal hidden in one branch.
+ *
+ * Known limits of this static rule (INFRA-01c in the fix ledger; reviewers must check every kernel
+ * port default body by hand): a literal bound to a variable first (`let v = "p1"; Ok(v.into())`)
+ * is not traced, a default that delegates through `self` but drops an argument is not detected,
+ * and a `return` inside a closure in the body is treated as a return of the method.
  *
  * If no trait is found under `crates/kernel/src` at all (the directory moved, or the scan broke),
  * the rule fails instead of passing with nothing checked.
@@ -30,12 +38,17 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { KERNEL_SRC, kernelRustFiles } from "./check-kernel-files.mjs";
 
+/** Stands in for `{` inside a masked string literal (a `format!` placeholder). */
+const PLACEHOLDER = "\u0001";
+
 /** Blanks comments and the contents of string literals, keeping line breaks and offsets. */
 function maskRust(text) {
   let out = "";
   let i = 0;
   const n = text.length;
   const blank = (s) => s.replace(/[^\n]/g, " ");
+  // String contents keep a marker for `{` so a `format!` placeholder stays visible.
+  const blankStr = (s) => s.replace(/[^\n{]/g, " ").replace(/\{/g, PLACEHOLDER);
   while (i < n) {
     const ch = text[i];
     const next = text[i + 1];
@@ -54,12 +67,12 @@ function maskRust(text) {
       const open = i + 1 + hashes.length + 1;
       const close = text.indexOf(`"${hashes}`, open);
       const stop = close === -1 ? n : close + 1 + hashes.length;
-      out += text.slice(i, open) + blank(text.slice(open, stop - 1 - hashes.length)) + text.slice(stop - 1 - hashes.length, stop);
+      out += text.slice(i, open) + blankStr(text.slice(open, stop - 1 - hashes.length)) + text.slice(stop - 1 - hashes.length, stop);
       i = stop;
     } else if (ch === '"') {
       let j = i + 1;
       while (j < n && text[j] !== '"') j += text[j] === "\\" ? 2 : 1;
-      out += '"' + blank(text.slice(i + 1, j)) + '"';
+      out += '"' + blankStr(text.slice(i + 1, j)) + '"';
       i = j + 1;
     } else {
       out += ch;
@@ -99,6 +112,9 @@ function isFixedExpr(raw) {
   let expr = raw.trim();
   while (CONVERSIONS.test(expr)) expr = expr.replace(CONVERSIONS, "").trim();
   if (expr === "") return false;
+  if (/^\(\s*\)$/.test(expr)) return true;
+  if (expr.startsWith("(") && matchClose(expr, 0) === expr.length - 1) return isFixedExpr(expr.slice(1, -1));
+  if (new RegExp(`^format!\\s*\\(\\s*"[^"${PLACEHOLDER}]*"\\s*,?\\s*\\)$`).test(expr)) return true;
   if (/^-?\d[\d_]*(?:\.\d[\d_]*)?(?:[iuf](?:8|16|32|64|128|size))?$/.test(expr)) return true;
   if (/^(?:true|false|None|\(\s*\))$/.test(expr)) return true;
   if (/^b?"[^"]*"$/.test(expr) || /^r#*"[^"]*"#*$/.test(expr) || /^'(?:[^'\\]|\\.[^']*)'$/.test(expr)) return true;
@@ -113,15 +129,138 @@ function isFixedExpr(raw) {
   return false;
 }
 
-/** The value expressions a body returns at top level: its tail expression and any `return`. */
+/** Index of the bracket closing the `(`, `[` or `{` at `open` in `text`, or -1. */
+function matchClose(text, open) {
+  let depth = 0;
+  for (let i = open; i < text.length; i += 1) {
+    const c = text[i];
+    if (c === "(" || c === "[" || c === "{") depth += 1;
+    else if (c === ")" || c === "]" || c === "}") {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+/** Index of the first `{` in `text` from `from` that is outside (), [], or -1. */
+function blockOpen(text, from) {
+  let depth = 0;
+  for (let i = from; i < text.length; i += 1) {
+    const c = text[i];
+    if (c === "(" || c === "[") depth += 1;
+    else if (c === ")" || c === "]") depth -= 1;
+    else if (c === "{" && depth === 0) return i;
+  }
+  return -1;
+}
+
+/**
+ * For an expression starting with a block-like construct (`if`/`else` chain, `match`, `loop`,
+ * `for`, `while`, `unsafe`, a bare block), the end index of that construct and the inner text of
+ * each block whose tail is a value of the construct; `null` otherwise.
+ */
+function blockLike(expr) {
+  if (expr.startsWith("{")) {
+    const end = matchClose(expr, 0);
+    return end === -1 ? null : { end: end + 1, blocks: [expr.slice(1, end)], arms: null };
+  }
+  const kw = expr.match(/^(if|match|loop|for|while|unsafe)\b/);
+  if (!kw) return null;
+  if (kw[1] === "if") {
+    const blocks = [];
+    let at = 0;
+    for (;;) {
+      const open = blockOpen(expr, at);
+      const end = open === -1 ? -1 : matchClose(expr, open);
+      if (end === -1) return null;
+      blocks.push(expr.slice(open + 1, end));
+      const rest = expr.slice(end + 1).match(/^\s*else\b\s*/);
+      if (!rest) return { end: end + 1, blocks, arms: null };
+      at = end + 1 + rest[0].length;
+    }
+  }
+  const open = blockOpen(expr, kw[0].length);
+  const end = open === -1 ? -1 : matchClose(expr, open);
+  if (end === -1) return null;
+  const inner = expr.slice(open + 1, end);
+  if (kw[1] === "match") return { end: end + 1, blocks: [], arms: matchArms(inner) };
+  return { end: end + 1, blocks: kw[1] === "unsafe" ? [inner] : [], arms: null };
+}
+
+/** The arm expressions of a `match` body. */
+function matchArms(inner) {
+  const arms = [];
+  let i = 0;
+  while (i < inner.length) {
+    const arrow = inner.indexOf("=>", i);
+    if (arrow === -1) break;
+    let j = arrow + 2;
+    while (/\s/.test(inner[j] ?? "")) j += 1;
+    let end;
+    if (inner[j] === "{") {
+      end = matchClose(inner, j) + 1;
+      arms.push(inner.slice(j, end));
+    } else {
+      const part = splitTopLevel(inner.slice(j), ",")[0];
+      end = j + part.length;
+      arms.push(part);
+    }
+    if (end <= j) break;
+    i = end + 1;
+  }
+  return arms;
+}
+
+/** The tail expression of a block's inner text ("" when it ends in a statement). */
+function blockTail(inner) {
+  let rest = splitTopLevel(inner, ";").at(-1).trim();
+  for (;;) {
+    const construct = blockLike(rest);
+    if (!construct || rest.slice(construct.end).trim() === "") return rest;
+    rest = rest.slice(construct.end).trim();
+  }
+}
+
+/**
+ * The leaf value expressions `expr` can evaluate to: the branch and arm tails of `if`/`match`
+ * and blocks, also inside a one-argument wrapper call such as `Ok(match .. { .. })`.
+ */
+function valueLeaves(raw) {
+  const expr = raw.trim();
+  const construct = blockLike(expr);
+  if (construct && expr.slice(construct.end).trim() === "") {
+    const leaves = construct.blocks.map(blockTail).filter((t) => t !== "").flatMap(valueLeaves);
+    return leaves.concat((construct.arms ?? []).flatMap(valueLeaves));
+  }
+  const call = expr.match(/^(?:\w+::)*\w+\s*\(/);
+  if (call && !/^self\b/.test(expr) && matchClose(expr, call[0].length - 1) === expr.length - 1) {
+    const arg = expr.slice(call[0].length, -1).trim();
+    if (splitTopLevel(arg, ",").filter((a) => a.trim() !== "").length === 1 && blockLike(arg)) {
+      return valueLeaves(arg);
+    }
+  }
+  return [expr];
+}
+
+/** Every value expression a body can return: its tail and each `return` expression, expanded. */
 function returnedExprs(body) {
-  const statements = splitTopLevel(body, ";").map((part) => part.trim());
   const exprs = [];
-  statements.forEach((stmt, idx) => {
-    const ret = stmt.match(/^return\b([\s\S]*)$/);
-    if (ret) exprs.push(ret[1].trim() || "()");
-    else if (idx === statements.length - 1 && stmt !== "") exprs.push(stmt);
-  });
+  for (const m of body.matchAll(/\breturn\b/g)) {
+    let depth = 0;
+    let j = m.index + m[0].length;
+    for (; j < body.length; j += 1) {
+      const c = body[j];
+      if (c === "(" || c === "[" || c === "{") depth += 1;
+      else if (c === ")" || c === "]" || c === "}") {
+        if (depth === 0) break;
+        depth -= 1;
+      } else if ((c === ";" || c === ",") && depth === 0) break;
+    }
+    exprs.push(...valueLeaves(body.slice(m.index + m[0].length, j).trim() || "()"));
+  }
+  const tail = blockTail(body);
+  if (tail !== "" && !/^return\b/.test(tail)) exprs.push(...valueLeaves(tail));
   return exprs;
 }
 

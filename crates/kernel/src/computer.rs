@@ -491,7 +491,12 @@ pub trait ComputerDriver: Send + Sync {
                 st.platform.as_deref().unwrap_or("unknown")
             )
         } else {
-            "agent-desktop not installed".to_string()
+            // Unavailable covers a missing binary and an installed one whose status call failed
+            // (for example a denied permission); report the reason status found.
+            format!(
+                "agent-desktop unavailable: {}",
+                st.detail.as_deref().unwrap_or("no reason reported")
+            )
         })
     }
 }

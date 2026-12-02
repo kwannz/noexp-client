@@ -199,7 +199,7 @@ test("[INFRA-01] check rule 18 flags a default body that mentions self but still
         `    }`,
         `    async fn health_check(&self) -> AppResult<String> {`,
         `        let st = self.status().await?;`,
-        `        Ok(if st.available { format!("ready {}", st.version) } else { "not installed".to_string() })`,
+        `        Ok(if st.available { format!("ready {}", st.version) } else { format!("unavailable: {}", st.detail) })`,
         `    }`,
         `    async fn is_ready(&self) -> AppResult<bool> {`,
         `        let st = self.status().await?;`,
@@ -225,6 +225,83 @@ test("[INFRA-01] check rule 18 flags a default body that mentions self but still
       "a literal or literal-wrapped return value is flagged even when the body mentions self; results derived from self are not",
     );
     assert.match(result.findings[0].message, /returns a fixed value/);
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test("[INFRA-01] check rule 18 flags a literal in any return position: nested return, if/else and match tails, format! and parenthesised literals", async () => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), "noexp-check-port-defaults-branches-"));
+  try {
+    await mkdir(path.join(tmp, "crates", "kernel", "src"), { recursive: true });
+    await writeFile(
+      path.join(tmp, "crates", "kernel", "src", "ports.rs"),
+      [
+        `pub trait BrowserDriver: Send + Sync {`,
+        `    async fn status(&self) -> AppResult<Status>;`,
+        `    async fn allocate_page(&self, space_id: &str) -> AppResult<String> {`,
+        `        if self.status().await?.available {`,
+        `            return Ok("p1".into());`,
+        `        }`,
+        `        self.open_page(space_id).await`,
+        `    }`,
+        `    async fn page_label(&self, space_id: &str) -> AppResult<String> {`,
+        `        let st = self.status().await?;`,
+        `        if st.available {`,
+        `            self.open_page(space_id).await`,
+        `        } else {`,
+        `            Ok("p1".to_string())`,
+        `        }`,
+        `    }`,
+        `    async fn page_kind(&self) -> AppResult<String> {`,
+        `        match self.status().await? {`,
+        `            Status { available: true, .. } => self.kind().await,`,
+        `            _ => Ok(String::from("p1")),`,
+        `        }`,
+        `    }`,
+        `    async fn page_name(&self) -> AppResult<String> {`,
+        `        let _ = self;`,
+        `        Ok(format!("p1"))`,
+        `    }`,
+        `    async fn page_title(&self) -> AppResult<String> {`,
+        `        let _ = self;`,
+        `        Ok(("p1").into())`,
+        `    }`,
+        `    async fn page_ready(&self) -> AppResult<bool> {`,
+        `        let st = self.status().await?;`,
+        `        Ok(match st.available { true => self.probe().await?, false => { false } })`,
+        `    }`,
+        `    async fn version(&self) -> AppResult<String> {`,
+        `        let st = self.status().await?;`,
+        `        let v = st.version;`,
+        `        Ok(format!("ready {v}"))`,
+        `    }`,
+        `    async fn health(&self) -> AppResult<String> {`,
+        `        let st = self.status().await?;`,
+        `        if !st.available {`,
+        `            return Err(AppError::Browser(format!("unavailable: {}", st.detail)));`,
+        `        }`,
+        `        match st.mode {`,
+        `            Mode::Fast => Ok(format!("fast {}", st.version)),`,
+        `            other => Ok(format!("{other:?}")),`,
+        `        }`,
+        `    }`,
+        `}`,
+      ].join("\n"),
+    );
+    const result = await checkPortDefaults(tmp);
+    assert.deepEqual(
+      result.findings.map((f) => `${f.line} ${f.message.split(" ")[3]}`),
+      [
+        "3 BrowserDriver::allocate_page",
+        "9 BrowserDriver::page_label",
+        "17 BrowserDriver::page_kind",
+        "23 BrowserDriver::page_name",
+        "27 BrowserDriver::page_title",
+        "31 BrowserDriver::page_ready",
+      ],
+      "a literal returned from a nested return, an if/else or match tail, format!(\"literal\") or (\"literal\").into() is flagged; results derived from self in every return position are not",
+    );
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }
