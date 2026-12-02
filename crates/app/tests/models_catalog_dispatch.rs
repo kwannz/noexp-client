@@ -1,4 +1,5 @@
-//! GW-01: actual directory availability and metadata remain distinct from fixed product support.
+//! GW-01 / GW-MODELS: the product offers every chat model of the live NOEXP directory, and saved
+//! settings and conversations may name only a model from the last successful sync.
 use std::sync::{Arc, Mutex};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -11,18 +12,15 @@ mod support;
 #[path = "../../../tests/support/responses.rs"]
 mod responses;
 
-/// The real-shaped directory listing `ids`, with Terra's `display_name` set to `name` and any
-/// `extra` fields merged into Terra's entry.
-fn directory(ids: &[&str], name: &str, extra: serde_json::Value) -> String {
-    let mut body: serde_json::Value = serde_json::from_str(&responses::directory(ids)).expect("directory");
-    for entry in body["data"].as_array_mut().expect("entries") {
-        if entry["id"] == DEFAULT_MODEL_ID {
-            entry["display_name"] = name.into();
-            for (key, value) in extra.as_object().expect("extra fields") {
-                entry[key] = value.clone();
-            }
-        }
-    }
+/// The live NOEXP directory as observed on 2026-12-02: seven GPT-6 text models and three image models.
+const LIVE_TEXT: [&str; 7] = ["gpt-6-luna", "gpt-6.1-terra", "gpt-6-sol", "gpt-6.1-sol", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6-astra"];
+const LIVE_IMAGE: [&str; 3] = ["gpt-image-2", "gpt-image-2.6-flare", "gpt-image-2.6-sunburst"];
+
+/// The real-shaped live directory, with Luna's `display_name` set to `name`.
+fn live_directory(name: &str) -> String {
+    let ids: Vec<&str> = LIVE_TEXT.iter().chain(LIVE_IMAGE.iter()).copied().collect();
+    let mut body: serde_json::Value = serde_json::from_str(&responses::directory(&ids)).expect("directory");
+    body["data"][0]["display_name"] = name.into();
     body.to_string()
 }
 
@@ -81,66 +79,92 @@ async fn spawn_dynamic_models_gateway(
     (port, tx, task)
 }
 
+async fn run(ctx: &app::AppContext, command: Command) -> kernel::AppResult<serde_json::Value> {
+    let sink: Arc<dyn kernel::EventSink> = Arc::new(|_event: RunEvent| {});
+    ctx.dispatch(command, sink).await
+}
+
+fn save_default(ctx: &app::AppContext, model: &str) -> Command {
+    let mut config = ctx.get_config().expect("config");
+    config.default_model = model.into();
+    Command::SaveConfig { config }
+}
+
+fn create(model: Option<&str>) -> Command {
+    Command::CreateConversation { title: None, active_model: model.map(Into::into), skill_id: None, workspace_root: None }
+}
+
 #[test]
-fn model_directory_exposes_only_available_terra_and_its_current_metadata() {
+fn every_live_text_model_is_offered_and_only_synced_models_can_be_chosen() {
     tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime").block_on(async {
     let dir = tempfile::tempdir().expect("isolated application");
-    let script = Arc::new(Mutex::new(ModelsScript::OkJson(
-        directory(&["foreign-model", DEFAULT_MODEL_ID], "Terra first", serde_json::json!({})),
-    )));
+    let script = Arc::new(Mutex::new(ModelsScript::OkJson(live_directory("GPT-6 Luna"))));
     let (port, shutdown, server) = spawn_dynamic_models_gateway(Arc::clone(&script)).await;
     let ctx = app::AppContext::open_with_secret_mode(dir.path().join("unconfigured.db"), app::SecretBackendMode::File).expect("unconfigured application");
-    let sink: Arc<dyn kernel::EventSink> = Arc::new(|_event: RunEvent| {});
-    let unconfigured: Vec<ModelSpec> = serde_json::from_value(ctx.dispatch(Command::ListModels, sink.clone())
-        .await.expect("unconfigured list")).expect("model list");
+    let unconfigured: Vec<ModelSpec> = serde_json::from_value(run(&ctx, Command::ListModels).await
+        .expect("unconfigured list")).expect("model list");
     assert!(unconfigured.is_empty());
-    assert_eq!(ctx.dispatch(Command::SyncGatewayModels, sink.clone()).await
+    assert_eq!(run(&ctx, Command::SyncGatewayModels).await
         .expect_err("explicit synchronization requires a key").code(), "NET-010");
     drop(ctx);
     let ctx = support::context(dir.path(), ([127, 0, 0, 1], port).into(), "local-fixture-only");
 
+    // Before any sync only the default model is accepted, and the error says to sync.
+    for command in [save_default(&ctx, "gpt-6-luna"), create(Some("gpt-6-luna"))] {
+        let error = run(&ctx, command).await.expect_err("an unsynced directory cannot vouch for Luna");
+        assert_eq!(error.code(), "MDL-001");
+        assert!(error.to_string().contains("sync"), "{error}");
+    }
+    assert_eq!(ctx.get_config().expect("config").default_model, DEFAULT_MODEL_ID, "nothing was saved");
+    run(&ctx, create(Some(DEFAULT_MODEL_ID))).await.expect("the default model needs no sync");
+
     for command in [Command::ListModels, Command::SyncGatewayModels] {
-        let models: Vec<ModelSpec> = serde_json::from_value(ctx.dispatch(command, sink.clone())
-            .await.expect("actual directory response")).expect("models");
-        assert_eq!(models.len(), 1);
-        assert_eq!(models[0].id, DEFAULT_MODEL_ID);
-        assert_eq!(models[0].name, "Terra first");
-        // The real directory carries no window: Terra's is the figure NOEXP publishes.
-        assert_eq!(models[0].context_window, Some(1_050_000));
-        assert!(!models[0].is_estimated);
-        assert_eq!(models[0].input_price_per_1k, None);
-        assert_eq!(models[0].output_price_per_1k, None);
-        assert_eq!(models[0].billing_multiplier, None);
+        let models: Vec<ModelSpec> = serde_json::from_value(run(&ctx, command).await
+            .expect("actual directory response")).expect("models");
+        assert_eq!(models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), LIVE_TEXT, "no image model is offered");
+        assert_eq!(models[0].name, "GPT-6 Luna");
+        // The real directory carries no window: every GPT-6 model's is the figure NOEXP publishes.
+        assert!(models.iter().all(|m| m.context_window == Some(1_050_000) && !m.is_estimated));
     }
 
-    *script.lock().expect("script") = ModelsScript::OkJson(directory(&[DEFAULT_MODEL_ID], "Terra renamed",
-        serde_json::json!({"input_price_per_1k":0.003,"output_price_per_1k":0.009,"billing_multiplier":1.2})));
-    let updated: Vec<ModelSpec> = serde_json::from_value(ctx.dispatch(Command::ListModels, sink.clone())
-        .await.expect("updated metadata")).expect("models");
-    assert_eq!(updated[0].name, "Terra renamed");
-    assert_eq!(updated[0].context_window, Some(1_050_000));
-    assert_eq!(updated[0].input_price_per_1k, Some(0.003));
-    assert_eq!(updated[0].output_price_per_1k, Some(0.009));
-    assert_eq!(updated[0].billing_multiplier, Some(1.2));
+    let saved: kernel::GlobalConfig = serde_json::from_value(run(&ctx, save_default(&ctx, "gpt-6-luna")).await
+        .expect("a synced model can be the default")).expect("config");
+    assert_eq!(saved.default_model, "gpt-6-luna");
+    let inherited: kernel::Conversation = serde_json::from_value(run(&ctx, create(None)).await
+        .expect("conversation on the default")).expect("conversation");
+    assert_eq!(inherited.active_model, "gpt-6-luna");
+    let chosen: kernel::Conversation = serde_json::from_value(run(&ctx, create(Some("gpt-6.2-astra"))).await
+        .expect("conversation on Astra")).expect("conversation");
+    assert_eq!(chosen.active_model, "gpt-6.2-astra");
+    let switched: kernel::Conversation = serde_json::from_value(run(&ctx, Command::UpdateConversationModel {
+        conversation_id: chosen.id.clone(), model: "gpt-6-sol".into(),
+    }).await.expect("per-conversation model choice")).expect("conversation");
+    assert_eq!(switched.active_model, "gpt-6-sol");
 
-    *script.lock().expect("script") = ModelsScript::OkJson(responses::directory(&[DEFAULT_MODEL_ID]));
-    let plain: Vec<ModelSpec> = serde_json::from_value(ctx.dispatch(Command::SyncGatewayModels, sink.clone())
-        .await.expect("real-shaped directory")).expect("models");
-    assert_eq!(plain[0].context_window, Some(1_050_000));
-    assert!(!plain[0].is_estimated);
-    assert_eq!(plain[0].input_price_per_1k, None);
+    for refused in ["gpt-image-2", "gpt-9-unlisted"] {
+        let error = run(&ctx, Command::UpdateConversationModel { conversation_id: chosen.id.clone(), model: refused.into() })
+            .await.expect_err("only synced chat models");
+        assert_eq!(error.code(), "MDL-002", "{refused}");
+        assert_eq!(run(&ctx, save_default(&ctx, refused)).await.expect_err("not offered").code(), "MDL-002");
+    }
 
+    // A failed sync reaches the caller and leaves the last successful directory in force.
     for (response, code) in [
-        (ModelsScript::OkJson(responses::directory(&["foreign-model"])), "NET-011"),
+        (ModelsScript::OkJson(responses::directory(&LIVE_IMAGE)), "NET-011"),
         (ModelsScript::Status(500, "gateway unavailable".into()), "NET-012"),
     ] {
         *script.lock().expect("script") = response;
         for command in [Command::ListModels, Command::SyncGatewayModels] {
-            assert_eq!(ctx.dispatch(command, sink.clone()).await.expect_err("no stale Terra fallback").code(), code);
+            assert_eq!(run(&ctx, command).await.expect_err("no stale list served").code(), code);
         }
     }
+    run(&ctx, create(Some("gpt-6-luna"))).await.expect("last synced directory still applies");
+
+    *script.lock().expect("script") = ModelsScript::OkJson(responses::directory(&[DEFAULT_MODEL_ID]));
+    run(&ctx, Command::SyncGatewayModels).await.expect("narrower directory");
+    assert_eq!(run(&ctx, create(Some("gpt-6-luna"))).await.expect_err("Luna left the directory").code(), "MDL-002");
     shutdown.send(()).expect("stop directory listener");
     server.await.expect("directory listener stopped");
-    assert!(ctx.dispatch(Command::ListModels, sink).await.is_err(), "unreachable directory must be explicit");
+    assert!(run(&ctx, Command::ListModels).await.is_err(), "unreachable directory must be explicit");
     });
 }

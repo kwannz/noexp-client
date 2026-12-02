@@ -33,15 +33,13 @@ import type {
 import type { ResolvedTheme } from "@/core/theme";
 import {
   LOCALE_OPTIONS,
-  translateModelTag,
   translateSshStatus,
   useI18n,
 } from "@/core/i18n";
-import { NOEXP_MODEL_ID, NOEXP_GATEWAY_URL, type ModelCatalogStatus } from "@/core/models";
+import { NOEXP_GATEWAY_URL, type ModelCatalogStatus } from "@/core/models";
 import {
   cn,
   formatContextWindow,
-  formatMultiplier,
   formatShortcut,
   formatTokens,
 } from "@/ui/utils";
@@ -63,6 +61,9 @@ interface TopNavProps {
   sidebarOpen: boolean;
   sidebarSide?: "left" | "right";
   onToggleSidebar: () => void;
+  /** The model the open chat uses (or the default model with no chat open). */
+  activeModelId: string | null;
+  /** That model's entry in the last synced directory, or null when the list does not vouch for it. */
   activeModel: ModelSpec | null;
   modelCatalogStatus?: ModelCatalogStatus;
   modelPaletteOpen: boolean;
@@ -114,6 +115,7 @@ export function TopNav({
   sidebarOpen,
   sidebarSide = "left",
   onToggleSidebar,
+  activeModelId,
   activeModel,
   modelCatalogStatus = "idle",
   modelPaletteOpen,
@@ -295,6 +297,7 @@ export function TopNav({
         <button
           type="button"
           onClick={onToggleModelPalette}
+          title={activeModel ? t("models.listedByNoexp") : t("models.unverified")}
           className={cn(
             "group flex items-center gap-1.5 h-8 px-2 sm:px-2.5 rounded-[6px] bg-surface hover:bg-elevated border transition-[background-color,border-color,color,opacity,transform] duration-fast ease-spring active:scale-[0.98] min-w-0 max-w-full",
             modelPaletteOpen
@@ -312,28 +315,9 @@ export function TopNav({
                   : "bg-ink-muted",
             )}
           />
-          <span className="text-[12.5px] sm:text-[13px] font-medium text-ink-primary truncate max-w-[112px] sm:max-w-[136px] 2xl:max-w-[175px]">
-            {NOEXP_MODEL_ID}
+          <span data-testid="topnav-model-name" className="text-[12.5px] sm:text-[13px] font-medium text-ink-primary truncate max-w-[112px] sm:max-w-[136px] 2xl:max-w-[175px]">
+            {activeModel?.name ?? activeModelId ?? ""}
           </span>
-
-          {activeModel && (
-            <>
-              <span className="hidden 2xl:inline-flex items-center gap-1">
-                {activeModel.tags.slice(0, 2).map((tag) => (
-                  <Badge
-                    key={tag}
-                    variant="neutral"
-                    className="text-[10px] py-0.5 whitespace-nowrap"
-                  >
-                    {translateModelTag(tag, t)}
-                  </Badge>
-                ))}
-              </span>
-              {activeModel.billingMultiplier !== null && <Tooltip label={t("nav.multiplierTooltip", { mult: activeModel.billingMultiplier.toFixed(1) })}>
-                <span className="hidden lg:inline font-mono text-[11px] text-ink-secondary">{formatMultiplier(activeModel.billingMultiplier)}</span>
-              </Tooltip>}
-            </>
-          )}
 
           <span className="hidden xl:inline-flex shrink-0 whitespace-nowrap items-center gap-0.5 ml-0.5 px-1.5 py-0.5 rounded-[4px] bg-subtle border border-hairline font-mono text-[10px] text-ink-muted">
             {formatShortcut("⌘K", "Ctrl+K")}

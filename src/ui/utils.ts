@@ -3,7 +3,6 @@ import { twMerge } from "tailwind-merge";
 
 export {
   formatContextWindow,
-  formatMultiplier,
   formatTokens,
   formatUsd,
 } from "@/ui/format";

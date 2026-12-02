@@ -133,7 +133,7 @@ export const en = {
   "chat.connected": "Connected",
   "chat.connectGatewayCta": "Connect Gateway to stream live",
   "chat.heroTitle": "What are we creating today?",
-  "chat.heroDescBeforeStudio": "Use gpt-6.1-terra through NOEXP. Preview WebGL and React apps in ",
+  "chat.heroDescBeforeStudio": "Use NOEXP's GPT-6 models. Preview WebGL and React apps in ",
   "chat.heroDescBetween": ", or type ",
   "chat.heroDescAfterAt": " to attach skills and browser sessions.",
   "chat.configureGatewayTitle": "Connect to NOEXP",
@@ -357,16 +357,9 @@ export const en = {
 
   // Model Command Palette
   "models.sync": "Sync",
-  "models.tag.Reasoning": "Reasoning",
-  "models.tag.Vision": "Vision",
-  "models.tag.Fast": "Fast",
-  "models.tag.Tools": "Tools",
-  "models.tag.Code": "Code",
-  "models.tag.Custom": "Custom",
-  "models.tag.Gateway": "Gateway",
   "models.ctxWindow": "{size} ctx",
   "models.unconfiguredTitle": "Gateway not configured",
-  "models.unconfiguredDesc": "Add your NOEXP API key in Settings to verify gpt-6.1-terra.",
+  "models.unconfiguredDesc": "Add your NOEXP API key in Settings to load the models your account offers.",
   "models.unavailableTitle": "Unable to fetch model list",
 
   // Token Budget Drawer
@@ -463,7 +456,6 @@ export const en = {
   // Stage 3: Diagnostics, 7.1 Errors, Unsaved Settings, Units & Estimated Badges
   "nav.diagnosticsTooltip": "Diagnostics (Trace · Monitor · Feedback)",
   "nav.toggleDiagnosticsAria": "Open diagnostics drawer",
-  "nav.multiplierTooltip": "Billing multiplier ({mult}× base gateway rate)",
   "nav.estimatedModel": "Estimated specs",
 
   "settings.unsavedTitle": "Discard unsaved changes?",

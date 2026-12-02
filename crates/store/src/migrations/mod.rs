@@ -33,6 +33,7 @@ mod v026_run_trace_order;
 mod v027_chat_drafts;
 mod v028_schedule_model;
 mod v029_fanout_reported_usage;
+mod v030_model_directory;
 
 pub struct Migration {
     pub version: u32,
@@ -154,9 +155,10 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration { version: 27, name: "chat_drafts", apply: v027_chat_drafts::apply },
     Migration { version: 28, name: "schedule_model", apply: v028_schedule_model::apply },
     Migration { version: 29, name: "fanout_reported_usage", apply: v029_fanout_reported_usage::apply },
+    Migration { version: 30, name: "model_directory", apply: v030_model_directory::apply },
 ];
 
-pub const LATEST_SCHEMA_VERSION: u32 = 29;
+pub const LATEST_SCHEMA_VERSION: u32 = 30;
 
 /// Ensures `schema_migrations` exists and applies all pending migrations in ascending
 /// version order inside individual transactions. Returns the final schema version.
@@ -276,7 +278,7 @@ mod tests {
         assert!(store.get_config().unwrap().gateway_migration_notice);
         let mut unsupported = job.clone();
         unsupported.model = Some("earlier-model".into());
-        assert_eq!(store.save_schedule_job(&unsupported).unwrap_err().code(), "APP-400");
+        assert_eq!(store.save_schedule_job(&unsupported).unwrap_err().code(), "MDL-001");
         assert_eq!(store.get_schedule_job("old").unwrap().model.as_deref(), Some(kernel::DEFAULT_MODEL_ID));
     }
 

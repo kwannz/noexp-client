@@ -16,6 +16,10 @@ impl Store for SqliteStore {
         SqliteStore::get_config_without_secret(self)
     }
 
+    fn require_offered_model(&self, model_id: &str) -> AppResult<()> {
+        SqliteStore::require_offered_model(self, model_id)
+    }
+
     fn get_skill(&self, preset_id: &str) -> AppResult<Option<Skill>> {
         SqliteStore::get_skill(self, preset_id)
     }

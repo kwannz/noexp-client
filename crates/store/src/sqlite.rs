@@ -383,7 +383,7 @@ impl SqliteStore {
             return Err(AppError::InvalidInput("Only the NOEXP model gateway is supported".into()));
         }
         for model in [Some(config.default_model.as_str()),config.auxiliary_model.as_deref(),config.commit_model.as_deref()].into_iter().flatten() {
-            if model.trim()!=kernel::DEFAULT_MODEL_ID { return Err(AppError::InvalidInput("Only gpt-6.1-terra is supported".into())); }
+            self.require_offered_model(model)?;
         }
         if !config.balance_usd.is_finite() || config.balance_usd < 0.0 {
             return Err(AppError::InvalidInput(

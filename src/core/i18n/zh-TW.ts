@@ -134,7 +134,7 @@ export const zhTW: Dictionary = {
   "chat.connected": "已連線",
   "chat.connectGatewayCta": "連線閘道以啟動即時串流",
   "chat.heroTitle": "今天想一起打造什麼？",
-  "chat.heroDescBeforeStudio": "透過 NOEXP 使用 gpt-6.1-terra，可直接在",
+  "chat.heroDescBeforeStudio": "透過 NOEXP 使用 GPT-6 模型，可直接在",
   "chat.heroDescBetween": "中即時渲染 3D WebGL 與 React 應用，或輸入 ",
   "chat.heroDescAfterAt": " 掛載技能與瀏覽器空間。",
   "chat.configureGatewayTitle": "連線至 NOEXP",
@@ -358,16 +358,9 @@ export const zhTW: Dictionary = {
 
   // Model Command Palette
   "models.sync": "同步",
-  "models.tag.Reasoning": "推理",
-  "models.tag.Vision": "視覺",
-  "models.tag.Fast": "快速",
-  "models.tag.Tools": "工具",
-  "models.tag.Code": "程式碼",
-  "models.tag.Custom": "自訂",
-  "models.tag.Gateway": "閘道",
   "models.ctxWindow": "{size} 上下文",
   "models.unconfiguredTitle": "尚未設定閘道",
-  "models.unconfiguredDesc": "請在設定中輸入 NOEXP API 金鑰以驗證 gpt-6.1-terra。",
+  "models.unconfiguredDesc": "請在設定中輸入 NOEXP API 金鑰，以載入你的帳戶可用的模型。",
   "models.unavailableTitle": "無法取得模型清單",
 
   // Token Budget Drawer
@@ -464,7 +457,6 @@ export const zhTW: Dictionary = {
   // Stage 3: Diagnostics, 7.1 Errors, Unsaved Settings, Units & Estimated Badges
   "nav.diagnosticsTooltip": "診斷（軌跡 · 監控 · 回饋）",
   "nav.toggleDiagnosticsAria": "開啟診斷面板",
-  "nav.multiplierTooltip": "計費倍率（基礎閘道費率的 {mult} 倍）",
   "nav.estimatedModel": "估算規格",
 
   "settings.unsavedTitle": "捨棄未儲存的變更？",

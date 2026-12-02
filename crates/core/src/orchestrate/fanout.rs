@@ -259,10 +259,8 @@ impl FanoutController {
                 targets.len()
             )));
         }
-        if targets.iter().any(|target| target.trim() != kernel::DEFAULT_MODEL_ID) {
-            return Err(AppError::InvalidInput(format!(
-                "All fanout agents require model {}.", kernel::DEFAULT_MODEL_ID
-            )));
+        for target in targets {
+            runner.store.require_offered_model(target)?;
         }
 
         let conv = runner.store.get_conversation(conversation_id)?;
@@ -325,8 +323,8 @@ impl FanoutController {
             }
 
             let mut allocated: Vec<FanoutBranchSummary> = Vec::with_capacity(targets.len());
-            for idx in 0..targets.len() {
-                let model_id = kernel::DEFAULT_MODEL_ID;
+            for (idx, target) in targets.iter().enumerate() {
+                let model_id = target.trim();
                 let branch_name = format!("noexp/fanout/{sid}/agent-{}", idx + 1);
                 match host
                     .create_worktree_in(

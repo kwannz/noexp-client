@@ -105,7 +105,7 @@ impl RunEngine {
             .filter(|m| !m.is_empty())
             .map(ToString::to_string)
             .unwrap_or_else(|| conv.active_model.clone());
-        if resolved_model != kernel::DEFAULT_MODEL_ID { return Err(AppError::InvalidInput("Only gpt-6.1-terra is supported".into())); }
+        self.store.require_offered_model(&resolved_model)?;
 
         let resolved_skill = req.skill_id.clone().or_else(|| conv.skill_id.clone());
 
@@ -236,11 +236,7 @@ impl RunEngine {
         req: &RetryMessageRequest,
     ) -> AppResult<(RunStartedResponse, PreparedRun)> {
         let model_clean = req.model.trim();
-        if model_clean != kernel::DEFAULT_MODEL_ID {
-            return Err(AppError::InvalidInput(
-                "The retry model must be gpt-6.1-terra".to_string(),
-            ));
-        }
+        self.store.require_offered_model(model_clean)?;
 
         let conv = self.store.get_conversation(&req.conversation_id)?;
         let target = self.store.get_message_node(&req.target_assistant_id)?;

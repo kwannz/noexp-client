@@ -62,10 +62,8 @@ impl SqliteStore {
             ));
         }
         let model = job.model.as_deref().map(str::trim);
-        if model.is_some_and(|selected| selected != kernel::DEFAULT_MODEL_ID) {
-            return Err(AppError::InvalidInput(format!(
-                "Scheduled jobs support only {}", kernel::DEFAULT_MODEL_ID
-            )));
+        if let Some(selected) = model {
+            self.require_offered_model(selected)?;
         }
         if job.timeout_secs == Some(0) {
             return Err(AppError::InvalidInput(

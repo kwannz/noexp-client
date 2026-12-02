@@ -41,6 +41,9 @@ export interface AppDrawersProps {
   onOpenPluginsDrawer: () => void;
 
   catalogModels: ModelSpec[];
+  activeModelId: string | null;
+  canChooseModel: boolean;
+  onSelectModel: (modelId: string) => void;
   modelCatalogStatus: ModelCatalogStatus;
   modelCatalogError: string | null;
   onOpenSettings: () => void;
@@ -121,7 +124,10 @@ export function AppDrawers(props: AppDrawersProps) {
       <ModelCommandPalette
         open={modelPaletteOpen}
         onClose={() => setModelPaletteOpen(false)}
-        model={props.catalogModels[0] ?? null}
+        models={props.catalogModels}
+        activeModelId={props.activeModelId}
+        canChoose={props.canChooseModel}
+        onSelect={props.onSelectModel}
         catalogStatus={props.modelCatalogStatus}
         catalogError={props.modelCatalogError}
         onOpenSettings={props.onOpenSettings}

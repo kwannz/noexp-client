@@ -192,7 +192,7 @@ pub(crate) async fn stream(
         Instant::now() + crate::sse::effective_first_byte_timeout(client.first_byte_timeout)
             .saturating_sub(req.directory_wait);
     let idle = client.chunk_idle_timeout;
-    match wait(client.model_spec(req.config, false), cancel, deadline.into()).await {
+    match wait(client.model_spec(req.config, req.model, false), cancel, deadline.into()).await {
         Wait::Ready(Ok(_)) => {}
         Wait::Ready(Err(error)) => return Err(StreamAttemptError {
             error, retryable: false, upstream_response_class: None, retry_after: None,

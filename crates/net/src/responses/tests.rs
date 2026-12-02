@@ -27,6 +27,7 @@ fn request<'a>(
         on_accepted: None,
         on_notice: None,
         config,
+        model: TERRA,
         instructions: "",
         reasoning_effort: ReasoningEffort::High,
         input: messages.into(),
@@ -415,65 +416,63 @@ async fn preserves_the_five_wire_efforts_and_omits_default() {
     shutdown.send(()).expect("stop gateway");
 }
 
+/// The live NOEXP directory as observed on 2026-12-02: seven GPT-6 text models and three image models.
+const LIVE_TEXT: [&str; 7] = ["gpt-6-luna", "gpt-6.1-terra", "gpt-6-sol", "gpt-6.1-sol", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6-astra"];
+const LIVE_IMAGE: [&str; 3] = ["gpt-image-2", "gpt-image-2.6-flare", "gpt-image-2.6-sunburst"];
+
 #[tokio::test]
-async fn model_directory_filters_terra_and_preserves_unknown_and_zero_metadata() {
+async fn model_directory_offers_every_text_model_and_no_image_model() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let n = Arc::new(AtomicUsize::new(0));
+    let bodies = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&bodies);
     let (port, shutdown) = spawn_mock_http_server(false, move |req, mut socket| {
-        let n=Arc::clone(&n);
+        let n = Arc::clone(&n);
+        let seen = Arc::clone(&seen);
         async move {
-            assert_eq!((req.method.as_str(),req.path.as_str()),("GET","/v1/models"));
-            let body=match n.fetch_add(1,Ordering::SeqCst) {
-                0=>{
-                    // The real directory entry, plus a price field this test keeps to cover price parsing.
-                    let mut directory: Value = serde_json::from_str(&gateway::directory(&["legacy", TERRA])).expect("directory");
-                    directory["data"][1]["input_price_per_1k"] = json!(0);
-                    directory["data"][1]["owned_by"] = json!("gateway-verified");
+            if req.method == "POST" {
+                seen.lock().expect("bodies").push(serde_json::from_str::<Value>(&req.body).expect("JSON"));
+                let done = json!({"type":"response.completed","response":{"id":"r","status":"completed","output":[]}});
+                write_response(&mut socket, "200 OK", "text/event-stream", &format!("data: {done}\n\n")).await;
+                return;
+            }
+            assert_eq!((req.method.as_str(), req.path.as_str()), ("GET", "/v1/models"));
+            let body = match n.fetch_add(1, Ordering::SeqCst) {
+                0 => {
+                    let ids: Vec<&str> = LIVE_TEXT.iter().chain(LIVE_IMAGE.iter()).copied().collect();
+                    let mut directory: Value = serde_json::from_str(&gateway::directory(&ids)).expect("directory");
+                    directory["data"][0]["display_name"] = json!("GPT-6 Luna");
                     directory.to_string()
                 }
-                1=>gateway::directory(&[TERRA]),
-                _=>gateway::directory(&["legacy"]),
+                _ => gateway::directory(&LIVE_IMAGE),
             };
-            write_response(&mut socket,"200 OK","application/json",&body).await;
+            write_response(&mut socket, "200 OK", "application/json", &body).await;
         }
     }).await;
     let client = HttpModelClient::for_loopback(([127, 0, 0, 1], port).into()).expect("loopback");
-    let config = GlobalConfig::default();
-    let initial = client
-        .sync_gateway_models(&config)
-        .await
-        .expect("directory");
-    assert_eq!(initial.len(), 1);
-    assert_eq!(initial[0].id, TERRA);
-    assert_eq!(
-        (
-            initial[0].context_window,
-            initial[0].input_price_per_1k,
-            initial[0].output_price_per_1k
-        ),
-        (Some(1_050_000), Some(0.0), None)
-    );
-    let changed = client
-        .sync_gateway_models(&config)
-        .await
-        .expect("refreshed directory");
-    assert_eq!(
-        (changed[0].context_window, changed[0].billing_multiplier, changed[0].is_estimated),
-        (Some(1_050_000), None, false)
-    );
-    assert_eq!(
-        client
-            .model_spec(&config, false).await
-            .expect("refreshed cache")
-            .context_window,
-        Some(1_050_000)
-    );
-    let absent = client
-        .sync_gateway_models(&config)
-        .await
-        .expect_err("missing Terra must reach caller");
-    assert_eq!(absent.code(), "NET-011");
-    let retried = client.model_spec(&config, false).await.expect_err("a failed refresh invalidates the previous row");
+    let config = GlobalConfig { gateway_transport: kernel::GatewayTransport::Http, ..GlobalConfig::default() };
+    let models = client.sync_gateway_models(&config).await.expect("directory");
+    assert_eq!(models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), LIVE_TEXT);
+    assert_eq!(models[0].name, "GPT-6 Luna");
+    assert_eq!(models[1].name, TERRA, "a model without its own display name keeps its id");
+    for model in &models {
+        assert_eq!((model.context_window, model.is_estimated), (Some(1_050_000), false), "{}", model.id);
+        assert_eq!(model.supported_efforts, ReasoningEffort::ALL, "{}", model.id);
+    }
+    let luna = client.model_spec(&config, "gpt-6-luna", false).await.expect("cached luna");
+    assert_eq!(luna.name, "GPT-6 Luna");
+    let image = client.model_spec(&config, "gpt-image-2", false).await.expect_err("image models are not chat models");
+    assert_eq!(image.code(), "NET-011");
+
+    // The Responses request names the conversation's model, not a fixed one.
+    let (_keep, mut cancel) = watch::channel(false);
+    let req = ModelStreamRequest { model: "gpt-6.2-astra", ..request(&config, &[], &[]) };
+    client.stream_turn(req, &mut cancel, &|_, _| {}).await.expect("astra generation");
+    assert_eq!(bodies.lock().expect("bodies")[0]["model"], "gpt-6.2-astra");
+
+    let only_images = client.sync_gateway_models(&config).await.expect_err("a directory with no chat model");
+    assert_eq!(only_images.code(), "NET-011");
+    let retried = client.model_spec(&config, TERRA, false).await.expect_err("a failed refresh invalidates the cached list");
     assert_eq!(retried.code(), "NET-011");
     shutdown.send(()).expect("stop gateway");
 }

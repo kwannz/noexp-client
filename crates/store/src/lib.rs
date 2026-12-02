@@ -9,6 +9,7 @@ pub mod memory;
 mod message_queue;
 mod message_tree;
 mod messages;
+mod model_directory;
 pub mod migrations;
 mod palaces_permissions;
 mod plugins_rules_roles;

@@ -1,10 +1,11 @@
-// M1 · Live NOEXP directory visibility, metadata refresh, and unavailable states.
+// M1 · Live NOEXP directory: every text model offered, image models not, only synced models
+// selectable, metadata refresh, and unavailable states (GW-MODELS).
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { connect, pointAtGateway } from "../lib/client.mjs";
-import { BENCH_MODEL, PUBLISHED_TERRA_CONTEXT_WINDOW, createGateway, directoryEntry } from "../lib/gateway.mjs";
+import { LIVE_IMAGE_MODELS, LIVE_TEXT_MODELS, PUBLISHED_GPT6_CONTEXT_WINDOW, createGateway, directoryEntry } from "../lib/gateway.mjs";
 import { Scorecard } from "../lib/scorecard.mjs";
 import { killAllServers, startServer } from "../lib/server.mjs";
 import { serverBinary } from "../../scripts/lib/server-binary.mjs";
@@ -12,8 +13,8 @@ import { serverBinary } from "../../scripts/lib/server-binary.mjs";
 export async function runModelsCatalog(ctx) {
   const { card, raw } = ctx;
   const out = (raw.M = {});
-  const title = "Terra metadata follows the live NOEXP directory";
-  const threshold = "one supported model, live metadata, explicit errors on unavailable catalog";
+  const title = "Every live NOEXP text model is offered and only synced models can be chosen";
+  const threshold = "7 text models, 0 image models, live names, unsynced/unlisted choices refused, explicit errors on unavailable catalog";
   let gateway, server, client;
   try {
     const dataDir = path.join(ctx.tmpRoot, "data-M");
@@ -29,18 +30,38 @@ export async function runModelsCatalog(ctx) {
     const unconfigured = unconfiguredList.status === 200 && unconfiguredList.json?.length === 0 && unconfiguredSync.status >= 400;
 
     await pointAtGateway(client, gateway.baseUrl);
-    // The real directory names each model but carries no window or prices: the name follows the
-    // live directory, the window is the published NOEXP figure, and prices stay unknown.
-    const metadata = (responses, name) => responses.every(({ status, json }) =>
-      status === 200 && json?.length === 1 && json[0].id === BENCH_MODEL && json[0].name === name &&
-      json[0].contextWindow === PUBLISHED_TERRA_CONTEXT_WINDOW && json[0].isEstimated === false &&
-      json[0].inputPricePer1k === null);
-    directory = { object: "list", data: [directoryEntry("unrelated-directory-entry"), directoryEntry(BENCH_MODEL, "Terra first")] };
-    const initial = metadata(await query(), "Terra first");
-    directory = { object: "list", data: [directoryEntry(BENCH_MODEL, "Terra renamed")] };
-    const refreshed = metadata(await query(), "Terra renamed");
+    const chooseDefault = async (model) => client.commandRaw("save_config", {
+      config: { ...(await client.command("get_config")), defaultModel: model },
+    });
+    const createOn = (activeModel) => client.commandRaw("create_conversation", { title: "M1", activeModel });
+    const refusedBeforeSync = [await chooseDefault("gpt-6-luna"), await createOn("gpt-6-luna")]
+      .every(({ status, text }) => status === 400 && text.includes("MDL-001"));
 
-    directory = { object: "list", data: [directoryEntry("unrelated-directory-entry")] };
+    // The real directory names each model but carries no window or prices: the name follows the
+    // live directory, the window is the published NOEXP figure, and no price is reported.
+    const metadata = (responses, lunaName) => responses.every(({ status, json }) =>
+      status === 200 && JSON.stringify(json?.map((m) => m.id)) === JSON.stringify(LIVE_TEXT_MODELS) &&
+      json[0].name === lunaName && json.every((m) => m.contextWindow === PUBLISHED_GPT6_CONTEXT_WINDOW &&
+        m.isEstimated === false && !("inputPricePer1k" in m)));
+    const live = (lunaName) => ({ object: "list", data: [
+      ...LIVE_TEXT_MODELS.map((id) => directoryEntry(id, id === "gpt-6-luna" ? lunaName : id)),
+      ...LIVE_IMAGE_MODELS.map((id) => directoryEntry(id)),
+    ] });
+    directory = live("Luna first");
+    const initial = metadata(await query(), "Luna first");
+    directory = live("Luna renamed");
+    const refreshed = metadata(await query(), "Luna renamed");
+
+    const savedLuna = await chooseDefault("gpt-6-luna");
+    const lunaDefault = savedLuna.status === 200 && savedLuna.json?.defaultModel === "gpt-6-luna";
+    const inherited = await createOn(null);
+    const conversationOnDefault = inherited.status === 200 && inherited.json?.activeModel === "gpt-6-luna";
+    const switched = await client.commandRaw("update_conversation_model", { conversationId: inherited.json?.id, model: "gpt-6.2-astra" });
+    const perConversation = switched.status === 200 && switched.json?.activeModel === "gpt-6.2-astra";
+    const imageRefused = [await chooseDefault("gpt-image-2"), await createOn("gpt-image-2")]
+      .every(({ status, text }) => status === 400 && text.includes("MDL-002"));
+
+    directory = { object: "list", data: LIVE_IMAGE_MODELS.map((id) => directoryEntry(id)) };
     const missing = (await query()).every(({ status, text }) => status >= 400 && text.includes("NET-011"));
     gateway.on("__models__", { status: 500, rawBody: "Directory unavailable" });
     const upstreamError = (await query()).every(({ status, text }) => status >= 400 && text.includes("500"));
@@ -48,7 +69,8 @@ export async function runModelsCatalog(ctx) {
     gateway = null;
     const disconnected = (await query()).every(({ status }) => status >= 400);
 
-    out.M1 = { unconfigured, initial, refreshed, missing, upstreamError, disconnected };
+    out.M1 = { unconfigured, refusedBeforeSync, initial, refreshed, lunaDefault, conversationOnDefault, perConversation,
+      imageRefused, missing, upstreamError, disconnected };
     card.check("M1", title, "scored", threshold, Object.values(out.M1).every(Boolean), JSON.stringify(out.M1));
   } catch (error) {
     out.error = String(error?.message ?? error);

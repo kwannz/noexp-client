@@ -134,7 +134,7 @@ export const zhCN: Dictionary = {
   "chat.connected": "已连接",
   "chat.connectGatewayCta": "连接网关以开启实时对话",
   "chat.heroTitle": "今天想一起创造什么？",
-  "chat.heroDescBeforeStudio": "通过 NOEXP 使用 gpt-6.1-terra，可直接在",
+  "chat.heroDescBeforeStudio": "通过 NOEXP 使用 GPT-6 模型，可直接在",
   "chat.heroDescBetween": "中渲染 3D WebGL 与 React 应用，或输入 ",
   "chat.heroDescAfterAt": " 挂载技能与浏览器空间。",
   "chat.configureGatewayTitle": "连接 NOEXP",
@@ -358,16 +358,9 @@ export const zhCN: Dictionary = {
 
   // Model Command Palette
   "models.sync": "同步",
-  "models.tag.Reasoning": "推理",
-  "models.tag.Vision": "视觉",
-  "models.tag.Fast": "快速",
-  "models.tag.Tools": "工具",
-  "models.tag.Code": "代码",
-  "models.tag.Custom": "自定义",
-  "models.tag.Gateway": "网关",
   "models.ctxWindow": "{size} 上下文",
   "models.unconfiguredTitle": "未配置网关",
-  "models.unconfiguredDesc": "请在设置中填写 NOEXP API 密钥以验证 gpt-6.1-terra。",
+  "models.unconfiguredDesc": "请在设置中填写 NOEXP API 密钥，以载入你的账户可用的模型。",
   "models.unavailableTitle": "无法获取模型列表",
 
   // Token Budget Drawer
@@ -464,7 +457,6 @@ export const zhCN: Dictionary = {
   // Stage 3: Diagnostics, 7.1 Errors, Unsaved Settings, Units & Estimated Badges
   "nav.diagnosticsTooltip": "诊断（轨迹 · 监控 · 反馈）",
   "nav.toggleDiagnosticsAria": "打开诊断面板",
-  "nav.multiplierTooltip": "计费倍率（基础网关费率的 {mult} 倍）",
   "nav.estimatedModel": "估算规格",
 
   "settings.unsavedTitle": "放弃未保存的修改？",

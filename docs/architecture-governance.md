@@ -115,6 +115,11 @@ SIDE-01 的旧分叉入口复制祖先链和整份滚动摘要后跳转主聊天
 
 2026-12-02 维护者决定：“架构治理可以模块化，还是需要控制在 1500 上限”。`crates/kernel/src/*.rs` 总行数上限 1,500 不放宽。允许的手段是把只有一个拥有者、且不被 `RunEvent` 或公共端口特征引用的类型迁回拥有它的 crate，并在新位置继续导出 ts-rs 绑定，前端契约不变；删除无生产调用的公共项；合并真正重复的定义。禁止压行、挪入子目录充数或复制定义。执行项为 GOV-035、GOV-037、GOV-040。`Command` 是桌面与 HTTP 两个壳到 `app` 的 IPC 契约，core、net、store、drivers 均不使用，故由 `app` 拥有（GOV-040）；最初本条把 `Command` 列为必须留在 kernel，属执行者自设的限制而非维护者决定，已更正。
 
+<a id="adr-012"></a>
+### ADR-012 可选模型取自实时 NOEXP 目录
+
+2026-12-02 用户决定：“Yes, all 7 models”。本决定取代集成线程中“`gpt-6.1-terra` 为唯一模型”的锁定。可选模型是最近一次成功同步的 `GET /v1/models` 中的对话模型。目录没有能力字段（每项 `type` 都是 `model`），故 `net::catalog::is_chat_model` 按 id 排除 `gpt-image*` 图像模型（它们走产品未实现的 `/v1/images/*`），其余条目即为对话模型；产品代码中没有静态模型列表。同步成功后由 `AppContext::sync_model_directory` 把对话模型写入 SQLite `model_directory` 表（迁移 v030）；`store::model_directory::require_offered` 是唯一校验，保存设置、新建或修改会话模型、定时任务、重试与 Prompt Fanout 都经它。从未同步时只接受 `kernel::DEFAULT_MODEL_ID`（`MDL-001`，提示去设置测试连接或同步模型）；已同步但不在目录中报 `MDL-002`；两者都不保存。同步失败保留上一次成功的目录。上下文窗口与推理档位（low/medium/high/xhigh/max）按 https://ai.noexp.net/docs/ 对 GPT-6 文本模型统一公布，规则并列于 `kernel::published_context_window` 与 `kernel::published_reasoning_efforts`。Responses 请求的 `model` 为会话自己的模型；辅助生成任务仍固定默认模型（术语表第 31 条）。目录不提供价格，界面显示“未提供价格”。NOEXP 唯一网关限制不变。
+
 ## 优化任务池
 
 | 编号 | 证据与问题 | 完整迁移范围及验证要求 | 状态 |
@@ -161,6 +166,7 @@ SIDE-01 的旧分叉入口复制祖先链和整份滚动摘要后跳转主聊天
 | GOV-041 | net `qdrant.rs` 测试中的 `FakeQdrantState`/`spawn_fake_qdrant` 违反禁用 `Fake*` 命名；它是 127.0.0.1 上说 Qdrant REST 协议的本地对端，仅在 `#[cfg(test)]` 中编译 | 改名 `QdrantPeerState`/`spawn_qdrant_peer`/`handle_qdrant_peer_request`，测试名改为 `qdrant_peer_end_to_end_*`，注释说明其为允许的协议对端；`QdrantMemoryStore` 经真实套接字访问，产品代码不变 | 已实现；改名前后同一测试均通过 |
 | GOV-038 | `WorkspaceHost` 端口 13 个默认实现假装成功、返回固定失败或忽略参数（如 `remove_worktree` 回 Ok、`exec_terminal_with_policy` 丢弃沙箱策略）；两个测试替身 `StubAppWorkspaceHost`、`SlowWorkspaceHost` | 全部改为必选方法，唯一实现 drivers `LocalWorkspaceHost` 本就全部实现；测试改用真实 `LocalWorkspaceHost` 与临时 git 仓库，超时测试用零预算触发真实 `inspect_workspace` 的超时分支 | 已实现；kernel 行数不变（单行签名变短） |
 | GOV-023 | 32 个错误码一码多义（31 个跨文件；NET-011 在同一文件内同时表示目录 HTTP 失败与 Terra 缺失；APP-010/011 同时用于命令表与日志目录） | 被前端、文档、测试或 bench 引用的含义保留原码，另一含义换新码（NET-012、APP-014/015/051、PRM-028/030–035、RUN-017/020/021/028/066/073–079 等）；check.mjs 规则 13 要求生产 Rust 中每个错误码只属一个文件，同义共用码与待拆分码各列一张表 | 已实现；drivers 内 9 个待拆分码（BRW-001、GIT-004/014/015/016、SSH-001/021/023/024）已由 GOV-029 拆分（BRW-002、GIT-024..027、SSH-005、SSH-028..031；BRW-001、GIT-015 同义转入共享清单），待拆分清单清空；同一文件内的一码多义规则 13 不覆盖 |
+| GW-MODELS | 产品只允许 `gpt-6.1-terra`（store 的保存设置、会话创建与改模型、定时任务，core 的发送、重试与扇出各自硬编码），而实时目录列出 7 个文本模型与 3 个图像模型；目录解析还保留实际从不下发的价格、倍率与标签字段 | ADR-012：对话模型规则在 `net::catalog`；可选集合为最近一次同步并持久化于 `model_directory`，唯一校验 `require_offered`；Responses 请求携带会话模型；`ModelSpec` 删除价格、倍率与标签；顶栏模型胶囊、模型面板、设置默认模型与扇出各代理模型列出同步模型并标明是否经目录验证 | 已实现；app/net 新契约测试先红后绿，M1 基准改为多模型 |
 
 ## 可执行检查与证据范围
 

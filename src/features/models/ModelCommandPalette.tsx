@@ -1,35 +1,83 @@
 import type { ModelSpec } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
-import { NOEXP_MODEL_ID, type ModelCatalogStatus } from "@/core/models";
+import type { ModelCatalogStatus } from "@/core/models";
 import { Button, Dialog } from "@/ui/primitives";
-import { formatContextWindow } from "@/ui/utils";
+import { cn, formatContextWindow } from "@/ui/utils";
 
 interface Props {
   open: boolean;
   onClose: () => void;
-  model: ModelSpec | null;
+  /** The chat models of the last directory sync. */
+  models: ModelSpec[];
+  /** The open chat's model (or the default model with no chat open). */
+  activeModelId: string | null;
+  /** Whether a chat is open whose model can be changed. */
+  canChoose: boolean;
+  onSelect: (modelId: string) => void;
   catalogStatus: ModelCatalogStatus;
   catalogError: string | null;
   onOpenSettings: () => void;
   onSyncModels: () => Promise<void>;
 }
 
-export function ModelCommandPalette({ open, onClose, model, catalogStatus, catalogError, onOpenSettings, onSyncModels }: Props) {
+export function ModelCommandPalette({
+  open, onClose, models, activeModelId, canChoose, onSelect, catalogStatus, catalogError, onOpenSettings, onSyncModels,
+}: Props) {
   const { t } = useI18n();
+  const listed = models.some((model) => model.id === activeModelId);
   return (
     <Dialog open={open} onClose={onClose} className="max-w-md">
       <div className="space-y-4 p-5">
         <div className="flex items-center justify-between gap-3">
-          <h2 className="font-medium text-ink-primary">{NOEXP_MODEL_ID}</h2>
+          <h2 className="font-medium text-ink-primary">{t("models.paletteTitle")}</h2>
           <Button variant="ghost" size="xs" onClick={onClose}>{t("common.close")}</Button>
         </div>
-        {model && (
-          <div className="space-y-1.5 text-sm text-ink-secondary">
-            {model.provider && <div>{model.provider}</div>}
-            {model.contextWindow !== null && <div>{t("models.ctxWindow", { size: formatContextWindow(model.contextWindow) })}</div>}
-            {model.inputPricePer1k !== null && <div>{t("models.inputPrice", { price: model.inputPricePer1k })}</div>}
-            {model.outputPricePer1k !== null && <div>{t("models.outputPrice", { price: model.outputPricePer1k })}</div>}
-          </div>
+        {activeModelId && !listed && (
+          <p data-testid="model-palette-unverified" className="text-sm text-ink-secondary">
+            <span className="font-mono">{activeModelId}</span> · {t("models.unverified")}
+          </p>
+        )}
+        {models.length > 0 && (
+          <ul className="space-y-1.5" data-testid="model-palette-list">
+            {models.map((model) => {
+              const current = model.id === activeModelId;
+              return (
+                <li key={model.id}>
+                  <button
+                    type="button"
+                    data-testid={`model-option-${model.id}`}
+                    aria-pressed={current}
+                    disabled={!canChoose || current}
+                    onClick={() => { onSelect(model.id); onClose(); }}
+                    className={cn(
+                      "w-full rounded-lg border px-3 py-2 text-left text-sm transition-colors disabled:cursor-default",
+                      current ? "border-strong bg-elevated" : "border-hairline hover:border-strong",
+                    )}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium text-ink-primary">{model.name}</span>
+                      <span className="text-[11px] text-ink-muted">
+                        {current ? t("models.current") : t("models.listedByNoexp")}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 space-y-0.5 text-[11.5px] text-ink-secondary">
+                      <div className="font-mono">{model.id}{model.provider ? ` · ${model.provider}` : ""}</div>
+                      <div>
+                        {model.contextWindow !== null
+                          ? t("models.ctxWindow", { size: formatContextWindow(model.contextWindow) })
+                          : t("models.ctxUnpublished")}
+                        {" · "}{t("models.priceUnavailable")}
+                      </div>
+                    </div>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        {models.length > 0 && !canChoose && <p className="text-sm text-ink-secondary">{t("models.chooseNeedsChat")}</p>}
+        {models.length === 0 && catalogStatus !== "error" && catalogStatus !== "unconfigured" && (
+          <p className="text-sm text-ink-secondary">{t("models.notSyncedHint")}</p>
         )}
         {catalogStatus === "error" && <p role="alert" className="text-sm text-accent-rose">{catalogError}</p>}
         {catalogStatus === "unconfigured" && <p className="text-sm text-ink-secondary">{t("models.unconfiguredDesc")}</p>}

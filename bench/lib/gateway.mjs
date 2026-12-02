@@ -8,7 +8,11 @@ export const BENCH_MODEL = "gpt-6.1-terra";
 export const BENCH_BASE_URL = "https://ai.noexp.net/v1";
 // Context window NOEXP publishes for its GPT-6 text models (https://ai.noexp.net/docs/).
 // The model directory itself carries no window, so the product must report this figure.
-export const PUBLISHED_TERRA_CONTEXT_WINDOW = 1_050_000;
+export const PUBLISHED_GPT6_CONTEXT_WINDOW = 1_050_000;
+// The live NOEXP directory as observed on 2026-12-02 (GW-MODELS): seven GPT-6 text models and
+// three image models. The product offers the text models and never the image ones.
+export const LIVE_TEXT_MODELS = ["gpt-6-luna", "gpt-6.1-terra", "gpt-6-sol", "gpt-6.1-sol", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6-astra"];
+export const LIVE_IMAGE_MODELS = ["gpt-image-2", "gpt-image-2.6-flare", "gpt-image-2.6-sunburst"];
 
 /** One `GET /v1/models` entry in the exact shape the NOEXP gateway sends: no window, limits or prices. */
 export function directoryEntry(id, displayName = id) {

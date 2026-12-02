@@ -28,7 +28,3 @@ export function formatContextWindow(tokens: number): string {
   return `${Math.round(tokens / 1000)}k`;
 }
 
-export function formatMultiplier(mult: number): string {
-  if (!Number.isFinite(mult) || mult < 0) return "1.0x";
-  return `${mult.toFixed(1)}x`;
-}

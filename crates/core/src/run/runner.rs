@@ -502,7 +502,7 @@ impl RunEngine {
         let catalog_started = Instant::now();
         let mut catalog_cancel = prepared.cancel_rx.clone();
         let model_spec = tokio::select! {
-            result = self.model_client.model_spec(&config, false) => result?,
+            result = self.model_client.model_spec(&config, &prepared.model_id, false) => result?,
             Ok(_) = catalog_cancel.wait_for(|cancel| *cancel) => {
                 return self.finalize_cancelled(&prepared, "", "", None, None, &trace, tracked_sink.as_ref());
             }

@@ -1,35 +1,59 @@
 use kernel::{
-    published_context_window, AppError, AppResult, ErrorClass, GlobalConfig, ModelSpec,
-    ReasoningEffort, DEFAULT_MODEL_ID,
+    published_context_window, published_reasoning_efforts, AppError, AppResult, ErrorClass,
+    GlobalConfig, ModelSpec,
 };
 use serde::Deserialize;
-use serde_json::Value;
 
 #[derive(Deserialize)]
 struct Directory {
-    data: Vec<Value>,
+    data: Vec<Entry>,
 }
 
+/// One `GET /v1/models` entry. NOEXP sends `id`, `object`, `created`, `owned_by`, `type` and
+/// `display_name`; only the three fields below carry anything the product uses.
 #[derive(Deserialize)]
-struct Metadata {
-    #[serde(alias = "displayName", alias = "name")]
-    display_name: Option<String>,
+struct Entry {
+    id: String,
     owned_by: Option<String>,
-    #[serde(alias = "inputPricePer1k")]
-    input_price_per_1k: Option<f64>,
-    #[serde(alias = "outputPricePer1k")]
-    output_price_per_1k: Option<f64>,
-    #[serde(alias = "billingMultiplier")]
-    billing_multiplier: Option<f64>,
-    #[serde(default)]
-    tags: Vec<String>,
+    display_name: Option<String>,
 }
 
+/// Image models are served at `/v1/images/*`, which the product does not implement.
+const IMAGE_MODEL_PREFIX: &str = "gpt-image";
+
+/// GW-MODELS: whether a directory entry is a chat model, i.e. a text model usable over
+/// `/v1/responses`. The directory has no capability field (every entry has `type: "model"`), so
+/// the rule is by id: NOEXP names its image models `gpt-image*` (https://ai.noexp.net/docs/),
+/// and every other entry is offered as a chat model.
+fn is_chat_model(id: &str) -> bool {
+    !id.trim().is_empty() && !id.starts_with(IMAGE_MODEL_PREFIX)
+}
+
+fn chat_model(entry: Entry) -> ModelSpec {
+    let context_window = published_context_window(&entry.id);
+    ModelSpec {
+        name: match entry.display_name {
+            Some(name) if !name.trim().is_empty() => name,
+            Some(_) | None => entry.id.clone(),
+        },
+        // An entry without `owned_by` names no provider; the UI then shows none.
+        provider: match entry.owned_by {
+            Some(owner) => owner,
+            None => String::new(),
+        },
+        context_window,
+        is_estimated: context_window.is_none(),
+        supported_efforts: published_reasoning_efforts(&entry.id),
+        id: entry.id,
+    }
+}
+
+/// Reads the live NOEXP directory and returns its chat models in directory order.
 pub(crate) async fn discover(
     client: &reqwest::Client,
     origin: &str,
     config: &GlobalConfig,
-) -> AppResult<ModelSpec> {
+) -> AppResult<Vec<ModelSpec>> {
     let mut request = client
         .get(format!("{origin}/models"))
         .header("Accept", "application/json");
@@ -58,50 +82,30 @@ pub(crate) async fn discover(
         .json()
         .await
         .map_err(|_| AppError::Gateway("Invalid model directory response".into()))?;
-    let row = directory
+    let models: Vec<ModelSpec> = directory
         .data
-        .iter()
-        .find(|row| row.get("id").and_then(Value::as_str) == Some(DEFAULT_MODEL_ID))
-        .ok_or_else(|| {
-            AppError::coded(
-                "NET-011",
-                ErrorClass::UserFixable,
-                "gpt-6.1-terra was absent from the NOEXP model directory",
-            )
-        })?;
-    let meta = Metadata::deserialize(row)
-        .map_err(|_| AppError::Gateway("Invalid metadata for gpt-6.1-terra".into()))?;
-    for value in [
-        meta.billing_multiplier,
-        meta.input_price_per_1k,
-        meta.output_price_per_1k,
-    ]
-    .into_iter()
-    .flatten()
-    {
-        if !value.is_finite() || value < 0.0 {
-            return Err(AppError::Gateway(
-                "Invalid price metadata for gpt-6.1-terra".into(),
-            ));
-        }
+        .into_iter()
+        .filter(|entry| is_chat_model(&entry.id))
+        .map(chat_model)
+        .collect();
+    if models.is_empty() {
+        return Err(AppError::coded(
+            "NET-011",
+            ErrorClass::UserFixable,
+            "The NOEXP model directory lists no chat model",
+        ));
     }
-    let context_window = published_context_window(DEFAULT_MODEL_ID);
-    Ok(ModelSpec {
-        id: DEFAULT_MODEL_ID.into(),
-        name: match meta.display_name {
-            Some(name) if !name.trim().is_empty() => name,
-            Some(_) | None => DEFAULT_MODEL_ID.into(),
-        },
-        provider: match meta.owned_by {
-            Some(owner) => owner,
-            None => String::new(),
-        },
-        tags: meta.tags,
-        context_window,
-        billing_multiplier: meta.billing_multiplier,
-        input_price_per_1k: meta.input_price_per_1k,
-        output_price_per_1k: meta.output_price_per_1k,
-        is_estimated: context_window.is_none(),
-        supported_efforts: ReasoningEffort::ALL.to_vec(),
+    Ok(models)
+}
+
+/// The chat model `model_id` among `models`, or `NET-011` naming it.
+pub(crate) fn find(models: &[ModelSpec], model_id: &str) -> AppResult<ModelSpec> {
+    let id = model_id.trim();
+    models.iter().find(|model| model.id == id).cloned().ok_or_else(|| {
+        AppError::coded(
+            "NET-011",
+            ErrorClass::UserFixable,
+            format!("{id} is not a chat model in the NOEXP model directory"),
+        )
     })
 }

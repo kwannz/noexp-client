@@ -15,29 +15,47 @@ test.after(() => rm(outDir, { recursive: true, force: true }));
 
 function renderCatalog(state) {
   return renderToStaticMarkup(React.createElement(ui.I18nProvider, null,
-    React.createElement(ui.ModelCommandPalette, { open: true, model: null, ...state }),
+    React.createElement(ui.ModelCommandPalette, {
+      open: true, models: [], activeModelId: null, canChoose: true, onSelect: () => {}, ...state,
+    }),
   ));
 }
 
-test("Terra catalog displays the reported metadata, including zero prices, and omits unknown fields", () => {
-  const model = {
-    id: "gpt-6.1-terra", name: "gpt-6.1-terra", provider: "Gateway catalog", tags: [],
-    contextWindow: 128000, inputPricePer1k: 0, outputPricePer1k: null,
-    billingMultiplier: null, isEstimated: false, supportedEfforts: [],
-  };
-  const catalog = renderCatalog({ model, catalogStatus: "synced" });
-  assert.match(catalog, />gpt-6\.1-terra<\/h2>/);
-  assert.match(catalog, />Gateway catalog</);
-  assert.match(catalog, /128k ctx/);
-  assert.match(catalog, /Input · \$0 \/ 1,000 tokens/);
-  assert.doesNotMatch(catalog, /Output ·/);
-  const unknown = renderCatalog({ model: { ...model, contextWindow: null, inputPricePer1k: null }, catalogStatus: "synced" });
-  assert.doesNotMatch(unknown, /[0-9]k? ctx|Input ·|Output ·/);
+const spec = (id, name = id, contextWindow = 1050000) => ({
+  id, name, provider: "noexp", contextWindow, isEstimated: contextWindow === null,
+  supportedEfforts: ["default", "low", "medium", "high", "xhigh", "max"],
 });
 
-test("Terra catalog identifies the model before verification and reports loading, configuration, and gateway errors", () => {
+test("[GW-MODELS] the palette lists every synced chat model, marks the chat's current one and shows prices as unavailable", () => {
+  const models = [spec("gpt-6-luna", "GPT-6 Luna"), spec("gpt-6.1-terra"), spec("gpt-6.2-astra", "Astra", null)];
+  const catalog = renderCatalog({ models, activeModelId: "gpt-6.1-terra", catalogStatus: "synced" });
+  assert.match(catalog, />Model for this chat<\/h2>/);
+  for (const id of ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-astra"]) assert.match(catalog, new RegExp(`data-testid="model-option-${id.replace(/\./g, "\\.")}"`));
+  assert.match(catalog, />GPT-6 Luna</);
+  assert.match(catalog, /1\.1M ctx|1050k ctx|1\.05M ctx/);
+  assert.match(catalog, /Context window not published/);
+  assert.equal(catalog.match(/Price not provided by the NOEXP model list/g)?.length, 3);
+  const current = catalog.match(/<button[^>]*data-testid="model-option-gpt-6\.1-terra"[^>]*>/)?.[0];
+  assert.match(current, /aria-pressed="true"/);
+  assert.match(current, /\sdisabled=""/);
+  const other = catalog.match(/<button[^>]*data-testid="model-option-gpt-6-luna"[^>]*>/)?.[0];
+  assert.doesNotMatch(other, /\sdisabled=""/);
+  assert.doesNotMatch(catalog, /model-palette-unverified/);
+});
+
+test("[GW-MODELS] a model the synced list does not vouch for is shown as unverified, and no chat means no choice", () => {
+  const unverified = renderCatalog({ models: [spec("gpt-6-luna")], activeModelId: "gpt-6.1-terra", catalogStatus: "synced" });
+  assert.match(unverified, /data-testid="model-palette-unverified"[^>]*><span[^>]*>gpt-6\.1-terra<\/span> · Not verified — sync models to check/);
+  const noChat = renderCatalog({ models: [spec("gpt-6-luna")], activeModelId: "gpt-6-luna", canChoose: false, catalogStatus: "synced" });
+  assert.match(noChat, /Open a chat to choose its model\./);
+  const option = noChat.match(/<button[^>]*data-testid="model-option-gpt-6-luna"[^>]*>/)?.[0];
+  assert.match(option, /\sdisabled=""/);
+  const unsynced = renderCatalog({ activeModelId: "gpt-6.1-terra", catalogStatus: "idle" });
+  assert.match(unsynced, /Sync models to choose another model\./);
+});
+
+test("the catalog reports loading, configuration, and gateway errors", () => {
   const pending = renderCatalog({ catalogStatus: "loading" });
-  assert.match(pending, />gpt-6\.1-terra<\/h2>/);
   assert.match(pending, /<button[^>]*\sdisabled=""[^>]*>Syncing…<\/button>/);
   const empty = renderCatalog({ catalogStatus: "unconfigured" });
   assert.match(empty, /Add your NOEXP API key in Settings/);

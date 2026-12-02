@@ -90,10 +90,11 @@ impl SqliteStore {
                     .unwrap_or_else(|| "New Conversation".to_string())
             });
 
-        if active_model.as_deref().is_some_and(|model|model.trim()!=kernel::DEFAULT_MODEL_ID) {
-            return Err(AppError::InvalidInput("Only gpt-6.1-terra is supported".into()));
-        }
-        let resolved_model=kernel::DEFAULT_MODEL_ID.to_string();
+        let resolved_model = match active_model.as_deref().map(str::trim).filter(|model| !model.is_empty()) {
+            Some(model) => model.to_string(),
+            None => config.default_model.trim().to_string(),
+        };
+        self.require_offered_model(&resolved_model)?;
 
         let now = Utc::now().to_rfc3339();
         let default_perm = config.default_permission_mode;
@@ -249,11 +250,7 @@ impl SqliteStore {
         model: &str,
     ) -> AppResult<Conversation> {
         let clean = model.trim();
-        if clean != kernel::DEFAULT_MODEL_ID {
-            return Err(AppError::InvalidInput(
-                "Only gpt-6.1-terra is supported".to_string(),
-            ));
-        }
+        self.require_offered_model(clean)?;
         self.update_conversation_meta(conversation_id, None, Some(clean), None, None)
     }
 

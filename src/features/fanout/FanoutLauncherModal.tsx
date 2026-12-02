@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { AlertCircle, Layers, Loader2, X } from "lucide-react";
-import { NOEXP_MODEL_ID } from "@/core/models";
+import type { ModelSpec } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
 import { Button, Dialog } from "@/ui/primitives";
 import { useFanoutStore } from "@/features/fanout/store";
@@ -10,6 +10,10 @@ export interface FanoutLauncherModalProps {
   conversationId: string | null;
   initialPrompt?: string;
   hasGitWorkspace: boolean;
+  /** The chat models of the last directory sync. */
+  models: ModelSpec[];
+  /** The conversation's own model, every agent's starting choice. */
+  conversationModelId: string | null;
   onClose: () => void;
   onStarted?: () => void;
 }
@@ -19,6 +23,8 @@ export function FanoutLauncherModal({
   conversationId,
   initialPrompt = "",
   hasGitWorkspace,
+  models,
+  conversationModelId,
   onClose,
   onStarted,
 }: FanoutLauncherModalProps) {
@@ -30,18 +36,25 @@ export function FanoutLauncherModal({
 
   const [prompt, setPrompt] = useState(initialPrompt);
   const [workerCount, setWorkerCount] = useState(2);
+  const [agentModels, setAgentModels] = useState<string[]>([]);
+  const startModel = conversationModelId ?? models[0]?.id ?? "";
+  const choices = models.some((m) => m.id === startModel) || !startModel
+    ? models
+    : [{ id: startModel, name: startModel }, ...models];
 
   useEffect(() => {
     if (open) {
       clearError();
       setPrompt(initialPrompt);
       setWorkerCount(2);
+      setAgentModels([]);
     }
   }, [open, conversationId, initialPrompt, clearError]);
 
   const canSubmit =
     Boolean(conversationId) &&
     hasGitWorkspace &&
+    startModel.length > 0 &&
     prompt.trim().length > 0 &&
     !mutating;
 
@@ -50,7 +63,7 @@ export function FanoutLauncherModal({
     const created = await startFanout(
       conversationId,
       prompt.trim(),
-      Array.from({ length: workerCount }, () => NOEXP_MODEL_ID),
+      Array.from({ length: workerCount }, (_, idx) => agentModels[idx] ?? startModel),
     );
     if (created) {
       onStarted?.();
@@ -77,7 +90,7 @@ export function FanoutLauncherModal({
                 {t("fanout.title")}
               </h2>
               <p className="text-[11.5px] text-ink-secondary mt-0.5">
-                {t("fanout.launcherDesc", { model: NOEXP_MODEL_ID })}
+                {t("fanout.launcherDesc")}
               </p>
             </div>
           </div>
@@ -126,6 +139,28 @@ export function FanoutLauncherModal({
             {[2, 3, 4].map((count) => <option key={count} value={count}>{count}</option>)}
           </select>
         </label>
+
+        {Array.from({ length: workerCount }, (_, idx) => (
+          <label key={idx} className="flex items-center justify-between gap-3 text-xs font-medium text-ink-secondary">
+            {t("fanout.agentModel", { n: idx + 1 })}
+            <select
+              data-testid={`fanout-agent-model-${idx + 1}`}
+              value={agentModels[idx] ?? startModel}
+              disabled={mutating || choices.length === 0}
+              onChange={(event) => {
+                const value = event.currentTarget.value;
+                setAgentModels((prev) => {
+                  const next = Array.from({ length: workerCount }, (_, i) => prev[i] ?? startModel);
+                  next[idx] = value;
+                  return next;
+                });
+              }}
+              className="min-w-0 max-w-[60%] rounded-lg border border-hairline bg-elevated px-2 py-1 text-ink-primary"
+            >
+              {choices.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+            </select>
+          </label>
+        ))}
 
         {error && (
           <div className="flex items-center gap-2 rounded-lg border border-accent-rose/40 bg-accent-rose/10 px-2.5 py-1.5 text-xs text-accent-rose">

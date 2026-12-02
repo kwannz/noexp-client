@@ -1,4 +1,3 @@
-import { NOEXP_MODEL_ID } from "@/core/models";
 /**
  * Send-message main path (M12 #3):
  * 1. `src/features/chat/Composer.tsx` -> triggers `onSend` wired in `src/App.tsx`.
@@ -204,7 +203,6 @@ export function useWorkspaceActions({
           const preset = presets.find((p) => p.id === skillId) ?? null;
           const created = await ipc.createConversation({
             title: preset ? `${preset.title} Session` : t("chat.newChatTitle"),
-            model: NOEXP_MODEL_ID,
             skillId,
             workspaceRoot,
           });
@@ -530,13 +528,14 @@ export function useWorkspaceActions({
       if (!convId) {
         const created = await ipc.createConversation({
           title: content.slice(0, 44) || t("chat.newChatTitle"),
-          model: NOEXP_MODEL_ID,
           skillId,
         });
         createdConv = created;
         convId = created.id;
         setMainSelection({ phase: "ready", id: convId });
       }
+      // GW-MODELS: every turn runs on the conversation's own model.
+      const model = createdConv?.activeModel ?? tree?.conversation.activeModel ?? null;
 
       const activePath = tree?.activePath ?? [];
       const parentId =
@@ -554,7 +553,7 @@ export function useWorkspaceActions({
         conversationId: convId,
         parentId,
         content,
-        model: NOEXP_MODEL_ID,
+        model,
         skillId,
         attachments: sentAttachments,
         enableThinking: reasoningEffort !== "default",
@@ -576,7 +575,7 @@ export function useWorkspaceActions({
           assistantMessageId: started.assistantMessageId,
           userContent: content,
           attachments: sentAttachments,
-          model: NOEXP_MODEL_ID,
+          model: model ?? "",
         }), target,
       );
 
@@ -608,10 +607,11 @@ export function useWorkspaceActions({
       const draft = selectChatDraft(state, owner);
       const reasoningEffort = draft.reasoningEffort ?? state.trees[owner]?.conversation.reasoningEffort ?? config?.defaultReasoningEffort ?? "default";
       updateDraft(owner, (d) => ({ scrollSignal: d.scrollSignal + 1 }));
+      const model = state.trees[owner]?.conversation.activeModel ?? (await ipc.getConversationTree(owner)).conversation.activeModel;
       const started = await ipc.retryMessageWithModel({
         conversationId: owner,
         targetAssistantId: assistantMessageId,
-        model: NOEXP_MODEL_ID,
+        model,
         enableThinking: reasoningEffort !== "default",
         enableBrowser: draft.enableBrowser,
         reasoningEffort,
@@ -621,7 +621,7 @@ export function useWorkspaceActions({
           conversationId: owner,
           targetAssistantId: assistantMessageId,
           assistantMessageId: started.assistantMessageId,
-          model: NOEXP_MODEL_ID,
+          model,
         }), owner,
       );
       useRunStore.getState().onSendResponse({
@@ -700,7 +700,7 @@ export function useWorkspaceActions({
       const res = await ipc.enhancePrompt({
         rawPrompt,
         skillId: owner ? state.trees[owner]?.conversation.skillId ?? null : selectedPresetId,
-        modelId: NOEXP_MODEL_ID,
+        modelId: owner ? state.trees[owner]?.conversation.activeModel ?? null : null,
       });
       if (selectChatDraft(useChatStore.getState(), owner).text !== rawPrompt) return;
       updateDraft(owner, {

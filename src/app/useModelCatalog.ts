@@ -40,7 +40,7 @@ export function useModelCatalog(
     setCatalogStatus(isGatewayConfigured(config) ? "idle" : "unconfigured");
   }, []);
   return {
-    models, activeModel: models[0] ?? null, catalogStatus, catalogError,
+    models, catalogStatus, catalogError,
     isSyncingModels: catalogStatus === "loading", resetCatalog, handleSyncModels,
   };
 }

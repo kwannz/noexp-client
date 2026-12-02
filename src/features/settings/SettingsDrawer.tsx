@@ -30,7 +30,7 @@ import {
   isTauriRuntime,
   type GatewayTestResult,
 } from "@/core/transport";
-import { NOEXP_GATEWAY_URL, NOEXP_MODEL_ID, type ModelCatalogStatus } from "@/core/models";
+import { NOEXP_GATEWAY_URL, type ModelCatalogStatus } from "@/core/models";
 import { cn, copyToClipboard } from "@/ui/utils";
 import {
   Badge,
@@ -581,7 +581,26 @@ export function SettingsDrawer({
                 : t("settings.syncModels")}
             </Button>
           </div>
-          <div className="font-mono text-sm text-ink-primary">{NOEXP_MODEL_ID}</div>
+          {models.length > 0 ? (
+            <select
+              data-testid="settings-default-model"
+              value={draft.defaultModel}
+              onChange={(e) => setDraft({ ...draft, defaultModel: e.target.value })}
+              className="w-full h-9 px-2 rounded-lg bg-elevated border border-hairline text-[12.5px] text-ink-primary focus:outline-none focus:border-accent-warm/60"
+            >
+              {!models.some((m) => m.id === draft.defaultModel) && (
+                <option value={draft.defaultModel}>{`${draft.defaultModel} · ${t("models.unverified")}`}</option>
+              )}
+              {models.map((m) => (
+                <option key={m.id} value={m.id}>{m.name === m.id ? m.id : `${m.name} (${m.id})`}</option>
+              ))}
+            </select>
+          ) : (
+            <>
+              <div data-testid="settings-default-model" className="font-mono text-sm text-ink-primary">{draft.defaultModel}</div>
+              <p className="text-[11px] text-ink-muted">{t("models.unverified")} · {t("models.notSyncedHint")}</p>
+            </>
+          )}
           {models.length === 0 &&
             (modelCatalogStatus === "error" ? (
               <div

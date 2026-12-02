@@ -261,9 +261,8 @@ test("[U-03][U-04][U-08][U-13] TopNav hides empty context pill, drops gateway pu
   );
 
   const catalogModel = {
-    id: "gpt-6.1-terra", name: "gpt-6.1-terra", provider: "Gateway",
-    contextWindow: null, inputPricePer1k: null, outputPricePer1k: null,
-    billingMultiplier: 1.5, isEstimated: false, tags: [], supportedEfforts: [],
+    id: "gpt-6.1-terra", name: "GPT-6.1 Terra", provider: "noexp",
+    contextWindow: 1050000, isEstimated: false, supportedEfforts: [],
   };
   const budget = {
     systemProtocolTokens: 500,
@@ -285,6 +284,7 @@ test("[U-03][U-04][U-08][U-13] TopNav hides empty context pill, drops gateway pu
   const baseProps = {
     sidebarOpen: true,
     onToggleSidebar: () => {},
+    activeModelId: catalogModel.id,
     activeModel: catalogModel,
     modelPaletteOpen: false,
     onToggleModelPalette: () => {},
@@ -332,8 +332,13 @@ test("[U-03][U-04][U-08][U-13] TopNav hides empty context pill, drops gateway pu
     ),
   );
   assert.ok(activeHtml.includes(budgetLabel), "Populated conversations expose the context budget");
-  assert.match(activeHtml, />gpt-6\.1-terra<\/span>/);
-  assert.match(activeHtml, />1\.5x<\/span>/);
+  // GW-MODELS: the pill names the chat's model by its directory name and says the list vouches for it.
+  assert.match(activeHtml, /data-testid="topnav-model-name"[^>]*>GPT-6\.1 Terra<\/span>/);
+  assert.match(activeHtml, new RegExp(`title="${tEn("models.listedByNoexp")}"`));
+  const unverifiedHtml = renderToStaticMarkup(React.createElement(navHarness.I18nProvider, null,
+    React.createElement(navHarness.TopNav, { ...baseProps, activeModelId: "gpt-6-luna", activeModel: null })));
+  assert.match(unverifiedHtml, /data-testid="topnav-model-name"[^>]*>gpt-6-luna<\/span>/);
+  assert.ok(unverifiedHtml.includes(`title="${tEn("models.unverified")}"`));
   const systemTrigger = activeHtml.match(/<button\b[^>]*data-testid="topnav-system-trigger"[^>]*>/)?.[0];
   assert.ok(systemTrigger, "TopNav exposes its System menu to keyboard and pointer users");
   assert.match(systemTrigger, /aria-haspopup="menu"/);

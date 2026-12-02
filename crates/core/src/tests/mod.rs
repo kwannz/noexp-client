@@ -108,7 +108,7 @@ pub(crate) async fn loopback_model_spec() -> kernel::ModelSpec {
         status: "200 OK", mime: "application/json", body: terra_directory(),
     }]);
     let client = HttpModelClient::for_loopback(address).expect("directory client");
-    let model = client.model_spec(&GlobalConfig::default(), false).await.expect("advertised Terra");
+    let model = client.model_spec(&GlobalConfig::default(), kernel::DEFAULT_MODEL_ID, false).await.expect("advertised Terra");
     peer.await.expect("directory server");
     assert_eq!(requests.lock().expect("directory request")[0].line, "GET /v1/models HTTP/1.1");
     model

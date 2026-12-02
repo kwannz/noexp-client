@@ -123,7 +123,7 @@ fn format_retry_after_tag(retry_after: Duration) -> String {
 pub struct HttpModelClient {
     client: reqwest::Client,
     pub(crate) sessions: crate::responses::Sessions,
-    metadata: std::sync::Arc<tokio::sync::Mutex<Option<(String, ModelSpec)>>>,
+    metadata: std::sync::Arc<tokio::sync::Mutex<Option<(String, Vec<ModelSpec>)>>>,
     pub(crate) first_byte_timeout: Duration,
     pub(crate) chunk_idle_timeout: Duration,
     #[cfg(any(test, feature = "test-gateway"))]
@@ -131,6 +131,30 @@ pub struct HttpModelClient {
 }
 
 impl HttpModelClient {
+    /// The chat models of the live directory for this key, read again when `refresh` is set or
+    /// nothing is cached. A failed read clears the cache so no stale list outlives it.
+    async fn directory(&self, config: &GlobalConfig, refresh: bool) -> AppResult<Vec<ModelSpec>> {
+        let origin = self.origin(config)?;
+        let key = kernel::sha256_hex(config.api_key.trim().as_bytes());
+        let timeout = effective_first_byte_timeout(self.first_byte_timeout).min(Duration::from_secs(15));
+        tokio::time::timeout(timeout, async {
+            let mut metadata = self.metadata.lock().await;
+            match &*metadata {
+                Some((cached_key, models)) if !refresh && cached_key == &key => return Ok(models.clone()),
+                Some(_) | None => {}
+            }
+            *metadata = None;
+            let models = catalog::discover(&self.client, origin, config).await?;
+            *metadata = Some((key, models.clone()));
+            Ok(models)
+        })
+        .await
+        .map_err(|_| AppError::Gateway(format!(
+            "Gateway first-byte timeout after {}ms while verifying model availability",
+            timeout.as_millis()
+        )))?
+    }
+
     pub fn production() -> AppResult<Self> {
         let client = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(15))
@@ -306,25 +330,12 @@ impl ModelClient for HttpModelClient {
         crate::responses::stream(self, &req, origin, cancel_rx, on_parsed).await
     }
 
-    async fn model_spec(&self, config: &GlobalConfig, refresh: bool) -> AppResult<ModelSpec> {
-        let origin = self.origin(config)?;
-        let key = kernel::sha256_hex(config.api_key.trim().as_bytes());
-        let timeout = effective_first_byte_timeout(self.first_byte_timeout).min(Duration::from_secs(15));
-        tokio::time::timeout(timeout, async {
-            let mut metadata = self.metadata.lock().await;
-            match &*metadata {
-                Some((cached_key, model)) if !refresh && cached_key == &key => return Ok(model.clone()),
-                Some(_) | None => {}
-            }
-            *metadata = None;
-            let model = catalog::discover(&self.client, origin, config).await?;
-            *metadata = Some((key, model.clone()));
-            Ok(model)
-        })
-        .await
-        .map_err(|_| AppError::Gateway(format!(
-            "Gateway first-byte timeout after {}ms while verifying model availability",
-            timeout.as_millis()
-        )))?
+    async fn model_spec(&self, config: &GlobalConfig, model_id: &str, refresh: bool) -> AppResult<ModelSpec> {
+        let models = self.directory(config, refresh).await?;
+        catalog::find(&models, model_id)
+    }
+
+    async fn sync_gateway_models(&self, config: &GlobalConfig) -> AppResult<Vec<ModelSpec>> {
+        self.directory(config, true).await
     }
 }

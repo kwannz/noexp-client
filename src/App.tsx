@@ -10,7 +10,6 @@ import type {
   Skill,
   SshHostSummary,
 } from "@/core/bindings";
-import { NOEXP_MODEL_ID } from "@/core/models";
 import type { ArtifactPreview } from "@/core/artifacts";
 import { describeAppError } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
@@ -176,8 +175,11 @@ export function App() {
     [t],
   );
 
-  const { models, activeModel, isSyncingModels, catalogStatus, catalogError, handleSyncModels, resetCatalog } =
+  const { models, isSyncingModels, catalogStatus, catalogError, handleSyncModels, resetCatalog } =
     useModelCatalog(showToast);
+  // GW-MODELS: the model shown and changed is the open chat's own; with no chat, the default.
+  const activeModelId = treeView?.conversation.activeModel ?? config?.defaultModel ?? null;
+  const activeModel = models.find((model) => model.id === activeModelId) ?? null;
 
   const showPreviewError = useCallback((err: unknown) => showToast(extractErrorMessage(err), "error", { err }), [showToast]);
   const { owner: previewOwnerId, versions: conversationArtifacts, artifact, autoOwner, choose: choosePreview,
@@ -284,6 +286,27 @@ export function App() {
     if (skillsOwner && skillsOwner === sideId && isCompactViewport) setNarrowActivePane("side");
   };
 
+  const handleSelectModel = useCallback(
+    async (modelId: string) => {
+      const convId = activeConvIdRef.current;
+      if (!convId) return;
+      try {
+        const updated = await ipc.updateConversationModel(convId, modelId);
+        if (!updated) return;
+        useConversationList.getState().patch(updated.id, updated);
+        setTreeView((prev) =>
+          prev && prev.conversation.id === updated.id
+            ? { ...prev, conversation: updated }
+            : prev,
+        );
+        showToast(t("models.switchedToast", { model: models.find((m) => m.id === modelId)?.name ?? modelId }));
+      } catch (err) {
+        showToast(extractErrorMessage(err), "error", { err });
+      }
+    },
+    [models, setTreeView, showToast, t],
+  );
+
   const handleUpdateConversationTags = useCallback(
     async (convId: string, tags: string[]) => {
       try {
@@ -354,7 +377,6 @@ export function App() {
         } else {
           const first = await ipc.createConversation({
             title: tRef.current("chat.newChatTitle"),
-            model: NOEXP_MODEL_ID,
             skillId: null,
           });
           if (!mounted) return;
@@ -493,6 +515,7 @@ export function App() {
         sidebarOpen={sidebarOpen}
         sidebarSide={sidebarSide}
         onToggleSidebar={toggleSidebar}
+        activeModelId={activeModelId}
         activeModel={activeModel}
         modelCatalogStatus={catalogStatus}
         modelPaletteOpen={modelPaletteOpen}
@@ -792,6 +815,9 @@ export function App() {
         onOpenRolesDrawer={() => openDrawerExclusive("roles")}
         onOpenPluginsDrawer={() => openDrawerExclusive("plugins")}
         catalogModels={models}
+        activeModelId={activeModelId}
+        canChooseModel={activeConvId !== null}
+        onSelectModel={(modelId) => void handleSelectModel(modelId)}
         modelCatalogStatus={catalogStatus}
         modelCatalogError={catalogError}
         onOpenSettings={() => openDrawerExclusive("settings")}
@@ -854,6 +880,8 @@ export function App() {
         conversationId={activeConvId}
         initialPrompt={prompt}
         hasGitWorkspace={Boolean(activeWorkspaceCwd && activeWorkspaceBranch)}
+        models={models}
+        conversationModelId={treeView?.conversation.activeModel ?? null}
         onClose={() => setFanoutLauncherOpen(false)}
         onStarted={() => {
           setSplitTab(FANOUT_LAUNCH_TAB);

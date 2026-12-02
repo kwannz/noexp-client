@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
-import { BENCH_MODEL, PUBLISHED_TERRA_CONTEXT_WINDOW, directoryEntry } from "../lib/gateway.mjs";
+import { BENCH_MODEL, PUBLISHED_GPT6_CONTEXT_WINDOW, directoryEntry } from "../lib/gateway.mjs";
 import { rawRequest, sleep } from "../lib/client.mjs";
 import { filesContaining, listFiles } from "../lib/server.mjs";
 import { runTracked, startGroup } from "../lib/group.mjs";
@@ -268,7 +268,7 @@ export async function runSecurity(ctx) {
     const returned = sync.json;
     const actualGet = directory.length === 1 && directory[0].method === "GET" && directory[0].pathname === "/v1/models";
     const terra = Array.isArray(returned) && returned.length === 1 && returned[0].id === BENCH_MODEL &&
-      returned[0].name === advertisedName && returned[0].contextWindow === PUBLISHED_TERRA_CONTEXT_WINDOW;
+      returned[0].name === advertisedName && returned[0].contextWindow === PUBLISHED_GPT6_CONTEXT_WINDOW;
     out.X2 = { status: sync.status, requests: directory.map((r) => [r.method, r.pathname]), returned };
     card.check("X2", "Saved NOEXP configuration reads the actual model directory", "extra",
       "one GET /v1/models; returned Terra with the observed name and the published context window", sync.status === 200 && actualGet && terra,

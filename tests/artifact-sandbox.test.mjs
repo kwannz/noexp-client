@@ -135,10 +135,12 @@ test("[A-01][A-08] HTTP shell exchanges its bootstrap token and reads the NOEXP 
       useGlobalBus: false,
     });
     const created = await client.sendCommand({
-      cmd: "create_conversation", args: { title: "传输验收", activeModel: models.NOEXP_MODEL_ID },
+      cmd: "create_conversation", args: { title: "传输验收" },
     });
     assert.equal(created.title, "传输验收");
-    assert.equal(created.activeModel, models.NOEXP_MODEL_ID);
+    // Without a model the conversation takes the saved default (kernel::DEFAULT_MODEL_ID here).
+    const defaultModel = (await client.sendCommand({ cmd: "get_config" })).defaultModel;
+    assert.equal(created.activeModel, defaultModel);
     assert.equal(replacedUrl, `${baseUrl}/`);
     assert.deepEqual(requests.filter(({ pathname }) => pathname === "/api/auth/exchange"),
       [{ pathname: "/api/auth/exchange", status: 200 }]);
@@ -180,9 +182,9 @@ test("[A-01][A-08] HTTP shell exchanges its bootstrap token and reads the NOEXP 
       assert.deepEqual(await restored.sendCommand({ cmd: "list_models" }), []);
       await assert.rejects(restored.sendCommand({ cmd: "update_conversation_model", args: {
         conversationId: created.id, model: "unlisted-model",
-      } }), /gpt-6\.1-terra/);
+      } }), /MDL-001/);
       const saved = await restored.sendCommand({ cmd: "list_conversations", args: {} });
-      assert.equal(saved.find(({ id }) => id === created.id).activeModel, models.NOEXP_MODEL_ID);
+      assert.equal(saved.find(({ id }) => id === created.id).activeModel, defaultModel);
     });
   } finally {
     unlisten?.();

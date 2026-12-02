@@ -152,6 +152,8 @@ pub struct StreamAttemptOutput {
 pub struct ModelStreamRequest<'a> {
     pub directory_wait: std::time::Duration,
     pub config: &'a GlobalConfig,
+    /// The directory model the Responses request names.
+    pub model: &'a str,
     pub instructions: &'a str,
     pub input: std::borrow::Cow<'a, [Value]>,
     pub tools: &'a [Value],
@@ -161,10 +163,13 @@ pub struct ModelStreamRequest<'a> {
 }
 
 impl<'a> ModelStreamRequest<'a> {
+    /// A side-task request (titles, compaction, prompt text, commit messages, branch names) on the
+    /// fixed default model, as the glossary's auxiliary generation task defines.
     pub fn auxiliary(config: &'a GlobalConfig, instructions: &'a str, prompt: &str) -> Self {
         Self {
             directory_wait: std::time::Duration::ZERO,
             config,
+            model: crate::types::DEFAULT_MODEL_ID,
             instructions,
             input: vec![serde_json::json!({"role":"user","content":[{"type":"input_text","text":prompt}]})].into(),
             tools: &[],

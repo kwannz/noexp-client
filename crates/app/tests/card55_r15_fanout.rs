@@ -269,7 +269,7 @@ fn r15_validation_rejects_invalid_targets_and_non_git_workspace() {
         "expected target range error, got: {err_5}"
     );
 
-    // 3. Reject any model other than the one NOEXP model.
+    // 3. Reject a model the (never synced) NOEXP model list cannot vouch for.
     let err_model = ctx
         .start_prompt_fanout(
             &conv.id,
@@ -278,11 +278,9 @@ fn r15_validation_rejects_invalid_targets_and_non_git_workspace() {
             sink.clone(),
         )
         .await
-        .expect_err("must reject a non-default model");
-    assert!(
-        err_model.to_string().contains(DEFAULT_MODEL_ID),
-        "expected default-model error, got: {err_model}"
-    );
+        .expect_err("must reject a model outside the synced directory");
+    assert_eq!(err_model.code(), "MDL-001", "expected unsynced-directory error, got: {err_model}");
+    assert!(err_model.to_string().contains("another-model"), "{err_model}");
 
     // 4. Reject unbound workspace
     let err_unbound = ctx

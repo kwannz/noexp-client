@@ -43,9 +43,8 @@ const sidebarProps = {
   presets: [], activePresetId: null, onCloseOverlay: noop,
 };
 const model = {
-  id: "gpt-6.1-terra", name: "GPT 6.1 Terra", provider: "openai", tags: ["Vision", "Tools"],
-  billingMultiplier: 0.5, contextWindow: 200000, inputPricePer1k: 0.0006, outputPricePer1k: 0.003,
-  isEstimated: true, supportedEfforts: [],
+  id: "gpt-6.1-terra", name: "GPT 6.1 Terra", provider: "noexp",
+  contextWindow: 1050000, isEstimated: false, supportedEfforts: [],
 };
 
 test("[UI-Audit-10] unbound, loading and failed workspace reads never claim an empty successful diff", (ctx) => {
@@ -120,7 +119,7 @@ test("[UI-Audit-1] medium viewport preserves chat on drag, Tools stays on one li
   const dragged = ui.resizeRegionsFromPointer(layout, 0, 1024, 0);
   assert.ok(chatPixels(dragged, 1024) >= 360, "Chat must retain 360px when dragging all the way left at 1024px");
   const html = render(ui.TopNav, {
-    sidebarOpen: false, onToggleSidebar: noop, activeModel: model, modelPaletteOpen: false,
+    sidebarOpen: false, onToggleSidebar: noop, activeModelId: model.id, activeModel: model, modelPaletteOpen: false,
     onToggleModelPalette: noop, budget: { totalContextTokens: 2000, contextWindow: 200000, utilizationPct: 1 },
     hasMessages: true, budgetOpen: false, onToggleBudgetDrawer: noop, activeSshProfile: null,
     sshOpen: false, onToggleSshDrawer: noop, splitOpen: false, splitTab: "diff",

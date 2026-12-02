@@ -211,21 +211,6 @@ export function translatePreset(
   };
 }
 
-const MODEL_TAG_KEY_MAP: Record<string, TranslationKey> = {
-  Reasoning: "models.tag.Reasoning",
-  Vision: "models.tag.Vision",
-  Fast: "models.tag.Fast",
-  Tools: "models.tag.Tools",
-  Code: "models.tag.Code",
-  Custom: "models.tag.Custom",
-  Gateway: "models.tag.Gateway",
-};
-
-export function translateModelTag(tag: string, t: TranslateFn): string {
-  const key = MODEL_TAG_KEY_MAP[tag];
-  return key ? t(key) : tag;
-}
-
 export function translateSshStatus(
   status: SshHostState,
   t: TranslateFn,

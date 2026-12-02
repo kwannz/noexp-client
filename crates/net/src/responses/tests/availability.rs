@@ -92,7 +92,7 @@ async fn cold_concurrent_calls_share_a_check_and_a_changed_key_gets_its_own_verd
     first.expect("first generation");
     second.expect("second generation");
     let metadata = client
-        .model_spec(&config, false)
+        .model_spec(&config, TERRA, false)
         .await
         .expect("confirmed model");
     // The real directory carries no window; NOEXP publishes Terra's.
@@ -142,7 +142,7 @@ async fn first_generation_charges_the_real_directory_wait_to_its_first_byte_budg
     };
     let started = std::time::Instant::now();
     client
-        .model_spec(&config, false)
+        .model_spec(&config, TERRA, false)
         .await
         .expect("real directory row");
     let first = ModelStreamRequest {

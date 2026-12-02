@@ -38,6 +38,8 @@ pub struct StreamingMessageSnapshot {
 pub trait Store: Send + Sync {
     fn get_config(&self) -> AppResult<GlobalConfig>;
     fn get_config_without_secret(&self) -> AppResult<GlobalConfig>;
+    /// Accepts a chat model in the last synced NOEXP directory; before any sync, only the default.
+    fn require_offered_model(&self, model_id: &str) -> AppResult<()>;
     fn get_skill(&self, skill_id: &str) -> AppResult<Option<Skill>>;
     fn get_conversation(&self, conversation_id: &str) -> AppResult<Conversation>;
     fn update_conversation_meta(&self, conversation_id: &str, title: Option<&str>, active_model: Option<&str>, skill_id: Option<Option<&str>>, rolling_summary: Option<Option<&str>>) -> AppResult<Conversation>;
@@ -130,10 +132,10 @@ pub trait Store: Send + Sync {
 #[async_trait]
 pub trait ModelClient: Send + Sync {
     async fn stream_turn(&self, req: ModelStreamRequest<'_>, cancel_rx: &mut watch::Receiver<bool>, on_parsed: &(dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync)) -> Result<StreamAttemptOutput, StreamAttemptError>;
-    async fn model_spec(&self, config: &GlobalConfig, refresh: bool) -> AppResult<ModelSpec>;
-    async fn sync_gateway_models(&self, config: &GlobalConfig) -> AppResult<Vec<ModelSpec>> {
-        Ok(vec![self.model_spec(config, true).await?])
-    }
+    /// The chat model `model_id` from the live directory, or `NET-011` when the directory lacks it.
+    async fn model_spec(&self, config: &GlobalConfig, model_id: &str, refresh: bool) -> AppResult<ModelSpec>;
+    /// Reads the live directory again and returns every chat model it offers.
+    async fn sync_gateway_models(&self, config: &GlobalConfig) -> AppResult<Vec<ModelSpec>>;
 }
 
 /// 4. Memory palace store port (`crates/store` / `crates/net`, Section 6.6).

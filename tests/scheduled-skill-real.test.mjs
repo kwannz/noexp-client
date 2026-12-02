@@ -49,7 +49,7 @@ test("[GW-01] scheduled skills use Terra and keep saved skill metadata and works
   assert.equal(historic.defaultModel, "retired-skill-model");
   for (const skill of [fresh, imported]) await client.command("save_schedule_job", { job: newJob(skill) });
 
-  await t.test("saving an unsupported job model returns HTTP 400 and preserves existing settings", async () => {
+  await t.test("saving a job model the synced directory cannot vouch for returns HTTP 400 and preserves existing settings", async () => {
     const valid = await client.command("save_schedule_job", { job: { ...newJob(fresh), id: "explicit-terra", model: ` ${BENCH_MODEL} ` } });
     assert.equal(valid.model, BENCH_MODEL);
     for (const id of [valid.id, "new-unsupported-job"]) {
@@ -57,7 +57,9 @@ test("[GW-01] scheduled skills use Terra and keep saved skill metadata and works
         ...valid, id, name: "Invalid update", model: "retired-job-model",
       } });
       assert.equal(rejected.status, 400);
-      assert.ok(rejected.json.message.includes(BENCH_MODEL));
+      // GW-MODELS: with no directory synced, only the default model can be vouched for.
+      assert.equal(rejected.json.code, "MDL-001");
+      assert.ok(rejected.json.message.includes("retired-job-model"));
     }
     const jobs = await client.command("list_schedule_jobs");
     assert.deepEqual(jobs.find((job) => job.id === valid.id), valid);

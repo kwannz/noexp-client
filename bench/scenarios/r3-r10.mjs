@@ -4,7 +4,7 @@
 // Checks:
 //   R3              [must]   Per-turn checkpoint & rollback restore byte-identical files while
 //                            HEAD and user `.git/index` remain untouched; U13 ref layout & delete cleanup.
-//   R10a            [scored] Saving a commit/auxiliary model other than the NOEXP model is refused;
+//   R10a            [scored] Saving a commit/auxiliary model outside the synced NOEXP directory is refused;
 //                            GenerateCommitMessage reaches the gateway as that model with no reasoning
 //                            and no tools; prompt injection in diff comment leaves JSON unaffected;
 //                            invalid JSON returns explicit error (no placeholder); PushWorkspaceBranch
@@ -147,9 +147,9 @@ async function checkR10a(ctx, g, card, out) {
   const conv = (await newConversation(g, "r10a commit gen")).id;
   await bindWorkspace(g, conv, ws, "collaborate");
 
-  // Commit, auxiliary and default model are all the one NOEXP model: the commit/auxiliary
-  // routing tiers no longer exist, so saving any other model id is refused and generation
-  // always reaches the gateway as BENCH_MODEL.
+  // Commit messages and other auxiliary tasks always run on the default model (ADR-012); saving a
+  // model id the synced directory does not list is refused, and generation reaches the gateway as
+  // BENCH_MODEL.
   const baseCfg = await g.client.command("get_config");
   const routing = (commitModel, auxiliaryModel) => ({
     ...baseCfg,
@@ -182,11 +182,12 @@ async function checkR10a(ctx, g, card, out) {
 
   const reqs = g.gateway.byTag("R10A_GEN");
   const routedModels = [r1.json?.model];
-  const onlyModelRejected = (res) =>
-    res.status === 400 && String(res.json?.message ?? res.text).includes(`Only ${BENCH_MODEL} is supported`);
+  // ADR-012: a model the synced directory cannot vouch for is refused (MDL-001 unsynced, MDL-002 unlisted).
+  const unlistedRejected = (res, model) =>
+    res.status === 400 && ["MDL-001", "MDL-002"].includes(res.json?.code) && String(res.json?.message).includes(model);
   const routingOk =
-    onlyModelRejected(rejectedCommit) &&
-    onlyModelRejected(rejectedAux) &&
+    unlistedRejected(rejectedCommit, "commit-tier-model") &&
+    unlistedRejected(rejectedAux, "aux-tier-model") &&
     afterRejected.commitModel === BENCH_MODEL &&
     afterRejected.auxiliaryModel === BENCH_MODEL &&
     r1.status === 200 &&

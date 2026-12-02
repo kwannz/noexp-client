@@ -1,10 +1,10 @@
-use kernel::{ModelStreamRequest, ReasoningEffort, DEFAULT_MODEL_ID};
+use kernel::{ModelStreamRequest, ReasoningEffort};
 use serde::Serialize;
 use serde_json::Value;
 
 #[derive(Serialize)]
 pub(super) struct CreateResponse {
-    model: &'static str,
+    model: String,
     store: bool,
     include: [&'static str; 1],
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -26,7 +26,7 @@ struct Reasoning {
 impl From<&ModelStreamRequest<'_>> for CreateResponse {
     fn from(request: &ModelStreamRequest<'_>) -> Self {
         Self {
-            model: DEFAULT_MODEL_ID,
+            model: request.model.to_owned(),
             store: false,
             include: ["reasoning.encrypted_content"],
             previous_response_id: None,

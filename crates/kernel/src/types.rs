@@ -9,6 +9,11 @@ pub const DEFAULT_GATEWAY_URL: &str = "https://ai.noexp.net/v1";
 /// NOEXP's `/v1/models` entries carry no context window. NOEXP publishes 1,050,000 tokens for every
 /// GPT-6 text model at https://ai.noexp.net/docs/; for any other model the window is unknown.
 pub fn published_context_window(model_id: &str) -> Option<u32> { model_id.starts_with("gpt-6").then_some(1_050_000) }
+/// The same page publishes reasoning efforts low/medium/high/xhigh/max over `/v1/responses` for every
+/// GPT-6 text model; any other model is offered only without an effort (`Default`).
+pub fn published_reasoning_efforts(model_id: &str) -> Vec<ReasoningEffort> {
+    if model_id.starts_with("gpt-6") { ReasoningEffort::ALL.to_vec() } else { vec![ReasoningEffort::Default] }
+}
 
 fn default_true() -> bool { true }
 fn default_calibration_factor() -> f64 { 1.0 }
@@ -133,30 +138,13 @@ pub struct Conversation {
     pub created_at: String, pub updated_at: String,
 }
 
+/// One chat model from the live NOEXP directory. The directory sends only `id`, `owned_by` and
+/// `display_name` for it; the window and efforts come from NOEXP's published documentation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct ModelSpec {
-    pub id: String, pub name: String, pub provider: String, pub tags: Vec<String>,
-    pub billing_multiplier: Option<f64>, pub context_window: Option<u32>, pub input_price_per_1k: Option<f64>,
-    pub output_price_per_1k: Option<f64>, #[serde(default)] pub is_estimated: bool,
-    #[serde(default)] pub supported_efforts: Vec<ReasoningEffort>,
+    pub id: String, pub name: String, pub provider: String, pub context_window: Option<u32>,
+    #[serde(default)] pub is_estimated: bool, #[serde(default)] pub supported_efforts: Vec<ReasoningEffort>,
 }
-impl Default for ModelSpec {
-    fn default() -> Self {
-        Self {
-        id: DEFAULT_MODEL_ID.into(),
-        name: DEFAULT_MODEL_ID.into(),
-        provider: String::new(),
-        tags: Vec::new(),
-        billing_multiplier: None,
-        context_window: None,
-        input_price_per_1k: None,
-        output_price_per_1k: None,
-        is_estimated: true,
-        supported_efforts: ReasoningEffort::ALL.to_vec(),
-        }
-    }
-}
-
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
 pub enum SkillCategory { #[default] General, Research, Development, Operations, Analysis, Custom }

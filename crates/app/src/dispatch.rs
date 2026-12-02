@@ -60,7 +60,16 @@ impl AppContext {
         {
             return Ok(Vec::new());
         }
-        self.model_client.sync_gateway_models(&config).await
+        self.sync_model_directory(&config).await
+    }
+
+    /// GW-MODELS: the one path that reads the live directory for the user. Its chat models become
+    /// the set that settings, conversations and schedules may name.
+    pub(crate) async fn sync_model_directory(&self, config: &GlobalConfig) -> AppResult<Vec<ModelSpec>> {
+        let models = self.model_client.sync_gateway_models(config).await?;
+        let ids: Vec<String> = models.iter().map(|model| model.id.clone()).collect();
+        self.store.record_model_directory(&ids)?;
+        Ok(models)
     }
 
     pub async fn sync_gateway_models(&self) -> AppResult<Vec<ModelSpec>> {
@@ -71,7 +80,7 @@ impl AppContext {
             "NET-040",
             "NET-041",
         )?;
-        self.model_client.sync_gateway_models(&config).await
+        self.sync_model_directory(&config).await
     }
 
     /// Verifies the draft key at the single supported gateway without changing saved credentials.
@@ -81,7 +90,7 @@ impl AppContext {
         if effective.api_key.trim().is_empty() && effective.has_api_key {
             effective.api_key = stored.api_key;
         }
-        self.model_client.sync_gateway_models(&effective).await
+        self.sync_model_directory(&effective).await
     }
 
     pub fn list_skills(&self) -> AppResult<Vec<Skill>> {

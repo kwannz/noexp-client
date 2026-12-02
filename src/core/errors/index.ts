@@ -580,6 +580,18 @@ export function resolveErrorDisplay(
       nextStep: t("error.runLoop.next"),
     };
   }
+  if (code === "MDL-001") {
+    return {
+      summary: t("error.modelUnsynced.summary"),
+      nextStep: t("error.modelUnsynced.next"),
+    };
+  }
+  if (code === "MDL-002") {
+    return {
+      summary: t("error.modelNotOffered.summary"),
+      nextStep: t("error.modelNotOffered.next"),
+    };
+  }
   if (code === "APP-400") {
     return {
       summary: t("error.input.summary"),

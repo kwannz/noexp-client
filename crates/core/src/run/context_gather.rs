@@ -717,8 +717,11 @@ mod tests {
 
     #[async_trait]
     impl ModelClient for NoopModelClient {
-        async fn model_spec(&self, _config: &GlobalConfig, _refresh: bool) -> AppResult<ModelSpec> {
+        async fn model_spec(&self, _config: &GlobalConfig, _model_id: &str, _refresh: bool) -> AppResult<ModelSpec> {
             Ok(crate::tests::loopback_model_spec().await)
+        }
+        async fn sync_gateway_models(&self, _config: &GlobalConfig) -> AppResult<Vec<ModelSpec>> {
+            unreachable!()
         }
         async fn stream_turn(
             &self,
