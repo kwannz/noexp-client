@@ -69,7 +69,7 @@ export function ChatWorkspace({
   const { t } = useI18n();
   useDraftPersistence(conversationId, {
     onReplacedOtherEdit: () => showToast(t("chat.draftReplacedElsewhere")),
-    onSaveFailed: (err) => showToast(t("chat.draftSaveFailed"), "error", { err }),
+    onSaveFailed: (err) => showToast(err, "error"),
     onUnsavedAtClose: () => showToast(t("chat.draftNotSavedAtClose")),
   });
   const ownerApprovals = approvals.filter((item) => item.conversationId === conversationId);

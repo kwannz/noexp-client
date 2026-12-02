@@ -26,11 +26,11 @@ export function createDiagnosticsTransport(callCommand: CommandInvoker) {
         conversationId: params.conversationId ?? null,
         tags: params.tags ?? [],
       };
-      return callCommand<FeedbackReport>({ cmd: "submit_feedback", args });
+      return callCommand({ cmd: "submit_feedback", args });
     },
 
     async listFeedback(params?: Args<"list_feedback">): Promise<FeedbackReport[]> {
-      return callCommand<FeedbackReport[]>({
+      return callCommand({
         cmd: "list_feedback",
         args: {
           status: params?.status ?? null,
@@ -44,7 +44,7 @@ export function createDiagnosticsTransport(callCommand: CommandInvoker) {
       feedbackId: Args<"update_feedback_status">["feedbackId"],
       status: Args<"update_feedback_status">["status"],
     ): Promise<FeedbackReport> {
-      return callCommand<FeedbackReport>({
+      return callCommand({
         cmd: "update_feedback_status",
         args: { feedbackId, status },
       });
@@ -53,18 +53,18 @@ export function createDiagnosticsTransport(callCommand: CommandInvoker) {
     async getMonitorDashboard(
       windowHours?: Args<"get_monitor_dashboard">["windowHours"],
     ): Promise<MonitorDashboardSnapshot> {
-      return callCommand<MonitorDashboardSnapshot>({
+      return callCommand({
         cmd: "get_monitor_dashboard",
         args: { windowHours: windowHours ?? null },
       });
     },
 
     async getCodeMetrics(): Promise<CodeMetricsSnapshot> {
-      return callCommand<CodeMetricsSnapshot>({ cmd: "get_code_metrics" });
+      return callCommand({ cmd: "get_code_metrics" });
     },
 
     async listVersionMilestones(): Promise<VersionMilestone[]> {
-      return callCommand<VersionMilestone[]>({ cmd: "list_version_milestones" });
+      return callCommand({ cmd: "list_version_milestones" });
     },
   };
 }

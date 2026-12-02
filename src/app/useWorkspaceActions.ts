@@ -41,7 +41,7 @@ import { useI18n } from "@/core/i18n";
 import { getActiveRunIdForConversation, useRunStore } from "@/core/runStore";
 import { ipc, isGatewayConfigured } from "@/core/transport";
 import { buildExportFilename, triggerTextDownload } from "@/ui/download";
-import { extractErrorMessage } from "@/ui/utils";
+import type { ShowToast } from "@/core/errors";
 import {
   resolvePostDeleteAction,
   useSidebarStore,
@@ -87,11 +87,7 @@ interface UseWorkspaceActionsParams {
   handleSyncModels: (silent?: boolean) => Promise<void>;
   resetCatalog: (config: GlobalConfig) => void;
   focusComposer: () => void;
-  showToast: (
-    text: string,
-    kind?: "info" | "error",
-    meta?: { err?: unknown; runId?: string | null },
-  ) => void;
+  showToast: ShowToast;
 }
 
 export function useWorkspaceActions({
@@ -137,7 +133,7 @@ export function useWorkspaceActions({
       try {
         return (await useConversationList.getState().refresh()).conversations;
       } catch (err) {
-        showToast(extractErrorMessage(err), "error", { err });
+        showToast(err, "error");
         return [];
       }
     },
@@ -162,7 +158,7 @@ export function useWorkspaceActions({
         setSelectedPresetId(view.conversation.skillId);
         return true;
       } catch (err) {
-        if (intent === navigation.current && (activate || activeConvIdRef.current === conversationId)) showToast(extractErrorMessage(err), "error", { err });
+        if (intent === navigation.current && (activate || activeConvIdRef.current === conversationId)) showToast(err, "error");
         if (pending) setMainSelection((current) => current === pending
           ? pending.id ? { phase: "ready", id: pending.id } : { phase: "failed", id: null, error: err }
           : current);
@@ -211,7 +207,7 @@ export function useWorkspaceActions({
           setMainSelection((current) => current === pending
             ? origin ? { phase: "ready", id: origin } : { phase: "failed", id: null, error: err }
             : current);
-          showToast(extractErrorMessage(err), "error", { err });
+          showToast(err, "error");
           return null;
         }
       })();
@@ -249,7 +245,7 @@ export function useWorkspaceActions({
         setActiveSpaceId(created.spaceId);
         return created;
       } catch (err) {
-        showToast(extractErrorMessage(err), "error", { err });
+        showToast(err, "error");
         return null;
       }
     }, [activeConvId, setActiveSpaceId, setSpaces, showToast]);
@@ -269,7 +265,7 @@ export function useWorkspaceActions({
         await ipc.updateConversationSkill({ conversationId, skillId: preset?.id ?? null });
         await refreshOpenChatTree(conversationId);
       } catch (err) {
-        showToast(extractErrorMessage(err), "error", { err });
+        showToast(err, "error");
         return;
       }
     }
@@ -285,7 +281,7 @@ export function useWorkspaceActions({
       setTreeView(view);
       showToast(t("budget.compactedToast"));
     } catch (err) {
-      showToast(extractErrorMessage(err), "error", { err });
+      showToast(err, "error");
     }
   };
 
@@ -294,7 +290,7 @@ export function useWorkspaceActions({
       try {
         return await ipc.listCompactionSegments(conversationId);
       } catch (err) {
-        showToast(extractErrorMessage(err), "error", { err });
+        showToast(err, "error");
         return [];
       }
     },
@@ -314,7 +310,7 @@ export function useWorkspaceActions({
         showToast(t("budget.compactionRestoredToast"));
         return true;
       } catch (err) {
-        showToast(extractErrorMessage(err), "error", { err });
+        showToast(err, "error");
         return false;
       }
     },
@@ -358,7 +354,7 @@ export function useWorkspaceActions({
         }
       }
     } catch (err) {
-      showToast(extractErrorMessage(err), "error", { err });
+      showToast(err, "error");
       return;
     }
 
@@ -401,7 +397,7 @@ export function useWorkspaceActions({
             }
           }
         } catch (err) {
-          showToast(extractErrorMessage(err), "error", { err });
+          showToast(err, "error");
           await refreshConversations();
         }
       },
@@ -419,7 +415,7 @@ export function useWorkspaceActions({
         showToast("Thread renamed");
       }
     } catch (err) {
-      showToast(extractErrorMessage(err), "error", { err });
+      showToast(err, "error");
     }
   };
 
@@ -451,7 +447,7 @@ export function useWorkspaceActions({
       );
       showToast("Exported conversation as Markdown");
     } catch (err) {
-      showToast(extractErrorMessage(err), "error", { err });
+      showToast(err, "error");
     }
   };
 
@@ -523,7 +519,7 @@ export function useWorkspaceActions({
         await refreshOpenChatTree(owner);
         void refreshConversations();
       } catch (err) {
-        showToast(extractErrorMessage(err), "error", { err });
+        showToast(err, "error");
       } finally {
         sending.current.delete(owner);
       }
@@ -609,7 +605,7 @@ export function useWorkspaceActions({
       if (options?.returnToParent) showToast(t("side.sent"));
       void refreshConversations();
     } catch (err) {
-      showToast(extractErrorMessage(err), "error", { err });
+      showToast(err, "error");
     } finally {
       if (!queueForParent) sending.current.delete(owner);
     }
@@ -651,7 +647,7 @@ export function useWorkspaceActions({
         assistantMessageId: started.assistantMessageId,
       });
     } catch (err) {
-      showToast(extractErrorMessage(err), "error", { err });
+      showToast(err, "error");
     }
   };
 
@@ -661,7 +657,7 @@ export function useWorkspaceActions({
       try {
         if (!(await ipc.cancelGroupRound(roundId))) useGroupStore.getState().patch(owner, { activeRoundId: null });
       } catch (err) {
-        showToast(extractErrorMessage(err), "error", { err });
+        showToast(err, "error");
       }
       return;
     }
@@ -675,7 +671,7 @@ export function useWorkspaceActions({
     } catch (err) {
       // M4: Even if cancel_run fails, immediately mark stopped (unconfirmed) so the user is never locked out.
       useRunStore.getState().markUnconfirmedStop(targetRunId);
-      showToast(extractErrorMessage(err), "error", { err });
+      showToast(err, "error");
     }
   };
 
@@ -689,7 +685,7 @@ export function useWorkspaceActions({
       });
       setTreeView(view);
     } catch (err) {
-      showToast(extractErrorMessage(err), "error", { err });
+      showToast(err, "error");
     }
   };
 
@@ -716,7 +712,7 @@ export function useWorkspaceActions({
         };
       }, owner);
     } catch (err) {
-      showToast(extractErrorMessage(err), "error", { err });
+      showToast(err, "error");
     }
   };
 
@@ -746,7 +742,7 @@ export function useWorkspaceActions({
       );
       if (owner === activeConvIdRef.current) focusComposer();
     } catch (err) {
-      showToast(extractErrorMessage(err), "error", { err });
+      showToast(err, "error");
     } finally {
       updateDraft(owner, { enhancing: false });
     }
@@ -794,7 +790,7 @@ export function useWorkspaceActions({
       await ipc.releaseBrowserSpace(spaceId);
       setSpaces((prev) => prev.filter((space) => space.spaceId !== spaceId));
     } catch (err) {
-      showToast(extractErrorMessage(err), "error", { err });
+      showToast(err, "error");
     }
   };
 
@@ -840,7 +836,7 @@ export function useWorkspaceActions({
       focusComposer();
       showToast(t("browser.ego.pickElementAttached"), "info");
     } catch (err) {
-      showToast(extractErrorMessage(err), "error", { err });
+      showToast(err, "error");
     }
   };
 
@@ -865,7 +861,7 @@ export function useWorkspaceActions({
       );
       return true;
     } catch (err) {
-      showToast(extractErrorMessage(err), "error", { err });
+      showToast(err, "error");
       return false;
     }
   };

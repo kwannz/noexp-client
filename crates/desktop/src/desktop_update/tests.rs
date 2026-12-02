@@ -19,8 +19,9 @@ fn accepts_release_bundle_types_and_rejects_insecure_channel_urls() {
         "https://example.com/a#channel",
         "file:///etc/passwd",
     ] {
-        assert!(endpoint_url(url).is_err());
+        assert_eq!(endpoint_url(url).unwrap_err().code(), "UPD-002");
     }
+    assert_eq!(endpoint_url("not a URL").unwrap_err().code(), "UPD-001");
     assert_eq!(
         endpoint_url(" https://example.com/latest ").unwrap().path(),
         "/latest"
@@ -72,7 +73,9 @@ fn desktop_source_survives_reopen_rejects_invalid_changes_and_clears_in_its_prof
 fn malformed_endpoint_reports_the_url_parser_reason() {
     for malformed in ["https://[not-an-ip]/", "https://example.com:not-a-port"] {
         let reason = Url::parse(malformed).unwrap_err().to_string();
-        assert!(endpoint_url(malformed).unwrap_err().contains(&reason));
+        let err = endpoint_url(malformed).unwrap_err();
+        assert_eq!(err.code(), "UPD-001");
+        assert!(err.detail().contains(&reason));
     }
 }
 
@@ -99,7 +102,9 @@ fn setting_source_while_an_update_holds_the_lock_keeps_the_stored_channel() {
         .set_source(Some("https://example.com/stable"))
         .unwrap();
     let _active = settings.offer.try_lock().unwrap();
-    assert!(settings.set_source(None).is_err());
+    let busy = settings.set_source(None).unwrap_err();
+    assert_eq!(busy.code(), "UPD-007");
+    assert!(busy.detail().contains("already in progress"));
     assert_eq!(
         settings.read_source().unwrap().as_deref(),
         Some("https://example.com/stable")
@@ -138,7 +143,9 @@ fn damaged_source_keeps_build_info_and_supports_repair_or_clear_without_changing
             .as_deref()
             .is_some_and(|error| !error.is_empty()));
         let reported_error = broken.source_error.clone().unwrap();
-        assert_eq!(broken.ensure_ready().unwrap_err(), reported_error);
+        let refused = broken.ensure_ready().unwrap_err();
+        assert_eq!(refused.code(), "UPD-005");
+        assert_eq!(refused.detail(), reported_error);
         assert_eq!(std::fs::read(&settings.source_file).unwrap(), damaged);
         settings.set_source(replacement).unwrap();
         let repaired = info();
@@ -149,4 +156,30 @@ fn damaged_source_keeps_build_info_and_supports_repair_or_clear_without_changing
             b"unrelated user setting"
         );
     }
+}
+
+#[test]
+fn update_failures_reach_the_window_as_coded_errors_that_keep_their_reason() {
+    let dir = tempfile::tempdir().unwrap();
+    let disabled = Updates::new(dir.path())
+        .info(PackageKind::PackageManager, None)
+        .ensure_ready()
+        .unwrap_err();
+    assert_eq!(disabled.code(), "UPD-008");
+    // What the window receives: the AppError payload, with the reason in its detail.
+    let payload = serde_json::to_value(&disabled).unwrap();
+    assert_eq!(payload["code"], "UPD-008");
+    assert_eq!(
+        payload["detail"],
+        "This package does not support signed desktop updates."
+    );
+
+    let runtime = tauri::async_runtime::block_on(async {
+        Updates::new(dir.path())
+            .install("https://example.com/stable", "1.2.3")
+            .await
+            .unwrap_err()
+    });
+    assert_eq!(runtime.code(), "UPD-012");
+    assert!(runtime.detail().contains("Check for this update again"));
 }

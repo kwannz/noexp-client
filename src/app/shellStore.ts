@@ -5,7 +5,7 @@
 import { useCallback, type SetStateAction } from "react";
 import { create } from "zustand";
 import type { GlobalConfig } from "@/core/bindings";
-import { describeAppError, type ThreePartErrorView } from "@/core/errors";
+import { describeAppError, type ShowToast, type ThreePartErrorView } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
 import type { ToastMessage } from "@/app/ErrorToast";
 
@@ -52,17 +52,15 @@ export const useShellStore = create<ShellState>((set) => ({
 /** The active main conversation, for drawers that work on it. */
 export const selectActiveConversationId = (s: ShellState) => s.mainSelection.id;
 
-export type ShowToast = (
-  text: string,
-  kind?: "info" | "error",
-  meta?: { err?: unknown; runId?: string | null },
-) => void;
-
-/** The one way to show a toast: an error carries its three-part explanation in the current language. */
+/** The one way to show a toast. */
 export function useShowToast(): ShowToast {
   const { t } = useI18n();
-  return useCallback<ShowToast>((text, kind = "info", meta) => {
-    const errorView = kind === "error" ? describeAppError(meta?.err ?? text, t, meta?.runId) : undefined;
-    useShellStore.getState().notify(kind, text, errorView);
+  return useCallback<ShowToast>((content: unknown, kind: "info" | "error" = "info", meta?: { runId?: string | null }) => {
+    if (kind === "error") {
+      const errorView = describeAppError(content, t, meta?.runId);
+      useShellStore.getState().notify("error", errorView.summary, errorView);
+      return;
+    }
+    useShellStore.getState().notify("info", typeof content === "string" ? content : describeAppError(content, t).summary);
   }, [t]);
 }

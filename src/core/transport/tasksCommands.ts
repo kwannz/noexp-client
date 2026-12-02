@@ -12,18 +12,18 @@ import type {
 export function createTasksTransport(callCommand: CommandInvoker) {
   return {
     async listScheduleJobs(): Promise<ScheduleJob[]> {
-      return callCommand<ScheduleJob[]>({ cmd: "list_schedule_jobs" });
+      return callCommand({ cmd: "list_schedule_jobs" });
     },
 
     async saveScheduleJob(job: Args<"save_schedule_job">["job"]): Promise<ScheduleJob> {
-      return callCommand<ScheduleJob>({
+      return callCommand({
         cmd: "save_schedule_job",
         args: { job },
       });
     },
 
     async deleteScheduleJob(jobId: Args<"delete_schedule_job">["jobId"]): Promise<boolean> {
-      return callCommand<boolean>({
+      return callCommand({
         cmd: "delete_schedule_job",
         args: { jobId },
       });
@@ -33,7 +33,7 @@ export function createTasksTransport(callCommand: CommandInvoker) {
       jobId: Args<"toggle_schedule_job">["jobId"],
       enabled: Args<"toggle_schedule_job">["enabled"],
     ): Promise<ScheduleJob> {
-      return callCommand<ScheduleJob>({
+      return callCommand({
         cmd: "toggle_schedule_job",
         args: { jobId, enabled },
       });
@@ -42,14 +42,14 @@ export function createTasksTransport(callCommand: CommandInvoker) {
     async runScheduleJobNow(
       jobId: Args<"run_schedule_job_now">["jobId"],
     ): Promise<ScheduleRunRecord> {
-      return callCommand<ScheduleRunRecord>({
+      return callCommand({
         cmd: "run_schedule_job_now",
         args: { jobId },
       });
     },
 
     async listScheduleRuns(params?: Args<"list_schedule_runs">): Promise<ScheduleRunRecord[]> {
-      return callCommand<ScheduleRunRecord[]>({
+      return callCommand({
         cmd: "list_schedule_runs",
         args: {
           jobId: params?.jobId ?? null,
@@ -59,7 +59,7 @@ export function createTasksTransport(callCommand: CommandInvoker) {
     },
 
     async listTodos(params?: Args<"list_todos">): Promise<TodoItem[]> {
-      return callCommand<TodoItem[]>({
+      return callCommand({
         cmd: "list_todos",
         args: {
           includeDone: params?.includeDone ?? null,
@@ -69,21 +69,21 @@ export function createTasksTransport(callCommand: CommandInvoker) {
     },
 
     async saveTodo(todo: Args<"save_todo">["todo"]): Promise<TodoItem> {
-      return callCommand<TodoItem>({
+      return callCommand({
         cmd: "save_todo",
         args: { todo },
       });
     },
 
     async deleteTodo(todoId: Args<"delete_todo">["todoId"]): Promise<boolean> {
-      return callCommand<boolean>({
+      return callCommand({
         cmd: "delete_todo",
         args: { todoId },
       });
     },
 
     async listWorkTasks(params?: Args<"list_work_tasks">): Promise<WorkTaskItem[]> {
-      return callCommand<WorkTaskItem[]>({
+      return callCommand({
         cmd: "list_work_tasks",
         args: {
           status: params?.status ?? null,
@@ -94,14 +94,14 @@ export function createTasksTransport(callCommand: CommandInvoker) {
     },
 
     async saveWorkTask(task: Args<"save_work_task">["task"]): Promise<WorkTaskItem> {
-      return callCommand<WorkTaskItem>({
+      return callCommand({
         cmd: "save_work_task",
         args: { task },
       });
     },
 
     async deleteWorkTask(taskId: Args<"delete_work_task">["taskId"]): Promise<boolean> {
-      return callCommand<boolean>({
+      return callCommand({
         cmd: "delete_work_task",
         args: { taskId },
       });

@@ -33,7 +33,7 @@ test.after(async () => {
 });
 
 test("[Goal-1B] httpShell preserves structured AppErrorPayload fields and triggers onTransportResync on system:lagged and reconnect", async () => {
-  const { createHttpShellClient, HttpShellAppError } = await loadTsModule(
+  const { createHttpShellClient } = await loadTsModule(
     "src/core/transport/httpShell.ts",
     "httpShell.mjs",
   );

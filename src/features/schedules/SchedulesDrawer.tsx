@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import type { ScheduleJob, ScheduleTrigger } from "@/core/bindings";
 import { SPECIALIST_ROLE_IDS } from "@/core/delegateRoles";
+import { describeErrorSummary } from "@/core/errors";
 import { useI18n, type TranslationKey } from "@/core/i18n";
 import { normalizeEntityTag } from "@/core/skillHelpers";
 import { isImeComposing } from "@/ui/ime";
@@ -218,8 +219,8 @@ export function SchedulesDrawer({
           <InlineNotice tone="success">{noticeText}</InlineNotice>
         )}
 
-        {(error || formError) && (
-          <InlineNotice tone="error">{formError ?? error}</InlineNotice>
+        {(error != null || formError) && (
+          <InlineNotice tone="error">{formError ?? describeErrorSummary(error, tp)}</InlineNotice>
         )}
 
         {editingJob ? (

@@ -3,7 +3,7 @@ import { FilePlus2, FolderOpen, FolderPlus, GitBranch, Loader2, Pencil, Quote, R
 import type { PermissionMode, WorkspaceEntryOp, WorkspaceFileEntry } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
 import { ipc } from "@/core/transport";
-import { describeAppError, extractErrorMessage } from "@/core/errors";
+import { describeAppError } from "@/core/errors";
 import { Button, Dialog, SegmentedControl } from "@/ui/primitives";
 import { FileTree } from "./FileTree";
 import { formatFileReference } from "./fileReferences";
@@ -45,7 +45,7 @@ export function FilesPane({ conversationId, cwd, isGitRepo, permissionMode, visi
   const [operation, setOperation] = useState<{ op: WorkspaceEntryOp; path: string } | null>(null);
   const [pathDraft, setPathDraft] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<unknown>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [reloadConfirm, setReloadConfirm] = useState(false);
   const editorRef = useRef<HTMLTextAreaElement>(null);
@@ -54,7 +54,7 @@ export function FilesPane({ conversationId, cwd, isGitRepo, permissionMode, visi
   const document = selected ? session.documents[selected] : null;
   const dirtyPaths = Object.entries(session.documents).filter(([, doc]) => doc.draft !== doc.saved.content).map(([path]) => path);
   const readOnly = !editable || Boolean(document?.saved.isBinary || document?.saved.truncated);
-  const displayedError = error || session.error;
+  const displayedError = error ?? session.error;
   const errorView = displayedError ? describeAppError(displayedError, t) : null;
 
   useEffect(() => { setReloadConfirm(false); }, [selected]);
@@ -100,7 +100,7 @@ export function FilesPane({ conversationId, cwd, isGitRepo, permissionMode, visi
     const ok = await ipc.mutateWorkspaceEntry(scope.conversationId, operation.op, path,
       operation.op === "rename" ? pathDraft.trim() : null, operation.op === "delete").then(
       (result) => result,
-      (reason: unknown) => { setError(extractErrorMessage(reason)); return false; },
+      (reason: unknown) => { setError(reason); return false; },
     );
     if (ok) {
       if (operation.op === "rename" || operation.op === "delete") forgetPath(scope, path);
@@ -149,7 +149,7 @@ export function FilesPane({ conversationId, cwd, isGitRepo, permissionMode, visi
       {!remote && !isGitRepo && <Button size="xs" variant="outline" data-testid="files-init-git" disabled={permissionMode === "plan" || busy} onClick={() => {
         setBusy(true); setError(null);
         void onInitGit(conversationId).then(() => { setNotice(t("files.gitReady")); onWorkspaceChanged?.(); },
-          (reason: unknown) => setError(extractErrorMessage(reason))).finally(() => setBusy(false));
+          (reason: unknown) => setError(reason)).finally(() => setBusy(false));
       }}><GitBranch className="h-3 w-3" />{t("files.initGit")}</Button>}
     </div>
     {remote && <p data-testid="files-remote-readonly" className="px-3 py-2 text-[12px] text-ink-secondary border-b border-hairline">{t("env.remoteFilesReadOnly")}</p>}
@@ -216,7 +216,7 @@ export function FilesPane({ conversationId, cwd, isGitRepo, permissionMode, visi
         <h2 className="text-base font-medium">{operation?.op === "delete" ? t("files.deleteConfirm") : t("files.fileAction")}</h2>
         {operation?.op === "delete" ? <><p className="text-[13px] break-all">{operation.path}</p><p className="text-[12px] text-ink-secondary">{t("files.deleteWarning")}</p></> :
           <label className="block text-[12px]">{t("files.relativePath")}<input autoFocus value={pathDraft} onChange={(event) => setPathDraft(event.target.value)} className="mt-2 w-full rounded border border-hairline bg-canvas p-2" /></label>}
-        {error && errorView && <p role="alert" className="text-[12px] text-accent-rose break-words">{errorView.summary} {errorView.nextStep}</p>}
+        {error != null && errorView && <p role="alert" className="text-[12px] text-accent-rose break-words">{errorView.summary} {errorView.nextStep}</p>}
         <div className="flex justify-end gap-2"><Button variant="ghost" disabled={busy} onClick={() => setOperation(null)}>{t("files.cancel")}</Button>
           <Button variant={operation?.op === "delete" ? "danger" : "default"} disabled={busy || (operation?.op !== "delete" && !pathDraft.trim())} onClick={() => { void runMutation(); }}>{operation?.op === "delete" ? t("files.delete") : t("files.confirm")}</Button></div>
       </div>

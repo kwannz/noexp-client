@@ -9,7 +9,7 @@ import { useI18n } from "@/core/i18n";
 import type { SplitPaneTab } from "@/core/layoutModel";
 import type { ConversationWorkspaceCreatedPayload } from "@/core/bindings";
 import { ipc, isTauriRuntime } from "@/core/transport";
-import { extractErrorMessage } from "@/core/errors";
+import { describeAppError, describeErrorSummary, LocalizedError } from "@/core/errors";
 import { logWarn } from "@/core/log";
 import { Button } from "@/ui/primitives";
 import { copyToClipboard } from "@/ui/clipboard";
@@ -36,7 +36,7 @@ export function WorkspaceEnvironment({ welcome, conversationId, workspaceRoot, f
   const current = useRef({ conversationId, onWorkspaceChanged, onOpenPane });
   current.current = { conversationId, onWorkspaceChanged, onOpenPane };
   useEffect(() => { onFolderPickerChange(false); setSwitcherOpen(false); setReleaseNotice(null); setWarnings([]); }, [conversationId, onFolderPickerChange]);
-  const bindFailure = (error: unknown) => (error ? extractErrorMessage(error) : t("files.bindFailed"));
+  const bindFailure = (error: unknown) => error ?? new LocalizedError(t("files.bindFailed"));
   /**
    * The one way a local folder is chosen (picker and recent folders). One backend step binds the
    * folder and moves the conversation off its server; a failure throws and changes neither. Once
@@ -47,11 +47,11 @@ export function WorkspaceEnvironment({ welcome, conversationId, workspaceRoot, f
     setReleaseNotice(null);
     setWarnings([]);
     const bound = await useWorkspaceStore.getState().bindWorkspace(id, path);
-    if (!bound) throw new Error(bindFailure(useWorkspaceStore.getState().byConversation[id]?.error));
+    if (!bound) throw bindFailure(useWorkspaceStore.getState().byConversation[id]?.error);
     const found: string[] = [];
     if (bound.cleanupError) {
       logWarn("environment", "receipt_cleanup_pending", bound.cleanupError);
-      found.push(t("files.cleanupPending", { error: extractErrorMessage(bound.cleanupError) }));
+      found.push(t("files.cleanupPending", { error: describeAppError(bound.cleanupError, t).summary }));
     }
     if (current.current.conversationId === id) current.current.onWorkspaceChanged(id);
     try {
@@ -59,7 +59,7 @@ export function WorkspaceEnvironment({ welcome, conversationId, workspaceRoot, f
       if (released) setReleaseNotice(t("env.released", { host: released.label }));
     } catch (err) {
       logWarn("environment", "release_server_failed", err);
-      found.push(t("env.releaseFailed", { error: extractErrorMessage(err) }));
+      found.push(t("env.releaseFailed", { error: describeAppError(err, t).summary }));
     }
     setWarnings(found);
   };
@@ -92,7 +92,7 @@ export function WorkspaceEnvironment({ welcome, conversationId, workspaceRoot, f
     <FolderPicker key={`picker:${conversationId ?? ""}`} open={folderPickerOpen} initialPath={boundPath}
       onClose={() => onFolderPickerChange(false)} onSelect={async (path) => {
         const id = conversationId || await onRequireConversation();
-        if (!id) throw new Error(t("files.createConversation"));
+        if (!id) throw new LocalizedError(t("files.createConversation"));
         await bindLocalFolder(id, path);
         if (current.current.conversationId === id) current.current.onOpenPane("files");
         return true;
@@ -100,12 +100,12 @@ export function WorkspaceEnvironment({ welcome, conversationId, workspaceRoot, f
         let root = boundPath;
         if (conversationId && !root && !status) {
           const fresh = await useWorkspaceStore.getState().refreshStatus(conversationId);
-          if (!fresh) throw new Error(bindFailure(useWorkspaceStore.getState().byConversation[conversationId]?.error));
+          if (!fresh) throw bindFailure(useWorkspaceStore.getState().byConversation[conversationId]?.error);
           if (current.current.conversationId !== conversationId) return false;
           root = fresh.rootPath;
         }
         const id = conversationId && !root ? conversationId : await onRequireConversation(Boolean(root));
-        if (!id) throw new Error(t("files.createConversation"));
+        if (!id) throw new LocalizedError(t("files.createConversation"));
         const workspace = await ipc.createWorkspace(id, name);
         onWorkspaceCreated({ conversationId: id, workspaceRoot: workspace.rootPath });
         if (current.current.conversationId === id) current.current.onOpenPane("files");
@@ -119,21 +119,21 @@ function WorkspaceCreatedNotice({ root, conversationId, onDismiss }: {
 }) {
   const { t } = useI18n();
   const [notice, setNotice] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<unknown>(null);
   return <><div role="status" className="flex flex-wrap items-center gap-2 px-3 py-2 text-[12px] text-ink-secondary">
       <span className="min-w-0 flex-1 break-all select-text">{notice || t("files.workspaceCreated", { path: root })}</span>
       <Button size="xs" variant="ghost" onClick={() => {
         setError(null);
         void copyToClipboard(root).then((ok) => {
-          if (ok) setNotice(t("files.pathCopied")); else setError(t("files.pathCopyFailed"));
+          if (ok) setNotice(t("files.pathCopied")); else setError(new LocalizedError(t("files.pathCopyFailed")));
         });
       }}><Copy className="h-3 w-3" />{t("files.copyFolderPath")}</Button>
       {isTauriRuntime() && <Button size="xs" variant="ghost" onClick={() => {
         setError(null);
-        void ipc.revealWorkspace(conversationId).catch((reason: unknown) => setError(extractErrorMessage(reason)));
+        void ipc.revealWorkspace(conversationId).catch((reason: unknown) => setError(reason));
       }}><FolderOpen className="h-3 w-3" />{t("files.revealWorkspace")}</Button>}
       <Button size="icon" variant="ghost" aria-label={t("common.close")} onClick={onDismiss}><X className="h-3 w-3" /></Button>
     </div>
-    {error && <p role="alert" className="px-3 py-1 text-[12px] text-accent-rose break-words">{error}</p>}
+    {error != null && <p role="alert" className="px-3 py-1 text-[12px] text-accent-rose break-words">{describeErrorSummary(error, t)}</p>}
   </>;
 }

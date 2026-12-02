@@ -6,11 +6,11 @@ import { refreshOpenChatTree } from "@/app/refreshChatTree";
 import { useConversationList } from "@/app/conversationList";
 import { ipc } from "@/core/transport";
 import { useChatStore } from "@/features/chat/store";
-import { extractErrorMessage } from "@/ui/utils";
+import type { ShowToast } from "@/core/errors";
 
 export function useSideChat(
   parentId: string | null,
-  showError: (message: string, kind: "error", details: { err: unknown }) => void,
+  showToast: ShowToast,
 ) {
   const [selection, setSelection] = useState<{ parentId: string; id: string; children: Conversation[] } | null>(null);
   const [pendingOwner, setPendingOwner] = useState<string | null>(null);
@@ -53,7 +53,7 @@ export function useSideChat(
       useChatStore.getState().updateTree(view, child.id);
       setSelection({ parentId, id: child.id, children: existing ? children : [child, ...children] });
     } catch (err) {
-      if (intent.current === request && parent.current === parentId) showError(extractErrorMessage(err), "error", { err });
+      if (intent.current === request && parent.current === parentId) showToast(err, "error");
     } finally {
       if (request === intent.current) {
         pending.current = null;

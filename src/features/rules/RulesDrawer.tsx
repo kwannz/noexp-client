@@ -9,6 +9,7 @@ import {
   Trash2,
 } from "lucide-react";
 import type { UserRuleAction } from "@/core/bindings";
+import { describeErrorSummary } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
 import { Badge, Button, Drawer } from "@/ui/primitives";
 import { useRulesStore } from "@/features/rules/store";
@@ -98,10 +99,10 @@ export function RulesDrawer({ open, onClose, onNotice }: RulesDrawerProps) {
       widthClass="w-full sm:w-[540px]"
     >
       <div className="space-y-5">
-        {error && (
+        {error != null && (
           <div className="rounded-xl border border-accent-rose/40 bg-[var(--accent-rose-soft)] px-3 py-2 text-[12px] text-accent-rose flex items-start gap-2">
             <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-            <span className="break-words">{error}</span>
+            <span className="break-words">{describeErrorSummary(error, t)}</span>
           </div>
         )}
 

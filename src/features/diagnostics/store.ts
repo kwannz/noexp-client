@@ -6,18 +6,19 @@
  */
 import { create } from "zustand";
 import type { DiagnoseReport, RunTraceEvent } from "@/core/bindings";
-import { extractErrorMessage } from "@/core/errors";
 import { ipc } from "@/core/transport";
 
 interface DiagnosticsState {
   loading: boolean;
-  error: string | null;
+  /** The raw failure, shown through `describeAppError`; null when there is none. */
+  error: unknown;
   selectedRunId: string | null;
   selectedConversationId: string | null;
   events: RunTraceEvent[];
   diagnoseReport: DiagnoseReport | null;
   diagnoseLoading: boolean;
-  diagnoseError: string | null;
+  /** The raw failure, shown through `describeAppError`; null when there is none. */
+  diagnoseError: unknown;
   loadForRun: (runId?: string | null, conversationId?: string | null) => Promise<void>;
   refresh: () => Promise<void>;
   runDiagnose: () => Promise<void>;
@@ -46,7 +47,7 @@ export const useDiagnosticsStore = create<DiagnosticsState>((set, get) => ({
       const events = await ipc.getRunTrace({ runId, conversationId, limit: 200 });
       if (stillSelected()) set({ events, loading: false });
     } catch (err) {
-      if (stillSelected()) set({ error: extractErrorMessage(err), loading: false });
+      if (stillSelected()) set({ error: err, loading: false });
     }
   },
 
@@ -57,7 +58,7 @@ export const useDiagnosticsStore = create<DiagnosticsState>((set, get) => ({
       set({ diagnoseReport, diagnoseLoading: false });
     } catch (err) {
       set({
-        diagnoseError: extractErrorMessage(err),
+        diagnoseError: err,
         diagnoseLoading: false,
       });
     }

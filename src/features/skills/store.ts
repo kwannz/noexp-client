@@ -6,7 +6,6 @@
  */
 import { create } from "zustand";
 import type { Skill } from "@/core/bindings";
-import { extractErrorMessage } from "@/core/errors";
 import { useSkillsCatalog } from "@/core/skillsCatalog";
 import { ipc } from "@/core/transport";
 import {
@@ -17,7 +16,8 @@ import {
 interface SkillsStoreState {
   loading: boolean;
   saving: boolean;
-  error: string | null;
+  /** The raw failure, shown through `describeAppError`; null when there is none. */
+  error: unknown;
   notice: string | null;
   categoryFilter: SkillCategoryFilter;
   tagFilter: string | null;
@@ -56,7 +56,7 @@ export const useSkillsStore = create<SkillsStoreState>((set, get) => ({
       await useSkillsCatalog.getState().refresh();
       set({ loading: false });
     } catch (err) {
-      set({ error: extractErrorMessage(err), loading: false });
+      set({ error: err, loading: false });
     }
   },
 
@@ -71,7 +71,7 @@ export const useSkillsStore = create<SkillsStoreState>((set, get) => ({
       set({ saving: false, notice: "saved" });
       return saved;
     } catch (err) {
-      set({ saving: false, error: extractErrorMessage(err) });
+      set({ saving: false, error: err });
       return null;
     }
   },
@@ -84,7 +84,7 @@ export const useSkillsStore = create<SkillsStoreState>((set, get) => ({
       set({ saving: false, notice: ok ? "deleted" : null });
       return ok;
     } catch (err) {
-      set({ saving: false, error: extractErrorMessage(err) });
+      set({ saving: false, error: err });
       return false;
     }
   },
@@ -102,7 +102,7 @@ export const useSkillsStore = create<SkillsStoreState>((set, get) => ({
       set({ saving: false, notice: `imported:${imported.length}` });
       return imported.length;
     } catch (err) {
-      set({ saving: false, error: extractErrorMessage(err) });
+      set({ saving: false, error: err });
       return null;
     }
   },

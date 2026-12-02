@@ -13,7 +13,8 @@ export interface ToolServices {
   catalog: {
     models: ModelSpec[];
     status: ModelCatalogStatus;
-    error: string | null;
+    /** The raw sync failure, shown through `describeAppError`. */
+    error: unknown;
     syncing: boolean;
     sync: () => Promise<void>;
   };

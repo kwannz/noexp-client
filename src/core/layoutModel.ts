@@ -1,3 +1,4 @@
+import { parseAppError } from "@/core/errors";
 import { logWarn } from "@/core/log";
 
 export type SplitPaneTab = "files" | "browser" | "preview" | "terminal" | "review" | "diff" | "desktop";
@@ -139,7 +140,7 @@ export function parseStoredLayout(
   try {
     parsed = JSON.parse(raw);
   } catch (err) {
-    warn(`[noexp/layout] invalid JSON in stored ${tier} layout; using default: ${String(err)}`);
+    warn(`[noexp/layout] invalid JSON in stored ${tier} layout; using default: ${parseAppError(err).message}`);
     return fallback;
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {

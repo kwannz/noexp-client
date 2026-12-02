@@ -14,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 import type { FeedbackStatus } from "@/core/bindings";
+import { describeErrorSummary } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
 import { isImeComposing } from "@/ui/ime";
 import { Badge, Button, Drawer, InlineNotice } from "@/ui/primitives";
@@ -356,8 +357,8 @@ export function FeedbackDrawer({
               )}
             </div>
 
-            {(validationError || submitError) && (
-              <InlineNotice tone="error">{validationError ?? submitError}</InlineNotice>
+            {(validationError || submitError != null) && (
+              <InlineNotice tone="error">{validationError ?? describeErrorSummary(submitError, tg)}</InlineNotice>
             )}
 
             <div className="flex justify-end">
@@ -422,8 +423,8 @@ export function FeedbackDrawer({
               />
             </div>
 
-            {listError && (
-              <InlineNotice tone="error">{listError}</InlineNotice>
+            {listError != null && (
+              <InlineNotice tone="error">{describeErrorSummary(listError, tg)}</InlineNotice>
             )}
 
             {loadingReports && reports.length === 0 ? (

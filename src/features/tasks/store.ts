@@ -11,7 +11,6 @@ import type {
   WorkTaskItem,
   WorkTaskStatus,
 } from "@/core/bindings";
-import { extractErrorMessage } from "@/core/errors";
 import { useSkillsCatalog } from "@/core/skillsCatalog";
 import { ipc } from "@/core/transport";
 import {
@@ -25,7 +24,8 @@ interface TasksStoreState {
   workTasks: WorkTaskItem[];
   loading: boolean;
   saving: boolean;
-  error: string | null;
+  /** The raw failure, shown through `describeAppError`; null when there is none. */
+  error: unknown;
   notice: string | null;
   includeDone: boolean;
   todoTagFilter: string | null;
@@ -94,7 +94,7 @@ export const useTasksStore = create<TasksStoreState>((set, get) => ({
       ]);
       set({ todos, workTasks, loading: false });
     } catch (err) {
-      set({ error: extractErrorMessage(err), loading: false });
+      set({ error: err, loading: false });
     }
   },
 
@@ -109,7 +109,7 @@ export const useTasksStore = create<TasksStoreState>((set, get) => ({
       }));
       return saved;
     } catch (err) {
-      set({ saving: false, error: extractErrorMessage(err) });
+      set({ saving: false, error: err });
       return null;
     }
   },
@@ -126,7 +126,7 @@ export const useTasksStore = create<TasksStoreState>((set, get) => ({
         todos: state.todos.map((t) => (t.id === saved.id ? saved : t)),
       }));
     } catch (err) {
-      set({ error: extractErrorMessage(err) });
+      set({ error: err });
     }
   },
 
@@ -140,7 +140,7 @@ export const useTasksStore = create<TasksStoreState>((set, get) => ({
         }));
       }
     } catch (err) {
-      set({ error: extractErrorMessage(err) });
+      set({ error: err });
     }
   },
 
@@ -156,7 +156,7 @@ export const useTasksStore = create<TasksStoreState>((set, get) => ({
       set({ saving: false, workTasks: allWorkTasks, notice: "saved" });
       return saved;
     } catch (err) {
-      set({ saving: false, error: extractErrorMessage(err) });
+      set({ saving: false, error: err });
       return null;
     }
   },
@@ -182,7 +182,7 @@ export const useTasksStore = create<TasksStoreState>((set, get) => ({
       const allWorkTasks = await ipc.listWorkTasks();
       set({ saving: false, workTasks: allWorkTasks });
     } catch (err) {
-      set({ saving: false, error: extractErrorMessage(err) });
+      set({ saving: false, error: err });
     }
   },
 
@@ -202,7 +202,7 @@ export const useTasksStore = create<TasksStoreState>((set, get) => ({
       });
       return subtasks.length;
     } catch (err) {
-      set({ saving: false, error: extractErrorMessage(err) });
+      set({ saving: false, error: err });
       return 0;
     }
   },

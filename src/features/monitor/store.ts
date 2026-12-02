@@ -11,7 +11,6 @@ import type {
   MonitorDashboardSnapshot,
   RunTraceEvent,
 } from "@/core/bindings";
-import { extractErrorMessage } from "@/core/errors";
 import { ipc } from "@/core/transport";
 
 export type MonitorWindowHours = 24 | 168 | 720;
@@ -88,7 +87,8 @@ export function computeBucketScale(buckets: ReadonlyArray<MetricBucket>): {
 interface MonitorStoreState {
   windowHours: MonitorWindowHours;
   loading: boolean;
-  error: string | null;
+  /** The raw failure, shown through `describeAppError`; null when there is none. */
+  error: unknown;
   snapshot: MonitorDashboardSnapshot | null;
   recentTrace: RunTraceEvent[];
 
@@ -123,7 +123,7 @@ export const useMonitorStore = create<MonitorStoreState>((set, get) => ({
       });
     } catch (err) {
       set({
-        error: extractErrorMessage(err),
+        error: err,
         loading: false,
       });
     }

@@ -1,3 +1,4 @@
+import { describeAppError } from "@/core/errors";
 import { useCallback, useEffect, useState } from "react";
 import { Camera, Monitor, RefreshCw, ShieldCheck, TreePine } from "lucide-react";
 import type {
@@ -47,7 +48,7 @@ export function ComputerPane({ visible }: { visible: boolean }) {
         setWindows([]);
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
+      setErrorMsg(describeAppError(err, t).summary);
     } finally {
       setLoading(false);
     }
@@ -77,7 +78,7 @@ export function ComputerPane({ visible }: { visible: boolean }) {
         });
         setSnapshot(res);
       } catch (err) {
-        setErrorMsg(err instanceof Error ? err.message : String(err));
+        setErrorMsg(describeAppError(err, t).summary);
       } finally {
         setLoading(false);
       }
@@ -97,7 +98,7 @@ export function ComputerPane({ visible }: { visible: boolean }) {
       });
       setScreenshot(res);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
+      setErrorMsg(describeAppError(err, t).summary);
     } finally {
       setLoading(false);
     }

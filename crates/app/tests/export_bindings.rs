@@ -214,7 +214,8 @@ fn read_ts_files(dir: &Path) -> BTreeMap<String, String> {
     for entry in std::fs::read_dir(dir).expect("read bindings dir") {
         let entry = entry.expect("dir entry");
         let name = entry.file_name().to_string_lossy().to_string();
-        if name.ends_with(".ts") && name != "index.ts" {
+        // `CommandResultMap.ts` is written and checked by the command registry's own test.
+        if name.ends_with(".ts") && name != "index.ts" && name != "CommandResultMap.ts" {
             let content = std::fs::read_to_string(entry.path()).expect("read ts file");
             map.insert(name, content);
         }

@@ -7,7 +7,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import type { CodeMetricsSnapshot } from "@/core/bindings";
-import { extractErrorMessage } from "@/core/errors";
+import { describeAppError } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
 import { ipc } from "@/core/transport";
 import { Badge, Button, InlineNotice, Meter } from "@/ui/primitives";
@@ -66,7 +66,7 @@ export function CodeMetricsTab() {
       const snap = await ipc.getCodeMetrics();
       setMetrics(snap);
     } catch (err) {
-      setError(extractErrorMessage(err));
+      setError(describeAppError(err, t3).summary);
     } finally {
       setLoading(false);
     }

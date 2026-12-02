@@ -12,7 +12,6 @@ import type {
   WorkflowStage,
   WorkflowState,
 } from "@/core/bindings";
-import { extractErrorMessage } from "@/core/errors";
 import { ipc } from "@/core/transport";
 
 export const WORKFLOW_PROGRESS_STAGES: readonly WorkflowStage[] = [
@@ -187,7 +186,8 @@ interface WorkflowStoreState {
   loadingWorkflow: boolean;
   mutating: boolean;
   cancellingBackgroundJobId: string | null;
-  error: string | null;
+  /** The raw failure, shown through `describeAppError`; null when there is none. */
+  error: unknown;
 
   refreshBackgroundJobs: () => Promise<BackgroundTaskInfo[]>;
   cancelBackgroundJob: (jobId: string) => Promise<boolean>;
@@ -228,7 +228,7 @@ export const useWorkflowStore = create<WorkflowStoreState>((set) => ({
       set({ backgroundJobs: sorted, loadingBackgroundJobs: false });
       return sorted;
     } catch (err) {
-      set({ loadingBackgroundJobs: false, error: extractErrorMessage(err) });
+      set({ loadingBackgroundJobs: false, error: err });
       return [];
     }
   },
@@ -247,7 +247,7 @@ export const useWorkflowStore = create<WorkflowStoreState>((set) => ({
       return ok;
     } catch (err) {
       set((state) => ({
-        error: extractErrorMessage(err),
+        error: err,
         cancellingBackgroundJobId:
           state.cancellingBackgroundJobId === jobId
             ? null
@@ -271,7 +271,7 @@ export const useWorkflowStore = create<WorkflowStoreState>((set) => ({
       }));
       return wf;
     } catch (err) {
-      set({ loadingWorkflow: false, error: extractErrorMessage(err) });
+      set({ loadingWorkflow: false, error: err });
       return null;
     }
   },
@@ -289,7 +289,7 @@ export const useWorkflowStore = create<WorkflowStoreState>((set) => ({
       }));
       return saved;
     } catch (err) {
-      set({ mutating: false, error: extractErrorMessage(err) });
+      set({ mutating: false, error: err });
       return null;
     }
   },
@@ -308,7 +308,7 @@ export const useWorkflowStore = create<WorkflowStoreState>((set) => ({
       }));
       return updated;
     } catch (err) {
-      set({ mutating: false, error: extractErrorMessage(err) });
+      set({ mutating: false, error: err });
       return null;
     }
   },
@@ -327,7 +327,7 @@ export const useWorkflowStore = create<WorkflowStoreState>((set) => ({
       }));
       return updated;
     } catch (err) {
-      set({ mutating: false, error: extractErrorMessage(err) });
+      set({ mutating: false, error: err });
       return null;
     }
   },
@@ -341,7 +341,7 @@ export const useWorkflowStore = create<WorkflowStoreState>((set) => ({
       });
       return unlisten;
     } catch (err) {
-      set({ error: extractErrorMessage(err) });
+      set({ error: err });
       return () => {};
     }
   },

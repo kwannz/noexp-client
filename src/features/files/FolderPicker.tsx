@@ -3,7 +3,7 @@ import { ArrowUp, Folder, FolderOpen, FolderPlus, GitBranch, Loader2 } from "luc
 import type { BrowseLocalDirsResult } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
 import { ipc, isTauriRuntime } from "@/core/transport";
-import { extractErrorMessage } from "@/core/errors";
+import { describeErrorSummary } from "@/core/errors";
 import { isImeComposing } from "@/ui/ime";
 import { Button, Dialog } from "@/ui/primitives";
 
@@ -22,7 +22,7 @@ export function FolderPicker({ open, initialPath, onClose, onSelect, onCreate }:
   const selectionInFlight = useRef(false);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<unknown>(null);
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
   // Each browse gets a generation; only the latest one may update the picker. `editedDuring` is the
@@ -38,7 +38,7 @@ export function FolderPicker({ open, initialPath, onClose, onSelect, onCreate }:
       setListing(value);
       if (editedDuring.current !== current) setPath(value.currentPath);
     }, (reason: unknown) => {
-      if (generation.current === current) setError(extractErrorMessage(reason));
+      if (generation.current === current) setError(reason);
     });
     if (generation.current === current) setLoading(false);
   }, []);
@@ -54,7 +54,7 @@ export function FolderPicker({ open, initialPath, onClose, onSelect, onCreate }:
     try {
       if (await action() && mounted.current) onClose();
     } catch (reason) {
-      if (mounted.current) setError(extractErrorMessage(reason));
+      if (mounted.current) setError(reason);
     } finally {
       selectionInFlight.current = false;
       if (mounted.current) setSelecting(false);
@@ -98,7 +98,7 @@ export function FolderPicker({ open, initialPath, onClose, onSelect, onCreate }:
         </>}
       </div>
       </div>
-      {error && <p role="alert" className="text-[12px] text-accent-rose break-words">{error}</p>}
+      {error != null && <p role="alert" className="text-[12px] text-accent-rose break-words">{describeErrorSummary(error, t)}</p>}
       <div className="flex flex-wrap justify-end gap-2">
         {!creating && isTauriRuntime() && <Button size="sm" variant="ghost" disabled={selecting || loading} onClick={() => {
           void select(async () => {
@@ -110,7 +110,7 @@ export function FolderPicker({ open, initialPath, onClose, onSelect, onCreate }:
         <Button size="sm" variant="ghost" disabled={selecting} onClick={onClose}>{t("files.cancel")}</Button>
         {creating ? <Button size="sm" disabled={selecting || !name.trim()} onClick={() => { void select(() => onCreate(name.trim())); }}>
           {selecting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FolderPlus className="h-3.5 w-3.5" />}{t("files.newWorkspace")}
-        </Button> : <Button size="sm" disabled={loading || selecting || !listing || Boolean(error) || path.trim() !== listing.currentPath} onClick={() => { if (listing) void select(() => onSelect(listing.currentPath)); }}>
+        </Button> : <Button size="sm" disabled={loading || selecting || !listing || error != null || path.trim() !== listing.currentPath} onClick={() => { if (listing) void select(() => onSelect(listing.currentPath)); }}>
           {selecting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FolderOpen className="h-3.5 w-3.5" />}{t("files.useFolder")}</Button>
         }
       </div>

@@ -3,15 +3,15 @@ import type { GlobalConfig, ModelSpec } from "@/core/bindings";
 import type { ModelCatalogStatus } from "@/core/models";
 import { ipc, isGatewayConfigured } from "@/core/transport";
 import { useI18n } from "@/core/i18n";
-import { extractErrorMessage } from "@/ui/utils";
+import type { ShowToast } from "@/core/errors";
 
 export function useModelCatalog(
-  showToast: (text: string, kind?: "info" | "error", meta?: { err?: unknown }) => void,
+  showToast: ShowToast,
 ) {
   const { t } = useI18n();
   const [models, setModels] = useState<ModelSpec[]>([]);
   const [catalogStatus, setCatalogStatus] = useState<ModelCatalogStatus>("idle");
-  const [catalogError, setCatalogError] = useState<string | null>(null);
+  const [catalogError, setCatalogError] = useState<unknown>(null);
   const latest = useRef(0);
   const handleSyncModels = useCallback(async (silent = false) => {
     const attempt = ++latest.current;
@@ -28,8 +28,8 @@ export function useModelCatalog(
         if (latest.current !== attempt) return;
         setModels([]);
         setCatalogStatus("error");
-        setCatalogError(extractErrorMessage(error));
-        if (!silent) showToast(extractErrorMessage(error), "error", { err: error });
+        setCatalogError(error);
+        if (!silent) showToast(error, "error");
       },
     );
   }, [showToast, t]);

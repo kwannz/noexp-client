@@ -53,14 +53,14 @@ test("DESK-UPDATE: an empty feed result is quiet; failed installs can be checked
   const next = reduceUpdate(saving, { type: "saved", generation: saving.generation, custom: "https://second.example/release" });
   const second = check(next);
   assert.equal(reduceUpdate(second, { type: "checked", generation: first.generation, release: {version: "old",notes:null} }), second);
-  assert.equal(reduceUpdate(second, { type: "failed", generation: first.generation, message:"stale error"}), second);
+  assert.equal(reduceUpdate(second, { type: "failed", generation: first.generation, error:"stale error"}), second);
   const unmounted = reduceUpdate(second, { type: "reset" });
   assert.equal(reduceUpdate(unmounted, { type: "checked", generation: second.generation, release: { version: "late", notes: null } }), unmounted);
-  const checkingFailed = reduceUpdate(second, { type: "failed", generation: second.generation, message: "unreachable" });
+  const checkingFailed = reduceUpdate(second, { type: "failed", generation: second.generation, error: "unreachable" });
   assert.equal(checkingFailed.error, "unreachable");
   const available = found(check(checkingFailed), "0.2.0");
   const installing = reduceUpdate(reduceUpdate(available, {type:"review"}), {type:"install"});
-  const failed = reduceUpdate(installing, {type:"failed", generation:installing.generation, message:"signature verification failed"});
+  const failed = reduceUpdate(installing, {type:"failed", generation:installing.generation, error:"signature verification failed"});
   assert.equal(failed.release, null);
   assert.equal(failed.error, "signature verification failed");
   assert.equal(failed.notice, false);
@@ -75,7 +75,7 @@ test("DESK-UPDATE: a fresh WebView reads the native source; failed or obsolete s
   assert.equal(editing.phase,"saving");
   assert.equal(check(editing),editing);
   assert.equal(reduceUpdate(editing,{type:"save"}),editing);
-  const failed = reduceUpdate(editing, {type:"failed",generation:editing.generation,message:"permission denied"});
+  const failed = reduceUpdate(editing, {type:"failed",generation:editing.generation,error:"permission denied"});
   assert.equal(failed.info.customEndpoint,customEndpoint);
   assert.equal(failed.error,"permission denied");
   const retry = reduceUpdate(failed,{type:"save"});
@@ -92,7 +92,7 @@ test("DESK-UPDATE: corrupt preferences suppress fallback checks until a native c
   assert.equal(pendingSourceChange(fresh, ""), "clear");
   assert.equal(pendingSourceChange(fresh, "https://updates.example.org/repaired"), "save");
   const saving = reduceUpdate(fresh, {type:"save"});
-  const failed = reduceUpdate(saving, {type:"failed",generation:saving.generation,message:"write denied"});
+  const failed = reduceUpdate(saving, {type:"failed",generation:saving.generation,error:"write denied"});
   assert.equal(failed.info.sourceError,"damaged file");
   assert.equal(check(failed),failed);
   for (const custom of [null, "https://updates.example.org/repaired"]) {
@@ -112,7 +112,7 @@ test("DESK-UPDATE: section and drawer share the edited source through save, fail
   assert.equal(edit.info.customEndpoint, null);
   const saving = reduceUpdate(edit, { type: "save" });
   assert.equal(reduceUpdate(saving, { type: "edit", value: "https://other.example" }), saving);
-  const failed = reduceUpdate(saving, { type: "failed", generation: saving.generation, message: "disk read-only" });
+  const failed = reduceUpdate(saving, { type: "failed", generation: saving.generation, error: "disk read-only" });
   assert.equal(failed.draft, source);
   const discarded = reduceUpdate(failed, { type: "discardDraft" });
   assert.equal(discarded.draft, null);

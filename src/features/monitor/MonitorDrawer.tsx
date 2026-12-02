@@ -11,6 +11,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import type { ErrorHotspot } from "@/core/bindings";
+import { describeErrorSummary } from "@/core/errors";
 import { useI18n, type TranslationKey } from "@/core/i18n";
 import { Badge, Button, Drawer, InlineNotice, Meter } from "@/ui/primitives";
 import { formatTokens } from "@/ui/utils";
@@ -149,8 +150,8 @@ export function MonitorDrawer({
           </div>
         </div>
 
-        {error && (
-          <InlineNotice tone="error">{error}</InlineNotice>
+        {error != null && (
+          <InlineNotice tone="error">{describeErrorSummary(error, tg)}</InlineNotice>
         )}
 
         {loading && !snapshot ? (

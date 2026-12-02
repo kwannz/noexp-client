@@ -23,6 +23,7 @@ export type { CapabilityKind } from "./CapabilityKind";
 export type { ClientLogEntry } from "./ClientLogEntry";
 export type { CodeMetricsSnapshot } from "./CodeMetricsSnapshot";
 export type { Command } from "./Command";
+export type { CommandResultMap } from "./CommandResultMap";
 export type { CommitMessageDraft } from "./CommitMessageDraft";
 export type { CompactionLevel } from "./CompactionLevel";
 export type { CompactionSegment } from "./CompactionSegment";

@@ -1,3 +1,4 @@
+import { describeAppError } from "@/core/errors";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
@@ -429,8 +430,7 @@ export function ChatStream({
       await ipc.deleteMemory({ palaceId: entry.palaceId, entryId: entry.id });
       setRememberedEntries((prev) => prev.filter((e) => e.id !== entry.id));
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      setUndoMemoryError(msg);
+      setUndoMemoryError(describeAppError(err, t).summary);
       logWarn("chat", "undo_remembered_memory_failed", err);
     } finally {
       setUndoingMemoryId((curr) => (curr === entry.id ? null : curr));

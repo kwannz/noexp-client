@@ -30,6 +30,7 @@ import type {
   WorkflowState,
 } from "@/core/bindings";
 import { parseRoutedTaskId } from "@/core/backgroundTaskId";
+import { describeErrorSummary } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
 import { isImeComposing } from "@/ui/ime";
 import { Badge, Button, Drawer, Meter } from "@/ui/primitives";
@@ -220,10 +221,10 @@ export function WorkflowDrawer({
 
   const body = (
     <div className="space-y-6">
-        {error && (
+        {error != null && (
           <div className="flex items-center gap-2 rounded-lg border border-accent-rose/35 bg-[var(--accent-rose-soft)] px-3 py-2 text-[12px] text-accent-rose">
             <AlertCircle className="h-4 w-4 shrink-0" />
-            <span className="break-all">{error}</span>
+            <span className="break-all">{describeErrorSummary(error, tr)}</span>
           </div>
         )}
 

@@ -31,6 +31,7 @@ import { checkErrorCodeMeanings } from "./check-error-codes.mjs";
 import { checkMotionTransitions } from "./check-motion.mjs";
 import { checkI18nCatalog } from "./check-i18n.mjs";
 import { findLiteralCatches } from "./check-catch-literal.mjs";
+import { findErrorStringification } from "./check-error-stringify.mjs";
 import { checkKernelFileLines, isKernelSourceFile, KERNEL_MAX_FILE_LINES } from "./check-kernel-files.mjs";
 import { checkRustFormatting } from "./check-rustfmt.mjs";
 import { checkCrateManifests } from "./check-crate-deps.mjs";
@@ -623,8 +624,18 @@ export async function checkErrorSwallowingAndPlaceholders(rootDir) {
     }
   }
 
-  // Scan TypeScript/TSX production code
-  const tsFiles = await walkFiles(path.join(rootDir, "src"));
+  // Scan TypeScript/TSX production code. walkFiles returns nothing for a missing directory, so a
+  // missing src/ would pass every TypeScript scan below with nothing checked: say so instead.
+  const tsRoot = path.join(rootDir, "src");
+  if (!(await pathExists(tsRoot))) {
+    findings.push({
+      rule: "swallow-or-placeholder",
+      file: "src",
+      line: 0,
+      message: `src/ is missing, so rule 7's TypeScript scans (empty catch, console, literal .catch, caught errors turned into text) checked nothing; run the check from the repository root`,
+    });
+  }
+  const tsFiles = await walkFiles(tsRoot);
   for (const file of tsFiles) {
     if (![".ts", ".tsx"].includes(path.extname(file))) continue;
     const text = await readFile(file, "utf8");
@@ -681,6 +692,14 @@ export async function checkErrorSwallowingAndPlaceholders(rootDir) {
         file: relFile,
         line,
         message: `promise '.catch' callback only yields a literal, hiding the rejection; log it and show the error`,
+      });
+    }
+    for (const line of findErrorStringification(maskedCode)) {
+      findings.push({
+        rule: "swallow-or-placeholder",
+        file: relFile,
+        line,
+        message: `caught error turned into text by hand (String(err), \`\${err}\`, err.toString()); keep the error and present it through describeAppError`,
       });
     }
   }

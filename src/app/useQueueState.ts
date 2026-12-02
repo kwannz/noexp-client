@@ -5,17 +5,13 @@ import type {
   QueuedMessage,
 } from "@/core/bindings";
 import { ipc } from "@/core/transport";
-import { extractErrorMessage } from "@/ui/utils";
+import type { ShowToast } from "@/core/errors";
 import { logWarn } from "@/core/log";
 
 interface UseQueueStateOptions {
   activeConvId: string | null;
   activeRunId: string | null;
-  showToast: (
-    text: string,
-    kind?: "info" | "error",
-    meta?: { err?: unknown; runId?: string | null },
-  ) => void;
+  showToast: ShowToast;
 }
 
 export function useQueueState({
@@ -80,7 +76,7 @@ export function useQueueState({
         setQueue(snap);
         return true;
       } catch (err) {
-        showToast(extractErrorMessage(err), "error", { err });
+        showToast(err, "error");
         return false;
       }
     },
@@ -95,7 +91,7 @@ export function useQueueState({
           setQueue(await ipc.listQueuedMessages(activeConvId));
         }
       } catch (err) {
-        showToast(extractErrorMessage(err), "error", { err });
+        showToast(err, "error");
       }
     },
     [activeConvId, showToast],
@@ -109,7 +105,7 @@ export function useQueueState({
           setQueue(await ipc.listQueuedMessages(activeConvId));
         }
       } catch (err) {
-        showToast(extractErrorMessage(err), "error", { err });
+        showToast(err, "error");
       }
     },
     [activeConvId, showToast],
@@ -121,7 +117,7 @@ export function useQueueState({
       const snap = await ipc.resumeMessageQueue(activeConvId);
       setQueue(snap);
     } catch (err) {
-      showToast(extractErrorMessage(err), "error", { err });
+      showToast(err, "error");
     }
   }, [activeConvId, showToast]);
 
@@ -134,7 +130,7 @@ export function useQueueState({
       }
       setQueue(await ipc.listQueuedMessages(activeConvId));
     } catch (err) {
-      showToast(extractErrorMessage(err), "error", { err });
+      showToast(err, "error");
     }
   }, [activeConvId, queue, showToast]);
 
@@ -150,7 +146,7 @@ export function useQueueState({
         });
         setQueue(await ipc.listQueuedMessages(activeConvId));
       } catch (err) {
-        showToast(extractErrorMessage(err), "error", { err });
+        showToast(err, "error");
       }
     },
     [activeConvId, activeRunId, showToast],
@@ -170,7 +166,7 @@ export function useQueueState({
         });
         return true;
       } catch (err) {
-        showToast(extractErrorMessage(err), "error", { err });
+        showToast(err, "error");
         return false;
       }
     },

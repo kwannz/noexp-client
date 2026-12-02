@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { describeAppError } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
 import { Button, InlineNotice } from "@/ui/primitives";
 import { usePendingAsks } from "@/features/ask/store";
@@ -26,7 +27,7 @@ export function AskLoadError() {
           </Button>
         }
       >
-        {t("ask.loadFailed", { error: loadError })}
+        {t("ask.loadFailed", { error: describeAppError(loadError, t).summary })}
       </InlineNotice>
     </div>
   );

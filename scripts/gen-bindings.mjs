@@ -45,6 +45,16 @@ function main() {
     process.exit(result.status ?? 1);
   }
 
+  // FE-STATE-07: the map from command name to answer type, derived from the command handlers.
+  const results = spawnSync(
+    "cargo",
+    ["test", "-p", "app", "--lib", "--", "--exact", "command_registry::result_types::export_command_result_map"],
+    { cwd: ROOT, env: { ...process.env, TS_RS_EXPORT_DIR: BINDINGS_DIR }, stdio: "inherit" },
+  );
+  if (results.status !== 0) {
+    process.exit(results.status ?? 1);
+  }
+
   const files = fs
     .readdirSync(BINDINGS_DIR)
     .filter((file) => file.endsWith(".ts") && file !== "index.ts")

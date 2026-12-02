@@ -8,32 +8,26 @@ import type {
   CommandParams,
 } from "@/core/transport/types";
 
-export interface InjectRunMessageResult {
-  mode: "queued_into_active_run" | "started_new_run";
-  runId: string;
-  assistantMessageId?: string;
-}
-
 export function createQueueTransport(callCommand: CommandInvoker) {
   return {
     async listQueuedMessages(
       conversationId: Args<"list_queued_messages">["conversationId"],
     ): Promise<MessageQueueSnapshot> {
-      return callCommand<MessageQueueSnapshot>({ cmd: "list_queued_messages", args: { conversationId } });
+      return callCommand({ cmd: "list_queued_messages", args: { conversationId } });
     },
 
     async enqueueMessage(
       params: CommandParams<"enqueue_message", "attachments">,
     ): Promise<QueuedMessage> {
       const attachments = params.attachments ?? [];
-      return callCommand<QueuedMessage>({
+      return callCommand({
         cmd: "enqueue_message",
         args: { conversationId: params.conversationId, content: params.content, attachments },
       });
     },
 
     async updateQueuedMessage(params: Args<"update_queued_message">): Promise<QueuedMessage> {
-      return callCommand<QueuedMessage>({
+      return callCommand({
         cmd: "update_queued_message",
         args: { messageId: params.messageId, content: params.content },
       });
@@ -42,17 +36,18 @@ export function createQueueTransport(callCommand: CommandInvoker) {
     async deleteQueuedMessage(
       messageId: Args<"delete_queued_message">["messageId"],
     ): Promise<boolean> {
-      return callCommand<boolean>({ cmd: "delete_queued_message", args: { messageId } });
+      return callCommand({ cmd: "delete_queued_message", args: { messageId } });
     },
 
     async resumeMessageQueue(
       conversationId: Args<"resume_message_queue">["conversationId"],
     ): Promise<MessageQueueSnapshot> {
-      return callCommand<MessageQueueSnapshot>({ cmd: "resume_message_queue", args: { conversationId } });
+      return callCommand({ cmd: "resume_message_queue", args: { conversationId } });
     },
 
-    async injectRunMessage(params: Args<"inject_run_message">): Promise<InjectRunMessageResult> {
-      return callCommand<InjectRunMessageResult>({
+    /** The command answers with untyped JSON (`unknown` in `CommandResultMap`) that no caller reads. */
+    async injectRunMessage(params: Args<"inject_run_message">): Promise<void> {
+      await callCommand({
         cmd: "inject_run_message",
         args: {
           conversationId: params.conversationId,

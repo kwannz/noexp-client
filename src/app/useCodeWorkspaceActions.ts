@@ -7,7 +7,7 @@ import type {
   WorkflowState,
 } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
-import { extractErrorMessage } from "@/core/errors";
+import type { ShowToast } from "@/core/errors";
 import { cyclePermissionMode } from "@/core/permissionHelpers";
 import { ipc, isGatewayConfigured } from "@/core/transport";
 import { isImeComposing } from "@/ui/ime";
@@ -105,7 +105,7 @@ export interface UseCodeWorkspaceActionsParams {
   closeAllOverlays: () => void;
   handleAllocateSpace: () => Promise<unknown>;
   onRefreshConversation: (conversationId: string) => Promise<void>;
-  showToast: (text: string, kind?: "info" | "error", meta?: { err?: unknown }) => void;
+  showToast: ShowToast;
 }
 
 /**
@@ -145,7 +145,7 @@ export function useCodeWorkspaceActions({
       if (!store.recordCreation(id, event.workspaceRoot)) continue;
       void store.refreshStatus(id);
       void refreshOpenChatTree(id).catch((err) => {
-        currentWorkspace.current.showToast(extractErrorMessage(err), "error", { err });
+        currentWorkspace.current.showToast(err, "error");
       });
     }
   }, []);
@@ -155,7 +155,7 @@ export function useCodeWorkspaceActions({
     void ipc.listen("conversation:workspace_created", (event) => {
       if (!disposed) handleWorkspaceCreated(event);
     }).then((stop) => { if (disposed) stop(); else unlisten = stop; },
-      (reason: unknown) => { if (!disposed) currentWorkspace.current.showToast(extractErrorMessage(reason)); });
+      (reason: unknown) => { if (!disposed) currentWorkspace.current.showToast(reason, "error"); });
     return () => { disposed = true; unlisten?.(); };
   }, [handleWorkspaceCreated]);
   const { status: workspaceStatus } = useWorkspaceSnapshot(activeConvId);
@@ -273,8 +273,7 @@ export function useCodeWorkspaceActions({
           }),
         );
       } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        showToast(message);
+        showToast(err, "error");
       }
     },
     [activeConvId, onRefreshConversation, showToast, t],
