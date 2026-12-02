@@ -727,6 +727,10 @@ pub enum Command {
     NoexpSignInCancel {
         login_id: String,
     },
+    #[serde(rename_all = "camelCase")]
+    NoexpSignInOpen {
+        login_id: String,
+    },
     OpenNoexpPage {
         page: crate::account::GatewayPage,
     },

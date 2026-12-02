@@ -2,6 +2,10 @@
 
 Project version **0.1.0** remains fixed. Entries record changes made or requirements accepted on the stated date. The integration status table identifies the checkout and the evidence for each acceptance decision. [Current scope](repair-plan.md#current-scope) · [Implementation contract](repair-plan.md#current-contract) · [Acceptance criteria](integration-progress.md#current-acceptance) · [Integration status](integration-progress.md#current-status)
 
+## [v0.1.0] - 2026-12-03 integration changes
+
+- **NC-CL-09-NATIVE-OPEN.** Desktop's **Open sign-in page** now uses the existing system launcher through a desktop-only command, rather than a new-window HTML link inside the native WebView. The command accepts only the current login ID; the account service owns the in-memory URL and retires it on callback, cancellation or timeout. Web keeps its browser link. Launcher errors remain visible without returning authorization parameters. Targeted protocol and component regressions cover the boundary; live native opening and the full release gate are recorded separately. [Ledger](fix-ledger.md#nc-cl-09-native-open)
+
 ## [v0.1.0] - 2026-12-02 integration changes
 
 - **NC-CL-05–10.** NOEXP browser sign-in, device App Key setup, account summary, token renewal and sign-out now share one lifecycle across Desktop and the local Web shell. Settings shows gateway-sourced balance, actual charges and usage, supports setup retry and optional local App Key removal, and keeps manual keys on failed setup. Credential synchronization preserves unrelated settings drafts and rejects stale results across closing/reopening. LAN devices continue to use manual keys. The full test suite and observed benchmark checks passed on 2026-12-03; environment skips and real OAuth/balance-consumption acceptance remain open in [integration progress](integration-progress.md#nc-cl-parallel). Local socket tests are not live authorization evidence. [Documentation record](fix-ledger.md#nc-cl-10)

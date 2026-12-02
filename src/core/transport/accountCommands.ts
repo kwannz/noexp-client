@@ -12,6 +12,9 @@ export function createAccountTransport(callCommand: CommandInvoker) {
     noexpSignInCancel(loginId: string): Promise<null> {
       return callCommand({ cmd: "noexp_sign_in_cancel", args: { loginId } });
     },
+    noexpSignInOpen(loginId: string): Promise<null> {
+      return callCommand({ cmd: "noexp_sign_in_open", args: { loginId } });
+    },
     noexpAccountRefresh(): Promise<AccountSummary> {
       return callCommand({ cmd: "noexp_account_refresh" });
     },

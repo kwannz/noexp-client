@@ -24,6 +24,24 @@ const summary = {
 };
 const status = { signedIn: true, loginPending: null, hasApiKey: true, keySource: "app", suggestedDeviceName: "Mac", pages: { purchase: "https://ai.noexp.net/purchase", keys: "https://ai.noexp.net/keys", connections: "https://ai.noexp.net/mcp" } };
 
+test("[NC-CL-09-NATIVE-OPEN] desktop reopens authorization with a button; Web retains its browser link", () => {
+  let state = reduceAccount(initialAccountState(), { type: "status", generation: 0, status: { ...status, signedIn: false } });
+  state = reduceAccount(state, { type: "started", started: { loginId: "pending", authorizeUrl: "https://ai.noexp.net/authorize", opened: false, expiresAt: "2026-12-03T10:16:12Z" } });
+  const render = (account, desktop) => renderToStaticMarkup(React.createElement(I18nProvider, { initialLocale: "en" }, React.createElement(AccountSection, { account, desktop, hostname: "localhost" })));
+  const native = render(state, true);
+  assert.match(native, /<button[^>]*>Open sign-in page<\/button>/);
+  assert.doesNotMatch(native, /<a[^>]*href="https:\/\/ai\.noexp\.net\/authorize"/);
+  assert.match(render(state, false), /<a[^>]*href="https:\/\/ai\.noexp\.net\/authorize"[^>]*>Open sign-in page<\/a>/);
+  const exchanging = reduceAccount(state, { type: "signIn", event: { loginId: "pending", phase: "exchanging", errorCode: null } });
+  assert.match(render(exchanging, true), /<button[^>]*disabled=""[^>]*>Open sign-in page<\/button>/);
+  const restored = reduceAccount(initialAccountState(), { type: "status", generation: 0, status: { ...status, signedIn: false, loginPending: { loginId: "pending", expiresAt: "2026-12-03T10:16:12Z", canOpenAuthorizationPage: true } } });
+  assert.equal(restored.started, null, "reopening Settings has no cached authorization URL");
+  assert.match(render(restored, true), /<button[^>]*>Open sign-in page<\/button>/);
+  assert.doesNotMatch(render(restored, false), /Open sign-in page/);
+  const consumed = reduceAccount(initialAccountState(), { type: "status", generation: 0, status: { ...restored.status, loginPending: { ...restored.status.loginPending, canOpenAuthorizationPage: false } } });
+  assert.match(render(consumed, true), /<button[^>]*disabled=""[^>]*>Open sign-in page<\/button>/);
+});
+
 test("[NC-CL-09] refresh failure removes old amounts; sign-out invalidates outstanding responses", () => {
   let state = reduceAccount(initialAccountState(), { type: "status", generation: 0, status });
   state = reduceAccount(state, { type: "refresh" });

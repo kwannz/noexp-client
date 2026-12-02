@@ -30,22 +30,27 @@ export function AccountSection({ account, desktop, keyDraftDirty = false, settin
   const { status, loadError } = account;
   const [deviceName, setDeviceName] = useState("");
   const [nameEdited, setNameEdited] = useState(false);
-  const [opening, setOpening] = useState<GatewayPage | null>(null);
+  const [opening, setOpening] = useState<GatewayPage | "sign_in" | null>(null);
   const [openError, setOpenError] = useState<unknown>(null);
   const [failedLink, setFailedLink] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [clearAppKey, setClearAppKey] = useState(false);
   const local = canSignInHere(desktop, hostname);
   const pending = account.signIn !== null && signInPending(account.signIn.phase);
+  const canOpenAuthorizationPage = status?.loginPending?.loginId === account.signIn?.loginId
+    ? status?.loginPending?.canOpenAuthorizationPage : account.started !== null;
   const blocked = account.busy || pending || settingsBusy;
   useEffect(() => { if (!status?.signedIn) setClearAppKey(false); }, [status?.signedIn]);
   useEffect(() => {
     if (!nameEdited && status?.suggestedDeviceName) setDeviceName(status.suggestedDeviceName);
   }, [status?.suggestedDeviceName, nameEdited]);
 
-  const openPage = async (page: GatewayPage, link: string) => {
+  const openPage = async (page: GatewayPage | "sign_in", link: string | null) => {
     setOpening(page); setOpenError(null); setFailedLink(null); setCopied(false);
-    try { await ipc.openNoexpPage(page); }
+    try {
+      if (page === "sign_in") await ipc.noexpSignInOpen(account.signIn!.loginId);
+      else await ipc.openNoexpPage(page);
+    }
     catch (error) { setOpenError(error); setFailedLink(link); }
     finally { setOpening(null); }
   };
@@ -80,11 +85,13 @@ export function AccountSection({ account, desktop, keyDraftDirty = false, settin
       </div>}
       {account.signIn && <p role="status" aria-live="polite" className="text-xs text-ink-secondary">{t(phaseText[account.signIn.phase])}</p>}
       {account.signIn?.errorCode && <SaveErrorNotice error={{ code: account.signIn.errorCode }} testId="account-sign-in-error" />}
-      {account.started && pending && <div className="space-y-2">
-        {!account.started.opened && <p className="text-xs text-ink-secondary">{t("account.openLink")}</p>}
+      {pending && (desktop || account.started) && <div className="space-y-2">
+        {account.started?.opened === false && <p className="text-xs text-ink-secondary">{t("account.openLink")}</p>}
         <div className="flex flex-wrap gap-2">
-          <a href={account.started.authorizeUrl} target="_blank" rel="noopener noreferrer" className={linkClass}>{t("account.authorize")}</a>
-          <Button variant="ghost" size="sm" onClick={() => void copy(account.started!.authorizeUrl)}>{copied ? t("account.linkCopied") : t("account.copyLink")}</Button>
+          {desktop
+            ? <Button variant="outline" size="sm" disabled={opening !== null || !canOpenAuthorizationPage || account.signIn?.phase !== "waiting_browser"} onClick={() => void openPage("sign_in", account.started?.authorizeUrl ?? null)}>{opening === "sign_in" && <Loader2 className="h-3.5 w-3.5 animate-spin" />}{t("account.authorize")}</Button>
+            : <a href={account.started!.authorizeUrl} target="_blank" rel="noopener noreferrer" className={linkClass}>{t("account.authorize")}</a>}
+          {account.started && <Button variant="ghost" size="sm" onClick={() => void copy(account.started!.authorizeUrl)}>{copied ? t("account.linkCopied") : t("account.copyLink")}</Button>}
         </div>
       </div>}
       {account.actionError != null && <><SaveErrorNotice error={account.actionError} testId="account-action-error" /><Button variant="outline" size="sm" disabled={blocked} onClick={() => void account.retry()}>{t("account.retry")}</Button></>}

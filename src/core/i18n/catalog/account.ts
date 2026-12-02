@@ -124,4 +124,6 @@ export const accountCatalog = {
   "account.settingsWaiting": { en: "Settings can be saved after account changes finish and this device’s saved Key is confirmed.", zhCN: "账户操作完成并确认本机已保存的 Key 后，即可保存设置。", zhTW: "帳戶操作完成並確認本機已儲存的 Key 後，即可儲存設定。" },
   "account.error.ACC-010.summary": { en: "You are already signed in to NOEXP.", zhCN: "已登录 NOEXP 账户。", zhTW: "已登入 NOEXP 帳戶。" },
   "account.errorNext.signOut": { en: "Sign out before signing in to another account.", zhCN: "请先退出，再登录其他账户。", zhTW: "請先登出，再登入其他帳戶。" },
+  "account.error.ACC-011.summary": { en: "This sign-in page is no longer available.", zhCN: "此登录授权页已不可用。", zhTW: "此登入授權頁已無法使用。" },
+  "account.errorNext.checkSignIn": { en: "Return to NOEXP to check the current sign-in status.", zhCN: "请返回 NOEXP 查看当前登录状态。", zhTW: "請返回 NOEXP 查看目前登入狀態。" },
 } satisfies Catalog;

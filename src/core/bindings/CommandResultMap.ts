@@ -176,6 +176,7 @@ export type CommandResultMap = {
   noexp_account_setup: null,
   noexp_account_status: AccountStatus,
   noexp_sign_in_cancel: null,
+  noexp_sign_in_open: null,
   noexp_sign_in_start: SignInStarted,
   noexp_sign_out: SignOutResult,
   open_noexp_page: null,

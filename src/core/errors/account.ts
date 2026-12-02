@@ -1,6 +1,7 @@
 import type { TranslateFn, TranslationKey } from "@/core/i18n";
 
 const copy: Record<string, readonly [TranslationKey, TranslationKey]> = {
+  "ACC-011": ["account.error.ACC-011.summary", "account.errorNext.checkSignIn"],
   "ACC-010": ["account.error.ACC-010.summary", "account.errorNext.signOut"],
   "ACC-116": ["account.error.ACC-116.summary", "account.error.ACC-116.next"],
   "ACC-039": ["account.error.ACC-039.summary", "account.errorNext.revoke"],

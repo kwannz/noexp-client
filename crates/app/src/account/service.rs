@@ -21,6 +21,8 @@ use super::dto::{PendingSignIn, SignInStarted};
 struct Pending {
     login_id: String,
     expires_at: String,
+    /// Available only until a valid callback arrives; never persisted.
+    authorize_url: Option<String>,
     cancel: oneshot::Sender<()>,
     cancellable: bool,
 }
@@ -84,6 +86,35 @@ impl AccountService {
         self.pending().as_ref().map(|p| PendingSignIn {
             login_id: p.login_id.clone(),
             expires_at: p.expires_at.clone(),
+            can_open_authorization_page: p.authorize_url.is_some(),
+        })
+    }
+
+    /// NC-CL-09-NATIVE-OPEN: only the service's current waiting login may open a page.
+    /// Reading under the pending lock orders this with cancel/callback; release it before the
+    /// launcher awaits. A cancellation after this point may still let the OS open the old page,
+    /// but the cancelled flow can never commit credentials.
+    pub(crate) async fn reopen(&self, login_id: &str) -> AppResult<()> {
+        let authorize_url = {
+            let pending = self.pending();
+            let active = pending.as_ref().filter(|value| value.login_id == login_id);
+            if active.is_some_and(|value| !value.cancellable) {
+                return Err(setup_in_progress());
+            }
+            active
+                .and_then(|value| value.authorize_url.clone())
+                .ok_or_else(|| {
+                    kernel::AppError::coded(
+                        "ACC-011",
+                        kernel::ErrorClass::UserFixable,
+                        "This sign-in authorization page is no longer available",
+                    )
+                })?
+        };
+        drivers::open_https_url(&authorize_url).await.map_err(|error| {
+            tracing::warn!(code = %error.code(), login_id, "The sign-in page could not be reopened");
+            // OS launcher diagnostics may echo the URL; never return authorization parameters.
+            kernel::AppError::coded(error.code(), error.class(), "Could not open the sign-in page in the default browser")
         })
     }
 
@@ -213,6 +244,7 @@ impl AccountService {
         if let Some(previous) = self.pending().replace(Pending {
             login_id: login_id.clone(),
             expires_at: expires_at.clone(),
+            authorize_url: Some(authorize_url.clone()),
             cancel,
             cancellable: true,
         }) {
@@ -316,6 +348,19 @@ impl AccountService {
                 return (SignInPhase::Failed, Some("ACC-001".into()));
             }
         };
+        {
+            let mut pending = self.pending();
+            let Some(active) = pending
+                .as_mut()
+                .filter(|value| value.login_id == flow.login_id)
+            else {
+                return (SignInPhase::Cancelled, None);
+            };
+            if !self.current(flow.generation) {
+                return (SignInPhase::Cancelled, None);
+            }
+            active.authorize_url.take();
+        }
         emit(sink, &flow.login_id, SignInPhase::Exchanging, None);
         // Finish an exchange already sent to the gateway. If cancelled, revoke the returned
         // grant rather than abandoning a token response and leaving an invisible live login.

@@ -43,6 +43,10 @@ impl AppContext {
         self.account.cancel(login_id)
     }
 
+    pub(crate) async fn noexp_sign_in_open(&self, login_id: &str) -> AppResult<()> {
+        self.account.reopen(login_id).await
+    }
+
     pub(crate) async fn noexp_account_refresh(&self) -> AppResult<kernel::AccountSummary> {
         self.account.refresh_summary(Arc::clone(&self.store)).await
     }

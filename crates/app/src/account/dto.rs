@@ -93,13 +93,14 @@ impl CallbackCopy {
     }
 }
 
-/// A sign-in that is waiting for the browser.
+/// A sign-in still in progress. Only its waiting phase can reopen browser authorization.
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct PendingSignIn {
     pub login_id: String,
     /// RFC 3339; the sign-in times out then.
     pub expires_at: String,
+    pub can_open_authorization_page: bool,
 }
 
 /// What `noexp_sign_in_start` returns. Completion arrives as `account:sign_in` events.
