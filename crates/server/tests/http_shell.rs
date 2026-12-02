@@ -222,7 +222,7 @@ async fn host_and_origin_allowlist_rejects_forged_headers() {
 }
 
 #[tokio::test]
-async fn auth_one_time_token_replay_csrf_and_refresh_session_recovery() {
+async fn auth_session_issued_without_code_rejects_bad_csrf_and_recovers_on_refresh() {
     let dir = tempdir().expect("tempdir");
     let srv = start_server(ServerConfig {
         db_path: dir.path().join("auth.db"),
@@ -236,7 +236,7 @@ async fn auth_one_time_token_replay_csrf_and_refresh_session_recovery() {
     let host = format!("127.0.0.1:{port}");
     let origin = format!("http://127.0.0.1:{port}");
 
-    // 1. Unauthenticated requests to /api/command, /api/events, /api/auth/session are rejected with 401.
+    // 1. Unauthenticated requests to /api/command and /api/events are rejected with 401.
     let unauth_cmd = send_raw_http(
         port,
         "POST",
@@ -273,7 +273,7 @@ async fn auth_one_time_token_replay_csrf_and_refresh_session_recovery() {
     .await;
     assert_ne!(removed.status, 200, "the token exchange endpoint no longer exists");
 
-    // 5. Missing or wrong X-Noexp-Csrf header with valid cookie is rejected with 403 on command & events.
+    // 3. Missing or wrong X-Noexp-Csrf header with valid cookie is rejected with 403 on command & events.
     let missing_csrf = send_raw_http(
         port,
         "POST",
@@ -300,7 +300,7 @@ async fn auth_one_time_token_replay_csrf_and_refresh_session_recovery() {
     .await;
     assert_eq!(wrong_csrf.status, 403);
 
-    // 6. Simulated page refresh: GET /api/auth/session recovers the exact same CSRF token via cookie.
+    // 4. Simulated page refresh: GET /api/auth/session recovers the exact same CSRF token via cookie.
     let recovered = send_raw_http(
         port,
         "GET",
@@ -314,7 +314,7 @@ async fn auth_one_time_token_replay_csrf_and_refresh_session_recovery() {
     let recovered_json: Value = serde_json::from_str(&recovered.body).expect("session json");
     assert_eq!(recovered_json["csrfToken"].as_str(), Some(csrf.as_str()));
 
-    // 7. Authenticated POST /api/command with cookie + recovered CSRF succeeds.
+    // 5. Authenticated POST /api/command with cookie + recovered CSRF succeeds.
     let ok_cmd = send_raw_http(
         port,
         "POST",

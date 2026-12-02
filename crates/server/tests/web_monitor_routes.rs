@@ -169,15 +169,15 @@ async fn goal_p1_ipv6_origin_null_preview_issued_sessions_and_spa_fallback() {
     assert_eq!(monitor_null_origin.status, 403);
 
     // 4. ADR-011: every Web tab is issued its own session without a code.
-    let unlock1 = send_raw_http(port, "GET", "/api/auth/session", Some(&ipv6_host), &[("Origin", &ipv6_origin)], None).await;
-    assert_eq!(unlock1.status, 200);
-    let set_cookie = unlock1.headers.get("set-cookie").expect("set-cookie");
+    let tab1_session = send_raw_http(port, "GET", "/api/auth/session", Some(&ipv6_host), &[("Origin", &ipv6_origin)], None).await;
+    assert_eq!(tab1_session.status, 200);
+    let set_cookie = tab1_session.headers.get("set-cookie").expect("set-cookie");
     assert!(set_cookie.contains("HttpOnly") && set_cookie.contains("SameSite=Strict"));
-    let parsed1: Value = serde_json::from_str(&unlock1.body).expect("json");
+    let parsed1: Value = serde_json::from_str(&tab1_session.body).expect("json");
     assert!(parsed1["csrfToken"].as_str().is_some_and(|s| !s.is_empty()));
-    let unlock2 = send_raw_http(port, "GET", "/api/auth/session", Some(&ipv6_host), &[("Origin", &ipv6_origin)], None).await;
-    assert_eq!(unlock2.status, 200);
-    assert_ne!(unlock2.headers.get("set-cookie"), unlock1.headers.get("set-cookie"), "each tab gets its own session");
+    let tab2_session = send_raw_http(port, "GET", "/api/auth/session", Some(&ipv6_host), &[("Origin", &ipv6_origin)], None).await;
+    assert_eq!(tab2_session.status, 200);
+    assert_ne!(tab2_session.headers.get("set-cookie"), tab1_session.headers.get("set-cookie"), "each tab gets its own session");
 
     srv.shutdown().await.expect("shutdown");
 }
