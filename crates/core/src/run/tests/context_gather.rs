@@ -298,6 +298,7 @@ async fn parallel_gather_emits_explicit_omission_notices_on_timeout() {
         bot_turn: None,
         directory_wait: std::time::Duration::ZERO,
         enqueued_at: Instant::now(),
+        context_epoch: None,
     };
     let user_node = MessageNode {
         id: "msg-u".to_string(),

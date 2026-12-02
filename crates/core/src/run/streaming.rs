@@ -20,20 +20,49 @@ use crate::run::runner::{PreparedRun, RunEngine};
 pub use crate::run::limits::MAX_SELF_HEAL_RETRIES;
 
 impl RunEngine {
+    /// The context epoch a run's requests are stamped with (CTX-ACCT-01). `read_epoch` was read
+    /// before the history; the run's own pre-request compaction raised it once per saved
+    /// segment. Any other change in between (a mute, a restore, the previous run's post-turn
+    /// compaction) means the compiled prompt may predate it, so the request keeps `read_epoch`
+    /// and its usage is already stale: the count stays an estimate, which the budget drawer says.
+    pub(crate) fn compiled_context_epoch(
+        &self,
+        prepared: &PreparedRun,
+        read_epoch: i64,
+        own_compactions: usize,
+    ) -> kernel::AppResult<Option<i64>> {
+        if !prepared.sends_conversation_context() {
+            return Ok(None);
+        }
+        let now = self.store.context_epoch(&prepared.conversation_id)?;
+        let own = i64::try_from(own_compactions).unwrap_or(i64::MAX);
+        if now == read_epoch.saturating_add(own) {
+            return Ok(Some(now));
+        }
+        tracing::info!(
+            run_id = %prepared.run_id,
+            read_epoch,
+            now,
+            "The context changed while this prompt was assembled; this reply's usage will not anchor the context count"
+        );
+        Ok(Some(read_epoch))
+    }
+
     /// Records the gateway usage of each finished request when it sent the conversation's
     /// context, one row per request, so the next count starts from the last one (CTX-ACCT-01). A
     /// reply continued after the output limit took several requests that each resent the whole
     /// context; their sum would count it once per request. A failed write is logged and shown:
-    /// the count then stays an estimate until a later reply is recorded.
+    /// the count then stays an estimate until a later reply is recorded. Each row carries the
+    /// epoch the prompt was compiled from, so a context edit made while it streamed makes it stale.
     fn record_context_request_usage(
         &self,
         prepared: &PreparedRun,
         output: &StreamAttemptOutput,
         sink: &dyn EventSink,
     ) {
-        if !prepared.sends_conversation_context() {
+        let Some(context_epoch) = prepared.context_epoch else {
             return;
-        }
+        };
         for usage in &output.request_usages {
             if usage.context_tokens().is_none() {
                 tracing::info!(
@@ -45,6 +74,7 @@ impl RunEngine {
                 &prepared.conversation_id,
                 &prepared.run_id,
                 &prepared.assistant_message_id,
+                context_epoch,
                 usage,
             ) {
                 tracing::warn!(
@@ -265,6 +295,7 @@ impl RunEngine {
                             prepared,
                             turn,
                             output.reported_usage,
+                            prepared.context_epoch.and(output.request_usages.last()),
                             gateway_window.filter(|window| *window > 0).map(u64::from),
                         );
                         sink.emit(RunEvent::UsageUpdate(usage_payload));

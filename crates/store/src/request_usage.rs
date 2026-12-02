@@ -1,11 +1,11 @@
 //! Per-request gateway usage and the conversation context epoch (CTX-ACCT-01, migration v045).
 
 use chrono::Utc;
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::sqlite::SqliteStore;
 use crate::DbResultExt;
-use kernel::{AppResult, GatewayReportedUsage, ReportedContext};
+use kernel::{AppError, AppResult, GatewayReportedUsage, ReportedContext};
 
 /// Marks every usage recorded so far in `conversation_id` as stale: the context it measured
 /// changed (a compaction was saved or restored, or a message was muted or unmuted).
@@ -19,11 +19,24 @@ pub(crate) fn bump_context_epoch(conn: &Connection, conversation_id: &str) -> Ap
 }
 
 impl SqliteStore {
+    pub fn context_epoch(&self, conversation_id: &str) -> AppResult<i64> {
+        let conn = self.lock_conn()?;
+        conn.query_row(
+            "SELECT context_epoch FROM conversations WHERE id = ?1",
+            params![conversation_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .db()?
+        .ok_or_else(|| AppError::NotFound(format!("Conversation not found: {conversation_id}")))
+    }
+
     pub fn record_request_usage(
         &self,
         conversation_id: &str,
         run_id: &str,
         message_id: &str,
+        context_epoch: i64,
         usage: &GatewayReportedUsage,
     ) -> AppResult<()> {
         let conn = self.lock_conn()?;
@@ -31,8 +44,7 @@ impl SqliteStore {
             "INSERT INTO request_usage (
                 conversation_id, run_id, message_id, input_tokens, cached_tokens,
                 output_tokens, reasoning_tokens, total_tokens, context_epoch, created_at
-            ) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, context_epoch, ?9
-              FROM conversations WHERE id = ?1",
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 conversation_id,
                 run_id,
@@ -42,6 +54,7 @@ impl SqliteStore {
                 usage.completion_tokens,
                 usage.reasoning_tokens,
                 usage.total_tokens,
+                context_epoch,
                 Utc::now().to_rfc3339(),
             ],
         )

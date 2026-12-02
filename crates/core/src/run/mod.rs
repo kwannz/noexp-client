@@ -63,4 +63,6 @@ mod tests_compactor;
 #[cfg(test)]
 mod tests_computer_tools;
 #[cfg(test)]
+mod tests_context_epoch;
+#[cfg(test)]
 mod tests_loop_and_retry;

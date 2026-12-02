@@ -228,6 +228,7 @@ impl RunEngine {
             bot_turn: None,
             directory_wait: std::time::Duration::ZERO,
             enqueued_at: Instant::now(),
+            context_epoch: None,
         };
         Ok((response, prepared))
     }
@@ -340,6 +341,7 @@ impl RunEngine {
             bot_turn: None,
             directory_wait: std::time::Duration::ZERO,
             enqueued_at: Instant::now(),
+            context_epoch: None,
         };
         Ok((response, prepared))
     }

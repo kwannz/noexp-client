@@ -54,6 +54,11 @@ pub struct PreparedRun {
     pub(crate) directory_wait: std::time::Duration,
     pub(crate) pending_user_inputs: Vec<String>,
     pub(crate) bot_turn: Option<crate::run::group_turn::BotTurn>,
+    /// The context epoch the prompt was compiled from, set once the prompt is compiled for a run
+    /// that sends the conversation's context (CTX-ACCT-01). Each request's usage is stamped with
+    /// it, so an edit made while the request streams leaves that usage stale. `None` until then,
+    /// and for runs whose requests do not send the conversation's context.
+    pub(crate) context_epoch: Option<i64>,
 }
 
 impl PreparedRun {

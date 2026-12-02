@@ -120,7 +120,13 @@ mod tests {
             reasoning_tokens: Some(16),
         };
         store
-            .record_request_usage("chat", "run-1", "a1", &usage)
+            .record_request_usage(
+                "chat",
+                "run-1",
+                "a1",
+                store.context_epoch("chat").expect("epoch"),
+                &usage,
+            )
             .expect("record");
         let reported = store.reported_context("chat").expect("reported");
         assert_eq!(

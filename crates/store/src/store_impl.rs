@@ -184,14 +184,26 @@ impl Store for SqliteStore {
         SqliteStore::save_compaction_segment(self, segment)
     }
 
+    fn context_epoch(&self, conversation_id: &str) -> AppResult<i64> {
+        SqliteStore::context_epoch(self, conversation_id)
+    }
+
     fn record_request_usage(
         &self,
         conversation_id: &str,
         run_id: &str,
         message_id: &str,
+        context_epoch: i64,
         usage: &GatewayReportedUsage,
     ) -> AppResult<()> {
-        SqliteStore::record_request_usage(self, conversation_id, run_id, message_id, usage)
+        SqliteStore::record_request_usage(
+            self,
+            conversation_id,
+            run_id,
+            message_id,
+            context_epoch,
+            usage,
+        )
     }
 
     fn reported_context(&self, conversation_id: &str) -> AppResult<Vec<ReportedContext>> {

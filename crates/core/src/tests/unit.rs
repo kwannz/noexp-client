@@ -172,6 +172,7 @@ async fn browser_tool_declarations_and_execution_reject_eval_js() {
         bot_turn: None,
         directory_wait: std::time::Duration::ZERO,
         enqueued_at: std::time::Instant::now(),
+        context_epoch: None,
     };
     let tc = ToolCallRequest {
         id: "call_eval_1".to_string(),

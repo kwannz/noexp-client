@@ -312,6 +312,20 @@ async fn a_continued_reply_counts_the_context_of_its_last_request_only() {
         (Some(4050), 4050),
         "the context is what the continuation request measured"
     );
+    let meter = sink
+        .events()
+        .into_iter()
+        .rev()
+        .find_map(|ev| match ev {
+            RunEvent::UsageUpdate(usage) => Some(usage),
+            _ => None,
+        })
+        .expect("usage meter update");
+    assert_eq!(
+        (meter.context_tokens, meter.input_tokens),
+        (Some(4050), Some(8035)),
+        "the usage meter shows the same context as the budget; its input is the run's sum"
+    );
     assert_eq!(case.requests.await.expect("gateway requests").len(), 2);
     let stored = case
         .store
@@ -692,7 +706,7 @@ async fn m13_sync_compaction_emits_compacting_status_only_on_overflow() {
         model,
     } = CompactionCase::start(vec![
         Reply::Text("## Summary\n- Compacted overflow turns."),
-        Reply::Text("Main reply after sync overflow compaction."),
+        Reply::WithUsage("Main reply after sync overflow compaction."),
     ])
     .await;
 
@@ -747,6 +761,15 @@ async fn m13_sync_compaction_emits_compacting_status_only_on_overflow() {
     );
     let segments = store.list_compaction_segments(&conv_id).expect("segments");
     assert_eq!(segments.len(), 1);
+    // CTX-ACCT-01: the run's own compaction precedes the compiled prompt, so the reply's usage
+    // measured the compacted context and anchors the count.
+    assert_eq!(
+        store
+            .get_token_budget(&conv_id)
+            .expect("stored budget")
+            .reported_context_tokens,
+        Some(4020)
+    );
     let calls = requests.await.expect("compaction then foreground request");
     assert_eq!(calls.len(), 2);
     assert!(calls[0].body["instructions"]

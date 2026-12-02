@@ -131,6 +131,8 @@ impl RunEngine {
         }
 
         let t_hist = Instant::now();
+        // Read before the history the prompt is compiled from (CTX-ACCT-01).
+        let read_epoch = self.store.context_epoch(&prepared.conversation_id)?;
         let conversation = self.store.get_conversation(&prepared.conversation_id)?;
         let active_path = self.store.get_active_path(&prepared.conversation_id)?;
         resume_handed_off_browser_if_needed(
@@ -328,6 +330,11 @@ impl RunEngine {
         let t_compile = Instant::now();
         // Read after the pre-request compaction above, which makes earlier usage stale.
         let reported = self.store.reported_context(&prepared.conversation_id)?;
+        prepared.context_epoch = self.compiled_context_epoch(
+            &prepared,
+            read_epoch,
+            compact_report.segments_created.len(),
+        )?;
         let project_context_block = gathered.project_context_block;
         let compiled = compile_prompt_with_base_system(
             &base_system,

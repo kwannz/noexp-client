@@ -138,6 +138,7 @@ fn token_budget_with_attachments_segments_and_reported_usage_is_stable() {
             &conv.id,
             "run-m4",
             &m4.id,
+            store.context_epoch(&conv.id).expect("context epoch"),
             &GatewayReportedUsage {
                 prompt_tokens: Some(5_000),
                 completion_tokens: Some(250),

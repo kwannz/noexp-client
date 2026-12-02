@@ -289,6 +289,7 @@ impl RunEngine {
             should_refine_title: false,
             cancel_rx: spec.cancel_rx.clone(),
             enqueued_at: Instant::now(),
+            context_epoch: None,
             directory_wait,
             pending_user_inputs: Vec::new(),
             bot_turn: None,
