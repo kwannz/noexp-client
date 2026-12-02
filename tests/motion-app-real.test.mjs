@@ -216,3 +216,52 @@ test("[MOTION-01] in the real app the inline plan approval card is busy while ap
     assert.notEqual(workflow.stage, "awaiting_approval");
   });
 });
+
+const drawerNamed = (title) => `document.querySelector('[role=dialog][aria-label=${JSON.stringify(title)}]')`;
+const slidIn = (drawer) =>
+  `(() => { const d = ${drawer}; return !!d && !d.hasAttribute("inert") && new DOMMatrix(getComputedStyle(d).transform).m41 === 0; })()`;
+
+test("[MOTION-01] in the real app a drawer returns focus to what opened it, is inert while exiting, and reopens mid-exit", { timeout: 240_000 }, async (t) => {
+  await withApp(t, async ({ page, pointOf, clickAt, key }) => {
+    const escape = () => key("Escape", "Escape", 27);
+
+    // Opened from a header button: Settings.
+    const SETTINGS = drawerNamed("Settings");
+    const TOGGLE = `document.querySelector('header button[aria-label="Toggle settings"]')`;
+    const toggle = await until(() => pointOf(TOGGLE), "the settings button must be reachable");
+    for (let i = 0; i < 3; i += 1) {
+      await clickAt(toggle);
+      await until(() => page.evaluate(slidIn(SETTINGS)), `cycle ${i}: the settings drawer slides in`);
+      await until(() => page.evaluate(`${SETTINGS}?.contains(document.activeElement)`), `cycle ${i}: focus moves into the drawer`);
+      await escape();
+      await until(() => page.evaluate(`document.activeElement === ${TOGGLE}`), `cycle ${i}: focus returns to the settings button`, 150);
+      assert.equal(await page.evaluate(`${SETTINGS}?.hasAttribute("inert") === true`), true,
+        `cycle ${i}: focus is back before the exit ends, and the exiting drawer is inert`);
+      await until(() => page.evaluate(`!${SETTINGS}`), `cycle ${i}: the drawer unmounts after its exit`, 2000);
+    }
+
+    // Reopening during the exit slides the same drawer back in.
+    await clickAt(toggle);
+    await until(() => page.evaluate(slidIn(SETTINGS)), "the settings drawer slides in");
+    await escape();
+    await delay(60);
+    assert.equal(await page.evaluate(`${SETTINGS}?.hasAttribute("inert") === true`), true, "the drawer is still exiting");
+    await clickAt(toggle);
+    await until(() => page.evaluate(slidIn(SETTINGS)), "reopening mid-exit slides the drawer back in, live", 1000);
+    await escape();
+    await until(() => page.evaluate(`document.activeElement === ${TOGGLE}`), "focus returns after the reopened drawer closes", 150);
+    await until(() => page.evaluate(`!${SETTINGS}`), "the drawer unmounts after its exit", 2000);
+
+    // Opened from a menu item that closes with the menu: focus goes back to the menu's trigger.
+    const MEMORY = drawerNamed("Memory Palaces");
+    const TOOLS = `document.querySelector('[data-testid=topnav-tools-trigger]')`;
+    await clickAt(await until(() => pointOf(TOOLS), "the tools menu must be reachable"));
+    const item = `[...document.querySelectorAll('[role=menuitem]')].find((b) => b.textContent.includes("Memory"))`;
+    await clickAt(await until(() => pointOf(item), "the memory menu item must be reachable"));
+    await until(() => page.evaluate(slidIn(MEMORY)), "the memory drawer slides in");
+    await escape();
+    await until(() => page.evaluate(`document.activeElement === ${TOOLS}`),
+      "focus returns to the menu trigger when the menu item that opened the drawer is gone", 150);
+    await until(() => page.evaluate(`!${MEMORY}`), "the memory drawer unmounts after its exit", 2000);
+  });
+});

@@ -162,6 +162,17 @@ export function TopNav({
   const { locale, setLocale, t } = useI18n();
   const [openMenu, setOpenMenu] = useState<OpenMenuKind>(null);
   const menusWrapRef = useRef<HTMLDivElement>(null);
+  const toolsTriggerRef = useRef<HTMLButtonElement>(null);
+  const systemTriggerRef = useRef<HTMLButtonElement>(null);
+  // Closing a menu from inside it puts focus back on the menu's trigger: the item that had
+  // focus is about to unmount, and a drawer or dialog the item opens returns focus there.
+  const closeMenuToTrigger = (menu: OpenMenuKind) => {
+    const trigger = menu === "tools" ? toolsTriggerRef.current : menu === "system" ? systemTriggerRef.current : null;
+    setOpenMenu(null);
+    trigger?.focus({ preventScroll: true });
+  };
+  const closeMenuRef = useRef(closeMenuToTrigger);
+  closeMenuRef.current = closeMenuToTrigger;
 
   const bgTasks = useWorkflowStore((s) => s.backgroundJobs);
   const runningBackgroundTasks = partitionBackgroundJobs(bgTasks).active.length;
@@ -179,7 +190,7 @@ export function TopNav({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.stopPropagation();
-        setOpenMenu(null);
+        closeMenuRef.current(openMenu);
       }
     };
     document.addEventListener("mousedown", onDocMouseDown);
@@ -261,7 +272,7 @@ export function TopNav({
     : t("nav.contextEmptyTooltip");
 
   const runMenuAction = (fn?: () => void) => {
-    setOpenMenu(null);
+    closeMenuToTrigger(openMenu);
     fn?.();
   };
 
@@ -358,6 +369,7 @@ export function TopNav({
           <div className="relative">
             <button
               type="button"
+              ref={toolsTriggerRef}
               data-testid="topnav-tools-trigger"
               aria-haspopup="menu"
               aria-expanded={openMenu === "tools"}
@@ -561,6 +573,7 @@ export function TopNav({
           <div className="relative">
             <button
               type="button"
+              ref={systemTriggerRef}
               data-testid="topnav-system-trigger"
               aria-haspopup="menu"
               aria-expanded={openMenu === "system"}
@@ -690,7 +703,7 @@ export function TopNav({
                           aria-checked={selected}
                           onClick={() => {
                             setLocale(opt.code);
-                            setOpenMenu(null);
+                            closeMenuToTrigger(openMenu);
                           }}
                           className={cn(
                             "h-6 rounded-[5px] border font-mono text-[11px] transition-colors",
