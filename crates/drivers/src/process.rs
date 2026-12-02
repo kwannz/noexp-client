@@ -52,7 +52,7 @@ pub(crate) struct ProcessSpec {
     program: OsString,
     args: Vec<OsString>,
     cwd: Option<PathBuf>,
-    #[cfg(unix)]
+    /// An opened directory the child starts in (see [`ProcessSpec::current_dir_handle`]).
     cwd_handle: Option<std::fs::File>,
     env_clear: bool,
     envs: Vec<(OsString, OsString)>,
@@ -65,7 +65,6 @@ impl ProcessSpec {
             program: program.as_ref().to_os_string(),
             args: Vec::new(),
             cwd: None,
-            #[cfg(unix)]
             cwd_handle: None,
             env_clear: false,
             envs: Vec::new(),
@@ -93,26 +92,21 @@ impl ProcessSpec {
         self
     }
 
-    /// Starts the child inside an already opened directory (Unix `fchdir`, immune to the
-    /// path being swapped after it was checked); other platforms use `fallback`.
+    /// Starts the child inside an already opened directory, so the directory that was checked
+    /// is the one the child runs in. Unix: `fchdir` to the handle, immune to the path being
+    /// swapped after the check. Other platforms start the child in `fallback` and keep the
+    /// handle open until the child has been spawned: a Windows directory handle opened without
+    /// `FILE_SHARE_DELETE` (cap-std) stops the checked directory from being renamed or replaced
+    /// before the child starts in it. Without a handle `fallback` is used everywhere.
     pub(crate) fn current_dir_handle(
         mut self,
         directory: Option<std::fs::File>,
         fallback: &Path,
     ) -> Self {
-        #[cfg(unix)]
-        {
-            if directory.is_some() {
-                self.cwd_handle = directory;
-                return self;
-            }
+        if cfg!(not(unix)) || directory.is_none() {
+            self.cwd = Some(fallback.to_path_buf());
         }
-        #[cfg(not(unix))]
-        {
-            // The handle stays open (no FILE_SHARE_DELETE) until the spec is consumed.
-            drop(directory);
-        }
-        self.cwd = Some(fallback.to_path_buf());
+        self.cwd_handle = directory;
         self
     }
 
@@ -144,8 +138,9 @@ impl ProcessSpec {
         self.program.to_string_lossy().into_owned()
     }
 
-    /// Builds the OS command; returns the bytes still to be written to stdin.
-    fn into_command(self) -> (std::process::Command, Option<Vec<u8>>) {
+    /// Builds the OS command. The returned [`PreparedCommand::cwd_guard`] must outlive the
+    /// spawn call.
+    fn into_command(self) -> PreparedCommand {
         let mut cmd = std::process::Command::new(&self.program);
         cmd.args(&self.args);
         if self.env_clear {
@@ -171,25 +166,43 @@ impl ProcessSpec {
         };
         cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
         #[cfg(unix)]
-        {
+        let cwd_guard = {
             use std::os::unix::process::CommandExt;
             cmd.process_group(0);
             if let Some(directory) = self.cwd_handle {
-                // SAFETY: fchdir is async-signal-safe; the File is owned by the closure.
+                // SAFETY: fchdir is async-signal-safe; the File is owned by the closure, which
+                // the command keeps until it is dropped after the spawn.
                 unsafe {
                     cmd.pre_exec(move || {
                         rustix::process::fchdir(&directory).map_err(std::io::Error::from)
                     });
                 }
             }
-        }
+            None
+        };
+        #[cfg(not(unix))]
+        let cwd_guard = self.cwd_handle;
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(windows_sys::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP);
         }
-        (cmd, stdin_bytes)
+        PreparedCommand {
+            command: cmd,
+            stdin_bytes,
+            cwd_guard,
+        }
     }
+}
+
+/// An OS command ready to spawn.
+struct PreparedCommand {
+    command: std::process::Command,
+    /// Bytes still to be written to stdin.
+    stdin_bytes: Option<Vec<u8>>,
+    /// The opened working directory on platforms without `fchdir`; dropped only after the
+    /// spawn call returned, so the directory cannot be swapped before the child starts in it.
+    cwd_guard: Option<std::fs::File>,
 }
 
 /// Timeout, cancellation, output cap and streaming for one run.
@@ -468,10 +481,16 @@ pub(crate) struct ManagedChild {
 /// Starts `spec` in its own process group / job with `kill_on_drop`.
 pub(crate) fn spawn(spec: ProcessSpec) -> Result<ManagedChild, ProcessError> {
     let program = spec.program_name();
-    let (cmd, stdin_bytes) = spec.into_command();
-    let mut cmd = tokio::process::Command::from(cmd);
+    let PreparedCommand {
+        command,
+        stdin_bytes,
+        cwd_guard,
+    } = spec.into_command();
+    let mut cmd = tokio::process::Command::from(command);
     cmd.kill_on_drop(true);
-    let child = cmd.spawn().map_err(|source| ProcessError::Spawn {
+    let spawned = cmd.spawn();
+    drop(cwd_guard);
+    let child = spawned.map_err(|source| ProcessError::Spawn {
         program: program.clone(),
         source,
     })?;
@@ -710,8 +729,14 @@ pub(crate) fn run_blocking(
     timeout: Option<Duration>,
 ) -> Result<ProcessOutput, ProcessError> {
     let program = spec.program_name();
-    let (mut cmd, stdin_bytes) = spec.into_command();
-    let mut child = cmd.spawn().map_err(|source| ProcessError::Spawn {
+    let PreparedCommand {
+        mut command,
+        stdin_bytes,
+        cwd_guard,
+    } = spec.into_command();
+    let spawned = command.spawn();
+    drop(cwd_guard);
+    let mut child = spawned.map_err(|source| ProcessError::Spawn {
         program: program.clone(),
         source,
     })?;
@@ -871,3 +896,5 @@ async fn wait_for_cancel(rx: Option<&mut watch::Receiver<bool>>) {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_cwd;
