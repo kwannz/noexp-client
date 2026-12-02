@@ -71,7 +71,7 @@ async fn every_auxiliary_caller_reports_a_gateway_quota_denial_as_user_fixable()
         .expect_err("branch name denied");
     assert_quota_denial("branch name", &err);
 
-    let (_dir, store, runner) = super::setup_runner_with_gateway(address, 1, 10.0);
+    let (_dir, store, runner) = super::setup_runner_with_gateway(address, 1);
     let conv = store
         .create_conversation(Some("Index work".into()), None, None)
         .expect("conversation");
@@ -162,7 +162,7 @@ async fn context_compaction_summary_reports_a_gateway_quota_denial_like_every_au
     let peer = tokio::spawn(async move {
         responses::serve(&listener, "200 OK", "application/json", QUOTA_DENIAL).await
     });
-    let (_dir, store, _runner) = super::setup_runner_with_gateway(address, 1, 10.0);
+    let (_dir, store, _runner) = super::setup_runner_with_gateway(address, 1);
     let conv_id = conversation_with_history(&store);
     let client = HttpModelClient::for_loopback(address).expect("client");
     let (_cancel_tx, mut cancel_rx) = tokio::sync::watch::channel(false);
@@ -204,7 +204,7 @@ async fn context_compaction_summary_call_stops_when_the_caller_cancels() {
         let _ = release_rx.await;
         drop(socket);
     });
-    let (_dir, store, _runner) = super::setup_runner_with_gateway(address, 1, 10.0);
+    let (_dir, store, _runner) = super::setup_runner_with_gateway(address, 1);
     let conv_id = conversation_with_history(&store);
     let client = HttpModelClient::for_loopback(address).expect("client");
     let (cancel_tx, mut cancel_rx) = tokio::sync::watch::channel(false);
