@@ -879,7 +879,7 @@ export async function runAllChecks(rootDir) {
     "ui-internal-terms": await checkUiInternalTerms(rootDir),
     "glossary-terms": await checkGlossaryCodeTerms(rootDir),
     "test-only-exports": await checkTestOnlyPublicExports(rootDir, stripRustTestModules),
-    "test-truthfulness": await checkTestTruthfulness(rootDir),
+    "test-truthfulness": await checkTestTruthfulness(rootDir, stripRustTestModules),
     "hotpath-sleep": await checkHotpathSleep(rootDir, stripRustTestModules),
     "error-code-meaning": await checkErrorCodeMeanings(rootDir, stripRustTestModules),
   };
@@ -917,7 +917,7 @@ function printReport(report) {
     "ui-internal-terms": "8. UI internal / deprecated terms: harness, HITL, offload, Prism (Sec 3) [ENFORCED]",
     "glossary-terms": "9. Glossary code terminology alignment (M12 #2 / docs/glossary.md) [ENFORCED]",
     "test-only-exports": "10. Unused / test-only public exports (Item 2.5 / M12 #5) [ENFORCED]",
-    "test-truthfulness": "11. Test truthfulness: no source-file (.ts/.tsx/.rs) reading in tests/ (Card 2.5 #1) [ENFORCED]",
+    "test-truthfulness": "11. Test truthfulness: no source-file reading in tests/ or Rust test code (Card 2.5 #1 / GOV-044) [ENFORCED]",
     "hotpath-sleep": "12. Zero sleep on Send -> gateway hot path (Card 3 / M13 #6) [ENFORCED]",
     "error-code-meaning": "13. One meaning per error code across production files (GOV-023) [ENFORCED]",
   };

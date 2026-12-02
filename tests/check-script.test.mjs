@@ -342,7 +342,7 @@ test("check scanners accurately detect synthetic violations across all 8 rule gr
         `}`,
       ].join("\n"),
     );
-    const truthReport = await checkTestTruthfulness(tmp);
+    const truthReport = await checkTestTruthfulness(tmp, stripRustTestModules);
     assert.equal(truthReport.severity, "error");
     assert.equal(
       truthReport.findings.length,
@@ -358,6 +358,77 @@ test("check scanners accurately detect synthetic violations across all 8 rule gr
     );
     assert.ok(full.totalErrors >= 19, "synthetic violations across all 8 groups must be blocking errors");
     assert.equal(full.totalWarnings, 0, "no warning-only checks remain in Stage 3");
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test("[GOV-044] check rule 11 rejects Rust test code that reads source text and allows data fixtures", async () => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), "noexp-check-rust-source-"));
+  try {
+    const coreSrc = path.join(tmp, "crates", "core", "src");
+    await mkdir(path.join(coreSrc, "tests"), { recursive: true });
+    await mkdir(path.join(tmp, "crates", "app", "tests"), { recursive: true });
+    // The shape of the deleted a05 test: a unit test file that embeds production source.
+    await writeFile(
+      path.join(coreSrc, "tests", "unit.rs"),
+      [
+        `#[test]`,
+        `fn no_mock_structs() {`,
+        `    let src = include_str!("../run/runner.rs");`,
+        `    assert!(!src.contains("struct Mock"));`,
+        `    let prompt = include_str!("../prompt/templates/l1.md");`,
+        `    assert!(!prompt.is_empty());`,
+        `}`,
+      ].join("\n"),
+    );
+    // Production includes of non-code templates and an inline #[cfg(test)] module.
+    await writeFile(
+      path.join(coreSrc, "lib.rs"),
+      [
+        `pub const ROLE: &str = include_str!("templates/role.md");`,
+        `// include_str!("commented_out.rs") is not code`,
+        `#[cfg(test)]`,
+        `mod tests {`,
+        `    #[test]`,
+        `    fn reads_ui() {`,
+        `        let ui = std::fs::read_to_string("src/app/App.tsx").unwrap();`,
+        `        assert!(ui.contains("App"));`,
+        `    }`,
+        `}`,
+      ].join("\n"),
+    );
+    // Integration tests: a crate-anchored path read through a binding (flagged), a temp-dir
+    // file the test wrote (allowed) and a plugin .mjs located to run as a process (allowed).
+    await writeFile(
+      path.join(tmp, "crates", "app", "tests", "e2e.rs"),
+      [
+        `fn plugin_server() -> std::path::PathBuf {`,
+        `    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/server.mjs")`,
+        `}`,
+        `#[test]`,
+        `fn e2e() {`,
+        `    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/wiring.rs");`,
+        `    let text = std::fs::read_to_string(&src).unwrap();`,
+        `    let dir = tempfile::tempdir().unwrap();`,
+        `    let written = std::fs::read_to_string(dir.path().join("src/main.rs")).unwrap();`,
+        `    let fixture = std::fs::read_to_string(dir.path().join("data.json")).unwrap();`,
+        `    let _ = std::process::Command::new("node").arg(plugin_server()).status();`,
+        `    assert!(!text.is_empty() && !written.is_empty() && !fixture.is_empty());`,
+        `}`,
+      ].join("\n"),
+    );
+
+    const report = await checkTestTruthfulness(tmp, stripRustTestModules);
+    assert.equal(report.severity, "error");
+    const found = report.findings.map((f) => `${f.file}:${f.line}`).sort();
+    assert.deepEqual(found, [
+      "crates/app/tests/e2e.rs:7",
+      "crates/core/src/lib.rs:7",
+      "crates/core/src/tests/unit.rs:3",
+    ]);
+    const full = await runAllChecks(tmp);
+    assert.equal(full.checks["test-truthfulness"].findings.length, 3, "the CLI path runs the Rust scan too");
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }

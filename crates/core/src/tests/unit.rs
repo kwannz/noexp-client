@@ -468,38 +468,6 @@ async fn spawn_send_message_defers_fast_fail_terminal_events_past_return() {
     );
 }
 
-#[test]
-fn a05_production_driver_and_runner_sources_contain_no_mock_structs() {
-    for (name, src) in [
-        ("browser/ego_lite.rs", include_str!("../../../drivers/src/ego/ego_lite.rs")),
-        ("ssh/client.rs", include_str!("../../../drivers/src/ssh/client.rs")),
-        ("harness/runner.rs", include_str!("../run/runner.rs")),
-    ] {
-        assert!(
-            !src.contains("struct Mock"),
-            "{name} must not define Mock* structs in production source [A-05]"
-        );
-    }
-}
-
-#[test]
-fn a06_removed_dead_functions_are_absent_from_core_and_drivers() {
-    let checks = [
-        ("harness/runner.rs", include_str!("../run/runner.rs"), "fn with_client("),
-        ("browser/script.rs", include_str!("../../../drivers/src/ego/script.rs"), "fn build_handoff_script("),
-        ("ssh/client.rs", include_str!("../../../drivers/src/ssh/client.rs"), "fn with_binary("),
-        ("harness/guardrails.rs", include_str!("../guard/guardrails.rs"), "fn await_request("),
-    ];
-    for (file, src, needle) in checks {
-        assert!(
-            !src.contains(needle),
-            "{file} must not retain dead function `{needle}` [A-06]"
-        );
-    }
-}
-
-
-
 // --- Migrated core unit tests (token estimator, RAG, SSH manager) ---
 use crate::context::calculate_token_budget;
 use kernel::{estimate_tokens, BrowserAction, RiskCategory};
