@@ -2,8 +2,7 @@
 //! produced before the counting rules moved to `kernel::text`, so the move is behaviour-neutral.
 use kernel::{
     Attachment, CompactionLevel, CompactionSegment, GatewayReportedUsage, GlobalConfig,
-    LastRequestCache, MessageRole, PromptCacheKey,
-    Skill, SkillCategory,
+    LastRequestCache, MessageRole, PromptCacheKey, Skill, SkillCategory,
 };
 use store::{SecretBackendMode, SqliteStore, TreeEngine};
 
