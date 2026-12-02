@@ -40,6 +40,12 @@ export interface ResolvedErrorDisplay {
 
 export interface ThreePartErrorView {
   summary: string;
+  /**
+   * The backend's own reason when `summary` is the app's general copy for the error's code (for
+   * example APP-400's "input is invalid" with the detail "Missing workspace parent"); null when
+   * the summary already is the backend's message or the error carries no backend code.
+   */
+  detail: string | null;
   nextStep: string;
   code: string;
   class: ErrorClass;
@@ -723,9 +729,11 @@ export function describeAppError(
   const resolved = err instanceof LocalizedError
     ? { summary: err.message, nextStep: t("error.generic.next"), action: undefined }
     : resolveErrorDisplay(normalized, t, err);
+  const backendDetail = normalized.hasBackendCode ? sanitizePolicySummary(normalized.detail, "") : "";
 
   return {
     summary: resolved.summary,
+    detail: backendDetail && backendDetail !== resolved.summary ? backendDetail : null,
     nextStep: resolved.nextStep,
     action: resolved.action,
     code: normalized.code,
@@ -741,9 +749,12 @@ export function describeAppError(
 }
 
 /**
- * The one-line summary `describeAppError` gives a stored failure, or null when there is none:
- * the form inline error text takes, so stores keep the raw error and views stay null-safe.
+ * The inline text for a stored failure, or null when there is none, so stores keep the raw error
+ * and views stay null-safe: the summary `describeAppError` gives it, followed by the backend's own
+ * reason whenever the summary is only the app's general copy for the error's code.
  */
 export function describeErrorSummary(err: unknown, t: TranslateFn): string | null {
-  return err === null || err === undefined ? null : describeAppError(err, t).summary;
+  if (err === null || err === undefined) return null;
+  const view = describeAppError(err, t);
+  return view.detail ? t("error.withDetail", { summary: view.summary, detail: view.detail }) : view.summary;
 }

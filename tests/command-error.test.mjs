@@ -73,7 +73,11 @@ test("[FE-STATE-05] a desktop-shaped rejection becomes a CommandError that rende
   assert.equal(view.summary, t("error.stoNotFound.summary"));
   assert.equal(view.nextStep, t("error.stoNotFound.next"));
   assert.notEqual(view.summary, "error.stoNotFound.summary", "the summary is real copy, not the key");
-  assert.equal(errors.describeErrorSummary(err, t), t("error.stoNotFound.summary"));
+  assert.equal(view.detail, "Conversation conv-1 not found");
+  assert.equal(
+    errors.describeErrorSummary(err, t),
+    t("error.withDetail", { summary: t("error.stoNotFound.summary"), detail: "Conversation conv-1 not found" }),
+  );
   assert.equal(errors.describeErrorSummary(null, t), null);
 
   // A detail-only payload (no message) still converts to its coded, localized explanation.
@@ -136,4 +140,35 @@ test("[FE-STATE-05] check rejects turning a caught error into text by hand anywh
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }
+});
+
+test("[FE-STATE-05] an inline coded error keeps the backend's own reason next to the app's copy for its code", async () => {
+  const errors = await loadTsModule("src/core/errors/index.ts", "command-error-errors.mjs");
+  const i18n = await loadTsModule("src/core/i18n/index.ts", "command-error-i18n.mjs");
+  for (const locale of ["en", "zh-CN", "zh-TW"]) {
+    const t = i18n.createTranslator(locale);
+    // What the backend's AppError::InvalidInput serializes to: APP-400 has general copy, the reason is in the detail.
+    const rejection = errors.toCommandError({
+      code: "APP-400",
+      class: "user_fixable",
+      message: "Invalid input: Missing workspace parent",
+      detail: "Missing workspace parent",
+      causes: [],
+    });
+    const view = errors.describeAppError(rejection, t);
+    assert.equal(view.summary, t("error.input.summary"));
+    assert.equal(view.detail, "Missing workspace parent");
+    const inline = errors.describeErrorSummary(rejection, t);
+    assert.equal(inline, t("error.withDetail", { summary: t("error.input.summary"), detail: "Missing workspace parent" }));
+    assert.ok(inline.includes(t("error.input.summary")) && inline.includes("Missing workspace parent"), inline);
+    assert.notEqual(t("error.withDetail", { summary: "a", detail: "b" }), "error.withDetail", "the joining copy exists");
+  }
+  const t = i18n.createTranslator("en");
+  // No dedicated copy: the summary already is the backend's message, so nothing is repeated.
+  const uncovered = errors.toCommandError({ code: "GIT-007", class: "transient", message: "git diff failed: bad object", detail: "git diff failed: bad object", causes: [] });
+  assert.equal(errors.describeAppError(uncovered, t).detail, null);
+  assert.equal(errors.describeErrorSummary(uncovered, t), "git diff failed: bad object");
+  // A frontend exception has no backend reason to add.
+  assert.equal(errors.describeAppError(new TypeError("x is undefined"), t).detail, null);
+  assert.equal(errors.describeErrorSummary(new errors.LocalizedError("Create a conversation first"), t), "Create a conversation first");
 });

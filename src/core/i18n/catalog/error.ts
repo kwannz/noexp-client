@@ -116,6 +116,11 @@ export const errorCatalog = {
     zhCN: "本次操作未能完成。",
     zhTW: "本次操作未能完成。",
   },
+  "error.withDetail": {
+    en: "{summary} Reason: {detail}",
+    zhCN: "{summary} 原因：{detail}",
+    zhTW: "{summary} 原因：{detail}",
+  },
   "error.generic.next": {
     en: "Try again, or copy diagnostics for details.",
     zhCN: "请稍后重试，或复制诊断信息排查原因。",
