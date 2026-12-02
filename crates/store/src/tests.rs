@@ -421,7 +421,7 @@ fn compact_conversation_and_preset_update() {
     let seg = kernel::CompactionSegment {
         id: "seg-test-1".to_string(),
         conversation_id: conv.id.clone(),
-        level: kernel::CompactionLevel::SegmentSummary,
+        level: kernel::CompactionLevel::Summary,
         start_message_id: before.active_path[0].id.clone(),
         end_message_id: before.active_path[1].id.clone(),
         message_count: 2,

@@ -40,7 +40,7 @@ interface TokenBudgetDrawerProps {
 }
 
 const COMPACTION_LEVEL_KEY: Record<CompactionLevel, TranslationKey> = {
-  segment_summary: "budget.compactionLevel.segment_summary",
+  summary: "budget.compactionLevel.summary",
 };
 
 export function TokenBudgetDrawer({
@@ -299,7 +299,7 @@ export function TokenBudgetDrawer({
                 -{formatTokens(compactedSavedTokens)} tok
               </span>
             </div>
-            {(["segment_summary"] as const).map((level) => {
+            {(["summary"] as const).map((level) => {
               const saved = compactionBreakdown.savedByLevel[level];
               if (saved <= 0) return null;
               return (

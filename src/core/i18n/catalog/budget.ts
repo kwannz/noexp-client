@@ -78,8 +78,8 @@ export const budgetCatalog = {
   },
   "budget.compactHint": {
     en: "Summarize older turns to free context space",
-    zhCN: "将较早对话压缩为滚动摘要以释放上下文空间",
-    zhTW: "將較早的對話壓縮為滾動摘要以釋放上下文空間",
+    zhCN: "将较早的对话总结为摘要以释放上下文空间",
+    zhTW: "將較早的對話總結為摘要以釋放上下文空間",
   },
   "budget.compactHistory": {
     en: "Compact History",
@@ -156,7 +156,7 @@ export const budgetCatalog = {
     zhCN: "自动压缩已节省",
     zhTW: "自動壓縮已節省",
   },
-  "budget.compactionLevel.segment_summary": {
+  "budget.compactionLevel.summary": {
     en: "Model Summary",
     zhCN: "模型分段摘要",
     zhTW: "模型分段摘要",

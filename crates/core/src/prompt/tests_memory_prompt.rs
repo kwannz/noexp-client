@@ -124,7 +124,7 @@ fn s08_prompt_injection_never_enters_system_role_and_escapes_forged_tags() {
     let segments = vec![CompactionSegment {
         id: "seg-1".to_string(),
         conversation_id: "conv-s08".to_string(),
-        level: CompactionLevel::SegmentSummary,
+        level: CompactionLevel::Summary,
         start_message_id: "m1".to_string(),
         end_message_id: "m2".to_string(),
         message_count: 2,

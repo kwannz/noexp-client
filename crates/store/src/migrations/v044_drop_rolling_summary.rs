@@ -5,9 +5,10 @@ use super::table_has_column;
 use crate::DbResultExt;
 
 /// CTX-DEAD-01 (ADR-018 defect #3): `conversations.rolling_summary` had no writer in the product,
-/// so it is dropped. `compaction_segments.level` narrows to `segment_summary`: `deep_summary` rows
-/// were model summaries like any other and are kept under that level; `tool_output_trim` rows
-/// never changed the original message, so deleting them returns that message to context.
+/// so it is dropped. `compaction_segments.level` narrows to the single level `summary` (ADR-018):
+/// `segment_summary` and `deep_summary` rows were both model summaries and are kept under it;
+/// `tool_output_trim` rows never changed the original message, so deleting them returns that
+/// message to context.
 pub fn apply(tx: &Transaction<'_>) -> AppResult<()> {
     if table_has_column(tx, "conversations", "rolling_summary")? {
         tx.execute_batch("ALTER TABLE conversations DROP COLUMN rolling_summary;")
@@ -15,13 +16,13 @@ pub fn apply(tx: &Transaction<'_>) -> AppResult<()> {
     }
     let folded = tx
         .execute(
-            "UPDATE compaction_segments SET level = 'segment_summary' WHERE level = 'deep_summary'",
+            "UPDATE compaction_segments SET level = 'summary' WHERE level IN ('segment_summary', 'deep_summary')",
             [],
         )
         .db()?;
     let dropped = tx
         .execute(
-            "DELETE FROM compaction_segments WHERE level <> 'segment_summary'",
+            "DELETE FROM compaction_segments WHERE level <> 'summary'",
             [],
         )
         .db()?;
@@ -29,7 +30,7 @@ pub fn apply(tx: &Transaction<'_>) -> AppResult<()> {
         "CREATE TABLE compaction_segments_v044 (
              id TEXT PRIMARY KEY,
              conversation_id TEXT NOT NULL,
-             level TEXT NOT NULL CHECK (level = 'segment_summary'),
+             level TEXT NOT NULL CHECK (level = 'summary'),
              start_message_id TEXT NOT NULL,
              end_message_id TEXT NOT NULL,
              message_count INTEGER NOT NULL DEFAULT 0,
@@ -52,7 +53,7 @@ pub fn apply(tx: &Transaction<'_>) -> AppResult<()> {
     .db()?;
     tracing::info!(
         target: "noexp::migrations",
-        deep_summary_rows_kept_as_segment_summary = folded,
+        summary_rows_kept = folded,
         tool_output_trim_rows_removed = dropped,
         "v044 dropped conversations.rolling_summary and narrowed compaction_segments.level"
     );

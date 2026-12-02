@@ -80,7 +80,7 @@ export function summarizeCompactionSegments(
   segments: ReadonlyArray<CompactionSegment>,
 ): CompactionBreakdown {
   const savedByLevel: Record<CompactionLevel, number> = {
-    segment_summary: 0,
+    summary: 0,
   };
   let totalSavedTokens = 0;
   let activeSegmentsCount = 0;

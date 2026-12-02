@@ -8,13 +8,13 @@ use kernel::{AppError, AppResult, CompactionLevel, CompactionSegment, ModelCalib
 
 fn compaction_level_to_str(level: CompactionLevel) -> &'static str {
     match level {
-        CompactionLevel::SegmentSummary => "segment_summary",
+        CompactionLevel::Summary => "summary",
     }
 }
 
 fn parse_compaction_level(raw: &str) -> AppResult<CompactionLevel> {
     match raw {
-        "segment_summary" => Ok(CompactionLevel::SegmentSummary),
+        "summary" => Ok(CompactionLevel::Summary),
         other => Err(AppError::Storage(format!(
             "Unknown compaction level: {other}"
         ))),

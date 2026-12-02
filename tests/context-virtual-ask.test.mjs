@@ -250,7 +250,7 @@ test("[C-05] context drawer summarizes per-level compaction savings and provides
     {
       id: "seg-1",
       conversationId: "c1",
-      level: "segment_summary",
+      level: "summary",
       startMessageId: "m1",
       endMessageId: "m3",
       messageCount: 3,
@@ -264,7 +264,7 @@ test("[C-05] context drawer summarizes per-level compaction savings and provides
     {
       id: "seg-2",
       conversationId: "c1",
-      level: "segment_summary",
+      level: "summary",
       startMessageId: "m4",
       endMessageId: "m20",
       messageCount: 17,
@@ -278,7 +278,7 @@ test("[C-05] context drawer summarizes per-level compaction savings and provides
     {
       id: "seg-3",
       conversationId: "c1",
-      level: "segment_summary",
+      level: "summary",
       startMessageId: "m21",
       endMessageId: "m30",
       messageCount: 10,
@@ -294,8 +294,8 @@ test("[C-05] context drawer summarizes per-level compaction savings and provides
   assert.equal(summary.activeSegmentsCount, 2);
   assert.equal(summary.restoredSegmentsCount, 1);
   assert.equal(summary.totalSavedTokens, 152000);
-  assert.equal(summary.savedByLevel.segment_summary, 152000);
-  assert.deepEqual(Object.keys(summary.savedByLevel), ["segment_summary"]);
+  assert.equal(summary.savedByLevel.summary, 152000);
+  assert.deepEqual(Object.keys(summary.savedByLevel), ["summary"]);
 
   const transportMod = await loadTsModule(
     "src/core/transport/index.ts",

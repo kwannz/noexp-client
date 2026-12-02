@@ -254,7 +254,7 @@ pub(crate) async fn gather_pre_request_context(
                         input.config,
                         input.base_system_prompt,
                         &input.prepared.conversation_id,
-                                input.history_nodes,
+                        input.history_nodes,
                         input.stored_outputs_count,
                         input.context_window,
                         input.calibration_factor,

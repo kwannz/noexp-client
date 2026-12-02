@@ -513,7 +513,7 @@ tool result. Drop pleasantries, dead ends and repeated content. Stay under\n\
     Ok(ModelSummaryOutcome::Summary(CompactionSegment {
         id: Uuid::new_v4().to_string(),
         conversation_id: conversation_id.to_string(),
-        level: CompactionLevel::SegmentSummary,
+        level: CompactionLevel::Summary,
         start_message_id: first.id.clone(),
         end_message_id: last.id.clone(),
         message_count: slice.len() as u32,

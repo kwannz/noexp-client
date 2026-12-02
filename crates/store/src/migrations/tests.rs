@@ -240,7 +240,7 @@ fn legacy_unversioned_db_upgrades_cleanly_and_records_schema_migrations() {
         .save_compaction_segment(&kernel::CompactionSegment {
             id: "seg-1".to_string(),
             conversation_id: "c-legacy".to_string(),
-            level: kernel::CompactionLevel::SegmentSummary,
+            level: kernel::CompactionLevel::Summary,
             start_message_id: "m-legacy".to_string(),
             end_message_id: "m-legacy".to_string(),
             message_count: 1,
@@ -874,7 +874,7 @@ fn legacy_unversioned_db_upgrades_cleanly_and_records_schema_migrations() {
 }
 
 /// CTX-DEAD-01: a v043 database keeps its conversations, messages and summaries when v044
-/// drops `rolling_summary`, folds `deep_summary` into `segment_summary` and removes the
+/// drops `rolling_summary`, maps both `deep_summary` and `segment_summary` to `summary` and removes the
 /// `tool_output_trim` rows (a trim never changed the original, so its message returns to context).
 #[test]
 fn v044_drops_rolling_summary_and_narrows_compaction_levels_keeping_data() {
@@ -926,26 +926,16 @@ fn v044_drops_rolling_summary_and_narrows_compaction_levels_keeping_data() {
     assert_eq!(
         rows,
         vec![
-            (
-                "deep".into(),
-                "segment_summary".into(),
-                "deep text".into(),
-                0
-            ),
-            (
-                "plain".into(),
-                "segment_summary".into(),
-                "plain text".into(),
-                1
-            ),
+            ("deep".into(), "summary".into(), "deep text".into(), 0),
+            ("plain".into(), "summary".into(), "plain text".into(), 1),
         ]
     );
     let refused = conn.execute(
         "INSERT INTO compaction_segments(id, conversation_id, level, start_message_id, end_message_id,
-             summary_text, created_at) VALUES ('x', 'chat', 'tool_output_trim', 'm1', 'm1', 't', 'now')",
+             summary_text, created_at) VALUES ('x', 'chat', 'segment_summary', 'm1', 'm1', 't', 'now')",
         [],
     );
-    assert!(refused.is_err(), "only segment_summary is a valid level");
+    assert!(refused.is_err(), "only summary is a valid level");
     drop(stmt);
     drop(conn);
 

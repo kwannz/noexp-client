@@ -487,7 +487,7 @@ async fn t07_model_backed_compaction_and_lossless_segment_restore() {
     let segments = store.list_compaction_segments(&conv_id).expect("segments");
     assert_eq!(segments.len(), 1);
     // CTX-DEAD-01: every model summary is one level, however large the summarised span.
-    assert_eq!(segments[0].level, CompactionLevel::SegmentSummary);
+    assert_eq!(segments[0].level, CompactionLevel::Summary);
     assert!(
         segments[0].saved_tokens as usize > share(&model, 390),
         "saved {}",

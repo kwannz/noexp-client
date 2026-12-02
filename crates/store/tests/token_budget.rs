@@ -111,13 +111,7 @@ fn token_budget_with_attachments_segments_and_calibration_is_stable() {
         created_at: String::new(),
     };
     store
-        .save_compaction_segment(&segment(
-            CompactionLevel::SegmentSummary,
-            &m2.id,
-            &m2.id,
-            40,
-            9,
-        ))
+        .save_compaction_segment(&segment(CompactionLevel::Summary, &m2.id, &m2.id, 40, 9))
         .expect("summary segment");
     store
         .upsert_model_calibration(&ModelCalibration {
