@@ -198,11 +198,16 @@ test("[SIDE-01] two chat panes keep their drafts and runs, queue an explicit ret
     assert.equal(await page.evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
     await page.call("Emulation.clearDeviceMetricsOverride");
     await until(() => page.evaluate('[...document.querySelectorAll("textarea")].filter((el) => el.checkVisibility()).length === 2'), "Both panes should mount in the wide layout");
-    let parentSendReceipt;
-    const stopHoldingParent = page.on("Fetch.requestPaused", ({ requestId, request }) => {
+    let parentSendReceipt, parentEnqueueStatus;
+    const stopHoldingParent = page.on("Fetch.requestPaused", ({ requestId, request, responseStatusCode }) => {
       const command = request.postData && JSON.parse(request.postData);
-      if (!parentSendReceipt && command?.cmd === "send_message" && command.args.req.conversationId === parent.id) parentSendReceipt = requestId;
-      else void page.call("Fetch.continueResponse", { requestId });
+      if (!parentSendReceipt && command?.cmd === "send_message" && command.args.req.conversationId === parent.id) {
+        parentSendReceipt = requestId;
+        return;
+      }
+      // The server answers enqueue_message only after the queue row is committed, so its response is the real completion signal.
+      if (command?.cmd === "enqueue_message" && command.args.conversationId === parent.id) parentEnqueueStatus = responseStatusCode;
+      void page.call("Fetch.continueResponse", { requestId });
     });
     await page.call("Fetch.enable", { patterns: [{ urlPattern: "*/api/command", requestStage: "Response" }] });
     await fill(wide, "[[side-main]]");
@@ -217,8 +222,10 @@ test("[SIDE-01] two chat panes keep their drafts and runs, queue an explicit ret
       await until(() => parentSendReceipt, "Hold the genuine response to the main send");
       try {
         await click(side, "Send to main chat");
-        await until(async () => (await client.command("list_queued_messages", { conversationId: parent.id })).items.some((item) => item.content === "Selected side result."),
-          "The side result must reach the running parent's durable queue before its send acknowledgement", 2500);
+        await until(() => parentEnqueueStatus, "Send to main chat must enqueue into the parent while its send acknowledgement is held");
+        assert.equal(parentEnqueueStatus, 200);
+        assert.ok((await client.command("list_queued_messages", { conversationId: parent.id })).items.some((item) => item.content === "Selected side result."),
+          "The side result must be in the parent's durable queue before its send acknowledgement");
       } finally {
         await page.call("Fetch.continueResponse", { requestId: parentSendReceipt });
         stopHoldingParent();
