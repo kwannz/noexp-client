@@ -122,7 +122,7 @@ fn build_fts5_match_query(raw: &str) -> Option<String> {
     }
 }
 
-pub(super) fn init_palace_schema(conn: &Connection) -> AppResult<()> {
+fn init_palace_schema(conn: &Connection) -> AppResult<()> {
     conn.execute_batch(
         "PRAGMA journal_mode = WAL;
          PRAGMA foreign_keys = ON;

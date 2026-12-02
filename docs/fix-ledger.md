@@ -596,3 +596,9 @@ D4：不存在早于本仓库的安装数据。`SqliteStore` 打开已有数据�
 ### LEGACY-DEL-01e（D4）：删除旧检查点引用 `refs/noexp-checkpoints/*` 的迁移
 
 D4：用户的旧数据已全部删除，旧格式读取器一并删除。U13 把检查点引用改为 `refs/noexp/checkpoints/<会话>/<回合>/<id>` 时，留下了把旧的扁平引用 `refs/noexp-checkpoints/<id>` 搬到新位置的一次性迁移，每次读取工作区状态、结构化差异、回滚与单文件还原前都要先跑一遍（有检查点的会话每次多跑两个 `git` 进程）。本条删除：`crates/drivers/src/workspace_git/checkpoint.rs` 的 `LEGACY_CHECKPOINT_REF_PREFIX` 与 `migrate_legacy_checkpoints`（约 90 行，日志码 GIT-015）及其再导出，`LocalWorkspaceHost` 的实现与 `kernel::WorkspaceHost` 端口上的 `migrate_legacy_checkpoints`，`crates/app/src/dispatch_review.rs` 的 `maybe_migrate_legacy_checkpoints_for_conv` 及其在工作区状态、结构化差异、回滚、单文件还原中的四处调用。`get_structured_diff`、`rollback_checkpoint_with_options`、`revert_checkpoint_file` 的 `sink` 参数只用于报告这次迁移的失败，随之删除，命令注册表三条声明改为不取事件接收端，线协议与绑定不变。GIT-015 从 `scripts/check-error-codes.mjs` 的共享码表删除。测试：`crates/app/tests/card55_r3_r4_r10.rs` 中种入旧引用并验证迁移的一段改为用 `CreateCheckpoint` 建立真实检查点，后续单文件还原与截断步骤照旧运行在它之上，用例名去掉 "u13_migration"；"不得创建旧引用"的断言删除；`bench/scenarios/r3-r10.mjs` 同样删去对旧引用为空的检查。纯删除，`cargo test -p app --test card55_r3_r4_r10` 5/5 通过。真机验收未做（隔离工作树，无运行中的应用）。
+
+<a id="legacy-del-01f"></a>
+
+### LEGACY-DEL-01f（D4）：删除旧记忆宫殿文件的迁移
+
+D4：用户的旧数据已全部删除，旧格式读取器一并删除。记忆宫殿改为随机存储 ID（`.palace-files.sqlite3` 索引 + `<uuid>.db`）时，`crates/store/src/memory/palace_files.rs` 的 `PalaceFiles::open` 每次启动都扫描宫殿目录，把索引中没有的每个 `.db` 文件当作旧的按名字命名的宫殿文件，逐个按 `palace_id` 拆分复制进新文件、重建全文索引后删除原文件。本条删除这次扫描与 `migrate_legacy_file`（共约 65 行），`PalaceFiles::open` 只打开索引；`embedded.rs` 的 `init_palace_schema` 不再被其他模块使用，可见性收回到本文件。删除只验证该迁移的两个测试 `legacy_colliding_palace_file_migrates_each_owners_rows_and_search_index` 与 `failed_palace_migration_preserves_the_original_file`。行为上的附带变化：宫殿目录里不在索引中的 `.db` 文件不再被读取、改写或删除，也不再因其损坏而使记忆库打开失败。纯删除，`cargo test -p store` 全部通过（含随机文件 ID 跨重启与宫殿物理隔离用例）。真机验收未做（隔离工作树，无运行中的应用）。
