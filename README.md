@@ -200,6 +200,12 @@ The existing conversation store owns the directory binding. Renaming a chat, con
 
 ### `ego lite` Browser Automation
 
+Desktop and Web use the Ego Lite installation on the computer running noexp. A remote Web/LAN visitor does not run Ego on their own device. The panel shows semantic snapshots and captured images; it is not an embedded interactive browser. Login, verification and handoff continue in Ego's separate window. Install and start Ego and complete its onboarding before browsing.
+
+Capability discovery only checks that the configured CLI exists; it does not start a process on each model turn or claim that the service is ready. Diagnostics → Self-Check verifies the connected runtime with constant JavaScript and a fresh response marker, without listing profiles or pages. The runtime probe and version command share a 10-second execution budget. An observed onboarding response has its own recovery message (`BRW-051`); a failed diagnostic runtime check is `BRW-052`. Other action failures retain their actual error instead of being labelled as a missing browser. See [EGO-READY-01](docs/fix-ledger.md#ego-ready-01).
+
+Ego can support real Web UI acceptance and M14b once an initialized, test-owned profile is available. It cannot directly replace every isolated Chromium test: finishing a TaskSpace is not terminating a browser process, and crash/forced-shutdown/profile-destruction tests need an exclusively owned process. Never clear cookies in a shared personal profile. CDP Fetch, iframe targets and event handling require individual real API contract tests when migrating. The independent Ego instance still needs onboarding, so replacement acceptance remains unverified; changing tools does not resolve the separately tracked Chromium shutdown defect.
+
 - Install `ego-browser` on your `PATH` (when absent, noexp hides browser tools from models and shows setup guidance in the Browser panel).
 - noexp manages **BrowserSpace** ownership (`Idle` / `Agent` / `HandedOff` / `User`): login/CAPTCHA/2FA pages automatically hand off to you in `ego lite` and resume cleanly on the next turn; manual user takeover stops agent actions immediately.
 - Loopback, private-network, link-local, and cloud-metadata URLs are blocked against SSRF; first-time site visits request confirmation per conversation and can be revoked at any time; you can choose an isolated signed-out browser profile.

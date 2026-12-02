@@ -627,6 +627,12 @@ export function resolveErrorDisplay(
       nextStep: t("error.net.next"),
     };
   }
+  if (code === "BRW-051") {
+    return { summary: t("error.browserOnboarding.summary"), nextStep: t("error.browserOnboarding.next") };
+  }
+  if (code === "BRW-052") {
+    return { summary: t("error.browserRuntime.summary"), nextStep: t("error.browserRuntime.next") };
+  }
   if (code.startsWith("BRW-")) {
     return {
       summary: t("error.brw.summary"),

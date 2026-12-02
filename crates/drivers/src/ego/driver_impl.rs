@@ -39,10 +39,9 @@ impl BrowserDriver for EgoLiteDriver {
     }
 
     async fn is_available(&self) -> bool {
-        if self.cached_version().await.is_some() {
-            return true;
-        }
-        self.health_check().await.is_ok()
+        // Capability discovery runs on every model turn: no service process or version cache.
+        // Actual service readiness belongs to health_check and the requested browser action.
+        self.resolve_binary_path().is_ok()
     }
 
     async fn release_space(&self, space_id: &str) -> Result<bool, AppError> {
@@ -115,7 +114,7 @@ impl BrowserDriver for EgoLiteDriver {
 
     async fn list_profiles(&self) -> AppResult<Vec<BrowserProfileInfo>> {
         let script = build_list_profiles_script();
-        let run_out = self.run_node_script(&script, None).await?;
+        let run_out = self.run_node_script(&script, None, None).await?;
         let parsed: EgoProfilesOutput = parse_sentinel_json(&run_out.result_stream)?;
         Ok(parsed.profiles)
     }
@@ -131,7 +130,7 @@ impl BrowserDriver for EgoLiteDriver {
 
         let final_url = if let Some(ego_id) = ego_id_opt {
             let script = build_hand_off_script(ego_id);
-            let run_out = self.run_node_script(&script, None).await?;
+            let run_out = self.run_node_script(&script, None, None).await?;
             let parsed: EgoHandOffOutput = parse_sentinel_json(&run_out.result_stream)?;
             if parsed.url.trim().is_empty() {
                 current_url
@@ -177,7 +176,7 @@ impl BrowserDriver for EgoLiteDriver {
 
         let updated_meta = if let Some(ego_id) = ego_id_opt {
             let script = build_take_over_script(ego_id);
-            let run_out = self.run_node_script(&script, None).await?;
+            let run_out = self.run_node_script(&script, None, None).await?;
             let parsed: EgoTakeOverOutput = parse_sentinel_json(&run_out.result_stream)?;
             Some((parsed.url, parsed.title))
         } else {
@@ -258,7 +257,7 @@ impl BrowserDriver for EgoLiteDriver {
             }
         }
         let script = crate::ego::picker::build_pick_element_script(ego_id, &page_label, &shot_path);
-        let run_res = self.run_node_script(&script, Some(cancel_rx)).await;
+        let run_res = self.run_node_script(&script, Some(cancel_rx), None).await;
         {
             let mut guard = self.spaces.write().await;
             if let Some(space) = guard.get_mut(space_id) {
@@ -344,7 +343,7 @@ impl BrowserDriver for EgoLiteDriver {
         };
 
         let script = build_new_page_script(target_space_id, &space_name, profile_id.as_deref())?;
-        let run_out = self.run_node_script(&script, None).await?;
+        let run_out = self.run_node_script(&script, None, None).await?;
         let parsed: EgoNewPageOutput = parse_sentinel_json(&run_out.result_stream)?;
         let label = parsed.page_label.trim().to_string();
         if label.is_empty() {
@@ -394,7 +393,7 @@ impl BrowserDriver for EgoLiteDriver {
 
         let closed_in_ego = if let Some(ego_id) = ego_id_opt {
             let script = build_close_page_script(ego_id, clean_label)?;
-            match self.run_node_script(&script, None).await {
+            match self.run_node_script(&script, None, None).await {
                 Ok(out) => match parse_sentinel_json::<EgoClosePageOutput>(&out.result_stream) {
                     Ok(parsed) => parsed.closed,
                     Err(err) => {
@@ -549,7 +548,7 @@ impl BrowserDriver for EgoLiteDriver {
             self.config.timeout_ms,
         )?;
 
-        let run_outcome = self.run_node_script(&script, Some(cancel_rx)).await;
+        let run_outcome = self.run_node_script(&script, Some(cancel_rx), None).await;
         let (parsed, notices) = match run_outcome {
             Ok(out) => match parse_ego_script_output(&out.result_stream) {
                 Ok(parsed) => (parsed, out.notices),

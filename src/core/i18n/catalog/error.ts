@@ -41,6 +41,26 @@ export const errorCatalog = {
     zhCN: "打开设置核对密钥与网关地址后重试。",
     zhTW: "打開設定核對金鑰與閘道網址後重試。",
   },
+  "error.browserOnboarding.summary": {
+    en: "ego lite onboarding is not complete.",
+    zhCN: "ego lite 尚未完成首次引导。",
+    zhTW: "ego lite 尚未完成首次引導。",
+  },
+  "error.browserOnboarding.next": {
+    en: "Open ego lite on the computer running noexp, complete its onboarding, then re-check here.",
+    zhCN: "请在运行 noexp 的电脑上打开 ego lite，完成首次引导后重新检测。",
+    zhTW: "請在執行 noexp 的電腦上開啟 ego lite，完成首次引導後重新偵測。",
+  },
+  "error.browserRuntime.summary": {
+    en: "The ego lite service did not pass its connection check.",
+    zhCN: "ego lite 服务未通过连接检查。",
+    zhTW: "ego lite 服務未通過連線檢查。",
+  },
+  "error.browserRuntime.next": {
+    en: "Open ego lite on the computer running noexp, then retry Self-Check. Check the configured browser command if it still fails.",
+    zhCN: "请在运行 noexp 的电脑上打开 ego lite，然后重新自检；若仍失败，请检查配置的浏览器命令。",
+    zhTW: "請在執行 noexp 的電腦上開啟 ego lite，然後重新自檢；若仍失敗，請檢查設定的瀏覽器指令。",
+  },
   "error.brw.summary": {
     en: "The ego lite browser tool ran into a problem.",
     zhCN: "ego lite 浏览器工具执行失败。",

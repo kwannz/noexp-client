@@ -1294,3 +1294,18 @@ node bench/scenarios/r2-parallel.mjs
 该入口执行 R2 与 M14b，失败或未观测返回非零；完整报告用相同环境执行 `node bench/run.mjs --only=R --skip-build --strict`。结束后关闭本轮 tunnel 和测试实例、删除本轮临时 profile；禁止清默认浏览器或复用个人 profile。当前未完成这些前置条件，不能将 M14b 记为通过。
 
 2026-12-03 L1 与 M14b 集成、四笔真实 App Key 消费及余额自动刷新证据已统一写入 [NC-CL-05～10 当前验收](integration-progress.md#nc-cl-parallel)。L1 在完整基准中过线；M14b 仍因隔离实例首次引导缺失而未测。该记录不关闭上方 Chromium 间歇性问题。
+
+
+### EGO-READY-01：区分浏览器能力、连接健康与首次引导
+
+来源：用户要求同时评估 Ego Lite 在客户端中的使用与替代 Chrome 验收。`BrowserDriver::is_available` 被每轮模型工具能力计算调用，旧实现跑 `--version` 并永久信任版本缓存；CLI 删除后仍可用，只有版本应答的程序也能通过自检。真实独立 Ego `0.6.4.28` 在未完成引导时返回 exit 0 和 stdout `Please complete the onboarding process first.`，旧双流选择丢弃无 sentinel 的 stdout，界面只见通用协议错误。
+
+修复：能力发现只解析当前 CLI 路径，不派生进程、不读取版本缓存，继续允许用户请求开启可恢复的能力。显式自检才执行常量 JavaScript，验证本轮随机 marker，再读版本摘要；两步共用 10 秒执行预算，超时交现有 `Process::output` 终止并回收子进程。这个无 profile/页面访问的探测来自 Ego 官方 Skill 的 `references/install-macos.md`（其 runtime 验证示例为 `console.log('ego-browser ready')`）；不另建驱动、服务或浏览器。诊断直接调用 `health_check`，不先吞成“未安装”。删除失去产品调用的版本 getter。真实首次引导提示统一映射 `BRW-051`，自检运行时未通过映射 `BRW-052`；现有错误呈现与浏览器提示使用三语对应恢复步骤。未知动作错误不假定是离线，也不自动安装、启动或升级 Ego。
+
+先失败：`cargo test -p drivers --lib ego_readiness` 三项在旧版全部失败：捕获的真实 onboarding 输出变成 `BRW-001`；指向真实 Node 的临时链接删除后可用性仍为 true；只有版本输出的真实 Node 被当作已连接的 Ego。新增前端恢复提示测试也先失败。修后新增 Rust 四项通过（含真实 Node 执行产品探测脚本并读回随机 marker，正常 framed 页面文本提到 onboarding 不误判），Ego 模块 16/16，通过的前端浏览器/共享错误/i18n 检查 9/9。测试没有启动真实 Ego，没有浏览器替身来证明就绪；原有协议 peer 测试只算驱动分支回归。现有两处 peer 的版本健康断言由上述真实程序反例取代。`pnpm typecheck` 通过，`pnpm check` 21 项零错误/零警告，app diagnose 定向匹配 3/3 通过。独立只读复审无剩余阻断；集成总检与两端真机结果由父集成树补记。
+
+UI 触发路径：打开右侧 ego lite 面板或执行浏览动作，若 CLI 返回已捕获的首次引导提示，显示 `BRW-051` 的“完成首次引导后重新检测”；诊断 → 自检在有 CLI 但运行时探测不通过时返回 `BRW-052`。不存在的显式 CLI 仍走原来的 `BRW-001`，测试模式禁止发现用户 CLI 仍为 `BRW-050`。普通脚本/未知连接失败仍保留通用动作错误，未用推测的字符串扩大“服务不可达”分类。
+
+验收边界与后续：本批只运行独立 target 下的真实 Node、文件系统与捕获回执解析，没有访问个人 profile、系统钥匙串或 SSH，也没有启动 M14b 隔离实例。浏览器服务成功、首次引导 GUI 与恢复重试的真实两端路径未测；完整 M14b 仍 BLOCKED。Desktop/Web 控制的是 noexp 宿主的 Ego，面板是快照/截图，真实网页登录在 Ego 独立窗口。Ego 可承担真实 Web UI/M14b 验收；替换现有 Chrome 用例前，必须逐项验证隔离 profile、TaskSpace/Page 关闭、CDP Fetch/iframe/event 语义。`finish` 不等于进程退出，crash/强停/临时 profile 销毁测试仍须独占浏览器进程，不能通过更换工具掩盖原 Chromium 关闭缺陷。没有新 ADR：这次澄清并修复现有驱动职责，未改变产品架构。
+
+本机红绿日志：`/Users/leon/Documents/Codex/2026-12-03/ego-readiness/evidence/` 的 `rust-red.log`、`rust-green.log`、`frontend-red.log`、`frontend-green.log`、`ego-tests.log`；捕获输入随 `crates/drivers/src/ego/tests/onboarding-output.json` 保存（仅 exit code 与公开引导文案）。

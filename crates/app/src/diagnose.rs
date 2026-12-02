@@ -245,17 +245,7 @@ impl HealthProbe for BrowserHealthProbe {
         'life0: 'async_trait,
         Self: 'async_trait,
     {
-        Box::pin(async move {
-            let available = self.browser.is_available().await;
-            if !available {
-                return Err(AppError::coded(
-                    "BRW-050",
-                    ErrorClass::UserFixable,
-                    "ego lite browser binary not found in PATH or ~/.local/bin",
-                ));
-            }
-            self.browser.health_check().await
-        })
+        Box::pin(async move { self.browser.health_check().await })
     }
 }
 
