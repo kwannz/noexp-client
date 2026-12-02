@@ -267,20 +267,6 @@ export function createWorkspaceTransport(callCommand: CommandInvoker) {
       });
     },
 
-    async generateBranchName(
-      userMessage: Args<"generate_branch_name">["userMessage"],
-      options?: Pick<Args<"generate_branch_name">, "conversationId" | "namingMode">,
-    ): Promise<string> {
-      return callCommand<string>({
-        cmd: "generate_branch_name",
-        args: {
-          conversationId: options?.conversationId ?? null,
-          userMessage,
-          namingMode: options?.namingMode ?? null,
-        },
-      });
-    },
-
     async commitWorkspaceChanges(
       params: CommandParams<"commit_workspace_changes", "body">,
     ): Promise<string> {

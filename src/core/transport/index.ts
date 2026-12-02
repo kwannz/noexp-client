@@ -10,7 +10,6 @@ import type {
   Command,
   CompactionSegment,
   Conversation,
-  ConversationCapability,
   ConversationPalaceMount,
   ConversationTreeView,
   CustomRoleConfig,
@@ -114,11 +113,14 @@ export function getPreviewSandboxUrl(env?: {
 
 const httpClient = createHttpShellClient();
 
+/**
+ * The one command path. Both shells receive the same `{ cmd, args }` envelope: the desktop
+ * window through its single Tauri command `invoke_command`, the Web shell through
+ * `POST /api/command`; the backend dispatches both through the same command registry.
+ */
 const callCommand: CommandInvoker = async <T>(command: Command, options?: CommandOptions): Promise<T> => {
   if (isTauriRuntime()) {
-    return "args" in command
-      ? invoke<T>(command.cmd, command.args as Record<string, unknown>)
-      : invoke<T>(command.cmd);
+    return invoke<T>("invoke_command", { payload: command });
   }
   return httpClient.sendCommand<T>(command, options);
 };
@@ -130,10 +132,6 @@ export const ipc = {
 
   async saveConfig(config: Args<"save_config">["config"]): Promise<GlobalConfig> {
     return callCommand<GlobalConfig>({ cmd: "save_config", args: { config } });
-  },
-
-  async listModels(): Promise<ModelSpec[]> {
-    return callCommand<ModelSpec[]>({ cmd: "list_models" });
   },
 
   async syncGatewayModels(): Promise<ModelSpec[]> {
@@ -617,24 +615,6 @@ export const ipc = {
   async revokeSitePermission(params: Args<"revoke_site_permission">): Promise<boolean> {
     return callCommand<boolean>({
       cmd: "revoke_site_permission",
-      args: params,
-    });
-  },
-
-  async listConversationCapabilities(
-    conversationId: Args<"list_conversation_capabilities">["conversationId"],
-  ): Promise<ConversationCapability[]> {
-    return callCommand<ConversationCapability[]>({
-      cmd: "list_conversation_capabilities",
-      args: { conversationId },
-    });
-  },
-
-  async revokeConversationCapability(
-    params: Args<"revoke_conversation_capability">,
-  ): Promise<boolean> {
-    return callCommand<boolean>({
-      cmd: "revoke_conversation_capability",
       args: params,
     });
   },
