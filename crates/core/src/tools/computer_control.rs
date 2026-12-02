@@ -323,18 +323,28 @@ fn covers(b: &ComputerBounds, area: &ComputerBounds) -> bool {
     spans(b.x, b.width, area.x, area.width) && spans(b.y, b.height, area.y, area.height)
 }
 
-/// Visible windows lying over `area`. agent-desktop reports no stacking order, so when more
-/// than one covers it (even if one is focused, a floating window may lie on top) the window
-/// that receives physical input there is unknown.
-fn windows_over<'a>(live: &'a [ComputerWindowInfo], area: &ComputerBounds) -> Vec<&'a ComputerWindowInfo> {
-    live.iter().filter(|w| w.visible && w.bounds.as_ref().is_some_and(|b| covers(b, area))).collect()
-}
-
-fn overlap_unproven(over: &[&ComputerWindowInfo], what: &str) -> AppError {
-    unresolved(format!(
-        "{} overlap {what} and the desktop does not report which is on top, so the receiver cannot be proven",
-        over.iter().map(|w| w.app_name.as_str()).collect::<Vec<_>>().join(", ")
-    ))
+/// The one window that receives physical input on `area`. Every visible window whose bounds
+/// cover `area` may receive it, and so may a visible window that reports no bounds, since its
+/// position is unknown. agent-desktop reports no stacking order, so when more than one window
+/// may lie there (even if one is focused, a floating window may lie on top) the receiver is
+/// unknown; a lone candidate proves itself only when its own bounds cover `area`.
+fn sole_receiver<'a>(live: &'a [ComputerWindowInfo], area: &ComputerBounds, what: &str) -> AppResult<&'a ComputerWindowInfo> {
+    let over: Vec<&ComputerWindowInfo> =
+        live.iter().filter(|w| w.visible && w.bounds.as_ref().is_none_or(|b| covers(b, area))).collect();
+    let unplaced: Vec<&str> = over.iter().filter(|w| w.bounds.is_none()).map(|w| w.app_name.as_str()).collect();
+    let unplaced_note = if unplaced.is_empty() {
+        String::new()
+    } else {
+        format!("; {} report no position", unplaced.join(", "))
+    };
+    match over.as_slice() {
+        [only] if only.bounds.is_some() => Ok(only),
+        [] => Err(unresolved(format!("no visible window lies under {what}"))),
+        many => Err(unresolved(format!(
+            "{} may lie over {what} and the desktop does not report which is on top{unplaced_note}, so the receiver cannot be proven",
+            many.iter().map(|w| w.app_name.as_str()).collect::<Vec<_>>().join(", ")
+        ))),
+    }
 }
 
 fn point(x: f64, y: f64) -> ComputerBounds {
@@ -345,11 +355,7 @@ fn point(x: f64, y: f64) -> ComputerBounds {
 /// window lies there.
 async fn window_at_point(driver: &dyn ComputerDriver, x: f64, y: f64) -> AppResult<ComputerWindowInfo> {
     let live = live_windows(driver).await?;
-    match windows_over(&live, &point(x, y)).as_slice() {
-        [only] => Ok((*only).clone()),
-        [] => Err(unresolved(format!("no visible window lies under ({x:.0}, {y:.0})"))),
-        many => Err(overlap_unproven(many, &format!("({x:.0}, {y:.0})"))),
-    }
+    sole_receiver(&live, &point(x, y), &format!("({x:.0}, {y:.0})")).cloned()
 }
 
 /// Where a physical (`--headed`) event lands.
@@ -409,15 +415,14 @@ pub(crate) async fn prove_physical_receiver(
             (bounds, format!("the {} window", window.app_name))
         }
     };
-    match windows_over(&live, &area).as_slice() {
-        [only] if only.id == window.id => Ok(()),
-        [only] => Err(target_changed(format!(
-            "pointer input on {what} would land in '{}', not in the approved {} window",
-            only.app_name, window.app_name
-        ))),
-        [] => Err(unresolved(format!("no visible window lies under {what}"))),
-        many => Err(overlap_unproven(many, &what)),
+    let receiver = sole_receiver(&live, &area, &what)?;
+    if receiver.id == window.id {
+        return Ok(());
     }
+    Err(target_changed(format!(
+        "pointer input on {what} would land in '{}', not in the approved {} window",
+        receiver.app_name, window.app_name
+    )))
 }
 
 /// The element reference an action acts on, if any.

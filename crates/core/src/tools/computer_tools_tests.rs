@@ -534,6 +534,34 @@ async fn a_click_where_an_unapproved_window_overlaps_the_focused_one_is_refused(
 }
 
 #[tokio::test]
+async fn a_click_is_refused_while_a_visible_window_reports_no_position() {
+    // An unapproved Notes panel is visible but reports no bounds: it may lie over the point.
+    let desk = Desk::new(vec![
+        window("w-10", "Calculator", "Calculator", 100, true),
+        json!({"id": "w-20", "app_name": "Notes", "title": "Sticky", "pid": 200, "visible": true,
+               "is_focused": false, "accessible": true}),
+    ]);
+    let ctx = desk.ctx(PermissionMode::Collaborate, None);
+    let calculator = ComputerScreenshotRequest { app: Some("Calculator".into()), ..Default::default() };
+    let (granted, _) = tokio::join!(
+        capture_screenshot(&ctx, &calculator, None),
+        desk.answer(RULE_COMPUTER_APP_ACCESS, AskDecision::ApproveOnce),
+    );
+    assert!(granted.expect("authorise").is_ok());
+
+    for request in [mouse_click("Calculator", 40.0, 50.0), ComputerActionRequest { app: None, ..mouse_click("x", 40.0, 50.0) }] {
+        let refused = tokio::time::timeout(Duration::from_secs(5), execute_guarded_computer_action(&ctx, request, None))
+            .await
+            .expect("refused without waiting for a question");
+        let err = refused.expect_err("Notes may cover the point");
+        assert_eq!(err.code(), "CMP-045", "{err}");
+        assert!(err.to_string().contains("Notes report no position"), "{err}");
+    }
+    assert!(desk.gate.list_pending().is_empty());
+    assert_eq!(desk.delivered(), 0);
+}
+
+#[tokio::test]
 async fn a_click_whose_point_moved_to_another_window_during_approval_is_refused() {
     let desk = Desk::two_apps();
     let ctx = desk.ctx(PermissionMode::Collaborate, None);
