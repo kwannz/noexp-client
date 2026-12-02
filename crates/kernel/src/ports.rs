@@ -51,10 +51,10 @@ pub trait Store: Send + Sync {
     fn delete_message_node(&self, message_id: &str) -> AppResult<bool>;
     fn get_tree_view(&self, conversation_id: &str) -> AppResult<ConversationTreeView>;
     fn get_active_path(&self, conversation_id: &str) -> AppResult<Vec<MessageNode>>;
-    #[allow(clippy::too_many_arguments)]
     fn list_group_bots(&self, conversation_id: &str) -> AppResult<Vec<GroupBot>>;
     fn save_group_bots(&self, conversation_id: &str, bots: &[GroupBot]) -> AppResult<()>;
     fn add_bot_reply(&self, conversation_id: &str, parent_id: &str, bot: &GroupBot, content: String) -> AppResult<MessageNode>;
+    #[allow(clippy::too_many_arguments)]
     fn add_message_branch(&self, conversation_id: &str, parent_id: Option<String>, role: MessageRole, model: Option<String>, content: String, reasoning: Option<String>, attachments: Vec<Attachment>, token_usage: Option<TokenUsage>) -> AppResult<MessageNode>;
     /// Reads in-memory output inside the fork transaction. The callback must not access storage.
     fn fork_conversation(

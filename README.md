@@ -154,7 +154,7 @@ noexp separates pure domain logic from external side effects across **8 Rust cra
 - A stalled model stream terminates when its idle budget expires, preserving the partial reply instead of restarting the timeout through automatic retries (card 1.1, B8).
 - First-byte waiting is capped at 60 seconds regardless of prompt size. Compatibility requests share this deadline, and a first-byte timeout ends the turn (card 1.1, B9).
 - Production gateway configuration rejects other endpoints and requires the saved key. Isolated protocol tests explicitly inject a loopback socket peer; that does not add a user-configurable gateway.
-- `/v1/models` supplies actual availability and metadata. Every listed model is kept, with Terra first; Terra must be present. An unconfigured or unreachable gateway stays unavailable. Usage comes from actual Responses packets; missing fields and prices remain unknown, and a reported zero remains zero.
+- `/v1/models` supplies actual availability and metadata. Image models (`gpt-image*`) are dropped and the text models are kept in directory order; the default model does not have to be listed, and a directory with no text model fails with NET-011 (ADR-013). An unconfigured or unreachable gateway stays unavailable. Usage comes from actual Responses packets; missing fields and prices remain unknown, and a reported zero remains zero.
 
 ### Group chat (GC-01, live-gateway acceptance open)
 

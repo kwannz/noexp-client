@@ -499,3 +499,8 @@ L1 v2 第 9 条为 "Lead with the result. Be brief."，只要求可预览作品�
 ### GC-MDL-01（GC-01）：群成员的模型按最近一次同步的目录校验
 
 合入集成线后，保存群成员仍各自实时请求一次 `/v1/models` 并以 `NET-011` 拒绝目录外的模型，与会话、定时任务共用的唯一校验 `store::model_directory::require_offered`（[ADR-013](integration-progress.md#adr-013)）并存，且从未同步时也能保存非默认模型；`NET-011` 因此在两个生产文件里各有一种含义，`pnpm check` 规则 13 报错。修复：保存成员只经 `require_offered_model`，从未同步报 `MDL-001`，已同步但目录未列出报 `MDL-002`，均不保存。失败测试 `member_models_must_be_offered_by_the_synced_directory`：未同步时保存 `gpt-6-luna` 原先成功（红灯），修复后得到 `MDL-001`；同步只含 Terra 与 Astra 的目录后保存 Luna 得 `MDL-002`、保存 Astra 成功。原有两项群聊端到端测试与 `tests/group-chat-real.test.mjs` 改为先同步目录再保存成员，与界面只从已同步列表选模型一致。本轮开始时的实时目录检查保留，用于把已离开目录的成员标为不可用。红灯 `bench/results/integration-2026-12-02/gc-mdl-01-red.log`（本地证据，未入库） · 绿灯 `bench/results/integration-2026-12-02/gc-mdl-01-green.log`（本地证据，未入库）。
+
+### GC-CODES-01（GC-01）：群聊日志码与集成线已分配的码冲突
+
+群聊分支新增的日志码与集成线在其分叉后分配的码重号，违反"一个码一个含义"（check 规则 13）。合并时改号：RUN-073..076 改为 RUN-080..083，工具拒绝 RUN-077 改为 RUN-084，成员记忆提炼 MEM-021 改为 MEM-024；改号在合并提交 d225e782 中完成，规则 13 通过。
+

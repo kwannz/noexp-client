@@ -58,7 +58,7 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 - **GC-01 implemented (live-gateway acceptance open).** Group members per conversation (up to 8) with their own directory model, role and reasoning level; mention, take-turns, parallel and moderator rounds through the single model entry; per-member end states, round stop reasons, reported usage and one stop control; group chat bar, member @ mentions and reply labels in three languages. Group contracts live in `kernel/src/group.rs`; on the integration branch the kernel cap is 1,500 lines per file (KERNEL-CAP-02). TS 237/237; no new Rust or bench failures. [Ledger](fix-ledger.md)
 
-- **GC-01 (requirement accepted, not implemented).** Added multi-bot group chat: members bind real models from the NOEXP directory, with mention, round-robin, parallel and moderator speaking modes, a per-message turn limit and one stop control. ADR-015 narrows GW-01 to one gateway and one model entry point; the default model is unchanged. The directory's model list is not yet confirmed with real credentials. [ADR-012](integration-progress.md#adr-012)
+- **GC-01 (requirement accepted, not implemented).** Added multi-bot group chat: members bind real models from the NOEXP directory, with mention, round-robin, parallel and moderator speaking modes, a per-message turn limit and one stop control. ADR-015 narrows GW-01 to one gateway and one model entry point; the default model is unchanged. The directory's model list is not yet confirmed with real credentials. [ADR-015](integration-progress.md#adr-015)
 
 - **AUTH-OPEN-01 (ADR-011).** At the user's explicit request, including `--lan`, the Web shell no longer asks for an access code. `GET /api/auth/session` issues a session when there is none; the access code, one-time token, `/api/auth/exchange`, failed-attempt rate limiting, access-code Bearer reads and the unlock screen were deleted, and the startup banner prints only the URLs. Session cookie, CSRF, Host/Origin checks and the reporter token remain. With `--lan`, any device on the network can operate this machine. Supersedes UX-UNLOCK-01.
 
@@ -479,7 +479,7 @@ UI/设计系统、领域逻辑、API 契约、状态数据流、存储缓存、�
 
 **基准对照（quick strict）。** main @ 291798e 必过 49/2/5（W1、S1 失败）、计分 32/2/8；本分支 GOV-028 后必过 48/2/6，B13 因 `@/core/log` 未被基准打包解析而跳过，2488cfe 起加入 `@` 别名后通过。
 
-**用户决定。** 合入顺序：本分支门禁全绿与真机验收后再本地合入，不推送、不打 tag。全部 `codex/*` 分支一并处理，已为有未提交改动或游离 HEAD 的工作树建快照分支 `backup/noexp-integration-wip-20261202`、`backup/desktop-native-update-wip-20261202`、`backup/side-chat-backend-detached-613ea68`。SSH 真机验收主机别名 `noexp-accept`（局域网 OpenSSH），密码由用户本人输入，不记录在任何文件。当日先保持 kernel 1,500 行上限（原 ADR-011），随后由 D3 改为合计 2,500 行（[ADR-012](integration-progress.md#adr-012)）。
+**用户决定。** 合入顺序：本分支门禁全绿与真机验收后再本地合入，不推送、不打 tag。全部 `codex/*` 分支一并处理，已为有未提交改动或游离 HEAD 的工作树建快照分支 `backup/noexp-integration-wip-20261202`、`backup/desktop-native-update-wip-20261202`、`backup/side-chat-backend-detached-613ea68`。SSH 真机验收主机别名 `noexp-accept`（局域网 OpenSSH），密码由用户本人输入，不记录在任何文件。当日先保持 kernel 1,500 行上限（原 ADR-011），随后由 D3 改为 2,500 行，同日再经用户澄清为每个 kernel 文件不超过 1,500 行、不设合计（[ADR-012](integration-progress.md#adr-012)，KERNEL-CAP-02）。
 
 **codex 分支分诊。** 16 条旧基线分支共 236 个提交：已在目标 58、被替代 28、与决定冲突 22、仅文档 17、确认缺失 91。桌面/平台功能按当前结构重写移植（PORT-A02、DESK-URL、DESK-PROJECT、DESK-QUOTE、INT-WIP）；16 个 CREAO 创作功能（全局搜索、幻灯片、视频、配音、离线转写、FFmpeg 导出、计划导入与版本恢复、Composer 动作等）按 ADR-010 需先有批准的设计稿，未批准前不实施，原分支保留。
 
