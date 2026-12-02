@@ -70,6 +70,8 @@ pub(super) struct PromptSources<'a> {
     pub window_is_estimated: bool,
     /// The history replies' stored function calls and tool outputs (CTX-ITEMS-01).
     pub run_items: &'a RunItemsByMessage,
+    /// History replies sent without their run items, which alone pass the window (CTX-023).
+    pub run_items_left_out: &'a [String],
 }
 
 /// Everything the agent loop needs from the run's setup.
@@ -378,6 +380,7 @@ impl RunEngine {
                         stored_outputs_count: sources.stored_outputs_count,
                         context_window: sources.local_window,
                         window_is_estimated: sources.window_is_estimated,
+                        run_items_left_out: sources.run_items_left_out.to_vec(),
                         notice_sink: raw_sink,
                     },
                 ) && output.context_overflow

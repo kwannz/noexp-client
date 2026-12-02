@@ -399,6 +399,9 @@ pub(crate) struct PostTurnCompactionJob {
     pub stored_outputs_count: usize,
     pub context_window: u32,
     pub window_is_estimated: bool,
+    /// History replies whose run items alone pass the window; they count their text only, as
+    /// in the run's own compaction check (CTX-023).
+    pub run_items_left_out: Vec<String>,
     pub notice_sink: Arc<dyn EventSink>,
 }
 
@@ -484,7 +487,8 @@ pub(crate) fn spawn_post_turn_compaction(job: PostTurnCompactionJob) {
     handle.spawn(async move {
         let _guard = guard;
         let active_path = match job.store.get_active_path(&job.prepared.conversation_id) {
-            Ok(path) => path,
+            Ok(path) if job.run_items_left_out.is_empty() => path,
+            Ok(path) => crate::context::count_without_run_items(&path, &job.run_items_left_out),
             Err(err) => {
                 tracing::warn!(
                     code = "CMP-012",

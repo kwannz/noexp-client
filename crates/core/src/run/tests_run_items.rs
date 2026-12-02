@@ -52,14 +52,40 @@ async fn send(
     parent: Option<String>,
     content: &str,
 ) -> String {
+    send_recorded(runner, conversation, parent, content).await.0
+}
+
+/// [`send`] that also returns every event the run emitted.
+async fn send_recorded(
+    runner: &RunEngine,
+    conversation: &str,
+    parent: Option<String>,
+    content: &str,
+) -> (String, Vec<RunEvent>) {
     let mut request = message_request(conversation, content);
     request.parent_id = parent;
     let (_, prepared) = runner.prepare_send_message(&request).expect("prepare");
-    runner
-        .execute_run(prepared, Arc::new(RecordingSink::default()))
+    let sink = Arc::new(RecordingSink::default());
+    let message_id = runner
+        .execute_run(prepared, sink.clone())
         .await
         .expect("run")
-        .message_id
+        .message_id;
+    let events = std::mem::take(&mut *sink.0.lock().expect("events"));
+    (message_id, events)
+}
+
+/// The non-terminal error events of a run, by code.
+fn notices(events: &[RunEvent]) -> Vec<(Option<String>, String)> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            RunEvent::Error(error) if !error.terminal => {
+                Some((error.error_code.clone(), error.message.clone()))
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 fn input(request: &Value) -> Vec<Value> {
@@ -206,4 +232,100 @@ async fn a_muted_reply_does_not_send_its_run_items() {
     let next = requests[2]["input"].to_string();
     assert!(!next.contains("call_a"), "{next}");
     assert!(!next.contains("First answer."));
+}
+
+/// A failed save of a run item reaches the user as the coded notice `CTX-022`, which the app
+/// shows in the user's language; an uncoded English sentence could not be translated. The save
+/// fails for real: the reply's node is deleted from the SQLite profile while its run is waiting
+/// for the gateway, so every item it adds breaks the profile's foreign key.
+#[tokio::test]
+async fn a_run_item_that_cannot_be_saved_is_reported_with_its_code() {
+    let listener = TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .expect("local model gateway");
+    let (_dir, store, runner) =
+        setup_runner_with_gateway(listener.local_addr().expect("address"), 0, 0.0);
+    let conversation = store
+        .create_conversation(Some("Refused".into()), None, None)
+        .expect("conversation")
+        .id;
+    let (_, prepared) = runner
+        .prepare_send_message(&message_request(&conversation, "Look it up."))
+        .expect("prepare");
+    let reply = prepared.assistant_message_id.clone();
+    let profile = Arc::clone(&store);
+    let peer = tokio::spawn(async move {
+        let directory = responses::directory(&[kernel::DEFAULT_MODEL_ID]);
+        let (socket, _) = responses::accept_with(&listener, &directory).await;
+        assert!(profile
+            .delete_message_node(&reply)
+            .expect("delete the reply"));
+        let call = tool_call("call_a", "no_such_tool", json!({}));
+        responses::reply(socket, "200 OK", "text/event-stream", &call).await;
+        let (socket, _) = responses::accept_with(&listener, &directory).await;
+        let answer = responses::completed("resp_first", responses::message("First answer."));
+        responses::reply(socket, "200 OK", "text/event-stream", &answer).await;
+    });
+    let sink = Arc::new(RecordingSink::default());
+    let outcome = runner.execute_run(prepared, sink.clone()).await;
+    assert!(
+        outcome.is_err(),
+        "the deleted reply's text cannot be saved either"
+    );
+    peer.await.expect("gateway served every request");
+
+    let events = std::mem::take(&mut *sink.0.lock().expect("events"));
+    let saved = notices(&events)
+        .into_iter()
+        .filter(|(code, _)| code.as_deref() == Some("CTX-022"))
+        .collect::<Vec<_>>();
+    assert_eq!(saved.len(), 2, "the call and its output: {events:?}");
+    assert!(saved[0].1.contains("FOREIGN KEY"), "{saved:?}");
+}
+
+/// A reply whose stored run items alone no longer fit the window (a later model or a side
+/// chat's smaller window) sends its text without them and says so (`CTX-023`), instead of
+/// refusing every later request of the conversation.
+#[tokio::test]
+async fn a_reply_whose_run_items_do_not_fit_the_window_sends_its_text_without_them() {
+    let (_dir, store, runner, requests, peer) = gateway(vec![
+        responses::completed("resp_first", responses::message("First answer.")),
+        responses::completed("resp_second", responses::message("Second answer.")),
+    ])
+    .await;
+    let conversation = store
+        .create_conversation(Some("Oversized".into()), None, None)
+        .expect("conversation")
+        .id;
+    let reply = send(&runner, &conversation, None, "Look it up.").await;
+    let window = kernel::published_context_window(kernel::DEFAULT_MODEL_ID).expect("window");
+    for item in [
+        RunItem::FunctionCall {
+            call_id: "call_huge".into(),
+            name: "read_file".into(),
+            arguments: "{}".into(),
+        },
+        RunItem::FunctionCallOutput {
+            call_id: "call_huge".into(),
+            output: "x".repeat(window as usize * 4 + 4_000),
+        },
+    ] {
+        store
+            .append_run_item(&reply, "run-earlier", 1, &item)
+            .expect("store an oversized item");
+    }
+    let (_, events) = send_recorded(&runner, &conversation, Some(reply), "And again?").await;
+    peer.await.expect("gateway served every request");
+
+    let requests = requests.lock().expect("requests").clone();
+    assert_eq!(requests.len(), 2, "no summary request, no refusal");
+    let next = requests[1]["input"].to_string();
+    assert!(!next.contains("call_huge"), "the items are left out");
+    assert!(next.contains("First answer."), "the reply's text is sent");
+    assert!(next.contains("And again?"));
+    let left_out = notices(&events)
+        .into_iter()
+        .filter(|(code, _)| code.as_deref() == Some("CTX-023"))
+        .count();
+    assert_eq!(left_out, 1, "{:?}", notices(&events));
 }

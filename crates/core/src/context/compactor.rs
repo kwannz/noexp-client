@@ -12,9 +12,10 @@ use tokio::sync::watch;
 use uuid::Uuid;
 
 use kernel::{
-    effective_context, estimate_tokens, message_token_count, should_compact, AppError, AppResult,
-    BudgetLayers, CompactionLevel, CompactionSegment, CompactionSettings, EffectiveContext,
-    GlobalConfig, MessageNode, MessageRole, ModelClient, ReportedContext, Store, TokenBudget,
+    effective_context, estimate_message_tokens, estimate_tokens, message_token_count,
+    should_compact, AppError, AppResult, BudgetLayers, CompactionLevel, CompactionSegment,
+    CompactionSettings, EffectiveContext, GlobalConfig, MessageNode, MessageRole, ModelClient,
+    ReportedContext, RunItemsByMessage, Store, TokenBudget,
 };
 
 use crate::context::aux_turn::aux_turn;
@@ -101,6 +102,57 @@ pub fn validate_single_message_fits(
         }
     }
     Ok(())
+}
+
+/// CTX-ITEMS-01: a reply's `token_count` includes its stored run items, compaction always keeps
+/// the newest messages verbatim and writes summaries from reply text only (until CTX-SUM-01). A
+/// reply whose items push it past the window on its own (a later model with a smaller window, a
+/// side chat whose reference takes part of it) could then never be sent again, and
+/// [`validate_single_message_fits`] would refuse every later request of the conversation. Such a
+/// reply sends its text without its items: they are removed from `run_items` here, and the
+/// caller tells the user (`CTX-023`) and counts the reply's text only
+/// ([`count_without_run_items`]). Returns the ids of those replies.
+pub(crate) fn leave_out_run_items_that_do_not_fit(
+    active_path: &[MessageNode],
+    run_items: &mut RunItemsByMessage,
+    fixed_overhead_tokens: u32,
+    context_window: u32,
+) -> Vec<String> {
+    if context_window == 0 {
+        return Vec::new();
+    }
+    let left_out: Vec<String> = active_path
+        .iter()
+        .filter(|node| {
+            !node.muted_from_context
+                && node.role == MessageRole::Assistant
+                && run_items.contains_key(&node.id)
+                && fixed_overhead_tokens.saturating_add(message_token_count(node)) > context_window
+        })
+        .map(|node| node.id.clone())
+        .collect();
+    for id in &left_out {
+        run_items.remove(id);
+    }
+    left_out
+}
+
+/// A copy of `nodes` in which each reply of `left_out` counts its text only, without the run
+/// items [`leave_out_run_items_that_do_not_fit`] removed.
+pub(crate) fn count_without_run_items(
+    nodes: &[MessageNode],
+    left_out: &[String],
+) -> Vec<MessageNode> {
+    nodes
+        .iter()
+        .map(|node| {
+            let mut node = node.clone();
+            if left_out.contains(&node.id) {
+                node.token_count = estimate_message_tokens(&node);
+            }
+            node
+        })
+        .collect()
 }
 
 /// The compactor's budget: the effective context under the turn's fixed system prompt.

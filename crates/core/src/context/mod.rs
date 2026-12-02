@@ -8,7 +8,9 @@ pub mod recall;
 pub mod stored_output;
 
 pub use budget::model_context_window;
-pub(crate) use compactor::assess_compaction_need;
+pub(crate) use compactor::{
+    assess_compaction_need, count_without_run_items, leave_out_run_items_that_do_not_fit,
+};
 pub use compactor::{
     compact_context, compact_conversation_with_model, validate_single_message_fits,
     CompactionReport,

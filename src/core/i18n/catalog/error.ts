@@ -236,6 +236,26 @@ export const errorCatalog = {
     zhCN: "这次请求已去掉它重新发送，之后的请求也不再携带。其他不受影响。",
     zhTW: "這次請求已去掉它重新傳送，之後的請求也不再攜帶。其他不受影響。",
   },
+  "error.runItemNotSaved.summary": {
+    en: "A tool call or its result could not be saved with this reply.",
+    zhCN: "有一次工具调用或它的结果没能和这条回复一起保存。",
+    zhTW: "有一次工具呼叫或它的結果沒能和這則回覆一起儲存。",
+  },
+  "error.runItemNotSaved.next": {
+    en: "This reply continues. Later replies will not see that call or result; check free disk space if it happens again.",
+    zhCN: "这条回复会继续。之后的回复看不到这次调用或结果；如果再次出现，请检查磁盘剩余空间。",
+    zhTW: "這則回覆會繼續。之後的回覆看不到這次呼叫或結果；如果再次出現，請檢查磁碟剩餘空間。",
+  },
+  "error.runItemsLeftOut.summary": {
+    en: "An earlier reply's tool calls and results no longer fit this model's context window.",
+    zhCN: "较早一条回复的工具调用与结果已经放不进这个模型的上下文窗口。",
+    zhTW: "較早一則回覆的工具呼叫與結果已經放不進這個模型的上下文視窗。",
+  },
+  "error.runItemsLeftOut.next": {
+    en: "This request sends that reply's text without them. To include them again, switch to a model with a larger window.",
+    zhCN: "这次请求只发送那条回复的文字，不带它们。若要重新带上，请换用窗口更大的模型。",
+    zhTW: "這次請求只傳送那則回覆的文字，不帶它們。若要重新帶上，請換用視窗更大的模型。",
+  },
   "error.contextSilentOverflow.summary": {
     en: "The gateway reported more input for this request than the model's context window holds.",
     zhCN: "网关回报这次请求的输入量超过了模型的上下文窗口。",

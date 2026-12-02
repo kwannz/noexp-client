@@ -10,12 +10,14 @@ use tokio::sync::watch;
 
 use serde_json::Value;
 
-use kernel::{AppError, AppResult, EventSink, PermissionMode, RunItem, ToolCallRequest};
+use kernel::{
+    AppError, AppResult, ErrorClass, EventSink, PermissionMode, RunItem, ToolCallRequest,
+};
 
 use crate::guard::grounding::RunGroundingLedger;
 use crate::guard::GuardPolicy;
 use crate::run::delegate_port::DelegateExecutionRequest;
-use crate::run::events::emit_error;
+use crate::run::events::emit_app_error;
 use crate::run::runner::{PreparedRun, RunEngine};
 use crate::run::workspace_execution::execute_workspace_agent_tool_in;
 use crate::run::workspace_hooks::{execute_plan_agent_tool, execute_skill_agent_tool};
@@ -24,6 +26,9 @@ use crate::tools::computer_control::ComputerCallContext;
 use crate::tools::computer_tools::execute_computer_agent_tool;
 use crate::tools::plugin_tool::{PluginToolSnapshot, PLUGIN_TOOL_PREFIX};
 use crate::tools::registry::{self, ContextTool, ToolExecutor};
+
+/// A run item that could not be saved with its reply (CTX-ITEMS-01).
+const RUN_ITEM_NOT_SAVED_CODE: &str = "CTX-022";
 
 /// What the main run passes to a `delegate` call.
 pub(crate) struct DelegateCall {
@@ -342,21 +347,22 @@ impl RunEngine {
                 .append_run_item(&prepared.assistant_message_id, &prepared.run_id, turn, item)
         {
             tracing::warn!(
-                code = "CTX-022",
+                code = RUN_ITEM_NOT_SAVED_CODE,
                 run_id = %prepared.run_id,
                 call_id = %item.call_id(),
                 error = %err,
                 "Saving a tool call or tool output with the reply failed; later requests will not send it"
             );
-            emit_error(
-                sink,
-                prepared,
-                &format!(
+            // Coded, so the app shows it in the user's language (error.runItemNotSaved.*).
+            let notice = AppError::coded(
+                RUN_ITEM_NOT_SAVED_CODE,
+                ErrorClass::Transient,
+                format!(
                     "Could not save a tool call or its result with this reply ({err}); later replies will not see it."
                 ),
-                None,
-                false,
-            );
+            )
+            .with_module(module_path!());
+            emit_app_error(sink, prepared, &notice, notice.class(), None, false);
         }
     }
 }

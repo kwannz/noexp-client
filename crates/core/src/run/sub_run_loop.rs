@@ -799,7 +799,14 @@ impl RunEngine {
         reported_usage: &mut kernel::GatewayReportedUsage,
     ) {
         for call in pending {
-            input.push(json!({"type":"function_call_output","call_id":call.id,"output":wrap_msg}));
+            // A sub-run's items are not stored: it starts from its brief (CTX-ITEMS-01).
+            input.push(
+                kernel::RunItem::FunctionCallOutput {
+                    call_id: call.id.clone(),
+                    output: wrap_msg.to_owned(),
+                }
+                .response_item(),
+            );
         }
         input.push(json!({ "role": "user", "content": wrap_msg }));
         let wrap_out = self

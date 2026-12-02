@@ -6,16 +6,18 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use kernel::{AppError, AppResult, EventSink, RunPhase};
+use kernel::{AppError, AppResult, ErrorClass, EventSink, RunPhase};
 
-use crate::context::{history_before_reply, RunHistory};
+use crate::context::{count_without_run_items, history_before_reply, RunHistory};
 use crate::prompt::compiler::{compile_prompt_with_base_system, compile_side_reference};
 use crate::run::agent_loop::{AgentLoop, PromptSources};
 use crate::run::browser_lifecycle::resume_handed_off_browser_if_needed;
 use crate::run::context_gather::{
     gather_pre_request_context, GatherContextInput, PreRequestTimeouts,
 };
-use crate::run::events::{emit_error, emit_phase, RunTraceRecorder, TerminalTrackingSink};
+use crate::run::events::{
+    emit_app_error, emit_error, emit_phase, RunTraceRecorder, TerminalTrackingSink,
+};
 use crate::run::finalize::PartialOutputBuffer;
 use crate::run::latency::PreRequestTimings;
 use crate::run::limits::MAX_SELF_HEAL_RETRIES;
@@ -160,7 +162,7 @@ impl RunEngine {
             .filter(|node| node.role == kernel::MessageRole::Assistant)
             .map(|node| node.id.as_str())
             .collect();
-        let run_items = self.store.run_items(&reply_ids)?;
+        let mut run_items = self.store.run_items(&reply_ids)?;
         let catalog_started = Instant::now();
         let mut catalog_cancel = prepared.cancel_rx.clone();
         let model_spec = tokio::select! {
@@ -229,6 +231,27 @@ impl RunEngine {
             None => context_window,
         };
         let reference_reserve = context_window - local_window;
+        let items_left_out = crate::context::leave_out_run_items_that_do_not_fit(
+            history_nodes,
+            &mut run_items,
+            kernel::estimate_tokens(&base_system.system_prompt),
+            local_window,
+        );
+        let (history_counted, prompt_counted);
+        let (history_nodes, prompt_nodes) = if items_left_out.is_empty() {
+            (history_nodes, prompt_nodes)
+        } else {
+            report_run_items_left_out(
+                &prepared,
+                &items_left_out,
+                local_window,
+                &trace,
+                sink.as_ref(),
+            );
+            history_counted = count_without_run_items(history_nodes, &items_left_out);
+            prompt_counted = count_without_run_items(prompt_nodes, &items_left_out);
+            (history_counted.as_slice(), prompt_counted.as_slice())
+        };
 
         let gathered = gather_pre_request_context(
             GatherContextInput {
@@ -429,6 +452,7 @@ impl RunEngine {
                 reference_reserve,
                 window_is_estimated,
                 run_items: &run_items,
+                run_items_left_out: &items_left_out,
             },
             compiled,
             input,
@@ -445,4 +469,46 @@ impl RunEngine {
         })
         .await
     }
+}
+
+/// A history reply sent without its stored run items because they alone no longer fit the
+/// window (CTX-ITEMS-01, see `leave_out_run_items_that_do_not_fit`).
+const RUN_ITEMS_LEFT_OUT_CODE: &str = "CTX-023";
+
+/// Tells the user and the log which replies are sent without their tool calls and results.
+fn report_run_items_left_out(
+    prepared: &PreparedRun,
+    replies: &[String],
+    window: u32,
+    trace: &RunTraceRecorder<'_>,
+    sink: &dyn EventSink,
+) {
+    let notice = AppError::coded(
+        RUN_ITEMS_LEFT_OUT_CODE,
+        ErrorClass::Transient,
+        format!(
+            "{} earlier repl{} with tool calls and results larger than the model's window of {window} tokens {} sent without them; only the reply text is sent.",
+            replies.len(),
+            if replies.len() == 1 { "y" } else { "ies" },
+            if replies.len() == 1 { "is" } else { "are" },
+        ),
+    )
+    .with_module(module_path!());
+    tracing::warn!(
+        code = RUN_ITEMS_LEFT_OUT_CODE,
+        run_id = %prepared.run_id,
+        replies = ?replies,
+        window,
+        "Sending replies without run items that alone exceed the context window"
+    );
+    trace.record(
+        RunPhase::CompilingPrompt,
+        0,
+        0,
+        0,
+        "run_items_left_out",
+        Some(RUN_ITEMS_LEFT_OUT_CODE),
+        format!("replies={}", replies.join(",")),
+    );
+    emit_app_error(sink, prepared, &notice, notice.class(), None, false);
 }

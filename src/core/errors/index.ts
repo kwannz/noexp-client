@@ -629,6 +629,18 @@ export function resolveErrorDisplay(
       nextStep: t("error.cacheKeyRejected.next"),
     };
   }
+  if (code === "CTX-022") {
+    return {
+      summary: t("error.runItemNotSaved.summary"),
+      nextStep: t("error.runItemNotSaved.next"),
+    };
+  }
+  if (code === "CTX-023") {
+    return {
+      summary: t("error.runItemsLeftOut.summary"),
+      nextStep: t("error.runItemsLeftOut.next"),
+    };
+  }
   if (code === "CTX-021") {
     return {
       summary: t("error.contextSilentOverflow.summary"),
