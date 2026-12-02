@@ -183,7 +183,7 @@ impl GuardPolicy {
         self.user_rules.clear();
         tracing::info!(
             module = "GRD",
-            code = "GRD-012",
+            code = "GRD-017",
             "Reset guardrail policy to factory defaults"
         );
     }

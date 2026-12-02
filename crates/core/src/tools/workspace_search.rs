@@ -701,7 +701,7 @@ fn walk_dir_recursive(
 fn load_gitignore_scope(directory: &WorkspaceDirectory,dir: &Path, canonical_root: &Path) -> Option<GitignoreScope> {
     let rel = match dir.strip_prefix(canonical_root) {
         Ok(relative) => relative,
-        Err(err) => { tracing::warn!(code="WKS-024", error=%err, "Ignore scope is outside the workspace"); return None; }
+        Err(err) => { tracing::warn!(code="WKS-048", error=%err, "Ignore scope is outside the workspace"); return None; }
     };
     let gitignore_path = rel.join(".gitignore");
     let raw = match directory.discover_text(&gitignore_path) {

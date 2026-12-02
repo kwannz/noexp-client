@@ -91,7 +91,7 @@ fn resolve_sandbox_exec_binary() -> Result<PathBuf, String> {
             not_found_hint: &format!("checked {DEFAULT_MACOS_SANDBOX_EXEC}"),
             candidates: vec![PathBuf::from(DEFAULT_MACOS_SANDBOX_EXEC)],
         })
-        .map_err(|err| err.detail().to_string())
+        .map_err(|err| format!("[{}] {}", err.code(), err.detail()))
     }
     #[cfg(not(target_os = "macos"))]
     {

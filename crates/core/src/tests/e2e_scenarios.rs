@@ -212,7 +212,8 @@ async fn payment_denial_ends_at_the_guard_before_the_unavailable_browser_driver(
             "test-run", &chat.id, "test-message", &space.space_id, Some("about:blank"), None,
             &actions, false, true, &mut cancel, &sink).await.expect_err("no browser in this fixture");
         if approved {
-            assert!(matches!(err, AppError::Browser(ref message) if message.contains("does not exist")));
+            assert_eq!(err.code(), "BRW-001", "approved payment reaches the missing browser driver: {err}");
+            assert!(err.detail().contains("does not exist"), "{err}");
         } else {
             assert!(matches!(err, AppError::ApprovalRejected(_)));
         }

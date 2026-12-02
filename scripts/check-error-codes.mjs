@@ -92,8 +92,10 @@ const TEST_FILE = /^(tests|tests?_.*|.*_tests?)\.rs$/;
 async function isDir(p) {
   try {
     return (await stat(p)).isDirectory();
-  } catch {
-    return false;
+  } catch (err) {
+    // A missing tree is simply absent; any other I/O failure must fail the check, not skip code.
+    if (err?.code === "ENOENT") return false;
+    throw err;
   }
 }
 
