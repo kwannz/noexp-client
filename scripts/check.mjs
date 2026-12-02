@@ -3,12 +3,12 @@
  * Unified repository static check script (`pnpm check`).
  *
  * Stage 2 enforces blocking `error` gates for:
- *   - File size limit (>1000 lines, Rule 10; zero exemptions)
+ *   - File size limit (>1000 lines, Rule 10; files under `crates/kernel/src` are governed by rule 15 instead)
  *   - Production mock structs (`struct Mock*` outside `#[cfg(test)]` / `/tests/`, Rule 18 / A-05)
  *   - Crate dependency allowlist & capability isolation incl. process spawning only in `drivers` (Rules 1 & 2)
  *   - `core` internal module downward-only layer direction (Rule 3)
  *   - No hand-written `src/types/ipc.ts` (Rule 5 / A-04)
- *   - `crates/kernel/src` total line cap (AGENTS.md / ADR-012, KERNEL-CAP-01)
+ *   - `crates/kernel/src` per-file line cap of 1,500, no total cap (AGENTS.md / ADR-012, KERNEL-CAP-02)
  * Remaining checks stay in `warn` mode until their target stages land.
  * Pass `--strict` to also exit non-zero on warnings.
  * Pass `--json` to print machine-readable JSON output.
@@ -23,7 +23,7 @@ import { checkTestTruthfulness } from "./check-test-truthfulness.mjs";
 import { checkHotpathSleep } from "./check-hotpath-sleep.mjs";
 import { checkErrorCodeMeanings } from "./check-error-codes.mjs";
 import { checkMotionTransitions } from "./check-motion.mjs";
-import { checkKernelTotalLines, KERNEL_MAX_TOTAL_LINES } from "./check-kernel-total.mjs";
+import { checkKernelFileLines, isKernelSourceFile, KERNEL_MAX_FILE_LINES } from "./check-kernel-files.mjs";
 
 export {
   checkGlossaryCodeTerms,
@@ -164,7 +164,9 @@ export function stripRustTestModules(content) {
 }
 
 /**
- * 1. File size check (>1000 lines, Rule 10) — enforced (blocking) with zero exemptions.
+ * 1. File size check (>1000 lines, Rule 10) — enforced (blocking). `.rs` files under
+ *    `crates/kernel/src` are governed by rule 15 (1,500 lines per file, ADR-012) instead,
+ *    so every file has exactly one size rule.
  */
 export async function checkFileLineLimits(rootDir) {
   const roots = ["src", "src-tauri/src", "src-tauri/tests", "crates", "tests", "scripts"];
@@ -175,10 +177,11 @@ export async function checkFileLineLimits(rootDir) {
     for (const file of files) {
       const ext = path.extname(file);
       if (!SOURCE_EXTENSIONS.has(ext)) continue;
+      const relPath = rel(rootDir, file);
+      if (isKernelSourceFile(relPath)) continue;
       const text = await readFile(file, "utf8");
       const lineCount = text.length === 0 ? 0 : text.split("\n").length;
       if (lineCount > MAX_FILE_LINES) {
-        const relPath = rel(rootDir, file);
         findings.push({
           rule: "file-size",
           file: relPath,
@@ -887,7 +890,7 @@ export async function runAllChecks(rootDir) {
     "hotpath-sleep": await checkHotpathSleep(rootDir, stripRustTestModules),
     "error-code-meaning": await checkErrorCodeMeanings(rootDir, stripRustTestModules),
     "motion-transitions": await checkMotionTransitions(rootDir),
-    "kernel-total": await checkKernelTotalLines(rootDir),
+    "kernel-file-size": await checkKernelFileLines(rootDir),
   };
 
   let totalErrors = 0;
@@ -913,7 +916,7 @@ export async function runAllChecks(rootDir) {
 
 function printReport(report) {
   const labels = {
-    "file-size": "1. File size limit (>1000 lines, Rule 10) [ENFORCED]",
+    "file-size": "1. File size limit (>1000 lines, Rule 10; crates/kernel/src files use rule 15) [ENFORCED]",
     "prod-mocks": "2. Production mock implementations (Rule 18 / A-05) [ENFORCED]",
     "crate-deps": "3. Crate dependency allowlist & capability isolation (Rules 1 & 2) [ENFORCED]",
     "core-layers": "4. Core internal downward-only module direction (Rule 3) [ENFORCED]",
@@ -927,7 +930,7 @@ function printReport(report) {
     "hotpath-sleep": "12. Zero sleep on Send -> gateway hot path (Card 3 / M13 #6) [ENFORCED]",
     "error-code-meaning": "13. One meaning per error code across production files (GOV-023) [ENFORCED]",
     "motion-transitions": "14. No transition-all in src/ and no inlined copy of PRESS_TRANSITION outside src/ui; animate only the properties that change (MOTION-01) [ENFORCED]",
-    "kernel-total": `15. crates/kernel/src total within ${KERNEL_MAX_TOTAL_LINES.toLocaleString("en-US")} lines, subdirectories included (AGENTS.md / ADR-012) [ENFORCED]`,
+    "kernel-file-size": `15. Each crates/kernel/src file within ${KERNEL_MAX_FILE_LINES.toLocaleString("en-US")} lines, subdirectories included, no total limit (AGENTS.md / ADR-012) [ENFORCED]`,
   };
 
   console.log(`=== noexp pnpm check (Stage ${report.stage}: ${report.mode}) ===\n`);

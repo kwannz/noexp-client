@@ -8,7 +8,7 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { KERNEL_MAX_TOTAL_LINES } from "./check-kernel-total.mjs";
+import { isKernelSourceFile, KERNEL_MAX_FILE_LINES } from "./check-kernel-files.mjs";
 
 const SKIP_DIRS = new Set([
   "target",
@@ -229,6 +229,8 @@ export async function collectMetrics(rootDir = path.resolve(".")) {
   let tsLoc = 0;
   let testLoc = 0;
   let kernelLoc = 0;
+  let kernelMaxFileLoc = 0;
+  let kernelMaxFilePath = "";
   let maxFileLoc = 0;
   let maxFilePath = "";
 
@@ -263,10 +265,14 @@ export async function collectMetrics(rootDir = path.resolve(".")) {
     totalFiles += 1;
     rustLoc += prod;
     testLoc += test;
-    if (relPath.startsWith("crates/kernel/src/") && relPath.endsWith(".rs")) {
+    if (isKernelSourceFile(relPath)) {
+      // Kernel files are capped per file by check rule 15, not by Rule 10.
       kernelLoc += total;
-    }
-    if (total > maxFileLoc) {
+      if (total > kernelMaxFileLoc) {
+        kernelMaxFileLoc = total;
+        kernelMaxFilePath = relPath;
+      }
+    } else if (total > maxFileLoc) {
       maxFileLoc = total;
       maxFilePath = relPath;
     }
@@ -330,6 +336,7 @@ export async function collectMetrics(rootDir = path.resolve(".")) {
     { name: "Automated tests", ok: testLoc > 0 && (await isDir(path.join(rootDir, "tests"))) },
     { name: "Docs (README + Glossary)", ok: (await isFile(path.join(rootDir, "README.md"))) && (await isFile(path.join(rootDir, "docs/glossary.md"))) },
     { name: "Rule 10 file size <= 1000 LOC", ok: maxFileLoc > 0 && maxFileLoc <= 1000 },
+    { name: `Kernel file size <= ${KERNEL_MAX_FILE_LINES} LOC (ADR-012)`, ok: kernelMaxFileLoc <= KERNEL_MAX_FILE_LINES },
   ];
   const rule17ScorePct = Math.round(
     (rule17Items.filter((c) => c.ok).length * 100) / rule17Items.length,
@@ -344,6 +351,8 @@ export async function collectMetrics(rootDir = path.resolve(".")) {
     tsLoc,
     testLoc,
     kernelLoc,
+    kernelMaxFileLoc,
+    kernelMaxFilePath,
     maxFileLoc,
     maxFilePath,
     completenessPct,
@@ -371,8 +380,9 @@ function formatMarkdownReport(m) {
   lines.push(`| Production Rust LOC | ${m.rustLoc.toLocaleString()} |`);
   lines.push(`| Production TS/TSX LOC | ${m.tsLoc.toLocaleString()} |`);
   lines.push(`| Test LOC (Rust + Node) | ${m.testLoc.toLocaleString()} |`);
-  lines.push(`| Kernel total cap (ADR-012) | ${m.kernelLoc} / ${KERNEL_MAX_TOTAL_LINES.toLocaleString("en-US")} LOC |`);
-  lines.push(`| Largest file (Rule 10 <= 1,000) | ${m.maxFileLoc} LOC (${m.maxFilePath}) |`);
+  lines.push(`| Kernel total (crates/kernel/src, no total limit) | ${m.kernelLoc.toLocaleString("en-US")} LOC |`);
+  lines.push(`| Largest kernel file (ADR-012 <= ${KERNEL_MAX_FILE_LINES.toLocaleString("en-US")} per file) | ${m.kernelMaxFileLoc} LOC (${m.kernelMaxFilePath || "none"}) |`);
+  lines.push(`| Largest non-kernel file (Rule 10 <= 1,000) | ${m.maxFileLoc} LOC (${m.maxFilePath}) |`);
   lines.push(`| Repair ledger closure | ${m.ledger.closed} / ${m.ledger.total} |`);
   lines.push(`| Completeness score (Ledger + Rule 17) | ${m.completenessPct}% (Rule 17: ${m.rule17ScorePct}%) |`);
   lines.push("");

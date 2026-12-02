@@ -439,10 +439,11 @@ pub fn collect_detailed_workspace_metrics(
         rust_prod_loc += prod;
         test_loc += tests;
 
+        // Kernel files are capped per file at 1,500 lines by `pnpm check` rule 15
+        // (ADR-012), not by Rule 10, so they are not candidates for the Rule 10 maximum.
         if rel_path.starts_with("crates/kernel/src/") && rel_path.ends_with(".rs") {
             kernel_loc += file_lines;
-        }
-        if file_lines > max_file_loc {
+        } else if file_lines > max_file_loc {
             max_file_loc = file_lines;
             max_file_path = rel_path.clone();
         }
@@ -621,6 +622,22 @@ mod tests {
         assert_eq!(parse_fix_ledger_progress(&dir), (2, 3));
         let removed = fs::remove_dir_all(&dir);
         assert!(removed.is_ok());
+    }
+
+    #[test]
+    fn kernel_files_are_left_out_of_the_rule10_largest_file() {
+        // KERNEL-CAP-02: kernel files are capped per file at 1,500 lines by check rule 15,
+        // so a 1,200-line kernel file is neither the Rule 10 maximum nor a Rule 10 failure.
+        let dir = tempfile::tempdir().expect("temp workspace");
+        let kernel_src = dir.path().join("crates/kernel/src");
+        let core_src = dir.path().join("crates/core/src");
+        fs::create_dir_all(&kernel_src).expect("kernel src");
+        fs::create_dir_all(&core_src).expect("core src");
+        fs::write(kernel_src.join("types.rs"), "pub const A: u8 = 1;\n".repeat(1_200)).expect("kernel file");
+        fs::write(core_src.join("lib.rs"), "pub const B: u8 = 2;\n".repeat(40)).expect("core file");
+        let snap = collect_detailed_workspace_metrics(dir.path(), None).expect("scan").snapshot;
+        assert_eq!(snap.kernel_loc, 1_200);
+        assert_eq!((snap.max_file_loc, snap.max_file_path.as_str()), (40, "crates/core/src/lib.rs"));
     }
 
     #[test]

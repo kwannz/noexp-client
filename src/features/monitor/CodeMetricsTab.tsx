@@ -13,8 +13,6 @@ import { useI18n } from "@/core/i18n";
 import { ipc } from "@/core/transport";
 import { Badge, Button, InlineNotice, Meter } from "@/ui/primitives";
 
-// AGENTS.md / ADR-012: crates/kernel/src totals at most 2,500 lines (enforced by `pnpm check` rule 15).
-const KERNEL_LOC_LIMIT = 2500;
 const MAX_FILE_LOC_LIMIT = 1000;
 
 export function computeLocBreakdown(snapshot: CodeMetricsSnapshot): Array<{
@@ -43,23 +41,15 @@ export function computeLocBreakdown(snapshot: CodeMetricsSnapshot): Array<{
 }
 
 export function evaluateRule10Health(snapshot: CodeMetricsSnapshot): {
-  kernelOk: boolean;
-  kernelPct: number;
   maxFileOk: boolean;
   maxFilePct: number;
   completenessPct: number;
 } {
-  const kernelPct = Math.min(
-    100,
-    Math.round((snapshot.kernelLoc / KERNEL_LOC_LIMIT) * 100),
-  );
   const maxFilePct = Math.min(
     100,
     Math.round((snapshot.maxFileLoc / MAX_FILE_LOC_LIMIT) * 100),
   );
   return {
-    kernelOk: snapshot.kernelLoc <= KERNEL_LOC_LIMIT,
-    kernelPct,
     maxFileOk: snapshot.maxFileLoc <= MAX_FILE_LOC_LIMIT,
     maxFilePct,
     completenessPct: Math.max(
@@ -155,18 +145,10 @@ export function CodeMetricsTab() {
             <div className="rounded-xl border border-hairline bg-surface p-2.5">
               <div className="flex items-center gap-1 text-[11px] text-ink-muted">
                 <Layers className="h-3 w-3 text-accent-warm" />
-                <span>{t3("codeMetrics.kernelBudget")}</span>
+                <span>{t3("codeMetrics.kernelTotal")}</span>
               </div>
-              <div className="mt-1 flex items-center gap-1.5">
-                <span className="font-mono text-[15px] font-semibold tabular-nums text-ink-primary">
-                  {metrics.kernelLoc}
-                </span>
-                <Badge variant={health.kernelOk ? "emerald" : "danger"}>
-                  {health.kernelPct}%
-                </Badge>
-              </div>
-              <div className="text-[10.5px] text-ink-muted">
-                {t3("codeMetrics.kernelLimit", { loc: metrics.kernelLoc, limit: KERNEL_LOC_LIMIT.toLocaleString("en-US") })}
+              <div className="mt-1 font-mono text-[15px] font-semibold tabular-nums text-ink-primary">
+                {t3("codeMetrics.kernelLines", { loc: metrics.kernelLoc.toLocaleString() })}
               </div>
             </div>
 

@@ -126,7 +126,7 @@ noexp separates pure domain logic from external side effects across **8 Rust cra
      crates/core  crates/store  crates/net  crates/drivers
           └────────────┴──────┬──────┴────────────┘
                        ┌──────▼──────┐
-                       │crates/kernel│  Shared types, ports, AppError (cap: 2,500 LOC total)
+                       │crates/kernel│  Shared types, ports, AppError (cap: 1,500 LOC per file)
                        └─────────────┘
 ```
 

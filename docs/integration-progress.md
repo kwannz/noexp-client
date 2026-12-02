@@ -17,7 +17,7 @@
 | SIDE-01 关联侧面聊天 | 开发完成部分，继续补齐 | 统一 ForkConversation / ChatWorkspace / chat store / run store / ModelClient。根预览扩展回归 20/20，真实 iframe 正文覆盖跨主聊返回、同 owner 后续产物不抢手选版本、关闭重开、分支替换与删除清理。侧聊引用与工具并排复用现有目录。[20 项回归](../bench/results/integration-2026-12-02/noexp-approved-side20-root.log) | 未发送正文按对话存入 SQLite（v027）；页面隐藏或卸载时以 keepalive 立即保存主侧草稿，真实 Chromium 在输入后 100 ms 内整页刷新的回归通过。草稿只含正文。运行内仍是单条聚合回复。 | 真实 NOEXP Web 已回复且侧关系/回复刷新可恢复；草稿刷新失败已留档。最终同版桌面/Web/LAN 四态、重启与数据保留待验。[部分实测](../bench/results/integration-2026-12-02/approved-root-web-partial.json) |
 | UX-01 交互与会话 | 开发完成部分，继续补齐 | 批准的首页、单一右工具区上工具/下侧聊、390px 主任务/工具/侧聊三视图、文件选区引用、空态和新预览提示均已接入。根 side/files 17/17，预览扩展 20/20；check 与生产构建通过。[布局/文件](../bench/results/integration-2026-12-02/noexp-approved-files-side-root.log) · [设计批准](integration-progress.md#adr-010) | 浏览器 stderr 回执的 502 已修，根真实公开网页 200/实际 DOM、私网 BRW-021 及双草稿保持通过。[浏览器记录](../bench/results/integration-2026-12-02/browser-framed-integration.json)。草稿持久化及未完成功能与底层并行。本轮补齐：未绑定任务在改动审查、终端和文件中只显示绑定提示，不再混入其他任务的失败；关闭工作区、停止终端命令、关闭 SSH 抽屉与并行对比窗口后键盘焦点回到打开它的控件；390px 下文件、终端、改动审查、浏览器与 SSH 抽屉无横向溢出；并行对比可在运行中离开，显示运行、代理失败、读取失败与重试、丢弃结果和空态；浏览器地址与选择器按任务保留（仅内存，不跨重载）。真实服务端、真实 SQLite/Git 与独立 Chromium 的 `tests/tool-panes-real.test.mjs` 8/8 通过。 | 真实 Web 390/1440 无横向溢出，文件引用、真实 pwd 与 NOEXP 侧聊已操作；最终桌面与 Web 四态/三语/主题等待功能汇合后的固定快照。 |
 | MOTION-01 布局与动效 | 开发中（设计已批准） | 1024px 窗口的窄聊天区从实测 212.8px 恢复到 360px，390px Web 文件视图已截图。[修复前](../bench/results/integration-2026-12-02/noexp-ui-chat-minimum-before.png) · [修复后](../bench/results/integration-2026-12-02/noexp-ui-chat-minimum-after.png) · [390px 文件视图](../bench/results/integration-2026-12-02/noexp-files-390.png) | 在受影响流程接入统一动效，并补齐可中断和减弱动效行为。 | 在多尺寸深浅主题下实测帧率，并操作中断与减弱动效。 |
-| GOV-01 架构治理 | 开发中 | `pnpm check` 15 项、0 错误、0 警告，其中规则 15 阻断 kernel 总量；2026-12-02 用户把上限定为合计 2,500 行（ADR-012），现 `crates/kernel/src/*.rs` 共 1,453 行。此前已生成 142 个类型。模型目录统一校验和缓存已接入。[检查记录](../bench/results/integration-2026-12-02/noexp-side-current-check.log) · [绑定](../bench/results/integration-2026-12-02/noexp-side-bindings.log) | 收敛 kernel 职责和重复实现；ADR-007 装配依赖差异仍待确认；继续真实路径替换旧 Mock 测试。 | 最终同一快照检查、总行数、绑定及 12 维独立复审。 |
+| GOV-01 架构治理 | 开发中 | `pnpm check` 15 项、0 错误、0 警告，其中规则 15 阻断超过 1,500 行的 kernel 文件；2026-12-02 用户明确上限按单个文件计、不设合计上限（ADR-012），现 `crates/kernel/src` 最大文件 `types.rs` 534 行，合计 1,453 行（仅为测量）。此前已生成 142 个类型。模型目录统一校验和缓存已接入。[检查记录](../bench/results/integration-2026-12-02/noexp-side-current-check.log) · [绑定](../bench/results/integration-2026-12-02/noexp-side-bindings.log) | 收敛 kernel 职责和重复实现；ADR-007 装配依赖差异仍待确认；继续真实路径替换旧 Mock 测试。 | 最终同一快照检查、总行数、绑定及 12 维独立复审。 |
 | PLAT-01 平台 | 开发完成待统一验收 | 原生/打包 r2 和唯一设置 r4 已接入。单一底部保存、源持久化、旧回执保护、默认“稍后”、重复 Enter 和 dirty 关闭入口已收口。根状态 6/6，当前全 Node 232/232、check 12/12 与构建通过；Chrome/真实 HTTP 的关闭保护红绿已复验。[集成记录](../bench/results/integration-2026-12-02/settings-r4-integration.json) | 独立平台功能快照已有真实 AppImage / Deb 升级证据；待所有功能与 UI 汇合后给平台统一不可变源码重新构建，避免重复打包漂移版本。 | 三平台编译/包/安装/升级分项；最新两项键盘/关闭修复仍待同版原生复验。Windows 实机、Intel Mac、Linux 物理机和正式 HTTPS 更新源缺环境，未测。 |
 | GATE-01 自动化与严格基准 | 未通过 | 当前完整 Node 232 PASS/0 FAIL（前次 230/2 为旧图标标题断言，已按批准的可见文字契约运行修复）；完整 Rust 审计 368 PASS/94 FAIL/3 ignored、30 目标失败。其后 app lib 15/15、手动压缩 5/5、目录动态响应 1/1 等定向修复已过；完整测试尚未重跑。最新完整 strict 仍为必过 47 PASS/5 FAIL/4 SKIP。单子 Agent 栈溢出已修，稳定默认栈副本 H/R14c 六项通过，H2 两子连接 1.2/1.3ms 取消。[Rust 审计](../bench/results/integration-2026-12-02/noexp-side-full-rust-audit.log) · [app](../bench/results/integration-2026-12-02/noexp-app-dispatch-noexp-green.log) · [目录](../bench/results/integration-2026-12-02/noexp-catalog-contract-green.log) · [H/R14c](../bench/results/integration-2026-12-02/delegation-default-stack.json) · [完整严格旧快照](../bench/results/2026-12-01T19-36-16-terra-integration.json) | 继续迁移旧测试契约并保留实际行为覆盖；C7 完整输入估算已修订，[根 C/D 严格](../bench/results/2026-12-01T20-49-55-responses-input-complete.json)必过 11/11、计分 7/7，C4 p95 16.4ms。之前 C4 68.7ms 失败及不完整 C7 证据仍保留。本地整合索引已登记并提交；禁止恢复其他模型或降低阈值。 | 同一最终快照全量 check/test/build/bindings 和非 quick strict，以及两端真机。本次 main 合入是用户另行授权的开发检查点，不关闭本门禁。 |
 | ACCT-01 NOEXP 账户 | 设计已定，未开发；基线已实测 | 网关为 sub2api 定制版，现有用户接口与目标契约见 [ACCT-01](repair-plan.md#acct-01)。`/api/v1/client/*` 与桌面授权在网关仓库尚未实现。用已保存 Key 的 Web 流程已对真实网关实测：空状态、WS 回复、HTTP 回复、`max` 档、读文件续接、停止、无效 Key 的 NET-401 均通过；桌面原生记为未测。[Web 记录](../bench/results/integration-2026-12-02/acct-live-web.json) · [桌面未测记录](../bench/results/integration-2026-12-02/acct-live-desktop.json) · [台账](fix-ledger.md#acct-live-01) | 网关：授权（PKCE/设备码）、bootstrap、account。客户端：账户模块、钥匙串多密钥结构、设置页、余额与充值入口。 | 依赖网关接口上线；在此之前用手动保存的 Key 跑通现有流程，见 [ACCT-LIVE-01](fix-ledger.md#acct-live-01)。 |
@@ -230,7 +230,7 @@
 | 编号 | 独立验证范围 | 通过条件 |
 |---|---|---|
 | DOC-01 | 五份文档与 README 的需求映射、职责、历史替代、当前事实、Markdown 目标/锚/围栏及独立复审 | 当前需求逐项有任务和验收入口，旧指令清晰不可执行，证据与实际日志一致，无失效链接、冲突标记或凭据；文档通过不代表产品完成 |
-| GOV-01 | `pnpm check`、实际依赖和状态归属、单文件与 kernel 预算、生成绑定、12 维审计 | 静态检查零错零警；生产文件不超 1000 行；`crates/kernel/src/*.rs` 总计不超 2,500 行（[ADR-012](#adr-012)，规则 15）；生成绑定零 `bigint`；已确认边界无回归，待决策项不冒充批准 |
+| GOV-01 | `pnpm check`、实际依赖和状态归属、单文件与 kernel 预算、生成绑定、12 维审计 | 静态检查零错零警；生产文件不超 1000 行；`crates/kernel/src` 下每个文件不超 1,500 行、不设合计上限（[ADR-012](#adr-012)，规则 15）；生成绑定零 `bigint`；已确认边界无回归，待决策项不冒充批准 |
 | GATE-01 | 同一最终代码快照的全部自动化、构建、完整严格基准及受影响真机四态 | `pnpm check`、`pnpm test`、`cargo build -p server --locked`、`cargo check -p desktop --locked`、`pnpm build`、`pnpm gen:bindings` 和非 quick `node bench/run.mjs --strict` 均通过；必过零失败零未测，生成绑定无未解释漂移；三平台安装/运行与真实外部环境分项达标后才关闭交付 |
 
 自动化与基准显式使用 `NOEXP_TEST_MODE=1 NOEXP_SECRET_BACKEND=file`，所有资源都在受控临时配置中。记录代码提交和未提交内容摘要；不得在测试时继续更改被测源码，再把混合结果称为同一快照。生成绑定后核对差异，先前单组通过不代替全量。远端、图形环境、安装包或真实网关条件缺失时保留未测，继续独立任务，不能关闭 GATE-01。
@@ -371,9 +371,9 @@ SIDE-01 的旧分叉入口复制祖先链和整份滚动摘要后跳转主聊天
 2026-12-02 用户先选择保留解锁关口、只改体验（UX-UNLOCK-01），随后明确要求“不需要，直接删除”，并在被告知开启 `--lan` 后同一局域网任何设备均可读写文件、执行命令、使用网关 Key 之后，选择“全部删除含局域网”。本决定替代 HTTP 壳以一次性令牌和会话口令换取会话的规则：服务端在没有有效 Cookie 时直接签发会话，删除口令、一次性令牌、`/api/auth/exchange`、失败限速和以口令作 Bearer 的读写入口。保留 HttpOnly 会话 Cookie、`X-Noexp-Csrf`、Host/Origin 白名单与本机回报令牌，它们阻止其他网站页面跨站操作本机服务，不再起身份验证作用。基准 D1 改为“无会话 Cookie 或 CSRF 的命令请求被拒绝”，D5 删除。M9-01 的设备配对与撤销仍是远程控制的身份来源，本决定不授予远程设备权限之外的新承诺。编号 [AUTH-OPEN-01](fix-ledger.md#auth-open-01)。
 
 <a id="adr-012"></a>
-#### ADR-012 kernel 合计 2,500 行上限，以模块化收敛
+#### ADR-012 kernel 每个文件 1,500 行上限，以模块化收敛
 
-2026-12-02 用户决定（D3）：kernel 行数上限改为 2,500，取代此前的 1,500。用户没有说明按单个文件还是按总量计；在用户另行说明之前采用较严格的读法，即 `crates/kernel/src` 下全部 `.rs` 文件（含子目录）合计不超过 2,500 行，由 `pnpm check` 规则 15（`scripts/check-kernel-total.mjs`）阻断，`scripts/metrics.mjs` 与应用内代码指标报告同一总量。此前同日维护者的决定是“架构治理可以模块化，还是需要控制在 1500 上限”，本条保留其收敛方式，只替换数字。允许的手段是把只有一个拥有者、且不被 `RunEvent` 或公共端口特征引用的类型迁回拥有它的 crate，并在新位置继续导出 ts-rs 绑定，前端契约不变；删除无生产调用的公共项；合并真正重复的定义。禁止压行、挪入子目录充数或复制定义。执行项为 GOV-035、GOV-037、GOV-040。`Command` 是桌面与 HTTP 两个壳到 `app` 的 IPC 契约，core、net、store、drivers 均不使用，故由 `app` 拥有（GOV-040）；最初本条把 `Command` 列为必须留在 kernel，属执行者自设的限制而非维护者决定，已更正。
+2026-12-02 用户决定（D3）当时给出的数字是 2,500，未说明按单个文件还是按总量计，KERNEL-CAP-01 曾取较严格的合计 2,500 行读法。同日用户当面澄清 D3：上限按单个文件计，`crates/kernel/src` 下每个 `.rs` 文件（含子目录）不超过 1,500 行，不设合计上限；合计 2,500 行的读法作废（[KERNEL-CAP-02](fix-ledger.md#kernel-cap-02)）。由 `pnpm check` 规则 15（`scripts/check-kernel-files.mjs`）逐文件阻断；kernel 文件因此不受全仓 1,000 行规则（规则 1）约束，每个文件只有一条体量规则。`scripts/metrics.mjs` 报告 kernel 合计（仅为测量）与最大 kernel 文件；应用内代码指标只显示 kernel 合计行数，不显示上限。此前同日维护者的决定是“架构治理可以模块化，还是需要控制在 1500 上限”，本条保留其收敛方式。允许的手段是把只有一个拥有者、且不被 `RunEvent` 或公共端口特征引用的类型迁回拥有它的 crate，并在新位置继续导出 ts-rs 绑定，前端契约不变；删除无生产调用的公共项；合并真正重复的定义。禁止压行、挪入子目录充数或复制定义。执行项为 GOV-035、GOV-037、GOV-040。`Command` 是桌面与 HTTP 两个壳到 `app` 的 IPC 契约，core、net、store、drivers 均不使用，故由 `app` 拥有（GOV-040）；最初本条把 `Command` 列为必须留在 kernel，属执行者自设的限制而非维护者决定，已更正。
 
 <a id="adr-013"></a>
 #### ADR-013 可选模型取自实时 NOEXP 目录
@@ -439,13 +439,13 @@ SIDE-01 的旧分叉入口复制祖先链和整份滚动摘要后跳转主聊天
 
 ### 可执行检查与证据范围
 
-`pnpm check` 枚举 15 项静态检查，包括单文件体量、kernel 总行数、生产替身、crate 依赖与权限、core 分层、手写 IPC 类型、前端 feature 引用、吞错与占位、界面术语、术语表对齐、公开项调用者、测试读源码、发送热路径中的 sleep、错误码一码一义和动效属性。各项通过仅覆盖脚本能够匹配的范围。真实行为由测试、基准和真机操作分别验证。[检查实现](../scripts/check.mjs) · [验收口径](#current-acceptance)
+`pnpm check` 枚举 15 项静态检查，包括单文件体量、kernel 单文件行数、生产替身、crate 依赖与权限、core 分层、手写 IPC 类型、前端 feature 引用、吞错与占位、界面术语、术语表对齐、公开项调用者、测试读源码、发送热路径中的 sleep、错误码一码一义和动效属性。各项通过仅覆盖脚本能够匹配的范围。真实行为由测试、基准和真机操作分别验证。[检查实现](../scripts/check.mjs) · [验收口径](#current-acceptance)
 
-`scripts/metrics.mjs` 统计 kernel 行数并输出报告。2026-12-02 一次完整严格基准当时记录了 1,688 行（当时上限 1,500）；GOV-035/037/040 之后为 1,449 行。上限改为 2,500 后，该总量由规则 15 阻断。生成绑定中的 `bigint`、源码总量及单文件上限分别核对。旧批次保存的 1,541 行和更早预算估算继续作为历史读数保留。[该次指标报告](../bench/results/latest-terra-integration.md) · [指标实现](../scripts/metrics.mjs) · [各项当前结果](#current-status)
+`scripts/metrics.mjs` 统计 kernel 行数并输出报告。2026-12-02 一次完整严格基准当时记录了 1,688 行（当时上限 1,500）；GOV-035/037/040 之后为 1,449 行。按用户 2026-12-02 的澄清，kernel 不设合计上限，规则 15 逐文件阻断超过 1,500 行的 kernel 文件，合计仅作测量报告。生成绑定中的 `bigint`、源码总量及单文件上限分别核对。旧批次保存的 1,541 行和更早预算估算继续作为历史读数保留。[该次指标报告](../bench/results/latest-terra-integration.md) · [指标实现](../scripts/metrics.mjs) · [各项当前结果](#current-status)
 
 ### kernel 预算的治理决定
 
-删除无生产调用的公共项、移除固定成功的默认实现、按实际拥有者收窄公共契约。跨边界数据仍须由真实调用者共享，禁止通过压行、挪入子目录或复制定义取得较小数字。若真实契约仍超预算，应把测量、保留理由与可选取舍交给维护者决定。当前上限为合计 2,500 行（ADR-012）。[工程规则](../AGENTS.md) · [当前范围](repair-plan.md#current-scope)
+删除无生产调用的公共项、移除固定成功的默认实现、按实际拥有者收窄公共契约。跨边界数据仍须由真实调用者共享，禁止通过压行、挪入子目录或复制定义取得较小数字。若真实契约仍超预算，应把测量、保留理由与可选取舍交给维护者决定。当前上限为每个 kernel 文件 1,500 行，不设合计上限（ADR-012）。[工程规则](../AGENTS.md) · [当前范围](repair-plan.md#current-scope)
 
 #### 2026-12-02 早期复审记录
 

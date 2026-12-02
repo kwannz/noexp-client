@@ -606,29 +606,57 @@ test("[MOTION-01] check rule 14 rejects a reintroduced transition-all or an inli
   }
 });
 
-test("[KERNEL-CAP-01] check rule 15 blocks when crates/kernel/src totals more than 2,500 lines, subdirectories included", async () => {
-  const tmp = await mkdtemp(path.join(os.tmpdir(), "noexp-check-kernel-total-"));
+test("[KERNEL-CAP-02] check rule 15 caps each crates/kernel/src file at 1,500 lines with no total limit, and kernel files are not double-counted by the 1,000-line rule", async () => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), "noexp-check-kernel-files-"));
   try {
     const kernelSrc = path.join(tmp, "crates", "kernel", "src");
     await mkdir(path.join(kernelSrc, "nested"), { recursive: true });
-    await writeFile(path.join(kernelSrc, "lib.rs"), "pub const A: u8 = 1;\n".repeat(900));
-    await writeFile(path.join(kernelSrc, "types.rs"), "pub const B: u8 = 2;\n".repeat(900));
-    await writeFile(path.join(kernelSrc, "nested", "more.rs"), "pub const C: u8 = 3;\n".repeat(700));
+    await writeFile(path.join(kernelSrc, "lib.rs"), "pub const A: u8 = 1;\n".repeat(1500));
+    await writeFile(path.join(kernelSrc, "types.rs"), "pub const B: u8 = 2;\n".repeat(1200));
+    await writeFile(path.join(kernelSrc, "nested", "more.rs"), "pub const C: u8 = 3;\n".repeat(900));
 
-    const atLimit = await runAllChecks(tmp);
-    assert.equal(atLimit.checks["kernel-total"].total, 2500);
-    assert.equal(atLimit.checks["kernel-total"].findings.length, 0, "exactly 2,500 lines is within the cap");
+    // (a) 3,600 lines in total, every file <= 1,500: no kernel finding, no 1,000-line finding.
+    const within = await runAllChecks(tmp);
+    assert.equal(within.checks["kernel-file-size"].severity, "error");
+    assert.deepEqual(within.checks["kernel-file-size"].findings, []);
+    assert.deepEqual(
+      within.checks["file-size"].findings.filter((f) => f.file.startsWith("crates/kernel/src/")),
+      [],
+      "kernel files are governed by rule 15 only",
+    );
+    assert.equal(within.totalErrors, 0);
     await execFileAsync(process.execPath, [scriptPath], { cwd: tmp });
 
-    await writeFile(path.join(kernelSrc, "nested", "more.rs"), "pub const C: u8 = 3;\n".repeat(701));
+    // (b) one nested kernel file at 1,501 lines is blocked, naming the file and the limit.
+    await writeFile(path.join(kernelSrc, "nested", "more.rs"), "pub const C: u8 = 3;\n".repeat(1501));
     const over = await runAllChecks(tmp);
-    const findings = over.checks["kernel-total"].findings;
-    assert.equal(over.checks["kernel-total"].severity, "error");
+    const findings = over.checks["kernel-file-size"].findings;
     assert.equal(findings.length, 1);
-    assert.match(findings[0].message, /2501 lines \(limit 2500/);
+    assert.equal(findings[0].rule, "kernel-file-size");
+    assert.equal(findings[0].file, "crates/kernel/src/nested/more.rs");
+    assert.match(findings[0].message, /1501 lines \(limit 1500/);
+    assert.deepEqual(
+      over.checks["file-size"].findings.filter((f) => f.file.startsWith("crates/kernel/src/")),
+      [],
+    );
     await assert.rejects(
       execFileAsync(process.execPath, [scriptPath], { cwd: tmp }),
-      (error) => error.code === 1 && /kernel total is 2501 lines/.test(error.stdout),
+      (error) => error.code === 1 && /crates\/kernel\/src\/nested\/more\.rs:1501 .*limit 1500/.test(error.stdout),
+    );
+
+    // (c) a non-kernel production file at 1,001 lines is still blocked by the 1,000-line rule.
+    await writeFile(path.join(kernelSrc, "nested", "more.rs"), "pub const C: u8 = 3;\n".repeat(900));
+    await mkdir(path.join(tmp, "crates", "core", "src"), { recursive: true });
+    await writeFile(path.join(tmp, "crates", "core", "src", "big.rs"), "pub const D: u8 = 4;\n".repeat(1001));
+    const nonKernel = await runAllChecks(tmp);
+    assert.deepEqual(nonKernel.checks["kernel-file-size"].findings, []);
+    assert.deepEqual(
+      nonKernel.checks["file-size"].findings.map((f) => f.file),
+      ["crates/core/src/big.rs"],
+    );
+    await assert.rejects(
+      execFileAsync(process.execPath, [scriptPath], { cwd: tmp }),
+      (error) => error.code === 1 && /crates\/core\/src\/big\.rs/.test(error.stdout),
     );
   } finally {
     await rm(tmp, { recursive: true, force: true });

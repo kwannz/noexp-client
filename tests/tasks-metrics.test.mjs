@@ -150,9 +150,23 @@ test("[Goal-3A] CodeMetricsTab breakdown & Rule 10 health, VersionTab semver val
   assert.equal(breakdown[2].pct, 15);
 
   const health = codeMod.evaluateRule10Health(snap);
-  assert.equal(health.kernelOk, true);
   assert.equal(health.maxFileOk, true);
   assert.equal(health.completenessPct, 100);
+  // KERNEL-CAP-02: the kernel cap is per file (1,500, pnpm check rule 15) with no total limit,
+  // and the snapshot only carries the kernel total, so no kernel health/percentage is derived.
+  assert.deepEqual(Object.keys(health).sort(), ["completenessPct", "maxFileOk", "maxFilePct"]);
+
+  // The kernel total is shown as a plain line count in every locale, with no "/ limit".
+  const i18nMod = await loadTsModule("src/core/i18n/index.ts", "i18n-cm.mjs");
+  for (const [locale, expected] of [
+    ["en", "1416 lines"],
+    ["zh-CN", "1416 行"],
+    ["zh-TW", "1416 行"],
+  ]) {
+    const t = i18nMod.createTranslator(locale);
+    assert.equal(t("codeMetrics.kernelLines", { loc: snap.kernelLoc }), expected);
+    assert.notEqual(t("codeMetrics.kernelTotal"), "codeMetrics.kernelTotal", `${locale} label`);
+  }
 
   assert.equal(verMod.isValidSemverTag("v0.3.0"), true);
   assert.equal(verMod.isValidSemverTag("v1.2.3-rc.1"), true);

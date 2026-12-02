@@ -449,3 +449,9 @@ L1 v2 第 9 条为 "Lead with the result. Be brief."，只要求可预览作品�
 #### 2026-12-02 AUTH-OPEN-01 合并后收尾
 
 主线删除了 `/api/auth/exchange`、一次性令牌与会话口令，本分支在分叉后新增或改写的测试仍走旧流程：13 个 Node 测试文件用 `exchange`、`exchangeAccessCode`、`bootstrapToken`、`accessCode` 或 `#token=` 链接进入，GOV-026 的解锁页 Dialog 用例引用已删除的 `WebUnlockScreen`，`dual_shell_parity.rs` 的草稿断言用到主线随解锁一起删掉的 `json!` 导入；主线自己的 `http_shell.rs` 第 5 步仍断言无 Cookie 的 `GET /api/auth/session` 返回 401，而该请求现在签发会话（200）。修前抽查 4 个文件 8 项中 6 项失败（GOV-026 用例整文件因导入失败）、server 测试不能编译、`http_shell` 1 项失败；修后全部改为直接签发会话（`GET /api/auth/session` 或 `ShellClient.openSession()`），删除解锁页用例与其文档描述，`tests/web-open-session.test.mjs` 通过。基准 A2 的文字不再写令牌交换。
+
+<a id="kernel-cap-02"></a>
+
+### KERNEL-CAP-02（GOV-01）：kernel 上限按单个文件 1,500 行，不设合计上限
+
+2026-12-02 用户当面澄清 D3：kernel 上限按单个文件计，`crates/kernel/src` 下每个文件（含子目录）不超过 1,500 行，不设合计上限。[KERNEL-CAP-01](#kernel-cap-01) 的合计 2,500 行读法由本条取代。规则 15 改为 `scripts/check-kernel-files.mjs`，逐文件报告 `kernel-file-size`；全仓 1,000 行规则（规则 1）跳过 kernel 的 `.rs` 文件，每个文件只有一条体量规则。`scripts/metrics.mjs` 报告 kernel 合计（仅为测量）、最大 kernel 文件对 1,500 行，以及不含 kernel 的最大文件对 1,000 行。应用内代码指标原先显示“合计 / 2,500”和百分比，现只显示 kernel 合计行数；其最大文件与规则 10 得分也不再计入 kernel 文件（`crates/app/src/code_metrics.rs`）。`multitask_full_e2e` 去掉合计不超 2,500 的断言，保留合计大于 1,000 的测量断言。`tests/check-script.test.mjs` 的 `[KERNEL-CAP-02]` 在临时目录中用 1,500 + 1,200 + 子目录 900 行（合计 3,600）通过、子目录文件 1,501 行阻断、非 kernel 文件 1,001 行仍由规则 1 阻断，修前因没有该规则而失败；`code_metrics` 新增单测修前最大文件取到 1,200 行的 kernel 文件而失败。真实仓库把单文件上限临时改为 500 时 `node scripts/check.mjs` 报 `crates/kernel/src/types.rs` 534 行并以 1 退出，恢复后 0 错误。[ADR-012](integration-progress.md#adr-012)
