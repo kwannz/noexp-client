@@ -69,7 +69,7 @@
 
 **Phase 7 拆分合入后复验（`86cedc97`，2026-12-02）：** 首次全绿。`pnpm check` 16 项 0 错 0 警；Node 320/320；Rust 0 失败；严格必过 54 过 / 0 败 / 1 跳（M14b 缺真实浏览器隔离环境）。命令表按领域拆为 13 个文件（HOTSPOT-CMD-01），i18n 按功能拆为 65 个三语并列的目录文件并由规则 16 强制（HOTSPOT-I18N-01），FLAKY-FANOUT-01 查明为产品布局竞态并修复；FLAKY-SIDE-01 登记观察。
 
-**审计批次 1 与用户决定 D4/D5/D9/D10 合入后复验（`7c05ca2d`，2026-12-02）：** 全绿。`pnpm check` 16 项 0 错；Node 323/323；Rust 0 失败；严格必过 54/0/1（M14b 缺环境）。计分项 J1 本轮因基准脚本自身 `spawnSync ps ENOBUFS` 中止而未观测，登记 BENCH-J1-01；SIDE-01 草稿超过保活上限一例在全量与单独运行中偶发失败（单独 5 次 1 败），登记 FLAKY-SIDE-03。上下文管理 ADR-018 为提案，待用户回答五个问题后实施。
+**审计批次 1 与用户决定 D4/D5/D9/D10 合入后复验（`7c05ca2d`，2026-12-02）：** 全绿。`pnpm check` 16 项 0 错；Node 323/323；Rust 0 失败；严格必过 54/0/1（M14b 缺环境）。计分项 J1 本轮因基准脚本自身 `spawnSync ps ENOBUFS` 中止而未观测，登记 BENCH-J1-01；SIDE-01 草稿超过保活上限一例在全量与单独运行中偶发失败（单独 5 次 1 败），登记 FLAKY-SIDE-03。上下文管理 ADR-018 为提案，待用户回答五个问题后实施（更正：ADR-018 原文只列 3 个问题；2026-12-02 已按用户指令接受，共答复 7 个，见 [ADR-018](#adr-018)）。
 
 <a id="migration-reservations"></a>
 ## 迁移版本预留
@@ -86,6 +86,10 @@
 | v040 | conversation_ssh_host | SSH-01-UI | 已用，不重编号 |
 | v041–v042 | schedule_job_origin、queued_message_origin | M9-01（停放） | 预留 |
 | v043 | group_bots | GC-01 多 bot 群聊（`claude/multi-bot-group-chat-plan-96152b`） | 已用 |
+| v044 | drop_rolling_summary（含 `compaction_segments.level` 收敛） | CTX-DEAD-01（ADR-018 P1，`claude/ctx-p1-20261202`） | 预留 |
+| v045 | run_request_usage（按请求 usage，删除 `model_calibration`） | CTX-ACCT-01 | 预留 |
+| v046 | context_edits | CTX-OVF-01 | 预留 |
+| v047 | run_items | CTX-ITEMS-01 | 预留 |
 
 
 历史批次（旧状态表、当批验证流水、独立复审待修项、12 维巡检池）已迁入 [CHANGELOG 的整合批次历史记录](CHANGELOG.md#integration-history)，本页只维护当前状态。
@@ -453,9 +457,11 @@ SIDE-01 的旧分叉入口复制祖先链和整份滚动摘要后跳转主聊天
 
 边界：除这一例外与唯一条目在钥匙串不可用时自身的 `0600` 降级文件（`.noexp_secret`）外，任何密钥都不得用文件存放。`pnpm check` 的依赖与能力检查（`crate-deps`）只允许 `crates/store/src/secrets.rs` 与 `crates/store/src/memory/embedded.rs` 在产品代码中调用 `for_file_backend`。已知局限：该检查只匹配字面的 `for_file_backend(` 调用，不能发现绕开这个函数、直接用文件读写存放密钥的代码；更宽的密钥文件扫描记为后续项 PALACE-KEY-02，本次不实现。回归测试 `crates/app/tests/palace_key_file.rs` 经组合根同样的接线（`RoutedMemoryStore::open(store, 数据目录/palaces, 数据目录)`）创建 Qdrant 宫殿，断言密钥文件存在且为 `0600`、唯一条目未被读写且只含网关密钥、数据目录中其他文件不含该密钥，删除宫殿后文件消失。编号 [PALACE-KEY-01](fix-ledger.md#palace-key-01)。
 <a id="adr-018"></a>
-#### ADR-018 上下文管理（提案，待批准）
+#### ADR-018 上下文管理（已接受，按 pi 实施）
 
-> **状态：提案，等用户批准，尚未实施。** 本节只记调研结论和设计，不改产品代码。批准前本节不约束任何实现；批准后按下文分阶段编号逐项开卡，每项一条会失败的测试、一次提交。ADR-016、ADR-017 编号留空。编号 [CTX-DESIGN-01](fix-ledger.md#ctx-design-01)。
+> **状态：已接受（2026-12-02）。** 用户指令（2026-12-02）：学习 opencode、zed、pi，1:1 实现它们的做法；个人使用以 pi 最直接，其次 opencode。据此本 ADR 由提案转为接受：两家做法不同时以 pi 为准，opencode 只在下文写明处补充；zed 的 agent 相关 crate 为 GPL-3.0-or-later，只取思路、不抄代码。答复见下文“批准与答复”，P1 编号已登记台账（均为未完成）。设计编号 [CTX-DESIGN-01](fix-ledger.md#ctx-design-01)，接受记录 [ADR-018-ACCEPT](fix-ledger.md#adr-018-accept)。ADR-016 编号留空。
+>
+> 移植署名：凡含从 pi 移植代码的文件，文件头写 "Portions ported from pi-mono (https://github.com/badlogic/pi-mono), Copyright (c) 2026 Earendil Inc., MIT License."；从 opencode 移植的写 "Portions ported from opencode (https://github.com/sst/opencode), Copyright (c) 2025 opencode, MIT License."。
 
 **来源。** 2026-12-02 用户决定 D10：“需要解决上下文管理，可学习 pi agent 或者 opencode 去做上下文管理”。
 
@@ -476,56 +482,59 @@ SIDE-01 的旧分叉入口复制祖先链和整份滚动摘要后跳转主聊天
 - opencode（sst/opencode，现为 anomalyco/opencode；[配置文档](https://opencode.ai/docs/config/)、[社区源码解读](https://gist.github.com/sam-saffron-jarvis/2c8a6c26297f5748dac55b597381d268)）：计数完全取 API 返回的 usage（input、output 与缓存）。可用量等于窗口减预留，预留默认取 20,000 与输出上限中较小的一个；新版改为按窗口百分比留空（示例为 15%），并保留最近一段 token。每一步结束后都检查。摘要之前先做一次不调用模型的修剪：从末尾往前保护最近约 40,000 token 的工具输出；更早的累计超过 20,000 时，整条换成“旧工具结果已清除”的占位，且不越过上一次压缩的边界。摘要由一个禁用全部工具的隐藏代理来写，写完插入一条合成消息，让模型有下一步就继续。网关报超窗时同样触发压缩。
 - badlogic 的[对比笔记](https://gist.github.com/badlogic/cd2ef65b0697c4dbe2d13fbecb0a0a5f)建议：在 85–90% 压缩，不要等到 95%；先修剪工具输出再摘要；压缩时告诉用户；允许关闭自动压缩；`/compact` 支持自定义说明。
 
-**提案：采用。**
+**参照数值更正（2026-12-02）。** 上面 opencode 一条写的“预留默认取 20,000 与输出上限中较小的一个”已过时。opencode 当前源码（`packages/core/src/session/compaction.ts`）为 `RESERVE_MIN = 16_000`、`RESERVE_SHARE = 0.15`，即预留 = `max(16000, floor(窗口 × 0.15))`，`buffer` 可写成百分比或 token 数。opencode 当前版本也已经**删除**了“摘要前修剪工具输出”；pi 同样不修剪，只在把对话序列化给摘要模型时把每条工具结果截到 2,000 字。badlogic 笔记中“先修剪再摘要”的建议因此不再采用（见下文 C）。
 
-- A. **以网关数字计数。** 每次请求后记下网关返回的 `input_tokens`、`cached_tokens`、`output_tokens`，按请求记，不按运行累加。当前上下文量取最近一次请求的 `input_tokens + output_tokens`，再加之后新增条目的估算；压缩或恢复后旧值作废，整段重新估算。估算继续用 `kernel::estimate_tokens`；删除校准系数表 `model_calibration` 和它的加权逻辑。
-- B. **按预留触发。** 条件为“上下文量 > 窗口 − 预留”。预留取 32,000 与“窗口 × 预留比例”中较大的一个；预留比例是用户设置，默认 15%，在 1,050,000 的窗口上约在 892k 触发。设置页可以改比例，也可以关掉自动压缩。同一个判断在三处调用：用户回合发送前；**工具循环每一步之后**；网关报 `context_length_exceeded` 时（压缩一次、重试一次，再失败就明确报错，不截断）。
-- C. **先修剪，再摘要。** 运行中的工具调用和工具结果作为该助手消息的“运行条目”保存（带 `call_id`，原文不删），之后每个回合按原样重放。修剪规则：从末尾往前保护最近 40,000 token 的工具结果；更早的累计超过 20,000 时，在提示词里换成固定占位，并记一条修剪段。修剪不调用模型，可以恢复。
-- D. **摘要回合。** 保留最近约 20,000 token 原文（可设置），切点只落在用户或助手消息的边界上。摘要走现有的唯一入口 `ModelClient::stream_turn`，不带工具；采用 pi 的固定栏目和文件清单。已有摘要时在其基础上更新，不再叠加多段。原文、分支和“重新纳入”保持不变（C-05）。
-- E. **稳定前缀，利于缓存。** 顺序固定为：系统指令 → 压缩摘要 → 历史原文 → 本轮易变的块（记忆召回、项目上下文、工作区技能），易变块紧贴在最新一条用户消息之前。请求带上按会话生成的 `prompt_cache_key`（NOEXP 网关是否透传待确认，见文末）；预算抽屉显示网关返回的缓存命中量。
-- F. **让用户看得见。** 自动压缩、修剪、超窗重试各发一条非终态通知（i18n 三语），说明省下多少、在哪里恢复。`/compact [说明]` 和现有的“压缩对话”按钮走同一个命令，都可以附说明。
-- G. **子运行与群聊。** 子运行仍只带任务简报、不继承父历史，但它自己的工具循环同样按 B、C 处理；简报超过子模型的可用量时拒绝运行并说明原因。群聊的压缩段继续按会话共享，触发阈值按本轮发言成员所用模型的窗口计算。
+**批准与答复（2026-12-02）。**
 
-**提案：删除（每项迁移全部调用方，与对应编号同一次提交）。**
-- `rolling_summary` 字段、第 4 层滚动摘要块、抽屉里的滚动摘要区及其 i18n 键（`budget.rollingSummary`；`budget.layer.summary` 视情况改名）。
-- `CompactionLevel::DeepSummary`：它只按原文是否达到 200k 来区分，行为与分段摘要相同。
+问题数核对：本节原文末只列了 3 个待确认问题，上文检查点记录（`7c05ca2d` 一段）写的“五个问题”有误。本次共答复 7 个：原有 3 个，加移植规划在清单映射中找出的 4 个补充问题。4 个补充问题没有单独问过用户，**依据上述用户指令（以 pi 为主、opencode 为辅，1:1 实现）按 pi 的做法决定**。
+
+1. **默认预留。** 公式按 pi：`上下文量 > 窗口 − 预留` 时压缩。预留默认取 opencode 的 `max(16,384, 15% × 窗口)`（下限由原提案的 32,000 改为 16,384，两家都是约 16k）；在 1,050,000 的窗口上约 892k 触发，与原提案相同。可按模型覆盖（pi 的 `modelOverrides`），取值语法用 opencode 的 `buffer`（百分比或 token 数，例如填 `850000` 即约在 200k 时压缩，用来控制每轮费用）。设置页给出这一项和“关闭自动压缩”开关（按 pi，关闭后 `/compact` 仍可用）。默认 15%，另给一个“节省费用”预设。
+2. **`prompt_cache_key` 与 `cached_tokens`。** 按 pi：`prompt_cache_key` 取会话 id（截到 64 字符）；`cached_tokens` 取自 `input_tokens_details.cached_tokens`。网关是否透传只能实测：用已保存的凭据，以同一会话 id 连发两次前缀相同的请求，看第二次 `cached_tokens` 是否大于 0。不论结果，CTX-ACCT-01 先解析并记录 `cached_tokens` 与 `reasoning_tokens`。网关拒绝该字段（400）时不再发送，预算抽屉显示“网关不支持缓存键”并记日志，不静默降级；凭据缺失时记“未测”。
+3. **工具结果跨回合可见：接受。** pi 与 opencode 都持久化并重放 function_call / function_call_output；pi 在重放时为缺结果的孤儿调用补一条 "No result provided"。费用由按预留触发的压缩和摘要序列化中“每条工具结果最多 2,000 字”约束。同时按 pi 的 `context_edit`：中止或失败的尝试移出之后发给模型的上下文，原文不删。
+4. **（补，按用户指令决定）保留原文多少。** pi 的 `keepRecentTokens` 20,000，可设置；切点只落在用户或助手消息的边界上，并按 pi 处理跨回合切分（一个回合太大时拆成两段分别摘要再合并）。
+5. **（补，按用户指令决定）摘要模板。** pi 的六个栏目（Goal / Constraints & Preferences / Progress〔Done·In Progress·Blocked〕/ Key Decisions / Next Steps / Critical Context）加 `<read-files>`、`<modified-files>`；再加 opencode 的标题校验与一次 nudge 重试。再次压缩时把 `<previous-summary>` 交给模型更新，只保留一份摘要。摘要走唯一的辅助模型调用 `context::aux_turn`；模型按 ADR-013 用默认模型（pi 用当前模型，此处服从 ADR-013）。按 pi，`stopReason = length` 或摘要中出现任何工具调用都算摘要失败。
+6. **（补，按用户指令决定）因长度截断且带工具调用。** 按 pi：每个被截断的工具调用都得到固定的错误文本作为结果，循环继续，不再让整轮失败。只有文字的截断保留 OUT-CONT-01 的自动续写。这改变已记录的行为，CHANGELOG 在实施该项时写明。
+7. **（补，按用户指令决定）`DeferAfterTurn`/`SyncRequiredOverflow` 二分。** 删除。按 pi，所有场景只用一个 `should_compact` 判断。
+
+**采用（接受后的设计）。**
+
+- A. **以网关数字计数（pi）。** 每次请求后记下网关返回的 `input_tokens`、`cached_tokens`、`reasoning_tokens`、`output_tokens`，按请求记，不按运行累加。当前上下文量取最近一次有效助手回复的 usage，再加之后新增条目的估算；压缩或 `context_edit` 之后旧值作废，整段重新估算。估算继续用 `kernel::estimate_tokens`（中文按每字一个 token，比 pi 的 chars/4 准）；删除校准系数表 `model_calibration` 和加权逻辑。
+- B. **按预留触发（pi 公式，opencode 取值语法）。** 条件与预留见答复 1。同一个 `should_compact` 在以下各处调用：用户回合发送前；**每批工具执行后、下一次请求前**；运行结束后；网关报超窗时（按 pi：用 `context_edit` 移出失败的那次尝试，压缩一次、重试一次，再失败给出明确报错，不截断）。
+- C. **运行条目保存与重放，不修剪。** 运行中的工具调用和工具结果作为该助手消息的“运行条目”保存（带 `call_id`，原文不删），之后每个回合按原样重放，缺结果的补齐。**撤掉原提案的工具输出修剪（CTX-PRUNE-01）**，同时删除现有的二级裁剪（`compactor.rs` 的 `TOOL_TRIM_MIN_TOKENS`、`CompactionLevel::ToolOutputTrim`）：两家上游都不修剪，一种机制足够（“同一件事只有一份”）。
+- D. **摘要回合（pi）。** 见答复 4、5。原文、分支和“重新纳入”保持不变（C-05）。
+- E. **稳定前缀，利于缓存。** 顺序固定为：系统指令 → 压缩摘要 → 历史原文 → 本轮易变的块（记忆召回、项目上下文、工作区技能），易变块紧贴最新一条用户消息之前。请求带 `prompt_cache_key`（答复 2）；预算抽屉显示网关返回的缓存命中量。
+- F. **让用户看得见。** 自动压缩开始与结束、超窗重试各发一条非终态通知（i18n 三语），说明省下多少、在哪里恢复。`/compact [说明]` 和现有“压缩对话”按钮走同一个命令，都可以附说明。
+- G. **子运行与群聊。** 子运行仍只带任务简报、不继承父历史，它自己的工具循环复用同一个 `should_compact`；简报超过子模型的可用量时拒绝运行并说明原因。群聊的压缩段继续按会话共享，触发阈值按本轮发言成员所用模型的窗口计算（`run/group_turn.rs`）。这两点并入 CTX-TRIG-01。
+
+**删除（每项迁移全部调用方，与对应编号同一次提交）。**
+- `rolling_summary` 字段及全部读取方（`context/budget.rs`、`run/context_gather.rs`、`run/turn_loop.rs`、`run/workspace_hooks.rs`、`prompt/custom_roles.rs`、`prompt/compiler.rs`、`store/tree.rs`、`TokenBudgetDrawer`、app 测试），第 4 层滚动摘要块，抽屉里的滚动摘要区及其 i18n 键。
+- `CompactionLevel::DeepSummary`（`compactor.rs`、`compiler.rs` 的用处）与 `CompactionLevel::ToolOutputTrim`、`TOOL_TRIM_MIN_TOKENS`。
 - 60/80/50 三个百分比常量。
-- 三份重复的有效上下文计算：合并为 `core::context` 里的一个函数；store 的预算改为读取运行记录里的网关数字。
+- 四份重复的有效上下文计算（`compactor::compute_effective_budget`、`context/budget.rs` 的 `calculate_token_budget_with_extras`、`compiler::compile_prompt_with_base_system`、`store::tree::compute_budget_for`）与 `finalize.rs` 的手工拼总数：合并为 `core::context` 里的一个函数。
 - `model_calibration` 表与 `ModelCalibration` 类型。
-- `DeferAfterTurn`/`SyncRequiredOverflow` 二分：改为 B 的单一判断。
+- `DeferAfterTurn`/`SyncRequiredOverflow` 二分。
 
-**数据与迁移影响。** 新迁移：`conversations` 删除 `rolling_summary`；删除 `model_calibration`；新增运行条目表（消息 id、序号、类型、`call_id`、内容、估算 token、`pruned`）；运行或消息记录保存每次请求的网关 usage（含缓存命中）；`compaction_segments.level` 收敛为 `prune` 和 `summary` 两种，旧的 `tool_output_trim`、`deep_summary` 行原样映射过去。`Conversation`、`TokenBudget`、`CompactionSegment` 的 ts-rs 绑定随之重新生成。
+**数据与迁移（已在[迁移版本预留](#migration-reservations)登记 v044–v047）。** v044：`conversations` 删除 `rolling_summary`；`compaction_segments.level` 收敛为只有 `summary`，旧 `deep_summary` 行映射为 `summary`，旧 `tool_output_trim` 行的处理（裁剪不改原文，删除该段即让原文回到上下文）由 CTX-DEAD-01 以真实旧库升级测试确定，并记日志说明处理了多少行。v045：按请求的网关 usage 列（含缓存与推理），删除 `model_calibration`。v046：`context_edits` 表（移出上下文的尝试，替代 mute 的同类用法）。v047：运行条目表（消息 id、序号、类型、`call_id`、内容、估算 token）。`Conversation`、`TokenBudget`、`CompactionSegment`、`GatewayReportedUsage` 的 ts-rs 绑定随之重新生成（数字用 number，不用 bigint）；`CompactionSettings` 放新文件 `kernel/src/context_settings.rs`（`kernel/src/types.rs` 已 1,438 行）。
 
-**测试计划。** Rust 测试使用真实 SQLite 文件和回环 Responses 对端（真实套接字、真实协议，返回真实形状的 usage）。以下每项都先红后绿：
-- 工具循环中途超出可用量时触发压缩。
-- 网关返回 `context_length_exceeded` 后压缩，并且只重试一次。
-- 修剪保护最近 40k，可以恢复。
-- 切点不落在工具结果上。
-- 删除校准后，计数取自上一次请求的 usage。
-- 易变块移到历史之后，历史前缀的字节不变。
+**测试计划。** Rust 测试使用真实 SQLite 文件和回环 Responses 对端（真实套接字、真实协议，返回真实形状的 usage），每项先红后绿：工具循环中途超出可用量时触发压缩；网关返回 `context_length_exceeded` 后压缩并只重试一次，第二次失败报明确错误；删除校准后计数取自上一次请求的 usage，压缩后旧 usage 作废；下一回合请求的 input 含上一回合的 function_call/output，缺失结果被补齐；切点不落在工具结果上，第二次压缩在旧摘要上更新；易变块移到历史之后，历史前缀的字节不变。基准：G1/G3/F5 通过设置页同一项配置调高预留，让现有两段 54k 填充真实触发压缩，不再跳过；改正 `compaction.mjs` 里过时的 gpt-4.1/128k 注释；新增“工具循环内压缩”和“超窗重试”两项。真机：用真实网关跑一次长会话，看过成功、失败（摘要失败）、取消、空状态四种情况；缺凭据时记“未测”。
 
-基准：G1/G3/F5 通过设置页的同一项配置把预留比例调高（如 90%），让现有两段 54k 填充真实触发压缩，不再跳过；改正 compaction.mjs 里过时的 gpt-4.1/128k 注释；新增“工具循环内压缩”和“超窗重试”两项。真机：用真实网关跑一次长会话，看过成功、失败（摘要失败）、取消、空状态四种情况；缺凭据时记“未测”。
+**P1 编号（已登记台账，均为未完成）。** 顺序：DEAD → DUP → ACCT 串行；ACCT 之后 TRIG → OVF；CACHE 动 `compiler.rs`，与 ITEMS 的重放有交叠，排在 ITEMS 之前、同一分支串行；BENCH 的脚本可随时改，但验收（G1/G3/F5 不再跳过）在 TRIG、OVF 之后。`run/agent_loop.rs` 由 TRIG 从 `turn_loop.rs` 拆出，P2 在同一文件上继续，二者串行。`kernel/src/events.rs` 被 ACCT、UX 共用，串行修改。
 
-**分阶段（编号待批准后登记台账）。**
+| 顺序 | 编号 | 修复的缺陷 | 内容 | 迁移 |
+| --- | --- | --- | --- | --- |
+| 1 | [CTX-DEAD-01](fix-ledger.md#ctx-dead-01) | #3 | 删除 `rolling_summary` 全链路、`DeepSummary` 与 `ToolOutputTrim` 级别、二级裁剪（纯删除） | v044 |
+| 2 | [CTX-DUP-01](fix-ledger.md#ctx-dup-01) | #4 | 四份有效上下文计算合并为 `core/src/context/effective.rs` 一个函数 | — |
+| 3 | [CTX-ACCT-01](fix-ledger.md#ctx-acct-01) | #5 | 解析 cached/reasoning，按请求记录网关 usage，计数改为 usage 加增量估算，删除校准表 | v045 |
+| 4 | [CTX-TRIG-01](fix-ledger.md#ctx-trig-01) | #1、#7 | 预留设置与单一 `should_compact`，每批工具后检查；子运行与群聊（G） | — |
+| 5 | [CTX-OVF-01](fix-ledger.md#ctx-ovf-01) | #1 | 超窗分类，`context_edit` 移出失败尝试，压缩并只重试一次 | v046 |
+| 6 | [CTX-CACHE-01](fix-ledger.md#ctx-cache-01) | #6 | 稳定前缀顺序、`prompt_cache_key`、抽屉显示缓存命中，网关实测 | — |
+| 7 | [CTX-ITEMS-01](fix-ledger.md#ctx-items-01) | #2 | 运行条目保存与重放（工具结果跨回合可见），孤儿调用补齐 | v047 |
+| 8 | [CTX-SUM-01](fix-ledger.md#ctx-sum-01) | #2、#3 | pi 切点与摘要模板，在旧摘要上更新，文件清单，标题校验与 nudge | — |
+| 9 | [CTX-UX-01](fix-ledger.md#ctx-ux-01) | — | 压缩开始/结束与超窗重试通知，`/compact [说明]` | — |
+| 10 | [CTX-BENCH-01](fix-ledger.md#ctx-bench-01) | #8 | G1/G3/F5 真实触发，新增两项基准 | — |
+| 旁 | [FLAKY-LOAD-01](fix-ledger.md#flaky-load-01) | — | P1 期间登记的负载相关偶发失败，待补证据 | — |
 
-| 阶段 | 编号 | 内容 |
-| --- | --- | --- |
-| 1 | CTX-DEAD-01 | 删除 `rolling_summary` 全链路与 `DeepSummary` 级别（纯删除） |
-| 1 | CTX-DUP-01 | 三份有效上下文计算合并为一个函数 |
-| 2 | CTX-ACCT-01 | 按请求记录网关 usage（含缓存），计数改为 usage 加增量估算，删除校准表 |
-| 2 | CTX-TRIG-01 | 预留比例设置与单一触发判断，含工具循环内检查 |
-| 2 | CTX-OVF-01 | 网关报超窗时压缩并重试一次 |
-| 3 | CTX-ITEMS-01 | 运行条目的保存与重放（工具结果跨回合可见） |
-| 3 | CTX-PRUNE-01 | 工具输出修剪（保护 40k、超过 20k 起修），可恢复 |
-| 3 | CTX-SUM-01 | 摘要回合：保留最近原文、按消息边界切、在旧摘要上更新、附文件清单 |
-| 4 | CTX-CACHE-01 | 稳定前缀顺序、`prompt_cache_key`、抽屉显示缓存命中 |
-| 4 | CTX-UX-01 | 压缩、修剪、重试的通知与 `/compact [说明]` |
-| 4 | CTX-BENCH-01 | G1/G3/F5 真实触发，新增两项基准 |
-
-**待确认（批准时请一并答复）。**
-1. 默认预留比例 15% 是否合适，还是希望更早压缩以控制每轮费用。
-2. NOEXP 网关是否透传 `prompt_cache_key` 并返回 `cached_tokens`，需要用已保存的凭据实测。
-3. 阶段 3 会让上一回合的工具结果对后续回合可见，这会改变模型行为和每轮费用，是否接受。
+原提案的 CTX-PRUNE-01 撤销，不登记。
 
 <a id="adr-019"></a>
 #### ADR-019 左侧栏、中间栏与字体采用用户选定的 CREAO 设计
@@ -596,6 +605,17 @@ SIDE-01 的旧分叉入口复制祖先链和整份滚动摘要后跳转主聊天
 | GOV-040 | `Command` 枚举只由 app 分派、只由 desktop/server 发送，却占 kernel 151 行 | 迁入 `crates/app/src/command.rs`，`app::Command` 为唯一定义；ADR-012 措辞更正 | 已实现：kernel 1,610 → 1,449 行，`multitask_full_e2e` 预算断言通过；全量 Rust 退出 0 |
 | GOV-041 | net `qdrant.rs` 测试中的 `FakeQdrantState`/`spawn_fake_qdrant` 违反禁用 `Fake*` 命名；它是 127.0.0.1 上说 Qdrant REST 协议的本地对端，仅在 `#[cfg(test)]` 中编译 | 改名 `QdrantPeerState`/`spawn_qdrant_peer`/`handle_qdrant_peer_request`，测试名改为 `qdrant_peer_end_to_end_*`，注释说明其为允许的协议对端；`QdrantMemoryStore` 经真实套接字访问，产品代码不变 | 已实现；改名前后同一测试均通过 |
 | GW-MODELS | 产品只允许 `gpt-6.1-terra`（store 的保存设置、会话创建与改模型、定时任务，core 的发送、重试与扇出各自硬编码），而实时目录列出 7 个文本模型与 3 个图像模型；目录解析还保留实际从不下发的价格、倍率与标签字段 | ADR-013：对话模型规则在 `net::catalog`；可选集合为最近一次同步并持久化于 `model_directory`，唯一校验 `require_offered`；Responses 请求携带会话模型；`ModelSpec` 删除价格、倍率与标签；顶栏模型胶囊、模型面板、设置默认模型与扇出各代理模型列出同步模型并标明是否经目录验证 | 已实现；app/net 新契约测试先红后绿，M1 基准改为多模型 |
+| CTX-DEAD-01 | ADR-018 缺陷 #3：`rolling_summary` 无写入方却被预算、编译器、抽屉等读取；`DeepSummary` 与 `ToolOutputTrim`（二级裁剪）在真实会话中无效或与摘要重复 | 纯删除：`rolling_summary` 全部读取方（含 `context/budget.rs`、`run/context_gather.rs`、`run/turn_loop.rs`、`run/workspace_hooks.rs`、`prompt/custom_roles.rs`、`prompt/compiler.rs`、`store/tree.rs`、`TokenBudgetDrawer`、i18n 三语与 app 测试），`DeepSummary`、`ToolOutputTrim`、`TOOL_TRIM_MIN_TOKENS`；迁移 v044，真实旧库升级后对话与摘要段保留 | 未开始 |
+| CTX-DUP-01 | ADR-018 缺陷 #4：有效上下文计算四份（compactor、`context/budget.rs`、compiler、`store/tree.rs`）加 `finalize.rs` 手工拼总数 | `core/src/context/effective.rs` 唯一函数（pi context-building），各调用方改调；三个调用方结果一致的测试 | 未开始 |
+| CTX-ACCT-01 | ADR-018 缺陷 #5：计数乘有偏的校准系数；`cached_tokens` 被丢弃 | net 解析 cached/reasoning，`GatewayReportedUsage` 扩展（number）；按请求记录 usage（v045），计数 = 上次 usage + 增量估算，压缩后作废；删除 `model_calibration`（pi token-estimation） | 未开始 |
+| CTX-TRIG-01 | ADR-018 缺陷 #1、#7：工具循环内从不检查；60/80/50 与 Defer/Sync 二分；子运行与群聊无对应阈值 | 单一 `should_compact`（窗口 − `max(16,384, 15%)`，可按模型覆盖、可关闭）；每批工具后检查（`turn_loop.rs` 先拆出 `agent_loop.rs`）；`kernel/src/context_settings.rs`；设置页三语；子运行同判断、简报超量拒绝；群聊按发言成员模型窗口 | 未开始 |
+| CTX-OVF-01 | ADR-018 缺陷 #1：`context_length_exceeded` 被归为不可重试，直接失败 | 超窗分类；pi `context_edit` 移出失败尝试（`context_edits`，v046），压缩一次、重试一次，第二次失败报明确错误；回环对端真实返回该错误 | 未开始 |
+| CTX-CACHE-01 | ADR-018 缺陷 #6：易变块插在历史之前；无 `prompt_cache_key` | 易变块移到历史之后；发 `prompt_cache_key`（会话 id，≤64 字符）；抽屉显示缓存命中；网关拒绝时告知并记日志；真机实测 `cached_tokens`，缺凭据记未测。排在 CTX-ITEMS-01 之前 | 未开始 |
+| CTX-ITEMS-01 | ADR-018 缺陷 #2：工具调用与结果不保存，下一回合不可见 | 运行条目表（v047），写入方 `run/tool_dispatch.rs`、`finalize.rs`，在 `turn_loop.rs`/`sub_run_loop.rs`/`finalize.rs` 组装 input 时重放；孤儿调用补 "No result provided"（pi） | 未开始 |
+| CTX-SUM-01 | ADR-018 缺陷 #2、#3：摘要叠加多段，切点可能落在工具结果上 | pi `cut_point.rs`（保留 20k，按消息边界，跨回合切分）与 `summary_prompt.rs`（六栏加文件清单，`<previous-summary>` 更新），opencode 标题校验与一次 nudge；工具结果序列化截到 2,000 字；旧段可恢复 | 未开始 |
+| CTX-UX-01 | ADR-018 F：压缩与超窗重试对用户不可见；只有按钮没有 `/compact` | compaction start/end 与超窗重试事件、三语通知；Composer `/compact [说明]` 与按钮同一命令；四态真机验收 | 未开始 |
+| CTX-BENCH-01 | ADR-018 缺陷 #8：G1/G3/F5 从未触发压缩一直跳过，注释写 gpt-4.1/128k | 经设置项调高预留真实触发；改正注释；新增“工具循环内压缩”“超窗重试”两项；验收在 TRIG、OVF 之后 | 未开始 |
+| FLAKY-LOAD-01 | P1 任务分配时登记的负载相关偶发失败编号；分配时未附具体用例与运行记录 | 复现后补记失败用例、运行次数与提交；查明是测试等待条件还是产品竞态，修复前不计为回归，不放宽超时 | 未开始，待补证据 |
 
 ### 可执行检查与证据范围
 

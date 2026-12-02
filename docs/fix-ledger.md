@@ -704,7 +704,7 @@ AGENTS.md 要求整个应用在系统钥匙串里只占一个条目、存全部�
 测试：新增 `memory::tests::new_palaces_store_no_embeddings_and_old_palace_files_still_recall_by_keyword`，用真实 SQLite 文件检查新宫殿 `memories` 表没有 `embedding` 列、写入后按关键词检索命中，并构造一个带 `embedding` 列和向量数据的旧格式宫殿文件，确认写入新条目后关键词检索同时找回新旧两条。修前该测试失败（列表含 `embedding`），修后通过。原 `keyword_only_hybrid_export_import_and_rebuild_work_end_to_end` 改为 `keyword_search_export_import_and_rebuild_work_end_to_end`，混合检索断言改为英文关键词检索断言；Qdrant 协议对端测试去掉向量存储和 `/points/search`，按关键词检索；需要真实 Qdrant 容器的 `real_qdrant_stores_vectorless_points_and_recalls_them_by_keyword`（`#[ignore]`）改为验证无向量点的更新与关键词召回，本次未运行（本机没有 Qdrant 镜像，未下载）。端到端"记住 → 召回"由现有的 `group_chat`（成员记忆只被本人召回）、`tests_browser_and_memory` 与 bench F1（10/10 题中 8 题前三命中）覆盖，均通过。`cargo test -p store -p net -p core -p kernel -p app -p server` 全部通过，`cargo build --workspace --all-targets`、`node scripts/check.mjs`、`tsc --noEmit`、`node --test tests/memory.test.mjs tests/i18n-catalog.test.mjs tests/artifact-sandbox.test.mjs tests/http-resync-real.test.mjs` 通过；`node bench/run.mjs --only=F,R --quick`：必过 15 过 / 0 失败 / 1 未观察（F5 需要发生压缩才产生自动沉淀条目，本次未发生）。真机双形态验收未测：隔离工作树中运行，没有运行中的应用。
 <a id="ctx-design-01"></a>
 
-### CTX-DESIGN-01：上下文管理调研与设计提案（D10，待批准）
+### CTX-DESIGN-01：上下文管理调研与设计提案（D10；2026-12-02 已接受，见 [ADR-018-ACCEPT](#adr-018-accept)）
 
 用户决定 D10 第二部分要求参照 pi agent 或 opencode 解决上下文管理。本项只做调研和设计，未改产品代码；提案写在 [ADR-018](integration-progress.md#adr-018)，状态为待用户批准。读代码确认的问题：一次运行内部的工具循环从不检查上下文用量；二级“工具输出裁剪”在真实会话中永远不会生效（工具结果不保存为消息节点，下一回合也看不到）；`rolling_summary` 没有写入方；有效上下文计算有三份重复；校准系数拿整次运行累加的 `prompt_tokens` 对比单次请求的估算，工具调用多的运行会把系数推高；易变块插在历史之前，破坏前缀缓存；基准 G1/G3/F5 因为 1,050,000 的窗口下填充只占约 10%，从未触发压缩而一直跳过。提案的分阶段编号为 CTX-DEAD-01、CTX-DUP-01、CTX-ACCT-01、CTX-TRIG-01、CTX-OVF-01、CTX-ITEMS-01、CTX-PRUNE-01、CTX-SUM-01、CTX-CACHE-01、CTX-UX-01、CTX-BENCH-01，批准后再登记。纯文档，没有行为变化，不需要失败测试；真机验收不适用。
 
@@ -1080,3 +1080,73 @@ Node 脚本、测试与 bench 仍直接读环境变量，名字与登记表一�
 #### CREAO-UI-01d：侧栏「新对话」按钮的可访问名称
 
 侧栏「新对话」按钮把快捷键提示（⌘⇧O）写在按钮文字里，读屏与按名称定位都读到「新对话⌘⇧O」，`tests/side-chat-real.test.mjs` 按名称「New Chat」找不到按钮而失败。按钮改为 `aria-label` 只写名称，快捷键用 `aria-keyshortcuts` 声明。测试：上述侧聊套件在改动前失败、改动后 20/20 通过。
+
+<a id="adr-018-accept"></a>
+### ADR-018-ACCEPT：ADR-018 上下文管理接受，P1 编号登记
+用户指令（2026-12-02）：学习 opencode、zed、pi，1:1 实现它们的做法，个人使用以 pi 最直接、其次 opencode。据此 [ADR-018](integration-progress.md#adr-018) 状态改为已接受：答复原有 3 个待确认问题（预留按 pi 公式、默认 `max(16,384, 15% × 窗口)`；`prompt_cache_key` 与 `cached_tokens` 实测；接受工具结果跨回合可见），并按该指令决定 4 个补充问题（pi keepRecentTokens 20,000；pi 摘要模板加 opencode 标题校验；长度截断时工具调用回固定错误文本；删除 Defer/Sync 二分）。撤销 CTX-PRUNE-01 并删除现有二级裁剪（两家上游都不修剪）；更正 opencode 参照值为 `RESERVE_MIN = 16000`、`RESERVE_SHARE = 0.15`；核对问题数（原文 3 个，检查点记录误写为 5 个，本次共答 7 个）；迁移号 v044–v047 登记给 P1。下列编号均为未完成。纯文档，没有行为变化，不需要失败测试；真机验收不适用。
+
+<a id="ctx-dead-01"></a>
+
+### CTX-DEAD-01（ADR-018 P1，未完成）：删除 `rolling_summary`、`DeepSummary`、`ToolOutputTrim` 与二级裁剪
+
+缺陷 #3。纯删除：`conversations.rolling_summary` 及其全部读取方（`context/budget.rs`、`run/context_gather.rs`、`run/turn_loop.rs`、`run/workspace_hooks.rs`、`prompt/custom_roles.rs`、`prompt/compiler.rs`、`store/tree.rs`、`TokenBudgetDrawer`、i18n 三语、`crates/app/tests/run_lifecycle.rs` 与 `card6_modes_roles_r14d.rs`），`CompactionLevel::DeepSummary`、`CompactionLevel::ToolOutputTrim`、`TOOL_TRIM_MIN_TOKENS`。迁移 v044 收敛 `compaction_segments.level`；旧 `tool_output_trim` 行的处理由真实旧库升级测试确定并记日志。
+
+<a id="ctx-dup-01"></a>
+
+### CTX-DUP-01（ADR-018 P1，未完成）：有效上下文计算只剩一份
+
+缺陷 #4。`compactor::compute_effective_budget`、`context/budget.rs::calculate_token_budget_with_extras`、`compiler::compile_prompt_with_base_system`、`store::tree::compute_budget_for` 与 `finalize.rs` 的手工总数合并为 `core/src/context/effective.rs` 的一个函数（pi context-building）。依赖 CTX-DEAD-01。
+
+<a id="ctx-acct-01"></a>
+
+### CTX-ACCT-01（ADR-018 P1，未完成）：按请求记录网关 usage，删除校准表
+
+缺陷 #5。net 解析 `input_tokens_details.cached_tokens` 与 `output_tokens_details.reasoning_tokens`；`GatewayReportedUsage` 扩展（ts-rs 用 number）；按请求记录 usage（v045）；上下文量 = 最近一次有效回复的 usage + 之后条目的 `kernel::estimate_tokens`，压缩或 `context_edit` 后作废（pi）；删除 `model_calibration` 与 `ModelCalibration`。依赖 CTX-DUP-01。
+
+<a id="ctx-trig-01"></a>
+
+### CTX-TRIG-01（ADR-018 P1，未完成）：单一 `should_compact`，工具循环内检查，子运行与群聊
+
+缺陷 #1、#7 与 ADR-018 G。`上下文量 > 窗口 − 预留`，预留默认 `max(16,384, 15% × 窗口)`，可按模型覆盖（opencode buffer 语法），可关闭自动压缩；删除 60/80/50 常量与 `DeferAfterTurn`/`SyncRequiredOverflow`；每批工具后、下一次请求前检查（`turn_loop.rs` 先拆出 `run/agent_loop.rs`）；设置类型放 `kernel/src/context_settings.rs`；设置页三语。子运行工具循环复用同一判断、简报超过可用量时拒绝并说明；群聊按本轮发言成员模型的窗口（`run/group_turn.rs`）。依赖 CTX-ACCT-01。
+
+<a id="ctx-ovf-01"></a>
+
+### CTX-OVF-01（ADR-018 P1，未完成）：超窗时压缩并只重试一次
+
+缺陷 #1。`net/src/protocol.rs` 加超窗分类；按 pi 用 `context_edit`（`context_edits` 表，v046）把失败尝试移出上下文，压缩一次、重试一次，第二次失败给出明确错误。回环对端经真实套接字返回 `context_length_exceeded`。依赖 CTX-TRIG-01。
+
+<a id="ctx-cache-01"></a>
+
+### CTX-CACHE-01（ADR-018 P1，未完成）：稳定前缀与 `prompt_cache_key`
+
+缺陷 #6。易变块（记忆召回、项目上下文、工作区技能）移到历史之后；请求带 `prompt_cache_key`（会话 id，截到 64 字符，pi）；预算抽屉显示缓存命中；网关拒绝该字段时停发、告知用户并记日志。真机实测第二次请求 `cached_tokens` 是否大于 0，缺凭据记未测。排在 CTX-ITEMS-01 之前，同一分支串行。
+
+<a id="ctx-items-01"></a>
+
+### CTX-ITEMS-01（ADR-018 P1，未完成）：运行条目保存与重放
+
+缺陷 #2。运行条目表（v047），写入方 `run/tool_dispatch.rs`、`finalize.rs`；在实际组装模型 input 的 `turn_loop.rs`、`sub_run_loop.rs`、`finalize.rs` 重放 function_call/function_call_output；孤儿调用补 "No result provided"（pi transform-messages）。
+
+<a id="ctx-sum-01"></a>
+
+### CTX-SUM-01（ADR-018 P1，未完成）：pi 切点与摘要模板，在旧摘要上更新
+
+缺陷 #2、#3。`context/cut_point.rs`（keepRecentTokens 20,000，按用户/助手边界切，跨回合切分）与 `context/summary_prompt.rs`（六栏加 `<read-files>`/`<modified-files>`，`<previous-summary>` 更新，工具结果截到 2,000 字），加 opencode 标题校验与一次 nudge；`stopReason = length` 或出现工具调用算失败；`store/compaction.rs` 只保留一份可更新的摘要，旧段可恢复；文件带 MIT 署名头。依赖 CTX-ITEMS-01。
+
+<a id="ctx-ux-01"></a>
+
+### CTX-UX-01（ADR-018 P1，未完成）：压缩与重试通知，`/compact [说明]`
+
+ADR-018 F。`kernel/src/events.rs` 加 compaction start/end 与超窗重试事件；三语非终态通知（省下多少、在哪里恢复）；Composer `/compact [说明]` 与“压缩对话”按钮走同一个命令。成功、失败、取消、空状态真机验收。依赖 CTX-SUM-01。
+
+<a id="ctx-bench-01"></a>
+
+### CTX-BENCH-01（ADR-018 P1，未完成）：G1/G3/F5 真实触发压缩
+
+缺陷 #8。`bench/scenarios/compaction.mjs`、`memory.mjs` 经设置页同一项配置调高预留，使现有填充真实触发；改正 gpt-4.1/128k 注释；新增“工具循环内压缩”“超窗重试”两项。脚本可随时改，验收在 CTX-TRIG-01、CTX-OVF-01 之后。
+
+<a id="flaky-load-01"></a>
+
+### FLAKY-LOAD-01：负载相关偶发失败（只登记，待补证据）
+
+编号随 ADR-018 P1 任务分配登记；分配时没有附具体失败用例、运行次数或提交。复现者补记这些证据后再查是测试等待条件依赖时序还是产品竞态；查清前不计为回归，不放宽超时。
