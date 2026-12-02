@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AlertCircle,
   Check,
@@ -15,7 +15,7 @@ import { Badge, Button, SegmentedControl } from "@/ui/primitives";
 import { cn } from "@/ui/utils";
 import { CommitFooter } from "@/features/review/CommitFooter";
 import { DiffFileBlock } from "@/features/review/DiffFileBlock";
-import { useReviewStore } from "@/features/review/store";
+import { useReviewStore, type ReviewFeedback } from "@/features/review/store";
 import {
   formatReviewAnnotationsMessage,
   resolveEffectiveCheckpointId,
@@ -76,10 +76,18 @@ export function ReviewPane({
     void refresh(conversationId);
   }, [visible, conversationId, workspaceCwd, refresh]);
 
-  // A result is reported once in its own task: leaving that task drops it, so it does not reappear later.
+  // A result is reported once in its own task: leaving that task drops it only if Review showed it,
+  // so a result that landed while Review was hidden waits for the user to see it.
+  const seenFeedback = useRef<ReviewFeedback | null>(null);
+  useEffect(() => {
+    if (visible && feedback) seenFeedback.current = feedback;
+  }, [visible, feedback]);
   useEffect(() => {
     if (!conversationId) return;
-    return () => clearFeedback(conversationId);
+    return () => {
+      if (seenFeedback.current) clearFeedback(seenFeedback.current);
+      seenFeedback.current = null;
+    };
   }, [conversationId, clearFeedback]);
 
   const effectiveCheckpointId = useMemo(

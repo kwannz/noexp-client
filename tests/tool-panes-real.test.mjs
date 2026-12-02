@@ -335,6 +335,21 @@ test("[UX-01] tool panes: unbound empty state, focus after close and cancel, 390
       await js("new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))");
       assert.equal(await visible(notice), false, "Task A's earlier rollback result does not reappear after A was left");
     });
+
+    await t.test("a rollback result that lands while Review is hidden is kept until it is seen", async () => {
+      const notice = '[data-testid="review-notice"]';
+      // The previous step left task A shown with Review open.
+      await clickElement(page, '[data-testid="review-rollback-button"]');
+      const rollback = await holdCommand(page, "rollback_checkpoint");
+      await clickElement(page, '[data-testid="review-confirm-rollback"]');
+      await rollback.sent();
+      await openTool("Terminal");
+      await rollback.release();
+      await select(reviewB.title);
+      await select(reviewA.title);
+      await openTool("Review");
+      await until(() => visible(notice), "The unseen rollback result is shown when task A's Review is opened");
+    });
   } finally {
     await browser?.stop();
     client?.close();

@@ -4,7 +4,7 @@ import { ipc } from "@/core/transport";
 import { extractErrorMessage } from "@/ui/utils";
 import type { ReviewAnnotation, ReviewDiffScope } from "@/features/review/types";
 
-interface ReviewFeedback {
+export interface ReviewFeedback {
   owner: string;
   notice: string | null;
   error: string | null;
@@ -26,8 +26,8 @@ interface ReviewState {
 
   setScope: (scope: ReviewDiffScope) => void;
   setSelectedCheckpointId: (checkpointId: string | null) => void;
-  /** Drops the revert or rollback result kept for `owner`; called when that task is left after being shown. */
-  clearFeedback: (owner: string) => void;
+  /** Drops this revert or rollback result if it is still the kept one; called once the user has seen it. */
+  clearFeedback: (seen: ReviewFeedback) => void;
   refresh: (
     conversationId: string,
     overrideScope?: ReviewDiffScope,
@@ -82,7 +82,7 @@ export const useReviewStore = create<ReviewState>((set, get) => {
 
     setScope: (scope) => set({ scope }),
     setSelectedCheckpointId: (selectedCheckpointId) => set({ selectedCheckpointId }),
-    clearFeedback: (owner) => set((state) => (state.feedback?.owner === owner ? { feedback: null } : {})),
+    clearFeedback: (seen) => set((state) => (state.feedback === seen ? { feedback: null } : {})),
 
     async refresh(conversationId, overrideScope, overrideCheckpointId) {
       if (!conversationId.trim()) {
