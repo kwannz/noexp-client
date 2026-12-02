@@ -1288,8 +1288,8 @@ ADR-018 F。依赖 CTX-SUM-01。按 pi `AgentSession.compact`、`compaction_star
 - `bench/lib/tools.mjs` 新增 `compactAbove(g, 阈值)`：取 `get_config`，在 `compaction.modelOverrides` 里给基准模型写一个以 token 计的预留（窗口减阈值），经 `save_config` 保存并读回核对；这正是设置页“按模型预留”那一项（pi `modelOverrides`），何时压缩仍由产品自己的 `kernel::should_compact` 决定。另有 `compactionEvents`（某对话的 `compaction:start` / `compaction:end`）和 `waitCompactionEnd`（等某对话下一次压缩结束，避免回复后的后台压缩与下一次发送赛跑）。
 - G 组与 F 组把阈值设为 80,000：两段 54k 填充越过它，一段或两段 25k 不越过。G3 回复后等后台压缩结束再发 G4；F4f2 回复后同样等待，F5 才看得到自动整理出的记忆。
 - 改正 `compaction.mjs` 头注释：模型 gpt-6.1-terra、公布窗口 1,050,000、默认阈值 892,500、本组经按模型预留改为 80,000。
-- 新增 G4“工具循环内压缩”（计分）：两段 25k 历史后，运行的第一个回复带 30k 正文和一次 `workspace_read_file`；加上工具结果后越过阈值。要求：同一运行的两次请求之间有摘要请求，第二次请求带摘要（`COMPACTED CONTEXT SUMMARY`）、不带最早那段历史、带本运行的工具调用结果；运行内有 `compaction:start`（threshold）与 `compaction:end`（compacted）；运行正常完成；正好一个压缩段。
-- 新增 G5“超窗重试”（计分）：两段 25k 历史后，网关对第一次请求回 HTTP 400 `context_length_exceeded`。要求：正好一条非终态 `CTX-019`；一次摘要；只重试一次且重试的输入更小、带摘要、不带最早历史；运行内 `compaction:start`（overflow）与 `compaction:end`（compacted，`willRetry`）；运行完成；正好一个压缩段。
+- 新增 G4“工具循环内压缩”（计分）：两段 25k 历史后，运行的第一个回复带 30k 正文和一次 `workspace_read_file`；加上工具结果后越过阈值。要求：同一运行的两次请求之间有摘要请求（至少一次；拆分回合时含前缀摘要，实测两次），第二次请求带摘要（`COMPACTED CONTEXT SUMMARY`）、不带最早那段历史、带本运行的工具调用结果；运行内有 `compaction:start`（threshold）与 `compaction:end`（compacted）；运行正常完成；正好一个压缩段。
+- 新增 G5“超窗重试”（计分）：两段 25k 历史后，网关对第一次请求回 HTTP 400 `context_length_exceeded`。要求：正好一条非终态 `CTX-019`；一次压缩（正好一个压缩段；400 与重试之间至少一次摘要请求，pi 拆分回合时另有一次前缀摘要，所以实测是两次）；只重试一次且重试的输入更小、带摘要、不带最早历史；运行内 `compaction:start`（overflow）与 `compaction:end`（compacted，`willRetry`）；运行完成；正好一个压缩段。
 - 两项都把网关看到的请求序列（标签、是否摘要、状态、估算输入）写进原始结果，便于对照。
 
 **先红后绿。** 改动前 `node bench/run.mjs --only=G,F`：G1、G3、F5 跳过（“no compaction happened (utilisation 10.57% before the send)”）。改动后：F1–F5、G1–G5 全部通过（必过 5/0/0，计分 5/0/0）；G1 的下一次请求带回第 1 回合的口令，G3 恢复后使用率 5.43% → 10.29%，F5 自动整理 1 → 0、明确写入的保留。为确认 G4/G5 不是空转，临时把 `compactAbove` 写成 `enabled: false` 再跑：G1、G3 跳过，G4 失败（两次请求之间 0 次摘要，第二次输入 83,213），G5 失败（只有一次请求、终态失败、无 `CTX-019`）；随即还原。

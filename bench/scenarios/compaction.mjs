@@ -141,7 +141,7 @@ async function inLoopCompaction(ctx, g, out) {
     && t.upstream.length === 2 && between.length >= 1 && r.summaryInNextRequest && r.oldestHistoryInNextRequest === false && toolOutputKept
     && inRun.some((e) => e.event === "compaction:start" && e.reason === "threshold") && inRun.some((e) => e.event === "compaction:end" && e.outcome === "compacted")
     && segs.length === 1;
-  ctx.card.check("G4", name, "scored", "one summary between the run's two requests; the next request carries the summary and the run's tool call and result, not the oldest turn; run completes", ok,
+  ctx.card.check("G4", name, "scored", "one compaction (one segment), with summary requests between the run's two requests; the next request carries the summary and the run's tool call and result, not the oldest turn; run completes", ok,
     `requests ${r.taggedRequests} (summaries between: ${r.summaryRequestsBetween}); input ${r.firstRequestInputTokens} -> ${r.nextRequestInputTokens} est. tokens; summary sent ${r.summaryInNextRequest}; oldest turn sent ${r.oldestHistoryInNextRequest}; tool result kept ${toolOutputKept}; ${r.terminal}`,
     `Threshold ${COMPACT_ABOVE} tokens via the per-model reserve. Segments before the run: ${r.segmentsBeforeTheRun}, after: ${r.segments}. Compaction events in the run: ${JSON.stringify(inRun)}.${r.terminalError ? ` Terminal error: ${r.terminalError}.` : ""}`);
 }
@@ -187,7 +187,7 @@ async function overflowRetry(ctx, g, out) {
     && r.retryInputTokens < r.firstInputTokens && notices.filter((c) => c === "CTX-019").length === 1
     && inRun.some((e) => e.event === "compaction:start" && e.reason === "overflow") && inRun.some((e) => e.event === "compaction:end" && e.outcome === "compacted" && e.willRetry === true)
     && segs.length === 1;
-  ctx.card.check("G5", name, "scored", "one CTX-019 notice, one summary, exactly one retry on the smaller context; run completes", ok,
+  ctx.card.check("G5", name, "scored", "one CTX-019 notice, one compaction (one segment), exactly one retry on the smaller context; run completes", ok,
     `requests ${r.taggedRequests} (first HTTP ${r.firstStatus}, summaries between: ${r.summaryRequestsBetween}); input ${r.firstInputTokens} -> ${r.retryInputTokens} est. tokens; summary sent ${r.summaryInRetry}; oldest turn sent ${r.oldestHistoryInRetry}; notices ${JSON.stringify(notices)}; ${r.terminal}`,
     `Compaction events in the run: ${JSON.stringify(inRun)}. Segments: ${r.segments}.${r.terminalErrors.length ? ` Terminal errors: ${r.terminalErrors.join("; ")}.` : ""}`);
 }
