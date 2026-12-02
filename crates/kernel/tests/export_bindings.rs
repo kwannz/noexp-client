@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use kernel::{
+use kernel::{GroupRoundStarted, 
     AgentRoleInfo, AppErrorPayload, AskDecision, AskKind, AskRequest, AskResolvedPayload,
     Attachment, BackgroundTaskInfo, BackgroundTaskKind, BackgroundTaskStatus, BrowserAction,
     BrowserControlState, BrowserExecRequest, BrowserExecResult, BrowserHandOffInfo,
@@ -38,6 +38,7 @@ fn export_all_to_dir(dir: &Path) {
     Attachment::export_all_to(dir).expect("export Attachment");
     TokenUsage::export_all_to(dir).expect("export TokenUsage");
     MessageNode::export_all_to(dir).expect("export MessageNode");
+    GroupRoundStarted::export_all_to(dir).expect("export GroupRoundStarted");
     Conversation::export_all_to(dir).expect("export Conversation");
     ModelSpec::export_all_to(dir).expect("export ModelSpec");
     Skill::export_all_to(dir).expect("export Skill");

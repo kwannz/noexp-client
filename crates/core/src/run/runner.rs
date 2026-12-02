@@ -81,6 +81,7 @@ pub struct PreparedRun {
     pub(crate) enqueued_at: Instant,
     pub(crate) directory_wait: std::time::Duration,
     pub(crate) pending_user_inputs: Vec<String>,
+    pub(crate) bot_turn: Option<crate::run::group_turn::BotTurn>,
 }
 
 impl PreparedRun {
@@ -496,17 +497,26 @@ impl RunEngine {
             sink.as_ref(),
         )
         .await;
-        let mounted_palace_ids =
-            load_mounted_palace_context(self.store.as_ref(), &prepared.conversation_id);
-        let preceding = history_before_reply(self.store.as_ref(), &active_path, &prepared.assistant_message_id)?;
+        let mounted_palace_ids = match &prepared.bot_turn {
+            Some(turn) => turn.palaces(load_mounted_palace_context(self.store.as_ref(), &prepared.conversation_id)),
+            None => load_mounted_palace_context(self.store.as_ref(), &prepared.conversation_id),
+        };
+        let preceding = crate::run::group_turn::cut_history(
+            history_before_reply(self.store.as_ref(), &active_path, &prepared.assistant_message_id)?,
+            prepared.bot_turn.as_ref(),
+        );
         let history = RunHistory::for_active_path(
             self.store.as_ref(), conversation.context_end_message_id.as_deref(), &preceding,
         )?;
+        let speaker_view = crate::run::group_turn::speaker_view(self.store.as_ref(), &prepared, history.current)?;
+        // Recall, compaction and distillation read the true history; only the prompt sees the
+        // speaker view, so a quoted member reply never counts as the user's words.
         let history_nodes = history.current;
+        let prompt_nodes = speaker_view.as_deref().unwrap_or(history.current);
         let catalog_started = Instant::now();
         let mut catalog_cancel = prepared.cancel_rx.clone();
         let model_spec = tokio::select! {
-            result = self.model_client.model_spec(&config, false) => result?,
+            result = self.model_client.model_spec(&config, &prepared.model_id, false) => result?,
             Ok(_) = catalog_cancel.wait_for(|cancel| *cancel) => {
                 return self.finalize_cancelled(&prepared, "", "", None, None, &trace, tracked_sink.as_ref());
             }
@@ -539,10 +549,13 @@ impl RunEngine {
             self, &conversation, &prepared, Arc::clone(&sink),
         ).await?;
         let t_compile_base = Instant::now();
-        let base_system = crate::run::workspace_hooks::build_base_system_prompt_for_run(
+        let mut base_system = crate::run::workspace_hooks::build_base_system_prompt_for_run(
             self, &config, preset.as_ref(), &conversation, prepared.enable_thinking,
             prepared.enable_browser, &runtime_info, active_plan.as_ref(), &preloaded_skills,
         );
+        if let Some(turn) = &prepared.bot_turn {
+            base_system.system_prompt.push_str(&turn.instructions(self.store.as_ref())?);
+        }
         timings.prompt_compile_ms += PreRequestTimings::elapsed_ms(t_compile_base);
 
         let side_reference = compile_side_reference(history.reference);
@@ -616,7 +629,7 @@ impl RunEngine {
         let t_compile = Instant::now();
         let project_context_block = gathered.project_context_block;
         let compiled = compile_prompt_with_base_system(
-            &base_system, conversation.rolling_summary.as_deref(), side_reference, history_nodes,
+            &base_system, conversation.rolling_summary.as_deref(), side_reference, prompt_nodes,
             &gathered.segments, &recalled_memories, project_context_block.as_deref(),
             stored_outputs_count, context_window, calibration_factor, window_is_estimated,
         );
@@ -637,12 +650,15 @@ impl RunEngine {
 
         let max_retries = config.max_self_heal_retries.min(MAX_SELF_HEAL_RETRIES);
         let has_offloaded_refs = stored_outputs_count > 0;
-        let allow_delegate = prepared.is_root_run() && self.delegate_executor.is_some();
+        let allow_delegate = prepared.is_root_run() && prepared.bot_turn.is_none() && self.delegate_executor.is_some();
         let (plugin_snapshot, plugin_guard_policy) = self.plugin_snapshot_cache.load_run_context(self.store.as_ref())?;
         let mut tools = build_response_tools(
             tool_flags, allow_delegate, &conversation, active_plan.as_ref(), self.store.as_ref(), self.computer.as_deref(),
             self.plugin_host.is_some(), plugin_snapshot.as_ref(),
         ).await;
+        if let Some(turn) = &prepared.bot_turn {
+            turn.filter_tools(&mut tools);
+        }
 
         let mut input = response_input(&compiled);
         timings.pre_request_total_ms = PreRequestTimings::elapsed_ms(t_pre_start);
@@ -662,15 +678,18 @@ impl RunEngine {
         let _ledger_guard = register_run_ledger(&self.run_ledgers, &prepared.run_id, &grounding_ledger);
         let mut strict_grounding_retried = false;
 
-        maybe_create_turn_checkpoint(
-            self,
-            &conversation,
-            &active_path,
-            &prepared,
-            has_bound_workspace,
-            &trace,
-        )
-        .await;
+        // Read-only members never write, and parallel members would race to checkpoint one workspace.
+        if !prepared.bot_turn.as_ref().is_some_and(|turn| turn.read_only) {
+            maybe_create_turn_checkpoint(
+                self,
+                &conversation,
+                &active_path,
+                &prepared,
+                has_bound_workspace,
+                &trace,
+            )
+            .await;
+        }
 
         loop {
             turn = turn.saturating_add(1);
@@ -916,6 +935,9 @@ impl RunEngine {
                     plugin_snapshot.as_ref(),
                 )
                 .await;
+                if let Some(turn) = &prepared.bot_turn {
+                    turn.filter_tools(&mut tools);
+                }
             }
 
 

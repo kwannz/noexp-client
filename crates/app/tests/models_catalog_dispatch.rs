@@ -64,11 +64,11 @@ async fn spawn_dynamic_models_gateway(
 }
 
 #[test]
-fn model_directory_exposes_only_available_terra_and_its_current_metadata() {
+fn model_directory_lists_every_reported_model_with_terra_first_and_current_metadata() {
     tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime").block_on(async {
     let dir = tempfile::tempdir().expect("isolated application");
     let script = Arc::new(Mutex::new(ModelsScript::OkJson(
-        r#"{"data":[{"id":"foreign-model"},{"id":"gpt-6.1-terra","context_window":64000}]}"#.into(),
+        r#"{"data":[{"id":"gpt-6-luna","context_window":32000,"output_price_per_1k":0},{"id":"gpt-6.1-terra","context_window":64000},{"id":"gpt-6.2-astra"}]}"#.into(),
     )));
     let (port, shutdown, server) = spawn_dynamic_models_gateway(Arc::clone(&script)).await;
     let ctx = app::AppContext::open_with_secret_mode(dir.path().join("unconfigured.db"), app::SecretBackendMode::File).expect("unconfigured application");
@@ -84,8 +84,12 @@ fn model_directory_exposes_only_available_terra_and_its_current_metadata() {
     for command in [Command::ListModels, Command::SyncGatewayModels] {
         let models: Vec<ModelSpec> = serde_json::from_value(ctx.dispatch(command, sink.clone())
             .await.expect("actual directory response")).expect("models");
-        assert_eq!(models.len(), 1);
-        assert_eq!(models[0].id, DEFAULT_MODEL_ID);
+        let ids: Vec<&str> = models.iter().map(|model| model.id.as_str()).collect();
+        assert_eq!(ids, [DEFAULT_MODEL_ID, "gpt-6-luna", "gpt-6.2-astra"]);
+        assert_eq!(models[1].context_window, Some(32000));
+        assert_eq!(models[1].output_price_per_1k, Some(0.0));
+        assert_eq!(models[2].context_window, None);
+        assert!(models[2].is_estimated);
         assert_eq!(models[0].context_window, Some(64000));
         assert!(!models[0].is_estimated);
         assert_eq!(models[0].input_price_per_1k, None);
@@ -110,7 +114,8 @@ fn model_directory_exposes_only_available_terra_and_its_current_metadata() {
     assert_eq!(unknown[0].input_price_per_1k, None);
 
     for response in [
-        ModelsScript::OkJson(r#"{"data":[{"id":"foreign-model"}]}"#.into()),
+        ModelsScript::OkJson(r#"{"data":[{"id":"gpt-6-luna"}]}"#.into()),
+        ModelsScript::OkJson(r#"{"data":[{"id":"gpt-6.1-terra"},{"id":"gpt-6-luna","input_price_per_1k":-1}]}"#.into()),
         ModelsScript::Status(500, "gateway unavailable".into()),
     ] {
         *script.lock().expect("script") = response;

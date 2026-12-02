@@ -46,7 +46,7 @@
 - **crate 之间只依赖 `kernel`；前端 `features/` 之间零引用。**
 - **界面文案走 i18n**，三种语言同时加，用词查术语表，不出现内部词。
 - **一棵工作树同一时间只有一个写入方。**
-- **8-crate 依赖与进程边界：** 进程派生仅限 `crates/drivers`（规则 2）；`crates/core` 严格单向分层（规则 3）；`crates/kernel/src/*.rs` 不超过 1,500 行且 `ts-rs` 绑定零 `bigint`。
+- **8-crate 依赖与进程边界：** 进程派生仅限 `crates/drivers`（规则 2）；`crates/core` 严格单向分层（规则 3）；`crates/kernel/src/*.rs` 合计不超过 2,500 行（维护者 2026-12-02 决定，原 1,500）且 `ts-rs` 绑定零 `bigint`。
 - **密钥与凭据零入库：** 严禁将任何真实 API Key（如 `ai.noexp.net`）、SSH 密码或私密凭据写入源码、提交进 git，或明文打印到日志与看板；真机联调仅在运行时从本地环境/配置文件读取并全程脱敏。
 - **Git Tag 与版本控制：** **禁止 Agent 自行执行 `git tag`，版本 tag 仅由用户控制**；未经用户明确要求不得 `git push`；当前项目版本锁定 `0.1.0`，全部功能演进与修复统一完整记录在 `docs/CHANGELOG.md` 与 `README.md`。
 

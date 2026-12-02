@@ -10,6 +10,7 @@ const outDir = path.resolve(".test-cache/terra-model-catalog");
 const ui = await bundleHarness(outDir, "terra-model-catalog", [
   'export { ModelCommandPalette } from "@/features/models/ModelCommandPalette";',
   'export { I18nProvider } from "@/core/i18n";',
+  'export { defaultCatalogModel } from "@/core/models";',
 ]);
 test.after(() => rm(outDir, { recursive: true, force: true }));
 
@@ -47,4 +48,12 @@ test("Terra catalog identifies the model before verification and reports loading
   const refresh = failed.match(/<button[^>]*>Sync Models<\/button>/)?.[0];
   assert.ok(refresh);
   assert.doesNotMatch(refresh, /\sdisabled=""/);
+});
+
+test("the default model is picked by ID from a directory that lists several models", () => {
+  const spec = (id) => ({ id, name: id, provider: "", tags: [], contextWindow: null, inputPricePer1k: null,
+    outputPricePer1k: null, billingMultiplier: null, isEstimated: true, supportedEfforts: [] });
+  assert.equal(ui.defaultCatalogModel([spec("gpt-6-luna"), spec("gpt-6.1-terra")])?.id, "gpt-6.1-terra");
+  assert.equal(ui.defaultCatalogModel([spec("gpt-6-luna")]), null);
+  assert.equal(ui.defaultCatalogModel([]), null);
 });

@@ -7,6 +7,7 @@ use tokio::sync::watch;
 use crate::error::{AppError, AppResult};
 use crate::events::{ModelStreamRequest, SshRawOutput, StreamAttemptError, StreamAttemptOutput};
 use crate::trace::RunTraceEvent;
+use crate::group::GroupBot;
 use crate::types::{
     Attachment, BrowserAction, BrowserControlState, BrowserExecResult, BrowserHandOffInfo, BrowserProfileInfo, BrowserSpaceState, BrowserSpaceStatus, CapabilityKind, CompactionSegment,
     Conversation, ConversationCapability, ConversationPalaceMount, ConversationTreeView, CustomRoleConfig, FeedbackReport, FeedbackStatus, GitCheckpoint, GlobalConfig, GuardRuleException,
@@ -72,6 +73,9 @@ pub trait Store: Send + Sync {
     fn get_tree_view(&self, conversation_id: &str) -> AppResult<ConversationTreeView>;
     fn get_active_path(&self, conversation_id: &str) -> AppResult<Vec<MessageNode>>;
     #[allow(clippy::too_many_arguments)]
+    fn list_group_bots(&self, conversation_id: &str) -> AppResult<Vec<GroupBot>>;
+    fn save_group_bots(&self, conversation_id: &str, bots: &[GroupBot]) -> AppResult<()>;
+    fn add_bot_reply(&self, conversation_id: &str, parent_id: &str, bot: &GroupBot, content: String) -> AppResult<MessageNode>;
     fn add_message_branch(&self, conversation_id: &str, parent_id: Option<String>, role: MessageRole, model: Option<String>, content: String, reasoning: Option<String>, attachments: Vec<Attachment>, token_usage: Option<TokenUsage>) -> AppResult<MessageNode>;
     fn switch_branch(&self, conversation_id: &str, parent_id: &str, child_id: &str) -> AppResult<ConversationTreeView>;
     /// Reads in-memory output inside the fork transaction. The callback must not access storage.
@@ -209,9 +213,9 @@ pub trait Store: Send + Sync {
 #[async_trait]
 pub trait ModelClient: Send + Sync {
     async fn stream_turn(&self, req: ModelStreamRequest<'_>, cancel_rx: &mut watch::Receiver<bool>, on_parsed: &(dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync)) -> Result<StreamAttemptOutput, StreamAttemptError>;
-    async fn model_spec(&self, config: &GlobalConfig, refresh: bool) -> AppResult<ModelSpec>;
+    async fn model_spec(&self, config: &GlobalConfig, model: &str, refresh: bool) -> AppResult<ModelSpec>;
     async fn sync_gateway_models(&self, config: &GlobalConfig) -> AppResult<Vec<ModelSpec>> {
-        Ok(vec![self.model_spec(config, true).await?])
+        Ok(vec![self.model_spec(config, crate::DEFAULT_MODEL_ID, true).await?])
     }
 }
 

@@ -127,6 +127,7 @@ impl RunEngine {
                 directory_wait: std::mem::take(&mut prepared.directory_wait),
                 on_notice: Some(&on_notice),
                 config,
+                model: &prepared.model_id,
                 instructions,
                 input: input.into(),
                 tools,

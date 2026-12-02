@@ -22,6 +22,7 @@ import { extractLatestPreviewableArtifact } from "@/core/markdown";
 import { createAttemptRollbackTracker } from "@/app/attemptRollback";
 import { refreshOpenChatTree } from "@/app/refreshChatTree";
 import { useChatStore } from "@/features/chat/store";
+import { useGroupStore } from "@/features/chat/groupStore";
 import { createRunStreamCoordinator, type RunStreamCoordinatorOptions } from "@/app/runStreamBuffer";
 
 const PREVIEW_AUTO_OPEN_MIN_WIDTH = 1024;
@@ -113,9 +114,17 @@ export function useRunEvents({
 
     let coordinatorRef: ReturnType<typeof createRunStreamCoordinator> | null = null;
 
+    // Runs started by the backend (group members, queued messages) announce their reply
+    // node only through events; load it once so the streamed text has a place to land.
+    const hydratedMessages = new Set<string>();
     const handlePhaseEvent = (ev: RunPhasePayload) => {
       const applied = coordinatorRef?.handlePhase(ev);
       if (!applied?.applied) return;
+      const openTree = useChatStore.getState().trees[ev.conversationId];
+      if (openTree && ev.messageId && !openTree.nodes[ev.messageId] && !hydratedMessages.has(ev.messageId)) {
+        hydratedMessages.add(ev.messageId);
+        resyncTreeForConversation(ev.conversationId, "run started outside this view");
+      }
 
       if (
         ev.phase === "cancelled" &&
@@ -291,6 +300,10 @@ export function useRunEvents({
         ipc.listen("run:usage", handleUsageEvent),
         ipc.listen("run:done", handleDoneEvent),
         ipc.listen("run:error", handleErrorEvent),
+      ipc.listen("group:round", (round) => {
+        useGroupStore.getState().finishRound(round);
+        resyncTreeForConversation(round.conversationId, "group round finished");
+      }),
 
         ipc.listen("ask:required", (req) => {
           setPendingApprovals((prev) => {

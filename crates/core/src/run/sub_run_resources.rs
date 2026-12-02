@@ -449,6 +449,7 @@ impl EventSink for SubRunForwardingSink {
             | RunEvent::TerminalStreamChunk(_)
             | RunEvent::UsageUpdate(_)
             | RunEvent::ConversationWorkspaceCreated(_)
+            | RunEvent::GroupRound(_)
             | RunEvent::ConversationTitleUpdated(_) => {}
         }
     }

@@ -4,7 +4,7 @@ import {
   Paperclip, RotateCcw, Sparkles, Square, Upload, Wand2, X, Zap,
 } from "lucide-react";
 import type {
-  Attachment, BrowserSpaceState, RunPhase, PermissionMode, ReasoningEffort, Skill,
+  Attachment, BrowserSpaceState, GroupBot, RunPhase, PermissionMode, ReasoningEffort, Skill,
 } from "@/core/bindings";
 import {
   formatAtomicRoleToken, M6_ROLE_CARDS, removeAtomicRoleTokenBeforeCursor,
@@ -62,6 +62,8 @@ interface ComposerProps {
   usageSlot?: React.ReactNode;
   onCancel: () => void;
   dismissPopovers?: boolean;
+  /** GC-01 group members offered first in the @ menu. */
+  groupBots?: GroupBot[];
 }
 
 interface SpeechRecognitionLike {
@@ -117,6 +119,7 @@ export function Composer({
   queueSlot,
   usageSlot,
   onCancel,
+  groupBots = [],
   dismissPopovers = false,
 }: ComposerProps) {
   const { t } = useI18n();
@@ -197,6 +200,15 @@ export function Composer({
     if (mentionQuery === null) return [];
     const q = mentionQuery.toLowerCase();
     const list: MentionItem[] = [
+      ...groupBots.map((bot) => ({
+        id: `member:${bot.id}`,
+        group: "members" as const,
+        kind: "member" as const,
+        label: bot.name,
+        subtitle: bot.modelId,
+        badge: t("composer.mentionGroup.members"),
+        roleToken: `@${bot.name}`,
+      })),
       ...M6_ROLE_CARDS.map((card) => {
         const name = t(card.nameKey);
         return {
@@ -245,7 +257,7 @@ export function Composer({
         .toLowerCase()
         .includes(q),
     );
-  }, [mentionQuery, presets, spaces, enableBrowser, t]);
+  }, [mentionQuery, groupBots, presets, spaces, enableBrowser, t]);
 
   useEffect(() => {
     if (mentionIndex >= mentionItems.length) {
@@ -272,7 +284,7 @@ export function Composer({
     const after = value.slice(pos);
     const strippedBefore = before.replace(/(^|\s)@[^\s@]*$/, "$1");
 
-    if (item.kind === "role" && item.roleToken) {
+    if ((item.kind === "role" || item.kind === "member") && item.roleToken) {
       const inserted = `${strippedBefore}${item.roleToken} `;
       onChange(`${inserted}${after}`);
       setMentionQuery(null);

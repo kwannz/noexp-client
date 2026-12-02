@@ -34,7 +34,7 @@ pub(crate) async fn discover(
     client: &reqwest::Client,
     origin: &str,
     config: &GlobalConfig,
-) -> AppResult<ModelSpec> {
+) -> AppResult<Vec<ModelSpec>> {
     let mut request = client
         .get(format!("{origin}/models"))
         .header("Accept", "application/json");
@@ -63,10 +63,18 @@ pub(crate) async fn discover(
         .json()
         .await
         .map_err(|_| AppError::Gateway("Invalid model directory response".into()))?;
-    let row = directory
-        .data
+    let mut models = Vec::with_capacity(directory.data.len());
+    for row in &directory.data {
+        let id = row
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|id| !id.trim().is_empty())
+            .ok_or_else(|| AppError::Gateway("Model directory row has no model ID".into()))?;
+        models.push(spec(id, row)?);
+    }
+    let default = models
         .iter()
-        .find(|row| row.get("id").and_then(Value::as_str) == Some(DEFAULT_MODEL_ID))
+        .position(|model| model.id == DEFAULT_MODEL_ID)
         .ok_or_else(|| {
             AppError::coded(
                 "NET-011",
@@ -74,8 +82,16 @@ pub(crate) async fn discover(
                 "gpt-6.1-terra was absent from the NOEXP model directory",
             )
         })?;
+    let terra = models.remove(default);
+    models.insert(0, terra);
+    Ok(models)
+}
+
+/// One directory row. Only the default model's reasoning levels are verified (GW-01);
+/// other rows report none until the directory states them.
+fn spec(id: &str, row: &Value) -> AppResult<ModelSpec> {
     let meta = Metadata::deserialize(row)
-        .map_err(|_| AppError::Gateway("Invalid metadata for gpt-6.1-terra".into()))?;
+        .map_err(|_| AppError::Gateway(format!("Invalid metadata for {id}")))?;
     for value in [
         meta.billing_multiplier,
         meta.input_price_per_1k,
@@ -85,16 +101,18 @@ pub(crate) async fn discover(
     .flatten()
     {
         if !value.is_finite() || value < 0.0 {
-            return Err(AppError::Gateway(
-                "Invalid price metadata for gpt-6.1-terra".into(),
+            return Err(AppError::coded(
+                "NET-011",
+                ErrorClass::Transient,
+                format!("Invalid price metadata for {id}"),
             ));
         }
     }
     Ok(ModelSpec {
-        id: DEFAULT_MODEL_ID.into(),
+        id: id.into(),
         name: match meta.display_name {
             Some(name) if !name.trim().is_empty() => name,
-            Some(_) | None => DEFAULT_MODEL_ID.into(),
+            Some(_) | None => id.into(),
         },
         provider: match meta.owned_by {
             Some(owner) => owner,
@@ -106,6 +124,10 @@ pub(crate) async fn discover(
         input_price_per_1k: meta.input_price_per_1k,
         output_price_per_1k: meta.output_price_per_1k,
         is_estimated: matches!(meta.context_window, None | Some(0)),
-        supported_efforts: ReasoningEffort::ALL.to_vec(),
+        supported_efforts: if id == DEFAULT_MODEL_ID {
+            ReasoningEffort::ALL.to_vec()
+        } else {
+            Vec::new()
+        },
     })
 }

@@ -4,6 +4,7 @@ use ts_rs::TS;
 use crate::computer::{ComputerActionRequest, ComputerScreenshotRequest, ComputerSnapshotRequest};
 use crate::error::{AppError, AppResult, ErrorClass};
 use crate::trace::ClientLogEntry;
+use crate::group::{GroupBot, GroupMessageRequest, GroupRoundPayload};
 use crate::types::{
     AskDecision, AskRequest, Attachment, BackgroundTaskInfo, BrowserExecRequest, BrowserSpaceState,
     CapabilityKind, CustomRoleConfig, FeedbackStatus, GlobalConfig, GuardRuleException,
@@ -29,6 +30,7 @@ pub const EVENT_BACKGROUND_TASK_UPDATED: &str = "background:task_updated";
 pub const EVENT_TERMINAL_STREAM_CHUNK: &str = "terminal:stream_chunk";
 pub const EVENT_QUEUE_UPDATED: &str = "queue:updated";
 pub const EVENT_RUN_USAGE: &str = "run:usage";
+pub const EVENT_GROUP_ROUND: &str = "group:round";
 pub const EVENT_CONVERSATION_WORKSPACE_CREATED: &str = "conversation:workspace_created";
 pub const EVENT_CONVERSATION_TITLE_UPDATED: &str = "conversation:title_updated";
 
@@ -106,6 +108,7 @@ pub enum RunEvent {
     #[serde(rename = "run:usage")] UsageUpdate(RunUsagePayload),
     #[serde(rename = "conversation:title_updated")] ConversationTitleUpdated(ConversationTitleUpdatedPayload),
     #[serde(rename = "conversation:workspace_created")] ConversationWorkspaceCreated(ConversationWorkspaceCreatedPayload),
+    #[serde(rename = "group:round")] GroupRound(GroupRoundPayload),
 }
 
 impl RunEvent {
@@ -119,7 +122,7 @@ impl RunEvent {
             Self::MemoryRemembered(_) => EVENT_MEMORY_REMEMBERED,
             Self::BackgroundTaskUpdated(_) => EVENT_BACKGROUND_TASK_UPDATED,
             Self::TerminalStreamChunk(_) => EVENT_TERMINAL_STREAM_CHUNK, Self::QueueUpdated(_) => EVENT_QUEUE_UPDATED, Self::UsageUpdate(_) => EVENT_RUN_USAGE, Self::ConversationTitleUpdated(_) => EVENT_CONVERSATION_TITLE_UPDATED,
-            Self::ConversationWorkspaceCreated(_) => EVENT_CONVERSATION_WORKSPACE_CREATED,
+            Self::ConversationWorkspaceCreated(_) => EVENT_CONVERSATION_WORKSPACE_CREATED, Self::GroupRound(_) => EVENT_GROUP_ROUND,
         }
     }
     pub fn payload_json(&self) -> AppResult<Value> {
@@ -130,7 +133,7 @@ impl RunEvent {
             Self::AskResolved(p) => serde_json::to_value(p)?, Self::BrowserSpaceUpdated(p) => serde_json::to_value(p)?,
             Self::SshStatusUpdated(p) => serde_json::to_value(p)?, Self::MemoryRemembered(p) => serde_json::to_value(p)?,
             Self::BackgroundTaskUpdated(p) => serde_json::to_value(p)?, Self::TerminalStreamChunk(p) => serde_json::to_value(p)?, Self::QueueUpdated(p) => serde_json::to_value(p)?, Self::UsageUpdate(p) => serde_json::to_value(p)?, Self::ConversationTitleUpdated(p) => serde_json::to_value(p)?,
-            Self::ConversationWorkspaceCreated(p) => serde_json::to_value(p)?,
+            Self::ConversationWorkspaceCreated(p) => serde_json::to_value(p)?, Self::GroupRound(p) => serde_json::to_value(p)?,
         })
     }
     pub fn run_id(&self) -> Option<&str> {
@@ -139,7 +142,7 @@ impl RunEvent {
             Self::AttemptReset(p) => Some(p.run_id.as_str()), Self::Done(p) => Some(p.run_id.as_str()), Self::Error(p) => Some(p.run_id.as_str()), Self::UsageUpdate(p) => Some(p.run_id.as_str()),
             Self::AskRequired(_) | Self::AskResolved(_) | Self::BrowserSpaceUpdated(_) | Self::SshStatusUpdated(_)
             | Self::MemoryRemembered(_) | Self::BackgroundTaskUpdated(_) | Self::TerminalStreamChunk(_) | Self::QueueUpdated(_) | Self::ConversationTitleUpdated(_)
-            | Self::ConversationWorkspaceCreated(_) => None,
+            | Self::ConversationWorkspaceCreated(_) | Self::GroupRound(_) => None,
         }
     }
     pub fn seq(&self) -> Option<u64> {
@@ -148,7 +151,7 @@ impl RunEvent {
             Self::AttemptReset(p) => p.seq, Self::Done(p) => p.seq, Self::Error(p) => p.seq, Self::UsageUpdate(p) => p.seq,
             Self::AskRequired(_) | Self::AskResolved(_) | Self::BrowserSpaceUpdated(_) | Self::SshStatusUpdated(_)
             | Self::MemoryRemembered(_) | Self::BackgroundTaskUpdated(_) | Self::TerminalStreamChunk(_) | Self::QueueUpdated(_) | Self::ConversationTitleUpdated(_)
-            | Self::ConversationWorkspaceCreated(_) => None,
+            | Self::ConversationWorkspaceCreated(_) | Self::GroupRound(_) => None,
         }
     }
 }
@@ -189,6 +192,7 @@ pub struct StreamAttemptOutput {
 pub struct ModelStreamRequest<'a> {
     pub directory_wait: std::time::Duration,
     pub config: &'a GlobalConfig,
+    pub model: &'a str,
     pub instructions: &'a str,
     pub input: std::borrow::Cow<'a, [Value]>,
     pub tools: &'a [Value],
@@ -202,6 +206,7 @@ impl<'a> ModelStreamRequest<'a> {
         Self {
             directory_wait: std::time::Duration::ZERO,
             config,
+            model: crate::DEFAULT_MODEL_ID,
             instructions,
             input: vec![serde_json::json!({"role":"user","content":[{"type":"input_text","text":prompt}]})].into(),
             tools: &[],
@@ -234,6 +239,9 @@ pub enum Command {
     #[serde(rename_all = "camelCase")] EnhancePrompt { raw_prompt: String, #[serde(alias = "presetId")] skill_id: Option<String>, model_id: Option<String> },
     SendMessage { req: SendMessageRequest }, RetryMessageWithModel { req: RetryMessageRequest },
     #[serde(rename_all = "camelCase")] CancelRun { run_id: String },
+    #[serde(rename_all = "camelCase")] ListGroupBots { conversation_id: String },
+    #[serde(rename_all = "camelCase")] SaveGroupBots { conversation_id: String, bots: Vec<GroupBot> },
+    SendGroupMessage { req: GroupMessageRequest }, #[serde(rename_all = "camelCase")] CancelGroupRound { round_id: String },
     ListBrowserSpaces,
     #[serde(rename_all = "camelCase")] AllocateBrowserSpace { conversation_id: Option<String>, #[serde(default)] #[ts(optional = nullable)] profile_id: Option<String> },
     #[serde(rename_all = "camelCase")] ReleaseBrowserSpace { space_id: String },

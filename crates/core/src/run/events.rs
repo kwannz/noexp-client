@@ -516,6 +516,7 @@ impl EventSink for TerminalTrackingSink {
                 | RunEvent::TerminalStreamChunk(_)
                 | RunEvent::QueueUpdated(_)
                 | RunEvent::ConversationWorkspaceCreated(_)
+                | RunEvent::GroupRound(_)
                 | RunEvent::ConversationTitleUpdated(_) => true,
             };
             (emit_ok, action)

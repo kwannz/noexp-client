@@ -618,6 +618,7 @@ impl AppContext {
                         | RunEvent::MemoryRemembered(_)
                         | RunEvent::TerminalStreamChunk(_)
                         | RunEvent::ConversationWorkspaceCreated(_)
+                        | RunEvent::GroupRound(_)
                         | RunEvent::ConversationTitleUpdated(_) => {}
                     },
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,

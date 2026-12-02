@@ -12,7 +12,8 @@ export async function runModelsCatalog(ctx) {
   const { card, raw } = ctx;
   const out = (raw.M = {});
   const title = "Terra metadata follows the live NOEXP directory";
-  const threshold = "one supported model, live metadata, explicit errors on unavailable catalog";
+  // GC-01 / ADR-011: every listed model is kept with Terra first; Terra must be present.
+  const threshold = "every listed model with Terra first, live metadata, explicit errors on unavailable catalog";
   let gateway, server, client;
   try {
     const dataDir = path.join(ctx.tmpRoot, "data-M");
@@ -28,11 +29,11 @@ export async function runModelsCatalog(ctx) {
     const unconfigured = unconfiguredList.status === 200 && unconfiguredList.json?.length === 0 && unconfiguredSync.status >= 400;
 
     await pointAtGateway(client, gateway.baseUrl);
-    const metadata = (responses, contextWindow, inputPrice) => responses.every(({ status, json }) =>
-      status === 200 && json?.length === 1 && json[0].id === BENCH_MODEL &&
+    const metadata = (responses, contextWindow, inputPrice, others = []) => responses.every(({ status, json }) =>
+      status === 200 && JSON.stringify(json?.map((model) => model.id)) === JSON.stringify([BENCH_MODEL, ...others]) &&
       json[0].contextWindow === contextWindow && json[0].inputPricePer1k === inputPrice);
     directory = { data: [{ id: "unrelated-directory-entry" }, { id: BENCH_MODEL, context_window: 8000, input_price_per_1k: 0.5 }] };
-    const initial = metadata(await query(), 8000, 0.5);
+    const initial = metadata(await query(), 8000, 0.5, ["unrelated-directory-entry"]);
     directory = { data: [{ id: BENCH_MODEL, context_window: 16000 }] };
     const refreshed = metadata(await query(), 16000, null);
 

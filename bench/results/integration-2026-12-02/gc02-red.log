@@ -1,0 +1,21 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.09s
+     Running tests/group_chat.rs (target/debug/build/app/3f14ad00dc9ff983/out/group_chat-3f14ad00dc9ff983)
+
+running 1 test
+test members_keep_their_own_memory_and_use_tools_by_mode ... FAILED
+
+failures:
+
+---- members_keep_their_own_memory_and_use_tools_by_mode stdout ----
+
+thread 'members_keep_their_own_memory_and_use_tools_by_mode' (14388063) panicked at crates/app/tests/group_chat.rs:331:67:
+Astra palace
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    members_keep_their_own_memory_and_use_tools_by_mode
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.03s
+
+error: test failed, to rerun pass `-p app --test group_chat`

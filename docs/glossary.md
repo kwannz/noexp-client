@@ -23,7 +23,7 @@
 | 11 | 插件 | `Plugin` | 插件 | — | 本地 MCP stdio 扩展进程 |
 | 12 | 护栏 | `Guard` | 安全规则 | `guardrail`、`redline` | 执行前与执行后风险判定 |
 | 13 | 问用户 | `Ask` | 需要你确认 | `HITL`、`approval`、`consent` | 统一确认关口 `AskGate` 与确认卡片 |
-| 14 | 模型网关 | `Gateway` | 网关 | `API` | 固定 NOEXP 网关及其唯一模型。目录查询、Responses 两种传输与凭据边界见 [GW-01](execution-manual.md#gw-01) |
+| 14 | 模型网关 | `Gateway` | 网关 | `API` | 固定 NOEXP 网关，默认模型 `gpt-6.1-terra`；群成员可用其目录中的其他模型（[GC-01](execution-manual.md#gc-01)）。目录查询、Responses 两种传输与凭据边界见 [GW-01](execution-manual.md#gw-01) |
 | 15 | 技能 | `Skill` | 技能 | `preset`、`scenario` | 面向任务的 L3 提示模板 |
 | 16 | 已保存输出 | `StoredOutput` | 已保存的完整输出 | `offload`、`ref` | 超长工具输出与证据引用落盘 |
 | 17 | 浏览会话 | `BrowserSpace` | 浏览会话 | — | 对应 `ego lite` 的 `TaskSpace`（界面直称 `ego lite`） |
@@ -47,6 +47,7 @@
 | 35 | 存档点 | `Checkpoint` | 存档点 | `snapshot` | 非破坏性 git 检查点，用于计划批准前、轮次前或合并前保护工作区以支持一键退回 |
 | 36 | 工作流计划 | `WorkflowPlan` | 计划 | `todo_plan` | 规划模式经 `submit_plan` 提交、审批后注入 L3 并由 `update_plan_step` 回填证据的结构化步骤表 |
 | 37 | 侧面聊天 | `Conversation`、`ForkConversation` | 侧面聊天 | — | 从选定消息分出的关联对话，拥有独立输入、运行与历史，可明确回传内容。上下文与目录边界见 [SIDE-01](execution-manual.md#side-01) |
+| 38 | 群成员 | `Bot` | 群成员 | `agent`、`participant` | 群聊对话里绑定一个模型、角色和推理强度的发言者。见 [GC-01](execution-manual.md#gc-01) |
 
 ---
 

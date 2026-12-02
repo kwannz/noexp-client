@@ -14,7 +14,7 @@ import { useI18n } from "@/core/i18n";
 import { ipc } from "@/core/transport";
 import { Badge, Button } from "@/ui/primitives";
 
-const KERNEL_LOC_LIMIT = 1500;
+const KERNEL_LOC_LIMIT = 2500;
 const MAX_FILE_LOC_LIMIT = 1000;
 
 export function computeLocBreakdown(snapshot: CodeMetricsSnapshot): Array<{

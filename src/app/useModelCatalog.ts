@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import type { GlobalConfig, ModelSpec } from "@/core/bindings";
-import type { ModelCatalogStatus } from "@/core/models";
+import { defaultCatalogModel, type ModelCatalogStatus } from "@/core/models";
 import { ipc, isGatewayConfigured } from "@/core/transport";
 import { useI18n } from "@/core/i18n";
 import { extractErrorMessage } from "@/ui/utils";
@@ -40,7 +40,7 @@ export function useModelCatalog(
     setCatalogStatus(isGatewayConfigured(config) ? "idle" : "unconfigured");
   }, []);
   return {
-    models, activeModel: models[0] ?? null, catalogStatus, catalogError,
+    models, activeModel: defaultCatalogModel(models), catalogStatus, catalogError,
     isSyncingModels: catalogStatus === "loading", resetCatalog, handleSyncModels,
   };
 }

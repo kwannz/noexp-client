@@ -13,7 +13,7 @@ import type {
 } from "@/core/bindings";
 import type { ReportContext, ThreePartErrorView } from "@/core/errors";
 import { useLayoutStore } from "@/core/layoutStore";
-import type { ModelCatalogStatus } from "@/core/models";
+import { defaultCatalogModel, type ModelCatalogStatus } from "@/core/models";
 import type { ThemePreference, ThemePreset } from "@/core/theme";
 import type { GatewayTestResult } from "@/core/transport";
 import type { AuthRequiredNotice } from "@/core/transport/httpShell";
@@ -122,7 +122,7 @@ export function AppDrawers(props: AppDrawersProps) {
       <ModelCommandPalette
         open={modelPaletteOpen}
         onClose={() => setModelPaletteOpen(false)}
-        model={props.catalogModels[0] ?? null}
+        model={defaultCatalogModel(props.catalogModels)}
         catalogStatus={props.modelCatalogStatus}
         catalogError={props.modelCatalogError}
         onOpenSettings={props.onOpenSettings}

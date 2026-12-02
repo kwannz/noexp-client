@@ -6,6 +6,7 @@
 pub mod cron;
 pub mod delegate_runner;
 pub mod fanout;
+pub mod group_chat;
 pub mod scheduler;
 
 #[cfg(test)]

@@ -30,6 +30,7 @@ mod v023_related_chats;
 mod v024_workspace_creation_token;
 mod v025_abandoned_workspace_receipts;
 mod v026_run_trace_order;
+mod v027_group_bots;
 
 pub struct Migration {
     pub version: u32,
@@ -148,9 +149,10 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration { version: 24, name: "workspace_creation_token", apply: v024_workspace_creation_token::apply },
     Migration { version: 25, name: "abandoned_workspace_receipts", apply: v025_abandoned_workspace_receipts::apply },
     Migration { version: 26, name: "run_trace_order", apply: v026_run_trace_order::apply },
+    Migration { version: 27, name: "group_bots", apply: v027_group_bots::apply },
 ];
 
-pub const LATEST_SCHEMA_VERSION: u32 = 26;
+pub const LATEST_SCHEMA_VERSION: u32 = 27;
 
 /// Ensures `schema_migrations` exists and applies all pending migrations in ascending
 /// version order inside individual transactions. Returns the final schema version.

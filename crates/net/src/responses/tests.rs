@@ -27,6 +27,7 @@ fn request<'a>(
         on_accepted: None,
         on_notice: None,
         config,
+        model: TERRA,
         instructions: "",
         reasoning_effort: ReasoningEffort::High,
         input: messages.into(),
@@ -416,7 +417,7 @@ async fn preserves_the_five_wire_efforts_and_omits_default() {
 }
 
 #[tokio::test]
-async fn model_directory_filters_terra_and_preserves_unknown_and_zero_metadata() {
+async fn model_directory_keeps_every_model_with_terra_first_and_preserves_unknown_and_zero_metadata() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let n = Arc::new(AtomicUsize::new(0));
     let (port, shutdown) = spawn_mock_http_server(false, move |req, mut socket| {
@@ -437,8 +438,9 @@ async fn model_directory_filters_terra_and_preserves_unknown_and_zero_metadata()
         .sync_gateway_models(&config)
         .await
         .expect("directory");
-    assert_eq!(initial.len(), 1);
-    assert_eq!(initial[0].id, TERRA);
+    let ids: Vec<&str> = initial.iter().map(|model| model.id.as_str()).collect();
+    assert_eq!(ids, [TERRA, "legacy"]);
+    assert!(initial[1].supported_efforts.is_empty());
     assert_eq!(
         (
             initial[0].context_window,
@@ -457,7 +459,7 @@ async fn model_directory_filters_terra_and_preserves_unknown_and_zero_metadata()
     );
     assert_eq!(
         client
-            .model_spec(&config, false).await
+            .model_spec(&config, TERRA, false).await
             .expect("refreshed cache")
             .context_window,
         None
@@ -467,7 +469,7 @@ async fn model_directory_filters_terra_and_preserves_unknown_and_zero_metadata()
         .await
         .expect_err("missing Terra must reach caller");
     assert_eq!(absent.code(), "NET-011");
-    let retried = client.model_spec(&config, false).await.expect_err("a failed refresh invalidates the previous row");
+    let retried = client.model_spec(&config, TERRA, false).await.expect_err("a failed refresh invalidates the previous row");
     assert_eq!(retried.code(), "NET-011");
     shutdown.send(()).expect("stop gateway");
 }

@@ -73,7 +73,7 @@ impl CompactionCase {
             }
             observed
         });
-        let model = runner.model_client.model_spec(&store.get_config().expect("config"), false)
+        let model = runner.model_client.model_spec(&store.get_config().expect("config"), kernel::DEFAULT_MODEL_ID, false)
             .await.expect("read real model directory");
         let conversation = store.create_conversation(Some("Context test".into()), None, None).expect("conversation").id;
         Self { _directory: directory, store, runner, conversation, model, requests }

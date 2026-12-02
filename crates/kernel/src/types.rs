@@ -42,7 +42,8 @@ pub struct TokenUsage { pub prompt_tokens: Option<u32>, pub completion_tokens: O
 pub struct MessageNode {
     pub id: String, pub conversation_id: String, pub parent_id: Option<String>,
     pub children_ids: Vec<String>, pub active_child_id: Option<String>,
-    pub role: MessageRole, pub model: Option<String>, pub content: String, pub reasoning: Option<String>,
+    pub role: MessageRole, pub model: Option<String>, #[serde(default)] #[ts(optional = nullable)] pub bot_id: Option<String>,
+    pub content: String, pub reasoning: Option<String>,
     #[serde(default)] #[ts(optional = nullable, type = "number | null")] pub reasoning_duration_ms: Option<u64>,
     pub muted_from_context: bool, #[serde(default)] pub token_count: u32,
     pub attachments: Vec<Attachment>, pub token_usage: Option<TokenUsage>, pub created_at: String,

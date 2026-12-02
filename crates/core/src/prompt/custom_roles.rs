@@ -208,6 +208,7 @@ mod tests {
             active_child_id: None,
             role: MessageRole::User,
             model: None,
+            bot_id: None,
             content: "Review".to_string(),
             reasoning: None,
             reasoning_duration_ms: None,

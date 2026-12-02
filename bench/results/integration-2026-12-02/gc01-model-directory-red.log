@@ -1,0 +1,47 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.41s
+     Running tests/models_catalog_dispatch.rs (/Volumes/ROG ESD-S1C Media/client/.claude/worktrees/multi-bot-group-chat-plan-96152b/target/baseline/debug/build/app/43db358c51427929/out/models_catalog_dispatch-43db358c51427929)
+
+running 1 test
+test model_directory_lists_every_reported_model_with_terra_first_and_current_metadata ... FAILED
+
+failures:
+
+---- model_directory_lists_every_reported_model_with_terra_first_and_current_metadata stdout ----
+
+thread 'model_directory_lists_every_reported_model_with_terra_first_and_current_metadata' (12514232) panicked at crates/app/tests/models_catalog_dispatch.rs:88:9:
+assertion `left == right` failed
+  left: ["gpt-6.1-terra"]
+ right: ["gpt-6.1-terra", "gpt-6-luna", "gpt-6.2-astra"]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    model_directory_lists_every_reported_model_with_terra_first_and_current_metadata
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+error: test failed, to rerun pass `-p app --test models_catalog_dispatch`
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 6.94s
+     Running unittests src/lib.rs (/Volumes/ROG ESD-S1C Media/client/.claude/worktrees/multi-bot-group-chat-plan-96152b/target/baseline/debug/build/net/5ae0783dfbfaf289/out/net-5ae0783dfbfaf289)
+
+running 2 tests
+test responses::tests::availability::user_can_cancel_while_the_model_directory_is_pending ... ok
+test responses::tests::model_directory_keeps_every_model_with_terra_first_and_preserves_unknown_and_zero_metadata ... FAILED
+
+failures:
+
+---- responses::tests::model_directory_keeps_every_model_with_terra_first_and_preserves_unknown_and_zero_metadata stdout ----
+
+thread 'responses::tests::model_directory_keeps_every_model_with_terra_first_and_preserves_unknown_and_zero_metadata' (12516158) panicked at crates/net/src/responses/tests.rs:441:5:
+assertion `left == right` failed
+  left: ["gpt-6.1-terra"]
+ right: ["gpt-6.1-terra", "legacy"]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    responses::tests::model_directory_keeps_every_model_with_terra_first_and_preserves_unknown_and_zero_metadata
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 14 filtered out; finished in 0.01s
+
+error: test failed, to rerun pass `-p net --lib`

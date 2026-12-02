@@ -156,7 +156,7 @@ pub(crate) async fn loopback_model_spec() -> kernel::ModelSpec {
         write_model_directory(&mut socket, Some(128_000)).await;
     });
     let client = HttpModelClient::for_loopback(address).expect("directory client");
-    let model = client.model_spec(&GlobalConfig::default(), false).await.expect("advertised Terra");
+    let model = client.model_spec(&GlobalConfig::default(), kernel::DEFAULT_MODEL_ID, false).await.expect("advertised Terra");
     peer.await.expect("directory server");
     model
 }

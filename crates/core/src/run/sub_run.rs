@@ -436,7 +436,7 @@ impl RunEngine {
         let catalog_started = Instant::now();
         let mut catalog_cancel = spec.cancel_rx.clone();
         let model_spec = tokio::select! {
-            result = self.model_client.model_spec(&config, false) => result?,
+            result = self.model_client.model_spec(&config, &spec.model_id, false) => result?,
             Ok(_) = catalog_cancel.wait_for(|cancel| *cancel) => {
                 trace.record(RunPhase::Cancelled, 0, 0, 0, "sub_run_cancelled", None, "Cancelled while verifying model availability");
                 return Ok(SubRunOutcome::finished(spec.run_id, spec.role, String::new(), true, Vec::new(), 0, started));
@@ -482,6 +482,7 @@ impl RunEngine {
             active_child_id: None,
             role: MessageRole::User,
             model: None,
+            bot_id: None,
             content: spec.task_brief.clone(),
             reasoning: None,
             reasoning_duration_ms: None,
@@ -568,6 +569,7 @@ impl RunEngine {
             enqueued_at: Instant::now(),
             directory_wait,
             pending_user_inputs: Vec::new(),
+            bot_turn: None,
         };
         let mut reasoning_timer = ReasoningTimer::default();
         let mut total_content = String::new();

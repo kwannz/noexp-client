@@ -1,5 +1,5 @@
 import React from "react";
-import { Bot, Globe, Sparkles } from "lucide-react";
+import { Bot, Globe, Sparkles, Users } from "lucide-react";
 import type { Skill } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
 import { Badge } from "@/ui/primitives";
@@ -7,8 +7,8 @@ import { cn } from "@/ui/utils";
 
 export interface MentionItem {
   id: string;
-  group: "roles" | "skills" | "tools";
-  kind: "role" | "preset" | "space" | "tool";
+  group: "members" | "roles" | "skills" | "tools";
+  kind: "member" | "role" | "preset" | "space" | "tool";
   label: string;
   subtitle: string;
   badge: string;
@@ -69,7 +69,9 @@ export function AtMentionMenu({
               )}
             >
               <div className="flex items-center gap-2 min-w-0">
-                {item.kind === "role" ? (
+                {item.kind === "member" ? (
+                  <Users className="h-3.5 w-3.5 text-accent-warm shrink-0" />
+                ) : item.kind === "role" ? (
                   <Bot className="h-3.5 w-3.5 text-accent-cool shrink-0" />
                 ) : item.kind === "preset" ? (
                   <Sparkles className="h-3.5 w-3.5 text-accent-warm shrink-0" />

@@ -1,0 +1,28 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.19s
+     Running tests/models_catalog_dispatch.rs (target/debug/build/app/43db358c51427929/out/models_catalog_dispatch-43db358c51427929)
+
+running 1 test
+test model_directory_lists_every_reported_model_with_terra_first_and_current_metadata ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.19s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.11s
+     Running unittests src/lib.rs (target/debug/build/net/5ae0783dfbfaf289/out/net-5ae0783dfbfaf289)
+
+running 2 tests
+test responses::tests::availability::user_can_cancel_while_the_model_directory_is_pending ... ok
+test responses::tests::model_directory_keeps_every_model_with_terra_first_and_preserves_unknown_and_zero_metadata ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 0.03s
+
+✔ Terra catalog displays the reported metadata, including zero prices, and omits unknown fields (4.681083ms)
+✔ Terra catalog identifies the model before verification and reports loading, configuration, and gateway errors (0.56425ms)
+✔ the default model is picked by ID from a directory that lists several models (0.091167ms)
+ℹ tests 3
+ℹ suites 0
+ℹ pass 3
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 515.9955

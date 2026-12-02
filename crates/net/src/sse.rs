@@ -119,7 +119,7 @@ fn format_retry_after_tag(retry_after: Duration) -> String {
 pub struct HttpModelClient {
     client: reqwest::Client,
     pub(crate) sessions: crate::responses::Sessions,
-    metadata: std::sync::Arc<tokio::sync::Mutex<Option<(String, ModelSpec)>>>,
+    metadata: std::sync::Arc<tokio::sync::Mutex<Option<(String, Vec<ModelSpec>)>>>,
     pub(crate) first_byte_timeout: Duration,
     pub(crate) chunk_idle_timeout: Duration,
     #[cfg(any(test, feature = "test-gateway"))]
@@ -298,20 +298,37 @@ impl ModelClient for HttpModelClient {
         crate::responses::stream(self, &req, origin, cancel_rx, on_parsed).await
     }
 
-    async fn model_spec(&self, config: &GlobalConfig, refresh: bool) -> AppResult<ModelSpec> {
+    async fn model_spec(&self, config: &GlobalConfig, model: &str, refresh: bool) -> AppResult<ModelSpec> {
+        self.directory(config, refresh).await?.into_iter().find(|spec| spec.id == model).ok_or_else(|| {
+            AppError::coded(
+                "NET-011",
+                ErrorClass::UserFixable,
+                format!("{model} was absent from the NOEXP model directory"),
+            )
+        })
+    }
+
+    async fn sync_gateway_models(&self, config: &GlobalConfig) -> AppResult<Vec<ModelSpec>> {
+        self.directory(config, true).await
+    }
+}
+
+impl HttpModelClient {
+    /// The current key's real directory, cached per key; the default model is always first.
+    async fn directory(&self, config: &GlobalConfig, refresh: bool) -> AppResult<Vec<ModelSpec>> {
         let origin = self.origin(config)?;
         let key = kernel::sha256_hex(config.api_key.trim().as_bytes());
         let timeout = effective_first_byte_timeout(self.first_byte_timeout).min(Duration::from_secs(15));
         tokio::time::timeout(timeout, async {
             let mut metadata = self.metadata.lock().await;
             match &*metadata {
-                Some((cached_key, model)) if !refresh && cached_key == &key => return Ok(model.clone()),
+                Some((cached_key, models)) if !refresh && cached_key == &key => return Ok(models.clone()),
                 Some(_) | None => {}
             }
             *metadata = None;
-            let model = catalog::discover(&self.client, origin, config).await?;
-            *metadata = Some((key, model.clone()));
-            Ok(model)
+            let models = catalog::discover(&self.client, origin, config).await?;
+            *metadata = Some((key, models.clone()));
+            Ok(models)
         })
         .await
         .map_err(|_| AppError::Gateway(format!(

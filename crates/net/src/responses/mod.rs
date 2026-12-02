@@ -8,7 +8,7 @@ mod tests;
 use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
-use kernel::{ModelClient, ModelStreamRequest, StreamAttemptError, StreamAttemptOutput};
+use kernel::{ModelStreamRequest, StreamAttemptError, StreamAttemptOutput};
 use serde::Serialize;
 use tokio::sync::watch;
 
@@ -192,7 +192,7 @@ pub(crate) async fn stream(
         Instant::now() + crate::sse::effective_first_byte_timeout(client.first_byte_timeout)
             .saturating_sub(req.directory_wait);
     let idle = client.chunk_idle_timeout;
-    match wait(client.model_spec(req.config, false), cancel, deadline.into()).await {
+    match wait(kernel::ModelClient::model_spec(client, req.config, req.model, false), cancel, deadline.into()).await {
         Wait::Ready(Ok(_)) => {}
         Wait::Ready(Err(error)) => return Err(StreamAttemptError {
             error, retryable: false, upstream_response_class: None,

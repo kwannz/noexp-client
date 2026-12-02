@@ -50,6 +50,7 @@ impl SqliteStore {
             active_child_id: None,
             role: MessageRole::Assistant,
             model: None,
+            bot_id: None,
             content: content.to_string(),
             reasoning: None,
             reasoning_duration_ms: None,
@@ -109,7 +110,7 @@ impl SqliteStore {
             .query_row(
                 "SELECT id, conversation_id, parent_id, children_ids_json, active_child_id,
                         role, model, content, reasoning, reasoning_duration_ms,
-                        muted_from_context, token_count, attachments_json, token_usage_json, created_at
+                        muted_from_context, token_count, attachments_json, token_usage_json, created_at, bot_id
                  FROM message_nodes WHERE id = ?1",
                 params![message_id],
                 row_to_raw_message,
@@ -149,7 +150,7 @@ impl SqliteStore {
             .prepare_cached(
                 "SELECT id, conversation_id, parent_id, children_ids_json, active_child_id,
                         role, model, content, reasoning, reasoning_duration_ms,
-                        muted_from_context, token_count, attachments_json, token_usage_json, created_at
+                        muted_from_context, token_count, attachments_json, token_usage_json, created_at, bot_id
                  FROM message_nodes
                  WHERE id = ?1 AND conversation_id = ?2",
             )
@@ -389,6 +390,7 @@ struct RawMessageRow {
     attachments_json: String,
     token_usage_json: Option<String>,
     created_at: String,
+    bot_id: Option<String>,
 }
 
 fn row_to_raw_message(row: &Row<'_>) -> rusqlite::Result<RawMessageRow> {
@@ -408,6 +410,7 @@ fn row_to_raw_message(row: &Row<'_>) -> rusqlite::Result<RawMessageRow> {
         attachments_json: row.get(12)?,
         token_usage_json: row.get(13)?,
         created_at: row.get(14)?,
+        bot_id: row.get(15)?,
     })
 }
 
@@ -427,6 +430,7 @@ fn raw_message_to_node(raw: RawMessageRow) -> AppResult<MessageNode> {
         active_child_id: raw.active_child_id,
         role: MessageRole::parse(&raw.role)?,
         model: raw.model,
+        bot_id: raw.bot_id,
         content: raw.content,
         reasoning: raw.reasoning,
         reasoning_duration_ms: raw.reasoning_duration_ms.map(|v| v.max(0) as u64),
@@ -471,8 +475,8 @@ pub(crate) fn insert_message_node(tx: &Transaction<'_>, node: &MessageNode) -> A
         "INSERT INTO message_nodes (
             id, conversation_id, parent_id, children_ids_json, active_child_id,
             role, model, content, reasoning, reasoning_duration_ms, muted_from_context,
-            token_count, attachments_json, token_usage_json, created_at
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+            token_count, attachments_json, token_usage_json, created_at, bot_id
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
         params![
             node.id,
             node.conversation_id,
@@ -489,6 +493,7 @@ pub(crate) fn insert_message_node(tx: &Transaction<'_>, node: &MessageNode) -> A
             attachments_json,
             token_usage_json,
             node.created_at,
+            node.bot_id,
         ],
     ).db()?;
 
@@ -551,7 +556,7 @@ pub(crate) fn read_conversation_nodes(conn: &Connection, conversation_id: &str) 
     let mut stmt = conn.prepare(
         "SELECT id, conversation_id, parent_id, children_ids_json, active_child_id,
                 role, model, content, reasoning, reasoning_duration_ms,
-                muted_from_context, token_count, attachments_json, token_usage_json, created_at
+                muted_from_context, token_count, attachments_json, token_usage_json, created_at, bot_id
          FROM message_nodes
          WHERE conversation_id = ?1
          ORDER BY created_at ASC, rowid ASC",
