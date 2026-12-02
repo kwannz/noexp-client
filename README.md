@@ -276,3 +276,5 @@ The desktop integration exists, and HTTP rejection has executable coverage. Per-
 | Delegated sub-task result missing | Diagnostics delegated sub-run tree | `TOL` logs for delegation outcome |
 | Conversations or settings missing | `STO-*` error code | Database migration version |
 | Button click has no effect | Whether the command reached `IPC` or `SRV` logs | Otherwise check `UI` logs |
+
+The NOEXP OAuth candidate uses a single-use loopback callback with strict HTTP request parsing and an 8 KiB header limit. Account work is integrated in an isolated worktree; automated protocol checks and live acceptance are tracked separately in [integration progress](docs/integration-progress.md).

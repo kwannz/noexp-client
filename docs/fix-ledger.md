@@ -1024,3 +1024,11 @@ UI-04-REG 删除了无调用的 `nav.schedulesTooltip`（计划任务改由工�
 
 `tests/side-chat-real.test.mjs` 的 "closing Settings on the narrow main pane restores input to the main draft" 在 `b937a9e6` 全量运行中 7.9 ms 即断言失败，单独运行 20/20 通过。失败极快，疑为焦点回归与抽屉关闭之间的时序竞态（可能与 UI-04-REG 的焦点回归改动相关），待查；修复前不计为回归。
 
+
+
+<a id="nc-cl-05-callback"></a>
+### NC-CL-05-CALLBACK：回环回调的 HTTP 边界
+
+2026-12-02，从原账户工作树的未提交 NC-CL-05 候选建立隔离快照 `afef498a`，原树未修改。独立复核发现：请求头最后一块同时带终止符且超过 8 KiB 时会被接受；HTTP 版本只检查前缀；片段和无冒号请求头被忽略。回调现在严格执行 8 KiB（含终止符）、HTTP/1.0 或 1.1、无片段、合法头字段规则；无效请求不消耗登录，之后合法回调仍能完成。
+
+真实 TCP 回归 `malformed_and_oversized_headers_do_not_consume_the_sign_in` 修改前失败（超长头返回 200，期望 400），修改后通过；`cargo test -p net --test account_callback --test account_oauth --features test-gateway --locked` 8/8 通过。只证明本地协议行为；桌面/Web 与真实网关验收随 NC-CL-10 统一记录。

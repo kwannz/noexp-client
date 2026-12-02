@@ -121,3 +121,44 @@ async fn a_declined_or_failed_authorization_shows_its_page() {
         }
     }
 }
+
+#[tokio::test]
+async fn malformed_and_oversized_headers_do_not_consume_the_sign_in() {
+    let listener = CallbackListener::bind().await.unwrap();
+    let redirect = listener.redirect_uri();
+    let host = authority(&listener);
+    let waiting = tokio::spawn(async move { listener.wait("s", &copy()).await });
+    let prefix = format!("GET /callback?code=c&state=s HTTP/1.1\r\nHost: {host}\r\nX-Padding: ");
+    // Include the final CRLFCRLF in the 8 KiB request-head limit. The last socket read can
+    // contain the delimiter and exceed the limit together.
+    let oversized = format!("{prefix}{}\r\n\r\n", "x".repeat(8193 - prefix.len() - 4));
+    for (name, request) in [
+        ("oversized", oversized),
+        (
+            "invalid version",
+            format!("GET /callback?code=c&state=s HTTP/1.invalid\r\nHost: {host}\r\n\r\n"),
+        ),
+        (
+            "fragment",
+            get(&host, "/callback?code=c&state=s#ignored", &host),
+        ),
+        (
+            "invalid header",
+            format!(
+                "GET /callback?code=c&state=s HTTP/1.1\r\nHost: {host}\r\nnot-a-header\r\n\r\n"
+            ),
+        ),
+    ] {
+        let response = send_raw(&host, &request).await.unwrap();
+        assert_eq!(response.status, 400, "{name}");
+        assert!(!waiting.is_finished(), "{name} consumed the sign-in");
+    }
+    let response = browser_get(&format!("{redirect}?code=valid&state=s"))
+        .await
+        .unwrap();
+    assert_eq!(response.status, 200);
+    match waiting.await.unwrap() {
+        CallbackOutcome::Code(code) => assert_eq!(code.expose(), "valid"),
+        _ => panic!("the valid callback must still complete the sign-in"),
+    }
+}

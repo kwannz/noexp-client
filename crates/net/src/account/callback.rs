@@ -120,6 +120,9 @@ async fn read_head(stream: &mut TcpStream) -> Option<String> {
             }
             buf.extend_from_slice(&chunk[..n]);
             if let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                if end + 4 > HEADER_LIMIT {
+                    return None;
+                }
                 buf.truncate(end);
                 return String::from_utf8(buf).ok();
             }
@@ -194,7 +197,10 @@ impl CallbackListener {
 /// Decides one request without consuming the sign-in unless it matches.
 fn judge(head: &str, host: &str, state: &str) -> Verdict {
     let mut lines = head.split("\r\n");
-    let mut request = lines.next().unwrap_or_default().split(' ');
+    let Some(request_line) = lines.next() else {
+        return Verdict::BadRequest;
+    };
+    let mut request = request_line.split(' ');
     let (Some(method), Some(target), Some(version), None) = (
         request.next(),
         request.next(),
@@ -203,18 +209,30 @@ fn judge(head: &str, host: &str, state: &str) -> Verdict {
     ) else {
         return Verdict::BadRequest;
     };
-    let path = target.split('?').next().unwrap_or_default();
+    let path = target.split_once('?').map_or(target, |(path, _)| path);
     if path != "/callback" {
         return Verdict::NotFound;
     }
-    if method != "GET" || !version.starts_with("HTTP/1.") {
+    if method != "GET" || !matches!(version, "HTTP/1.0" | "HTTP/1.1") || target.contains('#') {
         return Verdict::BadRequest;
     }
-    let hosts: Vec<&str> = lines
-        .filter_map(|line| line.split_once(':'))
-        .filter(|(name, _)| name.trim().eq_ignore_ascii_case("host"))
-        .map(|(_, value)| value.trim())
-        .collect();
+    let mut hosts = Vec::new();
+    for line in lines {
+        let Some((name, value)) = line.split_once(':') else {
+            return Verdict::BadRequest;
+        };
+        if name.is_empty()
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
+            || value.bytes().any(|b| b.is_ascii_control() && b != b'\t')
+        {
+            return Verdict::BadRequest;
+        }
+        if name.eq_ignore_ascii_case("host") {
+            hosts.push(value.trim());
+        }
+    }
     if hosts != [host] {
         return Verdict::BadRequest;
     }
