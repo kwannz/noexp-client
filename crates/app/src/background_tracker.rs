@@ -721,13 +721,13 @@ impl AppContext {
 
     pub(crate) fn track_ssh_start(
         &self,
+        ssh_task_id: String,
         profile_id: &str,
         alias: &str,
         command: &str,
         conversation_id: Option<String>,
         sink: &dyn EventSink,
     ) -> (String, tokio::sync::watch::Receiver<bool>) {
-        let ssh_task_id = format!("ssh:{}", uuid::Uuid::new_v4().simple());
         let cmd_preview: String = command.trim().chars().take(60).collect();
         let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(false);
         let cancel_cb: CancelCallback = Arc::new(move || cancel_tx.send(true).is_ok());

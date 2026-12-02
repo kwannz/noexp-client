@@ -49,11 +49,6 @@ export interface RunTerminalCommandInput {
   remoteProfileId?: string | null;
 }
 
-/** First 60 characters of a command, as the background task title of an SSH command carries it. */
-function sshTaskTitleTail(command: string): string {
-  return `: ${Array.from(command.trim()).slice(0, 60).join("")}`;
-}
-
 let execCounter = 0;
 
 /**
@@ -301,7 +296,7 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => {
 
     try {
       const result: TerminalExecResult = input.remoteProfileId
-        ? await ipc.executeSshCommand({ conversationId, profileId: input.remoteProfileId, command: trimmed }).then((remote) => ({
+        ? await ipc.executeSshCommand({ conversationId, profileId: input.remoteProfileId, command: trimmed, execId }).then((remote) => ({
           execId, cwd: input.cwd ?? "", command: remote.command, exitCode: remote.exitCode, stdout: remote.stdout,
           stderr: remote.stderr, storedOutputId: remote.storedOutputId, durationMs: remote.durationMs,
         }))
@@ -332,13 +327,8 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => {
     if (active?.manualControl !== "running") return false;
     updateEntry(execId, (entry) => ({ ...entry, manualControl: "cancelling", errorMessage: null }));
     try {
-      if (active.remoteProfileId) {
-        const tail = sshTaskTitleTail(active.command);
-        const task = (await ipc.listBackgroundTasks()).find((item) => item.kind === "ssh" && item.status === "running"
-          && (item.conversationId ?? null) === active.conversationId && item.title.endsWith(tail));
-        if (!task) throw new Error(`No running SSH task found for: ${active.command}`);
-        if (await ipc.cancelBackgroundTask(task.taskId)) return true;
-      } else if (await ipc.cancelTerminalCommand(execId)) return true;
+      // Local and remote commands are both stopped by their exec id.
+      if (await ipc.cancelTerminalCommand(execId)) return true;
     } catch (err) {
       updateEntry(execId, (entry) => ({ ...entry, errorMessage: extractErrorMessage(err) }));
     }

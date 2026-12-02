@@ -28,6 +28,12 @@ fn host_key_refusal(err: &AppError) -> Option<HostKeyRefusal> {
     }
 }
 
+/// Background task id of a remote terminal command, keyed by the terminal's exec id so Stop
+/// reaches exactly that command (`cancel_terminal_command`).
+pub(crate) fn remote_terminal_task_id(exec_id: &str) -> String {
+    format!("ssh:{exec_id}")
+}
+
 impl AppContext {
     pub fn list_ssh_config_aliases(&self) -> AppResult<Vec<SshConfigAlias>> {
         self.ssh.list_config_aliases()
@@ -248,6 +254,14 @@ impl AppContext {
             None => self.store.get_config()?.default_permission_mode,
         };
         require_ssh_command_mode(mode, &req.command)?;
+        let exec_id = match req.exec_id.as_deref().map(str::trim).filter(|id| !id.is_empty()) {
+            Some(id) => id.to_string(),
+            None => format!("ssh-{}", uuid::Uuid::new_v4().simple()),
+        };
+        let task_id = remote_terminal_task_id(&exec_id);
+        if self.background_tracker.list_tasks().iter().any(|task| task.task_id == task_id && task.cancellable) {
+            return Err(AppError::InvalidInput(format!("Terminal command {exec_id} is already running")));
+        }
 
         if let Some(finding) =
             assess_ssh_command(&profile.alias, &req.command, profile.read_only_mode)
@@ -272,6 +286,7 @@ impl AppContext {
         }
 
         let (ssh_task_id, cancel_rx) = self.track_ssh_start(
+            task_id,
             &req.profile_id,
             &profile.alias,
             &req.command,

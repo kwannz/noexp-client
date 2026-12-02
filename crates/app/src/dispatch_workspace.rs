@@ -623,6 +623,7 @@ impl AppContext {
         {
             return Ok(true);
         }
+        if self.background_tracker.prepare_cancel(&crate::dispatch_ssh::remote_terminal_task_id(exec_id)).is_some_and(|route| route.callback_triggered) { return Ok(true); }
         if let Some(host) = &self.workspace_host {
             return host.cancel_terminal(exec_id).await;
         }

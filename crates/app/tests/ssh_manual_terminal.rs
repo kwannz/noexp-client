@@ -5,11 +5,11 @@
 #[path = "../../../tests/support/local_sshd.rs"]
 mod local_sshd;
 
-use std::{path::Path, sync::Arc};
+use std::{path::Path, sync::Arc, time::Duration};
 
 use app::AppContext;
 use drivers::EgoLiteDriver;
-use kernel::{EventSink, PermissionMode, SshExecRequest};
+use kernel::{AppError, BackgroundTaskKind, BackgroundTaskStatus, EventSink, PermissionMode, SshExecRequest};
 use local_sshd::LocalSshd;
 use net::HttpModelClient;
 use store::{SecretBackendMode, SqliteStore};
@@ -44,7 +44,7 @@ fn plan_mode_conversation_cannot_run_mutating_commands_from_the_remote_terminal(
         let marker = dir.path().join("plan-mode-marker");
         let quoted = marker.to_string_lossy().replace('\'', "'\\''");
         let request = |command: String| SshExecRequest {
-            conversation_id: Some(conversation.id.clone()), profile_id: saved.id.clone(), command,
+            conversation_id: Some(conversation.id.clone()), profile_id: saved.id.clone(), command, exec_id: None,
         };
         let denied = ctx
             .execute_ssh_command(request(format!("touch '{quoted}'")), sink.as_ref())
@@ -62,10 +62,63 @@ fn plan_mode_conversation_cannot_run_mutating_commands_from_the_remote_terminal(
         assert!(marker.exists(), "Collaborate runs the same command");
 
         let missing = ctx
-            .execute_ssh_command(SshExecRequest { conversation_id: Some("no-such-conversation".into()), profile_id: saved.id.clone(), command: "pwd".into() }, sink.as_ref())
+            .execute_ssh_command(SshExecRequest { conversation_id: Some("no-such-conversation".into()), profile_id: saved.id.clone(), command: "pwd".into(), exec_id: None }, sink.as_ref())
             .await
             .expect_err("an unknown conversation is an error, not a default mode");
         assert!(matches!(missing, kernel::AppError::NotFound(_)), "{missing}");
+        ctx.disconnect_ssh_profile(&saved.id, sink.as_ref()).await.unwrap();
+    });
+}
+
+#[test]
+fn stop_cancels_exactly_the_remote_command_it_belongs_to() {
+    runtime().block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let server = LocalSshd::start(dir.path());
+        let ctx = context(dir.path(), &server);
+        let sink: Arc<dyn EventSink> = Arc::new(|_| {});
+        let mut host = server.host();
+        host.read_only_mode = false;
+        let saved = ctx.save_ssh_profile(&host, sink.as_ref()).await.unwrap();
+        ctx.connect_ssh_profile(&saved.id, false, sink.as_ref()).await.unwrap();
+        let conversation = ctx.store.create_conversation(Some("Two identical commands".into()), None, None).unwrap();
+
+        // Same conversation, same host, same command text: only the exec id tells them apart.
+        let command = "sleep 2; echo finished".to_string();
+        let start = |exec_id: &str| {
+            let (ctx, sink) = (ctx.clone(), Arc::clone(&sink));
+            let req = SshExecRequest {
+                conversation_id: Some(conversation.id.clone()), profile_id: saved.id.clone(),
+                command: command.clone(), exec_id: Some(exec_id.to_string()),
+            };
+            tokio::spawn(async move { ctx.execute_ssh_command(req, sink.as_ref()).await })
+        };
+        let first = start("term-first");
+        let second = start("term-second");
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while ctx.list_background_tasks().unwrap().iter()
+                .filter(|t| t.kind == BackgroundTaskKind::Ssh && t.status == BackgroundTaskStatus::Running).count() < 2
+            {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }).await.expect("both remote commands run as tracked tasks");
+
+        assert!(ctx.cancel_terminal_command("term-second").await.unwrap(), "Stop reaches the second command");
+        let stopped = tokio::time::timeout(Duration::from_secs(3), second).await.unwrap().unwrap();
+        assert!(matches!(stopped, Err(AppError::Cancelled(_))), "{stopped:?}");
+        let kept = tokio::time::timeout(Duration::from_secs(5), first).await.unwrap().unwrap().unwrap();
+        assert_eq!((kept.exit_code, kept.stdout.as_str()), (0, "finished\n"), "the other command was not touched");
+
+        let duplicate = start("term-dup");
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !ctx.list_background_tasks().unwrap().iter().any(|t| t.status == BackgroundTaskStatus::Running) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }).await.unwrap();
+        let reused = start("term-dup").await.unwrap().expect_err("a running exec id is not reused");
+        assert!(matches!(reused, AppError::InvalidInput(_)), "{reused}");
+        assert!(duplicate.await.unwrap().is_ok());
+        assert!(!ctx.cancel_terminal_command("term-unknown").await.unwrap());
         ctx.disconnect_ssh_profile(&saved.id, sink.as_ref()).await.unwrap();
     });
 }

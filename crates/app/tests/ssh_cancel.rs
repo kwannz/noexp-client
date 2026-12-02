@@ -91,7 +91,7 @@ fn cancelling_manual_ssh_stops_the_local_client_and_the_remote_process() {
         let bg_sink = Arc::clone(&sink);
         let exec = tokio::spawn(async move {
             ctx_bg.execute_ssh_command(SshExecRequest {
-                conversation_id: None, profile_id, command,
+                conversation_id: None, profile_id, command, exec_id: None,
             }, bg_sink.as_ref()).await
         });
         let (task, remote_pid, ssh_pid) = tokio::time::timeout(Duration::from_secs(3), async {
