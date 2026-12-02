@@ -7,7 +7,7 @@ use kernel::{normalize_path_separators, AppError, AppResult, FeedbackStatus, Run
 use store::{FeedbackReport, MonitorDashboardSnapshot, VersionMilestone};
 
 use crate::code_metrics::CodeMetricsSnapshot;
-use crate::logging::{read_recent_log_lines, sanitize_log_line};
+use crate::logging::read_recent_log_lines;
 use crate::wiring::AppContext;
 
 const MAX_FEEDBACK_TRACE_EVENTS: usize = 25;
@@ -97,14 +97,14 @@ impl AppContext {
                     "role": ev.role,
                     "event": ev.event,
                     "errorCode": ev.error_code,
-                    "summary": sanitize_log_line(&ev.summary),
+                    "summary": kernel::redact(&ev.summary),
                 })
             })
             .collect();
         let sanitized_logs: Vec<String> =
             read_recent_log_lines(&self.data_dir, MAX_FEEDBACK_LOG_LINES)
                 .into_iter()
-                .map(|line| sanitize_log_line(&line))
+                .map(|line| kernel::redact(&line))
                 .collect();
 
         let diagnostics = json!({
@@ -126,8 +126,8 @@ impl AppContext {
 
         let report = FeedbackReport {
             id: String::new(),
-            title: sanitize_log_line(&title),
-            description: sanitize_log_line(&description),
+            title: kernel::redact(&title),
+            description: kernel::redact(&description),
             error_code: clean_code.clone(),
             source_file: norm_file.clone(),
             source_line,

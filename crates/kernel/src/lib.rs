@@ -4,6 +4,7 @@ pub mod error;
 pub mod events;
 pub mod group;
 pub mod ports;
+mod redact;
 pub mod secret;
 pub mod text;
 pub mod trace;
@@ -26,6 +27,7 @@ pub use ports::{
     SshDriver, Store, StreamingMessageSnapshot, TerminalSandboxPolicy, WorkspaceHost,
     WorkspaceProvisionStep, WorktreeMergeOutcome,
 };
+pub use redact::redact;
 pub use secret::Secret;
 pub use text::{
     calibrated_tokens, context_utilization_pct, estimate_message_tokens, estimate_tokens,

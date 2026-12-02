@@ -747,3 +747,13 @@ AGENTS.md 要求整个应用在系统钥匙串里只占一个条目、存全部�
 | `crates/core/src/tools/workspace_search.rs`（1,005） | 沙箱内、遵守 `.gitignore` 的文件遍历（含嵌套 `.gitignore` 解析与 `MAX_WALK_FILES`）移到私有子模块 `workspace_search/walk.rs`（689 / 336 行） |
 
 每次拆分后运行 `cargo build` 与所在 crate 的全部测试，均通过；测试数与拆分前相同（core 库 202 过 2 忽略；app 全部 45 个测试目标通过，`group_chat` 2 个、`group_chat_memory` 1 个）。拆分后全部 `.rs` 文件中最大的非 kernel 文件为 `crates/core/src/run/events.rs` 997 行。没有新增失败测试：行为不变，判据是规则 1 由 12 条降为 0 条。真机验收不适用（无产品行为变化）。
+
+<a id="xc-07"></a>
+
+### XC-07（审计 XC-07）：唯一的 `kernel::redact()`，在写日志文件时脱敏
+
+审计指出脱敏有多份词表，且只在读取时做：`crates/app/src/logging.rs` 的 `sanitize_log_line`（`sk-`/`Bearer` 前缀加 18 个 `name=`/`name:` 标记，不认 `ghp_`）在反馈报告读取日志、反馈入库（桌面 `dispatch_monitor.rs` 与 HTTP `routes_monitor.rs` 两处调用）时才调用；`crates/core/src/run/hooks.rs` 的 `redact_hook_command` 另有一份（`sk-`/`ghp_`/`bearer_` 与名字含 key/token/secret/pass 的赋值）。`DailyFileWriter` 把 tracing 的 JSON 原样写盘，磁盘上的 `noexp-YYYY-MM-DD.log` 含明文密钥。
+
+改动：新增 `crates/kernel/src/redact.rs`，唯一公开项 `kernel::redact(&str) -> String`，合并两份词表：`sk-`（含 `sk-ant-`/`sk-proj-`）、`ghp_`、`gho_`、`github_pat_` 令牌（词首、主体至少 6 个字符，`task-…`、`desk-` 这类不误伤）；`Bearer <凭据>`（保留 `Bearer`）与 `bearer_…`；AWS 访问密钥 ID（`AKIA`/`ASIA` + 16 位大写字母数字）；PEM `-----BEGIN … PRIVATE KEY-----` 整块（无结束行时脱敏到末尾）；名字以 key/token/secret/password/passwd/pass/pwd/authorization/credential 结尾的 `name=value`、`name: value`、`"name":"value"` 赋值（`true`/`false`/`null` 与 `Bearer` 开头的值不动，`input_tokens`、`token_count` 这类名字不匹配）。`DailyFileWriter::write_bytes_at` 在写文件前对每条记录调用 `redact()`，返回原长度，保留期字节计数按写入后的长度；`sanitize_log_line` 及其两个辅助函数删除，反馈的三处调用改为 `kernel::redact`（读取时的脱敏保留，覆盖本改动之前写下的旧日志）；`redact_hook_command` 只剩"压成一行、`kernel::redact`、截断 160 字符"。与旧钩子词表相比，名字匹配由"包含"改为"以…结尾"（`KEY_FILE=` 不再整段脱敏，`sk-` 区分大小写），以免 JSON 日志里的 `token_count` 一类计数被抹掉。`guard/rules.rs` 对浏览器 fill 值的脱敏按选择器判断而不是按密钥形态，不属于词表，未动。
+
+测试：`crates/app/tests/log_redaction_on_disk.rs` "host_log_file_on_disk_never_contains_secrets_but_keeps_surrounding_text" 在临时数据目录调用真实的 `app::init_logging`（独立测试进程，全局订阅者就是产品的），经 `tracing` 发出含假 `sk-`、假 `ghp_`、`api_key` 字段与 `Authorization: Bearer` 的事件，再按字节读取日志文件：改动前失败（文件里是原文），改动后四个假密钥都不在文件里，周围文字与 `[REDACTED]` 都在。`crates/kernel/tests/redact.rs` 4 个用例覆盖每种形态、JSON/环境变量/URL 查询/转义引号中的赋值、私钥块，以及不应被改动的普通文本。全部测试值为明显的假串。真机验收：未在运行中的桌面/浏览器应用里手动走查（本步为自动化修复任务，未启动应用），记为"未测"。

@@ -928,28 +928,14 @@ fn combine_hook_output(res: &TerminalExecResult) -> String {
     }
 }
 
+/// One-line, secret-free, clipped summary of a hook command for asks, traces and logs.
 fn redact_hook_command(cmd: &str) -> String {
-    let mut parts = Vec::new();
-    for tok in cmd.split_whitespace() {
-        let lower = tok.to_ascii_lowercase();
-        if let Some((k, _)) = tok.split_once('=') {
-            let kl = k.to_ascii_lowercase();
-            if kl.contains("key")
-                || kl.contains("token")
-                || kl.contains("secret")
-                || kl.contains("pass")
-            {
-                parts.push(format!("{k}=[REDACTED]"));
-                continue;
-            }
-        }
-        if lower.starts_with("sk-") || lower.starts_with("ghp_") || lower.starts_with("bearer_") {
-            parts.push("[REDACTED]".to_string());
-        } else {
-            parts.push(tok.to_string());
-        }
-    }
-    clip_chars(&parts.join(" "), 160, HOOK_OUTPUT_TRUNCATED_MARKER)
+    let one_line = cmd.split_whitespace().collect::<Vec<_>>().join(" ");
+    clip_chars(
+        &kernel::redact(&one_line),
+        160,
+        HOOK_OUTPUT_TRUNCATED_MARKER,
+    )
 }
 
 fn record_hook_trace(
