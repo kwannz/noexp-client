@@ -1326,3 +1326,12 @@ EGO-READY-01 渲染闭环补充：交付前沿真实调用路径发现自检条�
 候选实现曾错误地把所有物理后代作为 profile 资源：四文件 40/41、侧聊独立复验均在 main 正常退出后强停了两项仍运行的 GoogleUpdater `--wake-all`/`--wake`。该安装级更新器不是本次临时 profile 的资源。最终所有权限定为 main 与其带 `--type` 的 Chrome 执行子进程，不向安装级 updater 发信号；并按 [Chromium 官方开关](https://chromium.googlesource.com/chromium/src/+/refs/heads/main/chrome/common/chrome_switches.h)及[官方浏览器测试](https://chromium.googlesource.com/chromium/src/+/4a136627abe8f89cf403b13cf55689f01bc05826/chrome/test/base/in_process_browser_test.cc)加入本次启动参数 `--disable-updater-scheduler`，避免本测试唤起 updater，不修改系统更新配置。失败日志 `/tmp/nc-chromium-03-focused-green.log`、`/tmp/nc-chromium-extra-children-diagnostic.log` 保留。
 
 真实 Chrome 与进程读取回归 8/8：通知延迟后正常退出、请求前/后分别暂停真实 main+utility 且原 5 秒强杀继续失败、未完成 CDP 立即断线、共享清理及缓存删除、第二浏览器不受影响、真实崩溃仍失败、进程表读取错误仍失败。日志 `/tmp/nc-chromium-whole-tree-green.log`。收紧所有权与加入 updater 启动开关后，四文件浏览器清理均正常，但 SIDE-01 的既有“Side two 预览历史”子断言超时，计 38/41（三层失败属于同一断言），保留 `/tmp/nc-chromium-03-owned-green.log`；随后关闭/进程读取与完整侧聊二并发复验 29/29，含该预览断言，日志 `/tmp/nc-chromium-03-final-targeted.log`。未改侧聊产品代码或断言。`pnpm check` 21 项零错误、零警告，独立只读复审未发现阻断。所有浏览器使用临时 profile，没有操作用户浏览器或读取用户凭据。最终完整门禁由集成树执行；原 AUTH 失败的现场因果仍未证明。
+
+<a id="nc-cl-10-browser-04"></a>
+### NC-CL-10-BROWSER-04（GATE-01）：等端口文件写完整再连接真实 Chromium
+
+来源：03 定向四并发的第 20 个真实 AUTH-open 样本在浏览器启动阶段失败，`DevToolsActivePort` 已存在但 `new WebSocket` 得到 Invalid URL，尚未建立任何调试连接；主进程随后正常退出。这是独立启动竞态，不是关闭超时。日志 `/tmp/nc-chromium-timeout-auth/round-05-worker-3.log`。
+
+原 helper 只等待文件存在，再一次性读取。新实现保留原 10 秒启动总期限，等到端口为 1–65535 的整数、第二行为带完整 UUID 的 browser 调试路径后才连接（路径格式见 [Chromium 实现](https://chromium.googlesource.com/chromium/src/+/refs/heads/main/content/browser/devtools/devtools_http_handler.cc)）；文件尚未出现、为空或尚未写完整继续在原期限内等待。只对 ENOENT 继续等待，真实读取错误立即抛出；spawn 错误、正常/信号退出均及时终止，过期明确报告未发布有效 endpoint，不打印文件内容。没有重试浏览器启动或修改 5 秒清理期限。
+
+真实回归在临时 profile 分别预留空文件和端口完整但 UUID 截断的内容，随后由真正 Chrome 自己写入可连接的 endpoint。空文件在旧实现先报 Invalid URL；截断路径也证实仅校验前缀仍会提前连接失败。修复后两种情况都通过真实 CDP 求值并正常关闭。红灯 `/tmp/nc-chromium-endpoint-red.log`、`/tmp/nc-chromium-endpoint-truncated-red.log`；最终绿灯 `/tmp/nc-chromium-endpoint-final.log`，2/2。未替换 Chrome、WebSocket 或文件系统，也未操作用户 profile。后续综合门禁由集成树记录。

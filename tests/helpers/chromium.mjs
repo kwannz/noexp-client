@@ -129,11 +129,27 @@ export async function startTestChromium(binary, profile) {
   }
   try {
     const file = path.join(profile, "DevToolsActivePort"), deadline = Date.now() + 10_000;
-    while (!existsSync(file) && !spawnError && child.exitCode === null && Date.now() < deadline) await delay(30);
+    let port, browserPath;
+    while (!spawnError && child.exitCode === null && child.signalCode === null && Date.now() < deadline) {
+      let content;
+      try { content = await readFile(file, "utf8"); }
+      catch (error) { if (error.code !== "ENOENT") throw error; }
+      // File creation is not publication: Chrome can still be writing the two endpoint lines.
+      const lines = content?.trim().split(/\r?\n/) ?? [];
+      const candidatePort = Number(lines[0]);
+      if (lines.length === 2 && /^\d+$/.test(lines[0]) && Number.isInteger(candidatePort) &&
+        candidatePort > 0 && candidatePort <= 65535 &&
+        /^\/devtools\/browser\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(lines[1])) {
+        port = candidatePort;
+        browserPath = lines[1];
+        break;
+      }
+      await delay(30);
+    }
     if (spawnError) throw spawnError;
-    assert.ok(existsSync(file), "The isolated Chromium debugging endpoint must start");
-    const [portText, browserPath] = (await readFile(file, "utf8")).trim().split("\n");
-    const port = Number(portText);
+    assert.ok(child.exitCode === null && child.signalCode === null,
+      `The isolated Chromium exited before its debugging endpoint was ready: ${JSON.stringify({ code: child.exitCode, signal: child.signalCode })}`);
+    assert.ok(port && browserPath, "The isolated Chromium must publish a valid debugging port and browser path within 10 seconds");
     async function connect(endpoint) {
       const socket = new WebSocket(endpoint);
       sockets.push(socket);
