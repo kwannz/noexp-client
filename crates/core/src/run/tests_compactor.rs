@@ -33,6 +33,10 @@ impl EventSink for RecordingSink {
 enum Reply {
     Text(&'static str),
     WithUsage(&'static str),
+    /// Cut off by the gateway's output limit, so the reply is continued (OUT-CONT-01).
+    OutputLimited(&'static str),
+    /// The continuation request, which resent the whole context plus the cut-off text.
+    ContinuationWithUsage(&'static str),
     Unavailable,
 }
 
@@ -70,6 +74,21 @@ impl CompactionCase {
                             "usage":{"input_tokens":4000,"output_tokens":20,"total_tokens":4020,
                                 "input_tokens_details":{"cached_tokens":3072},
                                 "output_tokens_details":{"reasoning_tokens":7}}
+                        }});
+                        ("200 OK", "text/event-stream", format!("data: {event}\n\n"))
+                    }
+                    Reply::OutputLimited(text) => {
+                        let event = serde_json::json!({"type":"response.incomplete","response":{
+                            "id":"resp_limited","status":"incomplete","output":responses::message(text),
+                            "incomplete_details":{"reason":"max_output_tokens"},
+                            "usage":{"input_tokens":4000,"output_tokens":20,"total_tokens":4020}
+                        }});
+                        ("200 OK", "text/event-stream", format!("data: {event}\n\n"))
+                    }
+                    Reply::ContinuationWithUsage(text) => {
+                        let event = serde_json::json!({"type":"response.completed","response":{
+                            "id":"resp_continued","status":"completed","output":responses::message(text),
+                            "usage":{"input_tokens":4035,"output_tokens":15,"total_tokens":4050}
                         }});
                         ("200 OK", "text/event-stream", format!("data: {event}\n\n"))
                     }
@@ -251,6 +270,56 @@ async fn context_count_is_last_reported_usage_plus_trailing_estimate_until_compa
         (reply.cached_tokens, reply.reasoning_tokens),
         (Some(3072), Some(7)),
         "cached and reasoning tokens reach the stored reply"
+    );
+}
+
+/// CTX-ACCT-01: a reply continued after the output limit took two requests, each resending the
+/// whole context. The context count is the last request's own usage (pi `calculateContextTokens`
+/// reads one request), not the two requests' usage added together.
+#[tokio::test]
+async fn a_continued_reply_counts_the_context_of_its_last_request_only() {
+    let case = CompactionCase::start(vec![
+        Reply::OutputLimited("First half"),
+        Reply::ContinuationWithUsage(" and the second half."),
+    ])
+    .await;
+    let request = crate::tests::message_request(&case.conversation, "Write a long answer");
+    let (_, work) = case
+        .runner
+        .prepare_send_message(&request)
+        .expect("prepare continued run");
+    let sink = Arc::new(RecordingSink::default());
+    let result = case
+        .runner
+        .execute_run(work, sink.clone())
+        .await
+        .expect("run");
+    assert_eq!(
+        result.usage.expect("run usage").prompt_tokens,
+        Some(8035),
+        "the run's usage still adds up both requests"
+    );
+    let done = sink
+        .events()
+        .into_iter()
+        .find_map(|ev| match ev {
+            RunEvent::Done(done) => Some(done.budget),
+            _ => None,
+        })
+        .expect("live budget");
+    assert_eq!(
+        (done.reported_context_tokens, done.total_context_tokens),
+        (Some(4050), 4050),
+        "the context is what the continuation request measured"
+    );
+    assert_eq!(case.requests.await.expect("gateway requests").len(), 2);
+    let stored = case
+        .store
+        .get_token_budget(&case.conversation)
+        .expect("stored budget");
+    assert_eq!(
+        (stored.reported_context_tokens, stored.total_context_tokens),
+        (Some(4050), 4050)
     );
 }
 

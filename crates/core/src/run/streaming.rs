@@ -20,9 +20,11 @@ use crate::run::runner::{PreparedRun, RunEngine};
 pub use crate::run::limits::MAX_SELF_HEAL_RETRIES;
 
 impl RunEngine {
-    /// Records one finished request's gateway usage when it sent the conversation's context, so
-    /// the next count starts from it (CTX-ACCT-01). A failed write is logged and shown: the
-    /// count then stays an estimate until a later reply is recorded.
+    /// Records the gateway usage of each finished request when it sent the conversation's
+    /// context, one row per request, so the next count starts from the last one (CTX-ACCT-01). A
+    /// reply continued after the output limit took several requests that each resent the whole
+    /// context; their sum would count it once per request. A failed write is logged and shown:
+    /// the count then stays an estimate until a later reply is recorded.
     fn record_context_request_usage(
         &self,
         prepared: &PreparedRun,
@@ -32,33 +34,36 @@ impl RunEngine {
         if !prepared.sends_conversation_context() {
             return;
         }
-        if output.reported_usage.context_tokens().is_none() {
-            tracing::info!(
-                run_id = %prepared.run_id,
-                "Gateway reported no usage for this request; the context count stays an estimate"
-            );
-        }
-        if let Err(err) = self.store.record_request_usage(
-            &prepared.conversation_id,
-            &prepared.run_id,
-            &prepared.assistant_message_id,
-            &output.reported_usage,
-        ) {
-            tracing::warn!(
-                code = "CTX-014",
-                run_id = %prepared.run_id,
-                error = %err,
-                "Recording the request's gateway usage failed; the context count stays an estimate"
-            );
-            emit_error(
-                sink,
-                prepared,
-                &format!(
-                    "Could not record this reply's token usage ({err}); the context count is an estimate until the next reply."
-                ),
-                None,
-                false,
-            );
+        for usage in &output.request_usages {
+            if usage.context_tokens().is_none() {
+                tracing::info!(
+                    run_id = %prepared.run_id,
+                    "Gateway reported no usage for this request; the context count stays an estimate"
+                );
+            }
+            if let Err(err) = self.store.record_request_usage(
+                &prepared.conversation_id,
+                &prepared.run_id,
+                &prepared.assistant_message_id,
+                usage,
+            ) {
+                tracing::warn!(
+                    code = "CTX-014",
+                    run_id = %prepared.run_id,
+                    error = %err,
+                    "Recording the request's gateway usage failed; the context count stays an estimate"
+                );
+                emit_error(
+                    sink,
+                    prepared,
+                    &format!(
+                        "Could not record this reply's token usage ({err}); the context count is an estimate until the next reply."
+                    ),
+                    None,
+                    false,
+                );
+                return;
+            }
         }
     }
 
@@ -124,6 +129,7 @@ impl RunEngine {
                     reasoning: String::new(),
                     tool_calls: Vec::new(),
                     reported_usage: GatewayReportedUsage::default(),
+                    request_usages: Vec::new(),
                     cancelled: true,
                     output_limited: false,
                     responses_output: Vec::new(),
@@ -337,6 +343,7 @@ impl RunEngine {
                                         reasoning: attempt_err.partial_reasoning,
                                         tool_calls: Vec::new(),
                                         reported_usage: GatewayReportedUsage::default(),
+                                        request_usages: Vec::new(),
                                         cancelled: true,
                                         output_limited: false,
                                         responses_output: Vec::new(),

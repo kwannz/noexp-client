@@ -332,7 +332,12 @@ pub struct StreamAttemptOutput {
     pub content: String,
     pub reasoning: String,
     pub tool_calls: Vec<ToolCallRequest>,
+    /// The usage of every request behind this reply, summed; a continued reply sums several.
     pub reported_usage: GatewayReportedUsage,
+    /// Each request's own usage, in the order sent: one entry, or more when the reply was
+    /// continued after the output limit (OUT-CONT-01). Every continuation resends the whole
+    /// context, so the last entry, not the sum, measures it (CTX-ACCT-01).
+    pub request_usages: Vec<GatewayReportedUsage>,
     pub cancelled: bool,
     pub output_limited: bool,
     pub responses_output: Vec<Value>,

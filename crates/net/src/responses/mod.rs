@@ -247,6 +247,7 @@ pub(crate) async fn stream(
         merged.content.push_str(&next.content);
         merged.reasoning.push_str(&next.reasoning);
         merged.reported_usage.accumulate(next.reported_usage);
+        merged.request_usages.extend(next.request_usages);
         merged.responses_output.extend(next.responses_output);
         merged.tool_calls = next.tool_calls;
         merged.cancelled = next.cancelled;

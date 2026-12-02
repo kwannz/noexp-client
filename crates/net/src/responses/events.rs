@@ -562,6 +562,7 @@ impl<'a> Accumulator<'a> {
             reasoning: self.reasoning,
             tool_calls,
             reported_usage: self.usage,
+            request_usages: vec![self.usage],
             responses_output: self.replay,
             cancelled,
             output_limited: self.output_limited,

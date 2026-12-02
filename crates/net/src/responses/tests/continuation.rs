@@ -136,6 +136,15 @@ async fn output_limit_continues_into_one_reply_with_summed_usage_and_a_visible_n
         (Some(30), Some(11), Some(41))
     );
     assert_eq!(
+        result
+            .request_usages
+            .iter()
+            .map(|usage| usage.total_tokens)
+            .collect::<Vec<_>>(),
+        [Some(15), Some(26)],
+        "each request keeps its own usage; the last one measures the context (CTX-ACCT-01)"
+    );
+    assert_eq!(
         notices
             .into_inner()
             .expect("notices")
