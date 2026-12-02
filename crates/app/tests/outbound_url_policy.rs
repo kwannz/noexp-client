@@ -1,78 +1,56 @@
-//! D8a / D8b outbound URL policy and upstream error redaction tests.
+//! D8a / D8b outbound gateway policy and upstream error redaction tests.
+//!
+//! The application talks to exactly one model gateway (NOEXP). A gateway connection test with
+//! any other draft URL must be refused before a request leaves the process, and an HTTP error
+//! from the real gateway must be reported by status code without echoing the upstream body.
 
-use std::io::{Read, Write};
-use std::net::TcpListener;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
-use std::thread;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+
+mod support;
+#[path = "../../../tests/support/responses.rs"]
+mod responses;
 
 use app::AppContext;
-use kernel::{AppError, Command, GlobalConfig, RunEvent, RunTraceEvent};
+use kernel::{AppError, Command, GlobalConfig, RunEvent, RunTraceEvent, DEFAULT_GATEWAY_URL, DEFAULT_MODEL_ID};
+use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::net::TcpListener;
 
-fn spawn_canary_server(bind_addr: &str) -> Option<(u16, Arc<AtomicUsize>, thread::JoinHandle<()>)> {
-    let listener = TcpListener::bind(bind_addr).ok()?;
-    listener.set_nonblocking(true).ok()?;
-    let port = listener.local_addr().ok()?.port();
+/// A loopback model directory that answers each `GET /v1/models` with the next queued reply and
+/// counts every request it receives.
+fn spawn_directory(
+    listener: TcpListener,
+    replies: Vec<(&'static str, &'static str, String)>,
+) -> (Arc<AtomicUsize>, Arc<Mutex<Vec<String>>>) {
     let hits = Arc::new(AtomicUsize::new(0));
-    let hits_c = Arc::clone(&hits);
-    let handle = thread::spawn(move || {
-        for _ in 0..80 {
-            if let Ok((mut sock, _)) = listener.accept() {
-                hits_c.fetch_add(1, Ordering::SeqCst);
-                let mut buf = [0_u8; 1024];
-                let _ = sock.read(&mut buf);
-                let _ = sock.write_all(
-                    b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"data\":[]}",
-                );
+    let lines = Arc::new(Mutex::new(Vec::new()));
+    let (hits_c, lines_c) = (Arc::clone(&hits), Arc::clone(&lines));
+    tokio::spawn(async move {
+        for (status, mime, body) in replies {
+            let (socket, _) = listener.accept().await.expect("accept directory request");
+            let mut reader = BufReader::new(socket);
+            let mut line = String::new();
+            reader.read_line(&mut line).await.expect("request line");
+            lines_c.lock().expect("request lines").push(line.trim_end().to_owned());
+            let mut header = String::new();
+            while header != "\r\n" {
+                header.clear();
+                assert_ne!(reader.read_line(&mut header).await.expect("header"), 0, "truncated headers");
             }
-            thread::sleep(Duration::from_millis(25));
+            hits_c.fetch_add(1, Ordering::SeqCst);
+            responses::reply(reader.into_inner(), status, mime, &body).await;
         }
     });
-    Some((port, hits, handle))
+    (hits, lines)
 }
 
-fn spawn_gateway_server(
-    reflect_marker: String,
-) -> (u16, Arc<AtomicUsize>, Arc<AtomicUsize>, thread::JoinHandle<()>) {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind gateway");
-    listener.set_nonblocking(true).expect("nonblocking");
-    let port = listener.local_addr().expect("local addr").port();
-    let ok_hits = Arc::new(AtomicUsize::new(0));
-    let err_hits = Arc::new(AtomicUsize::new(0));
-    let ok_c = Arc::clone(&ok_hits);
-    let err_c = Arc::clone(&err_hits);
-
-    let handle = thread::spawn(move || {
-        for _ in 0..160 {
-            if let Ok((mut sock, _)) = listener.accept() {
-                let mut buf = [0_u8; 4096];
-                let n = sock.read(&mut buf).unwrap_or(0);
-                let req = String::from_utf8_lossy(&buf[..n]);
-                if req.contains("/probe-reflect/") {
-                    err_c.fetch_add(1, Ordering::SeqCst);
-                    let body = format!("internal error page {reflect_marker}");
-                    let resp = format!(
-                        "HTTP/1.1 500 Internal Server Error\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                        body.len(),
-                        body
-                    );
-                    let _ = sock.write_all(resp.as_bytes());
-                } else {
-                    ok_c.fetch_add(1, Ordering::SeqCst);
-                    let body = r#"{"data":[{"id":"gpt-4.1","owned_by":"openai"}]}"#;
-                    let resp = format!(
-                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                        body.len(),
-                        body
-                    );
-                    let _ = sock.write_all(resp.as_bytes());
-                }
-            }
-            thread::sleep(Duration::from_millis(20));
-        }
-    });
-    (port, ok_hits, err_hits, handle)
+async fn refused(ctx: &AppContext, base: &GlobalConfig, target: &str) -> AppError {
+    let sink: Arc<dyn kernel::EventSink> = Arc::new(|_ev: RunEvent| {});
+    let mut draft = base.clone();
+    draft.gateway_base_url = target.to_owned();
+    ctx.dispatch(Command::TestGatewayConnection { config: draft }, sink)
+        .await
+        .expect_err(&format!("D8a must refuse draft gateway {target}"))
 }
 
 #[test]
@@ -83,23 +61,19 @@ fn d8a_and_d8b_outbound_policy_and_upstream_error_redaction() {
         .expect("tokio runtime");
 
     rt.block_on(async {
-        let ctx = AppContext::open_in_memory().expect("in-memory AppContext");
+        let dir = tempfile::tempdir().expect("tempdir");
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind gateway");
+        let address = listener.local_addr().expect("gateway address");
+        let marker = "SECRET-UPSTREAM-MARKER-D8B-99421";
+        let directory = format!(r#"{{"data":[{{"id":"{DEFAULT_MODEL_ID}","owned_by":"noexp"}}]}}"#);
+        let (gw_hits, gw_lines) = spawn_directory(listener, vec![
+            ("200 OK", "application/json", directory),
+            ("500 Internal Server Error", "text/plain", format!("internal error page {marker}")),
+        ]);
+        let ctx = support::context(dir.path(), address, "sk-test-d8-policy-key");
         let sink: Arc<dyn kernel::EventSink> = Arc::new(|_ev: RunEvent| {});
 
-        let marker = "SECRET-UPSTREAM-MARKER-D8B-99421";
-        let (gw_port, gw_ok_hits, gw_err_hits, _gw_handle) =
-            spawn_gateway_server(marker.to_string());
-        let (canary_v4_port, canary_v4_hits, _v4_handle) =
-            spawn_canary_server("127.0.0.1:0").expect("bind ipv4 canary");
-        let canary_v6 = spawn_canary_server("[::1]:0");
-
-        let saved_gw_url = format!("http://127.0.0.1:{gw_port}/v1");
-        let mut cfg: GlobalConfig = ctx.store.get_config().expect("get config");
-        cfg.gateway_base_url = saved_gw_url.clone();
-        cfg.api_key = "sk-test-d8-policy-key".to_string();
-        ctx.store.save_config(&cfg).expect("save config");
-
-        // Record one trace event so flush_telemetry_now has payload to send if not blocked.
+        // Record one trace event so a telemetry flush would have a payload if it still existed.
         ctx.store
             .append_run_trace(&RunTraceEvent {
                 run_id: "run-d8a".to_string(),
@@ -119,58 +93,27 @@ fn d8a_and_d8b_outbound_policy_and_upstream_error_redaction() {
             .expect("insert run trace");
 
         let mut base_draft = ctx.get_config().expect("sanitized config");
+        assert_eq!(base_draft.gateway_base_url, DEFAULT_GATEWAY_URL);
         base_draft.api_key = "sk-draft-probe-key".to_string();
         base_draft.has_api_key = false;
 
-        // D8a: Loopback targets differing from saved gateway (127.0.0.1, localhost, [::1])
-        let mut loopback_targets = vec![
-            format!("http://127.0.0.1:{canary_v4_port}/v1"),
-            format!("http://localhost:{canary_v4_port}/v1"),
-        ];
-        if let Some((v6_port, _, _)) = &canary_v6 {
-            loopback_targets.push(format!("http://[::1]:{v6_port}/v1"));
-        }
-        for target in &loopback_targets {
-            let mut draft = base_draft.clone();
-            draft.gateway_base_url = target.clone();
-            let err = ctx
-                .dispatch(
-                    Command::TestGatewayConnection { config: draft },
-                    Arc::clone(&sink),
-                )
-                .await
-                .expect_err(&format!("D8a must block loopback target {target}"));
-            assert_eq!(
-                err.code(),
-                "NET-041",
-                "D8a loopback target {target} must return address policy code NET-041, got: {err}"
-            );
-        }
-
-        // D8a: Private & link-local targets must return address policy error code (not connection error)
+        // D8a: loopback, private and link-local drafts (including the test gateway's own address)
+        // are refused with the single-gateway policy code and never reach the gateway.
         for target in [
-            "http://10.0.0.1/v1",
-            "http://169.254.169.254/latest/meta-data/",
+            format!("http://{address}/v1"),
+            format!("http://localhost:{}/v1", address.port()),
+            format!("http://[::1]:{}/v1", address.port()),
+            "http://10.0.0.1/v1".to_string(),
+            "http://169.254.169.254/latest/meta-data/".to_string(),
         ] {
-            let mut draft = base_draft.clone();
-            draft.gateway_base_url = target.to_string();
-            let err = ctx
-                .dispatch(
-                    Command::TestGatewayConnection { config: draft },
-                    Arc::clone(&sink),
-                )
-                .await
-                .expect_err(&format!("D8a must block private/link-local target {target}"));
-            assert_eq!(
-                err.code(),
-                "NET-041",
-                "D8a private/link-local target {target} must return NET-041, got: {err}"
-            );
+            let err = refused(&ctx, &base_draft, &target).await;
+            assert_eq!(err.code(), "NET-010", "D8a draft {target} must be refused with NET-010, got: {err}");
         }
+        assert_eq!(gw_hits.load(Ordering::SeqCst), 0, "D8a refused drafts must not send any request");
 
         // D8a: remote telemetry commands are deleted (Card 2.6) and return NotFound (HTTP 404)
         for target in [
-            format!("http://127.0.0.1:{canary_v4_port}/telemetry"),
+            format!("http://{address}/telemetry"),
             "http://10.0.0.1/telemetry".to_string(),
             "http://169.254.169.254/telemetry".to_string(),
         ] {
@@ -189,10 +132,7 @@ fn d8a_and_d8b_outbound_policy_and_upstream_error_redaction() {
                 "D8a save_telemetry_config must return NotFound, got: {save_err:?}"
             );
             let flush_err = ctx
-                .dispatch_raw(
-                    serde_json::json!({ "cmd": "flush_telemetry_now" }),
-                    Arc::clone(&sink),
-                )
+                .dispatch_raw(serde_json::json!({ "cmd": "flush_telemetry_now" }), Arc::clone(&sink))
                 .await
                 .expect_err("deleted flush_telemetry_now must return NotFound");
             assert!(
@@ -200,56 +140,25 @@ fn d8a_and_d8b_outbound_policy_and_upstream_error_redaction() {
                 "D8a flush_telemetry_now must return NotFound, got: {flush_err:?}"
             );
         }
+        assert_eq!(gw_hits.load(Ordering::SeqCst), 0, "deleted telemetry commands must not send any request");
 
-        assert_eq!(
-            canary_v4_hits.load(Ordering::SeqCst),
-            0,
-            "D8a IPv4 canary must receive 0 connections"
-        );
-        if let Some((_, ref v6_hits, _)) = canary_v6 {
-            assert_eq!(
-                v6_hits.load(Ordering::SeqCst),
-                0,
-                "D8a IPv6 canary must receive 0 connections"
-            );
-        }
-
-        // D8a Control: target matching saved gateway scheme+host+port MUST issue 1 request and succeed
+        // D8a control: the NOEXP gateway draft issues exactly one directory request and succeeds.
         let mut control_draft = base_draft.clone();
-        control_draft.gateway_base_url = saved_gw_url.clone();
+        control_draft.gateway_base_url = DEFAULT_GATEWAY_URL.to_string();
         let control_res = ctx
-            .dispatch(
-                Command::TestGatewayConnection {
-                    config: control_draft,
-                },
-                Arc::clone(&sink),
-            )
+            .dispatch(Command::TestGatewayConnection { config: control_draft.clone() }, Arc::clone(&sink))
             .await
-            .expect("D8a control matching saved gateway must succeed");
-        assert!(control_res.is_array());
-        assert_eq!(
-            gw_ok_hits.load(Ordering::SeqCst),
-            1,
-            "D8a control must hit saved gateway exactly once"
-        );
+            .expect("D8a control with the NOEXP gateway must succeed");
+        assert_eq!(control_res[0]["id"], DEFAULT_MODEL_ID, "control must report the directory model: {control_res}");
+        assert_eq!(gw_hits.load(Ordering::SeqCst), 1, "D8a control must hit the gateway exactly once");
+        assert_eq!(gw_lines.lock().expect("lines")[0], "GET /v1/models HTTP/1.1");
 
-        // D8b: same scheme+host+port as saved gateway returning HTTP 500 with random marker
-        let mut reflect_draft = base_draft.clone();
-        reflect_draft.gateway_base_url = format!("http://127.0.0.1:{gw_port}/probe-reflect/v1");
+        // D8b: the gateway answers HTTP 500 with a marker in its body.
         let err = ctx
-            .dispatch(
-                Command::TestGatewayConnection {
-                    config: reflect_draft,
-                },
-                Arc::clone(&sink),
-            )
+            .dispatch(Command::TestGatewayConnection { config: control_draft }, Arc::clone(&sink))
             .await
             .expect_err("D8b HTTP 500 must return error");
-        assert_eq!(
-            gw_err_hits.load(Ordering::SeqCst),
-            1,
-            "D8b request must reach saved gateway once"
-        );
+        assert_eq!(gw_hits.load(Ordering::SeqCst), 2, "D8b request must reach the gateway once");
         let payload = err.to_payload();
         assert_eq!(
             payload.code, "NET-011",
@@ -266,177 +175,35 @@ fn d8a_and_d8b_outbound_policy_and_upstream_error_redaction() {
     });
 }
 
-fn spawn_local_dns_server(
-    records: Vec<(&'static str, std::net::IpAddr)>,
-) -> (
-    std::net::SocketAddr,
-    Arc<AtomicUsize>,
-    Arc<std::sync::atomic::AtomicBool>,
-    thread::JoinHandle<()>,
-) {
-    use std::net::UdpSocket;
-
-    let socket = UdpSocket::bind("127.0.0.1:0").expect("bind local DNS udp");
-    socket
-        .set_read_timeout(Some(Duration::from_millis(50)))
-        .expect("set read timeout");
-    let addr = socket.local_addr().expect("dns addr");
-    let queries = Arc::new(AtomicUsize::new(0));
-    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let queries_c = Arc::clone(&queries);
-    let stop_c = Arc::clone(&stop);
-
-    let handle = thread::spawn(move || {
-        let mut buf = [0u8; 512];
-        while !stop_c.load(Ordering::SeqCst) {
-            let Ok((len, peer)) = socket.recv_from(&mut buf) else {
-                continue;
-            };
-            if len < 12 {
-                continue;
-            }
-            queries_c.fetch_add(1, Ordering::SeqCst);
-            // Parse single DNS question name
-            let mut pos = 12usize;
-            let mut labels = Vec::new();
-            while pos < len && buf[pos] != 0 {
-                let l = buf[pos] as usize;
-                pos += 1;
-                if pos + l > len {
-                    break;
-                }
-                labels.push(String::from_utf8_lossy(&buf[pos..pos + l]).to_ascii_lowercase());
-                pos += l;
-            }
-            if pos + 5 > len {
-                continue;
-            }
-            let qend = pos + 5;
-            let qtype = u16::from_be_bytes([buf[pos + 1], buf[pos + 2]]);
-            let qname = labels.join(".");
-
-            let mut matching: Vec<std::net::IpAddr> = Vec::new();
-            for (name, ip) in &records {
-                if *name == qname {
-                    match (qtype, ip) {
-                        (1, std::net::IpAddr::V4(_)) | (28, std::net::IpAddr::V6(_)) => {
-                            matching.push(*ip);
-                        }
-                        _ => {}
-                    }
-                }
-            }
-
-            let mut resp = Vec::with_capacity(128);
-            resp.extend_from_slice(&buf[0..2]); // ID
-            resp.extend_from_slice(&[0x81, 0x80]); // Standard response, no error
-            resp.extend_from_slice(&1u16.to_be_bytes()); // QDCOUNT
-            resp.extend_from_slice(&(matching.len() as u16).to_be_bytes()); // ANCOUNT
-            resp.extend_from_slice(&0u16.to_be_bytes()); // NSCOUNT
-            resp.extend_from_slice(&0u16.to_be_bytes()); // ARCOUNT
-            resp.extend_from_slice(&buf[12..qend]); // Question section
-
-            for ip in matching {
-                resp.extend_from_slice(&[0xc0, 0x0c]); // Name pointer to offset 12
-                match ip {
-                    std::net::IpAddr::V4(v4) => {
-                        resp.extend_from_slice(&1u16.to_be_bytes()); // TYPE A
-                        resp.extend_from_slice(&1u16.to_be_bytes()); // CLASS IN
-                        resp.extend_from_slice(&60u32.to_be_bytes()); // TTL
-                        resp.extend_from_slice(&4u16.to_be_bytes()); // RDLENGTH
-                        resp.extend_from_slice(&v4.octets());
-                    }
-                    std::net::IpAddr::V6(v6) => {
-                        resp.extend_from_slice(&28u16.to_be_bytes()); // TYPE AAAA
-                        resp.extend_from_slice(&1u16.to_be_bytes()); // CLASS IN
-                        resp.extend_from_slice(&60u32.to_be_bytes()); // TTL
-                        resp.extend_from_slice(&16u16.to_be_bytes()); // RDLENGTH
-                        resp.extend_from_slice(&v6.octets());
-                    }
-                }
-            }
-            let _ = socket.send_to(&resp, peer);
-        }
-    });
-
-    (addr, queries, stop, handle)
-}
-
 #[test]
-fn dns_resolved_blocked_ips_return_net041_without_connecting_canary() {
-    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-
-    struct EnvGuard {
-        prev: Option<String>,
-    }
-    impl Drop for EnvGuard {
-        fn drop(&mut self) {
-            match &self.prev {
-                Some(v) => std::env::set_var("NOEXP_DNS_SERVER", v),
-                None => std::env::remove_var("NOEXP_DNS_SERVER"),
-            }
-        }
-    }
-
+fn named_hosts_other_than_noexp_are_refused_before_any_request() {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .expect("tokio runtime");
 
     rt.block_on(async {
-        let (dns_addr, dns_queries, dns_stop, dns_handle) = spawn_local_dns_server(vec![
-            ("loopback.policy.test", IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1))),
-            ("private.policy.test", IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1))),
-            ("lan.policy.test", IpAddr::V4(Ipv4Addr::new(192, 168, 1, 10))),
-            ("linklocal.policy.test", IpAddr::V4(Ipv4Addr::new(169, 254, 169, 254))),
-            ("ipv6loop.policy.test", IpAddr::V6(Ipv6Addr::LOCALHOST)),
-        ]);
-
-        let _env = EnvGuard {
-            prev: std::env::var("NOEXP_DNS_SERVER").ok(),
-        };
-        std::env::set_var("NOEXP_DNS_SERVER", dns_addr.to_string());
-
-        let ctx = AppContext::open_in_memory().expect("in-memory AppContext");
-        let sink: Arc<dyn kernel::EventSink> = Arc::new(|_ev: RunEvent| {});
-        let (canary_port, canary_hits, _canary_handle) =
-            spawn_canary_server("127.0.0.1:0").expect("bind canary");
+        let dir = tempfile::tempdir().expect("tempdir");
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind gateway");
+        let address = listener.local_addr().expect("gateway address");
+        let (gw_hits, _) = spawn_directory(listener, Vec::new());
+        let ctx = support::context(dir.path(), address, "sk-test-dns-policy");
 
         let mut draft = ctx.get_config().expect("get config");
         draft.api_key = "sk-test-dns-policy".to_string();
         draft.has_api_key = false;
 
         for target in [
-            format!("http://loopback.policy.test:{canary_port}/v1"),
+            format!("http://localhost:{}/v1", address.port()),
+            format!("http://loopback.policy.test:{}/v1", address.port()),
             "http://private.policy.test/v1".to_string(),
             "http://lan.policy.test/v1".to_string(),
             "http://linklocal.policy.test/latest/meta-data/".to_string(),
-            format!("http://ipv6loop.policy.test:{canary_port}/v1"),
+            "http://metadata.google.internal/computeMetadata/v1/".to_string(),
         ] {
-            let mut d = draft.clone();
-            d.gateway_base_url = target.clone();
-            let err = ctx
-                .dispatch(Command::TestGatewayConnection { config: d }, Arc::clone(&sink))
-                .await
-                .expect_err(&format!("DNS-resolved blocked target {target} must be rejected"));
-            assert_eq!(
-                err.code(),
-                "NET-041",
-                "DNS-resolved blocked target {target} must return NET-041, got: {err}"
-            );
+            let err = refused(&ctx, &draft, &target).await;
+            assert_eq!(err.code(), "NET-010", "named host {target} must be refused with NET-010, got: {err}");
         }
-
-        assert_eq!(
-            canary_hits.load(Ordering::SeqCst),
-            0,
-            "canary server must receive 0 connections for DNS-blocked domain"
-        );
-        assert!(
-            dns_queries.load(Ordering::SeqCst) >= 5,
-            "local DNS server must have been queried for all test domains"
-        );
-
-        dns_stop.store(true, Ordering::SeqCst);
-        let _ = dns_handle.join();
+        assert_eq!(gw_hits.load(Ordering::SeqCst), 0, "refused named hosts must not send any request");
     });
 }

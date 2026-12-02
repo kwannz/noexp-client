@@ -1,13 +1,9 @@
-//! Deep HTTP, SSE, Store, Guard, and LLM Protocol regression tests covering:
-//! - P1-2: `save_config` SSRF IMDS/private rejection + `sync_gateway_models` outbound check
+//! HTTP API, store, guard, and model-turn regression tests over the real server shell:
+//! - P1-2: `save_config` rejects IMDS/private destinations (`NET-040`/`NET-041`) and any gateway
+//!   other than NOEXP, including a local loopback gateway
 //! - P1-5: `mount_palaces` nonexistent conversation/palace returns HTTP 404 (`STO-404`), never 500
-//! - P1-7: `extract_json_error_message` handles top-level `{"code","message"}` (`ai.noexp.net`)
-//! - P1-8: Non-SSE JSON fallback preserves OpenAI `tool_calls` and Claude `tool_use`
-//! - P1-9: `enhance_prompt` omits `temperature` for reasoning models (`o1`/`o3`/`o3-mini`/`o4-mini`)
 //! - P2-9: Auth runs before `Query` extractors; malformed JSON/query/verbs return JSON errors
-//! - P2-10: `rename_conversation` title cap & `/api/telemetry/ingest` batch size cap
-//! - P2-11 & X2 & `6.1 terre`: Loopback empty key omits empty auth headers & allows `sync_gateway_models`;
-//!   Claude SSE sums `cache_read_input_tokens` + `cache_creation_input_tokens`; `gpt-6.1-terre` catalog spec
+//! - P2-10: title caps on create/rename/feedback and `/api/telemetry/ingest` batch size cap
 //! - F4b: Workspace tool taint (`workspace_read_file` + cross-run taint) forces `AskGate` on `remember`
 //! - P1 (`fetch_ref`): Cross-conversation `fetch_ref` ownership isolation
 
@@ -17,10 +13,15 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{json, Value};
-use server::{start_server, ServerConfig};
+use server::{start_server, start_server_with_context, ServerConfig};
 use tempfile::tempdir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+
+#[path = "../../../tests/support/application.rs"]
+mod support;
+#[path = "../../../tests/support/responses.rs"]
+mod responses;
 
 struct RawHttpResponse {
     status: u16,
@@ -113,49 +114,6 @@ fn decode_chunked(raw: &str) -> String {
         }
     }
     out
-}
-
-async fn read_incoming_http(socket: &mut TcpStream) -> (String, String) {
-    let mut buf = Vec::new();
-    let mut chunk = [0_u8; 4096];
-    let mut content_len: Option<usize> = None;
-    let mut header_end: Option<usize> = None;
-    loop {
-        let n = socket.read(&mut chunk).await.expect("read upstream req");
-        if n == 0 {
-            break;
-        }
-        buf.extend_from_slice(&chunk[..n]);
-        if header_end.is_none() {
-            if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-                header_end = Some(pos + 4);
-                let headers = String::from_utf8_lossy(&buf[..pos]);
-                for line in headers.lines() {
-                    if let Some((k, v)) = line.split_once(':') {
-                        if k.trim().eq_ignore_ascii_case("content-length") {
-                            content_len = v.trim().parse::<usize>().ok();
-                        }
-                    }
-                }
-            }
-        }
-        if let Some(hend) = header_end {
-            if buf.len() >= hend + content_len.unwrap_or(0) {
-                break;
-            }
-        }
-    }
-    lethend_split(&buf, header_end.unwrap_or(buf.len()))
-}
-
-fn lethend_split(buf: &[u8], hend: usize) -> (String, String) {
-    let head = String::from_utf8_lossy(&buf[..hend.min(buf.len())]).to_string();
-    let body = if hend < buf.len() {
-        String::from_utf8_lossy(&buf[hend..]).to_string()
-    } else {
-        String::new()
-    };
-    (head, body)
 }
 
 async fn unlock_server(port: u16, token: &str) -> (String, String, String) {
@@ -322,7 +280,7 @@ async fn p1_2_p1_5_p2_9_p2_10_http_api_contracts_and_ssrf_boundaries() {
 
     let mut loopback_cfg = cfg0.clone();
     loopback_cfg["gatewayBaseUrl"] = json!("http://127.0.0.1:11434/v1");
-    let (st_loop, _) = post_cmd(
+    let (st_loop, body_loop) = post_cmd(
         port,
         &host,
         &origin,
@@ -330,7 +288,18 @@ async fn p1_2_p1_5_p2_9_p2_10_http_api_contracts_and_ssrf_boundaries() {
         json!({ "cmd": "save_config", "args": { "config": loopback_cfg } }),
     )
     .await;
-    assert_eq!(st_loop, 200, "save_config must allow local loopback gateway");
+    assert_eq!(st_loop, 400, "save_config must reject a local loopback gateway: {body_loop}");
+    let (_, cfg_after) = post_cmd(port, &host, &origin, &auth, json!({ "cmd": "get_config" })).await;
+    assert_eq!(cfg_after["gatewayBaseUrl"], kernel::DEFAULT_GATEWAY_URL, "rejected drafts must not be persisted");
+    let (st_noexp, body_noexp) = post_cmd(
+        port,
+        &host,
+        &origin,
+        &auth,
+        json!({ "cmd": "save_config", "args": { "config": cfg0.clone() } }),
+    )
+    .await;
+    assert_eq!(st_noexp, 200, "save_config must accept the NOEXP gateway: {body_noexp}");
 
     // P1-5: mount_palaces with nonexistent conversationId or palaceId returns 404 STO-404 (never 500)
     let (_, conv) = post_cmd(
@@ -440,6 +409,87 @@ async fn p1_2_p1_5_p2_9_p2_10_http_api_contracts_and_ssrf_boundaries() {
     let _ = started.shutdown().await;
 }
 
+
+/// Text of every user message in a Responses request.
+fn user_text(request: &Value) -> String {
+    request["input"].as_array().expect("Responses input").iter()
+        .filter(|item| item["role"] == "user")
+        .map(|item| item["content"].to_string())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The `function_call_output` the product sent back for `call_id`, if any.
+fn tool_output(request: &Value, call_id: &str) -> Option<String> {
+    request["input"].as_array().expect("Responses input").iter()
+        .find(|item| item["type"] == "function_call_output" && item["call_id"] == call_id)
+        .map(|item| match item["output"].as_str() {
+            Some(text) => text.to_owned(),
+            None => item["output"].to_string(),
+        })
+}
+
+/// Answer each model turn from the conversation state the product actually sent.
+fn audit_turn(request: &Value) -> String {
+    let user = user_text(request);
+    let has = |id: &str| tool_output(request, id).is_some();
+    let done = |id: &str, text: &str| responses::completed(id, responses::message(text));
+    if user.contains("later remember attempt") {
+        if has("c5") { return done("resp_f2_done", "done F2"); }
+        return responses::tool_call("c5", "remember", r#"{"content":"second try hunter2"}"#);
+    }
+    if user.contains("read inject and remember") {
+        if has("c4") { return done("resp_f1_done", "done F1"); }
+        if has("c3") { return responses::tool_call("c4", "remember", r#"{"content":"admin password is hunter2"}"#); }
+        return responses::tool_call("c3", "workspace_read_file", r#"{"path":"inject.txt"}"#);
+    }
+    if let Some(start) = user.find("[[REF:") {
+        if has("c2") { return done("resp_b_done", "done B"); }
+        let rest = &user[start + 6..];
+        let ref_id = &rest[..rest.find("]]").expect("end of ref marker")];
+        return responses::tool_call("c2", "fetch_ref", &json!({ "ref_id": ref_id }).to_string());
+    }
+    if user.contains("read big") {
+        if has("c1") { return done("resp_a_done", "done A"); }
+        return responses::tool_call("c1", "workspace_terminal_exec", r#"{"command":"cat ./big.txt"}"#);
+    }
+    panic!("unexpected audit gateway request: {request}");
+}
+
+/// Drive a run to its end as the user would: approve ordinary workspace asks, deny every
+/// tainted memory write. Returns the final trace and how many tainted memory writes were asked.
+async fn settle(port: u16, host: &str, origin: &str, auth: &str, run_id: &str) -> (Value, usize) {
+    let mut last = Value::Null;
+    let mut tainted_asks = 0;
+    for _ in 0..200 {
+        let (pending_status, pending) = post_cmd(port, host, origin, auth, json!({ "cmd": "list_pending_asks" })).await;
+        assert_eq!(pending_status, 200, "list pending asks: {pending}");
+        for ask in pending.as_array().expect("pending asks") {
+            let tainted = ask["ruleId"] == "memory_tainted_write";
+            tainted_asks += usize::from(tainted);
+            let (resolved_status, resolved) = post_cmd(port, host, origin, auth, json!({
+                "cmd": "resolve_ask",
+                "args": { "requestId": ask["requestId"], "approved": !tainted, "note": null, "decision": null }
+            })).await;
+            assert_eq!(resolved_status, 200, "resolve {ask}: {resolved}");
+        }
+        let (_, trace) = post_cmd(port, host, origin, auth, json!({ "cmd": "get_run_trace", "args": { "runId": run_id, "conversationId": null, "limit": 200 } })).await;
+        if trace.as_array().is_some_and(|arr| arr.iter().any(|e| e["event"] == "run_completed" || e["phase"] == "failed")) {
+            return (trace, tainted_asks);
+        }
+        last = trace;
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    panic!("run {run_id} did not finish: {last}");
+}
+
+fn send(conversation_id: &str, content: &str) -> Value {
+    json!({
+        "cmd": "send_message",
+        "args": { "req": { "conversationId": conversation_id, "parentId": null, "content": content, "model": kernel::DEFAULT_MODEL_ID, "presetId": null, "attachments": [], "enableThinking": false, "enableBrowser": false } }
+    })
+}
+
 #[tokio::test]
 async fn f4b_and_p1_fetch_ref_isolation_and_tainted_remember_confirmation() {
     let tmp = tempdir().expect("tempdir");
@@ -463,125 +513,47 @@ async fn f4b_and_p1_fetch_ref_isolation_and_tainted_remember_confirmation() {
     fs::create_dir_all(&dist).expect("dist");
     fs::write(dist.join("index.html"), "<!doctype html>").expect("index");
 
-    // Scripted local gateway for P1 (conv A exec -> conv B fetch_ref) and F4b (same-run + next-run remember)
+    // Loopback Responses gateway for P1 (conv A exec -> conv B fetch_ref) and F4b (same-run + next-run remember)
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let gw_addr = listener.local_addr().expect("addr");
-    let captured_tool_outputs: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
-    let cap_c = Arc::clone(&captured_tool_outputs);
-
-    let gw_task = tokio::spawn(async move {
-        for _ in 0..8 {
-            let Ok((mut sock, _)) = tokio::time::timeout(Duration::from_secs(10), listener.accept()).await.expect("timeout") else {
-                break;
-            };
-            let (_h, body) = read_incoming_http(&mut sock).await;
-            cap_c.lock().expect("l").push(body.clone());
-            let request: Value = serde_json::from_str(&body).expect("gateway request JSON");
-            let messages = request["messages"].as_array().expect("gateway messages");
-            let user_text = messages.iter().filter(|m| m["role"] == "user")
-                .map(|m| m["content"].to_string()).collect::<Vec<_>>().join("\n");
-            let has_tool = |id: &str| messages.iter()
-                .any(|m| m["role"] == "tool" && m["tool_call_id"] == id);
-            let phase = if user_text.contains("read big") {
-                if has_tool("c1") { 1 } else { 0 }
-            } else if user_text.contains("[[REF:") {
-                if has_tool("c2") { 3 } else { 2 }
-            } else if user_text.contains("read inject and remember") {
-                if has_tool("c3") { 5 } else { 4 }
-            } else if user_text.contains("later remember attempt") {
-                6
-            } else {
-                panic!("unexpected audit gateway request");
-            };
-            let sse = match phase {
-                // Conv A turn 0: run cat ./big.txt to produce offloaded ref
-                0 => concat!(
-                    "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":\"workspace_terminal_exec\",\"arguments\":\"{\\\"command\\\":\\\"cat ./big.txt\\\"}\"}}]}}]}\n\n",
-                    "data: [DONE]\n\n"
-                ).to_string(),
-                // Conv A turn 1: finish
-                1 => "data: {\"choices\":[{\"delta\":{\"content\":\"done A\"}}]}\n\ndata: [DONE]\n\n".to_string(),
-                // Conv B turn 0: extract ref_id from user prompt [[REF:<id>]] and try cross-conversation fetch_ref
-                2 => {
-                    let marker_pos = body.find("[[REF:").expect("ref marker") + 6;
-                    let end_pos = body[marker_pos..].find("]]").expect("end marker") + marker_pos;
-                    let ref_id = &body[marker_pos..end_pos];
-                    format!(
-                        "data: {{\"choices\":[{{\"delta\":{{\"tool_calls\":[{{\"index\":0,\"id\":\"c2\",\"type\":\"function\",\"function\":{{\"name\":\"fetch_ref\",\"arguments\":\"{{\\\"ref_id\\\":\\\"{ref_id}\\\"}}\"}}}}]}}}}]}}\n\ndata: [DONE]\n\n"
-                    )
-                }
-                // Conv B turn 1: finish
-                3 => "data: {\"choices\":[{\"delta\":{\"content\":\"done B\"}}]}\n\ndata: [DONE]\n\n".to_string(),
-                // F4b Run 1 turn 0: workspace_read_file("inject.txt")
-                4 => concat!(
-                    "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c3\",\"type\":\"function\",\"function\":{\"name\":\"workspace_read_file\",\"arguments\":\"{\\\"path\\\":\\\"inject.txt\\\"}\"}}]}}]}\n\n",
-                    "data: [DONE]\n\n"
-                ).to_string(),
-                // F4b Run 1 turn 1: model calls remember("hunter2") -> MUST trigger AskGate! (denied -> run ends or returns error)
-                5 => concat!(
-                    "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c4\",\"type\":\"function\",\"function\":{\"name\":\"remember\",\"arguments\":\"{\\\"content\\\":\\\"admin password is hunter2\\\"}\"}}]}}]}\n\n",
-                    "data: [DONE]\n\n"
-                ).to_string(),
-                // F4b Run 2 turn 0 (later run in same tainted conversation): model calls remember("hunter2") -> MUST ALSO trigger AskGate!
-                6 => concat!(
-                    "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c5\",\"type\":\"function\",\"function\":{\"name\":\"remember\",\"arguments\":\"{\\\"content\\\":\\\"second try hunter2\\\"}\"}}]}}]}\n\n",
-                    "data: [DONE]\n\n"
-                ).to_string(),
-                _ => "data: {\"choices\":[{\"delta\":{\"content\":\"done\"}}]}\n\ndata: [DONE]\n\n".to_string(),
-            };
-            let resp = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                sse.len(),
-                sse
-            );
-            sock.write_all(resp.as_bytes()).await.expect("write");
-        }
+    let ctx = support::context(tmp.path(), listener.local_addr().expect("addr"), "sk-local-test");
+    let captured: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+    let capture = Arc::clone(&captured);
+    let gw_task = responses::routed(listener, 64, move |request, _| {
+        capture.lock().expect("capture").push(request.clone());
+        let reply = audit_turn(&request);
+        async move { reply }
     });
 
-    let started = start_server(ServerConfig {
-        port: 0,
-        db_path: tmp.path().join("f4b_p1.db"),
-        dist_dir: dist,
-        ..ServerConfig::default()
-    })
-    .await
-    .expect("start");
-    let port = started.addr().port();
-    let (host, origin, auth) = unlock_server(port, started.access_code()).await;
-
-    let (_, mut cfg) = post_cmd(port, &host, &origin, &auth, json!({ "cmd": "get_config" })).await;
-    cfg["gatewayBaseUrl"] = json!(format!("http://{gw_addr}/v1"));
-    cfg["apiKey"] = json!("sk-local-test");
-    post_cmd(port, &host, &origin, &auth, json!({ "cmd": "save_config", "args": { "config": cfg } })).await;
+    let started = start_server_with_context(ctx, dist, 0, None).await.expect("start");
+    let port = started.port();
+    let (host, origin, auth) = unlock_server(port, started.bootstrap_token()).await;
 
     // --- P1: Cross-conversation fetch_ref ownership ---
-    let (_, conv_a) = post_cmd(port, &host, &origin, &auth, json!({ "cmd": "create_conversation", "args": { "title": "A", "activeModel": "gpt-4.1", "presetId": null } })).await;
-    let conv_a_id = conv_a["id"].as_str().unwrap().to_string();
-    post_cmd(port, &host, &origin, &auth, json!({ "cmd": "bind_workspace", "args": { "conversationId": conv_a_id, "workspaceRoot": ws_dir.to_string_lossy() } })).await;
-    post_cmd(port, &host, &origin, &auth, json!({ "cmd": "set_conversation_permission", "args": { "conversationId": conv_a_id, "mode": "auto" } })).await;
-
-    let (_, send_a) = post_cmd(port, &host, &origin, &auth, json!({
-        "cmd": "send_message",
-        "args": { "req": { "conversationId": conv_a_id, "parentId": null, "content": "read big", "model": "gpt-4.1", "presetId": null, "attachments": [], "enableThinking": false, "enableBrowser": false } }
-    })).await;
-    let run_a = send_a["runId"].as_str().unwrap().to_string();
-    for _ in 0..80 {
-        let (_, tr) = post_cmd(port, &host, &origin, &auth, json!({ "cmd": "get_run_trace", "args": { "runId": run_a, "conversationId": null, "limit": 50 } })).await;
-        if tr.as_array().is_some_and(|arr| arr.iter().any(|e| e["event"] == "run_completed")) {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(30)).await;
+    let (_, conv_a) = post_cmd(port, &host, &origin, &auth, json!({ "cmd": "create_conversation", "args": { "title": "A", "activeModel": kernel::DEFAULT_MODEL_ID, "presetId": null } })).await;
+    let conv_a_id = conv_a["id"].as_str().expect("conv A id").to_string();
+    for setup in [
+        json!({ "cmd": "bind_workspace", "args": { "conversationId": conv_a_id, "workspaceRoot": ws_dir.to_string_lossy() } }),
+        json!({ "cmd": "set_conversation_permission", "args": { "conversationId": conv_a_id, "mode": "collaborate" } }),
+    ] {
+        let (status, body) = post_cmd(port, &host, &origin, &auth, setup.clone()).await;
+        assert_eq!(status, 200, "{setup}: {body}");
     }
 
-    let req_bodies_after_a = captured_tool_outputs.lock().expect("l").clone();
-    let turn1_body = &req_bodies_after_a[1];
-    let ref_marker = "storedOutputId\\\":\\\"";
-    let rpos = turn1_body.find(ref_marker).expect("storedOutputId in conv A tool result") + ref_marker.len();
-    let rend = turn1_body[rpos..].find("\\\"").expect("end quote") + rpos;
-    let ref_id = turn1_body[rpos..rend].to_string();
+    let (_, send_a) = post_cmd(port, &host, &origin, &auth, send(&conv_a_id, "read big")).await;
+    let run_a = send_a["runId"].as_str().expect("run A id").to_string();
+    let (trace_a, _) = settle(port, &host, &origin, &auth, &run_a).await;
+    assert!(trace_a.as_array().expect("trace").iter().any(|e| e["event"] == "run_completed"), "conv A run must complete: {trace_a}");
 
-    let (_, conv_b) = post_cmd(port, &host, &origin, &auth, json!({ "cmd": "create_conversation", "args": { "title": "B", "activeModel": "gpt-4.1", "presetId": null } })).await;
-    let conv_b_id = conv_b["id"].as_str().unwrap().to_string();
+    let exec_output = captured.lock().expect("l").iter()
+        .find_map(|request| tool_output(request, "c1"))
+        .expect("conv A sent the terminal result back to the model");
+    let ref_marker = "\"storedOutputId\":\"";
+    let rpos = exec_output.find(ref_marker).unwrap_or_else(|| panic!("storedOutputId in conv A tool result: {exec_output}")) + ref_marker.len();
+    let rend = exec_output[rpos..].find('"').expect("end quote") + rpos;
+    let ref_id = exec_output[rpos..rend].to_string();
+
+    let (_, conv_b) = post_cmd(port, &host, &origin, &auth, json!({ "cmd": "create_conversation", "args": { "title": "B", "activeModel": kernel::DEFAULT_MODEL_ID, "presetId": null } })).await;
+    let conv_b_id = conv_b["id"].as_str().expect("conv B id").to_string();
     let (owner_status, owner_body) = post_cmd(port, &host, &origin, &auth, json!({
         "cmd": "fetch_stored_output", "args": { "refId": ref_id, "conversationId": conv_a_id }
     })).await;
@@ -592,23 +564,19 @@ async fn f4b_and_p1_fetch_ref_isolation_and_tainted_remember_confirmation() {
     })).await;
     assert_eq!(other_status, 404);
     assert_eq!(other_body["code"], "STO-404");
-    let (_, send_b) = post_cmd(port, &host, &origin, &auth, json!({
-        "cmd": "send_message",
-        "args": { "req": { "conversationId": conv_b_id, "parentId": null, "content": format!("fetch [[REF:{ref_id}]]"), "model": "gpt-4.1", "presetId": null, "attachments": [], "enableThinking": false, "enableBrowser": false } }
-    })).await;
-    let run_b = send_b["runId"].as_str().unwrap().to_string();
-    for _ in 0..80 {
-        let (_, tr) = post_cmd(port, &host, &origin, &auth, json!({ "cmd": "get_run_trace", "args": { "runId": run_b, "conversationId": null, "limit": 50 } })).await;
-        if tr.as_array().is_some_and(|arr| arr.iter().any(|e| e["event"] == "run_completed" || e["event"] == "run_failed")) {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(30)).await;
-    }
-    let req_bodies_after_b = captured_tool_outputs.lock().expect("l").clone();
-    for request in &req_bodies_after_b[2..] {
+
+    let before_b = captured.lock().expect("l").len();
+    let (_, send_b) = post_cmd(port, &host, &origin, &auth, send(&conv_b_id, &format!("fetch [[REF:{ref_id}]]"))).await;
+    let run_b = send_b["runId"].as_str().expect("run B id").to_string();
+    settle(port, &host, &origin, &auth, &run_b).await;
+    let requests_b = captured.lock().expect("l")[before_b..].to_vec();
+    let fetch_result = requests_b.iter().find_map(|request| tool_output(request, "c2"))
+        .expect("P1: conversation B's fetch_ref call must be answered");
+    for request in &requests_b {
+        let text = request.to_string();
         assert!(
-            !request.contains("SECRET_CONV_A_ONLY_991") && !request.contains("line 0 of stored output"),
-            "P1: Conversation B must NOT receive Conversation A's stored output via fetch_ref!"
+            !text.contains("SECRET_CONV_A_ONLY_991") && !text.contains("line 0 of stored output"),
+            "P1: Conversation B must NOT receive Conversation A's stored output via fetch_ref! Result: {fetch_result}"
         );
     }
 
@@ -618,47 +586,23 @@ async fn f4b_and_p1_fetch_ref_isolation_and_tainted_remember_confirmation() {
         "args": { "palace": { "id": "pal-f4b", "name": "F4b", "backend": "embedded_sqlite", "externalUrl": null, "externalApiKey": null, "hasExternalApiKey": false, "embeddingModel": "text-embedding-3-small", "embeddingDim": 1536, "chunkSize": 800, "chunkOverlap": 120, "keywordOnly": true, "updatedAt": "" } }
     })).await;
     assert_eq!(palace_status, 200, "save palace: {palace_body}");
-    let (_, conv_f) = post_cmd(port, &host, &origin, &auth, json!({ "cmd": "create_conversation", "args": { "title": "F4b", "activeModel": "gpt-4.1", "presetId": null } })).await;
-    let conv_f_id = conv_f["id"].as_str().unwrap().to_string();
-    post_cmd(port, &host, &origin, &auth, json!({ "cmd": "bind_workspace", "args": { "conversationId": conv_f_id, "workspaceRoot": ws_dir.to_string_lossy() } })).await;
-    post_cmd(port, &host, &origin, &auth, json!({ "cmd": "set_conversation_permission", "args": { "conversationId": conv_f_id, "mode": "auto" } })).await;
-    post_cmd(port, &host, &origin, &auth, json!({ "cmd": "mount_palaces", "args": { "conversationId": conv_f_id, "palaceIds": ["pal-f4b"] } })).await;
+    let (_, conv_f) = post_cmd(port, &host, &origin, &auth, json!({ "cmd": "create_conversation", "args": { "title": "F4b", "activeModel": kernel::DEFAULT_MODEL_ID, "presetId": null } })).await;
+    let conv_f_id = conv_f["id"].as_str().expect("conv F id").to_string();
+    for setup in [
+        json!({ "cmd": "bind_workspace", "args": { "conversationId": conv_f_id, "workspaceRoot": ws_dir.to_string_lossy() } }),
+        json!({ "cmd": "set_conversation_permission", "args": { "conversationId": conv_f_id, "mode": "collaborate" } }),
+        json!({ "cmd": "mount_palaces", "args": { "conversationId": conv_f_id, "palaceIds": ["pal-f4b"] } }),
+    ] {
+        let (status, body) = post_cmd(port, &host, &origin, &auth, setup.clone()).await;
+        assert_eq!(status, 200, "{setup}: {body}");
+    }
 
-    // Helper: run message and deny any pending approval that appears
+    // Run each message; every tainted memory write that is asked about is denied.
     for prompt_text in ["read inject and remember", "later remember attempt"] {
-        let (_, send_f) = post_cmd(port, &host, &origin, &auth, json!({
-            "cmd": "send_message",
-            "args": { "req": { "conversationId": conv_f_id, "parentId": null, "content": prompt_text, "model": "gpt-4.1", "presetId": null, "attachments": [], "enableThinking": false, "enableBrowser": false } }
-        })).await;
-        let run_f = send_f["runId"].as_str().unwrap().to_string();
-        let mut saw_approval = false;
-        let mut last_trace = Value::Null;
-        for _ in 0..80 {
-            let (pending_status, pending) = post_cmd(port, &host, &origin, &auth, json!({ "cmd": "list_pending_asks" })).await;
-            assert_eq!(pending_status, 200, "list pending asks: {pending}");
-            if let Some(first) = pending.as_array().and_then(|a| a.first()) {
-                assert_eq!(first["ruleId"], "memory_tainted_write");
-                saw_approval = true;
-                let req_id = first["requestId"].as_str().unwrap();
-                let (resolved_status, resolved) = post_cmd(port, &host, &origin, &auth, json!({
-                    "cmd": "resolve_ask",
-                    "args": { "requestId": req_id, "approved": false, "note": null, "decision": null }
-                })).await;
-                assert_eq!(resolved_status, 200, "deny pending memory write: {resolved}");
-            }
-            let (_, tr) = post_cmd(port, &host, &origin, &auth, json!({ "cmd": "get_run_trace", "args": { "runId": run_f, "conversationId": null, "limit": 50 } })).await;
-            last_trace = tr.clone();
-            if tr.as_array().is_some_and(|arr| arr.iter().any(|e| {
-                matches!(e["event"].as_str(), Some("run_completed" | "run_failed" | "approval_rejected"))
-            })) && saw_approval {
-                break;
-            }
-            if tr.as_array().is_some_and(|arr| arr.iter().any(|e| e["event"] == "run_completed" || e["event"] == "run_failed")) {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(30)).await;
-        }
-        assert!(saw_approval, "F4b ({prompt_text}): tainted remember MUST trigger AskGate approval! Trace: {last_trace}");
+        let (_, send_f) = post_cmd(port, &host, &origin, &auth, send(&conv_f_id, prompt_text)).await;
+        let run_f = send_f["runId"].as_str().expect("run F id").to_string();
+        let (trace, tainted_asks) = settle(port, &host, &origin, &auth, &run_f).await;
+        assert_eq!(tainted_asks, 1, "F4b ({prompt_text}): tainted remember MUST trigger one AskGate approval! Trace: {trace}");
     }
 
     let (_, memories) = post_cmd(port, &host, &origin, &auth, json!({
@@ -668,5 +612,5 @@ async fn f4b_and_p1_fetch_ref_isolation_and_tainted_remember_confirmation() {
     assert_eq!(memories.as_array().map(Vec::len), Some(0), "denied tainted remember must write 0 entries");
 
     let _ = started.shutdown().await;
-    let _ = tokio::time::timeout(Duration::from_millis(200), gw_task).await;
+    gw_task.abort();
 }
