@@ -16,6 +16,7 @@ export const envZhCN: Record<keyof typeof envEn, string> = {
   "env.connecting": "正在连接…",
   "env.connect": "连接",
   "env.released": "已断开 {host}：已没有对话使用它，它的命令与端口转发已停止。",
+  "env.releaseFailed": "对话已切换到本地，但断开服务器失败：{error}",
   "env.failedHint": "重连 5 分钟后已放弃。服务器可达后请点重试。",
   "env.stoppedHint": "你已断开此服务器。重新连接后才能使用。",
   "env.localPortSame": "本地端口（相同）",

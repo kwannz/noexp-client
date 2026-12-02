@@ -42,6 +42,11 @@ interface SshStore {
    * the disconnected summary is returned so the caller can say so.
    */
   bind: (conversationId: string, profileId: string | null) => Promise<SshHostSummary | null>;
+  /**
+   * Records that the backend already moved the conversation to local (binding a local folder
+   * does that in the same step) and releases the host like `bind` does.
+   */
+  boundLocally: (conversationId: string) => Promise<SshHostSummary | null>;
 }
 
 const configOf = (summary: SshHostSummary, change: Partial<SshHostConfig> = {}): SshHostConfig => ({
@@ -51,6 +56,17 @@ const configOf = (summary: SshHostSummary, change: Partial<SshHostConfig> = {}):
 
 export const useSshStore = create<SshStore>((set, get) => {
   const apply = (summary: SshHostSummary) => { get().upsert(summary); return summary; };
+  /** Mirrors a stored binding; a host no other conversation uses any more is disconnected. */
+  const applyBinding = async (conversationId: string, profileId: string | null) => {
+    const previous = get().bindings[conversationId] ?? null;
+    const bindings = { ...get().bindings };
+    if (profileId) bindings[conversationId] = profileId; else delete bindings[conversationId];
+    set({ bindings });
+    if (!previous || previous === profileId || Object.values(bindings).includes(previous)) return null;
+    const host = get().profiles.find((p) => p.id === previous);
+    if (!host || (host.state !== "connected" && host.state !== "reconnecting")) return null;
+    return get().disconnect(previous);
+  };
   return {
     profiles: [],
     aliases: [],
@@ -116,17 +132,11 @@ export const useSshStore = create<SshStore>((set, get) => {
       return remoteDir.trim() ? get().setRemoteDir(saved.id, remoteDir.trim()) : connected;
     },
     async bind(conversationId, profileId) {
-      const previous = get().bindings[conversationId] ?? null;
       // Stored on the conversation first: a failure throws to the caller and changes nothing here.
       const stored = await ipc.bindConversationSsh({ conversationId, profileId });
-      const bindings = { ...get().bindings };
-      if (stored.sshProfileId) bindings[conversationId] = stored.sshProfileId; else delete bindings[conversationId];
-      set({ bindings });
-      if (!previous || previous === profileId || Object.values(bindings).includes(previous)) return null;
-      const host = get().profiles.find((p) => p.id === previous);
-      if (!host || (host.state !== "connected" && host.state !== "reconnecting")) return null;
-      return get().disconnect(previous);
+      return applyBinding(conversationId, stored.sshProfileId ?? null);
     },
+    async boundLocally(conversationId) { return applyBinding(conversationId, null); },
   };
 });
 

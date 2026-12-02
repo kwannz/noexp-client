@@ -10,6 +10,7 @@ import type { SplitPaneTab } from "@/core/layoutModel";
 import type { ConversationWorkspaceCreatedPayload } from "@/core/bindings";
 import { ipc, isTauriRuntime } from "@/core/transport";
 import { extractErrorMessage } from "@/core/errors";
+import { logWarn } from "@/core/log";
 import { Button } from "@/ui/primitives";
 import { copyToClipboard } from "@/ui/clipboard";
 
@@ -31,9 +32,10 @@ export function WorkspaceEnvironment({ welcome, conversationId, workspaceRoot, f
   const remote = useSshStore((state) => Boolean(conversationId && state.bindings[conversationId]));
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [releaseNotice, setReleaseNotice] = useState<string | null>(null);
+  const [releaseError, setReleaseError] = useState<string | null>(null);
   const current = useRef({ conversationId, onWorkspaceChanged, onOpenPane });
   current.current = { conversationId, onWorkspaceChanged, onOpenPane };
-  useEffect(() => { onFolderPickerChange(false); setSwitcherOpen(false); setReleaseNotice(null); }, [conversationId, onFolderPickerChange]);
+  useEffect(() => { onFolderPickerChange(false); setSwitcherOpen(false); setReleaseNotice(null); setReleaseError(null); }, [conversationId, onFolderPickerChange]);
   const boundRoot = status?.rootPath || workspaceRoot;
   const boundPath = status?.worktreePath || boundRoot;
   const activeCreated = !creation?.dismissed && creation?.path === boundRoot ? boundRoot : null;
@@ -61,6 +63,7 @@ export function WorkspaceEnvironment({ welcome, conversationId, workspaceRoot, f
       {!remote && toolbar}
     </div>}
     {releaseNotice && <p role="status" className="px-3 py-1 text-[12px] text-ink-secondary">{releaseNotice}</p>}
+    {releaseError && <p role="alert" className="break-words px-3 py-1 text-[12px] text-accent-rose">{releaseError}</p>}
     {activeCreated && conversationId && <WorkspaceCreatedNotice key={conversationId + ":" + activeCreated} root={activeCreated} conversationId={conversationId} onDismiss={() => {
       useWorkspaceStore.getState().dismissCreation(conversationId);
     }} />}
@@ -68,14 +71,20 @@ export function WorkspaceEnvironment({ welcome, conversationId, workspaceRoot, f
       onClose={() => onFolderPickerChange(false)} onSelect={async (path) => {
         const id = conversationId || await onRequireConversation();
         if (!id) throw new Error(t("files.createConversation"));
-        const store = useWorkspaceStore.getState();
-        const ok = await store.bindWorkspace(id, path);
+        // One backend step binds the folder and moves the conversation off its server; a failure changes neither.
+        const ok = await useWorkspaceStore.getState().bindWorkspace(id, path);
         if (!ok) throw new Error(useWorkspaceStore.getState().byConversation[id]?.error ?? t("files.bindFailed"));
-        const released = await useSshStore.getState().bind(id, null);
-        if (released) setReleaseNotice(t("env.released", { host: released.label }));
         if (current.current.conversationId === id) {
           current.current.onWorkspaceChanged(id);
           current.current.onOpenPane("files");
+        }
+        setReleaseError(null);
+        try {
+          const released = await useSshStore.getState().boundLocally(id);
+          if (released) setReleaseNotice(t("env.released", { host: released.label }));
+        } catch (err) {
+          logWarn("environment", "release_server_failed", err);
+          setReleaseError(t("env.releaseFailed", { error: extractErrorMessage(err) }));
         }
         return true;
       }} onCreate={async (name) => {

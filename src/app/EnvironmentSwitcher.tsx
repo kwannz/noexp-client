@@ -127,8 +127,12 @@ export function EnvironmentSwitcher(props: EnvironmentSwitcherProps) {
         </button>
         {recent.filter((path) => host || path !== localPath).slice(0, 5).map((path) => <button key={path} type="button" className={ROW} title={path}
           onClick={() => void step("use_recent_folder_failed", async (id) => {
+            // Binding the folder also moved the conversation off its server (one backend step).
             await props.onSelectLocalFolder(id, path);
-            await bind(id, null);
+            const released = await ssh.boundLocally(id).catch((err: unknown) => {
+              throw new Error(t("env.releaseFailed", { error: extractErrorMessage(err) }));
+            });
+            if (released) setNotice(t("env.released", { host: released.label }));
           })}>
           <span className="w-3.5 shrink-0" /><span className="truncate">{path}</span>
         </button>)}

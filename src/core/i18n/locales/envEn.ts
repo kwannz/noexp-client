@@ -16,6 +16,7 @@ export const envEn = {
   "env.connect": "Connect",
   "env.released":
     "Disconnected {host}: no conversation uses it now, so its commands and port forwards were stopped.",
+  "env.releaseFailed": "The conversation is now local, but disconnecting the server failed: {error}",
   "env.failedHint": "Reconnecting gave up after 5 minutes. Retry when the server is reachable.",
   "env.stoppedHint": "You disconnected this server. Connect it again to use it.",
   "env.localPortSame": "Local port (same)",

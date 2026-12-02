@@ -384,7 +384,26 @@ test("[SSH-01-UI] at 390px the real app switches a conversation to an SSH host a
     await until(async () => (await trigger()).includes(LOOPBACK_ALIAS) && (await trigger()).includes(path.basename(canonical)),
       "after a reload the trigger still shows the host and its folder");
 
-    // Back to the conversation and back to local: the host is released.
+    // A local folder that vanishes before it is bound: the error is shown and the conversation stays on the server.
+    await click("[data-testid=narrow-pane-switcher] button", "Main task");
+    await click("[data-testid=environment-switcher]");
+    await click("[data-testid=environment-popover] button", "Open folder");
+    const vanishing = path.join(dir, "vanishing folder");
+    await mkdir(vanishing);
+    await type("[role=dialog][aria-label=Workspace] input[aria-label='Folder path']", vanishing);
+    await click("[role=dialog][aria-label=Workspace] button[type=submit]", "Browse");
+    await until(() => page.evaluate(`[...document.querySelectorAll("[role=dialog][aria-label=Workspace] input")].some((el) => el.value.endsWith("vanishing folder"))`), "the picker browses the folder");
+    await rm(vanishing, { recursive: true });
+    await click("[role=dialog][aria-label=Workspace] button", "Open this folder");
+    await until(() => page.evaluate('[...document.querySelectorAll("[role=dialog][aria-label=Workspace] [role=alert]")].some((el) => el.checkVisibility() && el.textContent.trim())'),
+      "the failed bind is shown in the picker");
+    assert.equal(await page.evaluate('document.body.innerText.includes("Disconnected noexp-loopback")'), false, "the server was not released");
+    // The stored record agrees: after a reload the conversation is still on the server.
+    await page.call("Page.reload");
+    await until(async () => (await trigger()).includes(LOOPBACK_ALIAS) && (await trigger()).includes(path.basename(canonical)),
+      "after the failed switch and a reload the trigger still shows the server");
+
+    // Back to local: the host is released.
     await click("[data-testid=narrow-pane-switcher] button", "Main task");
     await click("[data-testid=environment-switcher]");
     await click("[data-testid=environment-popover] button", "Open folder");

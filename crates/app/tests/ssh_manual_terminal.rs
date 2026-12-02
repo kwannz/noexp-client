@@ -212,3 +212,35 @@ fn conversation_server_binding_is_stored_with_the_conversation_and_survives_a_re
         assert_eq!(ctx.store.get_conversation(&conversation).unwrap().ssh_profile_id, None, "deleting the server makes the conversation local");
     });
 }
+
+#[test]
+fn choosing_a_local_folder_leaves_the_server_in_the_same_step_or_changes_nothing() {
+    runtime().block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let server = LocalSshd::start(dir.path());
+        let ctx = context(dir.path(), &server);
+        let sink: Arc<dyn EventSink> = Arc::new(|_| {});
+        let saved = ctx.save_ssh_profile(&server.host(), sink.as_ref()).await.unwrap();
+        let first = dir.path().join("first folder");
+        std::fs::create_dir(&first).unwrap();
+        let conversation = ctx.store.create_conversation(Some("Local then server".into()), None, None).unwrap();
+        ctx.bind_workspace(&conversation.id, Some(first.to_str().unwrap())).unwrap();
+        ctx.bind_conversation_ssh(&conversation.id, Some(&saved.id)).await.unwrap();
+        let before = ctx.store.get_conversation(&conversation.id).unwrap();
+
+        // The chosen folder disappeared before it was bound: nothing changes, the server stays.
+        let gone = dir.path().join("gone");
+        let failed = ctx.bind_workspace(&conversation.id, Some(gone.to_str().unwrap())).expect_err("a missing folder cannot be bound");
+        assert!(!failed.to_string().is_empty());
+        let after_failure = ctx.store.get_conversation(&conversation.id).unwrap();
+        assert_eq!(after_failure.ssh_profile_id.as_deref(), Some(saved.id.as_str()), "still on the server");
+        assert_eq!(after_failure.workspace_root, before.workspace_root, "still the previous folder");
+
+        let second = dir.path().join("second folder");
+        std::fs::create_dir(&second).unwrap();
+        let bound = ctx.bind_workspace(&conversation.id, Some(second.to_str().unwrap())).unwrap();
+        assert_eq!(bound.ssh_profile_id, None, "choosing a local folder makes the conversation local");
+        assert_eq!(ctx.store.get_conversation(&conversation.id).unwrap().ssh_profile_id, None);
+        assert_ne!(bound.workspace_root, before.workspace_root);
+    });
+}

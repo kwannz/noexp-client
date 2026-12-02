@@ -16,6 +16,7 @@ export const envZhTW: Record<keyof typeof envEn, string> = {
   "env.connecting": "正在連線…",
   "env.connect": "連線",
   "env.released": "已中斷 {host}：已沒有對話使用它，它的指令與連接埠轉發已停止。",
+  "env.releaseFailed": "對話已切換到本機，但中斷伺服器連線失敗：{error}",
   "env.failedHint": "重新連線 5 分鐘後已放棄。伺服器可連上後請點重試。",
   "env.stoppedHint": "你已中斷此伺服器。重新連線後才能使用。",
   "env.localPortSame": "本機連接埠（相同）",

@@ -58,8 +58,8 @@ impl AppContext {
         let normalized = workspace_root.map(str::trim).filter(|s| !s.is_empty())
             .map(core::guard::workspace_files::bindable_directory).transpose()?;
         let previous = self.store.pending_workspace_root(conversation_id)?;
-        let updated = self.store.update_conversation_workspace(
-            conversation_id, normalized.as_deref(), None, None,
+        let updated = self.store.bind_local_workspace(
+            conversation_id, normalized.as_deref(),
         )?;
         self.store.discard_workspace_receipts(previous.as_deref(), &core::guard::workspace_files::create_reserved_directory)?;
         tracing::info!(
