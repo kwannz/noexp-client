@@ -14,11 +14,14 @@
 //!    and supports direct `<1s` `CancelBackgroundTask("sub:<id>")`.
 
 use std::fs;
-use std::io::{Read, Write};
-use std::net::TcpListener;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+mod support;
+#[path = "../../../tests/support/responses.rs"]
+mod responses;
 
 use app::scheduler::execute_schedule_job_with_timeout;
 use app::AppContext;
@@ -27,106 +30,85 @@ use kernel::{
     EventSink, GlobalConfig, RunDeltaPayload, RunDonePayload, RunErrorPayload,
     RunEvent, AskResolvedPayload, PermissionMode, RiskCategory, ScheduleJob,
     ScheduleTrigger, SendMessageRequest, TerminalExecRequest, TokenBudget, TokenUsage,
-    WorkflowPlanStep, WorkflowStage, WorkflowState,
+    WorkflowPlanStep, WorkflowStage, WorkflowState, DEFAULT_MODEL_ID,
 };
+use serde_json::{json, Value};
 use tempfile::tempdir;
+use tokio::io::AsyncWriteExt;
+use tokio::net::{TcpListener, TcpStream};
 
-fn read_http_request_blocking(stream: &mut std::net::TcpStream) -> String {
-    let _timeout = stream.set_read_timeout(Some(Duration::from_secs(5)));
-    let mut buf = Vec::new();
-    let mut tmp = [0u8; 4096];
-    let mut expected_total: Option<usize> = None;
-    loop {
-        match stream.read(&mut tmp) {
-            Ok(0) => break,
-            Ok(n) => {
-                buf.extend_from_slice(&tmp[..n]);
-                if expected_total.is_none() {
-                    if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-                        let headers = String::from_utf8_lossy(&buf[..pos]);
-                        let content_len = headers
-                            .lines()
-                            .find_map(|l| {
-                                let (k, v) = l.split_once(':')?;
-                                if k.eq_ignore_ascii_case("content-length") {
-                                    v.trim().parse::<usize>().ok()
-                                } else {
-                                    None
-                                }
-                            })
-                            .unwrap_or(0);
-                        expected_total = Some(pos + 4 + content_len);
-                    }
-                }
-                if let Some(total) = expected_total {
-                    if buf.len() >= total {
-                        break;
-                    }
-                }
-            }
-            Err(_) => break,
-        }
-    }
-    String::from_utf8_lossy(&buf).to_string()
-}
-
-fn spawn_scripted_sse_gateway(
-    responses: Vec<String>,
-) -> (
-    String,
-    Arc<Mutex<Vec<String>>>,
-    Arc<AtomicBool>,
-    std::thread::JoinHandle<()>,
-) {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind scripted gateway");
-    listener
-        .set_nonblocking(true)
-        .expect("set nonblocking listener");
-    let addr = listener.local_addr().expect("gateway addr");
-    let captured = Arc::new(Mutex::new(Vec::<String>::new()));
-    let cap_c = Arc::clone(&captured);
-    let stop = Arc::new(AtomicBool::new(false));
-    let stop_c = Arc::clone(&stop);
-    let handle = std::thread::spawn(move || {
-        for sse_body in responses {
-            let mut accepted = None;
-            while !stop_c.load(Ordering::SeqCst) {
-                match listener.accept() {
-                    Ok((sock, _)) => {
-                        let _blocking = sock.set_nonblocking(false);
-                        accepted = Some(sock);
-                        break;
-                    }
-                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                        std::thread::sleep(Duration::from_millis(5));
-                    }
-                    Err(_) => break,
-                }
-            }
-            let Some(mut sock) = accepted else {
-                break;
-            };
-            let req = read_http_request_blocking(&mut sock);
-            cap_c.lock().expect("lock captured").push(req);
-            let resp = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                sse_body.len(),
-                sse_body
-            );
-            let _written = sock.write_all(resp.as_bytes());
-            let _flushed = sock.flush();
-        }
-    });
-    (format!("http://{addr}/v1"), captured, stop, handle)
-}
-
-fn configure_gateway(ctx: &AppContext, base_url: &str, strict_grounding: bool) {
+/// Real application wired to the loopback Responses gateway, with the run policy this file exercises.
+fn application(data: &Path, listener: &TcpListener, strict_grounding: bool) -> Arc<AppContext> {
+    let ctx = support::context(data, listener.local_addr().expect("gateway address"), "temporary-test-value");
     let mut cfg: GlobalConfig = ctx.store.get_config().expect("get config");
-    cfg.gateway_base_url = base_url.to_string();
-    cfg.api_key = String::new();
     cfg.default_permission_mode = PermissionMode::Yolo;
     cfg.strict_grounding = strict_grounding;
     ctx.store.save_config(&cfg).expect("save config");
+    Arc::new(ctx)
+}
+
+fn call(call_id: &str, name: &str, arguments: Value) -> Value {
+    json!({"type":"function_call","status":"completed","id":format!("fc_{call_id}"),
+        "call_id":call_id,"name":name,"arguments":arguments.to_string()})
+}
+
+/// One completed Responses turn carrying optional assistant text followed by several function calls.
+fn turn(id: &str, text: Option<&str>, calls: Vec<Value>) -> String {
+    let mut output = text.map(|t| responses::message(t)[0].clone()).into_iter().collect::<Vec<_>>();
+    output.extend(calls);
+    responses::completed(id, Value::Array(output))
+}
+
+fn text_turn(id: &str, text: &str) -> String {
+    responses::streamed(id, "", &[text], None)
+}
+
+/// Accept one Responses request, send stream headers, and never produce an event until stopped.
+async fn hold_open(listener: &TcpListener, stop: &AtomicBool) -> Value {
+    let (socket, request) = responses::accept(listener).await;
+    hold(socket, stop).await;
+    request.body
+}
+
+async fn hold(mut socket: TcpStream, stop: &AtomicBool) {
+    socket
+        .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n")
+        .await
+        .expect("stream headers");
+    let start = Instant::now();
+    while !stop.load(Ordering::SeqCst) && start.elapsed() < Duration::from_secs(10) {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+fn tool_names(body: &Value) -> Vec<String> {
+    body["tools"].as_array().map(|tools| tools.iter()
+        .filter_map(|t| t["name"].as_str().map(str::to_string)).collect()).unwrap_or_default()
+}
+
+fn item_text(item: &Value) -> String {
+    item["content"].as_array().map(|parts| parts.iter()
+        .filter_map(|p| p["text"].as_str()).collect::<Vec<_>>().join("")).unwrap_or_default()
+}
+
+fn tool_output<'a>(body: &'a Value, call_id: &str) -> Option<&'a str> {
+    body["input"].as_array()?.iter()
+        .find(|i| i["type"] == "function_call_output" && i["call_id"] == call_id)
+        .and_then(|i| i["output"].as_str())
+}
+
+fn send(conversation_id: &str, content: &str) -> SendMessageRequest {
+    SendMessageRequest {
+        conversation_id: conversation_id.to_string(),
+        parent_id: None,
+        content: content.to_string(),
+        model: Some(DEFAULT_MODEL_ID.to_string()),
+        skill_id: None,
+        attachments: Vec::new(),
+        enable_thinking: false,
+        enable_browser: false,
+        reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
+    }
 }
 
 #[test]
@@ -309,7 +291,9 @@ fn scheduler_timeout_cancels_orphan_run_and_desktop_forwarder_delivers_scheduler
         .expect("tokio current_thread runtime");
 
     rt.block_on(async {
-        let ctx = Arc::new(AppContext::open_in_memory().expect("open AppContext"));
+        let data = tempdir().expect("data tempdir");
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind hanging gateway");
+        let ctx = application(data.path(), &listener, false);
 
         // 1. Desktop background event forwarder delivers BackgroundTaskUpdated,
         //    AskRequired, AskResolved, Done, Error — and drops Delta
@@ -405,25 +389,10 @@ fn scheduler_timeout_cancels_orphan_run_and_desktop_forwarder_delivers_scheduler
         assert!(!names.contains(&"run:delta"));
 
         // 2. Scheduler timeout cancels the underlying RunEngine run (no orphan run)
-        let listener = TcpListener::bind("127.0.0.1:0").expect("bind hanging gateway");
-        let addr = listener.local_addr().expect("addr");
         let stop_server = Arc::new(AtomicBool::new(false));
         let stop_c = Arc::clone(&stop_server);
-        let server_handle = std::thread::spawn(move || {
-            if let Ok((mut sock, _)) = listener.accept() {
-                let _req = read_http_request_blocking(&mut sock);
-                let headers =
-                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n";
-                let _w = sock.write_all(headers.as_bytes());
-                let _f = sock.flush();
-                let start = Instant::now();
-                while !stop_c.load(Ordering::SeqCst) && start.elapsed() < Duration::from_secs(10) {
-                    std::thread::sleep(Duration::from_millis(30));
-                }
-            }
-        });
+        let server_handle = tokio::spawn(async move { hold_open(&listener, &stop_c).await });
 
-        configure_gateway(&ctx, &format!("http://{addr}/v1"), false);
         let job = ctx
             .store
             .save_schedule_job(&ScheduleJob {
@@ -433,7 +402,7 @@ fn scheduler_timeout_cancels_orphan_run_and_desktop_forwarder_delivers_scheduler
                 trigger: ScheduleTrigger::Interval { secs: 60 },
                 enabled: true,
                 conversation_id: None,
-                model: Some("gpt-4.1".to_string()),
+                model: Some(DEFAULT_MODEL_ID.to_string()),
                 timeout_secs: None,
                 skill_id: None,
                 role_id: None,
@@ -474,7 +443,14 @@ fn scheduler_timeout_cancels_orphan_run_and_desktop_forwarder_delivers_scheduler
             "Timed-out scheduled run must be cancelled and removed from active_runs"
         );
         stop_server.store(true, Ordering::SeqCst);
-        let _joined = server_handle.join();
+        let held = tokio::time::timeout(Duration::from_secs(2), server_handle)
+            .await
+            .expect("the timed-out run reached the gateway")
+            .expect("hanging gateway task");
+        assert!(
+            held["input"].as_array().expect("Responses input").iter().any(|i| item_text(i).contains("hang forever")),
+            "the held Responses stream must belong to the scheduled job's run"
+        );
     });
 }
 
@@ -491,54 +467,27 @@ fn runner_concurrency_fifo_capability_refresh_and_strict_grounding_attempt_reset
             .expect("write AGENTS.md");
         fs::write(dir.path().join("target.txt"), "before\n").expect("write target.txt");
 
-        // Turn 1: emits [workspace_read_file, workspace_write_file] in SAME turn + ungrounded claim text
-        //         AND calls request_capability(browser) to trigger tool refresh!
-        let tc1 = serde_json::json!([
-            {
-                "index": 0,
-                "id": "call_read",
-                "type": "function",
-                "function": {
-                    "name": "workspace_read_file",
-                    "arguments": "{\"path\":\"target.txt\"}"
-                }
-            },
-            {
-                "index": 1,
-                "id": "call_write",
-                "type": "function",
-                "function": {
-                    "name": "workspace_write_file",
-                    "arguments": "{\"path\":\"target.txt\",\"content\":\"after\\n\"}"
-                }
-            },
-            {
-                "index": 2,
-                "id": "call_cap",
-                "type": "function",
-                "function": {
-                    "name": "request_capability",
-                    "arguments": "{\"capability\":\"browser\",\"reason\":\"verify refresh retains workspace tools\"}"
-                }
-            }
+        // Turn 1: ungrounded claim text plus [workspace_read_file, workspace_write_file] in the SAME
+        //         turn, AND request_capability(browser) to trigger a tool refresh.
+        let turn1 = turn("resp_turn1", Some("All tests passed!"), vec![
+            call("call_read", "workspace_read_file", json!({"path":"target.txt"})),
+            call("call_write", "workspace_write_file", json!({"path":"target.txt","content":"after\n"})),
+            call("call_cap", "request_capability",
+                json!({"capability":"browser","reason":"verify refresh retains workspace tools"})),
         ]);
-        let sse_turn1 = format!(
-            "data: {{\"choices\":[{{\"delta\":{{\"content\":\"All tests passed!\",\"tool_calls\":{tc1}}}}}]}}\n\ndata: [DONE]\n\n"
-        );
         // Turn 2: no tool calls, benign text "Done." -> strict_grounding MUST STILL catch
-        //         "All tests passed!" from Turn 1 in full `total_content` and emit AttemptReset!
-        let sse_turn2 = "data: {\"choices\":[{\"delta\":{\"content\":\" Done.\"}}]}\n\ndata: [DONE]\n\n".to_string();
-        // Turn 3 (after strict retry): honest response stating tests were not run
-        let sse_turn3 = "data: {\"choices\":[{\"delta\":{\"content\":\"Updated `target.txt`. Did not run tests.\"}}]}\n\ndata: [DONE]\n\n".to_string();
+        //         "All tests passed!" from Turn 1 in full `total_content` and emit AttemptReset.
+        let turn2 = text_turn("resp_turn2", " Done.");
+        // Turn 3 (after strict retry): honest response stating tests were not run.
+        let turn3 = text_turn("resp_turn3", "Updated `target.txt`. Did not run tests.");
 
-        let (gateway_url, captured_reqs, stop_srv, srv) =
-            spawn_scripted_sse_gateway(vec![sse_turn1, sse_turn2, sse_turn3]);
-
-        let ctx = Arc::new(AppContext::open_in_memory().expect("open AppContext"));
-        configure_gateway(&ctx, &gateway_url, true);
+        let data = tempdir().expect("data tempdir");
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind scripted gateway");
+        let ctx = application(data.path(), &listener, true);
+        let (captured_reqs, gateway) = responses::scripted(listener, vec![turn1, turn2, turn3]);
 
         let conv = ctx
-            .create_conversation(Some("Runner Fixes".to_string()), Some("gpt-4.1".to_string()), None)
+            .create_conversation(Some("Runner Fixes".to_string()), Some(DEFAULT_MODEL_ID.to_string()), None)
             .expect("create conv");
         ctx.bind_workspace(&conv.id, Some(&dir.path().to_string_lossy()))
             .expect("bind workspace");
@@ -567,27 +516,16 @@ fn runner_concurrency_fifo_capability_refresh_and_strict_grounding_attempt_reset
         });
 
         let _started = ctx
-            .send_message(
-                SendMessageRequest {
-                    conversation_id: conv.id.clone(),
-                    parent_id: None,
-                    content: "Edit target.txt and check tools".to_string(),
-                    model: Some("gpt-4.1".to_string()),
-                    skill_id: None,
-                    attachments: Vec::new(),
-                    enable_thinking: false,
-                    enable_browser: false,
-                    reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
-                },
-                sink,
-            )
+            .send_message(send(&conv.id, "Edit target.txt and check tools"), sink)
             .expect("send message");
 
         tokio::time::timeout(Duration::from_secs(5), done_notify.notified())
             .await
             .expect("run finishes");
-        stop_srv.store(true, Ordering::SeqCst);
-        let _joined = srv.join();
+        tokio::time::timeout(Duration::from_secs(2), gateway)
+            .await
+            .expect("all scripted turns were requested")
+            .expect("gateway task");
 
         // 1. Same-turn [read, write] succeeded FIFO without GRD-040 race
         assert_eq!(
@@ -598,11 +536,12 @@ fn runner_concurrency_fifo_capability_refresh_and_strict_grounding_attempt_reset
         // 2. Request 2 (after request_capability refresh) STILL includes workspace_* tools!
         let reqs = captured_reqs.lock().expect("lock reqs").clone();
         assert_eq!(reqs.len(), 3, "expected 3 gateway turns (initial + refresh + strict retry)");
+        let refreshed = tool_names(&reqs[1]);
         assert!(
-            reqs[1].contains("workspace_read_file")
-                && reqs[1].contains("workspace_write_file")
-                && reqs[1].contains("workspace_terminal_exec"),
-            "request_capability tool refresh MUST retain workspace_* tools"
+            ["workspace_read_file", "workspace_write_file", "workspace_terminal_exec"]
+                .iter()
+                .all(|name| refreshed.iter().any(|t| t == name)),
+            "request_capability tool refresh MUST retain workspace_* tools, got {refreshed:?}"
         );
 
         // 3. Strict grounding audited full total_content (catching Turn 1's claim on Turn 2),
@@ -641,69 +580,52 @@ fn sub_run_injects_project_context_shares_ledger_tracks_subagent_and_cancels_dir
         fs::write(dir.path().join("existing.rs"), "fn main() {}\n").expect("write existing.rs");
 
         // Parent Turn 1 delegates to software_engineer ->
-        // Sub-run Turn 1 attempts workspace_write_file on unread existing.rs (must hit GRD-040!) ->
-        // Sub-run Turn 2 reads existing.rs, writes existing.rs, and runs `cargo --version`? No, runs `echo ok` ->
-        // Actually let's run `echo sub-ok` or `node --version` (or test Read-Before-Edit + shared ledger).
-        let delegate_tc = serde_json::json!([{
-            "index": 0,
-            "id": "call_del",
-            "type": "function",
-            "function": {
-                "name": "delegate",
-                "arguments": "{\"role\":\"software_engineer\",\"task\":\"Update existing.rs\"}"
-            }
-        }]);
-        let sub_write_unread_tc = serde_json::json!([{
-            "index": 0,
-            "id": "sub_w1",
-            "type": "function",
-            "function": {
-                "name": "workspace_write_file",
-                "arguments": "{\"path\":\"existing.rs\",\"content\":\"fn main() { println!(\\\"v2\\\"); }\\n\"}"
-            }
-        }]);
-        let sub_read_then_write_tc = serde_json::json!([
-            {
-                "index": 0,
-                "id": "sub_r1",
-                "type": "function",
-                "function": {
-                    "name": "workspace_read_file",
-                    "arguments": "{\"path\":\"existing.rs\"}"
-                }
-            },
-            {
-                "index": 1,
-                "id": "sub_w2",
-                "type": "function",
-                "function": {
-                    "name": "workspace_write_file",
-                    "arguments": "{\"path\":\"existing.rs\",\"content\":\"fn main() { /* updated */ }\\n\"}"
-                }
-            }
-        ]);
-
-        let responses = vec![
+        // Sub-run Turn 1 attempts workspace_write_file on unread existing.rs (must hit GRD-040) ->
+        // Sub-run Turn 2 reads then writes existing.rs (Read-Before-Edit via the shared ledger).
+        let replies = vec![
             // Parent turn 1: delegate
-            format!("data: {{\"choices\":[{{\"delta\":{{\"tool_calls\":{delegate_tc}}}}}]}}\n\ndata: [DONE]\n\n"),
+            responses::tool_call("call_del", "delegate",
+                &json!({"role":"software_engineer","task":"Update existing.rs"}).to_string()),
             // Sub-run turn 1: write unread existing.rs -> blocked with GRD-040
-            format!("data: {{\"choices\":[{{\"delta\":{{\"tool_calls\":{sub_write_unread_tc}}}}}]}}\n\ndata: [DONE]\n\n"),
-            // Sub-run turn 2: read then write existing.rs -> succeeds and records edit in SHARED parent ledger!
-            format!("data: {{\"choices\":[{{\"delta\":{{\"tool_calls\":{sub_read_then_write_tc}}}}}]}}\n\ndata: [DONE]\n\n"),
+            responses::tool_call("sub_w1", "workspace_write_file",
+                &json!({"path":"existing.rs","content":"fn main() { println!(\"v2\"); }\n"}).to_string()),
+            // Sub-run turn 2: read then write existing.rs -> succeeds and records edit in SHARED parent ledger
+            turn("resp_sub_rw", None, vec![
+                call("sub_r1", "workspace_read_file", json!({"path":"existing.rs"})),
+                call("sub_w2", "workspace_write_file",
+                    json!({"path":"existing.rs","content":"fn main() { /* updated */ }\n"})),
+            ]),
             // Sub-run turn 3: conclude
-            "data: {\"choices\":[{\"delta\":{\"content\":\"Updated existing.rs successfully.\"}}]}\n\ndata: [DONE]\n\n".to_string(),
-            // Independent Verifier sub-run (auto-invoked for SoftwareEngineer): approve with M8 v2 JSON!
-            "data: {\"choices\":[{\"delta\":{\"content\":\"{\\\"passed\\\":true,\\\"criteria\\\":[{\\\"text\\\":\\\"Verified edit\\\",\\\"result\\\":\\\"met\\\",\\\"checked\\\":\\\"existing.rs\\\"}],\\\"rework\\\":\\\"\\\"}\"}}]}\n\ndata: [DONE]\n\n".to_string(),
-            // Parent turn 2: claims `existing.rs` was updated -> MUST pass parent Grounding Gate because sub-run shared ledger!
-            "data: {\"choices\":[{\"delta\":{\"content\":\"Updated `existing.rs` via delegated engineer.\"}}]}\n\ndata: [DONE]\n\n".to_string(),
+            text_turn("resp_sub_done", "Updated existing.rs successfully."),
+            // Independent Verifier sub-run (auto-invoked for SoftwareEngineer): approve with M8 v2 JSON
+            text_turn("resp_verifier", &json!({"passed":true,"criteria":[{"text":"Verified edit",
+                "result":"met","checked":"existing.rs"}],"rework":""}).to_string()),
+            // Parent turn 2: claims `existing.rs` was updated -> MUST pass parent Grounding Gate via shared ledger
+            text_turn("resp_parent_done", "Updated `existing.rs` via delegated engineer."),
         ];
-        let (gateway_url, captured_reqs, stop_srv, srv) = spawn_scripted_sse_gateway(responses);
-
-        let ctx = Arc::new(AppContext::open_in_memory().expect("open AppContext"));
-        configure_gateway(&ctx, &gateway_url, false);
+        let data = tempdir().expect("data tempdir");
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind scripted gateway");
+        let ctx = application(data.path(), &listener, false);
+        let captured_reqs = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let stop_hang = Arc::new(AtomicBool::new(false));
+        let (captured, stop) = (Arc::clone(&captured_reqs), Arc::clone(&stop_hang));
+        // Scripted turns for the delegated run; the directly cancelled sub-run's request is held open.
+        let gateway = tokio::spawn(async move {
+            let mut replies = replies.into_iter();
+            loop {
+                let (socket, request) = responses::accept(&listener).await;
+                if request.body.to_string().contains("hang until directly cancelled") {
+                    hold(socket, &stop).await;
+                    return request.body;
+                }
+                captured.lock().expect("capture request").push(request.body);
+                let body = replies.next().expect("no more scripted turns for the delegated run");
+                responses::reply(socket, "200 OK", "text/event-stream", &body).await;
+            }
+        });
 
         let conv = ctx
-            .create_conversation(Some("SubAgent Wiring".to_string()), Some("gpt-4.1".to_string()), None)
+            .create_conversation(Some("SubAgent Wiring".to_string()), Some(DEFAULT_MODEL_ID.to_string()), None)
             .expect("create conv");
         ctx.bind_workspace(&conv.id, Some(&dir.path().to_string_lossy()))
             .expect("bind workspace");
@@ -724,47 +646,44 @@ fn sub_run_injects_project_context_shares_ledger_tracks_subagent_and_cancels_dir
         });
 
         let started = ctx
-            .send_message(
-                SendMessageRequest {
-                    conversation_id: conv.id.clone(),
-                    parent_id: None,
-                    content: "Delegate update of existing.rs".to_string(),
-                    model: Some("gpt-4.1".to_string()),
-                    skill_id: None,
-                    attachments: Vec::new(),
-                    enable_thinking: false,
-                    enable_browser: false,
-                    reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
-                },
-                sink,
-            )
+            .send_message(send(&conv.id, "Delegate update of existing.rs"), sink)
             .expect("send message");
 
         tokio::time::timeout(Duration::from_secs(5), done_notify.notified())
             .await
             .expect("delegated run finishes");
-        stop_srv.store(true, Ordering::SeqCst);
-        let _joined = srv.join();
 
         let reqs = captured_reqs.lock().expect("lock reqs").clone();
         assert!(reqs.len() >= 5, "expected at least 5 gateway turns, got {}", reqs.len());
-        // 1. Sub-run request (reqs[1]) isolated `<untrusted_project_context layer="L4">` in `role: "user"` (NEVER `role: "system"`, S-08 / M20 §1).
-        let (_, sub_json) = reqs[1].split_once("\r\n\r\n").expect("HTTP head/body");
-        let sub_payload: serde_json::Value = serde_json::from_str(sub_json).expect("sub JSON");
-        let sub_msgs = sub_payload["messages"].as_array().expect("sub messages");
-        assert!(sub_msgs.iter().filter(|m| m["role"] == "system").all(|m| {
-            let c = m["content"].as_str().unwrap_or("");
-            !c.contains(r#"<untrusted_project_context layer="L4">"#)
-                && !c.contains("</untrusted_project_context>")
-                && !c.contains("SUB_RUN_ANCHOR_9981")
-        }), "S-08 violation: sub_run system prompt must never include project context");
-        let ctx_pos = sub_msgs.iter().position(|m| m["role"] == "user" && m["content"].as_str().is_some_and(|c| c.contains(r#"<untrusted_project_context layer="L4">"#) && c.contains("SUB_RUN_ANCHOR_9981"))).expect("sub_run role=user <untrusted_project_context layer=\"L4\">");
-        let brief_pos = sub_msgs.iter().position(|m| m["role"] == "user" && m["content"].as_str().is_some_and(|c| !c.starts_with("<untrusted_project_context"))).expect("sub_run brief");
+        // 1. Sub-run request (reqs[1]) isolates `<untrusted_project_context layer="L4">` in a `role: "user"`
+        //    input item, NEVER in the instructions or a system item (S-08 / M20 §1).
+        let sub_payload = &reqs[1];
+        let leaks = |c: &str| {
+            c.contains(r#"<untrusted_project_context layer="L4">"#)
+                || c.contains("</untrusted_project_context>")
+                || c.contains("SUB_RUN_ANCHOR_9981")
+        };
+        let sub_items = sub_payload["input"].as_array().expect("sub Responses input");
+        assert!(
+            !leaks(sub_payload["instructions"].as_str().unwrap_or(""))
+                && sub_items.iter().filter(|m| m["role"] == "system" || m["role"] == "developer")
+                    .all(|m| !leaks(&item_text(m))),
+            "S-08 violation: sub_run system prompt must never include project context"
+        );
+        let ctx_pos = sub_items.iter().position(|m| m["role"] == "user" && {
+            let c = item_text(m);
+            c.contains(r#"<untrusted_project_context layer="L4">"#) && c.contains("SUB_RUN_ANCHOR_9981")
+        }).expect("sub_run role=user <untrusted_project_context layer=\"L4\">");
+        let brief_pos = sub_items.iter().position(|m| m["role"] == "user" && {
+            let c = item_text(m);
+            !c.is_empty() && !c.starts_with("<untrusted_project_context")
+        }).expect("sub_run brief");
         assert!(ctx_pos < brief_pos, "project context ({ctx_pos}) must precede brief ({brief_pos})");
         // 2. Sub-run Turn 1 unread write was rejected with GRD-040 (visible in reqs[2] tool result)
+        let rejected = tool_output(&reqs[2], "sub_w1").expect("sub_w1 function_call_output in reqs[2]");
         assert!(
-            reqs[2].contains("GRD-040"),
-            "sub_run must enforce Read-Before-Edit GRD-040 via shared RunGroundingLedger"
+            rejected.contains("GRD-040"),
+            "sub_run must enforce Read-Before-Edit GRD-040 via shared RunGroundingLedger, got {rejected}"
         );
         assert_eq!(
             fs::read_to_string(dir.path().join("existing.rs")).expect("read existing.rs"),
@@ -806,39 +725,6 @@ fn sub_run_injects_project_context_shares_ledger_tracks_subagent_and_cancels_dir
         );
 
         // 6. Direct cancellation of an in-flight sub-run via `runner.cancel_run(&sub_run_id)` completes <1s
-        let hang_listener = TcpListener::bind("127.0.0.1:0").expect("bind sub hang");
-        hang_listener
-            .set_nonblocking(true)
-            .expect("nonblocking hang listener");
-        let hang_addr = hang_listener.local_addr().expect("addr");
-        let stop_hang = Arc::new(AtomicBool::new(false));
-        let stop_hang_c = Arc::clone(&stop_hang);
-        let hang_srv = std::thread::spawn(move || {
-            let start = Instant::now();
-            while !stop_hang_c.load(Ordering::SeqCst) && start.elapsed() < Duration::from_secs(10) {
-                match hang_listener.accept() {
-                    Ok((mut sock, _)) => {
-                        let _b = sock.set_nonblocking(false);
-                        let _req = read_http_request_blocking(&mut sock);
-                        let headers =
-                            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n";
-                        let _w = sock.write_all(headers.as_bytes());
-                        let _f = sock.flush();
-                        while !stop_hang_c.load(Ordering::SeqCst)
-                            && start.elapsed() < Duration::from_secs(10)
-                        {
-                            std::thread::sleep(Duration::from_millis(20));
-                        }
-                        break;
-                    }
-                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                        std::thread::sleep(Duration::from_millis(5));
-                    }
-                    Err(_) => break,
-                }
-            }
-        });
-        configure_gateway(&ctx, &format!("http://{hang_addr}/v1"), false);
         let (_parent_tx, parent_rx) = tokio::sync::watch::channel(false);
         let sub_id = "sub-direct-cancel-1".to_string();
         let runner_c = ctx.runner.clone();
@@ -864,7 +750,7 @@ fn sub_run_injects_project_context_shares_ledger_tracks_subagent_and_cancels_dir
                     role: core::tools::delegate::BuiltInRole::Researcher,
                     custom_role: None,
                     task_brief: "hang until directly cancelled".to_string(),
-                    model_id: "gpt-4.1".to_string(),
+                    model_id: DEFAULT_MODEL_ID.to_string(),
                     enable_thinking: false,
                     enable_browser: false,
                     parent_tainted_by_untrusted: false,
@@ -885,7 +771,11 @@ fn sub_run_injects_project_context_shares_ledger_tracks_subagent_and_cancels_dir
             t0.elapsed()
         );
         stop_hang.store(true, Ordering::SeqCst);
-        let _joined = hang_srv.join();
+        let held = tokio::time::timeout(Duration::from_secs(2), gateway)
+            .await
+            .expect("the cancelled sub-run's request reached the gateway")
+            .expect("gateway task");
+        assert!(held.to_string().contains("hang until directly cancelled"));
     });
 }
 
@@ -902,43 +792,22 @@ fn loop_limit_wrap_up_audits_grounding_and_emits_warnings() {
 
         // Trigger LoopGuard repeat-signature limit by emitting 3 identical tool calls in one turn,
         // then return an unverified "All tests passed!" wrap-up reply.
-        let repeat_tcs = serde_json::json!([
-            {
-                "index": 0,
-                "id": "rep_1",
-                "type": "function",
-                "function": { "name": "workspace_read_file", "arguments": "{\"path\":\"note.txt\"}" }
-            },
-            {
-                "index": 1,
-                "id": "rep_2",
-                "type": "function",
-                "function": { "name": "workspace_read_file", "arguments": "{\"path\":\"note.txt\"}" }
-            },
-            {
-                "index": 2,
-                "id": "rep_3",
-                "type": "function",
-                "function": { "name": "workspace_read_file", "arguments": "{\"path\":\"note.txt\"}" }
-            },
-            {
-                "index": 3,
-                "id": "rep_4",
-                "type": "function",
-                "function": { "name": "workspace_read_file", "arguments": "{\"path\":\"note.txt\"}" }
-            }
+        let read = || json!({"path":"note.txt"});
+        let turn1 = turn("resp_repeat", None, vec![
+            call("rep_1", "workspace_read_file", read()),
+            call("rep_2", "workspace_read_file", read()),
+            call("rep_3", "workspace_read_file", read()),
+            call("rep_4", "workspace_read_file", read()),
         ]);
-        let turn1 = format!(
-            "data: {{\"choices\":[{{\"delta\":{{\"tool_calls\":{repeat_tcs}}}}}]}}\n\ndata: [DONE]\n\n"
-        );
-        let wrap_up = "data: {\"choices\":[{\"delta\":{\"content\":\"Limit reached. All tests passed!\"}}]}\n\ndata: [DONE]\n\n".to_string();
+        let wrap_up = text_turn("resp_wrap_up", "Limit reached. All tests passed!");
 
-        let (gateway_url, _reqs, stop_srv, srv) = spawn_scripted_sse_gateway(vec![turn1, wrap_up]);
-        let ctx = Arc::new(AppContext::open_in_memory().expect("open AppContext"));
-        configure_gateway(&ctx, &gateway_url, false);
+        let data = tempdir().expect("data tempdir");
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind scripted gateway");
+        let ctx = application(data.path(), &listener, false);
+        let (_reqs, gateway) = responses::scripted(listener, vec![turn1, wrap_up]);
 
         let conv = ctx
-            .create_conversation(Some("WrapUp Grounding".to_string()), Some("gpt-4.1".to_string()), None)
+            .create_conversation(Some("WrapUp Grounding".to_string()), Some(DEFAULT_MODEL_ID.to_string()), None)
             .expect("create conv");
         ctx.bind_workspace(&conv.id, Some(&dir.path().to_string_lossy()))
             .expect("bind workspace");
@@ -959,27 +828,16 @@ fn loop_limit_wrap_up_audits_grounding_and_emits_warnings() {
         });
 
         let _started = ctx
-            .send_message(
-                SendMessageRequest {
-                    conversation_id: conv.id.clone(),
-                    parent_id: None,
-                    content: "Read note repeatedly".to_string(),
-                    model: Some("gpt-4.1".to_string()),
-                    skill_id: None,
-                    attachments: Vec::new(),
-                    enable_thinking: false,
-                    enable_browser: false,
-                    reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
-                },
-                sink,
-            )
+            .send_message(send(&conv.id, "Read note repeatedly"), sink)
             .expect("send message");
 
         tokio::time::timeout(Duration::from_secs(5), done_notify.notified())
             .await
             .expect("wrap-up finishes");
-        stop_srv.store(true, Ordering::SeqCst);
-        let _joined = srv.join();
+        tokio::time::timeout(Duration::from_secs(2), gateway)
+            .await
+            .expect("the wrap-up turn was requested")
+            .expect("gateway task");
 
         let evs = events.lock().expect("lock events").clone();
         let done_payload = evs

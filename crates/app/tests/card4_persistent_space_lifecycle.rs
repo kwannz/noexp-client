@@ -7,16 +7,19 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
+#[path = "../../../tests/support/responses.rs"]
+mod responses;
+
 use app::AppContext;
 use drivers::SystemSshExecutor;
 use kernel::{
     AppError, AppResult, BrowserAction, BrowserControlState, BrowserDriver, BrowserExecResult,
-    BrowserSpaceState, BrowserSpaceStatus, EventSink, GlobalConfig, RunEvent, SendMessageRequest,
-    SshDriver, Store,
+    BrowserSpaceState, BrowserSpaceStatus, EventSink, GatewayTransport, GlobalConfig, RunEvent,
+    SendMessageRequest, SshDriver, Store, DEFAULT_MODEL_ID,
 };
 use net::HttpModelClient;
-use store::SqliteStore;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use serde_json::json;
+use store::{SecretBackendMode, SqliteStore};
 use tokio::net::TcpListener;
 
 type BoxFut<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -180,19 +183,6 @@ impl BrowserDriver for RecordingBrowserDriver {
     }
 }
 
-fn sse_resp(body: &str) -> String {
-    format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-        body.len(),
-        body
-    )
-}
-
-async fn read_req(stream: &mut tokio::net::TcpStream) {
-    let mut buf = vec![0u8; 32 * 1024];
-    let _ = stream.read(&mut buf).await;
-}
-
 #[test]
 fn m14_space_persists_across_replies_and_closes_only_on_explicit_finish_or_delete() {
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -200,76 +190,59 @@ fn m14_space_persists_across_replies_and_closes_only_on_explicit_finish_or_delet
         .build()
         .expect("rt");
     rt.block_on(async {
+        let browse = |call_id: &str, args: serde_json::Value| {
+            responses::tool_call(call_id, "ego_browser_run", &args.to_string())
+        };
+        let replies = vec![
+            // Reply 1 Turn 1: navigate (no screenshot by default)
+            browse("call_p1", json!({"actions":[{"type":"navigate","url":"https://docs.example.com/p1"}]})),
+            // Reply 1 Turn 2: final answer
+            responses::streamed("resp_p1_done", "", &["Opened page 1."], None),
+            // Reply 2 Turn 1: navigate again WITHOUT specifying space_id -> MUST reuse space-persist-1
+            browse("call_p2", json!({"actions":[{"type":"navigate","url":"https://docs.example.com/p2"}],
+                "capture_screenshot":true})),
+            // Reply 2 Turn 2: final answer
+            responses::streamed("resp_p2_done", "", &["Opened page 2."], None),
+            // Reply 3 Turn 1: explicit finish_space
+            browse("call_fin", json!({"actions":[],"finish_space":true})),
+            // Reply 3 Turn 2: final answer
+            responses::streamed("resp_fin_done", "", &["Closed browsing space."], None),
+        ];
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let addr = listener.local_addr().expect("addr");
+        let (requests, server) = responses::scripted(listener, replies);
 
-        let server = tokio::spawn(async move {
-            // Reply 1 Turn 1: navigate (no screenshot by default)
-            let (mut s1, _) = listener.accept().await.expect("a1");
-            read_req(&mut s1).await;
-            let sse1 = concat!(
-                "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_p1\",\"type\":\"function\",\"function\":{\"name\":\"ego_browser_run\",\"arguments\":\"{\\\"actions\\\":[{\\\"type\\\":\\\"navigate\\\",\\\"url\\\":\\\"https://docs.example.com/p1\\\"}]}\"}}]}}]}\n\n",
-                "data: [DONE]\n\n"
-            );
-            s1.write_all(sse_resp(sse1).as_bytes()).await.expect("w1");
-
-            // Reply 1 Turn 2: final answer
-            let (mut s2, _) = listener.accept().await.expect("a2");
-            read_req(&mut s2).await;
-            let sse2 = "data: {\"choices\":[{\"delta\":{\"content\":\"Opened page 1.\"}}]}\n\ndata: [DONE]\n\n";
-            s2.write_all(sse_resp(sse2).as_bytes()).await.expect("w2");
-
-            // Reply 2 Turn 1: navigate again WITHOUT specifying space_id -> MUST reuse space-persist-1
-            let (mut s3, _) = listener.accept().await.expect("a3");
-            read_req(&mut s3).await;
-            let sse3 = concat!(
-                "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_p2\",\"type\":\"function\",\"function\":{\"name\":\"ego_browser_run\",\"arguments\":\"{\\\"actions\\\":[{\\\"type\\\":\\\"navigate\\\",\\\"url\\\":\\\"https://docs.example.com/p2\\\"}],\\\"capture_screenshot\\\":true}\"}}]}}]}\n\n",
-                "data: [DONE]\n\n"
-            );
-            s3.write_all(sse_resp(sse3).as_bytes()).await.expect("w3");
-
-            // Reply 2 Turn 2: final answer
-            let (mut s4, _) = listener.accept().await.expect("a4");
-            read_req(&mut s4).await;
-            let sse4 = "data: {\"choices\":[{\"delta\":{\"content\":\"Opened page 2.\"}}]}\n\ndata: [DONE]\n\n";
-            s4.write_all(sse_resp(sse4).as_bytes()).await.expect("w4");
-
-            // Reply 3 Turn 1: explicit finish_space
-            let (mut s5, _) = listener.accept().await.expect("a5");
-            read_req(&mut s5).await;
-            let sse5 = concat!(
-                "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_fin\",\"type\":\"function\",\"function\":{\"name\":\"ego_browser_run\",\"arguments\":\"{\\\"actions\\\":[],\\\"finish_space\\\":true}\"}}]}}]}\n\n",
-                "data: [DONE]\n\n"
-            );
-            s5.write_all(sse_resp(sse5).as_bytes()).await.expect("w5");
-
-            // Reply 3 Turn 2: final answer
-            let (mut s6, _) = listener.accept().await.expect("a6");
-            read_req(&mut s6).await;
-            let sse6 = "data: {\"choices\":[{\"delta\":{\"content\":\"Closed browsing space.\"}}]}\n\ndata: [DONE]\n\n";
-            s6.write_all(sse_resp(sse6).as_bytes()).await.expect("w6");
-        });
-
-        let store: Arc<dyn Store> = Arc::new(SqliteStore::open_in_memory().expect("db"));
-        store
-            .save_config(&GlobalConfig {
-                gateway_base_url: format!("http://{addr}/v1"),
-                api_key: "sk-test".to_string(),
-                default_model: "gpt-4.1".to_string(),
-                ..Default::default()
-            })
-            .expect("cfg");
+        // Real SQLite file, real HTTP client on the loopback Responses gateway, isolated SSH;
+        // only the browser port records calls so the space lifecycle can be observed.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store: Arc<dyn Store> = Arc::new(
+            SqliteStore::open_with_secret_mode(dir.path().join("app.db"), SecretBackendMode::File)
+                .expect("temporary SQLite"),
+        );
+        std::fs::write(dir.path().join("ssh_config"), "Host *\n  HostName 127.0.0.1\n  Port 1\n  BatchMode yes\n")
+            .expect("isolated SSH configuration");
         let browser = Arc::new(RecordingBrowserDriver::new());
-        let ssh: Arc<dyn SshDriver> = Arc::new(SystemSshExecutor::default());
-        let ctx = AppContext::with_ports(
+        let ssh: Arc<dyn SshDriver> = Arc::new(SystemSshExecutor::new(
+            "ssh", 1, dir.path().join("ssh-sockets"), Some(dir.path().join("ssh_config")),
+        ));
+        let ctx = AppContext::with_ports_and_dirs(
             Arc::clone(&store),
-            Arc::new(HttpModelClient::production().expect("HTTP transport")),
+            Arc::new(HttpModelClient::for_loopback(addr).expect("loopback gateway")),
             browser.clone(),
             ssh,
-        );
+            dir.path().join("palaces"),
+            dir.path(),
+        )
+        .expect("application");
+        ctx.save_config(&GlobalConfig {
+            gateway_transport: GatewayTransport::Http,
+            api_key: "temporary-test-value".to_string(),
+            ..GlobalConfig::default()
+        })
+        .expect("save NOEXP configuration");
 
         let conv = ctx
-            .create_conversation(Some("Persistent Space".to_string()), Some("gpt-4.1".to_string()), None)
+            .create_conversation(Some("Persistent Space".to_string()), Some(DEFAULT_MODEL_ID.to_string()), None)
             .expect("conv");
         store
             .grant_site_permission(&conv.id, "https://docs.example.com")
@@ -283,7 +256,7 @@ fn m14_space_persists_across_replies_and_closes_only_on_explicit_finish_or_delet
                 conversation_id: conv.id.clone(),
                 parent_id: None,
                 content: "Visit page 1".to_string(),
-                model: Some("gpt-4.1".to_string()),
+                model: Some(DEFAULT_MODEL_ID.to_string()),
                 skill_id: None,
                 attachments: vec![],
                 enable_thinking: false,
@@ -306,7 +279,7 @@ fn m14_space_persists_across_replies_and_closes_only_on_explicit_finish_or_delet
                 conversation_id: conv.id.clone(),
                 parent_id: None,
                 content: "Now visit page 2 with screenshot".to_string(),
-                model: Some("gpt-4.1".to_string()),
+                model: Some(DEFAULT_MODEL_ID.to_string()),
                 skill_id: None,
                 attachments: vec![],
                 enable_thinking: false,
@@ -329,7 +302,7 @@ fn m14_space_persists_across_replies_and_closes_only_on_explicit_finish_or_delet
                 conversation_id: conv.id.clone(),
                 parent_id: None,
                 content: "We are done browsing".to_string(),
-                model: Some("gpt-4.1".to_string()),
+                model: Some(DEFAULT_MODEL_ID.to_string()),
                 skill_id: None,
                 attachments: vec![],
                 enable_thinking: false,
@@ -374,5 +347,14 @@ fn m14_space_persists_across_replies_and_closes_only_on_explicit_finish_or_delet
         );
 
         server.await.expect("server join");
+        let requests = requests.lock().expect("captured requests").clone();
+        assert_eq!(requests.len(), 6, "three replies of two Responses turns each");
+        for (index, call_id) in [(1, "call_p1"), (3, "call_p2"), (5, "call_fin")] {
+            assert!(
+                requests[index]["input"].as_array().expect("Responses input").iter()
+                    .any(|i| i["type"] == "function_call_output" && i["call_id"] == call_id),
+                "turn {index} must return the browser result for {call_id}"
+            );
+        }
     });
 }
