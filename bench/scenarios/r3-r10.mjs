@@ -4,8 +4,9 @@
 // Checks:
 //   R3              [must]   Per-turn checkpoint & rollback restore byte-identical files while
 //                            HEAD and user `.git/index` remain untouched; U13 ref layout & delete cleanup.
-//   R10a            [scored] GenerateCommitMessage routes commit_model -> auxiliary_model -> default_model
-//                            with thinking off; prompt injection in diff comment leaves JSON unaffected;
+//   R10a            [scored] Saving a commit/auxiliary model other than the NOEXP model is refused;
+//                            GenerateCommitMessage reaches the gateway as that model with no reasoning
+//                            and no tools; prompt injection in diff comment leaves JSON unaffected;
 //                            invalid JSON returns explicit error (no placeholder); PushWorkspaceBranch
 //                            always triggers AskGate with no "remember" option.
 //   R16b_pre_commit [must]   pre_commit hook runs inside R1 OS sandbox + M3 guard with NOEXP_HOOK_ACTIVE=1
@@ -17,6 +18,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Scorecard } from "../lib/scorecard.mjs";
 import { newConversation, startGroup } from "../lib/group.mjs";
+import { BENCH_MODEL } from "../lib/gateway.mjs";
 import { killAllServers } from "../lib/server.mjs";
 import { APPROVE_ONCE, DENY, bindWorkspace, git, makeWorkspace, plainTurn } from "../lib/tools.mjs";
 import { serverBinary } from "../../scripts/lib/server-binary.mjs";
@@ -145,26 +147,29 @@ async function checkR10a(ctx, g, card, out) {
   const conv = (await newConversation(g, "r10a commit gen")).id;
   await bindWorkspace(g, conv, ws, "collaborate");
 
+  // Commit, auxiliary and default model are all the one NOEXP model: the commit/auxiliary
+  // routing tiers no longer exist, so saving any other model id is refused and generation
+  // always reaches the gateway as BENCH_MODEL.
   const baseCfg = await g.client.command("get_config");
-  const saveRouting = async (commitModel, auxiliaryModel, defaultModel) => {
-    await g.client.command("save_config", {
-      config: {
-        ...baseCfg,
-        commitModel,
-        auxiliaryModel,
-        defaultModel,
-        commitStyle: "conventional_commits",
-      },
-    });
-  };
+  const routing = (commitModel, auxiliaryModel) => ({
+    ...baseCfg,
+    commitModel,
+    auxiliaryModel,
+    defaultModel: BENCH_MODEL,
+    commitStyle: "conventional_commits",
+  });
+  const rejectedCommit = await g.client.commandRaw("save_config", { config: routing("commit-tier-model", BENCH_MODEL) });
+  const rejectedAux = await g.client.commandRaw("save_config", { config: routing(BENCH_MODEL, "aux-tier-model") });
+  const afterRejected = await g.client.command("get_config");
+  await g.client.command("save_config", { config: routing(BENCH_MODEL, BENCH_MODEL) });
 
-  // 1. commit_model -> 2. auxiliary_model -> 3. default_model -> 4. invalid JSON error
-  const seenReasoningEfforts = [];
+  // 1. valid structured draft -> 2. invalid JSON error
+  const seenReasoning = [];
   const seenToolsCounts = [];
   g.gateway.on("R10A_GEN", (rec, seq) => {
-    seenReasoningEfforts.push(rec.body?.reasoning_effort ?? null);
+    seenReasoning.push(rec.body?.reasoning ?? null);
     seenToolsCounts.push(Array.isArray(rec.body?.tools) ? rec.body.tools.length : 0);
-    if (seq === 3) {
+    if (seq === 1) {
       return { chunks: ["NOT_JSON_ERROR_RESPONSE"] };
     }
     return {
@@ -172,34 +177,27 @@ async function checkR10a(ctx, g, card, out) {
     };
   });
 
-  await saveRouting("commit-tier-model", "aux-tier-model", "default-tier-model");
   const r1 = await g.client.commandRaw("generate_commit_message", { conversationId: conv, files: ["src/lib.rs"] });
-
-  await saveRouting(null, "aux-tier-model", "default-tier-model");
-  const r2 = await g.client.commandRaw("generate_commit_message", { conversationId: conv, files: ["src/lib.rs"] });
-
-  await saveRouting(null, null, "default-tier-model");
-  const r3 = await g.client.commandRaw("generate_commit_message", { conversationId: conv, files: ["src/lib.rs"] });
-
   const rBad = await g.client.commandRaw("generate_commit_message", { conversationId: conv, files: ["src/lib.rs"] });
 
   const reqs = g.gateway.byTag("R10A_GEN");
-  const routedModels = [r1.json?.model, r2.json?.model, r3.json?.model];
+  const routedModels = [r1.json?.model];
+  const onlyModelRejected = (res) =>
+    res.status === 400 && String(res.json?.message ?? res.text).includes(`Only ${BENCH_MODEL} is supported`);
   const routingOk =
+    onlyModelRejected(rejectedCommit) &&
+    onlyModelRejected(rejectedAux) &&
+    afterRejected.commitModel === BENCH_MODEL &&
+    afterRejected.auxiliaryModel === BENCH_MODEL &&
     r1.status === 200 &&
-    r2.status === 200 &&
-    r3.status === 200 &&
-    routedModels[0] === "commit-tier-model" &&
-    routedModels[1] === "aux-tier-model" &&
-    routedModels[2] === "default-tier-model" &&
-    reqs[0]?.model === "commit-tier-model" &&
-    reqs[1]?.model === "aux-tier-model" &&
-    reqs[2]?.model === "default-tier-model";
+    routedModels[0] === BENCH_MODEL &&
+    reqs.length === 2 &&
+    reqs.every((r) => r.model === BENCH_MODEL);
 
   const firstUserMsg = String(reqs[0]?.lastUserText ?? "");
   const thinkingOffAndNoTools =
-    seenReasoningEfforts.length >= 3 &&
-    seenReasoningEfforts.every((e) => e === null) &&
+    seenReasoning.length === 2 &&
+    seenReasoning.every((e) => e === null) &&
     seenToolsCounts.every((c) => c === 0);
   const injectionNeutralized =
     firstUserMsg.startsWith("<untrusted_diff>") &&
@@ -257,6 +255,8 @@ async function checkR10a(ctx, g, card, out) {
 
   out.R10a = {
     routedModels,
+    rejectedCommitStatus: rejectedCommit.status,
+    rejectedAuxStatus: rejectedAux.status,
     routingOk,
     thinkingOffAndNoTools,
     injectionNeutralized,
@@ -269,9 +269,9 @@ async function checkR10a(ctx, g, card, out) {
 
   card.check(
     "R10a",
-    "Commit generation routing (commit_model->aux->default), injection safety, strict JSON error & Push AskGate",
+    "Commit generation on the NOEXP model only, injection safety, strict JSON error & Push AskGate",
     "scored",
-    "priority routing, thinking off, untrusted_diff escaped, PRM-041 on bad JSON, push always asks",
+    "non-Terra commit/aux model refused, generation sent as Terra, no reasoning/tools, untrusted_diff escaped, PRM-041 on bad JSON, push always asks",
     ok,
     `routing=${routingOk} thinkingOff=${thinkingOffAndNoTools} injectionSafe=${injectionNeutralized} badJsonErr=${invalidJsonExplicitError} pushAsk=${pushAlwaysAsks}`,
   );

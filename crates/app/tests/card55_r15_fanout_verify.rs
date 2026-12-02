@@ -3,22 +3,19 @@
 //! - Branch with terminal command exiting non-zero -> `verification_status == "failed"`
 //! - Branch with zero terminal commands -> `verification_status == "unverified"`
 //! - Branch returning M8 v2 JSON (`completed` / `incomplete` / `failed`) extracts conclusion & honors status.
+//! All four branches run `kernel::DEFAULT_MODEL_ID` against a loopback Responses gateway; the
+//! gateway tells them apart by first-turn order and by the call ids it hands out.
 
 use std::fs;
 use std::path::Path;
 use std::process::Command;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
-use app::{AppContext, SecretBackendMode};
-use kernel::{EventSink, GlobalConfig, PermissionMode, RunEvent};
-use serde_json::Value;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+mod support;
+#[path = "../../../tests/support/responses.rs"]
+mod responses;
+use kernel::PermissionMode;
 use tokio::net::TcpListener;
-
-struct NoopSink;
-impl EventSink for NoopSink {
-    fn emit(&self, _event: RunEvent) {}
-}
 
 fn run_git_sync(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
@@ -46,129 +43,6 @@ fn init_git_repo(dir: &Path) {
     run_git_sync(dir, &["commit", "-m", "initial"]);
 }
 
-fn sse_tool_call(call_id: &str, name: &str, args_json: &str) -> String {
-    let c1 = serde_json::json!({
-        "id": "cmpl-v",
-        "object": "chat.completion.chunk",
-        "choices": [{
-            "index": 0,
-            "delta": {
-                "role": "assistant",
-                "tool_calls": [{
-                    "index": 0,
-                    "id": call_id,
-                    "type": "function",
-                    "function": { "name": name, "arguments": args_json }
-                }]
-            },
-            "finish_reason": null
-        }]
-    });
-    let c2 = serde_json::json!({
-        "id": "cmpl-v",
-        "object": "chat.completion.chunk",
-        "choices": [{ "index": 0, "delta": {}, "finish_reason": "tool_calls" }],
-        "usage": { "prompt_tokens": 50, "completion_tokens": 20, "total_tokens": 70 }
-    });
-    format!("data: {c1}\n\ndata: {c2}\n\ndata: [DONE]\n\n")
-}
-
-fn sse_text(text: &str) -> String {
-    let c1 = serde_json::json!({
-        "id": "cmpl-t",
-        "object": "chat.completion.chunk",
-        "choices": [{
-            "index": 0,
-            "delta": { "role": "assistant", "content": text },
-            "finish_reason": null
-        }]
-    });
-    let c2 = serde_json::json!({
-        "id": "cmpl-t",
-        "object": "chat.completion.chunk",
-        "choices": [{ "index": 0, "delta": {}, "finish_reason": "stop" }],
-        "usage": { "prompt_tokens": 60, "completion_tokens": 25, "total_tokens": 85 }
-    });
-    format!("data: {c1}\n\ndata: {c2}\n\ndata: [DONE]\n\n")
-}
-
-async fn read_http_body(stream: &mut tokio::net::TcpStream) -> String {
-    let mut buf = Vec::new();
-    let mut tmp = [0u8; 4096];
-    let mut content_len: Option<usize> = None;
-    let mut header_end: Option<usize> = None;
-    loop {
-        let n = stream.read(&mut tmp).await.expect("read req");
-        if n == 0 {
-            break;
-        }
-        buf.extend_from_slice(&tmp[..n]);
-        if header_end.is_none() {
-            if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-                header_end = Some(pos + 4);
-                let headers = String::from_utf8_lossy(&buf[..pos]);
-                for line in headers.lines() {
-                    if let Some((k, v)) = line.split_once(':') {
-                        if k.trim().eq_ignore_ascii_case("content-length") {
-                            content_len = v.trim().parse::<usize>().ok();
-                        }
-                    }
-                }
-            }
-        }
-        if let (Some(h), Some(c)) = (header_end, content_len) {
-            if buf.len() >= h + c {
-                break;
-            }
-        }
-    }
-    let slice = match header_end {
-        Some(h) => &buf[h..],
-        None => &buf[..],
-    };
-    String::from_utf8_lossy(slice).into_owned()
-}
-
-async fn spawn_gw<F>(handler: F) -> (String, tokio::task::JoinHandle<()>)
-where
-    F: Fn(&str, usize) -> String + Send + Sync + 'static,
-{
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let addr = listener.local_addr().expect("addr");
-    let handler = Arc::new(handler);
-    let handle = tokio::spawn(async move {
-        loop {
-            let Ok((mut stream, _)) = listener.accept().await else {
-                break;
-            };
-            let h = Arc::clone(&handler);
-            tokio::spawn(async move {
-                let raw = read_http_body(&mut stream).await;
-                let parsed: Value = serde_json::from_str(&raw).unwrap_or(Value::Null);
-                let model = parsed.get("model").and_then(Value::as_str).unwrap_or("");
-                let tool_count = parsed
-                    .get("messages")
-                    .and_then(Value::as_array)
-                    .map(|arr| {
-                        arr.iter()
-                            .filter(|m| m.get("role").and_then(Value::as_str) == Some("tool"))
-                            .count()
-                    })
-                    .unwrap_or(0);
-                let sse = (h)(model, tool_count);
-                let resp = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                    sse.len(),
-                    sse
-                );
-                let _ = stream.write_all(resp.as_bytes()).await;
-                let _ = stream.shutdown().await;
-            });
-        }
-    });
-    (format!("http://127.0.0.1:{}/v1", addr.port()), handle)
-}
-
 #[test]
 fn r15_real_verification_status_from_grounding_ledger_and_m8_v2_json_parsing() {
     tokio::runtime::Builder::new_current_thread()
@@ -180,45 +54,41 @@ fn r15_real_verification_status_from_grounding_ledger_and_m8_v2_json_parsing() {
             let repo_dir = tempfile::tempdir().expect("repo dir");
             init_git_repo(repo_dir.path());
 
-            let (gw_url, gw_handle) = spawn_gw(|model, tool_count| match (model, tool_count) {
-                // Model 1: runs a passing terminal command (`exit 0`) and returns M8 v2 completed JSON.
-                ("model-pass", 0) => sse_tool_call(
-                    "c_pass",
-                    "workspace_terminal_exec",
-                    r#"{"command":"echo verify-ok"}"#,
-                ),
-                ("model-pass", _) => sse_text(
-                    r#"{"status":"completed","summary":"Verified clean build","evidence":[],"unverified":[],"blockers":[]}"#,
-                ),
-                // Model 2: runs a failing terminal command (`exit 1`) -> verification_status must be "failed".
-                ("model-cmd-fail", 0) => sse_tool_call(
-                    "c_fail",
-                    "workspace_terminal_exec",
-                    r#"{"command":"exit 1"}"#,
-                ),
-                ("model-cmd-fail", _) => sse_text("Tried running check."),
-                // Model 3: runs 0 commands and returns M8 v2 incomplete JSON -> unverified + incomplete.
-                ("model-incomplete", _) => sse_text(
-                    r#"{"status":"incomplete","summary":"Partial patch","evidence":[],"unverified":["unit tests"],"blockers":[]}"#,
-                ),
-                // Model 4: returns M8 v2 failed JSON -> status="failed", verification_status="failed".
-                ("model-json-fail", _) => sse_text(
-                    r#"{"status":"failed","summary":"Cannot compile","evidence":[],"unverified":[],"blockers":["missing dep"]}"#,
-                ),
-                _ => sse_text("unexpected"),
-            })
-            .await;
-
-            let db_path = data_dir.path().join("fanout-verify.db");
-            let ctx = AppContext::open_with_secret_mode(&db_path, SecretBackendMode::File)
-                .expect("open ctx");
-            let mut cfg: GlobalConfig = ctx.store.get_config().expect("cfg");
-            cfg.gateway_base_url = gw_url;
-            cfg.api_key = "loopback-key".to_string();
-            ctx.store.save_config(&cfg).expect("save cfg");
+            let listener = TcpListener::bind("127.0.0.1:0").await.expect("listen");
+            let ctx = support::context(data_dir.path(), listener.local_addr().expect("address"), "temporary-test-value");
+            let workers = AtomicUsize::new(0);
+            let gateway = responses::routed(listener, 6, move |req, index| {
+                assert_eq!(req["model"], kernel::DEFAULT_MODEL_ID);
+                let input = req["input"].as_array().expect("worker input");
+                let result = input.iter().find(|item| item["type"] == "function_call_output");
+                let response = if let Some(result) = result {
+                    let output = result["output"].as_str().expect("tool output");
+                    let text = match result["call_id"].as_str().expect("call id") {
+                        "c_pass" => {
+                            assert!(output.contains("observed-exit-0"));
+                            r#"{"status":"completed","summary":"Verified clean build","evidence":[],"unverified":[],"blockers":[]}"#
+                        }
+                        "c_fail" => {
+                            assert!(output.contains("observed-exit-1"));
+                            "Tried running check."
+                        }
+                        id => panic!("unrecognized worker tool call {id}"),
+                    };
+                    responses::completed(&format!("resp_{index}"), responses::message(text))
+                } else {
+                    match workers.fetch_add(1, Ordering::SeqCst) {
+                        0 => responses::tool_call("c_pass", "workspace_terminal_exec", r#"{"command":"echo observed-exit-0; exit 0"}"#),
+                        1 => responses::tool_call("c_fail", "workspace_terminal_exec", r#"{"command":"echo observed-exit-1; exit 1"}"#),
+                        2 => responses::streamed("resp_incomplete", "", &[r#"{"status":"incomplete","summary":"Partial patch","evidence":[],"unverified":["unit tests"],"blockers":[]}"#], Some(serde_json::json!({"input_tokens":0,"output_tokens":0,"total_tokens":0}))),
+                        3 => responses::streamed("resp_failed", "", &[r#"{"status":"failed","summary":"Cannot compile","evidence":[],"unverified":[],"blockers":["missing dep"]}"#], Some(serde_json::json!({"output_tokens":3}))),
+                        idx => panic!("unexpected fifth worker {idx}"),
+                    }
+                };
+                std::future::ready(response)
+            });
 
             let conv = ctx
-                .create_conversation(Some("Verify Truth".to_string()), Some("model-pass".to_string()), None)
+                .create_conversation(Some("Verify Truth".to_string()), Some(kernel::DEFAULT_MODEL_ID.into()), None)
                 .expect("conv");
             let repo_str = repo_dir.path().to_string_lossy().into_owned();
             ctx.bind_workspace(&conv.id, Some(&repo_str)).expect("bind");
@@ -229,50 +99,58 @@ fn r15_real_verification_status_from_grounding_ledger_and_m8_v2_json_parsing() {
                 .await
                 .expect("yolo mode");
 
-            let sink = Arc::new(NoopSink);
+            let sink = ctx.broadcast_sink();
             let session = ctx
                 .start_prompt_fanout(
                     &conv.id,
                     "Verify truthfulness",
-                    &[
-                        "model-pass".to_string(),
-                        "model-cmd-fail".to_string(),
-                        "model-incomplete".to_string(),
-                        "model-json-fail".to_string(),
-                    ],
+                    &vec![kernel::DEFAULT_MODEL_ID.into(); 4],
                     sink.clone(),
                 )
                 .await
                 .expect("start fanout");
 
             assert_eq!(session.branches.len(), 4);
+            assert!(session.branches.iter().all(|branch| branch.model_id == kernel::DEFAULT_MODEL_ID));
+            assert_eq!(session.branches.iter().map(|branch| &branch.worktree_path)
+                .collect::<std::collections::HashSet<_>>().len(), 4);
 
-            let b_pass = session.branches.iter().find(|b| b.model_id == "model-pass").expect("pass");
+            let b_pass = session.branches.iter().find(|b| b.reply.contains("Verified clean build")).expect("pass");
             assert_eq!(b_pass.status, "completed");
             assert_eq!(b_pass.verification_status, "passed");
             assert_eq!(b_pass.reply, "Verified clean build");
 
-            let b_cmd_fail = session.branches.iter().find(|b| b.model_id == "model-cmd-fail").expect("cmd fail");
+            let b_cmd_fail = session.branches.iter().find(|b| b.reply.contains("Tried running check.")).expect("cmd fail");
             assert_eq!(b_cmd_fail.status, "completed");
             assert_eq!(b_cmd_fail.verification_status, "failed");
             assert_eq!(b_cmd_fail.reply, "Tried running check.");
 
-            let b_inc = session.branches.iter().find(|b| b.model_id == "model-incomplete").expect("inc");
+            let b_inc = session.branches.iter().find(|b| b.reply.contains("Partial patch")).expect("inc");
             assert_eq!(b_inc.status, "incomplete");
             assert_eq!(b_inc.verification_status, "unverified");
             assert!(b_inc.reply.contains("Partial patch"));
             assert!(b_inc.reply.contains("Unverified: unit tests"));
 
-            let b_jfail = session.branches.iter().find(|b| b.model_id == "model-json-fail").expect("jfail");
+            let b_jfail = session.branches.iter().find(|b| b.reply.contains("Cannot compile")).expect("jfail");
             assert_eq!(b_jfail.status, "failed");
             assert_eq!(b_jfail.verification_status, "failed");
             assert!(b_jfail.reply.contains("Cannot compile"));
             assert!(b_jfail.reply.contains("Blockers: missing dep"));
             assert!(b_jfail.error.is_some());
 
+            let persisted = ctx.get_fanout_session(Some(&session.session_id), None)
+                .expect("load SQLite fanout session").expect("saved session");
+            for branch in [b_pass, b_cmd_fail, b_inc, b_jfail] {
+                let saved = persisted.branches.iter().find(|saved| saved.branch_id == branch.branch_id)
+                    .expect("saved branch");
+                assert_eq!((&saved.status, &saved.verification_status), (&branch.status, &branch.verification_status),
+                    "SQLite keeps the verification outcome the fanout API returned");
+            }
+
             ctx.discard_fanout(&session.session_id, sink)
                 .await
                 .expect("discard cleanup");
-            gw_handle.abort();
+            tokio::time::timeout(std::time::Duration::from_secs(5), gateway).await
+                .expect("all four branches completed").expect("Responses peer");
         });
 }

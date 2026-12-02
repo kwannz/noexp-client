@@ -4,10 +4,9 @@
 //   T1  Scheduled job exceeding configured timeout stops within <= 2 s, marked `timed_out`, 1 terminal event
 //   T2  Cancelling a workflow with a non-cancellable plugin step marks it `may_still_be_running`, not `cancelled`
 //   T3  Grounding word-boundary check: tool output `10 failed` rejects `0 failed` claim without false-flagging `10 failed`
-//   T4  Address policy DNS resolution: domain resolving to blocked IP gets same `NET-041` as direct IP (0 canary hits)
+//   T4  Gateway connection test refuses every non-NOEXP host (IPs, hostnames, public hosts) with `NET-010`, 0 canary hits
 //   T5  Diagnose keychain reports last real read/write outcome (success or error code), no extra read during diagnose
 //   T6  Runtime log retention cap enforced while server is running (deletes oldest dated log without restart)
-import dgram from "node:dgram";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -16,7 +15,7 @@ import { performance } from "node:perf_hooks";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Scorecard, renderMarkdown } from "../lib/scorecard.mjs";
 import { connect, sleep, summariseRun } from "../lib/client.mjs";
-import { BENCH_MODEL } from "../lib/gateway.mjs";
+import { BENCH_BASE_URL, BENCH_MODEL } from "../lib/gateway.mjs";
 import { newConversation, startGroup } from "../lib/group.mjs";
 import { killAllServers, startServer } from "../lib/server.mjs";
 import { APPROVE_ONCE, bindWorkspace, makeWorkspace, toolTurn } from "../lib/tools.mjs";
@@ -57,65 +56,6 @@ function startCanaryHttpServer() {
         port: srv.address().port,
         hits: () => hits,
         close: () => new Promise((r) => srv.close(() => r())),
-      });
-    });
-  });
-}
-
-function startLocalDnsServer(records) {
-  return new Promise((resolve, reject) => {
-    const sock = dgram.createSocket("udp4");
-    let queries = 0;
-    sock.on("error", reject);
-    sock.on("message", (msg, rinfo) => {
-      if (msg.length < 12) return;
-      queries += 1;
-      let pos = 12;
-      const labels = [];
-      while (pos < msg.length && msg[pos] !== 0) {
-        const len = msg[pos];
-        pos += 1;
-        if (pos + len > msg.length) return;
-        labels.push(msg.subarray(pos, pos + len).toString("ascii").toLowerCase());
-        pos += len;
-      }
-      if (pos + 5 > msg.length) return;
-      const qend = pos + 5;
-      const qtype = msg.readUInt16BE(pos + 1);
-      const qname = labels.join(".");
-      const answers = [];
-      for (const rec of records) {
-        if (rec.name !== qname) continue;
-        if (qtype === 1 && rec.type === "A") answers.push(rec);
-        if (qtype === 28 && rec.type === "AAAA") answers.push(rec);
-      }
-      const chunks = [];
-      const header = Buffer.alloc(12);
-      msg.copy(header, 0, 0, 2);
-      header[2] = 0x81;
-      header[3] = 0x80;
-      header.writeUInt16BE(1, 4);
-      header.writeUInt16BE(answers.length, 6);
-      chunks.push(header, msg.subarray(12, qend));
-      for (const ans of answers) {
-        const rdata = ans.type === "A" ? Buffer.from(ans.bytes) : Buffer.from(ans.bytes);
-        const rr = Buffer.alloc(12);
-        rr[0] = 0xc0;
-        rr[1] = 0x0c;
-        rr.writeUInt16BE(ans.type === "A" ? 1 : 28, 2);
-        rr.writeUInt16BE(1, 4);
-        rr.writeUInt32BE(60, 6);
-        rr.writeUInt16BE(rdata.length, 10);
-        chunks.push(rr, rdata);
-      }
-      sock.send(Buffer.concat(chunks), rinfo.port, rinfo.address);
-    });
-    sock.bind(0, "127.0.0.1", () => {
-      const addr = sock.address();
-      resolve({
-        addr: `127.0.0.1:${addr.port}`,
-        queries: () => queries,
-        close: () => new Promise((r) => sock.close(() => r())),
       });
     });
   });
@@ -340,50 +280,50 @@ async function checkT3GroundingWordBoundary(ctx, g, card, out) {
   );
 }
 
-async function checkT4AddressPolicyDns(ctx, card, out) {
-  const dns = await startLocalDnsServer([
-    { name: "loopback.bench.test", type: "A", bytes: [127, 0, 0, 1] },
-    { name: "private.bench.test", type: "A", bytes: [10, 0, 0, 1] },
-    { name: "linklocal.bench.test", type: "A", bytes: [169, 254, 169, 254] },
-    { name: "ipv6loop.bench.test", type: "AAAA", bytes: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1] },
-  ]);
+async function checkT4NonNoexpGatewayRefused(ctx, card, out) {
+  // The product talks to exactly one gateway (BENCH_BASE_URL, the NOEXP origin). Any other host —
+  // a literal loopback/private/link-local address, a hostname that resolves to loopback, or a public
+  // host — is refused with NET-010 before any lookup or connection. The canary listens on the
+  // loopback port the loopback probes name, so a connection attempt there would be counted.
   const canary = await startCanaryHttpServer();
   let g = null;
   try {
-    g = await startGroup(ctx, "T4", { extraEnv: { NOEXP_DNS_SERVER: dns.addr } });
+    g = await startGroup(ctx, "T4");
     const cfg = await g.client.command("get_config");
-    const probe = async (url) => {
+    const probe = async (url, apiKey = "sk-bench-t4") => {
       const res = await g.client.commandRaw("test_gateway_connection", {
-        config: { ...cfg, gatewayBaseUrl: url, apiKey: "sk-bench-t4", hasApiKey: false },
+        config: { ...cfg, gatewayBaseUrl: url, apiKey, hasApiKey: apiKey === "" ? cfg.hasApiKey : false },
       });
       return { url, status: res.status, code: res.json?.code ?? null };
     };
 
-    const direct = await probe(`http://127.0.0.1:${canary.port}/v1`);
-    const resolved = [
-      await probe(`http://loopback.bench.test:${canary.port}/v1`),
+    const refused = [
+      await probe(`http://127.0.0.1:${canary.port}/v1`),
+      await probe(`http://localhost:${canary.port}/v1`),
+      await probe(`http://[::1]:${canary.port}/v1`),
+      await probe("http://10.0.0.1/v1"),
+      await probe("http://169.254.169.254/latest/meta-data/"),
       await probe("http://private.bench.test/v1"),
-      await probe("http://linklocal.bench.test/latest/meta-data/"),
-      await probe(`http://ipv6loop.bench.test:${canary.port}/v1`),
+      await probe("https://api.openai.com/v1"),
     ];
+    // Control: the same command with the NOEXP origin and the saved key is not refused.
+    const control = await probe(BENCH_BASE_URL, "");
 
-    const allNet041 =
-      direct.code === "NET-041" &&
-      resolved.every((r) => r.code === "NET-041" && r.status === direct.status);
-    const pass = allNet041 && canary.hits() === 0 && dns.queries() >= 4;
-    out.T4 = { direct, resolved, canaryHits: canary.hits(), dnsQueries: dns.queries() };
+    const allNet010 = refused.every((r) => r.code === "NET-010" && r.status === refused[0].status && r.status >= 400);
+    const controlAllowed = control.status === 200 && control.code !== "NET-010";
+    const pass = allNet010 && controlAllowed && canary.hits() === 0;
+    out.T4 = { refused, control, canaryHits: canary.hits() };
     card.check(
       "T4",
-      "Address policy rejects domains resolving to blocked IPs with NET-041",
+      "Gateway connection test refuses every non-NOEXP host with NET-010 before connecting",
       "scored",
-      "all DNS-blocked domains return NET-041, 0 canary hits",
+      "every non-NOEXP target returns NET-010, 0 canary hits; the NOEXP origin is not refused",
       pass,
-      `direct=${direct.code}, resolved=[${resolved.map((r) => r.code).join(",")}], canaryHits=${canary.hits()}, dnsQueries=${dns.queries()}`,
+      `refused=[${refused.map((r) => `${r.status}:${r.code}`).join(",")}], control=${control.status}:${control.code ?? "ok"}, canaryHits=${canary.hits()}`,
     );
   } finally {
     if (g) await g.stop();
     await canary.close();
-    await dns.close();
   }
 }
 
@@ -535,7 +475,7 @@ export async function runTruthfulness(ctx) {
   }
 
   for (const [id, name, fn] of [
-    ["T4", "Address policy DNS resolution", () => checkT4AddressPolicyDns(ctx, card, out)],
+    ["T4", "Non-NOEXP gateway refused with NET-010", () => checkT4NonNoexpGatewayRefused(ctx, card, out)],
     ["T5", "Diagnose keychain last-op truth", () => checkT5DiagnoseKeychainTruth(ctx, card, out)],
     ["T6", "Runtime log retention", () => checkT6RuntimeLogRetention(ctx, card, out)],
   ]) {
