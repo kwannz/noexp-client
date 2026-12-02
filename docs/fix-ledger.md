@@ -936,3 +936,12 @@ UI-04-REG 删除了无调用的 `nav.schedulesTooltip`（计划任务改由工�
 
 `tests/side-chat-real.test.mjs` 的 "closing Settings on the narrow main pane restores input to the main draft" 在 `b937a9e6` 全量运行中 7.9 ms 即断言失败，单独运行 20/20 通过。失败极快，疑为焦点回归与抽屉关闭之间的时序竞态（可能与 UI-04-REG 的焦点回归改动相关），待查；修复前不计为回归。
 
+<a id="flaky-side-04-fix"></a>
+
+### FLAKY-SIDE-04 处理（SIDE-01）：输入框获得焦点的那一帧不再折叠用户已有的选区
+
+原因（产品）：`src/features/chat/Composer.tsx` 在 `autoFocus` 变为真时（窄屏切到主任务、关闭盖住对话的抽屉）在下一帧聚焦输入框，并把光标放到末尾。那一帧里若输入框已经有焦点（用户已在其中点击或选中文字），它仍调用 `setSelectionRange(末尾)`，把用户的选区折叠掉。用例 "closing Settings on the narrow main pane restores input to the main draft" 开头的 `fill` 在切到主任务后立即聚焦并全选主草稿、再 `Input.insertText`：全量负载下帧被推迟，这一帧落在全选之后，选区被折叠，插入的文字接在原文后面（"Parent draftParent draft"），`fill` 的断言随即失败。失败只需 3 次 CDP 往返，与登记的 7.9 ms 吻合；而走到 Escape 之后的断言至少要经过抽屉打开与关闭两帧（> 30 ms），因此失败点只能在 `fill`，与焦点回归（UI-04 `useReturnFocus`）和抽屉关闭的先后无关。
+
+修复：焦点帧里若输入框已经是 `document.activeElement` 就直接返回，光标与选区留给用户；原条件里多余的 `held !== input` 一并删去。其余行为不变：焦点在页面空白处或不可见控件上时照旧聚焦并把光标放到末尾，可见控件持有焦点时照旧不抢。
+
+测试：`tests/side-chat-real.test.mjs` 新增 "switching the narrow pane to Main keeps a selection already made in the main draft"：在同一个脚本任务里点击窄屏切换器的"Main task"、聚焦主草稿并选中 0–6，再等两帧读选区。同一任务内不会插入帧，组件的焦点帧必然晚于选区，因此是确定性的：修复前失败（选区变为 12–12），修复后通过。验证：`node --test tests/side-chat-real.test.mjs` 单独连跑 15 次，新用例与 "closing Settings on the narrow main pane restores input to the main draft" 均 15/15 通过；同时有 3 次运行出现本条以外的已知时序失败：两次在预览版本组（"a later artifact from the same side keeps its explicitly selected version" 版本列表里同一版本出现两次，即 [FLAKY-SIDE-02](#flaky-side-02)；"retrying a branch removes its previously selected artifact…" 同样是版本重复），一次是 FLAKY-SIDE-01 修过的排队用例在确认被扣住时队列里还没有条目。这些与输入框焦点无关，本条未改，留待各自编号。真机验收：未在运行中的桌面/浏览器应用里手动走查（自动化修复任务，未启动应用），记为"未测"。

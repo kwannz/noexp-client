@@ -106,14 +106,16 @@ export function Composer({
   useEffect(() => {
     if (!autoFocus) return;
     // After the commit, so a closing drawer has handed focus back to the control that opened it
-    // (UI-04-REG); the composer only takes focus that no visible control holds.
+    // (UI-04-REG); the composer only takes focus that no visible control holds. When the input
+    // already has focus its caret and selection are the user's and stay as they are (FLAKY-SIDE-04).
     const frame = requestAnimationFrame(() => {
       const input = resolvedRef.current;
       const held = document.activeElement as HTMLElement | null;
+      if (held === input) return;
       // Rendered boxes and computed visibility, not Element.checkVisibility: that is missing from
       // Safari/WKWebView before 17.4 (vite targets safari15; the desktop app uses the system WebView).
       const heldVisible = !!held && held.getClientRects().length > 0 && getComputedStyle(held).visibility === "visible";
-      if (!input || (held && held !== document.body && held !== input && heldVisible)) return;
+      if (!input || (held && held !== document.body && heldVisible)) return;
       input.focus({ preventScroll: true });
       input.setSelectionRange(input.value.length, input.value.length);
     });
