@@ -719,9 +719,19 @@ FE-STATE-03 新增的 `src/features/ask/AskLoadError.tsx` 固定在窗口左下�
 
 <a id="flaky-side-02"></a>
 
-### FLAKY-SIDE-02（SIDE-01）："a later artifact from the same side keeps its explicitly selected version" 偶发失败（仅登记）
+### FLAKY-SIDE-02（SIDE-01）：侧聊初始树晚到时丢失完成产物（2026-12-03 修复，统一验收待完成）
 
-FLAKY-SIDE-01 验证时，`tests/side-chat-real.test.mjs` 单独连跑 15 次中一次为 17/20，失败的是同文件用例 "a later artifact from the same side keeps its explicitly selected version"：同一侧聊先后产出的产物中，用户显式选中的版本应在后续产物到来后保持不变，断言时预览在 15 秒内没有显示 "Side two"。与 FLAKY-SIDE-01 修复的排队用例无关，单独重跑通过，全量 `node --test tests` 两次均 320/320。待查是测试等待条件依赖时序（预览渲染与产物到达的先后），还是产品在后续产物到达时覆盖了显式选择；查清前不计为回归，不放宽超时。本条只登记，未修改。
+历史现场：FLAKY-SIDE-01 验证时，同一侧聊显式选中的 v2 应在后续产物到来后保持不变，15 次中一次在 15 秒内未满足预览断言；单独重跑和两次全量通过没有解释它。2026-12-03 `9da660ca` 完整 bench 的 S1 再次失败于同一断言，Node 398/401（一个叶子断言及两层父测试失败），Rust 未执行。原断言同时检查选中 v2 和版本列表已含 v3，旧日志不能区分哪个条件未满足；不能据此断言一定是选中版本被改写。
+
+确认了两个真实产品时序：后台开始的回复没有本视图的发送回执占位，首个 `get_conversation_tree` 已读出空 assistant、但响应还在途；此时到达的 delta 因目标节点不存在而未进入树。A：该旧响应在 `run:done` 之后返回，完成刷新复用同一个旧请求，最后只发布空节点。B：旧响应在 done 前返回，完成合并认为节点存在而不刷新，之前丢失的正文仍未写回树。两者都使第三个产物缺失；这些确定性反例不能反推每一次历史随机现场具体落在哪个窗口。
+
+修复沿用唯一的 `refreshOpenChatTree`：有在途请求时，新刷新需求标记必须再读，所有调用者共享最后一次有效读取的 Promise；旧响应不发布，也不并发启动同一会话的树读取。`run:done` 对仍保留的会话统一读取后端已经持久化的最终树，即使本地节点存在也不省略。原来的即时预览入口、显式版本选择、树身份校验和已关闭会话不复活的边界保留；没有新增数据缓存、模型调用或后端接口。
+
+真实回归扩展原 `tests/side-chat-real.test.mjs`：CDP 只延迟真实 HTTP 树响应，并先验证新 assistant 确实为空；本地 Responses 协议对端在输出首块后等信号。侧聊 delta / done 之后分别发起主聊纯文本请求，等真实 DOM 显示对应回复，以同一有序 SSE 连接证明此前侧聊事件已执行。再分别把旧树响应安排在 done 前、后释放；第二轮重试同一侧聊回复，两个窗口都保留 v2 选中、v1/v2/v3 完整列表、真实隔离 iframe 正文的原断言。没有替换产品 fetch、事件处理器、store 或模型调用入口，也没有放宽 15 秒超时。
+
+验证：未改产品的最终 DOM 门闩测试，两窗口各自稳定失败于原预览断言（`/tmp/nc-side-preview-dom-gated-red.log`，18/23，5 个失败含父层级）；修复后原 SIDE 文件与真实流式协调器测试合计 27/27、0 skip（`/tmp/nc-side-preview-green.log`），Chromium 正常清理。`pnpm check` 21 项零错误零警告、`pnpm build` 通过（对应 `/tmp/nc-side-preview-{check,build}.log`）。本批产品修改需要重建桌面/Web；完整 `pnpm test`、bench 和两端真实模型验收由集成主线程在最终快照执行，此处尚未计为通过。
+
+保留失败证据：较早的门闩开发轮次错用了 SSE 字段 `text`（真实字段是 `delta`），该测试错误不计产品红灯；同一轮退出还观察到 Chrome 主进程与 7 个执行子进程处于 S 状态并被 5 秒 watchdog 真正强杀（`/tmp/nc-side-preview-gated-red.log`）。当时试验使用 `Network.streamResourceContent`，没有线程/ACK 证据证明它是原因；最终回归改用真实主聊 DOM 屏障，删除该观察机制。后续正常清理不解释这次强杀，也不把 NC-CL-10-BROWSER-03 的历史 AUTH 原因改写为已确认。
 
 <a id="side-ret-01"></a>
 

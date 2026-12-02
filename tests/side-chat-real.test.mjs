@@ -455,8 +455,13 @@ test("[SIDE-01] two chat panes keep their drafts and runs, queue an explicit ret
       const versions = () => page.evaluate(`[...(document.querySelector(${JSON.stringify(versionSelect)})?.options ?? [])].map((o) => o.textContent.split(" · ")[1])`);
       const visiblePreview = () => page.evaluate('[...document.querySelectorAll("iframe[title]")].find((frame) => frame.checkVisibility({visibilityProperty:true}))?.title');
       const expectPreview = async (selected, expected) => {
-        await until(async () => (await versions()).includes(expected.at(-1)) && await visiblePreview() === selected,
-          "The preview should show " + selected + " from the expected history");
+        try {
+          await until(async () => (await versions()).includes(expected.at(-1)) && await visiblePreview() === selected,
+            "The preview should show " + selected + " from the expected history");
+        } catch (error) {
+          error.message += `; actual versions=${JSON.stringify(await versions())}, selected=${await visiblePreview()}`;
+          throw error;
+        }
         assert.deepEqual(await versions(), expected);
         const selectedLabel = await page.evaluate(`document.querySelector(${JSON.stringify(versionSelect)}).selectedOptions[0].textContent`);
         assert.equal(selectedLabel, `v${expected.indexOf(selected) + 1} · ${selected}`);
@@ -496,12 +501,80 @@ test("[SIDE-01] two chat panes keep their drafts and runs, queue an explicit ret
         await until(() => page.evaluate('[...document.querySelectorAll("main button")].every((b) => b.getAttribute("aria-label") !== "Stop response") && document.querySelector("main")?.textContent.includes("Main four")'), "A later main run should finish with another main artifact");
         assert.equal(await visiblePreview(), "Side two");
         assert.deepEqual(await versions(), ["Side one", "Side two"]);
-        await t.test("a later artifact from the same side keeps its explicitly selected version", async () => {
+        await t.test("a later artifact from the same side keeps its explicitly selected version", async (t) => {
           const child = (await list()).find((chat) => chat.parentConversationId === owner.id);
-          gateway.on("versions-side-later", { chunks: [markdown("Side three")] });
-          const { started } = await client.send(child.id, "[[versions-side-later]]");
-          assert.ok(started && await client.waitFor((e) => e.event === "run:done" && e.payload.runId === started.runId, 10000));
-          await expectPreview("Side two", ["Side one", "Side two", "Side three"]);
+          let previousAssistant;
+          for (const releaseAt of ["after done", "before done"]) await t.test(`an empty hydration response arriving ${releaseAt} cannot lose the finished artifact`, async () => {
+            const beginOutput = Promise.withResolvers(), finishOutput = Promise.withResolvers();
+            let held, interceptionError, caseError;
+            const offFetch = page.on("Fetch.requestPaused", (event) => {
+              const command = JSON.parse(event.request.postData);
+              if (!held && command.cmd === "get_conversation_tree" && command.args.conversationId === child.id) {
+                held = event;
+                return;
+              }
+              page.call("Fetch.continueResponse", { requestId: event.requestId }).catch((error) => { interceptionError = error; });
+            });
+            let started;
+            gateway.on("versions-side-later", async () => {
+              await beginOutput.promise;
+              return { chunks: [markdown("Side three"), ""], pauseBeforeChunk: { index: 1, resume: finishOutput.promise } };
+            });
+            await page.call("Network.enable");
+            await page.call("Fetch.enable", { patterns: [{ urlPattern: "*/api/command", requestStage: "Response" }] });
+            // Both panes share one ordered SSE stream. A later main reply rendered in the DOM
+            // proves the earlier side delta/done handler ran; plain text adds no preview version.
+            const browserBarrier = async (stage) => {
+              const text = `Browser observed side ${stage} (${releaseAt})`;
+              gateway.on("versions-barrier", { chunks: [text] });
+              await until(() => page.evaluate('[...document.querySelectorAll("main button")].every((b) => b.getAttribute("aria-label") !== "Stop response")'),
+                "The preceding main barrier must have finished before starting another");
+              await submit(wide, "versions-barrier");
+              await until(() => page.evaluate(`document.querySelector("main")?.textContent.includes(${JSON.stringify(text)})`),
+                "The browser must render the real main reply after side " + stage);
+              await page.evaluate("new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))");
+            };
+            try {
+              started = previousAssistant
+                ? await client.command("retry_message_with_model", { req: { conversationId: child.id, targetAssistantId: previousAssistant, model: BENCH_MODEL, enableThinking: false, enableBrowser: false } })
+                : (await client.send(child.id, "[[versions-side-later]]")).started;
+              previousAssistant = started.assistantMessageId;
+              await until(() => { if (interceptionError) throw interceptionError; return held; }, "The browser must request the externally started assistant node");
+              const body = await page.call("Fetch.getResponseBody", { requestId: held.requestId });
+              const snapshot = JSON.parse(body.base64Encoded ? Buffer.from(body.body, "base64").toString() : body.body);
+              assert.equal(snapshot.nodes[started.assistantMessageId].content, "", "The held response must contain the actual empty assistant node");
+              beginOutput.resolve();
+              assert.ok(await client.waitFor((e) => e.event === "run:delta" && e.payload.runId === started.runId && e.payload.delta.includes("Side three"), 10000));
+              await browserBarrier("delta");
+              const releaseTree = async () => {
+                let loaded = false;
+                const offLoaded = page.on("Network.loadingFinished", ({ requestId }) => { if (requestId === held.networkId) loaded = true; });
+                try {
+                  await page.call("Fetch.continueResponse", { requestId: held.requestId });
+                  await until(() => loaded, "The held tree response must reach the browser");
+                  await page.evaluate("new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))");
+                } finally { offLoaded(); }
+              };
+              if (releaseAt === "before done") {
+                assert.equal(client.events.some((e) => e.event === "run:done" && e.payload.runId === started.runId), false);
+                await releaseTree();
+              }
+              finishOutput.resolve();
+              assert.ok(await client.waitFor((e) => e.event === "run:done" && e.payload.runId === started.runId, 10000));
+              await browserBarrier("done");
+              if (releaseAt === "after done") await releaseTree();
+              await expectPreview("Side two", ["Side one", "Side two", "Side three"]);
+            } catch (error) {
+              caseError = error;
+            } finally {
+              await cleanupResources([
+                () => { beginOutput.resolve(); finishOutput.resolve(); offFetch(); },
+                () => page.call("Fetch.disable"),
+                () => page.call("Network.disable"),
+                () => { if (interceptionError) throw interceptionError; },
+              ], caseError);
+            }
+          });
         });
         await t.test("returning from a different main chat restores the selected side owner and version", async (t) => {
           await selectHistory(peer.title);

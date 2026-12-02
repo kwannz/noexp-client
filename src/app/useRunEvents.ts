@@ -147,19 +147,20 @@ export function useRunEvents({
         if (activeConvIdRef.current === ev.conversationId) onRunFinishedForConvRef.current?.(ev.conversationId);
         if (done.mergedInPlace && done.finishedContent !== null) {
           openArtifactPreviewIfFound(ev.conversationId, done.finishedContent, ev.messageId);
-        } else {
-          void refreshOpenChatTree(ev.conversationId)
-            .then((view) => {
-              if (!view || cancelled) return;
-              const finished = view.nodes[ev.messageId];
-              if (finished) {
-                openArtifactPreviewIfFound(ev.conversationId, finished.content, finished.id);
-              }
-            })
-            .catch((err) => {
-              logWarn("run-events", "hydrate_tree_on_run_done_failed", err, ev.runId);
-            });
         }
+        // The node may exist while deltas received before hydration were lost. The
+        // server persisted the final tree before done; always reconcile retained chats.
+        void refreshOpenChatTree(ev.conversationId)
+          .then((view) => {
+            if (!view || cancelled) return;
+            const finished = view.nodes[ev.messageId];
+            if (finished) {
+              openArtifactPreviewIfFound(ev.conversationId, finished.content, finished.id);
+            }
+          })
+          .catch((err) => {
+            logWarn("run-events", "hydrate_tree_on_run_done_failed", err, ev.runId);
+          });
       }
 
       // D-07: the list owner keeps the active sidebar search on every refresh.
