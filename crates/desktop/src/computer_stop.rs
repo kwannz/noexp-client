@@ -1,13 +1,11 @@
-//! M7 global stop: a system-wide shortcut that works while noexp is not focused, and the
-//! in-app stop control, both routed to the one `StopComputerControl` command.
+//! M7 global stop: a system-wide shortcut that works while noexp is not focused. It dispatches
+//! the same `StopComputerControl` command the in-app stop control sends through `invoke_command`.
 
 use app::{AppContext, Command};
-use kernel::AppResult;
-use serde_json::Value;
-use tauri::{AppHandle, Manager, State, Wry};
+use tauri::{AppHandle, Manager, Wry};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
-use crate::bridge::{dispatch_tauri, make_tauri_event_sink};
+use crate::bridge::make_tauri_event_sink;
 
 /// Ctrl+Alt+Shift+Esc on every platform: no operating system reserves it, and it cannot be
 /// typed by accident.
@@ -46,12 +44,4 @@ pub fn register(app: &AppHandle) {
     if let Err(err) = app.global_shortcut().register(stop_shortcut()) {
         tracing::error!(code = "CMP-074", error = %err, "Could not register the desktop stop shortcut; use the stop button instead");
     }
-}
-
-#[tauri::command]
-pub async fn stop_computer_control(
-    app: AppHandle,
-    state: State<'_, AppContext>,
-) -> AppResult<Value> {
-    dispatch_tauri(app, state, Command::StopComputerControl).await
 }

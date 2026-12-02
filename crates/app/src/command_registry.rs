@@ -46,8 +46,11 @@ struct CommandDomain {
     name_of: fn(&Command) -> Option<&'static str>,
 }
 
+/// Who sent a command. `Native` is the desktop window and in-process callers (scheduler, global
+/// shortcut, tests): every command is available. `Http` is the HTTP shell: `desktop_only`
+/// commands are rejected as unknown.
 #[derive(Clone, Copy)]
-enum CommandSource {
+pub(crate) enum CommandSource {
     Native,
     Http,
 }
@@ -328,16 +331,20 @@ pub async fn dispatch_command(
     handler(ctx, cmd, sink).await
 }
 
-pub async fn dispatch_raw_command(
+/// Dispatches one JSON envelope (`{"cmd": ..., "args": ...}`). Both shells send their envelopes
+/// here: the HTTP shell with `CommandSource::Http`, the desktop window's single `invoke_command`
+/// with `CommandSource::Native`.
+pub(crate) async fn dispatch_raw_command(
     ctx: &AppContext,
     payload: Value,
+    source: CommandSource,
     sink: Arc<dyn EventSink>,
 ) -> AppResult<Value> {
     let cmd_name = payload
         .get("cmd")
         .and_then(Value::as_str)
         .ok_or_else(|| AppError::InvalidInput("Missing string field 'cmd'".to_string()))?;
-    let handler = lookup_command(cmd_name, CommandSource::Http)?
+    let handler = lookup_command(cmd_name, source)?
         .ok_or_else(|| AppError::NotFound(format!("Unknown command: {cmd_name}")))?;
     let cmd_name_owned = cmd_name.to_string();
     let parsed: Command = serde_json::from_value(payload).map_err(|err| {
@@ -472,9 +479,14 @@ mod tests {
         rt.block_on(async {
             let ctx = AppContext::open_in_memory().expect("in-memory app context");
             let sink = ctx.broadcast_sink();
-            let err = dispatch_raw_command(&ctx, json!({ "cmd": "nonexistent_command_xyz" }), sink)
-                .await
-                .expect_err("unknown command must return NotFound");
+            let err = dispatch_raw_command(
+                &ctx,
+                json!({ "cmd": "nonexistent_command_xyz" }),
+                CommandSource::Http,
+                sink,
+            )
+            .await
+            .expect_err("unknown command must return NotFound");
             assert!(
                 matches!(err, AppError::NotFound(_)),
                 "expected AppError::NotFound, got {err:?}"

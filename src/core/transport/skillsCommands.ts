@@ -20,10 +20,6 @@ export function createSkillsTransport(callCommand: CommandInvoker) {
       });
     },
 
-    async exportSkills(): Promise<Skill[]> {
-      return callCommand<Skill[]>({ cmd: "export_skills" });
-    },
-
     async importSkills(
       skills: Args<"import_skills">["skills"],
     ): Promise<Skill[]> {

@@ -1,7 +1,8 @@
 //! Stage 7C Dual-Shell End-to-End Parity Test.
 //!
 //! Runs the exact same core scenario suite through BOTH shells:
-//! 1. Desktop call layer (`AppContext::dispatch` directly, matching `crates/desktop/src/bridge.rs`), and
+//! 1. In-process typed call layer (`AppContext::dispatch` directly; the desktop window's envelope path
+//!    `invoke_command` is checked against HTTP in `desktop_envelope_contract.rs`), and
 //! 2. HTTP shell (`crates/server` loopback Axum router with an automatically issued session,
 //!    HttpOnly session cookie, `X-Noexp-Csrf`, `POST /api/command`, and `GET /api/events` SSE).
 //!
