@@ -20,11 +20,11 @@ export function chromiumExecutable() {
   ].find(existsSync);
 }
 
-export async function startTestChromium(binary, profile) {
+export async function startTestChromium(binary, profile, extraArgs = []) {
   const process = spawn(binary, [
     "--headless=new", "--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1", "--window-size=1440,940",
     `--user-data-dir=${profile}`, "--disable-background-networking", "--disable-component-update",
-    "--disable-extensions", "--disable-sync", "--no-first-run", "--no-default-browser-check", "about:blank",
+    "--disable-extensions", "--disable-sync", "--no-first-run", "--no-default-browser-check", ...extraArgs, "about:blank",
   ], { stdio: "ignore" });
   const closed = new Promise((resolve) => process.once("close", resolve));
   const sockets = [];

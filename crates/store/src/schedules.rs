@@ -164,33 +164,51 @@ impl SqliteStore {
     ) -> AppResult<()> {
         let trigger_json = serde_json::to_string(&original.trigger)?;
         let is_once = matches!(original.trigger, ScheduleTrigger::Once { .. });
-        let unchanged = "enabled = ?4 AND trigger_json = ?5";
-        let sql = format!(
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction().db()?;
+        // The stored trigger is compared as decoded, the way the run read it, so text that is not
+        // the canonical serialization (key order, whitespace, unknown keys, or a value read as the
+        // STO-021 fallback) still counts as unchanged; the row is then rewritten canonically.
+        let stored: Option<(i64, String)> = tx
+            .query_row(
+                "SELECT enabled, trigger_json FROM schedule_jobs WHERE id = ?1",
+                params![original.id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .db()?;
+        let Some((enabled_i, stored_trigger)) = stored else {
+            return Ok(());
+        };
+        let decoded: ScheduleTrigger =
+            decode_or(&stored_trigger, "schedule_jobs.trigger_json", || {
+                ScheduleTrigger::Interval { secs: 3600 }
+            });
+        let unchanged = (enabled_i != 0) == original.enabled && decoded == original.trigger;
+        tx.execute(
             "UPDATE schedule_jobs SET
                 conversation_id = CASE WHEN ?3 IS NOT NULL AND conversation_id IS ?2 THEN ?3
                                        ELSE conversation_id END,
-                next_run_at = CASE WHEN {unchanged} THEN ?7 ELSE next_run_at END,
-                enabled = CASE WHEN {unchanged} AND ?6 THEN 0 ELSE enabled END,
+                next_run_at = CASE WHEN ?4 THEN ?7 ELSE next_run_at END,
+                trigger_json = CASE WHEN ?4 THEN ?5 ELSE trigger_json END,
+                enabled = CASE WHEN ?4 AND ?6 THEN 0 ELSE enabled END,
                 last_run_at = ?8, last_status = ?9, run_count = run_count + 1, updated_at = ?10
-             WHERE id = ?1"
-        );
-        self.lock_conn()?
-            .execute(
-                &sql,
-                params![
-                    original.id,
-                    original.conversation_id.as_deref(),
-                    conversation_id,
-                    if original.enabled { 1 } else { 0 },
-                    trigger_json,
-                    is_once,
-                    next_run_at,
-                    finished_at,
-                    status,
-                    Utc::now().to_rfc3339(),
-                ],
-            )
-            .db()?;
+             WHERE id = ?1",
+            params![
+                original.id,
+                original.conversation_id.as_deref(),
+                conversation_id,
+                unchanged,
+                trigger_json,
+                is_once,
+                next_run_at,
+                finished_at,
+                status,
+                Utc::now().to_rfc3339(),
+            ],
+        )
+        .db()?;
+        tx.commit().db()?;
         Ok(())
     }
 

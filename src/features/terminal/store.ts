@@ -12,6 +12,7 @@ import type {
 import { parseRoutedTaskId } from "@/core/backgroundTaskId";
 import { ipc } from "@/core/transport";
 import { logWarn } from "@/core/log";
+import { randomUuid } from "@/core/randomId";
 
 export type TerminalEntryStatus = "running" | "done" | "cancelled" | "error";
 
@@ -55,22 +56,13 @@ export interface RunTerminalCommandInput {
   remoteProfileId?: string | null;
 }
 
-let execCounter = 0;
-
 /**
  * Pre-generates a unique execId client-side BEFORE calling `ipc.executeTerminalCommand`,
  * so live `terminal:stream_chunk` events attach immediately and Stop (`cancelTerminalCommand`)
  * can terminate commands in <1s without waiting for a server round-trip id.
  */
 export function generateTerminalExecId(): string {
-  if (
-    typeof crypto !== "undefined" &&
-    typeof crypto.randomUUID === "function"
-  ) {
-    return `term-${crypto.randomUUID()}`;
-  }
-  execCounter += 1;
-  return `term-${Date.now().toString(36)}-${execCounter}`;
+  return `term-${randomUuid()}`;
 }
 
 /**

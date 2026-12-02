@@ -1,3 +1,4 @@
+import { randomUuid } from "@/core/randomId";
 import type {
   Conversation,
   ConversationTreeView,
@@ -156,7 +157,7 @@ export function formatTriggerSummary(trigger: ScheduleTrigger): string {
 export function createBlankScheduleJob(): ScheduleJob {
   return {
     // Random, so two jobs created in the same millisecond (two imports) never share an id.
-    id: `job-${crypto.randomUUID()}`,
+    id: `job-${randomUuid()}`,
     name: "",
     prompt: "",
     skillId: null,
