@@ -72,6 +72,11 @@ fn unified_command_dispatch_covers_config_models_conversations_and_ssh() {
             .await
             .expect("list_skills");
         assert!(presets_val.as_array().is_some_and(|a| !a.is_empty()));
+        let exported_val = ctx
+            .dispatch(Command::ExportSkills, Arc::clone(&sink))
+            .await
+            .expect("export_skills");
+        assert_eq!(exported_val, presets_val, "export_skills returns the skill library");
 
         // 2. Conversation lifecycle via dispatch
         let conv_val = ctx

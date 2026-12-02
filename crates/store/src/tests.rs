@@ -17,6 +17,11 @@ fn schema_init_config_balance_and_presets() {
     assert!(presets.iter().any(|p| p.id == "browser-research"));
     assert!(presets.iter().any(|p| p.id == "literature-hypothesis"));
     assert!(presets.iter().any(|p| p.id == "ops-health-audit"));
+    for preset in &presets {
+        let single = store.get_skill(&preset.id).expect("get skill").expect("listed skill exists");
+        assert_eq!(&single, preset, "list and single-skill reads must map rows identically");
+    }
+    assert!(store.get_skill("no-such-skill").expect("get missing skill").is_none());
 
     let mut cfg = store.get_config().expect("get default config");
     assert!((cfg.balance_usd - 0.0).abs() < 1e-9);

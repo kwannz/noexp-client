@@ -5,6 +5,7 @@ import { closeSync, lstatSync, openSync, readFileSync, readdirSync, readSync, re
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { requireUpdatePublicKey } from "./signing.mjs";
 
 const requireThat = (valid, message) => { if (!valid) throw new Error(message); };
 const requiredTargets = [
@@ -196,9 +197,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   try {
     const { values } = parseArgs({ options: { dir: { type: "string" }, "base-url": { type: "string" }, version: { type: "string" } } });
     const url = fixBaseUrl(values["base-url"]);
-    requireThat(values.dir && process.env.NOEXP_UPDATE_PUBLIC_KEY?.trim(), "Supply --dir and NOEXP_UPDATE_PUBLIC_KEY.");
+    requireThat(values.dir, "Supply --dir with the signed release directory.");
+    const pubkey = requireUpdatePublicKey(process.env);
     const dir = path.resolve(values.dir);
-    const manifest = generateManifest(dir, url, process.env.NOEXP_UPDATE_PUBLIC_KEY.trim(), values.version);
+    const manifest = generateManifest(dir, url, pubkey, values.version);
     const tmp = path.join(dir, ".latest-" + randomUUID() + ".tmp");
     try {
       writeFileSync(tmp, JSON.stringify(manifest, null, 2) + "\n", { flag: "wx" });

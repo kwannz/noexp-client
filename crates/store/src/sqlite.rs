@@ -486,13 +486,9 @@ impl SqliteStore {
 
     pub fn list_skills(&self) -> AppResult<Vec<Skill>> {
         let conn = self.lock_conn()?;
-        let mut stmt = conn.prepare(
-            "SELECT id, title, subtitle, icon, system_prompt, enabled_tools_json, default_model,
-                    category, tags_json, version, recommended_role, allowed_tools_json,
-                    checklist_json, usage_count, updated_at
-             FROM scenario_presets
-             ORDER BY sort_order ASC, id ASC",
-        ).db()?;
+        let mut stmt = conn
+            .prepare(&format!("{SKILL_SELECT} ORDER BY sort_order ASC, id ASC"))
+            .db()?;
         let rows = stmt.query_map([], row_to_preset).db()?;
         let mut presets = Vec::new();
         for row in rows {
@@ -505,11 +501,7 @@ impl SqliteStore {
         let conn = self.lock_conn()?;
         let preset = conn
             .query_row(
-                "SELECT id, title, subtitle, icon, system_prompt, enabled_tools_json, default_model,
-                        category, tags_json, version, recommended_role, allowed_tools_json,
-                        checklist_json, usage_count, updated_at
-                 FROM scenario_presets
-                 WHERE id = ?1",
+                &format!("{SKILL_SELECT} WHERE id = ?1"),
                 params![preset_id],
                 row_to_preset,
             )
@@ -517,6 +509,11 @@ impl SqliteStore {
         Ok(preset)
     }
 }
+
+/// The one column list read by `row_to_preset`; both skill reads share it.
+const SKILL_SELECT: &str = "SELECT id, title, subtitle, icon, system_prompt, enabled_tools_json, \
+     default_model, category, tags_json, version, recommended_role, allowed_tools_json, \
+     checklist_json, usage_count, updated_at FROM scenario_presets";
 
 fn parse_skill_category(raw: &str) -> kernel::SkillCategory {
     match raw {

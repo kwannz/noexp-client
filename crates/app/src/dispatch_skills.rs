@@ -13,10 +13,6 @@ impl AppContext {
         self.store.delete_skill(skill_id)
     }
 
-    pub fn export_skills(&self) -> AppResult<Vec<Skill>> {
-        self.store.list_skills()
-    }
-
     pub fn import_skills(
         &self,
         presets: Vec<Skill>,

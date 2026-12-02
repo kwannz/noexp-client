@@ -1,6 +1,6 @@
 # 发布签名桌面更新
 
-应用版本来自 crates/desktop/tauri.conf.json。开发构建可直接使用各平台原有命令；允许在构建时只设置公开的 NOEXP_UPDATE_PUBLIC_KEY，再到隔离的签名机处理产物。公钥应使用 Tauri 生成的 .pub 文件的完整内容。应用设置保存用户填写的 HTTPS 清单地址。更新源的服务器只需托管静态文件。
+应用版本来自 crates/desktop/tauri.conf.json。开发构建可直接使用各平台原有命令；允许在构建时只设置公开的 NOEXP_UPDATE_PUBLIC_KEY，再到隔离的签名机处理产物。公钥应使用 Tauri 生成的 .pub 文件的完整内容。可选的 NOEXP_UPDATE_ENDPOINT 与公钥一样在编译桌面客户端时读入，值为 latest.json 的完整 HTTPS 地址，作为更新设置中的默认清单地址；用户在应用设置中保存的地址优先。该地址必须使用 HTTPS，且不能包含凭据或片段，否则更新设置会报错；未设置时没有默认地址，由用户自行填写。clients/stage-release.mjs 和 clients/update-manifest.mjs 需要公钥时，未设置 NOEXP_UPDATE_PUBLIC_KEY 会直接报错退出。应用设置保存用户填写的 HTTPS 清单地址。更新源的服务器只需托管静态文件。
 
 ## 构建和签名
 

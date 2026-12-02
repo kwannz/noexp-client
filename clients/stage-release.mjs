@@ -5,12 +5,13 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync } from "
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { signedVersion } from "./update-manifest.mjs";
-import { signingOverlay } from "./signing.mjs";
+import { requireUpdatePublicKey, signingOverlay } from "./signing.mjs";
 
 const [client, bundleDir, destination] = process.argv.slice(2);
 const config = new URL("../crates/desktop/tauri.conf.json", import.meta.url);
 const version = JSON.parse(readFileSync(config)).version;
 const signing = signingOverlay(process.env);
+const pubkey = signing ? requireUpdatePublicKey(process.env) : undefined;
 const outputs = {
   macos: [["macos", ".app.zip"], ["dmg", ".dmg"], ...(signing ? [["macos", ".app.tar.gz", true]] : [])],
   windows: [["nsis", "-setup.exe", true], ["msi", ".msi", true]],
@@ -28,7 +29,7 @@ for (const [folder, suffix, update] of outputs[client]) {
     if (!existsSync(file + ".sig")) {
       execFileSync(process.execPath, [tauri, "signer", "sign", "--app-version", version, file], { stdio: "inherit" });
     }
-    const verified = signedVersion(file, readFileSync(file + ".sig", "utf8").trim(), process.env.NOEXP_UPDATE_PUBLIC_KEY.trim());
+    const verified = signedVersion(file, readFileSync(file + ".sig", "utf8").trim(), pubkey);
     if (verified !== version) throw new Error("Signed installer version differs from application version.");
     copyFileSync(file + ".sig", path.join(destination, files[0] + ".sig"));
   }

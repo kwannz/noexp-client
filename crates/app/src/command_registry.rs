@@ -221,7 +221,7 @@ command_table! {
     // --- Skills, Conversation Tags & Schedules ---
     direct "save_skill", SaveSkill { skill } => |ctx| ctx.save_skill(skill)?;
     direct "delete_skill", DeleteSkill { skill_id } => |ctx| ctx.delete_skill(&skill_id)?;
-    direct "export_skills", ExportSkills {} => |ctx| ctx.export_skills()?;
+    direct "export_skills", ExportSkills {} => |ctx| ctx.list_skills()?;
     direct "import_skills", ImportSkills { skills } => |ctx| ctx.import_skills(skills)?;
     direct "update_conversation_tags", UpdateConversationTags { conversation_id, tags } => |ctx| ctx.update_conversation_tags(&conversation_id, &tags)?;
     direct "list_schedule_jobs", ListScheduleJobs {} => |ctx| ctx.list_schedule_jobs()?;

@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fixBaseUrl, releaseTargets, signedVersion } from "../clients/update-manifest.mjs";
-import { signingOverlay } from "../clients/signing.mjs";
+import { requireUpdatePublicKey, signingOverlay } from "../clients/signing.mjs";
 
 test("scoped signer allows a public-only client build and requires paired keys for signed CI", () => {
   assert.equal(signingOverlay({}), undefined);
@@ -57,4 +57,19 @@ test("checks official Tauri file and trusted version signatures, and rejects a c
   assert.throws(() => signedVersion(file, sig, pub), /signature/i);
   sign();
   assert.throws(() => signedVersion(file, readFileSync(file + ".sig", "utf8").trim(), pub), /version/i);
+});
+
+test("one reader returns the trimmed updater public key and names the variable when it is missing", t => {
+  assert.equal(requireUpdatePublicKey({ NOEXP_UPDATE_PUBLIC_KEY: "  public\n" }), "public");
+  for (const env of [{}, { NOEXP_UPDATE_PUBLIC_KEY: "   " }]) {
+    assert.throws(() => requireUpdatePublicKey(env), /NOEXP_UPDATE_PUBLIC_KEY is not set/);
+  }
+  const dir = mkdtempSync(path.join(tmpdir(), "noexp-manifest-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const env = { ...process.env };
+  delete env.NOEXP_UPDATE_PUBLIC_KEY;
+  const run = spawnSync(process.execPath, ["clients/update-manifest.mjs", "--dir", dir, "--base-url", "https://localhost/desktop"], { encoding: "utf8", env });
+  assert.equal(run.status, 1);
+  assert.match(run.stderr, /NOEXP_UPDATE_PUBLIC_KEY is not set/);
+  assert.deepEqual(readdirSync(dir), [], "nothing is written without a public key");
 });
