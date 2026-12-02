@@ -26,6 +26,15 @@ import { checkErrorCodeMeanings } from "../scripts/check-error-codes.mjs";
 const execFileAsync = promisify(execFile);
 const scriptPath = path.resolve("scripts/check.mjs");
 
+/** Rule 18 fails when no kernel port trait exists; fixtures that expect a passing check need one. */
+async function writeKernelPortFixture(root) {
+  await mkdir(path.join(root, "crates", "kernel", "src"), { recursive: true });
+  await writeFile(
+    path.join(root, "crates", "kernel", "src", "ports.rs"),
+    "pub trait Store: Send + Sync {\n    fn get(&self) -> u8;\n}\n",
+  );
+}
+
 test("pnpm check CLI enforces all 8 Stage 3 gates with 0 errors and 0 warnings on current repository", async () => {
   const { stdout } = await execFileAsync(process.execPath, [scriptPath, "--json"], {
     cwd: path.resolve("."),
@@ -546,6 +555,7 @@ test("[GOV-023] check rejects one error code defined with two meanings across pr
     await write("crates/app/src/directory_view.rs", `fn f() { tracing::warn!(code = "NET-900", "unrelated"); }\n`);
     const clean = await checkErrorCodeMeanings(tmp, stripRustTestModules);
     assert.deepEqual(clean.findings, [], "one file per code, test modules, test files and comments are not collisions");
+    await writeKernelPortFixture(tmp);
     await execFileAsync(process.execPath, [scriptPath], { cwd: tmp });
 
     await write(
@@ -602,6 +612,7 @@ test("[MOTION-01] check rule 14 rejects a reintroduced transition-all or an inli
     );
     await writeFile(path.join(tmp, "src", "clean.css"), ".x { transition: opacity var(--dur-fast); }\n");
     assert.deepEqual((await checkMotionTransitions(tmp)).findings, []);
+    await writeKernelPortFixture(tmp);
     await execFileAsync(process.execPath, [scriptPath], { cwd: tmp });
 
     await writeFile(
@@ -641,6 +652,8 @@ test("[KERNEL-CAP-02] check rule 15 caps each crates/kernel/src file at 1,500 li
     await writeFile(path.join(kernelSrc, "lib.rs"), "pub const A: u8 = 1;\n".repeat(1500));
     await writeFile(path.join(kernelSrc, "types.rs"), "pub const B: u8 = 2;\n".repeat(1200));
     await writeFile(path.join(kernelSrc, "nested", "more.rs"), "pub const C: u8 = 3;\n".repeat(900));
+
+    await writeKernelPortFixture(tmp);
 
     // (a) 3,600 lines in total, every file <= 1,500: no kernel finding, no 1,000-line finding.
     const within = await runAllChecks(tmp);
@@ -783,6 +796,7 @@ test("[LINT-FMT-01] check rule 17 runs cargo fmt --check on a real cargo project
     const libPath = path.join(tmp, "src", "lib.rs");
 
     // (a) formatted source: no finding, CLI exits 0.
+    await writeKernelPortFixture(tmp);
     await writeFile(libPath, "pub fn add(a: u8, b: u8) -> u8 {\n    a + b\n}\n");
     const clean = await runAllChecks(tmp);
     assert.equal(clean.checks.rustfmt.severity, "error");

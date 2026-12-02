@@ -1,22 +1,27 @@
 /**
  * Static check #18 (INFRA-01): a kernel port must not fabricate a result in a default method body.
  *
- * `crates/kernel/src/ports.rs` declares the traits every driver and store implements. A default
- * body such as `async fn allocate_page(..) -> AppResult<String> { Ok("p1".to_string()) }` lets an
- * implementor that never did the work report success with an invented value, which AGENTS.md
- * forbids. A default body is only allowed when it derives its result from the implementor, i.e.
- * it calls other methods through `self` (for example `finish_space` delegating to
- * `release_space`). Any default body that never touches `self` returns a fixed value (a literal,
- * `Ok(..)` of a literal, an empty `Vec`, a built struct or a fixed error) and is rejected: remove
- * the body so each implementor provides the real behaviour or its own explicit coded error.
+ * The traits every driver and store implements live in `crates/kernel/src` (`ports.rs`,
+ * `computer.rs`, and any file a later split creates: rule 15 caps each kernel file at 1,500
+ * lines, which encourages splitting). Every `.rs` file under that directory, subdirectories
+ * included, is scanned. A default body such as
+ * `async fn allocate_page(..) -> AppResult<String> { Ok("p1".to_string()) }` lets an implementor
+ * that never did the work report success with an invented value, which AGENTS.md forbids. A
+ * default body is only allowed when it derives its result from the implementor, i.e. it calls
+ * other methods through `self` (for example `finish_space` delegating to `release_space`). Any
+ * default body that never touches `self` returns a fixed value (a literal, `Ok(..)` of a literal,
+ * an empty `Vec`, a built struct or a fixed error) and is rejected: remove the body so each
+ * implementor provides the real behaviour or its own explicit coded error.
+ *
+ * If no trait is found under `crates/kernel/src` at all (the directory moved, or the scan broke),
+ * the rule fails instead of passing with nothing checked.
  *
  * Comments and string contents are blanked before scanning, so braces inside them do not count.
  */
 
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-
-export const PORTS_FILE = "crates/kernel/src/ports.rs";
+import { KERNEL_SRC, kernelRustFiles } from "./check-kernel-files.mjs";
 
 /** Blanks comments and the contents of string literals, keeping line breaks and offsets. */
 function maskRust(text) {
@@ -74,6 +79,10 @@ function lineOf(code, index) {
   return code.slice(0, index).split("\n").length;
 }
 
+function countTraits(source) {
+  return [...maskRust(source).matchAll(/\btrait\s+\w+[^{;]*\{/g)].length;
+}
+
 /**
  * Returns `{ trait, method, line }` for every trait method in `source` whose default body never
  * refers to `self`.
@@ -116,19 +125,28 @@ export function findFabricatedDefaults(source) {
 }
 
 export async function checkPortDefaults(rootDir) {
-  const file = path.join(rootDir, PORTS_FILE);
-  let source;
-  try {
-    source = await readFile(file, "utf8");
-  } catch (err) {
-    if (err.code === "ENOENT") return { status: "active", severity: "error", findings: [] };
-    throw err;
+  const findings = [];
+  let traits = 0;
+  for (const file of (await kernelRustFiles(rootDir)).sort()) {
+    const rel = path.relative(rootDir, file).split(path.sep).join("/");
+    const source = await readFile(file, "utf8");
+    traits += countTraits(source);
+    for (const { trait, method, line } of findFabricatedDefaults(source)) {
+      findings.push({
+        rule: "port-defaults",
+        file: rel,
+        line,
+        message: `default body of ${trait}::${method} never uses self, so it fabricates a fixed result for every implementor that omits it (INFRA-01); remove the body so each implementor provides the real behaviour or its own explicit coded error`,
+      });
+    }
   }
-  const findings = findFabricatedDefaults(source).map(({ trait, method, line }) => ({
-    rule: "port-defaults",
-    file: PORTS_FILE,
-    line,
-    message: `default body of ${trait}::${method} never uses self, so it fabricates a fixed result for every implementor that omits it (INFRA-01); remove the body so each implementor provides the real behaviour or its own explicit coded error`,
-  }));
+  if (traits === 0) {
+    findings.push({
+      rule: "port-defaults",
+      file: KERNEL_SRC,
+      line: 0,
+      message: `no trait found in any .rs file under ${KERNEL_SRC}, so rule 18 would check nothing (INFRA-01); the kernel port traits moved or the scan broke, fix the rule before relying on it`,
+    });
+  }
   return { status: "active", severity: "error", findings };
 }

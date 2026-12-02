@@ -78,3 +78,73 @@ test("[INFRA-01] check rule 18 rejects a port default body that returns a fixed 
     await rm(tmp, { recursive: true, force: true });
   }
 });
+
+test("[INFRA-01] check rule 18 scans every .rs file under crates/kernel/src, subdirectories included", async () => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), "noexp-check-port-defaults-split-"));
+  try {
+    const src = path.join(tmp, "crates", "kernel", "src");
+    await mkdir(path.join(src, "ports"), { recursive: true });
+    await writeFile(path.join(src, "lib.rs"), "pub mod ports;\npub mod computer;\n");
+    await writeFile(
+      path.join(src, "ports", "browser.rs"),
+      [
+        `pub trait BrowserDriver: Send + Sync {`,
+        `    async fn allocate_page(&self, _space_id: &str) -> AppResult<String> {`,
+        `        Ok("p1".to_string())`,
+        `    }`,
+        `}`,
+      ].join("\n"),
+    );
+    await writeFile(
+      path.join(src, "computer.rs"),
+      [
+        `pub trait ComputerDriver: Send + Sync {`,
+        `    async fn status(&self) -> AppResult<ComputerStatus>;`,
+        `    async fn cancel_active(&self) -> AppResult<bool> {`,
+        `        Ok(false)`,
+        `    }`,
+        `}`,
+      ].join("\n"),
+    );
+    const result = await checkPortDefaults(tmp);
+    assert.deepEqual(
+      result.findings.map((f) => `${f.file}:${f.line} ${f.message.split(" never")[0]}`),
+      [
+        "crates/kernel/src/computer.rs:3 default body of ComputerDriver::cancel_active",
+        "crates/kernel/src/ports/browser.rs:2 default body of BrowserDriver::allocate_page",
+      ],
+      "a port trait outside ports.rs, or split into a subdirectory, is still checked",
+    );
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test("[INFRA-01] check rule 18 fails loudly when no port trait is found under crates/kernel/src", async () => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), "noexp-check-port-defaults-empty-"));
+  try {
+    const missing = await checkPortDefaults(tmp);
+    assert.deepEqual(
+      missing.findings.map((f) => `${f.rule} ${f.file}`),
+      ["port-defaults crates/kernel/src"],
+      "a missing kernel source directory must not pass with nothing checked",
+    );
+    assert.match(missing.findings[0].message, /no trait found/);
+
+    await mkdir(path.join(tmp, "crates", "kernel", "src"), { recursive: true });
+    await writeFile(path.join(tmp, "crates", "kernel", "src", "lib.rs"), "// trait Foo { fn f(&self) {} }\npub fn f() {}\n");
+    const traitless = await checkPortDefaults(tmp);
+    assert.deepEqual(
+      traitless.findings.map((f) => `${f.rule} ${f.file}`),
+      ["port-defaults crates/kernel/src"],
+      "kernel files without any trait (a trait only inside a comment does not count) must fail the rule",
+    );
+    await assert.rejects(
+      execFileAsync(process.execPath, [scriptPath, "--json"], { cwd: tmp }),
+      (err) => err.code === 1 && JSON.parse(err.stdout).checks["port-defaults"].findings.length === 1,
+      "finding no port trait must fail pnpm check",
+    );
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});

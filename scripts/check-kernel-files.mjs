@@ -13,7 +13,7 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 
 export const KERNEL_MAX_FILE_LINES = 1500;
-const KERNEL_SRC = "crates/kernel/src";
+export const KERNEL_SRC = "crates/kernel/src";
 
 async function rustFiles(dir, out = []) {
   try {
@@ -35,6 +35,11 @@ function countLines(text) {
   return text.endsWith("\n") ? parts - 1 : parts;
 }
 
+/** Every `.rs` file under `crates/kernel/src`, subdirectories included (empty when the directory is missing). */
+export function kernelRustFiles(rootDir) {
+  return rustFiles(path.join(rootDir, KERNEL_SRC));
+}
+
 /** True for the files rule 15 governs (and rule 1 therefore skips). */
 export function isKernelSourceFile(relPath) {
   return relPath.startsWith(`${KERNEL_SRC}/`) && relPath.endsWith(".rs");
@@ -42,7 +47,7 @@ export function isKernelSourceFile(relPath) {
 
 export async function checkKernelFileLines(rootDir, limit = KERNEL_MAX_FILE_LINES) {
   const findings = [];
-  for (const file of await rustFiles(path.join(rootDir, KERNEL_SRC))) {
+  for (const file of await kernelRustFiles(rootDir)) {
     const lines = countLines(await readFile(file, "utf8"));
     if (lines > limit) {
       findings.push({
