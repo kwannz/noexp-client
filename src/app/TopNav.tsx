@@ -44,6 +44,7 @@ import {
   formatTokens,
 } from "@/ui/utils";
 import { BrandMark } from "@/ui/BrandMark";
+import { PRESS_TRANSITION } from "@/ui/motion";
 import {
   Badge,
   Button,
@@ -163,6 +164,17 @@ export function TopNav({
   const { locale, setLocale, t } = useI18n();
   const [openMenu, setOpenMenu] = useState<OpenMenuKind>(null);
   const menusWrapRef = useRef<HTMLDivElement>(null);
+  const toolsTriggerRef = useRef<HTMLButtonElement>(null);
+  const systemTriggerRef = useRef<HTMLButtonElement>(null);
+  // Closing a menu from inside it puts focus back on the menu's trigger: the item that had
+  // focus is about to unmount, and a drawer or dialog the item opens returns focus there.
+  const closeMenuToTrigger = (menu: OpenMenuKind) => {
+    const trigger = menu === "tools" ? toolsTriggerRef.current : menu === "system" ? systemTriggerRef.current : null;
+    setOpenMenu(null);
+    trigger?.focus({ preventScroll: true });
+  };
+  const closeMenuRef = useRef(closeMenuToTrigger);
+  closeMenuRef.current = closeMenuToTrigger;
 
   const bgTasks = useWorkflowStore((s) => s.backgroundJobs);
   const runningBackgroundTasks = partitionBackgroundJobs(bgTasks).active.length;
@@ -180,7 +192,7 @@ export function TopNav({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.stopPropagation();
-        setOpenMenu(null);
+        closeMenuRef.current(openMenu);
       }
     };
     document.addEventListener("mousedown", onDocMouseDown);
@@ -262,7 +274,7 @@ export function TopNav({
     : t("nav.contextEmptyTooltip");
 
   const runMenuAction = (fn?: () => void) => {
-    setOpenMenu(null);
+    closeMenuToTrigger(openMenu);
     fn?.();
   };
 
@@ -299,7 +311,8 @@ export function TopNav({
           onClick={onToggleModelPalette}
           title={activeModel ? t("models.listedByNoexp") : t("models.unverified")}
           className={cn(
-            "group flex items-center gap-1.5 h-8 px-2 sm:px-2.5 rounded-[6px] bg-surface hover:bg-elevated border transition-[background-color,border-color,color,opacity,transform] duration-fast ease-spring active:scale-[0.98] min-w-0 max-w-full",
+            "group flex items-center gap-1.5 h-8 px-2 sm:px-2.5 rounded-[6px] bg-surface hover:bg-elevated border duration-fast ease-spring active:scale-[0.98] min-w-0 max-w-full",
+            PRESS_TRANSITION,
             modelPaletteOpen
               ? "border-strong"
               : "border-hairline hover:border-strong",
@@ -340,6 +353,7 @@ export function TopNav({
           <div className="relative">
             <button
               type="button"
+              ref={toolsTriggerRef}
               data-testid="topnav-tools-trigger"
               aria-haspopup="menu"
               aria-expanded={openMenu === "tools"}
@@ -348,7 +362,8 @@ export function TopNav({
                 setOpenMenu((curr) => (curr === "tools" ? null : "tools"))
               }
               className={cn(
-                "inline-flex items-center gap-1 sm:gap-1.5 h-8 px-1.5 sm:px-2 lg:px-2.5 rounded-[6px] border text-[12px] font-medium whitespace-nowrap shrink-0 transition-[background-color,border-color,color,opacity,transform] duration-fast ease-spring active:scale-[0.97]",
+                "inline-flex items-center gap-1 sm:gap-1.5 h-8 px-1.5 sm:px-2 lg:px-2.5 rounded-[6px] border text-[12px] font-medium whitespace-nowrap shrink-0 duration-fast ease-spring active:scale-[0.97]",
+                PRESS_TRANSITION,
                 openMenu === "tools" || groupIndicators.toolsActive
                   ? "bg-elevated border-strong text-ink-primary"
                   : "bg-transparent hover:bg-subtle border-transparent hover:border-hairline text-ink-secondary hover:text-ink-primary",
@@ -542,6 +557,7 @@ export function TopNav({
           <div className="relative">
             <button
               type="button"
+              ref={systemTriggerRef}
               data-testid="topnav-system-trigger"
               aria-haspopup="menu"
               aria-expanded={openMenu === "system"}
@@ -550,7 +566,8 @@ export function TopNav({
                 setOpenMenu((curr) => (curr === "system" ? null : "system"))
               }
               className={cn(
-                "inline-flex items-center gap-1 sm:gap-1.5 h-8 px-1.5 sm:px-2 lg:px-2.5 rounded-[6px] border text-[12px] font-medium whitespace-nowrap shrink-0 transition-[background-color,border-color,color,opacity,transform] duration-fast ease-spring active:scale-[0.97]",
+                "inline-flex items-center gap-1 sm:gap-1.5 h-8 px-1.5 sm:px-2 lg:px-2.5 rounded-[6px] border text-[12px] font-medium whitespace-nowrap shrink-0 duration-fast ease-spring active:scale-[0.97]",
+                PRESS_TRANSITION,
                 openMenu === "system" || groupIndicators.systemActive
                   ? "bg-elevated border-strong text-ink-primary"
                   : "bg-transparent hover:bg-subtle border-transparent hover:border-hairline text-ink-secondary hover:text-ink-primary",
@@ -670,7 +687,7 @@ export function TopNav({
                           aria-checked={selected}
                           onClick={() => {
                             setLocale(opt.code);
-                            setOpenMenu(null);
+                            closeMenuToTrigger(openMenu);
                           }}
                           className={cn(
                             "h-6 rounded-[5px] border font-mono text-[11px] transition-colors",
@@ -698,7 +715,8 @@ export function TopNav({
               onClick={onToggleBudgetDrawer}
               aria-label={budgetAriaLabel}
               className={cn(
-                "flex items-center justify-center gap-1.5 h-8 rounded-[6px] border whitespace-nowrap shrink-0 transition-[background-color,border-color,color,opacity,transform] duration-fast ease-spring active:scale-[0.97]",
+                "flex items-center justify-center gap-1.5 h-8 rounded-[6px] border whitespace-nowrap shrink-0 duration-fast ease-spring active:scale-[0.97]",
+                PRESS_TRANSITION,
                 totalTokens > 0 ? "px-2 sm:px-2.5" : "w-8",
                 budgetOpen
                   ? "bg-elevated border-strong text-ink-primary"
@@ -771,7 +789,8 @@ export function TopNav({
               type="button"
               onClick={onToggleSettings}
               className={cn(
-                "hidden xl:flex items-center gap-1.5 h-8 px-2.5 rounded-[6px] border whitespace-nowrap shrink-0 transition-[background-color,border-color,color,opacity,transform] duration-fast ease-spring active:scale-[0.97]",
+                "hidden xl:flex items-center gap-1.5 h-8 px-2.5 rounded-[6px] border whitespace-nowrap shrink-0 duration-fast ease-spring active:scale-[0.97]",
+                PRESS_TRANSITION,
                 !gatewayConnected
                   ? "bg-[var(--accent-warm-soft)] border-accent-warm/45 text-accent-warm"
                   : "bg-surface hover:bg-elevated border-hairline text-ink-primary",

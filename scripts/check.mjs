@@ -21,12 +21,14 @@ import { checkTestOnlyPublicExports } from "./check-exports.mjs";
 import { checkTestTruthfulness } from "./check-test-truthfulness.mjs";
 import { checkHotpathSleep } from "./check-hotpath-sleep.mjs";
 import { checkErrorCodeMeanings } from "./check-error-codes.mjs";
+import { checkMotionTransitions } from "./check-motion.mjs";
 
 export {
   checkGlossaryCodeTerms,
   checkTestOnlyPublicExports,
   checkTestTruthfulness,
   checkHotpathSleep,
+  checkMotionTransitions,
 };
 
 const MAX_FILE_LINES = 1000;
@@ -882,6 +884,7 @@ export async function runAllChecks(rootDir) {
     "test-truthfulness": await checkTestTruthfulness(rootDir, stripRustTestModules),
     "hotpath-sleep": await checkHotpathSleep(rootDir, stripRustTestModules),
     "error-code-meaning": await checkErrorCodeMeanings(rootDir, stripRustTestModules),
+    "motion-transitions": await checkMotionTransitions(rootDir),
   };
 
   let totalErrors = 0;
@@ -920,6 +923,7 @@ function printReport(report) {
     "test-truthfulness": "11. Test truthfulness: no source-file reading in tests/ or Rust test code (Card 2.5 #1 / GOV-044) [ENFORCED]",
     "hotpath-sleep": "12. Zero sleep on Send -> gateway hot path (Card 3 / M13 #6) [ENFORCED]",
     "error-code-meaning": "13. One meaning per error code across production files (GOV-023) [ENFORCED]",
+    "motion-transitions": "14. No transition-all in src/ and no inlined copy of PRESS_TRANSITION outside src/ui; animate only the properties that change (MOTION-01) [ENFORCED]",
   };
 
   console.log(`=== noexp pnpm check (Stage ${report.stage}: ${report.mode}) ===\n`);

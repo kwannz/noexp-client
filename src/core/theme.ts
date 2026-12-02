@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { logWarn } from "@/core/log";
+import { subscribeMediaQuery } from "@/core/mediaQuery";
 
 export type ThemePreference = "system" | "light" | "dark";
 export type ResolvedTheme = "light" | "dark";
@@ -69,23 +70,10 @@ export function useTheme() {
   const [systemDark, setSystemDark] = useState<boolean>(() => getSystemDark());
 
   useEffect(() => {
-    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
-      return;
-    }
-    const mq = window.matchMedia("(prefers-color-scheme: dark)");
-    setSystemDark(mq.matches);
-    const onChange = (e: MediaQueryListEvent) => setSystemDark(e.matches);
-    if (typeof mq.addEventListener === "function") {
-      mq.addEventListener("change", onChange);
-      return () => mq.removeEventListener("change", onChange);
-    }
-    // Legacy WebKit / Safari fallback
-    const legacyMq = mq as MediaQueryList & {
-      addListener?: (cb: (e: MediaQueryListEvent) => void) => void;
-      removeListener?: (cb: (e: MediaQueryListEvent) => void) => void;
-    };
-    legacyMq.addListener?.(onChange);
-    return () => legacyMq.removeListener?.(onChange);
+    setSystemDark(getSystemDark());
+    return subscribeMediaQuery("(prefers-color-scheme: dark)", () =>
+      setSystemDark(getSystemDark()),
+    );
   }, []);
 
   useEffect(() => {

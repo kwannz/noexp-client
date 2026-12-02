@@ -32,6 +32,7 @@ import {
 } from "@/core/transport";
 import { NOEXP_GATEWAY_URL, type ModelCatalogStatus } from "@/core/models";
 import { cn, copyToClipboard } from "@/ui/utils";
+import { PRESS_TRANSITION } from "@/ui/motion";
 import {
   Badge,
   Button,
@@ -369,7 +370,8 @@ export function SettingsDrawer({
                       data-testid={`theme-preset-${presetId}`}
                       onClick={() => onThemePresetChange(presetId)}
                       className={cn(
-                        "flex flex-col items-start text-left rounded-[6px] border p-2.5 transition-all duration-fast active:scale-[0.98]",
+                        "flex flex-col items-start text-left rounded-[6px] border p-2.5 duration-fast active:scale-[0.98]",
+                        PRESS_TRANSITION,
                         selected
                           ? "bg-surface border-accent-warm/60 ring-1 ring-accent-warm/25"
                           : "bg-canvas/70 border-hairline hover:bg-surface hover:border-strong",

@@ -14,6 +14,7 @@ import { PERMISSION_MODE_ORDER } from "@/core/permissionHelpers";
 import { isImeComposing } from "@/ui/ime";
 import { Badge, Button, Switch } from "@/ui/primitives";
 import { cn } from "@/ui/utils";
+import { PRESS_TRANSITION } from "@/ui/motion";
 
 const QUICK_ALLOW_PREFIXES: readonly string[] = [
   "pnpm test:*",
@@ -165,7 +166,8 @@ export function PermissionsSection({
                 aria-pressed={selected}
                 onClick={() => onChange({ defaultPermissionMode: mode })}
                 className={cn(
-                  "flex items-start gap-2.5 rounded-lg border p-2.5 text-left transition-all",
+                  "flex items-start gap-2.5 rounded-lg border p-2.5 text-left",
+                  PRESS_TRANSITION,
                   selected
                     ? MODE_META[mode].accentClass
                     : "border-hairline bg-surface hover:border-strong",

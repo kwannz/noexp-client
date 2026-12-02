@@ -18,7 +18,7 @@ import type {
 } from "@/core/bindings";
 import { useI18n, type TranslationKey } from "@/core/i18n";
 import { isImeComposing } from "@/ui/ime";
-import { Badge, Button, Drawer, InlineNotice } from "@/ui/primitives";
+import { Badge, Button, Drawer, InlineNotice, Meter } from "@/ui/primitives";
 import {
   ASSIGNABLE_ROLE_IDS,
   buildWorkTaskTree,
@@ -132,12 +132,7 @@ function TaskTreeBranch({
         </div>
 
         {/* Progress Bar */}
-        <div className="h-1.5 w-full overflow-hidden rounded-full bg-subtle">
-          <div
-            className="h-full bg-accent-emerald transition-all"
-            style={{ width: `${node.computedProgressPct}%` }}
-          />
-        </div>
+        <Meter segments={[{ pct: node.computedProgressPct, className: "bg-accent-emerald" }]} />
 
         {/* Criteria, Evidence & Tags */}
         <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] text-ink-muted">
@@ -550,12 +545,7 @@ export function TasksDrawer({
                 <div className="flex items-center justify-between text-[11px] text-ink-muted">
                   <span>{t3("tasks.todoProgress", todoProgress)}</span>
                 </div>
-                <div className="h-1.5 w-full overflow-hidden rounded-full bg-subtle">
-                  <div
-                    className="h-full bg-accent-emerald transition-all"
-                    style={{ width: `${todoProgress.pct}%` }}
-                  />
-                </div>
+                <Meter segments={[{ pct: todoProgress.pct, className: "bg-accent-emerald" }]} />
               </div>
             )}
 

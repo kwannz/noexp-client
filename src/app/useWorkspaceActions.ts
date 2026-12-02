@@ -849,7 +849,7 @@ export function useWorkspaceActions({
     requestId: string,
     approved: boolean,
     decision?: AskDecision,
-  ) => {
+  ): Promise<boolean> => {
     try {
       await ipc.resolveAsk({
         requestId,
@@ -864,8 +864,10 @@ export function useWorkspaceActions({
         approved ? t("ask.approvedToast") : t("ask.declinedToast"),
         "info",
       );
+      return true;
     } catch (err) {
       showToast(extractErrorMessage(err), "error", { err });
+      return false;
     }
   };
 

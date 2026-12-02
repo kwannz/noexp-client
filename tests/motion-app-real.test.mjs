@@ -1,0 +1,267 @@
+// MOTION-01 in the real app: the production build served by the real server binary, driven in
+// headless Chromium with real input events. Approvals come from real terminal commands that ask
+// for permission; plan approval uses a real workflow stored by the server.
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { build } from "vite";
+import { connect } from "../bench/lib/client.mjs";
+import { BENCH_MODEL, createGateway } from "../bench/lib/gateway.mjs";
+import { startServer } from "../bench/lib/server.mjs";
+import { makeWorkspace } from "../bench/lib/tools.mjs";
+import { serverBinary } from "../scripts/lib/server-binary.mjs";
+import { chromiumExecutable, startTestChromium } from "./helpers/chromium.mjs";
+
+async function until(check, description, timeout = 15000) {
+  const deadline = Date.now() + timeout;
+  do {
+    const result = await check();
+    if (result) return result;
+    await delay(20);
+  } while (Date.now() < deadline);
+  assert.fail(description);
+}
+
+/** One real app session: built dist, server, gateway stand-in, client and browser page. */
+async function withApp(t, run) {
+  const executable = chromiumExecutable();
+  if (!executable) return t.skip("Requires Chromium; set NOEXP_TEST_CHROMIUM_BIN");
+  const dir = await mkdtemp(path.join(tmpdir(), "noexp-motion-app-"));
+  const gateway = await createGateway();
+  let server, client, browser;
+  try {
+    const distDir = path.join(dir, "dist");
+    await build({ logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
+    server = await startServer({
+      binary: serverBinary().path, distDir, dataDir: path.join(dir, "appdata"), gatewayPort: gateway.port,
+    });
+    client = await connect(server, gateway.baseUrl);
+    browser = await startTestChromium(executable, path.join(dir, "chromium"));
+    const page = await browser.open("about:blank");
+    const errors = [];
+    page.on("Runtime.exceptionThrown", ({ exceptionDetails }) => {
+      errors.push(exceptionDetails.exception?.description ?? exceptionDetails.text);
+    });
+    await page.call("Runtime.enable");
+    await page.call("Page.enable");
+    await page.call("Page.addScriptToEvaluateOnNewDocument", { source: 'localStorage.setItem("noexp-locale","en")' });
+    await page.call("Emulation.setEmulatedMedia", {
+      features: [{ name: "prefers-reduced-motion", value: "no-preference" }],
+    });
+    await page.call("Page.navigate", { url: server.baseUrl + "/#token=" + encodeURIComponent(server.accessCode) });
+    await until(() => page.evaluate("!!document.querySelector('header button')"), "the app must load and sign in");
+    const pointOf = (expression) => page.evaluate(`(() => {
+      const el = ${expression};
+      if (!el || !el.checkVisibility()) return null;
+      const r = el.getBoundingClientRect();
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+    })()`);
+    const clickAt = async (point) => {
+      await page.call("Input.dispatchMouseEvent", { type: "mouseMoved", ...point });
+      for (const type of ["mousePressed", "mouseReleased"]) {
+        await page.call("Input.dispatchMouseEvent", { type, button: "left", clickCount: 1, ...point });
+      }
+    };
+    const key = async (value, code, keyCode) => {
+      for (const type of ["keyDown", "keyUp"]) {
+        await page.call("Input.dispatchKeyEvent", { type, key: value, code, windowsVirtualKeyCode: keyCode });
+      }
+    };
+    await run({ page, client, server, gateway, dir, pointOf, clickAt, key });
+    assert.deepEqual(errors, [], "the app must not throw");
+  } finally {
+    await browser?.stop();
+    await server?.stop();
+    await gateway.close?.();
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Holds every /api/command request whose command is `cmd` until the test releases it, so the
+ * moment between the click and the server's answer can be observed. Other commands pass.
+ */
+async function holdCommand(page, cmd) {
+  const held = [];
+  const stop = page.on("Fetch.requestPaused", ({ requestId, request }) => {
+    const body = request.postData ? JSON.parse(request.postData) : null;
+    if (body?.cmd === cmd) held.push(requestId);
+    else void page.call("Fetch.continueRequest", { requestId });
+  });
+  await page.call("Fetch.enable", { patterns: [{ urlPattern: "*/api/command", requestStage: "Request" }] });
+  return {
+    held,
+    release: (requestId) => page.call("Fetch.continueRequest", { requestId }),
+    fail: (requestId) => page.call("Fetch.failRequest", { requestId, errorReason: "ConnectionRefused" }),
+    async stop() {
+      stop();
+      await page.call("Fetch.disable");
+    },
+  };
+}
+
+const CARD = `document.querySelector('[role=alertdialog]')`;
+const cardButton = (label) =>
+  `[...(${CARD}?.querySelectorAll('button') ?? [])].find((b) => b.textContent.trim() === ${JSON.stringify(label)})`;
+
+test("[MOTION-01] in the real app an answered approval exits inert while the answer is in flight, cannot be answered twice, and comes back if the answer fails", { timeout: 240_000 }, async (t) => {
+  await withApp(t, async ({ page, client, dir, pointOf, clickAt }) => {
+    const conversation = await client.command("create_conversation", { title: "Motion approvals", activeModel: BENCH_MODEL, skillId: null });
+    const cwd = makeWorkspace(dir, "workspace", { "note.txt": "motion\n" });
+    await client.command("bind_workspace", { conversationId: conversation.id, workspaceRoot: cwd });
+    const runCommand = (execId, command) => {
+      const execution = client.command("execute_terminal_command", {
+        req: { execId, conversationId: conversation.id, command, timeoutSecs: 10 },
+      });
+      // Observed later; a failing assertion stops the server first and must stay the reported cause.
+      execution.catch(() => undefined);
+      return execution;
+    };
+
+    // Success: the answer is sent on the click and the card leaves at once, inert.
+    const first = runCommand("motion-approve", "printf motion-approved");
+    await until(() => page.evaluate(`${CARD}?.textContent.includes("printf motion-approved")`), "the real approval request must show");
+    const gate = await holdCommand(page, "resolve_ask");
+    const approve = await until(() => pointOf(cardButton("Approve once")), "Approve once must be reachable");
+    await clickAt(approve);
+    await until(() => gate.held.length === 1, "the answer must be sent on the click", 2000);
+    assert.equal(
+      await page.evaluate(`${CARD}?.hasAttribute("inert") === true && ${CARD}.textContent.includes("printf motion-approved")`),
+      true,
+      "while the answer is in flight the answered card stays on screen, inert, playing its exit",
+    );
+    await clickAt(approve);
+    await delay(300);
+    assert.equal(gate.held.length, 1, "the exiting card cannot be answered twice");
+
+    // A new request arriving while the answered one is still in flight replaces the exiting card at once.
+    const second = runCommand("motion-retry", "printf motion-retried");
+    await until(() => page.evaluate(`${CARD}?.textContent.includes("printf motion-retried") && !${CARD}.hasAttribute("inert")`),
+      "the new request must replace the exiting card, live");
+    await gate.release(gate.held[0]);
+    const done = await first;
+    assert.equal(done.exitCode ?? 0, 0);
+    await delay(400);
+    assert.equal(await page.evaluate(`${CARD}?.textContent.includes("printf motion-retried") && !${CARD}.hasAttribute("inert")`), true,
+      "the new request stays after the first answer lands");
+
+    // Failure: when the answer cannot be delivered, the request comes back, live, with the error.
+    const point = await until(() => pointOf(cardButton("Approve once")), "Approve once must be reachable again");
+    await clickAt(point);
+    await until(() => gate.held.length === 2, "the second answer must be sent on the click", 2000);
+    await gate.fail(gate.held[1]);
+    await until(
+      () => page.evaluate(`${CARD}?.textContent.includes("printf motion-retried") && !${CARD}.hasAttribute("inert")`),
+      "a failed answer must bring the request back, answerable",
+      3000,
+    );
+    await until(() => page.evaluate(`[...document.querySelectorAll('[role=alert]')].some((el) => el.checkVisibility() && el.textContent.trim().length > 0)`),
+      "the failure must be reported to the user as an error");
+    assert.equal((await client.command("list_pending_asks")).length, 1, "the server still waits for an answer");
+    await clickAt(await until(() => pointOf(cardButton("Decline")), "Decline must be reachable"));
+    await until(() => gate.held.length === 3, "the retry is sent", 2000);
+    await gate.release(gate.held[2]);
+    await gate.stop();
+    await second.then(() => undefined, () => undefined);
+    await until(async () => (await client.command("list_pending_asks")).length === 0, "the retried answer reaches the server");
+    await until(() => page.evaluate(`!${CARD}`), "the declined card unmounts after its exit", 3000);
+  });
+});
+
+test("[MOTION-01] in the real app the inline plan approval card is busy while approving and then exits inert", { timeout: 240_000 }, async (t) => {
+  await withApp(t, async ({ page, client, gateway, pointOf, clickAt }) => {
+    const conversation = await client.command("create_conversation", { title: "Motion plan", activeModel: BENCH_MODEL, skillId: null });
+    // A plan follows a real exchange with the model.
+    gateway.on("motion-plan", { chunks: ["Here is the plan."] });
+    const sent = await client.command("send_message", { req: {
+      conversationId: conversation.id, parentId: null, content: "[[motion-plan]] Plan the motion check", model: null,
+      skillId: null, attachments: [], enableThinking: false, enableBrowser: false,
+    } });
+    await client.waitTerminal(sent.runId, 30_000);
+    const existing = await client.command("get_workflow_state", { conversationId: conversation.id });
+    await client.command("save_workflow_plan", {
+      state: {
+        ...existing,
+        conversationId: conversation.id,
+        summary: "Motion plan summary",
+        steps: [{ id: "s1", title: "Check the motion", done: false }],
+      },
+    });
+    await client.command("advance_workflow_stage", { conversationId: conversation.id, stage: "awaiting_approval" });
+    await page.call("Page.reload");
+    const historyItem = await until(() => pointOf(`[...document.querySelectorAll('aside span')].find((s) => !s.childElementCount && s.textContent.trim() === "Motion plan")`),
+      "the conversation must be listed");
+    await clickAt(historyItem);
+    const SLOT = `document.querySelector('[data-testid=chat-workflow-plan-slot]')`;
+    const APPROVE = `${SLOT}?.querySelector('[data-testid=workflow-approve-button]')`;
+    await until(() => page.evaluate(`${SLOT}?.textContent.includes("Motion plan summary")`), "the real plan card must show");
+
+    const gate = await holdCommand(page, "approve_workflow_plan");
+    const point = await until(() => pointOf(APPROVE), "Approve must be reachable");
+    await clickAt(point);
+    await until(() => gate.held.length === 1, "the approval must be sent on the click", 2000);
+    assert.equal(await page.evaluate(`${APPROVE}?.disabled === true`), true, "the card is busy while the approval is in flight");
+    await clickAt(point);
+    await delay(300);
+    assert.equal(gate.held.length, 1, "a busy plan card cannot be approved twice");
+    await gate.release(gate.held[0]);
+    await gate.stop();
+    await until(() => page.evaluate(`${SLOT}?.hasAttribute("inert") === true && ${SLOT}.textContent.includes("Motion plan summary")`),
+      "the approved card stays on screen, inert, while it exits", 2000);
+    await until(() => page.evaluate(`!${SLOT}`), "the slot unmounts after its exit", 3000);
+    const workflow = await client.command("get_workflow_state", { conversationId: conversation.id });
+    assert.notEqual(workflow.stage, "awaiting_approval");
+  });
+});
+
+const drawerNamed = (title) => `document.querySelector('[role=dialog][aria-label=${JSON.stringify(title)}]')`;
+const slidIn = (drawer) =>
+  `(() => { const d = ${drawer}; return !!d && !d.hasAttribute("inert") && new DOMMatrix(getComputedStyle(d).transform).m41 === 0; })()`;
+
+test("[MOTION-01] in the real app a drawer returns focus to what opened it, is inert while exiting, and reopens mid-exit", { timeout: 240_000 }, async (t) => {
+  await withApp(t, async ({ page, pointOf, clickAt, key }) => {
+    const escape = () => key("Escape", "Escape", 27);
+
+    // Opened from a header button: Settings.
+    const SETTINGS = drawerNamed("Settings");
+    const TOGGLE = `document.querySelector('header button[aria-label="Toggle settings"]')`;
+    const toggle = await until(() => pointOf(TOGGLE), "the settings button must be reachable");
+    for (let i = 0; i < 3; i += 1) {
+      await clickAt(toggle);
+      await until(() => page.evaluate(slidIn(SETTINGS)), `cycle ${i}: the settings drawer slides in`);
+      await until(() => page.evaluate(`${SETTINGS}?.contains(document.activeElement)`), `cycle ${i}: focus moves into the drawer`);
+      await escape();
+      await until(() => page.evaluate(`document.activeElement === ${TOGGLE}`), `cycle ${i}: focus returns to the settings button`, 150);
+      assert.equal(await page.evaluate(`${SETTINGS}?.hasAttribute("inert") === true`), true,
+        `cycle ${i}: focus is back before the exit ends, and the exiting drawer is inert`);
+      await until(() => page.evaluate(`!${SETTINGS}`), `cycle ${i}: the drawer unmounts after its exit`, 2000);
+    }
+
+    // Reopening during the exit slides the same drawer back in.
+    await clickAt(toggle);
+    await until(() => page.evaluate(slidIn(SETTINGS)), "the settings drawer slides in");
+    await escape();
+    await delay(60);
+    assert.equal(await page.evaluate(`${SETTINGS}?.hasAttribute("inert") === true`), true, "the drawer is still exiting");
+    await clickAt(toggle);
+    await until(() => page.evaluate(slidIn(SETTINGS)), "reopening mid-exit slides the drawer back in, live", 1000);
+    await escape();
+    await until(() => page.evaluate(`document.activeElement === ${TOGGLE}`), "focus returns after the reopened drawer closes", 150);
+    await until(() => page.evaluate(`!${SETTINGS}`), "the drawer unmounts after its exit", 2000);
+
+    // Opened from a menu item that closes with the menu: focus goes back to the menu's trigger.
+    const MEMORY = drawerNamed("Memory Palaces");
+    const TOOLS = `document.querySelector('[data-testid=topnav-tools-trigger]')`;
+    await clickAt(await until(() => pointOf(TOOLS), "the tools menu must be reachable"));
+    const item = `[...document.querySelectorAll('[role=menuitem]')].find((b) => b.textContent.includes("Memory"))`;
+    await clickAt(await until(() => pointOf(item), "the memory menu item must be reachable"));
+    await until(() => page.evaluate(slidIn(MEMORY)), "the memory drawer slides in");
+    await escape();
+    await until(() => page.evaluate(`document.activeElement === ${TOOLS}`),
+      "focus returns to the menu trigger when the menu item that opened the drawer is gone", 150);
+    await until(() => page.evaluate(`!${MEMORY}`), "the memory drawer unmounts after its exit", 2000);
+  });
+});

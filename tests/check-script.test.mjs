@@ -17,6 +17,7 @@ import {
   checkGlossaryCodeTerms,
   checkTestOnlyPublicExports,
   checkTestTruthfulness,
+  checkMotionTransitions,
   stripRustTestModules,
   runAllChecks,
 } from "../scripts/check.mjs";
@@ -547,6 +548,58 @@ test("[GOV-023] check rejects one error code defined with two meanings across pr
       stale.findings.map((f) => f.message.match(/'([A-Z]+-\d+)'/)[1]),
       ["APP-050"],
       "a listed code left in a single production file is reported as stale",
+    );
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test("[MOTION-01] check rule 14 rejects a reintroduced transition-all or an inlined copy of PRESS_TRANSITION and accepts explicit property lists", async () => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), "noexp-check-motion-"));
+  try {
+    await mkdir(path.join(tmp, "src", "features", "demo"), { recursive: true });
+    await writeFile(
+      path.join(tmp, "src", "features", "demo", "Clean.tsx"),
+      [
+        `// transition-all in a comment is not markup`,
+        `import { PRESS_TRANSITION } from "@/ui/motion";`,
+        `const a = cn(PRESS_TRANSITION, "duration-fast");`,
+        `const b = "transition-opacity transition-transform transition-colors";`,
+      ].join("\n"),
+    );
+    // The one definition of the shared press transition lives in src/ui.
+    await mkdir(path.join(tmp, "src", "ui"), { recursive: true });
+    await writeFile(
+      path.join(tmp, "src", "ui", "motion.tsx"),
+      `export const PRESS_TRANSITION =\n  "transition-[background-color,border-color,color,opacity,transform]";\n`,
+    );
+    await writeFile(path.join(tmp, "src", "clean.css"), ".x { transition: opacity var(--dur-fast); }\n");
+    assert.deepEqual((await checkMotionTransitions(tmp)).findings, []);
+    await execFileAsync(process.execPath, [scriptPath], { cwd: tmp });
+
+    await writeFile(
+      path.join(tmp, "src", "features", "demo", "Row.tsx"),
+      `export const row = "rounded-lg border transition-all duration-fast";\n`,
+    );
+    await writeFile(path.join(tmp, "src", "bad.css"), ".y {\n  transition: all 120ms;\n}\n");
+    await writeFile(
+      path.join(tmp, "src", "features", "demo", "Chip.tsx"),
+      `export const chip = "rounded-md transition-[background-color,border-color,color,opacity,transform] duration-fast";\n`,
+    );
+    const report = await checkMotionTransitions(tmp);
+    assert.deepEqual(
+      report.findings.map((f) => `${f.file}:${f.line}`).sort(),
+      ["src/bad.css:2", "src/features/demo/Chip.tsx:1", "src/features/demo/Row.tsx:1"],
+      "transition-all and a copy of the shared press transition outside src/ui are both rejected",
+    );
+    assert.match(
+      report.findings.find((f) => f.file.endsWith("Chip.tsx")).message,
+      /PRESS_TRANSITION/,
+    );
+    await assert.rejects(
+      execFileAsync(process.execPath, [scriptPath], { cwd: tmp }),
+      (err) => err.code === 1 && /14\. No transition-all/.test(err.stdout),
+      "a reintroduced transition-all must fail pnpm check",
     );
   } finally {
     await rm(tmp, { recursive: true, force: true });

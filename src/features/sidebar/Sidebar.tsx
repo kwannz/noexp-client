@@ -31,6 +31,7 @@ import { Button } from "@/ui/primitives";
 import { isImeComposing } from "@/ui/ime";
 import { formatShortcut } from "@/ui/platform";
 import { cn } from "@/ui/utils";
+import { PRESS_TRANSITION } from "@/ui/motion";
 import { createRenameGuard } from "@/features/sidebar/renameGuard";
 import { useSidebarStore } from "@/features/sidebar/store";
 import { logWarn } from "@/core/log";
@@ -287,7 +288,7 @@ export function Sidebar({
             onNewChat();
             if (isOverlay) onCloseOverlay();
           }}
-          className="w-full flex items-center justify-between h-8 px-2.5 rounded-[6px] bg-surface hover:bg-elevated hover:border-strong border border-hairline text-[12.5px] font-medium text-ink-primary transition-all duration-fast ease-spring active:scale-[0.98] group"
+          className={cn("w-full flex items-center justify-between h-8 px-2.5 rounded-[6px] bg-surface hover:bg-elevated hover:border-strong border border-hairline text-[12.5px] font-medium text-ink-primary duration-fast ease-spring active:scale-[0.98] group", PRESS_TRANSITION)}
         >
           <span className="flex items-center gap-1.5">
             <Plus
@@ -437,7 +438,8 @@ export function Sidebar({
                   if (isOverlay) onCloseOverlay();
                 }}
                 className={cn(
-                  "group relative flex items-center justify-between gap-1.5 px-2.5 py-2 rounded-[6px] cursor-pointer transition-all duration-fast ease-spring active:scale-[0.99] border",
+                  "group relative flex items-center justify-between gap-1.5 px-2.5 py-2 rounded-[6px] cursor-pointer duration-fast ease-spring active:scale-[0.99] border",
+                  PRESS_TRANSITION,
                   isActive
                     ? "bg-elevated border-hairline border-l-2 border-l-accent-warm text-ink-primary"
                     : "bg-transparent border-transparent text-ink-secondary hover:bg-subtle hover:text-ink-primary",

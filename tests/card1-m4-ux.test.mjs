@@ -279,11 +279,7 @@ test("[1.8c] ErrorToast separates enter/shake animations, exports 1.8s copied re
   ]);
 
   assert.equal(toastMod.TOAST_COPIED_RESET_MS, 1800);
-  assert.ok(
-    typeof toastMod.TOAST_EXIT_DURATION_MS === "number" &&
-      toastMod.TOAST_EXIT_DURATION_MS > 0,
-    "TOAST_EXIT_DURATION_MS must be a positive duration for smooth exit transition",
-  );
+  // The exit itself runs on the shared presence motion (tests/motion-presence-browser.test.mjs).
   assert.equal(
     typeof toastMod.createToastAutoDismissController,
     "function",

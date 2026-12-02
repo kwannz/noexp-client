@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import type { ErrorHotspot } from "@/core/bindings";
 import { useI18n, type TranslationKey } from "@/core/i18n";
-import { Badge, Button, Drawer, InlineNotice } from "@/ui/primitives";
+import { Badge, Button, Drawer, InlineNotice, Meter } from "@/ui/primitives";
 import { formatTokens } from "@/ui/utils";
 import { CodeMetricsTab } from "@/features/monitor/CodeMetricsTab";
 import { VersionTab } from "@/features/monitor/VersionTab";
@@ -333,18 +333,13 @@ export function MonitorDrawer({
                             · {formatTokens(bucket.totalTokens)} tok
                           </span>
                         </div>
-                        <div className="h-2 w-full overflow-hidden rounded-full bg-subtle flex">
-                          <div
-                            className="h-full bg-accent-cool/80 transition-all"
-                            style={{ width: `${runPct}%` }}
-                          />
-                          {errPct > 0 && (
-                            <div
-                              className="h-full bg-accent-rose transition-all"
-                              style={{ width: `${Math.min(errPct, 100 - runPct)}%` }}
-                            />
-                          )}
-                        </div>
+                        <Meter
+                          className="h-2"
+                          segments={[
+                            { pct: runPct, className: "bg-accent-cool/80" },
+                            ...(errPct > 0 ? [{ pct: errPct, className: "bg-accent-rose" }] : []),
+                          ]}
+                        />
                       </div>
                     );
                   })}

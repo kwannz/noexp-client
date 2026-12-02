@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, Check, X } from "lucide-react";
 import { useI18n } from "@/core/i18n";
 import { cn } from "@/ui/utils";
+import { exitingAttrs, PRESS_TRANSITION, usePresence } from "@/ui/motion";
 
 // --- Button ---
 export interface ButtonProps
@@ -16,7 +17,8 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
       <button
         ref={ref}
         className={cn(
-          "inline-flex items-center justify-center gap-1.5 rounded-[6px] font-medium transition-[background-color,border-color,color,opacity,transform] duration-fast ease-spring active:scale-[0.97] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent-warm disabled:pointer-events-none disabled:opacity-45 select-none",
+          PRESS_TRANSITION,
+          "inline-flex items-center justify-center gap-1.5 rounded-[6px] font-medium duration-fast ease-spring active:scale-[0.97] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent-warm disabled:pointer-events-none disabled:opacity-45 select-none",
           {
             "bg-elevated text-ink-primary border border-hairline hover:border-strong":
               variant === "default",
@@ -141,6 +143,44 @@ export function Switch({
         )}
       />
     </button>
+  );
+}
+
+// --- Meter (progress track; fills move on the compositor with scaleX, never by animating width) ---
+export interface MeterSegment {
+  /** Share of the track, 0-100. */
+  pct: number;
+  className: string;
+}
+
+/** Segments stack left to right, so a run/error split shows as one bar. */
+export function Meter({
+  segments,
+  className = "h-1.5",
+}: {
+  segments: MeterSegment[];
+  className?: string;
+}) {
+  let offset = 0;
+  return (
+    <div className={cn("relative w-full overflow-hidden rounded-full bg-subtle", className)}>
+      {segments.map((segment, index) => {
+        const pct = Math.min(Math.max(segment.pct, 0), 100 - offset);
+        const start = offset;
+        offset += pct;
+        return (
+          <div
+            key={index}
+            data-meter-pct={pct}
+            className={cn(
+              "absolute inset-0 origin-left transition-transform duration-base ease-apple-out",
+              segment.className,
+            )}
+            style={{ transform: `translateX(${start}%) scaleX(${pct / 100})` }}
+          />
+        );
+      })}
+    </div>
   );
 }
 
@@ -336,80 +376,6 @@ export function Tooltip({
   );
 }
 
-// --- Reduced-Motion Detection & Animated Mount Hook ---
-export function prefersReducedMotion(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  );
-}
-
-export interface AnimatedMountTransitionParams {
-  open: boolean;
-  exitMs: number;
-  reducedMotion: boolean;
-  setMounted: (mounted: boolean) => void;
-  setVisible: (visible: boolean) => void;
-  scheduleFrame?: (cb: () => void) => number;
-  cancelFrame?: (id: number) => void;
-  scheduleTimeout?: (cb: () => void, ms: number) => number;
-  cancelTimeout?: (id: number) => void;
-}
-
-export function runAnimatedMountEffect({
-  open,
-  exitMs,
-  reducedMotion,
-  setMounted,
-  setVisible,
-  scheduleFrame = (cb) => requestAnimationFrame(cb),
-  cancelFrame = (id) => cancelAnimationFrame(id),
-  scheduleTimeout = (cb, ms) => window.setTimeout(cb, ms),
-  cancelTimeout = (id) => window.clearTimeout(id),
-}: AnimatedMountTransitionParams): () => void {
-  if (open) {
-    setMounted(true);
-    if (reducedMotion) {
-      setVisible(true);
-      return () => {};
-    }
-    let raf2 = 0;
-    const raf1 = scheduleFrame(() => {
-      raf2 = scheduleFrame(() => setVisible(true));
-    });
-    return () => {
-      cancelFrame(raf1);
-      cancelFrame(raf2);
-    };
-  }
-
-  setVisible(false);
-  if (reducedMotion || exitMs <= 0) {
-    setMounted(false);
-    return () => {};
-  }
-  const timer = scheduleTimeout(() => setMounted(false), exitMs);
-  return () => cancelTimeout(timer);
-}
-
-function useAnimatedMount(open: boolean, exitMs: number) {
-  const [mounted, setMounted] = useState(open);
-  const [visible, setVisible] = useState(() => open && prefersReducedMotion());
-
-  useEffect(() => {
-    return runAnimatedMountEffect({
-      open,
-      exitMs,
-      reducedMotion: prefersReducedMotion(),
-      setMounted,
-      setVisible,
-    });
-  }, [open, exitMs]);
-
-  return { mounted, visible };
-}
-
 // --- Focus Trap & Restore Hook (U-12: accessible Dialog & Drawer focus management) ---
 const FOCUSABLE_SELECTOR =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -498,7 +464,7 @@ export function Dialog({
   overlayClassName?: string;
   ariaLabel?: string;
 }) {
-  const { mounted, visible } = useAnimatedMount(open, 200);
+  const { mounted, visible, exiting } = usePresence(open, "panel");
   const dialogRef = useRef<HTMLDivElement>(null);
   useFocusTrap(open, dialogRef, onClose);
 
@@ -521,6 +487,7 @@ export function Dialog({
         role="dialog"
         aria-modal="true"
         aria-label={ariaLabel}
+        {...exitingAttrs(exiting)}
         className={cn(
           "w-full max-w-[560px] overflow-hidden rounded-xl bg-surface border border-hairline shadow-popover transition-[transform,opacity] duration-panel ease-spring focus:outline-none",
           visible
@@ -543,7 +510,7 @@ export function DrawerBackdrop({
   open: boolean;
   onClose: () => void;
 }) {
-  const { mounted, visible } = useAnimatedMount(open, 200);
+  const { mounted, visible } = usePresence(open, "base");
   if (!mounted) return null;
 
   return (
@@ -576,7 +543,7 @@ export function Drawer({
   widthClass?: string;
 }) {
   const { t } = useI18n();
-  const { mounted, visible } = useAnimatedMount(open, 240);
+  const { mounted, visible, exiting } = usePresence(open, "panel");
   const drawerRef = useRef<HTMLDivElement>(null);
   useFocusTrap(open, drawerRef, onClose);
 
@@ -595,8 +562,11 @@ export function Drawer({
         role="dialog"
         aria-modal="true"
         aria-label={title}
+        {...exitingAttrs(exiting)}
         className={cn(
-          "pointer-events-auto flex h-full max-w-[100vw] flex-col bg-surface border-l border-hairline shadow-popover transition-transform duration-panel ease-spring focus:outline-none",
+          "flex h-full max-w-[100vw] flex-col bg-surface border-l border-hairline shadow-popover transition-transform duration-panel ease-spring focus:outline-none",
+          // While it slides out, clicks reach whatever the drawer uncovers.
+          exiting ? "pointer-events-none" : "pointer-events-auto",
           visible ? "translate-x-0" : "translate-x-full",
           widthClass,
         )}
