@@ -1309,3 +1309,6 @@ UI 触发路径：打开右侧 ego lite 面板或执行浏览动作，若 CLI �
 验收边界与后续：本批只运行独立 target 下的真实 Node、文件系统与捕获回执解析，没有访问个人 profile、系统钥匙串或 SSH，也没有启动 M14b 隔离实例。浏览器服务成功、首次引导 GUI 与恢复重试的真实两端路径未测；完整 M14b 仍 BLOCKED。Desktop/Web 控制的是 noexp 宿主的 Ego，面板是快照/截图，真实网页登录在 Ego 独立窗口。Ego 可承担真实 Web UI/M14b 验收；替换现有 Chrome 用例前，必须逐项验证隔离 profile、TaskSpace/Page 关闭、CDP Fetch/iframe/event 语义。`finish` 不等于进程退出，crash/强停/临时 profile 销毁测试仍须独占浏览器进程，不能通过更换工具掩盖原 Chromium 关闭缺陷。没有新 ADR：这次澄清并修复现有驱动职责，未改变产品架构。
 
 本机红绿日志：`/Users/leon/Documents/Codex/2026-12-03/ego-readiness/evidence/` 的 `rust-red.log`、`rust-green.log`、`frontend-red.log`、`frontend-green.log`、`ego-tests.log`；捕获输入随 `crates/drivers/src/ego/tests/onboarding-output.json` 保存（仅 exit code 与公开引导文案）。
+
+
+EGO-READY-01 渲染闭环补充：交付前沿真实调用路径发现自检条目直接渲染 `HealthCheckItem.message`，共享三语 mapper 尚未接进该处。新增 `tests/ego-diagnostics.test.mjs` 实际 SSR 渲染 `DiagnosticsDrawer`，旧版在第一条 localized summary 断言失败；现所有带 errorCode 的自检条目复用 `describeAppError`，显示本地化摘要与恢复步骤，保留 code 标记和可展开的原始诊断消息，不新增浏览器专用分支。三个语言、051/052 的实际组件回归通过，与浏览器/共享错误/i18n 合计 10/10；typecheck 通过。红绿日志为本机证据目录的 `diagnostics-ui-red.log` / `diagnostics-ui-green.log`。这仍是组件渲染验证，不是实际 Ego 服务或首次引导 GUI 验收。

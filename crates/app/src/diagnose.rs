@@ -3,7 +3,7 @@
 //! 2. `keychain` — OS keychain availability vs 0600 fallback
 //! 3. `gateway` — configured gateway reachability (`sync_gateway_models` / URL check)
 //! 4. `memory_palaces` — embedded SQLite / external Qdrant backend connectivity
-//! 5. `browser` — local `ego lite` binary availability & version
+//! 5. `browser` — local `ego lite` runtime connection probe & version
 //! 6. `ssh` — local OpenSSH `ssh -V` presence & configured profiles
 //! 7. `plugins` — enabled MCP plugins status & running health
 
