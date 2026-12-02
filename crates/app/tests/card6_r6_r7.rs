@@ -1,96 +1,74 @@
 //! Card 6.4 (R6 Message Queue + `inject`) & Card 6.5 (R7 Gateway-Only Token Usage) E2E tests.
+//! Model turns travel through the real NOEXP Responses client to a loopback Responses gateway.
 
+use std::net::SocketAddr;
+use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{json, Value};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 use tokio::sync::Notify;
 
+mod support;
+#[path = "../../../tests/support/responses.rs"]
+mod responses;
+
 use app::{AppContext, SecretBackendMode};
 use kernel::{
-    Command, EventSink, GlobalConfig, MessageQueueSnapshot, PermissionMode, QueuedMessageStatus,
-    RunEvent, RunPhase, SendMessageRequest,
+    Command, EventSink, MessageQueueSnapshot, PermissionMode, QueuedMessageStatus, RunEvent,
+    RunPhase, SendMessageRequest, DEFAULT_MODEL_ID,
 };
 
-async fn read_http_req(socket: &mut tokio::net::TcpStream) -> String {
-    let mut buf = Vec::new();
-    let mut chunk = [0_u8; 4096];
-    let mut content_len: Option<usize> = None;
-    let mut header_end: Option<usize> = None;
-    loop {
-        let n = socket.read(&mut chunk).await.expect("read req");
-        if n == 0 {
-            break;
-        }
-        buf.extend_from_slice(&chunk[..n]);
-        if header_end.is_none() {
-            if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-                header_end = Some(pos + 4);
-                let headers = String::from_utf8_lossy(&buf[..pos]);
-                for line in headers.lines() {
-                    if let Some((k, v)) = line.split_once(':') {
-                        if k.trim().eq_ignore_ascii_case("content-length") {
-                            content_len = v.trim().parse::<usize>().ok();
-                        }
-                    }
-                }
-            }
-        }
-        if let Some(hend) = header_end {
-            let expected = hend + content_len.unwrap_or(0);
-            if buf.len() >= expected {
-                break;
-            }
-        }
+/// The text an `input` item carries, whether its content is a string or `input_text` parts.
+fn item_text(item: &Value) -> String {
+    match &item["content"] {
+        Value::String(text) => text.clone(),
+        Value::Array(parts) => parts.iter().filter_map(|p| p["text"].as_str()).collect(),
+        _ => String::new(),
     }
-    String::from_utf8_lossy(&buf).to_string()
 }
 
-fn extract_http_body(raw: &str) -> Value {
-    let body = raw
-        .split_once("\r\n\r\n")
-        .map(|(_, b)| b)
-        .unwrap_or("");
-    serde_json::from_str(body).unwrap_or_else(|_| json!({}))
+/// Texts of every user item in a Responses request body's `input`, in order.
+fn user_texts(body: &Value) -> Vec<String> {
+    body["input"]
+        .as_array()
+        .map(|items| items.iter().filter(|i| i["role"] == "user").map(item_text).collect())
+        .unwrap_or_default()
 }
 
-fn sse_resp(sse: &str) -> String {
-    format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-        sse.len(),
-        sse
-    )
+fn text_reply(text: &str) -> String {
+    responses::streamed("resp_text", "", &[text], None)
 }
 
-fn sse_text_reply(content: &str) -> String {
-    let payload = json!({
-        "choices": [{
-            "delta": { "content": content }
-        }]
+fn usage_reply(text: &str, input_tokens: u64, output_tokens: u64) -> String {
+    let usage = json!({
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+        "total_tokens": input_tokens + output_tokens,
     });
-    format!("data: {payload}\n\ndata: [DONE]\n\n")
+    responses::streamed("resp_usage", "", &[text], Some(usage))
 }
 
-fn sse_tool_call(id: &str, name: &str, arguments: Value) -> String {
-    let payload = json!({
-        "choices": [{
-            "delta": {
-                "tool_calls": [{
-                    "index": 0,
-                    "id": id,
-                    "type": "function",
-                    "function": {
-                        "name": name,
-                        "arguments": arguments.to_string(),
-                    }
-                }]
-            }
-        }]
-    });
-    format!("data: {payload}\n\ndata: [DONE]\n\n")
+/// Answer the run's first gateway call, the model directory, with a reported context window.
+async fn serve_directory(listener: &TcpListener, context_window: u32) {
+    let (socket, _) = listener.accept().await.expect("accept directory request");
+    let mut reader = BufReader::new(socket);
+    let mut line = String::new();
+    reader.read_line(&mut line).await.expect("request line");
+    assert_eq!(line.trim_end(), "GET /v1/models HTTP/1.1", "the run reads the model directory first");
+    while line != "\r\n" {
+        line.clear();
+        assert_ne!(reader.read_line(&mut line).await.expect("directory headers"), 0);
+    }
+    let data = json!({"data": [{"id": DEFAULT_MODEL_ID, "context_window": context_window}]}).to_string();
+    let reply = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{data}",
+        data.len()
+    );
+    reader.get_mut().write_all(reply.as_bytes()).await.expect("directory response");
 }
 
 async fn wait_until<F>(timeout: Duration, mut pred: F) -> bool
@@ -109,12 +87,38 @@ where
     }
 }
 
-fn configure_local_gateway(ctx: &AppContext, base_url: &str) {
-    let mut cfg = GlobalConfig::default();
-    cfg.gateway_base_url = base_url.to_string();
-    cfg.default_model = "gpt-4.1".to_string();
+/// The shared NOEXP fixture with self-heal retries off, so one gateway reply is one model turn.
+fn gateway_context(dir: &Path, addr: SocketAddr) -> AppContext {
+    let ctx = support::context(dir, addr, "loopback-test");
+    let mut cfg = ctx.get_config().expect("read NOEXP configuration");
     cfg.max_self_heal_retries = 0;
-    ctx.save_config(&cfg).expect("save local gateway config");
+    ctx.save_config(&cfg).expect("disable self-heal retries");
+    ctx
+}
+
+fn send_request(conversation_id: &str, parent_id: Option<String>, content: &str) -> SendMessageRequest {
+    SendMessageRequest {
+        conversation_id: conversation_id.to_string(),
+        parent_id,
+        content: content.to_string(),
+        model: Some(DEFAULT_MODEL_ID.to_string()),
+        skill_id: None,
+        attachments: Vec::new(),
+        enable_thinking: false,
+        enable_browser: false,
+        reasoning_effort: None,
+        direct_delegations: Vec::new(),
+        preload_skills: Vec::new(),
+    }
+}
+
+fn recording_sink() -> (Arc<Mutex<Vec<RunEvent>>>, Arc<dyn EventSink>) {
+    let events: Arc<Mutex<Vec<RunEvent>>> = Arc::new(Mutex::new(Vec::new()));
+    let captured = Arc::clone(&events);
+    let sink: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
+        captured.lock().expect("lock events").push(ev);
+    });
+    (events, sink)
 }
 
 fn run_async<F: std::future::Future<Output = ()>>(fut: F) {
@@ -128,6 +132,7 @@ fn run_async<F: std::future::Future<Output = ()>>(fut: F) {
 #[test]
 fn r6_queue_crud_ordering_and_completion_dispatch() {
     run_async(async {
+    let dir = tempfile::tempdir().expect("tempdir");
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().expect("addr");
     let first_started = Arc::new(Notify::new());
@@ -142,68 +147,34 @@ fn r6_queue_crud_ordering_and_completion_dispatch() {
 
     tokio::spawn(async move {
         loop {
-            let Ok((mut socket, _)) = listener.accept().await else {
-                break;
-            };
+            let (socket, request) = responses::accept(&listener).await;
             let fs = Arc::clone(&first_started_srv);
             let rf = Arc::clone(&release_first_srv);
             let obs = Arc::clone(&observed_srv);
             let ctr = Arc::clone(&counter_srv);
             tokio::spawn(async move {
-                let raw = read_http_req(&mut socket).await;
-                let body = extract_http_body(&raw);
-                let last_user = body["messages"]
-                    .as_array()
-                    .and_then(|arr| {
-                        arr.iter()
-                            .rev()
-                            .find(|m| m["role"] == "user")
-                            .and_then(|m| m["content"].as_str())
-                            .map(ToString::to_string)
-                    })
-                    .unwrap_or_default();
+                let last_user = user_texts(&request.body).pop().unwrap_or_default();
                 let idx = ctr.fetch_add(1, Ordering::SeqCst);
                 obs.lock().expect("lock obs").push(last_user.clone());
                 if idx == 0 {
                     fs.notify_one();
                     rf.notified().await;
                 }
-                let resp = sse_resp(&sse_text_reply(&format!("reply-for-{last_user}")));
-                let _ = socket.write_all(resp.as_bytes()).await;
-                let _ = socket.shutdown().await;
+                let body = text_reply(&format!("reply-for-{last_user}"));
+                responses::reply(socket, "200 OK", "text/event-stream", &body).await;
             });
         }
     });
 
-    let ctx = AppContext::open_in_memory().expect("open ctx");
-    configure_local_gateway(&ctx, &format!("http://{addr}/v1"));
+    let ctx = gateway_context(dir.path(), addr);
     let conv = ctx
-        .create_conversation(Some("R6 Queue Order".into()), Some("gpt-4.1".into()), None)
+        .create_conversation(Some("R6 Queue Order".into()), Some(DEFAULT_MODEL_ID.into()), None)
         .expect("create conv");
-
-    let events: Arc<Mutex<Vec<RunEvent>>> = Arc::new(Mutex::new(Vec::new()));
-    let events_sink = Arc::clone(&events);
-    let sink: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
-        events_sink.lock().expect("lock events").push(ev);
-    });
+    let (events, sink) = recording_sink();
 
     // Start active run #1
     let started1 = ctx
-        .send_message(
-            SendMessageRequest {
-                conversation_id: conv.id.clone(),
-                parent_id: None,
-                content: "FIRST_ACTIVE".to_string(),
-                model: Some("gpt-4.1".to_string()),
-                skill_id: None,
-                attachments: Vec::new(),
-                enable_thinking: false,
-                enable_browser: false,
-                reasoning_effort: None,
-                direct_delegations: Vec::new(), preload_skills: Vec::new(),
-            },
-            Arc::clone(&sink),
-        )
+        .send_message(send_request(&conv.id, None, "FIRST_ACTIVE"), Arc::clone(&sink))
         .expect("send first");
 
     first_started.notified().await;
@@ -338,6 +309,7 @@ fn r6_queue_crud_ordering_and_completion_dispatch() {
 #[test]
 fn r6_failed_and_cancelled_runs_pause_queue_and_resume_dispatches() {
     run_async(async {
+    let dir = tempfile::tempdir().expect("tempdir");
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().expect("addr");
     let req_counter = Arc::new(AtomicUsize::new(0));
@@ -352,75 +324,46 @@ fn r6_failed_and_cancelled_runs_pause_queue_and_resume_dispatches() {
 
     tokio::spawn(async move {
         loop {
-            let Ok((mut socket, _)) = listener.accept().await else {
-                break;
-            };
+            let (socket, _request) = responses::accept(&listener).await;
             let ctr = Arc::clone(&ctr_srv);
             let cs = Arc::clone(&cancel_srv);
             let fs = Arc::clone(&fail_srv);
             let fr = Arc::clone(&fail_rel_srv);
             tokio::spawn(async move {
-                let _raw = read_http_req(&mut socket).await;
                 let idx = ctr.fetch_add(1, Ordering::SeqCst);
                 if idx == 0 {
-                    // Request 0: wait briefly so queue item can be enqueued, then return 500 failure
+                    // Request 0: wait so a queue item can be enqueued, then fail with HTTP 500
                     fs.notify_one();
                     fr.notified().await;
                     let err_body = r#"{"error":{"message":"simulated failure"}}"#;
-                    let resp = format!(
-                        "HTTP/1.1 500 Internal Server Error\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                        err_body.len(),
-                        err_body
-                    );
-                    let _ = socket.write_all(resp.as_bytes()).await;
-                    let _ = socket.shutdown().await;
+                    responses::reply(socket, "500 Internal Server Error", "application/json", err_body)
+                        .await;
                 } else if idx == 1 {
                     // Request 1 (resumed queued msg): succeed immediately
-                    let resp = sse_resp(&sse_text_reply("resumed-ok"));
-                    let _ = socket.write_all(resp.as_bytes()).await;
-                    let _ = socket.shutdown().await;
+                    let body = text_reply("resumed-ok");
+                    responses::reply(socket, "200 OK", "text/event-stream", &body).await;
                 } else if idx == 2 {
-                    // Request 2: hang until client cancels
+                    // Request 2: keep the connection open without replying until the client cancels
                     cs.notify_one();
+                    let _held = socket;
                     tokio::time::sleep(Duration::from_secs(10)).await;
                 } else {
-                    let resp = sse_resp(&sse_text_reply("after-cancel-resume"));
-                    let _ = socket.write_all(resp.as_bytes()).await;
-                    let _ = socket.shutdown().await;
+                    let body = text_reply("after-cancel-resume");
+                    responses::reply(socket, "200 OK", "text/event-stream", &body).await;
                 }
             });
         }
     });
 
-    let ctx = AppContext::open_in_memory().expect("open ctx");
-    configure_local_gateway(&ctx, &format!("http://{addr}/v1"));
+    let ctx = gateway_context(dir.path(), addr);
     let conv = ctx
-        .create_conversation(Some("R6 Pause Resume".into()), Some("gpt-4.1".into()), None)
+        .create_conversation(Some("R6 Pause Resume".into()), Some(DEFAULT_MODEL_ID.into()), None)
         .expect("create conv");
-
-    let events: Arc<Mutex<Vec<RunEvent>>> = Arc::new(Mutex::new(Vec::new()));
-    let evs_sink = Arc::clone(&events);
-    let sink: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
-        evs_sink.lock().expect("lock events").push(ev);
-    });
+    let (events, sink) = recording_sink();
 
     // 1) Failed run must pause queue
     let _started = ctx
-        .send_message(
-            SendMessageRequest {
-                conversation_id: conv.id.clone(),
-                parent_id: None,
-                content: "WILL_FAIL".to_string(),
-                model: Some("gpt-4.1".to_string()),
-                skill_id: None,
-                attachments: Vec::new(),
-                enable_thinking: false,
-                enable_browser: false,
-                reasoning_effort: None,
-                direct_delegations: Vec::new(), preload_skills: Vec::new(),
-            },
-            Arc::clone(&sink),
-        )
+        .send_message(send_request(&conv.id, None, "WILL_FAIL"), Arc::clone(&sink))
         .expect("send failing run");
 
     fail_started.notified().await;
@@ -484,21 +427,7 @@ fn r6_failed_and_cancelled_runs_pause_queue_and_resume_dispatches() {
 
     // 2) Cancelled run must pause queue
     let started_cancel = ctx
-        .send_message(
-            SendMessageRequest {
-                conversation_id: conv.id.clone(),
-                parent_id: None,
-                content: "WILL_CANCEL".to_string(),
-                model: Some("gpt-4.1".to_string()),
-                skill_id: None,
-                attachments: Vec::new(),
-                enable_thinking: false,
-                enable_browser: false,
-                reasoning_effort: None,
-                direct_delegations: Vec::new(), preload_skills: Vec::new(),
-            },
-            Arc::clone(&sink),
-        )
+        .send_message(send_request(&conv.id, None, "WILL_CANCEL"), Arc::clone(&sink))
         .expect("send cancellable run");
 
     cancel_started.notified().await;
@@ -534,6 +463,7 @@ fn r6_failed_and_cancelled_runs_pause_queue_and_resume_dispatches() {
 #[test]
 fn r6_inject_delivers_mid_run_between_tool_calls() {
     run_async(async {
+    let dir = tempfile::tempdir().expect("tempdir");
     let ws = tempfile::tempdir().expect("ws tempdir");
     std::fs::write(ws.path().join("hello.txt"), "hello world\n").expect("write fixture");
 
@@ -541,82 +471,49 @@ fn r6_inject_delivers_mid_run_between_tool_calls() {
     let addr = listener.local_addr().expect("addr");
     let turn1_started = Arc::new(Notify::new());
     let release_turn1 = Arc::new(Notify::new());
-    let turn2_messages: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+    let turn2_body: Arc<Mutex<Value>> = Arc::new(Mutex::new(Value::Null));
     let turn_counter = Arc::new(AtomicUsize::new(0));
 
     let t1_start = Arc::clone(&turn1_started);
     let t1_rel = Arc::clone(&release_turn1);
-    let t2_msgs = Arc::clone(&turn2_messages);
+    let t2_body = Arc::clone(&turn2_body);
     let ctr_srv = Arc::clone(&turn_counter);
 
     tokio::spawn(async move {
         loop {
-            let Ok((mut socket, _)) = listener.accept().await else {
-                break;
-            };
+            let (socket, request) = responses::accept(&listener).await;
             let s1 = Arc::clone(&t1_start);
             let r1 = Arc::clone(&t1_rel);
-            let m2 = Arc::clone(&t2_msgs);
+            let b2 = Arc::clone(&t2_body);
             let ctr = Arc::clone(&ctr_srv);
             tokio::spawn(async move {
-                let raw = read_http_req(&mut socket).await;
-                let body = extract_http_body(&raw);
                 let idx = ctr.fetch_add(1, Ordering::SeqCst);
-                if idx == 0 {
+                let body = if idx == 0 {
                     s1.notify_one();
                     r1.notified().await;
-                    let resp = sse_resp(&sse_tool_call(
-                        "tc_read_1",
-                        "workspace_read_file",
-                        json!({ "path": "hello.txt" }),
-                    ));
-                    let _ = socket.write_all(resp.as_bytes()).await;
-                    let _ = socket.shutdown().await;
+                    responses::tool_call("tc_read_1", "workspace_read_file", r#"{"path":"hello.txt"}"#)
                 } else {
-                    if let Some(arr) = body["messages"].as_array() {
-                        *m2.lock().expect("lock t2") = arr.clone();
-                    }
-                    let resp = sse_resp(&sse_text_reply("saw injected message"));
-                    let _ = socket.write_all(resp.as_bytes()).await;
-                    let _ = socket.shutdown().await;
-                }
+                    *b2.lock().expect("lock t2") = request.body;
+                    text_reply("saw injected message")
+                };
+                responses::reply(socket, "200 OK", "text/event-stream", &body).await;
             });
         }
     });
 
-    let ctx = AppContext::open_in_memory().expect("open ctx");
-    configure_local_gateway(&ctx, &format!("http://{addr}/v1"));
+    let ctx = gateway_context(dir.path(), addr);
     let conv = ctx
-        .create_conversation(Some("R6 Inject".into()), Some("gpt-4.1".into()), None)
+        .create_conversation(Some("R6 Inject".into()), Some(DEFAULT_MODEL_ID.into()), None)
         .expect("create conv");
     ctx.bind_workspace(&conv.id, Some(&ws.path().to_string_lossy()))
         .expect("bind ws");
     ctx.set_conversation_permission(&conv.id, PermissionMode::Collaborate)
         .await
         .expect("set perm");
-
-    let events: Arc<Mutex<Vec<RunEvent>>> = Arc::new(Mutex::new(Vec::new()));
-    let evs_sink = Arc::clone(&events);
-    let sink: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
-        evs_sink.lock().expect("lock events").push(ev);
-    });
+    let (events, sink) = recording_sink();
 
     let started = ctx
-        .send_message(
-            SendMessageRequest {
-                conversation_id: conv.id.clone(),
-                parent_id: None,
-                content: "Read hello.txt".to_string(),
-                model: Some("gpt-4.1".to_string()),
-                skill_id: None,
-                attachments: Vec::new(),
-                enable_thinking: false,
-                enable_browser: false,
-                reasoning_effort: None,
-                direct_delegations: Vec::new(), preload_skills: Vec::new(),
-            },
-            Arc::clone(&sink),
-        )
+        .send_message(send_request(&conv.id, None, "Read hello.txt"), Arc::clone(&sink))
         .expect("send");
 
     turn1_started.notified().await;
@@ -650,12 +547,13 @@ fn r6_inject_delivers_mid_run_between_tool_calls() {
     assert_eq!(inject_res["mode"], "queued_into_active_run");
     assert_eq!(inject_res["runId"], started.run_id);
 
-    // Queued item was removed from queue upon immediate inject
+    // The draft stays pending (still withdrawable) until the run claims it between tool calls
     let snap = ctx
         .store
         .list_message_queue(&conv.id)
         .expect("list after inject");
-    assert!(snap.items.is_empty());
+    assert_eq!(snap.items.len(), 1);
+    assert_eq!(snap.items[0].status, QueuedMessageStatus::Pending);
 
     release_turn1.notify_one();
 
@@ -668,16 +566,21 @@ fn r6_inject_delivers_mid_run_between_tool_calls() {
     })
     .await;
     assert!(done, "Active run must complete after receiving injected message");
+    let after = ctx.store.list_message_queue(&conv.id).expect("list after delivery");
+    assert!(after.items.is_empty(), "the delivered draft leaves the queue; got {after:?}");
 
-    let msgs = turn2_messages.lock().expect("lock t2");
+    let body = turn2_body.lock().expect("lock t2").clone();
+    let input = body["input"].as_array().cloned().unwrap_or_default();
+    let tool_output_at = input
+        .iter()
+        .position(|i| i["type"] == "function_call_output" && i["call_id"] == "tc_read_1");
     assert!(
-        msgs.iter().any(|m| {
-            m["role"] == "user"
-                && m["content"]
-                    .as_str()
-                    .is_some_and(|c| c.contains("URGENT_MID_RUN_INJECT"))
-        }),
-        "Turn 2 gateway request must contain the mid-run injected user message; got: {msgs:?}"
+        tool_output_at.is_some(),
+        "Turn 2 must carry the first tool call's result, i.e. the inject lands between tool calls; got: {body}"
+    );
+    assert!(
+        user_texts(&body).iter().any(|c| c.contains("URGENT_MID_RUN_INJECT")),
+        "Turn 2 gateway request must contain the mid-run injected user message; got: {body}"
     );
     });
 }
@@ -691,7 +594,7 @@ fn r6_startup_r5_assertion_recovers_orphaned_dispatched_message() {
         let ctx = AppContext::open_with_secret_mode(&db_path, SecretBackendMode::File)
             .expect("open initial");
         let conv = ctx
-            .create_conversation(Some("R6 Startup".into()), Some("gpt-4.1".into()), None)
+            .create_conversation(Some("R6 Startup".into()), Some(DEFAULT_MODEL_ID.into()), None)
             .expect("create conv");
         let q = ctx
             .store
@@ -728,7 +631,7 @@ fn r6_startup_r5_assertion_recovers_orphaned_dispatched_message() {
 fn r6_runtime_dispatch_error_reverts_dispatched_item_to_pending_and_pauses_queue() {
     let ctx = AppContext::open_in_memory().expect("open ctx");
     let conv = ctx
-        .create_conversation(Some("R6 Dispatch Error".into()), Some("gpt-4.1".into()), None)
+        .create_conversation(Some("R6 Dispatch Error".into()), Some(DEFAULT_MODEL_ID.into()), None)
         .expect("create conv");
     let queued = ctx
         .store
@@ -760,135 +663,72 @@ fn r6_runtime_dispatch_error_reverts_dispatched_item_to_pending_and_pauses_queue
     assert_eq!(snap.items[0].dispatched_run_id, None);
 }
 
-fn sse_text_reply_with_usage(content: &str, prompt_tokens: u64, completion_tokens: u64) -> String {
-    let chunk1 = json!({
-        "choices": [{
-            "delta": { "content": content }
-        }]
-    });
-    let chunk2 = json!({
-        "choices": [],
-        "usage": {
-            "prompt_tokens": prompt_tokens,
-            "completion_tokens": completion_tokens,
-            "total_tokens": prompt_tokens + completion_tokens,
-        }
-    });
-    format!("data: {chunk1}\n\ndata: {chunk2}\n\ndata: [DONE]\n\n")
+fn usage_events(events: &Mutex<Vec<RunEvent>>) -> Vec<kernel::RunUsagePayload> {
+    events
+        .lock()
+        .expect("lock")
+        .iter()
+        .filter_map(|e| match e {
+            RunEvent::UsageUpdate(u) => Some(u.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+async fn wait_done(events: &Mutex<Vec<RunEvent>>, run_id: &str) -> bool {
+    wait_until(Duration::from_secs(5), || {
+        events
+            .lock()
+            .expect("lock")
+            .iter()
+            .any(|e| matches!(e, RunEvent::Done(d) if d.run_id == run_id))
+    })
+    .await
 }
 
 #[test]
 fn r7_gateway_reported_usage_emits_exact_values_and_accumulates_per_conversation() {
     run_async(async {
+        let dir = tempfile::tempdir().expect("tempdir");
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let addr = listener.local_addr().expect("addr");
-        let call_num = Arc::new(AtomicUsize::new(0));
-        let call_srv = Arc::clone(&call_num);
-
-        tokio::spawn(async move {
-            loop {
-                let Ok((mut socket, _)) = listener.accept().await else {
-                    break;
-                };
-                let ctr = Arc::clone(&call_srv);
-                tokio::spawn(async move {
-                    let _raw = read_http_req(&mut socket).await;
-                    let idx = ctr.fetch_add(1, Ordering::SeqCst);
-                    let sse = if idx == 0 {
-                        sse_text_reply_with_usage("first reply", 420, 85)
-                    } else {
-                        sse_text_reply_with_usage("second reply", 610, 90)
-                    };
-                    let resp = sse_resp(&sse);
-                    let _ = socket.write_all(resp.as_bytes()).await;
-                    let _ = socket.shutdown().await;
-                });
-            }
+        // The NOEXP model directory reports the context window; the run must carry it through.
+        let gateway = tokio::spawn(async move {
+            serve_directory(&listener, 200_000).await;
+            let replies = vec![
+                usage_reply("first reply", 420, 85),
+                usage_reply("second reply", 610, 90),
+            ];
+            let (_requests, turns) = responses::scripted(listener, replies);
+            turns.await.expect("serve both Responses turns");
         });
 
-        let ctx = AppContext::open_in_memory().expect("open ctx");
-        configure_local_gateway(&ctx, &format!("http://{addr}/v1"));
+        let ctx = gateway_context(dir.path(), addr);
         let conv = ctx
-            .create_conversation(Some("R7 Exact Usage".into()), Some("gpt-4.1".into()), None)
+            .create_conversation(Some("R7 Exact Usage".into()), Some(DEFAULT_MODEL_ID.into()), None)
             .expect("create conv");
-
-        let events: Arc<Mutex<Vec<RunEvent>>> = Arc::new(Mutex::new(Vec::new()));
-        let evs_sink = Arc::clone(&events);
-        let sink: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
-            evs_sink.lock().expect("lock events").push(ev);
-        });
+        let (events, sink) = recording_sink();
 
         // Call 1
         let started1 = ctx
-            .send_message(
-                SendMessageRequest {
-                    conversation_id: conv.id.clone(),
-                    parent_id: None,
-                    content: "turn 1".to_string(),
-                    model: Some("gpt-4.1".to_string()),
-                    skill_id: None,
-                    attachments: Vec::new(),
-                    enable_thinking: false,
-                    enable_browser: false,
-                    reasoning_effort: None,
-                    direct_delegations: Vec::new(), preload_skills: Vec::new(),
-                },
-                Arc::clone(&sink),
-            )
+            .send_message(send_request(&conv.id, None, "turn 1"), Arc::clone(&sink))
             .expect("send 1");
-        let done1 = wait_until(Duration::from_secs(5), || {
-            events
-                .lock()
-                .expect("lock")
-                .iter()
-                .any(|e| matches!(e, RunEvent::Done(d) if d.run_id == started1.run_id))
-        })
-        .await;
-        assert!(done1, "run 1 must complete");
+        assert!(wait_done(&events, &started1.run_id).await, "run 1 must complete");
 
         // Call 2 in same conversation
+        let parent = Some(started1.assistant_message_id.clone());
         let started2 = ctx
-            .send_message(
-                SendMessageRequest {
-                    conversation_id: conv.id.clone(),
-                    parent_id: Some(started1.assistant_message_id.clone()),
-                    content: "turn 2".to_string(),
-                    model: Some("gpt-4.1".to_string()),
-                    skill_id: None,
-                    attachments: Vec::new(),
-                    enable_thinking: false,
-                    enable_browser: false,
-                    reasoning_effort: None,
-                    direct_delegations: Vec::new(), preload_skills: Vec::new(),
-                },
-                Arc::clone(&sink),
-            )
+            .send_message(send_request(&conv.id, parent, "turn 2"), Arc::clone(&sink))
             .expect("send 2");
-        let done2 = wait_until(Duration::from_secs(5), || {
-            events
-                .lock()
-                .expect("lock")
-                .iter()
-                .any(|e| matches!(e, RunEvent::Done(d) if d.run_id == started2.run_id))
-        })
-        .await;
-        assert!(done2, "run 2 must complete");
+        assert!(wait_done(&events, &started2.run_id).await, "run 2 must complete");
 
-        let usage_events: Vec<kernel::RunUsagePayload> = events
-            .lock()
-            .expect("lock")
-            .iter()
-            .filter_map(|e| match e {
-                RunEvent::UsageUpdate(u) => Some(u.clone()),
-                _ => None,
-            })
-            .collect();
+        let usage_events = usage_events(&events);
         assert_eq!(usage_events.len(), 2, "Expected 1 UsageUpdate per model call");
 
         assert_eq!(usage_events[0].input_tokens, Some(420));
         assert_eq!(usage_events[0].output_tokens, Some(85));
         assert_eq!(usage_events[0].context_tokens, Some(420));
-        assert!(usage_events[0].context_window.is_some_and(|w| w > 0));
+        assert_eq!(usage_events[0].context_window, Some(200_000));
         assert_eq!(usage_events[0].conversation_input_tokens, Some(420));
         assert_eq!(usage_events[0].conversation_output_tokens, Some(85));
 
@@ -897,72 +737,32 @@ fn r7_gateway_reported_usage_emits_exact_values_and_accumulates_per_conversation
         assert_eq!(usage_events[1].context_tokens, Some(610));
         assert_eq!(usage_events[1].conversation_input_tokens, Some(1030));
         assert_eq!(usage_events[1].conversation_output_tokens, Some(175));
+        gateway.await.expect("gateway task");
     });
 }
 
 #[test]
 fn r7_gateway_omitted_usage_emits_null_with_zero_estimation() {
     run_async(async {
+        let dir = tempfile::tempdir().expect("tempdir");
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let addr = listener.local_addr().expect("addr");
+        let replies = vec![text_reply("reply without any gateway usage field")];
+        let (_requests, _gateway) = responses::scripted(listener, replies);
 
-        tokio::spawn(async move {
-            if let Ok((mut socket, _)) = listener.accept().await {
-                let _raw = read_http_req(&mut socket).await;
-                let resp = sse_resp(&sse_text_reply("reply without any gateway usage field"));
-                let _ = socket.write_all(resp.as_bytes()).await;
-                let _ = socket.shutdown().await;
-            }
-        });
-
-        let ctx = AppContext::open_in_memory().expect("open ctx");
-        configure_local_gateway(&ctx, &format!("http://{addr}/v1"));
+        let ctx = gateway_context(dir.path(), addr);
         let conv = ctx
-            .create_conversation(Some("R7 Null Usage".into()), Some("gpt-4.1".into()), None)
+            .create_conversation(Some("R7 Null Usage".into()), Some(DEFAULT_MODEL_ID.into()), None)
             .expect("create conv");
+        let (events, sink) = recording_sink();
 
-        let events: Arc<Mutex<Vec<RunEvent>>> = Arc::new(Mutex::new(Vec::new()));
-        let evs_sink = Arc::clone(&events);
-        let sink: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
-            evs_sink.lock().expect("lock events").push(ev);
-        });
-
+        let prompt = "tell me something long enough that an estimator would produce > 0 tokens";
         let started = ctx
-            .send_message(
-                SendMessageRequest {
-                    conversation_id: conv.id.clone(),
-                    parent_id: None,
-                    content: "tell me something long enough that an estimator would produce > 0 tokens".to_string(),
-                    model: Some("gpt-4.1".to_string()),
-                    skill_id: None,
-                    attachments: Vec::new(),
-                    enable_thinking: false,
-                    enable_browser: false,
-                    reasoning_effort: None,
-                    direct_delegations: Vec::new(), preload_skills: Vec::new(),
-                },
-                Arc::clone(&sink),
-            )
+            .send_message(send_request(&conv.id, None, prompt), Arc::clone(&sink))
             .expect("send");
-        let done = wait_until(Duration::from_secs(5), || {
-            events
-                .lock()
-                .expect("lock")
-                .iter()
-                .any(|e| matches!(e, RunEvent::Done(d) if d.run_id == started.run_id))
-        })
-        .await;
-        assert!(done, "run must complete");
+        assert!(wait_done(&events, &started.run_id).await, "run must complete");
 
-        let usage_events: Vec<kernel::RunUsagePayload> = events
-            .lock()
-            .expect("lock")
-            .iter()
-            .filter_map(|e| match e {
-                RunEvent::UsageUpdate(u) => Some(u.clone()),
-                _ => None,
-            })
-            .collect();
+        let usage_events = usage_events(&events);
         assert_eq!(usage_events.len(), 1, "UsageUpdate must still fire when gateway omits usage");
         let u = &usage_events[0];
         assert_eq!(u.input_tokens, None, "ZERO estimation fallback for input_tokens");

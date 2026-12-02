@@ -7,9 +7,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use serde_json::{json, Value};
+use serde_json::json;
 use tempfile::tempdir;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
 use app::AppContext;
@@ -17,8 +16,12 @@ use drivers::{AgentDesktopConfig, AgentDesktopDriver};
 use kernel::{
     AskDecision, AskKind, CapabilityKind, Command, ComputerAction, ComputerActionRequest,
     ComputerScreenshotRequest, ComputerSnapshotRequest, EventSink, GlobalConfig, RunEvent,
-    RiskCategory, RuleLayer, SendMessageRequest,
+    RiskCategory, RuleLayer, SendMessageRequest, DEFAULT_MODEL_ID,
 };
+
+mod support;
+#[path = "../../../tests/support/responses.rs"]
+mod responses;
 
 #[cfg(unix)]
 fn write_e2e_agent_desktop_script(dir: &Path) -> (PathBuf, PathBuf) {
@@ -374,65 +377,6 @@ fn dispatch_enforces_privacy_dangerous_shortcuts_hitl_escalation_and_capability_
 }
 
 #[cfg(unix)]
-async fn read_http_request_body(sock: &mut tokio::net::TcpStream) -> Option<Value> {
-    let mut raw = Vec::new();
-    let mut tmp = [0u8; 4096];
-    let mut header_end = None;
-    let mut content_len = 0usize;
-    loop {
-        let n = sock.read(&mut tmp).await.ok()?;
-        if n == 0 {
-            break;
-        }
-        raw.extend_from_slice(&tmp[..n]);
-        if header_end.is_none() {
-            if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
-                header_end = Some(pos + 4);
-                let headers = String::from_utf8_lossy(&raw[..pos]);
-                for line in headers.lines() {
-                    if let Some((k, v)) = line.split_once(':') {
-                        if k.trim().eq_ignore_ascii_case("content-length") {
-                            content_len = v.trim().parse().unwrap_or(0);
-                        }
-                    }
-                }
-            }
-        }
-        if let Some(end) = header_end {
-            if raw.len() >= end + content_len {
-                break;
-            }
-        }
-    }
-    let start = header_end?;
-    let end = (start + content_len).min(raw.len());
-    serde_json::from_slice(&raw[start..end]).ok()
-}
-
-#[cfg(unix)]
-fn build_sse_tool_call_chunk(id: &str, name: &str, args_json: &str) -> String {
-    let delta = json!({
-        "choices": [{
-            "index": 0,
-            "delta": {
-                "role": "assistant",
-                "tool_calls": [{
-                    "index": 0,
-                    "id": id,
-                    "type": "function",
-                    "function": { "name": name, "arguments": args_json }
-                }]
-            }
-        }]
-    });
-    let finish = json!({
-        "choices": [{ "index": 0, "delta": {}, "finish_reason": "tool_calls" }],
-        "usage": { "prompt_tokens": 20, "completion_tokens": 12 }
-    });
-    format!("data: {delta}\n\ndata: {finish}\n\ndata: [DONE]\n\n")
-}
-
-#[cfg(unix)]
 #[test]
 fn harness_runner_request_capability_computer_refreshes_tools_and_enforces_hitl_escalation() {
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -450,11 +394,11 @@ fn harness_runner_request_capability_computer_refreshes_tools_and_enforces_hitl_
             disable_auto_discovery: true,
         }));
 
-        // Local real-TCP loopback gateway driving a 4-turn OpenAI SSE conversation:
+        // Loopback Responses gateway driving a 4-turn conversation through the real NOEXP client:
         // Turn 1: model calls request_capability("computer") (computer_* NOT exposed yet)
         // Turn 2: after approval, computer_* ARE exposed -> model calls computer_observe(snapshot)
         // Turn 3: model calls computer_act(headed=true) -> pauses on Fixed AskGate -> approved
-        // Turn 4: model verifies headed=true & suspectedNoop=false in tool output & finishes.
+        // Turn 4: the computer_act result arrives as function_call_output and the model finishes.
         let listener = TcpListener::bind(("127.0.0.1", 0))
             .await
             .expect("bind gateway");
@@ -465,73 +409,58 @@ fn harness_runner_request_capability_computer_refreshes_tools_and_enforces_hitl_
         let outputs_c = Arc::clone(&recorded_tool_outputs);
 
         let gw_handle = tokio::spawn(async move {
-            let mut turn = 0usize;
-            while let Ok((mut sock, _)) = listener.accept().await {
-                let Some(body) = read_http_request_body(&mut sock).await else {
-                    continue;
-                };
-                turn += 1;
-                let tool_names: Vec<String> = body
-                    .get("tools")
-                    .and_then(Value::as_array)
+            for turn in 1..=4 {
+                let (sock, request) = responses::accept(&listener).await;
+                let body = request.body;
+                let tool_names: Vec<String> = body["tools"]
+                    .as_array()
                     .map(|arr| {
                         arr.iter()
-                            .filter_map(|t| t.pointer("/function/name").and_then(Value::as_str))
+                            .filter_map(|t| t["name"].as_str())
                             .map(ToString::to_string)
                             .collect()
                     })
                     .unwrap_or_default();
                 names_c.lock().expect("lock").push(tool_names);
 
-                if let Some(msgs) = body.get("messages").and_then(Value::as_array) {
-                    if let Some(last_tool) = msgs
+                if let Some(last_output) = body["input"].as_array().and_then(|items| {
+                    items
                         .iter()
                         .rev()
-                        .find(|m| m.get("role").and_then(Value::as_str) == Some("tool"))
-                        .and_then(|m| m.get("content").and_then(Value::as_str))
-                    {
-                        outputs_c.lock().expect("lock").push(last_tool.to_string());
-                    }
+                        .find(|i| i["type"] == "function_call_output")
+                        .and_then(|i| i["output"].as_str())
+                }) {
+                    outputs_c.lock().expect("lock").push(last_output.to_string());
                 }
 
                 let sse = match turn {
-                    1 => build_sse_tool_call_chunk(
+                    1 => responses::tool_call(
                         "call_cap_1",
                         "request_capability",
                         r#"{"capability":"computer","reason":"Operate Calculator window"}"#,
                     ),
-                    2 => build_sse_tool_call_chunk(
+                    2 => responses::tool_call(
                         "call_obs_1",
                         "computer_observe",
                         r#"{"mode":"snapshot","app":"Calculator","window_id":"w-10"}"#,
                     ),
-                    3 => build_sse_tool_call_chunk(
+                    3 => responses::tool_call(
                         "call_act_1",
                         "computer_act",
                         r#"{"app":"Calculator","window_id":"w-10","headed":true,"action":{"type":"click","targetRef":"@s1:e1"}}"#,
                     ),
-                    _ => concat!(
-                        "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Desktop action completed.\"}}]}\n\n",
-                        "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":30,\"completion_tokens\":6}}\n\n",
-                        "data: [DONE]\n\n"
-                    )
-                    .to_string(),
+                    _ => responses::streamed(
+                        "resp_final",
+                        "",
+                        &["Desktop action completed."],
+                        Some(json!({"input_tokens":30,"output_tokens":6,"total_tokens":36})),
+                    ),
                 };
-                let resp = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                    sse.len(),
-                    sse
-                );
-                let _ = sock.write_all(resp.as_bytes()).await;
-                if turn >= 4 {
-                    break;
-                }
+                responses::reply(sock, "200 OK", "text/event-stream", &sse).await;
             }
         });
 
-        let ctx = AppContext::open_in_memory()
-            .expect("in-memory ctx")
-            .with_computer_driver(driver);
+        let ctx = support::context(dir.path(), addr, "loopback-test").with_computer_driver(driver);
         let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
 
         let mut cfg: GlobalConfig = serde_json::from_value(
@@ -540,14 +469,13 @@ fn harness_runner_request_capability_computer_refreshes_tools_and_enforces_hitl_
                 .expect("get config"),
         )
         .expect("parse config");
-        cfg.gateway_base_url = format!("http://{addr}/v1");
         cfg.max_self_heal_retries = 0;
         ctx.dispatch(Command::SaveConfig { config: cfg }, Arc::clone(&sink))
             .await
             .expect("save config");
 
         let conv = ctx
-            .create_conversation(Some("Runner Computer E2E".to_string()), Some("gpt-4.1".to_string()), None)
+            .create_conversation(Some("Runner Computer E2E".to_string()), Some(DEFAULT_MODEL_ID.to_string()), None)
             .expect("create conv");
 
         // Spawn real send_message run on RunEngine.
@@ -559,7 +487,7 @@ fn harness_runner_request_capability_computer_refreshes_tools_and_enforces_hitl_
                 conversation_id: conv_id,
                 content: "Click 1 in Calculator".to_string(),
                 parent_id: None,
-                model: Some("gpt-4.1".to_string()),
+                model: Some(DEFAULT_MODEL_ID.to_string()),
                 skill_id: None,
                 reasoning_effort: None,
                 direct_delegations: Vec::new(),

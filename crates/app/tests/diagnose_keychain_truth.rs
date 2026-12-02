@@ -67,11 +67,19 @@ fn diagnose_keychain_reports_last_real_op_without_extra_keychain_reads() {
             .expect("open sqlite with counting keyring");
         let store: Arc<dyn Store> = Arc::new(sqlite);
 
+        // The gateway probe must never reach the real NOEXP gateway: point the real HTTP client
+        // at a closed loopback port, and keep the SSH probe on an isolated configuration.
+        let closed_gateway = std::net::TcpListener::bind("127.0.0.1:0")
+            .and_then(|listener| listener.local_addr())
+            .expect("reserve a closed loopback port");
+        let ssh_config = dir.path().join("ssh_config");
+        std::fs::write(&ssh_config, "Host *\n  HostName 127.0.0.1\n  Port 1\n  BatchMode yes\n")
+            .expect("isolated SSH configuration");
         let ctx = AppContext::with_ports_and_dirs(
             store,
-            Arc::new(HttpModelClient::production().expect("HTTP transport")),
+            Arc::new(HttpModelClient::for_loopback(closed_gateway).expect("loopback HTTP transport")),
             Arc::new(EgoLiteDriver::new(EgoLiteConfig::test_isolated())),
-            Arc::new(SystemSshExecutor::default()),
+            Arc::new(SystemSshExecutor::new("ssh", 1, dir.path().join("ssh-sockets"), Some(ssh_config))),
             dir.path().join("palaces"),
             dir.path(),
         )
@@ -108,7 +116,6 @@ fn diagnose_keychain_reports_last_real_op_without_extra_keychain_reads() {
         let mut cfg = ctx.store.get_config().expect("get config before write");
         let reads_after_get_config = provider.get_calls.load(Ordering::SeqCst);
         assert_eq!(reads_after_get_config, 1, "first real get_config reads keychain once");
-        cfg.gateway_base_url = "http://127.0.0.1:9/v1".to_string();
         cfg.api_key = "sk-keychain-fail-probe".to_string();
         ctx.store.save_config(&cfg).expect("save config degrades cleanly");
 
