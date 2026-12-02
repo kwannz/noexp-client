@@ -357,6 +357,8 @@ impl KeyringSecretStore {
         }
     }
 
+    // integration-test-hook: crates/store/tests/secret_configuration.rs and crates/app/tests/diagnose_keychain_truth.rs
+    // swap the OS keychain for a provider they control, since tests may never touch the user's real keychain.
     pub fn with_provider(
         service: impl Into<String>,
         account: impl Into<String>,
