@@ -1177,3 +1177,8 @@ Node 脚本、测试与 bench 仍直接读环境变量，名字与登记表一�
 ### NC-CL-10：账户实现状态与验收记录归一
 
 问题：ACCT-01 当前表仍写“未开发”，与已接线的账户模块不符；发现接口历史可达记录也没有区分当前下线状态。更新现有 integration-progress、repair-plan、README 与 CHANGELOG，当前实现、完整门禁、真实验收及后续任务只在 [NC-CL-05～10](integration-progress.md#nc-cl-parallel) 汇总；历史手动 Key 基线继续保留，不充当 OAuth 成功证据。共享契约不复制。此项只改文档，不以源码字符串断言代替行为测试，也不预填尚未完成的检查结果。
+
+<a id="nc-cl-10-bindings"></a>
+### NC-CL-10-BINDINGS：账户返回类型进入统一绑定校验
+
+合入主线的命令结果生成器后，`SignInStarted.ts` 会由命令返回值导出，但全量类型校验遗漏了该类型；重新运行生成脚本仍不能消除差异。真实 `export_all_ts_bindings` 比较先失败，差异仅为这个文件。现把 `SignInStarted` 加入既有统一导出清单，保留完整生成结果比较，不手写绑定、不放宽校验。

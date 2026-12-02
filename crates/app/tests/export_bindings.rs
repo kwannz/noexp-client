@@ -209,6 +209,7 @@ fn export_all_to_dir(dir: &Path) {
     Command::export_all_to(dir).expect("export Command");
     kernel::AccountSummary::export_all_to(dir).expect("export AccountSummary");
     app::account::SignOutResult::export_all_to(dir).expect("export SignOutResult");
+    app::account::SignInStarted::export_all_to(dir).expect("export SignInStarted");
     AccountStatus::export_all_to(dir).expect("export AccountStatus");
     AccountPages::export_all_to(dir).expect("export AccountPages");
     GatewayPage::export_all_to(dir).expect("export GatewayPage");
