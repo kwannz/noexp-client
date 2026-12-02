@@ -29,7 +29,7 @@
 
 NC-CL-10 全量复跑暴露上一轮浏览器清理的不完整边界：`Browser.close` 的连接先关闭时，CDP 调用仍等 10 秒超时；`finally` 先等待浏览器的写法会在该错误后跳过 server/gateway/sshd 清理，测试进程因此一直存活。独立四文件并行也复现侧聊草稿用例无 Chrome 但仍遗留真实 server。补充进程采样同时发现另一条真实失败：5 秒关机期限到达时 Chrome 主进程与 utility 仍运行、部分 renderer 已为 zombie，不能简单把进程存在全部忽略或延长超时。
 
-修复统一 Chromium helper：所有 CDP 调用在连接关闭时立即拒绝并移除计时器和监听器；发出 `Browser.close` 后先释放测试持有的调试连接，再等待主进程及记录的所属进程退出。仅当关机请求已发出、错误明确为连接关闭且主进程正常退出、没有强停时接受完成；显式协议拒绝、异常退出与强停继续失败。强停计时器不会把已经退出的主进程误记为强停。保留 5 秒期限，没有用重试删除目录或扩大超时掩盖问题。
+修复统一 Chromium helper：所有 CDP 调用在连接关闭时立即拒绝并移除计时器和监听器；发出 `Browser.close` 后先释放测试持有的调试连接，再等待主进程及记录的所属进程退出。仅当关机请求已发出、错误明确为连接关闭且主进程正常退出、没有强停时接受完成；显式协议拒绝、异常退出与强停继续失败。该批当时认为强停计时器不会误记已退出主进程；这一判断已被 [NC-CL-10-BROWSER-03](#nc-cl-10-browser-03) 的真实 zombie 反例推翻并修正。保留 5 秒期限，没有用重试删除目录或扩大超时掩盖问题。
 
 新增测试公共 `cleanupResources`，逐项释放资源并汇总测试体与清理错误；所有 Chromium 调用方迁移，浏览器失败不再跳过真实后端、网关、本机 sshd 与目录释放。真实在途 `Runtime.evaluate` 回归先失败为 10 秒超时，修复后在关闭连接时拒绝；真实文件系统释放错误回归先留下 HTTP server，修复后仍报告原错误并完整释放。另以真实 `Browser.crash` 确认异常退出仍失败，并保留缓存立即删除及第二个浏览器不受影响的回归。四文件并行在调试连接释放前有 4 项强停失败，修复后 20/20 通过；随后扩展到 13 个文件的真实应用/服务/SSH/浏览器并行回归 71/71 通过、0 跳过并正常结束，另 dialog/motion-presence/LAN 组 12/12 通过。全量门禁由集成树继续执行。仅 macOS 本机 Chromium 实测，未宣称其他系统已验证。
 
@@ -719,7 +719,7 @@ FE-STATE-03 新增的 `src/features/ask/AskLoadError.tsx` 固定在窗口左下�
 
 <a id="flaky-side-02"></a>
 
-### FLAKY-SIDE-02（SIDE-01）：侧聊初始树晚到时丢失完成产物（2026-12-03 修复，统一验收待完成）
+### FLAKY-SIDE-02（SIDE-01）：侧聊初始树晚到时丢失完成产物（2026-12-03 修复，完整测试与双端真实预览验收通过）
 
 历史现场：FLAKY-SIDE-01 验证时，同一侧聊显式选中的 v2 应在后续产物到来后保持不变，15 次中一次在 15 秒内未满足预览断言；单独重跑和两次全量通过没有解释它。2026-12-03 `9da660ca` 完整 bench 的 S1 再次失败于同一断言，Node 398/401（一个叶子断言及两层父测试失败），Rust 未执行。原断言同时检查选中 v2 和版本列表已含 v3，旧日志不能区分哪个条件未满足；不能据此断言一定是选中版本被改写。
 
@@ -729,7 +729,7 @@ FE-STATE-03 新增的 `src/features/ask/AskLoadError.tsx` 固定在窗口左下�
 
 真实回归扩展原 `tests/side-chat-real.test.mjs`：CDP 只延迟真实 HTTP 树响应，并先验证新 assistant 确实为空；本地 Responses 协议对端在输出首块后等信号。侧聊 delta / done 之后分别发起主聊纯文本请求，等真实 DOM 显示对应回复，以同一有序 SSE 连接证明此前侧聊事件已执行。再分别把旧树响应安排在 done 前、后释放；第二轮重试同一侧聊回复，两个窗口都保留 v2 选中、v1/v2/v3 完整列表、真实隔离 iframe 正文的原断言。没有替换产品 fetch、事件处理器、store 或模型调用入口，也没有放宽 15 秒超时。
 
-验证：未改产品的最终 DOM 门闩测试，两窗口各自稳定失败于原预览断言（`/tmp/nc-side-preview-dom-gated-red.log`，18/23，5 个失败含父层级）；修复后原 SIDE 文件与真实流式协调器测试合计 27/27、0 skip（`/tmp/nc-side-preview-green.log`），Chromium 正常清理。`pnpm check` 21 项零错误零警告、`pnpm build` 通过（对应 `/tmp/nc-side-preview-{check,build}.log`）。本批产品修改需要重建桌面/Web；完整 `pnpm test`、bench 和两端真实模型验收由集成主线程在最终快照执行，此处尚未计为通过。
+定向验证阶段：未改产品的最终 DOM 门闩测试，两窗口各自稳定失败于原预览断言（`/tmp/nc-side-preview-dom-gated-red.log`，18/23，5 个失败含父层级）；修复后原 SIDE 文件与真实流式协调器测试合计 27/27、0 skip（`/tmp/nc-side-preview-green.log`），Chromium 正常清理。`pnpm check` 21 项零错误零警告、`pnpm build` 通过（对应 `/tmp/nc-side-preview-{check,build}.log`）。后续已在 `19263d93` 重建桌面/Web，完整 `pnpm test` 通过（Node 403/403，Rust 857 次通过、5 忽略），原生队列与 Web 双页的真实模型预览验收通过；完整 strict 基准必过 54/0/1，唯一必过未测仍是 M14b。[最终集成证据](integration-progress.md#nc-cl-parallel)。
 
 保留失败证据：较早的门闩开发轮次错用了 SSE 字段 `text`（真实字段是 `delta`），该测试错误不计产品红灯；同一轮退出还观察到 Chrome 主进程与 7 个执行子进程处于 S 状态并被 5 秒 watchdog 真正强杀（`/tmp/nc-side-preview-gated-red.log`）。当时试验使用 `Network.streamResourceContent`，没有线程/ACK 证据证明它是原因；最终回归改用真实主聊 DOM 屏障，删除该观察机制。后续正常清理不解释这次强杀，也不把 NC-CL-10-BROWSER-03 的历史 AUTH 原因改写为已确认。
 
@@ -1306,6 +1306,7 @@ node bench/scenarios/r2-parallel.mjs
 2026-12-03 L1 与 M14b 集成、四笔真实 App Key 消费及余额自动刷新证据已统一写入 [NC-CL-05～10 当前验收](integration-progress.md#nc-cl-parallel)。L1 在完整基准中过线；M14b 仍因隔离实例首次引导缺失而未测。该记录不关闭上方 Chromium 间歇性问题。
 
 
+<a id="ego-ready-01"></a>
 ### EGO-READY-01：区分浏览器能力、连接健康与首次引导
 
 来源：用户要求同时评估 Ego Lite 在客户端中的使用与替代 Chrome 验收。`BrowserDriver::is_available` 被每轮模型工具能力计算调用，旧实现跑 `--version` 并永久信任版本缓存；CLI 删除后仍可用，只有版本应答的程序也能通过自检。真实独立 Ego `0.6.4.28` 在未完成引导时返回 exit 0 和 stdout `Please complete the onboarding process first.`，旧双流选择丢弃无 sentinel 的 stdout，界面只见通用协议错误。
@@ -1327,21 +1328,23 @@ EGO-READY-01 渲染闭环补充：交付前沿真实调用路径发现自检条�
 
 来源：`dd79ae11` 全量 Node 393/394，AUTH-OPEN-01 行为断言通过但清理误报或实际发生强停。原日志没有进程状态与最终退出结果，因此无法确认那一次的唯一原因。`2912ee95` 上四文件真实浏览器并发 41/41，随后 120 次 AUTH 定向运行有 119 次成功、1 次独立的启动端口文件读取竞态，均未复现原退出现场；不把正常样本当作排除问题的证据。
 
-确定性真实反例一：让真实 Chrome 收到 `Browser.close`，在其页面调试连接关闭后阻塞测试 Node 线程 5.2 秒。Chrome 已正常退出，`ps` 显示主 PID 为 `Z`；5 秒回调却因 Node 尚未派发 exit 事件而发送 SIGKILL，系统对 zombie 的 kill 返回成功，原 helper 因此报告 forced；紧接着派发的 exit/close 仍为 `code=0, signal=null`。这反证了 [NC-CL-10-BROWSER-02](#nc-cl-10-browser-02) 中“不会把已经退出的主进程误记为强停”的旧断言。红灯 `/tmp/nc-chromium-zombie-red.log` 与现场 `/tmp/nc-chromium-pending-block-repro.log`。
+确定性真实反例一：让真实 Chrome 收到 `Browser.close`，在其页面调试连接关闭后阻塞测试 Node 线程 5.2 秒。Chrome 已正常退出，`ps` 显示主 PID 为 `Z`；5 秒回调却因 Node 尚未派发 exit 事件而发送 SIGKILL，系统对 zombie 的 kill 返回成功，原 helper 因此报告 forced；紧接着派发的 exit/close 仍为 `code=0, signal=null`。这反证了 [NC-CL-10-BROWSER-02](#nc-cl-10-browser-02) 中“不会把已经退出的主进程误记为强停”的旧断言。红灯 `/Users/leon/Documents/Codex/2026-12-03/nc-chromium-ego-acceptance/evidence/browser-shutdown/nc-chromium-zombie-red.log` 与现场 `/Users/leon/Documents/Codex/2026-12-03/nc-chromium-ego-acceptance/evidence/browser-shutdown/nc-chromium-pending-block-repro.log`。
 
-确定性真实反例二：在 stop 前 SIGSTOP 本次 Chrome 主进程及其 utility。原 helper 先等待 `SystemInfo.getProcessInfo`，该请求无法回复，owned 列表仍空，5 秒只强杀主进程，漏掉仍存活的 utility。红灯 `/tmp/nc-chromium-stalled-cdp-red.log`，测试最终恢复了该测试拥有的暂停进程。
+确定性真实反例二：在 stop 前 SIGSTOP 本次 Chrome 主进程及其 utility。原 helper 先等待 `SystemInfo.getProcessInfo`，该请求无法回复，owned 列表仍空，5 秒只强杀主进程，漏掉仍存活的 utility。红灯 `/Users/leon/Documents/Codex/2026-12-03/nc-chromium-ego-acceptance/evidence/browser-shutdown/nc-chromium-stalled-cdp-red.log`，测试最终恢复了该测试拥有的暂停进程。
 
 修复复用 `bench/lib/processes.mjs` 唯一进程读取入口，POSIX 在 stop 开始后直接读取本实例 Chrome 执行子进程及启动身份，不依赖 CDP 回复；watchdog 与退出后的等待共用同一运行态判据，`Z`/已消失不当活进程，存活的暂停进程仍须被终止。子进程以 PID 与 `lstart` 比较身份，不能用可能因重托管而变化的父 PID 排除孤儿。`lstart` 为秒级且 ps→signal 并非原子进程句柄，只降低旧 PID 复用风险，不宣称消除所有竞态。进程表失败报告清理错误，不当成退出；watchdog 错误路径仍收集强停失败。5 秒 timer 仍在查询前创建，未延时、重试或忽略真正强杀。强停错误现含受控 PID、类别、状态和最终 code/signal，不打印命令路径。Windows 保留原 CDP/OS liveness 分支，本轮未实测 Windows/Linux。
 
-候选实现曾错误地把所有物理后代作为 profile 资源：四文件 40/41、侧聊独立复验均在 main 正常退出后强停了两项仍运行的 GoogleUpdater `--wake-all`/`--wake`。该安装级更新器不是本次临时 profile 的资源。最终所有权限定为 main 与其带 `--type` 的 Chrome 执行子进程，不向安装级 updater 发信号；并按 [Chromium 官方开关](https://chromium.googlesource.com/chromium/src/+/refs/heads/main/chrome/common/chrome_switches.h)及[官方浏览器测试](https://chromium.googlesource.com/chromium/src/+/4a136627abe8f89cf403b13cf55689f01bc05826/chrome/test/base/in_process_browser_test.cc)加入本次启动参数 `--disable-updater-scheduler`，避免本测试唤起 updater，不修改系统更新配置。失败日志 `/tmp/nc-chromium-03-focused-green.log`、`/tmp/nc-chromium-extra-children-diagnostic.log` 保留。
+候选实现曾错误地把所有物理后代作为 profile 资源：四文件 40/41、侧聊独立复验均在 main 正常退出后强停了两项仍运行的 GoogleUpdater `--wake-all`/`--wake`。该安装级更新器不是本次临时 profile 的资源。最终所有权限定为 main 与其带 `--type` 的 Chrome 执行子进程，不向安装级 updater 发信号；并按 [Chromium 官方开关](https://chromium.googlesource.com/chromium/src/+/refs/heads/main/chrome/common/chrome_switches.h)及[官方浏览器测试](https://chromium.googlesource.com/chromium/src/+/4a136627abe8f89cf403b13cf55689f01bc05826/chrome/test/base/in_process_browser_test.cc)加入本次启动参数 `--disable-updater-scheduler`，避免本测试唤起 updater，不修改系统更新配置。失败日志 `/Users/leon/Documents/Codex/2026-12-03/nc-chromium-ego-acceptance/evidence/browser-shutdown/nc-chromium-03-focused-green.log`、`/Users/leon/Documents/Codex/2026-12-03/nc-chromium-ego-acceptance/evidence/browser-shutdown/nc-chromium-extra-children-diagnostic.log` 保留。
 
-真实 Chrome 与进程读取回归 8/8：通知延迟后正常退出、请求前/后分别暂停真实 main+utility 且原 5 秒强杀继续失败、未完成 CDP 立即断线、共享清理及缓存删除、第二浏览器不受影响、真实崩溃仍失败、进程表读取错误仍失败。日志 `/tmp/nc-chromium-whole-tree-green.log`。收紧所有权与加入 updater 启动开关后，四文件浏览器清理均正常，但 SIDE-01 的既有“Side two 预览历史”子断言超时，计 38/41（三层失败属于同一断言），保留 `/tmp/nc-chromium-03-owned-green.log`；随后关闭/进程读取与完整侧聊二并发复验 29/29，含该预览断言，日志 `/tmp/nc-chromium-03-final-targeted.log`。未改侧聊产品代码或断言。`pnpm check` 21 项零错误、零警告，独立只读复审未发现阻断。所有浏览器使用临时 profile，没有操作用户浏览器或读取用户凭据。最终完整门禁由集成树执行；原 AUTH 失败的现场因果仍未证明。
+真实 Chrome 与进程读取回归 8/8：通知延迟后正常退出、请求前/后分别暂停真实 main+utility 且原 5 秒强杀继续失败、未完成 CDP 立即断线、共享清理及缓存删除、第二浏览器不受影响、真实崩溃仍失败、进程表读取错误仍失败。日志 `/Users/leon/Documents/Codex/2026-12-03/nc-chromium-ego-acceptance/evidence/browser-shutdown/nc-chromium-whole-tree-green.log`。收紧所有权与加入 updater 启动开关后，四文件浏览器清理均正常，但 SIDE-01 的既有“Side two 预览历史”子断言超时，计 38/41（三层失败属于同一断言），保留 `/Users/leon/Documents/Codex/2026-12-03/nc-chromium-ego-acceptance/evidence/browser-shutdown/nc-chromium-03-owned-green.log`；随后关闭/进程读取与完整侧聊二并发复验 29/29，含该预览断言，日志 `/Users/leon/Documents/Codex/2026-12-03/nc-chromium-ego-acceptance/evidence/browser-shutdown/nc-chromium-03-final-targeted.log`。未改侧聊产品代码或断言。`pnpm check` 21 项零错误、零警告，独立只读复审未发现阻断。所有浏览器使用临时 profile，没有操作用户浏览器或读取用户凭据。最终完整门禁由集成树执行；原 AUTH 失败的现场因果仍未证明。
 
 <a id="nc-cl-10-browser-04"></a>
 ### NC-CL-10-BROWSER-04（GATE-01）：等端口文件写完整再连接真实 Chromium
 
-来源：03 定向四并发的第 20 个真实 AUTH-open 样本在浏览器启动阶段失败，`DevToolsActivePort` 已存在但 `new WebSocket` 得到 Invalid URL，尚未建立任何调试连接；主进程随后正常退出。这是独立启动竞态，不是关闭超时。日志 `/tmp/nc-chromium-timeout-auth/round-05-worker-3.log`。
+来源：03 定向四并发的第 20 个真实 AUTH-open 样本在浏览器启动阶段失败，`DevToolsActivePort` 已存在但 `new WebSocket` 得到 Invalid URL，尚未建立任何调试连接；主进程随后正常退出。这是独立启动竞态，不是关闭超时。日志 `/Users/leon/Documents/Codex/2026-12-03/nc-chromium-ego-acceptance/evidence/browser-shutdown/nc-chromium-auth-startup-red.log`。
 
 原 helper 只等待文件存在，再一次性读取。新实现保留原 10 秒启动总期限，等到端口为 1–65535 的整数、第二行为带完整 UUID 的 browser 调试路径后才连接（路径格式见 [Chromium 实现](https://chromium.googlesource.com/chromium/src/+/refs/heads/main/content/browser/devtools/devtools_http_handler.cc)）；文件尚未出现、为空或尚未写完整继续在原期限内等待。只对 ENOENT 继续等待，真实读取错误立即抛出；spawn 错误、正常/信号退出均及时终止，过期明确报告未发布有效 endpoint，不打印文件内容。没有重试浏览器启动或修改 5 秒清理期限。
 
-真实回归在临时 profile 分别预留空文件和端口完整但 UUID 截断的内容，随后由真正 Chrome 自己写入可连接的 endpoint。空文件在旧实现先报 Invalid URL；截断路径也证实仅校验前缀仍会提前连接失败。修复后两种情况都通过真实 CDP 求值并正常关闭。红灯 `/tmp/nc-chromium-endpoint-red.log`、`/tmp/nc-chromium-endpoint-truncated-red.log`；最终绿灯 `/tmp/nc-chromium-endpoint-final.log`，2/2。未替换 Chrome、WebSocket 或文件系统，也未操作用户 profile。后续综合门禁由集成树记录。
+真实回归在临时 profile 分别预留空文件和端口完整但 UUID 截断的内容，随后由真正 Chrome 自己写入可连接的 endpoint。空文件在旧实现先报 Invalid URL；截断路径也证实仅校验前缀仍会提前连接失败。修复后两种情况都通过真实 CDP 求值并正常关闭。红灯 `/Users/leon/Documents/Codex/2026-12-03/nc-chromium-ego-acceptance/evidence/browser-shutdown/nc-chromium-endpoint-red.log`、`/Users/leon/Documents/Codex/2026-12-03/nc-chromium-ego-acceptance/evidence/browser-shutdown/nc-chromium-endpoint-truncated-red.log`；最终绿灯 `/Users/leon/Documents/Codex/2026-12-03/nc-chromium-ego-acceptance/evidence/browser-shutdown/nc-chromium-endpoint-final.log`，2/2。未替换 Chrome、WebSocket 或文件系统，也未操作用户 profile。后续综合门禁由集成树记录。
+
+2026-12-03 集成补充（NC-CL-10）：上述 Chromium/Ego 修复及 FLAKY-SIDE-02 已在 `19263d93` 收口，完整 check 与 pnpm test 通过，非 quick strict 必过 54/0/1（仅 M14b 未测）；双端真实预览、七笔分构建计费、延迟与工具边界统一见 [当前验收](integration-progress.md#nc-cl-parallel)。这不将真实 Ego、Windows/Linux 或历史单次强杀的唯一因果记为已验证。
