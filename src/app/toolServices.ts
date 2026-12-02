@@ -32,7 +32,7 @@ export interface ToolServices {
   selectedPresetId: string | null;
   applySkill: (skill: Skill) => void;
   toggleMute: (messageId: string, muted: boolean) => void;
-  compactHistory: () => Promise<boolean>;
+  compactHistory: (instructions: string | null) => Promise<boolean>;
   listCompactionSegments: (conversationId: string) => Promise<CompactionSegment[]>;
   restoreCompactedSegment: (segmentId: string) => Promise<boolean>;
   workflowChanged: () => void;

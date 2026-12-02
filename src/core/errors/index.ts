@@ -643,8 +643,8 @@ export function resolveErrorDisplay(
   }
   if (code === "CTX-025") {
     return {
-      summary: t("error.compactionBusy.summary"),
-      nextStep: t("error.compactionBusy.next"),
+      summary: t("error.compactionNotStopped.summary"),
+      nextStep: t("error.compactionNotStopped.next"),
     };
   }
   if (code === "CTX-029") {

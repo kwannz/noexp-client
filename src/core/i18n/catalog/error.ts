@@ -216,15 +216,15 @@ export const errorCatalog = {
     zhCN: "正在压缩对话并重试一次。原文保留，可以恢复。",
     zhTW: "正在壓縮對話並重試一次。原文保留，可以恢復。",
   },
-  "error.compactionBusy.summary": {
-    en: "This conversation cannot be compacted right now.",
-    zhCN: "这段对话现在不能压缩。",
-    zhTW: "這段對話現在不能壓縮。",
+  "error.compactionNotStopped.summary": {
+    en: "This conversation was not compacted.",
+    zhCN: "这段对话没有压缩。",
+    zhTW: "這段對話沒有壓縮。",
   },
-  "error.compactionBusy.next": {
-    en: "A reply or another compaction is running. Wait for it to finish, or stop it, then try again.",
-    zhCN: "有回复或另一次压缩正在进行。等它结束或先停止它，再试一次。",
-    zhTW: "有回覆或另一次壓縮正在進行。等它結束或先停止它，再試一次。",
+  "error.compactionNotStopped.next": {
+    en: "Compacting first stops the running reply or compaction, and it did not stop in time. Stop it yourself, then compact again.",
+    zhCN: "压缩前会先停止正在进行的回复或压缩，但它没有及时停下。请手动停止它，再压缩一次。",
+    zhTW: "壓縮前會先停止正在進行的回覆或壓縮，但它沒有及時停下。請手動停止它，再壓縮一次。",
   },
   "error.replyWhileCompacting.summary": {
     en: "The reply was not started because this conversation is being compacted.",

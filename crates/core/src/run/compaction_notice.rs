@@ -20,8 +20,7 @@ use crate::context::{CompactionReport, NOTHING_TO_COMPACT_CODE};
 
 /// A compaction running outside a request: `notify` wakes waiters when it ends, `cancel` stops it.
 pub(crate) struct InFlightCompaction {
-    /// Tests wait on it for a background compaction to finish.
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// Wakes `wait_for_compaction_end` (and tests waiting for a background compaction).
     pub(crate) notify: Arc<Notify>,
     cancel: watch::Sender<bool>,
     /// Compacting by hand: no reply of the conversation may start meanwhile.
@@ -85,20 +84,28 @@ pub(crate) fn claim_compaction(
     ))
 }
 
-/// Refuses a reply of `conversation_id` with `CTX-029` while it is compacted by hand (pi queues
-/// input while `isCompacting`; `compact()` aborts the run first), so the reply's own compaction
-/// cannot summarise the same history at the same time. Checked before a reply writes its
-/// messages, and again once its run is registered as active: the compaction by hand claims its
-/// slot before it looks for an active run, so of a reply and a compaction starting together at
-/// least one sees the other.
+/// Whether `conversation_id` is being compacted by hand.
+pub(crate) fn is_compacting_by_hand(
+    registry: &CompactionInFlightRegistry,
+    conversation_id: &str,
+) -> bool {
+    lock(registry)
+        .get(conversation_id)
+        .is_some_and(|in_flight| in_flight.by_hand)
+}
+
+/// Refuses a reply of `conversation_id` with `CTX-029` while it is compacted by hand, so the
+/// reply's own compaction cannot summarise the same history at the same time. The Composer
+/// and the message queue never get here: input during a compaction by hand waits in the queue
+/// and is sent when it ends (pi `queueCompactionMessage` / `flushCompactionQueue`). Checked
+/// before a reply writes its messages, and again once its run is registered as active: the
+/// compaction by hand claims its slot before it stops the active replies, so of a reply and a
+/// compaction starting together the reply sees the claim or is stopped.
 pub(crate) fn refuse_reply_while_compacting_by_hand(
     registry: &CompactionInFlightRegistry,
     conversation_id: &str,
 ) -> Result<(), AppError> {
-    if !lock(registry)
-        .get(conversation_id)
-        .is_some_and(|in_flight| in_flight.by_hand)
-    {
+    if !is_compacting_by_hand(registry, conversation_id) {
         return Ok(());
     }
     tracing::info!(code = "CTX-029", conversation_id = %conversation_id, "Reply refused while compacting by hand");
@@ -107,6 +114,31 @@ pub(crate) fn refuse_reply_while_compacting_by_hand(
         kernel::ErrorClass::UserFixable,
         "This conversation is being compacted. Wait for the compaction to finish, or stop it, then send again.",
     ))
+}
+
+/// Resolves once the compaction holding the conversation's slot now has ended (at once when
+/// none does).
+pub(crate) async fn wait_for_compaction_end(
+    registry: &CompactionInFlightRegistry,
+    conversation_id: &str,
+) {
+    let Some(notify) = lock(registry)
+        .get(conversation_id)
+        .map(|in_flight| Arc::clone(&in_flight.notify))
+    else {
+        return;
+    };
+    let notified = notify.notified();
+    tokio::pin!(notified);
+    notified.as_mut().enable();
+    // The slot is freed before its waiters are woken: still held by the same compaction after
+    // `enable` means its wake-up is still to come.
+    let still_held = lock(registry)
+        .get(conversation_id)
+        .is_some_and(|in_flight| Arc::ptr_eq(&in_flight.notify, &notify));
+    if still_held {
+        notified.await;
+    }
 }
 
 /// Signals the conversation's in-flight compaction to stop (pi `abortCompaction`); `false` when

@@ -1,10 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { build } from "vite";
 import { bundleHarness } from "./helpers/ssr.mjs";
+import { chromiumExecutable, clickButton, startTestChromium, until } from "./helpers/chromium.mjs";
 
 const outDir = path.resolve(".test-cache-compact-command");
 
@@ -14,7 +18,7 @@ test.after(async () => {
 
 async function load() {
   return bundleHarness(outDir, "compact-command", [
-    'export { parseCompactCommand, useCompactionStore, isCancellableCompaction, manualCompactionErrorToast, automaticCompactionEndEffects, isCompactingByHand } from "@/core/compaction";',
+    'export { parseCompactCommand, compactInstructions, queuesForCompaction, useCompactionStore, isCancellableCompaction, manualCompactionErrorToast, automaticCompactionEndEffects, isCompactingByHand } from "@/core/compaction";',
     'export { CompactionIndicator } from "@/features/context/CompactionIndicator";',
     'export { I18nProvider } from "@/core/i18n";',
     'export { describeAppError } from "@/core/errors";',
@@ -185,16 +189,120 @@ test("[CTX-UX-01] each compaction outcome maps to its notice and tree resync", a
   assert.deepEqual(automaticCompactionEndEffects(endOf(threshold, "nothing_to_compact"), false), none);
 });
 
-test("[CTX-UX-01] a busy conversation and an empty one get their own explanation", async () => {
+test("[CTX-UX-01] a compaction whose reply would not stop and an empty one get their own explanation", async () => {
   const { describeAppError, en } = await load();
   const t = (key) => en[key] ?? key;
   for (const [code, key] of [
-    ["CTX-025", "compactionBusy"],
+    ["CTX-025", "compactionNotStopped"],
     ["CTX-026", "nothingToCompact"],
     ["CTX-029", "replyWhileCompacting"],
   ]) {
     const view = describeAppError({ code, class: "user_fixable", message: `[${code}] words`, detail: "words", causes: [] }, t);
     assert.equal(view.summary, en[`error.${key}.summary`], code);
     assert.equal(view.nextStep, en[`error.${key}.next`], code);
+  }
+});
+
+test("[CTX-UX-01] the compact button's instructions and /compact's are read the same way (pi)", async () => {
+  const { compactInstructions, parseCompactCommand } = await load();
+  assert.equal(compactInstructions("  keep the schema decisions \n"), "keep the schema decisions");
+  assert.equal(compactInstructions("   "), null);
+  assert.equal(compactInstructions(""), null);
+  assert.deepEqual(parseCompactCommand("/compact  keep the schema decisions \n"), {
+    instructions: compactInstructions("  keep the schema decisions \n"),
+  });
+});
+
+test("[CTX-UX-01] a send while compacting by hand waits in the queue, as pi queues input during compaction", async () => {
+  const { queuesForCompaction, useCompactionStore, isCompactingByHand } = await load();
+  useCompactionStore.getState().start({ conversationId: "q1", runId: null, reason: "manual", willRetry: false });
+  assert.equal(queuesForCompaction(isCompactingByHand(useCompactionStore.getState(), "q1")), true);
+  // An automatic compaction does not hold a send back.
+  useCompactionStore.getState().start({ conversationId: "q2", runId: "run-9", reason: "threshold", willRetry: false });
+  assert.equal(queuesForCompaction(isCompactingByHand(useCompactionStore.getState(), "q2")), false);
+  // The backend refused the send because a compaction by hand had just begun.
+  assert.equal(queuesForCompaction(false, "CTX-029"), true);
+  assert.equal(queuesForCompaction(false, "NET-018"), false);
+  assert.equal(queuesForCompaction(false, null), false);
+});
+
+async function bundleDrawerHarness(dir) {
+  // The entry lives inside the repo so react resolves from its node_modules.
+  await mkdir(outDir, { recursive: true });
+  const entry = path.join(outDir, "drawer-entry.tsx");
+  await writeFile(entry, `
+import React from "react";
+import { createRoot } from "react-dom/client";
+import { I18nProvider } from "@/core/i18n";
+import { TokenBudgetDrawer } from "@/features/context/TokenBudgetDrawer";
+import type { MessageNode } from "@/core/bindings";
+const w = window as unknown as { compactions: (string | null)[] };
+w.compactions = [];
+const path: MessageNode[] = [{
+  id: "m1", conversationId: "c1", parentId: null, childrenIds: [], activeChildId: null, role: "user", model: null,
+  content: "Design the schema", reasoning: null, mutedFromContext: false, tokenCount: 4, attachments: [],
+  tokenUsage: null, createdAt: "2026-12-03T00:00:00Z",
+}];
+createRoot(document.getElementById("root")!).render(
+  <I18nProvider initialLocale="en">
+    <TokenBudgetDrawer open onClose={() => {}} conversationId="c1" budget={null}
+      activePath={path} onToggleMute={() => {}}
+      onCompactHistory={async (instructions) => { w.compactions.push(instructions); return true; }} />
+  </I18nProvider>,
+);
+`);
+  await build({
+    configFile: false,
+    logLevel: "silent",
+    resolve: { alias: { "@": path.resolve("src") } },
+    define: { "process.env.NODE_ENV": JSON.stringify("production") },
+    build: {
+      outDir: dir,
+      emptyOutDir: false,
+      minify: false,
+      lib: { entry, formats: ["iife"], name: "DrawerHarness", fileName: () => "drawer.js" },
+    },
+  });
+  const html = path.join(dir, "drawer.html");
+  await writeFile(html, `<!doctype html><body><div id="root"></div><script src="drawer.js"></script></body>`);
+  return pathToFileURL(html).href;
+}
+
+test("[CTX-UX-01] the compact button takes instructions too, through the same command as /compact", { timeout: 90_000 }, async (t) => {
+  const chromium = chromiumExecutable();
+  if (!chromium) return t.skip("Requires Chromium; set NOEXP_TEST_CHROMIUM_BIN");
+  const dir = await mkdtemp(path.join(tmpdir(), "noexp-compact-drawer-"));
+  let browser;
+  try {
+    const url = await bundleDrawerHarness(dir);
+    browser = await startTestChromium(chromium, path.join(dir, "chromium"));
+    const page = await browser.open(url);
+    const pageErrors = [];
+    page.on("Runtime.exceptionThrown", ({ exceptionDetails }) => {
+      pageErrors.push(exceptionDetails.exception?.description ?? exceptionDetails.text);
+    });
+    await page.call("Runtime.enable");
+    const field = `document.querySelector('input[aria-label="What the summary should focus on (optional)"]')`;
+    await until(() => page.evaluate(`!!${field}`), "the drawer shows an instructions field beside the compact button");
+    assert.deepEqual(pageErrors, []);
+    await page.evaluate(`${field}.focus()`);
+    await page.call("Input.insertText", { text: "  keep the foreign key decisions " });
+    await clickButton(page, "body", "Compact History");
+    await until(() => page.evaluate("window.compactions.length === 1"), "the button compacts");
+    assert.deepEqual(await page.evaluate("window.compactions"), ["keep the foreign key decisions"]);
+    await until(() => page.evaluate(`${field}.value === ""`), "the field clears once the compaction was handled");
+
+    // Without instructions the button compacts as /compact alone does; Enter in the field also compacts.
+    await clickButton(page, "body", "Compact History");
+    await until(() => page.evaluate("window.compactions.length === 2"), "the button compacts again");
+    await page.evaluate(`${field}.focus()`);
+    await page.call("Input.insertText", { text: "tests only" });
+    await page.call("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+    await page.call("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+    await until(() => page.evaluate("window.compactions.length === 3"), "Enter in the field compacts");
+    assert.deepEqual(await page.evaluate("window.compactions"), ["keep the foreign key decisions", null, "tests only"]);
+  } finally {
+    await browser?.stop();
+    await rm(dir, { recursive: true, force: true });
   }
 });

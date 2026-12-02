@@ -9,14 +9,21 @@ import { create } from "zustand";
 import type { CompactionEndPayload, CompactionStartPayload } from "@/core/bindings";
 import type { TranslationKey } from "@/core/i18n";
 
-/** `/compact` alone, or `/compact <instructions>` (pi: `text.slice(9).trim()`); `null` for any other text. */
+/**
+ * Instructions for a compaction by hand, from `/compact <instructions>` or the compact button's
+ * field: trimmed (pi `text.slice(9).trim()`), `null` when nothing is left.
+ */
+export function compactInstructions(text: string): string | null {
+  return text.trim() || null;
+}
+
+/** `/compact` alone, or `/compact <instructions>`; `null` for any other text. */
 export function parseCompactCommand(text: string): { instructions: string | null } | null {
   const trimmed = text.trim();
   if (trimmed === "/compact") return { instructions: null };
   const match = /^\/compact\s+([\s\S]*)$/.exec(trimmed);
   if (!match) return null;
-  const instructions = match[1].trim();
-  return { instructions: instructions || null };
+  return { instructions: compactInstructions(match[1]) };
 }
 
 interface CompactionStore {
@@ -63,12 +70,24 @@ export function selectCompactions(conversationId: string | null) {
     (conversationId ? state.inFlight[conversationId] : undefined) ?? NONE;
 }
 
-/** Whether `conversationId` is being compacted by hand; the backend refuses a reply meanwhile (CTX-029). */
+/** Whether `conversationId` is being compacted by hand; the backend starts no reply meanwhile (CTX-029). */
 export function isCompactingByHand(
   state: Pick<CompactionStore, "inFlight">,
   conversationId: string,
 ): boolean {
   return (state.inFlight[conversationId] ?? NONE).some((start) => start.reason === "manual");
+}
+
+/** The backend refused a reply because a compaction by hand had begun. */
+const REPLY_WHILE_COMPACTING_CODE = "CTX-029";
+
+/**
+ * Whether a Composer send waits in the message queue until the compaction by hand ends (pi
+ * `queueCompactionMessage`, sent by `flushCompactionQueue`): while one runs, or when the
+ * backend refused the send (`refusedCode`) because one had just begun.
+ */
+export function queuesForCompaction(compactingByHand: boolean, refusedCode: string | null = null): boolean {
+  return compactingByHand || refusedCode === REPLY_WHILE_COMPACTING_CODE;
 }
 
 /**

@@ -161,14 +161,14 @@ export const toastCatalog = {
     zhCN: "暂时没有可压缩的内容：压缩总会保留最新一条消息。",
     zhTW: "暫時沒有可壓縮的內容：壓縮總會保留最新一則訊息。",
   },
-  "toast.compactionWaitForReply": {
-    en: "Wait for the reply to finish, or stop it, before compacting.",
-    zhCN: "请等回复结束或先停止回复，再压缩。",
-    zhTW: "請等回覆結束或先停止回覆，再壓縮。",
+  "toast.compactionQueued": {
+    en: "Queued. It will be sent when the compaction finishes.",
+    zhCN: "已排队，压缩结束后发送。",
+    zhTW: "已排隊，壓縮結束後傳送。",
   },
   "toast.compactionWaitBeforeSend": {
-    en: "The conversation is being compacted. Wait for it to finish, or stop it, before sending.",
-    zhCN: "正在压缩对话。请等压缩结束或先停止压缩，再发送。",
-    zhTW: "正在壓縮對話。請等壓縮結束或先停止壓縮，再傳送。",
+    en: "The conversation is being compacted, and group conversations cannot queue messages. Wait for it to finish, or stop it, before sending.",
+    zhCN: "正在压缩对话，而群聊不能排队消息。请等压缩结束或先停止压缩，再发送。",
+    zhTW: "正在壓縮對話，而群聊不能排隊訊息。請等壓縮結束或先停止壓縮，再傳送。",
   },
 } satisfies Catalog;

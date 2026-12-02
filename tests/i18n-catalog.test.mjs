@@ -48,6 +48,11 @@ test.after(async () => {
 // Its follow-up added budget.compactionRunning.overflowAfterRun and toast.compactionOverflowDone*
 // (an overflow after the run promises no resend and is not called "near its limit") and
 // error.replyWhileCompacting* (CTX-029, a reply refused while compacting by hand).
+// Its second follow-up (compacting by hand stops the reply first and queues input, as in pi)
+// deleted toast.compactionWaitForReply, replaced error.compactionBusy* with
+// error.compactionNotStopped* (CTX-025 now means what it stopped did not stop in time), reworded
+// toast.compactionWaitBeforeSend for group conversations, and added toast.compactionQueued and
+// budget.compactInstructions for the compact button's instructions field.
 test("[HOTSPOT-I18N-01] the split catalog keeps every key and every text the translator produced before the split", async () => {
   const snapshot = JSON.parse(
     await readFile(path.resolve("tests/data/i18n-catalog-snapshot.json"), "utf8"),

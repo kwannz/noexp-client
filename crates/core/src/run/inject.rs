@@ -118,6 +118,15 @@ impl InjectRegistry {
         }
     }
 
+    /// Every root run of `conversation_id` in progress, oldest first.
+    pub(crate) fn active_runs_for_conversation(&self, conversation_id: &str) -> Vec<String> {
+        self.lock()
+            .iter()
+            .filter(|run| run.conversation_id == conversation_id)
+            .map(|run| run.run_id.clone())
+            .collect()
+    }
+
     pub fn active_run_for_conversation(&self, conversation_id: &str) -> Option<String> {
         self.lock()
             .iter()

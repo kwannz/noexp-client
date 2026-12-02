@@ -81,6 +81,11 @@ export const budgetCatalog = {
     zhCN: "将较早的对话总结为摘要以释放上下文空间",
     zhTW: "將較早的對話總結為摘要以釋放上下文空間",
   },
+  "budget.compactInstructions": {
+    en: "What the summary should focus on (optional)",
+    zhCN: "摘要要侧重什么（可选）",
+    zhTW: "摘要要側重什麼（可選）",
+  },
   "budget.compactHistory": {
     en: "Compact History",
     zhCN: "压缩历史",

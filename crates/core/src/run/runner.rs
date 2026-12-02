@@ -28,6 +28,7 @@ use crate::run::finalize::{CatchUnwindFuture, PartialOutputBuffer};
 use crate::run::inject::InjectRegistry;
 use crate::run::limits::{DEFAULT_RETRY_BASE_BACKOFF, DEFAULT_RUN_MAX_DURATION};
 use crate::run::memory_recall::{clear_untrusted_snippets, UntrustedCorpusRegistry};
+use crate::run::settling_runs::SettlingRootRuns;
 use crate::run::sub_run_resources::RunResourceRegistry;
 use crate::run::usage_tracker::ConversationUsageTracker;
 use crate::run::workspace_hooks::RunLedgerRegistry;
@@ -125,6 +126,7 @@ pub struct RunEngine {
     pub(crate) run_ledgers: RunLedgerRegistry,
     pub(crate) untrusted_corpus: UntrustedCorpusRegistry,
     pub(crate) compacting_conversations: CompactionInFlightRegistry,
+    pub(crate) settling_runs: Arc<SettlingRootRuns>,
     pub(crate) injections: Arc<InjectRegistry>,
     pub(crate) usage_tracker: Arc<ConversationUsageTracker>,
     pub(crate) background_cmds: Arc<BackgroundCommandManager>,
@@ -166,6 +168,7 @@ impl RunEngine {
             run_ledgers: Arc::new(Mutex::new(HashMap::new())),
             untrusted_corpus: Arc::new(Mutex::new(HashMap::new())),
             compacting_conversations: Arc::new(Mutex::new(HashMap::new())),
+            settling_runs: Arc::new(SettlingRootRuns::default()),
             injections: Arc::new(InjectRegistry::new()),
             usage_tracker: Arc::new(ConversationUsageTracker::new()),
             background_cmds: Arc::new(BackgroundCommandManager::new()),
@@ -436,6 +439,8 @@ impl RunEngine {
         sink: Arc<dyn EventSink>,
     ) -> AppResult<RunOutcome> {
         let is_root = prepared.is_root_run();
+        // Held past `on_root_run_terminal`: compacting by hand waits for it (CTX-UX-01).
+        let _settling = is_root.then(|| self.settling_runs.enter(&prepared.conversation_id));
         let should_refine_title = prepared.should_refine_title;
         let title_sink = Arc::clone(&sink);
         let (result, tracked_sink, identity, guard) =

@@ -21,6 +21,7 @@ use kernel::{
 };
 
 use crate::prompt::compiler::format_attachment_index;
+use crate::run::compaction_notice::is_compacting_by_hand;
 use crate::run::events::{RunIdentity, RunTraceRecorder};
 use crate::run::inject::{inject, InjectOutcome, InjectedMessage};
 use crate::run::memory_recall::{is_untrusted_user_node, record_untrusted_snippet};
@@ -46,13 +47,16 @@ pub fn emit_queue_snapshot(engine: &RunEngine, conversation_id: &str, sink: &dyn
 }
 
 /// Atomically dequeues the oldest `pending` queued message (when the queue is not paused)
-/// and spawns its run using the exact `dispatched_run_id` written to SQLite.
+/// and spawns its run using the exact `dispatched_run_id` written to SQLite. Nothing is sent
+/// while the conversation is compacted by hand: the compaction sends it when it ends.
 pub fn dispatch_next_queued_if_ready(
     engine: &RunEngine,
     conversation_id: &str,
     sink: Arc<dyn EventSink>,
 ) -> AppResult<Option<RunStartedResponse>> {
-    if engine.is_conversation_active(conversation_id) {
+    if engine.is_conversation_active(conversation_id)
+        || is_compacting_by_hand(&engine.compacting_conversations, conversation_id)
+    {
         return Ok(None);
     }
 
@@ -237,6 +241,16 @@ impl RunEngine {
                 false
             }
         };
+
+        // A compaction by hand stopped this reply or holds the conversation: it sends what is
+        // queued when it ends (pi `flushCompactionQueue`), so the queue is neither paused nor
+        // dispatched here.
+        if is_compacting_by_hand(&self.compacting_conversations, &identity.conversation_id) {
+            if completed_queued {
+                emit_queue_snapshot(self, &identity.conversation_id, sink.as_ref());
+            }
+            return;
+        }
 
         let is_completed = match result {
             Ok(outcome) => !outcome.cancelled,

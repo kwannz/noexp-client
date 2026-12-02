@@ -154,12 +154,13 @@ impl AppContext {
     }
 
     /// The one command behind `/compact [instructions]` in the Composer and the compact button
-    /// (CTX-UX-01); `compaction:start` / `compaction:end` go to `sink`.
+    /// (CTX-UX-01); `compaction:start` / `compaction:end`, and the runs of messages queued
+    /// meanwhile, go to `sink`.
     pub async fn compact_conversation(
         &self,
         conversation_id: &str,
         instructions: Option<&str>,
-        sink: &dyn EventSink,
+        sink: Arc<dyn EventSink>,
     ) -> AppResult<ConversationTreeView> {
         self.runner
             .compact_conversation_with_model(conversation_id, instructions, sink)

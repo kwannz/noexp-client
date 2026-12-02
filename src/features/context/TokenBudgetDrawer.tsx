@@ -16,8 +16,10 @@ import type {
   MessageNode,
   TokenBudget,
 } from "@/core/bindings";
+import { compactInstructions } from "@/core/compaction";
 import { useI18n, type TranslationKey } from "@/core/i18n";
 import { cn, estimateTokens, formatTokens } from "@/ui/utils";
+import { isImeComposing } from "@/ui/ime";
 import { PRESS_TRANSITION } from "@/ui/motion";
 import { Badge, Button, Drawer } from "@/ui/primitives";
 import {
@@ -33,7 +35,8 @@ interface TokenBudgetDrawerProps {
   budget: TokenBudget | null;
   activePath: MessageNode[];
   onToggleMute: (messageId: string, muted: boolean) => void;
-  onCompactHistory: () => Promise<boolean>;
+  /** Compacts by hand with optional instructions, the same command as `/compact [instructions]`. */
+  onCompactHistory: (instructions: string | null) => Promise<boolean>;
   onListCompactionSegments?: (
     conversationId: string,
   ) => Promise<CompactionSegment[]>;
@@ -57,6 +60,7 @@ export function TokenBudgetDrawer({
 }: TokenBudgetDrawerProps) {
   const { t } = useI18n();
   const [compacting, setCompacting] = useState(false);
+  const [instructions, setInstructions] = useState("");
   const [segments, setSegments] = useState<CompactionSegment[]>([]);
   const [loadingSegments, setLoadingSegments] = useState(false);
   const [restoringId, setRestoringId] = useState<string | null>(null);
@@ -155,7 +159,7 @@ export function TokenBudgetDrawer({
   const handleCompact = async () => {
     setCompacting(true);
     try {
-      await onCompactHistory();
+      if (await onCompactHistory(compactInstructions(instructions))) setInstructions("");
       await refreshSegments();
     } finally {
       setCompacting(false);
@@ -350,6 +354,21 @@ export function TokenBudgetDrawer({
           <span className="text-[11px] text-ink-muted">
             {t("budget.compactHint")}
           </span>
+        </div>
+        <div className="flex items-center gap-2">
+          <input
+            aria-label={t("budget.compactInstructions")}
+            placeholder={t("budget.compactInstructions")}
+            className="min-w-0 flex-1 rounded-md border border-hairline bg-canvas px-2 py-1.5 text-xs text-ink-primary"
+            value={instructions}
+            disabled={compacting}
+            onChange={(event) => setInstructions(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key !== "Enter" || isImeComposing(event) || activePath.length === 0) return;
+              event.preventDefault();
+              void handleCompact();
+            }}
+          />
           <Button
             variant="outline"
             size="sm"
