@@ -139,6 +139,160 @@ html[data-theme-preset="warm"].dark {
 }
 
 /*
+ * Preset 0 (Default) Light — Paper & Ink: the left sidebar, center column and type the user chose
+ * as noexp's design source (CREAO-UI-01, ADR-019). Ink #16181A on paper #F8F6F3 => 17.1:1;
+ * secondary #57524E => 7.6:1; muted #6E6863 => 5.4:1.
+ */
+html[data-theme-preset="paper"].light {
+  color-scheme: light;
+  --bg-sidebar-rgb: 248 246 243;
+  --bg-canvas-rgb: 248 246 243;
+  --bg-surface-rgb: 254 253 251;
+  --bg-elevated-rgb: 235 231 226;
+  --bg-danger-surface-rgb: 251 235 235;
+
+  --text-primary-rgb: 22 24 26;
+  --text-secondary-rgb: 87 82 78;
+  --text-muted-rgb: 110 104 99;
+
+  --accent-warm-rgb: 150 72 50;
+  --accent-warm-ink-rgb: 254 253 251;
+  --accent-cool-rgb: 53 94 168;
+  --accent-emerald-rgb: 30 126 83;
+  --accent-rose-rgb: 196 62 62;
+  --primary-rgb: 22 24 26;
+  --primary-ink-rgb: 243 236 216;
+
+  --bg-sidebar: rgb(248 246 243);
+  --bg-canvas: rgb(248 246 243);
+  --bg-surface: rgb(254 253 251);
+  --bg-elevated: rgb(235 231 226);
+  --bg-subtle: rgba(22, 24, 26, 0.04);
+  --bg-danger-surface: rgb(251 235 235);
+  --bg-backdrop: rgba(22, 24, 26, 0.28);
+  --bg-sidebar-active: rgb(240 237 232);
+  --bg-sidebar-hover: rgb(242 239 234);
+
+  --border-hairline: rgb(230 226 219);
+  --border-strong: rgb(207 201 192);
+
+  --text-primary: rgb(22 24 26);
+  --text-secondary: rgb(87 82 78);
+  --text-muted: rgb(110 104 99);
+  --text-sidebar: rgb(87 82 78);
+  --text-sidebar-active: rgb(43 41 38);
+
+  --accent-warm: rgb(150 72 50);
+  --accent-warm-ink: rgb(254 253 251);
+  --accent-warm-soft: rgba(150, 72, 50, 0.1);
+  --accent-cool: rgb(53 94 168);
+  --accent-cool-soft: rgba(53, 94, 168, 0.1);
+  --accent-emerald: rgb(30 126 83);
+  --accent-emerald-soft: rgba(30, 126, 83, 0.1);
+  --accent-rose: rgb(196 62 62);
+  --accent-rose-soft: rgba(196, 62, 62, 0.1);
+
+  --shadow-composer: 0 1px 4px rgba(0, 0, 0, 0.02);
+  --shadow-popover: 0 2px 10px rgba(22, 24, 26, 0.08), 0 0 0 1px rgb(230 226 219);
+  --shadow-card-hover: 0 1px 2px rgba(22, 24, 26, 0.03), 0 6px 16px -14px rgba(22, 24, 26, 0.18);
+
+  --ambient-warm: transparent;
+  --ambient-cool: transparent;
+  --shimmer-base: rgba(22, 24, 26, 0.55);
+  --shimmer-peak: rgba(150, 72, 50, 0.95);
+  --scrollbar-thumb: rgba(22, 24, 26, 0.14);
+  --scrollbar-thumb-hover: rgba(22, 24, 26, 0.26);
+}
+
+/*
+ * Preset 0 (Default) Dark — Paper & Ink at night: cream ink #ECE2DD on #1B1B19 => 13.9:1;
+ * secondary #C2BAB0 => 9.4:1; muted #A8A097 => 6.9:1.
+ */
+html[data-theme-preset="paper"].dark {
+  color-scheme: dark;
+  --bg-sidebar-rgb: 27 27 25;
+  --bg-canvas-rgb: 27 27 25;
+  --bg-surface-rgb: 34 34 32;
+  --bg-elevated-rgb: 53 53 48;
+  --bg-danger-surface-rgb: 38 25 25;
+
+  --text-primary-rgb: 236 226 221;
+  --text-secondary-rgb: 194 186 176;
+  --text-muted-rgb: 168 160 151;
+
+  --accent-warm-rgb: 214 140 108;
+  --accent-warm-ink-rgb: 27 27 25;
+  --accent-cool-rgb: 121 166 246;
+  --accent-emerald-rgb: 94 194 147;
+  --accent-rose-rgb: 244 120 124;
+  --primary-rgb: 243 236 216;
+  --primary-ink-rgb: 27 27 25;
+
+  --bg-sidebar: rgb(27 27 25);
+  --bg-canvas: rgb(27 27 25);
+  --bg-surface: rgb(34 34 32);
+  --bg-elevated: rgb(53 53 48);
+  --bg-subtle: rgba(243, 236, 216, 0.05);
+  --bg-danger-surface: rgb(38 25 25);
+  --bg-backdrop: rgba(0, 0, 0, 0.6);
+  --bg-sidebar-active: rgb(42 42 39);
+  --bg-sidebar-hover: rgb(53 53 48);
+
+  --border-hairline: rgba(243, 236, 216, 0.1);
+  --border-strong: rgba(243, 236, 216, 0.2);
+
+  --text-primary: rgb(236 226 221);
+  --text-secondary: rgb(194 186 176);
+  --text-muted: rgb(168 160 151);
+  --text-sidebar: rgb(194 186 176);
+  --text-sidebar-active: rgb(236 226 221);
+
+  --accent-warm: rgb(214 140 108);
+  --accent-warm-ink: rgb(27 27 25);
+  --accent-warm-soft: rgba(214, 140, 108, 0.14);
+  --accent-cool: rgb(121 166 246);
+  --accent-cool-soft: rgba(121, 166, 246, 0.14);
+  --accent-emerald: rgb(94 194 147);
+  --accent-emerald-soft: rgba(94, 194, 147, 0.14);
+  --accent-rose: rgb(244 120 124);
+  --accent-rose-soft: rgba(244, 120, 124, 0.15);
+
+  --shadow-composer: 0 1px 4px rgba(0, 0, 0, 0.2);
+  --shadow-popover: 0 8px 24px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(243, 236, 216, 0.1);
+  --shadow-card-hover: 0 1px 2px rgba(0, 0, 0, 0.2), 0 6px 16px -10px rgba(0, 0, 0, 0.5);
+
+  --ambient-warm: transparent;
+  --ambient-cool: transparent;
+  --shimmer-base: rgba(236, 226, 221, 0.6);
+  --shimmer-peak: rgba(214, 140, 108, 0.98);
+  --scrollbar-thumb: rgba(243, 236, 216, 0.13);
+  --scrollbar-thumb-hover: rgba(243, 236, 216, 0.25);
+}
+
+/*
+ * Type and the tokens every preset shares. The four families are bundled from the
+ * @fontsource-variable packages (SIL OFL, imported once in src/main.tsx); Chinese falls back to the
+ * system CJK sans for text and the system CJK serif for titles. The sidebar and primary-button
+ * tokens default to each preset's own colors; Paper & Ink sets them explicitly above.
+ */
+:root {
+  --font-sans: "Instrument Sans Variable", "Inter Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+    "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --font-display: "DM Sans Variable", var(--font-sans);
+  --font-title: "EB Garamond Variable", "Iowan Old Style", Georgia, "Songti SC", "Noto Serif SC", "Source Han Serif SC",
+    serif;
+  --font-mono: "JetBrains Mono Variable", "SF Mono", Menlo, ui-monospace, monospace;
+
+  --primary-rgb: var(--accent-warm-rgb);
+  --primary-ink-rgb: var(--accent-warm-ink-rgb);
+  --bg-sidebar-active: var(--bg-elevated);
+  --bg-sidebar-hover: var(--bg-subtle);
+  --text-sidebar: var(--text-secondary);
+  --text-sidebar-active: var(--text-primary);
+  --shadow-card-hover: var(--shadow-popover);
+}
+
+/*
  * Preset 2 Light — Codex Crisp Monochrome + Cobalt Focus.
  */
 html[data-theme-preset="codex"].light {

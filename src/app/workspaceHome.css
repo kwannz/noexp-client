@@ -1,5 +1,8 @@
+/* The empty-chat home in the center column (CREAO-UI-01 / ADR-019): the environment pill, the
+   serif greeting, the composer card, one callout and the "what noexp can do" cards, in one
+   680px column. Sizes and families come from the Tailwind theme tokens. */
 main[data-workspace-home] {
-  --workspace-home-width: min(calc(100% - 36px), 754px);
+  --workspace-home-width: min(calc(100% - 32px), theme(maxWidth.thread));
   overflow-y: auto;
   background: var(--bg-canvas);
   color: var(--text-primary);
@@ -11,24 +14,8 @@ main[data-workspace-home] {
   align-self: center;
   max-width: 100%;
   flex: none;
-  margin-block-start: auto;
-  padding-block-start: 24px;
+  margin-block-start: clamp(12px, 6vh, 56px);
 }
-.workspace-home-scope summary {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 13px;
-  border: 1px solid var(--border-hairline);
-  border-radius: 99px;
-  background: var(--bg-subtle);
-  color: var(--text-secondary);
-  font-size: 13px;
-  cursor: pointer;
-  list-style: none;
-}
-.workspace-home-scope summary::-webkit-details-marker { display: none; }
-.workspace-home-scope summary span { max-width: min(220px, 54vw); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .workspace-home-scope-menu {
   position: absolute;
   left: 50%;
@@ -36,14 +23,18 @@ main[data-workspace-home] {
   width: min(520px, calc(100vw - 36px));
   transform: translateX(-50%);
   box-shadow: var(--shadow-popover);
-  border-radius: 12px;
+  border-radius: theme(borderRadius.xl);
 }
 .workspace-home-title {
   flex: none;
-  margin: 24px 16px 36px;
+  margin: 28px 16px 30px;
   text-align: center;
-  font: 550 clamp(37px, 4.4vw, 72px)/1.2 "Songti SC", "STSong", "Noto Serif CJK SC", Georgia, serif;
-  letter-spacing: -.045em;
+  font-family: theme(fontFamily.title);
+  font-size: theme(fontSize.hero);
+  font-weight: 400;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
   text-wrap: balance;
 }
 main[data-workspace-home] > .workspace-composer {
@@ -52,9 +43,8 @@ main[data-workspace-home] > .workspace-composer {
   padding: 0;
   background: transparent;
 }
-main[data-workspace-home] .workspace-composer-card { border-radius: 15px; }
 main[data-workspace-home] .workspace-composer-card:focus-within {
-  outline: 2px solid var(--accent-emerald);
+  outline: 2px solid var(--border-strong);
   outline-offset: 2px;
 }
 main[data-workspace-home] .workspace-composer textarea:focus {
@@ -64,44 +54,21 @@ main[data-workspace-home] .workspace-composer textarea:focus {
 @supports selector(:has(textarea:focus-visible)) {
   main[data-workspace-home] .workspace-composer-card:focus-within:not(:has(textarea:focus-visible)) { outline: none; }
 }
-main[data-workspace-home] .workspace-composer textarea { min-height: 89px; padding: 17px 18px 8px; font-size: 17px; }
-.workspace-home-shortcuts { flex: none; width: var(--workspace-home-width); margin: 13px auto auto; padding-bottom: clamp(26px, 9vh, 90px); }
-.workspace-home-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-.workspace-home-cards button {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-width: 0;
-  min-height: 79px;
-  padding: 15px 17px;
-  text-align: start;
-  border: 1px solid var(--border-hairline);
-  border-radius: 12px;
-  background: var(--bg-surface);
-  transition: border-color var(--dur-fast);
+main[data-workspace-home] .workspace-composer textarea {
+  min-height: 72px;
+  font-size: theme(fontSize.base);
 }
-.workspace-home-cards button:hover { border-color: var(--border-strong); }
-.workspace-home-cards svg { width: 17px; height: 17px; flex: none; stroke-width: 1.6; color: var(--text-secondary); }
-.workspace-home-cards button > svg:first-child { width: 20px; height: 20px; color: var(--accent-emerald); }
-.workspace-home-cards svg:last-child { margin-inline-start: auto; width: 14px; }
-.workspace-home-cards strong, .workspace-home-cards small { display: block; }
-.workspace-home-cards strong { font-size: 14px; font-weight: 590; }
-.workspace-home-cards small { margin-top: 4px; color: var(--text-secondary); font-size: 12px; }
-.workspace-home-secondary { margin-top: 17px; color: var(--text-secondary); font-size: 12px; text-align: center; }
+.workspace-home-shortcuts {
+  flex: none;
+  width: var(--workspace-home-width);
+  margin: 24px auto 0;
+  padding-bottom: clamp(24px, 6vh, 64px);
+}
+.workspace-home-secondary { margin-top: 20px; color: var(--text-muted); font-size: theme(fontSize.xs); text-align: center; }
 .workspace-home-secondary > button, .workspace-home-secondary > details > summary { cursor: pointer; padding: 5px 8px; }
 .workspace-home-secondary > details { margin: 2px auto; width: fit-content; }
 .workspace-home-secondary > details[open] { width: 100%; }
 .workspace-home-secondary > details[open] > div { padding: 12px 0; }
 @media (max-width: 600px) {
-  .workspace-home-title { margin: 20px 12px 25px; font-size: 34px; }
-  main[data-workspace-home] .workspace-composer textarea { font-size: 16px; }
-  .workspace-home-cards { grid-template-columns: repeat(auto-fit, minmax(min(138px, 100%), 1fr)); gap: 7px; }
-  .workspace-home-cards button { min-height: 63px; padding: 8px 10px; gap: 7px; }
-  .workspace-home-cards button > svg:first-child { width: 16px; height: 16px; }
-  .workspace-home-cards svg:last-child { display: none; }
-  .workspace-home-cards strong { font-size: 13px; }
-  .workspace-home-cards small { margin-top: 2px; font-size: 11px; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .workspace-home-cards button { transition: none; }
+  .workspace-home-title { margin: 20px 12px 22px; font-size: theme(fontSize.hero-sm); }
 }

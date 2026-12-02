@@ -110,9 +110,10 @@ export function EnvironmentSwitcher(props: EnvironmentSwitcherProps) {
     <button type="button" data-testid="environment-switcher" aria-haspopup="dialog" aria-expanded={open}
       title={loadProblem ?? (host ? `${host.alias}${host.remoteDir ? `:${host.remoteDir}` : ""}` : localPath ?? undefined)}
       onClick={() => onOpenChange(!open)}
-      className={cn("flex min-w-0 max-w-full items-center gap-1.5 text-[12px] text-ink-secondary hover:text-ink-primary",
-        pill ? "rounded-full border border-hairline bg-subtle px-3 py-1.5" : "rounded-md px-1.5 py-1 hover:bg-subtle")}>
-      {current.icon}
+      className={cn("flex min-w-0 max-w-full items-center gap-1.5 text-ink-secondary hover:text-ink-primary",
+        pill ? "h-10 gap-2 rounded-full border border-hairline bg-surface pl-1.5 pr-3 text-sm text-ink-primary hover:bg-sidebar-hover transition-colors"
+          : "text-[12px] rounded-md px-1.5 py-1 hover:bg-subtle")}>
+      {pill ? <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-elevated text-ink-secondary">{current.icon}</span> : current.icon}
       <span className="min-w-0 truncate max-w-[min(220px,50vw)]">{current.name}</span>
       {current.dot && <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", current.dot)} aria-label={current.status ?? undefined} />}
       {current.dir && <span className="min-w-0 truncate max-w-[30vw] font-mono text-ink-muted">{current.dir}</span>}

@@ -225,9 +225,9 @@ test("[MOTION-01] in the real app a drawer returns focus to what opened it, is i
   await withApp(t, async ({ page, pointOf, clickAt, key }) => {
     const escape = () => key("Escape", "Escape", 27);
 
-    // Opened from a header button: Settings.
+    // Opened from a button that stays on screen: Settings, in the sidebar's bottom row (CREAO-UI-01).
     const SETTINGS = drawerNamed("Settings");
-    const TOGGLE = `document.querySelector('header button[aria-label="Toggle settings"]')`;
+    const TOGGLE = `document.querySelector('aside button[aria-label="Toggle settings"]')`;
     const toggle = await until(() => pointOf(TOGGLE), "the settings button must be reachable");
     for (let i = 0; i < 3; i += 1) {
       await clickAt(toggle);
@@ -252,16 +252,41 @@ test("[MOTION-01] in the real app a drawer returns focus to what opened it, is i
     await until(() => page.evaluate(`document.activeElement === ${TOGGLE}`), "focus returns after the reopened drawer closes", 150);
     await until(() => page.evaluate(`!${SETTINGS}`), "the drawer unmounts after its exit", 2000);
 
-    // Opened from a menu item that closes with the menu: focus goes back to the menu's trigger.
-    const MEMORY = drawerNamed("Memory Palaces");
-    const TOOLS = `document.querySelector('[data-testid=topnav-tools-trigger]')`;
-    await clickAt(await until(() => pointOf(TOOLS), "the tools menu must be reachable"));
-    const item = `[...document.querySelectorAll('[role=menuitem]')].find((b) => b.textContent.includes("Memory"))`;
-    await clickAt(await until(() => pointOf(item), "the memory menu item must be reachable"));
-    await until(() => page.evaluate(slidIn(MEMORY)), "the memory drawer slides in");
+    // Opened from a menu item that closes with the menu: focus goes back to the menu's trigger,
+    // the sidebar's More row.
+    const RULES = drawerNamed("Safety Rules");
+    const MORE = `document.querySelector('[data-testid=sidebar-more-trigger]')`;
+    await clickAt(await until(() => pointOf(MORE), "the More menu must be reachable"));
+    const item = `[...document.querySelectorAll('[role=menuitem]')].find((b) => b.textContent.includes("Safety Rules"))`;
+    await clickAt(await until(() => pointOf(item), "the rules menu item must be reachable"));
+    await until(() => page.evaluate(slidIn(RULES)), "the rules drawer slides in");
     await escape();
-    await until(() => page.evaluate(`document.activeElement === ${TOOLS}`),
+    await until(() => page.evaluate(`document.activeElement === ${MORE}`),
       "focus returns to the menu trigger when the menu item that opened the drawer is gone", 150);
-    await until(() => page.evaluate(`!${MEMORY}`), "the memory drawer unmounts after its exit", 2000);
+    await until(() => page.evaluate(`!${RULES}`), "the rules drawer unmounts after its exit", 2000);
+  });
+});
+
+test("[CREAO-UI-01c] in the real app the empty draft area fits its text again after the window widens", { timeout: 240_000 }, async (t) => {
+  await withApp(t, async ({ page }) => {
+    const draft = `document.querySelector('.workspace-composer textarea')`;
+    const metrics = (width) => page.call("Emulation.setDeviceMetricsOverride", {
+      width, height: 900, deviceScaleFactor: 1, mobile: false,
+    });
+    await metrics(280);
+    await page.call("Page.reload");
+    await until(() => page.evaluate(`!!${draft}`), "the home draft area must render at 280px");
+    const narrow = await page.evaluate(`${draft}.getBoundingClientRect().height`);
+    await metrics(1440);
+    const fitted = await until(() => page.evaluate(`(() => {
+      const el = ${draft};
+      const shown = el.getBoundingClientRect().height;
+      const before = el.style.height;
+      el.style.height = "auto";
+      const natural = Math.min(el.scrollHeight, 192);
+      el.style.height = before;
+      return shown <= natural + 1 ? { shown, natural } : null;
+    })()`), "after widening, the draft area must shrink to what its text needs instead of keeping the narrow height");
+    assert.ok(narrow > fitted.shown, `the narrow layout wrapped the placeholder (${narrow}px) and the wide one fits it (${fitted.shown}px)`);
   });
 });

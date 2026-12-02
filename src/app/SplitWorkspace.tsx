@@ -497,7 +497,7 @@ export function SplitWorkspace({
       {...(!open ? { inert: "" } : {})}
       className={cn(
         "relative w-full h-full min-w-0 overflow-hidden",
-        isMaximized && "fixed inset-x-0 top-[52px] bottom-0 z-40 shadow-popover",
+        isMaximized && "fixed inset-x-0 top-12 bottom-0 z-40 shadow-popover",
       )}
     >
       <div

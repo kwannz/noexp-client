@@ -19,8 +19,11 @@ import { bundleHarness } from "./helpers/ssr.mjs";
 
 const TOOLS = '[data-workspace-region="tools"]';
 const DIALOG = 'div[role="dialog"][aria-modal="true"]';
-const MENU_TRIGGER = { "tools-menu": "topnav-tools-trigger", "system-menu": "topnav-system-trigger" };
-// The entry element of a TopNav button tool.
+// CREAO-UI-01: the entry element of a tool: a sidebar row, a More menu item, the sidebar's bottom
+// row, or a TopNav button.
+const SIDEBAR_TOGGLE = '[data-testid="topnav-sidebar-toggle"]';
+const MORE_TRIGGER = '[data-testid="sidebar-more-trigger"]';
+const sidebarEntry = (id) => `aside [data-tool-entry="${id}"]`;
 const buttonEntry = (id) => `header [data-tool-entry="${id}"]`;
 // Every capability the shell offered before UI-04-REG, with the place it is reached now.
 const CAPABILITIES = {
@@ -91,20 +94,29 @@ test("[UI-04-REG] each registered tool opens from its single entry at 1440px and
     await selectHistoryItem(page, task.title);
     await until(() => js(`document.querySelector("main")?.textContent.includes(${JSON.stringify(task.title)})`), "The task should load");
 
-    // Opens a drawer tool from its single entry and returns the selector of that entry.
-    const openDrawerTool = async (tool) => {
-      if (tool.entry in MENU_TRIGGER) {
-        const trigger = `[data-testid="${MENU_TRIGGER[tool.entry]}"]`;
-        await clickElement(page, trigger);
-        await until(() => visible(`[role="menu"] [data-tool-entry="${tool.id}"]`), `${tool.id} is listed in its menu`);
-        const items = await js(`[...document.querySelectorAll('[role="menu"] [data-tool-entry]')].map((el) => el.dataset.toolEntry)`);
-        assert.deepEqual(items, drawers.filter((other) => other.entry === tool.entry).map((other) => other.id), "the menu lists exactly its registry tools");
-        await clickElement(page, `[role="menu"] [data-tool-entry="${tool.id}"]`);
-        return trigger;
+    // Opens a drawer tool from its single entry and returns the selector of the control focus
+    // returns to: the entry itself, or the TopNav sidebar toggle when the narrow sidebar drawer
+    // closed as the tool opened.
+    const openDrawerTool = async (tool, narrow) => {
+      if (tool.entry === "topnav-button") {
+        await clickElement(page, buttonEntry(tool.id));
+        return buttonEntry(tool.id);
       }
-      assert.equal(tool.entry, "topnav-button", `${tool.id} has a known entry`);
-      await clickElement(page, buttonEntry(tool.id));
-      return buttonEntry(tool.id);
+      if (narrow) {
+        await clickElement(page, SIDEBAR_TOGGLE);
+        await until(() => js(`(() => { const a = document.querySelector("aside"); const r = a?.getBoundingClientRect(); return !!r && r.left >= -0.5 && !a.closest("[inert]"); })()`), "The sidebar drawer opens");
+      }
+      if (tool.entry === "sidebar-more") {
+        await clickElement(page, MORE_TRIGGER);
+        await until(() => visible(`[role="menu"] [data-tool-entry="${tool.id}"]`), `${tool.id} is listed in the More menu`);
+        const items = await js(`[...document.querySelectorAll('[role="menu"] [data-tool-entry]')].map((el) => el.dataset.toolEntry)`);
+        assert.deepEqual(items, drawers.filter((other) => other.entry === tool.entry).map((other) => other.id), "the More menu lists exactly its registry tools");
+        await clickElement(page, `[role="menu"] [data-tool-entry="${tool.id}"]`);
+        return narrow ? SIDEBAR_TOGGLE : MORE_TRIGGER;
+      }
+      assert.ok(tool.entry === "sidebar" || tool.entry === "sidebar-footer", `${tool.id} has a known entry`);
+      await clickElement(page, sidebarEntry(tool.id));
+      return narrow ? SIDEBAR_TOGGLE : sidebarEntry(tool.id);
     };
 
     for (const [width, height] of [[1440, 900], [390, 844]]) {
@@ -113,9 +125,9 @@ test("[UI-04-REG] each registered tool opens from its single entry at 1440px and
 
       await t.test(`${width}px: every drawer tool opens from its single entry and closing returns focus to it`, async () => {
         for (const tool of drawers) {
-          if (tool.entry === "topnav-button") assert.equal(await entryCount(tool.id), 1, `${tool.id} has one entry`);
-          else assert.equal(await entryCount(tool.id), 0, `${tool.id} has no entry outside its closed menu`);
-          const trigger = await openDrawerTool(tool);
+          if (tool.entry === "sidebar-more") assert.equal(await entryCount(tool.id), 0, `${tool.id} has no entry outside its closed menu`);
+          else assert.equal(await entryCount(tool.id), 1, `${tool.id} has one entry`);
+          const trigger = await openDrawerTool(tool, width < 768);
           const drawer = `${DIALOG}[aria-label=${JSON.stringify(await until(dialogOpen, `${tool.id} opens its drawer`))}]`;
           await until(focusInDialog, `Keyboard focus enters the ${tool.id} drawer`, 2000);
           const hubTabs = CAPABILITIES.hubTabs[tool.id] ?? [];
@@ -160,11 +172,14 @@ test("[UI-04-REG] each registered tool opens from its single entry at 1440px and
 
     await page.call("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
     await t.test("the former duplicate entries are gone and their capabilities stay reachable", async () => {
-      // The left area lists projects only: no tool shortcuts.
+      // The sidebar shows each of its registry tools once, and no other tool (CREAO-UI-01).
       const sidebarButtons = await js(`[...document.querySelectorAll('aside button')].map((b) => b.textContent.trim())`);
-      for (const label of ["Skills", "Memory", "Plugins", ...drawers.map((tool) => tool.label)]) assert.ok(!sidebarButtons.includes(label), `sidebar ${label}`);
+      for (const tool of drawers) {
+        const count = sidebarButtons.filter((label) => label === tool.label).length;
+        assert.equal(count, tool.entry === "sidebar" ? 1 : 0, `sidebar ${tool.label}`);
+      }
       // Settings no longer launches Rules, Roles or Plugins; those open from their own menu entries.
-      await clickElement(page, buttonEntry("settings"));
+      await clickElement(page, sidebarEntry("settings"));
       await until(dialogOpen, "Settings opens");
       const settingsButtons = await js(`[...document.querySelector('${DIALOG}[aria-label="Settings"]').querySelectorAll('button')].map((b) => b.textContent.trim())`);
       for (const label of ["Safety Rules", "Agent Roles", "MCP Plugins"]) assert.ok(!settingsButtons.includes(label), `settings ${label}`);

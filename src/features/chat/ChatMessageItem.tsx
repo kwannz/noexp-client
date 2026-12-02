@@ -245,10 +245,10 @@ export const ChatMessageItem = memo(function ChatMessageItem({
         <div className="flex justify-end">
           <div
             className={cn(
-              "max-w-[88%] sm:max-w-[85%] rounded-xl rounded-br-sm px-4 py-3 bg-subtle border text-[14px] leading-[1.6] text-ink-primary whitespace-pre-wrap",
+              "max-w-[88%] sm:max-w-[85%] rounded-2xl px-4 py-2.5 bg-sidebar-active border text-sm leading-relaxed text-ink-primary whitespace-pre-wrap",
               msg.mutedFromContext
                 ? "border-dashed border-strong"
-                : "border-hairline",
+                : "border-transparent",
             )}
           >
             {msg.attachments.length > 0 && (

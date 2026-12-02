@@ -29,8 +29,8 @@ export function WorkspacePanelHeader({
       onPointerDown={canSwap ? onPointerDown : undefined}
       title={canSwap ? t("layout.dragHeaderHint") : undefined}
       className={cn(
-        "shrink-0 px-3 flex items-center justify-between border-b border-hairline gap-2 select-none",
-        compact ? "h-[34px] bg-surface/60" : "h-[46px]",
+        "shrink-0 px-3 flex items-center justify-between gap-2 select-none",
+        compact ? "h-9" : "h-[46px] border-b border-hairline",
         canSwap && "cursor-grab active:cursor-grabbing",
       )}
     >

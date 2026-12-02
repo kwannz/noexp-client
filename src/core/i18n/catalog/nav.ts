@@ -176,11 +176,6 @@ export const navCatalog = {
     zhCN: "工具",
     zhTW: "工具",
   },
-  "nav.systemMenu": {
-    en: "System",
-    zhCN: "系统",
-    zhTW: "系統",
-  },
   "nav.diffTab": {
     en: "Diff",
     zhCN: "变更",
@@ -190,6 +185,31 @@ export const navCatalog = {
     en: "Terminal",
     zhCN: "终端",
     zhTW: "終端",
+  },
+  "nav.more": {
+    en: "More",
+    zhCN: "更多",
+    zhTW: "更多",
+  },
+  "nav.localProfile": {
+    en: "Local",
+    zhCN: "本地",
+    zhTW: "本機",
+  },
+  "nav.runsInDesktop": {
+    en: "Desktop app · no sign-in",
+    zhCN: "桌面应用 · 无需登录",
+    zhTW: "桌面應用程式 · 無需登入",
+  },
+  "nav.runsInBrowser": {
+    en: "Browser · {host}",
+    zhCN: "浏览器 · {host}",
+    zhTW: "瀏覽器 · {host}",
+  },
+  "nav.modelCount": {
+    en: "{count} models",
+    zhCN: "{count} 个模型",
+    zhTW: "{count} 個模型",
   },
   "nav.languageLabel": {
     en: "Language",

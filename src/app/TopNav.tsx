@@ -1,23 +1,16 @@
-import { useEffect, useRef, useState } from "react";
 import {
   ChevronDown,
-  Languages,
   Moon,
   PanelLeft,
   PanelRight,
-  SlidersHorizontal,
   Sun,
-  Wrench,
 } from "lucide-react";
 import type {
   GlobalConfig,
   ModelSpec,
 } from "@/core/bindings";
 import type { ResolvedTheme } from "@/core/theme";
-import {
-  LOCALE_OPTIONS,
-  useI18n,
-} from "@/core/i18n";
+import { useI18n } from "@/core/i18n";
 import { useLayoutStore } from "@/core/layoutStore";
 import { NOEXP_GATEWAY_URL, type ModelCatalogStatus } from "@/core/models";
 import {
@@ -31,17 +24,20 @@ import {
   Button,
 } from "@/ui/primitives";
 import { TOPNAV_BUTTON_TOOLS, toggleDrawerTool } from "@/app/toolRegistry";
-import { ToolMenuItems, menuTools, type TopNavMenu } from "@/app/ToolMenuItems";
 
 interface TopNavProps {
   sidebarOpen: boolean;
   sidebarSide?: "left" | "right";
+  /** The sidebar is a drawer over the page (narrow screens): its toggle always shows. */
+  compactViewport?: boolean;
   onToggleSidebar: () => void;
   /** The model the open chat uses (or the default model with no chat open). */
   activeModelId: string | null;
   /** That model's entry in the last synced directory, or null when the list does not vouch for it. */
   activeModel: ModelSpec | null;
   modelCatalogStatus?: ModelCatalogStatus;
+  /** How many models the last synced directory lists. */
+  modelCount?: number;
   onToggleModelPalette: () => void;
   hasMessages?: boolean;
   splitOpen: boolean;
@@ -54,19 +50,21 @@ interface TopNavProps {
   gatewayConnected: boolean;
 }
 
-type OpenMenuKind = "tools" | "system" | null;
-
 /**
- * The global bar. Its Tools and System menus and its tool buttons are generated from the tool
- * registry (UI-04); which drawer is open is read from the layout store.
+ * The center column's top bar (CREAO-UI-01 / ADR-019): the model selector at the left; at the
+ * right a two-part pill with the gateway and the model directory, then the registry's TopNav
+ * button tools (UI-04), the theme switch and the right tool area toggle. The sidebar toggle and
+ * the wordmark show only while the sidebar is hidden or is a drawer.
  */
 export function TopNav({
   sidebarOpen,
   sidebarSide = "left",
+  compactViewport = false,
   onToggleSidebar,
   activeModelId,
   activeModel,
   modelCatalogStatus = "idle",
+  modelCount = 0,
   onToggleModelPalette,
   hasMessages = false,
   splitOpen,
@@ -78,57 +76,32 @@ export function TopNav({
   pendingApprovalCount,
   gatewayConnected,
 }: TopNavProps) {
-  const { locale, setLocale, t } = useI18n();
+  const { t } = useI18n();
   const activeDrawer = useLayoutStore((s) => s.activeDrawer);
   const modelPaletteOpen = useLayoutStore((s) => s.modelPaletteOpen);
-  const [openMenu, setOpenMenu] = useState<OpenMenuKind>(null);
-  const menusWrapRef = useRef<HTMLDivElement>(null);
-  const toolsTriggerRef = useRef<HTMLButtonElement>(null);
-  const systemTriggerRef = useRef<HTMLButtonElement>(null);
-  // Closing a menu from inside it puts focus back on the menu's trigger: the item that had
-  // focus is about to unmount, and a drawer or dialog the item opens returns focus there.
-  const closeMenuToTrigger = (menu: OpenMenuKind) => {
-    const trigger = menu === "tools" ? toolsTriggerRef.current : menu === "system" ? systemTriggerRef.current : null;
-    setOpenMenu(null);
-    trigger?.focus({ preventScroll: true });
-  };
-  const closeMenuRef = useRef(closeMenuToTrigger);
-  closeMenuRef.current = closeMenuToTrigger;
-
-  useEffect(() => {
-    if (!openMenu) return;
-    const onDocMouseDown = (e: MouseEvent) => {
-      if (
-        menusWrapRef.current &&
-        !menusWrapRef.current.contains(e.target as Node)
-      ) {
-        setOpenMenu(null);
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        closeMenuRef.current(openMenu);
-      }
-    };
-    document.addEventListener("mousedown", onDocMouseDown);
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => {
-      document.removeEventListener("mousedown", onDocMouseDown);
-      window.removeEventListener("keydown", onKeyDown, true);
-    };
-  }, [openMenu]);
+  const showSidebarToggle = compactViewport || !sidebarOpen;
 
   const gatewayHost = config?.gatewayBaseUrl
     ? new URL(NOEXP_GATEWAY_URL).host
     : t("common.live");
-
-  const menuActive = (menu: TopNavMenu) => menuTools(menu).some((tool) => tool.id === activeDrawer);
+  // U-04: the empty-chat home has its own "connect" prompt, so the bar does not repeat it there.
+  const showGateway = gatewayConnected || hasMessages;
+  const directoryLabel = modelCatalogStatus === "synced"
+    ? t("nav.modelCount", { count: modelCount })
+    : modelCatalogStatus === "loading"
+      ? t("common.loading")
+      : modelCatalogStatus === "error"
+        ? t("models.unavailableTitle")
+        : null;
+  const segment = cn(
+    "inline-flex items-center gap-1.5 h-full px-3 whitespace-nowrap duration-fast hover:bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/30",
+    PRESS_TRANSITION,
+  );
 
   return (
-    <header className="h-[52px] shrink-0 flex items-center justify-between px-2 sm:px-3.5 bg-sidebar/95 backdrop-blur-md border-b border-hairline z-50 select-none gap-1.5 sm:gap-2 overflow-visible">
-      {/* Left: Sidebar toggle + L5 BrandMark + Cmd+K Model Selector */}
-      <div className="flex items-center gap-1 sm:gap-2 min-w-0 flex-1">
+    <header className="relative z-30 h-12 shrink-0 flex items-center justify-between gap-1.5 sm:gap-2 px-2 sm:px-3 bg-canvas select-none">
+      {/* Left: sidebar toggle and wordmark while the sidebar is hidden, then the model selector */}
+      <div className="flex items-center gap-1 sm:gap-1.5 min-w-0 flex-1">
         <Tooltip
           label={sidebarOpen ? t("nav.hideSidebar") : t("nav.showSidebar")}
           align="start"
@@ -136,50 +109,50 @@ export function TopNav({
           <Button
             variant="ghost"
             size="icon"
+            data-testid="topnav-sidebar-toggle"
             onClick={onToggleSidebar}
-            className={cn("shrink-0", sidebarOpen && "text-ink-primary bg-subtle")}
+            className={cn("shrink-0 text-ink-secondary", !showSidebarToggle && "hidden")}
             aria-label={t("nav.toggleSidebarAria")}
+            aria-expanded={sidebarOpen}
           >
             {sidebarSide === "right" ? (
-              <PanelRight className="h-4 w-4" />
+              <PanelRight className="h-4 w-4" strokeWidth={1.6} />
             ) : (
-              <PanelLeft className="h-4 w-4" />
+              <PanelLeft className="h-4 w-4" strokeWidth={1.6} />
             )}
           </Button>
         </Tooltip>
-
-        <BrandMark size={17} showWordmark className="hidden lg:inline-flex shrink-0" />
-        <BrandMark size={17} className="hidden sm:inline-flex lg:hidden shrink-0" />
-
-        <div className="hidden sm:block h-4 w-px bg-hairline mx-0.5 shrink-0" />
+        {showSidebarToggle && <BrandMark size={17} showWordmark className="hidden md:inline-flex shrink-0 mr-1" />}
 
         <button
           type="button"
           onClick={onToggleModelPalette}
           title={activeModel ? t("models.listedByNoexp") : t("models.unverified")}
+          aria-expanded={modelPaletteOpen}
           className={cn(
-            "group flex items-center gap-1.5 h-8 px-2 sm:px-2.5 rounded-[6px] bg-surface hover:bg-elevated border duration-fast ease-spring active:scale-[0.98] min-w-0 max-w-full",
+            "group inline-flex items-center gap-1.5 h-8 px-2 rounded-md text-sm min-w-0 max-w-full duration-fast ease-spring active:scale-[0.98]",
+            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
             PRESS_TRANSITION,
             modelPaletteOpen
-              ? "border-strong"
-              : "border-hairline hover:border-strong",
+              ? "bg-subtle text-ink-primary"
+              : "text-ink-secondary hover:bg-subtle hover:text-ink-primary",
           )}
         >
           <span
+            aria-hidden="true"
             className={cn(
-              "h-2 w-2 rounded-full shrink-0",
+              "h-1.5 w-1.5 rounded-full shrink-0",
               activeModel
-                ? "bg-accent-warm"
+                ? "bg-accent-emerald"
                 : modelCatalogStatus === "error"
                   ? "bg-accent-rose"
                   : "bg-ink-muted",
             )}
           />
-          <span data-testid="topnav-model-name" className="text-[12.5px] sm:text-[13px] font-medium text-ink-primary truncate max-w-[112px] sm:max-w-[136px] 2xl:max-w-[175px]">
+          <span data-testid="topnav-model-name" className="truncate max-w-[9rem] sm:max-w-[12rem] 2xl:max-w-[16rem]">
             {activeModel?.name ?? activeModelId ?? ""}
           </span>
-
-          <span className="hidden xl:inline-flex shrink-0 whitespace-nowrap items-center gap-0.5 ml-0.5 px-1.5 py-0.5 rounded-[4px] bg-subtle border border-hairline font-mono text-[10px] text-ink-muted">
+          <span className="hidden xl:inline font-mono text-xs text-ink-muted">
             {formatShortcut("⌘K", "Ctrl+K")}
           </span>
           <ChevronDown
@@ -187,218 +160,58 @@ export function TopNav({
               "h-3.5 w-3.5 text-ink-muted group-hover:text-ink-primary shrink-0 transition-transform duration-base ease-spring",
               modelPaletteOpen && "rotate-180",
             )}
-            strokeWidth={1.5}
+            strokeWidth={1.6}
           />
         </button>
       </div>
 
-      {/* Right: Tools & System menus, split control, gateway, theme, then the registry tool buttons */}
+      {/* Right: gateway | model directory pill, the registry's TopNav tools, theme, tool area */}
       <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
-        {/* Consolidated Tools & System Dropdown Menus */}
-        <div ref={menusWrapRef} className="flex items-center gap-1 shrink-0">
-          {/* Tools Menu (Skills, Schedules, Tasks, Memory, Plugins, Workflows, SSH) */}
-          <div className="relative">
-            <button
-              type="button"
-              ref={toolsTriggerRef}
-              data-testid="topnav-tools-trigger"
-              aria-haspopup="menu"
-              aria-expanded={openMenu === "tools"}
-              aria-label={t("nav.toolsMenu")}
-              onClick={() =>
-                setOpenMenu((curr) => (curr === "tools" ? null : "tools"))
-              }
-              className={cn(
-                "inline-flex items-center gap-1 sm:gap-1.5 h-8 px-1.5 sm:px-2 lg:px-2.5 rounded-[6px] border text-[12px] font-medium whitespace-nowrap shrink-0 duration-fast ease-spring active:scale-[0.97]",
-                PRESS_TRANSITION,
-                openMenu === "tools" || menuActive("tools")
-                  ? "bg-elevated border-strong text-ink-primary"
-                  : "bg-transparent hover:bg-subtle border-transparent hover:border-hairline text-ink-secondary hover:text-ink-primary",
-              )}
-            >
-              <Wrench
-                className={cn(
-                  "h-3.5 w-3.5 shrink-0",
-                  menuActive("tools")
-                    ? "text-accent-warm"
-                    : "text-ink-muted",
-                )}
-                strokeWidth={1.5}
-              />
-              <span className="hidden lg:inline whitespace-nowrap">{t("nav.toolsMenu")}</span>
-              <ChevronDown
-                className={cn(
-                  "hidden lg:inline h-3 w-3 text-ink-muted transition-transform duration-fast",
-                  openMenu === "tools" && "rotate-180",
-                )}
-                strokeWidth={1.5}
-              />
-            </button>
-
-            {openMenu === "tools" && (
-              <div
-                role="menu"
-                aria-label={t("nav.toolsMenu")}
-                data-testid="topnav-tools-menu"
-                className="absolute right-0 top-full mt-1.5 z-[60] w-[224px] rounded-lg bg-surface border border-hairline shadow-popover p-1 space-y-0.5 animate-surface-enter"
+        {(showGateway || directoryLabel) && (
+          <div
+            data-testid="topnav-status-pill"
+            className="hidden md:inline-flex items-center h-8 rounded-full border border-hairline bg-surface text-sm text-ink-secondary overflow-hidden"
+          >
+            {showGateway && (
+              <Tooltip
+                label={
+                  !gatewayConnected
+                    ? t("nav.gatewayNotConfigured")
+                    : t("nav.gatewayConnected", {
+                        host: config?.gatewayBaseUrl || t("common.live"),
+                      })
+                }
+                align="end"
               >
-                <ToolMenuItems menu="tools" onPick={() => closeMenuToTrigger("tools")} />
-              </div>
+                <button type="button" onClick={() => toggleDrawerTool("settings")} className={segment}>
+                  <span
+                    aria-hidden="true"
+                    className={cn("h-1.5 w-1.5 rounded-full shrink-0", gatewayConnected ? "bg-accent-emerald" : "bg-accent-warm")}
+                  />
+                  <span className={cn("truncate max-w-[10rem]", !gatewayConnected && "text-accent-warm")}>
+                    {gatewayConnected ? gatewayHost : t("nav.connectApi")}
+                  </span>
+                </button>
+              </Tooltip>
+            )}
+            {showGateway && directoryLabel && <span aria-hidden="true" className="h-3.5 w-px bg-hairline" />}
+            {directoryLabel && (
+              <button type="button" onClick={onToggleModelPalette} className={segment}>
+                <span className="font-display tabular-nums">{directoryLabel}</span>
+              </button>
             )}
           </div>
-
-          {/* System Menu (Diagnostics, Monitor, Feedback, Rules, Roles, Language) */}
-          <div className="relative">
-            <button
-              type="button"
-              ref={systemTriggerRef}
-              data-testid="topnav-system-trigger"
-              aria-haspopup="menu"
-              aria-expanded={openMenu === "system"}
-              aria-label={t("nav.systemMenu")}
-              onClick={() =>
-                setOpenMenu((curr) => (curr === "system" ? null : "system"))
-              }
-              className={cn(
-                "inline-flex items-center gap-1 sm:gap-1.5 h-8 px-1.5 sm:px-2 lg:px-2.5 rounded-[6px] border text-[12px] font-medium whitespace-nowrap shrink-0 duration-fast ease-spring active:scale-[0.97]",
-                PRESS_TRANSITION,
-                openMenu === "system" || menuActive("system")
-                  ? "bg-elevated border-strong text-ink-primary"
-                  : "bg-transparent hover:bg-subtle border-transparent hover:border-hairline text-ink-secondary hover:text-ink-primary",
-              )}
-            >
-              <SlidersHorizontal
-                className={cn(
-                  "h-3.5 w-3.5 shrink-0",
-                  menuActive("system")
-                    ? "text-accent-warm"
-                    : "text-ink-muted",
-                )}
-                strokeWidth={1.5}
-              />
-              <span className="hidden lg:inline whitespace-nowrap">{t("nav.systemMenu")}</span>
-              <ChevronDown
-                className={cn(
-                  "hidden lg:inline h-3 w-3 text-ink-muted transition-transform duration-fast",
-                  openMenu === "system" && "rotate-180",
-                )}
-                strokeWidth={1.5}
-              />
-            </button>
-
-            {openMenu === "system" && (
-              <div
-                role="menu"
-                aria-label={t("nav.systemMenu")}
-                data-testid="topnav-system-menu"
-                className="absolute right-0 top-full mt-1.5 z-[60] w-[224px] rounded-lg bg-surface border border-hairline shadow-popover p-1 space-y-0.5 animate-surface-enter"
-              >
-                <ToolMenuItems menu="system" onPick={() => closeMenuToTrigger("system")} />
-
-                <div className="my-1 border-t border-hairline" />
-
-                {/* Inline Compact Language Selector (EN / 简 / 繁) */}
-                <div className="px-2 py-1 space-y-1.5">
-                  <div className="flex items-center gap-1.5 text-[10.5px] font-medium uppercase tracking-wider text-ink-muted">
-                    <Languages className="h-3 w-3" strokeWidth={1.5} />
-                    <span>{t("nav.languageLabel")}</span>
-                  </div>
-                  <div className="grid grid-cols-3 gap-1">
-                    {LOCALE_OPTIONS.map((opt) => {
-                      const selected = opt.code === locale;
-                      return (
-                        <button
-                          key={opt.code}
-                          type="button"
-                          role="menuitemradio"
-                          aria-checked={selected}
-                          onClick={() => {
-                            setLocale(opt.code);
-                            closeMenuToTrigger(openMenu);
-                          }}
-                          className={cn(
-                            "h-6 rounded-[5px] border font-mono text-[11px] transition-colors",
-                            selected
-                              ? "bg-elevated border-accent-warm/50 text-ink-primary font-medium"
-                              : "bg-canvas border-hairline text-ink-secondary hover:text-ink-primary",
-                          )}
-                        >
-                          {opt.shortLabel}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-
-        <Tooltip
-          label={splitOpen ? t("nav.closeWorkspace") : t("nav.openWorkspace")}
-          align="end"
-        >
-          <Button
-            variant={splitOpen ? "default" : "outline"}
-            size="icon"
-            className="h-8 w-8 relative shrink-0"
-            onClick={onToggleSplit}
-            aria-label={t("nav.toggleWorkspaceAria")}
-            aria-expanded={splitOpen}
-          >
-            <PanelRight className="h-3.5 w-3.5" strokeWidth={1.5} />
-            {!splitOpen && (pendingApprovalCount > 0 || hasReadyArtifact) && (
-              <span
-                className={cn(
-                  "absolute top-1 right-1 h-1.5 w-1.5 rounded-full",
-                  pendingApprovalCount > 0 ? "bg-accent-rose" : "bg-accent-warm",
-                )}
-              />
-            )}
-          </Button>
-        </Tooltip>
-
-        {/* Live Gateway Status Capsule (U-04: hide duplicate CTA on empty-chat welcome screen) */}
-        {(gatewayConnected || hasMessages) && (
-          <Tooltip
-            label={
-              !gatewayConnected
-                ? t("nav.gatewayNotConfigured")
-                : t("nav.gatewayConnected", {
-                    host: config?.gatewayBaseUrl || t("common.live"),
-                  })
-            }
-            align="end"
-          >
-            <button
-              type="button"
-              onClick={() => toggleDrawerTool("settings")}
-              className={cn(
-                "hidden xl:flex items-center gap-1.5 h-8 px-2.5 rounded-[6px] border whitespace-nowrap shrink-0 duration-fast ease-spring active:scale-[0.97]",
-                PRESS_TRANSITION,
-                !gatewayConnected
-                  ? "bg-[var(--accent-warm-soft)] border-accent-warm/45 text-accent-warm"
-                  : "bg-surface hover:bg-elevated border-hairline text-ink-primary",
-              )}
-            >
-              {!gatewayConnected ? (
-                <>
-                  <span className="h-2 w-2 rounded-full bg-accent-warm" />
-                  <span className="text-[11.5px] font-medium">
-                    {t("nav.connectApi")}
-                  </span>
-                </>
-              ) : (
-                <>
-                  <span className="h-1.5 w-1.5 rounded-full bg-accent-emerald shrink-0" />
-                  <span className="font-mono text-[11px] font-medium truncate max-w-[96px] 2xl:max-w-[130px]">
-                    {gatewayHost}
-                  </span>
-                </>
-              )}
-            </button>
-          </Tooltip>
         )}
+
+        {/* The TopNav button tools of the registry, each with its own live signal. */}
+        {TOPNAV_BUTTON_TOOLS.map((tool) => (
+          <tool.button
+            key={tool.id}
+            tool={tool}
+            active={activeDrawer === tool.id}
+            onClick={() => toggleDrawerTool(tool.id)}
+          />
+        ))}
 
         {/* Quick Theme Cycle (Dark <-> Light) */}
         <Tooltip
@@ -432,16 +245,29 @@ export function TopNav({
           </Button>
         </Tooltip>
 
-        {/* The TopNav button tools of the registry, each with its own live signal; Settings,
-            the last, stays at the right edge. */}
-        {TOPNAV_BUTTON_TOOLS.map((tool) => (
-          <tool.button
-            key={tool.id}
-            tool={tool}
-            active={activeDrawer === tool.id}
-            onClick={() => toggleDrawerTool(tool.id)}
-          />
-        ))}
+        <Tooltip
+          label={splitOpen ? t("nav.closeWorkspace") : t("nav.openWorkspace")}
+          align="end"
+        >
+          <Button
+            variant="ghost"
+            size="icon"
+            className={cn("relative shrink-0", splitOpen ? "bg-subtle text-ink-primary" : "text-ink-secondary")}
+            onClick={onToggleSplit}
+            aria-label={t("nav.toggleWorkspaceAria")}
+            aria-expanded={splitOpen}
+          >
+            <PanelRight className="h-4 w-4" strokeWidth={1.6} />
+            {!splitOpen && (pendingApprovalCount > 0 || hasReadyArtifact) && (
+              <span
+                className={cn(
+                  "absolute top-1 right-1 h-1.5 w-1.5 rounded-full",
+                  pendingApprovalCount > 0 ? "bg-accent-rose" : "bg-accent-warm",
+                )}
+              />
+            )}
+          </Button>
+        </Tooltip>
       </div>
     </header>
   );

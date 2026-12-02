@@ -1,6 +1,7 @@
 /**
- * UI-04: each TopNav button tool as the tool registry renders it. TopNav draws one of these for
- * every registry tool whose entry is "topnav-button"; each button shows its own live signal
+ * UI-04: each button tool as the tool registry renders it. TopNav draws one of these for every
+ * registry tool whose entry is "topnav-button", the sidebar's bottom row one for every
+ * "sidebar-footer" tool; each button shows its own live signal
  * (the context usage figure, the running background task count) read from the stores.
  */
 import { useI18n } from "@/core/i18n";
@@ -18,6 +19,8 @@ export interface TopNavButtonProps {
   /** Its drawer is the open one. */
   active: boolean;
   onClick: () => void;
+  /** Where its tooltip opens; the sidebar's bottom row needs it above the button. */
+  tooltipSide?: "top" | "bottom";
 }
 
 /** The context budget's single entry; its usage figure shows once the task has context (U-03). */
@@ -54,12 +57,13 @@ export function BudgetButton({ tool, active, onClick }: TopNavButtonProps) {
         onClick={onClick}
         aria-label={ariaLabel}
         className={cn(
-          "flex items-center justify-center gap-1.5 h-8 rounded-[6px] border whitespace-nowrap shrink-0 duration-fast ease-spring active:scale-[0.97]",
+          "flex items-center justify-center gap-1.5 h-8 rounded-md whitespace-nowrap shrink-0 duration-fast ease-spring active:scale-[0.97]",
+          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
           PRESS_TRANSITION,
           totalTokens > 0 ? "px-2 sm:px-2.5" : "w-8",
           active
-            ? "bg-elevated border-strong text-ink-primary"
-            : "bg-surface hover:bg-elevated border-hairline text-ink-secondary hover:text-ink-primary",
+            ? "bg-subtle text-ink-primary"
+            : "text-ink-secondary hover:bg-subtle hover:text-ink-primary",
         )}
       >
         <Icon className={cn("h-3.5 w-3.5 shrink-0", utilColor)} strokeWidth={1.5} />
@@ -80,18 +84,18 @@ export function TasksButton({ tool, active, onClick }: TopNavButtonProps) {
 }
 
 /** The Settings drawer's entry; its tooltip names the registry shortcut. */
-export function SettingsButton({ tool, active, onClick }: TopNavButtonProps) {
+export function SettingsButton({ tool, active, onClick, tooltipSide }: TopNavButtonProps) {
   const { t } = useI18n();
   const shortcut = tool.shortcut ? formatShortcut(tool.shortcut.mac, tool.shortcut.other) : null;
   const Icon = tool.icon;
   return (
-    <Tooltip label={shortcut ? `${t(tool.labelKey)} (${shortcut})` : t(tool.labelKey)} align="end">
+    <Tooltip label={shortcut ? `${t(tool.labelKey)} (${shortcut})` : t(tool.labelKey)} align="end" side={tooltipSide}>
       <Button
         variant="ghost"
         size="icon"
         data-tool-entry={tool.id}
         onClick={onClick}
-        className={cn(active && "text-ink-primary bg-subtle")}
+        className={cn("text-ink-sidebar", active && "text-ink-sidebar-active bg-sidebar-active")}
         aria-label={t("nav.toggleSettingsAria")}
       >
         <Icon className="h-4 w-4" strokeWidth={1.5} />

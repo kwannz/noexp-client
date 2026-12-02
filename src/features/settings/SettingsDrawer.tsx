@@ -104,7 +104,7 @@ export function SettingsDrawer({
   modelCatalogError = null,
   theme,
   onThemeChange,
-  themePreset = "warm",
+  themePreset = "paper",
   onThemePresetChange,
   onSaveConfig,
   onSyncModels,
@@ -344,14 +344,16 @@ export function SettingsDrawer({
                 </div>
               </div>
               <div
-                className="grid grid-cols-1 sm:grid-cols-3 gap-2"
+                className="grid grid-cols-1 sm:grid-cols-2 gap-2"
                 role="radiogroup"
                 aria-label={t("settings.themePreset")}
               >
                 {THEME_PRESETS.map((presetId) => {
                   const selected = themePreset === presetId;
                   const swatches =
-                    presetId === "warm"
+                    presetId === "paper"
+                      ? ["#F8F6F3", "#1B1B19", "#16181A"]
+                      : presetId === "warm"
                       ? ["#F6F3EC", "#191716", "#C15F3C"]
                       : presetId === "codex"
                         ? ["#FFFFFF", "#11151E", "#2563EB"]
