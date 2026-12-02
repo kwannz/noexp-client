@@ -196,6 +196,7 @@ The desktop integration exists, and HTTP rejection has executable coverage. Per-
 ### OpenSSH Remote Execution
 
 - Open **SSH** to import host aliases from `~/.ssh/config` or add custom hosts.
+- If a host's key changes, the connection is refused (`SSH-032`) until you confirm the new fingerprint in the **Ask** card, which shows the stored and the new fingerprint; confirming replaces the stored key in the `known_hosts` file that alias uses.
 - Host key fingerprints are presented through the unified **Ask** confirmation card on first connection; read-only mode restricts commands; cancelling an active command stops the local `ssh` process within 1 second and notifies you if the remote process may still be running.
 
 ### MCP Stdio Plugins

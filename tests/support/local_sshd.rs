@@ -1,7 +1,9 @@
+#![allow(dead_code)] // Each test binary uses its own subset of the fixture.
+
 use std::{
     fs,
     net::{TcpListener, TcpStream},
-    path::Path,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     time::{Duration, Instant},
 };
@@ -10,26 +12,31 @@ use drivers::{ssh::control_socket_path_for, SystemSshExecutor};
 use kernel::SshHostConfig;
 
 pub struct LocalSshd {
-    listener: Child,
+    listener: Option<Child>,
     executor: SystemSshExecutor,
+    dir: PathBuf,
+    port: u16,
+}
+
+fn generate_key(path: &Path) {
+    let result = Command::new("ssh-keygen")
+        .args(["-q", "-t", "ed25519", "-N", "", "-f"])
+        .arg(path)
+        .output()
+        .expect("start ssh-keygen for loopback test");
+    assert!(
+        result.status.success(),
+        "ssh-keygen: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
 }
 
 impl LocalSshd {
     pub fn start(dir: &Path) -> Self {
         let host_key = dir.join("host_ed25519");
         let client_key = dir.join("client_ed25519");
-        for key in [&host_key, &client_key] {
-            let result = Command::new("ssh-keygen")
-                .args(["-q", "-t", "ed25519", "-N", "", "-f"])
-                .arg(key)
-                .output()
-                .expect("start ssh-keygen for loopback test");
-            assert!(
-                result.status.success(),
-                "ssh-keygen: {}",
-                String::from_utf8_lossy(&result.stderr)
-            );
-        }
+        generate_key(&host_key);
+        generate_key(&client_key);
         let authorized = dir.join("authorized_keys");
         fs::copy(client_key.with_extension("pub"), &authorized).unwrap();
         let port = TcpListener::bind(("127.0.0.1", 0))
@@ -71,29 +78,99 @@ impl LocalSshd {
              IdentitiesOnly yes\n  IdentityAgent none\n  UpdateHostKeys no\n  StrictHostKeyChecking yes\n",
             user.trim(), client_key.display(), known_hosts.display(),
         )).unwrap();
-        let log = dir.join("sshd.log");
-        let listener = Command::new("/usr/sbin/sshd")
+        let mut instance = Self {
+            listener: None,
+            executor: SystemSshExecutor::new("ssh", 5, dir.join("socks"), Some(client_config)),
+            dir: dir.to_path_buf(),
+            port,
+        };
+        instance.start_server();
+        instance
+    }
+
+    /// Starts `/usr/sbin/sshd` on the fixture's fixed port and waits until it accepts.
+    pub fn start_server(&mut self) {
+        assert!(self.listener.is_none(), "temporary sshd already running");
+        let log = self.dir.join("sshd.log");
+        let mut listener = Command::new("/usr/sbin/sshd")
             .args(["-D", "-e", "-f"])
-            .arg(server_config)
+            .arg(self.dir.join("sshd_config"))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(fs::File::create(&log).unwrap())
             .spawn()
             .expect("start a temporary /usr/sbin/sshd on loopback");
-        let mut instance = Self {
-            listener,
-            executor: SystemSshExecutor::new("ssh", 5, dir.join("socks"), Some(client_config)),
-        };
         let deadline = Instant::now() + Duration::from_secs(3);
-        while TcpStream::connect(("127.0.0.1", port)).is_err() {
+        while TcpStream::connect(("127.0.0.1", self.port)).is_err() {
             assert!(
-                instance.listener.try_wait().unwrap().is_none() && Instant::now() < deadline,
+                listener.try_wait().unwrap().is_none() && Instant::now() < deadline,
                 "temporary sshd failed to listen: {}",
                 fs::read_to_string(&log).unwrap()
             );
             std::thread::sleep(Duration::from_millis(10));
         }
-        instance
+        self.listener = Some(listener);
+    }
+
+    /// Stops the listening sshd so new connections are refused. Sessions that are already
+    /// open keep their own per-connection sshd process until their client leaves.
+    pub fn stop_server(&mut self) {
+        if let Some(mut listener) = self.listener.take() {
+            listener.kill().expect("stop temporary sshd");
+            listener.wait().expect("reap temporary sshd");
+        }
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while TcpStream::connect(("127.0.0.1", self.port)).is_ok() {
+            assert!(Instant::now() < deadline, "temporary sshd still accepting after stop");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Replaces the server's host key with a new one and restarts sshd. The client's
+    /// `known_hosts` keeps the previous key, so the next connection sees a changed fingerprint.
+    pub fn rotate_host_key(&mut self) {
+        self.stop_server();
+        let host_key = self.dir.join("host_ed25519");
+        fs::remove_file(&host_key).unwrap();
+        fs::remove_file(host_key.with_extension("pub")).unwrap();
+        generate_key(&host_key);
+        self.start_server();
+    }
+
+    /// Process id of the fixture alias's OpenSSH ControlMaster, read from `ssh -O check`.
+    pub fn master_pid(&self) -> Option<u32> {
+        let output = Command::new("ssh")
+            .args(self.executor.build_control_args("check", &self.host().alias))
+            .stdin(Stdio::null())
+            .output()
+            .expect("run ssh -O check");
+        if !output.status.success() {
+            return None;
+        }
+        let text = String::from_utf8_lossy(&output.stderr);
+        let (_, rest) = text.split_once("pid=")?;
+        rest.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
+    }
+
+    /// Kills the ControlMaster with SIGKILL, as a crashed client or dropped link would.
+    pub fn kill_master(&self) -> u32 {
+        let pid = self.master_pid().expect("a live ControlMaster to kill");
+        let status = Command::new("kill").args(["-9", &pid.to_string()]).status().unwrap();
+        assert!(status.success(), "kill -9 {pid}");
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while self.master_pid().is_some() {
+            assert!(Instant::now() < deadline, "ControlMaster {pid} still answers");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        pid
+    }
+
+    pub fn known_hosts(&self) -> PathBuf {
+        self.dir.join("known_hosts")
+    }
+
+    pub fn port(&self) -> u16 {
+        self.port
     }
 
     pub fn executor(&self) -> SystemSshExecutor {
@@ -109,6 +186,34 @@ impl LocalSshd {
             updated_at: String::new(),
         }
     }
+}
+
+/// Whether a process id is alive (not exited and not a zombie), read from real `ps`.
+pub fn process_running(pid: u32) -> bool {
+    let output = Command::new("ps")
+        .args(["-p", &pid.to_string(), "-o", "stat="])
+        .output()
+        .expect("run ps");
+    let state = String::from_utf8_lossy(&output.stdout);
+    !state.trim().is_empty() && !state.trim_start().starts_with('Z')
+}
+
+/// Process ids whose full command line contains `needle`, read from real `ps`.
+pub fn pids_matching(needle: &str) -> Vec<u32> {
+    let output = Command::new("ps")
+        .args(["-axo", "pid=,stat=,command="])
+        .output()
+        .expect("run ps");
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter(|line| line.contains(needle))
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            let pid = fields.next()?.parse().ok()?;
+            let stat = fields.next()?;
+            (!stat.starts_with('Z')).then_some(pid)
+        })
+        .collect()
 }
 
 impl Drop for LocalSshd {
@@ -131,12 +236,15 @@ impl Drop for LocalSshd {
                 );
             }
         }
-        if let Err(error) = self.listener.kill() {
-            if self.listener.try_wait().ok().flatten().is_none() {
+        let Some(mut listener) = self.listener.take() else {
+            return;
+        };
+        if let Err(error) = listener.kill() {
+            if listener.try_wait().ok().flatten().is_none() {
                 eprintln!("Could not stop temporary sshd: {error}");
             }
         }
-        if let Err(error) = self.listener.wait() {
+        if let Err(error) = listener.wait() {
             eprintln!("Could not reap temporary sshd: {error}");
         }
     }

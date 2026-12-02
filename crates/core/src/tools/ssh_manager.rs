@@ -258,6 +258,11 @@ impl SshManager {
         self.executor.list_config_aliases()
     }
 
+    /// Address and `known_hosts` file OpenSSH checks for `alias`, used by host key trust.
+    pub async fn host_key_target(&self, alias: &str) -> AppResult<(String, u16, std::path::PathBuf)> {
+        self.executor.host_key_target(alias).await
+    }
+
     /// Summarises one host. `reuse_probe` lets the hot path take a fresh recorded probe instead
     /// of running `check_state`; every live probe is recorded for later reuse.
     async fn build_summary(

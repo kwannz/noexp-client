@@ -65,6 +65,14 @@ pub fn control_socket_path_for(socket_dir: &Path, alias: &str) -> PathBuf {
     socket_dir.join(format!("{}.sock", &short_hex[..12]))
 }
 
+/// Expands a leading `~/` the way OpenSSH does for its file options.
+fn expand_home(path: &str) -> String {
+    match (path.strip_prefix("~/"), kernel::home_dir()) {
+        (Some(rest), Some(home)) => home.join(rest).to_string_lossy().into_owned(),
+        _ => path.to_string(),
+    }
+}
+
 fn fnv1a_64(bytes: &[u8]) -> u64 {
     let mut hash: u64 = 0xcbf29ce484222325;
     for &b in bytes {
@@ -667,6 +675,50 @@ impl SshDriver for SystemSshExecutor {
             requested_local_port: local_port,
             notice,
         })
+    }
+
+    /// Resolves the address and user `known_hosts` file OpenSSH applies to `alias` (`ssh -G`),
+    /// so host key trust reads and writes the same file the connection checks.
+    async fn host_key_target(&self, alias: &str) -> AppResult<(String, u16, PathBuf)> {
+        validate_ssh_alias(alias)?;
+        let mut args = Vec::new();
+        if let Some(ref cfg_path) = self.config_path {
+            if cfg_path.exists() {
+                args.push("-F".to_string());
+                args.push(cfg_path.to_string_lossy().into_owned());
+            }
+        }
+        args.extend(["-G".to_string(), "--".to_string(), alias.to_string()]);
+        let out = tokio::time::timeout(
+            Duration::from_secs(SSH_PROBE_TIMEOUT_SECS),
+            Command::new(&self.binary).args(&args).stdin(Stdio::null()).kill_on_drop(true).output(),
+        )
+        .await
+        .map_err(|_| AppError::Ssh(format!("Timed out resolving SSH settings for {alias}")))?
+        .map_err(|err| AppError::Ssh(format!("Failed to run ssh -G for {alias}: {err}")))?;
+        if !out.status.success() {
+            return Err(AppError::Ssh(format!(
+                "ssh -G failed for {alias}: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            )));
+        }
+        let text = String::from_utf8_lossy(&out.stdout);
+        let value = |key: &str| {
+            text.lines()
+                .find_map(|line| line.split_once(' ').filter(|(k, _)| *k == key).map(|(_, v)| v.trim().to_string()))
+        };
+        let host = value("hostname").unwrap_or_else(|| alias.to_string());
+        let port = value("port").and_then(|p| p.parse().ok()).unwrap_or(22);
+        let files = value("userknownhostsfile").ok_or_else(|| {
+            AppError::Ssh(format!("ssh -G reported no UserKnownHostsFile for {alias}"))
+        })?;
+        // `ssh -G` joins several files with spaces without quoting; a single path may contain spaces.
+        let first = if Path::new(&expand_home(&files)).exists() {
+            files.clone()
+        } else {
+            files.split_whitespace().next().unwrap_or(&files).to_string()
+        };
+        Ok((host, port, PathBuf::from(expand_home(&first))))
     }
 
     async fn cancel_forward(
