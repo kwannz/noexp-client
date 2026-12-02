@@ -12,6 +12,9 @@ use tokio::sync::watch;
 use crate::ssh::binary::resolve_ssh_binary;
 use crate::ssh::config::{default_ssh_config_path, parse_ssh_config_file, validate_ssh_alias};
 use crate::ssh::forward::{format_local_forward_spec, pick_local_forward_port};
+use crate::ssh::remote_job::{
+    stop_remote_jobs_script, wrap_remote_command, RemoteJobs, SSH_CANCELLED_REMOTE_STOPPED,
+};
 use kernel::{
     AppError, AppResult, ErrorClass, SshConfigAlias, SshDriver, SshHostConfig, SshHostState,
     SshPortForward, SshRawOutput,
@@ -88,10 +91,69 @@ fn fnv1a_64(bytes: &[u8]) -> u64 {
 struct MasterCleanupGuard {
     binary: String,
     socket_dir: PathBuf,
+    config_path: Option<PathBuf>,
     active_aliases: Mutex<HashSet<String>>,
+    jobs: RemoteJobs,
 }
 
 impl MasterCleanupGuard {
+    /// `ssh` arguments that run the stop script for `job_ids` over the alias's existing master
+    /// (`ControlMaster=no`: never becomes a new master; bounded by a short connect timeout).
+    fn stop_jobs_args(&self, alias: &str, job_ids: &[String]) -> Vec<String> {
+        let sock = control_socket_path_for(&self.socket_dir, alias);
+        let mut args: Vec<String> = ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=3"]
+            .map(String::from)
+            .to_vec();
+        if let Some(cfg_path) = self.config_path.as_ref().filter(|p| p.exists()) {
+            args.extend(["-F".to_string(), cfg_path.to_string_lossy().into_owned()]);
+        }
+        args.extend([
+            "-o".to_string(),
+            "ControlMaster=no".to_string(),
+            "-o".to_string(),
+            format!("ControlPath={}", sock.to_string_lossy()),
+            "--".to_string(),
+            alias.to_string(),
+            stop_remote_jobs_script(job_ids),
+        ]);
+        args
+    }
+
+    /// Stops remote commands whose command future was dropped while they ran (task aborted or
+    /// app closing), blocking for at most a few seconds.
+    fn stop_jobs_blocking(&self, alias: &str, job_ids: &[String]) {
+        let spawned = std::process::Command::new(&self.binary)
+            .args(self.stop_jobs_args(alias, job_ids))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+        let stopped = spawned.map(|mut child| {
+            let deadline = Instant::now() + Duration::from_secs(4);
+            loop {
+                match child.try_wait() {
+                    Ok(Some(status)) => break status.success(),
+                    Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
+                    _ => {
+                        if let Err(err) = child.kill().and_then(|()| child.wait().map(drop)) {
+                            tracing::debug!(module = "SSH", code = "SSH-033", error = %err, "Stopping the remote-stop ssh client failed");
+                        }
+                        break false;
+                    }
+                }
+            }
+        });
+        if !matches!(stopped, Ok(true)) {
+            tracing::warn!(
+                module = "SSH",
+                code = "SSH-033",
+                alias = %alias,
+                jobs = job_ids.len(),
+                "Could not confirm remote SSH commands stopped on app exit; they may still be running"
+            );
+        }
+    }
+
     fn track(&self, alias: &str) {
         let mut guard = self
             .active_aliases
@@ -156,6 +218,31 @@ impl Drop for MasterCleanupGuard {
     }
 }
 
+/// Records one remote command as running on its alias until the command future ends. A future
+/// dropped before its command settled (task aborted, app closing) stops the remote group.
+struct RunningJob {
+    cleanup: Arc<MasterCleanupGuard>,
+    alias: String,
+    job_id: String,
+    settled: bool,
+}
+
+impl RunningJob {
+    fn start(cleanup: &Arc<MasterCleanupGuard>, alias: &str, job_id: &str) -> Self {
+        cleanup.jobs.start(alias, job_id);
+        Self { cleanup: Arc::clone(cleanup), alias: alias.to_string(), job_id: job_id.to_string(), settled: false }
+    }
+}
+
+impl Drop for RunningJob {
+    fn drop(&mut self) {
+        if !self.settled {
+            self.cleanup.stop_jobs_blocking(&self.alias, std::slice::from_ref(&self.job_id));
+        }
+        self.cleanup.jobs.finish(&self.alias, &self.job_id);
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct SystemSshExecutor {
     binary: String,
@@ -184,7 +271,9 @@ impl SystemSshExecutor {
         let cleanup = Arc::new(MasterCleanupGuard {
             binary: bin.clone(),
             socket_dir: socket_dir.clone(),
+            config_path: config_path.clone(),
             active_aliases: Mutex::new(HashSet::new()),
+            jobs: RemoteJobs::default(),
         });
         Self {
             binary: bin,
@@ -197,6 +286,36 @@ impl SystemSshExecutor {
 
     pub fn socket_dir(&self) -> &Path {
         &self.socket_dir
+    }
+
+    /// Stops the remote process groups of `job_ids` on `alias`; true only when confirmed gone.
+    async fn stop_remote_jobs(&self, alias: &str, job_ids: &[String]) -> bool {
+        let out = tokio::time::timeout(
+            Duration::from_secs(3),
+            Command::new(&self.binary)
+                .args(self.cleanup.stop_jobs_args(alias, job_ids))
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .kill_on_drop(true)
+                .output(),
+        )
+        .await;
+        let detail = match out {
+            Ok(Ok(output)) if output.status.success() => return true,
+            Ok(Ok(output)) => format!("exit {}: {}", output.status, String::from_utf8_lossy(&output.stderr).trim()),
+            Ok(Err(err)) => err.to_string(),
+            Err(_) => "timed out".to_string(),
+        };
+        tracing::warn!(
+            module = "SSH",
+            code = "SSH-033",
+            alias = %alias,
+            jobs = job_ids.len(),
+            detail = %detail,
+            "Could not confirm remote SSH commands stopped; they may still be running"
+        );
+        false
     }
 
     fn ensure_socket_dir(&self) -> AppResult<()> {
@@ -456,6 +575,12 @@ impl SshDriver for SystemSshExecutor {
             return Ok(());
         }
 
+        // Stop remote commands still running on this host before their channels close.
+        let running = self.cleanup.jobs.running(&host.alias);
+        if !running.is_empty() {
+            self.stop_remote_jobs(&host.alias, &running).await;
+        }
+
         let sock = control_socket_path_for(&self.socket_dir, &host.alias);
         let args = self.build_control_args("exit", &host.alias);
         let res = tokio::time::timeout(
@@ -526,7 +651,9 @@ impl SshDriver for SystemSshExecutor {
         self.ensure_socket_dir()?;
 
         let use_mux = platform_supports_control_master();
-        let args = self.build_command_args(&host.alias, command, use_mux);
+        let job_id = uuid::Uuid::new_v4().simple().to_string();
+        let args = self.build_command_args(&host.alias, &wrap_remote_command(&job_id, command), use_mux);
+        let mut job = RunningJob::start(&self.cleanup, &host.alias, &job_id);
         let started = Instant::now();
 
         let child = Command::new(&self.binary)
@@ -543,8 +670,9 @@ impl SshDriver for SystemSshExecutor {
                 ))
             })?;
 
-        let wait_fut = child.wait_with_output();
-        let output = if let Some(ref mut rx) = cancel_rx {
+        // The local client is killed (kill_on_drop) as soon as the wait future is dropped below.
+        let wait_fut = tokio::time::timeout(timeout, child.wait_with_output());
+        let finished = if let Some(ref mut rx) = cancel_rx {
             tokio::select! {
                 biased;
                 _ = async {
@@ -553,34 +681,42 @@ impl SshDriver for SystemSshExecutor {
                             std::future::pending::<()>().await;
                         }
                     }
-                } => {
-                    tracing::info!(
-                        module = "SSH",
-                        code = "SSH-013",
-                        alias = %host.alias,
-                        "{SSH_CANCELLED_REMOTE_WARNING}"
-                    );
-                    return Err(AppError::Cancelled(format!(
-                        "{SSH_CANCELLED_REMOTE_WARNING} [host: {}]",
-                        host.alias
-                    )));
-                }
-                res = tokio::time::timeout(timeout, wait_fut) => {
-                    res.map_err(|_| AppError::Ssh(format!("SSH command timed out after {}ms on {}", timeout.as_millis(), host.alias)))?
-                        .map_err(|err| AppError::Ssh(format!("SSH process wait failed: {err}")))?
-                }
+                } => None,
+                res = wait_fut => Some(res),
             }
         } else {
-            tokio::time::timeout(timeout, wait_fut)
-                .await
-                .map_err(|_| {
-                    AppError::Ssh(format!(
-                        "SSH command timed out after {}ms on {}",
-                        timeout.as_millis(),
-                        host.alias
-                    ))
-                })?
-                .map_err(|err| AppError::Ssh(format!("SSH process wait failed: {err}")))?
+            Some(wait_fut.await)
+        };
+        let output = match finished {
+            Some(Ok(res)) => {
+                job.settled = true;
+                res.map_err(|err| AppError::Ssh(format!("SSH process wait failed: {err}")))?
+            }
+            Some(Err(_elapsed)) => {
+                let stopped = self.stop_remote_jobs(&host.alias, std::slice::from_ref(&job.job_id)).await;
+                job.settled = true;
+                let remote = if stopped {
+                    "the remote command was stopped"
+                } else {
+                    "the remote command may still be running"
+                };
+                return Err(AppError::Ssh(format!(
+                    "SSH command timed out after {}ms on {}; {remote}",
+                    timeout.as_millis(),
+                    host.alias
+                )));
+            }
+            None => {
+                let stopped = self.stop_remote_jobs(&host.alias, std::slice::from_ref(&job.job_id)).await;
+                job.settled = true;
+                let notice = if stopped {
+                    SSH_CANCELLED_REMOTE_STOPPED
+                } else {
+                    SSH_CANCELLED_REMOTE_WARNING
+                };
+                tracing::info!(module = "SSH", code = "SSH-013", alias = %host.alias, "{notice}");
+                return Err(AppError::Cancelled(format!("{notice} [host: {}]", host.alias)));
+            }
         };
 
         if use_mux && output.status.success() {

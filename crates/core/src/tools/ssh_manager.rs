@@ -30,6 +30,14 @@ pub const DEFAULT_SSH_TIMEOUT_SECS: u64 = 30;
 pub(crate) const SSH_PROBE_CACHE_TTL: Duration = Duration::from_secs(30);
 pub const SSH_CANCELLED_REMOTE_NOTICE: &str =
     "Stopped waiting for SSH command; the remote command may still be running (已停止等待，远端命令可能仍在运行)";
+/// Text the OpenSSH driver puts in a cancel error once it confirmed the remote group stopped.
+const SSH_REMOTE_STOPPED_MARKER: &str = "remote command was stopped";
+
+/// Whether a cancelled SSH command may have left its remote process running (SSH-01): true
+/// unless the driver confirmed it stopped the remote process group.
+pub fn ssh_cancel_left_remote_running(cancel_message: &str) -> bool {
+    !cancel_message.contains(SSH_REMOTE_STOPPED_MARKER)
+}
 
 /// One live `check_state` result. It is reused only while it is younger than
 /// `SSH_PROBE_CACHE_TTL` and the host still has the alias and runtime connection state it had
@@ -509,7 +517,7 @@ impl SshManager {
         {
             Ok(out) => out,
             Err(AppError::Cancelled(msg)) => {
-                return Err(if msg.contains("远端命令可能仍在运行")
+                return Err(if msg.contains("远端命令可能仍在运行") || msg.contains(SSH_REMOTE_STOPPED_MARKER)
                     || msg.contains("may still be running")
                 {
                     AppError::Cancelled(msg)

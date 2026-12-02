@@ -496,6 +496,10 @@ impl<'a> ToolExecContext<'a> {
                 emit_ssh_bg(st, stage, format!("exit={}", res.exit_code));
                 res
             }
+            Err(AppError::Cancelled(msg)) if !crate::tools::ssh_manager::ssh_cancel_left_remote_running(&msg) => {
+                emit_ssh_bg(BackgroundTaskStatus::Cancelled, "cancelled", msg.clone());
+                return Ok(ToolExecOutcome::Cancelled(Some(msg)));
+            }
             Err(AppError::Cancelled(msg)) => {
                 emit_ssh_bg(
                     BackgroundTaskStatus::MayStillBeRunning,

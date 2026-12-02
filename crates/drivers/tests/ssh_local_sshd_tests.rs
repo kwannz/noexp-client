@@ -130,8 +130,8 @@ async fn r03_cancelling_a_running_remote_sleep_returns_under_one_second() {
     assert!(matches!(err, AppError::Cancelled(_)), "expected AppError::Cancelled, got: {err:?}");
     let err_text = err.to_string();
     assert!(
-        err_text.contains("远端命令可能仍在运行") && err_text.contains("may still be running"),
-        "R-13: cancelled SSH command must warn that the remote command may still be running, got: {err_text}"
+        err_text.contains("远端命令已停止") && err_text.contains("remote command was stopped"),
+        "SSH-01: a cancel that stopped the remote process group must say so, got: {err_text}"
     );
     assert!(
         elapsed < Duration::from_millis(1_200),

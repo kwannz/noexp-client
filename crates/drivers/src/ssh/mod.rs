@@ -3,6 +3,7 @@ pub mod client;
 pub mod config;
 pub mod forward;
 pub mod host_key;
+mod remote_job;
 #[cfg(test)]
 mod tests;
 

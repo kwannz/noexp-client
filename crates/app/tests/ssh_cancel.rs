@@ -1,4 +1,4 @@
-//! Manual SSH cancellation detaches the local client; remote completion remains unknown.
+//! Manual SSH cancellation stops the local client and the remote process group (SSH-01).
 #![cfg(unix)]
 
 #[path = "../../../tests/support/local_sshd.rs"]
@@ -59,7 +59,7 @@ fn running(pid: u32) -> bool {
 }
 
 #[test]
-fn cancelling_manual_ssh_stops_the_local_client_and_records_that_remote_work_may_continue() {
+fn cancelling_manual_ssh_stops_the_local_client_and_the_remote_process() {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -110,24 +110,20 @@ fn cancelling_manual_ssh_stops_the_local_client_and_records_that_remote_work_may
         let start = Instant::now();
         assert!(ctx.cancel_background_task(&task.task_id).await.unwrap());
         let response = tokio::time::timeout(Duration::from_secs(1), exec).await.unwrap().unwrap();
-        assert!(matches!(response, Err(AppError::Cancelled(ref text)) if text.contains("may still be running")), "{response:?}");
+        assert!(matches!(response, Err(AppError::Cancelled(ref text)) if text.contains("remote command was stopped")), "{response:?}");
         while running(ssh_pid) {
             assert!(start.elapsed() < Duration::from_secs(1), "local ssh child still running");
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         assert!(start.elapsed() < Duration::from_secs(1));
+        assert!(!running(remote_pid), "the remote process must be stopped by the cancel");
         let detached = ctx.list_background_tasks().unwrap().into_iter().find(|item| item.task_id == task.task_id).unwrap();
-        assert_eq!(detached.status, BackgroundTaskStatus::MayStillBeRunning);
-        assert_eq!(detached.stage.as_deref(), Some("may_still_be_running"));
+        assert_eq!(detached.status, BackgroundTaskStatus::Cancelled);
+        assert_eq!(detached.stage.as_deref(), Some("cancelled"));
         assert!(!detached.cancellable);
         assert!(!ctx.cancel_background_task(&task.task_id).await.unwrap());
 
         ctx.disconnect_ssh_profile(&saved.id, sink.as_ref()).await.unwrap();
         assert_eq!(ssh_driver.check_state(&host).await.unwrap(), SshHostState::Disconnected);
-        tokio::time::timeout(Duration::from_secs(5), async {
-            while running(remote_pid) {
-                tokio::time::sleep(Duration::from_millis(25)).await;
-            }
-        }).await.expect("the bounded remote process must end before the fixture is removed");
     });
 }

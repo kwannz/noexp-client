@@ -197,7 +197,7 @@ The desktop integration exists, and HTTP rejection has executable coverage. Per-
 
 - Open **SSH** to import host aliases from `~/.ssh/config` or add custom hosts.
 - If a host's key changes, the connection is refused (`SSH-032`) until you confirm the new fingerprint in the **Ask** card, which shows the stored and the new fingerprint; confirming replaces the stored key in the `known_hosts` file that alias uses.
-- Host key fingerprints are presented through the unified **Ask** confirmation card on first connection; read-only mode restricts commands; cancelling an active command stops the local `ssh` process within 1 second and notifies you if the remote process may still be running.
+- Host key fingerprints are presented through the unified **Ask** confirmation card on first connection; read-only mode restricts commands; cancelling an active command stops the local `ssh` process and the remote command's whole process group within 1 second, and tells you when the remote stop could not be confirmed (the command may still be running). Disconnecting stops commands still running on that host and closes its forwards; closing the app does the same.
 
 ### MCP Stdio Plugins
 
