@@ -18,8 +18,8 @@ use kernel::{
 };
 
 use crate::guard::guardrails::{assess_ssh_command_with_policy, AskGate, AskOutcome};
-use crate::guard::mode_policy::{evaluate_mode_policy, M5Action, ModePolicyContext, SubsystemAction};
-use crate::guard::workspace_sandbox::{is_read_only_inspection_command, PermissionVerdict};
+use crate::guard::mode_policy::{evaluate_mode_policy, require_ssh_command_mode, M5Action, ModePolicyContext, SubsystemAction};
+use crate::guard::workspace_sandbox::PermissionVerdict;
 use crate::guard::rules::GuardPolicy;
 use crate::guard::user_rules::load_guard_policy_for_target;
 use crate::tools::plugin_tool::{
@@ -397,14 +397,7 @@ impl<'a> ToolExecContext<'a> {
                 kernel::PermissionMode::Plan
             }
         };
-        let sub_act = if is_read_only_inspection_command(&args.command) { SubsystemAction::SshReadOnly } else { SubsystemAction::SshMutating };
-        let empty_cfg = kernel::GlobalConfig::default();
-        if let PermissionVerdict::Deny { code, reason, .. } = evaluate_mode_policy(
-            &ModePolicyContext { workspace_root: std::path::Path::new("."), mode: conv_mode, config: &empty_cfg, session_allowed_prefixes: &[], conversation_file_edits_granted: false },
-            M5Action::Subsystem(sub_act),
-        ) {
-            return Err(AppError::coded(code, kernel::ErrorClass::UserFixable, reason));
-        }
+        require_ssh_command_mode(conv_mode, &args.command)?;
 
         let profile = self.ssh.get_profile(&args.profile_id).await?;
         let live_policy = load_guard_policy_for_target(self.store, "ssh");

@@ -350,6 +350,20 @@ pub fn require_mode_capability(mode: PermissionMode, capability: ModeCapability)
     Err(AppError::coded(code, ErrorClass::UserFixable, message))
 }
 
+/// M5 Row 7 for one SSH command, the single mode gate for the agent tool and the remote
+/// terminal: Plan allows read-only inspection and denies anything else (`PRM-013`).
+pub fn require_ssh_command_mode(mode: PermissionMode, command: &str) -> AppResult<()> {
+    let action = if is_read_only_inspection_command(command) { SubsystemAction::SshReadOnly } else { SubsystemAction::SshMutating };
+    let config = GlobalConfig::default();
+    let ctx = ModePolicyContext {
+        workspace_root: Path::new("."), mode, config: &config, session_allowed_prefixes: &[], conversation_file_edits_granted: false,
+    };
+    match evaluate_mode_policy(&ctx, M5Action::Subsystem(action)) {
+        PermissionVerdict::Deny { code, reason, .. } => Err(AppError::coded(code, ErrorClass::UserFixable, reason)),
+        PermissionVerdict::Allow | PermissionVerdict::Ask { .. } => Ok(()),
+    }
+}
+
 /// M5 file-edit rule after validating the target within an existing or newly proposed workspace.
 pub(crate) fn file_write_permission(mode: PermissionMode, granted: bool, path: &Path) -> PermissionVerdict {
     if !mode_allows(mode, ModeCapability::FileWrite) {

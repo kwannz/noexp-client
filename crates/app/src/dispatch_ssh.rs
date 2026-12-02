@@ -1,6 +1,7 @@
 //! SSH host, trust, forward and command handlers (`crates/app/src/dispatch_ssh.rs`).
 
 use core::tools::ssh_manager::SshExecResult;
+use core::guard::require_ssh_command_mode;
 use core::{assess_ssh_command, request_trust_host_and_persist, AskOutcome, HostKeyChallenge};
 use kernel::{
     AppError, AppResult, ErrorClass, EventSink, RunEvent, SshConfigAlias, SshExecRequest,
@@ -241,6 +242,12 @@ impl AppContext {
             Some(id) => id.to_string(),
             None => String::new(),
         };
+        // The conversation's permission mode applies on a server as it does locally.
+        let mode = match req.conversation_id.as_deref().filter(|id| !id.trim().is_empty()) {
+            Some(id) => self.store.get_conversation(id)?.permission_mode,
+            None => self.store.get_config()?.default_permission_mode,
+        };
+        require_ssh_command_mode(mode, &req.command)?;
 
         if let Some(finding) =
             assess_ssh_command(&profile.alias, &req.command, profile.read_only_mode)
