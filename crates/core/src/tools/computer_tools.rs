@@ -20,7 +20,7 @@ use crate::guard::mode_policy::{require_mode_capability, ModeCapability};
 use crate::guard::AskOutcome;
 use crate::tools::computer_control::{
     action_target_window, authorize_launch, authorize_window, begin_op, bind_to_window, ref_owner_window, remember_snapshot, capture_screenshot, keep_cancel,
-    resolve_target_window, reverify_window, ComputerCallContext,
+    resolve_target_window, reverify_target, reverify_window, ComputerCallContext,
 };
 use crate::tools::browser_ssh::ToolExecOutcome;
 use crate::tools::spec::ToolSpec;
@@ -568,9 +568,10 @@ pub async fn execute_guarded_computer_action(
         }
     }
 
-    // Approval waits can be long: the approved window must still be the live target.
+    // Approval waits can be long: the approved window must still be the live target, and a
+    // click must still land in it.
     if let Some(w) = &window {
-        reverify_window(driver, w).await?;
+        reverify_target(driver, &effective_req.action, w).await?;
     }
     if *cancel.borrow() {
         return Ok(Err(Some("Computer action cancelled".to_string())));

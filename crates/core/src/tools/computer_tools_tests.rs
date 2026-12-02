@@ -532,3 +532,26 @@ async fn a_click_where_an_unapproved_window_overlaps_the_focused_one_is_refused(
     assert!(desk.gate.list_pending().is_empty());
     assert_eq!(desk.delivered(), 0);
 }
+
+#[tokio::test]
+async fn a_click_whose_point_moved_to_another_window_during_approval_is_refused() {
+    let desk = Desk::two_apps();
+    let ctx = desk.ctx(PermissionMode::Collaborate, None);
+    let approvals = async {
+        desk.answer(RULE_COMPUTER_APP_ACCESS, AskDecision::ApproveOnce).await;
+        // While the user answered, Calculator moved away and Notes now lies under the point.
+        desk.peer.update(|s| {
+            s["windows"][0]["bounds"]["x"] = json!(2000.0);
+            s["windows"][1]["bounds"]["x"] = json!(0.0);
+        });
+        desk.answer("computer_foreground_escalation", AskDecision::ApproveOnce).await;
+    };
+    let (clicked, ()) = tokio::join!(
+        execute_guarded_computer_action(&ctx, mouse_click("Calculator", 40.0, 50.0), None),
+        approvals,
+    );
+    let err = clicked.expect_err("the point now lands in Notes");
+    assert_eq!(err.code(), "CMP-046", "{err}");
+    assert!(err.to_string().contains("Notes"), "{err}");
+    assert_eq!(desk.delivered(), 0, "Notes was never approved");
+}

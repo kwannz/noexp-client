@@ -548,6 +548,26 @@ pub(crate) async fn reverify_window(driver: &dyn ComputerDriver, window: &Comput
     }
 }
 
+/// Immediately before delivery: the authorised window is still the same live window and, for
+/// a click at screen coordinates, still the window that receives that point.
+pub(crate) async fn reverify_target(
+    driver: &dyn ComputerDriver,
+    action: &ComputerAction,
+    window: &ComputerWindowInfo,
+) -> AppResult<()> {
+    reverify_window(driver, window).await?;
+    if let ComputerAction::MouseClick { x, y, .. } = action {
+        let receiver = window_at_point(driver, *x, *y).await?;
+        if receiver.id != window.id {
+            return Err(target_changed(format!(
+                "the click at ({x:.0}, {y:.0}) would now land in '{}', not in the approved {} window",
+                receiver.app_name, window.app_name
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// A screenshot ready for single-use model input: metadata for the tool output, the image
 /// itself, and a digest used to notice a screen that stopped changing.
 pub(crate) struct AuthorizedScreenshot {
