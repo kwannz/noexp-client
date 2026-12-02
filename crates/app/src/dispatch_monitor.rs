@@ -222,7 +222,7 @@ impl AppContext {
 
     pub fn get_code_metrics(&self) -> AppResult<CodeMetricsSnapshot> {
         let root = crate::code_metrics::resolve_workspace_root();
-        crate::code_metrics::collect_workspace_metrics(&root, self.store.as_ref())
+        crate::code_metrics::collect_workspace_metrics(&root)
     }
 
     pub fn list_version_milestones(&self) -> AppResult<Vec<VersionMilestone>> {

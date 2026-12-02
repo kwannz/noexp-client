@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Code2,
   FileCode2,
-  Gauge,
   Layers,
   Loader2,
   RefreshCw,
@@ -43,7 +42,6 @@ export function computeLocBreakdown(snapshot: CodeMetricsSnapshot): Array<{
 export function evaluateRule10Health(snapshot: CodeMetricsSnapshot): {
   maxFileOk: boolean;
   maxFilePct: number;
-  completenessPct: number;
 } {
   const maxFilePct = Math.min(
     100,
@@ -52,10 +50,6 @@ export function evaluateRule10Health(snapshot: CodeMetricsSnapshot): {
   return {
     maxFileOk: snapshot.maxFileLoc <= MAX_FILE_LOC_LIMIT,
     maxFilePct,
-    completenessPct: Math.max(
-      0,
-      Math.min(100, Math.round(snapshot.completenessPct)),
-    ),
   };
 }
 
@@ -128,7 +122,7 @@ export function CodeMetricsTab() {
       ) : metrics && health ? (
         <>
           {/* KPI Summary Grid */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+          <div className="grid grid-cols-2 gap-2">
             <div className="rounded-xl border border-hairline bg-surface p-2.5">
               <div className="flex items-center gap-1 text-[11px] text-ink-muted">
                 <Code2 className="h-3 w-3 text-accent-cool" />
@@ -150,20 +144,6 @@ export function CodeMetricsTab() {
               <div className="mt-1 font-mono text-[15px] font-semibold tabular-nums text-ink-primary">
                 {t3("codeMetrics.kernelLines", { loc: metrics.kernelLoc.toLocaleString() })}
               </div>
-            </div>
-
-            <div className="rounded-xl border border-hairline bg-surface p-2.5 col-span-2 sm:col-span-1">
-              <div className="flex items-center gap-1 text-[11px] text-ink-muted">
-                <Gauge className="h-3 w-3 text-accent-emerald" />
-                <span>{t3("codeMetrics.completeness")}</span>
-              </div>
-              <div className="mt-1 font-mono text-[17px] font-semibold tabular-nums text-accent-emerald">
-                {health.completenessPct}%
-              </div>
-              <Meter
-                className="mt-1 h-1.5"
-                segments={[{ pct: health.completenessPct, className: "bg-accent-emerald" }]}
-              />
             </div>
           </div>
 

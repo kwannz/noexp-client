@@ -51,11 +51,6 @@ export const codeMetricsCatalog = {
     zhCN: "{loc} / 1,000 行",
     zhTW: "{loc} / 1,000 行",
   },
-  "codeMetrics.completeness": {
-    en: "Delivery Completeness",
-    zhCN: "进度完整度",
-    zhTW: "進度完整度",
-  },
   "codeMetrics.locBreakdown": {
     en: "Codebase LOC Distribution",
     zhCN: "代码行数分布",

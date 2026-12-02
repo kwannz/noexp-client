@@ -1,8 +1,8 @@
-//! Real-time workspace LOC, shared-module reuse, and completeness scanner
+//! Real-time workspace LOC and shared-module reuse scanner
 //! (`crates/app/src/code_metrics.rs`).
 //!
 //! Strictly obeys Rule 2 (zero `std::process::Command`, pure `std::fs` traversal) and
-//! Rule 10 (compact, well under 1,000 lines). Computes real metrics from disk and `Store`
+//! Rule 10 (compact, well under 1,000 lines). Computes real metrics from the source tree
 //! with zero fabricated numbers.
 
 use std::collections::HashMap;
@@ -10,17 +10,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use kernel::{
-    AppError, AppResult, ErrorClass, WorkTaskStatus,
-};
-use store::SqliteStore;
+use kernel::{AppError, AppResult, ErrorClass};
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)] #[serde(rename_all = "camelCase")]
 pub struct ReuseMetric { pub module_path: String, pub import_count: u32, pub lines: u32 }
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)] #[serde(rename_all = "camelCase")]
 pub struct CodeMetricsSnapshot {
     pub total_files: u32, pub total_loc: u32, pub rust_loc: u32, pub ts_loc: u32, pub test_loc: u32,
-    pub kernel_loc: u32, pub max_file_loc: u32, pub max_file_path: String, pub completeness_pct: u8,
+    pub kernel_loc: u32, pub max_file_loc: u32, pub max_file_path: String,
     pub top_reused: Vec<ReuseMetric>, pub generated_at: String,
 }
 
@@ -36,7 +33,6 @@ const SKIP_DIRS: &[&str] = &[
 ];
 
 const MAX_REUSE_ENTRIES: usize = 15;
-const RULE10_MAX_FILE_LINES: u32 = 1_000;
 
 /// Per-crate or per-frontend-directory LOC summary.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,26 +45,12 @@ pub struct AreaLocSummary {
     pub max_file_path: String,
 }
 
-/// Detailed progress completeness breakdown across ledger, tasks, todos, and Rule 17.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CompletenessBreakdown {
-    pub ledger_closed: u32,
-    pub ledger_total: u32,
-    pub tasks_done: u32,
-    pub tasks_total: u32,
-    pub todos_done: u32,
-    pub todos_total: u32,
-    pub rule17_score_pct: u8,
-    pub overall_pct: u8,
-}
-
-/// Full detailed scan output combining the kernel `CodeMetricsSnapshot` DTO with area &
-/// completeness breakdowns for diagnostics and CLI reporting.
+/// Full detailed scan output combining the `CodeMetricsSnapshot` DTO with the per-area
+/// breakdown.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DetailedWorkspaceMetrics {
     pub snapshot: CodeMetricsSnapshot,
     pub by_area: Vec<AreaLocSummary>,
-    pub completeness: CompletenessBreakdown,
 }
 
 /// Resolves the workspace root directory containing `Cargo.toml`, `crates/`, and `src/`.
@@ -324,67 +306,9 @@ const SHARED_REUSE_TARGETS: &[SharedTarget] = &[
     },
 ];
 
-fn parse_fix_ledger_progress(root: &Path) -> (u32, u32) {
-    let ledger_path = root.join("docs").join("fix-ledger.md");
-    let Ok(raw) = fs::read_to_string(&ledger_path) else {
-        return (0, 0);
-    };
-    let mut total = 0u32;
-    let mut closed = 0u32;
-    for line in raw.lines() {
-        let trimmed = line.trim();
-        if !trimmed.starts_with("| ") {
-            continue;
-        }
-        let mut cols = trimmed.split('|').map(str::trim);
-        let _leading = cols.next();
-        let Some(id_col) = cols.next() else {
-            continue;
-        };
-        let Some(desc_col) = cols.next() else {
-            continue;
-        };
-        if is_ledger_id(id_col) {
-            total += 1;
-            if desc_col.contains("已修") {
-                closed += 1;
-            }
-        }
-    }
-    (closed, total)
-}
-
-fn is_ledger_id(token: &str) -> bool {
-    let Some((prefix, num)) = token.split_once('-') else {
-        return false;
-    };
-    prefix.len() == 1
-        && prefix.bytes().all(|b| b.is_ascii_uppercase())
-        && num.len() == 2
-        && num.bytes().all(|b| b.is_ascii_digit())
-}
-
-fn compute_rule17_score(root: &Path, max_file_loc: u32, test_loc: u32) -> u8 {
-    let checks = [
-        root.join("crates/app/src/dispatch.rs").is_file(),
-        root.join("src/App.tsx").is_file() && root.join("src/features").is_dir(),
-        root.join("src/core/i18n/en.ts").is_file()
-            && root.join("src/core/i18n/zh-CN.ts").is_file()
-            && root.join("src/core/i18n/zh-TW.ts").is_file(),
-        test_loc > 0 && root.join("tests").is_dir(),
-        root.join("README.md").is_file() && root.join("docs/glossary.md").is_file(),
-        max_file_loc > 0 && max_file_loc <= RULE10_MAX_FILE_LINES,
-    ];
-    let passed = checks.iter().filter(|&&ok| ok).count() as u32;
-    ((passed * 100) / (checks.len() as u32)) as u8
-}
-
 /// Scans the workspace purely via `std::fs` (zero subprocesses) and returns the full
 /// `DetailedWorkspaceMetrics` breakdown alongside the frozen kernel `CodeMetricsSnapshot`.
-pub fn collect_detailed_workspace_metrics(
-    root: &Path,
-    store: Option<&SqliteStore>,
-) -> AppResult<DetailedWorkspaceMetrics> {
+pub fn collect_detailed_workspace_metrics(root: &Path) -> AppResult<DetailedWorkspaceMetrics> {
     let mut rust_files = Vec::new();
     let mut ts_files = Vec::new();
     let mut test_js_files = Vec::new();
@@ -515,42 +439,6 @@ pub fn collect_detailed_workspace_metrics(
     });
     top_reused.truncate(MAX_REUSE_ENTRIES);
 
-    let (ledger_closed, ledger_total) = parse_fix_ledger_progress(root);
-    let (tasks_done, tasks_total, tasks_avg_pct) = match store.and_then(|s| s.list_work_tasks(None, None, None).ok()) {
-        Some(tasks) if !tasks.is_empty() => {
-            let total = tasks.len() as u32;
-            let done = tasks
-                .iter()
-                .filter(|t| t.status == WorkTaskStatus::Done)
-                .count() as u32;
-            let sum_pct: u32 = tasks.iter().map(|t| u32::from(t.progress_pct.min(100))).sum();
-            (done, total, Some((sum_pct / total) as u8))
-        }
-        _ => (0, 0, None),
-    };
-    let (todos_done, todos_total, todos_pct) = match store.and_then(|s| s.list_todos(true, None).ok()) {
-        Some(todos) if !todos.is_empty() => {
-            let total = todos.len() as u32;
-            let done = todos.iter().filter(|t| t.done).count() as u32;
-            (done, total, Some(((done * 100) / total) as u8))
-        }
-        _ => (0, 0, None),
-    };
-
-    let rule17_score_pct = compute_rule17_score(root, max_file_loc, test_loc);
-    let mut score_components: Vec<u32> = vec![u32::from(rule17_score_pct)];
-    if let Some(pct) = (ledger_closed * 100).checked_div(ledger_total) {
-        score_components.push(pct);
-    }
-    if let Some(tp) = tasks_avg_pct {
-        score_components.push(u32::from(tp));
-    }
-    if let Some(tdp) = todos_pct {
-        score_components.push(u32::from(tdp));
-    }
-    let overall_pct = (score_components.iter().sum::<u32>() / score_components.len() as u32)
-        .min(100) as u8;
-
     let mut by_area: Vec<AreaLocSummary> = area_map.into_values().collect();
     by_area.sort_by(|a, b| a.area.cmp(&b.area));
 
@@ -564,7 +452,6 @@ pub fn collect_detailed_workspace_metrics(
         kernel_loc,
         max_file_loc,
         max_file_path,
-        completeness_pct: overall_pct,
         top_reused,
         generated_at: utc_now_rfc3339(),
     };
@@ -572,22 +459,12 @@ pub fn collect_detailed_workspace_metrics(
     Ok(DetailedWorkspaceMetrics {
         snapshot,
         by_area,
-        completeness: CompletenessBreakdown {
-            ledger_closed,
-            ledger_total,
-            tasks_done,
-            tasks_total,
-            todos_done,
-            todos_total,
-            rule17_score_pct,
-            overall_pct,
-        },
     })
 }
 
 /// Canonical entry point for `AppContext::get_code_metrics` (wired in Phase 3B).
-pub fn collect_workspace_metrics(root: &Path, store: &SqliteStore) -> AppResult<CodeMetricsSnapshot> {
-    Ok(collect_detailed_workspace_metrics(root, Some(store))?.snapshot)
+pub fn collect_workspace_metrics(root: &Path) -> AppResult<CodeMetricsSnapshot> {
+    Ok(collect_detailed_workspace_metrics(root)?.snapshot)
 }
 
 #[cfg(test)]
@@ -607,21 +484,21 @@ mod tests {
     }
 
     #[test]
-    fn parses_ledger_closed_and_total_counts() {
-        let md = "# Ledger\n| ID | Status |\n|---|---|\n| S-01 | 已修 |\n| S-02 | 待修 |\n| R-01 | 已修复 |\n";
-        let dir = std::env::temp_dir().join(format!(
-            "noexp_metrics_ledger_{}",
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or(0)
-        ));
-        let docs = dir.join("docs");
-        fs::create_dir_all(&docs).expect("create temp docs");
-        fs::write(docs.join("fix-ledger.md"), md).expect("write temp ledger");
-        assert_eq!(parse_fix_ledger_progress(&dir), (2, 3));
-        let removed = fs::remove_dir_all(&dir);
-        assert!(removed.is_ok());
+    fn snapshot_carries_no_completion_figure_derived_from_the_docs() {
+        // DOC-E06: the engineering ledger is not user data, so a project root whose
+        // docs/fix-ledger.md marks every item fixed yields no completion figure at all.
+        let dir = tempfile::tempdir().expect("temp workspace");
+        let docs = dir.path().join("docs");
+        let core_src = dir.path().join("crates/core/src");
+        fs::create_dir_all(&docs).expect("docs");
+        fs::create_dir_all(&core_src).expect("core src");
+        fs::write(docs.join("fix-ledger.md"), "| S-01 | 已修 |\n| S-02 | 已修 |\n").expect("ledger");
+        fs::write(core_src.join("lib.rs"), "pub const B: u8 = 2;\n").expect("core file");
+        let snap = collect_detailed_workspace_metrics(dir.path()).expect("scan").snapshot;
+        let json = serde_json::to_value(&snap).expect("serialize snapshot");
+        let keys: Vec<&str> = json.as_object().expect("object").keys().map(String::as_str).collect();
+        assert!(!keys.iter().any(|k| k.contains("completeness") || k.contains("ledger")), "keys: {keys:?}");
+        assert_eq!(snap.rust_loc, 1);
     }
 
     #[test]
@@ -635,7 +512,7 @@ mod tests {
         fs::create_dir_all(&core_src).expect("core src");
         fs::write(kernel_src.join("types.rs"), "pub const A: u8 = 1;\n".repeat(1_200)).expect("kernel file");
         fs::write(core_src.join("lib.rs"), "pub const B: u8 = 2;\n".repeat(40)).expect("core file");
-        let snap = collect_detailed_workspace_metrics(dir.path(), None).expect("scan").snapshot;
+        let snap = collect_detailed_workspace_metrics(dir.path()).expect("scan").snapshot;
         assert_eq!(snap.kernel_loc, 1_200);
         assert_eq!((snap.max_file_loc, snap.max_file_path.as_str()), (40, "crates/core/src/lib.rs"));
     }
