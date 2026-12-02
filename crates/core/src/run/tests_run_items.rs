@@ -35,7 +35,7 @@ async fn gateway(
         .await
         .expect("local model gateway");
     let (directory, store, runner) =
-        setup_runner_with_gateway(listener.local_addr().expect("address"), 0, 0.0);
+        setup_runner_with_gateway(listener.local_addr().expect("address"), 0);
     let (requests, peer) = responses::scripted_with(
         listener,
         responses::directory(&[kernel::DEFAULT_MODEL_ID]),
@@ -244,7 +244,7 @@ async fn a_run_item_that_cannot_be_saved_is_reported_with_its_code() {
         .await
         .expect("local model gateway");
     let (_dir, store, runner) =
-        setup_runner_with_gateway(listener.local_addr().expect("address"), 0, 0.0);
+        setup_runner_with_gateway(listener.local_addr().expect("address"), 0);
     let conversation = store
         .create_conversation(Some("Refused".into()), None, None)
         .expect("conversation")

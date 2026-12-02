@@ -31,7 +31,7 @@ async fn reported_context_after_mid_stream(edit: MidStreamEdit) -> Option<u32> {
         .await
         .expect("local model gateway");
     let (_directory, store, runner) =
-        setup_runner_with_gateway(listener.local_addr().expect("address"), 0, 0.0);
+        setup_runner_with_gateway(listener.local_addr().expect("address"), 0);
     let conversation = store
         .create_conversation(Some("Epoch test".into()), None, None)
         .expect("conversation")
@@ -140,7 +140,7 @@ async fn usage_of_a_request_with_no_context_change_anchors_the_count() {
         .await
         .expect("local model gateway");
     let (_directory, store, runner) =
-        setup_runner_with_gateway(listener.local_addr().expect("address"), 0, 0.0);
+        setup_runner_with_gateway(listener.local_addr().expect("address"), 0);
     let conversation = store
         .create_conversation(Some("Epoch test".into()), None, None)
         .expect("conversation")

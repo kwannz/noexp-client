@@ -29,7 +29,7 @@ async fn gateway(replies: Vec<String>) -> Gateway {
         .expect("loopback gateway");
     let address = listener.local_addr().expect("gateway address");
     let (requests, peer) = responses::scripted(listener, replies);
-    let (dir, store, runner) = super::setup_runner_with_gateway(address, 1, 10.0);
+    let (dir, store, runner) = super::setup_runner_with_gateway(address, 1);
     Gateway {
         _dir: dir,
         store,

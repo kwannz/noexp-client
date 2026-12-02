@@ -177,7 +177,7 @@ async fn gateway(
         .await
         .expect("local model gateway");
     let (directory, store, runner) =
-        setup_runner_with_gateway(listener.local_addr().expect("address"), 0, 0.0);
+        setup_runner_with_gateway(listener.local_addr().expect("address"), 0);
     let (requests, peer) = responses::scripted_with(
         listener,
         responses::directory(&[kernel::DEFAULT_MODEL_ID]),

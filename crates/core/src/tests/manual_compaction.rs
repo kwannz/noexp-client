@@ -100,7 +100,7 @@ async fn compact_instructions_reach_the_summary_prompt_between_start_and_end_eve
             responses::message("## Goal\n- Orders schema with a users foreign key."),
         )],
     );
-    let (_dir, store, runner) = super::setup_runner_with_gateway(address, 1, 10.0);
+    let (_dir, store, runner) = super::setup_runner_with_gateway(address, 1);
     let conv = three_turns(&store);
     let before = store.get_token_budget(&conv).expect("budget before");
     let sink = Arc::new(RecordingSink::default());
@@ -151,7 +151,7 @@ async fn a_conversation_with_nothing_older_reports_nothing_to_compact_without_a_
         .expect("loopback gateway");
     let address = listener.local_addr().expect("gateway address");
     let (requests, _peer) = responses::scripted(listener, Vec::new());
-    let (_dir, store, runner) = super::setup_runner_with_gateway(address, 1, 10.0);
+    let (_dir, store, runner) = super::setup_runner_with_gateway(address, 1);
     let conv = store
         .create_conversation(Some("Fresh".into()), None, None)
         .expect("conversation")
@@ -182,7 +182,7 @@ async fn a_refused_summary_reports_failed_with_its_code() {
         listener,
         vec![responses::tool_call("call_x", "workspace_read_file", "{}")],
     );
-    let (_dir, store, runner) = super::setup_runner_with_gateway(address, 1, 10.0);
+    let (_dir, store, runner) = super::setup_runner_with_gateway(address, 1);
     let conv = three_turns(&store);
     let sink = Arc::new(RecordingSink::default());
 
@@ -212,7 +212,7 @@ async fn cancelling_stops_the_summary_request() {
         .await
         .expect("loopback gateway");
     let address = listener.local_addr().expect("gateway address");
-    let (_dir, store, runner) = super::setup_runner_with_gateway(address, 1, 10.0);
+    let (_dir, store, runner) = super::setup_runner_with_gateway(address, 1);
     let runner = Arc::new(runner);
     let conv = three_turns(&store);
     let sink = Arc::new(RecordingSink::default());
@@ -250,7 +250,7 @@ async fn a_second_compaction_by_hand_stops_the_first_and_compacts() {
         .await
         .expect("loopback gateway");
     let address = listener.local_addr().expect("gateway address");
-    let (_dir, store, runner) = super::setup_runner_with_gateway(address, 1, 10.0);
+    let (_dir, store, runner) = super::setup_runner_with_gateway(address, 1);
     let runner = Arc::new(runner);
     let conv = three_turns(&store);
     let first_sink = Arc::new(RecordingSink::default());
@@ -374,7 +374,7 @@ async fn no_reply_starts_while_compacting_by_hand_and_one_starts_once_it_ends() 
         .await
         .expect("loopback gateway");
     let address = listener.local_addr().expect("gateway address");
-    let (_dir, store, runner) = super::setup_runner_with_gateway(address, 1, 10.0);
+    let (_dir, store, runner) = super::setup_runner_with_gateway(address, 1);
     let runner = Arc::new(runner);
     let conv = three_turns(&store);
     let reply = store
@@ -426,7 +426,7 @@ async fn a_reply_prepared_before_a_compaction_by_hand_claimed_fails_without_a_re
         .await
         .expect("loopback gateway");
     let address = listener.local_addr().expect("gateway address");
-    let (_dir, store, runner) = super::setup_runner_with_gateway(address, 1, 10.0);
+    let (_dir, store, runner) = super::setup_runner_with_gateway(address, 1);
     let runner = Arc::new(runner);
     let conv = three_turns(&store);
     // Prepared (its messages written) but not yet running: the compaction does not see it yet.
@@ -491,7 +491,7 @@ async fn compacting_by_hand_stops_the_running_reply_then_sends_what_was_queued()
         .await
         .expect("loopback gateway");
     let address = listener.local_addr().expect("gateway address");
-    let (_dir, store, runner) = super::setup_runner_with_gateway(address, 1, 10.0);
+    let (_dir, store, runner) = super::setup_runner_with_gateway(address, 1);
     let runner = Arc::new(runner);
     let (conv, a1) = two_turns(&store);
     let (_started, prepared) = runner
@@ -585,7 +585,7 @@ async fn a_message_queued_while_compacting_by_hand_waits_and_is_sent_when_it_end
         .await
         .expect("loopback gateway");
     let address = listener.local_addr().expect("gateway address");
-    let (_dir, store, runner) = super::setup_runner_with_gateway(address, 1, 10.0);
+    let (_dir, store, runner) = super::setup_runner_with_gateway(address, 1);
     let runner = Arc::new(runner);
     let (conv, _a1) = two_turns(&store);
     let (task, peer) = hold_manual_compaction(&runner, &conv, listener).await;
