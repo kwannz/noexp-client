@@ -70,15 +70,25 @@ test("[UI-04-REG] each registered tool opens from its single entry at 1440px and
     await page.call("Runtime.enable");
     await page.call("Page.enable");
     await page.call("Page.addScriptToEvaluateOnNewDocument", { source: 'localStorage.setItem("noexp-locale","en")' });
+    // `__withoutCheckVisibility(true)` removes Element.checkVisibility, as in Safari/WKWebView
+    // before 17.4 (vite targets safari15 and the desktop app uses the system WebView), while the
+    // app closes a tool and moves focus; the shared click helpers need it back afterwards.
+    await page.call("Page.addScriptToEvaluateOnNewDocument", { source: `{
+      const native = Element.prototype.checkVisibility;
+      Object.defineProperty(window, "__shown", { value: (el) => native.call(el) });
+      Object.defineProperty(window, "__withoutCheckVisibility", { value: (on) => {
+        if (on) delete Element.prototype.checkVisibility; else Element.prototype.checkVisibility = native;
+      } });
+    }` });
     await page.call("Page.navigate", { url: server.baseUrl });
     const js = (expression) => page.evaluate(expression);
     const key = (value, code) => pressKey(page, value, code);
-    const visible = (selector) => js(`!!document.querySelector(${JSON.stringify(selector)})?.checkVisibility()`);
+    const visible = (selector) => js(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); return !!el && __shown(el); })()`);
     const focusedOn = (selector) => js(`document.activeElement === document.querySelector(${JSON.stringify(selector)})`);
     // The drawer on screen: a closed drawer stays mounted, slid out past the right edge.
     const dialogOpen = () => js(`[...document.querySelectorAll(${JSON.stringify(DIALOG)})]
-      .find((d) => d.checkVisibility() && d.getBoundingClientRect().left < innerWidth - 1)?.getAttribute("aria-label") ?? null`);
-    const focusInDialog = () => js(`[...document.querySelectorAll(${JSON.stringify(DIALOG)})].some((d) => d.checkVisibility() && d.contains(document.activeElement))`);
+      .find((d) => __shown(d) && d.getBoundingClientRect().left < innerWidth - 1)?.getAttribute("aria-label") ?? null`);
+    const focusInDialog = () => js(`[...document.querySelectorAll(${JSON.stringify(DIALOG)})].some((d) => __shown(d) && d.contains(document.activeElement))`);
     const entryCount = (id) => js(`document.querySelectorAll('[data-tool-entry="${id}"]').length`);
 
     await until(() => js("document.querySelector('aside')?.textContent.includes('Registry task')"), "History should list the task");
@@ -117,9 +127,12 @@ test("[UI-04-REG] each registered tool opens from its single entry at 1440px and
             await until(() => js(`[...document.querySelectorAll(${JSON.stringify(drawer + ' button[aria-pressed="true"]')})].some((b) => b.textContent.trim() === ${JSON.stringify(label)})`),
               `${tool.id} shows its ${label} tab`);
           }
+          await js("__withoutCheckVisibility(true)");
           await key("Escape", "Escape");
           await until(async () => (await dialogOpen()) === null, `${tool.id} closes on Escape`);
           await until(() => focusedOn(trigger), `Closing ${tool.id} returns focus to its entry`, 2000);
+          await js("__withoutCheckVisibility(false)");
+          assert.deepEqual(errors, [], `closing ${tool.id} without Element.checkVisibility must not throw`);
         }
       });
 
@@ -137,10 +150,15 @@ test("[UI-04-REG] each registered tool opens from its single entry at 1440px and
           await until(() => js(`[...document.querySelectorAll('${TOOLS} .workspace-tool-tabs button')][${index}]?.getAttribute("aria-pressed") === "true"`),
             `${tool.id} opens in the tool area`);
         }
-        await clickButton(page, TOOLS, "Close right workspace");
+        const close = await until(() => js(`(() => { const b = [...document.querySelectorAll('${TOOLS} button[aria-label="Close right workspace"]')].find((el) => __shown(el));
+          if (!b) return null; const r = b.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`), "The tool area offers to close");
+        await js("__withoutCheckVisibility(true)");
+        for (const type of ["mousePressed", "mouseReleased"]) await page.call("Input.dispatchMouseEvent", { type, button: "left", clickCount: 1, ...close });
         await until(async () => !(await visible(TOOLS)), "The tool area closes");
         if (width >= 1024) await until(() => focusedOn(toggle), "Closing the tool area returns focus to its toggle", 2000);
-        else await until(() => js(`document.activeElement !== document.body && document.activeElement.checkVisibility()`), "Closing the tool area at 390px leaves focus on a visible control", 2000);
+        else await until(() => js(`document.activeElement !== document.body && __shown(document.activeElement)`), "Closing the tool area at 390px leaves focus on a visible control", 2000);
+        await js("__withoutCheckVisibility(false)");
+        assert.deepEqual(errors, [], "closing the tool area without Element.checkVisibility must not throw");
       });
     }
 

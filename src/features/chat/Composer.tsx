@@ -110,7 +110,10 @@ export function Composer({
     const frame = requestAnimationFrame(() => {
       const input = resolvedRef.current;
       const held = document.activeElement as HTMLElement | null;
-      if (!input || (held && held !== document.body && held !== input && held.checkVisibility())) return;
+      // Rendered boxes and computed visibility, not Element.checkVisibility: that is missing from
+      // Safari/WKWebView before 17.4 (vite targets safari15; the desktop app uses the system WebView).
+      const heldVisible = !!held && held.getClientRects().length > 0 && getComputedStyle(held).visibility === "visible";
+      if (!input || (held && held !== document.body && held !== input && heldVisible)) return;
       input.focus({ preventScroll: true });
       input.setSelectionRange(input.value.length, input.value.length);
     });
