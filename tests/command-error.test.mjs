@@ -208,3 +208,20 @@ test("[FE-STATE-05] a desktop update failure shows the update copy for its code 
     }
   }
 });
+
+test("[FE-STATE-05] check rule 7 fails loudly when src/ is missing instead of passing with nothing scanned", async () => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), "noexp-check-no-src-"));
+  try {
+    // A tree with Rust code but no src/: the TypeScript scans (String(err), console, empty catch) see nothing.
+    await mkdir(path.join(tmp, "crates", "demo", "src"), { recursive: true });
+    await writeFile(path.join(tmp, "crates", "demo", "src", "lib.rs"), "pub fn ok() -> u8 { 1 }\n");
+    const swallow = await checkErrorSwallowingAndPlaceholders(tmp);
+    assert.deepEqual(swallow.findings.map((f) => `${f.rule} ${f.file}`), ["swallow-or-placeholder src"]);
+    assert.match(swallow.findings[0].message, /src\/ is missing/);
+
+    await mkdir(path.join(tmp, "src"));
+    assert.deepEqual((await checkErrorSwallowingAndPlaceholders(tmp)).findings, [], "an existing src/ with no files is checked and clean");
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});

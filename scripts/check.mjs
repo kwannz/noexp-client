@@ -620,8 +620,18 @@ export async function checkErrorSwallowingAndPlaceholders(rootDir) {
     }
   }
 
-  // Scan TypeScript/TSX production code
-  const tsFiles = await walkFiles(path.join(rootDir, "src"));
+  // Scan TypeScript/TSX production code. walkFiles returns nothing for a missing directory, so a
+  // missing src/ would pass every TypeScript scan below with nothing checked: say so instead.
+  const tsRoot = path.join(rootDir, "src");
+  if (!(await pathExists(tsRoot))) {
+    findings.push({
+      rule: "swallow-or-placeholder",
+      file: "src",
+      line: 0,
+      message: `src/ is missing, so rule 7's TypeScript scans (empty catch, console, literal .catch, caught errors turned into text) checked nothing; run the check from the repository root`,
+    });
+  }
+  const tsFiles = await walkFiles(tsRoot);
   for (const file of tsFiles) {
     if (![".ts", ".tsx"].includes(path.extname(file))) continue;
     const text = await readFile(file, "utf8");

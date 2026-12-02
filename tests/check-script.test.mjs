@@ -571,6 +571,8 @@ test("[GOV-023] check rejects one error code defined with two meanings across pr
     const clean = await checkErrorCodeMeanings(tmp, stripRustTestModules);
     assert.deepEqual(clean.findings, [], "one file per code, test modules, test files and comments are not collisions");
     await writeKernelPortFixture(tmp);
+    // A whole tree has src/; rule 7 fails when it is missing.
+    await mkdir(path.join(tmp, "src"), { recursive: true });
     await execFileAsync(process.execPath, [scriptPath], { cwd: tmp });
 
     await write(
@@ -669,6 +671,8 @@ test("[KERNEL-CAP-02] check rule 15 caps each crates/kernel/src file at 1,500 li
     await writeFile(path.join(kernelSrc, "nested", "more.rs"), "pub const C: u8 = 3;\n".repeat(900));
 
     await writeKernelPortFixture(tmp);
+    // A whole tree has src/; rule 7 fails when it is missing.
+    await mkdir(path.join(tmp, "src"), { recursive: true });
 
     // (a) 3,600 lines in total, every file <= 1,500: no kernel finding, no 1,000-line finding.
     const within = await runAllChecks(tmp);
