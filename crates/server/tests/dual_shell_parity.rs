@@ -34,7 +34,7 @@ use kernel::{
     PalaceConfig, PluginManifest, PluginRecord, PluginStatus,
     SendMessageRequest, UserGuardRule, UserRuleAction,
 };
-use serde_json::Value;
+use serde_json::{json, Value};
 use server::{start_server_with_context, StartedServer};
 use tempfile::{tempdir, TempDir};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};

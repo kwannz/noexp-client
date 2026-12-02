@@ -62,7 +62,7 @@ test("[UX-KEY-1] a pasted paragraph is refused by the real save path and Setting
   const server = await startServer({ binary: serverBinary().path, dataDir: path.join(scratch, "data"), distDir: dist });
   t.after(() => server.stop());
   const client = new ShellClient(server.port);
-  await client.exchange(server.bootstrapToken);
+  await client.openSession();
   const original = await client.command("get_config");
   const key = `sk-${"0123456789abcdef".repeat(4)}`;
   const pasted = `${key}\n\nUse this key for the NOEXP gateway.\n${"Pasted notes. ".repeat(30)}`;

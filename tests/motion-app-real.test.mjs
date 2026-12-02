@@ -51,7 +51,7 @@ async function withApp(t, run) {
     await page.call("Emulation.setEmulatedMedia", {
       features: [{ name: "prefers-reduced-motion", value: "no-preference" }],
     });
-    await page.call("Page.navigate", { url: server.baseUrl + "/#token=" + encodeURIComponent(server.accessCode) });
+    await page.call("Page.navigate", { url: server.baseUrl });
     await until(() => page.evaluate("!!document.querySelector('header button')"), "the app must load and sign in");
     const pointOf = (expression) => page.evaluate(`(() => {
       const el = ${expression};

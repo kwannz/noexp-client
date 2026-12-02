@@ -64,7 +64,7 @@ async function withApp(t, prefix, body) {
     };
     const ready = () => until(() => page.evaluate('[...document.querySelectorAll("main button")].some((b) => b.textContent.trim() === "Open a side chat" && !b.disabled)'), "The parent should load");
     const stored = async (id) => (await client.command("get_conversation_tree", { conversationId: id })).draft;
-    await page.call("Page.navigate", { url: server.baseUrl + "/#token=" + encodeURIComponent(server.accessCode) });
+    await page.call("Page.navigate", { url: server.baseUrl });
     await ready();
     await body({ page, client, parent, textIn, clickButton, type, ready, stored });
   } finally {

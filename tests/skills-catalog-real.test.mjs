@@ -27,11 +27,11 @@ test("[GOV-019] a skill saved through the skills store reaches the shared catalo
     await rm(dir, { recursive: true, force: true });
   });
 
-  // The product HTTP transport runs unchanged: it reads the bootstrap token from the
-  // page URL and talks to the real server. Node fetch has no cookie jar or page
-  // origin, so this shim supplies both and records each command the frontend sends.
+  // The product HTTP transport runs unchanged: the real server issues its session (ADR-011).
+  // Node fetch has no cookie jar or page origin, so this shim supplies both and records
+  // each command the frontend sends.
   globalThis.window = {
-    location: { href: `${server.baseUrl}/#token=${server.bootstrapToken}` },
+    location: { href: `${server.baseUrl}/` },
     history: { replaceState() {} },
   };
   let cookie = "";

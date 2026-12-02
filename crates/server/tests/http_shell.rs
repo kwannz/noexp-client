@@ -204,7 +204,8 @@ async fn host_and_origin_allowlist_rejects_forged_headers() {
     .await;
     assert_eq!(null_origin.status, 403);
 
-    // 5. Valid localhost:<port> Host + Origin passes middleware (reaches auth -> 401 without cookie).
+    // 5. Valid localhost:<port> Host + Origin passes middleware and, with no cookie, is issued a
+    //    session (ADR-011: no access code).
     let ok_origin = send_raw_http(
         port,
         "GET",
@@ -214,7 +215,8 @@ async fn host_and_origin_allowlist_rejects_forged_headers() {
         None,
     )
     .await;
-    assert_eq!(ok_origin.status, 401);
+    assert_eq!(ok_origin.status, 200, "{}", ok_origin.body);
+    assert!(ok_origin.headers.contains_key("set-cookie"), "a new session cookie is issued");
 
     srv.shutdown().await.expect("shutdown");
 }

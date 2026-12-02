@@ -32,11 +32,11 @@ export async function runSmoke(ctx) {
     out.handshake = { cookieAttributes: attrs.replace(g.client.sessionId, "<session>"), streamOpen: g.client.streamOpen };
     card.check(
       "A2",
-      "Bootstrap token -> session cookie + CSRF handshake",
+      "Issued session cookie + CSRF handshake (ADR-011, no code)",
       "must",
       "succeeds",
       handshakeOk,
-      handshakeOk ? "exchange 200, cookie set, command + event stream accepted" : "handshake incomplete",
+      handshakeOk ? "session issued, cookie set, command + event stream accepted" : "handshake incomplete",
       `Set-Cookie attributes: ${out.handshake.cookieAttributes}. Authenticated get_config and save_config round-tripped the fixed NOEXP configuration; GET /api/events answered 200.`,
     );
 

@@ -29,7 +29,7 @@ test("[GOV-030] every conversation-list refresh keeps the active search and keep
   // no cookie jar or page origin, so this shim supplies both. It can also hold one
   // real list response back, to reproduce a slow refresh racing a newer one.
   globalThis.window = {
-    location: { href: `${server.baseUrl}/#token=${server.bootstrapToken}` },
+    location: { href: `${server.baseUrl}/` },
     history: { replaceState() {} },
   };
   let cookie = "";

@@ -24,10 +24,7 @@ test("[WS-01] a plain bound folder says turns get no checkpoints and initializes
     await writeFile(path.join(plain, "notes.txt"), "plain\n");
     await writeFile(path.join(reviewed, "notes.txt"), "plain\n");
     server = await startServer({ binary: serverBinary().path, dataDir: path.join(dir, "data"), distDir });
-    const auth = await originalFetch(server.baseUrl + "/api/auth/exchange", {
-      method: "POST", headers: { "content-type": "application/json", origin: server.baseUrl },
-      body: JSON.stringify({ token: server.bootstrapToken }),
-    });
+    const auth = await originalFetch(server.baseUrl + "/api/auth/session", { headers: { origin: server.baseUrl } });
     assert.equal(auth.status, 200);
     const cookie = auth.headers.get("set-cookie").split(";", 1)[0];
     // Node has no browser origin or cookie jar; every request still goes to the real server.

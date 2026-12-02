@@ -24,9 +24,9 @@ test("[PORT-INT-WIP] chat drafts persist across a restart and a stale window kee
   const { createHttpShellClient } = await bundleAndImport(dir, "src/core/transport/httpShell.ts", "http-shell.mjs");
   const { saveDraftText } = await bundleAndImport(dir, "src/features/chat/draftPersistence.ts", "drafts.mjs");
 
-  // Windows of one browser share its cookie jar; the access code is exchanged once per server.
+  // Windows of one browser share its cookie jar; the first request issues the session (ADR-011).
   let cookie = "";
-  const openWindow = async ({ signIn }) => {
+  const openWindow = async () => {
     const client = createHttpShellClient({
       baseUrl: server.baseUrl,
       useGlobalBus: false,
@@ -41,7 +41,6 @@ test("[PORT-INT-WIP] chat drafts persist across a restart and a stale window kee
         return response;
       },
     });
-    if (signIn) await client.exchangeAccessCode(server.bootstrapToken);
     const send = (cmd, args) => client.sendCommand({ cmd, args });
     return {
       send,
@@ -53,8 +52,8 @@ test("[PORT-INT-WIP] chat drafts persist across a restart and a stale window kee
     };
   };
 
-  const first = await openWindow({ signIn: true });
-  const second = await openWindow({ signIn: false });
+  const first = await openWindow();
+  const second = await openWindow();
   const chat = await first.send("create_conversation", { title: "Draft owner", activeModel: null, skillId: null });
   const loaded = (await first.transport.getConversationTree(chat.id)).draft;
   assert.deepEqual(loaded, { text: "", revision: 0 });
@@ -77,7 +76,7 @@ test("[PORT-INT-WIP] chat drafts persist across a restart and a stale window kee
   await server.stop();
   server = await startServer(options);
   cookie = "";
-  const reopened = await openWindow({ signIn: true });
+  const reopened = await openWindow();
   assert.deepEqual((await reopened.transport.getConversationTree(chat.id)).draft, kept.saved);
 
   // Any failure other than a stale revision reaches the caller with its code.

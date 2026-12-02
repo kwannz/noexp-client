@@ -72,10 +72,7 @@ test("[SSH-01-UI] environment switcher connects, browses, runs, forwards and rel
       // HOME points OpenSSH config lookups at the temporary ~/.ssh; USER isolates ControlMaster sockets.
       extraEnv: { HOME: home, USER: `noexp-ssh-env-${process.pid}` },
     });
-    const auth = await originalFetch(server.baseUrl + "/api/auth/exchange", {
-      method: "POST", headers: { "content-type": "application/json", origin: server.baseUrl },
-      body: JSON.stringify({ token: server.bootstrapToken }),
-    });
+    const auth = await originalFetch(server.baseUrl + "/api/auth/session", { headers: { origin: server.baseUrl } });
     assert.equal(auth.status, 200);
     const cookie = auth.headers.get("set-cookie").split(";", 1)[0];
     globalThis.fetch = (input, init = {}) => originalFetch(new URL(input, server.baseUrl), {
@@ -391,7 +388,7 @@ test("[SSH-01-UI] at 390px the real app switches a conversation to an SSH host a
       await page.call("Input.insertText", { text });
     };
     const trigger = () => page.evaluate('document.querySelector("[data-testid=environment-switcher]")?.textContent ?? ""');
-    await page.call("Page.navigate", { url: server.baseUrl + "/#token=" + encodeURIComponent(server.accessCode) });
+    await page.call("Page.navigate", { url: server.baseUrl });
 
     // The app opens its first conversation after loading; the switcher belongs to that conversation.
     await until(() => page.evaluate('document.querySelector("main textarea")?.checkVisibility() ?? false'), "the conversation must load");
@@ -455,7 +452,7 @@ test("[SSH-01-UI] at 390px the real app switches a conversation to an SSH host a
     const { id: conversationId } = db.prepare("SELECT id FROM conversations WHERE ssh_profile_id IS NOT NULL").get();
     const backend = new ShellClient(server.port);
     t.after(() => backend.close());
-    assert.equal((await backend.exchange(server.bootstrapToken)).status, 200);
+    assert.equal((await backend.openSession()).status, 200);
     db.exec("CREATE TRIGGER pause_creation BEFORE UPDATE OF workspace_creation_pending ON conversations WHEN OLD.workspace_creation_pending = 1 AND NEW.workspace_creation_pending = 0 BEGIN SELECT RAISE(ABORT, 'published before switching'); END;");
     assert.match((await backend.commandRaw("create_workspace", { conversationId })).text, /published before switching/);
     db.exec("DROP TRIGGER pause_creation");

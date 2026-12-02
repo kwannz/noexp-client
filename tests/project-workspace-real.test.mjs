@@ -37,7 +37,7 @@ test("[PORT-DESK-PROJECT] a chat started from a workspace is bound at creation a
   // The product HTTP transport runs unchanged against the real server; Node fetch has no
   // cookie jar or page origin, so this shim supplies both.
   globalThis.window = {
-    location: { href: `${server.baseUrl}/#token=${server.bootstrapToken}` },
+    location: { href: `${server.baseUrl}/` },
     history: { replaceState() {} },
   };
   let cookie = "";

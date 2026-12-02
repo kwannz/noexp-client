@@ -55,7 +55,7 @@ test("[UX-01] tool panes: unbound empty state, focus after close and cancel, 390
     const page = await browser.open("about:blank");
     await page.call("Page.enable");
     await page.call("Page.addScriptToEvaluateOnNewDocument", { source: 'localStorage.setItem("noexp-locale","en")' });
-    await page.call("Page.navigate", { url: server.baseUrl + "/#token=" + encodeURIComponent(server.accessCode) });
+    await page.call("Page.navigate", { url: server.baseUrl });
     const click = (scope, label) => clickButton(page, scope, label);
     const key = (value, code, modifiers = 0) => pressKey(page, value, code, modifiers);
     const js = (expression) => page.evaluate(expression);

@@ -439,3 +439,13 @@ L1 v2 第 9 条为 "Lead with the result. Be brief."，只要求可预览作品�
 ### MERGE-MAIN-02（GOV-01）：主线新增的 Node 测试引用已删除的服务端构建辅助
 
 主线 PREVIEW-CDN-01 与 AUTH-OPEN-01 新增的 `tests/preview-external-script.test.mjs`、`tests/web-open-session.test.mjs` 从 `tests/helpers/server.mjs` 取 `buildServer`；本分支 GOV-027 已把服务端构建与定位收为 `scripts/lib/server-binary.mjs` 一处并删除该文件。合并后两个测试在加载时即报 `ERR_MODULE_NOT_FOUND`，什么都没执行。修复：两者改用 `serverBinary().path`，不恢复第二份构建辅助。修后两项在真实服务端与隔离 Chromium 中通过。
+
+<a id="int-main-01"></a>
+
+### INT-MAIN-01（DOC-01 / GATE-01）：客户端 main 合入集成分支
+
+用户 2026-12-02 经审计会话决定：本分支为集成线，main 合入后由 main 快进。合并只做冲突处理：文档引用钉在本分支的 `@34ff896`；Web 解锁以主线 AUTH-OPEN-01 为准；五份文档以本分支文本为底并补入主线独有内容（ACCT-01、ADR-011、主线台账条目）；union 合并造成的 CHANGELOG 整合历史重复一份已删。合并后暴露的不兼容见 [MERGE-MAIN-01](#merge-main-01)、[MERGE-MAIN-02](#merge-main-02) 与下条。
+
+#### 2026-12-02 AUTH-OPEN-01 合并后收尾
+
+主线删除了 `/api/auth/exchange`、一次性令牌与会话口令，本分支在分叉后新增或改写的测试仍走旧流程：13 个 Node 测试文件用 `exchange`、`exchangeAccessCode`、`bootstrapToken`、`accessCode` 或 `#token=` 链接进入，GOV-026 的解锁页 Dialog 用例引用已删除的 `WebUnlockScreen`，`dual_shell_parity.rs` 的草稿断言用到主线随解锁一起删掉的 `json!` 导入；主线自己的 `http_shell.rs` 第 5 步仍断言无 Cookie 的 `GET /api/auth/session` 返回 401，而该请求现在签发会话（200）。修前抽查 4 个文件 8 项中 6 项失败（GOV-026 用例整文件因导入失败）、server 测试不能编译、`http_shell` 1 项失败；修后全部改为直接签发会话（`GET /api/auth/session` 或 `ShellClient.openSession()`），删除解锁页用例与其文档描述，`tests/web-open-session.test.mjs` 通过。基准 A2 的文字不再写令牌交换。

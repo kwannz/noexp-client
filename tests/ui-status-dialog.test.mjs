@@ -34,7 +34,6 @@ async function loadHarness() {
     `export { statusTone } from "@/ui/status";`,
     `export { Badge, Dialog } from "@/ui/primitives";`,
     `export { DelegateCard } from "@/features/chat/DelegateCard";`,
-    `export { WebUnlockScreen } from "@/features/auth/WebUnlockScreen";`,
   ]);
 }
 
@@ -97,21 +96,6 @@ test("[GOV-026] DelegateCard renders its status and verification badges through 
   assert.ok(incomplete.some((b) => b.tone === "emerald"), JSON.stringify(incomplete));
   const failed = badges(render("failed", "failed"));
   assert.ok(failed.filter((b) => b.tone === "danger").length >= 2, JSON.stringify(failed));
-});
-
-test("[GOV-026] the web unlock screen renders inside the shared modal Dialog", async () => {
-  const mod = await loadHarness();
-  const html = renderToStaticMarkup(
-    React.createElement(mod.WebUnlockScreen, { open: true, onUnlocked: () => {} }),
-  );
-  assert.match(html, /role="dialog"/);
-  assert.match(html, /aria-modal="true"/);
-  assert.match(html, /aria-label="Unlock[^"]*"/);
-  assert.match(html, /data-testid="web-unlock-screen"/);
-  assert.equal(
-    renderToStaticMarkup(React.createElement(mod.WebUnlockScreen, { open: false, onUnlocked: () => {} })),
-    "",
-  );
 });
 
 async function bundleBrowserHarness(dir) {

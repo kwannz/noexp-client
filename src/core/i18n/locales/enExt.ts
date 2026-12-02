@@ -83,7 +83,7 @@ export const enExt = {
   "nav.toggleFeedbackAria": "Toggle feedback & issue reports",
   "toast.reportIssue": "Report Issue",
 
-  // Web Unlock Screen (auth.*)
+  // Web session notices (auth.*)
   "auth.sessionRenewHint": "Refresh the page to start a new session automatically.",
   "auth.sessionExpiredNote": "Session expired or missing cookie ({code}).",
 

@@ -46,12 +46,12 @@ test("[GOV-020] logWarn/logError print to the console and land in the real backe
     await writeFile(path.join(distDir, "index.html"), "<!doctype html><title>Local HTTP shell</title>");
     server = await startServer({ binary: serverBinary().path, distDir, dataDir });
 
-    // The production transport talks to its page origin and unlocks with the URL token.
+    // The production transport talks to its page origin, which issues a session (ADR-011).
     // Node has neither a page nor a cookie jar: resolve relative URLs against the real
     // server and carry its session cookie, forwarding real requests unchanged otherwise.
     let cookie = "";
     globalThis.window = {
-      location: { href: `${server.baseUrl}/?token=${server.bootstrapToken}` },
+      location: { href: `${server.baseUrl}/` },
       history: { replaceState() {} },
     };
     globalThis.fetch = async (input, init = {}) => {

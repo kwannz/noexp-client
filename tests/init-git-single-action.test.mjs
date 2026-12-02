@@ -98,8 +98,8 @@ test("[WS-01] the review and file panels both initialize Git through the one wor
       }
     };
     await until("typeof window.mount === 'function'", "the harness loads");
-    const body = JSON.stringify({ token: server.bootstrapToken });
-    assert.equal(await page.evaluate(`fetch('/api/auth/exchange', { method: 'POST', headers: {'content-type':'application/json'}, body: ${JSON.stringify(body)} }).then(r => r.status)`), 200);
+    // ADR-011: the first session request issues the cookie without any code.
+    assert.equal(await page.evaluate("fetch('/api/auth/session').then(r => r.status)"), 200);
 
     const ids = await page.evaluate(`(async () => {
       const review = await window.ipc.createConversation({ title: "Review plain" });
