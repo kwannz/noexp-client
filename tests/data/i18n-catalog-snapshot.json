@@ -1745,7 +1745,9 @@
   "error.gatewayModel.next": "Choose another model and send again.",
   "error.gatewayModel.summary": "The gateway has no account that serves this model for your key.",
   "error.gatewayRateLimit.next": "NOEXP retries a few times on its own, after the wait the gateway asks for. If it still fails, send again later.",
-  "error.gatewayRateLimit.summary": "The gateway's rate limit for your key or account was reached."
+  "error.gatewayRateLimit.summary": "The gateway's rate limit for your key or account was reached.",
+  "error.gatewayUsageWindow.next": "It resets when the period ends; the gateway's message says which limit. To continue now, open Settings, open API Keys under NOEXP account to check the key's limits, or replace the API key.",
+  "error.gatewayUsageWindow.summary": "Your API key or account has used up its usage limit for this period."
  },
  "zh-CN": {
   "account.appKey": "正在使用为此设备签发的 App Key。",
@@ -3493,7 +3495,9 @@
   "error.gatewayModel.next": "请选择其他模型后重新发送。",
   "error.gatewayModel.summary": "网关没有可为你的密钥提供这个模型的账号。",
   "error.gatewayRateLimit.next": "NOEXP 会按网关要求的等待时间自动重试几次；仍然失败时请稍后重新发送。",
-  "error.gatewayRateLimit.summary": "已达到网关对你的密钥或账户的频率限制。"
+  "error.gatewayRateLimit.summary": "已达到网关对你的密钥或账户的频率限制。",
+  "error.gatewayUsageWindow.next": "上限会在周期结束后恢复，网关原文说明了是哪一项。要现在继续，请打开设置，在「NOEXP 账户」中打开「API 密钥」查看它的限额，或更换 API 密钥。",
+  "error.gatewayUsageWindow.summary": "你的 API 密钥或账户在当前周期内的用量上限已用完。"
  },
  "zh-TW": {
   "account.appKey": "正在使用為此裝置簽發的 App Key。",
@@ -5241,6 +5245,8 @@
   "error.gatewayModel.next": "請選擇其他模型後重新傳送。",
   "error.gatewayModel.summary": "閘道沒有可為你的金鑰提供這個模型的帳號。",
   "error.gatewayRateLimit.next": "NOEXP 會按閘道要求的等待時間自動重試幾次；仍然失敗時請稍後重新傳送。",
-  "error.gatewayRateLimit.summary": "已達到閘道對你的金鑰或帳戶的頻率限制。"
+  "error.gatewayRateLimit.summary": "已達到閘道對你的金鑰或帳戶的頻率限制。",
+  "error.gatewayUsageWindow.next": "上限會在週期結束後恢復，閘道原文說明了是哪一項。要現在繼續，請打開設定，在「NOEXP 帳戶」中開啟「API 金鑰」查看它的限額，或更換 API 金鑰。",
+  "error.gatewayUsageWindow.summary": "你的 API 金鑰或帳戶在目前週期內的用量上限已用完。"
  }
 }

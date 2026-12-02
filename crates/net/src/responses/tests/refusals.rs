@@ -89,10 +89,13 @@ async fn an_upgrade_refused_with_408_429_or_5xx_is_retryable_and_keeps_retry_aft
 
 /// GWA-ERR-01: each refusal the gateway really sends for `/v1/responses` (status, body and, for
 /// a rate limit, Retry-After as in sub2api) reaches the caller under its own noexp code and class,
-/// with the gateway's message kept, over HTTP and on the WebSocket upgrade alike.
+/// with the gateway's message kept, over HTTP and on the WebSocket upgrade alike. The gateway's
+/// `rate_limit_exceeded` is a short per-minute limit only when it sends a Retry-After the run
+/// engine honours; without one (the key's 5h/1d/7d windows) or with a longer one (platform
+/// quotas, sub2api handler/gateway_handler.go:2544-2569) it is a used-up limit, not retried.
 #[tokio::test]
 async fn gateway_refusals_reach_the_caller_as_their_own_codes_over_both_transports() {
-    let cases: [(&str, &str, &str, &str, ErrorClass, bool); 12] = [
+    let cases: [(&str, &str, &str, &str, ErrorClass, bool); 14] = [
         (
             "401 Unauthorized",
             "",
@@ -180,6 +183,22 @@ async fn gateway_refusals_reach_the_caller_as_their_own_codes_over_both_transpor
             "NET-060",
             ErrorClass::Transient,
             true,
+        ),
+        (
+            "429 Too Many Requests",
+            "",
+            r#"{"error":{"type":"rate_limit_exceeded","message":"API key 7d rate limit exceeded"}}"#,
+            "NET-062",
+            ErrorClass::UserFixable,
+            false,
+        ),
+        (
+            "429 Too Many Requests",
+            "Retry-After: 86400\r\n",
+            r#"{"error":{"type":"rate_limit_exceeded","message":"daily platform quota exhausted"}}"#,
+            "NET-062",
+            ErrorClass::UserFixable,
+            false,
         ),
         (
             "404 Not Found",

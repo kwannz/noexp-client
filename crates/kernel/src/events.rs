@@ -444,6 +444,10 @@ pub struct ToolCallRequest {
 /// model's context window (CTX-OVF-01, pi `isContextOverflow`). The gateway client classifies it;
 /// the run engine compacts once and retries once on it.
 pub const CONTEXT_OVERFLOW_CODE: &str = "NET-018";
+/// The longest gateway `Retry-After` the run engine waits for before retrying an attempt. The
+/// gateway client also uses it to tell a short rate limit (retried) from a used-up usage window
+/// that resets later (not retried, GWA-ERR-01).
+pub const MAX_HONORED_RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(120);
 #[derive(Debug)]
 pub struct StreamAttemptError {
     pub error: AppError,

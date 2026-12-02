@@ -137,12 +137,15 @@ async fn error_body(response: reqwest::Response) -> Option<bytes::Bytes> {
 /// The reason an unsuccessful reply's body gives: the message of its JSON error envelope, else
 /// its text, shortened, and the gateway refusal it names (GWA-ERR-01). The reason names overflows
 /// (CTX-OVF-01) and tells the user what the gateway said.
-fn error_body_reason(bytes: &[u8]) -> (Option<String>, Option<crate::gateway_refusal::Refusal>) {
+fn error_body_reason(
+    bytes: &[u8],
+    retry_after: Option<Duration>,
+) -> (Option<String>, Option<crate::gateway_refusal::Refusal>) {
     let (text, refusal) = match serde_json::from_slice::<serde_json::Value>(bytes) {
         Ok(value) => (
             crate::protocol::extract_json_error_message(&value)
                 .unwrap_or_else(|| value.to_string()),
-            crate::gateway_refusal::recognise(&value),
+            crate::gateway_refusal::recognise(&value, retry_after),
         ),
         Err(_) => (String::from_utf8_lossy(bytes).into_owned(), None),
     };
@@ -181,7 +184,9 @@ pub(crate) fn unsuccessful_reply_error(
         None => String::new(),
     };
     let mut detail = format!("{what} {status_code}{retry_tag}");
-    let (reason, refusal) = body.map(error_body_reason).unwrap_or((None, None));
+    let (reason, refusal) = body
+        .map(|bytes| error_body_reason(bytes, retry_after))
+        .unwrap_or((None, None));
     if let Some(reason) = &reason {
         detail.push_str(": ");
         detail.push_str(reason);
@@ -202,7 +207,7 @@ pub(crate) fn unsuccessful_reply_error(
         };
     }
     if let Some(refusal) = refusal {
-        // A refusal the user must fix is not retried even on 429 (the key's used-up quota).
+        // A refusal the user must fix is not retried even on 429 (a used-up quota or window).
         let retryable = retryable && refusal.class == ErrorClass::Transient;
         return StreamAttemptError {
             error: AppError::coded(refusal.code, refusal.class, detail).with_module(module_path!()),

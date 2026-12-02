@@ -18,6 +18,7 @@ const copy: Record<string, readonly [TranslationKey, TranslationKey, boolean]> =
   "NET-059": ["error.gatewayKeyQuota.summary", "error.gatewayKeyQuota.next", true],
   "NET-060": ["error.gatewayRateLimit.summary", "error.gatewayRateLimit.next", false],
   "NET-061": ["error.gatewayModel.summary", "error.gatewayModel.next", false],
+  "NET-062": ["error.gatewayUsageWindow.summary", "error.gatewayUsageWindow.next", true],
 };
 
 export function gatewayRefusalDisplay(

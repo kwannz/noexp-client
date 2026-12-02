@@ -2,8 +2,9 @@
 //! under its own noexp error code so the user is told what to do (GWA-ERR-01). Only codes the
 //! gateway source really emits are listed; any other refusal keeps the generic `NET-001`.
 
-use kernel::ErrorClass;
+use kernel::{ErrorClass, MAX_HONORED_RETRY_AFTER};
 use serde_json::Value;
+use std::time::Duration;
 
 /// One recognised refusal: its noexp code and class.
 pub(crate) struct Refusal {
@@ -17,8 +18,9 @@ const fn refusal(code: &'static str, class: ErrorClass) -> Option<Refusal> {
 
 /// The refusal an unsuccessful reply's JSON body names: the flat `{"code": ...}` of the gateway's
 /// API key middleware, or the OpenAI-style `{"error": {"type"|"code": ...}}` of its Responses
-/// handler. File references are to sub2api `backend/internal`.
-pub(crate) fn recognise(body: &Value) -> Option<Refusal> {
+/// handler. `retry_after` is the reply's own `Retry-After`. File references are to sub2api
+/// `backend/internal`.
+pub(crate) fn recognise(body: &Value, retry_after: Option<Duration>) -> Option<Refusal> {
     use ErrorClass::{Transient, UserFixable};
     if let Some(code) = body.get("code").and_then(Value::as_str) {
         return match code {
@@ -53,8 +55,15 @@ pub(crate) fn recognise(body: &Value) -> Option<Refusal> {
             // server/middleware/middleware.go:84-91 via server/middleware/api_key_auth.go:318-322:
             // the key's own quota is used up; trying again cannot succeed.
             "insufficient_quota" => refusal("NET-059", UserFixable),
-            // handler/gateway_handler.go:2546-2569 (key windows, group/user RPM, platform quotas)
-            "rate_limit_exceeded" => refusal("NET-060", Transient),
+            // handler/gateway_handler.go:2544-2569 sends this one type for three limits. The
+            // group/user RPM limit sends a Retry-After under a minute: retried after it. The
+            // key's 5h/1d/7d windows send none, and the user's daily/weekly/monthly platform
+            // quotas send the time to their reset, hours or days: used up until then, so not
+            // retried; a reset within the run engine's ceiling is waited for like the RPM.
+            "rate_limit_exceeded" => match retry_after {
+                Some(wait) if wait <= MAX_HONORED_RETRY_AFTER => refusal("NET-060", Transient),
+                _ => refusal("NET-062", UserFixable),
+            },
             // handler/no_account_error.go:132 via handler/openai_gateway_handler.go:733-738, 749-753
             "model_not_found" => refusal("NET-061", UserFixable),
             _ => None,

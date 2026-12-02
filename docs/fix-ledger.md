@@ -1714,7 +1714,8 @@ EGO-READY-01 渲染闭环补充：交付前沿真实调用路径发现自检条�
 | 403 `{"code":"ACCESS_DENIED"}`（Key 的 IP 限制） | 同文件 151 | `NET-057` | 用户可修复 |
 | 403 `{"error":{"type":"billing_error"}}` | `handler/gateway_handler.go:2579`，经 `handler/openai_gateway_handler.go:626-631、638-643` | `NET-058` | 用户可修复 |
 | 429 `{"error":{"type"/"code":"insufficient_quota"}}`（Key 额度用完） | `server/middleware/middleware.go:84-91`，经 `api_key_auth.go:318-322` | `NET-059` | 用户可修复，不重试 |
-| 429 `{"error":{"type":"rate_limit_exceeded"}}`（Key 时间窗、分组/用户 RPM、平台额度） | `handler/gateway_handler.go:2546-2569` | `NET-060` | 暂时性，按 429 与 Retry-After 重试 |
+| 429 `{"error":{"type":"rate_limit_exceeded"}}` 且 `Retry-After` 不超过运行引擎上限 120 秒（分组/用户 RPM，或即将重置的平台额度） | `handler/gateway_handler.go:2556-2569` | `NET-060` | 暂时性，按 Retry-After 重试 |
+| 429 `{"error":{"type":"rate_limit_exceeded"}}` 无 `Retry-After`（Key 的 5h/1d/7d 时间窗）或超过 120 秒（日/周/月平台额度） | `handler/gateway_handler.go:2544-2554、2562-2569` | `NET-062` | 用户可修复，不重试 |
 | 404 `{"error":{"type":"model_not_found"}}` | `handler/no_account_error.go:132`，经 `openai_gateway_handler.go:733-738、749-753` | `NET-061` | 用户可修复 |
 
 只登记以上网关源码里确有的码；`USER_NOT_FOUND`、`GROUP_DELETED`/`GROUP_DISABLED`、`SUBSCRIPTION_*`、`USAGE_LIMIT_EXCEEDED` 等未列入，仍按 `NET-001` 报出并带网关原文。
@@ -1722,3 +1723,5 @@ EGO-READY-01 渲染闭环补充：交付前沿真实调用路径发现自检条�
 改动：新增 `crates/net/src/gateway_refusal.rs`，按回复体的平铺 `code` 或 OpenAI 式 `error.code`/`error.type` 识别上表（12 个码只在这一个产品文件里出现，符合规则 13）。GWA-WS-01 提出的 `sse::unsuccessful_reply_error` 在不是超窗时用它给出 `AppError::coded(码, 分类, "Gateway returned HTTP 403: [INSUFFICIENT_BALANCE] …")`，HTTP 与 WebSocket 升级两条路径都经过它；用户可修复的拒绝即使是 429 也不重试、不带 Retry-After。前端 `src/core/errors/gateway.ts` 在通用"密钥被拒"判断之前按码给出说明与下一步（三语 `error.gateway*`），涉及 Key、登录、充值的带"打开设置"按钮，文案指向设置里的「NOEXP 账户」及其已有的「充值」「API 密钥」页面按钮，不新增链接；网关原文仍作为详情显示。
 
 先失败：`crates/net/src/responses/tests/refusals.rs::gateway_refusals_reach_the_caller_as_their_own_codes_over_both_transports`，本机回环对端在真实套接字上按网关原样的状态、回复体（429 限流另带 `Retry-After: 7`）回应，HTTP 与 WebSocket 两种传输各 12 种；改动前第一种即得到 `("NET-001", Transient, …)`（失败），改动后每种都是表中的码与分类、带网关原文，只有 `NET-060` 可重试且保留 7 秒。`tests/errors.test.mjs` 的 `[GWA-ERR-01]` 用三种语言真实目录跑 `describeAppError`，改动前 `NET-050` 显示通用"网关拒绝了密钥"（失败），改动后 12 个码在三种语言下各有不同的说明与下一步、"打开设置"按钮按表出现、网关原文保留为详情。真机验收记为"未测"：需要真实 Key 且处于欠费、过期、停用等状态，自动化修复任务未启动应用、未连真实网关。模型目录（`catalog.rs` 的 `NET-401`/`NET-429`）与流已开始后的 `response.failed` 事件不在本项范围内。
+
+复审补正（同一编号）：网关 `billingErrorDetails` 对三种限制都回 429 `rate_limit_exceeded`，只有 `Retry-After` 不同：RPM 给出不到 60 秒，Key 的 5h/1d/7d 时间窗不给，平台日/周/月额度给出到重置的秒数（可达数小时或数天，取不到重置时间时为 60）。原先三者都是可重试的 `NET-060`，额度用完的周期也会被重试到上限、每次等 120 秒，文案还说"会自动重试"。现在 `gateway_refusal::recognise` 带上回复的 `Retry-After`：存在且不超过 `MAX_HONORED_RETRY_AFTER` 时仍是 `NET-060`，否则为新码 `NET-062`（用户可修复，不重试），界面说明周期用量上限已用完、周期结束后恢复，并指向「NOEXP 账户」里的「API 密钥」查看限额（三语 `error.gatewayUsageWindow.*`）。`MAX_HONORED_RETRY_AFTER` 从 `core/src/run/limits.rs` 移到 `kernel`，运行引擎与网关客户端共用这一份。先失败：上述 Rust 测试新增无 `Retry-After` 的 7d 时间窗与 `Retry-After: 86400` 的日额度两例，改动前得到 `("NET-060", Transient, …, true)`；`tests/errors.test.mjs` 新增 `NET-062`，改动前没有对应说明。真机验收仍记为"未测"：需要真实 Key 处于时间窗或平台额度用完状态。

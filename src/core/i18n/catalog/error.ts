@@ -496,6 +496,16 @@ export const errorCatalog = {
     zhCN: "NOEXP 会按网关要求的等待时间自动重试几次；仍然失败时请稍后重新发送。",
     zhTW: "NOEXP 會按閘道要求的等待時間自動重試幾次；仍然失敗時請稍後重新傳送。",
   },
+  "error.gatewayUsageWindow.summary": {
+    en: "Your API key or account has used up its usage limit for this period.",
+    zhCN: "你的 API 密钥或账户在当前周期内的用量上限已用完。",
+    zhTW: "你的 API 金鑰或帳戶在目前週期內的用量上限已用完。",
+  },
+  "error.gatewayUsageWindow.next": {
+    en: "It resets when the period ends; the gateway's message says which limit. To continue now, open Settings, open API Keys under NOEXP account to check the key's limits, or replace the API key.",
+    zhCN: "上限会在周期结束后恢复，网关原文说明了是哪一项。要现在继续，请打开设置，在「NOEXP 账户」中打开「API 密钥」查看它的限额，或更换 API 密钥。",
+    zhTW: "上限會在週期結束後恢復，閘道原文說明了是哪一項。要現在繼續，請打開設定，在「NOEXP 帳戶」中開啟「API 金鑰」查看它的限額，或更換 API 金鑰。",
+  },
   "error.gatewayModel.summary": {
     en: "The gateway has no account that serves this model for your key.",
     zhCN: "网关没有可为你的密钥提供这个模型的账号。",
