@@ -4,7 +4,6 @@
 //   M15a [must]   Paginated tools/list (nextCursor), full server restart -> enabled plugin lazy-starts & succeeds
 //   M15b [must]   Concurrent calls to same resident plugin overlap in wall-clock time (no global lock)
 //   M15c [must]   Plugin tool cancel completes in < 1s + result.isError mapped to explicit error
-import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -13,29 +12,13 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { connect, sleep } from "../lib/client.mjs";
 import { BENCH_MODEL, createGateway } from "../lib/gateway.mjs";
 import { newConversation } from "../lib/group.mjs";
+import { descendantProcesses } from "../lib/processes.mjs";
 import { Scorecard } from "../lib/scorecard.mjs";
 import { killAllServers, startServer } from "../lib/server.mjs";
 import { toolTurn } from "../lib/tools.mjs";
 import { serverBinary } from "../../scripts/lib/server-binary.mjs";
 
-const listPs = () =>
-  execFileSync("ps", ["-axo", "pid=,ppid=,command="], { encoding: "utf8" })
-    .split("\n")
-    .map((line) => /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line))
-    .filter(Boolean)
-    .map((m) => ({ pid: Number(m[1]), ppid: Number(m[2]), command: m[3] }));
-
-const pluginDescendants = (rootPid, scriptPath) => {
-  const all = listPs();
-  const out = [];
-  let frontier = [rootPid];
-  while (frontier.length > 0) {
-    const next = all.filter((p) => frontier.includes(p.ppid));
-    out.push(...next);
-    frontier = next.map((p) => p.pid);
-  }
-  return out.filter((p) => p.command.includes(scriptPath));
-};
+const pluginDescendants = (rootPid, scriptPath) => descendantProcesses(rootPid).filter((p) => p.command.includes(scriptPath));
 
 function parsePluginPayload(rawResult) {
   const outer = JSON.parse(rawResult);
