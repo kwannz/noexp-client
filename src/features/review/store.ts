@@ -1,7 +1,6 @@
 import { create } from "zustand";
 import type { GitCheckpoint, StructuredDiff } from "@/core/bindings";
 import { ipc } from "@/core/transport";
-import { extractErrorMessage } from "@/ui/utils";
 import type { ReviewAnnotation, ReviewDiffScope } from "@/features/review/types";
 
 interface ReviewState {
@@ -12,7 +11,8 @@ interface ReviewState {
   annotations: ReviewAnnotation[];
   loading: boolean;
   mutating: boolean;
-  error: string | null;
+  /** The raw failure, rendered through `describeAppError` so coded errors show localized copy. */
+  error: unknown;
   notice: string | null;
 
   setScope: (scope: ReviewDiffScope) => void;
@@ -94,7 +94,7 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
     } catch (err) {
       set({
         loading: false,
-        error: extractErrorMessage(err),
+        error: err,
       });
     }
   },
@@ -130,7 +130,7 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
       await get().refresh(conversationId);
       return true;
     } catch (err) {
-      set({ mutating: false, error: extractErrorMessage(err) });
+      set({ mutating: false, error: err });
       return false;
     }
   },
@@ -150,7 +150,7 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
       await get().refresh(conversationId);
       return true;
     } catch (err) {
-      set({ mutating: false, error: extractErrorMessage(err) });
+      set({ mutating: false, error: err });
       return false;
     }
   },

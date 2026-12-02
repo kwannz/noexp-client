@@ -10,6 +10,7 @@ import {
   RotateCcw,
   Send,
 } from "lucide-react";
+import { describeAppError } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
 import { Badge, Button, SegmentedControl } from "@/ui/primitives";
 import { cn } from "@/ui/utils";
@@ -48,6 +49,7 @@ export function ReviewPane({
   const loading = useReviewStore((s) => s.loading);
   const mutating = useReviewStore((s) => s.mutating);
   const error = useReviewStore((s) => s.error);
+  const errorView = error ? describeAppError(error, t) : null;
   const notice = useReviewStore((s) => s.notice);
   const setScope = useReviewStore((s) => s.setScope);
   const setSelectedCheckpointId = useReviewStore((s) => s.setSelectedCheckpointId);
@@ -274,13 +276,13 @@ export function ReviewPane({
 
       {/* Main Scrollable Diff Area */}
       <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-3">
-        {error && (
+        {errorView && (
           <div
             data-testid="review-error"
             className="flex items-center gap-2 rounded-lg border border-accent-rose/35 bg-[var(--accent-rose-soft)] px-3 py-2 text-[12px] text-accent-rose"
           >
             <AlertCircle className="h-4 w-4 shrink-0" />
-            <span className="break-words">{error}</span>
+            <span className="break-words">{errorView.summary} {errorView.nextStep}</span>
           </div>
         )}
 

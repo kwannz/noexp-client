@@ -96,6 +96,19 @@ impl AppContext {
         }
     }
 
+    /// Rollback, single-file revert and commit change the files a run of this chat may be writing
+    /// (or waiting for approval to write), so they are refused until the run ends; nothing queues.
+    fn refuse_while_run_active(&self, conversation_id: &str) -> AppResult<()> {
+        if self.runner.is_conversation_active(conversation_id) {
+            return Err(AppError::coded(
+                "WKS-060",
+                ErrorClass::UserFixable,
+                "This conversation is still running. Wait for it to finish or stop it, then roll back, revert or commit.",
+            ));
+        }
+        Ok(())
+    }
+
     /// Cleans up all `refs/noexp/checkpoints/<conv_id>/*` refs before deleting a conversation.
     pub(crate) async fn cleanup_conversation_checkpoints(&self, conversation_id: &str) {
         let Some(host) = &self.workspace_host else {
@@ -141,6 +154,7 @@ impl AppContext {
         sink: Option<&dyn EventSink>,
     ) -> AppResult<String> {
         let (_conv, active_cwd, _write_lock) = self.lock_bound_folder_for_write(conversation_id).await?;
+        self.refuse_while_run_active(conversation_id)?;
         self.maybe_migrate_legacy_checkpoints_for_conv(conversation_id, &active_cwd, sink)
             .await;
 
@@ -203,6 +217,7 @@ impl AppContext {
         sink: Option<&dyn EventSink>,
     ) -> AppResult<String> {
         let (_conv, active_cwd, _write_lock) = self.lock_bound_folder_for_write(conversation_id).await?;
+        self.refuse_while_run_active(conversation_id)?;
         self.maybe_migrate_legacy_checkpoints_for_conv(conversation_id, &active_cwd, sink)
             .await;
 
@@ -382,6 +397,7 @@ impl AppContext {
     ) -> AppResult<String> {
         let conv = self.store.get_conversation(conversation_id)?;
         require_mode_capability(conv.permission_mode, ModeCapability::GitCommit)?;
+        self.refuse_while_run_active(conversation_id)?;
         let clean_subject = subject.trim();
         if clean_subject.is_empty() {
             return Err(AppError::InvalidInput(

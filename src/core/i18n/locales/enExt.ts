@@ -42,6 +42,8 @@ export const enExt = {
   "error.fileConflict.next": "Your draft is kept. Reload the file before saving again.",
   "error.folderBinding.summary": "The selected folder is no longer available at its bound location.",
   "error.folderBinding.next": "Open the folder again to continue.",
+  "error.runActive.summary": "This conversation is still running, so its files can't be rolled back, reverted or committed yet.",
+  "error.runActive.next": "Wait for the reply to finish or stop it, then try again.",
   "error.sideContext.summary": "This side chat has more reference content than the model can read at once.",
   "error.sideContext.next": "Open it from an earlier message or shorten your current message. Your history is kept.",
   "error.sideReference.summary": "This reply belongs to the shared reference history.",

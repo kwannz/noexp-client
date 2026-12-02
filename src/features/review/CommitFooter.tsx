@@ -8,10 +8,10 @@ import {
   Upload,
 } from "lucide-react";
 import type { DiffFile } from "@/core/bindings";
+import { describeAppError } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
 import { ipc } from "@/core/transport";
 import { Button } from "@/ui/primitives";
-import { extractErrorMessage } from "@/ui/utils";
 
 interface CommitFooterProps {
   conversationId: string | null;
@@ -33,7 +33,8 @@ export function CommitFooter({
   const [generating, setGenerating] = useState(false);
   const [committing, setCommitting] = useState(false);
   const [pushing, setPushing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const errorView = error ? describeAppError(error, t) : null;
   const [notice, setNotice] = useState<string | null>(null);
 
   const filePathsKey = files.map((f) => f.path).join("\n");
@@ -70,7 +71,7 @@ export function CommitFooter({
       setBody(draft.body);
       setNotice(t("review.commitDraftReady", { model: draft.model }));
     } catch (err) {
-      setError(extractErrorMessage(err));
+      setError(err);
     } finally {
       setGenerating(false);
     }
@@ -95,7 +96,7 @@ export function CommitFooter({
       setNotice(t("review.commitSuccess", { sha: sha.slice(0, 8) }));
       onCommitted();
     } catch (err) {
-      setError(extractErrorMessage(err));
+      setError(err);
     } finally {
       setCommitting(false);
     }
@@ -110,7 +111,7 @@ export function CommitFooter({
       const result = await ipc.pushWorkspaceBranch(conversationId);
       setNotice(result);
     } catch (err) {
-      setError(extractErrorMessage(err));
+      setError(err);
     } finally {
       setPushing(false);
     }
@@ -123,13 +124,13 @@ export function CommitFooter({
       data-testid="review-commit-footer"
       className="shrink-0 border-t border-hairline bg-subtle/40 px-3 py-2.5 space-y-2"
     >
-      {error && (
+      {errorView && (
         <div
           data-testid="review-commit-error"
           className="flex items-start gap-2 rounded-lg border border-accent-rose/35 bg-[var(--accent-rose-soft)] px-2.5 py-1.5 text-[11.5px] text-accent-rose"
         >
           <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
-          <span className="break-words">{error}</span>
+          <span className="break-words">{errorView.summary} {errorView.nextStep}</span>
         </div>
       )}
 

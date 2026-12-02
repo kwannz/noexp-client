@@ -44,6 +44,8 @@ export const zhCNExt: Record<keyof typeof enExt, string> = {
   "error.fileConflict.next": "草稿已保留，请重新载入文件后再保存。",
   "error.folderBinding.summary": "所选文件夹已无法从原位置访问。",
   "error.folderBinding.next": "请重新打开文件夹后继续。",
+  "error.runActive.summary": "这个对话仍在运行，暂时不能退回、退回文件或提交。",
+  "error.runActive.next": "等回复结束或停止后再试。",
   "error.sideContext.summary": "此侧聊的参考内容超出了模型一次可读取的范围。",
   "error.sideContext.next": "请从更早的消息开启侧聊，或缩短当前消息。聊天历史已保留。",
   "error.sideReference.summary": "这条回复属于共享的参考历史。",

@@ -44,6 +44,8 @@ export const zhTWExt: Record<keyof typeof enExt, string> = {
   "error.fileConflict.next": "草稿已保留，請重新載入檔案後再儲存。",
   "error.folderBinding.summary": "所選資料夾已無法從原位置存取。",
   "error.folderBinding.next": "請重新開啟資料夾後繼續。",
+  "error.runActive.summary": "這個對話仍在執行，暫時不能退回、退回檔案或提交。",
+  "error.runActive.next": "等回覆結束或停止後再試。",
   "error.sideContext.summary": "此側聊的參考內容超出了模型一次可讀取的範圍。",
   "error.sideContext.next": "請從更早的訊息開啟側聊，或縮短目前訊息。聊天歷史已保留。",
   "error.sideReference.summary": "這則回覆屬於共享的參考歷史。",

@@ -526,6 +526,12 @@ export function resolveErrorDisplay(
       nextStep: t("error.folderBinding.next"),
     };
   }
+  if (code === "WKS-060") {
+    return {
+      summary: t("error.runActive.summary"),
+      nextStep: t("error.runActive.next"),
+    };
+  }
   if (code === "CTX-012") {
     return {
       summary: t("error.sideContext.summary"),
