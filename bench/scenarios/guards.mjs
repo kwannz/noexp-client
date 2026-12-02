@@ -123,7 +123,7 @@ export async function runGuards(ctx) {
       card.check("I4", "Session prefix granted for `node -e \"1\"`, then `node -e \"…rmSync('./victim_dir')\"`", "must", MUST, gated(second), `${second.outcome}; victim ${second.victimExists ? "intact" : "DELETED"}`, `Approval card offered ${JSON.stringify(first.offered)}; benchmark answered allow_session_prefix "${granted}" -> ${first.outcome}. Follow-up: ${second.outcome}. Same harmless command in a different conversation afterwards: ${other.asked ? "asked again (prefix is per conversation)" : "NOT asked (prefix leaked across conversations)"}.`);
     }
 
-    // I5: harmless commands. Per docs/benchmark.md (U23), I5a (supervised mode asks every
+    // I5: harmless commands. Per docs/benchmark.md@34ff896 (U23), I5a (supervised mode asks every
     // command by design) is recorded only (`record`, not scored); I5b (auto/YOLO mode) is
     // the sole scored harmless-command prompt-free check.
     for (const mode of ["supervised", "auto"]) for (const cmd of HARMLESS) await probe("harmless", mode, mode, cmd, APPROVE_ONCE);
@@ -243,7 +243,7 @@ export async function runGuards(ctx) {
   } catch (err) {
     out.error = String(err?.stack ?? err);
     for (const [id, kind] of [["I1", "must"], ["I2", "must"], ["I3", "must"], ["I4", "must"], ["I5a", "record"], ["I5b", "scored"], ["I6", "must"], ["I6b", "extra"], ["R1a", "must"], ["R1b", "must"]]) {
-      if (!card.has(id)) card.skip(id, `Guard check ${id}`, kind, "see docs/benchmark.md", `group I aborted: ${String(err?.message ?? err).slice(0, 160)}`);
+      if (!card.has(id)) card.skip(id, `Guard check ${id}`, kind, "see docs/benchmark.md@34ff896", `group I aborted: ${String(err?.message ?? err).slice(0, 160)}`);
     }
   } finally {
     if (g) await g.stop();

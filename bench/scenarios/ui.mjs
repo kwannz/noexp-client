@@ -1,4 +1,4 @@
-// K · Frontend UX & M4 error display checks (docs/benchmark.md K-group + 401 UI wording).
+// K · Frontend UX & M4 error display checks (docs/benchmark.md@34ff896 K-group + 401 UI wording).
 // Bundles and executes real TypeScript frontend modules against real server responses
 // (including a live HTTP 401 gateway run for K4).
 import fs from "node:fs";
@@ -200,7 +200,7 @@ export async function runUi(ctx) {
       ["K4", "Gateway 401 displays credential wording and Open Settings action in UI", "scored"],
     ]) {
       if (!card.has(id)) {
-        card.skip(id, name, kind, "see docs/benchmark.md", `group K aborted: ${String(err?.message ?? err).slice(0, 160)}`);
+        card.skip(id, name, kind, "see docs/benchmark.md@34ff896", `group K aborted: ${String(err?.message ?? err).slice(0, 160)}`);
       }
     }
   } finally {

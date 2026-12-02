@@ -2,7 +2,7 @@
 
 ## 本轮追踪索引
 
-本轮按现行范围登记 13 个需求编号，覆盖用户附件 A–E、关联侧聊和最终交付。下表把已有问题编号对应到需求，以便找到复现与修补记录。每个需求的开发余项、验收余项和实证仅在同一张交付表维护。[当前范围](repair-plan.md#current-scope) · [实现契约](execution-manual.md#current-contract) · [验收口径](benchmark.md#current-acceptance) · [当前交付状态](integration-progress.md#current-status)
+本轮按现行范围登记 13 个需求编号，覆盖用户附件 A–E、关联侧聊和最终交付。下表把已有问题编号对应到需求，以便找到复现与修补记录。每个需求的开发余项、验收余项和实证仅在同一张交付表维护。[当前范围](repair-plan.md#current-scope) · [实现契约](repair-plan.md#current-contract) · [验收口径](integration-progress.md#current-acceptance) · [当前交付状态](integration-progress.md#current-status)
 
 | 需求 | 对应的本轮问题或工作项 |
 | --- | --- |
@@ -17,7 +17,7 @@
 | MOTION-01 | UI-Audit-1、UI-Audit-7，响应式分栏、可中断动效、减弱动效和实测帧率 |
 | PLAT-01 | CI-Platforms，分平台构建、安装、启动和适用流程 |
 | GOV-01 | INT-BASE-01、GOV-001 至 GOV-008，覆盖单一实现、来源、迁移范围及独立复核 |
-| DOC-01 | 十份工程文档与 README 的范围、契约、验收、现状和历史索引对齐 |
+| DOC-01 | 五份工程文档（DOC-02 起）与 README 的范围、契约、验收、现状和历史索引对齐 |
 | GATE-01 | 完整静态检查、完整测试、非 quick strict 基准、双端真机与本地整合 |
 
 ### 历史主表的统计口径
@@ -181,7 +181,7 @@
 
 ## 历史执行方记录（不计入主表统计）
 
-以下保留当时的失败、决议与阶段数据。历史上关于从环境或仓库 `.env` 寻找网关密钥、暂缓本机 sshd、多供应商模型和阶段验收的指令已由当前契约取代。真实网关验收只使用应用中已保存的配置，真实远端 SSH 只使用显式指定的 `NOEXP_ACCEPT_SSH_HOST`。[当前实现契约](execution-manual.md#current-contract)
+以下保留当时的失败、决议与阶段数据。历史上关于从环境或仓库 `.env` 寻找网关密钥、暂缓本机 sshd、多供应商模型和阶段验收的指令已由当前契约取代。真实网关验收只使用应用中已保存的配置，真实远端 SSH 只使用显式指定的 `NOEXP_ACCEPT_SSH_HOST`。[当前实现契约](repair-plan.md#current-contract)
 
 - 2026-12-01、bench/results/2026-12-01T04-50-57-card0-benchmark-core.json、卡 0 复测 28 项必过：20 通过、8 失败；D1/I3 由失败转通过，B8/B9/D8/I2/I4/I6/F3 仍失败，C2 本次突发流少 36 个增量事件（落库正文完整）；观察时有其他基准进程并行，不能据此单独归因代码回归。
 - 2026-12-01、crates/store/src/sqlite.rs:25 与 crates/store/src/tests.rs:12、文件数据库测试仍走真实 OS 钥匙串且保存测试密钥；本次只能用进程级隔离阻断访问并走现有临时文件降级路径，仓库没有强制测试隔离配置；服务条目计数开始/结束均为 85。
@@ -193,7 +193,7 @@
 
 ## 历史规划方审计记录（不计入统计）
 
-以下是 2026-12-01 的审计与当时决议原文。任意模型网关、辅助模型/多模型、SSH 暂缓、旧卡顺序与从环境/仓库文件寻找密钥的指令均已废弃；当前分别按 [GW-01](execution-manual.md#gw-01)、[SSH-01](execution-manual.md#ssh-01)、[执行卡](execution-prompts.md)和 [GATE-01](benchmark.md#current-acceptance)执行。历史“主人决定”不覆盖本轮更新。
+以下是 2026-12-01 的审计与当时决议原文。任意模型网关、辅助模型/多模型、SSH 暂缓、旧卡顺序与从环境/仓库文件寻找密钥的指令均已废弃；当前分别按 [GW-01](repair-plan.md#gw-01)、[SSH-01](repair-plan.md#ssh-01)、[执行卡](repair-plan.md)和 [GATE-01](integration-progress.md#current-acceptance)执行。历史“主人决定”不覆盖本轮更新。
 
 ### 卡 0（2026-12-01，基线 65fd033）结论：接受为基线
 
@@ -336,4 +336,10 @@
 
 ### KERNEL-CAP-01（GOV-01）：kernel 上限改为合计 2,500 行，并由检查脚本强制
 
-2026-12-02 用户决定（D3）把 kernel 行数上限从 1,500 改为 2,500。用户没有说明按单个文件还是按总量计，在用户另行说明前取较严格的总量读法：`crates/kernel/src` 下全部 `.rs`（含子目录）合计不超过 2,500 行。此前 AGENTS.md 称其为硬约束，`pnpm check` 却没有任何一项检查总量。新增规则 15（`scripts/check-kernel-total.mjs`），超过即阻断；`scripts/metrics.mjs`、应用内代码指标页与 `multitask_full_e2e` 的预算断言改用同一上限。`tests/check-script.test.mjs` 的 `[KERNEL-CAP-01]` 用临时目录中 2,500 行与 2,501 行的 kernel 先红后绿；在真实仓库把上限临时改为 1,400 时 `node scripts/check.mjs` 报 1,453 行并以 1 退出，恢复后 0 错误。[ADR-012](architecture-governance.md#adr-012)
+2026-12-02 用户决定（D3）把 kernel 行数上限从 1,500 改为 2,500。用户没有说明按单个文件还是按总量计，在用户另行说明前取较严格的总量读法：`crates/kernel/src` 下全部 `.rs`（含子目录）合计不超过 2,500 行。此前 AGENTS.md 称其为硬约束，`pnpm check` 却没有任何一项检查总量。新增规则 15（`scripts/check-kernel-total.mjs`），超过即阻断；`scripts/metrics.mjs`、应用内代码指标页与 `multitask_full_e2e` 的预算断言改用同一上限。`tests/check-script.test.mjs` 的 `[KERNEL-CAP-01]` 用临时目录中 2,500 行与 2,501 行的 kernel 先红后绿；在真实仓库把上限临时改为 1,400 时 `node scripts/check.mjs` 报 1,453 行并以 1 退出，恢复后 0 错误。[ADR-012](integration-progress.md#adr-012)
+
+<a id="doc-02"></a>
+
+### DOC-02（DOC-01）：治理分支文档收敛为五份
+
+本分支仍有十一份文档，主线已由 DOC-01 收敛为 CHANGELOG、fix-ledger、glossary、integration-progress、repair-plan 五份；保留旧结构会让合并时每份被删文档都与主线冲突。按主线 d37bc06e、48c2b400、55cfedc9 的对应关系蒸馏：ADR-001..014 与 GOV 任务池（重复的 GOV-023、GOV-038 各留较新一条）进 integration-progress，本分支改写过的基准行（网关主线与辅助调用、T4、R10a、R15a）进其验收口径；现行网关契约按 ADR-013 改写后进 repair-plan；治理运行记录精简后进 CHANGELOG 的整合历史；integration-progress 中重复的 SIDE-01、UX-01 行各留较新一条；命令数据契约的拥有位置改为 `crates/app/src/command.rs`（GOV-040）。主线 DOC-01 一并带入的 ACCT-01 及其台账条目属于主线独有内容，未搬入，随合并进入。删除 architecture-governance、benchmark、execution-manual、execution-prompts、executor-spec 与 governance/run-2026-12-02，基准脚本与源码注释改指 `docs/<name>.md@34ff896`。仓库没有文档链接检查脚本，用临时脚本核对 README、AGENTS 与 docs 下全部相对链接和锚点：删除后共 270 个链接，失效的 48 个均指向被 `.gitignore` 忽略、未入库的 `bench/results/**/*.log` 证据，与改动前快照相同，没有新增失效。

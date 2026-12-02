@@ -469,7 +469,7 @@ fn load_skills_from_dir(dir: &Path, source: SkillSource) -> Vec<SkillDocument> {
 /// Loads all skills and role cards from all 3 tiers using ONE unified `SKILL.md` loader.
 /// Precedence on duplicate `name` (case-insensitive):
 /// - `SkillSource::Bundled` built-in roles are non-overridable (cannot be shadowed by User or Workspace).
-/// - `SkillSource::Workspace` overrides `SkillSource::User` on duplicate non-bundled names (docs/execution-manual.md:956).
+/// - `SkillSource::Workspace` overrides `SkillSource::User` on duplicate non-bundled names (docs/execution-manual.md@34ff896).
 pub fn load_unified_skills(
     data_dir: Option<&Path>,
     workspace_root: Option<&Path>,

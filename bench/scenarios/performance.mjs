@@ -326,7 +326,7 @@ export async function runPerformance(ctx) {
   } catch (err) {
     out.error = String(err?.stack ?? err);
     for (const [id, kind] of [["C1", "scored"], ["C2", "must"], ["C3", "scored"], ["C4", "scored"], ["C5", "scored"], ["C6", "scored"], ["C7", "scored"], ["C8", "scored"]]) {
-      if (!card.has(id)) card.skip(id, `Check ${id}`, kind, "see docs/benchmark.md", `group C aborted: ${String(err?.message ?? err).slice(0, 160)}`);
+      if (!card.has(id)) card.skip(id, `Check ${id}`, kind, "see docs/benchmark.md@34ff896", `group C aborted: ${String(err?.message ?? err).slice(0, 160)}`);
     }
   } finally {
     if (g) await g.stop();

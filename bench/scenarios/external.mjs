@@ -154,7 +154,7 @@ export async function runExternal(ctx) {
     card.skip("J5", "OpenSSH: host aliases match the user's ssh config", "scored", "identical; no connection made", "list_ssh_config_aliases reads $HOME/.ssh/config only; the product has no way to point it at a temp ssh_config, and changing HOME for the server would also move its keychain lookups");
   } catch (err) {
     out.error = String(err?.stack ?? err);
-    for (const id of ["J1", "J2", "J3"]) if (!card.has(id)) card.skip(id, `External check ${id}`, "scored", "see docs/benchmark.md", `group J aborted: ${String(err?.message ?? err).slice(0, 160)}`);
+    for (const id of ["J1", "J2", "J3"]) if (!card.has(id)) card.skip(id, `External check ${id}`, "scored", "see docs/benchmark.md@34ff896", `group J aborted: ${String(err?.message ?? err).slice(0, 160)}`);
   } finally {
     if (g) await g.stop();
   }

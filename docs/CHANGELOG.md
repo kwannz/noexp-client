@@ -1,8 +1,14 @@
 # Changelog
 
-Project version **0.1.0** remains fixed. Entries record changes made or requirements accepted on the stated date. The integration status table identifies the checkout and the evidence for each acceptance decision. [Current scope](repair-plan.md#current-scope) · [Implementation contract](execution-manual.md#current-contract) · [Acceptance criteria](benchmark.md#current-acceptance) · [Integration status](integration-progress.md#current-status)
+Project version **0.1.0** remains fixed. Entries record changes made or requirements accepted on the stated date. The integration status table identifies the checkout and the evidence for each acceptance decision. [Current scope](repair-plan.md#current-scope) · [Implementation contract](repair-plan.md#current-contract) · [Acceptance criteria](integration-progress.md#current-acceptance) · [Integration status](integration-progress.md#current-status)
 
 ## [v0.1.0] - 2026-12-02 integration changes
+
+- **DOC-02 (five documents on the governance branch).** The governance branch now keeps the same five documents as main: CHANGELOG, fix-ledger, glossary, integration-progress and repair-plan. Its ADRs (now numbered to ADR-014) and the GOV task pool moved into integration-progress, the benchmark rows it had rewritten (T4, R10a, R15a and the gateway row) into the acceptance section there, the current gateway contract for the synced model directory into repair-plan, and the governance run log into the [integration history](#governance-run-2026-12-02) below. architecture-governance.md, benchmark.md, execution-manual.md, execution-prompts.md, executor-spec.md and governance/run-2026-12-02.md were deleted; references to them point at `docs/<name>.md@34ff896`, the last revision that has them. Duplicate SIDE-01/UX-01 status rows and duplicate GOV-023/GOV-038 task rows were reduced to the newer one each.
+
+- **KERNEL-CAP-01.** The kernel cap is 2,500 lines in total across `crates/kernel/src` (user decision D3, replacing 1,500; per-file versus total was not specified, so the stricter total applies until the user says otherwise). `pnpm check` rule 15 now enforces it; before, no check counted the total.
+
+- **ADR-RENUM-01.** This branch's ADR-011..013 became ADR-012..014 because main uses ADR-011 for removing the Web unlock gate. ADR-015 is reserved for the multi-bot group chat branch.
 
 - **UX-KEY-1.** Saving Settings refuses an API key that cannot be a key: one containing spaces, tabs or line breaks (`CFG-002`) or longer than 256 characters (`CFG-003`; NOEXP keys are `sk-` plus 64 hex digits, 67 characters, and the bound leaves room for other bearer formats). Before, a 497-character paste of the key plus several lines of text was stored and sent as the bearer token, and the gateway answered 401. The check runs in the store's one save path before anything is written, so nothing is saved. Leading and trailing whitespace is still trimmed, as on every use of the key; the value is never cut down or searched for a key. Settings shows the localized reason and next step in place, next to the key field, instead of a toast.
 
@@ -19,7 +25,6 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 - **WS-01 (no review writes during a run).** While a conversation has a run in progress (including one waiting for a write approval), rolling back, reverting a file and committing are refused with `WKS-060` instead of racing the run's own file writes; nothing is queued. The review panel and the commit footer now render errors through `describeAppError`, so this refusal and other coded errors show the localized summary and next step in English, Simplified and Traditional Chinese. Covered by `crates/app/tests/review_active_run.rs` (a real run against a loopback Responses gateway) and `tests/review-ws01.test.mjs`.
 - **WS-01 (rollback write gate).** Rolling back to a checkpoint and reverting one file now pass through the same write gate as editor saves: Plan mode refuses both with `PRM-010`, and outside Plan they wait for the per-folder write lock that agent file writes take, then re-check the mode and the bound folder. Before, both rewrote working-tree files in Plan mode and could interleave with an agent write. The duplicate review copy of the bound-folder lookup was folded into `active_workspace_dir`. Covered by `crates/app/tests/plan_mode_gate.rs`.
 - **MOTION-01 (motion language).** Every animation and transition now runs on the `--dur-*` tokens, including Tailwind's spinner and pulse and the shimmer sweep (new looping tokens `--dur-spin`, `--dur-pulse`, `--dur-sweep`). The remaining 23 catch-all transitions are gone: buttons, chips and rows animate only colors, opacity and the press scale, and progress bars share one `Meter` that moves with transforms instead of width. `pnpm check` rule 14 rejects `transition-all` in `src/`. Drawers and dialogs can be reopened mid-exit and reverse; the uncovered page takes clicks during an exit, and focus returns to the trigger on close. The OS reduced-motion setting is read through one shared listener, so changing it while a drawer is open or closing applies at once. Approvals, queued messages, the run feedback toast and the plan approval card now play an exit instead of vanishing; the answer is sent on the click, the exiting card cannot be answered twice, and a new request replaces it at once. Real-browser tests drive these flows with the built stylesheet. Not measured: frame rate on a 60 Hz display and the desktop screenshot matrix across widths, themes and motion settings.
-- **SSH-01 (remote directory and files).** Each SSH host can have a remote working directory (`ssh_hosts.remote_dir`, migration v032). `set_ssh_remote_dir` checks it on the host and stores the absolute, symlink-resolved path (`SSH-035` if it does not exist); clearing it returns to the login directory, and editing the host keeps it. `execute_ssh_command` runs in that directory and fails instead of running elsewhere when it is gone. `list_ssh_remote_dir` lists a remote directory (directories first, file sizes) and `read_ssh_remote_file` reads a text file up to 1 MiB (`SSH-036` if missing or not a regular file); read content carries its untrusted origin as `ssh://<alias><path>`. These go through the same reconnect, stopped and failed rules as commands. Verified through the command table against the loopback sshd, including a path with a space and reopening the SQLite file. There is no UI for these yet (environment switcher is a later wave), and no interactive remote PTY terminal.
 - **SSH-01-UI (environment switcher).** One environment switcher above the conversation replaces the SSH drawer and its top-bar and sidebar entries. The trigger shows the local folder, or the server with a state dot and its remote folder name. The popover has a Local group (open a folder, recent folders from the database, and the existing workspace bar once a folder is open) and a Remote servers group: saved servers with their state, aliases from `~/.ssh/config` (one click saves, connects and switches), and **Connect remote server** for an alias or `user@host[:port]` (a port becomes an `ssh://` destination), a default remote folder and read-only. There is no password field, and no IdentityFile or ProxyJump field: those stay in `~/.ssh/config`, because storing them would need a migration this item does not have. A first connection or a changed key goes through the existing host-key Ask. The selected server's panel shows Offline/Reconnecting/Connection failed/Stopped with the reconnect attempt, a hint for failed and stopped, Retry or Disconnect, read-only, the remote folder, and port forwards (add, cancel, **Open in Preview** through the GOV-046 loopback rule, the reselected-port notice, and the note that forwards are not restored after a restart). Which server a conversation uses is stored on the conversation record (`bind_conversation_ssh`, migration v040), so it survives a reload and a restart; a failed bind is shown and changes nothing; the saved servers and the bindings load independently, and when either fails the trigger says the environment could not be loaded (never "local" for an unknown or unlisted server) and offers Retry; deleting a server makes its conversations local. A conversation on a server uses it in **Files** (browse and read the remote folder; read-only because there is no remote write command; content carries its `ssh://` origin and is labelled untrusted) and in **Terminal** (commands go through `execute_ssh_command`, so the fixed SSH rules ask in every permission mode, and the conversation's permission mode applies as for the agent's SSH tool: Plan allows read-only inspection only; Stop cancels that command's SSH task by its exec id and shows whether the remote process was stopped, also while the command waits for confirmation (the confirmation card closes and the command never runs), and a Stop that finds no running command says so; loopback addresses printed by a remote command are not offered as local previews). Opening a local folder binds it and moves the conversation off its server in one backend step (`bind_workspace`), so a failure changes neither and is shown; once the binding is stored the switch is reported as done, and a later failure to clean up the previous workspace's creation receipt comes back on the result (`cleanupError`, `WKS-035`) and is shown as a warning instead of a failed switch (also when closing a folder from the workspace bar). Switching a conversation back to local, or opening a local folder, disconnects a server no other conversation uses and says so; a failed disconnect is shown too. A failed connection keeps the server with its error and Retry. Real tests: the stores and components against the real server and a temporary loopback sshd (trust deny/approve with the real fingerprint, remote listing and read, remote terminal with stop and `ps` check, forwards with bytes and a busy port, release, changed key refused with `known_hosts` unchanged, unreachable server), and the built app in Chromium at 390px from the switcher through the host-key Ask to the remote Files pane and back to a local folder.
 
 - **SSH-01 (remote directory and files).** Each SSH host can have a remote working directory (`ssh_hosts.remote_dir`, migration v032). `set_ssh_remote_dir` checks it on the host and stores the absolute, symlink-resolved path (`SSH-035` if it does not exist); clearing it returns to the login directory, and editing the host keeps it. `execute_ssh_command` runs in that directory and fails instead of running elsewhere when it is gone. `list_ssh_remote_dir` lists a remote directory (directories first, file sizes) and `read_ssh_remote_file` reads a text file up to 1 MiB (`SSH-036` if missing or not a regular file); read content carries its untrusted origin as `ssh://<alias><path>`. These go through the same reconnect, stopped and failed rules as commands. Verified through the command table against the loopback sshd, including a path with a space and reopening the SQLite file. The environment switcher (SSH-01-UI) now uses these. There is no interactive remote PTY terminal.
@@ -60,13 +65,13 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 - **Local integration checkpoint.** The user explicitly requested a local merge into main while remaining validation continues. The original 204 changed paths match the preserved backup. This checkpoint includes the approved preview selection candidate, native updater and packaging modules, real-protocol test migrations and required Store contracts. Full-suite failures and live acceptance gaps remain open; no push or tag is authorized. [Evidence and limits](integration-progress.md#current-status)
 
-- **UI design approved.** The user subsequently approved the concrete local design, lifting the UI hold recorded below. Layout and update-settings work resumes under the existing ownership split; approved file hashes are preserved. This approval does not constitute implementation or live acceptance. [Decision and snapshot](architecture-governance.md#adr-010)
+- **UI design approved.** The user subsequently approved the concrete local design, lifting the UI hold recorded below. Layout and update-settings work resumes under the existing ownership split; approved file hashes are preserved. This approval does not constitute implementation or live acceptance. [Decision and snapshot](integration-progress.md#adr-010)
 
-- **UI design approval.** Further homepage, side-chat presentation and update-settings integration is on hold until the user approves a concrete design. Previously integrated code, user data and evidence are retained; independent backend and platform work continues. The homepage candidate had already been integrated and built before this hold, without final live acceptance. [ADR-010](architecture-governance.md#adr-010) · [Build](../bench/results/integration-2026-12-02/noexp-unified-home-build.log)
+- **UI design approval.** Further homepage, side-chat presentation and update-settings integration is on hold until the user approves a concrete design. Previously integrated code, user data and evidence are retained; independent backend and platform work continues. The homepage candidate had already been integrated and built before this hold, without final live acceptance. [ADR-010](integration-progress.md#adr-010) · [Build](../bench/results/integration-2026-12-02/noexp-unified-home-build.log)
 - **SIDE-01 explicit return and compact focus.** Explicitly returning a cancelled reply quotes only the visible text and does not parse quoted `@` references as new delegation or skill instructions. Normal typed references retain their behavior. Main/side input focus follows the active narrow pane. The targeted root UI13 batch reports 14 passing parent/child tests, all within SIDE-01; the two independently found preview resets remain open. [UI13](../bench/results/integration-2026-12-02/noexp-side-ui13-green.log)
 - **WS-01 abandoned creation receipts.** Following the v024 residual-receipt finding below, v025 retains cleanup ownership when a binding is abandoned or its last owner is removed. Cleanup removes only matching empty receipts/stages; inaccessible parent directories retain a retryable record. Nineteen real HTTP/SQLite/filesystem and process-restart checks pass, including macOS ACL denial. Final project directories and user files are preserved. This is not a power-loss or cross-platform permission test. [Regression](../bench/results/integration-2026-12-02/noexp-workspace-cleanup-green.log)
 
-- **SIDE-01 / UX-01 / PLAT-01 scope decision.** Only duplicated side-chat UI and state are being consolidated. Existing project and user data and verified lower-level services are retained. The integration thread owns one chat contract; the UI thread contributes reusable presentation, and the platform thread owns packaging and signed updates. No compatibility or dual-write layer will preserve two side-chat implementations. Previous branch results remain historical until the unified snapshot is verified. [Ownership decision](architecture-governance.md#adr-009)
+- **SIDE-01 / UX-01 / PLAT-01 scope decision.** Only duplicated side-chat UI and state are being consolidated. Existing project and user data and verified lower-level services are retained. The integration thread owns one chat contract; the UI thread contributes reusable presentation, and the platform thread owns packaging and signed updates. No compatibility or dual-write layer will preserve two side-chat implementations. Previous branch results remain historical until the unified snapshot is verified. [Ownership decision](integration-progress.md#adr-009)
 
 - **GW-01.** The model settings, catalog, retries, agents and auxiliary tasks use `gpt-6.1-terra` at the fixed NOEXP endpoint `https://ai.noexp.net/v1` using Responses. HTTP SSE and WebSocket carry the five explicit reasoning efforts. Gateway usage remains nullable. A shared event cursor now consumes usage events so completed replies release the composer. [Five live responses](../bench/results/integration-2026-12-02/live-noexp-efforts.json)
 - **WS-01.** A chat can reuse an existing directory or acquire a dated folder under the operating system’s Documents directory when work needs it. The persisted chat binding survives renaming, restart and a change of date. The file editor and model file operations share the workspace access rules. A completed creation notice survives opening the split pane. [Directory regression results](../bench/results/integration-2026-12-02/noexp-documents-green.log) · [Created-folder notice](../bench/results/integration-2026-12-02/noexp-workspace-created-notice.png)
@@ -101,7 +106,7 @@ The entries below record the state of each batch when it was written. Statements
 
 ## [v0.1.0] - 2026-12-01 historical change record
 
-The following descriptions preserve the earlier implementation and its reported results. References to multiple gateway providers and models, Chat Completions or Anthropic Messages, model selection on retry, and independent auxiliary models describe the earlier protocol. GW-01 now specifies the NOEXP Responses endpoint and Terra. The older four-mode permissions and telemetry forwarding entries likewise describe that earlier implementation. The current permission vocabulary is Plan, Collaborate and YOLO. [Current scope](repair-plan.md#current-scope) · [Implementation contract](execution-manual.md#current-contract)
+The following descriptions preserve the earlier implementation and its reported results. References to multiple gateway providers and models, Chat Completions or Anthropic Messages, model selection on retry, and independent auxiliary models describe the earlier protocol. GW-01 now specifies the NOEXP Responses endpoint and Terra. The older four-mode permissions and telemetry forwarding entries likewise describe that earlier implementation. The current permission vocabulary is Plan, Collaborate and YOLO. [Current scope](repair-plan.md#current-scope) · [Implementation contract](repair-plan.md#current-contract)
 
 - **Streamlined 3-Pane UI Redesign, L5 `n_` Brand Mark & 3 Built-In Theme Presets:**
   - **L5 Terminal Cursor Brand Mark (`src/ui/BrandMark.tsx`)**: replaced the legacy `"P"` square monogram in `Sidebar` and upgraded `TopNav` / `WebUnlockScreen` with the vector `n_` geometric mark paired with `1.5px` monochrome outline icons and zero emojis.
@@ -268,3 +273,191 @@ The earlier handoff opened with the statement below. Its “86 / 86” counted e
   - **macOS Local + LAN Dual-Mode & Live Gateway (`ai.noexp.net`)**: Verified `server --lan` (`127.0.0.1` + LAN IPv4), cross-site `Origin` `403`, `/api/auth/logout`, `<10 ms` managed terminal cancel, live `gpt-6-luna` tool calling against real MCP stdio plugin (`plugin__mcp-demo__echo_text`, zero HTTP `400`), real Workspace `read -> write -> exec` + Grounding, and `GRD-040` Read-Before-Edit enforcement.
   - **macOS `noexp` → Ubuntu 24.04 Linux OpenSSH**: Verified `~/.ssh/config` alias parsing, live remote execution (`uname -srm && hostname`), and `21 ms` remote cancellation.
   - **Ubuntu 24.04 Linux x86_64 Native Build & Live `--lan` Server**: Compiled `target/release/server` (22 MiB) on real Ubuntu 24.04 (`rustc 1.100.1`), passed all 7 Rust non-desktop workspace crates (`kernel`, `store`, `net`, `drivers`, `core`, `app`, `server`), and verified live Linux `server --lan`, headless `0600` `.noexp_secret` degradation (`keychainDegraded: true`), `/api/monitor/summary`, and `5 ms` managed terminal cancellation.
+
+
+<a id="integration-history"></a>
+
+## 2026-12-02 整合批次历史记录（自 integration-progress.md 迁入）
+
+以下是整合期间各批次当时的状态、证据与判断，原样保留。文中的“当前”“已完成”“未测”均指该批记录的时点；现行状态只看[当前交付与验收状态](integration-progress.md#current-status)。
+
+### 历史批次记录
+
+#### 更新设置接入前的 PLAT 状态（已替代）
+
+| 需求 | 当时状态 | 当时证据 | 当时开发 | 当时验收 |
+| --- | --- | --- | --- | --- |
+| PLAT-01 平台 | 开发中 | 原生更新与三平台发布工具 r2 已接入，设置 UI 仍在按批准设计修订。根原生 6/6 和七包八目标清单正负验证已通过。清单输入混用历史包及简化测试 MSI，不能算最终发行或 Windows 安装证据。[平台编译](../bench/results/integration-2026-12-02/noexp-linux-cargo-check.log) · [装配归属](integration-progress.md#adr-009) | 原生更新与发布工具 r2 已接入，原生文件/URL/检查绑定定向 6/6 通过；更新设置按批准设计继续修订接入。平台报告独立原生基线已验证更新源恢复，主线原生界面与实际升级尚未复验。随后提供统一客户端不可变快照重新构建。 | 分别验证三平台编译、打包、安装启动、签名升级和用户数据保留。Windows 实机、Intel Mac、Linux 物理机和正式 HTTPS 更新源缺环境，均未测；容器原生窗证据单列。 |
+
+
+#### 批准界面接入前的 SIDE/UX 状态（已被当前表替代）
+
+| 需求 | 当时状态 | 当时证据 | 当时开发 | 当时验收 |
+| --- | --- | --- | --- | --- |
+| SIDE-01 关联侧面聊天 | 开发中 | 单一分叉/ChatWorkspace/chat store/run store/ModelClient 链路，v023 持久父子、参考截止点及共享目录。队列/历史 HTTP 6/6、传输 15/15；主集成 UI13 批次 14/14（Node 统计含父测试与子测试，不含 C7），预览版本归属、主产物完成不抢侧预览、空会话解锁清预览，父发送 ACK 前回传入队、取消后可见部分的显式回传按字面处理 @、390px 主侧输入焦点通过。真实 NOEXP Web 重启后侧聊回复、主草稿保留及英/繁体 390px 已部分操作。[UI13](../bench/results/integration-2026-12-02/noexp-side-ui13-green.log) · [队列与历史](../bench/results/integration-2026-12-02/noexp-side-receipt-branches-green.log) · [最新部分 Web 实测](../bench/results/integration-2026-12-02/side-live-web-restart-partial.json) | 独立复审新复现跨主聊返回与同对话后续产物会重置手动预览版本，预览选择候选已接入并构建通过，根新增回归待补跑。首页候选在暂停前已接入单一工作区并构建通过，完整真机验收未完成。运行内仍沿用单条聚合回复，不声称历史树复现逐段插话交错。 | 桌面与 Web/LAN 最终同快照四态、三语、重启、多尺寸和数据保留仍未全部验收；旧 Web/原生证据不充作最终通过。 |
+| UX-01 交互与会话 | 开发中（设计已批准） | 真实 Web 操作确认工作区栏由两条恢复为一条，打开分栏后保留创建位置通知。两个真实 HTTP 服务与同一独立 Chromium 配置的会话回归 1/1 通过，退出 A 后 B 仍可用。[Chromium 会话实测](../bench/results/integration-2026-12-02/noexp-session-browser-green.log) · [创建位置通知](../bench/results/integration-2026-12-02/noexp-workspace-created-notice.png) | 首页已复用原 Composer、文件夹入口与 TasksHub 接入；[构建通过](../bench/results/integration-2026-12-02/noexp-unified-home-build.log)。新的 UI 改动按 ADR-010 已批准版本继续，保留终端、SSH、浏览器及多 Agent 余项。 | 分别记录桌面和 Web 的成功、失败、取消和空态。 |
+
+
+#### 2026-12-02 05:00 状态更新前的表项（已被当前表替代）
+
+以下保存更新前的判断。目录归属、预览待修与 Rust 审计未结束等状态均指旧批次。
+
+| Requirement | Then status | Then evidence | Then development | Then acceptance |
+| --- | --- | --- | --- | --- |
+| DOC-01 文档一致性 | 已验证（未提交） | 十份文档与 README 已统一 13 个需求、当前行为/任务/验收/状态职责；保留历史并标明替代。独立复审发现的 LAN 边界、旧凭据来源、历史排期、Windows 文件权限表述和侧聊摘要缺口均已修订。250 个本地链接及锚点、围栏、冲突与凭据检查通过。[文档核对记录](../bench/results/integration-2026-12-02/docs-unification.json) | 本批文档变更尚未提交；整合索引与后续产品修改归 GATE-01。 | 仅文档一致性已验证，不代表产品验收完成。后续需求变化继续维护同一套文档。 |
+| GW-01 模型网关 | 已实现待验证 | 产品仅接入 `https://ai.noexp.net/v1` 的 `gpt-6.1-terra`。真实 WebSocket 回复、五档推理、工具读取本地文件后继续回答均已操作。原生桌面通过 HTTP Responses 收到回复并恢复发送按钮，另有界面停止生成的操作记录。网关未报的费用保持未知。[五档响应记录](../bench/results/integration-2026-12-02/live-noexp-efforts.json) | 处置完整严格基准中与现行网关契约有关的旧场景及行为差异。 | 补真实图片输入、失败与降级路径，以及两端逐项四态。使用回环协议对端的自动化单独计。 |
+| WS-01 本地工作区与终端 | 开发中 | 默认目录与 worktree 绑定 8 项真实 HTTP 回归通过，另有 SQLite 绑定竞态覆盖。真实服务、数据库和文件系统覆盖并发预留、跨日/改名/重启、共享目录、非空占用拒绝，以及创建 worktree 期间重绑仍保留新目录并清理新建 checkout。模型按需建目录 W1 定向通过。Web 已操作文件 CRUD、冲突和 Git 初始化；终端验证跨聊天并发、等待批准时停止及实际批准后写入。[8 项实际运行](../bench/results/integration-2026-12-02/noexp-side-workspace-green.log) · [终端回归](../tests/terminal-real.test.mjs) · [W1](../bench/results/2026-12-01T19-35-58-workspace-green.json) · [Web 文件实测](../bench/results/integration-2026-12-02/noexp-files-browser-real.log) | 空预留目录目前无法区分外部占用和自身中断恢复，需补可靠归属；完成本地审查、提交与回滚流程。 | 完成桌面与 Web 的文件、审查、提交、回滚四态。W1 属单组运行。 |
+| SSH-01 远端环境 | 开发中 | 临时本机 OpenSSH 服务覆盖连接、转发及本地客户端取消，取消保留“远端可能仍在运行”。[本机 SSH 运行记录](../bench/results/integration-2026-12-02/noexp-folder-ssh-real.log) | 补齐统一环境入口中的远端目录、文件、转发与重连流程。 | 本轮缺 `NOEXP_ACCEPT_SSH_HOST`。真实远端 Linux SSH 的连接、文件、转发和清理记为未测。 |
+| M7-01 电脑操作 | 开发中 | Tauri 装配原生驱动。HTTP 拒绝原生电脑命令已有真实服务回归。独立桌面配置已实际启动应用并收到模型回复。敏感目标策略及窗口发现有定向程序回归。[HTTP 边界回归](../bench/results/integration-2026-12-02/m7-http-after.log) | 收口逐应用授权、规划模式屏幕边界、屏幕数据生命周期和系统停止。移除常规自动化中枚举用户窗口/Dock 的探针，缺驱动不能直接返回算通过。 | 用真实桌面核对逐应用授权、敏感目标拒绝、屏幕隔离、全局停止时限及四态。 |
+| M9-01 远程控制 | 未开始 | WIP 提供 kernel 类型和部分存储测试草稿。集成服务器实际登录后请求远程控制配置返回 HTTP 404。 [真实 HTTP 失败回归](../bench/results/integration-2026-12-02/m9-remote-control-red.log) | 实现六位配对码、限时锁定、设备凭据和撤销、Host 限制、命令与审批来源。 | 使用受控通道验证配对成功、过期/第五次错误锁定、撤销后活动流关闭、远端受限命令和窄屏。 |
+| M10-01 团队协作 | 未开始 | 只读审查发现独立 WIP 中的 kernel 类型、事件和端口草稿。集成树缺少对应产品入口与存储实现。 | 沿 M9 身份实现项目成员、权限、成员工作树、待审记忆、用量、看板与可见事件补发。 | 用两个实际成员验证权限、隔离工作树、持久用量及断线期间的事件可见性。 |
+| SIDE-01 关联侧面聊天 | 开发中 | 复用分叉、SQLite、ChatWorkspace、草稿和运行状态。v023 保存父子关系、参考截止点和共享目录。存储 6/6、插话归属/取消恢复/确认落盘/分支顺序 HTTP 6/6、传输 15/15；SSE、WS 和 JSON 受理回调不会重复确认。最终回复快照及直接委派分叉已修，新建聊天期间隐藏旧输入框。真实 NOEXP Web 和原生桌面已部分操作独立回复、取消和草稿保留，证据明确注明旧快照。[队列和历史](../bench/results/integration-2026-12-02/noexp-side-receipt-branches-green.log) · [传输](../bench/results/integration-2026-12-02/noexp-side-receipt-net-green.log) · [部分真机记录](../bench/results/integration-2026-12-02/side-live-partial-acceptance.json) | 侧聊错误反馈、后台诊断、迟到改名和技能抽屉归属修复已集成待回归；预览版本列表归属仍在修复。运行内仍沿用单条聚合回复，不声称历史树能够复现插话前后的逐段交错。 | 最终快照重跑桌面和 Web/LAN；三语、重启、多尺寸及成功/失败/取消/空态未全部完成。自动化对端为本地协议程序，不等同真实网关。 |
+| UX-01 交互与会话 | 开发中 | 真实 Web 操作确认工作区栏由两条恢复为一条，打开分栏后保留创建位置通知。两个真实 HTTP 服务与同一独立 Chromium 配置的会话回归 1/1 通过，退出 A 后 B 仍可用。[Chromium 会话实测](../bench/results/integration-2026-12-02/noexp-session-browser-green.log) · [创建位置通知](../bench/results/integration-2026-12-02/noexp-workspace-created-notice.png) | 继续处理终端、SSH、浏览器及多 Agent 的交互与状态余项。 | 分别记录桌面和 Web 的成功、失败、取消和空态。 |
+| MOTION-01 布局与动效 | 开发中 | 1024px 窗口的窄聊天区从实测 212.8px 恢复到 360px，390px Web 文件视图已截图。[修复前](../bench/results/integration-2026-12-02/noexp-ui-chat-minimum-before.png) · [修复后](../bench/results/integration-2026-12-02/noexp-ui-chat-minimum-after.png) · [390px 文件视图](../bench/results/integration-2026-12-02/noexp-files-390.png) | 在受影响流程接入统一动效，并补齐可中断和减弱动效行为。 | 在多尺寸深浅主题下实测帧率，并操作中断与减弱动效。 |
+| GOV-01 架构治理 | 开发中 | 两处吞错目录查询已迁入统一 ModelClient 的真实模型目录校验与缓存；最新 `pnpm check` 12 项、0 错误、0 警告。此脚本未覆盖 kernel 总量硬约束；当前 `crates/kernel/src/*.rs` 共 1,715 行，仍超 1,500 行，142 个类型绑定已重新生成。[检查记录](../bench/results/integration-2026-12-02/noexp-side-current-check.log) · [绑定](../bench/results/integration-2026-12-02/noexp-side-bindings.log) · [规则定义](../scripts/check.mjs) | 收敛 kernel 实际职责和重复实现；ADR-007 装配依赖文字与实现差异仍待确认，不能以检查全绿掩盖。 | 最终同一快照重跑检查、kernel 计数和绑定，并完成 12 维独立复审。 |
+| PLAT-01 平台 | 已实现待验证 | macOS 和 Linux 工作区 `cargo check` 编译通过。macOS 完成临时 HTTP 壳启动验证，独立原生应用收到了真实模型回复。[macOS 编译](../bench/results/integration-2026-12-02/noexp-protocol07-check.log) · [Linux 编译](../bench/results/integration-2026-12-02/noexp-linux-cargo-check.log) · [启动验证](../bench/results/integration-2026-12-02/noexp-cross-platform-smoke.log) | 按各平台构建与安装结果处理兼容问题，复用已有打包矩阵。 | Linux 本轮仅有编译证据。Windows 编译、三平台安装包、安装启动及适用的桌面和 Web/LAN 流程仍待测。 |
+| GATE-01 自动化与严格基准 | 未通过 | 最近完整 Node 批次 179 项中 178 通过，队列错配一项失败后已有定向修复证据；尚未称完整重跑通过。Rust 实际执行已发现 app 三条旧模型契约失败，继续审计后续目标。构建/check 通过。最新完整严格报告仍是必过 47 PASS / 5 FAIL / 4 SKIP；其后 D/S2 定向必过 10/10，C 组必过 1/1、计分 6 通过/1 失败，C4 最差读延迟 68.7ms 超标。[完整严格旧快照](../bench/results/2026-12-01T19-36-16-terra-integration.json) · [D/S2](../bench/results/2026-12-01T20-31-49-side-responses-boundary.json) · [C 组](../bench/results/2026-12-01T20-34-51-side-compaction-observed.json) | 迁移旧测试模型/协议契约，继续修复 H2/R14c 审批与严格门禁实际问题；处理剩余合并索引。不得恢复其他模型或降低阈值换绿。 | 执行同一最终快照的完整 check/test/build/bindings 与非 quick strict。定向结果不替代完整重跑；全部门禁与真机验收完成后方可确认本地合回 main。 |
+
+
+以下保留整合期间各次检查的原文、先后状态和证据来源。文中的“当前”“已完成”“未测”均指该段记录的批次。后续结论统一见[当前交付与验收状态](integration-progress.md#current-status)。
+
+#### 基线与保护
+
+- 主树起点为 `main@9f72cec`。
+- `codex/backup-main-20261202@ad6067c` 保存主树 204 个变更路径，独立索引快照与主树逐文件一致。主树索引保持原状。
+- 隔离树位于 `/Users/leon/.codex/worktrees/noexp-integration/client`，工作分支为 `codex/noexp-integration`，基于卡 2–6 的 `2aaf3b4`。
+- 当前正在合并备份，合并初始有 55 个冲突路径。编译和验收尚未完成。
+- 开始时通过 Security API 仅查询持久引用计数，`ai.noexp.workspace` 条目数为 0。
+- 初次环境检查没有 `NOEXP_LIVE_API_KEY`、`NOEXP_LIVE_BASE_URL`、`NOEXP_ACCEPT_SSH_HOST`。真实网关验收需从应用已保存配置读取，真实远端 SSH 验收需指定变量。
+
+#### 交付矩阵
+
+| 范围 | 当前状态 | 完成证据要求 |
+| --- | --- | --- |
+| 统一基线 | 合并中 | 保留卡 2–6、M7、UI、协议修复及最新规划文档，编译和回归通过 |
+| A 模型网关 | HTTP/WS、工具回合、五档推理及取消真机已验证；图片与失败仍待测 | Responses SSE/WS、五档推理、仅 Terra、工具/图片/usage、通知降级、真实网关四态 |
+| B 本地开发 | 现有目录及默认工作区 Web 已验证；按需模型工具接入中 | 目录选择和最近列表、Files 全操作、路径护栏、Plan 禁写、git init、完整审查提交回滚 |
+| B SSH | 待收口 | 环境切换器、指纹 Ask、远端文件与终端、转发重建、取消和清理、临时 sshd 验收 |
+| C M7 | 独立复审发现阻塞项 | 仅桌面、逐应用授权、敏感目标拒绝、屏幕隔离、全局停止、Plan 截图 |
+| C M9 | 待整合 WIP | 配对/锁定/哈希凭据/撤销、Host 白名单、远端命令限制、Ask、轨迹、窄屏 |
+| C M10 | 待整合 WIP | 迁移/RBAC/成员工作树/待确认记忆/可见事件补发/真实用量/看板 |
+| D UX | 合并现有批次中 | 逐流四态审查和实际操作证据 |
+| E 动效 | 待审查 | 统一 token、可中断、减弱动效、真实帧率与多尺寸主题截图 |
+| 最终门禁 | check/typecheck/build 通过；全量 Rust 旧 usage 测试编译待迁移 | check/test/build/bindings/完整 strict bench、安全和结构计数 |
+| 最终交付 | 未开始 | 独立复审闭环、双端真机、架构报告、README/CHANGELOG、本地合并 main |
+
+#### 2026-12-02 当前批验证更新
+
+- NOEXP 专用后端已集成：仅固定网关、Terra、HTTP Responses 与 WebSocket；迁移旧配置并隔离其他来源旧密钥。整包 net 16 条协议/辅助回归通过，设置页已迁移。真实目录检查成功，HTTP Responses 返回 NOEXP_HTTP_OK，网关实报输入 2270 / 输出 8 / 合计 2278，未报费用。UI 未消费 run:usage 序号导致完成状态卡住，正在修复，不将后台成功视为界面验收通过。
+- 文件编辑器与模型的读取、整体写入、精确编辑已复用 `core::guard::workspace_files`。删除 app 与工具中的重复路径读写/原子保存实现，app 仅处理会话、资源锁与 Git 装配。core 文件工具 5 条、app 文件夹 6 条通过；搜索和项目提示的两个新增失败用例正在迁移同一边界。
+- 同进程文件写入复用同一个工作区锁，保存校验内容摘要并原子替换。外部编辑器在最终校验与替换之间写入仍属于跨进程竞态，不宣称操作系统提供了摘要与替换的联合事务。
+- Web 真机已实际执行：浏览和绑定临时目录、编辑与 Cmd+S 保存、引用到聊天、新建/重命名/删除、删除取消、外部文件修改后的冲突保留、重新加载取消与确认、Git 初始化、终端读取同一目录内容。1440px 和 390px 文件视图截图已保存；390px 的文档宽度实测为 390px。
+- 终端显示和手动停止按命令所属对话控制；真实 HTTP/SSE 加两个本地进程证明 B 可在 A 运行时执行，B 不显示 A 的停止入口，A 取消小于 1 秒。等待审批时的停止仍在收口。
+- 最新 TypeScript 与 `pnpm check` 的 12 项检查通过，旧重试模型选择函数已删除。NOEXP 主线前端及原生桌面构建通过；新增默认工作区契约已生成 142 个类型，后端分派仍在实现。全量 strict bench 与桌面/真实网关四态/远端 SSH 尚未通过最终门禁。
+- UI-Run-Usage 已修复：用量、文本和思考事件由同一运行游标处理，删除并行用量订阅。五条状态/流式回归通过，Web 实际 WS 回复和原生实际 HTTP 回复均正常收尾。WS 工具实测读取 readme.txt，后续模型回复与实际磁盘内容相同；没有降级通知。
+- 终端等待审批时停止已按真实 watch 取消链接通。实际 HTTP/SSE 证明取消清理待审批状态且不写文件；随后重新批准同一命令才实际写入。根测试已通过。
+
+#### 工作区新验收约定（用户已确认）
+
+打开已有目录直接复用；新增目录位于操作系统文档目录/noexp/本地日期/项目名-短ID。纯聊天不建目录，首次文件或依赖目录的本地操作按需创建，同一对话并发/重试幂等。现有对话存储是目录关联唯一权威，跨日、改名、重启不新建或移动；失效目录明确报错并允许重新定位。多对话可复用目录，普通工作区不自动建 Git worktree。复用单一工作区入口和最近目录，创建后显示位置并允许在文件管理器打开。
+
+#### 独立桌面配置验证
+
+显式 NOEXP_DATA_DIR 使用独立锁、SQLite、日志、0600 凭据文件和私有 WebView，不迁移原用户数据库；agent-desktop 状态也位于独立根。三个真实临时 SQLite/文件回归先两条失败，修复后三条全过；desktop check/build 通过。Orca runtime 未启动（runtime_unavailable），因此通过可用的原生应用控制接口启动独立 NOEXP Acceptance.app。真实输入、发送并收到 NOEXP_DESKTOP_OK，实报用量 2383 / 9 / 2392，界面正常恢复发送按钮；其余原生流程四态仍待验收。
+
+#### 独立复审待修复问题
+
+以下均为备份 M7 静态代码发现，尚无真机通过证据。
+
+- INT-M7-01，HTTP 壳与桌面共用电脑驱动和命令，须分别验证命令边界与模型工具边界。
+- INT-M7-02，会话级 Computer 授权缺少逐应用 Ask，窗口/引用与实际动作目标须绑定。
+- INT-M7-03，终端、系统设置、凭据和支付目标默认拒绝尚不完整。
+- INT-M7-04，Plan 工具列表和执行入口未完整阻止输入。
+- INT-M7-05，截图序列化后进入持久输出，模型视觉输入和内存生命周期需修复。
+- INT-M7-06，缺少系统全局停止键及直接 IPC 取消传播，尚无一秒内停止证据。
+- INT-M7-07，驱动把部分畸形外部数据当成空状态，须在协议边界显式解析失败。
+
+#### 架构决策
+
+- 保留卡 2–6 的统一命令表、Run/Ask/StoredOutput 命名、集中布局状态、Review/Fanout 和模型调用入口。将备份的新行为迁入其当前拥有模块。
+- 已删除的 telemetry、外部 CLI 探测和 enhancer 并行实现按现有真实调用关系处理。备份仅修改已删除行为的差异留在备份提交中。
+- 一棵工作树由主代理写入，独立复审代理只读。
+
+#### 12 维巡检池
+
+UI/设计系统、领域逻辑、API 契约、状态数据流、存储缓存、配置环境、错误重试、日志观测、身份权限、命名模块边界、公共工具基础设施、测试构建均待完成全量审查。每批记录实际发现、修改位置和运行证据，避免仅凭静态扫描判定完成。
+
+#### 当前集成验证（2026-12-02，尚未验收）
+
+- `pnpm check` 的 12 项门禁通过，0 错误、0 警告；`pnpm typecheck` 通过。
+- `cargo test --workspace --no-run` 通过，仅证明全量测试可编译。未将编译结果视为运行通过。
+- 真实 HTTP 响应 CSP 与实际 `index.html` prepaint 脚本哈希测试通过（server/http_shell 1 条）。桌面配置与同一脚本的哈希由执行脚本的 Node 测试覆盖。
+- UI 重设计/动效 8 条通过，UI 审计/布局 19 条通过。布局用例先复现 360px 下限失败，Ask 用例先复现协作审批理由未翻译，再修复并重跑。
+- 真实 TCP 网关回归确认提示词增强会误把 HTTP 200 业务拒绝归为 NET-031，已用类型化上游错误分类修复。真实 TCP、重试、超时、工具顺序、JSON/SSE 响应及 usage 的 31 条定向回归通过。
+- 旧 fetch 替身的 SSE 重连测试已迁到真实 Rust server、两个临时 SQLite 数据库和实际 fetch 客户端。先确认旧实现会丢弃重启后的低序号事件，再确认当前实现正确接收。
+- M7 自动化含替代本机桌面程序的旧测试，仍需替换；尚未执行真机验收。
+- 当前日志保存于 `bench/results/integration-2026-12-02/`。全量 pnpm test、非 quick strict bench、真实桌面/浏览器/网关/SSH 均未完成。
+
+#### 首轮真实 Web 界面检查
+
+在独立临时数据目录运行真实 Rust server 与 Vite 构建产物，用 ego-browser 完成 Web 口令解锁和系统菜单进入诊断面板，空轨迹正常展示。浏览器复现1024px旧分栏比例使聊天区仅212.8px；补充渲染层最小宽度后实测360px。未激活 Review 面板已补 inert 与 visibility，防止隐藏内容仍被访问。390px文档没有横向溢出。
+
+尚未通过的真实界面项：360px聊天区的Composer控件仍有竖排挤压和重叠；未绑定工作区时Diff同时显示英文错误和“0个变更”，空态与失败态混淆。截图与结构化记录见 `bench/results/integration-2026-12-02/browser-ui.json`。
+
+#### 第三轮：用户收口与独立并行补丁（进行中）
+
+- 接入范围按用户最新要求收口为 NOEXP Responses HTTP SSE / WebSocket 和 gpt-6.1-terra。旧多供应商 A-01 候选不再采用；全部模型调用、配置和 UI 正在迁移，真实密钥不进入源码或日志。
+- UI-Nav-1：TopNav 只负责工作区显隐，SplitWorkspace 唯一负责标签选择。17 条相邻渲染测试通过，真实 1440px 截图确认无重复。
+- UI-Audit-10：未绑定、加载中和失败的 Diff 不再显示成功的零变更状态；真实 1024px 页面已确认绑定提示。
+- B-Files-1/2：文件视图复用统一 IPC、WorkspaceBar/Store、Dialog 和三语。包括文件树、编辑器、行号、引用、CRUD、Git 初始化入口、按对话和目录隔离的草稿。已先取得缺少 Files 标签及真实 HTTP Unknown command 的红灯；相邻界面 18 条通过，完整文件读写与浏览器验收尚未完成。
+- 保存使用后端 revision 检查，失败时保留草稿。新前端 store 测试穿过真实 HTTP、Rust、SQLite 和文件系统；测试端点没有替换 IPC 或文件操作。两个 Node 集成测试复用同一个 Cargo 构建辅助函数。
+- SSH 已改用真实临时 OpenSSH 夹具，临时密钥、配置、known_hosts 和 ControlMaster 独立；drivers 4 条通过，app 取消测试待后端整合后重跑。
+- 非 quick 严格基准基线：must 53 PASS / 1 FAIL / 1 SKIP；scored 38 PASS / 2 FAIL / 2 SKIP。S1 失败来自旧 SSH 取消测试，钥匙串计数仍为 0 到 0；M14b 缺隔离浏览器配置。B7 流内过载重试、T6 日志保留基准仍需处理。新 strict 逻辑将必过 SKIP 计为不完整。
+- 既有 kernel 1541 行已超 1500，新增文件跨边界类型后该门禁仍未解决。不得压行或移动子目录规避，最终合并前需真实职责收口或明确产品决策。
+- 并行子任务分别维护协议、文件后端、浏览器与编排候选补丁，主工作树由主代理单写。尚未提交或合并 main。
+
+#### 第二轮修复与复查
+
+- UI-Sidebar-1：根据用户要求移除左侧技能卡片区及其专属属性、图标和三语标题，保留紧凑技能入口。Sidebar 实际渲染用例先失败后通过；1440px 与 390px 真实浏览器截图已核对。
+- UI-Audit-7：Composer 两组操作按整组换行，实测 360px 聊天区（输入框 312px）没有原有竖排和重叠。工作区标签根据自身宽度显示图标或完整文字；未绑定工作区的错误与空态混淆仍待修复。
+- INT-M7-01：仅 Tauri 装配 ComputerDriver；HTTP 命令登记拒绝五条电脑操作命令、服务器启动拒绝注入原生上下文，模型能力申请在查询历史授权前检查壳可用性。真实 Cookie/CSRF HTTP 回归先复现 200 放行，再通过 404 拒绝；包含 LAN 和身份验证在内 4 条测试通过，前端 9 条行为测试通过。其余 M7 安全项未完成。
+- GOV-008：移除基准默认的假浏览器程序；真实 server 生命周期验证覆盖正常停止、并发停止复用、崩溃和启动失败的文件描述符释放。R2 旧假浏览器仍在替换，不能据此声称严格基准通过。
+- 全量 Node 156 条已通过。首次全量运行发现新 SSR 测试临时产物在 tests 目录被并行架构检查误计为产品源码，已迁入既有 `.test-cache` 并重跑通过。
+
+#### 持久工作区与三端集成（当前）
+
+- B-Workspace-Default：六条真实 HTTP/SQLite/文件系统回归通过。8 路并发一次创建、已绑定目录跨日/改名/重启保持、共享已有目录、缺失目录不重建、预留失败后跨日恢复、非空预留路径不覆盖、Plan 拒绝和 Ask 否决不生成目录。W1 模型用例已先跑红（未绑定聊天没有文件工具），正在接入。
+- 工作区 UI：实际浏览器创建了两个默认目录，保持原有目录和聊天，自动打开 Files；真实渲染确认只有一条工作区栏。发现并修复兄弟组件 key 冲突造成的重复栏，以及打开分栏重挂造成的创建通知丢失。创建通知现在归已有工作区状态模块所有，事件订阅在稳定 App hook；真实截图显示完整保存位置和复制按钮。
+- UI-Web-Session：两个真实 HTTP server 与全新临时 Chromium profile 的回归通过，A/B 登录与 A 退出不互相影响。
+- 三平台：复用 release.yml 的现有 macOS/Windows/Linux 打包矩阵供 CI 调用；删除三份仅检查 banner 的启动脚本，复用 bench 启动和客户端，验证真实锁定/解锁、SQLite 与命令分派。macOS 实跑通过。pnpm test:rust 改为 Node 传环境参数，消除 Windows 不支持的 shell 变量赋值语法。Linux 容器正在安装依赖；未声称 Windows/Linux 真机 UI 或安装包验收已完成。
+- 最新完整 Node 168 条中 167 通过，唯一失败为新增 Plan 终端落目录回归；修复后对应6条重跑全绿。全量 Rust 首个失败是 store 旧 TokenUsage 测试仍用必填数值，正在迁移。
+
+<a id="governance-run-2026-12-02"></a>
+
+### 治理分支运行记录（`claude/governance-20261202`，2026-12-02）
+
+自 `docs/governance/run-2026-12-02.md`（`@34ff896`）迁入并精简；任务明细见[优化任务池](integration-progress.md#gov-task-pool)，决定见 ADR-012..014。隔离工作树 `.worktrees/governance` 从 `main @ 291798e` 切出，主代理单写，只读代理负责阅读与复审。
+
+**基线（改动前）。** `pnpm check` 12/12、0 错误 0 警告；kernel 1,733 行（当时上限 1,500）。`cargo test --workspace --no-fail-fast` 有 69 条失败、分布在 15 个测试二进制，几乎都因旧夹具把回环地址或其他模型写进 `save_config`，另有 kernel 预算断言失败；均早于本分支改动。
+
+| 批次 | 内容 | 当时验证 | 提交 |
+| --- | --- | --- | --- |
+| GOV-002、GOV-004 | 命令单一声明；类型化后台任务 ID | 见任务池 | dd43620、49bdd78 |
+| GOV-009 | 红灯测试夹具迁移（5 组并行隔离工作树并复审返工） | 69 条红灯降到 8 条 | 6cf1e22..b63aa71 |
+| SEC-F4b-1 | GOV-009 迁移暴露的 remember 确认缺口 | F4b 服务端测试先红后绿 | 98a5c30 |
+| GOV-011..016 | 第二批 6 项 | 83 个 Rust 二进制通过，仅余 8 条既有红灯 | dd21878..5dd2c0a |
+| GOV-017..022 | 第三批 6 项 | TS 238/238；check 0/0 | f259da9..7731621 |
+| GOV-023..028 | 第四批 6 项 | TS 243/243；check 13/13；kernel 1,805 行 | 9672397..0f069c5 |
+| GOV-029..034 | 第五批 6 项；B13 基准回归（GOV-020 引入）已修 | TS 246/246；kernel 1,811 行 | 2488cfe 起 |
+| GOV-035/036 | 单一拥有者类型迁出 kernel（1,811 → 1,704）；`card55_r15_fanout*` 迁到共享 Responses 夹具，T4、R10a 按现行契约改写 | 全量 Rust 仅余 kernel 行数断言 | — |
+| GOV-037..040、BENCH-R13B、BENCH-W1 | `Store` 端口 137 → 71 个方法；`WorkspaceHost` 假默认删除；drivers 替身换真实 sshd 与 `ego-peer`；`Command` 迁入 app（kernel 1,449 行）；同一轮工作区写入按模型发出顺序执行；W1 比较解析后的临时目录 | `cargo test --workspace` 退出 0（93 个二进制）；Node 254/254；check 13/13；非 quick 严格基准必过 55/0/1（M14b 缺真实 ego-browser）、计分 39/1/2 | — |
+
+**基准对照（quick strict）。** main @ 291798e 必过 49/2/5（W1、S1 失败）、计分 32/2/8；本分支 GOV-028 后必过 48/2/6，B13 因 `@/core/log` 未被基准打包解析而跳过，2488cfe 起加入 `@` 别名后通过。
+
+**用户决定。** 合入顺序：本分支门禁全绿与真机验收后再本地合入，不推送、不打 tag。全部 `codex/*` 分支一并处理，已为有未提交改动或游离 HEAD 的工作树建快照分支 `backup/noexp-integration-wip-20261202`、`backup/desktop-native-update-wip-20261202`、`backup/side-chat-backend-detached-613ea68`。SSH 真机验收主机别名 `noexp-accept`（局域网 OpenSSH），密码由用户本人输入，不记录在任何文件。当日先保持 kernel 1,500 行上限（原 ADR-011），随后由 D3 改为合计 2,500 行（[ADR-012](integration-progress.md#adr-012)）。
+
+**codex 分支分诊。** 16 条旧基线分支共 236 个提交：已在目标 58、被替代 28、与决定冲突 22、仅文档 17、确认缺失 91。桌面/平台功能按当前结构重写移植（PORT-A02、DESK-URL、DESK-PROJECT、DESK-QUOTE、INT-WIP）；16 个 CREAO 创作功能（全局搜索、幻灯片、视频、配音、离线转写、FFmpeg 导出、计划导入与版本恢复、Composer 动作等）按 ADR-010 需先有批准的设计稿，未批准前不实施，原分支保留。
+
+**仍待确认。** GOV-011 后 `NOEXP_ALLOW_LAN` 只接受 `1/true/0/false`（`yes/on` 使启动失败），日志目录 I/O 错误阻止启动；GOV-016 把 140/150 ms 归并到 120 ms、200/220 ms 归并到 180 ms，需真机目测。尚未实施的候选：Tauri 桥接为每条命令各写转发包装（桌面层归平台线程，需协调）；`background:task_updated` 在三处订阅且处理不同；测试内浏览器替身 `RecordingBrowserDriver`、`TrackingBrowser` 应换成隔离的真实 ego-lite。
+
+**真实网关验收（Web 形态，本机 HTTP 壳，临时数据目录与文件密钥后端）。** 未配置网关时发送会打开设置并保留草稿。首次保存的密钥带了说明行（497 字符）得到 NET-401，此后 UX-KEY-1 在保存时拒绝此类值；只粘贴密钥后连接测试成功（220 ms）。WebSocket 与 HTTP SSE 均有真实回复和用量；六个推理档位可选，“极高”下 17×23=391；停止约 1 秒生效。GW-MODELS：模型列表显示 7 个文本模型、不含图像模型，切换到 GPT-6 Luna 后回复并标注 `gpt-6-luna`。首条消息首字延迟约 15–20 秒待查；服务重启后仍打开的旧页面因字段删除白屏，刷新后正常，待加固为明确错误。未测：桌面（Tauri）、Windows、Linux、远端 SSH（公钥未安装）。

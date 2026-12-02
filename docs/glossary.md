@@ -1,6 +1,6 @@
 # noexp 术语表与错误码前缀参考（Glossary）
 
-术语用于代码与三语界面。本文解释名称。行为契约、实现和验收状态分别见[执行手册 CURRENT](execution-manual.md#current-contract)与[集成进度](integration-progress.md#current-status)。
+术语用于代码与三语界面。本文解释名称。行为契约、实现和验收状态分别见[执行手册 CURRENT](repair-plan.md#current-contract)与[集成进度](integration-progress.md#current-status)。
 
 > 界面禁止出现 `Prism`、`harness`、`HITL`、`offload` 等废弃旧名或内部术语（由 `pnpm check` 强制校验）。
 
@@ -17,13 +17,13 @@
 | 5 | 尝试 | `Attempt` | — | `retry`、`self-heal` | 一轮内一次生成请求，可通过 HTTP 或 WebSocket 发送 |
 | 6 | 步：一次工具调用 | `Step` | — | — | 一轮中的单次工具执行 |
 | 7 | 终止状态 | `Outcome` | — | — | Run 结束时的唯一终态 |
-| 8 | 智能体：模板、工具清单、限额 | `Agent` | 角色 | — | 内置 5 角色（调研/操作/构建/验收/通用）及自定义角色 |
+| 8 | 智能体：模板、工具清单、限额 | `Agent` | 角色 | — | 内置 8 个预设职位（研究员、构建者、操作员、审核员、通用助手、研究科学家、软件工程师、运维专家，见方案 6.1）及自定义角色 |
 | 9 | 委派：把一件事交给子 agent | `delegate` | — | `task`、`dispatch` | 通过 `delegate` 工具启动隔离子运行 |
 | 10 | 工具 | `Tool` | 工具 | — | 内置能力、插件、检索、委派统一为 `Tool` |
 | 11 | 插件 | `Plugin` | 插件 | — | 本地 MCP stdio 扩展进程 |
 | 12 | 护栏 | `Guard` | 安全规则 | `guardrail`、`redline` | 执行前与执行后风险判定 |
 | 13 | 问用户 | `Ask` | 需要你确认 | `HITL`、`approval`、`consent` | 统一确认关口 `AskGate` 与确认卡片 |
-| 14 | 模型网关 | `Gateway` | 网关 | `API` | 固定 NOEXP 网关；可选模型为最近一次成功同步的模型目录中的对话模型（不含 `gpt-image*` 图像模型），默认 `gpt-6.1-terra`，见 [ADR-013](architecture-governance.md#adr-013)。目录查询、Responses 两种传输与凭据边界见 [GW-01](execution-manual.md#gw-01) |
+| 14 | 模型网关 | `Gateway` | 网关 | `API` | 固定 NOEXP 网关；可选模型为最近一次成功同步的模型目录中的对话模型（不含 `gpt-image*` 图像模型），默认 `gpt-6.1-terra`，见 [ADR-013](integration-progress.md#adr-013)。目录查询、Responses 两种传输与凭据边界见 [GW-01](repair-plan.md#gw-01) |
 | 15 | 技能 | `Skill` | 技能 | `preset`、`scenario` | 面向任务的 L3 提示模板 |
 | 16 | 已保存输出 | `StoredOutput` | 已保存的完整输出 | `offload`、`ref` | 超长工具输出与证据引用落盘 |
 | 17 | 浏览会话 | `BrowserSpace` | 浏览会话 | — | 对应 `ego lite` 的 `TaskSpace`（界面直称 `ego lite`） |
@@ -39,14 +39,14 @@
 | 27 | 上下文预算 | `ContextBudget` | 上下文占用 | `token budget` | L1–L7 提示内容的内部预算。展示估算时标明来源，目录窗口与网关实报用量分别取其实际字段 |
 | 28 | 压缩 | `compaction` | 压缩 | `compact`、`offload` | 4 级自动上下文压缩机制 |
 | 29 | 通知 | `Notice` | — | `event` | 广播型非关键界面刷新信号 |
-| 30 | 推理强度 | `ReasoningEffort` | 推理强度 | `thinking budget` | Terra 的五档原值为 `low`、`medium`、`high`、`xhigh`、`max`。“默认”省略推理字段。见 [GW-01](execution-manual.md#gw-01) |
+| 30 | 推理强度 | `ReasoningEffort` | 推理强度 | `thinking budget` | Terra 的五档原值为 `low`、`medium`、`high`、`xhigh`、`max`。“默认”省略推理字段。见 [GW-01](repair-plan.md#gw-01) |
 | 31 | 辅助生成任务 | `ModelStreamRequest::auxiliary` | 优化提示词、压缩上下文、生成提交说明、生成分支名、生成标题 | 辅助模型、`AuxiliaryModel`、`text_gen_model` | 通过同一模型入口使用固定 Terra 和默认推理强度。界面使用相应任务名称 |
-| 32 | 并行对比 | `PromptFanout` | 并行对比 | `arena` | 同一提示词发起 2–4 个独立 Terra 运行，各用独立 Git 工作树，可审查与合回选中的候选。见 [GW-01](execution-manual.md#gw-01) |
+| 32 | 并行对比 | `PromptFanout` | 并行对比 | `arena` | 同一提示词发起 2–4 个独立运行，各候选可选最近一次同步目录中的不同模型，各用独立 Git 工作树，可审查与合回选中的候选。见 [GW-01](repair-plan.md#gw-01) |
 | 33 | 生命周期钩子 | `LifecycleHook` | 生命周期钩子 | `git hook` | R16：在 `pre_tool`/`post_edit`/`pre_commit`/`post_turn` 触发、受 R1 沙箱与 M3 护栏约束的轻量命令 |
-| 34 | 工作区 | `Workspace` | 工作区 | `project_dir` | 对话绑定的真实目录。现有目录直接使用，普通工作区可按需建立，Git 隔离工作树用于专门的并行场景。见 [WS-01](execution-manual.md#ws-01) |
+| 34 | 工作区 | `Workspace` | 工作区 | `project_dir` | 对话绑定的真实目录。现有目录直接使用，普通工作区可按需建立，Git 隔离工作树用于专门的并行场景。见 [WS-01](repair-plan.md#ws-01) |
 | 35 | 存档点 | `Checkpoint` | 存档点 | `snapshot` | 非破坏性 git 检查点，用于计划批准前、轮次前或合并前保护工作区以支持一键退回 |
 | 36 | 工作流计划 | `WorkflowPlan` | 计划 | `todo_plan` | 规划模式经 `submit_plan` 提交、审批后注入 L3 并由 `update_plan_step` 回填证据的结构化步骤表 |
-| 37 | 侧面聊天 | `Conversation`、`ForkConversation` | 侧面聊天 | — | 从选定消息分出的关联对话，拥有独立输入、运行与历史，可明确回传内容。上下文与目录边界见 [SIDE-01](execution-manual.md#side-01) |
+| 37 | 侧面聊天 | `Conversation`、`ForkConversation` | 侧面聊天 | — | 从选定消息分出的关联对话，拥有独立输入、运行与历史，可明确回传内容。上下文与目录边界见 [SIDE-01](repair-plan.md#side-01) |
 
 ---
 

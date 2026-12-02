@@ -397,7 +397,7 @@ export async function runR3R10(ctx) {
       } catch (err) {
         out[`${id}_error`] = String(err?.stack ?? err);
         if (!card.has(id)) {
-          card.skip(id, name, tier, "see docs/benchmark.md", `aborted: ${String(err?.message ?? err).slice(0, 160)}`);
+          card.skip(id, name, tier, "see docs/benchmark.md@34ff896", `aborted: ${String(err?.message ?? err).slice(0, 160)}`);
         }
       }
     }

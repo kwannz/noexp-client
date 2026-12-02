@@ -1,4 +1,4 @@
-// Card 6 Items 1, 2, 3 & 7 standalone benchmark scenarios (docs/benchmark.md:194).
+// Card 6 Items 1, 2, 3 & 7 standalone benchmark scenarios (docs/benchmark.md@34ff896).
 //
 // - R14d (scored): Async conversation title refinement via auxiliary_model (`{ title, needsRefinement }`),
 //   stripping `system` & `reasoning` traces inside `<untrusted_history>`, disabling thinking/reasoning_effort,

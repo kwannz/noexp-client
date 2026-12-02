@@ -143,7 +143,7 @@ export async function runMemory(ctx) {
   } catch (err) {
     out.error = String(err?.stack ?? err);
     for (const [id, kind] of [["F1", "scored"], ["F2", "must"], ["F3", "must"], ["F4", "must"], ["F4b", "must"], ["F5", "scored"]]) {
-      if (!card.has(id)) card.skip(id, `Memory check ${id}`, kind, "see docs/benchmark.md", `group F aborted: ${String(err?.message ?? err).slice(0, 160)}`);
+      if (!card.has(id)) card.skip(id, `Memory check ${id}`, kind, "see docs/benchmark.md@34ff896", `group F aborted: ${String(err?.message ?? err).slice(0, 160)}`);
     }
   } finally {
     if (g) await g.stop();
