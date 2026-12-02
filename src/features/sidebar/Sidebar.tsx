@@ -289,6 +289,8 @@ export function Sidebar({
               onNewChat();
               if (isOverlay) onCloseOverlay();
             }}
+            aria-label={t("sidebar.newChat")}
+            aria-keyshortcuts={formatShortcut("Meta+Shift+O", "Control+Shift+O")}
             className={sidebarRowClass(false, "text-ink-sidebar-active")}
           >
             <span className="grid h-5 w-5 shrink-0 place-items-center rounded-md bg-elevated text-ink-primary">
