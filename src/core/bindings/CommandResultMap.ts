@@ -42,6 +42,7 @@ import type { RunStartedResponse } from "./RunStartedResponse";
 import type { RunTraceEvent } from "./RunTraceEvent";
 import type { ScheduleJob } from "./ScheduleJob";
 import type { ScheduleRunRecord } from "./ScheduleRunRecord";
+import type { ScheduleVersionHistory } from "./ScheduleVersionHistory";
 import type { SitePermission } from "./SitePermission";
 import type { Skill } from "./Skill";
 import type { SshConfigAlias } from "./SshConfigAlias";
@@ -159,6 +160,7 @@ export type CommandResultMap = {
   list_queued_messages: MessageQueueSnapshot,
   list_schedule_jobs: Array<ScheduleJob>,
   list_schedule_runs: Array<ScheduleRunRecord>,
+  list_schedule_versions: ScheduleVersionHistory,
   list_site_permissions: Array<SitePermission>,
   list_skills: Array<Skill>,
   list_ssh_config_aliases: Array<SshConfigAlias>,
@@ -188,6 +190,7 @@ export type CommandResultMap = {
   reset_guard_rules: GuardRulesSnapshot,
   resolve_ask: boolean,
   restore_compacted_segment: ConversationTreeView,
+  restore_schedule_version: ScheduleJob,
   resume_message_queue: MessageQueueSnapshot,
   retry_message_with_model: RunStartedResponse,
   reveal_workspace: boolean,

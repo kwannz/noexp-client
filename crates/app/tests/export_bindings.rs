@@ -51,7 +51,7 @@ use kernel::{
 use kernel::{WorkspaceFileEntry, WorktreeCleanupStep};
 use store::{
     ErrorHotspot, FeedbackReport, MetricBucket, MonitorDashboardSnapshot, ScheduleRunRecord,
-    VersionMilestone,
+    ScheduleVersionHistory, VersionMilestone,
 };
 use ts_rs::TS;
 
@@ -139,6 +139,7 @@ fn export_all_to_dir(dir: &Path) {
     ScheduleTrigger::export_all_to(dir).expect("export ScheduleTrigger");
     ScheduleJob::export_all_to(dir).expect("export ScheduleJob");
     ScheduleRunRecord::export_all_to(dir).expect("export ScheduleRunRecord");
+    ScheduleVersionHistory::export_all_to(dir).expect("export ScheduleVersionHistory");
     TodoPriority::export_all_to(dir).expect("export TodoPriority");
     TodoItem::export_all_to(dir).expect("export TodoItem");
     WorkTaskStatus::export_all_to(dir).expect("export WorkTaskStatus");

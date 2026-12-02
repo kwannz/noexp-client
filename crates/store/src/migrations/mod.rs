@@ -37,6 +37,7 @@ mod v030_model_directory;
 mod v032_ssh_remote_dir;
 mod v040_conversation_ssh_host;
 mod v043_group_bots;
+mod v049_schedule_versions;
 
 pub struct Migration {
     pub version: u32,
@@ -211,9 +212,15 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "group_bots",
         apply: v043_group_bots::apply,
     },
+    // v044-v047 are reserved for P1 and v048 for SEED-SKILLS-DEL-01 (reservation table).
+    Migration {
+        version: 49,
+        name: "schedule_versions",
+        apply: v049_schedule_versions::apply,
+    },
 ];
 
-pub const LATEST_SCHEMA_VERSION: u32 = 43;
+pub const LATEST_SCHEMA_VERSION: u32 = 49;
 
 /// Ensures `schema_migrations` exists and applies every migration whose version is not yet
 /// recorded, in ascending version order, each in its own transaction (PAR-02). A migration

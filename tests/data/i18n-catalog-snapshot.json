@@ -1718,7 +1718,20 @@
   "wf.runStarted": "The plan was sent to this chat. Follow the reply there, or stop it under Background Tasks.",
   "wf.runUnsaved": "You changed the plan. Save it and approve it again before running it.",
   "wf.stage.dispatched": "Started",
-  "wf.useMainDraft": "Use the chat draft"
+  "wf.useMainDraft": "Use the chat draft",
+  "schedules.missingReferenceRestore": "{id} is not available here, so this version cannot be restored.",
+  "schedules.restoreVersion": "Restore as the current version",
+  "schedules.versionCurrent": "Current",
+  "schedules.versionOption": "Version {version} · {date}",
+  "schedules.versionRestored": "Version {version} is now the current configuration of {name}.",
+  "schedules.versionStale": "This task changed after its versions were loaded, so nothing was restored. The list has been reloaded; choose again.",
+  "schedules.versionTimeout": "time limit {secs} s",
+  "schedules.versions": "Configuration versions",
+  "schedules.versionsFailed": "Configuration versions could not be loaded: {reason}",
+  "schedules.versionsHint": "The latest {limit} configurations are kept. Restoring one saves it as a new version and keeps the on/off switch, the linked chat and the run history.",
+  "schedules.versionsLoading": "Loading configuration versions…",
+  "schedules.versionsOf": "Configuration versions of {name}",
+  "schedules.versionsTitle": "Configuration versions · {name}"
  },
  "zh-CN": {
   "app.title": "noexp",
@@ -3439,7 +3452,20 @@
   "wf.runStarted": "计划已发到这个对话。可在对话里查看回复，或在实时后台任务里停止它。",
   "wf.runUnsaved": "计划已改动。请保存并重新批准后再执行。",
   "wf.stage.dispatched": "已开始执行",
-  "wf.useMainDraft": "采用对话草稿"
+  "wf.useMainDraft": "采用对话草稿",
+  "schedules.missingReferenceRestore": "{id} 在此处不可用，因此无法恢复这个版本。",
+  "schedules.restoreVersion": "恢复为当前版本",
+  "schedules.versionCurrent": "当前",
+  "schedules.versionOption": "版本 {version} · {date}",
+  "schedules.versionRestored": "版本 {version} 已成为「{name}」的当前配置。",
+  "schedules.versionStale": "加载版本后这个任务又被修改过，因此没有恢复任何内容。列表已重新读取，请重新选择。",
+  "schedules.versionTimeout": "时限 {secs} 秒",
+  "schedules.versions": "配置版本",
+  "schedules.versionsFailed": "无法读取配置版本：{reason}",
+  "schedules.versionsHint": "保留最近 {limit} 个配置。恢复某个版本会把它保存为新版本，启停开关、关联对话和运行记录保持不变。",
+  "schedules.versionsLoading": "正在读取配置版本…",
+  "schedules.versionsOf": "「{name}」的配置版本",
+  "schedules.versionsTitle": "配置版本 · {name}"
  },
  "zh-TW": {
   "app.title": "noexp",
@@ -5160,6 +5186,19 @@
   "wf.runStarted": "計畫已送到這個對話。可在對話裡查看回覆，或在即時背景任務裡停止它。",
   "wf.runUnsaved": "計畫已改動。請儲存並重新核准後再執行。",
   "wf.stage.dispatched": "已開始執行",
-  "wf.useMainDraft": "採用對話草稿"
+  "wf.useMainDraft": "採用對話草稿",
+  "schedules.missingReferenceRestore": "{id} 在此處不可用，因此無法還原這個版本。",
+  "schedules.restoreVersion": "還原為目前版本",
+  "schedules.versionCurrent": "目前",
+  "schedules.versionOption": "版本 {version} · {date}",
+  "schedules.versionRestored": "版本 {version} 已成為「{name}」的目前設定。",
+  "schedules.versionStale": "載入版本後這個任務又被修改過，因此沒有還原任何內容。清單已重新讀取，請重新選擇。",
+  "schedules.versionTimeout": "時限 {secs} 秒",
+  "schedules.versions": "設定版本",
+  "schedules.versionsFailed": "無法讀取設定版本：{reason}",
+  "schedules.versionsHint": "保留最近 {limit} 個設定。還原某個版本會將它儲存為新版本，啟停開關、關聯對話與執行紀錄維持不變。",
+  "schedules.versionsLoading": "正在讀取設定版本…",
+  "schedules.versionsOf": "「{name}」的設定版本",
+  "schedules.versionsTitle": "設定版本 · {name}"
  }
 }

@@ -3,7 +3,7 @@
 use chrono::Utc;
 
 use kernel::{AppResult, ScheduleJob};
-use store::ScheduleRunRecord;
+use store::{ScheduleRunRecord, ScheduleVersionHistory};
 
 use crate::scheduler::{compute_next_run_at, execute_schedule_job};
 use crate::wiring::AppContext;
@@ -38,6 +38,27 @@ impl AppContext {
             job.next_run_at = None;
         }
         self.store.save_schedule_job(&job)
+    }
+
+    pub fn list_schedule_versions(&self, job_id: &str) -> AppResult<ScheduleVersionHistory> {
+        self.store.list_schedule_versions(job_id)
+    }
+
+    /// CREAO-16: restores a kept version as the job's new current configuration. When the job is
+    /// on and the trigger changes, the next run is worked out from the restored trigger.
+    pub fn restore_schedule_version(
+        &self,
+        job_id: &str,
+        revision: u32,
+        expected_revision: u32,
+    ) -> AppResult<ScheduleJob> {
+        self.store
+            .restore_schedule_version(job_id, revision, expected_revision, |trigger| {
+                compute_next_run_at(trigger, Utc::now())
+            })
+            .inspect_err(|err| {
+                tracing::warn!(code = err.code(), job_id, revision, error = %err, "restore_schedule_version_failed");
+            })
     }
 
     pub fn delete_schedule_job(&self, job_id: &str) -> AppResult<bool> {

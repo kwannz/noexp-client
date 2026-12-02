@@ -427,6 +427,18 @@ pub enum Command {
         job: ScheduleJob,
     },
     #[serde(rename_all = "camelCase")]
+    ListScheduleVersions {
+        job_id: String,
+    },
+    /// CREAO-16: makes `revision` current again as a new version; `expected_revision` is the
+    /// newest version the caller saw.
+    #[serde(rename_all = "camelCase")]
+    RestoreScheduleVersion {
+        job_id: String,
+        revision: u32,
+        expected_revision: u32,
+    },
+    #[serde(rename_all = "camelCase")]
     DeleteScheduleJob {
         job_id: String,
     },

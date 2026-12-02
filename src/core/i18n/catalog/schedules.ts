@@ -356,4 +356,69 @@ export const schedulesCatalog = {
     zhCN: "{id} 在此处不可用。保存前请改选其他项或不选。",
     zhTW: "{id} 在此處不可用。儲存前請改選其他項或不選。",
   },
+  "schedules.versions": {
+    en: "Configuration versions",
+    zhCN: "配置版本",
+    zhTW: "設定版本",
+  },
+  "schedules.versionsOf": {
+    en: "Configuration versions of {name}",
+    zhCN: "「{name}」的配置版本",
+    zhTW: "「{name}」的設定版本",
+  },
+  "schedules.versionsTitle": {
+    en: "Configuration versions · {name}",
+    zhCN: "配置版本 · {name}",
+    zhTW: "設定版本 · {name}",
+  },
+  "schedules.versionsHint": {
+    en: "The latest {limit} configurations are kept. Restoring one saves it as a new version and keeps the on/off switch, the linked chat and the run history.",
+    zhCN: "保留最近 {limit} 个配置。恢复某个版本会把它保存为新版本，启停开关、关联对话和运行记录保持不变。",
+    zhTW: "保留最近 {limit} 個設定。還原某個版本會將它儲存為新版本，啟停開關、關聯對話與執行紀錄維持不變。",
+  },
+  "schedules.versionOption": {
+    en: "Version {version} · {date}",
+    zhCN: "版本 {version} · {date}",
+    zhTW: "版本 {version} · {date}",
+  },
+  "schedules.versionCurrent": {
+    en: "Current",
+    zhCN: "当前",
+    zhTW: "目前",
+  },
+  "schedules.versionsLoading": {
+    en: "Loading configuration versions…",
+    zhCN: "正在读取配置版本…",
+    zhTW: "正在讀取設定版本…",
+  },
+  "schedules.versionsFailed": {
+    en: "Configuration versions could not be loaded: {reason}",
+    zhCN: "无法读取配置版本：{reason}",
+    zhTW: "無法讀取設定版本：{reason}",
+  },
+  "schedules.versionTimeout": {
+    en: "time limit {secs} s",
+    zhCN: "时限 {secs} 秒",
+    zhTW: "時限 {secs} 秒",
+  },
+  "schedules.restoreVersion": {
+    en: "Restore as the current version",
+    zhCN: "恢复为当前版本",
+    zhTW: "還原為目前版本",
+  },
+  "schedules.versionRestored": {
+    en: "Version {version} is now the current configuration of {name}.",
+    zhCN: "版本 {version} 已成为「{name}」的当前配置。",
+    zhTW: "版本 {version} 已成為「{name}」的目前設定。",
+  },
+  "schedules.versionStale": {
+    en: "This task changed after its versions were loaded, so nothing was restored. The list has been reloaded; choose again.",
+    zhCN: "加载版本后这个任务又被修改过，因此没有恢复任何内容。列表已重新读取，请重新选择。",
+    zhTW: "載入版本後這個任務又被修改過，因此沒有還原任何內容。清單已重新讀取，請重新選擇。",
+  },
+  "schedules.missingReferenceRestore": {
+    en: "{id} is not available here, so this version cannot be restored.",
+    zhCN: "{id} 在此处不可用，因此无法恢复这个版本。",
+    zhTW: "{id} 在此處不可用，因此無法還原這個版本。",
+  },
 } satisfies Catalog;

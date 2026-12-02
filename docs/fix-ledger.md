@@ -1360,3 +1360,25 @@ Node 脚本、测试与 bench 仍直接读环境变量，名字与登记表一�
 
 验收（浏览器形态，已走）：真实 `server` 进程（test-gateway 构建）、临时数据目录、本机协议对端，界面中文。空状态：输入草稿后另起一行 `/workflow run` + 回车，提示「这个对话没有可执行的已批准计划。请先在工作流里审核并批准。」，工作流打开，草稿只剩原文，没有发送。成功：「采用对话草稿」填入摘要，添加步骤（含 `echo verify-marker` 验证命令）、提交审核、批准，点「执行已批准的计划」，网关收到「摘要 + 1. 2. 步骤」且没有验证命令，进度条显示「已开始执行」，后台任务里主运行可停止，「进入验证阶段」禁用，「再次执行前重新审核」隐藏；回复结束后出现「再次执行前重新审核」。失败：批准后改摘要不保存，执行按钮禁用并显示「计划已改动。请保存并重新批准后再执行。」，保存后回到待审。取消：执行后在实时后台任务里点停止，主运行显示「已取消」，计划仍为已开始并可重新审核。第一次验收发现回复开头一句在实时视图里缺失（刷新后才完整），修复后又发现 `/workflow run` 路径在流式中途重复第一句；两处都按上文修复，并在新起的服务上重走：每秒抽样 11–12 次，抽屉与 `/workflow run` 两条路径的实时文字都完整且只出现一次，「计划已发到这个对话……」提示出现，控制台没有错误。
 未测：桌面（Tauri）形态未启动，命令经同一个 `invoke_command` 与注册表；真实 `ai.noexp.net` 网关未测（没有读取已保存的凭据）；远端 SSH 不涉及。运行没能开始（模型退役）只在 Rust 测试里覆盖，界面上会显示后端原因并重新读取计划，未手动走。
+
+<a id="creao-16"></a>
+### CREAO-16（来源 codex/creao-home-visual 5c4b1300，附带 fbd18c9f）：预览与恢复定时任务的配置版本
+
+来源分支的做法按今天的结构重做，不照搬：来源在 `kernel::events::Command` 加变体、在 kernel `types.rs` 加三个类型和上限常量、在 kernel `Store` 端口加两个没有默认实现的方法、在桌面壳加两个 Tauri 命令，迁移编号 v012（今天 v012 已是 `schedule_timeout`），版本由 SQLite 视图加三个触发器写入。今天改为：命令注册表的 schedule 领域新增 `list_schedule_versions`、`restore_schedule_version`，两个壳都经同一个 `invoke_command`；类型 `ScheduleDefinition`、`ScheduleVersion`、`ScheduleVersionHistory` 放在 store crate（与 `ScheduleRunRecord` 一样，app 直接用 store），kernel 不改；版本在 `save_schedule_job` 的同一事务里由 Rust 写入，不用触发器，比较的是规范序列化后的定义，所以 `finish_schedule_job` 把触发方式改写成规范文本、开关任务、运行完成都不会产生新版本。来源的定义缺少 `timeoutSecs`，今天与 CREAO-10 任务文件的字段一致（名称、指令、技能、角色、模型、时限、触发方式、标签）。迁移按预留表用 v049（v044–v047 预留给 P1，v048 预留给 SEED-SKILLS-DEL-01），已登记。来源用「禁用的编辑器表单」预览版本；今天另起只读面板，避免把 866 行的 `SchedulesDrawer.tsx` 推过 1000 行，也避免预览时误改字段。
+
+没有移植：fbd18c9f 把 kernel 的导入改成通配并给错误元数据加 `Default`，原因是来源当时 kernel 合计 1,533 行超过合计上限；今天的规则是每个文件不超过 1,500 行（ADR-012），本项也不改 kernel，这一重构已无意义。来源同一提交还把 `save_schedule_job` 的写入改为不再覆盖运行计数与上次运行时间；那是另一个问题（编辑器带着旧的运行计数保存），不在本项范围内，没有改。没有移植 U-20 的任何内容。
+
+改动：
+- store：新文件 `schedule_versions.rs`。每个任务保留最近 20 个版本（`VERSION_LIMIT`）；`record_version` 写下一个版本并删掉超出上限的旧版本；`list_schedule_versions` 新到旧返回，读不出的版本报 `STO-001` 并写明是第几个版本，没有历史（任务不存在或已删除）报 `STO-404`；`restore_schedule_version` 在一个 IMMEDIATE 事务里：最新版本号不等于调用方看到的报 `SCH-013`，选中的已是当前版本报 `SCH-014`，版本已不保留报 `STO-404`，版本的模型不在已同步目录里报 `MDL-001`/`MDL-002`；否则只改定义字段，启停开关、关联对话、运行计数与上次运行不动；任务开着且触发方式变了，下次运行由调用方按恢复后的触发方式计算，任务关着则没有下次运行；恢复总是写成一个新版本。`schedules.rs`：`save_schedule_job` 改为事务内写入、读回并记录版本；`get_schedule_job` 与恢复共用 `read_schedule_job`；`decode_stored_trigger` 给迁移复用。
+- 迁移 `v049_schedule_versions`：建表 `schedule_versions`（随任务级联删除），已有的每个任务以升级时的配置记为版本 1，保存时间取它自己的 `updated_at`。
+- app：`dispatch_schedules.rs` 新增两个处理函数，恢复失败记 `restore_schedule_version_failed` 警告；绑定经 `pnpm gen:bindings` 重新生成。
+- 前端：`tasksCommands.ts` 新增两个调用；日程 store 新增 `restoreVersion`（成功后替换列表里的任务）；新文件 `ScheduleVersions.tsx`：版本列表（当前版本有标记）、选中版本的只读字段（技能、角色、模型不可用时标注）、「恢复为当前版本」（当前版本、技能或角色不可用时禁用并说明）、读取中、读取失败带重试、过期时提示并重新读取；`SchedulesDrawer.tsx` 每个任务加历史按钮，打开编辑器时关闭版本面板。
+- i18n 三语新增 `schedules.versions`、`versionsOf`、`versionsTitle`、`versionsHint`、`versionOption`、`versionCurrent`、`versionsLoading`、`versionsFailed`、`versionTimeout`、`restoreVersion`、`versionRestored`、`versionStale`、`missingReferenceRestore`；快照经真实翻译器追加，目录测试注释同步。术语表 `SCH` 行加 `SCH-013`、`SCH-014`。
+
+测试（改动前都失败：Rust 测试因方法不存在不能编译，界面没有历史按钮）：
+- `crates/store/tests/schedule_versions.rs` 六条，真实 SQLite 文件：v043 的旧库升级后已有任务得到版本 1（内容、时限、保存时间正确，运行计数不变）；改指令增加版本，原样保存、打开开关、运行完成都不增加；25 次修改后只留 20 个；改坏一个版本后读取报错并指出版本号；恢复写成新版本，保留开关、关联对话、运行计数与上次状态，下次运行按恢复后的触发方式计算，关着的任务不计算；过期、已是当前、不保留的版本分别报 `SCH-013`、`SCH-014`、`STO-404` 且什么都不写；模型已不在目录里报 `MDL-002`；删除任务后历史一并删除。
+- `crates/app/tests/schedule_versions.rs`：经命令注册表列出与恢复，恢复后下次运行跟随恢复的间隔，过期报 `SCH-013`，重开数据库后历史仍在，删除后 `STO-404`。
+- `tests/creao-schedule-versions-real.test.mjs`：构建真实应用，在隔离的无头 Chromium 里对真实 `server` 进程（临时数据目录）与本机 Responses 协议测试网关操作：历史按钮打开面板，当前版本不能恢复；选版本 1 只读显示且不保存；恢复后服务端的指令、触发方式回到版本 1，运行计数与关联对话不变，列表出现版本 3；另一客户端改过任务后恢复被拒并重新读取；技能已删除的版本标注不可用、恢复禁用；关闭不改任何东西；服务停止后显示读取失败与重试；页面没有异常。
+
+验收（浏览器形态，已走）：真实 `server` 进程、临时数据目录、本机协议对端，界面中文，800×600。种子数据：任务「夜间检查」第一版（每小时）运行一次后改成第二版（工作日 9 点 Cron）。成功：定时页的历史按钮打开「配置版本 · 夜间检查」，版本 2 标为当前且恢复按钮禁用；选版本 1 显示第一版的指令、`every 1h`、`#release`；点「恢复为当前版本」后提示「版本 1 已成为「夜间检查」的当前配置。」，列表多出版本 3；关闭后任务卡片显示第一版指令、`every 1h`、仍为运行中、已执行 1 次、下次运行改为一小时后。失败（过期）：在第二个标签页编辑并保存任务，回到第一个标签页对旧列表选版本 2 恢复，提示「加载版本后这个任务又被修改过……请重新选择。」，列表重新读取为 4 个版本，选中回到当前版本。失败（读取）：停止服务后重新打开版本面板，显示「无法读取配置版本：本次操作未能完成。」与「重试」；控制台只有服务停止造成的连接被拒。取消：「关闭」回到任务列表，不写入。手动验收中发现版本标签在窄宽度下被截断，改为可换行。
+未测：桌面（Tauri）形态未启动，命令经同一个 `invoke_command` 与注册表；真实 `ai.noexp.net` 网关未测（没有读取已保存的凭据，本功能不调用模型）；远端 SSH 不涉及。技能已删除的版本只在 Chromium 测试里覆盖，未手动走。

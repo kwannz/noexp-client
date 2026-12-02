@@ -1,6 +1,7 @@
 import type {
   ScheduleJob,
   ScheduleRunRecord,
+  ScheduleVersionHistory,
   TodoItem,
   WorkTaskItem,
 } from "@/core/bindings";
@@ -47,6 +48,18 @@ export function createTasksTransport(callCommand: CommandInvoker) {
         cmd: "run_schedule_job_now",
         args: { jobId, input: input ?? null },
       });
+    },
+
+    async listScheduleVersions(
+      jobId: Args<"list_schedule_versions">["jobId"],
+    ): Promise<ScheduleVersionHistory> {
+      return callCommand({ cmd: "list_schedule_versions", args: { jobId } });
+    },
+
+    async restoreScheduleVersion(
+      args: Args<"restore_schedule_version">,
+    ): Promise<ScheduleJob> {
+      return callCommand({ cmd: "restore_schedule_version", args });
     },
 
     async listScheduleRuns(params?: Args<"list_schedule_runs">): Promise<ScheduleRunRecord[]> {

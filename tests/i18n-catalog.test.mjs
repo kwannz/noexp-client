@@ -52,6 +52,9 @@ test.after(async () => {
 // CREAO-12 added the Workflows tab's wf.stage.dispatched, wf.useMainDraft, wf.runApproved, wf.runStarted,
 // wf.configureGateway, wf.runBusy, wf.runUnsaved, wf.reviewAgain and wf.runNeedsApproval, the slash menu's
 // composer.commandWorkflowRun, and said in wf.planApprovedNotice how to run the approved plan.
+// CREAO-16 added the Schedules tab's configuration version keys schedules.versions/versionsOf/versionsTitle/
+// versionsHint/versionOption/versionCurrent/versionsLoading/versionsFailed/versionTimeout/restoreVersion/
+// versionRestored/versionStale and schedules.missingReferenceRestore.
 test("[HOTSPOT-I18N-01] the split catalog keeps every key and every text the translator produced before the split", async () => {
   const snapshot = JSON.parse(
     await readFile(path.resolve("tests/data/i18n-catalog-snapshot.json"), "utf8"),

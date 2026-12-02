@@ -16,6 +16,7 @@ mod model_directory;
 mod palaces_permissions;
 mod plugins_rules_roles;
 pub mod run_trace;
+mod schedule_versions;
 mod schedules;
 pub mod secrets;
 mod skills;
@@ -34,6 +35,7 @@ pub use feedback_monitor::{
 };
 pub use instance_lock::{InstanceLock, DEFAULT_DB_FILE_NAME};
 pub use memory::{EmbeddedSqliteMemoryStore, PalaceSecretStore};
+pub use schedule_versions::{ScheduleDefinition, ScheduleVersion, ScheduleVersionHistory};
 pub use schedules::ScheduleRunRecord;
 pub use secrets::{
     KeyringProvider, KeyringSecretStore, MemorySecretStore, SecretBackend, SecretBackendMode,

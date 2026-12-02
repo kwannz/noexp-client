@@ -32,6 +32,11 @@ interface SchedulesStoreState {
   /** Runs the job now; `input` is added to this run's message only (CREAO-10). */
   runNow: (jobId: string, input?: string) => Promise<ScheduleRunRecord | null>;
   loadRuns: (jobId: string) => Promise<void>;
+  /**
+   * Restores a kept version as the job's new current configuration (CREAO-16). Resolves with the
+   * restored job; a refusal is thrown to the caller, which shows it next to the versions.
+   */
+  restoreVersion: (jobId: string, revision: number, expectedRevision: number) => Promise<ScheduleJob>;
 }
 
 export const useSchedulesStore = create<SchedulesStoreState>((set, get) => ({
@@ -118,6 +123,15 @@ export const useSchedulesStore = create<SchedulesStoreState>((set, get) => ({
       set({ runningJobId: null, error: err });
       return null;
     }
+  },
+
+  restoreVersion: async (jobId, revision, expectedRevision) => {
+    set({ error: null, notice: null });
+    const restored = await ipc.restoreScheduleVersion({ jobId, revision, expectedRevision });
+    set((state) => ({
+      jobs: [restored, ...state.jobs.filter((j) => j.id !== restored.id)],
+    }));
+    return restored;
   },
 
   loadRuns: async (jobId) => {

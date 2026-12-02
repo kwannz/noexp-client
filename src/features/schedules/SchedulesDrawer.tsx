@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ChevronRight,
   Clock,
+  History,
   Download,
   Loader2,
   Pencil,
@@ -40,6 +41,7 @@ import {
   type IntervalUnit,
 } from "@/features/schedules/scheduleLogic";
 import { useSkillsCatalog } from "@/core/skillsCatalog";
+import { ScheduleVersions } from "@/features/schedules/ScheduleVersions";
 import { useSchedulesStore } from "@/features/schedules/store";
 
 export interface SchedulesDrawerProps {
@@ -91,6 +93,8 @@ export function SchedulesDrawer({
   }, [open, clearFeedback, refresh]);
 
   const [editingJob, setEditingJob] = useState<ScheduleJob | null>(null);
+  const [versionsJobId, setVersionsJobId] = useState<string | null>(null);
+  const versionsJob = jobs.find((job) => job.id === versionsJobId) ?? null;
   const importInput = useRef<HTMLInputElement>(null);
   const [importPreview, setImportPreview] = useState(false);
   const [runInputs, setRunInputs] = useState<Record<string, string>>({});
@@ -123,6 +127,7 @@ export function SchedulesDrawer({
   }, [customRoles, tp]);
 
   const openEditor = (job: ScheduleJob, imported = false) => {
+    setVersionsJobId(null);
     setImportPreview(imported);
     setEditingJob({ ...job, tags: [...job.tags] });
     if (job.trigger.kind === "interval") {
@@ -632,6 +637,15 @@ export function SchedulesDrawer({
               </Button>
             </div>
           </div>
+        ) : versionsJob ? (
+          <ScheduleVersions
+            key={versionsJob.id}
+            job={versionsJob}
+            skills={skills.map((s) => ({ id: s.id, label: s.title }))}
+            roles={roleOptions}
+            models={models.map((m) => ({ id: m.id, label: m.name || m.id }))}
+            onClose={() => setVersionsJobId(null)}
+          />
         ) : jobs.length === 0 && !loading ? (
           <div className="rounded-xl border border-dashed border-hairline py-8 text-center text-xs text-ink-muted">
             {tp("schedules.empty")}
@@ -778,6 +792,15 @@ export function SchedulesDrawer({
                         }
                       >
                         <Download className="h-3 w-3" />
+                      </Button>
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        aria-label={tp("schedules.versionsOf", { name: job.name })}
+                        title={tp("schedules.versionsOf", { name: job.name })}
+                        onClick={() => setVersionsJobId(job.id)}
+                      >
+                        <History className="h-3 w-3" />
                       </Button>
                       <Button
                         size="xs"

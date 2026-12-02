@@ -1,10 +1,11 @@
 //! SQLite persistence for persistent Schedule Jobs and Schedule Run Records.
 
 use chrono::Utc;
-use rusqlite::{params, OptionalExtension, Row};
+use rusqlite::{params, Connection, OptionalExtension, Row};
 use uuid::Uuid;
 
 use crate::json_column::decode_or;
+use crate::schedule_versions::{record_version, ScheduleDefinition};
 use crate::skills::normalize_tags;
 use crate::sqlite::SqliteStore;
 use crate::DbResultExt;
@@ -56,6 +57,10 @@ impl SqliteStore {
 
     pub fn get_schedule_job(&self, job_id: &str) -> AppResult<ScheduleJob> {
         let conn = self.lock_conn()?;
+        Self::read_schedule_job(&conn, job_id)
+    }
+
+    pub(crate) fn read_schedule_job(conn: &Connection, job_id: &str) -> AppResult<ScheduleJob> {
         conn.query_row(
             "SELECT id, name, prompt, skill_id, role_id, conversation_id, model, trigger_json,
                     enabled, tags_json, next_run_at, last_run_at, last_status, run_count, updated_at,
@@ -94,8 +99,9 @@ impl SqliteStore {
         let trigger_json = serde_json::to_string(&job.trigger)?;
         let tags_json = serde_json::to_string(&normalize_tags(&job.tags))?;
 
-        let conn = self.lock_conn()?;
-        conn.execute(
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction().db()?;
+        tx.execute(
             "INSERT INTO schedule_jobs (
                 id, name, prompt, skill_id, role_id, conversation_id, model, trigger_json,
                 enabled, tags_json, next_run_at, last_run_at, last_status, run_count, updated_at,
@@ -137,8 +143,18 @@ impl SqliteStore {
             ],
         )
         .db()?;
-        drop(conn);
-        self.get_schedule_job(&id)
+        let saved = Self::read_schedule_job(&tx, &id)?;
+        // CREAO-16: a change to the reusable definition becomes the job's next version; switching
+        // the job on or off, or saving it unchanged, does not.
+        record_version(
+            &tx,
+            &id,
+            &ScheduleDefinition::of(&saved),
+            &saved.updated_at,
+            true,
+        )?;
+        tx.commit().db()?;
+        Ok(saved)
     }
 
     pub fn delete_schedule_job(&self, job_id: &str) -> AppResult<bool> {
@@ -294,7 +310,7 @@ impl SqliteStore {
 /// Decodes a stored `trigger_json`, falling back to an hourly interval when the text cannot be
 /// read (STO-021). Loading a job and finishing its run both go through here, so a run whose
 /// trigger fell back still counts as unchanged when it finishes (CREAO-10).
-fn decode_stored_trigger(raw: &str) -> ScheduleTrigger {
+pub(crate) fn decode_stored_trigger(raw: &str) -> ScheduleTrigger {
     decode_or(raw, "schedule_jobs.trigger_json", || {
         ScheduleTrigger::Interval { secs: 3600 }
     })
