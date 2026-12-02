@@ -411,8 +411,7 @@ function isAuthUnauthorizedError(
     lower.includes("unauthorized") ||
     lower.includes("unauthenticated") ||
     lower.includes("invalid session") ||
-    lower.includes("session expired") ||
-    lower.includes("invalid access code")
+    lower.includes("session expired")
   );
 }
 
