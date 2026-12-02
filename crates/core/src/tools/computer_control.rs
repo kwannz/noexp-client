@@ -353,7 +353,7 @@ fn action_ref(action: &ComputerAction) -> Option<&str> {
 
 /// The live window an element reference (`@<snapshot>:eN`) is pinned to: the window its
 /// authorised snapshot read. A reference from any other source cannot prove its window.
-async fn ref_owner_window(
+pub(crate) async fn ref_owner_window(
     ctx: &ComputerCallContext<'_>,
     target_ref: &str,
     app: Option<&str>,

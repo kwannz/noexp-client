@@ -461,3 +461,39 @@ async fn a_key_press_named_by_app_goes_to_the_approved_window_even_after_focus_m
     assert_eq!(asked.matched_snippet.as_deref(), Some("Calculator pid=100 window=w-10"));
     assert_eq!(desk.peer.received(), vec![Some("w-10".to_string())], "only the approved window may receive the key");
 }
+
+#[tokio::test]
+async fn a_snapshot_rooted_at_an_element_asks_for_its_window_before_reading_it() {
+    let desk = Desk::two_apps();
+    let other = desk.store.create_conversation(Some("Other".into()), None, None).expect("conv").id;
+    let mut other_ctx = desk.ctx(PermissionMode::Collaborate, None);
+    other_ctx.conversation_id = &other;
+    let notes_ref = approved_ref(&desk, &other_ctx, "Notes").await;
+    let reads = || desk.peer.calls().iter().filter(|c| c.first().map(String::as_str) == Some("snapshot")).count();
+    let before = reads();
+
+    // This conversation never approved Notes: the question comes first, and a denial means
+    // the window's contents were never read.
+    let ctx = desk.ctx(PermissionMode::Collaborate, None);
+    let rooted = ComputerSnapshotRequest { root_ref: Some(notes_ref.clone()), ..Default::default() };
+    let (denied, asked) = tokio::join!(
+        snapshot_authorized_window(&ctx, rooted.clone(), None),
+        desk.answer(RULE_COMPUTER_APP_ACCESS, AskDecision::Deny { note: None }),
+    );
+    assert!(matches!(denied, Err(AppError::ApprovalRejected(_))), "{denied:?}");
+    assert_eq!(asked.matched_snippet.as_deref(), Some("Notes pid=200 window=w-20"));
+    assert_eq!(reads(), before, "nothing may be read before the window is approved");
+
+    // A root reference from a snapshot taken elsewhere cannot prove its window.
+    let unknown = ComputerSnapshotRequest { root_ref: Some("@s99:e1".into()), ..Default::default() };
+    assert_eq!(snapshot_authorized_window(&ctx, unknown, None).await.err().expect("unknown").code(), "CMP-045");
+
+    // Approved: the read happens and its references stay pinned to Notes.
+    let (approved, _) = tokio::join!(
+        snapshot_authorized_window(&ctx, rooted, None),
+        desk.answer(RULE_COMPUTER_APP_ACCESS, AskDecision::ApproveOnce),
+    );
+    let snap = approved.expect("approved").expect("not cancelled");
+    assert_eq!(snap.window_id.as_deref(), Some("w-20"));
+    assert_eq!(reads(), before + 1);
+}

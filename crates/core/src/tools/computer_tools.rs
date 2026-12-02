@@ -19,7 +19,7 @@ use crate::guard::computer_guard::{
 use crate::guard::mode_policy::{require_mode_capability, ModeCapability};
 use crate::guard::AskOutcome;
 use crate::tools::computer_control::{
-    action_target_window, authorize_launch, authorize_window, begin_op, bind_to_window, remember_snapshot, capture_screenshot, keep_cancel, unresolved,
+    action_target_window, authorize_launch, authorize_window, begin_op, bind_to_window, ref_owner_window, remember_snapshot, capture_screenshot, keep_cancel,
     resolve_target_window, reverify_window, ComputerCallContext,
 };
 use crate::tools::browser_ssh::ToolExecOutcome;
@@ -624,41 +624,23 @@ pub async fn snapshot_authorized_window(
         false,
     )
     .await?;
-    let root_only = req.root_ref.as_deref().is_some_and(|r| !r.trim().is_empty())
-        && req.app.as_deref().is_none_or(|a| a.trim().is_empty())
-        && req.window_id.as_deref().is_none_or(|w| w.trim().is_empty());
-    let window = if root_only {
-        None
-    } else {
-        Some(resolve_target_window(driver, req.app.as_deref(), req.window_id.as_deref()).await?)
+    // A rooted snapshot reads the window its root reference is pinned to: that window is
+    // resolved and approved before anything is read.
+    let window = match req.root_ref.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
+        Some(root) => ref_owner_window(ctx, root, req.app.as_deref(), req.window_id.as_deref()).await?,
+        None => resolve_target_window(driver, req.app.as_deref(), req.window_id.as_deref()).await?,
     };
-    let op = begin_op(ctx, "snapshot", window.as_ref().map(|w| w.app_name.as_str()));
+    let op = begin_op(ctx, "snapshot", Some(&window.app_name));
     let mut own_stop = op.stop_rx.clone();
     let cancel = cancel_rx.unwrap_or(&mut own_stop);
-    if let Some(w) = &window {
-        if let Err(reason) = authorize_window(ctx, w, "read the window's accessibility tree", cancel).await? {
-            return Ok(Err(reason));
-        }
-        reverify_window(driver, w).await?;
-        req.window_id = Some(w.id.clone());
+    if let Err(reason) = authorize_window(ctx, &window, "read the window's accessibility tree", cancel).await? {
+        return Ok(Err(reason));
     }
+    reverify_window(driver, &window).await?;
+    req.window_id = Some(window.id.clone());
     let snap = driver.snapshot(&req).await?;
     verify_computer_snapshot_after_capture(driver, &req, &snap).await?;
-    if window.is_none() {
-        // A bare element reference resolves inside the driver; ask for the window it landed in.
-        let owner_id = snap.window_id.as_deref().filter(|w| !w.trim().is_empty());
-        let owner = match owner_id {
-            Some(wid) => resolve_target_window(driver, None, Some(wid)).await?,
-            None => return Err(unresolved("the element reference did not name a window")),
-        };
-        if let Err(reason) = authorize_window(ctx, &owner, "read the window's accessibility tree", cancel).await? {
-            return Ok(Err(reason));
-        }
-        remember_snapshot(ctx, &snap, &owner)?;
-    }
-    if let Some(w) = &window {
-        remember_snapshot(ctx, &snap, w)?;
-    }
+    remember_snapshot(ctx, &snap, &window)?;
     Ok(Ok(snap))
 }
 
