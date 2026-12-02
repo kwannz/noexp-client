@@ -615,9 +615,9 @@ mod tests {
     use async_trait::async_trait;
     use kernel::{
         BrowserAction, BrowserExecResult, BrowserSpaceState, MemoryEntry,
-        MemorySearchHit, MessageRole, ModelStreamRequest, RunEvent, SandboxAvailability,
+        MemorySearchHit, MessageRole, ModelStreamRequest, RunEvent,
         SshConfigAlias, SshDriver, SshHostConfig, SshHostState, SshRawOutput, StreamAttemptError,
-        StreamAttemptOutput, TerminalExecRequest, TerminalExecResult, WorkspaceStatus,
+        StreamAttemptOutput,
     };
     use store::SqliteStore;
 
@@ -653,72 +653,6 @@ mod tests {
             Ok(Vec::new())
         }
         async fn delete(&self, _palace_id: &str, _entry_id: &str) -> AppResult<bool> {
-            Ok(false)
-        }
-    }
-
-    struct SlowWorkspaceHost;
-
-    #[async_trait]
-    impl WorkspaceHost for SlowWorkspaceHost {
-        async fn is_git_worktree(&self, root: &str) -> AppResult<bool> {
-            drivers::workspace_git::LocalWorkspaceHost::new().is_git_worktree(root).await
-        }
-        async fn init_git(&self, root: &str, directory: std::fs::File) -> AppResult<()> {
-            drivers::workspace_git::LocalWorkspaceHost::new().init_git(root, directory).await
-        }
-        async fn reveal_directory(&self, _directory: &str) -> AppResult<()> {
-            panic!("Context gathering must never show the native file manager")
-        }
-        async fn pick_native_folder(&self) -> AppResult<Option<String>> {
-            panic!("Context gathering must never open a user-facing native dialog")
-        }
-
-        async fn inspect_workspace(
-            &self,
-            _root_path: &str,
-            _worktree_path: Option<&str>,
-        ) -> AppResult<WorkspaceStatus> {
-            tokio::time::sleep(Duration::from_millis(200)).await;
-            Ok(WorkspaceStatus {
-                root_path: "/tmp".to_string(),
-                worktree_path: None,
-                branch: Some("main".to_string()),
-                is_git_repo: true,
-                dirty_count: 0,
-                changed_files: Vec::new(),
-                context_files: Vec::new(),
-                checkpoints: Vec::new(),
-            })
-        }
-        async fn create_worktree(&self, _root: &str, _branch: &str) -> AppResult<(String, String)> {
-            unreachable!()
-        }
-        async fn git_diff(&self, _cwd: &str) -> AppResult<String> {
-            unreachable!()
-        }
-        async fn create_checkpoint(
-            &self,
-            _conversation_id: &str,
-            _cwd: &str,
-            _label: &str,
-        ) -> AppResult<kernel::GitCheckpoint> {
-            unreachable!()
-        }
-        async fn rollback_checkpoint(&self, _cwd: &str, _snapshot_ref: &str) -> AppResult<String> {
-            unreachable!()
-        }
-        async fn exec_terminal(
-            &self,
-            _req: &TerminalExecRequest,
-            _on_chunk: Option<Arc<dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync>>,
-        ) -> AppResult<TerminalExecResult> {
-            unreachable!()
-        }
-        fn sandbox_availability(&self) -> SandboxAvailability {
-            SandboxAvailability::Available
-        }
-        async fn cancel_terminal(&self, _exec_id: &str) -> AppResult<bool> {
             Ok(false)
         }
     }
@@ -802,8 +736,19 @@ mod tests {
         let conv = store
             .create_conversation(Some("timeout test".to_string()), Some(kernel::DEFAULT_MODEL_ID.to_string()), None)
             .expect("conv");
-        let tmp_dir = std::env::temp_dir();
-        let tmp_dir_str = tmp_dir.to_string_lossy().into_owned();
+        // A real repository inspected by the real host; a zero workspace budget makes the
+        // timeout branch fire as soon as `inspect_workspace` first waits on `git`.
+        let repo = tempfile::tempdir().expect("repo dir");
+        std::fs::write(repo.path().join("README.md"), "repo\n").expect("write README");
+        for args in [
+            &["init", "-q"][..],
+            &["-c", "user.email=test@noexp.local", "-c", "user.name=noexp-test", "-c", "commit.gpgsign=false", "add", "."][..],
+            &["-c", "user.email=test@noexp.local", "-c", "user.name=noexp-test", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "initial"][..],
+        ] {
+            let status = std::process::Command::new("git").args(args).current_dir(repo.path()).status().expect("run git");
+            assert!(status.success(), "git {args:?} failed");
+        }
+        let tmp_dir_str = repo.path().to_string_lossy().into_owned();
         let conv = store
             .update_conversation_workspace(&conv.id, Some(&tmp_dir_str), None, None)
             .expect("bind ws");
@@ -812,7 +757,7 @@ mod tests {
         let browser = IdleBrowser;
         let ssh = SshManager::new(Arc::clone(&store), Arc::new(IdleSsh));
         let slow_mem: Arc<dyn MemoryStore> = Arc::new(SlowMemoryStore);
-        let slow_ws = SlowWorkspaceHost;
+        let workspace_host = drivers::workspace_git::LocalWorkspaceHost::new();
         let (_tx, cancel_rx) = watch::channel(false);
         let prepared = PreparedRun {
             run_id: "run-timeout-test".to_string(),
@@ -865,7 +810,7 @@ mod tests {
                 browser: &browser,
                 ssh: &ssh,
                 memory_store: Some(&slow_mem),
-                workspace_host: Some(&slow_ws),
+                workspace_host: Some(&workspace_host),
                 config: &config,
                 preset: None,
                 conversation: &conv,
@@ -883,7 +828,7 @@ mod tests {
             },
             PreRequestTimeouts {
                 memory_recall: Duration::from_millis(25),
-                workspace_context: Duration::from_millis(25),
+                workspace_context: Duration::ZERO,
                 tool_probe: TOOL_PROBE_TIMEOUT,
                 compaction_check: COMPACTION_CHECK_TIMEOUT,
             },

@@ -4,195 +4,41 @@
 //!   `TerminalStreamChunk` broadcast, oversized `StoredOutput` offloading, and `terminal_history`
 //! - `Command::RunDiagnose` across all 7 real subsystem probes (no decorative external CLI probe)
 
-use std::future::Future;
-use std::pin::Pin;
+use std::path::Path;
 use std::sync::Arc;
 
 use app::diagnose::DiagnoseReport;
 use app::AppContext;
+use drivers::workspace_git::LocalWorkspaceHost;
 use kernel::{
-    AppResult, AskDecision, Command, Conversation, EventSink,
-    GitCheckpoint, RunEvent, PermissionMode, SandboxAvailability,
-    TerminalExecRequest, TerminalExecResult, WorkspaceHost, WorkspaceStatus,
-    DEFAULT_STORED_OUTPUT_INLINE_CHARS,
+    AskDecision, Command, Conversation, EventSink, GitCheckpoint, RunEvent, PermissionMode,
+    TerminalExecRequest, TerminalExecResult, WorkspaceStatus, DEFAULT_STORED_OUTPUT_INLINE_CHARS,
 };
 use tempfile::tempdir;
 
-type BoxFut<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
-
-struct StubAppWorkspaceHost {
-    output_len: usize,
+fn git(root: &Path, args: &[&str]) {
+    let status = std::process::Command::new("git")
+        .args(args)
+        .current_dir(root)
+        .status()
+        .expect("run git");
+    assert!(status.success(), "git {args:?} failed");
 }
 
-impl WorkspaceHost for StubAppWorkspaceHost {
-    fn is_git_worktree<'a, 'b, 'f>(&'a self, root: &'b str) -> BoxFut<'f, AppResult<bool>>
-    where 'a: 'f, 'b: 'f, Self: 'f {
-        Box::pin(async move { drivers::workspace_git::LocalWorkspaceHost::new().is_git_worktree(root).await })
-    }
-
-    fn init_git<'a, 'b, 'f>(&'a self, root: &'b str, directory: std::fs::File) -> BoxFut<'f, AppResult<()>>
-    where 'a: 'f, 'b: 'f, Self: 'f {
-        Box::pin(async move { drivers::workspace_git::LocalWorkspaceHost::new().init_git(root, directory).await })
-    }
-
-    fn reveal_directory<'a, 'b, 'f>(&'a self, _directory: &'b str) -> BoxFut<'f, AppResult<()>>
-    where 'a: 'f, 'b: 'f, Self: 'f {
-        Box::pin(async { panic!("Workspace dispatch tests must never show a native file manager") })
-    }
-
-    fn pick_native_folder<'a, 'f>(&'a self) -> BoxFut<'f, AppResult<Option<String>>>
-    where 'a: 'f, Self: 'f {
-        Box::pin(async { panic!("Workspace dispatch tests must never open a native dialog") })
-    }
-
-    fn inspect_workspace<'life0, 'life1, 'life2, 'async_trait>(
-        &'life0 self,
-        root_path: &'life1 str,
-        worktree_path: Option<&'life2 str>,
-    ) -> BoxFut<'async_trait, AppResult<WorkspaceStatus>>
-    where
-        'life0: 'async_trait,
-        'life1: 'async_trait,
-        'life2: 'async_trait,
-        Self: 'async_trait,
-    {
-        let root = root_path.to_string();
-        let wt = worktree_path.map(ToString::to_string);
-        Box::pin(async move {
-            Ok(WorkspaceStatus {
-                root_path: root,
-                worktree_path: wt,
-                branch: Some("handoff-hardening".to_string()),
-                is_git_repo: true,
-                dirty_count: 1,
-                changed_files: vec!["src/main.rs".to_string()],
-                context_files: vec!["CLAUDE.md".to_string()],
-                checkpoints: Vec::new(),
-            })
-        })
-    }
-
-    fn create_worktree<'life0, 'life1, 'life2, 'async_trait>(
-        &'life0 self,
-        root_path: &'life1 str,
-        branch_name: &'life2 str,
-    ) -> BoxFut<'async_trait, AppResult<(String, String)>>
-    where
-        'life0: 'async_trait,
-        'life1: 'async_trait,
-        'life2: 'async_trait,
-        Self: 'async_trait,
-    {
-        let wt = format!("{root_path}/.worktrees/{branch_name}");
-        let branch = branch_name.to_string();
-        Box::pin(async move { Ok((wt, branch)) })
-    }
-
-    fn git_diff<'life0, 'life1, 'async_trait>(
-        &'life0 self,
-        _cwd: &'life1 str,
-    ) -> BoxFut<'async_trait, AppResult<String>>
-    where
-        'life0: 'async_trait,
-        'life1: 'async_trait,
-        Self: 'async_trait,
-    {
-        Box::pin(async move { Ok("diff --git a/src/main.rs b/src/main.rs\n+hello\n".to_string()) })
-    }
-
-    fn create_checkpoint<'life0, 'life1, 'life2, 'life3, 'async_trait>(
-        &'life0 self,
-        conversation_id: &'life1 str,
-        _cwd: &'life2 str,
-        label: &'life3 str,
-    ) -> BoxFut<'async_trait, AppResult<GitCheckpoint>>
-    where
-        'life0: 'async_trait,
-        'life1: 'async_trait,
-        'life2: 'async_trait,
-        'life3: 'async_trait,
-        Self: 'async_trait,
-    {
-        let conv = conversation_id.to_string();
-        let lbl = label.to_string();
-        Box::pin(async move {
-            Ok(GitCheckpoint {
-                id: "cp-app-1".to_string(),
-                conversation_id: conv,
-                label: lbl,
-                snapshot_ref: "refs/noexp-checkpoints/cp-app-1".to_string(),
-                files_changed: 2,
-                created_at: "2026-12-01T08:00:00Z".to_string(),
-            })
-        })
-    }
-
-    fn rollback_checkpoint<'life0, 'life1, 'life2, 'async_trait>(
-        &'life0 self,
-        _cwd: &'life1 str,
-        snapshot_ref: &'life2 str,
-    ) -> BoxFut<'async_trait, AppResult<String>>
-    where
-        'life0: 'async_trait,
-        'life1: 'async_trait,
-        'life2: 'async_trait,
-        Self: 'async_trait,
-    {
-        let msg = format!("Restored snapshot {snapshot_ref}");
-        Box::pin(async move { Ok(msg) })
-    }
-
-    fn exec_terminal<'life0, 'life1, 'async_trait>(
-        &'life0 self,
-        req: &'life1 TerminalExecRequest,
-        on_chunk: Option<Arc<dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync>>,
-    ) -> BoxFut<'async_trait, AppResult<TerminalExecResult>>
-    where
-        'life0: 'async_trait,
-        'life1: 'async_trait,
-        Self: 'async_trait,
-    {
-        let output_len = self.output_len;
-        let exec_id = req.exec_id.clone().unwrap_or_else(|| "term-app".to_string());
-        let cwd = req.cwd.clone().unwrap_or_else(|| ".".to_string());
-        let command = req.command.clone();
-        Box::pin(async move {
-            let stdout = if output_len > 0 {
-                "z".repeat(output_len)
-            } else {
-                format!("ok: {command}")
-            };
-            if let Some(cb) = on_chunk {
-                cb("stdout", &stdout[..stdout.len().min(24)]);
-            }
-            Ok(TerminalExecResult {
-                exec_id,
-                cwd,
-                command,
-                exit_code: 0,
-                stdout,
-                stderr: String::new(),
-                stored_output_id: None,
-                duration_ms: 9,
-            })
-        })
-    }
-
-    fn sandbox_availability(&self) -> SandboxAvailability {
-        SandboxAvailability::Available
-    }
-
-    fn cancel_terminal<'life0, 'life1, 'async_trait>(
-        &'life0 self,
-        _exec_id: &'life1 str,
-    ) -> BoxFut<'async_trait, AppResult<bool>>
-    where
-        'life0: 'async_trait,
-        'life1: 'async_trait,
-        Self: 'async_trait,
-    {
-        Box::pin(async move { Ok(true) })
-    }
+/// A real repository: `CLAUDE.md`, `src/main.rs` and `big.txt` (larger than the inline output
+/// limit) committed on the first commit.
+fn init_repo(root: &Path) {
+    std::fs::write(root.join("CLAUDE.md"), "# Rules\n").expect("write CLAUDE.md");
+    std::fs::create_dir(root.join("src")).expect("src dir");
+    std::fs::write(root.join("src/main.rs"), "fn main() {}\n").expect("write main.rs");
+    std::fs::write(root.join("big.txt"), "z".repeat(DEFAULT_STORED_OUTPUT_INLINE_CHARS + 256))
+        .expect("write big.txt");
+    git(root, &["init", "-q"]);
+    git(root, &["config", "user.email", "test@noexp.local"]);
+    git(root, &["config", "user.name", "noexp-test"]);
+    git(root, &["config", "commit.gpgsign", "false"]);
+    git(root, &["add", "."]);
+    git(root, &["commit", "-q", "-m", "initial"]);
 }
 
 #[test]
@@ -204,13 +50,13 @@ fn app_dispatch_workspace_permissions_streaming_offload_and_diagnose_probe() {
 
     rt.block_on(async {
         let dir = tempdir().expect("workspace dir");
+        let data_dir = tempdir().expect("data dir");
+        init_repo(dir.path());
         let root_str = dir.path().to_string_lossy().to_string();
         let ctx = Arc::new(
             AppContext::open_in_memory()
                 .expect("in-memory AppContext")
-                .with_workspace_host(Arc::new(StubAppWorkspaceHost {
-                    output_len: DEFAULT_STORED_OUTPUT_INLINE_CHARS + 256,
-                })),
+                .with_workspace_host(Arc::new(LocalWorkspaceHost::with_data_dir(data_dir.path().to_path_buf()))),
         );
         let sink: Arc<dyn EventSink> = ctx.broadcast_sink();
 
@@ -253,7 +99,8 @@ fn app_dispatch_workspace_permissions_streaming_offload_and_diagnose_probe() {
         assert!(status.is_git_repo);
         assert_eq!(status.context_files, vec!["CLAUDE.md".to_string()]);
 
-        // 2. Git diff + checkpoint + rollback
+        // 2. Git diff + checkpoint + rollback on the real repository
+        std::fs::write(dir.path().join("src/main.rs"), "fn main() {}\nhello\n").expect("edit main.rs");
         let diff: String = serde_json::from_value(
             ctx.dispatch(
                 Command::GetGitDiff {
@@ -280,8 +127,9 @@ fn app_dispatch_workspace_permissions_streaming_offload_and_diagnose_probe() {
         )
         .expect("parse checkpoint");
         assert_eq!(cp.label, "before-edit");
+        std::fs::write(dir.path().join("src/main.rs"), "fn main() {}\nlater edit\n").expect("edit after checkpoint");
 
-        let rb: String = serde_json::from_value(
+        let _restored: String = serde_json::from_value(
             ctx.dispatch(
                 Command::RollbackCheckpoint {
                     conversation_id: conv.id.clone(),
@@ -294,7 +142,11 @@ fn app_dispatch_workspace_permissions_streaming_offload_and_diagnose_probe() {
             .expect("rollback checkpoint"),
         )
         .expect("parse rollback");
-        assert!(rb.contains("refs/noexp-checkpoints/cp-app-1"));
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("src/main.rs")).expect("read main.rs"),
+            "fn main() {}\nhello\n",
+            "rollback restores the checkpointed file"
+        );
 
         // 3. Plan mode blocks non-readonly command immediately with PRM-012
         ctx.dispatch(
@@ -314,14 +166,14 @@ fn app_dispatch_workspace_permissions_streaming_offload_and_diagnose_probe() {
                         exec_id: None,
                         conversation_id: Some(conv.id.clone()),
                         cwd: None,
-                        command: "cargo test".to_string(),
+                        command: "git cat-file -p HEAD:big.txt".to_string(),
                         timeout_secs: Some(30),
                     },
                 },
                 Arc::clone(&sink),
             )
             .await
-            .expect_err("Plan mode must block cargo test");
+            .expect_err("Plan mode must block a command outside the read-only set");
         assert_eq!(plan_err.code(), "PRM-012");
 
         // 4. Supervised mode triggers AskGate -> AllowSessionPrefix -> second command auto-passes
@@ -349,7 +201,7 @@ fn app_dispatch_workspace_permissions_streaming_offload_and_diagnose_probe() {
                                 approved: true,
                                 note: None,
                                 decision: Some(AskDecision::AllowSessionPrefix {
-                                    prefix: "cargo test:*".to_string(),
+                                    prefix: "git cat-file:*".to_string(),
                                 }),
                             },
                             Arc::clone(&sink_for_resolver),
@@ -369,7 +221,7 @@ fn app_dispatch_workspace_permissions_streaming_offload_and_diagnose_probe() {
                         exec_id: Some("term-custom-1".to_string()),
                         conversation_id: Some(conv.id.clone()),
                         cwd: None,
-                        command: "cargo test -p core".to_string(),
+                        command: "git cat-file -p HEAD:big.txt".to_string(),
                         timeout_secs: Some(30),
                     },
                 },
@@ -381,7 +233,8 @@ fn app_dispatch_workspace_permissions_streaming_offload_and_diagnose_probe() {
         .expect("parse exec1");
         resolver.await.expect("resolver joined");
         assert_eq!(exec1.exec_id, "term-custom-1");
-        assert!(exec1.stored_output_id.is_some());
+        assert_eq!(exec1.exit_code, 0, "stderr: {}", exec1.stderr);
+        assert!(exec1.stored_output_id.is_some(), "output above the inline limit is offloaded");
 
         // Second matching command passes immediately without AskGate
         let exec2: TerminalExecResult = serde_json::from_value(
@@ -391,7 +244,7 @@ fn app_dispatch_workspace_permissions_streaming_offload_and_diagnose_probe() {
                         exec_id: None,
                         conversation_id: Some(conv.id.clone()),
                         cwd: None,
-                        command: "cargo test -p app".to_string(),
+                        command: "git cat-file -t HEAD".to_string(),
                         timeout_secs: Some(30),
                     },
                 },
@@ -401,7 +254,8 @@ fn app_dispatch_workspace_permissions_streaming_offload_and_diagnose_probe() {
             .expect("second command auto-allowed by session prefix"),
         )
         .expect("parse exec2");
-        assert_eq!(exec2.exit_code, 0);
+        assert_eq!(exec2.exit_code, 0, "stderr: {}", exec2.stderr);
+        assert_eq!(exec2.stdout.trim(), "commit");
 
         // Verify TerminalStreamChunk was broadcast
         let mut saw_stream_chunk = false;

@@ -303,26 +303,26 @@ pub trait WorkspaceHost: Send + Sync {
     async fn init_git(&self, root: &str, directory: std::fs::File) -> AppResult<()>;
     async fn inspect_workspace(&self, root_path: &str, worktree_path: Option<&str>) -> AppResult<WorkspaceStatus>;
     async fn create_worktree(&self, root_path: &str, branch_name: &str) -> AppResult<(String, String)>;
-    async fn create_worktree_in(&self, root_path: &str, branch_name: &str, _parent_dir: Option<&str>, _base_ref: Option<&str>) -> AppResult<(String, String)> { self.create_worktree(root_path, branch_name).await }
-    async fn remove_worktree(&self, _root_path: &str, _worktree_path: &str, _branch_name: Option<&str>) -> AppResult<()> { Ok(()) }
-    async fn merge_worktree_branch(&self, _root_path: &str, _branch_name: &str) -> AppResult<WorktreeMergeOutcome> { Ok(WorktreeMergeOutcome::Failed { reason: "worktree merge unsupported".to_string() }) }
+    async fn create_worktree_in(&self, root_path: &str, branch_name: &str, parent_dir: Option<&str>, base_ref: Option<&str>) -> AppResult<(String, String)>;
+    async fn remove_worktree(&self, root_path: &str, worktree_path: &str, branch_name: Option<&str>) -> AppResult<()>;
+    async fn merge_worktree_branch(&self, root_path: &str, branch_name: &str) -> AppResult<WorktreeMergeOutcome>;
     async fn git_diff(&self, cwd: &str) -> AppResult<String>;
     /// HEAD below `cwd`: folder entries, or `(commit, size, bytes when size <= max)` for a regular file.
     async fn list_committed_entries(&self, cwd: &str, rel_dir: &str) -> AppResult<Vec<crate::WorkspaceFileEntry>>;
     async fn read_committed_file(&self, cwd: &str, rel_path: &str, max_bytes: u64) -> AppResult<(String, u64, Option<Vec<u8>>)>;
-    async fn structured_diff(&self, _cwd: &str, _from_ref: Option<&str>, _to_ref: Option<&str>, _scope: &str) -> AppResult<StructuredDiff> { Err(AppError::InvalidInput("Structured diff unsupported".to_string())) }
-    async fn git_diff_range(&self, cwd: &str, _base_ref: &str, _head_ref: Option<&str>) -> AppResult<(String, Vec<String>)> { Ok((self.git_diff(cwd).await?, Vec::new())) }
-    async fn list_worktrees_and_branches(&self, _root_path: &str, _branch_prefix: &str) -> AppResult<(Vec<String>, Vec<String>)> { Ok((Vec::new(), Vec::new())) }
+    async fn structured_diff(&self, cwd: &str, from_ref: Option<&str>, to_ref: Option<&str>, scope: &str) -> AppResult<StructuredDiff>;
+    async fn git_diff_range(&self, cwd: &str, base_ref: &str, head_ref: Option<&str>) -> AppResult<(String, Vec<String>)>;
+    async fn list_worktrees_and_branches(&self, root_path: &str, branch_prefix: &str) -> AppResult<(Vec<String>, Vec<String>)>;
     async fn create_checkpoint(&self, conversation_id: &str, cwd: &str, label: &str) -> AppResult<GitCheckpoint>;
-    async fn create_turn_checkpoint(&self, conversation_id: &str, cwd: &str, _turn_idx: u32, label: &str) -> AppResult<GitCheckpoint> { self.create_checkpoint(conversation_id, cwd, label).await }
+    async fn create_turn_checkpoint(&self, conversation_id: &str, cwd: &str, turn_idx: u32, label: &str) -> AppResult<GitCheckpoint>;
     async fn rollback_checkpoint(&self, cwd: &str, snapshot_ref: &str) -> AppResult<String>;
-    async fn revert_file_to_checkpoint(&self, _cwd: &str, _snapshot_ref: &str, _file_path: &str) -> AppResult<String> { Err(AppError::InvalidInput("Single-file revert unsupported".to_string())) }
-    async fn delete_conversation_checkpoints(&self, _cwd: &str, _conversation_id: &str) -> AppResult<u32> { Ok(0) }
-    async fn migrate_legacy_checkpoints(&self, _cwd: &str, _checkpoints: &[GitCheckpoint]) -> AppResult<u32> { Ok(0) }
-    async fn git_commit(&self, _cwd: &str, _message: &str, _files: &[String]) -> AppResult<String> { Err(AppError::InvalidInput("Git commit unsupported".to_string())) }
-    async fn git_push(&self, _cwd: &str, _remote: Option<&str>, _branch: Option<&str>) -> AppResult<String> { Err(AppError::InvalidInput("Git push unsupported".to_string())) }
+    async fn revert_file_to_checkpoint(&self, cwd: &str, snapshot_ref: &str, file_path: &str) -> AppResult<String>;
+    async fn delete_conversation_checkpoints(&self, cwd: &str, conversation_id: &str) -> AppResult<u32>;
+    async fn migrate_legacy_checkpoints(&self, cwd: &str, checkpoints: &[GitCheckpoint]) -> AppResult<u32>;
+    async fn git_commit(&self, cwd: &str, message: &str, files: &[String]) -> AppResult<String>;
+    async fn git_push(&self, cwd: &str, remote: Option<&str>, branch: Option<&str>) -> AppResult<String>;
     async fn exec_terminal(&self, req: &TerminalExecRequest, on_chunk: Option<Arc<dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync>>) -> AppResult<TerminalExecResult>;
     fn sandbox_availability(&self) -> SandboxAvailability;
-    async fn exec_terminal_with_policy(&self, req: &TerminalExecRequest, _policy: &TerminalSandboxPolicy, on_chunk: Option<Arc<dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync>>) -> AppResult<TerminalExecResult> { self.exec_terminal(req, on_chunk).await }
+    async fn exec_terminal_with_policy(&self, req: &TerminalExecRequest, policy: &TerminalSandboxPolicy, on_chunk: Option<Arc<dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync>>) -> AppResult<TerminalExecResult>;
     async fn cancel_terminal(&self, exec_id: &str) -> AppResult<bool>;
 }
