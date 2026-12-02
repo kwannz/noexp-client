@@ -27,6 +27,20 @@ const SECRET_NAME_WORDS: &[&str] = &[
     "credential",
     "auth",
 ];
+/// `Authorization` schemes whose word stays visible while the credential after it is redacted
+/// (case-insensitive). Any other scheme is redacted together with its credential.
+const AUTH_SCHEMES: &[&str] = &[
+    "basic",
+    "bearer",
+    "token",
+    "digest",
+    "negotiate",
+    "ntlm",
+    "apikey",
+    "dpop",
+    "hoba",
+    "mutual",
+];
 const PRIVATE_KEY_BEGIN: &str = "-----BEGIN ";
 const PRIVATE_KEY_LABEL_END: &str = "PRIVATE KEY-----";
 const PRIVATE_KEY_END: &str = "-----END ";
@@ -256,9 +270,94 @@ fn is_secret_name(name: &str) -> bool {
     SECRET_NAME_WORDS.iter().any(|w| lower.contains(w))
 }
 
+/// Length of the unquoted value run starting at `from`: up to whitespace or a delimiter.
+fn unquoted_run(bytes: &[u8], from: usize) -> usize {
+    bytes[from..]
+        .iter()
+        .take_while(|b| {
+            !b.is_ascii_whitespace()
+                && !matches!(b, b'"' | b'\'' | b'\\' | b',' | b'}' | b']' | b';' | b'&')
+        })
+        .count()
+}
+
+/// When `name` is an authorization header and `value` starts with a known scheme word and a
+/// space (`Basic FAKE…`), the length of that `scheme ` prefix, which stays visible.
+fn known_scheme_prefix(name: &str, value: &str) -> Option<usize> {
+    if !name.to_ascii_lowercase().contains("authoriz") {
+        return None;
+    }
+    let (scheme, _) = value.split_once(' ')?;
+    AUTH_SCHEMES
+        .iter()
+        .any(|s| scheme.eq_ignore_ascii_case(s))
+        .then_some(scheme.len() + 1)
+}
+
+/// Byte range of the secret value that follows the separator at `sep`, or `None` when there is
+/// nothing to redact. A quoted value (`"…"`, `'…'`, `\"…\"`) is taken whole up to its closing
+/// quote, spaces included; an `Authorization` value keeps a known scheme word and loses the
+/// credential, and an unknown scheme is redacted together with its credential.
+fn secret_value_span(input: &str, sep: usize, name: &str) -> Option<std::ops::Range<usize>> {
+    let bytes = input.as_bytes();
+    let mut p = sep + 1;
+    while p < bytes.len() && bytes[p] == b' ' {
+        p += 1;
+    }
+    let rest = &bytes[p..];
+    let quote = if rest.starts_with(b"\\\"") || rest.starts_with(b"\\'") {
+        Some(&rest[..2])
+    } else if matches!(rest.first(), Some(b'"' | b'\'')) {
+        Some(&rest[..1])
+    } else {
+        None
+    };
+    let (start, end) = if let Some(quote) = quote {
+        let start = p + quote.len();
+        let line_end = input[start..].find('\n').map_or(bytes.len(), |n| start + n);
+        let mut end = start;
+        while end < line_end && !bytes[end..].starts_with(quote) {
+            // Inside a single-character quote, a backslash escapes the next byte.
+            end += if quote.len() == 1 && bytes[end] == b'\\' {
+                2
+            } else {
+                1
+            };
+        }
+        (start, end.min(line_end))
+    } else {
+        let end = p + unquoted_run(bytes, p);
+        let value = &input[p..end];
+        if matches!(value, "true" | "false" | "null")
+            // `"input_tokens":120`, `token_count: 5`: a bare number after `:` is a count, not a
+            // credential. After `=` (`DB_PASS=123456`) it is still redacted.
+            || (bytes[sep] == b':' && !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()))
+        {
+            return None;
+        }
+        // `Authorization: <scheme> <credential>`: extend over the credential word (which an
+        // earlier pass may already have replaced, as with `Bearer [REDACTED]`).
+        let cred = end + 1;
+        let cred_len = if bytes.get(end) != Some(&b' ') {
+            0
+        } else if input[cred..].starts_with(REDACTED) {
+            REDACTED.len()
+        } else {
+            unquoted_run(bytes, cred)
+        };
+        if name.to_ascii_lowercase().contains("authoriz") && cred_len > 0 {
+            (p, cred + cred_len)
+        } else {
+            (p, end)
+        }
+    };
+    let start = start + known_scheme_prefix(name, &input[start..end]).unwrap_or(0);
+    let value = &input[start..end];
+    (!value.is_empty() && !value.starts_with(REDACTED)).then_some(start..end)
+}
+
 fn redact_secret_assignments(input: &str) -> String {
     let bytes = input.as_bytes();
-    let lower = input.to_ascii_lowercase().into_bytes();
     let mut out = String::with_capacity(input.len());
     let (mut i, mut copied) = (0usize, 0usize);
     while i < bytes.len() {
@@ -277,36 +376,18 @@ fn redact_secret_assignments(input: &str) -> String {
         {
             name_start -= 1;
         }
-        if name_start == name_end || !is_secret_name(&input[name_start..name_end]) {
+        let name = &input[name_start..name_end];
+        let span = (!name.is_empty() && is_secret_name(name))
+            .then(|| secret_value_span(input, i, name))
+            .flatten();
+        let Some(span) = span else {
             i += 1;
             continue;
-        }
-        let mut val_start = i + 1;
-        while val_start < bytes.len() && matches!(bytes[val_start], b' ' | b'"' | b'\'' | b'\\') {
-            val_start += 1;
-        }
-        let val_len = bytes[val_start..]
-            .iter()
-            .take_while(|b| {
-                !b.is_ascii_whitespace()
-                    && !matches!(b, b'"' | b'\'' | b'\\' | b',' | b'}' | b']' | b';' | b'&')
-            })
-            .count();
-        let value = &input[val_start..val_start + val_len];
-        let leave = val_len == 0
-            || value.starts_with(REDACTED)
-            || matches!(value, "true" | "false" | "null")
-            // `"input_tokens":120`, `token_count: 5`: a bare number after `:` is a count, not a
-            // credential. After `=` (`DB_PASS=123456`) it is still redacted.
-            || (bytes[i] == b':' && value.bytes().all(|b| b.is_ascii_digit()))
-            // `Authorization: Bearer <credential>`: the credential is handled by the bearer rule.
-            || lower[val_start..].starts_with(b"bearer ");
-        if !leave {
-            out.push_str(&input[copied..val_start]);
-            out.push_str(REDACTED);
-            copied = val_start + val_len;
-        }
-        i = val_start + val_len.max(1);
+        };
+        out.push_str(&input[copied..span.start]);
+        out.push_str(REDACTED);
+        copied = span.end;
+        i = span.end.max(i + 1);
     }
     out.push_str(&input[copied.min(bytes.len())..]);
     out

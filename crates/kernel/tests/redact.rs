@@ -143,3 +143,56 @@ fn hook_command_style_assignments_whose_name_contains_a_secret_word_are_redacted
         assert_redacted(raw, secret, &[kept]);
     }
 }
+
+#[test]
+fn quoted_secret_values_with_spaces_are_redacted_whole() {
+    assert_eq!(
+        redact(r#"{"api_key":"FAKE value with spaces","code":"NET-021"}"#),
+        r#"{"api_key":"[REDACTED]","code":"NET-021"}"#
+    );
+    assert_eq!(
+        redact("client_secret = 'FAKE single quoted value' next"),
+        "client_secret = '[REDACTED]' next"
+    );
+    assert_eq!(
+        redact(r#"{"msg":"password=\"FAKE escaped quoted value\" tail"}"#),
+        r#"{"msg":"password=\"[REDACTED]\" tail"}"#
+    );
+    assert_eq!(
+        redact(r#"{"token":"FAKE \"inner\" quote"}"#),
+        r#"{"token":"[REDACTED]"}"#
+    );
+}
+
+#[test]
+fn authorization_credentials_are_redacted_for_any_scheme() {
+    for (raw, expected) in [
+        (
+            "Authorization: Basic FAKEb64dXNlcjpwYXNz next",
+            "Authorization: Basic [REDACTED] next",
+        ),
+        (
+            "authorization: Token FAKEtokenValue next",
+            "authorization: Token [REDACTED] next",
+        ),
+        (
+            "Proxy-Authorization: Digest FAKEdigest next",
+            "Proxy-Authorization: Digest [REDACTED] next",
+        ),
+        (
+            "Authorization: Bearer FAKE.bearer-value next",
+            "Authorization: Bearer [REDACTED] next",
+        ),
+        // A scheme we do not know: scheme and credential are redacted together.
+        (
+            "Authorization: Custom-Scheme FAKEcustomCred next",
+            "Authorization: [REDACTED] next",
+        ),
+        (
+            r#"{"Authorization":"Basic FAKEb64json"}"#,
+            r#"{"Authorization":"Basic [REDACTED]"}"#,
+        ),
+    ] {
+        assert_eq!(redact(raw), expected, "input {raw:?}");
+    }
+}
