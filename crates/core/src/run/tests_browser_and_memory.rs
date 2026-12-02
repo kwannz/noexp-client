@@ -1,155 +1,131 @@
+use std::net::SocketAddr;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use serde_json::Value;
 use tokio::net::TcpListener;
 
-use drivers::{MockBrowserDriver, MockSshExecutor};
+use drivers::{EgoLiteConfig, EgoLiteDriver, SystemSshExecutor};
 use kernel::{
     AppError, AppResult, AskDecision, BrowserAction, BrowserControlState, BrowserDriver,
     BrowserExecResult, BrowserHandOffInfo, BrowserSpaceState, BrowserSpaceStatus, EventSink,
-    GlobalConfig, RunEvent, MemoryBackendKind, MemoryEntry, MemorySource, MemoryStore,
-    PalaceConfig, SendMessageRequest,
+    GatewayTransport, GlobalConfig, RunEvent, MemoryBackendKind, MemoryEntry, MemorySource,
+    MemoryStore, PalaceConfig, SendMessageRequest,
 };
 use net::HttpModelClient;
-use store::{EmbeddedSqliteMemoryStore, SqliteStore};
+use store::{EmbeddedSqliteMemoryStore, SecretBackendMode, SqliteStore};
 
 use crate::guard::AskGate;
 use crate::prompt::enhance_prompt_via_gateway;
 use crate::run::RunEngine;
+use crate::tests::responses;
 use crate::tools::SshManager;
 
-async fn read_http_req(socket: &mut tokio::net::TcpStream) -> String {
-    let mut buf = Vec::new();
-    let mut chunk = [0_u8; 4096];
-    let mut content_len: Option<usize> = None;
-    let mut header_end: Option<usize> = None;
-    loop {
-        let n = socket.read(&mut chunk).await.expect("read req");
-        if n == 0 {
-            break;
-        }
-        buf.extend_from_slice(&chunk[..n]);
-        if header_end.is_none() {
-            if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-                header_end = Some(pos + 4);
-                let headers = String::from_utf8_lossy(&buf[..pos]);
-                for line in headers.lines() {
-                    if let Some((k, v)) = line.split_once(':') {
-                        if k.trim().eq_ignore_ascii_case("content-length") {
-                            content_len = v.trim().parse::<usize>().ok();
-                        }
-                    }
-                }
-            }
-        }
-        if let Some(hend) = header_end {
-            let expected = hend + content_len.unwrap_or(0);
-            if buf.len() >= expected {
-                break;
-            }
-        }
+fn noexp_config() -> GlobalConfig {
+    GlobalConfig {
+        gateway_transport: GatewayTransport::Http,
+        api_key: "local-fixture-only".to_string(),
+        ..GlobalConfig::default()
     }
-    String::from_utf8_lossy(&buf).to_string()
 }
 
-fn sse_resp(sse: &str) -> String {
-    format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-        sse.len(),
-        sse
+fn isolated_store(dir: &Path) -> Arc<SqliteStore> {
+    let store = SqliteStore::open_with_secret_mode(dir.join("app.db"), SecretBackendMode::File)
+        .expect("isolated SQLite");
+    store.save_config(&noexp_config()).expect("save NOEXP configuration");
+    Arc::new(store)
+}
+
+fn engine(address: SocketAddr, store: &Arc<SqliteStore>, browser: Arc<dyn BrowserDriver>, approvals: Arc<AskGate>) -> RunEngine {
+    let ssh = Arc::new(SshManager::new(store.clone(), Arc::new(SystemSshExecutor::default())));
+    RunEngine::new(
+        Arc::new(HttpModelClient::for_loopback(address).expect("HTTP transport")),
+        store.clone(),
+        browser,
+        approvals,
+        ssh,
     )
 }
 
-#[tokio::test]
-async fn stage5_loopback_gateway_allows_empty_api_key_for_enhance_prompt() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let addr = listener.local_addr().expect("addr");
-    let server = tokio::spawn(async move {
-        let (mut socket, _) = listener.accept().await.expect("accept");
-        let req = read_http_req(&mut socket).await;
-        assert!(
-            !req.to_ascii_lowercase().contains("authorization: bearer"),
-            "empty key on loopback should not send empty bearer header"
-        );
-        let body = r###"{"choices":[{"message":{"content":"## Goal\nPolished on local Ollama"}}]}"###;
-        let resp = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-            body.len(),
-            body
-        );
-        socket.write_all(resp.as_bytes()).await.expect("write");
-    });
+fn send(conversation_id: &str, content: &str, enable_browser: bool) -> SendMessageRequest {
+    SendMessageRequest {
+        conversation_id: conversation_id.to_string(),
+        parent_id: None,
+        content: content.to_string(),
+        model: Some(kernel::DEFAULT_MODEL_ID.to_string()),
+        skill_id: None,
+        attachments: vec![],
+        enable_thinking: false,
+        enable_browser,
+        reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
+    }
+}
 
-    let client = HttpModelClient::production().expect("HTTP transport");
-    let cfg = GlobalConfig {
-        gateway_base_url: format!("http://{addr}/v1"),
-        api_key: String::new(),
-        default_model: "llama3.3".to_string(),
-        ..Default::default()
-    };
-    let enhanced = enhance_prompt_via_gateway(&client, &cfg, "fix my sql", None, None)
+fn tool_names(body: &Value) -> Vec<String> {
+    body["tools"].as_array().expect("Responses tools").iter()
+        .map(|tool| tool["name"].as_str().expect("tool name").to_string()).collect()
+}
+
+/// The prompt text the gateway actually received: Responses instructions plus every input item.
+fn prompt_text(body: &Value) -> String {
+    format!("{}\n{}", body["instructions"].as_str().expect("Responses instructions"), body["input"])
+}
+
+#[tokio::test]
+async fn stage5_enhance_prompt_requires_api_key_and_sends_bearer_to_noexp_gateway() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let client = HttpModelClient::for_loopback(listener.local_addr().expect("addr")).expect("HTTP transport");
+
+    let keyless = GlobalConfig { api_key: String::new(), ..noexp_config() };
+    let err = enhance_prompt_via_gateway(&client, &keyless, "fix my sql", None, None)
         .await
-        .expect("loopback empty key must succeed");
-    assert!(enhanced.enhanced_prompt.contains("Polished on local Ollama"));
-    assert_eq!(enhanced.model, "llama3.3");
-    server.await.expect("join");
+        .expect_err("an empty key must be rejected before contacting the gateway");
+    assert_eq!(err.code(), "NET-030");
+    assert!(
+        tokio::time::timeout(Duration::from_millis(60), listener.accept()).await.is_err(),
+        "a missing key must not open a gateway connection"
+    );
+
+    let server = tokio::spawn(async move {
+        let sse = responses::streamed("resp_enhance", "", &["## Goal\nPolished SQL fix"], None);
+        responses::serve(&listener, "200 OK", "text/event-stream", &sse).await
+    });
+    let enhanced = enhance_prompt_via_gateway(&client, &noexp_config(), "fix my sql", None, None)
+        .await
+        .expect("configured key must succeed");
+    let request = server.await.expect("join");
+    assert!(request.has_bearer, "the configured key must be sent as a bearer token");
+    assert_eq!(request.body["model"], kernel::DEFAULT_MODEL_ID);
+    assert!(enhanced.enhanced_prompt.contains("Polished SQL fix"));
+    assert_eq!(enhanced.model, kernel::DEFAULT_MODEL_ID);
 }
 
 #[tokio::test]
 async fn stage5_request_capability_unlocks_browser_mid_run_and_records_run_trace() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().expect("addr");
-    let captured_reqs = Arc::new(Mutex::new(Vec::<String>::new()));
-    let reqs_c = Arc::clone(&captured_reqs);
+    // Turn 1: request_capability is disclosed, ego_browser_run is NOT yet disclosed.
+    // Turn 2: after approval, ego_browser_run IS now disclosed.
+    let (captured, server) = responses::scripted(listener, vec![
+        responses::tool_call(
+            "call_cap_1",
+            "request_capability",
+            r#"{"capability":"browser","reason":"Need to verify live docs"}"#,
+        ),
+        responses::streamed("resp_cap_done", "", &["Browser capability unlocked."], None),
+    ]);
 
-    let server = tokio::spawn(async move {
-        // Turn 1: request_capability is disclosed, ego_browser_run is NOT yet disclosed.
-        let (mut s1, _) = listener.accept().await.expect("accept 1");
-        let r1 = read_http_req(&mut s1).await;
-        reqs_c.lock().expect("lock").push(r1);
-        let sse1 = concat!(
-            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_cap_1\",\"type\":\"function\",\"function\":{\"name\":\"request_capability\",\"arguments\":\"{\\\"capability\\\":\\\"browser\\\",\\\"reason\\\":\\\"Need to verify live docs\\\"}\"}}]}}]}\n\n",
-            "data: [DONE]\n\n"
-        );
-        s1.write_all(sse_resp(sse1).as_bytes()).await.expect("w1");
-
-        // Turn 2: after approval, ego_browser_run IS now disclosed!
-        let (mut s2, _) = listener.accept().await.expect("accept 2");
-        let r2 = read_http_req(&mut s2).await;
-        reqs_c.lock().expect("lock").push(r2);
-        let sse2 = concat!(
-            "data: {\"choices\":[{\"delta\":{\"content\":\"Browser capability unlocked.\"}}]}\n\n",
-            "data: [DONE]\n\n"
-        );
-        s2.write_all(sse_resp(sse2).as_bytes()).await.expect("w2");
-    });
-
-    let store = Arc::new(SqliteStore::open_in_memory().expect("db"));
-    store
-        .save_config(&GlobalConfig {
-            gateway_base_url: format!("http://{addr}/v1"),
-            api_key: "sk-cap".to_string(),
-            default_model: "gpt-4.1".to_string(),
-            ..Default::default()
-        })
-        .expect("cfg");
+    let dir = tempfile::tempdir().expect("temp dir");
+    let store = isolated_store(dir.path());
     let approvals = Arc::new(AskGate::new());
-    let browser: Arc<dyn BrowserDriver> = Arc::new(MockBrowserDriver::default());
-    let ssh = Arc::new(SshManager::new(
-        store.clone(),
-        Arc::new(MockSshExecutor::new()),
-    ));
-    let runner = RunEngine::new(
-        Arc::new(HttpModelClient::production().expect("HTTP transport")),
-        store.clone(),
-        browser,
-        approvals.clone(),
-        ssh,
-    );
+    // The capability is only offered when a browser is reachable but not yet enabled for the run.
+    let browser = Arc::new(TrackingBrowser::new());
+    assert!(browser.is_available().await);
+    let runner = engine(addr, &store, browser.clone(), approvals.clone());
     let conv = store
-        .create_conversation(Some("Cap Test".to_string()), Some("gpt-4.1".to_string()), None)
+        .create_conversation(Some("Cap Test".to_string()), Some(kernel::DEFAULT_MODEL_ID.to_string()), None)
         .expect("conv");
 
     let approvals_auto = approvals.clone();
@@ -165,27 +141,23 @@ async fn stage5_request_capability_unlocks_browser_mid_run_and_records_run_trace
     });
 
     let (_, prepared) = runner
-        .prepare_send_message(&SendMessageRequest {
-            conversation_id: conv.id.clone(),
-            parent_id: None,
-            content: "Please check the latest docs".to_string(),
-            model: Some("gpt-4.1".to_string()),
-            skill_id: None,
-            attachments: vec![],
-            enable_thinking: false,
-            enable_browser: false,
-            reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
-        })
+        .prepare_send_message(&send(&conv.id, "Please check the latest docs", false))
         .expect("prepare");
     let run_id = prepared.run_id.clone();
     let out = runner.execute_run(prepared, sink).await.expect("run ok");
     assert!(out.content.contains("Browser capability unlocked"));
+    server.await.expect("join");
 
-    let reqs = captured_reqs.lock().expect("lock");
+    let reqs = captured.lock().expect("lock");
     assert_eq!(reqs.len(), 2);
-    assert!(reqs[0].contains("\"request_capability\""));
-    assert!(!reqs[0].contains("\"ego_browser_run\""));
-    assert!(reqs[1].contains("\"ego_browser_run\""));
+    let first = tool_names(&reqs[0]);
+    let second = tool_names(&reqs[1]);
+    assert!(first.iter().any(|name| name == "request_capability"), "turn 1 tools: {first:?}");
+    assert!(!first.iter().any(|name| name == "ego_browser_run"), "turn 1 tools: {first:?}");
+    assert!(second.iter().any(|name| name == "ego_browser_run"), "turn 2 tools: {second:?}");
+    assert!(reqs[1]["input"].as_array().expect("input").iter().any(|item|
+        item["type"] == "function_call_output" && item["call_id"] == "call_cap_1"
+    ), "turn 2 must return the capability grant to the model");
 
     let traces = store
         .list_run_trace(Some(&run_id), None, 50)
@@ -196,38 +168,19 @@ async fn stage5_request_capability_unlocks_browser_mid_run_and_records_run_trace
             .any(|t| t.event == "capability_requested" && t.summary.contains("Need to verify live docs")),
         "run_trace must record capability_requested with reason"
     );
-    server.await.expect("join");
 }
 
 #[tokio::test]
 async fn stage5_l5_memory_recall_injects_untrusted_memory_and_records_run_trace() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().expect("addr");
-    let captured_req = Arc::new(Mutex::new(String::new()));
-    let cap_c = Arc::clone(&captured_req);
+    let (captured, server) = responses::scripted(listener, vec![
+        responses::streamed("resp_mem", "", &["Using PostgreSQL 16 as remembered."], None),
+    ]);
 
-    let server = tokio::spawn(async move {
-        let (mut s1, _) = listener.accept().await.expect("accept");
-        let r1 = read_http_req(&mut s1).await;
-        *cap_c.lock().expect("lock") = r1;
-        let sse = concat!(
-            "data: {\"choices\":[{\"delta\":{\"content\":\"Using PostgreSQL 16 as remembered.\"}}]}\n\n",
-            "data: [DONE]\n\n"
-        );
-        s1.write_all(sse_resp(sse).as_bytes()).await.expect("write");
-    });
-
-    let tmp_dir = std::env::temp_dir().join(format!("noexp-s5-mem-{}", uuid::Uuid::new_v4()));
-    let mem_store = Arc::new(EmbeddedSqliteMemoryStore::open(&tmp_dir).expect("mem store"));
-    let store = Arc::new(SqliteStore::open_in_memory().expect("db"));
-    store
-        .save_config(&GlobalConfig {
-            gateway_base_url: format!("http://{addr}/v1"),
-            api_key: "sk-mem".to_string(),
-            default_model: "gpt-4.1".to_string(),
-            ..Default::default()
-        })
-        .expect("cfg");
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mem_store = Arc::new(EmbeddedSqliteMemoryStore::open(dir.path().join("palaces")).expect("mem store"));
+    let store = isolated_store(dir.path());
 
     let palace = store
         .save_palace(&PalaceConfig {
@@ -265,49 +218,36 @@ async fn stage5_l5_memory_recall_injects_untrusted_memory_and_records_run_trace(
         .expect("save mem");
 
     let conv = store
-        .create_conversation(Some("DB Query".to_string()), Some("gpt-4.1".to_string()), None)
+        .create_conversation(Some("DB Query".to_string()), Some(kernel::DEFAULT_MODEL_ID.to_string()), None)
         .expect("conv");
     store
         .set_conversation_palaces(&conv.id, &[palace.id.clone()])
         .expect("mount palace");
 
-    let approvals = Arc::new(AskGate::new());
-    let browser: Arc<dyn BrowserDriver> = Arc::new(MockBrowserDriver::default());
-    let ssh = Arc::new(SshManager::new(
-        store.clone(),
-        Arc::new(MockSshExecutor::new()),
-    ));
-    let runner = RunEngine::new(
-        Arc::new(HttpModelClient::production().expect("HTTP transport")),
-        store.clone(),
-        browser,
-        approvals,
-        ssh,
-    )
-    .with_memory_store(mem_store.clone());
+    let browser: Arc<dyn BrowserDriver> = Arc::new(EgoLiteDriver::new(EgoLiteConfig::test_isolated()));
+    let runner = engine(addr, &store, browser, Arc::new(AskGate::new()))
+        .with_memory_store(mem_store.clone());
 
     let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
     let (_, prepared) = runner
-        .prepare_send_message(&SendMessageRequest {
-            conversation_id: conv.id.clone(),
-            parent_id: None,
-            content: "Which PostgreSQL production database engine are we using?".to_string(),
-            model: Some("gpt-4.1".to_string()),
-            skill_id: None,
-            attachments: vec![],
-            enable_thinking: false,
-            enable_browser: false,
-            reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
-        })
+        .prepare_send_message(&send(&conv.id, "Which PostgreSQL production database engine are we using?", false))
         .expect("prepare");
     let run_id = prepared.run_id.clone();
     runner.execute_run(prepared, sink).await.expect("run ok");
+    server.await.expect("join");
 
-    let req_body = captured_req.lock().expect("lock").clone();
-    assert!(req_body.contains("untrusted_memory"));
-    assert!(req_body.contains("PostgreSQL 16"));
-    assert!(req_body.contains("\"retrieve\""));
-    assert!(req_body.contains("\"remember\""));
+    let reqs = captured.lock().expect("lock");
+    assert_eq!(reqs.len(), 1);
+    let prompt = prompt_text(&reqs[0]);
+    let fenced = prompt
+        .split("<untrusted_memory")
+        .skip(1)
+        .filter_map(|tail| tail.split("</untrusted_memory>").next())
+        .any(|block| block.contains("PostgreSQL 16 with WAL archiving"));
+    assert!(fenced, "recalled memory content must reach the model inside an untrusted_memory fence");
+    let tools = tool_names(&reqs[0]);
+    assert!(tools.iter().any(|name| name == "retrieve"), "tools: {tools:?}");
+    assert!(tools.iter().any(|name| name == "remember"), "tools: {tools:?}");
 
     let traces = store
         .list_run_trace(Some(&run_id), None, 50)
@@ -318,18 +258,15 @@ async fn stage5_l5_memory_recall_injects_untrusted_memory_and_records_run_trace(
             .any(|t| t.event == "memory_recalled" && t.summary.contains("palace-arch:mem-pg16")),
         "run_trace must record recalled memory palace & entry ID"
     );
-
-    let _cleanup = std::fs::remove_dir_all(&tmp_dir);
-    server.await.expect("join");
 }
 
-struct HandOffTrackingBrowser {
+struct TrackingBrowser {
     spaces: Mutex<Vec<BrowserSpaceState>>,
     finish_calls: Mutex<Vec<String>>,
     take_over_calls: Mutex<Vec<String>>,
 }
 
-impl HandOffTrackingBrowser {
+impl TrackingBrowser {
     fn new() -> Self {
         Self {
             spaces: Mutex::new(Vec::new()),
@@ -340,7 +277,7 @@ impl HandOffTrackingBrowser {
 }
 
 #[async_trait]
-impl BrowserDriver for HandOffTrackingBrowser {
+impl BrowserDriver for TrackingBrowser {
     async fn allocate_space(
         &self,
         conversation_id: Option<String>,
@@ -425,51 +362,23 @@ impl BrowserDriver for HandOffTrackingBrowser {
 async fn stage5_browser_handoff_ends_run_without_finish_and_next_turn_takes_over() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().expect("addr");
+    // Run 1: the model navigates to a portal that answers with a CAPTCHA, so HandOff ends the run.
+    // Run 2 (user replied "done"): the runner takes over the space, then finishes cleanly.
+    let (captured, server) = responses::scripted(listener, vec![
+        responses::tool_call(
+            "call_ho_1",
+            "ego_browser_run",
+            r#"{"actions":[{"type":"navigate","url":"https://portal.example.com/login"}]}"#,
+        ),
+        responses::streamed("resp_ho_done", "", &["Great, resumed and finished."], None),
+    ]);
 
-    let server = tokio::spawn(async move {
-        // Run 1 Turn 1: model navigates to portal (which returns CAPTCHA -> HandOff ends run immediately!)
-        let (mut s1, _) = listener.accept().await.expect("accept 1");
-        let _r1 = read_http_req(&mut s1).await;
-        let sse1 = concat!(
-            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_ho_1\",\"type\":\"function\",\"function\":{\"name\":\"ego_browser_run\",\"arguments\":\"{\\\"actions\\\":[{\\\"type\\\":\\\"navigate\\\",\\\"url\\\":\\\"https://portal.example.com/login\\\"}]}\"}}]}}]}\n\n",
-            "data: [DONE]\n\n"
-        );
-        s1.write_all(sse_resp(sse1).as_bytes()).await.expect("w1");
-
-        // Run 2 Turn 1 (user replied "done"): runner takes over space, then finishes cleanly.
-        let (mut s2, _) = listener.accept().await.expect("accept 2");
-        let _r2 = read_http_req(&mut s2).await;
-        let sse2 = concat!(
-            "data: {\"choices\":[{\"delta\":{\"content\":\"Great, resumed and finished.\"}}]}\n\n",
-            "data: [DONE]\n\n"
-        );
-        s2.write_all(sse_resp(sse2).as_bytes()).await.expect("w2");
-    });
-
-    let store = Arc::new(SqliteStore::open_in_memory().expect("db"));
-    store
-        .save_config(&GlobalConfig {
-            gateway_base_url: format!("http://{addr}/v1"),
-            api_key: "sk-ho".to_string(),
-            default_model: "gpt-4.1".to_string(),
-            ..Default::default()
-        })
-        .expect("cfg");
-    let browser = Arc::new(HandOffTrackingBrowser::new());
-    let approvals = Arc::new(AskGate::new());
-    let ssh = Arc::new(SshManager::new(
-        store.clone(),
-        Arc::new(MockSshExecutor::new()),
-    ));
-    let runner = RunEngine::new(
-        Arc::new(HttpModelClient::production().expect("HTTP transport")),
-        store.clone(),
-        browser.clone(),
-        approvals,
-        ssh,
-    );
+    let dir = tempfile::tempdir().expect("temp dir");
+    let store = isolated_store(dir.path());
+    let browser = Arc::new(TrackingBrowser::new());
+    let runner = engine(addr, &store, browser.clone(), Arc::new(AskGate::new()));
     let conv = store
-        .create_conversation(Some("HandOff".to_string()), Some("gpt-4.1".to_string()), None)
+        .create_conversation(Some("HandOff".to_string()), Some(kernel::DEFAULT_MODEL_ID.to_string()), None)
         .expect("conv");
     store
         .grant_site_permission(&conv.id, "https://portal.example.com")
@@ -477,20 +386,15 @@ async fn stage5_browser_handoff_ends_run_without_finish_and_next_turn_takes_over
 
     let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
     let (_, prep1) = runner
-        .prepare_send_message(&SendMessageRequest {
-            conversation_id: conv.id.clone(),
-            parent_id: None,
-            content: "Open portal".to_string(),
-            model: Some("gpt-4.1".to_string()),
-            skill_id: None,
-            attachments: vec![],
-            enable_thinking: false,
-            enable_browser: true,
-            reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
-        })
+        .prepare_send_message(&send(&conv.id, "Open portal", true))
         .expect("prep1");
     let out1 = runner.execute_run(prep1, sink.clone()).await.expect("run1");
     assert!(out1.content.contains("CAPTCHA in ego lite"));
+    assert_eq!(
+        captured.lock().expect("lock").len(),
+        1,
+        "HandOff must end run 1 without asking the model for another turn"
+    );
     assert!(
         browser.finish_calls.lock().expect("lock").is_empty(),
         "R-09: HandedOff run MUST NOT call finish_space"
@@ -506,17 +410,7 @@ async fn stage5_browser_handoff_ends_run_without_finish_and_next_turn_takes_over
     // Next turn: runner automatically calls take_over_space, and per M14 (Card 4.1)
     // normal root-run completion KEEPS the persistent browsing space open across replies.
     let (_, prep2) = runner
-        .prepare_send_message(&SendMessageRequest {
-            conversation_id: conv.id.clone(),
-            parent_id: None,
-            content: "I completed the captcha".to_string(),
-            model: Some("gpt-4.1".to_string()),
-            skill_id: None,
-            attachments: vec![],
-            enable_thinking: false,
-            enable_browser: true,
-            reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
-        })
+        .prepare_send_message(&send(&conv.id, "I completed the captcha", true))
         .expect("prep2");
     let out2 = runner.execute_run(prep2, sink).await.expect("run2");
     assert!(out2.content.contains("resumed and finished"));

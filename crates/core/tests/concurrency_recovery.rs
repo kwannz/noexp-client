@@ -1,66 +1,20 @@
-//! Card 1 Item 4: Concurrency cap recovery after rate-limit (429) and per-gateway isolation.
+//! Card 1 Item 4: Concurrency cap recovery after rate-limit (429) on the NOEXP Responses gateway.
+
+#[allow(dead_code)]
+#[path = "../../../tests/support/responses.rs"]
+mod responses;
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncWriteExt;
 use tokio::net::TcpListener;
 
 use core::{AskGate, RunEngine, SshManager};
-use drivers::{MockBrowserDriver, MockSshExecutor};
-use kernel::{EventSink, GlobalConfig, RunEvent, SendMessageRequest};
+use drivers::{EgoLiteConfig, EgoLiteDriver, SystemSshExecutor};
+use kernel::{EventSink, GatewayTransport, GlobalConfig, RunEvent, SendMessageRequest};
 use net::HttpModelClient;
-use store::SqliteStore;
-
-async fn read_http_req(sock: &mut tokio::net::TcpStream) -> String {
-    let mut buf = Vec::new();
-    let mut tmp = [0u8; 4096];
-    loop {
-        let n = sock.read(&mut tmp).await.expect("read req");
-        if n == 0 {
-            break;
-        }
-        buf.extend_from_slice(&tmp[..n]);
-        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-            let head = String::from_utf8_lossy(&buf[..pos]);
-            let content_len = head
-                .lines()
-                .find_map(|l| {
-                    let (k, v) = l.split_once(':')?;
-                    if k.eq_ignore_ascii_case("content-length") {
-                        v.trim().parse::<usize>().ok()
-                    } else {
-                        None
-                    }
-                })
-                .unwrap_or(0);
-            if buf.len() >= pos + 4 + content_len {
-                break;
-            }
-        }
-    }
-    String::from_utf8_lossy(&buf).into_owned()
-}
-
-fn sse_ok_response(text: &str) -> String {
-    let body = format!(
-        "data: {{\"choices\":[{{\"delta\":{{\"content\":\"{text}\"}}}}]}}\n\ndata: [DONE]\n\n"
-    );
-    format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-        body.len(),
-        body
-    )
-}
-
-fn rate_limit_429_response() -> String {
-    let body = r#"{"error":{"message":"rate limit exceeded","type":"rate_limit_error"}}"#;
-    format!(
-        "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 0\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-        body.len(),
-        body
-    )
-}
+use store::{SecretBackendMode, SqliteStore};
 
 async fn run_one_turn(runner: &RunEngine, conv_id: &str, text: &str) {
     let (_, prep) = runner
@@ -68,7 +22,7 @@ async fn run_one_turn(runner: &RunEngine, conv_id: &str, text: &str) {
             conversation_id: conv_id.to_string(),
             parent_id: None,
             content: text.to_string(),
-            model: Some("gpt-4.1".to_string()),
+            model: Some(kernel::DEFAULT_MODEL_ID.to_string()),
             skill_id: None,
             attachments: vec![],
             enable_thinking: false,
@@ -99,42 +53,54 @@ fn concurrency_cap_decrements_on_429_and_recovers_by_one_every_5_consecutive_suc
     // Runs 11..=15: 5 more 200 OK (cap stays at default 3!)
     let server = tokio::spawn(async move {
         for req_idx in 0..17 {
-            let (mut sock, _) = listener.accept().await.expect("accept");
-            let _req = read_http_req(&mut sock).await;
-            let resp = if req_idx < 2 {
-                rate_limit_429_response()
+            let (mut socket, request) = responses::accept(&listener).await;
+            assert_eq!(request.body["model"], kernel::DEFAULT_MODEL_ID);
+            if req_idx < 2 {
+                let body = r#"{"error":{"message":"rate limit exceeded","type":"rate_limit_error"}}"#;
+                let reply = format!(
+                    "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 0\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                socket.write_all(reply.as_bytes()).await.expect("write 429");
             } else {
-                sse_ok_response(&format!("turn-{req_idx}"))
-            };
-            sock.write_all(resp.as_bytes()).await.expect("write resp");
+                let sse = responses::streamed(
+                    &format!("resp_{req_idx}"), "", &[&format!("turn-{req_idx}")], None,
+                );
+                responses::reply(socket, "200 OK", "text/event-stream", &sse).await;
+            }
         }
     });
 
-    let store = Arc::new(SqliteStore::open_in_memory().expect("db"));
+    let dir = tempfile::tempdir().expect("temp dir");
+    let store = Arc::new(
+        SqliteStore::open_with_secret_mode(dir.path().join("app.db"), SecretBackendMode::File)
+            .expect("isolated SQLite"),
+    );
     store
         .save_config(&GlobalConfig {
-            gateway_base_url: format!("http://{addr}/v1"),
-            api_key: "sk-recovery".to_string(),
-            default_model: "gpt-4.1".to_string(),
+            gateway_transport: GatewayTransport::Http,
+            api_key: "local-fixture-only".to_string(),
             max_self_heal_retries: 2,
             ..Default::default()
         })
         .expect("save config");
 
     let runner = RunEngine::new(
-        Arc::new(HttpModelClient::production().expect("HTTP transport")),
+        Arc::new(HttpModelClient::for_loopback(addr).expect("HTTP transport")),
         store.clone(),
-        Arc::new(MockBrowserDriver::default()),
+        Arc::new(EgoLiteDriver::new(EgoLiteConfig::test_isolated())),
         Arc::new(AskGate::new()),
         Arc::new(SshManager::new(
             store.clone(),
-            Arc::new(MockSshExecutor::new()),
+            Arc::new(SystemSshExecutor::default()),
         )),
     )
     .with_retry_base_backoff(Duration::from_millis(2));
 
     let conv = store
-        .create_conversation(Some("Recovery".to_string()), Some("gpt-4.1".to_string()), None)
+        .create_conversation(
+            Some("Recovery".to_string()), Some(kernel::DEFAULT_MODEL_ID.to_string()), None,
+        )
         .expect("conv");
 
     assert_eq!(runner.current_tool_concurrency(), 3);

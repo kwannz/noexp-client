@@ -6,6 +6,10 @@
 //!   with overlapping timestamps, close their pages on exit, and end with `owned_resources == 0`.
 //! - Sub-run inherits parent `tainted_by_untrusted` and offloads oversized tool output to `StoredOutput`.
 
+#[allow(dead_code)]
+#[path = "../../../tests/support/responses.rs"]
+mod responses;
+
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -23,12 +27,11 @@ use core::tools::SshManager;
 use drivers::SystemSshExecutor;
 use kernel::{
     AppError, AppResult, BrowserAction, BrowserDriver, BrowserExecResult, BrowserSpaceState,
-    BrowserSpaceStatus, EventSink, GlobalConfig, RunEvent, ToolCallRequest,
+    BrowserSpaceStatus, EventSink, GatewayTransport, GlobalConfig, RunEvent, ToolCallRequest,
     DEFAULT_STORED_OUTPUT_INLINE_CHARS,
 };
 use net::HttpModelClient;
-use store::SqliteStore;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use store::{SecretBackendMode, SqliteStore};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
@@ -346,14 +349,6 @@ impl BrowserDriver for ParallelPageTrackingBrowser {
     }
 }
 
-fn sse_resp(body: &str) -> String {
-    format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-        body.len(),
-        body
-    )
-}
-
 #[test]
 fn m14_three_parallel_subruns_use_distinct_pages_overlap_close_pages_and_offload() {
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -365,61 +360,51 @@ fn m14_three_parallel_subruns_use_distinct_pages_overlap_close_pages_and_offload
         let addr = listener.local_addr().expect("addr");
 
         let req_counter = Arc::new(AtomicUsize::new(0));
-        let req_counter_srv = Arc::clone(&req_counter);
-        let server = tokio::spawn(async move {
-            for _ in 0..6 {
-                let (mut stream, _) = listener.accept().await.expect("accept");
-                let counter = Arc::clone(&req_counter_srv);
-                tokio::spawn(async move {
-                    let mut buf = vec![0u8; 64 * 1024];
-                    let n = stream.read(&mut buf).await.unwrap_or(0);
-                    let body = String::from_utf8_lossy(&buf[..n]).into_owned();
-                    let resp = if body.contains("\"role\":\"tool\"") {
-                        assert!(
-                            body.contains("ref_tool_") || body.contains("fetch_ref"),
-                            "M14: oversized sub-run tool output must be offloaded to StoredOutput"
-                        );
-                        "data: {\"choices\":[{\"delta\":{\"content\":\"Sub-run finished with offloaded ref.\"}}]}\n\ndata: [DONE]\n\n"
-                            .to_string()
-                    } else {
-                        let idx = counter.fetch_add(1, Ordering::SeqCst) + 1;
-                        let tool_args = serde_json::json!({
-                            "actions": [{ "type": "navigate", "url": format!("https://site{idx}.example.com") }]
-                        })
-                        .to_string();
-                        let chunk = serde_json::json!({
-                            "choices": [{
-                                "delta": {
-                                    "tool_calls": [{
-                                        "index": 0,
-                                        "id": format!("call_sub_{idx}"),
-                                        "type": "function",
-                                        "function": {
-                                            "name": "ego_browser_run",
-                                            "arguments": tool_args
-                                        }
-                                    }]
-                                }
-                            }]
-                        });
-                        format!("data: {chunk}\n\ndata: [DONE]\n\n")
-                    };
-                    let _ = stream.write_all(sse_resp(&resp).as_bytes()).await;
-                });
-            }
+        let offloaded_outputs = Arc::new(AtomicUsize::new(0));
+        let offloaded_srv = Arc::clone(&offloaded_outputs);
+        let server = responses::routed(listener, 6, move |body, _index| {
+            assert_eq!(body["model"], kernel::DEFAULT_MODEL_ID);
+            let tool_outputs: Vec<String> = body["input"]
+                .as_array()
+                .expect("Responses input")
+                .iter()
+                .filter(|item| item["type"] == "function_call_output")
+                .map(|item| item["output"].as_str().expect("tool output text").to_string())
+                .collect();
+            let reply = if let Some(output) = tool_outputs.first() {
+                assert!(
+                    output.contains("ref_tool_") || output.contains("fetch_ref"),
+                    "M14: oversized sub-run tool output must be offloaded to StoredOutput, got: {output}"
+                );
+                offloaded_srv.fetch_add(1, Ordering::SeqCst);
+                responses::completed("resp_sub_done", responses::message("Sub-run finished with offloaded ref."))
+            } else {
+                let idx = req_counter.fetch_add(1, Ordering::SeqCst) + 1;
+                let tool_args = serde_json::json!({
+                    "actions": [{ "type": "navigate", "url": format!("https://site{idx}.example.com") }]
+                })
+                .to_string();
+                responses::tool_call(&format!("call_sub_{idx}"), "ego_browser_run", &tool_args)
+            };
+            async move { reply }
         });
 
-        let store = Arc::new(SqliteStore::open_in_memory().expect("db"));
+        let dir = tempfile::tempdir().expect("temp dir");
+        let store = Arc::new(
+            SqliteStore::open_with_secret_mode(dir.path().join("app.db"), SecretBackendMode::File)
+                .expect("isolated SQLite"),
+        );
         store
             .save_config(&GlobalConfig {
-                gateway_base_url: format!("http://{addr}/v1"),
-                api_key: "sk-par".to_string(),
-                default_model: "gpt-4.1".to_string(),
+                gateway_transport: GatewayTransport::Http,
+                api_key: "local-fixture-only".to_string(),
                 ..Default::default()
             })
             .expect("cfg");
         let conv = store
-            .create_conversation(Some("Parallel Browse".into()), Some("gpt-4.1".into()), None)
+            .create_conversation(
+                Some("Parallel Browse".into()), Some(kernel::DEFAULT_MODEL_ID.into()), None,
+            )
             .expect("conv");
         for idx in 1..=3 {
             store
@@ -434,7 +419,7 @@ fn m14_three_parallel_subruns_use_distinct_pages_overlap_close_pages_and_offload
             Arc::new(SystemSshExecutor::default()),
         ));
         let runner = RunEngine::new(
-            Arc::new(HttpModelClient::production().expect("HTTP transport")),
+            Arc::new(HttpModelClient::for_loopback(addr).expect("HTTP transport")),
             store.clone(),
             browser.clone(),
             approvals,
@@ -450,7 +435,7 @@ fn m14_three_parallel_subruns_use_distinct_pages_overlap_close_pages_and_offload
             role: BuiltInRole::Researcher,
             custom_role: None,
             task_brief: format!("Browse for {id}"),
-            model_id: "gpt-4.1".to_string(),
+            model_id: kernel::DEFAULT_MODEL_ID.to_string(),
             enable_thinking: false,
             enable_browser: true,
             parent_tainted_by_untrusted: true,
@@ -482,8 +467,27 @@ fn m14_three_parallel_subruns_use_distinct_pages_overlap_close_pages_and_offload
             "M14: 3 x 160ms browser sub-runs must run concurrently, elapsed={elapsed:?}"
         );
 
+        let mut used: Vec<String> = browser
+            .used_pages
+            .lock()
+            .expect("lock")
+            .iter()
+            .map(|(_, label)| label.clone())
+            .collect();
+        used.sort();
+        used.dedup();
+        assert_eq!(used.len(), 3, "each sub-run must browse on its own page, used={used:?}");
+        assert_eq!(
+            offloaded_outputs.load(Ordering::SeqCst),
+            3,
+            "every sub-run must return its oversized browser output to the model as a stored reference"
+        );
+
         let closed = browser.closed_pages.lock().expect("lock").clone();
         assert_eq!(closed.len(), 3, "all 3 sub-runs must close their pages");
+        let mut closed_labels: Vec<String> = closed.iter().map(|(_, label)| label.clone()).collect();
+        closed_labels.sort();
+        assert_eq!(closed_labels, used, "each sub-run must close exactly the page it used");
         for id in ["sub-par-1", "sub-par-2", "sub-par-3"] {
             assert_eq!(runner.resources().owned_resources(id), 0);
         }
