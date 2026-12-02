@@ -302,6 +302,12 @@ test("[UX-01] tool panes: unbound empty state, focus after close and cancel, 390
       await click(BAR, "Retry");
       await until(async () => !(await js(`document.querySelector(${JSON.stringify(BAR)})?.textContent.includes("Could not read")`)), "The retried read succeeds");
       assert.match(await js(late), /already 'discarded'/, "A successful read does not drop the late failure");
+      if (!(await js("document.querySelector('main details')?.open ?? true"))) await clickElement(page, "main details > summary");
+      await click("main", "Compare agent results");
+      await until(() => visible('[data-testid="fanout-launcher-modal"]'), "The launcher opens");
+      await key("Escape", "Escape");
+      await until(async () => !(await visible('[data-testid="fanout-launcher-modal"]')), "The launcher closes without starting");
+      assert.match(await js(late), /already 'discarded'/, "Opening and closing the launcher does not dismiss the late failure");
       await select(bound.title);
       await select(second.title);
       assert.equal(await visible(BAR), false, "Once seen and left, the late failure is not reported again");

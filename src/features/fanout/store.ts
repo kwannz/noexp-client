@@ -37,6 +37,7 @@ interface FanoutStoreState {
   selectBranch: (branchId: string) => void;
   mergeSelected: (branchId: string) => Promise<FanoutSessionView | null>;
   discardSession: () => Promise<FanoutSessionView | null>;
+  /** Clears the current failure; a late merge or discard failure stays until the user acts in its task. */
   clearError: () => void;
 }
 
@@ -198,6 +199,6 @@ export const useFanoutStore = create<FanoutStoreState>((set, get) => ({
   },
 
   clearError() {
-    set({ error: null, lateError: null });
+    set({ error: null });
   },
 }));
