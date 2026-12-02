@@ -1,5 +1,4 @@
 import type {
-  CompactionLevel,
   CompactionSegment,
   TokenBudget,
 } from "@/core/bindings";
@@ -69,19 +68,15 @@ export interface CompactionBreakdown {
   totalSavedTokens: number;
   activeSegmentsCount: number;
   restoredSegmentsCount: number;
-  savedByLevel: Record<CompactionLevel, number>;
 }
 
 /**
- * Summarizes automatic compaction savings per level across non-restored
+ * Summarizes automatic compaction savings across non-restored
  * CompactionSegment records (C-05), separate from manually excluded messages.
  */
 export function summarizeCompactionSegments(
   segments: ReadonlyArray<CompactionSegment>,
 ): CompactionBreakdown {
-  const savedByLevel: Record<CompactionLevel, number> = {
-    summary: 0,
-  };
   let totalSavedTokens = 0;
   let activeSegmentsCount = 0;
   let restoredSegmentsCount = 0;
@@ -94,13 +89,11 @@ export function summarizeCompactionSegments(
     activeSegmentsCount += 1;
     const saved = Math.max(0, Number.isFinite(seg.savedTokens) ? seg.savedTokens : 0);
     totalSavedTokens += saved;
-    savedByLevel[seg.level] = (savedByLevel[seg.level] ?? 0) + saved;
   }
 
   return {
     totalSavedTokens,
     activeSegmentsCount,
     restoredSegmentsCount,
-    savedByLevel,
   };
 }

@@ -294,8 +294,6 @@ test("[C-05] context drawer summarizes per-level compaction savings and provides
   assert.equal(summary.activeSegmentsCount, 2);
   assert.equal(summary.restoredSegmentsCount, 1);
   assert.equal(summary.totalSavedTokens, 152000);
-  assert.equal(summary.savedByLevel.summary, 152000);
-  assert.deepEqual(Object.keys(summary.savedByLevel), ["summary"]);
 
   const transportMod = await loadTsModule(
     "src/core/transport/index.ts",

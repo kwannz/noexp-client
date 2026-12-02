@@ -218,11 +218,15 @@ fn compute_effective_budget(
     budget
 }
 
-/// Runs multi-level automatic context compaction (Section 6.5 / T-07 / C-03):
+/// Runs automatic context compaction, which has a single level: the model summary
+/// (Section 6.5 / T-07 / C-03, CTX-DEAD-01):
 /// - Rejects any single message that alone exceeds `context_window` (no silent truncation).
-/// - Above 60% the run is flagged for compaction after the turn; nothing is trimmed (CTX-DEAD-01).
-/// - Level 3 (>80% -> <50%): calls the unified `ModelClient::stream_turn` to produce a
-///   structured summary saved as a restorable `CompactionSegment` (original messages untouched).
+/// - At or below 80% utilization it returns without compacting.
+/// - Above 80% it picks enough of the oldest not-yet-compacted messages to bring the
+///   estimate down to 50% of the window and calls the unified `ModelClient::stream_turn`
+///   to summarize them, saving the summary as a restorable `CompactionSegment` (original
+///   messages untouched). If no such messages remain it returns without compacting, or
+///   an explicit error when the prompt is already at or over the window.
 /// - C-03 / Rule 15: if model summarization fails, NEVER falls back to character truncation:
 ///   emits a warning and continues if uncompacted prompt still fits (<100%), or returns an
 ///   explicit error if prompt overflows (>=100%).
@@ -259,7 +263,7 @@ pub async fn maybe_compact_context(
         return Ok(report);
     }
 
-    // Level 3 (>80% -> target <50%): real model-backed structured summary.
+    // Above 80%: model-backed structured summary, sized to bring usage down to 50%.
     let target_tokens = ((context_window as f64) * (LEVEL3_TARGET_PCT / 100.0)).floor() as u32;
     let tokens_to_free = current_budget
         .total_context_tokens

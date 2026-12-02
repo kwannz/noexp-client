@@ -299,21 +299,6 @@ export function TokenBudgetDrawer({
                 -{formatTokens(compactedSavedTokens)} tok
               </span>
             </div>
-            {(["summary"] as const).map((level) => {
-              const saved = compactionBreakdown.savedByLevel[level];
-              if (saved <= 0) return null;
-              return (
-                <div
-                  key={level}
-                  className="flex items-center justify-between pl-5 text-[11px] text-ink-secondary"
-                >
-                  <span>{t(COMPACTION_LEVEL_KEY[level])}</span>
-                  <span className="font-mono tabular-nums text-ink-primary">
-                    -{formatTokens(saved)} tok
-                  </span>
-                </div>
-              );
-            })}
             <div className="flex items-center justify-between">
               <span className="flex items-center gap-1.5 text-accent-emerald">
                 <Sparkles className="h-3.5 w-3.5" />
