@@ -202,11 +202,13 @@ test("[PLAT-UPDATE-01] every Settings close entry point keeps an unsaved draft u
     for (const [name, dismiss] of [
       ["Ctrl+,", ctrlComma],
       ["Escape", escape],
-      // While the drawer is open the backdrop covers the sidebar, so clicking the Settings entry
-      // again lands on the backdrop. Click where the user sees the entry, whatever receives it.
-      ["click on the Settings entry", async () => {
+      // While the drawer is open its backdrop covers the sidebar, so a click where the user sees the
+      // Settings entry reaches the backdrop, not the entry's own handler (that path is Ctrl+, above).
+      ["click at the Settings entry's position, which hits the backdrop", async () => {
         const point = await js(`(() => { const r = document.querySelector('button[aria-label="Toggle settings"]').getBoundingClientRect();
           return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+        await until(() => js(`document.elementFromPoint(${point.x}, ${point.y})?.dataset.testid === "drawer-backdrop"`),
+          "the open drawer's backdrop must cover the Settings entry");
         for (const type of ["mousePressed", "mouseReleased"]) {
           await page.call("Input.dispatchMouseEvent", { type, button: "left", clickCount: 1, ...point });
         }

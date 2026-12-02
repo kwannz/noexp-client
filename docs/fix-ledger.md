@@ -1115,7 +1115,11 @@ Node 脚本、测试与 bench 仍直接读环境变量，名字与登记表一�
 
 main 上设置抽屉的关闭关口（`SettingsDrawer` 的 `requestClose`，工具注册表 `requestCloseTool` 经 `requestSettingsClose` 转到它）已经存在，但没有测试走真实浏览器把每个关闭入口都按一遍。按 main 当前结构重写原测试：服务端用 `scripts/lib/server-binary.mjs` 的 `serverBinary()`，浏览器与输入用 `tests/helpers/chromium.mjs` 的共用助手；CREAO 布局下设置入口在左侧栏底部，抽屉打开时被遮罩盖住，再点它实际点到遮罩，测试按用户看到的位置点击；另补上原测试没有的抽屉头部「关闭」与底部「取消」两个入口。
 
-测试：`tests/desktop-updates.test.mjs` 的 `[PLAT-UPDATE-01] every Settings close entry point keeps an unsaved draft until it is explicitly discarded`，真实服务端、临时目录 SQLite、生产构建、独立 Chromium 配置，键盘与鼠标都是真实输入事件。先保存一条全局规则，每个子测试重新加载页面（从服务端读回已保存规则），输入未保存草稿后分别经 Ctrl+,、Escape、点设置入口、遮罩、头部关闭、底部取消关闭：必须出现放弃确认且草稿还在；确认出现时再按 Escape 仍停在确认；「继续编辑」回到草稿；再 Escape 后「放弃」才关闭，重新打开显示已保存的规则。6/6 子测试通过；把 `requestClose` 改成不看是否有改动直接关闭后 6/6 全部失败（"must ask before dropping the draft"），恢复后通过。观察到：页面刚加载、设置入口已出现时立即按下的第一个 Ctrl+, 没有打开设置（等约 2 秒再按则正常），测试在设置仍关闭时重按；原因未查，未作为本条修复。真机验收（桌面与浏览器/局域网双形态手动走关闭流程）未做，记为"未测"。
+测试：`tests/desktop-updates.test.mjs` 的 `[PLAT-UPDATE-01] every Settings close entry point keeps an unsaved draft until it is explicitly discarded`，真实服务端、临时目录 SQLite、生产构建、独立 Chromium 配置，键盘与鼠标都是真实输入事件。先保存一条全局规则，每个子测试重新加载页面（从服务端读回已保存规则），输入未保存草稿后分别经 Ctrl+,、Escape、点设置入口、遮罩、头部关闭、底部取消关闭：必须出现放弃确认且草稿还在；确认出现时再按 Escape 仍停在确认；「继续编辑」回到草稿；再 Escape 后「放弃」才关闭，重新打开显示已保存的规则。6/6 子测试通过；把 `requestClose` 改成不看是否有改动直接关闭后 6/6 全部失败（"must ask before dropping the draft"），恢复后通过。原记录"页面刚加载时第一个 Ctrl+, 没有打开设置、测试在设置仍关闭时重按"已更正：重按掩盖的是另一个缺陷（放弃修改后重新打开先显示旧草稿），按 [SETTINGS-REOPEN-01](#settings-reopen-01) 单独编号修复；快捷键本身第一次按下即生效，测试现在只按一次。
+
+跟进（评审 2026-12-03）：子测试原名「click on the Settings entry」，实际点到的是盖住入口的遮罩，与「backdrop」子测试走同一条路径，入口按钮自己的切换/关闭处理从未执行。抽屉打开时用户点不到入口按钮，入口的关闭处理（`toggleDrawerTool` → `requestCloseTool`）与 Ctrl+, 是同一条路径，已由「Ctrl+,」子测试覆盖。子测试改名为「click at the Settings entry's position, which hits the backdrop」，并先断言该位置的 `elementFromPoint` 就是遮罩，说明它测的是"用户在入口位置点一下"这件事。`desktop-updates` 14/14 连跑 5 次通过。
+
+真机验收（2026-12-03，浏览器形态）：见 [SETTINGS-REOPEN-01](#settings-reopen-01) 的真机验收，六个关闭入口都在真实应用里按过。未测：桌面形态（本会话请求控制 debug 应用包被用户拒绝）与局域网形态（`--lan` 会把不需要登录的服务端开放到本地网络，本会话没有开放）。
 
 <a id="settings-reopen-01"></a>
 
