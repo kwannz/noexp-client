@@ -9,6 +9,8 @@ use png::{BitDepth, Decoder, Encoder, Transformations};
 
 use kernel::{AppError, AppResult, ErrorClass};
 
+use super::protocol;
+
 /// Longest edge, in pixels, of any screenshot handed to the model or the UI.
 const MAX_SCREENSHOT_LONG_EDGE: u32 = 1568;
 
@@ -23,11 +25,7 @@ pub(super) struct BoundedScreenshot {
 }
 
 fn malformed(detail: impl std::fmt::Display) -> AppError {
-    AppError::coded(
-        "CMP-068",
-        ErrorClass::Transient,
-        format!("agent-desktop returned a malformed screenshot: {detail}"),
-    )
+    protocol::malformed(format_args!("screenshot {detail}"))
 }
 
 /// Decodes the driver's base64 PNG, rejects anything that is not a PNG, and downsamples it

@@ -1,0 +1,510 @@
+//! M7 desktop control boundary shared by the model tools and the desktop IPC commands.
+//!
+//! - Per-app authorization bound to the actual target window, asked through `AskGate`
+//!   (`RuleLayer::Fixed`, so YOLO still asks for every new window). A grant names the app,
+//!   its process and the window; a closed or replaced window needs a new decision.
+//! - Plan mode keeps only a screenshot of one authorised window.
+//! - A whole-display capture is allowed only when every visible window is authorised.
+//! - Every input action is written to the run trajectory (action, app, coordinates; never
+//!   screenshot bytes), announced to the UI while in flight, and registered for global stop.
+
+use std::collections::hash_map::DefaultHasher;
+use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard};
+
+use chrono::Utc;
+use tokio::sync::watch;
+use uuid::Uuid;
+
+use crate::guard::computer_guard::enforce_computer_target_privacy;
+use crate::guard::mode_policy::{require_mode_capability, ModeCapability};
+use crate::guard::{AskGate, AskOutcome};
+use kernel::{
+    AppError, AppResult, AskKind, AskRequest, ComputerAction, ComputerControlPayload,
+    ComputerDriver, ComputerScreenshotRequest, ComputerScreenshotResult, ComputerWindowInfo,
+    ErrorClass, EventSink, PermissionMode, RiskCategory, RuleLayer, RunEvent, RunPhase,
+    RunPhasePayload, RunTraceEvent, Store,
+};
+
+pub const RULE_COMPUTER_APP_ACCESS: &str = "computer_app_access";
+
+/// One approved window: the app, the process that owns it and the window itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct WindowGrant {
+    app_key: String,
+    pid: u32,
+    window_id: String,
+}
+
+impl WindowGrant {
+    fn of(window: &ComputerWindowInfo) -> Self {
+        Self {
+            app_key: window.app_name.trim().to_lowercase(),
+            pid: window.pid,
+            window_id: window.id.clone(),
+        }
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Session state for desktop control: window grants per conversation, in-flight operations
+/// and the runs that used desktop control (both for the global stop).
+#[derive(Default)]
+pub struct ComputerControl {
+    grants: Mutex<HashMap<String, Vec<WindowGrant>>>,
+    ops: Mutex<HashMap<u64, watch::Sender<bool>>>,
+    runs: Mutex<HashSet<String>>,
+    next_op: AtomicU64,
+}
+
+impl ComputerControl {
+    fn is_granted(&self, conversation_id: &str, window: &ComputerWindowInfo) -> bool {
+        let grant = WindowGrant::of(window);
+        lock(&self.grants)
+            .get(conversation_id)
+            .is_some_and(|grants| grants.contains(&grant))
+    }
+
+    fn app_was_granted(&self, conversation_id: &str, window: &ComputerWindowInfo) -> bool {
+        let key = window.app_name.trim().to_lowercase();
+        lock(&self.grants)
+            .get(conversation_id)
+            .is_some_and(|grants| grants.iter().any(|g| g.app_key == key))
+    }
+
+    fn grant(&self, conversation_id: &str, window: &ComputerWindowInfo) {
+        let grant = WindowGrant::of(window);
+        let mut all = lock(&self.grants);
+        let list = all.entry(conversation_id.to_string()).or_default();
+        // A window replaced under the same app keeps only the newest approval.
+        list.retain(|g| g.app_key != grant.app_key || g.pid == grant.pid);
+        if !list.contains(&grant) {
+            list.push(grant);
+        }
+    }
+
+    /// Global stop: signals every in-flight operation and hands back (and forgets) the runs
+    /// that used desktop control, so the caller can cancel them.
+    pub fn stop_all(&self) -> Vec<String> {
+        for stop in lock(&self.ops).values() {
+            if stop.send(true).is_err() {
+                tracing::debug!(code = "CMP-073", "Desktop operation finished before the global stop reached it");
+            }
+        }
+        lock(&self.runs).drain().collect()
+    }
+
+    fn begin<'a>(&'a self, ctx: &'a ComputerCallContext<'a>, action: &str, app: Option<&str>) -> ComputerOp<'a> {
+        let id = self.next_op.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = watch::channel(false);
+        lock(&self.ops).insert(id, tx);
+        if let Some(run_id) = ctx.run_id {
+            lock(&self.runs).insert(run_id.to_string());
+        }
+        let op = ComputerOp { ctx, id, stop_rx: rx, action: action.to_string(), app: app.map(ToString::to_string) };
+        op.announce(true);
+        op
+    }
+}
+
+/// Everything one desktop call needs: who asks, in which conversation and mode.
+pub struct ComputerCallContext<'a> {
+    pub driver: &'a dyn ComputerDriver,
+    pub approvals: &'a AskGate,
+    pub control: &'a ComputerControl,
+    pub store: Option<&'a dyn Store>,
+    pub run_id: Option<&'a str>,
+    pub conversation_id: &'a str,
+    pub message_id: Option<&'a str>,
+    pub mode: PermissionMode,
+    pub sink: &'a dyn EventSink,
+}
+
+impl ComputerCallContext<'_> {
+    pub(crate) fn emit_phase(&self, phase: RunPhase, detail: String) {
+        if let (Some(run_id), Some(message_id)) = (self.run_id, self.message_id) {
+            self.sink.emit(RunEvent::Phase(RunPhasePayload {
+                run_id: run_id.to_string(),
+                conversation_id: self.conversation_id.to_string(),
+                message_id: message_id.to_string(),
+                phase,
+                detail: Some(detail),
+                seq: None,
+                terminal: phase.is_terminal(),
+            }));
+        }
+    }
+
+    /// Appends one trajectory entry to the run trace. Desktop IPC calls have no run.
+    pub(crate) fn record_trace(&self, event: &str, error_code: Option<&str>, summary: String) {
+        let (Some(store), Some(run_id)) = (self.store, self.run_id) else {
+            return;
+        };
+        if let Err(err) = store.append_run_trace(&RunTraceEvent {
+            run_id: run_id.to_string(),
+            parent_run_id: None,
+            conversation_id: self.conversation_id.to_string(),
+            seq: 0,
+            ts: Utc::now().to_rfc3339(),
+            phase: "executing_tool".to_string(),
+            turn: 0,
+            attempt: 0,
+            step: 0,
+            role: Some("assistant".to_string()),
+            event: event.to_string(),
+            error_code: error_code.map(ToString::to_string),
+            summary,
+        }) {
+            tracing::warn!(code = "TRC-002", error = %err, event, "Failed to record desktop control run_trace");
+        }
+    }
+}
+
+/// An in-flight desktop operation; announced to the UI until dropped.
+pub(crate) struct ComputerOp<'a> {
+    ctx: &'a ComputerCallContext<'a>,
+    id: u64,
+    pub(crate) stop_rx: watch::Receiver<bool>,
+    action: String,
+    app: Option<String>,
+}
+
+impl ComputerOp<'_> {
+    fn announce(&self, active: bool) {
+        self.ctx.sink.emit(RunEvent::ComputerControl(ComputerControlPayload {
+            run_id: self.ctx.run_id.map(ToString::to_string),
+            conversation_id: self.ctx.conversation_id.to_string(),
+            active,
+            action: self.action.clone(),
+            app: self.app.clone(),
+        }));
+    }
+}
+
+impl Drop for ComputerOp<'_> {
+    fn drop(&mut self) {
+        lock(&self.ctx.control.ops).remove(&self.id);
+        self.announce(false);
+    }
+}
+
+pub(crate) fn begin_op<'a>(ctx: &'a ComputerCallContext<'a>, action: &str, app: Option<&str>) -> ComputerOp<'a> {
+    ctx.control.begin(ctx, action, app)
+}
+
+pub(crate) fn unresolved(detail: impl std::fmt::Display) -> AppError {
+    AppError::coded(
+        "CMP-045",
+        ErrorClass::UserFixable,
+        format!("Cannot tell which desktop window this targets: {detail}"),
+    )
+}
+
+fn target_changed(detail: impl std::fmt::Display) -> AppError {
+    AppError::coded(
+        "CMP-046",
+        ErrorClass::UserFixable,
+        format!("The authorised desktop window changed: {detail}. Approve the new window to continue."),
+    )
+}
+
+/// A stopped driver call stays a cancellation instead of reading as an unresolved target.
+pub(crate) fn keep_cancel(err: AppError, otherwise: impl FnOnce(AppError) -> AppError) -> AppError {
+    match err {
+        AppError::Cancelled(_) => err,
+        other => otherwise(other),
+    }
+}
+
+fn clean(value: Option<&str>) -> Option<&str> {
+    value.map(str::trim).filter(|v| !v.is_empty())
+}
+
+fn pick_window(windows: Vec<ComputerWindowInfo>) -> Option<ComputerWindowInfo> {
+    let focused = windows.iter().position(|w| w.is_focused);
+    let visible = windows.iter().position(|w| w.visible);
+    let idx = focused.or(visible).or((!windows.is_empty()).then_some(0))?;
+    windows.into_iter().nth(idx)
+}
+
+async fn live_windows(driver: &dyn ComputerDriver) -> AppResult<Vec<ComputerWindowInfo>> {
+    driver
+        .list_windows(None)
+        .await
+        .map_err(|err| keep_cancel(err, |err| unresolved(format!("listing live windows failed ({err})"))))
+}
+
+async fn app_windows(driver: &dyn ComputerDriver, all: &[ComputerWindowInfo], app: &str) -> AppResult<Vec<ComputerWindowInfo>> {
+    let matching: Vec<_> = all.iter().filter(|w| w.app_name.trim().eq_ignore_ascii_case(app)).cloned().collect();
+    if !matching.is_empty() {
+        return Ok(matching);
+    }
+    // A bundle id (e.g. `com.apple.calculator`) only resolves through the driver's own lookup.
+    match driver.list_windows(Some(app)).await {
+        Ok(scoped) => Ok(scoped),
+        Err(err) if err.to_string().contains("APP_NOT_FOUND") => Ok(Vec::new()),
+        Err(err) => Err(keep_cancel(err, |err| unresolved(format!("looking up '{app}' failed ({err})")))),
+    }
+}
+
+/// Resolves the live window an app / window id names; with neither, the focused window.
+pub(crate) async fn resolve_target_window(
+    driver: &dyn ComputerDriver,
+    app: Option<&str>,
+    window_id: Option<&str>,
+) -> AppResult<ComputerWindowInfo> {
+    let windows = live_windows(driver).await?;
+    if let Some(wid) = clean(window_id) {
+        let found = windows
+            .iter()
+            .find(|w| w.id == wid)
+            .cloned()
+            .ok_or_else(|| unresolved(format!("window '{wid}' is not open")))?;
+        if let Some(app) = clean(app) {
+            if !app_windows(driver, &windows, app).await?.iter().any(|w| w.id == wid) {
+                return Err(target_changed(format!("window '{wid}' does not belong to '{app}'")));
+            }
+        }
+        return Ok(found);
+    }
+    if let Some(app) = clean(app) {
+        return pick_window(app_windows(driver, &windows, app).await?)
+            .ok_or_else(|| unresolved(format!("'{app}' has no open window")));
+    }
+    windows
+        .into_iter()
+        .find(|w| w.is_focused)
+        .ok_or_else(|| unresolved("no window is focused; name the app or window_id"))
+}
+
+/// The window that receives a click at screen point (`x`, `y`). Fails when the receiver
+/// cannot be proven from the live window list.
+async fn window_at_point(driver: &dyn ComputerDriver, x: f64, y: f64) -> AppResult<ComputerWindowInfo> {
+    let candidates: Vec<_> = live_windows(driver)
+        .await?
+        .into_iter()
+        .filter(|w| w.visible)
+        .filter(|w| {
+            w.bounds.as_ref().is_some_and(|b| {
+                x >= b.x && y >= b.y && x < b.x + b.width && y < b.y + b.height
+            })
+        })
+        .collect();
+    if let Some(focused) = candidates.iter().find(|w| w.is_focused) {
+        return Ok(focused.clone());
+    }
+    match candidates.len() {
+        1 => Ok(candidates.into_iter().next().expect("one candidate")),
+        0 => Err(unresolved(format!("no visible window lies under ({x:.0}, {y:.0})"))),
+        _ => Err(unresolved(format!("several windows overlap at ({x:.0}, {y:.0}), so the receiver cannot be proven"))),
+    }
+}
+
+/// The window an input action will be delivered to.
+pub(crate) async fn action_target_window(
+    driver: &dyn ComputerDriver,
+    action: &ComputerAction,
+    app: Option<&str>,
+    window_id: Option<&str>,
+) -> AppResult<ComputerWindowInfo> {
+    match action {
+        ComputerAction::MouseClick { x, y, .. } => {
+            let receiver = window_at_point(driver, *x, *y).await?;
+            if clean(app).is_some() || clean(window_id).is_some() {
+                let named = resolve_target_window(driver, app, window_id).await?;
+                if named.id != receiver.id {
+                    return Err(target_changed(format!(
+                        "the click at ({x:.0}, {y:.0}) would land in '{}', not in the named window",
+                        receiver.app_name
+                    )));
+                }
+            }
+            Ok(receiver)
+        }
+        // Element references belong to one snapshot's window, which only the named target proves.
+        ComputerAction::PressKey { .. } => resolve_target_window(driver, app, window_id).await,
+        _ if clean(app).is_none() && clean(window_id).is_none() => {
+            Err(unresolved("name the app or window_id the element belongs to"))
+        }
+        _ => resolve_target_window(driver, app, window_id).await,
+    }
+}
+
+/// One Fixed-layer desktop access question through the unified `AskGate`.
+/// `Ok(Err(_))` means the wait was cancelled.
+async fn ask_access(
+    ctx: &ComputerCallContext<'_>,
+    summary: String,
+    why_asked: String,
+    snippet: String,
+    preview: String,
+    cancel_rx: &mut watch::Receiver<bool>,
+) -> AppResult<Result<(), Option<String>>> {
+    ctx.emit_phase(RunPhase::AwaitingApproval, summary.clone());
+    let request = AskRequest {
+        request_id: Uuid::new_v4().to_string(),
+        conversation_id: ctx.conversation_id.to_string(),
+        space_id: None,
+        kind: AskKind::EnableCapability,
+        category: RiskCategory::ComputerControl,
+        summary,
+        why_asked,
+        rule_id: Some(RULE_COMPUTER_APP_ACCESS.to_string()),
+        rule_layer: Some(RuleLayer::Fixed),
+        matched_snippet: Some(snippet),
+        merged_items: Vec::new(),
+        target_url: None,
+        actions_preview: vec![preview],
+        created_at: Utc::now().to_rfc3339(),
+    };
+    match ctx.approvals.ask_and_wait(ctx.run_id, request, Some(cancel_rx), ctx.sink).await {
+        AskOutcome::Approved { .. } => Ok(Ok(())),
+        AskOutcome::Denied { error, .. } => Err(error),
+        AskOutcome::Cancelled => Ok(Err(None)),
+    }
+}
+
+/// Asks once per window (per conversation) before any desktop access to it.
+pub(crate) async fn authorize_window(
+    ctx: &ComputerCallContext<'_>,
+    window: &ComputerWindowInfo,
+    purpose: &str,
+    cancel_rx: &mut watch::Receiver<bool>,
+) -> AppResult<Result<(), Option<String>>> {
+    enforce_computer_target_privacy(Some(&window.app_name), Some(&window.title))?;
+    if ctx.control.is_granted(ctx.conversation_id, window) {
+        return Ok(Ok(()));
+    }
+    let why_asked = if ctx.control.app_was_granted(ctx.conversation_id, window) {
+        format!("The {} window approved earlier was closed or replaced. Approval covers one window only.", window.app_name)
+    } else {
+        "Desktop control is approved one application window at a time.".to_string()
+    };
+    let decision = ask_access(
+        ctx,
+        format!("Allow desktop control of {} (window \"{}\")", window.app_name, window.title),
+        why_asked,
+        format!("{} pid={} window={}", window.app_name, window.pid, window.id),
+        purpose.to_string(),
+        cancel_rx,
+    )
+    .await?;
+    if decision.is_ok() {
+        ctx.control.grant(ctx.conversation_id, window);
+    }
+    Ok(decision)
+}
+
+/// Launching has no window to bind yet, so every launch is its own decision.
+pub(crate) async fn authorize_launch(
+    ctx: &ComputerCallContext<'_>,
+    app: &str,
+    cancel_rx: &mut watch::Receiver<bool>,
+) -> AppResult<Result<(), Option<String>>> {
+    enforce_computer_target_privacy(Some(app), None)?;
+    ask_access(
+        ctx,
+        format!("Allow noexp to open {app}"),
+        "Opening an application starts desktop control of it; its window is approved separately.".to_string(),
+        app.to_string(),
+        format!("launch {app}"),
+        cancel_rx,
+    )
+    .await
+}
+
+/// Immediately before delivery: the authorised window must still be the same live window.
+pub(crate) async fn reverify_window(driver: &dyn ComputerDriver, window: &ComputerWindowInfo) -> AppResult<()> {
+    let live = live_windows(driver).await?;
+    match live.iter().find(|w| w.id == window.id) {
+        Some(w) if w.pid == window.pid && w.app_name == window.app_name => {
+            enforce_computer_target_privacy(Some(&w.app_name), Some(&w.title))
+        }
+        Some(w) => Err(target_changed(format!("window '{}' now belongs to '{}'", window.id, w.app_name))),
+        None => Err(target_changed(format!("the {} window was closed", window.app_name))),
+    }
+}
+
+/// A screenshot ready for single-use model input: metadata for the tool output, the image
+/// itself, and a digest used to notice a screen that stopped changing.
+pub(crate) struct AuthorizedScreenshot {
+    pub(crate) shot: ComputerScreenshotResult,
+    pub(crate) digest: u64,
+}
+
+/// Captures exactly one authorised window, or the whole display when every visible window is
+/// authorised. Plan mode allows only the single-window form.
+pub async fn capture_authorized_screenshot(
+    ctx: &ComputerCallContext<'_>,
+    req: &ComputerScreenshotRequest,
+    cancel_rx: Option<&mut watch::Receiver<bool>>,
+) -> AppResult<Result<ComputerScreenshotResult, Option<String>>> {
+    Ok(capture_screenshot(ctx, req, cancel_rx).await?.map(|s| s.shot))
+}
+
+pub(crate) async fn capture_screenshot(
+    ctx: &ComputerCallContext<'_>,
+    req: &ComputerScreenshotRequest,
+    cancel_rx: Option<&mut watch::Receiver<bool>>,
+) -> AppResult<Result<AuthorizedScreenshot, Option<String>>> {
+    let shot = if let Some(screen) = req.screen {
+        require_mode_capability(ctx.mode, ModeCapability::ComputerInput)?;
+        let unapproved: Vec<String> = live_windows(ctx.driver)
+            .await?
+            .into_iter()
+            .filter(|w| w.visible || w.is_focused)
+            .filter(|w| !ctx.control.is_granted(ctx.conversation_id, w))
+            .map(|w| w.app_name)
+            .collect();
+        if !unapproved.is_empty() {
+            return Err(AppError::coded(
+                "CMP-047",
+                ErrorClass::UserFixable,
+                format!(
+                    "A whole-display capture would include windows that are not authorised ({}). Capture one authorised window instead.",
+                    unapproved.join(", ")
+                ),
+            ));
+        }
+        let _op = begin_op(ctx, "screenshot", None);
+        ctx.driver.screenshot(&ComputerScreenshotRequest { screen: Some(screen), ..Default::default() }).await?
+    } else {
+        if clean(req.app.as_deref()).is_none() && clean(req.window_id.as_deref()).is_none() {
+            return Err(unresolved("name the app or window_id to capture"));
+        }
+        let window = resolve_target_window(ctx.driver, req.app.as_deref(), req.window_id.as_deref()).await?;
+        let op = begin_op(ctx, "screenshot", Some(&window.app_name));
+        let mut own_stop = op.stop_rx.clone();
+        let rx = cancel_rx.unwrap_or(&mut own_stop);
+        if let Err(reason) = authorize_window(ctx, &window, "capture a screenshot", rx).await? {
+            return Ok(Err(reason));
+        }
+        reverify_window(ctx.driver, &window).await?;
+        let mut shot = ctx
+            .driver
+            .screenshot(&ComputerScreenshotRequest { window_id: Some(window.id.clone()), ..Default::default() })
+            .await?;
+        shot.app = Some(window.app_name.clone());
+        shot.window_id = Some(window.id.clone());
+        shot
+    };
+    let mut hasher = DefaultHasher::new();
+    shot.base64_png.hash(&mut hasher);
+    ctx.record_trace(
+        "computer_screenshot",
+        None,
+        format!(
+            "app={} window={} width={} height={}",
+            shot.app.as_deref().unwrap_or("display"),
+            shot.window_id.as_deref().unwrap_or("-"),
+            shot.width.unwrap_or(0),
+            shot.height.unwrap_or(0)
+        ),
+    );
+    Ok(Ok(AuthorizedScreenshot { shot, digest: hasher.finish() }))
+}

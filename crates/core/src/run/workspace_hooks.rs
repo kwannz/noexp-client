@@ -35,7 +35,7 @@ use crate::run::memory_recall::{
 };
 use crate::run::runner::{PreparedRun, RunEngine};
 use crate::tools::browser_ssh::ToolExecOutcome;
-use crate::tools::computer_tools::computer_tool_specs;
+use crate::tools::computer_tools::{computer_tool_specs, COMPUTER_SCREENSHOT_TOOL_NAME};
 use crate::tools::delegate::BuiltInRole;
 use crate::tools::plan_tools::{execute_plan_tool, plan_tool_specs};
 use crate::tools::plugin_tool::PluginToolSnapshot;
@@ -273,7 +273,13 @@ pub(crate) async fn build_response_tools(
     specs.extend(workspace_specs_for_conversation(conversation, None));
     specs.extend(plan_tool_specs(conversation.permission_mode, workflow));
     if enable_computer {
-        specs.extend(computer_tool_specs());
+        // Plan keeps only a screenshot of one authorised window (M7).
+        let plan = !mode_allows(conversation.permission_mode, ModeCapability::ComputerInput);
+        specs.extend(
+            computer_tool_specs()
+                .into_iter()
+                .filter(|spec| !plan || spec.name == COMPUTER_SCREENSHOT_TOOL_NAME),
+        );
     }
     let mut tools = response_tools(&specs);
     if has_plugin_host && !plugin_snapshot.is_empty() {

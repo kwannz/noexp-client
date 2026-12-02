@@ -60,3 +60,5 @@ mod tests_compactor;
 mod tests_loop_and_retry;
 #[cfg(test)]
 mod tests_browser_and_memory;
+#[cfg(test)]
+mod tests_computer_tools;

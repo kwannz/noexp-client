@@ -625,7 +625,7 @@ impl AppContext {
                         | RunEvent::SshStatusUpdated(_)
                         | RunEvent::MemoryRemembered(_)
                         | RunEvent::TerminalStreamChunk(_)
-                        | RunEvent::ConversationWorkspaceCreated(_)
+                        | RunEvent::ConversationWorkspaceCreated(_) | RunEvent::ComputerControl(_)
                         | RunEvent::ConversationTitleUpdated(_) => {}
                     },
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,

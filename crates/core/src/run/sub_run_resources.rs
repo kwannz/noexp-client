@@ -448,7 +448,7 @@ impl EventSink for SubRunForwardingSink {
             | RunEvent::Error(_)
             | RunEvent::TerminalStreamChunk(_)
             | RunEvent::UsageUpdate(_)
-            | RunEvent::ConversationWorkspaceCreated(_)
+            | RunEvent::ConversationWorkspaceCreated(_) | RunEvent::ComputerControl(_)
             | RunEvent::ConversationTitleUpdated(_) => {}
         }
     }
@@ -567,6 +567,8 @@ pub(crate) fn apply_sub_run_tool_batch_results(
                 )
             }
             Ok(crate::tools::browser_ssh::ToolExecOutcome::PlanSubmitted(summary)) => summary,
+            // Sub-runs carry no desktop driver, so no screenshot reaches here; keep the text only.
+            Ok(crate::tools::browser_ssh::ToolExecOutcome::Screenshot { output, .. }) => output,
             Ok(crate::tools::browser_ssh::ToolExecOutcome::CapabilityGranted {
                 payload, ..
             }) => payload,

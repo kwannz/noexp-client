@@ -127,7 +127,7 @@ pub enum Command {
     // Computer Use (vercel-labs/agent-desktop + Orca guardrails)
     GetComputerStatus, #[serde(rename_all = "camelCase")] ListComputerWindows { #[serde(default)] #[ts(optional = nullable)] app: Option<String> },
     SnapshotComputer { req: ComputerSnapshotRequest }, CaptureComputerScreenshot { req: ComputerScreenshotRequest },
-    #[serde(rename_all = "camelCase")] ExecuteComputerAction { #[serde(default)] #[ts(optional = nullable)] conversation_id: Option<String>, req: ComputerActionRequest },
+    #[serde(rename_all = "camelCase")] ExecuteComputerAction { #[serde(default)] #[ts(optional = nullable)] conversation_id: Option<String>, req: ComputerActionRequest }, StopComputerControl,
     #[serde(rename_all = "camelCase")]
     BrowseLocalDirectories { #[serde(default)] #[ts(optional = nullable)] path: Option<String> },
     PickNativeFolder,
