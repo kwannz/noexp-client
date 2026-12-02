@@ -3,14 +3,10 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen as tauriListen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   AgentRoleInfo,
-  AskDecision,
   AskRequest,
-  BrowserExecRequest,
   BrowserExecResult,
   BrowserProfileInfo,
   BrowserSpaceState,
-  CapabilityKind,
-  ClientLogEntry,
   Command,
   CompactionSegment,
   Conversation,
@@ -23,23 +19,17 @@ import type {
   GuardRuleException,
   GuardRulesSnapshot,
   MemoryEntry,
-  MemorySource,
   ModelSpec,
   StoredOutput,
   PalaceConfig,
-  PluginManifest,
   PluginRecord,
   PromptEnhanceResult,
-  RetryMessageRequest,
   RunStartedResponse,
   RunTraceEvent,
   Skill,
-  SendMessageRequest,
   SitePermission,
   SshConfigAlias,
-  SshExecRequest,
   SshExecResult,
-  SshHostConfig,
   SshHostSummary,
   TokenBudget,
   UserGuardRule,
@@ -55,6 +45,11 @@ import { createSkillsTransport } from "@/core/transport/skillsCommands";
 import { createTasksTransport } from "@/core/transport/tasksCommands";
 import { createWorkspaceTransport } from "@/core/transport/workspaceCommands";
 import { createComputerTransport } from "@/core/transport/computerCommands";
+import type {
+  CommandArgs as Args,
+  CommandInvoker,
+  CommandParams,
+} from "@/core/transport/types";
 
 export type { HarnessEventName, HarnessEventPayload };
 
@@ -114,10 +109,10 @@ export function getPreviewSandboxUrl(env?: {
 
 const httpClient = createHttpShellClient();
 
-async function callCommand<T>(
+const callCommand: CommandInvoker = async <T>(
   command: Command,
   tauriArgs?: Record<string, unknown>,
-): Promise<T> {
+): Promise<T> => {
   if (isTauriRuntime()) {
     const args =
       tauriArgs ?? ("args" in command ? (command.args as Record<string, unknown>) : undefined);
@@ -126,14 +121,14 @@ async function callCommand<T>(
       : invoke<T>(command.cmd);
   }
   return httpClient.sendCommand<T>(command);
-}
+};
 
 export const ipc = {
   async getConfig(): Promise<GlobalConfig> {
     return callCommand<GlobalConfig>({ cmd: "get_config" });
   },
 
-  async saveConfig(config: GlobalConfig): Promise<GlobalConfig> {
+  async saveConfig(config: Args<"save_config">["config"]): Promise<GlobalConfig> {
     return callCommand<GlobalConfig>({ cmd: "save_config", args: { config } });
   },
 
@@ -146,14 +141,17 @@ export const ipc = {
   },
 
   async testGatewayConnection(
-    overrideConfig?: Partial<GlobalConfig>,
+    overrideConfig?: Partial<Args<"test_gateway_connection">["config"]>,
   ): Promise<GatewayTestResult> {
     const start = Date.now();
     try {
       let models: ModelSpec[];
       if (overrideConfig) {
         const baseCfg = await ipc.getConfig();
-        const draft: GlobalConfig = { ...baseCfg, ...overrideConfig };
+        const draft: Args<"test_gateway_connection">["config"] = {
+          ...baseCfg,
+          ...overrideConfig,
+        };
         models = await callCommand<ModelSpec[]>({
           cmd: "test_gateway_connection",
           args: { config: draft },
@@ -182,18 +180,20 @@ export const ipc = {
     return callCommand<Skill[]>({ cmd: "list_skills" });
   },
 
-  async listConversations(query: string | null = null): Promise<Conversation[]> {
+  async listConversations(
+    query: Args<"list_conversations">["query"] = null,
+  ): Promise<Conversation[]> {
     return callCommand<Conversation[]>({
       cmd: "list_conversations",
       args: { query },
     });
   },
 
-  async createConversation(params: {
-    title?: string | null;
-    model?: string | null;
-    skillId?: string | null;
-  }): Promise<Conversation> {
+  async createConversation(
+    params: Partial<Pick<Args<"create_conversation">, "title" | "skillId">> & {
+      model?: Args<"create_conversation">["activeModel"];
+    },
+  ): Promise<Conversation> {
     const title = params.title ?? null;
     const model = params.model ?? null;
     const skillId = params.skillId ?? null;
@@ -208,8 +208,8 @@ export const ipc = {
   },
 
   async renameConversation(
-    conversationId: string,
-    title: string,
+    conversationId: Args<"rename_conversation">["conversationId"],
+    title: Args<"rename_conversation">["title"],
   ): Promise<Conversation | null> {
     const clean = title.trim();
     if (!clean) return null;
@@ -219,17 +219,16 @@ export const ipc = {
     });
   },
 
-  async deleteConversation(conversationId: string): Promise<boolean> {
+  async deleteConversation(
+    conversationId: Args<"delete_conversation">["conversationId"],
+  ): Promise<boolean> {
     return callCommand<boolean>({
       cmd: "delete_conversation",
       args: { conversationId },
     });
   },
 
-  async updateConversationSkill(params: {
-    conversationId: string;
-    skillId: string | null;
-  }): Promise<Conversation> {
+  async updateConversationSkill(params: Args<"update_conversation_skill">): Promise<Conversation> {
     return callCommand<Conversation>({
       cmd: "update_conversation_skill",
       args: params,
@@ -237,8 +236,8 @@ export const ipc = {
   },
 
   async updateConversationModel(
-    conversationId: string,
-    model: string,
+    conversationId: Args<"update_conversation_model">["conversationId"],
+    model: Args<"update_conversation_model">["model"],
   ): Promise<Conversation | null> {
     const clean = model.trim();
     if (!clean) return null;
@@ -249,7 +248,7 @@ export const ipc = {
   },
 
   async compactConversation(
-    conversationId: string,
+    conversationId: Args<"compact_conversation">["conversationId"],
   ): Promise<ConversationTreeView> {
     return callCommand<ConversationTreeView>({
       cmd: "compact_conversation",
@@ -258,7 +257,7 @@ export const ipc = {
   },
 
   async getConversationTree(
-    conversationId: string,
+    conversationId: Args<"get_conversation_tree">["conversationId"],
   ): Promise<ConversationTreeView> {
     return callCommand<ConversationTreeView>({
       cmd: "get_conversation_tree",
@@ -266,39 +265,30 @@ export const ipc = {
     });
   },
 
-  async switchBranch(params: {
-    conversationId: string;
-    parentId: string;
-    childId: string;
-  }): Promise<ConversationTreeView> {
+  async switchBranch(params: Args<"switch_branch">): Promise<ConversationTreeView> {
     return callCommand<ConversationTreeView>({
       cmd: "switch_branch",
       args: params,
     });
   },
 
-  async forkConversation(params: {
-    conversationId: string;
-    fromMessageId?: string | null;
-  }): Promise<Conversation> {
+  async forkConversation(params: Args<"fork_conversation">): Promise<Conversation> {
     return callCommand<Conversation>({
       cmd: "fork_conversation",
       args: params,
     });
   },
 
-  async setMessageMuted(params: {
-    conversationId: string;
-    messageId: string;
-    muted: boolean;
-  }): Promise<TokenBudget> {
+  async setMessageMuted(params: Args<"set_message_muted">): Promise<TokenBudget> {
     return callCommand<TokenBudget>({
       cmd: "set_message_muted",
       args: params,
     });
   },
 
-  async getTokenBudget(conversationId: string): Promise<TokenBudget> {
+  async getTokenBudget(
+    conversationId: Args<"get_token_budget">["conversationId"],
+  ): Promise<TokenBudget> {
     return callCommand<TokenBudget>({
       cmd: "get_token_budget",
       args: { conversationId },
@@ -306,7 +296,7 @@ export const ipc = {
   },
 
   async listCompactionSegments(
-    conversationId: string,
+    conversationId: Args<"list_compaction_segments">["conversationId"],
   ): Promise<CompactionSegment[]> {
     return callCommand<CompactionSegment[]>({
       cmd: "list_compaction_segments",
@@ -314,10 +304,9 @@ export const ipc = {
     });
   },
 
-  async restoreCompactedSegment(params: {
-    conversationId: string;
-    segmentId: string;
-  }): Promise<ConversationTreeView> {
+  async restoreCompactedSegment(
+    params: Args<"restore_compacted_segment">,
+  ): Promise<ConversationTreeView> {
     return callCommand<ConversationTreeView>({
       cmd: "restore_compacted_segment",
       args: params,
@@ -325,8 +314,8 @@ export const ipc = {
   },
 
   async fetchStoredOutput(
-    refId: string,
-    conversationId?: string | null,
+    refId: Args<"fetch_stored_output">["refId"],
+    conversationId?: Args<"fetch_stored_output">["conversationId"],
   ): Promise<StoredOutput> {
     return callCommand<StoredOutput>({
       cmd: "fetch_stored_output",
@@ -334,11 +323,9 @@ export const ipc = {
     });
   },
 
-  async enhancePrompt(params: {
-    rawPrompt: string;
-    skillId?: string | null;
-    modelId?: string | null;
-  }): Promise<PromptEnhanceResult> {
+  async enhancePrompt(
+    params: CommandParams<"enhance_prompt", "skillId" | "modelId">,
+  ): Promise<PromptEnhanceResult> {
     return callCommand<PromptEnhanceResult>({
       cmd: "enhance_prompt",
       args: {
@@ -349,7 +336,7 @@ export const ipc = {
     });
   },
 
-  async sendMessage(req: SendMessageRequest): Promise<RunStartedResponse> {
+  async sendMessage(req: Args<"send_message">["req"]): Promise<RunStartedResponse> {
     return callCommand<RunStartedResponse>({
       cmd: "send_message",
       args: { req },
@@ -357,7 +344,7 @@ export const ipc = {
   },
 
   async retryMessageWithModel(
-    req: RetryMessageRequest,
+    req: Args<"retry_message_with_model">["req"],
   ): Promise<RunStartedResponse> {
     return callCommand<RunStartedResponse>({
       cmd: "retry_message_with_model",
@@ -365,7 +352,7 @@ export const ipc = {
     });
   },
 
-  async cancelRun(runId: string): Promise<boolean> {
+  async cancelRun(runId: Args<"cancel_run">["runId"]): Promise<boolean> {
     return callCommand<boolean>({
       cmd: "cancel_run",
       args: { runId },
@@ -377,8 +364,8 @@ export const ipc = {
   },
 
   async allocateBrowserSpace(
-    conversationId: string | null = null,
-    profileId: string | null = null,
+    conversationId: Args<"allocate_browser_space">["conversationId"] = null,
+    profileId: Args<"allocate_browser_space">["profileId"] = null,
   ): Promise<BrowserSpaceState> {
     return callCommand<BrowserSpaceState>({
       cmd: "allocate_browser_space",
@@ -386,14 +373,16 @@ export const ipc = {
     });
   },
 
-  async releaseBrowserSpace(spaceId: string): Promise<boolean> {
+  async releaseBrowserSpace(spaceId: Args<"release_browser_space">["spaceId"]): Promise<boolean> {
     return callCommand<boolean>({
       cmd: "release_browser_space",
       args: { spaceId },
     });
   },
 
-  async pickBrowserElement(spaceId: string): Promise<PickedBrowserElement> {
+  async pickBrowserElement(
+    spaceId: Args<"pick_browser_element">["spaceId"],
+  ): Promise<PickedBrowserElement> {
     return callCommand<PickedBrowserElement>({
       cmd: "pick_browser_element",
       args: { spaceId },
@@ -401,7 +390,7 @@ export const ipc = {
   },
 
   async executeBrowserScript(
-    req: BrowserExecRequest,
+    req: Args<"execute_browser_script">["req"],
   ): Promise<BrowserExecResult> {
     return callCommand<BrowserExecResult>({
       cmd: "execute_browser_script",
@@ -409,12 +398,7 @@ export const ipc = {
     });
   },
 
-  async resolveAsk(params: {
-    requestId: string;
-    approved: boolean;
-    note?: string | null;
-    decision?: AskDecision | null;
-  }): Promise<boolean> {
+  async resolveAsk(params: CommandParams<"resolve_ask", "note" | "decision">): Promise<boolean> {
     return callCommand<boolean>({
       cmd: "resolve_ask",
       args: {
@@ -438,41 +422,36 @@ export const ipc = {
     return callCommand<SshHostSummary[]>({ cmd: "list_ssh_profiles" });
   },
 
-  async saveSshProfile(profile: SshHostConfig): Promise<SshHostSummary> {
+  async saveSshProfile(profile: Args<"save_ssh_profile">["profile"]): Promise<SshHostSummary> {
     return callCommand<SshHostSummary>({
       cmd: "save_ssh_profile",
       args: { profile },
     });
   },
 
-  async deleteSshProfile(profileId: string): Promise<boolean> {
+  async deleteSshProfile(profileId: Args<"delete_ssh_profile">["profileId"]): Promise<boolean> {
     return callCommand<boolean>({
       cmd: "delete_ssh_profile",
       args: { profileId },
     });
   },
 
-  async connectSshProfile(params: {
-    profileId: string;
-    readOnlyMode: boolean;
-  }): Promise<SshHostSummary> {
+  async connectSshProfile(params: Args<"connect_ssh_profile">): Promise<SshHostSummary> {
     return callCommand<SshHostSummary>({
       cmd: "connect_ssh_profile",
       args: params,
     });
   },
 
-  async disconnectSshProfile(profileId: string): Promise<SshHostSummary> {
+  async disconnectSshProfile(
+    profileId: Args<"disconnect_ssh_profile">["profileId"],
+  ): Promise<SshHostSummary> {
     return callCommand<SshHostSummary>({
       cmd: "disconnect_ssh_profile",
       args: { profileId },
     });
   },
-  async addSshPortForward(params: {
-    profileId: string;
-    localPort: number;
-    remotePort: number;
-  }): Promise<SshHostSummary> {
+  async addSshPortForward(params: Args<"add_ssh_port_forward">): Promise<SshHostSummary> {
     return callCommand<SshHostSummary>({
       cmd: "add_ssh_port_forward",
       args: {
@@ -482,11 +461,7 @@ export const ipc = {
       },
     });
   },
-  async cancelSshPortForward(params: {
-    profileId: string;
-    localPort: number;
-    remotePort: number;
-  }): Promise<SshHostSummary> {
+  async cancelSshPortForward(params: Args<"cancel_ssh_port_forward">): Promise<SshHostSummary> {
     return callCommand<SshHostSummary>({
       cmd: "cancel_ssh_port_forward",
       args: {
@@ -497,18 +472,14 @@ export const ipc = {
     });
   },
 
-  async executeSshCommand(req: SshExecRequest): Promise<SshExecResult> {
+  async executeSshCommand(req: Args<"execute_ssh_command">["req"]): Promise<SshExecResult> {
     return callCommand<SshExecResult>({
       cmd: "execute_ssh_command",
       args: { req },
     });
   },
 
-  async getRunTrace(params?: {
-    runId?: string | null;
-    conversationId?: string | null;
-    limit?: number | null;
-  }): Promise<RunTraceEvent[]> {
+  async getRunTrace(params?: Partial<Args<"get_run_trace">>): Promise<RunTraceEvent[]> {
     return callCommand<RunTraceEvent[]>({
       cmd: "get_run_trace",
       args: {
@@ -519,7 +490,7 @@ export const ipc = {
     });
   },
 
-  async reportClientLog(entry: ClientLogEntry): Promise<boolean> {
+  async reportClientLog(entry: Args<"report_client_log">["entry"]): Promise<boolean> {
     return callCommand<boolean>({
       cmd: "report_client_log",
       args: { entry },
@@ -530,18 +501,15 @@ export const ipc = {
     return callCommand<PalaceConfig[]>({ cmd: "list_palaces" });
   },
 
-  async savePalace(palace: PalaceConfig): Promise<PalaceConfig> {
+  async savePalace(palace: Args<"save_palace">["palace"]): Promise<PalaceConfig> {
     return callCommand<PalaceConfig>({ cmd: "save_palace", args: { palace } });
   },
 
-  async deletePalace(palaceId: string): Promise<boolean> {
+  async deletePalace(palaceId: Args<"delete_palace">["palaceId"]): Promise<boolean> {
     return callCommand<boolean>({ cmd: "delete_palace", args: { palaceId } });
   },
 
-  async mountPalaces(params: {
-    conversationId: string;
-    palaceIds: string[];
-  }): Promise<ConversationPalaceMount[]> {
+  async mountPalaces(params: Args<"mount_palaces">): Promise<ConversationPalaceMount[]> {
     return callCommand<ConversationPalaceMount[]>({
       cmd: "mount_palaces",
       args: params,
@@ -549,7 +517,7 @@ export const ipc = {
   },
 
   async listMountedPalaces(
-    conversationId: string,
+    conversationId: Args<"list_mounted_palaces">["conversationId"],
   ): Promise<ConversationPalaceMount[]> {
     return callCommand<ConversationPalaceMount[]>({
       cmd: "list_mounted_palaces",
@@ -557,12 +525,9 @@ export const ipc = {
     });
   },
 
-  async listMemories(params: {
-    palaceId: string;
-    room?: string | null;
-    query?: string | null;
-    limit?: number | null;
-  }): Promise<MemoryEntry[]> {
+  async listMemories(
+    params: CommandParams<"list_memories", "room" | "query" | "limit">,
+  ): Promise<MemoryEntry[]> {
     return callCommand<MemoryEntry[]>({
       cmd: "list_memories",
       args: {
@@ -574,14 +539,10 @@ export const ipc = {
     });
   },
 
-  async rememberEntry(params: {
-    palaceId: string;
-    room: string;
-    content: string;
-    conversationId?: string | null;
-    messageId?: string | null;
-    source?: MemorySource;
-  }): Promise<MemoryEntry> {
+  async rememberEntry(params: CommandParams<
+    "remember_entry",
+    "conversationId" | "messageId" | "source"
+  >): Promise<MemoryEntry> {
     return callCommand<MemoryEntry>({
       cmd: "remember_entry",
       args: {
@@ -595,28 +556,22 @@ export const ipc = {
     });
   },
 
-  async deleteMemory(params: {
-    palaceId: string;
-    entryId: string;
-  }): Promise<boolean> {
+  async deleteMemory(params: Args<"delete_memory">): Promise<boolean> {
     return callCommand<boolean>({ cmd: "delete_memory", args: params });
   },
 
-  async exportPalace(palaceId: string): Promise<MemoryEntry[]> {
+  async exportPalace(palaceId: Args<"export_palace">["palaceId"]): Promise<MemoryEntry[]> {
     return callCommand<MemoryEntry[]>({
       cmd: "export_palace",
       args: { palaceId },
     });
   },
 
-  async importPalace(params: {
-    palaceId: string;
-    entries: MemoryEntry[];
-  }): Promise<number> {
+  async importPalace(params: Args<"import_palace">): Promise<number> {
     return callCommand<number>({ cmd: "import_palace", args: params });
   },
 
-  async rebuildPalaceIndex(palaceId: string): Promise<number> {
+  async rebuildPalaceIndex(palaceId: Args<"rebuild_palace_index">["palaceId"]): Promise<number> {
     return callCommand<number>({
       cmd: "rebuild_palace_index",
       args: { palaceId },
@@ -627,24 +582,23 @@ export const ipc = {
     return callCommand<BrowserProfileInfo[]>({ cmd: "list_browser_profiles" });
   },
 
-  async cancelBrowserExec(spaceId: string): Promise<boolean> {
+  async cancelBrowserExec(spaceId: Args<"cancel_browser_exec">["spaceId"]): Promise<boolean> {
     return callCommand<boolean>({
       cmd: "cancel_browser_exec",
       args: { spaceId },
     });
   },
 
-  async listSitePermissions(conversationId: string): Promise<SitePermission[]> {
+  async listSitePermissions(
+    conversationId: Args<"list_site_permissions">["conversationId"],
+  ): Promise<SitePermission[]> {
     return callCommand<SitePermission[]>({
       cmd: "list_site_permissions",
       args: { conversationId },
     });
   },
 
-  async revokeSitePermission(params: {
-    conversationId: string;
-    origin: string;
-  }): Promise<boolean> {
+  async revokeSitePermission(params: Args<"revoke_site_permission">): Promise<boolean> {
     return callCommand<boolean>({
       cmd: "revoke_site_permission",
       args: params,
@@ -652,7 +606,7 @@ export const ipc = {
   },
 
   async listConversationCapabilities(
-    conversationId: string,
+    conversationId: Args<"list_conversation_capabilities">["conversationId"],
   ): Promise<ConversationCapability[]> {
     return callCommand<ConversationCapability[]>({
       cmd: "list_conversation_capabilities",
@@ -660,10 +614,9 @@ export const ipc = {
     });
   },
 
-  async revokeConversationCapability(params: {
-    conversationId: string;
-    capability: CapabilityKind;
-  }): Promise<boolean> {
+  async revokeConversationCapability(
+    params: Args<"revoke_conversation_capability">,
+  ): Promise<boolean> {
     return callCommand<boolean>({
       cmd: "revoke_conversation_capability",
       args: params,
@@ -675,46 +628,50 @@ export const ipc = {
     return callCommand<PluginRecord[]>({ cmd: "list_plugins" });
   },
 
-  async registerPluginManifest(manifest: PluginManifest): Promise<PluginRecord> {
+  async registerPluginManifest(
+    manifest: Args<"register_plugin_manifest">["manifest"],
+  ): Promise<PluginRecord> {
     return callCommand<PluginRecord>({
       cmd: "register_plugin_manifest",
       args: { manifest },
     });
   },
 
-  async approvePluginStart(pluginId: string): Promise<PluginRecord> {
+  async approvePluginStart(
+    pluginId: Args<"approve_plugin_start">["pluginId"],
+  ): Promise<PluginRecord> {
     return callCommand<PluginRecord>({
       cmd: "approve_plugin_start",
       args: { pluginId },
     });
   },
 
-  async enablePluginTools(pluginId: string): Promise<PluginRecord> {
+  async enablePluginTools(
+    pluginId: Args<"enable_plugin_tools">["pluginId"],
+  ): Promise<PluginRecord> {
     return callCommand<PluginRecord>({
       cmd: "enable_plugin_tools",
       args: { pluginId },
     });
   },
 
-  async disablePlugin(pluginId: string): Promise<PluginRecord> {
+  async disablePlugin(pluginId: Args<"disable_plugin">["pluginId"]): Promise<PluginRecord> {
     return callCommand<PluginRecord>({
       cmd: "disable_plugin",
       args: { pluginId },
     });
   },
 
-  async deletePlugin(pluginId: string): Promise<boolean> {
+  async deletePlugin(pluginId: Args<"delete_plugin">["pluginId"]): Promise<boolean> {
     return callCommand<boolean>({
       cmd: "delete_plugin",
       args: { pluginId },
     });
   },
 
-  async setPluginToolAutoApprove(params: {
-    pluginId: string;
-    toolName: string;
-    autoApprove: boolean;
-  }): Promise<PluginRecord> {
+  async setPluginToolAutoApprove(
+    params: Args<"set_plugin_tool_auto_approve">,
+  ): Promise<PluginRecord> {
     return callCommand<PluginRecord>({
       cmd: "set_plugin_tool_auto_approve",
       args: params,
@@ -725,14 +682,14 @@ export const ipc = {
     return callCommand<GuardRulesSnapshot>({ cmd: "list_guard_rules" });
   },
 
-  async saveUserGuardRule(rule: UserGuardRule): Promise<UserGuardRule> {
+  async saveUserGuardRule(rule: Args<"save_user_guard_rule">["rule"]): Promise<UserGuardRule> {
     return callCommand<UserGuardRule>({
       cmd: "save_user_guard_rule",
       args: { rule },
     });
   },
 
-  async deleteUserGuardRule(ruleId: string): Promise<boolean> {
+  async deleteUserGuardRule(ruleId: Args<"delete_user_guard_rule">["ruleId"]): Promise<boolean> {
     return callCommand<boolean>({
       cmd: "delete_user_guard_rule",
       args: { ruleId },
@@ -740,7 +697,7 @@ export const ipc = {
   },
 
   async saveRuleException(
-    exception: GuardRuleException,
+    exception: Args<"save_rule_exception">["exception"],
   ): Promise<GuardRuleException> {
     return callCommand<GuardRuleException>({
       cmd: "save_rule_exception",
@@ -748,7 +705,9 @@ export const ipc = {
     });
   },
 
-  async deleteRuleException(exceptionId: string): Promise<boolean> {
+  async deleteRuleException(
+    exceptionId: Args<"delete_rule_exception">["exceptionId"],
+  ): Promise<boolean> {
     return callCommand<boolean>({
       cmd: "delete_rule_exception",
       args: { exceptionId },
@@ -763,14 +722,14 @@ export const ipc = {
     return callCommand<AgentRoleInfo[]>({ cmd: "list_agent_roles" });
   },
 
-  async saveCustomRole(role: CustomRoleConfig): Promise<CustomRoleConfig> {
+  async saveCustomRole(role: Args<"save_custom_role">["role"]): Promise<CustomRoleConfig> {
     return callCommand<CustomRoleConfig>({
       cmd: "save_custom_role",
       args: { role },
     });
   },
 
-  async deleteCustomRole(roleId: string): Promise<boolean> {
+  async deleteCustomRole(roleId: Args<"delete_custom_role">["roleId"]): Promise<boolean> {
     return callCommand<boolean>({
       cmd: "delete_custom_role",
       args: { roleId },

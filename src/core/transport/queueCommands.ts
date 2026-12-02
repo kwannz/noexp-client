@@ -1,9 +1,12 @@
 import type {
-  Attachment,
   MessageQueueSnapshot,
   QueuedMessage,
 } from "@/core/bindings";
-import type { CommandInvoker } from "@/core/transport/types";
+import type {
+  CommandArgs as Args,
+  CommandInvoker,
+  CommandParams,
+} from "@/core/transport/types";
 
 export interface InjectRunMessageResult {
   mode: "queued_into_active_run" | "started_new_run";
@@ -14,7 +17,7 @@ export interface InjectRunMessageResult {
 export function createQueueTransport(callCommand: CommandInvoker) {
   return {
     async listQueuedMessages(
-      conversationId: string,
+      conversationId: Args<"list_queued_messages">["conversationId"],
     ): Promise<MessageQueueSnapshot> {
       return callCommand<MessageQueueSnapshot>(
         { cmd: "list_queued_messages", args: { conversationId } },
@@ -22,11 +25,9 @@ export function createQueueTransport(callCommand: CommandInvoker) {
       );
     },
 
-    async enqueueMessage(params: {
-      conversationId: string;
-      content: string;
-      attachments?: Attachment[];
-    }): Promise<QueuedMessage> {
+    async enqueueMessage(
+      params: CommandParams<"enqueue_message", "attachments">,
+    ): Promise<QueuedMessage> {
       const attachments = params.attachments ?? [];
       return callCommand<QueuedMessage>(
         {
@@ -45,10 +46,7 @@ export function createQueueTransport(callCommand: CommandInvoker) {
       );
     },
 
-    async updateQueuedMessage(params: {
-      messageId: string;
-      content: string;
-    }): Promise<QueuedMessage> {
+    async updateQueuedMessage(params: Args<"update_queued_message">): Promise<QueuedMessage> {
       return callCommand<QueuedMessage>(
         {
           cmd: "update_queued_message",
@@ -58,7 +56,9 @@ export function createQueueTransport(callCommand: CommandInvoker) {
       );
     },
 
-    async deleteQueuedMessage(messageId: string): Promise<boolean> {
+    async deleteQueuedMessage(
+      messageId: Args<"delete_queued_message">["messageId"],
+    ): Promise<boolean> {
       return callCommand<boolean>(
         { cmd: "delete_queued_message", args: { messageId } },
         { message_id: messageId },
@@ -66,7 +66,7 @@ export function createQueueTransport(callCommand: CommandInvoker) {
     },
 
     async resumeMessageQueue(
-      conversationId: string,
+      conversationId: Args<"resume_message_queue">["conversationId"],
     ): Promise<MessageQueueSnapshot> {
       return callCommand<MessageQueueSnapshot>(
         { cmd: "resume_message_queue", args: { conversationId } },
@@ -74,12 +74,7 @@ export function createQueueTransport(callCommand: CommandInvoker) {
       );
     },
 
-    async injectRunMessage(params: {
-      conversationId: string;
-      runId?: string | null;
-      content: string;
-      queuedMessageId?: string | null;
-    }): Promise<InjectRunMessageResult> {
+    async injectRunMessage(params: Args<"inject_run_message">): Promise<InjectRunMessageResult> {
       return callCommand<InjectRunMessageResult>(
         {
           cmd: "inject_run_message",

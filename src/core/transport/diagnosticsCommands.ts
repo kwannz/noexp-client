@@ -1,25 +1,20 @@
 import type {
   CodeMetricsSnapshot,
   FeedbackReport,
-  FeedbackStatus,
   MonitorDashboardSnapshot,
   VersionMilestone,
 } from "@/core/bindings";
-import type { CommandInvoker } from "@/core/transport/types";
+import type {
+  CommandArgs as Args,
+  CommandInvoker,
+  CommandParams,
+} from "@/core/transport/types";
 
 export function createDiagnosticsTransport(callCommand: CommandInvoker) {
   return {
-    async submitFeedback(params: {
-      title: string;
-      description: string;
-      errorCode?: string | null;
-      sourceFile?: string | null;
-      sourceLine?: number | null;
-      modulePath?: string | null;
-      runId?: string | null;
-      conversationId?: string | null;
-      tags?: string[];
-    }): Promise<FeedbackReport> {
+    async submitFeedback(
+      params: CommandParams<"submit_feedback", "tags">,
+    ): Promise<FeedbackReport> {
       const args = {
         title: params.title,
         description: params.description,
@@ -34,11 +29,7 @@ export function createDiagnosticsTransport(callCommand: CommandInvoker) {
       return callCommand<FeedbackReport>({ cmd: "submit_feedback", args });
     },
 
-    async listFeedback(params?: {
-      status?: FeedbackStatus | null;
-      tag?: string | null;
-      limit?: number | null;
-    }): Promise<FeedbackReport[]> {
+    async listFeedback(params?: Args<"list_feedback">): Promise<FeedbackReport[]> {
       return callCommand<FeedbackReport[]>({
         cmd: "list_feedback",
         args: {
@@ -50,8 +41,8 @@ export function createDiagnosticsTransport(callCommand: CommandInvoker) {
     },
 
     async updateFeedbackStatus(
-      feedbackId: string,
-      status: FeedbackStatus,
+      feedbackId: Args<"update_feedback_status">["feedbackId"],
+      status: Args<"update_feedback_status">["status"],
     ): Promise<FeedbackReport> {
       return callCommand<FeedbackReport>({
         cmd: "update_feedback_status",
@@ -60,7 +51,7 @@ export function createDiagnosticsTransport(callCommand: CommandInvoker) {
     },
 
     async getMonitorDashboard(
-      windowHours?: number | null,
+      windowHours?: Args<"get_monitor_dashboard">["windowHours"],
     ): Promise<MonitorDashboardSnapshot> {
       return callCommand<MonitorDashboardSnapshot>({
         cmd: "get_monitor_dashboard",

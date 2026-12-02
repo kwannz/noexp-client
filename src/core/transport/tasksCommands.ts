@@ -3,9 +3,11 @@ import type {
   ScheduleRunRecord,
   TodoItem,
   WorkTaskItem,
-  WorkTaskStatus,
 } from "@/core/bindings";
-import type { CommandInvoker } from "@/core/transport/types";
+import type {
+  CommandArgs as Args,
+  CommandInvoker,
+} from "@/core/transport/types";
 
 export function createTasksTransport(callCommand: CommandInvoker) {
   return {
@@ -13,14 +15,14 @@ export function createTasksTransport(callCommand: CommandInvoker) {
       return callCommand<ScheduleJob[]>({ cmd: "list_schedule_jobs" });
     },
 
-    async saveScheduleJob(job: ScheduleJob): Promise<ScheduleJob> {
+    async saveScheduleJob(job: Args<"save_schedule_job">["job"]): Promise<ScheduleJob> {
       return callCommand<ScheduleJob>({
         cmd: "save_schedule_job",
         args: { job },
       });
     },
 
-    async deleteScheduleJob(jobId: string): Promise<boolean> {
+    async deleteScheduleJob(jobId: Args<"delete_schedule_job">["jobId"]): Promise<boolean> {
       return callCommand<boolean>({
         cmd: "delete_schedule_job",
         args: { jobId },
@@ -28,8 +30,8 @@ export function createTasksTransport(callCommand: CommandInvoker) {
     },
 
     async toggleScheduleJob(
-      jobId: string,
-      enabled: boolean,
+      jobId: Args<"toggle_schedule_job">["jobId"],
+      enabled: Args<"toggle_schedule_job">["enabled"],
     ): Promise<ScheduleJob> {
       return callCommand<ScheduleJob>({
         cmd: "toggle_schedule_job",
@@ -37,17 +39,16 @@ export function createTasksTransport(callCommand: CommandInvoker) {
       });
     },
 
-    async runScheduleJobNow(jobId: string): Promise<ScheduleRunRecord> {
+    async runScheduleJobNow(
+      jobId: Args<"run_schedule_job_now">["jobId"],
+    ): Promise<ScheduleRunRecord> {
       return callCommand<ScheduleRunRecord>({
         cmd: "run_schedule_job_now",
         args: { jobId },
       });
     },
 
-    async listScheduleRuns(params?: {
-      jobId?: string | null;
-      limit?: number | null;
-    }): Promise<ScheduleRunRecord[]> {
+    async listScheduleRuns(params?: Args<"list_schedule_runs">): Promise<ScheduleRunRecord[]> {
       return callCommand<ScheduleRunRecord[]>({
         cmd: "list_schedule_runs",
         args: {
@@ -57,10 +58,7 @@ export function createTasksTransport(callCommand: CommandInvoker) {
       });
     },
 
-    async listTodos(params?: {
-      includeDone?: boolean | null;
-      tag?: string | null;
-    }): Promise<TodoItem[]> {
+    async listTodos(params?: Args<"list_todos">): Promise<TodoItem[]> {
       return callCommand<TodoItem[]>({
         cmd: "list_todos",
         args: {
@@ -70,25 +68,21 @@ export function createTasksTransport(callCommand: CommandInvoker) {
       });
     },
 
-    async saveTodo(todo: TodoItem): Promise<TodoItem> {
+    async saveTodo(todo: Args<"save_todo">["todo"]): Promise<TodoItem> {
       return callCommand<TodoItem>({
         cmd: "save_todo",
         args: { todo },
       });
     },
 
-    async deleteTodo(todoId: string): Promise<boolean> {
+    async deleteTodo(todoId: Args<"delete_todo">["todoId"]): Promise<boolean> {
       return callCommand<boolean>({
         cmd: "delete_todo",
         args: { todoId },
       });
     },
 
-    async listWorkTasks(params?: {
-      status?: WorkTaskStatus | null;
-      assignedRole?: string | null;
-      tag?: string | null;
-    }): Promise<WorkTaskItem[]> {
+    async listWorkTasks(params?: Args<"list_work_tasks">): Promise<WorkTaskItem[]> {
       return callCommand<WorkTaskItem[]>({
         cmd: "list_work_tasks",
         args: {
@@ -99,14 +93,14 @@ export function createTasksTransport(callCommand: CommandInvoker) {
       });
     },
 
-    async saveWorkTask(task: WorkTaskItem): Promise<WorkTaskItem> {
+    async saveWorkTask(task: Args<"save_work_task">["task"]): Promise<WorkTaskItem> {
       return callCommand<WorkTaskItem>({
         cmd: "save_work_task",
         args: { task },
       });
     },
 
-    async deleteWorkTask(taskId: string): Promise<boolean> {
+    async deleteWorkTask(taskId: Args<"delete_work_task">["taskId"]): Promise<boolean> {
       return callCommand<boolean>({
         cmd: "delete_work_task",
         args: { taskId },
