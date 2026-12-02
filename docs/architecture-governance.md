@@ -130,6 +130,12 @@ SIDE-01 的旧分叉入口复制祖先链和整份滚动摘要后跳转主聊天
 | GOV-014 | core 内多份按字符截断并各自拼接标记的函数 | `context::stored_output::clip_chars` 唯一实现，各调用方保留原标记文本；插件描述与参数预览的省略号截断复审后补迁。drivers 的 `ego/script.rs` 因不能依赖 core 保留 | 已实现 |
 | GOV-015 | store 中 JSON 列解码三个辅助函数加三处内联，错误码与日志各异 | 一个宽松（记 STO-021 并带完整列名后用默认值）与一个严格辅助函数；真实 SQLite 坏 JSON 行回归 | 已实现，复审通过；日志码由 STO-022/025/026/030 统一为 STO-021 |
 | GOV-016 | 七处抽屉手写相同成功/错误横幅；31 处 `duration-[Nms]` 字面量绕过 `--dur-*` 令牌 | `InlineNotice` 原语；Tailwind `transitionDuration` 绑定 CSS 变量，140/150ms 归入 fast（120ms）、200/220ms 归入 base（180ms）。减弱动效覆盖不变 | 已实现，复审通过；动效时长实际变化需真机目测 |
+| GOV-017 | “Plan 模式只读”在约 12 处以 `== PermissionMode::Plan` 各自判断，PRM-010/PRM-012 各有两套文案 | `mode_policy::ModeCapability{FileWrite,GitCommit}` + `mode_allows`/`require_mode_capability` 单点回答，app 与 core 共用；同一规则一个文案。计划工作流、提示词、升级流程等语义不同处保留 | 已实现；真实 AppContext + 同一 SQLite 的 app/core 路径同码同文案测试先红后绿 |
+| GOV-018 | 重试与退避三处各写；Retry-After 从错误文本反解析；调度器按 NET-001/429/503 字符串判断重试（NET-503 从不产生） | `core::tools::backoff::exponential_backoff` 唯一退避；Retry-After 作为 `StreamAttemptError.retry_after` 类型化传递；调度器按 ErrorClass 判断，删除 NET-503；SSH 1s..30s、B8/B9、NET-014 不变 | 已实现；行为变化：调度器对所有 Transient 终态做一次整轮重试；网关流内错误文本不再被解析出 Retry-After（流内错误无此字段）；base>max 的退避上限按 max 截断 |
+| GOV-019 | 技能列表在 App、技能、任务、计划四处各缓存一份，保存后其他处过期 | `src/core/skillsCatalog.ts` 唯一拥有者；编辑原位替换以保持后端 sort_order 顺序 | 已实现；真实 HTTP/SQLite 前端测试覆盖保存、编辑不移位、删除，且无额外 list 请求 |
+| GOV-020 | 60 处生产 `console.*` 绕过客户端日志接口 | `src/core/log` 的 `logWarn/logError` 同时写控制台并上报 `report_client_log`；check.mjs 规则 7 禁止 `src/` 其他位置出现 `console` | 已实现；防回归检查先红后绿 |
+| GOV-021 | 约 160 个 TS 命令包装重复写命令参数类型 | `CommandArgs<C>` 从 `Command` 绑定推导，125 个带参包装全部迁移；运行时载荷不变 | 已实现；故意拼错参数名 tsc 报错 |
+| GOV-022 | core 单元测试自带一份 HTTP 请求读取与模型目录应答 | 复用 `tests/support/responses.rs` | 已实现 |
 
 ## 可执行检查与证据范围
 
