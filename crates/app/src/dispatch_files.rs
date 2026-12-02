@@ -34,11 +34,25 @@ impl AppContext {
         id: &str,
         sink: &dyn EventSink,
     ) -> AppResult<(String, WorkspaceDirectory, OwnedMutexGuard<()>)> {
-        let mut conversation = self.store.get_conversation(id)?;
+        let conversation = self.store.get_conversation(id)?;
         if conversation.workspace_root.is_none() {
             require_mode_capability(conversation.permission_mode, ModeCapability::FileWrite)?;
-            conversation = self.runner.ensure_workspace(conversation, None, sink).await?;
+            self.runner.ensure_workspace(conversation, None, sink).await?;
         }
+        let (conversation, _, lock) = self.lock_bound_folder_for_write(id).await?;
+        let (root, directory) = Self::editor_folder(&conversation)?;
+        Ok((root, directory, lock))
+    }
+
+    /// The single write gate for anything that rewrites files in a bound folder (editor saves,
+    /// rollback, single-file revert): Plan is refused, and the caller holds the same per-folder
+    /// write lock the agent's file tools take, re-checked after the wait.
+    pub(crate) async fn lock_bound_folder_for_write(
+        &self,
+        id: &str,
+    ) -> AppResult<(Conversation, String, OwnedMutexGuard<()>)> {
+        let conversation = self.store.get_conversation(id)?;
+        require_mode_capability(conversation.permission_mode, ModeCapability::FileWrite)?;
         let key = Self::active_workspace_dir(&conversation)?;
         let lock = self
             .runner
@@ -47,15 +61,14 @@ impl AppContext {
             .await;
         let conversation = self.store.get_conversation(id)?;
         require_mode_capability(conversation.permission_mode, ModeCapability::FileWrite)?;
-        let (root, directory) = Self::editor_folder(&conversation)?;
-        if root != key {
+        if Self::active_workspace_dir(&conversation)? != key {
             return Err(AppError::coded(
                 "WKS-033",
                 ErrorClass::UserFixable,
                 "The bound workspace changed while this action was waiting",
             ));
         }
-        Ok((root, directory, lock))
+        Ok((conversation, key, lock))
     }
 
     pub(crate) async fn read_workspace_file(
