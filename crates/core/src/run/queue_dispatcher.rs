@@ -16,8 +16,7 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use kernel::{
-    AppError, AppResult, EventSink, MessageQueueSnapshot, QueuedMessageStatus, ReasoningEffort,
-    RunEvent, RunPhase, RunStartedResponse, SendMessageRequest,
+    AppError, AppResult, EventSink, MessageQueueSnapshot, QueuedMessageStatus, RunEvent, RunPhase, RunStartedResponse, SendMessageRequest,
 };
 
 use crate::prompt::compiler::format_attachment_index;
@@ -91,7 +90,7 @@ pub fn dispatch_next_queued_if_ready(
         model: Some(conv.active_model),
         skill_id: conv.skill_id,
         attachments: queued.attachments.clone(),
-        enable_thinking: conv.reasoning_effort != ReasoningEffort::Default,
+        enable_thinking: conv.reasoning_effort.is_thinking(),
         enable_browser: false,
         reasoning_effort: Some(conv.reasoning_effort),
         direct_delegations: Vec::new(),

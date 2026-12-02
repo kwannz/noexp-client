@@ -619,7 +619,10 @@ Reply with exactly one JSON object and nothing else:\n\
     (system_prompt, history_block.to_string())
 }
 
-fn is_placeholder_title(title: &str) -> bool {
+/// A title that names nothing and should be replaced: the creation default in any UI locale
+/// ("New Chat", "新对话", ...) or a generic word a model returns instead of a real title.
+/// The first send auto-titles such conversations; title decoding rejects such model output.
+pub(crate) fn is_placeholder_title(title: &str) -> bool {
     let normalized = title
         .trim()
         .trim_matches(|c: char| matches!(c, '"' | '\'' | '`' | '.' | ':' | '-' | '_'))
@@ -680,6 +683,16 @@ pub fn decode_conversation_title_output(raw: &str) -> AppResult<ConversationTitl
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn placeholder_titles_cover_english_and_cjk_defaults_only() {
+        for title in ["", "  ", "New Chat", "new conversation", "\"Title\"", "Untitled.", "新对话", "新對話", "标题", "對話標題"] {
+            assert!(is_placeholder_title(title), "{title:?} should be a placeholder");
+        }
+        for title in ["Release notes", "新对话框设计", "Chat export bug", "发布清单"] {
+            assert!(!is_placeholder_title(title), "{title:?} is a real title");
+        }
+    }
 
     #[test]
     fn truncate_title_chars_counts_marker_inside_budget() {

@@ -735,3 +735,86 @@ async fn r11_runner_records_ordered_run_trace_events_with_error_codes() {
     assert_eq!(traces[1].error_code.as_deref(), Some("NET-001"));
     assert_eq!(traces[1].phase, "failed");
 }
+
+fn send_request(conversation_id: &str, content: &str) -> SendMessageRequest {
+    SendMessageRequest {
+        conversation_id: conversation_id.to_string(),
+        parent_id: None,
+        content: content.to_string(),
+        model: Some(kernel::DEFAULT_MODEL_ID.into()),
+        skill_id: None,
+        attachments: Vec::new(),
+        enable_thinking: false,
+        enable_browser: false,
+        reasoning_effort: None,
+        direct_delegations: Vec::new(),
+        preload_skills: Vec::new(),
+    }
+}
+
+#[test]
+fn first_message_replaces_every_locale_placeholder_title_but_keeps_named_titles() {
+    let (_temp, store, runner) = setup_runner_with_gateway(([127, 0, 0, 1], 1).into(), 0, 10.0);
+    for placeholder in ["New Chat", "New Conversation", "新对话", "新對話", "  new chat  ", "Untitled"] {
+        let conv = store
+            .create_conversation(Some(placeholder.to_string()), Some(kernel::DEFAULT_MODEL_ID.into()), None)
+            .expect("conv");
+        let (_started, prepared) = runner
+            .prepare_send_message(&send_request(&conv.id, "整理发布清单\n第二行不进标题"))
+            .expect("prepare");
+        assert!(prepared.should_refine_title, "{placeholder:?} must be refined");
+        let title = store.get_conversation(&conv.id).expect("conv").title;
+        assert_eq!(title, "整理发布清单", "{placeholder:?} must be replaced by the first line");
+    }
+    let named = store
+        .create_conversation(Some("Release notes".to_string()), Some(kernel::DEFAULT_MODEL_ID.into()), None)
+        .expect("conv");
+    let (_started, prepared) = runner
+        .prepare_send_message(&send_request(&named.id, "hello"))
+        .expect("prepare");
+    assert!(!prepared.should_refine_title);
+    assert_eq!(store.get_conversation(&named.id).expect("conv").title, "Release notes");
+}
+
+#[test]
+fn first_message_title_keeps_48_chars_and_trims_before_the_marker() {
+    let (_temp, store, runner) = setup_runner_with_gateway(([127, 0, 0, 1], 1).into(), 0, 10.0);
+    let conv = store
+        .create_conversation(Some("New Chat".to_string()), Some(kernel::DEFAULT_MODEL_ID.into()), None)
+        .expect("conv");
+    let line = format!("{} {}", "a".repeat(47), "b".repeat(10));
+    runner.prepare_send_message(&send_request(&conv.id, &line)).expect("prepare");
+    let title = store.get_conversation(&conv.id).expect("conv").title;
+    assert_eq!(title, format!("{}...", "a".repeat(47)));
+}
+
+#[test]
+fn send_resolves_thinking_and_effort_from_one_rule() {
+    use kernel::ReasoningEffort as E;
+    let (_temp, store, runner) = setup_runner_with_gateway(([127, 0, 0, 1], 1).into(), 0, 10.0);
+    // (stored conversation effort, requested effort, requested thinking) => (effort, thinking)
+    let cases = [
+        (E::Default, Some(E::Default), true, E::Default, false),
+        (E::High, Some(E::Default), true, E::Default, false),
+        (E::Default, Some(E::Low), false, E::Low, true),
+        (E::Default, Some(E::Max), false, E::Max, true),
+        (E::XHigh, None, false, E::XHigh, true),
+        (E::Default, None, true, E::Medium, true),
+        (E::Default, None, false, E::Default, false),
+    ];
+    for (stored, requested, thinking, want_effort, want_thinking) in cases {
+        let conv = store
+            .create_conversation(Some("Effort".to_string()), Some(kernel::DEFAULT_MODEL_ID.into()), None)
+            .expect("conv");
+        store.update_conversation_reasoning_effort(&conv.id, stored).expect("store effort");
+        let mut req = send_request(&conv.id, "hello");
+        req.reasoning_effort = requested;
+        req.enable_thinking = thinking;
+        let (_started, prepared) = runner.prepare_send_message(&req).expect("prepare");
+        assert_eq!(
+            (prepared.reasoning_effort, prepared.enable_thinking),
+            (want_effort, want_thinking),
+            "stored={stored:?} requested={requested:?} thinking={thinking}"
+        );
+    }
+}

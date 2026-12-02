@@ -4,6 +4,7 @@ use kernel::{
     Attachment, GatewayReportedUsage, Skill, TokenUsage,
 };
 
+use crate::context::stored_output::clip_chars;
 use crate::prompt::CompiledPrompt;
 
 pub(crate) fn is_browser_tool_enabled(preset: Option<&Skill>, enable_browser: bool) -> bool {
@@ -38,16 +39,19 @@ pub(crate) fn reported_token_usage(reported: GatewayReportedUsage) -> Option<Tok
         total_tokens:reported.total_tokens,cost_usd:None})
 }
 
+/// Instant title from the first line of the user's first message: keeps 48 chars and adds `...`
+/// after them (trailing space dropped). This differs from `text_gen::truncate_title_chars`, which
+/// fits model output and prompt context into a budget that already includes the marker.
 pub(crate) fn derive_conversation_title(content: &str) -> Option<String> {
     let first_line = content.lines().next().unwrap_or("").trim();
     if first_line.is_empty() {
         return None;
     }
-    let truncated: String = first_line.chars().take(48).collect();
-    if first_line.chars().count() > 48 {
-        Some(format!("{}...", truncated.trim_end()))
+    let kept = clip_chars(first_line, 48, "");
+    if kept.len() == first_line.len() {
+        Some(kept)
     } else {
-        Some(truncated)
+        Some(format!("{}...", kept.trim_end()))
     }
 }
 

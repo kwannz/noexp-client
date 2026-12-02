@@ -33,7 +33,7 @@ impl From<&ModelStreamRequest<'_>> for CreateResponse {
             instructions: request.instructions.to_owned(),
             input: request.input.to_vec(),
             tools: request.tools.to_vec(),
-            reasoning: (request.reasoning_effort != ReasoningEffort::Default).then_some(Reasoning {
+            reasoning: request.reasoning_effort.is_thinking().then_some(Reasoning {
                 effort: request.reasoning_effort,
             }),
         }

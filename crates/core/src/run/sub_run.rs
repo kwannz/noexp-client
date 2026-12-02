@@ -492,7 +492,7 @@ impl RunEngine {
             created_at: Utc::now().to_rfc3339(),
         };
 
-        let sub_effort = if spec.enable_thinking { ReasoningEffort::Medium } else { ReasoningEffort::Default };
+        let sub_effort = ReasoningEffort::for_thinking(spec.enable_thinking);
         let (bound_conv, compiled, sub_untrusted_sources) = prepare_sub_run_prompt_and_sources(
             self.store.as_ref(), self.workspace_host.as_deref(), &config, &spec.conversation_id,
             &spec.model_id, &model_spec, &role_preset, brief_node, stored_outputs_count,

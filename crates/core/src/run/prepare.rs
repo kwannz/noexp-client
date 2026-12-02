@@ -16,21 +16,17 @@ fn resolve_effective_reasoning(
     requested_thinking: bool,
     conversation_effort: ReasoningEffort,
 ) -> (ReasoningEffort, bool) {
-    match requested_effort {
-        Some(ReasoningEffort::Default) => (ReasoningEffort::Default, false),
-        Some(effort) => (effort, true),
-        None => {
-            if conversation_effort != ReasoningEffort::Default {
-                (conversation_effort, true)
-            } else if requested_thinking {
-                (ReasoningEffort::Medium, true)
-            } else {
-                (ReasoningEffort::Default, false)
-            }
+    let effort = requested_effort.unwrap_or_else(|| {
+        if conversation_effort.is_thinking() {
+            conversation_effort
+        } else {
+            ReasoningEffort::for_thinking(requested_thinking)
         }
-    }
+    });
+    (effort, effort.is_thinking())
 }
 
+use crate::prompt::text_gen::is_placeholder_title;
 use crate::run::protocol_helpers::derive_conversation_title;
 use crate::run::runner::{RunEngine, PreparedRun};
 
@@ -106,10 +102,7 @@ impl RunEngine {
 
         let resolved_skill = req.skill_id.clone().or_else(|| conv.skill_id.clone());
 
-        let is_default_title = conv.title.trim().is_empty()
-            || conv.title == "New Conversation"
-            || conv.title == "New Chat";
-        let auto_title = if conv.root_message_id.is_none() && is_default_title {
+        let auto_title = if conv.root_message_id.is_none() && is_placeholder_title(&conv.title) {
             derive_conversation_title(&req.content)
         } else {
             None
