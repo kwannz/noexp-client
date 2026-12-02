@@ -23,6 +23,16 @@
 | ACCT-01 | ACCT-PLAN-01、ACCT-LIVE-01、[ACCT-BAL-01](#acct-bal-01)、[STO-DOC-01](#sto-doc-01)、[EXT-OPEN-01](#ext-open-01)、[NC-CL-05-CALLBACK](#nc-cl-05-callback)、[NC-CL-06](#nc-cl-06)、[NC-CL-10](#nc-cl-10)，NOEXP 账户登录、设备 Key、内测额度、余额与充值 |
 | GATE-01 | 完整静态检查、完整测试、非 quick strict 基准、双端真机与本地整合 |
 
+<a id="nc-cl-10-browser-01"></a>
+
+### NC-CL-10-BROWSER-01（GATE-01）：等待隔离 Chromium 完整退出后再清理配置目录
+
+2026-12-02 NC-CL-10 全量 Node 测试 384 项中，383 项通过；`tests/ui-status-dialog.test.mjs` 的 GOV-026 浏览器用例在 `finally` 删除临时目录时得到 `ENOTEMPTY …/chromium/Default/Cache/Cache_Data`。原断言没有报告失败。单独重跑 GOV-026 三项通过，不能据此宣称全量故障消失。共用 `startTestChromium.stop` 原先先断开 CDP，再发送 SIGTERM，仅等待 Chromium 主进程的 `close`，没有验证缓存/网络子进程已经退出；这一清理边界与观察到的目录仍被写入相符。
+
+修复在唯一的 `tests/helpers/chromium.mjs`：复用 CDP 连接实现，先通过浏览器级连接发送 `Browser.close`，由 Chromium 协调退出；从真实 `SystemInfo.getProcessInfo` 取得本实例的进程 ID，主进程结束后继续确认这些进程均不存在，才返回给调用方删目录。重复或并发 `stop()` 返回同一个关闭 Promise。超时仍保留 SIGKILL 兜底，并明确使测试失败；拒绝正常关闭、子进程未退出也报告失败。没有增加 `rm` 重试、没有吞掉 ENOTEMPTY，也没有操作用户的浏览器配置。
+
+回归 `tests/chromium-shutdown.test.mjs` 运行两份真实隔离 Chromium：通过本机 HTTP 实际读取 24 个 256 KiB 可缓存响应，并发调用关闭，关闭返回后立即删除该实例目录且不重试，再在另一实例执行脚本确认其仍运行。新增用例在原助手上先失败（并发关闭未共享生命周期），修复后通过。连同原 GOV-026、四项 MOTION-01 浏览器用例、HTTP session 与 preview 外部脚本用例，共 10 项通过。验证为 macOS 本机的真实隔离浏览器自动化；Linux/Windows 未执行，不能替代账户流程的桌面/Web 人工验收。全量门禁由 NC-CL-10 集成树统一重跑。
+
 ### 历史主表的统计口径
 
 2026-11-30 主表按 T、D、S、R、U、C、A 登记 86 个问题。指标程序计算表内的编号和“已修”文字。主表里的历史证据标签沿用原文，后来新增的需求与问题单独登记。每个当前需求的状态由交付表中的证据决定。[工程统计脚本](../scripts/metrics.mjs) · [当前交付状态](integration-progress.md#current-status)

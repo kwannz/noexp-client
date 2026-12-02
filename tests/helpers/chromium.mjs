@@ -21,31 +21,74 @@ export function chromiumExecutable() {
 }
 
 export async function startTestChromium(binary, profile) {
-  const process = spawn(binary, [
+  const child = spawn(binary, [
     "--headless=new", "--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1", "--window-size=1440,940",
     `--user-data-dir=${profile}`, "--disable-background-networking", "--disable-component-update",
     "--disable-extensions", "--disable-sync", "--no-first-run", "--no-default-browser-check", "about:blank",
   ], { stdio: "ignore" });
-  const closed = new Promise((resolve) => process.once("close", resolve));
+  const closed = new Promise((resolve) => child.once("close", (code, signal) => resolve({ code, signal })));
   const sockets = [];
   let spawnError;
-  process.once("error", (err) => { spawnError = err; });
-  async function stop() {
-    for (const socket of sockets) socket.close();
-    if (process.exitCode === null && process.signalCode === null) process.kill("SIGTERM");
-    const kill = setTimeout(() => process.kill("SIGKILL"), 2500);
-    await closed;
-    clearTimeout(kill);
+  child.once("error", (err) => { spawnError = err; });
+  let control, stopping;
+  function stop() {
+    if (stopping) return stopping;
+    stopping = (async () => {
+      let forced = false, shutdownError = null;
+      let owned = [];
+      const killErrors = [];
+      const kill = setTimeout(() => {
+        forced = true;
+        child.kill("SIGKILL");
+        // These IDs came from this isolated browser, never a machine-wide name match.
+        for (const pid of owned.filter((pid) => pid !== child.pid)) {
+          try { globalThis.process.kill(pid, "SIGKILL"); }
+          catch (error) { if (error.code !== "ESRCH") killErrors.push(error); }
+        }
+      }, 5000);
+      try {
+        if (child.exitCode === null && child.signalCode === null) {
+          if (control) {
+            try {
+              owned = (await control.call("SystemInfo.getProcessInfo")).processInfo.map(({ id }) => id);
+              // Chrome coordinates renderer/network/cache shutdown before its main process exits.
+              await control.call("Browser.close");
+            } catch (error) {
+              shutdownError = error;
+              child.kill("SIGTERM");
+            }
+          } else child.kill("SIGTERM");
+        }
+        const result = await closed;
+        const deadline = Date.now() + 5000;
+        const alive = (pid) => {
+          try { globalThis.process.kill(pid, 0); return true; }
+          catch (error) { if (error.code === "ESRCH") return false; throw error; }
+        };
+        while (owned.some(alive)) {
+          assert.ok(Date.now() < deadline, "Chromium child processes must stop before the isolated profile is removed");
+          await delay(20);
+        }
+        if (killErrors.length) throw new AggregateError(killErrors, "Chromium child processes could not be stopped");
+        if (shutdownError) throw new Error("Chromium rejected graceful shutdown", { cause: shutdownError });
+        assert.equal(forced, false, "Chromium required a forced shutdown");
+        return result;
+      } finally {
+        clearTimeout(kill);
+        for (const socket of sockets) socket.close();
+      }
+    })();
+    return stopping;
   }
   try {
     const file = path.join(profile, "DevToolsActivePort"), deadline = Date.now() + 10_000;
-    while (!existsSync(file) && !spawnError && process.exitCode === null && Date.now() < deadline) await delay(30);
+    while (!existsSync(file) && !spawnError && child.exitCode === null && Date.now() < deadline) await delay(30);
     if (spawnError) throw spawnError;
     assert.ok(existsSync(file), "The isolated Chromium debugging endpoint must start");
-    const port = Number((await readFile(file, "utf8")).split("\n")[0]);
-    async function open(url) {
-      const target = await (await fetch(`http://127.0.0.1:${port}/json/new?${encodeURIComponent(url)}`, { method: "PUT" })).json();
-      const socket = new WebSocket(target.webSocketDebuggerUrl);
+    const [portText, browserPath] = (await readFile(file, "utf8")).trim().split("\n");
+    const port = Number(portText);
+    async function connect(endpoint) {
+      const socket = new WebSocket(endpoint);
       sockets.push(socket);
       await once(socket, "open");
       let next = 0;
@@ -82,6 +125,11 @@ export async function startTestChromium(binary, profile) {
         return () => socket.removeEventListener("message", receive);
       }
       return { evaluate, call, on };
+    }
+    control = await connect(`ws://127.0.0.1:${port}${browserPath}`);
+    async function open(url) {
+      const target = await (await fetch(`http://127.0.0.1:${port}/json/new?${encodeURIComponent(url)}`, { method: "PUT" })).json();
+      return connect(target.webSocketDebuggerUrl);
     }
     return { open, stop };
   } catch (err) {
