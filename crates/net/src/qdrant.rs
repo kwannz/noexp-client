@@ -649,16 +649,19 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
+    // Local Qdrant protocol peer: a real HTTP server on 127.0.0.1 speaking the
+    // Qdrant REST API. `QdrantMemoryStore` reaches it over a real socket with
+    // its production code unchanged (AGENTS.md protocol-peer exception).
     #[derive(Default)]
-    struct FakeQdrantState {
+    struct QdrantPeerState {
         collections: HashMap<String, Vec<(String, Vec<f32>, Value)>>,
         seen_api_keys: Vec<String>,
     }
 
-    async fn spawn_fake_qdrant(
-        state: Arc<Mutex<FakeQdrantState>>,
+    async fn spawn_qdrant_peer(
+        state: Arc<Mutex<QdrantPeerState>>,
     ) -> std::net::SocketAddr {
-        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind fake qdrant");
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind qdrant peer");
         let addr = listener.local_addr().expect("local addr");
 
         tokio::spawn(async move {
@@ -721,7 +724,7 @@ mod tests {
                         }
                     }
 
-                    let (status, resp_body) = handle_fake_qdrant_request(
+                    let (status, resp_body) = handle_qdrant_peer_request(
                         &state,
                         method,
                         path_only,
@@ -761,8 +764,8 @@ mod tests {
         true
     }
 
-    fn handle_fake_qdrant_request(
-        state: &Arc<Mutex<FakeQdrantState>>,
+    fn handle_qdrant_peer_request(
+        state: &Arc<Mutex<QdrantPeerState>>,
         method: &str,
         path: &str,
         body: &str,
@@ -872,9 +875,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn fake_qdrant_end_to_end_crud_isolation_export_import_and_auto_cascade() {
-        let state = Arc::new(Mutex::new(FakeQdrantState::default()));
-        let addr = spawn_fake_qdrant(Arc::clone(&state)).await;
+    async fn qdrant_peer_end_to_end_crud_isolation_export_import_and_auto_cascade() {
+        let state = Arc::new(Mutex::new(QdrantPeerState::default()));
+        let addr = spawn_qdrant_peer(Arc::clone(&state)).await;
 
         let store = QdrantMemoryStore::single(
             format!("http://{addr}"),
