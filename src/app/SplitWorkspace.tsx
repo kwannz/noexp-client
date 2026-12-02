@@ -78,6 +78,8 @@ interface SplitWorkspaceProps {
   onOpenFolder: () => void;
   sideConversationId?: string | null;
   onFileReference?: (reference: string, owner: string) => void;
+  /** CREAO-07: attaches a bound-folder file to the owner's draft; resolves with why it was not. */
+  onFileAttach?: (relPath: string, owner: string) => Promise<string[]>;
   onSendReviewAnnotations?: (formattedMessage: string) => void;
   onReviewWorkspaceMutated?: () => void;
   // ego lite Browser View props
@@ -141,6 +143,7 @@ export function SplitWorkspace({
   onOpenFolder,
   sideConversationId,
   onFileReference,
+  onFileAttach,
   onSendReviewAnnotations,
   onReviewWorkspaceMutated,
   spaces,
@@ -345,7 +348,8 @@ export function SplitWorkspace({
           className={cn("absolute inset-0 transition-opacity duration-base", tab === "files" ? "opacity-100 pointer-events-auto z-10 visible" : "opacity-0 pointer-events-none z-0 invisible")}>
           <FilesPane key={JSON.stringify([activeConvId, workspaceCwd, remote?.profileId])} remote={remote} conversationId={activeConvId} cwd={workspaceCwd} isGitRepo={workspaceStatus?.isGitRepo ?? false}
             permissionMode={permissionMode} visible={open && tab === "files"} onOpenFolder={onOpenFolder}
-            sideConversationId={sideConversationId} onReference={onFileReference} onInitGit={initWorkspaceGit} onWorkspaceChanged={() => {
+            sideConversationId={sideConversationId} onReference={onFileReference}
+            onAttach={activeConvId && onFileAttach ? (relPath) => onFileAttach(relPath, activeConvId) : undefined} onInitGit={initWorkspaceGit} onWorkspaceChanged={() => {
               if (activeConvId) void useWorkspaceStore.getState().refreshStatus(activeConvId);
               onReviewWorkspaceMutated?.();
             }} />

@@ -13,7 +13,7 @@ import { logWarn } from "@/core/log";
 import { ipc } from "@/core/transport";
 import { Button, Tooltip } from "@/ui/primitives";
 import { cn } from "@/ui/utils";
-import { MAX_ATTACHMENT_COUNT, MAX_TEXT_ATTACHMENT_BYTES, workspaceFileAttachment, type FileLike } from "./attachments";
+import { MAX_ATTACHMENT_COUNT, MAX_TEXT_ATTACHMENT_BYTES, readWorkspaceAttachment, type FileLike } from "./attachments";
 
 /** A workspace path chosen in the picker, sized like a file so the composer's limits apply to it. */
 interface WorkspacePick extends FileLike {
@@ -131,15 +131,7 @@ export function ComposerActions({
     if (!conversationId || reading || chosen.length === 0) return;
     setReading(true);
     setErrors([]);
-    const read = async (pick: WorkspacePick) => {
-      let file;
-      try {
-        file = await ipc.readWorkspaceFile(conversationId, pick.relPath);
-      } catch (reason) {
-        throw new Error(t("composer.files.readFailed", { name: pick.relPath, reason: describeAppError(reason, t).summary }));
-      }
-      return workspaceFileAttachment(file, t);
-    };
+    const read = (pick: WorkspacePick) => readWorkspaceAttachment(conversationId, pick.relPath, t);
     try {
       const { accepted, errors: refused } = await onAttachWorkspace(chosen, read);
       // What was not attached stays chosen, so the user can fix or remove it.

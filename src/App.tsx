@@ -234,6 +234,7 @@ export function App() {
     handleExportConversation,
     handleAskFixError,
     handleAppendToDraft,
+    handleAttachWorkspaceFile,
     handleSend,
     handleSaveConfig,
     handleReleaseSpace,
@@ -721,6 +722,7 @@ export function App() {
                 const input = toSide ? sideInputRef : composerInputRef;
                 requestAnimationFrame(() => input.current?.focus());
               }}
+              onFileAttach={handleAttachWorkspaceFile}
               onSendReviewAnnotations={(formatted) => {
                 void handleSend(formatted);
                 focusComposer();

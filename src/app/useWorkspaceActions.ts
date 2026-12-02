@@ -12,6 +12,7 @@
  *    `src/core/runStore.ts` + `treeView` until terminal.
  */
 import { logError } from "@/core/log";
+import { processAttachmentFiles, readWorkspaceAttachment } from "@/features/chat/attachments";
 import { forgetConversationSlideDrafts } from "@/core/slideDrafts";
 import {
   useCallback,
@@ -473,6 +474,18 @@ export function useWorkspaceActions({
     if (owner === activeConvId) focusComposer();
   };
 
+  /**
+   * CREAO-07: the Files tool's "Attach to chat". The file is read again from disk and added to the
+   * owner's draft under the composer's limits (count, size, text check); returns why it was not.
+   */
+  const handleAttachWorkspaceFile = async (relPath: string, owner: string): Promise<string[]> => {
+    const existing = selectChatDraft(useChatStore.getState(), owner).attachments;
+    const { accepted, errors } = await processAttachmentFiles([{ name: relPath, type: "text/plain", size: 0 }], existing,
+      () => readWorkspaceAttachment(owner, relPath, t));
+    if (accepted.length > 0) updateDraft(owner, (current) => ({ attachments: [...current.attachments, ...accepted] }));
+    return errors;
+  };
+
   const handleSend = async (
     overrideText?: string,
     options?: {
@@ -888,7 +901,7 @@ export function useWorkspaceActions({
     handleAllocateSpace, handleSelectPreset, handleClearPreset,
     handleCompactHistory, handleListCompactionSegments, handleRestoreCompactedSegment,
     handleDeleteConversation, handleRenameConversation, handleExportConversation,
-    handleAskFixError, handleAppendToDraft, handleSend, handleRetryWithModel, handleCancel,
+    handleAskFixError, handleAppendToDraft, handleAttachWorkspaceFile, handleSend, handleRetryWithModel, handleCancel,
     handleSwitchBranch, handleToggleMute,
     handleEnhancePrompt, handleSaveConfig, handlePreviewArtifact,
     handleReleaseSpace, handleRunBrowserActions, handlePickBrowserElement,

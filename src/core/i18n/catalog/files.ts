@@ -151,6 +151,46 @@ export const filesCatalog = {
     zhCN: "引用到侧聊草稿",
     zhTW: "引用到側聊草稿",
   },
+  "files.attach": {
+    en: "Attach to chat",
+    zhCN: "作为附件加入对话",
+    zhTW: "作為附件加入對話",
+  },
+  "files.attachHint": {
+    en: "Add this file's saved text to the main draft as an attachment",
+    zhCN: "把这个文件已保存的内容作为附件加入主任务草稿",
+    zhTW: "把這個檔案已儲存的內容作為附件加入主任務草稿",
+  },
+  "files.attached": {
+    en: "Attached {name} to the chat draft.",
+    zhCN: "已把 {name} 作为附件加入对话草稿。",
+    zhTW: "已把 {name} 作為附件加入對話草稿。",
+  },
+  "files.copyHere": {
+    en: "Copy text files from this device here",
+    zhCN: "从本机复制文本文件到这里",
+    zhTW: "從本機複製文字檔案到這裡",
+  },
+  "files.copyDoneOne": {
+    en: "Copied {count} file to {folder}.",
+    zhCN: "已复制 {count} 个文件到 {folder}。",
+    zhTW: "已複製 {count} 個檔案到 {folder}。",
+  },
+  "files.copyDoneOther": {
+    en: "Copied {count} files to {folder}.",
+    zhCN: "已复制 {count} 个文件到 {folder}。",
+    zhTW: "已複製 {count} 個檔案到 {folder}。",
+  },
+  "files.copyNotText": {
+    en: "{name} was not copied: only UTF-8 text files of up to 5 MiB can be copied.",
+    zhCN: "{name} 未复制：只能复制不超过 5 MiB 的 UTF-8 文本文件。",
+    zhTW: "{name} 未複製：只能複製不超過 5 MiB 的 UTF-8 文字檔案。",
+  },
+  "files.copyFailed": {
+    en: "{name} was not copied: {reason}",
+    zhCN: "{name} 未复制：{reason}",
+    zhTW: "{name} 未複製：{reason}",
+  },
   "files.workingTree": {
     en: "Working files",
     zhCN: "当前文件",

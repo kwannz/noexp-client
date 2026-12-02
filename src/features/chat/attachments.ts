@@ -2,6 +2,7 @@ import type { Attachment, WorkspaceFileContent } from "@/core/bindings";
 import { describeAppError } from "@/core/errors";
 import type { TranslateFn } from "@/core/i18n";
 import { logWarn } from "@/core/log";
+import { ipc } from "@/core/transport";
 
 export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024; // 10 MB per file
 export const MAX_TOTAL_ATTACHMENT_BYTES = 25 * 1024 * 1024; // 25 MB per message
@@ -71,6 +72,21 @@ export async function readFileAsAttachment(file: File, t: TranslateFn): Promise<
 export function workspaceFileAttachment(file: WorkspaceFileContent, t: TranslateFn): Attachment {
   if (file.isBinary || file.truncated) throw new Error(t("composer.files.notText", { name: file.relPath }));
   return textAttachment(file.relPath, "text/plain", new TextEncoder().encode(file.content), t);
+}
+
+/**
+ * Reads a file of the conversation's bound folder now and turns it into an attachment: the + menu's
+ * workspace picker and the Files tool (CREAO-07) both attach through it, so both send what is on disk.
+ */
+export async function readWorkspaceAttachment(conversationId: string, relPath: string, t: TranslateFn): Promise<Attachment> {
+  let file: WorkspaceFileContent;
+  try {
+    file = await ipc.readWorkspaceFile(conversationId, relPath);
+  } catch (err) {
+    logWarn("attachments", `workspace_read_failed "${relPath}"`, err);
+    throw new Error(t("composer.files.readFailed", { name: relPath, reason: describeAppError(err, t).summary }));
+  }
+  return workspaceFileAttachment(file, t);
 }
 
 /**

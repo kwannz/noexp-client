@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { FilePlus2, FolderOpen, FolderPlus, GitBranch, Loader2, Pencil, Quote, RefreshCw, Save, Server, Trash2 } from "lucide-react";
+import { FilePlus2, FolderOpen, FolderPlus, GitBranch, Loader2, Paperclip, Pencil, Quote, RefreshCw, Save, Server, Trash2, Upload } from "lucide-react";
 import type { PermissionMode, WorkspaceEntryOp, WorkspaceFileEntry } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
 import { ipc } from "@/core/transport";
 import { describeAppError } from "@/core/errors";
 import { Button, Dialog, SegmentedControl } from "@/ui/primitives";
+import { copyLocalTextFiles } from "./copyLocalFiles";
 import { FileTree } from "./FileTree";
 import { formatFileReference } from "./fileReferences";
 import { EMPTY_FILE_SESSION, useFilesStore } from "./store";
@@ -21,12 +22,14 @@ interface FilesPaneProps {
   onInitGit: (conversationId: string) => Promise<void>;
   sideConversationId?: string | null;
   onReference?: (reference: string, owner: string) => void;
+  /** CREAO-07: attaches the file at this path to the main draft; resolves with why it was not. */
+  onAttach?: (relPath: string) => Promise<string[]>;
   /** Set when the conversation works on an SSH host: the pane browses and reads that host's folder. */
   remote?: { profileId: string; label: string; dir: string | null; ready: boolean } | null;
 }
 
 export function FilesPane({ conversationId, cwd, isGitRepo, permissionMode, visible,
-  onOpenFolder, onWorkspaceChanged, onInitGit, sideConversationId, onReference, remote = null }: FilesPaneProps) {
+  onOpenFolder, onWorkspaceChanged, onInitGit, sideConversationId, onReference, onAttach, remote = null }: FilesPaneProps) {
   const { t } = useI18n();
   const [committed, setCommitted] = useState(false);
   const remoteId = remote?.profileId ?? null;
@@ -47,6 +50,9 @@ export function FilesPane({ conversationId, cwd, isGitRepo, permissionMode, visi
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  /** Per-file refusals of an attach or a copy, each naming its file. */
+  const [problems, setProblems] = useState<string[]>([]);
+  const copyInputRef = useRef<HTMLInputElement>(null);
   const [reloadConfirm, setReloadConfirm] = useState(false);
   const editorRef = useRef<HTMLTextAreaElement>(null);
   const gutterRef = useRef<HTMLDivElement>(null);
@@ -93,6 +99,38 @@ export function FilesPane({ conversationId, cwd, isGitRepo, permissionMode, visi
     return () => window.removeEventListener("keydown", onKey);
   }, [visible, saveSelected]);
 
+  const parentOf = (relPath: string) => relPath.includes("/") ? relPath.slice(0, relPath.lastIndexOf("/")) : "";
+  /** Where copied files go: the selected folder, or the folder of the selected file, or the top. */
+  const copyDirectory = target ? (target.isDir ? target.relPath : parentOf(target.relPath)) : "";
+
+  const copyFromDevice = async (files: File[]) => {
+    if (!files.length || busy || !editable) return;
+    setBusy(true); setError(null); setNotice(null); setProblems([]);
+    const directory = copyDirectory;
+    const { copied, failed } = await copyLocalTextFiles(scope.conversationId, directory, files, t);
+    setProblems(failed.map((failure) => failure.message));
+    if (copied.length > 0) {
+      const folder = directory || (cwd ?? "").split(/[\\/]/).filter(Boolean).slice(-1)[0] || "/";
+      setNotice(t(copied.length === 1 ? "files.copyDoneOne" : "files.copyDoneOther", { count: copied.length, folder }));
+      await loadDirectory(scope, "");
+      if (directory) {
+        if (useFilesStore.getState().sessions[scope.key]?.expanded.includes(directory)) await loadDirectory(scope, directory);
+        else await toggleDirectory(scope, directory);
+      }
+      onWorkspaceChanged?.();
+    }
+    setBusy(false);
+  };
+
+  const attachSelected = async () => {
+    if (!onAttach || !selected || busy) return;
+    setBusy(true); setError(null); setNotice(null); setProblems([]);
+    const refused = await onAttach(selected);
+    if (refused.length > 0) setProblems(refused);
+    else setNotice(t("files.attached", { name: selected }));
+    setBusy(false);
+  };
+
   const runMutation = async () => {
     if (!operation || busy) return;
     setBusy(true); setError(null); setNotice(null);
@@ -138,6 +176,13 @@ export function FilesPane({ conversationId, cwd, isGitRepo, permissionMode, visi
         onClick={() => { if (target) { setPathDraft(target.relPath); setOperation({ op: "rename", path: target.relPath }); setError(null); } }}><Pencil className="h-3.5 w-3.5" /></Button>
       <Button size="icon" variant="ghost" aria-label={t("files.delete")} title={t("files.delete")}
         disabled={!target || !editable || busy || Boolean(session.saving) || session.loading.length > 0} onClick={() => { if (target) { setOperation({ op: "delete", path: target.relPath }); setError(null); } }}><Trash2 className="h-3.5 w-3.5" /></Button></>}
+      {!remote && <><Button size="icon" variant="ghost" aria-label={t("files.copyHere")} title={t("files.copyHere")} disabled={!editable || busy}
+        onClick={() => copyInputRef.current?.click()}><Upload className="h-3.5 w-3.5" /></Button>
+      <input ref={copyInputRef} type="file" multiple hidden onChange={(event) => {
+        const files = Array.from(event.currentTarget.files ?? []);
+        event.currentTarget.value = "";
+        void copyFromDevice(files);
+      }} /></>}
       <Button size="icon" variant="ghost" aria-label={t("files.refresh")} title={t("files.refresh")} disabled={session.loading.length > 0}
         onClick={() => { void Promise.all(session.expanded.map((path) => loadDirectory(scope, path))); }}><RefreshCw className="h-3.5 w-3.5" /></Button>
       {!remote && isGitRepo && <SegmentedControl size="xs" value={committed ? "committed" : "working"} onChange={(next) => {
@@ -157,6 +202,7 @@ export function FilesPane({ conversationId, cwd, isGitRepo, permissionMode, visi
     {committed && <p className="px-3 py-2 text-[12px] text-ink-secondary border-b border-hairline">{t("files.lastCommitReadOnly")}</p>}
     {permissionMode === "plan" && !committed && !remote && <p className="px-3 py-2 text-[12px] text-ink-secondary border-b border-hairline">{t("files.planReadOnly")}</p>}
     {errorView && <p role="alert" className="px-3 py-2 text-[12px] text-accent-rose break-words">{errorView.summary} {errorView.nextStep}</p>}
+    {problems.length > 0 && <p role="alert" className="px-3 py-2 text-[12px] text-accent-rose break-words">{problems.join(" ")}</p>}
     {notice && <p role="status" className="px-3 py-1 text-[12px] text-ink-secondary">{notice}</p>}
     <div className="flex-1 min-h-0 grid grid-cols-[minmax(120px,30%)_minmax(0,1fr)]">
       <div className="min-w-0 min-h-0 flex flex-col border-r border-hairline">
@@ -164,7 +210,7 @@ export function FilesPane({ conversationId, cwd, isGitRepo, permissionMode, visi
           className="m-2 w-[calc(100%-16px)] min-w-0 rounded border border-hairline bg-surface p-1.5 text-[12px]" />
         <div className="min-h-0 flex-1 overflow-auto">
           <FileTree directory="" directories={session.directories} expanded={session.expanded} selected={target?.relPath ?? selected} dirtyPaths={dirtyPaths} filter={filter}
-            onSelect={(entry) => { setTarget(entry); setNotice(null); if (entry.isDir) void toggleDirectory(scope, entry.relPath); else void openFile(scope, entry.relPath); }} />
+            onSelect={(entry) => { setTarget(entry); setNotice(null); setProblems([]); if (entry.isDir) void toggleDirectory(scope, entry.relPath); else void openFile(scope, entry.relPath); }} />
           {session.loading.length > 0 && <p role="status" className="p-3 text-[12px] text-ink-muted">{t("files.loading")}</p>}
           {session.directories[""]?.length === 0 && <p className="p-3 text-[12px] text-ink-muted">{t("files.emptyFolder")}</p>}
         </div>
@@ -191,6 +237,10 @@ export function FilesPane({ conversationId, cwd, isGitRepo, permissionMode, visi
                 <Quote className="h-3.5 w-3.5" />{t(label)}
               </Button>
             ))}
+            {onAttach && !remote && !committed && <Button size="xs" variant="ghost" aria-label={t("files.attach")}
+              title={t(dirtyPaths.includes(selected) ? "files.saveBeforeReference" : "files.attachHint")}
+              disabled={busy || document.saved.isBinary || document.saved.truncated || dirtyPaths.includes(selected)}
+              onClick={() => { void attachSelected(); }}><Paperclip className="h-3.5 w-3.5" />{t("files.attach")}</Button>}
             {committed && document.saved.revision && <code className="text-[11px] text-ink-muted" title={document.saved.revision}>{document.saved.revision.slice(0, 12)}</code>}
             {!committed && !remote && <Button size="xs" variant="outline" disabled={readOnly || !dirtyPaths.includes(selected) || Boolean(session.saving) || session.loading.includes(`file:${selected}`)} onClick={() => { void saveSelected(); }}>
               {session.saving === selected ? <Loader2 className="h-3 w-3 animate-spin" /> : <Save className="h-3 w-3" />}{t("files.save")}</Button>}
