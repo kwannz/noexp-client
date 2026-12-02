@@ -365,7 +365,7 @@ node bench/run.mjs
 | — | 卡 4 | R11 后台命令输出匹配唤醒 | 匹配行出现后 1 秒内 agent 收到通知 | 计分 |
 | — | 卡 5.5 | R3 退回到某一轮之前 | 文件逐字节一致，用户的分支和暂存区未变 | 必过 |
 | R10a | 卡 5.5 | R10 提交说明与分支名结构化生成 | 提交与辅助模型只能是 Terra：保存其他模型返回 400 且配置不变；提交说明请求以 Terra 发出、不带 reasoning 与工具；diff 注释含注入指令不改变 JSON 结构/不触发动作；非法 JSON 显式报错（`PRM-041`）不放占位文案；推送每次触发 Ask（U19，GOV-036 改自原 `commit_model`→`auxiliary_model`→`default_model` 分级路由） | 计分 |
-| R15a | 卡 5.5 | R15 Prompt Fanout 并行工作树隔离、合并与清理 | 2–3 个模型同时改同一文件互不干扰；合并前创建安全存档点，冲突显式返回 `Conflict` 不覆盖；丢弃后候选工作树与 `noexp/fanout/*` 分支 100% 清理（U21） | 必过 |
+| R15a | 卡 5.5 | R15 Prompt Fanout 并行工作树隔离、合并与清理 | 同一 gpt-6.1-terra 下 2–3 个并行候选同时改同一文件互不干扰；合并前创建安全存档点，冲突显式返回 `Conflict` 不覆盖；丢弃后候选工作树与 `noexp/fanout/*` 分支 100% 清理（U21） | 必过 |
 | — | 卡 6 | R6 运行中排队两条消息 | 按顺序各有一个终止事件 | 计分 |
 | R14d | 卡 6 | 异步对话标题精炼 | 经 `auxiliary_model` 生成 `{ title, needsRefinement }`；请求上下文剔除 `system`/`reasoning` 轨迹并拒绝字面量 `"title"` 占位词（U19） | 计分 |
 
