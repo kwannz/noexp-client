@@ -1,8 +1,8 @@
 //! Unified static command dispatch table shared by both `desktop` and `server` shells (M12 #4).
 //!
-//! Every command is registered in exactly ONE place (`COMMAND_TABLE`), validated for zero
+//! Every command is declared in exactly ONE place (`command_table!`), validated for zero
 //! duplicate command names at startup (`assert_command_table_unique`), and dispatched through
-//! `dispatch_command` / `dispatch_json_command`.
+//! `dispatch_command` / `dispatch_raw_command`.
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -37,158 +37,6 @@ enum CommandSource {
     Http,
 }
 
-fn command_name(cmd: &Command) -> &'static str {
-    match cmd {
-        Command::GetComputerStatus => "get_computer_status",
-        Command::ListComputerWindows { .. } => "list_computer_windows",
-        Command::SnapshotComputer { .. } => "snapshot_computer",
-        Command::CaptureComputerScreenshot { .. } => "capture_computer_screenshot",
-        Command::ExecuteComputerAction { .. } => "execute_computer_action",
-        Command::GetConfig => "get_config",
-        Command::SaveConfig { .. } => "save_config",
-        Command::ListModels => "list_models",
-        Command::SyncGatewayModels => "sync_gateway_models",
-        Command::TestGatewayConnection { .. } => "test_gateway_connection",
-        Command::ListSkills => "list_skills",
-        Command::ListConversations { .. } => "list_conversations",
-        Command::CreateConversation { .. } => "create_conversation",
-        Command::RenameConversation { .. } => "rename_conversation",
-        Command::UpdateConversationModel { .. } => "update_conversation_model",
-        Command::UpdateConversationSkill { .. } => "update_conversation_skill",
-        Command::CompactConversation { .. } => "compact_conversation",
-        Command::DeleteConversation { .. } => "delete_conversation",
-        Command::GetConversationTree { .. } => "get_conversation_tree",
-        Command::SwitchBranch { .. } => "switch_branch",
-        Command::ForkConversation { .. } => "fork_conversation",
-        Command::SetMessageMuted { .. } => "set_message_muted",
-        Command::GetTokenBudget { .. } => "get_token_budget",
-        Command::ListCompactionSegments { .. } => "list_compaction_segments",
-        Command::RestoreCompactedSegment { .. } => "restore_compacted_segment",
-        Command::FetchStoredOutput { .. } => "fetch_stored_output",
-        Command::EnhancePrompt { .. } => "enhance_prompt",
-        Command::SendMessage { .. } => "send_message",
-        Command::RetryMessageWithModel { .. } => "retry_message_with_model",
-        Command::CancelRun { .. } => "cancel_run",
-        Command::ListBrowserSpaces => "list_browser_spaces",
-        Command::AllocateBrowserSpace { .. } => "allocate_browser_space",
-        Command::ReleaseBrowserSpace { .. } => "release_browser_space",
-        Command::PickBrowserElement { .. } => "pick_browser_element",
-        Command::ExecuteBrowserScript { .. } => "execute_browser_script",
-        Command::ResolveAsk { .. } => "resolve_ask",
-        Command::ListPendingAsks => "list_pending_asks",
-        Command::ListSshConfigAliases => "list_ssh_config_aliases",
-        Command::ListSshProfiles => "list_ssh_profiles",
-        Command::SaveSshProfile { .. } => "save_ssh_profile",
-        Command::DeleteSshProfile { .. } => "delete_ssh_profile",
-        Command::ConnectSshProfile { .. } => "connect_ssh_profile",
-        Command::DisconnectSshProfile { .. } => "disconnect_ssh_profile",
-        Command::AddSshPortForward { .. } => "add_ssh_port_forward",
-        Command::CancelSshPortForward { .. } => "cancel_ssh_port_forward",
-        Command::ExecuteSshCommand { .. } => "execute_ssh_command",
-        Command::GetRunTrace { .. } => "get_run_trace",
-        Command::ReportClientLog { .. } => "report_client_log",
-        Command::ListPalaces => "list_palaces",
-        Command::SavePalace { .. } => "save_palace",
-        Command::DeletePalace { .. } => "delete_palace",
-        Command::MountPalaces { .. } => "mount_palaces",
-        Command::ListMountedPalaces { .. } => "list_mounted_palaces",
-        Command::ListMemories { .. } => "list_memories",
-        Command::RememberEntry { .. } => "remember_entry",
-        Command::DeleteMemory { .. } => "delete_memory",
-        Command::ExportPalace { .. } => "export_palace",
-        Command::ImportPalace { .. } => "import_palace",
-        Command::RebuildPalaceIndex { .. } => "rebuild_palace_index",
-        Command::ListBrowserProfiles => "list_browser_profiles",
-        Command::CancelBrowserExec { .. } => "cancel_browser_exec",
-        Command::ListSitePermissions { .. } => "list_site_permissions",
-        Command::RevokeSitePermission { .. } => "revoke_site_permission",
-        Command::ListConversationCapabilities { .. } => "list_conversation_capabilities",
-        Command::RevokeConversationCapability { .. } => "revoke_conversation_capability",
-        Command::ListPlugins => "list_plugins",
-        Command::RegisterPluginManifest { .. } => "register_plugin_manifest",
-        Command::ApprovePluginStart { .. } => "approve_plugin_start",
-        Command::EnablePluginTools { .. } => "enable_plugin_tools",
-        Command::DisablePlugin { .. } => "disable_plugin",
-        Command::DeletePlugin { .. } => "delete_plugin",
-        Command::SetPluginToolAutoApprove { .. } => "set_plugin_tool_auto_approve",
-        Command::ListGuardRules => "list_guard_rules",
-        Command::SaveUserGuardRule { .. } => "save_user_guard_rule",
-        Command::DeleteUserGuardRule { .. } => "delete_user_guard_rule",
-        Command::SaveRuleException { .. } => "save_rule_exception",
-        Command::DeleteRuleException { .. } => "delete_rule_exception",
-        Command::ResetGuardRules => "reset_guard_rules",
-        Command::ListAgentRoles => "list_agent_roles",
-        Command::SaveCustomRole { .. } => "save_custom_role",
-        Command::DeleteCustomRole { .. } => "delete_custom_role",
-        Command::RunDiagnose => "run_diagnose",
-        Command::SubmitFeedback { .. } => "submit_feedback",
-        Command::ListFeedback { .. } => "list_feedback",
-        Command::UpdateFeedbackStatus { .. } => "update_feedback_status",
-        Command::GetMonitorDashboard { .. } => "get_monitor_dashboard",
-        Command::GetCodeMetrics => "get_code_metrics",
-        Command::ListVersionMilestones => "list_version_milestones",
-        Command::SaveSkill { .. } => "save_skill",
-        Command::DeleteSkill { .. } => "delete_skill",
-        Command::ExportSkills => "export_skills",
-        Command::ImportSkills { .. } => "import_skills",
-        Command::UpdateConversationTags { .. } => "update_conversation_tags",
-        Command::ListScheduleJobs => "list_schedule_jobs",
-        Command::SaveScheduleJob { .. } => "save_schedule_job",
-        Command::DeleteScheduleJob { .. } => "delete_schedule_job",
-        Command::ToggleScheduleJob { .. } => "toggle_schedule_job",
-        Command::RunScheduleJobNow { .. } => "run_schedule_job_now",
-        Command::ListScheduleRuns { .. } => "list_schedule_runs",
-        Command::ListTodos { .. } => "list_todos",
-        Command::SaveTodo { .. } => "save_todo",
-        Command::DeleteTodo { .. } => "delete_todo",
-        Command::ListWorkTasks { .. } => "list_work_tasks",
-        Command::SaveWorkTask { .. } => "save_work_task",
-        Command::DeleteWorkTask { .. } => "delete_work_task",
-        Command::BrowseLocalDirectories { .. } => "browse_local_directories",
-        Command::PickNativeFolder => "pick_native_folder",
-        Command::ListWorkspaceEntries { .. } => "list_workspace_entries",
-        Command::ReadWorkspaceFile { .. } => "read_workspace_file",
-        Command::WriteWorkspaceFile { .. } => "write_workspace_file",
-        Command::MutateWorkspaceEntry { .. } => "mutate_workspace_entry",
-        Command::InitWorkspaceGit { .. } => "init_workspace_git",
-        Command::BindWorkspace { .. } => "bind_workspace",
-        Command::CreateWorkspace { .. } => "create_workspace",
-        Command::RevealWorkspace { .. } => "reveal_workspace",
-        Command::GetWorkspaceStatus { .. } => "get_workspace_status",
-        Command::CreateGitWorktree { .. } => "create_git_worktree",
-        Command::GetGitDiff { .. } => "get_git_diff",
-        Command::GetStructuredDiff { .. } => "get_structured_diff",
-        Command::CreateCheckpoint { .. } => "create_checkpoint",
-        Command::RollbackCheckpoint { .. } => "rollback_checkpoint",
-        Command::RevertCheckpointFile { .. } => "revert_checkpoint_file",
-        Command::SetConversationPermission { .. } => "set_conversation_permission",
-        Command::ExecuteTerminalCommand { .. } => "execute_terminal_command",
-        Command::CancelTerminalCommand { .. } => "cancel_terminal_command",
-        Command::GetWorkflowState { .. } => "get_workflow_state",
-        Command::SaveWorkflowPlan { .. } => "save_workflow_plan",
-        Command::ApproveWorkflowPlan { .. } => "approve_workflow_plan",
-        Command::AdvanceWorkflowStage { .. } => "advance_workflow_stage",
-        Command::ListBackgroundTasks => "list_background_tasks",
-        Command::CancelBackgroundTask { .. } => "cancel_background_task",
-        Command::ListWorkspaceHooks { .. } => "list_workspace_hooks",
-        Command::ApproveWorkspaceHooks { .. } => "approve_workspace_hooks",
-        Command::GenerateCommitMessage { .. } => "generate_commit_message",
-        Command::GenerateBranchName { .. } => "generate_branch_name",
-        Command::CommitWorkspaceChanges { .. } => "commit_workspace_changes",
-        Command::PushWorkspaceBranch { .. } => "push_workspace_branch",
-        Command::StartPromptFanout { .. } => "start_prompt_fanout",
-        Command::GetFanoutSession { .. } => "get_fanout_session",
-        Command::MergeFanoutBranch { .. } => "merge_fanout_branch",
-        Command::DiscardFanout { .. } => "discard_fanout",
-        Command::ListQueuedMessages { .. } => "list_queued_messages",
-        Command::EnqueueMessage { .. } => "enqueue_message",
-        Command::UpdateQueuedMessage { .. } => "update_queued_message",
-        Command::DeleteQueuedMessage { .. } => "delete_queued_message",
-        Command::ResumeMessageQueue { .. } => "resume_message_queue",
-        Command::InjectRunMessage { .. } => "inject_run_message",
-    }
-}
-
 fn command_variant_mismatch(expected: &str, actual: &str) -> AppError {
     AppError::bug(
         "APP-011",
@@ -200,13 +48,16 @@ fn command_variant_mismatch(expected: &str, actual: &str) -> AppError {
     )
 }
 
-macro_rules! sync_cmd {
-    ($name:literal, $pat:pat => |$ctx:ident| $body:expr) => {
+/// Builds one `CommandEntry`. `direct` handlers run on the caller's async task;
+/// `blocking` handlers move to `spawn_blocking` because they hold SQLite for long reads.
+macro_rules! command_entry {
+    (direct $name:literal, $pat:pat => |$ctx:ident $(, $sink:ident)?| $body:expr) => {
         CommandEntry {
             name: $name,
             available_over_http: true,
             handler: |$ctx, cmd, _sink| {
                 Box::pin(async move {
+                    $(let $sink = _sink;)?
                     match cmd {
                         $pat => Ok(serde_json::to_value($body)?),
                         other => Err(command_variant_mismatch($name, command_name(&other))),
@@ -215,55 +66,7 @@ macro_rules! sync_cmd {
             },
         }
     };
-    ($name:literal, $pat:pat => |$ctx:ident, $sink:ident| $body:expr) => {
-        CommandEntry {
-            name: $name,
-            available_over_http: true,
-            handler: |$ctx, cmd, $sink| {
-                Box::pin(async move {
-                    match cmd {
-                        $pat => Ok(serde_json::to_value($body)?),
-                        other => Err(command_variant_mismatch($name, command_name(&other))),
-                    }
-                })
-            },
-        }
-    };
-}
-
-macro_rules! async_cmd {
-    ($name:literal, $pat:pat => |$ctx:ident| $body:expr) => {
-        CommandEntry {
-            name: $name,
-            available_over_http: true,
-            handler: |$ctx, cmd, _sink| {
-                Box::pin(async move {
-                    match cmd {
-                        $pat => Ok(serde_json::to_value($body)?),
-                        other => Err(command_variant_mismatch($name, command_name(&other))),
-                    }
-                })
-            },
-        }
-    };
-    ($name:literal, $pat:pat => |$ctx:ident, $sink:ident| $body:expr) => {
-        CommandEntry {
-            name: $name,
-            available_over_http: true,
-            handler: |$ctx, cmd, $sink| {
-                Box::pin(async move {
-                    match cmd {
-                        $pat => Ok(serde_json::to_value($body)?),
-                        other => Err(command_variant_mismatch($name, command_name(&other))),
-                    }
-                })
-            },
-        }
-    };
-}
-
-macro_rules! blocking_cmd {
-    ($name:literal, $pat:pat => |$ctx:ident| $body:expr) => {
+    (blocking $name:literal, $pat:pat => |$ctx:ident| $body:expr) => {
         CommandEntry {
             name: $name,
             available_over_http: true,
@@ -291,177 +94,200 @@ macro_rules! blocking_cmd {
     };
 }
 
-/// Single authoritative static registry of all commands supported by noexp (`desktop` + `server`).
-pub static COMMAND_TABLE: &[CommandEntry] = &[
-    async_cmd!("get_computer_status", Command::GetComputerStatus => |ctx| ctx.get_computer_status().await?).desktop_only(),
-    async_cmd!("list_computer_windows", Command::ListComputerWindows { app } => |ctx| ctx.list_computer_windows(app.as_deref()).await?).desktop_only(),
-    async_cmd!("snapshot_computer", Command::SnapshotComputer { req } => |ctx| ctx.snapshot_computer(req).await?).desktop_only(),
-    async_cmd!("capture_computer_screenshot", Command::CaptureComputerScreenshot { req } => |ctx| ctx.capture_computer_screenshot(req).await?).desktop_only(),
-    async_cmd!("execute_computer_action", Command::ExecuteComputerAction { conversation_id, req } => |ctx, sink| ctx.execute_computer_action(conversation_id.as_deref(), req, sink).await?).desktop_only(),
+/// The single declaration of every command (GOV-002). Each line produces both the
+/// variant-to-name mapping used by typed dispatch and the `COMMAND_TABLE` entry used by
+/// raw dispatch, so a command's wire name is written once next to its handler.
+macro_rules! command_table {
+    ($(
+        $kind:ident $name:literal, $variant:ident { $($fields:tt)* }
+            => |$ctx:ident $(, $sink:ident)?| $body:expr $(, $flag:ident)? ;
+    )*) => {
+        fn command_name(cmd: &Command) -> &'static str {
+            match cmd {
+                $(Command::$variant { .. } => $name,)*
+            }
+        }
+
+        /// Single authoritative static registry of all commands supported by noexp (`desktop` + `server`).
+        pub static COMMAND_TABLE: &[CommandEntry] = &[
+            $(
+                command_entry!($kind $name, Command::$variant { $($fields)* } => |$ctx $(, $sink)?| $body)
+                    $(.$flag())?,
+            )*
+        ];
+    };
+}
+
+command_table! {
+    direct "get_computer_status", GetComputerStatus {} => |ctx| ctx.get_computer_status().await?, desktop_only;
+    direct "list_computer_windows", ListComputerWindows { app } => |ctx| ctx.list_computer_windows(app.as_deref()).await?, desktop_only;
+    direct "snapshot_computer", SnapshotComputer { req } => |ctx| ctx.snapshot_computer(req).await?, desktop_only;
+    direct "capture_computer_screenshot", CaptureComputerScreenshot { req } => |ctx| ctx.capture_computer_screenshot(req).await?, desktop_only;
+    direct "execute_computer_action", ExecuteComputerAction { conversation_id, req } => |ctx, sink| ctx.execute_computer_action(conversation_id.as_deref(), req, sink).await?, desktop_only;
     // --- Core Config, Models, Conversations & Runs ---
-    sync_cmd!("get_config", Command::GetConfig => |ctx| ctx.get_config()?),
-    sync_cmd!("save_config", Command::SaveConfig { config } => |ctx| ctx.save_config(&config)?),
-    async_cmd!("list_models", Command::ListModels => |ctx| ctx.list_models().await?),
-    async_cmd!("sync_gateway_models", Command::SyncGatewayModels => |ctx| ctx.sync_gateway_models().await?),
-    async_cmd!("test_gateway_connection", Command::TestGatewayConnection { config } => |ctx| ctx.test_gateway_connection(&config).await?),
-    sync_cmd!("list_skills", Command::ListSkills => |ctx| ctx.list_skills()?),
-    blocking_cmd!("list_conversations", Command::ListConversations { query } => |ctx| ctx.list_conversations(query.as_deref())?),
-    sync_cmd!("create_conversation", Command::CreateConversation { title, active_model, skill_id } => |ctx| ctx.create_conversation(title, active_model, skill_id)?),
-    sync_cmd!("rename_conversation", Command::RenameConversation { conversation_id, title } => |ctx| ctx.rename_conversation(&conversation_id, &title)?),
-    sync_cmd!("update_conversation_model", Command::UpdateConversationModel { conversation_id, model } => |ctx| ctx.update_conversation_model(&conversation_id, &model)?),
-    sync_cmd!("update_conversation_skill", Command::UpdateConversationSkill { conversation_id, skill_id } => |ctx| ctx.update_conversation_skill(&conversation_id, skill_id.as_deref())?),
-    async_cmd!("compact_conversation", Command::CompactConversation { conversation_id } => |ctx| ctx.compact_conversation(&conversation_id).await?),
-    async_cmd!("delete_conversation", Command::DeleteConversation { conversation_id } => |ctx| ctx.delete_conversation(&conversation_id).await?),
-    blocking_cmd!("get_conversation_tree", Command::GetConversationTree { conversation_id } => |ctx| ctx.get_conversation_tree(&conversation_id)?),
-    blocking_cmd!("switch_branch", Command::SwitchBranch { conversation_id, parent_id, child_id } => |ctx| ctx.switch_branch(&conversation_id, &parent_id, &child_id)?),
-    blocking_cmd!("fork_conversation", Command::ForkConversation { conversation_id, from_message_id } => |ctx| ctx.fork_conversation(&conversation_id, from_message_id.as_deref())?),
-    sync_cmd!("set_message_muted", Command::SetMessageMuted { conversation_id, message_id, muted } => |ctx| ctx.set_message_muted(&conversation_id, &message_id, muted)?),
-    blocking_cmd!("get_token_budget", Command::GetTokenBudget { conversation_id } => |ctx| ctx.get_token_budget(&conversation_id)?),
-    sync_cmd!("list_compaction_segments", Command::ListCompactionSegments { conversation_id } => |ctx| ctx.list_compaction_segments(&conversation_id)?),
-    sync_cmd!("restore_compacted_segment", Command::RestoreCompactedSegment { conversation_id, segment_id } => |ctx| ctx.restore_compacted_segment(&conversation_id, &segment_id)?),
-    sync_cmd!("fetch_stored_output", Command::FetchStoredOutput { ref_id, conversation_id } => |ctx| ctx.fetch_stored_output(&ref_id, conversation_id.as_deref())?),
-    async_cmd!("enhance_prompt", Command::EnhancePrompt { raw_prompt, skill_id, model_id } => |ctx| ctx.enhance_prompt(&raw_prompt, skill_id.as_deref(), model_id.as_deref()).await?),
-    sync_cmd!("send_message", Command::SendMessage { req } => |ctx, sink| ctx.send_message(req, Arc::clone(&sink))?),
-    sync_cmd!("retry_message_with_model", Command::RetryMessageWithModel { req } => |ctx, sink| ctx.retry_message_with_model(req, Arc::clone(&sink))?),
-    sync_cmd!("cancel_run", Command::CancelRun { run_id } => |ctx| ctx.cancel_run(&run_id)),
+    direct "get_config", GetConfig {} => |ctx| ctx.get_config()?;
+    direct "save_config", SaveConfig { config } => |ctx| ctx.save_config(&config)?;
+    direct "list_models", ListModels {} => |ctx| ctx.list_models().await?;
+    direct "sync_gateway_models", SyncGatewayModels {} => |ctx| ctx.sync_gateway_models().await?;
+    direct "test_gateway_connection", TestGatewayConnection { config } => |ctx| ctx.test_gateway_connection(&config).await?;
+    direct "list_skills", ListSkills {} => |ctx| ctx.list_skills()?;
+    blocking "list_conversations", ListConversations { query } => |ctx| ctx.list_conversations(query.as_deref())?;
+    direct "create_conversation", CreateConversation { title, active_model, skill_id } => |ctx| ctx.create_conversation(title, active_model, skill_id)?;
+    direct "rename_conversation", RenameConversation { conversation_id, title } => |ctx| ctx.rename_conversation(&conversation_id, &title)?;
+    direct "update_conversation_model", UpdateConversationModel { conversation_id, model } => |ctx| ctx.update_conversation_model(&conversation_id, &model)?;
+    direct "update_conversation_skill", UpdateConversationSkill { conversation_id, skill_id } => |ctx| ctx.update_conversation_skill(&conversation_id, skill_id.as_deref())?;
+    direct "compact_conversation", CompactConversation { conversation_id } => |ctx| ctx.compact_conversation(&conversation_id).await?;
+    direct "delete_conversation", DeleteConversation { conversation_id } => |ctx| ctx.delete_conversation(&conversation_id).await?;
+    blocking "get_conversation_tree", GetConversationTree { conversation_id } => |ctx| ctx.get_conversation_tree(&conversation_id)?;
+    blocking "switch_branch", SwitchBranch { conversation_id, parent_id, child_id } => |ctx| ctx.switch_branch(&conversation_id, &parent_id, &child_id)?;
+    blocking "fork_conversation", ForkConversation { conversation_id, from_message_id } => |ctx| ctx.fork_conversation(&conversation_id, from_message_id.as_deref())?;
+    direct "set_message_muted", SetMessageMuted { conversation_id, message_id, muted } => |ctx| ctx.set_message_muted(&conversation_id, &message_id, muted)?;
+    blocking "get_token_budget", GetTokenBudget { conversation_id } => |ctx| ctx.get_token_budget(&conversation_id)?;
+    direct "list_compaction_segments", ListCompactionSegments { conversation_id } => |ctx| ctx.list_compaction_segments(&conversation_id)?;
+    direct "restore_compacted_segment", RestoreCompactedSegment { conversation_id, segment_id } => |ctx| ctx.restore_compacted_segment(&conversation_id, &segment_id)?;
+    direct "fetch_stored_output", FetchStoredOutput { ref_id, conversation_id } => |ctx| ctx.fetch_stored_output(&ref_id, conversation_id.as_deref())?;
+    direct "enhance_prompt", EnhancePrompt { raw_prompt, skill_id, model_id } => |ctx| ctx.enhance_prompt(&raw_prompt, skill_id.as_deref(), model_id.as_deref()).await?;
+    direct "send_message", SendMessage { req } => |ctx, sink| ctx.send_message(req, Arc::clone(&sink))?;
+    direct "retry_message_with_model", RetryMessageWithModel { req } => |ctx, sink| ctx.retry_message_with_model(req, Arc::clone(&sink))?;
+    direct "cancel_run", CancelRun { run_id } => |ctx| ctx.cancel_run(&run_id);
     // --- Browser, Approvals, SSH & Diagnostics ---
-    async_cmd!("list_browser_spaces", Command::ListBrowserSpaces => |ctx| ctx.list_browser_spaces().await?),
-    async_cmd!("allocate_browser_space", Command::AllocateBrowserSpace { conversation_id, profile_id } => |ctx, sink| ctx.allocate_browser_space_with_profile(conversation_id, profile_id, sink.as_ref()).await?),
-    async_cmd!("release_browser_space", Command::ReleaseBrowserSpace { space_id } => |ctx| ctx.release_browser_space(&space_id).await?),
-    async_cmd!("pick_browser_element", Command::PickBrowserElement { space_id } => |ctx| ctx.pick_browser_element(&space_id).await?),
-    async_cmd!("execute_browser_script", Command::ExecuteBrowserScript { req } => |ctx, sink| ctx.execute_browser_script(req, sink.as_ref()).await?),
-    sync_cmd!("resolve_ask", Command::ResolveAsk { request_id, approved, note, decision } => |ctx, sink| ctx.resolve_ask_with_decision(&request_id, approved, note, decision, sink.as_ref())?),
-    sync_cmd!("list_pending_asks", Command::ListPendingAsks => |ctx| ctx.list_pending_asks()),
-    sync_cmd!("list_ssh_config_aliases", Command::ListSshConfigAliases => |ctx| ctx.list_ssh_config_aliases()?),
-    async_cmd!("list_ssh_profiles", Command::ListSshProfiles => |ctx| ctx.list_ssh_profiles().await?),
-    async_cmd!("save_ssh_profile", Command::SaveSshProfile { profile } => |ctx, sink| ctx.save_ssh_profile(&profile, sink.as_ref()).await?),
-    sync_cmd!("delete_ssh_profile", Command::DeleteSshProfile { profile_id } => |ctx| ctx.delete_ssh_profile(&profile_id)?),
-    async_cmd!("connect_ssh_profile", Command::ConnectSshProfile { profile_id, read_only_mode } => |ctx, sink| {
+    direct "list_browser_spaces", ListBrowserSpaces {} => |ctx| ctx.list_browser_spaces().await?;
+    direct "allocate_browser_space", AllocateBrowserSpace { conversation_id, profile_id } => |ctx, sink| ctx.allocate_browser_space_with_profile(conversation_id, profile_id, sink.as_ref()).await?;
+    direct "release_browser_space", ReleaseBrowserSpace { space_id } => |ctx| ctx.release_browser_space(&space_id).await?;
+    direct "pick_browser_element", PickBrowserElement { space_id } => |ctx| ctx.pick_browser_element(&space_id).await?;
+    direct "execute_browser_script", ExecuteBrowserScript { req } => |ctx, sink| ctx.execute_browser_script(req, sink.as_ref()).await?;
+    direct "resolve_ask", ResolveAsk { request_id, approved, note, decision } => |ctx, sink| ctx.resolve_ask_with_decision(&request_id, approved, note, decision, sink.as_ref())?;
+    direct "list_pending_asks", ListPendingAsks {} => |ctx| ctx.list_pending_asks();
+    direct "list_ssh_config_aliases", ListSshConfigAliases {} => |ctx| ctx.list_ssh_config_aliases()?;
+    direct "list_ssh_profiles", ListSshProfiles {} => |ctx| ctx.list_ssh_profiles().await?;
+    direct "save_ssh_profile", SaveSshProfile { profile } => |ctx, sink| ctx.save_ssh_profile(&profile, sink.as_ref()).await?;
+    direct "delete_ssh_profile", DeleteSshProfile { profile_id } => |ctx| ctx.delete_ssh_profile(&profile_id)?;
+    direct "connect_ssh_profile", ConnectSshProfile { profile_id, read_only_mode } => |ctx, sink| {
         let ro = match read_only_mode {
             Some(v) => v,
             None => true,
         };
         ctx.connect_ssh_profile(&profile_id, ro, sink.as_ref()).await?
-    }),
-    async_cmd!("disconnect_ssh_profile", Command::DisconnectSshProfile { profile_id } => |ctx, sink| ctx.disconnect_ssh_profile(&profile_id, sink.as_ref()).await?),
-    async_cmd!("add_ssh_port_forward", Command::AddSshPortForward { profile_id, local_port, remote_port } => |ctx, sink| ctx.add_ssh_port_forward(&profile_id, local_port, remote_port, sink.as_ref()).await?),
-    async_cmd!("cancel_ssh_port_forward", Command::CancelSshPortForward { profile_id, local_port, remote_port } => |ctx, sink| ctx.cancel_ssh_port_forward(&profile_id, local_port, remote_port, sink.as_ref()).await?),
-    async_cmd!("execute_ssh_command", Command::ExecuteSshCommand { req } => |ctx, sink| ctx.execute_ssh_command(req, sink.as_ref()).await?),
-    sync_cmd!("get_run_trace", Command::GetRunTrace { run_id, conversation_id, limit } => |ctx| ctx.get_run_trace(run_id.as_deref(), conversation_id.as_deref(), limit)?),
-    sync_cmd!("report_client_log", Command::ReportClientLog { entry } => |ctx| ctx.report_client_log(&entry)?),
+    };
+    direct "disconnect_ssh_profile", DisconnectSshProfile { profile_id } => |ctx, sink| ctx.disconnect_ssh_profile(&profile_id, sink.as_ref()).await?;
+    direct "add_ssh_port_forward", AddSshPortForward { profile_id, local_port, remote_port } => |ctx, sink| ctx.add_ssh_port_forward(&profile_id, local_port, remote_port, sink.as_ref()).await?;
+    direct "cancel_ssh_port_forward", CancelSshPortForward { profile_id, local_port, remote_port } => |ctx, sink| ctx.cancel_ssh_port_forward(&profile_id, local_port, remote_port, sink.as_ref()).await?;
+    direct "execute_ssh_command", ExecuteSshCommand { req } => |ctx, sink| ctx.execute_ssh_command(req, sink.as_ref()).await?;
+    direct "get_run_trace", GetRunTrace { run_id, conversation_id, limit } => |ctx| ctx.get_run_trace(run_id.as_deref(), conversation_id.as_deref(), limit)?;
+    direct "report_client_log", ReportClientLog { entry } => |ctx| ctx.report_client_log(&entry)?;
     // --- Memory Palaces, Browser Profiles/Site Permissions & Capabilities ---
-    sync_cmd!("list_palaces", Command::ListPalaces => |ctx| ctx.list_palaces()?),
-    sync_cmd!("save_palace", Command::SavePalace { palace } => |ctx| ctx.save_palace(&palace)?),
-    sync_cmd!("delete_palace", Command::DeletePalace { palace_id } => |ctx| ctx.delete_palace(&palace_id)?),
-    sync_cmd!("mount_palaces", Command::MountPalaces { conversation_id, palace_ids } => |ctx| ctx.mount_palaces(&conversation_id, &palace_ids)?),
-    sync_cmd!("list_mounted_palaces", Command::ListMountedPalaces { conversation_id } => |ctx| ctx.list_mounted_palaces(&conversation_id)?),
-    async_cmd!("list_memories", Command::ListMemories { palace_id, room, query, limit } => |ctx| ctx.list_memories(&palace_id, room.as_deref(), query.as_deref(), limit).await?),
-    async_cmd!("remember_entry", Command::RememberEntry { palace_id, room, content, conversation_id, message_id, source } => |ctx, sink| ctx.remember_entry(&palace_id, &room, &content, conversation_id, message_id, source, sink.as_ref()).await?),
-    async_cmd!("delete_memory", Command::DeleteMemory { palace_id, entry_id } => |ctx| ctx.delete_memory(&palace_id, &entry_id).await?),
-    async_cmd!("export_palace", Command::ExportPalace { palace_id } => |ctx| ctx.export_palace(&palace_id).await?),
-    async_cmd!("import_palace", Command::ImportPalace { palace_id, entries } => |ctx| ctx.import_palace(&palace_id, &entries).await?),
-    async_cmd!("rebuild_palace_index", Command::RebuildPalaceIndex { palace_id } => |ctx| ctx.rebuild_palace_index(&palace_id).await?),
-    async_cmd!("list_browser_profiles", Command::ListBrowserProfiles => |ctx| ctx.list_browser_profiles().await?),
-    async_cmd!("cancel_browser_exec", Command::CancelBrowserExec { space_id } => |ctx| ctx.cancel_browser_exec(&space_id).await?),
-    sync_cmd!("list_site_permissions", Command::ListSitePermissions { conversation_id } => |ctx| ctx.list_site_permissions(&conversation_id)?),
-    sync_cmd!("revoke_site_permission", Command::RevokeSitePermission { conversation_id, origin } => |ctx| ctx.revoke_site_permission(&conversation_id, &origin)?),
-    sync_cmd!("list_conversation_capabilities", Command::ListConversationCapabilities { conversation_id } => |ctx| ctx.list_conversation_capabilities(&conversation_id)?),
-    sync_cmd!("revoke_conversation_capability", Command::RevokeConversationCapability { conversation_id, capability } => |ctx| ctx.revoke_conversation_capability(&conversation_id, capability)?),
+    direct "list_palaces", ListPalaces {} => |ctx| ctx.list_palaces()?;
+    direct "save_palace", SavePalace { palace } => |ctx| ctx.save_palace(&palace)?;
+    direct "delete_palace", DeletePalace { palace_id } => |ctx| ctx.delete_palace(&palace_id)?;
+    direct "mount_palaces", MountPalaces { conversation_id, palace_ids } => |ctx| ctx.mount_palaces(&conversation_id, &palace_ids)?;
+    direct "list_mounted_palaces", ListMountedPalaces { conversation_id } => |ctx| ctx.list_mounted_palaces(&conversation_id)?;
+    direct "list_memories", ListMemories { palace_id, room, query, limit } => |ctx| ctx.list_memories(&palace_id, room.as_deref(), query.as_deref(), limit).await?;
+    direct "remember_entry", RememberEntry { palace_id, room, content, conversation_id, message_id, source } => |ctx, sink| ctx.remember_entry(&palace_id, &room, &content, conversation_id, message_id, source, sink.as_ref()).await?;
+    direct "delete_memory", DeleteMemory { palace_id, entry_id } => |ctx| ctx.delete_memory(&palace_id, &entry_id).await?;
+    direct "export_palace", ExportPalace { palace_id } => |ctx| ctx.export_palace(&palace_id).await?;
+    direct "import_palace", ImportPalace { palace_id, entries } => |ctx| ctx.import_palace(&palace_id, &entries).await?;
+    direct "rebuild_palace_index", RebuildPalaceIndex { palace_id } => |ctx| ctx.rebuild_palace_index(&palace_id).await?;
+    direct "list_browser_profiles", ListBrowserProfiles {} => |ctx| ctx.list_browser_profiles().await?;
+    direct "cancel_browser_exec", CancelBrowserExec { space_id } => |ctx| ctx.cancel_browser_exec(&space_id).await?;
+    direct "list_site_permissions", ListSitePermissions { conversation_id } => |ctx| ctx.list_site_permissions(&conversation_id)?;
+    direct "revoke_site_permission", RevokeSitePermission { conversation_id, origin } => |ctx| ctx.revoke_site_permission(&conversation_id, &origin)?;
+    direct "list_conversation_capabilities", ListConversationCapabilities { conversation_id } => |ctx| ctx.list_conversation_capabilities(&conversation_id)?;
+    direct "revoke_conversation_capability", RevokeConversationCapability { conversation_id, capability } => |ctx| ctx.revoke_conversation_capability(&conversation_id, capability)?;
     // --- MCP Plugins, Guard Rules, Roles & Diagnose ---
-    sync_cmd!("list_plugins", Command::ListPlugins => |ctx| ctx.list_plugins()?),
-    sync_cmd!("register_plugin_manifest", Command::RegisterPluginManifest { manifest } => |ctx| ctx.register_plugin_manifest(manifest)?),
-    async_cmd!("approve_plugin_start", Command::ApprovePluginStart { plugin_id } => |ctx| ctx.approve_plugin_start(&plugin_id).await?),
-    sync_cmd!("enable_plugin_tools", Command::EnablePluginTools { plugin_id } => |ctx| ctx.enable_plugin_tools(&plugin_id)?),
-    async_cmd!("disable_plugin", Command::DisablePlugin { plugin_id } => |ctx| ctx.disable_plugin(&plugin_id).await?),
-    async_cmd!("delete_plugin", Command::DeletePlugin { plugin_id } => |ctx| ctx.delete_plugin(&plugin_id).await?),
-    sync_cmd!("set_plugin_tool_auto_approve", Command::SetPluginToolAutoApprove { plugin_id, tool_name, auto_approve } => |ctx| ctx.set_plugin_tool_auto_approve(&plugin_id, &tool_name, auto_approve)?),
-    sync_cmd!("list_guard_rules", Command::ListGuardRules => |ctx| ctx.list_guard_rules()?),
-    sync_cmd!("save_user_guard_rule", Command::SaveUserGuardRule { rule } => |ctx| ctx.save_user_guard_rule(rule)?),
-    sync_cmd!("delete_user_guard_rule", Command::DeleteUserGuardRule { rule_id } => |ctx| ctx.delete_user_guard_rule(&rule_id)?),
-    sync_cmd!("save_rule_exception", Command::SaveRuleException { exception } => |ctx| ctx.save_rule_exception(exception)?),
-    sync_cmd!("delete_rule_exception", Command::DeleteRuleException { exception_id } => |ctx| ctx.delete_rule_exception(&exception_id)?),
-    sync_cmd!("reset_guard_rules", Command::ResetGuardRules => |ctx| ctx.reset_guard_rules()?),
-    sync_cmd!("list_agent_roles", Command::ListAgentRoles => |ctx| ctx.list_agent_roles()?),
-    sync_cmd!("save_custom_role", Command::SaveCustomRole { role } => |ctx| ctx.save_custom_role(role)?),
-    sync_cmd!("delete_custom_role", Command::DeleteCustomRole { role_id } => |ctx| ctx.delete_custom_role(&role_id)?),
-    async_cmd!("run_diagnose", Command::RunDiagnose => |ctx| ctx.run_diagnose().await?),
+    direct "list_plugins", ListPlugins {} => |ctx| ctx.list_plugins()?;
+    direct "register_plugin_manifest", RegisterPluginManifest { manifest } => |ctx| ctx.register_plugin_manifest(manifest)?;
+    direct "approve_plugin_start", ApprovePluginStart { plugin_id } => |ctx| ctx.approve_plugin_start(&plugin_id).await?;
+    direct "enable_plugin_tools", EnablePluginTools { plugin_id } => |ctx| ctx.enable_plugin_tools(&plugin_id)?;
+    direct "disable_plugin", DisablePlugin { plugin_id } => |ctx| ctx.disable_plugin(&plugin_id).await?;
+    direct "delete_plugin", DeletePlugin { plugin_id } => |ctx| ctx.delete_plugin(&plugin_id).await?;
+    direct "set_plugin_tool_auto_approve", SetPluginToolAutoApprove { plugin_id, tool_name, auto_approve } => |ctx| ctx.set_plugin_tool_auto_approve(&plugin_id, &tool_name, auto_approve)?;
+    direct "list_guard_rules", ListGuardRules {} => |ctx| ctx.list_guard_rules()?;
+    direct "save_user_guard_rule", SaveUserGuardRule { rule } => |ctx| ctx.save_user_guard_rule(rule)?;
+    direct "delete_user_guard_rule", DeleteUserGuardRule { rule_id } => |ctx| ctx.delete_user_guard_rule(&rule_id)?;
+    direct "save_rule_exception", SaveRuleException { exception } => |ctx| ctx.save_rule_exception(exception)?;
+    direct "delete_rule_exception", DeleteRuleException { exception_id } => |ctx| ctx.delete_rule_exception(&exception_id)?;
+    direct "reset_guard_rules", ResetGuardRules {} => |ctx| ctx.reset_guard_rules()?;
+    direct "list_agent_roles", ListAgentRoles {} => |ctx| ctx.list_agent_roles()?;
+    direct "save_custom_role", SaveCustomRole { role } => |ctx| ctx.save_custom_role(role)?;
+    direct "delete_custom_role", DeleteCustomRole { role_id } => |ctx| ctx.delete_custom_role(&role_id)?;
+    direct "run_diagnose", RunDiagnose {} => |ctx| ctx.run_diagnose().await?;
     // --- Feedback, Monitor, Metrics & Milestones ---
-    sync_cmd!("submit_feedback", Command::SubmitFeedback { title, description, error_code, source_file, source_line, module_path, run_id, conversation_id, tags } => |ctx| ctx.submit_feedback(title, description, error_code, source_file, source_line, module_path, run_id, conversation_id, tags)?),
-    sync_cmd!("list_feedback", Command::ListFeedback { status, tag, limit } => |ctx| ctx.list_feedback(status, tag.as_deref(), limit)?),
-    sync_cmd!("update_feedback_status", Command::UpdateFeedbackStatus { feedback_id, status } => |ctx| ctx.update_feedback_status(&feedback_id, status)?),
-    sync_cmd!("get_monitor_dashboard", Command::GetMonitorDashboard { window_hours } => |ctx| ctx.get_monitor_dashboard(window_hours)?),
-    sync_cmd!("get_code_metrics", Command::GetCodeMetrics => |ctx| ctx.get_code_metrics()?),
-    sync_cmd!("list_version_milestones", Command::ListVersionMilestones => |ctx| ctx.list_version_milestones()?),
+    direct "submit_feedback", SubmitFeedback { title, description, error_code, source_file, source_line, module_path, run_id, conversation_id, tags } => |ctx| ctx.submit_feedback(title, description, error_code, source_file, source_line, module_path, run_id, conversation_id, tags)?;
+    direct "list_feedback", ListFeedback { status, tag, limit } => |ctx| ctx.list_feedback(status, tag.as_deref(), limit)?;
+    direct "update_feedback_status", UpdateFeedbackStatus { feedback_id, status } => |ctx| ctx.update_feedback_status(&feedback_id, status)?;
+    direct "get_monitor_dashboard", GetMonitorDashboard { window_hours } => |ctx| ctx.get_monitor_dashboard(window_hours)?;
+    direct "get_code_metrics", GetCodeMetrics {} => |ctx| ctx.get_code_metrics()?;
+    direct "list_version_milestones", ListVersionMilestones {} => |ctx| ctx.list_version_milestones()?;
     // --- Skills, Conversation Tags & Schedules ---
-    sync_cmd!("save_skill", Command::SaveSkill { skill } => |ctx| ctx.save_skill(skill)?),
-    sync_cmd!("delete_skill", Command::DeleteSkill { skill_id } => |ctx| ctx.delete_skill(&skill_id)?),
-    sync_cmd!("export_skills", Command::ExportSkills => |ctx| ctx.export_skills()?),
-    sync_cmd!("import_skills", Command::ImportSkills { skills } => |ctx| ctx.import_skills(skills)?),
-    sync_cmd!("update_conversation_tags", Command::UpdateConversationTags { conversation_id, tags } => |ctx| ctx.update_conversation_tags(&conversation_id, &tags)?),
-    sync_cmd!("list_schedule_jobs", Command::ListScheduleJobs => |ctx| ctx.list_schedule_jobs()?),
-    sync_cmd!("save_schedule_job", Command::SaveScheduleJob { job } => |ctx| ctx.save_schedule_job(job)?),
-    sync_cmd!("delete_schedule_job", Command::DeleteScheduleJob { job_id } => |ctx| ctx.delete_schedule_job(&job_id)?),
-    sync_cmd!("toggle_schedule_job", Command::ToggleScheduleJob { job_id, enabled } => |ctx| ctx.toggle_schedule_job(&job_id, enabled)?),
-    async_cmd!("run_schedule_job_now", Command::RunScheduleJobNow { job_id } => |ctx| ctx.run_schedule_job_now(&job_id).await?),
-    sync_cmd!("list_schedule_runs", Command::ListScheduleRuns { job_id, limit } => |ctx| ctx.list_schedule_runs(job_id.as_deref(), limit)?),
+    direct "save_skill", SaveSkill { skill } => |ctx| ctx.save_skill(skill)?;
+    direct "delete_skill", DeleteSkill { skill_id } => |ctx| ctx.delete_skill(&skill_id)?;
+    direct "export_skills", ExportSkills {} => |ctx| ctx.export_skills()?;
+    direct "import_skills", ImportSkills { skills } => |ctx| ctx.import_skills(skills)?;
+    direct "update_conversation_tags", UpdateConversationTags { conversation_id, tags } => |ctx| ctx.update_conversation_tags(&conversation_id, &tags)?;
+    direct "list_schedule_jobs", ListScheduleJobs {} => |ctx| ctx.list_schedule_jobs()?;
+    direct "save_schedule_job", SaveScheduleJob { job } => |ctx| ctx.save_schedule_job(job)?;
+    direct "delete_schedule_job", DeleteScheduleJob { job_id } => |ctx| ctx.delete_schedule_job(&job_id)?;
+    direct "toggle_schedule_job", ToggleScheduleJob { job_id, enabled } => |ctx| ctx.toggle_schedule_job(&job_id, enabled)?;
+    direct "run_schedule_job_now", RunScheduleJobNow { job_id } => |ctx| ctx.run_schedule_job_now(&job_id).await?;
+    direct "list_schedule_runs", ListScheduleRuns { job_id, limit } => |ctx| ctx.list_schedule_runs(job_id.as_deref(), limit)?;
     // --- Todos & Hierarchical Work Tasks ---
-    sync_cmd!("list_todos", Command::ListTodos { include_done, tag } => |ctx| {
+    direct "list_todos", ListTodos { include_done, tag } => |ctx| {
         let inc = match include_done {
             Some(v) => v,
             None => true,
         };
         ctx.list_todos(inc, tag.as_deref())?
-    }),
-    sync_cmd!("save_todo", Command::SaveTodo { todo } => |ctx| ctx.save_todo(todo)?),
-    sync_cmd!("delete_todo", Command::DeleteTodo { todo_id } => |ctx| ctx.delete_todo(&todo_id)?),
-    sync_cmd!("list_work_tasks", Command::ListWorkTasks { status, assigned_role, tag } => |ctx| ctx.list_work_tasks(status, assigned_role.as_deref(), tag.as_deref())?),
-    sync_cmd!("save_work_task", Command::SaveWorkTask { task } => |ctx| ctx.save_work_task(task)?),
-    sync_cmd!("delete_work_task", Command::DeleteWorkTask { task_id } => |ctx| ctx.delete_work_task(&task_id)?),
+    };
+    direct "save_todo", SaveTodo { todo } => |ctx| ctx.save_todo(todo)?;
+    direct "delete_todo", DeleteTodo { todo_id } => |ctx| ctx.delete_todo(&todo_id)?;
+    direct "list_work_tasks", ListWorkTasks { status, assigned_role, tag } => |ctx| ctx.list_work_tasks(status, assigned_role.as_deref(), tag.as_deref())?;
+    direct "save_work_task", SaveWorkTask { task } => |ctx| ctx.save_work_task(task)?;
+    direct "delete_work_task", DeleteWorkTask { task_id } => |ctx| ctx.delete_work_task(&task_id)?;
     // --- Workspace, Git, Permissions, Managed Terminal, Workflows & Background Tasks ---
-    async_cmd!("browse_local_directories", Command::BrowseLocalDirectories { path } => |ctx| ctx.browse_local_directories(path.as_deref()).await?),
-    async_cmd!("pick_native_folder", Command::PickNativeFolder => |ctx| ctx.pick_native_folder().await?).desktop_only(),
-    async_cmd!("list_workspace_entries", Command::ListWorkspaceEntries { conversation_id, rel_dir } => |ctx, sink| ctx.list_workspace_entries(&conversation_id, rel_dir.as_deref(), sink.as_ref()).await?),
-    async_cmd!("read_workspace_file", Command::ReadWorkspaceFile { conversation_id, rel_path } => |ctx, sink| ctx.read_workspace_file(&conversation_id, &rel_path, sink.as_ref()).await?),
-    async_cmd!("write_workspace_file", Command::WriteWorkspaceFile { conversation_id, rel_path, content, expected_revision } => |ctx, sink| ctx.write_workspace_file(&conversation_id, &rel_path, content, expected_revision.as_deref(), sink.as_ref()).await?),
-    async_cmd!("mutate_workspace_entry", Command::MutateWorkspaceEntry { conversation_id, op, rel_path, target_rel_path, confirm_recursive } => |ctx, sink| ctx.mutate_workspace_entry(&conversation_id, op, &rel_path, target_rel_path.as_deref(), confirm_recursive == Some(true), sink.as_ref()).await?),
-    async_cmd!("init_workspace_git", Command::InitWorkspaceGit { conversation_id } => |ctx, sink| ctx.init_workspace_git(&conversation_id, sink.as_ref()).await?),
-    sync_cmd!("bind_workspace", Command::BindWorkspace { conversation_id, workspace_root } => |ctx| ctx.bind_workspace(&conversation_id, workspace_root.as_deref())?),
-    async_cmd!("create_workspace", Command::CreateWorkspace { conversation_id, name } => |ctx, sink| ctx.create_workspace(&conversation_id, name.as_deref(), sink.as_ref()).await?),
-    async_cmd!("reveal_workspace", Command::RevealWorkspace { conversation_id } => |ctx| ctx.reveal_workspace(&conversation_id).await?).desktop_only(),
-    async_cmd!("get_workspace_status", Command::GetWorkspaceStatus { conversation_id } => |ctx| ctx.get_workspace_status(&conversation_id).await?),
-    async_cmd!("create_git_worktree", Command::CreateGitWorktree { conversation_id, branch_name } => |ctx| ctx.create_git_worktree(&conversation_id, &branch_name).await?),
-    async_cmd!("get_git_diff", Command::GetGitDiff { conversation_id } => |ctx| ctx.get_git_diff(&conversation_id).await?),
-    async_cmd!("get_structured_diff", Command::GetStructuredDiff { conversation_id, scope, checkpoint_id } => |ctx, sink| ctx.get_structured_diff(&conversation_id, scope.as_deref(), checkpoint_id.as_deref(), Some(sink.as_ref())).await?),
-    async_cmd!("create_checkpoint", Command::CreateCheckpoint { conversation_id, label } => |ctx| ctx.create_checkpoint(&conversation_id, &label).await?),
-    async_cmd!("rollback_checkpoint", Command::RollbackCheckpoint { conversation_id, checkpoint_id, truncate_conversation } => |ctx, sink| ctx.rollback_checkpoint_with_options(&conversation_id, &checkpoint_id, matches!(truncate_conversation, Some(true)), Some(sink.as_ref())).await?),
-    async_cmd!("revert_checkpoint_file", Command::RevertCheckpointFile { conversation_id, checkpoint_id, file_path } => |ctx, sink| ctx.revert_checkpoint_file(&conversation_id, &checkpoint_id, &file_path, Some(sink.as_ref())).await?),
-    async_cmd!("set_conversation_permission", Command::SetConversationPermission { conversation_id, mode } => |ctx| ctx.set_conversation_permission(&conversation_id, mode).await?),
-    async_cmd!("execute_terminal_command", Command::ExecuteTerminalCommand { req } => |ctx, sink| ctx.execute_terminal_command(req, sink).await?),
-    async_cmd!("cancel_terminal_command", Command::CancelTerminalCommand { exec_id } => |ctx| ctx.cancel_terminal_command(&exec_id).await?),
-    sync_cmd!("get_workflow_state", Command::GetWorkflowState { conversation_id } => |ctx| ctx.get_workflow_state(&conversation_id)?),
-    sync_cmd!("save_workflow_plan", Command::SaveWorkflowPlan { state } => |ctx| ctx.save_workflow_plan(state)?),
-    async_cmd!("approve_workflow_plan", Command::ApproveWorkflowPlan { conversation_id } => |ctx| ctx.approve_workflow_plan(&conversation_id).await?),
-    async_cmd!("advance_workflow_stage", Command::AdvanceWorkflowStage { conversation_id, stage } => |ctx, sink| ctx.advance_workflow_stage_async(&conversation_id, stage, sink).await?),
-    sync_cmd!("list_background_tasks", Command::ListBackgroundTasks => |ctx| ctx.list_background_tasks()?),
-    async_cmd!("cancel_background_task", Command::CancelBackgroundTask { task_id } => |ctx| ctx.cancel_background_task(&task_id).await?),
-    sync_cmd!("list_workspace_hooks", Command::ListWorkspaceHooks { conversation_id } => |ctx| ctx.list_workspace_hooks(&conversation_id)?),
-    sync_cmd!("approve_workspace_hooks", Command::ApproveWorkspaceHooks { conversation_id, config_sha256 } => |ctx| ctx.approve_workspace_hooks(&conversation_id, &config_sha256)?),
-    async_cmd!("generate_commit_message", Command::GenerateCommitMessage { conversation_id, files } => |ctx| ctx.generate_commit_message(&conversation_id, &files).await?),
-    async_cmd!("generate_branch_name", Command::GenerateBranchName { conversation_id, user_message, naming_mode } => |ctx| ctx.generate_branch_name(conversation_id.as_deref(), &user_message, naming_mode.as_deref()).await?),
-    async_cmd!("commit_workspace_changes", Command::CommitWorkspaceChanges { conversation_id, subject, body, files } => |ctx, sink| ctx.commit_workspace_changes(&conversation_id, &subject, &body, &files, sink).await?),
-    async_cmd!("push_workspace_branch", Command::PushWorkspaceBranch { conversation_id, remote, branch } => |ctx, sink| ctx.push_workspace_branch(&conversation_id, remote.as_deref(), branch.as_deref(), sink).await?),
-    async_cmd!("start_prompt_fanout", Command::StartPromptFanout { conversation_id, prompt, targets } => |ctx, sink| ctx.start_prompt_fanout(&conversation_id, &prompt, &targets, sink).await?),
-    sync_cmd!("get_fanout_session", Command::GetFanoutSession { session_id, conversation_id } => |ctx| ctx.get_fanout_session(session_id.as_deref(), conversation_id.as_deref())?),
-    async_cmd!("merge_fanout_branch", Command::MergeFanoutBranch { session_id, branch_id } => |ctx, sink| ctx.merge_fanout_branch(&session_id, &branch_id, sink).await?),
-    async_cmd!("discard_fanout", Command::DiscardFanout { session_id } => |ctx, sink| ctx.discard_fanout(&session_id, sink).await?),
+    direct "browse_local_directories", BrowseLocalDirectories { path } => |ctx| ctx.browse_local_directories(path.as_deref()).await?;
+    direct "pick_native_folder", PickNativeFolder {} => |ctx| ctx.pick_native_folder().await?, desktop_only;
+    direct "list_workspace_entries", ListWorkspaceEntries { conversation_id, rel_dir } => |ctx, sink| ctx.list_workspace_entries(&conversation_id, rel_dir.as_deref(), sink.as_ref()).await?;
+    direct "read_workspace_file", ReadWorkspaceFile { conversation_id, rel_path } => |ctx, sink| ctx.read_workspace_file(&conversation_id, &rel_path, sink.as_ref()).await?;
+    direct "write_workspace_file", WriteWorkspaceFile { conversation_id, rel_path, content, expected_revision } => |ctx, sink| ctx.write_workspace_file(&conversation_id, &rel_path, content, expected_revision.as_deref(), sink.as_ref()).await?;
+    direct "mutate_workspace_entry", MutateWorkspaceEntry { conversation_id, op, rel_path, target_rel_path, confirm_recursive } => |ctx, sink| ctx.mutate_workspace_entry(&conversation_id, op, &rel_path, target_rel_path.as_deref(), confirm_recursive == Some(true), sink.as_ref()).await?;
+    direct "init_workspace_git", InitWorkspaceGit { conversation_id } => |ctx, sink| ctx.init_workspace_git(&conversation_id, sink.as_ref()).await?;
+    direct "bind_workspace", BindWorkspace { conversation_id, workspace_root } => |ctx| ctx.bind_workspace(&conversation_id, workspace_root.as_deref())?;
+    direct "create_workspace", CreateWorkspace { conversation_id, name } => |ctx, sink| ctx.create_workspace(&conversation_id, name.as_deref(), sink.as_ref()).await?;
+    direct "reveal_workspace", RevealWorkspace { conversation_id } => |ctx| ctx.reveal_workspace(&conversation_id).await?, desktop_only;
+    direct "get_workspace_status", GetWorkspaceStatus { conversation_id } => |ctx| ctx.get_workspace_status(&conversation_id).await?;
+    direct "create_git_worktree", CreateGitWorktree { conversation_id, branch_name } => |ctx| ctx.create_git_worktree(&conversation_id, &branch_name).await?;
+    direct "get_git_diff", GetGitDiff { conversation_id } => |ctx| ctx.get_git_diff(&conversation_id).await?;
+    direct "get_structured_diff", GetStructuredDiff { conversation_id, scope, checkpoint_id } => |ctx, sink| ctx.get_structured_diff(&conversation_id, scope.as_deref(), checkpoint_id.as_deref(), Some(sink.as_ref())).await?;
+    direct "create_checkpoint", CreateCheckpoint { conversation_id, label } => |ctx| ctx.create_checkpoint(&conversation_id, &label).await?;
+    direct "rollback_checkpoint", RollbackCheckpoint { conversation_id, checkpoint_id, truncate_conversation } => |ctx, sink| ctx.rollback_checkpoint_with_options(&conversation_id, &checkpoint_id, matches!(truncate_conversation, Some(true)), Some(sink.as_ref())).await?;
+    direct "revert_checkpoint_file", RevertCheckpointFile { conversation_id, checkpoint_id, file_path } => |ctx, sink| ctx.revert_checkpoint_file(&conversation_id, &checkpoint_id, &file_path, Some(sink.as_ref())).await?;
+    direct "set_conversation_permission", SetConversationPermission { conversation_id, mode } => |ctx| ctx.set_conversation_permission(&conversation_id, mode).await?;
+    direct "execute_terminal_command", ExecuteTerminalCommand { req } => |ctx, sink| ctx.execute_terminal_command(req, sink).await?;
+    direct "cancel_terminal_command", CancelTerminalCommand { exec_id } => |ctx| ctx.cancel_terminal_command(&exec_id).await?;
+    direct "get_workflow_state", GetWorkflowState { conversation_id } => |ctx| ctx.get_workflow_state(&conversation_id)?;
+    direct "save_workflow_plan", SaveWorkflowPlan { state } => |ctx| ctx.save_workflow_plan(state)?;
+    direct "approve_workflow_plan", ApproveWorkflowPlan { conversation_id } => |ctx| ctx.approve_workflow_plan(&conversation_id).await?;
+    direct "advance_workflow_stage", AdvanceWorkflowStage { conversation_id, stage } => |ctx, sink| ctx.advance_workflow_stage_async(&conversation_id, stage, sink).await?;
+    direct "list_background_tasks", ListBackgroundTasks {} => |ctx| ctx.list_background_tasks()?;
+    direct "cancel_background_task", CancelBackgroundTask { task_id } => |ctx| ctx.cancel_background_task(&task_id).await?;
+    direct "list_workspace_hooks", ListWorkspaceHooks { conversation_id } => |ctx| ctx.list_workspace_hooks(&conversation_id)?;
+    direct "approve_workspace_hooks", ApproveWorkspaceHooks { conversation_id, config_sha256 } => |ctx| ctx.approve_workspace_hooks(&conversation_id, &config_sha256)?;
+    direct "generate_commit_message", GenerateCommitMessage { conversation_id, files } => |ctx| ctx.generate_commit_message(&conversation_id, &files).await?;
+    direct "generate_branch_name", GenerateBranchName { conversation_id, user_message, naming_mode } => |ctx| ctx.generate_branch_name(conversation_id.as_deref(), &user_message, naming_mode.as_deref()).await?;
+    direct "commit_workspace_changes", CommitWorkspaceChanges { conversation_id, subject, body, files } => |ctx, sink| ctx.commit_workspace_changes(&conversation_id, &subject, &body, &files, sink).await?;
+    direct "push_workspace_branch", PushWorkspaceBranch { conversation_id, remote, branch } => |ctx, sink| ctx.push_workspace_branch(&conversation_id, remote.as_deref(), branch.as_deref(), sink).await?;
+    direct "start_prompt_fanout", StartPromptFanout { conversation_id, prompt, targets } => |ctx, sink| ctx.start_prompt_fanout(&conversation_id, &prompt, &targets, sink).await?;
+    direct "get_fanout_session", GetFanoutSession { session_id, conversation_id } => |ctx| ctx.get_fanout_session(session_id.as_deref(), conversation_id.as_deref())?;
+    direct "merge_fanout_branch", MergeFanoutBranch { session_id, branch_id } => |ctx, sink| ctx.merge_fanout_branch(&session_id, &branch_id, sink).await?;
+    direct "discard_fanout", DiscardFanout { session_id } => |ctx, sink| ctx.discard_fanout(&session_id, sink).await?;
     // --- Card 6.4 (R6): Backend-Persisted Message Queue & Immediate Interrupt (`inject`) ---
-    sync_cmd!("list_queued_messages", Command::ListQueuedMessages { conversation_id } => |ctx| ctx.list_queued_messages(&conversation_id)?),
-    sync_cmd!("enqueue_message", Command::EnqueueMessage { conversation_id, content, attachments } => |ctx, sink| ctx.enqueue_message(&conversation_id, &content, &attachments, sink)?),
-    sync_cmd!("update_queued_message", Command::UpdateQueuedMessage { message_id, content } => |ctx, sink| ctx.update_queued_message(&message_id, &content, sink)?),
-    sync_cmd!("delete_queued_message", Command::DeleteQueuedMessage { message_id } => |ctx, sink| ctx.delete_queued_message(&message_id, sink)?),
-    sync_cmd!("resume_message_queue", Command::ResumeMessageQueue { conversation_id } => |ctx, sink| ctx.resume_message_queue(&conversation_id, sink)?),
-    sync_cmd!("inject_run_message", Command::InjectRunMessage { conversation_id, run_id, content, queued_message_id } => |ctx, sink| ctx.inject_run_message(&conversation_id, run_id.as_deref(), content, queued_message_id.as_deref(), sink)?),
-];
+    direct "list_queued_messages", ListQueuedMessages { conversation_id } => |ctx| ctx.list_queued_messages(&conversation_id)?;
+    direct "enqueue_message", EnqueueMessage { conversation_id, content, attachments } => |ctx, sink| ctx.enqueue_message(&conversation_id, &content, &attachments, sink)?;
+    direct "update_queued_message", UpdateQueuedMessage { message_id, content } => |ctx, sink| ctx.update_queued_message(&message_id, &content, sink)?;
+    direct "delete_queued_message", DeleteQueuedMessage { message_id } => |ctx, sink| ctx.delete_queued_message(&message_id, sink)?;
+    direct "resume_message_queue", ResumeMessageQueue { conversation_id } => |ctx, sink| ctx.resume_message_queue(&conversation_id, sink)?;
+    direct "inject_run_message", InjectRunMessage { conversation_id, run_id, content, queued_message_id } => |ctx, sink| ctx.inject_run_message(&conversation_id, run_id.as_deref(), content, queued_message_id.as_deref(), sink)?;
+}
 
 static COMMAND_INDEX: OnceLock<HashMap<&'static str, &'static CommandEntry>> = OnceLock::new();
 
@@ -578,6 +404,25 @@ mod tests {
         assert_command_table_unique().expect("COMMAND_TABLE must have unique names");
         let index = command_index().expect("command index initialized");
         assert_eq!(index.len(), COMMAND_TABLE.len());
+    }
+
+    /// Every declared name must be the serde wire tag of the variant it is declared with,
+    /// otherwise raw HTTP dispatch would route a name to a handler for another variant.
+    #[test]
+    fn every_declared_name_is_the_serde_wire_tag_of_its_variant() {
+        for entry in COMMAND_TABLE {
+            match serde_json::from_value::<Command>(json!({ "cmd": entry.name })) {
+                Ok(cmd) => assert_eq!(command_name(&cmd), entry.name),
+                Err(err) => {
+                    let message = err.to_string();
+                    assert!(
+                        !message.contains("unknown variant"),
+                        "'{}' is not a Command wire name: {message}",
+                        entry.name
+                    );
+                }
+            }
+        }
     }
 
     #[test]

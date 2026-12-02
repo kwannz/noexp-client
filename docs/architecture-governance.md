@@ -115,7 +115,7 @@ SIDE-01 的旧分叉入口复制祖先链和整份滚动摘要后跳转主聊天
 | 编号 | 证据与问题 | 完整迁移范围及验证要求 | 状态 |
 | --- | --- | --- | --- |
 | GOV-001 | 主、子运行使用 Responses 的 `function_call_output.call_id` 续接工具结果 | 已实现协议迁移。完整核验仍须覆盖主、子、工具错误与取消、HTTP SSE 与 WebSocket。主运行、子运行和终止路径仍分别构造工具结果对象，后续复审其重复构造 | 已实现，待全量验证 |
-| GOV-002 | command_registry 中命令名称映射与处理器表双写 | 一份声明产生 typed 路由与 raw 索引，保留坏参数/未知命令、blocking 分派和来源限制 | 待实施 |
+| GOV-002 | command_registry 中命令名称映射与处理器表双写（名称在变体、147 分支 match、147 行表中写三遍） | `command_table!` 一行声明同时生成 `command_name` 与 `COMMAND_TABLE`；sync/async 两个逐字相同的宏合并为 `direct`。保留未知命令 404、坏参数、blocking 分派与 desktop_only 来源限制。新增测试逐项以 serde 真实反序列化核对声明名即线协议名，故意改错一个名称时测试失败 | 已实现：registry 4 条、server computer_http_e2e 与 http_shell 6 条通过；独立复审逐项比对 147 条无差异 |
 | GOV-003 | Store 曾有固定成功/空值默认，SqliteStore 又逐项覆盖 | 已移除 92 个默认 body；137 方法全部要求具体实现。删 CountingStore 转发器，以真实 SQLite 表故障和 Node 插件验证已有快照执行，编译器拒绝不完整实现 | 已实现，定向验证通过；全量待验 |
 | GOV-004 | 多处拆解 bgcmd/term/fanout 字符串任务 ID | 边界解析为类型，迁移生产者、列表、取消和并发终态 | 待实施 |
 | GOV-005 | 工具声明、角色资格和执行权限分散 | 统一登记及当前权限检查，保留插件快照、子运行隔离、固定底线 | 待实施 |
