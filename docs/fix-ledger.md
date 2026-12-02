@@ -584,3 +584,9 @@ D4：不存在早于本仓库的安装数据。删除前端为 Prism 时期本�
 ### LEGACY-DEL-01c（D4）：删除钥匙串按路径哈希账户名的迁移
 
 D4：不存在早于本仓库的安装数据。删除 `crates/store/src/secrets.rs` 中把旧的按数据目录 FNV-1a 哈希命名的钥匙串账户（`gateway_api_key:<hash>`）一次性搬到固定账户 `gateway_api_key` 的逻辑：`KeyringSecretStore` 的 `legacy_account` 字段、`with_provider_and_legacy` 构造函数（系统钥匙串两种模式改走唯一的 `with_provider`）、首次读取未命中时探测旧账户并写入、删除的约 60 行分支（日志码 STO-018）、`legacy_hashed_account_for_dir`、`fnv1a_64`、只为旧账户哈希服务的 `normalize_path_for_account_hash`，以及只验证这些的两个单元测试。STO-018 同时从 `crates/app/src/diagnose.rs` 的密钥错误码映射与健康检查告警列表、`scripts/check-error-codes.mjs` 的共享码表中删除。钥匙串只读写固定账户这一个条目，与 AGENTS.md 的资源复用规则一致。`secrets.rs` 903 → 783 行。纯删除，`cargo test -p store` 全部通过。真机验收未做（隔离工作树，无运行中的应用；自动化测试不触碰真实钥匙串）。
+
+<a id="legacy-del-01d"></a>
+
+### LEGACY-DEL-01d（D4）：删除把明文 `api_key` 列迁出 SQLite 的启动步骤
+
+D4：不存在早于本仓库的安装数据。`SqliteStore` 打开已有数据库时不再读取 `global_config.api_key`、把非空值写入密钥后端再清空该列（S-04 的一次性迁移，日志码 STO-011）。本仓库新建配置行时该列写入空串，`save_config` 每次也写入空串，密钥只经密钥后端保存，这一步只对仓库之前的明文库有用。列本身属于编号的 SQL 架构历史（v001），不动。删除只验证该迁移的单元测试 `s04_migrates_legacy_plaintext_key_out_of_sqlite_and_never_writes_plaintext_back`；保存不写明文、密钥提示与清除另有 `crates/store/tests/secret_configuration.rs` 与 `crates/store/src/tests.rs` 开头的用例覆盖。`crates/store/tests/terra_migration.rs` 的 v19 历史库夹具原先在该列放入一个明文值并断言启动后被清空，夹具改为空串、删去该断言，其余对 v020 网关迁移的断言不变。纯删除，`cargo test -p store` 全部通过。真机验收未做（隔离工作树，无运行中的应用）。

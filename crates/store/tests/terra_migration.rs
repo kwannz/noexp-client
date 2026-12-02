@@ -11,7 +11,7 @@ fn real_v19_database_migrates_and_preserves_historical_model_usage_and_shared_se
     let db = dir.path().join("state.sqlite3");
     let conn = historical_db::open_at(&db, 19);
     conn.execute_batch("INSERT INTO global_config(id,gateway_base_url,api_key,global_user_rules,balance_usd,default_model,max_self_heal_retries,auxiliary_model,commit_model)
-        VALUES(1,'https://old-provider.invalid/v1','old-fixture-secret','retain my rules',14.5,'old-model',2,'old-aux','old-commit');
+        VALUES(1,'https://old-provider.invalid/v1','','retain my rules',14.5,'old-model',2,'old-aux','old-commit');
         INSERT INTO conversations(id,title,active_model,created_at,updated_at) VALUES('c','previous thread','old-model','2026-01-01','2026-01-01');
         INSERT INTO message_nodes(id,conversation_id,role,model,content,token_usage_json,created_at) VALUES('m','c','assistant','old-model','retained answer','{\"promptTokens\":4,\"completionTokens\":0,\"totalTokens\":4,\"costUsd\":0}','2026-01-01');
         INSERT INTO palaces(id,name,updated_at,keyword_only,embedding_model) VALUES('p','existing palace','2026-01-01',0,'old-vector-model');
@@ -93,10 +93,6 @@ fn real_v19_database_migrates_and_preserves_historical_model_usage_and_shared_se
         ReasoningEffort::Max
     );
     let raw = Connection::open(db).expect("raw sqlite");
-    let key: String = raw
-        .query_row("SELECT api_key FROM global_config", [], |r| r.get(0))
-        .expect("key");
-    assert!(key.is_empty());
     let legacy_model: String = raw
         .query_row(
             "SELECT embedding_model FROM palaces WHERE id='p'",
