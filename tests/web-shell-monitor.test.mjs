@@ -293,7 +293,7 @@ test("[Goal-1B] Feedback redacted diagnostics preview, Monitor KPIs & hotspot fo
   assert.equal(
     existsSync(path.join(rootDir, "src/core/i18n/locales/goalP1Keys.ts")),
     false,
-    "temporary goalP1Keys.ts must be deleted after merging into locales/*Ext.ts",
+    "temporary goalP1Keys.ts must be deleted after the per-feature catalog split",
   );
 
   // The context budget names its rolling summary on purpose; these three keys were never
