@@ -12,6 +12,7 @@ import { transcriptionStudioArtifact } from "@/features/preview/transcription";
 import { UsageMeter } from "@/features/chat/UsageMeter";
 import { selectChatDraft, useChatStore } from "@/features/chat/store";
 import { useDraftPersistence } from "@/features/chat/useDraftPersistence";
+import { useAttachmentsAtReload } from "@/features/chat/attachmentsAtReload";
 import { useGroupStore } from "@/features/chat/groupStore";
 import { AskBanner } from "@/app/SplitWorkspace";
 import { useQueueState } from "@/app/useQueueState";
@@ -94,6 +95,10 @@ export function ChatWorkspace({
     onSaveFailed: (err) => showToast(err, "error"),
     onUnsavedAtClose: () => showToast(t("chat.draftNotSavedAtClose")),
   });
+  // CREAO-11: attached files live in this page's memory only; after a reload say how many are gone.
+  useAttachmentsAtReload(conversationId, draft.attachments.length,
+    (count) => showToast(t("chat.attachmentsLostAtReload", { count })),
+    () => showToast(t("app.tabMemoryFailed")));
   const ownerApprovals = approvals.filter((item) => item.conversationId === conversationId);
   const quiet = tree && run.harnessPhase === "idle" && !ownerApprovals.length && !tree.interruptedRuns.length && !workflowPlanSlot;
   const emptyView = welcomeActions ? "examples" : quiet ? (tree.conversation.parentConversationId ? "side" : "main") : null;

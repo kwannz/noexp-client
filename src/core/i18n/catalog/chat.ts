@@ -296,4 +296,9 @@ export const chatCatalog = {
     zhCN: "页面关闭前，这份草稿的最后改动未能保存。",
     zhTW: "頁面關閉前，這份草稿的最後變更未能儲存。",
   },
+  "chat.attachmentsLostAtReload": {
+    en: "Files attached before the reload are no longer attached: {count}. Attach them again before sending.",
+    zhCN: "刷新前附加的文件已不在草稿中：{count} 个。发送前请重新附加。",
+    zhTW: "重新整理前附加的檔案已不在草稿中：{count} 個。傳送前請重新附加。",
+  },
 } satisfies Catalog;

@@ -1,4 +1,4 @@
-import { logWarn } from "@/core/log";
+import { readTabValue, writeTabValue } from "@/core/tabStorage";
 
 /**
  * Which conversations were hidden or closed with unsent text whose save could not be
@@ -17,22 +17,11 @@ function fingerprint(text: string): string {
 }
 
 function read(): Record<string, string> {
-  try {
-    const raw = sessionStorage.getItem(STORAGE_KEY);
-    return raw ? JSON.parse(raw) as Record<string, string> : {};
-  } catch (err) {
-    logWarn("chat", "draft_unsaved_at_close_unreadable", err);
-    return {};
-  }
+  return readTabValue<Record<string, string>>(STORAGE_KEY) ?? {};
 }
 
 function write(markers: Record<string, string>): void {
-  try {
-    if (Object.keys(markers).length) sessionStorage.setItem(STORAGE_KEY, JSON.stringify(markers));
-    else sessionStorage.removeItem(STORAGE_KEY);
-  } catch (err) {
-    logWarn("chat", "draft_unsaved_at_close_unwritable", err);
-  }
+  writeTabValue(STORAGE_KEY, Object.keys(markers).length ? markers : null);
 }
 
 /** Records that `text` may not reach the server if the page is closing now. */

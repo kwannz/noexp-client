@@ -1706,7 +1706,9 @@
   "transcription.tooLarge": "The audio file is larger than {mib} MiB.",
   "transcription.tooLong": "The audio is longer than {seconds} seconds. Trim it and try again.",
   "transcription.noAudio": "The file holds no audio.",
-  "transcription.unreadable": "This window cannot decode the audio file. Use a common format such as WAV, MP3 or M4A."
+  "transcription.unreadable": "This window cannot decode the audio file. Use a common format such as WAV, MP3 or M4A.",
+  "chat.attachmentsLostAtReload": "Files attached before the reload are no longer attached: {count}. Attach them again before sending.",
+  "app.tabMemoryFailed": "This tab could not remember the open chat, Preview or attached files, so a reload may not bring them back."
  },
  "zh-CN": {
   "app.title": "noexp",
@@ -3415,7 +3417,9 @@
   "transcription.tooLarge": "音频文件超过 {mib} MiB。",
   "transcription.tooLong": "音频超过 {seconds} 秒，请剪短后重试。",
   "transcription.noAudio": "这个文件里没有音频。",
-  "transcription.unreadable": "此窗口无法解码这个音频文件。请使用 WAV、MP3、M4A 等常见格式。"
+  "transcription.unreadable": "此窗口无法解码这个音频文件。请使用 WAV、MP3、M4A 等常见格式。",
+  "chat.attachmentsLostAtReload": "刷新前附加的文件已不在草稿中：{count} 个。发送前请重新附加。",
+  "app.tabMemoryFailed": "当前标签页无法记住打开的对话、预览或附件，刷新后可能无法恢复。"
  },
  "zh-TW": {
   "app.title": "noexp",
@@ -5124,6 +5128,8 @@
   "transcription.tooLarge": "音訊檔案超過 {mib} MiB。",
   "transcription.tooLong": "音訊超過 {seconds} 秒，請剪短後重試。",
   "transcription.noAudio": "這個檔案中沒有音訊。",
-  "transcription.unreadable": "此視窗無法解碼這個音訊檔案。請使用 WAV、MP3、M4A 等常見格式。"
+  "transcription.unreadable": "此視窗無法解碼這個音訊檔案。請使用 WAV、MP3、M4A 等常見格式。",
+  "chat.attachmentsLostAtReload": "重新整理前附加的檔案已不在草稿中：{count} 個。傳送前請重新附加。",
+  "app.tabMemoryFailed": "目前分頁無法記住開啟的對話、預覽或附件，重新整理後可能無法還原。"
  }
 }

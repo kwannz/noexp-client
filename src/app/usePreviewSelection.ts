@@ -1,9 +1,14 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ArtifactPreview } from "@/core/artifacts";
 import type { Conversation } from "@/core/bindings";
+import { useI18n } from "@/core/i18n";
+import { useLayoutStore } from "@/core/layoutStore";
+import { readTabValue, writeTabValue } from "@/core/tabStorage";
 import { extractPreviewableArtifacts } from "@/core/markdown";
 import { ipc } from "@/core/transport";
 import { useChatStore } from "@/features/chat/store";
+import { openTool } from "@/app/toolRegistry";
+import { useShowToast } from "@/app/shellStore";
 
 interface PreviewPin {
   root: string;
@@ -12,12 +17,51 @@ interface PreviewPin {
   offloaded?: ArtifactPreview;
 }
 
+/**
+ * CREAO-11: this tab's Preview choices and whether Preview was open, so a reload of the same tab shows
+ * the same items. Session storage keeps it for this tab only.
+ */
+const TAB_KEY = "noexp-tab-preview";
+interface TabPreview { pins: PreviewPin[]; open: boolean }
+
+const isText = (value: unknown): value is string => typeof value === "string";
+function isPin(value: unknown): value is PreviewPin {
+  const pin = value as PreviewPin | null;
+  if (!pin || !isText(pin.root) || !isText(pin.owner)) return false;
+  if (pin.artifactId !== undefined && !isText(pin.artifactId)) return false;
+  const item = pin.offloaded;
+  return item === undefined || (isText(item.id) && isText(item.title) && isText(item.language) && isText(item.code));
+}
+
+function restoredTab(): TabPreview {
+  const saved = readTabValue<Partial<TabPreview>>(TAB_KEY);
+  return { pins: Array.isArray(saved?.pins) ? saved.pins.filter(isPin) : [], open: saved?.open === true };
+}
+
+const isStudio = (pin: PreviewPin) => pin.offloaded?.localTool === true && pin.offloaded.language === "video";
+
 /** Newest explicit choice first, with one choice per actual conversation owner. */
 export function usePreviewSelection(root: string | null, onError: (error: unknown) => void) {
-  const [pins, setPins] = useState<PreviewPin[]>([]);
+  const { t } = useI18n();
+  const showToast = useShowToast();
+  const [restored] = useState(restoredTab);
+  const [pins, setPins] = useState<PreviewPin[]>(restored.pins);
   // CREAO-08: conversations whose local video studio was opened. Each keeps its studio mounted until the
   // conversation is gone, so its images survive moving between Preview items and conversations.
-  const [studios, setStudios] = useState<string[]>([]);
+  // A studio restored after a reload starts without images: they were files in the page's memory.
+  const [studios, setStudios] = useState<string[]>(() => restored.pins.filter(isStudio).map(pin => pin.owner));
+  const previewOpen = useLayoutStore(state => state.splitOpen && state.splitTab === "preview");
+  useEffect(() => {
+    if (!restored.open) return;
+    openTool("preview");
+  }, [restored]);
+  const memoryFailed = useRef(false);
+  useEffect(() => {
+    const value = pins.length || previewOpen ? { pins, open: previewOpen } : null;
+    if (writeTabValue(TAB_KEY, value) || memoryFailed.current) return;
+    memoryFailed.current = true;
+    showToast(t("app.tabMemoryFailed"));
+  }, [pins, previewOpen, showToast, t]);
   const active = pins.find(pin => pin.root === root);
   const owner = active?.owner ?? root;
   const path = useChatStore(state => owner ? state.trees[owner]?.activePath : undefined);

@@ -1313,3 +1313,19 @@ Node 脚本、测试与 bench 仍直接读环境变量，名字与登记表一�
 
 验收（浏览器形态，已走）：真实 `server` 进程、临时数据目录，界面中文，1440×900 视口。输入框输入 `/transc` 菜单列出「/transcribe 离线转写音频文件」，回车后 Preview 打开「离线转写」，显示「由本机的 false 使用模型 ggml-accept.bin 转写……每段最长 40 秒」，输入框清空、没有发送。浏览器窗格不能打开系统文件选择器，用页面脚本把文件放进真实的文件输入：2 秒立体声 WAV 转写后显示「无法在本机转写这段音频。原因：/usr/bin/false exited with exit status: 1」，控制台只有这次预期的 502 与 `transcription transcribe_failed` 警告；41 秒文件显示「音频超过 40 秒，请剪短后重试。」；文本冒充的 mp3 显示「此窗口无法解码这个音频文件……」。另起 `NOEXP_WHISPER_BIN` 指向不存在路径的服务端，工具显示「本机无法使用离线转写」与原因，选择文件与开始转写都禁用。
 未测：成功转写、可编辑结果与「加入对话草稿」——本机没有安装 whisper.cpp（`whisper-cli`）也没有 GGML 模型，下载需要用户同意，本次没有安装；装好后设置 `NOEXP_WHISPER_MODEL` 运行上面被忽略的 Rust 测试并手动走一遍。取消：转写没有取消按钮（与来源相同），运行受 180 秒超时约束，关闭工具后迟到的结果不会显示。桌面（Tauri）形态未启动，命令经同一个 `invoke_command` 与注册表；WKWebView 的 `AudioContext` 解码未验。真实 `ai.noexp.net` 网关与远端 SSH 不涉及：本功能不经过网关也不涉及 SSH。
+
+<a id="creao-11"></a>
+### CREAO-11（来源 codex/creao-home-visual b8bd234d）：同一标签页刷新后恢复对话、预览选择与需重新附加的文件数
+
+来源分支的做法按今天的结构重做，不照搬：来源新建了一份按标签页存放草稿正文的 `mainDraft` 存储（sessionStorage），今天未发送正文已由 SIDE-DRAFT-01 存进数据库并带修订号，跨刷新、跨窗口都能恢复，再存一份会成为第二个草稿存储，所以不移植；来源的 `studioSelection.ts`（另起一套预览选择存储）、`restoreFrom` 字段与 `useWorkspaceDock` 属于已被 SIDE-01/CREAO-05 取代的结构，也不移植。今天的做法：
+- `src/core/tabStorage.ts`：标签页记忆的唯一读写口（sessionStorage，只属于当前标签页，关闭即消失；读写失败记 `warn` 日志，写入失败返回 false 让调用方告诉用户）。原 `unsavedAtClose.ts` 自己的读写改用它。
+- 三处（当前对话、预览、附件计数）任一写入失败，都用同一句 `app.tabMemoryFailed` 提示一次。
+- 当前对话：`App.tsx` 在主对话就绪时记下其 ID；启动时优先打开该 ID（仍存在于主对话列表时），否则照旧打开最新对话。
+- 预览：`usePreviewSelection` 把已有的每个对话的显式选择（pins，含答复幻灯片、配音、本机工具与委派证据产物）和预览是否打开一起存进标签页；刷新后恢复选择，预览打开时经工具注册表 `openTool("preview")` 重新打开（唯一入口）。已删除对话的选择由既有 `reconcile` 清掉。视频工作室恢复后没有图片（图片只在页面内存里）。
+- 附件：附件只在页面内存里，不存储。`src/features/chat/attachmentsAtReload.ts` 只记每个对话的附件个数（不记文件名、大小与内容）；对话打开时没有附件而标签页记得有，就提示「刷新前附加的文件已不在草稿中：N 个」，只提示一次；启动时清掉已删除对话的计数。
+- i18n 三语新增 `chat.attachmentsLostAtReload`、`app.tabMemoryFailed`，快照与目录测试注释同步。
+
+测试（改动前前三个子项失败，第四项作为对照通过）：`tests/creao-tab-restore-real.test.mjs` 一条 `[CREAO-11]`，构建真实应用，在隔离的无头 Chromium 里对真实 `server` 进程（临时数据目录）与本机协议对端操作：打开较旧的对话、发送得到两个 HTML 产物、从第一张卡片显式打开 v1、经真实文件输入附加一个文件；刷新后同一对话、预览与 v1 都回来，提示 1 个文件需重新附加且草稿里没有该文件；再刷新不再提示；新标签页打开最新对话且预览关闭。相关回归 `side-chat-real`（21）、`side-draft-reload-real`（3）、`chat-draft-real`、`side-chat-ui`、`creao-video`、`creao-slides`、`creao-transcription-real` 均通过。
+
+验收（浏览器形态，已走）：真实 `server` 进程、临时数据目录、本机协议对端，界面中文，800×600 视口。在「恢复目标」发送得到两个版本并打开 v1；在「另一个对话」把回复做成幻灯片、输入未发送正文、附加 notes.md 与 plan.txt（面板无法打开系统文件选择器，用页面脚本设置真实文件输入）。刷新：仍是「另一个对话」，预览打开在幻灯片，正文还在，提示「刷新前附加的文件已不在草稿中：2 个。发送前请重新附加。」；切到「恢复目标」预览为「v1 · 版本一」并提示有较新版本 v2。关闭预览后刷新，预览保持关闭（取消）。新源地址的标签页打开最新对话、预览关闭（空状态）。把 `Storage.prototype.setItem` 改为抛 `QuotaExceededError` 后打开预览，显示失败提示；三处提示合并为同一句 `app.tabMemoryFailed` 后，在新起的服务器上让 `setItem` 抛错再切换对话，复验显示「当前标签页无法记住打开的对话、预览或附件，刷新后可能无法恢复。」，控制台有 `tab_value_unwritable` 警告（失败）。走查中误点工作区菜单里的一个 SSH 主机（来自本机 SSH 配置），弹出信任主机指纹的确认，已点「拒绝并中止」，未信任、未连接。
+未测：记住的对话已被删除时的回退（代码只在列表里找得到时才用，否则打开最新对话）；桌面（Tauri）形态未启动；真实 ai.noexp.net 网关与远端 SSH 与本功能无关，未测。

@@ -1,5 +1,6 @@
 import { logError } from "@/core/log";
 import { keepSlideDraftsOf } from "@/core/slideDrafts";
+import { readTabValue, writeTabValue } from "@/core/tabStorage";
 import { useBrowserWorkspaceState } from "@/app/browserWorkspaceState";
 import { WorkspacePanelHeader } from "@/app/WorkspacePanelHeader";
 import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
@@ -49,6 +50,7 @@ import { usePreviewSelection } from "@/app/usePreviewSelection";
 import { useSideChat } from "@/app/useSideChat";
 import { useConversationList } from "@/app/conversationList";
 import { mainConversations, selectChatDraft, useChatStore } from "@/features/chat/store";
+import { keepAttachmentCountsOf } from "@/features/chat/attachmentsAtReload";
 import { WorkspaceEnvironment } from "@/app/WorkspaceEnvironment";
 import { PlanApprovalCard } from "@/features/workflows/PlanApprovalCard";
 import { usePendingAsks } from "@/features/ask/store";
@@ -62,6 +64,9 @@ import {
   FANOUT_LAUNCH_TAB,
   SplitWorkspace,
 } from "@/app/SplitWorkspace";
+
+/** CREAO-11: the main chat this tab shows, so a reload of the same tab reopens it. */
+const OPEN_CHAT_KEY = "noexp-tab-open-chat";
 
 export function App() {
   const { t } = useI18n();
@@ -85,6 +90,13 @@ export function App() {
   selectionRef.current = mainSelection;
   const activeConvIdRef = useRef<string | null>(null);
   activeConvIdRef.current = activeConvId;
+  const openChatMemoryFailed = useRef(false);
+  useEffect(() => {
+    if (mainSelection.phase !== "ready" || !mainSelection.id) return;
+    if (writeTabValue(OPEN_CHAT_KEY, mainSelection.id) || openChatMemoryFailed.current) return;
+    openChatMemoryFailed.current = true;
+    useShellStore.getState().notify("info", t("app.tabMemoryFailed"));
+  }, [mainSelection, t]);
   const treeView = useChatStore((state) => activeConvId ? state.trees[activeConvId] ?? null : null);
   const setTreeView = useCallback((update: SetStateAction<ConversationTreeView | null>, conversationId?: string) => {
     const id = conversationId ?? (typeof update === "function" ? activeConvIdRef.current : update?.conversation.id ?? activeConvIdRef.current);
@@ -343,6 +355,8 @@ export function App() {
           logError("slides", "prune_drafts_failed", err);
           showToastRef.current(err, "error");
         }
+        // CREAO-11: and this tab's attachment counts of those conversations.
+        keepAttachmentCountsOf(convs.map((chat) => chat.id));
 
         if (isGatewayConfigured(cfg)) {
           void handleSyncModelsRef.current(true);
@@ -350,7 +364,9 @@ export function App() {
 
         const roots = mainConversations(convs);
         if (roots.length > 0) {
-          const preserved = roots.find((c) => c.id === startingSelection.id);
+          // CREAO-11: a reload of the same tab reopens the chat it showed, while that chat still exists.
+          const wanted = startingSelection.id ?? readTabValue<string>(OPEN_CHAT_KEY);
+          const preserved = roots.find((c) => c.id === wanted);
           const targetConvId = preserved ? preserved.id : roots[0].id;
           const view = await ipc.getConversationTree(targetConvId);
           if (!mounted || selectionRef.current !== startingSelection) return;

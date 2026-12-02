@@ -47,6 +47,8 @@ test.after(async () => {
 // schedules.fileReason.notJson/notTaskFile/unsupportedVersion/noJob/badTags/badTimeout/badTrigger/badField/invalidJob.
 // CREAO-15 added the transcription.* keys of Preview's offline transcription tool, the slash menu's
 // composer.commandTranscribe and error.stt.summary/next for transcription (STT-*) failures.
+// CREAO-11 added chat.attachmentsLostAtReload and app.tabMemoryFailed for
+// what a reload of the same tab brings back.
 test("[HOTSPOT-I18N-01] the split catalog keeps every key and every text the translator produced before the split", async () => {
   const snapshot = JSON.parse(
     await readFile(path.resolve("tests/data/i18n-catalog-snapshot.json"), "utf8"),
