@@ -945,3 +945,11 @@ UI-04-REG 删除了无调用的 `nav.schedulesTooltip`（计划任务改由工�
 修复：焦点帧里若输入框已经是 `document.activeElement` 就直接返回，光标与选区留给用户；原条件里多余的 `held !== input` 一并删去。其余行为不变：焦点在页面空白处或不可见控件上时照旧聚焦并把光标放到末尾，可见控件持有焦点时照旧不抢。
 
 测试：`tests/side-chat-real.test.mjs` 新增 "switching the narrow pane to Main keeps a selection already made in the main draft"：在同一个脚本任务里点击窄屏切换器的"Main task"、聚焦主草稿并选中 0–6，再等两帧读选区。同一任务内不会插入帧，组件的焦点帧必然晚于选区，因此是确定性的：修复前失败（选区变为 12–12），修复后通过。验证：`node --test tests/side-chat-real.test.mjs` 单独连跑 15 次，新用例与 "closing Settings on the narrow main pane restores input to the main draft" 均 15/15 通过；同时有 3 次运行出现本条以外的已知时序失败：两次在预览版本组（"a later artifact from the same side keeps its explicitly selected version" 版本列表里同一版本出现两次，即 [FLAKY-SIDE-02](#flaky-side-02)；"retrying a branch removes its previously selected artifact…" 同样是版本重复），一次是 FLAKY-SIDE-01 修过的排队用例在确认被扣住时队列里还没有条目。这些与输入框焦点无关，本条未改，留待各自编号。真机验收：未在运行中的桌面/浏览器应用里手动走查（自动化修复任务，未启动应用），记为"未测"。
+
+<a id="xc-07c-fix"></a>
+
+### XC-07c 处理（XC-07）：控制台日志层经 `kernel::redact` 脱敏后再输出
+
+`crates/app/src/logging.rs` 的 `init_logging` 在调试构建或 `NOEXP_LOG_CONSOLE=1` 时加的控制台层直接输出 tracing 的原文，密钥以明文出现在终端。核对时更正登记的一处细节：`tracing_subscriber::fmt::layer()` 的默认写入目标是 stdout，不是 stderr。改动：控制台层改用新的 `RedactingConsole` 写入器，每条记录先经 `kernel::redact`（与文件写入器同一份词表，不另立）再写 stdout，返回原长度；同时关闭控制台层的 ANSI 颜色，因为颜色控制码夹在字段名与 `=` 之间（`\x1b[3mapi_key\x1b[0m\x1b[2m=`），名字规则就认不出密钥名。代价：调试构建的控制台输出不再着色。
+
+测试：`crates/app/tests/log_redaction_console.rs` "console_log_output_never_contains_secrets" 以子进程重新运行本测试二进制，子进程里真实的 `app::init_logging` 是全局订阅者（`NOEXP_LOG_CONSOLE=1`），经 `tracing` 发出含假 `sk-`、假 `ghp_`、`api_key` 字段与 `Authorization: Bearer` 的事件；父进程读取子进程真实的 stdout 与 stderr 字节。修改前失败（四个假值原样出现在控制台输出里，带颜色码），修改后四个假值都不在，周围文字、`Authorization: Bearer` 与 `[REDACTED]` 都在。全部测试值为明显的假串。真机验收：未在运行中的应用里手动查看终端（自动化修复任务），记为"未测"。
