@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import type { FanoutSessionView } from "@/core/bindings";
 import { ipc } from "@/core/transport";
+import { logWarn } from "@/core/log";
 import { extractErrorMessage } from "@/ui/utils";
 
 /** What the last finished action left behind when no comparison remains to show. */
@@ -17,6 +18,8 @@ interface FanoutStoreState {
   mutating: boolean;
   error: string | null;
   outcome: FanoutOutcome | null;
+  /** A merge or discard that finished after its task was left; shown when that task is shown again. */
+  deferred: { owner: string; error: string | null; outcome: FanoutOutcome | null } | null;
   loadForConversation: (conversationId: string | null) => Promise<void>;
   refreshSession: (sessionId: string) => Promise<void>;
   startFanout: (
@@ -50,6 +53,11 @@ function settle(next: FanoutSessionView | null, current: string | null) {
   return { session: next, selectedBranchId: pickSelectedBranchId(next, current) };
 }
 
+/** A merge or discard whose task is no longer shown keeps its result for when that task is shown again. */
+function finishedElsewhere(owner: string | null, error: string | null, outcome: FanoutOutcome | null) {
+  return owner ? { mutating: false, deferred: { owner, error, outcome } } : { mutating: false };
+}
+
 export const useFanoutStore = create<FanoutStoreState>((set, get) => ({
   owner: null,
   session: null,
@@ -59,10 +67,18 @@ export const useFanoutStore = create<FanoutStoreState>((set, get) => ({
   mutating: false,
   error: null,
   outcome: null,
+  deferred: null,
 
   async loadForConversation(conversationId) {
+    let lateError: string | null = null;
     if (get().owner !== conversationId) {
-      set({ owner: conversationId, session: null, selectedBranchId: null, error: null, outcome: null, starting: false });
+      const deferred = get().deferred;
+      const back = deferred && deferred.owner === conversationId ? deferred : null;
+      lateError = back?.error ?? null;
+      set({
+        owner: conversationId, session: null, selectedBranchId: null, starting: false,
+        error: null, outcome: back?.outcome ?? null, deferred: back ? null : deferred,
+      });
     }
     if (!conversationId) return;
     set({ loading: true, error: null });
@@ -74,6 +90,7 @@ export const useFanoutStore = create<FanoutStoreState>((set, get) => ({
         session: active,
         selectedBranchId: pickSelectedBranchId(active, state.selectedBranchId),
         loading: false,
+        error: lateError,
       }));
     } catch (err) {
       if (get().owner !== conversationId) return;
@@ -110,11 +127,16 @@ export const useFanoutStore = create<FanoutStoreState>((set, get) => ({
   },
 
   async mergeSelected(branchId) {
-    const current = get().session;
+    const { owner, session: current } = get();
     if (!current) return null;
     set({ mutating: true, error: null });
     try {
       const updated = await ipc.mergeFanoutBranch(current.sessionId, branchId);
+      // Another task is shown now; its own load reads this comparison's merged state when it returns.
+      if (get().owner !== owner) {
+        set({ mutating: false });
+        return updated;
+      }
       set({
         session: updated,
         selectedBranchId: pickSelectedBranchId(updated, branchId),
@@ -123,6 +145,11 @@ export const useFanoutStore = create<FanoutStoreState>((set, get) => ({
       });
       return updated;
     } catch (err) {
+      if (get().owner !== owner) {
+        logWarn("fanout", "merge_failed_after_task_switch", err);
+        set(finishedElsewhere(owner, extractErrorMessage(err), null));
+        return null;
+      }
       set({
         mutating: false,
         error: extractErrorMessage(err),
@@ -132,11 +159,15 @@ export const useFanoutStore = create<FanoutStoreState>((set, get) => ({
   },
 
   async discardSession() {
-    const current = get().session;
+    const { owner, session: current } = get();
     if (!current) return null;
     set({ mutating: true, error: null });
     try {
       const updated = await ipc.discardFanout(current.sessionId);
+      if (get().owner !== owner) {
+        set(finishedElsewhere(owner, null, "discarded"));
+        return updated;
+      }
       set({
         session: null,
         selectedBranchId: null,
@@ -146,6 +177,11 @@ export const useFanoutStore = create<FanoutStoreState>((set, get) => ({
       });
       return updated;
     } catch (err) {
+      if (get().owner !== owner) {
+        logWarn("fanout", "discard_failed_after_task_switch", err);
+        set(finishedElsewhere(owner, extractErrorMessage(err), null));
+        return null;
+      }
       set({
         mutating: false,
         error: extractErrorMessage(err),

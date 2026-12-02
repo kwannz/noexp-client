@@ -13,7 +13,7 @@ import { BENCH_MODEL, createGateway } from "../bench/lib/gateway.mjs";
 import { startServer } from "../bench/lib/server.mjs";
 import { makeWorkspace } from "../bench/lib/tools.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
-import { chromiumExecutable, clickButton, clickElement, pressKey, selectHistoryItem, startTestChromium, until } from "./helpers/chromium.mjs";
+import { chromiumExecutable, clickButton, clickElement, holdCommand, pressKey, selectHistoryItem, startTestChromium, until } from "./helpers/chromium.mjs";
 
 const TOOLS = '[data-workspace-region="tools"]';
 const SWITCHER = '[data-testid="narrow-pane-switcher"]';
@@ -228,6 +228,28 @@ test("[UX-01] tool panes: unbound empty state, focus after close and cancel, 390
         "Closing the SSH drawer returns focus to the Tools button or the visible composer", 2000);
     });
     await page.call("Emulation.clearDeviceMetricsOverride");
+
+    await t.test("a merge or discard that finishes after leaving its task stays with that task", async () => {
+      await select(bound.title);
+      await until(() => js(`document.querySelector(${JSON.stringify(BAR)})?.textContent.includes("Candidate reply.")`), "The finished comparison is shown");
+      const merge = await holdCommand(page, "merge_fanout_branch");
+      await click(BAR, "Merge Selected");
+      await merge.sent();
+      await select(unbound.title);
+      await merge.release();
+      assert.equal(await visible(BAR), false, "Another task never shows this comparison or its merge result");
+      await select(bound.title);
+      await until(() => visible(BAR), "Its own task shows the comparison again");
+      const discard = await holdCommand(page, "discard_fanout");
+      await click(BAR, "Discard All");
+      await discard.sent();
+      await select(unbound.title);
+      await discard.release();
+      assert.equal(await visible(BAR), false, "Another task never shows the discard outcome");
+      await select(bound.title);
+      await until(() => js(`document.querySelector(${JSON.stringify(BAR)})?.textContent.includes("The comparison was discarded")`),
+        "The discard outcome is shown when its own task is shown again");
+    });
   } finally {
     await browser?.stop();
     client?.close();

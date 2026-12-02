@@ -103,7 +103,8 @@ export function FanoutComparisonBar({
   const owned = useFanoutStore((s) => s.owner === conversationId);
   const starting = useFanoutStore((s) => s.starting);
   const outcome = useFanoutStore((s) => s.outcome);
-  const session = useFanoutStore((s) => s.session);
+  // A comparison is shown only in the task it belongs to.
+  const session = useFanoutStore((s) => (s.session?.conversationId === conversationId ? s.session : null));
   const selectedBranchId = useFanoutStore((s) => s.selectedBranchId);
   const mutating = useFanoutStore((s) => s.mutating);
   const error = useFanoutStore((s) => s.error);

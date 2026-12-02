@@ -167,3 +167,37 @@ export async function selectHistoryItem(page, title) {
     await page.call("Input.dispatchMouseEvent", { type, button: "left", clickCount: 1, ...point });
   }
 }
+
+/**
+ * Holds the page's next `/api/command` request for `cmd` in Chromium's network stack. The real server
+ * answers it only after `release()`, which resolves once that real response has reached the page.
+ */
+export async function holdCommand(page, cmd) {
+  let held = null, failure = null;
+  const off = page.on("Fetch.requestPaused", ({ requestId, networkId, request }) => {
+    if (!held && request.postData && JSON.parse(request.postData).cmd === cmd) {
+      held = { requestId, networkId };
+      return;
+    }
+    page.call("Fetch.continueRequest", { requestId }).catch((err) => { failure ??= err; });
+  });
+  await page.call("Network.enable");
+  await page.call("Fetch.enable", { patterns: [{ urlPattern: "*/api/command", requestStage: "Request" }] });
+  return {
+    sent: () => until(() => { if (failure) throw failure; return held; }, `The ${cmd} command should be sent`),
+    async release() {
+      const arrived = new Promise((resolve) => {
+        const stop = page.on("Network.loadingFinished", ({ requestId }) => {
+          if (requestId === held.networkId) { stop(); resolve(); }
+        });
+      });
+      await page.call("Fetch.continueRequest", { requestId: held.requestId });
+      await page.call("Fetch.disable");
+      off();
+      if (failure) throw failure;
+      await arrived;
+      // Let the page parse the response and commit the render it causes.
+      await page.evaluate("new Promise((r) => setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(r)), 50))");
+    },
+  };
+}
