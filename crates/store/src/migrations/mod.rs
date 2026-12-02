@@ -2,7 +2,7 @@ use chrono::Utc;
 use rusqlite::{params, Connection, Transaction};
 
 use crate::DbResultExt;
-use kernel::AppResult;
+use kernel::{AppError, AppResult};
 
 mod v001_initial;
 mod v002_run_trace;
@@ -164,9 +164,20 @@ pub const MIGRATIONS: &[Migration] = &[
 
 pub const LATEST_SCHEMA_VERSION: u32 = 40;
 
-/// Ensures `schema_migrations` exists and applies all pending migrations in ascending
-/// version order inside individual transactions. Returns the final schema version.
+/// Ensures `schema_migrations` exists and applies every migration whose version is not yet
+/// recorded, in ascending version order, each in its own transaction (PAR-02). A migration
+/// merged in from another branch with a lower number than the database's highest recorded
+/// version still runs. Returns the highest recorded version.
 pub fn run_migrations(conn: &mut Connection) -> AppResult<u32> {
+    run_migration_list(conn, MIGRATIONS)
+}
+
+fn run_migration_list(conn: &mut Connection, migrations: &[Migration]) -> AppResult<u32> {
+    let mut versions: Vec<u32> = migrations.iter().map(|m| m.version).collect();
+    versions.sort_unstable();
+    if let Some(pair) = versions.windows(2).find(|pair| pair[0] == pair[1]) {
+        return Err(AppError::bug("STO-043", format!("two migrations share version {}", pair[0]), file!(), line!()));
+    }
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS schema_migrations (
             version INTEGER PRIMARY KEY,
@@ -176,11 +187,14 @@ pub fn run_migrations(conn: &mut Connection) -> AppResult<u32> {
     )
     .db()?;
 
-    let mut current = current_schema_version(conn)?;
-    for migration in MIGRATIONS {
-        if migration.version <= current {
-            continue;
-        }
+    let applied: std::collections::HashSet<u32> = {
+        let mut stmt = conn.prepare("SELECT version FROM schema_migrations").db()?;
+        let rows = stmt.query_map([], |row| row.get::<_, i64>(0)).db()?;
+        rows.map(|row| row.db().map(|v| u32::try_from(v).unwrap_or(0))).collect::<AppResult<_>>()?
+    };
+    let mut pending: Vec<&Migration> = migrations.iter().filter(|m| !applied.contains(&m.version)).collect();
+    pending.sort_by_key(|m| m.version);
+    for migration in pending {
         let tx = conn.transaction().db()?;
         (migration.apply)(&tx)?;
         tx.execute(
@@ -189,10 +203,9 @@ pub fn run_migrations(conn: &mut Connection) -> AppResult<u32> {
         )
         .db()?;
         tx.commit().db()?;
-        current = migration.version;
     }
 
-    Ok(current)
+    current_schema_version(conn)
 }
 
 pub fn current_schema_version(conn: &Connection) -> AppResult<u32> {
@@ -230,6 +243,48 @@ mod tests {
     use super::*;
     use crate::SqliteStore;
     use kernel::Store;
+
+    /// PAR-02: a database that already recorded a higher version must still get a migration
+    /// that was merged in later with a lower number.
+    #[test]
+    fn a_migration_merged_below_the_recorded_version_still_runs() {
+        let dir = tempdir().expect("temporary profile");
+        let db = dir.path().join("merged.db");
+        let mut conn = Connection::open(&db).expect("create database");
+        conn.execute_batch("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL);")
+            .expect("version table");
+        for migration in MIGRATIONS.iter().filter(|entry| entry.version != 32) {
+            let tx = conn.transaction().expect("migration transaction");
+            (migration.apply)(&tx).expect("apply migration");
+            tx.execute("INSERT INTO schema_migrations VALUES (?1, ?2, CURRENT_TIMESTAMP)",
+                params![migration.version, migration.name]).expect("record version");
+            tx.commit().expect("commit version");
+        }
+        assert!(!table_has_column(&conn, "ssh_hosts", "remote_dir").unwrap());
+
+        assert_eq!(run_migrations(&mut conn).expect("upgrade"), LATEST_SCHEMA_VERSION);
+        assert!(table_has_column(&conn, "ssh_hosts", "remote_dir").unwrap(), "v032 must run");
+        let applied: i64 = conn.query_row("SELECT COUNT(*) FROM schema_migrations WHERE version = 32", [], |row| row.get(0)).unwrap();
+        assert_eq!(applied, 1);
+        // Running again applies nothing twice.
+        assert_eq!(run_migrations(&mut conn).expect("rerun"), LATEST_SCHEMA_VERSION);
+    }
+
+    /// PAR-02: two migrations with one version number would make "applied" ambiguous.
+    #[test]
+    fn a_migration_list_that_repeats_a_version_is_refused_before_anything_runs() {
+        fn add_marker(tx: &rusqlite::Transaction<'_>) -> AppResult<()> {
+            tx.execute_batch("CREATE TABLE marker (id INTEGER);").db()
+        }
+        let list = [
+            Migration { version: 1, name: "first", apply: add_marker },
+            Migration { version: 1, name: "second", apply: add_marker },
+        ];
+        let mut conn = Connection::open_in_memory().expect("memory db");
+        let err = run_migration_list(&mut conn, &list).expect_err("duplicate versions");
+        assert_eq!(err.code(), "STO-043");
+        assert!(!table_has_column(&conn, "marker", "id").unwrap());
+    }
 
     #[test]
     fn upgrade_corrects_explicit_schedule_models_and_preserves_past_runs_and_messages() {

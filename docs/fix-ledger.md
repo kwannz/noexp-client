@@ -317,3 +317,7 @@
 | SEC-F4b-1 | 同一进程内，对话读过不可信工具输出后，下一次运行的 remember 只按文本重叠判断是否需确认；重启后同一对话却因 run_trace 回退被整轮标记为受污染。安全判定随进程寿命变化，改写措辞即可绕过记忆写入确认 | `has_prior_untrusted_tool_output` 把内存语料非空与 run_trace 命中视为同一证据，主运行与子运行共用。真实 HTTP/SQLite 的 F4b 服务端测试（GOV-009 迁移后）先红后绿 |
 
 - DESK-URL：当前对话的终端输出中 HTTP(S) 地址成为显式按钮，点击后在该对话自己的浏览会话中打开：复用闲置会话或新分配，走与地址栏相同的导航，站点确认与私网限制不变（回环地址返回 BRW-021 并提示）。会话忙时不抢占，提示稍后再试。真实服务端测试先红后绿。
+
+### PAR-02（GOV-01）：迁移执行器按最高版本跳过，合并进来的低号迁移被静默跳过
+
+执行器原来只执行版本高于 `MAX(version)` 的迁移。各分支各自编号，例如治理分支到 v040、停放的 M9/M10 用 v034–v039；一个已经记到 v040 的库，之后合入的 v032 之类低号迁移不会执行，也不报错。改为按"已应用集合"执行：凡是 `schema_migrations` 里没有记录的版本都按升序执行，各自一个事务；同一份迁移表里出现重复版本号时，在执行任何迁移之前以 STO-043 拒绝。版本号只要求唯一并在[迁移版本预留表](integration-progress.md#migration-reservations)登记，不要求连续或递增；v040 保留原号。真实 SQLite 文件测试 `a_migration_merged_below_the_recorded_version_still_runs` 与 `a_migration_list_that_repeats_a_version_is_refused_before_anything_runs` 先红后绿。

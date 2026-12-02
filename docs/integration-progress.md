@@ -40,6 +40,22 @@
 - GOV-003 移除 Store 的 92 个默认 body，137 项契约由唯一 SqliteStore 完整实现；编译器拒绝不完整测试实现。原 CountingStore 转发器已删除，改用真实 SQLite 源表不可读及实际 Node 插件求和验证快照执行。该实验不声称统计全部数据库读次数。[编译约束红灯](../bench/results/integration-2026-12-02/noexp-gov003-required-store-red.log) · [SQLite 实验](../bench/results/integration-2026-12-02/noexp-gov003-plugin-real-green.log)
 - 更新原生 6/6；七包清单验证缺 MSI、缺签名、缺 DEB、架构错放、重复和混合版本均拒绝，并保留原清单。测试 MSI 为简化安装数据库，尚无 Windows 真机结果。[原生](../bench/results/integration-2026-12-02/noexp-native-updater-root.log) · [清单](../bench/results/integration-2026-12-02/noexp-release-manifest-root.log)
 
+<a id="migration-reservations"></a>
+## 迁移版本预留
+
+执行器按"已应用集合"执行（PAR-02），版本号只要求唯一。新迁移先在此登记再使用；停放分支的号保留，不再分配给别人。
+
+| 版本 | 名称 | 归属 | 状态 |
+| --- | --- | --- | --- |
+| v027–v030 | chat_drafts、schedule_model、fanout_reported_usage、model_directory | 治理分支 | 已用 |
+| v031、v033 | — | — | 空号，不再分配 |
+| v032 | ssh_remote_dir | SSH-01 | 已用 |
+| v034–v035 | remote_devices、run_origin | M9-01（`worktree-wf_0ee71a2f-e19-7`，停放） | 预留 |
+| v036–v039 | team_projects、team_ownership、pending_memories、offloaded_refs_workspace_root | M10-01（`claude/m10-team`，停放） | 预留 |
+| v040 | conversation_ssh_host | SSH-01-UI | 已用，不重编号 |
+| v041–v042 | schedule_job_origin、queued_message_origin | M9-01（停放） | 预留 |
+| v043 | group_bots | 多 bot 群聊（`claude/multi-bot-group-chat-plan-96152b`） | 待合入 |
+
 ## 历史批次记录
 
 ### 更新设置接入前的 PLAT 状态（已替代）
