@@ -615,6 +615,12 @@ export function resolveErrorDisplay(
       nextStep: t("error.modelNotOffered.next"),
     };
   }
+  if (code === "ACC-116") {
+    return {
+      summary: t("account.error.ACC-116.summary"),
+      nextStep: t("account.error.ACC-116.next"),
+    };
+  }
   if (code === "APP-400") {
     return {
       summary: t("error.input.summary"),

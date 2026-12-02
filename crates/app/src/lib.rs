@@ -1,3 +1,4 @@
+pub mod account;
 pub mod background_tracker;
 pub mod code_metrics;
 pub mod command;
@@ -7,6 +8,7 @@ mod desktop_profile;
 pub mod diagnose;
 pub use desktop_profile::DesktopProfile;
 pub mod dispatch;
+mod dispatch_account;
 pub mod dispatch_computer;
 pub mod dispatch_fanout;
 mod dispatch_files;

@@ -149,6 +149,7 @@ macro_rules! command_domain {
     };
 }
 
+mod account;
 mod approvals;
 mod browser;
 mod chat;
@@ -166,6 +167,7 @@ mod workspace;
 /// Every domain file. A domain missing here leaves its variants undeclared, which
 /// `validate_command_registry` reports at startup.
 static COMMAND_DOMAINS: &[&CommandDomain] = &[
+    &account::DOMAIN,
     &approvals::DOMAIN,
     &browser::DOMAIN,
     &chat::DOMAIN,
@@ -468,6 +470,55 @@ mod tests {
             "{err}"
         );
         assert!(err.to_string().contains("'dup_a' and 'dup_b'"), "{err}");
+    }
+
+    fn dispatch_over_http(payload: Value) -> AppResult<Value> {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("tokio runtime");
+        rt.block_on(async {
+            let ctx = AppContext::open_in_memory().expect("in-memory app context");
+            let sink = ctx.broadcast_sink();
+            dispatch_raw_command(&ctx, payload, CommandSource::Http, sink).await
+        })
+    }
+
+    /// EXT-OPEN-01: the gateway page launcher runs a program on the machine of the process that
+    /// owns the app, so only the desktop window reaches it; the Web shell opens a link instead.
+    #[test]
+    fn open_noexp_page_is_desktop_only() {
+        let err =
+            dispatch_over_http(json!({ "cmd": "open_noexp_page", "args": { "page": "purchase" } }))
+                .expect_err("the HTTP shell must not reach the launcher");
+        assert!(
+            matches!(&err, AppError::NotFound(message) if message == "Unknown command: open_noexp_page"),
+            "{err:?}"
+        );
+        let index = command_index().expect("command index initialized");
+        let entry = index
+            .get("open_noexp_page")
+            .expect("open_noexp_page is declared");
+        assert!(!entry.available_over_http);
+    }
+
+    /// EXT-OPEN-01: both shells read the gateway pages of this build from one place, and the
+    /// device name is the host name suggestion (or null), never an invented name.
+    #[test]
+    fn noexp_account_status_lists_this_builds_gateway_pages_over_http() {
+        let status = dispatch_over_http(json!({ "cmd": "noexp_account_status" }))
+            .expect("account status over HTTP");
+        assert_eq!(
+            status["pages"]["purchase"],
+            json!(format!("{}/purchase", kernel::GATEWAY_ORIGIN))
+        );
+        assert_eq!(
+            status["suggestedDeviceName"],
+            json!(drivers::suggested_device_name())
+        );
+        let extra =
+            dispatch_over_http(json!({ "cmd": "noexp_account_status", "args": { "x": 1 } }));
+        assert!(extra.is_err(), "unknown arguments are refused: {extra:?}");
     }
 
     #[test]

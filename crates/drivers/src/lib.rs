@@ -1,6 +1,8 @@
 mod binary_lookup;
 pub mod computer;
+mod device_name;
 pub mod ego;
+mod open;
 pub mod plugin_host;
 pub mod ssh;
 pub mod terminal;
@@ -11,10 +13,12 @@ pub use computer::{
     AgentDesktopDriver, CachedSnapshot, DEFAULT_COMPUTER_TIMEOUT_MS, ENV_AGENT_DESKTOP_BIN,
     MAX_TREE_DIFF_ENTRIES,
 };
+pub use device_name::suggested_device_name;
 pub use ego::{
     clean_and_truncate_snapshot, summarize_snapshot, EgoLiteConfig, EgoLiteDriver,
     DEFAULT_MAX_SNAPSHOT_CHARS, DEFAULT_SCRIPT_TIMEOUT_MS,
 };
+pub use open::open_https_url;
 pub use plugin_host::{
     build_plugin_env, compute_entry_hash, compute_manifest_hash, sanitize_plugin_tool_description,
     sha256_file, sha256_hex, stamp_manifest_hashes, verify_manifest_integrity, IntegrityCheck,

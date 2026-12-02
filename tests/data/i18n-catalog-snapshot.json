@@ -1,5 +1,11 @@
 {
  "en": {
+  "account.copyLink": "Copy link",
+  "account.error.ACC-116.next": "Copy the link and open it in your browser.",
+  "account.error.ACC-116.summary": "The browser could not be opened.",
+  "account.linkCopied": "Link copied",
+  "account.purchase": "Top up",
+  "account.title": "NOEXP account",
   "app.title": "noexp",
   "artifact.downloadAria": "Download artifact code",
   "artifact.downloadFile": "Download file",
@@ -1535,6 +1541,12 @@
   "workspace.worktreeTitle": "Create Isolated Git Worktree"
  },
  "zh-CN": {
+  "account.copyLink": "复制链接",
+  "account.error.ACC-116.next": "复制链接，在浏览器中打开。",
+  "account.error.ACC-116.summary": "无法打开浏览器。",
+  "account.linkCopied": "链接已复制",
+  "account.purchase": "充值",
+  "account.title": "NOEXP 账户",
   "app.title": "noexp",
   "artifact.downloadAria": "下载作品代码",
   "artifact.downloadFile": "下载文件",
@@ -3070,6 +3082,12 @@
   "workspace.worktreeTitle": "新建隔离 Git Worktree"
  },
  "zh-TW": {
+  "account.copyLink": "複製連結",
+  "account.error.ACC-116.next": "複製連結，在瀏覽器中開啟。",
+  "account.error.ACC-116.summary": "無法開啟瀏覽器。",
+  "account.linkCopied": "連結已複製",
+  "account.purchase": "儲值",
+  "account.title": "NOEXP 帳戶",
   "app.title": "noexp",
   "artifact.downloadAria": "下載作品程式碼",
   "artifact.downloadFile": "下載檔案",

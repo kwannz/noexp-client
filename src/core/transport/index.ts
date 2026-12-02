@@ -40,6 +40,7 @@ import {
   type HarnessEventName,
   type HarnessEventPayload,
 } from "@/core/transport/httpShell";
+import { createAccountTransport } from "@/core/transport/accountCommands";
 import { createDiagnosticsTransport } from "@/core/transport/diagnosticsCommands";
 import { createQueueTransport } from "@/core/transport/queueCommands";
 import { createGroupTransport } from "@/core/transport/groupCommands";
@@ -736,6 +737,7 @@ export const ipc = {
     return callCommand<DiagnoseReport>({ cmd: "run_diagnose" });
   },
 
+  ...createAccountTransport(callCommand),
   ...createDiagnosticsTransport(callCommand),
   ...createQueueTransport(callCommand),
   ...createGroupTransport(callCommand),

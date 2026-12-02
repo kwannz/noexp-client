@@ -42,6 +42,7 @@ import { DesktopUpdateSettings, useDesktopUpdateEditor } from "./DesktopUpdates"
 import { PermissionsSection } from "@/features/settings/PermissionsSection";
 import { ModelRoutingSection } from "@/features/settings/ModelRoutingSection";
 import { SaveErrorNotice } from "@/features/settings/SaveErrorNotice";
+import { AccountSection, useAccountStatus } from "@/features/settings/AccountSection";
 
 const settingsCloseEvent = "settings:request-close";
 
@@ -156,6 +157,7 @@ export function SettingsDrawer({
   }, [open, focusApiKeyNonce]);
 
   const updates = useDesktopUpdateEditor(open);
+  const account = useAccountStatus(open);
 
   const configChanged = isSettingsDraftDirty(draft, config);
   const isDirty = configChanged || !!updates?.edited;
@@ -475,6 +477,8 @@ export function SettingsDrawer({
             </div>
           </div>
         )}
+
+        <AccountSection status={account.status} loadError={account.loadError} desktop={isNativeTauri} />
 
         {/* API Key with S-04 Keychain Status, Reveal & Copy */}
         <div className="space-y-1.5">

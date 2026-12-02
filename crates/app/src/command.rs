@@ -707,6 +707,10 @@ pub enum Command {
         path: Option<String>,
     },
     PickNativeFolder,
+    NoexpAccountStatus,
+    OpenNoexpPage {
+        page: crate::account::GatewayPage,
+    },
     #[serde(rename_all = "camelCase")]
     ListWorkspaceEntries {
         conversation_id: String,

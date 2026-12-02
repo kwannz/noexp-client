@@ -924,6 +924,7 @@ dependencies = [
  "async-trait",
  "base64 0.22.1",
  "chrono",
+ "gethostname",
  "kernel",
  "png",
  "rustix",
@@ -933,6 +934,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "url",
  "uuid",
  "windows-sys 0.61.2",
 ]

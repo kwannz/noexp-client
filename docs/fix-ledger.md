@@ -20,7 +20,7 @@
 | PLAT-01 | CI-Platforms，分平台构建、安装、启动和适用流程 |
 | GOV-01 | INT-BASE-01、GOV-001 至 GOV-008，覆盖单一实现、来源、迁移范围及独立复核 |
 | DOC-01 | 五份工程文档（DOC-02 起）与 README 的范围、契约、验收、现状和历史索引对齐 |
-| ACCT-01 | ACCT-PLAN-01、ACCT-LIVE-01、[ACCT-BAL-01](#acct-bal-01)、[STO-DOC-01](#sto-doc-01)，NOEXP 账户登录、设备 Key、内测额度、余额与充值 |
+| ACCT-01 | ACCT-PLAN-01、ACCT-LIVE-01、[ACCT-BAL-01](#acct-bal-01)、[STO-DOC-01](#sto-doc-01)、[EXT-OPEN-01](#ext-open-01)，NOEXP 账户登录、设备 Key、内测额度、余额与充值 |
 | GATE-01 | 完整静态检查、完整测试、非 quick strict 基准、双端真机与本地整合 |
 
 ### 历史主表的统计口径
@@ -453,6 +453,26 @@ BATCH-ORDER-01 之后，读工具（`workspace_read_file`、`workspace_glob`、`
 - 降级文件读写搬到 `crates/store/src/secret_file.rs`（`secrets.rs` 的子模块），`secrets.rs` 保持在 1000 行内。
 
 先失败的测试：`crates/store/src/secrets_tests.rs` 新增 `a_write_after_a_failed_keychain_read_keeps_the_other_builds_slot`、`a_failed_keychain_delete_of_the_last_key_stays_deleted_after_a_restart`、`a_running_build_never_overwrites_a_slot_the_other_build_saved_after_it_started`、`a_stale_other_slot_in_an_old_fallback_file_never_brings_back_a_deleted_key`、`the_file_backend_never_overwrites_a_newer_or_unreadable_document`、`a_temporary_copy_left_by_a_crash_is_removed_on_delete_and_on_keychain_load`，`a_keychain_write_failure_keeps_every_slot_in_the_0600_fallback_file` 改为 `a_keychain_write_failure_puts_only_this_builds_slot_in_the_0600_fallback_file`；`secret_document_tests.rs` 的并入测试改为只取本构建槽，新增 `only_slot_keeps_just_that_origins_slot`。改前（文档模块先补 `only_slot` 与只取本槽的并入）`cargo test -p store --lib secret` 7 项失败、19 项通过。`crates/store/tests/secret_configuration.rs` 与 `crates/app/tests/diagnose_keychain_truth.rs` 的计数钥匙串把写入前重读与加载读取分开计数。
+
+<a id="ext-open-01"></a>
+
+### EXT-OPEN-01（ACCT-01 / GW-01）：唯一的系统启动器
+
+原因：账户功能要从桌面打开网关页面（充值，以及后续的 Key 页与 MCP 连接页），而打开目录的系统调用只在 `workspace_git/folder_picker.rs` 的 `reveal` 里，且接受任意参数。再写一个打开 URL 的函数就是同一件事的第二份实现；把界面传来的字符串直接交给 `open` 又可能打开 `file://`、外部主机或带用户信息的地址。界面上的设备名也需要一个真实来源。
+
+修法：
+- 新文件 `crates/drivers/src/open.rs`：唯一的启动器 `open_target(Target::Directory | Target::HttpsUrl)`（macOS `/usr/bin/open`、其他 Unix `xdg-open`、Windows `ShellExecuteW`，Unix 上 30 秒超时）。`folder_picker::reveal` 删除，`LocalWorkspaceHost::reveal_directory` 改调 `open_directory`，失败仍为 WKS-036。
+- `drivers::open_https_url(url)`：用 `url` 解析器校验，scheme 必须是 https、不带用户信息、主机与端口等于 `kernel::GATEWAY_ORIGIN`，否则 ACC-117（Bug）；校验通过后若 `NOEXP_TEST_MODE` 开启也返回 ACC-117；所有拒绝都发生在启动进程之前。启动失败或启动器报错为 ACC-116（Transient）。
+- `drivers::suggested_device_name()`：系统主机名（`gethostname`，Cargo.lock 中已有的 1.1.0）去首尾空白；为空或不是 UTF-8 时返回 `None`，不编造名称。
+- app：新 `account` 域（`command_registry/account.rs`、`dispatch_account.rs`、`account/mod.rs`）。`noexp_account_status`（两种外壳，不发网络请求）返回 `{suggestedDeviceName, pages{purchase}}`，页面地址只在 Rust 里由 `GatewayPage::url()` 从 `GATEWAY_ORIGIN` 计算一次；`open_noexp_page{page}` 为 desktop_only，经 CRATE-01 的唯一入口 `invoke_command` 到达。
+- 前端：`src/core/transport/accountCommands.ts`；设置抽屉里网关卡片与 Key 区块之间的 `AccountSection`，目前只有充值：桌面为按钮，调 `openNoexpPage`；Web 为 `<a target="_blank" rel="noopener noreferrer">`。读取中 `aria-busy`，读取失败用 `role=alert` 给出错误码；ACC-116 由 `src/core/errors` 译为三语说明，并显示链接与复制按钮。新命名空间 `catalog/account.ts`，三语；术语表增加 `ACC` 前缀。
+- 与方案的差异：`GatewayPage` 目前只有 `Purchase`，`AccountStatus` 目前只有 `suggestedDeviceName` 与 `pages.purchase`；方案的 `keys`、`connections` 两页及其余状态字段随有界面调用者的组（ACCT-SIGNIN-01、ACCT-SUMMARY-01）加入（不为将来写代码）。`suggestedDeviceName` 方案列在 NC-CL-05，按本批任务在此组加入，调用者是 `noexp_account_status`；界面上预填它的设备名输入框随 ACCT-SIGNIN-01 加入。方案写的 Tauri 包装 `bridge_account.rs` 不再需要：CRATE-01 之后桌面只有 `invoke_command` 一个入口。
+
+先失败的测试：`crates/drivers/tests/open_launcher.rs`（改前 `open_https_url` 不存在，编译失败；实现后 `file:///`、`http://`、`https://evil.example`、以网关主机为前缀的外部主机、`u@` 与 `u:p@` 用户信息、非默认端口、非 URL 都是 ACC-117 且各自给出原因，测试模式下合法的网关页面也是 ACC-117；全程开启测试模式，不启动任何进程，灰度构建一轮同样通过）；`crates/drivers/src/device_name.rs` 的两项单元测试（空白、空值、非 UTF-8 主机名不给建议）；`crates/app/src/command_registry.rs` 的 `open_noexp_page_is_desktop_only` 与 `noexp_account_status_lists_this_builds_gateway_pages_over_http`（改前命令未声明而失败）；`tests/account-purchase-link.test.mjs`（真实 server 进程的 `noexp_account_status` 给出 `https://ai.noexp.net/purchase`，HTTP 外壳调用 `open_noexp_page` 是未知命令，三种语言下 Web 渲染新标签页链接、桌面渲染按钮，读取中与读取失败不渲染链接；改前 `AccountSection` 不存在而失败）。`reveal_workspace` 的既有测试（`crates/server/tests/desktop_envelope_contract.rs`）不变并通过。
+
+#### 2026-12-02 EXT-OPEN-01 结果
+
+`pnpm check` 19 项 0 错误。`pnpm test`：typecheck 通过；前端 357 项中 356 过，唯一失败 `tests/ssh-environment-real.test.mjs` 的 `[SSH-01-UI] at 390px ...`（等待释放的主机显示为已停止超时，本项未改 SSH 代码），单独复跑该文件 12/12 通过；随后 `pnpm test:rust`（含灰度一轮）全部通过，并与 `tests/packaging-and-docs.test.mjs`、`tests/account-purchase-link.test.mjs`、`tests/i18n-catalog.test.mjs` 同批复跑 20/20 通过。`cargo test -p drivers --test open_launcher` 官方与加 `--features kernel/gray-gateway` 两种构建都通过。`node bench/run.mjs`：必过 54 过/0 失败/1 跳过（M14b，缺浏览器隔离环境），计分 38 过/0 失败/4 跳过；S1 全量测试前后钥匙串条目数 0 -> 0。test `bench/results/integration-2026-12-02/ext-open-01-test.log`、`ext-open-01-test-rust.log`（本地证据，未入库） · bench `bench/results/integration-2026-12-02/ext-open-01-bench.log`（本地证据，未入库）。未测：桌面与 Web 真机四态（本批由子代理在隔离工作树执行；桌面点击充值会在用户的真实浏览器打开 `https://ai.noexp.net/purchase`，ACC-116 需要让系统启动器失败，均留给人工验收）。
 
 <a id="ws-ckpt-01"></a>
 

@@ -3,6 +3,7 @@
 // `satisfies Catalog` in each file makes a missing language a type error, and
 // `pnpm check` (rule i18n-catalog) also rejects it.
 import type { CatalogLocale } from "./types";
+import { accountCatalog } from "./account";
 import { appCatalog } from "./app";
 import { artifactCatalog } from "./artifact";
 import { askCatalog } from "./ask";
@@ -70,6 +71,7 @@ import { wfCatalog } from "./wf";
 import { workspaceCatalog } from "./workspace";
 
 const CATALOG = {
+  ...accountCatalog,
   ...appCatalog,
   ...artifactCatalog,
   ...askCatalog,
