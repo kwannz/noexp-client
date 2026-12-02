@@ -543,7 +543,11 @@ AUTH-OPEN-01 删除 Web 解锁后，几处测试名与变量仍写着一次性�
 
 合并 LAN-HARDEN-01、B7-01、PICKER-RACE-01、SCHED-ERR-02、TEST-NAME-01、STALE-PAGE-01 后复查，`tests/ssh-environment-real.test.mjs` 的 390px 用例 12 次中失败 5 次，产品代码无误，是测试自身的两处等待不足。其一：PICKER-RACE-01 之后用户输入的路径不再被首次列表改写，旧的等待条件"路径框以文件夹名结尾"在"浏览"应答之前就已成立；测试随即删除该文件夹，浏览以 APP-502 失败，"打开此文件夹"一直禁用（插桩确认删除时选择器 5/5 仍在加载）。其二：测试在选择器的首次列表加载期间就全选并输入，列表应答落在全选与输入之间，路径框变成主目录接上所输入的路径。修复只改测试：输入前等待选择器结束首次加载，浏览后等待加载结束且"打开此文件夹"可用。修后该用例连跑 10 次通过。LAN-HARDEN-01 与 STALE-PAGE-01 在 `httpShell.ts` 与会话路由上的组合未发现问题（`lanMode` 只在 `ensureSession` 读取，构建号只在事件流连接时比对，互不依赖）。
 
+<a id="flaky-fanout-01"></a>
+
 ### FLAKY-FANOUT-01（UX-01）：并行对比"运行中离开"用例在全量负载下超时
 
 `tests/tool-panes-real.test.mjs` 中"a running comparison can be left, shows a failed agent, and Discard cancels it with focus on the outcome"在 `ea499ee5` 的全量 Node 运行中 15 秒超时失败，单独运行三次 14/14 通过。待查：等待条件是否依赖固定时长，或全量并发下服务器/浏览器资源争用。修复前不计为回归，也不放宽超时充数。
+
+**已修复（产品竞态，不是超时）。** `ea499ee5` 全量日志里失败的断言是 `typeInto` 的 "The input should be visible: [data-testid="fanout-prompt-input"]"：点击"Compare agent results"已经完成，比较窗口却始终没有打开。原因在产品：空任务的环境弹层（`src/app/EnvironmentSwitcher.tsx`）打开后才异步读取最近文件夹（`browse_local_directories`），而最近文件夹行排在文件夹工具（分支、工作树、审查、比较）之上。应答晚于点击定位时，工具整体下移（本用例 3 行，90px），鼠标落在一条最近文件夹上：比较窗口不开，任务反而被改绑到那个文件夹。测试的点击助手只在两帧内确认位置稳定，全量负载下 CDP 往返变慢，应答就可能落在定位与按下之间；手快的真实用户同样会误点改绑。修复：文件夹工具移到"打开文件夹"之后、最近文件夹之前，晚到的行只出现在工具下方。失败测试：同文件新增"the folder tools in the environment popover stay in place when its recent folders arrive"，在 Chromium 网络层扣住弹层的 `browse_local_directories`，记下"Compare agent results"的位置，放行并等到最近文件夹（含 `repo-second`）真实出现后再比较；修前从 372px 移到 462px（红灯，`target/flaky-fanout-01-red.log`，本地证据未入库），修后不动。原用例的等待条件不依赖固定时长，未改，也未放宽任何超时。修后该文件单独连跑 10 次全部通过（每次 15/15）；全量 `node --test tests` 连跑 3 次：318/318、316/318、318/318。第 2 次的失败是 `tests/side-chat-real.test.mjs` 的"an explicit side return enters its parent's queue before the original send acknowledgement arrives"及其所属套件，不涉及环境弹层，与本改动无关，该文件单独重跑 20/20 通过，另需登记观察。同样使用环境弹层的 `ssh-environment-real`、`folder-picker-race-real` 14/14 通过。真机双形态验收未测：本卡在隔离工作树中运行，没有运行中的应用。
 
