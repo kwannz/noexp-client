@@ -1,5 +1,7 @@
 # noexp 工程规则
 
+> **权威与下游（2026-12-02）：** 本仓库是客户端代码的唯一权威。sub2api 仓库的 `clients/noexp` 是下游副本：「系统开发main」每次快进本仓库 main 后，由「AI API 集成与自动化方案」会话把该目录按文件树同步到对应提交（排除 `bench/results/`），不在下游直接改客户端代码。与网关共用的契约只在 sub2api 仓库的 `docs/noexp-client/` 维护。
+
 给所有在这个仓库里写代码的人和 agent。完整的方案与规范见 [docs/repair-plan.md](docs/repair-plan.md)，术语见 [docs/glossary.md](docs/glossary.md)。本文件只列硬性规则，与其他文档冲突时以本文件为准。
 
 ## 全面真实：禁止 mock 数据和 mock 功能
