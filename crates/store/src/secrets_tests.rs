@@ -153,7 +153,7 @@ fn this_build_uses_only_its_own_slot_of_the_single_keychain_entry() {
         keychain.document(),
         serde_json::json!({"v": 1, "gateways": {
             other: {"api_key": "sk-other-build"},
-            kernel::GATEWAY_ORIGIN: {"api_key": "sk-this-build"},
+            kernel::GATEWAY_ORIGIN: {"api_key": "sk-this-build", "key_source": "manual"},
         }})
     );
     assert_eq!(
@@ -184,7 +184,7 @@ fn a_pre_slot_keychain_value_is_the_official_key_and_is_rewritten_once() {
     assert_eq!(
         keychain.document(),
         serde_json::json!({"v": 1, "gateways": {
-            kernel::OFFICIAL_GATEWAY_ORIGIN: {"api_key": "sk-legacy-official"},
+            kernel::OFFICIAL_GATEWAY_ORIGIN: {"api_key": "sk-legacy-official", "key_source": "manual"},
         }})
     );
     assert_eq!(keychain.inner.get_calls.load(Ordering::SeqCst), 1);
@@ -228,7 +228,7 @@ fn a_fallback_file_is_folded_into_this_builds_slot_when_the_keychain_works_again
         keychain.document(),
         serde_json::json!({"v": 1, "gateways": {
             other: {"api_key": "sk-other-build"},
-            kernel::GATEWAY_ORIGIN: {"api_key": "sk-from-degraded-run"},
+            kernel::GATEWAY_ORIGIN: {"api_key": "sk-from-degraded-run", "key_source": "manual"},
         }}),
         "the other build's key is not overwritten"
     );
@@ -308,4 +308,76 @@ fn the_explicit_file_backend_keeps_the_slot_document_and_palace_files_stay_raw()
         std::fs::read_to_string(root.path().join(".noexp_palace_p.secret")).unwrap(),
         "{qdrant-key"
     );
+}
+
+#[test]
+fn a_pre_slot_fallback_file_is_rewritten_as_a_document_on_first_read() {
+    let root = tempdir().expect("tempdir");
+    let db = root.path().join("state.sqlite3");
+    let fallback = root.path().join(FALLBACK_SECRET_FILE_NAME);
+    std::fs::write(&fallback, "sk-legacy-file").unwrap();
+    let store = KeyringSecretStore::for_db_path_with_mode(&db, SecretBackendMode::File).unwrap();
+
+    assert_eq!(
+        store.get_api_key().unwrap().as_deref(),
+        Some("sk-legacy-file")
+    );
+    let file: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&fallback).unwrap()).unwrap();
+    assert_eq!(
+        file,
+        serde_json::json!({"v": 1, "gateways": {
+            kernel::GATEWAY_ORIGIN: {"api_key": "sk-legacy-file", "key_source": "manual"},
+        }})
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn the_fallback_file_is_replaced_whole_never_written_through_a_link() {
+    let root = tempdir().expect("tempdir");
+    let db = root.path().join("state.sqlite3");
+    let fallback = root.path().join(FALLBACK_SECRET_FILE_NAME);
+    let elsewhere = root.path().join("elsewhere.txt");
+    std::fs::write(&elsewhere, "not a secret").unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &fallback).unwrap();
+    let store = KeyringSecretStore::for_db_path_with_mode(&db, SecretBackendMode::File).unwrap();
+
+    store.set_api_key("sk-atomic").unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&elsewhere).unwrap(),
+        "not a secret",
+        "the link target is untouched"
+    );
+    let meta = std::fs::symlink_metadata(&fallback).unwrap();
+    assert!(meta.file_type().is_file(), "the link itself was replaced");
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(meta.permissions().mode() & 0o777, 0o600);
+    let leftovers: Vec<_> = std::fs::read_dir(root.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.ends_with(".tmp"))
+        .collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+}
+
+#[test]
+fn a_fallback_file_that_cannot_be_replaced_is_reported_as_a_write_failure() {
+    let root = tempdir().expect("tempdir");
+    let db = root.path().join("state.sqlite3");
+    let fallback = root.path().join(FALLBACK_SECRET_FILE_NAME);
+    let store = KeyringSecretStore::for_db_path_with_mode(&db, SecretBackendMode::File).unwrap();
+    store.set_api_key("sk-first").unwrap();
+
+    std::fs::remove_file(&fallback).unwrap();
+    std::fs::create_dir(&fallback).unwrap();
+    std::fs::write(fallback.join("keep"), "x").unwrap();
+    let err = store.set_api_key("sk-second").unwrap_err();
+    assert_eq!(err.code(), "STO-013", "{err}");
+    match store.last_op() {
+        SecretLastOp::Failed { op, error_code, .. } => {
+            assert_eq!((op.as_str(), error_code.as_str()), ("write", "STO-013"));
+        }
+        other => panic!("{other:?}"),
+    }
 }

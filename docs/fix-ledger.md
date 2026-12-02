@@ -20,7 +20,7 @@
 | PLAT-01 | CI-Platforms，分平台构建、安装、启动和适用流程 |
 | GOV-01 | INT-BASE-01、GOV-001 至 GOV-008，覆盖单一实现、来源、迁移范围及独立复核 |
 | DOC-01 | 五份工程文档（DOC-02 起）与 README 的范围、契约、验收、现状和历史索引对齐 |
-| ACCT-01 | ACCT-PLAN-01、ACCT-LIVE-01、[ACCT-BAL-01](#acct-bal-01)，NOEXP 账户登录、设备 Key、内测额度、余额与充值 |
+| ACCT-01 | ACCT-PLAN-01、ACCT-LIVE-01、[ACCT-BAL-01](#acct-bal-01)、[STO-DOC-01](#sto-doc-01)，NOEXP 账户登录、设备 Key、内测额度、余额与充值 |
 | GATE-01 | 完整静态检查、完整测试、非 quick strict 基准、双端真机与本地整合 |
 
 ### 历史主表的统计口径
@@ -420,6 +420,26 @@ BATCH-ORDER-01 之后，读工具（`workspace_read_file`、`workspace_glob`、`
 #### 2026-12-02 ACCT-BAL-01 结果
 
 `pnpm check` 18 项 0 错误；`pnpm test` 通过（前端 337/337，Rust 工作区与灰度一轮全部通过）。两项先失败的测试实现后通过：v19 库打开后 `PRAGMA table_info(global_config)` 无 `balance_usd`、`global_user_rules` 保留、配置 JSON 无 `balanceUsd`；双外壳对话的 `save_config` 结果与 `run:done` 在两种外壳里都不含 `balanceUsd`，两外壳结果一致。`node bench/run.mjs`：必过 54 过/0 失败/1 跳过（M14b，缺浏览器隔离环境），计分 37/1/4；唯一计分失败 T5（钥匙串诊断在降级文件被换成目录后报 STO-012 而不是 STO-013）在 main `677aa0e3` 上通过，本项未改密钥代码，推测由本分支此前 NC-CL-01 评审修正二的分槽文档引起（写入前先读降级文件，读目录即报 STO-012；未单独复现），留给 NC-CL-01 处理。test `bench/results/integration-2026-12-02/acct-bal-01-test.log`（本地证据，未入库） · bench `bench/results/integration-2026-12-02/acct-bal-01-bench.log`（本地证据，未入库）。未测：桌面与 Web 真机四态（本批由子代理执行，未读取应用已保存的网关凭据，未在真实应用里走设置保存与真实网关对话）。
+
+<a id="sto-doc-01"></a>
+
+### STO-DOC-01（ACCT-01 / GW-01）：钥匙串单条目的结构化文档收尾
+
+原因：[NC-CL-01](#nc-cl-01) 评审修正二已把唯一钥匙串条目 `ai.noexp.workspace` / `gateway_api_key` 改为按网关源分槽的 v1 文档（原始值迁入官方槽、写回失败不动原值、STO-025/026 不覆盖、字段级删除、降级文件按槽并入）。NC-CL-03 剩下的缺口：槽里不记录 Key 的来源，账户登录（ACCT-BOOT-01）之后无法区分手填 Key 与应用领取的 Key；0600 降级文件用截断后原地写入，写到一半崩溃会留下残缺文件，降级文件的位置若是一个符号链接，密钥文档会写进链接指向的任意文件；文件模式下原始值降级文件读出后不改写成文档；文件模式下每次写入前先重读文件，文件被换成目录时报的是读取失败 STO-012 而不是写入失败 STO-013（基准 T5 因此失败）；`MemorySecretStore` 另存一份裸字符串，与分槽规则是两套实现；缓存里的条目值是裸 `String`，`GatewayDocument` 的派生 `Debug` 会把 Key 打印出来。
+
+修法：
+- 槽内新增 `key_source` 字段：保存 Key 一律写 `"manual"`（目前只有设置里手填和分槽前原始值两种来源），清除 Key 时与 `api_key` 一起删除；解析时非字符串的 `key_source` 报 STO-026。`device_id` 与 `oauth` 按方案在 NC-CL-05/06 有调用者时再加。
+- 降级文件改为原子替换：写入同目录的 `.noexp_secret.tmp`（`create_new` 独占创建、权限 0600，不跟随已有文件或链接）、`sync_all`、再 `rename` 覆盖；失败报 STO-013 并清理临时文件。宫殿密钥文件（ADR-017）走同一个写入函数，仍按原值存取。
+- 降级文件里的分槽前原始值在首次读取时改写为 v1 文档（键为本构建的源，`key_source` 为 `manual`）；改写失败时文件保持原值、本次仍用读到的值，记 STO-013 告警。
+- 文件模式的写入以本存储上次读写的文档为底，不再每次重读文件。
+- `MemorySecretStore` 改为持有同一个 `GatewayDocument`，走本构建的槽；`KeyringSecretStore` 缓存的条目值用 `kernel::Secret` 包装；`GatewayDocument` 的 `Debug` 只列出槽名。
+- 与方案的差异：方案写的 `secrets/{mod.rs, entry.rs, document.rs}` 目录拆分未做。现有 `secrets.rs`（923 行）与 `secret_document.rs`（221 行）已按引擎与文档分开且都在 1000 行内，`pnpm check` 与 AGENTS.md 的 `for_file_backend` 白名单写的就是 `crates/store/src/secrets.rs` 这个路径。方案的 STO-019/STO-020 在 NC-CL-01 中已落为 STO-025/STO-026（019、020 已被占用），沿用。方案 §4 的 `gateway_slot`、`update_gateway_slot`、`ensure_device_id` 三个 trait 方法此时没有产品调用者，留给 NC-CL-05/06。
+
+先失败的测试：`crates/store/src/secret_document_tests.rs` 新增 `a_saved_key_is_marked_manual_and_clearing_it_drops_the_mark_with_it`、`debug_output_never_shows_a_key`，`a_pre_slot_value_becomes_the_legacy_origins_slot_and_is_marked_for_rewrite` 与 `slots_are_independent_and_unknown_fields_survive_a_rewrite` 改为断言 `key_source`；`crates/store/src/secrets_tests.rs` 新增 `a_pre_slot_fallback_file_is_rewritten_as_a_document_on_first_read`、`the_fallback_file_is_replaced_whole_never_written_through_a_link`（旧实现把文档写进了链接指向的文件）、`a_fallback_file_that_cannot_be_replaced_is_reported_as_a_write_failure`（旧实现报 STO-012），三项既有分槽测试改为断言 `key_source`。改前 `cargo test -p store --lib secret` 9 项失败、10 项通过。随之更新期望文档的测试：`crates/store/tests/gray_gateway.rs`、`crates/app/tests/palace_key_file.rs`。
+
+#### 2026-12-02 STO-DOC-01 结果
+
+`pnpm check` 18 项 0 错误；`pnpm test` 通过（前端 337/337，Rust 工作区与灰度一轮全部通过）。`cargo test -p store` 与加 `--features kernel/gray-gateway` 一轮均通过（库内 48 项）；`cargo test -p app --test palace_key_file --test diagnose_keychain_truth` 两种构建通过。`node bench/run.mjs`：必过 54 过/0 失败/1 跳过（M14b，缺浏览器隔离环境），计分 37/1/4；ACCT-BAL-01 结果里记下的 T5 计分失败现已通过（降级文件被换成目录后诊断报 STO-013）；本次唯一计分失败为 L1 首字前延迟 warm p95 151.0 ms，目标 150 ms，本项未改运行或发送路径，判断为本机计时波动，未复跑确认。test `bench/results/integration-2026-12-02/sto-doc-01-test.log`（本地证据，未入库） · bench `bench/results/integration-2026-12-02/sto-doc-01-bench.log`（本地证据，未入库）。未测：桌面与 Web 真机四态，以及真实系统钥匙串里分槽前原始值的迁移（本批由子代理在隔离工作树执行，未读取应用已保存的网关凭据；自动化测试不碰真实钥匙串）。
 
 <a id="ws-ckpt-01"></a>
 

@@ -154,7 +154,7 @@ fn creating_a_qdrant_palace_writes_a_0600_key_file_and_nothing_into_the_single_s
         serde_json::from_str(entries.values().next().expect("the entry")).expect("slot document");
     assert_eq!(
         document,
-        serde_json::json!({"v": 1, "gateways": {kernel::GATEWAY_ORIGIN: {"api_key": GATEWAY_KEY}}})
+        serde_json::json!({"v": 1, "gateways": {kernel::GATEWAY_ORIGIN: {"api_key": GATEWAY_KEY, "key_source": "manual"}}})
     );
 
     // No other file in the data directory (SQLite, WAL, shared fallback, palace DBs) holds the key.

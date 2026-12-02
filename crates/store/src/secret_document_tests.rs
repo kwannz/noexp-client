@@ -16,13 +16,40 @@ fn a_pre_slot_value_becomes_the_legacy_origins_slot_and_is_marked_for_rewrite() 
         serde_json::from_str(&decoded.document.encode()).expect("encoded JSON");
     assert_eq!(
         value,
-        serde_json::json!({"v": 1, "gateways": {OFFICIAL: {"api_key": "sk-legacy-1111"}}})
+        serde_json::json!({"v": 1, "gateways": {
+            OFFICIAL: {"api_key": "sk-legacy-1111", "key_source": "manual"},
+        }})
     );
 }
 
 #[test]
+fn a_saved_key_is_marked_manual_and_clearing_it_drops_the_mark_with_it() {
+    let mut doc = GatewayDocument::empty();
+    doc.set_api_key(GRAY, Some("sk-gray"));
+    let value: serde_json::Value = serde_json::from_str(&doc.encode()).expect("encoded JSON");
+    assert_eq!(
+        value["gateways"][GRAY],
+        serde_json::json!({"api_key": "sk-gray", "key_source": "manual"})
+    );
+    doc.set_api_key(GRAY, None);
+    assert!(
+        doc.is_empty(),
+        "no key_source left behind: {}",
+        doc.encode()
+    );
+}
+
+#[test]
+fn debug_output_never_shows_a_key() {
+    let mut doc = GatewayDocument::empty();
+    doc.set_api_key(OFFICIAL, Some("sk-must-not-leak-1234"));
+    let shown = format!("{doc:?}");
+    assert!(!shown.contains("sk-must-not-leak"), "{shown}");
+}
+
+#[test]
 fn slots_are_independent_and_unknown_fields_survive_a_rewrite() {
-    let raw = r#"{"v":1,"device_id":"d-1","gateways":{"https://ai.noexp.net":{"api_key":"sk-off","oauth":{"x":1}}}}"#;
+    let raw = r#"{"v":1,"device_id":"d-1","gateways":{"https://ai.noexp.net":{"api_key":"sk-off","key_source":"manual","oauth":{"x":1}}}}"#;
     let mut doc = GatewayDocument::parse(raw, OFFICIAL)
         .expect("parse")
         .document;
@@ -36,6 +63,12 @@ fn slots_are_independent_and_unknown_fields_survive_a_rewrite() {
     let encoded = reread.encode();
     assert!(encoded.contains(r#""oauth":{"x":1}"#), "{encoded}");
     assert!(encoded.contains(r#""device_id":"d-1""#), "{encoded}");
+    let value: serde_json::Value = serde_json::from_str(&encoded).expect("JSON");
+    assert_eq!(
+        value["gateways"][OFFICIAL],
+        serde_json::json!({"oauth": {"x": 1}}),
+        "key_source is cleared with the key"
+    );
     assert!(!reread.is_empty());
 }
 

@@ -172,7 +172,7 @@ fn both_builds_keep_their_key_in_their_own_slot_of_the_single_keychain_entry() {
         document,
         serde_json::json!({"v": 1, "gateways": {
             other_origin: {"api_key": "sk-other-build"},
-            kernel::GATEWAY_ORIGIN: {"api_key": "sk-this-build"},
+            kernel::GATEWAY_ORIGIN: {"api_key": "sk-this-build", "key_source": "manual"},
         }})
     );
 }
