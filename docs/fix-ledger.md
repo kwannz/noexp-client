@@ -590,3 +590,9 @@ D4：不存在早于本仓库的安装数据。删除 `crates/store/src/secrets.
 ### LEGACY-DEL-01d（D4）：删除把明文 `api_key` 列迁出 SQLite 的启动步骤
 
 D4：不存在早于本仓库的安装数据。`SqliteStore` 打开已有数据库时不再读取 `global_config.api_key`、把非空值写入密钥后端再清空该列（S-04 的一次性迁移，日志码 STO-011）。本仓库新建配置行时该列写入空串，`save_config` 每次也写入空串，密钥只经密钥后端保存，这一步只对仓库之前的明文库有用。列本身属于编号的 SQL 架构历史（v001），不动。删除只验证该迁移的单元测试 `s04_migrates_legacy_plaintext_key_out_of_sqlite_and_never_writes_plaintext_back`；保存不写明文、密钥提示与清除另有 `crates/store/tests/secret_configuration.rs` 与 `crates/store/src/tests.rs` 开头的用例覆盖。`crates/store/tests/terra_migration.rs` 的 v19 历史库夹具原先在该列放入一个明文值并断言启动后被清空，夹具改为空串、删去该断言，其余对 v020 网关迁移的断言不变。纯删除，`cargo test -p store` 全部通过。真机验收未做（隔离工作树，无运行中的应用）。
+
+<a id="legacy-del-01e"></a>
+
+### LEGACY-DEL-01e（D4）：删除旧检查点引用 `refs/noexp-checkpoints/*` 的迁移
+
+D4：用户的旧数据已全部删除，旧格式读取器一并删除。U13 把检查点引用改为 `refs/noexp/checkpoints/<会话>/<回合>/<id>` 时，留下了把旧的扁平引用 `refs/noexp-checkpoints/<id>` 搬到新位置的一次性迁移，每次读取工作区状态、结构化差异、回滚与单文件还原前都要先跑一遍（有检查点的会话每次多跑两个 `git` 进程）。本条删除：`crates/drivers/src/workspace_git/checkpoint.rs` 的 `LEGACY_CHECKPOINT_REF_PREFIX` 与 `migrate_legacy_checkpoints`（约 90 行，日志码 GIT-015）及其再导出，`LocalWorkspaceHost` 的实现与 `kernel::WorkspaceHost` 端口上的 `migrate_legacy_checkpoints`，`crates/app/src/dispatch_review.rs` 的 `maybe_migrate_legacy_checkpoints_for_conv` 及其在工作区状态、结构化差异、回滚、单文件还原中的四处调用。`get_structured_diff`、`rollback_checkpoint_with_options`、`revert_checkpoint_file` 的 `sink` 参数只用于报告这次迁移的失败，随之删除，命令注册表三条声明改为不取事件接收端，线协议与绑定不变。GIT-015 从 `scripts/check-error-codes.mjs` 的共享码表删除。测试：`crates/app/tests/card55_r3_r4_r10.rs` 中种入旧引用并验证迁移的一段改为用 `CreateCheckpoint` 建立真实检查点，后续单文件还原与截断步骤照旧运行在它之上，用例名去掉 "u13_migration"；"不得创建旧引用"的断言删除；`bench/scenarios/r3-r10.mjs` 同样删去对旧引用为空的检查。纯删除，`cargo test -p app --test card55_r3_r4_r10` 5/5 通过。真机验收未做（隔离工作树，无运行中的应用）。

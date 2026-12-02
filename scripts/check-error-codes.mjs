@@ -27,7 +27,6 @@ export const SHARED_ERROR_CODES = new Map([
   ["CMP-052", "computer use driver unavailable"],
   ["CTX-012", "side chat reference does not fit the context window"],
   ["GIT-007", "git diff failed"],
-  ["GIT-015", "legacy checkpoint ref migration (drivers migrates, app reports)"],
   ["GIT-022", "post-commit verification failed"],
   ["GRD-005", "invalid regex in a guardrail rule"],
   ["GRD-012", "action denied by a user guard rule"],

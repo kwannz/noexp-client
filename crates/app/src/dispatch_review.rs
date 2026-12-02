@@ -1,6 +1,6 @@
 //! Card 5.5 Review & Checkpoint Dispatch (`crates/app/src/dispatch_review.rs`):
 //! - R3 safe rollback (pre-rollback safety checkpoint gate + optional conversation truncation),
-//!   single-file revert, U13 legacy ref migration, and conversation-delete checkpoint cleanup.
+//!   single-file revert, and conversation-delete checkpoint cleanup.
 //! - Extended in Card 5.5.2 (R4 structured diff) and Card 5.5.3 (R10 commit/push + R16 pre_commit).
 
 use std::collections::{HashMap, HashSet};
@@ -26,76 +26,6 @@ use kernel::{
 use crate::wiring::AppContext;
 
 impl AppContext {
-    /// U13 one-time migration hook: migrates any legacy `refs/noexp-checkpoints/<id>` refs
-    /// belonging to `conversation_id` to `refs/noexp/checkpoints/<conv>/<turn>/<id>`.
-    /// On failure, leaves legacy refs intact, logs `GIT-015`, and notifies the user via `EventSink`.
-    pub(crate) async fn maybe_migrate_legacy_checkpoints_for_conv(
-        &self,
-        conversation_id: &str,
-        active_cwd: &str,
-        sink: Option<&dyn EventSink>,
-    ) {
-        let Some(host) = &self.workspace_host else {
-            return;
-        };
-        let checkpoints = match self.store.list_git_checkpoints(conversation_id) {
-            Ok(list) => list,
-            Err(err) => {
-                tracing::warn!(
-                    module = "GIT",
-                    code = %err.code(),
-                    conversation_id,
-                    error = %err,
-                    "Failed to load stored checkpoints for U13 migration check"
-                );
-                return;
-            }
-        };
-        if checkpoints.is_empty() {
-            return;
-        }
-        match host.migrate_legacy_checkpoints(active_cwd, &checkpoints).await {
-            Ok(migrated) if migrated > 0 => {
-                tracing::info!(
-                    module = "GIT",
-                    code = "GIT-015",
-                    conversation_id,
-                    migrated,
-                    "Migrated legacy refs/noexp-checkpoints/* refs to refs/noexp/checkpoints/*"
-                );
-            }
-            Ok(_) => {}
-            Err(err) => {
-                let message = format!(
-                    "Checkpoint ref migration failed (legacy refs preserved): {err}"
-                );
-                tracing::error!(
-                    module = "GIT",
-                    code = %err.code(),
-                    conversation_id,
-                    error = %err,
-                    "{message}"
-                );
-                if let Some(s) = sink {
-                    s.emit(RunEvent::Error(RunErrorPayload {
-                        run_id: String::new(),
-                        conversation_id: conversation_id.to_string(),
-                        message_id: String::new(),
-                        message,
-                        retry_attempt: None,
-                        terminal: false,
-                        error_code: Some(err.code().to_string()),
-                        source_file: None,
-                        source_line: None,
-                        module_path: Some("app::dispatch_review".to_string()),
-                        seq: None,
-                        error_class: Some(err.class()),
-                    }));
-                }
-            }
-        }
-    }
-
     /// Rollback, single-file revert and commit change the files a run of this chat may be writing
     /// (or waiting for approval to write), so they are refused until the run ends; nothing queues.
     fn refuse_while_run_active(&self, conversation_id: &str) -> AppResult<()> {
@@ -142,21 +72,17 @@ impl AppContext {
     }
 
     /// R3 safe rollback:
-    /// 1. Runs U13 migration check.
-    /// 2. Creates a pre-rollback safety checkpoint FIRST — aborts rollback if it fails!
-    /// 3. Restores working tree byte-for-byte via temp index (HEAD & `.git/index` untouched).
-    /// 4. Optionally truncates conversation messages from the target turn onward.
+    /// 1. Creates a pre-rollback safety checkpoint FIRST — aborts rollback if it fails!
+    /// 2. Restores working tree byte-for-byte via temp index (HEAD & `.git/index` untouched).
+    /// 3. Optionally truncates conversation messages from the target turn onward.
     pub async fn rollback_checkpoint_with_options(
         &self,
         conversation_id: &str,
         checkpoint_id: &str,
         truncate_conversation: bool,
-        sink: Option<&dyn EventSink>,
     ) -> AppResult<String> {
         let (_conv, active_cwd, _write_lock) = self.lock_bound_folder_for_write(conversation_id).await?;
         self.refuse_while_run_active(conversation_id)?;
-        self.maybe_migrate_legacy_checkpoints_for_conv(conversation_id, &active_cwd, sink)
-            .await;
 
         let checkpoints = self.store.list_git_checkpoints(conversation_id)?;
         let cp = checkpoints
@@ -214,12 +140,9 @@ impl AppContext {
         conversation_id: &str,
         checkpoint_id: &str,
         file_path: &str,
-        sink: Option<&dyn EventSink>,
     ) -> AppResult<String> {
         let (_conv, active_cwd, _write_lock) = self.lock_bound_folder_for_write(conversation_id).await?;
         self.refuse_while_run_active(conversation_id)?;
-        self.maybe_migrate_legacy_checkpoints_for_conv(conversation_id, &active_cwd, sink)
-            .await;
 
         let checkpoints = self.store.list_git_checkpoints(conversation_id)?;
         let cp = checkpoints
@@ -270,12 +193,9 @@ impl AppContext {
         conversation_id: &str,
         scope: Option<&str>,
         checkpoint_id: Option<&str>,
-        sink: Option<&dyn EventSink>,
     ) -> AppResult<StructuredDiff> {
         let conv = self.store.get_conversation(conversation_id)?;
         let active_cwd = Self::active_workspace_dir(&conv)?;
-        self.maybe_migrate_legacy_checkpoints_for_conv(conversation_id, &active_cwd, sink)
-            .await;
 
         let effective_scope = match scope.map(str::trim) {
             Some("conversation") => "conversation",

@@ -69,13 +69,6 @@ impl AppContext {
         let active_dir = conv.worktree_path.as_deref().map_or(root_path.as_str(), |path| path);
         core::guard::workspace_files::WorkspaceDirectory::open(Path::new(active_dir), conv.worktree_path.is_some())?;
         if let Some(host) = &self.workspace_host {
-            let sink = self.broadcast_sink();
-            self.maybe_migrate_legacy_checkpoints_for_conv(
-                conversation_id,
-                active_dir,
-                Some(sink.as_ref()),
-            )
-            .await;
             let mut status = host
                 .inspect_workspace(&root_path, conv.worktree_path.as_deref())
                 .await?;
@@ -188,7 +181,7 @@ impl AppContext {
         conversation_id: &str,
         checkpoint_id: &str,
     ) -> AppResult<String> {
-        self.rollback_checkpoint_with_options(conversation_id, checkpoint_id, false, None)
+        self.rollback_checkpoint_with_options(conversation_id, checkpoint_id, false)
             .await
     }
 

@@ -1,5 +1,5 @@
 //! R3 Per-Turn Temp-Index Git Checkpoints, Safe Rollback, Single-File Revert,
-//! Conversation Cleanup, and U13 Legacy Ref Migration (`crates/drivers/src/workspace_git/checkpoint.rs`).
+//! and Conversation Cleanup (`crates/drivers/src/workspace_git/checkpoint.rs`).
 //!
 //! Invariant: EVERY checkpoint creation, rollback, and single-file revert captures `HEAD` SHA
 //! and user `.git/index` SHA-256 before AND after the operation and fails with `GIT-019` if
@@ -21,7 +21,6 @@ use crate::workspace_git::{
 };
 
 pub const CHECKPOINT_REF_ROOT: &str = "refs/noexp/checkpoints/";
-pub const LEGACY_CHECKPOINT_REF_PREFIX: &str = "refs/noexp-checkpoints/";
 
 /// RAII temporary directory holding an isolated `GIT_INDEX_FILE`, always removed on drop.
 pub(crate) struct TempIndexDir {
@@ -666,96 +665,4 @@ pub async fn delete_conversation_checkpoints(cwd: &str, conversation_id: &str) -
         deleted = deleted.saturating_add(1);
     }
     Ok(deleted)
-}
-
-/// U13 one-time migration: migrates legacy `refs/noexp-checkpoints/<id>` refs to
-/// `refs/noexp/checkpoints/<conv>/<turn>/<id>` using stored checkpoint metadata.
-/// On any failure, leaves the legacy ref intact, logs `GIT-015`, and returns an error.
-pub async fn migrate_legacy_checkpoints(
-    cwd: &str,
-    checkpoints: &[GitCheckpoint],
-) -> AppResult<u32> {
-    if checkpoints.is_empty() {
-        return Ok(0);
-    }
-    let dir = require_existing_dir(cwd, "Migrate checkpoints cwd")?;
-    let (inside_code, inside_out, _) =
-        run_git(&dir, &["rev-parse", "--is-inside-work-tree"]).await?;
-    if inside_code != 0 || inside_out.trim() != "true" {
-        return Ok(0);
-    }
-
-    let (code, out, err) = run_git(
-        &dir,
-        &[
-            "for-each-ref",
-            "--format=%(refname) %(objectname)",
-            LEGACY_CHECKPOINT_REF_PREFIX,
-        ],
-    )
-    .await?;
-    if code != 0 {
-        return Err(AppError::coded(
-            "GIT-015",
-            ErrorClass::Transient,
-            format!("Failed to inspect legacy checkpoint refs: {}", err.trim()),
-        ));
-    }
-
-    let mut migrated: u32 = 0;
-    for line in out.lines().map(str::trim).filter(|l| !l.is_empty()) {
-        let Some((legacy_ref, sha)) = line.split_once(' ') else {
-            continue;
-        };
-        let Some(legacy_id) = legacy_ref.strip_prefix(LEGACY_CHECKPOINT_REF_PREFIX) else {
-            continue;
-        };
-        let Some(cp) = checkpoints
-            .iter()
-            .find(|c| c.id == legacy_id || c.snapshot_ref == sha)
-        else {
-            continue;
-        };
-
-        let conv_seg = sanitize_ref_segment(&cp.conversation_id);
-        let cp_seg = sanitize_ref_segment(&cp.id);
-        let turn_idx = parse_turn_index_from_label(&cp.label);
-        let target_ref = format!("{CHECKPOINT_REF_ROOT}{conv_seg}/{turn_idx}/{cp_seg}");
-
-        // Step 1: Create new ref first. On failure, legacy ref remains untouched.
-        let (u_code, _, u_err) = run_git(&dir, &["update-ref", &target_ref, sha]).await?;
-        if u_code != 0 {
-            let msg = format!(
-                "U13 checkpoint migration failed creating '{target_ref}' (legacy ref '{legacy_ref}' kept intact): {}",
-                u_err.trim()
-            );
-            tracing::error!(module = "GIT", code = "GIT-015", legacy_ref, target_ref, "{msg}");
-            return Err(AppError::coded("GIT-015", ErrorClass::Transient, msg));
-        }
-
-        // Step 2: Verify new ref resolves before deleting legacy ref.
-        let (v_code, v_out, v_err) = run_git(&dir, &["rev-parse", "--verify", &target_ref]).await?;
-        if v_code != 0 || v_out.trim() != sha {
-            let msg = format!(
-                "U13 checkpoint migration verification failed for '{target_ref}' (legacy ref '{legacy_ref}' kept intact): {}",
-                v_err.trim()
-            );
-            tracing::error!(module = "GIT", code = "GIT-015", legacy_ref, target_ref, "{msg}");
-            return Err(AppError::coded("GIT-015", ErrorClass::Transient, msg));
-        }
-
-        // Step 3: Remove legacy ref.
-        let (d_code, _, d_err) = run_git(&dir, &["update-ref", "-d", legacy_ref]).await?;
-        if d_code != 0 {
-            let msg = format!(
-                "U13 checkpoint migration created '{target_ref}' but failed deleting legacy ref '{legacy_ref}': {}",
-                d_err.trim()
-            );
-            tracing::error!(module = "GIT", code = "GIT-015", legacy_ref, target_ref, "{msg}");
-            return Err(AppError::coded("GIT-015", ErrorClass::Transient, msg));
-        }
-        migrated = migrated.saturating_add(1);
-    }
-
-    Ok(migrated)
 }
