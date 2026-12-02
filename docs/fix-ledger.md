@@ -927,3 +927,12 @@ INFRA-01c（后续，只登记：静态规则的已知盲区，审查者必须�
 - **XC-07c（后续）：控制台日志层不脱敏。** `crates/app/src/logging.rs` 的 `init_logging` 在调试构建或 `NOEXP_LOG_CONSOLE=1` 时另加一个 `tracing_subscriber::fmt::layer().compact()` 控制台层，它直接写 stderr，不经过 `DailyFileWriter`，因此不调用 `kernel::redact_log_record`，密钥会以原文出现在终端输出中。磁盘日志不受影响。处理方向：给控制台层也套一个先脱敏再写 stderr 的写入器（复用 `kernel::redact`，不另立词表）。本条只登记，未修改。
 
 第四轮（安全复审）：第三轮按片段整词匹配后，三类密钥名又漏掉。一，自由文本里的点分名：`redact_secret_assignments` 往回找名字时遇 `.` 即停，`client.secret.id=…`、`db.password.value: …` 只看到 `id`/`value`。二，复数片段：`access_tokens`、`tokens` 不在词表里。三，连写名：`DBPASSWORD`、`MYSECRET`、`OPENAIAPIKEY`、`GITHUBTOKEN`、`MYTOKEN` 是一个片段，整词匹配不到。改动：往回找名字时把 `.` 也算进名字，按与 JSON 键相同的片段规则判断；片段含 password/passwd/passphrase/secret/apikey/credential/privatekey/accesskey/authtoken/accesstoken/refreshtoken/apitoken/bearertoken 之一（不分大小写）即为密钥名；片段是 `token`/`tokens` 或以它们结尾时是密钥名，除非是用量：分开写时前一个片段是 input/output/total/max/min/cached/prompt/completion/reasoning/used/remaining/limit/budget，连写时去掉 `token(s)` 后正好是这些词之一（`MAXTOKENS`），或后一个片段是 count/counts/len/length/size/limit/total。最后一个片段是计量词的名字仍不算密钥名。`input_tokens`、`output_tokens`、`total_tokens`、`max_tokens`、`cached_tokens`、`token_count`、`author`、`keyboard`、`bypass`、`passed`、`passive` 保持可读；其他 `*_tokens` 计数名（如 `saved_tokens`、`history_tokens`）不在用量词里，若写进日志会被脱敏，目前没有 tracing 字段用这些名字。测试：`crates/kernel/tests/redact.rs` "dotted_secret_names_in_text_are_redacted"、"plural_secret_names_are_redacted"、"run_together_secret_names_are_redacted" 改动前失败、改动后通过，"usage_and_ordinary_names_stay_readable" 前后都通过（守住第三轮的可读性）；`crates/app/tests/log_redaction_secret_name_shapes.rs` 经真实 `app::init_logging` 发出 `access_tokens`、`DBPASSWORD`、`GITHUBTOKEN` 字段与含 `client.secret.id=…` 的消息，按字节读日志文件：改动前失败，改动后四个假值都不在文件里，`"input_tokens":120`、`"max_tokens":4096`、`"token_count":5`、`"author":"Ann"` 原样。真机验收仍记为"未测"（自动化修复任务，未启动应用）。
+
+### UI-04-REG-b（UX-01）：旧 Goal-2B 测试仍要求已删除的 `nav.schedulesTooltip`
+
+UI-04-REG 删除了无调用的 `nav.schedulesTooltip`（计划任务改由工具注册表唯一入口打开），但 `tests/skills-schedules.test.mjs` 的 Goal-2B 必需键清单仍列着它，`b937a9e6` 全量 Node 因此失败。从必需键清单删去该键；三语一致性仍由同一测试与 i18n 目录快照保证。
+
+### FLAKY-SIDE-04（SIDE-01）：窄屏关闭设置后输入回到主草稿用例在全量负载下失败
+
+`tests/side-chat-real.test.mjs` 的 "closing Settings on the narrow main pane restores input to the main draft" 在 `b937a9e6` 全量运行中 7.9 ms 即断言失败，单独运行 20/20 通过。失败极快，疑为焦点回归与抽屉关闭之间的时序竞态（可能与 UI-04-REG 的焦点回归改动相关），待查；修复前不计为回归。
+
