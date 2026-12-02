@@ -1005,3 +1005,51 @@ Node 脚本、测试与 bench 仍直接读环境变量，名字与登记表一�
 未修，记录为后续项。`process.rs` 在 Windows 上先 `spawn`（只带 `CREATE_NEW_PROCESS_GROUP`），子进程已经开始运行，之后才 `CreateJobObjectW` + `AssignProcessToJobObject`。两步之间子进程若已启动孙进程，孙进程不在 job 里：超时、取消或丢弃句柄时 `TerminateJobObject` 够不到它，它会继续运行。Unix 不受影响（`process_group(0)` 在 exec 前生效）。正确做法是以 `CREATE_SUSPENDED` 创建、先放进 job 再 `ResumeThread` 主线程；`std::process::Command` 不提供主线程句柄，需要自行调用 `CreateProcessW` 或改用能返回线程句柄的方式，并要在 Windows 上真实运行的测试（子进程启动即派生孙进程，超时后按 pid 确认孙进程已不存在）。本轮不在无法运行 Windows 的环境里写一份未经测试的实现。
 
 复审修正 6（规则 3 扫描）：规则 3 逐行匹配，`use std::process::{` 换行后再写 `Command as X,` 的多行导入与随后的 `X::new(` 都漏报；`crates/drivers/src/process.rs` 不存在时扫描也照样通过。现在 `scripts/check-process-imports.mjs` 的 `scanProcessCommandImports` 把整条 `use std/tokio ...;`（可跨多行）合起来判断是否导入了 `process` 的 `Command`，报告其中写着 `Command` 的行，并收集导入名（含 `as` 别名）；drivers 边界检查同时报告 `别名::new(`，规则 2（drivers 以外的 crate）共用同一扫描；`process.rs` 缺失时报告一条 crate-deps 错误。红色夹具 `tests/check-process-boundary.test.mjs`：drivers 的多行 `Command as Launcher` 导入行与 `Launcher::new` 调用行、core 的多行 `tokio::{process::{Child, Command}, ...}` 导入行被报告（改前三处都不报），只含 `ExitStatus`/`Stdio`/`CommandExt` 的导入不报，删去 `process.rs` 后报告缺失且 CLI 以退出码 1 失败。`tests/check-script.test.mjs` 的 CRATE-05 工作区夹具按本仓库补上 drivers 的 `process.rs`。
+<a id="flaky-side-04-fix"></a>
+
+### FLAKY-SIDE-04 处理（SIDE-01）：输入框获得焦点的那一帧不再折叠用户已有的选区
+
+原因（产品）：`src/features/chat/Composer.tsx` 在 `autoFocus` 变为真时（窄屏切到主任务、关闭盖住对话的抽屉）在下一帧聚焦输入框，并把光标放到末尾。那一帧里若输入框已经有焦点（用户已在其中点击或选中文字），它仍调用 `setSelectionRange(末尾)`，把用户的选区折叠掉。用例 "closing Settings on the narrow main pane restores input to the main draft" 开头的 `fill` 在切到主任务后立即聚焦并全选主草稿、再 `Input.insertText`：全量负载下帧被推迟，这一帧落在全选之后，选区被折叠，插入的文字接在原文后面（"Parent draftParent draft"），`fill` 的断言随即失败。失败只需 3 次 CDP 往返，与登记的 7.9 ms 吻合；而走到 Escape 之后的断言至少要经过抽屉打开与关闭两帧（> 30 ms），因此失败点只能在 `fill`，与焦点回归（UI-04 `useReturnFocus`）和抽屉关闭的先后无关。
+
+修复：焦点帧里若输入框已经是 `document.activeElement` 就直接返回，光标与选区留给用户；原条件里多余的 `held !== input` 一并删去。其余行为不变：焦点在页面空白处或不可见控件上时照旧聚焦并把光标放到末尾，可见控件持有焦点时照旧不抢。
+
+测试：`tests/side-chat-real.test.mjs` 新增 "switching the narrow pane to Main keeps a selection already made in the main draft"：在同一个脚本任务里点击窄屏切换器的"Main task"、聚焦主草稿并选中 0–6，再等两帧读选区。同一任务内不会插入帧，组件的焦点帧必然晚于选区，因此是确定性的：修复前失败（选区变为 12–12），修复后通过。验证：`node --test tests/side-chat-real.test.mjs` 单独连跑 15 次，新用例与 "closing Settings on the narrow main pane restores input to the main draft" 均 15/15 通过；同时有 3 次运行出现本条以外的已知时序失败：两次在预览版本组（"a later artifact from the same side keeps its explicitly selected version" 版本列表里同一版本出现两次，即 [FLAKY-SIDE-02](#flaky-side-02)；"retrying a branch removes its previously selected artifact…" 同样是版本重复），一次是 FLAKY-SIDE-01 修过的排队用例在确认被扣住时队列里还没有条目。这些与输入框焦点无关，本条未改，留待各自编号。真机验收：未在运行中的桌面/浏览器应用里手动走查（自动化修复任务，未启动应用），记为"未测"。
+
+<a id="xc-07c-fix"></a>
+
+### XC-07c 处理（XC-07）：控制台日志层经 `kernel::redact` 脱敏后再输出
+
+`crates/app/src/logging.rs` 的 `init_logging` 在调试构建或 `NOEXP_LOG_CONSOLE=1` 时加的控制台层直接输出 tracing 的原文，密钥以明文出现在终端。核对时更正登记的一处细节：`tracing_subscriber::fmt::layer()` 的默认写入目标是 stdout，不是 stderr。改动：控制台层改用新的 `RedactingConsole` 写入器，每条记录先经 `kernel::redact`（与文件写入器同一份词表，不另立）再写 stdout，返回原长度；同时关闭控制台层的 ANSI 颜色，因为颜色控制码夹在字段名与 `=` 之间（`\x1b[3mapi_key\x1b[0m\x1b[2m=`），名字规则就认不出密钥名。代价：调试构建的控制台输出不再着色。
+
+测试：`crates/app/tests/log_redaction_console.rs` "console_log_output_never_contains_secrets" 以子进程重新运行本测试二进制，子进程里真实的 `app::init_logging` 是全局订阅者（`NOEXP_LOG_CONSOLE=1`），经 `tracing` 发出含假 `sk-`、假 `ghp_`、`api_key` 字段与 `Authorization: Bearer` 的事件；父进程读取子进程真实的 stdout 与 stderr 字节。修改前失败（四个假值原样出现在控制台输出里，带颜色码），修改后四个假值都不在，周围文字、`Authorization: Bearer` 与 `[REDACTED]` 都在。全部测试值为明显的假串。真机验收：未在运行中的应用里手动查看终端（自动化修复任务），记为"未测"。
+
+<a id="infra-01e-fix"></a>
+
+### INFRA-01e 处理（INFRA-01）：Qdrant 关键词搜索与列表遍历整个宫殿
+
+`crates/net/src/qdrant.rs` 的 `search` 只对第一页 500 个点打分，`list` 只在第一页 `max(limit, 200)` 个点里过滤、排序，超出部分静默漏掉。改动：INFRA-01d 导出用的翻页循环提成 `scroll_all(palace_id, room, purpose)`，按 `offset` / `next_page_offset` 每页 1,000 条（`SCROLL_PAGE_SIZE`，原 `EXPORT_PAGE_SIZE` 改名）翻到最后一页；`export_entries`、`search`、`list` 都改用它，只读第一页的 `scroll_entries` 删除。`search` 对整个宫殿（或指定房间）打分，`list` 对整个范围做 `query` 过滤并按 `created_at` 倒序截取。翻页途中集合消失或偏移不前进时报 `AppError::Gateway`，错误里写明是导出、搜索还是列表以及已读条数，不返回部分结果；第一页就 404 仍视为空宫殿。没有保留上限，因此不需要"只搜了部分"的提示。代价：大宫殿的关键词搜索与列表要读完整个集合，耗时随条数线性增长。另为让 `qdrant.rs` 留在 1,000 行以内，其测试模块移到 `crates/net/src/qdrant/tests.rs`（内容不变，播种代码提成 `seed_points` 共用）。
+
+测试（仓库内的本地 Qdrant 协议对端，真实 HTTP 套接字，按点 id 排序并支持 `offset`/`next_page_offset`；被测代码不改）：`qdrant::tests::keyword_search_and_list_reach_entries_scrolled_after_the_first_page` 预置 1,200 条，把唯一含 "zebra" 且最新的条目放在滚动顺序的最后一位，断言 `search("zebra")` 只命中它、`list(None, None, 3)` 第一条是它、`list(Some("notes"), Some("zebra"), 10)` 只返回它。修改前失败（搜索结果为空），修改后通过；INFRA-01d 的导出用例照旧通过。真实 Qdrant 实例本机没有，未做真机验收（缺：可连的 Qdrant 服务与配置了它的宫殿），记为"未测"。
+
+<a id="core-07b-fix"></a>
+
+### CORE-07b 处理（CORE-07）：规则 10 不再把私有 `use` 导入算作调用者
+
+`scripts/check-exports.mjs` 统计 Rust 公开函数的产品调用者时，原来只跳过 `pub use`/`pub(...) use` 语句，私有导入 `use crate::x::{foo}` 那一行仍算 `foo` 的调用者。改动：跳过所有 `use` 语句（私有、`pub`、`pub(...)`，单行或多行，直到语句的 `;`），只有导入之外的出现才计为调用者。失败测试：`tests/check-script.test.mjs` 的规则 10 夹具新增 `imported.rs` 与 `importer.rs`：一个函数只出现在单行私有导入里，一个只出现在多行私有导入块里（修改前均未被报告，断言失败），另一个导入后有真实调用（修改前后都不报告）；修改后通过。修改后在当前仓库运行 `node scripts/check.mjs`，规则 10 没有新报告的函数（0 错误），因此没有需要删除或收窄的公开项。
+
+<a id="infra-07b-fix"></a>
+
+### INFRA-07b 处理（INFRA-07-WT）：启动清理失败显示给用户；"仍登记"按 `git worktree list --porcelain` 判断
+
+1. 启动时孤儿工作树清理失败原来只记 `WKS-040` 日志。改动：`AppContext` 保存本进程启动清理的失败步骤（新文件 `crates/app/src/startup_cleanup.rs`，类型 `StartupCleanupFailure { path, step, detail }`，ts-rs 导出），新命令 `list_startup_cleanup_failures` 经命令注册表（桌面 `invoke_command` 与 Web `/api/command` 同一入口）返回它们；前端 `src/app/WorktreeCleanupNotice.tsx` 在应用顶部与局域网提示、过期构建提示同一位置显示一条提示：残留的工作树个数、逐条"路径 — 步骤: Git 的错误"、以及处理方式（`git worktree unlock`、`git worktree remove --force`、`git worktree prune`、`git branch -D`），可用"关闭"收起；读不到清理结果时显示"无法读取"并记客户端日志，不假定成功。文案在新命名空间 `src/core/i18n/catalog/worktreeCleanup.ts`，三种语言，`tests/data/i18n-catalog-snapshot.json` 同步加入三个键。日志照旧。
+2. `crates/drivers/src/workspace_git/worktree_ops.rs` 的 `remove_worktree` 在 `worktree remove --force` 失败、`prune` 之后，原来读工作树目录里 `.git` 的 `gitdir:` 找管理目录判断是否仍登记，目录事先不在时跳过检查并返回成功。改动：改为运行 `git worktree list --porcelain`，按路径（两边都解析符号链接到仍存在的那一级，`/var` 与 `/private/var` 视为同一处）判断是否仍列出；仍列出则报 `GIT-026`，列出命令本身失败也报 `GIT-026`（无法确认已删除）。
+
+测试：`crates/drivers/tests/card4_r2_worktrees.rs` "remove_worktree_reports_a_registration_left_after_the_directory_was_already_gone"（真实仓库，锁定的工作树，先删除其目录再调用 `remove_worktree`）：修改前返回成功（失败），修改后 `GIT-026`；"remove_worktree_succeeds_when_the_directory_was_gone_and_prune_drops_it"（未锁定、目录已删）修改前后都成功，守住正常路径。`tests/startup-worktree-cleanup-real.test.mjs` "[INFRA-07b] …"：真实 Git 仓库里在数据目录 `worktrees/` 下建一个锁定的工作树，启动真实服务器（清理的 `worktree remove` 与 `branch delete` 两步失败），在测试 Chromium 中打开应用：修改前没有提示（失败）；修改后提示出现，含 "1 temporary Git worktree"、该路径、两个失败步骤与 `git worktree unlock`，点"Close"后消失；同一数据目录再启动一次（目录已被第一次删除，没有可清理的），`list_startup_cleanup_failures` 返回 `[]`，页面没有提示。真机验收：未在运行中的桌面应用里手动走查（自动化修复任务，未启动桌面应用），记为"未测"；Web 形态由上述测试在真实服务器与 Chromium 中走过。
+
+<a id="infra-07c-fix"></a>
+
+### INFRA-07c 处理（INFRA-07b 复查第二轮）：清理提示的步骤名、分支与仓库、重启后仍提示
+
+1. `WorktreeCleanupNotice` 原来直接显示清理的内部步骤标识（`worktree remove`、`branch delete`、`directory remove` 等），不翻译。改动：步骤改为 kernel 中的枚举 `WorktreeCleanupStep`（`crates/kernel/src/workspace_files.rs`，drivers 的 `OrphanCleanupFailure` 与 app 的 `StartupCleanupFailure` 共用，ts-rs 导出），前端按枚举值取 `worktreeCleanup.step.*` 六个文案键，三种语言，快照同步加入。测试：`tests/startup-worktree-cleanup-real.test.mjs` 断言提示中出现 "Git could not remove the worktree:" 与 "Git could not delete the worktree's branch:"，且不出现 "worktree remove:"、"branch delete:"、"directory remove:"：修改前失败（提示显示内部标识），修改后通过。
+2. 提示让用户运行 `git branch -D <分支>`，却不显示分支名，也不显示该在哪个仓库里运行。改动：drivers 的 `OrphanCleanupFailure` 与 app 的 `StartupCleanupFailure` 新增 `repository`、`branch`（从残留目录 `.git` 文件解析出所属仓库；分支为清理尝试删除的那个，仅在仓库存在时给出），`WKS-040` 日志同时记录；提示按残留路径分组，每个残留显示路径、"所属仓库：…"、"分支：…"（新键 `worktreeCleanup.repository`、`worktreeCleanup.branch`，三种语言）和逐条失败步骤。测试：`tests/startup-worktree-cleanup-real.test.mjs` 断言提示含 "Branch: noexp/locked-leftover" 与 "Repository: " 加测试仓库路径：修改前失败，修改后通过；`crates/drivers/tests/card4_r2_worktrees.rs` "startup_orphan_cleanup_reports_steps_that_failed" 断言每条失败都带该仓库（解析符号链接后相等）与分支 `noexp/locked-orphan`。
+3. 一次重启后提示就消失，而锁定的登记与分支仍在用户仓库里：第一次启动不管 Git 是否删掉了工作树都删除目录，之后的启动只扫描 `<data_dir>/worktrees`，找不到它。改动（`cleanup_orphaned_worktrees_sync`）：`git worktree remove --force` 失败并 `prune` 之后，用 `git worktree list --porcelain` 判断该目录是否仍登记（与 `remove_worktree` 共用同一个解析函数 `porcelain_lists`）；仍登记（或列表命令失败、无法确认）时保留目录，下次启动再次找到并报告，直到用户真正删除；Git 已不列出的目录（`.git` 文件指向的登记已不存在）不再报告 `worktree remove` 失败，直接删除目录并计为已清理。Git 已删除工作树（目录随之消失）但分支删除失败时，数据目录下不再有指向它的东西：失败项新增 `checkedAgainAtNextStart = false`，提示对该残留加一句"Git 已删除该工作树的文件夹，重启后应用不会再列出这项残留"（新键 `worktreeCleanup.notCheckedAgain`，三种语言）。这是剩下的限制：只有分支残留的情况只在这一次启动报告。测试：`crates/drivers/tests/card4_r2_worktrees.rs` "startup_orphan_cleanup_reports_steps_that_failed" 追加：清理后目录仍在、再次清理报告相同步骤、`git worktree unlock` 后再清理计为已清理且登记与分支都不在（修改前目录已被删除，失败）；"startup_orphan_cleanup_deletes_a_directory_git_no_longer_lists"（修改前报告 `worktree remove` 失败，修改后删除并计为已清理）；"startup_orphan_cleanup_marks_a_branch_left_after_the_worktree_was_removed"（主工作树检出了 `noexp/<目录名>`，分支删除失败，`checked_again_at_next_start` 为 false）。`tests/startup-worktree-cleanup-real.test.mjs` 扩展为三次启动：第二次启动（登记与分支仍在）提示再次出现、`list_startup_cleanup_failures` 返回两步且 `checkedAgainAtNextStart` 为 true（修改前提示不再出现，失败）；测试中 `git worktree unlock` 后第三次启动返回 `[]`、没有提示，仓库里登记与分支都已删除。真机验收：未在运行中的桌面应用里手动走查，记为"未测"；Web 形态由上述测试在真实服务器与 Chromium 中走过。

@@ -10,6 +10,7 @@ command_domain! { "config";
     direct "get_run_trace", GetRunTrace { run_id, conversation_id, limit } => |ctx| ctx.get_run_trace(run_id.as_deref(), conversation_id.as_deref(), limit)?;
     direct "report_client_log", ReportClientLog { entry } => |ctx| ctx.report_client_log(&entry)?;
     direct "run_diagnose", RunDiagnose {} => |ctx| ctx.run_diagnose().await?;
+    direct "list_startup_cleanup_failures", ListStartupCleanupFailures {} => |ctx| ctx.list_startup_cleanup_failures();
     direct "submit_feedback", SubmitFeedback { title, description, error_code, source_file, source_line, module_path, run_id, conversation_id, tags } => |ctx| ctx.submit_feedback(title, description, error_code, source_file, source_line, module_path, run_id, conversation_id, tags)?;
     direct "list_feedback", ListFeedback { status, tag, limit } => |ctx| ctx.list_feedback(status, tag.as_deref(), limit)?;
     direct "update_feedback_status", UpdateFeedbackStatus { feedback_id, status } => |ctx| ctx.update_feedback_status(&feedback_id, status)?;

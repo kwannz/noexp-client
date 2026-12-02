@@ -14,7 +14,7 @@ use std::process::Command;
 use drivers::{cleanup_orphaned_worktrees_sync, LocalWorkspaceHost};
 use kernel::{
     SandboxAvailability, TerminalExecRequest, TerminalSandboxPolicy, WorkspaceHost,
-    WorktreeMergeOutcome,
+    WorktreeCleanupStep, WorktreeMergeOutcome,
 };
 use tempfile::tempdir;
 
@@ -334,16 +334,28 @@ fn startup_orphan_cleanup_reports_steps_that_failed() {
         cleanup.cleaned, 0,
         "an orphan whose worktree and branch remain is not cleaned"
     );
-    let steps: Vec<&str> = cleanup.failures.iter().map(|f| f.step).collect();
+    let steps: Vec<WorktreeCleanupStep> = cleanup.failures.iter().map(|f| f.step).collect();
     assert_eq!(
         steps,
-        ["worktree remove", "branch delete"],
+        [
+            WorktreeCleanupStep::WorktreeRemove,
+            WorktreeCleanupStep::BranchDelete
+        ],
         "{:?}",
         cleanup.failures
     );
     assert!(
         cleanup.failures.iter().all(|f| f.path == wt),
         "{:?}",
+        cleanup.failures
+    );
+    let repo_real = repo_dir.path().canonicalize().expect("canonical repo");
+    assert!(
+        cleanup.failures.iter().all(|f| {
+            f.repository.as_deref().and_then(|r| r.canonicalize().ok()) == Some(repo_real.clone())
+                && f.branch.as_deref() == Some("noexp/locked-orphan")
+        }),
+        "each failure names the repository and the branch to delete: {:?}",
         cleanup.failures
     );
     assert!(
@@ -360,4 +372,177 @@ fn startup_orphan_cleanup_reports_steps_that_failed() {
     assert!(
         git_out(repo_dir.path(), &["worktree", "list", "--porcelain"]).contains("locked-orphan")
     );
+
+    // INFRA-07c: the directory used to be deleted anyway, so the next start found nothing and the
+    // leftover registration and branch were never reported again. The directory now stays while
+    // Git still lists the worktree, and every start reports the leftover until it is really gone.
+    assert!(
+        wt.is_dir(),
+        "the directory of a still-registered worktree is kept"
+    );
+    assert!(
+        cleanup
+            .failures
+            .iter()
+            .all(|f| f.checked_again_at_next_start),
+        "{:?}",
+        cleanup.failures
+    );
+    let again = cleanup_orphaned_worktrees_sync(data_dir.path());
+    let steps_again: Vec<WorktreeCleanupStep> = again.failures.iter().map(|f| f.step).collect();
+    assert_eq!(steps_again, steps, "{:?}", again.failures);
+    assert_eq!(again.cleaned, 0);
+
+    // Once the user unlocks it, the next start removes the worktree, its branch and the directory.
+    git_out(repo_dir.path(), &["worktree", "unlock", "--", &wt_str]);
+    let fixed = cleanup_orphaned_worktrees_sync(data_dir.path());
+    assert!(fixed.failures.is_empty(), "{:?}", fixed.failures);
+    assert_eq!(fixed.cleaned, 1);
+    assert!(!wt.exists());
+    assert!(
+        !git_out(repo_dir.path(), &["worktree", "list", "--porcelain"]).contains("locked-orphan")
+    );
+    assert!(git_out(
+        repo_dir.path(),
+        &["branch", "--list", "noexp/locked-orphan"]
+    )
+    .trim()
+    .is_empty());
+}
+
+/// INFRA-07c: a leftover directory whose `.git` file names a repository that no longer lists it
+/// (Git dropped the registration) is not a worktree: `git worktree remove` refuses it, but nothing
+/// is left in Git, so the directory is deleted and the entry counts as cleaned.
+#[test]
+fn startup_orphan_cleanup_deletes_a_directory_git_no_longer_lists() {
+    let repo_dir = tempdir().expect("repo");
+    let data_dir = tempdir().expect("data");
+    init_git_repo(repo_dir.path());
+    let wt = data_dir.path().join("worktrees").join("stale-orphan");
+    let wt_str = wt.to_string_lossy().into_owned();
+    git_out(
+        repo_dir.path(),
+        &["worktree", "add", "--detach", "--", &wt_str],
+    );
+    let admin = repo_dir
+        .path()
+        .join(".git")
+        .join("worktrees")
+        .join("stale-orphan");
+    fs::remove_dir_all(&admin).expect("drop the registration");
+    git_out(repo_dir.path(), &["worktree", "prune"]);
+    assert!(
+        !git_out(repo_dir.path(), &["worktree", "list", "--porcelain"]).contains("stale-orphan"),
+        "precondition: Git no longer lists the directory"
+    );
+
+    let cleanup = cleanup_orphaned_worktrees_sync(data_dir.path());
+    assert!(cleanup.failures.is_empty(), "{:?}", cleanup.failures);
+    assert_eq!(cleanup.cleaned, 1);
+    assert!(!wt.exists());
+}
+
+/// INFRA-07c: when Git removed the worktree (and with it the directory) but the branch could not
+/// be deleted, nothing under the data directory points to the leftover any more. The failure says
+/// it will not be checked again, so the app can tell the user.
+#[test]
+fn startup_orphan_cleanup_marks_a_branch_left_after_the_worktree_was_removed() {
+    let repo_dir = tempdir().expect("repo");
+    let data_dir = tempdir().expect("data");
+    init_git_repo(repo_dir.path());
+    let wt = data_dir.path().join("worktrees").join("branch-left");
+    let wt_str = wt.to_string_lossy().into_owned();
+    git_out(
+        repo_dir.path(),
+        &["worktree", "add", "--detach", "--", &wt_str],
+    );
+    // The cleanup deletes `noexp/<dir>` for a detached worktree; checked out in the main working
+    // tree, Git refuses to delete it.
+    git_out(
+        repo_dir.path(),
+        &["checkout", "-q", "-b", "noexp/branch-left"],
+    );
+
+    let cleanup = cleanup_orphaned_worktrees_sync(data_dir.path());
+    let steps: Vec<WorktreeCleanupStep> = cleanup.failures.iter().map(|f| f.step).collect();
+    assert_eq!(
+        steps,
+        [WorktreeCleanupStep::BranchDelete],
+        "{:?}",
+        cleanup.failures
+    );
+    assert!(!wt.exists(), "Git removed the worktree directory");
+    assert!(
+        !cleanup.failures[0].checked_again_at_next_start,
+        "{:?}",
+        cleanup.failures
+    );
+    assert_eq!(
+        cleanup.failures[0].branch.as_deref(),
+        Some("noexp/branch-left")
+    );
+}
+
+/// INFRA-07b: when the worktree directory is already gone, the "still registered" check used to
+/// read the directory's `.git` file, found nothing and reported success while Git still had the
+/// (locked) worktree registered. The check now asks `git worktree list --porcelain`.
+#[tokio::test]
+async fn remove_worktree_reports_a_registration_left_after_the_directory_was_already_gone() {
+    let repo_dir = tempdir().expect("repo");
+    let data_dir = tempdir().expect("data");
+    init_git_repo(repo_dir.path());
+    let host = LocalWorkspaceHost::with_data_dir(data_dir.path().to_path_buf());
+    let repo_str = repo_dir.path().to_string_lossy().into_owned();
+    let wt_parent = data_dir
+        .path()
+        .join("worktrees")
+        .to_string_lossy()
+        .into_owned();
+    let (wt, _branch) = host
+        .create_worktree_in(&repo_str, "noexp/gone-locked", Some(&wt_parent), None)
+        .await
+        .expect("create");
+    git_out(repo_dir.path(), &["worktree", "lock", "--", &wt]);
+    fs::remove_dir_all(&wt).expect("remove the worktree directory first");
+
+    let err = host
+        .remove_worktree(&repo_str, &wt, None)
+        .await
+        .expect_err("a worktree Git still lists must not be reported as removed");
+    assert_eq!(err.code(), "GIT-026", "{err:?}");
+    assert!(
+        git_out(repo_dir.path(), &["worktree", "list", "--porcelain"]).contains("gone-locked"),
+        "precondition: the locked worktree really is still registered"
+    );
+}
+
+/// INFRA-07b: removing a worktree whose directory is already gone and that Git no longer keeps
+/// after `prune` succeeds.
+#[tokio::test]
+async fn remove_worktree_succeeds_when_the_directory_was_gone_and_prune_drops_it() {
+    let repo_dir = tempdir().expect("repo");
+    let data_dir = tempdir().expect("data");
+    init_git_repo(repo_dir.path());
+    let host = LocalWorkspaceHost::with_data_dir(data_dir.path().to_path_buf());
+    let repo_str = repo_dir.path().to_string_lossy().into_owned();
+    let wt_parent = data_dir
+        .path()
+        .join("worktrees")
+        .to_string_lossy()
+        .into_owned();
+    let (wt, branch) = host
+        .create_worktree_in(&repo_str, "noexp/gone-unlocked", Some(&wt_parent), None)
+        .await
+        .expect("create");
+    fs::remove_dir_all(&wt).expect("remove the worktree directory first");
+
+    host.remove_worktree(&repo_str, &wt, Some(&branch))
+        .await
+        .expect("a worktree prune drops is removed");
+    assert!(
+        !git_out(repo_dir.path(), &["worktree", "list", "--porcelain"]).contains("gone-unlocked")
+    );
+    assert!(git_out(repo_dir.path(), &["branch", "--list", &branch])
+        .trim()
+        .is_empty());
 }

@@ -184,6 +184,23 @@ test("[SIDE-01] two chat panes keep their drafts and runs, queue an explicit ret
     await until(async () => (await textIn(side))?.startsWith("Side draft"), "Opening at 390px must reveal the side composer directly");
     await click('[data-testid="narrow-pane-switcher"]', "Main task");
     assert.equal(await textIn(wide), "Parent draft");
+    await t.test("switching the narrow pane to Main keeps a selection already made in the main draft", async () => {
+      await click(switcher, "Side chat");
+      await until(() => page.evaluate(`document.querySelector(${JSON.stringify(side + " textarea")})?.checkVisibility()`), "The side composer must be shown");
+      // One script task: no frame can run between the switch and the selection, so the composer's
+      // own focus frame always comes after the user's selection.
+      const selection = await page.evaluate(`(async () => {
+        [...document.querySelectorAll(${JSON.stringify(switcher + " button")})].find((b) => b.textContent.trim() === "Main task").click();
+        for (let i = 0; i < 5; i++) await null;
+        const input = document.querySelector("main textarea");
+        if (!input?.checkVisibility()) return "the main composer is not shown right after the switch";
+        input.focus(); input.setSelectionRange(0, 6);
+        await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame);
+        return [document.activeElement === input, input.selectionStart, input.selectionEnd];
+      })()`);
+      assert.deepEqual(selection, [true, 0, 6], "The composer must not collapse a selection the user already made in it");
+      assert.equal(await textIn(wide), "Parent draft");
+    });
     await t.test("closing Settings on the narrow main pane restores input to the main draft", async () => {
       await fill(wide, "Parent draft");
       await key(",", "Comma", 2);

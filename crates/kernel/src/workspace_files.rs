@@ -23,3 +23,22 @@ pub struct WorkspaceFileEntry {
     #[ts(optional = nullable)]
     pub git_status: Option<String>,
 }
+
+/// A step of the startup cleanup of a leftover sub-run worktree that can fail (INFRA-07-WT);
+/// the app names each one in the user's language (INFRA-07b).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum WorktreeCleanupStep {
+    /// Reading `<data_dir>/worktrees`.
+    Scan,
+    /// `git worktree remove --force`.
+    WorktreeRemove,
+    /// `git worktree prune`.
+    WorktreePrune,
+    /// `git show-ref` for the worktree's branch.
+    BranchLookup,
+    /// `git branch -D`.
+    BranchDelete,
+    /// Deleting the leftover directory.
+    DirectoryRemove,
+}

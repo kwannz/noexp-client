@@ -158,6 +158,33 @@ impl<'a> MakeWriter<'a> for DailyFileWriter {
     }
 }
 
+/// The console log writer: each record goes through `kernel::redact` before it reaches stdout,
+/// so the terminal never shows a secret the log file would have hidden (XC-07c).
+struct RedactingConsole;
+
+struct RedactingConsoleGuard;
+
+impl Write for RedactingConsoleGuard {
+    /// Returns `buf.len()`: the record was consumed whole even when redaction changed its length.
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let redacted = kernel::redact(&String::from_utf8_lossy(buf));
+        io::stdout().lock().write_all(redacted.as_bytes())?;
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        io::stdout().flush()
+    }
+}
+
+impl<'a> MakeWriter<'a> for RedactingConsole {
+    type Writer = RedactingConsoleGuard;
+
+    fn make_writer(&'a self) -> Self::Writer {
+        RedactingConsoleGuard
+    }
+}
+
 fn parse_log_file_date(file_name: &str) -> Option<NaiveDate> {
     let inner = file_name
         .strip_prefix(LOG_FILE_PREFIX)?
@@ -311,7 +338,8 @@ fn resolve_log_filter() -> AppResult<EnvFilter> {
 }
 
 /// Initializes process-wide `tracing` logging writing structured JSON lines to
-/// `<data_dir>/logs/noexp-YYYY-MM-DD.log` (and compact console output in debug builds).
+/// `<data_dir>/logs/noexp-YYYY-MM-DD.log` (and compact, redacted console output on stdout in debug builds or with
+/// `NOEXP_LOG_CONSOLE=1`).
 pub fn init_logging(data_dir: &Path) -> AppResult<PathBuf> {
     let enable_console = cfg!(debug_assertions) || kernel::env::LOG_CONSOLE.get()?;
     let env_filter = resolve_log_filter()?;
@@ -345,7 +373,13 @@ pub fn init_logging(data_dir: &Path) -> AppResult<PathBuf> {
             .with(file_layer);
 
         if enable_console {
-            let console_layer = tracing_subscriber::fmt::layer().compact().with_target(true);
+            // Plain text: colour codes between a field name and its value would hide the name
+            // from redaction.
+            let console_layer = tracing_subscriber::fmt::layer()
+                .compact()
+                .with_ansi(false)
+                .with_target(true)
+                .with_writer(RedactingConsole);
             if let Err(err) = registry.with(console_layer).try_init() {
                 // Global subscriber already installed by test harness or outer runtime.
                 tracing::debug!(error = %err, "tracing subscriber already initialized");
