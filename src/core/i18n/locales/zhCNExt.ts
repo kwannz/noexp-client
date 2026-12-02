@@ -630,6 +630,10 @@ export const zhCNExt: Record<keyof typeof enExt, string> = {
   "fanout.mergedBanner": "已将所选候选合并至工作区，并彻底清理全部临时工作树与分支。",
   "fanout.interruptedBanner": "并行对比因重启而中断。可查看部分结果或全部丢弃以清理临时分支。",
   "fanout.emptySession": "当前没有进行中的并行对比。",
+  "fanout.loadFailed": "无法读取此任务的并行对比：{reason}",
+  "fanout.retry": "重试",
+  "fanout.discardedNotice": "已丢弃这次并行对比。运行中的代理已停止，临时分支已删除。",
+  "fanout.keepsRunning": "关闭此窗口后代理会继续运行，可在“改动审查”中查看进度。",
 
   "queue.headerTitle": "排队消息（{count}）",
   "queue.pausedBannerTitle": "队列已暂停 — 上一次运行未完成",

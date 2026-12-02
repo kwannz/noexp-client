@@ -660,6 +660,10 @@ export const enExt = {
   "fanout.mergedBanner": "Merged selected candidate into workspace and cleaned up all temporary worktrees.",
   "fanout.interruptedBanner": "Comparison was interrupted by restart. Inspect partial results or discard all temporary branches.",
   "fanout.emptySession": "No active parallel comparison.",
+  "fanout.loadFailed": "Could not read this task's parallel comparison: {reason}",
+  "fanout.retry": "Retry",
+  "fanout.discardedNotice": "The comparison was discarded. Running agents were stopped and their temporary branches removed.",
+  "fanout.keepsRunning": "Agents keep running if you close this window. Follow them in Review.",
 
   // R6 Message Queue & Immediate Interrupt (queue.*)
   "queue.headerTitle": "Queued Messages ({count})",

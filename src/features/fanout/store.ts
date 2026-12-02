@@ -3,12 +3,20 @@ import type { FanoutSessionView } from "@/core/bindings";
 import { ipc } from "@/core/transport";
 import { extractErrorMessage } from "@/ui/utils";
 
+/** What the last finished action left behind when no comparison remains to show. */
+export type FanoutOutcome = "discarded";
+
 interface FanoutStoreState {
+  /** The task whose comparison, failure and outcome this state describes. */
+  owner: string | null;
   session: FanoutSessionView | null;
   selectedBranchId: string | null;
   loading: boolean;
+  /** A start request is in flight; the server answers it only after every agent has finished. */
+  starting: boolean;
   mutating: boolean;
   error: string | null;
+  outcome: FanoutOutcome | null;
   loadForConversation: (conversationId: string | null) => Promise<void>;
   refreshSession: (sessionId: string) => Promise<void>;
   startFanout: (
@@ -36,69 +44,63 @@ function pickSelectedBranchId(
   return preferred ? preferred.branchId : null;
 }
 
+/** A discarded comparison is gone for the user; it is reported as an outcome, not shown as a session. */
+function settle(next: FanoutSessionView | null, current: string | null) {
+  if (next?.status === "discarded") return { session: null, selectedBranchId: null, outcome: "discarded" as const };
+  return { session: next, selectedBranchId: pickSelectedBranchId(next, current) };
+}
+
 export const useFanoutStore = create<FanoutStoreState>((set, get) => ({
+  owner: null,
   session: null,
   selectedBranchId: null,
   loading: false,
+  starting: false,
   mutating: false,
   error: null,
+  outcome: null,
 
   async loadForConversation(conversationId) {
-    if (!conversationId) {
-      set({ session: null, selectedBranchId: null, error: null });
-      return;
+    if (get().owner !== conversationId) {
+      set({ owner: conversationId, session: null, selectedBranchId: null, error: null, outcome: null, starting: false });
     }
+    if (!conversationId) return;
     set({ loading: true, error: null });
     try {
       const next = await ipc.getFanoutSession({ conversationId });
-      const active =
-        next && next.status !== "discarded" ? next : null;
+      if (get().owner !== conversationId) return;
+      const active = next && next.status !== "discarded" ? next : null;
       set((state) => ({
         session: active,
         selectedBranchId: pickSelectedBranchId(active, state.selectedBranchId),
         loading: false,
       }));
     } catch (err) {
-      set({
-        loading: false,
-        error: extractErrorMessage(err),
-      });
+      if (get().owner !== conversationId) return;
+      set({ loading: false, error: extractErrorMessage(err) });
     }
   },
 
   async refreshSession(sessionId) {
     if (!sessionId) return;
+    const owner = get().owner;
     try {
       const next = await ipc.getFanoutSession({ sessionId });
-      set((state) => ({
-        session: next,
-        selectedBranchId: pickSelectedBranchId(next, state.selectedBranchId),
-      }));
+      if (get().owner !== owner || (next && next.conversationId !== owner)) return;
+      set((state) => ({ ...settle(next, state.selectedBranchId), error: null }));
     } catch (err) {
-      set({ error: extractErrorMessage(err) });
+      if (get().owner === owner) set({ error: extractErrorMessage(err) });
     }
   },
 
   async startFanout(conversationId, prompt, targets) {
-    set({ mutating: true, error: null });
+    set({ owner: conversationId, starting: true, error: null, outcome: null });
     try {
-      const created = await ipc.startPromptFanout(
-        conversationId,
-        prompt,
-        targets,
-      );
-      set({
-        session: created,
-        selectedBranchId: pickSelectedBranchId(created, null),
-        mutating: false,
-        error: null,
-      });
+      const created = await ipc.startPromptFanout(conversationId, prompt, targets);
+      if (get().owner === conversationId) set({ ...settle(created, null), starting: false, error: null });
       return created;
     } catch (err) {
-      set({
-        mutating: false,
-        error: extractErrorMessage(err),
-      });
+      if (get().owner === conversationId) set({ starting: false, error: extractErrorMessage(err) });
       return null;
     }
   },
@@ -140,6 +142,7 @@ export const useFanoutStore = create<FanoutStoreState>((set, get) => ({
         selectedBranchId: null,
         mutating: false,
         error: null,
+        outcome: "discarded",
       });
       return updated;
     } catch (err) {

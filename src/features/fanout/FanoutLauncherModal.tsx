@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AlertCircle, Layers, Loader2, X } from "lucide-react";
 import { NOEXP_MODEL_ID } from "@/core/models";
 import { useI18n } from "@/core/i18n";
@@ -23,13 +23,17 @@ export function FanoutLauncherModal({
   onStarted,
 }: FanoutLauncherModalProps) {
   const { t } = useI18n();
-  const mutating = useFanoutStore((s) => s.mutating);
+  const mutating = useFanoutStore((s) => s.starting);
   const error = useFanoutStore((s) => s.error);
   const startFanout = useFanoutStore((s) => s.startFanout);
   const clearError = useFanoutStore((s) => s.clearError);
 
   const [prompt, setPrompt] = useState(initialPrompt);
   const [workerCount, setWorkerCount] = useState(2);
+  // The start request answers only when every agent has finished. Closing the window early leaves
+  // the agents running; their progress, failures and Discard live in the comparison bar.
+  const openRef = useRef(open);
+  openRef.current = open;
 
   useEffect(() => {
     if (open) {
@@ -52,7 +56,7 @@ export function FanoutLauncherModal({
       prompt.trim(),
       Array.from({ length: workerCount }, () => NOEXP_MODEL_ID),
     );
-    if (created) {
+    if (created && openRef.current) {
       onStarted?.();
       onClose();
     }
@@ -61,7 +65,7 @@ export function FanoutLauncherModal({
   return (
     <Dialog
       open={open}
-      onClose={mutating ? undefined : onClose}
+      onClose={onClose}
       ariaLabel={t("fanout.title")}
       className="rounded-2xl"
     >
@@ -85,9 +89,8 @@ export function FanoutLauncherModal({
             type="button"
             variant="ghost"
             size="icon"
-            disabled={mutating}
             onClick={onClose}
-            aria-label={t("fanout.cancel")}
+            aria-label={mutating ? t("common.close") : t("fanout.cancel")}
           >
             <X className="h-4 w-4" />
           </Button>
@@ -127,8 +130,12 @@ export function FanoutLauncherModal({
           </select>
         </label>
 
+        {mutating && (
+          <p role="status" className="text-[11.5px] text-ink-secondary">{t("fanout.keepsRunning")}</p>
+        )}
+
         {error && (
-          <div className="flex items-center gap-2 rounded-lg border border-accent-rose/40 bg-accent-rose/10 px-2.5 py-1.5 text-xs text-accent-rose">
+          <div role="alert" className="flex items-center gap-2 rounded-lg border border-accent-rose/40 bg-accent-rose/10 px-2.5 py-1.5 text-xs text-accent-rose">
             <AlertCircle className="h-3.5 w-3.5 shrink-0" />
             <span>{error}</span>
           </div>
@@ -139,10 +146,10 @@ export function FanoutLauncherModal({
             type="button"
             variant="ghost"
             size="sm"
-            disabled={mutating}
             onClick={onClose}
           >
-            {t("fanout.cancel")}
+            {/* Closing while agents run does not stop them, so the button does not say Cancel. */}
+            {mutating ? t("common.close") : t("fanout.cancel")}
           </Button>
           <Button
             type="button"

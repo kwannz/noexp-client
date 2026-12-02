@@ -1,11 +1,12 @@
 // UX-01: the workbench tool panes against the real server, real SQLite, real Git and a real Chromium.
-// Covers the unbound empty state, focus after close and cancel, the 390px layout and
-// per-conversation tool input drafts.
+// Covers the unbound empty state, focus after close and cancel, the 390px layout, the fanout
+// states and per-conversation tool input drafts.
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { DatabaseSync } from "node:sqlite";
 import { build } from "vite";
 import { connect } from "../bench/lib/client.mjs";
 import { BENCH_MODEL, createGateway } from "../bench/lib/gateway.mjs";
@@ -16,8 +17,9 @@ import { chromiumExecutable, clickButton, clickElement, pressKey, selectHistoryI
 
 const TOOLS = '[data-workspace-region="tools"]';
 const SWITCHER = '[data-testid="narrow-pane-switcher"]';
+const BAR = '[data-testid="fanout-comparison-bar"]';
 
-test("[UX-01] tool panes: unbound empty state, focus after close and cancel, 390px layout and per-task drafts", async (t) => {
+test("[UX-01] tool panes: unbound empty state, focus after close and cancel, 390px layout, fanout states and per-task drafts", async (t) => {
   const executable = chromiumExecutable();
   if (!executable) return t.skip("Requires a separate test Chromium profile; set NOEXP_TEST_CHROMIUM_BIN");
   // Test mode never discovers the host ego lite; an explicit binary would make the Browser tab open it.
@@ -145,6 +147,60 @@ test("[UX-01] tool panes: unbound empty state, focus after close and cancel, 390
     await select(bound.title);
     if (await visible(TOOLS)) await click(TOOLS, "Close right workspace");
 
+    await t.test("a failed fanout read is shown with a retry, and a successful empty read shows nothing", async () => {
+      const database = new DatabaseSync(server.dbPath);
+      try {
+        database.exec("ALTER TABLE fanout_sessions RENAME TO ux01_hidden_fanout_sessions");
+        await select(unbound.title);
+        await select(bound.title);
+        await until(() => js(`document.querySelector(${JSON.stringify(BAR)})?.querySelector('[role="alert"]')?.checkVisibility()`), "The real read failure must be visible");
+        database.exec("ALTER TABLE ux01_hidden_fanout_sessions RENAME TO fanout_sessions");
+      } finally {
+        database.close();
+      }
+      await click(BAR, "Retry");
+      await until(async () => !(await visible(BAR)), "After a successful read with no comparison the bar is absent");
+    });
+
+    let sawRequests = 0;
+    gateway.on("ux01-fanout-mixed", () => (++sawRequests === 1
+      ? { status: 400, jsonBody: { error: { message: "Agent one rejected", code: "invalid_request_error" } } }
+      : { chunks: ["Agent two is still working"], stallAfter: 1 }));
+    gateway.on("ux01-fanout-ok", { chunks: ["Candidate reply."] });
+    const launch = async (prompt) => {
+      if (!(await js("document.querySelector('main details')?.open ?? true"))) await clickElement(page, "main details > summary");
+      await click("main", "Compare agent results");
+      await typeInto('[data-testid="fanout-prompt-input"]', prompt);
+      await click('[data-testid="fanout-launcher-modal"]', "Run Comparison");
+    };
+
+    await t.test("a running comparison can be left, shows a failed agent, and Discard cancels it with focus on the outcome", async () => {
+      await launch("[[ux01-fanout-mixed]] compare");
+      await until(() => sawRequests >= 2, "Both agents reach the gateway");
+      await key("Escape", "Escape");
+      await until(async () => !(await visible('[data-testid="fanout-launcher-modal"]')), "The launcher closes while agents run");
+      await until(() => focusedOn("workspace-fanout-button"), "Closing the launcher returns focus to the button that opened it", 2000);
+      await until(() => js(`document.querySelector(${JSON.stringify(BAR)})?.textContent.includes("Running")`), "The bar shows the running comparison");
+      const session = await until(async () => {
+        const view = await client.command("get_fanout_session", { conversationId: bound.id, sessionId: null });
+        return view?.branches.some((branch) => branch.status === "failed") ? view : null;
+      }, "One agent fails at the gateway");
+      const failed = session.branches.find((branch) => branch.status === "failed");
+      await clickElement(page, `[data-testid="fanout-branch-tab-${failed.branchId}"]`);
+      assert.ok(failed.error, "The server records why the agent failed");
+      await until(() => js(`document.querySelector(${JSON.stringify(BAR)}).textContent.includes(${JSON.stringify(failed.error)})`), "The failed agent shows its gateway error");
+      await click(BAR, "Discard All");
+      await until(() => js(`document.activeElement?.textContent.includes("The comparison was discarded")`), "Focus moves to the discard outcome", 10000);
+      const after = await client.command("get_fanout_session", { conversationId: bound.id, sessionId: null });
+      assert.ok(!after || after.status === "discarded", "The server discarded the comparison");
+    });
+
+    await t.test("a finished comparison shows each agent's reply", async () => {
+      await launch("[[ux01-fanout-ok]] compare");
+      await until(() => js(`document.querySelector(${JSON.stringify(BAR)})?.textContent.includes("Candidate reply.")`), "The finished comparison shows the reply", 20000);
+      assert.equal(await js(`!!document.querySelector(${JSON.stringify(BAR)}).querySelector('[role="alert"]')`), false);
+    });
+
     await page.call("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });
     await t.test("at 390px every tool pane fits the viewport and closing returns keyboard focus", async () => {
       for (const tab of ["Files", "Terminal", "Review", "ego lite"]) {
@@ -153,6 +209,8 @@ test("[UX-01] tool panes: unbound empty state, focus after close and cancel, 390
         await until(noHorizontalOverflow, `${tab} must fit 390px without horizontal overflow`, 3000);
       }
       await click(SWITCHER, "Tools");
+      await click(TOOLS, "Review");
+      assert.equal(await js(`document.querySelector(${JSON.stringify(BAR)}).getBoundingClientRect().right <= innerWidth`), true, "The fanout bar fits 390px");
       await click(TOOLS, "Close right workspace");
       await until(() => js(`(() => { const el = document.activeElement;
         return el !== document.body && el.checkVisibility() && (document.querySelector(${JSON.stringify(SWITCHER)}).contains(el) || el === document.querySelector("main textarea")); })()`),
