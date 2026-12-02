@@ -548,6 +548,7 @@ export const zhCNExt: Record<keyof typeof enExt, string> = {
   "settings.gatewayMigrated": "此版本使用 NOEXP 和 gpt-6.1-terra。原来指定其他模型的定时任务已切换到 gpt-6.1-terra。原密钥属于其他网关时，请在设置中更换。记忆已改用关键词检索，原有条目保留。",
   "chat.reportedTotal": "合计 {count}",
   "chat.draftReplacedElsewhere": "这份草稿也在另一个窗口中被修改过，已保留当前窗口中的文字。",
+  "chat.draftNotSavedAtClose": "页面关闭前，这份草稿的最后改动未能保存。",
   "chat.draftSaveFailed": "草稿未能保存。在发送或关闭应用前，它仍会留在输入框中。",
   "effort.xhigh": "特高",
   "effort.max": "极高",

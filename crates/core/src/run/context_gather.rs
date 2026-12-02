@@ -151,6 +151,8 @@ pub(crate) async fn gather_pre_request_context(
             recall_l5_memories_for_turn(
                 input.mounted_palace_ids,
                 input.memory_store,
+                input.store,
+                input.conversation,
                 input.history_nodes,
                 input.trace,
             ),

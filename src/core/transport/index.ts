@@ -49,6 +49,7 @@ import { createComputerTransport } from "@/core/transport/computerCommands";
 import type {
   CommandArgs as Args,
   CommandInvoker,
+  CommandOptions,
   CommandParams,
 } from "@/core/transport/types";
 
@@ -110,13 +111,13 @@ export function getPreviewSandboxUrl(env?: {
 
 const httpClient = createHttpShellClient();
 
-const callCommand: CommandInvoker = async <T>(command: Command): Promise<T> => {
+const callCommand: CommandInvoker = async <T>(command: Command, options?: CommandOptions): Promise<T> => {
   if (isTauriRuntime()) {
     return "args" in command
       ? invoke<T>(command.cmd, command.args as Record<string, unknown>)
       : invoke<T>(command.cmd);
   }
-  return httpClient.sendCommand<T>(command);
+  return httpClient.sendCommand<T>(command, options);
 };
 
 export const ipc = {
@@ -265,8 +266,8 @@ export const ipc = {
     });
   },
 
-  async saveConversationDraft(params: Args<"save_conversation_draft">): Promise<StoredChatDraft> {
-    return callCommand<StoredChatDraft>({ cmd: "save_conversation_draft", args: params });
+  async saveConversationDraft(params: Args<"save_conversation_draft">, options?: CommandOptions): Promise<StoredChatDraft> {
+    return callCommand<StoredChatDraft>({ cmd: "save_conversation_draft", args: params }, options);
   },
 
   async switchBranch(params: Args<"switch_branch">): Promise<ConversationTreeView> {

@@ -51,7 +51,8 @@ pub(crate) fn history_before_reply(
     Ok(history)
 }
 
-fn ancestors_through(store: &dyn Store, message_id: &str) -> AppResult<Vec<MessageNode>> {
+/// The messages from the conversation's root down to `message_id`, root first.
+pub(crate) fn ancestors_through(store: &dyn Store, message_id: &str) -> AppResult<Vec<MessageNode>> {
     let target = store.get_message_node(message_id)?;
     let mut nodes: HashMap<String, MessageNode> = store.get_conversation_nodes(&target.conversation_id)?
         .into_iter().map(|node| (node.id.clone(), node)).collect();

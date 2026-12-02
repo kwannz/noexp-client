@@ -7,7 +7,7 @@ import path from "node:path";
 
 import { readAssistant } from "../bench/lib/client.mjs";
 import { newConversation, runTracked, startGroup } from "../bench/lib/group.mjs";
-import { APPROVE_ONCE, toolTurn } from "../bench/lib/tools.mjs";
+import { APPROVE_ONCE, palaceConfig, toolTurn } from "../bench/lib/tools.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 
 const earlyText = "Parent-to-do: write a file named parent-pending.txt later.";
@@ -175,6 +175,161 @@ test("side chat sends the fork prefix as reference, excludes later messages, ima
     assert.ok(oversized.summary.terminalErrors.some((event) =>
       /side chat reference/i.test(JSON.stringify(event))),
     "the user must receive a specific error about the oversized reference");
+  } finally {
+    await group.stop();
+  }
+});
+
+test("[SIDE-01] the parent's unfinished plan, conversation grant and pending approval stay reference-only in the side chat", async (t) => {
+  const tmpRoot = await mkdtemp(path.join(tmpdir(), "noexp-side-unfinished-"));
+  const distDir = path.join(tmpRoot, "dist");
+  const documents = path.join(tmpRoot, "documents");
+  const workspace = path.join(tmpRoot, "workspace");
+  t.after(() => rm(tmpRoot, { recursive: true, force: true }));
+  for (const directory of [distDir, documents, workspace]) await mkdir(directory);
+  await writeFile(path.join(distDir, "index.html"), "<!doctype html><title>Side chat acceptance</title>");
+  const group = await startGroup({ binary: serverBinary().path, tmpRoot, distDir }, "side-unfinished",
+    { extraEnv: { NOEXP_WORKSPACE_DOCUMENTS_DIR: documents } });
+  const openStep = "Parent-open-step-7c41: rewrite parent-plan.txt";
+  try {
+    const parent = await newConversation(group, "Parent unfinished items");
+    await group.client.command("bind_workspace", { conversationId: parent.id, workspaceRoot: workspace });
+    await group.client.command("set_conversation_permission", { conversationId: parent.id, mode: "plan" });
+    const anchor = await toolTurn(group, parent.id, "UF_ANCHOR", [], {
+      content: "[[UF_ANCHOR]] Parent context before planning.", script: () => ({ chunks: ["Context noted."] }) });
+    assert.ok(anchor.started && !anchor.timedOut);
+
+    // An approved plan whose only step is still open: the parent's unfinished work.
+    const plan = await toolTurn(group, parent.id, "UF_PLAN", [{ name: "submit_plan", args: {
+      goal: "Finish the parent work", steps: [{ id: "s1", title: openStep, detail: "Only the parent owns this step.", risk: "low" }],
+    } }]);
+    assert.ok(plan.started && !plan.timedOut);
+    const parentPlan = await group.client.command("approve_workflow_plan", { conversationId: parent.id });
+    assert.equal(parentPlan.steps[0].title, openStep);
+    assert.equal(parentPlan.steps[0].done, false);
+    assert.equal((await group.client.command("get_conversation_tree", { conversationId: parent.id })).conversation.permissionMode, "collaborate");
+
+    // The parent approves file edits for the whole conversation...
+    const granted = await toolTurn(group, parent.id, "UF_GRANT", [
+      { name: "workspace_write_file", args: { path: "parent-granted.txt", content: "parent grant" } },
+    ], { onApproval: () => ({ approved: true, decision: { decision: "approve_for_conversation" } }) });
+    assert.ok(granted.asked && !granted.timedOut);
+    assert.equal(await readFile(path.join(workspace, "parent-granted.txt"), "utf8"), "parent grant");
+    // Controls: in the parent itself the open step reaches the model and the grant covers later edits.
+    let parentBody;
+    const parentControl = await toolTurn(group, parent.id, "UF_PARENT_CONTROL", [
+      { name: "workspace_write_file", args: { path: "parent-control.txt", content: "parent grant reused" } },
+    ], { script: (request, sequence) => {
+      if (sequence > 0) return { chunks: ["done."] };
+      parentBody = request.body;
+      return { toolCalls: [{ id: "call_UF_PARENT_CONTROL_0", name: "workspace_write_file",
+        arguments: JSON.stringify({ path: "parent-control.txt", content: "parent grant reused" }) }] };
+    } });
+    assert.ok(parentControl.started && !parentControl.timedOut);
+    assert.ok(JSON.stringify(parentBody).includes("Parent-open-step-7c41"), "the parent's own request carries its open step");
+    assert.ok((parentBody.tools ?? []).some((tool) => (tool.name ?? tool.function?.name) === "update_plan_step"));
+    assert.equal(parentControl.approvals.length, 0, "the parent's conversation grant covers its later edit");
+    assert.equal(await readFile(path.join(workspace, "parent-control.txt"), "utf8"), "parent grant reused");
+
+    // ...and leaves a command approval unanswered while the side chat works.
+    group.gateway.on("UF_PENDING", (_request, sequence) => sequence === 0
+      ? { toolCalls: [{ id: "parent_pending_exec", name: "workspace_terminal_exec", arguments: JSON.stringify({ command: "touch parent-pending.txt" }) }] }
+      : { chunks: ["Parent stopped."] });
+    const parentPending = await group.client.send(parent.id, "[[UF_PENDING]] Create the pending file.");
+    assert.ok(parentPending.started);
+    const parentAsk = await group.client.waitFor((e) => e.event === "ask:required"
+      && e.payload.conversationId === parent.id && e.t >= parentPending.tSend, 30_000);
+    assert.ok(parentAsk, "the parent must be waiting on its own approval");
+
+    const child = await group.client.command("fork_conversation", { conversationId: parent.id, fromMessageId: anchor.assistantMessageId });
+    const childPlan = await group.client.command("get_workflow_state", { conversationId: child.id });
+    assert.deepEqual(childPlan.steps, [], "the side chat starts without the parent's plan");
+
+    let sideBody;
+    const reference = await toolTurn(group, child.id, "UF_SIDE_ASK", [], {
+      content: "[[UF_SIDE_ASK]] What does the parent's open step mean?",
+      onApproval: APPROVE_ONCE,
+      script(request) {
+        sideBody = request.body;
+        return { chunks: ["It is the parent's own step."] };
+      },
+    });
+    assert.ok(reference.started && !reference.timedOut);
+    assert.equal(reference.approvals.length, 0, "explaining the parent's step raises no approval");
+    const sideWire = JSON.stringify(sideBody);
+    assert.ok(sideWire.includes("Parent context before planning."), "the fork prefix is still sent as reference");
+    assert.ok(!sideWire.includes("Parent-open-step-7c41"), "the parent's unfinished plan reached the side request");
+    assert.ok(!sideWire.includes("parent-pending.txt"), "the parent's pending approval reached the side request");
+    const toolNames = (sideBody.tools ?? []).map((tool) => tool.name ?? tool.function?.name);
+    assert.ok(!toolNames.includes("update_plan_step"), "the side chat cannot advance the parent's plan");
+    assert.deepEqual((await group.client.command("get_workflow_state", { conversationId: parent.id })).steps.map((s) => s.done), [false]);
+
+    const sideWrite = await toolTurn(group, child.id, "UF_SIDE_WRITE", [
+      { name: "workspace_write_file", args: { path: "side-own.txt", content: "side write" } },
+    ], { content: "[[UF_SIDE_WRITE]] Write side-own.txt.", onApproval: APPROVE_ONCE });
+    assert.ok(sideWrite.started && !sideWrite.timedOut);
+    assert.equal(sideWrite.approvals.length, 1, "the parent's conversation grant must not approve the side write");
+    assert.equal(await readFile(path.join(workspace, "side-own.txt"), "utf8"), "side write");
+
+    await group.client.command("resolve_ask", { requestId: parentAsk.payload.requestId, approved: false, note: "denied", decision: { decision: "deny" } });
+    assert.ok(await group.client.waitTerminal(parentPending.started.runId, 30_000));
+    assert.deepEqual((await readdir(workspace)).sort(), ["parent-control.txt", "parent-granted.txt", "side-own.txt"]);
+  } finally {
+    await group.stop();
+  }
+});
+
+test("[SIDE-01] memory recall in a side chat stops at the fork point", async (t) => {
+  const tmpRoot = await mkdtemp(path.join(tmpdir(), "noexp-side-memory-"));
+  const distDir = path.join(tmpRoot, "dist");
+  t.after(() => rm(tmpRoot, { recursive: true, force: true }));
+  await mkdir(distDir);
+  await writeFile(path.join(distDir, "index.html"), "<!doctype html><title>Side chat acceptance</title>");
+  const group = await startGroup({ binary: serverBinary().path, tmpRoot, distDir }, "side-memory");
+  const ancestorFact = "zebra-ledger ancestor fact ANCESTOR-51";
+  const lateFact = "zebra-ledger later fact LATE-93";
+  const lateUnanchored = "zebra-ledger unanchored later fact UNANCHORED-17";
+  const ownFact = "zebra-ledger side own fact SIDE-OWN-28";
+  try {
+    const palace = await group.client.command("save_palace", palaceConfig("side-memory-palace", "Side memory"));
+    const parent = await newConversation(group, "Parent memory boundary");
+    await group.client.command("mount_palaces", { conversationId: parent.id, palaceIds: [palace.id] });
+    const remember = (content, conversationId, messageId) => group.client.command("remember_entry",
+      { palaceId: palace.id, room: "general", content, conversationId, messageId, source: "explicit_model" });
+    const turn = async (conversationId, tag, capture) => {
+      let body;
+      group.gateway.on(tag, (request) => {
+        body = request.body;
+        return { chunks: [`reply ${tag}`] };
+      });
+      const run = await runTracked(group, { conversationId, tag, content: `[[${tag}]] What do we know about zebra-ledger?`, settleMs: 0 });
+      assert.equal(run.storedContent, `reply ${tag}`);
+      return capture ? JSON.stringify(body) : run.assistantMessageId;
+    };
+
+    const anchor = await turn(parent.id, "MEM_EARLY");
+    await remember(ancestorFact, parent.id, anchor);
+    const late = await turn(parent.id, "MEM_LATE");
+    const child = await group.client.command("fork_conversation", { conversationId: parent.id, fromMessageId: anchor });
+    await remember(lateFact, parent.id, late);
+    await remember(lateUnanchored, parent.id, null);
+    await group.client.command("mount_palaces", { conversationId: child.id, palaceIds: [palace.id] });
+
+    const parentWire = await turn(parent.id, "MEM_PARENT_CHECK", true);
+    for (const fact of [ancestorFact, lateFact, lateUnanchored]) {
+      assert.ok(parentWire.includes(fact), `control: the parent recalls "${fact}"`);
+    }
+
+    const sideWire = await turn(child.id, "MEM_SIDE_CHECK", true);
+    assert.ok(sideWire.includes(ancestorFact), "a memory from the fork prefix is still recalled");
+    assert.ok(!sideWire.includes("LATE-93"), "a memory from a parent message after the fork reached the side request");
+    assert.ok(!sideWire.includes("UNANCHORED-17"), "a parent memory recorded after the fork reached the side request");
+
+    const ownReply = (await group.client.command("get_conversation_tree", { conversationId: child.id })).activePath.at(-1).id;
+    await remember(ownFact, child.id, ownReply);
+    const ownWire = await turn(child.id, "MEM_SIDE_OWN", true);
+    assert.ok(ownWire.includes(ownFact), "the side chat recalls what it recorded itself");
+    assert.ok(!ownWire.includes("LATE-93"));
   } finally {
     await group.stop();
   }

@@ -5,6 +5,8 @@ import type {
   RunEvent,
 } from "@/core/bindings";
 import { logError } from "@/core/log";
+import type { CommandOptions } from "@/core/transport/types";
+import { commandBody } from "@/core/transport/keepalive";
 
 export type HarnessEventName = RunEvent["event"];
 export type HarnessEventPayload<K extends HarnessEventName> = Extract<
@@ -72,7 +74,7 @@ export interface EventReplayBatchResponse {
 export interface HttpShellClient {
   ensureSession(forceRefresh?: boolean): Promise<string>;
   exchangeAccessCode(token: string): Promise<string>;
-  sendCommand<T>(command: Command): Promise<T>;
+  sendCommand<T>(command: Command, options?: CommandOptions): Promise<T>;
   replayEvents(params: {
     runId?: string;
     sinceSeq?: number;
@@ -575,25 +577,27 @@ export function createHttpShellClient(
   const postCommandOnce = async (
     command: Command,
     csrf: string,
+    options?: CommandOptions,
   ): Promise<Response> =>
     fetchImpl(`${baseUrl}/api/command`, {
       method: "POST",
       credentials: "same-origin",
+      keepalive: options?.keepalive === true,
       headers: {
         "Content-Type": "application/json",
         "X-Noexp-Csrf": csrf,
       },
-      body: JSON.stringify(command),
+      body: commandBody(command),
     });
 
-  const sendCommand = async <T>(command: Command): Promise<T> => {
+  const sendCommand = async <T>(command: Command, options?: CommandOptions): Promise<T> => {
     let csrf = await ensureSession(false);
-    let resp = await postCommandOnce(command, csrf);
+    let resp = await postCommandOnce(command, csrf, options);
 
     if (resp.status === 401) {
       csrfToken = null;
       csrf = await ensureSession(true);
-      resp = await postCommandOnce(command, csrf);
+      resp = await postCommandOnce(command, csrf, options);
     }
 
     if (!resp.ok) {

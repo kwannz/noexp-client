@@ -578,6 +578,7 @@ export const enExt = {
   "settings.gatewayMigrated": "This version uses NOEXP and gpt-6.1-terra. Scheduled jobs that selected another model now use gpt-6.1-terra. Replace a key from another gateway in Settings. Memory search now uses keywords and keeps your existing entries.",
   "chat.reportedTotal": "{count} total",
   "chat.draftReplacedElsewhere": "This draft was also edited in another window. The text shown here was kept.",
+  "chat.draftNotSavedAtClose": "The last changes to this draft were not saved before the page closed.",
   "chat.draftSaveFailed": "Couldn't save this draft. It stays in the input box until you send it or close the app.",
   "effort.xhigh": "Extra high",
   "effort.max": "Max",

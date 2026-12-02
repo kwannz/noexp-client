@@ -1,5 +1,5 @@
 mod history;
-pub(crate) use history::{history_before_reply, RunHistory};
+pub(crate) use history::{ancestors_through, history_before_reply, RunHistory};
 pub mod budget;
 pub mod compactor;
 pub mod stored_output;
