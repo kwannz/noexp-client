@@ -309,6 +309,11 @@ impl SshManager {
             self.trigger_reconnect(cfg.clone());
             return self.summary_from_runtime(&cfg, None, last_error);
         }
+        // With no live master, a host the user disconnected reads Stopped rather than offline.
+        let probed = match (&snap.state, probed) {
+            (SshConnectionState::Stopped, SshHostState::Disconnected) => SshHostState::Stopped,
+            (_, live) => live,
+        };
 
         self.probe_records().insert(cfg.id.clone(), SshProbeRecord {
             captured_at: Instant::now(),
@@ -400,10 +405,10 @@ impl SshManager {
 
     pub async fn disconnect_profile(&self, profile_id: &str) -> AppResult<SshHostSummary> {
         let cfg = self.store.get_ssh_profile(profile_id)?;
-        self.runtime.mark_disconnected(&cfg.id, true);
+        self.runtime.mark_stopped(&cfg.id);
         self.executor.disconnect(&cfg).await?;
         self.probe_records().remove(&cfg.id);
-        let summary = self.summary_from_runtime(&cfg, Some(SshHostState::Disconnected), None);
+        let summary = self.summary_from_runtime(&cfg, Some(SshHostState::Stopped), None);
         self.emit_summary(&summary);
         Ok(summary)
     }
@@ -494,6 +499,18 @@ impl SshManager {
                     "{SSH_RECONNECTING_ERROR_MESSAGE} (host={}, attempt={attempt}, since={since})",
                     host.alias
                 ),
+            ));
+        }
+        let waiting_for_user = match &snap.state {
+            SshConnectionState::Stopped => Some("stopped by the user".to_string()),
+            SshConnectionState::Failed { reason } => Some(format!("failed: {reason}")),
+            _ => None,
+        };
+        if let Some(why) = waiting_for_user {
+            return Err(AppError::coded(
+                "SSH-034",
+                ErrorClass::UserFixable,
+                format!("SSH host '{}' is not connected ({why}). Click Connect to connect it again.", host.alias),
             ));
         }
         if snap.state == SshConnectionState::Connected {

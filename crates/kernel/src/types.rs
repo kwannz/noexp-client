@@ -368,7 +368,7 @@ pub struct StoredOutput {
     #[ts(type = "number")] pub total_chars: usize, pub created_at: String,
 }
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
-pub enum SshHostState { #[default] Disconnected, Connecting, Connected, DirectAvailable, Reconnecting, Failed }
+pub enum SshHostState { #[default] Disconnected, Connecting, Connected, DirectAvailable, Reconnecting, Failed, Stopped }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct SshPortForward { pub local_port: u16, pub remote_port: u16, pub requested_local_port: u16, #[serde(default)] #[ts(optional = nullable)] pub notice: Option<String> }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]

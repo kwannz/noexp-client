@@ -644,7 +644,7 @@ async fn ssh_manager_crud_connect_and_auto_offload() {
         .disconnect_profile(&host.id)
         .await
         .expect("disconnect");
-    assert_eq!(disconnected.state, SshHostState::Disconnected);
+    assert_eq!(disconnected.state, SshHostState::Stopped, "a user disconnect reads Stopped");
 }
 
 #[tokio::test]

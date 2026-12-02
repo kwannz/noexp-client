@@ -34,10 +34,10 @@ import type { ResolvedTheme } from "@/core/theme";
 import {
   LOCALE_OPTIONS,
   translateModelTag,
-  translateSshStatus,
   useI18n,
 } from "@/core/i18n";
 import { NOEXP_MODEL_ID, NOEXP_GATEWAY_URL, type ModelCatalogStatus } from "@/core/models";
+import { getSshStatePresentation } from "@/features/ssh/sshLogic";
 import {
   cn,
   formatContextWindow,
@@ -542,7 +542,7 @@ export function TopNav({
                     <Terminal className="h-3.5 w-3.5 text-ink-muted shrink-0" strokeWidth={1.5} />
                     <span className="truncate">
                       {sshActive && activeSshProfile
-                        ? `${activeSshProfile.label} · ${translateSshStatus(activeSshProfile.state, t)}`
+                        ? `${activeSshProfile.label} · ${t(getSshStatePresentation(activeSshProfile.state).labelKey)}`
                         : t("nav.sshIdleTooltip")}
                     </span>
                   </span>

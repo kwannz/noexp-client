@@ -144,3 +144,45 @@ async fn killed_master_reconnects_with_backoff_restores_forwards_and_stops_after
     assert_eq!(echo_through(manual.forwards[0].local_port, b"manual").expect("forward after manual retry"), b"manual");
     mgr.disconnect_profile(&host.id).await.expect("disconnect");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stopped_and_failed_hosts_are_distinct_states_that_refuse_tool_calls_until_connected() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut server = LocalSshd::start(dir.path());
+    let store: Arc<dyn Store> = Arc::new(SqliteStore::open_in_memory().expect("store"));
+    let mgr = SshManager::new(Arc::clone(&store), Arc::new(server.executor()));
+    let host = mgr.save_profile(&server.host()).await.expect("save host");
+    assert_eq!(host.state, SshHostState::Disconnected, "never connected: offline");
+
+    mgr.connect_profile(&host.id, true).await.expect("connect");
+    let stopped = mgr.disconnect_profile(&host.id).await.expect("disconnect");
+    assert_eq!(stopped.state, SshHostState::Stopped);
+    assert_eq!(mgr.get_profile(&host.id).await.expect("profile").state, SshHostState::Stopped);
+    assert_eq!(mgr.list_profiles().await.expect("list")[0].state, SshHostState::Stopped);
+    let err = mgr
+        .execute_command_for_conversation(None, &host.id, "echo hi", 4096, None)
+        .await
+        .expect_err("a stopped host must not reconnect behind the user's back");
+    assert_eq!(err.code(), "SSH-034", "{err}");
+    assert!(server.master_pid().is_none(), "no master may be opened for a stopped host");
+
+    // A failed connection is Failed, and stays refused after sshd returns until a manual connect.
+    server.stop_server();
+    assert!(mgr.connect_profile(&host.id, true).await.is_err());
+    assert_eq!(mgr.get_profile(&host.id).await.expect("profile").state, SshHostState::Failed);
+    server.start_server();
+    let err = mgr
+        .execute_command_for_conversation(None, &host.id, "echo hi", 4096, None)
+        .await
+        .expect_err("a failed host waits for a manual retry");
+    assert_eq!(err.code(), "SSH-034", "{err}");
+    assert!(server.master_pid().is_none());
+
+    assert_eq!(mgr.connect_profile(&host.id, true).await.expect("manual connect").state, SshHostState::Connected);
+    let out = mgr
+        .execute_command_for_conversation(None, &host.id, "printf ok", 4096, None)
+        .await
+        .expect("command after manual connect");
+    assert_eq!(out.stdout, "ok");
+    mgr.disconnect_profile(&host.id).await.expect("disconnect");
+}

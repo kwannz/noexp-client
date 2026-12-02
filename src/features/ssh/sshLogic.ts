@@ -74,6 +74,15 @@ export function getSshStatePresentation(
       isDirectAvailable: false,
     };
   }
+  if (state === "stopped") {
+    return {
+      tone: "neutral",
+      labelKey: "ssh.status.stopped",
+      showConnectButton: true,
+      showDisconnectButton: false,
+      isDirectAvailable: false,
+    };
+  }
   if (state === "direct_available") {
     return {
       tone: "cool",
