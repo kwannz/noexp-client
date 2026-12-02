@@ -6,7 +6,7 @@
 //! or `crate::prompt`.
 
 use std::collections::HashMap;
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 
 use chrono::Utc;
 use serde_json::{json, Value};
@@ -261,63 +261,20 @@ impl PluginToolSnapshot {
     }
 }
 
-/// Shared process-level cache for `PluginToolSnapshot` (M15 Card 5.3).
-/// Built once from `Store::list_plugins()` and reused across runs until invalidated on
-/// manifest change, enable/disable, auto-approve update, restart, tamper, or protocol defect.
-#[derive(Debug, Clone, Default)]
-pub struct PluginSnapshotCache {
-    cached: Arc<RwLock<Option<Arc<PluginToolSnapshot>>>>,
-}
-
-impl PluginSnapshotCache {
-    pub fn get_or_load(&self, store: &dyn Store) -> AppResult<Arc<PluginToolSnapshot>> {
-        {
-            let guard = match self.cached.read() {
-                Ok(g) => g,
-                Err(poisoned) => poisoned.into_inner(),
-            };
-            if let Some(ref snap) = *guard {
-                return Ok(Arc::clone(snap));
-            }
-        }
-        let records = store.list_plugins()?;
-        let built = Arc::new(PluginToolSnapshot::from_records(&records));
-        let mut guard = match self.cached.write() {
-            Ok(g) => g,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        *guard = Some(Arc::clone(&built));
-        Ok(built)
-    }
-
-    pub fn load_run_context(
-        &self,
-        store: &dyn Store,
-    ) -> AppResult<(Arc<PluginToolSnapshot>, Arc<GuardPolicy>)> {
-        let snapshot = self.get_or_load(store)?;
-        let policy = Arc::new(if snapshot.is_empty() {
-            GuardPolicy::default()
-        } else {
-            load_guard_policy_for_target(store, "plugin")
-        });
-        Ok((snapshot, policy))
-    }
-
-    pub fn invalidate_if_plugin_fault<T>(&self, res: &AppResult<T>) {
-        if let Err(err) = res {
-            if err.code() == "PLG-010" || err.code() == "PLG-011" {
-                self.invalidate();
-            }
-        }
-    }
-
-    pub fn invalidate(&self) {
-        let mut guard = match self.cached.write() {
-            Ok(g) => g,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        *guard = None;
-    }
+/// Reads the plugin tool snapshot and its guard policy from the store for one run.
+/// Every run (and sub-run) calls this once at start and keeps the result frozen for its
+/// whole duration, so a plugin change in SQLite is visible to the next run with no cache to
+/// invalidate. GOV-032 measured about 7 ms in a debug build for 50 plugins with 10 tools each.
+pub fn load_run_plugin_context(
+    store: &dyn Store,
+) -> AppResult<(Arc<PluginToolSnapshot>, Arc<GuardPolicy>)> {
+    let snapshot = Arc::new(PluginToolSnapshot::from_records(&store.list_plugins()?));
+    let policy = Arc::new(if snapshot.is_empty() {
+        GuardPolicy::default()
+    } else {
+        load_guard_policy_for_target(store, "plugin")
+    });
+    Ok((snapshot, policy))
 }
 
 fn summarize_args_preview(args: &Value) -> String {

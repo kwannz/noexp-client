@@ -31,7 +31,7 @@ pub use plan_tools::{
 pub use plugin_tool::{
     assess_plugin_tool_call, build_plugin_default_ask_request, execute_plugin_tool,
     format_plugin_tool_name, parse_plugin_tool_name, sanitize_untrusted_plugin_description,
-    PluginSnapshotCache, PluginToolOutcome, PluginToolSnapshot, PluginToolSpec, SnapshotPluginTool,
+    load_run_plugin_context, PluginToolOutcome, PluginToolSnapshot, PluginToolSpec, SnapshotPluginTool,
     MAX_PLUGIN_DESCRIPTION_CHARS, PLUGIN_TOOL_PREFIX,
 };
 pub use remember::{

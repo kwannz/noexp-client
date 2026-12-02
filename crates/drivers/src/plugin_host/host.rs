@@ -98,7 +98,7 @@ impl McpStdioPluginHost {
 
     /// Registers a listener invoked immediately whenever a plugin triggers a `PLG-011` protocol
     /// defect (including asynchronous post-response duplicate JSON-RPC IDs), allowing the app
-    /// composition root to persist `PluginStatus::Disabled` and invalidate snapshot caches.
+    /// composition root to persist `PluginStatus::Disabled`.
     pub fn set_defect_listener(&self, listener: PluginDefectListener) {
         let mut guard = match self.defect_listener.lock() {
             Ok(g) => g,

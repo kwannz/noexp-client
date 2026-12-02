@@ -59,7 +59,7 @@ use crate::run::workspace_hooks::{
     refresh_response_tools, register_run_ledger, RunLedgerRegistry,
 };
 use crate::tools::browser_ssh::ToolExecOutcome;
-use crate::tools::plugin_tool::PluginSnapshotCache;
+use crate::tools::plugin_tool::load_run_plugin_context;
 use crate::tools::SshManager;
 
 #[derive(Debug, Clone)]
@@ -126,7 +126,6 @@ pub struct RunEngine {
     pub(crate) ssh: Arc<SshManager>,
     pub(crate) memory_store: Option<Arc<dyn MemoryStore>>,
     pub(crate) plugin_host: Option<Arc<dyn PluginHost>>,
-    pub(crate) plugin_snapshot_cache: PluginSnapshotCache,
     pub(crate) workspace_documents: Option<std::path::PathBuf>,
     pub(crate) workspace_host: Option<Arc<dyn WorkspaceHost>>,
     pub(crate) data_dir: Option<std::path::PathBuf>,
@@ -167,7 +166,6 @@ impl RunEngine {
             ssh,
             memory_store: None,
             plugin_host: None,
-            plugin_snapshot_cache: PluginSnapshotCache::default(),
             workspace_documents: None,
             workspace_host: None,
             data_dir: None,
@@ -197,7 +195,6 @@ impl RunEngine {
 
 
     pub fn with_plugin_host(mut self, plugin_host: Arc<dyn PluginHost>) -> Self { self.plugin_host = Some(plugin_host); self }
-    pub fn invalidate_plugin_snapshot(&self) { self.plugin_snapshot_cache.invalidate(); }
     pub fn with_workspace_documents(mut self, documents: Option<std::path::PathBuf>) -> Self {
         self.workspace_documents = documents;
         self
@@ -638,7 +635,7 @@ impl RunEngine {
         let max_retries = config.max_self_heal_retries.min(MAX_SELF_HEAL_RETRIES);
         let has_offloaded_refs = stored_outputs_count > 0;
         let allow_delegate = prepared.is_root_run() && self.delegate_executor.is_some();
-        let (plugin_snapshot, plugin_guard_policy) = self.plugin_snapshot_cache.load_run_context(self.store.as_ref())?;
+        let (plugin_snapshot, plugin_guard_policy) = load_run_plugin_context(self.store.as_ref())?;
         let mut tools = build_response_tools(
             tool_flags, allow_delegate, &conversation, active_plan.as_ref(), self.store.as_ref(), self.computer.as_deref(),
             self.plugin_host.is_some(), plugin_snapshot.as_ref(),

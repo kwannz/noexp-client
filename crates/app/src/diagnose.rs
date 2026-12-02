@@ -289,7 +289,6 @@ struct PluginsHealthProbe {
     store: Arc<dyn Store>,
     mcp_plugin_host: Arc<drivers::McpStdioPluginHost>,
     plugin_host: Option<Arc<dyn PluginHost>>,
-    runner: core::RunEngine,
 }
 
 impl HealthProbe for PluginsHealthProbe {
@@ -313,7 +312,6 @@ impl HealthProbe for PluginsHealthProbe {
                     && self.mcp_plugin_host.verify_and_enforce_record(rec).await?
                 {
                     self.store.upsert_plugin(rec)?;
-                    self.runner.invalidate_plugin_snapshot();
                 }
                 if rec.status == PluginStatus::Tampered {
                     tampered.push(rec.manifest.id.clone());
@@ -387,7 +385,6 @@ pub async fn run_all_health_probes(ctx: &AppContext) -> AppResult<DiagnoseReport
             store: Arc::clone(&ctx.store),
             mcp_plugin_host: Arc::clone(&ctx.mcp_plugin_host),
             plugin_host: ctx.plugin_host.clone(),
-            runner: ctx.runner.clone(),
         }),
     ];
 

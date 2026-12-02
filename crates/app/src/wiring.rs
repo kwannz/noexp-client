@@ -300,10 +300,9 @@ impl AppContext {
         };
         let runner = core::orchestrate::wire_orchestrator(runner);
         // Persist PLG-011 protocol defects (including asynchronous post-response duplicate JSON-RPC
-        // IDs) into SQLite and immediately invalidate RunEngine's cached plugin tool snapshot.
+        // IDs) into SQLite; the next run reads its plugin tool snapshot from there.
         {
             let store_for_defect = Arc::clone(&store);
-            let runner_for_defect = runner.clone();
             mcp_plugin_host.set_defect_listener(Arc::new(move |plugin_id, reason| {
                 match store_for_defect.get_plugin(plugin_id) {
                     Ok(mut rec) => {
@@ -329,7 +328,6 @@ impl AppContext {
                         );
                     }
                 }
-                runner_for_defect.invalidate_plugin_snapshot();
             }));
         }
         // R5 + R11 startup cleanliness: ensure zero lingering background commands on startup.

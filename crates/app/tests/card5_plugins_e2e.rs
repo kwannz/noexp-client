@@ -391,7 +391,7 @@ fn card5_carbon_p0_cancel_background_task_cancels_plugin_truthfully_under_1s() {
 
 /// Carbon P1 Fix #3 & #4:
 /// - Post-response asynchronous `duplicate_id` immediately persists `PluginStatus::Disabled` to
-///   SQLite and invalidates `RunEngine`'s cached snapshot WITHOUT needing `list_plugins()`.
+///   SQLite, where the next run reads it, WITHOUT needing `list_plugins()`.
 /// - Reopening a fresh `AppContext` on the same DB still sees `PluginStatus::Disabled`.
 /// - Explicitly calling `enable_plugin_tools` clears host fault state so `list_plugins()` keeps
 ///   `PluginStatus::Enabled` and subsequent tool calls succeed.

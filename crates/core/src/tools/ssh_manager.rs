@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -18,17 +19,20 @@ use kernel::{
 };
 
 pub const DEFAULT_SSH_TIMEOUT_SECS: u64 = 30;
-/// M13 #5: SSH host probe cache TTL on the Send hot path.
-/// Invalidated immediately on `save_profile`, `delete_profile`, `connect_profile`,
-/// and `disconnect_profile`, and expires automatically after 30 seconds.
+/// M13 #5: how long a live probe of one host is reused on the Send hot path.
 pub(crate) const SSH_PROBE_CACHE_TTL: Duration = Duration::from_secs(30);
 pub const SSH_CANCELLED_REMOTE_NOTICE: &str =
     "Stopped waiting for SSH command; the remote command may still be running (已停止等待，远端命令可能仍在运行)";
 
+/// One live `check_state` result. It is reused only while it is younger than
+/// `SSH_PROBE_CACHE_TTL` and the host still has the alias and runtime connection state it had
+/// when probed, so profile edits and connection changes never need an invalidation call.
 #[derive(Debug, Clone)]
-struct SshProbeCacheEntry {
+struct SshProbeRecord {
     captured_at: Instant,
-    profiles: Vec<SshHostSummary>,
+    alias: String,
+    runtime: SshConnectionState,
+    state: SshHostState,
 }
 
 #[derive(Clone)]
@@ -36,7 +40,7 @@ pub struct SshManager {
     store: Arc<dyn Store>,
     executor: Arc<dyn SshDriver>,
     command_timeout: Duration,
-    probe_cache: Arc<Mutex<Option<SshProbeCacheEntry>>>,
+    probe_cache: Arc<Mutex<HashMap<String, SshProbeRecord>>>,
     runtime: Arc<SshRuntimeRegistry>,
     status_sink: Option<Arc<dyn EventSink>>,
     reconnect_base_backoff: Duration,
@@ -50,7 +54,7 @@ impl SshManager {
             store,
             executor,
             command_timeout: Duration::from_secs(DEFAULT_SSH_TIMEOUT_SECS),
-            probe_cache: Arc::new(Mutex::new(None)),
+            probe_cache: Arc::new(Mutex::new(HashMap::new())),
             runtime: Arc::new(SshRuntimeRegistry::new()),
             status_sink: None,
             reconnect_base_backoff: SSH_RECONNECT_BASE_BACKOFF,
@@ -114,7 +118,6 @@ impl SshManager {
         let Some(mut cancel_rx) = self.runtime.begin_reconnecting(&host.id, since.clone()) else {
             return;
         };
-        self.invalidate_probe_cache();
         tracing::warn!(
             module = "SSH",
             code = "SSH-024",
@@ -155,7 +158,6 @@ impl SshManager {
                         let prior_forwards = mgr.runtime.mark_connected(&host.id);
                         let restored = mgr.restore_forwards(&host, prior_forwards).await;
                         mgr.runtime.replace_forwards(&host.id, restored);
-                        mgr.invalidate_probe_cache();
                         tracing::info!(
                             module = "SSH",
                             code = "SSH-026",
@@ -189,7 +191,6 @@ impl SshManager {
                                 elapsed.as_secs()
                             );
                             mgr.runtime.mark_failed(&host.id, reason);
-                            mgr.invalidate_probe_cache();
                             mgr.emit_summary(&mgr.summary_from_runtime(&host, None, None));
                             return;
                         }
@@ -231,46 +232,32 @@ impl SshManager {
         restored
     }
 
-    fn invalidate_probe_cache(&self) {
-        let mut guard = self
-            .probe_cache
+    fn probe_records(&self) -> std::sync::MutexGuard<'_, HashMap<String, SshProbeRecord>> {
+        self.probe_cache
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        *guard = None;
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    fn read_fresh_probe_cache(&self) -> Option<Vec<SshHostSummary>> {
-        let guard = self
-            .probe_cache
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        match guard.as_ref() {
-            Some(entry) if entry.captured_at.elapsed() < SSH_PROBE_CACHE_TTL => {
-                Some(entry.profiles.clone())
-            }
-            Some(_) | None => None,
-        }
-    }
-
-    fn write_probe_cache(&self, profiles: Vec<SshHostSummary>) {
-        let mut guard = self
-            .probe_cache
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        *guard = Some(SshProbeCacheEntry {
-            captured_at: Instant::now(),
-            profiles,
-        });
+    fn fresh_probe(&self, cfg: &SshHostConfig, runtime: &SshConnectionState) -> Option<SshHostState> {
+        self.probe_records().get(&cfg.id).and_then(|record| {
+            (record.captured_at.elapsed() < SSH_PROBE_CACHE_TTL
+                && record.alias == cfg.alias
+                && &record.runtime == runtime)
+                .then_some(record.state)
+        })
     }
 
     pub fn list_config_aliases(&self) -> AppResult<Vec<SshConfigAlias>> {
         self.executor.list_config_aliases()
     }
 
+    /// Summarises one host. `reuse_probe` lets the hot path take a fresh recorded probe instead
+    /// of running `check_state`; every live probe is recorded for later reuse.
     async fn build_summary(
         &self,
         cfg: SshHostConfig,
         last_error: Option<String>,
+        reuse_probe: bool,
     ) -> SshHostSummary {
         let snap = self.runtime.snapshot(&cfg.id);
         if matches!(
@@ -282,6 +269,9 @@ impl SshManager {
             return self.summary_from_runtime(&cfg, None, last_error);
         }
 
+        if let Some(probed) = reuse_probe.then(|| self.fresh_probe(&cfg, &snap.state)).flatten() {
+            return self.summary_from_runtime(&cfg, Some(probed), last_error);
+        }
         let probed = match self.executor.check_state(&cfg).await {
             Ok(s) => s,
             Err(err) => {
@@ -300,47 +290,39 @@ impl SshManager {
             return self.summary_from_runtime(&cfg, None, last_error);
         }
 
+        self.probe_records().insert(cfg.id.clone(), SshProbeRecord {
+            captured_at: Instant::now(),
+            alias: cfg.alias.clone(),
+            runtime: snap.state,
+            state: probed,
+        });
         self.summary_from_runtime(&cfg, Some(probed), last_error)
     }
 
     pub async fn list_profiles(&self) -> AppResult<Vec<SshHostSummary>> {
-        let hosts = self.store.list_ssh_profiles()?;
-        if hosts.is_empty() {
-            self.write_probe_cache(Vec::new());
-            return Ok(Vec::new());
-        }
-        let mut out = Vec::with_capacity(hosts.len());
-        for cfg in hosts {
-            out.push(self.build_summary(cfg, None).await);
-        }
-        self.write_probe_cache(out.clone());
-        Ok(out)
+        self.summarise_profiles(false).await
     }
 
-    /// M13 #5: Hot-path SSH probe using the 30s TTL cache.
-    /// Completely skips SSH probing when 0 hosts are configured, and refreshes on cache miss
-    /// or after explicit invalidation (`save_profile`, `delete_profile`, `connect_profile`,
-    /// `disconnect_profile`).
+    /// M13 #5: hot-path listing. Profiles are read from SQLite every time; a host is probed
+    /// again only when its recorded probe is older than 30s or its alias or runtime connection
+    /// state changed since. Zero configured hosts means zero probes.
     pub(crate) async fn probe_profiles_cached(&self) -> AppResult<Vec<SshHostSummary>> {
-        if let Some(cached) = self.read_fresh_probe_cache() {
-            return Ok(cached);
-        }
+        self.summarise_profiles(true).await
+    }
+
+    async fn summarise_profiles(&self, reuse_probe: bool) -> AppResult<Vec<SshHostSummary>> {
         let hosts = self.store.list_ssh_profiles()?;
-        if hosts.is_empty() {
-            self.write_probe_cache(Vec::new());
-            return Ok(Vec::new());
-        }
+        self.probe_records().retain(|id, _| hosts.iter().any(|h| &h.id == id));
         let mut out = Vec::with_capacity(hosts.len());
         for cfg in hosts {
-            out.push(self.build_summary(cfg, None).await);
+            out.push(self.build_summary(cfg, None, reuse_probe).await);
         }
-        self.write_probe_cache(out.clone());
         Ok(out)
     }
 
     pub async fn get_profile(&self, profile_id: &str) -> AppResult<SshHostSummary> {
         let cfg = self.store.get_ssh_profile(profile_id)?;
-        Ok(self.build_summary(cfg, None).await)
+        Ok(self.build_summary(cfg, None, false).await)
     }
 
     pub async fn save_profile(&self, profile: &SshHostConfig) -> AppResult<SshHostSummary> {
@@ -354,14 +336,12 @@ impl SshManager {
             )));
         }
         let saved = self.store.save_ssh_profile(profile)?;
-        self.invalidate_probe_cache();
-        Ok(self.build_summary(saved, None).await)
+        Ok(self.build_summary(saved, None, false).await)
     }
 
     pub fn delete_profile(&self, profile_id: &str) -> AppResult<bool> {
         self.runtime.remove_host(profile_id);
         let deleted = self.store.delete_ssh_profile(profile_id)?;
-        self.invalidate_probe_cache();
         Ok(deleted)
     }
 
@@ -376,7 +356,6 @@ impl SshManager {
             cfg = self.store.save_ssh_profile(&cfg)?;
         }
         self.runtime.mark_connecting(&cfg.id);
-        self.invalidate_probe_cache();
         self.emit_summary(&self.summary_from_runtime(&cfg, None, None));
 
         match self.executor.connect(&cfg).await {
@@ -386,14 +365,12 @@ impl SshManager {
                     let restored = self.restore_forwards(&cfg, prior_forwards).await;
                     self.runtime.replace_forwards(&cfg.id, restored);
                 }
-                self.invalidate_probe_cache();
                 let summary = self.summary_from_runtime(&cfg, Some(state), None);
                 self.emit_summary(&summary);
                 Ok(summary)
             }
             Err(err) => {
                 self.runtime.mark_failed(&cfg.id, err.to_string());
-                self.invalidate_probe_cache();
                 let summary = self.summary_from_runtime(&cfg, None, Some(err.to_string()));
                 self.emit_summary(&summary);
                 Err(err)
@@ -405,7 +382,7 @@ impl SshManager {
         let cfg = self.store.get_ssh_profile(profile_id)?;
         self.runtime.mark_disconnected(&cfg.id, true);
         self.executor.disconnect(&cfg).await?;
-        self.invalidate_probe_cache();
+        self.probe_records().remove(&cfg.id);
         let summary = self.summary_from_runtime(&cfg, Some(SshHostState::Disconnected), None);
         self.emit_summary(&summary);
         Ok(summary)
@@ -445,8 +422,7 @@ impl SshManager {
             .forward_port(&host, local_port, remote_port)
             .await?;
         self.runtime.add_forward(&host.id, forward);
-        self.invalidate_probe_cache();
-        let summary = self.build_summary(host, None).await;
+        let summary = self.build_summary(host, None, false).await;
         self.emit_summary(&summary);
         Ok(summary)
     }
@@ -466,8 +442,7 @@ impl SshManager {
         let _removed = self
             .runtime
             .remove_forward(&host.id, local_port, remote_port);
-        self.invalidate_probe_cache();
-        let summary = self.build_summary(host, None).await;
+        let summary = self.build_summary(host, None, false).await;
         self.emit_summary(&summary);
         Ok(summary)
     }
@@ -655,20 +630,19 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn ssh_probe_cache_skips_when_empty_caches_within_ttl_and_invalidates_on_save_delete() {
+    async fn ssh_probe_cache_skips_when_empty_and_reprobes_when_alias_or_connection_changes() {
         let store: Arc<dyn Store> = Arc::new(SqliteStore::open_in_memory().expect("store"));
         let calls = Arc::new(AtomicUsize::new(0));
         let driver: Arc<dyn SshDriver> = Arc::new(CountingSshDriver {
             check_calls: Arc::clone(&calls),
         });
         let mgr = SshManager::new(Arc::clone(&store), driver);
+        let probes = || calls.load(Ordering::SeqCst);
 
         // 0 configured hosts -> completely skips SSH probing.
-        let empty = mgr.probe_profiles_cached().await.expect("empty probe");
-        assert!(empty.is_empty());
-        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert!(mgr.probe_profiles_cached().await.expect("empty probe").is_empty());
+        assert_eq!(probes(), 0);
 
-        // Saving a host invalidates the cache.
         let host = SshHostConfig {
             id: "host-1".to_string(),
             alias: "staging-box".to_string(),
@@ -676,28 +650,61 @@ mod tests {
             read_only_mode: true,
             updated_at: String::new(),
         };
-        let _saved = mgr.save_profile(&host).await.expect("save host");
-        let after_save_calls = calls.load(Ordering::SeqCst);
-        assert_eq!(after_save_calls, 1, "save_profile probes once for returned summary");
+        mgr.save_profile(&host).await.expect("save host");
+        assert_eq!(probes(), 1, "save_profile probes once for returned summary");
 
-        // First cached probe misses (invalidated by save), second hits 30s TTL cache.
-        let first = mgr.probe_profiles_cached().await.expect("first cached probe");
-        assert_eq!(first.len(), 1);
-        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        // The hot path reuses that probe within the 30s TTL.
+        assert_eq!(mgr.probe_profiles_cached().await.expect("cached probe").len(), 1);
+        assert_eq!(mgr.probe_profiles_cached().await.expect("cached probe").len(), 1);
+        assert_eq!(probes(), 1, "probes within 30s TTL must not re-probe");
 
-        let second = mgr.probe_profiles_cached().await.expect("second cached probe");
-        assert_eq!(second.len(), 1);
-        assert_eq!(
-            calls.load(Ordering::SeqCst),
-            2,
-            "second probe within 30s TTL must hit cache without re-probing"
-        );
+        // Connecting changes the runtime connection state, so the next listing probes again.
+        mgr.connect_profile("host-1", true).await.expect("connect");
+        let listed = mgr.probe_profiles_cached().await.expect("probe after connect");
+        assert_eq!(probes(), 2);
+        mgr.disconnect_profile("host-1").await.expect("disconnect");
+        let after = mgr.probe_profiles_cached().await.expect("probe after disconnect");
+        assert_eq!(probes(), 3, "an explicit disconnect drops the recorded probe");
+        assert_eq!((listed.len(), after.len()), (1, 1));
 
-        // Deleting host invalidates cache immediately; next probe sees 0 hosts with 0 probes.
-        let deleted = mgr.delete_profile("host-1").expect("delete host");
-        assert!(deleted);
-        let after_delete = mgr.probe_profiles_cached().await.expect("probe after delete");
-        assert!(after_delete.is_empty());
+        // Deleting the host empties the next listing with 0 probes.
+        assert!(mgr.delete_profile("host-1").expect("delete host"));
+        assert!(mgr.probe_profiles_cached().await.expect("probe after delete").is_empty());
+        assert_eq!(probes(), 3);
+    }
+
+    /// GOV-032: profiles come from SQLite on every probe listing; only probe results are cached.
+    #[tokio::test]
+    async fn ssh_profile_store_writes_reach_the_next_probe_listing_without_invalidation() {
+        let store: Arc<dyn Store> = Arc::new(SqliteStore::open_in_memory().expect("store"));
+        let calls = Arc::new(AtomicUsize::new(0));
+        let driver: Arc<dyn SshDriver> = Arc::new(CountingSshDriver { check_calls: Arc::clone(&calls) });
+        let mgr = SshManager::new(Arc::clone(&store), driver);
+        assert!(mgr.probe_profiles_cached().await.expect("empty listing").is_empty());
+
+        let mut host = SshHostConfig {
+            id: "host-1".into(), alias: "staging-box".into(), label: "Staging".into(),
+            read_only_mode: true, updated_at: String::new(),
+        };
+        store.save_ssh_profile(&host).expect("store save");
+        let listed = mgr.probe_profiles_cached().await.expect("listing after save");
+        assert_eq!(listed.len(), 1, "a saved profile must appear in the next probe listing");
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        host.label = "Staging (renamed)".into();
+        store.save_ssh_profile(&host).expect("store rename");
+        let listed = mgr.probe_profiles_cached().await.expect("listing after rename");
+        assert_eq!(listed[0].label, "Staging (renamed)");
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "a label change reuses the alias's fresh probe");
+
+        host.alias = "prod-box".into();
+        store.save_ssh_profile(&host).expect("store alias change");
+        let listed = mgr.probe_profiles_cached().await.expect("listing after alias change");
+        assert_eq!(listed[0].alias, "prod-box");
+        assert_eq!(calls.load(Ordering::SeqCst), 2, "a new alias is probed again");
+
+        assert!(store.delete_ssh_profile("host-1").expect("store delete"));
+        assert!(mgr.probe_profiles_cached().await.expect("listing after delete").is_empty());
         assert_eq!(calls.load(Ordering::SeqCst), 2);
     }
 

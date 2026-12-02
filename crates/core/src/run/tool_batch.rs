@@ -308,7 +308,6 @@ impl RunEngine {
                             .execute_agent_tool(&tc, sink_ref.as_ref())
                             .instrument(tl_span.clone())
                             .await;
-                        runner.plugin_snapshot_cache.invalidate_if_plugin_fault(&raw_res);
                         match raw_res {
                             Ok(ToolExecOutcome::Output(raw)) => tool_ctx
                                 .maybe_offload_tool_output(&tc.name, raw)

@@ -31,7 +31,6 @@ impl AppContext {
                             "Failed to persist defect-disabled plugin status during list_plugins"
                         );
                     }
-                    self.runner.invalidate_plugin_snapshot();
                 }
                 continue;
             }
@@ -57,7 +56,6 @@ impl AppContext {
                         "Failed to persist tampered plugin status during list_plugins"
                     );
                 }
-                self.runner.invalidate_plugin_snapshot();
                 if let Ok(handle) = tokio::runtime::Handle::try_current() {
                     let host = std::sync::Arc::clone(&self.mcp_plugin_host);
                     let id = record.manifest.id.clone();
@@ -94,7 +92,6 @@ impl AppContext {
         };
         let saved = self.store.upsert_plugin(&record)?;
         self.mcp_plugin_host.clear_fault_state(&saved.manifest.id);
-        self.runner.invalidate_plugin_snapshot();
         Ok(saved)
     }
 
@@ -106,7 +103,6 @@ impl AppContext {
             .await?
         {
             self.store.upsert_plugin(&record)?;
-            self.runner.invalidate_plugin_snapshot();
             let detail = match record.last_error {
                 Some(reason) => reason,
                 None => "Plugin manifest or entry file changed since registration.".to_string(),
@@ -148,7 +144,6 @@ impl AppContext {
         record.status = PluginStatus::ToolsPending;
         record.last_error = None;
         let saved = self.store.upsert_plugin(&record)?;
-        self.runner.invalidate_plugin_snapshot();
         self.background_tracker.finish_task(
             &bg_id,
             kernel::BackgroundTaskStatus::Completed,
@@ -167,7 +162,6 @@ impl AppContext {
             }
             record.last_error = Some(reason.clone());
             self.store.upsert_plugin(&record)?;
-            self.runner.invalidate_plugin_snapshot();
             return Err(AppError::coded("PLG-010", ErrorClass::UserFixable, reason));
         }
         if record.status == PluginStatus::Tampered {
@@ -181,7 +175,6 @@ impl AppContext {
         record.last_error = None;
         let saved = self.store.upsert_plugin(&record)?;
         self.mcp_plugin_host.clear_fault_state(&saved.manifest.id);
-        self.runner.invalidate_plugin_snapshot();
         Ok(saved)
     }
 
@@ -200,7 +193,6 @@ impl AppContext {
         let mut record = self.store.get_plugin(plugin_id)?;
         record.status = PluginStatus::Disabled;
         let saved = self.store.upsert_plugin(&record)?;
-        self.runner.invalidate_plugin_snapshot();
         let bg_sink = self.broadcast_sink();
         self.background_tracker.finish_task(
             &format!("plugin:{plugin_id}"),
@@ -225,7 +217,6 @@ impl AppContext {
         }
         self.mcp_plugin_host.clear_fault_state(plugin_id);
         let deleted = self.store.delete_plugin(plugin_id)?;
-        self.runner.invalidate_plugin_snapshot();
         Ok(deleted)
     }
 
@@ -238,7 +229,6 @@ impl AppContext {
         let saved = self
             .store
             .set_plugin_tool_auto_approve(plugin_id, tool_name, auto_approve)?;
-        self.runner.invalidate_plugin_snapshot();
         Ok(saved)
     }
 

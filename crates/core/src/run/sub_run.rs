@@ -532,7 +532,7 @@ impl RunEngine {
             };
             filtered_specs.extend(ws_specs);
         }
-        let (plugin_snapshot, plugin_guard_policy) = self.plugin_snapshot_cache.load_run_context(self.store.as_ref())?;
+        let (plugin_snapshot, plugin_guard_policy) = crate::tools::plugin_tool::load_run_plugin_context(self.store.as_ref())?;
         let mut tools = response_tools(&filtered_specs);
         if self.plugin_host.is_some() && custom_allowlist.is_some() && !plugin_snapshot.is_empty() {
             for pspec in plugin_snapshot.to_specs() {
@@ -888,12 +888,9 @@ impl RunEngine {
                             .instrument(tl_span)
                             .await
                         } else {
-                            let out = ctx
-                                .execute_agent_tool(&tc, sink_ref.as_ref())
+                            ctx.execute_agent_tool(&tc, sink_ref.as_ref())
                                 .instrument(tl_span)
-                                .await;
-                            runner.plugin_snapshot_cache.invalidate_if_plugin_fault(&out);
-                            out
+                                .await
                         };
                         let (res, stored_ref_id) = match raw_res {
                             Ok(ToolExecOutcome::Output(raw)) => {
