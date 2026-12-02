@@ -606,3 +606,36 @@ FLAKY-FANOUT-01 验证时，全量 Node 三次中一次（316/318）失败于 `t
 ### CORE-07b：规则 10 把私有 `use` 导入算作调用者（仅登记）
 
 `scripts/check-exports.mjs` 只跳过 `pub use`/`pub(...) use` 语句；私有导入 `use crate::x::{foo}` 那一行本身仍被计为 `foo` 的产品调用者，即使 `foo` 在该文件里从未被调用。一个只被测试调用、但在某个产品文件里被导入过的公开函数因此仍能通过规则 10。处理方向：跳过全部 `use` 语句（含私有与多行），只把导入之外的出现计为调用者，并在 `tests/check-script.test.mjs` 加一个"只被私有导入、未被调用"的红灯夹具。本条只登记，未修改。
+
+<a id="fe-state-03b"></a>
+
+### FE-STATE-03b（FE-STATE-03）：确认请求读取失败的提示与确认卡片不在一处（仅登记）
+
+FE-STATE-03 新增的 `src/features/ask/AskLoadError.tsx` 固定在窗口左下角（`fixed bottom-5 left-5`），而等待确认的请求显示在右下角或对话内联位置：读取失败时，用户要找的确认卡片与告诉他读取失败的提示不在同一处。处理方向：把读取失败提示与"重试"放进确认卡片所在的容器，让错误出现在请求本应出现的位置。同一后续一并处理：`tests/pending-asks-real.test.mjs` 清理阶段以 `execution.then(() => undefined, () => undefined)` 收尾，测试里字面量吞掉了终端命令执行的结果与错误；应改为显式等待并断言它以预期方式结束（完成或被取消）。本条只登记，未修改。
+
+<a id="infra-07b"></a>
+
+### INFRA-07b（INFRA-07-WT）：启动清理失败用户看不到；目录已不在时跳过"仍登记"检查（仅登记）
+
+1. INFRA-07-WT 之后，启动时的孤儿工作树清理失败（`OrphanWorktreeCleanup.failures`）只由 `AppContext` 以 `WKS-040` 记 warn 日志，界面没有任何提示，残留的工作树登记与分支用户无从得知，违背"不静默降级"。应在界面上告知并给出处理方式。
+2. `crates/drivers/src/workspace_git/worktree_ops.rs` 的 `remove_worktree` 在 `worktree remove --force` 失败后，靠读取工作树目录里 `.git` 文件的 `gitdir:` 找到管理目录来判断"是否仍登记"（`worktree_admin_dir`）。工作树目录事先已不存在时读不到 `.git`，`admin_dir` 为 `None`，检查被跳过并返回成功，即使 Git 仍登记着它（例如被 `git worktree lock` 锁定）。应改为在 `prune` 之后查询 `git worktree list --porcelain`，按路径判断是否仍登记，不依赖工作树目录存在。
+
+本条只登记，未修改。
+
+<a id="flaky-side-02"></a>
+
+### FLAKY-SIDE-02（SIDE-01）："a later artifact from the same side keeps its explicitly selected version" 偶发失败（仅登记）
+
+FLAKY-SIDE-01 验证时，`tests/side-chat-real.test.mjs` 单独连跑 15 次中一次为 17/20，失败的是同文件用例 "a later artifact from the same side keeps its explicitly selected version"：同一侧聊先后产出的产物中，用户显式选中的版本应在后续产物到来后保持不变，断言时预览在 15 秒内没有显示 "Side two"。与 FLAKY-SIDE-01 修复的排队用例无关，单独重跑通过，全量 `node --test tests` 两次均 320/320。待查是测试等待条件依赖时序（预览渲染与产物到达的先后），还是产品在后续产物到达时覆盖了显式选择；查清前不计为回归，不放宽超时。本条只登记，未修改。
+
+<a id="side-ret-01"></a>
+
+### SIDE-RET-01（SIDE-01）：父任务结束后、发送确认到达前回传的侧聊条目不立即派发（仅登记）
+
+FLAKY-SIDE-01 分析中发现的可能产品缺口：侧聊条目回传主对话时，若父对话仍在 `sending` 中（主发送的确认尚未到达），前端 `handleSend`（`src/app/useWorkspaceActions.ts`）走 `enqueue_message`，服务端（`crates/app/src/dispatch_queue.rs`）只写入持久队列；入队本身不触发派发，队列只在父对话下一次运行结束时派发。若父任务此时已经结束、只是发送确认还没回到前端，就不会再有"下一次运行结束"，回传的条目会一直留在队列里，直到用户在父对话里再发起一次运行。待确认：用真实服务器复现"父运行已结束、确认被扣住时回传"，断言条目被派发；若复现，入队时父对话没有进行中的运行就应立即派发。本条只登记，未修改。
+
+<a id="hotspot-i18n-02"></a>
+
+### HOTSPOT-I18N-02（HOTSPOT-I18N-01 / DOC-E06）：i18n 目录测试不再断言键总数（记录）
+
+DOC-E06 合入时，`tests/i18n-catalog.test.mjs` 里写死的键总数断言被删除：每个增删文案的界面分支都要改这个数字，合并时全部在这一行冲突（FE-STATE-03 改为 1547，DOC-E06 改为 1543），而它只是重复了快照的内容。保护不变：测试仍逐语言断言词典的键集与 `tests/data/i18n-catalog-snapshot.json` 的键集完全相等，并经真实 `createTranslator` 比对每个键在 en、zhCN、zhTW 三种语言下的文本；任何键的增删都必须同时更新快照，缺失或多出的键都会失败。仅文档，无代码改动。
