@@ -100,19 +100,19 @@ fn decode_chunked(raw: &str) -> String {
     out
 }
 
-async fn exchange_session(port: u16, bootstrap_token: &str) -> (String, String) {
+/// Opens a session the way the Web shell does: the server issues one without a code (ADR-011).
+async fn open_session(port: u16) -> (String, String) {
     let host = format!("127.0.0.1:{port}");
-    let body = json!({ "token": bootstrap_token }).to_string();
     let resp = send_raw_http(
         port,
-        "POST",
-        "/api/auth/exchange",
+        "GET",
+        "/api/auth/session",
         &host,
         &[("Origin", &format!("http://{host}"))],
-        Some(&body),
+        None,
     )
     .await;
-    assert_eq!(resp.status, 200, "exchange failed: {}", resp.body);
+    assert_eq!(resp.status, 200, "session issue failed: {}", resp.body);
     let set_cookie = resp
         .headers
         .get("set-cookie")
@@ -122,7 +122,7 @@ async fn exchange_session(port: u16, bootstrap_token: &str) -> (String, String) 
         .expect("cookie pair")
         .trim()
         .to_string();
-    let parsed: Value = serde_json::from_str(&resp.body).expect("exchange json");
+    let parsed: Value = serde_json::from_str(&resp.body).expect("session json");
     let csrf = parsed["csrfToken"]
         .as_str()
         .expect("csrfToken")
@@ -180,7 +180,7 @@ fn authenticated_http_omits_native_desktop_commands() {
         .await
         .expect("start loopback HTTP server");
         let port = server.port();
-        let (cookie, csrf) = exchange_session(port, server.bootstrap_token()).await;
+        let (cookie, csrf) = open_session(port).await;
 
         let (shared_status, _) = post_command(port, &cookie, &csrf, &json!({"cmd": "get_config"})).await;
         assert_eq!(shared_status, 200, "authenticated shared command");

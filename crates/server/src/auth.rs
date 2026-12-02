@@ -2,13 +2,12 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use axum::extract::rejection::JsonRejection;
 use axum::extract::State;
-use axum::http::header::{AUTHORIZATION, CACHE_CONTROL, COOKIE, ORIGIN, SET_COOKIE};
+use axum::http::header::{CACHE_CONTROL, COOKIE, ORIGIN, SET_COOKIE};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -20,8 +19,6 @@ pub const CSRF_HEADER_NAME: &str = "x-noexp-csrf";
 pub const REPORTER_TOKEN_HEADER: &str = "x-noexp-reporter-token";
 pub const DEFAULT_MAX_SESSIONS: usize = 64;
 pub const DEFAULT_SESSION_TTL: Duration = Duration::from_secs(24 * 60 * 60);
-pub const DEFAULT_RATE_LIMIT_MAX_FAILURES: usize = 10;
-pub const DEFAULT_RATE_LIMIT_WINDOW: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone)]
 struct SessionEntry {
@@ -32,54 +29,33 @@ struct SessionEntry {
 
 #[derive(Debug)]
 struct AuthState {
-    bootstrap_token: Option<String>,
-    access_code: String,
     sessions: HashMap<String, SessionEntry>,
-    failed_attempts: Vec<Instant>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ExchangeOutcome {
-    Invalid,
-    RateLimited,
 }
 
 #[derive(Clone, Debug)]
 pub struct AuthManager {
     pub(crate) cookie_name: String,
     inner: Arc<Mutex<AuthState>>,
-    access_code: String,
     reporter_token: String,
     session_ttl: Duration,
     max_sessions: usize,
-    rate_limit_max_failures: usize,
-    rate_limit_window: Duration,
 }
 
 impl AuthManager {
-    pub fn new() -> (Self, String) {
+    pub fn new() -> Self {
         Self::with_reporter_token(generate_secret_token())
     }
 
-    pub fn with_reporter_token(reporter_token: impl Into<String>) -> (Self, String) {
-        Self::with_limits(
-            DEFAULT_SESSION_TTL,
-            DEFAULT_MAX_SESSIONS,
-            DEFAULT_RATE_LIMIT_MAX_FAILURES,
-            DEFAULT_RATE_LIMIT_WINDOW,
-            reporter_token,
-        )
+    pub fn with_reporter_token(reporter_token: impl Into<String>) -> Self {
+        Self::with_limits(DEFAULT_SESSION_TTL, DEFAULT_MAX_SESSIONS, reporter_token)
     }
 
+    /// ADR-011: no access code or one-time token; sessions are issued on request.
     pub fn with_limits(
         session_ttl: Duration,
         max_sessions: usize,
-        rate_limit_max_failures: usize,
-        rate_limit_window: Duration,
         reporter_token: impl Into<String>,
-    ) -> (Self, String) {
-        let bootstrap_token = generate_secret_token();
-        let access_code = generate_access_code();
+    ) -> Self {
         let clean_reporter = {
             let s = reporter_token.into();
             if s.trim().is_empty() {
@@ -88,27 +64,13 @@ impl AuthManager {
                 s
             }
         };
-        let manager = Self {
+        Self {
             cookie_name: SESSION_COOKIE_PREFIX.to_owned(),
-            inner: Arc::new(Mutex::new(AuthState {
-                bootstrap_token: Some(bootstrap_token.clone()),
-                access_code: access_code.clone(),
-                sessions: HashMap::new(),
-                failed_attempts: Vec::new(),
-            })),
-            access_code,
+            inner: Arc::new(Mutex::new(AuthState { sessions: HashMap::new() })),
             reporter_token: clean_reporter,
             session_ttl,
             max_sessions: max_sessions.max(1),
-            rate_limit_max_failures: rate_limit_max_failures.max(1),
-            rate_limit_window,
-        };
-        (manager, bootstrap_token)
-    }
-
-    /// Session-scoped manual unlock code printed in the terminal for standalone Web auth.
-    pub fn access_code(&self) -> &str {
-        &self.access_code
+        }
     }
 
     /// Per-process random secret for local telemetry/feedback reporter authentication.
@@ -116,47 +78,14 @@ impl AuthManager {
         &self.reporter_token
     }
 
-    /// Consumes the single-use `bootstrap_token` OR verifies the session-scoped `access_code`,
-    /// enforcing rate limiting, TTL pruning, and bounded session capacity.
-    pub fn exchange_bootstrap(
-        &self,
-        candidate: &str,
-    ) -> Result<Result<(String, String), ExchangeOutcome>, String> {
+    /// Issues a new session (ADR-011), pruning expired sessions and evicting the
+    /// least-recently-seen one when at capacity.
+    pub fn issue_session(&self) -> Result<(String, String), String> {
         let now = Instant::now();
         let mut guard = self
             .inner
             .lock()
             .map_err(|_| "Auth state lock poisoned".to_string())?;
-
-        guard
-            .failed_attempts
-            .retain(|ts| now.duration_since(*ts) < self.rate_limit_window);
-        if guard.failed_attempts.len() >= self.rate_limit_max_failures {
-            return Ok(Err(ExchangeOutcome::RateLimited));
-        }
-
-        let trimmed = candidate.trim();
-        if trimmed.is_empty() {
-            guard.failed_attempts.push(now);
-            return Ok(Err(ExchangeOutcome::Invalid));
-        }
-
-        let matches_bootstrap = guard
-            .bootstrap_token
-            .as_deref()
-            .is_some_and(|expected| constant_time_eq(expected.as_bytes(), trimmed.as_bytes()));
-        let matches_access_code =
-            constant_time_eq(guard.access_code.as_bytes(), trimmed.as_bytes());
-        if !matches_bootstrap && !matches_access_code {
-            guard.failed_attempts.push(now);
-            return Ok(Err(ExchangeOutcome::Invalid));
-        }
-
-        if matches_bootstrap {
-            guard.bootstrap_token = None;
-        }
-
-        // Prune expired sessions and evict least-recently-seen entry when at capacity.
         let ttl = self.session_ttl;
         guard
             .sessions
@@ -184,7 +113,7 @@ impl AuthManager {
                 last_seen: now,
             },
         );
-        Ok(Ok((session_id, csrf_token)))
+        Ok((session_id, csrf_token))
     }
 
     pub fn lookup_session_csrf(&self, session_id: &str) -> Result<Option<String>, String> {
@@ -328,23 +257,6 @@ impl AuthManager {
         Ok(())
     }
 
-    /// Constant-time check for `Authorization: Bearer <access_code>`.
-    pub fn verify_bearer_access_code(&self, headers: &HeaderMap) -> bool {
-        let Some(raw) = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok()) else {
-            return false;
-        };
-        let Some(token) = raw
-            .trim()
-            .strip_prefix("Bearer ")
-            .or_else(|| raw.trim().strip_prefix("bearer "))
-        else {
-            return false;
-        };
-        let candidate = token.trim();
-        !candidate.is_empty()
-            && constant_time_eq(self.access_code.as_bytes(), candidate.as_bytes())
-    }
-
     /// Constant-time check for per-process random `X-Noexp-Reporter-Token`.
     pub fn verify_reporter_token(&self, headers: &HeaderMap) -> bool {
         let Some(candidate) = headers
@@ -358,40 +270,22 @@ impl AuthManager {
         constant_time_eq(self.reporter_token.as_bytes(), candidate.as_bytes())
     }
 
-    /// Auth guard for `GET /api/monitor/summary`: accepts session cookie + CSRF OR
-    /// constant-time `Authorization: Bearer <access_code>`.
-    pub fn verify_monitor_read(
-        &self,
-        headers: &HeaderMap,
-    ) -> Result<(), (StatusCode, Json<Value>)> {
-        if self.verify_bearer_access_code(headers) {
-            return Ok(());
-        }
-        self.verify_session_and_csrf(headers)
-    }
-
     /// Auth guard for `POST /api/telemetry/ingest` and `POST /api/feedback/ingest`:
     /// - Browser requests (carry `Origin`): MUST pass full `verify_session_and_csrf`;
-    /// - Non-browser local/CLI clients (no `Origin`): MUST present constant-time
-    ///   `Authorization: Bearer <access_code>`, per-process random `X-Noexp-Reporter-Token`,
-    ///   or full session cookie + CSRF. Legacy static `X-Noexp-Reporter: rust-v1` is rejected!
+    /// - Non-browser local/CLI clients (no `Origin`): MUST present the per-process random
+    ///   `X-Noexp-Reporter-Token` or full session cookie + CSRF. Legacy static `X-Noexp-Reporter: rust-v1` is rejected!
     pub fn verify_ingest_request(
         &self,
         headers: &HeaderMap,
     ) -> Result<(), (StatusCode, Json<Value>)> {
         let has_origin = headers.get(ORIGIN).is_some();
         if !has_origin
-            && (self.verify_bearer_access_code(headers) || self.verify_reporter_token(headers))
+            && self.verify_reporter_token(headers)
         {
             return Ok(());
         }
         self.verify_session_and_csrf(headers)
     }
-}
-
-#[derive(Debug, Deserialize)]
-pub struct ExchangeRequest {
-    pub token: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -400,86 +294,34 @@ pub struct SessionResponse {
     pub csrf_token: String,
 }
 
-pub async fn exchange_handler(
-    State(state): State<ServerState>,
-    payload_res: Result<Json<ExchangeRequest>, JsonRejection>,
-) -> Response {
-    let Json(payload) = match payload_res {
-        Ok(v) => v,
-        Err(rej) => {
-            return crate::routes::json_error_response(
-                rej.status(),
-                "invalid_input",
-                "user_fixable",
-                format!("Invalid auth exchange payload: {}", rej.body_text()),
-            );
-        }
-    };
-    let exchanged = match state.auth.exchange_bootstrap(&payload.token) {
-        Ok(Ok(pair)) => pair,
-        Ok(Err(ExchangeOutcome::RateLimited)) => {
-            return (
-                StatusCode::TOO_MANY_REQUESTS,
-                Json(json!({
-                    "code": "rate_limited",
-                    "message": "Too many failed unlock attempts; please wait before retrying"
-                })),
-            )
-                .into_response();
-        }
-        Ok(Err(ExchangeOutcome::Invalid)) => {
-            return (
-                StatusCode::UNAUTHORIZED,
-                Json(json!({
-                    "code": "unauthorized",
-                    "message": "Invalid or already consumed bootstrap token"
-                })),
-            )
-                .into_response();
-        }
-        Err(msg) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "code": "internal", "message": msg })),
-            )
-                .into_response();
-        }
-    };
-
-    let (session_id, csrf_token) = exchanged;
-    state.auth.session_response(Some(&session_id), Json(SessionResponse { csrf_token }))
-}
-
+/// `GET /api/auth/session`: returns the CSRF token of a valid session cookie, or issues a
+/// new session when there is none (ADR-011: no access code or unlock step).
 pub async fn session_handler(
     State(state): State<ServerState>,
     headers: HeaderMap,
 ) -> Response {
-    let Some(session_id) = extract_cookie(&headers, &state.auth.cookie_name) else {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(json!({
-                "code": "unauthorized",
-                "message": "Missing session cookie"
-            })),
-        )
-            .into_response();
-    };
-
-    match state.auth.lookup_session_csrf(&session_id) {
-        Ok(Some(csrf_token)) => {
-            let mut resp = (StatusCode::OK, Json(SessionResponse { csrf_token })).into_response();
-            resp.headers_mut()
-                .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
-            resp
+    if let Some(session_id) = extract_cookie(&headers, &state.auth.cookie_name) {
+        match state.auth.lookup_session_csrf(&session_id) {
+            Ok(Some(csrf_token)) => {
+                let mut resp = (StatusCode::OK, Json(SessionResponse { csrf_token })).into_response();
+                resp.headers_mut()
+                    .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+                return resp;
+            }
+            Ok(None) => {}
+            Err(msg) => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "code": "internal", "message": msg })),
+                )
+                    .into_response()
+            }
         }
-        Ok(None) => (
-            StatusCode::UNAUTHORIZED,
-            Json(json!({
-                "code": "unauthorized",
-                "message": "Invalid or expired session cookie"
-            })),
-        )
-            .into_response(),
+    }
+    match state.auth.issue_session() {
+        Ok((session_id, csrf_token)) => {
+            state.auth.session_response(Some(&session_id), Json(SessionResponse { csrf_token }))
+        }
         Err(msg) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({ "code": "internal", "message": msg })),
@@ -529,17 +371,6 @@ pub fn extract_cookie(headers: &HeaderMap, name: &str) -> Option<String> {
 
 fn generate_secret_token() -> String {
     format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
-}
-
-fn generate_access_code() -> String {
-    let raw = Uuid::new_v4().simple().to_string();
-    format!(
-        "noexp-{}-{}-{}-{}",
-        &raw[0..6],
-        &raw[6..12],
-        &raw[12..18],
-        &raw[18..24]
-    )
 }
 
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {

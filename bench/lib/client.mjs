@@ -1,5 +1,5 @@
 // Minimal re-implementation of the frontend's HTTP transport (src/core/transport/httpShell.ts):
-// POST /api/auth/exchange -> HttpOnly cookie + csrfToken, POST /api/command with X-Noexp-Csrf,
+// GET /api/auth/session -> HttpOnly cookie + csrfToken (issued without a code, ADR-011), POST /api/command with X-Noexp-Csrf,
 // GET /api/events as a fetch-style SSE stream. Uses node:http so every header can be forged.
 import http from "node:http";
 import { performance } from "node:perf_hooks";
@@ -70,13 +70,12 @@ export class ShellClient {
     this.keepAlive = new http.Agent({ keepAlive: true, maxSockets: 8 });
   }
 
-  /** Exchanges the one-time bootstrap token (or the access code) for a session. */
-  async exchange(token) {
+  /** Opens a session: the server issues one without any code (ADR-011). */
+  async openSession() {
     const res = await rawRequest(this.port, {
-      method: "POST",
-      path: "/api/auth/exchange",
+      method: "GET",
+      path: "/api/auth/session",
       headers: { origin: this.origin },
-      body: { token },
     });
     if (res.status === 200) {
       const setCookie = (res.headers["set-cookie"] ?? []).join("; ");
@@ -385,9 +384,9 @@ export function percentile(values, p) {
 /** Starts a session against a freshly started server and points it at the fake gateway. */
 export async function connect(server, gatewayBaseUrl) {
   const client = new ShellClient(server.port, server.testGatewayAddress);
-  const ex = await client.exchange(server.bootstrapToken);
-  if (ex.status !== 200 || !client.cookie || !client.csrf) {
-    throw new Error(`bootstrap exchange failed: HTTP ${ex.status} ${ex.text.slice(0, 200)}`);
+  const opened = await client.openSession();
+  if (opened.status !== 200 || !client.cookie || !client.csrf) {
+    throw new Error(`session request failed: HTTP ${opened.status} ${opened.text.slice(0, 200)}`);
   }
   await client.openEvents();
   if (gatewayBaseUrl) await pointAtGateway(client, gatewayBaseUrl);

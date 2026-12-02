@@ -1,6 +1,6 @@
 // Scorecard rows and the Markdown renderer. A row is PASS only when the value was observed
 // and met the threshold; anything not observed is SKIP with a reason, never PASS.
-// Threshold source: docs/benchmark.md (IDs A1..E). Rows whose id starts with "X" are extra
+// Threshold source: docs/benchmark.md@48c2b40 (IDs A1..E). Rows whose id starts with "X" are extra
 // observations that were not pre-registered there.
 
 export class Scorecard {
@@ -72,7 +72,7 @@ export function renderMarkdown(card, meta) {
     lines.push(`Binary under test: \`${meta.binary.path}\` built ${meta.binary.builtAt}, sha256 ${String(meta.binary.sha256).slice(0, 16)}…${newer.length ? ` — **${newer.length} source file(s) in the working tree are newer than this binary** (${newer.slice(0, 6).join(", ")}${newer.length > 6 ? ", …" : ""}); the results describe the binary, not those edits.` : ""}`);
   }
   lines.push("");
-  lines.push("Re-run with `node bench/run.mjs` (options: `node bench/run.mjs --help`). Thresholds come from `docs/benchmark.md`; rows marked *extra* are not pre-registered there.");
+  lines.push("Re-run with `node bench/run.mjs` (options: `node bench/run.mjs --help`). Thresholds come from `docs/benchmark.md@48c2b40`; rows marked *extra* are not pre-registered there.");
   lines.push("");
   lines.push(`**Verdict${only ? ` (partial run, groups ${only.join(", ")})` : ""}: ${s.verdict}.**`);
   lines.push("");

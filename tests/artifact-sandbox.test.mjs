@@ -90,7 +90,7 @@ test("[A-01] [T-06] [R-12] browser-mode backend files src/lib/tauri.ts and src/l
   );
 });
 
-test("[A-01][A-08] HTTP shell exchanges its bootstrap token and reads the NOEXP catalog over an authenticated session", async (t) => {
+test("[A-01][A-08] HTTP shell issues a session without a code and reads the NOEXP catalog over it", async (t) => {
   const [httpShell, transport, models] = await Promise.all([
     buildAndImport("src/core/transport/httpShell.ts", "httpShell.mjs"),
     buildAndImport("src/core/transport/index.ts", "transport.mjs"),
@@ -125,12 +125,9 @@ test("[A-01][A-08] HTTP shell exchanges its bootstrap token and reads the NOEXP 
       return response;
     }
 
-    let replacedUrl;
     const client = httpShell.createHttpShellClient({
       baseUrl,
       fetchImpl: fetchWithCookies,
-      getLocationHref: () => `${baseUrl}/#token=${server.bootstrapToken}`,
-      replaceLocationUrl: (url) => { replacedUrl = url; },
       useGlobalBus: false,
     });
     const created = await client.sendCommand({
@@ -138,9 +135,10 @@ test("[A-01][A-08] HTTP shell exchanges its bootstrap token and reads the NOEXP 
     });
     assert.equal(created.title, "传输验收");
     assert.equal(created.activeModel, models.NOEXP_MODEL_ID);
-    assert.equal(replacedUrl, `${baseUrl}/`);
-    assert.deepEqual(requests.filter(({ pathname }) => pathname === "/api/auth/exchange"),
-      [{ pathname: "/api/auth/exchange", status: 200 }]);
+    const sessions = requests.filter(({ pathname }) => pathname === "/api/auth/session");
+    assert.ok(sessions.length >= 1 && sessions.every(({ status }) => status === 200),
+      `sessions are issued automatically without a code: ${JSON.stringify(sessions)}`);
+    assert.ok(!requests.some(({ pathname }) => pathname === "/api/auth/exchange"), "no token exchange");
     const denied = await fetchWithCookies(`${baseUrl}/api/command`, {
       method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ cmd: "list_conversations", args: {} }),
@@ -164,13 +162,16 @@ test("[A-01][A-08] HTTP shell exchanges its bootstrap token and reads the NOEXP 
     assert.equal(payload.entry.id, entry.id);
     assert.equal(payload.entry.content, "中文 SSE 往返");
 
+    const sessionsBefore = requests.filter(({ pathname }) => pathname === "/api/auth/session").length;
+    const cookieBefore = cookie;
     const restored = httpShell.createHttpShellClient({
-      baseUrl, fetchImpl: fetchWithCookies, getLocationHref: () => `${baseUrl}/`, useGlobalBus: false,
+      baseUrl, fetchImpl: fetchWithCookies, useGlobalBus: false,
     });
     const conversations = await restored.sendCommand({ cmd: "list_conversations", args: {} });
     assert.ok(conversations.some(({ id }) => id === created.id));
-    assert.deepEqual(requests.filter(({ pathname }) => pathname === "/api/auth/session"),
+    assert.deepEqual(requests.filter(({ pathname }) => pathname === "/api/auth/session").slice(sessionsBefore),
       [{ pathname: "/api/auth/session", status: 200 }]);
+    assert.equal(cookie, cookieBefore, "a reopened client reuses the existing session cookie");
 
     await t.test("[A-08] an unverified catalog is empty and unsupported model selection cannot change the saved conversation", async () => {
       const config = await restored.sendCommand({ cmd: "get_config" });

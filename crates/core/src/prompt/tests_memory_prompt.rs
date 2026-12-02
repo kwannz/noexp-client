@@ -71,6 +71,11 @@ fn l1_protocol_v2_template_exact_byte_snapshot() {
     assert!(!enabled.contains("{{RUNTIME_INFO}}"));
     assert!(!enabled.contains("[PLAN MODE"));
 
+    // PROMPT-FULL-01: the rendered protocol must demand complete code and artifacts.
+    assert!(!enabled.contains("Be brief."), "L1 must not ask the model to shorten its output");
+    assert!(enabled.contains("Never abbreviate code"), "L1 must forbid abbreviated code");
+    assert!(enabled.contains("single self-contained HTML file"), "L1 must require runnable single-file pages and games");
+
     let disabled = build_layer1_protocol(false, PermissionMode::Yolo, "");
     assert!(disabled.contains("Deep thinking is disabled"));
     assert!(disabled.contains("The current mode is yolo."));

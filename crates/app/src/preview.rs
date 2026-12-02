@@ -1,6 +1,6 @@
 /// Strict sandbox Content-Security-Policy shared identically by `desktop` (`noexp-preview`)
 /// and `server` (`/__preview_sandbox`) preview sandbox hosts (Rule 5).
-pub const PREVIEW_SANDBOX_CSP: &str = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob: https:; font-src data: https:; connect-src 'none'";
+pub const PREVIEW_SANDBOX_CSP: &str = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' https:; style-src 'unsafe-inline' https:; img-src data: blob: https:; font-src data: https:; connect-src 'none'";
 
 /// Minimal isolated sandbox host document shared identically by `desktop` and `server` shells.
 pub const PREVIEW_SANDBOX_HTML: &str = r#"<!doctype html>

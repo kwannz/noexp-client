@@ -181,7 +181,76 @@ pub(crate) async fn stream_http(
     state.finish(false)
 }
 
+/// OUT-CONT-01: continuations allowed after a reply reaches the gateway output limit.
+const MAX_CONTINUATIONS: usize = 3;
+const CONTINUE_PROMPT: &str =
+    "Continue exactly where your previous reply stopped. Do not repeat or summarize earlier text.";
+const CONTINUE_NOTICE: &str =
+    "The reply reached the gateway output limit; continuing it automatically.";
+
 pub(crate) async fn stream(
+    client: &HttpModelClient,
+    req: &ModelStreamRequest<'_>,
+    origin: &str,
+    cancel: &mut watch::Receiver<bool>,
+    emit: OnDelta<'_>,
+) -> Result<StreamAttemptOutput, StreamAttemptError> {
+    let mut merged = attempt(client, req, origin, cancel, emit).await?;
+    let mut continuations = 0;
+    while merged.output_limited && !merged.cancelled && merged.tool_calls.is_empty() {
+        if continuations == MAX_CONTINUATIONS {
+            tracing::warn!(code = "NET-017", continuations, "Reply still incomplete after automatic continuations");
+            return Err(StreamAttemptError {
+                error: kernel::AppError::coded(
+                    "NET-017",
+                    kernel::ErrorClass::Transient,
+                    format!("The reply is still incomplete after {MAX_CONTINUATIONS} automatic continuations"),
+                ),
+                retryable: false,
+                upstream_response_class: Some(kernel::ErrorClass::Transient),
+                partial_content: merged.content,
+                partial_reasoning: merged.reasoning,
+            });
+        }
+        continuations += 1;
+        tracing::warn!(code = "NET-017", continuations, CONTINUE_NOTICE);
+        if let Some(observer) = req.on_notice {
+            observer("NET-017", CONTINUE_NOTICE);
+        }
+        let mut input = req.input.to_vec();
+        input.extend(merged.responses_output.iter().cloned());
+        input.push(serde_json::json!({"role":"user","content":[{"type":"input_text","text":CONTINUE_PROMPT}]}));
+        let next_req = ModelStreamRequest {
+            directory_wait: Duration::ZERO,
+            config: req.config,
+            model: req.model,
+            instructions: req.instructions,
+            input: input.into(),
+            tools: req.tools,
+            reasoning_effort: req.reasoning_effort,
+            on_accepted: None,
+            on_notice: req.on_notice,
+        };
+        let next = match attempt(client, &next_req, origin, cancel, emit).await {
+            Ok(next) => next,
+            Err(mut error) => {
+                error.partial_content.insert_str(0, &merged.content);
+                error.partial_reasoning.insert_str(0, &merged.reasoning);
+                return Err(error);
+            }
+        };
+        merged.content.push_str(&next.content);
+        merged.reasoning.push_str(&next.reasoning);
+        merged.reported_usage.accumulate(next.reported_usage);
+        merged.responses_output.extend(next.responses_output);
+        merged.tool_calls = next.tool_calls;
+        merged.cancelled = next.cancelled;
+        merged.output_limited = next.output_limited;
+    }
+    Ok(merged)
+}
+
+async fn attempt(
     client: &HttpModelClient,
     req: &ModelStreamRequest<'_>,
     origin: &str,

@@ -1,0 +1,13 @@
+{
+  "id": "AUTH-OPEN-01",
+  "decision": "ADR-011 (user chose full removal including --lan after being told LAN devices could operate the machine)",
+  "date": "2026-12-02",
+  "entry": "crates/server HTTP shell 127.0.0.1:3210, isolated --db .claude/acct-live-profile/acct-live.db, NOEXP_SECRET_BACKEND=file",
+  "steps": [
+    {"action": "start server", "observed": "banner prints only 'noexp HTTP shell listening at http://127.0.0.1:3210' (no token, no access code)", "result": "PASS"},
+    {"action": "open http://127.0.0.1:3210/ in a tab that still held the previous instance's cookie", "observed": "no unlock screen; app loaded; 32 /api requests all 200 (stale cookie replaced by an issued session)", "result": "PASS"},
+    {"action": "send a message to the real NOEXP gateway (saved key, HTTP transport)", "observed": "reply OPEN_SESSION_OK, usage 2260+7", "result": "PASS"}
+  ],
+  "automated": "tests/web-open-session.test.mjs (red before: unlock-screen; green after), tests/http-session-browser.test.mjs, crates/server tests http_shell/server_lan_and_auth/web_monitor_routes",
+  "not_tested": ["a second physical device on the LAN with --lan", "desktop native shell (does not use the HTTP session)"]
+}

@@ -1,4 +1,4 @@
-// Card 6 Items 4 & 5 standalone benchmark scenarios (docs/benchmark.md:193, M18 R6 & R7).
+// Card 6 Items 4 & 5 standalone benchmark scenarios (docs/benchmark.md@48c2b40 M18 R6 & R7).
 //
 // - R6 (scored): Queue 2 messages during an active run -> dispatched strictly in FIFO order,
 //   each producing exactly 1 terminal event; failed & cancelled runs pause queue (never
@@ -44,8 +44,8 @@ export async function runR6(ctx) {
     gateway.state.captureText = true;
     server = await startServer({ binary: ctx.binary, dataDir, distDir: ctx.distDir, gatewayPort: gateway.port });
     client = new ShellClient(server.port, server.testGatewayAddress);
-    const ex = await client.exchange(server.bootstrapToken);
-    if (ex.status !== 200) throw new Error(`auth exchange failed: HTTP ${ex.status}`);
+    const ex = await client.openSession();
+    if (ex.status !== 200) throw new Error(`session request failed: HTTP ${ex.status}`);
     await client.openEvents();
     await pointAtGateway(client, gateway.baseUrl);
     const cfg = await client.command("get_config");
@@ -340,8 +340,8 @@ export async function runR7(ctx) {
     gateway.on("R7_NO_USAGE", { chunks: ["r7-reply"], usage: false });
     server = await startServer({ binary: ctx.binary, dataDir, distDir: ctx.distDir, gatewayPort: gateway.port });
     client = new ShellClient(server.port, server.testGatewayAddress);
-    const ex = await client.exchange(server.bootstrapToken);
-    if (ex.status !== 200) throw new Error(`auth exchange failed: HTTP ${ex.status}`);
+    const ex = await client.openSession();
+    if (ex.status !== 200) throw new Error(`session request failed: HTTP ${ex.status}`);
     await client.openEvents();
     await pointAtGateway(client, gateway.baseUrl);
 

@@ -1,4 +1,4 @@
-// Card 4 Items 5 & 8 standalone benchmark scenarios (docs/benchmark.md:187,189).
+// Card 4 Items 5 & 8 standalone benchmark scenarios (docs/benchmark.md@48c2b40).
 //
 // - R14c (must): M8 Role Templates v2 JSON + Strict Verifier JSON (non-JSON "PASS looks good"
 //   MUST fail verification & record raw output in run_trace; read-only roles verifier/researcher
@@ -35,8 +35,8 @@ export async function runR14c(ctx) {
     gateway.state.captureText = true;
     server = await startServer({ binary: ctx.binary, dataDir, distDir: ctx.distDir, gatewayPort: gateway.port });
     client = new ShellClient(server.port, server.testGatewayAddress);
-    const ex = await client.exchange(server.bootstrapToken);
-    if (ex.status !== 200) throw new Error(`auth exchange failed: HTTP ${ex.status}`);
+    const ex = await client.openSession();
+    if (ex.status !== 200) throw new Error(`session request failed: HTTP ${ex.status}`);
     await client.openEvents();
     await pointAtGateway(client, gateway.baseUrl);
 
@@ -304,8 +304,8 @@ export async function runR11(ctx) {
     gateway.state.captureText = true;
     server = await startServer({ binary: ctx.binary, dataDir, distDir: ctx.distDir, gatewayPort: gateway.port });
     client = new ShellClient(server.port, server.testGatewayAddress);
-    const ex = await client.exchange(server.bootstrapToken);
-    if (ex.status !== 200) throw new Error(`auth exchange failed: HTTP ${ex.status}`);
+    const ex = await client.openSession();
+    if (ex.status !== 200) throw new Error(`session request failed: HTTP ${ex.status}`);
     await client.openEvents();
     await pointAtGateway(client, gateway.baseUrl);
 

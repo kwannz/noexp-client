@@ -157,7 +157,7 @@ export async function runDelegation(ctx) {
       if (card.has(id)) continue;
       const reason = `group H aborted: ${String(err?.message ?? err).slice(0, 160)}`;
       if (kind === "must") card.check(id, `Delegation check ${id}`, kind, "all children terminate", false, reason);
-      else card.skip(id, `Delegation check ${id}`, kind, "see docs/benchmark.md", reason);
+      else card.skip(id, `Delegation check ${id}`, kind, "see docs/benchmark.md@48c2b40", reason);
     }
   } finally {
     if (g) await g.stop();

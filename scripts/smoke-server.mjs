@@ -12,15 +12,15 @@ let server;
 let client;
 try {
   server = await startServer({ binary, dataDir, distDir: path.resolve("dist") });
-  const locked = await rawRequest(server.port, { path: "/api/auth/session" });
-  assert.equal(locked.status, 401, "an unauthenticated session must stay locked");
+  const unsent = await rawRequest(server.port, { method: "POST", path: "/api/command", body: { cmd: "get_config" } });
+  assert.equal(unsent.status, 401, "a command without a session cookie is rejected");
   client = new ShellClient(server.port);
-  assert.equal((await client.exchange(server.accessCode)).status, 200);
+  assert.equal((await client.openSession()).status, 200, "opening the shell issues a session without a code");
   const config = await client.command("get_config");
   assert.equal(config.apiKey, "", "the isolated installer profile must have no saved key");
   const conversations = await client.command("list_conversations", { query: null });
   assert.deepEqual(conversations, [], "the isolated installer profile must have no user conversations");
-  console.log(`PASS ${process.platform}: real server startup, session lock/unlock, SQLite and command dispatch`);
+  console.log(`PASS ${process.platform}: real server startup, automatic session, SQLite and command dispatch`);
 } finally {
   client?.close();
   if (server) await server.stop();

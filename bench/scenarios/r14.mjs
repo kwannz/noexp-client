@@ -1,4 +1,4 @@
-// R14 standalone benchmark scenarios (Card 3.5 Items 2 & 3 / docs/benchmark.md:183-184).
+// R14 standalone benchmark scenarios (Card 3.5 Items 2 & 3 / docs/benchmark.md@48c2b40).
 //
 // - R14a (must): Plan mode excludes write/edit tools; `submit_plan` transitions to
 //   `awaiting_approval` and stops on Turn 1; `approve_workflow_plan` fails & blocks execution
@@ -57,8 +57,8 @@ export async function runR14a(ctx) {
     gateway.state.captureText = true;
     server = await startServer({ binary: ctx.binary, dataDir, distDir: ctx.distDir, gatewayPort: gateway.port });
     client = new ShellClient(server.port, server.testGatewayAddress);
-    const ex = await client.exchange(server.bootstrapToken);
-    if (ex.status !== 200) throw new Error(`auth exchange failed: HTTP ${ex.status}`);
+    const ex = await client.openSession();
+    if (ex.status !== 200) throw new Error(`session request failed: HTTP ${ex.status}`);
     await client.openEvents();
     await pointAtGateway(client, gateway.baseUrl);
 
@@ -400,8 +400,8 @@ export async function runR14b(ctx) {
     gateway.state.captureText = true;
     server = await startServer({ binary: ctx.binary, dataDir, distDir: ctx.distDir, gatewayPort: gateway.port });
     client = new ShellClient(server.port, server.testGatewayAddress);
-    const ex = await client.exchange(server.bootstrapToken);
-    if (ex.status !== 200) throw new Error(`auth exchange failed: HTTP ${ex.status}`);
+    const ex = await client.openSession();
+    if (ex.status !== 200) throw new Error(`session request failed: HTTP ${ex.status}`);
     await client.openEvents();
     await pointAtGateway(client, gateway.baseUrl);
 

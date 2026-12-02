@@ -142,7 +142,7 @@ test("[SIDE-01] two chat panes keep their drafts and runs, queue an explicit ret
       await page.call("Input.insertText", { text: content });
       assert.equal(await textIn(scope), content);
     };
-    const navigate = () => page.call("Page.navigate", { url: server.baseUrl + "/#token=" + encodeURIComponent(server.accessCode) });
+    const navigate = () => page.call("Page.navigate", { url: server.baseUrl });
     const ready = () => until(() => page.evaluate('[...document.querySelectorAll("main button")].some((b) => b.textContent.trim() === "Open a side chat" && !b.disabled)'), "The selected parent should load");
     let initialTreeRequest, failedTreeStatus;
     const stopIntercepting = page.on("Fetch.requestPaused", ({ requestId, request, responseStatusCode }) => {
@@ -549,28 +549,18 @@ test("[SIDE-01] two chat panes keep their drafts and runs, queue an explicit ret
           await until(async () => await visiblePreview() === "Main four", "The latest version should appear after the explicit click");
           assert.equal(await page.evaluate('[...document.querySelectorAll("[role=status]")].some((el) => el.checkVisibility() && el.textContent.includes("A newer version is available"))'), false);
         });
-        await t.test("unlocking an empty workspace clears a preview owned by the previous session", async () => {
+        await t.test("a lost session cookie is renewed silently and the open side chat keeps working", async () => {
           await click(wide, "Open a side chat");
           await click(side, "Open Preview");
-          await until(async () => await visiblePreview() === "Side one", "A side preview must be visible before the session is locked");
+          await until(async () => await visiblePreview() === "Side one", "A side preview must be visible before the cookie is lost");
           await page.call("Network.clearBrowserCookies");
+          await click(side, "Close side chat");
           await click(wide, "Open a side chat");
-          await until(() => page.evaluate('document.querySelector("#web-unlock-code-input")?.checkVisibility()'), "Clearing this isolated profile's credentials should require a fresh session");
-          for (const conversation of await list()) {
-            await client.command("delete_conversation", { conversationId: conversation.id });
-          }
-          assert.equal((await list()).length, 0, "The empty bootstrap should create a new chat after unlock");
-          await page.evaluate('document.querySelector("#web-unlock-code-input").focus()');
-          await page.call("Input.insertText", { text: server.accessCode });
-          await click('[data-testid="web-unlock-screen"]', "Unlock session");
-          const replacement = await until(async () => (await list())[0], "The unlocked server should create a replacement root");
-          assert.notEqual(replacement.id, owner.id);
-          await until(() => page.evaluate(`document.querySelector("main")?.textContent.includes(${JSON.stringify(replacement.title)})`), "The replacement chat must be selected before checking its preview");
-          await until(() => page.evaluate('[...document.querySelectorAll("div")].some((el) => !el.childElementCount && el.checkVisibility({visibilityProperty:true}) && el.textContent === "Interactive Preview")'),
-            "The replacement owner should display the real empty preview");
-          assert.deepEqual(await versions(), []);
-          assert.equal(await previewBody(page), null, "There must be no previous sandbox document after deletion");
-          assert.equal(await visiblePreview(), undefined, "Deleted session content must leave the preview along with its owner");
+          await click(side, "Open Preview");
+          await until(async () => await visiblePreview() === "Side one", "The side chat must reload its preview through a renewed session");
+          assert.equal(await page.evaluate("!!document.querySelector('[data-testid=web-unlock-screen]')"), false, "ADR-011: no unlock screen");
+          const cookies = (await page.call("Network.getCookies", { urls: [server.baseUrl] })).cookies;
+          assert.ok(cookies.some(({ name, httpOnly }) => name.startsWith("noexp_session") && httpOnly), "a new HttpOnly session cookie was issued");
         });
       } finally {
         resume();

@@ -70,25 +70,8 @@ export const enExt = {
   "toast.reportIssue": "Report Issue",
 
   // Web Unlock Screen (auth.*)
-  "auth.unlockTitle": "Unlock Web Workspace",
-  "auth.unlockSubtitle":
-    "Your local noexp server requires a session access code before running commands.",
-  "auth.terminalHintTitle": "Where to find the access code",
-  "auth.terminalHintBody":
-    "Check the terminal where you started `noexp server`. Copy the one-time link token or the session access code printed at startup.",
-  "auth.codeLabel": "Access code",
-  "auth.codePlaceholder": "Paste access code from terminal…",
-  "auth.tokenPlaceholder": "Paste access token...",
-  "auth.showCode": "Show code",
-  "auth.hideCode": "Hide code",
-  "auth.unlockButton": "Unlock session",
-  "auth.unlocking": "Verifying access code…",
-  "auth.retryButton": "Try again",
-  "auth.emptyCodeError": "Please enter the access code shown in your terminal.",
-  "auth.invalidToken": "Invalid or expired access token.",
+  "auth.sessionRenewHint": "Refresh the page to start a new session automatically.",
   "auth.sessionExpiredNote": "Session expired or missing cookie ({code}).",
-  "auth.localOnlyNote":
-    "Access codes are verified locally over 127.0.0.1 and exchanged for an HttpOnly session cookie.",
 
   // Feedback Drawer (feedback.*)
   "feedback.drawerTitle": "Feedback & Issue Reports",
@@ -786,6 +769,5 @@ export const enExt = {
   "ask.declinedToast": "Action declined",
   "ask.why.collaborateCommand": "Collaborate mode requires confirmation before running: {cmd}",
   "ask.why.sandboxUnavailable": "OS sandbox is unavailable ({reason}); explicit confirmation is required for every command.",
-  "auth.invalidCodeError": "Invalid or expired access code. Check the terminal output and try again.",
   "models.syncedToast": "Synced {count} models",
 } as const;

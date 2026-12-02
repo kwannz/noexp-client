@@ -86,6 +86,7 @@ impl RunEngine {
                     tool_calls: Vec::new(),
                     reported_usage: GatewayReportedUsage::default(),
                     cancelled: true,
+                    output_limited: false,
                     responses_output: Vec::new(),
 
                 });
@@ -277,6 +278,7 @@ impl RunEngine {
                                         tool_calls: Vec::new(),
                                         reported_usage: GatewayReportedUsage::default(),
                                         cancelled: true,
+                                        output_limited: false,
                                         responses_output: Vec::new(),
 
                                     });

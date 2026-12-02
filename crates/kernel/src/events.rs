@@ -186,7 +186,7 @@ pub struct StreamAttemptError {
 #[derive(Debug, Clone)]
 pub struct StreamAttemptOutput {
     pub content: String, pub reasoning: String, pub tool_calls: Vec<ToolCallRequest>,
-    pub reported_usage: GatewayReportedUsage, pub cancelled: bool,
+    pub reported_usage: GatewayReportedUsage, pub cancelled: bool, pub output_limited: bool,
     pub responses_output: Vec<Value>,
 }
 pub struct ModelStreamRequest<'a> {

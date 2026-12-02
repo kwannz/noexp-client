@@ -4,7 +4,7 @@
 
 See [`docs/glossary.md`](docs/glossary.md) for the canonical terminology and error-code prefix reference, and [`docs/CHANGELOG.md`](docs/CHANGELOG.md) for the consolidated **`v0.1.0`** changelog.
 
-**Active integration scope:** the target gateway is now exclusively NOEXP Responses (HTTP SSE or WebSocket), with `gpt-6.1-terra` as the sole model. Scheduled tasks use the same Terra default while retaining imported skill metadata. The fixed gateway contract and folder development are being verified. Current requirements are in [`docs/repair-plan.md`](docs/repair-plan.md#current-scope), behavior in [`docs/execution-manual.md`](docs/execution-manual.md#current-contract), and the sole current evidence table in [`docs/integration-progress.md`](docs/integration-progress.md#current-status). Historical capabilities are explicitly marked in the changelog; they are not current product promises.
+**Active integration scope:** the target gateway is now exclusively NOEXP Responses (HTTP SSE or WebSocket), with `gpt-6.1-terra` as the sole model. Scheduled tasks use the same Terra default while retaining imported skill metadata. The fixed gateway contract and folder development are being verified. Current requirements are in [`docs/repair-plan.md`](docs/repair-plan.md#current-scope), behavior in [`docs/repair-plan.md`](docs/repair-plan.md#current-contract), and the sole current evidence table in [`docs/integration-progress.md`](docs/integration-progress.md#current-status). Historical capabilities are explicitly marked in the changelog; they are not current product promises.
 
 The integration UI has one workspace tab bar; the global header only opens or closes it. An unbound Diff view asks for a folder instead of reporting zero changes. Files now supports directory browsing, editing, revision-checked saves, file operations and Git initialization through the shared command registry. Workspace and browser state follows its owning conversation. The ego integration reads framed CLI results from either output stream while retaining notices and destination restrictions. Verification evidence for these paths is maintained in the current status table.
 
@@ -16,13 +16,13 @@ Desktop update settings share the existing settings drawer and Save Changes acti
 
 ## Integration verification status
 
-The user approved the concrete UI design after the implementation hold. Integration now follows that recorded design while retaining existing code, project data and the single chat/backend contracts. Approval does not replace live acceptance. See [ADR-010](docs/architecture-governance.md#adr-010).
+The user approved the concrete UI design after the implementation hold. Integration now follows that recorded design while retaining existing code, project data and the single chat/backend contracts. Approval does not replace live acceptance. See [ADR-010](docs/integration-progress.md#adr-010).
 
 The sidebar presents conversation history and compact utility actions without the former skill preset cards. The approved workspace uses one right tool area above its related side chat; narrow screens switch between the main task, tools and side chat. File selections can be quoted into either open chat without changing the other draft. Preview selection stays with its conversation and owner when new versions arrive. Unsent draft persistence across full reload is still being implemented.
 
 Related side chats reuse the chat renderer, message database, model entry point and workspace binding. The parent and reference cutoff are persisted, and inherited messages are supplied as reference rather than instructions to execute. Stored system rows also pass through the shared untrusted-history boundary without changing saved messages. This feature is still undergoing independent UI and live acceptance; its remaining checks are tracked under SIDE-01 in the current status table.
 
-The current isolated integration preserves the card 2–6 behavior and main's M7/UI/protocol changes. The current status table is the authority for static checks, full tests, strict benchmarks, architecture budgets and real acceptance. Historical results apply only to their recorded snapshots. Real workspace/scheduler/Git tests have been migrated to the fixed Responses contract; the kernel size gate and other full-suite failures remain open. Computer Use and related side chats have explicit implementation and acceptance entries there. See [`docs/integration-progress.md`](docs/integration-progress.md) for evidence and [`docs/architecture-governance.md`](docs/architecture-governance.md) for ownership and migration decisions.
+The current isolated integration preserves the card 2–6 behavior and main's M7/UI/protocol changes. The current status table is the authority for static checks, full tests, strict benchmarks, architecture budgets and real acceptance. Historical results apply only to their recorded snapshots. Real workspace/scheduler/Git tests have been migrated to the fixed Responses contract; the kernel size gate and other full-suite failures remain open. Computer Use and related side chats have explicit implementation and acceptance entries there. See [`docs/integration-progress.md`](docs/integration-progress.md) for evidence and [`docs/integration-progress.md`](docs/integration-progress.md#adr-009) for ownership and migration decisions.
 
 ## Prerequisites
 
@@ -76,7 +76,7 @@ Optional flags:
 - `--db <PATH>` — custom SQLite database path
 - `--dist <DIR>` — built frontend directory (defaults to `./dist`)
 
-On startup, `server` prints the local URL, any LAN URLs (in `--lan` mode), the session `access_code`, and a one-time bootstrap URL containing a single-use token (exchanged for an `HttpOnly` session cookie with CSRF protection).
+On startup, `server` prints the local URL and any LAN URLs (in `--lan` mode). There is no access code: opening the URL issues an `HttpOnly` session cookie with CSRF protection automatically, and Host/Origin checks still block other websites. With `--lan`, any device on the same network can operate this machine through the shell (ADR-011).
 
 ---
 
@@ -209,7 +209,7 @@ The desktop integration exists, and HTTP rejection has executable coverage. Per-
 
 ### Diagnostics, Feedback & Activity Monitor
 
-- **Web Unlock & SSE Resync**: When using the local HTTP shell without an active cookie (`401`), the Web Unlock screen accepts the terminal access code printed at startup; SSE lag (`system:lagged`) or reconnects automatically resync workspace state.
+- **Web session & SSE Resync**: The local HTTP shell issues a session automatically and renews it if it expires; SSE lag (`system:lagged`) or reconnects automatically resync workspace state.
 - **Diagnostics & Self-Check (`diagnose`)**: Open **Diagnostics** to inspect the multi-level run & delegated sub-run trace tree, copy structured `file:line` diagnostics, or run the one-click **Self-Check (`diagnose`)** across database, keychain, gateway, Memory Palaces, `ego lite`, `ssh`, and enabled plugins.
 - **One-Click Feedback & Issue Inbox**: Submit structured local bug reports prefilled with `errorCode`, `sourceFile:sourceLine`, `modulePath`, and `runId`, inspect redacted diagnostics (zero message bodies or secrets), and triage reports (`open` → `triaged` → `resolved`).
 - **Activity & Error Monitor**: Inspect run reliability KPIs, source-accurate `file:line` error hotspots, usage trend buckets, live **Code & Reuse** LOC/import heat metrics, and locally recorded version changelog entries.

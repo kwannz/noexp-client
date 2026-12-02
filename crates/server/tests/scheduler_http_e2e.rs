@@ -54,7 +54,7 @@ async fn phase2b_skill_import_cron_scheduler_specialist_delegate_verifier_e2e() 
 
     let srv = start_server_with_context(ctx, dist_dir, 0, None).await.expect("start HTTP shell");
     let port = srv.port();
-    let (origin, cookie, csrf) = shell::unlock(port, srv.bootstrap_token()).await;
+    let (origin, cookie, csrf) = shell::open_session(port).await;
     let auth_headers = [
         ("Origin", origin.as_str()),
         ("Cookie", cookie.as_str()),
