@@ -540,3 +540,27 @@ fn grep_admits_normal_text_and_excludes_binary_and_shared_files() {
     let names:Vec<_>=found.matches.iter().map(|result|result.path.as_str()).collect();
     assert_eq!(names,["visible.txt"]);
 }
+
+#[test]
+fn windows_separators_in_patterns_and_relative_paths_resolve_like_forward_slashes() {
+    let dir = tempfile::tempdir().expect("ws dir");
+    let root = dir.path();
+    fs::create_dir_all(root.join("src/ui")).expect("src/ui");
+    fs::write(root.join("src/ui/app.rs"), "pub fn app() {}\n").expect("app.rs");
+    fs::write(root.join("src/lib.rs"), "pub fn lib() {}\n").expect("lib.rs");
+    let store = SqliteStore::open_in_memory().expect("sqlite");
+    let conv = store.create_conversation(None, None, None).expect("conv");
+    let cfg = store.get_config().expect("cfg");
+    let gate = AskGate::new();
+    let (_tx, rx) = watch::channel(false);
+    let sink: Arc<dyn EventSink> = Arc::new(|_: RunEvent| {});
+    let ctx = make_ctx(root, &conv.id, PermissionMode::Plan, &cfg, &store, &gate, sink, rx);
+    let glob = |pattern: &str| execute_workspace_glob(&ctx, WorkspaceGlobArgs { pattern: pattern.into(), base_dir: None, max_results: None, include_hidden: false });
+
+    assert_eq!(glob(r" .\src\ui\*.rs ").expect("backslash glob").files, vec!["src/ui/app.rs".to_string()]);
+    assert_eq!(glob(r"src\*.rs").expect("backslash glob").files, glob("src/*.rs").expect("slash glob").files);
+    assert_eq!(glob(r"C:\Windows\*").expect_err("drive path").code(), "GRD-030");
+    assert_eq!(glob(r"\etc\*").expect_err("rooted path").code(), "GRD-030");
+    assert_eq!(core::guard::grounding::normalize_rel_string(r" .\.\src\ui\app.rs "), "src/ui/app.rs");
+    assert_eq!(core::guard::grounding::normalize_rel_string(r"\\src\lib.rs"), "src/lib.rs");
+}

@@ -346,3 +346,25 @@ async fn workspace_git_inspect_worktree_diff_and_non_destructive_checkpoints() {
         Err(AppError::NotFound(_))
     ));
 }
+
+#[tokio::test]
+async fn commit_selection_and_single_file_revert_accept_windows_separators() {
+    use drivers::workspace_git::{create_checkpoint, git_commit, revert_file_to_checkpoint};
+    let repo = init_temp_git_repo();
+    let dir = repo.path();
+    let cwd = dir.to_string_lossy().into_owned();
+    fs::create_dir_all(dir.join("src")).expect("src");
+    fs::write(dir.join("src/a.txt"), "a1\n").expect("a.txt");
+    fs::write(dir.join("src/b.txt"), "b1\n").expect("b.txt");
+
+    git_commit(&cwd, "only a", &[r" src\a.txt ".to_string()]).await.expect("commit backslash path");
+    assert_eq!(run_git_sync(dir, &["show", "--name-only", "--format=", "HEAD"]).trim(), "src/a.txt");
+    assert!(run_git_sync(dir, &["status", "--porcelain"]).contains("?? src/b.txt"));
+    assert!(git_commit(&cwd, "escape", &[r"..\outside.txt".to_string()]).await.is_err());
+
+    let cp = create_checkpoint("conv_win", &cwd, "before edit").await.expect("checkpoint");
+    fs::write(dir.join("src/a.txt"), "a2-broken\n").expect("break a.txt");
+    revert_file_to_checkpoint(&cwd, &cp.snapshot_ref, r"src\a.txt").await.expect("revert backslash path");
+    assert_eq!(fs::read_to_string(dir.join("src/a.txt")).expect("read a.txt"), "a1\n");
+    assert!(revert_file_to_checkpoint(&cwd, &cp.snapshot_ref, r"..\src\a.txt").await.is_err());
+}

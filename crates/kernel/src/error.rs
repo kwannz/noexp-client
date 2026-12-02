@@ -5,8 +5,8 @@ use ts_rs::TS;
 
 pub type AppResult<T> = Result<T, AppError>;
 
-/// Normalize Rust `file!()` / `Location::file()` paths to forward slashes across Win/Unix.
-pub fn normalize_source_file(file: &str) -> String { file.replace('\\', "/") }
+/// Rewrites Windows `\` separators to `/` so a path reads and compares the same on Win/Unix.
+pub fn normalize_path_separators(path: &str) -> String { path.replace('\\', "/") }
 
 /// Classification of every backend error (repair-plan Section 7.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -52,11 +52,11 @@ impl AppError {
         let loc = Location::caller();
         Self::Coded {
             code: code.into(), class,
-            meta: Box::new(CodedErrorMeta { detail: detail.into(), causes: Vec::new(), run_id: None, source_file: Some(normalize_source_file(loc.file())), source_line: Some(loc.line()), module_path: None }),
+            meta: Box::new(CodedErrorMeta { detail: detail.into(), causes: Vec::new(), run_id: None, source_file: Some(normalize_path_separators(loc.file())), source_line: Some(loc.line()), module_path: None }),
         }
     }
     pub fn bug(code: impl Into<String>, detail: impl Into<String>, file: &'static str, line: u32) -> Self {
-        let norm = normalize_source_file(file);
+        let norm = normalize_path_separators(file);
         Self::Bug {
             code: code.into(),
             meta: Box::new(CodedErrorMeta { detail: detail.into(), causes: vec![format!("at {norm}:{line}")], run_id: None, source_file: Some(norm), source_line: Some(line), module_path: None }),

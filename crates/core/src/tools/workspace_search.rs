@@ -421,7 +421,7 @@ fn is_reserved_internal_dir(name: &str) -> bool {
 }
 
 fn reject_unsafe_pattern_path(raw: &str) -> AppResult<()> {
-    let norm = raw.trim().replace('\\', "/");
+    let norm = kernel::normalize_path_separators(raw.trim());
     if norm.starts_with('/') {
         return Err(AppError::coded(
             "GRD-030",
@@ -901,7 +901,7 @@ fn glob_branch_to_regex(glob: &str) -> String {
 }
 
 pub(crate) fn compile_glob_regex(raw_glob: &str) -> AppResult<Regex> {
-    let clean = raw_glob.trim().replace('\\', "/");
+    let clean = kernel::normalize_path_separators(raw_glob.trim());
     let stripped = clean.trim_start_matches("./");
     let branches = expand_glob_braces(stripped);
     let body = if branches.len() == 1 {

@@ -14,24 +14,6 @@ use crate::types::{
     WorkflowState,
 };
 
-pub const EVENT_RUN_PHASE: &str = "run:phase";
-pub const EVENT_RUN_REASONING: &str = "run:reasoning";
-pub const EVENT_RUN_DELTA: &str = "run:delta";
-pub const EVENT_RUN_ATTEMPT_RESET: &str = "run:attempt_reset";
-pub const EVENT_RUN_DONE: &str = "run:done";
-pub const EVENT_RUN_ERROR: &str = "run:error";
-pub const EVENT_ASK_REQUIRED: &str = "ask:required";
-pub const EVENT_ASK_RESOLVED: &str = "ask:resolved";
-pub const EVENT_BROWSER_SPACE_UPDATED: &str = "browser:space_updated";
-pub const EVENT_SSH_STATUS_UPDATED: &str = "ssh:status_updated";
-pub const EVENT_MEMORY_REMEMBERED: &str = "memory:remembered";
-pub const EVENT_BACKGROUND_TASK_UPDATED: &str = "background:task_updated";
-pub const EVENT_TERMINAL_STREAM_CHUNK: &str = "terminal:stream_chunk";
-pub const EVENT_QUEUE_UPDATED: &str = "queue:updated";
-pub const EVENT_RUN_USAGE: &str = "run:usage";
-pub const EVENT_CONVERSATION_WORKSPACE_CREATED: &str = "conversation:workspace_created";
-pub const EVENT_CONVERSATION_TITLE_UPDATED: &str = "conversation:title_updated";
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct RunPhasePayload {
     pub run_id: String, pub conversation_id: String, pub message_id: String,
@@ -88,52 +70,39 @@ pub struct ConversationWorkspaceCreatedPayload {
     pub workspace_root: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)] #[serde(tag = "event", content = "payload")]
-pub enum RunEvent {
-    #[serde(rename = "run:phase")] Phase(RunPhasePayload),
-    #[serde(rename = "run:reasoning")] Reasoning(RunDeltaPayload),
-    #[serde(rename = "run:delta")] Delta(RunDeltaPayload),
-    #[serde(rename = "run:attempt_reset")] AttemptReset(RunAttemptResetPayload),
-    #[serde(rename = "run:done")] Done(RunDonePayload),
-    #[serde(rename = "run:error")] Error(RunErrorPayload),
-    #[serde(rename = "ask:required")] AskRequired(AskRequest),
-    #[serde(rename = "ask:resolved")] AskResolved(AskResolvedPayload),
-    #[serde(rename = "browser:space_updated")] BrowserSpaceUpdated(BrowserSpaceState),
-    #[serde(rename = "ssh:status_updated")] SshStatusUpdated(SshHostSummary),
-    #[serde(rename = "memory:remembered")] MemoryRemembered(MemoryRememberedPayload),
-    #[serde(rename = "background:task_updated")] BackgroundTaskUpdated(BackgroundTaskInfo),
-    #[serde(rename = "terminal:stream_chunk")] TerminalStreamChunk(TerminalStreamChunkPayload),
-    #[serde(rename = "queue:updated")] QueueUpdated(MessageQueueSnapshot),
-    #[serde(rename = "run:usage")] UsageUpdate(RunUsagePayload),
-    #[serde(rename = "conversation:title_updated")] ConversationTitleUpdated(ConversationTitleUpdatedPayload),
-    #[serde(rename = "conversation:workspace_created")] ConversationWorkspaceCreated(ConversationWorkspaceCreatedPayload),
+/// Declares `RunEvent` so each wire tag is written once: serde's `event` tag (HTTP/SSE shell)
+/// and `event_name()` (what Tauri emits) expand from the same literal (GOV-028).
+macro_rules! run_events {
+    ($($tag:tt => $variant:ident($payload:ty),)*) => {
+        #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)] #[serde(tag = "event", content = "payload")]
+        pub enum RunEvent { $(#[serde(rename = $tag)] $variant($payload),)* }
+        impl RunEvent {
+            pub fn event_name(&self) -> &'static str { match self { $(Self::$variant(_) => $tag,)* } }
+            pub fn payload_json(&self) -> AppResult<Value> { Ok(match self { $(Self::$variant(p) => serde_json::to_value(p)?,)* }) }
+        }
+    };
+}
+run_events! {
+    "run:phase" => Phase(RunPhasePayload),
+    "run:reasoning" => Reasoning(RunDeltaPayload),
+    "run:delta" => Delta(RunDeltaPayload),
+    "run:attempt_reset" => AttemptReset(RunAttemptResetPayload),
+    "run:done" => Done(RunDonePayload),
+    "run:error" => Error(RunErrorPayload),
+    "ask:required" => AskRequired(AskRequest),
+    "ask:resolved" => AskResolved(AskResolvedPayload),
+    "browser:space_updated" => BrowserSpaceUpdated(BrowserSpaceState),
+    "ssh:status_updated" => SshStatusUpdated(SshHostSummary),
+    "memory:remembered" => MemoryRemembered(MemoryRememberedPayload),
+    "background:task_updated" => BackgroundTaskUpdated(BackgroundTaskInfo),
+    "terminal:stream_chunk" => TerminalStreamChunk(TerminalStreamChunkPayload),
+    "queue:updated" => QueueUpdated(MessageQueueSnapshot),
+    "run:usage" => UsageUpdate(RunUsagePayload),
+    "conversation:title_updated" => ConversationTitleUpdated(ConversationTitleUpdatedPayload),
+    "conversation:workspace_created" => ConversationWorkspaceCreated(ConversationWorkspaceCreatedPayload),
 }
 
 impl RunEvent {
-    pub fn event_name(&self) -> &'static str {
-        match self {
-            Self::Phase(_) => EVENT_RUN_PHASE, Self::Reasoning(_) => EVENT_RUN_REASONING,
-            Self::Delta(_) => EVENT_RUN_DELTA, Self::AttemptReset(_) => EVENT_RUN_ATTEMPT_RESET,
-            Self::Done(_) => EVENT_RUN_DONE, Self::Error(_) => EVENT_RUN_ERROR,
-            Self::AskRequired(_) => EVENT_ASK_REQUIRED, Self::AskResolved(_) => EVENT_ASK_RESOLVED,
-            Self::BrowserSpaceUpdated(_) => EVENT_BROWSER_SPACE_UPDATED, Self::SshStatusUpdated(_) => EVENT_SSH_STATUS_UPDATED,
-            Self::MemoryRemembered(_) => EVENT_MEMORY_REMEMBERED,
-            Self::BackgroundTaskUpdated(_) => EVENT_BACKGROUND_TASK_UPDATED,
-            Self::TerminalStreamChunk(_) => EVENT_TERMINAL_STREAM_CHUNK, Self::QueueUpdated(_) => EVENT_QUEUE_UPDATED, Self::UsageUpdate(_) => EVENT_RUN_USAGE, Self::ConversationTitleUpdated(_) => EVENT_CONVERSATION_TITLE_UPDATED,
-            Self::ConversationWorkspaceCreated(_) => EVENT_CONVERSATION_WORKSPACE_CREATED,
-        }
-    }
-    pub fn payload_json(&self) -> AppResult<Value> {
-        Ok(match self {
-            Self::Phase(p) => serde_json::to_value(p)?, Self::Reasoning(p) | Self::Delta(p) => serde_json::to_value(p)?,
-            Self::AttemptReset(p) => serde_json::to_value(p)?, Self::Done(p) => serde_json::to_value(p)?,
-            Self::Error(p) => serde_json::to_value(p)?, Self::AskRequired(p) => serde_json::to_value(p)?,
-            Self::AskResolved(p) => serde_json::to_value(p)?, Self::BrowserSpaceUpdated(p) => serde_json::to_value(p)?,
-            Self::SshStatusUpdated(p) => serde_json::to_value(p)?, Self::MemoryRemembered(p) => serde_json::to_value(p)?,
-            Self::BackgroundTaskUpdated(p) => serde_json::to_value(p)?, Self::TerminalStreamChunk(p) => serde_json::to_value(p)?, Self::QueueUpdated(p) => serde_json::to_value(p)?, Self::UsageUpdate(p) => serde_json::to_value(p)?, Self::ConversationTitleUpdated(p) => serde_json::to_value(p)?,
-            Self::ConversationWorkspaceCreated(p) => serde_json::to_value(p)?,
-        })
-    }
     pub fn run_id(&self) -> Option<&str> {
         match self {
             Self::Phase(p) => Some(p.run_id.as_str()), Self::Reasoning(p) | Self::Delta(p) => Some(p.run_id.as_str()),

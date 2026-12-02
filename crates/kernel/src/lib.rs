@@ -11,16 +11,12 @@ pub mod workspace_files;
 
 pub use computer::*;
 pub use env_flag::{env_flag, test_mode};
-pub use error::{normalize_source_file, AppError, AppErrorPayload, AppResult, ErrorClass};
+pub use error::{normalize_path_separators, AppError, AppErrorPayload, AppResult, ErrorClass};
 pub use events::{
     AskResolvedPayload, Command, ConversationTitleUpdatedPayload, ConversationWorkspaceCreatedPayload, EventSink, GatewayReportedUsage,
     MemoryRememberedPayload, ModelStreamRequest, RunAttemptResetPayload, RunDeltaPayload, RunDonePayload,
     RunErrorPayload, RunEvent, RunPhasePayload, RunUsagePayload, SshRawOutput, StreamAttemptError,
-    StreamAttemptOutput, TerminalStreamChunkPayload, ToolCallRequest, EVENT_ASK_REQUIRED, EVENT_ASK_RESOLVED,
-    EVENT_BACKGROUND_TASK_UPDATED, EVENT_BROWSER_SPACE_UPDATED, EVENT_CONVERSATION_TITLE_UPDATED, EVENT_CONVERSATION_WORKSPACE_CREATED,
-    EVENT_MEMORY_REMEMBERED, EVENT_QUEUE_UPDATED, EVENT_RUN_ATTEMPT_RESET, EVENT_RUN_DELTA, EVENT_RUN_DONE,
-    EVENT_RUN_ERROR, EVENT_RUN_PHASE, EVENT_RUN_REASONING, EVENT_RUN_USAGE, EVENT_SSH_STATUS_UPDATED,
-    EVENT_TERMINAL_STREAM_CHUNK,
+    StreamAttemptOutput, TerminalStreamChunkPayload, ToolCallRequest,
 };
 pub use ports::{
     BrowserDriver, HealthProbe, LogSink, MemoryStore, ModelClient, PluginHost,

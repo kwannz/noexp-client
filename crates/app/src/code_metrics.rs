@@ -163,7 +163,7 @@ fn collect_files_recursive(dir: &Path, exts: &[&str], out: &mut Vec<PathBuf>) ->
 
 fn rel_slash(root: &Path, path: &Path) -> String {
     let rel = path.strip_prefix(root).unwrap_or(path);
-    rel.to_string_lossy().replace('\\', "/")
+    kernel::normalize_path_separators(&rel.to_string_lossy())
 }
 
 /// Splits Rust source lines into `(prod_lines, test_lines)` using `#[cfg(test)]` tail detection.

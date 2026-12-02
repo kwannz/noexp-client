@@ -4,7 +4,7 @@ use chrono::Utc;
 use serde_json::{json, Value};
 
 use kernel::{
-    normalize_source_file, AppError, AppResult, CodeMetricsSnapshot, FeedbackReport, FeedbackStatus,
+    normalize_path_separators, AppError, AppResult, CodeMetricsSnapshot, FeedbackReport, FeedbackStatus,
     MonitorDashboardSnapshot, RunTraceEvent, VersionMilestone,
 };
 
@@ -44,7 +44,7 @@ impl AppContext {
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .map(normalize_source_file);
+            .map(normalize_path_separators);
         let clean_code = error_code
             .as_deref()
             .map(str::trim)

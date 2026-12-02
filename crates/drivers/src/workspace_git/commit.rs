@@ -37,7 +37,7 @@ fn validate_remote_name(raw: &str) -> AppResult<String> {
 fn normalize_checked_files(files: &[String]) -> AppResult<BTreeSet<String>> {
     let mut set = BTreeSet::new();
     for raw in files {
-        let clean = raw.trim().replace('\\', "/");
+        let clean = kernel::normalize_path_separators(raw.trim());
         if !is_safe_repo_relative_path(&clean) {
             return Err(AppError::InvalidInput(format!(
                 "Invalid or unsafe file path in commit selection: '{raw}'"

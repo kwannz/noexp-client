@@ -272,7 +272,7 @@ impl RunGroundingLedger {
 
 /// Normalizes a relative path string (`\` -> `/`, trims leading `./` and redundant slashes).
 pub fn normalize_rel_string(raw: &str) -> String {
-    let mut s = raw.trim().replace('\\', "/");
+    let mut s = kernel::normalize_path_separators(raw.trim());
     while let Some(rest) = s.strip_prefix("./") {
         s = rest.to_string();
     }

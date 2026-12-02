@@ -87,3 +87,10 @@ fn app_error_captures_track_caller_location_and_normalizes_separators() {
     assert_eq!(win_err.source_line(), Some(99));
     assert_eq!(win_err.module_path(), Some("net::sse"));
 }
+
+#[test]
+fn path_separator_normalizer_rewrites_only_windows_separators() {
+    assert_eq!(kernel::normalize_path_separators(r"src\ui\app.tsx"), "src/ui/app.tsx");
+    assert_eq!(kernel::normalize_path_separators(r"C:\Users\a\b.rs"), "C:/Users/a/b.rs");
+    assert_eq!(kernel::normalize_path_separators(r" .\mixed/dir\f.rs "), " ./mixed/dir/f.rs ");
+}

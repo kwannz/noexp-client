@@ -516,7 +516,7 @@ pub async fn revert_file_to_checkpoint(
 ) -> AppResult<String> {
     let dir = require_existing_dir(cwd, "Single-file revert cwd")?;
     let clean_ref = validate_snapshot_ref(snapshot_ref)?;
-    let clean_path = file_path.trim().replace('\\', "/");
+    let clean_path = kernel::normalize_path_separators(file_path.trim());
     if !is_safe_repo_relative_path(&clean_path) {
         return Err(AppError::InvalidInput(format!(
             "Invalid or unsafe file path for revert: '{file_path}'"

@@ -82,7 +82,7 @@ fn sanitize_source_file(raw: Option<&str>) -> Option<String> {
     if trimmed.is_empty() || trimmed.len() > 200 || trimmed.contains("://") || trimmed.contains("..") {
         return None;
     }
-    Some(kernel::normalize_source_file(trimmed))
+    Some(kernel::normalize_path_separators(trimmed))
 }
 
 fn sanitize_error_code(raw: Option<&str>) -> Option<String> {
