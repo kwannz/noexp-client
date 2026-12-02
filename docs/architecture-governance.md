@@ -127,7 +127,7 @@ SIDE-01 的旧分叉入口复制祖先链和整份滚动摘要后跳转主聊天
 
 `pnpm check` 枚举 12 项静态检查，包括单文件体量、生产替身、crate 依赖与权限、core 分层、手写 IPC 类型、前端 feature 引用、吞错与占位、界面术语、术语表对齐、公开项调用者、测试读源码和发送热路径中的 sleep。各项通过仅覆盖脚本能够匹配的范围。真实行为由测试、基准和真机操作分别验证。[检查实现](../scripts/check.mjs) · [验收口径](benchmark.md#current-acceptance)
 
-`scripts/metrics.mjs` 统计 kernel 行数并输出报告。2026-12-02 本轮完整严格基准记录了 **1,688 / 1,500 行**，超出预算 188 行。该总量没有列入上述 12 项阻断检查。生成绑定中的 `bigint`、源码总量及单文件上限分别核对。旧批次保存的 1,541 行和更早预算估算继续作为历史读数保留。[该次指标报告](../bench/results/latest-terra-integration.md) · [指标实现](../scripts/metrics.mjs) · [各项当前结果](integration-progress.md#current-status)
+`scripts/metrics.mjs` 统计 kernel 行数并输出报告。2026-12-02 一次完整严格基准当时记录 1,688 / 1,500 行；同日后续实测为 **1,733 行**，超出预算 233 行，以[交付状态](integration-progress.md#current-status)的最新读数为准。该总量没有列入上述 12 项阻断检查。生成绑定中的 `bigint`、源码总量及单文件上限分别核对。旧批次保存的 1,541 行和更早预算估算继续作为历史读数保留。[该次指标报告](../bench/results/latest-terra-integration.md) · [指标实现](../scripts/metrics.mjs) · [各项当前结果](integration-progress.md#current-status)
 
 ## kernel 预算的治理决定
 

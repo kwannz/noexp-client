@@ -7,7 +7,7 @@
 
 本页规定如何测量。[总目标](repair-plan.md#current-scope)规定交付范围，[执行手册](execution-manual.md#current-contract)维护产品行为，[执行卡](execution-prompts.md#current-cards)列出依赖与改前检查。每次运行的结果和未测原因统一放在[当前进度](integration-progress.md#current-status)。
 
-**界面设计批准与验收分开记录。** 未获明确设计批准前不实施新界面接线、视觉候选合并或新版界面发布；批准后仍需以实际实现完成下列验收，设计图不计为产品通过。[ADR-010](architecture-governance.md#adr-010)
+**界面设计批准与验收分开记录。** 设计已获批准，见 [ADR-010](architecture-governance.md#adr-010)；设计图不计为产品通过，仍须以实际实现完成下列验收。
 
 | 证据层次 | 可以登记的事实 | 需要保留 |
 |---|---|---|
@@ -37,6 +37,19 @@
 | 配置与空态 | 在新隔离配置看未配置状态，在已有合法验收配置看保存来源及重启结果 | 缺凭据有可操作提示，实际使用的秘密后端与界面一致。证据中无密钥 |
 
 真实套接字协议入口见 [Responses 测试](../crates/net/src/responses/tests.rs)、[传输边界](../crates/net/src/responses/tests/transport.rs) 和[辅助调用基准](../bench/scenarios/r14.mjs)。旧 X1 的 Anthropic 流与旧 X2 的无密钥本机模型目录属于历史协议结果。当前 GW-01 通过要求本矩阵对应的证据。复用编号也须按新语义重新运行。
+
+<a id="acct-evidence"></a>
+
+### ACCT-01 账户、Key 与额度
+
+| 场景 | 输入与观察 | 达标条件 |
+|---|---|---|
+| 登录与刷新 | 桌面与 Web/局域网分别经浏览器授权、TOTP、取消、拒绝；重启后刷新 | 只有一个钥匙串条目；token 不出现在浏览器 JS、日志、数据库；取消不留会话 |
+| 幂等建 Key | 同一设备连续登录、退出再登录、并发两次 bootstrap | 网关上该设备只有一把 Key；不同设备各一把 |
+| 内测额度 | 有资格新账户、已领取账户、无资格账户 | 只发一次，流水来源 `client-beta`；客户端显示网关实报余额 |
+| 余额与充值 | 发消息后刷新、打开 `/purchase` 完成或放弃 Stripe 付款 | 余额来自 `/client/account`；放弃付款余额不变；余额不足有充值入口 |
+
+自动化只连显式回环测试配置里的本地对端，它通过真实 HTTP 说 sub2api 协议；不写系统钥匙串。真实网关验收用网关的测试账户，凭据只经应用保存。
 
 <a id="ws-evidence"></a>
 
