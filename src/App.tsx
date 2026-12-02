@@ -180,7 +180,7 @@ export function App() {
   const activeModel = models.find((model) => model.id === activeModelId) ?? null;
 
   const showPreviewError = useCallback((err: unknown) => showToast(err, "error"), [showToast]);
-  const { owner: previewOwnerId, versions: conversationArtifacts, artifact, autoOwner, choose: choosePreview,
+  const { owner: previewOwnerId, versions: conversationArtifacts, artifact, autoOwner, studios, choose: choosePreview,
     forget: forgetPreview, reconcile: reconcilePreviews } = usePreviewSelection(activeConvId, showPreviewError);
   const autoPreviewOwnerRef = useRef(autoOwner);
   autoPreviewOwnerRef.current = autoOwner;
@@ -745,6 +745,7 @@ export function App() {
               lastExecResult={lastExecResult}
               artifact={artifact}
               artifacts={conversationArtifacts}
+              videoConversations={studios}
               onSelectArtifact={(next) => {
                 setLocalPreview(null);
                 choosePreview(next);

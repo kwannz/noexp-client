@@ -101,6 +101,8 @@ interface SplitWorkspaceProps {
   // Artifact Live Studio props
   artifact: ArtifactPreview | null;
   artifacts?: ArtifactPreview[];
+  /** Conversations whose video studio is kept mounted (CREAO-08). */
+  videoConversations?: string[];
   onSelectArtifact?: (artifact: ArtifactPreview) => void;
   onAskFixError?: (errorSummary: string) => void;
   onSlideDraft?: (instructions: string) => void;
@@ -158,6 +160,7 @@ export function SplitWorkspace({
   lastExecResult,
   artifact,
   artifacts = [],
+  videoConversations = [],
   onSelectArtifact,
   onAskFixError,
   onSlideDraft,
@@ -398,6 +401,7 @@ export function SplitWorkspace({
           resolvedTheme={resolvedTheme}
           artifact={artifact}
           artifacts={artifacts}
+          videoConversations={videoConversations}
           onSelectArtifact={onSelectArtifact}
           onAskFixError={onAskFixError}
           onSlideDraft={onSlideDraft}

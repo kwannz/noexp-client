@@ -52,6 +52,11 @@ interface LiveStudioPaneProps {
   resolvedTheme: ResolvedTheme;
   artifact: ArtifactPreview | null;
   artifacts: ArtifactPreview[];
+  /**
+   * CREAO-08: conversations whose video studio stays mounted, owned by the Preview selection and pruned
+   * when a conversation is deleted.
+   */
+  videoConversations?: string[];
   onSelectArtifact?: (artifact: ArtifactPreview) => void;
   onAskFixError?: (errorSummary: string) => void;
   /** Puts a slide deck's instructions in the deck's conversation draft (CREAO-05). */
@@ -70,6 +75,7 @@ export function LiveStudioPane({
   resolvedTheme,
   artifact,
   artifacts,
+  videoConversations = [],
   onSelectArtifact,
   onAskFixError,
   onSlideDraft,
@@ -82,16 +88,12 @@ export function LiveStudioPane({
   const isDeck = artifact?.language === "slides";
   // CREAO-09: a narration is rendered by the host's speech engine in its own tool.
   const isNarration = artifact?.language === "narration";
-  // CREAO-08: each conversation has its own video studio. A studio stays mounted once its conversation
-  // opens it, so moving to another Preview item or conversation and back keeps that conversation's sequence.
+  // CREAO-08: each conversation has its own video studio. A studio stays mounted while its conversation is
+  // in `videoConversations`, so moving to another Preview item or conversation and back keeps its sequence.
   const isVideo = artifact?.language === "video";
   const videoConversation = isVideo ? artifact.conversationId ?? null : null;
-  const [videoConversations, setVideoConversations] = useState<string[]>(videoConversation ? [videoConversation] : []);
-  useEffect(() => {
-    if (videoConversation) {
-      setVideoConversations((opened) => opened.includes(videoConversation) ? opened : [...opened, videoConversation]);
-    }
-  }, [videoConversation]);
+  // A local tool is not a version of the replies' artifacts; while it is shown the picker offers the latest one.
+  const toolShown = !!artifact?.localTool;
   const isLocalTool = isDeck || isNarration || isVideo;
   const [previewMode, setPreviewMode] = useState<"preview" | "code">("preview");
   const [viewportPreset, setViewportPreset] = useState<ViewportPreset>("full");
@@ -119,6 +121,7 @@ export function LiveStudioPane({
   const selectedIndex = artifact ? artifacts.findIndex((item) => item.id === artifact.id) : -1;
   const newerArtifact = selectedIndex >= 0 && selectedIndex < artifacts.length - 1
     ? artifacts[artifacts.length - 1] : null;
+  const latestArtifact = toolShown ? artifacts[artifacts.length - 1] ?? null : null;
 
   const errorCount = consoleLogs.filter((l) => l.level === "error").length;
 
@@ -314,7 +317,16 @@ export function LiveStudioPane({
           <Badge variant="warm" className="uppercase font-mono text-[10px] shrink-0">
             {artifact?.language ?? t("common.none")}
           </Badge>
-          {artifacts.length > 1 && onSelectArtifact ? (
+          {toolShown ? (
+            <>
+              <span className="text-[12px] font-medium text-ink-primary truncate">{artifact?.title}</span>
+              {latestArtifact && onSelectArtifact && (
+                <Button type="button" variant="ghost" size="xs" onClick={() => onSelectArtifact(latestArtifact)}>
+                  {t("studio.viewVersion", { version: artifacts.length })}
+                </Button>
+              )}
+            </>
+          ) : artifacts.length > 1 && onSelectArtifact ? (
             <select
               aria-label={t("studio.selectVersionAria")}
               value={artifact?.id ?? ""}

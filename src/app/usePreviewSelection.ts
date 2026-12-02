@@ -15,6 +15,9 @@ interface PreviewPin {
 /** Newest explicit choice first, with one choice per actual conversation owner. */
 export function usePreviewSelection(root: string | null, onError: (error: unknown) => void) {
   const [pins, setPins] = useState<PreviewPin[]>([]);
+  // CREAO-08: conversations whose local video studio was opened. Each keeps its studio mounted until the
+  // conversation is gone, so its images survive moving between Preview items and conversations.
+  const [studios, setStudios] = useState<string[]>([]);
   const active = pins.find(pin => pin.root === root);
   const owner = active?.owner ?? root;
   const path = useChatStore(state => owner ? state.trees[owner]?.activePath : undefined);
@@ -29,17 +32,23 @@ export function usePreviewSelection(root: string | null, onError: (error: unknow
     // reply, so the pin keeps them.
     if (artifact.offloadRefId || artifact.wholeReply || artifact.localTool) pin.offloaded = artifact;
     setPins(previous => [pin, ...previous.filter(item => item.owner !== owner)]);
-
+    if (artifact.localTool) setStudios(previous => previous.includes(owner) ? previous : [...previous, owner]);
   }, [root]);
 
+  // A deleted conversation's pins and studio go with it, so its studio's images and export are released.
   const forget = useCallback((id: string) => {
     setPins(previous => previous.filter(pin => pin.root !== id && pin.owner !== id));
+    setStudios(previous => previous.includes(id) ? previous.filter(owner => owner !== id) : previous);
   }, []);
 
   const reconcile = useCallback((conversations: Conversation[]) => {
     const ids = new Set(conversations.map(chat => chat.id));
     setPins(previous => {
       const live = previous.filter(pin => ids.has(pin.root) && ids.has(pin.owner));
+      return live.length === previous.length ? previous : live;
+    });
+    setStudios(previous => {
+      const live = previous.filter(owner => ids.has(owner));
       return live.length === previous.length ? previous : live;
     });
   }, []);
@@ -69,12 +78,14 @@ export function usePreviewSelection(root: string | null, onError: (error: unknow
         if (offloaded?.wholeReply && offloaded.messageId === message.id) artifacts.push(offloaded);
       }
     }
-    if (path && offloaded && !offloaded.wholeReply && (!offloaded.messageId || path.some(node => node.id === offloaded.messageId))) {
+    // A local tool (the video studio) is not a version of the replies' artifacts, so it is not listed.
+    if (path && offloaded && !offloaded.wholeReply && !offloaded.localTool && (!offloaded.messageId || path.some(node => node.id === offloaded.messageId))) {
       artifacts.push(offloaded);
     }
     return artifacts;
   }, [path, active?.offloaded]);
-  const selected = versions.find(item => item.id === active?.artifactId);
+  const tool = path && active?.offloaded?.localTool ? active.offloaded : undefined;
+  const selected = tool ?? versions.find(item => item.id === active?.artifactId);
   useEffect(() => {
     if (!active?.artifactId || !path || selected) return;
     // The branch no longer contains this message. Follow the same owner's active branch.
@@ -82,5 +93,5 @@ export function usePreviewSelection(root: string | null, onError: (error: unknow
   }, [active, path, selected]);
 
   return { owner, versions, artifact: selected ?? versions[versions.length - 1] ?? null,
-    autoOwner: selected || (active?.artifactId && !path) ? null : owner, choose, forget, reconcile };
+    autoOwner: selected || (active?.artifactId && !path) ? null : owner, studios, choose, forget, reconcile };
 }

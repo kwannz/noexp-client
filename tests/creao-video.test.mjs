@@ -61,26 +61,47 @@ test("[CREAO-08] the timeline keeps each image for its duration in the edited or
     "without a conversation the command is listed as unavailable");
 });
 
+// The pane is driven by the real Preview selection over the real chat store: conv-1 has two replies with
+// HTML artifacts, conv-2 has none. `choose`, `forget` and `reconcile` are the hook's own.
 const HARNESS = `
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { I18nProvider } from "@/core/i18n";
 import { LiveStudioPane } from "@/features/preview/LiveStudioPane";
 import { videoStudioArtifact } from "@/features/preview/localVideo";
-import type { ArtifactPreview } from "@/core/artifacts";
+import { usePreviewSelection } from "@/app/usePreviewSelection";
+import { useChatStore } from "@/features/chat/store";
 
-const video = videoStudioArtifact("conv-1", "Local video studio");
-const otherVideo = videoStudioArtifact("conv-2", "Local video studio");
-const deck: ArtifactPreview = { id: "msg-1-deck", messageId: "msg-1", conversationId: "conv-1", title: "Deck",
-  language: "slides", code: "# Deck page", wholeReply: true };
+const reply = (conversationId: string, id: string, content: string) => ({ id, role: "assistant", content, conversationId });
+const page = (title: string) => "\\u0060\\u0060\\u0060html\\n<title>" + title + "</title><p>" + title + "</p>\\n\\u0060\\u0060\\u0060";
+function setReplies(id: string, replies: ReturnType<typeof reply>[]) {
+  const conversation = { id, title: id, parentConversationId: null };
+  useChatStore.getState().updateTree({ conversation, nodes: Object.fromEntries(replies.map((m) => [m.id, m])),
+    activePath: replies } as never, id);
+}
+setReplies("conv-1", [reply("conv-1", "msg-1", page("First page")), reply("conv-1", "msg-2", page("Second page"))]);
+setReplies("conv-2", []);
+const studioCount = () => document.querySelectorAll("#pane input[type=file]").length;
 function Harness() {
-  const [artifact, setArtifact] = useState<ArtifactPreview>(video);
-  (window as unknown as { show: (which: string) => void }).show = (which) =>
-    setArtifact(which === "video" ? video : which === "other-video" ? otherVideo : deck);
+  const [root, setRoot] = useState("conv-1");
+  const preview = usePreviewSelection(root, (error) => { throw error; });
+  useEffect(() => {
+    Object.assign(window, {
+      root: setRoot,
+      studio: () => preview.choose(videoStudioArtifact(root, "Local video studio")),
+      version: (index: number) => preview.choose(preview.versions[index]),
+      addReply: (id: string, title: string) => setReplies("conv-1", [...useChatStore.getState().trees["conv-1"].activePath as never[], reply("conv-1", id, page(title))]),
+      rootNow: root,
+      forget: preview.forget,
+      reconcile: (ids: string[]) => preview.reconcile(ids.map((id) => ({ id })) as never),
+      studioCount,
+    });
+  });
   return (
     <div id="pane" style={{ position: "relative", width: 900, height: 900 }}>
       <LiveStudioPane open visible widthPx={900} isDragging={false} isMaximized={false} resolvedTheme="light"
-        artifact={artifact} artifacts={artifact.conversationId === "conv-2" ? [otherVideo] : [deck, video]} onSelectArtifact={setArtifact} onErrorCountChange={() => {}} />
+        artifact={preview.artifact} artifacts={preview.versions} videoConversations={preview.studios}
+        onSelectArtifact={preview.choose} onErrorCountChange={() => {}} />
     </div>
   );
 }
@@ -132,14 +153,21 @@ const STATUS = `${visible("[role=status]")}.map((el) => el.textContent).join('')
 const ALERTS = `${visible("[role=alert]")}.map((el) => el.textContent).join(' | ')`;
 const SEQUENCE = `${visible("ol li")}.map((li) => li.querySelector('[title]')?.getAttribute('title'))`;
 const HAS_DOWNLOAD = `${visible("button")}.some((b) => b.textContent.startsWith('Download'))`;
+const HAS_VIEW = (label) => `${visible("button")}.some((b) => b.textContent === ${JSON.stringify(label)})`;
 const EMPTY_SHOWN = `${visible("p")}.some((p) => p.textContent.startsWith('Add images from this device to start a sequence.'))`;
+
+/** Makes `conversation` the open one, as the sidebar does, and waits for Preview to follow it. */
+async function openConversation(page, conversation) {
+  await page.evaluate(`void window.root(${JSON.stringify(conversation)})`);
+  await until(() => page.evaluate(`window.rootNow === ${JSON.stringify(conversation)}`), `${conversation} is open`);
+}
 
 async function setDuration(page, name, value) {
   await page.evaluate(`(() => { const box = document.querySelector('#pane input[aria-label="Duration in seconds for ${name}"]'); box.focus(); box.select(); })()`);
   await page.call("Input.insertText", { text: value });
 }
 
-test("[CREAO-08] the video studio imports local images, refuses unreadable files, reorders and times them, keeps its sequence across Preview tools, keeps one studio per conversation, cancels, stops a recording that is left, refuses a recording whose window stops drawing, and exports a real 720p video", { timeout: 240_000 }, async (t) => {
+test("[CREAO-08] the video studio imports local images, refuses unreadable files, reorders and times them, keeps its sequence across Preview tools, keeps one studio per conversation, stays out of the version picker, releases a deleted conversation's studio, cancels, stops a recording that is left, refuses a recording whose window stops drawing, and exports a real 720p video", { timeout: 240_000 }, async (t) => {
   const chromium = chromiumExecutable();
   if (!chromium) return t.skip("Requires Chromium; set NOEXP_TEST_CHROMIUM_BIN");
   const ffmpeg = binary("ffmpeg");
@@ -171,7 +199,9 @@ test("[CREAO-08] the video studio imports local images, refuses unreadable files
     await page.call("Runtime.enable");
     await page.call("Page.setDownloadBehavior", { behavior: "allow", downloadPath: downloads });
 
-    // Empty: nothing to preview or export.
+    // `/video` in conv-1: the studio opens empty, with nothing to preview or export.
+    await until(() => page.evaluate(`typeof window.studio === "function"`), "the harness is ready");
+    await page.evaluate(`void window.studio()`);
     await until(() => page.evaluate(`document.querySelector('#pane')?.textContent.includes('Add images from this device to start a sequence.')`),
       "the empty studio says how to start");
     assert.equal(await page.evaluate(`${visible("button")}.find((b) => b.textContent === 'Export video').disabled`), true);
@@ -201,18 +231,34 @@ test("[CREAO-08] the video studio imports local images, refuses unreadable files
     await until(async () => (await page.evaluate(SEQUENCE)).join() === "blue.png,red.png", "blue moves first");
     await until(() => page.evaluate(`document.querySelector('#pane')?.textContent.includes('1.6 s · 1280 × 720')`), "the total follows the edits");
 
-    // Switching to another Preview tool and back keeps the loaded sequence.
-    await page.evaluate(`window.show('deck')`);
-    await until(() => page.evaluate(`!!document.querySelector('#pane textarea')`), "the deck editor is shown");
+    // Switching to a reply's artifact and back keeps the loaded sequence.
+    await page.evaluate(`void window.version(0)`);
+    await until(() => page.evaluate(`!!document.querySelector('#pane iframe[title="First page"]')`), "the first page is shown");
     assert.equal(await page.evaluate(`document.querySelector('#pane ol')?.checkVisibility() ?? false`), false);
-    await page.evaluate(`window.show('video')`);
+    // The version picker lists the replies' artifacts only, and offers the later reply's page as newer.
+    assert.deepEqual(await page.evaluate(`[...document.querySelectorAll('#pane select option')].map((o) => o.textContent)`),
+      ["v1 · First page", "v2 · Second page"], "the studio is not a version");
+    assert.equal(await page.evaluate(`document.querySelector('#pane').textContent.includes('A newer version is available')`), true);
+    await page.evaluate(`void window.studio()`);
     await until(async () => (await page.evaluate(SEQUENCE)).join() === "blue.png,red.png", "the sequence survived the switch");
+    // In the studio there is no version picker and no 'newer version' claim; the latest reply's page is offered.
+    assert.equal(await page.evaluate(`!!document.querySelector('#pane select')`), false, "the studio shows no version picker");
+    assert.equal(await page.evaluate(`document.querySelector('#pane').textContent.includes('A newer version is available')`), false);
+    assert.equal(await page.evaluate(HAS_VIEW("View v2")), true);
+    // A reply that arrives while the studio is open is offered from the studio.
+    await page.evaluate(`void window.addReply('msg-3', 'Third page')`);
+    await until(() => page.evaluate(HAS_VIEW("View v3")), "the new reply's page is offered");
+    await clickButton(page, "#pane", "View v3");
+    await until(() => page.evaluate(`!!document.querySelector('#pane iframe[title="Third page"]')`), "the third page is shown");
+    await page.evaluate(`void window.studio()`);
+    await until(async () => (await page.evaluate(SEQUENCE)).join() === "blue.png,red.png", "the studio is back");
 
     // Another conversation's /video opens that conversation's own, empty studio; this one's sequence waits for it.
-    await page.evaluate(`window.show('other-video')`);
+    await openConversation(page, "conv-2");
+    await page.evaluate(`void window.studio()`);
     await until(() => page.evaluate(EMPTY_SHOWN), "the other conversation's studio starts empty");
     assert.deepEqual(await page.evaluate(SEQUENCE), [], "the other conversation does not show this conversation's images");
-    await page.evaluate(`window.show('video')`);
+    await openConversation(page, "conv-1");
     await until(async () => (await page.evaluate(SEQUENCE)).join() === "blue.png,red.png", "the sequence is back in its own conversation");
 
     // Cancel: Stop ends the encoding without a file.
@@ -225,10 +271,10 @@ test("[CREAO-08] the video studio imports local images, refuses unreadable files
     // Leaving the studio, here for another conversation, stops its recording instead of letting it run out of reach.
     await clickButton(page, "#pane", "Export video");
     await until(async () => (await page.evaluate(STATUS)).startsWith("Encoding on this device"), "the export starts");
-    await page.evaluate(`window.show('other-video')`);
+    await openConversation(page, "conv-2");
     await until(() => page.evaluate(EMPTY_SHOWN), "the other conversation's studio is shown");
     assert.equal(await page.evaluate(STATUS), "", "the other conversation's studio is not recording");
-    await page.evaluate(`window.show('video')`);
+    await openConversation(page, "conv-1");
     await until(async () => (await page.evaluate(STATUS)).startsWith("Stopped."), "the hidden recording was stopped");
     assert.equal(await page.evaluate(HAS_DOWNLOAD), false);
 
@@ -261,16 +307,28 @@ test("[CREAO-08] the video studio imports local images, refuses unreadable files
     assert.ok(second[0] > 150 && second[2] < 100, `red comes second, got ${second}`);
 
     // The finished export belongs to its conversation: another conversation's studio does not offer it.
-    await page.evaluate(`window.show('other-video')`);
+    await openConversation(page, "conv-2");
     await until(() => page.evaluate(EMPTY_SHOWN), "the other conversation's studio is shown");
     assert.equal(await page.evaluate(HAS_DOWNLOAD), false, "the other conversation has no export to download");
-    await page.evaluate(`window.show('video')`);
+    await openConversation(page, "conv-1");
     await until(() => page.evaluate(HAS_DOWNLOAD), "the export is still offered in its own conversation");
 
     // Removing an image edits the sequence and drops the stale export.
     await clickButton(page, "#pane", "Remove blue.png");
     await until(async () => (await page.evaluate(SEQUENCE)).join() === "red.png", "blue is removed");
     assert.equal(await page.evaluate(HAS_DOWNLOAD), false);
+
+    // Deleting a conversation releases its studio: here conv-2, then conv-1 deleted from another client.
+    assert.equal(await page.evaluate(`window.studioCount()`), 2);
+    await page.evaluate(`void window.forget('conv-2')`);
+    await until(async () => (await page.evaluate(`window.studioCount()`)) === 1, "the deleted conversation's studio is unmounted");
+    await until(async () => (await page.evaluate(SEQUENCE)).join() === "red.png", "the open conversation keeps its studio");
+    const imageUrl = await page.evaluate(`document.querySelector('#pane ol img').src`);
+    assert.equal(await page.evaluate(`fetch(${JSON.stringify(imageUrl)}).then(() => 'read', () => 'gone')`), "read");
+    await page.evaluate(`void window.reconcile(['conv-2'])`);
+    await until(async () => (await page.evaluate(`window.studioCount()`)) === 0, "a conversation missing from the list loses its studio");
+    assert.equal(await page.evaluate(`fetch(${JSON.stringify(imageUrl)}).then(() => 'read', () => 'gone')`), "gone",
+      "the removed studio's image is released");
     assert.deepEqual(errors, []);
   } finally {
     await browser?.stop();
