@@ -135,8 +135,9 @@ async fn r2_worktree_isolation_checkpoint_base_merge_conflict_and_orphan_cleanup
         .await
         .expect("create orphan");
     assert!(Path::new(&wt_orphan).exists());
-    let cleaned = cleanup_orphaned_worktrees_sync(data_dir.path());
-    assert_eq!(cleaned, 1);
+    let cleanup = cleanup_orphaned_worktrees_sync(data_dir.path());
+    assert_eq!(cleanup.cleaned, 1);
+    assert!(cleanup.failures.is_empty(), "{:?}", cleanup.failures);
     assert!(!Path::new(&wt_orphan).exists());
     let branches_out = Command::new("git")
         .args(["branch", "--list", &branch_orphan])
@@ -235,4 +236,78 @@ async fn u11_macos_sandbox_allows_own_data_dir_worktree_and_denies_sibling_and_d
 
     let _ = host.remove_worktree(&repo_str, &wt_a, Some(&br_a)).await;
     let _ = host.remove_worktree(&repo_str, &wt_b, Some(&br_b)).await;
+}
+
+fn git_out(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .expect("git cmd");
+    assert!(
+        out.status.success(),
+        "git {:?} failed: {}",
+        args,
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// INFRA-07-WT: `git worktree remove --force` refuses a locked worktree. The fallback deletes the
+/// directory, but `git worktree prune` keeps a locked worktree's registration, so the removal is
+/// incomplete and must be reported instead of returning success.
+#[tokio::test]
+async fn remove_worktree_reports_a_locked_worktree_that_stays_registered() {
+    let repo_dir = tempdir().expect("repo");
+    let data_dir = tempdir().expect("data");
+    init_git_repo(repo_dir.path());
+    let host = LocalWorkspaceHost::with_data_dir(data_dir.path().to_path_buf());
+    let repo_str = repo_dir.path().to_string_lossy().into_owned();
+    let wt_parent = data_dir.path().join("worktrees").to_string_lossy().into_owned();
+    let (wt, _branch) = host
+        .create_worktree_in(&repo_str, "noexp/locked-rm", Some(&wt_parent), None)
+        .await
+        .expect("create");
+    git_out(repo_dir.path(), &["worktree", "lock", "--", &wt]);
+
+    let err = host
+        .remove_worktree(&repo_str, &wt, None)
+        .await
+        .expect_err("a worktree left registered must not be reported as removed");
+    assert_eq!(err.code(), "GIT-026", "{err:?}");
+    assert!(
+        git_out(repo_dir.path(), &["worktree", "list", "--porcelain"]).contains("locked-rm"),
+        "precondition: the locked worktree really is still registered"
+    );
+}
+
+/// INFRA-07-WT: the startup orphan cleaner used to discard the results of `git worktree remove`,
+/// `git worktree prune` and `git branch -D` and count the entry as cleaned.
+#[test]
+fn startup_orphan_cleanup_reports_steps_that_failed() {
+    let repo_dir = tempdir().expect("repo");
+    let data_dir = tempdir().expect("data");
+    init_git_repo(repo_dir.path());
+    let wt = data_dir.path().join("worktrees").join("locked-orphan");
+    let wt_str = wt.to_string_lossy().into_owned();
+    git_out(
+        repo_dir.path(),
+        &["worktree", "add", "-b", "noexp/locked-orphan", "--", &wt_str],
+    );
+    git_out(repo_dir.path(), &["worktree", "lock", "--", &wt_str]);
+
+    let cleanup = cleanup_orphaned_worktrees_sync(data_dir.path());
+    assert_eq!(cleanup.cleaned, 0, "an orphan whose worktree and branch remain is not cleaned");
+    let steps: Vec<&str> = cleanup.failures.iter().map(|f| f.step).collect();
+    assert_eq!(steps, ["worktree remove", "branch delete"], "{:?}", cleanup.failures);
+    assert!(cleanup.failures.iter().all(|f| f.path == wt), "{:?}", cleanup.failures);
+    assert!(
+        cleanup.failures[0].detail.contains("locked"),
+        "the git error is carried to the caller: {:?}",
+        cleanup.failures[0]
+    );
+    // The reported leftovers are real: the branch and the worktree registration remain.
+    let branches = git_out(repo_dir.path(), &["branch", "--list", "noexp/locked-orphan"]);
+    assert!(!branches.trim().is_empty());
+    assert!(git_out(repo_dir.path(), &["worktree", "list", "--porcelain"]).contains("locked-orphan"));
 }

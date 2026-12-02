@@ -29,5 +29,6 @@ pub use terminal::{
 };
 pub use workspace_git::{
     cleanup_orphaned_worktrees_sync, resolve_git_binary, sanitize_worktree_dir_name,
-    validate_git_branch_name, validate_snapshot_ref, LocalWorkspaceHost,
+    validate_git_branch_name, validate_snapshot_ref, LocalWorkspaceHost, OrphanCleanupFailure,
+    OrphanWorktreeCleanup,
 };

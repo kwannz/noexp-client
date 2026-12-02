@@ -547,6 +547,7 @@ pub async fn remove_worktree(
             run_git(&root_dir, &["worktree", "remove", "--force", "--", &clean_wt]).await?;
         if rm_code != 0 {
             let wt_p = Path::new(&clean_wt);
+            let admin_dir = worktree_admin_dir(wt_p);
             if wt_p.exists() {
                 if let Err(fs_err) = fs::remove_dir_all(wt_p) {
                     return Err(AppError::coded(
@@ -560,8 +561,30 @@ pub async fn remove_worktree(
                     ));
                 }
             }
-            if let Err(prune_err) = run_git(&root_dir, &["worktree", "prune"]).await {
-                tracing::debug!(module = "GIT", error = %prune_err, "git worktree prune failed after fallback removal");
+            let (prune_code, _, prune_err) = run_git(&root_dir, &["worktree", "prune"]).await?;
+            if prune_code != 0 {
+                return Err(AppError::coded(
+                    "GIT-026",
+                    ErrorClass::Transient,
+                    format!(
+                        "Removed the directory of worktree '{}' but git worktree prune failed: {}",
+                        clean_wt,
+                        prune_err.trim()
+                    ),
+                ));
+            }
+            // INFRA-07-WT: prune skips locked worktrees, so the registration can survive.
+            if let Some(admin) = admin_dir.filter(|dir| dir.exists()) {
+                return Err(AppError::coded(
+                    "GIT-026",
+                    ErrorClass::Transient,
+                    format!(
+                        "Worktree '{}' is still registered in Git ({}) after removal: {}",
+                        clean_wt,
+                        admin.display(),
+                        rm_err.trim()
+                    ),
+                ));
             }
         }
     }
@@ -585,20 +608,21 @@ pub async fn remove_worktree(
     Ok(())
 }
 
-fn parse_parent_repo_and_branch_from_worktree(wt_dir: &Path) -> (Option<PathBuf>, Option<String>) {
-    let dot_git = wt_dir.join(".git");
-    let content = match fs::read_to_string(&dot_git) {
-        Ok(c) => c,
-        Err(_) => return (None, None),
-    };
-    let Some(gitdir_raw) = content
+/// The worktree's administrative directory (`<repo>/.git/worktrees/<name>`), read from the
+/// `gitdir:` line of its `.git` file. Git keeps the worktree registered while it exists.
+fn worktree_admin_dir(wt_dir: &Path) -> Option<PathBuf> {
+    let content = fs::read_to_string(wt_dir.join(".git")).ok()?;
+    let gitdir_raw = content
         .lines()
         .find_map(|line| line.trim().strip_prefix("gitdir:"))
-        .map(str::trim)
-    else {
+        .map(str::trim)?;
+    Some(PathBuf::from(strip_verbatim_prefix(gitdir_raw)))
+}
+
+fn parse_parent_repo_and_branch_from_worktree(wt_dir: &Path) -> (Option<PathBuf>, Option<String>) {
+    let Some(gitdir) = worktree_admin_dir(wt_dir) else {
         return (None, None);
     };
-    let gitdir = PathBuf::from(strip_verbatim_prefix(gitdir_raw));
     let real_branch = match fs::read_to_string(gitdir.join("HEAD")) {
         Ok(head) => head
             .trim()
@@ -622,38 +646,88 @@ fn parse_parent_repo_and_branch_from_worktree(wt_dir: &Path) -> (Option<PathBuf>
     (parent_repo, real_branch)
 }
 
+/// One startup cleanup step that failed for an orphaned worktree (INFRA-07-WT).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OrphanCleanupFailure {
+    pub path: PathBuf,
+    /// `scan`, `worktree remove`, `worktree prune`, `branch lookup`, `branch delete` or
+    /// `directory remove`.
+    pub step: &'static str,
+    pub detail: String,
+}
+
+/// Result of [`cleanup_orphaned_worktrees_sync`]. An orphan with any failed step is not counted
+/// in `cleaned`; every failed step is listed in `failures` for the caller to report.
+#[derive(Debug, Default)]
+pub struct OrphanWorktreeCleanup {
+    pub cleaned: usize,
+    pub failures: Vec<OrphanCleanupFailure>,
+}
+
+/// Runs one git cleanup step synchronously; `Err` carries the exit status and stderr.
+fn run_git_cleanup_step(git_bin: &str, repo: &Path, args: &[&str]) -> Result<(), String> {
+    match StdCommand::new(git_bin)
+        .args(args)
+        .current_dir(repo)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .output()
+    {
+        Ok(out) if out.status.success() => Ok(()),
+        Ok(out) => Err(format!(
+            "git {} failed ({}): {}",
+            args.join(" "),
+            out.status,
+            String::from_utf8_lossy(&out.stderr).trim()
+        )),
+        Err(err) => Err(format!("git {} could not run: {err}", args.join(" "))),
+    }
+}
+
 /// Synchronous startup orphan worktree cleaner used at `AppContext` boot (R2 + R5).
 /// Removes any lingering `<data_dir>/worktrees/*` left behind by crashed sub-runs or fanouts.
-pub fn cleanup_orphaned_worktrees_sync(data_dir: &Path) -> usize {
+pub fn cleanup_orphaned_worktrees_sync(data_dir: &Path) -> OrphanWorktreeCleanup {
+    let mut outcome = OrphanWorktreeCleanup::default();
     let worktrees_dir = data_dir.join("worktrees");
     if !worktrees_dir.is_dir() {
-        return 0;
+        return outcome;
     }
     let entries = match fs::read_dir(&worktrees_dir) {
         Ok(rd) => rd,
         Err(err) => {
-            tracing::warn!(
-                module = "GIT",
-                code = "WKS-040",
-                dir = %worktrees_dir.display(),
-                error = %err,
-                "Failed scanning data_dir/worktrees during startup cleanup"
-            );
-            return 0;
+            outcome.failures.push(OrphanCleanupFailure {
+                path: worktrees_dir,
+                step: "scan",
+                detail: err.to_string(),
+            });
+            return outcome;
         }
     };
 
     let git_bin = resolve_git_binary();
-    let mut cleaned = 0usize;
     for entry_res in entries {
         let entry = match entry_res {
             Ok(e) => e,
-            Err(_) => continue,
+            Err(err) => {
+                outcome.failures.push(OrphanCleanupFailure {
+                    path: worktrees_dir.clone(),
+                    step: "scan",
+                    detail: err.to_string(),
+                });
+                continue;
+            }
         };
         let path = entry.path();
         if !path.is_dir() {
             continue;
         }
+        let mut failures = Vec::new();
+        let mut fail = |step: &'static str, detail: String| {
+            failures.push(OrphanCleanupFailure {
+                path: path.clone(),
+                step,
+                detail,
+            });
+        };
         let dir_name = entry.file_name().to_string_lossy().into_owned();
         let (parent_repo, real_branch) = parse_parent_repo_and_branch_from_worktree(&path);
         let candidate_branch = match real_branch {
@@ -662,39 +736,50 @@ pub fn cleanup_orphaned_worktrees_sync(data_dir: &Path) -> usize {
         };
         let wt_str = strip_verbatim_prefix(&path.to_string_lossy());
 
-        if let Some(ref repo) = parent_repo {
-            if repo.is_dir() {
-                let _rm = StdCommand::new(&git_bin)
-                    .args(["worktree", "remove", "--force", "--", &wt_str])
+        if let Some(repo) = parent_repo.as_deref().filter(|repo| repo.is_dir()) {
+            let remove = ["worktree", "remove", "--force", "--", wt_str.as_str()];
+            if let Err(detail) = run_git_cleanup_step(&git_bin, repo, &remove) {
+                fail("worktree remove", detail);
+            }
+            if let Err(detail) = run_git_cleanup_step(&git_bin, repo, &["worktree", "prune"]) {
+                fail("worktree prune", detail);
+            }
+            if validate_git_branch_name(&candidate_branch).is_ok() {
+                let full_ref = format!("refs/heads/{candidate_branch}");
+                // `show-ref --verify --quiet` exits 1 when the branch does not exist.
+                let lookup = StdCommand::new(&git_bin)
+                    .args(["show-ref", "--verify", "--quiet", &full_ref])
                     .current_dir(repo)
                     .env("GIT_TERMINAL_PROMPT", "0")
-                    .output();
-                let _prune = StdCommand::new(&git_bin)
-                    .args(["worktree", "prune"])
-                    .current_dir(repo)
-                    .env("GIT_TERMINAL_PROMPT", "0")
-                    .output();
-                if validate_git_branch_name(&candidate_branch).is_ok() {
-                    let _del = StdCommand::new(&git_bin)
-                        .args(["branch", "-D", "--", &candidate_branch])
-                        .current_dir(repo)
-                        .env("GIT_TERMINAL_PROMPT", "0")
-                        .output();
+                    .status();
+                match lookup.map(|status| status.code()) {
+                    Ok(Some(0)) => {
+                        let delete = ["branch", "-D", "--", candidate_branch.as_str()];
+                        if let Err(detail) = run_git_cleanup_step(&git_bin, repo, &delete) {
+                            fail("branch delete", detail);
+                        }
+                    }
+                    Ok(Some(1)) => {}
+                    Ok(code) => fail(
+                        "branch lookup",
+                        format!("git show-ref {full_ref} exited with {code:?}"),
+                    ),
+                    Err(err) => fail(
+                        "branch lookup",
+                        format!("git show-ref could not run: {err}"),
+                    ),
                 }
             }
         }
 
         if path.exists() {
             if let Err(err) = fs::remove_dir_all(&path) {
-                tracing::warn!(
-                    module = "GIT",
-                    code = "WKS-040",
-                    path = %path.display(),
-                    error = %err,
-                    "Failed removing orphaned worktree directory on startup"
-                );
-                continue;
+                fail("directory remove", err.to_string());
             }
+        }
+        if !failures.is_empty() {
+            outcome.failures.append(&mut failures);
+            continue;
         }
         tracing::info!(
             module = "GIT",
@@ -703,7 +788,7 @@ pub fn cleanup_orphaned_worktrees_sync(data_dir: &Path) -> usize {
             branch = %candidate_branch,
             "Cleaned orphaned sub-run worktree on startup (R2/R5)"
         );
-        cleaned += 1;
+        outcome.cleaned += 1;
     }
-    cleaned
+    outcome
 }
