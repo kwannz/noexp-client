@@ -133,7 +133,8 @@ fn collect_denied_read_dirs(
     let mut denied = vec![
         home.join(".ssh"),
         home.join("Library").join("Keychains"),
-        app_support.join("ai.noexp.workspace"),
+        // This build's data directory (ADR-016: gray builds use their own identifier).
+        app_support.join(kernel::APP_IDENTIFIER),
     ];
     denied.push(PathBuf::from("/Library/Keychains"));
 
@@ -402,6 +403,6 @@ mod tests {
         let app_support = canon_home.join("Library").join("Application Support");
         assert!(denied.contains(&canon_home.join(".ssh")));
         assert!(denied.contains(&canon_home.join("Library").join("Keychains")));
-        assert!(denied.contains(&app_support.join("ai.noexp.workspace")));
+        assert!(denied.contains(&app_support.join(kernel::APP_IDENTIFIER)));
     }
 }

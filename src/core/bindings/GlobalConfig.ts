@@ -3,4 +3,8 @@ import type { GatewayTransport } from "./GatewayTransport";
 import type { PermissionMode } from "./PermissionMode";
 import type { ReasoningEffort } from "./ReasoningEffort";
 
-export type GlobalConfig = { gatewayBaseUrl: string, apiKey: string, hasApiKey: boolean, gatewayTransport: GatewayTransport, gatewayMigrationNotice: boolean, apiKeyHint?: string | null, keychainDegraded: boolean, globalUserRules: string, balanceUsd: number, defaultModel: string, maxSelfHealRetries: number, defaultPermissionMode: PermissionMode, commandAllowPrefixes: Array<string>, commandDenyPrefixes: Array<string>, strictGrounding: boolean, auxiliaryModel?: string | null, commitModel?: string | null, defaultReasoningEffort: ReasoningEffort, commitStyle: string, };
+export type GlobalConfig = { gatewayBaseUrl: string, apiKey: string, hasApiKey: boolean, gatewayTransport: GatewayTransport, gatewayMigrationNotice: boolean, apiKeyHint?: string | null, keychainDegraded: boolean, globalUserRules: string, balanceUsd: number, defaultModel: string, maxSelfHealRetries: number, defaultPermissionMode: PermissionMode, commandAllowPrefixes: Array<string>, commandDenyPrefixes: Array<string>, strictGrounding: boolean, auxiliaryModel?: string | null, commitModel?: string | null, defaultReasoningEffort: ReasoningEffort, commitStyle: string, 
+/**
+ * Read-only: whether this build talks to the gray gateway. Always set from `GATEWAY_IS_GRAY`.
+ */
+gatewayGray: boolean, };

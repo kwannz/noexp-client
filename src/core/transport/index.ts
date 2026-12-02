@@ -1,4 +1,3 @@
-import { NOEXP_GATEWAY_URL } from "@/core/models";
 import { invoke } from "@tauri-apps/api/core";
 import { listen as tauriListen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
@@ -88,9 +87,10 @@ export function isTauriRuntime(): boolean {
 }
 
 export function isGatewayConfigured(
-  config: Pick<GlobalConfig, "gatewayBaseUrl" | "apiKey" | "hasApiKey"> | null,
+  config: Pick<GlobalConfig, "apiKey" | "hasApiKey"> | null,
 ): boolean {
-  return !!config && config.gatewayBaseUrl === NOEXP_GATEWAY_URL && Boolean(config.hasApiKey || config.apiKey.trim());
+  // The build fixes the gateway (GW-01, ADR-016); only the key decides whether it is usable.
+  return !!config && Boolean(config.hasApiKey || config.apiKey.trim());
 }
 
 export function getPreviewSandboxUrl(env?: {

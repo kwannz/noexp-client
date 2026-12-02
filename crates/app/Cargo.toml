@@ -6,6 +6,7 @@ edition.workspace = true
 [features]
 desktop-updates = ["net/desktop-updates"]
 test-gateway = ["net/test-gateway"]
+gray = ["kernel/gray-gateway"]
 
 [dependencies]
 chrono = "0.4"

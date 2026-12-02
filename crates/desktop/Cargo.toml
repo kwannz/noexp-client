@@ -8,6 +8,9 @@ description = "noexp Desktop Shell (Tauri)"
 name = "desktop_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[features]
+gray = ["app/gray"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

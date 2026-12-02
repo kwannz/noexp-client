@@ -16,7 +16,9 @@
     "gen:bindings": "node scripts/gen-bindings.mjs",
     "tauri": "node clients/desktop.mjs",
     "tauri:dev": "node clients/desktop.mjs dev",
-    "tauri:build": "node clients/desktop.mjs build"
+    "tauri:build": "node clients/desktop.mjs build",
+    "tauri:build:gray": "node clients/desktop.mjs build --features gray --config tauri.gray.conf.json",
+    "server:build:gray": "node -e \"import('./scripts/lib/server-binary.mjs').then((m) => console.log(m.serverBinary({ profile: 'release', features: ['gray'] }).path))\""
   },
   "dependencies": {
     "@tauri-apps/api": "^2.2.0",

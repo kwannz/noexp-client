@@ -8,7 +8,7 @@
 | 需求 | 状态 | 当前证据与范围 | 待开发或修复 | 待验收 |
 | --- | --- | --- | --- | --- |
 | DOC-01 文档一致性 | 已验证（已提交检查点） | 五份文档（CHANGELOG、fix-ledger、glossary、integration-progress、repair-plan）与 README 已统一 14 个需求（含 ACCT-01）和权威职责（DOC-02）；ADR 与治理任务池在本页，现行契约与开发路径在 repair-plan，历史批次与运行记录在 CHANGELOG；保留历史并标明替代。独立复审发现的 LAN 边界、凭据来源、排期、Windows 文件权限与侧聊摘要缺口已修订。初批 250 个链接与凭据检查通过；后续 293 个链接/锚点、围栏和冲突检查通过。初批记录（存档 `client@bd7762a:bench/results/integration-2026-12-02/docs-unification.json`） · 后续核对（存档 `client@bd7762a:bench/results/integration-2026-12-02/docs-current-links.json`） | 文档已随 4f1aa89 / 36cac4b 合入 main；后续批次持续同步事实与验收。 | 仅文档一致性已验证，不代表产品验收完成。 |
-| GW-01 模型网关 | 已实现待验证 | 产品仅接入 `https://ai.noexp.net/v1`；可选模型取自最近一次同步的目录，默认 `gpt-6.1-terra`（[ADR-013](#adr-013)），真实 Web 已列出 7 个文本模型并以 GPT-6 Luna 收到回复（见 CHANGELOG 治理分支运行记录）。真实 WebSocket 回复、五档推理、工具读取本地文件后继续回答均已操作。原生桌面通过 HTTP Responses 收到回复并恢复发送按钮，另有界面停止生成的操作记录。网关未报的费用保持未知。五档响应记录（存档 `client@bd7762a:bench/results/integration-2026-12-02/live-noexp-efforts.json`） | 处置完整严格基准中与现行网关契约有关的旧场景及行为差异。 | 补真实图片输入、失败与降级路径，以及两端逐项四态。使用回环协议对端的自动化单独计。 |
+| GW-01 模型网关 | 已实现待验证 | 产品仅接入编译时选定的一个网关：官方构建 `https://ai.noexp.net/v1`，灰度构建 `https://pro.noexp.net/v1`（[ADR-016](#adr-016)，灰度构建未测，待网关灰度部署）；可选模型取自最近一次同步的目录，默认 `gpt-6.1-terra`（[ADR-013](#adr-013)），真实 Web 已列出 7 个文本模型并以 GPT-6 Luna 收到回复（见 CHANGELOG 治理分支运行记录）。真实 WebSocket 回复、五档推理、工具读取本地文件后继续回答均已操作。原生桌面通过 HTTP Responses 收到回复并恢复发送按钮，另有界面停止生成的操作记录。网关未报的费用保持未知。五档响应记录（存档 `client@bd7762a:bench/results/integration-2026-12-02/live-noexp-efforts.json`） | 处置完整严格基准中与现行网关契约有关的旧场景及行为差异。 | 补真实图片输入、失败与降级路径，以及两端逐项四态。使用回环协议对端的自动化单独计。 |
 | WS-01 本地工作区与终端 | 开发中 | v024 创建预留归属、v025 放弃后回执清理已落地，真实 HTTP/SQLite/文件系统/Git 与进程重启 19/19 通过。覆盖外部空/非空占用拒绝、共享目录、重绑、最后 owner 删除、清理事务中断、临时移走父目录及 macOS ACL 拒绝重命名。自有回执可重试清理，最终目录和用户文件保留。19 项目录回归 `bench/results/integration-2026-12-02/noexp-workspace-cleanup-green.log`（本地证据，未入库） · [终端回归](../tests/terminal-real.test.mjs) | 完成本地审查、提交与回滚流程。 | 最终桌面/Web 文件、审查、提交、回滚四态仍待验。自动化中断是实际终止进程，不声称覆盖断电；权限拒绝实测为 macOS。 |
 | SSH-01 远端环境 | 开发中 | 临时本机 OpenSSH 服务覆盖连接、转发及本地客户端取消，取消保留“远端可能仍在运行”。本机 SSH 运行记录 `bench/results/integration-2026-12-02/noexp-folder-ssh-real.log`（本地证据，未入库） | 补齐统一环境入口中的远端目录、文件、转发与重连流程。 | 本轮缺 `NOEXP_ACCEPT_SSH_HOST`。真实远端 Linux SSH 的连接、文件、转发和清理记为未测。 |
 | M7-01 电脑操作 | 开发中 | Tauri 装配原生驱动。HTTP 拒绝原生电脑命令已有真实服务回归。独立桌面配置已实际启动应用并收到模型回复。敏感目标策略及窗口发现有定向程序回归。HTTP 边界回归 `bench/results/integration-2026-12-02/m7-http-after.log`（本地证据，未入库） | 收口逐应用授权、规划模式屏幕边界、屏幕数据生命周期和系统停止。移除常规自动化中枚举用户窗口/Dock 的探针，缺驱动不能直接返回算通过。 | 用真实桌面核对逐应用授权、敏感目标拒绝、屏幕隔离、全局停止时限及四态。 |
@@ -124,7 +124,7 @@
 
 | 场景 | 输入与观察 | 达标条件 |
 |---|---|---|
-| 主线和辅助调用 | 从对话、子运行、增强、压缩、标题、提交说明进入现有模型客户端，记录对端收到的路由、模型与结构 | 生产使用 `https://ai.noexp.net/v1/responses`，请求的 `model` 是会话自己的模型（取自最近一次同步的 NOEXP 目录，默认 `gpt-6.1-terra`），使用 Responses 的 HTTP SSE 或 WebSocket。辅助任务固定使用默认模型（[ADR-013](#adr-013)） |
+| 主线和辅助调用 | 从对话、子运行、增强、压缩、标题、提交说明进入现有模型客户端，记录对端收到的路由、模型与结构 | 官方构建的生产端点为 `https://ai.noexp.net/v1/responses`（灰度构建为 `https://pro.noexp.net/v1/responses`，未测，待 sub2api stage 4 部署，[ADR-016](#adr-016)），请求的 `model` 是会话自己的模型（取自最近一次同步的 NOEXP 目录，默认 `gpt-6.1-terra`），使用 Responses 的 HTTP SSE 或 WebSocket。辅助任务固定使用默认模型（[ADR-013](#adr-013)） |
 | 强度与迁移 | 在两种传输逐档记录 `reasoning.effort`，另走默认选择、旧配置升级及不支持的设置 | `low`、`medium`、`high`、`xhigh`、`max` 原值送达。默认语义及辅助任务处理按手册核对。旧的其他来源凭据不得被自动发送至固定网关 |
 | 多轮与工具 | 实际做一条获准的临时目录读写，捕获模型工具请求、工具结果、后续响应及长流 | 工具结果按对应的调用编号交回，每项副作用执行一次，各次运行各有一个终态 |
 | 图片、文字、用量 | 使用无私密内容的已知图像提一个必须读图才能回答的问题，比较响应与实物。对照两种传输的消息、用量和价格 | 服务端与真实界面完成影像和文字往返，token/费用按实际返回展示，缺字段保持未知 |
@@ -436,13 +436,37 @@ SIDE-01 的旧分叉入口复制祖先链和整份滚动摘要后跳转主聊天
 
 2026-12-02 用户要求做“类似 Orca 的多 bot 群聊”，每个 bot 代表不同模型，并在“不同模型”与“同一模型不同角色”之间明确选择了前者。本决定修订 GW-01 的单模型限定，新增需求 GC-01（原在分支内编号为 ADR-011，合入 main 时改为 ADR-012；合入集成线时因 ADR-012..014 已被占用改为 ADR-015）。随后用户要求加入借鉴 Orca 协调者的主持人模式：一名成员决定下一位发言者或结束，与其他发言方式共用回合上限和停止键。Orca 的协调者在各自工作树里派工人干活；群聊第一版成员只聊天，主持人只调度发言，不派发工具任务。
 
-保留不变：唯一网关 `https://ai.noexp.net/v1`；系统钥匙串里唯一条目；唯一模型调用入口 `ModelClient::stream_turn`；两种传输、五档原值、默认省略、凭据边界与禁止重定向。主运行默认、辅助任务、定时任务与并行对比继续使用默认模型 `gpt-6.1-terra`。
+保留不变：唯一网关 `https://ai.noexp.net/v1`（已由 [ADR-016](#adr-016) 修订为每个构建一个，编译时选定）；系统钥匙串里唯一条目；唯一模型调用入口 `ModelClient::stream_turn`；两种传输、五档原值、默认省略、凭据边界与禁止重定向。主运行默认、辅助任务、定时任务与并行对比继续使用默认模型 `gpt-6.1-terra`。
 
 改变的部分：模型 ID 从固定常量变为调用方显式传入的参数。只有群成员可以绑定非默认模型，且该 ID 必须出现在同一网关的真实目录里。目录发现保留整份真实目录中的对话模型（不含图片模型），不要求默认模型存在，目录里一个对话模型都没有时报 NET-011。合入集成线后，目录与校验以 [ADR-013](#adr-013) 的实时目录为准（只含对话模型，`store::model_directory::require_offered` 为唯一校验）。
 
 公开信息（2026-12-02 读取 [模型广场](https://ai.noexp.net/model-plaza)）：两个分组（个人开发、极速开发）都列出 7 个文字模型 `gpt-6-astra`、`gpt-6.2-astra`、`gpt-6.2-sol`、`gpt-6.1-sol`、`gpt-6-sol`、`gpt-6.1-terra`、`gpt-6-luna`，以及 3 个按张计费的图片模型 `gpt-image-2.6-sunburst`、`gpt-image-2.6-flare`、`gpt-image-2`。各文字模型的默认推理档不同；除 `gpt-6-luna` 外还多一档 `ultra`。由此定三条边界：群成员只能选文字模型，图片模型不进成员列表；推理强度仍是现有五档加“默认”，`ultra` 不在本需求内；页面价格只作参考，产品中的价格与可用模型只取带凭据的 `/v1/models` 实际返回。
 
 待确认：广场页是公开列表，某个密钥所属分组的 `/v1/models` 实际返回哪些模型，仍需用已保存的凭据确认。只返回默认模型时，群聊仍可用，但所有成员只能用同一模型，多模型的真实验收记为未测。[契约](repair-plan.md#gc-01) · [取证](integration-progress.md#gc-evidence)
+
+<a id="adr-016"></a>
+#### ADR-016 灰度构建：每个构建只有一个网关，编译时选定
+
+2026-12-02 用户决定：先做客户端阶段 2，本地做灰度环境，灰度网关为 `pro.noexp.net`（部署在 sub2api 服务器上）。同日用户另定：灰度版与正式版的本地数据分开；正式发布必须是官方网关，由检查脚本、不带灰度特性的发布流程和对发布二进制的冒烟测试共同保证。
+
+改变的部分：
+- GW-01 的“唯一模型网关”改为“每个构建只有一个模型网关，在编译时选定”。
+  - 官方构建：`https://ai.noexp.net`（模型路径 `https://ai.noexp.net/v1`，WS 为 `wss://ai.noexp.net/v1/responses`）。
+  - 灰度构建：`https://pro.noexp.net`，路径同样派生。
+  - 唯一来源是 kernel 的 `gateway_origin!()`（本次派生 `DEFAULT_GATEWAY_URL`、`GATEWAY_IS_GRAY`；裸源常量 `GATEWAY_ORIGIN` 随它的第一个产品调用方加入），由 cargo 特性 `gray-gateway` 选择，只能经 app/desktop/server 的 `gray` 透传特性开启。之后的 `/api/v1/client/*`、OAuth 发现与充值页都从它派生。
+- 没有运行时切换。`load_config_row` 总是返回本构建的网关，不信任数据库列；配置里的 `gatewayGray` 只读，由构建决定。前端不再有自己的网关常量，界面显示配置返回的地址。
+- 灰度构建在顶栏和设置的网关卡片显示“灰度版”标识（文字加 aria-label，三种语言）。
+- 灰度版与正式版本地数据分开：应用标识随构建变化（`kernel::APP_IDENTIFIER`，正式 `ai.noexp.workspace`，灰度 `ai.noexp.workspace.gray`），由它决定默认数据目录、实例锁和终端沙箱拒读的数据目录；灰度桌面包用 `crates/desktop/tauri.gray.conf.json` 设置同一标识，桌面启动时核对包标识与编译标识一致，不一致即拒绝启动。两种构建可以同时运行。
+- 灰度桌面包不安装自动更新（编译期关闭更新公钥，覆盖配置不产出更新包），防止官方更新源把灰度包静默替换。
+- 正式发布永远是官方网关，三处保证：`pnpm check` 规则 17（`scripts/check-gray.mjs`：透传链以外任何 Cargo.toml 不得提到 gray，`default` 不得含 gray，release.yml 不得出现 gray，灰度包标识与更新设置）；release.yml 不带任何 features；发布流程对真实 release 二进制运行 `scripts/smoke-server.mjs`，断言 `gatewayGray === false` 且网关为 `https://ai.noexp.net/v1`。不用 `compile_error!(not(debug_assertions))`，以免灰度构建被迫开启 debug 断言、行为偏离 release。
+- 构建命令：`pnpm tauri:build:gray`、`pnpm server:build:gray`（灰度 server 产物放在 cargo 目标目录的 `gray/` 子目录，不覆盖官方产物）。
+
+保留不变：
+- 系统钥匙串只有一个条目 `ai.noexp.workspace` / `gateway_api_key`，不按构建新建条目。按网关源分槽的结构化文档由 STO-DOC-01 实现；在它合入之前，灰度构建读到的是同一条目里的官方 Key。
+- 带凭据的请求不跟随重定向。
+- 配置字段不变：Key、传输方式、默认模型、默认推理强度。
+
+网关一侧的灰度部署（独立数据库、Stripe 测试模式、`MCP_PUBLIC_URL`、App 分组）属于 sub2api stage 4，不在客户端范围内。编号 [NC-CL-01](fix-ledger.md#nc-cl-01)。
 
 <a id="adr-017"></a>
 #### ADR-017 记忆宫殿密钥按宫殿存 0600 文件（AGENTS 例外）

@@ -11,9 +11,15 @@ import { fileURLToPath } from "node:url";
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const OVERRIDE_ENV = "NOEXP_SERVER_BIN";
 
-function cargoBuildArgs({ profile, features, offline }) {
+// ADR-016: a gray server is built into its own `gray` subdirectory of cargo's target directory,
+// so it never replaces the official `server` executable that other tests and scripts run.
+const GRAY_FEATURE = "gray";
+const GRAY_TARGET_SUBDIR = "gray";
+
+function cargoBuildArgs({ profile, features, offline, targetDir }) {
   if (profile !== "debug" && profile !== "release") throw new Error(`server profile must be debug or release, got ${profile}`);
   const args = ["build", "--locked", "-p", "server", "--bin", "server"];
+  if (targetDir) args.push("--target-dir", targetDir);
   if (features.length > 0) args.push("--features", features.join(","));
   if (profile === "release") args.push("--release");
   if (offline) args.push("--offline");
@@ -43,10 +49,12 @@ export function serverBinary({ build = true, profile = "debug", features = ["tes
     if (!fs.existsSync(file)) throw new Error(`${OVERRIDE_ENV} points at ${file}, which does not exist`);
     return { path: file, command: null };
   }
-  const buildArgs = cargoBuildArgs({ profile, features, offline });
+  const metaArgs = ["metadata", "--locked", "--no-deps", "--format-version", "1", ...(offline ? ["--offline"] : [])];
+  const gray = features.includes(GRAY_FEATURE);
+  const grayTargetDir = gray ? path.join(JSON.parse(cargo(metaArgs)).target_directory, GRAY_TARGET_SUBDIR) : undefined;
+  const buildArgs = cargoBuildArgs({ profile, features, offline, targetDir: grayTargetDir });
   if (!build) {
-    const metaArgs = ["metadata", "--locked", "--no-deps", "--format-version", "1", ...(offline ? ["--offline"] : [])];
-    const targetDir = JSON.parse(cargo(metaArgs)).target_directory;
+    const targetDir = grayTargetDir ?? JSON.parse(cargo(metaArgs)).target_directory;
     const file = path.join(targetDir, profile, process.platform === "win32" ? "server.exe" : "server");
     if (!fs.existsSync(file)) {
       throw new Error(`Missing server binary at ${file}. Build it with \`cargo ${buildArgs.join(" ")}\` or set ${OVERRIDE_ENV}.`);

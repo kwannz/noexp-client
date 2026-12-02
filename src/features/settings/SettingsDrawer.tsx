@@ -30,7 +30,7 @@ import {
   isTauriRuntime,
   type GatewayTestResult,
 } from "@/core/transport";
-import { NOEXP_GATEWAY_URL, type ModelCatalogStatus } from "@/core/models";
+import { type ModelCatalogStatus } from "@/core/models";
 import { cn, copyToClipboard } from "@/ui/utils";
 import { PRESS_TRANSITION } from "@/ui/motion";
 import {
@@ -421,9 +421,19 @@ export function SettingsDrawer({
                   ? t("settings.transportTauri")
                   : t("settings.transportWeb")}
               </Badge>
+              {draft.gatewayGray && (
+                <Badge
+                  variant="warm"
+                  data-testid="gray-build-badge"
+                  aria-label={t("nav.grayAria", { host: new URL(draft.gatewayBaseUrl).host })}
+                  className="text-[9.5px]"
+                >
+                  {t("nav.grayBadge")}
+                </Badge>
+              )}
             </div>
             <div className="font-mono text-[13px] font-medium text-ink-primary truncate mt-1">
-              {NOEXP_GATEWAY_URL}
+              {draft.gatewayBaseUrl}
             </div>
           </div>
           <Button

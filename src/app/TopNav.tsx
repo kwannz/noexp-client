@@ -33,7 +33,7 @@ import {
   LOCALE_OPTIONS,
   useI18n,
 } from "@/core/i18n";
-import { NOEXP_GATEWAY_URL, type ModelCatalogStatus } from "@/core/models";
+import { type ModelCatalogStatus } from "@/core/models";
 import {
   cn,
   formatContextWindow,
@@ -215,7 +215,7 @@ export function TopNav({
         : "text-ink-muted";
 
   const gatewayHost = config?.gatewayBaseUrl
-    ? new URL(NOEXP_GATEWAY_URL).host
+    ? new URL(config.gatewayBaseUrl).host
     : t("common.live");
 
   const groupIndicators = deriveTopNavGroupIndicators({
@@ -712,6 +712,19 @@ export function TopNav({
             )}
           </Button>
         </Tooltip>
+
+        {/* ADR-016: a gray build always says so, in words, next to the gateway. */}
+        {config?.gatewayGray && (
+          <Badge
+            variant="warm"
+            data-testid="gray-build-badge"
+            aria-label={t("nav.grayAria", { host: gatewayHost })}
+            title={t("nav.grayAria", { host: gatewayHost })}
+            className="shrink-0"
+          >
+            {t("nav.grayBadge")}
+          </Badge>
+        )}
 
         {/* Live Gateway Status Capsule (U-04: hide duplicate CTA on empty-chat welcome screen) */}
         {(gatewayConnected || hasMessages) && (

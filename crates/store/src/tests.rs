@@ -26,7 +26,7 @@ fn schema_init_config_balance_and_presets() {
     let mut cfg = store.get_config().expect("get default config");
     assert!((cfg.balance_usd - 0.0).abs() < 1e-9);
 
-    cfg.gateway_base_url = "https://ai.noexp.net/v1///".to_string();
+    cfg.gateway_base_url = format!("{}///", kernel::DEFAULT_GATEWAY_URL);
     cfg.api_key = "sk-test-12345".to_string();
     cfg.global_user_rules = "Respond concisely in Markdown.".to_string();
     cfg.balance_usd = 10.0;

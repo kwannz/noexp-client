@@ -308,7 +308,7 @@ impl SqliteStore {
 
         let conn = self.lock_read_conn()?;
         conn.query_row(
-            "SELECT gateway_base_url, global_user_rules,
+            "SELECT NULL, global_user_rules,
                     balance_usd, default_model, max_self_heal_retries,
                     default_permission_mode, command_allow_prefixes_json,
                     command_deny_prefixes_json, strict_grounding,
@@ -346,7 +346,8 @@ impl SqliteStore {
                         format!("Unsupported saved gateway transport {other}").into())),
                 };
                 Ok(GlobalConfig {
-                    gateway_base_url: row.get(0)?,
+                    // GW-01/ADR-016: the build fixes the gateway; the stored column is never trusted.
+                    gateway_base_url: kernel::DEFAULT_GATEWAY_URL.to_string(),
                     gateway_transport, gateway_migration_notice:row.get(14)?,
                     api_key: if needs_key {String::new()} else {stored_key.clone()},
                     has_api_key:has_api_key && !needs_key,
@@ -372,6 +373,7 @@ impl SqliteStore {
                     commit_model,
                     default_reasoning_effort: crate::conversations::read_reasoning_effort(row, 11)?,
                     commit_style,
+                    gateway_gray: kernel::GATEWAY_IS_GRAY,
                 })
             },
         )

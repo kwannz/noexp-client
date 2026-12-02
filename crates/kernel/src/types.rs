@@ -5,7 +5,22 @@ use ts_rs::TS;
 use crate::error::AppError;
 
 pub const DEFAULT_MODEL_ID: &str = "gpt-6.1-terra";
-pub const DEFAULT_GATEWAY_URL: &str = "https://ai.noexp.net/v1";
+/// The one NOEXP gateway origin of this build, fixed at compile time (GW-01, ADR-016): the
+/// official build talks only to ai.noexp.net, a build with the `gray-gateway` feature only to the
+/// gray gateway pro.noexp.net. There is no runtime switch; every gateway URL derives from here.
+#[cfg(not(feature = "gray-gateway"))]
+macro_rules! gateway_origin { () => { "https://ai.noexp.net" }; }
+#[cfg(feature = "gray-gateway")]
+macro_rules! gateway_origin { () => { "https://pro.noexp.net" }; }
+pub const DEFAULT_GATEWAY_URL: &str = concat!(gateway_origin!(), "/v1");
+pub const GATEWAY_IS_GRAY: bool = cfg!(feature = "gray-gateway");
+/// Application identifier naming this build's data directory and instance lock. Gray builds keep
+/// their own local data so they never share a database with the official build (ADR-016); the
+/// keychain service name is separate and stays the single `ai.noexp.workspace` entry.
+#[cfg(not(feature = "gray-gateway"))]
+pub const APP_IDENTIFIER: &str = "ai.noexp.workspace";
+#[cfg(feature = "gray-gateway")]
+pub const APP_IDENTIFIER: &str = "ai.noexp.workspace.gray";
 /// NOEXP's `/v1/models` entries carry no context window. NOEXP publishes 1,050,000 tokens for every
 /// GPT-6 text model at https://ai.noexp.net/docs/; for any other model the window is unknown.
 pub fn published_context_window(model_id: &str) -> Option<u32> { model_id.starts_with("gpt-6").then_some(1_050_000) }
@@ -180,6 +195,8 @@ pub struct GlobalConfig {
     #[serde(default)] #[ts(optional = nullable)] pub commit_model: Option<String>,
     #[serde(default)] pub default_reasoning_effort: ReasoningEffort,
     #[serde(default = "default_commit_style")] pub commit_style: String,
+    /// Read-only: whether this build talks to the gray gateway. Always set from `GATEWAY_IS_GRAY`.
+    #[serde(default, skip_deserializing)] pub gateway_gray: bool,
 }
 impl Default for GlobalConfig {
     fn default() -> Self {
@@ -191,6 +208,7 @@ impl Default for GlobalConfig {
             default_permission_mode: PermissionMode::Collaborate, command_allow_prefixes: Vec::new(),
             command_deny_prefixes: Vec::new(), strict_grounding: false, auxiliary_model: Some(DEFAULT_MODEL_ID.into()), commit_model: Some(DEFAULT_MODEL_ID.into()),
             default_reasoning_effort: ReasoningEffort::Default, commit_style: default_commit_style(),
+            gateway_gray: GATEWAY_IS_GRAY,
         }
     }
 }

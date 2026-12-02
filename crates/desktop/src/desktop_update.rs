@@ -15,7 +15,12 @@ mod tests;
 
 const VALID_FOR: Duration = Duration::from_secs(30 * 60);
 
+/// Gray builds (ADR-016) never update themselves: the official feed would silently replace a gray
+/// package with an official one, so the updater is not installed at all.
 pub(crate) fn public_key() -> Option<&'static str> {
+    if kernel::GATEWAY_IS_GRAY {
+        return None;
+    }
     option_env!("NOEXP_UPDATE_PUBLIC_KEY")
         .map(str::trim)
         .filter(|key| !key.is_empty())

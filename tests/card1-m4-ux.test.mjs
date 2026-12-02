@@ -256,14 +256,11 @@ test("[1.8b] unconfigured gateway send guide preserves draft+attachments, opens 
   const side = { conversationId: "side", content: "Explain the reference", attachments: [], isOverride: false };
   store.getState().setPendingGatewaySend(parent);
   store.getState().setPendingGatewaySend(side);
-  for (const config of [
-    { gatewayBaseUrl: "https://ai.noexp.net/v1", apiKey: "", hasApiKey: false },
-    { gatewayBaseUrl: "https://unsupported.invalid/v1", apiKey: "", hasApiKey: true },
-  ]) {
-    assert.deepEqual(store.getState().takeConfiguredGatewaySends(config), []);
-    assert.deepEqual(store.getState().pendingGatewaySends, { parent, side });
-  }
-  const validConfig = { gatewayBaseUrl: "https://ai.noexp.net/v1", apiKey: "", hasApiKey: true };
+  // NC-CL-01: the build fixes the gateway, so only a saved or typed key releases pending sends.
+  const unsaved = { apiKey: "", hasApiKey: false };
+  assert.deepEqual(store.getState().takeConfiguredGatewaySends(unsaved), []);
+  assert.deepEqual(store.getState().pendingGatewaySends, { parent, side });
+  const validConfig = { apiKey: "", hasApiKey: true };
   assert.deepEqual(store.getState().takeConfiguredGatewaySends(validConfig), [parent, side]);
   assert.deepEqual(store.getState().takeConfiguredGatewaySends(validConfig), []);
   store.getState().setPendingGatewaySend(parent);

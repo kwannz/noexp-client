@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 use kernel::{AppError, AppResult};
 
 pub const LOCK_FILE_NAME: &str = "noexp.lock";
-pub const DEFAULT_APP_IDENTIFIER: &str = "ai.noexp.workspace";
 pub const DEFAULT_DB_FILE_NAME: &str = "noexp_workspace.db";
 
 /// Process-exclusive non-blocking OS file lock ensuring only one shell (`desktop` or `server`)
@@ -63,9 +62,10 @@ fn resolve_data_dir_for_identifier(
 
 impl InstanceLock {
     /// Returns the default OS application data directory aligned with Tauri's `app_data_dir()`
-    /// (`ai.noexp.workspace`) so zero-arg `desktop` and `server` shells share the same DB and lock.
+    /// (`kernel::APP_IDENTIFIER`) so zero-arg `desktop` and `server` shells of one build share the
+    /// same DB and lock, while gray and official builds never share one (ADR-016).
     pub fn default_data_dir() -> PathBuf {
-        data_dir_for_identifier(DEFAULT_APP_IDENTIFIER)
+        data_dir_for_identifier(kernel::APP_IDENTIFIER)
     }
 
     /// Returns the default SQLite database path inside `default_data_dir()`.
@@ -180,18 +180,18 @@ mod tests {
 
     #[test]
     fn default_data_dir_and_db_path_align_with_desktop_app_data_dir() {
-        let fallback = resolve_data_dir_for_identifier(DEFAULT_APP_IDENTIFIER, None, None, None);
+        let fallback = resolve_data_dir_for_identifier(kernel::APP_IDENTIFIER, None, None, None);
         assert_eq!(fallback, PathBuf::from("."));
 
         let resolved = resolve_data_dir_for_identifier(
-            DEFAULT_APP_IDENTIFIER,
+            kernel::APP_IDENTIFIER,
             Some(Path::new("/Users/tester")),
             Some("/xdg/data"),
             Some("C:\\Users\\tester\\AppData\\Roaming"),
         );
         assert_eq!(
             resolved.file_name().and_then(|s| s.to_str()),
-            Some(DEFAULT_APP_IDENTIFIER)
+            Some(kernel::APP_IDENTIFIER)
         );
         assert_eq!(
             InstanceLock::default_db_path()

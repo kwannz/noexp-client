@@ -6,6 +6,7 @@ description = "noexp HTTP Shell"
 
 [features]
 test-gateway = ["app/test-gateway"]
+gray = ["app/gray"]
 
 [dependencies]
 app = { path = "../app" }

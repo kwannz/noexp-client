@@ -1,0 +1,8 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "noexp-gray",
+  "identifier": "ai.noexp.workspace.gray",
+  "bundle": {
+    "createUpdaterArtifacts": false
+  }
+}

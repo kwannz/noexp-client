@@ -34,6 +34,15 @@ pub fn run() {
             preview::build_preview_sandbox_response()
         })
         .setup(move |app_handle| {
+            // ADR-016: the bundle identifier names the data directory Tauri resolves; it must be
+            // the identifier this build was compiled for, or gray and official data would mix.
+            let identifier = &app_handle.config().identifier;
+            if identifier != kernel::APP_IDENTIFIER {
+                return Err(kernel::AppError::Storage(format!(
+                    "This build expects the application identifier {}, but its bundle says {identifier}",
+                    kernel::APP_IDENTIFIER
+                )).into());
+            }
             let profile = DesktopProfile::resolve(override_dir, || {
                 app_handle.path().app_data_dir().map_err(|err|
                     kernel::AppError::Storage(format!("Cannot resolve desktop data directory: {err}")))

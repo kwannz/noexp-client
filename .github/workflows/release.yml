@@ -93,7 +93,7 @@ jobs:
       - name: Build the HTTP shell
         run: cargo build --release -p server --locked
 
-      - name: Smoke test the real HTTP shell and session dispatch
+      - name: Smoke test the real HTTP shell, session dispatch and official gateway
         run: node scripts/smoke-server.mjs "${{ env.CARGO_TARGET_DIR }}/release/${{ matrix.client == 'windows' && 'server.exe' || 'server' }}"
 
       - name: Smoke test the native desktop (Linux)

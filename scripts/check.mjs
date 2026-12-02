@@ -27,6 +27,7 @@ import { checkMotionTransitions } from "./check-motion.mjs";
 import { checkI18nCatalog } from "./check-i18n.mjs";
 import { findLiteralCatches } from "./check-catch-literal.mjs";
 import { checkKernelFileLines, isKernelSourceFile, KERNEL_MAX_FILE_LINES } from "./check-kernel-files.mjs";
+import { checkGrayBuildIsolation } from "./check-gray.mjs";
 
 export {
   checkGlossaryCodeTerms,
@@ -895,6 +896,7 @@ export async function runAllChecks(rootDir) {
     "motion-transitions": await checkMotionTransitions(rootDir),
     "kernel-file-size": await checkKernelFileLines(rootDir),
     "i18n-catalog": await checkI18nCatalog(rootDir),
+    "gray-build": await checkGrayBuildIsolation(rootDir),
   };
 
   let totalErrors = 0;
@@ -936,6 +938,7 @@ function printReport(report) {
     "motion-transitions": "14. No transition-all in src/ and no inlined copy of PRESS_TRANSITION outside src/ui; animate only the properties that change (MOTION-01) [ENFORCED]",
     "kernel-file-size": `15. Each crates/kernel/src file within ${KERNEL_MAX_FILE_LINES.toLocaleString("en-US")} lines, subdirectories included, no total limit (AGENTS.md / ADR-012) [ENFORCED]`,
     "i18n-catalog": "16. Every UI text key in src/core/i18n/catalog has non-empty en, zhCN and zhTW text with the same placeholders, sits in its namespace's file, and is merged into the lookup (HOTSPOT-I18N-01) [ENFORCED]",
+    "gray-build": "17. Release is always the official gateway: gray only through the kernel/app/desktop/server pass-through features, never in release.yml, gray bundle with its own identifier and no updater (NC-CL-01 / ADR-016) [ENFORCED]",
   };
 
   console.log(`=== noexp pnpm check (Stage ${report.stage}: ${report.mode}) ===\n`);

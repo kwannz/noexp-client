@@ -21,9 +21,12 @@ try {
   assert.equal((await client.openSession()).status, 200, "opening the shell issues a session without a code");
   const config = await client.command("get_config");
   assert.equal(config.apiKey, "", "the isolated installer profile must have no saved key");
+  // ADR-016: whatever was built for release must be the official gateway build.
+  assert.equal(config.gatewayGray, false, "the release binary must not be a gray build");
+  assert.equal(config.gatewayBaseUrl, "https://ai.noexp.net/v1", "the release binary talks to the official gateway");
   const conversations = await client.command("list_conversations", { query: null });
   assert.deepEqual(conversations, [], "the isolated installer profile must have no user conversations");
-  console.log(`PASS ${process.platform}: real server startup, automatic session, SQLite and command dispatch`);
+  console.log(`PASS ${process.platform}: real server startup, automatic session, SQLite, command dispatch and official gateway`);
 } finally {
   client?.close();
   if (server) await server.stop();
