@@ -36,12 +36,17 @@ fn file_configuration_persists_credentials_outside_sqlite() {
 fn test_configuration_panics_before_every_os_keychain_operation() {
     for operation in ["os-read", "os-write", "os-delete"] {
         let output = run_child(operation, "os");
-        let reached = String::from_utf8_lossy(&output.stderr)
-            .contains("STO-016 run=none conversation=none: test configuration reached the OS keychain");
+        let reached = String::from_utf8_lossy(&output.stderr).contains(
+            "STO-016 run=none conversation=none: test configuration reached the OS keychain",
+        );
         if kernel::GATEWAY_IS_GRAY {
             // ADR-016: until per-gateway slots exist a gray build never opens the shared keychain
             // entry; the operation runs on the 0600 file in the (temporary) data directory.
-            assert!(output.status.success() && !reached, "{operation}: {}", String::from_utf8_lossy(&output.stderr));
+            assert!(
+                output.status.success() && !reached,
+                "{operation}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
         } else {
             assert!(!output.status.success(), "{operation} must panic");
             assert!(reached);

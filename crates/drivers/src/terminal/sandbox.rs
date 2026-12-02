@@ -136,7 +136,11 @@ fn collect_denied_read_dirs(
     let mut denied = vec![home.join(".ssh"), home.join("Library").join("Keychains")];
     // Every build's data directory: gray and official builds keep separate data on one machine
     // (ADR-016), and neither build's agent may read the other's database or palace keys.
-    denied.extend(kernel::BUILD_APP_IDENTIFIERS.iter().map(|id| app_support.join(id)));
+    denied.extend(
+        kernel::BUILD_APP_IDENTIFIERS
+            .iter()
+            .map(|id| app_support.join(id)),
+    );
     denied.push(PathBuf::from("/Library/Keychains"));
 
     if let Some(ref data_dir) = policy.data_dir {

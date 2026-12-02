@@ -7,25 +7,50 @@ use net::HttpModelClient;
 
 #[tokio::test]
 async fn production_client_takes_its_gateway_from_the_build_origin() {
-    let expected_origin = if GATEWAY_IS_GRAY { "https://pro.noexp.net" } else { "https://ai.noexp.net" };
-    assert_eq!(DEFAULT_GATEWAY_URL, format!("{expected_origin}/v1"), "the cargo feature selects the origin");
+    let expected_origin = if GATEWAY_IS_GRAY {
+        "https://pro.noexp.net"
+    } else {
+        "https://ai.noexp.net"
+    };
+    assert_eq!(
+        DEFAULT_GATEWAY_URL,
+        format!("{expected_origin}/v1"),
+        "the cargo feature selects the origin"
+    );
     let client = HttpModelClient::production().expect("client");
 
     // This build's gateway passes the gateway check and stops only at the missing key.
-    let own = GlobalConfig { api_key: String::new(), ..GlobalConfig::default() };
+    let own = GlobalConfig {
+        api_key: String::new(),
+        ..GlobalConfig::default()
+    };
     assert_eq!(own.gateway_base_url, DEFAULT_GATEWAY_URL);
-    let err = client.sync_gateway_models(&own).await.expect_err("no key saved");
+    let err = client
+        .sync_gateway_models(&own)
+        .await
+        .expect_err("no key saved");
     assert_eq!(err.code(), "NET-010");
     assert!(err.to_string().contains("Save a gateway API key"), "{err}");
 
     // The other build's gateway is refused before any request, even with a key.
-    let other = if GATEWAY_IS_GRAY { "https://ai.noexp.net/v1" } else { "https://pro.noexp.net/v1" };
+    let other = if GATEWAY_IS_GRAY {
+        "https://ai.noexp.net/v1"
+    } else {
+        "https://pro.noexp.net/v1"
+    };
     let foreign = GlobalConfig {
         gateway_base_url: other.into(),
         api_key: "sk-test-not-sent".into(),
         ..GlobalConfig::default()
     };
-    let err = client.sync_gateway_models(&foreign).await.expect_err("other build's gateway");
+    let err = client
+        .sync_gateway_models(&foreign)
+        .await
+        .expect_err("other build's gateway");
     assert_eq!(err.code(), "NET-010");
-    assert!(err.to_string().contains("requires the configured NOEXP model gateway"), "{err}");
+    assert!(
+        err.to_string()
+            .contains("requires the configured NOEXP model gateway"),
+        "{err}"
+    );
 }
