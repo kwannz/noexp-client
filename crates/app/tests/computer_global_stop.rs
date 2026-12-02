@@ -32,9 +32,9 @@ async fn wait_for(what: &str, mut ready: impl FnMut() -> bool) {
     }
 }
 
-fn click_calculator() -> ComputerActionRequest {
+fn press_calculator() -> ComputerActionRequest {
     ComputerActionRequest {
-        action: ComputerAction::Click { target_ref: "@s1:e1".into() },
+        action: ComputerAction::PressKey { combo: "return".into(), app: None, window_id: None },
         app: Some("Calculator".into()),
         window_id: None,
         window_title: None,
@@ -66,7 +66,7 @@ async fn stop_waiting_run() {
     let addr = listener.local_addr().expect("addr");
     let gateway = tokio::spawn(async move {
         let (sock, _request) = responses::accept(&listener).await;
-        let call = json!({"app": "Calculator", "action": {"type": "click", "targetRef": "@s1:e1"}}).to_string();
+        let call = json!({"app": "Calculator", "action": {"type": "press_key", "combo": "return"}}).to_string();
         responses::reply(sock, "200 OK", "text/event-stream", &responses::tool_call("call_act", "computer_act", &call)).await;
     });
     let ctx = support::context(dir.path(), addr, "loopback-test").with_computer_driver(Arc::new(desktop.driver()));
@@ -80,7 +80,7 @@ async fn stop_waiting_run() {
     let run = tokio::spawn(async move {
         let (_, prepared) = run_ctx.runner.prepare_send_message(&SendMessageRequest {
             conversation_id: conv_id,
-            content: "Click 1 in Calculator".into(),
+            content: "Press return in Calculator".into(),
             parent_id: None,
             model: Some(DEFAULT_MODEL_ID.into()),
             skill_id: None,
@@ -124,25 +124,25 @@ async fn stop_delivery_and_queue() {
             counter.fetch_add(1, Ordering::SeqCst);
         }
     });
-    let dispatch_click = |ctx: &AppContext| {
+    let dispatch_press = |ctx: &AppContext| {
         let (ctx, sink) = (ctx.clone(), Arc::clone(&sink));
         tokio::spawn(async move {
-            ctx.dispatch(Command::ExecuteComputerAction { conversation_id: None, req: click_calculator() }, sink).await
+            ctx.dispatch(Command::ExecuteComputerAction { conversation_id: None, req: press_calculator() }, sink).await
         })
     };
 
     // Approve the window once, then make delivery slow.
-    let first = dispatch_click(&ctx);
+    let first = dispatch_press(&ctx);
     wait_for("the window question", || !ctx.approval_gate.list_pending().is_empty()).await;
     let pending = ctx.approval_gate.list_pending().remove(0);
     ctx.approval_gate.resolve_with_decision(&pending.request_id, kernel::AskDecision::ApproveOnce).expect("approve");
-    first.await.expect("join").expect("first click delivered");
+    first.await.expect("join").expect("first key press delivered");
     assert_eq!(desktop.delivered().len(), 1);
     desktop.update(|state| state["actionDelayMs"] = json!(5_000));
 
-    let delivering = dispatch_click(&ctx);
-    wait_for("delivery to start", || desktop.calls().iter().filter(|c| c[0] == "click").count() == 2).await;
-    let queued = dispatch_click(&ctx);
+    let delivering = dispatch_press(&ctx);
+    wait_for("delivery to start", || desktop.calls().iter().filter(|c| c[0] == "press").count() == 2).await;
+    let queued = dispatch_press(&ctx);
     wait_for("the queued action to be announced", || started.load(Ordering::SeqCst) == 3).await;
 
     let pressed = Instant::now();

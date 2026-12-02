@@ -9,7 +9,7 @@
 //!   screenshot bytes), announced to the UI while in flight, and registered for global stop.
 
 use std::collections::hash_map::DefaultHasher;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
@@ -29,6 +29,9 @@ use kernel::{
 };
 
 pub const RULE_COMPUTER_APP_ACCESS: &str = "computer_app_access";
+
+/// How many recent snapshots keep their element references usable.
+const REMEMBERED_SNAPSHOTS: usize = 256;
 
 /// One approved window: the app, the process that owns it and the window itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,6 +62,8 @@ pub struct ComputerControl {
     grants: Mutex<HashMap<String, Vec<WindowGrant>>>,
     ops: Mutex<HashMap<u64, watch::Sender<bool>>>,
     runs: Mutex<HashSet<String>>,
+    /// Which window each authorised snapshot read; its element references are pinned there.
+    snapshots: Mutex<VecDeque<(String, String)>>,
     next_op: AtomicU64,
 }
 
@@ -86,6 +91,19 @@ impl ComputerControl {
         if !list.contains(&grant) {
             list.push(grant);
         }
+    }
+
+    fn remember_snapshot(&self, snapshot_id: &str, window_id: &str) {
+        let mut all = lock(&self.snapshots);
+        all.retain(|(sid, _)| sid != snapshot_id);
+        if all.len() >= REMEMBERED_SNAPSHOTS {
+            all.pop_front();
+        }
+        all.push_back((snapshot_id.to_string(), window_id.to_string()));
+    }
+
+    fn snapshot_window(&self, snapshot_id: &str) -> Option<String> {
+        lock(&self.snapshots).iter().find(|(sid, _)| sid == snapshot_id).map(|(_, wid)| wid.clone())
     }
 
     /// Global stop: signals every in-flight operation and hands back (and forgets) the runs
@@ -305,13 +323,80 @@ async fn window_at_point(driver: &dyn ComputerDriver, x: f64, y: f64) -> AppResu
     }
 }
 
+/// The element reference an action acts on, if any.
+fn action_ref(action: &ComputerAction) -> Option<&str> {
+    match action {
+        ComputerAction::Click { target_ref }
+        | ComputerAction::Type { target_ref, .. }
+        | ComputerAction::SetValue { target_ref, .. }
+        | ComputerAction::Clear { target_ref }
+        | ComputerAction::Focus { target_ref }
+        | ComputerAction::Select { target_ref, .. }
+        | ComputerAction::Toggle { target_ref }
+        | ComputerAction::Check { target_ref }
+        | ComputerAction::Uncheck { target_ref }
+        | ComputerAction::Expand { target_ref }
+        | ComputerAction::Collapse { target_ref }
+        | ComputerAction::ScrollTo { target_ref }
+        | ComputerAction::Scroll { target_ref, .. }
+        | ComputerAction::RightClick { target_ref }
+        | ComputerAction::DoubleClick { target_ref }
+        | ComputerAction::TripleClick { target_ref }
+        | ComputerAction::Hover { target_ref } => Some(target_ref.as_str()),
+        ComputerAction::PressKey { .. }
+        | ComputerAction::MouseClick { .. }
+        | ComputerAction::FocusWindow { .. }
+        | ComputerAction::LaunchApp { .. }
+        | ComputerAction::CloseApp { .. } => None,
+    }
+}
+
+/// The live window an element reference (`@<snapshot>:eN`) is pinned to: the window its
+/// authorised snapshot read. A reference from any other source cannot prove its window.
+async fn ref_owner_window(
+    ctx: &ComputerCallContext<'_>,
+    target_ref: &str,
+    app: Option<&str>,
+    window_id: Option<&str>,
+) -> AppResult<ComputerWindowInfo> {
+    let snapshot_id = target_ref
+        .trim()
+        .strip_prefix('@')
+        .and_then(|rest| rest.split_once(':'))
+        .map(|(sid, _)| sid)
+        .filter(|sid| !sid.is_empty())
+        .ok_or_else(|| unresolved(format!("'{target_ref}' is not a snapshot element reference (@<snapshot>:eN)")))?;
+    let owner_id = ctx.control.snapshot_window(snapshot_id).ok_or_else(|| {
+        unresolved(format!("'{target_ref}' does not come from a snapshot taken here; take a snapshot of the window first"))
+    })?;
+    let owner = live_windows(ctx.driver)
+        .await?
+        .into_iter()
+        .find(|w| w.id == owner_id)
+        .ok_or_else(|| target_changed(format!("the window that '{target_ref}' belongs to was closed")))?;
+    if clean(app).is_some() || clean(window_id).is_some() {
+        let named = resolve_target_window(ctx.driver, app, window_id).await?;
+        if named.id != owner.id {
+            return Err(target_changed(format!(
+                "'{target_ref}' belongs to the {} window \"{}\", not to the named window",
+                owner.app_name, owner.title
+            )));
+        }
+    }
+    Ok(owner)
+}
+
 /// The window an input action will be delivered to.
 pub(crate) async fn action_target_window(
-    driver: &dyn ComputerDriver,
+    ctx: &ComputerCallContext<'_>,
     action: &ComputerAction,
     app: Option<&str>,
     window_id: Option<&str>,
 ) -> AppResult<ComputerWindowInfo> {
+    let driver = ctx.driver;
+    if let Some(target_ref) = action_ref(action) {
+        return ref_owner_window(ctx, target_ref, app, window_id).await;
+    }
     match action {
         ComputerAction::MouseClick { x, y, .. } => {
             let receiver = window_at_point(driver, *x, *y).await?;
@@ -326,12 +411,26 @@ pub(crate) async fn action_target_window(
             }
             Ok(receiver)
         }
-        // Element references belong to one snapshot's window, which only the named target proves.
-        ComputerAction::PressKey { .. } => resolve_target_window(driver, app, window_id).await,
-        _ if clean(app).is_none() && clean(window_id).is_none() => {
-            Err(unresolved("name the app or window_id the element belongs to"))
-        }
         _ => resolve_target_window(driver, app, window_id).await,
+    }
+}
+
+/// Pins delivery to the authorised window: the driver is told exactly that window (and its
+/// app), never a name it would resolve again at delivery time.
+pub(crate) fn bind_to_window(req: &mut kernel::ComputerActionRequest, window: &ComputerWindowInfo) {
+    req.app = Some(window.app_name.clone());
+    req.window_id = Some(window.id.clone());
+    match &mut req.action {
+        ComputerAction::PressKey { app, window_id, .. } => {
+            *app = Some(window.app_name.clone());
+            *window_id = Some(window.id.clone());
+        }
+        ComputerAction::FocusWindow { app, window_id, title } => {
+            *app = Some(window.app_name.clone());
+            *window_id = Some(window.id.clone());
+            *title = None;
+        }
+        _ => {}
     }
 }
 
@@ -416,6 +515,23 @@ pub(crate) async fn authorize_launch(
         cancel_rx,
     )
     .await
+}
+
+/// Records which window an authorised snapshot read, so its element references stay pinned
+/// there. A snapshot that reports another window than the authorised one is refused.
+pub(crate) fn remember_snapshot(
+    ctx: &ComputerCallContext<'_>,
+    snapshot: &kernel::ComputerSnapshotResult,
+    window: &ComputerWindowInfo,
+) -> AppResult<()> {
+    if let Some(reported) = clean(snapshot.window_id.as_deref()).filter(|wid| *wid != window.id) {
+        return Err(target_changed(format!(
+            "the snapshot read window '{reported}' instead of the authorised {} window",
+            window.app_name
+        )));
+    }
+    ctx.control.remember_snapshot(&snapshot.snapshot_id, &window.id);
+    Ok(())
 }
 
 /// Immediately before delivery: the authorised window must still be the same live window.

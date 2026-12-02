@@ -19,7 +19,7 @@ use crate::guard::computer_guard::{
 use crate::guard::mode_policy::{require_mode_capability, ModeCapability};
 use crate::guard::AskOutcome;
 use crate::tools::computer_control::{
-    action_target_window, authorize_launch, authorize_window, begin_op, capture_screenshot, keep_cancel, unresolved,
+    action_target_window, authorize_launch, authorize_window, begin_op, bind_to_window, remember_snapshot, capture_screenshot, keep_cancel, unresolved,
     resolve_target_window, reverify_window, ComputerCallContext,
 };
 use crate::tools::browser_ssh::ToolExecOutcome;
@@ -523,7 +523,7 @@ pub async fn execute_guarded_computer_action(
     };
     let window = match launch_app {
         Some(_) => None,
-        None => Some(action_target_window(driver, &req.action, eff_app, eff_wid).await?),
+        None => Some(action_target_window(ctx, &req.action, eff_app, eff_wid).await?),
     };
     let target_app = window.as_ref().map(|w| w.app_name.clone()).or(launch_app.clone());
     let op = begin_op(ctx, req.action.action_name(), target_app.as_deref());
@@ -540,6 +540,9 @@ pub async fn execute_guarded_computer_action(
     }
 
     let mut effective_req = req;
+    if let Some(w) = &window {
+        bind_to_window(&mut effective_req, w);
+    }
     match decision {
         ComputerGuardDecision::HardDeny { .. } => unreachable!("hard denials returned above"),
         ComputerGuardDecision::RequireAsk(finding) => {
@@ -651,6 +654,10 @@ pub async fn snapshot_authorized_window(
         if let Err(reason) = authorize_window(ctx, &owner, "read the window's accessibility tree", cancel).await? {
             return Ok(Err(reason));
         }
+        remember_snapshot(ctx, &snap, &owner)?;
+    }
+    if let Some(w) = &window {
+        remember_snapshot(ctx, &snap, w)?;
     }
     Ok(Ok(snap))
 }

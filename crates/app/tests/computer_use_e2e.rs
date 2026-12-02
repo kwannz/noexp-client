@@ -276,15 +276,26 @@ fn dispatch_enforces_privacy_dangerous_shortcuts_hitl_escalation_and_capability_
             .expect_err("Cmd+Q must fail with CMP-041");
         assert_eq!(shortcut_err.code(), "CMP-041");
 
-        // 5. The first use of the Calculator window asks for that window (Fixed, per window);
+        // 5. Element references come from an approved snapshot of their window. The first use
+        // of the Calculator window in the conversation asks for that window (Fixed, per window);
         // once approved the benign headless click runs and reports treeDiff.
+        let (snap_val, _) = tokio::join!(
+            ctx.dispatch(
+                Command::SnapshotComputer {
+                    req: ComputerSnapshotRequest { app: Some("Calculator".to_string()), ..Default::default() },
+                },
+                Arc::clone(&sink),
+            ),
+            approve_next(&ctx, "computer_app_access"),
+        );
+        let sid = snap_val.expect("approved snapshot")["snapshotId"].as_str().expect("snapshot id").to_string();
         let (click_val, asked) = tokio::join!(ctx
             .dispatch(
                 Command::ExecuteComputerAction {
                     conversation_id: Some(conv.id.clone()),
                     req: ComputerActionRequest {
                         action: ComputerAction::Click {
-                            target_ref: "@s1:e1".to_string(),
+                            target_ref: format!("@{sid}:e1"),
                         },
                         app: Some("Calculator".to_string()),
                         window_id: Some("w-10".to_string()),
@@ -313,7 +324,7 @@ fn dispatch_enforces_privacy_dangerous_shortcuts_hitl_escalation_and_capability_
                     conversation_id: Some(conv.id.clone()),
                     req: ComputerActionRequest {
                         action: ComputerAction::Click {
-                            target_ref: "@s2:e2".to_string(),
+                            target_ref: format!("@{sid}:e2"),
                         },
                         app: Some("Calculator".to_string()),
                         window_id: Some("w-10".to_string()),

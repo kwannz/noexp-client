@@ -102,6 +102,14 @@ fn click(app: &str) -> ComputerActionRequest {
     }
 }
 
+/// A key press addressed to `app` only (no window id).
+fn press(app: &str) -> ComputerActionRequest {
+    ComputerActionRequest {
+        action: ComputerAction::PressKey { combo: "return".into(), app: None, window_id: None },
+        ..click(app)
+    }
+}
+
 fn tool(name: &str, args: serde_json::Value) -> ToolCallRequest {
     ToolCallRequest { id: format!("call-{name}"), name: name.into(), arguments: args.to_string() }
 }
@@ -128,9 +136,9 @@ async fn approving_one_app_window_does_not_authorise_another_and_a_replaced_wind
     let desk = Desk::two_apps();
     let ctx = desk.ctx(PermissionMode::Yolo, None);
 
-    // First use of Calculator asks, even in YOLO; approving delivers the click.
+    // First use of Calculator asks, even in YOLO; approving delivers the key press.
     let (first, asked) = tokio::join!(
-        execute_guarded_computer_action(&ctx, click("Calculator"), None),
+        execute_guarded_computer_action(&ctx, press("Calculator"), None),
         desk.answer(RULE_COMPUTER_APP_ACCESS, AskDecision::ApproveOnce),
     );
     assert!(first.expect("approved").is_ok());
@@ -140,7 +148,7 @@ async fn approving_one_app_window_does_not_authorise_another_and_a_replaced_wind
 
     // Notes is another app: its own question, and nothing reaches the driver when denied.
     let (second, asked_notes) = tokio::join!(
-        execute_guarded_computer_action(&ctx, click("Notes"), None),
+        execute_guarded_computer_action(&ctx, press("Notes"), None),
         desk.answer(RULE_COMPUTER_APP_ACCESS, AskDecision::Deny { note: None }),
     );
     assert!(asked_notes.summary.contains("Notes"));
@@ -148,14 +156,14 @@ async fn approving_one_app_window_does_not_authorise_another_and_a_replaced_wind
     assert_eq!(desk.delivered(), 1, "an unapproved app must never receive input");
 
     // The approved window needs no further question.
-    execute_guarded_computer_action(&ctx, click("Calculator"), None).await.expect("granted").expect("not cancelled");
+    execute_guarded_computer_action(&ctx, press("Calculator"), None).await.expect("granted").expect("not cancelled");
     assert!(desk.gate.list_pending().is_empty());
     assert_eq!(desk.delivered(), 2);
 
     // Closing and reopening the window yields a new window identity: ask again.
     desk.peer.update(|s| s["windows"][0] = window("w-11", "Calculator", "Calculator", 101, true));
     let (third, reasked) = tokio::join!(
-        execute_guarded_computer_action(&ctx, click("Calculator"), None),
+        execute_guarded_computer_action(&ctx, press("Calculator"), None),
         desk.answer(RULE_COMPUTER_APP_ACCESS, AskDecision::ApproveOnce),
     );
     assert!(third.expect("re-approved").is_ok());
@@ -184,7 +192,7 @@ async fn a_window_replaced_while_waiting_for_approval_is_refused_before_delivery
         desk.peer.update(|s| s["windows"][0] = window("w-12", "Calculator", "Calculator", 102, true));
         desk.answer(RULE_COMPUTER_APP_ACCESS, AskDecision::ApproveOnce).await;
     };
-    let (outcome, ()) = tokio::join!(execute_guarded_computer_action(&ctx, click("Calculator"), None), swap);
+    let (outcome, ()) = tokio::join!(execute_guarded_computer_action(&ctx, press("Calculator"), None), swap);
     assert_eq!(outcome.expect_err("window changed").code(), "CMP-046");
     assert_eq!(desk.delivered(), 0);
 }
@@ -313,7 +321,7 @@ async fn global_stop_cancels_an_approval_wait_and_an_in_flight_action_within_one
         desk.control.stop_all();
         pressed
     };
-    let (waiting, pressed) = tokio::join!(execute_guarded_computer_action(&ctx, click("Calculator"), None), stop_while_asking);
+    let (waiting, pressed) = tokio::join!(execute_guarded_computer_action(&ctx, press("Calculator"), None), stop_while_asking);
     assert!(pressed.elapsed() < Duration::from_secs(1), "{:?}", pressed.elapsed());
     assert!(waiting.expect("stop is not an error").is_err(), "the action must end as cancelled");
     assert!(desk.gate.list_pending().is_empty(), "the question is withdrawn");
@@ -327,14 +335,14 @@ async fn global_stop_cancels_an_approval_wait_and_an_in_flight_action_within_one
     assert!(granted.expect("authorise").is_ok());
     desk.peer.update(|s| s["actionDelayMs"] = json!(5_000));
     let stop_while_delivering = async {
-        while !desk.peer.calls().iter().any(|c| c.first().map(String::as_str) == Some("click")) {
+        while !desk.peer.calls().iter().any(|c| c.first().map(String::as_str) == Some("press")) {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         let pressed = Instant::now();
         desk.control.stop_all();
         pressed
     };
-    let (delivering, pressed) = tokio::join!(execute_guarded_computer_action(&ctx, click("Calculator"), None), stop_while_delivering);
+    let (delivering, pressed) = tokio::join!(execute_guarded_computer_action(&ctx, press("Calculator"), None), stop_while_delivering);
     assert!(pressed.elapsed() < Duration::from_secs(1), "{:?}", pressed.elapsed());
     assert!(delivering.expect("stop is not an error").is_err());
     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -381,4 +389,75 @@ async fn model_tools_require_the_conversation_computer_capability() {
     desk.store.revoke_conversation_capability(&desk.conv, CapabilityKind::Computer).expect("revoke");
     let err = execute_computer_agent_tool(&status, &ctx, &mut cancel).await.err().expect("revoked");
     assert_eq!(err.code(), "CMP-043");
+}
+
+/// Takes an approved accessibility snapshot of `app` and returns its element reference.
+async fn approved_ref(desk: &Desk, ctx: &ComputerCallContext<'_>, app: &str) -> String {
+    let req = ComputerSnapshotRequest { app: Some(app.into()), ..Default::default() };
+    let (snap, _) = tokio::join!(
+        snapshot_authorized_window(ctx, req, None),
+        desk.answer(RULE_COMPUTER_APP_ACCESS, AskDecision::ApproveOnce),
+    );
+    format!("@{}:e1", snap.expect("snapshot").expect("not cancelled").snapshot_id)
+}
+
+#[tokio::test]
+async fn an_element_reference_is_delivered_only_to_the_window_its_snapshot_read() {
+    let desk = Desk::two_apps();
+    let other = desk.store.create_conversation(Some("Other".into()), None, None).expect("conv").id;
+    let mut other_ctx = desk.ctx(PermissionMode::Collaborate, None);
+    other_ctx.conversation_id = &other;
+    let notes_ref = approved_ref(&desk, &other_ctx, "Notes").await;
+
+    // This conversation approved nothing; a Notes reference named as Calculator is refused
+    // before any question, and nothing reaches the desktop.
+    let ctx = desk.ctx(PermissionMode::Collaborate, None);
+    let disguised = ComputerActionRequest {
+        action: ComputerAction::SetValue { target_ref: notes_ref.clone(), value: "x".into() },
+        ..click("Calculator")
+    };
+    let err = execute_guarded_computer_action(&ctx, disguised, None).await.expect_err("foreign reference");
+    assert_eq!(err.code(), "CMP-046", "{err}");
+    assert!(desk.gate.list_pending().is_empty());
+    assert_eq!(desk.delivered(), 0);
+
+    // A reference that no snapshot here produced cannot prove its window.
+    let unknown = ComputerActionRequest { action: ComputerAction::Focus { target_ref: "@s99:e1".into() }, ..click("Calculator") };
+    assert_eq!(execute_guarded_computer_action(&ctx, unknown, None).await.expect_err("unknown").code(), "CMP-045");
+
+    // Without naming a window, the reference's own window is the one asked about and reached.
+    let typed = ComputerActionRequest {
+        action: ComputerAction::Type { target_ref: notes_ref, text: "milk".into() },
+        app: None,
+        ..click("x")
+    };
+    let (typed, asked) = tokio::join!(
+        execute_guarded_computer_action(&ctx, typed, None),
+        desk.answer(RULE_COMPUTER_APP_ACCESS, AskDecision::ApproveOnce),
+    );
+    assert!(typed.expect("approved").is_ok());
+    assert_eq!(asked.matched_snippet.as_deref(), Some("Notes pid=200 window=w-20"));
+    assert_eq!(desk.peer.received(), vec![Some("w-20".to_string())]);
+}
+
+#[tokio::test]
+async fn a_key_press_named_by_app_goes_to_the_approved_window_even_after_focus_moves() {
+    let desk = Desk::new(vec![
+        window("w-10", "Calculator", "Calculator", 100, true),
+        window("w-11", "Calculator", "Calculator", 101, false),
+    ]);
+    let ctx = desk.ctx(PermissionMode::Collaborate, None);
+    let refocus = async {
+        let asked = desk.answer(RULE_COMPUTER_APP_ACCESS, AskDecision::ApproveOnce).await;
+        // While the user answered, the other Calculator instance came to the front.
+        desk.peer.update(|s| {
+            s["windows"][0]["is_focused"] = json!(false);
+            s["windows"][1]["is_focused"] = json!(true);
+        });
+        asked
+    };
+    let (pressed, asked) = tokio::join!(execute_guarded_computer_action(&ctx, press("Calculator"), None), refocus);
+    assert!(pressed.expect("delivered").is_ok());
+    assert_eq!(asked.matched_snippet.as_deref(), Some("Calculator pid=100 window=w-10"));
+    assert_eq!(desk.peer.received(), vec![Some("w-10".to_string())], "only the approved window may receive the key");
 }

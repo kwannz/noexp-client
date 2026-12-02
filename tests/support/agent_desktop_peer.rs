@@ -5,6 +5,9 @@
 //! `windows` (the live window list), `screenshot` (`width`/`height` of the PNG it renders),
 //! `actionDelayMs` (how long an input action takes) and `rawListWindows` (verbatim
 //! `list-windows` data, for malformed-protocol cases). Each invocation's argv is logged.
+//! Like agent-desktop, a ref (`@<snapshot>:eN`) stays pinned to the window its snapshot read,
+//! and `snapshot --root <ref>` reads that window; each delivered action records the window
+//! that received it (`received`; `null` for raw screen coordinates, launch and close).
 //! The PNG it returns is a real image whose colour follows the number of delivered actions,
 //! so two captures are byte-identical exactly when nothing was delivered between them.
 #![allow(dead_code)]
@@ -37,7 +40,13 @@ const reply = (ok, data, error) => {
   process.exit(ok ? 0 : 1);
 };
 const sameApp = (w, app) => w.app_name.toLowerCase() === app.toLowerCase() || w.bundle_id === app;
+const refWindow = (ref) => {
+  const sid = /^@([^:]+):/.exec(ref ?? "")?.[1];
+  const wid = sid ? (state.snapshots ?? {})[sid] : undefined;
+  return wid ? state.windows.find((w) => w.id === wid) : undefined;
+};
 const pickWindow = () => {
+  if (flag("--root")) return refWindow(flag("--root"));
   const wid = flag("--window-id"), app = flag("--app");
   if (wid) return state.windows.find((w) => w.id === wid);
   if (app) {
@@ -88,8 +97,9 @@ if (cmd === "list-windows") {
 if (cmd === "snapshot") {
   const w = pickWindow();
   if (!w) reply(false, null, { code: "WINDOW_NOT_FOUND", message: "no such window" });
-  state.seq = (state.seq ?? 0) + 1; save();
+  state.seq = (state.seq ?? 0) + 1;
   const sid = `s${state.seq}`;
+  state.snapshots = { ...(state.snapshots ?? {}), [sid]: w.id }; save();
   reply(true, {
     app: w.app_name, window: { id: w.id, title: w.title }, snapshot_id: sid, complete: true, ref_count: 1,
     tree: { role: "window", name: w.title, children: [
@@ -105,8 +115,13 @@ if (cmd === "screenshot") {
   reply(true, { format: "png", width, height, scale_factor: 2.0, data: png(width, height, shade).toString("base64") });
 }
 if (state.actionDelayMs) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, state.actionDelayMs);
+const refArg = args.find((a) => a.startsWith("@"));
+const windowed = refArg !== undefined || cmd === "press" || cmd === "focus-window";
+const receiver = !windowed ? null : (refArg !== undefined ? refWindow(refArg) : pickWindow());
+if (windowed && !receiver) reply(false, null, { code: "STALE_REF", message: "the target window is gone" });
 state.counter = (state.counter ?? 0) + 1;
 state.delivered = [...(state.delivered ?? []), rawArgs];
+state.received = [...(state.received ?? []), receiver ? receiver.id : null];
 save();
 reply(true, { disposition: { delivery: headed ? "physical" : "semantic", retry: "unsafe" } });
 "#;
@@ -165,6 +180,11 @@ impl DesktopPeer {
     /// Input actions the peer actually delivered, in order, as argv lists.
     pub fn delivered(&self) -> Vec<Vec<String>> {
         serde_json::from_value(self.state()["delivered"].clone()).unwrap_or_default()
+    }
+
+    /// The window that received each delivered action (`None` for raw screen coordinates, launch and close).
+    pub fn received(&self) -> Vec<Option<String>> {
+        serde_json::from_value(self.state()["received"].clone()).unwrap_or_default()
     }
 
     /// Every argv the driver invoked the peer with.
