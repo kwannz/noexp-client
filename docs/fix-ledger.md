@@ -1260,3 +1260,33 @@ Node 脚本、测试与 bench 仍直接读环境变量，名字与登记表一�
 先失败的真实 AppContext 回归在收到完整 HTTP 模型请求时已能读到检查点，但缺 `checkpoint_ms`；修后通过，并验证快照保存工作区当前字节与未跟踪文件、HEAD 和用户暂存区字节不变。app 检查点套件 3/3、driver 的无提交仓库/损坏引用/worktree/回滚套件 16/16 通过；`pnpm check` 21 项零错误、零警告。只读独立复审未发现安全阻断。所有测试使用临时 SQLite、真实 Git、真实 HTTP/SSE 与显式文件密钥后端，未读取用户 profile、钥匙串或浏览器。
 
 完整 L 组做了五组配对，每轮为 1 cold + 10 warm；保留全部结果，未挑选过线结果。按前后对应的 warm p95，前三组为 `332.5 → 274.9`、`168.1 → 280.0`、`130.6 → 91.1` ms，最后两组为 `215.3 → 194.1`、`150.5 → 108.0` ms。各轮都有成功检查点；负载变化仍能让修后超线，因此这里只记录局部改善，不宣称 L1 最终验收通过。原始 JSON 与汇总位于本隔离工作树的 `bench/results/*-nc-l1-{pair,final-pair}-*.json`、`bench/results/nc-l1-comparison.md`（本地证据，未入库）。未测：本批桌面/Web 真机路径；完整 `pnpm test` 与冻结最终二进制的全量 strict 基准由集成树统一执行并记录。
+
+<a id="m14b-fixture-01"></a>
+### M14B-FIXTURE-01：并行浏览器基准使用显式 HTTPS 测试入口
+
+来源：M14b 剩余验收。旧夹具直接让 Researcher 导航 `127.0.0.1`，与真实产品 S-10 内网限制冲突。旧实现真实运行的地址契约测试先失败（得到 `http:`，要求 `https:`）。现只改基准环境：`NOEXP_EGO_CONTRACT_PUBLIC_ORIGIN` 指向临时 HTTPS 入口，`NOEXP_EGO_CONTRACT_PORT` 指定该入口唯一转发的本轮 loopback 端口。监听器仅返回三个固定 GET 页面和独立、禁止缓存的本轮 health 标记；其他路径 404、其他方法 405，不读文件、不代理请求。开始浏览前必须通过公网 HTTPS 读回同一本轮标记；不接受重定向。三名 Researcher、三次重叠页面请求和模型请求、三个不同页面关闭与会话空间保留的断言不变；同源的三个页面仍须并发。显式 profile 配置不匹配时记失败。清理复用 `cleanupResources`，一项失败仍尝试关闭监听器及释放空间，并保留原错误。
+
+`node --test tests/m14b-fixture.test.mjs` 三项真实 socket 回归通过：固定路由与方法、health 不污染访问记录、三请求重叠、挂起请求关闭、重复关闭和非法 HTTPS 配置。它们不启动浏览器或 tunnel，不证明公网 HTTPS 或完整 M14b 已通过。`pnpm check` 21 项零错误、零警告，初始 test-gateway server 与前端构建通过。独立复审要求结果只能在清理成功后写入，现清理失败只产生一行 FAIL，不会同时计 PASS；复审无剩余阻断。完整门禁由集成树统一执行。
+
+**本次环境证据（2026-12-03）：BLOCKED，未执行完整 M14b。** 新建独立 user-data-dir 的 Ego 实例；浏览器启动侧必须使用 `--startup-ego-browser-service=<名称>`，CLI 使用 `--ego-server-name=<同名>`。正确命名后真实 CLI 能连接，但返回 `Please complete the onboarding process first`；用户暂时无法操作，未写偏好绕过初始化。官方 `help()` 只提供 `profiles()` 列已有 profile 和 `taskSpace(..., { profileId })` 选择，未提供创建 profile API。未执行个人 profile 枚举或页面操作，未创建 tunnel、未接触系统钥匙串；默认 Ego 服务与用户页面不清理。日志及红绿证据保存在本机 `/Users/leon/Documents/Codex/2026-12-03/nc-m14b/evidence/`。
+
+**重跑条件与命令。** 用户先完成隔离实例引导且不导入个人数据，创建本轮专用、非默认 `noexp-contract` profile；记录实际 ID，不能以环境变量有值代替隔离证明。为该实例准备一个仅转发参数的可执行脚本，统一供产品 driver、基准检查和清理使用，不修改已安装 CLI：
+
+```sh
+#!/bin/sh
+exec "/absolute/path/to/real/ego-browser" --ego-server-name=noexp-m14b-contract "$@"
+```
+
+只允许临时 HTTPS tunnel 转发至下列本轮专用端口；不得指向 noexp、Ego 调试端口、文件服务器或其他服务。入口由验收操作者创建和销毁，基准不管理 tunnel，也不自动探测个人环境。在独立 target 构建 `server --features test-gateway` 和前端后运行（路径、profile ID、HTTPS 域名及已保留的专用端口按实际环境填写）：
+
+```sh
+EGO_BROWSER_BIN=/absolute/path/to/ego-contract \
+NOEXP_EGO_CONTRACT_PROFILE='<test-owned-profile-id>' \
+NOEXP_EGO_CONTRACT_PUBLIC_ORIGIN='https://<temporary-fixture-host>' \
+NOEXP_EGO_CONTRACT_PORT=49671 \
+NOEXP_SERVER_BIN=/absolute/path/to/test-gateway/server \
+NOEXP_TEST_MODE=1 NOEXP_SECRET_BACKEND=file \
+node bench/scenarios/r2-parallel.mjs
+```
+
+该入口执行 R2 与 M14b，失败或未观测返回非零；完整报告用相同环境执行 `node bench/run.mjs --only=R --skip-build --strict`。结束后关闭本轮 tunnel 和测试实例、删除本轮临时 profile；禁止清默认浏览器或复用个人 profile。当前未完成这些前置条件，不能将 M14b 记为通过。

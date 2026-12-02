@@ -45,6 +45,8 @@ The current isolated integration preserves the card 2–6 behavior and main's M7
   - `git` for isolated Worktree, unified Diff, and turn Checkpoint rollbacks
   - **Qdrant** (optional) for external Memory Palace storage
 
+M14b real-browser acceptance requires an initialized, test-owned non-default `noexp-contract` profile; it must never use a personal profile. Its fixture now takes an explicit HTTPS origin and dedicated loopback port, without changing the product's private-network guard. Fixed-route HTTP tests are separate from full browser acceptance, which remains blocked until that isolated profile is ready. Setup, the named-service CLI wrapper and the exact rerun command are in [M14B-FIXTURE-01](docs/fix-ledger.md#m14b-fixture-01).
+
 ---
 
 ## Quick Start
