@@ -852,3 +852,52 @@ AGENTS.md 要求整个应用在系统钥匙串里只占一个条目、存全部�
 - 390px 下关闭右侧工具区的用例改为断言焦点回到"切换右侧工作区"按钮，与抽屉用例一致。
 - 注册表的 `group` 字段没有任何产品代码读取，已删除。
 - 上表补记了两处删除的提示：Tools 菜单的后台任务提示圆点与 System 菜单的用量徽标。
+<a id="infra-01"></a>
+
+### INFRA-01（审计 INFRA-01 / GOV-038）：kernel 端口删除编造结果的默认方法体，`pnpm check` 规则 18 禁止复发
+
+审计指出 `crates/kernel/src/ports.rs` 的 `BrowserDriver`、`SshDriver`、`PluginHost`、`MemoryStore` 仍带固定结果的默认实现（`allocate_page → Ok("p1")`、`is_available → true`、`health_check → Ok("browser driver ready")`、`list_profiles`/`list_config_aliases`/`health_check_plugins → Ok(Vec::new())`、`hand_off_space` 编一个空 URL 的交接信息、`import_entries`/`rebuild_index`/`delete_auto_for_conversation → Ok(0)`、`take_over_space` 固定报"找不到"等）。按 rustfmt 后的代码复核：19 个默认方法体从不使用 `self`，另有 4 个虽委托给其他方法却静默丢弃参数（`allocate_space_with_profile` 丢 `profile_id`、`execute_compound_actions_on_page` 丢页面与截图、`call_tool_with_options` 丢超时与取消、`export_entries` 静默截到 10,000 条）。四个 trait 的生产实现（`EgoLiteDriver`、`SystemSshExecutor`、`McpStdioPluginHost`、`EmbeddedSqliteMemoryStore`、`QdrantMemoryStore`、`RoutedMemoryStore`）已全部自行实现这些方法，没有生产驱动走到编造值；默认体的唯一作用是让漏写方法的实现者在编译期不报错、运行期返回假成功。
+
+修复：上述 23 个默认体全部删除，改为必须实现的方法；唯一保留的默认体是 `BrowserDriver::finish_space`（委托 `release_space`，不丢参数），`EgoLiteDriver` 里与之逐字相同的覆盖实现随之删除。Qdrant 的 `rebuild_index` 本来就返回明确错误，不变。测试里的 12 个驱动替身补齐缺失的方法：用不到的写 `unreachable!("<方法> is outside this test")`，测试确实走到的（`is_available`、`allocate_space_with_profile`、`execute_compound_actions_on_page`、`set_space_status`、`cancel_active`）显式写出替身的脚本行为，不再靠 trait 默认值。`context_gather.rs` 与 `tools/browser_ssh.rs` 因此超过 1,000 行，其内联测试模块原样移到 `run/tests/context_gather.rs`、`tools/tests/browser_ssh.rs`（`#[path]`，与 `tools/tests/ssh_manager_probe_reconnect.rs` 同一约定）。
+
+规则 18：`scripts/check-port-defaults.mjs`（接入 `scripts/check.mjs`）先把注释与字符串内容置空，再找出 `ports.rs` 中每个 trait 里带方法体的方法，方法体不出现 `self` 即报错（固定 `Ok(..)`、字面量、空 `Vec`、构造的结构体或固定错误都属此类）。测试 `tests/check-port-defaults.test.mjs`："[INFRA-01] the kernel ports carry no default body that fabricates a result" 对仓库真实的 `ports.rs` 运行规则，修复前报 19 条（失败），修复后 0 条；"[INFRA-01] check rule 18 rejects a port default body that returns a fixed value and fails pnpm check" 用红色夹具验证 `Ok("p1".to_string())`、`true`、`Ok(Vec::new())`、`vec![]`、注释与字符串里含 `self` 的固定错误均被报出，委托 `self` 的 `finish_space` 与无方法体的必需方法不报，CLI 退出 1。没有生产驱动行为变化（生产实现原本已覆盖全部方法），因此不存在"之前返回假成功、现在返回真实结果"的产品路径；真机验收不适用。
+
+第二轮复审（规则 18 覆盖面）：规则原先只读 `crates/kernel/src/ports.rs`，文件不存在时返回零条发现，等于静默通过；而规则 15 的单文件 1,500 行上限会促使 `ports.rs` 被拆分。现改为扫描 `crates/kernel/src` 下（含子目录）的每个 `.rs` 文件（文件列表与规则 15 共用 `scripts/check-kernel-files.mjs` 的 `kernelRustFiles`），并且一个 trait 都找不到时报错，而不是什么都没查就通过。测试："[INFRA-01] check rule 18 scans every .rs file under crates/kernel/src, subdirectories included"（`ports/browser.rs` 与 `computer.rs` 夹具，修复前 0 条、失败）；"[INFRA-01] check rule 18 fails loudly when no port trait is found under crates/kernel/src"（目录缺失、只有注释里的 trait 两种情况，修复前 0 条、失败；修复后各 1 条，CLI 退出 1）。`tests/check-script.test.mjs` 中 4 个在临时目录里期望整套检查通过的夹具（GOV-023、MOTION-01、KERNEL-CAP-02、LINT-FMT-01）随之各写入一个最小的 kernel trait 文件，否则规则 18 会按设计报"找不到 trait"。扩大扫描后规则立即报出 `computer.rs` 的 `ComputerDriver::cancel_active → Ok(false)`，见下一段。
+
+`ComputerDriver::cancel_active` 的默认体 `Ok(false)` 删除，改为必须实现。唯一实现 `AgentDesktopDriver`（`crates/drivers/src/computer/driver.rs`）本来就有真实实现（向在途动作发取消信号，无在途动作才返回 `false`），工作区内没有其他实现者，因此没有产品行为变化；调用方 `run/runner.rs` 与 `tools/computer_tools.rs` 对错误的处理不变。失败测试即 "[INFRA-01] the kernel ports carry no default body that fabricates a result"：扩大扫描后报 `crates/kernel/src/computer.rs:484`（失败），删除后 0 条。真机验收不适用（无产品行为变化）。
+
+规则 18 收紧（第二轮复审）：原判据只看方法体是否出现 `self`，`{ let _ = self; Ok("p1".into()) }` 这样提一下 `self` 却仍返回固定值的默认体能通过。现在另查方法体返回的值：尾表达式或顶层 `return` 若是字面量，或由构造与转换包起来的字面量（`Ok(lit)`、`Some(lit)`、`Err(AppError::X("..".into()))`、`vec![]`、`Vec::new()`、`String::new()`、`String::from("..")`、`0`、`true`/`false`、`None`、`Status::Unknown` 这类单元变体），无论前面有什么语句都报错，消息写明"returns a fixed value"。从 `self` 推导的返回值（`self.release_space(id).await`、`Ok(st.available)`、`Ok(if .. { format!(..) } else { .. })`）不报。测试 "[INFRA-01] check rule 18 flags a default body that mentions self but still returns a literal" 用 9 个红色夹具（`Ok("p1".into())`、`Some(3)`、`Ok(vec![])`、`Vec::new()`、`String::new()`、`0`、`true`、`return false;`、`Ok(String::from(..))`，各自先写 `let _ = self` 一类语句）与 3 个从 `self` 推导的夹具，修复前 0 条（失败），修复后恰好报出 9 条。仓库现有 kernel 文件在新判据下仍为 0 条。
+
+规则 18 再收紧（第三轮复审）：复审探针表明上一版只看尾表达式与顶层 `return`，以下写法仍能通过：(a) 嵌套的 `return`（`if .. { return Ok("p1".into()); }`）；(b) `if`/`else` 某一分支或 `match` 某一分支的尾值是字面量；(d) `Ok(format!("p1"))`、`Ok(("p1").into())`。现在方法体的任一返回位置都要检查：尾表达式、每个 `return` 表达式（含嵌套）、以及这些位置上的 `if`/`else` 分支尾值、`match` 分支值与块的尾值（递归展开，也包括包在单参数调用里的情形，如 `Ok(if .. { .. } else { .. })`）；只要有一个位置是固定值就报错。固定值新增两类：只有字面量、没有 `{..}` 占位符的 `format!`（字符串内容置空时保留 `{` 标记，因此 `format!("ready {v}")` 不算），以及括号包起来再 `.into()`/`.to_string()` 的字面量。测试 "[INFRA-01] check rule 18 flags a literal in any return position: nested return, if/else and match tails, format! and parenthesised literals" 用 6 个红色夹具（嵌套 `return`、`else` 分支、`match` 分支、`format!("p1")`、`("p1").into()`、`Ok(match .. { .. => { false } })`）与 2 个每个返回位置都从 `self` 推导的夹具，修复前 0 条（失败），修复后恰好报出 6 条。
+
+收紧后规则立即报出仓库里的 `ComputerDriver::health_check`（`crates/kernel/src/computer.rs`）：不可用时固定返回 `"agent-desktop not installed"`。这是真问题：`AgentDesktopDriver::status` 在已安装但 `status` 调用失败（例如权限被拒）时同样给出 `available: false`，并把原因放在 `detail` 里，默认体却一律说"未安装"。现在不可用分支报 `agent-desktop unavailable: <status.detail>`（`detail` 为空时写明 "no reason reported"）。测试 `crates/drivers/tests/computer_driver_tests.rs` 的 `health_check_reports_the_status_detail_when_agent_desktop_is_installed_but_unavailable` 用真实子进程扮演已安装但报 `PERM_DENIED` 的 agent-desktop，修复前得到 "agent-desktop not installed"（失败），修复后结果含真实原因。工作区内没有生产代码调用 `ComputerDriver::health_check`，因此没有界面行为变化，真机验收不适用。
+
+
+<a id="infra-01c"></a>
+
+INFRA-01c（后续，只登记：静态规则的已知盲区，审查者必须逐个手工核对 kernel 端口的默认体）：规则 18 是静态启发式，下面两类它识别不了，本次不为此写脆弱的规则。(1) 先绑定到变量再返回的字面量，例如 `let v = "p1"; Ok(v.into())` 或 `let n = 0; Ok(n)`：要可靠识别得做数据流分析。(2) 通过 `self` 委托给另一个方法、却静默丢弃部分参数（例如本次已删除的 `allocate_space_with_profile` 丢 `profile_id`、`call_tool_with_options` 丢超时与取消）：参数可能被合法地忽略或改名后使用。另外，方法体里闭包内的 `return` 会被当作方法本身的返回值检查（偏严，不会漏报）。这些限制同时写在 `scripts/check-port-defaults.mjs` 的头注释里。处理方向：审查 kernel trait 的新默认体时逐个核对返回值来源与参数是否全部传下去。目前 kernel 里剩下的带体默认方法只有 `BrowserDriver::finish_space`（参数全部传给 `release_space`）与 `ComputerDriver::health_check`（无参数，结果由 `self.status()` 推导）。本条未修改代码。
+
+<a id="infra-01d"></a>
+
+### INFRA-01d（INFRA-01 第二轮复审）：Qdrant 记忆宫殿导出不再静默截到 10,000 条
+
+`QdrantMemoryStore::export_entries`（`crates/net/src/qdrant.rs`）只发一次 `points/scroll`，`limit` 固定为 10,000，也不读响应里的 `next_page_offset`：超过 10,000 条记忆的宫殿导出时只得到前 10,000 条，没有任何报错或提示，按导出再导入的用户会静默丢数据。修复：拆出 `scroll_page`，按 Qdrant 滚动接口的 `offset` / `next_page_offset` 每页 1,000 条翻到最后一页；翻页途中集合消失（HTTP 404）或服务器返回的下一页偏移不前进时报 `AppError::Gateway` 错误并写明已导出的条数，而不是返回部分结果。其他调用 `scroll_entries` 的路径（`list`、关键词 `search`）行为不变。测试用本地 Qdrant 协议对端（真实 HTTP 套接字，按点 id 排序、支持 `offset` 并返回 `next_page_offset`，与真实 Qdrant 一致；被测代码不改）：`qdrant::tests::export_entries_pages_through_every_point_beyond_ten_thousand` 在对端预置 10,001 条，修复前导出 10,000 条（失败），修复后 10,001 条且无重复。真实 Qdrant 实例本机没有，未做真机验收（缺：可连的 Qdrant 服务与配置了它的宫殿）。
+
+同处观察到、本次未改：关键词 `search` 与 `list` 只读第一页，见 [INFRA-01e](#infra-01e)。
+
+<a id="infra-01e"></a>
+
+### INFRA-01e（INFRA-01 第三轮复审，只登记，未修改代码）：Qdrant 关键词搜索与列表只看第一页，静默漏掉其余记忆
+
+位置：`crates/net/src/qdrant.rs`，`QdrantMemoryStore` 的 `MemoryStore::search` 与 `MemoryStore::list`，二者都经 `scroll_entries` 调用 `scroll_page(palace_id, room, limit, None)`：只发一次 `points/scroll`，不带 `offset`，也不读响应里的 `next_page_offset`。
+
+- `search(palace_id, query, room, limit)`：固定 `scroll_entries(palace_id, room, 500)`，只对返回的至多 500 个点做 `keyword_overlap_score` 打分，再排序截到 `limit`。宫殿（或 `room` 过滤后的范围）超过 500 条时，其余记忆永远不参与打分，结果里没有任何"只搜了部分"的提示或日志。
+- 这 500 条不是"最近的 500 条"：Qdrant 滚动按点 id 排序，而新记忆的点 id 是 `Uuid::new_v4()`（`save`，约第 379 行；已有 UUID 形式的条目 id 原样沿用，其他 id 经 `entry_id_to_qdrant_point_id` 散列成 UUID），因此被搜到的子集与时间无关、近似随机，最相关或最新的记忆同样可能被漏掉。
+- `list(palace_id, room, query, limit)` 同理：`scroll_entries(palace_id, room, limit.max(200))` 取第一页后才在本地做 `query` 子串过滤、按 `created_at` 倒序、截到 `limit`。超过 `max(limit, 200)` 条时，`query` 过滤只在这一页里找，"按时间倒序的前 `limit` 条"也只是这一页内的倒序，不是整个宫殿最新的 `limit` 条，同样没有提示。
+
+影响：使用 Qdrant 后端、单个宫殿（或房间）超过 500 条（搜索）或 `max(limit, 200)` 条（列表）的用户，搜索与列表静默返回不完整、与时间无关的结果，违反"不静默降级"。处理方向：复用 INFRA-01d 已有的按 `next_page_offset` 翻页逻辑遍历全部点（或改用 Qdrant 的服务端过滤与 `order_by` 按 `created_at` 排序），翻页失败时报错而不是返回部分结果；若出于成本保留上限，必须向调用方与用户说明只搜了多少条。测试方向：沿用 INFRA-01d 的本地 Qdrant 协议对端（真实 HTTP 套接字），预置超过 500 条、把唯一命中项放在 id 排序的第 501 条之后，断言 `search` 能找到；列表同理断言最新条目出现在结果中。
+
+### INFRA-01f（GOV-01）：规则 18 仍未覆盖的返回位置（接受的静态规则限制）
+
+第三轮复审验证规则 18 仍漏掉两类写法：作为尾表达式的 `loop { break Ok(固定值); }`（break 的值不扫描，loop/for/while 不产生叶子），以及包在一层括号里的 if/else 再取 `.into()`。连同 INFRA-01c 的 let 绑定间接与丢参数的委托，这些都是静态规则的已知限制，审查端口默认实现时须人工核对。另：INFRA-01e 中"Qdrant scroll 按点 id 顺序返回"只在仓库内的测试对端验证过，真实 Qdrant 的顺序未在仓库中核实。
+

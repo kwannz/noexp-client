@@ -736,3 +736,47 @@ fn unrecognised_test_mode_value_is_rejected_instead_of_read_as_off() {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+/// INFRA-01: the `ComputerDriver::health_check` default must report what `status` found, not a
+/// fixed "not installed" text, when agent-desktop is installed but its status call fails.
+#[cfg(unix)]
+#[tokio::test]
+async fn health_check_reports_the_status_detail_when_agent_desktop_is_installed_but_unavailable() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempdir().expect("tempdir");
+    let script_path = dir.path().join("agent-desktop-denied.mjs");
+    fs::write(
+        &script_path,
+        r#"#!/usr/bin/env node
+console.log(JSON.stringify({
+  version: "2.6",
+  ok: false,
+  command: process.argv[2] ?? "",
+  error: { code: "PERM_DENIED", message: "accessibility permission denied" }
+}));
+process.exit(1);
+"#,
+    )
+    .expect("write script");
+    fs::set_permissions(&script_path, fs::Permissions::from_mode(0o755)).expect("chmod");
+
+    let driver = AgentDesktopDriver::new(AgentDesktopConfig {
+        binary_path: Some(script_path),
+        session_id: None,
+        timeout_ms: 5_000,
+        disable_auto_discovery: true,
+    });
+
+    let st = driver.status().await.expect("status");
+    assert!(!st.available);
+    let health = driver.health_check().await.expect("health_check");
+    assert!(
+        health.contains("accessibility permission denied"),
+        "health_check must carry the status detail, got {health:?}"
+    );
+    assert!(
+        !health.contains("not installed"),
+        "an installed agent-desktop must not be reported as not installed, got {health:?}"
+    );
+}

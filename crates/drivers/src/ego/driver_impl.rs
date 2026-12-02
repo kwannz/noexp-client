@@ -203,10 +203,6 @@ impl BrowserDriver for EgoLiteDriver {
         Ok(space.state.clone())
     }
 
-    async fn finish_space(&self, space_id: &str) -> AppResult<bool> {
-        self.release_space(space_id).await
-    }
-
     async fn pick_element(&self, space_id: &str) -> AppResult<serde_json::Value> {
         let (ego_id_opt, page_label, page_lock) = {
             let mut guard = self.spaces.write().await;

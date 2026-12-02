@@ -11,6 +11,28 @@ struct CountingSshDriver {
 
 #[async_trait]
 impl SshDriver for CountingSshDriver {
+    async fn forward_port(
+        &self,
+        _host: &kernel::SshHostConfig,
+        _local_port: u16,
+        _remote_port: u16,
+    ) -> kernel::AppResult<kernel::SshPortForward> {
+        unreachable!("forward_port is outside this test")
+    }
+    async fn cancel_forward(
+        &self,
+        _host: &kernel::SshHostConfig,
+        _local_port: u16,
+        _remote_port: u16,
+    ) -> kernel::AppResult<bool> {
+        unreachable!("cancel_forward is outside this test")
+    }
+    async fn host_key_target(
+        &self,
+        _alias: &str,
+    ) -> kernel::AppResult<(String, u16, std::path::PathBuf)> {
+        unreachable!("host_key_target is outside this test")
+    }
     fn list_config_aliases(&self) -> AppResult<Vec<SshConfigAlias>> {
         Ok(Vec::new())
     }
@@ -189,6 +211,15 @@ struct FlakyReconnectDriver {
 
 #[async_trait]
 impl SshDriver for FlakyReconnectDriver {
+    fn list_config_aliases(&self) -> kernel::AppResult<Vec<kernel::SshConfigAlias>> {
+        unreachable!("list_config_aliases is outside this test")
+    }
+    async fn host_key_target(
+        &self,
+        _alias: &str,
+    ) -> kernel::AppResult<(String, u16, std::path::PathBuf)> {
+        unreachable!("host_key_target is outside this test")
+    }
     async fn check_state(&self, _host: &SshHostConfig) -> AppResult<SshHostState> {
         if self.master_alive.load(Ordering::SeqCst) {
             Ok(SshHostState::Connected)

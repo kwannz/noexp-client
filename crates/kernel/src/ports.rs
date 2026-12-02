@@ -301,18 +301,10 @@ pub trait MemoryStore: Send + Sync {
         limit: usize,
     ) -> AppResult<Vec<MemoryEntry>>;
     async fn delete(&self, palace_id: &str, entry_id: &str) -> AppResult<bool>;
-    async fn delete_auto_for_conversation(&self, _conversation_id: &str) -> AppResult<usize> {
-        Ok(0)
-    }
-    async fn export_entries(&self, palace_id: &str) -> AppResult<Vec<MemoryEntry>> {
-        self.list(palace_id, None, None, 10_000).await
-    }
-    async fn import_entries(&self, _palace_id: &str, _entries: &[MemoryEntry]) -> AppResult<usize> {
-        Ok(0)
-    }
-    async fn rebuild_index(&self, _palace_id: &str) -> AppResult<usize> {
-        Ok(0)
-    }
+    async fn delete_auto_for_conversation(&self, conversation_id: &str) -> AppResult<usize>;
+    async fn export_entries(&self, palace_id: &str) -> AppResult<Vec<MemoryEntry>>;
+    async fn import_entries(&self, palace_id: &str, entries: &[MemoryEntry]) -> AppResult<usize>;
+    async fn rebuild_index(&self, palace_id: &str) -> AppResult<usize>;
 }
 
 /// 5. Browser automation driver port (`crates/drivers`, Section 6.7).
@@ -325,13 +317,9 @@ pub trait BrowserDriver: Send + Sync {
     async fn allocate_space_with_profile(
         &self,
         conversation_id: Option<String>,
-        _profile_id: Option<String>,
-    ) -> Result<BrowserSpaceState, AppError> {
-        self.allocate_space(conversation_id).await
-    }
-    async fn is_available(&self) -> bool {
-        true
-    }
+        profile_id: Option<String>,
+    ) -> Result<BrowserSpaceState, AppError>;
+    async fn is_available(&self) -> bool;
     async fn release_space(&self, space_id: &str) -> Result<bool, AppError>;
     async fn list_spaces(&self) -> Result<Vec<BrowserSpaceState>, AppError>;
     async fn execute_compound_actions(
@@ -343,65 +331,34 @@ pub trait BrowserDriver: Send + Sync {
     async fn execute_compound_actions_on_page(
         &self,
         space_id: &str,
-        _page_label: Option<&str>,
+        page_label: Option<&str>,
         actions: &[BrowserAction],
         task_done_cleanup: bool,
-        _capture_screenshot: bool,
-    ) -> Result<BrowserExecResult, AppError> {
-        self.execute_compound_actions(space_id, actions, task_done_cleanup)
-            .await
-    }
-    async fn allocate_page(&self, _space_id: &str) -> AppResult<String> {
-        Ok("p1".to_string())
-    }
-    async fn close_page(&self, _space_id: &str, _page_label: &str) -> AppResult<bool> {
-        Ok(false)
-    }
+        capture_screenshot: bool,
+    ) -> Result<BrowserExecResult, AppError>;
+    async fn allocate_page(&self, space_id: &str) -> AppResult<String>;
+    async fn close_page(&self, space_id: &str, page_label: &str) -> AppResult<bool>;
     async fn set_space_status(
         &self,
-        _space_id: &str,
-        _status: BrowserSpaceStatus,
-    ) -> Result<(), AppError> {
-        Ok(())
-    }
-    async fn list_profiles(&self) -> AppResult<Vec<BrowserProfileInfo>> {
-        Ok(Vec::new())
-    }
-    async fn hand_off_space(&self, space_id: &str, reason: &str) -> AppResult<BrowserHandOffInfo> {
-        Ok(BrowserHandOffInfo {
-            space_id: space_id.to_string(),
-            reason: reason.to_string(),
-            url: String::new(),
-            instructions: String::new(),
-        })
-    }
-    async fn take_over_space(&self, space_id: &str) -> AppResult<BrowserSpaceState> {
-        Err(AppError::NotFound(format!(
-            "Browser space not found: {space_id}"
-        )))
-    }
+        space_id: &str,
+        status: BrowserSpaceStatus,
+    ) -> Result<(), AppError>;
+    async fn list_profiles(&self) -> AppResult<Vec<BrowserProfileInfo>>;
+    async fn hand_off_space(&self, space_id: &str, reason: &str) -> AppResult<BrowserHandOffInfo>;
+    async fn take_over_space(&self, space_id: &str) -> AppResult<BrowserSpaceState>;
+    /// Derived: finishing a space releases it unless the driver has more to tear down.
     async fn finish_space(&self, space_id: &str) -> AppResult<bool> {
         self.release_space(space_id).await
     }
-    async fn pick_element(&self, _space_id: &str) -> AppResult<Value> {
-        Err(AppError::Browser(
-            "Browser element picker unavailable".to_string(),
-        ))
-    }
-    async fn cancel_active(&self, _space_id: &str) -> AppResult<bool> {
-        Ok(false)
-    }
-    async fn health_check(&self) -> Result<String, AppError> {
-        Ok("browser driver ready".to_string())
-    }
+    async fn pick_element(&self, space_id: &str) -> AppResult<Value>;
+    async fn cancel_active(&self, space_id: &str) -> AppResult<bool>;
+    async fn health_check(&self) -> Result<String, AppError>;
 }
 
 /// 6. OpenSSH command driver port (`crates/drivers`, Section 6.8).
 #[async_trait]
 pub trait SshDriver: Send + Sync {
-    fn list_config_aliases(&self) -> AppResult<Vec<SshConfigAlias>> {
-        Ok(Vec::new())
-    }
+    fn list_config_aliases(&self) -> AppResult<Vec<SshConfigAlias>>;
     async fn check_state(&self, host: &SshHostConfig) -> AppResult<SshHostState>;
     async fn connect(&self, host: &SshHostConfig) -> AppResult<SshHostState>;
     async fn disconnect(&self, host: &SshHostConfig) -> AppResult<()>;
@@ -414,25 +371,17 @@ pub trait SshDriver: Send + Sync {
     ) -> AppResult<SshRawOutput>;
     async fn forward_port(
         &self,
-        _host: &SshHostConfig,
-        _local_port: u16,
-        _remote_port: u16,
-    ) -> AppResult<SshPortForward> {
-        Err(AppError::Ssh("Port forwarding unsupported".to_string()))
-    }
+        host: &SshHostConfig,
+        local_port: u16,
+        remote_port: u16,
+    ) -> AppResult<SshPortForward>;
     async fn cancel_forward(
         &self,
-        _host: &SshHostConfig,
-        _local_port: u16,
-        _remote_port: u16,
-    ) -> AppResult<bool> {
-        Ok(false)
-    }
-    async fn host_key_target(&self, _alias: &str) -> AppResult<(String, u16, std::path::PathBuf)> {
-        Err(AppError::Ssh(
-            "This SSH driver cannot resolve host key files".to_string(),
-        ))
-    }
+        host: &SshHostConfig,
+        local_port: u16,
+        remote_port: u16,
+    ) -> AppResult<bool>;
+    async fn host_key_target(&self, alias: &str) -> AppResult<(String, u16, std::path::PathBuf)>;
 }
 
 /// 7. MCP plugin host port (`crates/drivers`, Section 6.9).
@@ -447,20 +396,12 @@ pub trait PluginHost: Send + Sync {
         manifest: &PluginManifest,
         tool_name: &str,
         args: Value,
-        _timeout: Option<Duration>,
-        _cancel_rx: Option<watch::Receiver<bool>>,
-    ) -> AppResult<Value> {
-        self.call_tool(&manifest.id, tool_name, args).await
-    }
-    async fn is_running(&self, _plugin_id: &str) -> bool {
-        false
-    }
-    async fn health_check_plugins(
-        &self,
-        _enabled_ids: &[String],
-    ) -> AppResult<Vec<HealthCheckItem>> {
-        Ok(Vec::new())
-    }
+        timeout: Option<Duration>,
+        cancel_rx: Option<watch::Receiver<bool>>,
+    ) -> AppResult<Value>;
+    async fn is_running(&self, plugin_id: &str) -> bool;
+    async fn health_check_plugins(&self, enabled_ids: &[String])
+        -> AppResult<Vec<HealthCheckItem>>;
 }
 
 /// 9. Subsystem health probe port (implemented per crate, wired in Section 7.6).
