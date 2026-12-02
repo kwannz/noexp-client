@@ -1,6 +1,6 @@
 import { parseAppError } from "@/core/errors";
 import type { Skill, SkillCategory } from "@/core/bindings";
-import { normalizeEntityTag } from "@/core/skillHelpers";
+import { matchesSkillQuery, normalizeEntityTag } from "@/core/skillHelpers";
 
 export type SkillCategoryFilter = "all" | SkillCategory;
 
@@ -80,19 +80,7 @@ export function filterSkills(
   return skills.filter((skill) => {
     if (cat !== "all" && skill.category !== cat) return false;
     if (tag && !skill.tags.some((t) => t.toLowerCase() === tag)) return false;
-    if (q) {
-      const haystacks = [
-        skill.title,
-        skill.subtitle,
-        skill.category,
-        skill.recommendedRole ?? "",
-        skill.systemPrompt,
-        ...skill.tags,
-        ...skill.checklist,
-      ];
-      if (!haystacks.some((h) => h.toLowerCase().includes(q))) return false;
-    }
-    return true;
+    return matchesSkillQuery(skill, q);
   });
 }
 

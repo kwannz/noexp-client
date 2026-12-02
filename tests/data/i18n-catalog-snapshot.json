@@ -204,7 +204,7 @@
   "chat.newChatTitle": "New Chat",
   "chat.nextBranchAria": "Next branch",
   "chat.noResponse": "No response received. Select Retry to try again.",
-  "chat.placeholder": "Ask noexp to build, analyze, or preview… (Type @ for skills, drop files or paste images)",
+  "chat.placeholder": "Ask noexp to build, analyze, or preview… (Type / for skills and commands, @ to mention, drop files or paste images)",
   "chat.presetSessionTitle": "{preset} Session",
   "chat.previousBranchAria": "Previous branch",
   "chat.previousDraftSaved": "Previous draft saved before loading starter prompt.",
@@ -1591,7 +1591,13 @@
   "sidebar.searchWorkspaces": "Workspaces",
   "sidebar.searchEmpty": "No matching chats or workspaces",
   "sidebar.searchClose": "Close search",
-  "sidebar.searching": "Searching…"
+  "sidebar.searching": "Searching…",
+  "composer.mentionGroup.commands": "Commands",
+  "composer.slashHeader": "Skills and commands",
+  "composer.slashEmpty": "No matching skills or commands. Press Esc to keep typing text.",
+  "composer.commandSlides": "Turn the latest reply into slides",
+  "composer.commandWorkflow": "Open Workflows",
+  "composer.commandUnavailable": "{command} is not available here. Nothing was sent."
  },
  "zh-CN": {
   "app.title": "noexp",
@@ -1798,7 +1804,7 @@
   "chat.newChatTitle": "新对话",
   "chat.nextBranchAria": "下一个分支",
   "chat.noResponse": "未收到响应。可点击「重试」重新生成。",
-  "chat.placeholder": "让 noexp 帮你构建、分析或实时预览…（输入 @ 调用技能，拖入文件或粘贴图片）",
+  "chat.placeholder": "让 noexp 帮你构建、分析或实时预览…（输入 / 选择技能或命令，输入 @ 提及，拖入文件或粘贴图片）",
   "chat.presetSessionTitle": "{preset} 会话",
   "chat.previousBranchAria": "上一个分支",
   "chat.previousDraftSaved": "载入快捷提示前已为你暂存原草稿。",
@@ -3185,7 +3191,13 @@
   "sidebar.searchWorkspaces": "工作区",
   "sidebar.searchEmpty": "没有找到匹配的对话或工作区",
   "sidebar.searchClose": "关闭搜索",
-  "sidebar.searching": "正在搜索…"
+  "sidebar.searching": "正在搜索…",
+  "composer.mentionGroup.commands": "命令",
+  "composer.slashHeader": "技能与命令",
+  "composer.slashEmpty": "没有匹配的技能或命令。按 Esc 继续输入文字。",
+  "composer.commandSlides": "将最新回复做成幻灯片",
+  "composer.commandWorkflow": "打开工作流",
+  "composer.commandUnavailable": "{command} 在这里不可用，未发送任何内容。"
  },
  "zh-TW": {
   "app.title": "noexp",
@@ -3392,7 +3404,7 @@
   "chat.newChatTitle": "新對話",
   "chat.nextBranchAria": "下一個分支",
   "chat.noResponse": "未收到回應。可點選「重試」重新產生。",
-  "chat.placeholder": "讓 noexp 幫你建構、分析或即時預覽…（輸入 @ 呼叫技能，拖入檔案或貼上圖片）",
+  "chat.placeholder": "讓 noexp 幫你建構、分析或即時預覽…（輸入 / 選擇技能或指令，輸入 @ 提及，拖入檔案或貼上圖片）",
   "chat.presetSessionTitle": "{preset} 工作階段",
   "chat.previousBranchAria": "上一個分支",
   "chat.previousDraftSaved": "載入快捷提示前已為你暫存原草稿。",
@@ -4779,6 +4791,12 @@
   "sidebar.searchWorkspaces": "工作區",
   "sidebar.searchEmpty": "找不到符合的對話或工作區",
   "sidebar.searchClose": "關閉搜尋",
-  "sidebar.searching": "正在搜尋…"
+  "sidebar.searching": "正在搜尋…",
+  "composer.mentionGroup.commands": "指令",
+  "composer.slashHeader": "技能與指令",
+  "composer.slashEmpty": "沒有符合的技能或指令。按 Esc 繼續輸入文字。",
+  "composer.commandSlides": "將最新回覆製成投影片",
+  "composer.commandWorkflow": "開啟工作流",
+  "composer.commandUnavailable": "{command} 在這裡無法使用，未傳送任何內容。"
  }
 }

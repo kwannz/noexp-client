@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   AlertCircle, ArrowUp, AtSign, Check, FileCode2, Globe, Loader2,
   Plus, RotateCcw, Sparkles, Square, Upload, Wand2, X, Zap,
@@ -11,7 +11,7 @@ import {
 } from "@/core/atMentions";
 import { translatePreset, useI18n } from "@/core/i18n";
 import { cyclePermissionMode } from "@/core/permissionHelpers";
-import { mergeSkillIntoDraft } from "@/core/skillHelpers";
+import { findComposerTrigger, matchesSkillQuery, mergeSkillIntoDraft, type ComposerTrigger } from "@/core/skillHelpers";
 import { isImeComposing } from "@/ui/ime";
 import { getRunPhaseLabel, shouldShowComposerPhaseChip } from "@/ui/phase";
 import { cn } from "@/ui/utils";
@@ -20,6 +20,7 @@ import { Badge, Button, Tooltip } from "@/ui/primitives";
 import { AtMentionMenu, type MentionItem } from "@/features/chat/AtMentionMenu";
 import { PermissionModePill, QuickSkillPicker } from "@/features/chat/QuickSkillPicker";
 import { ReasoningEffortPill } from "@/features/chat/ReasoningEffortPill";
+import { composerCommands, findDraftCommand } from "@/features/chat/composerCommands";
 import { selectChatDraft, useChatStore } from "@/features/chat/store";
 import { processAttachmentFiles, readFileAsAttachment } from "@/features/chat/attachments";
 
@@ -42,6 +43,10 @@ interface ComposerProps {
   onSelectPreset: (preset: Skill) => void;
   onClearPreset: () => void;
   onOpenSkillsDrawer?: () => void;
+  /** CREAO-03: `/slide` opens the latest reply as a slide deck; offered only when given. */
+  onOpenSlides?: () => void;
+  /** CREAO-03: `/workflow` opens the workflows tab; offered only when given. */
+  onOpenWorkflows?: () => void;
   onSelectSpace?: (spaceId: string) => void;
   permissionMode?: PermissionMode;
   onChangePermissionMode?: (mode: PermissionMode) => void;
@@ -80,6 +85,8 @@ export function Composer({
   onSelectPreset,
   onClearPreset,
   onOpenSkillsDrawer,
+  onOpenSlides,
+  onOpenWorkflows,
   onSelectSpace,
   permissionMode = "collaborate",
   onChangePermissionMode,
@@ -100,6 +107,7 @@ export function Composer({
   dismissPopovers = false,
 }: ComposerProps) {
   const { t } = useI18n();
+  const menuId = useId();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const localTextareaRef = useRef<HTMLTextAreaElement>(null);
   const resolvedRef = inputRef ?? localTextareaRef;
@@ -128,7 +136,8 @@ export function Composer({
 
   const [isDragOver, setIsDragOver] = useState(false);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
-  const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+  const [trigger, setTrigger] = useState<ComposerTrigger | null>(null);
+  const [commandNotice, setCommandNotice] = useState<string | null>(null);
   const [mentionIndex, setMentionIndex] = useState(0);
   const [showEnhanceDiff, setShowEnhanceDiff] = useState(true);
   const [skillInjectNotice, setSkillInjectNotice] = useState<string | null>(
@@ -172,9 +181,39 @@ export function Composer({
     return () => observer.disconnect();
   }, [value, resolvedRef]);
 
+  const commands = useMemo(
+    () => composerCommands({ onOpenSlides, onOpenWorkflows }),
+    [onOpenSlides, onOpenWorkflows],
+  );
   const mentionItems = useMemo<MentionItem[]>(() => {
-    if (mentionQuery === null) return [];
-    const q = mentionQuery.toLowerCase();
+    if (!trigger) return [];
+    const q = trigger.query.toLowerCase();
+    if (trigger.marker === "/") {
+      // CREAO-03: commands whose surface exists here, then the saved skills that match.
+      return [
+        ...commands.filter((c) => c.run && c.name.startsWith(`/${q}`)).map((c) => ({
+          id: `command:${c.name}`,
+          group: "commands" as const,
+          kind: "command" as const,
+          label: c.name,
+          subtitle: t(c.description),
+          badge: t("composer.mentionGroup.commands"),
+          run: c.run,
+        })),
+        ...presets.filter((p) => {
+          const loc = translatePreset(p, t);
+          return matchesSkillQuery(p, q, [loc.title, loc.subtitle]);
+        }).map((p) => ({
+          id: `preset:${p.id}`,
+          group: "skills" as const,
+          kind: "preset" as const,
+          label: translatePreset(p, t).title,
+          subtitle: translatePreset(p, t).subtitle,
+          badge: t("composer.mentionGroup.skills"),
+          preset: p,
+        })),
+      ];
+    }
     const list: MentionItem[] = [
       ...groupBots.map((bot) => ({
         id: `member:${bot.id}`,
@@ -233,7 +272,7 @@ export function Composer({
         .toLowerCase()
         .includes(q),
     );
-  }, [mentionQuery, groupBots, presets, spaces, enableBrowser, t]);
+  }, [trigger, commands, groupBots, presets, spaces, enableBrowser, t]);
 
   useEffect(() => {
     if (mentionIndex >= mentionItems.length) {
@@ -242,31 +281,38 @@ export function Composer({
   }, [mentionItems.length, mentionIndex]);
 
   const updateMentionFromText = (nextVal: string, cursorPos?: number) => {
-    const pos = cursorPos ?? nextVal.length;
-    const before = nextVal.slice(0, pos);
-    const match = /(?:^|\s)@([^\s@]*)$/.exec(before);
-    if (match) {
-      setMentionQuery(match[1] ?? "");
-      setMentionIndex(0);
-    } else {
-      setMentionQuery(null);
-    }
+    setTrigger(findComposerTrigger(nextVal, cursorPos));
+    setMentionIndex(0);
+    setCommandNotice(null);
   };
 
   const applyMentionItem = (item: MentionItem) => {
     const el = resolvedRef.current;
-    const pos = el?.selectionStart ?? value.length;
-    const before = value.slice(0, pos);
-    const after = value.slice(pos);
-    const strippedBefore = before.replace(/(^|\s)@[^\s@]*$/, "$1");
+    // The token under the caret now; a menu left from an earlier caret position changes nothing.
+    const token = findComposerTrigger(value, el?.selectionStart ?? value.length);
+    setTrigger(null);
+    if (!token || !trigger || token.start !== trigger.start || token.marker !== trigger.marker) return;
+    const strippedBefore = value.slice(0, token.start);
+    const after = value.slice(token.end);
 
     if ((item.kind === "role" || item.kind === "member") && item.roleToken) {
       const inserted = `${strippedBefore}${item.roleToken} `;
       onChange(`${inserted}${after}`);
-      setMentionQuery(null);
       requestAnimationFrame(() => {
         el?.focus();
         el?.setSelectionRange(inserted.length, inserted.length);
+      });
+      return;
+    }
+
+    if (token.marker === "/") {
+      // A slash choice consumes only its token: a command opens its surface, a skill is applied.
+      onChange(`${strippedBefore}${after}`);
+      if (item.run) item.run();
+      else if (item.preset) onSelectPreset(item.preset);
+      requestAnimationFrame(() => {
+        el?.focus();
+        el?.setSelectionRange(strippedBefore.length, strippedBefore.length);
       });
       return;
     }
@@ -275,7 +321,6 @@ export function Composer({
       const inserted = `${strippedBefore}@${item.preset.id} `;
       onChange(`${inserted}${after}`);
       onSelectPreset(item.preset);
-      setMentionQuery(null);
       requestAnimationFrame(() => {
         el?.focus();
         el?.setSelectionRange(inserted.length, inserted.length);
@@ -284,7 +329,6 @@ export function Composer({
     }
 
     onChange(`${strippedBefore}${after}`);
-    setMentionQuery(null);
     if (item.kind === "space" && item.spaceId) {
       if (!enableBrowser) onToggleBrowser();
       onSelectSpace?.(item.spaceId);
@@ -332,9 +376,33 @@ export function Composer({
     e.target.value = "";
   };
 
+  /** A line-start command runs locally and is never sent; anything else goes to `send`. */
+  const submitDraft = (send: () => void) => {
+    const found = findDraftCommand(value, commands, resolvedRef.current?.selectionStart ?? value.length);
+    if (!found) { send(); return; }
+    setTrigger(null);
+    if (!found.command.run) {
+      setCommandNotice(t("composer.commandUnavailable", { command: found.command.name }));
+      return;
+    }
+    onChange(found.remainingDraft);
+    found.command.run();
+  };
+
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (isImeComposing(e)) return;
-    if (mentionQuery !== null && mentionItems.length > 0) {
+    if (trigger && e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      setTrigger(null);
+      return;
+    }
+    // An open slash menu with no match keeps Enter from sending the half-typed command.
+    if (trigger?.marker === "/" && mentionItems.length === 0 && e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      return;
+    }
+    if (trigger && mentionItems.length > 0) {
       if (e.key === "ArrowDown") {
         e.preventDefault();
         setMentionIndex((i) => (i + 1) % mentionItems.length);
@@ -347,20 +415,14 @@ export function Composer({
         );
         return;
       }
-      if (e.key === "Enter" || e.key === "Tab") {
+      if (!e.shiftKey && (e.key === "Enter" || e.key === "Tab")) {
         e.preventDefault();
         applyMentionItem(mentionItems[mentionIndex]);
         return;
       }
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        setMentionQuery(null);
-        return;
-      }
     }
 
-    if (e.key === "Backspace" && mentionQuery === null) {
+    if (e.key === "Backspace" && !trigger) {
       const el = resolvedRef.current;
       if (el && el.selectionStart === el.selectionEnd) {
         const removed = removeAtomicRoleTokenBeforeCursor(value, el.selectionStart);
@@ -384,11 +446,7 @@ export function Composer({
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       if (value.trim() || attachments.length > 0) {
-        if (isStreaming) {
-          onQueueSend?.();
-        } else {
-          onSend();
-        }
+        submitDraft(() => (isStreaming ? onQueueSend?.() : onSend()));
       }
     }
   };
@@ -401,8 +459,11 @@ export function Composer({
     <div className="workspace-composer shrink-0 px-3 sm:px-6 pb-3.5 sm:pb-4 pt-2 bg-gradient-to-t from-canvas via-canvas/95 to-transparent">
       <div className="mx-auto w-full max-w-thread relative">
         {/* M6 3-Section @ Mention Popover: Roles / Skills / Tools */}
-        {mentionQuery !== null && mentionItems.length > 0 && (
+        {trigger && (mentionItems.length > 0 || trigger.marker === "/") && (
           <AtMentionMenu
+            id={menuId}
+            title={t(trigger.marker === "/" ? "composer.slashHeader" : "composer.mentionHeader")}
+            emptyLabel={trigger.marker === "/" ? t("composer.slashEmpty") : undefined}
             items={mentionItems}
             activeIndex={mentionIndex}
             onHoverIndex={setMentionIndex}
@@ -652,6 +713,15 @@ export function Composer({
                 e.target.selectionStart ?? undefined,
               );
             }}
+            aria-autocomplete="list"
+            aria-controls={trigger ? menuId : undefined}
+            aria-activedescendant={trigger && mentionItems.length > 0 ? `${menuId}-${mentionIndex}` : undefined}
+            onClick={(e) => updateMentionFromText(value, e.currentTarget.selectionStart)}
+            onKeyUp={(e) => {
+              if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) {
+                updateMentionFromText(value, e.currentTarget.selectionStart);
+              }
+            }}
             onPaste={handlePaste}
             onKeyDown={handleKeyDown}
             placeholder={t("chat.placeholder")}
@@ -690,7 +760,7 @@ export function Composer({
                   onClick={() => {
                     const next = value && !value.endsWith(" ") ? `${value} @` : `${value}@`;
                     onChange(next);
-                    setMentionQuery("");
+                    updateMentionFromText(next);
                     requestAnimationFrame(() => resolvedRef.current?.focus());
                   }}
                   className="text-ink-muted"
@@ -749,6 +819,12 @@ export function Composer({
                     <X className="h-3 w-3" />
                   </button>
                 </Badge>
+              )}
+              {commandNotice && (
+                <span role="status" className="inline-flex items-center gap-1 text-[10.5px] text-ink-secondary">
+                  <span className="truncate max-w-[240px]">{commandNotice}</span>
+                  <button type="button" onClick={() => setCommandNotice(null)} aria-label={t("common.close")}><X className="h-2.5 w-2.5" /></button>
+                </span>
               )}
               {skillInjectNotice && (
                 <span className="inline-flex items-center gap-1 text-[10.5px] text-accent-emerald">
@@ -820,7 +896,7 @@ export function Composer({
                   key="send-btn"
                   type="button"
                   disabled={!value.trim() && attachments.length === 0}
-                  onClick={onSend}
+                  onClick={() => submitDraft(onSend)}
                   title={gatewayConfigured ? t("composer.sendMessageAria") : t("chat.gatewayRequiredSend")}
                   className={cn(
                     "inline-flex items-center justify-center h-8 w-8 rounded-full hover:opacity-90 disabled:hover:opacity-100 disabled:bg-elevated disabled:text-ink-muted disabled:border-transparent duration-fast active:scale-[0.95] animate-icon-morph",

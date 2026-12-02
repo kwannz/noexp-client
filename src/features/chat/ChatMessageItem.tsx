@@ -23,7 +23,7 @@ import { cn, copyToClipboard, formatTokens, formatUsd } from "@/ui/utils";
 import { PRESS_TRANSITION } from "@/ui/motion";
 import { Badge, Tooltip } from "@/ui/primitives";
 import { DelegateCard } from "@/features/chat/DelegateCard";
-import { extractDelegateCardsFromContent } from "@/features/chat/delegateEvidence";
+import { extractDelegateCardsFromContent, replyDeckArtifact } from "@/features/chat/delegateEvidence";
 import { MarkdownMessage } from "@/features/chat/MarkdownMessage";
 import { StreamingMessage } from "@/features/chat/StreamingMessage";
 import {
@@ -382,10 +382,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
               <button
                 type="button"
                 aria-label={t("slides.fromReply")}
-                onClick={() => onPreviewArtifact({
-                  id: `${msg.id}-deck`, messageId: msg.id, conversationId: msg.conversationId, title: t("slides.title"),
-                  language: "slides", code: extractedDelegates.remainingText, wholeReply: true,
-                })}
+                onClick={() => onPreviewArtifact(replyDeckArtifact(msg, extractedDelegates.remainingText, t("slides.title")))}
                 className={cn("inline-flex items-center h-6 px-2 rounded-md text-ink-secondary hover:text-ink-primary hover:bg-subtle duration-fast active:scale-[0.97]", PRESS_TRANSITION)}
               >
                 <Presentation className="h-3 w-3" />

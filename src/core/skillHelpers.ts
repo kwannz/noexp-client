@@ -35,3 +35,32 @@ export function mergeSkillIntoDraft(
     mode: "appended",
   };
 }
+
+/** The `@` or `/` token the caret is in, with the text it covers. */
+export interface ComposerTrigger {
+  marker: "@" | "/";
+  query: string;
+  start: number;
+  end: number;
+}
+
+/**
+ * CREAO-03: a `/` that starts a line (after indentation) opens skills and commands; paths, URLs and
+ * inline slashes stay draft text. An `@` after whitespace opens mentions.
+ */
+export function findComposerTrigger(text: string, caret = text.length): ComposerTrigger | null {
+  const before = text.slice(0, caret);
+  const slash = /(?:^|\n)[\t ]*\/([\p{L}\p{N}_-]*)$/u.exec(before);
+  if (slash) return { marker: "/", query: slash[1], start: caret - slash[1].length - 1, end: caret };
+  const at = /(?:^|\s)@([^\s@]*)$/.exec(before);
+  if (at) return { marker: "@", query: at[1], start: caret - at[1].length - 1, end: caret };
+  return null;
+}
+
+/** One skill search (with the skill's translated title and subtitle, if any) for the composer, the quick picker and the skills library. */
+export function matchesSkillQuery(skill: Skill, query: string, localized: readonly string[] = []): boolean {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return true;
+  return [skill.id, skill.title, ...localized, skill.subtitle, skill.category, skill.recommendedRole ?? "",
+    skill.systemPrompt, ...skill.tags, ...skill.checklist].some((value) => value.toLowerCase().includes(needle));
+}

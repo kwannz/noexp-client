@@ -5,6 +5,7 @@ import { selectConversationRunView, useRunStore } from "@/core/runStore";
 import { useI18n } from "@/core/i18n";
 import { ChatStream } from "@/features/chat/ChatStream";
 import { Composer } from "@/features/chat/Composer";
+import { extractDelegateCardsFromContent, replyDeckArtifact } from "@/features/chat/delegateEvidence";
 import { MessageQueueBar } from "@/features/chat/MessageQueueBar";
 import { UsageMeter } from "@/features/chat/UsageMeter";
 import { selectChatDraft, useChatStore } from "@/features/chat/store";
@@ -40,6 +41,8 @@ interface ChatWorkspaceProps {
   onPreviewArtifact: (artifact: ArtifactPreview) => void;
   onOpenSettings: () => void;
   onOpenSkillsDrawer: (conversationId: string | null) => void;
+  /** CREAO-03: `/workflow` in the composer. */
+  onOpenWorkflows?: () => void;
   onSelectSpace?: (id: string) => void;
   onChangePermissionMode?: (mode: PermissionMode) => void;
   showToast: Parameters<typeof useQueueState>[0]["showToast"];
@@ -49,7 +52,7 @@ export function ChatWorkspace({
   welcomeActions,
   conversationId, actions, config, presets, spaces, selectedPresetId, gatewayConnected, gatewayHostLabel,
   dismissPopovers, usage, approvals, groundingWarningsByMessage, inputRef, autoFocus, workflowPlanSlot,
-  onForkFromMessage, onReturnToParent, onPreviewArtifact, onOpenSettings, onOpenSkillsDrawer, onSelectSpace, onChangePermissionMode, showToast,
+  onForkFromMessage, onReturnToParent, onPreviewArtifact, onOpenSettings, onOpenSkillsDrawer, onOpenWorkflows, onSelectSpace, onChangePermissionMode, showToast,
 }: ChatWorkspaceProps) {
   const tree = useChatStore((state) => conversationId ? state.trees[conversationId] : null);
   const draft = useChatStore((state) => selectChatDraft(state, conversationId));
@@ -67,6 +70,12 @@ export function ChatWorkspace({
   const send = (text?: string, clearDraftOnSuccess = false) => actions.handleSend(text, { conversationId, clearDraftOnSuccess });
 
   const { t } = useI18n();
+  // CREAO-03: `/slide` opens the latest finished reply on this branch as a deck, when it shows text.
+  const latestReply = [...(tree?.activePath ?? [])].reverse().find((message) => message.role === "assistant");
+  const latestReplyText = latestReply && latestReply.id !== run.streamingMessageId
+    ? extractDelegateCardsFromContent(latestReply.content, latestReply.id).remainingText : "";
+  const openLatestReplyDeck = latestReply && latestReplyText.trim()
+    ? () => onPreviewArtifact(replyDeckArtifact(latestReply, latestReplyText, t("slides.title"))) : undefined;
   useDraftPersistence(conversationId, {
     onReplacedOtherEdit: () => showToast(t("chat.draftReplacedElsewhere")),
     onSaveFailed: (err) => showToast(err, "error"),
@@ -101,6 +110,7 @@ export function ChatWorkspace({
       activePreset={activePreset} presets={presets} spaces={spaces.filter((space) => space.conversationId === conversationId)}
       onSelectPreset={(preset) => void actions.handleSelectPreset(preset, conversationId)}
       onClearPreset={() => void actions.handleSelectPreset(null, conversationId)} onOpenSkillsDrawer={() => onOpenSkillsDrawer(conversationId)}
+      onOpenSlides={openLatestReplyDeck} onOpenWorkflows={onOpenWorkflows}
       onSelectSpace={onSelectSpace} isStreaming={run.isStreaming || roundRunning} isEnhancing={draft.enhancing}
       groupBots={group?.bots}
       harnessPhase={run.harnessPhase} phaseDetail={run.phaseDetail}

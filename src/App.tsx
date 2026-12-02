@@ -598,6 +598,10 @@ export function App() {
             onPreviewArtifact: (artifact: ArtifactPreview) => { setLocalPreview(null); actions.handlePreviewArtifact(artifact); },
             onOpenSettings: () => openTool("settings"),
             onOpenSkillsDrawer: openSkillsFor,
+            onOpenWorkflows: () => {
+              useLayoutStore.getState().setTasksTab("workflows");
+              openTool("tasks");
+            },
           };
           const welcome = showMainWelcome({
             tree: treeView, owner: activeConvId, ready: mainSelection.phase === "ready",
@@ -662,10 +666,7 @@ export function App() {
                     if (!activeWorkspaceCwd) { setFolderPickerOpen(true); return; }
                     setSplitTab("files"); setSplitOpen(true);
                   }}
-                  onWorkflow={() => {
-                    useLayoutStore.getState().setTasksTab("workflows");
-                    openTool("tasks");
-                  }}
+                  onWorkflow={commonChat.onOpenWorkflows}
                   onSkills={() => openSkillsFor(activeConvId)}
                   onBrowser={() => { setSplitTab("browser"); setSplitOpen(true); }} /> : undefined}
                 selectedPresetId={selectedPresetId} inputRef={composerInputRef}

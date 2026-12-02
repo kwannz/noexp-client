@@ -1,0 +1,39 @@
+// CREAO-03: the composer's local commands. A command opens a surface of this app; it is never sent
+// to the model. Its `run` is present only when the parent supplied that surface for this chat.
+import type { TranslationKey } from "@/core/i18n";
+
+export interface ComposerCommand {
+  name: "/slide" | "/workflow";
+  description: TranslationKey;
+  run?: () => void;
+}
+
+export interface ComposerCommandActions {
+  onOpenSlides?: () => void;
+  onOpenWorkflows?: () => void;
+}
+
+export function composerCommands({ onOpenSlides, onOpenWorkflows }: ComposerCommandActions): ComposerCommand[] {
+  return [
+    { name: "/slide", description: "composer.commandSlides", run: onOpenSlides },
+    { name: "/workflow", description: "composer.commandWorkflow", run: onOpenWorkflows },
+  ];
+}
+
+/**
+ * The command at the start of the caret's line (after indentation), and the draft without it and one
+ * following space. Typing, pasting and the Send button all go through this one lookup.
+ */
+export function findDraftCommand(text: string, commands: readonly ComposerCommand[], caret = text.length) {
+  const start = text.lastIndexOf("\n", Math.max(0, caret - 1)) + 1;
+  const newline = text.indexOf("\n", caret);
+  const line = text.slice(start, newline === -1 ? text.length : newline);
+  const token = /^([\t ]*)(\/[\w-]+)(?=\s|$)[\t ]?/.exec(line);
+  if (!token) return null;
+  const command = commands.find((item) => item.name === token[2].toLowerCase());
+  if (!command) return null;
+  return {
+    command,
+    remainingDraft: text.slice(0, start + token[1].length) + text.slice(start + token[0].length),
+  };
+}

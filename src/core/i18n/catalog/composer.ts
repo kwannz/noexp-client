@@ -191,4 +191,34 @@ export const composerCatalog = {
     zhCN: "群成员",
     zhTW: "群組成員",
   },
+  "composer.mentionGroup.commands": {
+    en: "Commands",
+    zhCN: "命令",
+    zhTW: "指令",
+  },
+  "composer.slashHeader": {
+    en: "Skills and commands",
+    zhCN: "技能与命令",
+    zhTW: "技能與指令",
+  },
+  "composer.slashEmpty": {
+    en: "No matching skills or commands. Press Esc to keep typing text.",
+    zhCN: "没有匹配的技能或命令。按 Esc 继续输入文字。",
+    zhTW: "沒有符合的技能或指令。按 Esc 繼續輸入文字。",
+  },
+  "composer.commandSlides": {
+    en: "Turn the latest reply into slides",
+    zhCN: "将最新回复做成幻灯片",
+    zhTW: "將最新回覆製成投影片",
+  },
+  "composer.commandWorkflow": {
+    en: "Open Workflows",
+    zhCN: "打开工作流",
+    zhTW: "開啟工作流",
+  },
+  "composer.commandUnavailable": {
+    en: "{command} is not available here. Nothing was sent.",
+    zhCN: "{command} 在这里不可用，未发送任何内容。",
+    zhTW: "{command} 在這裡無法使用，未傳送任何內容。",
+  },
 } satisfies Catalog;

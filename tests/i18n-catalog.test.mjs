@@ -29,6 +29,8 @@ test.after(async () => {
 // CREAO-01 replaced the sidebar's inline search with the search dialog: it deleted
 // sidebar.clearSearchAria, added sidebar.searchDialogTitle/searchWorkspaces/searchEmpty/searchClose/searching
 // and widened sidebar.searchPlaceholder to folders and branches.
+// CREAO-03 added the slash menu's composer.slashHeader/slashEmpty, composer.mentionGroup.commands,
+// composer.commandSlides/commandWorkflow/commandUnavailable and named / in chat.placeholder.
 test("[HOTSPOT-I18N-01] the split catalog keeps every key and every text the translator produced before the split", async () => {
   const snapshot = JSON.parse(
     await readFile(path.resolve("tests/data/i18n-catalog-snapshot.json"), "utf8"),

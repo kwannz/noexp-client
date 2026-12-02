@@ -1,5 +1,5 @@
-import React from "react";
-import { Bot, Globe, Sparkles, Users } from "lucide-react";
+import React, { useEffect, useRef } from "react";
+import { Bot, Globe, Slash, Sparkles, Users } from "lucide-react";
 import type { Skill } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
 import { Badge } from "@/ui/primitives";
@@ -7,8 +7,8 @@ import { cn } from "@/ui/utils";
 
 export interface MentionItem {
   id: string;
-  group: "members" | "roles" | "skills" | "tools";
-  kind: "member" | "role" | "preset" | "space" | "tool";
+  group: "commands" | "members" | "roles" | "skills" | "tools";
+  kind: "command" | "member" | "role" | "preset" | "space" | "tool";
   label: string;
   subtitle: string;
   badge: string;
@@ -16,9 +16,17 @@ export interface MentionItem {
   preset?: Skill;
   spaceId?: string;
   tool?: "browser";
+  /** CREAO-03: a local command opens its surface instead of changing the draft. */
+  run?: () => void;
 }
 
 interface AtMentionMenuProps {
+  /** The listbox id, referenced by the draft area's `aria-controls`. */
+  id: string;
+  /** The heading: mentions after `@`, skills and commands after a line-start `/`. */
+  title: string;
+  /** Shown when nothing matches; without it an empty menu is not rendered. */
+  emptyLabel?: string;
   items: MentionItem[];
   activeIndex: number;
   onHoverIndex: (idx: number) => void;
@@ -26,29 +34,42 @@ interface AtMentionMenuProps {
 }
 
 export function AtMentionMenu({
+  id,
+  title,
+  emptyLabel,
   items,
   activeIndex,
   onHoverIndex,
   onSelect,
 }: AtMentionMenuProps) {
   const { t } = useI18n();
-  if (items.length === 0) return null;
+  const listRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    listRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
+  }, [activeIndex]);
+  if (items.length === 0 && !emptyLabel) return null;
 
   return (
     <div
+      ref={listRef}
+      id={id}
+      role="listbox"
+      aria-label={title}
       data-testid="composer-mention-menu"
       className="absolute bottom-full left-0 mb-2 z-40 w-[340px] max-w-full max-h-[320px] overflow-y-auto rounded-xl bg-surface border border-strong shadow-popover p-1.5 space-y-0.5 animate-surface-enter"
     >
       <div className="px-2 py-1 flex items-center justify-between text-[10px] uppercase tracking-wider text-ink-muted">
-        <span>{t("composer.mentionHeader")}</span>
-        <span className="font-mono">↑↓ · ↵</span>
+        <span>{title}</span>
+        <span aria-hidden="true" className="font-mono">↑↓ · ↵</span>
       </div>
+      {items.length === 0 && <p className="px-2 py-2 text-xs text-ink-muted">{emptyLabel}</p>}
       {items.map((item, idx) => {
         const showHeader = idx === 0 || items[idx - 1].group !== item.group;
         return (
           <React.Fragment key={item.id}>
             {showHeader && (
               <div
+                role="presentation"
                 data-testid={`mention-group-${item.group}`}
                 className="px-2 pt-1.5 pb-0.5 text-[10px] font-semibold uppercase tracking-wider text-ink-muted"
               >
@@ -57,6 +78,9 @@ export function AtMentionMenu({
             )}
             <button
               type="button"
+              role="option"
+              id={`${id}-${idx}`}
+              aria-selected={idx === activeIndex}
               data-testid={`mention-item-${item.id}`}
               onMouseEnter={() => onHoverIndex(idx)}
               onMouseDown={(e) => {
@@ -69,7 +93,9 @@ export function AtMentionMenu({
               )}
             >
               <div className="flex items-center gap-2 min-w-0">
-                {item.kind === "member" ? (
+                {item.kind === "command" ? (
+                  <Slash className="h-3.5 w-3.5 text-accent-warm shrink-0" />
+                ) : item.kind === "member" ? (
                   <Users className="h-3.5 w-3.5 text-accent-warm shrink-0" />
                 ) : item.kind === "role" ? (
                   <Bot className="h-3.5 w-3.5 text-accent-cool shrink-0" />
@@ -79,7 +105,7 @@ export function AtMentionMenu({
                   <Globe className="h-3.5 w-3.5 text-accent-emerald shrink-0" />
                 )}
                 <div className="min-w-0">
-                  <div className="text-[12px] font-medium text-ink-primary truncate">
+                  <div data-label className="text-[12px] font-medium text-ink-primary truncate">
                     {item.label}
                   </div>
                   <div className="text-[10.5px] text-ink-muted truncate">

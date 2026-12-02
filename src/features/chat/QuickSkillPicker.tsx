@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Shield, Sparkles } from "lucide-react";
 import type { PermissionMode, Skill } from "@/core/bindings";
 import { translatePreset, useI18n, type TranslationKey } from "@/core/i18n";
+import { matchesSkillQuery } from "@/core/skillHelpers";
 import { PERMISSION_MODE_ORDER } from "@/core/permissionHelpers";
 import { isImeComposing } from "@/ui/ime";
 import { Tooltip } from "@/ui/primitives";
@@ -162,16 +163,10 @@ export function QuickSkillPicker({
     };
   }, [open]);
 
-  const filteredSkills = useMemo(() => {
-    const q = filter.trim().toLowerCase();
-    if (!q) return presets;
-    return presets.filter((p) => {
-      const loc = translatePreset(p, t);
-      return [p.title, p.subtitle, loc.title, loc.subtitle, p.category, ...p.tags].some(
-        (s) => s.toLowerCase().includes(q),
-      );
-    });
-  }, [presets, filter, t]);
+  const filteredSkills = useMemo(() => presets.filter((p) => {
+    const loc = translatePreset(p, t);
+    return matchesSkillQuery(p, filter, [loc.title, loc.subtitle]);
+  }), [presets, filter, t]);
 
   if (presets.length === 0) return null;
 

@@ -1,0 +1,269 @@
+// CREAO-03: a `/` at the start of a draft line finds saved skills and the local commands. The trigger,
+// the skill matcher and the command lookup run as the real modules in Node; the real Composer runs in
+// an isolated headless Chromium with the real stylesheet, driven by real key and text input.
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { pathToFileURL } from "node:url";
+import postcss from "postcss";
+import tailwindcss from "tailwindcss";
+import { build } from "vite";
+import { chromiumExecutable, clickButton, startTestChromium, until } from "./helpers/chromium.mjs";
+import { bundleAndImport } from "./helpers/ssr.mjs";
+
+const OUT_DIR = path.resolve(".test-cache/creao-composer-commands");
+
+test.after(async () => {
+  await rm(OUT_DIR, { recursive: true, force: true });
+});
+
+const skill = (id, title, tags, extra = {}) => ({
+  id, title, subtitle: "", icon: "", systemPrompt: "Summarize the release notes.", enabledTools: [], defaultModel: "",
+  category: "custom", tags, version: "1", recommendedRole: null, allowedTools: [], checklist: [], usageCount: 0,
+  updatedAt: "2026-12-02T00:00:00Z", ...extra,
+});
+
+test("[CREAO-03] only a slash that starts a line opens the menu, and choosing consumes just that token", async () => {
+  const helpers = await bundleAndImport(OUT_DIR, "src/core/skillHelpers.ts", "skillHelpers.mjs");
+  const draft = "First paragraph\n  /rel Original ending";
+  const caret = draft.indexOf(" Original");
+  const token = helpers.findComposerTrigger(draft, caret);
+  assert.deepEqual(token, { marker: "/", query: "rel", start: caret - 4, end: caret });
+  assert.equal(draft.slice(0, token.start) + draft.slice(token.end), "First paragraph\n   Original ending");
+  assert.deepEqual(helpers.findComposerTrigger("/"), { marker: "/", query: "", start: 0, end: 1 });
+  assert.equal(helpers.findComposerTrigger("1 / 2"), null);
+  assert.equal(helpers.findComposerTrigger("/tmp/project"), null);
+  assert.equal(helpers.findComposerTrigger("see https://example.org/read"), null);
+  assert.equal(helpers.findComposerTrigger("user@host"), null);
+  assert.deepEqual(helpers.findComposerTrigger("Apply @thi"), { marker: "@", query: "thi", start: 6, end: 10 });
+
+  const brief = skill("local-123", "Release brief", ["handoff"]);
+  for (const word of ["local-123", "HANDOFF", "release", "notes", "交接"]) {
+    assert.equal(helpers.matchesSkillQuery(brief, word, ["交接简报"]), true, word);
+  }
+  assert.equal(helpers.matchesSkillQuery(brief, "nonexistent"), false);
+  assert.equal(helpers.matchesSkillQuery(brief, "  "), true, "an empty query lists every skill");
+
+  // The skills library filters through the same matcher, so an ID finds a skill there too.
+  const library = await bundleAndImport(OUT_DIR, "src/features/skills/skillLogic.ts", "skillLogic.mjs");
+  assert.deepEqual(library.filterSkills([brief, skill("other", "Other", [])], { query: "LOCAL-123" }).map((s) => s.id), ["local-123"]);
+});
+
+test("[CREAO-03] a command typed or pasted on the caret's line is found, and inline or nested slashes are not", async () => {
+  const { composerCommands, findDraftCommand } = await bundleAndImport(
+    OUT_DIR, "src/features/chat/composerCommands.ts", "composerCommands.mjs");
+  const ran = [];
+  const commands = composerCommands({ onOpenSlides: () => ran.push("slides"), onOpenWorkflows: () => ran.push("workflow") });
+  const found = findDraftCommand("Original\n/slide outline", commands);
+  assert.equal(found.command.name, "/slide");
+  assert.equal(found.remainingDraft, "Original\noutline");
+  assert.equal(findDraftCommand("  /WORKFLOW", commands).command.name, "/workflow");
+  assert.equal(findDraftCommand("  /WORKFLOW", commands).remainingDraft, "  ");
+  assert.equal(findDraftCommand("/workflow/notes", commands), null);
+  assert.equal(findDraftCommand("Use /slide in the example.", commands), null);
+  assert.equal(findDraftCommand("/slides", commands), null);
+  const unavailable = findDraftCommand("/slide", composerCommands({}));
+  assert.equal(unavailable.command.name, "/slide");
+  assert.equal(unavailable.command.run, undefined, "a command whose surface is missing is found but cannot run");
+  assert.deepEqual(ran, []);
+});
+
+const HARNESS = `
+import React, { useState } from "react";
+import { createRoot } from "react-dom/client";
+import { I18nProvider } from "@/core/i18n";
+import { Composer } from "@/features/chat/Composer";
+
+const w = window as unknown as { events: unknown[] };
+w.events = [];
+const skill = (id: string, title: string, tags: string[]) => ({ ...${JSON.stringify(skill("", "", []))}, id, title, tags });
+const skills = [skill("local-123", "Release brief", ["handoff"]), skill("sql-audit", "SQL Audit", ["database"])];
+
+function Harness({ name, actions }: { name: string; actions: boolean }) {
+  const [value, setValue] = useState("");
+  const record = (event: string, detail?: unknown) => w.events.push({ composer: name, event, detail });
+  return (
+    <div id={name} style={{ width: 760, paddingTop: 360 }}>
+      <Composer
+        {...({
+          value, onChange: (next: string) => { setValue(next); },
+          attachments: [], onAddAttachments() {}, onRemoveAttachment() {}, enableBrowser: false, onToggleBrowser() {},
+          presets: skills, spaces: [], activePreset: null,
+          onSelectPreset: (preset: { id: string }) => record("skill", preset.id), onClearPreset() {},
+          isStreaming: false, isEnhancing: false, harnessPhase: "idle", phaseDetail: null, onEnhancePrompt() {},
+          onSend: () => record("send", value), onCancel() {},
+          onOpenSlides: actions ? () => record("slides", value) : undefined,
+          onOpenWorkflows: actions ? () => record("workflow", value) : undefined,
+        } as never)}
+      />
+      <output data-draft>{value}</output>
+    </div>
+  );
+}
+
+createRoot(document.getElementById("root")!).render(
+  <I18nProvider>
+    <Harness name="with" actions />
+    <Harness name="without" actions={false} />
+  </I18nProvider>,
+);
+`;
+
+async function buildPage(dir) {
+  await mkdir(OUT_DIR, { recursive: true });
+  const entry = path.join(OUT_DIR, "composer-entry.tsx");
+  await writeFile(entry, HARNESS);
+  await build({
+    configFile: false,
+    logLevel: "silent",
+    resolve: { alias: { "@": path.resolve("src") } },
+    define: { "process.env.NODE_ENV": JSON.stringify("production") },
+    build: {
+      outDir: dir,
+      emptyOutDir: false,
+      minify: false,
+      lib: { entry, formats: ["iife"], name: "ComposerHarness", fileName: () => "composer.js" },
+      rollupOptions: { output: { inlineDynamicImports: true } },
+    },
+  });
+  const source = await readFile(path.resolve("src/index.css"), "utf8");
+  const css = await postcss([tailwindcss(path.resolve("tailwind.config.ts"))]).process(source, {
+    from: path.resolve("src/index.css"),
+  });
+  await writeFile(path.join(dir, "composer.css"), css.css);
+  const html = path.join(dir, "composer.html");
+  await writeFile(
+    html,
+    `<!doctype html><html class="light" data-theme-preset="paper"><head><meta charset="utf-8"><link rel="stylesheet" href="composer.css"></head>` +
+      `<body><div id="root"></div><script src="composer.js"></script></body></html>`,
+  );
+  return pathToFileURL(html).href;
+}
+
+const KEYS = { Enter: 13, Escape: 27, ArrowDown: 40, Tab: 9 };
+async function press(page, key) {
+  for (const type of ["rawKeyDown", "keyUp"]) {
+    await page.call("Input.dispatchKeyEvent", { type, key, code: key, windowsVirtualKeyCode: KEYS[key] });
+  }
+  // A choice puts the caret back on the next frame; the next typed text comes after it, as a person's would.
+  await page.evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))");
+}
+async function type(page, root, text) {
+  await page.evaluate(`document.querySelector('#${root} textarea').focus()`);
+  await page.call("Input.insertText", { text });
+}
+async function clear(page, root) {
+  await page.evaluate(`(() => { const box = document.querySelector('#${root} textarea'); box.focus(); box.select(); })()`);
+  await page.call("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 });
+  await page.call("Input.dispatchKeyEvent", { type: "keyUp", key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 });
+}
+const draftOf = (page, root) => page.evaluate(`document.querySelector('#${root} [data-draft]').textContent`);
+const options = (page, root) => page.evaluate(
+  `[...document.querySelectorAll('#${root} [role=listbox] [role=option]')].map((o) => o.querySelector('[data-label]').textContent)`);
+const takeEvents = (page) => page.evaluate("window.events.splice(0)");
+
+test("[CREAO-03] in the real composer a line-start slash finds saved skills and opens local surfaces without sending", { timeout: 180_000 }, async (t) => {
+  const chromium = chromiumExecutable();
+  if (!chromium) return t.skip("Requires Chromium; set NOEXP_TEST_CHROMIUM_BIN");
+  const dir = await mkdtemp(path.join(tmpdir(), "noexp-composer-commands-"));
+  let browser;
+  try {
+    const url = await buildPage(dir);
+    browser = await startTestChromium(chromium, path.join(dir, "chromium"));
+    const page = await browser.open(url);
+    const errors = [];
+    page.on("Runtime.exceptionThrown", ({ exceptionDetails }) => {
+      errors.push(exceptionDetails.exception?.description ?? exceptionDetails.text);
+    });
+    await page.call("Runtime.enable");
+    await until(() => page.evaluate(`!!document.querySelector('#with textarea')`), "the composer renders");
+
+    // A bare slash lists the available commands first, then every saved skill.
+    await type(page, "with", "/");
+    await until(async () => (await options(page, "with")).length === 4, "the slash menu lists commands and skills");
+    assert.deepEqual(await options(page, "with"), ["/slide", "/workflow", "Release brief", "SQL Audit"]);
+    assert.equal(await page.evaluate(`document.querySelector('#with textarea').getAttribute('aria-controls')`),
+      await page.evaluate(`document.querySelector('#with [role=listbox]').id`));
+
+    // A skill is found by its tag; choosing it applies the skill and removes only the typed token.
+    await clear(page, "with");
+    await type(page, "with", "Keep this line\n/hand");
+    await until(async () => (await options(page, "with")).join() === "Release brief", "the tag finds the skill");
+    await press(page, "Enter");
+    await until(async () => (await draftOf(page, "with")) === "Keep this line\n", "only the token is consumed");
+    assert.deepEqual(await takeEvents(page), [{ composer: "with", event: "skill", detail: "local-123" }]);
+    assert.equal(await page.evaluate(`!!document.querySelector('#with [role=listbox]')`), false);
+
+    // By ID, with the arrow keys.
+    await clear(page, "with");
+    await type(page, "with", "/");
+    await until(async () => (await options(page, "with")).length === 4, "the menu reopens");
+    await type(page, "with", "sql-");
+    await until(async () => (await options(page, "with")).join() === "SQL Audit", "the ID finds the skill");
+    await press(page, "Tab");
+    assert.deepEqual(await takeEvents(page), [{ composer: "with", event: "skill", detail: "sql-audit" }]);
+
+    // A command opens its surface locally; the rest of the draft stays and nothing is sent.
+    await clear(page, "with");
+    await type(page, "with", "Outline below\n/sli");
+    await until(async () => (await options(page, "with")).join() === "/slide", "the command is listed");
+    await press(page, "Enter");
+    await until(async () => (await draftOf(page, "with")) === "Outline below\n", "the command token is consumed");
+    assert.deepEqual(await takeEvents(page), [{ composer: "with", event: "slides", detail: "Outline below\n/sli" }]);
+
+    // A pasted command with text after it runs through the Send button the same way.
+    await clear(page, "with");
+    await page.evaluate(`document.querySelector('#with textarea').focus()`);
+    await page.call("Input.insertText", { text: "/workflow plan the release" });
+    await press(page, "Escape");
+    await clickButton(page, "#with", "Send message");
+    await until(async () => (await draftOf(page, "with")) === "plan the release", "Send runs the command locally");
+    assert.deepEqual((await takeEvents(page)).map((e) => e.event), ["workflow"]);
+
+    // No match: the menu says so and Enter does not send; after Escape, Enter sends the text as typed.
+    await clear(page, "with");
+    await type(page, "with", "/zzz");
+    await until(() => page.evaluate(`document.querySelector('#with [role=listbox]')?.textContent.includes('No matching skills or commands')`),
+      "the empty state is shown");
+    await press(page, "Enter");
+    assert.deepEqual(await takeEvents(page), []);
+    assert.equal(await draftOf(page, "with"), "/zzz");
+    await press(page, "Escape");
+    assert.equal(await page.evaluate(`!!document.querySelector('#with [role=listbox]')`), false);
+    await press(page, "Enter");
+    assert.deepEqual(await takeEvents(page), [{ composer: "with", event: "send", detail: "/zzz" }]);
+
+    // A path is ordinary text: no menu, Enter sends.
+    await clear(page, "with");
+    await type(page, "with", "/tmp/project");
+    assert.equal(await page.evaluate(`!!document.querySelector('#with [role=listbox]')`), false);
+    await press(page, "Enter");
+    assert.deepEqual(await takeEvents(page), [{ composer: "with", event: "send", detail: "/tmp/project" }]);
+
+    // Without the surfaces, the commands are not offered, and a typed command is not sent but explained.
+    await type(page, "without", "/");
+    await until(async () => (await options(page, "without")).length === 2, "only skills are listed");
+    assert.deepEqual(await options(page, "without"), ["Release brief", "SQL Audit"]);
+    await type(page, "without", "slide");
+    await press(page, "Escape");
+    await press(page, "Enter");
+    await until(() => page.evaluate(`document.querySelector('#without [role=status]')?.textContent.includes('/slide is not available here')`),
+      "an unavailable command is explained");
+    assert.deepEqual(await takeEvents(page), []);
+    assert.equal(await draftOf(page, "without"), "/slide");
+
+    // The @ menu keeps working with the shared trigger.
+    await clear(page, "without");
+    await type(page, "without", "Ask @Release");
+    await until(() => page.evaluate(`!!document.querySelector('#without [data-testid="mention-item-preset:local-123"]')`), "@ finds the skill");
+    await press(page, "Enter");
+    await until(async () => (await draftOf(page, "without")) === "Ask @local-123 ", "@ inserts the skill mention");
+    assert.deepEqual(await takeEvents(page), [{ composer: "without", event: "skill", detail: "local-123" }]);
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser?.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

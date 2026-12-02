@@ -157,9 +157,9 @@ export const chatCatalog = {
     zhTW: "{prompt} + {completion} tok",
   },
   "chat.placeholder": {
-    en: "Ask noexp to build, analyze, or preview… (Type @ for skills, drop files or paste images)",
-    zhCN: "让 noexp 帮你构建、分析或实时预览…（输入 @ 调用技能，拖入文件或粘贴图片）",
-    zhTW: "讓 noexp 幫你建構、分析或即時預覽…（輸入 @ 呼叫技能，拖入檔案或貼上圖片）",
+    en: "Ask noexp to build, analyze, or preview… (Type / for skills and commands, @ to mention, drop files or paste images)",
+    zhCN: "让 noexp 帮你构建、分析或实时预览…（输入 / 选择技能或命令，输入 @ 提及，拖入文件或粘贴图片）",
+    zhTW: "讓 noexp 幫你建構、分析或即時預覽…（輸入 / 選擇技能或指令，輸入 @ 提及，拖入檔案或貼上圖片）",
   },
   "chat.gatewayRequiredSend": {
     en: "Connect a gateway URL and API key in Settings before sending.",

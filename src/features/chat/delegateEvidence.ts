@@ -1,3 +1,4 @@
+import type { ArtifactPreview } from "@/core/artifacts";
 import type { RunTraceEvent } from "@/core/bindings";
 import { normalizeDelegateRole } from "@/core/delegateRoles";
 
@@ -508,4 +509,19 @@ export function extractDelegateCardsFromTraceEvents(
   }
 
   return results;
+}
+
+/**
+ * CREAO-05: an assistant reply opened as a slide deck. The outline is the text the reply shows, never
+ * the delegate payload behind its cards. The reply button and `/slide` (CREAO-03) both build it here.
+ */
+export function replyDeckArtifact(
+  msg: { id: string; conversationId: string },
+  visibleText: string,
+  title: string,
+): ArtifactPreview {
+  return {
+    id: `${msg.id}-deck`, messageId: msg.id, conversationId: msg.conversationId, title,
+    language: "slides", code: visibleText, wholeReply: true,
+  };
 }
