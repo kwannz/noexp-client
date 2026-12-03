@@ -1,5 +1,5 @@
+use reqwest::{redirect::Policy, ClientBuilder, Url};
 use std::time::Duration;
-use updater_http::{redirect::Policy, ClientBuilder, Url};
 
 pub fn secure_url(url: &Url) -> bool {
     url.scheme() == "https"
@@ -10,6 +10,7 @@ pub fn secure_url(url: &Url) -> bool {
 }
 
 pub fn transport(builder: ClientBuilder) -> ClientBuilder {
+    crate::ensure_rustls_provider();
     builder
         .https_only(true)
         .connect_timeout(Duration::from_secs(15))

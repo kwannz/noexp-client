@@ -295,6 +295,7 @@ impl HttpModelClient {
     }
 
     pub fn production() -> AppResult<Self> {
+        crate::ensure_rustls_provider();
         // One client for the model API and the account API: credentials never follow a
         // redirect, and no cookie store or Origin header is ever attached.
         let client = reqwest::Client::builder()

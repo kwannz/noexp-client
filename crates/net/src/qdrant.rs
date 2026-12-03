@@ -191,6 +191,7 @@ impl QdrantMemoryStore {
         resolve_endpoint: PalaceEndpointResolver,
         list_palace_ids: PalaceIdLister,
     ) -> AppResult<Self> {
+        crate::ensure_rustls_provider();
         let client = Client::builder()
             .timeout(QDRANT_TIMEOUT)
             .build()

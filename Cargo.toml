@@ -14,3 +14,18 @@ members = [
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
+
+# Keep file:line backtraces for workspace crates while shrinking debuginfo and link time.
+# Leave split-debuginfo at the platform default: macOS already uses "unpacked" by default,
+# whereas setting split-debuginfo = "unpacked" globally breaks x86_64-pc-windows-msvc CI.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.test]
+debug = "line-tables-only"
+
+[profile.test.package."*"]
+debug = false
