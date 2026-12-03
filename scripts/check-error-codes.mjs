@@ -107,27 +107,51 @@ export async function checkErrorCodeMeanings(
   stripRustTestModules,
   shared = SHARED_ERROR_CODES,
   pending = PENDING_ERROR_CODE_SPLITS,
+  snapshot = null,
 ) {
   const findings = [];
-  const cratesDir = path.join(rootDir, "crates");
   const sites = new Map();
-  const crates = (await isDir(cratesDir)) ? await readdir(cratesDir) : [];
-  for (const crate of crates.sort()) {
-    const srcDir = path.join(cratesDir, crate, "src");
-    if (!(await isDir(srcDir))) continue;
-    for (const file of (await productionRustFiles(srcDir, [])).sort()) {
-      const relPath = path.relative(rootDir, file).split(path.sep).join("/");
-      const lines = stripRustTestModules(await readFile(file, "utf8"));
-      lines.forEach((line, index) => {
-        if (line.trim().startsWith("//")) return;
-        for (const match of line.matchAll(CODE_LITERAL)) {
-          const code = match[1];
-          if (NOT_ERROR_CODES.has(code)) continue;
-          if (!sites.has(code)) sites.set(code, new Map());
-          const files = sites.get(code);
-          if (!files.has(relPath)) files.set(relPath, index + 1);
-        }
-      });
+  if (snapshot) {
+    if (snapshot.hasDir("crates")) {
+      const rsFiles = snapshot.filesUnder("crates/", new Set([".rs"]));
+      for (const relPath of rsFiles) {
+        const parts = relPath.split("/");
+        if (parts.length < 4 || parts[2] !== "src") continue;
+        const innerParts = parts.slice(3);
+        if (innerParts.includes("tests") || TEST_FILE.test(parts[parts.length - 1])) continue;
+        const lines = snapshot.rustStrippedLines(relPath, stripRustTestModules);
+        lines.forEach((line, index) => {
+          if (line.trim().startsWith("//")) return;
+          for (const match of line.matchAll(CODE_LITERAL)) {
+            const code = match[1];
+            if (NOT_ERROR_CODES.has(code)) continue;
+            if (!sites.has(code)) sites.set(code, new Map());
+            const files = sites.get(code);
+            if (!files.has(relPath)) files.set(relPath, index + 1);
+          }
+        });
+      }
+    }
+  } else {
+    const cratesDir = path.join(rootDir, "crates");
+    const crates = (await isDir(cratesDir)) ? await readdir(cratesDir) : [];
+    for (const crate of crates.sort()) {
+      const srcDir = path.join(cratesDir, crate, "src");
+      if (!(await isDir(srcDir))) continue;
+      for (const file of (await productionRustFiles(srcDir, [])).sort()) {
+        const relPath = path.relative(rootDir, file).split(path.sep).join("/");
+        const lines = stripRustTestModules(await readFile(file, "utf8"));
+        lines.forEach((line, index) => {
+          if (line.trim().startsWith("//")) return;
+          for (const match of line.matchAll(CODE_LITERAL)) {
+            const code = match[1];
+            if (NOT_ERROR_CODES.has(code)) continue;
+            if (!sites.has(code)) sites.set(code, new Map());
+            const files = sites.get(code);
+            if (!files.has(relPath)) files.set(relPath, index + 1);
+          }
+        });
+      }
     }
   }
 

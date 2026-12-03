@@ -1,6 +1,6 @@
 // E · Static facts: verbatim `pnpm check` / `pnpm metrics`, product vs test lines per crate,
 // ten largest source files. Recorded only, never scored.
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -65,11 +65,11 @@ export function splitRustFile(rel, text) {
 }
 
 /**
- * Runs the package.json script `name` without a shell, so it behaves the same on macOS, Linux
- * and Windows. The workspace scripts it reports on are `node <file>` commands; they run under
- * this Node. stdout and stderr share one file descriptor so the transcript keeps its real order.
+ * Runs the package.json script `name` without a shell, asynchronously so it never blocks
+ * concurrent benchmark groups sharing this event loop. stdout and stderr share one file
+ * descriptor so the transcript keeps its real order.
  */
-function run(repo, name) {
+async function run(repo, name) {
   const t0 = Date.now();
   const script = JSON.parse(fs.readFileSync(path.join(repo, "package.json"), "utf8")).scripts?.[name] ?? "";
   const command = `pnpm ${name}`;
@@ -83,7 +83,11 @@ function run(repo, name) {
     const fd = fs.openSync(logPath, "w");
     let res;
     try {
-      res = spawnSync(process.execPath, args, { cwd: repo, stdio: ["ignore", fd, fd] });
+      res = await new Promise((resolve) => {
+        const child = spawn(process.execPath, args, { cwd: repo, stdio: ["ignore", fd, fd] });
+        child.once("error", (error) => resolve({ status: null, error }));
+        child.once("close", (status) => resolve({ status, error: null }));
+      });
     } finally {
       fs.closeSync(fd);
     }
@@ -96,8 +100,9 @@ function run(repo, name) {
 export async function runStatic(ctx) {
   const { card, raw, repo } = ctx;
   const out = (raw.E = {});
-  out.check = run(repo, "check");
-  out.metrics = run(repo, "metrics");
+  const [checkRes, metricsRes] = await Promise.all([run(repo, "check"), run(repo, "metrics")]);
+  out.check = checkRes;
+  out.metrics = metricsRes;
   const summaryLine = (out.check.output.split("\n").find((l) => l.startsWith("Summary:")) ?? "").trim();
   card.info("E1", "`pnpm check` (verbatim output in the appendix and JSON)", `exit ${out.check.exitCode}; ${summaryLine || "no summary line"}`, "The file-size gate also walks bench/, so this run includes the benchmark's own files.");
   const pick = (label) => (out.metrics.output.split("\n").find((l) => l.includes(label)) ?? "").replace(/\s*\|\s*/g, " ").trim();

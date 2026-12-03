@@ -1,149 +1,109 @@
-import { readdir, readFile, stat } from "node:fs/promises";
-import path from "node:path";
+/**
+ * 职责：静态检查 #11（Card 2.5 #1 / GOV-044），拦截 `tests/` 与 Rust 测试代码中通过读取源码文本替代真实执行的伪测试。
+ * 边界与依赖：依赖 `scripts/check-snapshot.mjs` 与 `node:path`，被 `scripts/check.mjs` 调用。
+ * 核心不变量/约束：注释与字符串遮罩严格保留字符偏移与换行符，保证行号与语法匹配 100% 精确；Rust 与 JS 遮罩均在单趟内同时产出两份镜像以消除重复扫描。
+ */
 
-const SKIP_DIRS = new Set([
-  "node_modules",
-  "dist",
-  "target",
-  ".git",
-  ".test-cache",
-  ".claude",
-  ".worktrees",
-  "gen",
-]);
+import path from "node:path";
+import { createRepoSnapshot } from "./check-snapshot.mjs";
 
 const TEST_EXTENSIONS = new Set([".js", ".mjs", ".cjs", ".ts", ".tsx"]);
+const RS_EXT = new Set([".rs"]);
 const NON_SOURCE_ASSET_EXT_RE =
   /\.(?:json|ya?ml|html|css|md|txt|png|icns|ico|svg|toml|lock)["'`]/i;
 const SOURCE_FILE_EXT_RE = /\.(?:tsx?|rs)(?:["'`]|$|\b)/;
 const FILE_READ_CALL_RE = /\b(?:readFileSync|readFile|createReadStream)\s*\(/g;
 
-async function pathExists(p) {
-  try {
-    await stat(p);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-async function walkFiles(dir, results = []) {
-  if (!(await pathExists(dir))) return results;
-  const entries = await readdir(dir, { withFileTypes: true });
-  for (const entry of entries) {
-    if (SKIP_DIRS.has(entry.name)) continue;
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      await walkFiles(full, results);
-    } else if (entry.isFile()) {
-      results.push(full);
-    }
-  }
-  return results;
-}
-
-function rel(rootDir, filePath) {
-  return path.relative(rootDir, filePath).split(path.sep).join("/");
+function blankNonNewlines(text) {
+  return text.replace(/[^\n]/g, " ");
 }
 
 /**
- * Strip `//` line comments and `/* ... *\/` block comments while preserving line count
- * and string literals so line numbers remain exact.
+ * Single-pass JS/TS masker producing both:
+ * - `stripped`: comments blanked, string literals preserved;
+ * - `codeOnly`: comments AND string literal contents blanked (quotes kept).
+ * Exact character offsets and newlines are preserved.
  */
-function stripCommentsPreserveLines(source) {
-  let out = "";
+function maskJsDual(source) {
+  const n = source.length;
+  const strippedParts = [];
+  const codeOnlyParts = [];
   let i = 0;
-  let inSingle = false;
-  let inDouble = false;
-  let inTemplate = false;
-  let inLineComment = false;
-  let inBlockComment = false;
+  let plainStart = 0;
 
-  while (i < source.length) {
+  const flushPlain = (end) => {
+    if (end > plainStart) {
+      const seg = source.slice(plainStart, end);
+      strippedParts.push(seg);
+      codeOnlyParts.push(seg);
+    }
+  };
+
+  while (i < n) {
     const ch = source[i];
     const next = source[i + 1];
 
-    if (inLineComment) {
-      if (ch === "\n") {
-        inLineComment = false;
-        out += "\n";
-      } else {
-        out += " ";
-      }
-      i += 1;
-      continue;
-    }
-
-    if (inBlockComment) {
-      if (ch === "*" && next === "/") {
-        inBlockComment = false;
-        out += "  ";
-        i += 2;
-      } else {
-        out += ch === "\n" ? "\n" : " ";
-        i += 1;
-      }
-      continue;
-    }
-
-    if (inSingle) {
-      out += ch;
-      if (ch === "\\" && i + 1 < source.length) {
-        out += next;
-        i += 2;
-        continue;
-      }
-      if (ch === "'") inSingle = false;
-      i += 1;
-      continue;
-    }
-
-    if (inDouble) {
-      out += ch;
-      if (ch === "\\" && i + 1 < source.length) {
-        out += next;
-        i += 2;
-        continue;
-      }
-      if (ch === '"') inDouble = false;
-      i += 1;
-      continue;
-    }
-
-    if (inTemplate) {
-      out += ch;
-      if (ch === "\\" && i + 1 < source.length) {
-        out += next;
-        i += 2;
-        continue;
-      }
-      if (ch === "`") inTemplate = false;
-      i += 1;
-      continue;
-    }
-
     if (ch === "/" && next === "/") {
-      inLineComment = true;
-      out += "  ";
-      i += 2;
+      flushPlain(i);
+      const nl = source.indexOf("\n", i + 2);
+      const stop = nl === -1 ? n : nl;
+      const spaces = " ".repeat(stop - i);
+      strippedParts.push(spaces);
+      codeOnlyParts.push(spaces);
+      i = stop;
+      plainStart = i;
       continue;
     }
+
     if (ch === "/" && next === "*") {
-      inBlockComment = true;
-      out += "  ";
-      i += 2;
+      flushPlain(i);
+      const end = source.indexOf("*/", i + 2);
+      const stop = end === -1 ? n : end + 2;
+      const blanked = blankNonNewlines(source.slice(i, stop));
+      strippedParts.push(blanked);
+      codeOnlyParts.push(blanked);
+      i = stop;
+      plainStart = i;
       continue;
     }
 
-    if (ch === "'") inSingle = true;
-    else if (ch === '"') inDouble = true;
-    else if (ch === "`") inTemplate = true;
+    if (ch === "'" || ch === '"' || ch === "`") {
+      flushPlain(i);
+      const quote = ch;
+      let j = i + 1;
+      while (j < n) {
+        const c = source[j];
+        if (c === "\\" && j + 1 < n) {
+          j += 2;
+          continue;
+        }
+        if (c === quote) {
+          j += 1;
+          break;
+        }
+        j += 1;
+      }
+      const rawLit = source.slice(i, j);
+      strippedParts.push(rawLit);
+      const closed = j > i + 1 && source[j - 1] === quote;
+      if (closed) {
+        codeOnlyParts.push(quote + blankNonNewlines(source.slice(i + 1, j - 1)) + quote);
+      } else {
+        codeOnlyParts.push(quote + blankNonNewlines(source.slice(i + 1, j)));
+      }
+      i = j;
+      plainStart = i;
+      continue;
+    }
 
-    out += ch;
     i += 1;
   }
 
-  return out;
+  flushPlain(n);
+  return {
+    stripped: strippedParts.join(""),
+    codeOnly: codeOnlyParts.join(""),
+  };
 }
 
 /**
@@ -212,136 +172,19 @@ function classifyReadArgs(argsText, fileHasSourcePathRefs) {
   const compact = argsText.replace(/\s+/g, " ").trim();
   if (!compact) return null;
 
-  // Direct literal target pointing to a `.ts`, `.tsx`, or `.rs` source file
   if (SOURCE_FILE_EXT_RE.test(compact)) {
     return `reads source file content directly (${compact.slice(0, 96)})`;
   }
 
-  // Explicitly reading a non-source config/doc/asset file (json, yml, html, css, md, icons)
   if (NON_SOURCE_ASSET_EXT_RE.test(compact) || /crates\/desktop\/icons/.test(compact)) {
     return null;
   }
 
-  // Dynamic path variable (e.g. `readFile(path.join(rootDir, relPath))` or `readFileSync(full)`)
-  // inside a test file that lists or filters `.ts` / `.tsx` / `.rs` source paths
   if (fileHasSourcePathRefs) {
     return `reads source file content via variable path (${compact.slice(0, 96)})`;
   }
 
   return null;
-}
-
-/**
- * Return code-only mirror where comments AND string literal contents are replaced with spaces
- * (preserving exact length and newlines), so regexes never match code snippets embedded inside
- * string literals (e.g. fixture strings written by `check-script.test.mjs`).
- */
-function maskCommentsAndStrings(source) {
-  let out = "";
-  let i = 0;
-  let inSingle = false;
-  let inDouble = false;
-  let inTemplate = false;
-  let inLineComment = false;
-  let inBlockComment = false;
-
-  while (i < source.length) {
-    const ch = source[i];
-    const next = source[i + 1];
-
-    if (inLineComment) {
-      if (ch === "\n") {
-        inLineComment = false;
-        out += "\n";
-      } else {
-        out += " ";
-      }
-      i += 1;
-      continue;
-    }
-
-    if (inBlockComment) {
-      if (ch === "*" && next === "/") {
-        inBlockComment = false;
-        out += "  ";
-        i += 2;
-      } else {
-        out += ch === "\n" ? "\n" : " ";
-        i += 1;
-      }
-      continue;
-    }
-
-    if (inSingle) {
-      if (ch === "\\" && i + 1 < source.length) {
-        out += next === "\n" ? " \n" : "  ";
-        i += 2;
-        continue;
-      }
-      if (ch === "'") {
-        inSingle = false;
-        out += "'";
-      } else {
-        out += ch === "\n" ? "\n" : " ";
-      }
-      i += 1;
-      continue;
-    }
-
-    if (inDouble) {
-      if (ch === "\\" && i + 1 < source.length) {
-        out += next === "\n" ? " \n" : "  ";
-        i += 2;
-        continue;
-      }
-      if (ch === '"') {
-        inDouble = false;
-        out += '"';
-      } else {
-        out += ch === "\n" ? "\n" : " ";
-      }
-      i += 1;
-      continue;
-    }
-
-    if (inTemplate) {
-      if (ch === "\\" && i + 1 < source.length) {
-        out += next === "\n" ? " \n" : "  ";
-        i += 2;
-        continue;
-      }
-      if (ch === "`") {
-        inTemplate = false;
-        out += "`";
-      } else {
-        out += ch === "\n" ? "\n" : " ";
-      }
-      i += 1;
-      continue;
-    }
-
-    if (ch === "/" && next === "/") {
-      inLineComment = true;
-      out += "  ";
-      i += 2;
-      continue;
-    }
-    if (ch === "/" && next === "*") {
-      inBlockComment = true;
-      out += "  ";
-      i += 2;
-      continue;
-    }
-
-    if (ch === "'") inSingle = true;
-    else if (ch === '"') inDouble = true;
-    else if (ch === "`") inTemplate = true;
-
-    out += ch;
-    i += 1;
-  }
-
-  return out;
 }
 
 // Rust test code (GOV-044). A string literal naming a code file: Rust, TS/TSX or JS/MJS/CJS.
@@ -352,61 +195,103 @@ const RUST_INCLUDE_RE = /\binclude_(?:str|bytes)!\s*\(/g;
 const RUST_READ_RE = /\b(?:read_to_string|read_to_end|read|open)\s*\(/g;
 
 /**
- * Mask a Rust file: comments always become spaces; string/char literal contents become
- * spaces only when `keepStrings` is false. Length and newlines are preserved, so offsets
- * in both masks line up with the original text.
+ * Single-pass Rust masker producing both `code` (comments blanked, strings kept)
+ * and `masked` (comments and string/char literal contents blanked).
  */
-function maskRust(source, keepStrings) {
-  let out = "";
+function maskRustDual(source) {
+  const n = source.length;
+  const codeParts = [];
+  const maskedParts = [];
   let i = 0;
-  const blank = (text) => text.replace(/[^\n]/g, " ");
-  while (i < source.length) {
+  let plainStart = 0;
+
+  const flushPlain = (end) => {
+    if (end > plainStart) {
+      const seg = source.slice(plainStart, end);
+      codeParts.push(seg);
+      maskedParts.push(seg);
+    }
+  };
+
+  while (i < n) {
     const ch = source[i];
     const next = source[i + 1];
+
     if (ch === "/" && next === "/") {
-      const end = source.indexOf("\n", i);
-      const stop = end === -1 ? source.length : end;
-      out += blank(source.slice(i, stop));
+      flushPlain(i);
+      const end = source.indexOf("\n", i + 2);
+      const stop = end === -1 ? n : end;
+      const spaces = " ".repeat(stop - i);
+      codeParts.push(spaces);
+      maskedParts.push(spaces);
       i = stop;
+      plainStart = i;
       continue;
     }
+
     if (ch === "/" && next === "*") {
+      flushPlain(i);
       const end = source.indexOf("*/", i + 2);
-      const stop = end === -1 ? source.length : end + 2;
-      out += blank(source.slice(i, stop));
+      const stop = end === -1 ? n : end + 2;
+      const blanked = blankNonNewlines(source.slice(i, stop));
+      codeParts.push(blanked);
+      maskedParts.push(blanked);
       i = stop;
+      plainStart = i;
       continue;
     }
-    const raw = /^r(#*)"/.exec(source.slice(i, i + 64));
-    if (raw && !/\w/.test(source[i - 1] ?? "")) {
-      const close = `"${raw[1]}`;
-      const end = source.indexOf(close, i + raw[0].length);
-      const stop = end === -1 ? source.length : end + close.length;
-      const body = source.slice(i, stop);
-      out += keepStrings ? body : raw[0] + blank(body.slice(raw[0].length, -close.length)) + close;
-      i = stop;
-      continue;
-    }
-    if (ch === '"') {
-      let j = i + 1;
-      while (j < source.length && source[j] !== '"') j += source[j] === "\\" ? 2 : 1;
-      const body = source.slice(i, j + 1);
-      out += keepStrings ? body : `"${blank(body.slice(1, -1))}"`;
-      i = j + 1;
-      continue;
-    }
-    if (ch === "'") {
-      const charLit = /^'(?:\\u\{[0-9a-fA-F]+\}|\\.|[^\\'\n])'/.exec(source.slice(i, i + 16));
-      if (charLit) {
-        out += keepStrings ? charLit[0] : `'${blank(charLit[0].slice(1, -1))}'`;
-        i += charLit[0].length;
+
+    if (ch === "r" && (next === '"' || next === "#") && !/\w/.test(source[i - 1] ?? "")) {
+      const raw = /^r(#*)"/.exec(source.slice(i, i + 64));
+      if (raw) {
+        flushPlain(i);
+        const close = `"${raw[1]}`;
+        const end = source.indexOf(close, i + raw[0].length);
+        const stop = end === -1 ? n : end + close.length;
+        const body = source.slice(i, stop);
+        codeParts.push(body);
+        maskedParts.push(
+          raw[0] + blankNonNewlines(body.slice(raw[0].length, -close.length)) + close,
+        );
+        i = stop;
+        plainStart = i;
         continue;
       }
     }
-    out += ch;
+
+    if (ch === '"') {
+      flushPlain(i);
+      let j = i + 1;
+      while (j < n && source[j] !== '"') j += source[j] === "\\" ? 2 : 1;
+      const stop = Math.min(n, j + 1);
+      const body = source.slice(i, stop);
+      codeParts.push(body);
+      maskedParts.push(`"${blankNonNewlines(body.slice(1, -1))}"`);
+      i = stop;
+      plainStart = i;
+      continue;
+    }
+
+    if (ch === "'") {
+      const charLit = /^'(?:\\u\{[0-9a-fA-F]+\}|\\.|[^\\'\n])'/.exec(source.slice(i, i + 16));
+      if (charLit) {
+        flushPlain(i);
+        codeParts.push(charLit[0]);
+        maskedParts.push(`'${blankNonNewlines(charLit[0].slice(1, -1))}'`);
+        i += charLit[0].length;
+        plainStart = i;
+        continue;
+      }
+    }
+
     i += 1;
   }
-  return out;
+
+  flushPlain(n);
+  return {
+    code: codeParts.join(""),
+    masked: maskedParts.join(""),
+  };
 }
 
 function matchingCloseIndex(masked, openIdx, open, close) {
@@ -452,26 +337,14 @@ function isRustTestFile(relPath) {
   return /(?:^|\/)tests\//.test(relPath) || /(?:^|_)tests?(?:_\w+)?\.rs$/.test(path.basename(relPath));
 }
 
-/**
- * Rust half of rule 11 (GOV-044). In Rust test code (files under a `tests/` directory,
- * `tests*.rs` / `*_tests.rs` files, and `#[cfg(test)]` modules) it rejects:
- *   - `include_str!` / `include_bytes!` of a `.rs`, `.ts`, `.tsx`, `.js`, `.mjs` or `.cjs` file;
- *   - a runtime read (`read_to_string`, `read`, `read_to_end`, `open`) whose argument is a bare
- *     literal code-file path, or a path anchored at `CARGO_MANIFEST_DIR` / `file!()` that names
- *     a code file, directly or through a `let` binding or helper `fn` built that way.
- * Allowed: data fixtures (`.json`, `.md`, `.html`, `.toml`, ...), files a test wrote into a
- * temp dir, the generated `src/core/bindings` compared with fresh ts-rs output in a directory
- * walk, and `.mjs` plugin servers that a test locates in order to run them as real processes.
- */
-async function checkRustTestSourceReads(rootDir, stripRustTestModules) {
+function checkRustTestSourceReads(snap, stripRustTestModules) {
   const findings = [];
-  const files = (await walkFiles(path.join(rootDir, "crates"))).filter((f) => f.endsWith(".rs")).sort();
-  for (const file of files) {
-    const relPath = rel(rootDir, file);
-    const raw = await readFile(file, "utf8");
+  const files = snap.filesUnder("crates/", RS_EXT);
+  for (const relPath of files) {
+    const raw = snap.readText(relPath) ?? "";
     let isTestLine = () => true;
     if (!isRustTestFile(relPath)) {
-      const prodLines = stripRustTestModules(raw);
+      const prodLines = snap.rustStrippedLines(relPath, stripRustTestModules);
       const testLines = new Set();
       raw.split("\n").forEach((line, idx) => {
         if (line.trim() && prodLines[idx] === "") testLines.add(idx + 1);
@@ -479,9 +352,9 @@ async function checkRustTestSourceReads(rootDir, stripRustTestModules) {
       if (testLines.size === 0) continue;
       isTestLine = (line) => testLines.has(line);
     }
-    const code = maskRust(raw, true);
-    const masked = maskRust(raw, false);
+    const { code, masked } = maskRustDual(raw);
     const taintedNames = [...crateSourcePathNames(code, masked)];
+    const taintedRes = taintedNames.map((name) => new RegExp(`\\b${name}\\b`));
     const report = (index, message) => {
       const line = lineNumberAt(raw, index);
       if (!isTestLine(line)) return;
@@ -507,7 +380,7 @@ async function checkRustTestSourceReads(rootDir, stripRustTestModules) {
     while ((m = RUST_READ_RE.exec(masked)) !== null) {
       const args = argsAt(m);
       const argIdents = argsAt(m, masked);
-      const viaName = taintedNames.some((name) => new RegExp(`\\b${name}\\b`).test(argIdents));
+      const viaName = taintedRes.some((re) => re.test(argIdents));
       if (RUST_BARE_SOURCE_LITERAL_RE.test(args) || isCrateSourcePathExpr(args) || viaName) {
         report(m.index, `reads source file content (${args.slice(0, 96)})`);
       }
@@ -523,24 +396,18 @@ async function checkRustTestSourceReads(rootDir, stripRustTestModules) {
  * (to run regex matching or code-position checks instead of executing real code), and
  * Rust test code under `crates/` for the same thing (see `checkRustTestSourceReads`).
  */
-export async function checkTestTruthfulness(rootDir, stripRustTestModules) {
-  const findings = await checkRustTestSourceReads(rootDir, stripRustTestModules);
-  const testsDir = path.join(rootDir, "tests");
-  if (!(await pathExists(testsDir))) {
+export async function checkTestTruthfulness(rootDir, stripRustTestModules, snapshot) {
+  const snap = snapshot ?? (await createRepoSnapshot(rootDir));
+  const findings = checkRustTestSourceReads(snap, stripRustTestModules);
+  if (!snap.hasDir("tests")) {
     return { status: "active", severity: "error", findings };
   }
 
-  const files = await walkFiles(testsDir);
-  files.sort();
+  const files = snap.filesUnder("tests/", TEST_EXTENSIONS);
+  for (const relPath of files) {
+    const raw = snap.readText(relPath) ?? "";
+    const { stripped, codeOnly } = maskJsDual(raw);
 
-  for (const file of files) {
-    if (!TEST_EXTENSIONS.has(path.extname(file))) continue;
-    const raw = await readFile(file, "utf8");
-    const stripped = stripCommentsPreserveLines(raw);
-    const codeOnly = maskCommentsAndStrings(raw);
-    const relPath = rel(rootDir, file);
-
-    // Does this test file reference `.ts`, `.tsx`, or `.rs` source paths/patterns outside bundler/loader calls?
     const withoutBundlerCalls = stripped.replace(
       /\b(?:loadTsModule|importTsModule|buildAndImport|bundleAndImport|loadConfigFromFile|existsSync)\s*\([^)]*\)/g,
       "",

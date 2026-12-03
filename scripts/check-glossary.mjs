@@ -1,44 +1,12 @@
-import { readdir, readFile, stat } from "node:fs/promises";
-import path from "node:path";
+/**
+ * 职责：静态检查 #9（M12 #2 / docs/glossary.md），确保代码与事件名中不再出现已废弃的术语标识符。
+ * 边界与依赖：依赖 `scripts/check-snapshot.mjs`，被 `scripts/check.mjs` 调用。
+ * 核心不变量/约束：跳过 `crates/store/src/migrations/` 与注释行，其余 `.rs`/`.ts`/`.tsx` 源码全部扫描。
+ */
 
-const SKIP_DIRS = new Set([
-  "node_modules",
-  "dist",
-  "target",
-  ".git",
-  ".test-cache",
-  ".claude",
-  ".worktrees",
-  "gen",
-]);
+import { createRepoSnapshot } from "./check-snapshot.mjs";
 
-async function pathExists(p) {
-  try {
-    await stat(p);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-async function walkFiles(dir, results = []) {
-  if (!(await pathExists(dir))) return results;
-  const entries = await readdir(dir, { withFileTypes: true });
-  for (const entry of entries) {
-    if (SKIP_DIRS.has(entry.name)) continue;
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      await walkFiles(full, results);
-    } else if (entry.isFile()) {
-      results.push(full);
-    }
-  }
-  return results;
-}
-
-function rel(rootDir, filePath) {
-  return path.relative(rootDir, filePath).split(path.sep).join("/");
-}
+const SCANNED_EXTS = new Set([".rs", ".ts", ".tsx"]);
 
 /**
  * Deprecated code-level glossary identifiers & event channel prefixes (M12 #2 / docs/glossary.md).
@@ -81,22 +49,23 @@ const DEPRECATED_CODE_TERMS = [
   },
 ];
 
+// Fast combined pre-filter regex so lines without any deprecated token skip all 18 checks in 1 match.
+const QUICK_PREFILTER =
+  /\b(?:ScenarioPreset|OffloadedRef|ApprovalRequest|ApprovalDecision|HitlApprovalResolvedPayload|ApprovalGate|Harness(?:Event|Phase|PhasePayload|DeltaPayload|AttemptResetPayload|DonePayload|ErrorPayload|Runner)|HitlApprovalBanner|useHarnessEvents)\b|["'](?:harness:|hitl:approval_)/;
+
 /**
  * 9. Glossary code terminology alignment check (M12 #2 / docs/glossary.md) [ENFORCED].
  */
-export async function checkGlossaryCodeTerms(rootDir) {
+export async function checkGlossaryCodeTerms(rootDir, snapshot) {
+  const snap = snapshot ?? (await createRepoSnapshot(rootDir));
   const findings = [];
-  const roots = ["crates", "src"];
 
-  for (const sub of roots) {
-    const files = await walkFiles(path.join(rootDir, sub));
-    for (const file of files) {
-      const ext = path.extname(file);
-      if (![".rs", ".ts", ".tsx"].includes(ext)) continue;
-      const relPath = rel(rootDir, file);
+  for (const prefix of ["crates/", "src/"]) {
+    for (const relPath of snap.filesUnder(prefix, SCANNED_EXTS)) {
       if (relPath.startsWith("crates/store/src/migrations/")) continue;
 
-      const text = await readFile(file, "utf8");
+      const text = snap.readText(relPath) ?? "";
+      if (!QUICK_PREFILTER.test(text)) continue;
       const lines = text.split("\n");
 
       for (let i = 0; i < lines.length; i += 1) {
@@ -110,8 +79,8 @@ export async function checkGlossaryCodeTerms(rootDir) {
         ) {
           continue;
         }
-        // Strip inline `//` comments so doc notes explaining legacy aliases do not false-positive.
         const codePart = line.replace(/\/\/.*$/, "");
+        if (!QUICK_PREFILTER.test(codePart)) continue;
         for (const { term, replacement, re } of DEPRECATED_CODE_TERMS) {
           if (re.test(codePart)) {
             findings.push({

@@ -140,15 +140,25 @@ function describe(dep) {
 }
 
 /** Findings for every workspace member's dependencies, read through `cargo metadata`. */
-export async function checkCrateManifests(rootDir) {
+export async function checkCrateManifests(rootDir, snapshot = null) {
   const cratesDir = path.join(rootDir, "crates");
   const manifests = [];
-  for (const entry of await readdir(cratesDir, { withFileTypes: true })) {
-    const manifest = path.join(cratesDir, entry.name, "Cargo.toml");
-    if (entry.isDirectory() && (await pathExists(manifest))) manifests.push(`crates/${entry.name}/Cargo.toml`);
+  if (snapshot) {
+    for (const name of snapshot.childDirs("crates")) {
+      const rel = `crates/${name}/Cargo.toml`;
+      if (snapshot.hasFile(rel)) manifests.push(rel);
+    }
+  } else if (await pathExists(cratesDir)) {
+    for (const entry of await readdir(cratesDir, { withFileTypes: true })) {
+      const manifest = path.join(cratesDir, entry.name, "Cargo.toml");
+      if (entry.isDirectory() && (await pathExists(manifest))) manifests.push(`crates/${entry.name}/Cargo.toml`);
+    }
   }
   if (manifests.length === 0) return [];
-  if (!(await pathExists(path.join(rootDir, "Cargo.toml")))) {
+  const hasRootManifest = snapshot
+    ? snapshot.hasFile("Cargo.toml")
+    : await pathExists(path.join(rootDir, "Cargo.toml"));
+  if (!hasRootManifest) {
     return [toolFailure(manifests[0], "the repository root has no workspace Cargo.toml")];
   }
 
@@ -171,7 +181,10 @@ export async function checkCrateManifests(rootDir) {
 
   for (const pkg of packages) {
     const file = path.relative(canonicalRoot, pkg.manifest_path).split(path.sep).join("/");
-    const lines = (await readFile(pkg.manifest_path, "utf8")).split("\n");
+    const manifestText = snapshot?.hasFile(file)
+      ? snapshot.readText(file)
+      : await readFile(pkg.manifest_path, "utf8");
+    const lines = manifestText.split("\n");
     const allowedInternal = CRATE_INTERNAL_ALLOWLIST[pkg.name];
     if (!allowedInternal) {
       findings.push({

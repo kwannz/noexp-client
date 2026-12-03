@@ -1,12 +1,7 @@
 /**
- * Static check #15 (KERNEL-CAP-02, ADR-012): every file of the shared `kernel` crate stays small.
- *
- * AGENTS.md caps each file under `crates/kernel/src` (subdirectories included) at 1,500
- * lines. The user clarified decision D3 on 2026-12-02: the limit applies per file and
- * there is no total limit for the crate (the 2,500-line total read by KERNEL-CAP-01 is
- * withdrawn). Kernel files are therefore governed by this rule instead of the repo-wide
- * 1,000-line rule (rule 1), so each file gets exactly one size finding. Lines are counted
- * the way the in-app code metrics count them (`str::lines`).
+ * 职责：静态检查 #15（KERNEL-CAP-02 / ADR-012），约束 `crates/kernel/src` 下每个 `.rs` 文件不超过 1,500 行（含子目录，不设总计上限）。
+ * 边界与依赖：依赖 `node:fs/promises`、`node:path` 与可选共享 `RepoSnapshot`，同时向 `check.mjs` 与 `check-port-defaults.mjs` 导出内核文件辅助函数。
+ * 核心不变量/约束：行数统计方式与 Rust `str::lines` 一致（忽略末尾单个换行），并保持 `kernelRustFiles`/`isKernelSourceFile` 签名兼容。
  */
 
 import { readdir, readFile, stat } from "node:fs/promises";
@@ -14,6 +9,7 @@ import path from "node:path";
 
 export const KERNEL_MAX_FILE_LINES = 1500;
 export const KERNEL_SRC = "crates/kernel/src";
+const RS_EXT = new Set([".rs"]);
 
 async function rustFiles(dir, out = []) {
   try {
@@ -45,17 +41,31 @@ export function isKernelSourceFile(relPath) {
   return relPath.startsWith(`${KERNEL_SRC}/`) && relPath.endsWith(".rs");
 }
 
-export async function checkKernelFileLines(rootDir, limit = KERNEL_MAX_FILE_LINES) {
+export async function checkKernelFileLines(rootDir, limit = KERNEL_MAX_FILE_LINES, snapshot) {
   const findings = [];
-  for (const file of await kernelRustFiles(rootDir)) {
-    const lines = countLines(await readFile(file, "utf8"));
-    if (lines > limit) {
-      findings.push({
-        rule: "kernel-file-size",
-        file: path.relative(rootDir, file).split(path.sep).join("/"),
-        line: lines,
-        message: `${lines} lines (limit ${limit} per kernel file, AGENTS.md / ADR-012); split it into modules or move single-owner types back to their crate instead of compressing lines`,
-      });
+  if (snapshot) {
+    for (const relPath of snapshot.filesUnder(`${KERNEL_SRC}/`, RS_EXT)) {
+      const lines = countLines(snapshot.readText(relPath) ?? "");
+      if (lines > limit) {
+        findings.push({
+          rule: "kernel-file-size",
+          file: relPath,
+          line: lines,
+          message: `${lines} lines (limit ${limit} per kernel file, AGENTS.md / ADR-012); split it into modules or move single-owner types back to their crate instead of compressing lines`,
+        });
+      }
+    }
+  } else {
+    for (const file of await kernelRustFiles(rootDir)) {
+      const lines = countLines(await readFile(file, "utf8"));
+      if (lines > limit) {
+        findings.push({
+          rule: "kernel-file-size",
+          file: path.relative(rootDir, file).split(path.sep).join("/"),
+          line: lines,
+          message: `${lines} lines (limit ${limit} per kernel file, AGENTS.md / ADR-012); split it into modules or move single-owner types back to their crate instead of compressing lines`,
+        });
+      }
     }
   }
   findings.sort((a, b) => b.line - a.line);

@@ -24,6 +24,7 @@
 //   --allow-network-build let cargo reach the network (default: cargo --offline)
 //   --label=NAME          write results/<timestamp>-NAME.json and results/latest-NAME.md
 //                         instead of latest.md (for side runs such as a release-profile pass)
+//   --concurrency=N       max parallel isolated groups (default: min(6, max(2, cpus)))
 //   --keep-tmp            keep the temp directory (server databases and logs)
 //   --strict              exit 1 when a must-pass check failed or was not observed
 //
@@ -71,8 +72,10 @@ const benchDir = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(benchDir, "..");
 const say = (msg) => process.stderr.write(`[bench ${new Date().toISOString().slice(11, 19)}] ${msg}\n`);
 
+const DEFAULT_CONCURRENCY = Math.min(6, Math.max(2, os.cpus().length));
+
 function parseArgs(argv) {
-  const opts = { only: null, skipBuild: false, profile: "debug", quick: false, hangCapS: 300, largeBudgetS: 900, offline: true, keepTmp: false, strict: false, label: null };
+  const opts = { only: null, skipBuild: false, profile: "debug", quick: false, hangCapS: 300, largeBudgetS: 900, offline: true, keepTmp: false, strict: false, label: null, concurrency: DEFAULT_CONCURRENCY };
   for (const a of argv) {
     if (a === "--help" || a === "-h") {
       const src = fs.readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n");
@@ -86,6 +89,7 @@ function parseArgs(argv) {
     else if (a.startsWith("--large-budget=")) opts.largeBudgetS = Number(a.slice(15));
     else if (a === "--allow-network-build") opts.offline = false;
     else if (a.startsWith("--label=")) opts.label = a.slice(8).replace(/[^A-Za-z0-9_-]/g, "");
+    else if (a.startsWith("--concurrency=")) opts.concurrency = Math.max(1, Math.floor(Number(a.slice(14))));
     else if (a === "--keep-tmp") opts.keepTmp = true;
     else if (a === "--strict") opts.strict = true;
     else {
@@ -97,7 +101,42 @@ function parseArgs(argv) {
     process.stderr.write("--profile must be debug or release\n");
     process.exit(2);
   }
+  if (!Number.isFinite(opts.concurrency) || opts.concurrency < 1) {
+    process.stderr.write("--concurrency must be a positive integer\n");
+    process.exit(2);
+  }
   return opts;
+}
+
+/**
+ * Runs isolated benchmark tasks in a bounded concurrency pool (LPT priority order),
+ * capturing each task's Scorecard rows and appendix independently so they merge in
+ * canonical order after completion.
+ */
+async function runBoundedPool(tasks, concurrency, baseCtx) {
+  const scheduled = [...tasks].sort((a, b) => b.weight - a.weight || a.order - b.order);
+  const outputs = new Map();
+  let cursor = 0;
+  const workerCount = Math.min(concurrency, scheduled.length);
+
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (cursor < scheduled.length) {
+        const idx = cursor;
+        cursor += 1;
+        const task = scheduled[idx];
+        const subCard = new Scorecard();
+        const subAppendix = [];
+        say(`group ${task.id}: ${task.label} [parallel]`);
+        const g0 = Date.now();
+        await task.fn({ ...baseCtx, card: subCard, appendix: subAppendix });
+        say(`group ${task.id} done in ${((Date.now() - g0) / 1000).toFixed(1)} s`);
+        outputs.set(task.order, { subCard, subAppendix });
+      }
+    }),
+  );
+
+  return outputs;
 }
 
 function step(label, cmd, args) {
@@ -235,60 +274,94 @@ async function main() {
 
   const t0 = Date.now();
   try {
-    if (!card.has("A1")) {
-      const groups = [
-        ["W", "managed local workspaces", runManagedWorkspaces],
-        ["A", "smoke", runSmoke],
-        ["D", "security boundary", runSecurity],
-        ["B", "run reliability", runReliability],
-        ["C", "performance", runPerformance],
-        ["I", "guard precision", runGuards],
-        ["F", "memory palaces", runMemory],
-        ["H", "delegation", runDelegation],
-        ["G", "compaction", runCompaction],
-        ["P", "cross-cutting probes", runProbes],
-        ["J", "external capabilities", runExternal],
-        ["K", "frontend UX", runUi],
-        ["T", "backend truthfulness", runTruthfulness],
-        ["M", "dynamic model catalog & MCP plugins (M1, M15a-c)", async (c) => {
-          await runModelsCatalog(c);
-          await runCard5Plugins(c);
-        }],
-        ["L", "first-token latency breakdown", runLatency],
-        ["R", "code tools, prompt/plan, review/fanout, modes/skills, queue/usage & hooks (R2/R3/R6/R7/R10/R11/R13/R14/R15/R16/M5/M6/M14b)", async (c) => {
-          await runR13R16(c);
-          await runR14(c);
-          await runR14cR11(c);
-          await runR2Parallel(c);
-          await runR3R10(c);
-          await runR15Fanout(c);
-          await runR6R7(c);
-          await runCard6ModesR14d(c);
-        }],
+    const buildOk = !card.has("A1");
+    // Canonical order slots for deterministic scorecard & appendix merging across parallel + serial phases.
+    const allResults = new Map();
+
+    // Phase 1: Isolated non-timing-sensitive groups (W, A, D, B, I, F, H, G, J, K, M, R, S2, E)
+    // run in a bounded concurrency pool on ephemeral loopback ports (0) with disjoint dataDirs.
+    const parallelTasks = [];
+    if (buildOk) {
+      const serverParallelSpecs = [
+        { order: 10, group: "W", id: "W", label: "managed local workspaces", weight: 2, fn: runManagedWorkspaces },
+        { order: 20, group: "A", id: "A", label: "smoke", weight: 2, fn: runSmoke },
+        { order: 30, group: "D", id: "D", label: "security boundary", weight: 2, fn: runSecurity },
+        { order: 40, group: "B", id: "B", label: "run reliability", weight: 15, fn: runReliability },
+        { order: 60, group: "I", id: "I", label: "guard precision", weight: 20, fn: runGuards },
+        { order: 70, group: "F", id: "F", label: "memory palaces", weight: 4, fn: runMemory },
+        { order: 80, group: "H", id: "H", label: "delegation", weight: 10, fn: runDelegation },
+        { order: 90, group: "G", id: "G", label: "compaction", weight: 3, fn: runCompaction },
+        { order: 110, group: "J", id: "J", label: "external capabilities", weight: 3, fn: runExternal },
+        { order: 120, group: "K", id: "K", label: "frontend UX", weight: 2, fn: runUi },
+        { order: 140, group: "M", id: "M/catalog", label: "dynamic model catalog (M1)", weight: 2, fn: runModelsCatalog },
+        { order: 141, group: "M", id: "M/plugins", label: "MCP plugins (M15a-c)", weight: 2, fn: runCard5Plugins },
+        { order: 160, group: "R", id: "R/r13-r16", label: "code tools & hooks (R13/R16)", weight: 5, fn: runR13R16 },
+        { order: 161, group: "R", id: "R/r14", label: "plan & reasoning (R14a-b)", weight: 4, fn: runR14 },
+        { order: 162, group: "R", id: "R/r14c-r11", label: "roles & watch_regex (R14c/R11)", weight: 3, fn: runR14cR11 },
+        { order: 163, group: "R", id: "R/r2-parallel", label: "parallel worktrees (R2/M14b)", weight: 3, fn: runR2Parallel },
+        { order: 164, group: "R", id: "R/r3-r10", label: "rollback & commit hooks (R3/R10)", weight: 4, fn: runR3R10 },
+        { order: 165, group: "R", id: "R/r15-fanout", label: "prompt fanout (R15a)", weight: 3, fn: runR15Fanout },
+        { order: 166, group: "R", id: "R/r6-r7", label: "queue & token usage (R6/R7)", weight: 3, fn: runR6R7 },
+        { order: 167, group: "R", id: "R/card6-modes", label: "modes, skills & title (R14d/M5/M6/R9)", weight: 4, fn: runCard6ModesR14d },
       ];
-      for (const [id, label, fn] of groups) {
-        if (!want(id)) continue;
-        say(`group ${id}: ${label}`);
-        const g0 = Date.now();
-        await fn(ctx);
-        say(`group ${id} done in ${((Date.now() - g0) / 1000).toFixed(1)} s`);
+      for (const spec of serverParallelSpecs) {
+        if (want(spec.group)) parallelTasks.push(spec);
       }
-      if ((want("D") || want("S") || want("S2")) && !card.has("S2")) {
-        say("check S2: untrusted project context boundary isolation");
-        const g0 = Date.now();
-        await runUntrustedContextIsolation(ctx);
-        say(`check S2 done in ${((Date.now() - g0) / 1000).toFixed(1)} s`);
+      if (want("D") || want("S") || want("S2")) {
+        parallelTasks.push({
+          order: 170,
+          group: "S2",
+          id: "S2",
+          label: "untrusted project context boundary isolation",
+          weight: 1,
+          fn: runUntrustedContextIsolation,
+        });
       }
     }
     if (want("E")) {
-      say("group E: static facts");
-      await runStatic(ctx);
+      parallelTasks.push({
+        order: 180,
+        group: "E",
+        id: "E",
+        label: "static facts",
+        weight: 3,
+        fn: runStatic,
+      });
     }
-    if (want("S")) {
-      say("group S: keychain isolation");
+
+    if (parallelTasks.length > 0) {
+      const p0 = Date.now();
+      say(`parallel pool: ${parallelTasks.length} task(s), concurrency=${Math.min(opts.concurrency, parallelTasks.length)}`);
+      const parallelOutputs = await runBoundedPool(parallelTasks, opts.concurrency, ctx);
+      for (const [order, out] of parallelOutputs) allResults.set(order, out);
+      say(`parallel pool done in ${((Date.now() - p0) / 1000).toFixed(1)} s`);
+    }
+
+    // Phase 2: Timing-, resource- and keychain-sensitive groups (C, P, T, L, S) run strictly
+    // serially and exclusively with zero background benchmark load.
+    const serialSpecs = [];
+    if (buildOk) {
+      if (want("C")) serialSpecs.push({ order: 50, id: "C", label: "performance", fn: runPerformance });
+      if (want("P")) serialSpecs.push({ order: 100, id: "P", label: "cross-cutting probes", fn: runProbes });
+      if (want("T")) serialSpecs.push({ order: 130, id: "T", label: "backend truthfulness", fn: runTruthfulness });
+      if (want("L")) serialSpecs.push({ order: 150, id: "L", label: "first-token latency breakdown", fn: runLatency });
+    }
+    if (want("S")) serialSpecs.push({ order: 190, id: "S", label: "keychain isolation", fn: runKeychain });
+
+    for (const spec of serialSpecs) {
+      const subCard = new Scorecard();
+      const subAppendix = [];
+      say(`group ${spec.id}: ${spec.label} [serial]`);
       const g0 = Date.now();
-      await runKeychain(ctx);
-      say(`group S done in ${((Date.now() - g0) / 1000).toFixed(1)} s`);
+      await spec.fn({ ...ctx, card: subCard, appendix: subAppendix });
+      say(`group ${spec.id} done in ${((Date.now() - g0) / 1000).toFixed(1)} s`);
+      allResults.set(spec.order, { subCard, subAppendix });
+    }
+
+    for (const order of [...allResults.keys()].sort((a, b) => a - b)) {
+      const { subCard, subAppendix } = allResults.get(order);
+      card.rows.push(...subCard.rows);
+      appendix.push(...subAppendix);
     }
 
     // Where did the servers write?
