@@ -1,5 +1,10 @@
+//! 职责：模型网关 HTTP 客户端（`HttpModelClient`）、非 2xx 响应错误组装、`Retry-After` 解析与按账户缓存键降级表。
+//! 边界与依赖：归属 `crates/net`，仅依赖 `kernel`、`reqwest` 与同 crate 子模块。
+//! 核心不变量/约束：重定向恒禁用以防凭据外泄；首字节超时严格有界；非 2xx 错误统一经 `unsuccessful_reply_error` 分类。
+
 use crate::account::{AccountClient, GatewayOrigin};
 use crate::catalog;
+use crate::protocol::AttemptFailure;
 use async_trait::async_trait;
 use kernel::{
     AppError, AppResult, ErrorClass, GlobalConfig, ModelClient, ModelSpec, ModelStreamRequest,
@@ -140,24 +145,30 @@ async fn error_body(response: reqwest::Response) -> Option<bytes::Bytes> {
 fn error_body_reason(
     bytes: &[u8],
     retry_after: Option<Duration>,
-) -> (Option<String>, Option<crate::gateway_refusal::Refusal>) {
-    let (text, refusal) = match serde_json::from_slice::<serde_json::Value>(bytes) {
-        Ok(value) => (
-            crate::protocol::extract_json_error_message(&value)
-                .unwrap_or_else(|| value.to_string()),
-            crate::gateway_refusal::recognise(&value, retry_after),
-        ),
-        Err(_) => (String::from_utf8_lossy(bytes).into_owned(), None),
-    };
+) -> (
+    Option<String>,
+    Option<crate::gateway_refusal::Refusal>,
+    bool,
+) {
+    let (text, refusal, rejected_cache_key) =
+        match serde_json::from_slice::<serde_json::Value>(bytes) {
+            Ok(value) => (
+                crate::protocol::extract_json_error_message(&value)
+                    .unwrap_or_else(|| value.to_string()),
+                crate::gateway_refusal::recognise(&value, retry_after),
+                crate::protocol::is_prompt_cache_key_rejected_json(&value),
+            ),
+            Err(_) => (String::from_utf8_lossy(bytes).into_owned(), None, false),
+        };
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if text.is_empty() {
-        return (None, refusal);
+        return (None, refusal, rejected_cache_key);
     }
     let text = match text.char_indices().nth(ERROR_REASON_CHARS) {
         Some((end, _)) => format!("{}...", &text[..end]),
         None => text,
     };
-    (Some(text), refusal)
+    (Some(text), refusal, rejected_cache_key)
 }
 
 /// The server's `Retry-After` on an unsuccessful reply, HTTP or WebSocket upgrade alike.
@@ -177,16 +188,16 @@ pub(crate) fn unsuccessful_reply_error(
     status_code: u16,
     retry_after: Option<Duration>,
     body: Option<&[u8]>,
-) -> StreamAttemptError {
+) -> AttemptFailure {
     let retryable = is_retryable_status(u64::from(status_code));
     let retry_tag = match retry_after {
         Some(duration) => format_retry_after_tag(duration),
         None => String::new(),
     };
     let mut detail = format!("{what} {status_code}{retry_tag}");
-    let (reason, refusal) = body
+    let (reason, refusal, body_rejected_cache_key) = body
         .map(|bytes| error_body_reason(bytes, retry_after))
-        .unwrap_or((None, None));
+        .unwrap_or((None, None, false));
     if let Some(reason) = &reason {
         detail.push_str(": ");
         detail.push_str(reason);
@@ -197,39 +208,44 @@ pub(crate) fn unsuccessful_reply_error(
             .as_deref()
             .is_some_and(crate::protocol::is_context_overflow_message)
     {
-        return StreamAttemptError {
+        return AttemptFailure::from(StreamAttemptError {
             error: crate::protocol::context_overflow_error(detail),
             retryable: false,
             upstream_response_class: Some(ErrorClass::UserFixable),
             retry_after: None,
             partial_content: String::new(),
             partial_reasoning: String::new(),
-        };
+        });
     }
     if let Some(refusal) = refusal {
         // A refusal the user must fix is not retried even on 429 (a used-up quota or window).
         let retryable = retryable && refusal.class == ErrorClass::Transient;
-        return StreamAttemptError {
+        return AttemptFailure::from(StreamAttemptError {
             error: AppError::coded(refusal.code, refusal.class, detail).with_module(module_path!()),
             retryable,
             upstream_response_class: Some(refusal.class),
             retry_after: retry_after.filter(|_| retryable),
             partial_content: String::new(),
             partial_reasoning: String::new(),
-        };
+        });
     }
     let client_error = (400..500).contains(&status_code);
-    StreamAttemptError {
-        error: AppError::Gateway(detail),
-        retryable,
-        upstream_response_class: Some(if client_error && !retryable {
-            ErrorClass::UserFixable
-        } else {
-            ErrorClass::Transient
-        }),
-        retry_after,
-        partial_content: String::new(),
-        partial_reasoning: String::new(),
+    let rejected_prompt_cache_key =
+        matches!(status_code, 400 | 422) && !retryable && body_rejected_cache_key;
+    AttemptFailure {
+        error: StreamAttemptError {
+            error: AppError::Gateway(detail),
+            retryable,
+            upstream_response_class: Some(if client_error && !retryable {
+                ErrorClass::UserFixable
+            } else {
+                ErrorClass::Transient
+            }),
+            retry_after,
+            partial_content: String::new(),
+            partial_reasoning: String::new(),
+        },
+        rejected_prompt_cache_key,
     }
 }
 
@@ -381,7 +397,7 @@ impl HttpModelClient {
         req: reqwest::RequestBuilder,
         first_byte_timeout: Duration,
         cancel_rx: &mut watch::Receiver<bool>,
-    ) -> Result<Option<reqwest::Response>, StreamAttemptError> {
+    ) -> Result<Option<reqwest::Response>, AttemptFailure> {
         if *cancel_rx.borrow() {
             return Ok(None);
         }
@@ -412,7 +428,7 @@ impl HttpModelClient {
         let send_result = match send_result {
             Ok(res) => res,
             Err(()) => {
-                return Err(StreamAttemptError {
+                return Err(AttemptFailure::from(StreamAttemptError {
                     error: AppError::Gateway(format!(
                         "Gateway first-byte timeout after {}ms",
                         first_byte_timeout.as_millis()
@@ -424,17 +440,19 @@ impl HttpModelClient {
                     retry_after: None,
                     partial_content: String::new(),
                     partial_reasoning: String::new(),
-                });
+                }));
             }
         };
 
-        let response = send_result.map_err(|e| StreamAttemptError {
-            error: AppError::Gateway(format!("Gateway request failed: {e}")),
-            retryable: e.is_connect(),
-            upstream_response_class: None,
-            retry_after: None,
-            partial_content: String::new(),
-            partial_reasoning: String::new(),
+        let response = send_result.map_err(|e| {
+            AttemptFailure::from(StreamAttemptError {
+                error: AppError::Gateway(format!("Gateway request failed: {e}")),
+                retryable: e.is_connect(),
+                upstream_response_class: None,
+                retry_after: None,
+                partial_content: String::new(),
+                partial_reasoning: String::new(),
+            })
         })?;
 
         let status = response.status();

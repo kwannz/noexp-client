@@ -16,6 +16,7 @@ use kernel::{ModelClient, ModelStreamRequest, StreamAttemptError, StreamAttemptO
 use serde::Serialize;
 use tokio::sync::watch;
 
+use crate::protocol::AttemptFailure;
 use crate::sse::HttpModelClient;
 use events::{Accumulator, OnDelta, Response};
 use request::CreateResponse;
@@ -41,7 +42,7 @@ impl EventStream {
         bytes: &[u8],
         state: &mut Accumulator<'_>,
         emit: OnDelta<'_>,
-    ) -> Result<bool, StreamAttemptError> {
+    ) -> Result<bool, AttemptFailure> {
         for chunk in bytes.split_inclusive(|byte| *byte == b'\n') {
             if self
                 .line
@@ -50,7 +51,9 @@ impl EventStream {
                 .saturating_add(self.data.len())
                 > MAX_EVENT_BYTES
             {
-                return Err(state.error("Responses stream event exceeds the size limit"));
+                return Err(state
+                    .error("Responses stream event exceeds the size limit")
+                    .into());
             }
             self.line.extend_from_slice(chunk);
             if !self.line.ends_with(b"\n") {
@@ -91,10 +94,10 @@ pub(crate) async fn stream_http(
     cancel: &mut watch::Receiver<bool>,
     emit: OnDelta<'_>,
     send_cache_key: bool,
-) -> Result<StreamAttemptOutput, StreamAttemptError> {
+) -> Result<StreamAttemptOutput, AttemptFailure> {
     let mut state = Accumulator::new(req.on_accepted);
     if *cancel.borrow() {
-        return state.finish(true);
+        return Ok(state.finish(true)?);
     }
     let body = CreateResponse::new(req, send_cache_key);
     let mut request = client
@@ -113,13 +116,13 @@ pub(crate) async fn stream_http(
         .send_gateway_request(request, remaining, cancel)
         .await?
     else {
-        return state.finish(true);
+        return Ok(state.finish(true)?);
     };
     let content_type = match response.headers().get(reqwest::header::CONTENT_TYPE) {
         Some(value) => value
             .to_str()
             .map_err(|_| state.error("Invalid Content-Type from Responses"))?,
-        None => return Err(state.error("Responses reply has no Content-Type")),
+        None => return Err(state.error("Responses reply has no Content-Type").into()),
     };
     let media_type = match content_type.split_once(';') {
         Some((kind, _)) => kind,
@@ -128,7 +131,11 @@ pub(crate) async fn stream_http(
     let is_json = match media_type.trim() {
         "application/json" => true,
         "text/event-stream" => false,
-        other => return Err(state.error(format!("Unsupported Responses content type {other}"))),
+        other => {
+            return Err(state
+                .error(format!("Unsupported Responses content type {other}"))
+                .into())
+        }
     };
     let mut frames = EventStream::default();
     let mut json = Vec::new();
@@ -140,13 +147,13 @@ pub(crate) async fn stream_http(
             biased;
             result = cancel.changed(), if cancel_open => {
                 if result.is_err() { cancel_open = false; }
-                if *cancel.borrow() { return state.finish(true); }
+                if *cancel.borrow() { return Ok(state.finish(true)?); }
                 continue;
             }
             () = tokio::time::sleep_until(deadline) => {
                 let mut error = state.error("Responses first-byte or stream idle timeout");
                 error.upstream_response_class = None;
-                return Err(error);
+                return Err(error.into());
             },
             next = stream.next() => next,
         };
@@ -160,14 +167,14 @@ pub(crate) async fn stream_http(
         }
         if is_json {
             if json.len().saturating_add(bytes.len()) > MAX_EVENT_BYTES {
-                return Err(state.error("Responses JSON exceeds the size limit"));
+                return Err(state.error("Responses JSON exceeds the size limit").into());
             }
             json.extend_from_slice(&bytes);
             deadline = tokio::time::Instant::now() + idle;
         } else {
             let before = state.progress;
             if frames.consume(&bytes, &mut state, emit)? {
-                return state.finish(false);
+                return Ok(state.finish(false)?);
             }
             if state.progress != before {
                 deadline = tokio::time::Instant::now() + idle;
@@ -184,7 +191,7 @@ pub(crate) async fn stream_http(
             serde_json::from_value(value).map_err(|error| state.invalid_event(error))?;
         state.terminal(response, emit)?;
     }
-    state.finish(false)
+    Ok(state.finish(false)?)
 }
 
 /// OUT-CONT-01: continuations allowed after a reply reaches the gateway output limit.
@@ -314,12 +321,12 @@ async fn attempt(
     )
     .await;
     let mut output = match result {
-        Err(error) if send_cache_key && rejects_prompt_cache_key(&error) => {
+        Err(failure) if send_cache_key && rejects_prompt_cache_key(&failure) => {
             client.reject_cache_key(origin, &req.config.api_key);
             send_cache_key = false;
             tracing::warn!(
                 code = "NET-024",
-                error = %error.error,
+                error = %failure.error.error,
                 "The gateway refused prompt_cache_key; sending requests without it from now on"
             );
             if let Some(observer) = req.on_notice {
@@ -328,7 +335,8 @@ async fn attempt(
             transport(client, req, origin, deadline, idle, cancel, emit, false).await
         }
         result => result,
-    }?;
+    }
+    .map_err(|failure| failure.error)?;
     output.prompt_cache_key = match (req.prompt_cache_key, send_cache_key) {
         (None, _) => kernel::PromptCacheKey::NotSent,
         (Some(_), true) => kernel::PromptCacheKey::Sent,
@@ -355,13 +363,12 @@ const CACHE_KEY_REJECTED_NOTICE: &str =
     "The gateway does not support a prompt cache key. Requests are sent without it.";
 
 /// pi `promptCacheKeyMode: "disabled"` for proxies that reject the field: a request the gateway
-/// refused as invalid while naming `prompt_cache_key`, in its message or in `error.param` (which
-/// the reason carries, see `protocol::extract_json_error_message`). Overflows and throttling are
-/// not this.
-fn rejects_prompt_cache_key(error: &StreamAttemptError) -> bool {
-    error.upstream_response_class == Some(kernel::ErrorClass::UserFixable)
-        && error.error.code() != kernel::CONTEXT_OVERFLOW_CODE
-        && error.error.to_string().contains("prompt_cache_key")
+/// refused as invalid via structured JSON parameter error metadata (`error.param`,
+/// `response.error.param`, `param`, or `detail[].loc`). Free-text error messages never trigger it.
+fn rejects_prompt_cache_key(failure: &AttemptFailure) -> bool {
+    failure.rejected_prompt_cache_key
+        && failure.error.upstream_response_class == Some(kernel::ErrorClass::UserFixable)
+        && failure.error.error.code() != kernel::CONTEXT_OVERFLOW_CODE
 }
 
 /// Sends one request over the configured transport, falling back from WebSocket to HTTP.
@@ -375,7 +382,7 @@ async fn transport(
     cancel: &mut watch::Receiver<bool>,
     emit: OnDelta<'_>,
     send_cache_key: bool,
-) -> Result<StreamAttemptOutput, StreamAttemptError> {
+) -> Result<StreamAttemptOutput, AttemptFailure> {
     match req.config.gateway_transport {
         kernel::GatewayTransport::Http => {
             stream_http(

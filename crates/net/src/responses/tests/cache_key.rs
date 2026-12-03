@@ -529,3 +529,231 @@ async fn websocket_validates_prompt_cache_key_and_isolates_auxiliary_lane_from_c
     assert_eq!(seen[5].0, seen[7].0);
     assert_eq!(seen[7].1["previous_response_id"], "resp_6");
 }
+
+#[tokio::test]
+async fn free_text_mentioning_prompt_cache_key_never_triggers_false_positive_rejection() {
+    let mut non_cache_failures: Vec<(&'static str, &'static str, String)> = vec![
+        (
+            "400 Bad Request",
+            "text/plain",
+            "Bad request echoing field prompt_cache_key in raw body".into(),
+        ),
+        (
+            "400 Bad Request",
+            "application/json",
+            json!({
+                "error": {
+                    "type": "invalid_request_error",
+                    "message": "Invalid input: user text mentioned prompt_cache_key in paragraph 2"
+                }
+            })
+            .to_string(),
+        ),
+        (
+            "400 Bad Request",
+            "application/json",
+            json!({
+                "error": {
+                    "type": "invalid_request_error",
+                    "param": "input[0].content",
+                    "message": "Unsupported parameter: 'prompt_cache_key' quoted inside content"
+                }
+            })
+            .to_string(),
+        ),
+        (
+            "400 Bad Request",
+            "application/json",
+            json!({
+                "error": {
+                    "type": "invalid_request_error",
+                    "param": "prompt_cache_key_extra",
+                    "message": "Unknown parameter: 'prompt_cache_key_extra'"
+                }
+            })
+            .to_string(),
+        ),
+        (
+            "401 Unauthorized",
+            "application/json",
+            json!({
+                "error": {
+                    "type": "authentication_error",
+                    "param": "prompt_cache_key",
+                    "message": "Invalid API key on request with prompt_cache_key"
+                }
+            })
+            .to_string(),
+        ),
+        (
+            "200 OK",
+            "text/event-stream",
+            format!(
+                "data: {}\n\n",
+                json!({
+                    "type": "error",
+                    "status": 400,
+                    "error": {
+                        "type": "invalid_request_error",
+                        "param": "tools[0].description",
+                        "message": "Tool description mentioning prompt_cache_key is malformed"
+                    }
+                })
+            ),
+        ),
+    ];
+
+    // Deterministic randomized property sweep over 32 error payloads embedding `prompt_cache_key`
+    // in free-text messages while naming unrelated or absent `param` values.
+    let mut rng_state: u64 = 0x9e37_79b9_7f4a_7c15;
+    let params = [
+        None,
+        Some("input"),
+        Some("tools"),
+        Some("model"),
+        Some("instructions"),
+    ];
+    for i in 0..32usize {
+        rng_state ^= rng_state << 13;
+        rng_state ^= rng_state >> 7;
+        rng_state ^= rng_state << 17;
+        let param = params[(rng_state as usize) % params.len()];
+        let prefix = format!("fuzz-{i}-{:x}", rng_state & 0xffff);
+        let msg = format!("{prefix} prompt_cache_key rejected text in user payload");
+        let err_obj = match param {
+            Some(p) => json!({"type": "invalid_request_error", "param": p, "message": msg}),
+            None => json!({"type": "invalid_request_error", "param": Value::Null, "message": msg}),
+        };
+        non_cache_failures.push((
+            "400 Bad Request",
+            "application/json",
+            json!({"error": err_obj}).to_string(),
+        ));
+    }
+
+    let total_false_positives = non_cache_failures.len();
+    // Append one valid reply to confirm `prompt_cache_key` is still sent, then one Pydantic `loc`
+    // structured parameter rejection + its automatic retry to verify structured rejection works!
+    let mut replies = non_cache_failures;
+    let ok_sse = format!(
+        "data: {}\n\n",
+        json!({
+            "type": "response.completed",
+            "response": {
+                "id": "r_ok",
+                "status": "completed",
+                "output": gateway::message("ok"),
+                "usage": {"input_tokens": 10, "output_tokens": 2, "total_tokens": 12}
+            }
+        })
+    );
+    replies.push(("200 OK", "text/event-stream", ok_sse.clone()));
+    replies.push((
+        "422 Unprocessable Entity",
+        "application/json",
+        json!({
+            "detail": [{
+                "type": "extra_forbidden",
+                "loc": ["body", "prompt_cache_key"],
+                "msg": "Extra inputs are not permitted"
+            }]
+        })
+        .to_string(),
+    ));
+    replies.push(("200 OK", "text/event-stream", ok_sse));
+
+    let replies = Arc::new(replies);
+    let cursor = Arc::new(AtomicUsize::new(0));
+    let seen_keys = Arc::new(Mutex::new(Vec::<bool>::new()));
+    let (port, stop) = spawn_mock_http_server(true, {
+        let replies = Arc::clone(&replies);
+        let cursor = Arc::clone(&cursor);
+        let seen_keys = Arc::clone(&seen_keys);
+        move |req, mut socket| {
+            let idx = cursor.fetch_add(1, Ordering::SeqCst);
+            let body: Value = serde_json::from_str(&req.body).expect("request JSON");
+            seen_keys
+                .lock()
+                .expect("keys")
+                .push(body.get("prompt_cache_key").is_some());
+            let (status, mime, payload) = replies[idx].clone();
+            async move {
+                write_response(&mut socket, status, mime, &payload).await;
+            }
+        }
+    })
+    .await;
+
+    let origin = format!("http://127.0.0.1:{port}/v1");
+    let client =
+        HttpModelClient::for_loopback(([127, 0, 0, 1], port).into()).expect("local model endpoint");
+    let cfg = GlobalConfig {
+        gateway_transport: GatewayTransport::Http,
+        api_key: "key-structured".into(),
+        ..Default::default()
+    };
+    let (_source, mut cancel) = watch::channel(false);
+
+    for i in 0..total_false_positives {
+        let before = cursor.load(Ordering::SeqCst);
+        let res = client
+            .stream_turn(
+                ModelStreamRequest {
+                    prompt_cache_key: Some("conv-structured"),
+                    ..request(&cfg, &[], &[])
+                },
+                &mut cancel,
+                &|_, _| {},
+            )
+            .await;
+        assert!(
+            res.is_err(),
+            "case {i} must return an error without retrying"
+        );
+        assert_eq!(
+            cursor.load(Ordering::SeqCst) - before,
+            1,
+            "case {i} must NOT trigger a NET-024 retry"
+        );
+        assert!(
+            !client.cache_key_rejected(&origin, &cfg.api_key),
+            "case {i} must NOT mark prompt_cache_key rejected for the account"
+        );
+    }
+
+    let still_sent = client
+        .stream_turn(
+            ModelStreamRequest {
+                prompt_cache_key: Some("conv-structured"),
+                ..request(&cfg, &[], &[])
+            },
+            &mut cancel,
+            &|_, _| {},
+        )
+        .await
+        .expect("subsequent valid turn");
+    assert_eq!(still_sent.prompt_cache_key, PromptCacheKey::Sent);
+
+    let structured_refused = client
+        .stream_turn(
+            ModelStreamRequest {
+                prompt_cache_key: Some("conv-structured"),
+                ..request(&cfg, &[], &[])
+            },
+            &mut cancel,
+            &|_, _| {},
+        )
+        .await
+        .expect("structured parameter refusal retries without prompt_cache_key");
+    assert_eq!(
+        structured_refused.prompt_cache_key,
+        PromptCacheKey::Rejected
+    );
+    assert!(client.cache_key_rejected(&origin, &cfg.api_key));
+
+    let _ = stop.send(());
+    let keys = seen_keys.lock().expect("keys").clone();
+    assert_eq!(keys.len(), total_false_positives + 3);
+    assert!(keys[..=total_false_positives + 1].iter().all(|&sent| sent));
+    assert!(!keys[total_false_positives + 2]);
+}

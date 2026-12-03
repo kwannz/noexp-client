@@ -8,7 +8,7 @@ use std::{
 };
 
 use futures_util::{SinkExt, StreamExt};
-use kernel::{ModelStreamRequest, ReasoningEffort, StreamAttemptError, StreamAttemptOutput};
+use kernel::{ModelStreamRequest, ReasoningEffort, StreamAttemptOutput};
 use serde::Serialize;
 use serde_json::Value;
 use tokio::net::TcpStream;
@@ -24,6 +24,7 @@ use super::{
     request::CreateResponse,
     wait, Wait, MAX_EVENT_BYTES,
 };
+use crate::protocol::AttemptFailure;
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
@@ -136,7 +137,7 @@ pub(super) async fn stream(
     cancel: &mut watch::Receiver<bool>,
     emit: OnDelta<'_>,
     send_cache_key: bool,
-) -> Result<Outcome, StreamAttemptError> {
+) -> Result<Outcome, AttemptFailure> {
     let deadline = tokio::time::Instant::from_std(first);
     let mut acc = Accumulator::new(req.on_accepted);
     if *cancel.borrow() {
@@ -146,7 +147,11 @@ pub(super) async fn stream(
     let mut lane = match wait(lane.state.lock(), cancel, deadline).await {
         Wait::Ready(lane) => lane,
         Wait::Cancelled => return Ok(Outcome::Finished(acc.finish(true)?)),
-        Wait::TimedOut => return Err(acc.error("Timed out waiting for the Responses WebSocket")),
+        Wait::TimedOut => {
+            return Err(acc
+                .error("Timed out waiting for the Responses WebSocket")
+                .into())
+        }
     };
     if lane.http_only {
         return Ok(Outcome::UseHttp { notify: false });
@@ -171,7 +176,7 @@ pub(super) async fn stream(
             let scheme = match url.scheme() {
                 "https" => "wss",
                 "http" => "ws",
-                _other => return Err(acc.error("Invalid Responses WebSocket transport")),
+                _other => return Err(acc.error("Invalid Responses WebSocket transport").into()),
             };
             url.set_scheme(scheme)
                 .map_err(|_| acc.error("Cannot construct Responses WebSocket address"))?;
@@ -217,11 +222,15 @@ pub(super) async fn stream(
                     ));
                 }
                 Wait::Ready(Err(_error)) => {
-                    return Err(acc.transport_error("Could not establish the Responses WebSocket"))
+                    return Err(acc
+                        .transport_error("Could not establish the Responses WebSocket")
+                        .into())
                 }
                 Wait::Cancelled => return Ok(Outcome::Finished(acc.finish(true)?)),
                 Wait::TimedOut => {
-                    return Err(acc.transport_error("Responses WebSocket upgrade timed out"))
+                    return Err(acc
+                        .transport_error("Responses WebSocket upgrade timed out")
+                        .into())
                 }
             }
         }
@@ -249,9 +258,15 @@ pub(super) async fn stream(
         match wait(socket.send(Message::Text(frame.into())), cancel, deadline).await {
             Wait::Ready(Ok(())) => {}
             Wait::Ready(Err(_error)) => {
-                return Err(acc.error("Connection interrupted while sending Responses create"))
+                return Err(acc
+                    .error("Connection interrupted while sending Responses create")
+                    .into())
             }
-            Wait::TimedOut => return Err(acc.transport_error("Sending Responses create timed out")),
+            Wait::TimedOut => {
+                return Err(acc
+                    .transport_error("Sending Responses create timed out")
+                    .into())
+            }
             Wait::Cancelled => return Ok(Outcome::Finished(acc.finish(true)?)),
         }
         let mut next_deadline = deadline;
@@ -259,15 +274,17 @@ pub(super) async fn stream(
             match wait(socket.next(), cancel, next_deadline).await {
                 Wait::Cancelled => return Ok(Outcome::Finished(acc.finish(true)?)),
                 Wait::TimedOut => {
-                    return Err(
-                        acc.transport_error("Responses WebSocket first-event or idle timeout")
-                    )
+                    return Err(acc
+                        .transport_error("Responses WebSocket first-event or idle timeout")
+                        .into())
                 }
                 Wait::Ready(None | Some(Ok(Message::Close(_)))) => {
-                    return Err(acc.error("Responses WebSocket closed before completion"))
+                    return Err(acc
+                        .error("Responses WebSocket closed before completion")
+                        .into())
                 }
                 Wait::Ready(Some(Err(_error))) => {
-                    return Err(acc.error("Responses WebSocket interrupted"))
+                    return Err(acc.error("Responses WebSocket interrupted").into())
                 }
                 Wait::Ready(Some(Ok(Message::Text(text)))) => {
                     let before = acc.progress;
@@ -323,13 +340,13 @@ pub(super) async fn stream(
                         Wait::Ready(Ok(())) => {}
                         Wait::Cancelled => return Ok(Outcome::Finished(acc.finish(true)?)),
                         Wait::TimedOut | Wait::Ready(Err(_)) => {
-                            return Err(acc.error("Responses WebSocket pong failed"))
+                            return Err(acc.error("Responses WebSocket pong failed").into())
                         }
                     }
                 }
                 Wait::Ready(Some(Ok(Message::Pong(_)))) => {}
                 Wait::Ready(Some(Ok(Message::Binary(_) | Message::Frame(_)))) => {
-                    return Err(acc.error("Unexpected binary Responses frame"))
+                    return Err(acc.error("Unexpected binary Responses frame").into())
                 }
             }
         }
