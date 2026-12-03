@@ -19,9 +19,6 @@ test("[CREAO-10] a task file round-trips through the Schedules tab and Run now a
   const executable = chromiumExecutable();
   if (!executable) return t.skip("Requires a separate test Chromium profile; set NOEXP_TEST_CHROMIUM_BIN");
   const dir = await mkdtemp(path.join(tmpdir(), "noexp-creao10-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const distDir = path.join(dir, "dist");
-  await build({ logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
   const gateway = await createGateway();
   let server, client, browser;
   t.after(async () => {
@@ -29,7 +26,11 @@ test("[CREAO-10] a task file round-trips through the Schedules tab and Run now a
     client?.close();
     await server?.stop();
     await gateway.close();
+    // The browser and the server write into this folder until they stop (hooks run in order).
+    await rm(dir, { recursive: true, force: true });
   });
+  const distDir = path.join(dir, "dist");
+  await build({ logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
   server = await startServer({ binary: serverBinary().path, distDir, dataDir: path.join(dir, "appdata"), gatewayPort: gateway.port });
   client = await connect(server, gateway.baseUrl);
   const bound = await client.command("create_conversation", { title: "Release chat", activeModel: BENCH_MODEL });

@@ -20,14 +20,15 @@ test("[CREAO-10] New Schedule and task file import work on the plain-http LAN fo
   const executable = chromiumExecutable();
   if (!executable) return t.skip("Requires a separate test Chromium profile; set NOEXP_TEST_CHROMIUM_BIN");
   const dir = await mkdtemp(path.join(tmpdir(), "noexp-creao10-lan-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const distDir = path.join(dir, "dist");
-  await build({ logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
   let server, browser;
   t.after(async () => {
     await browser?.stop();
     await server?.stop();
+    // The browser and the server write into this folder until they stop (hooks run in order).
+    await rm(dir, { recursive: true, force: true });
   });
+  const distDir = path.join(dir, "dist");
+  await build({ logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
   server = await startServer({
     binary: serverBinary().path, distDir, dataDir: path.join(dir, "appdata"), extraEnv: { NOEXP_ALLOWED_HOSTS: LAN_HOST },
   });

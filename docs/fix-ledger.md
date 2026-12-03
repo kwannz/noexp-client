@@ -1472,6 +1472,15 @@ Node 脚本、测试与 bench 仍直接读环境变量，名字与登记表一�
 
 测试：`crates/store/src/migrations/v052_schedule_versions.rs` 的 `a_creao_database_that_recorded_schedule_versions_as_v049_upgrades`：真实 SQLite 文件按合并前 CREAO 分支的方式建库（v001–v043，加一个定时任务，再用同一份迁移代码以 v049 `schedule_versions` 记录），`run_migrations` 升到最新版本，`prompt_cache_key` 列存在，`schema_migrations` 里是 49 `request_cache_key` 与 52 `schedule_versions`，再次执行不变，`SqliteStore` 能打开并列出该任务升级时保存的 1 个版本。改动前失败（`table schedule_versions already exists`），改动后通过。真机未测。
 
+<a id="creao-int-05"></a>
+### CREAO-INT-05（门禁偶发失败）：真机测试先停浏览器与服务器，再删临时目录
+
+问题：门禁里 `tests/creao-schedule-lan-real.test.mjs` 在清理 Chromium 临时目录时报 `ENOTEMPTY`，单独运行通过。`node:test` 的 `t.after` 按注册顺序执行（本机 Node v26.12.0 实测：先注册的先执行），而这几个文件先注册 `rm(dir)`、后注册停止浏览器与服务器，于是删除目录时 Chromium 的配置目录与服务器的数据目录仍在被写入。同样的顺序出现在 `creao-schedule-portable-real`、`creao-schedule-versions-real`、`creao-workflow-run-real`（浏览器的停止还单独注册在更后面）、`creao-workspace-files-real`。
+
+改动：这五个文件里删除目录改为停止钩子的最后一步（先停浏览器、关客户端、停服务器与本机网关），停止钩子在构建前注册，构建失败时目录也会删除。`creao-workflow-run-real` 的浏览器并入同一个停止钩子。产品代码不变。
+
+测试：只是测试清理顺序，无法写出稳定复现的失败测试；五个文件依次运行 8 条全部通过。`creao-composer-files-real`、`creao-mcp-mentions-real`、`creao-narration-real`、`creao-transcription-real`、`creao-video-ffmpeg-real`、`terra-credentials-real` 也是先注册删除、后注册停止，本次未改，待后续统一处理。
+
 <a id="seed-skills-del-01"></a>
 
 ### SEED-SKILLS-DEL-01（用户决定 2026-12-02）：删除应用自带的种子技能
