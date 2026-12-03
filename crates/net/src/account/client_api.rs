@@ -29,26 +29,7 @@ pub(super) async fn client_response<T: DeserializeOwned>(
     response: Response,
 ) -> AppResult<T> {
     let status = response.status();
-    if status == StatusCode::TOO_MANY_REQUESTS {
-        let deadline = response
-            .headers()
-            .get(reqwest::header::RETRY_AFTER)
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.parse::<u64>().ok())
-            .and_then(|seconds| Instant::now().checked_add(Duration::from_secs(seconds)));
-        match deadline {
-            Some(deadline) => {
-                let mut current = client
-                    .retry_after
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
-                *current = Some(current.map_or(deadline, |current| current.max(deadline)));
-            }
-            None => {
-                tracing::warn!("The NOEXP rate-limit response had no usable Retry-After seconds")
-            }
-        }
-    }
+    client.note_retry_after(&response);
     let text = Secret::new(response.text().await.map_err(|e| unreachable_gateway(&e))?);
     if status == StatusCode::OK {
         let envelope: Envelope<T> =
@@ -139,7 +120,7 @@ pub(super) fn sign_in_required() -> AppError {
     )
 }
 
-fn rate_limited() -> AppError {
+pub(super) fn rate_limited() -> AppError {
     AppError::coded(
         "ACC-027",
         ErrorClass::Transient,
@@ -148,6 +129,32 @@ fn rate_limited() -> AppError {
 }
 
 impl AccountClient {
+    /// Records a 429's Retry-After seconds as the shared cooldown of this client and its
+    /// clones; the cooldown only ever moves later.
+    pub(super) fn note_retry_after(&self, response: &Response) {
+        if response.status() != StatusCode::TOO_MANY_REQUESTS {
+            return;
+        }
+        let deadline = response
+            .headers()
+            .get(reqwest::header::RETRY_AFTER)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.parse::<u64>().ok())
+            .and_then(|seconds| Instant::now().checked_add(Duration::from_secs(seconds)));
+        match deadline {
+            Some(deadline) => {
+                let mut current = self
+                    .retry_after
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                *current = Some(current.map_or(deadline, |current| current.max(deadline)));
+            }
+            None => {
+                tracing::warn!("The NOEXP rate-limit response had no usable Retry-After seconds")
+            }
+        }
+    }
+
     pub(super) fn check_account_rate_limit(&self) -> AppResult<()> {
         let mut deadline = self
             .retry_after

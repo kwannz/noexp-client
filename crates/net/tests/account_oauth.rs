@@ -205,3 +205,72 @@ async fn gateway_and_registration_failures_map_to_their_codes() {
     let err = unreachable.discover().await.err().expect("unreachable");
     assert_eq!(err.code(), "ACC-034", "{err}");
 }
+
+/// What the gateway's fail-closed limiter answers before any OAuth handling (sub2api
+/// `abortRateLimit`, in front of register, token and revoke).
+const RATE_LIMITED: &str =
+    r#"{"error":"rate limit exceeded","message":"Too many requests, please try again later"}"#;
+
+/// ACCT-ERR-01: a rate-limited OAuth request is a retryable rate limit (ACC-027), not a
+/// gateway configuration fault, and its Retry-After is honoured before asking again.
+#[tokio::test]
+async fn a_rate_limited_oauth_request_is_a_retryable_rate_limit() {
+    let peer = AccountGatewayPeer::start().await;
+    let client = client_for(&peer);
+    let endpoints = client.discover().await.expect("discovery");
+    let redirect_uri = "http://127.0.0.1:53111/callback";
+    peer.answer_next(
+        "/api/v1/mcp/oauth/register",
+        "429 Too Many Requests",
+        &[("Retry-After", "1")],
+        RATE_LIMITED,
+    );
+    let err = client
+        .register(&endpoints, redirect_uri)
+        .await
+        .err()
+        .expect("rate limited");
+    assert_eq!(
+        (err.code(), err.class()),
+        ("ACC-027", kernel::ErrorClass::Transient),
+        "{err}"
+    );
+    let sent = peer.requests().len();
+    let err = client
+        .register(&endpoints, redirect_uri)
+        .await
+        .err()
+        .expect("still waiting");
+    assert_eq!(err.code(), "ACC-027", "{err}");
+    assert_eq!(
+        peer.requests().len(),
+        sent,
+        "nothing is sent before Retry-After"
+    );
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    let client_id = client
+        .register(&endpoints, redirect_uri)
+        .await
+        .expect("registers after Retry-After");
+
+    let pkce = Pkce::generate().unwrap();
+    let url = client.authorize_url(&endpoints, &client_id, redirect_uri, &pkce, "s");
+    let consent = browser_get(&url).await.expect("authorize page");
+    let code = Secret::new(param(consent.header("Location").unwrap(), "code").unwrap());
+    peer.answer_next(
+        "/api/v1/mcp/oauth/token",
+        "429 Too Many Requests",
+        &[],
+        RATE_LIMITED,
+    );
+    let err = client
+        .exchange_code(&endpoints, &client_id, &code, redirect_uri, &pkce)
+        .await
+        .err()
+        .expect("rate limited");
+    assert_eq!(
+        (err.code(), err.class()),
+        ("ACC-027", kernel::ErrorClass::Transient),
+        "{err}"
+    );
+}

@@ -2169,3 +2169,14 @@ EGO-READY-01 渲染闭环补充：交付前沿真实调用路径发现自检条�
 
 先失败：`tests/update-release.test.mjs` 的 `[REL-GH-01]`，导出 `assetUrl` 之前不能运行。
 
+
+<a id="acct-err-01"></a>
+### ACCT-ERR-01（ACCT-01）：登录接口被限流时提示稍后重试，不再叫用户找管理员查配置
+
+来源：2026-12-03 账户调试复核（oauth-429-misreported-as-config-bug）。网关在注册（每 IP 每分钟 10 次）、令牌（60 次）、撤销（60 次）前面挂了限流，且 Redis 不可用时也拒绝（fail-close）；限流在进入 OAuth 处理之前就回 429 `{"error":"rate limit exceeded"}`。
+
+原因：`oauth_failure` 只认白名单里的 OAuth 错误码和 5xx，其余一律是 ACC-004（`ErrorClass::Bug`），界面显示"网关拒绝了登录请求，请让网关管理员检查 App 登录配置"。几次取消重试、或同一出口 IP 下多台设备同时登录，就会把管理员指向一个不存在的配置问题；`Retry-After` 也被丢掉，用户不知道该等多久。
+
+修复：`oauth_failure` 先判断 429，直接返回已有的 ACC-027（可重试的限流，界面提示稍后再试）。把 `client_response` 里记录 `Retry-After` 的代码提成 `AccountClient::note_retry_after`，账户接口与注册、换码、续期共用这一份；注册前先查同一冷却期，冷却期内不再发请求。
+
+先失败：`crates/net/tests/account_oauth.rs::a_rate_limited_oauth_request_is_a_retryable_rate_limit`，真实 HTTP 客户端对本机回环网关对端，注册接口按网关原样回 429、`Retry-After: 1` 与限流回复体。改动前得到 `("ACC-004", Bug)`（失败）；改动后为 `("ACC-027", Transient)`，冷却期内再注册不发请求，1 秒后注册成功，换码遇到 429 同样是 ACC-027。测试对端的 `answer_next` 改为同一路径可排队多条应答。真机验收记为"未测"（自动化修复任务，未启动应用，未连真实网关）。

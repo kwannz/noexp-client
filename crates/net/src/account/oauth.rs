@@ -132,7 +132,14 @@ fn gateway_busy() -> AppError {
 }
 
 /// Maps an OAuth error response by its `error` code only; the description is never shown.
+/// A 429 comes from the gateway's limiter in front of the OAuth endpoints, before any OAuth
+/// handling, so it is a rate limit whatever its body says.
 fn oauth_failure(status: StatusCode, body: &str, step: Step) -> AppError {
+    if status == StatusCode::TOO_MANY_REQUESTS {
+        let error = super::client_api::rate_limited();
+        tracing::warn!(code = %error.code(), "NOEXP sign-in request was rate limited");
+        return error;
+    }
     let raw_code = serde_json::from_str::<Value>(body)
         .ok()
         .and_then(|v| v.get("error").and_then(Value::as_str).map(str::to_string));
@@ -299,6 +306,7 @@ impl AccountClient {
         endpoints: &OAuthEndpoints,
         redirect_uri: &str,
     ) -> AppResult<String> {
+        self.check_account_rate_limit()?;
         let response = self
             .client
             .post(endpoints.registration.clone())
@@ -314,6 +322,7 @@ impl AccountClient {
             .await
             .map_err(|e| unreachable_gateway(&e))?;
         let status = response.status();
+        self.note_retry_after(&response);
         let body = response.text().await.map_err(|e| unreachable_gateway(&e))?;
         if status != StatusCode::CREATED {
             return Err(oauth_failure(status, &body, Step::Register));
@@ -372,6 +381,7 @@ impl AccountClient {
             .await
             .map_err(|e| unreachable_gateway(&e))?;
         let status = response.status();
+        self.note_retry_after(&response);
         let body = Secret::new(response.text().await.map_err(|e| unreachable_gateway(&e))?);
         if status != StatusCode::OK {
             return Err(oauth_failure(status, body.expose(), Step::Exchange));
@@ -408,6 +418,7 @@ impl AccountClient {
                 token_sent: !(e.is_connect() || e.is_builder()),
             })?;
         let status = response.status();
+        self.note_retry_after(&response);
         let body = Secret::new(
             response
                 .text()

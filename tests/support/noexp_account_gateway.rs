@@ -9,7 +9,7 @@
 //! `#[path = ".../tests/support/responses.rs"] mod responses;` and
 //! `#[path = ".../tests/support/noexp_account_gateway.rs"] mod noexp_account_gateway;`.
 #![allow(dead_code)]
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
@@ -31,7 +31,7 @@ pub enum Consent {
     GrantLimit,
 }
 
-/// A one-off answer for the next request to a path.
+/// A one-off answer for a request to a path; answers for one path are used in order.
 struct Scripted {
     status: &'static str,
     headers: Vec<(String, String)>,
@@ -62,7 +62,7 @@ struct PeerState {
     account: Value,
     bootstrap: bootstrap::BootstrapState,
     requests: Vec<String>,
-    scripted: HashMap<String, Scripted>,
+    scripted: HashMap<String, VecDeque<Scripted>>,
     paused: HashMap<String, PausedResponse>,
     disconnected: HashSet<String>,
     protected_resource: Value,
@@ -226,6 +226,7 @@ impl AccountGatewayPeer {
     }
 
     /// Answers the next request to `path` with `status`, `headers` and `body`, whatever it is.
+    /// Calling it again before that request queues one more answer behind it.
     pub fn answer_next(
         &self,
         path: &str,
@@ -233,17 +234,20 @@ impl AccountGatewayPeer {
         headers: &[(&str, &str)],
         body: &str,
     ) {
-        self.state.lock().unwrap().scripted.insert(
-            path.to_string(),
-            Scripted {
+        self.state
+            .lock()
+            .unwrap()
+            .scripted
+            .entry(path.to_string())
+            .or_default()
+            .push_back(Scripted {
                 status,
                 headers: headers
                     .iter()
                     .map(|(n, v)| (n.to_string(), v.to_string()))
                     .collect(),
                 body: body.to_string(),
-            },
-        );
+            });
     }
 
     /// `METHOD /path` of every request received, in order (queries left out).
@@ -414,7 +418,7 @@ fn route(state: &Arc<Mutex<PeerState>>, request: &Request) -> Answer {
             json!({"code": 403, "message": "Origin denied", "reason": "CLIENT_ORIGIN_DENIED"}),
         );
     }
-    if let Some(scripted) = peer.scripted.remove(path) {
+    if let Some(scripted) = peer.scripted.get_mut(path).and_then(VecDeque::pop_front) {
         return Answer {
             status: scripted.status,
             headers: scripted.headers,
