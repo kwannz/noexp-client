@@ -40,6 +40,9 @@ pub(crate) fn recognise(body: &Value, retry_after: Option<Duration>) -> Option<R
             "GROUP_NOT_ALLOWED" => refusal("NET-056", UserFixable),
             // server/middleware/api_key_auth.go:151 (the key's IP allow/deny list)
             "ACCESS_DENIED" => refusal("NET-057", UserFixable),
+            // server/middleware/api_key_auth.go:317-324: the key's quota, flat on paths that are
+            // not OpenAI-compatible such as the model directory (`insufficient_quota` below).
+            "API_KEY_QUOTA_EXHAUSTED" => refusal("NET-059", UserFixable),
             // server/middleware/api_key_auth.go:260-268: the subscription's daily, weekly or
             // monthly limit, 429 with no Retry-After; used up until the period ends.
             "USAGE_LIMIT_EXCEEDED" => refusal("NET-062", UserFixable),

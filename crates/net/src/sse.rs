@@ -117,7 +117,7 @@ const ERROR_REASON_CHARS: usize = 600;
 
 /// The body of an unsuccessful HTTP reply, waited for at most [`ERROR_BODY_WAIT`]. A body that
 /// cannot be read is logged; the status alone is then reported.
-async fn error_body(response: reqwest::Response) -> Option<bytes::Bytes> {
+pub(crate) async fn error_body(response: reqwest::Response) -> Option<bytes::Bytes> {
     match tokio::time::timeout(ERROR_BODY_WAIT, response.bytes()).await {
         Ok(Ok(bytes)) => Some(bytes),
         Ok(Err(error)) => {
@@ -137,7 +137,7 @@ async fn error_body(response: reqwest::Response) -> Option<bytes::Bytes> {
 /// The reason an unsuccessful reply's body gives: the message of its JSON error envelope, else
 /// its text, shortened, and the gateway refusal it names (GWA-ERR-01). The reason names overflows
 /// (CTX-OVF-01) and tells the user what the gateway said.
-fn error_body_reason(
+pub(crate) fn error_body_reason(
     bytes: &[u8],
     retry_after: Option<Duration>,
 ) -> (Option<String>, Option<crate::gateway_refusal::Refusal>) {

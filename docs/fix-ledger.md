@@ -2180,3 +2180,14 @@ EGO-READY-01 渲染闭环补充：交付前沿真实调用路径发现自检条�
 
 先失败：`crates/net/src/responses/tests/refusals.rs::gateway_refusals_reach_the_caller_as_their_own_codes_over_both_transports` 新增 7 例（本机回环对端在真实套接字上按网关原样的状态、回复体回应，两种传输各一遍）。改动前第一例 429 `USAGE_LIMIT_EXCEEDED` 得到 `("NET-001", Transient, Some(Transient), true)`，即通用码且会重试；改动后各为 `NET-062`/`NET-063`/`NET-064`/`NET-065`（用户可修复，不重试）与 `NET-066`（暂时性，保留 `Retry-After: 7`）。`tests/errors.test.mjs` 的 `[GWA-ERR-01]` 用例新增 `NET-063` 至 `NET-066`，改动前 `NET-063` 显示通用"网关拒绝了你的 API 密钥"（失败）。真机验收记为"未测"：需要真实 Key 处于订阅用完、分组停用等状态，自动化修复任务未启动应用、未连真实网关。
 
+
+<a id="gwa-err-03"></a>
+### GWA-ERR-03（DBG-06）：模型目录被网关拒绝时也按网关给的原因说明，不再一律"密钥被拒"
+
+来源：2026-12-03 debug 复核（`catalog-body-ignored`，与 `dbg06-unmapped-flat-refusals` 的模型目录部分合并）。GWA-ERR-01 记录里"模型目录不在本项范围内"的那一半。
+
+原因：网关 sub2api 的 `/v1/models` 注册在 API Key 中间件之后（`server/routes/gateway.go:204、227`），计费检查只跳过 `/v1/usage`、`/v1/sub2api/billing` 与异步生图查询（`server/middleware/api_key_auth.go:30-38`），所以余额用完、Key 过期或停用、分组停用、Key 额度用完时，模型目录先被拒（额度用完在非 OpenAI 兼容路径上是平铺的 429 `API_KEY_QUOTA_EXHAUSTED`，同文件 317-324）。`crates/net/src/catalog.rs::discover` 不读回复体也不读 `Retry-After`，401/403 一律 `NET-401`、429 一律 `NET-429`。每一轮开始前都要查目录（`responses/mod.rs::attempt` 调 `model_spec`），应用启动或换 Key 后缓存为空、失败时又被清空，于是这类用户每一轮都得到 `NET-401`，前端 `isGatewayCredentialError` 把它当成"密钥被拒"，看不到 GWA-ERR-01 给的充值等说明。
+
+修复：`discover` 在非 2xx 时用 `sse::reply_retry_after` 读 `Retry-After`、用 `sse::error_body` 读回复体、用 `sse::error_body_reason` 取网关原文并经同一张 `gateway_refusal::recognise` 识别（这两个已有函数改为 crate 内可见，不另写一份）；识别到就用表里的码与分类，识别不到才退回原来的 `NET-401`/`NET-429`/`NET-012`；网关原文接在状态后面。拒绝表补上平铺的 `API_KEY_QUOTA_EXHAUSTED`，与 OpenAI 式 `insufficient_quota` 同为 `NET-059`。
+
+先失败：`crates/net/src/responses/tests/refusals.rs::a_refused_model_directory_reports_the_refusal_the_gateway_names`，本机回环对端在真实套接字上对 `GET /v1/models` 依次回 403 `INSUFFICIENT_BALANCE`、401 `API_KEY_DISABLED`、429 `API_KEY_QUOTA_EXHAUSTED`、403 `GROUP_DISABLED` 与未识别的 401，经 `stream_turn` 真实走到目录查询。改动前第一例得到 `("NET-401", UserFixable)`、文字只有 "NOEXP model directory returned HTTP 403"（失败）；改动后依次为 `NET-055`、`NET-052`、`NET-059`、`NET-064` 与 `NET-401`，都带网关原文、都不重试。真机验收记为"未测"：需要真实 Key 处于欠费或停用状态，自动化修复任务未启动应用、未连真实网关。

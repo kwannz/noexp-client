@@ -324,3 +324,80 @@ async fn gateway_refusals_reach_the_caller_as_their_own_codes_over_both_transpor
         }
     }
 }
+
+/// GWA-ERR-03: `GET /v1/models` sits behind the same API key middleware (sub2api
+/// server/routes/gateway.go:204, 227), so a key with no balance, a disabled key or group, or a
+/// used-up key quota is refused there first, on every turn while the directory is not cached.
+/// The refusal it names reaches the caller under the same code as on `/v1/responses`, with the
+/// gateway's words; a 401/403 the table does not know stays NET-401.
+#[tokio::test]
+async fn a_refused_model_directory_reports_the_refusal_the_gateway_names() {
+    let cases: [(&str, &str, &str, &str, ErrorClass); 5] = [
+        (
+            "403 Forbidden",
+            r#"{"code":"INSUFFICIENT_BALANCE","message":"Insufficient account balance"}"#,
+            "Insufficient account balance",
+            "NET-055",
+            ErrorClass::UserFixable,
+        ),
+        (
+            "401 Unauthorized",
+            r#"{"code":"API_KEY_DISABLED","message":"API key is disabled"}"#,
+            "API key is disabled",
+            "NET-052",
+            ErrorClass::UserFixable,
+        ),
+        (
+            // Not an OpenAI-compatible path, so the key quota is the flat code
+            // (server/middleware/api_key_auth.go:317-324).
+            "429 Too Many Requests",
+            r#"{"code":"API_KEY_QUOTA_EXHAUSTED","message":"API key 额度已用完"}"#,
+            "API key 额度已用完",
+            "NET-059",
+            ErrorClass::UserFixable,
+        ),
+        (
+            "403 Forbidden",
+            r#"{"code":"GROUP_DISABLED","message":"API Key 所属分组已停用"}"#,
+            "API Key 所属分组已停用",
+            "NET-064",
+            ErrorClass::UserFixable,
+        ),
+        (
+            "401 Unauthorized",
+            r#"{"error":"unauthorized"}"#,
+            "unauthorized",
+            "NET-401",
+            ErrorClass::UserFixable,
+        ),
+    ];
+    for (status, body, said, code, class) in cases {
+        let (port, stop) = spawn_mock_http_server(false, move |req, mut socket| async move {
+            assert_eq!(
+                (req.method.as_str(), req.path.as_str()),
+                ("GET", "/v1/models")
+            );
+            write_response(&mut socket, status, "application/json", body).await;
+        })
+        .await;
+        let client =
+            HttpModelClient::for_loopback(([127, 0, 0, 1], port).into()).expect("loopback gateway");
+        let cfg = GlobalConfig {
+            gateway_transport: GatewayTransport::Http,
+            ..GlobalConfig::default()
+        };
+        let (_source, mut cancel) = watch::channel(false);
+        let error = client
+            .stream_turn(request(&cfg, &[], &[]), &mut cancel, &|_, _| {})
+            .await
+            .expect_err("a refused directory fails the attempt");
+        assert_eq!(
+            (error.error.code(), error.error.class(), error.retryable),
+            (code, class, false),
+            "{status} {body}: {}",
+            error.error
+        );
+        assert!(error.error.to_string().contains(said), "{}", error.error);
+        stop.send(()).expect("stop");
+    }
+}
