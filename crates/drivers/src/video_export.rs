@@ -202,6 +202,18 @@ impl Session {
     }
 }
 
+/// Gives up an encoding export's slot and frames when `finish` ends or is dropped.
+struct EncodingSlot<'a> {
+    exports: &'a VideoExports,
+    id: &'a str,
+}
+
+impl Drop for EncodingSlot<'_> {
+    fn drop(&mut self) {
+        self.exports.release(self.id);
+    }
+}
+
 /// The one video export in progress, if any. The app holds one of these for its lifetime.
 #[derive(Default)]
 pub struct VideoExports {
@@ -288,13 +300,7 @@ impl VideoExports {
     /// Stops export `id`: a running encode is killed and no file is made. False when no such export.
     pub fn cancel(&self, id: &str) -> AppResult<bool> {
         let mut active = self.lock()?;
-        if !active.as_ref().is_some_and(|s| s.id == id) {
-            return Ok(false);
-        }
-        if let Some(session) = active.take() {
-            session.cancel.send_replace(true);
-        }
-        Ok(true)
+        Ok(Self::end(&mut active, id))
     }
 
     /// Encodes the complete export `id` with FFmpeg and returns the MP4 file's bytes.
@@ -317,12 +323,30 @@ impl VideoExports {
                 session.cancel.subscribe(),
             )
         };
-        let result = self.encode(id, dir.path(), &durations, cancel).await;
-        let mut active = self.lock()?;
-        if active.as_ref().is_some_and(|s| s.id == id) {
-            *active = None;
+        // DRV-01: the slot is given up however this ends, including when the caller drops the
+        // request mid-encode (a closed tab); FFmpeg dies with the dropped future.
+        let _slot = EncodingSlot { exports: self, id };
+        self.encode(id, dir.path(), &durations, cancel).await
+    }
+
+    /// Ends export `id` if it is the active one: its encode is told to stop and its frames go.
+    fn end(active: &mut Option<Session>, id: &str) -> bool {
+        if !active.as_ref().is_some_and(|s| s.id == id) {
+            return false;
         }
-        result
+        if let Some(session) = active.take() {
+            session.cancel.send_replace(true);
+        }
+        true
+    }
+
+    /// `end` from a drop, where a poisoned lock must still give the slot up.
+    fn release(&self, id: &str) {
+        let mut active = match self.active.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        Self::end(&mut active, id);
     }
 
     async fn encode(

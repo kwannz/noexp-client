@@ -2202,3 +2202,14 @@ EGO-READY-01 渲染闭环补充：交付前沿真实调用路径发现自检条�
 修复：`lock_key` 返回新的 `KeyedLockGuard`（取代裸 `OwnedMutexGuard<()>`），内含互斥锁守卫和一个键引用 `KeyRef`。键引用在持有者释放、或等待被取消时检查：表外只剩它自己一份引用（克隆只在表锁内进行）就把该键从表里删掉。同一键上的等待者持有同一把锁，串行化不变。`TrackedResourceLockGuard`、`ActiveResourceLockLease` 与 `crates/app/src/dispatch_files.rs` 的文件夹写锁改用这个类型。
 
 先失败：`crates/core/src/run/concurrency.rs` 的 `released_keys_leave_the_lock_table_and_waiters_stay_serialized`，对 50 个对话各取放一次普通锁与按运行计数的锁。改动前表里剩 100 个键（失败），改动后为 0；同一测试再验证一个键被持有时等待者不会先跑，持有者释放后等待者拿到锁，结束后表为空。`cargo test -p core --lib` 272 项、`card4_ask_releases_locks`、`cargo test -p app --test plan_mode_gate` 通过。真机验收记为"未测"：自动化修复任务未启动应用。
+
+<a id="drv-01"></a>
+### DRV-01（DBG 2026-12-03 video-export-stuck-encoding）：编码中的视频导出被调用方丢下时，让出导出名额并删掉帧
+
+来源：2026-12-03 独立排查与对抗复核（main `39cab433`）确认项 `video-export-stuck-encoding`。
+
+原因：`crates/drivers/src/video_export.rs` 的 `VideoExports::finish` 先把会话标为 `encoding = true`，等 FFmpeg 编码完成后才清掉会话。网页/局域网模式下用户关闭或刷新标签页、连接断开时，服务端丢弃进行中的请求，`finish` 停在 `encode(..).await` 处被丢弃：FFmpeg 随之被杀，但清会话那一行不再执行。`begin` 对 `encoding` 的会话一律拒绝且不适用 120 秒弃置规则，此后每次导出都报 `VID-005`"另一个视频导出仍在运行"，直到重启进程；最多 64 帧、约 177 MB 的 `noexp-video-*` 临时目录一直留在磁盘上。
+
+修复：`finish` 在进入编码时建一个 `EncodingSlot` 守卫，`finish` 正常结束、出错或被丢弃时都由它结束该会话（通知取消、删除临时目录）。结束会话的逻辑合成 `VideoExports::end` 一处，Stop（`cancel`）与守卫共用。
+
+先失败：`crates/drivers/tests/creao_14_video_export.rs` 的 `an_encode_dropped_by_its_caller_frees_the_slot_and_removes_its_frames`，用一个先列出 libx264、再记下工作目录并 `sleep 30` 的真实脚本充当 FFmpeg，等它开始编码后丢弃 `finish` 的 future，再开始下一次导出。改动前得到 `VID-005`（失败），改动后下一次导出可以开始，被丢下那次的帧目录已删除。`cargo test -p drivers` 全部通过（含本机 FFmpeg 的真实编码与 Stop 测试）。真机验收记为"未测"：自动化修复任务未启动应用，未在浏览器里编码中关闭标签页。

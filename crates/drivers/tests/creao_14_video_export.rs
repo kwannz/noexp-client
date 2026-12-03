@@ -240,3 +240,61 @@ async fn ffmpeg_encodes_the_images_in_order_for_their_durations_and_stop_kills_a
     })
     .await;
 }
+
+/// DRV-01: when the window goes away mid-encode (a closed tab drops the request), the dropped
+/// export gives up its slot and its frames: the next export can begin and the folder is removed.
+#[tokio::test]
+async fn an_encode_dropped_by_its_caller_frees_the_slot_and_removes_its_frames() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let seen = dir.path().join("export-dir.txt");
+    let script = dir.path().join("ffmpeg");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\ncase \"$*\" in *-encoders*) echo ' V....D libx264 H.264'; exit 0;; esac\npwd > '{}.tmp' && mv '{}.tmp' '{}'\nexec sleep 30\n",
+            seen.display(),
+            seen.display(),
+            seen.display()
+        ),
+    )
+    .expect("write script");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    }
+    with_encoder(Some(&script), async {
+        let exports = VideoExports::default();
+        let id = exports.begin(1, 500).expect("begin");
+        exports
+            .append_png(&id, 500, &frame([9, 9, 9]))
+            .expect("append");
+        {
+            // The caller goes away once the encoder is running: the future is dropped mid-await.
+            let task = exports.finish(&id);
+            tokio::pin!(task);
+            let started = tokio::time::timeout(Duration::from_secs(5), async {
+                while !seen.is_file() {
+                    tokio::select! {
+                        result = &mut task => panic!("the encode ended on its own: {:?}", result.map(|b| b.len())),
+                        () = tokio::time::sleep(Duration::from_millis(20)) => {}
+                    }
+                }
+            })
+            .await;
+            started.expect("the encoder started");
+        }
+        let export_dir = std::fs::read_to_string(&seen).expect("export dir");
+        let export_dir = Path::new(export_dir.trim());
+        let next = exports
+            .begin(1, 500)
+            .expect("a dropped encode must not keep the slot");
+        exports.cancel(&next).expect("cancel");
+        assert!(
+            !export_dir.exists(),
+            "the dropped export's frames stay at {}",
+            export_dir.display()
+        );
+    })
+    .await;
+}
