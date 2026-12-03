@@ -17,6 +17,7 @@ import {
   cn,
   formatShortcut,
 } from "@/ui/utils";
+import { formatGatewayHost } from "@/ui/format";
 import { BrandMark } from "@/ui/BrandMark";
 import { PRESS_TRANSITION } from "@/ui/motion";
 import {
@@ -82,9 +83,7 @@ export function TopNav({
   const modelPaletteOpen = useLayoutStore((s) => s.modelPaletteOpen);
   const showSidebarToggle = compactViewport || !sidebarOpen;
 
-  const gatewayHost = config?.gatewayBaseUrl
-    ? new URL(config.gatewayBaseUrl).host
-    : t("common.live");
+  const gatewayHost = formatGatewayHost(config?.gatewayBaseUrl) || t("common.live");
   // U-04: the empty-chat home has its own "connect" prompt, so the bar does not repeat it there.
   const showGateway = gatewayConnected || hasMessages;
   const directoryLabel = modelCatalogStatus === "synced"

@@ -10,6 +10,7 @@ import { useI18n } from "@/core/i18n";
 import type { ShowToast } from "@/core/errors";
 import { cyclePermissionMode } from "@/core/permissionHelpers";
 import { ipc, isGatewayConfigured } from "@/core/transport";
+import { formatGatewayHost } from "@/ui/format";
 import { isImeComposing } from "@/ui/ime";
 import { refreshOpenChatTree } from "@/app/refreshChatTree";
 import { openSettingsForGateway } from "@/app/toolRegistry";
@@ -291,14 +292,10 @@ export function useCodeWorkspaceActions({
 
   const gatewayConnected = useMemo(() => isGatewayConfigured(config), [config]);
 
-  const gatewayHostLabel = useMemo(() => {
-    if (!config?.gatewayBaseUrl) return "";
-    try {
-      return new URL(config.gatewayBaseUrl).host;
-    } catch {
-      return config.gatewayBaseUrl;
-    }
-  }, [config?.gatewayBaseUrl]);
+  const gatewayHostLabel = useMemo(
+    () => formatGatewayHost(config?.gatewayBaseUrl),
+    [config?.gatewayBaseUrl],
+  );
 
   const handleChangePermissionMode = useCallback(
     async (nextMode: PermissionMode) => {

@@ -2169,3 +2169,12 @@ EGO-READY-01 渲染闭环补充：交付前沿真实调用路径发现自检条�
 
 先失败：`tests/update-release.test.mjs` 的 `[REL-GH-01]`，导出 `assetUrl` 之前不能运行。
 
+<a id="ui-erg-02"></a>
+### UI-ERG-02（计划 02 阶段 1）：`TopNav` 解析畸形网关地址不再抛 `Invalid URL` 崩溃
+
+来源：UI 对标审计发现 `src/app/TopNav.tsx:85-87` 直接执行 `new URL(config.gatewayBaseUrl).host` 且无异常处理，而 `src/app/useCodeWorkspaceActions.ts:294-301` 另写了一套带 `try/catch` 的主机名解析。
+
+修复：在 `src/ui/format.ts` 沉淀唯一纯函数 `formatGatewayHost(baseUrl)`，同时替换 `TopNav.tsx` 与 `useCodeWorkspaceActions.ts` 两处重复解析逻辑；非法地址安全回退为原始非空字符串（空值回退 `t("common.live")`）。
+
+先失败：`tests/shell-ux.test.mjs` 新增畸形 `gatewayBaseUrl`（`"not-a-valid-url"`）渲染 `TopNav` 用例，修复前抛出 `TypeError [Error]: Invalid URL`，修复后 8/8 通过且 `pnpm typecheck` 通过。
+

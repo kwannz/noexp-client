@@ -2,6 +2,10 @@
 
 Project version **0.1.0** remains fixed. Entries record changes made or requirements accepted on the stated date. The integration status table identifies the checkout and the evidence for each acceptance decision. [Current scope](repair-plan.md#current-scope) · [Implementation contract](repair-plan.md#current-contract) · [Acceptance criteria](integration-progress.md#current-acceptance) · [Integration status](integration-progress.md#current-status)
 
+## [v0.1.0] - 2026-12-04 UI ergonomics fixes
+
+- **UI-ERG-02.** `TopNav` and `useCodeWorkspaceActions` now share `formatGatewayHost` in `src/ui/format.ts`, so a malformed `gatewayBaseUrl` falls back to its raw text instead of throwing `Invalid URL` during TopNav render. [Ledger](fix-ledger.md#ui-erg-02)
+
 ## [v0.1.0] - 2026-12-03 integration changes
 
 - **GWA-ERR-01.** When the NOEXP gateway refuses a request, the user now sees why and what to do, instead of one generic "the gateway rejected your API key" or network message. Thirteen refusals the gateway really sends get their own codes, `NET-050` to `NET-062`. They cover: no key, unknown key, disabled key, expired key, inactive account, balance used up, key group no longer allowed, IP restriction, billing refusal, key quota used up, short rate limit, model not offered to the key (no upstream for it in the key's group, or not on the group's model list), and a usage limit used up for its period. Each has its own explanation and next step in all three languages. Most point to Settings › NOEXP account and its existing Top up and API Keys buttons, with an Open Settings button. The gateway's own words stay as the detail. A used-up key quota (429) is no longer retried. The gateway's one `rate_limit_exceeded` covers both a per-minute limit and the key's 5-hour, daily and weekly windows and the daily, weekly and monthly platform quotas; only a `Retry-After` the run engine honours (120 seconds or less) is retried after it, and otherwise the limit is reported as used up until its period ends. Both apply over HTTP and on the WebSocket upgrade. Not yet checked in the running app or against the real gateway. [Ledger](fix-ledger.md#gwa-err-01)

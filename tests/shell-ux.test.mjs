@@ -300,6 +300,14 @@ test("[U-03][U-04][U-08][U-13] TopNav hides the empty context figure, drops gate
     React.createElement(navHarness.TopNav, { ...baseProps, activeModelId: "gpt-6-luna", activeModel: null })));
   assert.match(unverifiedHtml, /data-testid="topnav-model-name"[^>]*>gpt-6-luna<\/span>/);
   assert.ok(unverifiedHtml.includes(`title="${tEn("models.unverified")}"`));
+  // UI-ERG-02: a malformed gatewayBaseUrl must not crash TopNav rendering.
+  const malformedUrlHtml = renderToStaticMarkup(React.createElement(navHarness.I18nProvider, null,
+    React.createElement(navHarness.TopNav, {
+      ...baseProps,
+      gatewayConnected: true,
+      config: { gatewayBaseUrl: "not-a-valid-url" },
+    })));
+  assert.ok(malformedUrlHtml.includes("not-a-valid-url"), "TopNav falls back to raw gateway label on malformed URL");
   // CREAO-UI-01: the former System menu is the sidebar's More menu.
   const moreHtml = renderToStaticMarkup(React.createElement(navHarness.I18nProvider, null,
     React.createElement(navHarness.SidebarMoreMenu, { beforeOpen: () => {}, side: "left" })));
