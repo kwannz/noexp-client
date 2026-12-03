@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState } from "react";
-import { Gauge } from "lucide-react";
 import type { RunUsagePayload } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
+import { isImeComposing } from "@/ui/ime";
 import { cn, formatContextWindow, formatTokens } from "@/ui/utils";
 import { computeUsageMeterMetrics } from "@/features/chat/usageMetrics";
 
 interface UsageMeterProps {
   usage: RunUsagePayload | null;
 }
+
+const RING_RADIUS = 6.5;
+const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
 export function UsageMeter({ usage }: UsageMeterProps) {
   const { t } = useI18n();
@@ -17,12 +20,12 @@ export function UsageMeter({ usage }: UsageMeterProps) {
   useEffect(() => {
     if (!open) return;
     const onDocDown = (e: MouseEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+      if (wrapRef.current && e.target instanceof Node && !wrapRef.current.contains(e.target)) {
         setOpen(false);
       }
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !isImeComposing(e)) {
         e.stopPropagation();
         setOpen(false);
       }
@@ -36,7 +39,23 @@ export function UsageMeter({ usage }: UsageMeterProps) {
   }, [open]);
 
   const metrics = computeUsageMeterMetrics(usage);
+  const hasAnyReportedMetric =
+    metrics.ratioPct !== null ||
+    metrics.contextTokens !== null ||
+    metrics.inputTokens !== null ||
+    metrics.outputTokens !== null ||
+    metrics.conversationInputTokens !== null ||
+    metrics.conversationOutputTokens !== null;
+  if (!hasAnyReportedMetric) return null;
+
   const unknownLabel = t("usage.unknown");
+
+  const strokeColor =
+    metrics.tone === "critical"
+      ? "stroke-accent-rose"
+      : metrics.tone === "normal"
+        ? "stroke-accent-emerald"
+        : "stroke-ink-muted";
 
   const barColor =
     metrics.tone === "critical"
@@ -55,6 +74,12 @@ export function UsageMeter({ usage }: UsageMeterProps) {
   const formatNullableCount = (val: number | null): string =>
     val === null ? unknownLabel : formatTokens(val);
 
+  const ringOffset = RING_CIRCUMFERENCE * (1 - metrics.fillPct / 100);
+  const thresholdAngle =
+    metrics.compactionThresholdPct !== null
+      ? (metrics.compactionThresholdPct / 100) * 360 - 90
+      : null;
+
   return (
     <div ref={wrapRef} className="relative" data-testid="composer-usage-meter">
       <button
@@ -63,32 +88,55 @@ export function UsageMeter({ usage }: UsageMeterProps) {
         aria-expanded={open}
         aria-label={t("usage.meterAria")}
         className={cn(
-          "inline-flex items-center gap-1.5 h-7 px-2 rounded-lg border text-[11px] transition-colors",
+          "inline-flex items-center gap-1 h-7 px-1.5 rounded-full text-[11px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
           open
-            ? "bg-elevated border-strong text-ink-primary"
-            : "bg-elevated/60 hover:bg-subtle border-hairline text-ink-secondary",
+            ? "bg-elevated text-ink-primary"
+            : "text-ink-secondary hover:bg-subtle hover:text-ink-primary",
         )}
       >
-        <Gauge className={cn("h-3 w-3 shrink-0", textColor)} />
-        <span
-          className="relative w-12 sm:w-14 h-1.5 rounded-full bg-subtle overflow-hidden shrink-0"
+        <svg
+          className="h-4 w-4 shrink-0"
+          viewBox="0 0 18 18"
           aria-hidden="true"
         >
-          <span
-            className={cn("block h-full rounded-full transition-[width] duration-base", barColor)}
-            style={{ width: `${metrics.fillPct}%` }}
+          <circle
+            cx="9"
+            cy="9"
+            r={RING_RADIUS}
+            fill="none"
+            className="stroke-hairline"
+            strokeWidth="2"
           />
-          {metrics.compactionThresholdPct !== null && (
-            <span
+          <circle
+            cx="9"
+            cy="9"
+            r={RING_RADIUS}
+            fill="none"
+            className={cn("transition-[stroke-dashoffset] duration-base", strokeColor)}
+            strokeWidth="2"
+            strokeDasharray={RING_CIRCUMFERENCE.toFixed(2)}
+            strokeDashoffset={ringOffset.toFixed(2)}
+            strokeLinecap="round"
+            transform="rotate(-90 9 9)"
+          />
+          {thresholdAngle !== null && metrics.compactionThresholdPct !== null && (
+            <line
               data-testid="usage-meter-threshold-mark"
-              className="absolute top-0 bottom-0 w-px bg-accent-rose/85"
-              style={{ left: `${metrics.compactionThresholdPct}%` }}
+              data-threshold-pct={metrics.compactionThresholdPct}
+              x1="14.5"
+              y1="9"
+              x2="17"
+              y2="9"
+              className="stroke-accent-rose"
+              strokeWidth="1.4"
+              strokeLinecap="round"
+              transform={`rotate(${thresholdAngle.toFixed(1)} 9 9)`}
             />
           )}
-        </span>
+        </svg>
         <span
           data-testid="usage-meter-label"
-          className={cn("font-mono tabular-nums text-[10.5px]", textColor)}
+          className={cn("font-mono tabular-nums text-[11px]", textColor)}
         >
           {metrics.ratioPct === null
             ? unknownLabel
@@ -110,6 +158,22 @@ export function UsageMeter({ usage }: UsageMeterProps) {
             <span className="font-mono text-[10px] text-ink-muted">
               {t("usage.gatewaySourceTag")}
             </span>
+          </div>
+
+          <div
+            className="relative h-1.5 w-full rounded-full bg-subtle overflow-hidden"
+            aria-hidden="true"
+          >
+            <span
+              className={cn("block h-full rounded-full transition-[width] duration-base", barColor)}
+              style={{ width: `${metrics.fillPct}%` }}
+            />
+            {metrics.compactionThresholdPct !== null && (
+              <span
+                className="absolute top-0 bottom-0 w-px bg-accent-rose/85"
+                style={{ left: `${metrics.compactionThresholdPct}%` }}
+              />
+            )}
           </div>
 
           <div className="space-y-1.5">

@@ -156,18 +156,25 @@ export function ComposerActions({
   };
 
   const isChosen = (relPath: string) => chosen.some((p) => p.relPath === relPath);
+  const openBelow =
+    typeof window !== "undefined" &&
+    trigger.current !== null &&
+    trigger.current.getBoundingClientRect().top < window.innerHeight * 0.45;
 
   return (
     <div ref={root} className="relative" onKeyDown={keydown}>
       <Tooltip label={t("composer.attachTooltip")} side="top" align="start">
-        <Button ref={trigger} type="button" variant="ghost" size="icon" className="text-ink-muted"
+        <Button ref={trigger} type="button" variant="ghost" size="icon" className="h-7 w-7 rounded-full text-ink-secondary hover:text-ink-primary"
           aria-label={t("composer.attachAria")} aria-haspopup="menu" aria-expanded={view !== null}
           onClick={() => (view ? close(false) : setView("menu"))}>
-          <Plus className="h-4 w-4" strokeWidth={1.6} />
+          <Plus className="h-4 w-4" strokeWidth={1.7} />
         </Button>
       </Tooltip>
       {view && (
-        <div className="fixed inset-x-3 bottom-[88px] z-40 sm:absolute sm:inset-x-auto sm:bottom-10 sm:left-0 sm:z-30 sm:w-80 max-w-[calc(100vw-24px)] max-h-[60vh] overflow-auto rounded-xl border border-hairline bg-surface p-1.5 shadow-popover">
+        <div className={cn(
+          "fixed inset-x-3 bottom-[88px] z-40 sm:absolute sm:inset-x-auto sm:left-0 sm:z-40 sm:w-80 max-w-[calc(100vw-24px)] max-h-[60vh] overflow-auto rounded-xl border border-hairline bg-surface p-1.5 shadow-popover",
+          openBelow ? "sm:bottom-auto sm:top-9" : "sm:top-auto sm:bottom-9",
+        )}>
           {view === "menu" ? (
             <div role="menu" aria-label={t("composer.attachAria")}>
               <button data-autofocus type="button" role="menuitem" className={row}
@@ -290,34 +297,38 @@ export function ComposerSubmitControls({
   const canInject = Boolean(hasText && onInjectNow);
 
   return (
-    <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1.5 sm:gap-2 [&>*]:shrink-0">
+    <div
+      data-testid="composer-submit-controls"
+      className="ml-auto flex shrink-0 items-center justify-end gap-1"
+    >
       {usageSlot}
-      <Tooltip label={t("composer.enhanceTooltip")} side="top" align="end">
-        <button
-          type="button"
-          disabled={!hasText || isEnhancing || isStreaming}
-          onClick={onEnhancePrompt}
-          aria-label={t("composer.enhance")}
-          className={cn(
-            "inline-flex items-center gap-1.5 h-8 px-2 rounded-md hover:bg-subtle text-xs text-ink-secondary hover:text-ink-primary disabled:opacity-40 duration-fast active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
-            PRESS_TRANSITION,
-          )}
-        >
-          {isEnhancing ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-accent-warm" />
-          ) : (
-            <Wand2 className="h-3.5 w-3.5" />
-          )}
-          <span className="composer-label">{t("composer.enhance")}</span>
-        </button>
-      </Tooltip>
+      {!isStreaming && (
+        <Tooltip label={t("composer.enhanceTooltip")} side="top" align="end">
+          <button
+            type="button"
+            disabled={!hasText || isEnhancing}
+            onClick={onEnhancePrompt}
+            aria-label={t("composer.enhance")}
+            className={cn(
+              "inline-flex items-center justify-center h-7 w-7 rounded-lg hover:bg-subtle text-ink-secondary hover:text-ink-primary disabled:opacity-35 duration-fast active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
+              PRESS_TRANSITION,
+            )}
+          >
+            {isEnhancing ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-accent-warm" />
+            ) : (
+              <Wand2 className="h-3.5 w-3.5" strokeWidth={1.65} />
+            )}
+          </button>
+        </Tooltip>
+      )}
 
       {isStreaming ? (
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1">
           {(canQueue || canInject) && (
             <div
               data-testid="composer-streaming-send-group"
-              className="inline-flex h-8 items-center rounded-full bg-primary text-primary-ink"
+              className="inline-flex h-7 items-center rounded-full bg-primary text-primary-ink"
             >
               {canQueue && onQueueSend && (
                 <Tooltip label={t("queue.enqueueTooltip")} side="top" align="end">
@@ -325,18 +336,18 @@ export function ComposerSubmitControls({
                     type="button"
                     onClick={onQueueSend}
                     className={cn(
-                      "inline-flex items-center justify-center h-8 w-8 rounded-l-full hover:opacity-90 duration-fast active:scale-[0.95] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
+                      "inline-flex items-center justify-center h-7 w-7 rounded-l-full hover:opacity-90 duration-fast active:scale-[0.95] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
                       !canInject && "rounded-r-full",
                       PRESS_TRANSITION,
                     )}
                     aria-label={t("queue.enqueueAria")}
                   >
-                    <ArrowUp className="h-4 w-4 stroke-[2.2]" />
+                    <ArrowUp className="h-3.5 w-3.5 stroke-[2.2]" />
                   </button>
                 </Tooltip>
               )}
               {canQueue && canInject && (
-                <span aria-hidden="true" className="h-4 w-px bg-primary-ink/25" />
+                <span aria-hidden="true" className="h-3.5 w-px bg-primary-ink/25" />
               )}
               {canInject && onInjectNow && (
                 <Tooltip label={t("queue.injectNowTooltip")} side="top" align="end">
@@ -344,7 +355,7 @@ export function ComposerSubmitControls({
                     type="button"
                     onClick={onInjectNow}
                     className={cn(
-                      "inline-flex items-center justify-center h-8 w-8 rounded-r-full hover:opacity-90 duration-fast active:scale-[0.95] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
+                      "inline-flex items-center justify-center h-7 w-7 rounded-r-full hover:opacity-90 duration-fast active:scale-[0.95] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
                       !canQueue && "rounded-l-full",
                       PRESS_TRANSITION,
                     )}
@@ -361,12 +372,12 @@ export function ComposerSubmitControls({
             type="button"
             onClick={onCancel}
             className={cn(
-              "inline-flex items-center justify-center h-8 w-8 rounded-full bg-[var(--accent-rose-soft)] border border-accent-rose/45 text-accent-rose hover:opacity-90 duration-fast active:scale-[0.95] animate-icon-morph",
+              "inline-flex items-center justify-center h-7 w-7 rounded-full bg-[var(--accent-rose-soft)] border border-accent-rose/45 text-accent-rose hover:opacity-90 duration-fast active:scale-[0.95] animate-icon-morph",
               PRESS_TRANSITION,
             )}
             aria-label={t("composer.stopResponseAria")}
           >
-            <Square className="h-3.5 w-3.5 fill-current" />
+            <Square className="h-3 w-3 fill-current" />
           </button>
         </div>
       ) : (
@@ -377,7 +388,7 @@ export function ComposerSubmitControls({
           onClick={onSend}
           title={gatewayConfigured ? t("composer.sendMessageAria") : t("chat.gatewayRequiredSend")}
           className={cn(
-            "inline-flex items-center justify-center h-8 w-8 rounded-full hover:opacity-90 disabled:hover:opacity-100 disabled:bg-elevated disabled:text-ink-muted disabled:border-transparent duration-fast active:scale-[0.95] animate-icon-morph",
+            "inline-flex items-center justify-center h-7 w-7 rounded-full hover:opacity-90 disabled:hover:opacity-100 disabled:bg-subtle disabled:text-ink-muted disabled:border disabled:border-hairline duration-fast active:scale-[0.95] animate-icon-morph",
             "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
             PRESS_TRANSITION,
             gatewayConfigured

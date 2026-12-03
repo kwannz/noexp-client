@@ -297,20 +297,29 @@ test("[CREAO-03] in the real composer a line-start slash finds saved skills and 
     await clear(page, "without");
     await clickElement(page, '#without [data-testid="composer-skill-trigger"]');
     await clickButton(page, '#without [data-testid="composer-skill-picker"]', "Apply + Checklist");
-    await until(() => page.evaluate(`document.querySelectorAll('#without .composer-bar [data-testid="composer-inline-notice"]').length === 1`),
+    await until(() => page.evaluate(`document.querySelectorAll('#without [data-testid="composer-inline-notice"]').length === 1`),
       "injecting a skill renders the single inline notice slot");
     assert.deepEqual(await takeEvents(page), [{ composer: "without", event: "skill", detail: "local-123" }]);
     await clear(page, "without");
     await type(page, "without", "/slide");
     await press(page, "Escape");
     await press(page, "Enter");
-    await until(() => page.evaluate(`document.querySelector('#without .composer-bar [data-testid="composer-inline-notice"]')?.textContent.includes('/slide is not available here')`),
+    await until(() => page.evaluate(`document.querySelector('#without [data-testid="composer-inline-notice"]')?.textContent.includes('/slide is not available here')`),
       "command notice replaces the skill notice inside the single inline notice slot");
     assert.equal(
-      await page.evaluate(`document.querySelectorAll('#without .composer-bar [data-testid="composer-inline-notice"]').length`),
+      await page.evaluate(`document.querySelectorAll('#without [data-testid="composer-inline-notice"]').length`),
       1,
       "never renders two concurrent inline notices",
     );
+
+    // Option A single-row composer invariant: left controls and right submit controls stay on one row.
+    const singleRow = await page.evaluate(`(() => {
+      const left = document.querySelector('#with [data-testid="composer-left-controls"]')?.getBoundingClientRect();
+      const right = document.querySelector('#with [data-testid="composer-submit-controls"]')?.getBoundingClientRect();
+      return left && right ? { dy: Math.abs(left.top - right.top), leftRight: left.right, rightLeft: right.left } : null;
+    })()`);
+    assert.ok(singleRow && singleRow.dy < 6 && singleRow.leftRight <= singleRow.rightLeft,
+      `composer controls stay on one row without wrapping: ${JSON.stringify(singleRow)}`);
 
     // This page has no server, so the @ menu's MCP tool list (CREAO-06) fails; an @ with nothing
     // matching still shows that failure, and Escape closes it inside the composer. With the list

@@ -2241,3 +2241,12 @@ EGO-READY-01 渲染闭环补充：交付前沿真实调用路径发现自检条�
 
 验证：新增 `tests/command-list.test.mjs`（含 150 轮随机不变量扫描）与 `tests/command-palette-real.test.mjs`（真实 Chromium `Ctrl+K`、切模型、跳转工具与中文 IME Enter/Escape 守卫），8 组套件 39/39 通过。
 
+<a id="ui-erg-10"></a>
+### UI-ERG-10（用户批准方案 A）：重设计 Composer 单行底部控制栏与环形 `UsageMeter`
+
+来源：用户提供深色模式输入框实拍并要求重新设计，核心问题为底部控制栏被 145px 宽的 `Unknown` 用量框与常驻宽文字按钮挤成错位两行、两行括号教程 placeholder 过长以及深色表面层次发平；用户审阅概念对比稿后批准采用方案 A（Claude Code × CREAO 极简无分割单行）。
+
+修复：(1) `UsageMeter.tsx` 在未收到真实网关用量时返回 `null` 不再占位显示 `Unknown`，收到真实用量后渲染 16px SVG 环形进度与真实压缩阈值刻度（点击仍弹出完整 5 项网关明细与进度条）并补齐 `isImeComposing` 守卫；(2) `Composer.tsx`、`ComposerActions.tsx`、`QuickSkillPicker.tsx`、`ReasoningEffortPill.tsx` 统一 `h-7` 单行布局：`+`/`@`、细分隔线、带下拉箭头的 `Collaborate`/`Default`、关闭态图标化的 `ego lite`（开启展开 `ego` 标签），右侧放环形用量、图标化 `Enhance`（流式期隐藏）与高对比圆形发送钮，将激活技能徽章与行内提示抽到独立上方条带杜绝折行，并补足深色顶部内高光与欢迎页向下展开 `+` 菜单的 `sm:bottom-auto sm:top-9` + `z-20` 定位；(3) 三语 `chat.placeholder` 收敛为单行 `"Ask noexp anything…"` / `"向 noexp 提问…"` / `"向 noexp 提問…"` 并同步快照。
+
+验证：`pnpm check` 21/21、`pnpm build` 与 `usage-meter-threshold`、`i18n-catalog`、`r14b-routing-ui`、`creao-composer-commands`（含真实 Chromium 单行坐标断言）、`ui-audit-fixes`、`layout-swap-m17`（31/31）以及 `creao-composer-files-real`、`creao-home-real`（3/3）全通过，并完成深浅 Paper 主题真实截图目测核验。
+

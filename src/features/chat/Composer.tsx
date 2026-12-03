@@ -493,7 +493,7 @@ export function Composer({
   };
 
   return (
-    <div className="workspace-composer shrink-0 px-3 sm:px-6 pb-3.5 sm:pb-4 pt-2 bg-gradient-to-t from-canvas via-canvas/95 to-transparent">
+    <div className="workspace-composer relative z-20 shrink-0 px-3 sm:px-6 pb-3.5 sm:pb-4 pt-2 bg-gradient-to-t from-canvas via-canvas/95 to-transparent">
       <div className="mx-auto w-full max-w-thread relative">
         {/* M6 3-Section @ Mention Popover: Roles / Skills / Tools */}
         {menuShown && trigger && (
@@ -554,7 +554,7 @@ export function Composer({
             void handleFiles(files);
           }}
           className={cn(
-            "workspace-composer-card relative rounded-composer bg-surface border shadow-composer transition-colors duration-fast",
+            "workspace-composer-card relative rounded-composer bg-surface border shadow-composer dark:shadow-[0_14px_34px_-14px_rgba(0,0,0,0.62),inset_0_1px_0_rgba(243,236,216,0.06)] transition-colors duration-fast",
             isDragOver
               ? "border-accent-warm ring-2 ring-accent-warm/25"
               : "border-hairline focus-within:border-strong",
@@ -610,7 +610,7 @@ export function Composer({
           {/* Auto-growing Textarea */}
           <textarea
             ref={resolvedRef as React.RefObject<HTMLTextAreaElement>}
-            rows={2}
+            rows={1}
             value={value}
             onChange={(e) => {
               onChange(e.target.value);
@@ -634,12 +634,45 @@ export function Composer({
             onPaste={handlePaste}
             onKeyDown={handleKeyDown}
             placeholder={t("chat.placeholder")}
-            className="w-full max-h-48 min-h-[3.5rem] overflow-y-auto bg-transparent px-5 pt-4 pb-2 text-sm leading-relaxed text-ink-primary placeholder:text-ink-muted focus:outline-none resize-none"
+            className="w-full max-h-48 min-h-[3.25rem] overflow-y-auto bg-transparent px-4 pt-3.5 pb-1.5 text-sm leading-relaxed text-ink-primary placeholder:text-ink-muted focus:outline-none resize-none"
           />
 
-          {/* Bottom Controls Bar */}
-          <div className="composer-bar flex flex-wrap items-center justify-between gap-2 px-3 pb-3 pt-1">
-            <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 [&>*]:shrink-0">
+          {/* Active Preset & Inline Notice Strip (kept separate so bottom row stays single-line) */}
+          {(activePreset || inlineNotice) && (
+            <div className="flex flex-wrap items-center gap-1.5 px-3.5 pb-1.5">
+              {activePreset && (
+                <Badge variant="warm" className="h-6 px-2 gap-1 text-[11px] animate-surface-enter">
+                  <Sparkles className="h-3 w-3" />
+                  <span className="truncate max-w-[140px]">
+                    {activePreset.title}
+                  </span>
+                  <button type="button" onClick={onClearPreset} className="hover:opacity-75" aria-label={t("composer.removePresetAria")}>
+                    <X className="h-3 w-3" />
+                  </button>
+                </Badge>
+              )}
+              {inlineNotice && (
+                <span
+                  role="status"
+                  data-testid="composer-inline-notice"
+                  className={cn(
+                    "inline-flex items-center gap-1 text-[11px]",
+                    inlineNotice.kind === "skill" ? "text-accent-emerald" : "text-ink-secondary",
+                  )}
+                >
+                  <span className="truncate max-w-[260px]">{inlineNotice.text}</span>
+                  <button type="button" onClick={() => setInlineNotice(null)} aria-label={t("common.close")}><X className="h-2.5 w-2.5" /></button>
+                </span>
+              )}
+            </div>
+          )}
+
+          {/* Single-Row Bottom Controls Bar */}
+          <div className="composer-bar flex items-center justify-between gap-1.5 px-2.5 pb-2.5 pt-0.5">
+            <div
+              data-testid="composer-left-controls"
+              className="flex min-w-0 items-center gap-0.5 [&>*]:shrink-0"
+            >
               <input
                 ref={fileInputRef}
                 type="file"
@@ -662,32 +695,14 @@ export function Composer({
                     updateMentionFromText(next);
                     requestAnimationFrame(() => resolvedRef.current?.focus());
                   }}
-                  className="text-ink-muted"
+                  className="h-7 w-7 rounded-full text-ink-secondary hover:text-ink-primary"
                   aria-label={t("composer.mentionAria")}
                 >
-                  <AtSign className="h-4 w-4" strokeWidth={1.6} />
+                  <AtSign className="h-3.5 w-3.5" strokeWidth={1.7} />
                 </Button>
               </Tooltip>
 
-              {/* ego lite Browser Toggle Pill */}
-              <Tooltip label={t("composer.toggleBrowserTooltip")} side="top">
-                <button
-                  type="button"
-                  aria-label={t("composer.toggleBrowserTooltip")}
-                  aria-pressed={enableBrowser}
-                  onClick={onToggleBrowser}
-                  className={cn(
-                    "inline-flex items-center gap-1.5 h-8 px-2 rounded-md text-xs font-medium duration-fast ease-spring active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
-                    PRESS_TRANSITION,
-                    enableBrowser
-                      ? "bg-[var(--accent-cool-soft)] text-accent-cool"
-                      : "text-ink-secondary hover:bg-subtle hover:text-ink-primary",
-                  )}
-                >
-                  <Globe className="h-3.5 w-3.5" strokeWidth={1.5} />
-                  <span className="composer-label">ego lite</span>
-                </button>
-              </Tooltip>
+              <span aria-hidden="true" className="mx-1 h-3.5 w-px bg-hairline shrink-0" />
 
               <PermissionModePill
                 mode={permissionMode}
@@ -701,38 +716,32 @@ export function Composer({
                 dismissSignal={dismissPopovers}
               />
 
+              {/* ego lite Browser Toggle: compact icon when off, subtle cool pill when active */}
+              <Tooltip label={t("composer.toggleBrowserTooltip")} side="top">
+                <button
+                  type="button"
+                  aria-label={t("composer.toggleBrowserTooltip")}
+                  aria-pressed={enableBrowser}
+                  onClick={onToggleBrowser}
+                  className={cn(
+                    "inline-flex items-center justify-center h-7 rounded-lg text-xs font-medium duration-fast ease-spring active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
+                    PRESS_TRANSITION,
+                    enableBrowser
+                      ? "gap-1 px-2 bg-[var(--accent-cool-soft)] text-accent-cool"
+                      : "w-7 text-ink-secondary hover:bg-subtle hover:text-ink-primary",
+                  )}
+                >
+                  <Globe className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} />
+                  {enableBrowser && <span className="composer-label">ego</span>}
+                </button>
+              </Tooltip>
+
               <QuickSkillPicker
                 presets={presets}
                 onApplySkill={handleQuickInjectSkill}
                 onOpenSkillsDrawer={onOpenSkillsDrawer}
                 dismissSignal={dismissPopovers}
               />
-
-              {/* Active Scenario Preset Badge */}
-              {activePreset && (
-                <Badge variant="warm" className="h-7 px-2 gap-1.5 text-[11px] animate-surface-enter">
-                  <Sparkles className="h-3 w-3" />
-                  <span className="truncate max-w-[120px]">
-                    {activePreset.title}
-                  </span>
-                  <button type="button" onClick={onClearPreset} className="hover:opacity-75" aria-label={t("composer.removePresetAria")}>
-                    <X className="h-3 w-3" />
-                  </button>
-                </Badge>
-              )}
-              {inlineNotice && (
-                <span
-                  role="status"
-                  data-testid="composer-inline-notice"
-                  className={cn(
-                    "inline-flex items-center gap-1 text-[10.5px]",
-                    inlineNotice.kind === "skill" ? "text-accent-emerald" : "text-ink-secondary",
-                  )}
-                >
-                  <span className="truncate max-w-[240px]">{inlineNotice.text}</span>
-                  <button type="button" onClick={() => setInlineNotice(null)} aria-label={t("common.close")}><X className="h-2.5 w-2.5" /></button>
-                </span>
-              )}
             </div>
 
             <ComposerSubmitControls

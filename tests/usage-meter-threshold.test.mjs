@@ -25,12 +25,19 @@ function render(compactionThreshold) {
   ));
 }
 
-const marks = (markup) => [...markup.matchAll(/data-testid="usage-meter-threshold-mark"[^>]*style="left:([0-9.]+)%"/g)].map((m) => Number(m[1]));
+const marks = (markup) => [...markup.matchAll(/data-testid="usage-meter-threshold-mark"[^>]*data-threshold-pct="([0-9.]+)"/g)].map((m) => Number(m[1]));
+
+test("when no gateway usage has been reported yet, the meter renders nothing instead of an Unknown pill", () => {
+  const emptyMarkup = renderToStaticMarkup(React.createElement(ui.I18nProvider, null,
+    React.createElement(ui.UsageMeter, { usage: null }),
+  ));
+  assert.equal(emptyMarkup, "");
+});
 
 test("the meter draws one mark at the reported compaction threshold", () => {
   const markup = render(892500);
   assert.deepEqual(marks(markup), [85]);
-  assert.doesNotMatch(markup, /left:60%|left:80%/);
+  assert.doesNotMatch(markup, /data-threshold-pct="(60|80)"/);
   assert.match(markup, />40%</);
 });
 

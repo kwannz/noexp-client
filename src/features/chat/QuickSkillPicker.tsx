@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Shield, Sparkles } from "lucide-react";
+import { ChevronDown, Shield, Sparkles } from "lucide-react";
 import type { PermissionMode, Skill } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
 import { matchesSkillQuery } from "@/core/skillHelpers";
@@ -64,7 +64,7 @@ export function PermissionModePill({
           disabled={!onChange}
           onClick={() => setOpen((v) => !v)}
           className={cn(
-            "inline-flex items-center gap-1 h-8 px-2 rounded-md text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
+            "inline-flex items-center gap-1 h-7 px-2 rounded-lg text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
             mode === "plan"
               ? "bg-[var(--accent-cool-soft)] text-accent-cool"
               : mode === "yolo"
@@ -72,8 +72,9 @@ export function PermissionModePill({
                 : "text-ink-secondary hover:bg-subtle hover:text-ink-primary",
           )}
         >
-          <Shield className="h-3 w-3 shrink-0" />
+          <Shield className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} />
           <span>{tr(`perm.mode.${mode}`)}</span>
+          <ChevronDown className="h-3 w-3 opacity-60 shrink-0" />
         </button>
       </Tooltip>
       {open && (
@@ -175,7 +176,7 @@ export function QuickSkillPicker({
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
         className={cn(
-          "inline-flex items-center gap-1 h-8 px-2 rounded-md text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
+          "inline-flex items-center gap-1 h-7 px-2 rounded-lg text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
           open
             ? "bg-subtle text-ink-primary"
             : "text-ink-secondary hover:bg-subtle hover:text-ink-primary",

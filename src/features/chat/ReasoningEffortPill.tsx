@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Brain } from "lucide-react";
+import { Brain, ChevronDown } from "lucide-react";
 import type { ReasoningEffort } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
 import { REASONING_EFFORTS } from "@/core/models";
@@ -63,14 +63,15 @@ export function ReasoningEffortPill({
           disabled={!onChange}
           onClick={() => setOpen((v) => !v)}
           className={cn(
-            "inline-flex items-center gap-1 h-8 px-2 rounded-md text-xs font-medium transition-colors disabled:opacity-45 disabled:cursor-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
+            "inline-flex items-center gap-1 h-7 px-2 rounded-lg text-xs font-medium transition-colors disabled:opacity-45 disabled:cursor-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
             effort === "default"
               ? "text-ink-secondary hover:bg-subtle hover:text-ink-primary"
               : "bg-[var(--accent-warm-soft)] text-accent-warm",
           )}
         >
-          <Brain className="h-3 w-3 shrink-0" />
+          <Brain className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} />
           <span>{t(`effort.${effort}`)}</span>
+          <ChevronDown className="h-3 w-3 opacity-60 shrink-0" />
         </button>
       </Tooltip>
       {open && (

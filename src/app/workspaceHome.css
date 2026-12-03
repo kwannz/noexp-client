@@ -55,7 +55,7 @@ main[data-workspace-home] .workspace-composer textarea:focus {
   main[data-workspace-home] .workspace-composer-card:focus-within:not(:has(textarea:focus-visible)) { outline: none; }
 }
 main[data-workspace-home] .workspace-composer textarea {
-  min-height: 72px;
+  min-height: 60px;
   font-size: theme(fontSize.base);
 }
 .workspace-home-shortcuts {
