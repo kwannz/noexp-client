@@ -244,6 +244,12 @@ pub const SANDBOX_EXEC_BIN: PathVar = PathVar {
     doc: "macOS sandbox-exec binary that confines terminal commands.",
 };
 
+pub const PI_BIN: PathVar = PathVar {
+    name: "NOEXP_PI_BIN",
+    default: "noexp-pi beside the executable, then third_party/pi/dist/<platform>/package/pi",
+    doc: "Pinned pi coding-agent binary run in confined RPC mode (ADR-018); SHA-256 verified before spawn.",
+};
+
 pub const SPEECH_BIN: PathVar = PathVar {
     name: "NOEXP_SPEECH_BIN",
     default: "/usr/bin/say on macOS; espeak-ng, then espeak, on Linux",

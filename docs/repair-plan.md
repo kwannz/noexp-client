@@ -149,9 +149,9 @@
 |---|---|---|
 | `kernel` | 跨边界的类型、接口、错误、被多处复用的纯函数。每个源文件不超过 1,500 行，不设合计上限（ADR-012） | 无 |
 | `store` | 对话、消息树、配置、运行轨迹、记忆宫殿、密钥 | 数据库、系统钥匙串（唯一例外：记忆宫殿的 Qdrant 密钥按宫殿存为应用数据目录下的 `0600` 文件，见 [ADR-017](integration-progress.md#adr-017)） |
-| `net` | NOEXP Responses、真实模型目录、外部 Qdrant 访问；主网关不用于向量化 | 网络 |
-| `drivers` | ego lite、OpenSSH、插件进程、本地终端、git | 启动进程 |
-| `core` | 循环、上下文与压缩、提示词、护栏、工具、编排 | 无 |
+| `net` | NOEXP Responses、唯一 `127.0.0.1` 环回 `pi` 网关代理（经 `kernel::CredentialProvider` 注入凭据）、真实模型目录、外部 Qdrant 访问；主网关不用于向量化 | 网络 |
+| `drivers` | 固定版本 SHA-256 校验且受 OS 沙箱约束的 `pi` 侧车进程池（ADR-018）、ego lite、OpenSSH、插件进程、本地终端、git | 启动进程（统一经 `process.rs`） |
+| `core` | 权限模式与询问护栏、站点策略、脱敏、提示词与编排规则 | 无 |
 | `app` | 把它们接起来 | 无 |
 | `desktop`、`server` | 两个壳，只做传输 | Tauri；本机 HTTP 监听 |
 
@@ -910,3 +910,14 @@ macOS、Windows、Linux 都是交付平台。每个平台分别验证编译、�
   - 成员的宫殿被删除后，该成员在下一轮显示“不可用”并说明原因，不会悄悄重建；在成员编辑里重新保存会为它新建宫殿。
   - 记忆保存失败作为结构化提示随本轮结果返回，界面以三语显示。
 - 验收在 GC-01 取证之外加：成员甲的记忆不会出现在成员乙的召回中；成员通过 `remember` 与自动整理写入的条目在自己的宫殿里且来源正确；被点名成员执行一次读写文件并经过询问关口；并行模式成员没有写工具；未点名时由主持人选人。真实网关与双壳四态照 GC-01 记录。
+
+<a id="adr-018"></a>
+
+#### ADR-018 安全 `pi-agent` 混合内核收敛（2026-12-03）
+
+锁定 **Option A-Hybrid（安全 `pi-agent` 混合内核）** 为唯一主线，取代仓库内早先分裂的原型分支，同时严守 8-crate 单向依赖图（`net`/`store`/`drivers`/`core` 仅依赖 `kernel`）：
+
+- **规则 2 修订与固定二进制校验：** 上游 MIT 发行版 `pi`（当前锁定 `v1.7.0`，见 `third_party/pi/manifest.json`，由 `pnpm check` 规则 22 离线强校验）二进制绝不入库；仅允许在 `crates/drivers/src/pi/sandbox.rs::spawn_confined` 内经 `crates/drivers/src/process.rs` 唯一入口派生，派生前流式校验二进制 SHA-256，施加 OS 级沙箱（macOS `sandbox-exec` / Linux Landlock / Windows Job Object）禁读 `.noexp_secret`、`.noexp_palace_*.secret` 与 `~/.ssh`，维护 `<= 4` 温进程池（LRU 驱逐/背压队列、RSS 监控）与会话级文件锁。
+- **零原始凭据出境与唯一环回 LLM 代理：** `crates/net` 绑定 `127.0.0.1` 环回网关代理，校验 `Host`、拒绝携带 `Origin`、校验单回合闭包 bearer token（永不写入 `process.env` 且不向 `bash` 泄漏），通过 `app` 注入的 `kernel::CredentialProvider` 在 Rust 内存内挂载 API Key / OAuth 凭据，完整保留 `NET-050..062` 拒答码、OAuth 刷新与 WebSocket 优先加 SSE 降级；对应线协议契约待同步登记至下游 `sub2api` 仓库 `docs/noexp-client/`。
+- **零新增特权工具端口与默认 `Yolo` + 强制 fail-closed `Plan`：** 内置第一方扩展（`sidecar/pi-extension/`，计入 `scripts/metrics.mjs` 诚实产品代码口径）禁用未审批工作区 `.pi/` 自动加载，所有工具门禁（`beforeToolCall` / `user_bash`）、记忆召回与 7 个产品桥接工具全部复用 `pi` 既有 `stdin`/`stdout` JSONL 通道由 `crates/app` 分发；默认交互模式为 `Yolo`，`Plan` 只读模式及任何桥接超时、断连、畸形载荷或未知工具一律 fail-closed 拒绝执行，`AskGate` 继续守护 `--lan`、桌面控制逐窗口审批与固定高危基线。
+- **两层持久化：** 第一层对话记录以 `pi` JSONL v3 为唯一主源，SQLite 维护带 `(session_id, byte_offset)` 崩溃恢复游标的可重建投影与 FTS5 索引（存量 `message_nodes` 一次性幂等导出为 JSONL v3）；第二层产品元数据（草稿、定时任务、工作流、记忆宫殿、群聊成员路由）继续以 SQLite 为唯一主源。

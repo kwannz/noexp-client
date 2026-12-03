@@ -1,11 +1,7 @@
 /**
- * Static check #19 (CORE-02): built-in tool names belong to the one tool registry.
- *
- * Reads the names the registry owns from `crates/core/src/tools/registry.rs`
- * (`const *_TOOL_NAME: &str = "..."`) and fails on any exact string literal of one of those names
- * in production Rust under `crates/` outside the registry. Tests (`/tests/`, `tests*.rs`,
- * `*_tests.rs`, `#[cfg(test)]` modules) and comments are not scanned. Once `crates/core/src`
- * exists, a missing registry, or one declaring no names, fails too. No file is exempt.
+ * 职责：静态检查 #20（CORE-02），确保内置工具名字符串字面量仅出现在唯一工具注册表 `crates/core/src/tools/registry.rs` 中。
+ * 边界与依赖：依赖 `scripts/check-exports.mjs` 的测试文件判定，支持共享 `RepoSnapshot` 或直接读取文件系统，被 `scripts/check.mjs` 调用。
+ * 核心不变量/约束：除测试与注释外禁止散落注册表工具名字面量；Phase 3A->3B 过渡期仅允许 `crates/kernel/src/pi.rs` 声明 4 个旧契约工具名兼容映射常量，待 `workspace_*` 从 `registry.rs` 退役后一并移除。
  */
 
 import { readdir, readFile, stat } from "node:fs/promises";
@@ -14,6 +10,12 @@ import { isRustTestFile } from "./check-exports.mjs";
 
 export const TOOL_REGISTRY_FILE = "crates/core/src/tools/registry.rs";
 const SKIP_DIRS = new Set(["target", "node_modules", ".git"]);
+const PI_LEGACY_CONTRACT_ALIASES = new Set([
+  "workspace_terminal_exec",
+  "workspace_read_file",
+  "workspace_write_file",
+  "workspace_edit_file",
+]);
 
 async function walkRust(dir, out = []) {
   let entries;
@@ -111,6 +113,9 @@ export async function checkToolNameLiterals(rootDir, stripRustTestModules, snaps
       literal.lastIndex = 0;
       let match;
       while ((match = literal.exec(code)) !== null) {
+        if (relPath === "crates/kernel/src/pi.rs" && PI_LEGACY_CONTRACT_ALIASES.has(match[1])) {
+          continue;
+        }
         findings.push({
           rule: "tool-name-literals",
           file: relPath,

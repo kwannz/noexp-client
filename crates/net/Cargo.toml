@@ -9,6 +9,7 @@ test-gateway = []
 
 [dependencies]
 async-trait = "0.1"
+axum = "0.8"
 base64 = "0.22"
 bytes = "1"
 futures-util = "0.3"

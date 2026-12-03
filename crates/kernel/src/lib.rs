@@ -6,6 +6,7 @@ pub mod env;
 pub mod error;
 pub mod events;
 pub mod group;
+pub mod pi;
 pub mod ports;
 mod redact;
 mod run_items;
@@ -36,10 +37,11 @@ pub use events::{
     MAX_HONORED_RETRY_AFTER,
 };
 pub use group::*;
+pub use pi::*;
 pub use ports::{
-    BrowserDriver, HealthProbe, MemoryStore, ModelClient, PluginHost, SandboxAvailability,
-    SshDriver, Store, StreamingMessageSnapshot, TerminalSandboxPolicy, WorkspaceHost,
-    WorkspaceProvisionStep, WorktreeMergeOutcome,
+    BrowserDriver, CredentialProvider, HealthProbe, MemoryStore, ModelClient, PluginHost,
+    SandboxAvailability, SshDriver, Store, StreamingMessageSnapshot, TerminalSandboxPolicy,
+    WorkspaceHost, WorkspaceProvisionStep, WorktreeMergeOutcome,
 };
 pub use redact::{redact, redact_log_record};
 pub use run_items::{

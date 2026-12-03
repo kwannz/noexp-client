@@ -310,6 +310,7 @@ Every `NOEXP_*` variable the app reads is declared once in `crates/kernel/src/en
 | `NOEXP_LOG_MAX_BYTES` | whole number, at least 1 | 209,715,200 | Total size of the log directory, in bytes, above which the oldest log files are deleted. |
 | `NOEXP_HOOK_ACTIVE` | `1`/`true` or `0`/`false` | off | Set to 1 by noexp on the lifecycle hook commands it runs; while on, no further hooks fire. |
 | `NOEXP_SANDBOX_EXEC_BIN` | path | /usr/bin/sandbox-exec | macOS sandbox-exec binary that confines terminal commands. |
+| `NOEXP_PI_BIN` | path | noexp-pi beside the executable, then third_party/pi/dist/<platform>/package/pi | Pinned pi coding-agent binary run in confined RPC mode (ADR-018); SHA-256 verified before spawn. |
 | `NOEXP_SPEECH_BIN` | path | /usr/bin/say on macOS; espeak-ng, then espeak, on Linux | Speech engine that renders narration (CREAO-09); it must take the same arguments as the platform's default engine. |
 | `NOEXP_WHISPER_BIN` | path | whisper-cli in /opt/homebrew/bin, /usr/local/bin or /usr/bin | whisper.cpp command-line program that transcribes audio offline (CREAO-15). |
 | `NOEXP_WHISPER_MODEL` | path | none; offline transcription is unavailable until it is set | whisper.cpp GGML model file used for offline transcription (CREAO-15). |

@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 /**
- * 职责：仓库统一静态检查入口（`pnpm check`），单次构建只读 `RepoSnapshot` 并并发执行全部 21 项阻断规则与 Cargo 外部检查。
+ * 职责：仓库统一静态检查入口（`pnpm check`），单次构建只读 `RepoSnapshot` 并并发执行全部 22 项阻断规则与 Cargo 外部检查。
  * 边界与依赖：编排 `scripts/check-*.mjs` 与 `scripts/check-snapshot.mjs`，不修改仓库文件，对外保留全部导出函数签名兼容测试。
- * 核心不变量/约束：全部 21 项规则零放宽；所有检查共享只读快照且与 `cargo metadata`/`cargo fmt --all -- --check` 并行；输出键序与退出码语义保持完全一致。
+ * 核心不变量/约束：全部 22 项规则零放宽；所有检查共享只读快照且与 `cargo metadata`/`cargo fmt --all -- --check` 并行；输出键序与退出码语义保持完全一致。
  *
- * Stage 2/3 enforces blocking `error` gates for all 21 checks.
+ * Stage 2/3 enforces blocking `error` gates for all 22 checks.
  * Pass `--strict` to also exit non-zero on warnings.
  * Pass `--json` to print machine-readable JSON output.
  */
@@ -29,6 +29,7 @@ import { checkPortDefaults } from "./check-port-defaults.mjs";
 import { checkGrayBuildIsolation } from "./check-gray.mjs";
 import { checkEnvRegistry } from "./check-env-registry.mjs";
 import { checkToolNameLiterals } from "./check-tool-names.mjs";
+import { checkPiSidecar } from "./check-pi-sidecar.mjs";
 
 export {
   createRepoSnapshot,
@@ -217,8 +218,24 @@ function checkDriverProcessBoundary(snap, processSpawnRe) {
       message: `${PROCESS_BOUNDARY} is missing: drivers must start every child process there (INFRA-06), and the boundary scan cannot pass without it`,
     });
   }
-  const sandboxFile = "crates/drivers/src/terminal/sandbox.rs";
-  const terminalSpawns = [];
+  const confinedBoundaries = [
+    {
+      dir: "crates/drivers/src/terminal",
+      file: "crates/drivers/src/terminal/sandbox.rs",
+      site: "sandbox.rs::spawn_sandboxed",
+      label: "terminal",
+      re: /\bprocess::(?:spawn|run|output|run_blocking)\s*\(/,
+      calls: [],
+    },
+    {
+      dir: "crates/drivers/src/pi",
+      file: "crates/drivers/src/pi/sandbox.rs",
+      site: "sandbox.rs::spawn_confined",
+      label: "pi",
+      re: /\bprocess::spawn\s*\(/,
+      calls: [],
+    },
+  ];
   for (const relPath of snap.filesUnder("crates/drivers/src/", RS_EXT)) {
     if (relPath === PROCESS_BOUNDARY) continue;
     if (relPath.includes("/tests/") || path.basename(relPath) === "tests.rs") continue;
@@ -241,28 +258,32 @@ function checkDriverProcessBoundary(snap, processSpawnRe) {
           message: `child processes are started only in ${PROCESS_BOUNDARY} (INFRA-06): ${trimmed}`,
         });
       }
-      if (relPath.startsWith("crates/drivers/src/terminal/") && /\bprocess::(?:spawn|run|output|run_blocking)\s*\(/.test(trimmed)) {
-        terminalSpawns.push({ file: relPath, line: i + 1, text: trimmed });
+      for (const b of confinedBoundaries) {
+        if (relPath.startsWith(`${b.dir}/`) && b.re.test(trimmed)) {
+          b.calls.push({ file: relPath, line: i + 1, text: trimmed });
+        }
       }
     }
   }
-  if (!snap.hasDir("crates/drivers/src/terminal")) return findings;
-  for (const s of terminalSpawns.filter((s) => s.file !== sandboxFile)) {
-    findings.push({
-      rule: "crate-deps",
-      file: s.file,
-      line: s.line,
-      message: `terminal command spawn outside sandbox.rs::spawn_sandboxed (${s.text})`,
-    });
-  }
-  const sandboxSpawns = terminalSpawns.filter((s) => s.file === sandboxFile);
-  if (sandboxSpawns.length !== 1) {
-    findings.push({
-      rule: "crate-deps",
-      file: sandboxFile,
-      line: sandboxSpawns[0]?.line ?? 1,
-      message: `expected exactly 1 terminal process::spawn site in sandbox.rs::spawn_sandboxed, found ${sandboxSpawns.length}`,
-    });
+  for (const b of confinedBoundaries) {
+    if (!snap.hasDir(b.dir)) continue;
+    for (const s of b.calls.filter((c) => c.file !== b.file)) {
+      findings.push({
+        rule: "crate-deps",
+        file: s.file,
+        line: s.line,
+        message: `${b.label} command spawn outside ${b.site} (${s.text})`,
+      });
+    }
+    const sandboxSpawns = b.calls.filter((c) => c.file === b.file);
+    if (sandboxSpawns.length !== 1) {
+      findings.push({
+        rule: "crate-deps",
+        file: b.file,
+        line: sandboxSpawns[0]?.line ?? 1,
+        message: `expected exactly 1 ${b.label} process::spawn site in ${b.site}, found ${sandboxSpawns.length}`,
+      });
+    }
   }
   return findings;
 }
@@ -829,6 +850,7 @@ export async function runAllChecks(rootDir) {
     grayBuild,
     envRegistry,
     toolNameLiterals,
+    piSidecar,
   ] = await Promise.all([
     checkFileLineLimits(rootDir, snapshot),
     checkProdMocks(rootDir, snapshot),
@@ -851,6 +873,7 @@ export async function runAllChecks(rootDir) {
     checkGrayBuildIsolation(rootDir, snapshot),
     checkEnvRegistry(rootDir, stripRustTestModules, snapshot),
     checkToolNameLiterals(rootDir, stripRustTestModules, snapshot),
+    checkPiSidecar(rootDir),
   ]);
 
   const results = {
@@ -875,6 +898,7 @@ export async function runAllChecks(rootDir) {
     "gray-build": grayBuild,
     "env-registry": envRegistry,
     "tool-name-literals": toolNameLiterals,
+    "pi-sidecar": piSidecar,
   };
 
   let totalErrors = 0;
@@ -921,6 +945,7 @@ function printReport(report) {
     "gray-build": "21. Release is always the official gateway: gray only through the kernel/app/desktop/server pass-through features, never in release.yml, the package.json scripts it runs or .cargo/config.toml, no --all-features in a release, gray bundle with its own identifier and no updater (NC-CL-01 / ADR-016) [ENFORCED]",
     "env-registry": "19. No \"NOEXP_ literal in production Rust under crates/*/src outside crates/kernel/src/env.rs (tests/, tests.rs and #[cfg(test)] modules exempt), every registry entry readable, and the README environment variable table equal to the one generated from the registry (XC-10) [ENFORCED]",
     "tool-name-literals": "20. Built-in tool-name string literals appear only in crates/core/src/tools/registry.rs; production Rust elsewhere uses the registry's constants or descriptors (tests and comments are not scanned; no file is exempt) (CORE-02) [ENFORCED]",
+    "pi-sidecar": "22. The pinned pi sidecar manifest, checksums, license and any local install are complete and verify; no binary is committed (PI-CORE-01 / ADR-018) [ENFORCED]",
   };
 
   console.log(`=== noexp pnpm check (Stage ${report.stage}: ${report.mode}) ===\n`);

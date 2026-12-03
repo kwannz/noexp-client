@@ -49,7 +49,8 @@
 - **crate 之间只依赖 `kernel`；前端 `features/` 之间零引用。**
 - **界面文案走 i18n**，三种语言同时加，用词查术语表，不出现内部词。
 - **一棵工作树同一时间只有一个写入方。**
-- **8-crate 依赖与进程边界：** 进程派生仅限 `crates/drivers`（规则 2）；`crates/core` 严格单向分层（规则 3）；`crates/kernel/src` 下每个文件不超过 1,500 行（不设合计上限，`pnpm check` 规则 15 强制，见 ADR-012）且 `ts-rs` 绑定零 `bigint`。
+- **8-crate 依赖与进程边界：** 进程派生仅限 `crates/drivers`（规则 2：所有子进程统一经 `crates/drivers/src/process.rs` 启动；固定版本且经 `third_party/pi/manifest.json` SHA-256 校验的 `pi` 侧车二进制仅在 `crates/drivers/src/pi/sandbox.rs::spawn_confined` 内派生并施加操作系统级沙箱隔离，见 ADR-018 与 `pnpm check` 规则 3/22）；`crates/core` 严格单向分层（规则 3）；`crates/kernel/src` 下每个文件不超过 1,500 行（不设合计上限，`pnpm check` 规则 15 强制，见 ADR-012）且 `ts-rs` 绑定零 `bigint`。
+- **安全 `pi-agent` 混合内核契约（ADR-018）：** 锁定 Option A-Hybrid 为唯一主线架构，默认交互模式为 `Yolo`，同时强制保留对桥接超时、断连、加载异常与未知工具一律默认拒绝（fail-closed）的只读 `Plan` 模式。原始网关 API Key / OAuth 凭据永不离开 Rust 内存（由 `crates/net` 唯一 `127.0.0.1` 环回网关代理经 `kernel::CredentialProvider` 注入，单回合代理 bearer token 仅驻留第一方扩展闭包内存并从 `bash` 子进程环境剥离）；零新增特权环回工具端口（`beforeToolCall` 与内置产品工具全走 `pi` 既有 `stdin`/`stdout` JSONL 通道）；OS 沙箱阻断 `pi` 读取 `.noexp_secret`、`.noexp_palace_*.secret` 与 `~/.ssh`。
 - **密钥与凭据零入库：** 严禁将任何真实 API Key（如 `ai.noexp.net`）、SSH 密码或私密凭据写入源码、提交进 git，或明文打印到日志与看板；真机联调仅在运行时从本地环境/配置文件读取并全程脱敏。
 - **Git Tag 与版本控制：** **禁止 Agent 自行执行 `git tag`，版本 tag 仅由用户控制**；未经用户明确要求不得 `git push`；当前项目版本锁定 `0.1.0`，全部功能演进与修复统一完整记录在 `docs/CHANGELOG.md` 与 `README.md`。
 

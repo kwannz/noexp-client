@@ -11,6 +11,7 @@ use crate::events::{
     StreamAttemptOutput,
 };
 use crate::group::GroupBot;
+use crate::pi::GatewayCredentials;
 use crate::run_items::{RunItem, RunItemsByMessage};
 use crate::trace::RunTraceEvent;
 use crate::types::{
@@ -594,4 +595,12 @@ pub trait WorkspaceHost: Send + Sync {
         on_chunk: Option<Arc<dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync>>,
     ) -> AppResult<TerminalExecResult>;
     async fn cancel_terminal(&self, exec_id: &str) -> AppResult<bool>;
+}
+
+/// 8. Narrow gateway credential port injected by `app` into `net::pi_gateway_proxy` (ADR-018),
+/// keeping raw API keys and OAuth tokens inside Rust memory without coupling `net` to `store`.
+#[async_trait]
+pub trait CredentialProvider: Send + Sync {
+    async fn resolve_gateway_credentials(&self) -> AppResult<GatewayCredentials>;
+    async fn refresh_oauth_if_needed(&self) -> AppResult<bool>;
 }
