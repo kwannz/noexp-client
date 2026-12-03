@@ -2180,3 +2180,14 @@ EGO-READY-01 渲染闭环补充：交付前沿真实调用路径发现自检条�
 修复：`httpShell.ts` 新增 `sessionRefused`（401，或 403 且 `code` 为 `forbidden`）和 `fetchWithSession`：会话被拒时清掉令牌、按 Cookie 取回当前会话的令牌后重发一次。`sendCommand`、`replayEvents` 都经过它，事件流循环用同一判断清令牌后重连。其他 403（例如审批被拒）有自己的错误码，不重试。
 
 先失败：`tests/web-transport-recovery-real.test.mjs` 的 `[FE-01]` 用真实服务器和真实传输层建两个共用 Cookie 的客户端，让 A 换到新会话后由 B 发命令、再换一次后由 B 请求事件重放。改动前 B 的命令得到 403 `Invalid X-Noexp-Csrf header`（失败），改动后两次都成功。
+
+<a id="fe-02"></a>
+### FE-02（replay-in-flight-drops-tail-events）：补发请求还没回来时收到的运行事件不再丢掉，结束事件照样送到
+
+来源：2026-12-03 前端排查（dbg-confirmed，replay-in-flight-drops-tail-events，medium）。
+
+原因：`httpShell.ts` 发现某次运行的序号有缺口时，向服务器请求补发并丢掉触发缺口的那条事件；补发请求在路上时，同一运行后续到达的实时事件也走缺口分支，看到"已有补发在途"就直接返回，没有保存。补发回答只含服务器处理请求那一刻已有的事件，运行的最后几条（`run:phase completed`、`run:done`）如果在那之后发出、又先于补发回答到达页面，就永远丢了；此后这次运行不再有事件触发新的缺口，界面一直显示"停止"，之后的发送都进队列。
+
+修复：传输层为补发在途的运行保存期间到达的实时事件（`heldWhileReplaying`），补发回答应用完以后按序号依次交付，已经从补发里收到的按序号去重，仍有缺口时再次请求补发。补发回答要求重新同步或请求失败时，清掉这次运行的序号基线并发出重新同步，保存的实时事件仍然送到监听者。
+
+先失败：`tests/web-transport-recovery-real.test.mjs` 的 `[FE-02]` 用真实服务器、本机 Responses 网关和真实传输层跑一次回复：在事件流上丢掉这次运行的第二条增量，触发补发；服务器已经答复补发后才让网关继续，等 `run:done` 经事件流到达页面后再把补发回答交给页面。改动前 `run:done` 始终没有送到监听者（失败），改动后 `run:done` 送到一次，五段增量按顺序各送到一次。

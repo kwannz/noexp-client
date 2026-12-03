@@ -318,7 +318,16 @@ export function createHttpShellClient(
   let stoppedAsStale = false;
   let warnedUnknownServerBuild = false;
   const lastSeqByRun = new Map<string, number>();
-  const replayInFlightByRun = new Set<string>();
+  /**
+   * Runs with a gap replay in flight, and the live events of that run received meanwhile. They
+   * are delivered in sequence order once the replay answer has been applied: the answer only holds
+   * what the server had when it handled the request, so a run's last events (run:done) can arrive
+   * on the stream before it and would otherwise be lost.
+   */
+  const heldWhileReplaying = new Map<
+    string,
+    Array<{ eventName: string; payload: unknown; seq: number }>
+  >();
 
   const emitResync = (reason: TransportResyncReason) => {
     for (const cb of resyncListeners) {
@@ -529,35 +538,50 @@ export function createHttpShellClient(
       if (seq <= lastSeq) {
         return;
       }
+      const held = fromReplay ? undefined : heldWhileReplaying.get(runId);
+      if (held) {
+        held.push({ eventName, payload, seq });
+        return;
+      }
       if (!fromReplay && lastSeq > 0 && seq > lastSeq + 1) {
-        // Sequence gap detected: request replay instead of ignoring the missing events.
-        if (!replayInFlightByRun.has(runId)) {
-          replayInFlightByRun.add(runId);
-          void replayEvents({ runId, sinceSeq: lastSeq })
-            .then((batch) => {
-              if (batch.resyncRequired) {
-                emitResync({ kind: "lagged", skipped: seq - lastSeq - 1 });
-                return;
+        // Sequence gap detected: request replay instead of ignoring the missing events, and hold
+        // this run's live events until the replay has been applied.
+        heldWhileReplaying.set(runId, [{ eventName, payload, seq }]);
+        const restartRunSequence = () => {
+          // The missing events cannot be replayed: the resync re-reads state, and the held live
+          // events still reach listeners, starting a new sequence for this run.
+          lastSeqByRun.delete(runId);
+          emitResync({ kind: "lagged", skipped: seq - lastSeq - 1 });
+        };
+        void replayEvents({ runId, sinceSeq: lastSeq })
+          .then((batch) => {
+            if (batch.resyncRequired) {
+              restartRunSequence();
+              return;
+            }
+            for (const item of batch.events) {
+              if (
+                typeof item.streamId === "number" &&
+                Number.isFinite(item.streamId) &&
+                (lastEventId === null || item.streamId > lastEventId)
+              ) {
+                lastEventId = Math.trunc(item.streamId);
               }
-              for (const item of batch.events) {
-                if (
-                  typeof item.streamId === "number" &&
-                  Number.isFinite(item.streamId) &&
-                  (lastEventId === null || item.streamId > lastEventId)
-                ) {
-                  lastEventId = Math.trunc(item.streamId);
-                }
-                deliverParsedEvent(item.event, item.payload, true);
-              }
-            })
-            .catch((err) => {
-              logError("transport", "event_replay_request_failed", err, runId);
-              emitResync({ kind: "lagged", skipped: seq - lastSeq - 1 });
-            })
-            .finally(() => {
-              replayInFlightByRun.delete(runId);
-            });
-        }
+              deliverParsedEvent(item.event, item.payload, true);
+            }
+          })
+          .catch((err) => {
+            logError("transport", "event_replay_request_failed", err, runId);
+            restartRunSequence();
+          })
+          .finally(() => {
+            const pending = heldWhileReplaying.get(runId) ?? [];
+            heldWhileReplaying.delete(runId);
+            pending.sort((a, b) => a.seq - b.seq);
+            for (const item of pending) {
+              deliverParsedEvent(item.eventName, item.payload, false);
+            }
+          });
         return;
       }
       lastSeqByRun.set(runId, seq);
