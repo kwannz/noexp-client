@@ -37,6 +37,7 @@ pub use feedback_monitor::{
 };
 pub use instance_lock::{InstanceLock, DEFAULT_DB_FILE_NAME};
 pub use memory::{EmbeddedSqliteMemoryStore, PalaceSecretStore};
+pub use migrations::{LegacyArchiveNotice, SchemaFingerprint, BASELINE_SCHEMA_VERSION};
 pub use schedule_versions::{ScheduleDefinition, ScheduleVersion, ScheduleVersionHistory};
 pub use schedules::ScheduleRunRecord;
 pub use secret_document::GatewaySignIn;

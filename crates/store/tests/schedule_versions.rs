@@ -1,14 +1,10 @@
-// CREAO-16: every scheduled job keeps its latest 20 configurations as numbered versions in the
-// real SQLite file. Edits add a version; switching, runs and unchanged saves do not. Restoring an
-// old version writes it as a new one and keeps the switch, bound conversation and run receipts.
-// Jobs that exist before the upgrade start with their configuration at upgrade.
-
-#[path = "support/historical_db.rs"]
-mod historical_db;
+// 职责：验证定时任务历史版本（最近 20 版保留、无变更不记新版本、回滚写新版本与旧库归档）的真实 SQLite 持久化行为。
+// 边界与依赖：通过公共 `SqliteStore` 接口与真实临时目录 SQLite 文件进行集成测试。
+// 核心不变量/约束：零系统钥匙串访问（使用 `SecretBackendMode::File`），不兼容旧库先无损归档 `.bak.<ts>` 再重建规范基线。
 
 use kernel::{ScheduleJob, ScheduleTrigger};
 use rusqlite::{params, Connection};
-use store::{SecretBackendMode, SqliteStore};
+use store::{SchemaFingerprint, SecretBackendMode, SqliteStore};
 
 const NEXT: &str = "2099-01-01T00:00:00+00:00";
 
@@ -49,10 +45,28 @@ fn prompts(store: &SqliteStore, id: &str) -> Vec<(u32, String)> {
 }
 
 #[test]
-fn existing_jobs_start_their_history_with_their_configuration_at_upgrade() {
+fn legacy_pre_squash_schedule_database_archives_to_bak_without_data_loss_and_rebuilds_cleanly() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("jobs.db");
-    let conn = historical_db::open_at(&path, 43);
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT, applied_at TEXT);
+         INSERT INTO schema_migrations VALUES (43, 'group_bots', '2026-11-01T00:00:00Z');
+         CREATE TABLE schedule_jobs (
+             id TEXT PRIMARY KEY,
+             name TEXT NOT NULL,
+             prompt TEXT NOT NULL,
+             model TEXT,
+             trigger_json TEXT NOT NULL,
+             enabled INTEGER NOT NULL DEFAULT 1,
+             tags_json TEXT NOT NULL DEFAULT '[]',
+             last_status TEXT,
+             run_count INTEGER NOT NULL DEFAULT 0,
+             updated_at TEXT NOT NULL,
+             timeout_secs INTEGER
+         );",
+    )
+    .unwrap();
     conn.execute(
         "INSERT INTO schedule_jobs (id, name, prompt, model, trigger_json, enabled, tags_json,
                                     last_status, run_count, updated_at, timeout_secs)
@@ -62,23 +76,28 @@ fn existing_jobs_start_their_history_with_their_configuration_at_upgrade() {
     )
     .unwrap();
     drop(conn);
+
     let store = SqliteStore::open_with_secret_mode(&path, SecretBackendMode::File).unwrap();
-    let history = store.list_schedule_versions("existing").unwrap();
+    let notice = store
+        .legacy_archive_notice()
+        .expect("legacy v043 schedule DB must archive to .bak");
+    assert_eq!(notice.expected_fingerprint, *SchemaFingerprint::canonical());
+    let bak = Connection::open(&notice.backup_path).unwrap();
+    let preserved: (String, i64) = bak
+        .query_row(
+            "SELECT prompt, run_count FROM schedule_jobs WHERE id = 'existing'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(preserved, ("Real earlier prompt".into(), 7));
+
+    let saved = store.save_schedule_job(&job("Canonical schedule")).unwrap();
+    let history = store.list_schedule_versions(&saved.id).unwrap();
     assert_eq!(history.limit, 20);
     assert_eq!(history.versions.len(), 1);
-    let baseline = &history.versions[0];
-    assert_eq!(baseline.revision, 1);
-    assert_eq!(baseline.saved_at, "2026-11-01T00:00:00Z");
-    assert_eq!(baseline.definition.prompt, "Real earlier prompt");
-    assert_eq!(baseline.definition.tags, ["ops"]);
-    assert_eq!(baseline.definition.timeout_secs, Some(90));
-    assert_eq!(
-        baseline.definition.trigger,
-        ScheduleTrigger::Interval { secs: 3600 }
-    );
-    let job = store.get_schedule_job("existing").unwrap();
-    assert_eq!(job.run_count, 7);
-    assert!(job.enabled);
+    assert_eq!(history.versions[0].revision, 1);
+    assert_eq!(history.versions[0].definition.prompt, "Canonical schedule");
 }
 
 #[test]

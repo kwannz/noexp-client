@@ -1,9 +1,14 @@
+// 职责：封装基于 SQLite（WAL 读写分离连接）与 `SecretBackend` 的核心持久化存储 `SqliteStore` 及全局配置读写。
+// 边界与依赖：依赖 `rusqlite`、`kernel`、`crate::migrations` 与 `crate::secrets`，向上通过 `kernel::Store` trait 暴露给 `core`/`app`。
+// 核心不变量/约束：打开文件库时通过 `SchemaFingerprint` 校验基线并在漂移时先无损归档 `.bak.<ts>`；绝不在 SQLite 中持久化明文密钥。
+
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Row};
 
 use crate::json_column::decode_or;
+use crate::migrations::LegacyArchiveNotice;
 use crate::secrets::{KeyringSecretStore, MemorySecretStore, SecretBackend, SecretBackendMode};
 use crate::DbResultExt;
 use kernel::{AppError, AppResult, GlobalConfig, Skill};
@@ -13,6 +18,7 @@ pub struct SqliteStore {
     conn: Arc<Mutex<Connection>>,
     read_conn: Option<Arc<Mutex<Connection>>>,
     secrets: Arc<dyn SecretBackend>,
+    legacy_archive_notice: Option<Arc<LegacyArchiveNotice>>,
 }
 
 /// UX-KEY-1: the longest value accepted as an API key. NOEXP keys are `sk-` plus 64 hex digits
@@ -73,11 +79,12 @@ impl SqliteStore {
                 std::fs::create_dir_all(parent)?;
             }
         }
-        let conn = Connection::open(path_ref).db()?;
+        let (conn, notice) = crate::migrations::open_or_archive_canonical(path_ref)?;
         let mut store = Self {
             conn: Arc::new(Mutex::new(conn)),
             read_conn: None,
             secrets,
+            legacy_archive_notice: notice.map(Arc::new),
         };
         store.configure_pragmas(false)?;
         store.init_schema()?;
@@ -99,10 +106,16 @@ impl SqliteStore {
             conn: Arc::new(Mutex::new(conn)),
             read_conn: None,
             secrets: Arc::new(MemorySecretStore::default()),
+            legacy_archive_notice: None,
         };
         store.configure_pragmas(true)?;
         store.init_schema()?;
         Ok(store)
+    }
+
+    // integration-test-hook: crates/store/tests/ verifies legacy schema archival receipts and Phase 3 conversation export hook.
+    pub fn legacy_archive_notice(&self) -> Option<&LegacyArchiveNotice> {
+        self.legacy_archive_notice.as_deref()
     }
 
     pub(super) fn lock_conn(&self) -> AppResult<MutexGuard<'_, Connection>> {
@@ -137,7 +150,7 @@ impl SqliteStore {
 
     pub fn init_schema(&self) -> AppResult<()> {
         let mut conn = self.lock_conn()?;
-        crate::migrations::run_migrations(&mut conn)?;
+        crate::migrations::ensure_canonical_in_place(&mut conn)?;
 
         let config_exists: i64 = conn
             .query_row(
@@ -164,30 +177,6 @@ impl SqliteStore {
         }
 
         Ok(())
-    }
-
-    #[cfg(test)]
-    pub(crate) fn schema_version(&self) -> AppResult<u32> {
-        let conn = self.lock_conn()?;
-        crate::migrations::current_schema_version(&conn)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn applied_migrations(&self) -> AppResult<Vec<(u32, String)>> {
-        let conn = self.lock_conn()?;
-        let mut stmt = conn
-            .prepare("SELECT version, name FROM schema_migrations ORDER BY version ASC")
-            .db()?;
-        let rows = stmt
-            .query_map([], |row| {
-                Ok((row.get::<_, u32>(0)?, row.get::<_, String>(1)?))
-            })
-            .db()?;
-        let mut out = Vec::new();
-        for row in rows {
-            out.push(row.db()?);
-        }
-        Ok(out)
     }
 
     pub fn get_config(&self) -> AppResult<GlobalConfig> {
