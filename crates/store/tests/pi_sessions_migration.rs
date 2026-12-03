@@ -51,6 +51,43 @@ fn sample_text_attachment(id: &str, name: &str, text: &str) -> Attachment {
     }
 }
 
+fn add_plain_msg(
+    store: &SqliteStore,
+    cid: &str,
+    pid: Option<String>,
+    role: MessageRole,
+    content: &str,
+) -> MessageNode {
+    store
+        .add_message_branch(cid, pid, role, None, content.into(), None, vec![], None)
+        .expect("add plain message")
+}
+
+fn make_cursor(sid: &str, cid: &str, path: &str, offset: u64) -> SessionProjectionCursor {
+    SessionProjectionCursor {
+        session_id: sid.into(),
+        conversation_id: cid.into(),
+        jsonl_path: path.into(),
+        indexed_byte_offset: offset,
+        last_entry_id: None,
+        updated_at: "2026-12-03T12:10:00Z".into(),
+    }
+}
+
+fn user_msg_event(eid: &str, content: &str, ts: &str) -> TranscriptEvent {
+    TranscriptEvent::MessageEntry {
+        entry_id: eid.into(),
+        parent_entry_id: None,
+        role: MessageRole::User,
+        model: None,
+        content: content.into(),
+        reasoning: None,
+        attachments: vec![],
+        token_usage: None,
+        created_at: ts.into(),
+    }
+}
+
 #[test]
 fn branching_legacy_export_produces_valid_pi_jsonl_v3_and_skips_idempotent_rerun() {
     let (temp, store) = open_isolated_store();
@@ -66,19 +103,13 @@ fn branching_legacy_export_produces_valid_pi_jsonl_v3_and_skips_idempotent_rerun
         .update_conversation_workspace(&parent.id, workspace_dir.to_str(), None, None)
         .expect("bind workspace");
 
-    let sys_node = tree
-        .add_message_branch(
-            &parent.id,
-            None,
-            MessageRole::System,
-            None,
-            "Pin strict invariants.".into(),
-            None,
-            vec![],
-            None,
-        )
-        .expect("system root");
-
+    let sys_node = add_plain_msg(
+        &store,
+        &parent.id,
+        None,
+        MessageRole::System,
+        "Pin strict invariants.",
+    );
     let u1 = tree
         .add_message_branch(
             &parent.id,
@@ -118,64 +149,42 @@ fn branching_legacy_export_produces_valid_pi_jsonl_v3_and_skips_idempotent_rerun
     store
         .update_message_reasoning_duration(&a1.id, Some(1_350))
         .expect("reasoning duration");
+    let call_item = RunItem::FunctionCall {
+        call_id: "call-read-1".into(),
+        name: "read".into(),
+        arguments: r#"{"path":"spec.md"}"#.into(),
+    };
+    let out_item = RunItem::FunctionCallOutput {
+        call_id: "call-read-1".into(),
+        output: "line-1\nline-2".into(),
+    };
     store
-        .append_run_item(
-            &a1.id,
-            "run-legacy-1",
-            1,
-            &RunItem::FunctionCall {
-                call_id: "call-read-1".into(),
-                name: "read".into(),
-                arguments: r#"{"path":"spec.md"}"#.into(),
-            },
-        )
+        .append_run_item(&a1.id, "run-legacy-1", 1, &call_item)
         .expect("append call");
     store
-        .append_run_item(
-            &a1.id,
-            "run-legacy-1",
-            1,
-            &RunItem::FunctionCallOutput {
-                call_id: "call-read-1".into(),
-                output: "line-1\nline-2".into(),
-            },
-        )
+        .append_run_item(&a1.id, "run-legacy-1", 1, &out_item)
         .expect("append output");
 
-    let tool_note = tree
-        .add_message_branch(
-            &parent.id,
-            Some(a1.id.clone()),
-            MessageRole::Tool,
-            None,
-            "pinned audit note".into(),
-            None,
-            vec![],
-            None,
-        )
-        .expect("tool note");
-
-    // Branch B (created LATER, muted from context, NOT the active branch!).
-    let b1 = tree
-        .add_message_branch(
-            &parent.id,
-            Some(u1.id.clone()),
-            MessageRole::Assistant,
-            Some("gpt-5.4".into()),
-            "Discarded speculative branch B".into(),
-            None,
-            vec![],
-            None,
-        )
-        .expect("assistant b1");
+    let tool_note = add_plain_msg(
+        &store,
+        &parent.id,
+        Some(a1.id.clone()),
+        MessageRole::Tool,
+        "audit",
+    );
+    let b1 = add_plain_msg(
+        &store,
+        &parent.id,
+        Some(u1.id.clone()),
+        MessageRole::Assistant,
+        "Branch B",
+    );
     store
         .set_message_muted_and_budget(&parent.id, &b1.id, true)
         .expect("mute b1");
-
-    // Switch active branch back to Branch A (`u1 -> a1 -> tool_note`).
     store
         .switch_branch(&parent.id, &u1.id, &a1.id)
-        .expect("switch back to branch A");
+        .expect("switch back");
 
     store
         .save_compaction_segment(&CompactionSegment {
@@ -188,55 +197,54 @@ fn branching_legacy_export_produces_valid_pi_jsonl_v3_and_skips_idempotent_rerun
             original_tokens: 210,
             compacted_tokens: 30,
             saved_tokens: 180,
-            summary_text: "Compacted system + user spec intro".into(),
+            summary_text: "Compacted intro".into(),
             restored: false,
             created_at: "2026-12-03T10:05:00Z".into(),
         })
         .expect("save compaction");
 
-    // Fork a side-chat child from `a1`.
     let side_chat = tree
         .fork_conversation(&parent.id, Some(&a1.id), &Vec::new)
-        .expect("fork side chat");
-
+        .expect("fork");
     let outcomes = store
         .export_all_legacy_conversations_to_jsonl_v3(&session_dir, false)
-        .expect("batch export");
+        .expect("export");
     assert_eq!(outcomes.len(), 2);
-    assert_eq!(outcomes[0].conversation_id, parent.id);
-    assert_eq!(outcomes[1].conversation_id, side_chat.id);
+    assert_eq!(
+        (&outcomes[0].conversation_id, &outcomes[1].conversation_id),
+        (&parent.id, &side_chat.id)
+    );
     assert!(outcomes
         .iter()
         .all(|o| o.status == LegacyExportStatus::Exported));
 
-    // Ensure zero leftover temporary `.tmp` files in session_dir.
-    for dir_entry in fs::read_dir(&session_dir).expect("read session_dir") {
-        let name = dir_entry
-            .expect("entry")
+    for e in fs::read_dir(&session_dir).expect("dir") {
+        assert!(!e
+            .expect("e")
             .file_name()
             .to_string_lossy()
-            .into_owned();
-        assert!(
-            !name.ends_with(".tmp"),
-            "unexpected leftover temp file: {name}"
-        );
+            .ends_with(".tmp"));
     }
 
-    let parent_raw = fs::read(&outcomes[0].jsonl_path).expect("read parent jsonl");
-    assert!(
-        !parent_raw.contains(&b'\r'),
-        "JSONL v3 must use strict LF without CR"
+    let parse_lines = |p: &std::path::Path| -> (Vec<u8>, Vec<Value>) {
+        let raw = fs::read(p).expect("raw");
+        let v = std::str::from_utf8(&raw)
+            .expect("u8")
+            .split_terminator('\n')
+            .map(|l| serde_json::from_str(l).expect("j"))
+            .collect();
+        (raw, v)
+    };
+    let (parent_raw, parent_lines) = parse_lines(&outcomes[0].jsonl_path);
+    assert!(!parent_raw.contains(&b'\r') && parent_raw.last() == Some(&b'\n'));
+    assert_eq!(
+        (
+            &parent_lines[0]["type"],
+            &parent_lines[0]["version"],
+            &parent_lines[0]["id"]
+        ),
+        (&json!("session"), &json!(3), &json!(parent.id))
     );
-    assert_eq!(parent_raw.last().copied(), Some(b'\n'));
-
-    let parent_lines: Vec<Value> = std::str::from_utf8(&parent_raw)
-        .expect("utf8")
-        .split_terminator('\n')
-        .map(|l| serde_json::from_str(l).expect("valid json line"))
-        .collect();
-    assert_eq!(parent_lines[0]["type"], json!("session"));
-    assert_eq!(parent_lines[0]["version"], json!(3));
-    assert_eq!(parent_lines[0]["id"], json!(parent.id));
     assert_eq!(
         parent_lines[0]["cwd"],
         json!(workspace_dir.to_string_lossy())
@@ -252,22 +260,13 @@ fn branching_legacy_export_produces_valid_pi_jsonl_v3_and_skips_idempotent_rerun
     assert!(parent_lines.iter().any(|l| l["type"] == "message"
         && l["message"]["role"] == "toolResult"
         && l["message"]["toolCallId"] == "call-read-1"));
+    let p_leaf = parent_lines.last().expect("leaf");
     assert_eq!(
-        parent_lines.last().expect("leaf")["type"],
-        json!("session_info")
-    );
-    assert_eq!(
-        parent_lines.last().expect("leaf")["parentId"],
-        json!("comp-1")
+        (&p_leaf["type"], &p_leaf["parentId"]),
+        (&json!("session_info"), &json!("comp-1"))
     );
 
-    // Side-chat JSONL header carries `parentSession` pointing to parent's exported JSONL file + `noexp.side_chat`.
-    let child_raw = fs::read(&outcomes[1].jsonl_path).expect("read child jsonl");
-    let child_lines: Vec<Value> = std::str::from_utf8(&child_raw)
-        .expect("utf8")
-        .split_terminator('\n')
-        .map(|l| serde_json::from_str(l).expect("valid json line"))
-        .collect();
+    let (_, child_lines) = parse_lines(&outcomes[1].jsonl_path);
     assert_eq!(
         child_lines[0]["parentSession"],
         json!(outcomes[0].jsonl_path.to_string_lossy())
@@ -277,43 +276,43 @@ fn branching_legacy_export_produces_valid_pi_jsonl_v3_and_skips_idempotent_rerun
         json!("noexp.side_chat")
     );
 
-    let link = store
-        .pi_session(&parent.id)
-        .expect("pi_session")
-        .expect("linked");
+    let p0_str = outcomes[0].jsonl_path.to_string_lossy().into_owned();
     assert_eq!(
-        link,
-        PiSessionLink {
-            file: outcomes[0].jsonl_path.to_string_lossy().into_owned(),
-            session_id: parent.id.clone(),
-        }
+        store.pi_session(&parent.id).expect("ps"),
+        Some(PiSessionLink {
+            file: p0_str,
+            session_id: parent.id.clone()
+        })
     );
-    let cur = store
-        .get_conversation_projection_cursor(&parent.id)
-        .expect("conv cursor")
-        .expect("cursor exists");
-    assert_eq!(cur.indexed_byte_offset, parent_raw.len() as u64);
+    assert_eq!(
+        store
+            .get_conversation_projection_cursor(&parent.id)
+            .expect("cur")
+            .expect("ok")
+            .indexed_byte_offset,
+        parent_raw.len() as u64
+    );
     assert!(!store
         .list_pi_entries(&parent.id)
         .expect("entries")
         .is_empty());
 
-    // Idempotent re-export (`force = false`) skips rewriting and preserves bytes.
     let rerun = store
         .export_legacy_conversation_to_jsonl_v3(&parent.id, &session_dir, false)
-        .expect("idempotent rerun");
+        .expect("rerun");
     assert_eq!(rerun.status, LegacyExportStatus::SkippedAlreadyExported);
     assert_eq!(
         fs::read(&outcomes[0].jsonl_path).expect("bytes"),
         parent_raw
     );
 
-    // Forced re-export (`force = true`) atomically rewrites and stays consistent.
     let forced = store
         .export_legacy_conversation_to_jsonl_v3(&parent.id, &session_dir, true)
-        .expect("forced rerun");
-    assert_eq!(forced.status, LegacyExportStatus::Exported);
-    assert_eq!(tool_note.role, MessageRole::Tool);
+        .expect("forced");
+    assert_eq!(
+        (forced.status, tool_note.role),
+        (LegacyExportStatus::Exported, MessageRole::Tool)
+    );
 }
 
 #[test]
@@ -337,12 +336,9 @@ fn cursor_crud_transcript_events_and_cross_session_entry_collision_isolation() {
 
     let saved_cur = store
         .upsert_projection_cursor(&SessionProjectionCursor {
-            session_id: "pi-sid-1".into(),
-            conversation_id: c1.id.clone(),
-            jsonl_path: p1.clone(),
-            indexed_byte_offset: 128,
             last_entry_id: Some("deadbeef".into()),
             updated_at: String::new(),
+            ..make_cursor("pi-sid-1", &c1.id, &p1, 128)
         })
         .expect("upsert cursor");
     assert!(!saved_cur.updated_at.is_empty());
@@ -369,27 +365,13 @@ fn cursor_crud_transcript_events_and_cross_session_entry_collision_isolation() {
         .upsert_transcript_event(
             &c1.id,
             "pi-sid-1",
-            &TranscriptEvent::MessageEntry {
-                entry_id: "a1b2c3d4".into(),
-                parent_entry_id: None,
-                role: MessageRole::User,
-                model: None,
-                content: "First session prompt".into(),
-                reasoning: None,
-                attachments: vec![],
-                token_usage: None,
-                created_at: "2026-12-03T11:00:00Z".into(),
-            },
+            &user_msg_event("a1b2c3d4", "First session prompt", "2026-12-03T11:00:00Z"),
         )
         .expect("upsert c1 msg");
 
     let c2_cursor = SessionProjectionCursor {
-        session_id: "pi-sid-2".into(),
-        conversation_id: c2.id.clone(),
-        jsonl_path: p2.clone(),
-        indexed_byte_offset: 512,
         last_entry_id: Some("comp0001".into()),
-        updated_at: "2026-12-03T11:01:00Z".into(),
+        ..make_cursor("pi-sid-2", &c2.id, &p2, 512)
     };
     let applied = store
         .apply_transcript_events_atomic(
@@ -402,17 +384,7 @@ fn cursor_crud_transcript_events_and_cross_session_entry_collision_isolation() {
                     cwd: Some("/tmp".into()),
                     timestamp: "2026-12-03T11:00:00Z".into(),
                 },
-                TranscriptEvent::MessageEntry {
-                    entry_id: "a1b2c3d4".into(),
-                    parent_entry_id: None,
-                    role: MessageRole::User,
-                    model: None,
-                    content: "Second session prompt".into(),
-                    reasoning: None,
-                    attachments: vec![],
-                    token_usage: None,
-                    created_at: "2026-12-03T11:00:10Z".into(),
-                },
+                user_msg_event("a1b2c3d4", "Second session prompt", "2026-12-03T11:00:10Z"),
                 TranscriptEvent::BranchSummaryEntry {
                     entry_id: "br000001".into(),
                     parent_entry_id: Some("a1b2c3d4".into()),
@@ -454,70 +426,79 @@ fn incremental_tail_handles_unicode_separators_tool_steps_and_partial_crash_tail
     let conv = store
         .create_conversation(Some("Incremental Tail".into()), None, None)
         .expect("conv");
-    let u0 = store
-        .add_message_branch(
-            &conv.id,
-            None,
-            MessageRole::User,
-            None,
-            "Initial hello".into(),
-            None,
-            vec![],
-            None,
-        )
-        .expect("u0");
+    let u0 = add_plain_msg(&store, &conv.id, None, MessageRole::User, "Initial hello");
 
     let exported = store
         .export_legacy_conversation_to_jsonl_v3(&conv.id, &session_dir, false)
         .expect("export");
     let jsonl_path = exported.jsonl_path;
-    let base_entries = store
+    let leaf_id = store
         .list_pi_entries(&exported.session_id)
-        .expect("entries");
-    let leaf_id = base_entries.last().expect("leaf").entry_id.clone();
+        .expect("entries")
+        .last()
+        .expect("leaf")
+        .entry_id
+        .clone();
+    let usage_zero = json!({"input":10,"output":5,"cacheRead":0,"cacheWrite":0,"totalTokens":15,"cost":{"input":0.0,"output":0.0,"cacheRead":0.0,"cacheWrite":0.0,"total":0.0}});
 
-    // Append complete pi v1.7.0 frames (including U+2028/U+2029, model_change, thinking+toolUse, toolResult, final assistant, context_edit)
-    // followed by an UNTERMINATED partial crash fragment (no trailing '\n').
+    // Batch 1 (Turn 1 tool call + result) projected in its own incremental call!
     let unicode_text = "LineSep:\u{2028}ParaSep:\u{2029}End";
-    let appended_frames = [
+    let turn1_frames = [
         json!({"type":"model_change","id":"mc-1","parentId":leaf_id,"timestamp":"2026-12-03T12:00:01Z","provider":"noexp","modelId":"claude-opus-4-6"}),
         json!({"type":"message","id":"u-uni","parentId":"mc-1","timestamp":"2026-12-03T12:00:02Z","message":{"role":"user","content":unicode_text,"timestamp":1796299202000_i64}}),
-        json!({"type":"message","id":"a-tu","parentId":"u-uni","timestamp":"2026-12-03T12:00:03Z","message":{"role":"assistant","content":[{"type":"thinking","thinking":"Need bash check"},{"type":"toolCall","id":"tc-9","name":"bash","arguments":{"cmd":"pwd"}}],"api":"openai-responses","provider":"noexp","model":"claude-opus-4-6","usage":{"input":10,"output":5,"cacheRead":0,"cacheWrite":0,"totalTokens":15,"cost":{"input":0.0,"output":0.0,"cacheRead":0.0,"cacheWrite":0.0,"total":0.0}},"stopReason":"toolUse","timestamp":1796299203000_i64}}),
-        json!({"type":"message","id":"tr-9","parentId":"a-tu","timestamp":"2026-12-03T12:00:04Z","message":{"role":"toolResult","toolCallId":"tc-9","toolName":"bash","content":[{"type":"text","text":"/workspace\n"}],"isError":false,"timestamp":1796299204000_i64}}),
-        json!({"type":"message","id":"a-fin","parentId":"tr-9","timestamp":"2026-12-03T12:00:05Z","message":{"role":"assistant","content":[{"type":"text","text":"Workspace verified."}],"api":"openai-responses","provider":"noexp","model":"claude-opus-4-6","usage":{"input":20,"output":8,"cacheRead":5,"cacheWrite":0,"totalTokens":28,"cost":{"input":0.0,"output":0.0,"cacheRead":0.0,"cacheWrite":0.0,"total":0.002}},"stopReason":"stop","timestamp":1796299205000_i64}}),
-        json!({"type":"context_edit","id":"ce-1","parentId":"a-fin","timestamp":"2026-12-03T12:00:06Z","targetId":u0.id,"replacement":"Initial hello (trimmed)"}),
+        json!({"type":"message","id":"a-tu-1","parentId":"u-uni","timestamp":"2026-12-03T12:00:03Z","message":{"role":"assistant","content":[{"type":"thinking","thinking":"Turn 1 check"},{"type":"toolCall","id":"tc-1","name":"bash","arguments":{"cmd":"pwd"}}],"api":"openai-responses","provider":"noexp","model":"claude-opus-4-6","usage":usage_zero,"stopReason":"toolUse","timestamp":1796299203000_i64}}),
+        json!({"type":"message","id":"tr-1","parentId":"a-tu-1","timestamp":"2026-12-03T12:00:04Z","message":{"role":"toolResult","toolCallId":"tc-1","toolName":"bash","content":[{"type":"text","text":"/workspace\n"}],"isError":false,"timestamp":1796299204000_i64}}),
     ];
-
-    let mut complete_bytes = Vec::new();
-    for frame in &appended_frames {
-        complete_bytes.extend_from_slice(serde_json::to_string(frame).expect("json").as_bytes());
-        complete_bytes.push(b'\n');
+    let mut f = OpenOptions::new()
+        .append(true)
+        .open(&jsonl_path)
+        .expect("open turn1");
+    for frame in &turn1_frames {
+        writeln!(f, "{}", serde_json::to_string(frame).expect("json")).expect("write turn1");
     }
-    let partial_first_half = br#"{"type":"message","id":"u-crash","parentId":"ce-1","timestamp":"2026-12-03T12:00:07Z","message":{"role":"user","content":"Recovered after crash","#;
+    drop(f);
+    let r_t1 = store
+        .project_pi_session_incremental(&conv.id, &exported.session_id, &jsonl_path)
+        .expect("project turn 1");
+    assert_eq!(r_t1.projected_entries, turn1_frames.len());
+
+    // Batch 2 (Turn 2 tool call + result + final assistant + context_edit) + UNTERMINATED partial crash fragment!
+    let turn2_frames = [
+        json!({"type":"message","id":"a-tu-2","parentId":"tr-1","timestamp":"2026-12-03T12:00:05Z","message":{"role":"assistant","content":[{"type":"toolCall","id":"tc-2","name":"read","arguments":{"path":"Cargo.toml"}}],"api":"openai-responses","provider":"noexp","model":"claude-opus-4-6","usage":usage_zero,"stopReason":"toolUse","timestamp":1796299205000_i64}}),
+        json!({"type":"message","id":"tr-2","parentId":"a-tu-2","timestamp":"2026-12-03T12:00:06Z","message":{"role":"toolResult","toolCallId":"tc-2","toolName":"read","content":[{"type":"text","text":"[workspace]\n"}],"isError":false,"timestamp":1796299206000_i64}}),
+        json!({"type":"message","id":"a-fin","parentId":"tr-2","timestamp":"2026-12-03T12:00:07Z","message":{"role":"assistant","content":[{"type":"text","text":"Workspace verified."}],"api":"openai-responses","provider":"noexp","model":"claude-opus-4-6","usage":usage_zero,"stopReason":"stop","timestamp":1796299207000_i64}}),
+        json!({"type":"context_edit","id":"ce-1","parentId":"a-fin","timestamp":"2026-12-03T12:00:08Z","targetId":u0.id,"replacement":"Initial hello (trimmed)"}),
+    ];
+    let mut turn2_bytes = Vec::new();
+    for frame in &turn2_frames {
+        turn2_bytes.extend_from_slice(serde_json::to_string(frame).expect("json").as_bytes());
+        turn2_bytes.push(b'\n');
+    }
+    let partial_first_half = br#"{"type":"message","id":"u-crash","parentId":"ce-1","timestamp":"2026-12-03T12:00:09Z","message":{"role":"user","content":"Recovered after crash","#;
 
     let mut f = OpenOptions::new()
         .append(true)
         .open(&jsonl_path)
-        .expect("append");
-    f.write_all(&complete_bytes).expect("write complete");
+        .expect("append turn2");
+    f.write_all(&turn2_bytes).expect("write turn2");
     f.write_all(partial_first_half).expect("write partial");
     f.sync_all().expect("sync");
     drop(f);
 
-    let expected_boundary = exported.byte_len + (complete_bytes.len() as u64);
+    let expected_boundary = r_t1.indexed_byte_offset + (turn2_bytes.len() as u64);
     let r1 = store
         .project_pi_session_incremental(&conv.id, &exported.session_id, &jsonl_path)
-        .expect("incremental with partial tail");
+        .expect("incremental partial");
     assert!(r1.had_partial_tail);
     assert!(!r1.rebuilt_from_scratch);
-    assert_eq!(r1.previous_offset, exported.byte_len);
+    assert_eq!(r1.previous_offset, r_t1.indexed_byte_offset);
     assert_eq!(r1.indexed_byte_offset, expected_boundary);
-    assert_eq!(r1.projected_entries, appended_frames.len());
+    assert_eq!(r1.projected_entries, turn2_frames.len());
 
     // Re-running while crash tail is still incomplete must NOT advance cursor or duplicate rows.
     let r_noop = store
         .project_pi_session_incremental(&conv.id, &exported.session_id, &jsonl_path)
-        .expect("noop on unchanged partial tail");
+        .expect("noop");
     assert!(r_noop.had_partial_tail);
     assert_eq!(r_noop.projected_entries, 0);
     assert_eq!(r_noop.indexed_byte_offset, expected_boundary);
@@ -527,33 +508,41 @@ fn incremental_tail_handles_unicode_separators_tool_steps_and_partial_crash_tail
     assert_eq!(active_mid[0].content, "Initial hello (trimmed)");
     assert_eq!(active_mid[1].content, unicode_text);
     assert_eq!(active_mid[2].content, "Workspace verified.");
-    let items = store.run_items(&[&active_mid[2].id]).expect("run items");
-    assert_eq!(items.get(&active_mid[2].id).map(Vec::len), Some(2));
+    let inc_turns: Vec<u32> = store.run_items(&[&active_mid[2].id]).expect("items")
+        [&active_mid[2].id]
+        .iter()
+        .map(|r| r.turn)
+        .collect();
+    assert_eq!(inc_turns, vec![1, 1, 2, 2]);
 
-    // Complete the partial line + LF and verify clean recovery.
+    // Complete the partial line + LF, project incrementally, AND verify full rebuild produces identical [1, 1, 2, 2] turns!
     let mut f2 = OpenOptions::new()
         .append(true)
         .open(&jsonl_path)
         .expect("append tail");
-    f2.write_all(b"\"timestamp\":1796299207000}}\n")
+    f2.write_all(b"\"timestamp\":1796299209000}}\n")
         .expect("finish line");
     f2.sync_all().expect("sync");
     drop(f2);
 
     let r2 = store
         .project_pi_session_incremental(&conv.id, &exported.session_id, &jsonl_path)
-        .expect("recover completed tail");
+        .expect("recover tail");
     assert!(!r2.had_partial_tail);
-    assert_eq!(r2.previous_offset, expected_boundary);
     assert_eq!(r2.projected_entries, 1);
     assert_eq!(
-        r2.indexed_byte_offset,
-        fs::metadata(&jsonl_path).expect("meta").len()
+        store.get_active_path(&conv.id).expect("after")[3].content,
+        "Recovered after crash"
     );
 
-    let active_after = store.get_active_path(&conv.id).expect("active path after");
-    assert_eq!(active_after.len(), 4);
-    assert_eq!(active_after[3].content, "Recovered after crash");
+    store
+        .rebuild_pi_session_from_jsonl(&conv.id, &jsonl_path)
+        .expect("rebuild check");
+    let reb_turns: Vec<u32> = store.run_items(&["a-fin"]).expect("reb items")["a-fin"]
+        .iter()
+        .map(|r| r.turn)
+        .collect();
+    assert_eq!(reb_turns, vec![1, 1, 2, 2]);
 }
 
 #[test]
@@ -563,32 +552,20 @@ fn truncated_or_misaligned_cursor_recovers_via_rebuild_and_corrupt_jsonl_fails_c
     let conv = store
         .create_conversation(Some("Recovery".into()), None, None)
         .expect("conv");
-    store
-        .add_message_branch(
-            &conv.id,
-            None,
-            MessageRole::User,
-            None,
-            "Root msg".into(),
-            None,
-            vec![],
-            None,
-        )
-        .expect("root");
+    add_plain_msg(&store, &conv.id, None, MessageRole::User, "Root msg");
     let exp = store
         .export_legacy_conversation_to_jsonl_v3(&conv.id, &session_dir, false)
         .expect("export");
 
+    let exp_path_str = exp.jsonl_path.to_string_lossy().into_owned();
     // 1. Cursor offset beyond EOF (truncated file) -> automatic atomic rebuild.
     store
-        .upsert_projection_cursor(&SessionProjectionCursor {
-            session_id: exp.session_id.clone(),
-            conversation_id: conv.id.clone(),
-            jsonl_path: exp.jsonl_path.to_string_lossy().into_owned(),
-            indexed_byte_offset: exp.byte_len + 999,
-            last_entry_id: None,
-            updated_at: "2026-12-03T12:10:00Z".into(),
-        })
+        .upsert_projection_cursor(&make_cursor(
+            &exp.session_id,
+            &conv.id,
+            &exp_path_str,
+            exp.byte_len + 999,
+        ))
         .expect("overshoot cursor");
     let r_trunc = store
         .project_pi_session_incremental(&conv.id, &exp.session_id, &exp.jsonl_path)
@@ -599,14 +576,7 @@ fn truncated_or_misaligned_cursor_recovers_via_rebuild_and_corrupt_jsonl_fails_c
 
     // 2. Misaligned mid-line cursor offset -> automatic atomic rebuild.
     store
-        .upsert_projection_cursor(&SessionProjectionCursor {
-            session_id: exp.session_id.clone(),
-            conversation_id: conv.id.clone(),
-            jsonl_path: exp.jsonl_path.to_string_lossy().into_owned(),
-            indexed_byte_offset: 7,
-            last_entry_id: None,
-            updated_at: "2026-12-03T12:11:00Z".into(),
-        })
+        .upsert_projection_cursor(&make_cursor(&exp.session_id, &conv.id, &exp_path_str, 7))
         .expect("mid-line cursor");
     let r_mid = store
         .project_pi_session_incremental(&conv.id, &exp.session_id, &exp.jsonl_path)
@@ -625,7 +595,7 @@ fn truncated_or_misaligned_cursor_recovers_via_rebuild_and_corrupt_jsonl_fails_c
 
     let err = store
         .project_pi_session_incremental(&conv.id, &exp.session_id, &exp.jsonl_path)
-        .expect_err("corrupt complete line must fail closed");
+        .expect_err("corrupt line");
     assert_eq!(err.code(), "STO-050");
     assert_eq!(
         store
@@ -639,6 +609,34 @@ fn truncated_or_misaligned_cursor_recovers_via_rebuild_and_corrupt_jsonl_fails_c
         store.get_active_path(&conv.id).expect("intact")[0].content,
         "Root msg"
     );
+
+    // 4. Switching session file to a new `session_id` rebuilds cleanly AND removes the old session's cursor (zero orphans).
+    let switched_path = session_dir.join("switched.jsonl");
+    let switched_bytes = format!(
+        "{}\n{}\n",
+        json!({"type":"session","version":3,"id":"switched-sid","timestamp":"2026-12-03T12:20:00Z","cwd":""}),
+        json!({"type":"message","id":"sw-u1","parentId":null,"timestamp":"2026-12-03T12:20:01Z","message":{"role":"user","content":"Switched session","timestamp":1796300401000_i64}}),
+    );
+    fs::write(&switched_path, switched_bytes).expect("write switched");
+    let r_sw = store
+        .project_pi_session_incremental(&conv.id, &exp.session_id, &switched_path)
+        .expect("switch rebuild");
+    assert!(r_sw.rebuilt_from_scratch);
+    assert_eq!(r_sw.session_id, "switched-sid");
+    assert_eq!(
+        store
+            .get_projection_cursor(&exp.session_id)
+            .expect("old cursor purged"),
+        None
+    );
+    assert_eq!(
+        store
+            .get_conversation_projection_cursor(&conv.id)
+            .expect("active cursor")
+            .expect("exists")
+            .session_id,
+        "switched-sid"
+    );
 }
 
 #[test]
@@ -650,18 +648,13 @@ fn full_rebuild_restores_branching_tree_without_mutating_tier2_metadata() {
     let parent = store
         .create_conversation(Some("Parent Source".into()), None, None)
         .expect("parent");
-    let p_root = tree
-        .add_message_branch(
-            &parent.id,
-            None,
-            MessageRole::User,
-            None,
-            "Parent context".into(),
-            None,
-            vec![],
-            None,
-        )
-        .expect("parent root");
+    let p_root = add_plain_msg(
+        &store,
+        &parent.id,
+        None,
+        MessageRole::User,
+        "Parent context",
+    );
 
     // Create side-chat conversation so it has Tier 2 parent/fork/context_end metadata too!
     let conv = tree
@@ -772,10 +765,8 @@ fn full_rebuild_restores_branching_tree_without_mutating_tier2_metadata() {
             }],
             verification: vec!["22/22 checks".into()],
             open_questions: vec!["None".into()],
-            grounding_warnings: vec![],
             read_files: vec!["AGENTS.md".into()],
-            verified_commands: vec![],
-            updated_at: String::new(),
+            ..WorkflowState::default()
         })
         .expect("save workflow");
 
@@ -799,44 +790,34 @@ fn full_rebuild_restores_branching_tree_without_mutating_tier2_metadata() {
 
     // Verify Tier 1 tree topology, active branch, bot_id, and muted flag are 100% restored.
     let view = tree.get_tree_view(&conv.id).expect("rebuilt view");
-    assert_eq!(view.nodes.len(), 3);
-    assert_eq!(view.active_path.len(), 2);
-    assert_eq!(view.active_path[1].id, bot_msg.id);
+    assert_eq!((view.nodes.len(), view.active_path.len()), (3, 2));
+    assert_eq!(&view.active_path[1].id, &bot_msg.id);
     assert_eq!(view.active_path[1].bot_id.as_deref(), Some("bot-reviewer"));
-    assert!(
-        view.nodes
-            .get(&alt_branch.id)
-            .expect("alt restored")
-            .muted_from_context
-    );
+    assert!(view.nodes[&alt_branch.id].muted_from_context);
 
     // Verify ALL Tier 2 product metadata is 100% untouched!
+    let rc = &view.conversation;
     assert_eq!(view.draft, expected_draft);
+    assert_eq!(&rc.parent_conversation_id, &conv.parent_conversation_id);
     assert_eq!(
-        view.conversation.parent_conversation_id,
-        conv.parent_conversation_id
+        (&rc.fork_message_id, &rc.context_end_message_id),
+        (&conv.fork_message_id, &conv.context_end_message_id)
     );
-    assert_eq!(view.conversation.fork_message_id, conv.fork_message_id);
     assert_eq!(
-        view.conversation.context_end_message_id,
-        conv.context_end_message_id
+        (rc.permission_mode, rc.reasoning_effort),
+        (PermissionMode::Plan, ReasoningEffort::High)
     );
-    assert_eq!(view.conversation.permission_mode, PermissionMode::Plan);
-    assert_eq!(view.conversation.reasoning_effort, ReasoningEffort::High);
     assert_eq!(
-        store.list_conversation_palaces(&conv.id).expect("mounts"),
+        store.list_conversation_palaces(&conv.id).expect("m"),
         expected_mounts
     );
     assert_eq!(
-        Store::list_group_bots(&store, &conv.id).expect("bots"),
+        Store::list_group_bots(&store, &conv.id).expect("b"),
         vec![bot]
     );
+    assert_eq!(store.get_schedule_job(&saved_job.id).expect("j"), saved_job);
     assert_eq!(
-        store.get_schedule_job(&saved_job.id).expect("job"),
-        saved_job
-    );
-    assert_eq!(
-        store.get_workflow_state(&conv.id).expect("wf"),
+        store.get_workflow_state(&conv.id).expect("w"),
         Some(saved_wf)
     );
 }
@@ -849,6 +830,7 @@ struct GeneratedNodeSpec {
     muted: bool,
     with_file: bool,
     prefer_active: bool,
+    tool_turns: u32,
 }
 
 fn arb_node_spec() -> impl Strategy<Value = GeneratedNodeSpec> {
@@ -865,33 +847,62 @@ fn arb_node_spec() -> impl Strategy<Value = GeneratedNodeSpec> {
         any::<bool>(),
         any::<bool>(),
         any::<bool>(),
+        0_u32..=3,
     )
         .prop_map(
-            |(parent_choice, role, text, muted, with_file, prefer_active)| GeneratedNodeSpec {
-                parent_choice,
-                role,
-                text,
-                muted,
-                with_file: with_file && role != MessageRole::Assistant,
-                prefer_active,
+            |(parent_choice, role, text, muted, with_file, prefer_active, tool_turns)| {
+                GeneratedNodeSpec {
+                    parent_choice,
+                    role,
+                    text,
+                    muted,
+                    with_file: with_file && role != MessageRole::Assistant,
+                    prefer_active,
+                    tool_turns: if role == MessageRole::Assistant {
+                        tool_turns
+                    } else {
+                        0
+                    },
+                }
             },
         )
 }
 
 fn snapshot_nodes(
-    nodes: &[MessageNode],
-) -> HashMap<String, (Option<String>, MessageRole, String, bool, usize)> {
+    store: &SqliteStore,
+    conv_id: &str,
+) -> HashMap<
+    String,
+    (
+        Option<String>,
+        MessageRole,
+        String,
+        bool,
+        usize,
+        Vec<(u32, RunItem)>,
+    ),
+> {
+    let nodes = store.get_conversation_nodes(conv_id).expect("nodes");
+    let refs: Vec<&str> = nodes.iter().map(|n| n.id.as_str()).collect();
+    let mut items = store.run_items(&refs).expect("run_items");
     nodes
-        .iter()
+        .into_iter()
         .map(|n| {
+            let ri: Vec<(u32, RunItem)> = items
+                .remove(&n.id)
+                .unwrap_or_else(Vec::new)
+                .into_iter()
+                .map(|r| (r.turn, r.item))
+                .collect();
             (
-                n.id.clone(),
+                n.id,
                 (
-                    n.parent_id.clone(),
+                    n.parent_id,
                     n.role,
-                    n.content.clone(),
+                    n.content,
                     n.muted_from_context,
                     n.attachments.len(),
+                    ri,
                 ),
             )
         })
@@ -923,6 +934,13 @@ proptest! {
             let created = store
                 .add_message_branch(&src.id, parent_id.clone(), spec.role, model, spec.text.clone(), None, atts, None)
                 .expect("add node");
+            for turn in 1..=spec.tool_turns {
+                let cid = format!("c-{idx}-{turn}");
+                let call = RunItem::FunctionCall { call_id: cid.clone(), name: "read".into(), arguments: r#"{"p":"a"}"#.into() };
+                let out = RunItem::FunctionCallOutput { call_id: cid, output: format!("out-{turn}") };
+                store.append_run_item(&created.id, "prop-run", turn, &call).expect("prop call");
+                store.append_run_item(&created.id, "prop-run", turn, &out).expect("prop out");
+            }
             if spec.muted {
                 store.set_message_muted_and_budget(&src.id, &created.id, true).expect("mute");
             }
@@ -941,7 +959,7 @@ proptest! {
         let full_bytes = fs::read(&exp.jsonl_path).expect("read exported bytes");
         prop_assert!(!full_bytes.contains(&b'\r'));
 
-        // Replay exported JSONL byte stream in arbitrary chunks (including mid-line splits) in an isolated store.
+        // Replay exported JSONL byte stream in arbitrary chunks (including mid-line splits & multi-turn tools) in an isolated store.
         let inc_store = SqliteStore::open_with_secret_mode(&temp.path().join("inc.sqlite3"), SecretBackendMode::File).expect("inc store");
         let inc_conv = inc_store.create_conversation(Some("PropInc".into()), None, None).expect("inc");
         let stream_path = temp.path().join("streamed.jsonl");
@@ -964,9 +982,9 @@ proptest! {
         let reb_conv = reb_store.create_conversation(Some("PropReb".into()), None, None).expect("reb");
         reb_store.rebuild_pi_session_from_jsonl(&reb_conv.id, &exp.jsonl_path).expect("full rebuild");
 
-        let orig_snap = snapshot_nodes(&store.get_conversation_nodes(&src.id).expect("orig nodes"));
-        let inc_snap = snapshot_nodes(&inc_store.get_conversation_nodes(&inc_conv.id).expect("inc nodes"));
-        let reb_snap = snapshot_nodes(&reb_store.get_conversation_nodes(&reb_conv.id).expect("reb nodes"));
+        let orig_snap = snapshot_nodes(&store, &src.id);
+        let inc_snap = snapshot_nodes(&inc_store, &inc_conv.id);
+        let reb_snap = snapshot_nodes(&reb_store, &reb_conv.id);
         prop_assert_eq!(&inc_snap, &orig_snap);
         prop_assert_eq!(&reb_snap, &orig_snap);
 

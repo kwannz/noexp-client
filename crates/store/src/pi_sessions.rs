@@ -23,8 +23,8 @@ use kernel::{
     MessageNode, MessageRole, RunItem, SessionProjectionCursor, TokenUsage, TranscriptEvent,
 };
 
-/// Serialized intermediate tool step `(turn, call_id, tool_name_if_call, body)` persisted in `pi_entries.summary`.
-pub(crate) type RawToolItem = (u32, String, Option<String>, String);
+/// Serialized intermediate tool step `(call_id, tool_name_if_call, body)` persisted in `pi_entries.summary`.
+pub(crate) type RawToolItem = (String, Option<String>, String);
 
 fn session_err(msg: impl Into<String>) -> AppError {
     AppError::coded("STO-051", ErrorClass::UserFixable, msg)
@@ -303,15 +303,12 @@ impl SqliteStore {
         })?;
 
         let projected_entries = self.with_session_tx(conv_id, &sid, |ctx| {
-            // Wipe ONLY Tier 1 transcript projection rows; Tier 2 product metadata tables stay intact.
-            for tbl in ["pi_entries", "compaction_segments", "message_nodes"] {
+            // Wipe ONLY Tier 1 transcript projection rows (including any stale session cursors); Tier 2 metadata stays intact.
+            for tbl in ["pi_entries", "pi_projection_cursors", "compaction_segments", "message_nodes"] {
                 ctx.tx
                     .execute(&format!("DELETE FROM {tbl} WHERE conversation_id = ?1"), params![conv_id])
                     .db()?;
             }
-            ctx.tx
-                .execute("DELETE FROM pi_projection_cursors WHERE conversation_id = ?1 AND session_id = ?2", params![conv_id, &sid])
-                .db()?;
             ctx.tx
                 .execute("UPDATE conversations SET root_message_id = NULL, pi_session_file = ?2, pi_session_id = ?3 WHERE id = ?1", params![conv_id, &path_str, &sid])
                 .db()?;
@@ -817,11 +814,11 @@ fn attach_preceding_tool_items(
     parent_eid: Option<&str>,
     ts: &str,
 ) -> AppResult<()> {
-    let mut batches: Vec<Vec<RawToolItem>> = walk_entry_ancestors(ctx, parent_eid)?
+    let mut batches: Vec<(String, Vec<RawToolItem>)> = walk_entry_ancestors(ctx, parent_eid)?
         .into_iter()
         .take_while(|(_, mid, _, _)| mid.is_none())
         .filter(|(_, _, k, _)| matches!(k.as_str(), "assistant_tool_use" | "tool_result"))
-        .filter_map(|(_, _, _, s)| serde_json::from_str(&s?).ok())
+        .filter_map(|(_, _, k, s)| Some((k, serde_json::from_str(&s?).ok()?)))
         .collect();
     if batches.is_empty() {
         return Ok(());
@@ -833,33 +830,36 @@ fn attach_preceding_tool_items(
             params![msg_id],
         )
         .db()?;
-    let (mut cur_turn, mut added) = (1_u32, 0_u32);
+    let (mut cur_turn, mut added) = (0_u32, 0_u32);
     let sql = "INSERT INTO run_items (message_id, run_id, turn, kind, call_id, name, body, tokens, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)";
-    for (turn, cid, name_opt, body) in batches.into_iter().flatten() {
-        if turn > 0 {
-            cur_turn = turn;
+    for (entry_kind, items) in batches {
+        if entry_kind == "assistant_tool_use" {
+            cur_turn = cur_turn.saturating_add(1);
         }
-        let (kind, item) = match &name_opt {
-            Some(name) => (
-                "function_call",
-                RunItem::FunctionCall {
-                    call_id: cid.clone(),
-                    name: name.clone(),
-                    arguments: body.clone(),
-                },
-            ),
-            None => (
-                "function_call_output",
-                RunItem::FunctionCallOutput {
-                    call_id: cid.clone(),
-                    output: body.clone(),
-                },
-            ),
-        };
-        let t = item.estimated_tokens();
-        added = added.saturating_add(t);
-        let args = params![msg_id, ctx.sid, cur_turn, kind, cid, name_opt, body, t, ts];
-        ctx.tx.execute(sql, args).db()?;
+        let turn = cur_turn.max(1);
+        for (cid, name_opt, body) in items {
+            let (kind, item) = match &name_opt {
+                Some(name) => (
+                    "function_call",
+                    RunItem::FunctionCall {
+                        call_id: cid.clone(),
+                        name: name.clone(),
+                        arguments: body.clone(),
+                    },
+                ),
+                None => (
+                    "function_call_output",
+                    RunItem::FunctionCallOutput {
+                        call_id: cid.clone(),
+                        output: body.clone(),
+                    },
+                ),
+            };
+            let t = item.estimated_tokens();
+            added = added.saturating_add(t);
+            let args = params![msg_id, ctx.sid, turn, kind, cid, name_opt, body, t, ts];
+            ctx.tx.execute(sql, args).db()?;
+        }
     }
     if added > 0 {
         ctx.tx
@@ -921,7 +921,7 @@ pub(crate) fn decode_framed_file_block(raw: &str, eid: &str, idx: usize) -> Opti
     })
 }
 
-pub(crate) fn decode_tool_calls(blocks: &[Value], turn: u32) -> Vec<RawToolItem> {
+pub(crate) fn decode_tool_calls(blocks: &[Value]) -> Vec<RawToolItem> {
     blocks
         .iter()
         .filter_map(Value::as_object)
@@ -945,7 +945,7 @@ pub(crate) fn decode_tool_calls(blocks: &[Value], turn: u32) -> Vec<RawToolItem>
                     serde_json::to_string(b.get("arguments").unwrap_or(&json!({})))
                         .unwrap_or_else(|_| "{}".into())
                 });
-            (turn, cid, Some(name), args)
+            (cid, Some(name), args)
         })
         .collect()
 }

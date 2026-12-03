@@ -629,7 +629,7 @@ pub(crate) fn parse_complete_jsonl_slice(
         return Ok((Vec::new(), 0, !slice.is_empty()));
     };
     let complete_len = last_nl + 1;
-    let (mut records, mut line_start, mut tool_turn) = (Vec::new(), 0_usize, 0_u32);
+    let (mut records, mut line_start) = (Vec::new(), 0_usize);
     for (idx, &byte) in slice[..complete_len].iter().enumerate() {
         if byte != b'\n' {
             continue;
@@ -646,7 +646,7 @@ pub(crate) fn parse_complete_jsonl_slice(
             .map_err(|e| jsonl_err(format!("Invalid UTF-8 in pi JSONL frame: {e}")))?;
         let obj: Value = serde_json::from_str(s)
             .map_err(|e| jsonl_err(format!("Malformed JSON in pi JSONL frame: {e}")))?;
-        records.push(parse_single_jsonl_object(&obj, &mut tool_turn)?);
+        records.push(parse_single_jsonl_object(&obj)?);
     }
     if require_header
         && !matches!(
@@ -687,7 +687,7 @@ fn plain_msg(
     ParsedJsonlRecord::Event(event, meta)
 }
 
-fn parse_single_jsonl_object(obj: &Value, tool_turn: &mut u32) -> AppResult<ParsedJsonlRecord> {
+fn parse_single_jsonl_object(obj: &Value) -> AppResult<ParsedJsonlRecord> {
     let map = obj
         .as_object()
         .ok_or_else(|| jsonl_err("pi JSONL frame must be a JSON object"))?;
@@ -735,7 +735,7 @@ fn parse_single_jsonl_object(obj: &Value, tool_turn: &mut u32) -> AppResult<Pars
         .unwrap_or_else(ExportedMessageMeta::empty);
 
     match entry_type {
-        "message" => parse_message_entry(map, entry_id, pid, ts, meta, tool_turn),
+        "message" => parse_message_entry(map, entry_id, pid, ts, meta),
         "compaction" => {
             let tb = map
                 .get("tokensBefore")
@@ -798,7 +798,6 @@ fn parse_message_entry(
     pid: Option<String>,
     ts: String,
     meta: ExportedMessageMeta,
-    tool_turn: &mut u32,
 ) -> AppResult<ParsedJsonlRecord> {
     let msg = map
         .get("message")
@@ -806,7 +805,6 @@ fn parse_message_entry(
         .ok_or_else(|| jsonl_err("pi message entry missing 'message' object"))?;
     match str_field(msg, "role") {
         role @ ("user" | "bashExecution") => {
-            *tool_turn = 0;
             let (c, _, atts) = if role == "bashExecution" {
                 (
                     format!(
@@ -833,11 +831,8 @@ fn parse_message_entry(
             let calls = msg
                 .get("content")
                 .and_then(Value::as_array)
-                .map_or_else(Vec::new, |a| {
-                    decode_tool_calls(a, tool_turn.saturating_add(1))
-                });
+                .map_or_else(Vec::new, |a| decode_tool_calls(a));
             if stop == "toolUse" && !calls.is_empty() && meta.is_empty() {
-                *tool_turn = tool_turn.saturating_add(1);
                 return Ok(ParsedJsonlRecord::ToolStep(
                     eid,
                     pid,
@@ -861,7 +856,6 @@ fn parse_message_entry(
         }
         "toolResult" => {
             let items = vec![(
-                0,
                 str_field(msg, "toolCallId").to_string(),
                 None,
                 extract_any_content(msg.get("content"), &eid).0,
