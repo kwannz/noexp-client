@@ -435,6 +435,12 @@ export function Composer({
     found.command.run();
   };
 
+  // `/compact` is a command, never a queued or injected message; the send path says to wait (CTX-UX-01).
+  const submitPrimaryDraft = () =>
+    submitDraft(() => (isStreaming && !parseCompactCommand(value) ? onQueueSend?.() : onSend()));
+  const submitInjectDraft = () =>
+    submitDraft(() => (parseCompactCommand(value) ? onSend() : onInjectNow?.()));
+
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (isImeComposing(e)) return;
     if (menuShown && e.key === "Escape") {
@@ -493,8 +499,7 @@ export function Composer({
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       if (value.trim() || attachments.length > 0) {
-        // `/compact` is a command, never a queued message; the send path says to wait (CTX-UX-01).
-        submitDraft(() => (isStreaming && !parseCompactCommand(value) ? onQueueSend?.() : onSend()));
+        submitPrimaryDraft();
       }
     }
   };
@@ -899,11 +904,11 @@ export function Composer({
 
               {isStreaming ? (
                 <div className="flex items-center gap-1.5">
-                  {(value.trim() || attachments.length > 0) && onInjectNow && (
+                  {value.trim() && onInjectNow && (
                     <Tooltip label={t("queue.injectNowTooltip")} side="top" align="end">
                       <button
                         type="button"
-                        onClick={onInjectNow}
+                        onClick={submitInjectDraft}
                         className={cn("inline-flex items-center gap-1 h-8 px-2.5 rounded-full bg-[var(--accent-cool-soft)] text-accent-cool text-xs font-medium hover:opacity-90 duration-fast active:scale-[0.96]", PRESS_TRANSITION)}
                         aria-label={t("queue.injectNow")}
                       >
@@ -916,7 +921,7 @@ export function Composer({
                     <Tooltip label={t("queue.enqueueTooltip")} side="top" align="end">
                       <button
                         type="button"
-                        onClick={onQueueSend}
+                        onClick={submitPrimaryDraft}
                         className={cn("inline-flex items-center justify-center h-8 w-8 rounded-full bg-primary text-primary-ink hover:opacity-90 duration-fast active:scale-[0.95]", PRESS_TRANSITION)}
                         aria-label={t("queue.enqueueAria")}
                       >

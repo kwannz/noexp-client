@@ -87,7 +87,7 @@ window.addEventListener("keydown", (e) => { if (e.key === "Escape") w.windowEsca
 const skill = (id: string, title: string, tags: string[]) => ({ ...${JSON.stringify(skill("", "", []))}, id, title, tags });
 const skills = [skill("local-123", "Release brief", ["handoff"]), skill("sql-audit", "SQL Audit", ["database"])];
 
-function Harness({ name, actions }: { name: string; actions: boolean }) {
+function Harness({ name, actions, streaming = false }: { name: string; actions: boolean; streaming?: boolean }) {
   const [value, setValue] = useState("");
   const [effort, setEffort] = useState("default");
   const record = (event: string, detail?: unknown) => w.events.push({ composer: name, event, detail });
@@ -99,8 +99,11 @@ function Harness({ name, actions }: { name: string; actions: boolean }) {
           attachments: [], onAddAttachments() {}, onRemoveAttachment() {}, enableBrowser: false, onToggleBrowser() {},
           presets: skills, spaces: [], activePreset: null,
           onSelectPreset: (preset: { id: string }) => record("skill", preset.id), onClearPreset() {},
-          isStreaming: false, isEnhancing: false, harnessPhase: "idle", phaseDetail: null, onEnhancePrompt() {},
-          onSend: () => record("send", value), onCancel() {},
+          isStreaming: streaming, isEnhancing: false, harnessPhase: streaming ? "streaming" : "idle", phaseDetail: null, onEnhancePrompt() {},
+          onSend: () => record("send", value),
+          onQueueSend: streaming ? () => record("queue", value) : undefined,
+          onInjectNow: streaming ? () => record("inject", value) : undefined,
+          onCancel() {},
           reasoningEffort: effort,
           onChangeReasoningEffort: actions ? (next: string) => { setEffort(next); record("effort", next); } : undefined,
           onOpenSlides: actions ? () => record("slides", value) : undefined,
@@ -116,6 +119,7 @@ createRoot(document.getElementById("root")!).render(
   <I18nProvider>
     <Harness name="with" actions />
     <Harness name="without" actions={false} />
+    <Harness name="streaming" actions streaming />
   </I18nProvider>,
 );
 `;
@@ -313,6 +317,26 @@ test("[CREAO-03] in the real composer a line-start slash finds saved skills and 
     await clickElement(page, "#with [data-draft]");
     await until(() => page.evaluate(`!document.querySelector('#with [data-testid="reasoning-effort-menu"]')`),
       "Clicking outside closes ReasoningEffortPill menu");
+
+    // UI-ERG-04: clicking Enqueue or Inject while streaming must run local commands and route /compact through onSend.
+    await type(page, "streaming", "/slide outline");
+    await press(page, "Escape");
+    await clickElement(page, '#streaming button[aria-label="Queue message"]');
+    await until(async () => (await draftOf(page, "streaming")) === "outline", "Enqueue button runs /slide locally instead of queuing");
+    assert.deepEqual((await takeEvents(page)).map((e) => e.event), ["slides"]);
+
+    await clear(page, "streaming");
+    await type(page, "streaming", "/compact keep details");
+    await press(page, "Escape");
+    await clickElement(page, '#streaming button[aria-label="Queue message"]');
+    assert.deepEqual(await takeEvents(page), [{ composer: "streaming", event: "send", detail: "/compact keep details" }]);
+
+    await clear(page, "streaming");
+    await type(page, "streaming", "/workflow plan");
+    await press(page, "Escape");
+    await clickElement(page, '#streaming button[aria-label="Interrupt now"]');
+    await until(async () => (await draftOf(page, "streaming")) === "plan", "Inject button runs /workflow locally instead of injecting");
+    assert.deepEqual((await takeEvents(page)).map((e) => e.event), ["workflow"]);
     assert.deepEqual(errors, []);
   } catch (error) {
     bodyError = error;

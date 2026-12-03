@@ -2187,3 +2187,12 @@ EGO-READY-01 渲染闭环补充：交付前沿真实调用路径发现自检条�
 
 先失败：`tests/creao-composer-commands.test.mjs` 在真实 Chromium 中新增 `UI-ERG-03` 断言，修复前在 `disabled` 检查即失败（`false !== true`），修复后禁用态、`Escape` 不冒泡至窗口、点击外部收起全部通过。
 
+<a id="ui-erg-04"></a>
+### UI-ERG-04（计划 02 阶段 1）：流式期点击入队与立即注入统一经过 `submitDraft()` 守卫
+
+来源：UI 审计发现 `src/features/chat/Composer.tsx:901-925` 在流式生成期间点击“加入队列”或“立即注入”直接触发 `onQueueSend`/`onInjectNow`，绕过了 `submitDraft()` 与 `/compact` 判断，导致 `/slide`、`/workflow`、`/compact` 被当作普通消息入队；同时“立即注入”仅发送文本却在纯附件草稿时出现。
+
+修复：在 `Composer.tsx` 中提取统一 `submitPrimaryDraft` 与 `submitInjectDraft`，让回车键、入队按钮与立即注入按钮共享同一 `submitDraft()` 与 `/compact` 守卫，并仅在存在非空文本时展示“立即注入”按钮。
+
+先失败：`tests/creao-composer-commands.test.mjs` 新增流式态 `<Harness name="streaming" streaming />` 真实 Chromium 回归，修复前点击入队执行 `/slide outline` 断言失败，修复后 `/slide`、`/compact` 与 `/workflow` 三条流式点击路径全部通过。
+
