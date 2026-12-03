@@ -447,3 +447,77 @@ async fn websocket_previous_response_id_is_not_reused_across_a_model_switch() {
         }
     }
 }
+
+#[tokio::test]
+async fn continuation_accumulates_silent_context_overflow_across_all_attempts() {
+    use std::collections::VecDeque;
+
+    let mut sequences: Vec<Vec<bool>> = Vec::new();
+    for len in 2..=3 {
+        for mask in 0..(1usize << len) {
+            let seq: Vec<bool> = (0..len).map(|bit| ((mask >> bit) & 1) == 1).collect();
+            sequences.push(seq);
+        }
+    }
+
+    let queue: Arc<Mutex<VecDeque<(bool, bool)>>> = Arc::new(Mutex::new(VecDeque::new()));
+    for seq in &sequences {
+        for (idx, &overflows) in seq.iter().enumerate() {
+            let is_last = idx + 1 == seq.len();
+            queue.lock().expect("queue").push_back((overflows, is_last));
+        }
+    }
+
+    let queue_srv = Arc::clone(&queue);
+    let (port, shutdown) = spawn_mock_http_server(true, move |_req, mut socket| {
+        let queue_srv = Arc::clone(&queue_srv);
+        async move {
+            let (overflows, is_last) = queue_srv
+                .lock()
+                .expect("queue")
+                .pop_front()
+                .expect("scheduled attempt");
+            let input_tokens = if overflows { 1_100_000 } else { 100_000 };
+            if is_last {
+                reply(
+                    &mut socket,
+                    "done",
+                    " tail",
+                    "completed",
+                    None,
+                    [input_tokens, 5, input_tokens + 5],
+                )
+                .await;
+            } else {
+                reply(
+                    &mut socket,
+                    "part",
+                    "head",
+                    "incomplete",
+                    Some("max_output_tokens"),
+                    [input_tokens, 5, input_tokens + 5],
+                )
+                .await;
+            }
+        }
+    })
+    .await;
+
+    let client = HttpModelClient::for_loopback(([127, 0, 0, 1], port).into()).expect("loopback");
+    let cfg = http_config();
+    let input = [json!({"role": "user", "content": [{"type": "input_text", "text": "Continue"}]})];
+    let (_tx, mut rx) = watch::channel(false);
+
+    for seq in &sequences {
+        let output = client
+            .stream_turn(request(&cfg, &input, &[]), &mut rx, &|_, _| {})
+            .await
+            .expect("continued output");
+        let expected_overflow = seq.iter().copied().any(std::convert::identity);
+        assert_eq!(
+            output.context_overflow, expected_overflow,
+            "silent overflow sequence {seq:?} must accumulate via |= across continuations"
+        );
+    }
+    shutdown.send(()).expect("stop");
+}

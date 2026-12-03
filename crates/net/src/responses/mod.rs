@@ -1,3 +1,7 @@
+//! 职责：`/v1/responses` 流式传输编排层（HTTP SSE / JSON 与 WebSocket 分发、输出上限自动续传、缓存键降级与静默超窗判定）。
+//! 边界与依赖：归属 `crates/net/src/responses`，编排 `events`、`request`、`websocket` 与 `crate::sse`/`crate::protocol`。
+//! 核心不变量/约束：自动续传最多 3 次且跨续传按位或累计 `context_overflow`；`prompt_cache_key` 仅在结构化参数错误明确指向该字段时按账户停用。
+
 mod events;
 mod request;
 mod websocket;
@@ -255,7 +259,7 @@ pub(crate) async fn stream(
         merged.tool_calls = next.tool_calls;
         merged.cancelled = next.cancelled;
         merged.output_limited = next.output_limited;
-        merged.context_overflow = next.context_overflow;
+        merged.context_overflow |= next.context_overflow;
         merged.prompt_cache_key = next.prompt_cache_key;
     }
     Ok(merged)
