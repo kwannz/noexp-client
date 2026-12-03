@@ -40,6 +40,21 @@ pub(crate) fn decode_strict<T: DeserializeOwned>(raw: &str, column: &str) -> App
     })
 }
 
+/// `decode_strict` inside a rusqlite row mapper: the failure keeps the column index and message.
+pub(crate) fn decode_strict_in_row<T: DeserializeOwned>(
+    raw: &str,
+    index: usize,
+    column: &str,
+) -> rusqlite::Result<T> {
+    decode_strict(raw, column).map_err(|err| {
+        rusqlite::Error::FromSqlConversionFailure(
+            index,
+            rusqlite::types::Type::Text,
+            err.to_string().into(),
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use rusqlite::params;
@@ -133,6 +148,41 @@ mod tests {
                 "message names column: {msg}"
             ),
             other => panic!("expected Storage error, got {other:?}"),
+        }
+    }
+
+    /// STO-02: a corrupt tool input schema must fail the plugin read, never be offered to the
+    /// model as an empty `{}` schema.
+    #[test]
+    fn malformed_plugin_tool_schema_fails_the_plugin_read() {
+        let dir = tempdir().expect("tempdir");
+        let store =
+            SqliteStore::open_with_secret_mode(dir.path().join("t.db"), SecretBackendMode::File)
+                .expect("open store");
+        let conn = store.lock_conn().expect("lock");
+        conn.execute(
+            "INSERT INTO plugins (id, name, version, description, command, args_json, entry_path, updated_at)
+             VALUES ('p1', 'p', '1.0.0', 'd', 'node', '[]', 'index.js', '2026-01-01T00:00:00Z')",
+            [],
+        )
+        .expect("insert plugin row");
+        conn.execute(
+            "INSERT INTO plugin_tools (plugin_id, name, description, input_schema_json)
+             VALUES ('p1', 'add', 'adds a and b', '{\"type\":\"object\",\"required\":[\"a\",')",
+            [],
+        )
+        .expect("insert corrupt tool row");
+        drop(conn);
+
+        for err in [
+            store.get_plugin("p1").expect_err("get_plugin"),
+            store.list_plugins().expect_err("list_plugins"),
+        ] {
+            assert_eq!(err.code(), "STO-001", "{err}");
+            assert!(
+                err.to_string().contains("plugin_tools.input_schema_json"),
+                "the error names the unreadable column: {err}"
+            );
         }
     }
 }

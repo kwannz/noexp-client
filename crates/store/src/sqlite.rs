@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Row};
 
-use crate::json_column::{decode_or, decode_strict};
+use crate::json_column::{decode_or, decode_strict_in_row};
 use crate::secrets::{KeyringSecretStore, MemorySecretStore, SecretBackend, SecretBackendMode};
 use crate::DbResultExt;
 use kernel::{AppError, AppResult, GlobalConfig, Skill};
@@ -34,17 +34,6 @@ fn require_key_shape(key: &str) -> AppResult<()> {
         )));
     }
     Ok(())
-}
-
-/// Reads a saved command rule list strictly inside a row mapper.
-fn decode_rules(raw: &str, index: usize, column: &str) -> rusqlite::Result<Vec<String>> {
-    decode_strict(raw, column).map_err(|err| {
-        rusqlite::Error::FromSqlConversionFailure(
-            index,
-            rusqlite::types::Type::Text,
-            err.to_string().into(),
-        )
-    })
 }
 
 impl SqliteStore {
@@ -348,12 +337,12 @@ impl SqliteStore {
                     max_self_heal_retries: row.get(3)?,
                     default_permission_mode: crate::workspace::parse_permission_mode(&perm_raw),
                     // STO-044: command rules fail closed; an unreadable list is never "no rules".
-                    command_allow_prefixes: decode_rules(
+                    command_allow_prefixes: decode_strict_in_row(
                         &allow_raw,
                         5,
                         "global_config.command_allow_prefixes_json",
                     )?,
-                    command_deny_prefixes: decode_rules(
+                    command_deny_prefixes: decode_strict_in_row(
                         &deny_raw,
                         6,
                         "global_config.command_deny_prefixes_json",

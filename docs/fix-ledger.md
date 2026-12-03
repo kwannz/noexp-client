@@ -2180,3 +2180,14 @@ EGO-READY-01 渲染闭环补充：交付前沿真实调用路径发现自检条�
 修复：两列改用 `decode_strict`（经 `sqlite.rs` 的 `decode_rules` 放进行映射），列损坏时 `get_config` 报 `STO-001` 存储错误并写明列名，运行、设置页与启动都拿不到一份"没有规则"的配置，按失败关闭处理。`json_column::decode_strict` 在返回错误的同时记 `STO-044` 错误日志（列名与解析错误），所有严格读取的列共用这一处日志。
 
 先失败：`crates/store/src/json_column.rs` 的 `corrupt_command_rule_columns_fail_the_config_read_instead_of_reading_as_no_rules`，在临时目录的真实 SQLite 文件里把两列分别改成 `["git push", not json`，再调用 `get_config`。改动前得到 `command_deny_prefixes: []` 的配置（失败），改动后得到写明 `global_config.command_deny_prefixes_json` 的 `STO-001`。真机验收记为"未测"：自动化修复任务未启动应用。
+
+<a id="sto-02"></a>
+### STO-02（DBG 2026-12-03 plugin-schema-corrupt-silent-empty）：插件工具的输入结构读不出来时报错，不再当成空结构交给模型
+
+来源：2026-12-03 独立排查与对抗复核（main `39cab433`）确认项 `plugin-schema-corrupt-silent-empty`。
+
+原因：`plugins_rules_roles.rs` 的 `row_to_plugin_tool` 用 `serde_json::from_str(..).unwrap_or_else(|_| {})` 读 `plugin_tools.input_schema_json`，绕开了 `json_column` 的两个读取函数，什么日志都不记。列损坏时这个工具以空结构 `{}` 提供给模型，模型调用时不带必需参数，插件拒绝或行为异常，用户不知原因。
+
+修复：改用 `json_column::decode_strict`，与同一插件的 `plugins.args_json` 一致：列损坏时 `get_plugin`、`list_plugins` 报写明列名的 `STO-001`，并记 `STO-044` 日志。行映射里的严格读取提成 `json_column::decode_strict_in_row` 一处，STO-01 的命令规则列与本项共用。
+
+先失败：`crates/store/src/json_column.rs` 的 `malformed_plugin_tool_schema_fails_the_plugin_read`，在临时目录的真实 SQLite 文件里写入一个插件和一条结构残缺的工具。改动前 `get_plugin` 返回 `input_schema: {}` 的工具（失败），改动后 `get_plugin` 与 `list_plugins` 都得到写明 `plugin_tools.input_schema_json` 的 `STO-001`。真机验收记为"未测"：自动化修复任务未启动应用。

@@ -3,7 +3,7 @@ use rusqlite::{params, OptionalExtension, Row};
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::json_column::decode_strict;
+use crate::json_column::{decode_strict, decode_strict_in_row};
 use crate::sqlite::SqliteStore;
 use crate::DbResultExt;
 use kernel::{
@@ -50,8 +50,8 @@ fn parse_user_rule_action(raw: &str) -> AppResult<UserRuleAction> {
 
 fn row_to_plugin_tool(row: &Row<'_>) -> rusqlite::Result<PluginToolInfo> {
     let schema_raw: String = row.get(3)?;
-    let schema: Value =
-        serde_json::from_str(&schema_raw).unwrap_or_else(|_| Value::Object(Default::default()));
+    // STO-02: an unreadable schema fails the read; the model is never offered an empty schema.
+    let schema: Value = decode_strict_in_row(&schema_raw, 3, "plugin_tools.input_schema_json")?;
     let auto_approve: i64 = row.get(4)?;
     Ok(PluginToolInfo {
         plugin_id: row.get(0)?,
