@@ -1,7 +1,7 @@
 import type { TranslateFn, TranslationKey } from "@/core/i18n";
 
 /**
- * The refusals the NOEXP gateway names (GWA-ERR-01; the backend maps them in
+ * The refusals the NOEXP gateway names (GWA-ERR-01, GWA-ERR-02; the backend maps them in
  * `crates/net/src/gateway_refusal.rs`). Each has its own explanation and next step; those the
  * user fixes under Settings (NOEXP account, API key) offer the Open Settings action.
  */
@@ -19,6 +19,10 @@ const copy: Record<string, readonly [TranslationKey, TranslationKey, boolean]> =
   "NET-060": ["error.gatewayRateLimit.summary", "error.gatewayRateLimit.next", false],
   "NET-061": ["error.gatewayModel.summary", "error.gatewayModel.next", false],
   "NET-062": ["error.gatewayUsageWindow.summary", "error.gatewayUsageWindow.next", true],
+  "NET-063": ["error.gatewaySubscription.summary", "error.gatewaySubscription.next", true],
+  "NET-064": ["error.gatewayGroupUnavailable.summary", "error.gatewayGroup.next", true],
+  "NET-065": ["error.gatewayAccountMissing.summary", "error.gatewayAccountMissing.next", true],
+  "NET-066": ["error.gatewayAuthBlocked.summary", "error.gatewayAuthBlocked.next", true],
 };
 
 export function gatewayRefusalDisplay(

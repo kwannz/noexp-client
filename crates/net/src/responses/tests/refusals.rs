@@ -95,7 +95,7 @@ async fn an_upgrade_refused_with_408_429_or_5xx_is_retryable_and_keeps_retry_aft
 /// quotas, sub2api handler/gateway_handler.go:2544-2569) it is a used-up limit, not retried.
 #[tokio::test]
 async fn gateway_refusals_reach_the_caller_as_their_own_codes_over_both_transports() {
-    let cases: [(&str, &str, &str, &str, ErrorClass, bool); 15] = [
+    let cases: [(&str, &str, &str, &str, ErrorClass, bool); 22] = [
         (
             "401 Unauthorized",
             "",
@@ -215,6 +215,64 @@ async fn gateway_refusals_reach_the_caller_as_their_own_codes_over_both_transpor
             "NET-061",
             ErrorClass::UserFixable,
             false,
+        ),
+        // GWA-ERR-02: the rest of the API key middleware's flat refusals
+        // (sub2api server/middleware/api_key_auth.go:43, 158, 215, 260-268; 417-457).
+        (
+            "429 Too Many Requests",
+            "",
+            r#"{"code":"USAGE_LIMIT_EXCEEDED","message":"daily usage limit exceeded"}"#,
+            "NET-062",
+            ErrorClass::UserFixable,
+            false,
+        ),
+        (
+            "403 Forbidden",
+            "",
+            r#"{"code":"SUBSCRIPTION_NOT_FOUND","message":"No active subscription found for this group"}"#,
+            "NET-063",
+            ErrorClass::UserFixable,
+            false,
+        ),
+        (
+            "403 Forbidden",
+            "",
+            r#"{"code":"SUBSCRIPTION_INVALID","message":"subscription has expired"}"#,
+            "NET-063",
+            ErrorClass::UserFixable,
+            false,
+        ),
+        (
+            "403 Forbidden",
+            "",
+            r#"{"code":"GROUP_DELETED","message":"API Key 所属分组已删除"}"#,
+            "NET-064",
+            ErrorClass::UserFixable,
+            false,
+        ),
+        (
+            "403 Forbidden",
+            "",
+            r#"{"code":"GROUP_DISABLED","message":"API Key 所属分组已停用"}"#,
+            "NET-064",
+            ErrorClass::UserFixable,
+            false,
+        ),
+        (
+            "401 Unauthorized",
+            "",
+            r#"{"code":"USER_NOT_FOUND","message":"User associated with API key not found"}"#,
+            "NET-065",
+            ErrorClass::UserFixable,
+            false,
+        ),
+        (
+            "429 Too Many Requests",
+            "Retry-After: 7\r\n",
+            r#"{"code":"INVALID_AUTH_RATE_LIMITED","message":"Too many invalid authentication attempts; retry later"}"#,
+            "NET-066",
+            ErrorClass::Transient,
+            true,
         ),
     ];
     for transport in [GatewayTransport::Http, GatewayTransport::Websocket] {

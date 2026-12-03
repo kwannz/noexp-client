@@ -536,6 +536,41 @@ export const errorCatalog = {
     zhCN: "上限会在周期结束后恢复，网关原文说明了是哪一项。要现在继续，请打开设置，在「NOEXP 账户」中打开「API 密钥」查看它的限额，或更换 API 密钥。",
     zhTW: "上限會在週期結束後恢復，閘道原文說明了是哪一項。要現在繼續，請打開設定，在「NOEXP 帳戶」中開啟「API 金鑰」查看它的限額，或更換 API 金鑰。",
   },
+  "error.gatewaySubscription.summary": {
+    en: "Your subscription for this API key's group is missing, expired or suspended.",
+    zhCN: "这个 API 密钥所属分组的订阅不存在、已过期或已暂停。",
+    zhTW: "這個 API 金鑰所屬分組的訂閱不存在、已過期或已暫停。",
+  },
+  "error.gatewaySubscription.next": {
+    en: "Ask the gateway administrator to renew it, or open Settings, open API Keys under NOEXP account to get a key in another group, then replace the API key.",
+    zhCN: "请联系网关管理员续订，或打开设置，在「NOEXP 账户」中打开「API 密钥」，换一个其他分组的密钥，再更换 API 密钥。",
+    zhTW: "請聯絡閘道管理員續訂，或打開設定，在「NOEXP 帳戶」中開啟「API 金鑰」，換一個其他分組的金鑰，再更換 API 金鑰。",
+  },
+  "error.gatewayGroupUnavailable.summary": {
+    en: "This API key's group has been deleted or disabled.",
+    zhCN: "这个 API 密钥所属的分组已删除或已停用。",
+    zhTW: "這個 API 金鑰所屬的分組已刪除或已停用。",
+  },
+  "error.gatewayAccountMissing.summary": {
+    en: "The NOEXP account this API key belonged to no longer exists.",
+    zhCN: "这个 API 密钥所属的 NOEXP 账户已不存在。",
+    zhTW: "這個 API 金鑰所屬的 NOEXP 帳戶已不存在。",
+  },
+  "error.gatewayAccountMissing.next": {
+    en: "Open Settings, sign in again under NOEXP account, and replace the API key.",
+    zhCN: "请打开设置，在「NOEXP 账户」中重新登录，并更换 API 密钥。",
+    zhTW: "請打開設定，在「NOEXP 帳戶」中重新登入，並更換 API 金鑰。",
+  },
+  "error.gatewayAuthBlocked.summary": {
+    en: "The gateway is briefly blocking this network after too many requests with an invalid API key.",
+    zhCN: "这个网络发出了过多带无效 API 密钥的请求，网关暂时拦截了它。",
+    zhTW: "這個網路發出了過多帶無效 API 金鑰的請求，閘道暫時攔截了它。",
+  },
+  "error.gatewayAuthBlocked.next": {
+    en: "NOEXP retries on its own after the wait the gateway asks for. If it still fails, open Settings and check the API key under NOEXP account.",
+    zhCN: "NOEXP 会按网关要求的等待时间自动重试；仍然失败时请打开设置，在「NOEXP 账户」中检查 API 密钥。",
+    zhTW: "NOEXP 會按閘道要求的等待時間自動重試；仍然失敗時請打開設定，在「NOEXP 帳戶」中檢查 API 金鑰。",
+  },
   "error.gatewayModel.summary": {
     en: "The gateway does not offer this model to your API key.",
     zhCN: "网关不向你的 API 密钥提供这个模型。",

@@ -158,6 +158,11 @@ test("[GWA-ERR-01] each gateway refusal code shows its own explanation and next 
     ["NET-060", "transient", "Gateway returned HTTP 429 (retry-after: 7s): group RPM limit exceeded", false],
     ["NET-061", "user_fixable", "Gateway returned HTTP 404: Model \"x\" is not supported by any configured account in this group", false],
     ["NET-062", "user_fixable", "Gateway returned HTTP 429: API key 7d rate limit exceeded", true],
+    // GWA-ERR-02
+    ["NET-063", "user_fixable", "Gateway returned HTTP 403: [SUBSCRIPTION_NOT_FOUND] No active subscription found for this group", true],
+    ["NET-064", "user_fixable", "Gateway returned HTTP 403: [GROUP_DISABLED] API Key 所属分组已停用", true],
+    ["NET-065", "user_fixable", "Gateway returned HTTP 401: [USER_NOT_FOUND] User associated with API key not found", true],
+    ["NET-066", "transient", "Gateway returned HTTP 429 (retry-after: 7s): [INVALID_AUTH_RATE_LIMITED] Too many invalid authentication attempts; retry later", true],
   ];
   const seen = new Set();
   for (const dict of locales) {

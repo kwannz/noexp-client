@@ -1,6 +1,6 @@
 //! The refusals the NOEXP gateway (sub2api) sends for `/v1/responses` before it answers, each
-//! under its own noexp error code so the user is told what to do (GWA-ERR-01). Only codes the
-//! gateway source really emits are listed; any other refusal keeps the generic `NET-001`.
+//! under its own noexp error code so the user is told what to do (GWA-ERR-01, GWA-ERR-02). Only
+//! codes the gateway source really emits are listed; any other refusal keeps the generic `NET-001`.
 
 use kernel::{ErrorClass, MAX_HONORED_RETRY_AFTER};
 use serde_json::Value;
@@ -40,6 +40,19 @@ pub(crate) fn recognise(body: &Value, retry_after: Option<Duration>) -> Option<R
             "GROUP_NOT_ALLOWED" => refusal("NET-056", UserFixable),
             // server/middleware/api_key_auth.go:151 (the key's IP allow/deny list)
             "ACCESS_DENIED" => refusal("NET-057", UserFixable),
+            // server/middleware/api_key_auth.go:260-268: the subscription's daily, weekly or
+            // monthly limit, 429 with no Retry-After; used up until the period ends.
+            "USAGE_LIMIT_EXCEEDED" => refusal("NET-062", UserFixable),
+            // server/middleware/api_key_auth.go:215 (none for the key's group) and 260-268
+            // (expired or suspended)
+            "SUBSCRIPTION_NOT_FOUND" | "SUBSCRIPTION_INVALID" => refusal("NET-063", UserFixable),
+            // server/middleware/api_key_auth.go:417-422, 449-456
+            "GROUP_DELETED" | "GROUP_DISABLED" => refusal("NET-064", UserFixable),
+            // server/middleware/api_key_auth.go:158
+            "USER_NOT_FOUND" => refusal("NET-065", UserFixable),
+            // server/middleware/api_key_auth.go:43 and ingress_reject.go:46-62: this network sent
+            // too many invalid keys; blocked for the Retry-After it sends, then let through.
+            "INVALID_AUTH_RATE_LIMITED" => refusal("NET-066", Transient),
             _ => None,
         };
     }

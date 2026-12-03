@@ -93,6 +93,8 @@ test.after(async () => {
 // GWA-ERR-01 added error.gateway{KeyMissing,KeyInvalid,KeyDisabled,KeyExpired,AccountInactive,Balance,
 // Group,IpDenied,Billing,KeyQuota,RateLimit,Model}.* for the gateway refusal codes NET-050 to NET-061.
 // Its review split the gateway's long rate_limit_exceeded windows into NET-062 with error.gatewayUsageWindow.*.
+// GWA-ERR-02 added error.gateway{Subscription,AccountMissing,AuthBlocked}.* and
+// error.gatewayGroupUnavailable.summary for the gateway refusal codes NET-063 to NET-066.
 // CREAO-INT-01 added composer.commandCompact, /compact's entry in the slash menu's command list.
 test("[HOTSPOT-I18N-01] the split catalog keeps every key and every text the translator produced before the split", async () => {
   const snapshot = JSON.parse(

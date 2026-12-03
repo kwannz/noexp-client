@@ -2169,3 +2169,14 @@ EGO-READY-01 渲染闭环补充：交付前沿真实调用路径发现自检条�
 
 先失败：`tests/update-release.test.mjs` 的 `[REL-GH-01]`，导出 `assetUrl` 之前不能运行。
 
+<a id="gwa-err-02"></a>
+### GWA-ERR-02（DBG-06）：订阅用量上限、订阅失效、分组停用、账户不存在、无效 Key 封禁也按各自原因说明，用量用完不再重试
+
+来源：2026-12-03 debug 复核（`usage-limit-retried`、`dbg06-unmapped-flat-refusals`，两条合并）。GWA-ERR-01 只登记了 API Key 中间件的 8 个平铺码，其余平铺码落到 `gateway_refusal::recognise` 的 `_ => None`。
+
+原因：网关 sub2api `server/middleware/api_key_auth.go` 还会发出：订阅的日/周/月用量上限用完时 429 `{"code":"USAGE_LIMIT_EXCEEDED"}`，不带 `Retry-After`（260-268）；订阅不存在 403 `SUBSCRIPTION_NOT_FOUND`（215），订阅过期或暂停 403 `SUBSCRIPTION_INVALID`（260-268）；分组已删除或停用 403 `GROUP_DELETED`/`GROUP_DISABLED`（417-422、449-456）；Key 所属用户不存在 401 `USER_NOT_FOUND`（158）；本网络无效 Key 过多被封 429 `INVALID_AUTH_RATE_LIMITED`，带 `Retry-After`（43，`ingress_reject.go:46-62`）。这些在 `sse::unsuccessful_reply_error` 里都成了通用 `NET-001`；其中 429 按状态码可重试、分类为暂时性，运行引擎对一个要几小时后才恢复的用量上限按退避重试到上限，还因为文字里的 "429 " 降低工具并发，最后仍以通用信息失败。
+
+修复：在同一张拒绝表 `gateway_refusal::recognise` 里补上：`USAGE_LIMIT_EXCEEDED` 与 Key 时间窗同义，归入 `NET-062`（用户可修复，不重试）；`SUBSCRIPTION_NOT_FOUND`/`SUBSCRIPTION_INVALID` 为新码 `NET-063`，`GROUP_DELETED`/`GROUP_DISABLED` 为新码 `NET-064`，`USER_NOT_FOUND` 为新码 `NET-065`，均为用户可修复；`INVALID_AUTH_RATE_LIMITED` 为新码 `NET-066`，暂时性，仍按网关的 `Retry-After` 重试（封禁到期后有效 Key 即可通过，无效 Key 会得到 `NET-051`）。前端 `src/core/errors/gateway.ts` 给四个新码各自的说明与下一步（三语 `error.gatewaySubscription.*`、`error.gatewayGroupUnavailable.summary`（下一步复用 `error.gatewayGroup.next`）、`error.gatewayAccountMissing.*`、`error.gatewayAuthBlocked.*`），都带"打开设置"。HTTP 与 WebSocket 升级两条路径都经过这张表。
+
+先失败：`crates/net/src/responses/tests/refusals.rs::gateway_refusals_reach_the_caller_as_their_own_codes_over_both_transports` 新增 7 例（本机回环对端在真实套接字上按网关原样的状态、回复体回应，两种传输各一遍）。改动前第一例 429 `USAGE_LIMIT_EXCEEDED` 得到 `("NET-001", Transient, Some(Transient), true)`，即通用码且会重试；改动后各为 `NET-062`/`NET-063`/`NET-064`/`NET-065`（用户可修复，不重试）与 `NET-066`（暂时性，保留 `Retry-After: 7`）。`tests/errors.test.mjs` 的 `[GWA-ERR-01]` 用例新增 `NET-063` 至 `NET-066`，改动前 `NET-063` 显示通用"网关拒绝了你的 API 密钥"（失败）。真机验收记为"未测"：需要真实 Key 处于订阅用完、分组停用等状态，自动化修复任务未启动应用、未连真实网关。
+
