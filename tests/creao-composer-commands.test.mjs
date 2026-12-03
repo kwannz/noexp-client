@@ -272,13 +272,45 @@ test("[CREAO-03] in the real composer a line-start slash finds saved skills and 
     assert.deepEqual(await takeEvents(page), []);
     assert.equal(await draftOf(page, "without"), "/slide");
 
-    // The @ menu keeps working with the shared trigger.
+    // The @ menu keeps skills (Plan 01 Phase 9 alignment) and removes the duplicate @ego lite entry (UI-ERG-08).
+    await clear(page, "without");
+    await type(page, "without", "@");
+    await until(() => page.evaluate(`!!document.querySelector('#without [data-testid="mention-item-preset:local-123"]')`), "@ lists skills");
+    assert.equal(
+      await page.evaluate(`!!document.querySelector('#without [data-testid="mention-item-tool:browser"]')`),
+      false,
+      "UI-ERG-08: @ menu must not duplicate the bottom ego lite browser toggle",
+    );
+    assert.equal(
+      await page.evaluate(`!!document.querySelector('#without button[aria-label*="browser"]')`),
+      true,
+      "single bottom ego lite browser toggle stays present",
+    );
     await clear(page, "without");
     await type(page, "without", "Ask @Release");
     await until(() => page.evaluate(`!!document.querySelector('#without [data-testid="mention-item-preset:local-123"]')`), "@ finds the skill");
     await press(page, "Enter");
     await until(async () => (await draftOf(page, "without")) === "Ask @local-123 ", "@ inserts the skill mention");
     assert.deepEqual(await takeEvents(page), [{ composer: "without", event: "skill", detail: "local-123" }]);
+
+    // UI-ERG-08: skill inject notice and command notice share a single ComposerInlineNotice slot.
+    await clear(page, "without");
+    await clickElement(page, '#without [data-testid="composer-skill-trigger"]');
+    await clickButton(page, '#without [data-testid="composer-skill-picker"]', "Apply + Checklist");
+    await until(() => page.evaluate(`document.querySelectorAll('#without .composer-bar [data-testid="composer-inline-notice"]').length === 1`),
+      "injecting a skill renders the single inline notice slot");
+    assert.deepEqual(await takeEvents(page), [{ composer: "without", event: "skill", detail: "local-123" }]);
+    await clear(page, "without");
+    await type(page, "without", "/slide");
+    await press(page, "Escape");
+    await press(page, "Enter");
+    await until(() => page.evaluate(`document.querySelector('#without .composer-bar [data-testid="composer-inline-notice"]')?.textContent.includes('/slide is not available here')`),
+      "command notice replaces the skill notice inside the single inline notice slot");
+    assert.equal(
+      await page.evaluate(`document.querySelectorAll('#without .composer-bar [data-testid="composer-inline-notice"]').length`),
+      1,
+      "never renders two concurrent inline notices",
+    );
 
     // This page has no server, so the @ menu's MCP tool list (CREAO-06) fails; an @ with nothing
     // matching still shows that failure, and Escape closes it inside the composer. With the list
@@ -318,9 +350,25 @@ test("[CREAO-03] in the real composer a line-start slash finds saved skills and 
     await until(() => page.evaluate(`!document.querySelector('#with [data-testid="reasoning-effort-menu"]')`),
       "Clicking outside closes ReasoningEffortPill menu");
 
-    // UI-ERG-04: clicking Enqueue or Inject while streaming must run local commands and route /compact through onSend.
+    // UI-ERG-04 & UI-ERG-08: streaming controls stay compact on one row (joined primary Queue + quick Interrupt + Stop)
+    // and route local commands / /compact through submitDraft.
     await type(page, "streaming", "/slide outline");
     await press(page, "Escape");
+    const streamingLayout = await page.evaluate(`(() => {
+      const group = document.querySelector('#streaming [data-testid="composer-streaming-send-group"]');
+      const queue = document.querySelector('#streaming button[aria-label="Queue message"]');
+      const inject = document.querySelector('#streaming button[aria-label="Interrupt now"]');
+      const stop = document.querySelector('#streaming button[aria-label="Stop response"]');
+      if (!group || !queue || !inject || !stop) return null;
+      const qr = queue.getBoundingClientRect(), ir = inject.getBoundingClientRect(), sr = stop.getBoundingClientRect();
+      return {
+        grouped: group.contains(queue) && group.contains(inject),
+        sameRow: Math.abs(qr.top - ir.top) <= 2 && Math.abs(qr.top - sr.top) <= 2,
+        compactInject: inject.textContent.trim() === "" && ir.width <= 40,
+      };
+    })()`);
+    assert.deepEqual(streamingLayout, { grouped: true, sameRow: true, compactInject: true },
+      `UI-ERG-08: streaming send controls must stay compact in a single joined pill beside Stop, got ${JSON.stringify(streamingLayout)}`);
     await clickElement(page, '#streaming button[aria-label="Queue message"]');
     await until(async () => (await draftOf(page, "streaming")) === "outline", "Enqueue button runs /slide locally instead of queuing");
     assert.deepEqual((await takeEvents(page)).map((e) => e.event), ["slides"]);

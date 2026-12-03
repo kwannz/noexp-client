@@ -176,12 +176,13 @@ test("[CREAO-06] @ in the running app inserts an enabled MCP tool's name, the mo
   await typeText("@");
   await until(async () => (await status()) === "No MCP tools are enabled. Enable them in MCP Plugins.", "The menu says no MCP tool is enabled");
   assert.ok(!(await options()).some((label) => label.startsWith("plugin__")), "no MCP tool is offered");
-  assert.ok((await options()).includes("ego lite"), "the other @ items are still offered");
+  assert.ok(!(await options()).includes("ego lite"), "the duplicate @ego lite item is removed");
+  assert.ok((await options()).includes("Researcher"), "the other @ items are still offered");
   // Leaving the draft closes the menu; it does not stay open over other surfaces.
   await js(`document.querySelector('.workspace-composer textarea').blur()`);
   await until(async () => !(await js(`!!document.querySelector('[data-testid="composer-mention-menu"]')`)), "Leaving the draft closes the menu");
   await js(`(() => { const area = document.querySelector('.workspace-composer textarea'); area.focus(); area.setSelectionRange(1, 1); area.click(); })()`);
-  await until(async () => (await options()).includes("ego lite"), "Coming back to the @ opens the menu again");
+  await until(async () => (await options()).includes("Researcher"), "Coming back to the @ opens the menu again");
   // Once the list has loaded, an @ that matches nothing shows no menu and references no listbox.
   await page.call("Input.insertText", { text: "zzz-nothing" });
   await until(async () => !(await js(`!!document.querySelector('[data-testid="composer-mention-menu"]')`)), "An @ with no match shows no menu");

@@ -8,14 +8,13 @@ import { cn } from "@/ui/utils";
 export interface MentionItem {
   id: string;
   group: "commands" | "members" | "roles" | "skills" | "tools";
-  kind: "command" | "member" | "role" | "preset" | "space" | "tool" | "mcp";
+  kind: "command" | "member" | "role" | "preset" | "space" | "mcp";
   label: string;
   subtitle: string;
   badge: string;
   roleToken?: string;
   preset?: Skill;
   spaceId?: string;
-  tool?: "browser";
   /** CREAO-06: an MCP tool's model-facing name, written into the draft when chosen. */
   insertText?: string;
   /** CREAO-03: a local command opens its surface instead of changing the draft. */
