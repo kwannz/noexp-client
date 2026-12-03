@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { build } from "vite";
+import { ensureTestDistDir } from "./helpers/dist.mjs";
 import { startServer } from "../bench/lib/server.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { chromiumExecutable, startTestChromium, until } from "./helpers/chromium.mjs";
@@ -51,8 +51,7 @@ async function withPicker(t, prefix, body) {
     await mkdir(path.join(target, "only-in-target"), { recursive: true });
     // The picker's first browse lists the server's home folder, so it must exist and answer successfully.
     await mkdir(path.join(dir, "home", "only-in-home"), { recursive: true });
-    const distDir = path.join(dir, "dist");
-    await build({ logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
+    const distDir = await ensureTestDistDir(path.join(dir, "dist"));
     server = await startServer({ binary: serverBinary().path, distDir, dataDir: path.join(dir, "appdata"),
       extraEnv: { HOME: path.join(dir, "home"), NOEXP_WORKSPACE_DOCUMENTS_DIR: path.join(dir, "Documents") } });
     browser = await startTestChromium(executable, path.join(dir, "chromium"));

@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { build } from "vite";
+import { ensureTestDistDir } from "./helpers/dist.mjs";
 import { startServer } from "../bench/lib/server.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { chromiumExecutable, startTestChromium, until } from "./helpers/chromium.mjs";
@@ -37,8 +37,7 @@ test("[INFRA-07b] startup worktree cleanup failures are shown in the app until d
     git(repo, "worktree", "add", "-q", "-b", "noexp/locked-leftover", "--", leftover);
     git(repo, "worktree", "lock", "--", leftover);
 
-    const distDir = path.join(dir, "dist");
-    await build({ logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
+    const distDir = await ensureTestDistDir(path.join(dir, "dist"));
     const binary = serverBinary().path;
     server = await startServer({ binary, distDir, dataDir });
     assert.match(git(repo, "worktree", "list", "--porcelain"), /locked-leftover/, "precondition: the cleanup really left the worktree registered");

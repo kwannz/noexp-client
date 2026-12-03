@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { cleanupResources } from "./helpers/cleanup.mjs";
-import { build } from "vite";
+import { ensureTestDistDir } from "./helpers/dist.mjs";
 import { connect } from "../bench/lib/client.mjs";
 import { BENCH_MODEL, createGateway } from "../bench/lib/gateway.mjs";
 import { startServer } from "../bench/lib/server.mjs";
@@ -29,8 +29,7 @@ test("[CREAO-11] a reload of the same tab restores the chat, its chosen Preview 
     () => gateway.close(),
     () => rm(dir, { recursive: true, force: true }),
   ]));
-  const distDir = path.join(dir, "dist");
-  await build({ logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
+  const distDir = await ensureTestDistDir(path.join(dir, "dist"));
   server = await startServer({ binary: serverBinary().path, distDir, dataDir: path.join(dir, "appdata"), gatewayPort: gateway.port });
   client = await connect(server, gateway.baseUrl);
   await client.command("create_conversation", { title: "Restore target", activeModel: BENCH_MODEL });

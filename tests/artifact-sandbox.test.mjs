@@ -7,28 +7,13 @@ import path from "node:path";
 import { copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { startServer } from "../bench/lib/server.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
-import { build } from "vite";
-import { importBuiltFile } from "../scripts/lib/import-built.mjs";
+import { bundleAndImport } from "./helpers/ssr.mjs";
 
 const rootDir = path.resolve(".");
 const outDir = path.resolve(".test-cache-artifact-sandbox");
 
 async function buildAndImport(relInput, outName) {
-  await build({
-    configFile: false,
-    logLevel: "silent",
-    resolve: { alias: { "@": path.resolve("src") } },
-    build: {
-      outDir,
-      emptyOutDir: false,
-      ssr: true,
-      rollupOptions: {
-        input: path.resolve(relInput),
-        output: { format: "es", entryFileNames: outName },
-      },
-    },
-  });
-  return importBuiltFile(path.join(outDir, outName));
+  return bundleAndImport(outDir, relInput, outName);
 }
 
 test.after(async () => {

@@ -13,8 +13,13 @@ const helper = new URL("../scripts/lib/server-binary.mjs", import.meta.url).href
 /** Runs `serverBinary()` in a separate process, as a parallel test file would. */
 function buildInAnotherProcess() {
   return new Promise((resolve, reject) => {
+    const env = { ...process.env };
+    if (env.NOEXP_SERVER_BIN_AUTO === "1") {
+      delete env.NOEXP_SERVER_BIN;
+      delete env.NOEXP_SERVER_BIN_AUTO;
+    }
     const child = spawn(process.execPath, ["--input-type=module", "-e", `import(${JSON.stringify(helper)}).then((m) => m.serverBinary())`],
-      { stdio: ["ignore", "ignore", "pipe"] });
+      { env, stdio: ["ignore", "ignore", "pipe"] });
     let stderr = "";
     child.stderr.on("data", (chunk) => { stderr += chunk; });
     child.on("error", reject);
@@ -22,8 +27,10 @@ function buildInAnotherProcess() {
   });
 }
 
-test("[FLAKY-LOAD-01] the server file handed out stays in place while other test files build", { timeout: 600_000, skip: process.env.NOEXP_SERVER_BIN ? "NOEXP_SERVER_BIN supplies the binary; nothing is built" : false }, async () => {
-  const { path: binary } = serverBinary();
+const explicitOverride = Boolean(process.env.NOEXP_SERVER_BIN && process.env.NOEXP_SERVER_BIN_AUTO !== "1");
+
+test("[FLAKY-LOAD-01] the server file handed out stays in place while other test files build", { timeout: 600_000, skip: explicitOverride ? "NOEXP_SERVER_BIN supplies the binary; nothing is built" : false }, async () => {
+  const { path: binary } = serverBinary({ ignoreOverride: process.env.NOEXP_SERVER_BIN_AUTO === "1" });
   const before = fs.statSync(binary);
   await buildInAnotherProcess();
   const after = fs.statSync(binary);

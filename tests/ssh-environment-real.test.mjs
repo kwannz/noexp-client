@@ -13,7 +13,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { DatabaseSync } from "node:sqlite";
-import { build } from "vite";
+import { ensureTestDistDir } from "./helpers/dist.mjs";
 import { ShellClient } from "../bench/lib/client.mjs";
 import { startServer } from "../bench/lib/server.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
@@ -367,8 +367,7 @@ test("[SSH-01-UI] at 390px the real app switches a conversation to an SSH host a
     await mkdir(project);
     await writeFile(path.join(project, "remote-only.txt"), "from the server\n");
     const canonical = await realpath(project);
-    const distDir = path.join(dir, "dist");
-    await build({ logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
+    const distDir = await ensureTestDistDir(path.join(dir, "dist"));
     server = await startServer({ binary: serverBinary().path, distDir, dataDir: path.join(dir, "appdata"),
       extraEnv: { HOME: home, USER: `noexp-ssh-env-ui-${process.pid}`, NOEXP_WORKSPACE_DOCUMENTS_DIR: path.join(dir, "Documents") } });
     browser = await startTestChromium(executable, path.join(dir, "chromium"));

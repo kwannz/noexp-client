@@ -9,7 +9,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { build } from "vite";
+import { ensureTestDistDir } from "./helpers/dist.mjs";
 import { connect } from "../bench/lib/client.mjs";
 import { BENCH_MODEL, createGateway } from "../bench/lib/gateway.mjs";
 import { startServer } from "../bench/lib/server.mjs";
@@ -110,8 +110,7 @@ test("[CREAO-09] a reply is narrated in Preview: the script, limits, playback an
   if (!ENGINE) return t.skip("Requires a local speech engine (macOS say, or espeak-ng / espeak on Linux)");
   const dir = await mkdtemp(path.join(tmpdir(), "noexp-narration-ui-"));
   deferCleanup(t, () => rm(dir, { recursive: true, force: true }));
-  const distDir = path.join(dir, "dist");
-  await build({ logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
+  const distDir = await ensureTestDistDir(path.join(dir, "dist"));
   const gateway = await createGateway();
   deferCleanup(t, () => gateway.close());
   const server = await startServer({ binary: serverBinary().path, distDir, dataDir: path.join(dir, "appdata"), gatewayPort: gateway.port });

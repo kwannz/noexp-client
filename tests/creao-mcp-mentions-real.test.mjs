@@ -8,7 +8,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { build } from "vite";
+import { ensureTestDistDir } from "./helpers/dist.mjs";
 import { connect } from "../bench/lib/client.mjs";
 import { BENCH_MODEL, createGateway } from "../bench/lib/gateway.mjs";
 import { startServer } from "../bench/lib/server.mjs";
@@ -82,8 +82,7 @@ test("[CREAO-06] @ in the running app inserts an enabled MCP tool's name, the mo
   if (!executable) return t.skip("Requires a separate test Chromium profile; set NOEXP_TEST_CHROMIUM_BIN");
   const dir = await mkdtemp(path.join(tmpdir(), "noexp-mcp-mentions-ui-"));
   deferCleanup(t, () => rm(dir, { recursive: true, force: true }));
-  const distDir = path.join(dir, "dist");
-  await build({ logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
+  const distDir = await ensureTestDistDir(path.join(dir, "dist"));
   const { gateway, server, client } = await startStack(t, dir, distDir);
   await enableDemoPlugin(client);
   await client.command("create_conversation", { title: "MCP chat", activeModel: BENCH_MODEL });

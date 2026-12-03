@@ -10,7 +10,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { build } from "vite";
+import { ensureTestDistDir } from "./helpers/dist.mjs";
 import { connect } from "../bench/lib/client.mjs";
 import { startServer } from "../bench/lib/server.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
@@ -128,8 +128,7 @@ test("[CREAO-15] /transcribe in the running app opens the tool, decodes real aud
   if (!executable) return t.skip("Requires a separate test Chromium profile; set NOEXP_TEST_CHROMIUM_BIN");
   const dir = await mkdtemp(path.join(tmpdir(), "noexp-transcription-ui-"));
   deferCleanup(t, () => rm(dir, { recursive: true, force: true }));
-  const distDir = path.join(dir, "dist");
-  await build({ logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
+  const distDir = await ensureTestDistDir(path.join(dir, "dist"));
   const model = path.join(dir, "ggml-test.bin");
   await writeFile(model, "model bytes");
   const tone = path.join(dir, "memo.wav");

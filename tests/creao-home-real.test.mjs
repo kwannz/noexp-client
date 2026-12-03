@@ -6,7 +6,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { build } from "vite";
+import { ensureTestDistDir } from "./helpers/dist.mjs";
 import { connect } from "../bench/lib/client.mjs";
 import { startServer } from "../bench/lib/server.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
@@ -19,8 +19,7 @@ test("[CREAO-17] the empty-chat home offers the video studio and its card opens 
   // One cleanup, newest first: the browser and the server let go of the directory before it is removed.
   const cleanup = [() => rm(dir, { recursive: true, force: true })];
   t.after(async () => { for (const step of cleanup.reverse()) await step(); });
-  const distDir = path.join(dir, "dist");
-  await build({ logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
+  const distDir = await ensureTestDistDir(path.join(dir, "dist"));
   const server = await startServer({ binary: serverBinary().path, distDir, dataDir: path.join(dir, "appdata") });
   cleanup.push(() => server.stop());
   const client = await connect(server, null);

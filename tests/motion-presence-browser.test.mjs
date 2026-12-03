@@ -8,9 +8,7 @@ import path from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
-import postcss from "postcss";
-import tailwindcss from "tailwindcss";
-import { build } from "vite";
+import { bundleBrowserIife, loadTestTailwindCss } from "./helpers/ssr.mjs";
 import { chromiumExecutable, startTestChromium } from "./helpers/chromium.mjs";
 import { cleanupResources } from "./helpers/cleanup.mjs";
 
@@ -69,23 +67,8 @@ async function buildPage(dir) {
   await mkdir(OUT_DIR, { recursive: true });
   const entry = path.join(OUT_DIR, "presence-entry.tsx");
   await writeFile(entry, HARNESS);
-  await build({
-    configFile: false,
-    logLevel: "silent",
-    resolve: { alias: { "@": path.resolve("src") } },
-    define: { "process.env.NODE_ENV": JSON.stringify("production") },
-    build: {
-      outDir: dir,
-      emptyOutDir: false,
-      minify: false,
-      lib: { entry, formats: ["iife"], name: "PresenceHarness", fileName: () => "presence.js" },
-    },
-  });
-  const source = await readFile(path.resolve("src/index.css"), "utf8");
-  const css = await postcss([tailwindcss(path.resolve("tailwind.config.ts"))]).process(source, {
-    from: path.resolve("src/index.css"),
-  });
-  await writeFile(path.join(dir, "presence.css"), css.css);
+  await bundleBrowserIife(entry, { outFile: path.join(dir, "presence.js"), globalName: "PresenceHarness" });
+  await writeFile(path.join(dir, "presence.css"), await loadTestTailwindCss());
   const html = path.join(dir, "presence.html");
   await writeFile(
     html,
@@ -103,7 +86,8 @@ async function withPage(t, run) {
   let bodyError;
   try {
     const url = await buildPage(dir);
-    browser = await startTestChromium(chromium, path.join(dir, "chromium"));
+    // Sub-200ms CSS exit-transition timing assertions need an uncontended browser main thread.
+    browser = await startTestChromium(chromium, path.join(dir, "chromium"), [], { isolated: true });
     const page = await browser.open(url);
     const errors = [];
     page.on("Runtime.exceptionThrown", ({ exceptionDetails }) => {

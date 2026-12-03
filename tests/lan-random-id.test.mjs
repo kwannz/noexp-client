@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { networkInterfaces, tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { build } from "vite";
+import { bundleBrowserIife } from "./helpers/ssr.mjs";
 import { chromiumExecutable, startTestChromium, until } from "./helpers/chromium.mjs";
 import { cleanupResources } from "./helpers/cleanup.mjs";
 
@@ -27,8 +27,7 @@ test("[NC-CL-09-LAN-01] group controls mount and generate real random IDs on ord
     'window.makeIds = () => Array.from({ length: 128 }, () => ({ terminal: generateTerminalExecId(), step: createWorkflowStep("LAN workflow step").id }));',
     'createRoot(document.getElementById("root")).render(<I18nProvider initialLocale="en"><GroupMembersBar conversationId={null} models={[]} /><p data-testid="mounted">Mounted</p></I18nProvider>);',
   ].join("\n"));
-  const bundle = await build({ configFile: false, logLevel: "silent", resolve: { alias: { "@": path.resolve("src") } }, define: { "process.env.NODE_ENV": JSON.stringify("production") }, build: { write: false, lib: { entry, formats: ["iife"], name: "LanIds", fileName: () => "app.js" } } });
-  const script = (Array.isArray(bundle) ? bundle : [bundle]).flatMap(result => result.output).find(output => output.type === "chunk")?.code;
+  const script = await bundleBrowserIife(entry, { globalName: "LanIds" });
   assert.ok(script, "Vite must build the actual UI and stores before starting the browser");
   const server = http.createServer((req, res) => {
     if (req.url === "/app.js") { res.writeHead(200, { "content-type": "text/javascript" }); res.end(script); }

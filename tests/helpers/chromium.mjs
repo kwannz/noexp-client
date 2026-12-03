@@ -1,3 +1,8 @@
+/**
+ * 职责：为浏览器端到端测试提供隔离 CDP 页面连接、单实例池化 BrowserContext 租约与独立 Chromium 启停工具。
+ * 边界与依赖：位于 tests/helpers 夹具层，池化模式下对接 scripts/lib/chromium-pool.mjs 本地代理，直跑或特殊参数下回退独立 Chromium 进程。
+ * 核心不变量：每个测试独占隔离 BrowserContext 或独立 user-data-dir；stop() 幂等并释放全部页面 WebSocket 与上下文/子进程树。
+ */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -21,7 +26,147 @@ export function chromiumExecutable() {
   ].find(existsSync);
 }
 
-export async function startTestChromium(binary, profile, extraArgs = []) {
+async function connectCdpSocket(endpoint, sockets) {
+  const socket = new WebSocket(endpoint);
+  sockets.push(socket);
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => finish(new Error("Chromium connection timed out")), 10_000);
+    const opened = () => finish();
+    const failed = () => finish(new Error("Chromium connection did not open"));
+    function finish(error) {
+      clearTimeout(timer);
+      socket.removeEventListener("open", opened);
+      socket.removeEventListener("error", failed);
+      socket.removeEventListener("close", failed);
+      if (error) reject(error); else resolve();
+    }
+    socket.addEventListener("open", opened);
+    socket.addEventListener("error", failed);
+    socket.addEventListener("close", failed);
+  });
+  let next = 0;
+  let closed = false;
+  const pending = new Map();
+  const listeners = new Map();
+
+  function failAllPending(makeError) {
+    const inflight = [...pending.values()];
+    pending.clear();
+    for (const entry of inflight) {
+      clearTimeout(entry.timer);
+      entry.reject(makeError(entry.method));
+    }
+  }
+
+  function handleDisconnect() {
+    if (closed) return;
+    closed = true;
+    failAllPending((method) => Object.assign(new Error(`Chromium ${method} connection closed`), { code: "CDP_CONNECTION_CLOSED" }));
+  }
+
+  socket.addEventListener("message", ({ data }) => {
+    const message = JSON.parse(data);
+    if (message.method === "Inspector.targetCrashed") {
+      failAllPending((method) => Object.assign(new Error(`Chromium target crashed during ${method}`), { code: "CDP_TARGET_CRASHED" }));
+    }
+    if (message.method) {
+      const handlers = listeners.get(message.method);
+      if (handlers) {
+        for (const handler of [...handlers]) handler(message.params);
+      }
+    }
+    if (message.id !== undefined) {
+      const entry = pending.get(message.id);
+      if (!entry) return;
+      pending.delete(message.id);
+      clearTimeout(entry.timer);
+      if (message.error) entry.reject(new Error(message.error.message));
+      else entry.resolve(message.result);
+    }
+  });
+  socket.addEventListener("close", handleDisconnect, { once: true });
+  socket.addEventListener("error", handleDisconnect, { once: true });
+
+  function call(method, params = {}) {
+    if (closed || socket.readyState !== WebSocket.OPEN) {
+      return Promise.reject(Object.assign(new Error(`Chromium ${method} connection closed`), { code: "CDP_CONNECTION_CLOSED" }));
+    }
+    const id = ++next;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        if (!pending.delete(id)) return;
+        reject(new Error(`Chromium ${method} timed out`));
+      }, 10_000);
+      pending.set(id, { method, timer, resolve, reject });
+      try { socket.send(JSON.stringify({ id, method, params })); }
+      catch (error) {
+        if (pending.delete(id)) {
+          clearTimeout(timer);
+          reject(error);
+        }
+      }
+    });
+  }
+  async function evaluate(expression) {
+    const result = await call("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+    if (result.exceptionDetails) throw new Error(result.result.description ?? result.exceptionDetails.text);
+    return result.result.value;
+  }
+  function on(method, handler) {
+    let handlers = listeners.get(method);
+    if (!handlers) {
+      handlers = new Set();
+      listeners.set(method, handlers);
+    }
+    handlers.add(handler);
+    return () => {
+      handlers.delete(handler);
+      if (handlers.size === 0) listeners.delete(method);
+    };
+  }
+  return { evaluate, call, on };
+}
+
+async function poolRequest(brokerUrl, token, route, body) {
+  const res = await fetch(`${brokerUrl}${route}`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-pool-token": token },
+    body: JSON.stringify(body ?? {}),
+  });
+  const payload = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(payload.error ?? `Chromium pool ${route} failed with HTTP ${res.status}`);
+    if (payload.code) err.code = payload.code;
+    throw err;
+  }
+  return payload;
+}
+
+async function startPooledTestChromium(brokerUrl, token) {
+  const lease = await poolRequest(brokerUrl, token, "/acquire");
+  const sockets = [];
+  let stopping;
+  function stop() {
+    if (stopping) return stopping;
+    stopping = (async () => {
+      for (const socket of sockets) {
+        try { socket.close(); } catch { /* closing */ }
+      }
+      await poolRequest(brokerUrl, token, "/release", { leaseId: lease.leaseId });
+      return { code: 0, signal: null };
+    })();
+    return stopping;
+  }
+  async function open(url) {
+    const target = await poolRequest(brokerUrl, token, "/open", { leaseId: lease.leaseId, url });
+    const page = await connectCdpSocket(target.webSocketDebuggerUrl, sockets);
+    await page.call("Emulation.setFocusEmulationEnabled", { enabled: true });
+    return page;
+  }
+  return { open, stop, browserContextId: lease.browserContextId, leaseId: lease.leaseId };
+}
+
+export async function startIsolatedTestChromium(binary, profile, extraArgs = []) {
   const child = spawn(binary, [
     "--headless=new", "--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1", "--window-size=1440,940",
     `--user-data-dir=${profile}`, "--disable-background-networking", "--disable-component-update", "--disable-updater-scheduler",
@@ -150,75 +295,25 @@ export async function startTestChromium(binary, profile, extraArgs = []) {
     assert.ok(child.exitCode === null && child.signalCode === null,
       `The isolated Chromium exited before its debugging endpoint was ready: ${JSON.stringify({ code: child.exitCode, signal: child.signalCode })}`);
     assert.ok(port && browserPath, "The isolated Chromium must publish a valid debugging port and browser path within 10 seconds");
-    async function connect(endpoint) {
-      const socket = new WebSocket(endpoint);
-      sockets.push(socket);
-      await new Promise((resolve, reject) => {
-        const timer = setTimeout(() => finish(new Error("Chromium connection timed out")), 10_000);
-        const opened = () => finish();
-        const failed = () => finish(new Error("Chromium connection did not open"));
-        function finish(error) {
-          clearTimeout(timer);
-          socket.removeEventListener("open", opened);
-          socket.removeEventListener("error", failed);
-          socket.removeEventListener("close", failed);
-          if (error) reject(error); else resolve();
-        }
-        socket.addEventListener("open", opened);
-        socket.addEventListener("error", failed);
-        socket.addEventListener("close", failed);
-      });
-      let next = 0;
-      function call(method, params = {}) {
-        const id = ++next;
-        return new Promise((resolve, reject) => {
-          const timer = setTimeout(() => finish(new Error(`Chromium ${method} timed out`)), 10_000);
-          const disconnected = () => finish(Object.assign(new Error(`Chromium ${method} connection closed`), { code: "CDP_CONNECTION_CLOSED" }));
-          function finish(error, result) {
-            clearTimeout(timer);
-            socket.removeEventListener("message", receive);
-            socket.removeEventListener("close", disconnected);
-            socket.removeEventListener("error", disconnected);
-            if (error) reject(error); else resolve(result);
-          }
-          function receive({ data }) {
-            const message = JSON.parse(data);
-            if (message.id !== id) return;
-            if (message.error) finish(new Error(message.error.message));
-            else finish(null, message.result);
-          }
-          socket.addEventListener("message", receive);
-          socket.addEventListener("close", disconnected);
-          socket.addEventListener("error", disconnected);
-          if (socket.readyState !== WebSocket.OPEN) { disconnected(); return; }
-          try { socket.send(JSON.stringify({ id, method, params })); }
-          catch (error) { finish(error); }
-        });
-      }
-      async function evaluate(expression) {
-        const result = await call("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
-        if (result.exceptionDetails) throw new Error(result.result.description ?? result.exceptionDetails.text);
-        return result.result.value;
-      }
-      function on(method, handler) {
-        const receive = ({ data }) => {
-          const message = JSON.parse(data);
-          if (message.method === method) handler(message.params);
-        };
-        socket.addEventListener("message", receive);
-        return () => socket.removeEventListener("message", receive);
-      }
-      return { evaluate, call, on };
-    }
-    control = await connect(`ws://127.0.0.1:${port}${browserPath}`);
+    control = await connectCdpSocket(`ws://127.0.0.1:${port}${browserPath}`, sockets);
     async function open(url) {
       const target = await (await fetch(`http://127.0.0.1:${port}/json/new?${encodeURIComponent(url)}`, { method: "PUT" })).json();
-      return connect(target.webSocketDebuggerUrl);
+      return connectCdpSocket(target.webSocketDebuggerUrl, sockets);
     }
     return { open, stop };
   } catch (err) {
     await cleanupResources([stop], err);
   }
+}
+
+export async function startTestChromium(binary, profile, extraArgs = [], options = {}) {
+  const brokerUrl = process.env.NOEXP_TEST_CHROMIUM_BROKER?.trim();
+  const token = process.env.NOEXP_TEST_CHROMIUM_TOKEN?.trim();
+  const poolBinary = process.env.NOEXP_TEST_CHROMIUM_POOL_BIN?.trim();
+  if (!options.isolated && extraArgs.length === 0 && brokerUrl && token && poolBinary === binary) {
+    return startPooledTestChromium(brokerUrl, token);
+  }
+  return startIsolatedTestChromium(binary, profile, extraArgs);
 }
 
 /** Waits for the browser to finish writing download `name` into `dir` and returns its bytes. */

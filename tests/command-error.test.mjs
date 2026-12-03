@@ -5,8 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { build } from "vite";
-import { importBuiltFile } from "../scripts/lib/import-built.mjs";
+import { bundleAndImport } from "./helpers/ssr.mjs";
 import { checkErrorSwallowingAndPlaceholders } from "../scripts/check.mjs";
 
 const execFileAsync = promisify(execFile);
@@ -14,21 +13,7 @@ const scriptPath = path.resolve("scripts/check.mjs");
 const outDir = path.resolve(".test-cache-command-error");
 
 async function loadTsModule(entryRelPath, outFileName) {
-  await build({
-    configFile: false,
-    logLevel: "silent",
-    resolve: { alias: { "@": path.resolve("src") } },
-    build: {
-      outDir,
-      emptyOutDir: false,
-      ssr: true,
-      rollupOptions: {
-        input: path.resolve(entryRelPath),
-        output: { format: "es", entryFileNames: outFileName },
-      },
-    },
-  });
-  return importBuiltFile(path.join(outDir, outFileName));
+  return bundleAndImport(outDir, entryRelPath, outFileName);
 }
 
 test.after(async () => {

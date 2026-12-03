@@ -9,11 +9,8 @@ import path from "node:path";
 import test from "node:test";
 import { cleanupResources } from "./helpers/cleanup.mjs";
 import { pathToFileURL } from "node:url";
-import postcss from "postcss";
-import tailwindcss from "tailwindcss";
-import { build } from "vite";
 import { chromiumExecutable, clickButton, downloadedFile, startTestChromium, until } from "./helpers/chromium.mjs";
-import { bundleAndImport } from "./helpers/ssr.mjs";
+import { bundleAndImport, bundleBrowserIife, loadTestTailwindCss } from "./helpers/ssr.mjs";
 
 const OUT_DIR = path.resolve(".test-cache/creao-svg-png");
 
@@ -69,24 +66,8 @@ async function buildPage(dir) {
   await mkdir(OUT_DIR, { recursive: true });
   const entry = path.join(OUT_DIR, "png-entry.tsx");
   await writeFile(entry, HARNESS);
-  await build({
-    configFile: false,
-    logLevel: "silent",
-    resolve: { alias: { "@": path.resolve("src") } },
-    define: { "process.env.NODE_ENV": JSON.stringify("production") },
-    build: {
-      outDir: dir,
-      emptyOutDir: false,
-      minify: false,
-      lib: { entry, formats: ["iife"], name: "PngHarness", fileName: () => "png.js" },
-      rollupOptions: { output: { inlineDynamicImports: true } },
-    },
-  });
-  const source = await readFile(path.resolve("src/index.css"), "utf8");
-  const css = await postcss([tailwindcss(path.resolve("tailwind.config.ts"))]).process(source, {
-    from: path.resolve("src/index.css"),
-  });
-  await writeFile(path.join(dir, "png.css"), css.css);
+  await bundleBrowserIife(entry, { outFile: path.join(dir, "png.js"), globalName: "PngHarness" });
+  await writeFile(path.join(dir, "png.css"), await loadTestTailwindCss());
   const html = path.join(dir, "png.html");
   await writeFile(
     html,

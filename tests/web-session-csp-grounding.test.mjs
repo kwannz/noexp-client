@@ -3,28 +3,13 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile, rm } from "node:fs/promises";
 import path from "node:path";
-import { build } from "vite";
+import { bundleAndImport } from "./helpers/ssr.mjs";
 import { runAllChecks } from "../scripts/check.mjs";
-import { importBuiltFile } from "../scripts/lib/import-built.mjs";
 
 const outDir = path.resolve(".test-cache-v041-audit-fixes");
 
 async function loadTsModule(entryRelPath, outFileName) {
-  await build({
-    configFile: false,
-    logLevel: "silent",
-    resolve: { alias: { "@": path.resolve("src") } },
-    build: {
-      outDir,
-      emptyOutDir: false,
-      ssr: true,
-      rollupOptions: {
-        input: path.resolve(entryRelPath),
-        output: { format: "es", entryFileNames: outFileName },
-      },
-    },
-  });
-  return importBuiltFile(path.join(outDir, outFileName));
+  return bundleAndImport(outDir, entryRelPath, outFileName);
 }
 
 test.after(async () => {
