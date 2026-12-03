@@ -2180,3 +2180,14 @@ EGO-READY-01 渲染闭环补充：交付前沿真实调用路径发现自检条�
 修复：手动压缩原有的 pi `abort()`（停止并等待进行中的压缩，占住槽位，停止每个根回复并等到运行终结处理结束，最多 30 秒）提为 `RunEngine::stop_conversation`，手动压缩与删除对话共用这一份；返回的 `StoppedConversation` 在持有期间不让这段对话开始新的回复或压缩。`GroupChat::cancel_conversation` 按 `cancel` 停止这段对话的所有群聊轮次。`delete_conversation` 先停群聊轮次，再 `stop_conversation` 并在整个清理与删除期间持有它；30 秒内停不下来时不删除，以新码 `APP-016`（用户可处理）说明，并记 warn 日志。前端 `describeAppError` 为 `APP-016` 给出说明与下一步（三语 `error.deleteNotStopped.*`），i18n 快照与出处注释同步。
 
 先失败：`crates/app/tests/delete_active_conversation.rs::deleting_a_conversation_stops_its_running_reply`，本机回环 Responses 对端在真实套接字上要求一次 `workspace_write_file`，运行在 Collaborate 模式下停在审批上，然后删除对话。改动前删除返回后 `is_conversation_active` 仍为真（失败）；改动后回复在删除返回前已结束，工作区没有被写入，网关只收到删除前的那一个请求。`tests/compact-command.test.mjs` 的 `[LIFE-01]` 用真实目录跑 `describeAppError("APP-016")`。真机验收记为"未测"：自动化修复任务未启动应用、未连真实网关。
+
+<a id="life-02"></a>
+### LIFE-02：关闭服务器时停止正在运行的定时任务，不再等它超时
+
+来源：2026-12-03 调试排查（server-shutdown-blocks-on-scheduled-run，medium）。
+
+原因：后台定时循环只在两次轮询之间看关闭信号；`tick_due_jobs` 在轮询分支里直接等任务跑完，任务内部等待运行结束时只看运行完成、用户停止和超时三路，没有关闭这一路。`StartedServer::shutdown` 先等定时循环结束再停 HTTP，所以在 `server` 里按 Ctrl-C 时，进程要等任务完成或超时（默认 300 秒，可重试一次，最长约两倍）；Ctrl-C 处理器已经接管 SIGINT，再按一次也没用。
+
+修复：`spawn_scheduler_loop` 把关闭信号传给 `tick_due_jobs`：关闭后不再开始下一个到期任务，正在运行的任务在等待处多一路关闭信号，走与用户停止相同的分支（`cancel_run`、最多等 2 秒让运行收尾、记为 `cancelled` 与 `RUN-499`），摘要写明是因为 noexp 正在关闭而停止。关闭信号经 `execute_schedule_job_with_timeout` 新增的 `shutdown` 参数传入；手动"立即运行"不带它，行为不变。
+
+先失败：`crates/app/tests/scheduler_shutdown.rs::stopping_the_scheduler_stops_the_job_it_is_running`，本机回环 Responses 对端在真实套接字上收下定时任务的请求后不作答，随后在 5 秒时限内调用 `SchedulerHandle::shutdown`。改动前 5 秒超时（失败）；改动后关闭立即完成，任务留下一条 `cancelled`、`RUN-499` 的记录，它的运行已不在运行表里。真机验收记为"未测"：自动化修复任务未启动 `server` 进程按 Ctrl-C。

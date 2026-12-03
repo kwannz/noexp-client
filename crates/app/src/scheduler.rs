@@ -154,6 +154,18 @@ pub async fn execute_schedule_job(
     trigger_source: &str,
     input: Option<&str>,
 ) -> AppResult<ScheduleRunRecord> {
+    run_schedule_job(ctx, job_id, trigger_source, input, None).await
+}
+
+/// [`execute_schedule_job`] that also stops the job, as a user stop would, once `shutdown`
+/// turns true (LIFE-02: the scheduler loop is being shut down).
+async fn run_schedule_job(
+    ctx: &AppContext,
+    job_id: &str,
+    trigger_source: &str,
+    input: Option<&str>,
+    shutdown: Option<watch::Receiver<bool>>,
+) -> AppResult<ScheduleRunRecord> {
     let job = ctx.store.get_schedule_job(job_id)?;
     let timeout = match job.timeout_secs {
         Some(0) => {
@@ -164,17 +176,41 @@ pub async fn execute_schedule_job(
         Some(secs) => Duration::from_secs(u64::from(secs)),
         None => Duration::from_secs(SCHEDULE_RUN_TIMEOUT_SECS),
     };
-    execute_schedule_job_with_timeout(ctx, job_id, trigger_source, input, timeout).await
+    execute_schedule_job_with_timeout(ctx, job_id, trigger_source, input, timeout, shutdown).await
+}
+
+fn cancelled_summary(job_name: &str, shutting_down: bool) -> String {
+    if shutting_down {
+        format!("Scheduled job '{job_name}' was stopped because noexp was shutting down")
+    } else {
+        format!("Scheduled job '{job_name}' was cancelled")
+    }
+}
+
+/// Resolves once `shutdown` turns true or its sender is gone; never without one.
+async fn shutdown_requested(shutdown: &mut Option<watch::Receiver<bool>>) {
+    match shutdown {
+        Some(rx) => {
+            let _stopping = rx.wait_for(|stop| *stop).await;
+        }
+        None => std::future::pending().await,
+    }
+}
+
+fn is_shutting_down(shutdown: &Option<watch::Receiver<bool>>) -> bool {
+    shutdown.as_ref().is_some_and(|rx| *rx.borrow())
 }
 
 /// Executes a persisted `ScheduleJob` with an explicit per-run timeout; on timeout,
-/// immediately cancels the underlying `RunEngine` run to eliminate orphan runs.
+/// immediately cancels the underlying `RunEngine` run to eliminate orphan runs. `shutdown`,
+/// when given, stops the job the way a user stop does once it turns true (LIFE-02).
 pub async fn execute_schedule_job_with_timeout(
     ctx: &AppContext,
     job_id: &str,
     trigger_source: &str,
     input: Option<&str>,
     run_timeout: Duration,
+    mut shutdown: Option<watch::Receiver<bool>>,
 ) -> AppResult<ScheduleRunRecord> {
     let job = ctx.store.get_schedule_job(job_id)?;
     let started_at = Utc::now();
@@ -242,9 +278,9 @@ pub async fn execute_schedule_job_with_timeout(
     );
 
     for attempt in 0..=MAX_TRANSIENT_JOB_RETRIES {
-        if *sched_cancel_rx.borrow() {
+        if *sched_cancel_rx.borrow() || is_shutting_down(&shutdown) {
             final_status = ScheduleFinalStatus::Cancelled;
-            final_summary = format!("Scheduled job '{}' was cancelled", job.name);
+            final_summary = cancelled_summary(&job.name, is_shutting_down(&shutdown));
             final_error_code = Some("RUN-499".to_string());
             break;
         }
@@ -315,6 +351,7 @@ pub async fn execute_schedule_job_with_timeout(
         let wait_outcome = tokio::select! {
             res = &mut rx => WaitOutcome::RunFinished(res),
             _ = sched_cancel_rx.changed() => WaitOutcome::UserCancelled,
+            _ = shutdown_requested(&mut shutdown) => WaitOutcome::UserCancelled,
             _ = &mut timeout_sleep => WaitOutcome::TimedOut,
         };
 
@@ -341,7 +378,7 @@ pub async fn execute_schedule_job_with_timeout(
                 let _cancelled = ctx.runner.cancel_run(&started_run.run_id);
                 let _settled = tokio::time::timeout(settle_timeout, &mut rx).await;
                 final_status = ScheduleFinalStatus::Cancelled;
-                final_summary = format!("Scheduled job '{}' was cancelled", job.name);
+                final_summary = cancelled_summary(&job.name, is_shutting_down(&shutdown));
                 final_error_code = Some("RUN-499".to_string());
                 break;
             }
@@ -592,14 +629,19 @@ fn create_scheduled_conversation(ctx: &AppContext, job: &ScheduleJob) -> AppResu
 }
 
 /// Scans SQLite for enabled jobs whose `next_run_at <= now` and executes each once.
-pub async fn tick_due_jobs(
+/// Once `shutdown` turns true no further job starts and the running one is stopped (LIFE-02).
+async fn tick_due_jobs(
     ctx: &AppContext,
     now: DateTime<Utc>,
     in_flight: &Arc<Mutex<HashSet<String>>>,
+    shutdown: &watch::Receiver<bool>,
 ) -> AppResult<Vec<ScheduleRunRecord>> {
     let jobs = ctx.store.list_schedule_jobs()?;
     let mut records = Vec::new();
     for job in jobs {
+        if *shutdown.borrow() {
+            break;
+        }
         if !is_job_due(&job, now) {
             continue;
         }
@@ -610,7 +652,8 @@ pub async fn tick_due_jobs(
         if !acquired {
             continue;
         }
-        let result = execute_schedule_job(ctx, &job.id, "scheduled", None).await;
+        let result =
+            run_schedule_job(ctx, &job.id, "scheduled", None, Some(shutdown.clone())).await;
         if let Ok(mut set) = in_flight.lock() {
             set.remove(&job.id);
         }
@@ -674,7 +717,7 @@ pub fn spawn_scheduler_loop(ctx: AppContext, poll_interval: Duration) -> Schedul
                     if *shutdown_rx.borrow() {
                         break;
                     }
-                    if let Err(err) = tick_due_jobs(&ctx, Utc::now(), &in_flight).await {
+                    if let Err(err) = tick_due_jobs(&ctx, Utc::now(), &in_flight, &shutdown_rx).await {
                         tracing::error!(
                             module = "SCH",
                             code = %err.code(),

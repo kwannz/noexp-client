@@ -459,6 +459,7 @@ fn scheduler_timeout_cancels_orphan_run_and_desktop_forwarder_delivers_scheduler
             "manual",
             None,
             Duration::from_millis(250),
+            None,
         )
         .await
         .expect("schedule timeout returns record");
