@@ -246,6 +246,116 @@ while True:
     rss_pool.shutdown().await;
 }
 
+#[tokio::test]
+async fn cancelled_inflight_acquire_never_leaks_reserved_active_or_orphan_processes() {
+    let dir = tempdir().expect("tempdir");
+    let ws = dir.path().join("ws");
+    fs::create_dir_all(&ws).expect("ws");
+    let ext = dir.path().join("noexp-ext");
+    fs::write(&ext, "// ext\n").unwrap();
+
+    // Slow-exiting peer ignores stdin EOF for 300ms so `shutdown_gracefully` inside LRU eviction
+    // and `read_rss_bytes` inside cold spawn create real multi-millisecond `.await` windows.
+    let slow_peer = dir.path().join("pi-cancel-race-peer");
+    make_executable(
+        &slow_peer,
+        r#"#!/usr/bin/env python3
+import json, os, sys, time
+while True:
+    raw = sys.stdin.buffer.readline()
+    if not raw:
+        time.sleep(0.25)
+        break
+    req = json.loads(raw.decode("utf-8"))
+    out = {"id": req.get("id"), "type": "response", "command": req.get("type"), "success": True, "data": {"pid": os.getpid()}}
+    sys.stdout.buffer.write(json.dumps(out).encode("utf-8") + b"\n")
+    sys.stdout.buffer.flush()
+"#,
+    );
+    let sha = sha256_file(&slow_peer).unwrap();
+
+    let make_spec = |conv: &str| {
+        let mut s = PiLaunchSpec::new(ext.clone(), ws.clone());
+        s.explicit_binary = Some(slow_peer.clone());
+        s.verification = PiBinaryVerification::PinnedSha256(sha.clone());
+        s.session = PiSessionTarget::Persistent {
+            session_file: dir.path().join("sessions").join(format!("{conv}.jsonl")),
+            session_dir: Some(dir.path().join("sessions")),
+        };
+        if !matches!(
+            probe_pi_sandbox_availability(),
+            SandboxAvailability::Available
+        ) {
+            s.sandbox.allow_unsandboxed = true;
+        }
+        s
+    };
+
+    let pool = PiProcessPool::new(PiPoolConfig {
+        max_processes: 1,
+        max_waiters: 8,
+        acquire_timeout: Duration::from_secs(5),
+        session_lock_timeout: Duration::from_secs(5),
+        idle_rss_soft_cap_bytes: 512 * 1024 * 1024,
+        shutdown_grace: Duration::from_millis(200),
+    });
+
+    // Seed 1 warm idle entry so the next cold `acquire` enters `shutdown_gracefully().await` while `reserved_active == 1`.
+    let warm_seed = pool.acquire("seed", make_spec("seed"), None).await.unwrap();
+    let seed_pid = warm_seed.process().pid().expect("seed pid");
+    warm_seed.release().await;
+    assert_eq!(pool.telemetry().idle_processes, 1);
+    assert_eq!(pool.telemetry().active_leases, 0);
+
+    // Deterministically cancel an in-flight `acquire` across varying sub-windows (eviction `.await` and RSS `.await`).
+    for delay_ms in [1_u64, 5, 15, 30] {
+        let key = format!("cancel-{delay_ms}");
+        let fut = pool.acquire(&key, make_spec(&key), None);
+        if let Ok(Ok(unexpected_lease)) =
+            tokio::time::timeout(Duration::from_millis(delay_ms), fut).await
+        {
+            unexpected_lease.release().await;
+        }
+        assert_eq!(
+            pool.telemetry().active_leases,
+            0,
+            "cancelling acquire at {delay_ms}ms leaked reserved_active: {:?}",
+            pool.telemetry()
+        );
+    }
+
+    // Evicted seed process must have exited despite mid-eviction cancellation!
+    let wait_until = tokio::time::Instant::now() + Duration::from_secs(2);
+    while pid_alive(seed_pid) && tokio::time::Instant::now() < wait_until {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(
+        !pid_alive(seed_pid),
+        "evicted seed pid {seed_pid} must not survive cancelled acquire"
+    );
+
+    // Pool must remain 100% healthy and able to park + warm-reuse after cancellations!
+    let fresh = pool
+        .acquire("healthy", make_spec("healthy"), None)
+        .await
+        .unwrap();
+    fresh.release().await;
+    assert_eq!(pool.telemetry().idle_processes, 1);
+    let reused = pool
+        .acquire("healthy", make_spec("healthy"), None)
+        .await
+        .unwrap();
+    assert!(
+        reused.reused_warm(),
+        "warm hit must still work after cancelled acquires"
+    );
+    reused.release().await;
+
+    pool.shutdown().await;
+    assert_eq!(pool.telemetry().active_leases, 0);
+    assert_eq!(pool.telemetry().live_processes, 0);
+}
+
 fn locate_local_real_pi_binary() -> Option<PathBuf> {
     let candidates = [
         PathBuf::from(

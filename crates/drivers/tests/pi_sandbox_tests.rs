@@ -384,6 +384,73 @@ while True:
         "Even writable workspace must block writing .noexp_secret: {blocked_secret_write}"
     );
     yolo_proc.shutdown_gracefully(Duration::from_secs(2)).await;
+
+    // 3. Nested sensitive directories strictly inside `workspace_root`:
+    //    `<ws>/.worktrees/sibling/secret.txt` AND `<ws>/nested_data` (with `agent_dir` + `session_file` inside `nested_data`!).
+    let nested_wt_dir = ws.join(".worktrees").join("sibling");
+    let nested_data = ws.join("nested_data");
+    let nested_agent = nested_data.join("pi").join("agent");
+    let nested_sessions = nested_data.join("pi").join("sessions");
+    fs::create_dir_all(&nested_wt_dir).unwrap();
+    fs::create_dir_all(&nested_agent).unwrap();
+    fs::create_dir_all(&nested_sessions).unwrap();
+
+    let nested_wt_secret = nested_wt_dir.join("secret.txt");
+    let nested_other_sess = nested_sessions.join("other.jsonl");
+    let nested_own_sess = nested_sessions.join("own.jsonl");
+    let nested_agent_models = nested_agent.join("models.json");
+    fs::write(&nested_wt_secret, "NESTED_WORKTREE_SECRET").unwrap();
+    fs::write(&nested_other_sess, "NESTED_OTHER_SESSION_SECRET").unwrap();
+    fs::write(&nested_own_sess, "{\"type\":\"session\",\"version\":3}\n").unwrap();
+    fs::write(&nested_agent_models, "{\"providers\":{}}\n").unwrap();
+
+    let mut nested_spec = PiLaunchSpec::new(ext.clone(), ws.clone());
+    nested_spec.explicit_binary = Some(prober);
+    nested_spec.verification = PiBinaryVerification::PinnedSha256(sha);
+    nested_spec.agent_dir = Some(nested_agent.clone());
+    nested_spec.session = PiSessionTarget::Persistent {
+        session_file: nested_own_sess.clone(),
+        session_dir: Some(nested_sessions),
+    };
+    nested_spec.sandbox = PiSandboxPolicy {
+        workspace_root: Some(ws.clone()),
+        data_dir: Some(nested_data.clone()),
+        default_data_dir: None,
+        agent_dir: Some(nested_agent),
+        session_file: Some(nested_own_sess.clone()),
+        read_only_paths: Vec::new(),
+        read_only_workspace: false,
+        loopback_proxy_port: Some(45123),
+        allow_outbound_network: false,
+        allow_unsandboxed: false,
+        hook_active: false,
+    };
+
+    let nested_proc = PiProcess::spawn(&nested_spec, None).expect("spawn nested-deny prober");
+    let blocked_nested_wt = probe(&nested_proc, "read", nested_wt_secret).await;
+    assert_eq!(
+        blocked_nested_wt["ok"], false,
+        "macOS sandbox MUST block <ws>/.worktrees/sibling/secret.txt: {blocked_nested_wt}"
+    );
+    let blocked_nested_other = probe(&nested_proc, "read", nested_other_sess).await;
+    assert_eq!(
+        blocked_nested_other["ok"], false,
+        "macOS sandbox MUST block sibling session inside <ws>/nested_data: {blocked_nested_other}"
+    );
+    let blocked_models_overwrite = probe(&nested_proc, "write", nested_agent_models.clone()).await;
+    assert_eq!(
+        blocked_models_overwrite["ok"], false,
+        "agent_dir/models.json must remain read-only even inside <ws>: {blocked_models_overwrite}"
+    );
+    let ok_nested_models = probe(&nested_proc, "read", nested_agent_models).await;
+    assert_eq!(ok_nested_models["ok"], true, "{ok_nested_models}");
+    let ok_nested_own_sess = probe(&nested_proc, "write", nested_own_sess).await;
+    assert_eq!(ok_nested_own_sess["ok"], true, "{ok_nested_own_sess}");
+    let ok_nested_ws_file = probe(&nested_proc, "read", ws_ok).await;
+    assert_eq!(ok_nested_ws_file["ok"], true, "{ok_nested_ws_file}");
+    nested_proc
+        .shutdown_gracefully(Duration::from_secs(2))
+        .await;
 }
 
 #[tokio::test]

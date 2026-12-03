@@ -125,6 +125,28 @@ impl Drop for WaiterCounterGuard<'_> {
     }
 }
 
+/// Cancellation-safe RAII guard holding `reserved_active += 1` across `.await` points inside `acquire()`
+/// until ownership transfers to `PiPoolLease`.
+struct ActiveReservationGuard<'a> {
+    shared: &'a PoolShared,
+    armed: bool,
+}
+
+impl<'a> ActiveReservationGuard<'a> {
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for ActiveReservationGuard<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            let mut state = self.shared.lock_state();
+            state.reserved_active = state.reserved_active.saturating_sub(1);
+        }
+    }
+}
+
 /// Bounded warm pool of confined `pi --mode rpc` processes (`<= 4` live processes).
 #[derive(Clone)]
 pub struct PiProcessPool {
@@ -207,10 +229,10 @@ impl PiProcessPool {
             }
         };
 
-        // Lock-order invariant #3: reserve active slot and select warm hit or LRU eviction victims under `state` mutex.
+        // Lock-order invariant #3: reserve active slot under `ActiveReservationGuard` and select warm hit or LRU victims.
         let mut dead_or_evicted: Vec<IdleSlot> = Vec::new();
         let mut warm_hit: Option<PiProcess> = None;
-        {
+        let mut reservation = {
             let mut state = self.shared.lock_state();
             if state.closed {
                 return Err(PiError::PoolExhausted {
@@ -255,7 +277,11 @@ impl PiProcessPool {
                     dead_or_evicted.push(oldest);
                 }
             }
-        }
+            ActiveReservationGuard {
+                shared: &self.shared,
+                armed: true,
+            }
+        };
 
         // Shutdown evicted/stale processes BEFORE spawning so live OS processes never exceed `max_processes`.
         for victim in dead_or_evicted {
@@ -269,6 +295,7 @@ impl PiProcessPool {
             self.shared.warm_hits.fetch_add(1, Ordering::Relaxed);
             proc.set_bridge_handler(bridge_handler);
             proc.clear_buffered_events().await;
+            reservation.disarm();
             return Ok(PiPoolLease {
                 pool: Arc::clone(&self.shared),
                 session_key,
@@ -280,20 +307,14 @@ impl PiProcessPool {
             });
         }
 
-        let spawned = match PiProcess::spawn(&spec, bridge_handler) {
-            Ok(proc) => proc,
-            Err(err) => {
-                let mut state = self.shared.lock_state();
-                state.reserved_active = state.reserved_active.saturating_sub(1);
-                return Err(err);
-            }
-        };
+        let spawned = PiProcess::spawn(&spec, bridge_handler)?;
         self.shared.total_spawns.fetch_add(1, Ordering::Relaxed);
         if let Some(rss) = spawned.read_rss_bytes().await {
             let mut state = self.shared.lock_state();
             state.rss_by_session.insert(session_key.clone(), rss);
         }
 
+        reservation.disarm();
         Ok(PiPoolLease {
             pool: Arc::clone(&self.shared),
             session_key,

@@ -758,20 +758,20 @@ impl PiProcess {
         Ok(response)
     }
 
-    // integration-test-hook: crates/drivers/tests/pi_real_sidecar_smoke.rs queries real pi v1.7.0 state.
+    // integration-test-hook: crates/drivers/tests/pi_pool_and_lock_tests.rs queries real pi v1.7.0 state.
     pub async fn get_state(&self, timeout: Duration) -> AppResult<Value> {
         let resp = self.send_command("get_state", json!({}), timeout).await?;
         Ok(resp.data.unwrap_or(Value::Null))
     }
 
-    // integration-test-hook: crates/drivers/tests/pi_real_sidecar_smoke.rs disables pi auto-retry per ADR-018.
+    // integration-test-hook: crates/drivers/tests/pi_pool_and_lock_tests.rs disables pi auto-retry per ADR-018.
     pub async fn set_auto_retry(&self, enabled: bool, timeout: Duration) -> AppResult<()> {
         self.send_command("set_auto_retry", json!({ "enabled": enabled }), timeout)
             .await?;
         Ok(())
     }
 
-    // integration-test-hook: crates/drivers/tests/pi_real_sidecar_smoke.rs configures auto-compaction.
+    // integration-test-hook: crates/drivers/tests/pi_pool_and_lock_tests.rs configures auto-compaction.
     pub async fn set_auto_compaction(&self, enabled: bool, timeout: Duration) -> AppResult<()> {
         self.send_command(
             "set_auto_compaction",

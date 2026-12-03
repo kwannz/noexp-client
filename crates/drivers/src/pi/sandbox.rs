@@ -470,10 +470,32 @@ pub fn build_pi_macos_sandbox_profile(
         "(allow file-write* (literal \"/dev/null\") (literal \"/dev/zero\") (literal \"/dev/tty\") (literal \"/dev/dtracehelper\"))".to_string(),
     ];
 
+    let temp_canon = canonicalize_best_effort(run_temp_dir);
     for dir in &denied_dirs {
         let escaped = sbpl_escape(dir)?;
         lines.push(format!("(deny file-read* (subpath \"{escaped}\"))"));
         lines.push(format!("(deny file-write* (subpath \"{escaped}\"))"));
+    }
+
+    if let Some(ref ws) = workspace_canon {
+        push_reallowed_subpath(&mut lines, ws, &denied_dirs, !policy.read_only_workspace)?;
+    }
+
+    push_reallowed_subpath(&mut lines, &temp_canon, &denied_dirs, true)?;
+
+    // Re-deny any sensitive directory strictly nested beneath `workspace_root` or `run_temp_dir`
+    // (e.g. `<ws>/.worktrees`, or `~/.ssh` / `Keychains` / `data_dir` when `ws` is `$HOME`)
+    // so SBPL last-rule-wins cannot re-expose them via the workspace subpath allow rule.
+    for dir in &denied_dirs {
+        let nested_in_ws = workspace_canon
+            .as_deref()
+            .is_some_and(|ws| dir.starts_with(ws) && dir.as_path() != ws);
+        let nested_in_tmp = dir.starts_with(&temp_canon) && dir != &temp_canon;
+        if nested_in_ws || nested_in_tmp {
+            let escaped = sbpl_escape(dir)?;
+            lines.push(format!("(deny file-read* (subpath \"{escaped}\"))"));
+            lines.push(format!("(deny file-write* (subpath \"{escaped}\"))"));
+        }
     }
 
     if let Some(ref agent_dir) = policy.agent_dir {
@@ -522,12 +544,6 @@ pub fn build_pi_macos_sandbox_profile(
             "(allow file-write* (literal \"{escaped}\") (prefix \"{dot_prefix}\") (subpath \"{lock_dir}\"))"
         ));
     }
-
-    if let Some(ref ws) = workspace_canon {
-        push_reallowed_subpath(&mut lines, ws, &denied_dirs, !policy.read_only_workspace)?;
-    }
-
-    push_reallowed_subpath(&mut lines, run_temp_dir, &denied_dirs, true)?;
 
     // Trailing regex denies ALWAYS win over any earlier workspace/session subpath re-allow.
     lines.push(
@@ -654,17 +670,50 @@ fn build_linux_bwrap_invocation(
         "--proc".to_string(),
         "/proc".to_string(),
     ];
+    let tmp_canon = canonicalize_best_effort(run_temp_dir);
     for dir in &denied_dirs {
         if dir.is_dir() {
             let s = dir.to_string_lossy().into_owned();
             args.extend(["--tmpfs".to_string(), s]);
         }
     }
+    if let Some(ref ws) = ws_canon {
+        let s = ws.to_string_lossy().into_owned();
+        let flag = if policy.read_only_workspace {
+            "--ro-bind"
+        } else {
+            "--bind"
+        };
+        args.extend([flag.to_string(), s.clone(), s]);
+    }
+    let tmp_s = tmp_canon.to_string_lossy().into_owned();
+    args.extend(["--bind".to_string(), tmp_s.clone(), tmp_s]);
+
+    for dir in &denied_dirs {
+        let nested_in_ws = ws_canon
+            .as_deref()
+            .is_some_and(|ws| dir.starts_with(ws) && dir.as_path() != ws);
+        let nested_in_tmp = dir.starts_with(&tmp_canon) && dir != &tmp_canon;
+        if (nested_in_ws || nested_in_tmp) && dir.is_dir() {
+            let s = dir.to_string_lossy().into_owned();
+            args.extend(["--tmpfs".to_string(), s]);
+        }
+    }
+
     if let Some(ref agent_dir) = policy.agent_dir {
-        let s = canonicalize_best_effort(agent_dir)
-            .to_string_lossy()
-            .into_owned();
-        args.extend(["--bind".to_string(), s.clone(), s]);
+        let agent_canon = canonicalize_best_effort(agent_dir);
+        let s = agent_canon.to_string_lossy().into_owned();
+        args.extend(["--ro-bind".to_string(), s.clone(), s]);
+        let auth_json = agent_canon.join("auth.json");
+        if auth_json.exists() {
+            let auth_s = auth_json.to_string_lossy().into_owned();
+            args.extend(["--bind".to_string(), auth_s.clone(), auth_s]);
+        }
+        let auth_lock = agent_canon.join("auth.json.lock");
+        if auth_lock.exists() {
+            let lock_s = auth_lock.to_string_lossy().into_owned();
+            args.extend(["--bind".to_string(), lock_s.clone(), lock_s]);
+        }
     }
     for ro in &policy.read_only_paths {
         if ro.exists() {
@@ -680,19 +729,6 @@ fn build_linux_bwrap_invocation(
             args.extend(["--bind".to_string(), s.clone(), s]);
         }
     }
-    if let Some(ref ws) = ws_canon {
-        let s = ws.to_string_lossy().into_owned();
-        let flag = if policy.read_only_workspace {
-            "--ro-bind"
-        } else {
-            "--bind"
-        };
-        args.extend([flag.to_string(), s.clone(), s]);
-    }
-    let tmp_s = canonicalize_best_effort(run_temp_dir)
-        .to_string_lossy()
-        .into_owned();
-    args.extend(["--bind".to_string(), tmp_s.clone(), tmp_s]);
     args.push("--".to_string());
     args.push(pi_bin.to_string_lossy().into_owned());
     args.extend(pi_args.iter().cloned());
