@@ -1,20 +1,22 @@
-//! 职责：管理 `/v1/responses` 的持久 WebSocket 连接池、增量续接（`previous_response_id`）与升级降级。
-//! 边界与依赖：归属 `crates/net/src/responses`，仅依赖 `kernel`、`tokio-tungstenite` 与同级 `events`/`request`/`sse`。
-//! 核心不变量/约束：仅当模型、缓存键、指令、工具、推理档位、认证域及输入前缀完全一致时复用 `previous_response_id`；辅助任务通道与主对话通道严格隔离。
+//! 职责：管理 `/v1/responses` 的持久 WebSocket 连接池、HTTP 代理 `CONNECT` 隧道（`NET-PROXY-02`/`03`）、增量续接与升级降级。
+//! 边界与依赖：归属 `crates/net/src/responses`，依赖 `kernel`、`tokio-tungstenite`、`crate::outbound`、`crate::proxy` 与同级模块。
+//! 核心不变量/约束：仅当模型、缓存键、指令、工具、推理档位、认证域及输入前缀完全一致时复用 `previous_response_id`；直连解析全量执行 `CE-12` SSRF 拦截；辅助通道与主通道严格隔离。
 
 use std::{
+    net::SocketAddr,
     sync::Arc,
     time::{Duration, Instant},
 };
 
 use futures_util::{SinkExt, StreamExt};
-use kernel::{ModelStreamRequest, ReasoningEffort, StreamAttemptOutput};
+use kernel::{AppError, ErrorClass, ModelStreamRequest, ReasoningEffort, StreamAttemptOutput};
 use serde::Serialize;
 use serde_json::Value;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::{watch, Mutex};
 use tokio_tungstenite::{
-    connect_async_with_config,
+    client_async_tls_with_config,
     tungstenite::{self, client::IntoClientRequest, protocol::WebSocketConfig, Message},
     MaybeTlsStream, WebSocketStream,
 };
@@ -28,8 +30,20 @@ use crate::protocol::AttemptFailure;
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
-#[derive(Default, Clone)]
-pub(crate) struct Sessions(Arc<Mutex<Vec<Arc<Lane>>>>);
+const MAX_PROXY_REPLY: usize = 8 * 1024;
+
+#[derive(Clone)]
+pub(crate) struct Sessions {
+    lanes: Arc<Mutex<Vec<Arc<Lane>>>>,
+    proxy: Arc<crate::proxy::SystemProxy>,
+    extra_headers: Arc<Vec<(String, String)>>,
+}
+
+impl Default for Sessions {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 #[derive(Clone, PartialEq, Eq)]
 enum LaneScope {
@@ -89,8 +103,24 @@ struct Create<'a> {
 }
 
 impl Sessions {
+    pub(crate) fn new() -> Self {
+        Self {
+            lanes: Arc::default(),
+            proxy: Arc::new(crate::proxy::SystemProxy::read()),
+            extra_headers: Arc::default(),
+        }
+    }
+
+    pub(crate) fn with_extra_headers(&self, extra_headers: Vec<(String, String)>) -> Self {
+        Self {
+            lanes: Arc::clone(&self.lanes),
+            proxy: Arc::clone(&self.proxy),
+            extra_headers: Arc::new(extra_headers),
+        }
+    }
+
     async fn lane(&self, owner: &watch::Receiver<bool>, scope: LaneScope) -> Arc<Lane> {
-        let mut entries = self.0.lock().await;
+        let mut entries = self.lanes.lock().await;
         if let Some(lane) = entries
             .iter()
             .find(|entry| entry.owner.same_channel(owner) && entry.scope == scope)
@@ -105,7 +135,7 @@ impl Sessions {
         });
         entries.push(Arc::clone(&lane));
         if !has_watcher {
-            let weak = Arc::downgrade(&self.0);
+            let weak = Arc::downgrade(&self.lanes);
             let mut life = owner.clone();
             tokio::spawn(async move {
                 // The run either cancels or drops its cancellation sender at teardown.
@@ -120,6 +150,217 @@ impl Sessions {
             });
         }
         lane
+    }
+}
+
+enum Connect {
+    Open(Socket),
+    Unsupported,
+    Cancelled,
+}
+
+enum OpenError {
+    Unreachable,
+    Refused(u16),
+    Blocked(AppError),
+    Handshake(tungstenite::Error),
+}
+
+async fn open_proxy_tunnel(
+    proxy: &crate::proxy::MatchedProxy,
+    target: &str,
+) -> Result<TcpStream, OpenError> {
+    let address = proxy.connect_authority().ok_or(OpenError::Unreachable)?;
+    let mut stream = TcpStream::connect(&address)
+        .await
+        .map_err(|_| OpenError::Unreachable)?;
+    let mut head = format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n").into_bytes();
+    if let Some(auth) = proxy.basic_auth() {
+        head.extend_from_slice(b"Proxy-Authorization: ");
+        head.extend_from_slice(auth.as_bytes());
+        head.extend_from_slice(b"\r\n");
+    }
+    head.extend_from_slice(b"\r\n");
+    stream
+        .write_all(&head)
+        .await
+        .map_err(|_| OpenError::Unreachable)?;
+    let mut reply = Vec::new();
+    while !reply.ends_with(b"\r\n\r\n") {
+        if reply.len() >= MAX_PROXY_REPLY {
+            return Err(OpenError::Refused(0));
+        }
+        reply.push(stream.read_u8().await.map_err(|_| OpenError::Unreachable)?);
+    }
+    let status = std::str::from_utf8(&reply)
+        .ok()
+        .and_then(|text| text.strip_prefix("HTTP/1."))
+        .and_then(|text| text.get(2..5))
+        .and_then(|code| code.parse::<u16>().ok())
+        .ok_or(OpenError::Refused(0))?;
+    if !(200..300).contains(&status) {
+        return Err(OpenError::Refused(status));
+    }
+    Ok(stream)
+}
+
+async fn connect_direct(target: &str, allow_loopback: bool) -> Result<TcpStream, OpenError> {
+    let resolved: Vec<SocketAddr> = tokio::net::lookup_host(target)
+        .await
+        .map_err(|_| OpenError::Unreachable)?
+        .collect();
+    if resolved.is_empty() {
+        return Err(OpenError::Unreachable);
+    }
+    for addr in &resolved {
+        let ip = addr.ip();
+        let is_loopback = match ip {
+            std::net::IpAddr::V4(v4) => v4.is_loopback(),
+            std::net::IpAddr::V6(v6) => {
+                v6.is_loopback() || v6.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback())
+            }
+        };
+        if !(allow_loopback && is_loopback) {
+            if let Some(reason) = crate::outbound::check_blocked_ip(ip) {
+                return Err(OpenError::Blocked(AppError::coded(
+                    "NET-041",
+                    ErrorClass::UserFixable,
+                    format!(
+                        "Blocked outbound request to internal/private destination '{ip}': {reason}"
+                    ),
+                )));
+            }
+        }
+    }
+    for addr in resolved {
+        if let Ok(stream) = TcpStream::connect(addr).await {
+            return Ok(stream);
+        }
+    }
+    Err(OpenError::Unreachable)
+}
+
+async fn connect_socket(
+    sessions: &Sessions,
+    req: &ModelStreamRequest<'_>,
+    origin: &str,
+    cancel: &mut watch::Receiver<bool>,
+    deadline: tokio::time::Instant,
+    acc: &Accumulator<'_>,
+) -> Result<Connect, AttemptFailure> {
+    let mut url =
+        reqwest::Url::parse(origin).map_err(|_| acc.error("Invalid Responses WebSocket origin"))?;
+    let target = match (url.host_str(), url.port_or_known_default()) {
+        (Some(host), Some(port)) => format!("{host}:{port}"),
+        _ => return Err(acc.error("Invalid Responses WebSocket origin").into()),
+    };
+    let allow_loopback = url.scheme() == "http"
+        && url.host_str().is_some_and(|h| {
+            let unbracketed = h.trim_start_matches('[').trim_end_matches(']');
+            unbracketed == "localhost"
+                || unbracketed
+                    .parse::<std::net::IpAddr>()
+                    .is_ok_and(|ip| ip.is_loopback())
+        });
+    let proxy = sessions.proxy.intercept(&url);
+    if let Some(ref matched) = proxy {
+        if matched.scheme() != "http" {
+            tracing::warn!(
+                scheme = matched.scheme(),
+                "Configured proxy scheme does not carry WebSocket CONNECT; falling back to HTTP"
+            );
+            return Ok(Connect::Unsupported);
+        }
+    }
+    let ws_scheme = match url.scheme() {
+        "https" => "wss",
+        "http" => "ws",
+        _ => return Err(acc.error("Invalid Responses WebSocket transport").into()),
+    };
+    url.set_scheme(ws_scheme)
+        .map_err(|_| acc.error("Cannot construct Responses WebSocket address"))?;
+    url.set_path(&format!("{}/responses", url.path().trim_end_matches('/')));
+    let mut request = url
+        .as_str()
+        .into_client_request()
+        .map_err(|_| acc.error("Cannot create Responses WebSocket upgrade"))?;
+    if !req.config.api_key.trim().is_empty() {
+        let mut auth = tungstenite::http::HeaderValue::from_str(&format!(
+            "Bearer {}",
+            req.config.api_key.trim()
+        ))
+        .map_err(|_| acc.error("Invalid gateway authorization header"))?;
+        auth.set_sensitive(true);
+        request
+            .headers_mut()
+            .insert(tungstenite::http::header::AUTHORIZATION, auth);
+    }
+    for (name, value) in sessions.extra_headers.iter() {
+        let hdr_name = tungstenite::http::HeaderName::from_bytes(name.trim().as_bytes())
+            .map_err(|_| acc.error("Invalid gateway extra header name"))?;
+        let mut hdr_val = tungstenite::http::HeaderValue::from_str(value.trim())
+            .map_err(|_| acc.error("Invalid gateway extra header value"))?;
+        hdr_val.set_sensitive(true);
+        request.headers_mut().insert(hdr_name, hdr_val);
+    }
+    let config = WebSocketConfig::default()
+        .max_message_size(Some(MAX_EVENT_BYTES))
+        .max_frame_size(Some(MAX_EVENT_BYTES));
+    let open = async {
+        crate::ensure_rustls_provider();
+        let tcp = match &proxy {
+            Some(matched) => open_proxy_tunnel(matched, &target).await?,
+            None => connect_direct(&target, allow_loopback).await?,
+        };
+        client_async_tls_with_config(request, tcp, Some(config), None)
+            .await
+            .map_err(OpenError::Handshake)
+    };
+    match wait(open, cancel, deadline).await {
+        Wait::Ready(Ok((socket, _))) => Ok(Connect::Open(socket)),
+        Wait::Ready(Err(OpenError::Handshake(tungstenite::Error::Http(reply))))
+            if matches!(reply.status().as_u16(), 404 | 405 | 426 | 501) =>
+        {
+            Ok(Connect::Unsupported)
+        }
+        Wait::Ready(Err(OpenError::Handshake(tungstenite::Error::Http(reply)))) => {
+            Err(crate::sse::unsuccessful_reply_error(
+                "Responses WebSocket upgrade returned HTTP",
+                reply.status().as_u16(),
+                crate::sse::reply_retry_after(reply.headers()),
+                reply.body().as_deref(),
+            ))
+        }
+        Wait::Ready(Err(OpenError::Blocked(error))) => {
+            Err(AttemptFailure::from(kernel::StreamAttemptError {
+                error,
+                retryable: false,
+                upstream_response_class: Some(ErrorClass::UserFixable),
+                retry_after: None,
+                partial_content: String::new(),
+                partial_reasoning: String::new(),
+            }))
+        }
+        Wait::Ready(Err(OpenError::Refused(0))) => Err(acc
+            .transport_error(
+                "The proxy did not answer the connection to the gateway as an HTTP proxy",
+            )
+            .into()),
+        Wait::Ready(Err(OpenError::Refused(status))) => Err(acc
+            .transport_error(&format!(
+                "The proxy refused the connection to the gateway (HTTP {status})"
+            ))
+            .into()),
+        Wait::Ready(Err(OpenError::Unreachable)) if proxy.is_some() => Err(acc
+            .transport_error("Could not reach the gateway through the proxy")
+            .into()),
+        Wait::Ready(Err(OpenError::Unreachable | OpenError::Handshake(_))) => Err(acc
+            .transport_error("Could not establish the Responses WebSocket")
+            .into()),
+        Wait::Cancelled => Ok(Connect::Cancelled),
+        Wait::TimedOut => Err(acc
+            .transport_error("Responses WebSocket upgrade timed out")
+            .into()),
     }
 }
 
@@ -171,67 +412,13 @@ pub(super) async fn stream(
         Some(socket) => socket,
         None => {
             lane.previous = None;
-            let mut url = reqwest::Url::parse(origin)
-                .map_err(|_| acc.error("Invalid Responses WebSocket origin"))?;
-            let scheme = match url.scheme() {
-                "https" => "wss",
-                "http" => "ws",
-                _other => return Err(acc.error("Invalid Responses WebSocket transport").into()),
-            };
-            url.set_scheme(scheme)
-                .map_err(|_| acc.error("Cannot construct Responses WebSocket address"))?;
-            url.set_path(&format!("{}/responses", url.path().trim_end_matches('/')));
-            let mut request = url
-                .as_str()
-                .into_client_request()
-                .map_err(|_| acc.error("Cannot create Responses WebSocket upgrade"))?;
-            if !req.config.api_key.trim().is_empty() {
-                let mut auth = tungstenite::http::HeaderValue::from_str(&format!(
-                    "Bearer {}",
-                    req.config.api_key.trim()
-                ))
-                .map_err(|_| acc.error("Invalid gateway authorization header"))?;
-                auth.set_sensitive(true);
-                request
-                    .headers_mut()
-                    .insert(tungstenite::http::header::AUTHORIZATION, auth);
-            }
-            let config = WebSocketConfig::default()
-                .max_message_size(Some(MAX_EVENT_BYTES))
-                .max_frame_size(Some(MAX_EVENT_BYTES));
-            match wait(
-                connect_async_with_config(request, Some(config), false),
-                cancel,
-                deadline,
-            )
-            .await
-            {
-                Wait::Ready(Ok((socket, _))) => socket,
-                Wait::Ready(Err(tungstenite::Error::Http(reply)))
-                    if matches!(reply.status().as_u16(), 404 | 405 | 426 | 501) =>
-                {
+            match connect_socket(sessions, req, origin, cancel, deadline, &acc).await? {
+                Connect::Open(socket) => socket,
+                Connect::Unsupported => {
                     lane.http_only = true;
                     return Ok(Outcome::UseHttp { notify: true });
                 }
-                Wait::Ready(Err(tungstenite::Error::Http(reply))) => {
-                    return Err(crate::sse::unsuccessful_reply_error(
-                        "Responses WebSocket upgrade returned HTTP",
-                        reply.status().as_u16(),
-                        crate::sse::reply_retry_after(reply.headers()),
-                        reply.body().as_deref(),
-                    ));
-                }
-                Wait::Ready(Err(_error)) => {
-                    return Err(acc
-                        .transport_error("Could not establish the Responses WebSocket")
-                        .into())
-                }
-                Wait::Cancelled => return Ok(Outcome::Finished(acc.finish(true)?)),
-                Wait::TimedOut => {
-                    return Err(acc
-                        .transport_error("Responses WebSocket upgrade timed out")
-                        .into())
-                }
+                Connect::Cancelled => return Ok(Outcome::Finished(acc.finish(true)?)),
             }
         }
     };
@@ -350,5 +537,117 @@ pub(super) async fn stream(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod proxy_tunnel_tests {
+    use super::*;
+    use kernel::GlobalConfig;
+    use serde_json::json;
+    use tokio::net::TcpListener;
+
+    #[tokio::test]
+    async fn websocket_stream_tunnels_through_configured_http_proxy_with_basic_auth() {
+        let ws_listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind ws peer");
+        let ws_port = ws_listener.local_addr().expect("ws addr").port();
+        let ws_server = tokio::spawn(async move {
+            let (tcp, _) = ws_listener.accept().await.expect("ws accept");
+            let mut ws = tokio_tungstenite::accept_async(tcp)
+                .await
+                .expect("ws upgrade");
+            let msg = ws
+                .next()
+                .await
+                .expect("frame")
+                .expect("text")
+                .into_text()
+                .expect("utf8");
+            assert!(msg.contains("response.create") && msg.contains("tunneled-prompt"));
+            let done = json!({
+                "type": "response.completed",
+                "response": {
+                    "id": "resp_tun_1",
+                    "status": "completed",
+                    "output": [{"type": "message", "content": [{"type": "output_text", "text": "tunneled-ws-reply"}]}]
+                }
+            });
+            ws.send(Message::Text(done.to_string().into()))
+                .await
+                .expect("send done");
+            while let Some(Ok(_)) = ws.next().await {}
+        });
+
+        let proxy_listener = TcpListener::bind("127.0.0.1:0").await.expect("bind proxy");
+        let proxy_port = proxy_listener.local_addr().expect("proxy addr").port();
+        let seen_connect = Arc::new(std::sync::Mutex::new(String::new()));
+        let seen_clone = Arc::clone(&seen_connect);
+        tokio::spawn(async move {
+            let (mut client, _) = proxy_listener.accept().await.expect("proxy accept");
+            let mut head = Vec::new();
+            while !head.ends_with(b"\r\n\r\n") {
+                head.push(client.read_u8().await.expect("proxy head byte"));
+            }
+            *seen_clone.lock().expect("lock") = String::from_utf8(head).expect("ascii");
+            let mut upstream = TcpStream::connect(("127.0.0.1", ws_port))
+                .await
+                .expect("upstream");
+            client
+                .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                .await
+                .expect("200");
+            let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
+        });
+
+        let proxy_cfg = crate::proxy::SystemProxy::from_values(
+            Some(&format!("http://wsuser:ws%20pass@127.0.0.1:{proxy_port}")),
+            None,
+            None,
+            None,
+        );
+        let sessions = Sessions {
+            lanes: Arc::default(),
+            proxy: Arc::new(proxy_cfg),
+            extra_headers: Arc::new(vec![("x-custom-gw".into(), "gw-val".into())]),
+        };
+        let mut config = GlobalConfig::default();
+        config.api_key = "sk-ws-tunnel".into();
+        let input = [json!({"role": "user", "content": "tunneled-prompt"})];
+        let req = ModelStreamRequest {
+            directory_wait: Duration::ZERO,
+            config: &config,
+            model: kernel::DEFAULT_MODEL_ID,
+            instructions: "",
+            input: input.as_slice().into(),
+            tools: &[],
+            reasoning_effort: ReasoningEffort::Default,
+            on_accepted: None,
+            on_notice: None,
+            prompt_cache_key: None,
+        };
+        let (_tx, mut cancel) = watch::channel(false);
+        let outcome = stream(
+            &sessions,
+            &req,
+            &format!("http://198.51.100.1:{ws_port}/v1"),
+            Instant::now() + Duration::from_secs(5),
+            Duration::from_secs(5),
+            &mut cancel,
+            &|_, _| {},
+            false,
+        )
+        .await
+        .expect("tunneled ws stream");
+        match outcome {
+            Outcome::Finished(out) => assert_eq!(out.content, "tunneled-ws-reply"),
+            Outcome::UseHttp { .. } => panic!("expected WebSocket tunnel, got HTTP fallback"),
+        }
+        drop(sessions);
+        ws_server.await.expect("ws server join");
+        let connect_head = seen_connect.lock().expect("lock").clone();
+        assert!(connect_head.starts_with(&format!("CONNECT 198.51.100.1:{ws_port} HTTP/1.1\r\n")));
+        assert!(connect_head.contains("Proxy-Authorization: Basic d3N1c2VyOndzIHBhc3M=\r\n"));
     }
 }
