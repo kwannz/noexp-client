@@ -1,3 +1,7 @@
+//! 职责：统一校验出站 HTTP(S) 与浏览器导航 URL 的源规范化及 SSRF 私网/环回/隧道网段拦截策略。
+//! 边界与依赖：归属 `crates/core/src/guard`（Layer 0），仅依赖 `kernel`、`chrono`、`uuid` 与标准库网络类型。
+//! 核心不变量/约束：拦截全部私网、环回、IMDS、CGNAT、NAT64、6to4、Teredo（`2001::/32`）与站点本地段（`fec0::/10`）；Rust 出站连接器在 `crates/net/src/outbound.rs` 固定已校验解析 IP 以消除 DNS rebinding TOCTOU，而浏览器页面导航的底层 DNS 解析边界仍受 `ego-browser` 自身网络栈约束。
+
 use std::collections::HashSet;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
@@ -249,6 +253,10 @@ fn is_loopback_host(host: &str) -> bool {
 
 /// Validates a browser navigation URL against SSRF / private-network / non-HTTP(S) rules
 /// and returns its canonical origin (`scheme://host[:port]`, omitting default `:80`/`:443`).
+///
+/// Boundary note (CE-12): Rust server-side HTTP clients in `crates/net` resolve and pin validated
+/// IP addresses in the outbound connector, whereas browser-level DNS resolution for navigated
+/// hostnames remains bounded by `ego-browser`'s own Chromium network stack.
 pub fn validate_navigation_url(raw_url: &str) -> AppResult<String> {
     let parsed = parse_http_origin(raw_url, "BRW-020")?;
     if let Some(reason) = check_blocked_host(&parsed.host) {
@@ -418,6 +426,10 @@ fn check_blocked_ipv6(v6: Ipv6Addr) -> Option<&'static str> {
     if seg0 == 0x0064 && seg1 == 0xff9b && seg2 == 0x0001 {
         return Some("local-use NAT64 IPv6 address (64:ff9b:1::/48)");
     }
+    // Teredo tunneling prefix `2001:0000::/32` (RFC 4380)
+    if seg0 == 0x2001 && seg1 == 0x0000 {
+        return Some("Teredo tunneling IPv6 address (2001::/32)");
+    }
     if seg0 == 0x2001 && (seg1 == 0x0db8 || seg1 == 0x0002) {
         return Some("documentation or benchmarking IPv6 address");
     }
@@ -426,6 +438,10 @@ fn check_blocked_ipv6(v6: Ipv6Addr) -> Option<&'static str> {
     }
     if (seg0 & 0xffc0) == 0xfe80 {
         return Some("link-local IPv6 address (fe80::/10)");
+    }
+    // Deprecated site-local IPv6 prefix `fec0::/10` (RFC 3879)
+    if (seg0 & 0xffc0) == 0xfec0 {
+        return Some("deprecated site-local IPv6 address (fec0::/10)");
     }
     None
 }
@@ -772,5 +788,150 @@ mod tests {
         }
         // Also reject IPv4-compatible loopback on save_config unless canonical loopback (`::1` or `::ffff:127.0.0.1`)
         assert!(validate_gateway_config_url("http://[::127.0.0.1]/v1").is_err());
+    }
+
+    #[test]
+    fn ce12_blocks_ipv6_teredo_and_site_local_and_holds_randomized_ip_invariants() {
+        fn splitmix64(state: &mut u64) -> u64 {
+            *state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = *state;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            z ^ (z >> 31)
+        }
+
+        let explicit = [
+            "http://[2001::1]/",
+            "https://[2001:0000:4136:e378:8000:63bf:3fff:fdd2]:8443/v1",
+            "http://[2001:0:0:0:0:ffff:7f00:1]/",
+            "http://[fec0::1]/",
+            "https://[feff:ffff:ffff:ffff::1]/",
+        ];
+        for url in explicit {
+            assert_eq!(
+                validate_navigation_url(url).expect_err(url).code(),
+                "BRW-021"
+            );
+            assert_eq!(
+                validate_outbound_url(url, None, "NET-040", "NET-041")
+                    .expect_err(url)
+                    .code(),
+                "NET-041"
+            );
+            assert_eq!(
+                validate_gateway_config_url(url).expect_err(url).code(),
+                "NET-041"
+            );
+        }
+
+        let mut seed = 0x2026_1204_ce12_0001_u64;
+        for step in 0..256_usize {
+            let r1 = splitmix64(&mut seed);
+            let r2 = splitmix64(&mut seed);
+            let low96_a = (r1 >> 48) as u16;
+            let low96_b = (r1 >> 32) as u16;
+            let low96_c = (r1 >> 16) as u16;
+            let low96_d = r1 as u16;
+            let low96_e = (r2 >> 16) as u16;
+            let low96_f = r2 as u16;
+
+            // Randomized Teredo (`2001:0000::/32`), site-local (`fec0::/10`), ULA (`fc00::/7`),
+            // link-local (`fe80::/10`), local-use NAT64 (`64:ff9b:1::/48`), and embedded RFC1918/IMDS.
+            let teredo = Ipv6Addr::new(
+                0x2001, 0x0000, low96_a, low96_b, low96_c, low96_d, low96_e, low96_f,
+            );
+            let site_local = Ipv6Addr::new(
+                0xfec0 | (low96_a & 0x003f),
+                low96_b,
+                low96_c,
+                low96_d,
+                low96_e,
+                low96_f,
+                (r2 >> 32) as u16,
+                (r2 >> 48) as u16,
+            );
+            let ula = Ipv6Addr::new(
+                0xfc00 | (low96_a & 0x01ff),
+                low96_b,
+                low96_c,
+                low96_d,
+                low96_e,
+                low96_f,
+                1,
+                1,
+            );
+            let link_local_v6 = Ipv6Addr::new(
+                0xfe80 | (low96_a & 0x003f),
+                low96_b,
+                low96_c,
+                low96_d,
+                low96_e,
+                low96_f,
+                1,
+                1,
+            );
+            let blocked_v4 = match step % 8 {
+                0 => Ipv4Addr::new(10, (r1 >> 16) as u8, (r1 >> 8) as u8, r1 as u8),
+                1 => Ipv4Addr::new(172, 16 + ((r1 as u8) & 0x0f), (r1 >> 8) as u8, r2 as u8),
+                2 => Ipv4Addr::new(192, 168, (r1 >> 8) as u8, r1 as u8),
+                3 => Ipv4Addr::new(169, 254, (r1 >> 8) as u8, r1 as u8),
+                4 => Ipv4Addr::new(100, 64 + ((r1 as u8) & 0x3f), (r1 >> 8) as u8, r2 as u8),
+                5 => Ipv4Addr::new(198, 18 + ((r1 as u8) & 1), (r1 >> 8) as u8, r2 as u8),
+                6 => Ipv4Addr::new(0, (r1 >> 16) as u8, (r1 >> 8) as u8, r1 as u8),
+                _ => Ipv4Addr::new(224 + ((r1 as u8) & 0x1f), (r1 >> 8) as u8, r2 as u8, 1),
+            };
+            let nat64 = Ipv6Addr::new(
+                0x0064,
+                0xff9b,
+                0,
+                0,
+                0,
+                0,
+                u16::from_be_bytes([blocked_v4.octets()[0], blocked_v4.octets()[1]]),
+                u16::from_be_bytes([blocked_v4.octets()[2], blocked_v4.octets()[3]]),
+            );
+
+            for ip in [
+                IpAddr::V6(teredo),
+                IpAddr::V6(site_local),
+                IpAddr::V6(ula),
+                IpAddr::V6(link_local_v6),
+                IpAddr::V6(nat64),
+                IpAddr::V4(blocked_v4),
+            ] {
+                let url = match ip {
+                    IpAddr::V4(v4) => format!("http://{v4}:8080/check"),
+                    IpAddr::V6(v6) => format!("http://[{v6}]:8080/check"),
+                };
+                assert!(
+                    validate_navigation_url(&url).is_err(),
+                    "step {step}: navigation policy must block {url}"
+                );
+                assert!(
+                    validate_outbound_url(&url, None, "NET-040", "NET-041").is_err(),
+                    "step {step}: outbound policy must block {url}"
+                );
+                assert!(
+                    validate_gateway_config_url(&url).is_err(),
+                    "step {step}: gateway config policy must block {url}"
+                );
+            }
+
+            // Public global unicast IPv6 (`2606:4700::/32` and `2001:4860::/32`) must remain allowed.
+            let pub_v6 = if step % 2 == 0 {
+                Ipv6Addr::new(0x2606, 0x4700, low96_a, low96_b, low96_c, low96_d, 1, 1)
+            } else {
+                Ipv6Addr::new(0x2001, 0x4860, low96_a, low96_b, low96_c, low96_d, 1, 8888)
+            };
+            let pub_url = format!("https://[{pub_v6}]/ok");
+            assert!(
+                validate_navigation_url(&pub_url).is_ok(),
+                "step {step}: public unicast {pub_url} must be allowed"
+            );
+            assert!(
+                validate_outbound_url(&pub_url, None, "NET-040", "NET-041").is_ok(),
+                "step {step}: public unicast {pub_url} must be allowed"
+            );
+        }
     }
 }

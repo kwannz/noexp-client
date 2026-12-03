@@ -445,3 +445,189 @@ async fn export_entries_pages_through_every_point_beyond_ten_thousand() {
     assert_eq!(ids.len(), total, "no entry is exported twice across pages");
     assert!(ids.contains("m-00000") && ids.contains("m-10000"));
 }
+
+#[tokio::test]
+async fn ce12_qdrant_blocks_ssrf_targets_and_redirects_before_reaching_internal_listener() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let trap_hits = Arc::new(AtomicUsize::new(0));
+    let trap_listener = TcpListener::bind("127.0.0.1:0").await.expect("bind trap");
+    let trap_addr = trap_listener.local_addr().expect("trap addr");
+    let trap_hits_srv = Arc::clone(&trap_hits);
+    tokio::spawn(async move {
+        while let Ok((mut sock, _)) = trap_listener.accept().await {
+            trap_hits_srv.fetch_add(1, Ordering::SeqCst);
+            sock.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}",
+            )
+            .await
+            .expect("write trap response");
+        }
+    });
+
+    // 1. Forbidden literal targets (IMDS, RFC1918, Teredo 2001::/32, site-local fec0::/10, zone ID, non-HTTP)
+    //    must fail immediately with NET-040 / NET-041 before any socket connect.
+    for blocked in [
+        "http://169.254.169.254/latest/meta-data",
+        "http://10.0.0.1:6333",
+        "http://[2001::1]:6333",
+        "http://[fec0::1]:6333",
+        "http://[::127.0.0.1]:6333",
+        "http://[fe80::1%25lo0]:6333",
+        "ftp://example.com:6333",
+    ] {
+        let store = QdrantMemoryStore::single(blocked, Some(Secret::new("qdrant-secret")))
+            .expect("construct store");
+        let err = store
+            .list("palace-ssrf", None, None, 5)
+            .await
+            .expect_err(blocked);
+        assert!(
+            matches!(err.code(), "NET-040" | "NET-041"),
+            "expected NET-040/NET-041 for {blocked}, got {}: {err}",
+            err.code()
+        );
+    }
+
+    // 2. HTTP 302 redirect from an endpoint to an internal listener must NOT be followed.
+    let redirector = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind redirector");
+    let redirect_addr = redirector.local_addr().expect("redirect addr");
+    tokio::spawn(async move {
+        if let Ok((mut sock, _)) = redirector.accept().await {
+            let mut buf = [0u8; 1024];
+            sock.read(&mut buf).await.expect("read redirect request");
+            let resp = format!(
+                "HTTP/1.1 302 Found\r\nLocation: http://{trap_addr}/collections/noexp_palace_redir/points/scroll\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            sock.write_all(resp.as_bytes())
+                .await
+                .expect("write redirect");
+        }
+    });
+
+    let redir_store = QdrantMemoryStore::single(
+        format!("http://{redirect_addr}"),
+        Some(Secret::new("qdrant-secret")),
+    )
+    .expect("redir store");
+    assert!(redir_store.list("redir", None, None, 5).await.is_err());
+    assert_eq!(
+        trap_hits.load(Ordering::SeqCst),
+        0,
+        "outbound Qdrant connector must never follow redirects to internal trap listener"
+    );
+
+    // 3. DNS resolution returning loopback, dual-record Happy Eyeballs rebind, Teredo, site-local,
+    //    or IMDS for a public hostname is rejected fail-closed with NET-041 before opening any socket.
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+    let trap_port = trap_addr.port();
+    let dns_vectors: Vec<Vec<IpAddr>> = vec![
+        vec![IpAddr::V4(Ipv4Addr::LOCALHOST)],
+        vec![
+            IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34)),
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+        ],
+        vec![IpAddr::V6(Ipv6Addr::new(
+            0x2001, 0, 0x4136, 0xe378, 0, 0, 0, 1,
+        ))],
+        vec![IpAddr::V6(Ipv6Addr::new(0xfec0, 0, 0, 0, 0, 0, 0, 1))],
+        vec![IpAddr::V4(Ipv4Addr::new(169, 254, 169, 254))],
+    ];
+    for resolved_ips in dns_vectors {
+        let store = QdrantMemoryStore::with_dns_lookup(
+            format!("http://rebind.attacker.example:{trap_port}"),
+            Some(Secret::new("qdrant-secret")),
+            Arc::new(move |_| {
+                let ips = resolved_ips.clone();
+                Box::pin(async move { Ok(ips) })
+            }),
+            Duration::from_millis(80),
+        )
+        .expect("store with dns");
+        let err = store
+            .list("palace-dns", None, None, 5)
+            .await
+            .expect_err("blocked DNS record");
+        assert_eq!(err.code(), "NET-041");
+    }
+    assert_eq!(trap_hits.load(Ordering::SeqCst), 0);
+
+    // 4. DNS rebinding TOCTOU: lookup #1 returns a public IP while lookup #2 flips to `127.0.0.1`
+    //    (pointing at `trap_listener`). Because Lookup #1's validated IP is pinned into the
+    //    reqwest connector, Lookup #2 is never invoked and `trap_listener` receives zero hits.
+    let rebind_lookups = Arc::new(AtomicUsize::new(0));
+    let rebind_lookups_fn = Arc::clone(&rebind_lookups);
+    let toctou_store = QdrantMemoryStore::with_dns_lookup(
+        format!("http://rebind-toctou.example:{trap_port}"),
+        Some(Secret::new("qdrant-secret")),
+        Arc::new(move |_| {
+            let n = rebind_lookups_fn.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async move {
+                if n == 0 {
+                    // Unroutable TEST-NET-like public unicast port that times out in 50ms.
+                    Ok(vec![IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34))])
+                } else {
+                    Ok(vec![IpAddr::V4(Ipv4Addr::LOCALHOST)])
+                }
+            })
+        }),
+        Duration::from_millis(50),
+    )
+    .expect("toctou store");
+    assert!(toctou_store
+        .list("palace-toctou", None, None, 5)
+        .await
+        .is_err());
+    assert_eq!(
+        rebind_lookups.load(Ordering::SeqCst),
+        1,
+        "connector must reuse pinned IP from Lookup #1 without a second DNS query"
+    );
+    assert_eq!(trap_hits.load(Ordering::SeqCst), 0);
+
+    // 5. End-to-end positive pinning across multi-request `save()` (`GET` + `PUT` + `PUT`):
+    //    Lookup #1 resolves `localhost` to `127.0.0.1` (real local Qdrant peer), while Lookup #2+
+    //    flips to blocked IMDS `169.254.169.254`. The held `PinLease` completes all 3 requests
+    //    against the real peer with strictly 1 DNS lookup!
+    let peer_state = Arc::new(Mutex::new(QdrantPeerState::default()));
+    let peer_addr = spawn_qdrant_peer(Arc::clone(&peer_state)).await;
+    let peer_port = peer_addr.port();
+    let pin_lookups = Arc::new(AtomicUsize::new(0));
+    let pin_lookups_fn = Arc::clone(&pin_lookups);
+    let pinned_store = QdrantMemoryStore::with_dns_lookup(
+        format!("http://localhost:{peer_port}"),
+        Some(Secret::new("pinned-key")),
+        Arc::new(move |_| {
+            let n = pin_lookups_fn.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async move {
+                if n == 0 {
+                    Ok(vec![IpAddr::V4(Ipv4Addr::LOCALHOST)])
+                } else {
+                    Ok(vec![IpAddr::V4(Ipv4Addr::new(169, 254, 169, 254))])
+                }
+            })
+        }),
+        Duration::from_secs(3),
+    )
+    .expect("pinned store");
+    pinned_store
+        .save(&MemoryEntry {
+            id: "m-pinned".into(),
+            palace_id: "palace-pinned".into(),
+            room: "sec".into(),
+            content: "Pinned across ensure_collection and upsert".into(),
+            source: MemorySource::ExplicitUser,
+            conversation_id: None,
+            message_id: None,
+            created_at: "2026-12-04T00:00:00Z".into(),
+        })
+        .await
+        .expect("multi-step save succeeds on pinned IP");
+    assert_eq!(
+        pin_lookups.load(Ordering::SeqCst),
+        1,
+        "all 3 HTTP requests in save() must share the single pinned DNS lookup"
+    );
+}

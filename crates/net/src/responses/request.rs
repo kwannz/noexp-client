@@ -1,3 +1,7 @@
+//! 职责：构建发往网关 `/v1/responses` 的请求载荷（HTTP 与 WebSocket 共用）。
+//! 边界与依赖：仅依赖 `kernel` 请求契约与 `serde`，供 `crates/net/src/responses/` 子模块使用。
+//! 核心不变量/约束：`store` 恒为 `false`；`prompt_cache_key` 严格截断至 64 字符且在网关拒收后省略。
+//!
 //! Portions ported from pi-mono (https://github.com/badlogic/pi-mono), Copyright (c) 2026 Earendil Inc., MIT License.
 //! (`prompt_cache_key` and its 64-character clamp follow `buildParams` in
 //! `packages/ai/src/api/openai-responses.ts` and `packages/ai/src/api/openai-prompt-cache.ts`.)
@@ -8,7 +12,7 @@ use serde_json::Value;
 
 #[derive(Serialize)]
 pub(super) struct CreateResponse {
-    model: String,
+    pub(super) model: String,
     store: bool,
     include: [&'static str; 1],
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -21,7 +25,7 @@ pub(super) struct CreateResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) previous_response_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    prompt_cache_key: Option<String>,
+    pub(super) prompt_cache_key: Option<String>,
 }
 
 #[derive(Serialize)]

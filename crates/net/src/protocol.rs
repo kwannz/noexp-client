@@ -1,5 +1,6 @@
-//! Gateway failure classification: which failures are passing conditions, and which say the
-//! request is larger than the model's context window (CTX-OVF-01).
+//! 职责：网关错误分类、上下文超窗识别与结构化参数拒收判定。
+//! 边界与依赖：归属 `crates/net`，仅依赖 `kernel`、`regex`、`serde_json` 与 `crate::sse::is_retryable_status`。
+//! 核心不变量/约束：流内错误绝不自动重试；`prompt_cache_key` 拒收仅通过结构化 JSON 参数路径判定，禁止对消息正文做原始子串匹配。
 //!
 //! Portions ported from pi-mono (https://github.com/badlogic/pi-mono), Copyright (c) 2026 Earendil Inc., MIT License.
 //! (The overflow pattern table and the silent-overflow rule follow `isContextOverflow` in
@@ -132,6 +133,88 @@ fn is_transient_gateway_error(err: &AppError) -> bool {
     }
 }
 
+#[derive(Debug)]
+pub(crate) struct AttemptFailure {
+    pub(crate) error: StreamAttemptError,
+    pub(crate) rejected_prompt_cache_key: bool,
+}
+
+impl From<StreamAttemptError> for AttemptFailure {
+    fn from(error: StreamAttemptError) -> Self {
+        Self {
+            error,
+            rejected_prompt_cache_key: false,
+        }
+    }
+}
+
+fn matches_prompt_cache_key_param(param: &str) -> bool {
+    matches!(
+        param.trim(),
+        "prompt_cache_key" | "body.prompt_cache_key" | "$.prompt_cache_key"
+    )
+}
+
+fn has_non_param_refusal_type(value: &Value) -> bool {
+    [
+        value.pointer("/error/type"),
+        value.pointer("/response/error/type"),
+        value.get("code"),
+        value.pointer("/error/code"),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(Value::as_str)
+    .any(|label| {
+        matches!(
+            label.trim().to_ascii_lowercase().as_str(),
+            "insufficient_quota"
+                | "quota_exceeded"
+                | "invalid_api_key"
+                | "authentication_error"
+                | "permission_error"
+                | "not_found_error"
+                | "model_not_found"
+        )
+    })
+}
+
+/// CE-11d: Recognises structured JSON parameter-validation errors naming `prompt_cache_key`
+/// (`error.param`, `response.error.param`, top-level `param`, or validation `detail[].loc`),
+/// never free-text substrings inside `message` or non-JSON bodies.
+pub(crate) fn is_prompt_cache_key_rejected_json(value: &Value) -> bool {
+    let Some(root) = value.as_object() else {
+        return false;
+    };
+    if has_non_param_refusal_type(value) {
+        return false;
+    }
+    for candidate in [
+        root.get("error").and_then(Value::as_object),
+        value.pointer("/response/error").and_then(Value::as_object),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if let Some(param) = candidate.get("param").and_then(Value::as_str) {
+            return matches_prompt_cache_key_param(param);
+        }
+    }
+    if let Some(param) = root.get("param").and_then(Value::as_str) {
+        return matches_prompt_cache_key_param(param);
+    }
+    if let Some(details) = root.get("detail").and_then(Value::as_array) {
+        return details.iter().any(|item| {
+            item.get("loc")
+                .and_then(Value::as_array)
+                .and_then(|loc| loc.last())
+                .and_then(Value::as_str)
+                .is_some_and(matches_prompt_cache_key_param)
+        });
+    }
+    false
+}
+
 /// Both JSON replies and SSE events use the same gateway-reported failure classification.
 ///
 /// B7-01: the gateway answered HTTP 200 and then reported this error in the body, so the
@@ -142,7 +225,7 @@ pub(crate) fn gateway_response_error(
     value: &Value,
     partial_content: &str,
     partial_reasoning: &str,
-) -> Option<StreamAttemptError> {
+) -> Option<AttemptFailure> {
     let message = extract_json_error_message(value)?;
     let labels = [
         value.pointer("/error/code"),
@@ -156,14 +239,14 @@ pub(crate) fn gateway_response_error(
         .any(|label| OVERFLOW_LABELS.contains(&label.trim().to_ascii_lowercase().as_str()))
         || is_context_overflow_message(&message);
     if overflow {
-        return Some(StreamAttemptError {
+        return Some(AttemptFailure::from(StreamAttemptError {
             error: context_overflow_error(message),
             retryable: false,
             upstream_response_class: Some(ErrorClass::UserFixable),
             retry_after: None,
             partial_content: partial_content.to_owned(),
             partial_reasoning: partial_reasoning.to_owned(),
-        });
+        }));
     }
     let error = AppError::Gateway(message);
     let structured_transient = labels.into_iter().flatten().find_map(|field| {
@@ -213,17 +296,27 @@ pub(crate) fn gateway_response_error(
         Some(transient) => transient,
         None => is_transient_gateway_error(&error),
     };
-    Some(StreamAttemptError {
-        error,
-        retryable: false,
-        upstream_response_class: Some(if transient {
-            ErrorClass::Transient
-        } else {
-            ErrorClass::UserFixable
-        }),
-        retry_after: None,
-        partial_content: partial_content.to_owned(),
-        partial_reasoning: partial_reasoning.to_owned(),
+    let status_u64 = value
+        .get("status")
+        .and_then(Value::as_u64)
+        .or_else(|| value.pointer("/error/status").and_then(Value::as_u64));
+    let rejected_prompt_cache_key = !transient
+        && status_u64.is_none_or(|status| matches!(status, 400 | 422))
+        && is_prompt_cache_key_rejected_json(value);
+    Some(AttemptFailure {
+        error: StreamAttemptError {
+            error,
+            retryable: false,
+            upstream_response_class: Some(if transient {
+                ErrorClass::Transient
+            } else {
+                ErrorClass::UserFixable
+            }),
+            retry_after: None,
+            partial_content: partial_content.to_owned(),
+            partial_reasoning: partial_reasoning.to_owned(),
+        },
+        rejected_prompt_cache_key,
     })
 }
 
@@ -231,8 +324,8 @@ pub(crate) fn gateway_response_error(
 /// (e.g. `{"error":{"message":"..."}}`, `{"error":"..."}`, `{"type":"error",...}`,
 /// or top-level `{"code":"...","message":"..."}`). The request field an OpenAI-style envelope
 /// names as invalid (`error.param`) is kept with its message when the message does not name it,
-/// so the user sees which field was refused and a refused `prompt_cache_key` is recognised
-/// (CTX-CACHE-01).
+/// so the user sees which field was refused (`prompt_cache_key` rejection itself is detected
+/// structurally via [`is_prompt_cache_key_rejected_json`]).
 pub(crate) fn extract_json_error_message(value: &Value) -> Option<String> {
     if let Some(msg) = value
         .pointer("/error/message")

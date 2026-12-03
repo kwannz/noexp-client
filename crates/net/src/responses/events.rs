@@ -1,3 +1,7 @@
+//! 职责：解析 `/v1/responses` 的流式事件帧与终态 `Response`，增量组装正文、推理摘要、工具调用与用量。
+//! 边界与依赖：归属 `crates/net/src/responses`，仅依赖 `kernel`、`serde`/`serde_json` 与 `crate::protocol`。
+//! 核心不变量/约束：增量与终态文本必须满足前缀一致；重复或残缺工具调用严格拒绝；在终态完成前断流必报错。
+
 use std::collections::BTreeMap;
 
 use kernel::{
@@ -7,7 +11,7 @@ use kernel::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::protocol::gateway_response_error;
+use crate::protocol::{gateway_response_error, AttemptFailure};
 
 #[derive(Deserialize)]
 #[serde(tag = "type")]
@@ -243,10 +247,12 @@ impl<'a> Accumulator<'a> {
         error.upstream_response_class = None;
         error
     }
-    fn gateway_error(&self, envelope: Value) -> StreamAttemptError {
+    fn gateway_error(&self, envelope: Value) -> AttemptFailure {
         match gateway_response_error(&envelope, &self.content, &self.reasoning) {
             Some(error) => error,
-            None => self.error("Gateway sent a Responses error without a readable reason"),
+            None => AttemptFailure::from(
+                self.error("Gateway sent a Responses error without a readable reason"),
+            ),
         }
     }
 
@@ -364,11 +370,7 @@ impl<'a> Accumulator<'a> {
         Ok(())
     }
 
-    pub(super) fn event(
-        &mut self,
-        data: &[u8],
-        emit: OnDelta<'_>,
-    ) -> Result<bool, StreamAttemptError> {
+    pub(super) fn event(&mut self, data: &[u8], emit: OnDelta<'_>) -> Result<bool, AttemptFailure> {
         let event: Event =
             serde_json::from_slice(data).map_err(|error| self.invalid_event(error))?;
         if !matches!(event, Event::Informational) {
@@ -440,7 +442,9 @@ impl<'a> Accumulator<'a> {
                 self.accept()?;
                 let function = self.function(output_index, item_id)?;
                 if !arguments.starts_with(&function.arguments) {
-                    return Err(self.error("Gateway sent inconsistent final function arguments"));
+                    return Err(self
+                        .error("Gateway sent inconsistent final function arguments")
+                        .into());
                 }
                 function.arguments = arguments;
             }
@@ -472,7 +476,7 @@ impl<'a> Accumulator<'a> {
         &mut self,
         mut response: Response,
         emit: OnDelta<'_>,
-    ) -> Result<(), StreamAttemptError> {
+    ) -> Result<(), AttemptFailure> {
         if let Some(error) = response.error {
             return Err(self.gateway_error(json!({"error":error})));
         }
@@ -492,17 +496,23 @@ impl<'a> Accumulator<'a> {
             }
             Status::Incomplete => {
                 let reason = response.incomplete_details.map(|details| details.reason);
-                return Err(self.error(match reason {
-                    Some(reason) => format!("Responses generation ended incomplete: {reason}"),
-                    None => "Responses generation ended incomplete".into(),
-                }));
+                return Err(self
+                    .error(match reason {
+                        Some(reason) => format!("Responses generation ended incomplete: {reason}"),
+                        None => "Responses generation ended incomplete".into(),
+                    })
+                    .into());
             }
-            Status::Failed => return Err(self.error("Responses generation failed")),
+            Status::Failed => return Err(self.error("Responses generation failed").into()),
             Status::Cancelled => {
-                return Err(self.error("Gateway cancelled the Responses generation"))
+                return Err(self
+                    .error("Gateway cancelled the Responses generation")
+                    .into())
             }
             Status::Queued | Status::InProgress => {
-                return Err(self.error("Gateway returned a nonterminal Responses status"))
+                return Err(self
+                    .error("Gateway returned a nonterminal Responses status")
+                    .into())
             }
         }
         if response.output.is_empty() && !self.done_items.is_empty() {
@@ -518,9 +528,9 @@ impl<'a> Accumulator<'a> {
                 || call.name.is_empty()
                 || !unique.insert(call.call_id.as_str())
             {
-                return Err(
-                    self.error("Responses completed with an unresolved or duplicate function call")
-                );
+                return Err(self
+                    .error("Responses completed with an unresolved or duplicate function call")
+                    .into());
             }
             serde_json::from_str::<serde_json::Map<String, Value>>(&call.arguments)
                 .map_err(|_| self.error("Responses completed with invalid function arguments"))?;

@@ -1,3 +1,7 @@
+//! 职责：统一用户审批关口（`AskGate`），承接安全护栏、站点访问、能力开启、SSH 主机信任与桌面控制逐窗口确认。
+//! 边界与依赖：归属 `crates/core/src/guard`（Layer 0），仅依赖 `kernel`、`tokio::sync`、`chrono` 与 `uuid`。
+//! 核心不变量/约束：等待期间必须释放任务持有的资源锁并在批准后重获锁才发出 `AskResolved(true)`；同回合卡片合并按 `rule_layer` 严格分层，`RuleLayer::Fixed` 永不并入非 `Fixed` 卡片且永不授予跨次豁免。
+
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
@@ -66,10 +70,12 @@ pub enum AskOutcome {
     Cancelled,
 }
 
+type MergeKey = (String, AskKind, RiskCategory, Option<RuleLayer>);
+
 struct PendingAsk {
     request: AskRequest,
     run_id: Option<String>,
-    merge_key: Option<(String, AskKind, RiskCategory)>,
+    merge_key: Option<MergeKey>,
     waiters: Vec<(u64, oneshot::Sender<AskDecision>)>,
 }
 
@@ -149,6 +155,12 @@ impl AskGate {
         Self::default()
     }
 
+    fn lock_state(&self) -> std::sync::MutexGuard<'_, AskGateState> {
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     /// Attaches a `HeldLockCounter` (e.g. `KeyedResourceLocks`) so `ask_and_wait` verifies
     /// `held_locks_count(run_id) == 0` at gate entry (Card 4.4).
     pub fn attach_held_lock_counter(&self, counter: Arc<dyn HeldLockCounter>) {
@@ -176,17 +188,18 @@ impl AskGate {
         }
 
         let (tx, rx) = oneshot::channel();
-        let mut state = self
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut state = self.lock_state();
         state.next_waiter_id = state.next_waiter_id.saturating_add(1);
         let waiter_id = state.next_waiter_id;
 
-        let merge_key = run_id
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(|rid| (rid.to_string(), req.kind, req.category));
+        let merge_key = if req.rule_layer == Some(RuleLayer::Fixed) {
+            None
+        } else {
+            run_id
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|rid| (rid.to_string(), req.kind, req.category, req.rule_layer))
+        };
 
         // Coalesce concurrent same-run same-kind requests into a single card (Section 6.2).
         if let Some(ref key) = merge_key {
@@ -267,10 +280,8 @@ impl AskGate {
         mut cancel_rx: Option<&mut watch::Receiver<bool>>,
         sink: &dyn EventSink,
     ) -> AskOutcome {
-        if let Some(rx) = cancel_rx.as_ref() {
-            if *rx.borrow() {
-                return AskOutcome::Cancelled;
-            }
+        if cancel_rx.as_ref().is_some_and(|rx| *rx.borrow()) {
+            return AskOutcome::Cancelled;
         }
 
         // Honor existing `ApproveForRun` grant for non-Fixed rules in the same run.
@@ -278,30 +289,23 @@ impl AskGate {
             run_id.map(str::trim).filter(|s| !s.is_empty()),
             req.rule_id.as_deref().filter(|s| !s.is_empty()),
         ) {
-            if req.rule_layer != Some(RuleLayer::Fixed) {
-                let state = self
-                    .state
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
-                if state.approved_for_run.contains(&(
+            if req.rule_layer != Some(RuleLayer::Fixed)
+                && self.lock_state().approved_for_run.contains(&(
                     rid.to_string(),
                     ask_kind_key(req.kind),
                     rule_id.to_string(),
-                )) {
-                    return AskOutcome::Approved {
-                        decision: KernelDecision::ApproveForRun,
-                        note: None,
-                    };
-                }
+                ))
+            {
+                return AskOutcome::Approved {
+                    decision: KernelDecision::ApproveForRun,
+                    note: None,
+                };
             }
         }
 
         // Card 4.4: Release any held resource lock BEFORE waiting for user response, then assert
         // `held_locks_count(run_id) == 0` at Ask gate entry so other runs are never blocked.
-        let active_lease = match ACTIVE_ASK_LOCK_LEASE.try_with(Arc::clone) {
-            Ok(lease) => Some(lease),
-            Err(_) => None,
-        };
+        let active_lease = ACTIVE_ASK_LOCK_LEASE.try_with(Arc::clone).ok();
         if let Some(ref lease) = active_lease {
             lease.release_before_ask().await;
         }
@@ -331,42 +335,69 @@ impl AskGate {
             }
         }
 
+        if cancel_rx.as_ref().is_some_and(|rx| *rx.borrow()) {
+            return AskOutcome::Cancelled;
+        }
+
         let (registered, mut rx, mut guard) = self.register_guarded(run_id, req);
         let req_id = registered.request_id.clone();
         sink.emit(RunEvent::AskRequired(registered));
 
-        let wait_result = if let Some(cancel) = cancel_rx.as_mut() {
-            loop {
-                tokio::select! {
-                    biased;
-                    changed = cancel.changed() => {
-                        if changed.is_ok() && *cancel.borrow() {
-                            // The guard removes this waiter; once nobody waits, the card is closed.
-                            drop(guard);
-                            if !self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).pending.contains_key(&req_id) {
-                                sink.emit(RunEvent::AskResolved(AskResolvedPayload {
-                                    request_id: req_id, approved: false, note: Some("Cancelled".to_string()),
-                                }));
-                            }
-                            return AskOutcome::Cancelled;
+        let wait_result = match cancel_rx.as_deref_mut() {
+            Some(cancel) => {
+                let cancelled = if *cancel.borrow() {
+                    None
+                } else {
+                    tokio::select! {
+                        biased;
+                        c = async { cancel.wait_for(|v| *v).await.is_ok() } => {
+                            if c { None } else { Some(rx.await) }
                         }
-                        if changed.is_err() {
-                            // Sender dropped without cancelling; continue waiting for user decision.
-                            break rx.await;
-                        }
+                        decision = &mut rx => Some(decision),
                     }
-                    decision = &mut rx => {
-                        break decision;
+                };
+                let Some(decision) = cancelled else {
+                    drop(guard);
+                    if !self.lock_state().pending.contains_key(&req_id) {
+                        sink.emit(RunEvent::AskResolved(AskResolvedPayload {
+                            request_id: req_id,
+                            approved: false,
+                            note: Some("Cancelled".to_string()),
+                        }));
                     }
-                }
+                    return AskOutcome::Cancelled;
+                };
+                decision
             }
-        } else {
-            rx.await
+            None => rx.await,
         };
 
         guard.disarm();
-        let outcome = match wait_result {
+        match wait_result {
             Ok(res) if res.approved => {
+                // Card 4.4 / CE-03: Check upfront cancellation, re-acquire the resource lock
+                // BEFORE emitting `AskResolved(true)`, and remain cancellable across spurious updates.
+                if let Some(cancel) = cancel_rx {
+                    if *cancel.borrow() {
+                        return AskOutcome::Cancelled;
+                    }
+                    if let Some(lease) = active_lease {
+                        let reacquire = lease.reacquire_after_ask();
+                        tokio::pin!(reacquire);
+                        tokio::select! {
+                            biased;
+                            cancelled = async { cancel.wait_for(|c| *c).await.is_ok() } => {
+                                if cancelled {
+                                    return AskOutcome::Cancelled;
+                                }
+                                reacquire.await;
+                            }
+                            () = &mut reacquire => {}
+                        }
+                    }
+                } else if let Some(lease) = active_lease {
+                    lease.reacquire_after_ask().await;
+                }
                 sink.emit(RunEvent::AskResolved(AskResolvedPayload {
                     request_id: req_id,
                     approved: true,
@@ -396,30 +427,7 @@ impl AskGate {
                 }
             }
             Err(_) => AskOutcome::Cancelled,
-        };
-
-        // Card 4.4: Re-acquire the released resource lock after user approves so tool execution
-        // resumes with exclusive ownership (cancellable while waiting on re-acquisition).
-        if let Some(lease) = active_lease {
-            if matches!(outcome, AskOutcome::Approved { .. }) {
-                if let Some(cancel) = cancel_rx {
-                    tokio::select! {
-                        biased;
-                        changed = cancel.changed() => {
-                            if changed.is_ok() && *cancel.borrow() {
-                                return AskOutcome::Cancelled;
-                            }
-                            lease.reacquire_after_ask().await;
-                        }
-                        _ = lease.reacquire_after_ask() => {}
-                    }
-                } else {
-                    lease.reacquire_after_ask().await;
-                }
-            }
         }
-
-        outcome
     }
 
     /// Resolves a pending request with a rich Section 6.2 `AskDecision`
@@ -430,10 +438,7 @@ impl AskGate {
         decision: KernelDecision,
     ) -> Result<bool, AppError> {
         let entry = {
-            let mut state = self
-                .state
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut state = self.lock_state();
             let removed = state.pending.remove(request_id);
             if let Some(ref pending) = removed {
                 if matches!(decision, KernelDecision::ApproveForRun)
@@ -480,7 +485,19 @@ impl AskGate {
             return Ok(false);
         };
 
-        let (approved, note) = match &decision {
+        let effective_decision = if pending.request.rule_layer == Some(RuleLayer::Fixed) {
+            match decision {
+                KernelDecision::ApproveOnce
+                | KernelDecision::ApproveForRun
+                | KernelDecision::ApproveForConversation
+                | KernelDecision::AllowSessionPrefix { .. } => KernelDecision::ApproveOnce,
+                deny @ KernelDecision::Deny { .. } => deny,
+            }
+        } else {
+            decision
+        };
+
+        let (approved, note) = match &effective_decision {
             KernelDecision::ApproveOnce
             | KernelDecision::ApproveForRun
             | KernelDecision::ApproveForConversation
@@ -494,7 +511,7 @@ impl AskGate {
             let payload = AskDecision {
                 request_id: request_id.to_string(),
                 approved,
-                decision: decision.clone(),
+                decision: effective_decision.clone(),
                 note: note.clone(),
                 resolved_at: resolved_at.clone(),
             };
@@ -507,11 +524,7 @@ impl AskGate {
 
     /// Returns all command prefixes approved for this conversation session via `AllowSessionPrefix`.
     pub fn session_allowed_prefixes(&self, conversation_id: &str) -> Vec<String> {
-        let state = self
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        state
+        self.lock_state()
             .allowed_session_prefixes
             .get(conversation_id)
             .cloned()
@@ -521,22 +534,16 @@ impl AskGate {
     /// Returns whether a non-Fixed conversation-scoped grant (e.g. `perm.collaborate_write`)
     /// has been approved for this conversation in the current session.
     pub fn has_conversation_rule_grant(&self, conversation_id: &str, rule_id: &str) -> bool {
-        let state = self
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        state
+        self.lock_state()
             .approved_for_conversation
             .contains(&(conversation_id.to_string(), rule_id.to_string()))
     }
 
     /// Clears session-level `AllowSessionPrefix` approvals for a conversation.
     pub fn clear_session_prefixes(&self, conversation_id: &str) {
-        let mut state = self
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        state.allowed_session_prefixes.remove(conversation_id);
+        self.lock_state()
+            .allowed_session_prefixes
+            .remove(conversation_id);
     }
 
     /// Backwards-compatible resolver (`approved: bool, note: Option<String>`).
@@ -551,14 +558,7 @@ impl AskGate {
         } else {
             KernelDecision::Deny { note: note.clone() }
         };
-        let entry = {
-            let mut state = self
-                .state
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            state.pending.remove(request_id)
-        };
-        let Some(pending) = entry else {
+        let Some(pending) = self.lock_state().pending.remove(request_id) else {
             return Ok(false);
         };
         let resolved_at = Utc::now().to_rfc3339();
@@ -580,11 +580,8 @@ impl AskGate {
 
     /// Returns all currently pending confirmation requests ordered deterministically.
     pub fn list_pending(&self) -> Vec<AskRequest> {
-        let state = self
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mut items: Vec<AskRequest> = state
+        let mut items: Vec<AskRequest> = self
+            .lock_state()
             .pending
             .values()
             .map(|entry| entry.request.clone())
@@ -600,11 +597,7 @@ impl AskGate {
     /// Removes a pending request without resolving it.
     #[cfg(test)]
     pub(crate) fn cancel_pending(&self, request_id: &str) -> bool {
-        let mut state = self
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        state.pending.remove(request_id).is_some()
+        self.lock_state().pending.remove(request_id).is_some()
     }
 
     /// Legacy timeout-based helper kept for unit tests.
@@ -775,5 +768,230 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[tokio::test]
+    async fn ce02_never_merges_fixed_ask_into_default_card_or_grants_approve_for_run_across_fixed_rule(
+    ) {
+        let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
+
+        for fixed_first in [false, true] {
+            let gate = AskGate::new();
+            let run_id = if fixed_first {
+                "run-fixed-1"
+            } else {
+                "run-def-1"
+            };
+
+            let mut fixed_req = sample_req("conv-ce02", "exec -> rm -rf build", RuleLayer::Fixed);
+            fixed_req.rule_id = Some("fixed_destructive".to_string());
+            let mut default_req =
+                sample_req("conv-ce02", "click -> button.submit", RuleLayer::Default);
+            default_req.rule_id = Some("default_submit".to_string());
+
+            let g_def = gate.clone();
+            let s_def = Arc::clone(&sink);
+            let g_fix = gate.clone();
+            let s_fix = Arc::clone(&sink);
+
+            let (t_def, t_fix) = if fixed_first {
+                let tf = tokio::spawn(async move {
+                    g_fix
+                        .ask_and_wait(Some(run_id), fixed_req, None, s_fix.as_ref())
+                        .await
+                });
+                tokio::time::sleep(Duration::from_millis(10)).await;
+                let td = tokio::spawn(async move {
+                    g_def
+                        .ask_and_wait(Some(run_id), default_req, None, s_def.as_ref())
+                        .await
+                });
+                (td, tf)
+            } else {
+                let td = tokio::spawn(async move {
+                    g_def
+                        .ask_and_wait(Some(run_id), default_req, None, s_def.as_ref())
+                        .await
+                });
+                tokio::time::sleep(Duration::from_millis(10)).await;
+                let tf = tokio::spawn(async move {
+                    g_fix
+                        .ask_and_wait(Some(run_id), fixed_req, None, s_fix.as_ref())
+                        .await
+                });
+                (td, tf)
+            };
+
+            tokio::time::sleep(Duration::from_millis(15)).await;
+            let pending = gate.list_pending();
+            assert_eq!(
+                pending.len(),
+                2,
+                "fixed_first={fixed_first}: RuleLayer::Fixed and RuleLayer::Default must never coalesce"
+            );
+            let def_card = pending
+                .iter()
+                .find(|p| p.rule_layer == Some(RuleLayer::Default))
+                .expect("default card");
+            let fix_card = pending
+                .iter()
+                .find(|p| p.rule_layer == Some(RuleLayer::Fixed))
+                .expect("fixed card");
+
+            // Approving the Default card for the run must NOT approve the Fixed waiter!
+            gate.resolve_with_decision(&def_card.request_id, KernelDecision::ApproveForRun)
+                .expect("resolve default");
+            let def_out = t_def.await.expect("join default");
+            assert!(matches!(
+                def_out,
+                AskOutcome::Approved {
+                    decision: KernelDecision::ApproveForRun,
+                    ..
+                }
+            ));
+            tokio::task::yield_now().await;
+            assert!(
+                !t_fix.is_finished(),
+                "fixed_first={fixed_first}: ApproveForRun on Default card must never resolve Fixed ask"
+            );
+
+            // Even if a caller submits ApproveForRun against the Fixed card directly, it is clamped
+            // to ApproveOnce and grants zero run-level exemption.
+            gate.resolve_with_decision(&fix_card.request_id, KernelDecision::ApproveForRun)
+                .expect("resolve fixed");
+            let fix_out = t_fix.await.expect("join fixed");
+            assert!(
+                matches!(
+                    fix_out,
+                    AskOutcome::Approved {
+                        decision: KernelDecision::ApproveOnce,
+                        ..
+                    }
+                ),
+                "Fixed card resolution must clamp ApproveForRun to ApproveOnce, got {fix_out:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn ce03_emits_ask_resolved_only_after_lock_reacquire_and_never_hangs_on_prior_cancel() {
+        struct RealMutexLease {
+            resource: Arc<tokio::sync::Mutex<()>>,
+            held: tokio::sync::Mutex<Option<tokio::sync::OwnedMutexGuard<()>>>,
+            on_release: Option<Box<dyn Fn() + Send + Sync>>,
+        }
+        impl RealMutexLease {
+            fn arc(
+                resource: &Arc<tokio::sync::Mutex<()>>,
+                initial: Option<tokio::sync::OwnedMutexGuard<()>>,
+                on_release: Option<Box<dyn Fn() + Send + Sync>>,
+            ) -> Arc<dyn TaskResourceLockLease> {
+                Arc::new(Self {
+                    resource: Arc::clone(resource),
+                    held: tokio::sync::Mutex::new(initial),
+                    on_release,
+                })
+            }
+        }
+        impl TaskResourceLockLease for RealMutexLease {
+            fn release_before_ask<'a>(&'a self) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+                Box::pin(async move {
+                    let _ = self.held.lock().await.take();
+                    if let Some(ref cb) = self.on_release {
+                        cb();
+                    }
+                })
+            }
+            fn reacquire_after_ask<'a>(&'a self) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+                Box::pin(async move {
+                    *self.held.lock().await = Some(Arc::clone(&self.resource).lock_owned().await);
+                })
+            }
+        }
+
+        let gate = AskGate::new();
+        let resource = Arc::new(tokio::sync::Mutex::new(()));
+        let resolved_states = Arc::new(Mutex::new(Vec::<(bool, bool)>::new()));
+        let (res_s, states_s) = (Arc::clone(&resource), Arc::clone(&resolved_states));
+        let sink: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
+            if let RunEvent::AskResolved(p) = ev {
+                states_s
+                    .lock()
+                    .unwrap()
+                    .push((p.approved, res_s.try_lock().is_err()));
+            }
+        });
+
+        let initial = Arc::clone(&resource).lock_owned().await;
+        let lease_a = RealMutexLease::arc(&resource, Some(initial), None);
+        let (g1, s1) = (gate.clone(), Arc::clone(&sink));
+        let run_a = tokio::spawn(async move {
+            let req = sample_req("conv-ce03", "click -> submit", RuleLayer::Default);
+            scope_ask_lock_lease(lease_a, g1.ask_and_wait(Some("run-a"), req, None, &*s1)).await
+        });
+
+        tokio::time::sleep(Duration::from_millis(15)).await;
+        let contender_guard = Arc::clone(&resource).lock_owned().await;
+        let pending_a = gate.list_pending()[0].request_id.clone();
+        gate.resolve_with_decision(&pending_a, KernelDecision::ApproveOnce)
+            .expect("approve run_a");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert!(resolved_states.lock().unwrap().is_empty());
+        drop(contender_guard);
+        let out_a = tokio::time::timeout(Duration::from_secs(1), run_a)
+            .await
+            .expect("run_a finishes")
+            .expect("join run_a");
+        assert!(matches!(out_a, AskOutcome::Approved { .. }));
+        assert_eq!(*resolved_states.lock().unwrap(), vec![(true, true)]);
+
+        let held_forever = Arc::clone(&resource).lock_owned().await;
+        let (cancel_tx, mut cancel_rx) = watch::channel(false);
+        let tx_rel = cancel_tx.clone();
+        let lease_c = RealMutexLease::arc(
+            &resource,
+            None,
+            Some(Box::new(move || {
+                let _ = tx_rel.send(true);
+            })),
+        );
+        let req_c = sample_req("conv-ce03", "click -> danger", RuleLayer::Default);
+        let out_c = tokio::time::timeout(
+            Duration::from_millis(200),
+            scope_ask_lock_lease(
+                lease_c,
+                gate.ask_and_wait(Some("run-c"), req_c, Some(&mut cancel_rx), &*sink),
+            ),
+        )
+        .await
+        .expect("prior cancel must never hang");
+        assert!(matches!(out_c, AskOutcome::Cancelled));
+
+        let (reacq_tx, mut reacq_rx) = watch::channel(false);
+        let lease_d = RealMutexLease::arc(&resource, None, None);
+        let (g3, s3) = (gate.clone(), Arc::clone(&sink));
+        let run_d = tokio::spawn(async move {
+            let req = sample_req("conv-ce03", "click -> blocked", RuleLayer::Default);
+            scope_ask_lock_lease(
+                lease_d,
+                g3.ask_and_wait(Some("run-d"), req, Some(&mut reacq_rx), &*s3),
+            )
+            .await
+        });
+        tokio::time::sleep(Duration::from_millis(15)).await;
+        let pending_d = gate.list_pending()[0].request_id.clone();
+        gate.resolve_with_decision(&pending_d, KernelDecision::ApproveOnce)
+            .expect("approve run_d");
+        tokio::time::sleep(Duration::from_millis(15)).await;
+        reacq_tx.send(false).expect("spurious non-cancel update");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        reacq_tx.send(true).expect("cancel during reacquire");
+        let out_d = tokio::time::timeout(Duration::from_millis(200), run_d)
+            .await
+            .expect("cancel during lock reacquire must not hang")
+            .expect("join run_d");
+        assert!(matches!(out_d, AskOutcome::Cancelled));
+        assert_eq!(*resolved_states.lock().unwrap(), vec![(true, true)]);
+        drop(held_forever);
     }
 }
