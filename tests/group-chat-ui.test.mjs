@@ -6,8 +6,9 @@ import path from "node:path";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { bundleHarness } from "./helpers/ssr.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
-const outDir = path.resolve(".test-cache/group-chat-ui");
+const outDir = scratchDir("group-chat-ui");
 const ui = await bundleHarness(outDir, "group-chat-ui", [
   'export { GroupMembersBar } from "@/features/chat/GroupMembersBar";',
   'export { ChatMessageItem } from "@/features/chat/ChatMessageItem";',

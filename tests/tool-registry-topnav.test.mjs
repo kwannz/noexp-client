@@ -2,17 +2,15 @@
 // buttons and the right tool area tabs are generated from the one tool registry, rendered through
 // the real components with the real layout store.
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { bundleHarness } from "./helpers/ssr.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
-const cacheDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", ".test-cache");
-await mkdir(cacheDir, { recursive: true });
-const outDir = await mkdtemp(path.join(cacheDir, "tool-registry-topnav-"));
+const outDir = scratchDir("tool-registry-topnav");
 test.after(() => rm(outDir, { recursive: true, force: true }));
 const ui = await bundleHarness(outDir, "registry-topnav", [
   'export { TopNav } from "@/app/TopNav";',

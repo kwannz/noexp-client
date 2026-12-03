@@ -1,18 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { bundleHarness } from "./helpers/ssr.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
 const exec = promisify(execFile);
-const cacheDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", ".test-cache");
-await mkdir(cacheDir, { recursive: true });
-const outDir = await mkdtemp(path.join(cacheDir, "ui-audit-"));
+const outDir = scratchDir("ui-audit");
 test.after(() => rm(outDir, { recursive: true, force: true }));
 const ui = await bundleHarness(outDir, "audit", [
   'export { I18nProvider, createTranslator } from "@/core/i18n";',

@@ -17,8 +17,9 @@ import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { chromiumExecutable, clickButton, selectHistoryItem, startTestChromium, until } from "./helpers/chromium.mjs";
 import { bundleAndImport } from "./helpers/ssr.mjs";
 import { deferCleanup } from "./helpers/cleanup.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
-const OUT_DIR = path.resolve(".test-cache/creao-transcription");
+const OUT_DIR = scratchDir("creao-transcription");
 
 test.after(async () => {
   await rm(OUT_DIR, { recursive: true, force: true });

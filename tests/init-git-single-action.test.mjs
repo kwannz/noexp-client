@@ -9,8 +9,9 @@ import { startServer } from "../bench/lib/server.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { chromiumExecutable, startTestChromium } from "./helpers/chromium.mjs";
 import { cleanupResources } from "./helpers/cleanup.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
-const HARNESS_DIR = path.resolve(".test-cache/ws01-init-git");
+const HARNESS_DIR = scratchDir("ws01-init-git");
 
 /**
  * The review panel and the file panel each get "Initialize Git" from the app as a prop. Both are

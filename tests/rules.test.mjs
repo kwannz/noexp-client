@@ -7,9 +7,10 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "vite";
 import { importBuiltFile } from "../scripts/lib/import-built.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
 const rootDir = path.resolve(".");
-const outDir = path.resolve(".test-cache-rules");
+const outDir = scratchDir("rules");
 
 async function loadTsModule(entryRelPath, outFileName) {
   await build({

@@ -11,6 +11,7 @@ import { startServer } from "../bench/lib/server.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { bundleHarness } from "./helpers/ssr.mjs";
 import { deferCleanup } from "./helpers/cleanup.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
 test("settings describes a real file-backed gateway credential in all three locales", async (t) => {
   const scratch = await mkdtemp(path.join(tmpdir(), "noexp-settings-key-"));
@@ -31,8 +32,7 @@ test("settings describes a real file-backed gateway credential in all three loca
   assert.ok(config.apiKeyHint);
   assert.equal(config.apiKey, "");
 
-  await mkdir(".test-cache", { recursive: true });
-  const bundle = await mkdtemp(path.resolve(".test-cache/settings-key-"));
+  const bundle = scratchDir("settings-key");
   deferCleanup(t, () => rm(bundle, { recursive: true, force: true }));
   const { I18nProvider, SettingsDrawer } = await bundleHarness(bundle, "settings-key", [
     'export { I18nProvider } from "@/core/i18n";',
@@ -75,8 +75,7 @@ test("[UX-KEY-1] a pasted paragraph is refused by the real save path and Setting
   const tooLong = await client.commandRaw("save_config", { config: { ...original, apiKey: "k".repeat(300) } });
   assert.equal(tooLong.json.code, "CFG-003");
 
-  await mkdir(".test-cache", { recursive: true });
-  const bundle = await mkdtemp(path.resolve(".test-cache/settings-key-shape-"));
+  const bundle = scratchDir("settings-key-shape");
   deferCleanup(t, () => rm(bundle, { recursive: true, force: true }));
   const { I18nProvider, SaveErrorNotice } = await bundleHarness(bundle, "settings-key-shape", [
     'export { I18nProvider } from "@/core/i18n";',

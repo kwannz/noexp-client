@@ -7,10 +7,11 @@ import { connect } from "../bench/lib/client.mjs";
 import { startServer } from "../bench/lib/server.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { bundleAndImport } from "./helpers/ssr.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
 test("[Browser] closing tabs preserves each chat's live binding and per-tab UI results", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "noexp-browser-workspace-"));
-  const moduleDir = await mkdtemp(path.resolve(".test-cache-browser-workspace-"));
+  const moduleDir = scratchDir("browser-workspace");
   let client;
   let server;
   try {

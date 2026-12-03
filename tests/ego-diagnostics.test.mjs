@@ -5,8 +5,9 @@ import path from "node:path";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { bundleHarness } from "./helpers/ssr.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
-const outDir = path.resolve(".test-cache-ego-diagnostics");
+const outDir = scratchDir("ego-diagnostics");
 test.after(() => rm(outDir, { recursive: true, force: true }));
 
 test("[EGO-READY-01] real diagnostics drawer localizes runtime recovery and preserves supplied diagnostic detail", async () => {

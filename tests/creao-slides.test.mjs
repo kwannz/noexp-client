@@ -15,8 +15,9 @@ import tailwindcss from "tailwindcss";
 import { build } from "vite";
 import { chromiumExecutable, clickButton, downloadedFile, startTestChromium, until } from "./helpers/chromium.mjs";
 import { bundleAndImport } from "./helpers/ssr.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
-const OUT_DIR = path.resolve(".test-cache/creao-slides");
+const OUT_DIR = scratchDir("creao-slides");
 const FONTS = { title: "Georgia, serif", body: "system-ui, sans-serif", mono: "monospace" };
 
 test.after(async () => {

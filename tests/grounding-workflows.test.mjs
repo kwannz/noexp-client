@@ -9,8 +9,9 @@ import { build } from "vite";
 import { runAllChecks } from "../scripts/check.mjs";
 import { bundleHarness } from "./helpers/ssr.mjs";
 import { importBuiltFile } from "../scripts/lib/import-built.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
-const outDir = path.resolve(".test-cache-round3-p2-ui");
+const outDir = scratchDir("round3-p2-ui");
 
 async function loadTsModule(entryRelPath, outFileName) {
   await build({

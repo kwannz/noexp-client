@@ -2,8 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
 import { bundleAndImport } from "./helpers/ssr.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
-const OUT_DIR = path.resolve(".test-cache/card3-streaming-raf");
+const OUT_DIR = scratchDir("card3-streaming-raf");
 
 async function loadModules() {
   const [bufferMod, runStoreMod] = await Promise.all([

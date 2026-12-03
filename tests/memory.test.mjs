@@ -4,9 +4,10 @@ import { rm } from "node:fs/promises";
 import path from "node:path";
 import { build } from "vite";
 import { importBuiltFile } from "../scripts/lib/import-built.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
 const rootDir = path.resolve(".");
-const outDir = path.resolve(".test-cache-stage5-memory");
+const outDir = scratchDir("stage5-memory");
 
 async function loadTsModule(entryRelPath, outFileName) {
   await build({

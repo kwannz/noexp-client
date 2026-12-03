@@ -5,8 +5,9 @@ import os from "node:os";
 import path from "node:path";
 import { bundleAndImport } from "./helpers/ssr.mjs";
 import { checkI18nCatalog } from "../scripts/check-i18n.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
-const outDir = path.resolve(".test-cache-i18n-catalog");
+const outDir = scratchDir("i18n-catalog");
 
 test.after(async () => {
   await rm(outDir, { recursive: true, force: true });

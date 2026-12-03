@@ -5,8 +5,9 @@ import { rm } from "node:fs/promises";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { bundleHarness } from "./helpers/ssr.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
-const outDir = path.resolve(".test-cache-review-ws01");
+const outDir = scratchDir("review-ws01");
 
 test.after(async () => {
   await rm(outDir, { recursive: true, force: true });

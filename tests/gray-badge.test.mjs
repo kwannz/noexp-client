@@ -13,6 +13,7 @@ import { startServer } from "../bench/lib/server.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { bundleHarness } from "./helpers/ssr.mjs";
 import { deferCleanup } from "./helpers/cleanup.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
 const LOCALES = [
   ["en", "Gray", "Gray build: test gateway pro.noexp.net"],
@@ -35,8 +36,7 @@ async function realConfig(t, binary) {
 }
 
 async function renderTopNav(t, config) {
-  await mkdir(".test-cache", { recursive: true });
-  const bundle = await mkdtemp(path.resolve(".test-cache/gray-badge-"));
+  const bundle = scratchDir("gray-badge");
   deferCleanup(t, () => rm(bundle, { recursive: true, force: true }));
   const { I18nProvider, TopNav } = await bundleHarness(bundle, "gray-badge", [
     'export { I18nProvider } from "@/core/i18n";',

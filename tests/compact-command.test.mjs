@@ -9,8 +9,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "vite";
 import { bundleHarness } from "./helpers/ssr.mjs";
 import { chromiumExecutable, clickButton, startTestChromium, until } from "./helpers/chromium.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
-const outDir = path.resolve(".test-cache-compact-command");
+const outDir = scratchDir("compact-command");
 
 test.after(async () => {
   await rm(outDir, { recursive: true, force: true });
@@ -230,7 +231,7 @@ test("[CTX-UX-01] a send while compacting by hand waits in the queue, as pi queu
 });
 
 async function bundleDrawerHarness(dir) {
-  // The entry lives inside the repo so react resolves from its node_modules.
+  // The scratch folder links the repo's node_modules, so react resolves from there.
   await mkdir(outDir, { recursive: true });
   const entry = path.join(outDir, "drawer-entry.tsx");
   await writeFile(entry, `

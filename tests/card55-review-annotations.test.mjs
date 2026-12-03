@@ -5,8 +5,9 @@ import { rm } from "node:fs/promises";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { bundleAndImport, bundleHarness } from "./helpers/ssr.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
-const outDir = path.resolve(".test-cache-card55-review");
+const outDir = scratchDir("card55-review");
 
 test("R4 formatReviewAnnotationsMessage formats single-line and range annotations and caps quotes at 5 lines", async () => {
   try {
@@ -118,7 +119,7 @@ test("R4 formatReviewAnnotationsMessage formats single-line and range annotation
 });
 
 test("[M21 #5] SplitWorkspace mounts fanoutBar strictly inside Review tab with empty:hidden and Fanout launches Review tab", async () => {
-  const uiOutDir = path.resolve(".test-cache-card55-split-fanout");
+  const uiOutDir = scratchDir("card55-split-fanout");
   try {
     const mod = await bundleHarness(
       uiOutDir,

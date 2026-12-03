@@ -1,17 +1,14 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { startServer } from "../bench/lib/server.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { bundleHarness } from "./helpers/ssr.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
 test("[GOV-030] every conversation-list refresh keeps the active search and keeps side chats out of the sidebar", async (t) => {
-  // Bundles must sit inside the repo so they resolve the project's node_modules.
-  const cacheDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", ".test-cache");
-  await mkdir(cacheDir, { recursive: true });
-  const dir = await mkdtemp(path.join(cacheDir, "conversation-list-"));
+  const dir = scratchDir("conversation-list");
   const distDir = path.join(dir, "dist");
   await mkdir(distDir);
   await writeFile(path.join(distDir, "index.html"), "<!doctype html><title>Local HTTP shell</title>");

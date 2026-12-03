@@ -10,10 +10,11 @@ import { startServer } from "../bench/lib/server.mjs";
 import { makeWorkspace } from "../bench/lib/tools.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { bundleHarness } from "./helpers/ssr.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
 test("[Terminal] separate chats run simultaneous commands and stop their own process, including while approval is pending", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "noexp-terminal-"));
-  const bundleDir = await mkdtemp(path.resolve(".test-cache-terminal-scope-"));
+  const bundleDir = scratchDir("terminal-scope");
   const originalFetch = globalThis.fetch;
   let server, client, unsubscribe;
   try {

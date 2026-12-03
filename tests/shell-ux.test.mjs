@@ -5,9 +5,10 @@ import path from "node:path";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { bundleAndImport, bundleHarness } from "./helpers/ssr.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
 const rootDir = path.resolve(".");
-const outDir = path.resolve(".test-cache-stage3-shell-ux");
+const outDir = scratchDir("stage3-shell-ux");
 
 test.after(async () => {
   await rm(outDir, { recursive: true, force: true });

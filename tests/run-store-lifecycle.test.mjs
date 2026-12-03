@@ -3,13 +3,14 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { build } from "vite";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
 const REPO = path.resolve(".");
 let cachedRunStoreModule = null;
 
 async function loadRunStore() {
   if (cachedRunStoreModule) return cachedRunStoreModule;
-  const outDir = path.join(REPO, ".test-cache", "run-store");
+  const outDir = scratchDir("run-store");
   await build({
     configFile: false,
     logLevel: "silent",

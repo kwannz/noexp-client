@@ -9,9 +9,10 @@ import { startServer } from "../bench/lib/server.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { build } from "vite";
 import { importBuiltFile } from "../scripts/lib/import-built.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
 const rootDir = path.resolve(".");
-const outDir = path.resolve(".test-cache-artifact-sandbox");
+const outDir = scratchDir("artifact-sandbox");
 
 async function buildAndImport(relInput, outName) {
   await build({

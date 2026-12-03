@@ -10,10 +10,11 @@ import { startServer } from "../bench/lib/server.mjs";
 import { makeWorkspace } from "../bench/lib/tools.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { bundleHarness } from "./helpers/ssr.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
 test("[UX-01] the fanout store refuses a merge or discard while another one is still running", async (t) => {
   const dir = await mkdtemp(path.join(tmpdir(), "noexp-fanout-store-"));
-  const bundleDir = await mkdtemp(path.resolve(".test-cache-fanout-store-"));
+  const bundleDir = scratchDir("fanout-store");
   const originalFetch = globalThis.fetch;
   const gateway = await createGateway();
   let server, client;

@@ -5,9 +5,10 @@ import path from "node:path";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { bundleHarness } from "./helpers/ssr.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
 // CTX-TRIG-01: the composer's usage meter marks where this run compacts, not a fixed 60%/80%.
-const outDir = path.resolve(".test-cache/usage-meter-threshold");
+const outDir = scratchDir("usage-meter-threshold");
 const ui = await bundleHarness(outDir, "usage-meter-threshold", [
   'export { I18nProvider } from "@/core/i18n";',
   'export { UsageMeter } from "@/features/chat/UsageMeter";',

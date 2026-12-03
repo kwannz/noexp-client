@@ -8,11 +8,11 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { startServer } from "../bench/lib/server.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { bundleHarness } from "./helpers/ssr.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
 test("[WS-01] a plain bound folder says turns get no checkpoints and initializes Git in one click", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "noexp-ws01-plain-"));
-  await mkdir(path.resolve(".test-cache"), { recursive: true });
-  const bundleDir = await mkdtemp(path.resolve(".test-cache/ws01-plain-"));
+  const bundleDir = scratchDir("ws01-plain");
   const originalFetch = globalThis.fetch;
   let server;
   try {

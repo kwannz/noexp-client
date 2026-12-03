@@ -3,11 +3,10 @@
 // keyboard focus back to that entry when it closes, and no capability of the former duplicate
 // entries is lost.
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
 import { build } from "vite";
 import { connect } from "../bench/lib/client.mjs";
 import { BENCH_MODEL, createGateway } from "../bench/lib/gateway.mjs";
@@ -17,6 +16,7 @@ import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { chromiumExecutable, clickButton, clickElement, pressKey, selectHistoryItem, startTestChromium, until } from "./helpers/chromium.mjs";
 import { cleanupResources } from "./helpers/cleanup.mjs";
 import { bundleHarness } from "./helpers/ssr.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
 const TOOLS = '[data-workspace-region="tools"]';
 const DIALOG = 'div[role="dialog"][aria-modal="true"]';
@@ -34,15 +34,12 @@ const CAPABILITIES = {
   toolArea: ["files", "diff", "preview", "browser", "terminal", "review"],
 };
 
-const cacheDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", ".test-cache");
-
 test("[UI-04-REG] each registered tool opens from its single entry at 1440px and 390px, focus returns to it, and no capability is lost", async (t) => {
   const executable = chromiumExecutable();
   if (!executable) return t.skip("Requires a separate test Chromium profile; set NOEXP_TEST_CHROMIUM_BIN");
   if (process.env.EGO_BROWSER_BIN) return t.skip("EGO_BROWSER_BIN would let the Browser tab start a real ego lite");
-  await mkdir(cacheDir, { recursive: true });
   const dir = await mkdtemp(path.join(tmpdir(), "noexp-tool-registry-"));
-  const harnessDir = await mkdtemp(path.join(cacheDir, "tool-registry-real-"));
+  const harnessDir = scratchDir("tool-registry-real");
   const gateway = await createGateway();
   let server, client, browser;
   let bodyError;

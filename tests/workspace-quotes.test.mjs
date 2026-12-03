@@ -9,11 +9,11 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { startServer } from "../bench/lib/server.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { bundleHarness } from "./helpers/ssr.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
 test("[PORT-DESK-QUOTE] committed lines, changed diff lines and terminal output quote their real origin", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "noexp-quotes-"));
-  await mkdir(path.resolve(".test-cache"), { recursive: true });
-  const bundleDir = await mkdtemp(path.resolve(".test-cache/quotes-"));
+  const bundleDir = scratchDir("quotes");
   const originalFetch = globalThis.fetch;
   let server;
   try {

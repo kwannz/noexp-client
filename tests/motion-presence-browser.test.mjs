@@ -13,8 +13,9 @@ import tailwindcss from "tailwindcss";
 import { build } from "vite";
 import { chromiumExecutable, startTestChromium } from "./helpers/chromium.mjs";
 import { cleanupResources } from "./helpers/cleanup.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
-const OUT_DIR = path.resolve(".test-cache/motion-presence-browser");
+const OUT_DIR = scratchDir("motion-presence-browser");
 
 const HARNESS = `
 import React, { useState } from "react";

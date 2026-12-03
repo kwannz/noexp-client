@@ -8,9 +8,10 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { build, loadConfigFromFile } from "vite";
 import { importBuiltFile } from "../scripts/lib/import-built.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
 const ROOT = process.cwd();
-const outDir = path.resolve(".test-cache-security-hardening");
+const outDir = scratchDir("security-hardening");
 
 async function loadTsModule(entryRelPath, outFileName) {
   await build({

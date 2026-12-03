@@ -1,17 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { bundleHarness } from "./helpers/ssr.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
-const cacheDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", ".test-cache");
-await mkdir(cacheDir, { recursive: true });
-const outDir = await mkdtemp(path.join(cacheDir, "ui-redesign-"));
+const outDir = scratchDir("ui-redesign");
 test.after(() => rm(outDir, { recursive: true, force: true }));
 const ui = await bundleHarness(outDir, "redesign", [
   'export { useTheme } from "@/core/theme";',

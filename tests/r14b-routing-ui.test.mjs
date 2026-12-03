@@ -5,8 +5,9 @@ import path from "node:path";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { bundleHarness } from "./helpers/ssr.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
-const outDir = path.resolve(".test-cache/terra-routing");
+const outDir = scratchDir("terra-routing");
 const ui = await bundleHarness(outDir, "terra-routing", [
   'export { I18nProvider } from "@/core/i18n";',
   'export { isSettingsDraftDirty } from "@/features/settings/SettingsDrawer";',

@@ -4,8 +4,9 @@ import { rm } from "node:fs/promises";
 import path from "node:path";
 import { build } from "vite";
 import { importBuiltFile } from "../scripts/lib/import-built.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
-const outDir = path.resolve(".test-cache-layout-store-single-owner");
+const outDir = scratchDir("layout-store-single-owner");
 
 async function loadTsModule(entryRelPath, outFileName) {
   await build({

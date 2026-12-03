@@ -18,8 +18,9 @@ import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { chromiumExecutable, clickButton, downloadedFile, selectHistoryItem, startTestChromium, until } from "./helpers/chromium.mjs";
 import { bundleAndImport } from "./helpers/ssr.mjs";
 import { deferCleanup } from "./helpers/cleanup.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
-const OUT_DIR = path.resolve(".test-cache/creao-narration");
+const OUT_DIR = scratchDir("creao-narration");
 const ENGINE = process.platform === "darwin" ? "/usr/bin/say"
   : ["/usr/bin/espeak-ng", "/usr/local/bin/espeak-ng", "/usr/bin/espeak", "/usr/local/bin/espeak"].find(existsSync);
 const REPLY = [

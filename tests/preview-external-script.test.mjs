@@ -8,8 +8,9 @@ import { startServer } from "../bench/lib/server.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { chromiumExecutable, startTestChromium } from "./helpers/chromium.mjs";
 import { cleanupResources } from "./helpers/cleanup.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
-const outDir = path.resolve(".test-cache-preview-external-script");
+const outDir = scratchDir("preview-external-script");
 
 test.after(async () => {
   await rm(outDir, { recursive: true, force: true });

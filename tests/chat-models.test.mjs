@@ -5,9 +5,10 @@ import path from "node:path";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { bundleAndImport, bundleHarness } from "./helpers/ssr.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
 const rootDir = path.resolve(".");
-const outDir = path.resolve(".test-cache-stage3-chat-models");
+const outDir = scratchDir("stage3-chat-models");
 
 function loadTsModule(entryRelPath, outFileName) {
   return bundleAndImport(outDir, entryRelPath, outFileName);

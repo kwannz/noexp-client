@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import React from "react";
@@ -8,12 +7,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { startServer } from "../bench/lib/server.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { bundleHarness } from "./helpers/ssr.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
 test("[GOV-019] a skill saved through the skills store reaches the shared catalog and the tasks drawer without another fetch", async (t) => {
-  // Bundles must sit inside the repo so they resolve the project's node_modules.
-  const cacheDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", ".test-cache");
-  await mkdir(cacheDir, { recursive: true });
-  const dir = await mkdtemp(path.join(cacheDir, "skills-catalog-"));
+  const dir = scratchDir("skills-catalog");
   const distDir = path.join(dir, "dist");
   await mkdir(distDir);
   await writeFile(path.join(distDir, "index.html"), "<!doctype html><title>Local HTTP shell</title>");

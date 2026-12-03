@@ -13,8 +13,9 @@ import tailwindcss from "tailwindcss";
 import { build } from "vite";
 import { chromiumExecutable, clickButton, startTestChromium, until } from "./helpers/chromium.mjs";
 import { bundleAndImport } from "./helpers/ssr.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
-const OUT_DIR = path.resolve(".test-cache/creao-composer-commands");
+const OUT_DIR = scratchDir("creao-composer-commands");
 
 test.after(async () => {
   await rm(OUT_DIR, { recursive: true, force: true });

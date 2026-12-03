@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -9,12 +8,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { startServer } from "../bench/lib/server.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { bundleHarness } from "./helpers/ssr.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
 test("[PORT-DESK-PROJECT] a chat started from a workspace is bound at creation and the sidebar lists it under that workspace", async (t) => {
-  // Bundles must sit inside the repo so they resolve the project's node_modules.
-  const cacheDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", ".test-cache");
-  await mkdir(cacheDir, { recursive: true });
-  const dir = await mkdtemp(path.join(cacheDir, "project-workspace-"));
+  const dir = scratchDir("project-workspace");
   const distDir = path.join(dir, "dist");
   await mkdir(distDir);
   await writeFile(path.join(distDir, "index.html"), "<!doctype html><title>Local HTTP shell</title>");

@@ -9,9 +9,10 @@ import { connect } from "../bench/lib/client.mjs";
 import { startServer } from "../bench/lib/server.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { bundleAndImport } from "./helpers/ssr.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
 test("[DESK-URL] terminal output turns task-owned web addresses into explicit controls and keeps the transcript", async () => {
-  const outDir = await mkdtemp(path.resolve(".test-cache-terminal-address-"));
+  const outDir = scratchDir("terminal-address");
   try {
     const { TerminalOutput } = await bundleAndImport(outDir, "src/features/terminal/TerminalOutput.tsx", "output.mjs");
     const output = "Local: http://127.0.0.1:3200/\nSee (https://example.org/wiki/A_(B)). file:///tmp/test https://user:pass@example.org/ ftp://example.org/";
@@ -38,7 +39,7 @@ test("[DESK-URL] terminal output turns task-owned web addresses into explicit co
 
 test("[GOV-046] a loopback terminal address opens the owning task's preview; any other address uses its browser space and the browser's answer", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "noexp-terminal-address-"));
-  const moduleDir = await mkdtemp(path.resolve(".test-cache-terminal-address-open-"));
+  const moduleDir = scratchDir("terminal-address-open");
   let client;
   let server;
   try {
@@ -163,7 +164,7 @@ test("[GOV-046] a loopback terminal address opens the owning task's preview; any
 });
 
 test("[GOV-046] the loopback preview rule accepts local web servers only", async () => {
-  const outDir = await mkdtemp(path.resolve(".test-cache-loopback-preview-"));
+  const outDir = scratchDir("loopback-preview");
   try {
     const { loopbackPreviewUrl } = await bundleAndImport(outDir, "src/core/loopbackPreview.ts", "loopback.mjs");
     for (const [address, expected] of [
@@ -190,7 +191,7 @@ test("[GOV-046] the loopback preview rule accepts local web servers only", async
 });
 
 test("[GOV-046] the preview pane frames loopback servers with their path and refuses other hosts", async () => {
-  const outDir = await mkdtemp(path.resolve(".test-cache-loopback-pane-"));
+  const outDir = scratchDir("loopback-pane");
   try {
     const { LiveStudioPane } = await bundleAndImport(outDir, "src/features/preview/LiveStudioPane.tsx", "pane.mjs");
     const render = (localPreviewUrl) => renderToStaticMarkup(React.createElement(LiveStudioPane, {

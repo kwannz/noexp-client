@@ -10,10 +10,11 @@ import { startServer } from "../bench/lib/server.mjs";
 import { makeWorkspace } from "../bench/lib/tools.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { bundleHarness } from "./helpers/ssr.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
 test("[FE-STATE-03] a failed read of the waiting approvals is logged, shown with a retry, and the retry loads the real request", { timeout: 120_000 }, async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "noexp-pending-asks-"));
-  const bundleDir = await mkdtemp(path.resolve(".test-cache-pending-asks-"));
+  const bundleDir = scratchDir("pending-asks");
   const originalFetch = globalThis.fetch;
   const hadWindow = "window" in globalThis;
   let server, client, execution;

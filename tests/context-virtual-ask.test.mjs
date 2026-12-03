@@ -8,9 +8,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "vite";
 import { bundleHarness } from "./helpers/ssr.mjs";
 import { importBuiltFile } from "../scripts/lib/import-built.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
 const rootDir = path.resolve(".");
-const outDir = path.resolve(".test-cache-stage4-frontend");
+const outDir = scratchDir("stage4-frontend");
 
 async function loadTsModule(entryRelPath, outFileName) {
   await build({

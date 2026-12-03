@@ -5,9 +5,10 @@ import path from "node:path";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { bundleHarness } from "./helpers/ssr.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
 // CTX-TRIG-01: the automatic compaction settings in the settings drawer.
-const outDir = path.resolve(".test-cache/compaction-settings");
+const outDir = scratchDir("compaction-settings");
 const ui = await bundleHarness(outDir, "compaction-settings", [
   'export { I18nProvider } from "@/core/i18n";',
   'export { isSettingsDraftDirty } from "@/features/settings/SettingsDrawer";',

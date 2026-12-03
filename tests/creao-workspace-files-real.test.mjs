@@ -18,6 +18,7 @@ import { makeWorkspace } from "../bench/lib/tools.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { chromiumExecutable, clickButton, pressKey, selectHistoryItem, startTestChromium, until } from "./helpers/chromium.mjs";
 import { bundleHarness } from "./helpers/ssr.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
 const FILES = {
   "notes.md": "# Release notes\nship on friday\n",
@@ -27,8 +28,7 @@ const FILES = {
 
 test("[CREAO-07] copying device files never replaces an entry, refuses non-text and Git metadata; the open file becomes a text attachment", { timeout: 120_000 }, async (t) => {
   const dir = await mkdtemp(path.join(tmpdir(), "noexp-creao07-"));
-  await mkdir(path.resolve(".test-cache"), { recursive: true });
-  const bundleDir = await mkdtemp(path.resolve(".test-cache/creao07-"));
+  const bundleDir = scratchDir("creao07");
   const originalFetch = globalThis.fetch;
   let server;
   deferCleanup(t, async () => {

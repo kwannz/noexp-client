@@ -15,8 +15,9 @@ import { startServer } from "../bench/lib/server.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { chromiumExecutable, clickElement, pressKey, selectHistoryItem, startTestChromium, until } from "./helpers/chromium.mjs";
 import { bundleAndImport } from "./helpers/ssr.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
-const OUT_DIR = path.resolve(".test-cache/creao-workflow-run");
+const OUT_DIR = scratchDir("creao-workflow-run");
 
 test.after(async () => {
   await rm(OUT_DIR, { recursive: true, force: true });

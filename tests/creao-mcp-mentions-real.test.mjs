@@ -16,8 +16,9 @@ import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { chromiumExecutable, clickButton, pressKey, selectHistoryItem, startTestChromium, until } from "./helpers/chromium.mjs";
 import { bundleAndImport } from "./helpers/ssr.mjs";
 import { deferCleanup } from "./helpers/cleanup.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
-const OUT_DIR = path.resolve(".test-cache/creao-mcp-mentions");
+const OUT_DIR = scratchDir("creao-mcp-mentions");
 const DEMO = path.resolve("examples/mcp-demo-plugin/server.mjs");
 const PLUGIN_ID = "creao06-demo";
 const ECHO = `plugin__${PLUGIN_ID}__echo_text`;

@@ -8,6 +8,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { startServer } from "../bench/lib/server.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { bundleAndImport } from "./helpers/ssr.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
 async function waitFor(condition, description) {
   const deadline = Date.now() + 10000;
@@ -37,7 +38,7 @@ test("[GOV-020] logWarn/logError print to the console and land in the real backe
   const dir = await mkdtemp(path.join(tmpdir(), "noexp-client-log-"));
   const distDir = path.join(dir, "dist");
   const dataDir = path.join(dir, "data");
-  const bundleDir = path.resolve(".test-cache", `client-log-${randomUUID()}`);
+  const bundleDir = scratchDir("client-log");
   const original = { fetch: globalThis.fetch, warn: console.warn, error: console.error };
   const hadWindow = "window" in globalThis;
   let server;
@@ -68,7 +69,6 @@ test("[GOV-020] logWarn/logError print to the console and land in the real backe
     console.warn = (...args) => printed.push({ level: "warn", args });
     console.error = (...args) => printed.push({ level: "error", args });
 
-    // Bundle inside the repository so the bundle's external packages resolve from node_modules.
     const { logWarn, logError } = await bundleAndImport(bundleDir, "src/core/log/index.ts", "client-log.mjs");
     const warnProbe = `warn-probe-${randomUUID()}`;
     const errorProbe = `error-probe-${randomUUID()}`;

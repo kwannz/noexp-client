@@ -8,8 +8,9 @@ import { build } from "vite";
 import { startServer } from "../bench/lib/server.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { chromiumExecutable, clickButton, clickElement, pressKey, startTestChromium, until } from "./helpers/chromium.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
-const outDir = path.resolve(".test-cache/desktop-updates");
+const outDir = scratchDir("desktop-updates");
 await build({
   configFile: false,
   logLevel: "silent",

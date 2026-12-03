@@ -4,8 +4,9 @@ import path from "node:path";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { bundleAndImport, bundleHarness } from "./helpers/ssr.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
-const OUT_DIR = path.resolve(".test-cache/card3-lightweight-render");
+const OUT_DIR = scratchDir("card3-lightweight-render");
 
 const DELEGATE_BLOCK = [
   "Here is a closed code block:",

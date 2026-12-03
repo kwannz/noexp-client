@@ -6,8 +6,9 @@ import path from "node:path";
 import { build } from "vite";
 import { runAllChecks } from "../scripts/check.mjs";
 import { importBuiltFile } from "../scripts/lib/import-built.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
-const outDir = path.resolve(".test-cache-v041-audit-fixes");
+const outDir = scratchDir("v041-audit-fixes");
 
 async function loadTsModule(entryRelPath, outFileName) {
   await build({

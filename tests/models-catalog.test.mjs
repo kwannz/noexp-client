@@ -5,8 +5,9 @@ import path from "node:path";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { bundleHarness } from "./helpers/ssr.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
-const outDir = path.resolve(".test-cache/terra-model-catalog");
+const outDir = scratchDir("terra-model-catalog");
 const ui = await bundleHarness(outDir, "terra-model-catalog", [
   'export { ModelCommandPalette } from "@/features/models/ModelCommandPalette";',
   'export { I18nProvider } from "@/core/i18n";',

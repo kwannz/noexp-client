@@ -2169,3 +2169,14 @@ EGO-READY-01 渲染闭环补充：交付前沿真实调用路径发现自检条�
 
 先失败：`tests/update-release.test.mjs` 的 `[REL-GH-01]`，导出 `assetUrl` 之前不能运行。
 
+
+<a id="dbg-01"></a>
+### DBG-01（测试卫生）：测试的临时目录放到系统临时目录，不再写进仓库根目录
+
+来源：调试池 DBG-01 及复核（2026-12-03，main 39cab433）。`.gitignore` 只忽略 `.test-cache/`，而约 40 个测试文件用 `path.resolve(".test-cache-<名字>")` 或 `mkdtemp(path.resolve(".test-cache-<名字>-"))` 在仓库根目录建打包目录（`git check-ignore .test-cache-x` 不匹配）。删除只在 `finally`/`test.after` 里、并排在停服务器之后；运行被杀（手动中止卡住的门禁、Ctrl+C）或 `server.stop()` 抛错时，目录留在工作树里成为未跟踪文件；固定名字的目录还会被同一工作树里并行的两次运行互相删除（FLAKY-LOAD-01）。另有约 40 个文件写进 `.test-cache/` 下的固定名字目录，同样会被并行运行互删。
+
+原因：SSR 打包把 `react` 等依赖保留为裸导入，打包结果必须能从所在目录向上找到 `node_modules`，所以各测试各自把目录放进仓库，没有一个统一的取临时目录的地方。
+
+修复：新增 `scripts/lib/scratch-dir.mjs` 的 `scratchDir(name)`，测试和基准取临时目录只走这一个入口。它在系统临时目录下建 `noexp-<名字>-XXXXXX/`，在里面链接仓库的 `node_modules`（Windows 用 junction），返回其中的 `work/` 子目录：打包结果向上找到的是同一份真实包文件，只有一个 React 实例；Vite 的 `emptyOutDir` 只清 `work/`，碰不到链接。进程退出时删除它建的每个根目录（删除链接本身，不跟随链接）。`tests/` 下 81 个文件里全部 86 处 `.test-cache-*` 与 `.test-cache/…` 写入、`bench/scenarios/ui.mjs` 的 `.test-cache-bench-ui` 都改用它；删掉了"打包必须放在仓库里"的过时注释。`bench/scenarios/keychain.mjs` 写到 `.test-cache/keychain/` 的是基准报告引用的保留日志，不是临时目录，未改。
+
+先失败：`tests/scratch-dir.test.mjs` 的 `[DBG-01]` 在子进程里用 `scratchDir` 打包一个用 `useState` 的组件并用仓库的 `react-dom` 渲染，正常退出一次、自行 SIGKILL 一次：断言目录在系统临时目录下、渲染出 `<b>7</b>`（只有一个 React 时 hook 才能用）、正常退出后根目录已删除且仓库 `node_modules` 完好、被杀后仓库根目录没有新增条目。改动前没有这个共用入口，测试在导入时失败；改动前的写法在仓库根目录建 `.test-cache-<名字>`，`git check-ignore` 对它返回 1（不忽略）。改动后 `[DBG-01]` 通过；改过的 81 个测试文件在本机真实运行（真实服务器、Chromium）全部通过，运行后仓库根目录没有 `.test-cache*`，系统临时目录里没有残留的 `noexp-*` 根目录。

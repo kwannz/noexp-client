@@ -8,11 +8,11 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { startServer } from "../bench/lib/server.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { bundleHarness } from "./helpers/ssr.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
 test("[B-Files-2] real file drafts survive scope switches, save through HTTP and preserve conflicts", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "noexp-files-ui-"));
-  await mkdir(path.resolve(".test-cache"), { recursive: true });
-  const bundleDir = await mkdtemp(path.resolve(".test-cache/files-real-"));
+  const bundleDir = scratchDir("files-real");
   const originalFetch = globalThis.fetch;
   let server;
   try {

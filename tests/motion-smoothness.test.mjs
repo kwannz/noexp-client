@@ -7,8 +7,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import postcss from "postcss";
 import tailwindcss from "tailwindcss";
 import { bundleHarness } from "./helpers/ssr.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
-const OUT_DIR = path.resolve(".test-cache/card3-motion-smoothness");
+const OUT_DIR = scratchDir("card3-motion-smoothness");
 
 async function loadUiHarness() {
   return bundleHarness(

@@ -11,8 +11,9 @@ import { build } from "vite";
 import { bundleHarness } from "./helpers/ssr.mjs";
 import { chromiumExecutable, startTestChromium } from "./helpers/chromium.mjs";
 import { cleanupResources } from "./helpers/cleanup.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
-const OUT_DIR = path.resolve(".test-cache/gov026-status-dialog");
+const OUT_DIR = scratchDir("gov026-status-dialog");
 
 const TONE_CLASS = {
   neutral: "text-ink-secondary",
@@ -100,7 +101,7 @@ test("[GOV-026] DelegateCard renders its status and verification badges through 
 });
 
 async function bundleBrowserHarness(dir) {
-  // The entry lives inside the repo so react resolves from its node_modules.
+  // The scratch folder links the repo's node_modules, so react resolves from there.
   await mkdir(OUT_DIR, { recursive: true });
   const entry = path.join(OUT_DIR, "dialog-entry.tsx");
   await writeFile(

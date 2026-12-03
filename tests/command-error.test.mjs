@@ -8,10 +8,11 @@ import { promisify } from "node:util";
 import { build } from "vite";
 import { importBuiltFile } from "../scripts/lib/import-built.mjs";
 import { checkErrorSwallowingAndPlaceholders } from "../scripts/check.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
 const execFileAsync = promisify(execFile);
 const scriptPath = path.resolve("scripts/check.mjs");
-const outDir = path.resolve(".test-cache-command-error");
+const outDir = scratchDir("command-error");
 
 async function loadTsModule(entryRelPath, outFileName) {
   await build({

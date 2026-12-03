@@ -12,6 +12,7 @@ import { ShellClient } from "../bench/lib/client.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { bundleHarness } from "./helpers/ssr.mjs";
 import { deferCleanup } from "./helpers/cleanup.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
 async function gateway(t) {
   const registered = new Map();
@@ -58,8 +59,7 @@ async function gateway(t) {
 test("[NC-CL-09] frontend account commands handle failed discovery, cancellation and rejected browser consent through real HTTP and SSE", { timeout: 120_000 }, async (t) => {
   const scratch = await mkdtemp(path.join(tmpdir(), "noexp-account-transport-"));
   deferCleanup(t, () => rm(scratch, { recursive: true, force: true }));
-  await mkdir(".test-cache", { recursive: true });
-  const bundleDir = await mkdtemp(path.resolve(".test-cache/account-transport-"));
+  const bundleDir = scratchDir("account-transport");
   deferCleanup(t, () => rm(bundleDir, { recursive: true, force: true }));
   const { createAccountTransport, createHttpShellClient, initialAccountState, reduceAccount, createTranslator, describeAppError } = await bundleHarness(bundleDir, "account-transport", [
     'export { createAccountTransport } from "@/core/transport/accountCommands";',

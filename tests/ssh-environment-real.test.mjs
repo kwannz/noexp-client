@@ -21,6 +21,7 @@ import { bundleHarness } from "./helpers/ssr.mjs";
 import { chromiumExecutable, startTestChromium } from "./helpers/chromium.mjs";
 import { cleanupResources, deferCleanup } from "./helpers/cleanup.mjs";
 import { LOOPBACK_ALIAS, fingerprintOf, freePort, sshdAvailable, startLocalSshd } from "./helpers/localSshd.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
 async function until(check, description, timeout = 15000) {
   const deadline = Date.now() + timeout;
@@ -49,8 +50,7 @@ const refuses = (port) => new Promise((resolve) => {
 test("[SSH-01-UI] environment switcher connects, browses, runs, forwards and releases a real SSH host", { timeout: 180_000 }, async (t) => {
   if (!sshdAvailable()) return t.skip("Requires /usr/sbin/sshd");
   const dir = await mkdtemp(path.join(tmpdir(), "noexp-ssh-env-"));
-  await mkdir(path.resolve(".test-cache"), { recursive: true });
-  const bundleDir = await mkdtemp(path.resolve(".test-cache/ssh-env-"));
+  const bundleDir = scratchDir("ssh-env");
   const originalFetch = globalThis.fetch;
   const home = path.join(dir, "home");
   let server, sshd, remoteApp, blocker;

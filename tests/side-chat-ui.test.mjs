@@ -4,10 +4,11 @@ import test from "node:test";
 import { createElement, Fragment } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { bundleHarness } from "./helpers/ssr.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
 test("[SIDE-01] parent and side render owned drafts, receipt boundary and explicit return on the completed side reply", async () => {
   const { ChatWorkspace, useChatStore, insertSendPlaceholderNodes, I18nProvider } = await bundleHarness(
-    path.resolve(".test-cache/side-ui"), "side-components", [
+    scratchDir("side-ui"), "side-components", [
       'export { ChatWorkspace } from "@/app/ChatWorkspace";',
       'export { useChatStore } from "@/features/chat/store";',
       'export { insertSendPlaceholderNodes } from "@/app/runStreamBuffer";',

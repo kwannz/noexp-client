@@ -8,10 +8,11 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "vite";
 import { importBuiltFile } from "../scripts/lib/import-built.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, "..");
-const outDir = path.resolve(".test-cache-prompt");
+const outDir = scratchDir("prompt");
 
 const ssrLiveZustandPlugin = {
   name: "ssr-live-zustand",

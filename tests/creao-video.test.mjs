@@ -15,8 +15,9 @@ import tailwindcss from "tailwindcss";
 import { build } from "vite";
 import { chromiumExecutable, clickButton, downloadedFile, startTestChromium, until } from "./helpers/chromium.mjs";
 import { bundleAndImport } from "./helpers/ssr.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
-const OUT_DIR = path.resolve(".test-cache/creao-video");
+const OUT_DIR = scratchDir("creao-video");
 
 test.after(async () => {
   await rm(OUT_DIR, { recursive: true, force: true });

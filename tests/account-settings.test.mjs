@@ -1,13 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { bundleHarness } from "./helpers/ssr.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
-await mkdir(".test-cache", { recursive: true });
-const dir = await mkdtemp(path.resolve(".test-cache/account-settings-"));
+const dir = scratchDir("account-settings");
 const { initialAccountState, reduceAccount, canSignInHere, AccountOverview, I18nProvider, AccountSection, describeAppError, createTranslator } = await bundleHarness(dir, "account-settings", [
   'export { initialAccountState, reduceAccount, canSignInHere } from "@/features/settings/accountFlow";',
   'export { AccountOverview } from "@/features/settings/AccountOverview";',

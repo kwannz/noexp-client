@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import http from "node:http";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { networkInterfaces, tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { build } from "vite";
 import { chromiumExecutable, startTestChromium, until } from "./helpers/chromium.mjs";
 import { cleanupResources } from "./helpers/cleanup.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
 test("[NC-CL-09-LAN-01] group controls mount and generate real random IDs on ordinary LAN HTTP", { timeout: 30_000 }, async (t) => {
   const binary = chromiumExecutable();
@@ -14,8 +15,7 @@ test("[NC-CL-09-LAN-01] group controls mount and generate real random IDs on ord
   const host = Object.values(networkInterfaces()).flat().find(info => info && !info.internal && info.family === "IPv4" && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(info.address))?.address;
   if (!host) return t.skip("Requires a private IPv4 interface for a real non-loopback HTTP origin");
   const dir = await mkdtemp(path.join(tmpdir(), "noexp-lan-id-"));
-  await mkdir(".test-cache", { recursive: true });
-  const entryDir = await mkdtemp(path.resolve(".test-cache/lan-id-"));
+  const entryDir = scratchDir("lan-id");
   const entry = path.join(entryDir, "entry.tsx");
   await writeFile(entry, [
     'import React from "react";',

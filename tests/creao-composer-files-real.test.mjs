@@ -17,8 +17,9 @@ import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { chromiumExecutable, clickButton, clickElement, pressKey, selectHistoryItem, startTestChromium, until } from "./helpers/chromium.mjs";
 import { bundleAndImport } from "./helpers/ssr.mjs";
 import { deferCleanup } from "./helpers/cleanup.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
-const OUT_DIR = path.resolve(".test-cache/creao-composer-files");
+const OUT_DIR = scratchDir("creao-composer-files");
 const INPUT_RS = "正文\nfn run() {}\n";
 const FILES = {
   "src/input.rs": INPUT_RS,

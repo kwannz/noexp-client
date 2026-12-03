@@ -10,6 +10,7 @@ import { build } from "vite";
 import { CommandError } from "../lib/client.mjs";
 import { newConversation, runTracked, startGroup } from "../lib/group.mjs";
 import { importBuiltFile } from "../../scripts/lib/import-built.mjs";
+import { scratchDir } from "../../scripts/lib/scratch-dir.mjs";
 
 async function loadFrontendModule(ctx, outDir, entryRelPath, outFileName) {
   await build({
@@ -32,7 +33,7 @@ async function loadFrontendModule(ctx, outDir, entryRelPath, outFileName) {
 export async function runUi(ctx) {
   const { card, raw } = ctx;
   const out = (raw.K = {});
-  const uiOutDir = path.join(ctx.repo, ".test-cache-bench-ui");
+  const uiOutDir = scratchDir("bench-ui");
   let g = null;
   try {
     const [imeMod, errorsMod, i18nMod, chatStoreMod, toastMod] = await Promise.all([

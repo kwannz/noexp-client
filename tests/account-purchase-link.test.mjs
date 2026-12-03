@@ -13,6 +13,7 @@ import { startServer } from "../bench/lib/server.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { bundleHarness } from "./helpers/ssr.mjs";
 import { deferCleanup } from "./helpers/cleanup.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
 const LOCALES = [
   ["en", "NOEXP account", "Top up"],
@@ -35,8 +36,7 @@ async function realShell(t) {
 }
 
 async function renderer(t) {
-  await mkdir(".test-cache", { recursive: true });
-  const bundle = await mkdtemp(path.resolve(".test-cache/account-link-"));
+  const bundle = scratchDir("account-link");
   deferCleanup(t, () => rm(bundle, { recursive: true, force: true }));
   const { I18nProvider, AccountSection, SaveErrorNotice, initialAccountState } = await bundleHarness(bundle, "account-link", [
     'export { I18nProvider } from "@/core/i18n";',

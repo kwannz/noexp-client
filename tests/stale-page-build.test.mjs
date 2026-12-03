@@ -9,6 +9,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { startServer } from "../bench/lib/server.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { bundleHarness } from "./helpers/ssr.mjs";
+import { scratchDir } from "../scripts/lib/scratch-dir.mjs";
 
 async function waitFor(condition, description) {
   const deadline = Date.now() + 10000;
@@ -21,7 +22,7 @@ async function waitFor(condition, description) {
 test("[STALE-PAGE-01] a page whose build differs from the server's build shows the reload banner and stops its event stream", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "noexp-stale-page-"));
   const distDir = path.join(dir, "dist");
-  const bundleDir = await mkdtemp(path.resolve(".test-cache-stale-page-"));
+  const bundleDir = scratchDir("stale-page");
   let server;
   const stops = [];
   try {
