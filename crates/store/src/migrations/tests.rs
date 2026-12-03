@@ -94,8 +94,20 @@ fn fresh_open_initializes_canonical_baseline_and_roundtrips_all_domain_tables() 
         assert!(!table_has_column(&raw, "global_config", "balance_usd").unwrap());
         assert!(table_has_column(&raw, "ssh_hosts", "remote_dir").unwrap());
         assert!(table_has_column(&raw, "conversations", "context_epoch").unwrap());
+        assert!(table_has_column(&raw, "conversations", "pi_session_file").unwrap());
+        assert!(table_has_column(&raw, "conversations", "pi_session_id").unwrap());
         assert!(table_has_column(&raw, "request_usage", "prompt_cache_key").unwrap());
         assert!(table_has_column(&raw, "global_config", "compaction_settings_json").unwrap());
+        assert!(table_has_column(&raw, "pi_projection_cursors", "indexed_byte_offset").unwrap());
+        assert!(table_has_column(&raw, "pi_entries", "parent_entry_id").unwrap());
+        assert!(table_has_column(&raw, "pi_prompts", "disposition").unwrap());
+        // Tier 2 canonical product metadata tables remain intact alongside Tier 1 projection tables.
+        assert!(table_has_column(&raw, "conversation_drafts", "revision").unwrap());
+        assert!(table_has_column(&raw, "schedule_jobs", "trigger_json").unwrap());
+        assert!(table_has_column(&raw, "workflow_states", "stage").unwrap());
+        assert!(table_has_column(&raw, "palaces", "backend").unwrap());
+        assert!(table_has_column(&raw, "conversation_bots", "model_id").unwrap());
+        assert!(table_has_column(&raw, "conversations", "parent_conversation_id").unwrap());
     }
 
     // Exercise domain CRUD across conversations, messages, compaction, usages, run_items, fanout, queue, approvals, and schedules.
@@ -764,6 +776,9 @@ mod proptests {
         "abandoned_workspace_receipts",
         "queued_messages",
         "todo_items",
+        "pi_projection_cursors",
+        "pi_entries",
+        "pi_prompts",
     ];
 
     proptest! {

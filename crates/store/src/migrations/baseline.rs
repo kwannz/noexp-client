@@ -1,6 +1,6 @@
-// 职责：定义 v0.1.0 全部 52 个历史迁移压平后的唯一规范 SQLite 基线 DDL（含 44 张业务表、schema_baseline 元数据表与 20 个显式索引）。
+// 职责：定义 v0.1.0 唯一规范 SQLite 基线 DDL（含 Tier 1 `pi` JSONL v3 投影表、Tier 2 产品元数据表、schema_baseline 与显式索引）。
 // 边界与依赖：仅被 `crates/store/src/migrations/mod.rs` 在空库初始化与规范指纹计算时调用，不依赖外部模块。
-// 核心不变量/约束：表结构、列类型、默认值、CHECK 约束、外键级联与唯一索引必须与 post-v052 终态 100% 一致。
+// 核心不变量/约束：Tier 1 投影表（`pi_projection_cursors`、`pi_entries`、`pi_prompts`）与 Tier 2 权威业务表结构、CHECK 约束、外键级联及唯一索引确定性一致。
 
 pub(super) const BASELINE_DDL: &str = "
 CREATE TABLE schema_baseline (
@@ -43,7 +43,9 @@ CREATE TABLE conversations (
     workspace_owner_id TEXT REFERENCES conversations(id) ON DELETE RESTRICT,
     workspace_creation_token BLOB CHECK (workspace_creation_token IS NULL OR (typeof(workspace_creation_token) = 'blob' AND length(workspace_creation_token) = 16)),
     ssh_profile_id TEXT REFERENCES ssh_hosts(id) ON DELETE SET NULL,
-    context_epoch INTEGER NOT NULL DEFAULT 0
+    context_epoch INTEGER NOT NULL DEFAULT 0,
+    pi_session_file TEXT,
+    pi_session_id TEXT
 );
 
 CREATE INDEX conversations_parent
@@ -613,4 +615,47 @@ CREATE TABLE schedule_versions (
     definition TEXT NOT NULL,
     PRIMARY KEY (job_id, revision)
 );
+
+CREATE TABLE pi_projection_cursors (
+    session_id TEXT PRIMARY KEY,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    jsonl_path TEXT NOT NULL,
+    indexed_byte_offset INTEGER NOT NULL DEFAULT 0 CHECK (indexed_byte_offset >= 0),
+    last_entry_id TEXT,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX idx_pi_projection_cursors_conversation
+    ON pi_projection_cursors(conversation_id, updated_at DESC);
+
+CREATE TABLE pi_entries (
+    session_id TEXT NOT NULL,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    entry_id TEXT NOT NULL,
+    parent_entry_id TEXT,
+    message_id TEXT REFERENCES message_nodes(id) ON DELETE SET NULL,
+    compaction_id TEXT,
+    kind TEXT NOT NULL,
+    summary TEXT,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (session_id, entry_id)
+);
+
+CREATE INDEX idx_pi_entries_conversation
+    ON pi_entries(conversation_id, created_at ASC);
+
+CREATE INDEX idx_pi_entries_message
+    ON pi_entries(message_id);
+
+CREATE TABLE pi_prompts (
+    id TEXT PRIMARY KEY,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    run_id TEXT NOT NULL,
+    text_hash TEXT NOT NULL,
+    disposition TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX idx_pi_prompts_conversation
+    ON pi_prompts(conversation_id, created_at ASC);
 ";

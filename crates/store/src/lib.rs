@@ -13,6 +13,8 @@ mod messages;
 pub mod migrations;
 mod model_directory;
 mod palaces_permissions;
+pub mod pi_exporter;
+pub mod pi_sessions;
 mod plugins_rules_roles;
 mod request_usage;
 mod run_items;
@@ -38,6 +40,8 @@ pub use feedback_monitor::{
 pub use instance_lock::{InstanceLock, DEFAULT_DB_FILE_NAME};
 pub use memory::{EmbeddedSqliteMemoryStore, PalaceSecretStore};
 pub use migrations::{LegacyArchiveNotice, SchemaFingerprint, BASELINE_SCHEMA_VERSION};
+pub use pi_exporter::{LegacyExportOutcome, LegacyExportStatus};
+pub use pi_sessions::{PiEntryRecord, PiSessionLink, ProjectionBatchReport};
 pub use schedule_versions::{ScheduleDefinition, ScheduleVersion, ScheduleVersionHistory};
 pub use schedules::ScheduleRunRecord;
 pub use secret_document::{GatewaySignIn, GatewaySlot, SlotRecord};
