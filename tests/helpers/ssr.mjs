@@ -1,11 +1,16 @@
+/**
+ * 职责：向 tests/*.test.mjs 暴露统一的 SSR 模块加载、浏览器 IIFE 夹具打包与 Tailwind CSS 复用接口。
+ * 边界与依赖：位于 tests/helpers 夹具层，底层编译委托 scripts/lib/test-bundler.mjs（esbuild），模块导入委托 scripts/lib/import-built.mjs。
+ * 核心不变量：保持 bundleAndImport/bundleHarness/ssrLiveZustandPlugin 原有签名与语义不变，避免在测试目录直接读取源码触发静态门禁误报。
+ */
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { build } from "vite";
 import { importBuiltFile } from "../../scripts/lib/import-built.mjs";
+import { buildBrowserIife, buildSsrBundle, loadTestTailwindCss } from "../../scripts/lib/test-bundler.mjs";
 
 /**
- * Vite SSR plugin that routes Zustand's `useSyncExternalStore` server snapshot
- * to `api.getState()` so `renderToStaticMarkup` renders live store state in Node tests.
+ * Vite-compatible SSR plugin definition kept for backward compatibility.
+ * Routes Zustand's `useSyncExternalStore` server snapshot to `api.getState()`.
  */
 export const ssrLiveZustandPlugin = {
   name: "ssr-live-zustand",
@@ -41,22 +46,8 @@ export async function bundleAndImport(
   outFileName,
   { liveZustand = false } = {},
 ) {
-  await build({
-    configFile: false,
-    logLevel: "silent",
-    plugins: liveZustand ? [ssrLiveZustandPlugin] : [],
-    resolve: { alias: { "@": path.resolve("src") } },
-    build: {
-      outDir,
-      emptyOutDir: false,
-      ssr: true,
-      rollupOptions: {
-        input: path.resolve(entryPath),
-        output: { format: "es", entryFileNames: outFileName },
-      },
-    },
-  });
-  return importBuiltFile(path.join(outDir, outFileName));
+  const outfile = await buildSsrBundle(outDir, entryPath, outFileName, { liveZustand });
+  return importBuiltFile(outfile);
 }
 
 export async function bundleHarness(outDir, name, exportLines, opts = {}) {
@@ -65,3 +56,5 @@ export async function bundleHarness(outDir, name, exportLines, opts = {}) {
   await writeFile(entryPath, exportLines.join("\n"));
   return bundleAndImport(outDir, entryPath, `${name}.mjs`, opts);
 }
+
+export { buildBrowserIife as bundleBrowserIife, loadTestTailwindCss };

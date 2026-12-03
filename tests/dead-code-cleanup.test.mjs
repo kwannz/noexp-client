@@ -2,27 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { rm } from "node:fs/promises";
 import path from "node:path";
-import { build } from "vite";
-import { importBuiltFile } from "../scripts/lib/import-built.mjs";
+import { bundleAndImport } from "./helpers/ssr.mjs";
 
 const outDir = path.resolve(".test-cache-dead-code-cleanup");
 
 async function loadTsModule(entryRelPath, outFileName) {
-  await build({
-    configFile: false,
-    logLevel: "silent",
-    resolve: { alias: { "@": path.resolve("src") } },
-    build: {
-      outDir,
-      emptyOutDir: false,
-      ssr: true,
-      rollupOptions: {
-        input: path.resolve(entryRelPath),
-        output: { format: "es", entryFileNames: outFileName },
-      },
-    },
-  });
-  return importBuiltFile(path.join(outDir, outFileName));
+  return bundleAndImport(outDir, entryRelPath, outFileName);
 }
 
 test.after(async () => {

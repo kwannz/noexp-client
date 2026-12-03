@@ -3,11 +3,11 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { build } from "vite";
 import { startServer } from "../bench/lib/server.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { chromiumExecutable, startTestChromium } from "./helpers/chromium.mjs";
 import { cleanupResources } from "./helpers/cleanup.mjs";
+import { bundleAndImport } from "./helpers/ssr.mjs";
 
 const outDir = path.resolve(".test-cache-preview-external-script");
 
@@ -24,12 +24,7 @@ test("[PREVIEW-CDN-01] the preview sandbox allows https scripts and reports one 
   let server, browser;
   let bodyError;
   try {
-    await build({
-      configFile: false, logLevel: "silent", resolve: { alias: { "@": path.resolve("src") } },
-      build: { outDir, emptyOutDir: true, ssr: true,
-        rollupOptions: { input: path.resolve("src/core/markdown.ts"), output: { format: "es", entryFileNames: "markdown.mjs" } } },
-    });
-    const markdown = await import(`${path.join(outDir, "markdown.mjs")}?t=${Date.now()}`);
+    const markdown = await bundleAndImport(outDir, "src/core/markdown.ts", "markdown.mjs");
     // Port 9 (discard) on loopback is never served, so the browser reaches the network layer and fails.
     const missing = "https://127.0.0.1:9/noexp-missing-lib.js";
     const doc = markdown.buildArtifactSrcDoc("html",

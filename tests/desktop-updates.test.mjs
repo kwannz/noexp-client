@@ -2,25 +2,16 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 import test from "node:test";
-import { build } from "vite";
+import { ensureTestDistDir } from "./helpers/dist.mjs";
+import { bundleAndImport } from "./helpers/ssr.mjs";
 import { startServer } from "../bench/lib/server.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { chromiumExecutable, clickButton, clickElement, pressKey, startTestChromium, until } from "./helpers/chromium.mjs";
 
 const outDir = path.resolve(".test-cache/desktop-updates");
-await build({
-  configFile: false,
-  logLevel: "silent",
-  resolve: { alias: { "@": path.resolve("src") } },
-  build: { ssr: true, outDir, rollupOptions: {
-    input: path.resolve("src/features/settings/desktopUpdateFlow.ts"),
-    output: { format: "es", entryFileNames: "updates.mjs" },
-  } },
-});
 const { desktopUpdaterForRuntime, initialUpdateState, reduceUpdate, isUpdateEndpoint, pendingSourceChange } =
-  await import(pathToFileURL(path.join(outDir, "updates.mjs")));
+  await bundleAndImport(outDir, "src/features/settings/desktopUpdateFlow.ts", "updates.mjs");
 const endpoint = "https://updates.example.org/{{target}}/{{arch}}/{{bundle_type}}";
 const info = { enabled: true, defaultEndpoint: endpoint, customEndpoint: null, sourceError: null, packageKind: "native" };
 const configured = () => reduceUpdate(initialUpdateState(), { type: "configured", info });
@@ -154,8 +145,7 @@ async function withSettingsPage(t, run) {
   const dir = await mkdtemp(path.join(tmpdir(), "noexp-settings-close-"));
   let server, browser;
   try {
-    const distDir = path.join(dir, "dist");
-    await build({ logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
+    const distDir = await ensureTestDistDir(path.join(dir, "dist"));
     server = await startServer({ binary: serverBinary().path, distDir, dataDir: path.join(dir, "appdata") });
     browser = await startTestChromium(executable, path.join(dir, "chromium"));
     const page = await browser.open("about:blank");

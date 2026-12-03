@@ -16,7 +16,7 @@ for (const [state, content] of [["empty", ""], ["truncated", "1\n/devtools/brows
       // Chrome creates then writes this file. Retain an incomplete state before starting
       // the real process; Chrome itself must publish the usable endpoint, not a test responder.
       await writeFile(path.join(dir, "DevToolsActivePort"), content);
-      browser = await startTestChromium(binary, dir);
+      browser = await startTestChromium(binary, dir, [], { isolated: true });
       const page = await browser.open("about:blank");
       assert.equal(await page.evaluate("2 + 3"), 5);
     } catch (error) {

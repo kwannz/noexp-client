@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { build } from "vite";
+import { bundleBrowserIife } from "./helpers/ssr.mjs";
 import { startServer } from "../bench/lib/server.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { chromiumExecutable, startTestChromium } from "./helpers/chromium.mjs";
@@ -57,18 +57,7 @@ w.mount = (review: { id: string; cwd: string }, files: { id: string; cwd: string
   );
 };
 `);
-  await build({
-    configFile: false,
-    logLevel: "silent",
-    resolve: { alias: { "@": path.resolve("src") } },
-    define: { "process.env.NODE_ENV": JSON.stringify("production") },
-    build: {
-      outDir: distDir,
-      emptyOutDir: false,
-      minify: false,
-      lib: { entry, formats: ["iife"], name: "InitGitHarness", fileName: () => "harness.js" },
-    },
-  });
+  await bundleBrowserIife(entry, { outFile: path.join(distDir, "harness.js"), globalName: "InitGitHarness" });
   await writeFile(path.join(distDir, "index.html"),
     `<!doctype html><body><div id="root"></div><script src="/harness.js"></script></body>`);
 }

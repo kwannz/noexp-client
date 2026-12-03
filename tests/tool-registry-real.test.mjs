@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { build } from "vite";
+import { ensureTestDistDir } from "./helpers/dist.mjs";
 import { connect } from "../bench/lib/client.mjs";
 import { BENCH_MODEL, createGateway } from "../bench/lib/gateway.mjs";
 import { startServer } from "../bench/lib/server.mjs";
@@ -57,8 +57,7 @@ test("[UI-04-REG] each registered tool opens from its single entry at 1440px and
     assert.deepEqual(drawers.map((tool) => tool.id).sort(), [...CAPABILITIES.drawers].sort(), "every drawer capability is registered");
     assert.deepEqual(areaTabs.map((tool) => tool.id), CAPABILITIES.toolArea, "every web tool area capability is registered");
 
-    const distDir = path.join(dir, "dist");
-    await build({ logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
+    const distDir = await ensureTestDistDir(path.join(dir, "dist"));
     server = await startServer({ binary: serverBinary().path, distDir, dataDir: path.join(dir, "appdata"), gatewayPort: gateway.port });
     client = await connect(server, gateway.baseUrl);
     const task = await client.command("create_conversation", { title: "Registry task", activeModel: BENCH_MODEL });

@@ -15,7 +15,7 @@ test("[NC-CL-10-BROWSER-03] an exited Chromium is not force-killed while Node de
   const dir = await mkdtemp(path.join(tmpdir(), "noexp-chromium-delayed-exit-"));
   let browser, bodyError;
   try {
-    browser = await startTestChromium(binary, dir);
+    browser = await startTestChromium(binary, dir, [], { isolated: true });
     const page = await browser.open("about:blank");
     const main = descendantProcesses(process.pid).find((p) => p.ppid === process.pid && p.command.includes(`--user-data-dir=${dir}`));
     assert.ok(main, "observe the actual isolated Chromium child");
@@ -51,7 +51,7 @@ for (const pause of ["after", "before"]) {
     let browser, bodyError;
     let identities = [];
     try {
-      browser = await startTestChromium(binary, dir);
+      browser = await startTestChromium(binary, dir, [], { isolated: true });
       const page = await browser.open("about:blank");
       const children = descendantProcesses(process.pid);
       const main = children.find((p) => p.ppid === process.pid && p.command.includes(`--user-data-dir=${dir}`));
@@ -107,7 +107,7 @@ test("[NC-CL-10] a real browser shutdown rejects unfinished CDP calls when their
   let browser;
   let bodyError;
   try {
-    browser = await startTestChromium(binary, dir);
+    browser = await startTestChromium(binary, dir, [], { isolated: true });
     const page = await browser.open("about:blank");
     const waiting = page.evaluate("new Promise(() => {})").catch(error => error);
     await browser.stop();
@@ -134,8 +134,8 @@ test("[NC-CL-10] isolated Chromium shutdown is shared and finishes before its ca
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   let closing, survivor, bodyError;
   try {
-    closing = await startTestChromium(binary, path.join(root, "closing"));
-    survivor = await startTestChromium(binary, path.join(root, "survivor"));
+    closing = await startTestChromium(binary, path.join(root, "closing"), [], { isolated: true });
+    survivor = await startTestChromium(binary, path.join(root, "survivor"), [], { isolated: true });
     const page = await closing.open(`http://127.0.0.1:${server.address().port}/`);
     const other = await survivor.open("about:blank");
     assert.equal(await page.evaluate(`Promise.all(Array.from({ length: 24 }, (_, i) => fetch('/cache-' + i).then(r => r.arrayBuffer()))).then(values => values.reduce((total, value) => total + value.byteLength, 0))`), 24 * 256 * 1024);
@@ -163,7 +163,7 @@ test("[NC-CL-10] an actual browser crash remains a shutdown failure", { timeout:
   const dir = await mkdtemp(path.join(tmpdir(), "noexp-chromium-crash-"));
   let browser, bodyError;
   try {
-    browser = await startTestChromium(binary, dir);
+    browser = await startTestChromium(binary, dir, [], { isolated: true });
     const page = await browser.open("about:blank");
     await assert.rejects(page.call("Browser.crash"), /connection closed/);
     await assert.rejects(browser.stop(), /Chromium exited abnormally/);

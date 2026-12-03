@@ -7,8 +7,7 @@ import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { build } from "vite";
-import { bundleHarness } from "./helpers/ssr.mjs";
+import { bundleHarness, bundleBrowserIife } from "./helpers/ssr.mjs";
 import { chromiumExecutable, startTestChromium } from "./helpers/chromium.mjs";
 import { cleanupResources } from "./helpers/cleanup.mjs";
 
@@ -123,18 +122,7 @@ async function bundleBrowserHarness(dir) {
       `createRoot(document.getElementById("root")!).render(<Harness />);`,
     ].join("\n"),
   );
-  await build({
-    configFile: false,
-    logLevel: "silent",
-    resolve: { alias: { "@": path.resolve("src") } },
-    define: { "process.env.NODE_ENV": JSON.stringify("production") },
-    build: {
-      outDir: dir,
-      emptyOutDir: false,
-      minify: false,
-      lib: { entry, formats: ["iife"], name: "DialogHarness", fileName: () => "dialog.js" },
-    },
-  });
+  await bundleBrowserIife(entry, { outFile: path.join(dir, "dialog.js"), globalName: "DialogHarness" });
   const html = path.join(dir, "dialog.html");
   // Minimal layout in place of the Tailwind build: a full-viewport backdrop with
   // the dialog away from the top-left corner that the test clicks.

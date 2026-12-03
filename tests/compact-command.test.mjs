@@ -6,8 +6,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { build } from "vite";
-import { bundleHarness } from "./helpers/ssr.mjs";
+import { bundleHarness, bundleBrowserIife } from "./helpers/ssr.mjs";
 import { chromiumExecutable, clickButton, startTestChromium, until } from "./helpers/chromium.mjs";
 
 const outDir = path.resolve(".test-cache-compact-command");
@@ -254,18 +253,7 @@ createRoot(document.getElementById("root")!).render(
   </I18nProvider>,
 );
 `);
-  await build({
-    configFile: false,
-    logLevel: "silent",
-    resolve: { alias: { "@": path.resolve("src") } },
-    define: { "process.env.NODE_ENV": JSON.stringify("production") },
-    build: {
-      outDir: dir,
-      emptyOutDir: false,
-      minify: false,
-      lib: { entry, formats: ["iife"], name: "DrawerHarness", fileName: () => "drawer.js" },
-    },
-  });
+  await bundleBrowserIife(entry, { outFile: path.join(dir, "drawer.js"), globalName: "DrawerHarness" });
   const html = path.join(dir, "drawer.html");
   await writeFile(html, `<!doctype html><body><div id="root"></div><script src="drawer.js"></script></body>`);
   return pathToFileURL(html).href;

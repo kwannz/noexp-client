@@ -1,38 +1,18 @@
 // Card 1.7 / M18 R5: Verify interrupted-run UI helpers, continuation prompt, and trilingual i18n keys.
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
+import { rm } from "node:fs/promises";
 import path from "node:path";
-import os from "node:os";
-import { pathToFileURL } from "node:url";
-import { build } from "vite";
+import { bundleAndImport } from "./helpers/ssr.mjs";
 
-const repo = process.cwd();
+const outDir = path.resolve(".test-cache-run-recovery-ui");
+
+test.after(async () => {
+  await rm(outDir, { recursive: true, force: true });
+});
 
 async function loadInterruptedRunModule() {
-  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "noexp-run-recovery-ui-"));
-  await build({
-    configFile: false,
-    logLevel: "silent",
-    resolve: {
-      alias: {
-        "@": path.join(repo, "src"),
-      },
-    },
-    ssr: {
-      noExternal: true,
-    },
-    build: {
-      outDir,
-      emptyOutDir: true,
-      ssr: true,
-      rollupOptions: {
-        input: path.join(repo, "src/features/chat/interruptedRun.ts"),
-        output: { format: "es", entryFileNames: "interruptedRun.mjs" },
-      },
-    },
-  });
-  return import(pathToFileURL(path.join(outDir, "interruptedRun.mjs")).href);
+  return bundleAndImport(outDir, "src/features/chat/interruptedRun.ts", "interruptedRun.mjs");
 }
 
 test("interrupted run continuation helper builds M18 R5 prompt and maps message IDs without auto-continuing", async () => {
@@ -69,29 +49,7 @@ test("interrupted run continuation helper builds M18 R5 prompt and maps message 
 });
 
 test("trilingual i18n includes interrupted run and Continue button copy across en, zh-CN, and zh-TW", async () => {
-  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "noexp-i18n-r5-"));
-  await build({
-    configFile: false,
-    logLevel: "silent",
-    resolve: {
-      alias: {
-        "@": path.join(repo, "src"),
-      },
-    },
-    ssr: {
-      noExternal: true,
-    },
-    build: {
-      outDir,
-      emptyOutDir: true,
-      ssr: true,
-      rollupOptions: {
-        input: path.join(repo, "src/core/i18n/index.ts"),
-        output: { format: "es", entryFileNames: "i18n.mjs" },
-      },
-    },
-  });
-  const { createTranslator } = await import(pathToFileURL(path.join(outDir, "i18n.mjs")).href);
+  const { createTranslator } = await bundleAndImport(outDir, "src/core/i18n/index.ts", "i18n.mjs");
   const tEn = createTranslator("en");
   const tZhCn = createTranslator("zh-CN");
   const tZhTw = createTranslator("zh-TW");

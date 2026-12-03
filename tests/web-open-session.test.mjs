@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -8,6 +9,7 @@ import { build } from "vite";
 import { startServer } from "../bench/lib/server.mjs";
 import { chromiumExecutable, startTestChromium } from "./helpers/chromium.mjs";
 import { cleanupResources } from "./helpers/cleanup.mjs";
+import { ensureTestDistDir } from "./helpers/dist.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 
 async function until(read, message, ms = 10_000) {
@@ -28,8 +30,11 @@ test("[AUTH-OPEN-01] opening the Web shell address goes straight into the app wi
   let server, browser;
   let bodyError;
   try {
+    // Explicit real Vite production build smoke check (keeps vite.config.ts & buildIdentity verified).
     const distDir = path.join(dir, "dist");
     await build({ logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
+    assert.ok(existsSync(path.join(distDir, "index.html")), "real Vite production build must emit index.html");
+    assert.ok(existsSync(path.join(distDir, "build-id.txt")), "real Vite production build must emit build-id.txt");
     server = await startServer({ binary: serverBinary().path, distDir, dataDir: path.join(dir, "appdata") });
     browser = await startTestChromium(chromium, path.join(dir, "chromium"));
     const page = await browser.open("about:blank");
@@ -74,8 +79,7 @@ test("[LAN-HARDEN-01] a shell started with --lan shows a standing LAN notice in 
   let server, browser;
   let bodyError;
   try {
-    const distDir = path.join(dir, "dist");
-    await build({ logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
+    const distDir = await ensureTestDistDir(path.join(dir, "dist"));
     server = await startServer({ binary: serverBinary().path, distDir, dataDir: path.join(dir, "appdata"), extraArgs: ["--lan"] });
     browser = await startTestChromium(chromium, path.join(dir, "chromium"));
     const page = await browser.open("about:blank");

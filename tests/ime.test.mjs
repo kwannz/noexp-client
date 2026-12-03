@@ -2,27 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { rm } from "node:fs/promises";
 import path from "node:path";
-import { build } from "vite";
-import { importBuiltFile } from "../scripts/lib/import-built.mjs";
+import { bundleAndImport } from "./helpers/ssr.mjs";
 
 const outDir = path.resolve(".test-cache-ime");
 
 async function loadImeModule() {
-  await build({
-    configFile: false,
-    logLevel: "silent",
-    resolve: { alias: { "@": path.resolve("src") } },
-    build: {
-      outDir,
-      emptyOutDir: true,
-      ssr: true,
-      rollupOptions: {
-        input: path.resolve("src/ui/ime.ts"),
-        output: { format: "es", entryFileNames: "ime.mjs" },
-      },
-    },
-  });
-  return importBuiltFile(path.join(outDir, "ime.mjs"));
+  return bundleAndImport(outDir, "src/ui/ime.ts", "ime.mjs");
 }
 
 test.after(async () => {

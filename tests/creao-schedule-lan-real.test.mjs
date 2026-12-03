@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { cleanupResources } from "./helpers/cleanup.mjs";
-import { build } from "vite";
+import { ensureTestDistDir } from "./helpers/dist.mjs";
 import { startServer } from "../bench/lib/server.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { chromiumExecutable, clickButton, startTestChromium, until } from "./helpers/chromium.mjs";
@@ -28,8 +28,7 @@ test("[CREAO-10] New Schedule and task file import work on the plain-http LAN fo
     // The browser and the server write into this folder until they stop (hooks run in order).
     () => rm(dir, { recursive: true, force: true }),
   ]));
-  const distDir = path.join(dir, "dist");
-  await build({ logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
+  const distDir = await ensureTestDistDir(path.join(dir, "dist"));
   server = await startServer({
     binary: serverBinary().path, distDir, dataDir: path.join(dir, "appdata"), extraEnv: { NOEXP_ALLOWED_HOSTS: LAN_HOST },
   });

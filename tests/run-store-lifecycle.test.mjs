@@ -1,8 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
-import { build } from "vite";
+import { bundleAndImport } from "./helpers/ssr.mjs";
 
 const REPO = path.resolve(".");
 let cachedRunStoreModule = null;
@@ -10,23 +9,7 @@ let cachedRunStoreModule = null;
 async function loadRunStore() {
   if (cachedRunStoreModule) return cachedRunStoreModule;
   const outDir = path.join(REPO, ".test-cache", "run-store");
-  await build({
-    configFile: false,
-    logLevel: "silent",
-    resolve: { alias: { "@": path.join(REPO, "src") } },
-    build: {
-      outDir,
-      emptyOutDir: true,
-      ssr: true,
-      rollupOptions: {
-        input: path.join(REPO, "src/core/runStore.ts"),
-        output: { format: "es", entryFileNames: "runStore.mjs" },
-      },
-    },
-  });
-  cachedRunStoreModule = await import(
-    pathToFileURL(path.join(outDir, "runStore.mjs"))
-  );
+  cachedRunStoreModule = await bundleAndImport(outDir, "src/core/runStore.ts", "runStore.mjs");
   return cachedRunStoreModule;
 }
 

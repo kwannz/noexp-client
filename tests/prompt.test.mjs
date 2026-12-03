@@ -6,58 +6,14 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { build } from "vite";
-import { importBuiltFile } from "../scripts/lib/import-built.mjs";
+import { bundleAndImport } from "./helpers/ssr.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, "..");
 const outDir = path.resolve(".test-cache-prompt");
 
-const ssrLiveZustandPlugin = {
-  name: "ssr-live-zustand",
-  enforce: "pre",
-  resolveId(id) {
-    if (id === "zustand") return "\0ssr-live-zustand";
-    return null;
-  },
-  load(id) {
-    if (id !== "\0ssr-live-zustand") return null;
-    return [
-      `import React from "react";`,
-      `import { createStore } from "zustand/vanilla";`,
-      `const identity = (arg) => arg;`,
-      `export function useStore(api, selector = identity) {`,
-      `  const get = () => selector(api.getState());`,
-      `  return React.useSyncExternalStore(api.subscribe, get, get);`,
-      `}`,
-      `const createImpl = (createState) => {`,
-      `  const api = createStore(createState);`,
-      `  const useBoundStore = (selector) => useStore(api, selector);`,
-      `  Object.assign(useBoundStore, api);`,
-      `  return useBoundStore;`,
-      `};`,
-      `export const create = (createState) => (createState ? createImpl(createState) : createImpl);`,
-    ].join("\n");
-  },
-};
-
-async function loadTsModule(entryRelPath, outFileName, { liveZustand = false } = {}) {
-  await build({
-    configFile: false,
-    logLevel: "silent",
-    plugins: liveZustand ? [ssrLiveZustandPlugin] : [],
-    resolve: { alias: { "@": path.resolve("src") } },
-    build: {
-      outDir,
-      emptyOutDir: false,
-      ssr: true,
-      rollupOptions: {
-        input: path.resolve(entryRelPath),
-        output: { format: "es", entryFileNames: outFileName },
-      },
-    },
-  });
-  return importBuiltFile(path.join(outDir, outFileName));
+async function loadTsModule(entryRelPath, outFileName, opts = {}) {
+  return bundleAndImport(outDir, entryRelPath, outFileName, opts);
 }
 
 test.after(async () => {

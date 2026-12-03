@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { cleanupResources } from "./helpers/cleanup.mjs";
-import { build } from "vite";
+import { ensureTestDistDir } from "./helpers/dist.mjs";
 import { connect } from "../bench/lib/client.mjs";
 import { BENCH_MODEL, createGateway } from "../bench/lib/gateway.mjs";
 import { startServer } from "../bench/lib/server.mjs";
@@ -32,8 +32,7 @@ test("[CREAO-16] configuration versions can be previewed and restored from the S
     // The browser and the server write into this folder until they stop (hooks run in order).
     () => rm(dir, { recursive: true, force: true }),
   ]));
-  const distDir = path.join(dir, "dist");
-  await build({ logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
+  const distDir = await ensureTestDistDir(path.join(dir, "dist"));
   server = await startServer({ binary: serverBinary().path, distDir, dataDir: path.join(dir, "appdata"), gatewayPort: gateway.port });
   client = await connect(server, gateway.baseUrl);
   const bound = await client.command("create_conversation", { title: "Release chat", activeModel: BENCH_MODEL });

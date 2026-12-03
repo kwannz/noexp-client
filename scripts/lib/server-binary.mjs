@@ -17,6 +17,7 @@ import { fileURLToPath } from "node:url";
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const OVERRIDE_ENV = "NOEXP_SERVER_BIN";
+const GRAY_OVERRIDE_ENV = "NOEXP_GRAY_SERVER_BIN";
 
 // ADR-016: a gray server is built into its own `gray` subdirectory of cargo's target directory,
 // so it never replaces the official `server` executable that other tests and scripts run.
@@ -133,19 +134,20 @@ function targetDirectory(offline) {
 
 /**
  * Returns `{ path, command }`: the server executable and the cargo command that produced or
- * located it (null when NOEXP_SERVER_BIN supplied it). Throws with the cargo output on failure.
- * @param {{build?: boolean, profile?: "debug"|"release", features?: string[], offline?: boolean}} [opts]
+ * located it (null when NOEXP_SERVER_BIN / NOEXP_GRAY_SERVER_BIN supplied it). Throws with cargo output on failure.
+ * @param {{build?: boolean, profile?: "debug"|"release", features?: string[], offline?: boolean, ignoreOverride?: boolean}} [opts]
  *   build=false locates the existing binary for that profile without compiling anything.
  */
-export function serverBinary({ build = true, profile = "debug", features = ["test-gateway"], offline = false } = {}) {
-  const override = process.env[OVERRIDE_ENV]?.trim();
+export function serverBinary({ build = true, profile = "debug", features = ["test-gateway"], offline = false, ignoreOverride = false } = {}) {
+  const gray = features.includes(GRAY_FEATURE);
+  const overrideEnv = gray ? GRAY_OVERRIDE_ENV : OVERRIDE_ENV;
+  const override = ignoreOverride ? "" : process.env[overrideEnv]?.trim();
   if (override) {
     const file = path.resolve(override);
-    if (!fs.existsSync(file)) throw new Error(`${OVERRIDE_ENV} points at ${file}, which does not exist`);
+    if (!fs.existsSync(file)) throw new Error(`${overrideEnv} points at ${file}, which does not exist`);
     return { path: file, command: null };
   }
   const { targetDir: cargoTargetDir, metaCommand } = targetDirectory(offline);
-  const gray = features.includes(GRAY_FEATURE);
   const targetDir = gray ? path.join(cargoTargetDir, GRAY_TARGET_SUBDIR) : cargoTargetDir;
   const buildArgs = cargoBuildArgs({ profile, features, offline, targetDir: gray ? targetDir : undefined });
   if (!build) {
