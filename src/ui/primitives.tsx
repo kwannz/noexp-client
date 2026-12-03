@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, Check, X } from "lucide-react";
 import { useI18n } from "@/core/i18n";
+import { isImeComposing } from "@/ui/ime";
 import { cn } from "@/ui/utils";
 import { exitingAttrs, PRESS_TRANSITION, usePresence } from "@/ui/motion";
 
@@ -453,6 +454,7 @@ function useFocusTrap(
     const onKeyDown = (e: KeyboardEvent) => {
       const container = containerRef.current;
       if (!container) return;
+      if (isImeComposing(e)) return;
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();

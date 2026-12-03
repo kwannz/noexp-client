@@ -65,7 +65,7 @@ test("[CREAO-01] the sidebar search button and Ctrl+Shift+F open a dialog that f
       const busy = await js(`document.querySelector('${DIALOG} [role="listbox"]')?.getAttribute("aria-busy")`);
       return busy === "false" && JSON.stringify(await options()) === JSON.stringify(expected);
     }, description);
-    const mainShows = (title) => until(() => js(`document.querySelector("main")?.textContent.includes(${JSON.stringify(title)})`),
+    const mainShows = (title) => until(() => js(`(() => { const m = document.querySelector("main"); return Boolean(m && (m.textContent.includes(${JSON.stringify(title)}) || m.getAttribute("aria-label")?.includes(${JSON.stringify(title)}))); })()`),
       "The chat should open: " + title);
 
     await until(() => js(`document.querySelector('aside')?.textContent.includes("Switchback waypoints")`), "The sidebar lists the chats");

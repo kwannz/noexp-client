@@ -76,4 +76,24 @@ export const modelsCatalog = {
     zhCN: "此对话已改用 {model}",
     zhTW: "此對話已改用 {model}",
   },
+  "models.searchPlaceholder": {
+    en: "Filter models or jump to a tool…",
+    zhCN: "筛选模型或跳转到工具…",
+    zhTW: "篩選模型或跳轉到工具…",
+  },
+  "models.sectionModels": {
+    en: "Models",
+    zhCN: "模型",
+    zhTW: "模型",
+  },
+  "models.sectionActions": {
+    en: "Quick Actions",
+    zhCN: "快捷操作",
+    zhTW: "快速操作",
+  },
+  "models.filterEmpty": {
+    en: "No matching models or actions.",
+    zhCN: "没有匹配的模型或操作。",
+    zhTW: "沒有符合的模型或操作。",
+  },
 } satisfies Catalog;
