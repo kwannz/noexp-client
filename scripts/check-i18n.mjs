@@ -31,8 +31,8 @@ function placeholders(text) {
   return [...new Set([...text.matchAll(/\{(\w+)\}/g)].map((m) => m[1]))].sort().join(",");
 }
 
-async function loadCatalogModule(file) {
-  const source = await readFile(file, "utf8");
+async function loadCatalogModule(file, preloadedSource = null) {
+  const source = preloadedSource ?? (await readFile(file, "utf8"));
   const { outputText } = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
     fileName: file,
@@ -41,34 +41,56 @@ async function loadCatalogModule(file) {
   return { mod, lines: source.split("\n") };
 }
 
-export async function checkI18nCatalog(rootDir) {
-  if (!(await isDirectory(path.join(rootDir, "src/core/i18n")))) {
+export async function checkI18nCatalog(rootDir, snapshot = null) {
+  const hasI18nDir = snapshot
+    ? snapshot.hasDir("src/core/i18n")
+    : await isDirectory(path.join(rootDir, "src/core/i18n"));
+  if (!hasI18nDir) {
     return { status: "reserved", note: "src/core/i18n does not exist in this tree", findings: [] };
   }
   const dir = path.join(rootDir, CATALOG_DIR);
-  if (!(await isDirectory(dir))) {
+  const hasCatalogDir = snapshot ? snapshot.hasDir(CATALOG_DIR) : await isDirectory(dir);
+  if (!hasCatalogDir) {
     return { status: "active", severity: "error", findings: [{ rule: "i18n-catalog", file: CATALOG_DIR, line: 0, message: "UI text catalog directory is missing" }] };
   }
   const findings = [];
   const add = (file, message, line = 0) => findings.push({ rule: "i18n-catalog", file, line, message });
-  const indexPath = path.join(dir, "index.ts");
-  const indexSource = await readFile(indexPath, "utf8").catch(() => "");
-  if (!indexSource) add(`${CATALOG_DIR}/index.ts`, "catalog index that merges the namespaces is missing");
+  const indexRel = `${CATALOG_DIR}/index.ts`;
+  const indexSource = snapshot
+    ? (snapshot.readText(indexRel) ?? "")
+    : await readFile(path.join(dir, "index.ts"), "utf8").catch(() => "");
+  if (!indexSource) add(indexRel, "catalog index that merges the namespaces is missing");
 
-  const names = (await readdir(dir)).filter((n) => n.endsWith(".ts") && !NON_CATALOG_FILES.has(n)).sort();
-  for (const name of names) {
+  const prefix = `${CATALOG_DIR}/`;
+  const names = snapshot
+    ? snapshot
+        .filesUnder(prefix, new Set([".ts"]))
+        .map((p) => p.slice(prefix.length))
+        .filter((n) => !n.includes("/") && !NON_CATALOG_FILES.has(n))
+        .sort()
+    : (await readdir(dir)).filter((n) => n.endsWith(".ts") && !NON_CATALOG_FILES.has(n)).sort();
+
+  const loaded = await Promise.all(
+    names.map(async (name) => {
+      const relPath = `${CATALOG_DIR}/${name}`;
+      const preloaded = snapshot ? (snapshot.readText(relPath) ?? null) : null;
+      try {
+        const res = await loadCatalogModule(path.join(dir, name), preloaded);
+        return { name, relPath, ...res, error: null };
+      } catch (err) {
+        return { name, relPath, mod: null, lines: null, error: err };
+      }
+    }),
+  );
+
+  for (const { name, relPath, mod, lines, error } of loaded) {
     const ns = name.slice(0, -3);
-    const relPath = `${CATALOG_DIR}/${name}`;
     const exportName = `${ns}Catalog`;
     if (indexSource && !new RegExp(`\\.\\.\\.${exportName}\\b`).test(indexSource)) {
       add(relPath, `catalog/index.ts does not merge ${exportName}, so its keys never reach the translator`);
     }
-    let mod;
-    let lines;
-    try {
-      ({ mod, lines } = await loadCatalogModule(path.join(dir, name)));
-    } catch (err) {
-      add(relPath, `catalog file could not be loaded (catalog files hold data only): ${err.message}`);
+    if (error) {
+      add(relPath, `catalog file could not be loaded (catalog files hold data only): ${error.message}`);
       continue;
     }
     const catalog = mod[exportName];

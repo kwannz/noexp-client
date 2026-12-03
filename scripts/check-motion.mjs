@@ -1,44 +1,22 @@
 /**
- * Static check #14 (MOTION-01): motion runs only on the properties that change.
- *
- * `transition-all` (and plain CSS `transition: all`) animates every property,
- * including layout ones such as width, height and padding, whenever any of them
- * changes. UI code names the properties it animates instead, for example
- * `transition-[background-color,border-color,color,opacity,transform]`,
- * `transition-opacity` or `transition-transform`.
- *
- * Buttons, chips and selectable rows share one press transition, PRESS_TRANSITION in
- * src/ui/motion.tsx. Its class list is defined there once; a copy of the literal
- * anywhere else in src/ (outside src/ui) is rejected so the press motion has one
- * definition.
+ * 职责：静态检查 #14（MOTION-01），禁止 `src/` 中使用 `transition-all` 及在 `src/ui/` 外内联复制 `PRESS_TRANSITION`。
+ * 边界与依赖：依赖 `scripts/check-snapshot.mjs`，被 `scripts/check.mjs` 调用。
+ * 核心不变量/约束：扫描 `src/` 下全部 `.ts`/`.tsx`/`.css` 文件，跳过注释行，保持零放宽。
  */
 
-import { readdir, readFile, stat } from "node:fs/promises";
-import path from "node:path";
+import { createRepoSnapshot } from "./check-snapshot.mjs";
 
 const SCANNED_EXTENSIONS = new Set([".ts", ".tsx", ".css"]);
 const TRANSITION_ALL_RE = /(?<![\w-])transition-all(?![\w-])|\btransition(?:-property)?\s*:\s*all\b/;
 const PRESS_TRANSITION_LITERAL = "transition-[background-color,border-color,color,opacity,transform]";
 
-async function walk(dir, out = []) {
-  try {
-    await stat(dir);
-  } catch {
-    return out;
-  }
-  for (const entry of await readdir(dir, { withFileTypes: true })) {
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) await walk(full, out);
-    else if (entry.isFile() && SCANNED_EXTENSIONS.has(path.extname(entry.name))) out.push(full);
-  }
-  return out;
-}
-
-export async function checkMotionTransitions(rootDir) {
+export async function checkMotionTransitions(rootDir, snapshot) {
+  const snap = snapshot ?? (await createRepoSnapshot(rootDir));
   const findings = [];
-  for (const file of await walk(path.join(rootDir, "src"))) {
-    const relPath = path.relative(rootDir, file).split(path.sep).join("/");
-    const lines = (await readFile(file, "utf8")).split("\n");
+  for (const relPath of snap.filesUnder("src/", SCANNED_EXTENSIONS)) {
+    const text = snap.readText(relPath) ?? "";
+    if (!text.includes("transition")) continue;
+    const lines = text.split("\n");
     for (let i = 0; i < lines.length; i += 1) {
       const trimmed = lines[i].trim();
       if (trimmed.startsWith("//") || trimmed.startsWith("*") || trimmed.startsWith("/*")) continue;

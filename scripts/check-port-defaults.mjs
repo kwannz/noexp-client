@@ -329,12 +329,21 @@ export function findFabricatedDefaults(source) {
   return found;
 }
 
-export async function checkPortDefaults(rootDir) {
+export async function checkPortDefaults(rootDir, snapshot = null) {
   const findings = [];
   let traits = 0;
-  for (const file of (await kernelRustFiles(rootDir)).sort()) {
-    const rel = path.relative(rootDir, file).split(path.sep).join("/");
-    const source = await readFile(file, "utf8");
+  const entries = snapshot
+    ? snapshot.filesUnder(`${KERNEL_SRC}/`, new Set([".rs"])).map((rel) => ({
+        rel,
+        source: snapshot.readText(rel) ?? "",
+      }))
+    : await Promise.all(
+        (await kernelRustFiles(rootDir)).sort().map(async (file) => ({
+          rel: path.relative(rootDir, file).split(path.sep).join("/"),
+          source: await readFile(file, "utf8"),
+        })),
+      );
+  for (const { rel, source } of entries) {
     traits += countTraits(source);
     for (const { trait, method, line, reason } of findFabricatedDefaults(source)) {
       const what = reason === "no-self" ? "never uses self" : "returns a fixed value (a literal or literal-wrapped expression)";

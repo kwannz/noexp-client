@@ -57,19 +57,30 @@ export function registryToolNames(source) {
   return names;
 }
 
-export async function checkToolNameLiterals(rootDir, stripRustTestModules) {
+export async function checkToolNameLiterals(rootDir, stripRustTestModules, snapshot = null) {
   const findings = [];
-  try {
-    await stat(path.join(rootDir, "crates", "core", "src"));
-  } catch {
+  const hasCoreSrc = snapshot
+    ? snapshot.hasDir("crates/core/src")
+    : await stat(path.join(rootDir, "crates", "core", "src")).then(() => true, () => false);
+  if (!hasCoreSrc) {
     return { status: "reserved", note: "crates/core/src/ not created yet", findings };
   }
-  const registryPath = path.join(rootDir, TOOL_REGISTRY_FILE);
   let registrySource;
-  try {
-    if (!(await stat(registryPath)).isFile()) throw new Error("not a file");
-    registrySource = await readFile(registryPath, "utf8");
-  } catch {
+  if (snapshot) {
+    if (snapshot.hasFile(TOOL_REGISTRY_FILE)) {
+      registrySource = snapshot.readText(TOOL_REGISTRY_FILE);
+    }
+  } else {
+    const registryPath = path.join(rootDir, TOOL_REGISTRY_FILE);
+    try {
+      if ((await stat(registryPath)).isFile()) {
+        registrySource = await readFile(registryPath, "utf8");
+      }
+    } catch {
+      registrySource = undefined;
+    }
+  }
+  if (registrySource === undefined) {
     findings.push({
       rule: "tool-name-literals",
       file: TOOL_REGISTRY_FILE,
@@ -90,11 +101,9 @@ export async function checkToolNameLiterals(rootDir, stripRustTestModules) {
   }
   const literal = new RegExp(`"(${names.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})"`, "g");
 
-  for (const file of await walkRust(path.join(rootDir, "crates"))) {
-    const relPath = path.relative(rootDir, file).split(path.sep).join("/");
-    if (relPath === TOOL_REGISTRY_FILE || isRustTestFile(relPath)) continue;
-    const raw = await readFile(file, "utf8");
-    const lines = stripRustTestModules(raw);
+  const scanFile = (relPath, raw, lines) => {
+    literal.lastIndex = 0;
+    if (!literal.test(raw)) return;
     for (let i = 0; i < lines.length; i += 1) {
       const trimmed = lines[i].trim();
       if (!trimmed || trimmed.startsWith("//")) continue;
@@ -109,6 +118,22 @@ export async function checkToolNameLiterals(rootDir, stripRustTestModules) {
           message: `tool name literal "${match[1]}" outside the tool registry; use the registry's constant or descriptor (CORE-02)`,
         });
       }
+    }
+  };
+
+  if (snapshot) {
+    for (const relPath of snapshot.filesUnder("crates/", new Set([".rs"]))) {
+      if (relPath === TOOL_REGISTRY_FILE || isRustTestFile(relPath)) continue;
+      const raw = snapshot.readText(relPath) ?? "";
+      const lines = snapshot.rustStrippedLines(relPath, stripRustTestModules);
+      scanFile(relPath, raw, lines);
+    }
+  } else {
+    for (const file of await walkRust(path.join(rootDir, "crates"))) {
+      const relPath = path.relative(rootDir, file).split(path.sep).join("/");
+      if (relPath === TOOL_REGISTRY_FILE || isRustTestFile(relPath)) continue;
+      const raw = await readFile(file, "utf8");
+      scanFile(relPath, raw, stripRustTestModules(raw));
     }
   }
   return { status: "active", severity: "error", findings };

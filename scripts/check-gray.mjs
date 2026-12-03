@@ -40,8 +40,16 @@ async function exists(p) {
   }
 }
 
-async function cargoManifests(rootDir) {
+async function cargoManifests(rootDir, snapshot) {
   const out = [];
+  if (snapshot) {
+    if (snapshot.hasFile("Cargo.toml")) out.push("Cargo.toml");
+    for (const name of snapshot.childDirs("crates")) {
+      const rel = `crates/${name}/Cargo.toml`;
+      if (snapshot.hasFile(rel)) out.push(rel);
+    }
+    return out;
+  }
   if (await exists(path.join(rootDir, "Cargo.toml"))) out.push("Cargo.toml");
   const crates = path.join(rootDir, "crates");
   if (!(await exists(crates))) return out;
@@ -55,22 +63,39 @@ async function cargoManifests(rootDir) {
 
 // A file that is absent (a partial tree such as a check fixture) has nothing to check; a file
 // that exists but cannot be parsed is a finding.
-async function readJson(rootDir, rel, findings) {
-  if (!(await exists(path.join(rootDir, rel)))) return null;
+async function readJson(rootDir, rel, findings, snapshot) {
+  let raw;
+  if (snapshot) {
+    if (!snapshot.hasFile(rel)) return null;
+    raw = snapshot.readText(rel);
+  } else {
+    if (!(await exists(path.join(rootDir, rel)))) return null;
+    raw = await readFile(path.join(rootDir, rel), "utf8");
+  }
   try {
-    return JSON.parse(await readFile(path.join(rootDir, rel), "utf8"));
+    return JSON.parse(raw);
   } catch (error) {
     findings.push({ rule: "gray-build", file: rel, line: 1, message: `cannot read: ${error.message}` });
     return null;
   }
 }
 
-export async function checkGrayBuildIsolation(rootDir) {
+async function readTextIfPresent(rootDir, rel, snapshot) {
+  if (snapshot) {
+    return snapshot.hasFile(rel) ? snapshot.readText(rel) : null;
+  }
+  const full = path.join(rootDir, rel);
+  if (!(await exists(full))) return null;
+  return readFile(full, "utf8");
+}
+
+export async function checkGrayBuildIsolation(rootDir, snapshot = null) {
   const findings = [];
   const add = (file, line, message) => findings.push({ rule: "gray-build", file, line, message });
 
-  for (const rel of await cargoManifests(rootDir)) {
-    const lines = (await readFile(path.join(rootDir, rel), "utf8")).split("\n");
+  for (const rel of await cargoManifests(rootDir, snapshot)) {
+    const text = snapshot ? (snapshot.readText(rel) ?? "") : await readFile(path.join(rootDir, rel), "utf8");
+    const lines = text.split("\n");
     lines.forEach((raw, index) => {
       const code = raw.replace(/#.*$/, "").trim();
       if (!/gray/i.test(code)) return;
@@ -79,9 +104,10 @@ export async function checkGrayBuildIsolation(rootDir) {
     });
   }
 
-  if (await exists(path.join(rootDir, RELEASE_WORKFLOW))) {
-    const lines = (await readFile(path.join(rootDir, RELEASE_WORKFLOW), "utf8")).split("\n");
-    const pkg = await readJson(rootDir, "package.json", findings);
+  const releaseText = await readTextIfPresent(rootDir, RELEASE_WORKFLOW, snapshot);
+  if (releaseText !== null) {
+    const lines = releaseText.split("\n");
+    const pkg = await readJson(rootDir, "package.json", findings, snapshot);
     lines.forEach((raw, index) => {
       if (GRAY_OR_ALL_FEATURES.test(raw)) {
         add(RELEASE_WORKFLOW, index + 1, "the release workflow always builds the official gateway; it must not mention gray or --all-features");
@@ -96,18 +122,19 @@ export async function checkGrayBuildIsolation(rootDir) {
     });
   }
 
-  if (await exists(path.join(rootDir, CARGO_CONFIG))) {
-    const lines = (await readFile(path.join(rootDir, CARGO_CONFIG), "utf8")).split("\n");
+  const cargoConfigText = await readTextIfPresent(rootDir, CARGO_CONFIG, snapshot);
+  if (cargoConfigText !== null) {
+    const lines = cargoConfigText.split("\n");
     lines.forEach((raw, index) => {
       if (/gray/i.test(raw.replace(/#.*$/, ""))) add(CARGO_CONFIG, index + 1, "cargo configuration applies to every build; it must not mention gray");
     });
   }
 
-  const official = await readJson(rootDir, OFFICIAL_TAURI, findings);
+  const official = await readJson(rootDir, OFFICIAL_TAURI, findings, snapshot);
   if (official && official.identifier !== OFFICIAL_IDENTIFIER) {
     add(OFFICIAL_TAURI, 1, `the official bundle identifier must be ${OFFICIAL_IDENTIFIER}, found ${official.identifier}`);
   }
-  const gray = await readJson(rootDir, GRAY_TAURI, findings);
+  const gray = await readJson(rootDir, GRAY_TAURI, findings, snapshot);
   if (gray) {
     if (!gray.identifier || gray.identifier === OFFICIAL_IDENTIFIER) {
       add(GRAY_TAURI, 1, "the gray bundle needs its own identifier so its data directory and instance lock stay separate");

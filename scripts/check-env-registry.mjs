@@ -134,8 +134,10 @@ function readmeBlock(readme) {
   return { start: start + START.length, end };
 }
 
-async function registryTable(rootDir) {
-  const text = await readFile(path.join(rootDir, ENV_REGISTRY), "utf8").catch(() => null);
+async function registryTable(rootDir, snapshot = null) {
+  const text = snapshot
+    ? (snapshot.hasFile(ENV_REGISTRY) ? snapshot.readText(ENV_REGISTRY) : null)
+    : await readFile(path.join(rootDir, ENV_REGISTRY), "utf8").catch(() => null);
   if (text === null) return { errors: [`${ENV_REGISTRY} is missing`] };
   const { vars, errors } = parseEnvRegistry(text);
   if (vars.length === 0 && errors.length === 0) errors.push("no variable is declared");
@@ -149,28 +151,53 @@ async function registryTable(rootDir) {
   return errors.length > 0 ? { errors } : { errors, table: renderEnvTable(vars) };
 }
 
-export async function checkEnvRegistry(rootDir, stripRustTestModules) {
-  const registryExists = await readFile(path.join(rootDir, ENV_REGISTRY), "utf8").then(
-    () => true,
-    () => false,
-  );
+export async function checkEnvRegistry(rootDir, stripRustTestModules, snapshot = null) {
+  const registryExists = snapshot
+    ? snapshot.hasFile(ENV_REGISTRY)
+    : await readFile(path.join(rootDir, ENV_REGISTRY), "utf8").then(
+        () => true,
+        () => false,
+      );
   const findings = [];
-  const crates = await readdir(path.join(rootDir, "crates"), { withFileTypes: true }).catch(() => []);
-  for (const crate of crates.filter((entry) => entry.isDirectory())) {
-    for (const file of await rustFiles(path.join(rootDir, "crates", crate.name, "src"))) {
-      const rel = relPath(rootDir, file);
-      if (rel === ENV_REGISTRY || rel.includes("/tests/") || rel.endsWith("/tests.rs")) continue;
-      const lines = stripRustTestModules(await readFile(file, "utf8"));
-      lines.forEach((line, index) => {
-        if (line.includes('"NOEXP_')) {
-          findings.push({
-            rule: RULE,
-            file: rel,
-            line: index + 1,
-            message: `"NOEXP_ literal outside ${ENV_REGISTRY}: declare the variable in the registry and read or name it through its entry (kernel::env::…)`,
-          });
-        }
-      });
+  if (snapshot) {
+    if (snapshot.hasDir("crates")) {
+      for (const rel of snapshot.filesUnder("crates/", new Set([".rs"]))) {
+        const parts = rel.split("/");
+        if (parts.length < 4 || parts[2] !== "src") continue;
+        if (rel === ENV_REGISTRY || rel.includes("/tests/") || rel.endsWith("/tests.rs")) continue;
+        const raw = snapshot.readText(rel) ?? "";
+        if (!raw.includes('"NOEXP_')) continue;
+        const lines = snapshot.rustStrippedLines(rel, stripRustTestModules);
+        lines.forEach((line, index) => {
+          if (line.includes('"NOEXP_')) {
+            findings.push({
+              rule: RULE,
+              file: rel,
+              line: index + 1,
+              message: `"NOEXP_ literal outside ${ENV_REGISTRY}: declare the variable in the registry and read or name it through its entry (kernel::env::…)`,
+            });
+          }
+        });
+      }
+    }
+  } else {
+    const crates = await readdir(path.join(rootDir, "crates"), { withFileTypes: true }).catch(() => []);
+    for (const crate of crates.filter((entry) => entry.isDirectory())) {
+      for (const file of await rustFiles(path.join(rootDir, "crates", crate.name, "src"))) {
+        const rel = relPath(rootDir, file);
+        if (rel === ENV_REGISTRY || rel.includes("/tests/") || rel.endsWith("/tests.rs")) continue;
+        const lines = stripRustTestModules(await readFile(file, "utf8"));
+        lines.forEach((line, index) => {
+          if (line.includes('"NOEXP_')) {
+            findings.push({
+              rule: RULE,
+              file: rel,
+              line: index + 1,
+              message: `"NOEXP_ literal outside ${ENV_REGISTRY}: declare the variable in the registry and read or name it through its entry (kernel::env::…)`,
+            });
+          }
+        });
+      }
     }
   }
 
@@ -180,12 +207,14 @@ export async function checkEnvRegistry(rootDir, stripRustTestModules) {
     if (findings.length > 0) return { status: "active", severity: "error", findings };
     return { status: "reserved", note: `${ENV_REGISTRY} does not exist in this tree`, findings };
   }
-  const { errors, table } = await registryTable(rootDir);
+  const { errors, table } = await registryTable(rootDir, snapshot);
   for (const error of errors) {
     findings.push({ rule: RULE, file: ENV_REGISTRY, line: 1, message: `registry entry unreadable: ${error}` });
   }
   if (table !== undefined) {
-    const readme = await readFile(path.join(rootDir, README), "utf8").catch(() => "");
+    const readme = snapshot
+      ? (snapshot.readText(README) ?? "")
+      : await readFile(path.join(rootDir, README), "utf8").catch(() => "");
     const block = readmeBlock(readme);
     if (block === null) {
       findings.push({ rule: RULE, file: README, line: 1, message: `missing ${START} … ${END} block for the environment variable table` });

@@ -1,28 +1,17 @@
 #!/usr/bin/env node
 /**
- * Unified repository static check script (`pnpm check`).
+ * 职责：仓库统一静态检查入口（`pnpm check`），单次构建只读 `RepoSnapshot` 并并发执行全部 21 项阻断规则与 Cargo 外部检查。
+ * 边界与依赖：编排 `scripts/check-*.mjs` 与 `scripts/check-snapshot.mjs`，不修改仓库文件，对外保留全部导出函数签名兼容测试。
+ * 核心不变量/约束：全部 21 项规则零放宽；所有检查共享只读快照且与 `cargo metadata`/`cargo fmt --all -- --check` 并行；输出键序与退出码语义保持完全一致。
  *
- * Stage 2 enforces blocking `error` gates for:
- *   - File size limit (>1000 lines, Rule 10; files under `crates/kernel/src` are governed by rule 15 instead)
- *   - Production mock structs (`struct Mock*` outside `#[cfg(test)]` / `/tests/`, Rule 18 / A-05)
- *   - Crate dependency allowlist & capability isolation on `cargo metadata` (CRATE-05, scripts/check-crate-deps.mjs)
- *     incl. process spawning only in `drivers` (Rules 1 & 2)
- *   - `core` internal module downward-only layer direction (Rule 3)
- *   - No hand-written `src/types/ipc.ts` (Rule 5 / A-04)
- *   - `crates/kernel/src` per-file line cap of 1,500, no total cap (AGENTS.md / ADR-012, KERNEL-CAP-02)
- *   - UI text catalog complete in en / zh-CN / zh-TW (HOTSPOT-I18N-01, scripts/check-i18n.mjs)
- *   - Rust workspace formatted: `cargo fmt --all -- --check` (LINT-FMT-01, scripts/check-rustfmt.mjs)
- *   - Kernel port traits carry no fabricating default method bodies (INFRA-01, scripts/check-port-defaults.mjs)
- *   - `NOEXP_*` variables only in the kernel env registry, README table generated from it (XC-10, scripts/check-env-registry.mjs)
- *   - Built-in tool-name literals only in the tool registry (CORE-02, scripts/check-tool-names.mjs)
- * Remaining checks stay in `warn` mode until their target stages land.
+ * Stage 2/3 enforces blocking `error` gates for all 21 checks.
  * Pass `--strict` to also exit non-zero on warnings.
  * Pass `--json` to print machine-readable JSON output.
  */
 
-import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { createRepoSnapshot } from "./check-snapshot.mjs";
 import { checkGlossaryCodeTerms } from "./check-glossary.mjs";
 import { checkTestOnlyPublicExports } from "./check-exports.mjs";
 import { checkTestTruthfulness } from "./check-test-truthfulness.mjs";
@@ -42,6 +31,7 @@ import { checkEnvRegistry } from "./check-env-registry.mjs";
 import { checkToolNameLiterals } from "./check-tool-names.mjs";
 
 export {
+  createRepoSnapshot,
   checkGlossaryCodeTerms,
   checkTestOnlyPublicExports,
   checkTestTruthfulness,
@@ -53,16 +43,10 @@ export {
 const MAX_FILE_LINES = 1000;
 
 const SOURCE_EXTENSIONS = new Set([".rs", ".ts", ".tsx", ".js", ".mjs", ".css"]);
-const SKIP_DIRS = new Set([
-  "node_modules",
-  "dist",
-  "target",
-  ".git",
-  ".test-cache",
-  ".claude",
-  ".worktrees",
-  "gen",
-]);
+const RS_EXT = new Set([".rs"]);
+const TS_EXT = new Set([".ts", ".tsx"]);
+const FEATURE_EXT = new Set([".ts", ".tsx", ".js", ".mjs"]);
+const UI_EXT = new Set([".ts", ".tsx", ".html"]);
 
 /** ADR-017: the single secret store's own 0600 fallback and the per-palace key files are the only secret files. */
 const SECRET_FILE_WRITERS = ["crates/store/src/secrets.rs", "crates/store/src/memory/embedded.rs"];
@@ -82,34 +66,6 @@ export const CORE_LAYER_ORDER = {
   guard: 0,
   context: 0,
 };
-
-async function pathExists(p) {
-  try {
-    await stat(p);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-async function walkFiles(dir, results = []) {
-  if (!(await pathExists(dir))) return results;
-  const entries = await readdir(dir, { withFileTypes: true });
-  for (const entry of entries) {
-    if (SKIP_DIRS.has(entry.name)) continue;
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      await walkFiles(full, results);
-    } else if (entry.isFile()) {
-      results.push(full);
-    }
-  }
-  return results;
-}
-
-function rel(rootDir, filePath) {
-  return path.relative(rootDir, filePath).split(path.sep).join("/");
-}
 
 /**
  * Strip `#[cfg(test)]` tail module from Rust source so test-only helpers
@@ -170,18 +126,15 @@ export function stripRustTestModules(content) {
  *    `crates/kernel/src` are governed by rule 15 (1,500 lines per file, ADR-012) instead,
  *    so every file has exactly one size rule.
  */
-export async function checkFileLineLimits(rootDir) {
-  const roots = ["src", "src-tauri/src", "src-tauri/tests", "crates", "tests", "scripts"];
+export async function checkFileLineLimits(rootDir, snapshot = null) {
+  const snap = snapshot ?? (await createRepoSnapshot(rootDir));
+  const roots = ["src/", "src-tauri/src/", "src-tauri/tests/", "crates/", "tests/", "scripts/"];
   const findings = [];
 
-  for (const sub of roots) {
-    const files = await walkFiles(path.join(rootDir, sub));
-    for (const file of files) {
-      const ext = path.extname(file);
-      if (!SOURCE_EXTENSIONS.has(ext)) continue;
-      const relPath = rel(rootDir, file);
+  for (const prefix of roots) {
+    for (const relPath of snap.filesUnder(prefix, SOURCE_EXTENSIONS)) {
       if (isKernelSourceFile(relPath)) continue;
-      const text = await readFile(file, "utf8");
+      const text = snap.readText(relPath) ?? "";
       const lineCount = text.length === 0 ? 0 : text.split("\n").length;
       if (lineCount > MAX_FILE_LINES) {
         findings.push({
@@ -201,9 +154,9 @@ export async function checkFileLineLimits(rootDir) {
 /**
  * 2. Crate dependency allowlist & external capability isolation (Rules 1 & 2) — enforced from Stage 2.
  */
-export async function checkCrateDependencies(rootDir) {
-  const cratesDir = path.join(rootDir, "crates");
-  if (!(await pathExists(cratesDir))) {
+export async function checkCrateDependencies(rootDir, snapshot = null, manifestFindingsPromise = null) {
+  const snap = snapshot ?? (await createRepoSnapshot(rootDir));
+  if (!snap.hasDir("crates")) {
     return {
       status: "reserved",
       note: "crates/ workspace not created yet (activated in Stage 2)",
@@ -212,57 +165,51 @@ export async function checkCrateDependencies(rootDir) {
   }
 
   // Rules 1 & 2 on the manifests, read through `cargo metadata` (CRATE-05, scripts/check-crate-deps.mjs).
-  const findings = await checkCrateManifests(rootDir);
-  const entries = await readdir(cratesDir, { withFileTypes: true });
+  const manifestPromise = manifestFindingsPromise ?? checkCrateManifests(rootDir, snap);
+  const sourceFindings = [];
   const processSpawnRe =
     /\b(?:std|tokio)::process::Command\b|\buse\s+(?:std|tokio)::process(?:::\{[^}]*\bCommand\b|::Command\b|;)/;
 
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
-    const crateName = entry.name;
-    const crateDir = path.join(cratesDir, crateName);
-    const cargoPath = path.join(crateDir, "Cargo.toml");
-    if (!(await pathExists(cargoPath))) continue;
+  for (const crateName of snap.childDirs("crates")) {
+    if (!snap.hasFile(`crates/${crateName}/Cargo.toml`)) continue;
 
     // Rule 2: process spawning (std::process::Command / tokio::process::Command) is allowed only in `drivers`.
     // Keychain capability (ADR-017): a secret file (`for_file_backend`) may only be built by SECRET_FILE_WRITERS.
-    for (const file of await walkFiles(path.join(crateDir, "src"))) {
-      if (path.extname(file) !== ".rs" || rel(rootDir, file).includes("/tests/")) continue;
-      const lines = stripRustTestModules(await readFile(file, "utf8"));
+    const crateSrcPrefix = `crates/${crateName}/src/`;
+    for (const relPath of snap.filesUnder(crateSrcPrefix, RS_EXT)) {
+      if (relPath.includes("/tests/")) continue;
+      const lines = snap.rustStrippedLines(relPath, stripRustTestModules);
       const commandImports = scanProcessCommandImports(lines).lines;
       for (let i = 0; i < lines.length; i += 1) {
         const line = lines[i];
         const trimmed = line.trim();
         if (!trimmed || trimmed.startsWith("//")) continue;
-        const at = { rule: "crate-deps", file: rel(rootDir, file), line: i + 1 };
+        const at = { rule: "crate-deps", file: relPath, line: i + 1 };
         if (crateName !== "drivers" && (processSpawnRe.test(line) || commandImports.has(i))) {
-          findings.push({ ...at, message: `process spawning is only allowed in crate 'drivers', found in '${crateName}'` });
+          sourceFindings.push({ ...at, message: `process spawning is only allowed in crate 'drivers', found in '${crateName}'` });
         }
         if (/\bfor_file_backend\s*\(/.test(line) && !SECRET_FILE_WRITERS.includes(at.file)) {
-          findings.push({ ...at, message: `secret files may only be written by ${SECRET_FILE_WRITERS.join(" and ")} (ADR-017); store other keys in the single keychain entry` });
+          sourceFindings.push({ ...at, message: `secret files may only be written by ${SECRET_FILE_WRITERS.join(" and ")} (ADR-017); store other keys in the single keychain entry` });
         }
       }
     }
 
     if (crateName === "drivers") {
-      findings.push(...(await checkDriverProcessBoundary(rootDir, crateDir, processSpawnRe)));
+      sourceFindings.push(...checkDriverProcessBoundary(snap, processSpawnRe));
     }
   }
 
-  return { status: "active", severity: "error", findings };
+  const manifestFindings = await manifestPromise;
+  return { status: "active", severity: "error", findings: [...manifestFindings, ...sourceFindings] };
 }
 
 /**
  * INFRA-06: inside `drivers`, `Command::new` (std or tokio) and process `Command` imports appear
- * only in `crates/drivers/src/process.rs`, the module that gives every child a process group /
- * job object, tree termination on timeout, cancel and drop, and capped output. Multi-line
- * `use` lists and `Command as X` aliases count too, and a missing process.rs fails the rule
- * instead of letting the scan pass with nothing to compare against. Test code is exempt. Card 1 R1 on top: the terminal starts its shell only via `terminal/sandbox.rs`, which
- * holds exactly one `process::spawn(` call.
+ * only in `crates/drivers/src/process.rs`.
  */
-async function checkDriverProcessBoundary(rootDir, crateDir, processSpawnRe) {
+function checkDriverProcessBoundary(snap, processSpawnRe) {
   const findings = [];
-  if (!(await pathExists(path.join(rootDir, PROCESS_BOUNDARY)))) {
+  if (!snap.hasFile(PROCESS_BOUNDARY)) {
     findings.push({
       rule: "crate-deps",
       file: PROCESS_BOUNDARY,
@@ -272,11 +219,10 @@ async function checkDriverProcessBoundary(rootDir, crateDir, processSpawnRe) {
   }
   const sandboxFile = "crates/drivers/src/terminal/sandbox.rs";
   const terminalSpawns = [];
-  for (const file of await walkFiles(path.join(crateDir, "src"))) {
-    const relPath = rel(rootDir, file);
-    if (path.extname(file) !== ".rs" || relPath === PROCESS_BOUNDARY) continue;
-    if (relPath.includes("/tests/") || path.basename(file) === "tests.rs") continue;
-    const lines = stripRustTestModules(await readFile(file, "utf8"));
+  for (const relPath of snap.filesUnder("crates/drivers/src/", RS_EXT)) {
+    if (relPath === PROCESS_BOUNDARY) continue;
+    if (relPath.includes("/tests/") || path.basename(relPath) === "tests.rs") continue;
+    const lines = snap.rustStrippedLines(relPath, stripRustTestModules);
     const imports = scanProcessCommandImports(lines);
     const aliasNew = [...imports.names].map((name) => new RegExp(`\\b${name}::new\\s*\\(`));
     for (let i = 0; i < lines.length; i += 1) {
@@ -300,7 +246,7 @@ async function checkDriverProcessBoundary(rootDir, crateDir, processSpawnRe) {
       }
     }
   }
-  if (!(await pathExists(path.join(crateDir, "src", "terminal")))) return findings;
+  if (!snap.hasDir("crates/drivers/src/terminal")) return findings;
   for (const s of terminalSpawns.filter((s) => s.file !== sandboxFile)) {
     findings.push({
       rule: "crate-deps",
@@ -324,9 +270,9 @@ async function checkDriverProcessBoundary(rootDir, crateDir, processSpawnRe) {
 /**
  * 2b. `crates/core/src/` downward-only module layer check (Rule 3) — enforced from Stage 2.
  */
-export async function checkCoreLayerDirection(rootDir) {
-  const coreSrcDir = path.join(rootDir, "crates", "core", "src");
-  if (!(await pathExists(coreSrcDir))) {
+export async function checkCoreLayerDirection(rootDir, snapshot = null) {
+  const snap = snapshot ?? (await createRepoSnapshot(rootDir));
+  if (!snap.hasDir("crates/core/src")) {
     return {
       status: "reserved",
       note: "crates/core/src/ not created yet",
@@ -335,19 +281,17 @@ export async function checkCoreLayerDirection(rootDir) {
   }
 
   const findings = [];
-  const files = await walkFiles(coreSrcDir);
+  const prefix = "crates/core/src/";
   const crateRefRe = /\bcrate::([a-z_][a-z0-9_]*)\b/g;
 
-  for (const file of files) {
-    if (path.extname(file) !== ".rs") continue;
-    const relFromCoreSrc = rel(coreSrcDir, file);
+  for (const relPath of snap.filesUnder(prefix, RS_EXT)) {
+    const relFromCoreSrc = relPath.slice(prefix.length);
     if (!relFromCoreSrc.includes("/")) continue; // lib.rs
     const [ownMod] = relFromCoreSrc.split("/");
     if (ownMod === "tests" || !Object.hasOwn(CORE_LAYER_ORDER, ownMod)) continue;
 
     const ownRank = CORE_LAYER_ORDER[ownMod];
-    const raw = await readFile(file, "utf8");
-    const lines = stripRustTestModules(raw);
+    const lines = snap.rustStrippedLines(relPath, stripRustTestModules);
 
     for (let i = 0; i < lines.length; i += 1) {
       const line = lines[i];
@@ -362,7 +306,7 @@ export async function checkCoreLayerDirection(rootDir) {
         if (targetRank >= ownRank) {
           findings.push({
             rule: "core-layers",
-            file: rel(rootDir, file),
+            file: relPath,
             line: i + 1,
             message: `core module '${ownMod}' (layer ${ownRank}) must not reference '${targetMod}' (layer ${targetRank}); Rule 3 allows strictly downward calls only`,
           });
@@ -377,10 +321,10 @@ export async function checkCoreLayerDirection(rootDir) {
 /**
  * 2c. Hand-written IPC DTO contract guard (A-04) — enforced from Stage 2.
  */
-export async function checkHandwrittenIpcTypes(rootDir) {
+export async function checkHandwrittenIpcTypes(rootDir, snapshot = null) {
+  const snap = snapshot ?? (await createRepoSnapshot(rootDir));
   const findings = [];
-  const legacyIpcPath = path.join(rootDir, "src", "types", "ipc.ts");
-  if (await pathExists(legacyIpcPath)) {
+  if (snap.hasFile("src/types/ipc.ts")) {
     findings.push({
       rule: "handwritten-ipc-types",
       file: "src/types/ipc.ts",
@@ -394,9 +338,9 @@ export async function checkHandwrittenIpcTypes(rootDir) {
 /**
  * 3. Frontend `features/` cross-import check (Rule 4) — enforced from Stage 3A.
  */
-export async function checkFrontendFeatureIsolation(rootDir) {
-  const featuresDir = path.join(rootDir, "src", "features");
-  if (!(await pathExists(featuresDir))) {
+export async function checkFrontendFeatureIsolation(rootDir, snapshot = null) {
+  const snap = snapshot ?? (await createRepoSnapshot(rootDir));
+  if (!snap.hasDir("src/features")) {
     return {
       status: "reserved",
       note: "src/features/ not created yet (activated in Stage 3)",
@@ -404,28 +348,24 @@ export async function checkFrontendFeatureIsolation(rootDir) {
     };
   }
 
+  const featuresDir = path.join(snap.root, "src", "features");
   const findings = [];
-  const entries = await readdir(featuresDir, { withFileTypes: true });
   const importRe = /(?:from\s+["']([^"']+)["']|import\s*\(\s*["']([^"']+)["']\s*\))/g;
 
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
-    const ownFeature = entry.name;
-    const files = await walkFiles(path.join(featuresDir, ownFeature));
-
-    for (const file of files) {
-      if (![".ts", ".tsx", ".js", ".mjs"].includes(path.extname(file))) continue;
-      const lines = (await readFile(file, "utf8")).split("\n");
+  for (const ownFeature of snap.childDirs("src/features")) {
+    for (const relPath of snap.filesUnder(`src/features/${ownFeature}/`, FEATURE_EXT)) {
+      const absFile = path.join(snap.root, relPath);
+      const lines = (snap.readText(relPath) ?? "").split("\n");
       for (let i = 0; i < lines.length; i += 1) {
         let match;
         importRe.lastIndex = 0;
         while ((match = importRe.exec(lines[i])) !== null) {
           const specifier = match[1] ?? match[2];
-          const targetFeature = resolveImportedFeature(file, specifier, featuresDir);
+          const targetFeature = resolveImportedFeature(absFile, specifier, featuresDir);
           if (targetFeature && targetFeature !== ownFeature) {
             findings.push({
               rule: "feature-isolation",
-              file: rel(rootDir, file),
+              file: relPath,
               line: i + 1,
               message: `feature '${ownFeature}' imports from sibling feature '${targetFeature}' (${specifier})`,
             });
@@ -459,8 +399,7 @@ const REGEX_PRECEDING_WORDS = /\b(?:return|typeof|case|do|else|in|of|void|yield|
 /**
  * Blanks out comments, string literals, the literal parts of template strings and
  * regex literals in TS/TSX source, keeping `${...}` expressions and every newline,
- * so line-based scans see only executable code (e.g. a sandbox script embedded as
- * a template string is text, not a call made by this program).
+ * so line-based scans see only executable code.
  */
 function maskTsNonCode(text) {
   const out = text.split("");
@@ -544,7 +483,6 @@ function maskTsNonCode(text) {
       }
       continue;
     }
-    // mode === "code"
     if (ch === "/" && next === "/") {
       mode = "line-comment";
       blank(i);
@@ -599,17 +537,15 @@ const CLIENT_LOG_DIR = "src/core/log/";
 /**
  * 4. Error swallowing, placeholder implementations, mocks in prod, debug output (Rules 13, 14, 18).
  */
-export async function checkErrorSwallowingAndPlaceholders(rootDir) {
+export async function checkErrorSwallowingAndPlaceholders(rootDir, snapshot = null) {
+  const snap = snapshot ?? (await createRepoSnapshot(rootDir));
   const findings = [];
 
   // Scan Rust production code
-  for (const rustRoot of ["src-tauri/src", "crates"]) {
-    const files = await walkFiles(path.join(rootDir, rustRoot));
-    for (const file of files) {
-      if (path.extname(file) !== ".rs") continue;
-      if (rel(rootDir, file).includes("/tests/")) continue;
-      const raw = await readFile(file, "utf8");
-      const lines = stripRustTestModules(raw);
+  for (const rustPrefix of ["src-tauri/src/", "crates/"]) {
+    for (const relPath of snap.filesUnder(rustPrefix, RS_EXT)) {
+      if (relPath.includes("/tests/")) continue;
+      const lines = snap.rustStrippedLines(relPath, stripRustTestModules);
 
       for (let i = 0; i < lines.length; i += 1) {
         const line = lines[i];
@@ -619,7 +555,7 @@ export async function checkErrorSwallowingAndPlaceholders(rootDir) {
         if (/\blet\s+_\s*=/.test(line)) {
           findings.push({
             rule: "swallow-or-placeholder",
-            file: rel(rootDir, file),
+            file: relPath,
             line: i + 1,
             message: `discarded return value ('let _ = ...')`,
           });
@@ -627,7 +563,7 @@ export async function checkErrorSwallowingAndPlaceholders(rootDir) {
         if (/\.unwrap_or_default\s*\(/.test(line)) {
           findings.push({
             rule: "swallow-or-placeholder",
-            file: rel(rootDir, file),
+            file: relPath,
             line: i + 1,
             message: `fallback default may swallow error ('.unwrap_or_default()')`,
           });
@@ -635,7 +571,7 @@ export async function checkErrorSwallowingAndPlaceholders(rootDir) {
         if (/\b(todo|unimplemented)!\s*\(/.test(line)) {
           findings.push({
             rule: "swallow-or-placeholder",
-            file: rel(rootDir, file),
+            file: relPath,
             line: i + 1,
             message: `placeholder macro ('todo!' / 'unimplemented!')`,
           });
@@ -643,7 +579,7 @@ export async function checkErrorSwallowingAndPlaceholders(rootDir) {
         if (/\b(println|eprintln|dbg)!\s*\(/.test(line)) {
           findings.push({
             rule: "swallow-or-placeholder",
-            file: rel(rootDir, file),
+            file: relPath,
             line: i + 1,
             message: `debug stdout/stderr macro in production code`,
           });
@@ -652,10 +588,8 @@ export async function checkErrorSwallowingAndPlaceholders(rootDir) {
     }
   }
 
-  // Scan TypeScript/TSX production code. walkFiles returns nothing for a missing directory, so a
-  // missing src/ would pass every TypeScript scan below with nothing checked: say so instead.
-  const tsRoot = path.join(rootDir, "src");
-  if (!(await pathExists(tsRoot))) {
+  // Scan TypeScript/TSX production code.
+  if (!snap.hasDir("src")) {
     findings.push({
       rule: "swallow-or-placeholder",
       file: "src",
@@ -663,10 +597,8 @@ export async function checkErrorSwallowingAndPlaceholders(rootDir) {
       message: `src/ is missing, so rule 7's TypeScript scans (empty catch, console, literal .catch, caught errors turned into text) checked nothing; run the check from the repository root`,
     });
   }
-  const tsFiles = await walkFiles(tsRoot);
-  for (const file of tsFiles) {
-    if (![".ts", ".tsx"].includes(path.extname(file))) continue;
-    const text = await readFile(file, "utf8");
+  for (const relFile of snap.filesUnder("src/", TS_EXT)) {
+    const text = snap.readText(relFile) ?? "";
     const lines = text.split("\n");
 
     // Multi-line empty catch detection
@@ -676,13 +608,12 @@ export async function checkErrorSwallowingAndPlaceholders(rootDir) {
       const lineNum = text.slice(0, match.index).split("\n").length;
       findings.push({
         rule: "swallow-or-placeholder",
-        file: rel(rootDir, file),
+        file: relFile,
         line: lineNum,
         message: `empty catch block swallows error`,
       });
     }
 
-    const relFile = rel(rootDir, file);
     const inClientLog = relFile.startsWith(CLIENT_LOG_DIR);
     const maskedCode = maskTsNonCode(text);
     const codeLines = maskedCode.split("\n");
@@ -708,7 +639,7 @@ export async function checkErrorSwallowingAndPlaceholders(rootDir) {
       if (/\bdebugger\b/.test(line)) {
         findings.push({
           rule: "swallow-or-placeholder",
-          file: rel(rootDir, file),
+          file: relFile,
           line: i + 1,
           message: `debugger statement`,
         });
@@ -738,16 +669,16 @@ export async function checkErrorSwallowingAndPlaceholders(rootDir) {
 /**
  * 5. Production mock implementation scan (Rule 18 / A-05) — enforced (blocking) from Stage 1.
  */
-export async function checkProdMocks(rootDir) {
+export async function checkProdMocks(rootDir, snapshot = null) {
+  const snap = snapshot ?? (await createRepoSnapshot(rootDir));
   const findings = [];
 
-  for (const rustRoot of ["src-tauri/src", "crates"]) {
-    const files = await walkFiles(path.join(rootDir, rustRoot));
-    for (const file of files) {
-      if (path.extname(file) !== ".rs") continue;
-      if (rel(rootDir, file).includes("/tests/")) continue;
-      const raw = await readFile(file, "utf8");
-      const lines = stripRustTestModules(raw);
+  for (const rustPrefix of ["src-tauri/src/", "crates/"]) {
+    for (const relPath of snap.filesUnder(rustPrefix, RS_EXT)) {
+      if (relPath.includes("/tests/")) continue;
+      const raw = snap.readText(relPath) ?? "";
+      if (!raw.includes("Mock")) continue;
+      const lines = snap.rustStrippedLines(relPath, stripRustTestModules);
 
       for (let i = 0; i < lines.length; i += 1) {
         const line = lines[i];
@@ -757,7 +688,7 @@ export async function checkProdMocks(rootDir) {
         if (/\bstruct\s+Mock[A-Z]\w*/.test(line)) {
           findings.push({
             rule: "prod-mocks",
-            file: rel(rootDir, file),
+            file: relPath,
             line: i + 1,
             message: `mock implementation compiled into production code (${trimmed})`,
           });
@@ -772,23 +703,23 @@ export async function checkProdMocks(rootDir) {
 /**
  * 6. UI internal / deprecated terms scan (Section 3: harness, HITL, offload, Prism).
  */
-export async function checkUiInternalTerms(rootDir) {
+export async function checkUiInternalTerms(rootDir, snapshot = null) {
+  const snap = snapshot ?? (await createRepoSnapshot(rootDir));
   const findings = [];
   const uiFiles = [];
 
   for (const sub of [
-    "src/components",
-    "src/features",
-    "src/app",
-    "src/ui",
-    "src/core/i18n",
-    "src/lib/i18n",
+    "src/components/",
+    "src/features/",
+    "src/app/",
+    "src/ui/",
+    "src/core/i18n/",
+    "src/lib/i18n/",
   ]) {
-    uiFiles.push(...(await walkFiles(path.join(rootDir, sub))));
+    uiFiles.push(...snap.filesUnder(sub, UI_EXT));
   }
   for (const single of ["src/App.tsx", "src/lib/i18n.ts", "index.html"]) {
-    const p = path.join(rootDir, single);
-    if (await pathExists(p)) uiFiles.push(p);
+    if (snap.hasFile(single)) uiFiles.push(single);
   }
 
   const termPatterns = [
@@ -797,19 +728,22 @@ export async function checkUiInternalTerms(rootDir) {
     { term: "offload", re: /\boffload(?:ed|ing|s)?\b/i },
     { term: "Prism", re: /\bPrism\b/ },
   ];
+  const anyTermRe = /\b(?:harness|HITL|offload(?:ed|ing|s)?|Prism)\b/i;
 
   // Match string literals or JSX text nodes that contain internal jargon
   const stringOrTextRe = /(["'`])((?:\\.|(?!\1).)*)\1|>([^<>{}]+)</g;
 
-  for (const file of uiFiles) {
-    const ext = path.extname(file);
-    if (![".ts", ".tsx", ".html"].includes(ext)) continue;
-    const relPath = rel(rootDir, file);
+  for (const relPath of uiFiles) {
+    const ext = path.extname(relPath);
+    if (!UI_EXT.has(ext)) continue;
+    const text = snap.readText(relPath) ?? "";
+    if (!anyTermRe.test(text)) continue;
+
     const isI18nDict =
       relPath === "src/lib/i18n.ts" ||
       relPath.startsWith("src/lib/i18n/") ||
       relPath.startsWith("src/core/i18n/");
-    const lines = (await readFile(file, "utf8")).split("\n");
+    const lines = text.split("\n");
 
     for (let i = 0; i < lines.length; i += 1) {
       const line = lines[i];
@@ -868,28 +802,79 @@ export async function checkUiInternalTerms(rootDir) {
 }
 
 export async function runAllChecks(rootDir) {
+  // Start external Cargo commands immediately in parallel with single-pass RepoSnapshot build.
+  const rustfmtPromise = checkRustFormatting(rootDir);
+  const manifestFindingsPromise = checkCrateManifests(rootDir);
+  const snapshot = await createRepoSnapshot(rootDir);
+
+  const [
+    fileSize,
+    prodMocks,
+    crateDeps,
+    coreLayers,
+    handwrittenIpcTypes,
+    featureIsolation,
+    swallowOrPlaceholder,
+    uiInternalTerms,
+    glossaryTerms,
+    testOnlyExports,
+    testTruthfulness,
+    hotpathSleep,
+    errorCodeMeaning,
+    motionTransitions,
+    kernelFileSize,
+    i18nCatalog,
+    rustfmt,
+    portDefaults,
+    grayBuild,
+    envRegistry,
+    toolNameLiterals,
+  ] = await Promise.all([
+    checkFileLineLimits(rootDir, snapshot),
+    checkProdMocks(rootDir, snapshot),
+    checkCrateDependencies(rootDir, snapshot, manifestFindingsPromise),
+    checkCoreLayerDirection(rootDir, snapshot),
+    checkHandwrittenIpcTypes(rootDir, snapshot),
+    checkFrontendFeatureIsolation(rootDir, snapshot),
+    checkErrorSwallowingAndPlaceholders(rootDir, snapshot),
+    checkUiInternalTerms(rootDir, snapshot),
+    checkGlossaryCodeTerms(rootDir, snapshot),
+    checkTestOnlyPublicExports(rootDir, stripRustTestModules, snapshot),
+    checkTestTruthfulness(rootDir, stripRustTestModules, snapshot),
+    checkHotpathSleep(rootDir, stripRustTestModules, snapshot),
+    checkErrorCodeMeanings(rootDir, stripRustTestModules, undefined, undefined, snapshot),
+    checkMotionTransitions(rootDir, snapshot),
+    checkKernelFileLines(rootDir, KERNEL_MAX_FILE_LINES, snapshot),
+    checkI18nCatalog(rootDir, snapshot),
+    rustfmtPromise,
+    checkPortDefaults(rootDir, snapshot),
+    checkGrayBuildIsolation(rootDir, snapshot),
+    checkEnvRegistry(rootDir, stripRustTestModules, snapshot),
+    checkToolNameLiterals(rootDir, stripRustTestModules, snapshot),
+  ]);
+
   const results = {
-    "file-size": await checkFileLineLimits(rootDir),
-    "prod-mocks": await checkProdMocks(rootDir),
-    "crate-deps": await checkCrateDependencies(rootDir),
-    "core-layers": await checkCoreLayerDirection(rootDir),
-    "handwritten-ipc-types": await checkHandwrittenIpcTypes(rootDir),
-    "feature-isolation": await checkFrontendFeatureIsolation(rootDir),
-    "swallow-or-placeholder": await checkErrorSwallowingAndPlaceholders(rootDir),
-    "ui-internal-terms": await checkUiInternalTerms(rootDir),
-    "glossary-terms": await checkGlossaryCodeTerms(rootDir),
-    "test-only-exports": await checkTestOnlyPublicExports(rootDir, stripRustTestModules),
-    "test-truthfulness": await checkTestTruthfulness(rootDir, stripRustTestModules),
-    "hotpath-sleep": await checkHotpathSleep(rootDir, stripRustTestModules),
-    "error-code-meaning": await checkErrorCodeMeanings(rootDir, stripRustTestModules),
-    "motion-transitions": await checkMotionTransitions(rootDir),
-    "kernel-file-size": await checkKernelFileLines(rootDir),
-    "i18n-catalog": await checkI18nCatalog(rootDir),
-    rustfmt: await checkRustFormatting(rootDir),
-    "port-defaults": await checkPortDefaults(rootDir),
-    "gray-build": await checkGrayBuildIsolation(rootDir),
-    "env-registry": await checkEnvRegistry(rootDir, stripRustTestModules),
-    "tool-name-literals": await checkToolNameLiterals(rootDir, stripRustTestModules),
+    "file-size": fileSize,
+    "prod-mocks": prodMocks,
+    "crate-deps": crateDeps,
+    "core-layers": coreLayers,
+    "handwritten-ipc-types": handwrittenIpcTypes,
+    "feature-isolation": featureIsolation,
+    "swallow-or-placeholder": swallowOrPlaceholder,
+    "ui-internal-terms": uiInternalTerms,
+    "glossary-terms": glossaryTerms,
+    "test-only-exports": testOnlyExports,
+    "test-truthfulness": testTruthfulness,
+    "hotpath-sleep": hotpathSleep,
+    "error-code-meaning": errorCodeMeaning,
+    "motion-transitions": motionTransitions,
+    "kernel-file-size": kernelFileSize,
+    "i18n-catalog": i18nCatalog,
+    rustfmt,
+    "port-defaults": portDefaults,
+    "gray-build": grayBuild,
+    "env-registry": envRegistry,
+    "tool-name-literals": toolNameLiterals,
   };
 
   let totalErrors = 0;
