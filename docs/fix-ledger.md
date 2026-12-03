@@ -2196,3 +2196,12 @@ EGO-READY-01 渲染闭环补充：交付前沿真实调用路径发现自检条�
 
 先失败：`tests/creao-composer-commands.test.mjs` 新增流式态 `<Harness name="streaming" streaming />` 真实 Chromium 回归，修复前点击入队执行 `/slide outline` 断言失败，修复后 `/slide`、`/compact` 与 `/workflow` 三条流式点击路径全部通过。
 
+<a id="ui-erg-05"></a>
+### UI-ERG-05（计划 02 阶段 1）：统一分屏自动收起、快捷键修饰键/IME 守卫与清理死 `AskBanner` 挂载
+
+来源：UI 审计发现三处壳层隐患。(1) `shouldAutoCollapsePeerPane`（`<1240px` 自动收起侧栏）仅在 `handleToggleSplit` 内执行，从工作区条、`openTool`、首页卡片等路径打开右侧分屏会绕过自动收起导致中屏三栏挤压；(2) `useGlobalShortcuts.ts` 的 `⌘K`、`⌘B`、`⌘⇧O` 与 `toolForShortcut` 缺少 `!e.shiftKey`/`!e.altKey` 及 IME 组合守卫；(3) `App.tsx:778` 恒传 `pendingApprovals={[]}`，导致 `SplitWorkspace.tsx` 内部 `<AskBanner>` 为死挂载。
+
+修复：(1) `useLayoutStore` 追踪 `viewportWidth` 并在 `setSplitOpen(true)` 内统一执行 `<1240px` 自动收起侧栏与窄屏清浮层，`useCodeWorkspaceActions.ts` 删除重复逻辑，首页 Browser 卡片统一走 `handleToggleSplit("browser")`；(2) `useGlobalShortcuts.ts` 接入 `isImeComposing(e)` 并为 `⌘K`/`⌘B`/`⌘⇧O` 及 `toolForShortcut` 补齐修饰键守卫，同时保留 `⌘\` 对欧式键盘 Option 组合的兼容；(3) 删除 `SplitWorkspace.tsx` 死 `AskBanner` 挂载与透传属性，`App.tsx` 与 `ChatWorkspace.tsx` 直接从 `@/features/ask/AskBanner` 导入。
+
+先失败：`tests/layout-store-single-owner.test.mjs` 新增 `UI-ERG-05` 断言 `1180px` 下调用 `setSplitOpen(true)` 自动收起侧栏，修复前失败（`true !== false`）；修复后 `layout-store-single-owner` 与 `tests/tool-registry-real.test.mjs` 真实 Chromium 1180px 视口及 `Ctrl+Shift+K`/`Ctrl+Shift+B` 回归全部通过。
+

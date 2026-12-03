@@ -59,8 +59,8 @@ import { FanoutComparisonBar } from "@/features/fanout/FanoutComparisonBar";
 import { GroupMembersBar } from "@/features/chat/GroupMembersBar";
 import { useGroupStore } from "@/features/chat/groupStore";
 import { FanoutLauncherModal } from "@/features/fanout/FanoutLauncherModal";
+import { AskBanner } from "@/features/ask/AskBanner";
 import {
-  AskBanner,
   FANOUT_LAUNCH_TAB,
   SplitWorkspace,
 } from "@/app/SplitWorkspace";
@@ -468,14 +468,11 @@ export function App() {
     treeView,
     config,
     anyDrawerOpen,
-    isCompactViewport,
     splitOpen: splitOpen && (!isCompactViewport || pane === "workspace"),
     splitTab,
     spacesCount: spaces.length,
     setSplitTab,
     setSplitOpen,
-    setSidebarOpen,
-    closeAllOverlays,
     handleAllocateSpace,
     onRefreshConversation: async (id) => { await Promise.all([loadConversationTree(id, false), refreshConversations()]); },
     showToast,
@@ -688,7 +685,7 @@ export function App() {
                   }}
                   onWorkflow={commonChat.onOpenWorkflows}
                   onSkills={() => openSkillsFor(activeConvId)}
-                  onBrowser={() => { setSplitTab("browser"); setSplitOpen(true); }} /> : undefined}
+                  onBrowser={() => handleToggleSplit("browser")} /> : undefined}
                 selectedPresetId={selectedPresetId} inputRef={composerInputRef}
                 autoFocus={isCompactViewport && pane === "chat" && !overlaysCoverChat}
                 usage={activeConvId ? usageByConversation[activeConvId] ?? null : null}
@@ -775,8 +772,6 @@ export function App() {
               onOpenLocalPreview={(owner, url) => setLocalPreview({ url, owner })}
               onCloseLocalPreview={() => setLocalPreview(null)}
               remote={remoteEnvironment}
-              pendingApprovals={[]}
-              onResolveApproval={handleResolveApproval}
               fanoutBar={
                 <FanoutComparisonBar
                   conversationId={activeConvId}

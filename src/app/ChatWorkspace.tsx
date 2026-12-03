@@ -15,7 +15,7 @@ import { useDraftPersistence } from "@/features/chat/useDraftPersistence";
 import { useAttachmentsAtReload } from "@/features/chat/attachmentsAtReload";
 import { CompactionIndicator } from "@/features/context/CompactionIndicator";
 import { useGroupStore } from "@/features/chat/groupStore";
-import { AskBanner } from "@/app/SplitWorkspace";
+import { AskBanner } from "@/features/ask/AskBanner";
 import { useQueueState } from "@/app/useQueueState";
 import type { useWorkspaceActions } from "@/app/useWorkspaceActions";
 

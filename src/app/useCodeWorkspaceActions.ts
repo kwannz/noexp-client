@@ -17,7 +17,7 @@ import { openSettingsForGateway } from "@/app/toolRegistry";
 import { useChatStore } from "@/features/chat/store";
 import { useWorkspaceStore, useWorkspaceSnapshot } from "@/features/workspace/store";
 import { useWorkflowStore } from "@/features/workflows/store";
-import { shouldAutoCollapsePeerPane, type SplitPaneTab } from "@/core/layoutModel";
+import type { SplitPaneTab } from "@/core/layoutModel";
 import { logWarn } from "@/core/log";
 
 
@@ -97,14 +97,11 @@ export interface UseCodeWorkspaceActionsParams {
   treeView: ConversationTreeView | null;
   config: GlobalConfig | null;
   anyDrawerOpen: boolean;
-  isCompactViewport: boolean;
   splitOpen: boolean;
   splitTab: SplitPaneTab;
   spacesCount: number;
   setSplitTab: (tab: SplitPaneTab) => void;
   setSplitOpen: (open: boolean) => void;
-  setSidebarOpen: (open: boolean) => void;
-  closeAllOverlays: () => void;
   handleAllocateSpace: () => Promise<unknown>;
   onRefreshConversation: (conversationId: string) => Promise<void>;
   showToast: ShowToast;
@@ -120,14 +117,11 @@ export function useCodeWorkspaceActions({
   treeView,
   config,
   anyDrawerOpen,
-  isCompactViewport,
   splitOpen,
   splitTab,
   spacesCount,
   setSplitTab,
   setSplitOpen,
-  setSidebarOpen,
-  closeAllOverlays,
   handleAllocateSpace,
   onRefreshConversation,
   showToast,
@@ -320,14 +314,6 @@ export function useCodeWorkspaceActions({
       const openSplit = (tabToOpen: SplitPaneTab) => {
         setSplitTab(tabToOpen);
         setSplitOpen(true);
-        const narrowThreePane =
-          isCompactViewport ||
-          (typeof window !== "undefined" &&
-            shouldAutoCollapsePeerPane(window.innerWidth));
-        if (narrowThreePane) {
-          setSidebarOpen(false);
-          if (isCompactViewport) closeAllOverlays();
-        }
         if (tabToOpen === "browser" && spacesCount === 0) {
           void handleAllocateSpace();
         }
@@ -348,10 +334,7 @@ export function useCodeWorkspaceActions({
       }
     },
     [
-      closeAllOverlays,
       handleAllocateSpace,
-      isCompactViewport,
-      setSidebarOpen,
       setSplitOpen,
       setSplitTab,
       spacesCount,

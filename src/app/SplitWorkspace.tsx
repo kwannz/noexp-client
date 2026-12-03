@@ -12,8 +12,6 @@ import {
 import { Maximize2, Minimize2, RotateCcw, X } from "lucide-react";
 import type {
   PermissionMode,
-  AskDecision,
-  AskRequest,
   BrowserAction,
   BrowserExecResult,
   BrowserSpaceState,
@@ -32,7 +30,6 @@ import {
   buildManualBrowserActions,
   normalizeBrowserUrlInput,
 } from "@/features/browser/BrowserPane";
-import { AskBanner } from "@/features/ask/AskBanner";
 import { LiveStudioPane } from "@/features/preview/LiveStudioPane";
 import { ReviewPane } from "@/features/review/ReviewPane";
 import { FilesPane } from "@/features/files/FilesPane";
@@ -49,7 +46,6 @@ export type SplitWorkspaceTab = SplitPaneTab;
 export const FANOUT_LAUNCH_TAB: SplitWorkspaceTab = "review";
 
 export {
-  AskBanner,
   buildManualBrowserActions,
   normalizeBrowserUrlInput,
 };
@@ -110,13 +106,6 @@ interface SplitWorkspaceProps {
   /** Shows a local web server printed in `owner`'s terminal in that task's preview. */
   onOpenLocalPreview: (owner: string, url: string) => void;
   onCloseLocalPreview?: () => void;
-  // Approvals
-  pendingApprovals: AskRequest[];
-  onResolveApproval: (
-    requestId: string,
-    approved: boolean,
-    decision?: AskDecision,
-  ) => Promise<boolean>;
   // R15 Prompt Fanout candidate comparison switcher bar mounted at top of workspace/review pane
   fanoutBar?: ReactNode;
   /** The SSH host the active conversation works on; Files and Terminal use it instead of the local folder. */
@@ -167,8 +156,6 @@ export function SplitWorkspace({
   localPreviewUrl = null,
   onOpenLocalPreview,
   onCloseLocalPreview,
-  pendingApprovals,
-  onResolveApproval,
   fanoutBar,
   remote = null,
 }: SplitWorkspaceProps) {
@@ -481,10 +468,6 @@ export function SplitWorkspace({
         <ToolSelectionQuote key={activeConvId + tab} owner={activeConvId}
           onQuote={(quote) => onFileReference(quote, activeConvId)} />
       )}
-      <AskBanner
-        approvals={pendingApprovals}
-        onResolve={onResolveApproval}
-      />
     </div>
   );
 

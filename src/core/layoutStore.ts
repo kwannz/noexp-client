@@ -15,6 +15,7 @@ import {
   normalizeRegionWidths,
   readPersistedLayout,
   resolveViewportTier,
+  shouldAutoCollapsePeerPane,
   swapLayoutPanels,
   writePersistedLayout,
   type PanelKind,
@@ -43,6 +44,7 @@ interface LayoutStoreState {
   diagnosticsTab: DiagnosticsHubTab;
   tasksTab: TasksHubTab;
   viewportTier: ViewportTier;
+  viewportWidth: number;
   layout: WorkspaceLayout;
   narrowActivePane: PanelKind;
   splitOpen: boolean;
@@ -70,12 +72,13 @@ interface LayoutStoreState {
   setNarrowActivePane: (pane: PanelKind) => void;
 }
 
-function getInitialViewportTier(): ViewportTier {
-  if (typeof window === "undefined") return "wide";
-  return resolveViewportTier(window.innerWidth);
+function getInitialViewportWidth(): number {
+  if (typeof window === "undefined") return 1440;
+  return window.innerWidth;
 }
 
-const initialTier = getInitialViewportTier();
+const initialWidth = getInitialViewportWidth();
+const initialTier = resolveViewportTier(initialWidth);
 
 export const useLayoutStore = create<LayoutStoreState>((set, get) => ({
   activeDrawer: null,
@@ -83,6 +86,7 @@ export const useLayoutStore = create<LayoutStoreState>((set, get) => ({
   diagnosticsTab: "trace",
   tasksTab: "tasks",
   viewportTier: initialTier,
+  viewportWidth: initialWidth,
   layout: readPersistedLayout(initialTier),
   narrowActivePane: "chat",
   splitOpen: false,
@@ -91,8 +95,32 @@ export const useLayoutStore = create<LayoutStoreState>((set, get) => ({
   setSplitOpen: (next) => set((state) => {
     const open = typeof next === "function" ? next(state.splitOpen) : next;
     const pane = state.narrowActivePane;
-    return { splitOpen: open, narrowActivePane: state.viewportTier !== "narrow" ? pane
-      : open ? "workspace" : pane === "workspace" ? "chat" : pane };
+    const narrowActivePane = state.viewportTier !== "narrow"
+      ? pane
+      : open
+        ? "workspace"
+        : pane === "workspace"
+          ? "chat"
+          : pane;
+    if (
+      open &&
+      (state.viewportTier === "narrow" || shouldAutoCollapsePeerPane(state.viewportWidth))
+    ) {
+      let nextLayout = state.layout;
+      if (state.layout.sidebar.open) {
+        nextLayout = { ...state.layout, sidebar: { ...state.layout.sidebar, open: false } };
+        writePersistedLayout(state.viewportTier, nextLayout);
+      }
+      return {
+        splitOpen: open,
+        narrowActivePane,
+        layout: nextLayout,
+        ...(state.viewportTier === "narrow"
+          ? { activeDrawer: null, modelPaletteOpen: false }
+          : {}),
+      };
+    }
+    return { splitOpen: open, narrowActivePane };
   }),
   setSplitTab: (next) => set((state) => ({ splitTab: typeof next === "function" ? next(state.splitTab) : next })),
 
@@ -150,12 +178,15 @@ export const useLayoutStore = create<LayoutStoreState>((set, get) => ({
   setViewportWidth: (width) => {
     const nextTier = resolveViewportTier(width);
     const prevTier = get().viewportTier;
-    if (nextTier === prevTier) return;
+    if (nextTier === prevTier) {
+      if (get().viewportWidth !== width) set({ viewportWidth: width });
+      return;
+    }
     const nextLayout = readPersistedLayout(nextTier);
     set({
       viewportTier: nextTier,
+      viewportWidth: width,
       layout: nextLayout,
-
     });
   },
 

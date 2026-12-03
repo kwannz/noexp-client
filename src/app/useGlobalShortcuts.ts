@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import type { DrawerId } from "@/core/layoutStore";
 import { toggleDrawerTool, toolForShortcut } from "@/app/toolRegistry";
+import { isImeComposing } from "@/ui/ime";
 
 export type EscapeSurfaceId =
   | "modelPalette"
@@ -84,6 +85,7 @@ export function useGlobalShortcuts(params: UseGlobalShortcutsParams) {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (isImeComposing(e)) return;
       const mod = e.metaKey || e.ctrlKey;
       if (searchOpen) return;
       if (mod && e.shiftKey && !e.altKey && e.key.toLowerCase() === "f") {
@@ -98,17 +100,18 @@ export function useGlobalShortcuts(params: UseGlobalShortcutsParams) {
         }
         return;
       }
-      if (mod && e.key.toLowerCase() === "k") {
+      if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "k") {
         e.preventDefault();
         toggleModelPalette();
         return;
       }
-      if (mod && e.shiftKey && e.key.toLowerCase() === "o") {
+      if (mod && e.shiftKey && !e.altKey && e.key.toLowerCase() === "o") {
         e.preventDefault();
         void onNewChat();
         return;
       }
-      if (mod && (e.key.toLowerCase() === "b" || e.key === "\\")) {
+      // Keep Alt/Option unblocked for `\` so European layouts that require Option for backslash still toggle the sidebar.
+      if (mod && !e.shiftKey && ((!e.altKey && e.key.toLowerCase() === "b") || e.key === "\\")) {
         e.preventDefault();
         toggleSidebar();
         return;
