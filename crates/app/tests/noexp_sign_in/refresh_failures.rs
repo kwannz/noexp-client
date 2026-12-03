@@ -98,3 +98,63 @@ fn a_renewal_whose_answer_is_lost_releases_the_rotated_grant() {
         );
     });
 }
+
+/// NC-CL-08-GRANT-02: the gateway's limiter answers 429 before any token handling, so the
+/// refresh token is still the grant's current one. The sign-in is kept, the user is told to
+/// wait (ACC-027), nothing is revoked, and Retry-After is honoured before renewing again.
+#[test]
+fn a_rate_limited_renewal_keeps_the_sign_in_and_waits() {
+    run(async {
+        let dir = tempfile::tempdir().unwrap();
+        let peer = AccountGatewayPeer::start().await;
+        // 30 s minus the client's 30 s margin: every account call renews first.
+        peer.set_access_lifetime(30);
+        let ctx = open(dir.path(), &peer, None);
+        approve(&ctx).await;
+        let before = ctx.store.gateway_sign_in().unwrap().expect("signed in");
+        let issued = peer.refresh_tokens().len();
+        peer.answer_next(
+            "/api/v1/mcp/oauth/token",
+            "429 Too Many Requests",
+            &[("Retry-After", "1")],
+            r#"{"error":"rate limit exceeded","message":"Too many requests, please try again later"}"#,
+        );
+        assert_eq!(
+            invoke(&ctx, json!({"cmd":"noexp_account_refresh"}))
+                .await
+                .unwrap_err()
+                .code(),
+            "ACC-027"
+        );
+        let kept = ctx.store.gateway_sign_in().unwrap().expect("sign-in kept");
+        assert_eq!(kept.client_id, before.client_id);
+        assert_eq!(kept.refresh_token.expose(), before.refresh_token.expose());
+        assert_eq!(status(&ctx).await["signedIn"], true);
+        assert_eq!(peer.live_grants(), 1, "the grant was not revoked");
+        let sent = peer.requests().len();
+        assert_eq!(
+            invoke(&ctx, json!({"cmd":"noexp_account_refresh"}))
+                .await
+                .unwrap_err()
+                .code(),
+            "ACC-027"
+        );
+        assert_eq!(
+            peer.requests().len(),
+            sent,
+            "nothing is sent before Retry-After"
+        );
+        assert_eq!(status(&ctx).await["signedIn"], true);
+        tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+        invoke(&ctx, json!({"cmd":"noexp_account_refresh"}))
+            .await
+            .expect("the kept sign-in renews after Retry-After");
+        assert_eq!(
+            peer.refresh_tokens().len(),
+            issued + 1,
+            "renewed once, with the kept token"
+        );
+        assert_eq!(peer.live_grants(), 1);
+        assert!(!peer.requests().iter().any(|r| r == REVOKE));
+    });
+}

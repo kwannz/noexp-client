@@ -123,9 +123,10 @@ impl AccountService {
             .await
         {
             Ok(tokens) => tokens,
-            Err(failure) if !failure.token_sent => {
-                // The token never left this machine, so it is still the grant's current one.
-                tracing::warn!(code = %failure.error.code(), "NOEXP token renewal could not reach the gateway; the saved sign-in is kept");
+            Err(failure) if !failure.may_be_consumed => {
+                // The gateway did not consume the token (it never got there, or the rate limiter
+                // turned it away), so it is still the grant's current one.
+                tracing::warn!(code = %failure.error.code(), "NOEXP token renewal did not reach the token handler; the saved sign-in is kept");
                 let restore = Arc::clone(&store);
                 let kept = saved.clone();
                 if let Err(error) = stored(move || restore.save_gateway_sign_in(&kept)).await {

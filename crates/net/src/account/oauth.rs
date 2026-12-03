@@ -44,13 +44,14 @@ pub struct Pkce {
     challenge: String,
 }
 
-/// A failed token renewal. `token_sent` is false only when the request certainly never left
-/// this machine (no connection, DNS or TLS failure, or a request that could not be built), so
-/// the gateway cannot have consumed the refresh token.
+/// A failed token renewal. `may_be_consumed` is false only when the gateway certainly did not
+/// consume the refresh token: the request never left this machine (no connection, DNS or TLS
+/// failure, a request that could not be built, or a Retry-After cooldown still running), or
+/// the gateway's rate limiter answered 429 before any token handling.
 #[derive(Debug)]
 pub struct RefreshFailure {
     pub error: AppError,
-    pub token_sent: bool,
+    pub may_be_consumed: bool,
 }
 
 /// What the code exchange returns, already checked to be an App sign-in.
@@ -397,8 +398,13 @@ impl AccountClient {
     ) -> Result<TokenSet, RefreshFailure> {
         let sent = |error| RefreshFailure {
             error,
-            token_sent: true,
+            may_be_consumed: true,
         };
+        self.check_account_rate_limit()
+            .map_err(|error| RefreshFailure {
+                error,
+                may_be_consumed: false,
+            })?;
         let resource = self.resource();
         let response = self
             .client
@@ -415,7 +421,7 @@ impl AccountClient {
             .await
             .map_err(|e| RefreshFailure {
                 error: unreachable_gateway(&e),
-                token_sent: !(e.is_connect() || e.is_builder()),
+                may_be_consumed: !(e.is_connect() || e.is_builder()),
             })?;
         let status = response.status();
         self.note_retry_after(&response);
@@ -426,7 +432,10 @@ impl AccountClient {
                 .map_err(|e| sent(unreachable_gateway(&e)))?,
         );
         if status != StatusCode::OK {
-            return Err(sent(oauth_failure(status, body.expose(), Step::Refresh)));
+            return Err(RefreshFailure {
+                error: oauth_failure(status, body.expose(), Step::Refresh),
+                may_be_consumed: status != StatusCode::TOO_MANY_REQUESTS,
+            });
         }
         decode_tokens(body.expose()).map_err(sent)
     }

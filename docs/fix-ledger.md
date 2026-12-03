@@ -2180,3 +2180,14 @@ EGO-READY-01 渲染闭环补充：交付前沿真实调用路径发现自检条�
 修复：`oauth_failure` 先判断 429，直接返回已有的 ACC-027（可重试的限流，界面提示稍后再试）。把 `client_response` 里记录 `Retry-After` 的代码提成 `AccountClient::note_retry_after`，账户接口与注册、换码、续期共用这一份；注册前先查同一冷却期，冷却期内不再发请求。
 
 先失败：`crates/net/tests/account_oauth.rs::a_rate_limited_oauth_request_is_a_retryable_rate_limit`，真实 HTTP 客户端对本机回环网关对端，注册接口按网关原样回 429、`Retry-After: 1` 与限流回复体。改动前得到 `("ACC-004", Bug)`（失败）；改动后为 `("ACC-027", Transient)`，冷却期内再注册不发请求，1 秒后注册成功，换码遇到 429 同样是 ACC-027。测试对端的 `answer_next` 改为同一路径可排队多条应答。真机验收记为"未测"（自动化修复任务，未启动应用，未连真实网关）。
+
+<a id="nc-cl-08-grant-02"></a>
+### NC-CL-08-GRANT-02（ACCT-01）：续期被网关限流时保持登录、提示稍后重试，不再撤销整组授权
+
+来源：2026-12-03 账户调试复核（refresh-429-signs-out-and-revokes）。网关令牌端点前的限流（每 IP 或 /64 每分钟 60 次，Redis 不可用时一律拒绝）在进入令牌处理之前回 429，刷新令牌没有被使用，仍是授权的当前令牌。
+
+原因：NC-CL-08-GRANT-01 只把连不上（`is_connect`/`is_builder`）算作"令牌未发出"；`refresh` 对任何 HTTP 状态都标成已发出。于是访问令牌过期后打开设置或窗口聚焦刷新余额时，一次 429 就让会话走兜底分支：撤销整组授权、不写回登录，用户被退出，只能回浏览器重新登录，看到的还是 ACC-004"请管理员检查配置"。契约 §3.4/§4 只在授权失效时才要求重新登录。
+
+修复：`RefreshFailure` 的字段改名为 `may_be_consumed`，含义是网关可能已消费该令牌；429 与冷却期内未发出的续期都为 `false`，会话走已有的保留分支，把原登录写回安全存储、不撤销。续期前先查 `AccountClient` 共享的 Retry-After 冷却期（ACCT-ERR-01 记录），冷却期内不发请求，直接返回 ACC-027；429 的错误码同为 ACC-027（可重试，界面提示稍后再试）。
+
+先失败：`crates/app/tests/noexp_sign_in/refresh_failures.rs::a_rate_limited_renewal_keeps_the_sign_in_and_waits`，真实 AppContext、临时 SQLite 与 `0600` 文件、真实 TCP 网关对端；访问令牌有效期设为 30 秒使每次账户调用都先续期，令牌端点按网关原样回 429、`Retry-After: 1` 与限流回复体。改动前保存的登录被清掉（`sign-in kept` 处失败）；改动后返回 ACC-027，登录与令牌原样保留、`signedIn=true`、对端仍有 1 个有效授权且没有撤销请求，冷却期内再刷新不发请求，1 秒后用保留的令牌续期成功。真机验收记为"未测"（自动化修复任务，未启动应用，未连真实网关）。
