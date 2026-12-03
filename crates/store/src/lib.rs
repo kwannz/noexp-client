@@ -40,7 +40,7 @@ pub use memory::{EmbeddedSqliteMemoryStore, PalaceSecretStore};
 pub use migrations::{LegacyArchiveNotice, SchemaFingerprint, BASELINE_SCHEMA_VERSION};
 pub use schedule_versions::{ScheduleDefinition, ScheduleVersion, ScheduleVersionHistory};
 pub use schedules::ScheduleRunRecord;
-pub use secret_document::GatewaySignIn;
+pub use secret_document::{GatewaySignIn, GatewaySlot, SlotRecord};
 pub use secrets::{
     KeyringProvider, KeyringSecretStore, MemorySecretStore, SecretBackend, SecretBackendMode,
     SecretLastOp,

@@ -1,3 +1,7 @@
+// 职责：单元测试 `GatewayDocument` 与 `SlotRecord<T>` 的分槽解析、单调代际递增、删除墓碑、未知字段保留与新旧格式合并语义。
+// 边界与依赖：仅在 `#[cfg(test)]` 下作为 `secret_document` 子模块编译，纯内存 JSON 验证零 I/O。
+// 核心不变量/约束：高代际严格胜出、墓碑不复活已删凭据、旧版无代际文档 `#[serde(default)]` 兼容、未知字段无损保留且 `Debug` 绝不泄漏明文密钥。
+
 use super::*;
 
 const OFFICIAL: &str = "https://ai.noexp.net";
@@ -12,6 +16,12 @@ fn a_pre_slot_value_becomes_the_legacy_origins_slot_and_is_marked_for_rewrite() 
         Some("sk-legacy-1111")
     );
     assert_eq!(decoded.document.api_key(GRAY), None);
+    let rec = decoded
+        .document
+        .slot_record(OFFICIAL)
+        .expect("legacy slot record");
+    assert_eq!(rec.generation, 0);
+    assert_eq!(rec.updated_at_ms, 0);
     let value: serde_json::Value =
         serde_json::from_str(&decoded.document.encode()).expect("encoded JSON");
     assert_eq!(
@@ -23,20 +33,39 @@ fn a_pre_slot_value_becomes_the_legacy_origins_slot_and_is_marked_for_rewrite() 
 }
 
 #[test]
-fn a_saved_key_is_marked_manual_and_clearing_it_drops_the_mark_with_it() {
+fn a_saved_key_is_marked_manual_with_monotonic_generation_and_clearing_leaves_a_tombstone() {
     let mut doc = GatewayDocument::empty();
     doc.set_api_key(GRAY, Some("sk-gray"));
+    let first = doc.slot_record(GRAY).expect("slot record");
+    assert_eq!(first.generation, 1);
+    assert!(first.updated_at_ms > 0);
+
     let value: serde_json::Value = serde_json::from_str(&doc.encode()).expect("encoded JSON");
-    assert_eq!(
-        value["gateways"][GRAY],
-        serde_json::json!({"api_key": "sk-gray", "key_source": "manual"})
-    );
+    assert_eq!(value["gateways"][GRAY]["api_key"], "sk-gray");
+    assert_eq!(value["gateways"][GRAY]["key_source"], "manual");
+    assert_eq!(value["gateways"][GRAY]["generation"], 1);
+    assert!(value["gateways"][GRAY]["updated_at_ms"].as_i64().unwrap() > 0);
+
     doc.set_api_key(GRAY, None);
-    assert!(
-        doc.is_empty(),
-        "no key_source left behind: {}",
-        doc.encode()
-    );
+    assert_eq!(doc.api_key(GRAY), None);
+    assert_eq!(doc.key_source(GRAY), None);
+    let tomb = doc.slot_record(GRAY).expect("tombstone record");
+    assert_eq!(tomb.value, None);
+    assert_eq!(tomb.generation, 2);
+    assert!(tomb.updated_at_ms > first.updated_at_ms);
+    let encoded_after: serde_json::Value = serde_json::from_str(&doc.encode()).expect("JSON");
+    assert!(encoded_after["gateways"][GRAY].get("api_key").is_none());
+    assert!(encoded_after["gateways"][GRAY].get("key_source").is_none());
+    assert_eq!(encoded_after["gateways"][GRAY]["generation"], 2);
+}
+
+#[test]
+fn deleting_an_absent_slot_keeps_an_empty_document_empty() {
+    let mut doc = GatewayDocument::empty();
+    doc.set_api_key(GRAY, None);
+    doc.clear_account(GRAY, true);
+    assert!(doc.is_empty());
+    assert_eq!(doc.slot_record(GRAY), None);
 }
 
 #[test]
@@ -65,20 +94,30 @@ fn slots_are_independent_and_unknown_fields_survive_a_rewrite() {
     assert!(encoded.contains(r#""device_id":"d-1""#), "{encoded}");
     let value: serde_json::Value = serde_json::from_str(&encoded).expect("JSON");
     assert_eq!(
-        value["gateways"][OFFICIAL],
-        serde_json::json!({"later": {"x": 1}}),
+        value["gateways"][OFFICIAL]["later"],
+        serde_json::json!({"x": 1})
+    );
+    assert!(
+        value["gateways"][OFFICIAL].get("key_source").is_none(),
         "key_source is cleared with the key"
     );
+    assert_eq!(value["gateways"][OFFICIAL]["generation"], 1);
     assert!(!reread.is_empty());
 }
 
 #[test]
-fn clearing_the_last_key_empties_the_document() {
-    let mut doc = GatewayDocument::empty();
-    doc.set_api_key(GRAY, Some("sk-gray"));
-    assert!(!doc.is_empty());
-    doc.set_api_key(GRAY, None);
-    assert!(doc.is_empty());
+fn slot_record_serde_backward_compatibility_defaults_missing_generation_and_timestamp() {
+    let legacy_json = r#"{"value":"legacy"}"#;
+    let parsed: SlotRecord<String> = serde_json::from_str(legacy_json).expect("legacy slot record");
+    assert_eq!(parsed.value.as_deref(), Some("legacy"));
+    assert_eq!(parsed.generation, 0);
+    assert_eq!(parsed.updated_at_ms, 0);
+
+    let camel_json = r#"{"value":"camel","generation":4,"updatedAtMs":1700000000123}"#;
+    let parsed_camel: SlotRecord<String> =
+        serde_json::from_str(camel_json).expect("camelCase updatedAtMs");
+    assert_eq!(parsed_camel.generation, 4);
+    assert_eq!(parsed_camel.updated_at_ms, 1_700_000_000_123);
 }
 
 #[test]
@@ -93,6 +132,8 @@ fn a_newer_or_unreadable_document_is_refused_with_its_own_code() {
         r#"{"v":1}"#,
         r#"{"v":1,"gateways":{"https://ai.noexp.net":"sk"}}"#,
         r#"{"v":1,"gateways":{"https://ai.noexp.net":{"api_key":5}}}"#,
+        r#"{"v":1,"gateways":{"https://ai.noexp.net":{"api_key":"sk","generation":"bad"}}}"#,
+        r#"{"v":1,"gateways":{"https://ai.noexp.net":{"api_key":"sk","updated_at_ms":"bad"}}}"#,
     ] {
         let err = GatewayDocument::parse(raw, OFFICIAL)
             .err()
@@ -102,30 +143,52 @@ fn a_newer_or_unreadable_document_is_refused_with_its_own_code() {
 }
 
 #[test]
-fn a_fallback_file_decides_only_its_own_slot() {
-    let mut keychain = GatewayDocument::empty();
-    keychain.set_api_key(OFFICIAL, Some("sk-off-keychain"));
-    keychain.set_api_key(GRAY, Some("sk-gray-stale"));
-    let mut fallback = GatewayDocument::empty();
-    fallback.set_api_key(OFFICIAL, Some("sk-off-fallback"));
-    keychain.absorb_fallback(&fallback, GRAY);
+fn absorb_fallback_merges_only_own_slot_by_monotonic_generation_and_respects_legacy_deletions() {
+    // 1. Legacy v0.1.0 (generation 0) slot in keychain is cleared by a v0.1.0 empty fallback,
+    // while another build's slot in fallback is ignored.
+    let mut legacy_keychain = GatewayDocument::parse(
+        r#"{"v":1,"gateways":{"https://ai.noexp.net":{"api_key":"sk-off-keychain"},"https://pro.noexp.net":{"api_key":"sk-gray-legacy"}}}"#,
+        OFFICIAL,
+    )
+    .unwrap()
+    .document;
+    let mut legacy_fallback = GatewayDocument::empty();
+    legacy_fallback.set_api_key(OFFICIAL, Some("sk-off-fallback"));
+    legacy_keychain.absorb_fallback(&legacy_fallback, GRAY);
     assert_eq!(
-        keychain.api_key(OFFICIAL).as_deref(),
+        legacy_keychain.api_key(OFFICIAL).as_deref(),
         Some("sk-off-keychain")
     );
-    assert_eq!(keychain.api_key(GRAY), None, "the fallback cleared it");
+    assert_eq!(
+        legacy_keychain.api_key(GRAY),
+        None,
+        "legacy gen-0 slot cleared by empty fallback"
+    );
 
+    // 2. Versioned slots: higher generation strictly wins; tombstones beat lower generations;
+    // stale fallback never overwrites a higher keychain generation.
+    let mut keychain = GatewayDocument::empty();
+    keychain.set_api_key(GRAY, Some("sk-gray-gen1")); // gen 1
+    let mut fallback_tombstone = keychain.only_slot(GRAY);
+    fallback_tombstone.set_api_key(GRAY, None); // gen 2 tombstone
+    keychain.absorb_fallback(&fallback_tombstone, GRAY);
+    assert_eq!(keychain.api_key(GRAY), None);
+    assert_eq!(keychain.slot_record(GRAY).unwrap().generation, 2);
+
+    // Now keychain advances to gen 3 (`sk-gray-gen3`); stale `fallback_tombstone` (gen 2) cannot wipe it.
+    keychain.set_api_key(GRAY, Some("sk-gray-gen3")); // gen 3
+    keychain.absorb_fallback(&fallback_tombstone, GRAY);
+    assert_eq!(keychain.api_key(GRAY).as_deref(), Some("sk-gray-gen3"));
+    assert_eq!(keychain.slot_record(GRAY).unwrap().generation, 3);
+
+    // Other build's slot in a fallback file is never imported.
     let mut empty = GatewayDocument::empty();
     let mut gray_fallback = GatewayDocument::empty();
     gray_fallback.set_api_key(GRAY, Some("sk-gray"));
     gray_fallback.set_api_key(OFFICIAL, Some("sk-off"));
     empty.absorb_fallback(&gray_fallback, GRAY);
     assert_eq!(empty.api_key(GRAY).as_deref(), Some("sk-gray"));
-    assert_eq!(
-        empty.api_key(OFFICIAL),
-        None,
-        "another build's slot in a fallback file may be a key that build has since deleted"
-    );
+    assert_eq!(empty.api_key(OFFICIAL), None);
 }
 
 #[test]

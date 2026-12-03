@@ -153,12 +153,26 @@ fn this_build_uses_only_its_own_slot_of_the_single_keychain_entry() {
         !root.path().join(FALLBACK_SECRET_FILE_NAME).exists(),
         "no secret file while the keychain works"
     );
+    let doc = keychain.document();
+    assert_eq!(doc["v"], 1);
     assert_eq!(
-        keychain.document(),
-        serde_json::json!({"v": 1, "gateways": {
-            other: {"api_key": "sk-other-build"},
-            kernel::GATEWAY_ORIGIN: {"api_key": "sk-this-build", "key_source": "manual"},
-        }})
+        doc["gateways"][other],
+        serde_json::json!({"api_key": "sk-other-build"})
+    );
+    assert_eq!(
+        doc["gateways"][kernel::GATEWAY_ORIGIN]["api_key"],
+        "sk-this-build"
+    );
+    assert_eq!(
+        doc["gateways"][kernel::GATEWAY_ORIGIN]["key_source"],
+        "manual"
+    );
+    assert_eq!(doc["gateways"][kernel::GATEWAY_ORIGIN]["generation"], 1);
+    assert!(
+        doc["gateways"][kernel::GATEWAY_ORIGIN]["updated_at_ms"]
+            .as_i64()
+            .unwrap()
+            > 0
     );
     assert_eq!(
         keychain.inner.entries.lock().unwrap().len(),
@@ -168,10 +182,18 @@ fn this_build_uses_only_its_own_slot_of_the_single_keychain_entry() {
 
     store.delete_api_key().unwrap();
     assert_eq!(store.get_api_key().unwrap(), None);
+    let after_del = keychain.document();
     assert_eq!(
-        keychain.document(),
-        serde_json::json!({"v": 1, "gateways": {other: {"api_key": "sk-other-build"}}}),
+        after_del["gateways"][other],
+        serde_json::json!({"api_key": "sk-other-build"}),
         "signing out of this build keeps the other build's key"
+    );
+    assert!(after_del["gateways"][kernel::GATEWAY_ORIGIN]
+        .get("api_key")
+        .is_none());
+    assert_eq!(
+        after_del["gateways"][kernel::GATEWAY_ORIGIN]["generation"],
+        2
     );
     assert_eq!(
         keychain.inner.get_calls.load(Ordering::SeqCst),
@@ -258,13 +280,21 @@ fn a_keychain_write_failure_puts_only_this_builds_slot_in_the_0600_fallback_file
         &std::fs::read_to_string(root.path().join(FALLBACK_SECRET_FILE_NAME)).unwrap(),
     )
     .unwrap();
+    assert_eq!(file["v"], 1);
     assert_eq!(
-        file,
-        serde_json::json!({"v": 1, "gateways": {
-            kernel::GATEWAY_ORIGIN: {"api_key": "sk-this-build", "key_source": "manual"},
-        }}),
+        file["gateways"].as_object().unwrap().len(),
+        1,
         "the other build's key is never copied into this build's data directory"
     );
+    assert_eq!(
+        file["gateways"][kernel::GATEWAY_ORIGIN]["api_key"],
+        "sk-this-build"
+    );
+    assert_eq!(
+        file["gateways"][kernel::GATEWAY_ORIGIN]["key_source"],
+        "manual"
+    );
+    assert_eq!(file["gateways"][kernel::GATEWAY_ORIGIN]["generation"], 1);
     assert_eq!(
         store.get_api_key().unwrap().as_deref(),
         Some("sk-this-build")
@@ -314,12 +344,22 @@ fn a_write_after_a_failed_keychain_read_keeps_the_other_builds_slot() {
     assert!(store.is_degraded());
     keychain.refuse_reads.store(false, Ordering::SeqCst);
     store.set_api_key("sk-this-build").unwrap();
+    let recovered_doc = keychain.document();
     assert_eq!(
-        keychain.document(),
-        serde_json::json!({"v": 1, "gateways": {
-            other: {"api_key": "sk-other-build"},
-            kernel::GATEWAY_ORIGIN: {"api_key": "sk-this-build", "key_source": "manual"},
-        }})
+        recovered_doc["gateways"][other],
+        serde_json::json!({"api_key": "sk-other-build"})
+    );
+    assert_eq!(
+        recovered_doc["gateways"][kernel::GATEWAY_ORIGIN]["api_key"],
+        "sk-this-build"
+    );
+    assert_eq!(
+        recovered_doc["gateways"][kernel::GATEWAY_ORIGIN]["key_source"],
+        "manual"
+    );
+    assert_eq!(
+        recovered_doc["gateways"][kernel::GATEWAY_ORIGIN]["generation"],
+        1
     );
 
     // Clearing the key never deletes the entry the other build still uses.
@@ -381,7 +421,17 @@ fn a_failed_keychain_delete_of_the_last_key_stays_deleted_after_a_restart() {
         None,
         "the deleted key came back"
     );
-    assert_eq!(keychain.value(), None, "the deletion reached the keychain");
+    let tomb_doc = keychain.document();
+    assert!(
+        tomb_doc["gateways"][kernel::GATEWAY_ORIGIN]
+            .get("api_key")
+            .is_none(),
+        "the deletion tombstone reached the keychain"
+    );
+    assert_eq!(
+        tomb_doc["gateways"][kernel::GATEWAY_ORIGIN]["generation"],
+        1
+    );
     assert!(!root.path().join(FALLBACK_SECRET_FILE_NAME).exists());
 }
 
@@ -406,12 +456,22 @@ fn a_running_build_never_overwrites_a_slot_the_other_build_saved_after_it_starte
         )
         .unwrap();
     store.set_api_key("sk-this-build").unwrap();
+    let merged_doc = keychain.document();
     assert_eq!(
-        keychain.document(),
-        serde_json::json!({"v": 1, "gateways": {
-            other: {"api_key": "sk-other-new"},
-            kernel::GATEWAY_ORIGIN: {"api_key": "sk-this-build", "key_source": "manual"},
-        }})
+        merged_doc["gateways"][other],
+        serde_json::json!({"api_key": "sk-other-new"})
+    );
+    assert_eq!(
+        merged_doc["gateways"][kernel::GATEWAY_ORIGIN]["api_key"],
+        "sk-this-build"
+    );
+    assert_eq!(
+        merged_doc["gateways"][kernel::GATEWAY_ORIGIN]["key_source"],
+        "manual"
+    );
+    assert_eq!(
+        merged_doc["gateways"][kernel::GATEWAY_ORIGIN]["generation"],
+        1
     );
 
     // A slot the other build added while this build's cache was empty survives a clear.
@@ -746,13 +806,26 @@ fn the_sign_in_is_saved_in_this_builds_slot_next_to_the_key() {
     assert!(store.get_sign_in().unwrap().is_none(), "not signed in yet");
     store.set_api_key("sk-this-build").unwrap();
     store.set_sign_in(&sign_in("app_rt_first")).unwrap();
+    let signed_doc = keychain.document();
     assert_eq!(
-        keychain.document(),
-        serde_json::json!({"v": 1, "gateways": {
-            other: {"api_key": "sk-other-build"},
-            kernel::GATEWAY_ORIGIN: {"api_key": "sk-this-build", "key_source": "manual",
-                "oauth": {"client_id": "mcp_client_1", "refresh_token": "app_rt_first"}},
-        }})
+        signed_doc["gateways"][other],
+        serde_json::json!({"api_key": "sk-other-build"})
+    );
+    assert_eq!(
+        signed_doc["gateways"][kernel::GATEWAY_ORIGIN]["api_key"],
+        "sk-this-build"
+    );
+    assert_eq!(
+        signed_doc["gateways"][kernel::GATEWAY_ORIGIN]["key_source"],
+        "manual"
+    );
+    assert_eq!(
+        signed_doc["gateways"][kernel::GATEWAY_ORIGIN]["oauth"],
+        serde_json::json!({"client_id": "mcp_client_1", "refresh_token": "app_rt_first"})
+    );
+    assert_eq!(
+        signed_doc["gateways"][kernel::GATEWAY_ORIGIN]["generation"],
+        2
     );
     assert_eq!(keychain.inner.entries.lock().unwrap().len(), 1);
 
@@ -764,11 +837,16 @@ fn the_sign_in_is_saved_in_this_builds_slot_next_to_the_key() {
     restarted.delete_api_key().unwrap();
     let kept = restarted.get_sign_in().unwrap().expect("still signed in");
     assert_eq!(kept.refresh_token.expose(), "app_rt_first");
-    assert_eq!(
-        keychain.document()["gateways"][kernel::GATEWAY_ORIGIN],
-        serde_json::json!({"oauth": {"client_id": "mcp_client_1", "refresh_token": "app_rt_first"}}),
+    let slot_after = &keychain.document()["gateways"][kernel::GATEWAY_ORIGIN];
+    assert!(
+        slot_after.get("api_key").is_none() && slot_after.get("key_source").is_none(),
         "deleting the key clears only the key fields"
     );
+    assert_eq!(
+        slot_after["oauth"],
+        serde_json::json!({"client_id": "mcp_client_1", "refresh_token": "app_rt_first"})
+    );
+    assert_eq!(slot_after["generation"], 3);
 }
 
 /// A refused keychain write keeps the sign-in in this build's 0600 fallback file; when that file

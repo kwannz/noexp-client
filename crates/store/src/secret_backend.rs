@@ -79,7 +79,7 @@ impl SecretBackend for KeyringSecretStore {
 }
 
 impl KeyringSecretStore {
-    fn gateway_document(&self) -> AppResult<GatewayDocument> {
+    pub(super) fn gateway_document(&self) -> AppResult<GatewayDocument> {
         if self.format == ValueFormat::Raw {
             return Err(not_a_gateway_entry());
         }

@@ -1,3 +1,7 @@
+// 职责：管理应用唯一的系统钥匙串条目（`ai.noexp.workspace` / `gateway_api_key`）及 `0600` 降级文件，按网关分槽单调代际安全合并（CE-04）。
+// 边界与依赖：依赖 `keyring`、`kernel`、`crate::secret_document` 与子模块 `secret_file`/`secret_backend`/`secret_memory`。
+// 核心不变量/约束：单进程最多读取真实系统钥匙串主条目 1 次（测试模式 0 次）；`update_slot` 与启动加载均先合并降级文件与缓存的高代际记录再写回，绝不抹除降级登录态或复活已吊销令牌。
+
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -5,7 +9,8 @@ use std::sync::{Arc, Mutex};
 use kernel::{AppError, AppResult, ErrorClass, Secret, GATEWAY_ORIGIN, OFFICIAL_GATEWAY_ORIGIN};
 
 use crate::secret_document::{
-    Decoded, GatewayDocument, GatewaySignIn, NEWER_DOCUMENT_CODE, UNREADABLE_DOCUMENT_CODE,
+    Decoded, GatewayDocument, GatewaySignIn, GatewaySlot, SlotRecord, NEWER_DOCUMENT_CODE,
+    UNREADABLE_DOCUMENT_CODE,
 };
 pub use crate::secret_memory::MemorySecretStore;
 
@@ -164,15 +169,20 @@ impl SlotChange<'_> {
         }
     }
 
-    fn apply(self, document: &mut GatewayDocument) {
+    fn apply(self, document: &mut GatewayDocument, blind_degraded: bool) {
         match self {
-            SlotChange::Key(key) => document.set_api_key(GATEWAY_ORIGIN, key),
+            SlotChange::Key(key) => {
+                document.set_api_key_with_tombstone(GATEWAY_ORIGIN, key, blind_degraded)
+            }
             SlotChange::SignIn(sign_in) => document.set_sign_in(GATEWAY_ORIGIN, Some(sign_in)),
             SlotChange::DeviceId(id) => document.ensure_device_id(GATEWAY_ORIGIN, id),
             SlotChange::AppKey(key) => document.set_app_key(GATEWAY_ORIGIN, key),
             SlotChange::ClearAccount(clear_key) => {
-                document.clear_account(GATEWAY_ORIGIN, clear_key)
+                document.clear_account_with_tombstone(GATEWAY_ORIGIN, clear_key, blind_degraded)
             }
+        }
+        if blind_degraded {
+            document.mark_blind_degraded(GATEWAY_ORIGIN);
         }
     }
 }
@@ -268,6 +278,7 @@ pub struct KeyringSecretStore {
     fallback_path: PathBuf,
     format: ValueFormat,
     degraded: AtomicBool,
+    keychain_observed: AtomicBool,
     real_reads: AtomicUsize,
     cache: Mutex<SecretCache>,
     mutation: Mutex<()>,
@@ -326,6 +337,7 @@ impl KeyringSecretStore {
             fallback_path,
             format: ValueFormat::Raw,
             degraded: AtomicBool::new(true),
+            keychain_observed: AtomicBool::new(false),
             real_reads: AtomicUsize::new(0),
             cache: Mutex::new(SecretCache::Unloaded),
             mutation: Mutex::new(()),
@@ -348,6 +360,7 @@ impl KeyringSecretStore {
             fallback_path,
             format: ValueFormat::GatewayDocument,
             degraded: AtomicBool::new(false),
+            keychain_observed: AtomicBool::new(false),
             real_reads: AtomicUsize::new(0),
             cache: Mutex::new(SecretCache::Unloaded),
             mutation: Mutex::new(()),
@@ -358,6 +371,11 @@ impl KeyringSecretStore {
 
     pub fn fallback_path(&self) -> &Path {
         &self.fallback_path
+    }
+
+    // integration-test-hook: crates/store/tests/ce04_secret_slot_merge.rs inspects typed per-slot generation records.
+    pub fn slot_record(&self, origin: &str) -> AppResult<Option<SlotRecord<GatewaySlot>>> {
+        Ok(self.gateway_document()?.slot_record(origin))
     }
 
     fn record_op(&self, op: SecretLastOp) {
@@ -452,7 +470,10 @@ impl KeyringSecretStore {
         }
 
         let stored = match provider.get_password(&self.service, &self.account) {
-            Ok(stored) => stored,
+            Ok(stored) => {
+                self.keychain_observed.store(true, Ordering::SeqCst);
+                stored
+            }
             Err(err) => {
                 self.degraded.store(true, Ordering::Relaxed);
                 self.record_op(SecretLastOp::Failed {
@@ -704,6 +725,7 @@ impl KeyringSecretStore {
                 let cached = self.loaded(&mut guard, provider)?;
                 match provider.get_password_before_write(&self.service, &self.account) {
                     Ok(stored) => {
+                        self.keychain_observed.store(true, Ordering::SeqCst);
                         let mut document = match stored.as_deref() {
                             Some(raw) => {
                                 match self.parse_document(raw, OFFICIAL_GATEWAY_ORIGIN, "keychain")
@@ -717,7 +739,26 @@ impl KeyringSecretStore {
                             }
                             None => GatewayDocument::empty(),
                         };
-                        change.apply(&mut document);
+                        if let Some(content) = &cached {
+                            let cached_doc =
+                                GatewayDocument::parse(content.expose(), GATEWAY_ORIGIN)?.document;
+                            document.merge_slot_from(&cached_doc, GATEWAY_ORIGIN, false);
+                        }
+                        match self.fallback_document() {
+                            Ok(Some(fallback)) => {
+                                document.absorb_fallback(&fallback, GATEWAY_ORIGIN);
+                            }
+                            Ok(None) => {}
+                            Err(err) => {
+                                tracing::error!(
+                                    code = %err.code(),
+                                    error = %err,
+                                    fallback = %self.fallback_path.display(),
+                                    "The local 0600 secret fallback file cannot be read before keychain write; it was ignored"
+                                );
+                            }
+                        }
+                        change.apply(&mut document, false);
                         self.store_in_keychain(&mut guard, provider, op, document)
                     }
                     Err(err) => {
@@ -729,7 +770,21 @@ impl KeyringSecretStore {
                             }
                             None => GatewayDocument::empty(),
                         };
-                        change.apply(&mut document);
+                        if !self.fallback_path.is_dir() {
+                            match self.fallback_document() {
+                                Ok(Some(fallback)) => {
+                                    document.absorb_fallback(&fallback, GATEWAY_ORIGIN);
+                                }
+                                Ok(None) => {}
+                                Err(fb_err) => {
+                                    self.mark_if_unreadable(&mut guard, &fb_err);
+                                    self.record_failure(op, &fb_err);
+                                    return Err(fb_err);
+                                }
+                            }
+                        }
+                        let blind = !self.keychain_observed.load(Ordering::SeqCst);
+                        change.apply(&mut document, blind);
                         self.record_degraded(
                             op,
                             format!("OS keychain read before {op} failed ({err}); the keychain entry was left unchanged and this build's slot was saved to the local 0600 fallback file"),
@@ -780,7 +835,7 @@ impl KeyringSecretStore {
                     }
                     None => GatewayDocument::empty(),
                 };
-                change.apply(&mut document);
+                change.apply(&mut document, false);
                 (!document.is_empty()).then(|| Secret::new(document.encode()))
             }
         };

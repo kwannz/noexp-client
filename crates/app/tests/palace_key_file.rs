@@ -152,10 +152,21 @@ fn creating_a_qdrant_palace_writes_a_0600_key_file_and_nothing_into_the_single_s
     );
     let document: serde_json::Value =
         serde_json::from_str(entries.values().next().expect("the entry")).expect("slot document");
+    assert_eq!(document["v"], 1);
+    let gateways = document["gateways"].as_object().expect("gateways object");
+    assert_eq!(gateways.len(), 1);
+    let slot = gateways[kernel::GATEWAY_ORIGIN]
+        .as_object()
+        .expect("gateway slot object");
     assert_eq!(
-        document,
-        serde_json::json!({"v": 1, "gateways": {kernel::GATEWAY_ORIGIN: {"api_key": GATEWAY_KEY, "key_source": "manual"}}})
+        slot.len(),
+        4,
+        "no palace key fields in gateway slot: {slot:?}"
     );
+    assert_eq!(slot["api_key"], GATEWAY_KEY);
+    assert_eq!(slot["key_source"], "manual");
+    assert_eq!(slot["generation"], 1);
+    assert!(slot["updated_at_ms"].as_i64().unwrap() > 0);
 
     // No other file in the data directory (SQLite, WAL, shared fallback, palace DBs) holds the key.
     let mut files = Vec::new();

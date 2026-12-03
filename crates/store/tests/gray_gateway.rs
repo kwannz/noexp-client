@@ -168,11 +168,27 @@ fn both_builds_keep_their_key_in_their_own_slot_of_the_single_keychain_entry() {
     assert_eq!(entries.len(), 1, "one keychain entry for both builds");
     let document: serde_json::Value =
         serde_json::from_str(entries.values().next().unwrap()).unwrap();
+    assert_eq!(document["v"], 1);
     assert_eq!(
-        document,
-        serde_json::json!({"v": 1, "gateways": {
-            other_origin: {"api_key": "sk-other-build"},
-            kernel::GATEWAY_ORIGIN: {"api_key": "sk-this-build", "key_source": "manual"},
-        }})
+        document["gateways"][other_origin],
+        serde_json::json!({"api_key": "sk-other-build"})
+    );
+    assert_eq!(
+        document["gateways"][kernel::GATEWAY_ORIGIN]["api_key"],
+        "sk-this-build"
+    );
+    assert_eq!(
+        document["gateways"][kernel::GATEWAY_ORIGIN]["key_source"],
+        "manual"
+    );
+    assert_eq!(
+        document["gateways"][kernel::GATEWAY_ORIGIN]["generation"],
+        1
+    );
+    assert!(
+        document["gateways"][kernel::GATEWAY_ORIGIN]["updated_at_ms"]
+            .as_i64()
+            .unwrap()
+            > 0
     );
 }

@@ -1,39 +1,96 @@
-//! The value of the single keychain entry (`ai.noexp.workspace` / `gateway_api_key`) and of its
-//! own `0600` fallback file: one document with a slot per gateway origin (ADR-016).
-//!
-//! ```json
-//! {"v":1,"gateways":{"https://ai.noexp.net":{"api_key":"sk-...","key_source":"manual",
-//!   "oauth":{"client_id":"...","refresh_token":"app_rt_..."}},"https://pro.noexp.net":{...}}}
-//! ```
-//!
-//! A build reads and writes only the slot named by `kernel::GATEWAY_ORIGIN`, so the official
-//! key is never sent to the gray gateway and the reverse. Slots and fields this version does not
-//! know are kept untouched when the document is rewritten.
+// 职责：定义单系统钥匙串条目及其 `0600` 降级文件的分槽 JSON 文档（`GatewayDocument`）与按槽单调代际记录（`SlotRecord<T>`）。
+// 边界与依赖：仅依赖 `kernel`、`chrono`、`serde`、`serde_json`、`base64` 与 `getrandom`，供 `crates/store/src/secrets.rs` 调用。
+// 核心不变量/约束：各网关源槽位严格隔离；每次变更递增 `generation` 与单调 `updated_at_ms`；删除保留墓碑代际，合并绝不复活已吊销或已消费凭据；旧版无代际文档通过 `#[serde(default)]` 无缝兼容。
+
+use std::sync::atomic::{AtomicI64, Ordering};
+
+use chrono::Utc;
 use kernel::{AppError, AppResult, ErrorClass, Secret};
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 const VERSION: u64 = 1;
 const VERSION_FIELD: &str = "v";
 const GATEWAYS: &str = "gateways";
 const API_KEY: &str = "api_key";
-/// Where the slot's key came from; it is set and cleared together with `api_key`.
 const KEY_SOURCE: &str = "key_source";
-/// Typed into settings by the user (every key saved so far, including pre-slot values).
 const KEY_SOURCE_MANUAL: &str = "manual";
 const KEY_SOURCE_APP: &str = "app";
 const DEVICE_ID: &str = "device_id";
-
-/// The NOEXP account sign-in of the slot's gateway (ACCT-SIGNIN-01): the OAuth public client
-/// registered for it and the refresh token. Access tokens are never stored.
 const OAUTH: &str = "oauth";
 const CLIENT_ID: &str = "client_id";
 const REFRESH_TOKEN: &str = "refresh_token";
+const GENERATION: &str = "generation";
+const UPDATED_AT_MS: &str = "updated_at_ms";
+const UPDATED_AT_MS_CAMEL: &str = "updatedAtMs";
+const BLIND_DEGRADED: &str = "blind_degraded";
+
+static LAST_SLOT_TIMESTAMP_MS: AtomicI64 = AtomicI64::new(0);
+
+fn next_monotonic_timestamp_ms(prev_ts: i64) -> i64 {
+    let wall_ms = Utc::now().timestamp_millis().max(1);
+    let mut current = LAST_SLOT_TIMESTAMP_MS.load(Ordering::SeqCst);
+    loop {
+        let candidate = wall_ms
+            .max(current.saturating_add(1))
+            .max(prev_ts.saturating_add(1));
+        match LAST_SLOT_TIMESTAMP_MS.compare_exchange_weak(
+            current,
+            candidate,
+            Ordering::SeqCst,
+            Ordering::SeqCst,
+        ) {
+            Ok(_) => return candidate,
+            Err(actual) => current = actual,
+        }
+    }
+}
 
 /// A gateway sign-in as kept in this build's slot. `Debug` shows the token as `[REDACTED]`.
 #[derive(Debug, Clone)]
 pub struct GatewaySignIn {
     pub client_id: String,
     pub refresh_token: Secret,
+}
+
+impl PartialEq for GatewaySignIn {
+    fn eq(&self, other: &Self) -> bool {
+        self.client_id == other.client_id
+            && self.refresh_token.expose() == other.refresh_token.expose()
+    }
+}
+
+impl Eq for GatewaySignIn {}
+
+/// Per-slot versioned wrapper (`CE-04`). When `value` is `None` and `generation > 0`, the record
+/// acts as a deletion/revocation tombstone so older snapshots cannot resurrect cleared credentials.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SlotRecord<T> {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<T>,
+    #[serde(default)]
+    pub generation: u64,
+    #[serde(default, alias = "updatedAtMs")]
+    pub updated_at_ms: i64,
+}
+
+impl<T> Default for SlotRecord<T> {
+    fn default() -> Self {
+        Self {
+            value: None,
+            generation: 0,
+            updated_at_ms: 0,
+        }
+    }
+}
+
+/// Typed view of the non-metadata fields inside one gateway origin's slot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GatewaySlot {
+    pub api_key: Option<String>,
+    pub key_source: Option<String>,
+    pub device_id: Option<String>,
+    pub oauth: Option<GatewaySignIn>,
 }
 
 /// Written by a newer noexp: left as is, never overwritten.
@@ -87,6 +144,36 @@ pub(crate) fn new_device_id() -> AppResult<String> {
     Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes))
 }
 
+fn is_metadata_field(key: &str) -> bool {
+    matches!(
+        key,
+        GENERATION | UPDATED_AT_MS | UPDATED_AT_MS_CAMEL | BLIND_DEGRADED
+    )
+}
+
+fn read_slot_generation(fields: &Map<String, Value>) -> u64 {
+    fields.get(GENERATION).and_then(Value::as_u64).unwrap_or(0)
+}
+
+fn read_slot_updated_at_ms(fields: &Map<String, Value>) -> i64 {
+    fields
+        .get(UPDATED_AT_MS)
+        .or_else(|| fields.get(UPDATED_AT_MS_CAMEL))
+        .and_then(Value::as_i64)
+        .unwrap_or(0)
+}
+
+fn read_blind_degraded(fields: &Map<String, Value>) -> bool {
+    fields
+        .get(BLIND_DEGRADED)
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+fn slot_has_payload(fields: &Map<String, Value>) -> bool {
+    fields.keys().any(|k| !is_metadata_field(k))
+}
+
 impl GatewayDocument {
     pub fn empty() -> Self {
         let mut root = Map::new();
@@ -96,8 +183,7 @@ impl GatewayDocument {
     }
 
     /// Parses an entry value. A value that is not a JSON object is a key saved before slots
-    /// existed; it belongs to `legacy_origin` (the official gateway for the keychain entry, this
-    /// build's gateway for its own fallback file, which lives in its own data directory).
+    /// existed; it belongs to `legacy_origin` with `generation = 0, updated_at_ms = 0`.
     pub fn parse(raw: &str, legacy_origin: &str) -> AppResult<Decoded> {
         let trimmed = raw.trim();
         let mut document = Self::empty();
@@ -108,7 +194,7 @@ impl GatewayDocument {
             });
         }
         if !trimmed.starts_with('{') {
-            document.set_api_key(legacy_origin, Some(trimmed));
+            document.set_legacy_api_key(legacy_origin, trimmed);
             return Ok(Decoded {
                 document,
                 legacy: true,
@@ -163,6 +249,30 @@ impl GatewayDocument {
                     )));
                 }
             }
+            if fields.get(GENERATION).is_some_and(|g| g.as_u64().is_none()) {
+                return Err(unreadable(format!(
+                    "slot {origin} has an invalid generation"
+                )));
+            }
+            if fields
+                .get(UPDATED_AT_MS)
+                .is_some_and(|ts| ts.as_i64().is_none())
+                || fields
+                    .get(UPDATED_AT_MS_CAMEL)
+                    .is_some_and(|ts| ts.as_i64().is_none())
+            {
+                return Err(unreadable(format!(
+                    "slot {origin} has an invalid timestamp"
+                )));
+            }
+            if fields
+                .get(BLIND_DEGRADED)
+                .is_some_and(|flag| !flag.is_boolean())
+            {
+                return Err(unreadable(format!(
+                    "slot {origin} has an invalid degraded marker"
+                )));
+            }
         }
         Ok(Decoded {
             document: Self { root },
@@ -184,6 +294,64 @@ impl GatewayDocument {
         }
     }
 
+    fn set_legacy_api_key(&mut self, origin: &str, key: &str) {
+        let trimmed = key.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let mut fields = Map::new();
+        fields.insert(API_KEY.into(), Value::from(trimmed));
+        fields.insert(KEY_SOURCE.into(), Value::from(KEY_SOURCE_MANUAL));
+        self.gateways_mut()
+            .insert(origin.to_string(), Value::Object(fields));
+    }
+
+    fn bump_slot_metadata(fields: &mut Map<String, Value>, blind_degraded: bool) {
+        let prev_gen = read_slot_generation(fields);
+        let prev_ts = read_slot_updated_at_ms(fields);
+        let next_gen = prev_gen.saturating_add(1);
+        let next_ts = next_monotonic_timestamp_ms(prev_ts);
+        fields.remove(UPDATED_AT_MS_CAMEL);
+        fields.insert(GENERATION.into(), Value::from(next_gen));
+        fields.insert(UPDATED_AT_MS.into(), Value::from(next_ts));
+        if blind_degraded {
+            fields.insert(BLIND_DEGRADED.into(), Value::from(true));
+        } else {
+            fields.remove(BLIND_DEGRADED);
+        }
+    }
+
+    /// Marks `origin`'s slot as written while the OS keychain was read-locked (unobservable base).
+    pub fn mark_blind_degraded(&mut self, origin: &str) {
+        if let Some(Value::Object(fields)) = self.gateways_mut().get_mut(origin) {
+            fields.insert(BLIND_DEGRADED.into(), Value::from(true));
+        }
+    }
+
+    /// Returns the typed `SlotRecord<GatewaySlot>` for `origin`, or `None` if absent.
+    pub fn slot_record(&self, origin: &str) -> Option<SlotRecord<GatewaySlot>> {
+        let Value::Object(fields) = self.gateways().get(origin)? else {
+            return None;
+        };
+        let generation = read_slot_generation(fields);
+        let updated_at_ms = read_slot_updated_at_ms(fields);
+        let has_payload = slot_has_payload(fields);
+        if !has_payload && generation == 0 && updated_at_ms == 0 {
+            return None;
+        }
+        let value = has_payload.then(|| GatewaySlot {
+            api_key: self.api_key(origin),
+            key_source: self.key_source(origin),
+            device_id: self.device_id(origin),
+            oauth: self.sign_in(origin),
+        });
+        Some(SlotRecord {
+            value,
+            generation,
+            updated_at_ms,
+        })
+    }
+
     pub fn api_key(&self, origin: &str) -> Option<String> {
         self.gateways()
             .get(origin)
@@ -194,9 +362,17 @@ impl GatewayDocument {
             .map(str::to_string)
     }
 
-    /// Sets (marked as typed in by the user) or clears the key in `origin`'s slot; a slot left
-    /// with no fields is removed.
+    /// Sets (marked as manual) or clears the key in `origin`'s slot, advancing its generation.
     pub fn set_api_key(&mut self, origin: &str, key: Option<&str>) {
+        self.set_api_key_with_tombstone(origin, key, false);
+    }
+
+    pub(crate) fn set_api_key_with_tombstone(
+        &mut self,
+        origin: &str,
+        key: Option<&str>,
+        force_tombstone: bool,
+    ) {
         let gateways = self.gateways_mut();
         match key.map(str::trim).filter(|k| !k.is_empty()) {
             Some(key) => {
@@ -206,19 +382,20 @@ impl GatewayDocument {
                 if let Value::Object(fields) = slot {
                     fields.insert(API_KEY.into(), Value::from(key));
                     fields.insert(KEY_SOURCE.into(), Value::from(KEY_SOURCE_MANUAL));
+                    Self::bump_slot_metadata(fields, false);
                 }
             }
             None => {
-                let now_empty = match gateways.get_mut(origin) {
-                    Some(Value::Object(fields)) => {
-                        fields.remove(API_KEY);
-                        fields.remove(KEY_SOURCE);
-                        fields.is_empty()
-                    }
-                    _ => false,
-                };
-                if now_empty {
-                    gateways.remove(origin);
+                if !gateways.contains_key(origin) && !force_tombstone {
+                    return;
+                }
+                let slot = gateways
+                    .entry(origin.to_string())
+                    .or_insert_with(|| Value::Object(Map::new()));
+                if let Value::Object(fields) = slot {
+                    fields.remove(API_KEY);
+                    fields.remove(KEY_SOURCE);
+                    Self::bump_slot_metadata(fields, false);
                 }
             }
         }
@@ -233,9 +410,18 @@ impl GatewayDocument {
     }
 
     pub fn set_app_key(&mut self, origin: &str, key: &str) {
-        self.set_api_key(origin, Some(key));
-        if let Some(Value::Object(slot)) = self.gateways_mut().get_mut(origin) {
-            slot.insert(KEY_SOURCE.into(), Value::from(KEY_SOURCE_APP));
+        let trimmed = key.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let slot = self
+            .gateways_mut()
+            .entry(origin.to_string())
+            .or_insert_with(|| Value::Object(Map::new()));
+        if let Value::Object(fields) = slot {
+            fields.insert(API_KEY.into(), Value::from(trimmed));
+            fields.insert(KEY_SOURCE.into(), Value::from(KEY_SOURCE_APP));
+            Self::bump_slot_metadata(fields, false);
         }
     }
 
@@ -254,16 +440,38 @@ impl GatewayDocument {
             .entry(origin.to_string())
             .or_insert_with(|| Value::Object(Map::new()));
         if let Value::Object(fields) = slot {
-            fields
-                .entry(DEVICE_ID.to_string())
-                .or_insert_with(|| Value::from(candidate));
+            if !fields.contains_key(DEVICE_ID) {
+                fields.insert(DEVICE_ID.to_string(), Value::from(candidate));
+                Self::bump_slot_metadata(fields, false);
+            }
         }
     }
 
     pub fn clear_account(&mut self, origin: &str, clear_app_key: bool) {
-        self.set_sign_in(origin, None);
-        if clear_app_key && self.key_source(origin).as_deref() == Some(KEY_SOURCE_APP) {
-            self.set_api_key(origin, None);
+        self.clear_account_with_tombstone(origin, clear_app_key, false);
+    }
+
+    pub(crate) fn clear_account_with_tombstone(
+        &mut self,
+        origin: &str,
+        clear_app_key: bool,
+        force_tombstone: bool,
+    ) {
+        let is_app_key = self.key_source(origin).as_deref() == Some(KEY_SOURCE_APP);
+        let gateways = self.gateways_mut();
+        if !gateways.contains_key(origin) && !force_tombstone {
+            return;
+        }
+        let slot = gateways
+            .entry(origin.to_string())
+            .or_insert_with(|| Value::Object(Map::new()));
+        if let Value::Object(fields) = slot {
+            fields.remove(OAUTH);
+            if clear_app_key && is_app_key {
+                fields.remove(API_KEY);
+                fields.remove(KEY_SOURCE);
+            }
+            Self::bump_slot_metadata(fields, false);
         }
     }
 
@@ -276,8 +484,7 @@ impl GatewayDocument {
         })
     }
 
-    /// Sets or clears the sign-in in `origin`'s slot, keeping its key; a slot left with no
-    /// fields is removed.
+    /// Sets or clears the sign-in in `origin`'s slot, keeping its key and advancing generation.
     pub fn set_sign_in(&mut self, origin: &str, sign_in: Option<&GatewaySignIn>) {
         let gateways = self.gateways_mut();
         match sign_in {
@@ -293,43 +500,121 @@ impl GatewayDocument {
                         Value::from(sign_in.refresh_token.expose()),
                     );
                     fields.insert(OAUTH.into(), Value::Object(oauth));
+                    Self::bump_slot_metadata(fields, false);
                 }
             }
             None => {
-                let now_empty = match gateways.get_mut(origin) {
-                    Some(Value::Object(fields)) => {
-                        fields.remove(OAUTH);
-                        fields.is_empty()
-                    }
-                    _ => false,
-                };
-                if now_empty {
-                    gateways.remove(origin);
+                if let Some(Value::Object(fields)) = gateways.get_mut(origin) {
+                    fields.remove(OAUTH);
+                    Self::bump_slot_metadata(fields, false);
                 }
             }
         }
     }
 
-    /// Folds in the fallback file left by a run whose keychain write failed. That file holds
-    /// only `own_origin`'s slot (a document without it is a deletion that could not reach the
-    /// keychain) and was written after the keychain value, so it decides that slot, including
-    /// its absence. Other slots in a fallback file written by an older version are ignored: they
-    /// may be copies of keys the other build has since deleted.
+    /// Merges `own_origin`'s slot from `fallback` (or cached snapshot) into `self`, strictly
+    /// preserving the newer generation per slot and never resurrecting revoked/consumed tokens.
+    /// Other gateway slots in `fallback` are ignored so another build's slot is never polluted.
     pub fn absorb_fallback(&mut self, fallback: &GatewayDocument, own_origin: &str) {
-        let own = fallback.gateways().get(own_origin).cloned();
-        let gateways = self.gateways_mut();
-        match own {
-            Some(slot) => {
-                gateways.insert(own_origin.to_string(), slot);
+        self.merge_slot_from(fallback, own_origin, true);
+    }
+
+    pub(crate) fn merge_slot_from(
+        &mut self,
+        other: &GatewayDocument,
+        own_origin: &str,
+        other_is_fallback_file: bool,
+    ) {
+        let lhs = self
+            .gateways()
+            .get(own_origin)
+            .and_then(Value::as_object)
+            .cloned();
+        let rhs = other
+            .gateways()
+            .get(own_origin)
+            .and_then(Value::as_object)
+            .cloned();
+
+        match (lhs, rhs) {
+            (None, None) => {}
+            (None, Some(mut rhs_fields)) => {
+                rhs_fields.remove(BLIND_DEGRADED);
+                self.gateways_mut()
+                    .insert(own_origin.to_string(), Value::Object(rhs_fields));
             }
-            None => {
-                gateways.remove(own_origin);
+            (Some(lhs_fields), None) => {
+                let lhs_gen = read_slot_generation(&lhs_fields);
+                let lhs_ts = read_slot_updated_at_ms(&lhs_fields);
+                // Legacy v0.1.0 compatibility: an empty `{"v":1,"gateways":{}}` fallback file
+                // clears a pre-generation `(0, 0)` keychain slot, never a versioned `gen >= 1` slot.
+                if other_is_fallback_file && lhs_gen == 0 && lhs_ts == 0 {
+                    self.gateways_mut().remove(own_origin);
+                }
+            }
+            (Some(mut lhs_fields), Some(mut rhs_fields)) => {
+                let lhs_gen = read_slot_generation(&lhs_fields);
+                let lhs_ts = read_slot_updated_at_ms(&lhs_fields);
+                let rhs_gen = read_slot_generation(&rhs_fields);
+                let rhs_ts = read_slot_updated_at_ms(&rhs_fields);
+                let lhs_blind = read_blind_degraded(&lhs_fields);
+                let rhs_blind = read_blind_degraded(&rhs_fields);
+
+                let rhs_wins = if rhs_blind && !lhs_blind && rhs_ts > lhs_ts {
+                    true
+                } else if lhs_blind && !rhs_blind && lhs_ts > rhs_ts {
+                    false
+                } else {
+                    match (rhs_gen, rhs_ts).cmp(&(lhs_gen, lhs_ts)) {
+                        std::cmp::Ordering::Greater => true,
+                        std::cmp::Ordering::Less => false,
+                        std::cmp::Ordering::Equal => {
+                            let lhs_tombstone = !slot_has_payload(&lhs_fields);
+                            let rhs_tombstone = !slot_has_payload(&rhs_fields);
+                            if rhs_tombstone && !lhs_tombstone {
+                                true
+                            } else if lhs_tombstone && !rhs_tombstone {
+                                false
+                            } else {
+                                other_is_fallback_file
+                            }
+                        }
+                    }
+                };
+
+                let (mut winner, loser, win_gen, lose_gen, win_ts, lose_ts) = if rhs_wins {
+                    (rhs_fields, lhs_fields, rhs_gen, lhs_gen, rhs_ts, lhs_ts)
+                } else {
+                    lhs_fields.remove(BLIND_DEGRADED);
+                    rhs_fields.remove(BLIND_DEGRADED);
+                    (lhs_fields, rhs_fields, lhs_gen, rhs_gen, lhs_ts, rhs_ts)
+                };
+
+                winner.remove(BLIND_DEGRADED);
+                winner.remove(UPDATED_AT_MS_CAMEL);
+
+                // Preserve non-secret installation `device_id` if winner has active fields without one.
+                if slot_has_payload(&winner) && !winner.contains_key(DEVICE_ID) {
+                    if let Some(dev_id) = loser.get(DEVICE_ID).cloned() {
+                        winner.insert(DEVICE_ID.into(), dev_id);
+                    }
+                }
+
+                // Ensure merged generation never regresses below either input (e.g. after blind-degraded rebase).
+                if win_gen < lose_gen {
+                    let rebased_gen = lose_gen.saturating_add(1);
+                    let rebased_ts = next_monotonic_timestamp_ms(win_ts.max(lose_ts));
+                    winner.insert(GENERATION.into(), Value::from(rebased_gen));
+                    winner.insert(UPDATED_AT_MS.into(), Value::from(rebased_ts));
+                }
+
+                self.gateways_mut()
+                    .insert(own_origin.to_string(), Value::Object(winner));
             }
         }
     }
 
-    /// A document holding just `origin`'s slot: what a build may keep in its own fallback file,
-    /// which lives in that build's data directory and never carries another build's key.
+    /// A document holding just `origin`'s slot: what a build may keep in its own fallback file.
     pub fn only_slot(&self, origin: &str) -> GatewayDocument {
         let mut document = Self::empty();
         if let Some(slot) = self.gateways().get(origin) {
@@ -340,7 +625,7 @@ impl GatewayDocument {
         document
     }
 
-    /// True when nothing worth keeping is left, so the entry itself can be removed.
+    /// True when nothing worth keeping is left (neither credentials nor tombstones).
     pub fn is_empty(&self) -> bool {
         self.gateways().is_empty()
             && self
