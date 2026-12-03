@@ -2178,3 +2178,12 @@ EGO-READY-01 渲染闭环补充：交付前沿真实调用路径发现自检条�
 
 先失败：`tests/shell-ux.test.mjs` 新增畸形 `gatewayBaseUrl`（`"not-a-valid-url"`）渲染 `TopNav` 用例，修复前抛出 `TypeError [Error]: Invalid URL`，修复后 8/8 通过且 `pnpm typecheck` 通过。
 
+<a id="ui-erg-03"></a>
+### UI-ERG-03（计划 02 阶段 1）：`ReasoningEffortPill` 补齐点击外部收起、`Escape` 拦截、`dismissSignal` 与禁用态
+
+来源：UI 审计发现 `src/features/chat/ReasoningEffortPill.tsx` 缺少外部点击监听、`Escape` 捕获拦截、`dismissSignal` 响应与 `!onChange` 禁用态，点开后无法点空白处或按 `Escape` 收起，与同排 `PermissionModePill` 行为不一致。
+
+修复：`ReasoningEffortPill` 接入 `dismissSignal?: boolean`、`mousedown` 外部点击收起、带 `isImeComposing` 守卫的捕获阶段 `Escape` 关闭、移动端安全浮层定位及 `disabled={!onChange}`，并在 `Composer.tsx` 传入 `dismissSignal={dismissPopovers}`。
+
+先失败：`tests/creao-composer-commands.test.mjs` 在真实 Chromium 中新增 `UI-ERG-03` 断言，修复前在 `disabled` 检查即失败（`false !== true`），修复后禁用态、`Escape` 不冒泡至窗口、点击外部收起全部通过。
+

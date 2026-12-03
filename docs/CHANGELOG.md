@@ -5,6 +5,7 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 ## [v0.1.0] - 2026-12-04 UI ergonomics fixes
 
 - **UI-ERG-02.** `TopNav` and `useCodeWorkspaceActions` now share `formatGatewayHost` in `src/ui/format.ts`, so a malformed `gatewayBaseUrl` falls back to its raw text instead of throwing `Invalid URL` during TopNav render. [Ledger](fix-ledger.md#ui-erg-02)
+- **UI-ERG-03.** `ReasoningEffortPill` now disables when `onChange` is absent, closes on outside click, `Escape` (without bubbling to window shortcuts), and composer `dismissPopovers`, matching `PermissionModePill`. [Ledger](fix-ledger.md#ui-erg-03)
 
 ## [v0.1.0] - 2026-12-03 integration changes
 

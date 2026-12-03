@@ -841,6 +841,7 @@ export function Composer({
               <ReasoningEffortPill
                 effort={reasoningEffort}
                 onChange={onChangeReasoningEffort}
+                dismissSignal={dismissPopovers}
               />
 
               <QuickSkillPicker

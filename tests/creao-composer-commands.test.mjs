@@ -8,7 +8,7 @@ import path from "node:path";
 import test from "node:test";
 import { cleanupResources } from "./helpers/cleanup.mjs";
 import { pathToFileURL } from "node:url";
-import { chromiumExecutable, clickButton, startTestChromium, until } from "./helpers/chromium.mjs";
+import { chromiumExecutable, clickButton, clickElement, startTestChromium, until } from "./helpers/chromium.mjs";
 import { bundleAndImport, bundleBrowserIife, loadTestTailwindCss } from "./helpers/ssr.mjs";
 
 const OUT_DIR = path.resolve(".test-cache/creao-composer-commands");
@@ -89,6 +89,7 @@ const skills = [skill("local-123", "Release brief", ["handoff"]), skill("sql-aud
 
 function Harness({ name, actions }: { name: string; actions: boolean }) {
   const [value, setValue] = useState("");
+  const [effort, setEffort] = useState("default");
   const record = (event: string, detail?: unknown) => w.events.push({ composer: name, event, detail });
   return (
     <div id={name} style={{ width: 760, paddingTop: 360 }}>
@@ -100,6 +101,8 @@ function Harness({ name, actions }: { name: string; actions: boolean }) {
           onSelectPreset: (preset: { id: string }) => record("skill", preset.id), onClearPreset() {},
           isStreaming: false, isEnhancing: false, harnessPhase: "idle", phaseDetail: null, onEnhancePrompt() {},
           onSend: () => record("send", value), onCancel() {},
+          reasoningEffort: effort,
+          onChangeReasoningEffort: actions ? (next: string) => { setEffort(next); record("effort", next); } : undefined,
           onOpenSlides: actions ? () => record("slides", value) : undefined,
           onOpenWorkflows: actions ? () => record("workflow", value) : undefined,
         } as never)}
@@ -294,6 +297,22 @@ test("[CREAO-03] in the real composer a line-start slash finds saved skills and 
     await press(page, "Escape");
     assert.equal(await escapes(), shown, "the menu's Escape does not reach the window");
     assert.equal(await page.evaluate(`!!document.querySelector('#without [role=listbox]')`), false);
+
+    // UI-ERG-03: ReasoningEffortPill disables without onChange and closes on Escape and outside click.
+    assert.equal(await page.evaluate(`document.querySelector('#without [data-testid="reasoning-effort-pill"]').disabled`), true,
+      "ReasoningEffortPill is disabled when onChange is omitted");
+    await clickElement(page, '#with [data-testid="reasoning-effort-pill"]');
+    await until(() => page.evaluate(`!!document.querySelector('#with [data-testid="reasoning-effort-menu"]')`), "ReasoningEffortPill opens");
+    const escBeforeEffort = await escapes();
+    await press(page, "Escape");
+    assert.equal(await page.evaluate(`!!document.querySelector('#with [data-testid="reasoning-effort-menu"]')`), false,
+      "Escape closes ReasoningEffortPill menu");
+    assert.equal(await escapes(), escBeforeEffort, "ReasoningEffortPill Escape does not bubble to window");
+    await clickElement(page, '#with [data-testid="reasoning-effort-pill"]');
+    await until(() => page.evaluate(`!!document.querySelector('#with [data-testid="reasoning-effort-menu"]')`), "ReasoningEffortPill reopens");
+    await clickElement(page, "#with [data-draft]");
+    await until(() => page.evaluate(`!document.querySelector('#with [data-testid="reasoning-effort-menu"]')`),
+      "Clicking outside closes ReasoningEffortPill menu");
     assert.deepEqual(errors, []);
   } catch (error) {
     bodyError = error;
