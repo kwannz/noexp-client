@@ -51,7 +51,7 @@ test("[PORT-DESK-QUOTE] committed lines, changed diff lines and terminal output 
       'export { useFilesStore } from "@/features/files/store";',
       'export { formatFileReference } from "@/features/files/fileReferences";',
       'export { FilesPane } from "@/features/files/FilesPane";',
-      'export { parseWorkspaceDiff } from "@/features/workspace/diff";',
+      'export { parseWorkspaceDiff } from "@/core/diff";',
       'export { TerminalPane } from "@/features/terminal/TerminalPane";',
       'export { useTerminalStore } from "@/features/terminal/store";',
     ], { liveZustand: true });
@@ -85,9 +85,14 @@ test("[PORT-DESK-QUOTE] committed lines, changed diff lines and terminal output 
     assert.match(pane, /Last commit/, "A Git folder offers the committed snapshot next to the working files");
 
     // A-11: the review patch from the real driver carries full object IDs and line numbers.
-    const { rows, stats } = h.parseWorkspaceDiff(await h.ipc.getGitDiff(chat.id));
+    const { files, stats } = h.parseWorkspaceDiff(await h.ipc.getGitDiff(chat.id));
     assert.deepEqual(stats, { filesChanged: 3, additions: 3, deletions: 2 });
-    const anchors = Object.fromEntries(rows.filter((row) => row.anchor).map((row) => [row.text, row.anchor]));
+    const allLines = files.flatMap((file) => file.hunks.flatMap((hunk) => hunk.lines));
+    const anchors = Object.fromEntries(
+      allLines
+        .filter((line) => line.anchor)
+        .map((line) => [`${line.kind === "add" ? "+" : "-"}${line.text}`, line.anchor]),
+    );
     assert.deepEqual(anchors["--- old text"], { path: notes, line: 2, revision: oldNotes });
     assert.deepEqual(anchors["+++ new text"], { path: notes, line: 2, revision: git("hash-object", notes) });
     assert.equal(anchors["+extra"].line, 3);

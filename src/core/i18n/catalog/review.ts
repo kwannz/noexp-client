@@ -6,6 +6,11 @@ export const reviewCatalog = {
     zhCN: "改动审查",
     zhTW: "改動審查",
   },
+  "review.scopeWorkingTree": {
+    en: "Working tree",
+    zhCN: "工作区改动",
+    zhTW: "工作區改動",
+  },
   "review.scopeThisTurn": {
     en: "This turn",
     zhCN: "这一轮",
@@ -70,6 +75,11 @@ export const reviewCatalog = {
     en: "No textual diff hunks (binary or file-mode change).",
     zhCN: "无文本差异块（二进制或文件权限改动）。",
     zhTW: "無文字差異區塊（二進位或檔案權限改動）。",
+  },
+  "review.untrackedFileHint": {
+    en: "New untracked file (open in Files to view contents).",
+    zhCN: "新建的未跟踪文件（可在文件中打开查看内容）。",
+    zhTW: "新建的未追蹤檔案（可在檔案中開啟檢視內容）。",
   },
   "review.clickLineToAnnotate": {
     en: "Click to annotate this line (Shift+click for range)",
@@ -165,5 +175,60 @@ export const reviewCatalog = {
     en: "Push",
     zhCN: "推送",
     zhTW: "推送",
+  },
+  "review.openInFiles": {
+    en: "Open in Files",
+    zhCN: "在文件中打开",
+    zhTW: "在檔案中開啟",
+  },
+  "review.commitNothingToCommit": {
+    en: "No changes to commit",
+    zhCN: "暂无待提交改动",
+    zhTW: "暫無待提交改動",
+  },
+  "review.diffTruncated": {
+    en: "Diff output was truncated at 512 KiB; open the file to view all lines.",
+    zhCN: "差异内容已在 512 KiB 处截断；请在文件中打开查看完整内容。",
+    zhTW: "差異內容已在 512 KiB 處截斷；請在檔案中開啟檢視完整內容。",
+  },
+  "review.clickLineToQuoteOrAnnotate": {
+    en: "Click line number to quote or annotate (Shift+click for range)",
+    zhCN: "点击行号可引用或批注（按住 Shift 点击可选范围）",
+    zhTW: "點擊行號可引用或批註（按住 Shift 點擊可選範圍）",
+  },
+  "review.statusAdded": {
+    en: "Added",
+    zhCN: "新增",
+    zhTW: "新增",
+  },
+  "review.statusModified": {
+    en: "Modified",
+    zhCN: "修改",
+    zhTW: "修改",
+  },
+  "review.statusDeleted": {
+    en: "Deleted",
+    zhCN: "删除",
+    zhTW: "刪除",
+  },
+  "review.statusRenamed": {
+    en: "Renamed",
+    zhCN: "重命名",
+    zhTW: "重新命名",
+  },
+  "review.statusCopied": {
+    en: "Copied",
+    zhCN: "复制",
+    zhTW: "複製",
+  },
+  "review.statusUntracked": {
+    en: "Untracked",
+    zhCN: "未跟踪",
+    zhTW: "未追蹤",
+  },
+  "review.statusChanged": {
+    en: "Changed",
+    zhCN: "变更",
+    zhTW: "變更",
   },
 } satisfies Catalog;

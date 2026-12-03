@@ -33,9 +33,10 @@ import {
 import { LiveStudioPane } from "@/features/preview/LiveStudioPane";
 import { ReviewPane } from "@/features/review/ReviewPane";
 import { FilesPane } from "@/features/files/FilesPane";
+import { useFilesStore } from "@/features/files/store";
 import { TerminalPane } from "@/features/terminal/TerminalPane";
 import { ComputerPane } from "@/features/computer/ComputerPane";
-import { WorkspaceDiffPanel } from "@/features/workspace/WorkspaceDiffPanel";
+import { WorkspaceHooksSection } from "@/features/workspace/WorkspaceHooksSection";
 import { toolAreaTabs } from "@/app/toolRegistry";
 import { ToolSelectionQuote } from "@/app/ToolSelectionQuote";
 import { useWorkspaceStore, useWorkspaceSnapshot } from "@/features/workspace/store";
@@ -161,14 +162,17 @@ export function SplitWorkspace({
 }: SplitWorkspaceProps) {
   const { t } = useI18n();
   const desktopAvailable = isTauriRuntime();
-  const { status: workspaceStatus } = useWorkspaceSnapshot(activeConvId);
+  const { status: workspaceStatus, hooks: workspaceHooks } = useWorkspaceSnapshot(activeConvId);
   const dirtyCount = workspaceStatus?.dirtyCount ?? 0;
+  const hooksPendingApproval = workspaceHooks.some(
+    (hook) => !hook.trusted && !hook.approved && Boolean(hook.configSha256),
+  );
   const [isMaximized, setIsMaximized] = useState(false);
+  const [maximizedTop, setMaximizedTop] = useState(0);
   const [errorCount, setErrorCount] = useState(0);
   const containerRef = useRef<HTMLDivElement>(null);
   const [measuredWidth, setMeasuredWidth] = useState<number>(520);
   const splitContainerRef = useRef<HTMLElement | null>(null);
-  const diffTabRef = useRef<HTMLDivElement | null>(null);
   const terminalTabRef = useRef<HTMLDivElement | null>(null);
   const desktopTabRef = useRef<HTMLDivElement | null>(null);
   const activeConvIdRef = useRef(activeConvId);
@@ -205,16 +209,58 @@ export function SplitWorkspace({
     });
   };
 
+  const handleOpenFileFromReview = (relPath: string) => {
+    if (!activeConvId) return;
+    const fileScope = remote?.profileId
+      ? {
+          key: JSON.stringify([activeConvId, "ssh", remote.profileId, remote.dir ?? null]),
+          conversationId: activeConvId,
+          remoteProfileId: remote.profileId,
+        }
+      : {
+          key: JSON.stringify([activeConvId, workspaceCwd]),
+          conversationId: activeConvId,
+          committed: false,
+        };
+    void useFilesStore.getState().openFile(fileScope, relPath);
+    changeTab("files");
+  };
+
+  const measureMaximizedTop = () => {
+    const host =
+      splitContainerRef.current?.closest<HTMLElement>('[data-workspace-region="dock"]') ??
+      splitContainerRef.current?.parentElement;
+    if (host) {
+      setMaximizedTop(Math.max(0, Math.round(host.getBoundingClientRect().top)));
+    }
+  };
+
   useEffect(() => {
     const root = splitContainerRef.current as (HTMLElement & { inert?: boolean }) | null;
     if (root) root.inert = !open;
     const setInert = (el: HTMLDivElement | null, hidden: boolean) => {
       if (el) (el as HTMLDivElement & { inert?: boolean }).inert = hidden;
     };
-    setInert(diffTabRef.current, !open || tab !== "diff");
     setInert(terminalTabRef.current, !open || tab !== "terminal");
     setInert(desktopTabRef.current, !open || tab !== "desktop");
   }, [open, tab, isOverlay]);
+
+  useEffect(() => {
+    if (!open || tab !== "review" || !activeConvId || !workspaceCwd) return;
+    void useWorkspaceStore.getState().refreshHooks(activeConvId);
+  }, [open, tab, activeConvId, workspaceCwd]);
+
+  useEffect(() => {
+    if (!isMaximized) return;
+    measureMaximizedTop();
+    window.addEventListener("resize", measureMaximizedTop);
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measureMaximizedTop) : null;
+    if (ro && typeof document !== "undefined" && document.body) ro.observe(document.body);
+    return () => {
+      window.removeEventListener("resize", measureMaximizedTop);
+      ro?.disconnect();
+    };
+  }, [isMaximized]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -239,7 +285,7 @@ export function SplitWorkspace({
 
   // Live state shown on a tool's tab; the tabs themselves come from the tool registry.
   const tabMarks: Partial<Record<SplitWorkspaceTab, { label?: string; dotColor?: string }>> = {
-    diff: { dotColor: dirtyCount > 0 ? "bg-accent-warm" : undefined },
+    review: { dotColor: dirtyCount > 0 ? "bg-accent-warm" : undefined },
     preview: { dotColor: errorCount > 0 ? "bg-accent-rose" : artifact ? "bg-accent-emerald" : undefined },
     browser: spaces.length > 0
       ? { label: t("browser.tabLabel", { count: spaces.length }), dotColor: "bg-accent-cool" }
@@ -283,7 +329,10 @@ export function SplitWorkspace({
               <Button
                 variant="ghost"
                 size="icon"
-                onClick={() => setIsMaximized((m) => !m)}
+                onClick={() => {
+                  if (!isMaximized) measureMaximizedTop();
+                  setIsMaximized((m) => !m);
+                }}
                 aria-label={
                   isMaximized
                     ? t("split.restoreWidthAria")
@@ -343,23 +392,6 @@ export function SplitWorkspace({
               if (activeConvId) void useWorkspaceStore.getState().refreshStatus(activeConvId);
               onReviewWorkspaceMutated?.();
             }} />
-        </div>
-        <div
-          ref={diffTabRef}
-          aria-hidden={tab !== "diff"}
-          {...(!open || tab !== "diff" ? { inert: "" } : {})}
-          className={cn(
-            "absolute inset-0 transition-opacity duration-base",
-            tab === "diff"
-              ? "opacity-100 pointer-events-auto z-10 visible"
-              : "opacity-0 pointer-events-none z-0 invisible",
-          )}
-        >
-          <WorkspaceDiffPanel
-            conversationId={activeConvId}
-            active={open && tab === "diff"}
-            onQuote={activeConvId && onFileReference ? (quote) => onFileReference(quote, activeConvId) : undefined}
-          />
         </div>
 
         <BrowserPane
@@ -441,9 +473,29 @@ export function SplitWorkspace({
               visible={open && tab === "review"}
               conversationId={activeConvId}
               workspaceCwd={workspaceCwd}
+              workspaceBranch={workspaceBranch ?? workspaceStatus?.branch ?? null}
+              worktreePath={workspaceStatus?.worktreePath ?? null}
               onSendAnnotations={(msg) => onSendReviewAnnotations?.(msg)}
-              onWorkspaceMutated={onReviewWorkspaceMutated}
+              onWorkspaceMutated={() => {
+                if (activeConvId) void useWorkspaceStore.getState().refreshStatus(activeConvId);
+                onReviewWorkspaceMutated?.();
+              }}
               onInitGit={initWorkspaceGit}
+              onQuoteDiffLine={activeConvId && onFileReference ? (quote) => onFileReference(quote, activeConvId) : undefined}
+              onOpenFileInPane={activeConvId && workspaceCwd ? handleOpenFileFromReview : undefined}
+              hooksCount={workspaceHooks.length}
+              hooksPendingApproval={hooksPendingApproval}
+              hooksSlot={
+                activeConvId && workspaceCwd ? (
+                  <WorkspaceHooksSection
+                    conversationId={activeConvId}
+                    onApproved={() => {
+                      if (activeConvId) void useWorkspaceStore.getState().refreshStatus(activeConvId);
+                      onReviewWorkspaceMutated?.();
+                    }}
+                  />
+                ) : null
+              }
             />
           </div>
         </div>
@@ -487,11 +539,11 @@ export function SplitWorkspace({
     <aside
       ref={splitContainerRef}
       aria-hidden={!open}
-      style={{ contain: "layout style" }}
+      style={isMaximized ? { contain: "layout style", top: `${maximizedTop}px` } : { contain: "layout style" }}
       {...(!open ? { inert: "" } : {})}
       className={cn(
         "relative w-full h-full min-w-0 overflow-hidden",
-        isMaximized && "fixed inset-x-0 top-12 bottom-0 z-40 shadow-popover",
+        isMaximized && "fixed inset-x-0 bottom-0 z-40 shadow-popover",
       )}
     >
       <div

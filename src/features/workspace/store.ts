@@ -1,12 +1,10 @@
 /**
- * Single Source of Truth (M12 #6):
- * Sole owner of bound Git workspace status, working-tree diff, and checkpoints
- * (per-conversation status, diff, hooks and operation feedback).
- * Drawer visibility is owned by `useLayoutStore`.
+ * 职责：管理对话绑定的工作区状态、目录绑定/解绑、隔离 Worktree 创建、Git 初始化与生命周期钩子（hooks）审批状态。
+ * 边界与依赖：位于 `src/features/workspace/`，仅依赖 `@/core/bindings` 与 `@/core/transport`；Diff 与检查点（checkpoints）状态已统一收口至 `useReviewStore`。
+ * 核心不变量/约束：每个 `(conversationId, resource)` 独立维护读取版本号，避免乱序异步响应覆盖新数据；分支名校验在调用 IPC 前阻断非法 Git 引用。
  */
 import { create } from "zustand";
 import type {
-  GitCheckpoint,
   WorkspaceBinding,
   WorkspaceHookSummary,
   WorkspaceStatus,
@@ -50,10 +48,8 @@ export function validateBranchName(raw: string): boolean {
 interface WorkspaceSnapshot {
   creation: { path: string; dismissed: boolean } | null;
   status: WorkspaceStatus | null;
-  diffText: string;
   hooks: WorkspaceHookSummary[];
   loadingStatus: boolean;
-  loadingDiff: boolean;
   loadingHooks: boolean;
   mutating: boolean;
   /** The raw failure, rendered through `describeAppError` so coded errors show localized copy. */
@@ -65,7 +61,6 @@ interface WorkspaceStoreState {
   recordCreation: (conversationId: string, path: string) => boolean;
   dismissCreation: (conversationId: string) => void;
   refreshStatus: (conversationId: string) => Promise<WorkspaceStatus | null>;
-  refreshDiff: (conversationId: string) => Promise<string | null>;
   refreshHooks: (conversationId: string) => Promise<WorkspaceHookSummary[]>;
   approveHooks: (
     conversationId: string,
@@ -85,33 +80,33 @@ interface WorkspaceStoreState {
   ) => Promise<boolean>;
   /** Runs `git init` in the bound plain folder (no commit) so turns get checkpoints. */
   initGit: (conversationId: string) => Promise<boolean>;
-  createCheckpoint: (
-    conversationId: string,
-    label: string,
-  ) => Promise<GitCheckpoint | null>;
-  rollbackCheckpoint: (
-    conversationId: string,
-    checkpointId: string,
-  ) => Promise<boolean>;
 }
 
 const EMPTY_WORKSPACE: WorkspaceSnapshot = {
   creation: null,
-  status: null, diffText: "", hooks: [], loadingStatus: false, loadingDiff: false,
-  loadingHooks: false, mutating: false, error: null,
+  status: null,
+  hooks: [],
+  loadingStatus: false,
+  loadingHooks: false,
+  mutating: false,
+  error: null,
 };
 
 export function useWorkspaceSnapshot(conversationId: string | null) {
-  return useWorkspaceStore((state) => conversationId ? state.byConversation[conversationId] ?? EMPTY_WORKSPACE : EMPTY_WORKSPACE);
+  return useWorkspaceStore((state) =>
+    conversationId ? state.byConversation[conversationId] ?? EMPTY_WORKSPACE : EMPTY_WORKSPACE,
+  );
 }
 
 export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
   const versions = new Map<string, number>();
   const update = (conversationId: string, patch: Partial<WorkspaceSnapshot>) => {
-    set((state) => ({ byConversation: {
-      ...state.byConversation,
-      [conversationId]: { ...state.byConversation[conversationId] ?? EMPTY_WORKSPACE, ...patch },
-    } }));
+    set((state) => ({
+      byConversation: {
+        ...state.byConversation,
+        [conversationId]: { ...state.byConversation[conversationId] ?? EMPTY_WORKSPACE, ...patch },
+      },
+    }));
   };
   // Each resource owns its completion order; late reads cannot replace newer data.
   const beginRead = (conversationId: string, resource: string) => {
@@ -123,8 +118,9 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
     };
   };
   const invalidateReads = (conversationId: string) => {
-    for (const resource of ["status", "diff", "hooks"]) beginRead(conversationId, resource);
+    for (const resource of ["status", "hooks"]) beginRead(conversationId, resource);
   };
+
   return {
     byConversation: {},
 
@@ -153,25 +149,6 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         finish({
           status: null,
           loadingStatus: false,
-          error: err,
-        });
-        return null;
-      }
-    },
-
-    async refreshDiff(conversationId) {
-      if (!conversationId) {
-        return null;
-      }
-      const finish = beginRead(conversationId, "diff");
-      update(conversationId, { loadingDiff: true, error: null });
-      try {
-        const diffText = await ipc.getGitDiff(conversationId);
-        finish({ diffText, loadingDiff: false });
-        return diffText;
-      } catch (err) {
-        finish({
-          loadingDiff: false,
           error: err,
         });
         return null;
@@ -232,7 +209,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       update(conversationId, { ...EMPTY_WORKSPACE, mutating: true });
       // refreshStatus records its own failure on the snapshot; the binding is stored either way.
       if (normalized) await get().refreshStatus(conversationId);
-      else update(conversationId, { status: null, diffText: "" });
+      else update(conversationId, { status: null });
       update(conversationId, { mutating: false });
       return bound;
     },
@@ -267,45 +244,6 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         await ipc.initWorkspaceGit(conversationId);
         invalidateReads(conversationId);
         await get().refreshStatus(conversationId);
-        update(conversationId, { mutating: false });
-        return true;
-      } catch (err) {
-        update(conversationId, {
-          mutating: false,
-          error: err,
-        });
-        return false;
-      }
-    },
-
-    async createCheckpoint(conversationId, label) {
-      if (!conversationId) return null;
-      const trimmed = label.trim();
-      if (!trimmed) return null;
-      update(conversationId, { mutating: true, error: null });
-      try {
-        const created = await ipc.createCheckpoint(conversationId, trimmed);
-        await get().refreshStatus(conversationId);
-        update(conversationId, { mutating: false });
-        return created;
-      } catch (err) {
-        update(conversationId, {
-          mutating: false,
-          error: err,
-        });
-        return null;
-      }
-    },
-
-    async rollbackCheckpoint(conversationId, checkpointId) {
-      if (!conversationId || !checkpointId) return false;
-      update(conversationId, { mutating: true, error: null });
-      try {
-        await ipc.rollbackCheckpoint(conversationId, checkpointId);
-        await Promise.all([
-          get().refreshStatus(conversationId),
-          get().refreshDiff(conversationId),
-        ]);
         update(conversationId, { mutating: false });
         return true;
       } catch (err) {

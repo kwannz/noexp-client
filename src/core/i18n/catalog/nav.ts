@@ -176,11 +176,6 @@ export const navCatalog = {
     zhCN: "工具",
     zhTW: "工具",
   },
-  "nav.diffTab": {
-    en: "Diff",
-    zhCN: "变更",
-    zhTW: "變更",
-  },
   "nav.terminalShort": {
     en: "Terminal",
     zhCN: "终端",

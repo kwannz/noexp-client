@@ -91,11 +91,6 @@ export const workspaceCatalog = {
     zhCN: "Diff 与检查点",
     zhTW: "Diff 與檢查點",
   },
-  "workspace.tabDiff": {
-    en: "Git Diff",
-    zhCN: "Git Diff",
-    zhTW: "Git Diff",
-  },
   "workspace.tabCheckpoints": {
     en: "Checkpoints ({count})",
     zhCN: "检查点（{count}）",

@@ -12,7 +12,6 @@ import {
   BookOpen,
   Bot,
   Brain,
-  FileDiff,
   FolderOpen,
   Gauge,
   GitPullRequest,
@@ -102,7 +101,6 @@ const activeConversationId = () => useShellStore.getState().mainSelection.id;
 const TOOL_REGISTRY: readonly ToolDefinition[] = [
   // Right tool area (ADR-010: the single right-hand tool area), in tab order.
   { id: "files", opens: "tool-area", entry: "tool-area", labelKey: "files.tab", icon: FolderOpen },
-  { id: "diff", opens: "tool-area", entry: "tool-area", labelKey: "nav.diffTab", icon: FileDiff },
   { id: "preview", opens: "tool-area", entry: "tool-area", labelKey: "studio.title", icon: Sparkles },
   { id: "browser", opens: "tool-area", entry: "tool-area", labelKey: "browser.tabName", icon: Globe },
   { id: "terminal", opens: "tool-area", entry: "tool-area", labelKey: "nav.terminalShort", icon: Terminal },

@@ -1,3 +1,8 @@
+/**
+ * 职责：统一审查与检查点状态 store，单一拥有三档审查范围（`working_tree` / `this_turn` / `conversation`）、原始与结构化 Diff、检查点增删回滚及草稿批注。
+ * 边界与依赖：位于 `src/features/review/`，仅依赖 `@/core/bindings`、`@/core/transport` 与本模块类型，严禁跨 feature 引用。
+ * 核心不变量/约束：单调递增 `refreshSeq` 配合 `owner` 防止切换对话或范围时过期异步结果回写；非 Git 目录在 `working_tree` 范围绝不误调 `getGitDiff`；按 `(conversationId, workspaceCwd)` 隔离批注草稿。
+ */
 import { create } from "zustand";
 import type { GitCheckpoint, StructuredDiff } from "@/core/bindings";
 import { ipc } from "@/core/transport";
@@ -11,11 +16,15 @@ export interface ReviewFeedback {
 }
 
 interface ReviewState {
-  /** The task whose workspace produced `diff`, `checkpoints` and `error`. */
+  /** The task whose workspace produced `diff`, `workingTreeDiffText`, `checkpoints` and `error`. */
   owner: string | null;
   scope: ReviewDiffScope;
   selectedCheckpointId: string | null;
   diff: StructuredDiff | null;
+  /** Raw unified diff from `get_git_diff` when `scope === "working_tree"`. */
+  workingTreeDiffText: string;
+  branch: string | null;
+  worktreePath: string | null;
   checkpoints: GitCheckpoint[];
   /**
    * Draft line annotations, kept per conversation and bound folder (`reviewAnnotationKey`) so a
@@ -27,12 +36,12 @@ interface ReviewState {
   mutating: boolean;
   /** The raw failure, rendered through `describeAppError` so coded errors show localized copy. */
   error: unknown;
-  /** The last revert or rollback result of each task, kept with the task it changed until it is seen there. */
+  /** The last mutation result of each task, kept with the task it changed until it is seen there. */
   feedback: Record<string, ReviewFeedback>;
 
   setScope: (scope: ReviewDiffScope) => void;
   setSelectedCheckpointId: (checkpointId: string | null) => void;
-  /** Drops this revert or rollback result if it is still its task's kept one; called once the user has seen it. */
+  /** Drops this mutation result if it is still its task's kept one; called once the user has seen it. */
   clearFeedback: (seen: ReviewFeedback) => void;
   refresh: (
     conversationId: string,
@@ -42,6 +51,10 @@ interface ReviewState {
   addAnnotation: (key: string, annotation: Omit<ReviewAnnotation, "id">) => void;
   removeAnnotation: (key: string, id: string) => void;
   clearAnnotations: (key: string) => void;
+  createCheckpoint: (
+    conversationId: string,
+    label: string,
+  ) => Promise<GitCheckpoint | null>;
   revertFile: (
     conversationId: string,
     checkpointId: string,
@@ -67,12 +80,13 @@ function withoutOwner(feedback: Record<string, ReviewFeedback>, owner: string): 
 }
 
 export const useReviewStore = create<ReviewState>((set, get) => {
+  let refreshSeq = 0;
+
   /**
    * Runs a revert or rollback for `owner`. Its result is recorded for that task only, and the diff is
    * re-read only while that task is still the one shown; otherwise its next view reads it.
    */
   async function mutate(owner: string, run: () => Promise<string>): Promise<boolean> {
-    // Starting replaces only this task's earlier result; other tasks keep theirs until they are seen.
     set((state) => ({ mutating: true, feedback: withoutOwner(state.feedback, owner) }));
     const record = (notice: string | null, error: unknown) =>
       set((state) => ({ mutating: false, feedback: { ...state.feedback, [owner]: { owner, notice, error } } }));
@@ -88,9 +102,12 @@ export const useReviewStore = create<ReviewState>((set, get) => {
 
   return {
     owner: null,
-    scope: "this_turn",
+    scope: "working_tree",
     selectedCheckpointId: null,
     diff: null,
+    workingTreeDiffText: "",
+    branch: null,
+    worktreePath: null,
     checkpoints: [],
     annotationsByKey: {},
     loading: false,
@@ -104,10 +121,15 @@ export const useReviewStore = create<ReviewState>((set, get) => {
       set((state) => (state.feedback[seen.owner] === seen ? { feedback: withoutOwner(state.feedback, seen.owner) } : {})),
 
     async refresh(conversationId, overrideScope, overrideCheckpointId) {
+      refreshSeq += 1;
+      const seq = refreshSeq;
       if (!conversationId.trim()) {
         set({
           owner: null,
           diff: null,
+          workingTreeDiffText: "",
+          branch: null,
+          worktreePath: null,
           checkpoints: [],
           selectedCheckpointId: null,
           error: null,
@@ -121,10 +143,57 @@ export const useReviewStore = create<ReviewState>((set, get) => {
           ? overrideCheckpointId
           : get().selectedCheckpointId;
       // A read for another task drops the previous task's results instead of showing them meanwhile.
-      set((state) => state.owner === conversationId
-        ? { loading: true, error: null }
-        : { owner: conversationId, loading: true, error: null, diff: null, checkpoints: [] });
+      set((state) =>
+        state.owner === conversationId
+          ? { loading: true, error: null }
+          : {
+              owner: conversationId,
+              loading: true,
+              error: null,
+              diff: null,
+              workingTreeDiffText: "",
+              branch: null,
+              worktreePath: null,
+              checkpoints: [],
+            },
+      );
+
       try {
+        if (scope === "working_tree") {
+          const status = await ipc.getWorkspaceStatus(conversationId);
+          if (get().owner !== conversationId || seq !== refreshSeq) return;
+          const checkpoints = status.checkpoints ?? [];
+          const activeStillExists = checkpointId
+            ? checkpoints.some((c) => c.id === checkpointId)
+            : false;
+
+          if (!status.isGitRepo) {
+            set({
+              diff: { scope: "working_tree", isGitRepo: false, files: [], notice: null },
+              workingTreeDiffText: "",
+              branch: null,
+              worktreePath: null,
+              checkpoints: [],
+              selectedCheckpointId: null,
+              loading: false,
+            });
+            return;
+          }
+
+          const rawDiff = await ipc.getGitDiff(conversationId);
+          if (get().owner !== conversationId || seq !== refreshSeq) return;
+          set({
+            diff: { scope: "working_tree", isGitRepo: true, files: [], notice: null },
+            workingTreeDiffText: rawDiff,
+            branch: status.branch ?? null,
+            worktreePath: status.worktreePath ?? null,
+            checkpoints,
+            selectedCheckpointId: activeStillExists ? checkpointId : null,
+            loading: false,
+          });
+          return;
+        }
+
         const [status, diff] = await Promise.all([
           ipc.getWorkspaceStatus(conversationId),
           ipc.getStructuredDiff(
@@ -137,15 +206,18 @@ export const useReviewStore = create<ReviewState>((set, get) => {
         const activeStillExists = checkpointId
           ? checkpoints.some((c) => c.id === checkpointId)
           : false;
-        if (get().owner !== conversationId) return;
+        if (get().owner !== conversationId || seq !== refreshSeq) return;
         set({
           diff,
+          workingTreeDiffText: "",
+          branch: status.branch ?? null,
+          worktreePath: status.worktreePath ?? null,
           checkpoints,
           selectedCheckpointId: activeStillExists ? checkpointId : null,
           loading: false,
         });
       } catch (err) {
-        if (get().owner !== conversationId) return;
+        if (get().owner !== conversationId || seq !== refreshSeq) return;
         set({
           loading: false,
           error: err,
@@ -178,6 +250,24 @@ export const useReviewStore = create<ReviewState>((set, get) => {
         const { [key]: _cleared, ...rest } = state.annotationsByKey;
         return { annotationsByKey: rest };
       });
+    },
+
+    async createCheckpoint(conversationId, label) {
+      const trimmed = label.trim();
+      if (!conversationId.trim() || !trimmed) return null;
+      set((state) => ({ mutating: true, feedback: withoutOwner(state.feedback, conversationId) }));
+      try {
+        const created = await ipc.createCheckpoint(conversationId, trimmed);
+        set({ mutating: false });
+        if (get().owner === conversationId) await get().refresh(conversationId);
+        return created;
+      } catch (err) {
+        set((state) => ({
+          mutating: false,
+          feedback: { ...state.feedback, [conversationId]: { owner: conversationId, notice: null, error: err } },
+        }));
+        return null;
+      }
     },
 
     async revertFile(conversationId, checkpointId, filePath) {

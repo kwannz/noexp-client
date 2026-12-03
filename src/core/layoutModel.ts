@@ -1,7 +1,7 @@
 import { parseAppError } from "@/core/errors";
 import { logWarn } from "@/core/log";
 
-export type SplitPaneTab = "files" | "browser" | "preview" | "terminal" | "review" | "diff" | "desktop";
+export type SplitPaneTab = "files" | "browser" | "preview" | "terminal" | "review" | "desktop";
 
 export function isCenterApprovalCovered(
   anyOverlayOpen: boolean,

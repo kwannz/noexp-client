@@ -13,9 +13,11 @@ import {
 } from "lucide-react";
 import { parseRoutedTaskId } from "@/core/backgroundTaskId";
 import type { FanoutBranchSummary } from "@/core/bindings";
+import { parseWorkspaceDiff } from "@/core/diff";
 import { describeAppError, describeErrorSummary } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
 import { ipc } from "@/core/transport";
+import { DiffView } from "@/ui/DiffView";
 import { Badge, Button } from "@/ui/primitives";
 import { statusTone } from "@/ui/status";
 import { cn } from "@/ui/utils";
@@ -28,43 +30,12 @@ export interface FanoutComparisonBarProps {
   className?: string;
 }
 
-type DiffLineKind = "add" | "del" | "hunk" | "meta" | "ctx";
-
-interface DiffLine {
-  kind: DiffLineKind;
-  text: string;
-}
-
 /** Gateway-reported total for a branch, or null when the gateway did not report it. */
 function branchTokenTotal(branch: FanoutBranchSummary): number | null {
   if (branch.totalTokens != null) return branch.totalTokens;
   return branch.promptTokens != null && branch.completionTokens != null
     ? branch.promptTokens + branch.completionTokens
     : null;
-}
-
-function classifyDiffLines(rawDiff: string): DiffLine[] {
-  if (!rawDiff.trim()) return [];
-  return rawDiff.split("\n").map((line) => {
-    if (
-      line.startsWith("diff --git") ||
-      line.startsWith("index ") ||
-      line.startsWith("--- ") ||
-      line.startsWith("+++ ")
-    ) {
-      return { kind: "meta", text: line };
-    }
-    if (line.startsWith("@@")) {
-      return { kind: "hunk", text: line };
-    }
-    if (line.startsWith("+")) {
-      return { kind: "add", text: line };
-    }
-    if (line.startsWith("-")) {
-      return { kind: "del", text: line };
-    }
-    return { kind: "ctx", text: line };
-  });
 }
 
 function formatDuration(ms: number): string {
@@ -163,8 +134,8 @@ export function FanoutComparisonBar({
     );
   }, [session, selectedBranchId]);
 
-  const diffLines = useMemo(
-    () => classifyDiffLines(activeBranch?.diff ?? ""),
+  const parsedDiff = useMemo(
+    () => parseWorkspaceDiff(activeBranch?.diff ?? ""),
     [activeBranch?.diff],
   );
 
@@ -487,29 +458,14 @@ export function FanoutComparisonBar({
               )}
             </div>
 
-            {diffLines.length === 0 ? (
+            {parsedDiff.files.length === 0 ? (
               <p className="text-ink-muted italic">{t("fanout.noDiff")}</p>
             ) : (
-              <pre
-                data-testid="fanout-branch-diff"
-                className="font-mono text-[11px] leading-relaxed max-h-[220px] overflow-auto rounded-md border border-hairline/70 bg-surface p-2"
-              >
-                {diffLines.map((line, i) => (
-                  <div
-                    key={i}
-                    className={cn(
-                      "px-1 whitespace-pre",
-                      line.kind === "add" && "bg-accent-emerald/15 text-accent-emerald",
-                      line.kind === "del" && "bg-accent-rose/15 text-accent-rose",
-                      line.kind === "hunk" && "text-accent-cool font-semibold",
-                      line.kind === "meta" && "text-ink-muted",
-                      line.kind === "ctx" && "text-ink-primary",
-                    )}
-                  >
-                    {line.text}
-                  </div>
-                ))}
-              </pre>
+              <DiffView
+                files={parsedDiff.files}
+                testId="fanout-branch-diff"
+                className="max-h-[220px] overflow-y-auto"
+              />
             )}
           </div>
         </div>

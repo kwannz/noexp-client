@@ -73,7 +73,7 @@ test("[WS-01] a rollback refused during a run shows the localized explanation in
   // The workspace drawer's rollback reports through the workspace bar the same way.
   const previous = mod.useWorkspaceStore.getState();
   mod.useWorkspaceStore.setState({ byConversation: { "conv-a": {
-    creation: null, status: null, diffText: "", hooks: [], loadingStatus: false, loadingDiff: false,
+    creation: null, status: null, hooks: [], loadingStatus: false,
     loadingHooks: false, mutating: false, error: RUN_ACTIVE,
   } } });
   const bar = renderToStaticMarkup(React.createElement(mod.I18nProvider, { initialLocale: "zh-TW" },
