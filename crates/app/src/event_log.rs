@@ -1,5 +1,6 @@
-//! Bounded in-memory event replay log backing SSE `Last-Event-ID` reconnect replay
-//! and explicit `/api/events/replay` gap recovery (Card 1.2 / M4).
+//! 职责：提供有界内存事件重放环形缓冲，支撑 SSE `Last-Event-ID` 断线补发与 `/api/events/replay` 序号缺口恢复。
+//! 边界与依赖：归属 `crates/app`，仅依赖 `kernel::RunEvent`、`tokio::sync::broadcast` 与标准库互斥锁。
+//! 核心不变量/约束：`stream_id` 全局严格单调递增；凡游标早于环形缓冲最旧事件或超前于当前已知最高序号（`since_seq > max_seq` / `since_stream_id > head`），必返回 `resync_required: true`。
 
 use std::collections::VecDeque;
 use std::sync::Mutex;
@@ -200,9 +201,12 @@ impl EventReplayLog {
             }
 
             let min_seq = run_events.iter().filter_map(|e| e.event.seq()).min();
-            let can_fill = match min_seq {
-                Some(first_seq) => after_seq.saturating_add(1) >= first_seq,
-                None => false,
+            let max_seq = run_events.iter().filter_map(|e| e.event.seq()).max();
+            let can_fill = match (min_seq, max_seq) {
+                (Some(first_seq), Some(last_seq)) => {
+                    after_seq <= last_seq && after_seq.saturating_add(1) >= first_seq
+                }
+                _ => false,
             };
             if !can_fill {
                 return EventReplayBatch {
@@ -266,6 +270,58 @@ impl EventReplayLog {
             events: missed,
             resync_required: false,
             head_stream_id: head,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kernel::RunDeltaPayload;
+
+    fn delta_event(run_id: &str, seq: u64) -> RunEvent {
+        RunEvent::Delta(RunDeltaPayload {
+            run_id: run_id.to_string(),
+            conversation_id: "conv-ce08".to_string(),
+            message_id: "msg-ce08".to_string(),
+            delta: format!("chunk-{seq}"),
+            seq: Some(seq),
+        })
+    }
+
+    #[test]
+    fn ce08_replay_marks_resync_required_when_since_seq_exceeds_max_seq_across_windows() {
+        for (first_seq, max_seq) in [(1_u64, 1_u64), (1, 5), (4, 9), (12, 20)] {
+            let log = EventReplayLog::new();
+            for seq in first_seq..=max_seq {
+                log.publish(delta_event("run-target", seq));
+            }
+            log.publish(delta_event("run-other", max_seq + 10));
+
+            let mut probe_seqs: Vec<u64> = (0..=(max_seq + 6)).collect();
+            probe_seqs.push(u64::MAX);
+
+            for since in probe_seqs {
+                let batch = log.replay(Some("run-target"), Some(since), None);
+                let continuous = since <= max_seq && since.saturating_add(1) >= first_seq;
+                assert_eq!(
+                    batch.resync_required,
+                    !continuous,
+                    "window [{first_seq}..={max_seq}], since_seq={since}: expected resync_required={}",
+                    !continuous
+                );
+                if continuous {
+                    let expected: Vec<u64> = ((since + 1)..=max_seq).collect();
+                    let actual: Vec<u64> = batch
+                        .events
+                        .iter()
+                        .map(|e| e.event.seq().expect("seq"))
+                        .collect();
+                    assert_eq!(actual, expected);
+                } else {
+                    assert!(batch.events.is_empty());
+                }
+            }
         }
     }
 }
