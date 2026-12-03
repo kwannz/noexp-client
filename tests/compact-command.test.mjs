@@ -206,6 +206,14 @@ test("[CTX-UX-01] a compaction whose reply would not stop and an empty one get t
   }
 });
 
+test("[LIFE-01] a delete refused because the reply would not stop gets its own explanation", async () => {
+  const { describeAppError, en } = await load();
+  const t = (key) => en[key] ?? key;
+  const view = describeAppError({ code: "APP-016", class: "user_fixable", message: "[APP-016] words", detail: "words", causes: [] }, t);
+  assert.equal(view.summary, en["error.deleteNotStopped.summary"]);
+  assert.equal(view.nextStep, en["error.deleteNotStopped.next"]);
+});
+
 test("[CTX-UX-01] the compact button's instructions and /compact's are read the same way (pi)", async () => {
   const { compactInstructions, parseCompactCommand } = await load();
   assert.equal(compactInstructions("  keep the schema decisions \n"), "keep the schema decisions");

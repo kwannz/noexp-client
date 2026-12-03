@@ -57,6 +57,7 @@ pub use limits::{
     MAX_SELF_HEAL_RETRIES,
 };
 pub use loop_guard::LoopGuard;
+pub use manual_compaction::{NotStopped, StoppedConversation, STOP_CONVERSATION_WAIT};
 pub use runner::{PreparedRun, RunEngine, RunOutcome};
 pub use sub_run::{SubRunOutcome, SubRunSpec};
 pub use sub_run_resources::{OwnedPageHandle, RunResourceRegistry};

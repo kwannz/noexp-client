@@ -2169,3 +2169,14 @@ EGO-READY-01 渲染闭环补充：交付前沿真实调用路径发现自检条�
 
 先失败：`tests/update-release.test.mjs` 的 `[REL-GH-01]`，导出 `assetUrl` 之前不能运行。
 
+
+<a id="life-01"></a>
+### LIFE-01：删除正在回复的对话时先停止它的回复、压缩与群聊轮次
+
+来源：2026-12-03 调试排查（delete-conv-leaves-run-running，high）。
+
+原因：`AppContext::delete_conversation` 释放浏览器空间、清空审批前缀与不可信语料、停掉已有后台命令、删除数据库行，但从不停止这段对话正在进行的回复、压缩或群聊轮次。回复在删除后继续调用网关、执行工具，可能在清理之后再开后台命令或浏览器空间，而对话已经不在，这些资源再也没人清理；它还会把条目重新写进刚清空的语料与用量表。
+
+修复：手动压缩原有的 pi `abort()`（停止并等待进行中的压缩，占住槽位，停止每个根回复并等到运行终结处理结束，最多 30 秒）提为 `RunEngine::stop_conversation`，手动压缩与删除对话共用这一份；返回的 `StoppedConversation` 在持有期间不让这段对话开始新的回复或压缩。`GroupChat::cancel_conversation` 按 `cancel` 停止这段对话的所有群聊轮次。`delete_conversation` 先停群聊轮次，再 `stop_conversation` 并在整个清理与删除期间持有它；30 秒内停不下来时不删除，以新码 `APP-016`（用户可处理）说明，并记 warn 日志。前端 `describeAppError` 为 `APP-016` 给出说明与下一步（三语 `error.deleteNotStopped.*`），i18n 快照与出处注释同步。
+
+先失败：`crates/app/tests/delete_active_conversation.rs::deleting_a_conversation_stops_its_running_reply`，本机回环 Responses 对端在真实套接字上要求一次 `workspace_write_file`，运行在 Collaborate 模式下停在审批上，然后删除对话。改动前删除返回后 `is_conversation_active` 仍为真（失败）；改动后回复在删除返回前已结束，工作区没有被写入，网关只收到删除前的那一个请求。`tests/compact-command.test.mjs` 的 `[LIFE-01]` 用真实目录跑 `describeAppError("APP-016")`。真机验收记为"未测"：自动化修复任务未启动应用、未连真实网关。

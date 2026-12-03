@@ -94,6 +94,7 @@ test.after(async () => {
 // Group,IpDenied,Billing,KeyQuota,RateLimit,Model}.* for the gateway refusal codes NET-050 to NET-061.
 // Its review split the gateway's long rate_limit_exceeded windows into NET-062 with error.gatewayUsageWindow.*.
 // CREAO-INT-01 added composer.commandCompact, /compact's entry in the slash menu's command list.
+// LIFE-01 added error.deleteNotStopped.* (APP-016, a delete whose running reply did not stop in time).
 test("[HOTSPOT-I18N-01] the split catalog keeps every key and every text the translator produced before the split", async () => {
   const snapshot = JSON.parse(
     await readFile(path.resolve("tests/data/i18n-catalog-snapshot.json"), "utf8"),

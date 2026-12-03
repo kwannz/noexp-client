@@ -654,6 +654,12 @@ export function resolveErrorDisplay(
       nextStep: t("error.compactionNotStopped.next"),
     };
   }
+  if (code === "APP-016") {
+    return {
+      summary: t("error.deleteNotStopped.summary"),
+      nextStep: t("error.deleteNotStopped.next"),
+    };
+  }
   if (code === "CTX-029") {
     return {
       summary: t("error.replyWhileCompacting.summary"),

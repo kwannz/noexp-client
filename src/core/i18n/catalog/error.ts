@@ -276,6 +276,16 @@ export const errorCatalog = {
     zhCN: "压缩前会先停止正在进行的回复或压缩，但它没有及时停下。请手动停止它，再压缩一次。",
     zhTW: "壓縮前會先停止正在進行的回覆或壓縮，但它沒有及時停下。請手動停止它，再壓縮一次。",
   },
+  "error.deleteNotStopped.summary": {
+    en: "This conversation was not deleted.",
+    zhCN: "这段对话没有删除。",
+    zhTW: "這段對話沒有刪除。",
+  },
+  "error.deleteNotStopped.next": {
+    en: "Deleting first stops the conversation's running reply or compaction, and it did not stop in time. Stop it yourself, then delete again.",
+    zhCN: "删除前会先停止这段对话正在进行的回复或压缩，但它没有及时停下。请手动停止它，再删除一次。",
+    zhTW: "刪除前會先停止這段對話正在進行的回覆或壓縮，但它沒有及時停下。請手動停止它，再刪除一次。",
+  },
   "error.replyWhileCompacting.summary": {
     en: "The reply was not started because this conversation is being compacted.",
     zhCN: "这段对话正在压缩，回复没有开始。",

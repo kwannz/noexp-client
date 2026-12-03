@@ -163,6 +163,20 @@ impl GroupChat {
         }
         true
     }
+
+    /// Stops every round of `conversation_id` the way [`GroupChat::cancel`] stops one
+    /// (LIFE-01: the conversation is being deleted); returns how many were running.
+    pub fn cancel_conversation(&self, engine: &RunEngine, conversation_id: &str) -> usize {
+        let round_ids: Vec<String> = lock(&self.rounds)
+            .iter()
+            .filter(|(_, round)| round.conversation_id == conversation_id)
+            .map(|(id, _)| id.clone())
+            .collect();
+        round_ids
+            .iter()
+            .filter(|round_id| self.cancel(engine, round_id))
+            .count()
+    }
 }
 
 enum Decision {

@@ -173,7 +173,34 @@ impl AppContext {
         self.runner.cancel_compaction(conversation_id)
     }
 
+    /// LIFE-01: the conversation's group rounds, compaction and replies are stopped and held
+    /// still first, so nothing of it calls the gateway, runs tools or opens new resources after
+    /// the cleanup below; the delete is refused (`APP-016`) when they do not stop in time.
     pub async fn delete_conversation(&self, conversation_id: &str) -> AppResult<bool> {
+        let _rounds = self
+            .group_chat
+            .cancel_conversation(&self.runner, conversation_id);
+        let _held = self
+            .runner
+            .stop_conversation(conversation_id)
+            .await
+            .map_err(|what| {
+                tracing::warn!(
+                    code = "APP-016",
+                    conversation_id = %conversation_id,
+                    what = what.describe(),
+                    "Conversation not deleted: what it was running did not stop in time"
+                );
+                kernel::AppError::coded(
+                    "APP-016",
+                    kernel::ErrorClass::UserFixable,
+                    format!(
+                        "This conversation was not deleted: {} did not stop within {} seconds.",
+                        what.describe(),
+                        core::run::STOP_CONVERSATION_WAIT.as_secs()
+                    ),
+                )
+            })?;
         if let Err(err) = self
             .memory
             .delete_auto_for_conversation(conversation_id)

@@ -23,8 +23,31 @@ use crate::run::compaction_notice::{
 use crate::run::queue_dispatcher::dispatch_next_queued_if_ready;
 use crate::run::runner::RunEngine;
 
-/// How long compacting by hand waits for what it stopped to end before it gives up.
-const STOP_WAIT: Duration = Duration::from_secs(30);
+/// How long stopping a conversation waits for what it stopped to end before it gives up.
+pub const STOP_CONVERSATION_WAIT: Duration = Duration::from_secs(30);
+
+/// A conversation held still by [`RunEngine::stop_conversation`]: no reply or compaction of it
+/// starts until this is dropped.
+pub struct StoppedConversation {
+    claim: CompactionClaim,
+    cancel_rx: watch::Receiver<bool>,
+}
+
+/// What [`RunEngine::stop_conversation`] stopped but did not see end in time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotStopped {
+    Compaction,
+    Reply,
+}
+
+impl NotStopped {
+    pub fn describe(self) -> &'static str {
+        match self {
+            Self::Compaction => "its running compaction",
+            Self::Reply => "its running reply",
+        }
+    }
+}
 
 impl RunEngine {
     /// Compacts `conversation_id` by hand and returns the refreshed `ConversationTreeView`.
@@ -71,44 +94,59 @@ impl RunEngine {
         cancel_compaction(&self.compacting_conversations, conversation_id)
     }
 
-    /// pi `abort()` before compacting: stops the compaction in flight (`abortCompaction`) and
-    /// waits for its slot, takes the slot by hand, then stops every running reply
-    /// (`agent.abort()`) and waits until each has settled (`waitForIdle`). The slot is taken
-    /// before the replies are stopped, so a reply starting meanwhile is refused (`CTX-029`) and
-    /// a stopped reply leaves its queue to this compaction instead of pausing it.
+    /// pi `abort()` before compacting: the conversation is stopped and held by
+    /// [`RunEngine::stop_conversation`], whose slot this compaction then uses.
     async fn stop_and_claim_for_compaction(
         &self,
         conversation_id: &str,
     ) -> AppResult<(CompactionClaim, watch::Receiver<bool>)> {
-        let deadline = tokio::time::Instant::now() + STOP_WAIT;
-        let claimed = loop {
+        let stopped = self
+            .stop_conversation(conversation_id)
+            .await
+            .map_err(|what| did_not_stop(conversation_id, what.describe()))?;
+        Ok((stopped.claim, stopped.cancel_rx))
+    }
+
+    /// pi `abort()`: stops the compaction in flight (`abortCompaction`) and waits for its slot,
+    /// takes the slot by hand, then stops every running reply (`agent.abort()`) and waits until
+    /// each has settled (`waitForIdle`), at most [`STOP_CONVERSATION_WAIT`] in all. The slot is
+    /// taken before the replies are stopped, so a reply starting meanwhile is refused
+    /// (`CTX-029`) and a stopped reply leaves its queue to the holder instead of pausing it.
+    /// Compacting by hand and deleting the conversation (LIFE-01) both start here; nothing of
+    /// the conversation starts again until the returned value is dropped.
+    pub async fn stop_conversation(
+        &self,
+        conversation_id: &str,
+    ) -> Result<StoppedConversation, NotStopped> {
+        let deadline = tokio::time::Instant::now() + STOP_CONVERSATION_WAIT;
+        let (claim, cancel_rx) = loop {
             if let Some(claimed) =
                 claim_compaction(&self.compacting_conversations, conversation_id, true)
             {
                 break claimed;
             }
             if cancel_compaction(&self.compacting_conversations, conversation_id) {
-                tracing::info!(code = "CTX-025", conversation_id = %conversation_id, "Stopping the running compaction to compact by hand");
+                tracing::info!(code = "CTX-025", conversation_id = %conversation_id, "Stopping the conversation's running compaction");
             }
             tokio::time::timeout_at(
                 deadline,
                 wait_for_compaction_end(&self.compacting_conversations, conversation_id),
             )
             .await
-            .map_err(|_| did_not_stop(conversation_id, "its running compaction"))?;
+            .map_err(|_| NotStopped::Compaction)?;
         };
         for run_id in self
             .injections
             .active_runs_for_conversation(conversation_id)
         {
             let stopped = self.cancel_run(&run_id);
-            tracing::info!(code = "CTX-025", conversation_id = %conversation_id, run_id = %run_id, stopped, "Stopping the running reply to compact by hand");
+            tracing::info!(code = "CTX-025", conversation_id = %conversation_id, run_id = %run_id, stopped, "Stopping the conversation's running reply");
         }
         // On timeout the claim is dropped with the error, freeing the slot.
         tokio::time::timeout_at(deadline, self.settling_runs.wait_settled(conversation_id))
             .await
-            .map_err(|_| did_not_stop(conversation_id, "its running reply"))?;
-        Ok(claimed)
+            .map_err(|_| NotStopped::Reply)?;
+        Ok(StoppedConversation { claim, cancel_rx })
     }
 
     /// Sends the next queued message once the compaction by hand ended (pi
@@ -133,7 +171,7 @@ fn did_not_stop(conversation_id: &str, what: &str) -> AppError {
         kernel::ErrorClass::UserFixable,
         format!(
             "This conversation was not compacted: {what} did not stop within {} seconds.",
-            STOP_WAIT.as_secs()
+            STOP_CONVERSATION_WAIT.as_secs()
         ),
     )
 }
