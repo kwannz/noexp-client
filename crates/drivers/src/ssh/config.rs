@@ -40,9 +40,12 @@ pub fn validate_ssh_alias(alias: &str) -> AppResult<()> {
     Ok(())
 }
 
-/// Resolves the user's default `~/.ssh/config` path.
+/// The OpenSSH client config noexp uses: the file `NOEXP_SSH_CONFIG` names, else `~/.ssh/config`.
 pub fn default_ssh_config_path() -> Option<PathBuf> {
-    Some(kernel::home_dir()?.join(".ssh").join("config"))
+    match kernel::env::SSH_CONFIG.get() {
+        Some(path) if !path.is_empty() => Some(PathBuf::from(path)),
+        _ => Some(kernel::home_dir()?.join(".ssh").join("config")),
+    }
 }
 
 /// Parses an OpenSSH config file (following non-wildcard `Include` directives up to depth 4)

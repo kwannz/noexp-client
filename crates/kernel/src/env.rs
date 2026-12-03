@@ -238,6 +238,12 @@ pub const HOOK_ACTIVE: FlagVar = FlagVar {
         "Set to 1 by noexp on the lifecycle hook commands it runs; while on, no further hooks fire.",
 };
 
+pub const SSH_CONFIG: PathVar = PathVar {
+    name: "NOEXP_SSH_CONFIG",
+    default: "~/.ssh/config",
+    doc: "OpenSSH client config file that host aliases are listed from and that ssh is started with (-F); empty means unset.",
+};
+
 pub const SANDBOX_EXEC_BIN: PathVar = PathVar {
     name: "NOEXP_SANDBOX_EXEC_BIN",
     default: "/usr/bin/sandbox-exec",

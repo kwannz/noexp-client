@@ -2180,3 +2180,14 @@ EGO-READY-01 渲染闭环补充：交付前沿真实调用路径发现自检条�
 修复：新增 `scripts/lib/scratch-dir.mjs` 的 `scratchDir(name)`，测试和基准取临时目录只走这一个入口。它在系统临时目录下建 `noexp-<名字>-XXXXXX/`，在里面链接仓库的 `node_modules`（Windows 用 junction），返回其中的 `work/` 子目录：打包结果向上找到的是同一份真实包文件，只有一个 React 实例；Vite 的 `emptyOutDir` 只清 `work/`，碰不到链接。进程退出时删除它建的每个根目录（删除链接本身，不跟随链接）。`tests/` 下 81 个文件里全部 86 处 `.test-cache-*` 与 `.test-cache/…` 写入、`bench/scenarios/ui.mjs` 的 `.test-cache-bench-ui` 都改用它；删掉了"打包必须放在仓库里"的过时注释。`bench/scenarios/keychain.mjs` 写到 `.test-cache/keychain/` 的是基准报告引用的保留日志，不是临时目录，未改。
 
 先失败：`tests/scratch-dir.test.mjs` 的 `[DBG-01]` 在子进程里用 `scratchDir` 打包一个用 `useState` 的组件并用仓库的 `react-dom` 渲染，正常退出一次、自行 SIGKILL 一次：断言目录在系统临时目录下、渲染出 `<b>7</b>`（只有一个 React 时 hook 才能用）、正常退出后根目录已删除且仓库 `node_modules` 完好、被杀后仓库根目录没有新增条目。改动前没有这个共用入口，测试在导入时失败；改动前的写法在仓库根目录建 `.test-cache-<名字>`，`git check-ignore` 对它返回 1（不忽略）。改动后 `[DBG-01]` 通过；改过的 81 个测试文件在本机真实运行（真实服务器、Chromium）全部通过，运行后仓库根目录没有 `.test-cache*`，系统临时目录里没有残留的 `noexp-*` 根目录。
+
+<a id="dbg-04"></a>
+### DBG-04（可测性）：OpenSSH 客户端配置文件可以用 `NOEXP_SSH_CONFIG` 指定，基准 J5 改为真实检查
+
+来源：调试池 DBG-04。基准 J5（"主机别名与 ssh 配置一致"）每次都是 SKIP：`list_ssh_config_aliases` 只读 `$HOME/.ssh/config`，产品没有办法指向一个临时 ssh_config；为此改 `HOME` 又会连带改变服务器的钥匙串查找。
+
+原因：`drivers::ssh::default_ssh_config_path()` 只由 `kernel::home_dir()` 拼出 `~/.ssh/config`，没有可配置的来源。
+
+修复：`kernel::env` 新增路径变量 `SSH_CONFIG`（`NOEXP_SSH_CONFIG`，默认 `~/.ssh/config`，空值视为未设置），`default_ssh_config_path()` 先读它。`SystemSshExecutor::default()` 用这个路径，列别名和启动 `ssh -F` 用的是同一个文件。README 的环境变量表由 `node scripts/check-env-registry.mjs --write` 重新生成。`bench/scenarios/external.mjs` 的 J5 在临时目录写一个 ssh_config（含 `Include`、在后面重复出现的主机、带否定模式的通配块、`Match` 块），用 `NOEXP_SSH_CONFIG` 启动 J 组服务器，调用 `list_ssh_config_aliases`，按 OpenSSH 先出现的值生效的规则逐项比对，并确认没有启动任何 `ssh` 进程；J5 现在记 PASS/FAIL。
+
+先失败：`crates/drivers/tests/ssh_config_env.rs::the_default_ssh_client_reads_the_config_the_variable_names` 把变量指向临时 ssh_config，再用 `SystemSshExecutor::default()` 列别名并检查 `ssh` 参数里的 `-F`。改动前得到的是本机 `~/.ssh/config` 里的别名，与临时文件里的 `dbg04-probe` 不符（失败）；改动后列出的正是临时文件中的别名，`-F` 指向同一文件，变量为空时回到 `~/.ssh/config`。`node bench/run.mjs --only=J` 在本机真实运行：J5 由 SKIP 变为 PASS（别名完全一致，ssh 进程 0 个），J1–J3 仍为 PASS。

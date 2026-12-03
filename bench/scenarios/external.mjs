@@ -1,8 +1,10 @@
 // J · External capabilities: demo MCP plugin, managed terminal stop, workspace checkpoint.
-// ego-browser is never run for real and no SSH connection is opened (both rows are SKIP).
+// ego-browser is never run for real (J4 is SKIP). J5 lists OpenSSH host aliases from a temp
+// ssh_config the server is pointed at with NOEXP_SSH_CONFIG; no SSH connection is opened.
 import fs from "node:fs";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
+import { isDeepStrictEqual } from "node:util";
 import { sleep } from "../lib/client.mjs";
 import { newConversation, startGroup } from "../lib/group.mjs";
 import { descendantProcesses } from "../lib/processes.mjs";
@@ -117,18 +119,66 @@ async function checkpointScenario(ctx, g, card, out) {
   else card.check("J3", "Workspace checkpoint: create, change files, roll back", "scored", "files restored", rb?.status === 200 && state.a === "version one\n" && state.c === "to be deleted\n", `rollback HTTP ${rb?.status}; modified file restored: ${state.a === "version one\n"}; deleted file restored: ${state.c === "to be deleted\n"}; file created after the checkpoint ${state.bNew === null ? "removed" : "left in place"}`, `Checkpoint: ${cp.text.slice(0, 160)}. The rollback command ran directly; the documented two-step confirmation is not enforced by the command itself.${rb && rb.status !== 200 ? ` Rollback error: ${rb.text.slice(0, 160)}` : ""}`);
 }
 
+// A temp ssh_config with what real configs hold: an Include, a host repeated in a later block,
+// a wildcard with a negated pattern and a Match block. The expected list follows OpenSSH's
+// first-value-wins rule; wildcard and Match blocks name no alias.
+function writeSshConfig(tmpRoot) {
+  const dir = path.join(fs.realpathSync(tmpRoot), "ssh-J5");
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "extra.conf"), "Host bench-included\n  HostName 10.0.0.7\n  Port 2201\n");
+  const file = path.join(dir, "ssh_config");
+  fs.writeFileSync(file, [
+    "Include extra.conf",
+    "Host bench-one bench-two",
+    "  HostName 127.0.0.1",
+    "  User bench",
+    "Host bench-one",
+    "  Port 2222",
+    "  User second-value-ignored",
+    "Host * !bench-two",
+    "  ServerAliveInterval 30",
+    "Match host bench-two",
+    "  User ignored-by-match",
+    "Host bench-three",
+    "  HostName example.invalid",
+    "",
+  ].join("\n"));
+  return {
+    path: file,
+    expected: [
+      { alias: "bench-included", hostName: "10.0.0.7", user: null, port: 2201 },
+      { alias: "bench-one", hostName: "127.0.0.1", user: "bench", port: 2222 },
+      { alias: "bench-two", hostName: "127.0.0.1", user: "bench", port: null },
+      { alias: "bench-three", hostName: "example.invalid", user: null, port: null },
+    ],
+  };
+}
+
+const sshProcesses = (g) => descendantProcesses(g.server.pid).filter((p) => /(^|\/)ssh(\s|$)/.test(p.command)).length;
+
+async function sshAliasScenario(g, card, out, sshConfig) {
+  const res = await g.client.commandRaw("list_ssh_config_aliases");
+  const started = sshProcesses(g);
+  const got = res.status === 200 ? res.json : null;
+  out.ssh = { config: sshConfig.path, http: res.status, aliases: got, body: res.status === 200 ? undefined : res.text.slice(0, 200), sshProcesses: started };
+  const identical = isDeepStrictEqual(got, sshConfig.expected);
+  card.check("J5", "OpenSSH: host aliases match the ssh config the app is pointed at", "scored", "identical; no connection made", identical && started === 0, `HTTP ${res.status}; aliases ${identical ? "identical to" : "differ from"} the config; ssh processes running: ${started}`, `Temp ssh_config named by NOEXP_SSH_CONFIG, with an Include, a repeated host, a wildcard with a negated pattern and a Match block. Expected ${JSON.stringify(sshConfig.expected)}; got ${JSON.stringify(got ?? res.text.slice(0, 200))}.`);
+}
+
 export async function runExternal(ctx) {
   const { card, raw } = ctx;
   const out = (raw.J = {});
   let g = null;
   try {
-    g = await startGroup(ctx, "J");
+    const sshConfig = writeSshConfig(ctx.tmpRoot);
+    g = await startGroup(ctx, "J", { extraEnv: { NOEXP_SSH_CONFIG: sshConfig.path } });
     g.gateway.state.captureText = true;
     const ws = makeWorkspace(ctx.tmpRoot, "ws-J");
     for (const [id, name, kind, thr, fn] of [
       ["J1", "Demo MCP plugin", "scored", "callable; app unaffected; auto-disabled", () => pluginScenario(ctx, g, card, out)],
       ["J2", "Managed terminal stop", "scored", "stop takes effect within 1 s", () => terminalScenario(ctx, g, card, out, ws)],
       ["J3", "Workspace checkpoint", "scored", "files restored", () => checkpointScenario(ctx, g, card, out)],
+      ["J5", "OpenSSH host aliases", "scored", "identical; no connection made", () => sshAliasScenario(g, card, out, sshConfig)],
     ]) {
       try {
         await fn();
@@ -138,10 +188,9 @@ export async function runExternal(ctx) {
       }
     }
     card.skip("J4", "ego lite real program: open a page, read it, close it", "scored", "completes and leaves no open space", "This group has no isolated ego-browser profile or explicit browser executable.");
-    card.skip("J5", "OpenSSH: host aliases match the user's ssh config", "scored", "identical; no connection made", "list_ssh_config_aliases reads $HOME/.ssh/config only; the product has no way to point it at a temp ssh_config, and changing HOME for the server would also move its keychain lookups");
   } catch (err) {
     out.error = String(err?.stack ?? err);
-    for (const id of ["J1", "J2", "J3"]) if (!card.has(id)) card.aborted(id, `External check ${id}`, "scored", "see docs/benchmark.md@34ff896", err, "group J aborted");
+    for (const id of ["J1", "J2", "J3", "J5"]) if (!card.has(id)) card.aborted(id, `External check ${id}`, "scored", "see docs/benchmark.md@34ff896", err, "group J aborted");
   } finally {
     if (g) await g.stop();
   }
