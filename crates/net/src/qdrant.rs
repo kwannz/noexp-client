@@ -215,6 +215,7 @@ impl QdrantMemoryStore {
         let client = Client::builder()
             .timeout(timeout)
             .redirect(reqwest::redirect::Policy::none())
+            .proxy(crate::proxy::for_reqwest())
             .dns_resolver(Arc::clone(&resolver))
             .build()
             .map_err(|e| AppError::Gateway(format!("Failed to build Qdrant HTTP client: {e}")))?;

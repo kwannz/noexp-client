@@ -1,4 +1,4 @@
-//! 职责：网络层统一出口（模型网关 HTTP/WS、账户 OAuth、外部 Qdrant 存储、安全出站 DNS 固定与更新传输）。
+//! 职责：网络层统一出口（模型网关 HTTP/WS、环回 `pi` 凭据隔离代理、账户 OAuth、外部 Qdrant 存储、安全出站 DNS 固定与更新传输）。
 //! 边界与依赖：归属 `crates/net`，仅依赖 `kernel` 及网络库，对外暴露客户端与协议类型。
 //! 核心不变量/约束：共用单一 `ring` rustls CryptoProvider；所有出站域名解析经 `outbound::PinnedResolver` 拦截私网/IMDS/Teredo/站点本地段并固定解析结果。
 
@@ -6,13 +6,16 @@ pub mod account;
 pub mod catalog;
 mod gateway_refusal;
 mod outbound;
+pub mod pi_gateway_proxy;
 pub mod protocol;
+mod proxy;
 pub mod qdrant;
 mod responses;
 pub mod sse;
 #[cfg(feature = "desktop-updates")]
 pub mod update_transport;
 
+pub use pi_gateway_proxy::{PiGatewayProxy, PiProxyRunLease, PiProxyRunSpec};
 pub use qdrant::{
     qdrant_collection_name, PalaceEndpointResolver, PalaceIdLister, QdrantMemoryStore,
     QdrantPalaceEndpoint,

@@ -263,6 +263,43 @@ fn format_retry_after_tag(retry_after: Duration) -> String {
     }
 }
 
+pub(crate) fn is_bounded_rate_limit_retry(err: &StreamAttemptError) -> bool {
+    err.retryable
+        && err
+            .retry_after
+            .is_some_and(|wait| wait <= kernel::MAX_HONORED_RETRY_AFTER)
+        && matches!(
+            &err.error,
+            AppError::Coded {
+                class: ErrorClass::Transient,
+                ..
+            }
+        )
+}
+
+pub(crate) fn is_http_401_error(err: &AppError) -> bool {
+    err.detail().contains("HTTP 401")
+}
+
+pub(crate) fn upstream_http_status(err: &AppError) -> u16 {
+    if err.code() == kernel::CONTEXT_OVERFLOW_CODE {
+        return 413;
+    }
+    if let Some((_, rest)) = err.detail().split_once(" returned HTTP ") {
+        let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if let Ok(code) = digits.parse::<u16>() {
+            if (400..=599).contains(&code) {
+                return code;
+            }
+        }
+    }
+    match err.class() {
+        ErrorClass::UserFixable => 400,
+        ErrorClass::Transient => 502,
+        ErrorClass::Bug => 500,
+    }
+}
+
 /// The gateway accounts that refused `prompt_cache_key`, each named by [`cache_key_account`].
 type RejectedAccounts = std::collections::HashSet<String>;
 
@@ -320,6 +357,7 @@ impl HttpModelClient {
         let client = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(15))
             .redirect(reqwest::redirect::Policy::none())
+            .proxy(crate::proxy::for_reqwest())
             .dns_resolver(resolver)
             .build()
             .map_err(|error| {
@@ -327,13 +365,100 @@ impl HttpModelClient {
             })?;
         Ok(Self {
             client,
-            sessions: crate::responses::Sessions::default(),
+            sessions: crate::responses::Sessions::new(),
             metadata: Default::default(),
             first_byte_timeout: DEFAULT_FIRST_BYTE_TIMEOUT,
             chunk_idle_timeout: DEFAULT_CHUNK_IDLE_TIMEOUT,
             cache_key_rejected: Default::default(),
             gateway: GatewayOrigin::production(),
         })
+    }
+
+    /// Clones this model client with extra sensitive gateway headers attached for both HTTP and
+    /// WebSocket transports while sharing session lanes, directory cache and cache-key state.
+    pub(crate) fn with_extra_headers(&self, extra_headers: &[(String, String)]) -> AppResult<Self> {
+        if extra_headers.is_empty() {
+            return Ok(self.clone());
+        }
+        crate::ensure_rustls_provider();
+        let mut headers = reqwest::header::HeaderMap::new();
+        for (name, value) in extra_headers {
+            let hdr_name = reqwest::header::HeaderName::from_bytes(name.trim().as_bytes())
+                .map_err(|_| AppError::InvalidInput("Invalid gateway extra header name".into()))?;
+            let mut hdr_val = reqwest::header::HeaderValue::from_str(value.trim())
+                .map_err(|_| AppError::InvalidInput("Invalid gateway extra header value".into()))?;
+            hdr_val.set_sensitive(true);
+            headers.insert(hdr_name, hdr_val);
+        }
+        let resolver =
+            crate::outbound::PinnedResolver::new(crate::outbound::system_dns_lookup(), false);
+        let client = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(15))
+            .redirect(reqwest::redirect::Policy::none())
+            .proxy(crate::proxy::for_reqwest())
+            .dns_resolver(resolver)
+            .default_headers(headers)
+            .build()
+            .map_err(|error| {
+                AppError::Gateway(format!("Cannot initialize the model transport: {error}"))
+            })?;
+        Ok(Self {
+            client,
+            sessions: self.sessions.with_extra_headers(extra_headers.to_vec()),
+            metadata: std::sync::Arc::clone(&self.metadata),
+            first_byte_timeout: self.first_byte_timeout,
+            chunk_idle_timeout: self.chunk_idle_timeout,
+            cache_key_rejected: std::sync::Arc::clone(&self.cache_key_rejected),
+            gateway: self.gateway.clone(),
+        })
+    }
+
+    /// Resolves `(effective_client, effective_gateway_base_url)` for `PiGatewayProxy`, supporting
+    /// loopback test-gateway URLs in `GatewayCredentials.base_url` when `test-gateway` + test mode
+    /// are active while enforcing `NET-010` on any foreign origin.
+    pub(crate) fn for_proxy_credentials(
+        &self,
+        base_url: &str,
+        extra_headers: &[(String, String)],
+    ) -> AppResult<(Self, String)> {
+        let client = self.with_extra_headers(extra_headers)?;
+        #[cfg(any(test, feature = "test-gateway"))]
+        let client = {
+            let mut client = client;
+            let normalized = base_url.trim().trim_end_matches('/');
+            if client.gateway.is_loopback() && normalized == client.gateway.models_base() {
+                return Ok((client, kernel::DEFAULT_GATEWAY_URL.to_owned()));
+            }
+            if !client.gateway.is_loopback()
+                && (cfg!(test) || kernel::env::TEST_MODE.get()?)
+                && normalized.starts_with("http://")
+            {
+                if let Ok(parsed) = reqwest::Url::parse(normalized) {
+                    if parsed.path().trim_end_matches('/') == "/v1" {
+                        if let (Some(host), Some(port)) =
+                            (parsed.host_str(), parsed.port_or_known_default())
+                        {
+                            if let Ok(ip) = host
+                                .trim_start_matches('[')
+                                .trim_end_matches(']')
+                                .parse::<std::net::IpAddr>()
+                            {
+                                if ip.is_loopback() {
+                                    let addr = std::net::SocketAddr::new(ip, port);
+                                    client.first_byte_timeout = Duration::from_millis(
+                                        kernel::env::TEST_GATEWAY_FIRST_BYTE_MS.get()?,
+                                    );
+                                    client.gateway = GatewayOrigin::loopback(addr);
+                                    return Ok((client, kernel::DEFAULT_GATEWAY_URL.to_owned()));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            client
+        };
+        Ok((client, base_url.to_owned()))
     }
 
     /// The NOEXP account API (OAuth sign-in) on the same gateway origin, sharing this client.
@@ -509,4 +634,291 @@ impl ModelClient for HttpModelClient {
     async fn sync_gateway_models(&self, config: &GlobalConfig) -> AppResult<Vec<ModelSpec>> {
         self.directory(config, true).await
     }
+}
+
+#[derive(serde::Serialize)]
+struct WireResponse<'a> {
+    object: &'static str,
+    id: &'a str,
+    created_at: u64,
+    model: &'a str,
+    status: &'static str,
+    output: Vec<serde_json::Value>,
+    error: Option<serde_json::Value>,
+    incomplete_details: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    usage: Option<serde_json::Value>,
+}
+
+/// Stateful OpenAI `/v1/responses` SSE wire encoder shared by `pi_gateway_proxy`.
+pub(crate) struct ResponsesSseEncoder {
+    seq_no: u64,
+    created_at: u64,
+    uid: String,
+    model: String,
+    started: bool,
+    rs_open: bool,
+    rs_done: bool,
+    msg_open: bool,
+    msg_done: bool,
+    reasoning: String,
+    text: String,
+}
+
+impl ResponsesSseEncoder {
+    pub(crate) fn new(model: &str) -> Self {
+        let created_at = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        Self {
+            seq_no: 0,
+            created_at,
+            uid: uuid::Uuid::new_v4().simple().to_string(),
+            model: model.to_owned(),
+            started: false,
+            rs_open: false,
+            rs_done: false,
+            msg_open: false,
+            msg_done: false,
+            reasoning: String::new(),
+            text: String::new(),
+        }
+    }
+
+    fn ids(&self) -> (String, String, String) {
+        let u = &self.uid;
+        (format!("resp_{u}"), format!("rs_{u}"), format!("msg_{u}"))
+    }
+
+    fn envelope(
+        &self,
+        id: &str,
+        status: &'static str,
+        output: Vec<serde_json::Value>,
+        usage: Option<serde_json::Value>,
+    ) -> serde_json::Value {
+        serde_json::to_value(WireResponse {
+            object: "response",
+            id,
+            created_at: self.created_at,
+            model: &self.model,
+            status,
+            output,
+            error: None,
+            incomplete_details: None,
+            usage,
+        })
+        .unwrap_or(serde_json::Value::Null)
+    }
+
+    fn frame(&mut self, event_type: &str, mut fields: serde_json::Value) -> bytes::Bytes {
+        let seq = self.seq_no;
+        self.seq_no = self.seq_no.saturating_add(1);
+        if let Some(map) = fields.as_object_mut() {
+            map.insert(
+                "type".to_owned(),
+                serde_json::Value::String(event_type.to_owned()),
+            );
+            map.insert("sequence_number".to_owned(), serde_json::Value::from(seq));
+        }
+        bytes::Bytes::from(format!("event: {event_type}\ndata: {fields}\n\n"))
+    }
+
+    fn item_frame(&mut self, done: bool, idx: u32, item: serde_json::Value) -> bytes::Bytes {
+        let ev = if done {
+            "response.output_item.done"
+        } else {
+            "response.output_item.added"
+        };
+        self.frame(ev, serde_json::json!({ "output_index": idx, "item": item }))
+    }
+
+    pub(crate) fn encode_start(&mut self) -> Option<bytes::Bytes> {
+        if self.started {
+            return None;
+        }
+        self.started = true;
+        let (resp_id, _, _) = self.ids();
+        let init = self.envelope(&resp_id, "in_progress", Vec::new(), None);
+        Some(self.frame("response.created", serde_json::json!({ "response": init })))
+    }
+
+    pub(crate) fn encode_delta(
+        &mut self,
+        reasoning_delta: &str,
+        text_delta: &str,
+    ) -> Vec<bytes::Bytes> {
+        let mut out = Vec::new();
+        if let Some(start) = self.encode_start() {
+            out.push(start);
+        }
+        let (_, rs_id, msg_id) = self.ids();
+        if !reasoning_delta.is_empty() && !self.rs_done {
+            if !self.rs_open {
+                self.rs_open = true;
+                let init = serde_json::json!({ "type": "reasoning", "id": rs_id, "summary": [] });
+                out.push(self.item_frame(false, 0, init));
+            }
+            self.reasoning.push_str(reasoning_delta);
+            let ev = serde_json::json!({
+                "item_id": rs_id, "output_index": 0, "summary_index": 0, "delta": reasoning_delta
+            });
+            out.push(self.frame("response.reasoning_summary_text.delta", ev));
+        }
+        if !text_delta.is_empty() && !self.msg_done {
+            out.extend(self.close_reasoning());
+            let idx = u32::from(self.rs_open);
+            if !self.msg_open {
+                out.extend(self.open_message(idx));
+            }
+            self.text.push_str(text_delta);
+            let ev = serde_json::json!({
+                "item_id": msg_id, "output_index": idx, "content_index": 0, "delta": text_delta
+            });
+            out.push(self.frame("response.output_text.delta", ev));
+        }
+        out
+    }
+
+    fn open_message(&mut self, idx: u32) -> Vec<bytes::Bytes> {
+        self.msg_open = true;
+        let (_, _, msg_id) = self.ids();
+        let item = sse_msg(&msg_id, "in_progress", Vec::new());
+        let part = serde_json::json!({ "type": "output_text", "text": "", "annotations": [] });
+        let p_ev = serde_json::json!({
+            "item_id": msg_id, "output_index": idx, "content_index": 0, "part": part
+        });
+        vec![
+            self.item_frame(false, idx, item),
+            self.frame("response.content_part.added", p_ev),
+        ]
+    }
+
+    fn close_reasoning(&mut self) -> Vec<bytes::Bytes> {
+        if !self.rs_open || self.rs_done {
+            return Vec::new();
+        }
+        self.rs_done = true;
+        let (_, rs_id, _) = self.ids();
+        let text = self.reasoning.clone();
+        let d_ev = serde_json::json!({
+            "item_id": rs_id, "output_index": 0, "summary_index": 0, "text": text
+        });
+        vec![
+            self.frame("response.reasoning_summary_text.done", d_ev),
+            self.item_frame(true, 0, sse_rs(&rs_id, &text)),
+        ]
+    }
+
+    pub(crate) fn encode_completed(
+        &mut self,
+        output: &StreamAttemptOutput,
+        declared_tools: &[String],
+    ) -> (Vec<bytes::Bytes>, serde_json::Value) {
+        let mut frames = Vec::new();
+        if let Some(start) = self.encode_start() {
+            frames.push(start);
+        }
+        if let Some(rem) = output.reasoning.strip_prefix(&self.reasoning) {
+            if !rem.is_empty() {
+                frames.extend(self.encode_delta(rem, ""));
+            }
+        }
+        frames.extend(self.close_reasoning());
+        if let Some(rem) = output.content.strip_prefix(&self.text) {
+            if !rem.is_empty() {
+                frames.extend(self.encode_delta("", rem));
+            }
+        }
+        if !self.msg_open && output.tool_calls.is_empty() {
+            frames.extend(self.open_message(u32::from(self.rs_open)));
+        }
+        let (resp_id, rs_id, msg_id) = self.ids();
+        let mut items = Vec::new();
+        if self.rs_open {
+            items.push(sse_rs(&rs_id, &self.reasoning));
+        }
+        if self.msg_open {
+            self.msg_done = true;
+            let idx = u32::from(self.rs_open);
+            let full = self.text.clone();
+            let part =
+                serde_json::json!({ "type": "output_text", "text": full, "annotations": [] });
+            let item = sse_msg(&msg_id, "completed", vec![part.clone()]);
+            let t_done = serde_json::json!({
+                "item_id": msg_id, "output_index": idx, "content_index": 0, "text": full
+            });
+            let p_done = serde_json::json!({
+                "item_id": msg_id, "output_index": idx, "content_index": 0, "part": part
+            });
+            frames.push(self.frame("response.output_text.done", t_done));
+            frames.push(self.frame("response.content_part.done", p_done));
+            frames.push(self.item_frame(true, idx, item.clone()));
+            items.push(item);
+        }
+        for (i, call) in output.tool_calls.iter().enumerate() {
+            let idx = items.len() as u32;
+            let fc_id = format!("fc_{}_{i}", self.uid);
+            let name = kernel::pi::normalize_legacy_tool_call(&call.name, declared_tools)
+                .map(|b| b.as_str().to_owned())
+                .unwrap_or_else(|| call.name.clone());
+            let done_fc = sse_fc(&fc_id, &call.id, &name, &call.arguments, "completed");
+            frames.push(self.item_frame(
+                false,
+                idx,
+                sse_fc(&fc_id, &call.id, &name, "", "in_progress"),
+            ));
+            let d_ev = serde_json::json!({ "output_index": idx, "item_id": fc_id, "delta": call.arguments });
+            frames.push(self.frame("response.function_call_arguments.delta", d_ev));
+            let f_ev = serde_json::json!({ "output_index": idx, "item_id": fc_id, "arguments": call.arguments });
+            frames.push(self.frame("response.function_call_arguments.done", f_ev));
+            frames.push(self.item_frame(true, idx, done_fc.clone()));
+            items.push(done_fc);
+        }
+        let done = self.envelope(
+            &resp_id,
+            "completed",
+            items,
+            Some(sse_usage_json(&output.reported_usage)),
+        );
+        frames.push(self.frame(
+            "response.completed",
+            serde_json::json!({ "response": done }),
+        ));
+        (frames, done)
+    }
+
+    pub(crate) fn encode_error(&mut self, code: &str, detail: &str) -> bytes::Bytes {
+        let payload =
+            serde_json::json!({ "code": code, "type": "server_error", "message": detail });
+        self.frame("error", serde_json::json!({ "error": payload }))
+    }
+}
+
+fn sse_rs(id: &str, text: &str) -> serde_json::Value {
+    serde_json::json!({ "type": "reasoning", "id": id, "summary": [{ "type": "summary_text", "text": text }] })
+}
+
+fn sse_msg(id: &str, status: &str, content: Vec<serde_json::Value>) -> serde_json::Value {
+    serde_json::json!({ "type": "message", "id": id, "role": "assistant", "status": status, "content": content })
+}
+
+fn sse_fc(id: &str, call_id: &str, name: &str, args: &str, status: &str) -> serde_json::Value {
+    serde_json::json!({ "type": "function_call", "id": id, "call_id": call_id, "name": name, "arguments": args, "status": status })
+}
+
+fn sse_usage_json(usage: &kernel::GatewayReportedUsage) -> serde_json::Value {
+    let (inp, out) = (
+        usage.prompt_tokens.unwrap_or(0),
+        usage.completion_tokens.unwrap_or(0),
+    );
+    let total = usage
+        .total_tokens
+        .unwrap_or_else(|| inp.saturating_add(out));
+    serde_json::json!({
+        "input_tokens": inp, "output_tokens": out, "total_tokens": total,
+        "input_tokens_details": { "cached_tokens": usage.cached_tokens.unwrap_or(0) },
+        "output_tokens_details": { "reasoning_tokens": usage.reasoning_tokens.unwrap_or(0) }
+    })
 }
