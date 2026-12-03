@@ -208,8 +208,15 @@ impl AccountService {
                     .as_ref()
                     .is_err_and(|e| e.code() == ACCOUNT_SIGN_IN_REQUIRED)
                 {
+                    // The renewal just rotated the grant; dropping it only locally would leave
+                    // it holding an App sign-in slot, so release it like a failed renewal.
                     state.access = None;
+                    let read = Arc::clone(&store);
+                    let saved = read_stored(move || read.gateway_sign_in()).await?;
                     stored(move || store.clear_gateway_account(false)).await?;
+                    if let (Some(saved), Some(endpoints)) = (saved, state.endpoints.take()) {
+                        self.release_grant(&endpoints, &saved).await;
+                    }
                 }
                 result
             }

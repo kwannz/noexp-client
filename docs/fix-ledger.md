@@ -2191,3 +2191,14 @@ EGO-READY-01 渲染闭环补充：交付前沿真实调用路径发现自检条�
 修复：`RefreshFailure` 的字段改名为 `may_be_consumed`，含义是网关可能已消费该令牌；429 与冷却期内未发出的续期都为 `false`，会话走已有的保留分支，把原登录写回安全存储、不撤销。续期前先查 `AccountClient` 共享的 Retry-After 冷却期（ACCT-ERR-01 记录），冷却期内不发请求，直接返回 ACC-027；429 的错误码同为 ACC-027（可重试，界面提示稍后再试）。
 
 先失败：`crates/app/tests/noexp_sign_in/refresh_failures.rs::a_rate_limited_renewal_keeps_the_sign_in_and_waits`，真实 AppContext、临时 SQLite 与 `0600` 文件、真实 TCP 网关对端；访问令牌有效期设为 30 秒使每次账户调用都先续期，令牌端点按网关原样回 429、`Retry-After: 1` 与限流回复体。改动前保存的登录被清掉（`sign-in kept` 处失败）；改动后返回 ACC-027，登录与令牌原样保留、`signedIn=true`、对端仍有 1 个有效授权且没有撤销请求，冷却期内再刷新不发请求，1 秒后用保留的令牌续期成功。真机验收记为"未测"（自动化修复任务，未启动应用，未连真实网关）。
+
+<a id="nc-cl-08-grant-03"></a>
+### NC-CL-08-GRANT-03（ACCT-01）：续期后仍被拒（401）时，刚轮换出的授权也会撤销
+
+来源：2026-12-03 账户调试复核（second-401-leaks-grant-slot）。
+
+原因：账户接口回 401 时，`authenticated_locked` 强制续期一次，网关轮换授权、新刷新令牌已保存；重试仍回 401 时只清掉本地登录就返回，没有撤销刚保存的那个令牌，缓存的发现结果也留着。这个授权在网关上最长存活 30 天，占用每人 10 个 App 登录名额中的一个（契约 §3.3），积累到上限后同意页回 409 `APP_GRANT_LIMIT`，客户端只能报超时。其他丢弃可用登录的路径（续期失败、退出、保存失败）都会撤销，这里漏了。
+
+修复：第二次 401 时先读出保存的登录，再清除本地登录，然后用已有的 `release_grant` 撤销该授权并清掉缓存的发现结果；撤销结果照旧记日志，返回给用户的仍是 ACC-006（请重新登录）。
+
+先失败：`crates/app/tests/noexp_sign_in/refresh_failures.rs::a_401_after_a_fresh_renewal_releases_the_rotated_grant`，真实 AppContext、临时 SQLite 与 `0600` 文件、真实 TCP 网关对端；账户接口连续两次回 401 `INVALID_APP_TOKEN`，令牌端点照常轮换。改动前返回 ACC-006、本地已退出，但对端仍有 1 个有效授权（失败）；改动后为 0。真机验收记为"未测"（自动化修复任务，未启动应用，未连真实网关）。

@@ -158,3 +158,39 @@ fn a_rate_limited_renewal_keeps_the_sign_in_and_waits() {
         assert!(!peer.requests().iter().any(|r| r == REVOKE));
     });
 }
+
+/// NC-CL-08-GRANT-03: when the account API still answers 401 right after a successful
+/// renewal, the sign-in is dropped and the grant that renewal just rotated is revoked too.
+#[test]
+fn a_401_after_a_fresh_renewal_releases_the_rotated_grant() {
+    run(async {
+        let dir = tempfile::tempdir().unwrap();
+        let peer = AccountGatewayPeer::start().await;
+        let ctx = open(dir.path(), &peer, None);
+        approve(&ctx).await;
+        let issued = peer.refresh_tokens().len();
+        for _ in 0..2 {
+            peer.answer_next(
+                "/api/v1/client/account",
+                "401 Unauthorized",
+                &[],
+                r#"{"code":401,"reason":"INVALID_APP_TOKEN"}"#,
+            );
+        }
+        assert_eq!(
+            invoke(&ctx, json!({"cmd":"noexp_account_refresh"}))
+                .await
+                .unwrap_err()
+                .code(),
+            "ACC-006"
+        );
+        assert_eq!(
+            peer.refresh_tokens().len(),
+            issued + 1,
+            "the gateway rotated"
+        );
+        assert!(ctx.store.gateway_sign_in().unwrap().is_none());
+        assert_eq!(status(&ctx).await["signedIn"], false);
+        assert_eq!(peer.live_grants(), 0, "the rotated grant was revoked");
+    });
+}
