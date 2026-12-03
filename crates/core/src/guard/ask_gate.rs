@@ -1,3 +1,7 @@
+//! 职责：统一用户审批关口（`AskGate`），承接安全护栏、站点访问、能力开启、SSH 主机信任与桌面控制逐窗口确认。
+//! 边界与依赖：归属 `crates/core/src/guard`（Layer 0），仅依赖 `kernel`、`tokio::sync`、`chrono` 与 `uuid`。
+//! 核心不变量/约束：等待期间必须释放任务持有的资源锁并在批准后重获锁才发出 `AskResolved(true)`；同回合卡片合并按 `rule_layer` 严格分层，`RuleLayer::Fixed` 永不并入非 `Fixed` 卡片且永不授予跨次豁免。
+
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
@@ -66,10 +70,12 @@ pub enum AskOutcome {
     Cancelled,
 }
 
+type MergeKey = (String, AskKind, RiskCategory, Option<RuleLayer>);
+
 struct PendingAsk {
     request: AskRequest,
     run_id: Option<String>,
-    merge_key: Option<(String, AskKind, RiskCategory)>,
+    merge_key: Option<MergeKey>,
     waiters: Vec<(u64, oneshot::Sender<AskDecision>)>,
 }
 
@@ -183,10 +189,14 @@ impl AskGate {
         state.next_waiter_id = state.next_waiter_id.saturating_add(1);
         let waiter_id = state.next_waiter_id;
 
-        let merge_key = run_id
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(|rid| (rid.to_string(), req.kind, req.category));
+        let merge_key = if req.rule_layer == Some(RuleLayer::Fixed) {
+            None
+        } else {
+            run_id
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|rid| (rid.to_string(), req.kind, req.category, req.rule_layer))
+        };
 
         // Coalesce concurrent same-run same-kind requests into a single card (Section 6.2).
         if let Some(ref key) = merge_key {
@@ -480,7 +490,19 @@ impl AskGate {
             return Ok(false);
         };
 
-        let (approved, note) = match &decision {
+        let effective_decision = if pending.request.rule_layer == Some(RuleLayer::Fixed) {
+            match decision {
+                KernelDecision::ApproveOnce
+                | KernelDecision::ApproveForRun
+                | KernelDecision::ApproveForConversation
+                | KernelDecision::AllowSessionPrefix { .. } => KernelDecision::ApproveOnce,
+                deny @ KernelDecision::Deny { .. } => deny,
+            }
+        } else {
+            decision
+        };
+
+        let (approved, note) = match &effective_decision {
             KernelDecision::ApproveOnce
             | KernelDecision::ApproveForRun
             | KernelDecision::ApproveForConversation
@@ -494,7 +516,7 @@ impl AskGate {
             let payload = AskDecision {
                 request_id: request_id.to_string(),
                 approved,
-                decision: decision.clone(),
+                decision: effective_decision.clone(),
                 note: note.clone(),
                 resolved_at: resolved_at.clone(),
             };
@@ -775,5 +797,108 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[tokio::test]
+    async fn ce02_never_merges_fixed_ask_into_default_card_or_grants_approve_for_run_across_fixed_rule(
+    ) {
+        let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
+
+        for fixed_first in [false, true] {
+            let gate = AskGate::new();
+            let run_id = if fixed_first {
+                "run-fixed-1"
+            } else {
+                "run-def-1"
+            };
+
+            let mut fixed_req = sample_req("conv-ce02", "exec -> rm -rf build", RuleLayer::Fixed);
+            fixed_req.rule_id = Some("fixed_destructive".to_string());
+            let mut default_req =
+                sample_req("conv-ce02", "click -> button.submit", RuleLayer::Default);
+            default_req.rule_id = Some("default_submit".to_string());
+
+            let g_def = gate.clone();
+            let s_def = Arc::clone(&sink);
+            let g_fix = gate.clone();
+            let s_fix = Arc::clone(&sink);
+
+            let (t_def, t_fix) = if fixed_first {
+                let tf = tokio::spawn(async move {
+                    g_fix
+                        .ask_and_wait(Some(run_id), fixed_req, None, s_fix.as_ref())
+                        .await
+                });
+                tokio::time::sleep(Duration::from_millis(10)).await;
+                let td = tokio::spawn(async move {
+                    g_def
+                        .ask_and_wait(Some(run_id), default_req, None, s_def.as_ref())
+                        .await
+                });
+                (td, tf)
+            } else {
+                let td = tokio::spawn(async move {
+                    g_def
+                        .ask_and_wait(Some(run_id), default_req, None, s_def.as_ref())
+                        .await
+                });
+                tokio::time::sleep(Duration::from_millis(10)).await;
+                let tf = tokio::spawn(async move {
+                    g_fix
+                        .ask_and_wait(Some(run_id), fixed_req, None, s_fix.as_ref())
+                        .await
+                });
+                (td, tf)
+            };
+
+            tokio::time::sleep(Duration::from_millis(15)).await;
+            let pending = gate.list_pending();
+            assert_eq!(
+                pending.len(),
+                2,
+                "fixed_first={fixed_first}: RuleLayer::Fixed and RuleLayer::Default must never coalesce"
+            );
+            let def_card = pending
+                .iter()
+                .find(|p| p.rule_layer == Some(RuleLayer::Default))
+                .expect("default card");
+            let fix_card = pending
+                .iter()
+                .find(|p| p.rule_layer == Some(RuleLayer::Fixed))
+                .expect("fixed card");
+
+            // Approving the Default card for the run must NOT approve the Fixed waiter!
+            gate.resolve_with_decision(&def_card.request_id, KernelDecision::ApproveForRun)
+                .expect("resolve default");
+            let def_out = t_def.await.expect("join default");
+            assert!(matches!(
+                def_out,
+                AskOutcome::Approved {
+                    decision: KernelDecision::ApproveForRun,
+                    ..
+                }
+            ));
+            tokio::task::yield_now().await;
+            assert!(
+                !t_fix.is_finished(),
+                "fixed_first={fixed_first}: ApproveForRun on Default card must never resolve Fixed ask"
+            );
+
+            // Even if a caller submits ApproveForRun against the Fixed card directly, it is clamped
+            // to ApproveOnce and grants zero run-level exemption.
+            gate.resolve_with_decision(&fix_card.request_id, KernelDecision::ApproveForRun)
+                .expect("resolve fixed");
+            let fix_out = t_fix.await.expect("join fixed");
+            assert!(
+                matches!(
+                    fix_out,
+                    AskOutcome::Approved {
+                        decision: KernelDecision::ApproveOnce,
+                        ..
+                    }
+                ),
+                "Fixed card resolution must clamp ApproveForRun to ApproveOnce, got {fix_out:?}"
+            );
+        }
     }
 }
