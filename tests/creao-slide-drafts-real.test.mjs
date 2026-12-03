@@ -8,6 +8,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { cleanupResources } from "./helpers/cleanup.mjs";
 import { build } from "vite";
 import { connect } from "../bench/lib/client.mjs";
 import { BENCH_MODEL, createGateway } from "../bench/lib/gateway.mjs";
@@ -29,6 +30,7 @@ test("[CREAO-05] the running app removes a slide draft at startup, on a truncati
   const dir = await mkdtemp(path.join(tmpdir(), "noexp-slide-drafts-"));
   const gateway = await createGateway();
   let server, client, browser;
+  let bodyError;
   try {
     const distDir = path.join(dir, "dist");
     await build({ logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
@@ -141,11 +143,15 @@ test("[CREAO-05] the running app removes a slide draft at startup, on a truncati
     await until(async () => JSON.stringify(await keys()) === JSON.stringify([draftKey(other.id, mixed.assistantMessageId)]),
       "Deleting the chat removes its drafts and keeps the other chat's");
     assert.deepEqual(errors, []);
+  } catch (error) {
+    bodyError = error;
   } finally {
-    client?.close();
-    await browser?.stop();
-    await server?.stop();
-    await gateway.close();
-    await rm(dir, { recursive: true, force: true });
+    await cleanupResources([
+      () => client?.close(),
+      () => browser?.stop(),
+      () => server?.stop(),
+      () => gateway.close(),
+      () => rm(dir, { recursive: true, force: true }),
+    ], bodyError);
   }
 });

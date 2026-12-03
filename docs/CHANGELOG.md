@@ -22,6 +22,7 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 ## [v0.1.0] - 2026-12-02 integration changes
 
+- **CREAO-INT-07.** The CREAO browser tests now stop their server and local gateway and remove their temporary folder even when stopping the test browser fails, so a failed test no longer leaves the whole test run waiting. Tests only. [Ledger](fix-ledger.md#creao-int-07)
 - **CREAO-INT-06.** main d8d2ceaf (NOEXP account sign-in, balance removal, gateway refusal messages) merged into the CREAO port. The balance removal migration is v051 and the schedule versions migration stays v052. The two copies of the random ID helper are now one. Not yet checked in the running app. [Ledger](fix-ledger.md#creao-int-06)
 - **CREAO-INT-04.** A data folder created by the CREAO branch before the merge (which recorded the schedule versions migration as v049) opens again: its record moves to v052, and the prompt cache key migration (v049) runs. Before, opening it failed with "table schedule_versions already exists". Not yet checked in the running app. [Ledger](fix-ledger.md#creao-int-04)
 - **CREAO-INT-03.** Compacting a conversation now summarises the text files attached to a message along with its text (each cut to 2,000 characters, like tool results), and a message that has only attachments is no longer left out of the summary. Not yet checked in the running app. [Ledger](fix-ledger.md#creao-int-03)

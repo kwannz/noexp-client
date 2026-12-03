@@ -6,6 +6,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { cleanupResources } from "./helpers/cleanup.mjs";
 import { pathToFileURL } from "node:url";
 import postcss from "postcss";
 import tailwindcss from "tailwindcss";
@@ -177,6 +178,7 @@ test("[CREAO-03] in the real composer a line-start slash finds saved skills and 
   if (!chromium) return t.skip("Requires Chromium; set NOEXP_TEST_CHROMIUM_BIN");
   const dir = await mkdtemp(path.join(tmpdir(), "noexp-composer-commands-"));
   let browser;
+  let bodyError;
   try {
     const url = await buildPage(dir);
     browser = await startTestChromium(chromium, path.join(dir, "chromium"));
@@ -312,8 +314,12 @@ test("[CREAO-03] in the real composer a line-start slash finds saved skills and 
     assert.equal(await escapes(), shown, "the menu's Escape does not reach the window");
     assert.equal(await page.evaluate(`!!document.querySelector('#without [role=listbox]')`), false);
     assert.deepEqual(errors, []);
+  } catch (error) {
+    bodyError = error;
   } finally {
-    await browser?.stop();
-    await rm(dir, { recursive: true, force: true });
+    await cleanupResources([
+      () => browser?.stop(),
+      () => rm(dir, { recursive: true, force: true }),
+    ], bodyError);
   }
 });

@@ -5,6 +5,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { cleanupResources } from "./helpers/cleanup.mjs";
 import { build } from "vite";
 import { connect } from "../bench/lib/client.mjs";
 import { BENCH_MODEL, createGateway } from "../bench/lib/gateway.mjs";
@@ -22,6 +23,7 @@ test("[CREAO-01] the sidebar search button and Ctrl+Shift+F open a dialog that f
   const dir = await mkdtemp(path.join(tmpdir(), "noexp-global-search-"));
   const gateway = await createGateway();
   let server, browser;
+  let bodyError;
   try {
     const distDir = path.join(dir, "dist");
     await build({ logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
@@ -180,10 +182,14 @@ test("[CREAO-01] the sidebar search button and Ctrl+Shift+F open a dialog that f
     });
 
     assert.deepEqual(errors, []);
+  } catch (error) {
+    bodyError = error;
   } finally {
-    await browser?.stop();
-    await server?.stop();
-    await gateway.close();
-    await rm(dir, { recursive: true, force: true });
+    await cleanupResources([
+      () => browser?.stop(),
+      () => server?.stop(),
+      () => gateway.close(),
+      () => rm(dir, { recursive: true, force: true }),
+    ], bodyError);
   }
 });

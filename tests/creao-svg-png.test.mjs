@@ -7,6 +7,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { cleanupResources } from "./helpers/cleanup.mjs";
 import { pathToFileURL } from "node:url";
 import postcss from "postcss";
 import tailwindcss from "tailwindcss";
@@ -118,6 +119,7 @@ test("[CREAO-13] an SVG artifact exports a real PNG that keeps its transparency,
   const downloads = path.join(dir, "downloads");
   await mkdir(downloads);
   let browser;
+  let bodyError;
   try {
     const url = await buildPage(dir);
     browser = await startTestChromium(chromium, path.join(dir, "chromium"));
@@ -155,8 +157,12 @@ test("[CREAO-13] an SVG artifact exports a real PNG that keeps its transparency,
     await page.evaluate("window.show(3)");
     await until(async () => !(await page.evaluate(HAS_EXPORT)), "an HTML artifact has no PNG export");
     assert.deepEqual(errors, []);
+  } catch (error) {
+    bodyError = error;
   } finally {
-    await browser?.stop();
-    await rm(dir, { recursive: true, force: true });
+    await cleanupResources([
+      () => browser?.stop(),
+      () => rm(dir, { recursive: true, force: true }),
+    ], bodyError);
   }
 });

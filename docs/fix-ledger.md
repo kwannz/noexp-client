@@ -1633,6 +1633,15 @@ Node 脚本、测试与 bench 仍直接读环境变量，名字与登记表一�
 
 测试：`node scripts/check.mjs`、`tsc --noEmit`、`cargo test --workspace`、`node --test tests` 的结果见合并提交说明。真机未测。
 
+<a id="creao-int-07"></a>
+### CREAO-INT-07（门禁挂起）：浏览器停止失败时 CREAO 真机测试照样停服务器与本机网关
+
+问题：CREAO-INT-06 合入 main 的 `tests/helpers/chromium.mjs` 后，`browser.stop()` 在 Chromium 需要强制结束、退出异常或子进程未停时抛错（NC-CL-10-BROWSER-02）。CREAO 的真机测试在 `finally` 或 `t.after` 里逐条 `await` 停止动作，第一条抛错后服务器、本机网关和临时目录都不再处理。合并后的整套 `node --test tests` 里 `[CREAO-05]`（`creao-slide-drafts-real`）在负载下失败，其测试进程因服务器与网关仍开着而一直不退出（超过 10 分钟，手动结束该测试自己的服务器与进程后整套才结束）；单独运行通过。
+
+改动：12 个 `tests/creao-*.mjs` 的清理改用 main 已有的 `tests/helpers/cleanup.mjs` 的 `cleanupResources`：每一步都执行，测试体的错误与清理错误都保留并报告。顺序不变（先停浏览器与服务器，最后删临时目录，见 CREAO-INT-05）。产品代码不变。
+
+测试：只改测试清理，挂起依赖整套运行时的负载，无法写出稳定复现的失败测试。改动后这 12 个文件与 `tool-panes-real`（46 条）依次运行全部通过；整套结果见提交说明。
+
 <a id="seed-skills-del-01"></a>
 
 ### SEED-SKILLS-DEL-01（用户决定 2026-12-02）：删除应用自带的种子技能

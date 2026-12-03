@@ -7,6 +7,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { cleanupResources } from "./helpers/cleanup.mjs";
 import { pathToFileURL } from "node:url";
 import { inflateRawSync } from "node:zlib";
 import postcss from "postcss";
@@ -173,6 +174,7 @@ test("[CREAO-05] the slide editor previews, keeps its draft on this device keyed
   const downloads = path.join(dir, "downloads");
   await mkdir(downloads);
   let browser;
+  let bodyError;
   try {
     const url = await buildPage(dir);
     browser = await startTestChromium(chromium, path.join(dir, "chromium"));
@@ -251,8 +253,12 @@ test("[CREAO-05] the slide editor previews, keeps its draft on this device keyed
     assert.equal(decks[0].conversationId, "conv-1");
     assert.equal(decks[0].messageId, "msg-mixed");
     assert.deepEqual(errors, []);
+  } catch (error) {
+    bodyError = error;
   } finally {
-    await browser?.stop();
-    await rm(dir, { recursive: true, force: true });
+    await cleanupResources([
+      () => browser?.stop(),
+      () => rm(dir, { recursive: true, force: true }),
+    ], bodyError);
   }
 });

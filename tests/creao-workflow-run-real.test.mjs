@@ -7,6 +7,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { cleanupResources } from "./helpers/cleanup.mjs";
 import { build } from "vite";
 import { connect } from "../bench/lib/client.mjs";
 import { BENCH_MODEL, createGateway } from "../bench/lib/gateway.mjs";
@@ -87,14 +88,14 @@ test("[CREAO-12] in the running app an approved plan runs once in its chat, edit
   const dir = await mkdtemp(path.join(tmpdir(), "noexp-workflow-run-"));
   const gateway = await createGateway();
   let server, client, browser;
-  t.after(async () => {
-    await browser?.stop();
-    client?.close();
-    await server?.stop();
-    await gateway.close();
+  t.after(() => cleanupResources([
+    () => browser?.stop(),
+    () => client?.close(),
+    () => server?.stop(),
+    () => gateway.close(),
     // The browser and the server write into this folder until they stop (hooks run in order).
-    await rm(dir, { recursive: true, force: true });
-  });
+    () => rm(dir, { recursive: true, force: true }),
+  ]));
   const distDir = path.join(dir, "dist");
   await build({ logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
   server = await startServer({ binary: serverBinary().path, distDir, dataDir: path.join(dir, "appdata"), gatewayPort: gateway.port });

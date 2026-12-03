@@ -8,6 +8,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { cleanupResources } from "./helpers/cleanup.mjs";
 import { pathToFileURL } from "node:url";
 import postcss from "postcss";
 import tailwindcss from "tailwindcss";
@@ -179,6 +180,7 @@ test("[CREAO-08] the video studio imports local images, refuses unreadable files
   await mkdir(downloads);
   await mkdir(images);
   let browser;
+  let bodyError;
   try {
     const red = path.join(images, "red.png");
     const blue = path.join(images, "blue.png");
@@ -330,8 +332,12 @@ test("[CREAO-08] the video studio imports local images, refuses unreadable files
     assert.equal(await page.evaluate(`fetch(${JSON.stringify(imageUrl)}).then(() => 'read', () => 'gone')`), "gone",
       "the removed studio's image is released");
     assert.deepEqual(errors, []);
+  } catch (error) {
+    bodyError = error;
   } finally {
-    await browser?.stop();
-    await rm(dir, { recursive: true, force: true });
+    await cleanupResources([
+      () => browser?.stop(),
+      () => rm(dir, { recursive: true, force: true }),
+    ], bodyError);
   }
 });
