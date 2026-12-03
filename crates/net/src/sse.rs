@@ -312,11 +312,15 @@ impl HttpModelClient {
 
     pub fn production() -> AppResult<Self> {
         crate::ensure_rustls_provider();
+        let resolver =
+            crate::outbound::PinnedResolver::new(crate::outbound::system_dns_lookup(), false);
         // One client for the model API and the account API: credentials never follow a
-        // redirect, and no cookie store or Origin header is ever attached.
+        // redirect, no cookie store or Origin header is ever attached, and resolved IPs are
+        // validated and pinned against private/IMDS/Teredo/site-local rebinding (CE-12).
         let client = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(15))
             .redirect(reqwest::redirect::Policy::none())
+            .dns_resolver(resolver)
             .build()
             .map_err(|error| {
                 AppError::Gateway(format!("Cannot initialize the model transport: {error}"))

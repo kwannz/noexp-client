@@ -1,3 +1,7 @@
+//! 职责：外部记忆宫殿的 Qdrant REST v1 存储实现（按宫殿隔离 collection、全量翻页关键词检索与级联清理）。
+//! 边界与依赖：归属 `crates/net`，仅依赖 `kernel`、`reqwest`、`uuid` 与 `crate::outbound`。
+//! 核心不变量/约束：每次出站请求先经 `PinnedResolver` 校验 URL 并单次解析固定 IP（消除 DNS rebinding TOCTOU），且恒禁用 HTTP 重定向以防凭据或内网探测泄漏。
+
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -181,6 +185,7 @@ struct QdrantUpsertBody {
 /// into its own dedicated Qdrant collection (`noexp_palace_<id>`).
 pub struct QdrantMemoryStore {
     client: Client,
+    resolver: Arc<crate::outbound::PinnedResolver>,
     resolve_endpoint: PalaceEndpointResolver,
     list_palace_ids: PalaceIdLister,
     touched_palaces: Mutex<HashSet<String>>,
@@ -191,17 +196,51 @@ impl QdrantMemoryStore {
         resolve_endpoint: PalaceEndpointResolver,
         list_palace_ids: PalaceIdLister,
     ) -> AppResult<Self> {
+        Self::build(
+            resolve_endpoint,
+            list_palace_ids,
+            crate::outbound::system_dns_lookup(),
+            QDRANT_TIMEOUT,
+        )
+    }
+
+    fn build(
+        resolve_endpoint: PalaceEndpointResolver,
+        list_palace_ids: PalaceIdLister,
+        dns_lookup: crate::outbound::DnsLookup,
+        timeout: Duration,
+    ) -> AppResult<Self> {
         crate::ensure_rustls_provider();
+        let resolver = crate::outbound::PinnedResolver::new(dns_lookup, true);
         let client = Client::builder()
-            .timeout(QDRANT_TIMEOUT)
+            .timeout(timeout)
+            .redirect(reqwest::redirect::Policy::none())
+            .dns_resolver(Arc::clone(&resolver))
             .build()
             .map_err(|e| AppError::Gateway(format!("Failed to build Qdrant HTTP client: {e}")))?;
         Ok(Self {
             client,
+            resolver,
             resolve_endpoint,
             list_palace_ids,
             touched_palaces: Mutex::new(HashSet::new()),
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_dns_lookup(
+        base_url: impl Into<String>,
+        api_key: Option<Secret>,
+        dns_lookup: crate::outbound::DnsLookup,
+        timeout: Duration,
+    ) -> AppResult<Self> {
+        let endpoint = QdrantPalaceEndpoint {
+            base_url: base_url.into(),
+            api_key,
+        };
+        let resolver: PalaceEndpointResolver = Arc::new(move |_| Ok(endpoint.clone()));
+        let lister: PalaceIdLister = Arc::new(|| Ok(Vec::new()));
+        Self::build(resolver, lister, dns_lookup, timeout)
     }
 
     /// Convenience constructor targeting a single Qdrant endpoint (useful in tests and single-cluster setups).
@@ -213,6 +252,15 @@ impl QdrantMemoryStore {
         let resolver: PalaceEndpointResolver = Arc::new(move |_| Ok(endpoint.clone()));
         let lister: PalaceIdLister = Arc::new(|| Ok(Vec::new()));
         Self::new(resolver, lister)
+    }
+
+    async fn prepare_endpoint(
+        &self,
+        endpoint: &QdrantPalaceEndpoint,
+    ) -> AppResult<(String, Option<crate::outbound::PinLease>)> {
+        self.resolver
+            .prepare_base_url(&endpoint.base_url, true)
+            .await
     }
 
     fn record_touched(&self, palace_id: &str) {
@@ -236,18 +284,13 @@ impl QdrantMemoryStore {
 
     async fn ensure_collection(
         &self,
-        endpoint: &QdrantPalaceEndpoint,
+        base: &str,
+        api_key: &Option<Secret>,
         collection: &str,
     ) -> AppResult<()> {
-        let base = endpoint.base_url.trim().trim_end_matches('/');
-        if base.is_empty() {
-            return Err(AppError::InvalidInput(
-                "Qdrant external URL cannot be empty".to_string(),
-            ));
-        }
         let get_url = format!("{base}/collections/{collection}");
         let check_resp = self
-            .auth_builder(self.client.get(&get_url), &endpoint.api_key)
+            .auth_builder(self.client.get(&get_url), api_key)
             .send()
             .await
             .map_err(|e| AppError::Gateway(format!("Qdrant collection check failed: {e}")))?;
@@ -265,10 +308,7 @@ impl QdrantMemoryStore {
         // Memories are found by keyword over the payload; the collection holds no vectors.
         let create_body = json!({ "vectors": {} });
         let create_resp = self
-            .auth_builder(
-                self.client.put(&get_url).json(&create_body),
-                &endpoint.api_key,
-            )
+            .auth_builder(self.client.put(&get_url).json(&create_body), api_key)
             .send()
             .await
             .map_err(|e| AppError::Gateway(format!("Qdrant collection creation failed: {e}")))?;
@@ -331,7 +371,7 @@ impl QdrantMemoryStore {
     ) -> AppResult<Option<(Vec<MemoryEntry>, Option<Value>)>> {
         let endpoint = (self.resolve_endpoint)(palace_id)?;
         let collection = qdrant_collection_name(palace_id)?;
-        let base = endpoint.base_url.trim().trim_end_matches('/');
+        let (base, _pin_lease) = self.prepare_endpoint(&endpoint).await?;
         let url = format!("{base}/collections/{collection}/points/scroll");
 
         let mut body = json!({
@@ -427,7 +467,9 @@ impl MemoryStore for QdrantMemoryStore {
             },
         };
 
-        self.ensure_collection(&endpoint, &collection).await?;
+        let (base, _pin_lease) = self.prepare_endpoint(&endpoint).await?;
+        self.ensure_collection(&base, &endpoint.api_key, &collection)
+            .await?;
 
         let point_id = entry_id_to_qdrant_point_id(&saved.id);
         let payload = json!({
@@ -435,10 +477,7 @@ impl MemoryStore for QdrantMemoryStore {
             "source": source_to_str(saved.source), "conversation_id": saved.conversation_id,
             "message_id": saved.message_id, "created_at": saved.created_at,
         });
-        let points = format!(
-            "{}/collections/{collection}/points",
-            endpoint.base_url.trim().trim_end_matches('/')
-        );
+        let points = format!("{base}/collections/{collection}/points");
         let point = json!({"id":point_id,"payload":payload,"vector":{}});
         let request = self
             .client
@@ -525,7 +564,7 @@ impl MemoryStore for QdrantMemoryStore {
     async fn delete(&self, palace_id: &str, entry_id: &str) -> AppResult<bool> {
         let endpoint = (self.resolve_endpoint)(palace_id)?;
         let collection = qdrant_collection_name(palace_id)?;
-        let base = endpoint.base_url.trim().trim_end_matches('/');
+        let (base, _pin_lease) = self.prepare_endpoint(&endpoint).await?;
         let url = format!("{base}/collections/{collection}/points/delete?wait=true");
         let point_id = entry_id_to_qdrant_point_id(entry_id);
         let resp = self
@@ -566,7 +605,7 @@ impl MemoryStore for QdrantMemoryStore {
         for palace_id in ids {
             let endpoint = (self.resolve_endpoint)(&palace_id)?;
             let collection = qdrant_collection_name(&palace_id)?;
-            let base = endpoint.base_url.trim().trim_end_matches('/');
+            let (base, _pin_lease) = self.prepare_endpoint(&endpoint).await?;
             let url = format!("{base}/collections/{collection}/points/delete?wait=true");
             let body = json!({
                 "filter": {
