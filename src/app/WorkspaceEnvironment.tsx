@@ -66,10 +66,12 @@ export function WorkspaceEnvironment({ welcome, conversationId, workspaceRoot, f
   const boundRoot = status?.rootPath || workspaceRoot;
   const boundPath = status?.worktreePath || boundRoot;
   const activeCreated = !creation?.dismissed && creation?.path === boundRoot ? boundRoot : null;
-  const toolbar = <WorkspaceBar key={`bar:${conversationId ?? ""}`} conversationId={conversationId} onWorkspaceChanged={() => {
+  const toolbar = <WorkspaceBar key={`bar:${conversationId ?? ""}`} conversationId={conversationId}
+    inline={!welcome}
+    onWorkspaceChanged={() => {
       if (conversationId && current.current.conversationId === conversationId) current.current.onWorkspaceChanged(conversationId);
     }}
-      onOpenFolder={() => setSwitcherOpen(true)}
+      onOpenFolder={welcome ? () => setSwitcherOpen(true) : undefined}
       onOpenReview={() => onOpenPane("review")} onOpenTerminal={() => onOpenPane("terminal")}
       onOpenFanout={onOpenFanout} />;
   const switcher = <EnvironmentSwitcher conversationId={conversationId} localPath={boundPath} open={switcherOpen}
@@ -80,7 +82,7 @@ export function WorkspaceEnvironment({ welcome, conversationId, workspaceRoot, f
     onRemoteSelected={() => onOpenPane("files")}
     onOpenForwardPreview={onOpenForwardPreview} />;
   return <>
-    {welcome ? switcher : <div className="flex min-w-0 flex-col gap-1 px-3 pt-2">
+    {welcome ? switcher : <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-hairline/60 bg-surface/60 px-3 py-1.5 min-w-0">
       {switcher}
       {!remote && toolbar}
     </div>}

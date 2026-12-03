@@ -15,7 +15,7 @@ import {
   Timer,
   type LucideProps,
 } from "lucide-react";
-import type { ConversationTreeView } from "@/core/bindings";
+import type { AskRequest, ConversationTreeView, WorkflowState } from "@/core/bindings";
 import { useI18n, type TranslationKey } from "@/core/i18n";
 import { PRESS_TRANSITION } from "@/ui/motion";
 import { cn } from "@/ui/utils";
@@ -26,12 +26,19 @@ export function showMainWelcome(view: {
   owner: string | null;
   ready: boolean;
   running: boolean;
-  approval: boolean;
+  pendingApprovals: readonly Pick<AskRequest, "conversationId">[];
+  activeWorkflow: Pick<WorkflowState, "conversationId" | "stage"> | null;
   toolsOpen: boolean;
 }): boolean {
-  const { tree, owner, ready, running, approval, toolsOpen } = view;
+  const { tree, owner, ready, running, pendingApprovals, activeWorkflow, toolsOpen } = view;
+  const hasActivePendingApproval = Boolean(
+    owner && pendingApprovals.some((ask) => ask.conversationId === owner),
+  );
+  const hasActivePendingPlan = Boolean(
+    owner && activeWorkflow && activeWorkflow.conversationId === owner && activeWorkflow.stage === "awaiting_approval",
+  );
   return Boolean(owner && tree && tree.conversation.id === owner && !tree.conversation.parentConversationId
-    && ready && !running && !approval && !toolsOpen
+    && ready && !running && !hasActivePendingApproval && !hasActivePendingPlan && !toolsOpen
     && !tree.conversation.rootMessageId && tree.activePath.length === 0 && tree.interruptedRuns.length === 0);
 }
 

@@ -410,7 +410,7 @@ test("[SIDE-01] two chat panes keep their drafts and runs, queue an explicit ret
       await page.call("Page.reload", { ignoreCache: true });
       await ready();
       await selectHistory(parent.title);
-      await until(() => page.evaluate(`document.querySelector("main")?.textContent.includes(${JSON.stringify(parent.title)})`), "The parent must be selected before it is renamed");
+      await until(() => page.evaluate(`document.querySelector("main")?.getAttribute("aria-label") === ${JSON.stringify(parent.title)}`), "The parent must be selected before it is renamed");
       let pendingRename;
       const release = page.on("Fetch.requestPaused", ({ requestId, request }) => {
         if (!pendingRename && JSON.parse(request.postData ?? "{}").cmd === "rename_conversation") pendingRename = requestId;
@@ -426,10 +426,10 @@ test("[SIDE-01] two chat panes keep their drafts and runs, queue an explicit ret
         await key("Enter", "Enter");
         await until(() => pendingRename, "The server should have processed the rename while the browser awaits its response");
         await selectHistory(otherTitle);
-        await until(() => page.evaluate(`document.querySelector("main")?.textContent.includes(${JSON.stringify(otherTitle)})`), "The unrelated chat must be visible before the rename response arrives");
+        await until(() => page.evaluate(`document.querySelector("main")?.getAttribute("aria-label") === ${JSON.stringify(otherTitle)}`), "The unrelated chat must be visible before the rename response arrives");
         await page.call("Fetch.continueResponse", { requestId: pendingRename });
         await until(() => historyPoint("Renamed original parent"), "The original title should update in history");
-        assert.equal(await page.evaluate(`document.querySelector("main")?.textContent.includes(${JSON.stringify(otherTitle)})`), true);
+        assert.equal(await page.evaluate(`document.querySelector("main")?.getAttribute("aria-label") === ${JSON.stringify(otherTitle)}`), true);
         assert.equal((await tree(other.id)).conversation.title, otherTitle);
       } finally {
         release();
@@ -443,7 +443,7 @@ test("[SIDE-01] two chat panes keep their drafts and runs, queue an explicit ret
       await page.call("Page.reload", { ignoreCache: true });
       await ready();
       await selectHistory(owner.title);
-      await until(() => page.evaluate(`document.querySelector("main")?.textContent.includes(${JSON.stringify(owner.title)})`), "Select the new version history");
+      await until(() => page.evaluate(`document.querySelector("main")?.getAttribute("aria-label") === ${JSON.stringify(owner.title)}`), "Select the new version history");
       await click(wide, "Open a side chat");
       await until(() => page.evaluate(`document.querySelector(${JSON.stringify(side + " textarea")})?.checkVisibility()`), "The side should fork before the main creates an artifact");
       const markdown = (...titles) => titles.map((title) => "```html\n<h1>" + title + "</h1><p>Rendered content for " + title + "</p>\n```").join("\n\n");

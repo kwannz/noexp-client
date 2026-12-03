@@ -26,6 +26,8 @@ type Actions = Pick<ReturnType<typeof useWorkspaceActions>,
 interface ChatWorkspaceProps {
   /** The empty-chat home's starting points, given this chat's own openers (CREAO-17: the video studio). */
   welcomeActions?: (open: { video?: () => void }) => ReactNode;
+  /** Subtle secondary actions shown at the bottom of the empty-chat home (e.g. group / side chat). */
+  welcomeSecondary?: ReactNode;
   conversationId: string | null;
   actions: Actions;
   config: GlobalConfig | null;
@@ -57,6 +59,7 @@ interface ChatWorkspaceProps {
 
 export function ChatWorkspace({
   welcomeActions,
+  welcomeSecondary,
   conversationId, actions, config, presets, spaces, selectedPresetId, gatewayConnected, gatewayHostLabel,
   dismissPopovers, usage, approvals, groundingWarningsByMessage, inputRef, autoFocus, workflowPlanSlot,
   onForkFromMessage, onReturnToParent, onPreviewArtifact, onOpenSettings, onOpenSkillsDrawer, onOpenWorkflows, onRunWorkflow, onSelectSpace, onChangePermissionMode, showToast,
@@ -163,6 +166,7 @@ export function ChatWorkspace({
       <div className="workspace-home-secondary">
         {/* Connected, the top bar's pill names the gateway; only the missing setup is repeated here. */}
         {!gatewayConnected && <button type="button" onClick={onOpenSettings}>{t("chat.configureGatewayTitle")}</button>}
+        {welcomeSecondary}
         <details><summary>{t("home.examples")}</summary>{stream}</details>
       </div>
     </div>}

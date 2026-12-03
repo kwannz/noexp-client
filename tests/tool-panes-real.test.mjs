@@ -66,7 +66,7 @@ test("[UX-01] tool panes: unbound empty state, focus after close and cancel, 390
       return el?.dataset?.testid === ${JSON.stringify(name)} || el?.getAttribute("aria-label") === ${JSON.stringify(name)}; })()`);
     const select = async (title) => {
       await selectHistoryItem(page, title);
-      await until(() => js(`document.querySelector("main")?.textContent.includes(${JSON.stringify(title)})`), "The selected task should load: " + title);
+      await until(() => js(`(() => { const m = document.querySelector("main"); return m?.getAttribute("aria-label") === ${JSON.stringify(title)} || Boolean(m?.textContent.includes(${JSON.stringify(title)})); })()`), "The selected task should load: " + title);
     };
     // The browser tab is named "ego lite", with its session count once a session exists.
     const tabLabel = (tab) => tab !== "ego lite" ? tab

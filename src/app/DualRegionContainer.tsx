@@ -19,13 +19,12 @@ interface DualRegionContainerProps {
   chatPane: ReactNode;
   workspacePane: ReactNode;
   sidePane: ReactNode;
-  openSideAction: ReactNode;
 }
 
 export function DualRegionContainer({
   layout, splitOpen, isCompactViewport: compact, narrowActivePane: pane, onNarrowPaneChange,
   showPaneSwitcher, regionsContainerRef, isDraggingSplit, dragSwapTargetRegion,
-  onStartSplitDrag, onResetSplitWidth, chatPane, workspacePane, sidePane, openSideAction,
+  onStartSplitDrag, onResetSplitWidth, chatPane, workspacePane, sidePane,
 }: DualRegionContainerProps) {
   const { t } = useI18n();
   const hasDock = splitOpen || Boolean(sidePane);
@@ -70,7 +69,6 @@ export function DualRegionContainer({
           className={cn("min-h-0 min-w-0 w-full flex-1", toolsVisible ? "flex" : "hidden")}>{workspacePane}</div>}
         {sidePane && <div data-workspace-region="side"
           className={cn("min-h-0 min-w-0 w-full flex-1 overflow-hidden border-t border-hairline", sideVisible ? "flex" : "hidden")}>{sidePane}</div>}
-        {!compact && splitOpen && !sidePane && openSideAction}
       </div>
     </div>
   </div>;

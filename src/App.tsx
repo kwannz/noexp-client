@@ -620,29 +620,31 @@ export function App() {
           const welcome = showMainWelcome({
             tree: treeView, owner: activeConvId, ready: mainSelection.phase === "ready",
             running: activeConvId !== null && runningConversationIds.has(activeConvId),
-            approval: pendingApprovals.length > 0 || activeWorkflow?.stage === "awaiting_approval",
+            pendingApprovals, activeWorkflow,
             toolsOpen: dockOpen,
           });
+          const chatActions = <>
+            <button type="button" disabled={mainSelection.phase !== "ready" || !activeConvId} onClick={() => {
+              if (activeConvId) useGroupStore.getState().patch(activeConvId, { editing: true });
+            }} className="rounded-md px-2 py-1 text-xs text-ink-secondary hover:bg-subtle">{t("group.title")}</button>
+            <button type="button" disabled={mainSelection.phase !== "ready" || !activeConvId || side.isOpening} onClick={() => void side.open()}
+              className="rounded-md px-2 py-1 text-xs text-ink-secondary hover:bg-subtle">{t("side.open")}</button>
+          </>;
           const chatPane = (
             <main
               key="panel-chat"
+              aria-label={treeView?.conversation.title || t("layout.chatPaneTitle")}
               data-workspace-home={welcome || undefined}
               style={{ contain: "layout style" }}
               className="flex-1 min-w-0 h-full flex flex-col bg-canvas workspace-ambient relative"
             >
-              <WorkspacePanelHeader compact canSwap={allowSwap} onSwap={swapPanels}
-                  swapTestId="chat-swap-btn" actions={<>
-                    <button type="button" disabled={mainSelection.phase !== "ready" || !activeConvId} onClick={() => {
-                      if (activeConvId) useGroupStore.getState().patch(activeConvId, { editing: true });
-                    }} className="rounded-md px-2 py-1 text-xs text-ink-secondary hover:bg-subtle">{t("group.title")}</button>
-                    <button type="button" disabled={mainSelection.phase !== "ready" || !activeConvId || side.isOpening} onClick={() => void side.open()}
-                      className="rounded-md px-2 py-1 text-xs text-ink-secondary hover:bg-subtle">{t("side.open")}</button>
-                  </>}
+              {!welcome && <WorkspacePanelHeader compact canSwap={allowSwap} onSwap={swapPanels}
+                  swapTestId="chat-swap-btn" actions={chatActions}
                   onPointerDown={allowSwap ? (e) => startPanelHeaderDrag(layout.placement.chat, e) : undefined}>
                   <span className="text-[11.5px] font-medium text-ink-secondary truncate">
                     {treeView?.conversation.title || t("layout.chatPaneTitle")}
                   </span>
-                </WorkspacePanelHeader>
+                </WorkspacePanelHeader>}
               <WorkspaceEnvironment welcome={welcome}
                 onWorkspaceCreated={handleWorkspaceCreated}
                 conversationId={activeConvId} workspaceRoot={activeWorkspaceCwd} folderPickerOpen={folderPickerOpen}
@@ -686,6 +688,7 @@ export function App() {
                   onWorkflow={commonChat.onOpenWorkflows}
                   onSkills={() => openSkillsFor(activeConvId)}
                   onBrowser={() => handleToggleSplit("browser")} /> : undefined}
+                welcomeSecondary={welcome ? chatActions : undefined}
                 selectedPresetId={selectedPresetId} inputRef={composerInputRef}
                 autoFocus={isCompactViewport && pane === "chat" && !overlaysCoverChat}
                 usage={activeConvId ? usageByConversation[activeConvId] ?? null : null}
@@ -693,7 +696,7 @@ export function App() {
                 onSelectSpace={(id) => { setActiveSpaceId(id); setSplitTab("browser"); setSplitOpen(true); }}
                 onChangePermissionMode={(mode) => void handleChangePermissionMode(mode)}
                 workflowPlanSlot={
-                  activeWorkflow?.stage === "awaiting_approval" ? (
+                  activeWorkflow?.conversationId === activeConvId && activeWorkflow.stage === "awaiting_approval" ? (
                     <PlanApprovalCard
                       workflow={activeWorkflow}
                       busy={workflowMutating}
@@ -827,8 +830,6 @@ export function App() {
                 onResetSplitWidth={resetSplitWidth}
                 chatPane={chatPane}
                 workspacePane={workspacePane}
-                openSideAction={activeConvId && mainSelection.phase === "ready" &&
-                  <button type="button" onClick={() => void side.open()} className="shrink-0 border-t border-hairline bg-surface px-3 py-2 text-left text-xs text-ink-secondary hover:bg-subtle">{t("side.open")}</button>}
                 sidePane={side.current ? <section aria-label={t("side.title")} className="flex h-full w-full min-w-0 flex-col bg-canvas">
                     <div className="flex h-10 shrink-0 items-center gap-2 border-b border-hairline px-2 text-xs">
                       <strong className="shrink-0">{t("side.title")}</strong>

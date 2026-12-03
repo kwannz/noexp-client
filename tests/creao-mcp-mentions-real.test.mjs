@@ -113,7 +113,7 @@ test("[CREAO-06] @ in the running app inserts an enabled MCP tool's name, the mo
   };
 
   await selectHistoryItem(page, "MCP chat");
-  await until(() => js(`document.querySelector("main")?.textContent.includes("MCP chat")`), "The chat opens");
+  await until(() => js(`document.querySelector("main")?.getAttribute("aria-label") === "MCP chat"`), "The chat opens");
   await until(() => js(`!!document.querySelector(".workspace-composer textarea")`), "The composer is ready");
 
   // While the plugin list is on its way the menu says so; then the real tools are offered by model name.
