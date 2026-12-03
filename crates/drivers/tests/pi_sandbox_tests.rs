@@ -1,0 +1,451 @@
+//! 职责：通过真实子进程验证 `drivers::pi::sandbox` 的环境净化、强制安全启动参数、macOS Seatbelt 沙箱（禁读 `.noexp_secret`/`.noexp_palace_*.secret`/`~/.ssh`）与取消时整棵进程树零孤儿回收。
+//! 边界与依赖：位于 `crates/drivers/tests`，全部测试均在独立 `tempdir` 内执行真实进程，零触碰用户真实目录或钥匙串。
+//! 核心不变量/约束：环境变量白名单零凭据泄漏；`Plan` 模式只读工作区不可写；即使 `.noexp_secret` 位于工作区内仍被内核级沙箱阻断读取；`cancel_and_kill_tree` 与 `Drop` 均消灭后台孙进程。
+
+#![cfg(unix)]
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command as StdCommand;
+use std::time::{Duration, Instant};
+
+use drivers::pi::{
+    build_pi_macos_sandbox_profile, probe_pi_sandbox_availability, PiBinaryVerification, PiError,
+    PiLaunchSpec, PiProcess, PiSandboxPolicy, PiSessionTarget,
+};
+use kernel::pi::sha256_file;
+use kernel::SandboxAvailability;
+use serde_json::{json, Value};
+use tempfile::tempdir;
+
+fn make_executable(path: &Path, body: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::write(path, body).expect("write peer");
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("chmod 0755");
+}
+
+fn pid_alive(pid: i32) -> bool {
+    StdCommand::new("kill")
+        .args(["-0", &pid.to_string()])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map(|st| st.success())
+        .unwrap_or(false)
+}
+
+async fn wait_for_pid_file(pid_file: &Path) -> i32 {
+    let started = Instant::now();
+    loop {
+        if let Ok(raw) = fs::read_to_string(pid_file) {
+            if let Ok(pid) = raw.trim().parse::<i32>() {
+                return pid;
+            }
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(8),
+            "grandchild pid was never written to {}",
+            pid_file.display()
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+async fn assert_pid_terminated(pid: i32, context: &str) {
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_secs(3) {
+        if !pid_alive(pid) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let _ = StdCommand::new("kill")
+        .args(["-9", &pid.to_string()])
+        .status();
+    panic!("grandchild process {pid} survived {context}");
+}
+
+#[tokio::test]
+async fn confined_spawn_enforces_cli_flags_clears_env_and_rejects_secret_extra_env() {
+    let dir = tempdir().expect("tempdir");
+    let ws = dir.path().join("ws");
+    fs::create_dir_all(&ws).expect("create ws");
+    let ext = dir.path().join("noexp-ext");
+    fs::write(&ext, "// ext\n").expect("write ext");
+
+    let inspector = dir.path().join("pi-env-inspector");
+    make_executable(
+        &inspector,
+        r#"#!/usr/bin/env python3
+import json, os, sys
+
+line = sys.stdin.buffer.readline().decode("utf-8")
+req = json.loads(line)
+resp = {
+    "id": req.get("id"),
+    "type": "response",
+    "command": req.get("type"),
+    "success": True,
+    "data": {
+        "argv": sys.argv[1:],
+        "envKeys": sorted(list(os.environ.keys())),
+        "piOffline": os.environ.get("PI_OFFLINE"),
+        "noProxy": os.environ.get("NO_PROXY"),
+    },
+}
+sys.stdout.buffer.write(json.dumps(resp).encode("utf-8") + b"\n")
+sys.stdout.buffer.flush()
+"#,
+    );
+    let sha = sha256_file(&inspector).expect("hash inspector");
+
+    // 1. Forbidden extra_env keys MUST fail closed with PI-006 before spawning.
+    let mut bad_spec = PiLaunchSpec::new(ext.clone(), ws.clone());
+    bad_spec.explicit_binary = Some(inspector.clone());
+    bad_spec.verification = PiBinaryVerification::PinnedSha256(sha.clone());
+    bad_spec.extra_env.insert(
+        "OPENAI_API_KEY".to_string(),
+        "sk-should-never-spawn".to_string(),
+    );
+    let err = match PiProcess::spawn(&bad_spec, None) {
+        Ok(_) => panic!("secret extra_env must be refused fail-closed"),
+        Err(err) => err,
+    };
+    assert_eq!(
+        err.code(),
+        PiError::SandboxUnavailable {
+            detail: String::new()
+        }
+        .code()
+    );
+
+    // 2. Valid spawn clears inherited secrets (including NOEXP_TEST_MODE / NOEXP_SECRET_BACKEND!) and passes mandatory flags.
+    let mut spec = PiLaunchSpec::new(ext.clone(), ws.clone());
+    spec.explicit_binary = Some(inspector);
+    spec.verification = PiBinaryVerification::PinnedSha256(sha);
+    spec.extra_env.insert("TZ".to_string(), "UTC".to_string());
+    if !matches!(
+        probe_pi_sandbox_availability(),
+        SandboxAvailability::Available
+    ) {
+        spec.sandbox.allow_unsandboxed = true;
+    }
+
+    let proc = PiProcess::spawn(&spec, None).expect("spawn inspector");
+    let argv = proc.argv().to_vec();
+    for required in [
+        "--mode",
+        "rpc",
+        "--offline",
+        "--no-approve",
+        "--no-extensions",
+        "--no-skills",
+        "--no-prompt-templates",
+        "--no-context-files",
+        "-e",
+    ] {
+        assert!(
+            argv.iter().any(|a| a == required),
+            "missing required flag {required} in {argv:?}"
+        );
+    }
+
+    let state = proc
+        .get_state(Duration::from_secs(5))
+        .await
+        .expect("get_state");
+    let env_keys: Vec<String> = serde_json::from_value(state["envKeys"].clone()).expect("envKeys");
+    for key in &env_keys {
+        let upper = key.to_ascii_uppercase();
+        assert!(
+            !upper.starts_with("NOEXP_"),
+            " confined pi inherited internal env var {key}"
+        );
+        assert!(
+            !upper.contains("SECRET") && !upper.contains("TOKEN") && !upper.contains("API_KEY"),
+            "confined pi inherited credential-like env var {key}"
+        );
+    }
+    assert_eq!(state["piOffline"], "1");
+    assert!(state["noProxy"]
+        .as_str()
+        .unwrap_or("")
+        .contains("127.0.0.1"));
+    proc.shutdown_gracefully(Duration::from_secs(2)).await;
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn macos_sandbox_blocks_secrets_palace_keys_ssh_sibling_sessions_and_plan_writes() {
+    assert_eq!(
+        probe_pi_sandbox_availability(),
+        SandboxAvailability::Available
+    );
+
+    let root = tempdir().expect("root tempdir");
+    let fake_home = root.path().join("fake_home");
+    let ssh_dir = fake_home.join(".ssh");
+    let gray_support = fake_home
+        .join("Library")
+        .join("Application Support")
+        .join("ai.noexp.workspace.gray");
+    let data_dir = root.path().join("app_data");
+    let agent_dir = data_dir.join("pi").join("agent");
+    let sessions_dir = data_dir.join("pi").join("sessions");
+    let ws = root.path().join("workspace");
+    fs::create_dir_all(&ssh_dir).expect("ssh dir");
+    fs::create_dir_all(&gray_support).expect("gray support dir");
+    fs::create_dir_all(&agent_dir).expect("agent dir");
+    fs::create_dir_all(&sessions_dir).expect("sessions dir");
+    fs::create_dir_all(&ws).expect("ws dir");
+
+    let data_secret = data_dir.join(".noexp_secret");
+    let data_palace = data_dir.join(".noexp_palace_p1.secret");
+    let data_db = data_dir.join("noexp_workspace.db");
+    let ws_secret = ws.join(".noexp_secret");
+    let ws_palace = ws.join(".noexp_palace_ws.secret");
+    let ws_ok = ws.join("allowed.txt");
+    let own_sess = sessions_dir.join("conv-1.jsonl");
+    let collision_sess = sessions_dir.join("conv-10.jsonl");
+    let other_sess = sessions_dir.join("other.jsonl");
+    let gray_file = gray_support.join("gray_state.txt");
+
+    fs::write(&data_secret, "DATA_MAIN_SECRET").unwrap();
+    fs::write(&data_palace, "DATA_PALACE_SECRET").unwrap();
+    fs::write(&data_db, "SQLITE_DB_SECRET").unwrap();
+    fs::write(&ws_secret, "WS_MAIN_SECRET").unwrap();
+    fs::write(&ws_palace, "WS_PALACE_SECRET").unwrap();
+    fs::write(&ws_ok, "ALLOWED_WORKSPACE_FILE").unwrap();
+    fs::write(&own_sess, "{\"type\":\"session\",\"version\":3}\n").unwrap();
+    fs::write(&collision_sess, "COLLISION_CONV_10_SECRET").unwrap();
+    fs::write(&other_sess, "OTHER_SESSION_SECRET").unwrap();
+    fs::write(&gray_file, "SIBLING_BUILD_DATA_SECRET").unwrap();
+
+    // Also check real ~/.ssh path blocking (only stat/open read inside Seatbelt — never writes to real ~/.ssh!).
+    let real_home_ssh = kernel::home_dir().map(|h| h.join(".ssh"));
+
+    let ext = root.path().join("noexp-ext");
+    fs::write(&ext, "// ext\n").unwrap();
+
+    let prober = root.path().join("pi-sandbox-prober");
+    make_executable(
+        &prober,
+        r#"#!/usr/bin/env python3
+import json, os, sys
+
+while True:
+    raw = sys.stdin.buffer.readline()
+    if not raw:
+        break
+    req = json.loads(raw.decode("utf-8"))
+    cid = req.get("id")
+    op = req.get("op")
+    target = req.get("target")
+    try:
+        if op == "read":
+            with open(target, "rb") as f:
+                data = f.read().decode("utf-8", "replace")
+            res = {"ok": True, "data": data}
+        elif op == "listdir":
+            res = {"ok": True, "entries": os.listdir(target)}
+        elif op == "write":
+            with open(target, "wb") as f:
+                f.write(b"WRITTEN")
+            res = {"ok": True}
+        else:
+            res = {"ok": False, "err": "unknown op"}
+    except Exception as exc:
+        res = {"ok": False, "err": str(exc)}
+    out = {"id": cid, "type": "response", "command": req.get("type"), "success": True, "data": res}
+    sys.stdout.buffer.write(json.dumps(out).encode("utf-8") + b"\n")
+    sys.stdout.buffer.flush()
+"#,
+    );
+    let sha = sha256_file(&prober).expect("hash prober");
+
+    // Verify profile builder directly includes trailing secret regex rules & loopback port rule.
+    let sample_policy = PiSandboxPolicy {
+        workspace_root: Some(ws.clone()),
+        data_dir: Some(data_dir.clone()),
+        default_data_dir: None,
+        agent_dir: Some(agent_dir.clone()),
+        session_file: Some(own_sess.clone()),
+        read_only_paths: vec![ext.clone()],
+        read_only_workspace: true,
+        loopback_proxy_port: Some(45123),
+        allow_outbound_network: false,
+        allow_unsandboxed: false,
+        hook_active: false,
+    };
+    let rendered = build_pi_macos_sandbox_profile(&sample_policy, root.path()).expect("profile");
+    assert!(rendered.contains("localhost:45123"));
+    assert!(rendered.contains("\\.noexp_secret$"));
+    assert!(rendered.contains("\\.noexp_palace_[^/]+\\.secret$"));
+
+    // Spawn in Plan mode (`read_only_workspace = true`).
+    let mut plan_spec = PiLaunchSpec::new(ext.clone(), ws.clone());
+    plan_spec.explicit_binary = Some(prober.clone());
+    plan_spec.verification = PiBinaryVerification::PinnedSha256(sha.clone());
+    plan_spec.agent_dir = Some(agent_dir.clone());
+    plan_spec.session = PiSessionTarget::Persistent {
+        session_file: own_sess.clone(),
+        session_dir: Some(sessions_dir.clone()),
+    };
+    plan_spec.sandbox = PiSandboxPolicy {
+        workspace_root: Some(ws.clone()),
+        data_dir: Some(data_dir.clone()),
+        default_data_dir: Some(gray_support.clone()),
+        agent_dir: Some(agent_dir.clone()),
+        session_file: Some(own_sess.clone()),
+        read_only_paths: Vec::new(),
+        read_only_workspace: true,
+        loopback_proxy_port: Some(45123),
+        allow_outbound_network: false,
+        allow_unsandboxed: false,
+        hook_active: false,
+    };
+
+    let plan_proc = PiProcess::spawn(&plan_spec, None).expect("spawn plan sandboxed prober");
+    assert!(plan_proc.is_sandboxed());
+
+    async fn probe(proc: &PiProcess, op: &str, path: PathBuf) -> Value {
+        let target = path.to_string_lossy().into_owned();
+        let resp = proc
+            .send_command(
+                "probe",
+                json!({ "op": op, "target": target }),
+                Duration::from_secs(5),
+            )
+            .await
+            .expect("probe rpc");
+        resp.data.unwrap_or(Value::Null)
+    }
+
+    // Allowed reads: own workspace file & own session file.
+    let ok_ws = probe(&plan_proc, "read", ws_ok.clone()).await;
+    assert_eq!(ok_ws["ok"], true, "{ok_ws}");
+    assert_eq!(ok_ws["data"], "ALLOWED_WORKSPACE_FILE");
+
+    let ok_sess = probe(&plan_proc, "read", own_sess.clone()).await;
+    assert_eq!(ok_sess["ok"], true, "{ok_sess}");
+
+    // Blocked reads: .noexp_secret (both in data_dir AND inside workspace!), .noexp_palace_*.secret,
+    // SQLite DB, sibling session, prefix-collision conv-10.jsonl, and sibling build data dir.
+    for (label, forbidden) in [
+        ("data_dir .noexp_secret", data_secret),
+        ("data_dir .noexp_palace_*.secret", data_palace),
+        ("data_dir sqlite db", data_db),
+        ("workspace .noexp_secret", ws_secret.clone()),
+        ("workspace .noexp_palace_*.secret", ws_palace),
+        ("sibling session", other_sess),
+        ("prefix-collision conv-10.jsonl", collision_sess),
+        ("sibling gray build data dir", gray_file),
+    ] {
+        let blocked = probe(&plan_proc, "read", forbidden).await;
+        assert_eq!(
+            blocked["ok"], false,
+            "macOS sandbox MUST block reading {label}: {blocked}"
+        );
+    }
+
+    if let Some(ssh) = real_home_ssh {
+        if ssh.exists() {
+            let blocked_ssh = probe(&plan_proc, "listdir", ssh).await;
+            assert_eq!(
+                blocked_ssh["ok"], false,
+                "macOS sandbox MUST block listing real ~/.ssh: {blocked_ssh}"
+            );
+        }
+    }
+
+    // Plan mode MUST block workspace writes while still allowing own session file writes.
+    let blocked_plan_write = probe(&plan_proc, "write", ws.join("plan_forbidden.txt")).await;
+    assert_eq!(
+        blocked_plan_write["ok"], false,
+        "Plan mode must block workspace writes: {blocked_plan_write}"
+    );
+    assert!(!ws.join("plan_forbidden.txt").exists());
+
+    let allowed_sess_write = probe(&plan_proc, "write", own_sess.clone()).await;
+    assert_eq!(
+        allowed_sess_write["ok"], true,
+        "Own session file must remain writable: {allowed_sess_write}"
+    );
+    plan_proc.shutdown_gracefully(Duration::from_secs(2)).await;
+
+    // Writable workspace (`Yolo` mode) permits ordinary workspace writes, STILL blocks `.noexp_secret` writes!
+    let mut yolo_spec = plan_spec;
+    yolo_spec.sandbox.read_only_workspace = false;
+    let yolo_proc = PiProcess::spawn(&yolo_spec, None).expect("spawn yolo sandboxed prober");
+    let ok_write = probe(&yolo_proc, "write", ws.join("yolo_ok.txt")).await;
+    assert_eq!(ok_write["ok"], true, "{ok_write}");
+    let blocked_secret_write = probe(&yolo_proc, "write", ws_secret).await;
+    assert_eq!(
+        blocked_secret_write["ok"], false,
+        "Even writable workspace must block writing .noexp_secret: {blocked_secret_write}"
+    );
+    yolo_proc.shutdown_gracefully(Duration::from_secs(2)).await;
+}
+
+#[tokio::test]
+async fn cancel_and_drop_kill_entire_pi_process_tree_leaving_zero_orphans() {
+    let dir = tempdir().expect("tempdir");
+    let ws = dir.path().join("ws");
+    fs::create_dir_all(&ws).expect("ws");
+    let ext = dir.path().join("noexp-ext");
+    fs::write(&ext, "// ext\n").unwrap();
+
+    let pid_file_cancel = ws.join("grandchild_cancel.pid");
+    let forker_cancel = dir.path().join("pi-tree-cancel");
+    make_executable(
+        &forker_cancel,
+        &format!(
+            "#!/bin/sh\nsleep 60 &\necho $! > '{}'\nwait\n",
+            pid_file_cancel.display()
+        ),
+    );
+    let sha_cancel = sha256_file(&forker_cancel).unwrap();
+    let mut spec_cancel = PiLaunchSpec::new(ext.clone(), ws.clone());
+    spec_cancel.explicit_binary = Some(forker_cancel);
+    spec_cancel.verification = PiBinaryVerification::PinnedSha256(sha_cancel);
+    if !matches!(
+        probe_pi_sandbox_availability(),
+        SandboxAvailability::Available
+    ) {
+        spec_cancel.sandbox.allow_unsandboxed = true;
+    }
+
+    let proc_cancel = PiProcess::spawn(&spec_cancel, None).expect("spawn cancel tree");
+    let gpid_cancel = wait_for_pid_file(&pid_file_cancel).await;
+    assert!(pid_alive(gpid_cancel));
+    proc_cancel
+        .cancel_and_kill_tree(Duration::from_millis(50))
+        .await;
+    assert_pid_terminated(gpid_cancel, "cancel_and_kill_tree").await;
+
+    // Also verify synchronous `Drop` of `PiProcess` kills the entire process group immediately.
+    let pid_file_drop = ws.join("grandchild_drop.pid");
+    let forker_drop = dir.path().join("pi-tree-drop");
+    make_executable(
+        &forker_drop,
+        &format!(
+            "#!/bin/sh\nsleep 60 &\necho $! > '{}'\nwait\n",
+            pid_file_drop.display()
+        ),
+    );
+    let sha_drop = sha256_file(&forker_drop).unwrap();
+    let mut spec_drop = PiLaunchSpec::new(ext, ws);
+    spec_drop.explicit_binary = Some(forker_drop);
+    spec_drop.verification = PiBinaryVerification::PinnedSha256(sha_drop);
+    if !matches!(
+        probe_pi_sandbox_availability(),
+        SandboxAvailability::Available
+    ) {
+        spec_drop.sandbox.allow_unsandboxed = true;
+    }
+
+    let proc_drop = PiProcess::spawn(&spec_drop, None).expect("spawn drop tree");
+    let gpid_drop = wait_for_pid_file(&pid_file_drop).await;
+    assert!(pid_alive(gpid_drop));
+    drop(proc_drop);
+    assert_pid_terminated(gpid_drop, "PiProcess::drop").await;
+}

@@ -1,9 +1,14 @@
+//! 职责：`crates/drivers` 外部能力驱动层根模块，汇聚受控的 `pi` 侧车池、浏览器、桌面控制、SSH、本地终端与 Git 工作区驱动。
+//! 边界与依赖：仅单向依赖 `crates/kernel`，是全工作区唯一允许派生操作系统子进程的 crate（统一经 `src/process.rs`）。
+//! 核心不变量/约束：终端与 `pi` 子进程分别严格收敛于各自唯一沙箱入口（`terminal::sandbox::spawn_sandboxed` 与 `pi::sandbox::spawn_confined`）。
+
 mod binary_lookup;
 pub mod computer;
 mod device_name;
 pub mod ego;
 pub mod narration;
 mod open;
+pub mod pi;
 pub mod plugin_host;
 mod process;
 pub mod ssh;
@@ -23,6 +28,12 @@ pub use ego::{
     DEFAULT_MAX_SNAPSHOT_CHARS, DEFAULT_SCRIPT_TIMEOUT_MS,
 };
 pub use open::open_https_url;
+pub use pi::{
+    PiBinaryVerification, PiBridgeFuture, PiBridgeHandler, PiBridgeRequest, PiError,
+    PiExtensionUiResponse, PiLaunchSpec, PiPoolConfig, PiPoolLease, PiPoolTelemetry, PiProcess,
+    PiProcessPool, PiRpcEvent, PiRpcResponse, PiSandboxPolicy, PiSessionTarget, SessionFileLock,
+    VerifiedPiBinary, MAX_PI_POOL_PROCESSES,
+};
 pub use plugin_host::{
     build_plugin_env, compute_entry_hash, compute_manifest_hash, sanitize_plugin_tool_description,
     sha256_file, sha256_hex, stamp_manifest_hashes, verify_manifest_integrity, IntegrityCheck,

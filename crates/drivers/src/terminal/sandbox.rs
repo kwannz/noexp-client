@@ -1,13 +1,6 @@
-//! R1 OS-level terminal sandbox (`crates/drivers/src/terminal/sandbox.rs`).
-//!
-//! Single terminal process spawning entrypoint (`spawn_sandboxed`) enforced by `pnpm check`.
-//! - macOS: runs every terminal command under `/usr/bin/sandbox-exec -p <profile>` (overridable
-//!   via `NOEXP_SANDBOX_EXEC_BIN`), blocking writes outside the bound workspace/worktree +
-//!   per-run temporary directory (or full read-only in Plan mode), and blocking reads of
-//!   `~/.ssh`, Keychains, `noexp` data directories, and sibling worktrees.
-//! - Non-macOS or unavailable `sandbox-exec`: never silently executes unsandboxed; returns
-//!   `TRM-020` unless the caller explicitly passes `allow_unsandboxed_once = true` after
-//!   obtaining per-command user approval through `AskGate`.
+//! 职责：提供终端子进程唯一沙箱派生入口 `spawn_sandboxed`，并向同 crate 的 `pi::sandbox` 共享 macOS Seatbelt（SBPL）路径转义与敏感目录收集辅助函数。
+//! 边界与依赖：位于 `crates/drivers/src/terminal`，仅依赖 `kernel` 与 `crate::process`，不跨模块泄露 `TRM-*` 错误码。
+//! 核心不变量/约束：终端命令仅在此文件调用 `process::spawn`；未获用户显式单次授权（`allow_unsandboxed_once`）时沙箱不可用一律 fail-closed 拒绝执行。
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -76,7 +69,7 @@ pub fn probe_sandbox_availability() -> SandboxAvailability {
     }
 }
 
-fn resolve_sandbox_exec_binary() -> Result<PathBuf, String> {
+pub(crate) fn resolve_sandbox_exec_binary() -> Result<PathBuf, String> {
     #[cfg(target_os = "macos")]
     {
         crate::binary_lookup::resolve_binary(&crate::binary_lookup::BinarySpec {
@@ -101,29 +94,44 @@ fn resolve_sandbox_exec_binary() -> Result<PathBuf, String> {
     }
 }
 
-fn canonicalize_best_effort(path: &Path) -> PathBuf {
-    match fs::canonicalize(path) {
-        Ok(canon) => canon,
-        Err(_) => path.to_path_buf(),
+pub(crate) fn canonicalize_best_effort(path: &Path) -> PathBuf {
+    if let Ok(canon) = fs::canonicalize(path) {
+        return canon;
     }
+    let mut missing_tail = Vec::new();
+    let mut cursor = path;
+    while let Some(parent) = cursor.parent() {
+        if let Some(name) = cursor.file_name() {
+            missing_tail.push(name.to_os_string());
+        } else {
+            break;
+        }
+        if let Ok(mut canon_parent) = fs::canonicalize(parent) {
+            for component in missing_tail.iter().rev() {
+                canon_parent.push(component);
+            }
+            return canon_parent;
+        }
+        cursor = parent;
+    }
+    path.to_path_buf()
+}
+
+pub(crate) fn escape_sbpl_str(path: &Path) -> Result<String, &'static str> {
+    let raw = path.to_string_lossy();
+    if raw.contains('\0') || raw.chars().any(|c| c.is_control()) {
+        return Err("Sandbox path contains forbidden control characters");
+    }
+    Ok(raw.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
 fn escape_sbpl_path(path: &Path) -> AppResult<String> {
-    let raw = path.to_string_lossy();
-    if raw.contains('\0') || raw.chars().any(|c| c.is_control()) {
-        return Err(AppError::coded(
-            "TRM-023",
-            ErrorClass::UserFixable,
-            "Sandbox path contains forbidden control characters",
-        ));
-    }
-    let escaped = raw.replace('\\', "\\\\").replace('"', "\\\"");
-    Ok(escaped)
+    escape_sbpl_str(path).map_err(|msg| AppError::coded("TRM-023", ErrorClass::UserFixable, msg))
 }
 
-fn collect_denied_read_dirs(
+pub(crate) fn collect_sensitive_host_read_dirs(
     workspace_canon: Option<&Path>,
-    policy: &TerminalSandboxPolicy,
+    data_dir: Option<&Path>,
     default_data_dir: Option<&Path>,
     home: &Path,
 ) -> Vec<PathBuf> {
@@ -139,7 +147,7 @@ fn collect_denied_read_dirs(
     );
     denied.push(PathBuf::from("/Library/Keychains"));
 
-    if let Some(ref data_dir) = policy.data_dir {
+    if let Some(data_dir) = data_dir {
         denied.push(canonicalize_best_effort(data_dir));
     }
     if let Some(default_dir) = default_data_dir {
@@ -164,7 +172,24 @@ fn collect_denied_read_dirs(
     denied
 }
 
-fn collect_ancestor_metadata_dirs(allowed_subpath: &Path, denied_dirs: &[PathBuf]) -> Vec<PathBuf> {
+fn collect_denied_read_dirs(
+    workspace_canon: Option<&Path>,
+    policy: &TerminalSandboxPolicy,
+    default_data_dir: Option<&Path>,
+    home: &Path,
+) -> Vec<PathBuf> {
+    collect_sensitive_host_read_dirs(
+        workspace_canon,
+        policy.data_dir.as_deref(),
+        default_data_dir,
+        home,
+    )
+}
+
+pub(crate) fn collect_ancestor_metadata_dirs(
+    allowed_subpath: &Path,
+    denied_dirs: &[PathBuf],
+) -> Vec<PathBuf> {
     let mut ancestors = Vec::new();
     for denied in denied_dirs {
         if allowed_subpath.starts_with(denied) && allowed_subpath != denied {
