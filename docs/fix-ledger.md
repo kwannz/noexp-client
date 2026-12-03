@@ -2191,3 +2191,14 @@ EGO-READY-01 渲染闭环补充：交付前沿真实调用路径发现自检条�
 修复：`discover` 在非 2xx 时用 `sse::reply_retry_after` 读 `Retry-After`、用 `sse::error_body` 读回复体、用 `sse::error_body_reason` 取网关原文并经同一张 `gateway_refusal::recognise` 识别（这两个已有函数改为 crate 内可见，不另写一份）；识别到就用表里的码与分类，识别不到才退回原来的 `NET-401`/`NET-429`/`NET-012`；网关原文接在状态后面。拒绝表补上平铺的 `API_KEY_QUOTA_EXHAUSTED`，与 OpenAI 式 `insufficient_quota` 同为 `NET-059`。
 
 先失败：`crates/net/src/responses/tests/refusals.rs::a_refused_model_directory_reports_the_refusal_the_gateway_names`，本机回环对端在真实套接字上对 `GET /v1/models` 依次回 403 `INSUFFICIENT_BALANCE`、401 `API_KEY_DISABLED`、429 `API_KEY_QUOTA_EXHAUSTED`、403 `GROUP_DISABLED` 与未识别的 401，经 `stream_turn` 真实走到目录查询。改动前第一例得到 `("NET-401", UserFixable)`、文字只有 "NOEXP model directory returned HTTP 403"（失败）；改动后依次为 `NET-055`、`NET-052`、`NET-059`、`NET-064` 与 `NET-401`，都带网关原文、都不重试。真机验收记为"未测"：需要真实 Key 处于欠费或停用状态，自动化修复任务未启动应用、未连真实网关。
+
+<a id="gwa-err-04"></a>
+### GWA-ERR-04（DBG-06）：流开始后以 `response.failed` 送来的网关拒绝也按各自的码说明
+
+来源：2026-12-03 debug 复核（`midstream-refusal-unmapped`、`dbg06-midstream-response-failed`，两条合并）。GWA-ERR-01 记录里"流已开始后的 `response.failed` 事件不在本项范围内"的那一半。
+
+原因：网关 sub2api 的 HTTP `/v1/responses` 在等用户并发槽位时会先发 SSE ping（`handler/openai_gateway_handler.go:613-620`，`streamStarted` 置真），等到后再查计费（同文件 622-643）；此时拒绝经 `handleStreamingAwareError`（4053-4075）写成 `response.failed`，`error.code` 为 `mapResponsesErrorCode(错误类型, "")`，即 `billing_error` 等（`handler/stream_error_event.go:60-80、160-179`）。客户端 `events.rs::terminal` 把它交给 `protocol::gateway_response_error`，这里从不查 `gateway_refusal` 的拒绝表，于是同一个"余额不足"在排过队时成了通用 `NET-001`（`AppError::Gateway`），看不到 `NET-058` 的充值说明；没排队时却是 `NET-058`。
+
+修复：拒绝表抽成 `gateway_refusal` 里唯一的 `lookup`，`recognise`（非 2xx 回复，带 `Retry-After`）与新增的 `recognise_in_stream`（流内事件）都查它；`gateway_response_error` 在超窗判断之后先查 `recognise_in_stream`，识别到就用表里的码与分类，仍不重发（B7-01）。流内的 `rate_limit_exceeded` 不进表：流开始后不再有 `Retry-After`，而且网关把上游 429 也写成这个码（`openai_gateway_handler.go:4022` 经 `stream_error_event.go:166-167`），无法分辨是哪种限制，仍按原来的通用暂时性分类并带网关原文。`error` 事件（WebSocket 上的 in-band 错误）同样经过这里。
+
+先失败：`crates/net/src/responses/tests/refusals.rs::a_refusal_sent_as_response_failed_after_pings_gets_its_own_code`，本机回环对端在真实套接字上回 200 SSE，先发两条 `: ping` 注释，再发网关原样的 `event: response.failed`。改动前 `billing_error` 得到 `("NET-001", Transient, Some(UserFixable), false)`（失败）；改动后 `billing_error` 为 `NET-058`、`model_not_found` 为 `NET-061`（用户可修复、不重试、带网关原文），上游 `rate_limit_exceeded` 仍为 `NET-001` 暂时性。辅助调用（`core/src/context/aux_turn.rs`）仍统一包成 `NET-032`，其测试不受影响。真机验收记为"未测"：需要真实 Key 在排队后被计费拒绝，自动化修复任务未启动应用、未连真实网关。

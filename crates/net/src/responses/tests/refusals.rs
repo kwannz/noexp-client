@@ -401,3 +401,81 @@ async fn a_refused_model_directory_reports_the_refusal_the_gateway_names() {
         stop.send(()).expect("stop");
     }
 }
+
+/// GWA-ERR-04: while a request waits for a user concurrency slot, the gateway keeps the stream
+/// alive with SSE pings; a billing refusal after the wait then arrives as `response.failed`
+/// with `error.code` = its error type (sub2api handler/openai_gateway_handler.go:613-643,
+/// 4053-4075; handler/stream_error_event.go:60-80, 160-179). It gets the same code as the same
+/// refusal before the stream, and is not re-sent (B7-01). Mid-stream `rate_limit_exceeded` is
+/// also what an upstream 429 becomes (openai_gateway_handler.go:4022), and no Retry-After can
+/// follow a started stream, so it keeps the generic transient classification.
+#[tokio::test]
+async fn a_refusal_sent_as_response_failed_after_pings_gets_its_own_code() {
+    let cases: [(&str, &str, &str, ErrorClass); 3] = [
+        (
+            "billing_error",
+            "Insufficient account balance",
+            "NET-058",
+            ErrorClass::UserFixable,
+        ),
+        (
+            "model_not_found",
+            "Model \"gpt-6.1-terra\" is not supported by any configured account in this group",
+            "NET-061",
+            ErrorClass::UserFixable,
+        ),
+        (
+            "rate_limit_exceeded",
+            "Upstream rate limit exceeded, please retry later",
+            "NET-001",
+            ErrorClass::Transient,
+        ),
+    ];
+    for (label, said, code, class) in cases {
+        let (port, stop) = spawn_mock_http_server(true, move |req, mut socket| async move {
+            assert_eq!((req.method.as_str(), req.path.as_str()), ("POST", "/v1/responses"));
+            let failed = json!({
+                "type": "response.failed",
+                "sequence_number": 0,
+                "response": {
+                    "id": "resp_x", "object": "response", "created_at": 1, "model": TERRA,
+                    "status": "failed", "output": [],
+                    "error": {"code": label, "message": said}
+                }
+            });
+            let wire = format!(": ping\n\n: ping\n\nevent: response.failed\ndata: {failed}\n\n");
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                wire.len()
+            );
+            socket.write_all(head.as_bytes()).await.expect("head");
+            socket.write_all(wire.as_bytes()).await.expect("stream");
+            socket.flush().await.expect("flush");
+        })
+        .await;
+        let client =
+            HttpModelClient::for_loopback(([127, 0, 0, 1], port).into()).expect("loopback gateway");
+        let cfg = GlobalConfig {
+            gateway_transport: GatewayTransport::Http,
+            ..GlobalConfig::default()
+        };
+        let (_source, mut cancel) = watch::channel(false);
+        let error = client
+            .stream_turn(request(&cfg, &[], &[]), &mut cancel, &|_, _| {})
+            .await
+            .expect_err("a failed response fails the attempt");
+        assert_eq!(
+            (
+                error.error.code(),
+                error.error.class(),
+                error.upstream_response_class,
+                error.retryable
+            ),
+            (code, class, Some(class), false),
+            "{label}: {}",
+            error.error
+        );
+        assert!(error.error.to_string().contains(said), "{}", error.error);
+        stop.send(()).expect("stop");
+    }
+}

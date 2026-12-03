@@ -165,6 +165,19 @@ pub(crate) fn gateway_response_error(
             partial_reasoning: partial_reasoning.to_owned(),
         });
     }
+    // A refusal the gateway names in the body gets the same code as before the stream
+    // (GWA-ERR-04); like every in-body error it is not re-sent.
+    if let Some(refusal) = crate::gateway_refusal::recognise_in_stream(value) {
+        return Some(StreamAttemptError {
+            error: AppError::coded(refusal.code, refusal.class, message)
+                .with_module(module_path!()),
+            retryable: false,
+            upstream_response_class: Some(refusal.class),
+            retry_after: None,
+            partial_content: partial_content.to_owned(),
+            partial_reasoning: partial_reasoning.to_owned(),
+        });
+    }
     let error = AppError::Gateway(message);
     let structured_transient = labels.into_iter().flatten().find_map(|field| {
         if let Some(status @ 400..=599) = field.as_u64() {

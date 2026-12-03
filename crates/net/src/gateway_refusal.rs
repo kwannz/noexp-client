@@ -16,11 +16,9 @@ const fn refusal(code: &'static str, class: ErrorClass) -> Option<Refusal> {
     Some(Refusal { code, class })
 }
 
-/// The refusal an unsuccessful reply's JSON body names: the flat `{"code": ...}` of the gateway's
-/// API key middleware, or the OpenAI-style `{"error": {"type"|"code": ...}}` of its Responses
-/// handler. `retry_after` is the reply's own `Retry-After`. File references are to sub2api
-/// `backend/internal`.
-pub(crate) fn recognise(body: &Value, retry_after: Option<Duration>) -> Option<Refusal> {
+/// The one refusal table. `rate_limited` decides the gateway's `rate_limit_exceeded`, which
+/// depends on where it arrived. File references are to sub2api `backend/internal`.
+fn lookup(body: &Value, rate_limited: impl Fn() -> Option<Refusal>) -> Option<Refusal> {
     use ErrorClass::{Transient, UserFixable};
     if let Some(code) = body.get("code").and_then(Value::as_str) {
         return match code {
@@ -71,19 +69,39 @@ pub(crate) fn recognise(body: &Value, retry_after: Option<Duration>) -> Option<R
             // server/middleware/middleware.go:84-91 via server/middleware/api_key_auth.go:318-322:
             // the key's own quota is used up; trying again cannot succeed.
             "insufficient_quota" => refusal("NET-059", UserFixable),
-            // handler/gateway_handler.go:2544-2569 sends this one type for three limits. The
-            // group/user RPM limit sends a Retry-After under a minute: retried after it. The
-            // key's 5h/1d/7d windows send none, and the user's daily/weekly/monthly platform
-            // quotas send the time to their reset, hours or days: used up until then, so not
-            // retried; a reset within the run engine's ceiling is waited for like the RPM.
-            "rate_limit_exceeded" => match retry_after {
-                Some(wait) if wait <= MAX_HONORED_RETRY_AFTER => refusal("NET-060", Transient),
-                _ => refusal("NET-062", UserFixable),
-            },
+            "rate_limit_exceeded" => rate_limited(),
             // handler/no_account_error.go:132 via handler/openai_gateway_handler.go:733-738, 749-753
             // (no upstream in the key's group serves it), and the group's model allowlist
             // server/middleware/group_model_allowlist.go:86 via middleware.go:131-137 (`code`).
             "model_not_found" => refusal("NET-061", UserFixable),
             _ => None,
         })
+}
+
+/// The refusal an unsuccessful reply's JSON body names: the flat `{"code": ...}` of the gateway's
+/// API key middleware, or the OpenAI-style `{"error": {"type"|"code": ...}}` of its Responses
+/// handler. `retry_after` is the reply's own `Retry-After`. File references are to sub2api
+/// `backend/internal`.
+pub(crate) fn recognise(body: &Value, retry_after: Option<Duration>) -> Option<Refusal> {
+    use ErrorClass::{Transient, UserFixable};
+    // handler/gateway_handler.go:2544-2569 sends this one type for three limits. The
+    // group/user RPM limit sends a Retry-After under a minute: retried after it. The
+    // key's 5h/1d/7d windows send none, and the user's daily/weekly/monthly platform
+    // quotas send the time to their reset, hours or days: used up until then, so not
+    // retried; a reset within the run engine's ceiling is waited for like the RPM.
+    lookup(body, || match retry_after {
+        Some(wait) if wait <= MAX_HONORED_RETRY_AFTER => refusal("NET-060", Transient),
+        _ => refusal("NET-062", UserFixable),
+    })
+}
+
+/// The refusal a `response.failed` or `error` event names once the reply has started, e.g. a
+/// billing refusal after the gateway kept the stream alive with pings while waiting for a user
+/// slot (handler/openai_gateway_handler.go:613-643 via 4053-4075 and
+/// handler/stream_error_event.go:60-80, 160-179) (GWA-ERR-04). A started stream carries no
+/// Retry-After, and there the gateway also names an upstream 429 `rate_limit_exceeded`
+/// (openai_gateway_handler.go:4022 via stream_error_event.go:166-167), so which limit that was
+/// is in its message only: it is left to the generic classification.
+pub(crate) fn recognise_in_stream(body: &Value) -> Option<Refusal> {
+    lookup(body, || None)
 }
