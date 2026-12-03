@@ -703,3 +703,111 @@ fn property_arbitrary_schema_mutations_always_archive_within_parent_and_rebuild_
 
     assert_eq!(fs::read_to_string(&outer_marker).unwrap(), "do-not-touch");
 }
+
+#[test]
+fn sto_squash_02_alter_table_rename_roundtrip_preserves_fingerprint_and_conversations() {
+    let dir = tempdir().expect("tempdir");
+    let db_path = dir.path().join("rename-roundtrip.db");
+
+    let conv_id = {
+        let store = SqliteStore::open_with_secret_mode(&db_path, SecretBackendMode::File)
+            .expect("initial open");
+        let conv = store
+            .create_conversation(Some("Persisted across rename roundtrip".into()), None, None)
+            .expect("create conversation");
+        conv.id
+    };
+
+    // SQLite rewrites bare identifiers like `message_nodes` to `"message_nodes"` across tables,
+    // foreign keys, and indexes when an `ALTER TABLE ... RENAME` round-trip occurs.
+    {
+        let conn = Connection::open(&db_path).expect("raw conn");
+        conn.execute_batch(
+            "ALTER TABLE message_nodes RENAME TO interrupted_side_test_nodes;
+             ALTER TABLE interrupted_side_test_nodes RENAME TO message_nodes;
+             ALTER TABLE conversations RENAME COLUMN ssh_profile_id TO ssh_profile_tmp;
+             ALTER TABLE conversations RENAME COLUMN ssh_profile_tmp TO ssh_profile_id;",
+        )
+        .expect("rename round-trip");
+        assert_eq!(
+            SchemaFingerprint::compute(&conn).expect("fingerprint after rename round-trip"),
+            *SchemaFingerprint::canonical()
+        );
+    }
+
+    let reopened =
+        SqliteStore::open_with_secret_mode(&db_path, SecretBackendMode::File).expect("reopen");
+    assert!(
+        reopened.legacy_archive_notice().is_none(),
+        "semantic no-op SQLite identifier quoting must never archive the database"
+    );
+    assert!(backup_files_in(dir.path(), "rename-roundtrip.db").is_empty());
+    assert_eq!(
+        reopened
+            .get_conversation(&conv_id)
+            .expect("conv survives")
+            .title,
+        "Persisted across rename roundtrip"
+    );
+}
+
+mod proptests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    const RENAMEABLE_TABLES: &[&str] = &[
+        "message_nodes",
+        "conversations",
+        "ssh_hosts",
+        "fanout_sessions",
+        "abandoned_workspace_receipts",
+        "queued_messages",
+        "todo_items",
+    ];
+
+    proptest! {
+        #[test]
+        fn prop_sto_squash_02_sqlite_quoted_bare_identifiers_preserve_canonical_fingerprint(
+            ops in prop::collection::vec(0usize..RENAMEABLE_TABLES.len(), 1..8),
+            ident_head in "[a-zA-Z_]",
+            ident_tail in "[a-zA-Z0-9_]{0,15}",
+            mixed_case in any::<bool>(),
+            str_literal in "[a-zA-Z_][a-zA-Z0-9_]{1,12}",
+        ) {
+            let conn = Connection::open_in_memory().expect("in-memory sqlite");
+            conn.execute_batch(baseline::BASELINE_DDL).expect("baseline ddl");
+            for idx in ops {
+                let table = RENAMEABLE_TABLES[idx];
+                let tmp = format!("__tmp_prop_{table}");
+                conn.execute_batch(&format!(
+                    "ALTER TABLE {table} RENAME TO {tmp}; ALTER TABLE {tmp} RENAME TO {table};"
+                ))
+                .expect("table rename round-trip");
+            }
+            prop_assert_eq!(
+                &SchemaFingerprint::compute(&conn).expect("compute fingerprint"),
+                SchemaFingerprint::canonical()
+            );
+
+            let ident = format!("{ident_head}{ident_tail}");
+            let cased = if mixed_case {
+                ident.to_ascii_lowercase()
+            } else {
+                ident.to_ascii_uppercase()
+            };
+            let unquoted_ddl = format!("CREATE TABLE {ident} (col TEXT DEFAULT '{str_literal}')");
+            let quoted_ddl = format!("CREATE TABLE \"{cased}\" (\"col\" TEXT DEFAULT '{str_literal}')");
+            prop_assert_eq!(normalize_sql(&unquoted_ddl), normalize_sql(&quoted_ddl));
+
+            // Single-quoted string literals must stay case-sensitive and distinct from identifiers.
+            let upper_lit = str_literal.to_ascii_uppercase();
+            let lower_lit = str_literal.to_ascii_lowercase();
+            if upper_lit != lower_lit {
+                let lit_a = format!("CREATE TABLE t (c TEXT DEFAULT '{lower_lit}')");
+                let lit_b = format!("CREATE TABLE t (c TEXT DEFAULT '{upper_lit}')");
+                prop_assert_ne!(normalize_sql(&lit_a), normalize_sql(&lit_b));
+            }
+        }
+    }
+}

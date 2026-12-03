@@ -344,6 +344,9 @@ for (const interrupted of ["before removing the receipt", "after removing the re
     assert.equal(entries.length, before ? 2 : 1);
     assert.ok(entries.includes("keep.txt"));
     db.exec("DROP TRIGGER interrupt_release");
+    if (!before) {
+      db.exec("DROP TABLE release_fault; DROP TABLE release_parent;");
+    }
     killServer();
     const resumed = await reopen();
     assert.equal((await resumed.command("get_workspace_status", args)).rootPath, newRoot);

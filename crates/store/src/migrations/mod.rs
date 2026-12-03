@@ -400,9 +400,21 @@ fn quote_ident(ident: &str) -> String {
     format!("\"{}\"", ident.replace('"', "\"\""))
 }
 
-/// Collapses ASCII whitespace outside single/double-quoted literals, strips optional Spaces around
-/// `(`, `)`, `,`, and `;`, and uppercases unquoted SQL tokens so equivalent formatting produces the
-/// exact same canonical string while preserving every constraint and default literal verbatim.
+fn is_bare_sql_ident(ident: &str) -> bool {
+    let mut bytes = ident.bytes();
+    let Some(first) = bytes.next() else {
+        return false;
+    };
+    if !(first.is_ascii_alphabetic() || first == b'_') {
+        return false;
+    }
+    bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+/// Collapses ASCII whitespace outside single/double-quoted tokens, strips optional spaces around
+/// `(`, `)`, `,`, and `;`, canonicalizes double-quoted bare SQLite identifiers (`"message_nodes"`
+/// -> `MESSAGE_NODES`) so `ALTER TABLE ... RENAME` round-trips preserve the canonical fingerprint,
+/// and preserves single-quoted string literals and non-bare quoted identifiers verbatim.
 fn normalize_sql(sql: &str) -> String {
     let bytes = sql.trim().trim_end_matches(';').trim().as_bytes();
     let mut tokens: Vec<String> = Vec::new();
@@ -427,6 +439,13 @@ fn normalize_sql(sql: &str) -> String {
                     break;
                 }
                 i += 1;
+            }
+            if quote == b'"' && i - start >= 2 && bytes[i - 1] == b'"' {
+                let unescaped = sql[start + 1..i - 1].replace("\"\"", "\"");
+                if is_bare_sql_ident(&unescaped) {
+                    tokens.push(unescaped.to_ascii_uppercase());
+                    continue;
+                }
             }
             tokens.push(sql[start..i].to_string());
             continue;

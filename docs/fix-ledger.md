@@ -2286,4 +2286,13 @@ EGO-READY-01 渲染闭环补充：交付前沿真实调用路径发现自检条�
 
 验证：`PROPTEST_CASES=256` 下 `kernel_contract` 6/6 全通过，`tests/props/run-contract.test.mjs` 全通过，`pnpm check --strict` 21/21 零告警。
 
+<a id="sto-squash-02"></a>
+### STO-SQUASH-02（计划 01 阶段 2 集成）：规范化 SQLite 双引号裸标识符避免 `ALTER TABLE` 往返误触发归档
+
+来源：阶段 2 三分支集成联调执行全量 `pnpm test:ts` 时，捕获两处跨层交互失败：(1) SQLite 在执行 `ALTER TABLE ... RENAME` 往返（如 `tests/side-chat-real.test.mjs` 故障注入恢复）后会将 `sqlite_master.sql` 中的裸标识符重写为双引号标识符（如 `"message_nodes"`），而 `normalize_sql` 未将其与无引号裸标识符归一，导致重启重开时误判指纹漂移并归档重建数据库；(2) `tests/managed-workspaces.test.mjs` 延迟外键故障注入分支在 `reopen()` 前仅清理了触发器而遗留了故障辅助表 `release_fault`/`release_parent`。
+
+修复：`crates/store/src/migrations/mod.rs` 的 `normalize_sql` 将双引号包裹的合法裸 SQLite 标识符（`[A-Za-z_][A-Za-z0-9_]*`）统一规范化为大写无引号词元，同时原样保留单引号字符串字面量与含特殊字符的引号标识符；`tests/managed-workspaces.test.mjs` 在 `reopen()` 前同步清理故障注入表 `release_fault` 与 `release_parent`。
+
+先失败：`crates/store/src/migrations/tests.rs` 新增 `sto_squash_02` 往返回归与 `proptest` 属性测试（随机多表 `ALTER TABLE ... RENAME` 往返、大小写引号裸标识符等价及单引号字符串字面量区分），修复前在最小反例 `ops = [0]` 立即失败，修复后 `PROPTEST_CASES=256` 下 `store` 全套测试与 `managed-workspaces`、`side-chat-real` 42/42 全通过。
+
 
