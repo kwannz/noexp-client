@@ -355,6 +355,7 @@ test("[UX-01] tool panes: unbound empty state, focus after close and cancel, 390
       const pane = '[data-testid="review-pane"]', notice = '[data-testid="review-notice"]';
       await select(reviewA.title);
       await openTool("Review");
+      await click(pane, "This turn");
       await clickElement(page, '[data-testid="review-rollback-button"]');
       const rollback = await holdCommand(page, "rollback_checkpoint");
       await clickElement(page, '[data-testid="review-confirm-rollback"]');
