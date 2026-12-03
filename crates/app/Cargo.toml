@@ -25,10 +25,11 @@ ts-rs = { version = "10", features = ["no-serde-warnings"] }
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
-rusqlite = { version = "0.32", features = ["bundled"] }
-net = { path = "../net", features = ["test-gateway"] }
-tempfile = "3"
 dunce = "1"
+net = { path = "../net", features = ["test-gateway"] }
+proptest.workspace = true
+rusqlite = { version = "0.32", features = ["bundled"] }
+tempfile = "3"
 
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]

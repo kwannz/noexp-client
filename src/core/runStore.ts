@@ -1,8 +1,7 @@
 /**
- * Single Source of Truth (M4 / M12 #6):
- * Sole owner of live run lifecycle state (`runs`, `latestRunIdByConversation`,
- * active run ID, streaming message ID, phase, and terminal flags) driven
- * exclusively by sequenced backend run events.
+ * 职责：前端运行生命周期唯一事实源（`runs`、`latestRunIdByConversation`、阶段与终态标记），严格由后端定序事件驱动。
+ * 边界与依赖：属于 `src/core/` 公共核心层，仅依赖 `zustand`、`@/core/bindings` 与 `@/core/log`，不引用任何 `features/` 模块。
+ * 核心不变量/约束：终态 `RunPhase` 一旦确立永不回退或被异构终态覆写；`prevSeq >= 0` 下任意 `seq > prevSeq + 1` 均上报缺口触发重放。
  */
 import { create } from "zustand";
 import type {
@@ -53,6 +52,10 @@ function isTerminalRunPhase(phase: RunPhase): boolean {
     case "awaiting_approval":
     case "self_healing":
       return false;
+    default: {
+      const _exhaustive: never = phase;
+      return _exhaustive;
+    }
   }
 }
 
@@ -93,7 +96,7 @@ function checkSequence(
   if (normalized <= prevSeq) {
     return { ok: false, gap: null, nextSeq: prevSeq };
   }
-  if (prevSeq > 0 && normalized > prevSeq + 1) {
+  if (normalized > prevSeq + 1) {
     return {
       ok: false,
       gap: {
@@ -146,14 +149,16 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
       return { applied: false, gap: seqCheck.gap };
     }
     const incomingTerminal = Boolean(ev.terminal) || isTerminalRunPhase(ev.phase);
-    if (existing?.terminal && !incomingTerminal) {
-      logError(
-        "run-store",
-        "non_terminal_phase_after_terminal_rejected",
-        `[RUN-050] Rejected non-terminal phase '${ev.phase}' after terminal phase '${existing.phase}' for run ${ev.runId}`,
-        ev.runId,
-      );
-      return { applied: false, gap: null };
+    if (existing?.terminal) {
+      if (!incomingTerminal || existing.phase !== ev.phase) {
+        logError(
+          "run-store",
+          "non_terminal_phase_after_terminal_rejected",
+          `[RUN-050] Rejected phase '${ev.phase}' after terminal phase '${existing.phase}' for run ${ev.runId}`,
+          ev.runId,
+        );
+        return { applied: false, gap: null };
+      }
     }
     const nextRun: RunRuntimeState = {
       runId: ev.runId,
@@ -161,9 +166,9 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
       messageId: ev.messageId || (existing ? existing.messageId : ""),
       lastSeq: seqCheck.nextSeq,
       phase: existing?.terminal ? existing.phase : ev.phase,
-      detail: ev.detail ?? null,
+      detail: existing?.terminal ? (ev.detail ?? existing.detail) : (ev.detail ?? null),
       terminal: Boolean(existing?.terminal || incomingTerminal),
-      unconfirmedStop: existing ? existing.unconfirmedStop : false,
+      unconfirmedStop: false,
       updatedAt: Date.now(),
     };
     set((state) => ({
@@ -265,13 +270,16 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
     if (!seqCheck.ok) {
       return { applied: false, gap: seqCheck.gap };
     }
+    if (existing?.terminal && existing.phase !== "completed") {
+      return { applied: false, gap: null };
+    }
     const nextRun: RunRuntimeState = {
       runId: ev.runId,
       conversationId: ev.conversationId,
       messageId: ev.messageId || (existing ? existing.messageId : ""),
       lastSeq: seqCheck.nextSeq,
       phase: "completed",
-      detail: null,
+      detail: existing?.terminal ? existing.detail : null,
       terminal: true,
       unconfirmedStop: false,
       updatedAt: Date.now(),
@@ -293,19 +301,26 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
       return { applied: false, gap: seqCheck.gap };
     }
     const isTerminal = Boolean(ev.terminal);
+    if (existing?.terminal) {
+      if (!isTerminal || existing.phase !== "failed") {
+        return { applied: false, gap: null };
+      }
+    }
     const nextRun: RunRuntimeState = {
       runId: ev.runId,
       conversationId: ev.conversationId,
       messageId: ev.messageId || (existing ? existing.messageId : ""),
       lastSeq: seqCheck.nextSeq,
-      phase: isTerminal
-        ? "failed"
-        : existing
-          ? existing.phase
-          : "self_healing",
-      detail: ev.message,
+      phase: existing?.terminal
+        ? existing.phase
+        : isTerminal
+          ? "failed"
+          : existing
+            ? existing.phase
+            : "self_healing",
+      detail: ev.message || (existing ? existing.detail : null),
       terminal: Boolean(existing?.terminal || isTerminal),
-      unconfirmedStop: existing ? existing.unconfirmedStop : false,
+      unconfirmedStop: existing && !isTerminal ? existing.unconfirmedStop : false,
       updatedAt: Date.now(),
     };
     set((state) => ({
@@ -321,7 +336,7 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
   markUnconfirmedStop: (runId) => {
     set((state) => {
       const existing = state.runs[runId];
-      if (!existing) return state;
+      if (!existing || existing.terminal) return state;
       return {
         runs: {
           ...state.runs,

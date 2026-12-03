@@ -98,7 +98,7 @@ test("[2.4] getActiveRunIdForConversation reads directly from useRunStore withou
     runId: "run-42",
     conversationId: "conv-1",
     messageId: "msg-1",
-    seq: 2,
+    seq: 1,
     terminal: true,
     content: "ok",
     reasoning: null,
