@@ -93,7 +93,7 @@ test("[UI-04-REG] each registered tool opens from its single entry at 1440px and
 
     await until(() => js("document.querySelector('aside')?.textContent.includes('Registry task')"), "History should list the task");
     await selectHistoryItem(page, task.title);
-    await until(() => js(`document.querySelector("main")?.textContent.includes(${JSON.stringify(task.title)})`), "The task should load");
+    await until(() => js(`(() => { const m = document.querySelector("main"); return !!m && (m.getAttribute("aria-label") === ${JSON.stringify(task.title)} || m.textContent.includes(${JSON.stringify(task.title)})); })()`), "The task should load");
 
     // Opens a drawer tool from its single entry and returns the selector of the control focus
     // returns to: the entry itself, or the TopNav sidebar toggle when the narrow sidebar drawer

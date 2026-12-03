@@ -2205,3 +2205,39 @@ EGO-READY-01 渲染闭环补充：交付前沿真实调用路径发现自检条�
 
 先失败：`tests/layout-store-single-owner.test.mjs` 新增 `UI-ERG-05` 断言 `1180px` 下调用 `setSplitOpen(true)` 自动收起侧栏，修复前失败（`true !== false`）；修复后 `layout-store-single-owner` 与 `tests/tool-registry-real.test.mjs` 真实 Chromium 1180px 视口及 `Ctrl+Shift+K`/`Ctrl+Shift+B` 回归全部通过。
 
+<a id="ui-erg-06"></a>
+### UI-ERG-06（计划 02 阶段 2）：根治透明令牌、沉淀 `DiffView` 并合并右侧单一审查面板
+
+来源：UI 审计与 Codex/Claude Code 对标发现右侧并存 `diff` 与 `review` 两个标签、3 套重复 Diff 渲染器、`subtle`/`hairline` 缺少 RGB 通道导致 25 处 `/opacity` 失效、`DiffFileBlock` 用 `<button>` 包裹代码行阻断拖选复制、批注堆在文件尾、无变更时 `CommitFooter` 常驻占屏以及 `SplitWorkspace` 最大化写死 `top-12`。
+
+修复：(1) `src/index.css` 全部 4 套浅深预设补齐 `--bg-subtle-rgb`/`--bg-subtle-alpha` 与 `--border-hairline-rgb`/`--border-hairline-alpha` 并接入 `tailwind.config.ts` `<alpha-value>`，同时将 `.workspace-tool-tabs` 激活下划线统一为主强调色；(2) `src/features/workspace/diff.ts` 提升至 `src/core/diff.ts`（保留 C-quote 解码、512 KiB 保护、未跟踪文件与 Git blob `revision` 锚点并新增 `fromStructuredDiff`），新建共享 `src/ui/DiffView.tsx`（吸顶文件头、行号槽按钮、代码区自由拖选复制、三语状态徽章），迁移 `FanoutComparisonBar` 并删除 `classifyDiffLines`；(3) 从 `SplitPaneTab` 与 `TOOL_REGISTRY` 移除 `diff` 并把脏点迁至 `review`，删除 `WorkspaceDiffPanel.tsx` 与 `DiffFileBlock.tsx`；`ReviewPane` 保留 `working_tree` / `this_turn` / `conversation` 三档范围、展示分支与 worktree 上下文、文件头支持一键在 `Files` 中打开（经 `SplitWorkspace` 调用 `useFilesStore.getState().openFile`）、批注直接锚定到目标行下方、无变更时折叠 `CommitFooter`、用可折叠检查点与注入式 `hooksSlot: ReactNode` 替代二级子标签并统一由 `useReviewStore` 持有检查点状态；`SplitWorkspace` 动态测量最大化 `top` 偏移。
+
+验证：新增 `tests/ui-erg-06-unified-review.test.mjs` 并同步更新 9 组回归与三语 i18n 快照；`pnpm check` 21/21、`pnpm typecheck` 与 11 组 Node/Chromium 套件 46/46 通过。
+
+<a id="ui-erg-07"></a>
+### UI-ERG-07（计划 02 阶段 3）：消除顶部重复工作区路径与欢迎页干扰，修全欢迎页会话边界守卫
+
+来源：UI 审计发现非欢迎态本地会话上方 `EnvironmentSwitcher` 与 `WorkspaceBar` 重复显示路径、欢迎页仍常驻 `WorkspacePanelHeader`、右侧 Dock 底部重复出现 `openSideAction`、后台会话待审批 Ask 或 Workflow Plan 会误关空白新会话首页，且 `WorkspaceBar` 在 `conversationId === null` 时发起 `refreshStatus("")`。
+
+修复：`WorkspaceEnvironment` 与 `WorkspaceBar`（`inline={!welcome}`）收紧为单行自适应条并保留 `FLAKY-FANOUT-01` 弹窗顺序；`showMainWelcome === true` 时隐藏 `WorkspacePanelHeader`（在 `<main>` 补 `aria-label` 并在 `.workspace-home-secondary` 保留轻量群聊与侧聊入口）；移除 `DualRegionContainer` 重复的 `openSideAction`；将 `pendingApprovals` 与 `activeWorkflow` 均收窄至当前 `activeConvId`；`WorkspaceBar` 在 `conversationId === null` 时跳过刷新。
+
+验证：新增 `tests/ui-erg-07-chrome-welcome.test.mjs`（含真实 Chromium 空 ID 守卫与跨会话审批隔离）并同步更新受影响测试。
+
+<a id="ui-erg-08"></a>
+### UI-ERG-08（计划 02 阶段 3）：清理 `@ego lite` 重复入口、合并行内提示槽并瘦身 `Composer.tsx`
+
+来源：UI 审计发现 `Composer.tsx` 达 968 行逼近 1,000 行上限、`@` 菜单重复提供底部已有开关的 `@ego lite`、条件提示胶囊分散且流式 3 按钮并排易在窄屏折行。
+
+修复：保留 `@` 菜单中的技能项（对齐计划 01 阶段 9），移除重复的 `@ego lite`；合并 `commandNotice` 与 `skillInjectNotice` 为单一 `ComposerInlineNotice`；将流式队列与立即插话收拢进紧凑按钮组 `ComposerSubmitControls`（`ComposerActions.tsx`）并抽离横幅到 `ComposerBanners.tsx`，将 `Composer.tsx` 降至 756 行。
+
+验证：扩展 `tests/creao-composer-commands.test.mjs` 与 `tests/creao-mcp-mentions-real.test.mjs`，15 组 Node/Chromium 套件 89/89 通过。
+
+<a id="ui-erg-09"></a>
+### UI-ERG-09（计划 02 阶段 4）：沉淀共享 `useCommandList` 无头 Hook 并升级 `⌘K` 为可搜索命令面板
+
+来源：UI 审计发现占用 `⌘K` 的 `ModelCommandPalette` 无搜索、无键盘方向键导航、无滚动上限且缺 `ariaLabel`，而 `GlobalSearch` 已有一套独立的键盘列表状态机；同时 `Dialog` 的 `Escape` 处理缺少 CJK IME 组合守卫。
+
+修复：新建 `src/ui/useCommandList.ts` 供 `GlobalSearch` 与 `ModelCommandPalette` 共享（含 `combobox`/`listbox`/`aria-activedescendant`、方向键、IME 守卫、滚动跟随、缩容夹紧与跳过禁用项）；为 `src/ui/primitives.tsx` 的 `useFocusTrap` 补齐 `isImeComposing` 守卫；`ModelCommandPalette` 增加自动聚焦过滤框、`max-h-[55dvh]` 滚动列表、`<Dialog ariaLabel>`、空过滤态、`InlineNotice` 报错以及由 `src/app/AppDrawers.tsx` 注入的 `quickActions`（严守 `features/` 零依赖 `app/` 与 ADR-013 目录校验）。
+
+验证：新增 `tests/command-list.test.mjs`（含 150 轮随机不变量扫描）与 `tests/command-palette-real.test.mjs`（真实 Chromium `Ctrl+K`、切模型、跳转工具与中文 IME Enter/Escape 守卫），8 组套件 39/39 通过。
+
