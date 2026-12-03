@@ -25,7 +25,7 @@ pub(super) struct CreateResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) previous_response_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    prompt_cache_key: Option<String>,
+    pub(super) prompt_cache_key: Option<String>,
 }
 
 #[derive(Serialize)]

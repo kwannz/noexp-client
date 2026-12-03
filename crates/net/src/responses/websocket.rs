@@ -30,8 +30,33 @@ type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 #[derive(Default, Clone)]
 pub(crate) struct Sessions(Arc<Mutex<Vec<Arc<Lane>>>>);
 
+#[derive(Clone, PartialEq, Eq)]
+enum LaneScope {
+    Keyed(String),
+    Turn,
+    Auxiliary,
+}
+
+impl LaneScope {
+    fn from_request(req: &ModelStreamRequest<'_>) -> Self {
+        if let Some(key) = req.prompt_cache_key {
+            return Self::Keyed(key.to_owned());
+        }
+        if req.on_notice.is_none()
+            && req.on_accepted.is_none()
+            && req.tools.is_empty()
+            && req.reasoning_effort == ReasoningEffort::Default
+        {
+            Self::Auxiliary
+        } else {
+            Self::Turn
+        }
+    }
+}
+
 struct Lane {
     owner: watch::Receiver<bool>,
+    scope: LaneScope,
     state: Mutex<LaneState>,
 }
 
@@ -45,6 +70,8 @@ struct LaneState {
 struct Previous {
     id: String,
     model: String,
+    prompt_cache_key: Option<String>,
+    cache_key_id: Option<String>,
     prefix: Vec<Value>,
     instructions: String,
     tools: Vec<Value>,
@@ -61,29 +88,36 @@ struct Create<'a> {
 }
 
 impl Sessions {
-    async fn lane(&self, owner: &watch::Receiver<bool>) -> Arc<Lane> {
+    async fn lane(&self, owner: &watch::Receiver<bool>, scope: LaneScope) -> Arc<Lane> {
         let mut entries = self.0.lock().await;
-        if let Some(lane) = entries.iter().find(|entry| entry.owner.same_channel(owner)) {
+        if let Some(lane) = entries
+            .iter()
+            .find(|entry| entry.owner.same_channel(owner) && entry.scope == scope)
+        {
             return Arc::clone(lane);
         }
+        let has_watcher = entries.iter().any(|entry| entry.owner.same_channel(owner));
         let lane = Arc::new(Lane {
             owner: owner.clone(),
+            scope,
             state: Mutex::new(LaneState::default()),
         });
         entries.push(Arc::clone(&lane));
-        let weak = Arc::downgrade(&self.0);
-        let mut life = owner.clone();
-        tokio::spawn(async move {
-            // The run either cancels or drops its cancellation sender at teardown.
-            let completed = life.wait_for(|cancelled| *cancelled).await;
-            drop(completed);
-            if let Some(entries) = weak.upgrade() {
-                entries
-                    .lock()
-                    .await
-                    .retain(|entry| !entry.owner.same_channel(&life));
-            }
-        });
+        if !has_watcher {
+            let weak = Arc::downgrade(&self.0);
+            let mut life = owner.clone();
+            tokio::spawn(async move {
+                // The run either cancels or drops its cancellation sender at teardown.
+                let completed = life.wait_for(|cancelled| *cancelled).await;
+                drop(completed);
+                if let Some(entries) = weak.upgrade() {
+                    entries
+                        .lock()
+                        .await
+                        .retain(|entry| !entry.owner.same_channel(&life));
+                }
+            });
+        }
         lane
     }
 }
@@ -108,7 +142,7 @@ pub(super) async fn stream(
     if *cancel.borrow() {
         return Ok(Outcome::Finished(acc.finish(true)?));
     }
-    let lane = sessions.lane(cancel).await;
+    let lane = sessions.lane(cancel, LaneScope::from_request(req)).await;
     let mut lane = match wait(lane.state.lock(), cancel, deadline).await {
         Wait::Ready(lane) => lane,
         Wait::Cancelled => return Ok(Outcome::Finished(acc.finish(true)?)),
@@ -194,6 +228,8 @@ pub(super) async fn stream(
     };
     if let Some(previous) = lane.previous.take() {
         if previous.model == body.model
+            && previous.prompt_cache_key == body.prompt_cache_key
+            && previous.cache_key_id.as_deref() == req.prompt_cache_key
             && previous.instructions == body.instructions
             && previous.tools == body.tools
             && previous.effort == req.reasoning_effort
@@ -245,6 +281,8 @@ pub(super) async fn stream(
                                 lane.previous = Some(Previous {
                                     id,
                                     model: body.model,
+                                    prompt_cache_key: body.prompt_cache_key,
+                                    cache_key_id: req.prompt_cache_key.map(str::to_owned),
                                     prefix,
                                     instructions: body.instructions,
                                     tools: body.tools,

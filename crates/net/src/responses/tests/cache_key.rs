@@ -327,3 +327,205 @@ async fn a_websocket_refusal_named_by_param_resends_the_full_input_without_the_k
     assert_eq!(requests[2]["input"].as_array().map(Vec::len), Some(3));
     assert_eq!(requests[3]["previous_response_id"], "resp_3");
 }
+
+#[tokio::test]
+async fn websocket_validates_prompt_cache_key_and_isolates_auxiliary_lane_from_conversation_turns()
+{
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("listen");
+    let address = listener.local_addr().expect("address");
+    let origin = format!("http://{address}/v1");
+    let client = HttpModelClient::for_loopback(address).expect("explicit loopback");
+
+    let recorded: Arc<Mutex<Vec<(usize, Value)>>> = Arc::new(Mutex::new(Vec::new()));
+    let recorded_srv = Arc::clone(&recorded);
+    let seq = Arc::new(AtomicUsize::new(0));
+    let conn_counter = Arc::new(AtomicUsize::new(0));
+    let (stop_tx, mut stop_rx) = tokio::sync::oneshot::channel::<()>();
+
+    tokio::spawn(async move {
+        http::serve_initial_directory(&listener).await;
+        loop {
+            tokio::select! {
+                _ = &mut stop_rx => break,
+                accepted = listener.accept() => {
+                    let Ok((tcp, _)) = accepted else { break; };
+                    let conn_id = conn_counter.fetch_add(1, Ordering::SeqCst);
+                    let recorded_conn = Arc::clone(&recorded_srv);
+                    let seq_conn = Arc::clone(&seq);
+                    tokio::spawn(async move {
+                        let Ok(mut socket) = tokio_tungstenite::accept_async(tcp).await else {
+                            return;
+                        };
+                        while let Some(Ok(Message::Text(raw))) = socket.next().await {
+                            let create: Value = serde_json::from_str(&raw).expect("create json");
+                            let idx = seq_conn.fetch_add(1, Ordering::SeqCst) + 1;
+                            recorded_conn.lock().expect("record").push((conn_id, create));
+                            let event = json!({
+                                "type": "response.completed",
+                                "response": {
+                                    "id": format!("resp_{idx}"),
+                                    "status": "completed",
+                                    "output": [{"type": "message", "content": [{"type": "output_text", "text": format!("ok_{idx}")}]}],
+                                    "usage": {"input_tokens": 8, "output_tokens": 1, "total_tokens": 9}
+                                }
+                            });
+                            if socket.send(Message::Text(event.to_string().into())).await.is_err() {
+                                break;
+                            }
+                        }
+                    });
+                }
+            }
+        }
+    });
+
+    let cfg = GlobalConfig::default();
+    let (_source, mut cancel) = watch::channel(false);
+
+    // 1. Keyed main conversation turn 1 (`conv-alpha`), interleaved with an auxiliary request
+    //    sharing the exact same cancellation channel, followed by `conv-alpha` turn 2.
+    let mut alpha_history = vec![json!({"role": "user", "content": "alpha-1"})];
+    let out1 = client
+        .stream_turn(
+            ModelStreamRequest {
+                prompt_cache_key: Some("conv-alpha"),
+                ..request(&cfg, &alpha_history, &[])
+            },
+            &mut cancel,
+            &|_, _| {},
+        )
+        .await
+        .expect("alpha turn 1");
+    alpha_history.extend(out1.responses_output);
+
+    let mut aux_cancel = cancel.clone();
+    let aux_out = client
+        .stream_turn(
+            ModelStreamRequest::auxiliary(&cfg, "Summarize conversation", "alpha-1"),
+            &mut aux_cancel,
+            &|_, _| {},
+        )
+        .await
+        .expect("auxiliary turn");
+    assert_eq!(aux_out.content, "ok_2");
+
+    alpha_history.push(json!({"role": "user", "content": "alpha-2"}));
+    let out2 = client
+        .stream_turn(
+            ModelStreamRequest {
+                prompt_cache_key: Some("conv-alpha"),
+                ..request(&cfg, &alpha_history, &[])
+            },
+            &mut cancel,
+            &|_, _| {},
+        )
+        .await
+        .expect("alpha turn 2");
+    alpha_history.extend(out2.responses_output);
+
+    // 2. Switching `prompt_cache_key` to `conv-beta` on the same channel must NOT reuse `conv-alpha`'s previous_response_id.
+    alpha_history.push(json!({"role": "user", "content": "beta-1"}));
+    let out3 = client
+        .stream_turn(
+            ModelStreamRequest {
+                prompt_cache_key: Some("conv-beta"),
+                ..request(&cfg, &alpha_history, &[])
+            },
+            &mut cancel,
+            &|_, _| {},
+        )
+        .await
+        .expect("beta turn 1");
+    alpha_history.extend(out3.responses_output);
+
+    // 3. If `prompt_cache_key` becomes rejected for this account out-of-band (so `body.prompt_cache_key`
+    //    flips from `Some("conv-beta")` to `None` on the same `conv-beta` lane), `Previous` must NOT be reused!
+    client.reject_cache_key(&origin, &cfg.api_key);
+    alpha_history.push(json!({"role": "user", "content": "beta-2-after-reject"}));
+    let _out4 = client
+        .stream_turn(
+            ModelStreamRequest {
+                prompt_cache_key: Some("conv-beta"),
+                ..request(&cfg, &alpha_history, &[])
+            },
+            &mut cancel,
+            &|_, _| {},
+        )
+        .await
+        .expect("beta turn 2 after reject");
+
+    // 4. Unkeyed turn (`prompt_cache_key: None`) interleaved with `auxiliary` on a shared channel
+    //    must ALSO preserve the unkeyed turn's continuation state!
+    let (_sub_source, mut sub_cancel) = watch::channel(false);
+    let mut sub_history = vec![json!({"role": "user", "content": "sub-1"})];
+    let sub1 = client
+        .stream_turn(
+            request(&cfg, &sub_history, &[]),
+            &mut sub_cancel,
+            &|_, _| {},
+        )
+        .await
+        .expect("sub turn 1");
+    sub_history.extend(sub1.responses_output);
+
+    let mut sub_aux_cancel = sub_cancel.clone();
+    client
+        .stream_turn(
+            ModelStreamRequest::auxiliary(&cfg, "Title", "sub-1"),
+            &mut sub_aux_cancel,
+            &|_, _| {},
+        )
+        .await
+        .expect("sub aux");
+
+    sub_history.push(json!({"role": "user", "content": "sub-2"}));
+    client
+        .stream_turn(
+            request(&cfg, &sub_history, &[]),
+            &mut sub_cancel,
+            &|_, _| {},
+        )
+        .await
+        .expect("sub turn 2");
+
+    let _ = stop_tx.send(());
+    let seen = recorded.lock().expect("recorded").clone();
+    assert_eq!(seen.len(), 8);
+
+    // Request 0 (`conv-alpha` #1) and Request 2 (`conv-alpha` #2) share one lane and chain `resp_1`,
+    // whereas Request 1 (`auxiliary`) uses an isolated connection and never clobbers `resp_1`.
+    assert_ne!(
+        seen[0].0, seen[1].0,
+        "auxiliary request must use an isolated WebSocket lane"
+    );
+    assert_eq!(seen[0].0, seen[2].0, "main conversation keeps its own lane");
+    assert!(seen[1].1.get("previous_response_id").is_none());
+    assert_eq!(
+        seen[2].1["previous_response_id"], "resp_1",
+        "main conversation turn 2 must still chain from turn 1 after auxiliary call"
+    );
+
+    // Request 3 (`conv-beta` #1) must NOT reuse `conv-alpha`'s `resp_3`.
+    assert!(
+        seen[3].1.get("previous_response_id").is_none(),
+        "switching prompt_cache_key must not reuse previous_response_id"
+    );
+
+    // Request 4 (`conv-beta` #2 after cache key rejection) has wire `prompt_cache_key == None` vs
+    // `Previous` having `Some("conv-beta")`, so it must NOT reuse `resp_4`!
+    assert!(seen[4].1.get("prompt_cache_key").is_none());
+    assert!(
+        seen[4].1.get("previous_response_id").is_none(),
+        "Previous must validate wire prompt_cache_key matches before reusing previous_response_id"
+    );
+
+    // Request 5 (`sub` #1), Request 6 (`sub` aux), Request 7 (`sub` #2): unkeyed turn is also isolated from auxiliary!
+    assert_ne!(seen[5].0, seen[6].0);
+    assert_eq!(seen[5].0, seen[7].0);
+    assert_eq!(seen[7].1["previous_response_id"], "resp_6");
+}
