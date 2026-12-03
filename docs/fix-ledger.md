@@ -2159,3 +2159,13 @@ EGO-READY-01 渲染闭环补充：交付前沿真实调用路径发现自检条�
 修复：`tests/helpers/cleanup.mjs` 新增 `deferCleanup(t, release)`。每个测试上下文只注册一个 `t.after`，按后建先放的顺序调用 `cleanupResources`，任何一项失败都继续释放其余各项，最后把所有错误一起报告。注册了两个以上 `t.after` 的 16 个测试文件全部改用它。
 
 先失败：`tests/cleanup-resources.test.mjs` 的 `[TEST-CLEANUP-01]` 在临时目录写一个测试文件，按顺序登记临时目录、真实 HTTP 服务器和一个会失败的释放动作，再用独立的 `node --test` 进程运行它。用普通 `t.after` 时，释放顺序不对，服务器也没关；改用 `deferCleanup` 后，释放顺序为浏览器、服务器、目录，子进程按时退出，并且仍然报告失败。改过的 16 个文件和这个测试共 68 项，在本机真实运行全部通过，其中包括 CREAO-09。
+
+<a id="rel-gh-01"></a>
+### REL-GH-01（发布）：签名安装包和更新清单发布到 GitHub Releases
+
+来源：2026-12-03 用户决定，公开仓库 kwannz/noexp，用 GitHub Releases 做自动更新。原有 Release Installers 只产出 Actions artifacts，不建发行；`latest.json` 里的地址带 `macos/universal/` 这类构建目录，而 GitHub 的发行附件不分目录，按这个清单下载会 404。构建时也没有传入默认更新地址 `NOEXP_UPDATE_ENDPOINT`。
+
+修复：`clients/update-manifest.mjs` 新增 `assetUrl` 和 `--flat`。用 `--flat` 时，地址只用文件名，并拒绝同名附件。`release.yml` 构建时传入 `vars.NOEXP_UPDATE_ENDPOINT`；新增 `publish-github-release` 作业，只在 v* 标签时运行，权限只有这个作业是 `contents: write`。它先建草稿发行并上传全部安装包，再上传 latest.json，最后公开。`clients/test-release.mjs` 在 CI 里用真实签名包额外验证 `--flat` 清单，每个目标都对应一个不同的文件名，验证完恢复原清单。
+
+先失败：`tests/update-release.test.mjs` 的 `[REL-GH-01]`，导出 `assetUrl` 之前不能运行。
+

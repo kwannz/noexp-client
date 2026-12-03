@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { fixBaseUrl, releaseTargets, signedVersion } from "../clients/update-manifest.mjs";
+import { assetUrl, fixBaseUrl, releaseTargets, signedVersion } from "../clients/update-manifest.mjs";
 import { requireUpdatePublicKey, signingOverlay } from "../clients/signing.mjs";
 import { clientArgs } from "../clients/build-args.mjs";
 import { deferCleanup } from "./helpers/cleanup.mjs";
@@ -107,4 +107,15 @@ test("one reader returns the trimmed updater public key and names the variable w
   assert.equal(run.status, 1);
   assert.match(run.stderr, /NOEXP_UPDATE_PUBLIC_KEY is not set/);
   assert.deepEqual(readdirSync(dir), [], "nothing is written without a public key");
+});
+
+test("[REL-GH-01] a GitHub Release feed links each package by its own file name in the release, not by its build folder", () => {
+  const base = fixBaseUrl("https://github.com/kwannz/noexp/releases/download/v0.1.0");
+  assert.equal(assetUrl(base, ["macos", "universal", "noexp.app.tar.gz"], true),
+    "https://github.com/kwannz/noexp/releases/download/v0.1.0/noexp.app.tar.gz");
+  assert.equal(assetUrl(base, ["windows", "x86_64", "noexp_0.1.0_x64_en-US.msi"], true),
+    "https://github.com/kwannz/noexp/releases/download/v0.1.0/noexp_0.1.0_x64_en-US.msi");
+  // A plain static host keeps the build folders.
+  assert.equal(assetUrl(fixBaseUrl("https://updates.example.test/desktop"), ["linux", "arm64", "noexp_0.1.0_arm64.deb"], false),
+    "https://updates.example.test/desktop/linux/arm64/noexp_0.1.0_arm64.deb");
 });

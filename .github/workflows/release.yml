@@ -86,6 +86,8 @@ jobs:
           APPIMAGE_EXTRACT_AND_RUN: "1"
           NOEXP_CI_SIGNING: "1"
           NOEXP_UPDATE_PUBLIC_KEY: ${{ vars.NOEXP_UPDATE_PUBLIC_KEY }}
+          # Default update feed offered in Settings, compiled in like the public key.
+          NOEXP_UPDATE_ENDPOINT: ${{ vars.NOEXP_UPDATE_ENDPOINT }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: pnpm tauri:build --client ${{ matrix.client }} --ci ${{ matrix.client == 'macos' && '--target universal-apple-darwin' || '' }}
@@ -167,3 +169,43 @@ jobs:
         with:
           name: verified-update-manifest
           path: release/latest.json
+
+  publish-github-release:
+    name: Publish the signed release and its update feed on GitHub
+    needs: update-manifest
+    # Only a user-created v* tag publishes; manual runs keep their installers as Actions artifacts.
+    if: ${{ github.ref_type == 'tag' && vars.NOEXP_UPDATE_PUBLIC_KEY != '' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: noexp-*
+          path: downloads
+      - name: Restore independent platform directories
+        run: |
+          mkdir -p release/{macos,windows,linux}
+          mv downloads/noexp-macos-universal release/macos/universal
+          mv downloads/noexp-windows-x86_64 release/windows/x86_64
+          mv downloads/noexp-linux-arm64 release/linux/arm64
+          mv downloads/noexp-linux-x86_64 release/linux/x86_64
+      - name: Generate latest.json that links this release's assets by file name
+        env:
+          NOEXP_UPDATE_PUBLIC_KEY: ${{ vars.NOEXP_UPDATE_PUBLIC_KEY }}
+        run: node clients/update-manifest.mjs --flat --dir release --base-url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/" --version "${TAG#v}"
+      - name: Upload every package as a draft, then the feed, then publish
+        run: |
+          mapfile -t assets < <(find release -type f ! -name latest.json | sort)
+          gh release create "$TAG" --verify-tag --draft --title "noexp $TAG" \
+            --notes "Signed desktop installers for macOS (universal), Windows (x64) and Linux (x64, arm64). Changes: docs/CHANGELOG.md." \
+            "${assets[@]}"
+          gh release upload "$TAG" release/latest.json
+          gh release edit "$TAG" --draft=false --latest

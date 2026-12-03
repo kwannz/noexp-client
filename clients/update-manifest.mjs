@@ -145,7 +145,16 @@ export function releaseTargets(os, kind, arches) {
   return arches.map(arch => os === "macos" ? "darwin-" + arch : os + "-" + arch + "-" + kind);
 }
 
-export function generateManifest(dir, base, publicKey, expectedVersion) {
+/**
+ * Download address of one signed package. A GitHub Release holds its assets in one flat list, so
+ * `flat` links the file name alone; a static host keeps the per-platform build folders.
+ */
+export function assetUrl(base, rel, flat) {
+  return new URL((flat ? rel.slice(-1) : rel).map(encodeURIComponent).join("/"), base).href;
+}
+
+export function generateManifest(dir, base, publicKey, expectedVersion, flat = false) {
+  const assetNames = new Set();
   const platforms = {};
   let version;
   for (const os of Object.keys(osKinds)) {
@@ -182,9 +191,13 @@ export function generateManifest(dir, base, publicKey, expectedVersion) {
           : name === prefix + format.suffix;
         requireThat(valid, "Installer filename has the wrong version or architecture: " + name);
       }
+      if (flat) {
+        requireThat(!assetNames.has(name), "Duplicate release asset name: " + name);
+        assetNames.add(name);
+      }
       for (const key of targets) {
         requireThat(!platforms[key], "Duplicate updater target: " + key);
-        platforms[key] = { url: new URL(rel.map(encodeURIComponent).join("/"), base).href, signature };
+        platforms[key] = { url: assetUrl(base, rel, flat), signature };
       }
     }
   }
@@ -195,12 +208,12 @@ export function generateManifest(dir, base, publicKey, expectedVersion) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    const { values } = parseArgs({ options: { dir: { type: "string" }, "base-url": { type: "string" }, version: { type: "string" } } });
+    const { values } = parseArgs({ options: { dir: { type: "string" }, "base-url": { type: "string" }, version: { type: "string" }, flat: { type: "boolean" } } });
     const url = fixBaseUrl(values["base-url"]);
     requireThat(values.dir, "Supply --dir with the signed release directory.");
     const pubkey = requireUpdatePublicKey(process.env);
     const dir = path.resolve(values.dir);
-    const manifest = generateManifest(dir, url, pubkey, values.version);
+    const manifest = generateManifest(dir, url, pubkey, values.version, values.flat === true);
     const tmp = path.join(dir, ".latest-" + randomUUID() + ".tmp");
     try {
       writeFileSync(tmp, JSON.stringify(manifest, null, 2) + "\n", { flag: "wx" });

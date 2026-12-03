@@ -35,4 +35,6 @@ Tauri 查找的 Linux 目标带 -deb 或 -appimage，Windows 目标带 -nsis 或
 
 Release Installers 支持用户创建的 v* 标签和手动触发。工作流只创建当前运行的 Actions artifacts。为签名构建设置仓库变量 NOEXP_UPDATE_PUBLIC_KEY 和 secret TAURI_SIGNING_PRIVATE_KEY，按需设置 secret TAURI_SIGNING_PRIVATE_KEY_PASSWORD。CI 要求公私钥成对配置，两者都未设置时生成常规开发安装包。签名构建会汇总四份构建结果，检查七个发行包和八个目标，缺少 MSI 或签名即失败。有正式 HTTPS 地址时设置仓库变量 NOEXP_UPDATE_BASE_URL，工作流额外生成 verified-update-manifest artifact。正式地址确定前可以先生成、验证和保存各平台的签名文件。
 
+发布到 GitHub Releases（REL-GH-01）：用户推送 v* 标签且设置了 NOEXP_UPDATE_PUBLIC_KEY 时，publish-github-release 作业用 `--flat` 生成 latest.json。GitHub 的发行附件不分目录，所以每个包的地址只用文件名，指向本标签的 `releases/download/<标签>/`，同名附件会直接报错。作业先建草稿发行并上传全部安装包，再上传 latest.json，最后才公开并标为最新版，用户在中途看不到缺包的更新源。为让应用默认使用这个更新源，把仓库变量 NOEXP_UPDATE_ENDPOINT 设为 `https://github.com/<所有者>/<仓库>/releases/latest/download/latest.json`；构建时读入，作为更新设置里的默认地址。手动触发的运行不发布，只保留 Actions artifacts。
+
 官方格式和 CLI 参数见 [Tauri Updater](https://v2.tauri.app/plugin/updater/) 和 [Tauri CLI signer](https://v2.tauri.app/reference/cli/#signer-sign)。

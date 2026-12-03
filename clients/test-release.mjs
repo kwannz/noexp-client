@@ -40,6 +40,15 @@ try {
   assert.ok(platforms["windows-x86_64-nsis"].url.endsWith("-setup.exe"));
   assert.ok(platforms["windows-x86_64-msi"].url.endsWith(".msi"));
   assert.equal(platforms["windows-x86_64"], undefined);
+  // A GitHub Release lists its assets flat: every target must link a distinct file by name alone.
+  check("--flat");
+  const flat = JSON.parse(readFileSync(output, "utf8")).platforms;
+  for (const [target, { url }] of Object.entries(flat)) {
+    const name = decodeURIComponent(new URL(url).pathname.slice("/acceptance/".length));
+    assert.ok(!name.includes("/") && path.basename(new URL(platforms[target].url).pathname) === encodeURIComponent(name), target);
+  }
+  check();
+  assert.equal(readFileSync(output, "utf8"), initial);
   const artifact = target => path.join(stage, decodeURIComponent(new URL(platforms[target].url).pathname.slice("/acceptance/".length)));
   const deb = artifact("linux-x86_64-deb");
   const reject = (pattern, ...args) => {
