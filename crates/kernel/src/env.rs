@@ -282,6 +282,15 @@ pub const TEST_GATEWAY_FIRST_BYTE_MS: CountVar = CountVar {
     doc: "First-byte timeout, in milliseconds, for the loopback test gateway.",
 };
 
+pub const TEST_SIGN_IN_WAIT_MS: CountVar = CountVar {
+    name: "NOEXP_TEST_SIGN_IN_WAIT_MS",
+    default: 300_000,
+    min: 1,
+    max: 300_000,
+    doc:
+        "OAuth callback timeout in milliseconds; only used in test mode with test-gateway enabled.",
+};
+
 pub const UPDATE_PUBLIC_KEY: BuildVar = BuildVar {
     name: "NOEXP_UPDATE_PUBLIC_KEY",
     value: option_env!("NOEXP_UPDATE_PUBLIC_KEY"),

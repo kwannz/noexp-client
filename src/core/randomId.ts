@@ -1,10 +1,9 @@
 /**
- * A random RFC 4122 version 4 UUID. `crypto.randomUUID` exists only in secure contexts, and the
- * LAN form is served over plain http, so outside one the same UUID is built from
- * `crypto.getRandomValues`, which every context has (CREAO-10).
+ * A random RFC 4122 version 4 UUID. `crypto.randomUUID` exists only in secure contexts and the
+ * LAN form is served over plain http, so the UUID is always built from `crypto.getRandomValues`,
+ * which every context has (CREAO-10, and main's LAN random-id fix).
  */
 export function randomUuid(): string {
-  if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   bytes[6] = (bytes[6] & 0x0f) | 0x40;
   bytes[8] = (bytes[8] & 0x3f) | 0x80;

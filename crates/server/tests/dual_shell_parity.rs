@@ -46,7 +46,8 @@ struct ParitySnapshot {
     api_key_redacted: bool,
     has_api_key: bool,
     api_key_hint: Option<String>,
-    balance_usd_zero: bool,
+    config_has_balance_usd: bool,
+    done_has_balance_usd: bool,
     streamed_reasoning: String,
     streamed_delta: String,
     saw_completed_phase: bool,
@@ -341,8 +342,11 @@ impl ShellDriver {
 }
 
 impl EventStreamHandle {
-    async fn collect_until_done(self, run_id: &str) -> Vec<RunEvent> {
+    /// Collects events up to this run's `run:done`, and returns that event as the JSON the shell
+    /// delivers (the HTTP shell's SSE data line; the desktop shell's serialized event).
+    async fn collect_until_done(self, run_id: &str) -> (Vec<RunEvent>, Value) {
         let mut events = Vec::new();
+        let mut done_json = Value::Null;
         match self {
             Self::Desktop(mut rx) => {
                 tokio::time::timeout(Duration::from_secs(5), async {
@@ -352,6 +356,10 @@ impl EventStreamHandle {
                                 let ev = sequenced.event;
                                 let is_done =
                                     matches!(&ev, RunEvent::Done(p) if p.run_id == run_id);
+                                if is_done {
+                                    done_json =
+                                        serde_json::to_value(&ev).expect("serialize desktop done");
+                                }
                                 events.push(ev);
                                 if is_done {
                                     break;
@@ -377,6 +385,10 @@ impl EventStreamHandle {
                             let ev: RunEvent =
                                 serde_json::from_str(payload).expect("parse SSE RunEvent");
                             let is_done = matches!(&ev, RunEvent::Done(p) if p.run_id == run_id);
+                            if is_done {
+                                done_json =
+                                    serde_json::from_str(payload).expect("parse SSE done JSON");
+                            }
                             events.push(ev);
                             if is_done {
                                 break;
@@ -388,7 +400,7 @@ impl EventStreamHandle {
                 .expect("timeout waiting for HTTP SSE harness:done");
             }
         }
-        events
+        (events, done_json)
     }
 }
 
@@ -451,15 +463,16 @@ async fn run_parity_suite(shell: &ShellDriver) -> ParitySnapshot {
     cfg.default_model = kernel::DEFAULT_MODEL_ID.to_string();
     cfg.max_self_heal_retries = 1;
 
-    let saved_cfg: GlobalConfig = serde_json::from_value(
-        shell
-            .invoke(Command::SaveConfig {
-                config: cfg.clone(),
-            })
-            .await
-            .expect("save_config"),
-    )
-    .expect("parse saved config");
+    let saved_cfg_json = shell
+        .invoke(Command::SaveConfig {
+            config: cfg.clone(),
+        })
+        .await
+        .expect("save_config");
+    // ACCT-BAL-01: the saved configuration carries no stored balance.
+    let config_has_balance_usd = saved_cfg_json.get("balanceUsd").is_some();
+    let saved_cfg: GlobalConfig =
+        serde_json::from_value(saved_cfg_json).expect("parse saved config");
 
     // 2. Conversation + streaming chat turn + persisted tree
     let conv: Conversation = serde_json::from_value(
@@ -529,7 +542,10 @@ async fn run_parity_suite(shell: &ShellDriver) -> ParitySnapshot {
     )
     .expect("parse RunStartedResponse");
 
-    let events = events_handle.collect_until_done(&started.run_id).await;
+    let (events, done_json) = events_handle.collect_until_done(&started.run_id).await;
+    assert_eq!(done_json["event"], "run:done", "{done_json}");
+    // ACCT-BAL-01: `run:done` carries no balance.
+    let done_has_balance_usd = done_json["payload"].get("balanceUsd").is_some();
     let streamed_reasoning: String = events
         .iter()
         .filter_map(|e| match e {
@@ -769,7 +785,8 @@ async fn run_parity_suite(shell: &ShellDriver) -> ParitySnapshot {
         api_key_redacted: saved_cfg.api_key.is_empty(),
         has_api_key: saved_cfg.has_api_key,
         api_key_hint: saved_cfg.api_key_hint,
-        balance_usd_zero: saved_cfg.balance_usd == 0.0,
+        config_has_balance_usd,
+        done_has_balance_usd,
         streamed_reasoning,
         streamed_delta,
         saw_completed_phase,
@@ -804,7 +821,8 @@ async fn desktop_and_http_shells_produce_identical_end_to_end_outcomes() {
     assert!(desktop_outcome.api_key_redacted);
     assert!(desktop_outcome.has_api_key);
     assert_eq!(desktop_outcome.api_key_hint.as_deref(), Some("sk-...rity"));
-    assert!(desktop_outcome.balance_usd_zero);
+    assert!(!desktop_outcome.config_has_balance_usd);
+    assert!(!desktop_outcome.done_has_balance_usd);
     assert_eq!(desktop_outcome.streamed_reasoning, "Parity plan");
     assert_eq!(desktop_outcome.streamed_delta, "Dual shell reply OK!");
     assert!(desktop_outcome.saw_completed_phase);

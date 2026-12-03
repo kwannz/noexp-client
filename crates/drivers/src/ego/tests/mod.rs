@@ -17,6 +17,94 @@ mod ego_unit_tests {
     use kernel::AppError;
     use kernel::{BrowserAction, BrowserSpaceStatus};
 
+    // EGO-READY-01: captured from the real named 0.6.4.28 CLI before onboarding;
+    // parse the real bytes rather than replacing the browser driver with a peer.
+    #[test]
+    fn ego_readiness_preserves_captured_onboarding_output() {
+        let capture: serde_json::Value =
+            serde_json::from_str(include_str!("onboarding-output.json")).unwrap();
+        let stream = crate::ego::script::result_stream(
+            capture["stdout"].as_str().unwrap().to_string(),
+            capture["stderr"].as_str().unwrap().to_string(),
+        );
+        let error =
+            crate::ego::script::parse_sentinel_json::<serde_json::Value>(&stream).unwrap_err();
+        assert_eq!(error.code(), "BRW-051", "{error}");
+    }
+
+    fn real_node_binary() -> std::path::PathBuf {
+        let output = std::process::Command::new("node")
+            .args(["-p", "process.execPath"])
+            .output()
+            .expect("installed real Node runtime");
+        assert!(output.status.success());
+        String::from_utf8(output.stdout).unwrap().trim().into()
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn ego_readiness_availability_does_not_trust_a_removed_binary() {
+        let dir = tempdir().unwrap();
+        let link = dir.path().join("explicit-browser-binary");
+        std::os::unix::fs::symlink(real_node_binary(), &link).unwrap();
+        let driver = EgoLiteDriver::new(EgoLiteConfig {
+            binary_path: Some(link.clone()),
+            ..EgoLiteConfig::test_isolated()
+        });
+        assert!(
+            driver.is_available().await,
+            "an explicitly installed executable offers the capability"
+        );
+        fs::remove_file(link).unwrap();
+        assert!(
+            !driver.is_available().await,
+            "a cached version is not current binary availability"
+        );
+    }
+
+    #[tokio::test]
+    async fn ego_readiness_version_only_executable_is_not_a_connected_runtime() {
+        // Real Node can answer --version, but does not speak the Ego CLI protocol.
+        let driver = EgoLiteDriver::new(EgoLiteConfig {
+            binary_path: Some(real_node_binary()),
+            timeout_ms: 1500,
+            ..EgoLiteConfig::test_isolated()
+        });
+        let error = driver
+            .health_check()
+            .await
+            .expect_err("version alone cannot establish runtime readiness");
+        assert_eq!(error.code(), "BRW-052", "{error}");
+    }
+
+    #[test]
+    fn ego_readiness_probe_executes_constant_javascript_and_returns_its_nonce() {
+        let nonce = uuid::Uuid::new_v4().to_string();
+        let script = crate::ego::script::build_runtime_probe_script(&nonce).unwrap();
+        let output = std::process::Command::new("node")
+            .args(["--input-type=module", "-e", &script])
+            .output()
+            .expect("execute production probe in real Node");
+        assert!(output.status.success());
+        let stream = crate::ego::script::result_stream(
+            String::from_utf8(output.stdout).unwrap(),
+            String::from_utf8(output.stderr).unwrap(),
+        );
+        let observed: String = crate::ego::script::parse_sentinel_json(&stream).unwrap();
+        assert_eq!(observed, nonce);
+        // Page text containing the setup wording remains ordinary framed content.
+        let page_text = "Please complete the onboarding process first.";
+        let framed = format!(
+            "{}{}",
+            crate::ego::script::RESULT_SENTINEL,
+            serde_json::to_string(page_text).unwrap()
+        );
+        assert_eq!(
+            crate::ego::script::parse_sentinel_json::<String>(&framed).unwrap(),
+            page_text
+        );
+    }
+
     #[test]
     fn reads_framed_browser_result_from_either_process_stream() {
         for stream in ["stdout", "stderr"] {
@@ -227,10 +315,10 @@ mod ego_unit_tests {
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn ego_lite_driver_health_check_screenshot_cleanup_and_timeout() {
+    async fn ego_lite_driver_screenshot_cleanup_and_timeout() {
         let dir = tempdir().expect("tempdir");
 
-        // 1. health_check & screenshot retention / burn-after-reading cleanup
+        // 1. screenshot retention / burn-after-reading cleanup
         let ego_peer = dir.path().join("ego-peer-health-shot");
         let script = r#"#!/bin/sh
     if [ "$1" = "--version" ]; then
@@ -250,10 +338,6 @@ mod ego_unit_tests {
             binary_path: Some(ego_peer),
             ..EgoLiteConfig::default()
         });
-
-        let version = driver.health_check().await.expect("health check ok");
-        assert!(version.contains("ego-browser 0.6.3.17"));
-        assert!(version.contains("chromium 156.0.8078.96"));
 
         let space = driver.allocate_space(None).await.expect("allocate");
 
@@ -433,14 +517,6 @@ printf '%s\n' '__NOEXP_EGO_RESULT__:{{"taskSpaceId":88,"pageLabel":"p1","url":"h
             timeout_ms: 10_000,
             ..EgoLiteConfig::default()
         });
-
-        // 1. Version probe caches version
-        let ver = driver.health_check().await.expect("version probe");
-        assert!(ver.contains("0.6.3"));
-        assert_eq!(
-            driver.cached_version().await.as_deref(),
-            Some("ego-browser 0.6.3")
-        );
 
         // 2. list_profiles returns profiles
         let profiles = driver.list_profiles().await.expect("list profiles");

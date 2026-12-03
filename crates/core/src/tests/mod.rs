@@ -77,7 +77,6 @@ pub(crate) fn temporary_store() -> (tempfile::TempDir, SqliteStore) {
 pub(super) fn setup_runner_with_gateway(
     address: std::net::SocketAddr,
     max_retries: u32,
-    balance_usd: f64,
 ) -> (tempfile::TempDir, Arc<SqliteStore>, RunEngine) {
     let (dir, db) = temporary_store();
     let sqlite = Arc::new(db);
@@ -85,7 +84,6 @@ pub(super) fn setup_runner_with_gateway(
         gateway_transport: kernel::GatewayTransport::Http,
         api_key: "sk-test-gateway-key".to_string(),
         global_user_rules: "Be concise and cite facts.".to_string(),
-        balance_usd,
         max_self_heal_retries: max_retries,
         ..GlobalConfig::default()
     };

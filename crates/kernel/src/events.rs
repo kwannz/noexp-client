@@ -60,7 +60,6 @@ pub struct RunDonePayload {
     pub conversation_id: String,
     pub message_id: String,
     pub usage: Option<TokenUsage>,
-    pub balance_usd: f64,
     pub budget: TokenBudget,
     #[ts(optional = nullable, type = "number | null")]
     pub reasoning_duration_ms: Option<u64>,
@@ -237,6 +236,32 @@ pub struct CompactionEndPayload {
     pub message: Option<String>,
 }
 
+/// Where a NOEXP sign-in stands (ACCT-SIGNIN-01). `Done`, `Declined`, `Cancelled`, `TimedOut`
+/// and `Failed` end the sign-in; the cancel family (`Declined`, `Cancelled`) is not an error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum SignInPhase {
+    Opening,
+    WaitingBrowser,
+    Exchanging,
+    SettingUp,
+    Done,
+    Declined,
+    Cancelled,
+    TimedOut,
+    Failed,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountSignInPayload {
+    pub login_id: String,
+    pub phase: SignInPhase,
+    /// The `ACC-…` code of a `TimedOut` or `Failed` sign-in; never a gateway message.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub error_code: Option<String>,
+}
+
 /// Declares `RunEvent` so each wire tag is written once: serde's `event` tag (HTTP/SSE shell)
 /// and `event_name()` (what Tauri emits) expand from the same literal (GOV-028).
 macro_rules! run_events {
@@ -271,6 +296,7 @@ run_events! {
     "group:round" => GroupRound(GroupRoundPayload),
     "compaction:start" => CompactionStart(CompactionStartPayload),
     "compaction:end" => CompactionEnd(CompactionEndPayload),
+    "account:sign_in" => AccountSignIn(AccountSignInPayload),
 }
 
 impl RunEvent {
@@ -295,7 +321,8 @@ impl RunEvent {
             | Self::ComputerControl(_)
             | Self::GroupRound(_)
             | Self::CompactionStart(_)
-            | Self::CompactionEnd(_) => None,
+            | Self::CompactionEnd(_)
+            | Self::AccountSignIn(_) => None,
         }
     }
     pub fn seq(&self) -> Option<u64> {
@@ -319,7 +346,8 @@ impl RunEvent {
             | Self::ComputerControl(_)
             | Self::GroupRound(_)
             | Self::CompactionStart(_)
-            | Self::CompactionEnd(_) => None,
+            | Self::CompactionEnd(_)
+            | Self::AccountSignIn(_) => None,
         }
     }
 }
@@ -416,6 +444,10 @@ pub struct ToolCallRequest {
 /// model's context window (CTX-OVF-01, pi `isContextOverflow`). The gateway client classifies it;
 /// the run engine compacts once and retries once on it.
 pub const CONTEXT_OVERFLOW_CODE: &str = "NET-018";
+/// The longest gateway `Retry-After` the run engine waits for before retrying an attempt. The
+/// gateway client also uses it to tell a short rate limit (retried) from a used-up usage window
+/// that resets later (not retried, GWA-ERR-01).
+pub const MAX_HONORED_RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(120);
 #[derive(Debug)]
 pub struct StreamAttemptError {
     pub error: AppError,

@@ -369,17 +369,14 @@ test("[U-07] handleNewChat reuses an already-empty active conversation with matc
   assert.equal(shouldReuseEmptyConversation(null, null), false);
 });
 
-test("[U-01] only credentials configured for the NOEXP gateway enable sending", async () => {
+test("[U-01][NC-CL-01] a saved or typed key enables sending; the build alone fixes the gateway", async () => {
   const { isGatewayConfigured } = await loadTsModule("src/core/transport/index.ts", "gateway-configured.mjs");
-  const config = { gatewayBaseUrl: "https://ai.noexp.net/v1", apiKey: "", hasApiKey: false };
+  const config = { apiKey: "", hasApiKey: false };
   assert.equal(isGatewayConfigured(null), false);
   assert.equal(isGatewayConfigured(config), false);
   assert.equal(isGatewayConfigured({ ...config, apiKey: "  " }), false);
   assert.equal(isGatewayConfigured({ ...config, hasApiKey: true }), true);
   assert.equal(isGatewayConfigured({ ...config, apiKey: "unsaved-input" }), true);
-  for (const gatewayBaseUrl of ["https://api.openai.com/v1", "http://127.0.0.1:8180/v1"]) {
-    assert.equal(isGatewayConfigured({ ...config, gatewayBaseUrl, hasApiKey: true }), false);
-  }
 });
 
 test("[D-03] clicking a quick starter prompt protects in-progress composer draft and Composer renders Restore bar", async () => {

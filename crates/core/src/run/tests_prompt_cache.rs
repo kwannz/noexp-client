@@ -52,7 +52,7 @@ async fn the_conversation_id_is_the_cache_key_and_the_drawer_shows_the_last_requ
         .await
         .expect("local model gateway");
     let (_dir, store, runner) =
-        setup_runner_with_gateway(listener.local_addr().expect("address"), 0, 0.0);
+        setup_runner_with_gateway(listener.local_addr().expect("address"), 0);
     let refused = json!({"error":{"type":"invalid_request_error","param":"prompt_cache_key",
         "message":"Unsupported parameter: 'prompt_cache_key'."}});
     let (requests, peer) = responses::queued(

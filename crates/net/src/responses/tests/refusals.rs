@@ -1,0 +1,268 @@
+use super::*;
+use kernel::{ErrorClass, GatewayTransport};
+
+/// Serves the model directory, then answers every `GET /v1/responses` WebSocket upgrade with
+/// `status`, the given extra headers and a JSON body, as the gateway does when it refuses one.
+async fn refusing_upgrade(
+    status: &'static str,
+    headers: &'static str,
+    body: &'static str,
+) -> (u16, tokio::sync::oneshot::Sender<()>) {
+    spawn_mock_http_server(true, move |req, mut socket| async move {
+        assert_eq!((req.method.as_str(), req.path.as_str()), ("GET", "/v1/responses"));
+        let reply = format!(
+            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        socket.write_all(reply.as_bytes()).await.expect("upgrade refusal");
+        socket.flush().await.expect("flush upgrade refusal");
+    })
+    .await
+}
+
+/// GWA-WS-01: the gateway answers a WebSocket upgrade beyond 64 connections per key with 429 and
+/// `Retry-After: 5` (sub2api handler/openai_gateway_handler.go:2578-2582). The attempt must be
+/// retryable after that delay, exactly as the same status over HTTP; 503 is retryable without a
+/// delay, and a 403 is not retryable.
+#[tokio::test]
+async fn an_upgrade_refused_with_408_429_or_5xx_is_retryable_and_keeps_retry_after() {
+    let cases = [
+        (
+            "429 Too Many Requests",
+            "Retry-After: 5\r\n",
+            r#"{"error":{"type":"rate_limit_error","message":"Too many open WebSocket connections, please retry later"}}"#,
+            true,
+            Some(Duration::from_secs(5)),
+            ErrorClass::Transient,
+        ),
+        (
+            "408 Request Timeout",
+            "",
+            r#"{"error":{"type":"api_error","message":"request timeout"}}"#,
+            true,
+            None,
+            ErrorClass::Transient,
+        ),
+        (
+            "503 Service Unavailable",
+            "",
+            r#"{"error":{"type":"service_unavailable","message":"WebSocket ingress capacity is temporarily unavailable"}}"#,
+            true,
+            None,
+            ErrorClass::Transient,
+        ),
+        (
+            "403 Forbidden",
+            "",
+            r#"{"error":{"type":"permission_error","message":"forbidden"}}"#,
+            false,
+            None,
+            ErrorClass::UserFixable,
+        ),
+    ];
+    for (status, headers, body, retryable, retry_after, class) in cases {
+        let (port, stop) = refusing_upgrade(status, headers, body).await;
+        let client =
+            HttpModelClient::for_loopback(([127, 0, 0, 1], port).into()).expect("loopback gateway");
+        let cfg = GlobalConfig {
+            gateway_transport: GatewayTransport::Websocket,
+            ..GlobalConfig::default()
+        };
+        let (_source, mut cancel) = watch::channel(false);
+        let error = client
+            .stream_turn(request(&cfg, &[], &[]), &mut cancel, &|_, _| {})
+            .await
+            .expect_err("a refused upgrade fails the attempt");
+        assert_eq!(
+            (
+                error.retryable,
+                error.retry_after,
+                error.upstream_response_class
+            ),
+            (retryable, retry_after, Some(class)),
+            "{status}: {}",
+            error.error
+        );
+        stop.send(()).expect("stop");
+    }
+}
+
+/// GWA-ERR-01: each refusal the gateway really sends for `/v1/responses` (status, body and, for
+/// a rate limit, Retry-After as in sub2api) reaches the caller under its own noexp code and class,
+/// with the gateway's message kept, over HTTP and on the WebSocket upgrade alike. The gateway's
+/// `rate_limit_exceeded` is a short per-minute limit only when it sends a Retry-After the run
+/// engine honours; without one (the key's 5h/1d/7d windows) or with a longer one (platform
+/// quotas, sub2api handler/gateway_handler.go:2544-2569) it is a used-up limit, not retried.
+#[tokio::test]
+async fn gateway_refusals_reach_the_caller_as_their_own_codes_over_both_transports() {
+    let cases: [(&str, &str, &str, &str, ErrorClass, bool); 15] = [
+        (
+            "401 Unauthorized",
+            "",
+            r#"{"code":"API_KEY_REQUIRED","message":"API key is required in Authorization header (Bearer scheme), x-api-key header, or x-goog-api-key header"}"#,
+            "NET-050",
+            ErrorClass::UserFixable,
+            false,
+        ),
+        (
+            "401 Unauthorized",
+            "",
+            r#"{"code":"INVALID_API_KEY","message":"Invalid API key"}"#,
+            "NET-051",
+            ErrorClass::UserFixable,
+            false,
+        ),
+        (
+            "401 Unauthorized",
+            "",
+            r#"{"code":"API_KEY_DISABLED","message":"API key is disabled"}"#,
+            "NET-052",
+            ErrorClass::UserFixable,
+            false,
+        ),
+        (
+            "403 Forbidden",
+            "",
+            r#"{"code":"API_KEY_EXPIRED","message":"API key 已过期"}"#,
+            "NET-053",
+            ErrorClass::UserFixable,
+            false,
+        ),
+        (
+            "401 Unauthorized",
+            "",
+            r#"{"code":"USER_INACTIVE","message":"User account is not active"}"#,
+            "NET-054",
+            ErrorClass::UserFixable,
+            false,
+        ),
+        (
+            "403 Forbidden",
+            "",
+            r#"{"code":"INSUFFICIENT_BALANCE","message":"Insufficient account balance"}"#,
+            "NET-055",
+            ErrorClass::UserFixable,
+            false,
+        ),
+        (
+            "403 Forbidden",
+            "",
+            r#"{"code":"GROUP_NOT_ALLOWED","message":"API Key 所属专属分组不再允许当前用户使用"}"#,
+            "NET-056",
+            ErrorClass::UserFixable,
+            false,
+        ),
+        (
+            "403 Forbidden",
+            "",
+            r#"{"code":"ACCESS_DENIED","message":"Access denied. Your IP is 127.0.0.1"}"#,
+            "NET-057",
+            ErrorClass::UserFixable,
+            false,
+        ),
+        (
+            "403 Forbidden",
+            "",
+            r#"{"error":{"type":"billing_error","message":"insufficient account balance"}}"#,
+            "NET-058",
+            ErrorClass::UserFixable,
+            false,
+        ),
+        (
+            "429 Too Many Requests",
+            "",
+            r#"{"error":{"message":"API key 额度已用完","type":"insufficient_quota","param":null,"code":"insufficient_quota"}}"#,
+            "NET-059",
+            ErrorClass::UserFixable,
+            false,
+        ),
+        (
+            "429 Too Many Requests",
+            "Retry-After: 7\r\n",
+            r#"{"error":{"type":"rate_limit_exceeded","message":"group RPM limit exceeded"}}"#,
+            "NET-060",
+            ErrorClass::Transient,
+            true,
+        ),
+        (
+            "429 Too Many Requests",
+            "",
+            r#"{"error":{"type":"rate_limit_exceeded","message":"API key 7d rate limit exceeded"}}"#,
+            "NET-062",
+            ErrorClass::UserFixable,
+            false,
+        ),
+        (
+            "429 Too Many Requests",
+            "Retry-After: 86400\r\n",
+            r#"{"error":{"type":"rate_limit_exceeded","message":"daily platform quota exhausted"}}"#,
+            "NET-062",
+            ErrorClass::UserFixable,
+            false,
+        ),
+        (
+            "404 Not Found",
+            "",
+            r#"{"error":{"type":"model_not_found","message":"Model \"gpt-6.1-terra\" is not supported by any configured account in this group"}}"#,
+            "NET-061",
+            ErrorClass::UserFixable,
+            false,
+        ),
+        (
+            "404 Not Found",
+            "",
+            r#"{"error":{"message":"Model \"gpt-6.1-terra\" is not available for this group","type":"invalid_request_error","code":"model_not_found"}}"#,
+            "NET-061",
+            ErrorClass::UserFixable,
+            false,
+        ),
+    ];
+    for transport in [GatewayTransport::Http, GatewayTransport::Websocket] {
+        for (status, headers, body, code, class, retryable) in cases {
+            // 404 on the upgrade means "no WebSocket here" and falls back to HTTP, so the HTTP
+            // reply is what reaches the caller either way.
+            let (port, stop) = spawn_mock_http_server(true, move |_req, mut socket| async move {
+                let reply = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                socket.write_all(reply.as_bytes()).await.expect("refusal");
+                socket.flush().await.expect("flush refusal");
+            })
+            .await;
+            let client = HttpModelClient::for_loopback(([127, 0, 0, 1], port).into())
+                .expect("loopback gateway");
+            let cfg = GlobalConfig {
+                gateway_transport: transport,
+                ..GlobalConfig::default()
+            };
+            let (_source, mut cancel) = watch::channel(false);
+            let error = client
+                .stream_turn(request(&cfg, &[], &[]), &mut cancel, &|_, _| {})
+                .await
+                .expect_err("a refusal fails the attempt");
+            let message: Value = serde_json::from_str(body).expect("body JSON");
+            let said = message
+                .pointer("/error/message")
+                .or_else(|| message.get("message"))
+                .and_then(Value::as_str)
+                .expect("gateway message");
+            assert_eq!(
+                (
+                    error.error.code(),
+                    error.error.class(),
+                    error.upstream_response_class,
+                    error.retryable
+                ),
+                (code, class, Some(class), retryable),
+                "{transport:?} {status} {body}: {}",
+                error.error
+            );
+            assert!(error.error.to_string().contains(said), "{}", error.error);
+            if retryable {
+                assert_eq!(error.retry_after, Some(Duration::from_secs(7)));
+            }
+            stop.send(()).expect("stop");
+        }
+    }
+}

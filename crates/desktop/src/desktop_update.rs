@@ -32,6 +32,9 @@ fn busy() -> AppError {
 }
 
 pub(crate) fn public_key() -> Option<&'static str> {
+    if kernel::GATEWAY_IS_GRAY {
+        return None;
+    }
     kernel::env::UPDATE_PUBLIC_KEY.get()
 }
 

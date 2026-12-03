@@ -178,7 +178,7 @@ async fn gateway(
         .await
         .expect("local model gateway");
     let (directory, store, runner) =
-        setup_runner_with_gateway(listener.local_addr().expect("address"), 0, 0.0);
+        setup_runner_with_gateway(listener.local_addr().expect("address"), 0);
     let (requests, peer) =
         responses::scripted_with(listener, responses::directory(models), replies);
     (directory, store, runner, requests, peer)
@@ -352,7 +352,7 @@ async fn a_sub_run_whose_brief_passes_the_threshold_is_refused_before_any_reques
         .await
         .expect("local model gateway");
     let (_dir, store, runner) =
-        setup_runner_with_gateway(listener.local_addr().expect("address"), 0, 0.0);
+        setup_runner_with_gateway(listener.local_addr().expect("address"), 0);
     // The gateway is only asked for its model directory.
     let (requests, peer) = responses::queued(
         listener,

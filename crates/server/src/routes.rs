@@ -1,11 +1,12 @@
 use std::collections::VecDeque;
 use std::convert::Infallible;
+use std::net::SocketAddr;
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 use axum::body::Body;
 use axum::extract::rejection::QueryRejection;
-use axum::extract::{FromRequest, Query, Request, State};
+use axum::extract::{ConnectInfo, FromRequest, Query, Request, State};
 use axum::http::header::{
     CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, X_CONTENT_TYPE_OPTIONS,
 };
@@ -24,7 +25,7 @@ use tokio::sync::watch;
 use app::{AppContext, SequencedStreamEvent};
 
 use crate::auth::{logout_handler, session_handler, AuthManager};
-use crate::middleware::{host_and_origin_guard, HostOriginPolicy};
+use crate::middleware::{host_and_origin_guard, is_loopback_peer, HostOriginPolicy};
 use crate::preview::preview_sandbox_handler;
 use crate::routes_monitor::{
     feedback_ingest_handler, monitor_summary_handler, telemetry_ingest_handler,
@@ -105,7 +106,11 @@ async fn method_not_allowed_handler() -> Response {
     )
 }
 
-async fn command_handler(State(state): State<ServerState>, request: Request) -> Response {
+async fn command_handler(
+    State(state): State<ServerState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    request: Request,
+) -> Response {
     if let Err(auth_err) = state.auth.verify_session_and_csrf(request.headers()) {
         return auth_err.into_response();
     }
@@ -123,7 +128,11 @@ async fn command_handler(State(state): State<ServerState>, request: Request) -> 
     };
 
     let sink = state.ctx.broadcast_sink();
-    match state.ctx.dispatch_raw(raw_cmd, sink).await {
+    match state
+        .ctx
+        .dispatch_raw(raw_cmd, sink, is_loopback_peer(&peer))
+        .await
+    {
         Ok(value) => (StatusCode::OK, Json(value)).into_response(),
         Err(err) => app_error_response(err),
     }

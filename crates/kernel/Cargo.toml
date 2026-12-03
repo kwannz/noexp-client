@@ -13,3 +13,8 @@ thiserror = "2"
 tokio = { version = "1", features = ["sync"] }
 tracing = "0.1"
 ts-rs = { version = "10", features = ["no-serde-warnings"] }
+
+[features]
+# Selects the gray gateway origin at compile time (ADR-016). Only enabled through the
+# `gray` pass-through features of app, desktop and server; never by default or in release.
+gray-gateway = []

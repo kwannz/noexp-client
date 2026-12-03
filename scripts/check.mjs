@@ -37,6 +37,7 @@ import { checkRustFormatting } from "./check-rustfmt.mjs";
 import { checkCrateManifests } from "./check-crate-deps.mjs";
 import { scanProcessCommandImports } from "./check-process-imports.mjs";
 import { checkPortDefaults } from "./check-port-defaults.mjs";
+import { checkGrayBuildIsolation } from "./check-gray.mjs";
 import { checkEnvRegistry } from "./check-env-registry.mjs";
 import { checkToolNameLiterals } from "./check-tool-names.mjs";
 
@@ -886,6 +887,7 @@ export async function runAllChecks(rootDir) {
     "i18n-catalog": await checkI18nCatalog(rootDir),
     rustfmt: await checkRustFormatting(rootDir),
     "port-defaults": await checkPortDefaults(rootDir),
+    "gray-build": await checkGrayBuildIsolation(rootDir),
     "env-registry": await checkEnvRegistry(rootDir, stripRustTestModules),
     "tool-name-literals": await checkToolNameLiterals(rootDir, stripRustTestModules),
   };
@@ -931,6 +933,7 @@ function printReport(report) {
     "i18n-catalog": "16. Every UI text key in src/core/i18n/catalog has non-empty en, zhCN and zhTW text with the same placeholders, sits in its namespace's file, and is merged into the lookup (HOTSPOT-I18N-01) [ENFORCED]",
     rustfmt: "17. Rust workspace formatted with rustfmt: cargo fmt --all -- --check passes; cargo or rustfmt missing fails (LINT-FMT-01) [ENFORCED]",
     "port-defaults": "18. No kernel port trait method in any .rs file under crates/kernel/src (subdirectories included) has a default body that never uses self, or that returns a literal or literal-wrapped value (Ok(\"p1\".into()), format!(\"p1\"), vec![], false) in any return position (tail, any return, if/else and match arm tails); finding no trait at all fails; let-bound literals and argument-dropping delegation are not traced, review those by hand (INFRA-01, INFRA-01c) [ENFORCED]",
+    "gray-build": "21. Release is always the official gateway: gray only through the kernel/app/desktop/server pass-through features, never in release.yml, the package.json scripts it runs or .cargo/config.toml, no --all-features in a release, gray bundle with its own identifier and no updater (NC-CL-01 / ADR-016) [ENFORCED]",
     "env-registry": "19. No \"NOEXP_ literal in production Rust under crates/*/src outside crates/kernel/src/env.rs (tests/, tests.rs and #[cfg(test)] modules exempt), every registry entry readable, and the README environment variable table equal to the one generated from the registry (XC-10) [ENFORCED]",
     "tool-name-literals": "20. Built-in tool-name string literals appear only in crates/core/src/tools/registry.rs; production Rust elsewhere uses the registry's constants or descriptors (tests and comments are not scanned; no file is exempt) (CORE-02) [ENFORCED]",
   };

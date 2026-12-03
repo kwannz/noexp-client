@@ -43,6 +43,7 @@ mod v047_run_items;
 mod v048_delete_seed_skills;
 mod v049_request_cache_key;
 mod v050_compaction_settings;
+mod v051_drop_balance_usd;
 mod v052_schedule_versions;
 
 pub struct Migration {
@@ -249,7 +250,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "compaction_settings",
         apply: v050_compaction_settings::apply,
     },
-    // v051 is reserved for NC-CL account (balance drop: drop_balance_usd), merged separately.
+    Migration {
+        version: 51,
+        name: "drop_balance_usd",
+        apply: v051_drop_balance_usd::apply,
+    },
     Migration {
         version: 52,
         name: "schedule_versions",

@@ -49,7 +49,7 @@ fn loop_guard_breaks_on_max_steps_and_duplicate_signatures() {
 
 #[test]
 fn spawn_outside_tokio_runtime_returns_internal_error_without_panicking() {
-    let (_temp, store, runner) = setup_runner_with_gateway(([127, 0, 0, 1], 1).into(), 1, 10.0);
+    let (_temp, store, runner) = setup_runner_with_gateway(([127, 0, 0, 1], 1).into(), 1);
     let conv = store
         .create_conversation(
             Some("Sync Guard".to_string()),
@@ -144,7 +144,7 @@ async fn browser_tool_declarations_and_execution_reject_eval_js() {
         .find(|tool| tool["name"] == "ego_browser_run")
         .expect("browser tool");
     assert!(!browser["parameters"].to_string().contains("eval_js"));
-    let (_temp, store, runner) = setup_runner_with_gateway(([127, 0, 0, 1], 1).into(), 0, 10.0);
+    let (_temp, store, runner) = setup_runner_with_gateway(([127, 0, 0, 1], 1).into(), 0);
     let conv = store
         .create_conversation(
             Some("S-03 Test".to_string()),
@@ -222,7 +222,7 @@ async fn browser_tool_declarations_and_execution_reject_eval_js() {
 #[tokio::test]
 async fn early_return_error_paths_always_emit_terminal_error_and_failed_phase() {
     // Case 1: Pre-compile DB failure (`get_tree_view` fails after prepare because conversation was deleted).
-    let (_temp, store, runner) = setup_runner_with_gateway(([127, 0, 0, 1], 1).into(), 0, 10.0);
+    let (_temp, store, runner) = setup_runner_with_gateway(([127, 0, 0, 1], 1).into(), 0);
     let conv = store
         .create_conversation(
             Some("R-01 Pre-Compile".to_string()),
@@ -287,7 +287,7 @@ async fn early_return_error_paths_always_emit_terminal_error_and_failed_phase() 
     // Case 2: `finalize_completed` failure when conversation is deleted mid-stream.
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().expect("addr");
-    let (_temp, store2, runner2) = setup_runner_with_gateway(addr, 0, 10.0);
+    let (_temp, store2, runner2) = setup_runner_with_gateway(addr, 0);
     let conv2 = store2
         .create_conversation(
             Some("R-01 Finalize".to_string()),
@@ -362,7 +362,7 @@ async fn early_return_error_paths_always_emit_terminal_error_and_failed_phase() 
     );
 
     // Case 3: Already-handled error (empty API key) must not duplicate terminal events.
-    let (_temp, store3, runner3) = setup_runner_with_gateway(([127, 0, 0, 1], 1).into(), 0, 10.0);
+    let (_temp, store3, runner3) = setup_runner_with_gateway(([127, 0, 0, 1], 1).into(), 0);
     let mut cfg3 = store3.get_config().expect("cfg3");
     cfg3.api_key = String::new();
     cfg3.has_api_key = false;
@@ -419,7 +419,7 @@ async fn early_return_error_paths_always_emit_terminal_error_and_failed_phase() 
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn spawn_send_message_defers_fast_fail_terminal_events_past_return() {
-    let (_temp, store, runner) = setup_runner_with_gateway(([127, 0, 0, 1], 1).into(), 0, 10.0);
+    let (_temp, store, runner) = setup_runner_with_gateway(([127, 0, 0, 1], 1).into(), 0);
     let mut cfg = store.get_config().expect("cfg");
     cfg.api_key = String::new();
     cfg.has_api_key = false;
@@ -710,7 +710,7 @@ async fn ssh_manager_crud_connect_and_auto_offload() {
 
 #[tokio::test]
 async fn r11_runner_records_ordered_run_trace_events_with_error_codes() {
-    let (_temp, store, runner) = setup_runner_with_gateway(([127, 0, 0, 1], 1).into(), 0, 10.0);
+    let (_temp, store, runner) = setup_runner_with_gateway(([127, 0, 0, 1], 1).into(), 0);
     let mut cfg = store.get_config().expect("cfg");
     cfg.api_key = String::new();
     cfg.has_api_key = false;
@@ -778,7 +778,7 @@ fn send_request(conversation_id: &str, content: &str) -> SendMessageRequest {
 
 #[test]
 fn first_message_replaces_every_locale_placeholder_title_but_keeps_named_titles() {
-    let (_temp, store, runner) = setup_runner_with_gateway(([127, 0, 0, 1], 1).into(), 0, 10.0);
+    let (_temp, store, runner) = setup_runner_with_gateway(([127, 0, 0, 1], 1).into(), 0);
     for placeholder in [
         "New Chat",
         "New Conversation",
@@ -826,7 +826,7 @@ fn first_message_replaces_every_locale_placeholder_title_but_keeps_named_titles(
 
 #[test]
 fn first_message_title_keeps_48_chars_and_trims_before_the_marker() {
-    let (_temp, store, runner) = setup_runner_with_gateway(([127, 0, 0, 1], 1).into(), 0, 10.0);
+    let (_temp, store, runner) = setup_runner_with_gateway(([127, 0, 0, 1], 1).into(), 0);
     let conv = store
         .create_conversation(
             Some("New Chat".to_string()),
@@ -845,7 +845,7 @@ fn first_message_title_keeps_48_chars_and_trims_before_the_marker() {
 #[test]
 fn send_resolves_thinking_and_effort_from_one_rule() {
     use kernel::ReasoningEffort as E;
-    let (_temp, store, runner) = setup_runner_with_gateway(([127, 0, 0, 1], 1).into(), 0, 10.0);
+    let (_temp, store, runner) = setup_runner_with_gateway(([127, 0, 0, 1], 1).into(), 0);
     // (stored conversation effort, requested effort, requested thinking) => (effort, thinking)
     let cases = [
         (E::Default, Some(E::Default), true, E::Default, false),

@@ -63,6 +63,7 @@ impl Folder {
             .dispatch_raw(
                 json!({"cmd": name, "args": args}),
                 self.ctx.broadcast_sink(),
+                true,
             )
             .await
     }
@@ -427,6 +428,7 @@ fn recent_folders_survive_rebind_and_sqlite_reopen() {
             .dispatch_raw(
                 json!({"cmd":"browse_local_directories","args":{"path":path}}),
                 reopened.broadcast_sink(),
+                true,
             )
             .await
             .expect("read recent folders");

@@ -122,6 +122,18 @@ pub fn sha256_hex(data: &[u8]) -> String {
     }
     out
 }
+/// Compares two byte strings in time that depends only on their lengths, never on where they
+/// first differ: session ids, CSRF tokens and OAuth `state` values are checked with it.
+pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0_u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
 
 #[cfg(test)]
 mod tests {

@@ -23,7 +23,7 @@
 | 11 | 插件 | `Plugin` | 插件 | — | 本地 MCP stdio 扩展进程 |
 | 12 | 护栏 | `Guard` | 安全规则 | `guardrail`、`redline` | 执行前与执行后风险判定 |
 | 13 | 问用户 | `Ask` | 需要你确认 | `HITL`、`approval`、`consent` | 统一确认关口 `AskGate` 与确认卡片 |
-| 14 | 模型网关 | `Gateway` | 网关 | `API` | 固定 NOEXP 网关；可选模型为最近一次成功同步的模型目录中的对话模型（不含 `gpt-image*` 图像模型），默认 `gpt-6.1-terra`，见 [ADR-013](integration-progress.md#adr-013)；群成员各自从同一目录选模型（[GC-01](repair-plan.md#gc-01)）。目录查询、Responses 两种传输与凭据边界见 [GW-01](repair-plan.md#gw-01) |
+| 14 | 模型网关 | `Gateway` | 网关 | `API` | 编译时固定的 NOEXP 网关（官方或灰度，[ADR-016](integration-progress.md#adr-016)）；可选模型为最近一次成功同步的模型目录中的对话模型（不含 `gpt-image*` 图像模型），默认 `gpt-6.1-terra`，见 [ADR-013](integration-progress.md#adr-013)；群成员各自从同一目录选模型（[GC-01](repair-plan.md#gc-01)）。目录查询、Responses 两种传输与凭据边界见 [GW-01](repair-plan.md#gw-01) |
 | 15 | 技能 | `Skill` | 技能 | `preset`、`scenario` | 面向任务的 L3 提示模板 |
 | 16 | 已保存输出 | `StoredOutput` | 已保存的完整输出 | `offload`、`ref` | 超长工具输出与证据引用落盘 |
 | 17 | 浏览会话 | `BrowserSpace` | 浏览会话 | — | 对应 `ego lite` 的 `TaskSpace`（界面直称 `ego lite`） |
@@ -48,6 +48,7 @@
 | 36 | 工作流计划 | `WorkflowPlan` | 计划 | `todo_plan` | 规划模式经 `submit_plan` 提交、审批后注入 L3 并由 `update_plan_step` 回填证据的结构化步骤表 |
 | 37 | 侧面聊天 | `Conversation`、`ForkConversation` | 侧面聊天 | — | 从选定消息分出的关联对话，拥有独立输入、运行与历史，可明确回传内容。上下文与目录边界见 [SIDE-01](repair-plan.md#side-01) |
 | 38 | 群成员 | `Bot` | 群成员 | `agent`、`participant` | 群聊对话里绑定一个模型、角色、推理强度和自己记忆宫殿的发言者。见 [GC-01](repair-plan.md#gc-01)、[GC-02](repair-plan.md#gc-02) |
+| 39 | 灰度版 | `GATEWAY_IS_GRAY`、`gatewayGray` | Gray / 灰度版 / 灰度版 | 测试版、beta 版 | 用 `gray` 特性编译、只连灰度网关 `pro.noexp.net` 的构建，本地数据目录与正式版分开，界面始终显示标识。见 [ADR-016](integration-progress.md#adr-016) |
 
 ---
 
@@ -87,6 +88,7 @@
 | `VER` | 版本与变更记录 | 版本号校验与发布元信息检查（`VER-002`）；委派核验器结论解析失败（`VER-001`） |
 | `CAP` | 能力请求 | 运行期按需申请额外能力（`request_capability`）校验与审计（`CAP-010`） |
 | `MDL` | 模型目录 | 可选模型校验：目录未同步时只接受默认模型（`MDL-001`），已同步时只接受目录中的对话模型（`MDL-002`），见 ADR-013 |
+| `ACC` | NOEXP 账户 | 系统启动器拒绝打开的地址（`ACC-117`：非 https、非本构建网关的主机或端口、带用户信息、测试模式）、浏览器打不开（`ACC-116`）；登录与设备 Key 的错误码随 ACCT-01 后续各项加入 |
 | `CFG` | 配置值校验 | 环境变量取值非法（`CFG-001`）；API 密钥含空白或换行（`CFG-002`）、超过 256 字符（`CFG-003`），均不保存 |
 
 > 规划方修订 2026-12-01：U23 — 严格保留原 29 项概念与 15 个错误码前缀，追加 R13–R16 / 工作区规划核心概念 7 项与 `crates/` 现存未登记错误码前缀 10 个。

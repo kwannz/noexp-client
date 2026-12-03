@@ -9,14 +9,19 @@ use tokio::sync::{watch, Mutex, OwnedSemaphorePermit, RwLock, Semaphore};
 use uuid::Uuid;
 
 use crate::binary_lookup::{resolve_binary, user_tool_candidates, BinarySpec};
-use crate::ego::script::build_finish_script;
+use crate::ego::script::{
+    build_finish_script, build_runtime_probe_script, parse_sentinel_json, runtime_setup_error,
+    ONBOARDING_REQUIRED,
+};
 pub use crate::ego::script::{
     clean_and_truncate_snapshot, summarize_snapshot, DEFAULT_MAX_SNAPSHOT_CHARS,
 };
 #[cfg(test)]
 use crate::ego::BrowserDriver;
 use crate::process::{self, ProcessError, ProcessSpec, RunLimits};
-use kernel::{AppError, AppResult, BrowserControlState, BrowserSpaceState, BrowserSpaceStatus};
+use kernel::{
+    AppError, AppResult, BrowserControlState, BrowserSpaceState, BrowserSpaceStatus, ErrorClass,
+};
 
 pub const DEFAULT_SCRIPT_TIMEOUT_MS: u64 = 30_000;
 pub const DEFAULT_MAX_PAGES_PER_SPACE: usize = 8;
@@ -312,11 +317,6 @@ impl EgoLiteDriver {
         resolve_binary_for_config(&self.config)
     }
 
-    /// Returns the cached `ego-browser --version` string if probed.
-    pub async fn cached_version(&self) -> Option<String> {
-        self.cached_version.read().await.clone()
-    }
-
     /// Returns the tracked TaskSpace ownership state for `space_id`.
     #[cfg(test)]
     pub(crate) async fn space_control_state(&self, space_id: &str) -> Option<BrowserControlState> {
@@ -500,12 +500,45 @@ impl EgoLiteDriver {
         stale_ids.len()
     }
 
-    /// Probes the local `ego-browser --version` binary, caches it, and logs version info (Section 6.7).
+    /// Checks the CLI and connected runtime within one deadline. Constant JS follows the
+    /// official Ego installation guide and never inspects profiles, spaces or pages.
     pub async fn health_check(&self) -> AppResult<String> {
         let bin = self.resolve_binary_path()?;
         let probe_timeout = Duration::from_millis(self.config.timeout_ms.clamp(500, 10_000));
+        let deadline = tokio::time::Instant::now() + probe_timeout;
+        let nonce = Uuid::new_v4().to_string();
+        let script = build_runtime_probe_script(&nonce)?;
+        let runtime = self
+            .run_node_script(&script, None, Some(probe_timeout))
+            .await
+            .map_err(|err| {
+                if err.code() == ONBOARDING_REQUIRED {
+                    err
+                } else {
+                    runtime_unavailable(err.to_string())
+                }
+            })?;
+        let observed: String = parse_sentinel_json(&runtime.result_stream).map_err(|err| {
+            if err.code() == ONBOARDING_REQUIRED {
+                err
+            } else {
+                runtime_unavailable(err.to_string())
+            }
+        })?;
+        if observed != nonce {
+            return Err(runtime_unavailable(
+                "The ego lite runtime returned an unexpected probe response.",
+            ));
+        }
+
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            return Err(runtime_unavailable(
+                "The ego lite readiness check exceeded its deadline.",
+            ));
+        }
         let spec = ProcessSpec::new(&bin).arg("--version");
-        let output = process::output(spec, RunLimits::new(Some(probe_timeout)))
+        let output = process::output(spec, RunLimits::new(Some(remaining)))
             .await
             .map_err(|err| match err {
                 ProcessError::TimedOut { .. } => AppError::Browser(format!(
@@ -522,6 +555,9 @@ impl EgoLiteDriver {
         let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
 
         if !output.status.success() {
+            if let Some(err) = runtime_setup_error(&format!("{stdout}\n{stderr}")) {
+                return Err(err);
+            }
             let detail = if !stderr.trim().is_empty() {
                 stderr.trim().to_string()
             } else {
@@ -565,13 +601,14 @@ impl EgoLiteDriver {
         ego_space_id: i64,
     ) -> Result<(), AppError> {
         let script = build_finish_script(ego_space_id);
-        self.run_node_script(&script, None).await.map(|_| ())
+        self.run_node_script(&script, None, None).await.map(|_| ())
     }
 
     pub(super) async fn run_node_script(
         &self,
         script: &str,
         cancel_rx: Option<watch::Receiver<bool>>,
+        timeout: Option<Duration>,
     ) -> Result<ScriptRunOutput, AppError> {
         let bin = self.resolve_binary_path()?;
         let mut spec = ProcessSpec::new(&bin);
@@ -583,7 +620,8 @@ impl EgoLiteDriver {
         let spec = spec.arg("nodejs").stdin_bytes(script.as_bytes());
 
         let timeout_ms = self.config.timeout_ms.max(100);
-        let limits = RunLimits::new(Some(Duration::from_millis(timeout_ms))).cancel_on(cancel_rx);
+        let timeout = timeout.unwrap_or_else(|| Duration::from_millis(timeout_ms));
+        let limits = RunLimits::new(Some(timeout)).cancel_on(cancel_rx);
         let output = process::output(spec, limits)
             .await
             .map_err(|err| match err {
@@ -595,7 +633,8 @@ impl EgoLiteDriver {
                     AppError::Cancelled("Browser action cancelled by user".to_string())
                 }
                 ProcessError::TimedOut { .. } => AppError::Browser(format!(
-                    "ego-browser command timed out after {timeout_ms}ms"
+                    "ego-browser command timed out after {}ms",
+                    timeout.as_millis()
                 )),
                 err => AppError::Browser(format!("Failed running ego-browser process: {err}")),
             })?;
@@ -605,6 +644,9 @@ impl EgoLiteDriver {
         let notices = extract_ego_notices(&stdout, &stderr);
 
         if !output.status.success() {
+            if let Some(err) = runtime_setup_error(&format!("{stdout}\n{stderr}")) {
+                return Err(err);
+            }
             let detail = if !stderr.trim().is_empty() {
                 stderr.trim().to_string()
             } else if !stdout.trim().is_empty() {
@@ -613,7 +655,7 @@ impl EgoLiteDriver {
                 format!("exit status {}", output.status)
             };
             return Err(AppError::Browser(format!(
-                "ego-browser execution failed (daemon unavailable or script error): {detail}"
+                "ego-browser execution failed: {detail}"
             )));
         }
 
@@ -622,4 +664,8 @@ impl EgoLiteDriver {
             notices,
         })
     }
+}
+
+fn runtime_unavailable(detail: impl Into<String>) -> AppError {
+    AppError::coded("BRW-052", ErrorClass::UserFixable, detail)
 }

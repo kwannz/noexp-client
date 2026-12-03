@@ -394,7 +394,7 @@ async function checkT5DiagnoseKeychainTruth(ctx, card, out) {
 async function checkT6RuntimeLogRetention(ctx, card, out) {
   let g = null;
   try {
-    g = await startGroup(ctx, "T6", { extraEnv: { NOEXP_LOG_MAX_BYTES: "2048" } });
+    g = await startGroup(ctx, "T6", { extraEnv: { NOEXP_LOG: "info", NOEXP_LOG_MAX_BYTES: "2048" } });
     const logsDir = path.join(g.dataDir, "logs");
     fs.mkdirSync(logsDir, { recursive: true });
 

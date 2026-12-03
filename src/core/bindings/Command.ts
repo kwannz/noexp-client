@@ -2,6 +2,7 @@
 import type { AskDecision } from "./AskDecision";
 import type { Attachment } from "./Attachment";
 import type { BrowserExecRequest } from "./BrowserExecRequest";
+import type { CallbackCopy } from "./CallbackCopy";
 import type { CapabilityKind } from "./CapabilityKind";
 import type { ClientLogEntry } from "./ClientLogEntry";
 import type { ComputerActionRequest } from "./ComputerActionRequest";
@@ -9,6 +10,7 @@ import type { ComputerScreenshotRequest } from "./ComputerScreenshotRequest";
 import type { ComputerSnapshotRequest } from "./ComputerSnapshotRequest";
 import type { CustomRoleConfig } from "./CustomRoleConfig";
 import type { FeedbackStatus } from "./FeedbackStatus";
+import type { GatewayPage } from "./GatewayPage";
 import type { GlobalConfig } from "./GlobalConfig";
 import type { GroupBot } from "./GroupBot";
 import type { GroupMessageRequest } from "./GroupMessageRequest";
@@ -52,4 +54,4 @@ expectedUpdatedAt: string | null, } } | { "cmd": "run_approved_workflow", "args"
 /**
  * The studio's 1280 × 720 canvas as a base64 PNG.
  */
-png: string, } } | { "cmd": "finish_video_export", "args": { exportId: string, } } | { "cmd": "cancel_video_export", "args": { exportId: string, } } | { "cmd": "list_workspace_entries", "args": { conversationId: string, relDir?: string | null, committed?: boolean | null, } } | { "cmd": "read_workspace_file", "args": { conversationId: string, relPath: string, committed?: boolean | null, } } | { "cmd": "write_workspace_file", "args": { conversationId: string, relPath: string, content: string, expectedRevision?: string | null, } } | { "cmd": "mutate_workspace_entry", "args": { conversationId: string, op: WorkspaceEntryOp, relPath: string, targetRelPath?: string | null, confirmRecursive?: boolean | null, } } | { "cmd": "init_workspace_git", "args": { conversationId: string, } };
+png: string, } } | { "cmd": "finish_video_export", "args": { exportId: string, } } | { "cmd": "cancel_video_export", "args": { exportId: string, } } | { "cmd": "noexp_account_status" } | { "cmd": "noexp_account_refresh" } | { "cmd": "noexp_account_setup", "args": { deviceName: string, } } | { "cmd": "noexp_sign_out", "args": { clearAppKey: boolean, } } | { "cmd": "noexp_sign_in_start", "args": { deviceName: string, callbackCopy: CallbackCopy, } } | { "cmd": "noexp_sign_in_cancel", "args": { loginId: string, } } | { "cmd": "noexp_sign_in_open", "args": { loginId: string, } } | { "cmd": "open_noexp_page", "args": { page: GatewayPage, } } | { "cmd": "list_workspace_entries", "args": { conversationId: string, relDir?: string | null, committed?: boolean | null, } } | { "cmd": "read_workspace_file", "args": { conversationId: string, relPath: string, committed?: boolean | null, } } | { "cmd": "write_workspace_file", "args": { conversationId: string, relPath: string, content: string, expectedRevision?: string | null, } } | { "cmd": "mutate_workspace_entry", "args": { conversationId: string, op: WorkspaceEntryOp, relPath: string, targetRelPath?: string | null, confirmRecursive?: boolean | null, } } | { "cmd": "init_workspace_git", "args": { conversationId: string, } };

@@ -1,6 +1,6 @@
 //! Pre-request first-token latency stage timing instrumentation (M13 / L1).
-//! Records exact per-stage wall durations from `prepare` -> `stream_turn` into `run_trace`
-//! so `bench/scenarios/latency.mjs` can report a deterministic millisecond breakdown.
+//! Records measured wall durations through the completed pre-turn checkpoint into `run_trace`.
+//! Concurrent context stages overlap; their durations must not be added to get the total.
 
 use std::time::Instant;
 
@@ -17,6 +17,7 @@ pub(crate) struct PreRequestTimings {
     pub workspace_context_ms: f64,
     pub tool_probe_ms: f64,
     pub prompt_compile_ms: f64,
+    pub checkpoint_ms: f64,
     pub pre_request_total_ms: f64,
 }
 
@@ -34,7 +35,7 @@ impl PreRequestTimings {
             "latency_breakdown",
             None,
             format!(
-                "spawn_defer_ms={:.3} read_history_ms={:.3} compaction_check_ms={:.3} memory_recall_ms={:.3} workspace_context_ms={:.3} tool_probe_ms={:.3} prompt_compile_ms={:.3} pre_request_total_ms={:.3}",
+                "spawn_defer_ms={:.3} read_history_ms={:.3} compaction_check_ms={:.3} memory_recall_ms={:.3} workspace_context_ms={:.3} tool_probe_ms={:.3} prompt_compile_ms={:.3} checkpoint_ms={:.3} pre_request_total_ms={:.3}",
                 self.spawn_defer_ms,
                 self.read_history_ms,
                 self.compaction_check_ms,
@@ -42,6 +43,7 @@ impl PreRequestTimings {
                 self.workspace_context_ms,
                 self.tool_probe_ms,
                 self.prompt_compile_ms,
+                self.checkpoint_ms,
                 self.pre_request_total_ms,
             ),
         );

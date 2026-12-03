@@ -90,7 +90,7 @@ interface ChatStoreState {
   pendingGatewaySends: Record<string, PendingGatewaySend>;
   setGatewayConfigured: (configured: boolean) => void;
   setPendingGatewaySend: (pending: PendingGatewaySend) => void;
-  takeConfiguredGatewaySends: (saved: Pick<GlobalConfig, "gatewayBaseUrl" | "apiKey" | "hasApiKey">) => PendingGatewaySend[];
+  takeConfiguredGatewaySends: (saved: Pick<GlobalConfig, "apiKey" | "hasApiKey">) => PendingGatewaySend[];
   clearPendingGatewaySends: () => void;
 }
 

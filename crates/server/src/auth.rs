@@ -1,12 +1,14 @@
 use std::collections::HashMap;
+use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use axum::extract::State;
+use axum::extract::{ConnectInfo, State};
 use axum::http::header::{CACHE_CONTROL, COOKIE, ORIGIN, SET_COOKIE};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
+use kernel::constant_time_eq;
 use serde::Serialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -300,11 +302,19 @@ pub struct SessionResponse {
     /// LAN-HARDEN-01: true when this shell is reachable from the local network, where anyone
     /// who opens it is issued a session without signing in (ADR-011).
     pub lan_mode: bool,
+    /// ACCT-SIGNIN-01: true when this page's TCP peer is this machine, the only place a NOEXP
+    /// sign-in can finish (its callback port is loopback). LAN devices enter a key manually.
+    pub loopback_peer: bool,
 }
 
 /// `GET /api/auth/session`: returns the CSRF token of a valid session cookie, or issues a
 /// new session when there is none (ADR-011: no access code or unlock step).
-pub async fn session_handler(State(state): State<ServerState>, headers: HeaderMap) -> Response {
+pub async fn session_handler(
+    State(state): State<ServerState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
+    let loopback_peer = crate::middleware::is_loopback_peer(&peer);
     if let Some(session_id) = extract_cookie(&headers, &state.auth.cookie_name) {
         match state.auth.lookup_session_csrf(&session_id) {
             Ok(Some(csrf_token)) => {
@@ -313,6 +323,7 @@ pub async fn session_handler(State(state): State<ServerState>, headers: HeaderMa
                     Json(SessionResponse {
                         csrf_token,
                         lan_mode: state.lan_enabled,
+                        loopback_peer,
                     }),
                 )
                     .into_response();
@@ -336,6 +347,7 @@ pub async fn session_handler(State(state): State<ServerState>, headers: HeaderMa
             Json(SessionResponse {
                 csrf_token,
                 lan_mode: state.lan_enabled,
+                loopback_peer,
             }),
         ),
         Err(msg) => (
@@ -386,15 +398,4 @@ pub fn extract_cookie(headers: &HeaderMap, name: &str) -> Option<String> {
 
 fn generate_secret_token() -> String {
     format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
-}
-
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut diff = 0_u8;
-    for (&x, &y) in a.iter().zip(b.iter()) {
-        diff |= x ^ y;
-    }
-    diff == 0
 }

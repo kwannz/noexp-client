@@ -21,6 +21,9 @@ test.after(async () => {
 // settings.governanceTitle/openRules/openRoles/openPlugins, workspace.drawerTitle/drawerSubtitle and
 // nav.monitorTooltip/feedbackTooltip/schedulesTooltip/workflowsItem). UI-04-REG also added
 // browser.tabName and moved the Settings shortcut out of nav.settingsTooltip into the tool registry.
+// Keys added with a feature are added the same way (NC-CL-01: nav.grayBadge, nav.grayAria;
+// EXT-OPEN-01: account.title, account.purchase, account.copyLink, account.linkCopied and
+// account.error.ACC-116.summary/next).
 // INFRA-07b added worktreeCleanup.notice, worktreeCleanup.hint and worktreeCleanup.unknown;
 // INFRA-07c added the six worktreeCleanup.step.* labels, worktreeCleanup.repository, worktreeCleanup.branch and worktreeCleanup.notCheckedAgain.
 // CREAO-UI-01 deleted nav.systemMenu (the System menu became the sidebar's More menu), added the
@@ -87,6 +90,9 @@ test.after(async () => {
 // error.compactionNotStopped* (CTX-025 now means what it stopped did not stop in time), reworded
 // toast.compactionWaitBeforeSend for group conversations, and added toast.compactionQueued and
 // budget.compactInstructions for the compact button's instructions field.
+// GWA-ERR-01 added error.gateway{KeyMissing,KeyInvalid,KeyDisabled,KeyExpired,AccountInactive,Balance,
+// Group,IpDenied,Billing,KeyQuota,RateLimit,Model}.* for the gateway refusal codes NET-050 to NET-061.
+// Its review split the gateway's long rate_limit_exceeded windows into NET-062 with error.gatewayUsageWindow.*.
 // CREAO-INT-01 added composer.commandCompact, /compact's entry in the slash menu's command list.
 test("[HOTSPOT-I18N-01] the split catalog keeps every key and every text the translator produced before the split", async () => {
   const snapshot = JSON.parse(

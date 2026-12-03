@@ -6,7 +6,7 @@
 
 | 需求 | 对应的本轮问题或工作项 |
 | --- | --- |
-| GW-01 | P1-7、UI-Run-Usage，覆盖 Terra Responses 两种传输、工具续接、推理档位与用量收尾 |
+| GW-01 | P1-7、UI-Run-Usage，覆盖 Terra Responses 两种传输、工具续接、推理档位与用量收尾；[NC-CL-01](#nc-cl-01)（编译期网关源，[ADR-016](integration-progress.md#adr-016)）；[GWA-WS-01](#gwa-ws-01)、[GWA-ERR-01](#gwa-err-01) |
 | WS-01 | B-Files-1、B-Files-2、B-Files-3、B-Workspace-Default、B-Workspace-Notice、UI-State-1、UI-Terminal-Approval |
 | SSH-01 | R12 本机 OpenSSH、指纹审批、远端目录、文件与终端、断开重连和取消 |
 | M7-01 | INT-M7-01 至 INT-M7-07、INT-M7-Profile |
@@ -20,8 +20,40 @@
 | PLAT-01 | CI-Platforms，分平台构建、安装、启动和适用流程 |
 | GOV-01 | INT-BASE-01、GOV-001 至 GOV-008，覆盖单一实现、来源、迁移范围及独立复核 |
 | DOC-01 | 五份工程文档（DOC-02 起）与 README 的范围、契约、验收、现状和历史索引对齐 |
-| ACCT-01 | ACCT-PLAN-01、ACCT-LIVE-01，NOEXP 账户登录、设备 Key、内测额度、余额与充值 |
+| ACCT-01 | ACCT-PLAN-01、ACCT-LIVE-01、[ACCT-BAL-01](#acct-bal-01)、[STO-DOC-01](#sto-doc-01)、[EXT-OPEN-01](#ext-open-01)、[NC-CL-05-CALLBACK](#nc-cl-05-callback)、[NC-CL-06](#nc-cl-06)、[NC-CL-07/08](#nc-cl-07-08)、[NC-CL-09](#nc-cl-09)、[NC-CL-10](#nc-cl-10)，NOEXP 账户登录、设备 Key、内测额度、余额与充值 |
 | GATE-01 | 完整静态检查、完整测试、非 quick strict 基准、双端真机与本地整合 |
+
+<a id="nc-cl-10-browser-02"></a>
+
+### NC-CL-10-BROWSER-02（GATE-01）：调试连接先释放，清理错误不再遗留测试服务
+
+NC-CL-10 全量复跑暴露上一轮浏览器清理的不完整边界：`Browser.close` 的连接先关闭时，CDP 调用仍等 10 秒超时；`finally` 先等待浏览器的写法会在该错误后跳过 server/gateway/sshd 清理，测试进程因此一直存活。独立四文件并行也复现侧聊草稿用例无 Chrome 但仍遗留真实 server。补充进程采样同时发现另一条真实失败：5 秒关机期限到达时 Chrome 主进程与 utility 仍运行、部分 renderer 已为 zombie，不能简单把进程存在全部忽略或延长超时。
+
+修复统一 Chromium helper：所有 CDP 调用在连接关闭时立即拒绝并移除计时器和监听器；发出 `Browser.close` 后先释放测试持有的调试连接，再等待主进程及记录的所属进程退出。仅当关机请求已发出、错误明确为连接关闭且主进程正常退出、没有强停时接受完成；显式协议拒绝、异常退出与强停继续失败。该批当时认为强停计时器不会误记已退出主进程；这一判断已被 [NC-CL-10-BROWSER-03](#nc-cl-10-browser-03) 的真实 zombie 反例推翻并修正。保留 5 秒期限，没有用重试删除目录或扩大超时掩盖问题。
+
+新增测试公共 `cleanupResources`，逐项释放资源并汇总测试体与清理错误；所有 Chromium 调用方迁移，浏览器失败不再跳过真实后端、网关、本机 sshd 与目录释放。真实在途 `Runtime.evaluate` 回归先失败为 10 秒超时，修复后在关闭连接时拒绝；真实文件系统释放错误回归先留下 HTTP server，修复后仍报告原错误并完整释放。另以真实 `Browser.crash` 确认异常退出仍失败，并保留缓存立即删除及第二个浏览器不受影响的回归。四文件并行在调试连接释放前有 4 项强停失败，修复后 20/20 通过；随后扩展到 13 个文件的真实应用/服务/SSH/浏览器并行回归 71/71 通过、0 跳过并正常结束，另 dialog/motion-presence/LAN 组 12/12 通过。全量门禁由集成树继续执行。仅 macOS 本机 Chromium 实测，未宣称其他系统已验证。
+
+2026-12-03 余项验收重新观察到一次间歇性清理失败：产品 `74674fe8` 完整 strict 的 S1 已全过，但仅合入 M14b 基准/测试后的一次全量 Node 为 393/394，AUTH-OPEN-01 的功能断言通过，`stop()` 在 5 秒后强停而失败。单文件 2/2、专用关闭回归 3/3、四文件并发 10/10 均通过；临时进程时序采样记录 40 次正常退出（另有 3 次测试主动崩溃），关闭回复最大 2.9ms、主进程退出最大 982.2ms，无一次触发强停。固定 official 二进制的诊断全 Node 仅 gray-badge 构建不匹配失败，不能算全量门禁。没有捕获原 AUTH 失败现场，未确定是 CDP 等待或僵尸进程误判，也未做猜测性补丁；本项保留未解决间歇性问题。临时采样已撤回、所属浏览器 PID 全部退出；所有失败和诊断日志归档于本轮证据 `browser-shutdown/`，最终标准环境复跑另记于当前验收。
+
+<a id="nc-cl-09-lan-01"></a>
+
+### NC-CL-09-LAN-01（UX-01、GATE-01）：普通 HTTP 局域网页面的随机 ID 不依赖安全上下文
+
+NC-CL-09 真机验收在非 localhost 的局域网 HTTP 页面发现白屏：浏览器的 `isSecureContext=false`、`crypto.randomUUID` 不存在，`GroupMembersBar` 首次渲染预建成员行时直接调用它并抛异常。仓库另有终端和工作流各自的 ID 回退：时间戳/计数器及 `Math.random`，没有可复用的公共随机 UUID 入口。
+
+修复：新增公共 `core/randomId.ts`，统一用普通 HTTP 仍提供的 Web Crypto `getRandomValues` 生成 16 个随机字节并设置 UUID v4 的版本与变体位；群成员、终端执行和工作流步骤三处全部迁入，删除各自的 `randomUUID` 检测及时间戳/弱随机回退。保留终端 `term-`、工作流 `step-` 与原有短后缀形态，已存 ID 不变。不修改浏览器安全策略，不把局域网地址声明为安全来源。
+
+回归 `tests/lan-random-id.test.mjs` 在真实私网 IPv4 地址上起临时 HTTP 服务，用独立 Chromium 配置运行真实 `GroupMembersBar`（未选择对话的首次渲染路径）以及终端/工作流 ID 函数；先确认非安全上下文、`randomUUID` 缺失、`getRandomValues` 存在，再检查页面无运行异常、周围应用仍挂载，以及各 128 个新 ID 的唯一性与 UUID 形态。原实现先失败并实际捕获 `TypeError: crypto.randomUUID is not a function`；修复后通过。无私网 IPv4 或 Chromium 的环境明确跳过，不把 localhost 当作 LAN 覆盖。Windows/Linux 未执行；全量门禁与完整应用的 LAN 复验由集成树执行。
+
+<a id="nc-cl-10-browser-01"></a>
+
+### NC-CL-10-BROWSER-01（GATE-01）：等待隔离 Chromium 完整退出后再清理配置目录
+
+2026-12-02 NC-CL-10 全量 Node 测试 384 项中，383 项通过；`tests/ui-status-dialog.test.mjs` 的 GOV-026 浏览器用例在 `finally` 删除临时目录时得到 `ENOTEMPTY …/chromium/Default/Cache/Cache_Data`。原断言没有报告失败。单独重跑 GOV-026 三项通过，不能据此宣称全量故障消失。共用 `startTestChromium.stop` 原先先断开 CDP，再发送 SIGTERM，仅等待 Chromium 主进程的 `close`，没有验证缓存/网络子进程已经退出；这一清理边界与观察到的目录仍被写入相符。
+
+修复在唯一的 `tests/helpers/chromium.mjs`：复用 CDP 连接实现，先通过浏览器级连接发送 `Browser.close`，由 Chromium 协调退出；从真实 `SystemInfo.getProcessInfo` 取得本实例的进程 ID，主进程结束后继续确认这些进程均不存在，才返回给调用方删目录。重复或并发 `stop()` 返回同一个关闭 Promise。超时仍保留 SIGKILL 兜底，并明确使测试失败；拒绝正常关闭、子进程未退出也报告失败。没有增加 `rm` 重试、没有吞掉 ENOTEMPTY，也没有操作用户的浏览器配置。
+
+回归 `tests/chromium-shutdown.test.mjs` 运行两份真实隔离 Chromium：通过本机 HTTP 实际读取 24 个 256 KiB 可缓存响应，并发调用关闭，关闭返回后立即删除该实例目录且不重试，再在另一实例执行脚本确认其仍运行。新增用例在原助手上先失败（并发关闭未共享生命周期），修复后通过。连同原 GOV-026、四项 MOTION-01 浏览器用例、HTTP session 与 preview 外部脚本用例，共 10 项通过。验证为 macOS 本机的真实隔离浏览器自动化；Linux/Windows 未执行，不能替代账户流程的桌面/Web 人工验收。全量门禁由 NC-CL-10 集成树统一重跑。
 
 ### 历史主表的统计口径
 
@@ -413,6 +445,67 @@ BATCH-ORDER-01 之后，读工具（`workspace_read_file`、`workspace_glob`、`
 
 `GlobalConfig.balance_usd` 为非可选 `f64`，默认 0.0，产品代码无任何网关余额来源写入，却随运行结束事件下发、并在设置保存时回写。界面当前未渲染，故无可见假值，但违反"每个数字都有真实来源"。处置随 ACCT-01：改为可选并只由 `/api/v1/client/account` 写入，或在接入前删除字段及其传递。
 
+结论：删除字段（台账允许的选项之一；用户 2026-12-02 决定其余开放问题按设计默认，设计取删除）。迁移 v051（`drop_balance_usd`；账户分支原为 v044，NC-CL-10 合并时因 P1 已用 v044–v050 改为 v051，已登记[迁移版本预留](integration-progress.md#migration-reservations)）删除 `global_config.balance_usd` 列；`GlobalConfig`、`RunDonePayload`、`RunOutcome` 去掉该字段，存储层不再读写、不再校验它，运行结束与取消时不再为它读配置（取消路径因此少一次密钥读取）；前端删除 `run:done` 回写配置与设置保存、测试连接时带回的 `balanceUsd`，`useRunEvents` 不再需要 `setConfig`。绑定重新生成，无 `bigint`。降级到旧客户端的数据库读不回该列，版本仍为 0.1.0，按设计接受。界面在 ACCT-SUMMARY-01 接入账户接口之前不显示任何余额。
+
+先失败的测试：`crates/store/tests/terra_migration.rs` 的 `real_v19_database_migrates_drops_the_stored_balance_and_preserves_historical_model_usage_and_shared_secrets`（真实 v19 SQLite 文件写入 `balance_usd=14.5`，打开后 `get_config` 的 JSON 仍含 `"balanceUsd":14.5`）；`crates/server/tests/dual_shell_parity.rs` 在桌面与 HTTP 两种外壳里各跑一次回环 Responses 对端对话，桌面外壳的 `save_config` 结果含 `balanceUsd` 而失败。改写的测试：`crates/store/src/tests.rs`（新库无该列、配置 JSON 无该键）、`crates/app/src/tests_dispatch.rs`、`crates/server/tests/http_shell.rs`（配置结果无该键）、`crates/core/src/tests/streaming.rs` 与手动验收 `agentic.rs`（`run:done` JSON 无该键）、`crates/kernel/tests/run_event_names.rs`、`crates/app/tests/backend_regressions.rs`、`crates/store/tests/gray_gateway.rs`、`tests/streaming-raf-coalescing.test.mjs`（样例去掉该字段）。
+
+#### 2026-12-02 ACCT-BAL-01 结果
+
+`pnpm check` 18 项 0 错误；`pnpm test` 通过（前端 337/337，Rust 工作区与灰度一轮全部通过）。两项先失败的测试实现后通过：v19 库打开后 `PRAGMA table_info(global_config)` 无 `balance_usd`、`global_user_rules` 保留、配置 JSON 无 `balanceUsd`；双外壳对话的 `save_config` 结果与 `run:done` 在两种外壳里都不含 `balanceUsd`，两外壳结果一致。`node bench/run.mjs`：必过 54 过/0 失败/1 跳过（M14b，缺浏览器隔离环境），计分 37/1/4；唯一计分失败 T5（钥匙串诊断在降级文件被换成目录后报 STO-012 而不是 STO-013）在 main `677aa0e3` 上通过，本项未改密钥代码，推测由本分支此前 NC-CL-01 评审修正二的分槽文档引起（写入前先读降级文件，读目录即报 STO-012；未单独复现），留给 NC-CL-01 处理。test `bench/results/integration-2026-12-02/acct-bal-01-test.log`（本地证据，未入库） · bench `bench/results/integration-2026-12-02/acct-bal-01-bench.log`（本地证据，未入库）。未测：桌面与 Web 真机四态（本批由子代理执行，未读取应用已保存的网关凭据，未在真实应用里走设置保存与真实网关对话）。
+
+<a id="sto-doc-01"></a>
+
+### STO-DOC-01（ACCT-01 / GW-01）：钥匙串单条目的结构化文档收尾
+
+原因：[NC-CL-01](#nc-cl-01) 评审修正二已把唯一钥匙串条目 `ai.noexp.workspace` / `gateway_api_key` 改为按网关源分槽的 v1 文档（原始值迁入官方槽、写回失败不动原值、STO-025/026 不覆盖、字段级删除、降级文件按槽并入）。NC-CL-03 剩下的缺口：槽里不记录 Key 的来源，账户登录（ACCT-BOOT-01）之后无法区分手填 Key 与应用领取的 Key；0600 降级文件用截断后原地写入，写到一半崩溃会留下残缺文件，降级文件的位置若是一个符号链接，密钥文档会写进链接指向的任意文件；文件模式下原始值降级文件读出后不改写成文档；文件模式下每次写入前先重读文件，文件被换成目录时报的是读取失败 STO-012 而不是写入失败 STO-013（基准 T5 因此失败）；`MemorySecretStore` 另存一份裸字符串，与分槽规则是两套实现；缓存里的条目值是裸 `String`，`GatewayDocument` 的派生 `Debug` 会把 Key 打印出来。
+
+修法：
+- 槽内新增 `key_source` 字段：保存 Key 一律写 `"manual"`（目前只有设置里手填和分槽前原始值两种来源），清除 Key 时与 `api_key` 一起删除；解析时非字符串的 `key_source` 报 STO-026。`device_id` 与 `oauth` 按方案在 NC-CL-05/06 有调用者时再加。
+- 降级文件改为原子替换：写入同目录的 `.noexp_secret.tmp`（`create_new` 独占创建、权限 0600，不跟随已有文件或链接）、`sync_all`、再 `rename` 覆盖；失败报 STO-013 并清理临时文件。宫殿密钥文件（ADR-017）走同一个写入函数，仍按原值存取。
+- 降级文件里的分槽前原始值在首次读取时改写为 v1 文档（键为本构建的源，`key_source` 为 `manual`）；改写失败时文件保持原值、本次仍用读到的值，记 STO-013 告警。
+- 文件模式的写入以本存储上次读写的文档为底，不再每次重读文件（已由下方 NC-CL-03 评审修正撤回：改回每次重读，目录按写入失败报告）。
+- `MemorySecretStore` 改为持有同一个 `GatewayDocument`，走本构建的槽；`KeyringSecretStore` 缓存的条目值用 `kernel::Secret` 包装；`GatewayDocument` 的 `Debug` 只列出槽名。
+- 与方案的差异：方案写的 `secrets/{mod.rs, entry.rs, document.rs}` 目录拆分未做。现有 `secrets.rs`（923 行）与 `secret_document.rs`（221 行）已按引擎与文档分开且都在 1000 行内，`pnpm check` 与 AGENTS.md 的 `for_file_backend` 白名单写的就是 `crates/store/src/secrets.rs` 这个路径。方案的 STO-019/STO-020 在 NC-CL-01 中已落为 STO-025/STO-026（019、020 已被占用），沿用。方案 §4 的 `gateway_slot`、`update_gateway_slot`、`ensure_device_id` 三个 trait 方法此时没有产品调用者，留给 NC-CL-05/06。
+
+先失败的测试：`crates/store/src/secret_document_tests.rs` 新增 `a_saved_key_is_marked_manual_and_clearing_it_drops_the_mark_with_it`、`debug_output_never_shows_a_key`，`a_pre_slot_value_becomes_the_legacy_origins_slot_and_is_marked_for_rewrite` 与 `slots_are_independent_and_unknown_fields_survive_a_rewrite` 改为断言 `key_source`；`crates/store/src/secrets_tests.rs` 新增 `a_pre_slot_fallback_file_is_rewritten_as_a_document_on_first_read`、`the_fallback_file_is_replaced_whole_never_written_through_a_link`（旧实现把文档写进了链接指向的文件）、`a_fallback_file_that_cannot_be_replaced_is_reported_as_a_write_failure`（旧实现报 STO-012），三项既有分槽测试改为断言 `key_source`。改前 `cargo test -p store --lib secret` 9 项失败、10 项通过。随之更新期望文档的测试：`crates/store/tests/gray_gateway.rs`、`crates/app/tests/palace_key_file.rs`。
+
+#### 2026-12-02 STO-DOC-01 结果
+
+`pnpm check` 18 项 0 错误；`pnpm test` 通过（前端 337/337，Rust 工作区与灰度一轮全部通过）。`cargo test -p store` 与加 `--features kernel/gray-gateway` 一轮均通过（库内 48 项）；`cargo test -p app --test palace_key_file --test diagnose_keychain_truth` 两种构建通过。`node bench/run.mjs`：必过 54 过/0 失败/1 跳过（M14b，缺浏览器隔离环境），计分 37/1/4；ACCT-BAL-01 结果里记下的 T5 计分失败现已通过（降级文件被换成目录后诊断报 STO-013）；本次唯一计分失败为 L1 首字前延迟 warm p95 151.0 ms，目标 150 ms，本项未改运行或发送路径，判断为本机计时波动，未复跑确认。test `bench/results/integration-2026-12-02/sto-doc-01-test.log`（本地证据，未入库） · bench `bench/results/integration-2026-12-02/sto-doc-01-bench.log`（本地证据，未入库）。未测：桌面与 Web 真机四态，以及真实系统钥匙串里分槽前原始值的迁移（本批由子代理在隔离工作树执行，未读取应用已保存的网关凭据；自动化测试不碰真实钥匙串）。
+
+#### 2026-12-02 NC-CL-03 评审修正
+
+评审确认的问题：（1）钥匙串读取失败后，缓存只来自本构建的降级文件，之后的写入以它为底整条覆盖或删除共享条目，另一构建的槽丢失；（2）删除最后一个 Key 时钥匙串删除失败，只删降级文件就返回成功，下次启动旧 Key 从钥匙串回来；（3）钥匙串写入失败时降级文件存整份文档，另一构建的 Key 被复制进本构建的数据目录，之后还可能把对方已删除的 Key 并回条目；（4）文件模式以缓存为底写入，较新（STO-025）或无法解析（STO-026）的文件被旧文档覆盖；（5）原子写入的 `<文件>.tmp` 在崩溃后残留，删除与恢复路径都不清理（宫殿密钥文件同样）；（6）用户决定 a 之后官方版与灰度版可以同时运行，各自以启动时的缓存写回整条条目，互相覆盖对方的槽。
+
+修法：
+- 写入钥匙串前先重读条目（`KeyringProvider::get_password_before_write`），只改本构建的槽再写回，其他槽以条目当前内容为准；这次重读不计入每进程一次的加载读取（STO-017 只管加载）。重读失败时条目内容未知，不写也不删条目，改动只进本构建的降级文件，记 STO-010 并显示 `keychainDegraded`。
+- 降级文件只存本构建的槽；没有本构建槽的空文档就是一次没能到达钥匙串的删除，下次钥匙串可用时据此清掉条目里的本构建槽，删除不会失效。`absorb_fallback` 只取本构建的槽，旧版本降级文件里别的槽一律忽略。
+- 文件模式每次写入前重读文件，STO-025/026 照报且文件原样保留；读到这类错误后缓存记为不可读。降级文件的位置是目录时不当作文档，替换失败按写入失败 STO-013 报告（基准 T5）。
+- 删除降级文件时一并删除 `.tmp`；钥匙串模式首次加载时清掉上次崩溃留下的 `.tmp`。宫殿密钥删除走同一路径。
+- 降级文件读写搬到 `crates/store/src/secret_file.rs`（`secrets.rs` 的子模块），`secrets.rs` 保持在 1000 行内。
+
+先失败的测试：`crates/store/src/secrets_tests.rs` 新增 `a_write_after_a_failed_keychain_read_keeps_the_other_builds_slot`、`a_failed_keychain_delete_of_the_last_key_stays_deleted_after_a_restart`、`a_running_build_never_overwrites_a_slot_the_other_build_saved_after_it_started`、`a_stale_other_slot_in_an_old_fallback_file_never_brings_back_a_deleted_key`、`the_file_backend_never_overwrites_a_newer_or_unreadable_document`、`a_temporary_copy_left_by_a_crash_is_removed_on_delete_and_on_keychain_load`，`a_keychain_write_failure_keeps_every_slot_in_the_0600_fallback_file` 改为 `a_keychain_write_failure_puts_only_this_builds_slot_in_the_0600_fallback_file`；`secret_document_tests.rs` 的并入测试改为只取本构建槽，新增 `only_slot_keeps_just_that_origins_slot`。改前（文档模块先补 `only_slot` 与只取本槽的并入）`cargo test -p store --lib secret` 7 项失败、19 项通过。`crates/store/tests/secret_configuration.rs` 与 `crates/app/tests/diagnose_keychain_truth.rs` 的计数钥匙串把写入前重读与加载读取分开计数。
+
+<a id="ext-open-01"></a>
+
+### EXT-OPEN-01（ACCT-01 / GW-01）：唯一的系统启动器
+
+原因：账户功能要从桌面打开网关页面（充值，以及后续的 Key 页与 MCP 连接页），而打开目录的系统调用只在 `workspace_git/folder_picker.rs` 的 `reveal` 里，且接受任意参数。再写一个打开 URL 的函数就是同一件事的第二份实现；把界面传来的字符串直接交给 `open` 又可能打开 `file://`、外部主机或带用户信息的地址。界面上的设备名也需要一个真实来源。
+
+修法：
+- 新文件 `crates/drivers/src/open.rs`：唯一的启动器 `open_target(Target::Directory | Target::HttpsUrl)`（macOS `/usr/bin/open`、其他 Unix `xdg-open`、Windows `ShellExecuteW`，Unix 上 30 秒超时）。`folder_picker::reveal` 删除，`LocalWorkspaceHost::reveal_directory` 改调 `open_directory`，失败仍为 WKS-036。
+- `drivers::open_https_url(url)`：用 `url` 解析器校验，scheme 必须是 https、不带用户信息、主机与端口等于 `kernel::GATEWAY_ORIGIN`，否则 ACC-117（Bug）；校验通过后若 `NOEXP_TEST_MODE` 开启也返回 ACC-117；所有拒绝都发生在启动进程之前。启动失败或启动器报错为 ACC-116（Transient）。
+- `drivers::suggested_device_name()`：系统主机名（`gethostname`，Cargo.lock 中已有的 1.1.0）去首尾空白；为空或不是 UTF-8 时返回 `None`，不编造名称。
+- app：新 `account` 域（`command_registry/account.rs`、`dispatch_account.rs`、`account/mod.rs`）。`noexp_account_status`（两种外壳，不发网络请求）返回 `{suggestedDeviceName, pages{purchase}}`，页面地址只在 Rust 里由 `GatewayPage::url()` 从 `GATEWAY_ORIGIN` 计算一次；`open_noexp_page{page}` 为 desktop_only，经 CRATE-01 的唯一入口 `invoke_command` 到达。
+- 前端：`src/core/transport/accountCommands.ts`；设置抽屉里网关卡片与 Key 区块之间的 `AccountSection`，目前只有充值：桌面为按钮，调 `openNoexpPage`；Web 为 `<a target="_blank" rel="noopener noreferrer">`。读取中 `aria-busy`，读取失败用 `role=alert` 给出错误码；ACC-116 由 `src/core/errors` 译为三语说明，并显示链接与复制按钮。新命名空间 `catalog/account.ts`，三语；术语表增加 `ACC` 前缀。
+- 与方案的差异：`GatewayPage` 目前只有 `Purchase`，`AccountStatus` 目前只有 `suggestedDeviceName` 与 `pages.purchase`；方案的 `keys`、`connections` 两页及其余状态字段随有界面调用者的组（ACCT-SIGNIN-01、ACCT-SUMMARY-01）加入（不为将来写代码）。`suggestedDeviceName` 方案列在 NC-CL-05，按本批任务在此组加入，调用者是 `noexp_account_status`；界面上预填它的设备名输入框随 ACCT-SIGNIN-01 加入。方案写的 Tauri 包装 `bridge_account.rs` 不再需要：CRATE-01 之后桌面只有 `invoke_command` 一个入口。
+
+先失败的测试：`crates/drivers/tests/open_launcher.rs`（改前 `open_https_url` 不存在，编译失败；实现后 `file:///`、`http://`、`https://evil.example`、以网关主机为前缀的外部主机、`u@` 与 `u:p@` 用户信息、非默认端口、非 URL 都是 ACC-117 且各自给出原因，测试模式下合法的网关页面也是 ACC-117；全程开启测试模式，不启动任何进程，灰度构建一轮同样通过）；`crates/drivers/src/device_name.rs` 的两项单元测试（空白、空值、非 UTF-8 主机名不给建议）；`crates/app/src/command_registry.rs` 的 `open_noexp_page_is_desktop_only` 与 `noexp_account_status_lists_this_builds_gateway_pages_over_http`（改前命令未声明而失败）；`tests/account-purchase-link.test.mjs`（真实 server 进程的 `noexp_account_status` 给出 `https://ai.noexp.net/purchase`，HTTP 外壳调用 `open_noexp_page` 是未知命令，三种语言下 Web 渲染新标签页链接、桌面渲染按钮，读取中与读取失败不渲染链接；改前 `AccountSection` 不存在而失败）。`reveal_workspace` 的既有测试（`crates/server/tests/desktop_envelope_contract.rs`）不变并通过。
+
+#### 2026-12-02 EXT-OPEN-01 结果
+
+`pnpm check` 19 项 0 错误。`pnpm test`：typecheck 通过；前端 357 项中 356 过，唯一失败 `tests/ssh-environment-real.test.mjs` 的 `[SSH-01-UI] at 390px ...`（等待释放的主机显示为已停止超时，本项未改 SSH 代码），单独复跑该文件 12/12 通过；随后 `pnpm test:rust`（含灰度一轮）全部通过，并与 `tests/packaging-and-docs.test.mjs`、`tests/account-purchase-link.test.mjs`、`tests/i18n-catalog.test.mjs` 同批复跑 20/20 通过。`cargo test -p drivers --test open_launcher` 官方与加 `--features kernel/gray-gateway` 两种构建都通过。`node bench/run.mjs`：必过 54 过/0 失败/1 跳过（M14b，缺浏览器隔离环境），计分 38 过/0 失败/4 跳过；S1 全量测试前后钥匙串条目数 0 -> 0。test `bench/results/integration-2026-12-02/ext-open-01-test.log`、`ext-open-01-test-rust.log`（本地证据，未入库） · bench `bench/results/integration-2026-12-02/ext-open-01-bench.log`（本地证据，未入库）。未测：桌面与 Web 真机四态（本批由子代理在隔离工作树执行；桌面点击充值会在用户的真实浏览器打开 `https://ai.noexp.net/purchase`，ACC-116 需要让系统启动器失败，均留给人工验收）。
+
 <a id="ws-ckpt-01"></a>
 
 ### WS-CKPT-01（WS-01）：回合检查点失败只进运行记录
@@ -562,11 +655,13 @@ AUTH-OPEN-01 删除 Web 解锁后，几处测试名与变量仍写着一次性�
 `src/core/i18n/en.ts`、`zh-CN.ts`、`zh-TW.ts` 与 `locales/enExt.ts`、`zhCNExt.ts`、`zhTWExt.ts`、`envEn.ts`、`envZhCN.ts`、`envZhTW.ts` 九个大文件被每次界面改动编辑，几乎每次合并都冲突；同一个键的三种语言分散在三个文件里，缺译只能靠测试发现。拆分后文案在 `src/core/i18n/catalog/<命名空间>.ts`（命名空间为键第一个点之前的部分，共 65 个文件，最大 334 行），每个键的 `en`、`zhCN`、`zhTW` 写在一起，文件以 `satisfies Catalog` 声明，缺任何一种语言即 tsc 报错。`catalog/index.ts` 合并全部命名空间并导出唯一的 `TranslationKey` 和 `localeColumn`；`en.ts`、`zh-CN.ts`、`zh-TW.ts` 只取各自一列，`createTranslator` 与查找逻辑不变，`locales/` 删除。仍是一个翻译函数、一个键类型、一处查找，目录留在 core，features/ 之间无新引用。`pnpm check` 新增规则 16（`scripts/check-i18n.mjs`）：载入每个目录文件，拒绝缺语言或空文本、键不在自己命名空间的文件里、三种语言的 `{占位符}` 不一致，以及未在 `catalog/index.ts` 合并的目录文件。测试 `tests/i18n-catalog.test.mjs`：`tests/data/i18n-catalog-snapshot.json` 是拆分前（00065ef0）用真实 `createTranslator` 对全部 1544 个键、三种语言生成的结果，测试经真实翻译函数逐键比对键集与文本，全部一致；规则 16 的测试用临时目录构造缺语言、错放键、占位符不一致、未合并四种情况，各报一条。原先直接载入 `locales/*Ext.ts` 的五个测试改为载入完整词典；其中三个的禁用词扫描因此扩大到全部键，`budget.layer.summary`、`budget.rollingSummary`、`toast.historyCompacted` 三个从未在扫描范围内、按产品用语写 "rolling summary" 的键被显式排除。文本无任何增删改，无界面行为变化，真机验收不适用。
 **已修复（产品竞态，不是超时）。** `ea499ee5` 全量日志里失败的断言是 `typeInto` 的 "The input should be visible: [data-testid="fanout-prompt-input"]"：点击"Compare agent results"已经完成，比较窗口却始终没有打开。原因在产品：空任务的环境弹层（`src/app/EnvironmentSwitcher.tsx`）打开后才异步读取最近文件夹（`browse_local_directories`），而最近文件夹行排在文件夹工具（分支、工作树、审查、比较）之上。应答晚于点击定位时，工具整体下移（本用例 3 行，90px），鼠标落在一条最近文件夹上：比较窗口不开，任务反而被改绑到那个文件夹。测试的点击助手只在两帧内确认位置稳定，全量负载下 CDP 往返变慢，应答就可能落在定位与按下之间；手快的真实用户同样会误点改绑。修复：文件夹工具移到"打开文件夹"之后、最近文件夹之前，晚到的行只出现在工具下方。失败测试：同文件新增"the folder tools in the environment popover stay in place when its recent folders arrive"，在 Chromium 网络层扣住弹层的 `browse_local_directories`，记下"Compare agent results"的位置，放行并等到最近文件夹（含 `repo-second`）真实出现后再比较；修前从 372px 移到 462px（红灯，`target/flaky-fanout-01-red.log`，本地证据未入库），修后不动。原用例的等待条件不依赖固定时长，未改，也未放宽任何超时。修后该文件单独连跑 10 次全部通过（每次 15/15）；全量 `node --test tests` 连跑 3 次：318/318、316/318、318/318。第 2 次的失败是 `tests/side-chat-real.test.mjs` 的"an explicit side return enters its parent's queue before the original send acknowledgement arrives"及其所属套件，不涉及环境弹层，与本改动无关，该文件单独重跑 20/20 通过，另需登记观察。同样使用环境弹层的 `ssh-environment-real`、`folder-picker-race-real` 14/14 通过。真机双形态验收未测：本卡在隔离工作树中运行，没有运行中的应用。
 
+<a id="flaky-side-01"></a>
 ### FLAKY-SIDE-01（SIDE-01）：侧聊回传排队用例在全量负载下偶发失败
 
 FLAKY-FANOUT-01 验证时，全量 Node 三次中一次（316/318）失败于 `tests/side-chat-real.test.mjs` 的 "an explicit side return enters its parent's queue before the original send acknowledgement arrives"，单独运行 20/20 通过。待查是否为测试等待条件依赖时序，或回传排队与发送确认之间存在产品竞态；修复前不计为回归，不放宽超时。
 
 
+<a id="fe-state-03"></a>
 ### FE-STATE-03：等待确认的请求读取失败被当成"没有请求"
 
 审计（高）：`src/App.tsx` 启动时用 `listPendingAsks().catch(() => [])` 读取等待确认的请求，`listBrowserSpaces()` 同样如此。读取失败时后端的 `ask_and_wait` 仍在等，界面却显示没有要确认的事，应用看起来卡死；浏览会话读取失败则显示空标签栏，切到浏览器页签还会再开一个会话。全仓 `src/` 中这样的 `.catch` 只有这两处（`listSshProfiles` 已由 `src/features/ssh/store.ts` 记录 `loadError` 并在环境弹层显示，无需改）。修复：等待确认的请求改由唯一的 `src/features/ask/store.ts`（`usePendingAsks`）持有，`load()` 失败时经 `logWarn("ask", "list_pending_asks_failed")` 记日志并保留 `loadError`，`src/features/ask/AskLoadError.tsx` 在确认卡片的位置显示错误与"重试"；启动、事件流重连两处读取都走 `load()`，原 `App` 的 `useState` 与 `useWebSessionBridge` 中的另一份读取删除。浏览会话的读取合并为 `src/app/browserWorkspaceState.ts` 的 `loadSpaces()`（启动、重连、浏览器动作之后三处原先各写一份），失败时记日志、在浏览器面板显示错误与重试，读取失败期间不再自动新开会话。`InlineNotice` 增加可选的 `action`。新文案 `ask.loadFailed`、`browser.spacesLoadFailed`、`common.retry` 三种语言同时加入，`tests/data/i18n-catalog-snapshot.json` 相应增加三个键（1544→1547）。规则 7 中只认单行 `.catch(() => {}|undefined|null|void 0)` 的正则删除，换成 `scripts/check-catch-literal.mjs`：在去掉注释与字符串内容的代码上，拒绝 `src/` 中任何只产出字面量（`[]`、`{}`、`null`、`undefined`、`true`/`false`、`void 0`、数字、字符串，可带括号或 `as` 类型断言，箭头函数或 `function`，表达式体或只含 `return` 的块）的 `.catch` 回调，不设白名单。测试：新增 `tests/pending-asks-real.test.mjs`，真实服务器上用终端命令产生一个真实的确认请求，产品 HTTP 传输在读取时以外来 Origin 发出，真实服务器以 `forbidden`（403）拒绝；断言 store 记录错误、渲染出带"Retry"的 `role="alert"`、日志经客户端日志接口送到后端、后端仍在等待，放行后 `load()` 读到该请求且错误消失（修前该模块不存在，用例无法运行）。`tests/check-script.test.mjs` 新增红灯用例，构造六种字面量 `.catch` 与记日志的处理、注释、字符串，只报前六处并使 `pnpm check` 以 1 退出；用修前的 `src/App.tsx` 跑新规则报第 342、343 行。真机双形态验收未测：本卡在隔离工作树中运行，没有运行中的应用。
@@ -624,9 +719,19 @@ FE-STATE-03 新增的 `src/features/ask/AskLoadError.tsx` 固定在窗口左下�
 
 <a id="flaky-side-02"></a>
 
-### FLAKY-SIDE-02（SIDE-01）："a later artifact from the same side keeps its explicitly selected version" 偶发失败（仅登记）
+### FLAKY-SIDE-02（SIDE-01）：侧聊初始树晚到时丢失完成产物（2026-12-03 修复，完整测试与双端真实预览验收通过）
 
-FLAKY-SIDE-01 验证时，`tests/side-chat-real.test.mjs` 单独连跑 15 次中一次为 17/20，失败的是同文件用例 "a later artifact from the same side keeps its explicitly selected version"：同一侧聊先后产出的产物中，用户显式选中的版本应在后续产物到来后保持不变，断言时预览在 15 秒内没有显示 "Side two"。与 FLAKY-SIDE-01 修复的排队用例无关，单独重跑通过，全量 `node --test tests` 两次均 320/320。待查是测试等待条件依赖时序（预览渲染与产物到达的先后），还是产品在后续产物到达时覆盖了显式选择；查清前不计为回归，不放宽超时。本条只登记，未修改。
+历史现场：FLAKY-SIDE-01 验证时，同一侧聊显式选中的 v2 应在后续产物到来后保持不变，15 次中一次在 15 秒内未满足预览断言；单独重跑和两次全量通过没有解释它。2026-12-03 `9da660ca` 完整 bench 的 S1 再次失败于同一断言，Node 398/401（一个叶子断言及两层父测试失败），Rust 未执行。原断言同时检查选中 v2 和版本列表已含 v3，旧日志不能区分哪个条件未满足；不能据此断言一定是选中版本被改写。
+
+确认了两个真实产品时序：后台开始的回复没有本视图的发送回执占位，首个 `get_conversation_tree` 已读出空 assistant、但响应还在途；此时到达的 delta 因目标节点不存在而未进入树。A：该旧响应在 `run:done` 之后返回，完成刷新复用同一个旧请求，最后只发布空节点。B：旧响应在 done 前返回，完成合并认为节点存在而不刷新，之前丢失的正文仍未写回树。两者都使第三个产物缺失；这些确定性反例不能反推每一次历史随机现场具体落在哪个窗口。
+
+修复沿用唯一的 `refreshOpenChatTree`：有在途请求时，新刷新需求标记必须再读，所有调用者共享最后一次有效读取的 Promise；旧响应不发布，也不并发启动同一会话的树读取。`run:done` 对仍保留的会话统一读取后端已经持久化的最终树，即使本地节点存在也不省略。原来的即时预览入口、显式版本选择、树身份校验和已关闭会话不复活的边界保留；没有新增数据缓存、模型调用或后端接口。
+
+真实回归扩展原 `tests/side-chat-real.test.mjs`：CDP 只延迟真实 HTTP 树响应，并先验证新 assistant 确实为空；本地 Responses 协议对端在输出首块后等信号。侧聊 delta / done 之后分别发起主聊纯文本请求，等真实 DOM 显示对应回复，以同一有序 SSE 连接证明此前侧聊事件已执行。再分别把旧树响应安排在 done 前、后释放；第二轮重试同一侧聊回复，两个窗口都保留 v2 选中、v1/v2/v3 完整列表、真实隔离 iframe 正文的原断言。没有替换产品 fetch、事件处理器、store 或模型调用入口，也没有放宽 15 秒超时。
+
+定向验证阶段：未改产品的最终 DOM 门闩测试，两窗口各自稳定失败于原预览断言（`/tmp/nc-side-preview-dom-gated-red.log`，18/23，5 个失败含父层级）；修复后原 SIDE 文件与真实流式协调器测试合计 27/27、0 skip（`/tmp/nc-side-preview-green.log`），Chromium 正常清理。`pnpm check` 21 项零错误零警告、`pnpm build` 通过（对应 `/tmp/nc-side-preview-{check,build}.log`）。后续已在 `19263d93` 重建桌面/Web，完整 `pnpm test` 通过（Node 403/403，Rust 857 次通过、5 忽略），原生队列与 Web 双页的真实模型预览验收通过；完整 strict 基准必过 54/0/1，唯一必过未测仍是 M14b。[最终集成证据](integration-progress.md#nc-cl-parallel)。
+
+保留失败证据：较早的门闩开发轮次错用了 SSE 字段 `text`（真实字段是 `delta`），该测试错误不计产品红灯；同一轮退出还观察到 Chrome 主进程与 7 个执行子进程处于 S 状态并被 5 秒 watchdog 真正强杀（`/tmp/nc-side-preview-gated-red.log`）。当时试验使用 `Network.streamResourceContent`，没有线程/ACK 证据证明它是原因；最终回归改用真实主聊 DOM 屏障，删除该观察机制。后续正常清理不解释这次强杀，也不把 NC-CL-10-BROWSER-03 的历史 AUTH 原因改写为已确认。
 
 <a id="side-ret-01"></a>
 
@@ -716,6 +821,33 @@ AGENTS.md 要求整个应用在系统钥匙串里只占一个条目、存全部�
 
 `7c05ca2d` 的严格基准中 J1（Demo MCP plugin）报 `spawnSync ps ENOBUFS` 未观测。原因在基准脚本调用 `ps` 时未设足够的 `maxBuffer`（机器进程多时输出超限），不是产品缺陷。修复：基准脚本改为只查询需要的进程或提高缓冲上限，并让该错误显示为脚本错误而非"未观测"。
 
+<a id="nc-cl-01"></a>
+
+### NC-CL-01（GW-01）：编译期网关源，官方版与灰度版（ADR-016）
+
+原因：用户决定做灰度环境（网关 `pro.noexp.net`），并要求灰度版与正式版本地数据分开、正式发布永远是官方网关。原先网关地址写死在 kernel 常量，存储层把数据库列当作网关地址并与常量比对，前端另有一份 `NOEXP_GATEWAY_URL` 副本，应用标识 `ai.noexp.workspace` 写死在 store 与终端沙箱里。
+
+修法：kernel 的 `gateway_origin!()` 由 cargo 特性 `gray-gateway` 选择，派生 `DEFAULT_GATEWAY_URL`、`GATEWAY_IS_GRAY` 和 `APP_IDENTIFIER`（裸源常量 `GATEWAY_ORIGIN` 随评审修正二的钥匙串分槽加入；授权主机表此时还没有产品调用方，按“不为将来写代码”留给 EXT-OPEN-01/ACCT-SIGNIN-01）；app/desktop/server 用 `gray` 特性透传。`load_config_row` 返回本构建的网关和只读的 `gatewayGray`，不再读数据库列；删除前端的网关常量，顶栏与设置显示配置返回的地址，灰度构建显示三语“灰度版”标识。默认数据目录和实例锁随 `APP_IDENTIFIER` 变化，终端沙箱拒读两种构建的数据目录；灰度桌面包覆盖配置 `tauri.gray.conf.json` 用 `ai.noexp.workspace.gray` 标识并关闭更新，桌面启动核对包标识与编译标识。钥匙串仍只用 `ai.noexp.workspace` 一个条目，按网关源分槽（见下方评审修正二）。正式发布的保证：`pnpm check` 规则 19（`scripts/check-gray.mjs`）、release.yml 不带特性、`scripts/smoke-server.mjs` 对 release 二进制断言官方网关。
+
+先失败的测试：`crates/store/tests/gray_gateway.rs`（`cargo test -p store --features kernel/gray-gateway`）在只改 kernel 时失败：官方构建写入的行读出 `https://ai.noexp.net/v1` 而不是 `https://pro.noexp.net/v1`，默认数据目录仍为 `ai.noexp.workspace`；`tests/gray-badge.test.mjs` 在改顶栏前失败（灰度 server 的配置下没有标识）。另加 `crates/net/tests/gray_origin.rs`（模型客户端只接受本构建网关）、`tests/check-gray.test.mjs`（三种灰度泄漏夹具都被规则 19 拒绝，真实仓库通过）；`scripts/test-rust.mjs` 增加一轮 `cargo test -p store -p net --features kernel/gray-gateway`。SRV-ISO-01 已在 main 由 LEGACY-DEL-01a 解决，本项不涉及。灰度网关真机验收未测：pro.noexp.net 尚未部署，且没有网关测试账户。
+
+#### 2026-12-02 结果
+
+`pnpm check` 17 项 0 错误；`pnpm test` 通过（前端 331 项，Rust 工作区加灰度一轮 `-p store -p net --features kernel/gray-gateway` 全部通过）。`node scripts/smoke-server.mjs` 对本地 release server 通过；对 `pnpm server:build:gray` 产出的灰度 release 二进制失败于“the release binary must not be a gray build”，证明冒烟能拦下灰度包。灰度桌面以 `--features gray --config tauri.gray.conf.json --debug --no-bundle` 构建成功，二进制内含标识 `ai.noexp.workspace.gray`、产品名 `noexp-gray`、钥匙串服务名仍为 `ai.noexp.workspace`。未测：灰度桌面与 Web 的真机四态（pro.noexp.net 未部署、缺网关测试账户），桌面启动时包标识核对未在真实窗口中触发，`pnpm tauri:build:gray` 的完整安装包未构建。
+
+#### 2026-12-02 评审修正
+
+评审确认五处问题，均已修正：
+- 终端沙箱只拒读本构建的数据目录，灰度版与正式版同机时能互读数据库和记忆宫殿密钥。改为拒读 `kernel::BUILD_APP_IDENTIFIERS` 列出的两个目录。先失败：`denied_read_dirs_cover_the_given_home` 改为断言两个目录后，官方与灰度构建下都失败。
+- 分槽（STO-DOC-01）前两种构建共用钥匙串里同一个 Key：灰度版会把官方 Key 发给 pro.noexp.net，灰度版保存 Key 又会覆盖官方 Key。`KeyringSecretStore::for_db_path_with_mode` 在灰度构建中不走钥匙串，改用本构建数据目录里的 0600 文件，`keychainDegraded` 告知用户并记 STO-010。先失败：`gray_gateway.rs` 的 `gray_build_never_uses_the_shared_keychain_entry_for_its_gateway_key` 在灰度构建下撞上 TestBlockedOsKeychain 的 STO-016。
+- 配置了签名环境时 `pnpm tauri:build:gray` 仍产出用官方更新密钥签名的更新包。`clientArgs` 移到 `clients/build-args.mjs`，识别灰度构建时不加签名覆盖并以关闭更新包的覆盖收尾；`stage-release.mjs` 拒绝灰度产品名的安装包。先失败：`tests/update-release.test.mjs` 两项（旧 `stage-release.mjs` 会暂存灰度包）。
+- 发布保证只覆盖 server。`scripts/smoke-client.mjs` 读取打包桌面新建配置里的网关并断言官方；规则 19 另查 release.yml 运行的 package.json 脚本、`--all-features` 和 `.cargo/config.toml`。先失败：`tests/check-gray.test.mjs` 新增三项在旧规则下失败；smoke-client 对灰度桌面二进制失败于 `https://pro.noexp.net/v1`，对官方桌面二进制通过。
+
+#### 2026-12-02 评审修正（二）：钥匙串条目按网关源分槽
+
+评审确认：上面第二项的做法让灰度构建在钥匙串可用时也把 Key 写进 0600 文件，违反 AGENTS 的密钥文件规则和用户决定 (a)，并把非钥匙串故障报成 `keychainDegraded`/STO-010；分槽后该文件还会被整条提升进钥匙串，覆盖官方 Key。修法：删除灰度构建绕开钥匙串的分支，单一条目改存按网关源分槽的文档（`crates/store/src/secret_document.rs`，键为 kernel 新增的 `GATEWAY_ORIGIN`；`OFFICIAL_GATEWAY_ORIGIN` 标明分槽前原始值的归属，两者都由 `gateway_origin!()` 这一处派生）。`KeyringSecretStore` 只读写本构建的槽：钥匙串里的原始值放进官方槽并写回；降级文件（含灰度构建此前写在自己数据目录里的原始 Key）在钥匙串可用时按槽并入、再删除，本构建的槽以文件为准，其他槽只补缺；钥匙串写失败时把整份文档写进 0600 降级文件；删除只清本构建的槽，文档为空才删条目。STO-025（新版本文档）与 STO-026（无法解析）不覆盖原值，接入自检映射与 `check-error-codes.mjs` 共享码表。宫殿密钥文件（ADR-017）仍按原值存取，不做格式识别。
+
+先失败：`gray_gateway.rs` 的 `both_builds_keep_their_key_in_their_own_slot_of_the_single_keychain_entry` 在旧实现下官方、灰度两种构建都失败（另一构建槽里的文档被当成本构建的 Key）。`secrets_tests.rs` 新增 7 项、`secret_document_tests.rs` 5 项，覆盖分槽、原始值迁移与写回失败、降级文件并入、钥匙串写失败、STO-025/026 不覆盖、文件模式与宫殿原值。`secret_configuration.rs` 恢复为两种构建在测试配置下都撞上 STO-016；`palace_key_file.rs` 断言条目里是分槽文档。`cargo test -p store` 与加 `--features kernel/gray-gateway` 一轮全部通过，`cargo test -p app --test palace_key_file --test diagnose_keychain_truth` 两种构建通过。未测：真机钥匙串上灰度与官方构建并存（pro.noexp.net 未部署、缺网关测试账户）。已知限制：本次之前的官方构建会把分槽文档当作原始 Key 读出，两种构建并存时须都用本次之后的版本。
 
 <a id="lint-fmt-01"></a>
 
@@ -937,6 +1069,13 @@ UI-04-REG 删除了无调用的 `nav.schedulesTooltip`（计划任务改由工�
 `tests/side-chat-real.test.mjs` 的 "closing Settings on the narrow main pane restores input to the main draft" 在 `b937a9e6` 全量运行中 7.9 ms 即断言失败，单独运行 20/20 通过。失败极快，疑为焦点回归与抽屉关闭之间的时序竞态（可能与 UI-04-REG 的焦点回归改动相关），待查；修复前不计为回归。
 
 
+
+<a id="nc-cl-05-callback"></a>
+### NC-CL-05-CALLBACK：回环回调的 HTTP 边界
+
+2026-12-02，从原账户工作树的未提交 NC-CL-05 候选建立隔离快照 `afef498a`，原树未修改。独立复核发现：请求头最后一块同时带终止符且超过 8 KiB 时会被接受；HTTP 版本只检查前缀；片段和无冒号请求头被忽略。回调现在严格执行 8 KiB（含终止符）、HTTP/1.0 或 1.1、无片段、合法头字段规则；无效请求不消耗登录，之后合法回调仍能完成。
+
+真实 TCP 回归 `malformed_and_oversized_headers_do_not_consume_the_sign_in` 修改前失败（超长头返回 200，期望 400），修改后通过；`cargo test -p net --test account_callback --test account_oauth --features test-gateway --locked` 8/8 通过。只证明本地协议行为；桌面/Web 与真实网关验收随 NC-CL-10 统一记录。
 <a id="xc-10"></a>
 
 ### XC-10（审计 XC-10）：唯一的 `NOEXP_*` 环境变量登记表，严格解析，`pnpm check` 规则 19 禁止散落
@@ -982,6 +1121,7 @@ Node 脚本、测试与 bench 仍直接读环境变量，名字与登记表一�
 复审修正（FE-STATE-05 复审第 2 项）：桌面更新的 `desktop_*` 命令在 Rust 侧返回 `Result<_, String>`，前端直接 `invoke` 得到字符串（如"signature verification failed"、"Invalid update URL: …"），FE-STATE-05 之后经 `describeAppError` 只剩通用的"操作未能完成"，原因丢失。改为一种错误形状：`crates/desktop/src/desktop_update.rs` 的四个命令返回 `AppResult`，每种失败一个编码——UPD-001 更新地址无法解析、UPD-002 地址不是不带凭据与片段的 HTTPS、UPD-003 不是本地主窗口、UPD-004 读不到窗口地址（bug）、UPD-005 已保存的更新源不可用、UPD-006 保存/清除更新源失败、UPD-007 已有更新操作在进行、UPD-008 安装包不支持签名更新、UPD-009 不支持的平台、UPD-010 检查更新失败、UPD-011 更新包地址不安全、UPD-012 更新信息已过期需重新检查、UPD-013 下载或安装失败（含签名校验失败）。前端 `desktopUpdateFlow` 把拒绝转换为 `CommandError`；`describeAppError` 新增三语文案：UPD-012（`error.updateStale.*`）、UPD-013（`error.updateInstall.*`）与其余 UPD 编码共用的 `error.update.*`，行内由第 3 项的 `error.withDetail` 附上后端原因。设置页"修复更新源"提示里的 `sourceError` 仍是说明文字（数据，不是命令失败）。测试：Rust `desktop_update::tests` 断言各失败的编码与保留的原因（含序列化给窗口的载荷），改动前编译失败；`tests/command-error.test.mjs` "a desktop update failure shows the update copy for its code and keeps its reason" 三种语言下断言 UPD-013/UPD-012/UPD-001 的文案与原因，在 bd553020 上失败，改动后通过。
 
 复审修正（FE-STATE-05 复审第 4 项）：`pnpm check` 第 7 项的 TypeScript 扫描（空 catch、console、只回字面量的 `.catch`、把捕获的错误转成文字）经 `walkFiles` 遍历 `src/`，目录不存在时返回空数组，规则在什么都没检查的情况下通过。现在 `src/` 不存在即报一条阻断性发现（`file: "src"`），与第 18 项"一个 trait 都没找到即失败"同一做法；两个需要整树通过的既有夹具（GOV-023、KERNEL-CAP-02）补建空的 `src/`。测试：`tests/command-error.test.mjs` "check rule 7 fails loudly when src/ is missing instead of passing with nothing scanned"（红色夹具只有 Rust 代码、没有 `src/`，断言恰好一条该发现；补建空 `src/` 后无发现），在 fb3922f6 上失败，改动后通过。
+<a id="infra-06"></a>
 ### INFRA-06（审计 INFRA-06）：唯一的子进程模块 `crates/drivers/src/process.rs`，超时与取消终止整棵进程树
 
 审计指出 `crates/drivers` 约 33 处 `Command::new` 分布在 11 个文件，只有终端用了进程组。复核当前代码（`69b8d324`）：产品代码 27 处，分布在 10 个文件——`ssh/client.rs` 9、`ssh/host_key.rs` 4、`workspace_git/folder_picker.rs` 4、`ego/ego_lite.rs` 3、`terminal/mod.rs` 2（`kill`/`taskkill` 杀进程组）、`workspace_git/worktree_ops.rs` 2、`workspace_git/mod.rs` 1、`terminal/sandbox.rs` 1、`plugin_host/host.rs` 1、`computer/driver.rs` 1；另有测试代码中的若干处。除终端外都只靠 `kill_on_drop`，超时或取消时只杀直接子进程，它启动的孙进程继续运行；输出全部读入内存，没有上限。
@@ -1481,6 +1621,18 @@ Node 脚本、测试与 bench 仍直接读环境变量，名字与登记表一�
 
 测试：只是测试清理顺序，无法写出稳定复现的失败测试；五个文件依次运行 8 条全部通过。`creao-composer-files-real`、`creao-mcp-mentions-real`、`creao-narration-real`、`creao-transcription-real`、`creao-video-ffmpeg-real`、`terra-credentials-real` 也是先注册删除、后注册停止，本次未改，待后续统一处理。
 
+<a id="creao-int-06"></a>
+### CREAO-INT-06：把 main d8d2ceaf（NOEXP 账户、网关拒绝码）合入 CREAO 移植分支
+
+合并 main d8d2ceaf（NC-CL-* 账户：OAuth 登录、App Key、余额删除 v051、`GatewayOrigin`、灰度网关；NC-CL-08-GRANT-01/READ-01；GWA-WS-01/GWA-ERR-01 网关拒绝码 NET-050–062）。冲突处理保留两边行为：
+- 迁移：CREAO-INT-01 的「v051 预留」注释换成 main 的 `v051_drop_balance_usd` 注册，其后是 `v052_schedule_versions` 与 CREAO-INT-04 的改号表，`LATEST_SCHEMA_VERSION` 为 52；[预留表](integration-progress.md#migration-reservations) v051、v052 都记为已用。
+- `src/core/randomId.ts` 两边各自新建，函数同名 `randomUuid`；只留一份，始终用 `crypto.getRandomValues` 生成（两边的调用者都已用这一个函数，产品代码里不再调用 `crypto.randomUUID`）。
+- `Command` 同时有 CREAO 的旁白、转写、视频导出命令与 main 的账户命令；`AppContext` 同时有 `video_exports` 与 `account`；drivers 同时有 `narration` 与 `open`（系统启动器只此一份，CREAO 没有另写打开器）；kernel `text` 同时有 main 的 `constant_time_eq` 与 CREAO 的附件文本辅助函数。
+- `tests/helpers/chromium.mjs` 用 main 的进程树关闭流程，保留 CREAO 的 `extraArgs` 参数；main 给 `dispatch_raw` 加了回环标志，CREAO 的 `crates/app/tests/schedule_versions.rs` 按新接口传入。
+- ts-rs 绑定由 `scripts/gen-bindings.mjs` 重新导出；i18n 快照自动合并后与目录一致（HOTSPOT-I18N-01 通过）。
+
+测试：`node scripts/check.mjs`、`tsc --noEmit`、`cargo test --workspace`、`node --test tests` 的结果见合并提交说明。真机未测。
+
 <a id="seed-skills-del-01"></a>
 
 ### SEED-SKILLS-DEL-01（用户决定 2026-12-02）：删除应用自带的种子技能
@@ -1775,3 +1927,215 @@ ADR-018 F。依赖 CTX-SUM-01。按 pi `AgentSession.compact`、`compaction_star
 **先红后绿。** 新增 `tests/server-binary-real.test.mjs`：先调 `serverBinary()` 拿到路径，在另一个进程里再调一次（与并行的测试文件相同），然后断言拿到的文件 inode 没变。改动前失败（232066502 → 232066503），改动后通过。同一个探针改动后跑 90 秒：327 次构建、19,778 次启动，0 次失败，最长 134 ms。占用锁的进程已退出时，锁会被接管；用一个不存在的 pid 手工验证过。服务端以未知参数启动时，错误为 “the process exited (code 2, signal null) after 7 ms without printing its address”，后面附上服务端自己的报错。
 
 **未测与限制。** 登记的四项在本次各轮整套运行中都通过，但改动前也没有复现，所以不能声称“已修好那四次失败”。能说的只有：已知的共享路径竞态消除了，下次若再出现启动失败，错误里会带上原因。同一个目标目录下，不经本辅助脚本的 cargo 调用（例如别的工作树里的 `cargo test -p server`）仍会替换 `target/debug/server`，但测试已不再运行那个路径。真机验收不适用（只改测试与基准的辅助脚本）。
+
+<a id="nc-cl-06"></a>
+### NC-CL-06：登录后为设备领取 App Key，写入当前网关槽
+
+来源：ACCT-01；共享契约仅引用 sub2api `docs/noexp-client/contract.md` §5、§9。
+
+设备 ID 在同一密钥文档的当前网关槽首次生成并保存（128 位系统随机数、无填充 base64url），退出、换 Key、重启不重建；已有非法 ID 报 STO-026，保留原文档。bootstrap 复用同一个 AccountClient、同一网关源、同一响应原因码映射，携带 App 访问令牌与设备信息；仅 `source=app`、有效 Key、`status=active` 才可覆盖本槽 Key 并标记来源。停用 Key 报 ACC-033，非法成功响应报 ACC-032；bootstrap 的余额不进入界面。存储通过 blocking 任务进行，失败报告 ACC-037。退出在一次槽更新内清 OAuth，并按用户选项只清 App 来源 Key；手填 Key、设备 ID、其他槽及未知字段保留。文件写入的本进程互斥防止首次并发初始化生成多个设备 ID。SecretBackend 的实现从存储引擎拆到 `secret_backend.rs`，每个文件仍低于 1000 行。
+
+先失败：store 集成测试因缺 `ensure_gateway_device_id` 等方法编译失败；net 集成测试因缺 `AccountClient::bootstrap` 编译失败。实现后本地针对性结果：store 4/4（真实临时 SQLite、0600 密钥文件、重启、并发、退出、手填 Key 与其他槽保留）；net 3/3（真实 socket 的 JSON、Bearer、无 Origin/cookie、停用/错误/非法 Key、错误脱敏）；app 1/1（真实 socket + 临时 SQLite 的失败保留手填 Key、成功切换 App Key、重启保持设备 ID）。完整 OAuth 状态机接线、全量门禁和桌面/Web 四态由本批集成统一记录；本条局部证据不代表真机验收。
+
+#### 2026-12-02 NC-CL-06 评审修正：Key 校验与旧网关迁移
+
+`save_gateway_app_key` 原先只检查非空，导致异常网关响应可把含换行或超长 Key 写入槽，覆盖现有可用手填 Key；现复用 `save_config` 的唯一 `require_key_shape`，任何不合规值均在写入前拒绝，不另建第三套规则。同一入口写入成功后清除 `global_config.gateway_key_needs_replacement`，使从旧网关迁移过来的用户能实际使用刚领取的 App Key，保留迁移说明；SQLite 仍不保存密钥。
+
+先失败：含换行 Key 的测试因保存返回 `Ok` 而失败；旧网关迁移标志为 1 时的测试因成功登录后 `has_api_key=false` 而失败。修后 `cargo test -p store --test account_bootstrap` 6/6 通过，新增用例用真实临时 SQLite 和密钥文件断言失败时 Key、来源及文件字节不变，成功迁移后当前与重启读取均可使用新 App Key。
+
+<a id="nc-cl-10"></a>
+### NC-CL-10：账户实现状态与验收记录归一
+
+问题：ACCT-01 当前表仍写“未开发”，与已接线的账户模块不符；发现接口历史可达记录也没有区分当前下线状态。更新现有 integration-progress、repair-plan、README 与 CHANGELOG，当前实现、完整门禁、真实验收及后续任务只在 [NC-CL-05～10](integration-progress.md#nc-cl-parallel) 汇总；历史手动 Key 基线继续保留，不充当 OAuth 成功证据。共享契约不复制。此项只改文档，不以源码字符串断言代替行为测试，也不预填尚未完成的检查结果。
+
+<a id="nc-cl-10-bindings"></a>
+### NC-CL-10-BINDINGS：账户返回类型进入统一绑定校验
+
+合入主线的命令结果生成器后，`SignInStarted.ts` 会由命令返回值导出，但全量类型校验遗漏了该类型；重新运行生成脚本仍不能消除差异。真实 `export_all_ts_bindings` 比较先失败，差异仅为这个文件。现把 `SignInStarted` 加入既有统一导出清单，保留完整生成结果比较，不手写绑定、不放宽校验，修后原比较通过。
+
+<a id="nc-cl-07-08"></a>
+### NC-CL-07/08：账户摘要、授权轮换与退出的同一生命周期
+
+来源 ACCT-01。两种壳共用 `app/account`，`net/account` 只处理协议，余额只来自 `/api/v1/client/account`。访问令牌仅在内存，刷新前消费旧刷新令牌，成功后保存轮换值；401 最多刷新重试一次，403/503 不触发轮换，Retry-After 在同一 AccountClient 的克隆间共享。账户操作使用同一锁，HTTP 调用方离开后仍由拥有任务完成凭据提交；登录已存在时拒绝覆盖，设备设置进入提交阶段后不宣称能取消回滚。退出先清本地授权，撤销失败明确返回警告，可选清除本地 App 来源 Key，手填 Key 保留。取消过程中已取得的授权会尝试撤销，失败显示 ACC-039。
+
+15 项 AppContext 回归使用真实临时 SQLite、密钥文件与外部网关 TCP 对端，覆盖完整授权/bootstrap/account/重启/轮换/401、取消、存储失败和退出；另有 3 项 net 摘要/轮换/冷却回归，发现/回调 8 项与 bootstrap 3 项见前条。先失败后修复的边界包括限流冷却、取消后撤销失败、重复登录、调用方取消与阻塞存储提交，以及 Key 已保存但 SQLite 迁移标志更新失败时丢失重试入口。最后一项用真实 SQLite BEFORE UPDATE 触发器制造失败，修后 `setupNeeded` 同时检查 Key 是否可用，解除触发器后重试复用同一设备 Key。独立复审核对共享网关源码，未发现新增阻断。真实账户授权与实际扣费仍未测，详见本批进度。
+
+<a id="nc-cl-08-grant-01"></a>
+### NC-CL-08-GRANT-01（ACCT-01）：续期失败不再无故退出，也不再让作废的 App 登录占用名额
+
+续期前先清掉本地刷新令牌（防止重放）之后，任何失败都只记日志并返回，不区分失败类型，也不撤销。离线唤醒时（访问令牌已过期、发现结果仍缓存），一次连不上网关的续期就让用户退出登录，旧授权却仍在网关上占用每人 10 个 App 登录名额中的一个（契约 §3.3），最长 30 天；几次之后同意页返回 409 `APP_GRANT_LIMIT`，客户端只能报超时。
+
+改动：`net::account::AccountClient::refresh` 失败时返回 `RefreshFailure { error, token_sent }`，仅当请求确定未离开本机（reqwest `is_connect()`：拒绝连接、DNS、TLS；或 `is_builder()`）时 `token_sent=false`。此时令牌仍是授权的当前令牌，会话把原登录写回安全存储，状态保持已登录，网关恢复后用同一令牌续期。其他失败（超时、5xx、`invalid_grant`、响应中断）尽力调用撤销接口：网关的 RevokeToken 对已轮换的旧刷新令牌同样找到并作废整组授权，名额释放；撤销结果（成功或失败及错误码）都记日志。写回失败时同样尽力撤销并返回 ACC-037。界面文案未改：用户看到的仍是原错误码，退出与否由状态反映。
+
+测试（`crates/app/tests/noexp_sign_in/refresh_failures.rs`，真实 AppContext、临时 SQLite 与 `0600` 文件、真实 TCP 网关对端）：对端停止监听时续期返回 ACC-034，改动前登录被清掉（失败），改动后登录与令牌原样保留、`signedIn=true`，对端恢复后同一令牌续期成功且没有撤销请求；令牌端点 503 与轮换后断开响应两种情况，改动前对端仍有 1 个有效授权（失败），改动后为 0。测试对端补充：可停止并在同一端口恢复监听、可设置访问令牌有效期、统计有效授权数，撤销已用过的刷新令牌时与网关一样作废整组授权。真机验收记为"未测"（自动化修复任务，未启动应用，未连真实网关）。
+
+<a id="nc-cl-08-read-01"></a>
+### NC-CL-08-READ-01（ACCT-01）：安全存储读取失败不再报成"凭据无法保存"
+
+账户模块把读取（状态、开始登录、刷新前读登录、退出前读登录）和写入共用同一个 `stored()`，任何错误都改写成 ACC-037"无法保存，请重新登录"，并丢掉存储自身的错误码。钥匙串条目不可读（STO-026 等）时，重新登录走同一个失败的读取，无法修复。现新增 `read_stored()` 原样返回存储的 `AppError`（仅阻塞任务异常退出时报内部错误）；ACC-037 只用于清除登录、保存登录与保存 App Key 三类写入。
+
+先失败：`crates/app/tests/noexp_sign_in/storage_reads.rs` 在临时目录写入损坏的 `0600` 降级文件后，经真实 AppContext 调 `noexp_account_status`、`noexp_sign_in_start`、`noexp_account_refresh`，改动前得到 ACC-037（期望 STO-026），改动后三处都返回 STO-026 且网关对端没有收到任何请求。真机验收记为"未测"（自动化修复任务，未启动应用）。
+
+<a id="nc-cl-09"></a>
+### NC-CL-09：账户设置、双壳一致性与设置保存边界
+
+来源 ACCT-01。设置中的 NOEXP 账户区域提供设备名称、浏览器授权链接、取消、初始化重试、余额/本月用量刷新、低余额提示及退出选项；简中、繁中、英文同步。LAN 页面隐藏本机专属账户操作，后端按 TCP 对端限制，不能以 Host 冒充本机。前端状态通过代次和请求序号拒绝迟到结果，账户变化只合并凭据字段；设置保存、配置同步和本页账户修改互斥，关闭重开仍保留在途操作。刷新失败清掉旧金额；服务端时区无效时保留原始更新时间，不让页面崩溃。此保护不构成跨独立客户端的凭据 CAS。
+
+针对性 14 项回归覆盖真实 HTTP/SSE、状态 reducer、三语组件和文案快照。4 项状态回归在旧实现失败；真实 ACC-030/class=bug 响应曾被通用错误提示覆盖，修复后显示账户配置原因。独立复审覆盖迟到配置、保存与账户变更交错和关闭重开；协议/SSR 用例不等同于 React Hook 的全部异步竞态验收。真实灰度 Web 已走过发现/注册/PKCE 等待、关闭重开、取消、保存禁用与恢复；成功授权后的并发保存仍未测。
+
+<a id="nc-cl-10-log"></a>
+### NC-CL-10-LOG：日志真实文件回归与运行时保留基准隔离宿主过滤器
+
+来源：NC-CL-10 总检。宿主 `RUST_LOG=warn` 会合法地过滤 INFO 日志，但四个真实文件脱敏集成测试和 T6 运行时保留基准依赖自己发出的 INFO 事件；原测试把“没有写入事件”误报成脱敏/清理失败。四个独立测试进程统一通过测试 fixture 显式设置 `NOEXP_LOG=info` 后初始化真实 logger，T6 启动的隔离 server 同样显式指定 INFO 过滤器。产品过滤器优先级和默认行为、脱敏内容断言、T6 的 2048 字节上限与运行时删除断言均未改变。
+
+先失败：`RUST_LOG=warn` 下 `log_redaction_after_escapes` 缺少 `escape-marker line1`；T6 对父集成树编译的真实 test-gateway server 测得 `old1Deleted=false,todayKept=false`。修后在更严格的宿主 `NOEXP_LOG=error RUST_LOG=off` 下四个真实日志文件集成测试 4/4 通过；T6 在同一真实 server 上保留当天日志并删除最旧日志。所有数据均在临时目录，真实 SQLite、真实 HTTP 命令、真实文件写入与删除，不访问用户应用数据或系统钥匙串。全量门禁由父集成树统一记录。
+
+<a id="nc-cl-10-test-features"></a>
+### NC-CL-10-TEST-FEATURES：双构建协议回归显式启用本机测试网关
+
+全量工作区 720 项通过、4 项人工/外部环境用例忽略后，灰度附加 net/store 套件编译失败：新账户协议测试使用的 `HttpModelClient::for_loopback` 仅在 test-gateway feature 提供，灰度命令此前没有启用它。现在两次测试运行都显式启用 `net/test-gateway`，灰度同时保留 `kernel/gray-gateway`；三个依赖该能力的 net 集成测试声明 `required-features`，单独运行无 feature 的 crate 时不会意外编译不存在的接口。完整 `pnpm test` 仍执行这些测试，不删除用例或弱化断言。测试入口本身仍受测试构建与显式测试配置限制，产品构建默认不启用。
+
+<a id="nc-cl-10-test-resources"></a>
+### NC-CL-10-TEST-RESOURCES：为真实浏览器测试设置明确的并发上限
+
+本机 Node 默认同时执行 15 个测试文件，每个文件还会启动真实 Chromium 子进程、esbuild 或 Rust HTTP 服务。完整运行 390 项中 383 项通过，7 项失败都由浏览器在既有 5 秒退出期限内没有完成清理触发。`test:ts` 现显式设置文件并发数为 4；测试集合、断言和退出期限不变，不把强制结束计为成功。对照完整运行没有再发生浏览器退出失败，但另有两项因 Cargo 公共 server 路径在启动时消失而失败（379 项，377 通过，2 失败；对应失败阻止了后续嵌套用例执行），因此该对照不记为全量通过。同期观察到外部会话正在清理工作树，但不能证明它造成这两次路径消失；本机 Cargo 的依赖产物位于 `build/.../out`，`deps` 不存在也不能作为删除证据。原因保留未确认，不为未复现的 Cargo 竞争增加锁或快照抽象。换用独立 target 后完整 Node 390/390 通过、0 跳过；最终完整门禁统一记录在当前进度。
+
+2026-12-03 最终复验（`142f2976`）：独立 target 下完整 `pnpm test` 通过；完整基准中的 S1 又执行一次同样的完整测试并通过，Node 390/390、Rust 含灰度复跑 849 次通过、5 次人工/外部环境忽略，钥匙串条目 0→0。原 helper 保留，未增加锁、快照或重试。基准所有已观测项目零失败；未测环境及真实账户四态见[当前进度](integration-progress.md#nc-cl-parallel)。
+
+<a id="nc-cl-09-native-open"></a>
+### NC-CL-09-NATIVE-OPEN：桌面授权页重开接入系统浏览器
+
+来源 NC-CL-09 双壳真机验收：`031992f6` 原生设置的「打开登录页」仍渲染 `target=_blank` 链接，WebView 未注册新窗口处理，点击后没有可观察的新授权页。首次登录的自动打开已经接到系统 launcher；未观察到 Chrome 新页不能证明该路径没有执行，本次不把它归因为同一个缺陷。
+
+新增桌面专属 `noexp_sign_in_open { loginId }`，只从 AccountService 当前 Pending 取内存授权 URL，不接收前端 URL、不持久化、不重新 discovery/register，也不延长等待期限。有效回调到达时在同一 pending 锁下移除 URL；交换、取消、超时及完成后拒绝重开，提交中返回既有 ACC-009，其余无可用授权页返回 ACC-011（三语）。读取 URL 后释放锁再调用既有 driver；若取消发生在读取之后，操作系统仍可能打开旧页，但旧 flow 无法提交凭据。重开只报告打开请求结果，不把它标成授权成功。错误只返回 code/class 与通用说明，避免 OS stderr 回显 URL 参数；复制链接入口保留。独立复审发现关设置再开会清掉前端 URL 缓存，现由 Pending 的同一 URL 推导 `canOpenAuthorizationPage`；桌面凭 loginId 恢复按钮，交换期间禁用，不为恢复入口持久化 URL。
+
+先失败：新增 3 条真实 AppContext/桌面 JSON 命令回归在旧实现全部返回 STO-404，组件回归仍得到原生 `<a>`，因此失败；关设置再开后的按钮恢复回归亦先红后绿。修后登录生命周期 18/18 通过；新增用例通过真实 HTTP 网关协议与回环回调覆盖等待、旧 ID、取消、超时、令牌交换阻塞、bootstrap 阻塞与完成，并验证重开不增加网关请求、不改变待授权状态，HTTP 来源（含本机）不能调用桌面 launcher。测试使用临时 SQLite 与显式文件密钥后端；真实 launcher 对本地测试 URL 返回 ACC-117，未打开用户浏览器，这只证明真实调用与校验边界，不冒充成功打开的真机证据。组件/真实 HTTP 链接 12/12、三语快照与 launcher 2/2 通过；`pnpm check` 21 项零错误，前端、默认 features server 与正式 macOS debug `.app` 构建通过。构建日志为 `/tmp/nc-native-open-{build,server,native}.log`；独立只读复审覆盖锁顺序、URL 所有权与关闭恢复。完整基准（含 S1 全量测试）与新版桌面真机结果由本次最终验收补记。
+
+2026-12-03 `4e0e3f1e` 正式原生复验已完成：关闭/重开设置后按钮恢复，点击实际打开系统 Chrome，取消后重新登录成功并恢复同一 App Key，余额手动刷新成功。最终同意点击未由 agent 记录；完整基准及双壳同版证据统一见 [当前验收](integration-progress.md#nc-cl-parallel)。
+
+<a id="l1-01"></a>
+### L1-01：测准检查点耗时，并行无依赖的 Git 读取
+
+来源：L1 原始 150 ms 验收线；`875e6eea` 总检的 warm p95 314.4 ms、独立 250.3 ms，以及旧 `031992f6` 独立 243.4 ms 均未达标。请求前计时在 `maybe_create_turn_checkpoint` 之前结束，基准把整个检查点阶段算进所谓 `http_connect_ms`。独立临时工作区实测该阶段才是主要等待：仅补测量、尚未优化的一轮检查点 p50 86.0 ms，测量区间外残差 p50 1.58 ms。真实 Git Trace2 还观察到每轮 17 次进程；Git 内部中位耗时 1.862 ms，不能把总等待解释成真实 HTTP 连接耗时。
+
+最小改动：HEAD 与 Git 目录读取并行；初始 HEAD/index 状态与禁止刷新 index 的 status 并行；用已捕获 HEAD 的 SHA 查询 tree，与独立临时 index 建树并行。三处均用 `join!` 等待两支收尾后按原次序处理错误，避免短路取消写树支路。`read-tree → add → write-tree`、`commit-tree → update-ref → 后置 HEAD/index 校验` 仍按依赖串行，模型请求仍等待完整检查点完成。没有缓存工作区状态、删安全检查、延后快照或改变 150 ms 阈值。运行 trace 新增真实 `checkpoint_ms` 并将总时间边界移到检查点后；原 HTTP 标签改为明确的 `unattributed_ms` 残差。L1 同时要求每轮存在成功检查点，不能靠跳过检查点达标。
+
+先失败的真实 AppContext 回归在收到完整 HTTP 模型请求时已能读到检查点，但缺 `checkpoint_ms`；修后通过，并验证快照保存工作区当前字节与未跟踪文件、HEAD 和用户暂存区字节不变。app 检查点套件 3/3、driver 的无提交仓库/损坏引用/worktree/回滚套件 16/16 通过；`pnpm check` 21 项零错误、零警告。只读独立复审未发现安全阻断。所有测试使用临时 SQLite、真实 Git、真实 HTTP/SSE 与显式文件密钥后端，未读取用户 profile、钥匙串或浏览器。
+
+完整 L 组做了五组配对，每轮为 1 cold + 10 warm；保留全部结果，未挑选过线结果。按前后对应的 warm p95，前三组为 `332.5 → 274.9`、`168.1 → 280.0`、`130.6 → 91.1` ms，最后两组为 `215.3 → 194.1`、`150.5 → 108.0` ms。各轮都有成功检查点；负载变化仍能让修后超线，因此这里只记录局部改善，不宣称 L1 最终验收通过。原始 JSON 与汇总位于本隔离工作树的 `bench/results/*-nc-l1-{pair,final-pair}-*.json`、`bench/results/nc-l1-comparison.md`（本地证据，未入库）。实现批次当时未测桌面/Web 真机路径；后续同产品快照的双壳实测、完整 `pnpm test` 与冻结二进制 strict 基准已由集成树统一记录在 [当前验收](integration-progress.md#nc-cl-parallel)。
+
+<a id="m14b-fixture-01"></a>
+### M14B-FIXTURE-01：并行浏览器基准使用显式 HTTPS 测试入口
+
+来源：M14b 剩余验收。旧夹具直接让 Researcher 导航 `127.0.0.1`，与真实产品 S-10 内网限制冲突。旧实现真实运行的地址契约测试先失败（得到 `http:`，要求 `https:`）。现只改基准环境：`NOEXP_EGO_CONTRACT_PUBLIC_ORIGIN` 指向临时 HTTPS 入口，`NOEXP_EGO_CONTRACT_PORT` 指定该入口唯一转发的本轮 loopback 端口。监听器仅返回三个固定 GET 页面和独立、禁止缓存的本轮 health 标记；其他路径 404、其他方法 405，不读文件、不代理请求。开始浏览前必须通过公网 HTTPS 读回同一本轮标记；不接受重定向。三名 Researcher、三次重叠页面请求和模型请求、三个不同页面关闭与会话空间保留的断言不变；同源的三个页面仍须并发。显式 profile 配置不匹配时记失败。清理复用 `cleanupResources`，一项失败仍尝试关闭监听器及释放空间，并保留原错误。
+
+`node --test tests/m14b-fixture.test.mjs` 三项真实 socket 回归通过：固定路由与方法、health 不污染访问记录、三请求重叠、挂起请求关闭、重复关闭和非法 HTTPS 配置。它们不启动浏览器或 tunnel，不证明公网 HTTPS 或完整 M14b 已通过。`pnpm check` 21 项零错误、零警告，初始 test-gateway server 与前端构建通过。独立复审要求结果只能在清理成功后写入，现清理失败只产生一行 FAIL，不会同时计 PASS；复审无剩余阻断。完整门禁由集成树统一执行。
+
+**本次环境证据（2026-12-03）：BLOCKED，未执行完整 M14b。** 新建独立 user-data-dir 的 Ego 实例；浏览器启动侧必须使用 `--startup-ego-browser-service=<名称>`，CLI 使用 `--ego-server-name=<同名>`。正确命名后真实 CLI 能连接，但返回 `Please complete the onboarding process first`；用户暂时无法操作，未写偏好绕过初始化。官方 `help()` 只提供 `profiles()` 列已有 profile 和 `taskSpace(..., { profileId })` 选择，未提供创建 profile API。未执行个人 profile 枚举、页面操作或显式钥匙串操作，未创建 tunnel；noexp 测试指定文件密钥后端。未观测 Ego 初次启动内部是否访问系统钥匙串，不能据此宣称浏览器的钥匙串隔离已验证。仅停止本轮具备匹配 user-data-dir 与服务名的实例，保留隔离目录供后续引导；默认 Ego 服务与用户页面未清理。日志及红绿证据保存在本机 `/Users/leon/Documents/Codex/2026-12-03/nc-m14b/evidence/`。
+
+**重跑条件与命令。** 用户先完成隔离实例引导且不导入个人数据，创建本轮专用、非默认 `noexp-contract` profile；记录实际 ID，不能以环境变量有值代替隔离证明。为该实例准备一个仅转发参数的可执行脚本，统一供产品 driver、基准检查和清理使用，不修改已安装 CLI：
+
+```sh
+#!/bin/sh
+exec "/absolute/path/to/real/ego-browser" --ego-server-name=noexp-m14b-contract "$@"
+```
+
+只允许临时 HTTPS tunnel 转发至下列本轮专用端口；不得指向 noexp、Ego 调试端口、文件服务器或其他服务。入口由验收操作者创建和销毁，基准不管理 tunnel，也不自动探测个人环境。在独立 target 构建 `server --features test-gateway` 和前端后运行（路径、profile ID、HTTPS 域名及已保留的专用端口按实际环境填写）：
+
+```sh
+EGO_BROWSER_BIN=/absolute/path/to/ego-contract \
+NOEXP_EGO_CONTRACT_PROFILE='<test-owned-profile-id>' \
+NOEXP_EGO_CONTRACT_PUBLIC_ORIGIN='https://<temporary-fixture-host>' \
+NOEXP_EGO_CONTRACT_PORT=49671 \
+NOEXP_SERVER_BIN=/absolute/path/to/test-gateway/server \
+NOEXP_TEST_MODE=1 NOEXP_SECRET_BACKEND=file \
+node bench/scenarios/r2-parallel.mjs
+```
+
+该入口执行 R2 与 M14b，失败或未观测返回非零；完整报告用相同环境执行 `node bench/run.mjs --only=R --skip-build --strict`。结束后关闭本轮 tunnel 和测试实例、删除本轮临时 profile；禁止清默认浏览器或复用个人 profile。当前未完成这些前置条件，不能将 M14b 记为通过。
+
+2026-12-03 L1 与 M14b 集成、四笔真实 App Key 消费及余额自动刷新证据已统一写入 [NC-CL-05～10 当前验收](integration-progress.md#nc-cl-parallel)。L1 在完整基准中过线；M14b 仍因隔离实例首次引导缺失而未测。该记录不关闭上方 Chromium 间歇性问题。
+
+
+<a id="ego-ready-01"></a>
+### EGO-READY-01：区分浏览器能力、连接健康与首次引导
+
+来源：用户要求同时评估 Ego Lite 在客户端中的使用与替代 Chrome 验收。`BrowserDriver::is_available` 被每轮模型工具能力计算调用，旧实现跑 `--version` 并永久信任版本缓存；CLI 删除后仍可用，只有版本应答的程序也能通过自检。真实独立 Ego `0.6.4.28` 在未完成引导时返回 exit 0 和 stdout `Please complete the onboarding process first.`，旧双流选择丢弃无 sentinel 的 stdout，界面只见通用协议错误。
+
+修复：能力发现只解析当前 CLI 路径，不派生进程、不读取版本缓存，继续允许用户请求开启可恢复的能力。显式自检才执行常量 JavaScript，验证本轮随机 marker，再读版本摘要；两步共用 10 秒执行预算，超时交现有 `Process::output` 终止并回收子进程。这个无 profile/页面访问的探测来自 Ego 官方 Skill 的 `references/install-macos.md`（其 runtime 验证示例为 `console.log('ego-browser ready')`）；不另建驱动、服务或浏览器。诊断直接调用 `health_check`，不先吞成“未安装”。删除失去产品调用的版本 getter。真实首次引导提示统一映射 `BRW-051`，自检运行时未通过映射 `BRW-052`；现有错误呈现与浏览器提示使用三语对应恢复步骤。未知动作错误不假定是离线，也不自动安装、启动或升级 Ego。
+
+先失败：`cargo test -p drivers --lib ego_readiness` 三项在旧版全部失败：捕获的真实 onboarding 输出变成 `BRW-001`；指向真实 Node 的临时链接删除后可用性仍为 true；只有版本输出的真实 Node 被当作已连接的 Ego。新增前端恢复提示测试也先失败。修后新增 Rust 四项通过（含真实 Node 执行产品探测脚本并读回随机 marker，正常 framed 页面文本提到 onboarding 不误判），Ego 模块 16/16，通过的前端浏览器/共享错误/i18n 检查 9/9。测试没有启动真实 Ego，没有浏览器替身来证明就绪；原有协议 peer 测试只算驱动分支回归。现有两处 peer 的版本健康断言由上述真实程序反例取代。`pnpm typecheck` 通过，`pnpm check` 21 项零错误/零警告，app diagnose 定向匹配 3/3 通过。独立只读复审无剩余阻断；集成总检与两端真机结果由父集成树补记。
+
+UI 触发路径：打开右侧 ego lite 面板或执行浏览动作，若 CLI 返回已捕获的首次引导提示，显示 `BRW-051` 的“完成首次引导后重新检测”；诊断 → 自检在有 CLI 但运行时探测不通过时返回 `BRW-052`。不存在的显式 CLI 仍走原来的 `BRW-001`，测试模式禁止发现用户 CLI 仍为 `BRW-050`。普通脚本/未知连接失败仍保留通用动作错误，未用推测的字符串扩大“服务不可达”分类。
+
+验收边界与后续：本批只运行独立 target 下的真实 Node、文件系统与捕获回执解析，没有访问个人 profile、系统钥匙串或 SSH，也没有启动 M14b 隔离实例。浏览器服务成功、首次引导 GUI 与恢复重试的真实两端路径未测；完整 M14b 仍 BLOCKED。Desktop/Web 控制的是 noexp 宿主的 Ego，面板是快照/截图，真实网页登录在 Ego 独立窗口。Ego 可承担真实 Web UI/M14b 验收；替换现有 Chrome 用例前，必须逐项验证隔离 profile、TaskSpace/Page 关闭、CDP Fetch/iframe/event 语义。`finish` 不等于进程退出，crash/强停/临时 profile 销毁测试仍须独占浏览器进程，不能通过更换工具掩盖原 Chromium 关闭缺陷。没有新 ADR：这次澄清并修复现有驱动职责，未改变产品架构。
+
+本机红绿日志：`/Users/leon/Documents/Codex/2026-12-03/ego-readiness/evidence/` 的 `rust-red.log`、`rust-green.log`、`frontend-red.log`、`frontend-green.log`、`ego-tests.log`；捕获输入随 `crates/drivers/src/ego/tests/onboarding-output.json` 保存（仅 exit code 与公开引导文案）。
+
+
+EGO-READY-01 渲染闭环补充：交付前沿真实调用路径发现自检条目直接渲染 `HealthCheckItem.message`，共享三语 mapper 尚未接进该处。新增 `tests/ego-diagnostics.test.mjs` 实际 SSR 渲染 `DiagnosticsDrawer`，旧版在第一条 localized summary 断言失败；现所有带 errorCode 的自检条目复用 `describeAppError`，显示本地化摘要与恢复步骤，保留 code 标记和可展开的原始诊断消息，不新增浏览器专用分支。三个语言、051/052 的实际组件回归通过，与浏览器/共享错误/i18n 合计 10/10；typecheck 通过。红绿日志为本机证据目录的 `diagnostics-ui-red.log` / `diagnostics-ui-green.log`。这仍是组件渲染验证，不是实际 Ego 服务或首次引导 GUI 验收。
+<a id="nc-cl-10-browser-03"></a>
+### NC-CL-10-BROWSER-03（GATE-01）：按真实进程状态清理 Chromium，不依赖退出通知或调试响应
+
+来源：`dd79ae11` 全量 Node 393/394，AUTH-OPEN-01 行为断言通过但清理误报或实际发生强停。原日志没有进程状态与最终退出结果，因此无法确认那一次的唯一原因。`2912ee95` 上四文件真实浏览器并发 41/41，随后 120 次 AUTH 定向运行有 119 次成功、1 次独立的启动端口文件读取竞态，均未复现原退出现场；不把正常样本当作排除问题的证据。
+
+确定性真实反例一：让真实 Chrome 收到 `Browser.close`，在其页面调试连接关闭后阻塞测试 Node 线程 5.2 秒。Chrome 已正常退出，`ps` 显示主 PID 为 `Z`；5 秒回调却因 Node 尚未派发 exit 事件而发送 SIGKILL，系统对 zombie 的 kill 返回成功，原 helper 因此报告 forced；紧接着派发的 exit/close 仍为 `code=0, signal=null`。这反证了 [NC-CL-10-BROWSER-02](#nc-cl-10-browser-02) 中“不会把已经退出的主进程误记为强停”的旧断言。红灯 `/Users/leon/Documents/Codex/2026-12-03/nc-chromium-ego-acceptance/evidence/browser-shutdown/nc-chromium-zombie-red.log` 与现场 `/Users/leon/Documents/Codex/2026-12-03/nc-chromium-ego-acceptance/evidence/browser-shutdown/nc-chromium-pending-block-repro.log`。
+
+确定性真实反例二：在 stop 前 SIGSTOP 本次 Chrome 主进程及其 utility。原 helper 先等待 `SystemInfo.getProcessInfo`，该请求无法回复，owned 列表仍空，5 秒只强杀主进程，漏掉仍存活的 utility。红灯 `/Users/leon/Documents/Codex/2026-12-03/nc-chromium-ego-acceptance/evidence/browser-shutdown/nc-chromium-stalled-cdp-red.log`，测试最终恢复了该测试拥有的暂停进程。
+
+修复复用 `bench/lib/processes.mjs` 唯一进程读取入口，POSIX 在 stop 开始后直接读取本实例 Chrome 执行子进程及启动身份，不依赖 CDP 回复；watchdog 与退出后的等待共用同一运行态判据，`Z`/已消失不当活进程，存活的暂停进程仍须被终止。子进程以 PID 与 `lstart` 比较身份，不能用可能因重托管而变化的父 PID 排除孤儿。`lstart` 为秒级且 ps→signal 并非原子进程句柄，只降低旧 PID 复用风险，不宣称消除所有竞态。进程表失败报告清理错误，不当成退出；watchdog 错误路径仍收集强停失败。5 秒 timer 仍在查询前创建，未延时、重试或忽略真正强杀。强停错误现含受控 PID、类别、状态和最终 code/signal，不打印命令路径。Windows 保留原 CDP/OS liveness 分支，本轮未实测 Windows/Linux。
+
+候选实现曾错误地把所有物理后代作为 profile 资源：四文件 40/41、侧聊独立复验均在 main 正常退出后强停了两项仍运行的 GoogleUpdater `--wake-all`/`--wake`。该安装级更新器不是本次临时 profile 的资源。最终所有权限定为 main 与其带 `--type` 的 Chrome 执行子进程，不向安装级 updater 发信号；并按 [Chromium 官方开关](https://chromium.googlesource.com/chromium/src/+/refs/heads/main/chrome/common/chrome_switches.h)及[官方浏览器测试](https://chromium.googlesource.com/chromium/src/+/4a136627abe8f89cf403b13cf55689f01bc05826/chrome/test/base/in_process_browser_test.cc)加入本次启动参数 `--disable-updater-scheduler`，避免本测试唤起 updater，不修改系统更新配置。失败日志 `/Users/leon/Documents/Codex/2026-12-03/nc-chromium-ego-acceptance/evidence/browser-shutdown/nc-chromium-03-focused-green.log`、`/Users/leon/Documents/Codex/2026-12-03/nc-chromium-ego-acceptance/evidence/browser-shutdown/nc-chromium-extra-children-diagnostic.log` 保留。
+
+真实 Chrome 与进程读取回归 8/8：通知延迟后正常退出、请求前/后分别暂停真实 main+utility 且原 5 秒强杀继续失败、未完成 CDP 立即断线、共享清理及缓存删除、第二浏览器不受影响、真实崩溃仍失败、进程表读取错误仍失败。日志 `/Users/leon/Documents/Codex/2026-12-03/nc-chromium-ego-acceptance/evidence/browser-shutdown/nc-chromium-whole-tree-green.log`。收紧所有权与加入 updater 启动开关后，四文件浏览器清理均正常，但 SIDE-01 的既有“Side two 预览历史”子断言超时，计 38/41（三层失败属于同一断言），保留 `/Users/leon/Documents/Codex/2026-12-03/nc-chromium-ego-acceptance/evidence/browser-shutdown/nc-chromium-03-owned-green.log`；随后关闭/进程读取与完整侧聊二并发复验 29/29，含该预览断言，日志 `/Users/leon/Documents/Codex/2026-12-03/nc-chromium-ego-acceptance/evidence/browser-shutdown/nc-chromium-03-final-targeted.log`。未改侧聊产品代码或断言。`pnpm check` 21 项零错误、零警告，独立只读复审未发现阻断。所有浏览器使用临时 profile，没有操作用户浏览器或读取用户凭据。最终完整门禁由集成树执行；原 AUTH 失败的现场因果仍未证明。
+
+<a id="nc-cl-10-browser-04"></a>
+### NC-CL-10-BROWSER-04（GATE-01）：等端口文件写完整再连接真实 Chromium
+
+来源：03 定向四并发的第 20 个真实 AUTH-open 样本在浏览器启动阶段失败，`DevToolsActivePort` 已存在但 `new WebSocket` 得到 Invalid URL，尚未建立任何调试连接；主进程随后正常退出。这是独立启动竞态，不是关闭超时。日志 `/Users/leon/Documents/Codex/2026-12-03/nc-chromium-ego-acceptance/evidence/browser-shutdown/nc-chromium-auth-startup-red.log`。
+
+原 helper 只等待文件存在，再一次性读取。新实现保留原 10 秒启动总期限，等到端口为 1–65535 的整数、第二行为带完整 UUID 的 browser 调试路径后才连接（路径格式见 [Chromium 实现](https://chromium.googlesource.com/chromium/src/+/refs/heads/main/content/browser/devtools/devtools_http_handler.cc)）；文件尚未出现、为空或尚未写完整继续在原期限内等待。只对 ENOENT 继续等待，真实读取错误立即抛出；spawn 错误、正常/信号退出均及时终止，过期明确报告未发布有效 endpoint，不打印文件内容。没有重试浏览器启动或修改 5 秒清理期限。
+
+真实回归在临时 profile 分别预留空文件和端口完整但 UUID 截断的内容，随后由真正 Chrome 自己写入可连接的 endpoint。空文件在旧实现先报 Invalid URL；截断路径也证实仅校验前缀仍会提前连接失败。修复后两种情况都通过真实 CDP 求值并正常关闭。红灯 `/Users/leon/Documents/Codex/2026-12-03/nc-chromium-ego-acceptance/evidence/browser-shutdown/nc-chromium-endpoint-red.log`、`/Users/leon/Documents/Codex/2026-12-03/nc-chromium-ego-acceptance/evidence/browser-shutdown/nc-chromium-endpoint-truncated-red.log`；最终绿灯 `/Users/leon/Documents/Codex/2026-12-03/nc-chromium-ego-acceptance/evidence/browser-shutdown/nc-chromium-endpoint-final.log`，2/2。未替换 Chrome、WebSocket 或文件系统，也未操作用户 profile。后续综合门禁由集成树记录。
+
+2026-12-03 集成补充（NC-CL-10）：上述 Chromium/Ego 修复及 FLAKY-SIDE-02 已在 `19263d93` 收口，完整 check 与 pnpm test 通过，非 quick strict 必过 54/0/1（仅 M14b 未测）；双端真实预览、七笔分构建计费、延迟与工具边界统一见 [当前验收](integration-progress.md#nc-cl-parallel)。这不将真实 Ego、Windows/Linux 或历史单次强杀的唯一因果记为已验证。
+
+<a id="gwa-ws-01"></a>
+### GWA-WS-01（GW-01）：WebSocket 升级被 408/429/5xx 拒绝时按 Retry-After 重试
+
+来源：网关只读审计。网关对每个 Key 的 `/v1/responses` WebSocket 入站连接上限为 64（sub2api `backend/internal/config/config.go` 的 `max_ingress_connections_per_api_key`），满额时升级请求得到 429、`Retry-After: 5` 和 `{"error":{"type":"rate_limit_error",...}}`（`backend/internal/handler/openai_gateway_handler.go:2578-2582`）；取连接租约失败时为 503（同文件 2573-2575）。客户端 `crates/net/src/responses/websocket.rs` 的升级失败分支走 `Accumulator::error()`，固定 `retryable=false`、`retry_after=None`，不读响应头；运行引擎只在 `retryable` 为真时重试（`crates/core/src/run/streaming.rs`），所以默认传输下一次 429 直接让这一轮失败，而同样的 429 走 HTTP 会按 Retry-After 重试。
+
+改动：把 HTTP 路径对非 2xx 回复的处理从 `send_gateway_request` 中提出为 `sse::unsuccessful_reply_error`（状态、`Retry-After`、回复体三项输入），HTTP 与 WebSocket 升级失败都调用它；`Retry-After` 由同一个 `sse::reply_retry_after` 读取（reqwest 与 tungstenite 共用 `http` 1.x 的 `HeaderMap`）。重试判断仍只有 `is_retryable_status` 一份。WebSocket 升级回复的回复体（tungstenite 已读入的部分）也因此和 HTTP 一样接在状态后面并参与超窗识别。404/405/426/501 仍按原样退回 HTTP。
+
+先失败：`crates/net/src/responses/tests/refusals.rs::an_upgrade_refused_with_408_429_or_5xx_is_retryable_and_keeps_retry_after`，本机回环对端在真实套接字上对 `GET /v1/responses` 升级依次回 429（`Retry-After: 5`，网关原文回复体）、408、503、403。改动前 429 得到 `(retryable=false, retry_after=None)`（失败），改动后 429 为 `(true, 5s, Transient)`，408 与 503 为 `(true, None, Transient)`，403 为 `(false, None, UserFixable)`。真机验收记为"未测"：需要真实 Key 并占满 64 个连接，自动化修复任务未启动应用、未连真实网关。
+
+<a id="gwa-err-01"></a>
+### GWA-ERR-01（GW-01、ACCT-01）：网关拒绝请求时按它给的原因分别说明，告诉用户怎么做
+
+来源：网关只读审计。CTX-OVF-01 之后 `sse.rs` 已读取非 2xx 回复体并把原因接在状态后，但错误码一律是通用的 `NET-001`；界面见到文字里的 401/403 就显示"网关拒绝了密钥"，余额用完、Key 过期、Key 停用、分组不可用都是同一句话，429 的额度用完还会被当作限流重试。网关（sub2api `backend/internal`）对 `/v1/responses` 实际发出的拒绝：
+
+| 网关回复 | 出处 | noexp 码 | 分类 |
+| --- | --- | --- | --- |
+| 401 `{"code":"API_KEY_REQUIRED"}` | `server/middleware/api_key_auth.go:99` | `NET-050` | 用户可修复 |
+| 401 `{"code":"INVALID_API_KEY"}` | 同文件 50、82、110 | `NET-051` | 用户可修复 |
+| 401 `{"code":"API_KEY_DISABLED"}` | 同文件 136 | `NET-052` | 用户可修复 |
+| 403 `{"code":"API_KEY_EXPIRED"}` | 同文件 233、239 | `NET-053` | 用户可修复 |
+| 401 `{"code":"USER_INACTIVE"}` | 同文件 165 | `NET-054` | 用户可修复 |
+| 403 `{"code":"INSUFFICIENT_BALANCE"}` | 同文件 274 | `NET-055` | 用户可修复 |
+| 403 `{"code":"GROUP_NOT_ALLOWED"}` | 同文件 432 | `NET-056` | 用户可修复 |
+| 403 `{"code":"ACCESS_DENIED"}`（Key 的 IP 限制） | 同文件 151 | `NET-057` | 用户可修复 |
+| 403 `{"error":{"type":"billing_error"}}` | `handler/gateway_handler.go:2579`，经 `handler/openai_gateway_handler.go:626-631、638-643` | `NET-058` | 用户可修复 |
+| 429 `{"error":{"type"/"code":"insufficient_quota"}}`（Key 额度用完） | `server/middleware/middleware.go:84-91`，经 `api_key_auth.go:318-322` | `NET-059` | 用户可修复，不重试 |
+| 429 `{"error":{"type":"rate_limit_exceeded"}}` 且 `Retry-After` 不超过运行引擎上限 120 秒（分组/用户 RPM，或即将重置的平台额度） | `handler/gateway_handler.go:2556-2569` | `NET-060` | 暂时性，按 Retry-After 重试 |
+| 429 `{"error":{"type":"rate_limit_exceeded"}}` 无 `Retry-After`（Key 的 5h/1d/7d 时间窗）或超过 120 秒（日/周/月平台额度） | `handler/gateway_handler.go:2544-2554、2562-2569` | `NET-062` | 用户可修复，不重试 |
+| 404 `{"error":{"type":"model_not_found"}}`（分组里没有能提供该模型的上游），或 404 `{"error":{"type":"invalid_request_error","code":"model_not_found"}}`（分组的模型白名单不含该模型） | `handler/no_account_error.go:132`，经 `openai_gateway_handler.go:733-738、749-753`；`server/middleware/group_model_allowlist.go:86`，经 `middleware.go:131-137` | `NET-061` | 用户可修复 |
+
+只登记以上网关源码里确有的码；`USER_NOT_FOUND`、`GROUP_DELETED`/`GROUP_DISABLED`、`SUBSCRIPTION_*`、`USAGE_LIMIT_EXCEEDED` 等未列入，仍按 `NET-001` 报出并带网关原文。
+
+改动：新增 `crates/net/src/gateway_refusal.rs`，按回复体的平铺 `code` 或 OpenAI 式 `error.code`/`error.type` 识别上表（12 个码只在这一个产品文件里出现，符合规则 13）。GWA-WS-01 提出的 `sse::unsuccessful_reply_error` 在不是超窗时用它给出 `AppError::coded(码, 分类, "Gateway returned HTTP 403: [INSUFFICIENT_BALANCE] …")`，HTTP 与 WebSocket 升级两条路径都经过它；用户可修复的拒绝即使是 429 也不重试、不带 Retry-After。前端 `src/core/errors/gateway.ts` 在通用"密钥被拒"判断之前按码给出说明与下一步（三语 `error.gateway*`），涉及 Key、登录、充值的带"打开设置"按钮，文案指向设置里的「NOEXP 账户」及其已有的「充值」「API 密钥」页面按钮，不新增链接；网关原文仍作为详情显示。
+
+先失败：`crates/net/src/responses/tests/refusals.rs::gateway_refusals_reach_the_caller_as_their_own_codes_over_both_transports`，本机回环对端在真实套接字上按网关原样的状态、回复体（429 限流另带 `Retry-After: 7`）回应，HTTP 与 WebSocket 两种传输各 12 种；改动前第一种即得到 `("NET-001", Transient, …)`（失败），改动后每种都是表中的码与分类、带网关原文，只有 `NET-060` 可重试且保留 7 秒。`tests/errors.test.mjs` 的 `[GWA-ERR-01]` 用三种语言真实目录跑 `describeAppError`，改动前 `NET-050` 显示通用"网关拒绝了密钥"（失败），改动后 12 个码在三种语言下各有不同的说明与下一步、"打开设置"按钮按表出现、网关原文保留为详情。真机验收记为"未测"：需要真实 Key 且处于欠费、过期、停用等状态，自动化修复任务未启动应用、未连真实网关。模型目录（`catalog.rs` 的 `NET-401`/`NET-429`）与流已开始后的 `response.failed` 事件不在本项范围内。
+
+复审补正（同一编号）：网关 `billingErrorDetails` 对三种限制都回 429 `rate_limit_exceeded`，只有 `Retry-After` 不同：RPM 给出不到 60 秒，Key 的 5h/1d/7d 时间窗不给，平台日/周/月额度给出到重置的秒数（可达数小时或数天，取不到重置时间时为 60）。原先三者都是可重试的 `NET-060`，额度用完的周期也会被重试到上限、每次等 120 秒，文案还说"会自动重试"。现在 `gateway_refusal::recognise` 带上回复的 `Retry-After`：存在且不超过 `MAX_HONORED_RETRY_AFTER` 时仍是 `NET-060`，否则为新码 `NET-062`（用户可修复，不重试），界面说明周期用量上限已用完、周期结束后恢复，并指向「NOEXP 账户」里的「API 密钥」查看限额（三语 `error.gatewayUsageWindow.*`）。`MAX_HONORED_RETRY_AFTER` 从 `core/src/run/limits.rs` 移到 `kernel`，运行引擎与网关客户端共用这一份。先失败：上述 Rust 测试新增无 `Retry-After` 的 7d 时间窗与 `Retry-After: 86400` 的日额度两例，改动前得到 `("NET-060", Transient, …, true)`；`tests/errors.test.mjs` 新增 `NET-062`，改动前没有对应说明。真机验收仍记为"未测"：需要真实 Key 处于时间窗或平台额度用完状态。
+
+复审补正（同一编号）：`model_not_found` 还有第二个发出方，分组模型白名单中间件 `server/middleware/group_model_allowlist.go:86` 经 `OpenAIErrorWriter`（`middleware.go:131-137`）回 404 `{"error":{"type":"invalid_request_error","code":"model_not_found"}}`，原文为该模型"is not available for this group"。客户端按 `error.code` 已给出 `NET-061`，但说明写的是"网关没有可提供这个模型的账号"：既不符合白名单这一种，也把网关内部的上游账号暴露给用户，与用户自己的「NOEXP 账户」混淆。改为"网关不向你的 API 密钥提供这个模型"（三语），上表与源码注释补上第二个出处。先失败：`tests/errors.test.mjs` 的 `[GWA-ERR-01] the model refusal reads right for both gateway emitters…` 用两个发出方的原文跑 `describeAppError`，改动前英文说明含 "account"（失败）；Rust 测试补白名单回复体一例，确认它在两种传输下都是 `NET-061`。

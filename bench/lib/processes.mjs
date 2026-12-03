@@ -7,9 +7,24 @@ import { HarnessError } from "./scorecard.mjs";
 const PS_MAX_BUFFER = 16 * 1024 * 1024;
 
 function runPs(args) {
-  const res = spawnSync("ps", args, { encoding: "utf8", maxBuffer: PS_MAX_BUFFER });
+  const res = spawnSync("ps", args, { encoding: "utf8", maxBuffer: PS_MAX_BUFFER, env: { ...process.env, LC_ALL: "C" } });
   if (res.error) throw new HarnessError(`ps ${args.join(" ")} could not run: ${res.error.message}`);
   return res;
+}
+
+/** POSIX state and start identity for these PIDs only. Zombies have exited but are not reaped. */
+export function processStates(pids) {
+  if (!pids.length) return [];
+  const args = ["-o", "pid=,ppid=,stat=,lstart=", "-p", [...new Set(pids)].join(",")];
+  const res = runPs(args);
+  // An empty selection exits 1 on both macOS and Linux. Other failures must not look like exit.
+  if (res.status === 1 && !res.stdout.trim() && !res.stderr.trim()) return [];
+  if (res.status !== 0 || res.stderr.trim()) throw new HarnessError(`ps process states exited ${res.status}: ${res.stderr.trim()}`);
+  return res.stdout.split("\n").filter((line) => line.trim()).map((line) => {
+    const match = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.+?)\s*$/.exec(line);
+    if (!match) throw new HarnessError("ps returned an invalid process state row");
+    return { pid: Number(match[1]), ppid: Number(match[2]), state: match[3], startedAt: match[4] };
+  });
 }
 
 function parse(stdout, withCommand) {

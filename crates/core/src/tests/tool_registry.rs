@@ -54,7 +54,7 @@ async fn a_sub_run_gets_the_same_fetch_ref_result_as_the_main_run() {
             responses::streamed("resp_sub_done", "", &["Sub-run read it."], None),
         ],
     );
-    let (_dir, store, runner) = setup_runner_with_gateway(address, 0, 10.0);
+    let (_dir, store, runner) = setup_runner_with_gateway(address, 0);
     let conv = store
         .create_conversation(
             Some("Registry parity".into()),

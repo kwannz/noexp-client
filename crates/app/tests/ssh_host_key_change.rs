@@ -67,7 +67,7 @@ fn changed_host_key_is_refused_with_a_coded_error_until_the_new_fingerprint_is_r
         );
         let ctx = AppContext::with_ports_and_dirs(
             store,
-            Arc::new(HttpModelClient::production().expect("HTTP transport")),
+            HttpModelClient::production().expect("HTTP transport"),
             Arc::new(EgoLiteDriver::default()),
             Arc::new(server.executor()),
             dir.path().join("palaces"),

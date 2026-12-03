@@ -19,7 +19,6 @@ mod tests {
 
     use crate::migrations::MIGRATIONS;
     use crate::SqliteStore;
-    use kernel::Store;
 
     /// SEED-SKILLS-DEL-01: a v043 database holding the seed skills the app used to ship loses
     /// every unmodified seed on upgrade; a seed the user edited and a skill the user made stay.

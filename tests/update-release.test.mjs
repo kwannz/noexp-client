@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fixBaseUrl, releaseTargets, signedVersion } from "../clients/update-manifest.mjs";
 import { requireUpdatePublicKey, signingOverlay } from "../clients/signing.mjs";
+import { clientArgs } from "../clients/build-args.mjs";
 
 test("scoped signer allows a public-only client build and requires paired keys for signed CI", () => {
   assert.equal(signingOverlay({}), undefined);
@@ -14,6 +15,39 @@ test("scoped signer allows a public-only client build and requires paired keys f
   assert.throws(() => signingOverlay({ NOEXP_UPDATE_PUBLIC_KEY: "public", NOEXP_CI_SIGNING: "1" }), /together/);
   assert.deepEqual(signingOverlay({ NOEXP_UPDATE_PUBLIC_KEY: "public", TAURI_SIGNING_PRIVATE_KEY: "private" }),
     { bundle: { createUpdaterArtifacts: true }, plugins: { updater: { pubkey: "public" } } });
+});
+
+test("a gray desktop build never gets signed updater artifacts, even on a machine set up for release signing", () => {
+  const signingEnv = () => ({ NOEXP_UPDATE_PUBLIC_KEY: "public", TAURI_SIGNING_PRIVATE_KEY: "private", CARGO_TARGET_DIR: "unused" });
+  const lastConfig = argv => JSON.parse(argv[argv.lastIndexOf("--config") + 1]);
+  // The exact arguments of `pnpm tauri:build:gray`, plus the other ways to switch the gray feature on.
+  for (const flags of [
+    ["--features", "gray", "--config", "tauri.gray.conf.json"],
+    ["--features=app/gray"], ["-f", "custom-protocol,gray"], ["--all-features"], ["--config", "tauri.gray.conf.json"],
+  ]) {
+    const argv = clientArgs("build", flags, signingEnv());
+    assert.deepEqual(lastConfig(argv), { bundle: { createUpdaterArtifacts: false } }, flags.join(" "));
+    assert.ok(!argv.join(" ").includes("pubkey"), flags.join(" "));
+  }
+  // The official build on the same machine still gets the signing overlay last.
+  assert.deepEqual(lastConfig(clientArgs("build", [], signingEnv())),
+    { bundle: { createUpdaterArtifacts: true }, plugins: { updater: { pubkey: "public" } } });
+});
+
+test("stage-release refuses a gray bundle", t => {
+  const dir = mkdtempSync(path.join(tmpdir(), "noexp-stage-gray-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const gray = JSON.parse(readFileSync("crates/desktop/tauri.gray.conf.json", "utf8")).productName;
+  mkdirSync(path.join(dir, "bundle", "deb"), { recursive: true });
+  mkdirSync(path.join(dir, "bundle", "appimage"), { recursive: true });
+  writeFileSync(path.join(dir, "bundle", "deb", `${gray}_0.1.0_amd64.deb`), "gray package");
+  writeFileSync(path.join(dir, "bundle", "appimage", `${gray}_0.1.0_amd64.AppImage`), "gray package");
+  const staged = spawnSync(process.execPath, ["clients/stage-release.mjs", "linux", path.join(dir, "bundle"), path.join(dir, "out")], {
+    encoding: "utf8", env: { ...process.env, NOEXP_UPDATE_PUBLIC_KEY: "", TAURI_SIGNING_PRIVATE_KEY: "" },
+  });
+  assert.notEqual(staged.status, 0);
+  assert.match(staged.stderr, /gray build/);
+  assert.deepEqual(readdirSync(path.join(dir, "out")), []);
 });
 
 test("release base is an explicit HTTPS directory and targets retain the native Linux package kind", () => {

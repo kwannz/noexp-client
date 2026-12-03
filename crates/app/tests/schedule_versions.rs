@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 
 async fn call(ctx: &AppContext, payload: Value) -> Result<Value, kernel::AppError> {
     let sink: Arc<dyn EventSink> = Arc::new(|_: RunEvent| {});
-    ctx.dispatch_raw(payload, sink).await
+    ctx.dispatch_raw(payload, sink, true).await
 }
 
 #[test]

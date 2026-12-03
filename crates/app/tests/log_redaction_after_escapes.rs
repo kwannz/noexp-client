@@ -8,6 +8,9 @@
 
 use std::fs;
 
+#[path = "../../../tests/support/process_logging.rs"]
+mod process_logging;
+
 const FAKE_SK: &str = "sk-FAKE0AFTER0NEWLINE0TEST0ONLY0000";
 const FAKE_GHP: &str = "ghp_FAKE0AFTER0TAB0TEST0ONLY0000000";
 const FAKE_FIELD_SK: &str = "sk-FAKE0FIELD0AFTER0CR0TEST0ONLY000";
@@ -15,7 +18,7 @@ const FAKE_FIELD_SK: &str = "sk-FAKE0FIELD0AFTER0CR0TEST0ONLY000";
 #[test]
 fn secrets_after_newline_or_tab_never_reach_the_log_file() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let logs_dir = app::init_logging(dir.path()).expect("init real logging");
+    let logs_dir = process_logging::init(dir.path());
 
     tracing::info!("escape-marker line1\n{FAKE_SK} and col\t{FAKE_GHP} end-marker");
     tracing::warn!(

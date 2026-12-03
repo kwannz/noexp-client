@@ -149,8 +149,12 @@ async fn head_is_unborn(dir: &Path) -> AppResult<bool> {
 pub(crate) async fn capture_head_and_index_state(
     dir: &Path,
 ) -> AppResult<(Option<String>, Option<String>)> {
-    let (head_code, head_out, head_err) =
-        run_git(dir, &["rev-parse", "--verify", "HEAD^{commit}"]).await?;
+    // Both reads must finish before any checkpoint mutation; neither depends on the other.
+    let (head, git_dir) = tokio::join!(
+        run_git(dir, &["rev-parse", "--verify", "HEAD^{commit}"]),
+        resolve_git_dir(dir),
+    );
+    let (head_code, head_out, head_err) = head?;
     let head_sha = match (head_code, head_out.trim()) {
         (0, sha) if !sha.is_empty() => Some(sha.to_string()),
         _ if head_is_unborn(dir).await? => None,
@@ -166,7 +170,7 @@ pub(crate) async fn capture_head_and_index_state(
         }
     };
 
-    let git_dir = resolve_git_dir(dir).await?;
+    let git_dir = git_dir?;
     let real_index = git_dir.join("index");
     let index_sha = if real_index.is_file() {
         let bytes = fs::read(&real_index).map_err(|err| {
@@ -264,21 +268,24 @@ pub async fn create_turn_checkpoint(
     let dir = require_existing_dir(cwd, "Checkpoint cwd")?;
     // WS-01: a folder whose Git was just initialized has no commit yet; its checkpoint is a
     // parentless snapshot commit, so a plain folder gets per-turn checkpoints right after init.
-    let (head_opt, index_before) = capture_head_and_index_state(&dir).await?;
-
-    let (st_code, st_out, st_err) = run_git(
-        &dir,
-        &[
-            "--no-optional-locks",
-            "status",
-            "--porcelain=v1",
-            "-uall",
-            "--",
-            ".",
-            ":(exclude).worktrees",
-        ],
-    )
-    .await?;
+    // Independent read-only observations share a wait; status must not refresh the real index.
+    let (state, status) = tokio::join!(
+        capture_head_and_index_state(&dir),
+        run_git(
+            &dir,
+            &[
+                "--no-optional-locks",
+                "status",
+                "--porcelain=v1",
+                "-uall",
+                "--",
+                ".",
+                ":(exclude).worktrees",
+            ],
+        ),
+    );
+    let (head_opt, index_before) = state?;
+    let (st_code, st_out, st_err) = status?;
     if st_code != 0 {
         return Err(AppError::coded(
             "GIT-008",
@@ -299,21 +306,34 @@ pub async fn create_turn_checkpoint(
         label.trim().to_string()
     };
 
-    let tree_sha = capture_working_tree_oid(&dir, head_opt.as_deref()).await?;
-    let unchanged_head = match &head_opt {
-        Some(head_sha) => {
-            let (ht_code, ht_out, ht_err) = run_git(&dir, &["rev-parse", "HEAD^{tree}"]).await?;
+    // Read the captured commit's tree while the isolated index is built. HEAD can move externally;
+    // the existing final invariant check still rejects that, without comparing against a new HEAD.
+    let head_tree = async {
+        if let Some(head_sha) = &head_opt {
+            let tree_ref = format!("{head_sha}^{{tree}}");
+            let (ht_code, ht_out, ht_err) = run_git(&dir, &["rev-parse", &tree_ref]).await?;
             if ht_code != 0 {
                 return Err(AppError::coded(
                     "GIT-008",
                     ErrorClass::Transient,
-                    format!("git rev-parse HEAD^{{tree}} failed: {}", ht_err.trim()),
+                    format!("Cannot read captured HEAD tree: {}", ht_err.trim()),
                 ));
             }
-            (ht_out.trim() == tree_sha).then(|| head_sha.clone())
+            Ok(Some(ht_out.trim().to_owned()))
+        } else {
+            Ok(None)
         }
-        None => None,
     };
+    let (tree_sha, head_tree) = tokio::join!(
+        capture_working_tree_oid(&dir, head_opt.as_deref()),
+        head_tree,
+    );
+    let tree_sha = tree_sha?;
+    let head_tree = head_tree?;
+    let unchanged_head = head_opt
+        .as_ref()
+        .filter(|_| head_tree.as_deref() == Some(tree_sha.as_str()))
+        .cloned();
 
     let snapshot_sha = if let Some(head_sha) = unchanged_head {
         head_sha

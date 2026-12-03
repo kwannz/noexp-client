@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { once } from "node:events";
 import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { cleanupResources } from "./cleanup.mjs";
+import { descendantProcesses, processStates } from "../../bench/lib/processes.mjs";
 
 export function chromiumExecutable() {
   const explicit = process.env.NOEXP_TEST_CHROMIUM_BIN;
@@ -21,51 +22,177 @@ export function chromiumExecutable() {
 }
 
 export async function startTestChromium(binary, profile, extraArgs = []) {
-  const process = spawn(binary, [
+  const child = spawn(binary, [
     "--headless=new", "--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1", "--window-size=1440,940",
-    `--user-data-dir=${profile}`, "--disable-background-networking", "--disable-component-update",
+    `--user-data-dir=${profile}`, "--disable-background-networking", "--disable-component-update", "--disable-updater-scheduler",
     "--disable-extensions", "--disable-sync", "--no-first-run", "--no-default-browser-check", ...extraArgs, "about:blank",
   ], { stdio: "ignore" });
-  const closed = new Promise((resolve) => process.once("close", resolve));
+  const closed = new Promise((resolve) => child.once("close", (code, signal) => resolve({ code, signal })));
   const sockets = [];
   let spawnError;
-  process.once("error", (err) => { spawnError = err; });
-  async function stop() {
-    for (const socket of sockets) socket.close();
-    if (process.exitCode === null && process.signalCode === null) process.kill("SIGTERM");
-    const kill = setTimeout(() => process.kill("SIGKILL"), 2500);
-    await closed;
-    clearTimeout(kill);
+  child.once("error", (err) => { spawnError = err; });
+  let control, stopping;
+  function stop() {
+    if (stopping) return stopping;
+    stopping = (async () => {
+      let shutdownError = null, closeRequested = false;
+      const owned = new Map();
+      const forced = [];
+      const killErrors = [];
+      function runningOwned() {
+        const pids = [...owned.keys()].filter((pid) => pid !== child.pid);
+        if (child.pid && child.exitCode === null && child.signalCode === null) pids.push(child.pid);
+        if (process.platform === "win32") {
+          // Windows has no POSIX zombies; retain its existing OS liveness check.
+          return pids.filter((pid) => {
+            try { process.kill(pid, 0); return true; }
+            catch (error) { if (error.code === "ESRCH") return false; throw error; }
+          }).map((pid) => ({ pid, state: "running" }));
+        }
+        return processStates(pids).filter((p) => !p.state.startsWith("Z") &&
+          // Node owns/reaps the main child. Other PIDs can be reused after their process exits;
+          // compare start identity, not parent PID (live children may have been reparented).
+          (p.pid === child.pid || owned.get(p.pid)?.startedAt === p.startedAt));
+      }
+      function force(p) {
+        let sent = true;
+        if (p.pid === child.pid) sent = child.kill("SIGKILL");
+        else process.kill(p.pid, "SIGKILL");
+        if (sent) forced.push({ pid: p.pid, type: owned.get(p.pid)?.type ?? "browser", state: p.state });
+      }
+      const kill = setTimeout(() => {
+        try {
+          // A delayed JS exit callback is not proof that an OS process is still running.
+          for (const p of runningOwned()) {
+            try { force(p); }
+            catch (error) { if (error.code !== "ESRCH") killErrors.push(error); }
+          }
+        } catch (error) {
+          killErrors.push(error);
+          // A process-table failure is a cleanup failure, never evidence of graceful exit.
+          // The unreaped main child is still ours; do not signal unverified descendant PIDs.
+          if (child.pid && child.exitCode === null && child.signalCode === null) {
+            try { force({ pid: child.pid, state: "unknown" }); }
+            catch (killError) { killErrors.push(killError); }
+          }
+        }
+      }, 5000);
+      try {
+        if (child.pid && child.exitCode === null && child.signalCode === null) {
+          try {
+            if (process.platform !== "win32") {
+              // Read our actual process tree even if Chromium's CDP thread is unresponsive.
+              owned.set(child.pid, { type: "browser" });
+              for (const p of descendantProcesses(child.pid)) {
+                // Chrome's execution subprocesses carry --type. Installation-wide helpers such
+                // as GoogleUpdater can also descend from Chrome; they do not belong to this profile.
+                const type = p.command.match(/(?:^|\s)--type=(\S+)/)?.[1];
+                if (type) owned.set(p.pid, { type });
+              }
+              for (const p of processStates([...owned.keys()])) owned.get(p.pid).startedAt = p.startedAt;
+            } else if (control) {
+              const info = (await control.call("SystemInfo.getProcessInfo")).processInfo;
+              for (const { id, type } of info) owned.set(id, { type });
+            }
+            if (control) {
+              // Chrome coordinates renderer/network/cache shutdown before its main process exits.
+              closeRequested = true;
+              await control.call("Browser.close");
+            } else child.kill("SIGTERM");
+          } catch (error) {
+            shutdownError = error;
+            // Browser.close may close its socket before its reply reaches us. The process
+            // exit below is authoritative; a rejected command still remains an error.
+            if (error.code !== "CDP_CONNECTION_CLOSED") child.kill("SIGTERM");
+          }
+        }
+        // Release our debugger connections after requesting browser shutdown; Chrome may
+        // still be finishing those sessions while its subprocesses are exiting.
+        for (const socket of sockets) socket.close();
+        const result = await closed;
+        const deadline = Date.now() + 5000;
+        while (runningOwned().length) {
+          assert.ok(Date.now() < deadline, "Chromium child processes must stop before the isolated profile is removed");
+          await delay(20);
+        }
+        if (killErrors.length) throw new AggregateError(killErrors, "Chromium child processes could not be stopped");
+        assert.equal(forced.length, 0, `Chromium required a forced shutdown: ${JSON.stringify({ processes: forced, exit: result })}`);
+        assert.ok(result.code === 0 && result.signal === null, `Chromium exited abnormally: ${JSON.stringify(result)}`);
+        if (shutdownError && !(closeRequested && shutdownError.code === "CDP_CONNECTION_CLOSED")) throw new Error("Chromium rejected graceful shutdown", { cause: shutdownError });
+        return result;
+      } finally {
+        clearTimeout(kill);
+        for (const socket of sockets) socket.close();
+      }
+    })();
+    return stopping;
   }
   try {
     const file = path.join(profile, "DevToolsActivePort"), deadline = Date.now() + 10_000;
-    while (!existsSync(file) && !spawnError && process.exitCode === null && Date.now() < deadline) await delay(30);
+    let port, browserPath;
+    while (!spawnError && child.exitCode === null && child.signalCode === null && Date.now() < deadline) {
+      let content;
+      try { content = await readFile(file, "utf8"); }
+      catch (error) { if (error.code !== "ENOENT") throw error; }
+      // File creation is not publication: Chrome can still be writing the two endpoint lines.
+      const lines = content?.trim().split(/\r?\n/) ?? [];
+      const candidatePort = Number(lines[0]);
+      if (lines.length === 2 && /^\d+$/.test(lines[0]) && Number.isInteger(candidatePort) &&
+        candidatePort > 0 && candidatePort <= 65535 &&
+        /^\/devtools\/browser\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(lines[1])) {
+        port = candidatePort;
+        browserPath = lines[1];
+        break;
+      }
+      await delay(30);
+    }
     if (spawnError) throw spawnError;
-    assert.ok(existsSync(file), "The isolated Chromium debugging endpoint must start");
-    const port = Number((await readFile(file, "utf8")).split("\n")[0]);
-    async function open(url) {
-      const target = await (await fetch(`http://127.0.0.1:${port}/json/new?${encodeURIComponent(url)}`, { method: "PUT" })).json();
-      const socket = new WebSocket(target.webSocketDebuggerUrl);
+    assert.ok(child.exitCode === null && child.signalCode === null,
+      `The isolated Chromium exited before its debugging endpoint was ready: ${JSON.stringify({ code: child.exitCode, signal: child.signalCode })}`);
+    assert.ok(port && browserPath, "The isolated Chromium must publish a valid debugging port and browser path within 10 seconds");
+    async function connect(endpoint) {
+      const socket = new WebSocket(endpoint);
       sockets.push(socket);
-      await once(socket, "open");
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => finish(new Error("Chromium connection timed out")), 10_000);
+        const opened = () => finish();
+        const failed = () => finish(new Error("Chromium connection did not open"));
+        function finish(error) {
+          clearTimeout(timer);
+          socket.removeEventListener("open", opened);
+          socket.removeEventListener("error", failed);
+          socket.removeEventListener("close", failed);
+          if (error) reject(error); else resolve();
+        }
+        socket.addEventListener("open", opened);
+        socket.addEventListener("error", failed);
+        socket.addEventListener("close", failed);
+      });
       let next = 0;
       function call(method, params = {}) {
         const id = ++next;
         return new Promise((resolve, reject) => {
-          const timer = setTimeout(() => {
+          const timer = setTimeout(() => finish(new Error(`Chromium ${method} timed out`)), 10_000);
+          const disconnected = () => finish(Object.assign(new Error(`Chromium ${method} connection closed`), { code: "CDP_CONNECTION_CLOSED" }));
+          function finish(error, result) {
+            clearTimeout(timer);
             socket.removeEventListener("message", receive);
-            reject(new Error(`Chromium ${method} timed out`));
-          }, 10_000);
+            socket.removeEventListener("close", disconnected);
+            socket.removeEventListener("error", disconnected);
+            if (error) reject(error); else resolve(result);
+          }
           function receive({ data }) {
             const message = JSON.parse(data);
             if (message.id !== id) return;
-            clearTimeout(timer);
-            socket.removeEventListener("message", receive);
-            if (message.error) reject(new Error(message.error.message));
-            else resolve(message.result);
+            if (message.error) finish(new Error(message.error.message));
+            else finish(null, message.result);
           }
           socket.addEventListener("message", receive);
-          socket.send(JSON.stringify({ id, method, params }));
+          socket.addEventListener("close", disconnected);
+          socket.addEventListener("error", disconnected);
+          if (socket.readyState !== WebSocket.OPEN) { disconnected(); return; }
+          try { socket.send(JSON.stringify({ id, method, params })); }
+          catch (error) { finish(error); }
         });
       }
       async function evaluate(expression) {
@@ -83,10 +210,14 @@ export async function startTestChromium(binary, profile, extraArgs = []) {
       }
       return { evaluate, call, on };
     }
+    control = await connect(`ws://127.0.0.1:${port}${browserPath}`);
+    async function open(url) {
+      const target = await (await fetch(`http://127.0.0.1:${port}/json/new?${encodeURIComponent(url)}`, { method: "PUT" })).json();
+      return connect(target.webSocketDebuggerUrl);
+    }
     return { open, stop };
   } catch (err) {
-    await stop();
-    throw err;
+    await cleanupResources([stop], err);
   }
 }
 

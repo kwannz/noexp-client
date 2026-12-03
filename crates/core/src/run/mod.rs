@@ -75,6 +75,8 @@ mod tests_context_epoch;
 #[cfg(test)]
 mod tests_context_overflow;
 #[cfg(test)]
+mod tests_events;
+#[cfg(test)]
 mod tests_loop_and_retry;
 #[cfg(test)]
 mod tests_prompt_cache;

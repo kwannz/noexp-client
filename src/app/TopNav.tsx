@@ -12,7 +12,7 @@ import type {
 import type { ResolvedTheme } from "@/core/theme";
 import { useI18n } from "@/core/i18n";
 import { useLayoutStore } from "@/core/layoutStore";
-import { NOEXP_GATEWAY_URL, type ModelCatalogStatus } from "@/core/models";
+import { type ModelCatalogStatus } from "@/core/models";
 import {
   cn,
   formatShortcut,
@@ -20,6 +20,7 @@ import {
 import { BrandMark } from "@/ui/BrandMark";
 import { PRESS_TRANSITION } from "@/ui/motion";
 import {
+  Badge,
   Tooltip,
   Button,
 } from "@/ui/primitives";
@@ -82,7 +83,7 @@ export function TopNav({
   const showSidebarToggle = compactViewport || !sidebarOpen;
 
   const gatewayHost = config?.gatewayBaseUrl
-    ? new URL(NOEXP_GATEWAY_URL).host
+    ? new URL(config.gatewayBaseUrl).host
     : t("common.live");
   // U-04: the empty-chat home has its own "connect" prompt, so the bar does not repeat it there.
   const showGateway = gatewayConnected || hasMessages;
@@ -167,6 +168,19 @@ export function TopNav({
 
       {/* Right: gateway | model directory pill, the registry's TopNav tools, theme, tool area */}
       <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+        {/* ADR-016: a gray build always says so, in words, next to the gateway. */}
+        {config?.gatewayGray && (
+          <Badge
+            variant="warm"
+            data-testid="gray-build-badge"
+            aria-label={t("nav.grayAria", { host: gatewayHost })}
+            title={t("nav.grayAria", { host: gatewayHost })}
+            className="shrink-0"
+          >
+            {t("nav.grayBadge")}
+          </Badge>
+        )}
+
         {(showGateway || directoryLabel) && (
           <div
             data-testid="topnav-status-pill"

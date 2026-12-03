@@ -24,12 +24,14 @@ use kernel::{AppError, AppResult, EventSink};
 use crate::wiring::AppContext;
 
 pub type CommandFuture<'a> = Pin<Box<dyn Future<Output = AppResult<Value>> + Send + 'a>>;
-pub type CommandHandler = fn(&AppContext, Command, Arc<dyn EventSink>) -> CommandFuture<'_>;
+pub(crate) type CommandHandler =
+    fn(&AppContext, Command, Arc<dyn EventSink>, CommandSource) -> CommandFuture<'_>;
 
-pub struct CommandEntry {
+pub(crate) struct CommandEntry {
     pub name: &'static str,
     pub handler: CommandHandler,
     available_over_http: bool,
+    loopback_peer_only: bool,
     /// The TypeScript type of the handler's answer, derived from the handler body's Rust type.
     #[cfg(test)]
     result_binding: result_types::ResultBindingFn,
@@ -71,6 +73,14 @@ impl CommandEntry {
         self.available_over_http = false;
         self
     }
+
+    /// Over HTTP, only a client on this machine may call it (ACCT-SIGNIN-01: sign-in opens a
+    /// loopback callback port that only this machine's browser can reach). A LAN client gets
+    /// `ACC-040`. The `Host` header is never trusted for this; the peer address is.
+    const fn loopback_peer_only(mut self) -> Self {
+        self.loopback_peer_only = true;
+        self
+    }
 }
 
 /// The declarations of one domain file. `name_of` maps the domain's own variants to their
@@ -83,11 +93,12 @@ struct CommandDomain {
 
 /// Who sent a command. `Native` is the desktop window and in-process callers (scheduler, global
 /// shortcut, tests): every command is available. `Http` is the HTTP shell: `desktop_only`
-/// commands are rejected as unknown.
+/// commands are rejected as unknown, and `loopback_peer_only` commands need a peer on this
+/// machine.
 #[derive(Clone, Copy)]
 pub(crate) enum CommandSource {
     Native,
-    Http,
+    Http { loopback_peer: bool },
 }
 
 fn command_variant_mismatch(expected: &str, actual: &str) -> AppError {
@@ -102,15 +113,16 @@ fn command_variant_mismatch(expected: &str, actual: &str) -> AppError {
 /// Builds one `CommandEntry`. `direct` handlers run on the caller's async task;
 /// `blocking` handlers move to `spawn_blocking` because they hold SQLite for long reads.
 macro_rules! command_entry {
-    (direct $name:literal, $pat:pat => |$ctx:ident $(, $sink:ident)?| $body:expr) => {
+    (direct $name:literal, $pat:pat => |$ctx:ident $(, $sink:ident $(, $source:ident)?)?| $body:expr) => {
         $crate::command_registry::CommandEntry {
             name: $name,
             available_over_http: true,
+            loopback_peer_only: false,
             #[cfg(test)]
             result_binding: |dir| {
                 $crate::command_registry::result_types::result_binding_of(dir, |ctx_owned, cmd, _sink| async move {
                     let $ctx = &ctx_owned;
-                    $(let $sink = _sink;)?
+                    $(let $sink = _sink; $(let $source = $crate::command_registry::CommandSource::Native;)?)?
                     match cmd {
                         $pat => kernel::AppResult::Ok($body),
                         other => Err($crate::command_registry::command_variant_mismatch(
@@ -120,9 +132,9 @@ macro_rules! command_entry {
                     }
                 })
             },
-            handler: |$ctx, cmd, _sink| {
+            handler: |$ctx, cmd, _sink, _source| {
                 Box::pin(async move {
-                    $(let $sink = _sink;)?
+                    $(let $sink = _sink; $(let $source = _source;)?)?
                     match cmd {
                         $pat => Ok(serde_json::to_value($body)?),
                         other => Err($crate::command_registry::command_variant_mismatch(
@@ -138,6 +150,7 @@ macro_rules! command_entry {
         $crate::command_registry::CommandEntry {
             name: $name,
             available_over_http: true,
+            loopback_peer_only: false,
             #[cfg(test)]
             result_binding: |dir| {
                 $crate::command_registry::result_types::result_binding_of(dir, |ctx_owned, cmd, _sink| async move {
@@ -151,7 +164,7 @@ macro_rules! command_entry {
                     }
                 })
             },
-            handler: |$ctx, cmd, _sink| {
+            handler: |$ctx, cmd, _sink, _source| {
                 let ctx_owned = $ctx.clone();
                 Box::pin(async move {
                     let result = tokio::task::spawn_blocking(
@@ -188,7 +201,7 @@ macro_rules! command_entry {
 macro_rules! command_domain {
     ($domain:literal; $(
         $kind:ident $name:literal, $variant:ident { $($fields:tt)* }
-            => |$ctx:ident $(, $sink:ident)?| $body:expr $(, $flag:ident)? ;
+            => |$ctx:ident $(, $sink:ident $(, $source:ident)?)?| $body:expr $(, $flag:ident)? ;
     )*) => {
         fn name_of(cmd: &$crate::Command) -> Option<&'static str> {
             match cmd {
@@ -203,7 +216,7 @@ macro_rules! command_domain {
                 name_of,
                 entries: &[
                     $(
-                        command_entry!($kind $name, $crate::Command::$variant { $($fields)* } => |$ctx $(, $sink)?| $body)
+                        command_entry!($kind $name, $crate::Command::$variant { $($fields)* } => |$ctx $(, $sink $(, $source)?)?| $body)
                             $(.$flag())?,
                     )*
                 ],
@@ -211,6 +224,7 @@ macro_rules! command_domain {
     };
 }
 
+mod account;
 mod approvals;
 mod browser;
 mod chat;
@@ -231,6 +245,7 @@ mod workspace;
 /// Every domain file. A domain missing here leaves its variants undeclared, which
 /// `validate_command_registry` reports at startup.
 static COMMAND_DOMAINS: &[&CommandDomain] = &[
+    &account::DOMAIN,
     &approvals::DOMAIN,
     &browser::DOMAIN,
     &chat::DOMAIN,
@@ -378,10 +393,27 @@ fn command_index() -> AppResult<&'static HashMap<&'static str, &'static CommandE
 }
 
 fn lookup_command(name: &str, source: CommandSource) -> AppResult<Option<CommandHandler>> {
-    Ok(command_index()?
+    let Some(entry) = command_index()?
         .get(name)
         .filter(|entry| matches!(source, CommandSource::Native) || entry.available_over_http)
-        .map(|entry| entry.handler))
+    else {
+        return Ok(None);
+    };
+    if entry.loopback_peer_only
+        && matches!(
+            source,
+            CommandSource::Http {
+                loopback_peer: false
+            }
+        )
+    {
+        return Err(AppError::coded(
+            "ACC-040",
+            kernel::ErrorClass::UserFixable,
+            format!("'{name}' is only available on the computer running noexp; on this device, enter a key manually"),
+        ));
+    }
+    Ok(Some(entry.handler))
 }
 
 pub async fn dispatch_command(
@@ -394,7 +426,7 @@ pub async fn dispatch_command(
     })?;
     let handler = lookup_command(name, CommandSource::Native)?
         .ok_or_else(|| AppError::NotFound(format!("Unknown command: {name}")))?;
-    handler(ctx, cmd, sink).await
+    handler(ctx, cmd, sink, CommandSource::Native).await
 }
 
 /// Dispatches one JSON envelope (`{"cmd": ..., "args": ...}`). Both shells send their envelopes
@@ -418,7 +450,7 @@ pub(crate) async fn dispatch_raw_command(
             "Invalid arguments for command '{cmd_name_owned}': {err}"
         ))
     })?;
-    handler(ctx, parsed, sink).await
+    handler(ctx, parsed, sink, source).await
 }
 
 #[cfg(test)]
@@ -430,6 +462,7 @@ mod tests {
         _ctx: &AppContext,
         _cmd: Command,
         _sink: Arc<dyn EventSink>,
+        _source: CommandSource,
     ) -> CommandFuture<'_> {
         Box::pin(async { Ok(Value::Null) })
     }
@@ -451,6 +484,7 @@ mod tests {
             name: "get_config",
             handler: dummy_handler,
             available_over_http: true,
+            loopback_peer_only: false,
             result_binding: no_result,
         }],
     };
@@ -461,6 +495,7 @@ mod tests {
             name: "get_config",
             handler: dummy_handler,
             available_over_http: true,
+            loopback_peer_only: false,
             result_binding: no_result,
         }],
     };
@@ -544,6 +579,63 @@ mod tests {
         assert!(err.to_string().contains("'dup_a' and 'dup_b'"), "{err}");
     }
 
+    fn dispatch_over_http(payload: Value) -> AppResult<Value> {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("tokio runtime");
+        rt.block_on(async {
+            let ctx = AppContext::open_in_memory().expect("in-memory app context");
+            let sink = ctx.broadcast_sink();
+            dispatch_raw_command(
+                &ctx,
+                payload,
+                CommandSource::Http {
+                    loopback_peer: true,
+                },
+                sink,
+            )
+            .await
+        })
+    }
+
+    /// EXT-OPEN-01: the gateway page launcher runs a program on the machine of the process that
+    /// owns the app, so only the desktop window reaches it; the Web shell opens a link instead.
+    #[test]
+    fn open_noexp_page_is_desktop_only() {
+        let err =
+            dispatch_over_http(json!({ "cmd": "open_noexp_page", "args": { "page": "purchase" } }))
+                .expect_err("the HTTP shell must not reach the launcher");
+        assert!(
+            matches!(&err, AppError::NotFound(message) if message == "Unknown command: open_noexp_page"),
+            "{err:?}"
+        );
+        let index = command_index().expect("command index initialized");
+        let entry = index
+            .get("open_noexp_page")
+            .expect("open_noexp_page is declared");
+        assert!(!entry.available_over_http);
+    }
+
+    /// EXT-OPEN-01: both shells read the gateway pages of this build from one place, and the
+    /// device name is the host name suggestion (or null), never an invented name.
+    #[test]
+    fn noexp_account_status_lists_this_builds_gateway_pages_over_http() {
+        let status = dispatch_over_http(json!({ "cmd": "noexp_account_status" }))
+            .expect("account status over HTTP");
+        assert_eq!(
+            status["pages"]["purchase"],
+            json!(format!("{}/purchase", kernel::GATEWAY_ORIGIN))
+        );
+        assert_eq!(
+            status["suggestedDeviceName"],
+            json!(drivers::suggested_device_name())
+        );
+        let extra =
+            dispatch_over_http(json!({ "cmd": "noexp_account_status", "args": { "x": 1 } }));
+        assert!(extra.is_err(), "unknown arguments are refused: {extra:?}");
+    }
+
     #[test]
     fn unknown_command_name_returns_not_found() {
         let rt = tokio::runtime::Builder::new_current_thread()
@@ -556,7 +648,9 @@ mod tests {
             let err = dispatch_raw_command(
                 &ctx,
                 json!({ "cmd": "nonexistent_command_xyz" }),
-                CommandSource::Http,
+                CommandSource::Http {
+                    loopback_peer: true,
+                },
                 sink,
             )
             .await

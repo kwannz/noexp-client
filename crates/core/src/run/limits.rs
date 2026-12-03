@@ -1,6 +1,7 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::tools::backoff::exponential_backoff;
+use kernel::MAX_HONORED_RETRY_AFTER;
 
 /// Centralized runtime limits for the Harness state machine (Section 6.1 / R-02 / R-06).
 pub const DEFAULT_LOOP_MAX_STEPS: u32 = 8;
@@ -9,7 +10,6 @@ pub const DEFAULT_RUN_MAX_DURATION: Duration = Duration::from_secs(300);
 pub const MAX_SELF_HEAL_RETRIES: u32 = 3;
 pub const DEFAULT_RETRY_BASE_BACKOFF: Duration = Duration::from_millis(500);
 pub const DEFAULT_RETRY_MAX_BACKOFF: Duration = Duration::from_secs(30);
-pub const MAX_HONORED_RETRY_AFTER: Duration = Duration::from_secs(120);
 
 /// Computes exponential backoff with bounded +/-20% jitter, honoring any gateway `Retry-After`
 /// directive as a floor (R-06).

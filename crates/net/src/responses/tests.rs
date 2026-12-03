@@ -8,6 +8,8 @@ mod continuation;
 mod http;
 #[path = "tests/overflow.rs"]
 mod overflow;
+#[path = "tests/refusals.rs"]
+mod refusals;
 #[path = "tests/transport.rs"]
 mod transport;
 

@@ -238,7 +238,6 @@ impl RunEngine {
                 sink,
             )?;
         }
-        let balance_usd = self.store.get_config()?.balance_usd;
         let cancel_msg = detail
             .map(str::trim)
             .filter(|s| !s.is_empty())
@@ -267,7 +266,6 @@ impl RunEngine {
             reasoning_duration_ms,
             cancelled: true,
             usage: None,
-            balance_usd,
         })
     }
 
@@ -320,7 +318,6 @@ impl RunEngine {
             reasoning_duration_ms,
             sink,
         )?;
-        let balance_usd = self.store.get_config_without_secret()?.balance_usd;
         let mut budget = self.store.get_token_budget(&prepared.conversation_id)?;
         // SQLite provides the final message counts but cannot see the compiled system prompt
         // (it reports it as unmeasured). The running request owns the window reported by the
@@ -348,7 +345,6 @@ impl RunEngine {
             conversation_id: prepared.conversation_id.clone(),
             message_id: prepared.assistant_message_id.clone(),
             usage: usage.clone(),
-            balance_usd,
             budget,
             reasoning_duration_ms,
             grounding_warnings,
@@ -365,7 +361,6 @@ impl RunEngine {
             reasoning_duration_ms,
             cancelled: false,
             usage,
-            balance_usd,
         })
     }
 

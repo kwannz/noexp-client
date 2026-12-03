@@ -151,12 +151,11 @@ impl SqliteStore {
             conn.execute(
                 "INSERT INTO global_config (
                     id, gateway_base_url, api_key, global_user_rules,
-                    balance_usd, default_model, max_self_heal_retries,auxiliary_model,commit_model
-                ) VALUES (1, ?1, '', ?2, ?3, ?4, ?5,?4,?4)",
+                    default_model, max_self_heal_retries,auxiliary_model,commit_model
+                ) VALUES (1, ?1, '', ?2, ?3, ?4,?3,?3)",
                 params![
                     defaults.gateway_base_url,
                     defaults.global_user_rules,
-                    defaults.balance_usd,
                     defaults.default_model,
                     defaults.max_self_heal_retries,
                 ],
@@ -216,6 +215,45 @@ impl SqliteStore {
         self.secrets.last_op()
     }
 
+    /// This build's NOEXP account sign-in, from the single secret entry (ACCT-SIGNIN-01).
+    pub fn gateway_sign_in(&self) -> AppResult<Option<crate::GatewaySignIn>> {
+        self.secrets.get_sign_in()
+    }
+
+    /// Saves this build's sign-in; an error means it was saved nowhere.
+    pub fn save_gateway_sign_in(&self, sign_in: &crate::GatewaySignIn) -> AppResult<()> {
+        self.secrets.set_sign_in(sign_in)
+    }
+
+    /// This installation's persistent, per-gateway random identity in the secret entry.
+    pub fn ensure_gateway_device_id(&self) -> AppResult<String> {
+        self.secrets.ensure_device_id()
+    }
+
+    /// Replaces this slot's current key only after a successful device bootstrap.
+    pub fn save_gateway_app_key(&self, key: &kernel::Secret) -> AppResult<()> {
+        require_key_shape(key.expose())?;
+        self.secrets.set_app_key(key)?;
+        // Like a newly supplied manual key, a successful App Key replaces any key retained
+        // solely for migration. No plaintext credential is stored in the configuration row.
+        self.lock_conn()?
+            .execute(
+                "UPDATE global_config SET gateway_key_needs_replacement=0 WHERE id=1",
+                [],
+            )
+            .db()?;
+        Ok(())
+    }
+
+    pub fn gateway_key_source(&self) -> AppResult<Option<String>> {
+        self.secrets.key_source()
+    }
+
+    /// Clears the sign-in and, if chosen, only a key issued to the app. Identity remains stable.
+    pub fn clear_gateway_account(&self, clear_app_key: bool) -> AppResult<()> {
+        self.secrets.clear_account(clear_app_key)
+    }
+
     fn load_config_row(&self, stored_key: String) -> AppResult<GlobalConfig> {
         let secret = kernel::Secret::new(stored_key.clone());
         let has_api_key = !secret.is_empty();
@@ -224,8 +262,8 @@ impl SqliteStore {
 
         let conn = self.lock_read_conn()?;
         conn.query_row(
-            "SELECT gateway_base_url, global_user_rules,
-                    balance_usd, default_model, max_self_heal_retries,
+            "SELECT NULL, global_user_rules,
+                    default_model, max_self_heal_retries,
                     default_permission_mode, command_allow_prefixes_json,
                     command_deny_prefixes_json, strict_grounding,
                     auxiliary_model, commit_model, default_reasoning_effort, commit_style,
@@ -234,19 +272,19 @@ impl SqliteStore {
              FROM global_config WHERE id = 1",
             [],
             |row| {
-                let perm_raw: String = row.get(5)?;
-                let allow_raw: String = row.get(6)?;
-                let deny_raw: String = row.get(7)?;
-                let strict_i: i64 = row.get(8)?;
+                let perm_raw: String = row.get(4)?;
+                let allow_raw: String = row.get(5)?;
+                let deny_raw: String = row.get(6)?;
+                let strict_i: i64 = row.get(7)?;
                 let auxiliary_model: Option<String> = row
-                    .get::<_, Option<String>>(9)?
+                    .get::<_, Option<String>>(8)?
                     .map(|s| s.trim().to_string())
                     .filter(|s| !s.is_empty());
                 let commit_model: Option<String> = row
-                    .get::<_, Option<String>>(10)?
+                    .get::<_, Option<String>>(9)?
                     .map(|s| s.trim().to_string())
                     .filter(|s| !s.is_empty());
-                let commit_style_raw: String = row.get(12)?;
+                let commit_style_raw: String = row.get(11)?;
                 let commit_style = {
                     let trimmed = commit_style_raw.trim();
                     if trimmed.is_empty() {
@@ -255,32 +293,33 @@ impl SqliteStore {
                         trimmed.to_string()
                     }
                 };
-                let needs_key: bool = row.get(15)?;
-                let compaction_raw: String = row.get(16)?;
+                let needs_key: bool = row.get(14)?;
+                let compaction_raw: String = row.get(15)?;
                 let compaction: kernel::CompactionSettings = serde_json::from_str(&compaction_raw)
                     .map_err(|err| {
                         rusqlite::Error::FromSqlConversionFailure(
-                            16,
+                            15,
                             rusqlite::types::Type::Text,
                             format!("Unreadable saved compaction settings: {err}").into(),
                         )
                     })?;
-                let transport: String = row.get(13)?;
+                let transport: String = row.get(12)?;
                 let gateway_transport = match transport.as_str() {
                     "websocket" => kernel::GatewayTransport::Websocket,
                     "http" => kernel::GatewayTransport::Http,
                     other => {
                         return Err(rusqlite::Error::FromSqlConversionFailure(
-                            13,
+                            12,
                             rusqlite::types::Type::Text,
                             format!("Unsupported saved gateway transport {other}").into(),
                         ))
                     }
                 };
                 Ok(GlobalConfig {
-                    gateway_base_url: row.get(0)?,
+                    // GW-01/ADR-016: the build fixes the gateway; the stored column is never trusted.
+                    gateway_base_url: kernel::DEFAULT_GATEWAY_URL.to_string(),
                     gateway_transport,
-                    gateway_migration_notice: row.get(14)?,
+                    gateway_migration_notice: row.get(13)?,
                     api_key: if needs_key {
                         String::new()
                     } else {
@@ -294,9 +333,8 @@ impl SqliteStore {
                     },
                     keychain_degraded,
                     global_user_rules: row.get(1)?,
-                    balance_usd: row.get(2)?,
-                    default_model: row.get(3)?,
-                    max_self_heal_retries: row.get(4)?,
+                    default_model: row.get(2)?,
+                    max_self_heal_retries: row.get(3)?,
                     default_permission_mode: crate::workspace::parse_permission_mode(&perm_raw),
                     command_allow_prefixes: decode_or(
                         &allow_raw,
@@ -311,9 +349,10 @@ impl SqliteStore {
                     strict_grounding: strict_i != 0,
                     auxiliary_model,
                     commit_model,
-                    default_reasoning_effort: crate::conversations::read_reasoning_effort(row, 11)?,
+                    default_reasoning_effort: crate::conversations::read_reasoning_effort(row, 10)?,
                     commit_style,
                     compaction,
+                    gateway_gray: kernel::GATEWAY_IS_GRAY,
                 })
             },
         )
@@ -339,11 +378,6 @@ impl SqliteStore {
             self.require_offered_model(model)?;
         }
         config.compaction.validate()?;
-        if !config.balance_usd.is_finite() || config.balance_usd < 0.0 {
-            return Err(AppError::InvalidInput(
-                "balanceUsd must be a non-negative finite number".to_string(),
-            ));
-        }
 
         // S-04: Never persist plaintext API keys in SQLite.
         // - Non-empty `api_key`: store/replace in secret backend.
@@ -389,25 +423,23 @@ impl SqliteStore {
              SET gateway_base_url = ?1,
                  api_key = '',
                  global_user_rules = ?2,
-                 balance_usd = ?3,
-                 default_model = ?4,
-                 max_self_heal_retries = ?5,
-                 default_permission_mode = ?6,
-                 command_allow_prefixes_json = ?7,
-                 command_deny_prefixes_json = ?8,
-                 strict_grounding = ?9,
-                 auxiliary_model = ?10,
-                 commit_model = ?11,
-                 default_reasoning_effort = ?12,
-                 commit_style = ?13, gateway_transport = ?14,
-                 gateway_migration_notice = ?15 OR (gateway_key_needs_replacement AND NOT ?16),
-                 gateway_key_needs_replacement = gateway_key_needs_replacement AND NOT ?16,
-                 compaction_settings_json = ?17
+                 default_model = ?3,
+                 max_self_heal_retries = ?4,
+                 default_permission_mode = ?5,
+                 command_allow_prefixes_json = ?6,
+                 command_deny_prefixes_json = ?7,
+                 strict_grounding = ?8,
+                 auxiliary_model = ?9,
+                 commit_model = ?10,
+                 default_reasoning_effort = ?11,
+                 commit_style = ?12, gateway_transport = ?13,
+                 gateway_migration_notice = ?14 OR (gateway_key_needs_replacement AND NOT ?15),
+                 gateway_key_needs_replacement = gateway_key_needs_replacement AND NOT ?15,
+                 compaction_settings_json = ?16
              WHERE id = 1",
             params![
                 normalized_url,
                 config.global_user_rules,
-                config.balance_usd,
                 config.default_model.trim(),
                 config.max_self_heal_retries,
                 perm_str,

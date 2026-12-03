@@ -484,7 +484,6 @@ export function App() {
   const usageByConversation = useRunEvents({
     activeConvIdRef,
     setTreeView,
-    setConfig,
     autoPreviewOwnerRef,
     setSplitTab,
     setSplitOpen,

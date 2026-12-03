@@ -48,7 +48,7 @@ async fn plain_responses_chat_omits_unavailable_tools() {
         socket.write_all(resp.as_bytes()).await.expect("write");
     });
 
-    let (_temp, store, runner) = setup_runner_with_gateway(addr, 1, 10.0);
+    let (_temp, store, runner) = setup_runner_with_gateway(addr, 1);
     let conv = store
         .create_conversation(
             Some("Gateway Route".to_string()),
@@ -89,7 +89,6 @@ async fn live_gateway_e2e_from_saved_acceptance_config() {
         .expect("load runtime configuration");
     assert_eq!(saved_cfg.gateway_base_url, kernel::DEFAULT_GATEWAY_URL);
     assert!(saved_cfg.has_api_key);
-    let initial_balance = saved_cfg.balance_usd;
     let store = Arc::new(SqliteStore::open_in_memory().expect("isolated run data"));
     store
         .save_config(&saved_cfg)
@@ -190,7 +189,9 @@ async fn live_gateway_e2e_from_saved_acceptance_config() {
     assert!(chunks1 > 0);
     assert!(!msg1.content.trim().is_empty());
     assert_eq!(msg1.token_usage, done1.usage);
-    assert_eq!(done1.balance_usd, initial_balance);
+    // ACCT-BAL-01: `run:done` carries no balance.
+    let done1_json = serde_json::to_value(&done1).expect("done json");
+    assert!(done1_json.get("balanceUsd").is_none(), "{done1_json}");
 
     let updated_conv = store.get_conversation(&conv.id).expect("updated conv");
     assert_ne!(updated_conv.title, "New Chat", "auto-title should trigger");
@@ -243,7 +244,8 @@ async fn live_gateway_e2e_from_saved_acceptance_config() {
     assert!(chunks2 > 0);
     assert!(!msg2.content.trim().is_empty());
     assert_eq!(msg2.token_usage, done2.usage);
-    assert_eq!(done2.balance_usd, done1.balance_usd);
+    let done2_json = serde_json::to_value(&done2).expect("done json");
+    assert!(done2_json.get("balanceUsd").is_none(), "{done2_json}");
 
     // Verify < 1/2 > sibling branch tree, switch_branch, fork_conversation, mute, and compact
     let user_msg_id = started1.user_message_id.expect("user_message_id");
