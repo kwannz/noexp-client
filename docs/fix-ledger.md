@@ -1436,7 +1436,7 @@ Node 脚本、测试与 bench 仍直接读环境变量，名字与登记表一�
 ### CREAO-INT-01：把 main e0dc51a3（P1 上下文管理）合入 CREAO 移植分支
 
 合并 main e0dc51a3（CTX-* P1、SEED-SKILLS-DEL-01、M13-CONTEXT-01、SETTINGS-REOPEN-01、PLAT-UPDATE-01）。冲突处理保留两边行为：
-- 迁移：main 用掉 v044、v045、v047–v050；本分支的 `v049_schedule_versions` 改为 `v052_schedule_versions`，`LATEST_SCHEMA_VERSION` 为 52；v051 预留给 NC-CL 账户分支的 `drop_balance_usd`（并行合入），迁移列表与[预留表](integration-progress.md#migration-reservations)都已注明。执行器按已应用集合执行（PAR-02），已记录 v049 的 CREAO 测试库仍会补跑 v052。
+- 迁移：main 用掉 v044、v045、v047–v050；本分支的 `v049_schedule_versions` 改为 `v052_schedule_versions`，`LATEST_SCHEMA_VERSION` 为 52；v051 预留给 NC-CL 账户分支的 `drop_balance_usd`（并行合入），迁移列表与[预留表](integration-progress.md#migration-reservations)都已注明。合并时写的「已记录 v049 的 CREAO 测试库仍会补跑 v052」不成立：执行器只按版本号判断，这样的库会跳过 main 的 v049 并在 v052 建表时失败，由 [CREAO-INT-04](#creao-int-04) 修正。
 - `/compact` 进入 CREAO-03 的同一张命令表（`composerCommands`），新增 `sentWithDraft`：从 `/` 菜单选中时把 `/compact ` 写进草稿以便接着写说明，回车或发送时不从草稿中取走，交给发送路径的 `parseCompactCommand` 执行；运行中回车也不把 `/compact` 排进队列（CTX-UX-01）。i18n 新增 `composer.commandCompact` 三语。
 - 技能搜索：main 删除了种子技能与 `translatePreset`，`matchesSkillQuery` 去掉只为种子技能译名准备的 `localized` 参数，输入框 `/` 菜单与快捷技能选择器直接用技能自己的标题与副标题。
 - 运行准备同时保留 CREAO-02 的附件校验与 CTX-UX-01 的“手动压缩中拒绝回复”；`ChatWorkspace` 同时挂载压缩进度条与带工作区路径的输入框；`useWorkspaceActions` 同时保留 `handleAppendToDraft`、`handleAttachWorkspaceFile` 与 `queueUntilCompacted`。
@@ -1462,6 +1462,15 @@ Node 脚本、测试与 bench 仍直接读环境变量，名字与登记表一�
 改动：`serialize_conversation` 的 `[User]` 段在文字之后为每个附件写一行 `[Attachment 文件名]`，文本文件接着写 `text_content()` 的内容，与工具结果一样用 `truncate_for_summary` 截到 2000 字符并注明截掉多少；图片等非文本附件只写名字；文字为空但有附件的用户消息照样写出。
 
 测试：`crates/core/src/tests/compaction_summary.rs` 的 `an_attached_text_file_is_part_of_the_turn_the_summary_reads`：真实 SQLite 文件里一条带文本文件的用户消息、一条只有文本文件的用户消息，经 `compact_conversation_with_model` 向本机 Responses 对端（真实套接字）请求摘要，断言请求里两条 `[User]` 段都带文件名与文件内容。改动前失败（请求里只有「[User]: Review this」），改动后通过。真机未测。
+
+<a id="creao-int-04"></a>
+### CREAO-INT-04（评审）：合并前把 `schedule_versions` 记为 v049 的 CREAO 数据库能升级
+
+问题：CREAO-INT-01 写「执行器按已应用集合执行（PAR-02），已记录 v049 的 CREAO 测试库仍会补跑 v052」。执行器（`crates/store/src/migrations/mod.rs`）只按版本号跳过已记录的迁移、不看名称。合并前 CREAO 分支建的库把 `schedule_versions` 记为 v049：升级时 main 的 v049 `request_cache_key` 被跳过（`request_usage.prompt_cache_key` 不会加上），v052 的 `CREATE TABLE schedule_versions` 因表已存在而失败，`run_migrations` 返回错误，库打不开。
+
+改动：`run_migrations` 在执行迁移前按 `RENUMBERED` 表（记录时的版本、名称、今天的版本；目前只有 `(49, "schedule_versions", 52)`）把这样的记录改到今天的号码，新号码已被占用时不动。于是 v052 不再重跑（表与升级时写入的版本都保留），v049 `request_cache_key` 照常执行。v052 本身不改。
+
+测试：`crates/store/src/migrations/v052_schedule_versions.rs` 的 `a_creao_database_that_recorded_schedule_versions_as_v049_upgrades`：真实 SQLite 文件按合并前 CREAO 分支的方式建库（v001–v043，加一个定时任务，再用同一份迁移代码以 v049 `schedule_versions` 记录），`run_migrations` 升到最新版本，`prompt_cache_key` 列存在，`schema_migrations` 里是 49 `request_cache_key` 与 52 `schedule_versions`，再次执行不变，`SqliteStore` 能打开并列出该任务升级时保存的 1 个版本。改动前失败（`table schedule_versions already exists`），改动后通过。真机未测。
 
 <a id="seed-skills-del-01"></a>
 

@@ -264,7 +264,38 @@ pub const LATEST_SCHEMA_VERSION: u32 = 52;
 /// merged in from another branch with a lower number than the database's highest recorded
 /// version still runs. Returns the highest recorded version.
 pub fn run_migrations(conn: &mut Connection) -> AppResult<u32> {
+    renumber_recorded(conn, RENUMBERED)?;
     run_migration_list(conn, MIGRATIONS)
+}
+
+/// Migrations a branch recorded under another number before a merge renumbered them:
+/// `(recorded version, name, version today)`. CREAO-16's `schedule_versions` was v049 on the
+/// CREAO branch; main had already used v049 for `request_cache_key` (CREAO-INT-01).
+const RENUMBERED: &[(u32, &str, u32)] = &[(49, "schedule_versions", 52)];
+
+/// CREAO-INT-04: moves each renumbered migration's record to its number today, so it is not
+/// applied twice and the migration that owns its old number still runs. A record whose new
+/// number is already taken is left as it is.
+fn renumber_recorded(conn: &Connection, renumbered: &[(u32, &str, u32)]) -> AppResult<()> {
+    let has_table: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations')",
+            [],
+            |row| row.get(0),
+        )
+        .db()?;
+    if !has_table {
+        return Ok(());
+    }
+    for (old, name, new) in renumbered {
+        conn.execute(
+            "UPDATE schema_migrations SET version = ?3 WHERE version = ?1 AND name = ?2
+               AND NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version = ?3)",
+            params![old, name, new],
+        )
+        .db()?;
+    }
+    Ok(())
 }
 
 fn run_migration_list(conn: &mut Connection, migrations: &[Migration]) -> AppResult<u32> {
