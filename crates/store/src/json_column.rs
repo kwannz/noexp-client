@@ -26,10 +26,18 @@ pub(crate) fn decode_or<T: DeserializeOwned>(
     }
 }
 
-/// Decodes a JSON column; malformed JSON is a hard `AppError::Storage` naming the column.
+/// Decodes a JSON column; malformed JSON is a hard `AppError::Storage` naming the column,
+/// logged as `STO-044`. Use for columns whose fallback would weaken a rule or a contract.
 pub(crate) fn decode_strict<T: DeserializeOwned>(raw: &str, column: &str) -> AppResult<T> {
-    serde_json::from_str(raw)
-        .map_err(|err| AppError::Storage(format!("Invalid JSON in {column}: {err}")))
+    serde_json::from_str(raw).map_err(|err| {
+        tracing::error!(
+            code = "STO-044",
+            column = column,
+            error = %err,
+            "Saved JSON column is unreadable; refusing to read it as a default"
+        );
+        AppError::Storage(format!("Invalid JSON in {column}: {err}"))
+    })
 }
 
 #[cfg(test)]
@@ -67,6 +75,37 @@ mod tests {
             read.tags.is_empty(),
             "malformed tags_json must decode to the empty fallback"
         );
+    }
+
+    /// STO-044: a corrupt command rule column must fail the config read (fail closed), never
+    /// read back as an empty rule list that silently disables the user's deny rules.
+    #[test]
+    fn corrupt_command_rule_columns_fail_the_config_read_instead_of_reading_as_no_rules() {
+        for column in ["command_deny_prefixes_json", "command_allow_prefixes_json"] {
+            let dir = tempdir().expect("tempdir");
+            let store = SqliteStore::open_with_secret_mode(
+                dir.path().join("t.db"),
+                SecretBackendMode::File,
+            )
+            .expect("open store");
+            store
+                .lock_conn()
+                .expect("lock")
+                .execute(
+                    &format!("UPDATE global_config SET {column} = ?1 WHERE id = 1"),
+                    params!["[\"git push\", not json"],
+                )
+                .expect("corrupt rule column");
+
+            let err = store
+                .get_config()
+                .expect_err("an unreadable rule column must not read back as no rules");
+            assert_eq!(err.code(), "STO-001", "{column}: {err}");
+            assert!(
+                err.to_string().contains(&format!("global_config.{column}")),
+                "{column}: the error names the unreadable column: {err}"
+            );
+        }
     }
 
     #[test]

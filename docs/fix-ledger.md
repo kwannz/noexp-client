@@ -2169,3 +2169,14 @@ EGO-READY-01 渲染闭环补充：交付前沿真实调用路径发现自检条�
 
 先失败：`tests/update-release.test.mjs` 的 `[REL-GH-01]`，导出 `assetUrl` 之前不能运行。
 
+
+<a id="sto-01"></a>
+### STO-01（DBG 2026-12-03 deny-prefixes-corrupt-becomes-empty）：命令规则读不出来时拒绝读取配置，不当成"没有规则"
+
+来源：2026-12-03 独立排查与对抗复核（main `39cab433`）确认项 `deny-prefixes-corrupt-becomes-empty`。
+
+原因：`SqliteStore::load_config_row` 用 `decode_or(.., Vec::new)` 读 `global_config.command_deny_prefixes_json` 与 `command_allow_prefixes_json`。列内容损坏时只记一条 STO-021 告警，返回空列表：用户设的禁止前缀（如 `git push`、`rm -rf`）全部失效，`hooks.rs` 与 `mode_policy.rs` 的禁止检查放行；设置页显示空列表，下次保存把 `[]` 写回，原规则永久丢失；用户不知情。
+
+修复：两列改用 `decode_strict`（经 `sqlite.rs` 的 `decode_rules` 放进行映射），列损坏时 `get_config` 报 `STO-001` 存储错误并写明列名，运行、设置页与启动都拿不到一份"没有规则"的配置，按失败关闭处理。`json_column::decode_strict` 在返回错误的同时记 `STO-044` 错误日志（列名与解析错误），所有严格读取的列共用这一处日志。
+
+先失败：`crates/store/src/json_column.rs` 的 `corrupt_command_rule_columns_fail_the_config_read_instead_of_reading_as_no_rules`，在临时目录的真实 SQLite 文件里把两列分别改成 `["git push", not json`，再调用 `get_config`。改动前得到 `command_deny_prefixes: []` 的配置（失败），改动后得到写明 `global_config.command_deny_prefixes_json` 的 `STO-001`。真机验收记为"未测"：自动化修复任务未启动应用。
