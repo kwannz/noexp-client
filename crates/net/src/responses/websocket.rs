@@ -1,3 +1,7 @@
+//! 职责：管理 `/v1/responses` 的持久 WebSocket 连接池、增量续接（`previous_response_id`）与升级降级。
+//! 边界与依赖：归属 `crates/net/src/responses`，仅依赖 `kernel`、`tokio-tungstenite` 与同级 `events`/`request`/`sse`。
+//! 核心不变量/约束：仅当模型、缓存键、指令、工具、推理档位、认证域及输入前缀完全一致时复用 `previous_response_id`；辅助任务通道与主对话通道严格隔离。
+
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -40,6 +44,7 @@ struct LaneState {
 
 struct Previous {
     id: String,
+    model: String,
     prefix: Vec<Value>,
     instructions: String,
     tools: Vec<Value>,
@@ -188,7 +193,8 @@ pub(super) async fn stream(
         }
     };
     if let Some(previous) = lane.previous.take() {
-        if previous.instructions == body.instructions
+        if previous.model == body.model
+            && previous.instructions == body.instructions
             && previous.tools == body.tools
             && previous.effort == req.reasoning_effort
             && full.starts_with(&previous.prefix)
@@ -238,6 +244,7 @@ pub(super) async fn stream(
                                 prefix.extend(output.responses_output.iter().cloned());
                                 lane.previous = Some(Previous {
                                     id,
+                                    model: body.model,
                                     prefix,
                                     instructions: body.instructions,
                                     tools: body.tools,

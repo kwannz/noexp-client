@@ -327,3 +327,123 @@ async fn a_continuation_stays_on_the_requested_member_model() {
     );
     shutdown.send(()).expect("stop");
 }
+
+#[tokio::test]
+async fn websocket_previous_response_id_is_not_reused_across_a_model_switch() {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+
+    let schedule = [
+        kernel::DEFAULT_MODEL_ID,
+        "gpt-6-luna",
+        "gpt-6-luna",
+        kernel::DEFAULT_MODEL_ID,
+        kernel::DEFAULT_MODEL_ID,
+    ];
+    let steps = schedule.len();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("listen");
+    let address = listener.local_addr().expect("address");
+    let client = HttpModelClient::for_loopback(address).expect("loopback");
+    let server = tokio::spawn(async move {
+        let (mut dir_sock, _) = listener.accept().await.expect("directory");
+        let dir_req = super::http::read_http_request(&mut dir_sock)
+            .await
+            .expect("directory req");
+        assert_eq!(dir_req.path, "/v1/models");
+        let directory = gateway::directory(&[kernel::DEFAULT_MODEL_ID, "gpt-6-luna"]);
+        write_response(&mut dir_sock, "200 OK", "application/json", &directory).await;
+
+        let (tcp, _) = listener.accept().await.expect("ws upgrade");
+        let mut socket = tokio_tungstenite::accept_async(tcp)
+            .await
+            .expect("accept ws");
+        let mut creates = Vec::new();
+        for idx in 0..steps {
+            let raw = socket
+                .next()
+                .await
+                .expect("frame")
+                .expect("text")
+                .into_text()
+                .expect("utf8");
+            creates.push(serde_json::from_str::<Value>(&raw).expect("create json"));
+            let id = format!("resp_{idx}");
+            let event = json!({
+                "type": "response.completed",
+                "response": {
+                    "id": id,
+                    "status": "completed",
+                    "output": [message(&format!("m_{idx}"), &format!("ans_{idx}"))],
+                    "usage": {"input_tokens": 10, "output_tokens": 2, "total_tokens": 12}
+                }
+            });
+            socket
+                .send(Message::Text(event.to_string().into()))
+                .await
+                .expect("send completed");
+        }
+        creates
+    });
+
+    let cfg = GlobalConfig::default();
+    let (_tx, mut cancel) = watch::channel(false);
+    let mut history = Vec::new();
+    let mut expected_full_lens = Vec::new();
+    for (idx, model) in schedule.iter().copied().enumerate() {
+        history.push(json!({"role": "user", "content": format!("turn-{idx}")}));
+        expected_full_lens.push(history.len());
+        let output = client
+            .stream_turn(
+                ModelStreamRequest {
+                    model,
+                    ..request(&cfg, &history, &[])
+                },
+                &mut cancel,
+                &|_, _| {},
+            )
+            .await
+            .expect("ws turn");
+        assert_eq!(output.content, format!("ans_{idx}"));
+        history.extend(output.responses_output);
+    }
+
+    let creates = tokio::time::timeout(Duration::from_secs(3), server)
+        .await
+        .expect("server done")
+        .expect("join server");
+    assert_eq!(creates.len(), steps);
+    for idx in 0..steps {
+        assert_eq!(creates[idx]["model"], schedule[idx]);
+        let same_model_as_prev = idx > 0 && schedule[idx] == schedule[idx - 1];
+        if same_model_as_prev {
+            assert_eq!(
+                creates[idx]["previous_response_id"],
+                format!("resp_{}", idx - 1),
+                "step {idx}: matching model must chain previous_response_id"
+            );
+            assert_eq!(
+                creates[idx]["input"].as_array().map(Vec::len),
+                Some(1),
+                "step {idx}: matching model sends only the appended delta"
+            );
+        } else {
+            assert!(
+                creates[idx].get("previous_response_id").is_none(),
+                "step {idx}: switching model ({} -> {}) must NOT reuse previous_response_id",
+                if idx == 0 {
+                    "<initial>"
+                } else {
+                    schedule[idx - 1]
+                },
+                schedule[idx]
+            );
+            assert_eq!(
+                creates[idx]["input"].as_array().map(Vec::len),
+                Some(expected_full_lens[idx]),
+                "step {idx}: switching model must resend the full input prefix"
+            );
+        }
+    }
+}
