@@ -192,3 +192,58 @@ async fn r03_cancelling_a_running_remote_sleep_returns_under_one_second() {
         "R-03: cancelling a running SSH command took {elapsed:?} (cancel fired at 200ms, must return within 1s)"
     );
 }
+
+/// DRV-02: the master a command opens is closed when the executor drops even when that command
+/// exited non-zero; tracking must not depend on the remote command's exit status.
+#[tokio::test]
+async fn a_master_opened_by_a_failing_command_is_closed_when_the_executor_drops() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let server = LocalSshd::start(dir.path());
+    let host = server.host();
+    let sock_dir = dir.path().join("own");
+    let exec = SystemSshExecutor::new(
+        "ssh",
+        5,
+        sock_dir.clone(),
+        Some(dir.path().join("ssh_config")),
+    );
+
+    let out = exec
+        .run_command(&host, "exit 3", Duration::from_secs(5), None)
+        .await
+        .expect("run_command");
+    assert_eq!(out.exit_code, 3, "stderr: {}", out.stderr);
+    let socket = control_socket_path_for(&sock_dir, &host.alias);
+    assert!(socket.exists(), "the command opened a persistent master");
+
+    drop(exec);
+    let check = Command::new("ssh")
+        .args(["-F"])
+        .arg(dir.path().join("ssh_config"))
+        .args(["-O", "check", "-S"])
+        .arg(&socket)
+        .arg("--")
+        .arg(&host.alias)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .expect("run ssh -O check");
+    if check.success() {
+        // Leave nothing behind for the next test run before failing.
+        let _ = Command::new("ssh")
+            .args(["-O", "exit", "-S"])
+            .arg(&socket)
+            .arg("--")
+            .arg(&host.alias)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    assert!(
+        !check.success(),
+        "the master opened by a failing command still answers after the executor dropped"
+    );
+    assert!(!socket.exists(), "the master's socket file stays behind");
+}

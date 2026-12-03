@@ -177,6 +177,10 @@ impl Drop for MasterCleanupGuard {
         };
         for alias in aliases {
             let sock = control_socket_path_for(&self.socket_dir, &alias);
+            // A tracked alias whose command never reached the host has no master to close.
+            if !sock.exists() {
+                continue;
+            }
             let spec = ProcessSpec::new(&self.binary)
                 .args(["-O", "exit", "-S"])
                 .arg(&sock)
@@ -538,7 +542,6 @@ impl SshDriver for SystemSshExecutor {
 
         if out.exit_code == 0 {
             if platform_supports_control_master() {
-                self.cleanup.track(&host.alias);
                 Ok(SshHostState::Connected)
             } else {
                 Ok(SshHostState::DirectAvailable)
@@ -638,6 +641,11 @@ impl SshDriver for SystemSshExecutor {
             self.build_command_args(&host.alias, &wrap_remote_command(&job_id, command), use_mux);
         let mut job = RunningJob::start(&self.cleanup, &host.alias, &job_id);
         let started = Instant::now();
+        // DRV-02: `ControlMaster=auto` may leave a persistent master whatever the remote exit
+        // status, timeout or cancel, so the alias is tracked before the run, not after a success.
+        if use_mux {
+            self.cleanup.track(&host.alias);
+        }
 
         // The whole local ssh tree is killed on timeout or cancel inside `process::run`.
         let limits = RunLimits::new(Some(timeout)).cancel_on(cancel_rx);
@@ -691,10 +699,6 @@ impl SshDriver for SystemSshExecutor {
                 return Err(AppError::Ssh(format!("SSH process wait failed: {err}")));
             }
         };
-
-        if use_mux && output.status.success() {
-            self.cleanup.track(&host.alias);
-        }
 
         let duration_ms = started.elapsed().as_millis() as u64;
         let exit_code = output.status.code().unwrap_or(-1);

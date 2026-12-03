@@ -2213,3 +2213,14 @@ EGO-READY-01 渲染闭环补充：交付前沿真实调用路径发现自检条�
 修复：`finish` 在进入编码时建一个 `EncodingSlot` 守卫，`finish` 正常结束、出错或被丢弃时都由它结束该会话（通知取消、删除临时目录）。结束会话的逻辑合成 `VideoExports::end` 一处，Stop（`cancel`）与守卫共用。
 
 先失败：`crates/drivers/tests/creao_14_video_export.rs` 的 `an_encode_dropped_by_its_caller_frees_the_slot_and_removes_its_frames`，用一个先列出 libx264、再记下工作目录并 `sleep 30` 的真实脚本充当 FFmpeg，等它开始编码后丢弃 `finish` 的 future，再开始下一次导出。改动前得到 `VID-005`（失败），改动后下一次导出可以开始，被丢下那次的帧目录已删除。`cargo test -p drivers` 全部通过（含本机 FFmpeg 的真实编码与 Stop 测试）。真机验收记为"未测"：自动化修复任务未启动应用，未在浏览器里编码中关闭标签页。
+
+<a id="drv-02"></a>
+### DRV-02（DBG 2026-12-03 ssh-master-untracked-on-nonzero-exit）：远端命令非零退出时开出的 SSH 主连接也在退出时关闭
+
+来源：2026-12-03 独立排查与对抗复核（main `39cab433`）确认项 `ssh-master-untracked-on-nonzero-exit`。
+
+原因：`crates/drivers/src/ssh/client.rs` 的 `run_command` 每次都带 `ControlMaster=auto`、`ControlPersist=10m`，第一次连某个别名就会在后台留下一个持续 10 分钟的主连接，与远端命令的退出码无关；但只有退出码为 0 时才把别名记进 `MasterCleanupGuard`。断开连接（`untrack`）之后、或某个别名第一次执行的就是 `test -f x` 这类返回非零的命令时，新开的主连接不被记录，应用退出时不关闭，已认证的连接和套接字文件再留 10 分钟。超时、取消、被丢弃的命令同样不记录。
+
+修复：启用连接复用时，`run_command` 在启动 ssh 之前就记录别名，不论退出码、超时、取消或被丢弃都会在执行器释放时关闭；`connect` 里重复的记录删去。释放时跳过没有套接字文件的别名（命令根本没连上主机），不为它们多起一个 `ssh -O exit`。
+
+先失败：`crates/drivers/tests/ssh_local_sshd_tests.rs` 的 `a_master_opened_by_a_failing_command_is_closed_when_the_executor_drops`，对测试自己启动的本机 sshd 执行 `exit 3`，确认主连接套接字存在后释放执行器，再用 `ssh -O check` 探测。改动前主连接仍然应答（失败），改动后不再应答、套接字文件已删除。`cargo test -p drivers` 全部通过。真机验收记为"未测"：自动化修复任务未启动应用，也未连 `NOEXP_ACCEPT_SSH_HOST` 指定的远端主机。
