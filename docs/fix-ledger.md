@@ -2169,3 +2169,14 @@ EGO-READY-01 渲染闭环补充：交付前沿真实调用路径发现自检条�
 
 先失败：`tests/update-release.test.mjs` 的 `[REL-GH-01]`，导出 `assetUrl` 之前不能运行。
 
+
+<a id="fe-01"></a>
+### FE-01（csrf-403-no-recovery）：另一个标签页换了会话后，本页下一次请求自己取回新的 CSRF 令牌
+
+来源：2026-12-03 前端排查（dbg-confirmed，csrf-403-no-recovery，high）。
+
+原因：同一浏览器的几个标签页共用一个 Cookie，但 CSRF 令牌由每个页面各自缓存。标签页 A 因 Cookie 过期、服务器重启等原因换到新会话后，标签页 B 发送的是新 Cookie 和旧令牌，服务器 `verify_session_and_csrf` 回 403 `forbidden`。`httpShell.ts` 的 `sendCommand`、`replayEvents` 和事件流循环只在 401 时清掉令牌重取，403 直接报错，标签页 B 此后每条命令都失败、事件流每 5 秒用同一个旧令牌重连，直到手动刷新页面。
+
+修复：`httpShell.ts` 新增 `sessionRefused`（401，或 403 且 `code` 为 `forbidden`）和 `fetchWithSession`：会话被拒时清掉令牌、按 Cookie 取回当前会话的令牌后重发一次。`sendCommand`、`replayEvents` 都经过它，事件流循环用同一判断清令牌后重连。其他 403（例如审批被拒）有自己的错误码，不重试。
+
+先失败：`tests/web-transport-recovery-real.test.mjs` 的 `[FE-01]` 用真实服务器和真实传输层建两个共用 Cookie 的客户端，让 A 换到新会话后由 B 发命令、再换一次后由 B 请求事件重放。改动前 B 的命令得到 403 `Invalid X-Noexp-Csrf header`（失败），改动后两次都成功。

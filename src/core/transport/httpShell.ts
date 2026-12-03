@@ -146,6 +146,22 @@ function parseAppErrorRecord(
   };
 }
 
+/**
+ * Whether the server refused this page's session rather than the request: 401 for an unknown
+ * or expired cookie, 403 with code `forbidden` for a missing or mismatched CSRF token. Other
+ * 403s (for example a rejected approval) carry their own error code and are not retried.
+ */
+async function sessionRefused(resp: Response): Promise<boolean> {
+  if (resp.status === 401) return true;
+  if (resp.status !== 403) return false;
+  try {
+    const body = (await resp.clone().json()) as { code?: unknown } | null;
+    return body?.code === "forbidden";
+  } catch {
+    return false;
+  }
+}
+
 async function readStructuredHttpError(
   resp: Response,
   fallback: string,
@@ -425,18 +441,28 @@ export function createHttpShellClient(
       body: commandBody(command),
     });
 
-  const sendCommand = async <T>(command: Command, options?: CommandOptions): Promise<T> => {
-    let csrf = await ensureSession(false);
-    let resp = await postCommandOnce(command, csrf, options);
-
-    if (resp.status === 401) {
+  /**
+   * Sends one request with this page's session, and once more with a fresh one when the server
+   * refused the session: 401 (cookie unknown or expired) or 403 `forbidden` (the cookie is valid
+   * but this page's cached CSRF token belongs to an older session, as when another tab sharing
+   * the cookie jar was issued a new session). A refusal that persists leaves the token cleared.
+   */
+  const fetchWithSession = async (
+    send: (csrf: string) => Promise<Response>,
+  ): Promise<Response> => {
+    let resp = await send(await ensureSession(false));
+    if (await sessionRefused(resp)) {
       csrfToken = null;
-      csrf = await ensureSession(true);
-      resp = await postCommandOnce(command, csrf, options);
+      resp = await send(await ensureSession(true));
+      if (await sessionRefused(resp)) csrfToken = null;
     }
+    return resp;
+  };
+
+  const sendCommand = async <T>(command: Command, options?: CommandOptions): Promise<T> => {
+    const resp = await fetchWithSession((csrf) => postCommandOnce(command, csrf, options));
 
     if (!resp.ok) {
-      if (resp.status === 401) csrfToken = null;
       throw await readStructuredHttpError(resp, `Command ${command.cmd} failed`);
     }
 
@@ -465,21 +491,13 @@ export function createHttpShellClient(
     }
     const qs = query.toString();
     const url = `${baseUrl}/api/events/replay${qs ? `?${qs}` : ""}`;
-    let csrf = await ensureSession(false);
-    let resp = await fetchImpl(url, {
-      method: "GET",
-      credentials: "same-origin",
-      headers: { "X-Noexp-Csrf": csrf },
-    });
-    if (resp.status === 401) {
-      csrfToken = null;
-      csrf = await ensureSession(true);
-      resp = await fetchImpl(url, {
+    const resp = await fetchWithSession((csrf) =>
+      fetchImpl(url, {
         method: "GET",
         credentials: "same-origin",
         headers: { "X-Noexp-Csrf": csrf },
-      });
-    }
+      }),
+    );
     if (!resp.ok) {
       throw await readStructuredHttpError(resp, "Event replay failed");
     }
@@ -627,8 +645,9 @@ export function createHttpShellClient(
             signal: controller.signal,
           });
 
-          if (resp.status === 401) {
-            // Expired session: drop it so the next attempt is issued a new one.
+          if (await sessionRefused(resp)) {
+            // Expired session or a CSRF token from an older one: drop it so the next attempt
+            // fetches the session the cookie now holds.
             csrfToken = null;
             throw await readStructuredHttpError(resp, "Event stream session expired");
           }
