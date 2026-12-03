@@ -5,13 +5,12 @@ use core::guard::workspace_files::WorkspaceFileContent;
 use core::guard::workspace_files::{
     protected, snapshot_path, text_content, WorkspaceDirectory, MAX_WORKSPACE_READ_BYTES,
 };
-use core::run::concurrency::workspace_write_lock_key;
+use core::run::concurrency::{workspace_write_lock_key, KeyedLockGuard};
 use kernel::WorkspaceFileEntry;
 use kernel::{
     AppError, AppResult, Conversation, ErrorClass, EventSink, WorkspaceEntryOp, WorkspaceStatus,
 };
 use std::path::Path;
-use tokio::sync::OwnedMutexGuard;
 
 async fn file_io<T: Send + 'static>(
     op: impl FnOnce() -> AppResult<T> + Send + 'static,
@@ -33,7 +32,7 @@ impl AppContext {
         &self,
         id: &str,
         sink: &dyn EventSink,
-    ) -> AppResult<(String, WorkspaceDirectory, OwnedMutexGuard<()>)> {
+    ) -> AppResult<(String, WorkspaceDirectory, KeyedLockGuard)> {
         let conversation = self.store.get_conversation(id)?;
         if conversation.workspace_root.is_none() {
             require_mode_capability(conversation.permission_mode, ModeCapability::FileWrite)?;
@@ -52,7 +51,7 @@ impl AppContext {
     pub(crate) async fn lock_bound_folder_for_write(
         &self,
         id: &str,
-    ) -> AppResult<(Conversation, String, OwnedMutexGuard<()>)> {
+    ) -> AppResult<(Conversation, String, KeyedLockGuard)> {
         let conversation = self.store.get_conversation(id)?;
         require_mode_capability(conversation.permission_mode, ModeCapability::FileWrite)?;
         let key = Self::active_workspace_dir(&conversation)?;

@@ -162,7 +162,7 @@ impl AdaptiveConcurrency {
 /// RAII resource lock guard that releases both the underlying async mutex and the per-run
 /// held-lock counter immediately when dropped (M14 / Card 4.2 & 4.4).
 pub struct TrackedResourceLockGuard {
-    _mutex_guard: OwnedMutexGuard<()>,
+    _mutex_guard: KeyedLockGuard,
     held_by_run: Arc<StdMutex<HashMap<String, Vec<String>>>>,
     run_id: String,
     key: String,
@@ -196,8 +196,48 @@ impl Drop for TrackedResourceLockGuard {
 /// sequentially while distinct resources execute in parallel, with per-run held-lock tracking.
 #[derive(Debug, Default)]
 pub struct KeyedResourceLocks {
-    locks: StdMutex<HashMap<String, Arc<AsyncMutex<()>>>>,
+    locks: LockTable,
     held_by_run: Arc<StdMutex<HashMap<String, Vec<String>>>>,
+}
+
+type LockTable = Arc<StdMutex<HashMap<String, Arc<AsyncMutex<()>>>>>;
+
+fn lock_table(
+    table: &LockTable,
+) -> std::sync::MutexGuard<'_, HashMap<String, Arc<AsyncMutex<()>>>> {
+    match table.lock() {
+        Ok(g) => g,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
+/// One holder's or waiter's reference to a key's mutex. When the last one goes (held, waiting,
+/// or a wait cancelled), the key leaves the table so it does not grow with every key ever used.
+struct KeyRef {
+    table: LockTable,
+    key: String,
+    mutex: Arc<AsyncMutex<()>>,
+}
+
+impl Drop for KeyRef {
+    fn drop(&mut self) {
+        let mut table = lock_table(&self.table);
+        // Clones are only made under the table lock, so 2 (table + this) means nobody else.
+        if Arc::strong_count(&self.mutex) == 2
+            && table
+                .get(&self.key)
+                .is_some_and(|entry| Arc::ptr_eq(entry, &self.mutex))
+        {
+            table.remove(&self.key);
+        }
+    }
+}
+
+/// Holds one key of `KeyedResourceLocks`; releases the key on drop and forgets it when unused.
+pub struct KeyedLockGuard {
+    // Field order matters: the mutex guard (and its reference) drops before `_key` counts holders.
+    _guard: OwnedMutexGuard<()>,
+    _key: KeyRef,
 }
 
 impl KeyedResourceLocks {
@@ -205,19 +245,25 @@ impl KeyedResourceLocks {
         Self::default()
     }
 
-    pub async fn lock_key(&self, key: &str) -> OwnedMutexGuard<()> {
-        let mutex = {
-            let mut guard = match self.locks.lock() {
-                Ok(g) => g,
-                Err(poisoned) => poisoned.into_inner(),
-            };
-            Arc::clone(
-                guard
+    pub async fn lock_key(&self, key: &str) -> KeyedLockGuard {
+        let key_ref = {
+            let mut table = lock_table(&self.locks);
+            let mutex = Arc::clone(
+                table
                     .entry(key.to_string())
                     .or_insert_with(|| Arc::new(AsyncMutex::new(()))),
-            )
+            );
+            KeyRef {
+                table: Arc::clone(&self.locks),
+                key: key.to_string(),
+                mutex,
+            }
         };
-        mutex.lock_owned().await
+        let guard = Arc::clone(&key_ref.mutex).lock_owned().await;
+        KeyedLockGuard {
+            _guard: guard,
+            _key: key_ref,
+        }
     }
 
     /// Acquires the resource lock for `key` attributed to `run_id`, returning an RAII guard
@@ -614,7 +660,7 @@ where
 }
 
 enum EitherLockGuard {
-    Plain { _guard: OwnedMutexGuard<()> },
+    Plain { _guard: KeyedLockGuard },
     Tracked { _guard: TrackedResourceLockGuard },
 }
 
@@ -632,6 +678,45 @@ pub fn is_rate_limit_error(message: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn tracked_keys(locks: &KeyedResourceLocks) -> usize {
+        locks.locks.lock().expect("lock table").len()
+    }
+
+    /// DRV-03: a key's mutex leaves the table once nobody holds or waits for it, so the table
+    /// does not grow with every conversation, page and worktree ever used; a waiter still gets
+    /// the same mutex and the key stays serialized while it waits.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn released_keys_leave_the_lock_table_and_waiters_stay_serialized() {
+        let locks = Arc::new(KeyedResourceLocks::new());
+        for n in 0..50 {
+            drop(locks.lock_key(&format!("plan:conv:{n}")).await);
+            drop(
+                locks
+                    .lock_key_for_run("run-1", &format!("browser:close:{n}"))
+                    .await,
+            );
+        }
+        assert_eq!(tracked_keys(&locks), 0, "released keys stay in the table");
+
+        let first = locks.lock_key("git:merge:/repo").await;
+        let (tx, rx) = oneshot::channel();
+        let locks_c = Arc::clone(&locks);
+        let waiter = tokio::spawn(async move {
+            let guard = locks_c.lock_key("git:merge:/repo").await;
+            tx.send(()).expect("report acquired");
+            drop(guard);
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert!(
+            !waiter.is_finished(),
+            "the waiter ran while the key was held"
+        );
+        drop(first);
+        rx.await.expect("waiter acquired after release");
+        waiter.await.expect("waiter task");
+        assert_eq!(tracked_keys(&locks), 0);
+    }
 
     /// BENCH-R13B: one model turn's edits to the same file must apply in emission order even when
     /// the workspace root is resolved later by the workspace executor; otherwise an earlier

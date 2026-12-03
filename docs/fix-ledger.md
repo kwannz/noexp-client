@@ -2191,3 +2191,14 @@ EGO-READY-01 渲染闭环补充：交付前沿真实调用路径发现自检条�
 修复：改用 `json_column::decode_strict`，与同一插件的 `plugins.args_json` 一致：列损坏时 `get_plugin`、`list_plugins` 报写明列名的 `STO-001`，并记 `STO-044` 日志。行映射里的严格读取提成 `json_column::decode_strict_in_row` 一处，STO-01 的命令规则列与本项共用。
 
 先失败：`crates/store/src/json_column.rs` 的 `malformed_plugin_tool_schema_fails_the_plugin_read`，在临时目录的真实 SQLite 文件里写入一个插件和一条结构残缺的工具。改动前 `get_plugin` 返回 `input_schema: {}` 的工具（失败），改动后 `get_plugin` 与 `list_plugins` 都得到写明 `plugin_tools.input_schema_json` 的 `STO-001`。真机验收记为"未测"：自动化修复任务未启动应用。
+
+<a id="drv-03"></a>
+### DRV-03（DBG 2026-12-03 keyed-locks-never-shrink）：资源锁表在没人持有、没人等待时删掉该键
+
+来源：2026-12-03 独立排查与对抗复核（main `39cab433`）确认项 `keyed-locks-never-shrink`。
+
+原因：`crates/core/src/run/concurrency.rs` 的 `KeyedResourceLocks::lock_key` 按键（`plan:conv:{对话}`、`browser:close:{对话}`、`workspace:worktree:{目录}`、`git:merge:{仓库}`、浏览器页面等）插入一把互斥锁，此后从不删除。释放锁、删除对话都不缩表；长期运行的服务端（局域网模式、定时任务）里，表随每个用过的对话、页面、工作树一直增长，已删除对话的键也留着。
+
+修复：`lock_key` 返回新的 `KeyedLockGuard`（取代裸 `OwnedMutexGuard<()>`），内含互斥锁守卫和一个键引用 `KeyRef`。键引用在持有者释放、或等待被取消时检查：表外只剩它自己一份引用（克隆只在表锁内进行）就把该键从表里删掉。同一键上的等待者持有同一把锁，串行化不变。`TrackedResourceLockGuard`、`ActiveResourceLockLease` 与 `crates/app/src/dispatch_files.rs` 的文件夹写锁改用这个类型。
+
+先失败：`crates/core/src/run/concurrency.rs` 的 `released_keys_leave_the_lock_table_and_waiters_stay_serialized`，对 50 个对话各取放一次普通锁与按运行计数的锁。改动前表里剩 100 个键（失败），改动后为 0；同一测试再验证一个键被持有时等待者不会先跑，持有者释放后等待者拿到锁，结束后表为空。`cargo test -p core --lib` 272 项、`card4_ask_releases_locks`、`cargo test -p app --test plan_mode_gate` 通过。真机验收记为"未测"：自动化修复任务未启动应用。
