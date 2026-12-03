@@ -35,35 +35,54 @@ async function openCdpSocket(endpoint, onClose) {
     socket.addEventListener("error", failed);
     socket.addEventListener("close", failed);
   });
-  if (onClose) {
-    socket.addEventListener("close", onClose, { once: true });
-    socket.addEventListener("error", onClose, { once: true });
-  }
   let nextId = 0;
+  let closed = false;
+  const pending = new Map();
+
+  function failAllPending() {
+    if (closed) return;
+    closed = true;
+    const inflight = [...pending.values()];
+    pending.clear();
+    for (const entry of inflight) {
+      clearTimeout(entry.timer);
+      entry.reject(Object.assign(new Error(`Pooled Chromium ${entry.method} connection closed`), { code: "CDP_CONNECTION_CLOSED" }));
+    }
+    if (onClose) onClose();
+  }
+
+  socket.addEventListener("message", ({ data }) => {
+    const msg = JSON.parse(data);
+    if (msg.id === undefined) return;
+    const entry = pending.get(msg.id);
+    if (!entry) return;
+    pending.delete(msg.id);
+    clearTimeout(entry.timer);
+    if (msg.error) entry.reject(new Error(msg.error.message));
+    else entry.resolve(msg.result);
+  });
+  socket.addEventListener("close", failAllPending, { once: true });
+  socket.addEventListener("error", failAllPending, { once: true });
+
   function call(method, params = {}, timeoutMs = CDP_CALL_TIMEOUT_MS) {
+    if (closed || socket.readyState !== WebSocket.OPEN) {
+      return Promise.reject(Object.assign(new Error(`Pooled Chromium ${method} connection closed`), { code: "CDP_CONNECTION_CLOSED" }));
+    }
     const id = ++nextId;
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => finish(new Error(`Pooled Chromium ${method} timed out`)), timeoutMs);
-      const disconnected = () => finish(Object.assign(new Error(`Pooled Chromium ${method} connection closed`), { code: "CDP_CONNECTION_CLOSED" }));
-      function finish(err, result) {
-        clearTimeout(timer);
-        socket.removeEventListener("message", receive);
-        socket.removeEventListener("close", disconnected);
-        socket.removeEventListener("error", disconnected);
-        if (err) reject(err); else resolve(result);
+      const timer = setTimeout(() => {
+        if (!pending.delete(id)) return;
+        reject(new Error(`Pooled Chromium ${method} timed out`));
+      }, timeoutMs);
+      pending.set(id, { method, timer, resolve, reject });
+      try {
+        socket.send(JSON.stringify({ id, method, params }));
+      } catch (err) {
+        if (pending.delete(id)) {
+          clearTimeout(timer);
+          reject(err);
+        }
       }
-      function receive({ data }) {
-        const msg = JSON.parse(data);
-        if (msg.id !== id) return;
-        if (msg.error) finish(new Error(msg.error.message));
-        else finish(null, msg.result);
-      }
-      socket.addEventListener("message", receive);
-      socket.addEventListener("close", disconnected);
-      socket.addEventListener("error", disconnected);
-      if (socket.readyState !== WebSocket.OPEN) { disconnected(); return; }
-      try { socket.send(JSON.stringify({ id, method, params })); }
-      catch (err) { finish(err); }
     });
   }
   return { socket, call, close: () => { try { socket.close(); } catch { /* closing */ } } };

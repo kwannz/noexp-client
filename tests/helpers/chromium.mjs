@@ -45,34 +45,66 @@ async function connectCdpSocket(endpoint, sockets) {
     socket.addEventListener("close", failed);
   });
   let next = 0;
+  let closed = false;
+  const pending = new Map();
+  const listeners = new Map();
+
+  function failAllPending(makeError) {
+    const inflight = [...pending.values()];
+    pending.clear();
+    for (const entry of inflight) {
+      clearTimeout(entry.timer);
+      entry.reject(makeError(entry.method));
+    }
+  }
+
+  function handleDisconnect() {
+    if (closed) return;
+    closed = true;
+    failAllPending((method) => Object.assign(new Error(`Chromium ${method} connection closed`), { code: "CDP_CONNECTION_CLOSED" }));
+  }
+
+  socket.addEventListener("message", ({ data }) => {
+    const message = JSON.parse(data);
+    if (message.method === "Inspector.targetCrashed") {
+      failAllPending((method) => Object.assign(new Error(`Chromium target crashed during ${method}`), { code: "CDP_TARGET_CRASHED" }));
+    }
+    if (message.method) {
+      const handlers = listeners.get(message.method);
+      if (handlers) {
+        for (const handler of [...handlers]) handler(message.params);
+      }
+    }
+    if (message.id !== undefined) {
+      const entry = pending.get(message.id);
+      if (!entry) return;
+      pending.delete(message.id);
+      clearTimeout(entry.timer);
+      if (message.error) entry.reject(new Error(message.error.message));
+      else entry.resolve(message.result);
+    }
+  });
+  socket.addEventListener("close", handleDisconnect, { once: true });
+  socket.addEventListener("error", handleDisconnect, { once: true });
+
   function call(method, params = {}) {
+    if (closed || socket.readyState !== WebSocket.OPEN) {
+      return Promise.reject(Object.assign(new Error(`Chromium ${method} connection closed`), { code: "CDP_CONNECTION_CLOSED" }));
+    }
     const id = ++next;
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => finish(new Error(`Chromium ${method} timed out`)), 10_000);
-      const disconnected = () => finish(Object.assign(new Error(`Chromium ${method} connection closed`), { code: "CDP_CONNECTION_CLOSED" }));
-      function finish(error, result) {
-        clearTimeout(timer);
-        socket.removeEventListener("message", receive);
-        socket.removeEventListener("close", disconnected);
-        socket.removeEventListener("error", disconnected);
-        if (error) reject(error); else resolve(result);
-      }
-      function receive({ data }) {
-        const message = JSON.parse(data);
-        if (message.method === "Inspector.targetCrashed") {
-          finish(Object.assign(new Error(`Chromium target crashed during ${method}`), { code: "CDP_TARGET_CRASHED" }));
-          return;
-        }
-        if (message.id !== id) return;
-        if (message.error) finish(new Error(message.error.message));
-        else finish(null, message.result);
-      }
-      socket.addEventListener("message", receive);
-      socket.addEventListener("close", disconnected);
-      socket.addEventListener("error", disconnected);
-      if (socket.readyState !== WebSocket.OPEN) { disconnected(); return; }
+      const timer = setTimeout(() => {
+        if (!pending.delete(id)) return;
+        reject(new Error(`Chromium ${method} timed out`));
+      }, 10_000);
+      pending.set(id, { method, timer, resolve, reject });
       try { socket.send(JSON.stringify({ id, method, params })); }
-      catch (error) { finish(error); }
+      catch (error) {
+        if (pending.delete(id)) {
+          clearTimeout(timer);
+          reject(error);
+        }
+      }
     });
   }
   async function evaluate(expression) {
@@ -81,12 +113,16 @@ async function connectCdpSocket(endpoint, sockets) {
     return result.result.value;
   }
   function on(method, handler) {
-    const receive = ({ data }) => {
-      const message = JSON.parse(data);
-      if (message.method === method) handler(message.params);
+    let handlers = listeners.get(method);
+    if (!handlers) {
+      handlers = new Set();
+      listeners.set(method, handlers);
+    }
+    handlers.add(handler);
+    return () => {
+      handlers.delete(handler);
+      if (handlers.size === 0) listeners.delete(method);
     };
-    socket.addEventListener("message", receive);
-    return () => socket.removeEventListener("message", receive);
   }
   return { evaluate, call, on };
 }
