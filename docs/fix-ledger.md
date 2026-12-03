@@ -2169,3 +2169,121 @@ EGO-READY-01 渲染闭环补充：交付前沿真实调用路径发现自检条�
 
 先失败：`tests/update-release.test.mjs` 的 `[REL-GH-01]`，导出 `assetUrl` 之前不能运行。
 
+<a id="sto-squash-01"></a>
+### STO-SQUASH-01（计划 01 阶段 2）：合并 `v001..v052` 为单一基线 DDL 并对旧架构自动归档重建（取代 CE-01）
+
+来源：激进重构计划阶段 2 预上线存储瘦身与反例 `CE-01`。旧迁移栈跨 38 个历史增量文件维护逐版 `ALTER TABLE`，并曾存在部分升级失败后留下混合架构的风险。
+
+修复：删除 `v001..v052` 全部历史迁移模块，收敛为单一基线 `crates/store/src/migrations/baseline.rs` 与 `SchemaFingerprint` 指纹校验（自动豁免 `sqlite_%` 内部对象）。遇到指纹不匹配的旧版合法 SQLite 库时，先执行 WAL checkpoint 并将主库及 `-wal`/`-shm` 安全归档至 `<db>.bak.<ts>`，重建干净基线库并返回结构化告警 `STO-044`；损坏的非 SQLite 文件直接拒绝打开，绝不静默覆盖。
+
+验证：`crates/store/src/migrations/tests.rs`、`crates/store/tests/terra_migration.rs`、`schedule_versions.rs`、`trace_order.rs` 全量验证新库幂等初始化、旧库归档含 `-wal`/`-shm` 清理及损坏文件拒绝，`cargo test -p store --locked` 107/107 通过。
+
+<a id="sto-ce04-01"></a>
+### STO-CE04-01（计划 01 阶段 2 / CE-04）：按槽位单调代数 `SlotRecord<T>` 合并密钥文档，根除解锁抹除与已吊销令牌复活
+
+来源：形式化审查反例 `CE-04` 指出系统钥匙串锁屏降级至 `0600` 文件后重新解锁时，整份文档覆盖合并会导致降级期新登录凭据被旧钥匙串快照抹除，或使已吊销/已轮换的 `refresh_token` 从旧后端复活。
+
+修复：在 `crates/store/src/secret_document.rs` 与 `secrets.rs` 引入按槽位单调递增代数 `SlotRecord<T>`（含显式墓碑代数与盲降级期 HLC 代数基线抬升），合并钥匙串与降级文件时逐槽位取最大代数，严格保证更高代数的更新与删除墓碑绝不被低代数快照回滚。
+
+验证：新增 `crates/store/tests/ce04_secret_slot_merge.rs`，覆盖解锁交错保留降级期登录、已消费/吊销 `refresh_token` 绝不复活，以及钥匙串与文件后端随机交错序列单调不变量测试。
+
+<a id="gwa-ws-02"></a>
+### GWA-WS-02（计划 01 阶段 2 / CE-11a）：复用 WebSocket `previous_response_id` 前校验请求模型一致性
+
+来源：形式化审查反例 `CE-11a` 发现在同一 WebSocket 通道切换模型时，客户端仍沿用上一轮不同模型生成的 `previous_response_id` 发送增量输入，导致上下文与模型状态错配。
+
+修复：`crates/net/src/responses/websocket.rs` 在通道 `Previous` 状态中记录请求 `model`；当后续轮次切换模型时自动放弃增量 `previous_response_id` 并重发完整对话输入。
+
+验证：`crates/net/src/responses/` 通道回归测试覆盖同通道模型切换自动回退全量输入与同模型正常增量续接。
+
+<a id="gwa-ws-03"></a>
+### GWA-WS-03（计划 01 阶段 2 / CE-11b）：校验 `prompt_cache_key` 一致性并隔离辅助请求 WebSocket 通道
+
+来源：形式化审查反例 `CE-11b` 发现共享取消通道的辅助请求（如标题生成、摘要）会污染主对话 WebSocket 通道的 `previous_response_id`，且 `prompt_cache_key` 变化时未阻断增量续接。
+
+修复：`crates/net/src/responses/websocket.rs` 引入 `LaneScope` 将带键会话、无键轮次与辅助请求严格隔离到独立通道，并在复用 `previous_response_id` 前校验 `prompt_cache_key` 完全匹配。
+
+验证：`crates/net/src/responses/tests/cache_key.rs` 验证辅助请求穿插不污染主通道续接，且 `prompt_cache_key` 变更时重发完整输入。
+
+<a id="out-cont-02"></a>
+### OUT-CONT-02（计划 01 阶段 2 / CE-11c）：跨自动续接轮次使用 `|=` 累积静默 `context_overflow` 标记
+
+来源：形式化审查反例 `CE-11c` 发现多轮输出截断续接（continuation）时，后续较短续接响应的 `context_overflow = false` 会覆盖前序轮次已触发的静默上下文溢出标记，导致上层漏触发自动压缩。
+
+修复：`crates/net/src/responses/mod.rs` 与 `events.rs` 在合并续接结果时改为 `context_overflow |= next.context_overflow`，确保任一子轮次溢出信号持久保留。
+
+验证：新增 `crates/net/src/responses/tests/continuation.rs` 验证首轮溢出、次轮未溢出的续接序列最终准确上报 `context_overflow == true`。
+
+<a id="ctx-cache-02"></a>
+### CTX-CACHE-02（计划 01 阶段 2 / CE-11d）：仅按结构化 JSON 参数路径识别 `prompt_cache_key` 不支持错误
+
+来源：形式化审查反例 `CE-11d` 发现 `crates/net` 原先通过原始响应体 `.contains("prompt_cache_key")` 子串匹配判断网关是否拒绝该参数，若自由文本报错或回显内容恰好包含该词会误触发缓存键降级。
+
+修复：`crates/net/src/protocol.rs` 改为解析结构化 JSON 错误字段（`error.param`、`response.error.param`、`param`、`detail[].loc`），仅当参数路径明确指向 `prompt_cache_key` 时才执行无缓存键重试。
+
+验证：`crates/net/src/responses/tests/cache_key.rs` 验证正文中含 `"prompt_cache_key"` 的普通错误不会误判，而结构化参数报错仍正常降级重试。
+
+<a id="ssrf-pin-01"></a>
+### SSRF-PIN-01（计划 01 阶段 2 / CE-12）：拦截 IPv6 Teredo/站点本地地址并通过 `PinnedResolver` 消除出站 DNS 重绑定 TOCTOU
+
+来源：形式化审查反例 `CE-12` 指出 `site_policy` 未拦截 IPv6 Teredo（`2001::/32`）与废弃站点本地（`fec0::/10`）内网映射段，且校验域名解析结果后再由 HTTP 客户端二次解析存在 DNS rebinding TOCTOU 窗口及重定向绕过风险。
+
+修复：`crates/core/src/guard/site_policy.rs` 与新增 `crates/net/src/outbound.rs` 统一封禁 `2001::/32` 与 `fec0::/10` 等非公网段，禁用 Qdrant 客户端自动重定向（`redirect::Policy::none()`），并通过 `PinnedResolver` / `PinLease` 将通过校验的解析 IP 直接绑定到 `reqwest` 连接层（文档同时明确浏览器侧 DNS 仍由 `ego-browser` 边界承担）。
+
+验证：`crates/core/src/guard/site_policy.rs`、`crates/net/src/outbound.rs` 与 `crates/net/src/qdrant/tests.rs` 覆盖 Teredo/站点本地拒绝、重定向拒绝与 DNS 重绑定固定 IP 连接验证。
+
+<a id="evt-replay-01"></a>
+### EVT-REPLAY-01（计划 01 阶段 2 / CE-08）：事件重放游标 `since_seq > max_seq` 时显式返回 `resync_required`
+
+来源：形式化审查反例 `CE-08` 发现当客户端携带超前于服务端当前最大序号的 `since_seq` 请求 `EventReplayLog::replay`（如服务端重启或游标错位）时，旧逻辑静默返回空事件集与 `resync_required: false`，导致前端永久失步。
+
+修复：`crates/app/src/event_log.rs` 在 `replay(run_id, since_seq)` 中增加纵深防御校验，当 `since_seq > max_seq` 时立即返回 `resync_required: true`。
+
+验证：`crates/app/src/event_log.rs` 单元测试验证 `since_seq == max_seq` 返回空增量而 `since_seq > max_seq` 必返回 `resync_required: true`。
+
+<a id="ask-merge-01"></a>
+### ASK-MERGE-01（计划 01 阶段 2 / CE-02）：`AskGate` 合并隔离 `RuleLayer::Fixed` 并将固定层批准钳制为单次生效
+
+来源：形式化审查反例 `CE-02` 发现同一轮运行中 `AskGate` 合并待批卡片时未区分 `RuleLayer`，导致不可绕过的 `RuleLayer::Fixed` 请求可能混入普通规则卡片，或被 `ApproveForRun` 放大为整轮免审。
+
+修复：`crates/core/src/guard/ask_gate.rs` 在合并键中纳入 `rule_layer`，禁止 `RuleLayer::Fixed` 请求参与跨请求合并，并将针对 `Fixed` 规则的任何批准决策强制钳制为 `ApproveOnce`。
+
+验证：`crates/core/src/guard/ask_gate.rs` 新增测试验证 `Fixed` 规则独立弹窗且 `ApproveForRun` 不会放行后续同指纹 `Fixed` 调用。
+
+<a id="ask-lock-01"></a>
+### ASK-LOCK-01（计划 01 阶段 2 / CE-03）：锁重获前检查已取消状态并延后发出 `AskResolved(true)`
+
+来源：形式化审查反例 `CE-03` 发现在释放资源互斥锁等待人工审批、随后重新竞争互斥锁的窗口内，若取消信号已先到达会导致等待挂起，且在锁重获前提前广播 `AskResolved(true)` 会使取消或重获失败的任务留下虚假已批准事件。
+
+修复：`crates/core/src/guard/ask_gate.rs` 在等待审批与重新获取独占资源锁前均显式检查 `*cancel.borrow()`，并严格在独占资源锁重新获取成功之后才发出 `AskResolved(true)`。
+
+验证：`crates/core/src/guard/ask_gate.rs` 并发与取消竞争测试验证预取消不挂起、锁等待期取消不发出 `AskResolved(true)`。
+
+<a id="prop-harness-01"></a>
+### PROP-HARNESS-01（计划 01 阶段 2）：接入 `proptest` 与 `fast-check` 双端属性测试基座
+
+来源：激进重构计划阶段 2 要求为 Rust 状态机与前端状态收敛建立可复现种子的全称属性测试设施，防止仅靠单点示例回归遗漏交错边界。
+
+修复：工作区接入 Rust `proptest` 与 TypeScript `fast-check`，新增 `tests/props/runner.mjs` 统一管理确定性种子回放、用例规模配置与失败最小化反例输出。
+
+验证：`pnpm test:ts` 与 `cargo test --locked` 全量接入属性测试运行器并通过静态依赖检查。
+
+<a id="run-store-ce07"></a>
+### RUN-STORE-CE07（计划 01 阶段 2 / CE-07）：`runStore` 保持终态单调不可逆并补齐首帧序号缺口检测
+
+来源：形式化审查反例 `CE-07` 发现前端 `src/core/runStore.ts` 在运行进入终态（`completed`/`failed`/`cancelled`）后收到乱序或冲突终态事件时可能覆写终态，且 `prevSeq === 0 && seq > 1` 的首包丢帧未被识别为序号缺口。
+
+修复：`src/core/runStore.ts` 严格封锁终态后的 `RunPhase` 逆转或跨终态覆写，并将 `prevSeq === 0 && seq > 1` 纳入序号缺口检测以立即触发重放恢复（预期序号为 `1`）。
+
+验证：新增 `tests/run-store-lifecycle.test.mjs` 的 `[CE-07]` 用例与 `tests/props/run-store.prop.test.mjs` 的两条 `fast-check` 属性测试（任意事件流终态单调幂等、首帧与中段缺口精确报告 `expectedSeq` 并在重放后收敛）。
+
+<a id="krn-contract-01"></a>
+### KRN-CONTRACT-01（计划 01 阶段 2）：建立零 `core::*` 耦合的黑盒内核运行契约测试套件
+
+来源：激进重构计划阶段 2 要求在阶段 3 切换 `pi` 混合内核前，先在 `app` IPC 与 HTTP/SSE/WS 边界固化与内部实现解耦的黑盒运行契约。
+
+修复：新增 `crates/app/tests/kernel_contract.rs`（零 `core::*` 内部引用，含 `proptest` 状态序列校验）与 `tests/props/run-contract.test.mjs`，通过真实本地套接字网关与真实 SQLite 端到端覆盖：流式增量化、序号单调性、工具续接、中途取消与重放恢复；`GW-01` 网关 `NET-050..062` 错误分类、WebSocket/SSE 传输切换与部分输出中断保留；超长输出落盘卸载与上下文压缩；默认 `Yolo` 与强制 fail-closed `Plan` 模式下对变更工具、`0600` 宫殿密钥文件及 `.noexp_secret` 的拦截与审批门控。
+
+验证：`PROPTEST_CASES=256` 下 `kernel_contract` 6/6 全通过，`tests/props/run-contract.test.mjs` 全通过，`pnpm check --strict` 21/21 零告警。
+
+
