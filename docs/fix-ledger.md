@@ -2148,3 +2148,14 @@ EGO-READY-01 渲染闭环补充：交付前沿真实调用路径发现自检条�
 复审补正（同一编号）：网关 `billingErrorDetails` 对三种限制都回 429 `rate_limit_exceeded`，只有 `Retry-After` 不同：RPM 给出不到 60 秒，Key 的 5h/1d/7d 时间窗不给，平台日/周/月额度给出到重置的秒数（可达数小时或数天，取不到重置时间时为 60）。原先三者都是可重试的 `NET-060`，额度用完的周期也会被重试到上限、每次等 120 秒，文案还说"会自动重试"。现在 `gateway_refusal::recognise` 带上回复的 `Retry-After`：存在且不超过 `MAX_HONORED_RETRY_AFTER` 时仍是 `NET-060`，否则为新码 `NET-062`（用户可修复，不重试），界面说明周期用量上限已用完、周期结束后恢复，并指向「NOEXP 账户」里的「API 密钥」查看限额（三语 `error.gatewayUsageWindow.*`）。`MAX_HONORED_RETRY_AFTER` 从 `core/src/run/limits.rs` 移到 `kernel`，运行引擎与网关客户端共用这一份。先失败：上述 Rust 测试新增无 `Retry-After` 的 7d 时间窗与 `Retry-After: 86400` 的日额度两例，改动前得到 `("NET-060", Transient, …, true)`；`tests/errors.test.mjs` 新增 `NET-062`，改动前没有对应说明。真机验收仍记为"未测"：需要真实 Key 处于时间窗或平台额度用完状态。
 
 复审补正（同一编号）：`model_not_found` 还有第二个发出方，分组模型白名单中间件 `server/middleware/group_model_allowlist.go:86` 经 `OpenAIErrorWriter`（`middleware.go:131-137`）回 404 `{"error":{"type":"invalid_request_error","code":"model_not_found"}}`，原文为该模型"is not available for this group"。客户端按 `error.code` 已给出 `NET-061`，但说明写的是"网关没有可提供这个模型的账号"：既不符合白名单这一种，也把网关内部的上游账号暴露给用户，与用户自己的「NOEXP 账户」混淆。改为"网关不向你的 API 密钥提供这个模型"（三语），上表与源码注释补上第二个出处。先失败：`tests/errors.test.mjs` 的 `[GWA-ERR-01] the model refusal reads right for both gateway emitters…` 用两个发出方的原文跑 `describeAppError`，改动前英文说明含 "account"（失败）；Rust 测试补白名单回复体一例，确认它在两种传输下都是 `NET-061`。
+
+<a id="test-cleanup-01"></a>
+### TEST-CLEANUP-01（DBG-10、DBG-11、DBG-12）：测试资源按后建先放的顺序释放，一项失败也放完其余各项
+
+来源：CREAO 分支全量检查（creao-gate5，2026-12-03）在 `tests/creao-narration-real.test.mjs` 卡了约 2 小时后被中止。CREAO-09 报 `ENOTEMPTY: rmdir …/chromium/Default`，随后整个测试文件不再退出。
+
+原因：`node:test` 的 `t.after` 按注册顺序执行，并且一个钩子抛错后跳过剩下的钩子（本机 Node 26.12 实测）。这个测试最先注册删除临时目录，于是先删目录，而这时服务器、网关和 Chromium 都还在用它；删除失败后，停服务器、关网关、停浏览器的钩子都没有执行，进程一直留着。DBG-10 里残留数小时的测试服务器、DBG-11 的卡死，都是同一个原因。
+
+修复：`tests/helpers/cleanup.mjs` 新增 `deferCleanup(t, release)`。每个测试上下文只注册一个 `t.after`，按后建先放的顺序调用 `cleanupResources`，任何一项失败都继续释放其余各项，最后把所有错误一起报告。注册了两个以上 `t.after` 的 16 个测试文件全部改用它。
+
+先失败：`tests/cleanup-resources.test.mjs` 的 `[TEST-CLEANUP-01]` 在临时目录写一个测试文件，按顺序登记临时目录、真实 HTTP 服务器和一个会失败的释放动作，再用独立的 `node --test` 进程运行它。用普通 `t.after` 时，释放顺序不对，服务器也没关；改用 `deferCleanup` 后，释放顺序为浏览器、服务器、目录，子进程按时退出，并且仍然报告失败。改过的 16 个文件和这个测试共 68 项，在本机真实运行全部通过，其中包括 CREAO-09。

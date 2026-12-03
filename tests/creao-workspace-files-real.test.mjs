@@ -9,7 +9,7 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { cleanupResources } from "./helpers/cleanup.mjs";
+import { cleanupResources, deferCleanup } from "./helpers/cleanup.mjs";
 import { build } from "vite";
 import { connect } from "../bench/lib/client.mjs";
 import { BENCH_MODEL, createGateway } from "../bench/lib/gateway.mjs";
@@ -31,7 +31,7 @@ test("[CREAO-07] copying device files never replaces an entry, refuses non-text 
   const bundleDir = await mkdtemp(path.resolve(".test-cache/creao07-"));
   const originalFetch = globalThis.fetch;
   let server;
-  t.after(async () => {
+  deferCleanup(t, async () => {
     globalThis.fetch = originalFetch;
     if (server?.isRunning()) await server.stop();
     await rm(dir, { recursive: true, force: true });
@@ -102,7 +102,7 @@ test("[CREAO-07] the Files tool attaches the open file to the main draft and cop
   const dir = await mkdtemp(path.join(tmpdir(), "noexp-creao07-ui-"));
   const gateway = await createGateway();
   let server, client, browser;
-  t.after(() => cleanupResources([
+  deferCleanup(t, () => cleanupResources([
     () => browser?.stop(),
     () => client?.close(),
     () => server?.stop(),

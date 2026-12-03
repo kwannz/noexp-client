@@ -12,6 +12,7 @@ import { ShellClient } from "../bench/lib/client.mjs";
 import { startServer } from "../bench/lib/server.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { bundleHarness } from "./helpers/ssr.mjs";
+import { deferCleanup } from "./helpers/cleanup.mjs";
 
 const LOCALES = [
   ["en", "Gray", "Gray build: test gateway pro.noexp.net"],
@@ -21,14 +22,14 @@ const LOCALES = [
 
 async function realConfig(t, binary) {
   const scratch = await mkdtemp(path.join(tmpdir(), "noexp-gray-badge-"));
-  t.after(() => rm(scratch, { recursive: true, force: true }));
+  deferCleanup(t, () => rm(scratch, { recursive: true, force: true }));
   const dist = path.join(scratch, "dist");
   await mkdir(dist);
   await writeFile(path.join(dist, "index.html"), "<!doctype html><title>Gray badge test</title>");
   const server = await startServer({ binary, dataDir: path.join(scratch, "data"), distDir: dist });
-  t.after(() => server.stop());
+  deferCleanup(t, () => server.stop());
   const client = new ShellClient(server.port);
-  t.after(() => client.close());
+  deferCleanup(t, () => client.close());
   await client.openSession();
   return client.command("get_config");
 }
@@ -36,7 +37,7 @@ async function realConfig(t, binary) {
 async function renderTopNav(t, config) {
   await mkdir(".test-cache", { recursive: true });
   const bundle = await mkdtemp(path.resolve(".test-cache/gray-badge-"));
-  t.after(() => rm(bundle, { recursive: true, force: true }));
+  deferCleanup(t, () => rm(bundle, { recursive: true, force: true }));
   const { I18nProvider, TopNav } = await bundleHarness(bundle, "gray-badge", [
     'export { I18nProvider } from "@/core/i18n";',
     'export { TopNav } from "@/app/TopNav";',

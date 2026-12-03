@@ -11,6 +11,7 @@ import path from "node:path";
 import { ShellClient } from "../bench/lib/client.mjs";
 import { startServer } from "../bench/lib/server.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
+import { deferCleanup } from "./helpers/cleanup.mjs";
 
 const east = "Pacific/Kiritimati";
 const west = "Pacific/Honolulu";
@@ -24,7 +25,7 @@ async function freshProfile(t) {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), "noexp-managed-workspace-")));
   let server;
   let client;
-  t.after(async () => {
+  deferCleanup(t, async () => {
     client?.close();
     if (server) await server.stop();
     await rm(root, { recursive: true, force: true });
@@ -247,7 +248,7 @@ for (const fault of workspaceFaults) {
     const parent = await newChat(client, "Faulted creation");
     const child = await client.command("fork_conversation", { conversationId: parent.id });
     const db = new DatabaseSync(dbPath);
-    t.after(() => db.close());
+    deferCleanup(t, () => db.close());
     db.exec(`CREATE TRIGGER interrupt_creation ${fault.trigger} BEGIN SELECT RAISE(ABORT, 'injected workspace transaction failure'); END;`);
     const failed = await client.commandRaw("create_workspace", { conversationId: parent.id });
     assert.ok(failed.status >= 400);
@@ -286,7 +287,7 @@ for (const action of ["rebind", "delete"]) {
     const { id } = await newChat(client, "Abandoned reservation");
     const args = { conversationId: id };
     const db = new DatabaseSync(dbPath);
-    t.after(() => db.close());
+    deferCleanup(t, () => db.close());
     db.exec(`CREATE TRIGGER pause_creation ${afterWorkspacePublish} BEGIN SELECT RAISE(ABORT, 'published before abandoning'); END;`);
     const failed = await client.commandRaw("create_workspace", args);
     assert.match(failed.text, /published before abandoning/);
@@ -316,7 +317,7 @@ for (const interrupted of ["before removing the receipt", "after removing the re
     const { id } = await newChat(client, "Interrupted release");
     const args = { conversationId: id };
     const db = new DatabaseSync(dbPath);
-    t.after(() => db.close());
+    deferCleanup(t, () => db.close());
     db.exec(`CREATE TRIGGER pause_creation ${afterWorkspacePublish} BEGIN SELECT RAISE(ABORT, 'published for release'); END;`);
     assert.match((await client.commandRaw("create_workspace", args)).text, /published for release/);
     const { workspace_root: old } = db.prepare("SELECT workspace_root FROM conversations WHERE id = ?").get(id);
@@ -357,7 +358,7 @@ test("an unavailable volume keeps abandoned receipt ownership until the same dir
   const { id } = await newChat(client, "Temporarily unavailable");
   const args = { conversationId: id };
   const db = new DatabaseSync(dbPath);
-  t.after(() => db.close());
+  deferCleanup(t, () => db.close());
   db.exec(`CREATE TRIGGER pause_creation ${afterWorkspacePublish} BEGIN SELECT RAISE(ABORT, 'published before disconnection'); END;`);
   assert.match((await client.commandRaw("create_workspace", args)).text, /published before disconnection/);
   const { workspace_root: old } = db.prepare("SELECT workspace_root FROM conversations WHERE id = ?").get(id);
@@ -388,7 +389,7 @@ test("macOS preserves a staged reservation across a denied rename and removes it
   const { id } = await newChat(client, "Cannot publish");
   const args = { conversationId: id };
   const db = new DatabaseSync(dbPath);
-  t.after(() => db.close());
+  deferCleanup(t, () => db.close());
   const base = path.join(documents, "noexp");
   await writeFile(base, "block initial provisioning");
   assert.ok((await client.commandRaw("create_workspace", args)).status >= 400);
@@ -420,7 +421,7 @@ test("macOS preserves a staged reservation across a denied rename and removes it
 test("an exchanged genuine receipt or a directory link cannot claim another reservation", async (t) => {
   const { client, dbPath } = await freshProfile(t);
   const db = new DatabaseSync(dbPath);
-  t.after(() => db.close());
+  deferCleanup(t, () => db.close());
   db.exec(`CREATE TRIGGER pause_both ${afterWorkspacePublish} BEGIN SELECT RAISE(ABORT, 'both directories published'); END;`);
   const chats = await Promise.all([newChat(client, "First receipt"), newChat(client, "Second receipt")]);
   const locations = [];
@@ -494,7 +495,7 @@ test("rebinding a side chat while Git creates a worktree keeps the new folder an
   const barrier = net.createServer();
   barrier.listen(0, "127.0.0.1");
   await once(barrier, "listening");
-  t.after(() => new Promise((resolve) => barrier.close(resolve)));
+  deferCleanup(t, () => new Promise((resolve) => barrier.close(resolve)));
   const hook = path.join(hooks, "post-checkout");
   await writeFile(hook, `#!/usr/bin/env node
 const socket = require("node:net").connect(${barrier.address().port}, "127.0.0.1");

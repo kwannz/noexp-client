@@ -4,6 +4,7 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { descendantProcesses } from "../bench/lib/processes.mjs";
 import { HarnessError, renderMarkdown, Scorecard } from "../bench/lib/scorecard.mjs";
+import { deferCleanup } from "./helpers/cleanup.mjs";
 
 const IDLE = "setTimeout(() => {}, 60000)";
 
@@ -17,12 +18,12 @@ test("[BENCH-J1-01] descendantProcesses finds a server's child while other proce
     process.stdout.write(String(child.pid) + "\\n");
     ${IDLE};
   `], { stdio: ["ignore", "pipe", "ignore"] });
-  t.after(() => {
+  deferCleanup(t, () => {
     for (const p of [...noise, root]) p.kill("SIGKILL");
   });
   const [line] = await once(root.stdout, "data");
   const childPid = Number(String(line).trim());
-  t.after(() => process.kill(childPid, "SIGKILL"));
+  deferCleanup(t, () => process.kill(childPid, "SIGKILL"));
 
   const found = descendantProcesses(root.pid);
   assert.deepEqual(found.map((p) => ({ pid: p.pid, ppid: p.ppid })), [{ pid: childPid, ppid: root.pid }]);
@@ -32,7 +33,7 @@ test("[BENCH-J1-01] descendantProcesses finds a server's child while other proce
 
 test("[BENCH-J1-01] a process table that cannot be read is a harness error on the scorecard, not 'not observed'", (t) => {
   const path = process.env.PATH;
-  t.after(() => { process.env.PATH = path; });
+  deferCleanup(t, () => { process.env.PATH = path; });
   process.env.PATH = "";
   let thrown;
   try {

@@ -12,6 +12,7 @@ import { ShellClient } from "../bench/lib/client.mjs";
 import { startServer } from "../bench/lib/server.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { bundleHarness } from "./helpers/ssr.mjs";
+import { deferCleanup } from "./helpers/cleanup.mjs";
 
 const LOCALES = [
   ["en", "NOEXP account", "Top up"],
@@ -21,14 +22,14 @@ const LOCALES = [
 
 async function realShell(t) {
   const scratch = await mkdtemp(path.join(tmpdir(), "noexp-account-link-"));
-  t.after(() => rm(scratch, { recursive: true, force: true }));
+  deferCleanup(t, () => rm(scratch, { recursive: true, force: true }));
   const dist = path.join(scratch, "dist");
   await mkdir(dist);
   await writeFile(path.join(dist, "index.html"), "<!doctype html><title>Account link test</title>");
   const server = await startServer({ binary: serverBinary().path, dataDir: path.join(scratch, "data"), distDir: dist });
-  t.after(() => server.stop());
+  deferCleanup(t, () => server.stop());
   const client = new ShellClient(server.port);
-  t.after(() => client.close());
+  deferCleanup(t, () => client.close());
   await client.openSession();
   return client;
 }
@@ -36,7 +37,7 @@ async function realShell(t) {
 async function renderer(t) {
   await mkdir(".test-cache", { recursive: true });
   const bundle = await mkdtemp(path.resolve(".test-cache/account-link-"));
-  t.after(() => rm(bundle, { recursive: true, force: true }));
+  deferCleanup(t, () => rm(bundle, { recursive: true, force: true }));
   const { I18nProvider, AccountSection, SaveErrorNotice, initialAccountState } = await bundleHarness(bundle, "account-link", [
     'export { I18nProvider } from "@/core/i18n";',
     'export { AccountSection } from "@/features/settings/AccountSection";',

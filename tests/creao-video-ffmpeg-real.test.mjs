@@ -17,6 +17,7 @@ import { connect } from "../bench/lib/client.mjs";
 import { startServer } from "../bench/lib/server.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { chromiumExecutable, clickButton, downloadedFile, selectHistoryItem, startTestChromium, until } from "./helpers/chromium.mjs";
+import { deferCleanup } from "./helpers/cleanup.mjs";
 
 const FFMPEG = ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg"].find((file) => existsSync(file));
 const FFPROBE = FFMPEG && path.join(path.dirname(FFMPEG), "ffprobe");
@@ -45,13 +46,13 @@ function duration(file) {
 test("[CREAO-14] the server encodes real PNG frames with the installed FFmpeg, refuses frames it must not pass on, and reports a missing program", { timeout: 120_000 }, async (t) => {
   if (!FFMPEG) return t.skip(NO_FFMPEG);
   const dir = await mkdtemp(path.join(tmpdir(), "noexp-video-ffmpeg-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  deferCleanup(t, () => rm(dir, { recursive: true, force: true }));
   await writeFile(path.join(dir, "index.html"), "<!doctype html><title>Video</title>");
   const start = async (name, extraEnv) => {
     const server = await startServer({ binary: serverBinary().path, distDir: dir, dataDir: path.join(dir, name), extraEnv });
-    t.after(() => server.stop());
+    deferCleanup(t, () => server.stop());
     const client = await connect(server, null);
-    t.after(() => client.close());
+    deferCleanup(t, () => client.close());
     return client;
   };
   const b64 = async (file) => (await readFile(file)).toString("base64");
@@ -95,7 +96,7 @@ test("[CREAO-14] in a window that cannot record, /video exports with FFmpeg: the
   const executable = chromiumExecutable();
   if (!executable) return t.skip("Requires a separate test Chromium profile; set NOEXP_TEST_CHROMIUM_BIN");
   const dir = await mkdtemp(path.join(tmpdir(), "noexp-video-ffmpeg-ui-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  deferCleanup(t, () => rm(dir, { recursive: true, force: true }));
   const distDir = path.join(dir, "dist");
   await build({ logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
   const downloads = path.join(dir, "downloads");
@@ -104,13 +105,13 @@ test("[CREAO-14] in a window that cannot record, /video exports with FFmpeg: the
   const blue = solidPng(path.join(dir, "blue.png"), "0x0000ff", 48, 64);
 
   const browser = await startTestChromium(executable, path.join(dir, "chromium"));
-  t.after(() => browser.stop());
+  deferCleanup(t, () => browser.stop());
 
   const open = async (name, extraEnv) => {
     const server = await startServer({ binary: serverBinary().path, distDir, dataDir: path.join(dir, name), extraEnv });
-    t.after(() => server.stop());
+    deferCleanup(t, () => server.stop());
     const client = await connect(server, null);
-    t.after(() => client.close());
+    deferCleanup(t, () => client.close());
     const chat = await client.command("create_conversation", { title: "Storyboard chat" });
     const page = await browser.open("about:blank");
     const errors = [];

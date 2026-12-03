@@ -17,6 +17,7 @@ import { plainTurn } from "../bench/lib/tools.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { chromiumExecutable, clickButton, downloadedFile, selectHistoryItem, startTestChromium, until } from "./helpers/chromium.mjs";
 import { bundleAndImport } from "./helpers/ssr.mjs";
+import { deferCleanup } from "./helpers/cleanup.mjs";
 
 const OUT_DIR = path.resolve(".test-cache/creao-narration");
 const ENGINE = process.platform === "darwin" ? "/usr/bin/say"
@@ -68,15 +69,15 @@ test("[CREAO-09] a reply becomes a plain script and the engine's base64 answer a
 
 test("[CREAO-09] the server's narration commands run the real speech engine and refuse what it must not read", { timeout: 120_000 }, async (t) => {
   const dir = await mkdtemp(path.join(tmpdir(), "noexp-narration-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  deferCleanup(t, () => rm(dir, { recursive: true, force: true }));
   await writeFile(path.join(dir, "index.html"), "<!doctype html><title>Narration</title>");
   const start = async (name, extraEnv) => {
     const server = await startServer({ binary: serverBinary().path, distDir: dir, dataDir: path.join(dir, name), extraEnv });
-    t.after(() => server.stop());
+    deferCleanup(t, () => server.stop());
     return connect(server, null);
   };
   const client = await start("appdata");
-  t.after(() => client.close());
+  deferCleanup(t, () => client.close());
 
   const engine = await client.commandRaw("check_narration_engine");
   if (!ENGINE) {
@@ -96,7 +97,7 @@ test("[CREAO-09] the server's narration commands run the real speech engine and 
 
   // An engine configured at a path that does not exist is reported, never replaced by another one.
   const misconfigured = await start("misconfigured", { NOEXP_SPEECH_BIN: path.join(dir, "no-such-engine") });
-  t.after(() => misconfigured.close());
+  deferCleanup(t, () => misconfigured.close());
   for (const [cmd, args] of [["check_narration_engine", undefined], ["render_narration", { text: "Hello." }]]) {
     const failed = await misconfigured.commandRaw(cmd, args);
     assert.ok(failed.status >= 400 && JSON.stringify(failed.json).includes("SPK-001"), JSON.stringify(failed.json));
@@ -108,21 +109,21 @@ test("[CREAO-09] a reply is narrated in Preview: the script, limits, playback an
   if (!executable) return t.skip("Requires a separate test Chromium profile; set NOEXP_TEST_CHROMIUM_BIN");
   if (!ENGINE) return t.skip("Requires a local speech engine (macOS say, or espeak-ng / espeak on Linux)");
   const dir = await mkdtemp(path.join(tmpdir(), "noexp-narration-ui-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  deferCleanup(t, () => rm(dir, { recursive: true, force: true }));
   const distDir = path.join(dir, "dist");
   await build({ logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
   const gateway = await createGateway();
-  t.after(() => gateway.close());
+  deferCleanup(t, () => gateway.close());
   const server = await startServer({ binary: serverBinary().path, distDir, dataDir: path.join(dir, "appdata"), gatewayPort: gateway.port });
-  t.after(() => server.stop());
+  deferCleanup(t, () => server.stop());
   const client = await connect(server, gateway.baseUrl);
-  t.after(() => client.close());
+  deferCleanup(t, () => client.close());
   const chat = await client.command("create_conversation", { title: "Narration chat", activeModel: BENCH_MODEL });
   const turn = await plainTurn({ client, gateway }, chat.id, "creao09-reply", "launch notes", REPLY);
   assert.equal(turn.timedOut, false, "the real turn finishes");
 
   const browser = await startTestChromium(executable, path.join(dir, "chromium"));
-  t.after(() => browser.stop());
+  deferCleanup(t, () => browser.stop());
   const page = await browser.open("about:blank");
   const errors = [];
   page.on("Runtime.exceptionThrown", ({ exceptionDetails }) => errors.push(exceptionDetails.exception?.description ?? exceptionDetails.text));

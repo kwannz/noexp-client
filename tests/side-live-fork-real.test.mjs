@@ -7,10 +7,11 @@ import test from "node:test";
 import { readAssistant, summariseRun } from "../bench/lib/client.mjs";
 import { newConversation, startGroup } from "../bench/lib/group.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
+import { deferCleanup } from "./helpers/cleanup.mjs";
 
 test("a live side fork captures every parent delta already shown, then the parent continues after the child is cancelled", async (t) => {
   const tmpRoot = await mkdtemp(path.join(tmpdir(), "noexp-side-live-"));
-  t.after(() => rm(tmpRoot, { recursive: true, force: true }));
+  deferCleanup(t, () => rm(tmpRoot, { recursive: true, force: true }));
   await writeFile(path.join(tmpRoot, "index.html"), "<!doctype html><title>Side chat streaming</title>");
   const group = await startGroup({ binary: serverBinary().path, tmpRoot, distDir: tmpRoot }, "side-live");
   const resumeParent = Promise.withResolvers();
@@ -88,7 +89,7 @@ test("a live side fork captures every parent delta already shown, then the paren
 
 test("a live fork includes the visible synthesis of a direct delegation", async (t) => {
   const tmpRoot = await mkdtemp(path.join(tmpdir(), "noexp-side-delegation-"));
-  t.after(() => rm(tmpRoot, { recursive: true, force: true }));
+  deferCleanup(t, () => rm(tmpRoot, { recursive: true, force: true }));
   await writeFile(path.join(tmpRoot, "index.html"), "<!doctype html><title>Delegation snapshot</title>");
   const group = await startGroup({ binary: serverBinary().path, tmpRoot, distDir: tmpRoot }, "side-direct");
   const release = Promise.withResolvers();

@@ -16,6 +16,7 @@ import { makeWorkspace } from "../bench/lib/tools.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { chromiumExecutable, clickButton, clickElement, pressKey, selectHistoryItem, startTestChromium, until } from "./helpers/chromium.mjs";
 import { bundleAndImport } from "./helpers/ssr.mjs";
+import { deferCleanup } from "./helpers/cleanup.mjs";
 
 const OUT_DIR = path.resolve(".test-cache/creao-composer-files");
 const INPUT_RS = "正文\nfn run() {}\n";
@@ -33,7 +34,7 @@ test.after(async () => {
 async function startStack(t, dir, distDir) {
   const gateway = await createGateway();
   let server, client;
-  t.after(async () => {
+  deferCleanup(t, async () => {
     client?.close();
     await server?.stop();
     await gateway.close();
@@ -64,7 +65,7 @@ const sendReq = (conversationId, content, attachments) => ({ req: {
 
 test("[CREAO-02] workspace and device text files reach the model; binary, oversized, protected and path attachments are refused", { timeout: 120_000 }, async (t) => {
   const dir = await mkdtemp(path.join(tmpdir(), "noexp-composer-files-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  deferCleanup(t, () => rm(dir, { recursive: true, force: true }));
   const [{ workspaceFileAttachment, readFileAsAttachment }, i18n] = await Promise.all([
     bundleAndImport(OUT_DIR, "src/features/chat/attachments.ts", "attachments.mjs"),
     bundleAndImport(OUT_DIR, "src/core/i18n/index.ts", "i18n.mjs"),
@@ -120,7 +121,7 @@ test("[CREAO-02] the + menu attaches workspace and device files in the running a
   const executable = chromiumExecutable();
   if (!executable) return t.skip("Requires a separate test Chromium profile; set NOEXP_TEST_CHROMIUM_BIN");
   const dir = await mkdtemp(path.join(tmpdir(), "noexp-composer-files-ui-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  deferCleanup(t, () => rm(dir, { recursive: true, force: true }));
   const distDir = path.join(dir, "dist");
   await build({ logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
   const { gateway, server, client } = await startStack(t, dir, distDir);
@@ -133,7 +134,7 @@ test("[CREAO-02] the + menu attaches workspace and device files in the running a
   await writeFile(deviceBinary, Buffer.from([0, 159, 146, 150]));
 
   const browser = await startTestChromium(executable, path.join(dir, "chromium"));
-  t.after(() => browser.stop());
+  deferCleanup(t, () => browser.stop());
   const page = await browser.open("about:blank");
   const errors = [];
   page.on("Runtime.exceptionThrown", ({ exceptionDetails }) => errors.push(exceptionDetails.exception?.description ?? exceptionDetails.text));

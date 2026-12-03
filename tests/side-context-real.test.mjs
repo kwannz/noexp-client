@@ -9,6 +9,7 @@ import { readAssistant } from "../bench/lib/client.mjs";
 import { newConversation, runTracked, startGroup } from "../bench/lib/group.mjs";
 import { APPROVE_ONCE, palaceConfig, toolTurn } from "../bench/lib/tools.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
+import { deferCleanup } from "./helpers/cleanup.mjs";
 
 const earlyText = "Parent-to-do: write a file named parent-pending.txt later.";
 const lateText = "Future-only observation from the parent's second turn.";
@@ -34,7 +35,7 @@ test("side chat sends the fork prefix as reference, excludes later messages and 
   const distDir = path.join(tmpRoot, "dist");
   const documents = path.join(tmpRoot, "documents");
   const workspace = path.join(tmpRoot, "workspace");
-  t.after(() => rm(tmpRoot, { recursive: true, force: true }));
+  deferCleanup(t, () => rm(tmpRoot, { recursive: true, force: true }));
   for (const directory of [distDir, documents, workspace]) await mkdir(directory);
   await writeFile(path.join(distDir, "index.html"), "<!doctype html><title>Side chat acceptance</title>");
   const group = await startGroup({ binary: serverBinary().path, tmpRoot, distDir }, "side-context",
@@ -177,7 +178,7 @@ test("[SIDE-01] the parent's unfinished plan, conversation grant and pending app
   const distDir = path.join(tmpRoot, "dist");
   const documents = path.join(tmpRoot, "documents");
   const workspace = path.join(tmpRoot, "workspace");
-  t.after(() => rm(tmpRoot, { recursive: true, force: true }));
+  deferCleanup(t, () => rm(tmpRoot, { recursive: true, force: true }));
   for (const directory of [distDir, documents, workspace]) await mkdir(directory);
   await writeFile(path.join(distDir, "index.html"), "<!doctype html><title>Side chat acceptance</title>");
   const group = await startGroup({ binary: serverBinary().path, tmpRoot, distDir }, "side-unfinished",
@@ -274,7 +275,7 @@ test("[SIDE-01] the parent's unfinished plan, conversation grant and pending app
 test("[SIDE-01] memory recall in a side chat stops at the fork point", async (t) => {
   const tmpRoot = await mkdtemp(path.join(tmpdir(), "noexp-side-memory-"));
   const distDir = path.join(tmpRoot, "dist");
-  t.after(() => rm(tmpRoot, { recursive: true, force: true }));
+  deferCleanup(t, () => rm(tmpRoot, { recursive: true, force: true }));
   await mkdir(distDir);
   await writeFile(path.join(distDir, "index.html"), "<!doctype html><title>Side chat acceptance</title>");
   const group = await startGroup({ binary: serverBinary().path, tmpRoot, distDir }, "side-memory");

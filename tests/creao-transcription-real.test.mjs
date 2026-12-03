@@ -16,6 +16,7 @@ import { startServer } from "../bench/lib/server.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { chromiumExecutable, clickButton, selectHistoryItem, startTestChromium, until } from "./helpers/chromium.mjs";
 import { bundleAndImport } from "./helpers/ssr.mjs";
+import { deferCleanup } from "./helpers/cleanup.mjs";
 
 const OUT_DIR = path.resolve(".test-cache/creao-transcription");
 
@@ -82,15 +83,15 @@ test("[CREAO-15] the encoder writes 16 kHz mono 16-bit PCM and /transcribe opens
 
 test("[CREAO-15] the server reports a missing program or model and the configured program's failure, and refuses audio it must not pass on", { timeout: 120_000 }, async (t) => {
   const dir = await mkdtemp(path.join(tmpdir(), "noexp-transcription-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  deferCleanup(t, () => rm(dir, { recursive: true, force: true }));
   await writeFile(path.join(dir, "index.html"), "<!doctype html><title>Transcription</title>");
   const model = path.join(dir, "ggml-test.bin");
   await writeFile(model, "model bytes");
   const start = async (name, extraEnv) => {
     const server = await startServer({ binary: serverBinary().path, distDir: dir, dataDir: path.join(dir, name), extraEnv });
-    t.after(() => server.stop());
+    deferCleanup(t, () => server.stop());
     const client = await connect(server, null);
-    t.after(() => client.close());
+    deferCleanup(t, () => client.close());
     return client;
   };
   const { speechWavBase64 } = await bundleAndImport(OUT_DIR, "src/features/preview/transcription.ts", "transcription.mjs");
@@ -126,7 +127,7 @@ test("[CREAO-15] /transcribe in the running app opens the tool, decodes real aud
   const executable = chromiumExecutable();
   if (!executable) return t.skip("Requires a separate test Chromium profile; set NOEXP_TEST_CHROMIUM_BIN");
   const dir = await mkdtemp(path.join(tmpdir(), "noexp-transcription-ui-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  deferCleanup(t, () => rm(dir, { recursive: true, force: true }));
   const distDir = path.join(dir, "dist");
   await build({ logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
   const model = path.join(dir, "ggml-test.bin");
@@ -139,13 +140,13 @@ test("[CREAO-15] /transcribe in the running app opens the tool, decodes real aud
   await writeFile(notAudio, "plain text, not audio");
 
   const browser = await startTestChromium(executable, path.join(dir, "chromium"));
-  t.after(() => browser.stop());
+  deferCleanup(t, () => browser.stop());
 
   const open = async (name, extraEnv) => {
     const server = await startServer({ binary: serverBinary().path, distDir, dataDir: path.join(dir, name), extraEnv });
-    t.after(() => server.stop());
+    deferCleanup(t, () => server.stop());
     const client = await connect(server, null);
-    t.after(() => client.close());
+    deferCleanup(t, () => client.close());
     const chat = await client.command("create_conversation", { title: "Voice memo chat" });
     const page = await browser.open("about:blank");
     const errors = [];

@@ -15,6 +15,7 @@ import { startServer } from "../bench/lib/server.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { chromiumExecutable, clickButton, pressKey, selectHistoryItem, startTestChromium, until } from "./helpers/chromium.mjs";
 import { bundleAndImport } from "./helpers/ssr.mjs";
+import { deferCleanup } from "./helpers/cleanup.mjs";
 
 const OUT_DIR = path.resolve(".test-cache/creao-mcp-mentions");
 const DEMO = path.resolve("examples/mcp-demo-plugin/server.mjs");
@@ -29,7 +30,7 @@ test.after(async () => {
 async function startStack(t, dir, distDir) {
   const gateway = await createGateway();
   let server, client;
-  t.after(async () => {
+  deferCleanup(t, async () => {
     client?.close();
     await server?.stop();
     await gateway.close();
@@ -51,7 +52,7 @@ async function enableDemoPlugin(client) {
 
 test("[CREAO-06] only an enabled plugin's tools are offered, under the names the run gives the model", { timeout: 120_000 }, async (t) => {
   const dir = await mkdtemp(path.join(tmpdir(), "noexp-mcp-mentions-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  deferCleanup(t, () => rm(dir, { recursive: true, force: true }));
   const { mcpMentionTools } = await bundleAndImport(OUT_DIR, "src/features/chat/mcpMentions.ts", "mcpMentions.mjs");
   await writeFile(path.join(dir, "index.html"), "<!doctype html><title>MCP mentions</title>");
   const { client } = await startStack(t, dir, dir);
@@ -80,7 +81,7 @@ test("[CREAO-06] @ in the running app inserts an enabled MCP tool's name, the mo
   const executable = chromiumExecutable();
   if (!executable) return t.skip("Requires a separate test Chromium profile; set NOEXP_TEST_CHROMIUM_BIN");
   const dir = await mkdtemp(path.join(tmpdir(), "noexp-mcp-mentions-ui-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  deferCleanup(t, () => rm(dir, { recursive: true, force: true }));
   const distDir = path.join(dir, "dist");
   await build({ logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
   const { gateway, server, client } = await startStack(t, dir, distDir);
@@ -88,7 +89,7 @@ test("[CREAO-06] @ in the running app inserts an enabled MCP tool's name, the mo
   await client.command("create_conversation", { title: "MCP chat", activeModel: BENCH_MODEL });
 
   const browser = await startTestChromium(executable, path.join(dir, "chromium"));
-  t.after(() => browser.stop());
+  deferCleanup(t, () => browser.stop());
   const page = await browser.open("about:blank");
   const errors = [];
   page.on("Runtime.exceptionThrown", ({ exceptionDetails }) => errors.push(exceptionDetails.exception?.description ?? exceptionDetails.text));

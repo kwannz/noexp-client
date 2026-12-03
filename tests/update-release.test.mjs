@@ -7,6 +7,7 @@ import test from "node:test";
 import { fixBaseUrl, releaseTargets, signedVersion } from "../clients/update-manifest.mjs";
 import { requireUpdatePublicKey, signingOverlay } from "../clients/signing.mjs";
 import { clientArgs } from "../clients/build-args.mjs";
+import { deferCleanup } from "./helpers/cleanup.mjs";
 
 test("scoped signer allows a public-only client build and requires paired keys for signed CI", () => {
   assert.equal(signingOverlay({}), undefined);
@@ -36,7 +37,7 @@ test("a gray desktop build never gets signed updater artifacts, even on a machin
 
 test("stage-release refuses a gray bundle", t => {
   const dir = mkdtempSync(path.join(tmpdir(), "noexp-stage-gray-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  deferCleanup(t, () => rmSync(dir, { recursive: true, force: true }));
   const gray = JSON.parse(readFileSync("crates/desktop/tauri.gray.conf.json", "utf8")).productName;
   mkdirSync(path.join(dir, "bundle", "deb"), { recursive: true });
   mkdirSync(path.join(dir, "bundle", "appimage"), { recursive: true });
@@ -62,7 +63,7 @@ test("release base is an explicit HTTPS directory and targets retain the native 
 
 test("checks official Tauri file and trusted version signatures, and rejects a changed payload, version or filename", t => {
   const dir = mkdtempSync(path.join(tmpdir(), "noexp-signer-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  deferCleanup(t, () => rmSync(dir, { recursive: true, force: true }));
   const signer = (...args) => execFileSync(process.execPath, [
     "node_modules/@tauri-apps/cli/tauri.js", "signer", ...args,
   ], { stdio: "pipe", env: { ...process.env, TAURI_SIGNING_PRIVATE_KEY: "", TAURI_SIGNING_PRIVATE_KEY_PASSWORD: "" } });
@@ -99,7 +100,7 @@ test("one reader returns the trimmed updater public key and names the variable w
     assert.throws(() => requireUpdatePublicKey(env), /NOEXP_UPDATE_PUBLIC_KEY is not set/);
   }
   const dir = mkdtempSync(path.join(tmpdir(), "noexp-manifest-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  deferCleanup(t, () => rmSync(dir, { recursive: true, force: true }));
   const env = { ...process.env };
   delete env.NOEXP_UPDATE_PUBLIC_KEY;
   const run = spawnSync(process.execPath, ["clients/update-manifest.mjs", "--dir", dir, "--base-url", "https://localhost/desktop"], { encoding: "utf8", env });

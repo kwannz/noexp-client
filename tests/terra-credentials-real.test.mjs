@@ -10,15 +10,16 @@ import { ShellClient } from "../bench/lib/client.mjs";
 import { startServer } from "../bench/lib/server.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { bundleHarness } from "./helpers/ssr.mjs";
+import { deferCleanup } from "./helpers/cleanup.mjs";
 
 test("settings describes a real file-backed gateway credential in all three locales", async (t) => {
   const scratch = await mkdtemp(path.join(tmpdir(), "noexp-settings-key-"));
-  t.after(() => rm(scratch, { recursive: true, force: true }));
+  deferCleanup(t, () => rm(scratch, { recursive: true, force: true }));
   const dist = path.join(scratch, "dist");
   await mkdir(dist);
   await writeFile(path.join(dist,"index.html"), "<!doctype html><title>Settings test</title>");
   const server = await startServer({ binary: serverBinary().path, dataDir: path.join(scratch, "data"), distDir: dist });
-  t.after(() => server.stop());
+  deferCleanup(t, () => server.stop());
   const client = new ShellClient(server.port);
   await client.openSession();
   const original = await client.command("get_config");
@@ -32,7 +33,7 @@ test("settings describes a real file-backed gateway credential in all three loca
 
   await mkdir(".test-cache", { recursive: true });
   const bundle = await mkdtemp(path.resolve(".test-cache/settings-key-"));
-  t.after(() => rm(bundle, { recursive: true, force: true }));
+  deferCleanup(t, () => rm(bundle, { recursive: true, force: true }));
   const { I18nProvider, SettingsDrawer } = await bundleHarness(bundle, "settings-key", [
     'export { I18nProvider } from "@/core/i18n";',
     'export { SettingsDrawer } from "@/features/settings/SettingsDrawer";',
@@ -55,12 +56,12 @@ test("settings describes a real file-backed gateway credential in all three loca
 
 test("[UX-KEY-1] a pasted paragraph is refused by the real save path and Settings says why in all three locales", async (t) => {
   const scratch = await mkdtemp(path.join(tmpdir(), "noexp-settings-key-shape-"));
-  t.after(() => rm(scratch, { recursive: true, force: true }));
+  deferCleanup(t, () => rm(scratch, { recursive: true, force: true }));
   const dist = path.join(scratch, "dist");
   await mkdir(dist);
   await writeFile(path.join(dist, "index.html"), "<!doctype html><title>Settings test</title>");
   const server = await startServer({ binary: serverBinary().path, dataDir: path.join(scratch, "data"), distDir: dist });
-  t.after(() => server.stop());
+  deferCleanup(t, () => server.stop());
   const client = new ShellClient(server.port);
   await client.openSession();
   const original = await client.command("get_config");
@@ -76,7 +77,7 @@ test("[UX-KEY-1] a pasted paragraph is refused by the real save path and Setting
 
   await mkdir(".test-cache", { recursive: true });
   const bundle = await mkdtemp(path.resolve(".test-cache/settings-key-shape-"));
-  t.after(() => rm(bundle, { recursive: true, force: true }));
+  deferCleanup(t, () => rm(bundle, { recursive: true, force: true }));
   const { I18nProvider, SaveErrorNotice } = await bundleHarness(bundle, "settings-key-shape", [
     'export { I18nProvider } from "@/core/i18n";',
     'export { SaveErrorNotice } from "@/features/settings/SaveErrorNotice";',

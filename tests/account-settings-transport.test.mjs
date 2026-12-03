@@ -11,6 +11,7 @@ import { startServer } from "../bench/lib/server.mjs";
 import { ShellClient } from "../bench/lib/client.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { bundleHarness } from "./helpers/ssr.mjs";
+import { deferCleanup } from "./helpers/cleanup.mjs";
 
 async function gateway(t) {
   const registered = new Map();
@@ -50,16 +51,16 @@ async function gateway(t) {
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   origin = `http://127.0.0.1:${server.address().port}`;
-  t.after(() => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }));
+  deferCleanup(t, () => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }));
   return { port: server.address().port, requests, enable: () => { malformed = false; } };
 }
 
 test("[NC-CL-09] frontend account commands handle failed discovery, cancellation and rejected browser consent through real HTTP and SSE", { timeout: 120_000 }, async (t) => {
   const scratch = await mkdtemp(path.join(tmpdir(), "noexp-account-transport-"));
-  t.after(() => rm(scratch, { recursive: true, force: true }));
+  deferCleanup(t, () => rm(scratch, { recursive: true, force: true }));
   await mkdir(".test-cache", { recursive: true });
   const bundleDir = await mkdtemp(path.resolve(".test-cache/account-transport-"));
-  t.after(() => rm(bundleDir, { recursive: true, force: true }));
+  deferCleanup(t, () => rm(bundleDir, { recursive: true, force: true }));
   const { createAccountTransport, createHttpShellClient, initialAccountState, reduceAccount, createTranslator, describeAppError } = await bundleHarness(bundleDir, "account-transport", [
     'export { createAccountTransport } from "@/core/transport/accountCommands";',
     'export { createHttpShellClient } from "@/core/transport/httpShell";',
@@ -72,9 +73,9 @@ test("[NC-CL-09] frontend account commands handle failed discovery, cancellation
   await mkdir(dist);
   await writeFile(path.join(dist, "index.html"), "<!doctype html><title>Account transport test</title>");
   const server = await startServer({ binary: serverBinary().path, dataDir: path.join(scratch, "data"), distDir: dist, gatewayPort: peer.port });
-  t.after(() => server.stop());
+  deferCleanup(t, () => server.stop());
   const client = new ShellClient(server.port);
-  t.after(() => client.close());
+  deferCleanup(t, () => client.close());
   await client.openSession();
   await client.openEvents();
   const httpClient = createHttpShellClient({ baseUrl: client.origin, useGlobalBus: false, fetchImpl: (url, options = {}) => {

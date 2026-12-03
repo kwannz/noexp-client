@@ -19,7 +19,7 @@ import { startServer } from "../bench/lib/server.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { bundleHarness } from "./helpers/ssr.mjs";
 import { chromiumExecutable, startTestChromium } from "./helpers/chromium.mjs";
-import { cleanupResources } from "./helpers/cleanup.mjs";
+import { cleanupResources, deferCleanup } from "./helpers/cleanup.mjs";
 import { LOOPBACK_ALIAS, fingerprintOf, freePort, sshdAvailable, startLocalSshd } from "./helpers/localSshd.mjs";
 
 async function until(check, description, timeout = 15000) {
@@ -93,7 +93,7 @@ test("[SSH-01-UI] environment switcher connects, browses, runs, forwards and rel
     const ssh = () => useSshStore.getState();
     // The same live status feed the app subscribes to (src/app/useRunEvents.ts).
     const unlisten = await ipc.listen("ssh:status_updated", (summary) => useSshStore.getState().upsert(summary));
-    t.after(() => unlisten());
+    deferCleanup(t, () => unlisten());
     const conversation = await ipc.createConversation({ title: "Remote work" });
     const switcherProps = (open) => ({
       conversationId: conversation.id, localPath: null, open, onOpenChange() {},
@@ -469,10 +469,10 @@ test("[SSH-01-UI] at 390px the real app switches a conversation to an SSH host a
     // SQLite triggers on the app's database). Switching to a local folder abandons it, and its
     // cleanup fails after the switch was stored: the switch must still show as done, with a warning.
     const db = new DatabaseSync(server.dbPath);
-    t.after(() => db.close());
+    deferCleanup(t, () => db.close());
     const { id: conversationId } = db.prepare("SELECT id FROM conversations WHERE ssh_profile_id IS NOT NULL").get();
     const backend = new ShellClient(server.port);
-    t.after(() => backend.close());
+    deferCleanup(t, () => backend.close());
     assert.equal((await backend.openSession()).status, 200);
     db.exec("CREATE TRIGGER pause_creation BEFORE UPDATE OF workspace_creation_pending ON conversations WHEN OLD.workspace_creation_pending = 1 AND NEW.workspace_creation_pending = 0 BEGIN SELECT RAISE(ABORT, 'published before switching'); END;");
     assert.match((await backend.commandRaw("create_workspace", { conversationId })).text, /published before switching/);
