@@ -119,9 +119,9 @@ impl AppContext {
                         .background_tracker
                         .prepare_cancel(&task_id)
                         .is_some_and(|route| route.callback_triggered);
-                    let run_ok = run_id
-                        .or(target_id)
-                        .is_some_and(|rid| self.runner.cancel_run(&rid));
+                    let run_ok = run_id.or(target_id).is_some_and(|rid| {
+                        self.pi.cancel_run(&rid) || self.runner.cancel_run(&rid)
+                    });
                     cb_ok || run_ok
                 }
                 BackgroundTaskKind::Ssh | BackgroundTaskKind::Plugin => self
@@ -231,7 +231,7 @@ impl AppContext {
             BackgroundTaskKind::AgentRun | BackgroundTaskKind::SubAgent => {
                 let mut ok = route.callback_triggered;
                 if let Some(ref rid) = route.run_id.or(route.target_id) {
-                    if self.runner.cancel_run(rid) {
+                    if self.pi.cancel_run(rid) || self.runner.cancel_run(rid) {
                         ok = true;
                     }
                 }
@@ -240,7 +240,7 @@ impl AppContext {
             BackgroundTaskKind::Schedule => {
                 let mut ok = route.callback_triggered;
                 if let Some(ref rid) = route.run_id {
-                    if self.runner.cancel_run(rid) {
+                    if self.pi.cancel_run(rid) || self.runner.cancel_run(rid) {
                         ok = true;
                     }
                 }
@@ -261,7 +261,7 @@ impl AppContext {
             BackgroundTaskKind::Plugin => {
                 let mut ok = route.callback_triggered;
                 if let Some(ref rid) = route.run_id.or(route.target_id) {
-                    if self.runner.cancel_run(rid) {
+                    if self.pi.cancel_run(rid) || self.runner.cancel_run(rid) {
                         ok = true;
                     }
                 }
@@ -342,6 +342,17 @@ impl AppContext {
         (wrapped, root_run_id)
     }
 
+    fn build_ssh_bridge_callback(&self) -> crate::pi::bridge::SshExecCallback {
+        let ctx = self.clone();
+        Arc::new(move |req, sink| {
+            let ctx = ctx.clone();
+            Box::pin(async move {
+                let res = ctx.execute_ssh_command(req, sink.as_ref()).await?;
+                Ok(serde_json::to_value(res)?)
+            })
+        })
+    }
+
     pub(crate) fn send_message_tracked(
         &self,
         req: SendMessageRequest,
@@ -354,7 +365,10 @@ impl AppContext {
             title
         };
         let (tracked_sink, root_slot) = self.wrap_run_tracking_sink(sink, label);
-        let (started, start_gate) = self.runner.spawn_send_message_gated(req, tracked_sink)?;
+        let ssh_cb = Some(self.build_ssh_bridge_callback());
+        let (started, start_gate) =
+            self.pi
+                .spawn_send_message_gated(req, None, ssh_cb, tracked_sink)?;
         {
             let mut guard = root_slot
                 .lock()
@@ -372,7 +386,10 @@ impl AppContext {
     ) -> AppResult<RunStartedResponse> {
         let label = format!("Retry ({})", req.model);
         let (tracked_sink, root_slot) = self.wrap_run_tracking_sink(sink, label);
-        let (started, start_gate) = self.runner.spawn_retry_message_gated(req, tracked_sink)?;
+        let ssh_cb = Some(self.build_ssh_bridge_callback());
+        let (started, start_gate) = self
+            .pi
+            .spawn_retry_message_gated(req, ssh_cb, tracked_sink)?;
         {
             let mut guard = root_slot
                 .lock()
@@ -384,7 +401,7 @@ impl AppContext {
     }
 
     pub(crate) fn cancel_run_tracked(&self, run_id: &str) -> bool {
-        let ok = self.runner.cancel_run(run_id);
+        let ok = self.pi.cancel_run(run_id) || self.runner.cancel_run(run_id);
         if ok {
             let sink = self.broadcast_sink();
             if self

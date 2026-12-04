@@ -20,6 +20,9 @@ use crate::account::AccountService;
 use crate::background_tracker::BackgroundTaskTracker;
 use crate::event_log::{EventReplayBatch, EventReplayLog, EventSubscription};
 use crate::memory_router::RoutedMemoryStore;
+use crate::pi::{
+    migrate_legacy_conversations_on_startup, AppCredentialProvider, PiRuntime, PiRuntimePaths,
+};
 use crate::startup_cleanup::StartupCleanupFailure;
 
 /// Single composition root wiring all backend crates (`store`, `net`, `drivers`, `core`)
@@ -33,6 +36,7 @@ pub struct AppContext {
     pub approval_gate: Arc<AskGate>,
     pub ssh: Arc<SshManager>,
     pub memory: Arc<RoutedMemoryStore>,
+    pub pi: PiRuntime,
     pub runner: RunEngine,
     pub fanout: FanoutController,
     pub group_chat: core::orchestrate::group_chat::GroupChat,
@@ -222,6 +226,7 @@ impl AppContext {
         // Card 2.3 / M12 #4, HOTSPOT-CMD-01: every Command variant is declared exactly once.
         crate::command_registry::validate_command_registry()?;
         let account = Arc::new(AccountService::new(model_client.account_client())?);
+        let raw_model_client = model_client.clone();
         let model_client: Arc<dyn ModelClient> = Arc::new(model_client);
 
         // R5 Startup Crash Recovery (Card 1.7 / M18): transition any lingering in-progress
@@ -346,12 +351,35 @@ impl AppContext {
         .with_workspace_documents(workspace_documents)
         .with_workspace_host(Arc::clone(&workspace_host_dyn))
         .with_data_dir(data_dir.clone())
-        .with_wakeup_sink(wakeup_sink);
-        let runner = match computer {
+        .with_wakeup_sink(Arc::clone(&wakeup_sink));
+        let runner = match computer.clone() {
             Some(driver) => runner.with_computer_driver(driver),
             None => runner,
         };
         let runner = core::orchestrate::wire_orchestrator(runner);
+
+        let pi_paths = PiRuntimePaths::from_data_dir(&data_dir);
+        let _migrated = migrate_legacy_conversations_on_startup(&store, &pi_paths)?;
+        let credentials = Arc::new(AppCredentialProvider::new(
+            Arc::clone(&store),
+            Arc::clone(&account),
+        ));
+        let pi = PiRuntime::new(
+            Arc::clone(&store),
+            raw_model_client,
+            Arc::clone(&model_client),
+            credentials,
+            &data_dir,
+            Arc::clone(&browser),
+            Arc::clone(&ssh),
+            Arc::clone(&memory),
+            Arc::clone(&approval_gate),
+            Some(Arc::clone(&workspace_host_dyn)),
+            Arc::new(core::tools::ComputerControl::default()),
+        )?;
+        if let Some(driver) = computer {
+            pi.set_computer_driver(driver);
+        }
         // Persist PLG-011 protocol defects (including asynchronous post-response duplicate JSON-RPC
         // IDs) into SQLite; the next run reads its plugin tool snapshot from there.
         {
@@ -392,6 +420,7 @@ impl AppContext {
             approval_gate,
             ssh,
             memory,
+            pi,
             runner,
             fanout: FanoutController::new(),
             group_chat: Default::default(),
@@ -416,12 +445,14 @@ impl AppContext {
     }
 
     pub fn with_workspace_host(mut self, host: Arc<dyn WorkspaceHost>) -> Self {
+        self.pi.set_workspace_host(Arc::clone(&host));
         self.runner = self.runner.with_workspace_host(Arc::clone(&host));
         self.workspace_host = Some(host);
         self
     }
 
     pub fn with_computer_driver(mut self, driver: Arc<dyn ComputerDriver>) -> Self {
+        self.pi.set_computer_driver(Arc::clone(&driver));
         self.runner = self.runner.with_computer_driver(driver);
         self
     }

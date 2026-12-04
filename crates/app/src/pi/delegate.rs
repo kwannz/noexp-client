@@ -1,0 +1,559 @@
+//! 职责：基于 `PiRuntime` 的短生命周期隔离 `pi` 会话执行 `delegate` 子代理任务及独立只读 `verifier` 验收回合。
+//! 边界与依赖：位于 `crates/app/src/pi`，仅依赖 `PiRuntime`、`kernel` 与 `store::SqliteStore`，不引用旧 `core::run` 或 `core::orchestrate`。
+//! 核心不变量/约束：子代理永远禁止递归 `delegate`；只读角色强制 `Plan` 模式与只读工具集；验收回合法定记录 `delegate_verified` 审计轨迹。
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use chrono::Utc;
+use kernel::pi::{PiBuiltinTool, PiProxyEvent};
+use kernel::{
+    AppResult, EventSink, GlobalConfig, ModelStreamRequest, PermissionMode, RunPhase,
+    RunTraceEvent, Store as _, TokenUsage,
+};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use tokio::sync::{watch, Semaphore};
+use tokio::task::JoinSet;
+use uuid::Uuid;
+
+use super::bridge::{bridged_tool_names, DelegateCallSpec};
+use super::projector::encode_prompt_and_attachments;
+use super::runtime::{EphemeralTurnSpec, PiRuntime, RootTerminalKind};
+use super::sequencer::PiRunSequencer;
+use super::side_chat::wrap_untrusted_block;
+use super::turn_exec::PreparedRootTurn;
+
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct WorkerStructuredConclusion {
+    pub(crate) status: Option<String>,
+    pub(crate) summary: Option<String>,
+    pub(crate) conclusion: Option<String>,
+    #[serde(default)]
+    pub(crate) evidence: Vec<Value>,
+    #[serde(default)]
+    pub(crate) unverified: Vec<String>,
+    #[serde(default)]
+    pub(crate) blockers: Vec<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct VerifierVerdictJson {
+    passed: Option<bool>,
+    status: Option<String>,
+    rework: Option<String>,
+    summary: Option<String>,
+}
+
+/// Parses optional M8 v2 JSON conclusion (`{"status","summary","evidence","unverified","blockers"}`),
+/// falling back to raw trimmed text when the reply is prose.
+pub(crate) fn parse_structured_conclusion(raw: &str) -> (Option<String>, String) {
+    let (status, summary, _) = parse_structured_conclusion_with_evidence(raw);
+    (status, summary)
+}
+
+pub(crate) fn parse_structured_conclusion_with_evidence(
+    raw: &str,
+) -> (Option<String>, String, Vec<String>) {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return (None, String::new(), Vec::new());
+    }
+    let candidate = strip_code_fence(trimmed);
+
+    if let Ok(parsed) = serde_json::from_str::<WorkerStructuredConclusion>(candidate) {
+        if parsed.status.is_some() || parsed.summary.is_some() || parsed.conclusion.is_some() {
+            let mut parts: Vec<String> = Vec::new();
+            let main_text = parsed.summary.or(parsed.conclusion);
+            if let Some(s) = main_text
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+            {
+                parts.push(s);
+            }
+            if !parsed.unverified.is_empty() {
+                parts.push(format!("Unverified: {}", parsed.unverified.join(", ")));
+            }
+            if !parsed.blockers.is_empty() {
+                parts.push(format!("Blockers: {}", parsed.blockers.join(", ")));
+            }
+            let evidence_ids: Vec<String> = parsed
+                .evidence
+                .iter()
+                .filter_map(|v| {
+                    v.as_str()
+                        .map(str::to_string)
+                        .or_else(|| v.get("refId").and_then(Value::as_str).map(str::to_string))
+                        .or_else(|| v.get("id").and_then(Value::as_str).map(str::to_string))
+                })
+                .filter(|s| !s.trim().is_empty())
+                .collect();
+            let status_norm = parsed.status.map(|s| s.trim().to_ascii_lowercase());
+            return (status_norm, parts.join("\n"), evidence_ids);
+        }
+    }
+    (None, trimmed.to_string(), Vec::new())
+}
+
+fn strip_code_fence(trimmed: &str) -> &str {
+    trimmed
+        .strip_prefix("```json")
+        .or_else(|| trimmed.strip_prefix("```"))
+        .map(|s| s.trim().trim_end_matches("```").trim())
+        .unwrap_or(trimmed)
+}
+
+fn is_read_only_role(role: &str) -> bool {
+    matches!(
+        role.trim().to_ascii_lowercase().as_str(),
+        "researcher" | "verifier" | "research_scientist"
+    )
+}
+
+pub(crate) fn default_acceptance_criteria_for_role(role: &str) -> Option<&'static str> {
+    match role.trim().to_ascii_lowercase().as_str() {
+        "researcher" | "research_scientist" => Some(
+            "Deliver a concise, evidence-grounded summary answering every part of the task with concrete file or output citations.",
+        ),
+        "software_engineer" | "builder" => Some(
+            "Complete the requested implementation cleanly, verify compilation/tests where applicable, and report concrete evidence.",
+        ),
+        "operator" | "operations_specialist" => Some(
+            "Inspect or execute the requested operational check safely and report exact command evidence.",
+        ),
+        "general" => Some(
+            "Return structured JSON with summary and verifiable evidence matching the task.",
+        ),
+        _ => None,
+    }
+}
+
+fn build_exclude_tools(read_only: bool) -> Vec<String> {
+    let names = bridged_tool_names();
+    let mut excluded = vec![names.delegate.to_string()];
+    if read_only {
+        excluded.push(PiBuiltinTool::Write.as_str().to_string());
+        excluded.push(PiBuiltinTool::Edit.as_str().to_string());
+        excluded.push(PiBuiltinTool::Bash.as_str().to_string());
+        excluded.push(names.remember.to_string());
+        excluded.push(names.computer_act.to_string());
+    }
+    excluded
+}
+
+pub(crate) async fn execute_delegated_sub_run(
+    runtime: &PiRuntime,
+    spec: DelegateCallSpec,
+    sink: Arc<dyn EventSink>,
+    cancel_rx: watch::Receiver<bool>,
+) -> AppResult<Value> {
+    let sub_run_id = format!("sub-{}", Uuid::new_v4());
+    let read_only = is_read_only_role(&spec.role);
+    let effective_mode = if read_only {
+        PermissionMode::Plan
+    } else {
+        spec.parent_mode
+    };
+    let timeout = Duration::from_secs(spec.max_duration_secs.unwrap_or(180).clamp(5, 600));
+    let effective_criteria = spec
+        .acceptance_criteria
+        .clone()
+        .or_else(|| default_acceptance_criteria_for_role(&spec.role).map(str::to_string));
+
+    record_sub_trace(
+        runtime,
+        &sub_run_id,
+        Some(&spec.parent_run_id),
+        &spec.conversation_id,
+        Some(&spec.role),
+        "sub_run_start",
+        &format!("parent={} role={}", spec.parent_run_id, spec.role),
+    );
+
+    let step_note = match spec.max_tool_steps {
+        Some(s) => format!(" Stay within at most {s} tool calls."),
+        None => String::new(),
+    };
+    let system_note = format!(
+        "You are a delegated '{}' sub-agent working on a bounded task.{step_note} Do not attempt further delegation.",
+        spec.role
+    );
+    let base_prompt = match effective_criteria.as_deref() {
+        Some(criteria) => format!("Task:\n{}\n\nAcceptance Criteria:\n{}", spec.task, criteria),
+        None => spec.task.clone(),
+    };
+
+    let mut current_prompt = base_prompt.clone();
+    let mut final_status = "completed".to_string();
+    let mut conclusion = String::new();
+    let mut evidence_ids: Vec<String> = Vec::new();
+    let mut bash_exit_codes: Vec<i32> = Vec::new();
+    let mut verified = false;
+    let mut verifier_summary: Option<String> = None;
+    let mut rework_attempts: u32 = 0;
+
+    for rework in 0..=1_u32 {
+        rework_attempts = rework;
+        let worker_spec = EphemeralTurnSpec {
+            run_id: if rework == 0 {
+                sub_run_id.clone()
+            } else {
+                format!("{sub_run_id}-rework-{rework}")
+            },
+            conversation_id: spec.conversation_id.clone(),
+            model_id: spec.model_id.clone(),
+            prompt: current_prompt.clone(),
+            append_system_prompts: vec![system_note.clone()],
+            workspace_cwd: spec.workspace_cwd.clone(),
+            workspace_root: spec.workspace_root.clone(),
+            mode_override: Some(effective_mode),
+            exclude_tools: build_exclude_tools(read_only),
+            timeout,
+            cancel_rx: cancel_rx.clone(),
+        };
+
+        let worker_out = runtime
+            .run_ephemeral_turn(worker_spec, Arc::clone(&sink))
+            .await?;
+        if worker_out.cancelled {
+            return Ok(json!({
+                "status": "cancelled",
+                "role": spec.role,
+                "summary": worker_out.content,
+                "conclusion": worker_out.content,
+                "evidence": [],
+                "childRunId": sub_run_id,
+                "reworkAttempts": rework_attempts,
+                "verified": false,
+            }));
+        }
+
+        bash_exit_codes = worker_out.bash_exit_codes;
+        let (reported_status, parsed_conc, parsed_ev) =
+            parse_structured_conclusion_with_evidence(&worker_out.content);
+        final_status = reported_status.unwrap_or_else(|| "completed".to_string());
+        conclusion = parsed_conc;
+        evidence_ids = parsed_ev;
+
+        if final_status != "completed" {
+            break;
+        }
+        let Some(ref criteria) = effective_criteria else {
+            break;
+        };
+
+        let evidence_str = if evidence_ids.is_empty() {
+            "(NONE — no stored evidence references exist)".to_string()
+        } else {
+            evidence_ids.join(", ")
+        };
+        let verifier_prompt = format!(
+            "Evaluate whether the worker output satisfies the acceptance criteria.\n\n\
+             Task:\n{}\n\n\
+             Acceptance Criteria:\n{criteria}\n\n\
+             Worker Role: {}\n\
+             Worker Conclusion:\n{conclusion}\n\n\
+             Verified Stored Evidence Refs: {evidence_str}\n\n\
+             Reply with ONLY one JSON object matching: {{\"passed\": true|false, \"criteria\": [{{\"text\": \"...\", \"result\": \"met\"|\"not_met\"|\"unknown\", \"checked\": \"ref_... or what you inspected\"}}], \"rework\": \"...\"}}",
+            spec.task, spec.role
+        );
+        let ver_run_id = format!("ver-{}", Uuid::new_v4());
+        record_sub_trace(
+            runtime,
+            &ver_run_id,
+            Some(&spec.parent_run_id),
+            &spec.conversation_id,
+            Some("verifier"),
+            "sub_run_start",
+            &format!("parent={} role=verifier", spec.parent_run_id),
+        );
+        let ver_spec = EphemeralTurnSpec {
+            run_id: ver_run_id.clone(),
+            conversation_id: spec.conversation_id.clone(),
+            model_id: spec.model_id.clone(),
+            prompt: verifier_prompt,
+            append_system_prompts: vec![
+                "You are an independent read-only verifier sub-agent.".to_string()
+            ],
+            workspace_cwd: spec.workspace_cwd.clone(),
+            workspace_root: spec.workspace_root.clone(),
+            mode_override: Some(PermissionMode::Plan),
+            exclude_tools: build_exclude_tools(true),
+            timeout: Duration::from_secs(90).min(timeout),
+            cancel_rx: cancel_rx.clone(),
+        };
+        let Ok(ver_out) = runtime
+            .run_ephemeral_turn(ver_spec, Arc::clone(&sink))
+            .await
+        else {
+            break;
+        };
+        let candidate = strip_code_fence(ver_out.content.trim());
+        if let Ok(verdict) = serde_json::from_str::<VerifierVerdictJson>(candidate) {
+            if let Some(passed) = verdict.passed {
+                verified = passed;
+                verifier_summary = verdict.rework.or(verdict.summary);
+            } else if let Some(st) = verdict.status {
+                let st_low = st.trim().to_ascii_lowercase();
+                verified = st_low != "failed" && st_low != "incomplete";
+                verifier_summary = verdict.summary.or(verdict.rework);
+            }
+        } else {
+            verified = false;
+            verifier_summary = Some(ver_out.content.trim().to_string());
+        }
+
+        if !verified && rework == 0 {
+            let feedback = verifier_summary
+                .clone()
+                .unwrap_or_else(|| "Acceptance criteria were not met.".to_string());
+            record_sub_trace(
+                runtime,
+                &ver_run_id,
+                Some(&spec.parent_run_id),
+                &spec.conversation_id,
+                Some("verifier"),
+                "verifier_rejected",
+                &feedback,
+            );
+            record_sub_trace(
+                runtime,
+                &spec.parent_run_id,
+                None,
+                &spec.conversation_id,
+                Some(&spec.role),
+                "delegate_rework",
+                &format!("role={} rework=1 feedback={feedback}", spec.role),
+            );
+            current_prompt = format!("{base_prompt}\n\nVerifier Rework Feedback:\n{feedback}");
+            continue;
+        }
+
+        if !verified {
+            final_status = "incomplete".to_string();
+        }
+        let has_ev = !evidence_ids.is_empty() || !conclusion.trim().is_empty();
+        record_sub_trace(
+            runtime,
+            &spec.parent_run_id,
+            None,
+            &spec.conversation_id,
+            Some(&spec.role),
+            "delegate_verified",
+            &format!(
+                "role={} passed={verified} has_evidence={has_ev} rework={rework}",
+                spec.role
+            ),
+        );
+        break;
+    }
+
+    record_sub_trace(
+        runtime,
+        &sub_run_id,
+        Some(&spec.parent_run_id),
+        &spec.conversation_id,
+        Some(&spec.role),
+        "sub_run_end",
+        &format!("status={final_status} verified={verified}"),
+    );
+
+    Ok(json!({
+        "status": final_status,
+        "role": spec.role,
+        "summary": conclusion,
+        "conclusion": conclusion,
+        "evidence": evidence_ids,
+        "childRunId": sub_run_id,
+        "reworkAttempts": rework_attempts,
+        "verified": verified,
+        "verificationFeedback": verifier_summary,
+        "verifierSummary": verifier_summary,
+        "bashExitCodes": bash_exit_codes,
+    }))
+}
+
+fn record_sub_trace(
+    runtime: &PiRuntime,
+    run_id: &str,
+    parent_run_id: Option<&str>,
+    conversation_id: &str,
+    role: Option<&str>,
+    event: &str,
+    summary: &str,
+) {
+    let trace = RunTraceEvent {
+        run_id: run_id.to_string(),
+        parent_run_id: parent_run_id.map(str::to_string),
+        conversation_id: conversation_id.to_string(),
+        seq: 0,
+        ts: Utc::now().to_rfc3339(),
+        phase: "executing_tool".to_string(),
+        turn: 1,
+        attempt: 1,
+        step: 0,
+        role: role.map(str::to_string),
+        event: event.to_string(),
+        error_code: None,
+        summary: summary.to_string(),
+    };
+    if let Err(err) = runtime.store().append_run_trace(&trace) {
+        tracing::warn!(
+            code = "TRC-002",
+            run_id,
+            error = %err,
+            "Failed recording delegated sub-run trace"
+        );
+    }
+}
+
+impl PiRuntime {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn execute_direct_delegations_turn(
+        &self,
+        turn: &mut PreparedRootTurn,
+        cfg: &GlobalConfig,
+        conv: &kernel::Conversation,
+        bound_ws: Option<std::path::PathBuf>,
+        sequencer: &PiRunSequencer,
+        has_confirmed_steers: &mut bool,
+        sink: Arc<dyn EventSink>,
+    ) -> AppResult<RootTerminalKind> {
+        sequencer.emit_phase(
+            RunPhase::ExecutingTool,
+            Some(format!(
+                "Delegating directly to {} role(s)...",
+                turn.direct_delegations.len()
+            )),
+        );
+        let sem = Arc::new(Semaphore::new(3));
+        let mut set: JoinSet<(usize, Value)> = JoinSet::new();
+        let cwd = bound_ws
+            .clone()
+            .unwrap_or_else(|| self.paths().scratch_workspace_dir.clone());
+
+        for (idx, item) in turn.direct_delegations.clone().into_iter().enumerate() {
+            let sem_c = Arc::clone(&sem);
+            let rt_c = self.clone();
+            let sink_c = Arc::clone(&sink);
+            let cancel_c = turn.cancel_rx.clone();
+            let spec = DelegateCallSpec {
+                parent_run_id: turn.run_id.clone(),
+                conversation_id: turn.conversation_id.clone(),
+                model_id: turn.model_id.clone(),
+                parent_mode: conv.permission_mode,
+                workspace_cwd: cwd.clone(),
+                workspace_root: bound_ws.clone(),
+                role: item.role_id.clone(),
+                task: item.task,
+                acceptance_criteria: default_acceptance_criteria_for_role(&item.role_id)
+                    .map(str::to_string),
+                max_tool_steps: Some(24),
+                max_duration_secs: Some(180),
+            };
+            set.spawn(async move {
+                let _permit = sem_c.acquire_owned().await;
+                let res = match execute_delegated_sub_run(&rt_c, spec, sink_c, cancel_c).await {
+                    Ok(val) => val,
+                    Err(err) => json!({
+                        "status": "failed",
+                        "role": item.role_id,
+                        "summary": err.to_string(),
+                        "conclusion": err.to_string(),
+                        "evidence": [],
+                        "verified": false,
+                    }),
+                };
+                (idx, res)
+            });
+        }
+
+        let mut results: Vec<(usize, Value)> = Vec::new();
+        while let Some(joined) = set.join_next().await {
+            if let Ok(pair) = joined {
+                results.push(pair);
+            }
+        }
+        results.sort_by_key(|(idx, _)| *idx);
+
+        if *turn.cancel_rx.borrow() {
+            return self.finalize_cancelled_without_pi(turn, sequencer, *has_confirmed_steers);
+        }
+
+        let mut synthesis_cards = Vec::with_capacity(results.len());
+        for (_, val) in &results {
+            if let Ok(pretty) = serde_json::to_string_pretty(val) {
+                let block = format!("```json\n{pretty}\n```\n\n");
+                sequencer.emit_delta(&block);
+                synthesis_cards.push(pretty);
+            }
+        }
+
+        let synth_system = "You are noexp. Synthesize the completed delegated role cards below into one concise, well-structured final reply for the user. Preserve failure/incomplete statuses honestly and cite any verified evidence IDs. Do not call tools or invent unverified facts.";
+        let untrusted_cards = wrap_untrusted_block(
+            "untrusted_tool_output",
+            r#"tool="direct_delegations""#,
+            &synthesis_cards.join("\n---\n"),
+        );
+        let synth_user = format!(
+            "Synthesize these {} delegated sub-run results into a concise final answer:\n\n{}",
+            synthesis_cards.len(),
+            untrusted_cards
+        );
+        let mut input = vec![json!({
+            "role": "user",
+            "content": [{ "type": "input_text", "text": synth_user }]
+        })];
+        while let Ok(steered) = turn.steer_rx.try_recv() {
+            let (formatted, _) =
+                encode_prompt_and_attachments(&steered.content, &steered.attachments);
+            input.push(json!({
+                "role": "user",
+                "content": [{ "type": "input_text", "text": formatted }]
+            }));
+        }
+
+        sequencer.emit_phase(RunPhase::Streaming, None);
+        let mut cancel_rx = turn.cancel_rx.clone();
+        let req = ModelStreamRequest {
+            directory_wait: Duration::ZERO,
+            config: cfg,
+            model: &turn.model_id,
+            instructions: synth_system,
+            input: input.as_slice().into(),
+            tools: &[],
+            reasoning_effort: turn.reasoning_effort,
+            on_accepted: None,
+            on_notice: None,
+            prompt_cache_key: None,
+        };
+        let on_delta = |r: &str, t: &str| {
+            sequencer.emit_reasoning(r);
+            sequencer.emit_delta(t);
+        };
+        let out = self
+            .model_client()
+            .stream_turn(req, &mut cancel_rx, &on_delta)
+            .await
+            .map_err(|f| f.error)?;
+        if out.cancelled || *turn.cancel_rx.borrow() {
+            return self.finalize_cancelled_without_pi(turn, sequencer, *has_confirmed_steers);
+        }
+        sequencer.handle_proxy_event(PiProxyEvent::Usage(out.reported_usage));
+
+        let _rewrote =
+            self.commit_root_projection(turn, sequencer, *has_confirmed_steers, false)?;
+        let _state_saved = self.store().upsert_run_state(
+            &turn.run_id,
+            None,
+            &turn.conversation_id,
+            &turn.assistant_message_id,
+            &turn.model_id,
+            RunPhase::Completed,
+        );
+        let usage: Option<TokenUsage> = sequencer.aggregated_token_usage();
+        let budget = self.store().get_token_budget(&turn.conversation_id)?;
+        sequencer.finish_completed(usage, budget, sequencer.reasoning_duration_ms());
+        Ok(RootTerminalKind::Completed)
+    }
+}

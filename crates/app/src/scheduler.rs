@@ -269,8 +269,14 @@ pub async fn execute_schedule_job_with_timeout(
             preload_skills: Vec::new(),
         };
 
-        let started_run = match ctx.runner.spawn_send_message(req, capture_sink) {
-            Ok(started) => started,
+        let started_run = match ctx
+            .pi
+            .spawn_send_message_gated(req, None, None, capture_sink)
+        {
+            Ok((started, gate)) => {
+                gate.release();
+                started
+            }
             Err(err) => {
                 final_status = ScheduleFinalStatus::Failed;
                 final_summary = err.to_string();
@@ -338,7 +344,7 @@ pub async fn execute_schedule_job_with_timeout(
                 break;
             }
             WaitOutcome::UserCancelled => {
-                let _cancelled = ctx.runner.cancel_run(&started_run.run_id);
+                let _cancelled = ctx.cancel_run_tracked(&started_run.run_id);
                 let _settled = tokio::time::timeout(settle_timeout, &mut rx).await;
                 final_status = ScheduleFinalStatus::Cancelled;
                 final_summary = format!("Scheduled job '{}' was cancelled", job.name);
@@ -361,14 +367,14 @@ pub async fn execute_schedule_job_with_timeout(
                 break;
             }
             WaitOutcome::RunFinished(Err(_)) => {
-                let _cancelled = ctx.runner.cancel_run(&started_run.run_id);
+                let _cancelled = ctx.cancel_run_tracked(&started_run.run_id);
                 final_status = ScheduleFinalStatus::Failed;
                 final_summary = "Scheduled run event channel dropped before completion".to_string();
                 final_error_code = Some("SCH-010".to_string());
                 break;
             }
             WaitOutcome::TimedOut => {
-                let cancel_sent = ctx.runner.cancel_run(&started_run.run_id);
+                let cancel_sent = ctx.cancel_run_tracked(&started_run.run_id);
                 match tokio::time::timeout(settle_timeout, &mut rx).await {
                     Ok(Ok(_terminal_outcome)) => {}
                     Ok(Err(_closed)) => {

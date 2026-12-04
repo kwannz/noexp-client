@@ -84,10 +84,10 @@ impl AppContext {
         req: GroupMessageRequest,
         sink: Arc<dyn EventSink>,
     ) -> AppResult<GroupRoundStarted> {
-        self.group_chat.start(&self.runner, req, sink)
+        self.pi.send_group_message(req, sink)
     }
 
     pub fn cancel_group_round(&self, round_id: &str) -> bool {
-        self.group_chat.cancel(&self.runner, round_id)
+        self.pi.cancel_group_round(round_id)
     }
 }

@@ -42,8 +42,8 @@ impl AppContext {
         sink: Arc<dyn EventSink>,
     ) -> AppResult<FanoutSessionView> {
         let tracked = self.wrap_fanout_sink(sink);
-        self.fanout
-            .start_prompt_fanout(&self.runner, conversation_id, prompt, targets, tracked)
+        self.pi
+            .start_prompt_fanout(conversation_id, prompt, targets, tracked)
             .await
     }
 
@@ -52,8 +52,7 @@ impl AppContext {
         session_id: Option<&str>,
         conversation_id: Option<&str>,
     ) -> AppResult<Option<FanoutSessionView>> {
-        self.fanout
-            .get_fanout_session(&self.runner, session_id, conversation_id)
+        self.pi.get_fanout_session(session_id, conversation_id)
     }
 
     pub async fn merge_fanout_branch(
@@ -63,8 +62,8 @@ impl AppContext {
         sink: Arc<dyn EventSink>,
     ) -> AppResult<FanoutSessionView> {
         let tracked = self.wrap_fanout_sink(sink);
-        self.fanout
-            .merge_fanout_branch(&self.runner, session_id, branch_id, tracked)
+        self.pi
+            .merge_fanout_branch(session_id, branch_id, tracked)
             .await
     }
 
@@ -74,8 +73,6 @@ impl AppContext {
         sink: Arc<dyn EventSink>,
     ) -> AppResult<FanoutSessionView> {
         let tracked = self.wrap_fanout_sink(sink);
-        self.fanout
-            .discard_fanout(&self.runner, session_id, tracked)
-            .await
+        self.pi.discard_fanout(session_id, tracked).await
     }
 }

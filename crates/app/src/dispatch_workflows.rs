@@ -413,7 +413,8 @@ impl AppContext {
                 "Review the current plan and approve it before running it.".to_string(),
             ));
         }
-        let reply_active = self.runner.is_conversation_active(conversation_id)
+        let reply_active = self.pi.is_conversation_active(conversation_id)
+            || self.runner.is_conversation_active(conversation_id)
             || self.list_background_tasks()?.iter().any(|task| {
                 task.conversation_id.as_deref() == Some(conversation_id)
                     && task.kind == BackgroundTaskKind::AgentRun

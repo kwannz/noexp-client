@@ -32,6 +32,7 @@ pub mod event_log;
 pub mod local_folders;
 pub mod logging;
 pub mod memory_router;
+pub mod pi;
 pub mod preview;
 pub mod scheduler;
 pub mod startup_cleanup;

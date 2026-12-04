@@ -29,8 +29,8 @@ fn cancelled<T>(outcome: Result<T, Option<String>>) -> AppResult<T> {
 }
 
 impl AppContext {
-    fn desktop_driver(&self) -> AppResult<&dyn ComputerDriver> {
-        self.runner.computer_driver().ok_or_else(|| {
+    fn desktop_driver(&self) -> AppResult<Arc<dyn ComputerDriver>> {
+        self.pi.computer_driver().ok_or_else(|| {
             AppError::coded(
                 "CMP-044",
                 kernel::ErrorClass::UserFixable,
@@ -61,7 +61,7 @@ impl AppContext {
         ComputerCallContext {
             driver,
             approvals: self.approval_gate.as_ref(),
-            control: self.runner.computer_control(),
+            control: self.pi.computer_control(),
             store: Some(self.store.as_ref()),
             run_id: None,
             conversation_id,
@@ -79,7 +79,8 @@ impl AppContext {
         &self,
         app: Option<&str>,
     ) -> AppResult<Vec<ComputerWindowInfo>> {
-        list_permitted_computer_windows(self.desktop_driver()?, app, None).await
+        let driver = self.desktop_driver()?;
+        list_permitted_computer_windows(driver.as_ref(), app, None).await
     }
 
     pub async fn snapshot_computer(
@@ -89,7 +90,7 @@ impl AppContext {
     ) -> AppResult<ComputerSnapshotResult> {
         let driver = self.desktop_driver()?;
         let (scope, mode) = self.computer_scope(None)?;
-        let ctx = self.computer_call(driver, &scope, mode, sink.as_ref());
+        let ctx = self.computer_call(driver.as_ref(), &scope, mode, sink.as_ref());
         cancelled(snapshot_authorized_window(&ctx, req, None).await?)
     }
 
@@ -101,7 +102,7 @@ impl AppContext {
     ) -> AppResult<ComputerActionResult> {
         let driver = self.desktop_driver()?;
         let (scope, mode) = self.computer_scope(conversation_id)?;
-        let ctx = self.computer_call(driver, &scope, mode, sink.as_ref());
+        let ctx = self.computer_call(driver.as_ref(), &scope, mode, sink.as_ref());
         cancelled(execute_guarded_computer_action(&ctx, req, None).await?)
     }
 
@@ -112,7 +113,7 @@ impl AppContext {
     ) -> AppResult<ComputerScreenshotResult> {
         let driver = self.desktop_driver()?;
         verify_computer_target_privacy(
-            driver,
+            driver.as_ref(),
             req.app.as_deref(),
             req.window_id.as_deref(),
             req.window_title.as_deref(),
@@ -121,14 +122,16 @@ impl AppContext {
         )
         .await?;
         let (scope, mode) = self.computer_scope(None)?;
-        let ctx = self.computer_call(driver, &scope, mode, sink.as_ref());
+        let ctx = self.computer_call(driver.as_ref(), &scope, mode, sink.as_ref());
         cancelled(capture_authorized_screenshot(&ctx, &req, None).await?)
     }
 
     /// Global stop (M7): cancels desktop-control runs, approval waits and in-flight actions.
     /// Returns how many runs or operations were stopped.
     pub async fn stop_computer_control(&self) -> AppResult<usize> {
-        self.desktop_driver()?;
-        self.runner.stop_computer_control().await
+        let _driver = self.desktop_driver()?;
+        let pi_stopped = self.pi.stop_computer_control().await?;
+        let runner_stopped = self.runner.stop_computer_control().await?;
+        Ok(pi_stopped + runner_stopped)
     }
 }

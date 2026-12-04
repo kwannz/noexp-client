@@ -28,7 +28,9 @@ impl AppContext {
     /// Rollback, single-file revert and commit change the files a run of this chat may be writing
     /// (or waiting for approval to write), so they are refused until the run ends; nothing queues.
     fn refuse_while_run_active(&self, conversation_id: &str) -> AppResult<()> {
-        if self.runner.is_conversation_active(conversation_id) {
+        if self.pi.is_conversation_active(conversation_id)
+            || self.runner.is_conversation_active(conversation_id)
+        {
             return Err(AppError::coded(
                 "WKS-060",
                 ErrorClass::UserFixable,

@@ -65,7 +65,7 @@ fn card6_1_modes_u8_and_yolo_preconditions() {
         assert_eq!(collab_sup, PermissionMode::Collaborate);
         assert_eq!(collab_ae, PermissionMode::Collaborate);
         assert_eq!(yolo_auto, PermissionMode::Yolo);
-        assert_eq!(PermissionMode::default(), PermissionMode::Collaborate);
+        assert_eq!(PermissionMode::default(), PermissionMode::Yolo);
 
         // 2. U8 Fixed baseline: Plan = Deny, Collaborate = Ask, YOLO = Ask
         let tmp = tempdir().expect("tmp");

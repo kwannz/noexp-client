@@ -2,10 +2,8 @@
 
 use std::sync::Arc;
 
-use serde_json::{json, Value};
+use serde_json::Value;
 
-use core::run::inject::InjectOutcome;
-use core::run::queue_dispatcher::{emit_queue_snapshot, inject_run_message, resume_message_queue};
 use kernel::{
     AppError, AppResult, Attachment, EventSink, MessageQueueSnapshot, QueuedMessage, Store as _,
 };
@@ -33,7 +31,7 @@ impl AppContext {
         let item = self
             .store
             .enqueue_message(conversation_id, content, attachments)?;
-        emit_queue_snapshot(&self.runner, conversation_id, sink.as_ref());
+        self.pi.emit_queue_snapshot(conversation_id, sink.as_ref());
         Ok(item)
     }
 
@@ -44,7 +42,8 @@ impl AppContext {
         sink: Arc<dyn EventSink>,
     ) -> AppResult<QueuedMessage> {
         let updated = self.store.update_queued_message(message_id, content)?;
-        emit_queue_snapshot(&self.runner, &updated.conversation_id, sink.as_ref());
+        self.pi
+            .emit_queue_snapshot(&updated.conversation_id, sink.as_ref());
         Ok(updated)
     }
 
@@ -55,7 +54,7 @@ impl AppContext {
     ) -> AppResult<bool> {
         match self.store.delete_queued_message(message_id)? {
             Some(conv_id) => {
-                emit_queue_snapshot(&self.runner, &conv_id, sink.as_ref());
+                self.pi.emit_queue_snapshot(&conv_id, sink.as_ref());
                 Ok(true)
             }
             None => Ok(false),
@@ -67,7 +66,7 @@ impl AppContext {
         conversation_id: &str,
         sink: Arc<dyn EventSink>,
     ) -> AppResult<MessageQueueSnapshot> {
-        resume_message_queue(&self.runner, conversation_id, sink)
+        self.pi.resume_message_queue(conversation_id, sink)
     }
 
     pub fn inject_run_message(
@@ -78,27 +77,7 @@ impl AppContext {
         queued_message_id: Option<&str>,
         sink: Arc<dyn EventSink>,
     ) -> AppResult<Value> {
-        let outcome = inject_run_message(
-            &self.runner,
-            conversation_id,
-            run_id,
-            content,
-            queued_message_id,
-            sink,
-        )?;
-        Ok(match outcome {
-            InjectOutcome::QueuedIntoActiveRun { run_id } => json!({
-                "mode": "queued_into_active_run",
-                "runId": run_id,
-            }),
-            InjectOutcome::StartedNewRun {
-                run_id,
-                assistant_message_id,
-            } => json!({
-                "mode": "started_new_run",
-                "runId": run_id,
-                "assistantMessageId": assistant_message_id,
-            }),
-        })
+        self.pi
+            .inject_run_message(conversation_id, run_id, content, queued_message_id, sink)
     }
 }

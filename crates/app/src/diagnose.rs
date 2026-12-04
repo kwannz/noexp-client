@@ -289,6 +289,7 @@ impl HealthProbe for SshHealthProbe {
 
 struct PluginsHealthProbe {
     store: Arc<SqliteStore>,
+    pi: crate::pi::PiRuntime,
     mcp_plugin_host: Arc<drivers::McpStdioPluginHost>,
     plugin_host: Option<Arc<dyn PluginHost>>,
 }
@@ -306,6 +307,19 @@ impl HealthProbe for PluginsHealthProbe {
         Self: 'async_trait,
     {
         Box::pin(async move {
+            let (verified_pi, _ext_path, sandbox_avail) = crate::pi::verify_pi_sidecar_ready()?;
+            let pool = self.pi.pool_telemetry();
+            let sandbox_desc = match sandbox_avail {
+                kernel::SandboxAvailability::Available => "sandbox=ready".to_string(),
+                kernel::SandboxAvailability::Unavailable { reason } => {
+                    format!("sandbox=unavailable({reason})")
+                }
+            };
+            let pi_summary = format!(
+                "pi v{} verified ({sandbox_desc}, pool {}/{})",
+                verified_pi.version, pool.live_processes, pool.max_processes
+            );
+
             let mut plugins = self.store.list_plugins()?;
             let mut tampered: Vec<String> = Vec::new();
             for rec in &mut plugins {
@@ -336,7 +350,7 @@ impl HealthProbe for PluginsHealthProbe {
                 .collect();
             if enabled.is_empty() {
                 return Ok(format!(
-                    "No enabled plugins ({} registered total)",
+                    "{pi_summary}; no enabled MCP plugins ({} registered total)",
                     plugins.len()
                 ));
             }
@@ -355,7 +369,10 @@ impl HealthProbe for PluginsHealthProbe {
                     ));
                 }
             }
-            Ok(format!("{} enabled plugin(s) healthy", enabled.len()))
+            Ok(format!(
+                "{pi_summary}; {} enabled MCP plugin(s) healthy",
+                enabled.len()
+            ))
         })
     }
 }
@@ -385,6 +402,7 @@ pub async fn run_all_health_probes(ctx: &AppContext) -> AppResult<DiagnoseReport
         }),
         Box::new(PluginsHealthProbe {
             store: Arc::clone(&ctx.store),
+            pi: ctx.pi.clone(),
             mcp_plugin_host: Arc::clone(&ctx.mcp_plugin_host),
             plugin_host: ctx.plugin_host.clone(),
         }),

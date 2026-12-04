@@ -162,15 +162,15 @@ impl AppContext {
         instructions: Option<&str>,
         sink: Arc<dyn EventSink>,
     ) -> AppResult<ConversationTreeView> {
-        self.runner
-            .compact_conversation_with_model(conversation_id, instructions, sink)
+        self.pi
+            .compact_conversation(conversation_id, instructions, sink)
             .await
     }
 
     /// Stops the conversation's compaction by hand or after a run (CTX-UX-01); `false` when
     /// none is running.
     pub fn cancel_compaction(&self, conversation_id: &str) -> bool {
-        self.runner.cancel_compaction(conversation_id)
+        self.pi.cancel_compaction(conversation_id) || self.runner.cancel_compaction(conversation_id)
     }
 
     pub async fn delete_conversation(&self, conversation_id: &str) -> AppResult<bool> {
@@ -204,6 +204,12 @@ impl AppContext {
         }
         self.approval_gate.clear_session_prefixes(conversation_id);
         self.runner.clear_untrusted_corpus(conversation_id);
+        let _cancelled_pi = self.pi.cancel_conversation_runs(conversation_id);
+        crate::pi::cleanup_deleted_conversation_sessions(
+            &self.store,
+            self.pi.paths(),
+            conversation_id,
+        );
         self.cleanup_conversation_checkpoints(conversation_id).await;
         let _stopped_bg = self
             .runner
@@ -237,8 +243,7 @@ impl AppContext {
         conversation_id: &str,
         from_message_id: Option<&str>,
     ) -> AppResult<Conversation> {
-        self.runner
-            .fork_conversation(conversation_id, from_message_id)
+        self.pi.fork_conversation(conversation_id, from_message_id)
     }
 
     pub fn set_message_muted(

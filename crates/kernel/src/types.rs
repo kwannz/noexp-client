@@ -147,8 +147,8 @@ pub struct MessageNode {
 #[ts(rename_all = "snake_case")]
 pub enum PermissionMode {
     Plan,
-    #[default]
     Collaborate,
+    #[default]
     Yolo,
 }
 impl PermissionMode {
@@ -404,7 +404,7 @@ impl Default for GlobalConfig {
             global_user_rules: String::new(),
             default_model: DEFAULT_MODEL_ID.to_string(),
             max_self_heal_retries: 2,
-            default_permission_mode: PermissionMode::Collaborate,
+            default_permission_mode: PermissionMode::Yolo,
             command_allow_prefixes: Vec::new(),
             command_deny_prefixes: Vec::new(),
             strict_grounding: false,
