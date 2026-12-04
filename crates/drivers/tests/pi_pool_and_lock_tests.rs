@@ -621,3 +621,205 @@ export default function (pi: any) {
     lease.release().await;
     pool.shutdown().await;
 }
+
+#[tokio::test]
+async fn cancelled_release_never_leaks_active_leases_across_property_interleavings() {
+    let dir = tempdir().expect("tempdir");
+    let ws = dir.path().join("ws");
+    fs::create_dir_all(&ws).unwrap();
+    let ext = dir.path().join("noexp-ext");
+    fs::write(&ext, "// ext\n").unwrap();
+
+    // Slow-exiting peer stays alive so `read_rss_bytes().await` (spawning `ps`) and
+    // `shutdown_gracefully().await` create multi-millisecond cancellation windows inside `release()`.
+    let peer = dir.path().join("pi-release-cancel-peer");
+    make_executable(
+        &peer,
+        "#!/usr/bin/env python3\nimport sys, time\nsys.stdin.buffer.readline()\ntime.sleep(0.2)\n",
+    );
+    let sha = sha256_file(&peer).unwrap();
+
+    let make_spec = |conv: &str| {
+        let mut s = PiLaunchSpec::new(ext.clone(), ws.clone());
+        s.explicit_binary = Some(peer.clone());
+        s.verification = PiBinaryVerification::PinnedSha256(sha.clone());
+        s.session = PiSessionTarget::Persistent {
+            session_file: dir.path().join("sessions").join(conv).join("session.jsonl"),
+            session_dir: Some(dir.path().join("sessions").join(conv)),
+        };
+        if !matches!(
+            probe_pi_sandbox_availability(),
+            SandboxAvailability::Available
+        ) {
+            s.sandbox.allow_unsandboxed = true;
+        }
+        s
+    };
+
+    let pool = PiProcessPool::new(PiPoolConfig {
+        max_processes: 2,
+        max_waiters: 8,
+        acquire_timeout: Duration::from_millis(500),
+        session_lock_timeout: Duration::from_secs(3),
+        idle_rss_soft_cap_bytes: 1, // Force `to_shutdown` path too!
+        shutdown_grace: Duration::from_millis(180),
+    });
+
+    // Deterministic PRNG property interleaving: normal release, drop, and mid-await cancelled release!
+    let mut rng: u64 = 0xCA11_CE11_BAAD_F00D;
+    let mut next_u64 = || {
+        rng = rng.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = rng;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    };
+
+    for step in 0..16 {
+        let key = format!("rel-prop-{}", step % 3);
+        let lease = pool
+            .acquire(&key, make_spec(&key), None)
+            .await
+            .expect("pool slot must remain available without leaked reserved_active");
+        match next_u64() % 3 {
+            0 => {
+                // Cancel `lease.release()` on the very first `.await` (`read_rss_bytes` / `shutdown_gracefully`)!
+                let _ = tokio::time::timeout(Duration::from_micros(250), lease.release()).await;
+            }
+            1 => {
+                let _ = tokio::time::timeout(Duration::from_millis(5), lease.release()).await;
+            }
+            _ => {
+                lease.release().await;
+            }
+        }
+        assert_eq!(
+            pool.telemetry().active_leases,
+            0,
+            "step {step}: cancelled release leaked reserved_active: {:?}",
+            pool.telemetry()
+        );
+    }
+
+    pool.shutdown().await;
+    assert_eq!(pool.telemetry().live_processes, 0);
+}
+
+#[tokio::test]
+async fn four_concurrent_parent_turns_delegating_ephemeral_subruns_never_self_deadlock() {
+    let dir = tempdir().expect("tempdir");
+    let ws = dir.path().join("ws");
+    fs::create_dir_all(&ws).unwrap();
+    let ext = dir.path().join("noexp-ext");
+    fs::write(&ext, "// ext\n").unwrap();
+
+    let peer = dir.path().join("pi-delegate-peer");
+    make_executable(
+        &peer,
+        r#"#!/usr/bin/env python3
+import json, os, sys
+while True:
+    raw = sys.stdin.buffer.readline()
+    if not raw:
+        break
+    req = json.loads(raw.decode("utf-8"))
+    out = {"id": req.get("id"), "type": "response", "command": req.get("type"), "success": True, "data": {"pid": os.getpid()}}
+    sys.stdout.buffer.write(json.dumps(out).encode("utf-8") + b"\n")
+    sys.stdout.buffer.flush()
+"#,
+    );
+    let sha = sha256_file(&peer).unwrap();
+
+    let make_parent_spec = |idx: usize| {
+        let mut s = PiLaunchSpec::new(ext.clone(), ws.clone());
+        s.explicit_binary = Some(peer.clone());
+        s.verification = PiBinaryVerification::PinnedSha256(sha.clone());
+        let conv_dir = dir.path().join("sessions").join(format!("parent-{idx}"));
+        s.session = PiSessionTarget::Persistent {
+            session_file: conv_dir.join("session.jsonl"),
+            session_dir: Some(conv_dir),
+        };
+        if !matches!(
+            probe_pi_sandbox_availability(),
+            SandboxAvailability::Available
+        ) {
+            s.sandbox.allow_unsandboxed = true;
+        }
+        s
+    };
+    let make_ephemeral_spec = || {
+        let mut s = PiLaunchSpec::new(ext.clone(), ws.clone());
+        s.explicit_binary = Some(peer.clone());
+        s.verification = PiBinaryVerification::PinnedSha256(sha.clone());
+        s.session = PiSessionTarget::Ephemeral;
+        if !matches!(
+            probe_pi_sandbox_availability(),
+            SandboxAvailability::Available
+        ) {
+            s.sandbox.allow_unsandboxed = true;
+        }
+        s
+    };
+
+    let pool = PiProcessPool::new(PiPoolConfig {
+        max_processes: MAX_PI_POOL_PROCESSES,
+        max_waiters: 16,
+        acquire_timeout: Duration::from_millis(500),
+        session_lock_timeout: Duration::from_secs(3),
+        idle_rss_soft_cap_bytes: 512 * 1024 * 1024,
+        shutdown_grace: Duration::from_millis(150),
+    });
+
+    // Hold all 4 root conversation slots concurrently.
+    let mut parents = Vec::new();
+    for i in 0..MAX_PI_POOL_PROCESSES {
+        let key = format!("parent-{i}");
+        parents.push(pool.acquire(key, make_parent_spec(i), None).await.unwrap());
+    }
+    assert_eq!(pool.telemetry().active_leases, 4);
+
+    // All 4 parents simultaneously invoke `delegate` (`PiSessionTarget::Ephemeral`) while still holding their root leases!
+    let mut sub_handles = Vec::new();
+    for i in 0..MAX_PI_POOL_PROCESSES {
+        let pool_c = pool.clone();
+        let sub_spec = make_ephemeral_spec();
+        sub_handles.push(tokio::spawn(async move {
+            let sub_lease = pool_c
+                .acquire(format!("ephemeral-sub-{i}"), sub_spec, None)
+                .await
+                .expect("ephemeral delegate sub-run must NOT self-deadlock on 4-slot root pool");
+            let st = sub_lease
+                .process()
+                .get_state(Duration::from_secs(3))
+                .await
+                .expect("sub rpc");
+            let pid = st["pid"].as_u64().expect("sub pid") as u32;
+            drop(sub_lease);
+            pid
+        }));
+    }
+
+    let mut sub_pids = Vec::new();
+    for h in sub_handles {
+        sub_pids.push(h.await.expect("join sub-run"));
+    }
+    for p in parents {
+        p.release().await;
+    }
+
+    assert_eq!(pool.telemetry().active_leases, 0);
+    assert_eq!(pool.telemetry().idle_processes, 4);
+    for pid in sub_pids {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while pid_alive(pid) && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+        assert!(
+            !pid_alive(pid),
+            "ephemeral sub-run pid {pid} must exit on drop"
+        );
+    }
+
+    pool.shutdown().await;
+    assert_eq!(pool.telemetry().live_processes, 0);
+}

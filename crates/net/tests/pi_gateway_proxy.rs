@@ -99,59 +99,53 @@ async fn send_raw_http(addr: std::net::SocketAddr, raw_req: &str) -> (u16, Strin
 
 fn assert_zero_secret_leak(haystack: &str, run_token: &str) {
     for secret in [RAW_API_KEY, EXTRA_HEADER_SECRET, run_token] {
-        assert!(
-            !haystack.contains(secret),
-            "secret material leaked in output: {haystack}"
-        );
+        assert!(!haystack.contains(secret), "secret leaked: {haystack}");
     }
 }
 
 #[tokio::test]
 async fn security_boundary_enforces_host_origin_constant_time_bearer_and_revocation() {
-    let creds = TestCredentialProvider::new(
-        "https://evil-foreign-gateway.example/v1".into(),
-        RAW_API_KEY,
-        GatewayTransport::Http,
-    );
+    let foreign_gw = "https://evil-foreign-gateway.example/v1".into();
+    let creds = TestCredentialProvider::new(foreign_gw, RAW_API_KEY, GatewayTransport::Http);
     let proxy = PiGatewayProxy::new(creds).await.expect("bind proxy");
-    let addr = proxy.local_addr();
-    let port = proxy.port();
+    let (addr, port) = (proxy.local_addr(), proxy.port());
     assert!(addr.ip().is_loopback() && port > 0);
     assert_eq!(proxy.base_url(), format!("http://127.0.0.1:{port}/v1"));
 
-    let (grant, lease, mut sideband_rx) = proxy
-        .issue_run_grant(PiProxyRunSpec {
-            run_id: "run-sec-1".into(),
-            conversation_id: "conv-sec-1".into(),
-            ..PiProxyRunSpec::default()
-        })
-        .expect("issue grant");
+    let spec = PiProxyRunSpec {
+        run_id: "run-sec-1".into(),
+        conversation_id: "conv-sec-1".into(),
+        ..PiProxyRunSpec::default()
+    };
+    let (grant, lease, mut sideband_rx) = proxy.issue_run_grant(spec).expect("issue grant");
     assert_eq!(lease.grant().run_id, "run-sec-1");
     let dbg_grant = format!("{grant:?}");
     assert!(dbg_grant.contains("[REDACTED]") && !dbg_grant.contains(&grant.token));
 
     // 1. Disallowed, portless, wrong-port, or duplicate Host headers -> 403 NET-071
+    let dup_host = format!("Host: 127.0.0.1:{port}\r\nHost: localhost:{port}\r\n");
     for bad_host_hdr in [
         "".to_owned(),
         format!("Host: evil.rebind.example:{port}\r\n"),
         "Host: 127.0.0.1\r\n".to_owned(),
         "Host: localhost:1\r\n".to_owned(),
-        format!("Host: 127.0.0.1:{port}\r\nHost: localhost:{port}\r\n"),
+        dup_host,
     ] {
         let req = format!(
             "GET /v1/models HTTP/1.1\r\n{bad_host_hdr}Authorization: Bearer {}\r\nConnection: close\r\n\r\n",
             grant.token
         );
         let (status, _, body) = send_raw_http(addr, &req).await;
-        assert_eq!(status, 403, "expected 403 for Host header {bad_host_hdr:?}");
+        assert_eq!(status, 403, "expected 403 for Host {bad_host_hdr:?}");
         assert!(body.contains("NET-071"), "{body}");
     }
 
     // 2. Any Origin header (including null, loopback, or OPTIONS preflight) -> 403 NET-071
+    let loop_origin = format!("http://127.0.0.1:{port}");
     for (method, origin_val) in [
         ("POST", "https://evil.example"),
         ("POST", "null"),
-        ("GET", &format!("http://127.0.0.1:{port}")),
+        ("GET", loop_origin.as_str()),
         ("OPTIONS", "https://app.evil.example"),
     ] {
         let req = format!(
@@ -166,8 +160,7 @@ async fn security_boundary_enforces_host_origin_constant_time_bearer_and_revocat
 
     // 3. Missing, non-Bearer, or mutated Bearer token -> 401 NET-072
     let mut flipped = grant.token.clone().into_bytes();
-    let last = flipped.len() - 1;
-    flipped[last] ^= 0x01;
+    *flipped.last_mut().expect("non-empty") ^= 0x01;
     let mutated_token = String::from_utf8(flipped).expect("ascii");
     for auth_hdr in [
         "".to_owned(),
@@ -210,33 +203,24 @@ async fn security_boundary_enforces_host_origin_constant_time_bearer_and_revocat
     }
 
     // 5. Revocation via lease.revoke(), proxy.revoke_run(), and Drop immediately yields 401.
-    assert!(lease.revoke());
-    assert!(!lease.revoke());
-    let (status_after_revoke, _, _) = send_raw_http(addr, &valid_req).await;
-    assert_eq!(status_after_revoke, 401);
+    assert!(lease.revoke() && !lease.revoke());
+    assert_eq!(send_raw_http(addr, &valid_req).await.0, 401);
 
-    let (grant2, _lease2, _) = proxy
-        .issue_run_grant(PiProxyRunSpec {
-            run_id: "run-sec-2".into(),
-            ..PiProxyRunSpec::default()
-        })
-        .expect("grant2");
+    let spec2 = PiProxyRunSpec {
+        run_id: "run-sec-2".into(),
+        ..PiProxyRunSpec::default()
+    };
+    let (grant2, _lease2, _) = proxy.issue_run_grant(spec2).expect("grant2");
     assert!(proxy.revoke_run("run-sec-2"));
-    let req2 = format!(
-        "GET /v1/models HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {}\r\nConnection: close\r\n\r\n",
-        grant2.token
-    );
+    let req2 = format!("GET /v1/models HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {}\r\nConnection: close\r\n\r\n", grant2.token);
     assert_eq!(send_raw_http(addr, &req2).await.0, 401);
 
-    let tok3 = {
-        let (g3, _lease_drop, _) = proxy
-            .issue_run_grant(PiProxyRunSpec::default())
-            .expect("grant3");
-        g3.token
-    };
-    let req3 = format!(
-        "GET /v1/models HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {tok3}\r\nConnection: close\r\n\r\n"
-    );
+    let tok3 = proxy
+        .issue_run_grant(PiProxyRunSpec::default())
+        .expect("grant3")
+        .0
+        .token;
+    let req3 = format!("GET /v1/models HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {tok3}\r\nConnection: close\r\n\r\n");
     assert_eq!(send_raw_http(addr, &req3).await.0, 401);
     proxy.shutdown();
 }
@@ -539,10 +523,7 @@ mod e2e_gateway {
         let proxy = PiGatewayProxy::bind(client, Arc::clone(&creds) as Arc<dyn CredentialProvider>)
             .await
             .expect("bind proxy");
-        let http = reqwest::Client::builder()
-            .no_proxy()
-            .build()
-            .expect("direct test client");
+        let http = reqwest::Client::builder().no_proxy().build().expect("http");
 
         let cases: &[(u16, bool, &str, Option<&str>, &str)] = &[
             (401, true, "API_KEY_REQUIRED", None, "NET-050"),
@@ -579,14 +560,11 @@ mod e2e_gateway {
                 let (grant, _lease, mut sideband) = proxy
                     .issue_run_grant(PiProxyRunSpec::default())
                     .expect("grant");
+                let req_body = json!({"model": kernel::DEFAULT_MODEL_ID, "input": "check refusal", "stream": true});
                 let resp = http
                     .post(format!("{}/responses", grant.base_url))
                     .bearer_auth(&grant.token)
-                    .json(&json!({
-                        "model": kernel::DEFAULT_MODEL_ID,
-                        "input": "check refusal",
-                        "stream": true
-                    }))
+                    .json(&req_body)
                     .send()
                     .await
                     .expect("proxy HTTP reply");
@@ -603,19 +581,18 @@ mod e2e_gateway {
                     events.push(ev);
                 }
                 assert_eq!(events.len(), 1, "{events:?}");
-                match &events[0] {
-                    PiProxyEvent::TerminalError {
-                        code,
-                        detail,
-                        upstream_accepted,
-                    } => {
-                        assert_eq!(code, expected_code);
-                        assert!(!upstream_accepted);
-                        assert_zero_secret_leak(detail, &grant.token);
-                        results.push((got_status, code.clone()));
-                    }
-                    other => panic!("unexpected sideband event {other:?}"),
-                }
+                let PiProxyEvent::TerminalError {
+                    code,
+                    detail,
+                    upstream_accepted,
+                } = &events[0]
+                else {
+                    panic!("unexpected sideband event {:?}", events[0]);
+                };
+                assert_eq!(code, expected_code);
+                assert!(!upstream_accepted);
+                assert_zero_secret_leak(detail, &grant.token);
+                results.push((got_status, code.clone()));
             }
             assert_eq!(
                 results[0], results[1],
@@ -637,10 +614,7 @@ mod e2e_gateway {
         let proxy = PiGatewayProxy::bind(client, Arc::clone(&creds) as Arc<dyn CredentialProvider>)
             .await
             .expect("bind proxy");
-        let http = reqwest::Client::builder()
-            .no_proxy()
-            .build()
-            .expect("direct test client");
+        let http = reqwest::Client::builder().no_proxy().build().expect("http");
 
         for transport in [GatewayTransport::Http, GatewayTransport::Websocket] {
             creds.set_transport(transport);
@@ -664,18 +638,13 @@ mod e2e_gateway {
             let mut resp = http
                 .post(format!("{}/responses", grant.base_url))
                 .bearer_auth(&grant.token)
-                .json(&json!({
-                    "model": kernel::DEFAULT_MODEL_ID,
-                    "input": "retry me",
-                    "stream": true
-                }))
+                .json(&json!({"model": kernel::DEFAULT_MODEL_ID, "input": "retry me", "stream": true}))
                 .send()
                 .await
                 .expect("send retry turn");
             assert_eq!(resp.status().as_u16(), 200);
 
-            // As soon as 200 OK arrives for the retry stream, TransientError(NET-060) and
-            // AttemptReset MUST already be queued on sideband_rx before any delta is consumed!
+            // TransientError(NET-060) & AttemptReset MUST already be queued before any delta is read!
             let ev1 = sideband.try_recv().expect("TransientError already emitted");
             let ev2 = sideband.try_recv().expect("AttemptReset already emitted");
             assert!(
@@ -694,8 +663,11 @@ mod e2e_gateway {
             while let Some(chunk) = resp.chunk().await.expect("SSE chunk") {
                 sse_body.push_str(&String::from_utf8_lossy(&chunk));
             }
-            assert!(sse_body.contains("rpm-") && sse_body.contains("recovered"));
-            assert!(sse_body.contains("response.completed"));
+            assert!(
+                sse_body.contains("rpm-")
+                    && sse_body.contains("recovered")
+                    && sse_body.contains("response.completed")
+            );
             let ev3 = sideband.recv().await.expect("Usage event");
             assert!(matches!(ev3, PiProxyEvent::Usage(u) if u.total_tokens == Some(17)));
             assert_eq!(gw.captured_count(), 2);
@@ -723,19 +695,33 @@ mod e2e_gateway {
             assert_eq!(gw.captured_count(), 1, "mid-stream error must never retry");
             assert!(mid_text.contains("partial-kept") && mid_text.contains("event: error"));
             assert_zero_secret_leak(&mid_text, &grant2.token);
-            let term = sb2.recv().await.expect("midstream terminal event");
-            match term {
-                PiProxyEvent::TerminalError {
-                    upstream_accepted,
-                    detail,
-                    ..
-                } => {
-                    assert!(upstream_accepted);
-                    assert_zero_secret_leak(&detail, &grant2.token);
-                }
-                other => panic!("expected TerminalError, got {other:?}"),
-            }
+            let PiProxyEvent::TerminalError {
+                upstream_accepted,
+                detail,
+                ..
+            } = sb2.recv().await.expect("term")
+            else {
+                panic!("expected TerminalError");
+            };
+            assert!(upstream_accepted);
+            assert_zero_secret_leak(&detail, &grant2.token);
         }
+    }
+
+    async fn post_json(
+        http: &reqwest::Client,
+        grant: &kernel::pi::PiProxyTokenGrant,
+        body: Value,
+    ) -> Value {
+        http.post(format!("{}/responses", grant.base_url))
+            .bearer_auth(&grant.token)
+            .json(&body)
+            .send()
+            .await
+            .expect("responses call")
+            .json()
+            .await
+            .expect("responses json")
     }
 
     #[tokio::test]
@@ -823,38 +809,30 @@ mod e2e_gateway {
                 r#"{"command":"ls"}"#,
             )),
         ]);
-        let norm_json: Value = http
-            .post(format!("{}/responses", grant.base_url))
-            .bearer_auth(&grant.token)
-            .json(&json!({
+        let norm_json = post_json(
+            &http,
+            &grant,
+            json!({
                 "model": kernel::DEFAULT_MODEL_ID,
                 "input": "run tool",
                 "tools": [{"type": "function", "name": "bash"}, {"type": "function", "name": "read"}],
                 "stream": false
-            }))
-            .send()
-            .await
-            .expect("norm call")
-            .json()
-            .await
-            .expect("norm json");
+            }),
+        )
+        .await;
         assert_eq!(norm_json["output"][0]["name"], "bash");
 
-        let explicit_json: Value = http
-            .post(format!("{}/responses", grant.base_url))
-            .bearer_auth(&grant.token)
-            .json(&json!({
+        let explicit_json = post_json(
+            &http,
+            &grant,
+            json!({
                 "model": kernel::DEFAULT_MODEL_ID,
                 "input": "run explicit",
                 "tools": [{"type": "function", "name": "workspace_terminal_exec"}, {"type": "function", "name": "bash"}],
                 "stream": false
-            }))
-            .send()
-            .await
-            .expect("explicit call")
-            .json()
-            .await
-            .expect("explicit json");
+            }),
+        )
+        .await;
         assert_eq!(
             explicit_json["output"][0]["name"],
             "workspace_terminal_exec"
@@ -870,21 +848,12 @@ mod e2e_gateway {
         let msg_a1 = json!({"type": "message", "id": "msg_assistant", "role": "assistant", "status": "completed", "content": [{"type": "output_text", "text": "first", "annotations": []}]});
         let msg2 = json!({"role": "user", "content": [{"type": "input_text", "text": "t2"}]});
         for inp in [vec![msg1.clone()], vec![msg1, msg_a1, msg2]] {
-            let r: Value = http
-                .post(format!("{}/responses", grant.base_url))
-                .bearer_auth(&grant.token)
-                .json(&json!({
-                    "model": kernel::DEFAULT_MODEL_ID,
-                    "instructions": "same",
-                    "input": inp,
-                    "stream": false
-                }))
-                .send()
-                .await
-                .expect("ws turn")
-                .json()
-                .await
-                .expect("ws json");
+            let r = post_json(
+                &http,
+                &grant,
+                json!({"model": kernel::DEFAULT_MODEL_ID, "instructions": "same", "input": inp, "stream": false}),
+            )
+            .await;
             assert_eq!(r["status"], "completed");
         }
         let captured = gw.captured.lock().expect("cap").clone();
@@ -908,21 +877,17 @@ mod e2e_gateway {
                 None,
             )),
         ]);
-        let fallback_resp: Value = http
-            .post(format!("{}/responses", grant.base_url))
-            .bearer_auth(&grant.token)
-            .json(&json!({
+        let fallback_resp = post_json(
+            &http,
+            &grant,
+            json!({
                 "model": kernel::DEFAULT_MODEL_ID,
                 "input": "cache-key-fallback",
                 "prompt_cache_key": "explicit-cache-key",
                 "stream": false
-            }))
-            .send()
-            .await
-            .expect("cache key fallback")
-            .json()
-            .await
-            .expect("fallback json");
+            }),
+        )
+        .await;
         assert_eq!(
             fallback_resp["output"][0]["content"][0]["text"],
             "fallback-ok"
@@ -931,5 +896,94 @@ mod e2e_gateway {
         assert_eq!(cap2.len(), 2);
         assert_eq!(cap2[0].2["prompt_cache_key"], "explicit-cache-key");
         assert!(cap2[1].2.get("prompt_cache_key").is_none());
+    }
+
+    #[tokio::test]
+    async fn request_scoped_disconnect_and_model_tool_allowlists_isolate_sibling_turns() {
+        let (gw_addr, gw) = spawn_fake_gateway().await;
+        let creds = TestCredentialProvider::new(
+            format!("http://{gw_addr}/v1"),
+            RAW_API_KEY,
+            GatewayTransport::Http,
+        );
+        let client = HttpModelClient::for_loopback(gw_addr).expect("loopback client");
+        let proxy = PiGatewayProxy::bind(client, creds).await.expect("bind");
+        let http = reqwest::Client::builder().no_proxy().build().expect("http");
+
+        let (grant, lease, _sb) = proxy
+            .issue_run_grant(PiProxyRunSpec {
+                declared_tools: vec!["bash".into(), "read".into()],
+                ..PiProxyRunSpec::default()
+            })
+            .expect("grant");
+        lease.restrict_models(vec![kernel::DEFAULT_MODEL_ID.to_owned()]);
+        let url = format!("{}/responses", grant.base_url);
+
+        // 1. Undeclared tool, unauthorized model, & malformed model rejected 400 NET-073 before upstream hit.
+        for bad_body in [
+            json!({"model": kernel::DEFAULT_MODEL_ID, "input": "x", "tools": [{"type": "function", "name": "write"}], "stream": false}),
+            json!({"model": "unpinned-other-model", "input": "x", "stream": false}),
+            json!({"model": "../bad model", "input": "x", "stream": false}),
+        ] {
+            let r = http
+                .post(&url)
+                .bearer_auth(&grant.token)
+                .json(&bad_body)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(r.status().as_u16(), 400, "{bad_body}");
+        }
+        assert_eq!(gw.captured_count(), 0);
+
+        // 2. Pre-header client disconnect aborts Retry-After sleep without firing retry #2.
+        gw.push_steps([
+            FakeStep::Refusal {
+                status: 429,
+                retry_after: Some("0.20".into()),
+                body: json!({"error": {"type": "rate_limit_exceeded", "message": "rpm"}})
+                    .to_string(),
+            },
+            FakeStep::Sse(responses::streamed("r_unwanted", "", &["wasted"], None)),
+        ]);
+        let _ = tokio::time::timeout(
+            Duration::from_millis(45),
+            http.post(&url).bearer_auth(&grant.token).json(&json!({"model": kernel::DEFAULT_MODEL_ID, "input": "drop-pre-head", "stream": true})).send(),
+        ).await;
+        tokio::time::sleep(Duration::from_millis(260)).await;
+        assert_eq!(
+            gw.captured_count(),
+            1,
+            "pre-header disconnect must stop upstream retry"
+        );
+
+        // 3. Mid-stream client disconnect cancels ONLY that request; sibling turn on same grant succeeds!
+        let (s1, r2) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+        gw.push_steps([
+            FakeStep::GatedChunks {
+                first: "c1".into(),
+                second: "c2".into(),
+                first_seen: Arc::clone(&s1),
+                release_second: Arc::clone(&r2),
+            },
+            FakeStep::Sse(responses::streamed("r_sib", "", &["sibling-alive"], None)),
+        ]);
+        let resp_aborted = http
+            .post(&url)
+            .bearer_auth(&grant.token)
+            .json(&json!({"model": kernel::DEFAULT_MODEL_ID, "input": "abort-me", "stream": true}))
+            .send()
+            .await
+            .unwrap();
+        s1.notified().await;
+        drop(resp_aborted);
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        r2.notify_one();
+
+        let sib: Value = http.post(&url).bearer_auth(&grant.token).json(&json!({"model": kernel::DEFAULT_MODEL_ID, "input": "sib", "tools": [{"type": "function", "name": "read"}], "stream": false})).send().await.unwrap().json().await.unwrap();
+        assert_eq!(
+            sib["output"][0]["content"][0]["text"], "sibling-alive",
+            "{sib}"
+        );
     }
 }

@@ -276,10 +276,13 @@ while True:
         allow_unsandboxed: false,
         hook_active: false,
     };
-    let rendered = build_pi_macos_sandbox_profile(&sample_policy, root.path()).expect("profile");
+    let sample_run_tmp = root.path().join("sample_tmp");
+    fs::create_dir_all(&sample_run_tmp).unwrap();
+    let rendered =
+        build_pi_macos_sandbox_profile(&sample_policy, &sample_run_tmp).expect("profile");
     assert!(rendered.contains("localhost:45123"));
-    assert!(rendered.contains("\\.noexp_secret$"));
-    assert!(rendered.contains("\\.noexp_palace_[^/]+\\.secret$"));
+    assert!(rendered.contains("[Nn][Oo][Ee][Xx][Pp]_[Ss][Ee][Cc][Rr][Ee][Tt]"));
+    assert!(rendered.contains("[Nn][Oo][Ee][Xx][Pp]_[Pp][Aa][Ll][Aa][Cc][Ee]_"));
 
     // Spawn in Plan mode (`read_only_workspace = true`).
     let mut plan_spec = PiLaunchSpec::new(ext.clone(), ws.clone());
@@ -572,7 +575,9 @@ async fn macos_sandbox_ignores_sensitive_and_appdata_read_only_paths_and_symlink
         hook_active: false,
     };
 
-    let profile = build_pi_macos_sandbox_profile(&policy, root.path()).expect("render profile");
+    let run_tmp = root.path().join("ro_tmp");
+    fs::create_dir_all(&run_tmp).unwrap();
+    let profile = build_pi_macos_sandbox_profile(&policy, &run_tmp).expect("render profile");
     assert!(
         !profile.contains("other_conv.jsonl"),
         "Seatbelt profile must never emit read-allow for <data_dir>/pi/sessions/*: {profile}"
@@ -643,4 +648,277 @@ while True:
         Some(true)
     );
     proc.shutdown_gracefully(Duration::from_secs(2)).await;
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn macos_sandbox_refuses_sensitive_workspace_roots_and_blocks_mixed_case_secret_filenames() {
+    let root = tempdir().expect("tempdir");
+    let run_tmp = root.path().join("run_tmp");
+    let data_dir = root.path().join("app_data");
+    let sessions_dir = data_dir.join("pi").join("sessions");
+    let scratch_dir = data_dir.join("pi").join("scratch");
+    let repo_dir = root.path().join("repo");
+    let worktrees_parent = repo_dir.join(".worktrees");
+    let child_wt = worktrees_parent.join("wt-child");
+    let ws = root.path().join("ws_case");
+    for d in [&run_tmp, &sessions_dir, &scratch_dir, &child_wt, &ws] {
+        fs::create_dir_all(d).unwrap();
+    }
+
+    let mut forbidden_ws = vec![
+        data_dir.clone(),
+        sessions_dir.clone(),
+        worktrees_parent.clone(),
+    ];
+    if let Some(home) = kernel::home_dir() {
+        forbidden_ws.push(home.join(".ssh"));
+        forbidden_ws.push(home.join(".ssh").join("keys"));
+        forbidden_ws.push(home.join(".aws"));
+    }
+    for bad_ws in &forbidden_ws {
+        let bad_policy = PiSandboxPolicy {
+            workspace_root: Some(bad_ws.clone()),
+            data_dir: Some(data_dir.clone()),
+            ..PiSandboxPolicy::default()
+        };
+        let err = build_pi_macos_sandbox_profile(&bad_policy, &run_tmp)
+            .expect_err("sensitive workspace_root must fail closed");
+        assert_eq!(err.code(), "PI-006", "ws={}: {err}", bad_ws.display());
+    }
+
+    for allowed_ws in [&scratch_dir, &child_wt] {
+        let ok_policy = PiSandboxPolicy {
+            workspace_root: Some(allowed_ws.clone()),
+            data_dir: Some(data_dir.clone()),
+            ..PiSandboxPolicy::default()
+        };
+        build_pi_macos_sandbox_profile(&ok_policy, &run_tmp)
+            .expect("managed scratch and isolated child worktree must remain allowed");
+    }
+
+    let upper_secret = ws.join(".NOEXP_SECRET");
+    let mixed_palace = ws.join(".NoExP_PaLaCe_Alpha.SeCrEt");
+    let upper_db = ws.join("APP.DB-WAL");
+    fs::write(&upper_secret, "UPPER_SECRET").unwrap();
+    fs::write(&mixed_palace, "MIXED_PALACE").unwrap();
+    fs::write(&upper_db, "UPPER_DB").unwrap();
+
+    let ext = root.path().join("noexp-ext");
+    fs::write(&ext, "// ext\n").unwrap();
+    let prober = root.path().join("pi-case-prober");
+    make_executable(
+        &prober,
+        r#"#!/usr/bin/env python3
+import json, sys
+while True:
+    raw = sys.stdin.buffer.readline()
+    if not raw:
+        break
+    req = json.loads(raw.decode("utf-8"))
+    try:
+        with open(req["target"], "rb") as f:
+            res = {"ok": True, "len": len(f.read())}
+    except Exception as exc:
+        res = {"ok": False, "err": str(exc)}
+    out = {"id": req.get("id"), "type": "response", "command": req.get("type"), "success": True, "data": res}
+    sys.stdout.buffer.write(json.dumps(out).encode("utf-8") + b"\n")
+    sys.stdout.buffer.flush()
+"#,
+    );
+    let sha = sha256_file(&prober).unwrap();
+    let mut spec = PiLaunchSpec::new(ext, ws.clone());
+    spec.explicit_binary = Some(prober);
+    spec.verification = PiBinaryVerification::PinnedSha256(sha);
+    spec.sandbox = PiSandboxPolicy {
+        workspace_root: Some(ws.clone()),
+        data_dir: Some(data_dir),
+        read_only_workspace: false,
+        allow_outbound_network: false,
+        ..PiSandboxPolicy::default()
+    };
+
+    let proc = PiProcess::spawn(&spec, None).expect("spawn case prober");
+    for target in [&upper_secret, &mixed_palace, &upper_db] {
+        let resp = proc
+            .send_command(
+                "probe",
+                json!({ "target": target.to_string_lossy() }),
+                Duration::from_secs(5),
+            )
+            .await
+            .expect("probe");
+        assert_eq!(
+            resp.data.as_ref().and_then(|d| d["ok"].as_bool()),
+            Some(false),
+            "Seatbelt MUST block mixed/uppercase secret/DB filename {}: {:?}",
+            target.display(),
+            resp.data
+        );
+    }
+    proc.shutdown_gracefully(Duration::from_secs(2)).await;
+}
+
+#[test]
+fn linux_bwrap_and_property_tests_enforce_network_isolated_sessions_and_case_insensitive_secrets() {
+    use drivers::pi::sandbox::{build_pi_linux_bwrap_args, is_allowed_pi_read_only_path};
+
+    let root = tempdir().expect("tempdir");
+    let home = root.path().join("fake_home");
+    let ssh = home.join(".ssh");
+    let run_tmp = root.path().join("run_tmp");
+    let data_dir = root.path().join("data");
+    let agent_dir = data_dir.join("pi").join("agent");
+    let sessions_root = data_dir.join("pi").join("sessions");
+    let conv1_dir = sessions_root.join("conv-1");
+    let conv2_dir = sessions_root.join("conv-2");
+    let ws = root.path().join("workspace");
+    let pi_bin = root.path().join("pi-bin");
+    for d in [&ssh, &run_tmp, &agent_dir, &conv1_dir, &conv2_dir, &ws] {
+        fs::create_dir_all(d).unwrap();
+    }
+    fs::write(&pi_bin, b"bin").unwrap();
+    fs::write(agent_dir.join("auth.json"), b"{}\n").unwrap();
+    let conv1_sess = conv1_dir.join("session.jsonl");
+    let conv2_sess = conv2_dir.join("session.jsonl");
+    fs::write(&conv1_sess, b"{}\n").unwrap();
+    fs::write(&conv2_sess, b"{}\n").unwrap();
+
+    // Seed protected files inside workspace (mixed case!) to verify /dev/null bind masking.
+    let ws_sec = ws.join(".NoExP_SeCrEt");
+    let ws_db = ws.join("app.db");
+    fs::write(&ws_sec, b"sec").unwrap();
+    fs::write(&ws_db, b"db").unwrap();
+
+    // 1. allow_outbound_network == false + loopback_proxy_port: Some -> fail-closed PI-006!
+    let conflict_policy = PiSandboxPolicy {
+        workspace_root: Some(ws.clone()),
+        data_dir: Some(data_dir.clone()),
+        loopback_proxy_port: Some(41234),
+        allow_outbound_network: false,
+        ..PiSandboxPolicy::default()
+    };
+    let net_err =
+        build_pi_linux_bwrap_args(&conflict_policy, &run_tmp, &home, &pi_bin, &[]).unwrap_err();
+    assert_eq!(net_err.code(), "PI-006", "{net_err}");
+
+    // 2. Shared flat `sessions/conv-1.jsonl` or dir with sibling `.jsonl` -> fail-closed PI-006!
+    let flat_sess = sessions_root.join("flat.jsonl");
+    fs::write(&flat_sess, b"{}\n").unwrap();
+    for bad_sess in [&flat_sess, &{
+        let sib = conv1_dir.join("other.jsonl");
+        fs::write(&sib, b"{}\n").unwrap();
+        conv1_sess.clone()
+    }] {
+        let bad_pol = PiSandboxPolicy {
+            workspace_root: Some(ws.clone()),
+            data_dir: Some(data_dir.clone()),
+            session_file: Some(bad_sess.clone()),
+            allow_outbound_network: true,
+            ..PiSandboxPolicy::default()
+        };
+        let err = build_pi_linux_bwrap_args(&bad_pol, &run_tmp, &home, &pi_bin, &[]).unwrap_err();
+        assert_eq!(err.code(), "PI-006", "{err}");
+    }
+    fs::remove_file(conv1_dir.join("other.jsonl")).unwrap();
+
+    // 3. Offline (`allow_outbound_network == false`, `loopback_proxy_port: None`) + isolated session dir:
+    //    emits `--unshare-net`, binds ONLY `conv-1`, never binds `sessions` or `conv-2`, and masks `.NoExP_SeCrEt` & `app.db`!
+    let isolated_pol = PiSandboxPolicy {
+        workspace_root: Some(ws.clone()),
+        data_dir: Some(data_dir.clone()),
+        agent_dir: Some(agent_dir.clone()),
+        session_file: Some(conv1_sess.clone()),
+        read_only_workspace: true,
+        loopback_proxy_port: None,
+        allow_outbound_network: false,
+        ..PiSandboxPolicy::default()
+    };
+    let bwrap_args = build_pi_linux_bwrap_args(
+        &isolated_pol,
+        &run_tmp,
+        &home,
+        &pi_bin,
+        &["--mode".into(), "rpc".into()],
+    )
+    .expect("valid isolated bwrap args");
+    assert!(bwrap_args.iter().any(|a| a == "--unshare-net"));
+    let conv1_canon = fs::canonicalize(&conv1_dir).unwrap();
+    let conv2_canon = fs::canonicalize(&conv2_dir).unwrap();
+    let sessions_canon = fs::canonicalize(&sessions_root).unwrap();
+    assert!(bwrap_args
+        .windows(3)
+        .any(|w| w[0] == "--bind" && Path::new(&w[1]) == conv1_canon));
+    assert!(!bwrap_args.iter().any(|a| Path::new(a) == conv2_canon));
+    assert!(!bwrap_args
+        .windows(3)
+        .any(|w| w[0] == "--bind" && Path::new(&w[1]) == sessions_canon));
+    for masked in [
+        fs::canonicalize(&ws_sec).unwrap(),
+        fs::canonicalize(&ws_db).unwrap(),
+    ] {
+        assert!(
+            bwrap_args
+                .windows(3)
+                .any(|w| w[0] == "--ro-bind" && w[1] == "/dev/null" && Path::new(&w[2]) == masked),
+            "expected /dev/null mask for {}: {bwrap_args:?}",
+            masked.display()
+        );
+    }
+
+    // 4. Writable `ws == home` where `home/.config/gcloud` parent `.config` does NOT yet exist on disk:
+    //    bwrap MUST still emit `--tmpfs` + `--remount-ro` for nested missing-parent sensitive dirs!
+    assert!(!home.join(".config").exists());
+    let home_ws_pol = PiSandboxPolicy {
+        workspace_root: Some(home.clone()),
+        data_dir: Some(data_dir.clone()),
+        read_only_workspace: false,
+        allow_outbound_network: true,
+        ..PiSandboxPolicy::default()
+    };
+    let home_args = build_pi_linux_bwrap_args(&home_ws_pol, &run_tmp, &home, &pi_bin, &[]).unwrap();
+    let gcloud_expected = fs::canonicalize(&home).unwrap().join(".config/gcloud");
+    assert!(
+        home_args
+            .windows(2)
+            .any(|w| w[0] == "--tmpfs" && Path::new(&w[1]) == gcloud_expected),
+        "missing-parent nested sensitive dir must still be masked: {home_args:?}"
+    );
+
+    // 5. Property check (150 generated random case mutations + suffixes over secret & DB filenames):
+    let mut rng: u64 = 0x517C_C1B7_2722_0A95;
+    let mut next_u64 = || {
+        rng = rng.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = rng;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    };
+    let templates = [
+        ".noexp_secret",
+        ".noexp_secret.tmp",
+        ".noexp_palace_vault1.secret",
+        "noexp_workspace.db",
+        "noexp_workspace.db-wal",
+        "app.db",
+        "app.db-shm",
+    ];
+    for idx in 0..150 {
+        let base = templates[idx % templates.len()];
+        let mutated: String = base
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphabetic() && (next_u64() & 1 == 1) {
+                    c.to_ascii_uppercase()
+                } else {
+                    c
+                }
+            })
+            .collect();
+        let candidate = ws.join(&mutated);
+        assert!(
+            !is_allowed_pi_read_only_path(&candidate, &isolated_pol, &home),
+            "case-mutated protected filename '{mutated}' must NEVER pass read_only_paths filter"
+        );
+    }
 }

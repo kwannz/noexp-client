@@ -13,7 +13,7 @@ use kernel::AppResult;
 
 use super::error::PiError;
 use super::lock::SessionFileLock;
-use super::sandbox::PiLaunchSpec;
+use super::sandbox::{PiLaunchSpec, PiSessionTarget};
 use super::transport::{PiBridgeHandler, PiProcess};
 
 /// Architectural upper bound on concurrent live `pi` processes (`ADR-018`).
@@ -72,8 +72,15 @@ struct IdleSlot {
     process: PiProcess,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SlotKind {
+    Persistent,
+    Ephemeral,
+}
+
 struct PoolInnerState {
     reserved_active: usize,
+    ephemeral_active: usize,
     idle_lru: VecDeque<IdleSlot>,
     rss_by_session: BTreeMap<String, u64>,
     closed: bool,
@@ -83,6 +90,7 @@ struct PoolShared {
     config: PiPoolConfig,
     max_processes: usize,
     permits: Arc<Semaphore>,
+    ephemeral_permits: Arc<Semaphore>,
     waiting_callers: AtomicUsize,
     total_spawns: AtomicU64,
     warm_hits: AtomicU64,
@@ -96,6 +104,34 @@ impl PoolShared {
         match self.state.lock() {
             Ok(g) => g,
             Err(poisoned) => poisoned.into_inner(),
+        }
+    }
+
+    async fn acquire_semaphore_permit(
+        &self,
+        sem: &Arc<Semaphore>,
+    ) -> AppResult<OwnedSemaphorePermit> {
+        if let Ok(permit) = Arc::clone(sem).try_acquire_owned() {
+            return Ok(permit);
+        }
+        let _wait_guard =
+            WaiterCounterGuard::enter(&self.waiting_callers, self.config.max_waiters)?;
+        match tokio::time::timeout(self.config.acquire_timeout, Arc::clone(sem).acquire_owned())
+            .await
+        {
+            Ok(Ok(permit)) => Ok(permit),
+            Ok(Err(_)) => Err(PiError::PoolExhausted {
+                detail: "pi process pool is shut down".to_string(),
+            }
+            .into()),
+            Err(_) => Err(PiError::PoolExhausted {
+                detail: format!(
+                    "timed out after {}ms waiting for a free pi pool slot (cap={})",
+                    self.config.acquire_timeout.as_millis(),
+                    self.max_processes
+                ),
+            }
+            .into()),
         }
     }
 }
@@ -125,29 +161,61 @@ impl Drop for WaiterCounterGuard<'_> {
     }
 }
 
-/// Cancellation-safe RAII guard holding `reserved_active += 1` across `.await` points inside `acquire()`
-/// until ownership transfers to `PiPoolLease`.
-struct ActiveReservationGuard<'a> {
-    shared: &'a PoolShared,
-    armed: bool,
+/// Owned cancellation-safe RAII guard holding an active slot counter (`reserved_active` or
+/// `ephemeral_active`) across both `acquire()` and `PiPoolLease::release()` `.await` points.
+struct OwnedActiveReservation {
+    pool: Option<Arc<PoolShared>>,
+    kind: SlotKind,
 }
 
-impl<'a> ActiveReservationGuard<'a> {
-    fn disarm(&mut self) {
-        self.armed = false;
+impl OwnedActiveReservation {
+    fn enter(pool: &Arc<PoolShared>, state: &mut PoolInnerState, kind: SlotKind) -> Self {
+        match kind {
+            SlotKind::Persistent => state.reserved_active += 1,
+            SlotKind::Ephemeral => state.ephemeral_active += 1,
+        }
+        Self {
+            pool: Some(Arc::clone(pool)),
+            kind,
+        }
     }
-}
 
-impl Drop for ActiveReservationGuard<'_> {
-    fn drop(&mut self) {
-        if self.armed {
-            let mut state = self.shared.lock_state();
-            state.reserved_active = state.reserved_active.saturating_sub(1);
+    fn release_in_locked(&mut self, state: &mut PoolInnerState) {
+        if self.pool.take().is_some() {
+            match self.kind {
+                SlotKind::Persistent => {
+                    state.reserved_active = state.reserved_active.saturating_sub(1);
+                }
+                SlotKind::Ephemeral => {
+                    state.ephemeral_active = state.ephemeral_active.saturating_sub(1);
+                }
+            }
+        }
+    }
+
+    fn release(&mut self) {
+        if let Some(pool) = self.pool.take() {
+            let mut state = pool.lock_state();
+            match self.kind {
+                SlotKind::Persistent => {
+                    state.reserved_active = state.reserved_active.saturating_sub(1);
+                }
+                SlotKind::Ephemeral => {
+                    state.ephemeral_active = state.ephemeral_active.saturating_sub(1);
+                }
+            }
         }
     }
 }
 
-/// Bounded warm pool of confined `pi --mode rpc` processes (`<= 4` live processes).
+impl Drop for OwnedActiveReservation {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
+
+/// Bounded warm pool of confined `pi --mode rpc` processes (`<= 4` persistent warm processes,
+/// plus an isolated ephemeral sub-run budget preventing parent->`delegate` self-deadlock).
 #[derive(Clone)]
 pub struct PiProcessPool {
     shared: Arc<PoolShared>,
@@ -161,6 +229,7 @@ impl PiProcessPool {
                 config,
                 max_processes,
                 permits: Arc::new(Semaphore::new(max_processes)),
+                ephemeral_permits: Arc::new(Semaphore::new(max_processes)),
                 waiting_callers: AtomicUsize::new(0),
                 total_spawns: AtomicU64::new(0),
                 warm_hits: AtomicU64::new(0),
@@ -168,6 +237,7 @@ impl PiProcessPool {
                 rss_evictions: AtomicU64::new(0),
                 state: StdMutex::new(PoolInnerState {
                     reserved_active: 0,
+                    ephemeral_active: 0,
                     idle_lru: VecDeque::new(),
                     rss_by_session: BTreeMap::new(),
                     closed: false,
@@ -185,6 +255,11 @@ impl PiProcessPool {
         bridge_handler: Option<PiBridgeHandler>,
     ) -> AppResult<PiPoolLease> {
         let session_key = session_key.into();
+        if matches!(spec.session, PiSessionTarget::Ephemeral) {
+            return self
+                .acquire_ephemeral_inner(session_key, spec, bridge_handler)
+                .await;
+        }
 
         // Lock-order invariant #1: acquire per-session file lock BEFORE taking a pool semaphore permit.
         let session_lock = match spec.session.session_file() {
@@ -194,45 +269,16 @@ impl PiProcessPool {
             None => None,
         };
 
-        // Lock-order invariant #2: acquire bounded pool permit (with FIFO backpressure when all slots are busy).
-        let permit = match Arc::clone(&self.shared.permits).try_acquire_owned() {
-            Ok(permit) => permit,
-            Err(_) => {
-                let _wait_guard = WaiterCounterGuard::enter(
-                    &self.shared.waiting_callers,
-                    self.shared.config.max_waiters,
-                )?;
-                match tokio::time::timeout(
-                    self.shared.config.acquire_timeout,
-                    Arc::clone(&self.shared.permits).acquire_owned(),
-                )
-                .await
-                {
-                    Ok(Ok(permit)) => permit,
-                    Ok(Err(_)) => {
-                        return Err(PiError::PoolExhausted {
-                            detail: "pi process pool is shut down".to_string(),
-                        }
-                        .into());
-                    }
-                    Err(_) => {
-                        return Err(PiError::PoolExhausted {
-                            detail: format!(
-                                "timed out after {}ms waiting for a free pi pool slot (cap={})",
-                                self.shared.config.acquire_timeout.as_millis(),
-                                self.shared.max_processes
-                            ),
-                        }
-                        .into());
-                    }
-                }
-            }
-        };
+        // Lock-order invariant #2: acquire bounded persistent pool permit.
+        let permit = self
+            .shared
+            .acquire_semaphore_permit(&self.shared.permits)
+            .await?;
 
-        // Lock-order invariant #3: reserve active slot under `ActiveReservationGuard` and select warm hit or LRU victims.
+        // Lock-order invariant #3: reserve active slot under `OwnedActiveReservation` and select warm hit or LRU victims.
         let mut dead_or_evicted: Vec<IdleSlot> = Vec::new();
         let mut warm_hit: Option<PiProcess> = None;
-        let mut reservation = {
+        let reservation = {
             let mut state = self.shared.lock_state();
             if state.closed {
                 return Err(PiError::PoolExhausted {
@@ -241,7 +287,6 @@ impl PiProcessPool {
                 .into());
             }
 
-            // Reap any dead idle processes up front so they never occupy warm capacity.
             let mut cursor = 0;
             while cursor < state.idle_lru.len() {
                 if !state.idle_lru[cursor].process.is_alive() {
@@ -267,7 +312,8 @@ impl PiProcessPool {
                 }
             }
 
-            state.reserved_active += 1;
+            let guard =
+                OwnedActiveReservation::enter(&self.shared, &mut state, SlotKind::Persistent);
             if warm_hit.is_none() {
                 while state.reserved_active + state.idle_lru.len() > self.shared.max_processes {
                     let Some(oldest) = state.idle_lru.pop_front() else {
@@ -277,13 +323,9 @@ impl PiProcessPool {
                     dead_or_evicted.push(oldest);
                 }
             }
-            ActiveReservationGuard {
-                shared: &self.shared,
-                armed: true,
-            }
+            guard
         };
 
-        // Shutdown evicted/stale processes BEFORE spawning so live OS processes never exceed `max_processes`.
         for victim in dead_or_evicted {
             victim
                 .process
@@ -295,12 +337,12 @@ impl PiProcessPool {
             self.shared.warm_hits.fetch_add(1, Ordering::Relaxed);
             proc.set_bridge_handler(bridge_handler);
             proc.clear_buffered_events().await;
-            reservation.disarm();
             return Ok(PiPoolLease {
                 pool: Arc::clone(&self.shared),
                 session_key,
                 spec_fingerprint: spec,
                 process: Some(proc),
+                active_reservation: reservation,
                 session_lock,
                 permit: Some(permit),
                 reused_warm: true,
@@ -314,13 +356,47 @@ impl PiProcessPool {
             state.rss_by_session.insert(session_key.clone(), rss);
         }
 
-        reservation.disarm();
         Ok(PiPoolLease {
             pool: Arc::clone(&self.shared),
             session_key,
             spec_fingerprint: spec,
             process: Some(spawned),
+            active_reservation: reservation,
             session_lock,
+            permit: Some(permit),
+            reused_warm: false,
+        })
+    }
+
+    async fn acquire_ephemeral_inner(
+        &self,
+        session_key: String,
+        spec: PiLaunchSpec,
+        bridge_handler: Option<PiBridgeHandler>,
+    ) -> AppResult<PiPoolLease> {
+        let permit = self
+            .shared
+            .acquire_semaphore_permit(&self.shared.ephemeral_permits)
+            .await?;
+        let reservation = {
+            let mut state = self.shared.lock_state();
+            if state.closed {
+                return Err(PiError::PoolExhausted {
+                    detail: "pi process pool is shut down".to_string(),
+                }
+                .into());
+            }
+            OwnedActiveReservation::enter(&self.shared, &mut state, SlotKind::Ephemeral)
+        };
+        let spawned = PiProcess::spawn(&spec, bridge_handler)?;
+        self.shared.total_spawns.fetch_add(1, Ordering::Relaxed);
+        Ok(PiPoolLease {
+            pool: Arc::clone(&self.shared),
+            session_key,
+            spec_fingerprint: spec,
+            process: Some(spawned),
+            active_reservation: reservation,
+            session_lock: None,
             permit: Some(permit),
             reused_warm: false,
         })
@@ -330,7 +406,7 @@ impl PiProcessPool {
     // integration-test-hook: crates/drivers/tests/pi_pool_and_lock_tests.rs asserts <=4 cap, evictions, and RSS telemetry.
     pub fn telemetry(&self) -> PiPoolTelemetry {
         let state = self.shared.lock_state();
-        let active_leases = state.reserved_active;
+        let active_leases = state.reserved_active + state.ephemeral_active;
         let idle_processes = state.idle_lru.len();
         PiPoolTelemetry {
             max_processes: self.shared.max_processes,
@@ -364,6 +440,7 @@ impl PiProcessPool {
             state.idle_lru.drain(..).collect()
         };
         self.shared.permits.close();
+        self.shared.ephemeral_permits.close();
         for slot in drained {
             slot.process
                 .shutdown_gracefully(self.shared.config.shutdown_grace)
@@ -380,6 +457,7 @@ pub struct PiPoolLease {
     session_key: String,
     spec_fingerprint: PiLaunchSpec,
     process: Option<PiProcess>,
+    active_reservation: OwnedActiveReservation,
     session_lock: Option<SessionFileLock>,
     permit: Option<OwnedSemaphorePermit>,
     reused_warm: bool,
@@ -407,6 +485,15 @@ impl PiPoolLease {
         proc.set_bridge_handler(None);
         proc.clear_buffered_events().await;
 
+        if self.active_reservation.kind == SlotKind::Ephemeral {
+            self.active_reservation.release();
+            proc.shutdown_gracefully(self.pool.config.shutdown_grace)
+                .await;
+            drop(self.permit.take());
+            drop(self.session_lock.take());
+            return;
+        }
+
         let rss_opt = proc.read_rss_bytes().await;
         let over_rss = rss_opt.is_some_and(|rss| rss > self.pool.config.idle_rss_soft_cap_bytes);
         let healthy = proc.is_alive() && !over_rss;
@@ -417,7 +504,7 @@ impl PiPoolLease {
             if let Some(rss) = rss_opt {
                 state.rss_by_session.insert(self.session_key.clone(), rss);
             }
-            state.reserved_active = state.reserved_active.saturating_sub(1);
+            self.active_reservation.release_in_locked(&mut state);
 
             if healthy && !state.closed && state.idle_lru.len() < self.pool.max_processes {
                 state.idle_lru.push_back(IdleSlot {
@@ -438,8 +525,6 @@ impl PiPoolLease {
                 .shutdown_gracefully(self.pool.config.shutdown_grace)
                 .await;
         }
-        // Release permit BEFORE or WITH session lock: releasing session lock wakes same-session waiters,
-        // and dropping permit wakes pool-capacity waiters.
         drop(self.permit.take());
         drop(self.session_lock.take());
     }
@@ -450,9 +535,9 @@ impl Drop for PiPoolLease {
         if let Some(dirty_proc) = self.process.take() {
             // Lease dropped without `.release().await` (error/cancel/panic): kill dirty tree immediately.
             drop(dirty_proc);
-            let mut state = self.pool.lock_state();
-            state.reserved_active = state.reserved_active.saturating_sub(1);
         }
+        // Always decrement active reservation BEFORE releasing semaphore permit!
+        self.active_reservation.release();
         drop(self.permit.take());
         drop(self.session_lock.take());
     }
