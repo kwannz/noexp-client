@@ -3,7 +3,7 @@
 //! 核心不变量/约束：严格 `0x0A`（LF）分帧且拒绝内嵌裸 CR/LF；所有写盘必须先写同目录随机 `.jsonl.tmp`、`sync_all` 后再 `rename`。
 
 use std::fs::{self, File};
-use std::io::Write;
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
@@ -202,21 +202,10 @@ pub(crate) fn parse_complete_jsonl_slice(
     let complete_len = last_nl + 1;
     let (mut records, mut line_start) = (Vec::new(), 0_usize);
     for (idx, &byte) in slice[..complete_len].iter().enumerate() {
-        if byte != b'\n' {
-            continue;
+        if byte == b'\n' {
+            records.push(parse_jsonl_line(&slice[line_start..idx])?);
+            line_start = idx + 1;
         }
-        let raw = slice[line_start..idx]
-            .strip_suffix(b"\r")
-            .unwrap_or(&slice[line_start..idx]);
-        line_start = idx + 1;
-        if raw.is_empty() {
-            return Err(jsonl_err("Blank JSONL frame in pi session file"));
-        }
-        let s = std::str::from_utf8(raw)
-            .map_err(|e| jsonl_err(format!("Invalid UTF-8 in pi JSONL frame: {e}")))?;
-        let obj: Value = serde_json::from_str(s)
-            .map_err(|e| jsonl_err(format!("Malformed JSON in pi JSONL frame: {e}")))?;
-        records.push(parse_single_jsonl_object(&obj)?);
     }
     if require_header
         && !matches!(
@@ -619,5 +608,188 @@ fn decode_pi_usage(usage: &Value) -> Option<TokenUsage> {
         cost_usd: (cost_set || total_cost > 0.0).then_some(total_cost),
         cached_tokens: u32_at("cacheRead").filter(|&c| c > 0),
         reasoning_tokens: u32_at("reasoning"),
+    })
+}
+
+const TAIL_SCAN_CHUNK_BYTES: u64 = 64 * 1024;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PiJsonlTailWindow {
+    pub session_id: String,
+    pub events: Vec<TranscriptEvent>,
+    pub next_before_entry_id: Option<String>,
+    pub has_partial_tail: bool,
+    pub bytes_scanned: u64,
+}
+
+fn transcript_event_id(ev: &TranscriptEvent) -> Option<&str> {
+    match ev {
+        TranscriptEvent::SessionHeader { .. } => None,
+        TranscriptEvent::MessageEntry { entry_id, .. }
+        | TranscriptEvent::CompactionEntry { entry_id, .. }
+        | TranscriptEvent::BranchSummaryEntry { entry_id, .. } => Some(entry_id.as_str()),
+    }
+}
+
+fn record_entry_id(rec: &ParsedJsonlRecord) -> Option<&str> {
+    match rec {
+        ParsedJsonlRecord::Event(ev, _) => transcript_event_id(ev),
+        ParsedJsonlRecord::ToolStep(id, ..)
+        | ParsedJsonlRecord::ContextEdit(id, ..)
+        | ParsedJsonlRecord::NonContext(id, ..) => Some(id.as_str()),
+    }
+}
+
+fn parse_jsonl_line(raw: &[u8]) -> AppResult<ParsedJsonlRecord> {
+    let trimmed = raw.strip_suffix(b"\r").unwrap_or(raw);
+    if trimmed.is_empty() {
+        return Err(jsonl_err("Blank JSONL frame in pi session file"));
+    }
+    let s = std::str::from_utf8(trimmed)
+        .map_err(|e| jsonl_err(format!("Invalid UTF-8 in pi JSONL frame: {e}")))?;
+    let obj: Value = serde_json::from_str(s)
+        .map_err(|e| jsonl_err(format!("Malformed JSON in pi JSONL frame: {e}")))?;
+    parse_single_jsonl_object(&obj)
+}
+
+// integration-test-hook: tail-window JSONL reader for large session pagination (crates/store/tests/integration_cases/global_search.rs)
+pub fn read_pi_jsonl_tail_window(
+    path: &Path,
+    limit: usize,
+    before_entry_id: Option<&str>,
+) -> AppResult<PiJsonlTailWindow> {
+    let mut file = File::open(path)?;
+    let file_len = file.metadata()?.len();
+    let mut hdr_buf = Vec::with_capacity(256);
+    {
+        let mut reader = BufReader::new(&mut file);
+        let n = reader.read_until(b'\n', &mut hdr_buf)?;
+        if n == 0 || hdr_buf.last() != Some(&b'\n') {
+            return Err(jsonl_err(
+                "First JSONL frame of a pi v3 session must be a complete {\"type\":\"session\"} header",
+            ));
+        }
+    }
+    let header_end = hdr_buf.len() as u64;
+    let session_id = match parse_jsonl_line(&hdr_buf[..hdr_buf.len() - 1])? {
+        ParsedJsonlRecord::Event(TranscriptEvent::SessionHeader { session_id, .. }, _) => {
+            session_id
+        }
+        _ => {
+            return Err(jsonl_err(
+                "First JSONL frame of a pi v3 session must be a {\"type\":\"session\"} header",
+            ))
+        }
+    };
+
+    let anchor = before_entry_id.map(str::trim).filter(|s| !s.is_empty());
+    if limit == 0 && anchor.is_none() {
+        return Ok(PiJsonlTailWindow {
+            session_id,
+            events: Vec::new(),
+            next_before_entry_id: None,
+            has_partial_tail: false,
+            bytes_scanned: header_end,
+        });
+    }
+
+    let (mut pos, mut bytes_scanned) = (file_len, header_end);
+    let (mut seen_final_nl, mut has_partial_tail) = (false, false);
+    let (mut waiting_anchor, mut has_older_event) = (anchor.is_some(), false);
+    let (mut carry, mut rev_events) = (
+        Vec::<u8>::new(),
+        Vec::<TranscriptEvent>::with_capacity(limit.min(256)),
+    );
+
+    let mut visit_line = |line: &[u8]| -> AppResult<bool> {
+        let rec = parse_jsonl_line(line)?;
+        if waiting_anchor {
+            if record_entry_id(&rec) == anchor {
+                waiting_anchor = false;
+                if limit == 0 {
+                    return Ok(true);
+                }
+            }
+            return Ok(false);
+        }
+        if let ParsedJsonlRecord::Event(ev, _) = rec {
+            if transcript_event_id(&ev).is_some() {
+                if rev_events.len() < limit {
+                    rev_events.push(ev);
+                } else {
+                    has_older_event = true;
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    };
+
+    'chunks: while pos > header_end {
+        let read_start = pos.saturating_sub(TAIL_SCAN_CHUNK_BYTES).max(header_end);
+        let read_len = (pos - read_start) as usize;
+        file.seek(SeekFrom::Start(read_start))?;
+        let mut chunk = vec![0_u8; read_len];
+        file.read_exact(&mut chunk)?;
+        bytes_scanned = bytes_scanned.saturating_add(read_len as u64);
+        pos = read_start;
+        if !carry.is_empty() {
+            chunk.extend_from_slice(&carry);
+            carry.clear();
+        }
+        if !seen_final_nl {
+            match chunk.iter().rposition(|&b| b == b'\n') {
+                Some(last_nl) => {
+                    has_partial_tail = last_nl + 1 < chunk.len();
+                    chunk.truncate(last_nl);
+                    seen_final_nl = true;
+                }
+                None if pos == header_end => {
+                    has_partial_tail = !chunk.is_empty();
+                    break;
+                }
+                None => {
+                    carry = chunk;
+                    continue;
+                }
+            }
+        }
+        while let Some(nl) = chunk.iter().rposition(|&b| b == b'\n') {
+            if visit_line(&chunk[nl + 1..])? {
+                break 'chunks;
+            }
+            chunk.truncate(nl);
+        }
+        if pos == header_end {
+            if !chunk.is_empty() && visit_line(&chunk)? {
+                break 'chunks;
+            }
+        } else {
+            carry = chunk;
+        }
+    }
+
+    if waiting_anchor {
+        return Err(AppError::NotFound(format!(
+            "Entry '{}' not found in pi session '{}'",
+            anchor.unwrap_or(""),
+            path.display()
+        )));
+    }
+    rev_events.reverse();
+    let next_before_entry_id = has_older_event
+        .then(|| {
+            rev_events
+                .first()
+                .and_then(transcript_event_id)
+                .map(str::to_owned)
+        })
+        .flatten();
+    Ok(PiJsonlTailWindow {
+        session_id,
+        events: rev_events,
+        next_before_entry_id,
+        has_partial_tail,
+        bytes_scanned,
     })
 }

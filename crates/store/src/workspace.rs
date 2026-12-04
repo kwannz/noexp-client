@@ -98,6 +98,7 @@ fn finish_workspace_receipt(
         [&path],
     )
     .db()?;
+    crate::conversations::sync_conv_search_fts(&tx, &owner)?;
     tx.commit().db()?;
     Ok(Some(path))
 }
@@ -118,7 +119,12 @@ pub(crate) fn preserve_related_workspace(tx: &Transaction<'_>, id: &str) -> AppR
             params![id, successor],
         )
         .db()?;
-        tx.execute("UPDATE conversations SET workspace_owner_id = ?2 WHERE workspace_owner_id = ?1", params![id, successor]).db()?;
+        tx.execute(
+            "UPDATE conversations SET workspace_owner_id = ?2 WHERE workspace_owner_id = ?1",
+            params![id, successor],
+        )
+        .db()?;
+        crate::conversations::sync_conv_search_fts(tx, &successor)?;
     } else {
         retain_abandoned_receipt(tx, id)?;
     }
@@ -152,13 +158,22 @@ pub(crate) fn bind_conversation_workspace(
             "The workspace binding changed while creating the worktree. The current folder was kept; retry from that folder.",
         ));
     }
-    if prev_root.as_deref() != root || wt_path.is_none() {
+    let cleared_siblings = if prev_root.as_deref() != root || wt_path.is_none() {
+        let sibs = query_vec(
+            tx,
+            "SELECT id FROM conversations WHERE id = ?1 OR workspace_owner_id = ?1",
+            params![owner],
+            |r| r.col::<String>(0),
+        )?;
         tx.execute(
             "UPDATE conversations SET worktree_path = NULL, worktree_branch = NULL, updated_at = ?2 WHERE id = ?1 OR workspace_owner_id = ?1",
             params![owner, now],
         )
         .db()?;
-    }
+        sibs
+    } else {
+        Vec::new()
+    };
     retain_abandoned_receipt(tx, &owner)?;
     tx.execute(
         "UPDATE conversations SET workspace_creation_pending = 0, workspace_creation_token = NULL, workspace_root = ?1, updated_at = ?2 WHERE id = ?3",
@@ -171,6 +186,13 @@ pub(crate) fn bind_conversation_workspace(
         params![wt_path, wt_branch, now, conversation_id],
     )? {
         return Err(AppError::NotFound(format!("Conversation not found: {conversation_id}")));
+    }
+    for sid in &cleared_siblings {
+        crate::conversations::sync_conv_search_fts(tx, sid)?;
+    }
+    crate::conversations::sync_conv_search_fts(tx, &owner)?;
+    if owner != conversation_id {
+        crate::conversations::sync_conv_search_fts(tx, conversation_id)?;
     }
     if let Some(path) = root {
         tx.execute(
@@ -348,7 +370,7 @@ impl SqliteStore {
     }
 
     pub fn recent_workspace_roots(&self, limit: u32) -> AppResult<Vec<String>> {
-        self.with_conn(|c| {
+        self.with_read(|c| {
             query_vec(
                 c,
                 "SELECT path FROM recent_workspaces ORDER BY visit_id DESC LIMIT ?1",
@@ -379,7 +401,7 @@ impl SqliteStore {
     }
 
     pub fn list_git_checkpoints(&self, conversation_id: &str) -> AppResult<Vec<GitCheckpoint>> {
-        self.with_conn(|c| {
+        self.with_read(|c| {
             CHECKPOINT_REPO.list_where(c, "conversation_id = ?1", params![conversation_id])
         })
     }
@@ -441,7 +463,7 @@ impl SqliteStore {
         let Some(key) = opt_trimmed(Some(workspace_root)) else {
             return Ok(None);
         };
-        self.with_conn(|c| {
+        self.with_read(|c| {
             query_opt(
                 c,
                 "SELECT config_sha256 FROM hook_approvals WHERE workspace_root = ?1",
@@ -473,7 +495,7 @@ impl SqliteStore {
         let Some(cid) = opt_trimmed(Some(conversation_id)) else {
             return Ok(false);
         };
-        self.with_conn(|c| {
+        self.with_read(|c| {
             crate::repo::exists_by_id(c, "conversation_file_edit_grants", "conversation_id", cid)
         })
     }

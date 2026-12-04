@@ -1,3 +1,7 @@
+//! 职责：Tauri 原生桌面壳层入口，绑定应用目录单实例锁、自定义预览协议、原生键鼠停止钩子与后台调度器。
+//! 边界与依赖：位于 `crates/desktop`，依赖 `app`、`kernel` 与 `tauri`，与 `server` 共享同一 `AppContext`。
+//! 核心不变量/约束：强校验 `APP_IDENTIFIER` 隔离灰度与正式版数据；孤儿工作树清理在窗口就绪后异步执行不阻塞冷启动。
+
 mod bridge;
 mod computer_stop;
 mod desktop_update;
@@ -52,6 +56,7 @@ pub fn run() {
                 ));
                 ctx.start_scheduler(std::time::Duration::from_secs(DEFAULT_SCHEDULER_POLL_SECS))
             });
+            ctx.spawn_startup_cleanup();
             app_handle.manage(desktop_update::Updates::new(&ctx.data_dir));
             app_handle.manage(instance_lock);
             app_handle.manage(scheduler);

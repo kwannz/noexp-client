@@ -10,8 +10,8 @@ use rusqlite::{params, Connection, Row};
 use serde_json::Value;
 
 use crate::repo::{
-    decode_strict, exec_bool, id_or_new, now_iso, query_one, query_vec, require_non_empty, RowExt,
-    SqliteRepo,
+    decode_strict, exec_bool, id_or_new, now_iso, query_one, query_vec, require_non_empty,
+    str_enum, RowExt, SqliteRepo,
 };
 use crate::sqlite::SqliteStore;
 use crate::DbResultExt;
@@ -45,25 +45,13 @@ const ROLE_REPO: SqliteRepo<CustomRoleConfig> = SqliteRepo {
     map: map_role,
 };
 
-fn plugin_status_str(status: PluginStatus) -> &'static str {
-    match status {
-        PluginStatus::ManifestPending => "manifest_pending",
-        PluginStatus::ToolsPending => "tools_pending",
-        PluginStatus::Enabled => "enabled",
-        PluginStatus::Disabled => "disabled",
-        PluginStatus::Tampered => "tampered",
-    }
-}
-
-fn parse_plugin_status(raw: &str) -> PluginStatus {
-    match raw {
-        "tools_pending" => PluginStatus::ToolsPending,
-        "enabled" => PluginStatus::Enabled,
-        "disabled" => PluginStatus::Disabled,
-        "tampered" => PluginStatus::Tampered,
-        _ => PluginStatus::ManifestPending,
-    }
-}
+str_enum!(plugin_status_str, parse_plugin_status, PluginStatus, default = PluginStatus::ManifestPending;
+    PluginStatus::ManifestPending => "manifest_pending" => PluginStatus::ManifestPending,
+    PluginStatus::ToolsPending => "tools_pending" => PluginStatus::ToolsPending,
+    PluginStatus::Enabled => "enabled" => PluginStatus::Enabled,
+    PluginStatus::Disabled => "disabled" => PluginStatus::Disabled,
+    PluginStatus::Tampered => "tampered" => PluginStatus::Tampered,
+);
 
 fn rule_action_str(action: UserRuleAction) -> &'static str {
     match action {
@@ -165,12 +153,12 @@ fn map_role(row: &Row<'_>) -> AppResult<CustomRoleConfig> {
 impl SqliteStore {
     pub fn list_plugins(&self) -> AppResult<Vec<PluginRecord>> {
         let sql = format!("SELECT {PLUGIN_COLS} FROM plugins ORDER BY name ASC, id ASC");
-        self.with_conn(|c| query_vec(c, &sql, [], |r| map_plugin(c, r)))
+        self.with_read(|c| query_vec(c, &sql, [], |r| map_plugin(c, r)))
     }
 
     pub fn get_plugin(&self, plugin_id: &str) -> AppResult<PluginRecord> {
         let sql = format!("SELECT {PLUGIN_COLS} FROM plugins WHERE id = ?1");
-        self.with_conn(|c| {
+        self.with_read(|c| {
             query_one(
                 c,
                 &sql,
@@ -258,7 +246,7 @@ impl SqliteStore {
     }
 
     pub fn list_user_guard_rules(&self) -> AppResult<Vec<UserGuardRule>> {
-        self.with_conn(|c| RULE_REPO.list(c))
+        self.with_read(|c| RULE_REPO.list(c))
     }
 
     pub fn save_user_guard_rule(&self, rule: &UserGuardRule) -> AppResult<UserGuardRule> {
@@ -291,7 +279,7 @@ impl SqliteStore {
     }
 
     pub fn list_guard_rule_exceptions(&self) -> AppResult<Vec<GuardRuleException>> {
-        self.with_conn(|c| EXCEPTION_REPO.list(c))
+        self.with_read(|c| EXCEPTION_REPO.list(c))
     }
 
     pub fn save_guard_rule_exception(
@@ -336,7 +324,7 @@ impl SqliteStore {
     }
 
     pub fn list_custom_roles(&self) -> AppResult<Vec<CustomRoleConfig>> {
-        self.with_conn(|c| ROLE_REPO.list(c))
+        self.with_read(|c| ROLE_REPO.list(c))
     }
 
     pub fn save_custom_role(&self, role: &CustomRoleConfig) -> AppResult<CustomRoleConfig> {

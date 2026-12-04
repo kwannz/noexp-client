@@ -25,6 +25,7 @@ mod tasks;
 mod workflows;
 mod workspace;
 
+pub use conversations::SessionIndexProjection;
 pub use feedback_monitor::{
     ErrorHotspot, FeedbackReport, MetricBucket, MonitorDashboardSnapshot, VersionMilestone,
 };
@@ -36,6 +37,7 @@ pub use pi_exporter::{
     serialize_assistant_jsonl_message, serialize_pi_usage, serialize_user_jsonl_content,
     LegacyExportOutcome, LegacyExportStatus,
 };
+pub use pi_jsonl::{read_pi_jsonl_tail_window, PiJsonlTailWindow};
 pub use pi_sessions::{
     conversation_session_jsonl_path, group_bot_session_jsonl_path, sanitize_session_segment,
     PiEntryRecord, PiSessionLink, ProjectionBatchReport,
@@ -47,7 +49,7 @@ pub use secrets::{
     GatewaySignIn, GatewaySlot, KeyringProvider, KeyringSecretStore, SecretBackendMode,
     SecretLastOp, SlotRecord,
 };
-pub use sqlite::SqliteStore;
+pub use sqlite::{SqliteStore, StartupRecoveryReport};
 
 use kernel::{AppError, AppResult};
 

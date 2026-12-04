@@ -5,10 +5,10 @@
 use std::collections::HashSet;
 
 use kernel::{
-    AppError, AppResult, Attachment, MessageNode, MessageQueueSnapshot, MessageRole, QueuedMessage,
+    AppError, AppResult, Attachment, MessageQueueSnapshot, MessageRole, QueuedMessage,
     QueuedMessageStatus,
 };
-use rusqlite::{params, Connection, Row};
+use rusqlite::{params, Connection, Row, Transaction};
 use uuid::Uuid;
 
 use crate::messages::{insert_message_node, load_branches, write_branches};
@@ -288,24 +288,14 @@ impl SqliteStore {
                     QueuedMessageStatus::AwaitingConfirmation => {}
                     _ => return Err(AppError::Storage("Run input is missing its delivery reservation".into())),
                 }
-                let node = MessageNode {
-                    id: item.id,
-                    conversation_id: conv_id.clone(),
-                    parent_id: Some(parent),
-                    children_ids: Vec::new(),
-                    active_child_id: None,
-                    role: MessageRole::User,
-                    model: None,
-                    bot_id: None,
-                    content: item.content,
-                    reasoning: None,
-                    reasoning_duration_ms: None,
-                    muted_from_context: false,
-                    token_count: 0,
-                    attachments: item.attachments,
-                    token_usage: None,
-                    created_at: now.clone(),
-                };
+                let mut node = crate::messages::blank_node(
+                    item.id,
+                    conv_id.clone(),
+                    MessageRole::User,
+                    item.content,
+                );
+                (node.parent_id, node.attachments, node.created_at) =
+                    (Some(parent), item.attachments, now.clone());
                 insert_message_node(tx, &node)?;
                 tx.execute("UPDATE queued_messages SET status = 'completed', updated_at = ?1 WHERE id = ?2", params![now, node.id]).db()?;
                 if first.is_none() {
@@ -370,50 +360,67 @@ impl SqliteStore {
     }
 
     pub fn recover_orphaned_dispatched_messages(&self) -> AppResult<Vec<QueuedMessage>> {
-        self.in_tx(|tx| {
-            let now = now_iso();
-            let orphan_sql = format!(
-                "SELECT q.id, q.conversation_id, q.content, q.attachments_json, q.status,
-                        q.dispatched_run_id, q.created_at, q.updated_at
-                 FROM queued_messages q LEFT JOIN runs r ON r.run_id = q.dispatched_run_id
-                 WHERE (q.status IN ('dispatched', 'awaiting_confirmation') AND r.run_id IS NULL)
-                    OR (q.status = 'awaiting_confirmation' AND r.phase IN ('completed', 'failed', 'cancelled', 'interrupted'))
-                 ORDER BY q.created_at ASC, q.rowid ASC"
-            );
-            let orphans = query_vec(tx, &orphan_sql, [], map_queued)?;
-            let mut affected = HashSet::new();
-            for o in &orphans {
-                tx.execute(
-                    "UPDATE queued_messages SET status = 'pending', dispatched_run_id = NULL, updated_at = ?1 WHERE id = ?2",
-                    params![now, o.id],
+        self.in_tx(recover_orphaned_dispatched_messages_tx)
+    }
+}
+
+pub(crate) fn recover_orphaned_dispatched_messages_tx(
+    tx: &Transaction<'_>,
+) -> AppResult<Vec<QueuedMessage>> {
+    let now = now_iso();
+    let orphan_sql =
+        "SELECT q.id, q.conversation_id, q.content, q.attachments_json, q.status,
+                q.dispatched_run_id, q.created_at, q.updated_at
+         FROM queued_messages q LEFT JOIN runs r ON r.run_id = q.dispatched_run_id
+         WHERE (q.status IN ('dispatched', 'awaiting_confirmation') AND r.run_id IS NULL)
+            OR (q.status = 'awaiting_confirmation' AND r.phase IN ('completed', 'failed', 'cancelled', 'interrupted'))
+         ORDER BY q.created_at ASC, q.rowid ASC";
+    let orphans = query_vec(tx, orphan_sql, [], map_queued)?;
+    let mut affected = HashSet::new();
+    for o in &orphans {
+        tx.execute(
+            "UPDATE queued_messages SET status = 'pending', dispatched_run_id = NULL, updated_at = ?1 WHERE id = ?2",
+            params![now, o.id],
+        )
+        .db()?;
+        affected.insert(o.conversation_id.clone());
+    }
+    for conv_id in &affected {
+        upsert_queue_pause(tx, conv_id, true, Some("input_delivery_unconfirmed"), &now)?;
+    }
+
+    let finished = query_vec(
+        tx,
+        "SELECT q.id, q.conversation_id, r.phase FROM queued_messages q
+         INNER JOIN runs r ON r.run_id = q.dispatched_run_id
+         WHERE q.status = 'dispatched' AND r.phase IN ('completed', 'failed', 'cancelled', 'interrupted')",
+        [],
+        |r| Ok((r.col::<String>(0)?, r.col::<String>(1)?, r.col::<String>(2)?)),
+    )?;
+    for (qid, conv_id, phase) in finished {
+        tx.execute(
+            "UPDATE queued_messages SET status = 'completed', updated_at = ?1 WHERE id = ?2",
+            params![now, qid],
+        )
+        .db()?;
+        if phase != "completed" {
+            let pending: i64 = tx
+                .query_row(
+                    "SELECT COUNT(*) FROM queued_messages WHERE conversation_id = ?1 AND status = 'pending'",
+                    params![conv_id],
+                    |r| r.get(0),
                 )
                 .db()?;
-                affected.insert(o.conversation_id.clone());
+            if pending > 0 {
+                upsert_queue_pause(
+                    tx,
+                    &conv_id,
+                    true,
+                    Some(&format!("Previous run ended in '{phase}'")),
+                    &now,
+                )?;
             }
-            for conv_id in &affected {
-                upsert_queue_pause(tx, conv_id, true, Some("input_delivery_unconfirmed"), &now)?;
-            }
-
-            let finished = query_vec(
-                tx,
-                "SELECT q.id, q.conversation_id, r.phase FROM queued_messages q
-                 INNER JOIN runs r ON r.run_id = q.dispatched_run_id
-                 WHERE q.status = 'dispatched' AND r.phase IN ('completed', 'failed', 'cancelled', 'interrupted')",
-                [],
-                |r| Ok((r.col::<String>(0)?, r.col::<String>(1)?, r.col::<String>(2)?)),
-            )?;
-            for (qid, conv_id, phase) in finished {
-                tx.execute("UPDATE queued_messages SET status = 'completed', updated_at = ?1 WHERE id = ?2", params![now, qid]).db()?;
-                if phase != "completed" {
-                    let pending: i64 = tx
-                        .query_row("SELECT COUNT(*) FROM queued_messages WHERE conversation_id = ?1 AND status = 'pending'", params![conv_id], |r| r.get(0))
-                        .db()?;
-                    if pending > 0 {
-                        upsert_queue_pause(tx, &conv_id, true, Some(&format!("Previous run ended in '{phase}'")), &now)?;
-                    }
-                }
-            }
-            Ok(orphans)
-        })
+        }
     }
+    Ok(orphans)
 }

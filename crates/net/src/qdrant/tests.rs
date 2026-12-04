@@ -9,7 +9,41 @@ use tokio::net::TcpListener;
 #[derive(Default)]
 struct QdrantPeerState {
     collections: HashMap<String, Vec<(String, Value)>>,
+    text_index: HashMap<(String, String, String), Vec<usize>>,
+    payload_indexes: HashMap<String, Vec<(String, String)>>,
     seen_api_keys: Vec<String>,
+    scroll_calls: usize,
+    collection_get_calls: usize,
+}
+
+fn tokenize_for_peer(text: &str) -> Vec<String> {
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|t| !t.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+fn rebuild_peer_text_index(st: &mut QdrantPeerState, col: &str) {
+    st.text_index.retain(|(c, _, _), _| c != col);
+    let Some(points) = st.collections.get(col) else {
+        return;
+    };
+    for (idx, (_, payload)) in points.iter().enumerate() {
+        for field in ["content", "room"] {
+            if let Some(raw) = payload.get(field).and_then(Value::as_str) {
+                for tok in tokenize_for_peer(raw) {
+                    let list = st
+                        .text_index
+                        .entry((col.to_string(), field.to_string(), tok))
+                        .or_default();
+                    if list.last().copied() != Some(idx) {
+                        list.push(idx);
+                    }
+                }
+            }
+        }
+    }
 }
 
 async fn spawn_qdrant_peer(state: Arc<Mutex<QdrantPeerState>>) -> std::net::SocketAddr {
@@ -98,18 +132,76 @@ async fn spawn_qdrant_peer(state: Arc<Mutex<QdrantPeerState>>) -> std::net::Sock
     addr
 }
 
-fn matches_filter(payload: &Value, filter: Option<&Value>) -> bool {
-    let Some(must) = filter.and_then(|f| f.get("must")).and_then(Value::as_array) else {
+fn matches_condition(payload: &Value, cond: &Value) -> bool {
+    if cond.get("must").is_some() || cond.get("should").is_some() {
+        return matches_filter(payload, Some(cond));
+    }
+    let key = cond.get("key").and_then(Value::as_str).unwrap_or("");
+    let Some(m) = cond.get("match") else {
         return true;
     };
-    for cond in must {
-        let key = cond.get("key").and_then(Value::as_str).unwrap_or("");
-        let expected = cond.get("match").and_then(|m| m.get("value"));
-        if payload.get(key) != expected {
+    if let Some(expected) = m.get("value") {
+        return payload.get(key) == Some(expected);
+    }
+    if let Some(text) = m.get("text").and_then(Value::as_str) {
+        let hay = payload
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_lowercase();
+        let needle = text.to_lowercase();
+        return hay.contains(&needle);
+    }
+    true
+}
+
+fn matches_filter(payload: &Value, filter: Option<&Value>) -> bool {
+    let Some(f) = filter else {
+        return true;
+    };
+    if let Some(must) = f.get("must").and_then(Value::as_array) {
+        if !must.iter().all(|c| matches_condition(payload, c)) {
+            return false;
+        }
+    } else if let Some(should) = f.get("should").and_then(Value::as_array) {
+        if !should.is_empty() && !should.iter().any(|c| matches_condition(payload, c)) {
             return false;
         }
     }
     true
+}
+
+fn extract_should_text_candidates(
+    st: &QdrantPeerState,
+    col: &str,
+    filter: Option<&Value>,
+) -> Option<HashSet<usize>> {
+    let f = filter?;
+    let should = f.get("should").and_then(Value::as_array).or_else(|| {
+        f.get("must")
+            .and_then(Value::as_array)?
+            .iter()
+            .find_map(|c| c.get("should").and_then(Value::as_array))
+    })?;
+    let mut candidate_idxs = HashSet::new();
+    for cond in should {
+        let key = cond.get("key").and_then(Value::as_str)?;
+        let term = cond
+            .get("match")
+            .and_then(|m| m.get("text"))
+            .and_then(Value::as_str)?;
+        let tokens = tokenize_for_peer(term);
+        if tokens.len() != 1 {
+            return None;
+        }
+        if let Some(idxs) =
+            st.text_index
+                .get(&(col.to_string(), key.to_string(), tokens[0].clone()))
+        {
+            candidate_idxs.extend(idxs.iter().copied());
+        }
+    }
+    Some(candidate_idxs)
 }
 
 fn handle_qdrant_peer_request(
@@ -128,6 +220,7 @@ fn handle_qdrant_peer_request(
     if segs.len() == 2 {
         return match method {
             "GET" => {
+                st.collection_get_calls += 1;
                 if st.collections.contains_key(&col) {
                     ("200 OK", r#"{"status":"ok","result":{}}"#.to_string())
                 } else {
@@ -144,8 +237,35 @@ fn handle_qdrant_peer_request(
 
     let json_body: Value = serde_json::from_str(body).unwrap_or(Value::Null);
 
+    if segs.len() == 3 && segs[2] == "index" && method == "PUT" {
+        if !st.collections.contains_key(&col) {
+            return ("404 Not Found", "{}".to_string());
+        }
+        let field = json_body
+            .get("field_name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let schema = json_body
+            .get("field_schema")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let indexes = st.payload_indexes.entry(col.clone()).or_default();
+        if !indexes.iter().any(|(f, _)| f == &field) {
+            indexes.push((field, schema.clone()));
+        }
+        if schema == "text" {
+            rebuild_peer_text_index(&mut st, &col);
+        }
+        return (
+            "200 OK",
+            r#"{"status":"ok","result":{"status":"completed"}}"#.to_string(),
+        );
+    }
+
     if segs.len() == 3 && segs[2] == "points" && method == "PUT" {
-        let points_store = st.collections.entry(col).or_default();
+        let points_store = st.collections.entry(col.clone()).or_default();
         if let Some(pts) = json_body.get("points").and_then(Value::as_array) {
             for pt in pts {
                 let id = pt
@@ -158,6 +278,7 @@ fn handle_qdrant_peer_request(
                 points_store.push((id, payload));
             }
         }
+        rebuild_peer_text_index(&mut st, &col);
         return (
             "200 OK",
             r#"{"status":"ok","result":{"status":"completed"}}"#.to_string(),
@@ -165,21 +286,47 @@ fn handle_qdrant_peer_request(
     }
 
     if segs.len() == 4 && segs[2] == "points" && segs[3] == "scroll" && method == "POST" {
+        st.scroll_calls += 1;
+        let filter = json_body.get("filter");
+        let indexed_candidates = extract_should_text_candidates(&st, &col, filter);
         let Some(points_store) = st.collections.get(&col) else {
             return ("404 Not Found", "{}".to_string());
         };
-        // Like Qdrant: points ordered by id, `offset` is the first id to return and
-        // `next_page_offset` the id that starts the next page (null on the last page).
-        let filter = json_body.get("filter");
         let limit = json_body.get("limit").and_then(Value::as_u64).unwrap_or(10) as usize;
         let offset = json_body.get("offset").and_then(Value::as_str);
-        let mut matching: Vec<&(String, Value)> = points_store
-            .iter()
-            .filter(|(id, payload)| {
-                matches_filter(payload, filter) && offset.is_none_or(|o| id.as_str() >= o)
-            })
-            .collect();
-        matching.sort_by(|a, b| a.0.cmp(&b.0));
+        let mut matching: Vec<&(String, Value)> = match indexed_candidates {
+            Some(ref idxs) if st.payload_indexes.contains_key(&col) => idxs
+                .iter()
+                .filter_map(|&i| points_store.get(i))
+                .filter(|(id, payload)| {
+                    matches_filter(payload, filter) && offset.is_none_or(|o| id.as_str() >= o)
+                })
+                .collect(),
+            _ => points_store
+                .iter()
+                .filter(|(id, payload)| {
+                    matches_filter(payload, filter) && offset.is_none_or(|o| id.as_str() >= o)
+                })
+                .collect(),
+        };
+        if let Some(ord) = json_body.get("order_by") {
+            let key = ord
+                .get("key")
+                .and_then(Value::as_str)
+                .unwrap_or("created_at");
+            let desc = ord
+                .get("direction")
+                .and_then(Value::as_str)
+                .is_some_and(|d| d.eq_ignore_ascii_case("desc"));
+            matching.sort_by(|a, b| {
+                let va = a.1.get(key).and_then(Value::as_str).unwrap_or("");
+                let vb = b.1.get(key).and_then(Value::as_str).unwrap_or("");
+                let cmp = if desc { vb.cmp(va) } else { va.cmp(vb) };
+                cmp.then_with(|| a.0.cmp(&b.0))
+            });
+        } else {
+            matching.sort_by(|a, b| a.0.cmp(&b.0));
+        }
         let next_page_offset = matching.get(limit).map(|(id, _)| id.clone());
         let result_points: Vec<Value> = matching
             .iter()
@@ -207,6 +354,7 @@ fn handle_qdrant_peer_request(
         } else if let Some(filter) = json_body.get("filter") {
             points_store.retain(|(_, payload)| !matches_filter(payload, Some(filter)));
         }
+        rebuild_peer_text_index(&mut st, &col);
         return (
             "200 OK",
             r#"{"status":"ok","result":{"status":"completed"}}"#.to_string(),
@@ -324,10 +472,8 @@ async fn qdrant_peer_end_to_end_crud_isolation_export_import_and_auto_cascade() 
 /// the peer (like Qdrant) scrolls them: by point id.
 fn seed_points(state: &Mutex<QdrantPeerState>, palace: &str, total: usize) -> Vec<String> {
     let mut st = state.lock().unwrap();
-    let points = st
-        .collections
-        .entry(qdrant_collection_name(palace).unwrap())
-        .or_default();
+    let col = qdrant_collection_name(palace).unwrap();
+    let points = st.collections.entry(col.clone()).or_default();
     for n in 0..total {
         let entry_id = format!("m-{n:05}");
         points.push((
@@ -348,6 +494,14 @@ fn seed_points(state: &Mutex<QdrantPeerState>, palace: &str, total: usize) -> Ve
             )
         })
         .collect();
+    st.payload_indexes.entry(col.clone()).or_insert_with(|| {
+        vec![
+            ("content".to_string(), "text".to_string()),
+            ("room".to_string(), "text".to_string()),
+            ("created_at".to_string(), "keyword".to_string()),
+        ]
+    });
+    rebuild_peer_text_index(&mut st, &col);
     by_point_id.sort();
     by_point_id
         .into_iter()
@@ -364,15 +518,16 @@ fn set_payload(
     value: &str,
 ) {
     let mut st = state.lock().unwrap();
-    let points = st
-        .collections
-        .get_mut(&qdrant_collection_name(palace).unwrap())
-        .unwrap();
+    let col = qdrant_collection_name(palace).unwrap();
+    let points = st.collections.get_mut(&col).unwrap();
     let (_, payload) = points
         .iter_mut()
         .find(|(_, payload)| payload["entry_id"] == entry_id)
         .unwrap();
     payload[key] = json!(value);
+    if matches!(key, "content" | "room") {
+        rebuild_peer_text_index(&mut st, &col);
+    }
 }
 
 #[tokio::test]
@@ -628,6 +783,153 @@ async fn ce12_qdrant_blocks_ssrf_targets_and_redirects_before_reaching_internal_
     assert_eq!(
         pin_lookups.load(Ordering::SeqCst),
         1,
-        "all 3 HTTP requests in save() must share the single pinned DNS lookup"
+        "all HTTP requests in save() must share the single pinned DNS lookup"
+    );
+}
+
+#[tokio::test]
+async fn bench_p7_qdrant_10k_recall_server_text_index_vs_scroll_all_and_cursor_pagination() {
+    use std::time::Instant;
+
+    let state = Arc::new(Mutex::new(QdrantPeerState::default()));
+    let addr = spawn_qdrant_peer(Arc::clone(&state)).await;
+    let store = QdrantMemoryStore::single(format!("http://{addr}"), Some(Secret::new("bench-key")))
+        .expect("store");
+
+    // 1. Verify ensure_collection caching: 5 consecutive saves to the same palace issue only 1 GET /collections.
+    for i in 0..5 {
+        store
+            .save(&MemoryEntry {
+                id: format!("cache-{i}"),
+                palace_id: "palace-cache".into(),
+                room: "ops".into(),
+                content: format!("Cached collection entry {i}"),
+                source: MemorySource::ExplicitUser,
+                conversation_id: None,
+                message_id: None,
+                created_at: format!("2026-12-04T00:00:0{i}Z"),
+            })
+            .await
+            .expect("save cached");
+    }
+    assert_eq!(
+        state.lock().unwrap().collection_get_calls,
+        1,
+        "ensure_collection must be cached per (endpoint, collection)"
+    );
+
+    // 2. Seed 10,000 points into palace-10k with bulky realistic payloads (~600 bytes each) + 3 target needles.
+    {
+        let mut st = state.lock().unwrap();
+        let col = qdrant_collection_name("palace-10k").unwrap();
+        let filler = "architecture notes for distributed storage wal checkpoint replication consensus latency metrics ".repeat(6);
+        let points = st.collections.entry(col.clone()).or_default();
+        for n in 0..10_000_usize {
+            let entry_id = format!("mem-{n:05}");
+            let content = if matches!(n, 1_337 | 5_432 | 9_876) {
+                format!("needle_hyperion_vector_recall target {n} {filler}")
+            } else {
+                format!("background record {n} {filler}")
+            };
+            points.push((
+                entry_id_to_qdrant_point_id(&entry_id),
+                json!({
+                    "entry_id": entry_id,
+                    "palace_id": "palace-10k",
+                    "room": "notes",
+                    "content": content,
+                    "source": "explicit_user",
+                    "created_at": format!("2026-12-04T00:{:02}:{:02}Z", (n / 60) % 60, n % 60),
+                }),
+            ));
+        }
+        st.payload_indexes.insert(
+            col.clone(),
+            vec![
+                ("content".into(), "text".into()),
+                ("room".into(), "text".into()),
+                ("created_at".into(), "keyword".into()),
+            ],
+        );
+        rebuild_peer_text_index(&mut st, &col);
+    }
+
+    // Warmup both paths once.
+    assert_eq!(
+        store.export_entries("palace-10k").await.unwrap().len(),
+        10_000
+    );
+    assert_eq!(
+        store
+            .search("palace-10k", "needle_hyperion_vector_recall", None, 5)
+            .await
+            .unwrap()
+            .len(),
+        3
+    );
+
+    // Baseline: legacy `scroll_all` full-collection download + client-side lexical scoring.
+    state.lock().unwrap().scroll_calls = 0;
+    let b_start = Instant::now();
+    let all_entries = store.export_entries("palace-10k").await.unwrap();
+    let baseline_hits: Vec<String> = all_entries
+        .into_iter()
+        .filter(|e| {
+            keyword_overlap_score("needle_hyperion_vector_recall", &e.content, &e.room) > 0.0
+        })
+        .map(|e| e.id)
+        .collect();
+    let baseline_ms = b_start.elapsed().as_secs_f64() * 1000.0;
+    let baseline_pages = state.lock().unwrap().scroll_calls;
+
+    // Treatment: server-side `field_schema: "text"` + `match.text` filter (average of 10 runs).
+    state.lock().unwrap().scroll_calls = 0;
+    let rounds = 10_usize;
+    let t_start = Instant::now();
+    let mut treatment_hits = Vec::new();
+    for _ in 0..rounds {
+        treatment_hits = store
+            .search(
+                "palace-10k",
+                "needle_hyperion_vector_recall",
+                Some("notes"),
+                5,
+            )
+            .await
+            .unwrap();
+    }
+    let treatment_ms = t_start.elapsed().as_secs_f64() * 1000.0 / (rounds as f64);
+    let treatment_pages_per_call = state.lock().unwrap().scroll_calls / rounds;
+    let speedup = baseline_ms / treatment_ms.max(0.001);
+
+    assert_eq!(baseline_hits.len(), 3);
+    assert_eq!(treatment_hits.len(), 3);
+    assert_eq!(
+        treatment_pages_per_call, 1,
+        "server-side text filter must use 1 request"
+    );
+    assert!(
+        baseline_pages >= 10,
+        "scroll_all over 10k entries takes >= 10 pages"
+    );
+
+    // 3. Verify cursor pagination via `list_page`.
+    let (p1, c1) = store
+        .list_page("palace-10k", Some("notes"), None, 25, None)
+        .await
+        .unwrap();
+    assert_eq!(p1.len(), 25);
+    assert!(c1.is_some());
+    let (p2, c2) = store
+        .list_page("palace-10k", Some("notes"), None, 25, c1.as_ref())
+        .await
+        .unwrap();
+    assert_eq!(p2.len(), 25);
+    assert!(c2.is_some());
+    assert_ne!(p1[0].id, p2[0].id);
+
+    assert!(
+        speedup >= 20.0,
+        "expected substantial speedup from server-side text index over 10k scroll_all, got {speedup:.1}x (baseline={baseline_ms:.2}ms, treatment={treatment_ms:.3}ms)"
     );
 }

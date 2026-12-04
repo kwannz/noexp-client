@@ -818,6 +818,8 @@ fn r15_r5_startup_recovery_marks_interrupted_and_sweeps_abandoned_fanout_worktre
             .expect("session exists");
         assert_eq!(recovered.status, "interrupted");
         assert_eq!(recovered.branches[0].status, "interrupted");
+        restarted.spawn_startup_cleanup();
+        assert!(restarted.list_startup_cleanup_failures().is_empty());
         assert!(
             !Path::new(&wt_path).exists(),
             "startup orphan sweep must delete abandoned fanout worktree"

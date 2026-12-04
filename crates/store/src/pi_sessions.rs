@@ -9,11 +9,12 @@ use std::path::{Path, PathBuf};
 
 use kernel::{
     estimate_message_tokens, estimate_tokens, sha256_hex, AppError, AppResult, ErrorClass,
-    MessageNode, MessageRole, RunItem, SessionProjectionCursor, TranscriptEvent,
+    MessageRole, RunItem, SessionProjectionCursor, TranscriptEvent,
 };
-use rusqlite::{params, Row, Transaction};
+use rusqlite::{params, OptionalExtension, Row, Transaction};
 
 use crate::context_store::{bump_context_epoch, run_items_tokens};
+use crate::conversations::upsert_search_fts;
 use crate::messages::{insert_message_node, load_branches, touch_conversation, write_branches};
 use crate::pi_jsonl::{parse_complete_jsonl_slice, ExportedMessageMeta, ParsedJsonlRecord};
 use crate::repo::{
@@ -403,6 +404,12 @@ impl SqliteStore {
         })?;
 
         let projected_entries = self.with_session_tx(conv_id, &sid, |ctx| {
+            ctx.tx
+                .execute(
+                    "DELETE FROM session_search_fts WHERE rowid IN (SELECT rowid FROM message_nodes WHERE conversation_id = ?1)",
+                    params![conv_id],
+                )
+                .db()?;
             for tbl in ["pi_entries", "pi_projection_cursors", "compaction_segments", "message_nodes"] {
                 ctx.tx
                     .execute(&format!("DELETE FROM {tbl} WHERE conversation_id = ?1"), params![conv_id])
@@ -518,9 +525,26 @@ fn apply_parsed_record(
             )?;
             if let Some(t_msg) = lookup_entry_col(ctx, target, "message_id")? {
                 match replacement {
-                    None => ctx.tx.execute("UPDATE message_nodes SET muted_from_context = 1 WHERE id = ?1 AND conversation_id = ?2", params![t_msg, ctx.conv_id]).db()?,
-                    Some(text) => ctx.tx.execute("UPDATE message_nodes SET muted_from_context = 0, content = ?3 WHERE id = ?1 AND conversation_id = ?2", params![t_msg, ctx.conv_id, text]).db()?,
-                };
+                    None => {
+                        ctx.tx
+                            .execute("UPDATE message_nodes SET muted_from_context = 1 WHERE id = ?1 AND conversation_id = ?2", params![t_msg, ctx.conv_id])
+                            .db()?;
+                    }
+                    Some(text) => {
+                        if let Some(rowid) = ctx
+                            .tx
+                            .query_row(
+                                "UPDATE message_nodes SET muted_from_context = 0, content = ?3 WHERE id = ?1 AND conversation_id = ?2 RETURNING rowid",
+                                params![t_msg, ctx.conv_id, text],
+                                |r| r.get::<_, i64>(0),
+                            )
+                            .optional()
+                            .db()?
+                        {
+                            upsert_search_fts(ctx.tx, rowid, ctx.conv_id, text)?;
+                        }
+                    }
+                }
                 bump_context_epoch(ctx.tx, ctx.conv_id)?;
             }
             activate_from_parent_entry(ctx, parent.as_deref())?;
@@ -666,30 +690,30 @@ fn upsert_projected_message_node(
     };
     let mid = resolve_scoped_row_id(ctx, entry_id, "message_id", "message_nodes")?;
     let parent_id = resolve_nearest_message_id(ctx, parent_entry_id.as_deref())?;
-    let node = MessageNode {
-        id: mid.clone(),
-        conversation_id: ctx.conv_id.to_string(),
+    let mut node =
+        crate::messages::blank_node(mid.clone(), ctx.conv_id.into(), *role, content.clone());
+    (
+        node.parent_id,
+        node.model,
+        node.bot_id,
+        node.reasoning,
+        node.reasoning_duration_ms,
+    ) = (
         parent_id,
-        children_ids: Vec::new(),
-        active_child_id: None,
-        role: *role,
-        model: model.clone(),
-        bot_id: meta.bot_id.clone(),
-        content: content.clone(),
-        reasoning: reasoning.clone(),
-        reasoning_duration_ms: meta.reasoning_duration_ms,
-        muted_from_context: false,
-        token_count: 0,
-        attachments: if meta.attachments.is_empty() {
-            attachments.clone()
-        } else {
-            meta.attachments.clone()
-        },
-        token_usage: (meta.has_token_usage != Some(false))
-            .then(|| token_usage.clone())
-            .flatten(),
-        created_at: created_at.clone(),
+        model.clone(),
+        meta.bot_id.clone(),
+        reasoning.clone(),
+        meta.reasoning_duration_ms,
+    );
+    node.attachments = if meta.attachments.is_empty() {
+        attachments.clone()
+    } else {
+        meta.attachments.clone()
     };
+    node.token_usage = (meta.has_token_usage != Some(false))
+        .then(|| token_usage.clone())
+        .flatten();
+    node.created_at = created_at.clone();
     if !exists_by_id(ctx.tx, "message_nodes", "id", &mid)? {
         insert_message_node(ctx.tx, &node)?;
         return Ok(mid);
@@ -702,15 +726,21 @@ fn upsert_projected_message_node(
         .transpose()?;
     let tokens =
         i64::from(estimate_message_tokens(&node).saturating_add(run_items_tokens(ctx.tx, &mid)?));
-    ctx.tx
-        .execute(
+    if let Some(rowid) = ctx
+        .tx
+        .query_row(
             "UPDATE message_nodes SET role = ?1, model = ?2, content = ?3, reasoning = ?4,
                     reasoning_duration_ms = COALESCE(?5, reasoning_duration_ms), attachments_json = ?6,
                     token_usage_json = ?7, token_count = ?8, bot_id = COALESCE(?9, bot_id)
-             WHERE id = ?10 AND conversation_id = ?11",
+             WHERE id = ?10 AND conversation_id = ?11 RETURNING rowid",
             params![role.as_str(), model, content, reasoning, meta.reasoning_duration_ms.map(|d| d as i64), att_json, use_json, tokens, meta.bot_id, mid, ctx.conv_id],
+            |r| r.get::<_, i64>(0),
         )
-        .db()?;
+        .optional()
+        .db()?
+    {
+        upsert_search_fts(ctx.tx, rowid, ctx.conv_id, content)?;
+    }
     touch_conversation(ctx.tx, ctx.conv_id, created_at)?;
     Ok(mid)
 }

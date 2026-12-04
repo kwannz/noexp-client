@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::repo::{
-    decode_or, exec_bool, id_or_new, normalize_tags, now_iso, opt_trimmed, query_vec,
-    require_non_empty, ts_or_now, RowExt, SqliteRepo,
+    decode_or, exec_bool, filter_by_tag, id_or_new, normalize_tags, now_iso, query_vec,
+    require_non_empty, str_enum, ts_or_now, RowExt, SqliteRepo,
 };
 use crate::sqlite::SqliteStore;
 use crate::DbResultExt;
@@ -124,21 +124,11 @@ const MILESTONE_REPO: SqliteRepo<VersionMilestone> = SqliteRepo {
     map: map_milestone,
 };
 
-fn feedback_status_str(st: FeedbackStatus) -> &'static str {
-    match st {
-        FeedbackStatus::Open => "open",
-        FeedbackStatus::Triaged => "triaged",
-        FeedbackStatus::Resolved => "resolved",
-    }
-}
-
-fn parse_feedback_status(raw: &str) -> FeedbackStatus {
-    match raw {
-        "triaged" => FeedbackStatus::Triaged,
-        "resolved" => FeedbackStatus::Resolved,
-        _ => FeedbackStatus::Open,
-    }
-}
+str_enum!(feedback_status_str, parse_feedback_status, FeedbackStatus, default = FeedbackStatus::Open;
+    FeedbackStatus::Open => "open" => FeedbackStatus::Open,
+    FeedbackStatus::Triaged => "triaged" => FeedbackStatus::Triaged,
+    FeedbackStatus::Resolved => "resolved" => FeedbackStatus::Resolved,
+);
 
 fn map_feedback(row: &Row<'_>) -> AppResult<FeedbackReport> {
     Ok(FeedbackReport {
@@ -224,7 +214,7 @@ impl SqliteStore {
             "SELECT {} FROM feedback_reports WHERE (?1 IS NULL OR status = ?1) ORDER BY created_at DESC LIMIT ?2",
             FEEDBACK_REPO.cols
         );
-        let items = self.with_conn(|c| {
+        let items = self.with_read(|c| {
             query_vec(
                 c,
                 &sql,
@@ -232,13 +222,7 @@ impl SqliteStore {
                 map_feedback,
             )
         })?;
-        let Some(tf) = opt_trimmed(tag).map(str::to_lowercase) else {
-            return Ok(items);
-        };
-        Ok(items
-            .into_iter()
-            .filter(|it| it.tags.iter().any(|t| t == &tf))
-            .collect())
+        Ok(filter_by_tag(items, tag, |it| &it.tags))
     }
 
     pub fn update_feedback_status(
@@ -289,7 +273,7 @@ impl SqliteStore {
         let since =
             (Utc::now() - Duration::hours(i64::from(window_hours.clamp(1, 720)))).to_rfc3339();
         let (total_runs, failed_runs, open_feedback, total_tokens, avg_run_ms, hotspots, buckets) =
-            self.with_conn(|c| {
+            self.with_read(|c| {
                 let (tel_runs, tel_failed, tel_tokens, avg_ms): (i64, i64, i64, f64) = c
                     .query_row(
                         "SELECT COUNT(*), COALESCE(SUM(CASE WHEN error_code IS NOT NULL AND error_code != '' THEN 1 ELSE 0 END), 0),
@@ -390,7 +374,7 @@ impl SqliteStore {
     }
 
     pub fn list_version_milestones(&self) -> AppResult<Vec<VersionMilestone>> {
-        self.with_conn(|c| MILESTONE_REPO.list(c))
+        self.with_read(|c| MILESTONE_REPO.list(c))
     }
 
     pub fn save_version_milestone(

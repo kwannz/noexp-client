@@ -1,3 +1,7 @@
+//! 职责：`crates/app` 单一组合根（`AppContext`），装配 `store`、`net`、`drivers`、`core` 与 `pi` 运行时供桌面与 Web 壳层共用。
+//! 边界与依赖：位于 `crates/app`，向上暴露给 `desktop` 与 `server`，内部不绑定具体传输协议。
+//! 核心不变量/约束：启动崩溃恢复合并为单事务且保证残留运行归零；孤儿工作树清理异步后台执行，绝不阻塞冷启动或端口绑定。
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -20,13 +24,12 @@ use crate::memory_router::RoutedMemoryStore;
 use crate::pi::{
     migrate_legacy_conversations_on_startup, AppCredentialProvider, PiRuntime, PiRuntimePaths,
 };
-use crate::startup_cleanup::StartupCleanupFailure;
+use crate::startup_cleanup::StartupCleanupHandle;
 
 /// Single composition root wiring all backend crates (`store`, `net`, `drivers`, `core`)
 /// for both `desktop` (Tauri) and `server` (HTTP) shells.
 #[derive(Clone)]
 pub struct AppContext {
-    /// The one store; it coerces to `Arc<dyn Store>` wherever `core` takes the port.
     pub store: Arc<SqliteStore>,
     pub model_client: Arc<dyn ModelClient>,
     pub browser: Arc<dyn BrowserDriver>,
@@ -39,24 +42,41 @@ pub struct AppContext {
     pub(crate) workspace_documents: Option<PathBuf>,
     pub workspace_write_locks: Arc<WorkspaceWriteLocks>,
     pub background_tracker: Arc<BackgroundTaskTracker>,
-    /// The video studio's FFmpeg export in progress, if any (CREAO-14).
     pub(crate) video_exports: Arc<drivers::video_export::VideoExports>,
-    /// NOEXP account sign-in (ACCT-SIGNIN-01), on the model client's gateway origin.
     pub(crate) account: Arc<AccountService>,
     event_log: Arc<EventReplayLog>,
-    /// Steps of the startup orphan worktree cleanup that failed, shown to the user (INFRA-07b).
-    pub(crate) startup_cleanup_failures: Arc<Vec<StartupCleanupFailure>>,
+    pub(crate) startup_cleanup: Arc<StartupCleanupHandle>,
+    pub(crate) workspace_dirty_cache: Arc<crate::dispatch_files::WorkspaceDirtyCache>,
 }
 
-fn default_ephemeral_memory_dirs() -> (PathBuf, PathBuf) {
-    let base = std::env::temp_dir().join(format!("noexp-mem-{}", Uuid::new_v4()));
-    (base.join("palaces"), base.join("secrets"))
+fn resolve_documents_dir(data_dir: &Path, test_mode: bool) -> Option<PathBuf> {
+    if let Some(root) = kernel::env::WORKSPACE_DOCUMENTS_DIR.get() {
+        return Some(PathBuf::from(root));
+    }
+    if test_mode {
+        return Some(data_dir.join("Documents"));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_foundation::{NSFileManager, NSSearchPathDirectory, NSSearchPathDomainMask};
+        NSFileManager::defaultManager()
+            .URLsForDirectory_inDomains(
+                NSSearchPathDirectory::DocumentDirectory,
+                NSSearchPathDomainMask::UserDomainMask,
+            )
+            .firstObject()
+            .and_then(|url| url.path())
+            .map(|p| PathBuf::from(p.to_string()))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        dirs::document_dir()
+    }
 }
 
 impl AppContext {
     pub fn open(db_path: impl AsRef<Path>) -> AppResult<Self> {
-        let mode = SecretBackendMode::from_non_entrypoint_env()?;
-        Self::open_with_secret_mode(db_path, mode)
+        Self::open_with_secret_mode(db_path, SecretBackendMode::from_non_entrypoint_env()?)
     }
 
     pub fn open_with_secret_mode(
@@ -87,65 +107,36 @@ impl AppContext {
             ));
         }
         let db_path_ref = db_path.as_ref();
-        let data_dir = match db_path_ref.parent().filter(|p| !p.as_os_str().is_empty()) {
-            Some(parent) => parent.to_path_buf(),
-            None => PathBuf::from("."),
-        };
+        let data_dir = db_path_ref
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
         let sqlite = SqliteStore::open_with_secret_mode(db_path_ref, secret_mode)?;
         sqlite.recover_published_workspaces(
             &core::guard::workspace_files::create_reserved_directory,
         )?;
-        let store = Arc::new(sqlite);
         let test_mode = kernel::env::TEST_MODE.get()?;
         #[cfg(not(feature = "test-gateway"))]
         let model_client = HttpModelClient::production()?;
         #[cfg(feature = "test-gateway")]
         let model_client = match kernel::env::TEST_GATEWAY_ADDR.get()? {
             None => HttpModelClient::production()?,
-            Some(address) => {
-                if !test_mode {
-                    return Err(AppError::InvalidInput(format!(
-                        "The test gateway requires {}=1",
-                        kernel::env::TEST_MODE.name
-                    )));
-                }
-                let address = address.parse().map_err(|_| {
-                    kernel::env::TEST_GATEWAY_ADDR.invalid("a numeric loopback socket address")
-                })?;
-                HttpModelClient::for_loopback(address)?
+            Some(_) if !test_mode => {
+                return Err(AppError::InvalidInput(format!(
+                    "The test gateway requires {}=1",
+                    kernel::env::TEST_MODE.name
+                )));
             }
+            Some(addr) => HttpModelClient::for_loopback(addr.parse().map_err(|_| {
+                kernel::env::TEST_GATEWAY_ADDR.invalid("a numeric loopback socket address")
+            })?)?,
         };
-        let browser: Arc<dyn BrowserDriver> = Arc::new(EgoLiteDriver::default());
-        let ssh_driver: Arc<dyn SshDriver> = Arc::new(SystemSshExecutor::default());
-        let documents = match kernel::env::WORKSPACE_DOCUMENTS_DIR.get() {
-            Some(root) => Some(PathBuf::from(root)),
-            None if test_mode => Some(data_dir.join("Documents")),
-            None => {
-                #[cfg(target_os = "macos")]
-                {
-                    use objc2_foundation::{
-                        NSFileManager, NSSearchPathDirectory, NSSearchPathDomainMask,
-                    };
-                    NSFileManager::defaultManager()
-                        .URLsForDirectory_inDomains(
-                            NSSearchPathDirectory::DocumentDirectory,
-                            NSSearchPathDomainMask::UserDomainMask,
-                        )
-                        .firstObject()
-                        .and_then(|url| url.path())
-                        .map(|path| PathBuf::from(path.to_string()))
-                }
-                #[cfg(not(target_os = "macos"))]
-                {
-                    dirs::document_dir()
-                }
-            }
-        };
+        let documents = resolve_documents_dir(&data_dir, test_mode);
         Self::compose(
-            store,
+            Arc::new(sqlite),
             model_client,
-            browser,
-            ssh_driver,
+            Arc::new(EgoLiteDriver::default()),
+            Arc::new(SystemSshExecutor::default()),
             computer,
             data_dir.join("palaces"),
             data_dir,
@@ -154,12 +145,12 @@ impl AppContext {
     }
 
     pub fn open_in_memory() -> AppResult<Self> {
-        let store = Arc::new(SqliteStore::open_in_memory()?);
-        let model_client = HttpModelClient::production()?;
-        let browser: Arc<dyn BrowserDriver> =
-            Arc::new(EgoLiteDriver::new(EgoLiteConfig::test_isolated()));
-        let ssh_driver: Arc<dyn SshDriver> = Arc::new(SystemSshExecutor::default());
-        Ok(Self::with_ports(store, model_client, browser, ssh_driver))
+        Ok(Self::with_ports(
+            Arc::new(SqliteStore::open_in_memory()?),
+            HttpModelClient::production()?,
+            Arc::new(EgoLiteDriver::new(EgoLiteConfig::test_isolated())),
+            Arc::new(SystemSshExecutor::default()),
+        ))
     }
 
     pub fn with_ports(
@@ -168,20 +159,18 @@ impl AppContext {
         browser: Arc<dyn BrowserDriver>,
         ssh_driver: Arc<dyn SshDriver>,
     ) -> Self {
-        let (palaces_dir, secrets_dir) = default_ephemeral_memory_dirs();
+        let base = std::env::temp_dir().join(format!("noexp-mem-{}", Uuid::new_v4()));
         Self::with_ports_and_dirs(
             store,
             model_client,
             browser,
             ssh_driver,
-            palaces_dir,
-            secrets_dir,
+            base.join("palaces"),
+            base.join("secrets"),
         )
         .expect("ephemeral temp memory router initialization")
     }
 
-    /// The model client also gives the account API its gateway origin, so both always talk to
-    /// the same gateway (the build's, or the loopback test peer).
     pub fn with_ports_and_dirs(
         store: Arc<SqliteStore>,
         model_client: HttpModelClient,
@@ -203,6 +192,7 @@ impl AppContext {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn compose(
         store: Arc<SqliteStore>,
         model_client: HttpModelClient,
@@ -213,104 +203,72 @@ impl AppContext {
         secrets_dir: impl AsRef<Path>,
         workspace_documents: Option<PathBuf>,
     ) -> AppResult<Self> {
-        // Card 2.3 / M12 #4, HOTSPOT-CMD-01: every Command variant is declared exactly once.
         crate::command_registry::validate_command_registry()?;
         let account = Arc::new(AccountService::new(model_client.account_client())?);
         let raw_model_client = model_client.clone();
         let model_client: Arc<dyn ModelClient> = Arc::new(model_client);
 
-        // R5 Startup Crash Recovery (Card 1.7 / M18): transition any lingering in-progress
-        // runs to `interrupted` without auto-continuing, and assert zero remain in-progress.
-        let recovered_runs = store.recover_interrupted_runs()?;
-        if !recovered_runs.is_empty() {
-            let run_ids: Vec<&str> = recovered_runs.iter().map(|r| r.run_id.as_str()).collect();
+        let rec = store.recover_startup_state()?;
+        if !rec.interrupted_runs.is_empty() {
+            let run_ids: Vec<&str> = rec
+                .interrupted_runs
+                .iter()
+                .map(|r| r.run_id.as_str())
+                .collect();
             tracing::warn!(
                 code = "RUN-056",
-                recovered_count = recovered_runs.len(),
-                run_ids = ?run_ids,
+                recovered_count = run_ids.len(),
+                ?run_ids,
                 "Recovered interrupted in-progress runs on startup (R5); waiting for user Continue"
             );
         }
-        let in_progress_run_count = store.count_in_progress_runs()?;
         debug_assert_eq!(
-            in_progress_run_count, 0,
-            "RUN-055: startup recovery invariant violated: in_progress_run_count={in_progress_run_count}"
+            rec.in_progress_run_count, 0,
+            "RUN-055: in_progress_run_count={}",
+            rec.in_progress_run_count
         );
-        if in_progress_run_count != 0 {
+        if rec.in_progress_run_count != 0 {
             return Err(AppError::bug(
                 "RUN-055",
                 format!(
-                    "Startup crash recovery invariant violated: expected in_progress_run_count == 0, found {in_progress_run_count}"
+                    "Startup crash recovery invariant violated: expected in_progress_run_count == 0, found {}",
+                    rec.in_progress_run_count
                 ),
                 file!(),
                 line!(),
             ));
         }
-
-        let recovered_fanouts = store.recover_interrupted_fanouts()?;
-        if !recovered_fanouts.is_empty() {
-            let session_ids: Vec<&str> = recovered_fanouts
+        if !rec.interrupted_fanouts.is_empty() {
+            let session_ids: Vec<&str> = rec
+                .interrupted_fanouts
                 .iter()
                 .map(|s| s.session_id.as_str())
                 .collect();
             tracing::warn!(
                 code = "RUN-057",
-                recovered_count = recovered_fanouts.len(),
-                session_ids = ?session_ids,
+                recovered_count = session_ids.len(),
+                ?session_ids,
                 "Recovered interrupted in-progress prompt fanout sessions on startup (R5/R15)"
             );
         }
-
-        // R5 + R6 Startup Queue Invariant Check: detect and recover any `dispatched` queued
-        // messages that lack a valid recorded run in `runs`, pausing their queues safely.
-        let recovered_queue_items = store.recover_orphaned_dispatched_messages()?;
-        if !recovered_queue_items.is_empty() {
-            let ids: Vec<&str> = recovered_queue_items
+        if !rec.orphaned_queued_messages.is_empty() {
+            let queued_message_ids: Vec<&str> = rec
+                .orphaned_queued_messages
                 .iter()
                 .map(|q| q.id.as_str())
                 .collect();
-            tracing::error!(
-                code = "RUN-075",
-                recovered_count = recovered_queue_items.len(),
-                queued_message_ids = ?ids,
-                "Startup invariant defect: found dispatched queued message(s) without a recorded run; recovered back to pending and paused queue"
-            );
+            tracing::error!(code = "RUN-075", recovered_count = queued_message_ids.len(), ?queued_message_ids, "Startup invariant defect: found dispatched queued message(s) without a recorded run; recovered back to pending and paused queue");
         }
 
         let approval_gate = Arc::new(AskGate::new());
-        let background_tracker = Arc::new(BackgroundTaskTracker::new());
         let event_log = Arc::new(EventReplayLog::new());
         let ssh_log = Arc::clone(&event_log);
-        let ssh_status_sink: Arc<dyn EventSink> = Arc::new(move |event: RunEvent| {
-            let _sequenced = ssh_log.publish(event);
+        let ssh_sink: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
+            let _seq = ssh_log.publish(ev);
         });
-        let ssh =
-            Arc::new(SshManager::new(store.clone(), ssh_driver).with_status_sink(ssh_status_sink));
+        let ssh = Arc::new(SshManager::new(store.clone(), ssh_driver).with_status_sink(ssh_sink));
         let data_dir = secrets_dir.as_ref().to_path_buf();
-        // R2 + R5 Startup Orphan Worktree Cleanup: remove any lingering `<data_dir>/worktrees/*`
-        // left behind by previously crashed sub-runs before serving requests.
-        let orphan_cleanup = drivers::cleanup_orphaned_worktrees_sync(&data_dir);
-        if orphan_cleanup.cleaned > 0 {
-            tracing::info!(
-                code = "WKS-040",
-                cleaned_orphans = orphan_cleanup.cleaned,
-                data_dir = %data_dir.display(),
-                "Cleaned orphaned sub-run worktrees during startup recovery"
-            );
-        }
-        // INFRA-07-WT: a failed cleanup step leaves a worktree, branch or directory behind. It is
-        // logged and kept for the app to show the user (INFRA-07b).
-        for failure in &orphan_cleanup.failures {
-            tracing::warn!(
-                code = "WKS-040",
-                worktree = %failure.path.display(),
-                step = ?failure.step,
-                repository = ?failure.repository,
-                branch = ?failure.branch,
-                error = %failure.detail,
-                "Startup orphan worktree cleanup incomplete; the leftover stays until removed"
-            );
-        }
+        let startup_cleanup = StartupCleanupHandle::new(data_dir.clone());
         let memory = Arc::new(RoutedMemoryStore::open(
             Arc::clone(&store),
             palaces_dir,
@@ -319,8 +277,10 @@ impl AppContext {
         let workspace_host_dyn: Arc<dyn WorkspaceHost> =
             Arc::new(LocalWorkspaceHost::with_data_dir(data_dir.clone()));
 
-        let pi_paths = PiRuntimePaths::from_data_dir(&data_dir);
-        let _migrated = migrate_legacy_conversations_on_startup(&store, &pi_paths)?;
+        let _migrated = migrate_legacy_conversations_on_startup(
+            &store,
+            &PiRuntimePaths::from_data_dir(&data_dir),
+        )?;
         let credentials = Arc::new(AppCredentialProvider::new(
             Arc::clone(&store),
             Arc::clone(&account),
@@ -353,13 +313,12 @@ impl AppContext {
             workspace_host: Some(workspace_host_dyn),
             workspace_documents,
             workspace_write_locks: Arc::default(),
-            background_tracker,
+            background_tracker: Arc::new(BackgroundTaskTracker::new()),
             video_exports: Arc::default(),
             account,
             event_log,
-            startup_cleanup_failures: Arc::new(
-                orphan_cleanup.failures.iter().map(Into::into).collect(),
-            ),
+            startup_cleanup,
+            workspace_dirty_cache: Arc::default(),
         })
     }
 
@@ -401,6 +360,7 @@ impl AppContext {
         &self,
         poll_interval: std::time::Duration,
     ) -> crate::scheduler::SchedulerHandle {
+        self.spawn_startup_cleanup();
         crate::scheduler::spawn_scheduler_loop(self.clone(), poll_interval)
     }
 }
