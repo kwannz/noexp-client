@@ -2,6 +2,8 @@
 //! 边界与依赖：位于 `crates/store`；仅依赖 `keyring`、`kernel`、`chrono`、`serde`、`serde_json`、`base64` 与 `getrandom`。
 //! 核心不变量/约束：单进程最多读取真实系统钥匙串主条目 1 次（测试模式 0 次）；按槽单调递增 `generation` 与 `updated_at_ms`，盲写降级对账自动变基，删除墓碑永不复活已吊销凭据。
 
+#![allow(unexpected_cfgs)]
+
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
@@ -199,19 +201,63 @@ impl StoredSlot {
             refresh_token: Secret::new(o.refresh_token.clone()),
         })
     }
+    fn merge_meta(&self) -> SlotMergeMeta {
+        SlotMergeMeta {
+            generation: self.generation,
+            updated_at_ms: self.updated_at_ms,
+            has_payload: self.has_payload(),
+            has_device_id: self.device_id.is_some(),
+            blind_degraded: self.blind_degraded,
+        }
+    }
 }
 
-fn rhs_slot_wins(l: &StoredSlot, r: &StoredSlot, from_fb: bool) -> bool {
-    match (l.blind_degraded, r.blind_degraded) {
-        (false, true) if r.updated_at_ms > l.updated_at_ms => return true,
-        (true, false) if l.updated_at_ms > r.updated_at_ms => return false,
-        _ => {}
-    }
-    match (r.generation, r.updated_at_ms).cmp(&(l.generation, l.updated_at_ms)) {
-        Ordering::Greater => true,
-        Ordering::Less => false,
-        Ordering::Equal if l.has_payload() != r.has_payload() => !r.has_payload(),
-        Ordering::Equal => from_fb,
+/// Pure scalar metadata of a `StoredSlot` extracted for formal `CE-04` generation-merge proofs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SlotMergeMeta {
+    pub(crate) generation: u64,
+    pub(crate) updated_at_ms: i64,
+    pub(crate) has_payload: bool,
+    pub(crate) has_device_id: bool,
+    pub(crate) blind_degraded: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SlotMergeOutcome {
+    pub(crate) rhs_wins: bool,
+    pub(crate) generation: u64,
+    pub(crate) rebased_generation: bool,
+    pub(crate) inherit_loser_device_id: bool,
+}
+
+/// Pure synchronous `CE-04` slot merge core: monotonic generation wins, tombstones defeat equal-gen
+/// live values, and blind degraded writes newer in wall-clock rebase strictly above the loser's gen.
+pub(crate) fn merge_slot_meta_core(
+    l: SlotMergeMeta,
+    r: SlotMergeMeta,
+    from_fb: bool,
+) -> SlotMergeOutcome {
+    let rhs_wins = match (l.blind_degraded, r.blind_degraded) {
+        (false, true) if r.updated_at_ms > l.updated_at_ms => true,
+        (true, false) if l.updated_at_ms > r.updated_at_ms => false,
+        _ => match (r.generation, r.updated_at_ms).cmp(&(l.generation, l.updated_at_ms)) {
+            Ordering::Greater => true,
+            Ordering::Less => false,
+            Ordering::Equal if l.has_payload != r.has_payload => !r.has_payload,
+            Ordering::Equal => from_fb,
+        },
+    };
+    let (win, lose) = if rhs_wins { (r, l) } else { (l, r) };
+    let rebased_generation = win.generation < lose.generation;
+    SlotMergeOutcome {
+        rhs_wins,
+        generation: if rebased_generation {
+            lose.generation.saturating_add(1)
+        } else {
+            win.generation
+        },
+        rebased_generation,
+        inherit_loser_device_id: win.has_payload && !win.has_device_id && lose.has_device_id,
     }
 }
 
@@ -310,14 +356,18 @@ impl GatewayDocument {
             self.gateways.insert(own.into(), rhs);
             return;
         };
-        let win_rhs = rhs_slot_wins(&lhs, &rhs, from_fb);
+        let plan = merge_slot_meta_core(lhs.merge_meta(), rhs.merge_meta(), from_fb);
         (lhs.blind_degraded, rhs.blind_degraded) = (false, false);
-        let (mut win, lose) = if win_rhs { (rhs, lhs) } else { (lhs, rhs) };
-        if win.has_payload() && win.device_id.is_none() {
+        let (mut win, lose) = if plan.rhs_wins {
+            (rhs, lhs)
+        } else {
+            (lhs, rhs)
+        };
+        if plan.inherit_loser_device_id {
             win.device_id = lose.device_id;
         }
-        if win.generation < lose.generation {
-            win.generation = lose.generation.saturating_add(1);
+        if plan.rebased_generation {
+            win.generation = plan.generation;
             win.updated_at_ms = next_monotonic_ts(win.updated_at_ms.max(lose.updated_at_ms));
         }
         self.gateways.insert(own.into(), win);
@@ -894,3 +944,11 @@ mod doc_tests;
 #[cfg(test)]
 #[path = "secrets_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "secrets_formal_tests.rs"]
+mod formal_tests;
+
+#[cfg(kani)]
+#[path = "secrets_formal_tests.rs"]
+mod formal_kani;

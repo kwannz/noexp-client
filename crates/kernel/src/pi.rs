@@ -2,6 +2,8 @@
 //! 边界与依赖：位于 `crates/kernel`，供 `drivers`、`net`、`store`、`app` 单向引用，不引入跨下层 crate 依赖，也不向 `types.rs` 堆叠字段。
 //! 核心不变量/约束：`BeforeToolCallDecision::default()` 强制 fail-closed（`allow == false`）；凭据与单回合代理令牌绝不在 `Debug`/`Display` 明文输出；`sha256_file` 按固定块流式读取以避免百兆二进制全量驻留内存。
 
+#![allow(unexpected_cfgs)]
+
 use std::collections::BTreeMap;
 use std::fmt;
 use std::fs::File;
@@ -62,6 +64,28 @@ pub fn format_mcp_tool_name(plugin_id: &str, tool_name: &str) -> String {
     )
 }
 
+macro_rules! impl_str_wire {
+    ($ty:ty) => {
+        impl fmt::Display for $ty {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str(self.as_str())
+            }
+        }
+        impl Serialize for $ty {
+            fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                serializer.serialize_str(self.as_str())
+            }
+        }
+        impl<'de> Deserialize<'de> for $ty {
+            fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                String::deserialize(deserializer)?
+                    .parse()
+                    .map_err(serde::de::Error::custom)
+            }
+        }
+    };
+}
+
 /// Canonical built-in workspace tools exposed natively by `pi` v1.7.0.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PiBuiltinTool {
@@ -92,12 +116,6 @@ impl PiBuiltinTool {
     }
 }
 
-impl fmt::Display for PiBuiltinTool {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
 impl FromStr for PiBuiltinTool {
     type Err = String;
 
@@ -112,18 +130,7 @@ impl FromStr for PiBuiltinTool {
     }
 }
 
-impl Serialize for PiBuiltinTool {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.as_str())
-    }
-}
-
-impl<'de> Deserialize<'de> for PiBuiltinTool {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let raw = String::deserialize(deserializer)?;
-        raw.parse().map_err(serde::de::Error::custom)
-    }
-}
+impl_str_wire!(PiBuiltinTool);
 
 /// Normalizes a legacy `workspace_*` function call emitted by contract test gateways into `pi`'s
 /// canonical built-in tool iff the legacy name is NOT in `declared_tools` while the target `pi`
@@ -206,12 +213,6 @@ impl PiBridgeOp {
     }
 }
 
-impl fmt::Display for PiBridgeOp {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
 impl FromStr for PiBridgeOp {
     type Err = String;
 
@@ -222,18 +223,7 @@ impl FromStr for PiBridgeOp {
     }
 }
 
-impl Serialize for PiBridgeOp {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.as_str())
-    }
-}
-
-impl<'de> Deserialize<'de> for PiBridgeOp {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let raw = String::deserialize(deserializer)?;
-        raw.parse().map_err(serde::de::Error::custom)
-    }
-}
+impl_str_wire!(PiBridgeOp);
 
 /// Typed `ctx.ui.editor` request framing helper pairing `editor_title()` with JSON payload.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -275,6 +265,36 @@ pub struct BeforeToolCallRequest {
     pub command: Option<String>,
 }
 
+/// Pure synchronous gate signal for `BeforeToolCallDecision` fail-closed proofs (`ADR-018`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolGateSignal {
+    PolicyAllowed {
+        plan_mode: bool,
+        mutating_tool: bool,
+    },
+    PolicyDenied,
+    MalformedPayload,
+    BridgeTimeout,
+    BridgeError,
+    ApprovalCancelled,
+    StepLimitExceeded,
+    TamperedMcp,
+    UnknownOp,
+    UnknownTool,
+}
+
+/// Pure zero-allocation fail-closed gate evaluator returning `(allow, terminate)`.
+pub const fn evaluate_tool_gate_core(signal: ToolGateSignal) -> (bool, bool) {
+    match signal {
+        ToolGateSignal::PolicyAllowed {
+            plan_mode,
+            mutating_tool,
+        } if !(plan_mode && mutating_tool) => (true, false),
+        ToolGateSignal::ApprovalCancelled => (false, true),
+        _ => (false, false),
+    }
+}
+
 /// Fail-closed tool-execution gate decision returned over stdio JSONL (`ADR-018`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -293,10 +313,18 @@ pub struct BeforeToolCallDecision {
 
 impl BeforeToolCallDecision {
     pub fn new(allow: bool, reason: Option<String>) -> Self {
+        let (eff_allow, terminate) = evaluate_tool_gate_core(if allow {
+            ToolGateSignal::PolicyAllowed {
+                plan_mode: false,
+                mutating_tool: false,
+            }
+        } else {
+            ToolGateSignal::PolicyDenied
+        });
         Self {
-            allow,
+            allow: eff_allow,
             reason,
-            terminate: false,
+            terminate,
             checkpoint_ref: None,
             mutated_input: None,
         }
@@ -665,3 +693,11 @@ mod tests {
         assert_eq!(file_digest.0, sha256_hex(&payload));
     }
 }
+
+#[cfg(test)]
+#[path = "pi_formal_tests.rs"]
+mod formal_tests;
+
+#[cfg(kani)]
+#[path = "pi_formal_tests.rs"]
+mod formal_kani;

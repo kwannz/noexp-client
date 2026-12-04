@@ -2,6 +2,8 @@
 //! 边界与依赖：归属 `crates/core/src/guard`（Layer 0），仅依赖 `kernel`、`chrono`、`uuid` 与标准库网络类型。
 //! 核心不变量/约束：拦截全部私网、环回、IMDS、CGNAT、NAT64、6to4、Teredo（`2001::/32`）与站点本地段（`fec0::/10`）；Rust 出站连接器在 `crates/net/src/outbound.rs` 固定已校验解析 IP 以消除 DNS rebinding TOCTOU，而浏览器页面导航的底层 DNS 解析边界仍受 `ego-browser` 自身网络栈约束。
 
+#![allow(unexpected_cfgs)]
+
 use std::collections::HashSet;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
@@ -43,6 +45,26 @@ pub enum PostNavReview {
 
 fn err(code: &'static str, msg: impl Into<String>) -> AppError {
     AppError::coded(code, ErrorClass::UserFixable, msg)
+}
+
+fn build_parsed_origin(
+    scheme: String,
+    host: String,
+    fmt_host: &str,
+    port: u16,
+    default_port: u16,
+) -> ParsedHttpOrigin {
+    let canonical_origin = if port == default_port {
+        format!("{scheme}://{fmt_host}")
+    } else {
+        format!("{scheme}://{fmt_host}:{port}")
+    };
+    ParsedHttpOrigin {
+        scheme,
+        host,
+        port,
+        canonical_origin,
+    }
 }
 
 pub fn parse_http_origin(raw_url: &str, invalid_code: &'static str) -> AppResult<ParsedHttpOrigin> {
@@ -98,17 +120,14 @@ pub fn parse_http_origin(raw_url: &str, invalid_code: &'static str) -> AppResult
                 )
             })?
             .to_string();
-        let canonical_origin = if port == default_port {
-            format!("{scheme}://[{host}]")
-        } else {
-            format!("{scheme}://[{host}]:{port}")
-        };
-        return Ok(ParsedHttpOrigin {
+        let bracketed = format!("[{host}]");
+        return Ok(build_parsed_origin(
             scheme,
             host,
+            &bracketed,
             port,
-            canonical_origin,
-        });
+            default_port,
+        ));
     }
 
     let host_trimmed = host_raw.trim().trim_end_matches('.').to_ascii_lowercase();
@@ -130,17 +149,13 @@ pub fn parse_http_origin(raw_url: &str, invalid_code: &'static str) -> AppResult
     } else {
         host.clone()
     };
-    let canonical_origin = if port == default_port {
-        format!("{scheme}://{fmt_host}")
-    } else {
-        format!("{scheme}://{fmt_host}:{port}")
-    };
-    Ok(ParsedHttpOrigin {
+    Ok(build_parsed_origin(
         scheme,
         host,
+        &fmt_host,
         port,
-        canonical_origin,
-    })
+        default_port,
+    ))
 }
 
 fn matches_saved_gateway(
@@ -267,7 +282,7 @@ fn check_blocked_host(host: &str) -> Option<&'static str> {
         .and_then(check_blocked_ip)
 }
 
-fn check_blocked_ip(ip: IpAddr) -> Option<&'static str> {
+pub(crate) fn check_blocked_ip(ip: IpAddr) -> Option<&'static str> {
     match ip {
         IpAddr::V4(v4) => check_blocked_ipv4(v4),
         IpAddr::V6(v6) => check_blocked_ipv6(v6),
@@ -787,3 +802,11 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "site_policy_formal_tests.rs"]
+mod formal_tests;
+
+#[cfg(kani)]
+#[path = "site_policy_formal_tests.rs"]
+mod formal_kani;

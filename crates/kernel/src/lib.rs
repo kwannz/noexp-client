@@ -10,6 +10,7 @@ pub mod pi;
 pub mod ports;
 mod redact;
 mod run_items;
+pub mod run_phase_core;
 pub mod secret;
 pub mod text;
 pub mod trace;
