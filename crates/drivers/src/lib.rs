@@ -6,6 +6,7 @@ mod binary_lookup;
 pub mod computer;
 mod device_name;
 pub mod ego;
+mod jsonl_frame;
 pub mod jsonrpc;
 pub mod narration;
 mod open;
