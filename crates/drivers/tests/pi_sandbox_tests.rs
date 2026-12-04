@@ -684,6 +684,8 @@ async fn macos_sandbox_refuses_sensitive_workspace_roots_and_blocks_mixed_case_s
     let mut forbidden_ws = vec![
         data_dir.clone(),
         sessions_dir.clone(),
+        data_dir.join("palaces"),
+        data_dir.join("logs"),
         managed_wt_root.clone(),
         worktrees_parent.clone(),
     ];

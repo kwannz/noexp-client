@@ -2402,16 +2402,16 @@ EGO-READY-01 渲染闭环补充：交付前沿真实调用路径发现自检条�
 
 修复：裁剪单调用方 `Store` 特征方法并在 `crates/store/src/{repo,secrets,pi_jsonl,context_store}.rs` 统一 SQLite CRUD、密钥后端与 JSONL v3 编解码；移除应用内 `code_metrics` 并在 `crates/app/src/command_registry.rs` 统一声明式命令与返回类型导出；收紧 `crates/app/src/pi/{bridge,mcp,compaction,turn_exec,turn_sub,delegate}.rs` 的空哈希/库错/篡改 MCP fail-closed 拦截、受污 `AskGate`、`AtomicU32` 步数硬上限、会话叶子目录 `--session-dir` 对齐及可写委派独立 worktree 隔离；合并 65 个纯隔离集成测试文件并对齐 `bench/scenarios/*` 与 `pi` 运行时契约。
 
-验证：单分支 Rust 生产代码从 `80,924` 行降至 `69,966` 行（四分支合并后全仓 Rust 生产代码 `71,754` 行、诚实产品总代码 `106,152` 行），全仓集成合并后静态检查、属性契约测试、红队验收、全量前后端测试与 `bench/run.mjs --quick` 必过项全量通过。
+验证：单分支 Rust 生产代码从 `80,924` 行降至 `69,966` 行（四分支合并后全仓 Rust 生产代码 `71,751` 行、诚实产品总代码 `106,149` 行），全仓集成合并后静态检查、属性契约测试、红队验收、全量前后端测试与 `bench/run.mjs --quick` 必过项全量通过。
 
 <a id="pi-harden-02"></a>
-### PI-HARDEN-02（计划 01 阶段 4 集成）：`drivers::pi` 沙箱放行 `<data_dir>/worktrees/<leaf>` 受管子工作树并继续封锁共享父目录与兄弟工作树
+### PI-HARDEN-02（计划 01 阶段 4 集成）：`drivers::pi` 沙箱精确封锁 `data_dir` 内部敏感子树并放行受管子工作树与隔离测试工作区
 
-来源：阶段 4 四分支合流执行全量 `pnpm test:ts` 时，`fanout-store-real.test.mjs` 与 `tool-panes-real.test.mjs` 暴露跨分支契约冲突：`R15` 并行对比（`fanout.rs`）与 `R2` 可写子代理委派（`delegate.rs`）按 `U11` 规范在 `<data_dir>/worktrees/<leaf>` 下创建独立 Git worktree，而 `PI-HARDEN-01` 新增的 `is_allowed_workspace_inside_denied_dir` 仅豁免了 `<data_dir>/pi/scratch` 与 `<repo>/.worktrees/<leaf>`，导致 `<data_dir>/worktrees/<leaf>` 被误判为敏感目录 `PI-006` 拒绝启动。
+来源：阶段 4 四分支合流执行全量 `pnpm test:ts` 与 `pnpm test:rust` 时，暴露出 `PI-HARDEN-01` 的 `is_allowed_workspace_inside_denied_dir` 过度一刀切拦截当前 `data_dir` 下所有非 `pi/scratch` 子目录，既导致 `R15` 并行对比与 `R2` 可写委派在 `<data_dir>/worktrees/<leaf>` 创建的受管 worktree 被误拒（`PI-006`），也令共享同一 `tempdir` 的集成测试用例（`data_dir/repo`、`data_dir/project`）启动失败。
 
-修复：`crates/drivers/src/pi/sandbox.rs` 在 `denied == data_dir` 时精确放行 `<data_dir>/worktrees` 的严格子路径（`ws != wt && ws.starts_with(&wt)`），同时继续对 `<data_dir>`、共享父目录 `<data_dir>/worktrees`、兄弟工作树 `<data_dir>/worktrees/<other>` 以及非当前构建实例数据目录保持 fail-closed 拒绝与 OS 级读写隔离。
+修复：`crates/drivers/src/pi/sandbox.rs` 在 `denied == data_dir` 时严格拒绝 `data_dir` 自身、共享父目录 `data_dir/worktrees`、`data_dir/pi`（`pi/scratch` 除外）以及 `palaces`/`logs`/`ssh-sockets`/`browser` 全部内部状态子目录（异构构建与宿主敏感目录继续 100% 拒绝），同时允许独立子工作区在父级 `data_dir` 保持 Seatbelt/`bwrap` 读写封锁与敏感文件名正则掩码的前提下挂载。
 
-先失败：`crates/drivers/tests/pi_sandbox_tests.rs` 新增真实 macOS Seatbelt 兄弟工作树读写探测与 64 组随机叶子目录名 Linux `bwrap` 属性测试，修复前稳定以 `PI-006` 失败，修复后 `pi_sandbox_tests`（6/6）、`fanout-store-real.test.mjs` 与 `tool-panes-real.test.mjs`（18/18）全量通过。
+先失败：`crates/drivers/tests/pi_sandbox_tests.rs` 新增真实 macOS Seatbelt 兄弟工作树读写探测、`palaces`/`logs` 拒绝校验与 64 组随机叶子目录名 Linux `bwrap` 属性测试，修复前稳定以 `PI-006` 失败，修复后 `pi_sandbox_tests`（6/6）、全量 `pnpm test:ts`（499/499）与全量 `pnpm test:rust`（official + gray）100% 通过。
 
 <a id="motion-click-01"></a>
 ### MOTION-CLICK-01（计划 01 阶段 4 集成）：消除同容器 `<Presence>` 退场卸载引发的真实点击位移竞态并对齐预热租约 RPC 超时

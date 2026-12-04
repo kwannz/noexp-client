@@ -55,10 +55,11 @@ impl PiTempDirGuard {
 
 impl Drop for PiTempDirGuard {
     fn drop(&mut self) {
-        if let Err(err) = fs::remove_dir_all(&self.path) {
-            if err.kind() != std::io::ErrorKind::NotFound {
+        match fs::remove_dir_all(&self.path) {
+            Err(err) if err.kind() != std::io::ErrorKind::NotFound => {
                 tracing::warn!(module = "PI", path = %self.path.display(), error = %err, "Failed to remove pi temp dir");
             }
+            _ => {}
         }
     }
 }
@@ -160,40 +161,33 @@ pub struct ConfinedPiSpawn {
 // integration-test-hook: crates/drivers/tests/pi_sandbox_tests.rs checks host confinement availability.
 pub fn probe_pi_sandbox_availability() -> SandboxAvailability {
     #[cfg(target_os = "macos")]
-    {
-        match resolve_sandbox_exec_binary() {
-            Ok(_) => SandboxAvailability::Available,
-            Err(reason) => SandboxAvailability::Unavailable { reason },
-        }
-    }
+    return resolve_sandbox_exec_binary()
+        .map(|_| SandboxAvailability::Available)
+        .unwrap_or_else(|reason| SandboxAvailability::Unavailable { reason });
     #[cfg(target_os = "linux")]
-    {
-        if Path::new(LINUX_BWRAP_BIN).is_file() {
-            SandboxAvailability::Available
-        } else {
-            SandboxAvailability::Unavailable {
-                reason: format!("bubblewrap binary not found at {LINUX_BWRAP_BIN}"),
-            }
-        }
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-    {
+    return if Path::new(LINUX_BWRAP_BIN).is_file() {
+        SandboxAvailability::Available
+    } else {
         SandboxAvailability::Unavailable {
-            reason: format!(
-                "filesystem sandbox requires macOS Seatbelt or Linux bubblewrap (host: {})",
-                std::env::consts::OS
-            ),
+            reason: format!("bubblewrap binary not found at {LINUX_BWRAP_BIN}"),
         }
+    };
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    SandboxAvailability::Unavailable {
+        reason: format!(
+            "filesystem sandbox requires macOS Seatbelt or Linux bubblewrap (host: {})",
+            std::env::consts::OS
+        ),
     }
 }
 
 fn safe_host_env_keys(is_windows: bool) -> impl Iterator<Item = &'static str> {
-    let raw = if is_windows {
+    if is_windows {
         "PATH|HOME|USERPROFILE|SYSTEMROOT|SYSTEMDRIVE|COMSPEC|PATHEXT|APPDATA|LOCALAPPDATA|WINDIR"
     } else {
         "PATH|HOME|LANG|LC_ALL|LC_CTYPE|TERM|USER|LOGNAME|SHELL"
-    };
-    raw.split('|')
+    }
+    .split('|')
 }
 
 /// Rejects any environment variable key that could carry credentials, tokens, or internal `NOEXP_*` state.
@@ -420,9 +414,12 @@ fn is_allowed_workspace_inside_denied_dir(
     ws != denied
         && (denied.file_name().and_then(|n| n.to_str()) == Some(".worktrees")
             || data_dir_canon.is_some_and(|dd| {
-                let wt = dd.join("worktrees");
                 denied == dd
-                    && (ws.starts_with(dd.join("pi/scratch")) || (ws != wt && ws.starts_with(&wt)))
+                    && ws != dd.join("worktrees")
+                    && (!ws.starts_with(dd.join("pi")) || ws.starts_with(dd.join("pi/scratch")))
+                    && !["palaces", "logs", "ssh-sockets", "browser"]
+                        .iter()
+                        .any(|sub| ws.starts_with(dd.join(sub)))
             }))
 }
 
