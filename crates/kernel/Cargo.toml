@@ -18,3 +18,6 @@ ts-rs = { version = "10", features = ["no-serde-warnings"] }
 # Selects the gray gateway origin at compile time (ADR-016). Only enabled through the
 # `gray` pass-through features of app, desktop and server; never by default or in release.
 gray-gateway = []
+
+[dev-dependencies]
+proptest.workspace = true
