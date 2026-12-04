@@ -4,6 +4,7 @@
 
 use crate::account::{AccountClient, GatewayOrigin};
 use crate::catalog;
+pub use crate::catalog::{CatalogPersistence, DEFAULT_CATALOG_SWR_TTL};
 use crate::protocol::AttemptFailure;
 use async_trait::async_trait;
 use bytes::Bytes;
@@ -228,7 +229,8 @@ fn build_http_client(headers: reqwest::header::HeaderMap) -> AppResult<reqwest::
 pub struct HttpModelClient {
     client: reqwest::Client,
     pub(crate) sessions: crate::responses::Sessions,
-    metadata: Arc<tokio::sync::Mutex<Option<(String, Vec<ModelSpec>)>>>,
+    pub(crate) ws_scope: Option<(String, crate::responses::WsLaneKind)>,
+    catalog_cache: catalog::CatalogSwrCache,
     pub(crate) first_byte_timeout: Duration,
     pub(crate) chunk_idle_timeout: Duration,
     cache_key_rejected: Arc<Mutex<HashSet<String>>>,
@@ -236,37 +238,40 @@ pub struct HttpModelClient {
 }
 
 impl HttpModelClient {
-    async fn directory(&self, config: &GlobalConfig, refresh: bool) -> AppResult<Vec<ModelSpec>> {
+    async fn directory(&self, config: &GlobalConfig, refresh: bool) -> AppResult<Arc<[ModelSpec]>> {
         let origin = self.origin(config)?;
-        let key = kernel::sha256_hex(config.api_key.trim().as_bytes());
         let timeout =
             effective_first_byte_timeout(self.first_byte_timeout).min(Duration::from_secs(15));
-        tokio::time::timeout(timeout, async {
-            let mut metadata = self.metadata.lock().await;
-            if let Some((cached_key, models)) = &*metadata {
-                if !refresh && cached_key == &key {
-                    return Ok(models.clone());
-                }
-            }
-            *metadata = None;
-            let models = catalog::discover(&self.client, origin, config).await?;
-            *metadata = Some((key, models.clone()));
-            Ok(models)
-        })
-        .await
-        .map_err(|_| {
-            AppError::Gateway(format!(
-                "Gateway first-byte timeout after {}ms while verifying model availability",
-                timeout.as_millis()
-            ))
-        })?
+        self.catalog_cache
+            .directory(&self.client, origin, config, refresh, timeout)
+            .await
+    }
+
+    pub fn set_catalog_persistence(&self, persistence: Arc<dyn CatalogPersistence>) {
+        self.catalog_cache.set_persistence(persistence);
+    }
+
+    // integration-test-hook: crates/app/tests/hotpath_speed_props.rs tests SWR expiration and background refresh
+    pub fn set_catalog_swr_ttl(&self, ttl: Duration) {
+        self.catalog_cache.set_swr_ttl(ttl);
+    }
+
+    pub(crate) fn with_ws_scope(
+        &self,
+        conversation_id: String,
+        lane: crate::responses::WsLaneKind,
+    ) -> Self {
+        let mut out = self.clone();
+        out.ws_scope = Some((conversation_id, lane));
+        out
     }
 
     pub fn production() -> AppResult<Self> {
         Ok(Self {
             client: build_http_client(reqwest::header::HeaderMap::new())?,
             sessions: crate::responses::Sessions::new(),
-            metadata: Arc::new(tokio::sync::Mutex::new(None)),
+            ws_scope: None,
+            catalog_cache: catalog::CatalogSwrCache::new(),
             first_byte_timeout: DEFAULT_FIRST_BYTE_TIMEOUT,
             chunk_idle_timeout: DEFAULT_CHUNK_IDLE_TIMEOUT,
             cache_key_rejected: Arc::new(Mutex::new(HashSet::new())),
@@ -290,7 +295,8 @@ impl HttpModelClient {
         Ok(Self {
             client: build_http_client(headers)?,
             sessions: self.sessions.with_extra_headers(extra_headers.to_vec()),
-            metadata: Arc::clone(&self.metadata),
+            ws_scope: self.ws_scope.clone(),
+            catalog_cache: self.catalog_cache.clone(),
             first_byte_timeout: self.first_byte_timeout,
             chunk_idle_timeout: self.chunk_idle_timeout,
             cache_key_rejected: Arc::clone(&self.cache_key_rejected),
@@ -488,7 +494,7 @@ impl ModelClient for HttpModelClient {
     }
 
     async fn sync_gateway_models(&self, config: &GlobalConfig) -> AppResult<Vec<ModelSpec>> {
-        self.directory(config, true).await
+        Ok(self.directory(config, true).await?.to_vec())
     }
 }
 

@@ -195,6 +195,7 @@ impl AppContext {
             self.pi.paths(),
             conversation_id,
         );
+        self.pi.evict_conversation_ws(conversation_id).await;
         self.cleanup_conversation_checkpoints(conversation_id).await;
         let previous = self.store.pending_workspace_root(conversation_id)?;
         let deleted = self.store.delete_conversation(conversation_id)?;
@@ -205,8 +206,30 @@ impl AppContext {
         Ok(deleted)
     }
 
+    // integration-test-hook: Phase 5-7 integrator wires SQLite model_directory persistence; tested in crates/app/tests/hotpath_speed_props.rs
+    pub fn bind_catalog_persistence(&self, persistence: Arc<dyn net::sse::CatalogPersistence>) {
+        self.pi.set_catalog_persistence(persistence);
+    }
+
     pub fn get_conversation_tree(&self, conversation_id: &str) -> AppResult<ConversationTreeView> {
-        self.store.get_tree_view(conversation_id)
+        let mut view = self.store.get_tree_view(conversation_id)?;
+        for snap in self.pi.live_snapshots_for_conversation(conversation_id) {
+            if let Some(node) = view.nodes.get_mut(&snap.message_id) {
+                node.content.clone_from(&snap.content);
+                node.reasoning.clone_from(&snap.reasoning);
+                node.reasoning_duration_ms = snap.reasoning_duration_ms;
+            }
+            if let Some(node) = view
+                .active_path
+                .iter_mut()
+                .find(|n| n.id == snap.message_id)
+            {
+                node.content = snap.content;
+                node.reasoning = snap.reasoning;
+                node.reasoning_duration_ms = snap.reasoning_duration_ms;
+            }
+        }
+        Ok(view)
     }
 
     pub fn switch_branch(

@@ -18,16 +18,20 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use futures_util::Stream;
-use kernel::pi::{GatewayCredentials, PiProxyEvent, PiProxyTokenGrant};
+use kernel::pi::{PiProxyEvent, PiProxyTokenGrant};
 use kernel::{
     AppError, AppResult, CredentialProvider, ErrorClass, GlobalConfig, ModelClient,
-    ModelStreamRequest, ReasoningEffort, StreamAttemptOutput,
+    ModelStreamRequest, StreamAttemptOutput,
 };
-use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, oneshot, watch};
 
+use crate::responses::request::{
+    collect_secret_material, constant_time_eq, parse_responses_payload, scrub_secrets,
+    ParsedResponsesRequest,
+};
+pub use crate::responses::{WsLaneKind, WsPoolKey, DEFAULT_WS_IDLE_TTL};
 use crate::sse::{
     is_bounded_rate_limit_retry, is_http_401_error, upstream_http_status, HttpModelClient,
     ResponsesSseEncoder,
@@ -62,6 +66,8 @@ pub struct PiProxyRunSpec {
 struct ActiveRunSlot {
     slot_id: u64,
     grant: PiProxyTokenGrant,
+    conversation_scope: String,
+    lane: WsLaneKind,
     prompt_cache_key: Option<String>,
     declared_tools: Vec<String>,
     allowed_models: RwLock<Vec<String>>,
@@ -69,6 +75,12 @@ struct ActiveRunSlot {
     run_cancel_tx: watch::Sender<bool>,
     run_cancel_rx: watch::Receiver<bool>,
     revoked: AtomicBool,
+}
+
+fn is_transient_ws_scope(scope: &str, lane: &WsLaneKind) -> bool {
+    scope.starts_with("anon-run:")
+        || matches!(lane, WsLaneKind::Compaction)
+        || matches!(lane, WsLaneKind::Side(tag) if tag.starts_with("sub:"))
 }
 
 struct ProxyState {
@@ -81,17 +93,33 @@ struct ProxyState {
 
 impl ProxyState {
     fn revoke_matching(&self, pred: impl Fn(&ActiveRunSlot) -> bool) -> bool {
-        let mut guard = write_lock(&self.active_runs);
+        let mut to_evict: Vec<(String, WsLaneKind)> = Vec::new();
         let mut removed = false;
-        guard.retain(|slot| {
-            if !pred(slot) {
-                return true;
+        {
+            let mut guard = write_lock(&self.active_runs);
+            guard.retain(|slot| {
+                if !pred(slot) {
+                    return true;
+                }
+                slot.revoked.store(true, Ordering::Release);
+                slot.run_cancel_tx.send_replace(true);
+                if is_transient_ws_scope(&slot.conversation_scope, &slot.lane) {
+                    to_evict.push((slot.conversation_scope.clone(), slot.lane.clone()));
+                }
+                removed = true;
+                false
+            });
+        }
+        if !to_evict.is_empty() {
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                let sessions = self.model_client.sessions.clone();
+                handle.spawn(async move {
+                    for (conv, lane) in to_evict {
+                        sessions.evict_conversation_lane(&conv, Some(&lane)).await;
+                    }
+                });
             }
-            slot.revoked.store(true, Ordering::Release);
-            slot.run_cancel_tx.send_replace(true);
-            removed = true;
-            false
-        });
+        }
         removed
     }
 
@@ -223,6 +251,14 @@ impl PiGatewayProxy {
 
     // integration-test-hook: consumed by app::pi::runtime in Wave 3B and crates/net/tests/pi_gateway_proxy.rs
     pub fn issue_run_grant(&self, spec: PiProxyRunSpec) -> AppResult<RunGrantTuple> {
+        self.issue_scoped_run_grant(spec, WsLaneKind::Main)
+    }
+
+    pub fn issue_scoped_run_grant(
+        &self,
+        spec: PiProxyRunSpec,
+        lane: WsLaneKind,
+    ) -> AppResult<RunGrantTuple> {
         let token = generate_run_bearer_token()?;
         let trimmed = spec.run_id.trim();
         let run_id = if trimmed.is_empty() {
@@ -233,9 +269,14 @@ impl PiGatewayProxy {
         let grant = PiProxyTokenGrant {
             token,
             base_url: self.base_url(),
-            run_id,
+            run_id: run_id.clone(),
         };
         let conv = spec.conversation_id.trim();
+        let conversation_scope = if conv.is_empty() {
+            format!("anon-run:{run_id}")
+        } else {
+            conv.to_owned()
+        };
         let prompt_cache_key = spec
             .prompt_cache_key
             .filter(|k| !k.trim().is_empty())
@@ -259,6 +300,8 @@ impl PiGatewayProxy {
         let slot = Arc::new(ActiveRunSlot {
             slot_id,
             grant: grant.clone(),
+            conversation_scope,
+            lane,
             prompt_cache_key,
             declared_tools: spec.declared_tools,
             allowed_models: RwLock::new(Vec::new()),
@@ -276,6 +319,26 @@ impl PiGatewayProxy {
         Ok((grant, lease, sideband_rx))
     }
 
+    // integration-test-hook: crates/net/tests/pi_gateway_proxy.rs inspects pooled WS lane count
+    pub async fn pooled_ws_lane_count(&self) -> usize {
+        self.inner.1.model_client.sessions.pooled_lane_count().await
+    }
+
+    // integration-test-hook: crates/net/tests/pi_gateway_proxy.rs tests idle WS TTL eviction
+    pub async fn set_ws_idle_ttl(&self, ttl: Duration) {
+        self.inner.1.model_client.sessions.set_idle_ttl(ttl).await;
+    }
+
+    // integration-test-hook: crates/net/tests/pi_gateway_proxy.rs tests explicit conversation WS eviction
+    pub async fn evict_conversation_ws(&self, conversation_id: &str) {
+        self.inner
+            .1
+            .model_client
+            .sessions
+            .evict_conversation_lane(conversation_id, None)
+            .await;
+    }
+
     // integration-test-hook: consumed by app::pi::runtime in Wave 3B and crates/net/tests/pi_gateway_proxy.rs
     pub fn revoke_run(&self, run_id: &str) -> bool {
         self.inner.1.revoke_matching(|s| s.grant.run_id == run_id)
@@ -283,6 +346,10 @@ impl PiGatewayProxy {
 
     // integration-test-hook: consumed by app::pi::runtime in Wave 3B and crates/net/tests/pi_gateway_proxy.rs
     pub fn shutdown(&self) {
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            let sessions = self.inner.1.model_client.sessions.clone();
+            handle.spawn(async move { sessions.clear_all().await });
+        }
         if let Some(tx) = lock_mutex(&self.inner.2).take() {
             let _closed = tx.send(());
         }
@@ -298,16 +365,6 @@ fn generate_run_bearer_token() -> AppResult<String> {
     getrandom::fill(&mut raw)
         .map_err(|e| proxy_err(ErrorClass::Bug, format!("CSPRNG failed: {e}")))?;
     Ok(format!("noexp_rt_{}", kernel::sha256_hex(&raw)))
-}
-
-fn constant_time_eq(lhs: &[u8], rhs: &[u8]) -> bool {
-    let mut diff = lhs.len() ^ rhs.len();
-    for idx in 0..lhs.len().max(rhs.len()) {
-        let a = lhs.get(idx).copied().unwrap_or(0);
-        let b = rhs.get(idx).copied().unwrap_or(0);
-        diff |= usize::from(a ^ b);
-    }
-    std::hint::black_box(diff) == 0
 }
 
 fn forbidden(msg: &str) -> Response {
@@ -373,8 +430,12 @@ fn extract_bearer_token(headers: &HeaderMap) -> Option<&str> {
 }
 
 async fn handle_not_found() -> Response {
-    let status = StatusCode::NOT_FOUND;
-    json_error_response(status, "NET-073", "user_fixable", "Not found")
+    json_error_response(
+        StatusCode::NOT_FOUND,
+        "NET-073",
+        "user_fixable",
+        "Not found",
+    )
 }
 
 async fn prepare_upstream(
@@ -385,15 +446,19 @@ async fn prepare_upstream(
         .credentials
         .resolve_gateway_credentials()
         .await
-        .map_err(|e| (scrub_secrets(e.detail(), &[&slot.grant.token]), e))
-        .map_err(|(d, e)| (e, d))?;
+        .map_err(|e| {
+            let d = scrub_secrets(e.detail(), &[&slot.grant.token]);
+            (e, d)
+        })?;
     let secrets = collect_secret_material(&creds, &slot.grant.token);
     let refs: Vec<&str> = secrets.iter().map(String::as_str).collect();
     let (client, gw_base) = state
         .model_client
         .for_proxy_credentials(&creds.base_url, &creds.extra_headers)
-        .map_err(|e| (scrub_secrets(e.detail(), &refs), e))
-        .map_err(|(d, e)| (e, d))?;
+        .map_err(|e| {
+            let d = scrub_secrets(e.detail(), &refs);
+            (e, d)
+        })?;
     let raw_key = creds.api_key.expose().to_owned();
     let cfg = GlobalConfig {
         gateway_base_url: gw_base,
@@ -402,7 +467,11 @@ async fn prepare_upstream(
         gateway_transport: creds.transport,
         ..GlobalConfig::default()
     };
-    Ok((client, cfg, secrets))
+    Ok((
+        client.with_ws_scope(slot.conversation_scope.clone(), slot.lane.clone()),
+        cfg,
+        secrets,
+    ))
 }
 
 async fn try_refresh_oauth_once(
@@ -415,14 +484,17 @@ async fn try_refresh_oauth_once(
         return false;
     }
     *refreshed = true;
-    match state.credentials.refresh_oauth_if_needed().await {
-        Ok(ok) => ok,
-        Err(re) => {
-            let msg = scrub_secrets(re.detail(), secret_refs);
-            tracing::warn!("OAuth refresh after 401 failed: {msg}");
+    state
+        .credentials
+        .refresh_oauth_if_needed()
+        .await
+        .unwrap_or_else(|re| {
+            tracing::warn!(
+                "OAuth refresh after 401 failed: {}",
+                scrub_secrets(re.detail(), secret_refs)
+            );
             false
-        }
-    }
+        })
 }
 
 async fn handle_models(State(state): State<Arc<ProxyState>>, req: Request) -> Response {
@@ -442,8 +514,11 @@ async fn handle_models(State(state): State<Arc<ProxyState>>, req: Request) -> Re
                     .into_iter()
                     .map(|m| json!({"id": m.id, "object": "model", "owned_by": m.provider, "type": "model", "display_name": m.name}))
                     .collect();
-                let list = json!({ "object": "list", "data": data });
-                return (StatusCode::OK, Json(list)).into_response();
+                return (
+                    StatusCode::OK,
+                    Json(json!({ "object": "list", "data": data })),
+                )
+                    .into_response();
             }
             Err(e) if try_refresh_oauth_once(&state, &mut oauth_refreshed, &e, &refs).await => {}
             Err(e) => return app_error_response(&e, &scrub_secrets(e.detail(), &refs)),
@@ -451,135 +526,17 @@ async fn handle_models(State(state): State<Arc<ProxyState>>, req: Request) -> Re
     }
 }
 
-#[derive(Deserialize)]
-struct IncomingResponsesBody {
-    model: Option<String>,
-    instructions: Option<String>,
-    input: Option<Value>,
-    tools: Option<Value>,
-    reasoning: Option<Value>,
-    reasoning_effort: Option<String>,
-    prompt_cache_key: Option<String>,
-    stream: Option<bool>,
-}
-
-struct ParsedResponsesRequest {
-    model: String,
-    instructions: String,
-    input: Vec<Value>,
-    tools: Vec<Value>,
-    declared_tools: Vec<String>,
-    reasoning_effort: ReasoningEffort,
-    prompt_cache_key: Option<String>,
-    stream: bool,
-}
-
-fn is_valid_model_id(m: &str) -> bool {
-    let b = m.as_bytes();
-    matches!(b.first(), Some(c) if c.is_ascii_alphanumeric())
-        && b.len() <= 128
-        && !m.contains("..")
-        && !m.contains("//")
-        && b.iter()
-            .all(|c| c.is_ascii_alphanumeric() || b"._:/-".contains(c))
-}
-
-fn is_valid_tool_name(n: &str) -> bool {
-    !n.is_empty()
-        && n.len() <= 128
-        && n.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
-}
-
-fn validate_model_and_tools(
-    raw_model: Option<&str>,
-    raw_tools: Option<Value>,
-    slot_declared: &[String],
-    allowed_models: &[String],
-) -> Result<(String, Vec<Value>, Vec<String>), Response> {
-    let model = raw_model
-        .map(str::trim)
-        .filter(|m| is_valid_model_id(m))
-        .ok_or_else(|| bad_request("Valid 'model' identifier required"))?
-        .to_owned();
-    if !allowed_models.is_empty() && !allowed_models.iter().any(|m| m == &model) {
-        return Err(bad_request("Model is not permitted by run allowlist"));
-    }
-    let (tools, declared_tools) = match raw_tools {
-        Some(Value::Array(arr)) => {
-            let mut names = Vec::with_capacity(arr.len());
-            for item in &arr {
-                let name = extract_tool_name(item)
-                    .filter(|n| is_valid_tool_name(n))
-                    .ok_or_else(|| bad_request("Every tool entry must declare a valid name"))?;
-                if !slot_declared.is_empty() && !slot_declared.iter().any(|a| a == &name) {
-                    return Err(bad_request("Undeclared tool rejected by run allowlist"));
-                }
-                names.push(name);
-            }
-            (arr, names)
-        }
-        Some(Value::Null) | None => (Vec::new(), slot_declared.to_vec()),
-        Some(_) => return Err(bad_request("Field 'tools' must be an array")),
-    };
-    Ok((model, tools, declared_tools))
-}
-
 fn parse_responses_body(
     raw: &[u8],
     slot: &ActiveRunSlot,
 ) -> Result<ParsedResponsesRequest, Response> {
-    let body: IncomingResponsesBody =
-        serde_json::from_slice(raw).map_err(|_| bad_request("Invalid /v1/responses JSON body"))?;
-    let (model, tools, declared_tools) = validate_model_and_tools(
-        body.model.as_deref(),
-        body.tools,
+    parse_responses_payload(
+        raw,
         &slot.declared_tools,
         &read_lock(&slot.allowed_models),
-    )?;
-    let input = match body.input {
-        Some(Value::Array(items)) => items,
-        Some(Value::String(text)) => {
-            vec![json!({ "role": "user", "content": [{ "type": "input_text", "text": text }] })]
-        }
-        _ => return Err(bad_request("Field 'input' must be an array or string")),
-    };
-    let effort = body.reasoning.as_ref().and_then(|r| r["effort"].as_str());
-    let reasoning_effort = parse_effort(effort.or(body.reasoning_effort.as_deref()));
-    let prompt_cache_key = body
-        .prompt_cache_key
-        .and_then(|s| (!s.trim().is_empty()).then(|| s.trim().to_owned()))
-        .or_else(|| slot.prompt_cache_key.clone());
-    Ok(ParsedResponsesRequest {
-        model,
-        instructions: body.instructions.unwrap_or_else(String::new),
-        input,
-        tools,
-        declared_tools,
-        reasoning_effort,
-        prompt_cache_key,
-        stream: body.stream.unwrap_or(true),
-    })
-}
-
-fn parse_effort(raw: Option<&str>) -> ReasoningEffort {
-    match raw.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
-        Some("minimal" | "low") => ReasoningEffort::Low,
-        Some("medium") => ReasoningEffort::Medium,
-        Some("high") => ReasoningEffort::High,
-        Some("xhigh") => ReasoningEffort::XHigh,
-        Some("max") => ReasoningEffort::Max,
-        _ => ReasoningEffort::Default,
-    }
-}
-
-fn extract_tool_name(tool: &Value) -> Option<String> {
-    tool.get("name")
-        .or_else(|| tool.pointer("/function/name"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
+        slot.prompt_cache_key.as_deref(),
+    )
+    .map_err(bad_request)
 }
 
 struct PreHeaderDisconnectGuard(Option<watch::Sender<bool>>);
@@ -752,8 +709,12 @@ impl TurnResponder {
 }
 
 fn cancelled_response() -> Response {
-    let status = StatusCode::SERVICE_UNAVAILABLE;
-    json_error_response(status, "NET-070", "transient", "Run cancelled")
+    json_error_response(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "NET-070",
+        "transient",
+        "Run cancelled",
+    )
 }
 
 async fn execute_turn_with_retries(
@@ -764,12 +725,9 @@ async fn execute_turn_with_retries(
     req_cancel_tx: watch::Sender<bool>,
     mut req_cancel_rx: watch::Receiver<bool>,
 ) {
-    let mut head_holder = Some(initial_head_tx);
-    let (mut retries_used, mut oauth_refreshed) = (0_u32, false);
-    loop {
-        let Some(head_tx) = head_holder.take() else {
-            return;
-        };
+    let (mut head_holder, mut retries_used, mut oauth_refreshed) =
+        (Some(initial_head_tx), 0_u32, false);
+    while let Some(head_tx) = head_holder.take() {
         if *req_cancel_rx.borrow() || *slot.run_cancel_rx.borrow() {
             drop(head_tx.send(cancelled_response()));
             return;
@@ -783,15 +741,18 @@ async fn execute_turn_with_retries(
             }
         };
         let secret_refs: Vec<&str> = secrets.iter().map(String::as_str).collect();
-        let resp = TurnResponder::new(parsed.stream, head_tx, req_cancel_tx.clone(), &parsed.model);
-        let responder = Mutex::new(resp);
+        let responder = Mutex::new(TurnResponder::new(
+            parsed.stream,
+            head_tx,
+            req_cancel_tx.clone(),
+            &parsed.model,
+        ));
         let on_accepted = || {
             lock_mutex(&responder).ensure_open();
             Ok(())
         };
         let on_delta = |r: &str, t: &str| lock_mutex(&responder).on_delta(r, t);
-        // Preserve `slot.run_cancel_rx` channel identity for CE-11 WebSocket reuse across turns,
-        // while racing `req_cancel_rx` so client disconnect aborts only this request!
+        // Preserve `slot.run_cancel_rx` channel identity for CE-11 WS reuse across turns; race `req_cancel_rx` for HTTP disconnect.
         let mut slot_cancel_rx = slot.run_cancel_rx.clone();
         let model_req = ModelStreamRequest {
             directory_wait: Duration::ZERO,
@@ -810,21 +771,19 @@ async fn execute_turn_with_retries(
             _ = req_cancel_rx.wait_for(|c| *c) => None,
             res = turn_client.stream_turn(model_req, &mut slot_cancel_rx, &on_delta) => Some(res),
         };
-        let Some(res) = turn_outcome else {
-            return lock_mutex(&responder).finish_cancelled();
-        };
-        let err = match res {
-            Ok(out) if out.cancelled => return lock_mutex(&responder).finish_cancelled(),
-            Ok(out) => {
+        let err = match turn_outcome {
+            None => return lock_mutex(&responder).finish_cancelled(),
+            Some(Ok(out)) if out.cancelled => return lock_mutex(&responder).finish_cancelled(),
+            Some(Ok(out)) => {
                 emit_sideband(&slot, PiProxyEvent::Usage(out.reported_usage));
                 return lock_mutex(&responder).finish_completed(&out, &parsed.declared_tools);
             }
-            Err(err) => err,
+            Some(Err(err)) => err,
         };
         let (was_accepted, recovered_tx) = {
             let mut g = lock_mutex(&responder);
-            let partial = !err.partial_content.is_empty() || !err.partial_reasoning.is_empty();
-            let acc = g.accepted || partial;
+            let acc =
+                g.accepted || !err.partial_content.is_empty() || !err.partial_reasoning.is_empty();
             (acc, (!acc).then(|| g.head_tx.take()).flatten())
         };
         if was_accepted {
@@ -832,31 +791,35 @@ async fn execute_turn_with_retries(
             emit_terminal(&slot, err.error.code(), &detail, true);
             return lock_mutex(&responder).finish_error(&err.error, &detail);
         }
-        let Some(tx) = recovered_tx else {
-            return;
-        };
+        let Some(tx) = recovered_tx else { return };
         if try_refresh_oauth_once(&state, &mut oauth_refreshed, &err.error, &secret_refs).await {
             head_holder = Some(tx);
             continue;
         }
         if retries_used < MAX_BOUNDED_RATE_LIMIT_RETRIES && is_bounded_rate_limit_retry(&err) {
             retries_used += 1;
-            let code = err.error.code().to_owned();
-            let wait = err.retry_after.unwrap_or(Duration::ZERO);
-            let ev_tr = PiProxyEvent::TransientError {
-                code: code.clone(),
-                retry_after: Some(wait),
-            };
-            emit_sideband(&slot, ev_tr);
+            let (code, wait) = (
+                err.error.code().to_owned(),
+                err.retry_after.unwrap_or(Duration::ZERO),
+            );
+            emit_sideband(
+                &slot,
+                PiProxyEvent::TransientError {
+                    code: code.clone(),
+                    retry_after: Some(wait),
+                },
+            );
             if !sleep_or_cancel(wait, &mut slot_cancel_rx, &mut req_cancel_rx).await {
                 drop(tx.send(cancelled_response()));
                 return;
             }
-            let ev_rst = PiProxyEvent::AttemptReset {
-                attempt: retries_used + 1,
-                reason_code: code,
-            };
-            emit_sideband(&slot, ev_rst);
+            emit_sideband(
+                &slot,
+                PiProxyEvent::AttemptReset {
+                    attempt: retries_used + 1,
+                    reason_code: code,
+                },
+            );
             head_holder = Some(tx);
             continue;
         }
@@ -865,33 +828,6 @@ async fn execute_turn_with_retries(
         drop(tx.send(app_error_response(&err.error, &detail)));
         return;
     }
-}
-
-fn collect_secret_material(creds: &GatewayCredentials, run_token: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    for raw in std::iter::once(creds.api_key.expose())
-        .chain(creds.extra_headers.iter().map(|(_, v)| v.as_str()))
-        .chain(std::iter::once(run_token))
-    {
-        for s in [raw, raw.trim()] {
-            if !s.is_empty() {
-                out.push(s.to_owned());
-            }
-        }
-    }
-    out.sort_by_key(|b| std::cmp::Reverse(b.len()));
-    out.dedup();
-    out
-}
-
-fn scrub_secrets(input: &str, secrets: &[&str]) -> String {
-    let mut sanitized = input.to_owned();
-    for &secret in secrets {
-        if !secret.is_empty() && sanitized.contains(secret) {
-            sanitized = sanitized.replace(secret, "[REDACTED]");
-        }
-    }
-    sanitized
 }
 
 async fn sleep_or_cancel(
@@ -920,76 +856,30 @@ fn emit_sideband(slot: &ActiveRunSlot, event: PiProxyEvent) {
 }
 
 fn emit_terminal(slot: &ActiveRunSlot, code: &str, detail: &str, upstream_accepted: bool) {
-    let ev = PiProxyEvent::TerminalError {
-        code: code.to_owned(),
-        detail: detail.to_owned(),
-        upstream_accepted,
-    };
-    emit_sideband(slot, ev);
+    emit_sideband(
+        slot,
+        PiProxyEvent::TerminalError {
+            code: code.into(),
+            detail: detail.into(),
+            upstream_accepted,
+        },
+    );
 }
 
 fn app_error_response(err: &AppError, redacted_detail: &str) -> Response {
     let status = StatusCode::from_u16(upstream_http_status(err)).unwrap_or(StatusCode::BAD_GATEWAY);
-    let error_type = match err.class() {
+    let kind = match err.class() {
         ErrorClass::UserFixable => "user_fixable",
         ErrorClass::Transient => "transient",
         ErrorClass::Bug => "bug",
     };
-    json_error_response(status, err.code(), error_type, redacted_detail)
+    json_error_response(status, err.code(), kind, redacted_detail)
 }
 
 fn json_error_response(status: StatusCode, code: &str, kind: &str, msg: &str) -> Response {
-    let payload = json!({ "error": { "code": code, "type": kind, "message": msg } });
-    (status, Json(payload)).into_response()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn constant_time_eq_secret_scrubbing_and_allowlist_properties_hold() {
-        let token = generate_run_bearer_token().expect("token");
-        assert!(constant_time_eq(token.as_bytes(), token.as_bytes()));
-        for idx in 0..token.len() {
-            let mut m = token.clone().into_bytes();
-            m[idx] ^= 0x01;
-            assert!(!constant_time_eq(token.as_bytes(), &m));
-        }
-        let creds = GatewayCredentials {
-            base_url: kernel::DEFAULT_GATEWAY_URL.to_owned(),
-            api_key: kernel::Secret::new("sk-noexp-super-secret-long"),
-            transport: kernel::GatewayTransport::Http,
-            extra_headers: vec![("x-k".into(), "sk-noexp-super".into())],
-        };
-        let secrets = collect_secret_material(&creds, &token);
-        let refs: Vec<&str> = secrets.iter().map(String::as_str).collect();
-        let leaked = format!("Echo sk-noexp-super-secret-long {token} sk-noexp-super!");
-        let scrubbed = scrub_secrets(&leaked, &refs);
-        assert_eq!(scrubbed, "Echo [REDACTED] [REDACTED] [REDACTED]!");
-
-        let mut rng: u64 = 0x7100_A110_C0DE_5EED;
-        let mut next = || {
-            rng = rng.wrapping_add(0x9E37_79B9_7F4A_7C15);
-            let mut z = (rng ^ (rng >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-            (z ^ (z >> 31)) as usize
-        };
-        let ms = ["gpt-6.1-terra", "opus-4", "../x", "-x", "a b", ""];
-        let ts = ["read", "bash", "mcp__srv__op", "bad tool", "../x", ""];
-        let decl_s = ["read".to_owned(), "bash".to_owned()];
-        let allow_s = ["gpt-6.1-terra".to_owned()];
-        for _ in 0..150 {
-            let (m, t) = (ms[next() % ms.len()], ts[next() % ts.len()]);
-            let decl: &[String] = if (next() & 1) == 1 { &decl_s } else { &[] };
-            let allow_m: &[String] = if (next() & 1) == 1 { &allow_s } else { &[] };
-            let tv = Some(json!([{"type": "function", "name": t}]));
-            let got = validate_model_and_tools(Some(m), tv, decl, allow_m);
-            let exp = is_valid_model_id(m)
-                && (allow_m.is_empty() || m == "gpt-6.1-terra")
-                && is_valid_tool_name(t)
-                && (decl.is_empty() || t == "read" || t == "bash");
-            assert_eq!(got.is_ok(), exp, "m={m:?} t={t:?}");
-        }
-    }
+    (
+        status,
+        Json(json!({ "error": { "code": code, "type": kind, "message": msg } })),
+    )
+        .into_response()
 }

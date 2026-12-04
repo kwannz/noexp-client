@@ -376,6 +376,36 @@ fn canonicalize_mcp_path(path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
+fn has_only_normal_absolute_components(path: &Path) -> bool {
+    path.is_absolute()
+        && path.components().all(|c| {
+            matches!(
+                c,
+                std::path::Component::RootDir
+                    | std::path::Component::Prefix(_)
+                    | std::path::Component::Normal(_)
+            )
+        })
+}
+
+fn path_starts_with_platform(path: &Path, prefix: &Path) -> bool {
+    let mut p_it = path.components();
+    for pc in prefix.components() {
+        let Some(cand) = p_it.next() else {
+            return false;
+        };
+        let eq = if cfg!(any(target_os = "macos", windows)) {
+            cand.as_os_str().eq_ignore_ascii_case(pc.as_os_str())
+        } else {
+            cand == pc
+        };
+        if !eq {
+            return false;
+        }
+    }
+    true
+}
+
 pub(crate) fn is_allowed_mcp_host_file_path(
     candidate: &Path,
     data_dir: &Path,
@@ -388,15 +418,43 @@ pub(crate) fn is_allowed_mcp_host_file_path(
         return false;
     }
     let cand_canon = canonicalize_mcp_path(candidate);
-    let data_canon = canonicalize_mcp_path(data_dir);
-    if cand_canon.starts_with(&data_canon) || data_canon.starts_with(&cand_canon) {
+    if !has_only_normal_absolute_components(&cand_canon) {
         return false;
+    }
+    let data_canon = canonicalize_mcp_path(data_dir);
+    let home_canon = canonicalize_mcp_path(home_dir);
+    if path_starts_with_platform(&cand_canon, &data_canon)
+        || path_starts_with_platform(&data_canon, &cand_canon)
+    {
+        return false;
+    }
+    for denied_rel in [
+        ".ssh",
+        ".aws",
+        ".gnupg",
+        ".kube",
+        ".docker",
+        ".config/gcloud",
+        ".config/gh",
+        ".git-credentials",
+        ".netrc",
+        ".npmrc",
+        ".pypirc",
+        "Library/Keychains",
+        "Library/Application Support/noexp",
+        ".local/share/noexp",
+        "AppData/Roaming/noexp",
+        "AppData/Local/noexp",
+    ] {
+        if path_starts_with_platform(&cand_canon, &home_canon.join(denied_rel)) {
+            return false;
+        }
     }
     let policy = PiSandboxPolicy {
         data_dir: Some(data_canon),
         ..PiSandboxPolicy::default()
     };
-    drivers::pi::is_allowed_pi_read_only_path(candidate, &policy, home_dir)
+    drivers::pi::is_allowed_pi_read_only_path(&cand_canon, &policy, &home_canon)
 }
 
 pub(crate) fn build_single_mcp_server_entry(manifest: &kernel::PluginManifest) -> Value {
@@ -643,5 +701,68 @@ mod tests {
                 Ok(())
             })
             .expect("proptest");
+    }
+
+    fn flip_case(s: &str, mask: u32) -> String {
+        s.chars()
+            .enumerate()
+            .map(|(i, ch)| {
+                if (mask >> (i % 31)) & 1 == 1 {
+                    ch.to_ascii_uppercase()
+                } else {
+                    ch
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn mcp_host_file_path_rejects_case_variants_and_dotdot_components() {
+        let data = Path::new("/Users/tester/Library/Application Support/noexp");
+        let home = Path::new("/Users/tester");
+        let mut runner = TestRunner::new(Config::with_cases(64));
+        let strategy = (
+            prop_oneof![
+                Just(".ssh"),
+                Just(".aws"),
+                Just(".gnupg"),
+                Just(".kube"),
+                Just(".config/gcloud"),
+                Just("Library/Keychains"),
+            ],
+            any::<u32>(),
+            "[a-zA-Z0-9_-]{1,12}",
+        );
+        runner
+            .run(&strategy, |(sensitive, mask, leaf)| {
+                let mutated_home = PathBuf::from(flip_case("/Users/tester", mask))
+                    .join(flip_case(sensitive, mask.rotate_left(7)))
+                    .join(&leaf);
+                assert!(
+                    !is_allowed_mcp_host_file_path(&mutated_home, data, Some(home)),
+                    "must reject sensitive home path {mutated_home:?}"
+                );
+                let mutated_data = PathBuf::from(flip_case(
+                    "/Users/tester/Library/Application Support/noexp",
+                    mask,
+                ))
+                .join("secrets")
+                .join(&leaf);
+                assert!(
+                    !is_allowed_mcp_host_file_path(&mutated_data, data, Some(home)),
+                    "must reject data_dir path {mutated_data:?}"
+                );
+                let traversal = PathBuf::from("/opt/mcp/plugins/../secrets").join(&leaf);
+                assert!(!is_allowed_mcp_host_file_path(&traversal, data, Some(home)));
+                let safe = PathBuf::from("/opt/mcp/plugins").join(&leaf);
+                assert!(is_allowed_mcp_host_file_path(&safe, data, Some(home)));
+                Ok(())
+            })
+            .expect("proptest mcp host path");
+        assert!(!is_allowed_mcp_host_file_path(
+            Path::new("relative/server.js"),
+            data,
+            Some(home)
+        ));
     }
 }

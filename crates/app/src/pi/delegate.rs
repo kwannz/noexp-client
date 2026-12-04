@@ -172,7 +172,7 @@ impl SubRunTraceGuard {
             model_id,
             RunPhase::ExecutingTool,
         );
-        record_sub_trace_with_phase(
+        record_sub_trace_full(
             runtime,
             run_id,
             Some(parent_run_id),
@@ -180,6 +180,7 @@ impl SubRunTraceGuard {
             Some(role),
             "executing_tool",
             "sub_run_start",
+            None,
             &format!("parent={parent_run_id} role={role}"),
         );
         Self {
@@ -206,7 +207,7 @@ impl SubRunTraceGuard {
             &self.model_id,
             phase,
         );
-        record_sub_trace_with_phase(
+        record_sub_trace_full(
             &self.runtime,
             &self.run_id,
             Some(&self.parent_run_id),
@@ -214,6 +215,38 @@ impl SubRunTraceGuard {
             Some(&self.role),
             phase_str,
             event,
+            None,
+            summary,
+        );
+    }
+
+    fn cancel(&mut self) {
+        self.finish(
+            RunPhase::Cancelled,
+            "cancelled",
+            "sub_run_cancelled",
+            "cancelled",
+        );
+    }
+
+    fn fail(&mut self, msg: &str) {
+        self.finish(RunPhase::Failed, "failed", "sub_run_failed", msg);
+    }
+
+    fn complete(&mut self, summary: &str) {
+        self.finish(RunPhase::Completed, "completed", "sub_run_end", summary);
+    }
+
+    fn trace(&self, event: &str, code: Option<&str>, summary: &str) {
+        record_sub_trace_full(
+            &self.runtime,
+            &self.run_id,
+            Some(&self.parent_run_id),
+            &self.conversation_id,
+            Some(&self.role),
+            "executing_tool",
+            event,
+            code,
             summary,
         );
     }
@@ -255,13 +288,48 @@ struct IsolatedSubRunWorktree {
     base_sha: String,
 }
 
+struct SubRunWorktreeGuard {
+    runtime: PiRuntime,
+    wt: IsolatedSubRunWorktree,
+    armed: bool,
+}
+
+impl Drop for SubRunWorktreeGuard {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        self.armed = false;
+        let rt = self.runtime.clone();
+        let (repo, path, br) = (
+            self.wt.repo_root.clone(),
+            self.wt.wt_path.clone(),
+            self.wt.branch_name.clone(),
+        );
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                if let Some(host) = rt.workspace_host() {
+                    let _guard = rt.lock_repo(&repo).await;
+                    let _rm = host.remove_worktree(&repo, &path, Some(&br)).await;
+                }
+            });
+        }
+    }
+}
+
+enum SubRunMergeDisposition {
+    CleanOrSkipped,
+    Conflict(Vec<String>),
+    Failed(String),
+}
+
 async fn allocate_subrun_worktree(
     runtime: &PiRuntime,
     conversation_id: &str,
     sub_run_id: &str,
     read_only: bool,
     workspace_root: Option<&PathBuf>,
-) -> Option<IsolatedSubRunWorktree> {
+) -> Option<SubRunWorktreeGuard> {
     if read_only {
         return None;
     }
@@ -292,41 +360,75 @@ async fn allocate_subrun_worktree(
         )
         .await
         .ok()?;
-    Some(IsolatedSubRunWorktree {
-        repo_root,
-        wt_path,
-        branch_name: actual_branch,
-        base_sha: base_cp.snapshot_ref,
+    Some(SubRunWorktreeGuard {
+        runtime: runtime.clone(),
+        wt: IsolatedSubRunWorktree {
+            repo_root,
+            wt_path,
+            branch_name: actual_branch,
+            base_sha: base_cp.snapshot_ref,
+        },
+        armed: true,
     })
 }
 
 async fn finalize_subrun_worktree(
     runtime: &PiRuntime,
-    wt: &IsolatedSubRunWorktree,
-    cancelled: bool,
-) -> Option<Vec<String>> {
-    let host = runtime.workspace_host()?;
-    let _guard = runtime.lock_repo(&wt.repo_root).await;
-    let mut conflict_files = None;
-    if !cancelled && std::path::Path::new(&wt.wt_path).is_dir() {
-        if let Ok((_, changed)) = host
+    mut guard: SubRunWorktreeGuard,
+    should_merge: bool,
+) -> SubRunMergeDisposition {
+    guard.armed = false;
+    let wt = &guard.wt;
+    let Some(host) = runtime.workspace_host() else {
+        return SubRunMergeDisposition::CleanOrSkipped;
+    };
+    let _lock = runtime.lock_repo(&wt.repo_root).await;
+    if should_merge && std::path::Path::new(&wt.wt_path).is_dir() {
+        match host
             .git_diff_range(&wt.wt_path, &wt.base_sha, Some(&wt.branch_name))
             .await
         {
-            if !changed.is_empty() {
-                if let Ok(WorktreeMergeOutcome::Conflict { files }) = host
+            Ok((_, changed)) if !changed.is_empty() => {
+                match host
                     .merge_worktree_branch(&wt.repo_root, &wt.branch_name)
                     .await
                 {
-                    conflict_files = Some(files);
+                    Ok(WorktreeMergeOutcome::Merged) => {}
+                    Ok(WorktreeMergeOutcome::Conflict { files }) => {
+                        let _rm = host
+                            .remove_worktree(&wt.repo_root, &wt.wt_path, Some(&wt.branch_name))
+                            .await;
+                        return SubRunMergeDisposition::Conflict(files);
+                    }
+                    Ok(WorktreeMergeOutcome::Failed { reason }) => {
+                        return SubRunMergeDisposition::Failed(format!(
+                            "merge failed (unmerged worktree preserved at {} on {}): {}",
+                            wt.wt_path,
+                            wt.branch_name,
+                            reason.trim()
+                        ));
+                    }
+                    Err(err) => {
+                        return SubRunMergeDisposition::Failed(format!(
+                            "merge error (unmerged worktree preserved at {} on {}): {err}",
+                            wt.wt_path, wt.branch_name
+                        ));
+                    }
                 }
+            }
+            Ok(_) => {}
+            Err(err) => {
+                return SubRunMergeDisposition::Failed(format!(
+                    "diff inspection failed (unmerged worktree preserved at {} on {}): {err}",
+                    wt.wt_path, wt.branch_name
+                ));
             }
         }
     }
     let _rm = host
         .remove_worktree(&wt.repo_root, &wt.wt_path, Some(&wt.branch_name))
         .await;
-    conflict_files
+    SubRunMergeDisposition::CleanOrSkipped
 }
 
 fn resolve_role_l3_prompts(runtime: &PiRuntime, role: &str, step_note: &str) -> Vec<String> {
@@ -365,39 +467,55 @@ pub(crate) async fn execute_delegated_sub_run(
         spec.workspace_root.as_ref(),
     )
     .await;
-    if let Some(ref wt) = allocated_wt {
-        let p = PathBuf::from(&wt.wt_path);
+    if let Some(ref guard) = allocated_wt {
+        let p = PathBuf::from(&guard.wt.wt_path);
         spec.workspace_cwd = p.clone();
         spec.workspace_root = Some(p);
     }
     let res =
         execute_delegated_sub_run_inner(runtime, spec, &sub_run_id, read_only, sink, &cancel_rx)
             .await;
-    if let Some(ref wt) = allocated_wt {
-        let is_cancelled = *cancel_rx.borrow()
-            || res
+    if let Some(wt_guard) = allocated_wt {
+        let should_merge = !*cancel_rx.borrow()
+            && res
                 .as_ref()
-                .is_ok_and(|v| v.get("status").and_then(Value::as_str) == Some("cancelled"));
-        if let Some(files) = finalize_subrun_worktree(runtime, wt, is_cancelled).await {
-            if let Ok(mut val) = res {
-                let msg = format!(
-                    "[Worktree Merge Conflict] Conflicting concurrent edits on: {}",
-                    files.join(", ")
-                );
-                let prev = val
-                    .get("conclusion")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .trim();
-                let merged_text = if prev.is_empty() {
-                    msg
-                } else {
-                    format!("{prev}\n{msg}")
-                };
-                val["status"] = json!("conflict");
-                val["summary"] = json!(merged_text);
-                val["conclusion"] = json!(merged_text);
-                return Ok(val);
+                .is_ok_and(|v| v.get("status").and_then(Value::as_str) == Some("completed"));
+        let append_note = |mut val: Value, status: &str, msg: String| {
+            let prev = val
+                .get("conclusion")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            let merged_text = if prev.is_empty() {
+                msg
+            } else {
+                format!("{prev}\n{msg}")
+            };
+            val["status"] = json!(status);
+            val["verified"] = json!(false);
+            val["summary"] = json!(merged_text);
+            val["conclusion"] = json!(merged_text);
+            val
+        };
+        match finalize_subrun_worktree(runtime, wt_guard, should_merge).await {
+            SubRunMergeDisposition::CleanOrSkipped => {}
+            SubRunMergeDisposition::Conflict(files) => {
+                if let Ok(val) = res {
+                    let msg = format!(
+                        "[Worktree Merge Conflict] Conflicting concurrent edits on: {}",
+                        files.join(", ")
+                    );
+                    return Ok(append_note(val, "conflict", msg));
+                }
+            }
+            SubRunMergeDisposition::Failed(detail) => {
+                if let Ok(val) = res {
+                    return Ok(append_note(
+                        val,
+                        "failed",
+                        format!("[Worktree Merge Failed] {detail}"),
+                    ));
+                }
             }
         }
     }
@@ -477,13 +595,8 @@ async fn execute_delegated_sub_run_inner(
             .await
         {
             Ok(out) => out,
-            Err(_err) if *cancel_rx.borrow() => {
-                sub_guard.finish(
-                    RunPhase::Cancelled,
-                    "cancelled",
-                    "sub_run_cancelled",
-                    "cancelled",
-                );
+            Err(_) if *cancel_rx.borrow() => {
+                sub_guard.cancel();
                 return Ok(cancelled_delegate_json(
                     &spec.role,
                     "",
@@ -492,22 +605,12 @@ async fn execute_delegated_sub_run_inner(
                 ));
             }
             Err(err) => {
-                sub_guard.finish(
-                    RunPhase::Failed,
-                    "failed",
-                    "sub_run_failed",
-                    &err.to_string(),
-                );
+                sub_guard.fail(&err.to_string());
                 return Err(err);
             }
         };
         if worker_out.cancelled || *cancel_rx.borrow() {
-            sub_guard.finish(
-                RunPhase::Cancelled,
-                "cancelled",
-                "sub_run_cancelled",
-                "cancelled",
-            );
+            sub_guard.cancel();
             return Ok(cancelled_delegate_json(
                 &spec.role,
                 &worker_out.content,
@@ -575,20 +678,20 @@ async fn execute_delegated_sub_run_inner(
             .run_ephemeral_turn(ver_spec, Arc::clone(&sink))
             .await
         {
-            Ok(out) => out,
-            Err(_) if *cancel_rx.borrow() => {
-                ver_guard.finish(
-                    RunPhase::Cancelled,
-                    "cancelled",
-                    "sub_run_cancelled",
-                    "cancelled",
-                );
-                sub_guard.finish(
-                    RunPhase::Cancelled,
-                    "cancelled",
-                    "sub_run_cancelled",
-                    "cancelled",
-                );
+            Ok(out) if !out.cancelled && !*cancel_rx.borrow() => out,
+            Ok(_) | Err(_) if *cancel_rx.borrow() => {
+                ver_guard.cancel();
+                sub_guard.cancel();
+                return Ok(cancelled_delegate_json(
+                    &spec.role,
+                    "",
+                    &sub_run_id,
+                    rework_attempts,
+                ));
+            }
+            Ok(_) => {
+                ver_guard.cancel();
+                sub_guard.cancel();
                 return Ok(cancelled_delegate_json(
                     &spec.role,
                     "",
@@ -597,35 +700,10 @@ async fn execute_delegated_sub_run_inner(
                 ));
             }
             Err(err) => {
-                ver_guard.finish(
-                    RunPhase::Failed,
-                    "failed",
-                    "sub_run_failed",
-                    &err.to_string(),
-                );
+                ver_guard.fail(&err.to_string());
                 break;
             }
         };
-        if ver_out.cancelled || *cancel_rx.borrow() {
-            ver_guard.finish(
-                RunPhase::Cancelled,
-                "cancelled",
-                "sub_run_cancelled",
-                "cancelled",
-            );
-            sub_guard.finish(
-                RunPhase::Cancelled,
-                "cancelled",
-                "sub_run_cancelled",
-                "cancelled",
-            );
-            return Ok(cancelled_delegate_json(
-                &spec.role,
-                "",
-                &sub_run_id,
-                rework_attempts,
-            ));
-        }
 
         let candidate = strip_code_fence(ver_out.content.trim());
         if let Ok(verdict) = serde_json::from_str::<VerifierVerdictJson>(candidate) {
@@ -640,16 +718,7 @@ async fn execute_delegated_sub_run_inner(
         } else {
             verified = false;
             let raw_trimmed = ver_out.content.trim().to_string();
-            record_sub_trace_coded(
-                runtime,
-                &ver_run_id,
-                Some(&spec.parent_run_id),
-                &spec.conversation_id,
-                Some("verifier"),
-                "verifier_parse_failed",
-                Some("VER-001"),
-                &raw_trimmed,
-            );
+            ver_guard.trace("verifier_parse_failed", Some("VER-001"), &raw_trimmed);
             verifier_summary = Some(raw_trimmed);
         }
 
@@ -657,22 +726,11 @@ async fn execute_delegated_sub_run_inner(
             let feedback = verifier_summary
                 .clone()
                 .unwrap_or_else(|| "Acceptance criteria were not met.".to_string());
-            record_sub_trace(
+            ver_guard.trace("verifier_rejected", None, &feedback);
+            ver_guard.complete("rejected");
+            trace_parent_delegate(
                 runtime,
-                &ver_run_id,
-                Some(&spec.parent_run_id),
-                &spec.conversation_id,
-                Some("verifier"),
-                "verifier_rejected",
-                &feedback,
-            );
-            ver_guard.finish(RunPhase::Completed, "completed", "sub_run_end", "rejected");
-            record_sub_trace(
-                runtime,
-                &spec.parent_run_id,
-                None,
-                &spec.conversation_id,
-                Some(&spec.role),
+                &spec,
                 "delegate_rework",
                 &format!("role={} rework=1 feedback={feedback}", spec.role),
             );
@@ -680,22 +738,14 @@ async fn execute_delegated_sub_run_inner(
             continue;
         }
 
-        ver_guard.finish(
-            RunPhase::Completed,
-            "completed",
-            "sub_run_end",
-            &format!("passed={verified}"),
-        );
+        ver_guard.complete(&format!("passed={verified}"));
         if !verified {
             final_status = "incomplete".to_string();
         }
         let has_ev = !evidence_ids.is_empty() || !conclusion.trim().is_empty();
-        record_sub_trace(
+        trace_parent_delegate(
             runtime,
-            &spec.parent_run_id,
-            None,
-            &spec.conversation_id,
-            Some(&spec.role),
+            &spec,
             "delegate_verified",
             &format!(
                 "role={} passed={verified} has_evidence={has_ev} rework={rework}",
@@ -705,12 +755,7 @@ async fn execute_delegated_sub_run_inner(
         break;
     }
 
-    sub_guard.finish(
-        RunPhase::Completed,
-        "completed",
-        "sub_run_end",
-        &format!("status={final_status} verified={verified}"),
-    );
+    sub_guard.complete(&format!("status={final_status} verified={verified}"));
 
     Ok(json!({
         "status": final_status,
@@ -725,54 +770,6 @@ async fn execute_delegated_sub_run_inner(
         "verifierSummary": verifier_summary,
         "bashExitCodes": bash_exit_codes,
     }))
-}
-
-#[allow(clippy::too_many_arguments)]
-fn record_sub_trace_with_phase(
-    runtime: &PiRuntime,
-    run_id: &str,
-    parent_run_id: Option<&str>,
-    conversation_id: &str,
-    role: Option<&str>,
-    phase: &str,
-    event: &str,
-    summary: &str,
-) {
-    record_sub_trace_full(
-        runtime,
-        run_id,
-        parent_run_id,
-        conversation_id,
-        role,
-        phase,
-        event,
-        None,
-        summary,
-    );
-}
-
-#[allow(clippy::too_many_arguments)]
-fn record_sub_trace_coded(
-    runtime: &PiRuntime,
-    run_id: &str,
-    parent_run_id: Option<&str>,
-    conversation_id: &str,
-    role: Option<&str>,
-    event: &str,
-    error_code: Option<&str>,
-    summary: &str,
-) {
-    record_sub_trace_full(
-        runtime,
-        run_id,
-        parent_run_id,
-        conversation_id,
-        role,
-        "executing_tool",
-        event,
-        error_code,
-        summary,
-    );
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -807,23 +804,16 @@ fn record_sub_trace_full(
     }
 }
 
-fn record_sub_trace(
-    runtime: &PiRuntime,
-    run_id: &str,
-    parent_run_id: Option<&str>,
-    conversation_id: &str,
-    role: Option<&str>,
-    event: &str,
-    summary: &str,
-) {
-    record_sub_trace_with_phase(
+fn trace_parent_delegate(runtime: &PiRuntime, spec: &DelegateCallSpec, event: &str, summary: &str) {
+    record_sub_trace_full(
         runtime,
-        run_id,
-        parent_run_id,
-        conversation_id,
-        role,
+        &spec.parent_run_id,
+        None,
+        &spec.conversation_id,
+        Some(&spec.role),
         "executing_tool",
         event,
+        None,
         summary,
     );
 }
@@ -981,14 +971,7 @@ impl PiRuntime {
 
         let _rewrote =
             self.commit_root_projection(turn, sequencer, *has_confirmed_steers, false)?;
-        let _state_saved = self.store().upsert_run_state(
-            &turn.run_id,
-            None,
-            &turn.conversation_id,
-            &turn.assistant_message_id,
-            &turn.model_id,
-            RunPhase::Completed,
-        );
+        self.save_root_run_phase(turn, RunPhase::Completed);
         let usage: Option<TokenUsage> = sequencer.aggregated_token_usage();
         let budget = self.store().get_token_budget(&turn.conversation_id)?;
         sequencer.finish_completed(usage, budget, sequencer.reasoning_duration_ms());

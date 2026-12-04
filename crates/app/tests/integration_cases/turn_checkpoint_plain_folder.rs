@@ -1,13 +1,10 @@
-//! 职责：`crates/app` 集成测试用例模块 `turn_checkpoint_plain_folder`，验证对应产品契约与边界行为。
+//! 职责：`crates/app` 集成测试用例模块 `turn_checkpoint_plain_folder`，验证保守型延迟 Git 检查点与异常目录告警契约。
 //! 边界与依赖：由 `tests/integration.rs` 挂载，仅使用独立临时目录与环回测试夹具。
-//! 核心不变量/约束：禁止修改进程全局环境变量、当前工作目录或真实系统钥匙串。
-
-//! WS-01: a plain (non-Git) bound folder gets no per-turn checkpoint, and the run records that it
-//! was unavailable instead of skipping silently. After the one-click "Initialize Git" (which makes
-//! no commit), the next turn's checkpoint is created and a rollback to it restores the files.
+//! 核心不变量/约束：纯问答回合零检查点（`checkpoint_ms == 0`）；含潜在写工具回合在工具执行前保守打点；普通或损坏目录显式记录 `turn_checkpoint_unavailable`。
 
 use std::fs;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use serde_json::{json, Value};
@@ -92,8 +89,9 @@ async fn turn_with_sink(
         .expect("run completes");
 }
 
-/// L1-01: receiving a complete real model request must observe the checkpoint, including its
-/// measured cost. Capturing dirty worktree bytes must preserve the user's distinct staged bytes.
+/// Phase 6 Lazy Checkpoint: pure Q&A turns create 0 checkpoints (`checkpoint_ms == 0.0`), while
+/// turns invoking `write`/`edit`/`bash`/MCP materialize a pre-mutation checkpoint synchronously
+/// before tool execution and preserve the user's distinct staged `.git/index` bytes.
 #[test]
 fn gateway_arrival_observes_checkpoint_and_its_measured_cost() {
     tokio::runtime::Builder::new_current_thread()
@@ -125,36 +123,28 @@ fn gateway_arrival_observes_checkpoint_and_its_measured_cost() {
             );
             let conv = ctx
                 .create_conversation(
-                    Some("L1 checkpoint".into()),
+                    Some("L1 lazy checkpoint".into()),
                     Some(DEFAULT_MODEL_ID.into()),
                     None,
                 )
                 .expect("conversation");
             ctx.bind_workspace(&conv.id, Some(root.to_str().expect("path")))
                 .expect("bind");
+            ctx.store
+                .grant_conversation_file_edit(&conv.id)
+                .expect("grant file edit");
             let store = Arc::clone(&ctx.store);
             let conv_id = conv.id.clone();
+            let root_for_gw = root.clone();
             let gateway = tokio::spawn(async move {
+                // Request 1: Pure Q&A turn -> 0 checkpoints, checkpoint_ms == 0.0
                 let (socket, _) = responses::accept(&listener).await;
-                let checkpoints = store.list_git_checkpoints(&conv_id).expect("checkpoints");
-                assert_eq!(
-                    checkpoints.len(),
-                    1,
-                    "checkpoint completed when the full model request is received"
-                );
-                let snapshot = &checkpoints[0].snapshot_ref;
-                assert_eq!(
-                    git(&root, &["show", &format!("{snapshot}:notes.txt")]),
-                    "working"
-                );
-                assert_eq!(
-                    git(&root, &["show", &format!("{snapshot}:untracked.txt")]),
-                    "draft"
-                );
-                assert_eq!(git(&root, &["rev-parse", "HEAD"]), head_before);
-                assert_eq!(
-                    fs::read(root.join(".git/index")).expect("index"),
-                    index_before
+                assert!(
+                    store
+                        .list_git_checkpoints(&conv_id)
+                        .expect("checkpoints")
+                        .is_empty(),
+                    "pure Q&A turn must create 0 pre-turn checkpoints"
                 );
                 let trace = store
                     .list_run_trace(None, Some(&conv_id), 200)
@@ -172,19 +162,58 @@ fn gateway_arrival_observes_checkpoint_and_its_measured_cost() {
                         .parse()
                         .expect("measured milliseconds")
                 };
-                let checkpoint_ms = value("checkpoint_ms=");
-                assert!(
-                    checkpoint_ms > 0.0,
-                    "real checkpoint must have measured duration"
-                );
-                assert!(value("pre_request_total_ms=") >= checkpoint_ms);
-                let done = responses::completed("resp_done", responses::message("Done."));
+                assert_eq!(value("checkpoint_ms="), 0.0);
+                assert!(value("pre_request_total_ms=") > 0.0);
+                let done = responses::completed("resp_qa", responses::message("Pure Q&A done."));
                 responses::reply(socket, "200 OK", "text/event-stream", &done).await;
+
+                // Request 2 (Turn 2 step 1): emits `write` tool call
+                let (sock2, _) = responses::accept(&listener).await;
+                let tc = responses::tool_call(
+                    "call_w1",
+                    "write",
+                    r#"{"path":"notes.txt","content":"mutated by tool\n"}"#,
+                );
+                responses::reply(sock2, "200 OK", "text/event-stream", &tc).await;
+
+                // Request 3 (Turn 2 step 2): after `write` ran, pre-write checkpoint MUST hold pre-mutation working tree!
+                let (sock3, _) = responses::accept(&listener).await;
+                let checkpoints = store.list_git_checkpoints(&conv_id).expect("checkpoints");
+                assert_eq!(
+                    checkpoints.len(),
+                    1,
+                    "mutating turn creates exactly 1 lazy checkpoint before write"
+                );
+                let snapshot = &checkpoints[0].snapshot_ref;
+                assert_eq!(
+                    git(&root_for_gw, &["show", &format!("{snapshot}:notes.txt")]),
+                    "working",
+                    "checkpoint captured pre-write working bytes"
+                );
+                assert_eq!(
+                    git(
+                        &root_for_gw,
+                        &["show", &format!("{snapshot}:untracked.txt")]
+                    ),
+                    "draft"
+                );
+                assert_eq!(git(&root_for_gw, &["rev-parse", "HEAD"]), head_before);
+                assert_eq!(
+                    fs::read(root_for_gw.join(".git/index")).expect("index"),
+                    index_before
+                );
+                let done2 = responses::completed("resp_done2", responses::message("Write done."));
+                responses::reply(sock3, "200 OK", "text/event-stream", &done2).await;
             });
-            turn(&ctx, &conv.id, "Read this workspace").await;
+            turn(&ctx, &conv.id, "Pure Q&A question").await;
+            turn(&ctx, &conv.id, "Now update notes.txt").await;
+            assert_eq!(
+                fs::read_to_string(root.join("notes.txt")).expect("mutated notes"),
+                "mutated by tool\n"
+            );
             gateway
                 .await
-                .expect("gateway observes completed checkpoint");
+                .expect("gateway observes lazy checkpoint contract");
         });
 }
 
@@ -208,11 +237,21 @@ fn plain_folder_reports_missing_turn_checkpoints_until_git_is_initialized() {
                 listener.local_addr().expect("addr"),
                 "local-fixture-only",
             );
+            let step = Arc::new(AtomicUsize::new(0));
+            let step_gw = Arc::clone(&step);
             let gateway = tokio::spawn(async move {
                 loop {
-                    let done = responses::completed("resp_done", responses::message("Done."));
                     let (socket, _) = responses::accept(&listener).await;
-                    responses::reply(socket, "200 OK", "text/event-stream", &done).await;
+                    let idx = step_gw.fetch_add(1, Ordering::SeqCst);
+                    let body = if idx % 2 == 0 {
+                        responses::tool_call(&format!("call_{idx}"), "bash", r#"{"command":"pwd"}"#)
+                    } else {
+                        responses::completed(
+                            &format!("resp_done_{idx}"),
+                            responses::message("Done."),
+                        )
+                    };
+                    responses::reply(socket, "200 OK", "text/event-stream", &body).await;
                 }
             });
             let conv = ctx
@@ -311,8 +350,8 @@ fn plain_folder_reports_missing_turn_checkpoints_until_git_is_initialized() {
         });
 }
 
-/// WS-01: when the bound folder cannot be inspected, the turn still runs but the missing
-/// checkpoint is recorded in the run trace and shown to the user, not only logged.
+/// WS-01: when the bound folder cannot be inspected before a potentially mutating tool call,
+/// the turn still runs and records + notifies the missing checkpoint.
 #[test]
 fn uninspectable_folder_reports_missing_turn_checkpoint_to_the_user() {
     tokio::runtime::Builder::new_current_thread()
@@ -349,11 +388,18 @@ fn uninspectable_folder_reports_missing_turn_checkpoint_to_the_user() {
                 listener.local_addr().expect("addr"),
                 "local-fixture-only",
             );
+            let step = Arc::new(AtomicUsize::new(0));
+            let step_gw = Arc::clone(&step);
             let gateway = tokio::spawn(async move {
                 loop {
-                    let done = responses::completed("resp_done", responses::message("Done."));
                     let (socket, _) = responses::accept(&listener).await;
-                    responses::reply(socket, "200 OK", "text/event-stream", &done).await;
+                    let idx = step_gw.fetch_add(1, Ordering::SeqCst);
+                    let body = if idx == 0 {
+                        responses::tool_call("call_pwd", "bash", r#"{"command":"pwd"}"#)
+                    } else {
+                        responses::completed("resp_done", responses::message("Done."))
+                    };
+                    responses::reply(socket, "200 OK", "text/event-stream", &body).await;
                 }
             });
             let conv = ctx

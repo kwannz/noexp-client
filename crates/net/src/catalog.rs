@@ -1,8 +1,25 @@
+//! 职责：解析 `/v1/models` 模型目录并维护非阻塞 SWR（Stale-While-Revalidate）内存缓存与可插拔持久化钩子。
+//! 边界与依赖：归属 `crates/net`，仅依赖 `kernel`、`reqwest`、`tokio` 与标准库同步原语，网络 I/O 期间绝不持锁。
+//! 核心不变量/约束：温态查询 `<1 ms` 无锁竞争返回且超期后后台异步刷新；冷缓存单飞合并且支持中途取消即刻断连；绝不臆测模型上下文窗口。
+
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
 use kernel::{
-    published_context_window, published_reasoning_efforts, AppError, AppResult, ErrorClass,
-    GlobalConfig, ModelSpec,
+    published_context_window, published_reasoning_efforts, sha256_hex, AppError, AppResult,
+    ErrorClass, GlobalConfig, ModelSpec,
 };
 use serde::Deserialize;
+
+pub const DEFAULT_CATALOG_SWR_TTL: Duration = Duration::from_secs(60);
+
+/// Pluggable persistence hook allowing `app`/`store` to back the in-memory SWR catalog with SQLite.
+pub trait CatalogPersistence: Send + Sync {
+    fn load(&self, origin: &str, api_key_hash: &str) -> Option<Vec<ModelSpec>>;
+    fn save(&self, origin: &str, api_key_hash: &str, models: &[ModelSpec]);
+    fn clear(&self, _origin: &str, _api_key_hash: &str) {}
+}
 
 #[derive(Deserialize)]
 struct Directory {
@@ -21,10 +38,6 @@ struct Entry {
 /// Image models are served at `/v1/images/*`, which the product does not implement.
 const IMAGE_MODEL_PREFIX: &str = "gpt-image";
 
-/// GW-MODELS: whether a directory entry is a chat model, i.e. a text model usable over
-/// `/v1/responses`. The directory has no capability field (every entry has `type: "model"`), so
-/// the rule is by id: NOEXP names its image models `gpt-image*` (https://ai.noexp.net/docs/),
-/// and every other entry is offered as a chat model.
 fn is_chat_model(id: &str) -> bool {
     !id.trim().is_empty() && !id.starts_with(IMAGE_MODEL_PREFIX)
 }
@@ -36,7 +49,6 @@ fn chat_model(entry: Entry) -> ModelSpec {
             Some(name) if !name.trim().is_empty() => name,
             Some(_) | None => entry.id.clone(),
         },
-        // An entry without `owned_by` names no provider; the UI then shows none.
         provider: match entry.owned_by {
             Some(owner) => owner,
             None => String::new(),
@@ -112,4 +124,250 @@ pub(crate) fn find(models: &[ModelSpec], model_id: &str) -> AppResult<ModelSpec>
                 format!("{id} is not a chat model in the NOEXP model directory"),
             )
         })
+}
+
+struct CachedCatalogEntry {
+    models: Arc<[ModelSpec]>,
+    fetched_at: Instant,
+}
+
+struct CatalogCacheInner {
+    entries: HashMap<String, CachedCatalogEntry>,
+    cold_locks: HashMap<String, Arc<tokio::sync::Mutex<()>>>,
+    bg_refreshing: HashSet<String>,
+    swr_ttl: Duration,
+    persistence: Option<Arc<dyn CatalogPersistence>>,
+}
+
+#[derive(Clone)]
+pub(crate) struct CatalogSwrCache {
+    inner: Arc<Mutex<CatalogCacheInner>>,
+}
+
+impl Default for CatalogSwrCache {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl CatalogSwrCache {
+    pub(crate) fn new() -> Self {
+        Self {
+            inner: Arc::new(Mutex::new(CatalogCacheInner {
+                entries: HashMap::new(),
+                cold_locks: HashMap::new(),
+                bg_refreshing: HashSet::new(),
+                swr_ttl: DEFAULT_CATALOG_SWR_TTL,
+                persistence: None,
+            })),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, CatalogCacheInner> {
+        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn set_persistence(&self, persistence: Arc<dyn CatalogPersistence>) {
+        self.lock().persistence = Some(persistence);
+    }
+
+    pub(crate) fn set_swr_ttl(&self, ttl: Duration) {
+        self.lock().swr_ttl = ttl;
+    }
+
+    fn timeout_err(timeout: Duration) -> AppError {
+        AppError::Gateway(format!(
+            "Gateway first-byte timeout after {}ms while verifying model availability",
+            timeout.as_millis()
+        ))
+    }
+
+    fn spawn_background_revalidate(
+        &self,
+        cache_key: String,
+        origin: String,
+        api_key_hash: String,
+        client: reqwest::Client,
+        config: GlobalConfig,
+        timeout: Duration,
+    ) {
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            self.lock().bg_refreshing.remove(&cache_key);
+            return;
+        };
+        let cache = self.clone();
+        handle.spawn(async move {
+            let res = tokio::time::timeout(timeout, discover(&client, &origin, &config)).await;
+            let mut persist_to_save: Option<(Arc<dyn CatalogPersistence>, Arc<[ModelSpec]>)> = None;
+            {
+                let mut g = cache.lock();
+                g.bg_refreshing.remove(&cache_key);
+                if let Ok(Ok(fresh)) = res {
+                    let arc: Arc<[ModelSpec]> = Arc::from(fresh);
+                    g.entries.insert(
+                        cache_key,
+                        CachedCatalogEntry {
+                            models: Arc::clone(&arc),
+                            fetched_at: Instant::now(),
+                        },
+                    );
+                    if let Some(ref p) = g.persistence {
+                        persist_to_save = Some((Arc::clone(p), arc));
+                    }
+                }
+            }
+            if let Some((p, arc)) = persist_to_save {
+                p.save(&origin, &api_key_hash, &arc);
+            }
+        });
+    }
+
+    pub(crate) async fn directory(
+        &self,
+        client: &reqwest::Client,
+        origin: &str,
+        config: &GlobalConfig,
+        refresh: bool,
+        timeout: Duration,
+    ) -> AppResult<Arc<[ModelSpec]>> {
+        let api_key_hash = sha256_hex(config.api_key.trim().as_bytes());
+        let cache_key = format!("{origin} {api_key_hash}");
+
+        if refresh {
+            let fetched = tokio::time::timeout(timeout, discover(client, origin, config))
+                .await
+                .map_err(|_| Self::timeout_err(timeout))?;
+            return match fetched {
+                Ok(models) => {
+                    let arc: Arc<[ModelSpec]> = Arc::from(models);
+                    let persistence = {
+                        let mut g = self.lock();
+                        g.entries.insert(
+                            cache_key,
+                            CachedCatalogEntry {
+                                models: Arc::clone(&arc),
+                                fetched_at: Instant::now(),
+                            },
+                        );
+                        g.persistence.clone()
+                    };
+                    if let Some(p) = persistence {
+                        p.save(origin, &api_key_hash, &arc);
+                    }
+                    Ok(arc)
+                }
+                Err(err) => {
+                    let persistence = {
+                        let mut g = self.lock();
+                        g.entries.remove(&cache_key);
+                        g.persistence.clone()
+                    };
+                    if let Some(p) = persistence {
+                        p.clear(origin, &api_key_hash);
+                    }
+                    Err(err)
+                }
+            };
+        }
+
+        let persistence = {
+            let mut g = self.lock();
+            if let Some(entry) = g.entries.get(&cache_key) {
+                let arc = Arc::clone(&entry.models);
+                let is_stale = entry.fetched_at.elapsed() >= g.swr_ttl;
+                let spawn_bg = is_stale && g.bg_refreshing.insert(cache_key.clone());
+                drop(g);
+                if spawn_bg {
+                    self.spawn_background_revalidate(
+                        cache_key,
+                        origin.to_owned(),
+                        api_key_hash,
+                        client.clone(),
+                        config.clone(),
+                        timeout,
+                    );
+                }
+                return Ok(arc);
+            }
+            g.persistence.clone()
+        };
+
+        if let Some(p) = persistence {
+            if let Some(persisted) = p.load(origin, &api_key_hash).filter(|v| !v.is_empty()) {
+                let arc: Arc<[ModelSpec]> = Arc::from(persisted);
+                let spawn_bg = {
+                    let mut g = self.lock();
+                    let stale_at = Instant::now()
+                        .checked_sub(g.swr_ttl)
+                        .unwrap_or_else(Instant::now);
+                    g.entries
+                        .entry(cache_key.clone())
+                        .or_insert_with(|| CachedCatalogEntry {
+                            models: Arc::clone(&arc),
+                            fetched_at: stale_at,
+                        });
+                    g.bg_refreshing.insert(cache_key.clone())
+                };
+                if spawn_bg {
+                    self.spawn_background_revalidate(
+                        cache_key,
+                        origin.to_owned(),
+                        api_key_hash,
+                        client.clone(),
+                        config.clone(),
+                        timeout,
+                    );
+                }
+                return Ok(arc);
+            }
+        }
+
+        let deadline = tokio::time::Instant::now() + timeout;
+        let cold_lock = {
+            let mut g = self.lock();
+            Arc::clone(
+                g.cold_locks
+                    .entry(cache_key.clone())
+                    .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(()))),
+            )
+        };
+        let _flight = tokio::time::timeout_at(deadline, cold_lock.lock())
+            .await
+            .map_err(|_| Self::timeout_err(timeout))?;
+
+        if let Some(hit) = self
+            .lock()
+            .entries
+            .get(&cache_key)
+            .map(|e| Arc::clone(&e.models))
+        {
+            return Ok(hit);
+        }
+
+        let models = tokio::time::timeout_at(deadline, discover(client, origin, config))
+            .await
+            .map_err(|_| Self::timeout_err(timeout))??;
+        let arc: Arc<[ModelSpec]> = Arc::from(models);
+        let persistence = {
+            let mut g = self.lock();
+            g.entries.insert(
+                cache_key.clone(),
+                CachedCatalogEntry {
+                    models: Arc::clone(&arc),
+                    fetched_at: Instant::now(),
+                },
+            );
+            if g.cold_locks
+                .get(&cache_key)
+                .is_some_and(|lk| Arc::strong_count(lk) <= 2)
+            {
+                g.cold_locks.remove(&cache_key);
+            }
+            g.persistence.clone()
+        };
+        if let Some(p) = persistence {
+            p.save(origin, &api_key_hash, &arc);
+        }
+        Ok(arc)
+    }
 }
