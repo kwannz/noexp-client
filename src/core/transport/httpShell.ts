@@ -1,30 +1,24 @@
-import type {
-  AppErrorPayload,
-  Command,
-  ErrorClass,
-  RunEvent,
-} from "@/core/bindings";
+/**
+ * 职责：Web/LAN 壳层 HTTP 会话鉴权、`/api/command` 调用、SSE 事件流订阅、断线重放与构建版本一致性校验。
+ * 边界与依赖：依赖 `@/core/bindings`、`@/core/errors`、`@/core/log` 与 `./{types,keepalive}`，不依赖业务层。
+ * 核心不变量/约束：CSRF 401 自动单次刷新重试；事件流按 `runId` 严格单调序号去重并在缺口时触发 `/api/events/replay`；页面与服务端构建哈希不一致时立即熔断。
+ */
+import type { AppErrorPayload, Command, ErrorClass, RunEvent } from "@/core/bindings";
 import { CommandError } from "@/core/errors";
 import { logError, logWarn } from "@/core/log";
-import type { CommandOptions } from "@/core/transport/types";
+import type { CommandName, CommandOf, CommandOptions, CommandResult } from "@/core/transport/types";
 import { commandBody } from "@/core/transport/keepalive";
 
 export type HarnessEventName = RunEvent["event"];
-export type HarnessEventPayload<K extends HarnessEventName> = Extract<
-  RunEvent,
-  { event: K }
->["payload"];
+export type HarnessEventPayload<K extends HarnessEventName> = Extract<RunEvent, { event: K }>["payload"];
 
 export type TransportResyncReason =
   | { kind: "lagged"; skipped: number }
   | { kind: "reconnected"; attempt: number };
 
-/** Set by `vite build` (see `vite.config.ts`); absent under the dev server and in Node bundles. */
 declare const __NOEXP_BUILD__: string | null | undefined;
-const PAGE_BUILD: string | null =
-  typeof __NOEXP_BUILD__ === "string" ? __NOEXP_BUILD__ : null;
+const PAGE_BUILD: string | null = typeof __NOEXP_BUILD__ === "string" ? __NOEXP_BUILD__ : null;
 
-/** The server now serves a different bundle than the one running in this page. */
 export interface StaleBuild {
   pageBuild: string;
   serverBuild: string;
@@ -34,48 +28,30 @@ export interface HttpShellClientOptions {
   baseUrl?: string;
   fetchImpl?: typeof fetch;
   onTransportResync?: (reason: TransportResyncReason) => void;
-  /** When false, skip publishing to module-level global listeners (useful for isolated unit tests). */
   useGlobalBus?: boolean;
-  /** The build of the bundle running in this page; defaults to the one `vite build` compiled in. */
   pageBuild?: string | null;
 }
 
 export interface EventReplayBatchResponse {
-  events: Array<{
-    streamId: number;
-    event: HarnessEventName;
-    payload: unknown;
-  }>;
+  events: Array<{ streamId: number; event: HarnessEventName; payload: unknown }>;
   resyncRequired: boolean;
   headStreamId: number;
 }
 
 export interface HttpShellClient {
   ensureSession(forceRefresh?: boolean): Promise<string>;
-  /** Whether the server reports LAN mode (started with `--lan` / a non-loopback `--bind`). */
   lanMode(): Promise<boolean>;
-  sendCommand<T>(command: Command, options?: CommandOptions): Promise<T>;
-  replayEvents(params: {
-    runId?: string;
-    sinceSeq?: number;
-    sinceId?: number;
-  }): Promise<EventReplayBatchResponse>;
+  sendCommand<C extends CommandName>(command: CommandOf<C>, options?: CommandOptions): Promise<CommandResult<C>>;
+  replayEvents(params: { runId?: string; sinceSeq?: number; sinceId?: number }): Promise<EventReplayBatchResponse>;
   listen<K extends HarnessEventName>(
     eventName: K,
     handler: (payload: HarnessEventPayload<K>) => void,
   ): Promise<() => void>;
-  onTransportResync(
-    handler: (reason: TransportResyncReason) => void,
-  ): () => void;
+  onTransportResync(handler: (reason: TransportResyncReason) => void): () => void;
 }
 
-const globalResyncListeners = new Set<
-  (reason: TransportResyncReason) => void
->();
-
-export function subscribeTransportResync(
-  handler: (reason: TransportResyncReason) => void,
-): () => void {
+const globalResyncListeners = new Set<(reason: TransportResyncReason) => void>();
+export function subscribeTransportResync(handler: (reason: TransportResyncReason) => void): () => void {
   globalResyncListeners.add(handler);
   return () => {
     globalResyncListeners.delete(handler);
@@ -84,12 +60,9 @@ export function subscribeTransportResync(
 
 let staleBuild: StaleBuild | null = null;
 const staleBuildListeners = new Set<() => void>();
-
-/** The build mismatch found on an event-stream connect, or null while the page is current. */
 export function getStaleBuild(): StaleBuild | null {
   return staleBuild;
 }
-
 export function subscribeStaleBuild(handler: () => void): () => void {
   staleBuildListeners.add(handler);
   return () => {
@@ -97,142 +70,29 @@ export function subscribeStaleBuild(handler: () => void): () => void {
   };
 }
 
+function isRecord(val: unknown): val is Record<string, unknown> {
+  return typeof val === "object" && val !== null;
+}
+
 function isErrorClass(val: unknown): val is ErrorClass {
   return val === "user_fixable" || val === "transient" || val === "bug";
 }
 
-function asOptionalString(val: unknown): string | null {
+function optStr(val: unknown): string | null {
   return typeof val === "string" && val.trim().length > 0 ? val.trim() : null;
 }
 
-function asOptionalLine(val: unknown): number | null {
-  return typeof val === "number" && Number.isFinite(val) && val > 0
-    ? Math.trunc(val)
-    : null;
+function optLine(val: unknown): number | null {
+  return typeof val === "number" && Number.isFinite(val) && val > 0 ? Math.trunc(val) : null;
 }
 
-function parseAppErrorRecord(
-  candidate: Record<string, unknown>,
-  fallback: string,
-  status: number,
-): AppErrorPayload {
-  const message =
-    asOptionalString(candidate.message) ??
-    asOptionalString(candidate.detail) ??
-    `${fallback} (HTTP ${status})`;
-  const detail = asOptionalString(candidate.detail) ?? message;
-  const code =
-    asOptionalString(candidate.code) ??
-    (status === 401 ? "SRV-401" : `SRV-${status}`);
-  const errClass: ErrorClass = isErrorClass(candidate.class)
-    ? candidate.class
-    : status >= 400 && status < 500
-      ? "user_fixable"
-      : "transient";
-  const causes = Array.isArray(candidate.causes)
-    ? candidate.causes.filter((c): c is string => typeof c === "string")
-    : [];
-
-  return {
-    code,
-    class: errClass,
-    message,
-    detail,
-    causes,
-    runId: asOptionalString(candidate.runId ?? candidate.run_id),
-    sourceFile: asOptionalString(candidate.sourceFile ?? candidate.source_file),
-    sourceLine: asOptionalLine(candidate.sourceLine ?? candidate.source_line),
-    modulePath: asOptionalString(candidate.modulePath ?? candidate.module_path),
-  };
-}
-
-async function readStructuredHttpError(
-  resp: Response,
-  fallback: string,
-): Promise<CommandError> {
-  const status = resp.status;
-  const raw = await resp.text();
-  if (!raw.trim()) {
-    return new CommandError(
-      {
-        code: status === 401 ? "SRV-401" : `SRV-${status}`,
-        class: status >= 400 && status < 500 ? "user_fixable" : "transient",
-        message: `${fallback} (HTTP ${status})`,
-        detail: `${fallback} (HTTP ${status})`,
-        causes: [],
-        runId: null,
-        sourceFile: null,
-        sourceLine: null,
-        modulePath: null,
-      },
-      status,
-    );
-  }
-
-  try {
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    if (
-      parsed &&
-      typeof parsed === "object" &&
-      (typeof parsed.code === "string" || typeof parsed.message === "string")
-    ) {
-      return new CommandError(
-        parseAppErrorRecord(parsed, fallback, status),
-        status,
-      );
-    }
-    if (parsed && typeof parsed.error === "object" && parsed.error !== null) {
-      return new CommandError(
-        parseAppErrorRecord(
-          parsed.error as Record<string, unknown>,
-          fallback,
-          status,
-        ),
-        status,
-      );
-    }
-    if (typeof parsed?.error === "string" && parsed.error.trim()) {
-      const msg = parsed.error.trim();
-      return new CommandError(
-        {
-          code: status === 401 ? "SRV-401" : `SRV-${status}`,
-          class: status >= 400 && status < 500 ? "user_fixable" : "transient",
-          message: msg,
-          detail: msg,
-          causes: [],
-          runId: null,
-          sourceFile: null,
-          sourceLine: null,
-          modulePath: null,
-        },
-        status,
-      );
-    }
-  } catch {
-    const text = raw.trim();
-    return new CommandError(
-      {
-        code: status === 401 ? "SRV-401" : `SRV-${status}`,
-        class: status >= 400 && status < 500 ? "user_fixable" : "transient",
-        message: text,
-        detail: text,
-        causes: [],
-        runId: null,
-        sourceFile: null,
-        sourceLine: null,
-        modulePath: null,
-      },
-      status,
-    );
-  }
-
-  const text = raw.trim();
+function statusError(status: number, message: string): CommandError {
   return new CommandError(
     {
       code: status === 401 ? "SRV-401" : `SRV-${status}`,
       class: status >= 400 && status < 500 ? "user_fixable" : "transient",
-      message: text,
-      detail: text,
+      message,
+      detail: message,
       causes: [],
       runId: null,
       sourceFile: null,
@@ -243,17 +103,51 @@ async function readStructuredHttpError(
   );
 }
 
+function parseAppErrorRecord(candidate: Record<string, unknown>, fallback: string, status: number): AppErrorPayload {
+  const message = optStr(candidate.message) ?? optStr(candidate.detail) ?? `${fallback} (HTTP ${status})`;
+  return {
+    code: optStr(candidate.code) ?? (status === 401 ? "SRV-401" : `SRV-${status}`),
+    class: isErrorClass(candidate.class) ? candidate.class : status >= 400 && status < 500 ? "user_fixable" : "transient",
+    message,
+    detail: optStr(candidate.detail) ?? message,
+    causes: Array.isArray(candidate.causes) ? candidate.causes.filter((c): c is string => typeof c === "string") : [],
+    runId: optStr(candidate.runId ?? candidate.run_id),
+    sourceFile: optStr(candidate.sourceFile ?? candidate.source_file),
+    sourceLine: optLine(candidate.sourceLine ?? candidate.source_line),
+    modulePath: optStr(candidate.modulePath ?? candidate.module_path),
+  };
+}
+
+async function readStructuredHttpError(resp: Response, fallback: string): Promise<CommandError> {
+  const status = resp.status;
+  const raw = (await resp.text()).trim();
+  if (!raw) return statusError(status, `${fallback} (HTTP ${status})`);
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (isRecord(parsed)) {
+      if (typeof parsed.code === "string" || typeof parsed.message === "string") {
+        return new CommandError(parseAppErrorRecord(parsed, fallback, status), status);
+      }
+      if (isRecord(parsed.error)) {
+        return new CommandError(parseAppErrorRecord(parsed.error, fallback, status), status);
+      }
+      if (typeof parsed.error === "string" && parsed.error.trim()) {
+        return statusError(status, parsed.error.trim());
+      }
+    }
+  } catch {
+    return statusError(status, raw);
+  }
+  return statusError(status, raw);
+}
+
 interface ParsedSseFrame {
   id: string | null;
   data: string;
 }
 
-function parseSseFrames(
-  buffer: string,
-  onFrame: (frame: ParsedSseFrame) => void,
-): string {
-  const normalized = buffer.replace(/\r\n/g, "\n");
-  const blocks = normalized.split("\n\n");
+function parseSseFrames(buffer: string, onFrame: (frame: ParsedSseFrame) => void): string {
+  const blocks = buffer.replace(/\r\n/g, "\n").split("\n\n");
   const remainder = blocks.pop() ?? "";
   for (const block of blocks) {
     let frameId: string | null = null;
@@ -266,16 +160,33 @@ function parseSseFrames(
         dataLines.push(line.slice(5).trimStart());
       }
     }
-    if (dataLines.length > 0) {
-      onFrame({ id: frameId, data: dataLines.join("\n") });
-    }
+    if (dataLines.length > 0) onFrame({ id: frameId, data: dataLines.join("\n") });
   }
   return remainder;
 }
 
-export function createHttpShellClient(
-  options: HttpShellClientOptions = {},
-): HttpShellClient {
+function parseReplayBatch(raw: unknown): EventReplayBatchResponse {
+  if (!isRecord(raw) || !Array.isArray(raw.events)) {
+    return { events: [], resyncRequired: true, headStreamId: 0 };
+  }
+  const events: EventReplayBatchResponse["events"] = [];
+  for (const item of raw.events) {
+    if (isRecord(item) && typeof item.streamId === "number" && typeof item.event === "string") {
+      events.push({
+        streamId: item.streamId,
+        event: item.event as HarnessEventName,
+        payload: item.payload,
+      });
+    }
+  }
+  return {
+    events,
+    resyncRequired: raw.resyncRequired === true,
+    headStreamId: typeof raw.headStreamId === "number" ? raw.headStreamId : 0,
+  };
+}
+
+export function createHttpShellClient(options: HttpShellClientOptions = {}): HttpShellClient {
   const baseUrl = (options.baseUrl ?? "").replace(/\/+$/, "");
   const fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
   const useGlobalBus = options.useGlobalBus ?? options.fetchImpl === undefined;
@@ -288,10 +199,7 @@ export function createHttpShellClient(
   const resyncListeners = new Set<(reason: TransportResyncReason) => void>();
   if (options.onTransportResync) resyncListeners.add(options.onTransportResync);
 
-  const listeners = new Map<
-    HarnessEventName,
-    Set<(payload: unknown) => void>
-  >();
+  const listeners = new Map<string, Set<(payload: never) => void>>();
   let streamAbort: AbortController | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let retryResolve: (() => void) | null = null;
@@ -305,21 +213,12 @@ export function createHttpShellClient(
   const replayInFlightByRun = new Set<string>();
 
   const emitResync = (reason: TransportResyncReason) => {
-    for (const cb of resyncListeners) {
-      cb(reason);
-    }
+    for (const cb of resyncListeners) cb(reason);
     if (useGlobalBus) {
-      for (const cb of globalResyncListeners) {
-        cb(reason);
-      }
+      for (const cb of globalResyncListeners) cb(reason);
     }
   };
 
-  /**
-   * Compares the server's build with this page's on every stream connect. A mismatch means the
-   * server was upgraded under an open page: its responses may no longer match this bundle, so the
-   * stream stops and the page asks to be reloaded instead of rendering data it cannot read.
-   */
   const pageIsStale = (resp: Response): boolean => {
     if (pageBuild === null) return false;
     const serverBuild = resp.headers.get("x-noexp-build");
@@ -342,9 +241,7 @@ export function createHttpShellClient(
 
   const totalListeners = (): number => {
     let count = 0;
-    for (const set of listeners.values()) {
-      count += set.size;
-    }
+    for (const set of listeners.values()) count += set.size;
     return count;
   };
 
@@ -363,22 +260,15 @@ export function createHttpShellClient(
   const ensureSession = async (forceRefresh = false): Promise<string> => {
     if (csrfToken && !forceRefresh) return csrfToken;
     if (pendingSession) return pendingSession;
-
     pendingSession = (async () => {
-      // ADR-011: the server issues a session when there is none; no access code or link.
-      const resp = await fetchImpl(`${baseUrl}/api/auth/session`, {
-        method: "GET",
-        credentials: "same-origin",
-      });
-
+      const resp = await fetchImpl(`${baseUrl}/api/auth/session`, { method: "GET", credentials: "same-origin" });
       if (!resp.ok) {
         csrfToken = null;
         throw await readStructuredHttpError(resp, "Session request failed");
       }
-
-      const data = (await resp.json()) as { csrfToken?: unknown; lanMode?: unknown };
-      const csrf = typeof data.csrfToken === "string" && data.csrfToken.trim() ? data.csrfToken : null;
-      const lan = typeof data.lanMode === "boolean" ? data.lanMode : null;
+      const data: unknown = await resp.json();
+      const csrf = isRecord(data) && typeof data.csrfToken === "string" && data.csrfToken.trim() ? data.csrfToken : null;
+      const lan = isRecord(data) && typeof data.lanMode === "boolean" ? data.lanMode : null;
       if (csrf === null || lan === null) {
         const missing = csrf === null ? "csrfToken" : "lanMode";
         csrfToken = null;
@@ -401,7 +291,6 @@ export function createHttpShellClient(
       lanMode = lan;
       return csrfToken;
     })();
-
     try {
       return await pendingSession;
     } finally {
@@ -409,45 +298,33 @@ export function createHttpShellClient(
     }
   };
 
-  const postCommandOnce = async (
-    command: Command,
-    csrf: string,
-    options?: CommandOptions,
-  ): Promise<Response> =>
+  const postCommandOnce = (command: Command, csrf: string, options?: CommandOptions): Promise<Response> =>
     fetchImpl(`${baseUrl}/api/command`, {
       method: "POST",
       credentials: "same-origin",
       keepalive: options?.keepalive === true,
-      headers: {
-        "Content-Type": "application/json",
-        "X-Noexp-Csrf": csrf,
-      },
+      headers: { "Content-Type": "application/json", "X-Noexp-Csrf": csrf },
       body: commandBody(command),
     });
 
-  const sendCommand = async <T>(command: Command, options?: CommandOptions): Promise<T> => {
+  const sendCommand = async <C extends CommandName>(
+    command: CommandOf<C>,
+    options?: CommandOptions,
+  ): Promise<CommandResult<C>> => {
     let csrf = await ensureSession(false);
     let resp = await postCommandOnce(command, csrf, options);
-
     if (resp.status === 401) {
       csrfToken = null;
       csrf = await ensureSession(true);
       resp = await postCommandOnce(command, csrf, options);
     }
-
     if (!resp.ok) {
       if (resp.status === 401) csrfToken = null;
       throw await readStructuredHttpError(resp, `Command ${command.cmd} failed`);
     }
-
-    if (resp.status === 204) {
-      return undefined as T;
-    }
+    if (resp.status === 204) return JSON.parse("null");
     const text = await resp.text();
-    if (!text.trim()) {
-      return undefined as T;
-    }
-    return JSON.parse(text) as T;
+    return text.trim() ? JSON.parse(text) : JSON.parse("null");
   };
 
   const replayEvents = async (params: {
@@ -466,53 +343,28 @@ export function createHttpShellClient(
     const qs = query.toString();
     const url = `${baseUrl}/api/events/replay${qs ? `?${qs}` : ""}`;
     let csrf = await ensureSession(false);
-    let resp = await fetchImpl(url, {
-      method: "GET",
-      credentials: "same-origin",
-      headers: { "X-Noexp-Csrf": csrf },
-    });
+    let resp = await fetchImpl(url, { method: "GET", credentials: "same-origin", headers: { "X-Noexp-Csrf": csrf } });
     if (resp.status === 401) {
       csrfToken = null;
       csrf = await ensureSession(true);
-      resp = await fetchImpl(url, {
-        method: "GET",
-        credentials: "same-origin",
-        headers: { "X-Noexp-Csrf": csrf },
-      });
+      resp = await fetchImpl(url, { method: "GET", credentials: "same-origin", headers: { "X-Noexp-Csrf": csrf } });
     }
-    if (!resp.ok) {
-      throw await readStructuredHttpError(resp, "Event replay failed");
-    }
-    return (await resp.json()) as EventReplayBatchResponse;
+    if (!resp.ok) throw await readStructuredHttpError(resp, "Event replay failed");
+    return parseReplayBatch(await resp.json());
   };
 
-  const deliverParsedEvent = (
-    eventName: string,
-    payload: unknown,
-    fromReplay: boolean,
-  ) => {
-    const payloadObj =
-      payload && typeof payload === "object"
-        ? (payload as Record<string, unknown>)
-        : null;
-    const runId =
-      typeof payloadObj?.runId === "string" && payloadObj.runId.length > 0
-        ? payloadObj.runId
-        : null;
+  const deliverParsedEvent = (eventName: string, payload: unknown, fromReplay: boolean) => {
+    const payloadObj = isRecord(payload) ? payload : null;
+    const runId = typeof payloadObj?.runId === "string" && payloadObj.runId.length > 0 ? payloadObj.runId : null;
     const seq =
-      typeof payloadObj?.seq === "number" &&
-      Number.isFinite(payloadObj.seq) &&
-      payloadObj.seq > 0
+      typeof payloadObj?.seq === "number" && Number.isFinite(payloadObj.seq) && payloadObj.seq > 0
         ? Math.trunc(payloadObj.seq)
         : null;
 
     if (runId !== null && seq !== null) {
       const lastSeq = lastSeqByRun.get(runId) ?? 0;
-      if (seq <= lastSeq) {
-        return;
-      }
+      if (seq <= lastSeq) return;
       if (!fromReplay && lastSeq > 0 && seq > lastSeq + 1) {
-        // Sequence gap detected: request replay instead of ignoring the missing events.
         if (!replayInFlightByRun.has(runId)) {
           replayInFlightByRun.add(runId);
           void replayEvents({ runId, sinceSeq: lastSeq })
@@ -522,11 +374,7 @@ export function createHttpShellClient(
                 return;
               }
               for (const item of batch.events) {
-                if (
-                  typeof item.streamId === "number" &&
-                  Number.isFinite(item.streamId) &&
-                  (lastEventId === null || item.streamId > lastEventId)
-                ) {
+                if (Number.isFinite(item.streamId) && (lastEventId === null || item.streamId > lastEventId)) {
                   lastEventId = Math.trunc(item.streamId);
                 }
                 deliverParsedEvent(item.event, item.payload, true);
@@ -545,50 +393,40 @@ export function createHttpShellClient(
       lastSeqByRun.set(runId, seq);
     }
 
-    const bucket = listeners.get(eventName as HarnessEventName);
+    const bucket = listeners.get(eventName);
     if (!bucket) return;
-    for (const cb of bucket) {
-      cb(payload);
-    }
+    for (const cb of bucket) Reflect.apply(cb, undefined, [payload]);
   };
 
   const dispatchEvent = (frame: ParsedSseFrame) => {
     if (frame.id !== null) {
       const parsedId = Number.parseInt(frame.id, 10);
       if (Number.isFinite(parsedId) && parsedId > 0) {
-        if (lastEventId !== null && parsedId <= lastEventId) {
-          return;
-        }
+        if (lastEventId !== null && parsedId <= lastEventId) return;
         lastEventId = parsedId;
       }
     }
-
-    let parsed: { event?: string; payload?: unknown };
+    let parsed: unknown;
     try {
-      parsed = JSON.parse(frame.data) as { event?: string; payload?: unknown };
+      parsed = JSON.parse(frame.data);
     } catch (err) {
       logError("transport", "invalid_event_frame_json", err);
       return;
     }
+    if (!isRecord(parsed) || typeof parsed.event !== "string") return;
 
     if (parsed.event === "system:lagged") {
-      const payload = parsed.payload as { skipped?: unknown } | undefined;
+      const p = isRecord(parsed.payload) ? parsed.payload : null;
       const skipped =
-        typeof payload?.skipped === "number" && Number.isFinite(payload.skipped)
-          ? Math.max(1, Math.trunc(payload.skipped))
-          : 1;
+        typeof p?.skipped === "number" && Number.isFinite(p.skipped) ? Math.max(1, Math.trunc(p.skipped)) : 1;
       emitResync({ kind: "lagged", skipped });
       return;
     }
 
     if (parsed.event === "system:resync") {
-      const payload = parsed.payload as { headStreamId?: unknown } | undefined;
-      if (
-        typeof payload?.headStreamId === "number" &&
-        Number.isFinite(payload.headStreamId) &&
-        payload.headStreamId >= 0
-      ) {
-        const head = Math.trunc(payload.headStreamId);
+      const p = isRecord(parsed.payload) ? parsed.payload : null;
+      if (typeof p?.headStreamId === "number" && Number.isFinite(p.headStreamId) && p.headStreamId >= 0) {
+        const head = Math.trunc(p.headStreamId);
         lastEventId = head > 0 ? head : null;
       } else {
         lastEventId = null;
@@ -598,7 +436,6 @@ export function createHttpShellClient(
       return;
     }
 
-    if (!parsed.event) return;
     deliverParsedEvent(parsed.event, parsed.payload, false);
   };
 
@@ -613,49 +450,35 @@ export function createHttpShellClient(
         streamAbort = controller;
         try {
           const csrf = await ensureSession(false);
-          const streamHeaders: Record<string, string> = {
-            Accept: "text/event-stream",
-            "X-Noexp-Csrf": csrf,
-          };
-          if (lastEventId !== null) {
-            streamHeaders["Last-Event-ID"] = String(lastEventId);
-          }
+          const streamHeaders: Record<string, string> = { Accept: "text/event-stream", "X-Noexp-Csrf": csrf };
+          if (lastEventId !== null) streamHeaders["Last-Event-ID"] = String(lastEventId);
           const resp = await fetchImpl(`${baseUrl}/api/events`, {
             method: "GET",
             credentials: "same-origin",
             headers: streamHeaders,
             signal: controller.signal,
           });
-
           if (resp.status === 401) {
-            // Expired session: drop it so the next attempt is issued a new one.
             csrfToken = null;
             throw await readStructuredHttpError(resp, "Event stream session expired");
           }
           if (!resp.ok || !resp.body) {
-            throw await readStructuredHttpError(
-              resp,
-              `Event stream failed with HTTP ${resp.status}`,
-            );
+            throw await readStructuredHttpError(resp, `Event stream failed with HTTP ${resp.status}`);
           }
-
           if (pageIsStale(resp)) {
             controller.abort();
             break;
           }
-
           if (hasConnectedOnce) {
             reconnectAttempt += 1;
             emitResync({ kind: "reconnected", attempt: reconnectAttempt });
           } else {
             hasConnectedOnce = true;
           }
-
           retryDelayMs = 100;
           const reader = resp.body.getReader();
           const decoder = new TextDecoder("utf-8");
           let buffer = "";
-
           while (totalListeners() > 0) {
             const { done, value } = await reader.read();
             if (done) break;
@@ -665,18 +488,12 @@ export function createHttpShellClient(
             }
           }
           buffer += decoder.decode();
-          if (buffer.trim()) {
-            parseSseFrames(`${buffer}\n\n`, dispatchEvent);
-          }
+          if (buffer.trim()) parseSseFrames(`${buffer}\n\n`, dispatchEvent);
         } catch (err) {
-          if (controller.signal.aborted || totalListeners() === 0) {
-            break;
-          }
+          if (controller.signal.aborted || totalListeners() === 0) break;
           logError("transport", "event_stream_interrupted", err);
         } finally {
-          if (streamAbort === controller) {
-            streamAbort = null;
-          }
+          if (streamAbort === controller) streamAbort = null;
         }
 
         if (totalListeners() === 0) break;
@@ -692,7 +509,6 @@ export function createHttpShellClient(
       }
       streamRunning = false;
     };
-
     void run();
   };
 
@@ -705,17 +521,14 @@ export function createHttpShellClient(
       bucket = new Set();
       listeners.set(eventName, bucket);
     }
-    const wrapped = handler as (payload: unknown) => void;
-    bucket.add(wrapped);
+    bucket.add(handler);
     startEventLoop();
 
     return () => {
       const current = listeners.get(eventName);
       if (current) {
-        current.delete(wrapped);
-        if (current.size === 0) {
-          listeners.delete(eventName);
-        }
+        current.delete(handler);
+        if (current.size === 0) listeners.delete(eventName);
       }
       if (totalListeners() === 0) {
         if (streamAbort) {
@@ -727,7 +540,7 @@ export function createHttpShellClient(
     };
   };
 
-  const client: HttpShellClient = {
+  return {
     ensureSession,
     async lanMode() {
       await ensureSession(false);
@@ -744,6 +557,4 @@ export function createHttpShellClient(
       };
     },
   };
-
-  return client;
 }

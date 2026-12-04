@@ -61,8 +61,8 @@ test("[NC-CL-09] frontend account commands handle failed discovery, cancellation
   await mkdir(".test-cache", { recursive: true });
   const bundleDir = await mkdtemp(path.resolve(".test-cache/account-transport-"));
   deferCleanup(t, () => rm(bundleDir, { recursive: true, force: true }));
-  const { createAccountTransport, createHttpShellClient, initialAccountState, reduceAccount, createTranslator, describeAppError } = await bundleHarness(bundleDir, "account-transport", [
-    'export { createAccountTransport } from "@/core/transport/accountCommands";',
+  const { createIpc, createHttpShellClient, initialAccountState, reduceAccount, createTranslator, describeAppError } = await bundleHarness(bundleDir, "account-transport", [
+    'export { createIpc } from "@/core/transport";',
     'export { createHttpShellClient } from "@/core/transport/httpShell";',
     'export { initialAccountState, reduceAccount } from "@/features/settings/accountFlow";',
     'export { createTranslator } from "@/core/i18n";',
@@ -83,7 +83,7 @@ test("[NC-CL-09] frontend account commands handle failed discovery, cancellation
     headers.set("origin", client.origin); headers.set("cookie", client.cookie);
     return fetch(url, { ...options, headers });
   } });
-  const account = createAccountTransport(command => httpClient.sendCommand(command));
+  const account = createIpc(command => httpClient.sendCommand(command));
   const translate = createTranslator("en");
   const callbackCopy = {
     titleOk: translate("account.callbackOkTitle"), bodyOk: translate("account.callbackOkBody"),
