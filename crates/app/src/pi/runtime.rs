@@ -1,9 +1,11 @@
 //! 职责：`PiRuntime` 统一编排宿主，管理 `drivers::pi::PiProcessPool`、`net::pi_gateway_proxy::PiGatewayProxy`、多分支会话生命周期、消息队列收据续跑、手动压缩、实时分叉、Prompt Fanout 与群聊。
 //! 边界与依赖：位于 `crates/app/src/pi`，由 `AppContext::compose` 构造并供 `dispatch*.rs`、`app_tasks.rs`、`scheduler.rs` 与 `diagnose.rs` 调用。
-//! 核心不变量/约束：网关代理按需惰性绑定 `127.0.0.1:0`；支持同会话多分支并发流式与队列收据事务确认；原始网关密钥永不离开 Rust 内存。
+//! 核心不变量/约束：网关代理惰性绑定 `127.0.0.1:0` 并在 `shutdown()` 时同步关闭；手动压缩严格等待活跃回合完成落盘后再启动；原始密钥永不离开 Rust 内存。
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use core::tools::ComputerControl;
 use core::{AskGate, SshManager};
@@ -11,9 +13,9 @@ use drivers::pi::{PiPoolConfig, PiPoolTelemetry, PiProcessPool};
 use kernel::RunStartedResponse;
 use kernel::{
     AppError, AppResult, Attachment, BrowserDriver, ComputerDriver, Conversation,
-    ConversationTreeView, CredentialProvider, EventSink, FanoutSessionView, GroupMessageRequest,
-    GroupRoundStarted, MessageRole, ModelClient, ReasoningEffort, RetryMessageRequest, RunPhase,
-    SendMessageRequest, StreamingMessageSnapshot, WorkspaceHost,
+    ConversationTreeView, CredentialProvider, DirectDelegation, EventSink, FanoutSessionView,
+    GroupMessageRequest, GroupRoundStarted, MessageRole, ModelClient, ReasoningEffort,
+    RetryMessageRequest, RunPhase, SendMessageRequest, StreamingMessageSnapshot, WorkspaceHost,
 };
 use net::pi_gateway_proxy::PiGatewayProxy;
 use net::HttpModelClient;
@@ -29,10 +31,11 @@ use super::fanout::PiFanoutController;
 use super::group::PiGroupController;
 use super::projector::{
     insert_turn_placeholders, prepare_conversation_pi_session, prepare_isolated_branch_pi_session,
+    PreparedPiSession,
 };
 use super::sequencer::PiRunSequencer;
 use super::side_chat::{verify_side_chat_retry_allowed, PiUsageTracker};
-use super::turn_exec::PreparedRootTurn;
+pub(crate) use super::turn_exec::PreparedRootTurn;
 pub(crate) use super::turn_sub::{EphemeralTurnSpec, GroupMemberTurnSpec};
 use crate::memory_router::RoutedMemoryStore;
 
@@ -87,6 +90,8 @@ pub(super) struct ActivePiRunControl {
     pub(super) run_id: String,
     pub(super) conversation_id: String,
     cancel_tx: watch::Sender<bool>,
+    done_tx: watch::Sender<bool>,
+    pub(super) done_rx: watch::Receiver<bool>,
     pub(super) steer_tx: Option<mpsc::UnboundedSender<SteerInjection>>,
     pub(super) scheduled_queue_ids: Arc<Mutex<Vec<String>>>,
     sequencer: Option<PiRunSequencer>,
@@ -113,7 +118,7 @@ pub(crate) struct PiRuntimeInner {
     fanout: PiFanoutController,
     group: PiGroupController,
     pub(super) active_runs: Mutex<Vec<ActivePiRunControl>>,
-    active_compactions: Mutex<std::collections::HashMap<String, watch::Sender<bool>>>,
+    active_compactions: Mutex<HashMap<String, watch::Sender<bool>>>,
 }
 
 #[derive(Clone)]
@@ -132,6 +137,24 @@ impl PiRuntimeInner {
             .filter(|r| r.is_root_run && r.conversation_id == conv_id && r.run_id != exclude_run_id)
             .count()
     }
+}
+
+struct RootSpawnArgs {
+    run_id: String,
+    conversation_id: String,
+    user_message_id: String,
+    returned_user_id: Option<String>,
+    assistant_message_id: String,
+    user_content: String,
+    user_attachments: Vec<Attachment>,
+    model_id: String,
+    req_effort: Option<ReasoningEffort>,
+    req_thinking: bool,
+    conv_effort: ReasoningEffort,
+    direct_delegations: Vec<DirectDelegation>,
+    session_prep: PreparedPiSession,
+    is_retry_existing_user: bool,
+    ssh_cb: Option<SshExecCallback>,
 }
 
 impl PiRuntime {
@@ -171,7 +194,7 @@ impl PiRuntime {
                 fanout: PiFanoutController::default(),
                 group: PiGroupController::default(),
                 active_runs: Mutex::new(Vec::new()),
-                active_compactions: Mutex::new(std::collections::HashMap::new()),
+                active_compactions: Mutex::new(HashMap::new()),
             }),
         })
     }
@@ -212,6 +235,9 @@ impl PiRuntime {
 
     pub async fn shutdown(&self) {
         self.inner.pool.shutdown().await;
+        if let Some(proxy) = self.inner.proxy.get() {
+            proxy.shutdown();
+        }
     }
 
     pub(crate) fn store(&self) -> &Arc<SqliteStore> {
@@ -270,12 +296,15 @@ impl PiRuntime {
         conversation_id: &str,
         cancel_tx: watch::Sender<bool>,
     ) -> ActiveRunDropGuard {
+        let (done_tx, done_rx) = watch::channel(false);
         let mut runs = lock_std(&self.inner.active_runs);
         runs.retain(|r| r.run_id != run_id);
         runs.push(ActivePiRunControl {
             run_id: run_id.to_string(),
             conversation_id: conversation_id.to_string(),
             cancel_tx,
+            done_tx,
+            done_rx,
             steer_tx: None,
             scheduled_queue_ids: Arc::new(Mutex::new(Vec::new())),
             sequencer: None,
@@ -296,7 +325,11 @@ impl PiRuntime {
     }
 
     pub(crate) fn unregister_active_run(&self, run_id: &str) {
-        lock_std(&self.inner.active_runs).retain(|r| r.run_id != run_id);
+        let mut runs = lock_std(&self.inner.active_runs);
+        if let Some(pos) = runs.iter().position(|r| r.run_id == run_id) {
+            let removed = runs.remove(pos);
+            removed.done_tx.send_replace(true);
+        }
     }
 
     pub fn cancel_run(&self, run_id: &str) -> bool {
@@ -319,6 +352,114 @@ impl PiRuntime {
         count
     }
 
+    fn require_ready_for_turn(&self, conversation_id: &str, action_verb: &str) -> AppResult<()> {
+        if tokio::runtime::Handle::try_current().is_err() {
+            return Err(AppError::Internal(format!(
+                "Tokio runtime is unavailable; {action_verb} must be called inside an active Tokio runtime"
+            )));
+        }
+        if self.is_compacting(conversation_id) {
+            return Err(AppError::InvalidInput(format!(
+                "Wait for compaction to finish or stop it before {action_verb}"
+            )));
+        }
+        if self.inner.group.has_active_round(conversation_id) {
+            return Err(AppError::InvalidInput(
+                "A group round is currently running in this conversation".to_string(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn register_and_spawn_root_turn(
+        &self,
+        args: RootSpawnArgs,
+        sink: Arc<dyn EventSink>,
+    ) -> AppResult<(RunStartedResponse, PiStartGate)> {
+        let (effective_effort, effective_thinking) =
+            resolve_reasoning(args.req_effort, args.req_thinking, args.conv_effort);
+        if let Some(explicit_effort) = args.req_effort {
+            if explicit_effort != args.conv_effort {
+                self.store()
+                    .update_conversation_reasoning_effort(&args.conversation_id, explicit_effort)?;
+            }
+        }
+
+        let sequencer = PiRunSequencer::with_usage_tracker(
+            args.run_id.clone(),
+            None,
+            args.conversation_id.clone(),
+            args.assistant_message_id.clone(),
+            None,
+            Arc::clone(self.store()),
+            Some(Arc::clone(&self.inner.usage_tracker)),
+            Arc::clone(&sink),
+        );
+
+        let (cancel_tx, cancel_rx) = watch::channel(false);
+        let (done_tx, done_rx) = watch::channel(false);
+        let (steer_tx, steer_rx) = mpsc::unbounded_channel();
+        {
+            let mut runs = lock_std(&self.inner.active_runs);
+            runs.retain(|r| r.run_id != args.run_id);
+            runs.push(ActivePiRunControl {
+                run_id: args.run_id.clone(),
+                conversation_id: args.conversation_id.clone(),
+                cancel_tx,
+                done_tx,
+                done_rx,
+                steer_tx: Some(steer_tx),
+                scheduled_queue_ids: Arc::new(Mutex::new(Vec::new())),
+                sequencer: Some(sequencer.clone()),
+                is_root_run: true,
+                has_direct_delegations: !args.direct_delegations.is_empty(),
+            });
+        }
+
+        let _state_saved = self.store().upsert_run_state(
+            &args.run_id,
+            None,
+            &args.conversation_id,
+            &args.assistant_message_id,
+            &args.model_id,
+            RunPhase::CompilingPrompt,
+        );
+
+        let prepared = PreparedRootTurn {
+            run_id: args.run_id.clone(),
+            conversation_id: args.conversation_id,
+            user_message_id: args.user_message_id,
+            assistant_message_id: args.assistant_message_id.clone(),
+            user_content: args.user_content,
+            user_attachments: args.user_attachments,
+            model_id: args.model_id,
+            reasoning_effort: effective_effort,
+            enable_thinking: effective_thinking,
+            direct_delegations: args.direct_delegations,
+            session_prep: args.session_prep,
+            is_retry_existing_user: args.is_retry_existing_user,
+            sequencer,
+            cancel_rx,
+            steer_rx,
+            ssh_cb: args.ssh_cb,
+        };
+
+        let (gate_tx, gate_rx) = oneshot::channel();
+        let rt_clone = self.clone();
+        tokio::spawn(async move {
+            rt_clone.execute_root_turn(prepared, gate_rx, sink).await;
+        });
+
+        Ok((
+            RunStartedResponse {
+                run_id: args.run_id,
+                user_message_id: args.returned_user_id,
+                assistant_message_id: args.assistant_message_id,
+            },
+            PiStartGate { tx: gate_tx },
+        ))
+    }
+
     pub fn spawn_send_message_gated(
         &self,
         req: SendMessageRequest,
@@ -326,28 +467,13 @@ impl PiRuntime {
         ssh_cb: Option<SshExecCallback>,
         sink: Arc<dyn EventSink>,
     ) -> AppResult<(RunStartedResponse, PiStartGate)> {
-        if tokio::runtime::Handle::try_current().is_err() {
-            return Err(AppError::Internal(
-                "Tokio runtime is unavailable; spawn_send_message must be called inside an active Tokio runtime"
-                    .to_string(),
-            ));
-        }
         if req.content.trim().is_empty() && req.attachments.is_empty() {
             return Err(AppError::InvalidInput(
                 "Message content or attachments must be provided".to_string(),
             ));
         }
         kernel::validate_message_attachments(&req.attachments)?;
-        if self.is_compacting(&req.conversation_id) {
-            return Err(AppError::InvalidInput(
-                "Wait for compaction to finish or stop it before sending a message".to_string(),
-            ));
-        }
-        if self.inner.group.has_active_round(&req.conversation_id) {
-            return Err(AppError::InvalidInput(
-                "A group round is currently running in this conversation".to_string(),
-            ));
-        }
+        self.require_ready_for_turn(&req.conversation_id, "sending a message")?;
 
         let conv = self.store().get_conversation(&req.conversation_id)?;
         let resolved_model = req
@@ -394,7 +520,6 @@ impl PiRuntime {
             || self.has_active_root_run(&req.conversation_id)
             || active_leaf != effective_parent_id
             || !req.direct_delegations.is_empty();
-
         let session_prep = if use_isolated {
             prepare_isolated_branch_pi_session(
                 self.store(),
@@ -426,89 +551,26 @@ impl PiRuntime {
             None,
         )?;
 
-        let (effective_effort, effective_thinking) = resolve_reasoning(
-            req.reasoning_effort,
-            req.enable_thinking,
-            conv.reasoning_effort,
-        );
-        if let Some(explicit_effort) = req.reasoning_effort {
-            if explicit_effort != conv.reasoning_effort {
-                self.store()
-                    .update_conversation_reasoning_effort(&req.conversation_id, explicit_effort)?;
-            }
-        }
-
-        let sequencer = PiRunSequencer::with_usage_tracker(
-            run_id.clone(),
-            None,
-            req.conversation_id.clone(),
-            assistant_node.id.clone(),
-            None,
-            Arc::clone(self.store()),
-            Some(Arc::clone(&self.inner.usage_tracker)),
-            Arc::clone(&sink),
-        );
-
-        let (cancel_tx, cancel_rx) = watch::channel(false);
-        let (steer_tx, steer_rx) = mpsc::unbounded_channel();
-        let scheduled_queue_ids = Arc::new(Mutex::new(Vec::new()));
-        {
-            let mut runs = lock_std(&self.inner.active_runs);
-            runs.retain(|r| r.run_id != run_id);
-            runs.push(ActivePiRunControl {
-                run_id: run_id.clone(),
-                conversation_id: req.conversation_id.clone(),
-                cancel_tx,
-                steer_tx: Some(steer_tx),
-                scheduled_queue_ids,
-                sequencer: Some(sequencer.clone()),
-                is_root_run: true,
-                has_direct_delegations: !req.direct_delegations.is_empty(),
-            });
-        }
-
-        let _state_saved = self.store().upsert_run_state(
-            &run_id,
-            None,
-            &req.conversation_id,
-            &assistant_node.id,
-            &resolved_model,
-            RunPhase::CompilingPrompt,
-        );
-
-        let prepared = PreparedRootTurn {
-            run_id: run_id.clone(),
-            conversation_id: req.conversation_id.clone(),
-            user_message_id: user_node.id.clone(),
-            assistant_message_id: assistant_node.id.clone(),
-            user_content: req.content,
-            user_attachments: req.attachments,
-            model_id: resolved_model,
-            reasoning_effort: effective_effort,
-            enable_thinking: effective_thinking,
-            direct_delegations: req.direct_delegations,
-            session_prep,
-            is_retry_existing_user: false,
-            sequencer,
-            cancel_rx,
-            steer_rx,
-            ssh_cb,
-        };
-
-        let (gate_tx, gate_rx) = oneshot::channel();
-        let rt_clone = self.clone();
-        tokio::spawn(async move {
-            rt_clone.execute_root_turn(prepared, gate_rx, sink).await;
-        });
-
-        Ok((
-            RunStartedResponse {
+        self.register_and_spawn_root_turn(
+            RootSpawnArgs {
                 run_id,
-                user_message_id: Some(user_node.id),
+                conversation_id: req.conversation_id,
+                user_message_id: user_node.id.clone(),
+                returned_user_id: Some(user_node.id),
                 assistant_message_id: assistant_node.id,
+                user_content: req.content,
+                user_attachments: req.attachments,
+                model_id: resolved_model,
+                req_effort: req.reasoning_effort,
+                req_thinking: req.enable_thinking,
+                conv_effort: conv.reasoning_effort,
+                direct_delegations: req.direct_delegations,
+                session_prep,
+                is_retry_existing_user: false,
+                ssh_cb,
             },
-            PiStartGate { tx: gate_tx },
-        ))
+            sink,
+        )
     }
 
     pub fn spawn_retry_message_gated(
@@ -517,23 +579,7 @@ impl PiRuntime {
         ssh_cb: Option<SshExecCallback>,
         sink: Arc<dyn EventSink>,
     ) -> AppResult<(RunStartedResponse, PiStartGate)> {
-        if tokio::runtime::Handle::try_current().is_err() {
-            return Err(AppError::Internal(
-                "Tokio runtime is unavailable; spawn_retry_message must be called inside an active Tokio runtime"
-                    .to_string(),
-            ));
-        }
-        if self.is_compacting(&req.conversation_id) {
-            return Err(AppError::InvalidInput(
-                "Wait for compaction to finish or stop it before retrying".to_string(),
-            ));
-        }
-        if self.inner.group.has_active_round(&req.conversation_id) {
-            return Err(AppError::InvalidInput(
-                "A group round is currently running in this conversation".to_string(),
-            ));
-        }
-
+        self.require_ready_for_turn(&req.conversation_id, "retrying")?;
         let model_clean = req.model.trim();
         self.store().require_offered_model(model_clean)?;
 
@@ -595,85 +641,26 @@ impl PiRuntime {
             None,
         )?;
 
-        let (effective_effort, effective_thinking) = resolve_reasoning(
-            req.reasoning_effort,
-            req.enable_thinking,
-            conv.reasoning_effort,
-        );
-        if let Some(explicit_effort) = req.reasoning_effort {
-            if explicit_effort != conv.reasoning_effort {
-                self.store()
-                    .update_conversation_reasoning_effort(&req.conversation_id, explicit_effort)?;
-            }
-        }
-
-        let sequencer = PiRunSequencer::with_usage_tracker(
-            run_id.clone(),
-            None,
-            req.conversation_id.clone(),
-            sibling.id.clone(),
-            None,
-            Arc::clone(self.store()),
-            Some(Arc::clone(&self.inner.usage_tracker)),
-            Arc::clone(&sink),
-        );
-
-        let (cancel_tx, cancel_rx) = watch::channel(false);
-        let (steer_tx, steer_rx) = mpsc::unbounded_channel();
-        let scheduled_queue_ids = Arc::new(Mutex::new(Vec::new()));
-        lock_std(&self.inner.active_runs).push(ActivePiRunControl {
-            run_id: run_id.clone(),
-            conversation_id: req.conversation_id.clone(),
-            cancel_tx,
-            steer_tx: Some(steer_tx),
-            scheduled_queue_ids,
-            sequencer: Some(sequencer.clone()),
-            is_root_run: true,
-            has_direct_delegations: false,
-        });
-
-        let _state_saved = self.store().upsert_run_state(
-            &run_id,
-            None,
-            &req.conversation_id,
-            &sibling.id,
-            model_clean,
-            RunPhase::CompilingPrompt,
-        );
-
-        let prepared = PreparedRootTurn {
-            run_id: run_id.clone(),
-            conversation_id: req.conversation_id,
-            user_message_id: user_node.id,
-            assistant_message_id: sibling.id.clone(),
-            user_content: user_node.content,
-            user_attachments: user_node.attachments,
-            model_id: model_clean.to_string(),
-            reasoning_effort: effective_effort,
-            enable_thinking: effective_thinking,
-            direct_delegations: Vec::new(),
-            session_prep,
-            is_retry_existing_user: true,
-            sequencer,
-            cancel_rx,
-            steer_rx,
-            ssh_cb,
-        };
-
-        let (gate_tx, gate_rx) = oneshot::channel();
-        let rt_clone = self.clone();
-        tokio::spawn(async move {
-            rt_clone.execute_root_turn(prepared, gate_rx, sink).await;
-        });
-
-        Ok((
-            RunStartedResponse {
+        self.register_and_spawn_root_turn(
+            RootSpawnArgs {
                 run_id,
-                user_message_id: None,
+                conversation_id: req.conversation_id,
+                user_message_id: user_node.id,
+                returned_user_id: None,
                 assistant_message_id: sibling.id,
+                user_content: user_node.content,
+                user_attachments: user_node.attachments,
+                model_id: model_clean.to_string(),
+                req_effort: req.reasoning_effort,
+                req_thinking: req.enable_thinking,
+                conv_effort: conv.reasoning_effort,
+                direct_delegations: Vec::new(),
+                session_prep,
+                is_retry_existing_user: true,
+                ssh_cb,
             },
-            PiStartGate { tx: gate_tx },
-        ))
+            sink,
+        )
     }
 
     fn resolve_effective_parent(
@@ -681,34 +668,21 @@ impl PiRuntime {
         conv: &Conversation,
         requested: Option<&str>,
     ) -> AppResult<Option<String>> {
-        let req_clean = requested.map(str::trim).filter(|s| !s.is_empty());
-        match req_clean {
-            Some(pid) => match self.store().get_message_node(pid) {
-                Ok(_) => Ok(Some(pid.to_string())),
-                Err(AppError::NotFound(_)) => {
-                    if conv.root_message_id.is_some() {
-                        Ok(self
-                            .store()
-                            .get_active_path(&conv.id)?
-                            .last()
-                            .map(|n| n.id.clone()))
-                    } else {
-                        Ok(None)
-                    }
-                }
-                Err(err) => Err(err),
-            },
-            None => {
-                if conv.root_message_id.is_some() {
-                    Ok(self
-                        .store()
-                        .get_active_path(&conv.id)?
-                        .last()
-                        .map(|n| n.id.clone()))
-                } else {
-                    Ok(None)
-                }
+        if let Some(pid) = requested.map(str::trim).filter(|s| !s.is_empty()) {
+            match self.store().get_message_node(pid) {
+                Ok(_) => return Ok(Some(pid.to_string())),
+                Err(AppError::NotFound(_)) => {}
+                Err(err) => return Err(err),
             }
+        }
+        if conv.root_message_id.is_some() {
+            Ok(self
+                .store()
+                .get_active_path(&conv.id)?
+                .last()
+                .map(|n| n.id.clone()))
+        } else {
+            Ok(None)
         }
     }
 
@@ -718,9 +692,24 @@ impl PiRuntime {
         instructions: Option<&str>,
         sink: Arc<dyn EventSink>,
     ) -> AppResult<ConversationTreeView> {
-        if self.is_conversation_active(conversation_id) {
-            self.cancel_conversation_runs(conversation_id);
+        let mut pending_done: Vec<watch::Receiver<bool>> = {
+            let runs = lock_std(&self.inner.active_runs);
+            runs.iter()
+                .filter(|c| c.conversation_id == conversation_id)
+                .map(|c| {
+                    let _sent = c.cancel_tx.send(true);
+                    c.done_rx.clone()
+                })
+                .collect()
+        };
+        if !pending_done.is_empty() {
+            self.inner.usage_tracker.clear_conversation(conversation_id);
+            for rx in &mut pending_done {
+                let _settled =
+                    tokio::time::timeout(Duration::from_secs(5), rx.wait_for(|d| *d)).await;
+            }
         }
+
         let (cancel_tx, cancel_rx) = watch::channel(false);
         {
             let mut map = lock_std(&self.inner.active_compactions);
@@ -769,13 +758,11 @@ impl PiRuntime {
         conversation_id: &str,
         from_message_id: Option<&str>,
     ) -> AppResult<Conversation> {
-        let live_snapshots: Vec<StreamingMessageSnapshot> = {
-            let runs = lock_std(&self.inner.active_runs);
-            runs.iter()
-                .filter(|r| r.conversation_id == conversation_id)
-                .filter_map(|r| r.sequencer.as_ref().and_then(PiRunSequencer::live_snapshot))
-                .collect()
-        };
+        let live_snapshots: Vec<StreamingMessageSnapshot> = lock_std(&self.inner.active_runs)
+            .iter()
+            .filter(|r| r.conversation_id == conversation_id)
+            .filter_map(|r| r.sequencer.as_ref().and_then(PiRunSequencer::live_snapshot))
+            .collect();
         let forked = self
             .store()
             .fork_conversation(conversation_id, from_message_id, &|| live_snapshots.clone())?;
@@ -884,12 +871,8 @@ fn derive_conversation_title(content: &str) -> Option<String> {
         .lines()
         .map(str::trim)
         .find(|line| !line.is_empty())?;
-    let collapsed: String = first_line.split_whitespace().collect::<Vec<_>>().join(" ");
-    if collapsed.is_empty() {
-        return None;
-    }
-    let truncated: String = collapsed.chars().take(60).collect();
-    Some(truncated)
+    let collapsed = first_line.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!collapsed.is_empty()).then(|| collapsed.chars().take(60).collect())
 }
 
 fn resolve_reasoning(

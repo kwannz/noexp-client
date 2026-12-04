@@ -1,6 +1,6 @@
 //! 职责：在 `PiRuntime` 上实现 R15 多模型并行对比（Prompt Fanout），基于独立 Git worktree、OS 级沙箱与 M8 v2 结论解析运行 2..=4 分支并支持安全合入/丢弃。
 //! 边界与依赖：位于 `crates/app/src/pi`，复用 `WorkspaceHost`、`store::SqliteStore`、`core::tools::routed_task_id` 与 `PiRuntime::run_ephemeral_turn`。
-//! 核心不变量/约束：每个分支独占 `<data_dir>/worktrees/` 下独立 worktree 与沙箱白名单；`verification_status` 严格源自真实 `bash` 退出码；合入前强制创建安全检查点且清理后零残留。
+//! 核心不变量/约束：每个分支独占 `<data_dir>/worktrees/` 下独立 worktree；`verification_status` 严格源自真实 `bash` 退出码；合入前强制创建安全检查点且清理后零残留。
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -20,7 +20,7 @@ use uuid::Uuid;
 
 use super::bridge::bridged_tool_names;
 use super::delegate::parse_structured_conclusion;
-use super::runtime::{EphemeralTurnSpec, PiRuntime};
+use super::runtime::{lock_std, EphemeralTurnSpec, PiRuntime};
 
 const MIN_FANOUT_TARGETS: usize = 2;
 const MAX_FANOUT_TARGETS: usize = 4;
@@ -34,7 +34,6 @@ struct ActiveFanoutControl {
     done_rx: watch::Receiver<bool>,
 }
 
-/// Manages active R15 Prompt Fanout sessions, cancellation handles, and per-repo Git locks.
 #[derive(Clone, Default)]
 pub(crate) struct PiFanoutController {
     active: Arc<Mutex<HashMap<String, ActiveFanoutControl>>>,
@@ -50,11 +49,7 @@ struct ActiveFanoutGuard {
 impl Drop for ActiveFanoutGuard {
     fn drop(&mut self) {
         let _sent = self.done_tx.send(true);
-        let mut guard = match self.active.lock() {
-            Ok(g) => g,
-            Err(p) => p.into_inner(),
-        };
-        guard.remove(&self.session_id);
+        lock_std(&self.active).remove(&self.session_id);
     }
 }
 
@@ -79,10 +74,7 @@ impl EventSink for ApprovalForwardingSink {
 impl PiFanoutController {
     async fn lock_repo(&self, key: &str) -> tokio::sync::OwnedMutexGuard<()> {
         let lock_arc = {
-            let mut map = match self.repo_locks.lock() {
-                Ok(g) => g,
-                Err(p) => p.into_inner(),
-            };
+            let mut map = lock_std(&self.repo_locks);
             Arc::clone(
                 map.entry(key.to_string())
                     .or_insert_with(|| Arc::new(AsyncMutex::new(()))),
@@ -127,12 +119,12 @@ impl PiFanoutController {
         }
 
         let conv = runtime.store().get_conversation(conversation_id)?;
-        let Some(active_dir) = resolve_active_workspace_path(&conv) else {
-            return Err(AppError::InvalidInput(
+        let active_dir = resolve_active_workspace_path(&conv).ok_or_else(|| {
+            AppError::InvalidInput(
                 "Conversation has no bound workspace; bind a Git repository before starting Prompt Fanout."
                     .to_string(),
-            ));
-        };
+            )
+        })?;
         let host_arc = runtime.workspace_host().ok_or_else(|| {
             AppError::Internal("Workspace host is unavailable for Prompt Fanout.".to_string())
         })?;
@@ -147,10 +139,11 @@ impl PiFanoutController {
             .map(str::to_string)
             .unwrap_or_else(|| active_str.clone());
 
-        let ws_status = host
+        if !host
             .inspect_workspace(&base_root_str, conv.worktree_path.as_deref())
-            .await?;
-        if !ws_status.is_git_repo {
+            .await?
+            .is_git_repo
+        {
             return Err(AppError::InvalidInput(format!(
                 "Bound workspace '{}' is not a Git repository; Prompt Fanout requires Git isolation and will not degrade.",
                 active_str
@@ -158,8 +151,12 @@ impl PiFanoutController {
         }
 
         let sid = format!("f{}", &Uuid::new_v4().simple().to_string()[..10]);
-        let wt_parent = runtime.paths().data_dir.join("worktrees");
-        let wt_parent_str = wt_parent.to_string_lossy().into_owned();
+        let wt_parent_str = runtime
+            .paths()
+            .data_dir
+            .join("worktrees")
+            .to_string_lossy()
+            .into_owned();
 
         let (base_cp, initial_branches) = {
             let _repo_guard = self.lock_repo(&active_str).await;
@@ -167,18 +164,11 @@ impl PiFanoutController {
                 .create_checkpoint(conversation_id, &active_str, &format!("fanout-base-{sid}"))
                 .await?;
             if let Err(err) = runtime.store().save_git_checkpoint(&base_cp) {
-                tracing::warn!(
-                    module = "WKS",
-                    code = %err.code(),
-                    session_id = %sid,
-                    error = %err,
-                    "Failed persisting fanout base checkpoint metadata to SQLite"
-                );
+                tracing::warn!(module = "WKS", code = %err.code(), session_id = %sid, error = %err, "Failed persisting fanout base checkpoint metadata to SQLite");
             }
 
             let mut allocated: Vec<FanoutBranchSummary> = Vec::with_capacity(targets.len());
             for (idx, target) in targets.iter().enumerate() {
-                let model_id = target.trim();
                 let branch_name = format!("noexp/fanout/{sid}/agent-{}", idx + 1);
                 match host
                     .create_worktree_in(
@@ -189,24 +179,22 @@ impl PiFanoutController {
                     )
                     .await
                 {
-                    Ok((wt_path, validated_branch)) => {
-                        allocated.push(FanoutBranchSummary {
-                            branch_id: format!("{sid}-b{idx}"),
-                            model_id: model_id.to_owned(),
-                            branch_name: validated_branch,
-                            worktree_path: wt_path,
-                            status: "pending".to_string(),
-                            reply: String::new(),
-                            error: None,
-                            verification_status: "pending".to_string(),
-                            diff: String::new(),
-                            changed_files: Vec::new(),
-                            prompt_tokens: None,
-                            completion_tokens: None,
-                            total_tokens: None,
-                            duration_ms: 0,
-                        });
-                    }
+                    Ok((wt_path, validated_branch)) => allocated.push(FanoutBranchSummary {
+                        branch_id: format!("{sid}-b{idx}"),
+                        model_id: target.trim().to_owned(),
+                        branch_name: validated_branch,
+                        worktree_path: wt_path,
+                        status: "pending".to_string(),
+                        reply: String::new(),
+                        error: None,
+                        verification_status: "pending".to_string(),
+                        diff: String::new(),
+                        changed_files: Vec::new(),
+                        prompt_tokens: None,
+                        completion_tokens: None,
+                        total_tokens: None,
+                        duration_ms: 0,
+                    }),
                     Err(err) => {
                         for prior in &allocated {
                             if let Err(rm_err) = host
@@ -217,13 +205,7 @@ impl PiFanoutController {
                                 )
                                 .await
                             {
-                                tracing::warn!(
-                                    module = "PI",
-                                    code = "PI-044",
-                                    worktree = %prior.worktree_path,
-                                    error = %rm_err,
-                                    "Failed rolling back allocated fanout worktree after setup failure"
-                                );
+                                tracing::warn!(module = "PI", code = "PI-044", worktree = %prior.worktree_path, error = %rm_err, "Failed rolling back allocated fanout worktree");
                             }
                         }
                         return Err(err);
@@ -234,12 +216,12 @@ impl PiFanoutController {
         };
 
         let now = Utc::now().to_rfc3339();
-        let initial_session = FanoutSessionView {
+        let persisted = runtime.store().save_fanout_session(&FanoutSessionView {
             session_id: sid.clone(),
             conversation_id: conversation_id.to_string(),
             workspace_root: active_str.clone(),
             prompt: clean_prompt.to_string(),
-            base_checkpoint_id: base_cp.id.clone(),
+            base_checkpoint_id: base_cp.id,
             base_sha: base_cp.snapshot_ref.clone(),
             status: "running".to_string(),
             merged_branch_id: None,
@@ -248,8 +230,7 @@ impl PiFanoutController {
             branches: initial_branches,
             created_at: now.clone(),
             updated_at: now,
-        };
-        let persisted = runtime.store().save_fanout_session(&initial_session)?;
+        })?;
         emit_fanout_task_update(
             sink.as_ref(),
             &persisted,
@@ -267,20 +248,14 @@ impl PiFanoutController {
             .collect();
         let (cancel_tx, cancel_rx) = watch::channel(false);
         let (done_tx, done_rx) = watch::channel(false);
-        {
-            let mut guard = match self.active.lock() {
-                Ok(g) => g,
-                Err(p) => p.into_inner(),
-            };
-            guard.insert(
-                sid.clone(),
-                ActiveFanoutControl {
-                    cancel_tx,
-                    branch_run_ids: branch_run_ids.clone(),
-                    done_rx,
-                },
-            );
-        }
+        lock_std(&self.active).insert(
+            sid.clone(),
+            ActiveFanoutControl {
+                cancel_tx,
+                branch_run_ids: branch_run_ids.clone(),
+                done_rx,
+            },
+        );
         let _active_guard = ActiveFanoutGuard {
             active: Arc::clone(&self.active),
             session_id: sid.clone(),
@@ -308,11 +283,9 @@ impl PiFanoutController {
             let del_tool = delegate_name.clone();
 
             join_set.spawn(async move {
-                let _permit = match sem_c.acquire_owned().await {
-                    Ok(p) => p,
-                    Err(_) => return,
+                let Ok(_permit) = sem_c.acquire_owned().await else {
+                    return;
                 };
-
                 let (model_id, branch_name, wt_path) = {
                     let mut sess = session_c.lock().await;
                     if sess.status == "discarded" {
@@ -327,13 +300,7 @@ impl PiFanoutController {
                         b.worktree_path.clone(),
                     );
                     if let Err(err) = rt_c.store().save_fanout_session(&sess) {
-                        tracing::warn!(
-                            module = "PI",
-                            code = %err.code(),
-                            session_id = %sid_c,
-                            error = %err,
-                            "Failed saving fanout branch start status"
-                        );
+                        tracing::warn!(module = "PI", code = %err.code(), session_id = %sid_c, error = %err, "Failed saving fanout branch start status");
                     }
                     emit_fanout_task_update(
                         sink_c.as_ref(),
@@ -351,7 +318,7 @@ impl PiFanoutController {
                     inner: Arc::clone(&sink_c),
                 });
                 let spec = EphemeralTurnSpec {
-                    run_id: run_id.clone(),
+                    run_id,
                     conversation_id: conv_id,
                     model_id: model_id.clone(),
                     prompt: prompt_str,
@@ -363,103 +330,28 @@ impl PiFanoutController {
                     workspace_root: Some(PathBuf::from(&wt_path)),
                     mode_override: Some(conv_mode),
                     exclude_tools: vec![del_tool],
+                    max_tool_steps: None,
                     timeout: FANOUT_BRANCH_MAX_DURATION,
                     cancel_rx: cancel_rx_c.clone(),
                 };
 
                 let exec_res = rt_c.run_ephemeral_turn(spec, fwd_sink).await;
                 let elapsed_ms = branch_started.elapsed().as_millis() as u64;
-
-                let (status, verification_status, reply, error, usage, duration_ms) = match exec_res
-                {
-                    Ok(out) if out.cancelled => (
-                        "cancelled".to_string(),
-                        "cancelled".to_string(),
-                        out.content,
-                        None,
-                        out.reported_usage,
-                        out.duration_ms,
-                    ),
-                    Ok(out) => {
-                        let bash_ver = if out.bash_exit_codes.iter().any(|&c| c != 0) {
-                            "failed".to_string()
-                        } else if !out.bash_exit_codes.is_empty() {
-                            "passed".to_string()
-                        } else {
-                            "unverified".to_string()
-                        };
-                        let (parsed_status, conclusion) = parse_structured_conclusion(&out.content);
-                        match parsed_status.as_deref() {
-                            Some("failed") => (
-                                "failed".to_string(),
-                                "failed".to_string(),
-                                conclusion.clone(),
-                                Some(if conclusion.is_empty() {
-                                    "Model reported task failed".to_string()
-                                } else {
-                                    conclusion
-                                }),
-                                out.reported_usage,
-                                out.duration_ms,
-                            ),
-                            Some("incomplete") => (
-                                "incomplete".to_string(),
-                                bash_ver,
-                                conclusion,
-                                None,
-                                out.reported_usage,
-                                out.duration_ms,
-                            ),
-                            Some("cancelled") => (
-                                "cancelled".to_string(),
-                                "cancelled".to_string(),
-                                conclusion,
-                                None,
-                                out.reported_usage,
-                                out.duration_ms,
-                            ),
-                            _ => (
-                                "completed".to_string(),
-                                bash_ver,
-                                conclusion,
-                                None,
-                                out.reported_usage,
-                                out.duration_ms,
-                            ),
-                        }
-                    }
-                    Err(err) => (
-                        "failed".to_string(),
-                        "failed".to_string(),
-                        String::new(),
-                        Some(err.to_string()),
-                        GatewayReportedUsage::default(),
-                        elapsed_ms,
-                    ),
-                };
+                let (status, verification_status, reply, error, usage, duration_ms) =
+                    map_branch_exec_outcome(exec_res, elapsed_ms);
 
                 let (diff, changed_files) =
                     if !*cancel_rx_c.borrow() && Path::new(&wt_path).is_dir() {
                         if let Some(host_ref) = rt_c.workspace_host() {
                             let _git_guard = ctrl_c.lock_repo(&repo_root).await;
                             if Path::new(&wt_path).is_dir() {
-                                match host_ref
+                                host_ref
                                     .git_diff_range(&wt_path, &base_sha, Some(&branch_name))
                                     .await
-                                {
-                                    Ok(pair) => pair,
-                                    Err(err) => {
-                                        tracing::warn!(
-                                            module = "PI",
-                                            code = %err.code(),
-                                            session_id = %sid_c,
-                                            branch = %branch_name,
-                                            error = %err,
-                                            "Failed computing git diff range for fanout branch"
-                                        );
+                                    .unwrap_or_else(|err| {
+                                        tracing::warn!(module = "PI", code = %err.code(), session_id = %sid_c, branch = %branch_name, error = %err, "Failed computing git diff range for fanout branch");
                                         (String::new(), Vec::new())
-                                    }
-                                }
+                                    })
                             } else {
                                 (String::new(), Vec::new())
                             }
@@ -487,13 +379,7 @@ impl PiFanoutController {
                 b.duration_ms = duration_ms;
 
                 if let Err(err) = rt_c.store().save_fanout_session(&sess) {
-                    tracing::warn!(
-                        module = "PI",
-                        code = %err.code(),
-                        session_id = %sid_c,
-                        error = %err,
-                        "Failed persisting completed fanout branch"
-                    );
+                    tracing::warn!(module = "PI", code = %err.code(), session_id = %sid_c, error = %err, "Failed persisting completed fanout branch");
                 }
                 emit_fanout_task_update(
                     sink_c.as_ref(),
@@ -508,13 +394,7 @@ impl PiFanoutController {
 
         while let Some(res) = join_set.join_next().await {
             if let Err(join_err) = res {
-                tracing::error!(
-                    module = "RUN",
-                    code = "RUN-901",
-                    session_id = %sid,
-                    error = %join_err,
-                    "Fanout branch task panicked or was aborted"
-                );
+                tracing::error!(module = "RUN", code = "RUN-901", session_id = %sid, error = %join_err, "Fanout branch task panicked or was aborted");
             }
         }
 
@@ -542,12 +422,10 @@ impl PiFanoutController {
         };
 
         let saved = runtime.store().save_fanout_session(&final_session)?;
-        let bg_status = if saved.status == "completed" {
-            BackgroundTaskStatus::Completed
-        } else if saved.status == "cancelled" {
-            BackgroundTaskStatus::Cancelled
-        } else {
-            BackgroundTaskStatus::Failed
+        let bg_status = match saved.status.as_str() {
+            "completed" => BackgroundTaskStatus::Completed,
+            "cancelled" => BackgroundTaskStatus::Cancelled,
+            _ => BackgroundTaskStatus::Failed,
         };
         emit_fanout_task_update(
             sink.as_ref(),
@@ -567,11 +445,10 @@ impl PiFanoutController {
         branch_id: &str,
         sink: Arc<dyn EventSink>,
     ) -> AppResult<FanoutSessionView> {
-        let Some(mut session) = runtime.store().get_fanout_session(Some(session_id), None)? else {
-            return Err(AppError::NotFound(format!(
-                "Fanout session not found: {session_id}"
-            )));
-        };
+        let mut session = runtime
+            .store()
+            .get_fanout_session(Some(session_id), None)?
+            .ok_or_else(|| AppError::NotFound(format!("Fanout session not found: {session_id}")))?;
         if session.status == "running" {
             return Err(AppError::InvalidInput(
                 "Cannot merge a fanout branch while the session is still running.".to_string(),
@@ -584,16 +461,16 @@ impl PiFanoutController {
             )));
         }
 
-        let Some(target_branch) = session
+        let target_branch = session
             .branches
             .iter()
             .find(|b| b.branch_id == branch_id)
             .cloned()
-        else {
-            return Err(AppError::NotFound(format!(
-                "Fanout branch '{branch_id}' not found in session '{session_id}'"
-            )));
-        };
+            .ok_or_else(|| {
+                AppError::NotFound(format!(
+                    "Fanout branch '{branch_id}' not found in session '{session_id}'"
+                ))
+            })?;
         if target_branch.status != "completed" {
             return Err(AppError::InvalidInput(format!(
                 "Cannot merge fanout branch '{branch_id}' with status '{}'.",
@@ -615,21 +492,14 @@ impl PiFanoutController {
             )
             .await?;
         if let Err(err) = runtime.store().save_git_checkpoint(&pre_cp) {
-            tracing::warn!(
-                module = "PI",
-                code = %err.code(),
-                session_id = %session.session_id,
-                error = %err,
-                "Failed persisting fanout pre-merge safety checkpoint to SQLite"
-            );
+            tracing::warn!(module = "PI", code = %err.code(), session_id = %session.session_id, error = %err, "Failed persisting fanout pre-merge safety checkpoint");
         }
         session.pre_merge_checkpoint_id = Some(pre_cp.id);
 
-        let outcome = host
+        match host
             .merge_worktree_branch(&session.workspace_root, &target_branch.branch_name)
-            .await?;
-
-        match outcome {
+            .await?
+        {
             WorktreeMergeOutcome::Merged => {
                 remove_all_fanout_worktrees_and_branches(host, &session).await?;
                 assert_zero_fanout_leftovers(host, &session).await?;
@@ -669,37 +539,25 @@ impl PiFanoutController {
         session_id: &str,
         sink: Arc<dyn EventSink>,
     ) -> AppResult<FanoutSessionView> {
-        let Some(mut session) = runtime.store().get_fanout_session(Some(session_id), None)? else {
-            return Err(AppError::NotFound(format!(
-                "Fanout session not found: {session_id}"
-            )));
-        };
+        let mut session = runtime
+            .store()
+            .get_fanout_session(Some(session_id), None)?
+            .ok_or_else(|| AppError::NotFound(format!("Fanout session not found: {session_id}")))?;
 
-        let active_wait = {
-            let guard = match self.active.lock() {
-                Ok(g) => g,
-                Err(p) => p.into_inner(),
-            };
-            guard.get(session_id).map(|ctrl| {
-                let _sent = ctrl.cancel_tx.send(true);
-                (ctrl.branch_run_ids.clone(), ctrl.done_rx.clone())
-            })
-        };
-
+        let active_wait = lock_std(&self.active).get(session_id).map(|ctrl| {
+            let _sent = ctrl.cancel_tx.send(true);
+            (ctrl.branch_run_ids.clone(), ctrl.done_rx.clone())
+        });
         if let Some((run_ids, mut done_rx)) = active_wait {
             for rid in &run_ids {
                 let _cancelled = runtime.cancel_run(rid);
             }
-            if !*done_rx.borrow() {
-                let wait_res = tokio::time::timeout(DISCARD_CANCEL_WAIT, done_rx.changed()).await;
-                if wait_res.is_err() {
-                    tracing::warn!(
-                        module = "PI",
-                        code = "PI-046",
-                        session_id = %session_id,
-                        "Timed out waiting for active fanout branches to stop before discard cleanup"
-                    );
-                }
+            if !*done_rx.borrow()
+                && tokio::time::timeout(DISCARD_CANCEL_WAIT, done_rx.changed())
+                    .await
+                    .is_err()
+            {
+                tracing::warn!(module = "PI", code = "PI-046", session_id = %session_id, "Timed out waiting for active fanout branches to stop before discard cleanup");
             }
         }
 
@@ -737,6 +595,85 @@ impl PiFanoutController {
     }
 }
 
+fn map_branch_exec_outcome(
+    exec_res: AppResult<super::turn_sub::EphemeralTurnOutcome>,
+    elapsed_ms: u64,
+) -> (
+    String,
+    String,
+    String,
+    Option<String>,
+    GatewayReportedUsage,
+    u64,
+) {
+    match exec_res {
+        Ok(out) if out.cancelled => (
+            "cancelled".into(),
+            "cancelled".into(),
+            out.content,
+            None,
+            out.reported_usage,
+            out.duration_ms,
+        ),
+        Ok(out) => {
+            let bash_ver = if out.bash_exit_codes.iter().any(|&c| c != 0) {
+                "failed".to_string()
+            } else if !out.bash_exit_codes.is_empty() {
+                "passed".to_string()
+            } else {
+                "unverified".to_string()
+            };
+            let (parsed_status, conclusion) = parse_structured_conclusion(&out.content);
+            match parsed_status.as_deref() {
+                Some("failed") => (
+                    "failed".into(),
+                    "failed".into(),
+                    conclusion.clone(),
+                    Some(if conclusion.is_empty() {
+                        "Model reported task failed".into()
+                    } else {
+                        conclusion
+                    }),
+                    out.reported_usage,
+                    out.duration_ms,
+                ),
+                Some("incomplete") => (
+                    "incomplete".into(),
+                    bash_ver,
+                    conclusion,
+                    None,
+                    out.reported_usage,
+                    out.duration_ms,
+                ),
+                Some("cancelled") => (
+                    "cancelled".into(),
+                    "cancelled".into(),
+                    conclusion,
+                    None,
+                    out.reported_usage,
+                    out.duration_ms,
+                ),
+                _ => (
+                    "completed".into(),
+                    bash_ver,
+                    conclusion,
+                    None,
+                    out.reported_usage,
+                    out.duration_ms,
+                ),
+            }
+        }
+        Err(err) => (
+            "failed".into(),
+            "failed".into(),
+            String::new(),
+            Some(err.to_string()),
+            GatewayReportedUsage::default(),
+            elapsed_ms,
+        ),
+    }
+}
+
 pub(crate) fn resolve_active_workspace_path(conv: &kernel::Conversation) -> Option<PathBuf> {
     conv.worktree_path
         .as_deref()
@@ -768,8 +705,7 @@ fn emit_fanout_task_update(
     let progress_pct = if total == 0 {
         Some(0)
     } else {
-        let pct = finished.saturating_mul(100) / total;
-        Some(u8::try_from(pct.min(100)).unwrap_or(100))
+        Some(u8::try_from((finished.saturating_mul(100) / total).min(100)).unwrap_or(100))
     };
     sink.emit(RunEvent::BackgroundTaskUpdated(BackgroundTaskInfo {
         task_id: RoutedTaskId::Fanout(&session.session_id).task_id(),
@@ -796,7 +732,6 @@ async fn remove_all_fanout_worktrees_and_branches(
     session: &FanoutSessionView,
 ) -> AppResult<()> {
     let mut first_err: Option<AppError> = None;
-
     for branch in &session.branches {
         if let Err(err) = host
             .remove_worktree(
@@ -806,20 +741,12 @@ async fn remove_all_fanout_worktrees_and_branches(
             )
             .await
         {
-            tracing::warn!(
-                module = "PI",
-                code = "PI-044",
-                session_id = %session.session_id,
-                branch = %branch.branch_name,
-                error = %err,
-                "Failed removing fanout branch worktree during cleanup"
-            );
+            tracing::warn!(module = "PI", code = "PI-044", session_id = %session.session_id, branch = %branch.branch_name, error = %err, "Failed removing fanout branch worktree during cleanup");
             if first_err.is_none() {
                 first_err = Some(err);
             }
         }
     }
-
     let prefix = session_branch_prefix(&session.session_id);
     let (extra_wts, extra_branches) = host
         .list_worktrees_and_branches(&session.workspace_root, &prefix)
@@ -844,7 +771,6 @@ async fn remove_all_fanout_worktrees_and_branches(
             }
         }
     }
-
     match first_err {
         Some(err) => Err(err),
         None => Ok(()),
@@ -860,10 +786,11 @@ async fn assert_zero_fanout_leftovers(
         .list_worktrees_and_branches(&session.workspace_root, &prefix)
         .await?;
     for branch in &session.branches {
-        if !branch.worktree_path.trim().is_empty() && Path::new(&branch.worktree_path).exists() {
-            if !remaining_wts.iter().any(|p| p == &branch.worktree_path) {
-                remaining_wts.push(branch.worktree_path.clone());
-            }
+        if !branch.worktree_path.trim().is_empty()
+            && Path::new(&branch.worktree_path).exists()
+            && !remaining_wts.iter().any(|p| p == &branch.worktree_path)
+        {
+            remaining_wts.push(branch.worktree_path.clone());
         }
     }
     if !remaining_wts.is_empty() || !remaining_branches.is_empty() {

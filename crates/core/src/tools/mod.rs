@@ -9,7 +9,7 @@ pub mod computer_tools;
 pub mod delegate;
 pub mod registry;
 pub mod routed_task_id;
-pub mod spec;
+pub(crate) mod spec;
 pub mod ssh_manager;
 pub mod ssh_reconnect;
 pub mod ssh_trust;
@@ -25,7 +25,6 @@ pub use registry::{
     COMPUTER_ACT_TOOL_NAME, COMPUTER_OBSERVE_TOOL_NAME, COMPUTER_SCREENSHOT_TOOL_NAME,
     DELEGATE_TOOL_NAME, EGO_BROWSER_RUN_TOOL_NAME, REMEMBER_TOOL_NAME, SSH_EXEC_TOOL_NAME,
 };
-pub use spec::{active_tool_specs_with_flags, ActiveToolFlags, ToolSpec};
 pub use ssh_manager::{SshManager, DEFAULT_SSH_TIMEOUT_SECS, SSH_CANCELLED_REMOTE_NOTICE};
 pub use ssh_trust::{
     build_trust_host_ask_request, request_trust_host_and_persist, HostKeyChallenge,

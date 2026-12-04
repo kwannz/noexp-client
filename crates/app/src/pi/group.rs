@@ -1,13 +1,12 @@
 //! 职责：在 `PiRuntime` 上实现 GC-01 多 Bot 群聊（`RoundRobin`、`Mention`、`Parallel`、`Moderator`），为每个成员维护独立 `pi` 会话与隔离记忆宫殿。
-//! 边界与依赖：位于 `crates/app/src/pi`，复用 `PiRuntime::run_group_member_turn`、`core::context::recall`、`ModelClient` 与 `store::SqliteStore`。
-//! 核心不变量/约束：成员从不递归 `delegate`；其他成员发言一律经 `<untrusted_history>` 隔离；`Parallel` 模式强制只读工具集与 `Plan` 权限。
+//! 边界与依赖：位于 `crates/app/src/pi`，复用 `PiRuntime::run_group_member_turn`、`core::context`、`ModelClient` 与 `store::SqliteStore`。
+//! 核心不变量/约束：成员从不递归 `delegate`；其他成员发言一律经 `wrap_untrusted_block` 隔离；`Parallel` 模式强制只读工具集与 `Plan` 权限。
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use core::context::recall::{auto_distill_pure_user_memories, DistillableTurn};
-use kernel::pi::PiBuiltinTool;
+use core::context::{auto_distill_pure_user_memories, wrap_untrusted_block, DistillableTurn};
 use kernel::{
     AppError, AppResult, EventSink, GroupBot, GroupMessageRequest, GroupMode, GroupNotice,
     GroupRoundPayload, GroupRoundStarted, GroupStop, GroupTurn, GroupTurnEnd, MemoryStore,
@@ -19,9 +18,9 @@ use tokio::sync::{watch, Semaphore};
 use tokio::task::JoinSet;
 use uuid::Uuid;
 
-use super::bridge::bridged_tool_names;
+use super::delegate::build_exclude_tools;
 use super::fanout::resolve_active_workspace_path;
-use super::runtime::{GroupMemberTurnSpec, PiRuntime};
+use super::runtime::{lock_std, GroupMemberTurnSpec, PiRuntime};
 use super::side_chat::write_bot_session_history;
 
 const MAX_GROUP_TURNS: usize = 8;
@@ -38,12 +37,6 @@ pub(crate) struct PiGroupController {
     rounds: Arc<Mutex<HashMap<String, RoundControl>>>,
 }
 
-fn lock_map<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
 fn find_member<'a>(bots: &'a [GroupBot], id: &str) -> AppResult<&'a GroupBot> {
     bots.iter()
         .find(|bot| bot.id == id)
@@ -52,7 +45,7 @@ fn find_member<'a>(bots: &'a [GroupBot], id: &str) -> AppResult<&'a GroupBot> {
 
 impl PiGroupController {
     pub(crate) fn has_active_round(&self, conversation_id: &str) -> bool {
-        lock_map(&self.rounds)
+        lock_std(&self.rounds)
             .values()
             .any(|round| round.conversation_id == conversation_id)
     }
@@ -118,7 +111,7 @@ impl PiGroupController {
         let round_id = Uuid::new_v4().to_string();
         let (cancel, cancel_rx) = watch::channel(false);
         let runs = Arc::new(Mutex::new(Vec::new()));
-        lock_map(&self.rounds).insert(
+        lock_std(&self.rounds).insert(
             round_id.clone(),
             RoundControl {
                 conversation_id: req.conversation_id.clone(),
@@ -145,7 +138,7 @@ impl PiGroupController {
         tokio::spawn(async move {
             let id = round.round_id.clone();
             round.run(req.mode).await;
-            lock_map(&rounds).remove(&id);
+            lock_std(&rounds).remove(&id);
         });
         Ok(GroupRoundStarted {
             round_id,
@@ -154,12 +147,12 @@ impl PiGroupController {
     }
 
     pub(crate) fn cancel(&self, runtime: &PiRuntime, round_id: &str) -> bool {
-        let rounds = lock_map(&self.rounds);
+        let rounds = lock_std(&self.rounds);
         let Some(control) = rounds.get(round_id) else {
             return false;
         };
         let _sent = control.cancel.send(true);
-        for run_id in lock_map(&control.runs).iter() {
+        for run_id in lock_std(&control.runs).iter() {
             let _cancelled = runtime.cancel_run(run_id);
         }
         true
@@ -185,16 +178,16 @@ fn parse_moderator_decision(raw: &str, roster: &[GroupBot]) -> Result<ModeratorD
         .ok_or_else(|| {
             "Moderator reply must be one of {\"next\"}, {\"end\"} or {\"ask\"}".to_owned()
         })?;
-    let (key, text) = object
+    let (key, val) = object
         .iter()
         .next()
-        .map(|(k, v)| (k.as_str(), v.as_str()))
         .ok_or_else(|| "Moderator reply was empty".to_owned())?;
-    let text = text
+    let text = val
+        .as_str()
         .map(str::trim)
         .filter(|t| !t.is_empty())
         .ok_or_else(|| format!("Moderator field {key} must be non-empty text"))?;
-    match key {
+    match key.as_str() {
         "next" if roster.iter().any(|bot| bot.id == text) => {
             Ok(ModeratorDecision::Next(text.to_owned()))
         }
@@ -205,13 +198,6 @@ fn parse_moderator_decision(raw: &str, roster: &[GroupBot]) -> Result<ModeratorD
         "ask" => Ok(ModeratorDecision::Ask(text.to_owned())),
         other => Err(format!("Moderator used an unknown field {other}")),
     }
-}
-
-fn wrap_untrusted_tag(tag: &str, attrs: &str, inner: &str) -> String {
-    let sanitized = inner
-        .replace(&format!("</{tag}>"), "[stripped-closing-tag]")
-        .replace(&format!("<{tag}"), "[stripped-opening-tag");
-    format!("<{tag} {attrs}>\n{sanitized}\n</{tag}>")
 }
 
 struct GroupRoundRunner {
@@ -264,13 +250,7 @@ impl GroupRoundRunner {
         } else {
             stop
         };
-        tracing::info!(
-            code = "PI-080",
-            round_id = %self.round_id,
-            turns = self.turns.len(),
-            stop = ?stop,
-            "Group round finished"
-        );
+        tracing::info!(code = "PI-080", round_id = %self.round_id, turns = self.turns.len(), stop = ?stop, "Group round finished");
         self.sink.emit(RunEvent::GroupRound(GroupRoundPayload {
             round_id: self.round_id,
             conversation_id: self.conversation_id,
@@ -348,31 +328,23 @@ impl GroupRoundRunner {
             &self.conversation_id,
         );
         let res = match self.runtime.store().get_message_node(&self.user_message_id) {
-            Ok(node) => {
-                let turns = [DistillableTurn {
+            Ok(node) => auto_distill_pure_user_memories(
+                palace,
+                &self.conversation_id,
+                &[DistillableTurn {
                     message_id: node.id,
                     role: node.role,
                     content: node.content,
                     tainted_by_untrusted: tainted,
-                }];
-                auto_distill_pure_user_memories(
-                    palace,
-                    &self.conversation_id,
-                    &turns,
-                    self.runtime.memory_store().as_ref() as &dyn MemoryStore,
-                )
-                .await
-                .map(|_| ())
-            }
+                }],
+                self.runtime.memory_store().as_ref() as &dyn MemoryStore,
+            )
+            .await
+            .map(|_| ()),
             Err(err) => Err(err),
         };
         if let Err(error) = res {
-            tracing::warn!(
-                code = "PI-084",
-                bot_id = %bot.id,
-                error = %error,
-                "Member memory distillation failed"
-            );
+            tracing::warn!(code = "PI-084", bot_id = %bot.id, error = %error, "Member memory distillation failed");
             self.notices.push(GroupNotice::MemoryNotSaved {
                 bot_id: bot.id.clone(),
                 code: error.code().to_owned(),
@@ -391,7 +363,7 @@ impl GroupRoundRunner {
             Err(err) => return failed_turn(bot, None, None, &err),
         };
         let run_id = Uuid::new_v4().to_string();
-        lock_map(&self.runs).push(run_id.clone());
+        lock_std(&self.runs).push(run_id.clone());
         let turn = execute_bot_turn_into_node(
             &self.runtime,
             &self.conversation_id,
@@ -456,7 +428,7 @@ impl GroupRoundRunner {
                 Ok(node) => {
                     let run_id = Uuid::new_v4().to_string();
                     chain_parent = node.id.clone();
-                    lock_map(&self.runs).push(run_id.clone());
+                    lock_std(&self.runs).push(run_id.clone());
                     prepared.push((bot, run_id, node.id));
                 }
                 Err(err) => self.turns.push(failed_turn(&bot, None, None, &err)),
@@ -480,21 +452,23 @@ impl GroupRoundRunner {
             let gate_c = Arc::clone(&gate);
             set.spawn(async move {
                 let _permit = gate_c.acquire_owned().await;
-                let turn = execute_bot_turn_into_node(
-                    &rt,
-                    &conv_id,
-                    &bot,
-                    &roster,
-                    &history_end,
-                    &question,
-                    &run_id,
-                    &msg_id,
-                    true,
-                    cancel_rx,
-                    sink,
+                (
+                    idx,
+                    execute_bot_turn_into_node(
+                        &rt,
+                        &conv_id,
+                        &bot,
+                        &roster,
+                        &history_end,
+                        &question,
+                        &run_id,
+                        &msg_id,
+                        true,
+                        cancel_rx,
+                        sink,
+                    )
+                    .await,
                 )
-                .await;
-                (idx, turn)
             });
         }
         let mut finished = Vec::new();
@@ -502,11 +476,7 @@ impl GroupRoundRunner {
             match joined {
                 Ok(pair) => finished.push(pair),
                 Err(err) => {
-                    tracing::error!(
-                        code = "PI-081",
-                        error = %err,
-                        "Parallel group member task ended unexpectedly"
-                    );
+                    tracing::error!(code = "PI-081", error = %err, "Parallel group member task ended unexpectedly")
                 }
             }
         }
@@ -554,12 +524,7 @@ impl GroupRoundRunner {
             let decision = match parse_moderator_decision(&raw, &self.roster) {
                 Ok(d) => d,
                 Err(message) => {
-                    tracing::warn!(
-                        code = "PI-083",
-                        round_id = %self.round_id,
-                        %message,
-                        "Moderator reply rejected"
-                    );
+                    tracing::warn!(code = "PI-083", round_id = %self.round_id, %message, "Moderator reply rejected");
                     return GroupStop::ModeratorError { message };
                 }
             };
@@ -655,7 +620,7 @@ impl GroupRoundRunner {
             members.join("\n"),
             MAX_GROUP_TURNS.saturating_sub(self.used),
         );
-        let quoted = wrap_untrusted_tag(
+        let quoted = wrap_untrusted_block(
             "untrusted_history",
             r#"kind="group_round""#,
             &transcript.join("\n\n"),
@@ -685,14 +650,15 @@ impl GroupRoundRunner {
         }
         let usage = output.reported_usage.prompt_tokens.map(|prompt| {
             let comp = output.reported_usage.completion_tokens.unwrap_or(0);
-            let total = output
-                .reported_usage
-                .total_tokens
-                .unwrap_or_else(|| prompt.saturating_add(comp));
             TokenUsage {
                 prompt_tokens: Some(prompt),
                 completion_tokens: Some(comp),
-                total_tokens: Some(total),
+                total_tokens: Some(
+                    output
+                        .reported_usage
+                        .total_tokens
+                        .unwrap_or_else(|| prompt.saturating_add(comp)),
+                ),
                 cached_tokens: output.reported_usage.cached_tokens,
                 reasoning_tokens: output.reported_usage.reasoning_tokens,
                 cost_usd: None,
@@ -752,7 +718,9 @@ async fn execute_bot_turn_into_node(
     let session_path = runtime
         .paths()
         .group_bot_session_path(conversation_id, &bot.id);
-    let cwd = resolve_active_workspace_path(&conv)
+    let bound_ws = resolve_active_workspace_path(&conv);
+    let cwd = bound_ws
+        .clone()
         .unwrap_or_else(|| runtime.paths().scratch_workspace_dir.clone());
     let prompt_text =
         match write_bot_session_history(store, &session_path, &cwd, bot, roster, &slice) {
@@ -766,16 +734,6 @@ async fn execute_bot_turn_into_node(
                 )
             }
         };
-
-    let names = bridged_tool_names();
-    let mut exclude_tools = vec![names.delegate.to_string()];
-    if read_only {
-        exclude_tools.push(PiBuiltinTool::Write.as_str().to_string());
-        exclude_tools.push(PiBuiltinTool::Edit.as_str().to_string());
-        exclude_tools.push(PiBuiltinTool::Bash.as_str().to_string());
-        exclude_tools.push(names.remember.to_string());
-        exclude_tools.push(names.computer_act.to_string());
-    }
 
     let peer_list: Vec<String> = roster
         .iter()
@@ -803,25 +761,22 @@ async fn execute_bot_turn_into_node(
         recall_query: user_question.to_owned(),
         append_system_prompts: vec![identity],
         workspace_cwd: cwd,
-        has_bound_workspace: resolve_active_workspace_path(&conv).is_some(),
+        has_bound_workspace: bound_ws.is_some(),
         mode_override: read_only.then_some(PermissionMode::Plan),
-        exclude_tools,
+        exclude_tools: build_exclude_tools(read_only),
         cancel_rx,
     };
 
     match runtime.run_group_member_turn(spec, sink).await {
-        Ok((cancelled, usage)) if cancelled => GroupTurn {
+        Ok((cancelled, usage)) => GroupTurn {
             bot_id: bot.id.clone(),
             run_id: Some(run_id.to_owned()),
             message_id: Some(assistant_message_id.to_owned()),
-            end: GroupTurnEnd::Cancelled,
-            usage,
-        },
-        Ok((_cancelled, usage)) => GroupTurn {
-            bot_id: bot.id.clone(),
-            run_id: Some(run_id.to_owned()),
-            message_id: Some(assistant_message_id.to_owned()),
-            end: GroupTurnEnd::Completed,
+            end: if cancelled {
+                GroupTurnEnd::Cancelled
+            } else {
+                GroupTurnEnd::Completed
+            },
             usage,
         },
         Err(err) => failed_turn(
@@ -839,12 +794,7 @@ fn failed_turn(
     message_id: Option<String>,
     error: &AppError,
 ) -> GroupTurn {
-    tracing::warn!(
-        code = %error.code(),
-        bot_id = %bot.id,
-        error = %error,
-        "Group member turn failed"
-    );
+    tracing::warn!(code = %error.code(), bot_id = %bot.id, error = %error, "Group member turn failed");
     GroupTurn {
         bot_id: bot.id.clone(),
         run_id,

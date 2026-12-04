@@ -1,6 +1,6 @@
-//! 职责：管理 `pi` 侧车目录布局、内置扩展/二进制定位、受控 `--agent-dir/{models,settings,mcp}.json` 生成以及 `PiLaunchSpec` 组装。
+//! 职责：管理 `pi` 侧车目录布局、内置扩展/二进制定位、内容寻址受控 `--agent-dir/{models,settings,mcp}.json` 生成以及 `PiLaunchSpec` 组装。
 //! 边界与依赖：位于 `crates/app/src/pi`，依赖 `drivers::pi`、`store::SqliteStore` 与 `kernel`，绝不读取未信任工作区 `.pi/mcp.json`。
-//! 核心不变量/约束：`defaultProjectTrust` 恒锁定 `"never"`；`retry.enabled` 与 `cacheWarming` 恒关闭；当 `NOEXP_PI_BIN` 未设时仅解析打包侧车路径并强制校验 SHA-256。
+//! 核心不变量/约束：`defaultProjectTrust` 恒锁定 `"never"`；按模型集合与指令全量内容寻址隔离 `agent_profiles/<fp>`；`NOEXP_PI_BIN` 未设时强制校验打包侧车 SHA-256。
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -12,15 +12,15 @@ use drivers::pi::{
     PiSessionTarget, VerifiedPiBinary,
 };
 use kernel::{
-    AppError, AppResult, ErrorClass, GlobalConfig, PermissionMode, PluginRecord, PluginStatus,
-    ReasoningEffort, SandboxAvailability, Skill, DEFAULT_MODEL_ID,
+    format_mcp_tool_name, sanitize_mcp_identifier, AppError, AppResult, ErrorClass, GlobalConfig,
+    PermissionMode, PluginRecord, PluginStatus, ReasoningEffort, SandboxAvailability, Skill,
+    DEFAULT_MODEL_ID,
 };
 use serde_json::{json, Value};
 use store::SqliteStore;
 
 pub const PI_PROVIDER_ID: &str = "noexp";
 
-/// Managed filesystem directories under `<data_dir>/pi/`.
 #[derive(Debug, Clone)]
 pub struct PiRuntimePaths {
     pub data_dir: PathBuf,
@@ -43,31 +43,35 @@ impl PiRuntimePaths {
     }
 
     pub fn ensure_dirs(&self) -> AppResult<()> {
-        fs::create_dir_all(&self.agent_dir)?;
-        fs::create_dir_all(&self.sessions_dir)?;
-        fs::create_dir_all(&self.skills_dir)?;
-        fs::create_dir_all(&self.scratch_workspace_dir)?;
+        for dir in [
+            &self.agent_dir,
+            &self.sessions_dir,
+            &self.skills_dir,
+            &self.scratch_workspace_dir,
+        ] {
+            fs::create_dir_all(dir)?;
+        }
         Ok(())
     }
 
     pub fn conversation_session_path(&self, conversation_id: &str) -> PathBuf {
         let path = store::conversation_session_jsonl_path(&self.sessions_dir, conversation_id);
-        if let Some(parent) = path.parent() {
-            if let Err(err) = fs::create_dir_all(parent) {
-                tracing::warn!(path = %parent.display(), error = %err, "Failed to pre-create pi conversation session dir");
-            }
-        }
+        ensure_parent(&path);
         path
     }
 
     pub fn group_bot_session_path(&self, conversation_id: &str, bot_id: &str) -> PathBuf {
         let path = store::group_bot_session_jsonl_path(&self.sessions_dir, conversation_id, bot_id);
-        if let Some(parent) = path.parent() {
-            if let Err(err) = fs::create_dir_all(parent) {
-                tracing::warn!(path = %parent.display(), error = %err, "Failed to pre-create pi group-bot session dir");
-            }
-        }
+        ensure_parent(&path);
         path
+    }
+}
+
+fn ensure_parent(path: &Path) {
+    if let Some(parent) = path.parent() {
+        if let Err(err) = fs::create_dir_all(parent) {
+            tracing::warn!(path = %parent.display(), error = %err, "Failed to pre-create pi session dir");
+        }
     }
 }
 
@@ -79,72 +83,53 @@ fn compile_time_repo_root() -> PathBuf {
         .to_path_buf()
 }
 
-/// Locates bundled `sidecar/pi-extension/noexp.ts` from app bundle resources or workspace tree.
 pub fn resolve_bundled_extension_path() -> AppResult<PathBuf> {
+    let rel = Path::new("sidecar").join("pi-extension").join("noexp.ts");
     let mut candidates = Vec::new();
     if let Ok(exe) = std::env::current_exe() {
         if let Some(exe_dir) = exe.parent() {
-            candidates.push(
-                exe_dir
-                    .join("sidecar")
-                    .join("pi-extension")
-                    .join("noexp.ts"),
-            );
-            if let Some(contents_dir) = exe_dir.parent() {
-                candidates.push(
-                    contents_dir
-                        .join("Resources")
-                        .join("sidecar")
-                        .join("pi-extension")
-                        .join("noexp.ts"),
-                );
+            candidates.push(exe_dir.join(&rel));
+            if let Some(contents) = exe_dir.parent() {
+                candidates.push(contents.join("Resources").join(&rel));
             }
         }
     }
-    candidates.push(
-        compile_time_repo_root()
-            .join("sidecar")
-            .join("pi-extension")
-            .join("noexp.ts"),
-    );
+    candidates.push(compile_time_repo_root().join(&rel));
     if let Ok(cwd) = std::env::current_dir() {
-        candidates.push(cwd.join("sidecar").join("pi-extension").join("noexp.ts"));
+        candidates.push(cwd.join(&rel));
     }
-
-    for candidate in candidates {
-        if candidate.is_file() {
-            return Ok(candidate);
-        }
-    }
-    Err(AppError::coded(
-        "PI-020",
-        ErrorClass::Bug,
-        "Bundled first-party pi extension (sidecar/pi-extension/noexp.ts) not found",
-    ))
+    candidates.into_iter().find(|p| p.is_file()).ok_or_else(|| {
+        AppError::coded(
+            "PI-020",
+            ErrorClass::Bug,
+            "Bundled first-party pi extension (sidecar/pi-extension/noexp.ts) not found",
+        )
+    })
 }
 
-/// Locates the pinned bundled `pi` binary when `NOEXP_PI_BIN` is unset so SHA-256 verification
-/// runs cleanly in both production and `NOEXP_TEST_MODE=1` without scanning user `PATH`.
 pub fn resolve_packaged_pi_override() -> AppResult<(Option<PathBuf>, Vec<PathBuf>)> {
     let repo_root = compile_time_repo_root();
     let search_roots = vec![repo_root.clone()];
     if kernel::env::PI_BIN.get().is_some() {
         return Ok((None, search_roots));
     }
-
     let Some(platform_key) = current_pi_platform_key() else {
         return Ok((None, search_roots));
     };
-    let manifest = embedded_pi_manifest();
-    let Some(asset) = manifest.assets.get(platform_key) else {
+    let Some(asset) = embedded_pi_manifest().assets.get(platform_key) else {
         return Ok((None, search_roots));
     };
-
     let sidecar_exe = if cfg!(windows) {
         "noexp-pi.exe"
     } else {
         "noexp-pi"
     };
+    let dist_rel = Path::new("third_party")
+        .join("pi")
+        .join("dist")
+        .join(platform_key)
+        .join("package")
+        .join(&asset.binary);
     let mut candidates = Vec::new();
     if let Ok(exe) = std::env::current_exe() {
         if let Some(exe_dir) = exe.parent() {
@@ -161,31 +146,13 @@ pub fn resolve_packaged_pi_override() -> AppResult<(Option<PathBuf>, Vec<PathBuf
             }
         }
     }
-    candidates.push(
-        repo_root
-            .join("third_party")
-            .join("pi")
-            .join("dist")
-            .join(platform_key)
-            .join("package")
-            .join(&asset.binary),
-    );
+    candidates.push(repo_root.join(&dist_rel));
     if let Ok(cwd) = std::env::current_dir() {
-        candidates.push(
-            cwd.join("third_party")
-                .join("pi")
-                .join("dist")
-                .join(platform_key)
-                .join("package")
-                .join(&asset.binary),
-        );
+        candidates.push(cwd.join(&dist_rel));
     }
-
-    let explicit = candidates.into_iter().find(|p| p.is_file());
-    Ok((explicit, search_roots))
+    Ok((candidates.into_iter().find(|p| p.is_file()), search_roots))
 }
 
-/// Verifies that the `pi` binary, bundled extension, and host sandbox are ready (`diagnose`).
 pub fn verify_pi_sidecar_ready() -> AppResult<(VerifiedPiBinary, PathBuf, SandboxAvailability)> {
     let ext = resolve_bundled_extension_path()?;
     let (explicit, roots) = resolve_packaged_pi_override()?;
@@ -194,8 +161,7 @@ pub fn verify_pi_sidecar_ready() -> AppResult<(VerifiedPiBinary, PathBuf, Sandbo
         &roots,
         &PiBinaryVerification::EmbeddedManifest,
     )?;
-    let sandbox = probe_pi_sandbox_availability();
-    Ok((verified, ext, sandbox))
+    Ok((verified, ext, probe_pi_sandbox_availability()))
 }
 
 pub fn thinking_level_str(effort: ReasoningEffort, enable_thinking: bool) -> &'static str {
@@ -217,10 +183,8 @@ pub fn thinking_level_str(effort: ReasoningEffort, enable_thinking: bool) -> &'s
 
 fn atomic_write_json(target: &Path, value: &Value) -> AppResult<()> {
     let bytes = serde_json::to_vec_pretty(value)?;
-    if let Ok(existing) = fs::read(target) {
-        if existing == bytes {
-            return Ok(());
-        }
+    if fs::read(target).is_ok_and(|existing| existing == bytes) {
+        return Ok(());
     }
     let parent = target.parent().unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(parent)?;
@@ -234,29 +198,25 @@ fn atomic_write_json(target: &Path, value: &Value) -> AppResult<()> {
     Ok(())
 }
 
-/// Prepared managed agent profile directory + content fingerprint (`mcp.json` + `instructions`).
 pub struct SyncedAgentProfile {
     pub agent_dir: PathBuf,
     pub has_enabled_mcp: bool,
     pub any_tampered: bool,
+    pub enabled_mcp_tools: Vec<String>,
 }
 
-/// Writes `<agent_dir>/{models.json, settings.json, mcp.json}` from SQLite state; returns `has_enabled_mcp`.
 pub fn sync_managed_agent_dir(
     paths: &PiRuntimePaths,
     store: &SqliteStore,
     config: &GlobalConfig,
     proxy_base_url: &str,
     extra_model_ids: &[&str],
-) -> AppResult<bool> {
-    Ok(
-        sync_managed_agent_profile(paths, store, config, proxy_base_url, extra_model_ids, None)?
-            .has_enabled_mcp,
-    )
+) -> AppResult<SyncedAgentProfile> {
+    sync_managed_agent_profile(paths, store, config, proxy_base_url, extra_model_ids, None)
 }
 
-/// Writes a content-addressed managed agent profile directory isolating `models.json` (`samplingParams.instructions`)
-/// and `mcp.json` across concurrent runs and invalidating warm pool entries when plugins/instructions change.
+/// Writes a content-addressed managed agent profile directory isolating `models.json`, `settings.json`,
+/// and `mcp.json` across concurrent runs with distinct models, plugins, or top-level instructions.
 pub fn sync_managed_agent_profile(
     paths: &PiRuntimePaths,
     store: &SqliteStore,
@@ -266,7 +226,6 @@ pub fn sync_managed_agent_profile(
     top_level_instructions: Option<&str>,
 ) -> AppResult<SyncedAgentProfile> {
     paths.ensure_dirs()?;
-
     let mut plugins = store.list_plugins()?;
     let mut any_tampered = false;
     for rec in &mut plugins {
@@ -283,27 +242,10 @@ pub fn sync_managed_agent_profile(
             }
         }
     }
-    let (mcp_json, has_enabled_mcp) = build_managed_mcp_json(&plugins);
+    let (mcp_json, has_enabled_mcp, enabled_mcp_tools) = build_managed_mcp_json(&plugins);
     let clean_instr = top_level_instructions
         .map(str::trim)
         .filter(|s| !s.is_empty());
-
-    let fp_material = format!(
-        "url={proxy_base_url}\nmcp={}\ninstr={}",
-        serde_json::to_string(&mcp_json)?,
-        clean_instr.unwrap_or("")
-    );
-    let fingerprint = kernel::sha256_hex(fp_material.as_bytes())[..12].to_string();
-    let target_agent_dir = if clean_instr.is_none() && !has_enabled_mcp {
-        paths.agent_dir.clone()
-    } else {
-        paths
-            .data_dir
-            .join("pi")
-            .join("agent_profiles")
-            .join(&fingerprint)
-    };
-    fs::create_dir_all(&target_agent_dir)?;
 
     let mut model_ids: BTreeSet<String> = BTreeSet::new();
     model_ids.insert(DEFAULT_MODEL_ID.to_string());
@@ -316,6 +258,26 @@ pub fn sync_managed_agent_profile(
             model_ids.insert(trimmed.to_string());
         }
     }
+
+    let reserve_tokens = match config.compaction.reserve {
+        kernel::CompactionReserve::Default => 30_000,
+        kernel::CompactionReserve::Percent(p) => 2_000 * p,
+        kernel::CompactionReserve::Tokens(t) => t,
+    };
+    let fp_material = format!(
+        "url={proxy_base_url}\ndefault={}\nmodels={model_ids:?}\nreserve={reserve_tokens}:{}\nmcp={}\ninstr={}",
+        config.default_model.trim(),
+        config.compaction.keep_recent_tokens,
+        serde_json::to_string(&mcp_json)?,
+        clean_instr.unwrap_or("")
+    );
+    let fingerprint = kernel::sha256_hex(fp_material.as_bytes())[..16].to_string();
+    let target_agent_dir = paths
+        .data_dir
+        .join("pi")
+        .join("agent_profiles")
+        .join(&fingerprint);
+    fs::create_dir_all(&target_agent_dir)?;
 
     let models_entries: Vec<Value> = model_ids
         .into_iter()
@@ -333,12 +295,7 @@ pub fn sync_managed_agent_profile(
                     "max": "max"
                 },
                 "input": ["text", "image"],
-                "cost": {
-                    "input": 0.0,
-                    "output": 0.0,
-                    "cacheRead": 0.0,
-                    "cacheWrite": 0.0
-                },
+                "cost": { "input": 0.0, "output": 0.0, "cacheRead": 0.0, "cacheWrite": 0.0 },
                 "contextWindow": 200_000,
                 "maxTokens": 16_384
             });
@@ -367,13 +324,6 @@ pub fn sync_managed_agent_profile(
             }
         }
     });
-    atomic_write_json(&target_agent_dir.join("models.json"), &models_json)?;
-
-    let reserve_tokens = match config.compaction.reserve {
-        kernel::CompactionReserve::Default => 30_000,
-        kernel::CompactionReserve::Percent(p) => 2_000 * p,
-        kernel::CompactionReserve::Tokens(t) => t,
-    };
     let settings_json = json!({
         "defaultProvider": PI_PROVIDER_ID,
         "defaultModel": config.default_model,
@@ -389,17 +339,10 @@ pub fn sync_managed_agent_profile(
             "reserveTokens": reserve_tokens,
             "keepRecentTokens": config.compaction.keep_recent_tokens
         },
-        "branchSummary": {
-            "skipPrompt": true
-        },
-        "retry": {
-            "enabled": false,
-            "maxRetries": 0,
-            "provider": {
-                "maxRetries": 0
-            }
-        }
+        "branchSummary": { "skipPrompt": true },
+        "retry": { "enabled": false, "maxRetries": 0, "provider": { "maxRetries": 0 } }
     });
+    atomic_write_json(&target_agent_dir.join("models.json"), &models_json)?;
     atomic_write_json(&target_agent_dir.join("settings.json"), &settings_json)?;
     atomic_write_json(&target_agent_dir.join("mcp.json"), &mcp_json)?;
 
@@ -407,25 +350,8 @@ pub fn sync_managed_agent_profile(
         agent_dir: target_agent_dir,
         has_enabled_mcp,
         any_tampered,
+        enabled_mcp_tools,
     })
-}
-
-fn sanitize_mcp_server_name(raw: &str) -> String {
-    let out: String = raw
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    if out.is_empty() {
-        "plugin".to_string()
-    } else {
-        out
-    }
 }
 
 fn canonicalize_mcp_path(path: &Path) -> PathBuf {
@@ -435,11 +361,10 @@ fn canonicalize_mcp_path(path: &Path) -> PathBuf {
     let mut missing_tail = Vec::new();
     let mut cursor = path;
     while let Some(parent) = cursor.parent() {
-        if let Some(name) = cursor.file_name() {
-            missing_tail.push(name.to_os_string());
-        } else {
+        let Some(name) = cursor.file_name() else {
             break;
-        }
+        };
+        missing_tail.push(name.to_os_string());
         if let Ok(mut canon_parent) = fs::canonicalize(parent) {
             for comp in missing_tail.iter().rev() {
                 canon_parent.push(comp);
@@ -451,7 +376,6 @@ fn canonicalize_mcp_path(path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
-/// Rejects MCP `args`/`entry_path` candidates targeting `<data_dir>` or any sensitive host credential directory.
 pub(crate) fn is_allowed_mcp_host_file_path(
     candidate: &Path,
     data_dir: &Path,
@@ -506,26 +430,30 @@ pub(crate) fn build_single_mcp_server_entry(manifest: &kernel::PluginManifest) -
     }
 }
 
-fn build_managed_mcp_json(plugins: &[PluginRecord]) -> (Value, bool) {
+fn build_managed_mcp_json(plugins: &[PluginRecord]) -> (Value, bool, Vec<String>) {
     let mut servers = serde_json::Map::new();
+    let mut enabled_tools = Vec::new();
     let mut has_enabled = false;
     for rec in plugins {
         if rec.status != PluginStatus::Enabled {
             continue;
         }
-        let server_name = kernel::sanitize_mcp_identifier(&rec.manifest.id);
-        let entry = build_single_mcp_server_entry(&rec.manifest);
-        servers.insert(server_name, entry);
+        servers.insert(
+            sanitize_mcp_identifier(&rec.manifest.id),
+            build_single_mcp_server_entry(&rec.manifest),
+        );
+        for t in &rec.tools {
+            enabled_tools.push(format_mcp_tool_name(&rec.manifest.id, &t.name));
+        }
         has_enabled = true;
     }
-    (json!({ "mcpServers": servers }), has_enabled)
+    (json!({ "mcpServers": servers }), has_enabled, enabled_tools)
 }
 
-/// Materializes user skills into `<data_dir>/pi/skills/<id>/SKILL.md` for `--skill` loading.
 pub fn write_managed_skills(paths: &PiRuntimePaths, skills: &[Skill]) -> AppResult<Vec<PathBuf>> {
     let mut out = Vec::with_capacity(skills.len());
     for skill in skills {
-        let safe_id = sanitize_mcp_server_name(&skill.id);
+        let safe_id = sanitize_mcp_identifier(&skill.id);
         let dir = paths.skills_dir.join(&safe_id);
         fs::create_dir_all(&dir)?;
         let md_path = dir.join("SKILL.md");
@@ -534,12 +462,14 @@ pub fn write_managed_skills(paths: &PiRuntimePaths, skills: &[Skill]) -> AppResu
         } else {
             skill.subtitle.trim()
         };
-        let content = format!(
-            "---\nname: {safe_id}\ndescription: {}\n---\n\n{}\n",
-            desc.replace('\n', " "),
-            skill.system_prompt.trim()
-        );
-        fs::write(&md_path, content)?;
+        fs::write(
+            &md_path,
+            format!(
+                "---\nname: {safe_id}\ndescription: {}\n---\n\n{}\n",
+                desc.replace('\n', " "),
+                skill.system_prompt.trim()
+            ),
+        )?;
         out.push(md_path);
     }
     Ok(out)
@@ -569,11 +499,11 @@ pub fn build_launch_spec(params: LaunchSpecParams<'_>) -> AppResult<PiLaunchSpec
     let session_file = params.session.session_file().map(Path::to_path_buf);
 
     let mut read_only_paths = vec![params.paths.skills_dir.clone()];
-    if let Some(ext_dir) = bundled_extension.parent() {
-        read_only_paths.push(ext_dir.to_path_buf());
-    } else {
-        read_only_paths.push(bundled_extension.clone());
-    }
+    read_only_paths.push(
+        bundled_extension
+            .parent()
+            .map_or_else(|| bundled_extension.clone(), Path::to_path_buf),
+    );
 
     let mut spec = PiLaunchSpec::new(bundled_extension, params.cwd);
     spec.explicit_binary = explicit_binary;
@@ -589,9 +519,9 @@ pub fn build_launch_spec(params: LaunchSpecParams<'_>) -> AppResult<PiLaunchSpec
         if let Ok(raw_mcp) = fs::read_to_string(effective_agent_dir.join("mcp.json")) {
             if let Ok(parsed_mcp) = serde_json::from_str::<Value>(&raw_mcp) {
                 if let Some(servers) = parsed_mcp.get("mcpServers").and_then(Value::as_object) {
+                    let home = kernel::home_dir();
                     for srv in servers.values() {
                         if let Some(args) = srv.get("args").and_then(Value::as_array) {
-                            let home = kernel::home_dir();
                             for arg in args.iter().filter_map(Value::as_str) {
                                 let p = Path::new(arg);
                                 if p.is_absolute()

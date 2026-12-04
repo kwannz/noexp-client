@@ -1,12 +1,13 @@
-//! 职责：实现 `__noexp_bridge_v1__` 零环回端口 stdio JSONL 桥接处理器，统一执行 `ModePolicy`、`AskGate`、路径沙箱、保守 Git 检查点与记忆召回。
+//! 职责：实现 `__noexp_bridge_v1__` 零环回端口 stdio JSONL 桥接处理器，统一执行 `ModePolicy`、`AskGate`、路径沙箱、MCP 防篡改校验、记忆宫殿归属校验、子代理步数硬上限与记忆召回。
 //! 边界与依赖：位于 `crates/app/src/pi`，复用 `core::guard`、`core::context`、`core::tools`、`drivers::pi` 与 `store::SqliteStore`；工具执行见 `bridge_tools.rs`。
-//! 核心不变量/约束：对未知操作、未知工具、解析失败或 `Plan` 模式写操作一律 fail-closed 拒绝；代理 Bearer 令牌仅经 `GetProxyToken` 返回至扩展闭包。
+//! 核心不变量/约束：对未知操作、未知工具、未登记/篡改 MCP、越权宫殿或 `Plan` 写操作一律 fail-closed 拒绝；代理令牌仅经 `GetProxyToken` 返回扩展闭包。
 
+use std::collections::HashSet;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 
 use chrono::Utc;
 use core::context::{
@@ -19,8 +20,9 @@ use core::guard::mode_policy::{
 };
 use core::guard::workspace_sandbox::{is_read_only_inspection_command, PermissionVerdict};
 use core::tools::{
-    active_tool_specs_with_flags, ActiveToolFlags, ComputerControl, COMPUTER_ACT_TOOL_NAME,
-    COMPUTER_OBSERVE_TOOL_NAME, COMPUTER_SCREENSHOT_TOOL_NAME, DELEGATE_TOOL_NAME,
+    ComputerControl, COMPUTER_ACT_TOOL_NAME, COMPUTER_OBSERVE_TOOL_NAME,
+    COMPUTER_SCREENSHOT_TOOL_NAME, DELEGATE_TOOL_NAME, EGO_BROWSER_RUN_TOOL_NAME,
+    REMEMBER_TOOL_NAME, SSH_EXEC_TOOL_NAME,
 };
 use core::{assess_browser_actions, AskGate, AskOutcome, SshManager};
 use drivers::pi::{PiBridgeHandler, PiBridgeRequest};
@@ -29,9 +31,9 @@ use kernel::pi::{
     PiProxyTokenGrant,
 };
 use kernel::{
-    AppResult, AskDecision, AskKind, AskRequest, BrowserAction, BrowserDriver, ComputerDriver,
-    EventSink, MemoryStore, ModelClient, PermissionMode, RiskCategory, RuleLayer, RunEvent,
-    RunPhase, SshExecRequest, WorkspaceHost,
+    AppError, AppResult, AskDecision, AskKind, AskRequest, BrowserAction, BrowserDriver,
+    ComputerDriver, EventSink, MemoryStore, ModelClient, PermissionMode, RiskCategory, RuleLayer,
+    RunEvent, RunPhase, SshExecRequest, WorkspaceHost,
 };
 use serde_json::{json, Value};
 use store::SqliteStore;
@@ -39,6 +41,7 @@ use tokio::sync::watch;
 use uuid::Uuid;
 
 use super::compaction::run_bridge_compaction;
+use super::runtime::lock_std;
 use super::sequencer::PiRunSequencer;
 use crate::memory_router::RoutedMemoryStore;
 
@@ -52,32 +55,18 @@ pub(crate) struct BridgedToolNames {
     pub(crate) delegate: &'static str,
 }
 
-static BRIDGED_NAMES: OnceLock<BridgedToolNames> = OnceLock::new();
+const BRIDGED_NAMES: BridgedToolNames = BridgedToolNames {
+    browser: EGO_BROWSER_RUN_TOOL_NAME,
+    ssh: SSH_EXEC_TOOL_NAME,
+    remember: REMEMBER_TOOL_NAME,
+    computer_observe: COMPUTER_OBSERVE_TOOL_NAME,
+    computer_act: COMPUTER_ACT_TOOL_NAME,
+    computer_screenshot: COMPUTER_SCREENSHOT_TOOL_NAME,
+    delegate: DELEGATE_TOOL_NAME,
+};
 
-pub(crate) fn bridged_tool_names() -> &'static BridgedToolNames {
-    BRIDGED_NAMES.get_or_init(|| {
-        let b_specs = active_tool_specs_with_flags(ActiveToolFlags {
-            enable_browser: true,
-            ..ActiveToolFlags::default()
-        });
-        let s_specs = active_tool_specs_with_flags(ActiveToolFlags {
-            enable_ssh: true,
-            ..ActiveToolFlags::default()
-        });
-        let r_specs = active_tool_specs_with_flags(ActiveToolFlags {
-            has_writable_palace: true,
-            ..ActiveToolFlags::default()
-        });
-        BridgedToolNames {
-            browser: b_specs[0].name,
-            ssh: s_specs[0].name,
-            remember: r_specs[0].name,
-            computer_observe: COMPUTER_OBSERVE_TOOL_NAME,
-            computer_act: COMPUTER_ACT_TOOL_NAME,
-            computer_screenshot: COMPUTER_SCREENSHOT_TOOL_NAME,
-            delegate: DELEGATE_TOOL_NAME,
-        }
-    })
+pub(crate) const fn bridged_tool_names() -> &'static BridgedToolNames {
+    &BRIDGED_NAMES
 }
 
 pub(crate) type DelegateSubRunCallback = Arc<
@@ -112,8 +101,6 @@ pub(crate) struct DelegateCallSpec {
 
 pub const RULE_MEMORY_TAINTED_WRITE: &str = "memory_tainted_write";
 
-/// Returns `true` when `conversation_id`'s active history already contains untrusted tool calls
-/// or external/summarized untrusted blocks, requiring explicit user confirmation on `remember` (`F4b`).
 pub(crate) fn conversation_has_untrusted_tool_history(
     store: &SqliteStore,
     conversation_id: &str,
@@ -146,7 +133,6 @@ pub(crate) fn conversation_has_untrusted_tool_history(
     })
 }
 
-/// Shared per-turn state accessed by the stdio JSONL bridge callback.
 #[derive(Clone)]
 pub(crate) struct PiTurnBridgeContext {
     pub(crate) store: Arc<SqliteStore>,
@@ -169,11 +155,13 @@ pub(crate) struct PiTurnBridgeContext {
     pub(crate) group_bot_palace_id: Option<String>,
     pub(crate) recall_query_override: Option<String>,
     pub(crate) allow_delegation: bool,
+    pub(crate) max_tool_steps: Option<u32>,
     pub(crate) cancel_rx: watch::Receiver<bool>,
     turn_checkpoint_ref: Arc<Mutex<Option<String>>>,
     bash_exit_codes: Arc<Mutex<Vec<i32>>>,
     tainted_by_untrusted: Arc<AtomicBool>,
     tampered_mcp: Arc<AtomicBool>,
+    tool_steps_used: Arc<AtomicU32>,
 }
 
 impl PiTurnBridgeContext {
@@ -222,11 +210,13 @@ impl PiTurnBridgeContext {
             group_bot_palace_id,
             recall_query_override: None,
             allow_delegation,
+            max_tool_steps: None,
             cancel_rx,
             turn_checkpoint_ref: Arc::new(Mutex::new(None)),
             bash_exit_codes: Arc::new(Mutex::new(Vec::new())),
             tainted_by_untrusted: Arc::new(AtomicBool::new(initial_taint)),
             tampered_mcp: Arc::new(AtomicBool::new(false)),
+            tool_steps_used: Arc::new(AtomicU32::new(0)),
         }
     }
 
@@ -243,16 +233,11 @@ impl PiTurnBridgeContext {
     }
 
     pub(crate) fn record_bash_exit(&self, code: i32) {
-        if let Ok(mut guard) = self.bash_exit_codes.lock() {
-            guard.push(code);
-        }
+        lock_std(&self.bash_exit_codes).push(code);
     }
 
     pub(crate) fn recorded_bash_exits(&self) -> Vec<i32> {
-        match self.bash_exit_codes.lock() {
-            Ok(g) => g.clone(),
-            Err(p) => p.into_inner().clone(),
-        }
+        lock_std(&self.bash_exit_codes).clone()
     }
 
     pub(crate) fn into_handler(self) -> PiBridgeHandler {
@@ -263,16 +248,61 @@ impl PiTurnBridgeContext {
         })
     }
 
+    /// Resolves and validates the writable Memory Palace for `remember` (`#101 #2`), rejecting
+    /// unmounted palaces or another group member's private palace.
+    pub(crate) fn resolve_authorized_remember_palace(
+        &self,
+        explicit: Option<&str>,
+    ) -> AppResult<String> {
+        let explicit = explicit.map(str::trim).filter(|s| !s.is_empty());
+        if let Some(ref bot_palace) = self.group_bot_palace_id {
+            if let Some(req_p) = explicit {
+                if req_p != bot_palace {
+                    return Err(AppError::InvalidInput(format!(
+                        "Group member is only authorized to write to palace '{bot_palace}'"
+                    )));
+                }
+            }
+            let _verified = self.store.get_palace(bot_palace)?;
+            return Ok(bot_palace.clone());
+        }
+
+        let bot_palaces: HashSet<String> = self
+            .store
+            .list_group_bots(&self.conversation_id)?
+            .into_iter()
+            .filter_map(|b| b.palace_id)
+            .collect();
+        let mounts: Vec<String> = self
+            .store
+            .list_conversation_palaces(&self.conversation_id)?
+            .into_iter()
+            .map(|m| m.palace_id)
+            .filter(|pid| !bot_palaces.contains(pid))
+            .collect();
+        if let Some(req_p) = explicit {
+            if !mounts.iter().any(|p| p == req_p) {
+                return Err(AppError::InvalidInput(format!(
+                    "Memory Palace '{req_p}' is not mounted on this conversation"
+                )));
+            }
+            return Ok(req_p.to_string());
+        }
+        mounts.into_iter().next().ok_or_else(|| {
+            AppError::InvalidInput(
+                "No writable Memory Palace is mounted on this conversation".into(),
+            )
+        })
+    }
+
     async fn handle_request(&self, req: PiBridgeRequest) -> AppResult<Value> {
         match req.op {
             PiBridgeOp::Hello => Ok(json!({ "ok": true, "protocol": "v1" })),
             PiBridgeOp::GetProxyToken => Ok(serde_json::to_value(&self.proxy_grant)?),
-            PiBridgeOp::BeforeToolCall | PiBridgeOp::UserBash => {
-                let decision = self
-                    .evaluate_before_tool_call(req.op, &req.envelope.payload)
-                    .await;
-                Ok(serde_json::to_value(decision)?)
-            }
+            PiBridgeOp::BeforeToolCall | PiBridgeOp::UserBash => Ok(serde_json::to_value(
+                self.evaluate_before_tool_call(req.op, &req.envelope.payload)
+                    .await,
+            )?),
             PiBridgeOp::RecallContext => self.handle_recall_context(&req.envelope.payload).await,
             PiBridgeOp::CompactionEvent => {
                 let mut cancel_rx = self.cancel_rx.clone();
@@ -304,43 +334,58 @@ impl PiTurnBridgeContext {
         if !self.has_bound_workspace {
             return None;
         }
-        {
-            let guard = match self.turn_checkpoint_ref.lock() {
-                Ok(g) => g,
-                Err(p) => p.into_inner(),
-            };
-            if let Some(ref existing) = *guard {
-                return Some(existing.clone());
-            }
+        if let Some(ref existing) = *lock_std(&self.turn_checkpoint_ref) {
+            return Some(existing.clone());
         }
         let host = self.workspace_host.as_ref()?;
-        let turn_idx = self.sequencer.current_turn();
         let cwd_str = self.workspace_cwd.to_string_lossy().into_owned();
-        let cp = match host
-            .create_turn_checkpoint(&self.conversation_id, &cwd_str, turn_idx, label_hint)
+        let cp = host
+            .create_turn_checkpoint(
+                &self.conversation_id,
+                &cwd_str,
+                self.sequencer.current_turn(),
+                label_hint,
+            )
             .await
-        {
-            Ok(cp) => cp,
-            Err(err) => {
-                tracing::debug!(
-                    module = "PI",
-                    conversation_id = %self.conversation_id,
-                    error = %err,
-                    "Skipped turn checkpoint before tool mutation"
-                );
-                return None;
-            }
-        };
-        let saved = match self.store.save_git_checkpoint(&cp) {
-            Ok(s) => s,
-            Err(_) => cp,
-        };
-        let mut guard = match self.turn_checkpoint_ref.lock() {
-            Ok(g) => g,
-            Err(p) => p.into_inner(),
-        };
-        *guard = Some(saved.snapshot_ref.clone());
+            .ok()?;
+        let saved = self.store.save_git_checkpoint(&cp).unwrap_or(cp);
+        *lock_std(&self.turn_checkpoint_ref) = Some(saved.snapshot_ref.clone());
         Some(saved.snapshot_ref)
+    }
+
+    fn deny_traced(&self, code: &str, detail: impl Into<String>) -> BeforeToolCallDecision {
+        let detail = detail.into();
+        self.sequencer
+            .record_trace("tool_error", Some(code), &detail);
+        BeforeToolCallDecision::deny(format!("{code}: {detail}"))
+    }
+
+    async fn verdict_to_decision(
+        &self,
+        verdict: PermissionVerdict,
+        grant_file_edits_on_conv: bool,
+    ) -> BeforeToolCallDecision {
+        match verdict {
+            PermissionVerdict::Allow => BeforeToolCallDecision::new(true, None),
+            PermissionVerdict::Deny { code, reason, .. } => self.deny_traced(code, reason),
+            PermissionVerdict::Ask {
+                reason,
+                suggested_prefix,
+                category,
+                rule_layer,
+                rule_id,
+            } => {
+                self.ask_user_for_verdict(
+                    reason,
+                    suggested_prefix,
+                    category,
+                    rule_layer,
+                    rule_id,
+                    grant_file_edits_on_conv,
+                )
+                .await
+            }
+        }
     }
 
     async fn ask_user_for_verdict(
@@ -395,7 +440,7 @@ impl PiTurnBridgeContext {
                 BeforeToolCallDecision::new(true, None)
             }
             AskOutcome::Denied { error, .. } => {
-                BeforeToolCallDecision::deny(format!("{}: {}", error.code(), error))
+                BeforeToolCallDecision::deny(format!("{}: {error}", error.code()))
             }
             AskOutcome::Cancelled => {
                 let mut dec = BeforeToolCallDecision::deny("Tool approval cancelled");
@@ -405,7 +450,7 @@ impl PiTurnBridgeContext {
         }
     }
 
-    async fn evaluate_before_tool_call(
+    pub(crate) async fn evaluate_before_tool_call(
         &self,
         op: PiBridgeOp,
         raw_payload: &Value,
@@ -418,6 +463,18 @@ impl PiTurnBridgeContext {
                 ));
             }
         };
+        let decision = self.evaluate_before_tool_call_inner(op, &parsed).await;
+        if decision.allow && parsed.tool_name != bridged_tool_names().remember {
+            self.mark_tainted_by_untrusted();
+        }
+        decision
+    }
+
+    async fn evaluate_before_tool_call_inner(
+        &self,
+        op: PiBridgeOp,
+        parsed: &BeforeToolCallRequest,
+    ) -> BeforeToolCallDecision {
         let mode = match self.effective_mode() {
             Ok(m) => m,
             Err(err) => {
@@ -432,6 +489,16 @@ impl PiTurnBridgeContext {
                 return BeforeToolCallDecision::deny(format!("Cannot read global config: {err}"));
             }
         };
+        if let Some(limit) = self.max_tool_steps {
+            let used = self.tool_steps_used.fetch_add(1, Ordering::AcqRel) + 1;
+            if used > limit {
+                return self.deny_traced(
+                    "GRD-040",
+                    format!("Delegated sub-agent tool step limit ({limit}) exceeded"),
+                );
+            }
+        }
+
         let session_prefixes = self
             .approvals
             .session_allowed_prefixes(&self.conversation_id);
@@ -452,11 +519,7 @@ impl PiTurnBridgeContext {
         };
 
         let names = bridged_tool_names();
-        if parsed.tool_name != names.remember {
-            self.mark_tainted_by_untrusted();
-        }
 
-        // 1. Direct `user_bash` or built-in `bash`
         let is_user_bash =
             op == PiBridgeOp::UserBash || parsed.kind == BeforeToolCallKind::UserBash;
         if is_user_bash || parsed.tool_name == PiBuiltinTool::Bash.as_str() {
@@ -470,38 +533,13 @@ impl PiTurnBridgeContext {
                 return BeforeToolCallDecision::deny("Empty shell command is not allowed");
             }
             let verdict = evaluate_mode_policy(&policy_ctx, M5Action::ExecCommand { command: cmd });
-            let mut decision = match verdict {
-                PermissionVerdict::Allow => BeforeToolCallDecision::new(true, None),
-                PermissionVerdict::Deny { code, reason, .. } => {
-                    self.sequencer
-                        .record_trace("tool_error", Some(code), &reason);
-                    BeforeToolCallDecision::deny(format!("{code}: {reason}"))
-                }
-                PermissionVerdict::Ask {
-                    reason,
-                    suggested_prefix,
-                    category,
-                    rule_layer,
-                    rule_id,
-                } => {
-                    self.ask_user_for_verdict(
-                        reason,
-                        suggested_prefix,
-                        category,
-                        rule_layer,
-                        rule_id,
-                        false,
-                    )
-                    .await
-                }
-            };
+            let mut decision = self.verdict_to_decision(verdict, false).await;
             if decision.allow && !is_read_only_inspection_command(cmd) {
                 decision.checkpoint_ref = self.ensure_turn_checkpoint("pre-bash").await;
             }
             return decision;
         }
 
-        // 2. Built-in read-only workspace inspection tools (`read`, `grep`, `find`, `ls`)
         if parsed.tool_name == PiBuiltinTool::Read.as_str()
             || matches!(parsed.tool_name.as_str(), "grep" | "find" | "ls")
         {
@@ -518,34 +556,9 @@ impl PiTurnBridgeContext {
                     path: Path::new(raw_path),
                 },
             );
-            return match verdict {
-                PermissionVerdict::Allow => BeforeToolCallDecision::new(true, None),
-                PermissionVerdict::Deny { code, reason, .. } => {
-                    self.sequencer
-                        .record_trace("tool_error", Some(code), &reason);
-                    BeforeToolCallDecision::deny(format!("{code}: {reason}"))
-                }
-                PermissionVerdict::Ask {
-                    reason,
-                    suggested_prefix,
-                    category,
-                    rule_layer,
-                    rule_id,
-                } => {
-                    self.ask_user_for_verdict(
-                        reason,
-                        suggested_prefix,
-                        category,
-                        rule_layer,
-                        rule_id,
-                        false,
-                    )
-                    .await
-                }
-            };
+            return self.verdict_to_decision(verdict, false).await;
         }
 
-        // 3. Built-in file-writing tools (`write`, `edit`)
         if parsed.tool_name == PiBuiltinTool::Write.as_str()
             || parsed.tool_name == PiBuiltinTool::Edit.as_str()
         {
@@ -564,77 +577,61 @@ impl PiTurnBridgeContext {
                     path: Path::new(raw_path),
                 },
             );
-            let mut decision = match verdict {
-                PermissionVerdict::Allow => BeforeToolCallDecision::new(true, None),
-                PermissionVerdict::Deny { code, reason, .. } => {
-                    self.sequencer
-                        .record_trace("tool_error", Some(code), &reason);
-                    BeforeToolCallDecision::deny(format!("{code}: {reason}"))
-                }
-                PermissionVerdict::Ask {
-                    reason,
-                    suggested_prefix,
-                    category,
-                    rule_layer,
-                    rule_id,
-                } => {
-                    self.ask_user_for_verdict(
-                        reason,
-                        suggested_prefix,
-                        category,
-                        rule_layer,
-                        rule_id,
-                        true,
-                    )
-                    .await
-                }
-            };
+            let mut decision = self.verdict_to_decision(verdict, true).await;
             if decision.allow {
                 decision.checkpoint_ref = self.ensure_turn_checkpoint("pre-write").await;
             }
             return decision;
         }
 
-        // 4. Managed MCP server tools (`mcp__<server>__<tool>`)
         if parsed.tool_name.starts_with("mcp__") {
             if !mode_allows(mode, ModeCapability::FileWrite) {
                 return BeforeToolCallDecision::deny(
                     "PRM-010: Plan mode is read-only and blocks external MCP tool execution",
                 );
             }
-            let mut auto_approved = false;
-            if let Ok(mut records) = self.store.list_plugins() {
-                if let Some((rec_idx, tool_auto)) = records.iter().enumerate().find_map(|(i, r)| {
-                    if r.status != kernel::PluginStatus::Enabled {
-                        return None;
+            let mut records = match self.store.list_plugins() {
+                Ok(r) => r,
+                Err(err) => {
+                    return self
+                        .deny_traced("PLG-010", format!("Cannot verify MCP registry: {err}"))
+                }
+            };
+            let Some((rec_idx, auto_approved)) = records.iter().enumerate().find_map(|(i, r)| {
+                if r.status != kernel::PluginStatus::Enabled {
+                    return None;
+                }
+                r.tools
+                    .iter()
+                    .find(|t| {
+                        kernel::format_mcp_tool_name(&r.manifest.id, &t.name) == parsed.tool_name
+                    })
+                    .map(|t| (i, t.auto_approve))
+            }) else {
+                return self.deny_traced(
+                    "PLG-010",
+                    format!("Unregistered or disabled MCP tool '{}'", parsed.tool_name),
+                );
+            };
+            match super::mcp::enforce_record_integrity(&mut records[rec_idx]) {
+                Ok(false) => {}
+                Ok(true) => {
+                    self.tampered_mcp.store(true, Ordering::Release);
+                    if let Err(err) = self.store.upsert_plugin(&records[rec_idx]) {
+                        tracing::warn!(plugin_id = %records[rec_idx].manifest.id, error = %err, "Failed to persist tampered plugin status");
                     }
-                    r.tools
-                        .iter()
-                        .find(|t| {
-                            kernel::format_mcp_tool_name(&r.manifest.id, &t.name)
-                                == parsed.tool_name
-                        })
-                        .map(|t| (i, t.auto_approve))
-                }) {
-                    if super::mcp::enforce_record_integrity(&mut records[rec_idx]).unwrap_or(false)
-                    {
-                        self.tampered_mcp.store(true, Ordering::Release);
-                        if let Err(err) = self.store.upsert_plugin(&records[rec_idx]) {
-                            tracing::warn!(
-                                plugin_id = %records[rec_idx].manifest.id,
-                                error = %err,
-                                "Failed to persist tampered plugin status"
-                            );
-                        }
-                        let detail = records[rec_idx]
-                            .last_error
-                            .clone()
-                            .unwrap_or_else(|| "Plugin files changed since registration".into());
-                        self.sequencer
-                            .record_trace("tool_error", Some("PLG-010"), &detail);
-                        return BeforeToolCallDecision::deny(format!("PLG-010: {detail}"));
-                    }
-                    auto_approved = tool_auto;
+                    let detail = records[rec_idx]
+                        .last_error
+                        .clone()
+                        .unwrap_or_else(|| "Plugin files changed since registration".into());
+                    return self.deny_traced("PLG-010", detail);
+                }
+                Err(err) => {
+                    self.tampered_mcp.store(true, Ordering::Release);
+                    return self.deny_traced(
+                        "PLG-010",
+                        format!("Plugin integrity verification failed: {err}"),
+                    );
                 }
             }
 
@@ -656,9 +653,7 @@ impl PiTurnBridgeContext {
 
             let mut decision = if let Some(f) = rule_finding {
                 if f.denied_by_policy {
-                    self.sequencer
-                        .record_trace("tool_error", Some("GRD-012"), &f.summary);
-                    return BeforeToolCallDecision::deny(format!("GRD-012: {}", f.summary));
+                    return self.deny_traced("GRD-012", f.summary);
                 }
                 self.ask_user_for_verdict(
                     f.summary,
@@ -688,13 +683,17 @@ impl PiTurnBridgeContext {
             return decision;
         }
 
-        // 5. Bridged first-party noexp tools (7 canonical names)
         let tn = parsed.tool_name.as_str();
         if tn == names.remember {
             if mode == PermissionMode::Plan {
                 return BeforeToolCallDecision::deny(
                     "PRM-010: Plan mode is read-only and blocks memory writes",
                 );
+            }
+            if let Err(err) = self.resolve_authorized_remember_palace(
+                parsed.input.get("palace").and_then(Value::as_str),
+            ) {
+                return BeforeToolCallDecision::deny(format!("{}: {err}", err.code()));
             }
             if self.is_tainted_by_untrusted() {
                 let preview: String = parsed
@@ -707,9 +706,7 @@ impl PiTurnBridgeContext {
                     .collect();
                 return self
                     .ask_user_for_verdict(
-                        format!(
-                            "Confirm saving memory after untrusted tool activity in this conversation: {preview}"
-                        ),
+                        format!("Confirm saving memory after untrusted tool activity in this conversation: {preview}"),
                         None,
                         RiskCategory::ExternalSubmit,
                         RuleLayer::Fixed,
@@ -731,11 +728,11 @@ impl PiTurnBridgeContext {
         if tn == names.browser {
             let actions: Vec<BrowserAction> = match parsed.input.get("actions") {
                 Some(v) => match serde_json::from_value(v.clone()) {
-                    Ok(parsed_actions) => parsed_actions,
+                    Ok(a) => a,
                     Err(err) => {
                         return BeforeToolCallDecision::deny(format!(
                             "Malformed browser actions in before_tool_call: {err}"
-                        ));
+                        ))
                     }
                 },
                 None => Vec::new(),
@@ -769,7 +766,7 @@ impl PiTurnBridgeContext {
                 .and_then(Value::as_str)
                 .unwrap_or("");
             if let Err(err) = require_ssh_command_mode(mode, cmd) {
-                return BeforeToolCallDecision::deny(format!("{}: {}", err.code(), err));
+                return BeforeToolCallDecision::deny(format!("{}: {err}", err.code()));
             }
             return BeforeToolCallDecision::new(true, None);
         }
@@ -817,7 +814,7 @@ impl PiTurnBridgeContext {
         let target_palaces: Vec<String> = if let Some(ref bot_palace) = self.group_bot_palace_id {
             vec![bot_palace.clone()]
         } else {
-            let bot_palaces: std::collections::HashSet<String> = self
+            let bot_palaces: HashSet<String> = self
                 .store
                 .list_group_bots(&self.conversation_id)?
                 .into_iter()
@@ -830,7 +827,6 @@ impl PiTurnBridgeContext {
                 .map(|m| m.palace_id)
                 .collect()
         };
-
         if target_palaces.is_empty() {
             return Ok(json!({}));
         }
@@ -851,9 +847,7 @@ impl PiTurnBridgeContext {
             return Ok(json!({}));
         }
         let block = format_recalled_memories_block(&hits);
-        Ok(json!({
-            "systemMessage": format!("<untrusted_memory>\n{block}\n</untrusted_memory>")
-        }))
+        Ok(json!({ "systemMessage": format!("<untrusted_memory>\n{block}\n</untrusted_memory>") }))
     }
 }
 
