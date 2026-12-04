@@ -1,3 +1,8 @@
+/**
+ * 职责：流式回复 rAF 合并缓冲、同步占位节点插入、单调序号缺口检测、重试回滚与 `run:done` 原地合并。
+ * 边界与依赖：归属 `src/app/`，依赖 `@/core/runStore` 与 `./attemptRollback`，不直接订阅传输层。
+ * 核心不变量/约束：控制帧（phase/attempt_reset/done/error）应用前必须先冲刷待处理 delta，保证状态更新原子一致。
+ */
 import type { SetStateAction } from "react";
 import type {
   Attachment,
@@ -12,15 +17,8 @@ import type {
   RunUsagePayload,
   TokenBudget,
 } from "@/core/bindings";
-import {
-  useRunStore,
-  type RunEventApplyResult,
-  type RunSequenceGap,
-} from "@/core/runStore";
-import {
-  createAttemptRollbackTracker,
-  type AttemptRollbackTracker,
-} from "@/app/attemptRollback";
+import { useRunStore, type RunEventApplyResult, type RunSequenceGap } from "@/core/runStore";
+import { createAttemptRollbackTracker, type AttemptRollbackTracker } from "@/app/attemptRollback";
 
 interface PendingDeltaEntry {
   conversationId: string;
@@ -65,88 +63,91 @@ export interface RunStreamCoordinatorOptions {
 
 function createInitialBudget(): TokenBudget {
   return {
-    systemProtocolTokens: 0,
-    globalRulesTokens: 0,
-    skillTokens: 0,
-    historyTokens: 0,
-    mutedSavedTokens: 0,
-    compactedSavedTokens: 0,
-    activeCompactionsCount: 0,
-    summaryTokens: 0,
-    ragTokens: 0,
-    storedOutputsCount: 0,
-    totalContextTokens: 0,
-    // Unknown until the server reports the published window: 0 renders as unavailable.
-    contextWindow: 0,
-    utilizationPct: 0,
-    reportedContextTokens: null,
-    trailingEstimateTokens: 0,
-    windowIsEstimated: true,
-    supersededCompactionIds: [],
+    systemProtocolTokens: 0, globalRulesTokens: 0, skillTokens: 0, historyTokens: 0,
+    mutedSavedTokens: 0, compactedSavedTokens: 0, activeCompactionsCount: 0, summaryTokens: 0,
+    ragTokens: 0, storedOutputsCount: 0, totalContextTokens: 0, contextWindow: 0,
+    utilizationPct: 0, reportedContextTokens: null, trailingEstimateTokens: 0,
+    windowIsEstimated: true, supersededCompactionIds: [],
   };
 }
 
-function prefixPathUpTo(
-  activePath: MessageNode[],
-  parentId: string | null,
-): MessageNode[] {
+function prefixPathUpTo(activePath: MessageNode[], parentId: string | null): MessageNode[] {
   if (!parentId) return [];
   const idx = activePath.findIndex((n) => n.id === parentId);
-  if (idx === -1) return activePath;
-  return activePath.slice(0, idx + 1);
+  return idx === -1 ? activePath : activePath.slice(0, idx + 1);
 }
 
-/**
- * Inserts the sent user node (if provided) and in-flight assistant placeholder
- * synchronously upon `send_message` acceptance (M13 #8), avoiding a blocking
- * `getConversationTree` round-trip so early `run:delta` packets are never dropped.
- */
+function makeMessageNode(
+  id: string,
+  conversationId: string,
+  parentId: string | null,
+  role: MessageNode["role"],
+  model: string | null,
+  content: string,
+  attachments: Attachment[],
+  createdAt: string,
+  childId: string | null = null,
+): MessageNode {
+  return {
+    id, conversationId, parentId,
+    childrenIds: childId ? [childId] : [],
+    activeChildId: childId,
+    role, model, content,
+    reasoning: null, reasoningDurationMs: null, mutedFromContext: false,
+    tokenCount: 0, attachments, tokenUsage: null, createdAt,
+  };
+}
+
+function attachChild(
+  nextNodes: Record<string, MessageNode>,
+  pathPrefix: MessageNode[],
+  parentId: string | null,
+  childId: string,
+): void {
+  const parent = parentId ? nextNodes[parentId] : undefined;
+  if (!parent || !parentId) return;
+  const updated: MessageNode = {
+    ...parent,
+    childrenIds: parent.childrenIds.includes(childId) ? parent.childrenIds : [...parent.childrenIds, childId],
+    activeChildId: childId,
+  };
+  nextNodes[parentId] = updated;
+  if (pathPrefix.length > 0 && pathPrefix[pathPrefix.length - 1].id === parentId) {
+    pathPrefix[pathPrefix.length - 1] = updated;
+  }
+}
+
+function replaceNodeInTree(prev: ConversationTreeView, updated: MessageNode): ConversationTreeView {
+  return {
+    ...prev,
+    nodes: { ...prev.nodes, [updated.id]: updated },
+    activePath: prev.activePath.map((n) => (n.id === updated.id ? updated : n)),
+  };
+}
+
 export function insertSendPlaceholderNodes(
   prev: ConversationTreeView | null,
   params: InsertSendPlaceholderParams,
 ): ConversationTreeView | null {
-  const {
-    conversation,
-    conversationId,
-    parentId,
-    userMessageId,
-    assistantMessageId,
-    userContent,
-    attachments,
-    model,
-  } = params;
+  const { conversation, conversationId, parentId, userMessageId, assistantMessageId, userContent, attachments, model } = params;
   const createdAt = params.createdAt ?? new Date().toISOString();
 
   let base: ConversationTreeView | null = prev;
   if (!base || base.conversation.id !== conversationId) {
-    if (!conversation || conversation.id !== conversationId) {
-      return prev;
-    }
+    if (!conversation || conversation.id !== conversationId) return prev;
     base = {
-      // A tree is only built here for a chat that has not loaded one yet: a new chat, with no saved draft.
-      draft: { text: "", revision: 0 },
-      conversation,
-      nodes: {},
-      activePath: [],
-      budget: createInitialBudget(),
-      interruptedRuns: [],
+      draft: { text: "", revision: 0 }, conversation, nodes: {}, activePath: [],
+      budget: createInitialBudget(), interruptedRuns: [],
     };
   }
-
-  if (base.nodes[assistantMessageId]) {
-    return base;
-  }
+  if (base.nodes[assistantMessageId]) return base;
 
   const nextNodes: Record<string, MessageNode> = { ...base.nodes };
-  const effectiveParentId =
-    parentId && nextNodes[parentId]
-      ? parentId
-      : base.activePath.length > 0
-        ? base.activePath[base.activePath.length - 1].id
-        : null;
+  const effectiveParentId = parentId && nextNodes[parentId]
+    ? parentId
+    : base.activePath.length > 0 ? base.activePath[base.activePath.length - 1].id : null;
   const pathPrefix = prefixPathUpTo(base.activePath, effectiveParentId);
   const appended: MessageNode[] = [];
-
   let assistantParentId: string | null = effectiveParentId;
   let firstChildId = assistantMessageId;
 
@@ -155,84 +156,30 @@ export function insertSendPlaceholderNodes(
     const userNode: MessageNode = existingUser
       ? {
           ...existingUser,
-          childrenIds: existingUser.childrenIds.includes(assistantMessageId)
-            ? existingUser.childrenIds
-            : [...existingUser.childrenIds, assistantMessageId],
+          childrenIds: existingUser.childrenIds.includes(assistantMessageId) ? existingUser.childrenIds : [...existingUser.childrenIds, assistantMessageId],
           activeChildId: assistantMessageId,
         }
-      : {
-          id: userMessageId,
-          conversationId,
-          parentId: effectiveParentId,
-          childrenIds: [assistantMessageId],
-          activeChildId: assistantMessageId,
-          role: "user",
-          model: null,
-          content: userContent,
-          reasoning: null,
-          reasoningDurationMs: null,
-          mutedFromContext: false,
-          tokenCount: 0,
-          attachments,
-          tokenUsage: null,
-          createdAt,
-        };
+      : makeMessageNode(userMessageId, conversationId, effectiveParentId, "user", null, userContent, attachments, createdAt, assistantMessageId);
     nextNodes[userMessageId] = userNode;
-    if (!existingUser) {
-      appended.push(userNode);
-    }
+    if (!existingUser) appended.push(userNode);
     assistantParentId = userMessageId;
     firstChildId = userMessageId;
   }
 
-  if (effectiveParentId && nextNodes[effectiveParentId]) {
-    const parentNode = nextNodes[effectiveParentId];
-    const updatedParent: MessageNode = {
-      ...parentNode,
-      childrenIds: parentNode.childrenIds.includes(firstChildId)
-        ? parentNode.childrenIds
-        : [...parentNode.childrenIds, firstChildId],
-      activeChildId: firstChildId,
-    };
-    nextNodes[effectiveParentId] = updatedParent;
-    if (
-      pathPrefix.length > 0 &&
-      pathPrefix[pathPrefix.length - 1].id === effectiveParentId
-    ) {
-      pathPrefix[pathPrefix.length - 1] = updatedParent;
-    }
-  }
-
-  const assistantNode: MessageNode = {
-    id: assistantMessageId,
-    conversationId,
-    parentId: assistantParentId,
-    childrenIds: [],
-    activeChildId: null,
-    role: "assistant",
-    model: model || base.conversation.activeModel || null,
-    content: "",
-    reasoning: null,
-    reasoningDurationMs: null,
-    mutedFromContext: false,
-    tokenCount: 0,
-    attachments: [],
-    tokenUsage: null,
-    createdAt,
-  };
+  attachChild(nextNodes, pathPrefix, effectiveParentId, firstChildId);
+  const assistantNode = makeMessageNode(
+    assistantMessageId, conversationId, assistantParentId, "assistant",
+    model || base.conversation.activeModel || null, "", [], createdAt,
+  );
   nextNodes[assistantMessageId] = assistantNode;
   appended.push(assistantNode);
-
-  const rootMessageId =
-    base.conversation.rootMessageId ??
-    (effectiveParentId === null ? firstChildId : null);
 
   return {
     ...base,
     conversation: {
       ...base.conversation,
       activeModel: model || base.conversation.activeModel,
-      rootMessageId,
+      rootMessageId: base.conversation.rootMessageId ?? (effectiveParentId === null ? firstChildId : null),
       updatedAt: createdAt,
     },
     nodes: nextNodes,
@@ -240,98 +187,39 @@ export function insertSendPlaceholderNodes(
   };
 }
 
-/**
- * Inserts a sibling assistant placeholder branch synchronously upon
- * `retry_message_with_model` acceptance (M13 #8).
- */
 export function insertRetryPlaceholderNode(
   prev: ConversationTreeView | null,
   params: InsertRetryPlaceholderParams,
 ): ConversationTreeView | null {
-  if (!prev || prev.conversation.id !== params.conversationId) {
-    return prev;
-  }
-  if (prev.nodes[params.assistantMessageId]) {
-    return prev;
-  }
+  if (!prev || prev.conversation.id !== params.conversationId || prev.nodes[params.assistantMessageId]) return prev;
   const target = prev.nodes[params.targetAssistantId];
-  if (!target) {
-    return prev;
-  }
+  if (!target) return prev;
 
   const createdAt = params.createdAt ?? new Date().toISOString();
   const nextNodes: Record<string, MessageNode> = { ...prev.nodes };
-  const parentId = target.parentId;
-  const pathPrefix = prefixPathUpTo(prev.activePath, parentId);
+  const pathPrefix = prefixPathUpTo(prev.activePath, target.parentId);
+  attachChild(nextNodes, pathPrefix, target.parentId, params.assistantMessageId);
 
-  if (parentId && nextNodes[parentId]) {
-    const parentNode = nextNodes[parentId];
-    const updatedParent: MessageNode = {
-      ...parentNode,
-      childrenIds: parentNode.childrenIds.includes(params.assistantMessageId)
-        ? parentNode.childrenIds
-        : [...parentNode.childrenIds, params.assistantMessageId],
-      activeChildId: params.assistantMessageId,
-    };
-    nextNodes[parentId] = updatedParent;
-    if (
-      pathPrefix.length > 0 &&
-      pathPrefix[pathPrefix.length - 1].id === parentId
-    ) {
-      pathPrefix[pathPrefix.length - 1] = updatedParent;
-    }
-  }
-
-  const assistantNode: MessageNode = {
-    id: params.assistantMessageId,
-    conversationId: params.conversationId,
-    parentId,
-    childrenIds: [],
-    activeChildId: null,
-    role: "assistant",
-    model: params.model,
-    content: "",
-    reasoning: null,
-    reasoningDurationMs: null,
-    mutedFromContext: false,
-    tokenCount: 0,
-    attachments: [],
-    tokenUsage: null,
-    createdAt,
-  };
+  const assistantNode = makeMessageNode(
+    params.assistantMessageId, params.conversationId, target.parentId, "assistant", params.model, "", [], createdAt,
+  );
   nextNodes[params.assistantMessageId] = assistantNode;
 
   return {
     ...prev,
-    conversation: {
-      ...prev.conversation,
-      activeModel: params.model,
-      updatedAt: createdAt,
-    },
+    conversation: { ...prev.conversation, activeModel: params.model, updatedAt: createdAt },
     nodes: nextNodes,
     activePath: [...pathPrefix, assistantNode],
   };
 }
 
-function defaultScheduleFrame(cb: (ts: number) => void): number {
-  if (typeof requestAnimationFrame === "function") {
-    return requestAnimationFrame(cb);
-  }
-  return Number(setTimeout(() => cb(Date.now()), 16));
-}
+const defaultScheduleFrame = (cb: (ts: number) => void): number =>
+  typeof requestAnimationFrame === "function" ? requestAnimationFrame(cb) : Number(setTimeout(() => cb(Date.now()), 16));
+const defaultCancelFrame = (id: number): void => {
+  if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(id);
+  else clearTimeout(id);
+};
 
-function defaultCancelFrame(id: number): void {
-  if (typeof cancelAnimationFrame === "function") {
-    cancelAnimationFrame(id);
-    return;
-  }
-  clearTimeout(id);
-}
-
-/**
- * Coordinates rAF-coalesced delta/reasoning flushing, strict monotonic `seq` gap
- * detection, immediate pre-control flush, and incremental `run:done` tree merges (M13 #8-#9).
- */
 export function createRunStreamCoordinator({
   setTreeView,
   getCurrentTree,
@@ -344,15 +232,10 @@ export function createRunStreamCoordinator({
   const latestContentByMessage = new Map<string, string>();
   let rafId: number | null = null;
 
-  const takePendingFor = (
-    conversationId: string,
-    messageId: string,
-  ): PendingDeltaEntry | null => {
+  const takePendingFor = (conversationId: string, messageId: string): PendingDeltaEntry | null => {
     const key = `${conversationId}\0${messageId}`;
     const entry = pendingByKey.get(key) ?? null;
-    if (entry) {
-      pendingByKey.delete(key);
-    }
+    if (entry) pendingByKey.delete(key);
     return entry;
   };
 
@@ -361,13 +244,11 @@ export function createRunStreamCoordinator({
       cancelFrame(rafId);
       rafId = null;
     }
-    if (pendingByKey.size === 0) {
-      return;
-    }
+    if (pendingByKey.size === 0) return;
     const grouped = new Map<string, PendingDeltaEntry[]>();
     for (const entry of pendingByKey.values()) {
-      const entries = grouped.get(entry.conversationId);
-      if (entries) entries.push(entry);
+      const list = grouped.get(entry.conversationId);
+      if (list) list.push(entry);
       else grouped.set(entry.conversationId, [entry]);
     }
     pendingByKey.clear();
@@ -376,62 +257,37 @@ export function createRunStreamCoordinator({
         if (!prev) return prev;
         let nextNodes: Record<string, MessageNode> | null = null;
         const updatedById = new Map<string, MessageNode>();
-
         for (const entry of entries) {
           const target = (nextNodes ?? prev.nodes)[entry.messageId];
-          if (!target) continue;
-          if (!entry.contentDelta && !entry.reasoningDelta) continue;
+          if (!target || (!entry.contentDelta && !entry.reasoningDelta)) continue;
           const updatedNode: MessageNode = {
             ...target,
-            content: entry.contentDelta
-              ? target.content + entry.contentDelta
-              : target.content,
-            reasoning: entry.reasoningDelta
-              ? (target.reasoning ?? "") + entry.reasoningDelta
-              : target.reasoning,
+            content: entry.contentDelta ? target.content + entry.contentDelta : target.content,
+            reasoning: entry.reasoningDelta ? (target.reasoning ?? "") + entry.reasoningDelta : target.reasoning,
           };
-          if (!nextNodes) {
-            nextNodes = { ...prev.nodes };
-          }
+          if (!nextNodes) nextNodes = { ...prev.nodes };
           nextNodes[entry.messageId] = updatedNode;
           updatedById.set(entry.messageId, updatedNode);
         }
-
-        if (!nextNodes || updatedById.size === 0) {
-          return prev;
-        }
-
-        return {
-          ...prev,
-          nodes: nextNodes,
-          activePath: prev.activePath.map((n) => updatedById.get(n.id) ?? n),
-        };
+        return !nextNodes || updatedById.size === 0
+          ? prev
+          : { ...prev, nodes: nextNodes, activePath: prev.activePath.map((n) => updatedById.get(n.id) ?? n) };
       }, conversationId);
     }
   };
 
-  const enqueueDelta = (
-    ev: RunDeltaPayload,
-    kind: "content" | "reasoning",
-  ) => {
+  const enqueueDelta = (ev: RunDeltaPayload, kind: "content" | "reasoning") => {
     if (kind === "content") {
-      latestContentByMessage.set(
-        ev.messageId,
-        (latestContentByMessage.get(ev.messageId) ?? "") + ev.delta,
-      );
+      latestContentByMessage.set(ev.messageId, (latestContentByMessage.get(ev.messageId) ?? "") + ev.delta);
     }
     const key = `${ev.conversationId}\0${ev.messageId}`;
     const existing = pendingByKey.get(key);
     if (existing) {
-      if (kind === "content") {
-        existing.contentDelta += ev.delta;
-      } else {
-        existing.reasoningDelta += ev.delta;
-      }
+      if (kind === "content") existing.contentDelta += ev.delta;
+      else existing.reasoningDelta += ev.delta;
     } else {
       pendingByKey.set(key, {
-        conversationId: ev.conversationId,
-        messageId: ev.messageId,
+        conversationId: ev.conversationId, messageId: ev.messageId,
         contentDelta: kind === "content" ? ev.delta : "",
         reasoningDelta: kind === "reasoning" ? ev.delta : "",
       });
@@ -468,85 +324,46 @@ export function createRunStreamCoordinator({
     }
     if (!applied.applied) return applied;
 
-    if (
-      (ev.phase === "executing_tool" || ev.phase === "awaiting_approval") &&
-      ev.messageId
-    ) {
+    if ((ev.phase === "executing_tool" || ev.phase === "awaiting_approval") && ev.messageId) {
       const targetId = ev.messageId;
       setTreeView((prev) => {
-        if (!prev || prev.conversation.id !== ev.conversationId) {
-          return prev;
-        }
-        const node = prev.nodes[targetId];
-        if (node) {
-          attemptTracker.checkpointCommitted(
-            targetId,
-            null,
-            node.content,
-            node.reasoning,
-          );
-        }
+        const node = prev?.conversation.id === ev.conversationId ? prev.nodes[targetId] : undefined;
+        if (node) attemptTracker.checkpointCommitted(targetId, null, node.content, node.reasoning);
         return prev;
       }, ev.conversationId);
     }
 
-    if (
-      ev.phase === "completed" ||
-      ev.phase === "cancelled" ||
-      ev.phase === "failed"
-    ) {
+    if (ev.phase === "completed" || ev.phase === "cancelled" || ev.phase === "failed") {
       if (ev.messageId) {
         attemptTracker.clear(ev.messageId);
-        if (ev.phase !== "completed") {
-          latestContentByMessage.delete(ev.messageId);
-        }
+        if (ev.phase !== "completed") latestContentByMessage.delete(ev.messageId);
       }
       if ((ev.phase === "failed" || ev.phase === "cancelled") && ev.messageId) {
         const targetId = ev.messageId;
         setTreeView((prev) => {
-          if (!prev || prev.conversation.id !== ev.conversationId) {
-            return prev;
-          }
-          const target = prev.nodes[targetId];
-          if (
-            !target ||
-            target.role !== "assistant" ||
-            target.content.trim().length > 0 ||
-            (target.reasoning && target.reasoning.trim().length > 0)
-          ) {
+          const target = prev?.conversation.id === ev.conversationId ? prev.nodes[targetId] : undefined;
+          if (!prev || !target || target.role !== "assistant" || target.content.trim().length > 0 || (target.reasoning && target.reasoning.trim().length > 0)) {
             return prev;
           }
           const nextNodes = { ...prev.nodes };
           delete nextNodes[targetId];
           if (target.parentId && nextNodes[target.parentId]) {
             const parent = nextNodes[target.parentId];
-            const nextChildren = parent.childrenIds.filter(
-              (cid) => cid !== targetId,
-            );
+            const nextChildren = parent.childrenIds.filter((cid) => cid !== targetId);
             nextNodes[target.parentId] = {
               ...parent,
               childrenIds: nextChildren,
-              activeChildId:
-                parent.activeChildId === targetId
-                  ? (nextChildren[nextChildren.length - 1] ?? null)
-                  : parent.activeChildId,
+              activeChildId: parent.activeChildId === targetId ? (nextChildren[nextChildren.length - 1] ?? null) : parent.activeChildId,
             };
           }
-          return {
-            ...prev,
-            nodes: nextNodes,
-            activePath: prev.activePath.filter((n) => n.id !== targetId),
-          };
+          return { ...prev, nodes: nextNodes, activePath: prev.activePath.filter((n) => n.id !== targetId) };
         }, ev.conversationId);
       }
     }
-
     return applied;
   };
 
-  const handleAttemptReset = (
-    ev: RunAttemptResetPayload,
-  ): RunEventApplyResult => {
+  const handleAttemptReset = (ev: RunAttemptResetPayload): RunEventApplyResult => {
     flushNow();
     const applied = useRunStore.getState().onAttemptResetEvent(ev);
     if (applied.gap) {
@@ -556,39 +373,16 @@ export function createRunStreamCoordinator({
     if (!applied.applied) return applied;
 
     setTreeView((prev) => {
-      if (!prev || prev.conversation.id !== ev.conversationId) {
-        return prev;
-      }
-      const node = prev.nodes[ev.messageId];
-      if (!node) return prev;
+      const node = prev?.conversation.id === ev.conversationId ? prev.nodes[ev.messageId] : undefined;
+      if (!prev || !node) return prev;
       const rolled = attemptTracker.applyAttemptReset({
-        messageId: ev.messageId,
-        turn: ev.turn,
-        attempt: ev.attempt,
-        currentContent: node.content,
-        currentReasoning: node.reasoning,
+        messageId: ev.messageId, turn: ev.turn, attempt: ev.attempt,
+        currentContent: node.content, currentReasoning: node.reasoning,
       });
-      if (
-        rolled.content === node.content &&
-        rolled.reasoning === node.reasoning
-      ) {
-        return prev;
-      }
-      const resetNode = {
-        ...node,
-        content: rolled.content,
-        reasoning: rolled.reasoning,
-      };
+      if (rolled.content === node.content && rolled.reasoning === node.reasoning) return prev;
       latestContentByMessage.set(ev.messageId, rolled.content);
-      return {
-        ...prev,
-        nodes: { ...prev.nodes, [ev.messageId]: resetNode },
-        activePath: prev.activePath.map((n) =>
-          n.id === ev.messageId ? resetNode : n,
-        ),
-      };
+      return replaceNodeInTree(prev, { ...node, content: rolled.content, reasoning: rolled.reasoning });
     }, ev.conversationId);
-
     return applied;
   };
 
@@ -599,106 +393,56 @@ export function createRunStreamCoordinator({
       onSequenceGap(applied.gap, ev.conversationId);
       return { ...applied, mergedInPlace: false, finishedContent: null };
     }
-    if (!applied.applied) {
-      return { ...applied, mergedInPlace: false, finishedContent: null };
-    }
+    if (!applied.applied) return { ...applied, mergedInPlace: false, finishedContent: null };
 
-    // Drain this message's buffered deltas so the final text + usage/budget/status
-    // commit in a single atomic React state update (no double render on completion).
     const pendingForDone = takePendingFor(ev.conversationId, ev.messageId);
     flushNow();
     attemptTracker.clear(ev.messageId);
-
     const trackedContent = latestContentByMessage.get(ev.messageId) ?? null;
     latestContentByMessage.delete(ev.messageId);
 
     const snapshot = getCurrentTree?.(ev.conversationId) ?? null;
-    const snapshotTarget =
-      snapshot && snapshot.conversation.id === ev.conversationId
-        ? snapshot.nodes[ev.messageId] ?? null
-        : null;
-
+    const snapshotTarget = snapshot?.conversation.id === ev.conversationId ? snapshot.nodes[ev.messageId] ?? null : null;
     let mergedInPlace = Boolean(snapshotTarget);
     let finishedContent: string | null = snapshotTarget
-      ? pendingForDone?.contentDelta
-        ? snapshotTarget.content + pendingForDone.contentDelta
-        : snapshotTarget.content
+      ? (pendingForDone?.contentDelta ? snapshotTarget.content + pendingForDone.contentDelta : snapshotTarget.content)
       : null;
-    if (
-      mergedInPlace &&
-      trackedContent !== null &&
-      (finishedContent === null || trackedContent.length > finishedContent.length)
-    ) {
+    if (mergedInPlace && trackedContent !== null && (finishedContent === null || trackedContent.length > finishedContent.length)) {
       finishedContent = trackedContent;
     }
 
     setTreeView((prev) => {
-      if (!prev || prev.conversation.id !== ev.conversationId) {
-        return prev;
-      }
-      const target = prev.nodes[ev.messageId];
-      if (!target) {
-        return prev;
-      }
-      const nextContent = pendingForDone?.contentDelta
-        ? target.content + pendingForDone.contentDelta
-        : target.content;
-      const nextReasoning = pendingForDone?.reasoningDelta
-        ? (target.reasoning ?? "") + pendingForDone.reasoningDelta
-        : target.reasoning;
+      const target = prev?.conversation.id === ev.conversationId ? prev.nodes[ev.messageId] : undefined;
+      if (!prev || !target) return prev;
+      const nextContent = pendingForDone?.contentDelta ? target.content + pendingForDone.contentDelta : target.content;
+      const nextReasoning = pendingForDone?.reasoningDelta ? (target.reasoning ?? "") + pendingForDone.reasoningDelta : target.reasoning;
       if (!getCurrentTree) {
         mergedInPlace = true;
         finishedContent = nextContent;
       }
       const updatedNode: MessageNode = {
-        ...target,
-        content: nextContent,
-        reasoning: nextReasoning,
+        ...target, content: nextContent, reasoning: nextReasoning,
         tokenUsage: ev.usage ?? target.tokenUsage,
-        reasoningDurationMs:
-          ev.reasoningDurationMs ?? target.reasoningDurationMs,
+        reasoningDurationMs: ev.reasoningDurationMs ?? target.reasoningDurationMs,
       };
-      const nextInterrupted = prev.interruptedRuns.filter(
-        (ir) => ir.runId !== ev.runId && ir.messageId !== ev.messageId,
-      );
+      const nextInterrupted = prev.interruptedRuns.filter((ir) => ir.runId !== ev.runId && ir.messageId !== ev.messageId);
       return {
-        ...prev,
+        ...replaceNodeInTree(prev, updatedNode),
         budget: ev.budget ?? prev.budget,
-        interruptedRuns:
-          nextInterrupted.length === prev.interruptedRuns.length
-            ? prev.interruptedRuns
-            : nextInterrupted,
-        nodes: { ...prev.nodes, [ev.messageId]: updatedNode },
-        activePath: prev.activePath.map((n) =>
-          n.id === ev.messageId ? updatedNode : n,
-        ),
+        interruptedRuns: nextInterrupted.length === prev.interruptedRuns.length ? prev.interruptedRuns : nextInterrupted,
       };
     }, ev.conversationId);
 
-    return {
-      ...applied,
-      mergedInPlace,
-      finishedContent,
-    };
+    return { ...applied, mergedInPlace, finishedContent };
   };
 
   const handleError = (ev: RunErrorPayload): RunEventApplyResult => {
     flushNow();
     const applied = useRunStore.getState().onErrorEvent(ev);
-    if (applied.gap) {
-      onSequenceGap(applied.gap, ev.conversationId);
-      return applied;
-    }
+    if (applied.gap) onSequenceGap(applied.gap, ev.conversationId);
     return applied;
   };
 
-  /**
-   * CREAO-12: a run started outside the composer (an approved plan, a queued message, a group
-   * member) has no reply node until the open chat loads it from the server, mid-stream. Text this
-   * window received before that was never applied, and the loaded node may already contain text
-   * still buffered here. Call right after the load: the reply becomes whichever of the loaded text
-   * and the received text contains the other, and the buffered text is not applied again.
-   */
   const adoptLoadedReply = (conversationId: string, messageId: string) => {
     const received = latestContentByMessage.get(messageId);
     if (received === undefined) return;
@@ -706,20 +450,10 @@ export function createRunStreamCoordinator({
     setTreeView((prev) => {
       const node = prev?.conversation.id === conversationId ? prev.nodes[messageId] : undefined;
       if (!prev || !node) return prev;
-      const content = received.startsWith(node.content)
-        ? received
-        : node.content.startsWith(received)
-          ? node.content
-          : null;
+      const content = received.startsWith(node.content) ? received : node.content.startsWith(received) ? node.content : null;
       if (content === null) return prev;
       if (pending) pending.contentDelta = "";
-      if (content === node.content) return prev;
-      const updated: MessageNode = { ...node, content };
-      return {
-        ...prev,
-        nodes: { ...prev.nodes, [messageId]: updated },
-        activePath: prev.activePath.map((n) => (n.id === messageId ? updated : n)),
-      };
+      return content === node.content ? prev : replaceNodeInTree(prev, { ...node, content });
     }, conversationId);
   };
 
@@ -734,15 +468,8 @@ export function createRunStreamCoordinator({
   };
 
   return {
-    flushNow,
-    handleDelta,
+    flushNow, handleDelta,
     handleReasoning: (ev: RunDeltaPayload) => handleDelta(ev, "reasoning"),
-    handleUsage: advanceStream,
-    handlePhase,
-    handleAttemptReset,
-    handleDone,
-    handleError,
-    adoptLoadedReply,
-    dispose,
+    handleUsage: advanceStream, handlePhase, handleAttemptReset, handleDone, handleError, adoptLoadedReply, dispose,
   };
 }

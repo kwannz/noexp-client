@@ -1,36 +1,22 @@
+/**
+ * 职责：本地工作区状态条（展示当前绑定目录、Git 分支/脏文件计数、上下文规则文件、一键初始化 Git、创建 Worktree、跳转 Review/Terminal/Fanout 与解绑）。
+ * 边界与依赖：依赖 `./store`、`@/core/{errors,i18n,log}` 与 `@/ui/{ime,primitives,utils}`，零跨 `features/` 依赖。
+ * 核心不变量/约束：不虚构外部 CLI 探测状态；普通目录明确提示无轮次存档点并提供单点 Git 初始化入口。
+ */
 import { useEffect, useState } from "react";
-import {
-  AlertCircle,
-  Check,
-  FileDiff,
-  FileText,
-  FolderGit2,
-  GitBranch,
-  GitFork,
-  Layers,
-  Link2Off,
-  RefreshCw,
-  Terminal,
-  X,
-} from "lucide-react";
+import { AlertCircle, Check, FileDiff, FileText, FolderGit2, GitBranch, GitFork, Layers, Link2Off, RefreshCw, Terminal, X } from "lucide-react";
 import { describeAppError } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
 import { logWarn } from "@/core/log";
 import { isImeComposing } from "@/ui/ime";
 import { Badge, Button } from "@/ui/primitives";
 import { cn } from "@/ui/utils";
-import {
-  isWorkspaceBound,
-  useWorkspaceStore,
-  useWorkspaceSnapshot,
-  validateBranchName,
-} from "@/features/workspace/store";
+import { isWorkspaceBound, useWorkspaceSnapshot, useWorkspaceStore, validateBranchName } from "@/features/workspace/store";
 
 export interface WorkspaceBarProps {
   conversationId: string | null;
   onWorkspaceChanged?: () => void;
   onOpenFolder: () => void;
-  /** Shows the changes in the right tool area (its Review tab). */
   onOpenReview: () => void;
   onOpenTerminal?: () => void;
   onOpenFanout?: () => void;
@@ -46,13 +32,10 @@ export function WorkspaceBar({
   onOpenFanout,
   className,
 }: WorkspaceBarProps) {
-  const { t: tr } = useI18n();
+  const { t } = useI18n();
   const { status, loadingStatus, mutating, error } = useWorkspaceSnapshot(conversationId);
-  const errorView = error ? describeAppError(error, tr) : null;
-  const refreshStatus = useWorkspaceStore((s) => s.refreshStatus);
-  const bindWorkspace = useWorkspaceStore((s) => s.bindWorkspace);
-  const createWorktree = useWorkspaceStore((s) => s.createWorktree);
-  const initGit = useWorkspaceStore((s) => s.initGit);
+  const errorView = error ? describeAppError(error, t) : null;
+  const { refreshStatus, bindWorkspace, createWorktree, initGit } = useWorkspaceStore();
 
   const [worktreeOpen, setWorktreeOpen] = useState(false);
   const [branchDraft, setBranchDraft] = useState("");
@@ -61,11 +44,7 @@ export function WorkspaceBar({
   const [barWarning, setBarWarning] = useState<string | null>(null);
 
   useEffect(() => {
-    if (conversationId) {
-      void refreshStatus(conversationId);
-    } else {
-      void refreshStatus("");
-    }
+    void refreshStatus(conversationId || "");
   }, [conversationId, refreshStatus]);
 
   const handleUnbind = async () => {
@@ -76,7 +55,7 @@ export function WorkspaceBar({
     if (bound) {
       if (bound.cleanupError) {
         logWarn("workspace", "receipt_cleanup_pending", bound.cleanupError);
-        setBarWarning(tr("files.cleanupPending", { error: describeAppError(bound.cleanupError, tr).summary }));
+        setBarWarning(t("files.cleanupPending", { error: describeAppError(bound.cleanupError, t).summary }));
       }
       setWorktreeOpen(false);
       onWorkspaceChanged?.();
@@ -87,15 +66,14 @@ export function WorkspaceBar({
     if (!conversationId || mutating) return;
     const trimmed = branchDraft.trim();
     if (!validateBranchName(trimmed)) {
-      setBranchError(tr("workspace.worktreeInvalidBranch"));
+      setBranchError(t("workspace.worktreeInvalidBranch"));
       return;
     }
     setBranchError(null);
-    const ok = await createWorktree(conversationId, trimmed);
-    if (ok) {
+    if (await createWorktree(conversationId, trimmed)) {
       setBranchDraft("");
       setWorktreeOpen(false);
-      setBarNotice(tr("workspace.worktreeCreated"));
+      setBarNotice(t("workspace.worktreeCreated"));
       onWorkspaceChanged?.();
     }
   };
@@ -104,15 +82,13 @@ export function WorkspaceBar({
     if (!conversationId || mutating) return;
     setBarNotice(null);
     if (await initGit(conversationId)) {
-      setBarNotice(tr("files.gitReady"));
+      setBarNotice(t("files.gitReady"));
       onWorkspaceChanged?.();
     }
   };
 
   const isBound = isWorkspaceBound(status);
-  const activePath = isBound
-    ? status?.worktreePath || status?.rootPath || null
-    : null;
+  const activePath = isBound ? status?.worktreePath || status?.rootPath || null : null;
 
   return (
     <div
@@ -125,7 +101,8 @@ export function WorkspaceBar({
       <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
         {!isBound || !status ? (
           <Button variant="outline" size="sm" data-testid="workspace-open-folder" onClick={onOpenFolder}>
-            <FolderGit2 className="h-3.5 w-3.5" />{tr("files.openFolder")}
+            <FolderGit2 className="h-3.5 w-3.5" />
+            {t("files.openFolder")}
           </Button>
         ) : (
           <div className="flex flex-wrap items-center gap-1.5 min-w-0 max-w-full">
@@ -133,37 +110,28 @@ export function WorkspaceBar({
               variant="ghost"
               size="xs"
               onClick={onOpenFolder}
-              aria-label={tr("files.workspace")}
+              aria-label={t("files.workspace")}
               title={activePath ?? undefined}
               className="font-mono max-w-[180px] xl:max-w-[240px] min-w-0"
             >
               <FolderGit2 className="h-3 w-3 shrink-0 text-accent-warm" />
               <span className="truncate">{activePath}</span>
             </Button>
-
             {status.branch && (
               <Badge variant="cool" className="font-mono">
                 <GitBranch className="h-3 w-3 shrink-0" />
                 <span>{status.branch}</span>
               </Badge>
             )}
-
             {status.isGitRepo && (
               <Badge variant={status.dirtyCount > 0 ? "warm" : "emerald"}>
-                {status.dirtyCount > 0
-                  ? tr("workspace.dirtyCount", { count: status.dirtyCount })
-                  : tr("workspace.cleanRepo")}
+                {status.dirtyCount > 0 ? t("workspace.dirtyCount", { count: status.dirtyCount }) : t("workspace.cleanRepo")}
               </Badge>
             )}
-
             {status.contextFiles.length > 0 && (
               <Badge variant="neutral">
                 <FileText className="h-3 w-3 shrink-0" />
-                <span>
-                  {tr("workspace.contextFiles", {
-                    files: status.contextFiles.join(", "),
-                  })}
-                </span>
+                <span>{t("workspace.contextFiles", { files: status.contextFiles.join(", ") })}</span>
               </Badge>
             )}
           </div>
@@ -184,61 +152,32 @@ export function WorkspaceBar({
                 }}
               >
                 <GitFork className="h-3 w-3" />
-                <span>{tr("workspace.worktreeButton")}</span>
+                <span>{t("workspace.worktreeButton")}</span>
               </Button>
-
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                data-testid="workspace-diff-button"
-                onClick={onOpenReview}
-              >
+              <Button type="button" variant="outline" size="xs" data-testid="workspace-diff-button" onClick={onOpenReview}>
                 <FileDiff className="h-3 w-3" />
-                <span>{tr("workspace.diffButton")}</span>
+                <span>{t("workspace.diffButton")}</span>
               </Button>
-
               {onOpenFanout && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="xs"
-                  data-testid="workspace-fanout-button"
-                  onClick={onOpenFanout}
-                >
+                <Button type="button" variant="outline" size="xs" data-testid="workspace-fanout-button" onClick={onOpenFanout}>
                   <Layers className="h-3 w-3" />
-                  <span>{tr("fanout.button")}</span>
+                  <span>{t("fanout.button")}</span>
                 </Button>
               )}
             </>
           )}
 
           {isBound && status && !status.isGitRepo && (
-            <Button
-              type="button"
-              variant="outline"
-              size="xs"
-              data-testid="workspace-init-git"
-              disabled={mutating}
-              onClick={() => {
-                void handleInitGit();
-              }}
-            >
+            <Button type="button" variant="outline" size="xs" data-testid="workspace-init-git" disabled={mutating} onClick={() => void handleInitGit()}>
               <GitBranch className="h-3 w-3" />
-              <span>{tr("files.initGit")}</span>
+              <span>{t("files.initGit")}</span>
             </Button>
           )}
 
           {onOpenTerminal && (
-            <Button
-              type="button"
-              variant="outline"
-              size="xs"
-              data-testid="workspace-terminal-button"
-              onClick={onOpenTerminal}
-            >
+            <Button type="button" variant="outline" size="xs" data-testid="workspace-terminal-button" onClick={onOpenTerminal}>
               <Terminal className="h-3 w-3" />
-              <span>{tr("terminal.title")}</span>
+              <span>{t("terminal.title")}</span>
             </Button>
           )}
 
@@ -251,27 +190,15 @@ export function WorkspaceBar({
                 className="h-7 w-7 p-0 shrink-0"
                 disabled={!conversationId || loadingStatus}
                 onClick={() => {
-                  if (conversationId) {
-                    void refreshStatus(conversationId);
-                  }
+                  if (conversationId) void refreshStatus(conversationId);
                 }}
-                aria-label={tr("workspace.refresh")}
+                aria-label={t("workspace.refresh")}
               >
-                <RefreshCw
-                  className={cn("h-3.5 w-3.5", loadingStatus && "animate-spin")}
-                />
+                <RefreshCw className={cn("h-3.5 w-3.5", loadingStatus && "animate-spin")} />
               </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="xs"
-                disabled={mutating}
-                onClick={() => {
-                  void handleUnbind();
-                }}
-              >
+              <Button type="button" variant="ghost" size="xs" disabled={mutating} onClick={() => void handleUnbind()}>
                 <Link2Off className="h-3 w-3" />
-                <span>{tr("workspace.unbindButton")}</span>
+                <span>{t("workspace.unbindButton")}</span>
               </Button>
             </>
           )}
@@ -279,31 +206,17 @@ export function WorkspaceBar({
       </div>
 
       {isBound && status && !status.isGitRepo && (
-        <div
-          data-testid="workspace-no-checkpoints"
-          className="flex items-center gap-1.5 text-[11px] text-ink-secondary"
-        >
+        <div data-testid="workspace-no-checkpoints" className="flex items-center gap-1.5 text-[11px] text-ink-secondary">
           <AlertCircle className="h-3.5 w-3.5 shrink-0 text-accent-warm" />
-          <span>{tr("workspace.noCheckpoints")}</span>
+          <span>{t("workspace.noCheckpoints")}</span>
         </div>
       )}
 
-      {/* Inline Worktree Creator Popover */}
       {worktreeOpen && isBound && status?.isGitRepo && (
-        <div
-          data-testid="workspace-worktree-popover"
-          className="rounded-lg border border-hairline bg-elevated/80 px-3 py-2.5 space-y-2"
-        >
+        <div data-testid="workspace-worktree-popover" className="rounded-lg border border-hairline bg-elevated/80 px-3 py-2.5 space-y-2">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[11.5px] font-semibold text-ink-primary">
-              {tr("workspace.worktreeTitle")}
-            </span>
-            <button
-              type="button"
-              onClick={() => setWorktreeOpen(false)}
-              className="text-ink-muted hover:text-ink-primary"
-              aria-label="Close"
-            >
+            <span className="text-[11.5px] font-semibold text-ink-primary">{t("workspace.worktreeTitle")}</span>
+            <button type="button" onClick={() => setWorktreeOpen(false)} className="text-ink-muted hover:text-ink-primary" aria-label="Close">
               <X className="h-3.5 w-3.5" />
             </button>
           </div>
@@ -326,7 +239,7 @@ export function WorkspaceBar({
                   setWorktreeOpen(false);
                 }
               }}
-              placeholder={tr("workspace.worktreePlaceholder")}
+              placeholder={t("workspace.worktreePlaceholder")}
               className="flex-1 min-w-0 h-7 rounded-lg border border-hairline bg-surface px-2.5 font-mono text-[11.5px] text-ink-primary placeholder:text-ink-muted focus:border-accent-warm/50 focus:outline-none"
             />
             <Button
@@ -335,23 +248,21 @@ export function WorkspaceBar({
               size="xs"
               data-testid="workspace-worktree-create"
               disabled={!branchDraft.trim() || mutating}
-              onClick={() => {
-                void handleCreateWorktree();
-              }}
+              onClick={() => void handleCreateWorktree()}
             >
-              {tr("workspace.worktreeCreate")}
+              {t("workspace.worktreeCreate")}
             </Button>
           </div>
-          {branchError && (
-            <div className="text-[11px] text-accent-rose">{branchError}</div>
-          )}
+          {branchError && <div className="text-[11px] text-accent-rose">{branchError}</div>}
         </div>
       )}
 
       {errorView && (
         <div className="flex items-center gap-1.5 text-[11px] text-accent-rose">
           <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-          <span className="break-all">{errorView.summary} {errorView.nextStep}</span>
+          <span className="break-all">
+            {errorView.summary} {errorView.nextStep}
+          </span>
         </div>
       )}
 

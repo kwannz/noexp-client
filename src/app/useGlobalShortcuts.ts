@@ -1,12 +1,13 @@
+/**
+ * 职责：全局键盘快捷键与按优先级逐层收起覆盖层的统一 `Escape` 栈（绝不误取消流式运行）。
+ * 边界与依赖：归属 `src/app/`，读取 `./toolRegistry` 工具快捷键表并驱动顶层布局开关。
+ * 核心不变量/约束：全局搜索打开时独占键盘；`Escape` 严格按 模型面板 -> 抽屉 -> 窄屏分栏 -> 窄屏侧栏 顺序弹栈。
+ */
 import { useEffect } from "react";
 import type { DrawerId } from "@/core/layoutStore";
 import { toggleDrawerTool, toolForShortcut } from "@/app/toolRegistry";
 
-export type EscapeSurfaceId =
-  | "modelPalette"
-  | DrawerId
-  | "compactSplit"
-  | "compactSidebar";
+export type EscapeSurfaceId = "modelPalette" | DrawerId | "compactSplit" | "compactSidebar";
 
 export interface EscapeStackState {
   modelPaletteOpen: boolean;
@@ -16,13 +17,7 @@ export interface EscapeStackState {
   sidebarOpen: boolean;
 }
 
-/**
- * Pure priority resolver for the top-most dismissible UI surface on Escape.
- * Never cancels an active run stream.
- */
-export function resolveTopEscapeSurface(
-  state: EscapeStackState,
-): EscapeSurfaceId | null {
+export function resolveTopEscapeSurface(state: EscapeStackState): EscapeSurfaceId | null {
   if (state.modelPaletteOpen) return "modelPalette";
   if (state.activeDrawer) return state.activeDrawer;
   if (state.isCompactViewport && state.splitOpen) return "compactSplit";
@@ -38,18 +33,11 @@ export interface SwapShortcutEventLike {
   code?: string;
 }
 
-/**
- * Recognizes Cmd/Ctrl+Shift+\ (M17 panel swap shortcut).
- * Handles both `key === "\\"` and `key === "|"` (US Shift+\) as well as `code === "Backslash"`.
- */
 export function isPanelSwapShortcut(e: SwapShortcutEventLike): boolean {
-  const mod = e.metaKey || e.ctrlKey;
-  if (!mod || !e.shiftKey) return false;
-  return e.code === "Backslash" || e.key === "\\" || e.key === "|";
+  return (e.metaKey || e.ctrlKey) && e.shiftKey && (e.code === "Backslash" || e.key === "\\" || e.key === "|");
 }
 
 export interface UseGlobalShortcutsParams extends EscapeStackState {
-  /** While the global search dialog is open it owns the keyboard (CREAO-01). */
   searchOpen: boolean;
   onOpenSearch: () => void;
   setModelPaletteOpen: (open: boolean) => void;
@@ -62,103 +50,44 @@ export interface UseGlobalShortcutsParams extends EscapeStackState {
   onSwapPanels?: () => void;
 }
 
-// Global keyboard shortcuts & unified top-most Escape stack
-export function useGlobalShortcuts(params: UseGlobalShortcutsParams) {
-  const {
-    searchOpen,
-    onOpenSearch,
-    modelPaletteOpen,
-    setModelPaletteOpen,
-    activeDrawer,
-    onCloseDrawer,
-    isCompactViewport,
-    splitOpen,
-    setSplitOpen,
-    sidebarOpen,
-    setSidebarOpen,
-    toggleModelPalette,
-    toggleSidebar,
-    onNewChat,
-    onSwapPanels,
-  } = params;
-
+export function useGlobalShortcuts(p: UseGlobalShortcutsParams) {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (p.searchOpen) return;
       const mod = e.metaKey || e.ctrlKey;
-      if (searchOpen) return;
-      if (mod && e.shiftKey && !e.altKey && e.key.toLowerCase() === "f") {
+      const key = e.key.toLowerCase();
+      if (mod && e.shiftKey && !e.altKey && key === "f") {
         e.preventDefault();
-        onOpenSearch();
+        p.onOpenSearch();
         return;
       }
       if (isPanelSwapShortcut(e)) {
-        if (!isCompactViewport && splitOpen && onSwapPanels) {
+        if (!p.isCompactViewport && p.splitOpen && p.onSwapPanels) {
           e.preventDefault();
-          onSwapPanels();
+          p.onSwapPanels();
         }
         return;
       }
-      if (mod && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        toggleModelPalette();
-        return;
-      }
-      if (mod && e.shiftKey && e.key.toLowerCase() === "o") {
-        e.preventDefault();
-        void onNewChat();
-        return;
-      }
-      if (mod && (e.key.toLowerCase() === "b" || e.key === "\\")) {
-        e.preventDefault();
-        toggleSidebar();
-        return;
-      }
-      // Tool shortcuts come from the tool registry (UI-04).
+      if (mod && key === "k") { e.preventDefault(); p.toggleModelPalette(); return; }
+      if (mod && e.shiftKey && key === "o") { e.preventDefault(); void p.onNewChat(); return; }
+      if (mod && (key === "b" || e.key === "\\")) { e.preventDefault(); p.toggleSidebar(); return; }
       const tool = toolForShortcut(e);
-      if (tool) {
-        e.preventDefault();
-        toggleDrawerTool(tool.id);
-        return;
-      }
+      if (tool) { e.preventDefault(); toggleDrawerTool(tool.id); return; }
       if (e.key === "Escape") {
-        const top = resolveTopEscapeSurface({
-          modelPaletteOpen,
-          activeDrawer,
-          isCompactViewport,
-          splitOpen,
-          sidebarOpen,
-        });
+        const top = resolveTopEscapeSurface(p);
         if (!top) return;
-
         e.preventDefault();
-        if (top === "modelPalette") {
-          setModelPaletteOpen(false);
-        } else if (top === "compactSplit") {
-          setSplitOpen(false);
-        } else if (top === "compactSidebar") {
-          setSidebarOpen(false);
-        } else {
-          onCloseDrawer();
-        }
+        if (top === "modelPalette") p.setModelPaletteOpen(false);
+        else if (top === "compactSplit") p.setSplitOpen(false);
+        else if (top === "compactSidebar") p.setSidebarOpen(false);
+        else p.onCloseDrawer();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
-    activeDrawer,
-    isCompactViewport,
-    modelPaletteOpen,
-    onCloseDrawer,
-    onNewChat,
-    onOpenSearch,
-    onSwapPanels,
-    searchOpen,
-    setModelPaletteOpen,
-    setSidebarOpen,
-    setSplitOpen,
-    sidebarOpen,
-    splitOpen,
-    toggleModelPalette,
-    toggleSidebar,
+    p.activeDrawer, p.isCompactViewport, p.modelPaletteOpen, p.onCloseDrawer, p.onNewChat,
+    p.onOpenSearch, p.onSwapPanels, p.searchOpen, p.setModelPaletteOpen, p.setSidebarOpen,
+    p.setSplitOpen, p.sidebarOpen, p.splitOpen, p.toggleModelPalette, p.toggleSidebar,
   ]);
 }

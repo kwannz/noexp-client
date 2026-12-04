@@ -27,7 +27,6 @@ const ui = await bundleHarness(outDir, "audit", [
   'export { useChatStore } from "@/features/chat/store";',
   'export { SplitWorkspace } from "@/app/SplitWorkspace";',
   'export { WorkspaceBar } from "@/features/workspace/WorkspaceBar";',
-  'export { WorkspaceDiffPanel } from "@/features/workspace/WorkspaceDiffPanel";',
   'export { useWorkspaceStore } from "@/features/workspace/store";',
   'export { appendTerminalChunk, applyBackgroundTerminalTask } from "@/features/terminal/store";',
   'export { AskBanner, deriveSessionCommandPrefix } from "@/features/ask/AskBanner";',
@@ -55,19 +54,19 @@ const model = {
 };
 
 test("[UI-Audit-10] unbound, loading and failed workspace reads never claim an empty successful diff", (ctx) => {
-  const previous = ui.useWorkspaceStore.getState();
-  ctx.after(() => ui.useWorkspaceStore.setState(previous));
+  const previous = ui.useReviewStore.getState();
+  ctx.after(() => ui.useReviewStore.setState(previous));
   for (const state of [
-    { status: null, loadingStatus: false, error: null },
-    { status: null, loadingStatus: true, error: null },
+    { workspaceCwd: null, loading: false, error: null },
+    { workspaceCwd: "/repo", loading: true, error: null },
     // The error object the server sends; the panel renders it through `describeAppError`.
-    { status: null, loadingStatus: false, error: { code: "GIT-007", class: "transient", message: "Workspace read failed", detail: "Workspace read failed", causes: [] } },
+    { workspaceCwd: "/repo", loading: false, error: { code: "GIT-007", class: "transient", message: "Workspace read failed", detail: "Workspace read failed", causes: [] } },
   ]) {
-    ui.useWorkspaceStore.setState({ byConversation: { unbound: { ...state, diffText: "", hooks: [] } } });
-    const html = render(ui.WorkspaceDiffPanel, { conversationId: "unbound", active: true });
-    assert.ok(!html.includes(en("workspace.changedFiles", { count: 0 })), "No fabricated zero count");
-    assert.ok(!html.includes(en("workspace.diffEmpty")), "No successful empty state before a successful read");
-    if (state.loadingStatus) assert.match(html, /role="status"/);
+    ui.useReviewStore.setState({ owner: "unbound", diff: null, checkpoints: [], hooks: [], loading: state.loading, error: state.error });
+    const html = render(ui.ReviewPane, { visible: false, conversationId: "unbound", workspaceCwd: state.workspaceCwd, onSendAnnotations: noop });
+    assert.ok(!html.includes(en("review.filesChanged", { count: 0 })), "No fabricated zero count");
+    assert.ok(!html.includes(en("review.emptyDiffTitle")), "No successful empty state before a successful read");
+    if (state.loading) assert.match(html, /role="status"/);
     else if (state.error) assert.ok(html.includes(state.error.message));
     else assert.ok(html.includes(en("review.noWorkspaceBody")));
   }
@@ -125,7 +124,7 @@ test("[UI-Nav-1] workspace tabs have one owner and the global bar only toggles w
       splitOpen, hasReadyArtifact: false,
       onToggleSplit: noop, config: null, resolvedTheme: "dark", pendingApprovalCount: 0,
     });
-    for (const key of ["nav.diffTab", "studio.title", "nav.terminalShort", "review.tabTitle"]) {
+    for (const key of ["studio.title", "nav.terminalShort", "review.tabTitle"]) {
       assert.ok(!html.includes(`>${en(key)}<`), "The global bar must not repeat " + en(key));
     }
     assert.match(buttonWith(html, 'aria-label="' + en("nav.toggleWorkspaceAria") + '"'),
@@ -136,7 +135,7 @@ test("[UI-Nav-1] workspace tabs have one owner and the global bar only toggles w
     onTabChange: noop, onClose: noop, spaces: [], activeSpaceId: null,
     lastExecResult: null, artifact: null, pendingApprovals: [], onResolveApproval: noop,
   });
-  for (const key of ["nav.diffTab", "studio.title", "nav.terminalShort", "review.tabTitle"]) {
+  for (const key of ["studio.title", "nav.terminalShort", "review.tabTitle"]) {
     const buttons = split.match(/<button\b[^>]*>[\s\S]*?<\/button>/g) ?? [];
     assert.equal(buttons.filter((button) => button.includes(`>${en(key)}<`)).length, 1, key);
   }
@@ -329,8 +328,8 @@ test("[UI-Audit-8] Browser, Preview and split containers exclude inactive conten
   const closed = render(ui.SplitWorkspace, { ...splitProps, open: false, tab: "diff" }).match(/^<[^>]+>/)[0];
   assert.match(closed, /aria-hidden="true"/);
   assert.match(closed, /inert=""/);
-  const diff = render(ui.SplitWorkspace, { ...splitProps, open: true, tab: "diff" });
-  const hiddenReview = diff.match(/<div\b[^>]*data-split-tab="review"[^>]*>/)[0];
+  const filesTab = render(ui.SplitWorkspace, { ...splitProps, open: true, tab: "files" });
+  const hiddenReview = filesTab.match(/<div\b[^>]*data-split-tab="review"[^>]*>/)[0];
   assert.match(hiddenReview, /inert=""/);
   assert.match(hiddenReview, /\binvisible\b/);
   const review = render(ui.SplitWorkspace, { ...splitProps, open: true, tab: "review" });
@@ -349,7 +348,7 @@ test("[UI-Audit-8] Browser, Preview and split containers exclude inactive conten
   const nativeDesktop = renderToStaticMarkup(h(ui.SplitWorkspace, { ...splitProps, open: true, tab: "desktop" }));
   assert.ok(nativeDesktop.includes(en("computer.tabTitle")), "native split selector exposes Desktop");
   assert.ok(nativeDesktop.includes(en("computer.windowsHeading")), "native Desktop panel mounts");
-  for (const label of ["nav.diffTab", "review.tabTitle", "nav.terminalShort"]) {
+  for (const label of ["review.tabTitle", "nav.terminalShort"]) {
     assert.ok(review.includes(en(label)), label);
   }
 });

@@ -51,7 +51,7 @@ test("[PORT-DESK-QUOTE] committed lines, changed diff lines and terminal output 
       'export { useFilesStore } from "@/features/files/store";',
       'export { formatFileReference } from "@/features/files/fileReferences";',
       'export { FilesPane } from "@/features/files/FilesPane";',
-      'export { parseWorkspaceDiff } from "@/features/workspace/diff";',
+      'export { parseWorkspaceDiff } from "@/core/gitDiff";',
       'export { TerminalPane } from "@/features/terminal/TerminalPane";',
       'export { useTerminalStore } from "@/features/terminal/store";',
     ], { liveZustand: true });

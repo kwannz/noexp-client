@@ -125,7 +125,7 @@ test("[v0.4.1-P2] isUserApprovalDecline strictly matches GRD-001 and describeApp
 
 test("[v0.4.1-P2] Grounding warnings persist across reloads with bounded storage and corrupt-JSON resilience", async () => {
   const wsActionsMod = await loadTsModule(
-    "src/app/useCodeWorkspaceActions.ts",
+    "src/app/useWorkspaceActions.ts",
     "codeWorkspaceActions.mjs",
   );
 

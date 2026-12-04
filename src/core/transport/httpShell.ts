@@ -33,7 +33,7 @@ export interface HttpShellClientOptions {
 }
 
 export interface EventReplayBatchResponse {
-  events: Array<{ streamId: number; event: HarnessEventName; payload: unknown }>;
+  events: Array<RunEvent & { streamId: number }>;
   resyncRequired: boolean;
   headStreamId: number;
 }
@@ -165,22 +165,22 @@ function parseSseFrames(buffer: string, onFrame: (frame: ParsedSseFrame) => void
   return remainder;
 }
 
+const RUN_EVENT_NAMES: ReadonlySet<string> = new Set<HarnessEventName>([
+  "run:phase", "run:attempt_reset", "run:reasoning", "run:delta", "run:usage", "run:done", "run:error",
+  "compaction:start", "compaction:end", "group:round", "queue:updated", "ask:required", "ask:resolved",
+  "browser:space_updated", "ssh:status_updated", "conversation:title_updated", "conversation:workspace_created",
+]);
+
+function isReplayedRunEvent(item: unknown): item is RunEvent & { streamId: number } {
+  return isRecord(item) && typeof item.streamId === "number" && typeof item.event === "string" && RUN_EVENT_NAMES.has(item.event) && "payload" in item;
+}
+
 function parseReplayBatch(raw: unknown): EventReplayBatchResponse {
   if (!isRecord(raw) || !Array.isArray(raw.events)) {
     return { events: [], resyncRequired: true, headStreamId: 0 };
   }
-  const events: EventReplayBatchResponse["events"] = [];
-  for (const item of raw.events) {
-    if (isRecord(item) && typeof item.streamId === "number" && typeof item.event === "string") {
-      events.push({
-        streamId: item.streamId,
-        event: item.event as HarnessEventName,
-        payload: item.payload,
-      });
-    }
-  }
   return {
-    events,
+    events: raw.events.filter(isReplayedRunEvent),
     resyncRequired: raw.resyncRequired === true,
     headStreamId: typeof raw.headStreamId === "number" ? raw.headStreamId : 0,
   };
