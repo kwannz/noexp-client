@@ -237,7 +237,7 @@ fn atomic_write_json(target: &Path, value: &Value) -> AppResult<()> {
 pub struct SyncedAgentProfile {
     pub agent_dir: PathBuf,
     pub has_enabled_mcp: bool,
-    pub fingerprint: String,
+    pub any_tampered: bool,
 }
 
 /// Writes `<agent_dir>/{models.json, settings.json, mcp.json}` from SQLite state; returns `has_enabled_mcp`.
@@ -267,8 +267,10 @@ pub fn sync_managed_agent_profile(
     paths.ensure_dirs()?;
 
     let mut plugins = store.list_plugins()?;
+    let mut any_tampered = false;
     for rec in &mut plugins {
         if rec.status == PluginStatus::Enabled && super::mcp::enforce_record_integrity(rec)? {
+            any_tampered = true;
             if let Err(err) = store.upsert_plugin(rec) {
                 tracing::warn!(
                     module = "PLG",
@@ -403,7 +405,7 @@ pub fn sync_managed_agent_profile(
     Ok(SyncedAgentProfile {
         agent_dir: target_agent_dir,
         has_enabled_mcp,
-        fingerprint,
+        any_tampered,
     })
 }
 
@@ -425,6 +427,53 @@ fn sanitize_mcp_server_name(raw: &str) -> String {
     }
 }
 
+fn canonicalize_mcp_path(path: &Path) -> PathBuf {
+    if let Ok(canon) = fs::canonicalize(path) {
+        return canon;
+    }
+    let mut missing_tail = Vec::new();
+    let mut cursor = path;
+    while let Some(parent) = cursor.parent() {
+        if let Some(name) = cursor.file_name() {
+            missing_tail.push(name.to_os_string());
+        } else {
+            break;
+        }
+        if let Ok(mut canon_parent) = fs::canonicalize(parent) {
+            for comp in missing_tail.iter().rev() {
+                canon_parent.push(comp);
+            }
+            return canon_parent;
+        }
+        cursor = parent;
+    }
+    path.to_path_buf()
+}
+
+/// Rejects MCP `args`/`entry_path` candidates targeting `<data_dir>` or any sensitive host credential directory.
+pub(crate) fn is_allowed_mcp_host_file_path(
+    candidate: &Path,
+    data_dir: &Path,
+    home: Option<&Path>,
+) -> bool {
+    let Some(home_dir) = home else {
+        return false;
+    };
+    if !candidate.is_absolute() {
+        return false;
+    }
+    let cand_canon = canonicalize_mcp_path(candidate);
+    let data_canon = canonicalize_mcp_path(data_dir);
+    if cand_canon.starts_with(&data_canon) || data_canon.starts_with(&cand_canon) {
+        return false;
+    }
+    let policy = PiSandboxPolicy {
+        data_dir: Some(data_canon),
+        ..PiSandboxPolicy::default()
+    };
+    drivers::pi::is_allowed_pi_read_only_path(candidate, &policy, home_dir)
+}
+
 pub(crate) fn build_single_mcp_server_entry(manifest: &kernel::PluginManifest) -> Value {
     let cmd_trimmed = manifest.command.trim();
     if super::mcp::is_http_mcp_command(cmd_trimmed) {
@@ -439,7 +488,8 @@ pub(crate) fn build_single_mcp_server_entry(manifest: &kernel::PluginManifest) -
         let mut env_obj = serde_json::Map::new();
         for env_key in &manifest.env_allowlist {
             let k = env_key.trim();
-            if !k.is_empty() && !drivers::pi::is_forbidden_pi_env_key(k) {
+            if !k.is_empty() && !drivers::pi::is_forbidden_pi_env_key(k) && std::env::var(k).is_ok()
+            {
                 env_obj.insert(k.to_string(), Value::String(format!("${{{k}}}")));
             }
         }
@@ -540,9 +590,17 @@ pub fn build_launch_spec(params: LaunchSpecParams<'_>) -> AppResult<PiLaunchSpec
                 if let Some(servers) = parsed_mcp.get("mcpServers").and_then(Value::as_object) {
                     for srv in servers.values() {
                         if let Some(args) = srv.get("args").and_then(Value::as_array) {
+                            let home = kernel::home_dir();
                             for arg in args.iter().filter_map(Value::as_str) {
                                 let p = Path::new(arg);
-                                if p.is_absolute() && p.is_file() {
+                                if p.is_absolute()
+                                    && p.is_file()
+                                    && is_allowed_mcp_host_file_path(
+                                        p,
+                                        &params.paths.data_dir,
+                                        home.as_deref(),
+                                    )
+                                {
                                     read_only_paths.push(p.to_path_buf());
                                 }
                             }

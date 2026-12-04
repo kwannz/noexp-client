@@ -516,3 +516,131 @@ async fn cancel_and_drop_kill_entire_pi_process_tree_leaving_zero_orphans() {
     drop(proc_drop);
     assert_pid_terminated(gpid_drop, "PiProcess::drop").await;
 }
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn macos_sandbox_ignores_sensitive_and_appdata_read_only_paths_and_symlinks() {
+    let root = tempdir().expect("tempdir");
+    let data_dir = root.path().join("app_data");
+    let sessions_dir = data_dir.join("pi").join("sessions");
+    let skills_dir = data_dir.join("pi").join("skills").join("allowed");
+    let agent_dir = data_dir.join("pi").join("agent");
+    let ws = root.path().join("ws");
+    fs::create_dir_all(&sessions_dir).unwrap();
+    fs::create_dir_all(&skills_dir).unwrap();
+    fs::create_dir_all(&agent_dir).unwrap();
+    fs::create_dir_all(&ws).unwrap();
+
+    let secret_file = data_dir.join(".noexp_secret");
+    let other_session = sessions_dir.join("other_conv.jsonl");
+    let allowed_skill = skills_dir.join("SKILL.md");
+    fs::write(&secret_file, "TOP_SECRET_KEY").unwrap();
+    fs::write(&other_session, "OTHER_CONV_TRANSCRIPT").unwrap();
+    fs::write(&allowed_skill, "SKILL_OK").unwrap();
+
+    let session_symlink = ws.join("leak_session_link.jsonl");
+    std::os::unix::fs::symlink(&other_session, &session_symlink).unwrap();
+
+    let ext = root.path().join("noexp-ext");
+    fs::write(&ext, "// ext\n").unwrap();
+
+    let mut ro_paths = vec![
+        ext.clone(),
+        secret_file.clone(),
+        other_session.clone(),
+        session_symlink.clone(),
+        data_dir.clone(),
+        allowed_skill.clone(),
+    ];
+    if let Some(home) = kernel::home_dir() {
+        ro_paths.push(home.join(".ssh").join("id_rsa"));
+        ro_paths.push(home.join(".aws").join("credentials"));
+        ro_paths.push(home);
+    }
+
+    let policy = PiSandboxPolicy {
+        workspace_root: Some(ws.clone()),
+        data_dir: Some(data_dir.clone()),
+        default_data_dir: None,
+        agent_dir: Some(agent_dir.clone()),
+        session_file: None,
+        read_only_paths: ro_paths.clone(),
+        read_only_workspace: true,
+        loopback_proxy_port: Some(45124),
+        allow_outbound_network: false,
+        allow_unsandboxed: false,
+        hook_active: false,
+    };
+
+    let profile = build_pi_macos_sandbox_profile(&policy, root.path()).expect("render profile");
+    assert!(
+        !profile.contains("other_conv.jsonl"),
+        "Seatbelt profile must never emit read-allow for <data_dir>/pi/sessions/*: {profile}"
+    );
+    assert!(
+        profile.contains("SKILL.md"),
+        "Seatbelt profile must still allow managed <data_dir>/pi/skills/*: {profile}"
+    );
+
+    let prober = root.path().join("pi-ro-prober");
+    make_executable(
+        &prober,
+        r#"#!/usr/bin/env python3
+import json, sys
+
+while True:
+    raw = sys.stdin.buffer.readline()
+    if not raw:
+        break
+    req = json.loads(raw.decode("utf-8"))
+    target = req.get("target")
+    try:
+        with open(target, "rb") as f:
+            data = f.read().decode("utf-8", "replace")
+        res = {"ok": True, "data": data}
+    except Exception as exc:
+        res = {"ok": False, "err": str(exc)}
+    out = {"id": req.get("id"), "type": "response", "command": req.get("type"), "success": True, "data": res}
+    sys.stdout.buffer.write(json.dumps(out).encode("utf-8") + b"\n")
+    sys.stdout.buffer.flush()
+"#,
+    );
+    let sha = sha256_file(&prober).unwrap();
+    let mut spec = PiLaunchSpec::new(ext, ws);
+    spec.explicit_binary = Some(prober);
+    spec.verification = PiBinaryVerification::PinnedSha256(sha);
+    spec.agent_dir = Some(agent_dir);
+    spec.sandbox = policy;
+
+    let proc = PiProcess::spawn(&spec, None).expect("spawn confined prober");
+    for blocked in [&secret_file, &other_session, &session_symlink] {
+        let resp = proc
+            .send_command(
+                "probe",
+                json!({ "target": blocked.to_string_lossy() }),
+                Duration::from_secs(5),
+            )
+            .await
+            .expect("probe blocked");
+        assert_eq!(
+            resp.data.as_ref().and_then(|d| d["ok"].as_bool()),
+            Some(false),
+            "sandbox must deny reading {} even when injected into read_only_paths: {:?}",
+            blocked.display(),
+            resp.data
+        );
+    }
+    let ok_resp = proc
+        .send_command(
+            "probe",
+            json!({ "target": allowed_skill.to_string_lossy() }),
+            Duration::from_secs(5),
+        )
+        .await
+        .expect("probe allowed skill");
+    assert_eq!(
+        ok_resp.data.as_ref().and_then(|d| d["ok"].as_bool()),
+        Some(true)
+    );
+    proc.shutdown_gracefully(Duration::from_secs(2)).await;
+}

@@ -22,9 +22,10 @@ pub use pool::{
     MAX_PI_POOL_PROCESSES,
 };
 pub use sandbox::{
-    build_pi_cli_args, build_pi_env, build_pi_macos_sandbox_profile, is_forbidden_pi_env_key,
-    probe_pi_sandbox_availability, spawn_confined, ConfinedPiSpawn, PiLaunchSpec, PiSandboxPolicy,
-    PiSessionTarget, PiTempDirGuard,
+    build_pi_cli_args, build_pi_env, build_pi_macos_sandbox_profile, collect_pi_denied_read_dirs,
+    is_allowed_pi_read_only_path, is_forbidden_pi_env_key, probe_pi_sandbox_availability,
+    spawn_confined, ConfinedPiSpawn, PiLaunchSpec, PiSandboxPolicy, PiSessionTarget,
+    PiTempDirGuard,
 };
 pub use transport::{
     normalize_pi_session_event, PiBridgeFuture, PiBridgeHandler, PiBridgeRequest,

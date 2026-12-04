@@ -7,12 +7,11 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use core::context::recall::{auto_distill_pure_user_memories, DistillableTurn};
 use drivers::pi::PiSessionTarget;
 use kernel::pi::{PiBuiltinTool, PiProxyEvent, PiSessionEvent};
 use kernel::{
     AppError, AppResult, Attachment, DirectDelegation, ErrorClass, EventSink, GatewayReportedUsage,
-    MemoryStore, MessageRole, ReasoningEffort, RunPhase, Store as _,
+    MessageRole, ReasoningEffort, RunPhase, Store as _,
 };
 use net::pi_gateway_proxy::{PiProxyRunLease, PiProxyRunSpec};
 use serde_json::{json, Value};
@@ -421,6 +420,9 @@ impl PiRuntime {
             &[turn.model_id.as_str()],
             (!joined_instr.trim().is_empty()).then_some(joined_instr.as_str()),
         )?;
+        if profile.any_tampered {
+            self.evict_idle_processes();
+        }
         let skill_files = write_managed_skills(self.paths(), &skills)?;
 
         let cwd = bound_ws
@@ -482,7 +484,7 @@ impl PiRuntime {
             turn.cancel_rx.clone(),
         );
 
-        let pool_key = format!("{}::{}", turn.session_prep.session_id, profile.fingerprint);
+        let pool_key = turn.session_prep.session_id.clone();
         let lease = self
             .inner
             .pool
@@ -654,6 +656,9 @@ impl PiRuntime {
                                     storage_receipt_err = Some(err);
                                     break;
                                 }
+                                if tool_name != super::bridge::bridged_tool_names().remember {
+                                    bridge_ctx.mark_tainted_by_untrusted();
+                                }
                                 let _step = sequencer.advance_step();
                                 sequencer.emit_phase(RunPhase::ExecutingTool, Some(tool_name.clone()));
                                 sequencer.record_trace("tool_start", None, &tool_name);
@@ -809,13 +814,18 @@ impl PiRuntime {
             drop(proxy_lease);
             let rewrote =
                 self.commit_root_projection(turn, sequencer, *has_confirmed_steers, false)?;
-            if rewrote && !turn.session_prep.isolated_branch_file {
-                let _switched = lease
-                    .process()
-                    .switch_session(&turn.session_prep.jsonl_path, Duration::from_secs(5))
-                    .await;
+            if bridge_ctx.tampered_mcp_detected() {
+                drop(lease);
+                self.evict_idle_processes();
+            } else {
+                if rewrote && !turn.session_prep.isolated_branch_file {
+                    let _switched = lease
+                        .process()
+                        .switch_session(&turn.session_prep.jsonl_path, Duration::from_secs(5))
+                        .await;
+                }
+                lease.release().await;
             }
-            lease.release().await;
 
             let _state_saved = self.store().upsert_run_state(
                 &turn.run_id,
@@ -829,6 +839,7 @@ impl PiRuntime {
                 &turn.conversation_id,
                 &turn.user_message_id,
                 &turn.user_content,
+                bridge_ctx.is_tainted_by_untrusted(),
             )
             .await;
 
@@ -952,28 +963,6 @@ impl PiRuntime {
         );
         sequencer.finish_cancelled(Some("Run cancelled".to_string()));
         Ok(RootTerminalKind::Cancelled)
-    }
-
-    async fn distill_root_turn_memories(&self, conv_id: &str, msg_id: &str, content: &str) {
-        let Ok(mounts) = self.store().list_conversation_palaces(conv_id) else {
-            return;
-        };
-        let Some(writable) = mounts.first() else {
-            return;
-        };
-        let turns = [DistillableTurn {
-            message_id: msg_id.to_string(),
-            role: MessageRole::User,
-            content: content.to_string(),
-            tainted_by_untrusted: false,
-        }];
-        let _saved = auto_distill_pure_user_memories(
-            &writable.palace_id,
-            conv_id,
-            &turns,
-            self.memory_store().as_ref() as &dyn MemoryStore,
-        )
-        .await;
     }
 }
 

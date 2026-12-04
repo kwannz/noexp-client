@@ -92,7 +92,9 @@ fn plugin_changes_reach_the_next_run_without_invalidation() {
             .map(|n| responses::completed(&format!("resp_{n}"), responses::message("ok")))
             .collect();
         let (captured, gateway) = responses::scripted(listener, replies);
-        let ctx = support::context(dir.path(), address, "temporary-test-value");
+        let data_dir = dir.path().join("appdata");
+        fs::create_dir_all(&data_dir).expect("appdata");
+        let ctx = support::context(&data_dir, address, "temporary-test-value");
         let conversation = ctx
             .create_conversation(
                 Some("GOV-032".into()),

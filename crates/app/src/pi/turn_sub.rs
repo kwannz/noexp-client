@@ -257,7 +257,15 @@ impl PiRuntime {
                     }
                     match rpc_ev.normalized {
                         Some(PiSessionEvent::MessageDelta { delta }) => sequencer.emit_delta(&delta),
+                        Some(PiSessionEvent::ToolExecutionStart { tool_name, .. }) => {
+                            if tool_name != super::bridge::bridged_tool_names().remember {
+                                bridge_ctx.mark_tainted_by_untrusted();
+                            }
+                        }
                         Some(PiSessionEvent::ToolExecutionEnd { tool_name, is_error, result, .. }) => {
+                            if tool_name != super::bridge::bridged_tool_names().remember {
+                                bridge_ctx.mark_tainted_by_untrusted();
+                            }
                             if tool_name == PiBuiltinTool::Bash.as_str() {
                                 bridge_ctx.record_bash_exit(extract_bash_exit_code(is_error, &result));
                             }
@@ -393,14 +401,15 @@ impl PiRuntime {
         );
         bridge_ctx.recall_query_override = Some(spec.recall_query);
 
-        let session_key = format!(
-            "grp-{}-{}-{}",
-            spec.conversation_id, spec.bot.id, profile.fingerprint
-        );
+        let session_key = format!("grp-{}-{}", spec.conversation_id, spec.bot.id);
         let lease = self
             .inner
             .pool
-            .acquire(&session_key, launch, Some(bridge_ctx.into_handler()))
+            .acquire(
+                &session_key,
+                launch,
+                Some(bridge_ctx.clone().into_handler()),
+            )
             .await?;
         if lease.reused_warm() {
             let _switched = lease
@@ -481,6 +490,11 @@ impl PiRuntime {
                         Some(PiSessionEvent::MessageDelta { delta }) => {
                             sequencer.emit_phase(RunPhase::Streaming, None);
                             sequencer.emit_delta(&delta);
+                        }
+                        Some(PiSessionEvent::ToolExecutionStart { tool_name, .. }) => {
+                            if tool_name != super::bridge::bridged_tool_names().remember {
+                                bridge_ctx.mark_tainted_by_untrusted();
+                            }
                         }
                         Some(PiSessionEvent::AgentSettled) => break,
                         _ => {}

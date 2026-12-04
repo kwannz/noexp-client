@@ -16,8 +16,8 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use super::config::{
-    build_launch_spec, build_single_mcp_server_entry, LaunchSpecParams, PiRuntimePaths,
-    PI_PROVIDER_ID,
+    build_launch_spec, build_single_mcp_server_entry, is_allowed_mcp_host_file_path,
+    LaunchSpecParams, PiRuntimePaths, PI_PROVIDER_ID,
 };
 
 const MAX_PLUGIN_DESCRIPTION_CHARS: usize = 280;
@@ -171,12 +171,78 @@ pub(crate) fn sanitize_untrusted_plugin_description(raw: &str) -> String {
     }
 }
 
+/// Validates that neither `manifest.entry_path` nor any path-like `manifest.args` targets `<data_dir>`
+/// or a sensitive host credential directory (`~/.ssh`, `~/.aws`, `~/.gnupg`, `Keychains`, etc.).
+pub(crate) fn validate_mcp_manifest_paths(
+    manifest: &PluginManifest,
+    data_dir: &Path,
+) -> AppResult<()> {
+    let home = kernel::home_dir();
+    let cwd = std::env::current_dir().ok();
+    let entry_trimmed = manifest.entry_path.trim();
+    if !entry_trimmed.is_empty() {
+        let ep = Path::new(entry_trimmed);
+        let resolved = if ep.is_absolute() {
+            ep.to_path_buf()
+        } else if let Some(ref c) = cwd {
+            c.join(ep)
+        } else {
+            ep.to_path_buf()
+        };
+        if !is_allowed_mcp_host_file_path(&resolved, data_dir, home.as_deref()) {
+            return Err(AppError::coded(
+                "PLG-002",
+                ErrorClass::UserFixable,
+                format!(
+                    "Plugin entry_path '{}' targets a protected host credential or application data path",
+                    manifest.entry_path
+                ),
+            ));
+        }
+    }
+    for raw_arg in &manifest.args {
+        let trimmed = raw_arg.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let arg_path = Path::new(trimmed);
+        if arg_path.is_absolute() {
+            if !is_allowed_mcp_host_file_path(arg_path, data_dir, home.as_deref()) {
+                return Err(AppError::coded(
+                    "PLG-002",
+                    ErrorClass::UserFixable,
+                    format!(
+                        "Plugin argument '{trimmed}' targets a protected host credential or application data path"
+                    ),
+                ));
+            }
+        } else if !trimmed.starts_with('-') {
+            if let Some(ref c) = cwd {
+                let rel = c.join(trimmed);
+                if (rel.exists() || fs::symlink_metadata(&rel).is_ok())
+                    && !is_allowed_mcp_host_file_path(&rel, data_dir, home.as_deref())
+                {
+                    return Err(AppError::coded(
+                        "PLG-002",
+                        ErrorClass::UserFixable,
+                        format!(
+                            "Plugin argument '{trimmed}' resolves to a protected host credential or application data path"
+                        ),
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Discovers an MCP server's exposed tools via a short-lived confined `pi --mode rpc` session.
 pub(crate) async fn discover_mcp_tools(
     paths: &PiRuntimePaths,
     config: &GlobalConfig,
     manifest: &PluginManifest,
 ) -> AppResult<Vec<PluginToolInfo>> {
+    validate_mcp_manifest_paths(manifest, &paths.data_dir)?;
     paths.ensure_dirs()?;
     let probe_dir = paths
         .data_dir
@@ -270,10 +336,13 @@ async fn discover_mcp_tools_in_dir(
         spec.sandbox.allow_outbound_network = true;
     }
     let entry_trimmed = manifest.entry_path.trim();
-    if !entry_trimmed.is_empty() && Path::new(entry_trimmed).is_file() {
-        spec.sandbox
-            .read_only_paths
-            .push(Path::new(entry_trimmed).to_path_buf());
+    if !entry_trimmed.is_empty() {
+        let ep = Path::new(entry_trimmed);
+        if ep.is_file()
+            && is_allowed_mcp_host_file_path(ep, &paths.data_dir, kernel::home_dir().as_deref())
+        {
+            spec.sandbox.read_only_paths.push(ep.to_path_buf());
+        }
     }
 
     let proc = PiProcess::spawn(&spec, None)?;

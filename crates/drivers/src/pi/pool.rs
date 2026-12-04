@@ -346,6 +346,15 @@ impl PiProcessPool {
         }
     }
 
+    /// Evicts and terminates all currently idle warm `pi` processes (e.g. after MCP plugin transitions or tampering).
+    pub fn evict_idle_sync(&self) {
+        let drained: Vec<IdleSlot> = {
+            let mut state = self.shared.lock_state();
+            state.idle_lru.drain(..).collect()
+        };
+        drop(drained);
+    }
+
     /// Gracefully shuts down all warm idle processes and rejects future acquisitions.
     // integration-test-hook: crates/drivers/tests/pi_pool_and_lock_tests.rs drains warm pool cleanly at test end.
     pub async fn shutdown(&self) {

@@ -443,6 +443,99 @@ fn push_reallowed_subpath(
     Ok(())
 }
 
+fn is_protected_secret_or_db_filename(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    name == ".noexp_secret"
+        || (name.starts_with(".noexp_palace_") && name.ends_with(".secret"))
+        || name == "noexp_workspace.db"
+        || name.starts_with("noexp_workspace.db-")
+        || name.starts_with("noexp_workspace.db.")
+        || name.starts_with("noexp_workspace.db_")
+        || name == "app.db"
+        || name.starts_with("app.db-")
+        || name.starts_with("app.db.")
+        || name.starts_with("app.db_")
+}
+
+/// Collects all host credential and app-state directories denied for `pi` reads/writes.
+pub fn collect_pi_denied_read_dirs(
+    workspace_canon: Option<&Path>,
+    data_dir: Option<&Path>,
+    default_data_dir: Option<&Path>,
+    home: &Path,
+) -> Vec<PathBuf> {
+    let home_canon = canonicalize_best_effort(home);
+    let mut denied =
+        collect_sensitive_host_read_dirs(workspace_canon, data_dir, default_data_dir, &home_canon);
+    denied.extend([
+        home_canon.join(".aws"),
+        home_canon.join(".gnupg"),
+        home_canon.join(".kube"),
+        home_canon.join(".docker"),
+        home_canon.join(".config").join("gcloud"),
+    ]);
+    for id in kernel::BUILD_APP_IDENTIFIERS {
+        denied.push(home_canon.join(".local").join("share").join(id));
+        denied.push(home_canon.join(".config").join(id));
+    }
+    denied.sort();
+    denied.dedup();
+    denied
+}
+
+/// Returns `true` iff `candidate` may be re-exposed via `PiSandboxPolicy::read_only_paths`
+/// without punching through any host credential or `<data_dir>` confinement boundary.
+pub fn is_allowed_pi_read_only_path(
+    candidate: &Path,
+    policy: &PiSandboxPolicy,
+    home: &Path,
+) -> bool {
+    if !candidate.is_absolute() || is_protected_secret_or_db_filename(candidate) {
+        return false;
+    }
+    let canon = canonicalize_best_effort(candidate);
+    if is_protected_secret_or_db_filename(&canon) {
+        return false;
+    }
+    let ws_canon = policy
+        .workspace_root
+        .as_deref()
+        .map(canonicalize_best_effort);
+    let denied_dirs = collect_pi_denied_read_dirs(
+        ws_canon.as_deref(),
+        policy.data_dir.as_deref(),
+        policy.default_data_dir.as_deref(),
+        home,
+    );
+    let data_dir_canon = policy.data_dir.as_deref().map(canonicalize_best_effort);
+    let skills_root = data_dir_canon
+        .as_ref()
+        .map(|dd| dd.join("pi").join("skills"));
+    let ext_root = data_dir_canon
+        .as_ref()
+        .map(|dd| dd.join("pi").join("extension"));
+
+    for denied in &denied_dirs {
+        if denied.starts_with(&canon) {
+            return false;
+        }
+        if canon.starts_with(denied) {
+            let in_managed_ro_subdir = skills_root
+                .as_deref()
+                .is_some_and(|sr| canon.starts_with(sr))
+                || ext_root.as_deref().is_some_and(|er| canon.starts_with(er));
+            let allowed_managed =
+                data_dir_canon.as_deref() == Some(denied.as_path()) && in_managed_ro_subdir;
+            if !allowed_managed {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 /// Builds the macOS Seatbelt (`sandbox-exec -p`) profile confining `pi`.
 pub fn build_pi_macos_sandbox_profile(
     policy: &PiSandboxPolicy,
@@ -456,7 +549,7 @@ pub fn build_pi_macos_sandbox_profile(
         .workspace_root
         .as_deref()
         .map(canonicalize_best_effort);
-    let denied_dirs = collect_sensitive_host_read_dirs(
+    let denied_dirs = collect_pi_denied_read_dirs(
         workspace_canon.as_deref(),
         policy.data_dir.as_deref(),
         policy.default_data_dir.as_deref(),
@@ -509,6 +602,9 @@ pub fn build_pi_macos_sandbox_profile(
     }
 
     for ro_path in &policy.read_only_paths {
+        if !is_allowed_pi_read_only_path(ro_path, policy, &home) {
+            continue;
+        }
         let canon = canonicalize_best_effort(ro_path);
         for ancestor in collect_ancestor_metadata_dirs(&canon, &denied_dirs) {
             let escaped = sbpl_escape(&ancestor)?;
@@ -547,10 +643,10 @@ pub fn build_pi_macos_sandbox_profile(
 
     // Trailing regex denies ALWAYS win over any earlier workspace/session subpath re-allow.
     lines.push(
-        "(deny file-read* (regex #\"(^|/)\\.noexp_secret$\" #\"(^|/)\\.noexp_palace_[^/]+\\.secret$\" #\"(^|/)noexp_workspace\\.db([-._][^/]*)?$\"))".to_string(),
+        "(deny file-read* (regex #\"(^|/)\\.noexp_secret$\" #\"(^|/)\\.noexp_palace_[^/]+\\.secret$\" #\"(^|/)(noexp_workspace|app)\\.db([-._][^/]*)?$\"))".to_string(),
     );
     lines.push(
-        "(deny file-write* (regex #\"(^|/)\\.noexp_secret$\" #\"(^|/)\\.noexp_palace_[^/]+\\.secret$\" #\"(^|/)noexp_workspace\\.db([-._][^/]*)?$\"))".to_string(),
+        "(deny file-write* (regex #\"(^|/)\\.noexp_secret$\" #\"(^|/)\\.noexp_palace_[^/]+\\.secret$\" #\"(^|/)(noexp_workspace|app)\\.db([-._][^/]*)?$\"))".to_string(),
     );
 
     if !policy.allow_outbound_network {
@@ -612,18 +708,8 @@ fn prepare_effective_policy(
     policy.read_only_paths.push(spec.bundled_extension.clone());
     if let Some(ext_parent) = spec.bundled_extension.parent() {
         if let Some(home) = kernel::home_dir() {
-            let ws_canon = policy
-                .workspace_root
-                .as_deref()
-                .map(canonicalize_best_effort);
-            let denied = collect_sensitive_host_read_dirs(
-                ws_canon.as_deref(),
-                policy.data_dir.as_deref(),
-                policy.default_data_dir.as_deref(),
-                &home,
-            );
             let canon_parent = canonicalize_best_effort(ext_parent);
-            if !denied.iter().any(|d| d.starts_with(&canon_parent)) {
+            if is_allowed_pi_read_only_path(&canon_parent, &policy, &home) {
                 policy.read_only_paths.push(canon_parent);
             }
         }
@@ -653,7 +739,7 @@ fn build_linux_bwrap_invocation(
         .workspace_root
         .as_deref()
         .map(canonicalize_best_effort);
-    let denied_dirs = collect_sensitive_host_read_dirs(
+    let denied_dirs = collect_pi_denied_read_dirs(
         ws_canon.as_deref(),
         policy.data_dir.as_deref(),
         policy.default_data_dir.as_deref(),
@@ -716,7 +802,7 @@ fn build_linux_bwrap_invocation(
         }
     }
     for ro in &policy.read_only_paths {
-        if ro.exists() {
+        if ro.exists() && is_allowed_pi_read_only_path(ro, policy, &home) {
             let s = canonicalize_best_effort(ro).to_string_lossy().into_owned();
             args.extend(["--ro-bind".to_string(), s.clone(), s]);
         }

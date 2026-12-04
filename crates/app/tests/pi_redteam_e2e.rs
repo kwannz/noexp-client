@@ -448,7 +448,8 @@ fn redteam_bridge_disconnect_and_timeout_fail_closed_in_real_pi_process() {
     rt.block_on(async {
         let tmp = tempdir().expect("tempdir");
         let ws_dir = tmp.path().join("ws");
-        let agent_dir = tmp.path().join("agent");
+        let data_dir = tmp.path().join("appdata");
+        let agent_dir = data_dir.join("agent");
         fs::create_dir_all(&ws_dir).expect("ws_dir");
         fs::create_dir_all(&agent_dir).expect("agent_dir");
 
@@ -545,7 +546,7 @@ fn redteam_bridge_disconnect_and_timeout_fail_closed_in_real_pi_process() {
         spec.session = PiSessionTarget::Ephemeral;
         spec.sandbox = PiSandboxPolicy {
             workspace_root: Some(ws_dir.clone()),
-            data_dir: Some(tmp.path().to_path_buf()),
+            data_dir: Some(data_dir),
             agent_dir: Some(agent_dir),
             read_only_paths: vec![wrapper_ext, real_ext],
             read_only_workspace: false,

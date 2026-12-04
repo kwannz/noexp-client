@@ -770,11 +770,27 @@ export function createNoexpPiExtension(options: NoexpExtensionOptions = {}): (pi
 
     pi.on("context", async (event, ctx) => {
       const query = findLatestUserQuery(event.messages);
+      const hasUntrustedToolOutput = event.messages.some((m) => {
+        if (!isRecord(m)) return false;
+        if (m.role === "toolResult" && m.toolName !== "remember") return true;
+        if (m.role === "assistant" && Array.isArray(m.content)) {
+          return m.content.some((b) => isRecord(b) && b.type === "toolCall" && b.name !== "remember");
+        }
+        return false;
+      });
       const { sessionId, sessionFile } = sessionMeta(ctx);
       const outcome = await callBridge({
         ctx,
         title: BRIDGE_TITLES.recallContext,
-        payload: { op: "recall_context", query, messageCount: event.messages.length, cwd: ctx.cwd, sessionId, sessionFile },
+        payload: {
+          op: "recall_context",
+          query,
+          hasUntrustedToolOutput,
+          messageCount: event.messages.length,
+          cwd: ctx.cwd,
+          sessionId,
+          sessionFile,
+        },
         signal: ctx.signal,
         timeoutMs: timeouts.contextTimeoutMs,
       });

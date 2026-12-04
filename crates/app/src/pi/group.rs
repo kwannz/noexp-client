@@ -343,13 +343,17 @@ impl GroupRoundRunner {
             return;
         }
         self.distilled.push(bot.id.clone());
+        let tainted = super::bridge::conversation_has_untrusted_tool_history(
+            self.runtime.store(),
+            &self.conversation_id,
+        );
         let res = match self.runtime.store().get_message_node(&self.user_message_id) {
             Ok(node) => {
                 let turns = [DistillableTurn {
                     message_id: node.id,
                     role: node.role,
                     content: node.content,
-                    tainted_by_untrusted: false,
+                    tainted_by_untrusted: tainted,
                 }];
                 auto_distill_pure_user_memories(
                     palace,

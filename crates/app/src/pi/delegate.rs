@@ -141,6 +141,138 @@ fn build_exclude_tools(read_only: bool) -> Vec<String> {
     excluded
 }
 
+struct SubRunTraceGuard {
+    runtime: PiRuntime,
+    run_id: String,
+    parent_run_id: String,
+    conversation_id: String,
+    model_id: String,
+    role: String,
+    armed: bool,
+}
+
+impl SubRunTraceGuard {
+    fn start(
+        runtime: &PiRuntime,
+        run_id: &str,
+        parent_run_id: &str,
+        conversation_id: &str,
+        model_id: &str,
+        role: &str,
+    ) -> Self {
+        let _saved = runtime.store().upsert_run_state(
+            run_id,
+            Some(parent_run_id),
+            conversation_id,
+            "",
+            model_id,
+            RunPhase::ExecutingTool,
+        );
+        record_sub_trace_with_phase(
+            runtime,
+            run_id,
+            Some(parent_run_id),
+            conversation_id,
+            Some(role),
+            "executing_tool",
+            "sub_run_start",
+            &format!("parent={parent_run_id} role={role}"),
+        );
+        Self {
+            runtime: runtime.clone(),
+            run_id: run_id.to_string(),
+            parent_run_id: parent_run_id.to_string(),
+            conversation_id: conversation_id.to_string(),
+            model_id: model_id.to_string(),
+            role: role.to_string(),
+            armed: true,
+        }
+    }
+
+    fn finish_completed(&mut self, summary: &str) {
+        if !self.armed {
+            return;
+        }
+        self.armed = false;
+        let _saved = self.runtime.store().upsert_run_state(
+            &self.run_id,
+            Some(&self.parent_run_id),
+            &self.conversation_id,
+            "",
+            &self.model_id,
+            RunPhase::Completed,
+        );
+        record_sub_trace_with_phase(
+            &self.runtime,
+            &self.run_id,
+            Some(&self.parent_run_id),
+            &self.conversation_id,
+            Some(&self.role),
+            "completed",
+            "sub_run_end",
+            summary,
+        );
+    }
+
+    fn finish_cancelled(&mut self, summary: &str) {
+        if !self.armed {
+            return;
+        }
+        self.armed = false;
+        let _saved = self.runtime.store().upsert_run_state(
+            &self.run_id,
+            Some(&self.parent_run_id),
+            &self.conversation_id,
+            "",
+            &self.model_id,
+            RunPhase::Cancelled,
+        );
+        record_sub_trace_with_phase(
+            &self.runtime,
+            &self.run_id,
+            Some(&self.parent_run_id),
+            &self.conversation_id,
+            Some(&self.role),
+            "cancelled",
+            "sub_run_cancelled",
+            summary,
+        );
+    }
+
+    fn finish_failed(&mut self, summary: &str) {
+        if !self.armed {
+            return;
+        }
+        self.armed = false;
+        let _saved = self.runtime.store().upsert_run_state(
+            &self.run_id,
+            Some(&self.parent_run_id),
+            &self.conversation_id,
+            "",
+            &self.model_id,
+            RunPhase::Failed,
+        );
+        record_sub_trace_with_phase(
+            &self.runtime,
+            &self.run_id,
+            Some(&self.parent_run_id),
+            &self.conversation_id,
+            Some(&self.role),
+            "failed",
+            "sub_run_failed",
+            summary,
+        );
+    }
+}
+
+impl Drop for SubRunTraceGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            self.finish_cancelled("sub-run aborted on parent cancellation");
+        }
+    }
+}
+
 pub(crate) async fn execute_delegated_sub_run(
     runtime: &PiRuntime,
     spec: DelegateCallSpec,
@@ -160,14 +292,13 @@ pub(crate) async fn execute_delegated_sub_run(
         .clone()
         .or_else(|| default_acceptance_criteria_for_role(&spec.role).map(str::to_string));
 
-    record_sub_trace(
+    let mut sub_guard = SubRunTraceGuard::start(
         runtime,
         &sub_run_id,
-        Some(&spec.parent_run_id),
+        &spec.parent_run_id,
         &spec.conversation_id,
-        Some(&spec.role),
-        "sub_run_start",
-        &format!("parent={} role={}", spec.parent_run_id, spec.role),
+        &spec.model_id,
+        &spec.role,
     );
 
     let step_note = match spec.max_tool_steps {
@@ -212,10 +343,31 @@ pub(crate) async fn execute_delegated_sub_run(
             cancel_rx: cancel_rx.clone(),
         };
 
-        let worker_out = runtime
+        let worker_out = match runtime
             .run_ephemeral_turn(worker_spec, Arc::clone(&sink))
-            .await?;
-        if worker_out.cancelled {
+            .await
+        {
+            Ok(out) => out,
+            Err(err) => {
+                if *cancel_rx.borrow() {
+                    sub_guard.finish_cancelled("cancelled");
+                    return Ok(json!({
+                        "status": "cancelled",
+                        "role": spec.role,
+                        "summary": "",
+                        "conclusion": "",
+                        "evidence": [],
+                        "childRunId": sub_run_id,
+                        "reworkAttempts": rework_attempts,
+                        "verified": false,
+                    }));
+                }
+                sub_guard.finish_failed(&err.to_string());
+                return Err(err);
+            }
+        };
+        if worker_out.cancelled || *cancel_rx.borrow() {
+            sub_guard.finish_cancelled("cancelled");
             return Ok(json!({
                 "status": "cancelled",
                 "role": spec.role,
@@ -258,14 +410,13 @@ pub(crate) async fn execute_delegated_sub_run(
             spec.task, spec.role
         );
         let ver_run_id = format!("ver-{}", Uuid::new_v4());
-        record_sub_trace(
+        let mut ver_guard = SubRunTraceGuard::start(
             runtime,
             &ver_run_id,
-            Some(&spec.parent_run_id),
+            &spec.parent_run_id,
             &spec.conversation_id,
-            Some("verifier"),
-            "sub_run_start",
-            &format!("parent={} role=verifier", spec.parent_run_id),
+            &spec.model_id,
+            "verifier",
         );
         let ver_spec = EphemeralTurnSpec {
             run_id: ver_run_id.clone(),
@@ -282,12 +433,44 @@ pub(crate) async fn execute_delegated_sub_run(
             timeout: Duration::from_secs(90).min(timeout),
             cancel_rx: cancel_rx.clone(),
         };
-        let Ok(ver_out) = runtime
+        let ver_out = match runtime
             .run_ephemeral_turn(ver_spec, Arc::clone(&sink))
             .await
-        else {
-            break;
+        {
+            Ok(out) => out,
+            Err(err) => {
+                if *cancel_rx.borrow() {
+                    ver_guard.finish_cancelled("cancelled");
+                    sub_guard.finish_cancelled("cancelled");
+                    return Ok(json!({
+                        "status": "cancelled",
+                        "role": spec.role,
+                        "summary": "",
+                        "conclusion": "",
+                        "evidence": [],
+                        "childRunId": sub_run_id,
+                        "reworkAttempts": rework_attempts,
+                        "verified": false,
+                    }));
+                }
+                ver_guard.finish_failed(&err.to_string());
+                break;
+            }
         };
+        if ver_out.cancelled || *cancel_rx.borrow() {
+            ver_guard.finish_cancelled("cancelled");
+            sub_guard.finish_cancelled("cancelled");
+            return Ok(json!({
+                "status": "cancelled",
+                "role": spec.role,
+                "summary": "",
+                "conclusion": "",
+                "evidence": [],
+                "childRunId": sub_run_id,
+                "reworkAttempts": rework_attempts,
+                "verified": false,
+            }));
+        }
         let candidate = strip_code_fence(ver_out.content.trim());
         if let Ok(verdict) = serde_json::from_str::<VerifierVerdictJson>(candidate) {
             if let Some(passed) = verdict.passed {
@@ -316,6 +499,7 @@ pub(crate) async fn execute_delegated_sub_run(
                 "verifier_rejected",
                 &feedback,
             );
+            ver_guard.finish_completed("rejected");
             record_sub_trace(
                 runtime,
                 &spec.parent_run_id,
@@ -329,6 +513,7 @@ pub(crate) async fn execute_delegated_sub_run(
             continue;
         }
 
+        ver_guard.finish_completed(&format!("passed={verified}"));
         if !verified {
             final_status = "incomplete".to_string();
         }
@@ -348,15 +533,7 @@ pub(crate) async fn execute_delegated_sub_run(
         break;
     }
 
-    record_sub_trace(
-        runtime,
-        &sub_run_id,
-        Some(&spec.parent_run_id),
-        &spec.conversation_id,
-        Some(&spec.role),
-        "sub_run_end",
-        &format!("status={final_status} verified={verified}"),
-    );
+    sub_guard.finish_completed(&format!("status={final_status} verified={verified}"));
 
     Ok(json!({
         "status": final_status,
@@ -373,12 +550,14 @@ pub(crate) async fn execute_delegated_sub_run(
     }))
 }
 
-fn record_sub_trace(
+#[allow(clippy::too_many_arguments)]
+fn record_sub_trace_with_phase(
     runtime: &PiRuntime,
     run_id: &str,
     parent_run_id: Option<&str>,
     conversation_id: &str,
     role: Option<&str>,
+    phase: &str,
     event: &str,
     summary: &str,
 ) {
@@ -388,7 +567,7 @@ fn record_sub_trace(
         conversation_id: conversation_id.to_string(),
         seq: 0,
         ts: Utc::now().to_rfc3339(),
-        phase: "executing_tool".to_string(),
+        phase: phase.to_string(),
         turn: 1,
         attempt: 1,
         step: 0,
@@ -405,6 +584,27 @@ fn record_sub_trace(
             "Failed recording delegated sub-run trace"
         );
     }
+}
+
+fn record_sub_trace(
+    runtime: &PiRuntime,
+    run_id: &str,
+    parent_run_id: Option<&str>,
+    conversation_id: &str,
+    role: Option<&str>,
+    event: &str,
+    summary: &str,
+) {
+    record_sub_trace_with_phase(
+        runtime,
+        run_id,
+        parent_run_id,
+        conversation_id,
+        role,
+        "executing_tool",
+        event,
+        summary,
+    );
 }
 
 impl PiRuntime {

@@ -9,8 +9,8 @@ use kernel::{
 
 use crate::diagnose::{run_all_health_probes, DiagnoseReport};
 use crate::pi::mcp::{
-    discover_mcp_tools, enforce_record_integrity, stamp_manifest_hashes, verify_manifest_integrity,
-    IntegrityCheck,
+    discover_mcp_tools, enforce_record_integrity, stamp_manifest_hashes,
+    validate_mcp_manifest_paths, verify_manifest_integrity, IntegrityCheck,
 };
 use crate::wiring::AppContext;
 
@@ -53,8 +53,10 @@ impl ListedPlugin {
 impl AppContext {
     pub fn list_plugins(&self) -> AppResult<Vec<ListedPlugin>> {
         let mut records = self.store.list_plugins()?;
+        let mut any_tampered = false;
         for record in &mut records {
             if enforce_record_integrity(record)? {
+                any_tampered = true;
                 if let Err(err) = self.store.upsert_plugin(record) {
                     tracing::warn!(
                         module = "PLG",
@@ -65,6 +67,9 @@ impl AppContext {
                     );
                 }
             }
+        }
+        if any_tampered {
+            self.pi.evict_idle_processes();
         }
         Ok(records.into_iter().map(ListedPlugin::new).collect())
     }
@@ -78,6 +83,7 @@ impl AppContext {
                 "Plugin manifest requires non-empty id and command".to_string(),
             ));
         }
+        validate_mcp_manifest_paths(&manifest, &self.pi.paths().data_dir)?;
         stamp_manifest_hashes(&mut manifest)?;
         let record = PluginRecord {
             manifest,
@@ -93,12 +99,14 @@ impl AppContext {
         let mut record = self.store.get_plugin(plugin_id)?;
         if enforce_record_integrity(&mut record)? {
             self.store.upsert_plugin(&record)?;
+            self.pi.evict_idle_processes();
             let detail = record.last_error.unwrap_or_else(|| {
                 "Plugin manifest or entry file changed since registration.".to_string()
             });
             return Err(AppError::coded("PLG-010", ErrorClass::UserFixable, detail));
         }
-        let config = self.store.get_config()?;
+        self.pi.evict_idle_processes();
+        let config = self.store.get_config_without_secret()?;
         let bg_sink = self.broadcast_sink();
         let bg_id = format!("plugin:{plugin_id}");
         self.background_tracker.upsert_task(
@@ -151,6 +159,7 @@ impl AppContext {
             }
             record.last_error = Some(reason.clone());
             self.store.upsert_plugin(&record)?;
+            self.pi.evict_idle_processes();
             return Err(AppError::coded("PLG-010", ErrorClass::UserFixable, reason));
         }
         if record.status == PluginStatus::Tampered {
@@ -162,13 +171,16 @@ impl AppContext {
         }
         record.status = PluginStatus::Enabled;
         record.last_error = None;
-        self.store.upsert_plugin(&record)
+        let saved = self.store.upsert_plugin(&record)?;
+        self.pi.evict_idle_processes();
+        Ok(saved)
     }
 
     pub async fn disable_plugin(&self, plugin_id: &str) -> AppResult<PluginRecord> {
         let mut record = self.store.get_plugin(plugin_id)?;
         record.status = PluginStatus::Disabled;
         let saved = self.store.upsert_plugin(&record)?;
+        self.pi.evict_idle_processes();
         let bg_sink = self.broadcast_sink();
         self.background_tracker.finish_task(
             &format!("plugin:{plugin_id}"),
@@ -180,7 +192,11 @@ impl AppContext {
     }
 
     pub async fn delete_plugin(&self, plugin_id: &str) -> AppResult<bool> {
-        self.store.delete_plugin(plugin_id)
+        let deleted = self.store.delete_plugin(plugin_id)?;
+        if deleted {
+            self.pi.evict_idle_processes();
+        }
+        Ok(deleted)
     }
 
     pub fn set_plugin_tool_auto_approve(

@@ -222,6 +222,10 @@ impl PiRuntime {
         &self.inner.paths
     }
 
+    pub(crate) fn evict_idle_processes(&self) {
+        self.inner.pool.evict_idle_sync();
+    }
+
     pub(crate) fn model_client(&self) -> &dyn ModelClient {
         self.inner.model_client_dyn.as_ref()
     }
@@ -839,6 +843,34 @@ impl PiRuntime {
 
     pub fn cancel_group_round(&self, round_id: &str) -> bool {
         self.inner.group.cancel(self, round_id)
+    }
+
+    pub(super) async fn distill_root_turn_memories(
+        &self,
+        conv_id: &str,
+        msg_id: &str,
+        content: &str,
+        tainted: bool,
+    ) {
+        let Ok(mounts) = self.store().list_conversation_palaces(conv_id) else {
+            return;
+        };
+        let Some(writable) = mounts.first() else {
+            return;
+        };
+        let turns = [core::context::DistillableTurn {
+            message_id: msg_id.to_string(),
+            role: MessageRole::User,
+            content: content.to_string(),
+            tainted_by_untrusted: tainted,
+        }];
+        let _saved = core::context::auto_distill_pure_user_memories(
+            &writable.palace_id,
+            conv_id,
+            &turns,
+            self.memory_store().as_ref() as &dyn kernel::MemoryStore,
+        )
+        .await;
     }
 }
 

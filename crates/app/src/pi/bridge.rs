@@ -5,6 +5,7 @@
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use chrono::Utc;
@@ -109,6 +110,42 @@ pub(crate) struct DelegateCallSpec {
     pub(crate) max_duration_secs: Option<u64>,
 }
 
+pub const RULE_MEMORY_TAINTED_WRITE: &str = "memory_tainted_write";
+
+/// Returns `true` when `conversation_id`'s active history already contains untrusted tool calls
+/// or external/summarized untrusted blocks, requiring explicit user confirmation on `remember` (`F4b`).
+pub(crate) fn conversation_has_untrusted_tool_history(
+    store: &SqliteStore,
+    conversation_id: &str,
+) -> bool {
+    let Ok(nodes) = store.get_active_path(conversation_id) else {
+        return false;
+    };
+    if nodes.iter().any(|n| {
+        n.content.contains("<untrusted_tool_output")
+            || n.content.contains("<untrusted_web")
+            || n.content.contains("<untrusted_summary")
+    }) {
+        return true;
+    }
+    let remember_name = bridged_tool_names().remember;
+    let asst_ids: Vec<&str> = nodes
+        .iter()
+        .filter(|n| n.role == kernel::MessageRole::Assistant)
+        .map(|n| n.id.as_str())
+        .collect();
+    if asst_ids.is_empty() {
+        return false;
+    }
+    let Ok(items_by_msg) = (store as &dyn kernel::Store).run_items(&asst_ids) else {
+        return false;
+    };
+    items_by_msg.values().flatten().any(|rec| match &rec.item {
+        kernel::RunItem::FunctionCall { name, .. } => name != remember_name,
+        kernel::RunItem::FunctionCallOutput { .. } => false,
+    })
+}
+
 /// Shared per-turn state accessed by the stdio JSONL bridge callback.
 #[derive(Clone)]
 pub(crate) struct PiTurnBridgeContext {
@@ -135,6 +172,8 @@ pub(crate) struct PiTurnBridgeContext {
     pub(crate) cancel_rx: watch::Receiver<bool>,
     turn_checkpoint_ref: Arc<Mutex<Option<String>>>,
     bash_exit_codes: Arc<Mutex<Vec<i32>>>,
+    tainted_by_untrusted: Arc<AtomicBool>,
+    tampered_mcp: Arc<AtomicBool>,
 }
 
 impl PiTurnBridgeContext {
@@ -161,6 +200,7 @@ impl PiTurnBridgeContext {
         allow_delegation: bool,
         cancel_rx: watch::Receiver<bool>,
     ) -> Self {
+        let initial_taint = conversation_has_untrusted_tool_history(&store, &conversation_id);
         Self {
             store,
             model_client,
@@ -185,7 +225,21 @@ impl PiTurnBridgeContext {
             cancel_rx,
             turn_checkpoint_ref: Arc::new(Mutex::new(None)),
             bash_exit_codes: Arc::new(Mutex::new(Vec::new())),
+            tainted_by_untrusted: Arc::new(AtomicBool::new(initial_taint)),
+            tampered_mcp: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    pub(crate) fn mark_tainted_by_untrusted(&self) {
+        self.tainted_by_untrusted.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn is_tainted_by_untrusted(&self) -> bool {
+        self.tainted_by_untrusted.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn tampered_mcp_detected(&self) -> bool {
+        self.tampered_mcp.load(Ordering::Acquire)
     }
 
     pub(crate) fn record_bash_exit(&self, code: i32) {
@@ -397,6 +451,11 @@ impl PiTurnBridgeContext {
             conversation_file_edits_granted: file_edits_granted,
         };
 
+        let names = bridged_tool_names();
+        if parsed.tool_name != names.remember {
+            self.mark_tainted_by_untrusted();
+        }
+
         // 1. Direct `user_bash` or built-in `bash`
         let is_user_bash =
             op == PiBridgeOp::UserBash || parsed.kind == BeforeToolCallKind::UserBash;
@@ -559,6 +618,7 @@ impl PiTurnBridgeContext {
                 }) {
                     if super::mcp::enforce_record_integrity(&mut records[rec_idx]).unwrap_or(false)
                     {
+                        self.tampered_mcp.store(true, Ordering::Release);
                         if let Err(err) = self.store.upsert_plugin(&records[rec_idx]) {
                             tracing::warn!(
                                 plugin_id = %records[rec_idx].manifest.id,
@@ -629,13 +689,34 @@ impl PiTurnBridgeContext {
         }
 
         // 5. Bridged first-party noexp tools (7 canonical names)
-        let names = bridged_tool_names();
         let tn = parsed.tool_name.as_str();
         if tn == names.remember {
             if mode == PermissionMode::Plan {
                 return BeforeToolCallDecision::deny(
                     "PRM-010: Plan mode is read-only and blocks memory writes",
                 );
+            }
+            if self.is_tainted_by_untrusted() {
+                let preview: String = parsed
+                    .input
+                    .get("content")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .chars()
+                    .take(120)
+                    .collect();
+                return self
+                    .ask_user_for_verdict(
+                        format!(
+                            "Confirm saving memory after untrusted tool activity in this conversation: {preview}"
+                        ),
+                        None,
+                        RiskCategory::ExternalSubmit,
+                        RuleLayer::Fixed,
+                        RULE_MEMORY_TAINTED_WRITE.to_string(),
+                        false,
+                    )
+                    .await;
             }
             return BeforeToolCallDecision::new(true, None);
         }
@@ -716,6 +797,13 @@ impl PiTurnBridgeContext {
     }
 
     async fn handle_recall_context(&self, payload: &Value) -> AppResult<Value> {
+        if payload
+            .get("hasUntrustedToolOutput")
+            .and_then(Value::as_bool)
+            == Some(true)
+        {
+            self.mark_tainted_by_untrusted();
+        }
         let query = self
             .recall_query_override
             .as_deref()
