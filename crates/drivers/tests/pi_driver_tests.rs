@@ -61,10 +61,30 @@ fn sha256_manifest_cache_hits_and_rejects_single_byte_tampering_fail_closed() {
         "unchanged (path, len, mtime, ino) must hit digest cache"
     );
 
-    // EmbeddedManifest MUST reject our synthetic script because its digest != pinned v1.7.0 binarySha256.
-    let manifest_err =
-        resolve_and_verify_pi_binary(Some(&bin), &[], &PiBinaryVerification::EmbeddedManifest)
-            .expect_err("non-pi binary must fail EmbeddedManifest verification");
+    // EmbeddedManifest MUST reject our synthetic script even if an attacker writes a forged
+    // `installed.json` next to `package/<bin>` quoting the public `asset.sha256`.
+    let forged_dist = dir.path().join("dist").join("darwin-arm64");
+    let forged_pkg = forged_dist.join("package");
+    fs::create_dir_all(&forged_pkg).expect("forged pkg");
+    let forged_bin = forged_pkg.join("pi");
+    make_executable(&forged_bin, "#!/bin/sh\necho forged\nexit 0\n");
+    let forged_sha = sha256_file(&forged_bin).expect("hash forged");
+    fs::write(
+        forged_dist.join("installed.json"),
+        serde_json::to_vec(&json!({
+            "version": embedded_pi_manifest().version,
+            "archiveSha256": embedded_pi_manifest().assets["darwin-arm64"].sha256,
+            "binarySha256": forged_sha,
+        }))
+        .expect("json"),
+    )
+    .expect("write forged installed.json");
+    let manifest_err = resolve_and_verify_pi_binary(
+        Some(&forged_bin),
+        &[],
+        &PiBinaryVerification::EmbeddedManifest,
+    )
+    .expect_err("non-pi binary with forged installed.json must fail EmbeddedManifest verification");
     let mismatch_code = PiError::HashMismatch {
         path: bin.clone(),
         expected: String::new(),

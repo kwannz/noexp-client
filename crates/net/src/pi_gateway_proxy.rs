@@ -64,6 +64,7 @@ struct ActiveRunSlot {
     grant: PiProxyTokenGrant,
     prompt_cache_key: Option<String>,
     declared_tools: Vec<String>,
+    allowed_models: RwLock<Vec<String>>,
     sideband_tx: mpsc::UnboundedSender<PiProxyEvent>,
     run_cancel_tx: watch::Sender<bool>,
     run_cancel_rx: watch::Receiver<bool>,
@@ -120,6 +121,14 @@ impl PiProxyRunLease {
         &self.grant
     }
 
+    // integration-test-hook: crates/net/tests/pi_gateway_proxy.rs pins allowed model IDs per run slot
+    pub fn restrict_models(&self, allowed_models: Vec<String>) {
+        let guard = read_lock(&self.state.active_runs);
+        if let Some(slot) = guard.iter().find(|s| s.slot_id == self.slot_id) {
+            *write_lock(&slot.allowed_models) = allowed_models;
+        }
+    }
+
     pub fn revoke(&self) -> bool {
         self.state.revoke_matching(|s| s.slot_id == self.slot_id)
     }
@@ -131,38 +140,25 @@ impl Drop for PiProxyRunLease {
     }
 }
 
-struct ProxyInner {
-    local_addr: SocketAddr,
-    state: Arc<ProxyState>,
-    shutdown_tx: Mutex<Option<oneshot::Sender<()>>>,
-}
+type ShutdownCell = Mutex<Option<oneshot::Sender<()>>>;
+struct ProxyInner(SocketAddr, Arc<ProxyState>, ShutdownCell);
 
-impl ProxyInner {
-    fn trigger_shutdown(&self) {
-        if let Some(tx) = lock_mutex(&self.shutdown_tx).take() {
+impl Drop for ProxyInner {
+    fn drop(&mut self) {
+        if let Some(tx) = lock_mutex(&self.2).take() {
             let _closed = tx.send(());
         }
     }
 }
 
-impl Drop for ProxyInner {
-    fn drop(&mut self) {
-        self.trigger_shutdown();
-    }
-}
-
-/// Single-instance loopback HTTP proxy forwarding `pi` `/v1/responses` and `/v1/models` traffic
-/// through `HttpModelClient` with `CredentialProvider`-managed credentials (`ADR-018`).
+/// Single-instance loopback HTTP proxy forwarding `pi` `/v1/responses` and `/v1/models` traffic.
 #[derive(Clone)]
 pub struct PiGatewayProxy {
     inner: Arc<ProxyInner>,
 }
 
-type RunGrantTuple = (
-    PiProxyTokenGrant,
-    PiProxyRunLease,
-    mpsc::UnboundedReceiver<PiProxyEvent>,
-);
+type SidebandRx = mpsc::UnboundedReceiver<PiProxyEvent>;
+type RunGrantTuple = (PiProxyTokenGrant, PiProxyRunLease, SidebandRx);
 
 impl PiGatewayProxy {
     pub async fn new(credentials: Arc<dyn CredentialProvider>) -> AppResult<Self> {
@@ -207,22 +203,18 @@ impl PiGatewayProxy {
                 tracing::warn!("pi loopback gateway proxy listener error: {err}");
             }
         });
-        let shutdown_tx = Mutex::new(Some(shutdown_tx));
+        let inner = ProxyInner(local_addr, state, Mutex::new(Some(shutdown_tx)));
         Ok(Self {
-            inner: Arc::new(ProxyInner {
-                local_addr,
-                state,
-                shutdown_tx,
-            }),
+            inner: Arc::new(inner),
         })
     }
 
     pub fn local_addr(&self) -> SocketAddr {
-        self.inner.local_addr
+        self.inner.0
     }
 
     pub fn port(&self) -> u16 {
-        self.local_addr().port()
+        self.inner.0.port()
     }
 
     pub fn base_url(&self) -> String {
@@ -232,9 +224,11 @@ impl PiGatewayProxy {
     // integration-test-hook: consumed by app::pi::runtime in Wave 3B and crates/net/tests/pi_gateway_proxy.rs
     pub fn issue_run_grant(&self, spec: PiProxyRunSpec) -> AppResult<RunGrantTuple> {
         let token = generate_run_bearer_token()?;
-        let run_id = match spec.run_id.trim() {
-            "" => uuid::Uuid::new_v4().to_string(),
-            trimmed => trimmed.to_owned(),
+        let trimmed = spec.run_id.trim();
+        let run_id = if trimmed.is_empty() {
+            uuid::Uuid::new_v4().to_string()
+        } else {
+            trimmed.to_owned()
         };
         let grant = PiProxyTokenGrant {
             token,
@@ -248,37 +242,34 @@ impl PiGatewayProxy {
             .or_else(|| (!conv.is_empty()).then(|| conv.to_owned()));
         let (sideband_tx, sideband_rx) = mpsc::unbounded_channel();
         let (run_cancel_tx, run_cancel_rx) = watch::channel(false);
-        if let Some(mut parent_cancel) = spec.cancel_rx {
-            if *parent_cancel.borrow() {
+        if let Some(mut parent) = spec.cancel_rx {
+            if *parent.borrow() {
                 run_cancel_tx.send_replace(true);
             } else {
                 let tx = run_cancel_tx.clone();
                 tokio::spawn(async move {
-                    if parent_cancel.wait_for(|c| *c).await.is_ok() {
+                    if parent.wait_for(|c| *c).await.is_ok() {
                         tx.send_replace(true);
                     }
                 });
             }
         }
-        let slot_id = self
-            .inner
-            .state
-            .next_slot_id
-            .fetch_add(1, Ordering::Relaxed);
+        let st = &self.inner.1;
+        let slot_id = st.next_slot_id.fetch_add(1, Ordering::Relaxed);
         let slot = Arc::new(ActiveRunSlot {
             slot_id,
             grant: grant.clone(),
             prompt_cache_key,
             declared_tools: spec.declared_tools,
+            allowed_models: RwLock::new(Vec::new()),
             sideband_tx,
             run_cancel_tx,
             run_cancel_rx,
             revoked: AtomicBool::new(false),
         });
-        write_lock(&self.inner.state.active_runs).push(slot);
-        let state = Arc::clone(&self.inner.state);
+        write_lock(&st.active_runs).push(slot);
         let lease = PiProxyRunLease {
-            state,
+            state: Arc::clone(st),
             slot_id,
             grant: grant.clone(),
         };
@@ -287,14 +278,14 @@ impl PiGatewayProxy {
 
     // integration-test-hook: consumed by app::pi::runtime in Wave 3B and crates/net/tests/pi_gateway_proxy.rs
     pub fn revoke_run(&self, run_id: &str) -> bool {
-        self.inner
-            .state
-            .revoke_matching(|s| s.grant.run_id == run_id)
+        self.inner.1.revoke_matching(|s| s.grant.run_id == run_id)
     }
 
     // integration-test-hook: consumed by app::pi::runtime in Wave 3B and crates/net/tests/pi_gateway_proxy.rs
     pub fn shutdown(&self) {
-        self.inner.trigger_shutdown();
+        if let Some(tx) = lock_mutex(&self.inner.2).take() {
+            let _closed = tx.send(());
+        }
     }
 }
 
@@ -336,15 +327,15 @@ fn check_host_and_origin(headers: &HeaderMap, port: u16) -> Result<(), Response>
         return Err(forbidden("Origin header forbidden on loopback proxy"));
     }
     let mut hosts = headers.get_all(header::HOST).iter();
-    let Some(raw_host) = hosts.next() else {
-        return Err(forbidden("Missing Host header on loopback proxy"));
-    };
+    let raw_host = hosts
+        .next()
+        .ok_or_else(|| forbidden("Missing Host header"))?;
     if hosts.next().is_some() {
         return Err(forbidden("Duplicate Host headers forbidden"));
     }
-    let Ok(host_str) = raw_host.to_str() else {
-        return Err(forbidden("Malformed Host header"));
-    };
+    let host_str = raw_host
+        .to_str()
+        .map_err(|_| forbidden("Malformed Host header"))?;
     let norm = host_str.trim().to_ascii_lowercase();
     if norm != format!("127.0.0.1:{port}") && norm != format!("localhost:{port}") {
         return Err(forbidden("Disallowed Host header on loopback proxy"));
@@ -382,12 +373,8 @@ fn extract_bearer_token(headers: &HeaderMap) -> Option<&str> {
 }
 
 async fn handle_not_found() -> Response {
-    json_error_response(
-        StatusCode::NOT_FOUND,
-        "NET-073",
-        "user_fixable",
-        "Not found",
-    )
+    let status = StatusCode::NOT_FOUND;
+    json_error_response(status, "NET-073", "user_fixable", "Not found")
 }
 
 async fn prepare_upstream(
@@ -398,25 +385,44 @@ async fn prepare_upstream(
         .credentials
         .resolve_gateway_credentials()
         .await
-        .map_err(|e| scrub_err_pair(e, &[&slot.grant.token]))?;
+        .map_err(|e| (scrub_secrets(e.detail(), &[&slot.grant.token]), e))
+        .map_err(|(d, e)| (e, d))?;
     let secrets = collect_secret_material(&creds, &slot.grant.token);
     let refs: Vec<&str> = secrets.iter().map(String::as_str).collect();
     let (client, gw_base) = state
         .model_client
         .for_proxy_credentials(&creds.base_url, &creds.extra_headers)
-        .map_err(|e| scrub_err_pair(e, &refs))?;
+        .map_err(|e| (scrub_secrets(e.detail(), &refs), e))
+        .map_err(|(d, e)| (e, d))?;
     let raw_key = creds.api_key.expose().to_owned();
-    let mut cfg = GlobalConfig::default();
-    cfg.gateway_base_url = gw_base;
-    cfg.has_api_key = !raw_key.trim().is_empty();
-    cfg.api_key = raw_key;
-    cfg.gateway_transport = creds.transport;
+    let cfg = GlobalConfig {
+        gateway_base_url: gw_base,
+        has_api_key: !raw_key.trim().is_empty(),
+        api_key: raw_key,
+        gateway_transport: creds.transport,
+        ..GlobalConfig::default()
+    };
     Ok((client, cfg, secrets))
 }
 
-fn scrub_err_pair(err: AppError, secrets: &[&str]) -> (AppError, String) {
-    let detail = scrub_secrets(err.detail(), secrets);
-    (err, detail)
+async fn try_refresh_oauth_once(
+    state: &ProxyState,
+    refreshed: &mut bool,
+    err: &AppError,
+    secret_refs: &[&str],
+) -> bool {
+    if *refreshed || !is_http_401_error(err) {
+        return false;
+    }
+    *refreshed = true;
+    match state.credentials.refresh_oauth_if_needed().await {
+        Ok(ok) => ok,
+        Err(re) => {
+            let msg = scrub_secrets(re.detail(), secret_refs);
+            tracing::warn!("OAuth refresh after 401 failed: {msg}");
+            false
+        }
+    }
 }
 
 async fn handle_models(State(state): State<Arc<ProxyState>>, req: Request) -> Response {
@@ -434,39 +440,15 @@ async fn handle_models(State(state): State<Arc<ProxyState>>, req: Request) -> Re
             Ok(models) => {
                 let data: Vec<Value> = models
                     .into_iter()
-                    .map(|m| {
-                        json!({
-                            "id": m.id, "object": "model", "owned_by": m.provider,
-                            "type": "model", "display_name": m.name
-                        })
-                    })
+                    .map(|m| json!({"id": m.id, "object": "model", "owned_by": m.provider, "type": "model", "display_name": m.name}))
                     .collect();
-                return (
-                    StatusCode::OK,
-                    Json(json!({ "object": "list", "data": data })),
-                )
-                    .into_response();
+                let list = json!({ "object": "list", "data": data });
+                return (StatusCode::OK, Json(list)).into_response();
             }
-            Err(e) if !oauth_refreshed && is_http_401_error(&e) => {
-                oauth_refreshed = true;
-                match state.credentials.refresh_oauth_if_needed().await {
-                    Ok(true) => continue,
-                    Ok(false) => {}
-                    Err(refresh_err) => {
-                        let msg = scrub_secrets(refresh_err.detail(), &refs);
-                        tracing::warn!("OAuth refresh after /v1/models 401 failed: {msg}");
-                    }
-                }
-                return app_error_response(&e, &scrub_secrets(e.detail(), &refs));
-            }
+            Err(e) if try_refresh_oauth_once(&state, &mut oauth_refreshed, &e, &refs).await => {}
             Err(e) => return app_error_response(&e, &scrub_secrets(e.detail(), &refs)),
         }
     }
-}
-
-#[derive(Deserialize)]
-struct RawReasoningField {
-    effort: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -475,7 +457,7 @@ struct IncomingResponsesBody {
     instructions: Option<String>,
     input: Option<Value>,
     tools: Option<Value>,
-    reasoning: Option<RawReasoningField>,
+    reasoning: Option<Value>,
     reasoning_effort: Option<String>,
     prompt_cache_key: Option<String>,
     stream: Option<bool>,
@@ -492,20 +474,69 @@ struct ParsedResponsesRequest {
     stream: bool,
 }
 
+fn is_valid_model_id(m: &str) -> bool {
+    let b = m.as_bytes();
+    matches!(b.first(), Some(c) if c.is_ascii_alphanumeric())
+        && b.len() <= 128
+        && !m.contains("..")
+        && !m.contains("//")
+        && b.iter()
+            .all(|c| c.is_ascii_alphanumeric() || b"._:/-".contains(c))
+}
+
+fn is_valid_tool_name(n: &str) -> bool {
+    !n.is_empty()
+        && n.len() <= 128
+        && n.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+}
+
+fn validate_model_and_tools(
+    raw_model: Option<&str>,
+    raw_tools: Option<Value>,
+    slot_declared: &[String],
+    allowed_models: &[String],
+) -> Result<(String, Vec<Value>, Vec<String>), Response> {
+    let model = raw_model
+        .map(str::trim)
+        .filter(|m| is_valid_model_id(m))
+        .ok_or_else(|| bad_request("Valid 'model' identifier required"))?
+        .to_owned();
+    if !allowed_models.is_empty() && !allowed_models.iter().any(|m| m == &model) {
+        return Err(bad_request("Model is not permitted by run allowlist"));
+    }
+    let (tools, declared_tools) = match raw_tools {
+        Some(Value::Array(arr)) => {
+            let mut names = Vec::with_capacity(arr.len());
+            for item in &arr {
+                let name = extract_tool_name(item)
+                    .filter(|n| is_valid_tool_name(n))
+                    .ok_or_else(|| bad_request("Every tool entry must declare a valid name"))?;
+                if !slot_declared.is_empty() && !slot_declared.iter().any(|a| a == &name) {
+                    return Err(bad_request("Undeclared tool rejected by run allowlist"));
+                }
+                names.push(name);
+            }
+            (arr, names)
+        }
+        Some(Value::Null) | None => (Vec::new(), slot_declared.to_vec()),
+        Some(_) => return Err(bad_request("Field 'tools' must be an array")),
+    };
+    Ok((model, tools, declared_tools))
+}
+
 fn parse_responses_body(
     raw: &[u8],
     slot: &ActiveRunSlot,
 ) -> Result<ParsedResponsesRequest, Response> {
     let body: IncomingResponsesBody =
         serde_json::from_slice(raw).map_err(|_| bad_request("Invalid /v1/responses JSON body"))?;
-    let model = body
-        .model
-        .as_deref()
-        .map(str::trim)
-        .filter(|m| !m.is_empty())
-        .ok_or_else(|| bad_request("Non-empty 'model' field required"))?
-        .to_owned();
-    let instructions = body.instructions.unwrap_or_else(String::new);
+    let (model, tools, declared_tools) = validate_model_and_tools(
+        body.model.as_deref(),
+        body.tools,
+        &slot.declared_tools,
+        &read_lock(&slot.allowed_models),
+    )?;
     let input = match body.input {
         Some(Value::Array(items)) => items,
         Some(Value::String(text)) => {
@@ -513,29 +544,15 @@ fn parse_responses_body(
         }
         _ => return Err(bad_request("Field 'input' must be an array or string")),
     };
-    let (tools, declared_tools) = match body.tools {
-        Some(Value::Array(arr)) => {
-            let names = arr.iter().filter_map(extract_tool_name).collect();
-            (arr, names)
-        }
-        Some(Value::Null) | None => (Vec::new(), slot.declared_tools.clone()),
-        Some(_) => return Err(bad_request("Field 'tools' must be an array")),
-    };
-    let effort_raw = body
-        .reasoning
-        .and_then(|r| r.effort)
-        .or(body.reasoning_effort);
-    let reasoning_effort = parse_effort(effort_raw.as_deref());
+    let effort = body.reasoning.as_ref().and_then(|r| r["effort"].as_str());
+    let reasoning_effort = parse_effort(effort.or(body.reasoning_effort.as_deref()));
     let prompt_cache_key = body
         .prompt_cache_key
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
+        .and_then(|s| (!s.trim().is_empty()).then(|| s.trim().to_owned()))
         .or_else(|| slot.prompt_cache_key.clone());
     Ok(ParsedResponsesRequest {
         model,
-        instructions,
+        instructions: body.instructions.unwrap_or_else(String::new),
         input,
         tools,
         declared_tools,
@@ -558,11 +575,21 @@ fn parse_effort(raw: Option<&str>) -> ReasoningEffort {
 
 fn extract_tool_name(tool: &Value) -> Option<String> {
     tool.get("name")
+        .or_else(|| tool.pointer("/function/name"))
         .and_then(Value::as_str)
-        .or_else(|| tool.pointer("/function/name").and_then(Value::as_str))
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
+}
+
+struct PreHeaderDisconnectGuard(Option<watch::Sender<bool>>);
+
+impl Drop for PreHeaderDisconnectGuard {
+    fn drop(&mut self) {
+        if let Some(tx) = self.0.take() {
+            tx.send_replace(true);
+        }
+    }
 }
 
 async fn handle_responses(
@@ -586,8 +613,14 @@ async fn handle_responses(
         })?;
     let parsed = parse_responses_body(&body_bytes, &slot)?;
     let (head_tx, head_rx) = oneshot::channel::<Response>();
-    tokio::spawn(async move { execute_turn_with_retries(state, slot, parsed, head_tx).await });
-    Ok(head_rx.await.unwrap_or_else(|_| cancelled_response()))
+    let (req_cancel_tx, req_cancel_rx) = watch::channel(false);
+    let mut pre_head_guard = PreHeaderDisconnectGuard(Some(req_cancel_tx.clone()));
+    tokio::spawn(async move {
+        execute_turn_with_retries(state, slot, parsed, head_tx, req_cancel_tx, req_cancel_rx).await
+    });
+    let resp = head_rx.await.unwrap_or_else(|_| cancelled_response());
+    pre_head_guard.0 = None;
+    Ok(resp)
 }
 
 struct CancelOnDropStream {
@@ -651,18 +684,16 @@ impl TurnResponder {
             return;
         };
         let (sse_tx, sse_rx) = mpsc::unbounded_channel();
-        let body = CancelOnDropStream {
+        let body = Body::from_stream(CancelOnDropStream {
             rx: sse_rx,
             completed: Arc::clone(&self.stream_completed),
             cancel_tx: self.run_cancel_tx.clone(),
-        };
-        let mut resp = Response::new(Body::from_stream(body));
-        *resp.status_mut() = StatusCode::OK;
-        let ct = header::HeaderValue::from_static("text/event-stream; charset=utf-8");
-        resp.headers_mut().insert(header::CONTENT_TYPE, ct);
-        let cc = header::HeaderValue::from_static("no-cache");
-        resp.headers_mut().insert(header::CACHE_CONTROL, cc);
-        drop(head_tx.send(resp));
+        });
+        let headers = [
+            (header::CONTENT_TYPE, "text/event-stream; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-cache"),
+        ];
+        drop(head_tx.send((StatusCode::OK, headers, body).into_response()));
         if let Some(frame) = self.encoder.encode_start() {
             drop(sse_tx.send(Ok(frame)));
         }
@@ -675,6 +706,11 @@ impl TurnResponder {
                 drop(tx.send(Ok(frame)));
             }
         }
+    }
+
+    fn close_sse(&mut self) {
+        self.stream_completed.store(true, Ordering::Release);
+        self.sse_tx = None;
     }
 
     fn on_delta(&mut self, reasoning_delta: &str, text_delta: &str) {
@@ -693,38 +729,31 @@ impl TurnResponder {
             return;
         }
         self.send_frames(frames);
-        self.stream_completed.store(true, Ordering::Release);
-        self.sse_tx = None;
+        self.close_sse();
     }
 
     fn finish_error(&mut self, err: &AppError, detail: &str) {
-        if let Some(tx) = self.head_tx.take() {
-            drop(tx.send(app_error_response(err, detail)));
-            return;
+        match self.head_tx.take() {
+            Some(tx) => drop(tx.send(app_error_response(err, detail))),
+            None => {
+                let frame = self.encoder.encode_error(err.code(), detail);
+                self.send_frames(vec![frame]);
+                self.close_sse();
+            }
         }
-        let frame = self.encoder.encode_error(err.code(), detail);
-        self.send_frames(vec![frame]);
-        self.stream_completed.store(true, Ordering::Release);
-        self.sse_tx = None;
     }
 
     fn finish_cancelled(&mut self) {
-        if let Some(tx) = self.head_tx.take() {
-            drop(tx.send(cancelled_response()));
-            return;
+        match self.head_tx.take() {
+            Some(tx) => drop(tx.send(cancelled_response())),
+            None => self.close_sse(),
         }
-        self.stream_completed.store(true, Ordering::Release);
-        self.sse_tx = None;
     }
 }
 
 fn cancelled_response() -> Response {
-    json_error_response(
-        StatusCode::SERVICE_UNAVAILABLE,
-        "NET-070",
-        "transient",
-        "Run cancelled",
-    )
+    let status = StatusCode::SERVICE_UNAVAILABLE;
+    json_error_response(status, "NET-070", "transient", "Run cancelled")
 }
 
 async fn execute_turn_with_retries(
@@ -732,14 +761,19 @@ async fn execute_turn_with_retries(
     slot: Arc<ActiveRunSlot>,
     parsed: ParsedResponsesRequest,
     initial_head_tx: oneshot::Sender<Response>,
+    req_cancel_tx: watch::Sender<bool>,
+    mut req_cancel_rx: watch::Receiver<bool>,
 ) {
     let mut head_holder = Some(initial_head_tx);
-    let mut retries_used: u32 = 0;
-    let mut oauth_refreshed = false;
+    let (mut retries_used, mut oauth_refreshed) = (0_u32, false);
     loop {
         let Some(head_tx) = head_holder.take() else {
             return;
         };
+        if *req_cancel_rx.borrow() || *slot.run_cancel_rx.borrow() {
+            drop(head_tx.send(cancelled_response()));
+            return;
+        }
         let (turn_client, config, secrets) = match prepare_upstream(&state, &slot).await {
             Ok(ready) => ready,
             Err((e, detail)) => {
@@ -749,19 +783,16 @@ async fn execute_turn_with_retries(
             }
         };
         let secret_refs: Vec<&str> = secrets.iter().map(String::as_str).collect();
-        let cancel_tx = slot.run_cancel_tx.clone();
-        let responder = Mutex::new(TurnResponder::new(
-            parsed.stream,
-            head_tx,
-            cancel_tx,
-            &parsed.model,
-        ));
+        let resp = TurnResponder::new(parsed.stream, head_tx, req_cancel_tx.clone(), &parsed.model);
+        let responder = Mutex::new(resp);
         let on_accepted = || {
             lock_mutex(&responder).ensure_open();
             Ok(())
         };
         let on_delta = |r: &str, t: &str| lock_mutex(&responder).on_delta(r, t);
-        let mut cancel_rx = slot.run_cancel_rx.clone();
+        // Preserve `slot.run_cancel_rx` channel identity for CE-11 WebSocket reuse across turns,
+        // while racing `req_cancel_rx` so client disconnect aborts only this request!
+        let mut slot_cancel_rx = slot.run_cancel_rx.clone();
         let model_req = ModelStreamRequest {
             directory_wait: Duration::ZERO,
             config: &config,
@@ -774,77 +805,65 @@ async fn execute_turn_with_retries(
             on_notice: None,
             prompt_cache_key: parsed.prompt_cache_key.as_deref(),
         };
-        match turn_client
-            .stream_turn(model_req, &mut cancel_rx, &on_delta)
-            .await
-        {
+        let turn_outcome = tokio::select! {
+            biased;
+            _ = req_cancel_rx.wait_for(|c| *c) => None,
+            res = turn_client.stream_turn(model_req, &mut slot_cancel_rx, &on_delta) => Some(res),
+        };
+        let Some(res) = turn_outcome else {
+            return lock_mutex(&responder).finish_cancelled();
+        };
+        let err = match res {
             Ok(out) if out.cancelled => return lock_mutex(&responder).finish_cancelled(),
             Ok(out) => {
                 emit_sideband(&slot, PiProxyEvent::Usage(out.reported_usage));
                 return lock_mutex(&responder).finish_completed(&out, &parsed.declared_tools);
             }
-            Err(err) => {
-                let (was_accepted, recovered_tx) = {
-                    let mut g = lock_mutex(&responder);
-                    let has_partial =
-                        !err.partial_content.is_empty() || !err.partial_reasoning.is_empty();
-                    let acc = g.accepted || has_partial;
-                    let tx = if acc { None } else { g.head_tx.take() };
-                    (acc, tx)
-                };
-                if !was_accepted {
-                    let Some(tx) = recovered_tx else {
-                        return;
-                    };
-                    if !oauth_refreshed && is_http_401_error(&err.error) {
-                        oauth_refreshed = true;
-                        match state.credentials.refresh_oauth_if_needed().await {
-                            Ok(true) => {
-                                head_holder = Some(tx);
-                                continue;
-                            }
-                            Ok(false) => {}
-                            Err(refresh_err) => {
-                                let msg = scrub_secrets(refresh_err.detail(), &secret_refs);
-                                tracing::warn!(
-                                    "OAuth refresh after /v1/responses 401 failed: {msg}"
-                                );
-                            }
-                        }
-                    }
-                    if retries_used < MAX_BOUNDED_RATE_LIMIT_RETRIES
-                        && is_bounded_rate_limit_retry(&err)
-                    {
-                        retries_used += 1;
-                        let code = err.error.code().to_owned();
-                        let wait = err.retry_after.unwrap_or(Duration::ZERO);
-                        let tr = PiProxyEvent::TransientError {
-                            code: code.clone(),
-                            retry_after: Some(wait),
-                        };
-                        emit_sideband(&slot, tr);
-                        if !sleep_or_cancel(wait, &mut cancel_rx).await {
-                            drop(tx.send(cancelled_response()));
-                            return;
-                        }
-                        let rst = PiProxyEvent::AttemptReset {
-                            attempt: retries_used + 1,
-                            reason_code: code,
-                        };
-                        emit_sideband(&slot, rst);
-                        head_holder = Some(tx);
-                        continue;
-                    }
-                    let detail = scrub_secrets(err.error.detail(), &secret_refs);
-                    emit_terminal(&slot, err.error.code(), &detail, false);
-                    drop(tx.send(app_error_response(&err.error, &detail)));
-                    return;
-                }
-                let detail = scrub_secrets(err.error.detail(), &secret_refs);
-                emit_terminal(&slot, err.error.code(), &detail, true);
-                return lock_mutex(&responder).finish_error(&err.error, &detail);
-            }
+            Err(err) => err,
+        };
+        let (was_accepted, recovered_tx) = {
+            let mut g = lock_mutex(&responder);
+            let partial = !err.partial_content.is_empty() || !err.partial_reasoning.is_empty();
+            let acc = g.accepted || partial;
+            (acc, (!acc).then(|| g.head_tx.take()).flatten())
+        };
+        if was_accepted {
+            let detail = scrub_secrets(err.error.detail(), &secret_refs);
+            emit_terminal(&slot, err.error.code(), &detail, true);
+            return lock_mutex(&responder).finish_error(&err.error, &detail);
         }
+        let Some(tx) = recovered_tx else {
+            return;
+        };
+        if try_refresh_oauth_once(&state, &mut oauth_refreshed, &err.error, &secret_refs).await {
+            head_holder = Some(tx);
+            continue;
+        }
+        if retries_used < MAX_BOUNDED_RATE_LIMIT_RETRIES && is_bounded_rate_limit_retry(&err) {
+            retries_used += 1;
+            let code = err.error.code().to_owned();
+            let wait = err.retry_after.unwrap_or(Duration::ZERO);
+            let ev_tr = PiProxyEvent::TransientError {
+                code: code.clone(),
+                retry_after: Some(wait),
+            };
+            emit_sideband(&slot, ev_tr);
+            if !sleep_or_cancel(wait, &mut slot_cancel_rx, &mut req_cancel_rx).await {
+                drop(tx.send(cancelled_response()));
+                return;
+            }
+            let ev_rst = PiProxyEvent::AttemptReset {
+                attempt: retries_used + 1,
+                reason_code: code,
+            };
+            emit_sideband(&slot, ev_rst);
+            head_holder = Some(tx);
+            continue;
+        }
+        let detail = scrub_secrets(err.error.detail(), &secret_refs);
+        emit_terminal(&slot, err.error.code(), &detail, false);
+        drop(tx.send(app_error_response(&err.error, &detail)));
+        return;
     }
 }
 
@@ -854,12 +873,10 @@ fn collect_secret_material(creds: &GatewayCredentials, run_token: &str) -> Vec<S
         .chain(creds.extra_headers.iter().map(|(_, v)| v.as_str()))
         .chain(std::iter::once(run_token))
     {
-        if !raw.is_empty() {
-            out.push(raw.to_owned());
-        }
-        let trimmed = raw.trim();
-        if !trimmed.is_empty() && trimmed != raw {
-            out.push(trimmed.to_owned());
+        for s in [raw, raw.trim()] {
+            if !s.is_empty() {
+                out.push(s.to_owned());
+            }
         }
     }
     out.sort_by_key(|b| std::cmp::Reverse(b.len()));
@@ -877,20 +894,25 @@ fn scrub_secrets(input: &str, secrets: &[&str]) -> String {
     sanitized
 }
 
-async fn sleep_or_cancel(duration: Duration, cancel_rx: &mut watch::Receiver<bool>) -> bool {
-    if *cancel_rx.borrow() {
+async fn sleep_or_cancel(
+    duration: Duration,
+    slot_cancel_rx: &mut watch::Receiver<bool>,
+    req_cancel_rx: &mut watch::Receiver<bool>,
+) -> bool {
+    if *slot_cancel_rx.borrow() || *req_cancel_rx.borrow() {
         return false;
     }
     if duration.is_zero() {
         tokio::task::yield_now().await;
-        return !*cancel_rx.borrow();
+        return !*slot_cancel_rx.borrow() && !*req_cancel_rx.borrow();
     }
     let survived = tokio::select! {
         biased;
-        cancelled = async { cancel_rx.wait_for(|c| *c).await.is_ok() } => !cancelled,
+        cancelled = async { req_cancel_rx.wait_for(|c| *c).await.is_ok() } => !cancelled,
+        cancelled = async { slot_cancel_rx.wait_for(|c| *c).await.is_ok() } => !cancelled,
         () = tokio::time::sleep(duration) => true,
     };
-    survived && !*cancel_rx.borrow()
+    survived && !*slot_cancel_rx.borrow() && !*req_cancel_rx.borrow()
 }
 
 fn emit_sideband(slot: &ActiveRunSlot, event: PiProxyEvent) {
@@ -917,11 +939,8 @@ fn app_error_response(err: &AppError, redacted_detail: &str) -> Response {
 }
 
 fn json_error_response(status: StatusCode, code: &str, kind: &str, msg: &str) -> Response {
-    (
-        status,
-        Json(json!({ "error": { "code": code, "type": kind, "message": msg } })),
-    )
-        .into_response()
+    let payload = json!({ "error": { "code": code, "type": kind, "message": msg } });
+    (status, Json(payload)).into_response()
 }
 
 #[cfg(test)]
@@ -929,7 +948,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn constant_time_eq_and_secret_scrubbing_hold_across_mutations_and_prefixes() {
+    fn constant_time_eq_secret_scrubbing_and_allowlist_properties_hold() {
         let token = generate_run_bearer_token().expect("token");
         assert!(constant_time_eq(token.as_bytes(), token.as_bytes()));
         for idx in 0..token.len() {
@@ -946,9 +965,31 @@ mod tests {
         let secrets = collect_secret_material(&creds, &token);
         let refs: Vec<&str> = secrets.iter().map(String::as_str).collect();
         let leaked = format!("Echo sk-noexp-super-secret-long {token} sk-noexp-super!");
-        assert_eq!(
-            scrub_secrets(&leaked, &refs),
-            "Echo [REDACTED] [REDACTED] [REDACTED]!"
-        );
+        let scrubbed = scrub_secrets(&leaked, &refs);
+        assert_eq!(scrubbed, "Echo [REDACTED] [REDACTED] [REDACTED]!");
+
+        let mut rng: u64 = 0x7100_A110_C0DE_5EED;
+        let mut next = || {
+            rng = rng.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = (rng ^ (rng >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            (z ^ (z >> 31)) as usize
+        };
+        let ms = ["gpt-6.1-terra", "opus-4", "../x", "-x", "a b", ""];
+        let ts = ["read", "bash", "mcp__srv__op", "bad tool", "../x", ""];
+        let decl_s = ["read".to_owned(), "bash".to_owned()];
+        let allow_s = ["gpt-6.1-terra".to_owned()];
+        for _ in 0..150 {
+            let (m, t) = (ms[next() % ms.len()], ts[next() % ts.len()]);
+            let decl: &[String] = if (next() & 1) == 1 { &decl_s } else { &[] };
+            let allow_m: &[String] = if (next() & 1) == 1 { &allow_s } else { &[] };
+            let tv = Some(json!([{"type": "function", "name": t}]));
+            let got = validate_model_and_tools(Some(m), tv, decl, allow_m);
+            let exp = is_valid_model_id(m)
+                && (allow_m.is_empty() || m == "gpt-6.1-terra")
+                && is_valid_tool_name(t)
+                && (decl.is_empty() || t == "read" || t == "bash");
+            assert_eq!(got.is_ok(), exp, "m={m:?} t={t:?}");
+        }
     }
 }
