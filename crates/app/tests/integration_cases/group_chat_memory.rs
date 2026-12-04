@@ -41,7 +41,7 @@ async fn member_memory_scenarios() {
     let gateway = Arc::new(Gateway::default());
     *gateway.directory.lock().unwrap() = vec!["gpt-6.1-terra", "gpt-6.2-astra", "gpt-6-luna"];
     serve(listener, Arc::clone(&gateway));
-    let ctx = support::context(dir.path(), address, "local-fixture-only");
+    let ctx = support::context(&dir.path().join("data"), address, "local-fixture-only");
     let conversation = ctx
         .store
         .create_conversation(Some("Group memory".into()), None, None)

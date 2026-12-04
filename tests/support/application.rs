@@ -15,6 +15,7 @@ pub struct Ports {
 }
 
 pub fn open_with(dir: &Path, address: SocketAddr, ports: Ports) -> AppContext {
+    std::fs::create_dir_all(dir).expect("isolated application directory");
     let store = ports.store.unwrap_or_else(|| {
         Arc::new(
             SqliteStore::open_with_secret_mode(dir.join("app.db"), SecretBackendMode::File)

@@ -67,7 +67,7 @@ fn rollback_revert_and_commit_are_refused_while_the_chat_has_a_run_in_progress()
                 .await
                 .expect("bind gateway");
             let ctx = support::context(
-                dir.path(),
+                &dir.path().join("data"),
                 listener.local_addr().expect("addr"),
                 "local-fixture-only",
             );

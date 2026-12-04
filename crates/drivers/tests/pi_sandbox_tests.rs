@@ -661,6 +661,7 @@ async fn macos_sandbox_refuses_sensitive_workspace_roots_and_blocks_mixed_case_s
     let managed_wt_root = data_dir.join("worktrees");
     let managed_wt_a = managed_wt_root.join("fanout-a");
     let managed_wt_b = managed_wt_root.join("fanout-b");
+    let managed_doc_leaf = data_dir.join("Documents/noexp/2026-12-05/proj-abc");
     let repo_dir = root.path().join("repo");
     let worktrees_parent = repo_dir.join(".worktrees");
     let child_wt = worktrees_parent.join("wt-child");
@@ -671,6 +672,7 @@ async fn macos_sandbox_refuses_sensitive_workspace_roots_and_blocks_mixed_case_s
         &scratch_dir,
         &managed_wt_a,
         &managed_wt_b,
+        &managed_doc_leaf,
         &child_wt,
         &ws,
     ] {
@@ -684,8 +686,13 @@ async fn macos_sandbox_refuses_sensitive_workspace_roots_and_blocks_mixed_case_s
     let mut forbidden_ws = vec![
         data_dir.clone(),
         sessions_dir.clone(),
-        data_dir.join("palaces"),
-        data_dir.join("logs"),
+        data_dir.join("cua-driver"),
+        data_dir.join("unknown_state"),
+        data_dir.join("Documents"),
+        data_dir.join("Documents/noexp"),
+        data_dir.join("Palaces/x"),
+        data_dir.join("PI/sessions/c1"),
+        data_dir.join("Worktrees"),
         managed_wt_root.clone(),
         worktrees_parent.clone(),
     ];
@@ -705,7 +712,7 @@ async fn macos_sandbox_refuses_sensitive_workspace_roots_and_blocks_mixed_case_s
         assert_eq!(err.code(), "PI-006", "ws={}: {err}", bad_ws.display());
     }
 
-    for allowed_ws in [&scratch_dir, &managed_wt_a, &child_wt] {
+    for allowed_ws in [&scratch_dir, &managed_wt_a, &managed_doc_leaf, &child_wt] {
         let ok_policy = PiSandboxPolicy {
             workspace_root: Some(allowed_ws.clone()),
             data_dir: Some(data_dir.clone()),

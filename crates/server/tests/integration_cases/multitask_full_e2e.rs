@@ -84,7 +84,10 @@ async fn multitask_research_engineering_rework_and_ops_cron_e2e() {
     let dir = tempdir().expect("tempdir");
     let dist_dir = write_minimal_dist(dir.path());
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("listen");
-    let ctx = support::open(dir.path(), listener.local_addr().expect("address"));
+    let ctx = support::open(
+        &dir.path().join("data"),
+        listener.local_addr().expect("address"),
+    );
     let ws_dir = dir.path().join("workspace");
     fs::create_dir_all(&ws_dir).expect("create ws_dir");
     let research = format!(

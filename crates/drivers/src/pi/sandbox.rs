@@ -269,28 +269,17 @@ pub fn build_pi_env(
 /// Builds the mandatory confined CLI argument vector for `pi`.
 pub fn build_pi_cli_args(spec: &PiLaunchSpec) -> Result<Vec<String>, PiError> {
     if !spec.bundled_extension.is_file() {
-        return Err(PiError::SandboxUnavailable {
-            detail: format!(
-                "bundled pi extension does not exist: '{}'",
-                spec.bundled_extension.display()
-            ),
-        });
+        return Err(sandbox_err(format!(
+            "bundled pi extension does not exist: '{}'",
+            spec.bundled_extension.display()
+        )));
     }
     let ext_canon = canonicalize_best_effort(&spec.bundled_extension);
-    let mut args: Vec<String> = [
-        "--mode",
-        "rpc",
-        "--offline",
-        "--no-approve",
-        "--no-extensions",
-        "--no-skills",
-        "--no-prompt-templates",
-        "--no-context-files",
-        "-e",
-    ]
-    .into_iter()
-    .map(str::to_owned)
-    .collect();
+    let mut args: Vec<String> =
+        "--mode rpc --offline --no-approve --no-extensions --no-skills --no-prompt-templates --no-context-files -e"
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect();
     args.push(ext_canon.to_string_lossy().into_owned());
     if spec.enable_builtin_mcp {
         args.extend(["-e".into(), "builtin:mcp".into()]);
@@ -406,40 +395,67 @@ fn is_protected_secret_or_db_filename(path: &Path) -> bool {
         .is_some_and(is_protected_secret_or_db_name)
 }
 
+fn strip_denied_prefix<'a>(path: &'a Path, denied: &Path) -> Option<Option<Vec<&'a str>>> {
+    let mut p_it = path.components();
+    for dc in denied.components() {
+        let pc = p_it.next()?;
+        let eq = if cfg!(any(target_os = "macos", windows)) {
+            pc.as_os_str().eq_ignore_ascii_case(dc.as_os_str())
+        } else {
+            pc == dc
+        };
+        if !eq {
+            return None;
+        }
+    }
+    Some(
+        p_it.map(|c| match c {
+            std::path::Component::Normal(s) => s.to_str(),
+            _ => None,
+        })
+        .collect(),
+    )
+}
+
 fn is_allowed_workspace_inside_denied_dir(
-    ws: &Path,
+    rel: &[&str],
     denied: &Path,
-    data_dir_canon: Option<&Path>,
+    dd_canon: Option<&Path>,
 ) -> bool {
-    ws != denied
+    !rel.is_empty()
         && (denied.file_name().and_then(|n| n.to_str()) == Some(".worktrees")
-            || data_dir_canon.is_some_and(|dd| {
+            || dd_canon.is_some_and(|dd| {
                 denied == dd
-                    && ws != dd.join("worktrees")
-                    && (!ws.starts_with(dd.join("pi")) || ws.starts_with(dd.join("pi/scratch")))
-                    && !["palaces", "logs", "ssh-sockets", "browser"]
-                        .iter()
-                        .any(|sub| ws.starts_with(dd.join(sub)))
+                    && matches!(
+                        rel,
+                        ["pi", "scratch", ..]
+                            | ["worktrees", _, ..]
+                            | ["Documents", "noexp", _, ..]
+                    )
             }))
 }
 
 fn validate_workspace_and_temp_roots(
-    workspace_canon: Option<&Path>,
+    ws_canon: Option<&Path>,
     temp_canon: &Path,
     denied_dirs: &[PathBuf],
-    data_dir_canon: Option<&Path>,
+    dd_canon: Option<&Path>,
 ) -> Result<(), PiError> {
     for denied in denied_dirs {
-        if let Some(ws) = workspace_canon.filter(|ws| ws.starts_with(denied)) {
-            if !is_allowed_workspace_inside_denied_dir(ws, denied, data_dir_canon) {
-                return Err(sandbox_err(format!(
-                    "refused workspace_root '{}' inside sensitive dir '{}'",
-                    ws.display(),
-                    denied.display()
-                )));
+        if let Some(ws) = ws_canon {
+            if let Some(rel_opt) = strip_denied_prefix(ws, denied) {
+                if !rel_opt
+                    .is_some_and(|r| is_allowed_workspace_inside_denied_dir(&r, denied, dd_canon))
+                {
+                    return Err(sandbox_err(format!(
+                        "refused workspace_root '{}' inside sensitive dir '{}'",
+                        ws.display(),
+                        denied.display()
+                    )));
+                }
             }
         }
-        if temp_canon.starts_with(denied) {
+        if strip_denied_prefix(temp_canon, denied).is_some() {
             return Err(sandbox_err(format!(
                 "refused temp dir '{}' inside sensitive dir '{}'",
                 temp_canon.display(),
@@ -657,9 +673,10 @@ fn prepare_effective_policy(
         fs::create_dir_all(parent)
             .map_err(|e| sandbox_err(format!("prepare session dir '{}': {e}", parent.display())))?;
     }
-    policy.read_only_paths.push(verified.path.clone());
+    policy
+        .read_only_paths
+        .extend([verified.path.clone(), spec.bundled_extension.clone()]);
     policy.read_only_paths.extend(verified.package_dir.clone());
-    policy.read_only_paths.push(spec.bundled_extension.clone());
     if let (Some(ext_parent), Some(home)) = (spec.bundled_extension.parent(), kernel::home_dir()) {
         let canon_parent = canonicalize_best_effort(ext_parent);
         if is_allowed_pi_read_only_path(&canon_parent, &policy, &home) {
@@ -892,24 +909,6 @@ pub fn build_pi_linux_bwrap_args(
     Ok(args)
 }
 
-#[cfg(target_os = "linux")]
-fn build_linux_bwrap_invocation(
-    policy: &PiSandboxPolicy,
-    run_temp_dir: &Path,
-    pi_bin: &Path,
-    pi_args: &[String],
-) -> Result<(PathBuf, Vec<String>), PiError> {
-    if !Path::new(LINUX_BWRAP_BIN).is_file() {
-        return Err(sandbox_err(format!(
-            "bubblewrap not found at {LINUX_BWRAP_BIN}"
-        )));
-    }
-    let home = kernel::home_dir()
-        .ok_or_else(|| sandbox_err("HOME is unset; cannot build Linux bubblewrap confinement"))?;
-    let args = build_pi_linux_bwrap_args(policy, run_temp_dir, &home, pi_bin, pi_args)?;
-    Ok((PathBuf::from(LINUX_BWRAP_BIN), args))
-}
-
 #[cfg_attr(
     not(any(target_os = "macos", target_os = "linux")),
     allow(unused_variables)
@@ -934,17 +933,22 @@ fn select_confined_program_and_args(
     }
     #[cfg(target_os = "linux")]
     {
-        let (bwrap, full_args) =
-            build_linux_bwrap_invocation(policy, run_temp_dir, pi_bin, pi_args)?;
-        Ok((bwrap, full_args, true))
+        if !Path::new(LINUX_BWRAP_BIN).is_file() {
+            return Err(sandbox_err(format!(
+                "bubblewrap not found at {LINUX_BWRAP_BIN}"
+            )));
+        }
+        let home = kernel::home_dir().ok_or_else(|| {
+            sandbox_err("HOME is unset; cannot build Linux bubblewrap confinement")
+        })?;
+        let full_args = build_pi_linux_bwrap_args(policy, run_temp_dir, &home, pi_bin, pi_args)?;
+        Ok((PathBuf::from(LINUX_BWRAP_BIN), full_args, true))
     }
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-    {
-        Err(sandbox_err(format!(
-            "OS filesystem confinement is unavailable on {}; explicit approval is required",
-            std::env::consts::OS
-        )))
-    }
+    Err(sandbox_err(format!(
+        "OS filesystem confinement is unavailable on {}; explicit approval is required",
+        std::env::consts::OS
+    )))
 }
 
 /// THE single `process::spawn` entrypoint inside `crates/drivers/src/pi/` (`pnpm check` Rule 2).

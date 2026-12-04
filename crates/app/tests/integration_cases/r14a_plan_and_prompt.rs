@@ -51,7 +51,10 @@ fn r14a_approve_workflow_plan_blocks_on_git_checkpoint_failure() {
         .expect("block checkpoint refs");
 
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("listen");
-        let ctx = support::open(dir.path(), listener.local_addr().expect("address"));
+        let ctx = support::open(
+            &dir.path().join("data"),
+            listener.local_addr().expect("address"),
+        );
 
         let conv = ctx
             .create_conversation(
@@ -139,7 +142,7 @@ fn r14a_approved_workflow_plan_injects_active_plan_into_execute_turn() {
                 responses::message("Plan step inspected."),
             )],
         );
-        let ctx = support::context(dir.path(), address, "temporary-test-value");
+        let ctx = support::context(&dir.path().join("data"), address, "temporary-test-value");
 
         let conv = ctx
             .create_conversation(

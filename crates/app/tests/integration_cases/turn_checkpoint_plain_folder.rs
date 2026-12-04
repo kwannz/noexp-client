@@ -119,7 +119,7 @@ fn gateway_arrival_observes_checkpoint_and_its_measured_cost() {
 
             let listener = TcpListener::bind("127.0.0.1:0").await.expect("gateway");
             let ctx = support::context(
-                dir.path(),
+                &dir.path().join("data"),
                 listener.local_addr().expect("addr"),
                 "local-fixture-only",
             );
@@ -204,7 +204,7 @@ fn plain_folder_reports_missing_turn_checkpoints_until_git_is_initialized() {
                 .await
                 .expect("bind gateway");
             let ctx = support::context(
-                dir.path(),
+                &dir.path().join("data"),
                 listener.local_addr().expect("addr"),
                 "local-fixture-only",
             );
@@ -345,7 +345,7 @@ fn uninspectable_folder_reports_missing_turn_checkpoint_to_the_user() {
                 .await
                 .expect("bind gateway");
             let ctx = support::context(
-                dir.path(),
+                &dir.path().join("data"),
                 listener.local_addr().expect("addr"),
                 "local-fixture-only",
             );

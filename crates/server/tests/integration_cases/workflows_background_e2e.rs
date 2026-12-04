@@ -113,7 +113,10 @@ async fn round3_v040_full_grounding_workflow_and_background_tasks_e2e() {
     let peer = TcpListener::bind("127.0.0.1:0")
         .await
         .expect("listen for Responses");
-    let ctx = support::open(dir.path(), peer.local_addr().expect("address"));
+    let ctx = support::open(
+        &dir.path().join("data"),
+        peer.local_addr().expect("address"),
+    );
     let mut events_rx = ctx.subscribe_events_from(None).rx;
     let direct_ctx = ctx.clone();
 
