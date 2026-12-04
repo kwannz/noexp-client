@@ -1,24 +1,24 @@
+//! 职责：承载核心配置、模型目录、会话树、工作流审批、浏览器空间与统一 IPC/HTTP 命令分发入口（`dispatch.rs`）。
+//! 边界与依赖：归属 `crates/app`，协调 `store::SqliteStore`、`core`、`PiRuntime` 与 `command_registry`。
+//! 核心不变量/约束：`get_config` / `save_config` 永不向客户端返回明文网关 API Key；双壳层统一经 `command_registry` 分发。
+
 use std::sync::Arc;
 
-use serde_json::Value;
-use tokio::sync::watch;
-
-use crate::command_registry::{dispatch_raw_command, CommandSource};
-use crate::Command;
 use core::tools::browser_ssh::review::{run_guarded_browser_actions, BrowserGuardOutcome};
 use core::{enhance_prompt_via_gateway, PromptEnhanceResult};
 use kernel::{
     AppError, AppResult, AskDecision, AskRequest, AskResolvedPayload, BrowserExecRequest,
     BrowserExecResult, BrowserSpaceState, ClientLogEntry, CompactionSegment, Conversation,
-    ConversationTreeView, EventSink, GlobalConfig, MemoryStore, ModelSpec, RetryMessageRequest,
-    RunEvent, RunStartedResponse, RunTraceEvent, SendMessageRequest, Skill, StoredOutput,
-    TokenBudget,
+    ConversationTreeView, EventSink, GlobalConfig, MemoryStore, ModelSpec, RunEvent,
+    RunStartedResponse, RunTraceEvent, SendMessageRequest, Skill, StoredOutput, TokenBudget,
 };
+use serde_json::Value;
+use tokio::sync::watch;
 
+use crate::command_registry::{dispatch_command, dispatch_raw_command, CommandSource};
 use crate::wiring::AppContext;
+use crate::Command;
 
-/// S-04: Never return the plaintext gateway API key to frontend shells.
-/// Frontend only receives `has_api_key`, `api_key_hint`, and `keychain_degraded`.
 fn sanitize_config_for_client(mut cfg: GlobalConfig) -> GlobalConfig {
     cfg.api_key.clear();
     cfg
@@ -44,9 +44,6 @@ impl AppContext {
             .map(sanitize_config_for_client)
     }
 
-    /// Returns live models from the configured gateway (`/v1/models`).
-    /// When the gateway is unconfigured, returns an empty list rather than static defaults.
-    /// When configured but unreachable/failing, surfaces the explicit gateway error.
     pub async fn list_models(&self) -> AppResult<Vec<ModelSpec>> {
         let config = self.store.get_config()?;
         if config.api_key.trim().is_empty() {
@@ -55,14 +52,12 @@ impl AppContext {
         self.sync_model_directory(&config).await
     }
 
-    /// GW-MODELS: the one path that reads the live directory for the user. Its chat models become
-    /// the set that settings, conversations and schedules may name.
     pub(crate) async fn sync_model_directory(
         &self,
         config: &GlobalConfig,
     ) -> AppResult<Vec<ModelSpec>> {
         let models = self.model_client.sync_gateway_models(config).await?;
-        let ids: Vec<String> = models.iter().map(|model| model.id.clone()).collect();
+        let ids: Vec<String> = models.iter().map(|m| m.id.clone()).collect();
         self.store.record_model_directory(&ids)?;
         Ok(models)
     }
@@ -78,7 +73,6 @@ impl AppContext {
         self.sync_model_directory(&config).await
     }
 
-    /// Verifies the draft key at the single supported gateway without changing saved credentials.
     pub async fn test_gateway_connection(&self, draft: &GlobalConfig) -> AppResult<Vec<ModelSpec>> {
         let stored = self.store.get_config()?;
         let mut effective = draft.clone();
@@ -90,6 +84,25 @@ impl AppContext {
 
     pub fn list_skills(&self) -> AppResult<Vec<Skill>> {
         self.store.list_skills()
+    }
+
+    pub fn save_skill(&self, preset: Skill) -> AppResult<Skill> {
+        self.store.save_skill(&preset)
+    }
+
+    pub fn import_skills(&self, presets: Vec<Skill>) -> AppResult<Vec<Skill>> {
+        presets
+            .into_iter()
+            .map(|p| self.store.save_skill(&p))
+            .collect()
+    }
+
+    pub fn update_conversation_tags(
+        &self,
+        conversation_id: &str,
+        tags: &[String],
+    ) -> AppResult<Conversation> {
+        self.store.update_conversation_tags(conversation_id, tags)
     }
 
     pub fn list_conversations(&self, query: Option<&str>) -> AppResult<Vec<Conversation>> {
@@ -105,8 +118,6 @@ impl AppContext {
         self.store.create_conversation(title, model, skill_id)
     }
 
-    /// Creates a conversation bound to `workspace_root` in one transaction. The folder passes the
-    /// same check as `bind_workspace`; a blank or failing folder is an error and creates nothing.
     pub fn create_conversation_in_workspace(
         &self,
         title: Option<String>,
@@ -135,14 +146,6 @@ impl AppContext {
         self.store.rename_conversation(conversation_id, title)
     }
 
-    pub fn update_conversation_model(
-        &self,
-        conversation_id: &str,
-        model: &str,
-    ) -> AppResult<Conversation> {
-        self.store.update_conversation_model(conversation_id, model)
-    }
-
     pub fn update_conversation_skill(
         &self,
         conversation_id: &str,
@@ -152,9 +155,6 @@ impl AppContext {
             .update_conversation_skill(conversation_id, skill_id)
     }
 
-    /// The one command behind `/compact [instructions]` in the Composer and the compact button
-    /// (CTX-UX-01); `compaction:start` / `compaction:end`, and the runs of messages queued
-    /// meanwhile, go to `sink`.
     pub async fn compact_conversation(
         &self,
         conversation_id: &str,
@@ -166,8 +166,6 @@ impl AppContext {
             .await
     }
 
-    /// Stops the conversation's compaction by hand or after a run (CTX-UX-01); `false` when
-    /// none is running.
     pub fn cancel_compaction(&self, conversation_id: &str) -> bool {
         self.pi.cancel_compaction(conversation_id)
     }
@@ -178,12 +176,7 @@ impl AppContext {
             .delete_auto_for_conversation(conversation_id)
             .await
         {
-            tracing::warn!(
-                code = "MEM-034",
-                conversation_id = %conversation_id,
-                error = %err,
-                "Failed to cascade AutoDistill memory cleanup on conversation delete"
-            );
+            tracing::warn!(code = "MEM-034", conversation_id = %conversation_id, error = %err, "Failed to cascade AutoDistill memory cleanup on conversation delete");
         }
         if let Ok(spaces) = self.browser.list_spaces().await {
             for space in spaces
@@ -191,13 +184,7 @@ impl AppContext {
                 .filter(|s| s.conversation_id.as_deref() == Some(conversation_id))
             {
                 if let Err(err) = self.browser.release_space(&space.space_id).await {
-                    tracing::warn!(
-                        code = "BRW-039",
-                        conversation_id = %conversation_id,
-                        space_id = %space.space_id,
-                        error = %err,
-                        "Failed to release conversation browser space on conversation delete"
-                    );
+                    tracing::warn!(code = "BRW-039", conversation_id = %conversation_id, space_id = %space.space_id, error = %err, "Failed to release browser space on conversation delete");
                 }
             }
         }
@@ -240,16 +227,6 @@ impl AppContext {
         self.pi.fork_conversation(conversation_id, from_message_id)
     }
 
-    pub fn set_message_muted(
-        &self,
-        conversation_id: &str,
-        message_id: &str,
-        muted: bool,
-    ) -> AppResult<TokenBudget> {
-        self.store
-            .set_message_muted_and_budget(conversation_id, message_id, muted)
-    }
-
     pub fn get_token_budget(&self, conversation_id: &str) -> AppResult<TokenBudget> {
         self.store.get_token_budget(conversation_id)
     }
@@ -261,21 +238,7 @@ impl AppContext {
         self.store.list_compaction_segments(conversation_id)
     }
 
-    pub fn restore_compacted_segment(
-        &self,
-        conversation_id: &str,
-        segment_id: &str,
-    ) -> AppResult<ConversationTreeView> {
-        let _restored =
-            self.store
-                .set_compaction_segment_restored(conversation_id, segment_id, true)?;
-        self.store.get_tree_view(conversation_id)
-    }
-
-    /// Fetches a stored output respecting P1 conversation ownership:
-    /// - With `Some(conv_id)`, matches strictly `WHERE ref_id = ?1 AND conversation_id = ?2`.
-    /// - With `None`/empty (standalone terminal/SSH), matches strictly `WHERE ref_id = ?1 AND conversation_id IS NULL`.
-    pub fn fetch_stored_output(
+    pub(crate) fn fetch_stored_output(
         &self,
         ref_id: &str,
         conversation_id: Option<&str>,
@@ -317,29 +280,8 @@ impl AppContext {
         self.send_message_tracked(req, sink)
     }
 
-    pub fn retry_message_with_model(
-        &self,
-        req: RetryMessageRequest,
-        sink: Arc<dyn EventSink>,
-    ) -> AppResult<RunStartedResponse> {
-        self.retry_message_tracked(req, sink)
-    }
-
     pub fn cancel_run(&self, run_id: &str) -> bool {
         self.cancel_run_tracked(run_id)
-    }
-
-    pub async fn list_browser_spaces(&self) -> AppResult<Vec<BrowserSpaceState>> {
-        self.browser.list_spaces().await
-    }
-
-    pub async fn allocate_browser_space(
-        &self,
-        conversation_id: Option<String>,
-        sink: &dyn EventSink,
-    ) -> AppResult<BrowserSpaceState> {
-        self.allocate_browser_space_with_profile(conversation_id, None, sink)
-            .await
     }
 
     pub async fn allocate_browser_space_with_profile(
@@ -358,10 +300,9 @@ impl AppContext {
             .allocate_space_with_profile(conversation_id.clone(), clean_profile.clone())
             .await?;
         if let Some(ref cid) = conversation_id {
-            let profile_opt = clean_profile.as_deref().map(Some);
             if let Err(err) = self.store.update_conversation_browser_state(
                 cid,
-                profile_opt,
+                clean_profile.as_deref().map(Some),
                 None,
                 Some(Some(&space.space_id)),
             ) {
@@ -389,7 +330,6 @@ impl AppContext {
         let Some(conversation_id) = owner else {
             return self.browser.release_space(space_id).await;
         };
-        // Serialize choosing a surviving tab with other concurrent closes in the same chat.
         let _guard = self
             .workspace_write_locks
             .lock_key(&format!("browser:close:{conversation_id}"))
@@ -407,7 +347,6 @@ impl AppContext {
                         .cmp(&b.updated_at)
                         .then(a.space_id.cmp(&b.space_id))
                 });
-            // A newer allocation can already have become active while the driver was closing.
             self.store.rebind_after_browser_space_release(
                 &conversation_id,
                 space_id,
@@ -415,10 +354,6 @@ impl AppContext {
             )?;
         }
         Ok(released)
-    }
-
-    pub async fn pick_browser_element(&self, space_id: &str) -> AppResult<serde_json::Value> {
-        self.browser.pick_element(space_id).await
     }
 
     pub async fn execute_browser_script(
@@ -431,7 +366,7 @@ impl AppContext {
             .list_spaces()
             .await?
             .into_iter()
-            .find(|space| space.space_id == req.space_id)
+            .find(|s| s.space_id == req.space_id)
             .ok_or_else(|| {
                 AppError::NotFound(format!("Browser space not found: {}", req.space_id))
             })?;
@@ -448,26 +383,20 @@ impl AppContext {
                 ));
             }
         }
-        let conv_id = match owner {
-            Some(id) => id,
-            None => "",
-        };
-        let require_site_access_ask = owner.is_some();
         let (_cancel_tx, mut cancel_rx) = watch::channel(false);
-
         let outcome = run_guarded_browser_actions(
             self.store.as_ref(),
             self.browser.as_ref(),
             self.approval_gate.as_ref(),
             "manual_browser_exec",
-            conv_id,
+            owner.unwrap_or(""),
             "",
             &req.space_id,
             Some(&space.url),
             space.last_snapshot_summary.as_deref(),
             &req.actions,
             req.task_done_cleanup,
-            require_site_access_ask,
+            owner.is_some(),
             &mut cancel_rx,
             sink,
         )
@@ -544,55 +473,35 @@ impl AppContext {
         conversation_id: Option<&str>,
         limit: Option<u32>,
     ) -> AppResult<Vec<RunTraceEvent>> {
-        let cap = limit.unwrap_or(200).clamp(1, 2000) as usize;
-        self.store.list_run_trace(run_id, conversation_id, cap)
+        self.store.list_run_trace(
+            run_id,
+            conversation_id,
+            limit.unwrap_or(200).clamp(1, 2000) as usize,
+        )
     }
 
     pub fn report_client_log(&self, entry: &ClientLogEntry) -> AppResult<bool> {
-        let level = entry.level.to_ascii_lowercase();
         let run_id = entry.run_id.as_deref().unwrap_or("");
         let error_code = entry.error_code.as_deref().unwrap_or("");
         let detail = entry.detail.as_deref().unwrap_or("");
-        match level.as_str() {
-            "error" => tracing::error!(
-                module = %entry.module,
-                event = %entry.event,
-                run_id = %run_id,
-                error_code = %error_code,
-                detail = %detail,
-                "{}",
-                entry.message
-            ),
-            "warn" | "warning" => tracing::warn!(
-                module = %entry.module,
-                event = %entry.event,
-                run_id = %run_id,
-                error_code = %error_code,
-                detail = %detail,
-                "{}",
-                entry.message
-            ),
-            _ => tracing::info!(
-                module = %entry.module,
-                event = %entry.event,
-                run_id = %run_id,
-                error_code = %error_code,
-                detail = %detail,
-                "{}",
-                entry.message
-            ),
+        match entry.level.to_ascii_lowercase().as_str() {
+            "error" => {
+                tracing::error!(module = %entry.module, event = %entry.event, run_id = %run_id, error_code = %error_code, detail = %detail, "{}", entry.message)
+            }
+            "warn" | "warning" => {
+                tracing::warn!(module = %entry.module, event = %entry.event, run_id = %run_id, error_code = %error_code, detail = %detail, "{}", entry.message)
+            }
+            _ => {
+                tracing::info!(module = %entry.module, event = %entry.event, run_id = %run_id, error_code = %error_code, detail = %detail, "{}", entry.message)
+            }
         }
         Ok(true)
     }
 
-    /// Unified command dispatch entrypoint shared by `desktop` and `server` shells (M12 #4).
     pub async fn dispatch(&self, cmd: Command, sink: Arc<dyn EventSink>) -> AppResult<Value> {
-        crate::command_registry::dispatch_command(self, cmd, sink).await
+        dispatch_command(self, cmd, sink).await
     }
 
-    /// JSON-envelope command dispatch entrypoint used by the HTTP shell (`crates/server`):
-    /// `desktop_only` commands are rejected as unknown, and `loopback_peer_only` commands need
-    /// `loopback_peer` (the TCP peer is this machine).
     pub async fn dispatch_raw(
         &self,
         payload: Value,
@@ -602,9 +511,6 @@ impl AppContext {
         dispatch_raw_command(self, payload, CommandSource::Http { loopback_peer }, sink).await
     }
 
-    /// The same JSON envelope sent by the desktop window through its single Tauri command
-    /// `invoke_command` (CRATE-01): parsed and validated exactly like `dispatch_raw`, but
-    /// `desktop_only` commands are available.
     pub async fn dispatch_desktop(
         &self,
         payload: Value,

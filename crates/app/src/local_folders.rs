@@ -1,13 +1,19 @@
+//! 职责：本地工作区文件夹绑定、托管目录自动创建、宿主目录选择器与目录浏览（`local_folders.rs`）。
+//! 边界与依赖：归属 `crates/app`，协调 `core::guard::workspace_files`、`store::SqliteStore` 与 `WorkspaceHost`。
+//! 核心不变量/约束：绑定切换先持久化再回收旧收据，回收异常写入 `cleanup_error` 而非拒绝切换；受保护目录不出现在最近目录列表。
+
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use core::guard::workspace_files::{bindable_directory, protected, text_path, WorkspaceDirectory};
 use kernel::{AppError, AppResult};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 use crate::AppContext;
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalDirEntry {
     pub name: String,
@@ -15,7 +21,7 @@ pub struct LocalDirEntry {
     pub is_git_repo: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct BrowseLocalDirsResult {
     pub current_path: String,
@@ -26,10 +32,7 @@ pub struct BrowseLocalDirsResult {
     pub recent_folders: Vec<String>,
 }
 
-/// The conversation after its folder binding was stored. `cleanup_error` reports that removing
-/// the previous workspace's creation receipt failed after the binding was saved; the switch
-/// itself succeeded and the cleanup retries on the next binding change or start.
-#[derive(Debug, Clone, serde::Serialize, ts_rs::TS)]
+#[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceBinding {
     #[serde(flatten)]
@@ -49,9 +52,6 @@ pub(super) fn has_git_marker(path: &Path) -> AppResult<bool> {
 }
 
 impl AppContext {
-    /// Binds a local folder (or none). Choosing a folder also moves the conversation off its SSH
-    /// server in the same transaction. A cleanup failure after that commit is reported on the
-    /// result, never as a failed switch, because the stored binding has already changed.
     pub fn bind_workspace(
         &self,
         conversation_id: &str,
@@ -81,8 +81,7 @@ impl AppContext {
             )
             .err()
             .map(|error| {
-                tracing::warn!(module = "WKS", code = %error.code(), conversation_id, %error,
-                    "The binding was saved; cleanup of the previous workspace receipt is pending");
+                tracing::warn!(module = "WKS", code = %error.code(), conversation_id, %error, "The binding was saved; cleanup of previous workspace receipt is pending");
                 error.to_payload()
             });
         Ok(WorkspaceBinding {
@@ -128,8 +127,8 @@ impl AppContext {
             })?;
         let title = name
             .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map_or(conversation.title.as_str(), |value| value);
+            .filter(|v| !v.is_empty())
+            .unwrap_or(&conversation.title);
         let mut project = String::new();
         for ch in title.chars().take(50) {
             if ch.is_alphanumeric() || ch == '_' {
@@ -138,11 +137,9 @@ impl AppContext {
                 project.push('-');
             }
         }
-        let project = project.trim_end_matches('-');
-        let project = if project.is_empty() {
-            "workspace"
-        } else {
-            project
+        let project = match project.trim_end_matches('-') {
+            "" => "workspace",
+            s => s,
         };
         let parent = core::guard::workspace_files::managed_documents_destination(documents)?
             .join("noexp")
@@ -201,12 +198,7 @@ impl AppContext {
         .await
         .map_err(|err| AppError::Internal(format!("Workspace creation task failed: {err}")))??;
         if let Some(workspace_root) = created {
-            tracing::info!(
-                code = "WKS-034",
-                conversation_id = %conversation.id,
-                %workspace_root,
-                "Created conversation workspace"
-            );
+            tracing::info!(code = "WKS-034", conversation_id = %conversation.id, %workspace_root, "Created conversation workspace");
             sink.emit(kernel::RunEvent::ConversationWorkspaceCreated(
                 kernel::ConversationWorkspaceCreatedPayload {
                     conversation_id: conversation.id.clone(),
@@ -255,8 +247,8 @@ impl AppContext {
         name: Option<&str>,
         sink: &dyn kernel::EventSink,
     ) -> AppResult<kernel::WorkspaceStatus> {
-        let conversation = self.store.get_conversation(id)?;
-        self.ensure_workspace(conversation, name, sink).await?;
+        self.ensure_workspace(self.store.get_conversation(id)?, name, sink)
+            .await?;
         self.get_workspace_status(id).await
     }
 
@@ -295,17 +287,16 @@ impl AppContext {
         };
         let current = PathBuf::from(bindable_directory(text_path(&requested)?)?);
         let mut directories = Vec::new();
-        let directory = WorkspaceDirectory::open(&current, false)?;
-        for child in directory.folder_names()? {
-            let path = current.join(&child);
-            let is_git_repo = has_git_marker(&path)?
+        for child in WorkspaceDirectory::open(&current, false)?.folder_names()? {
+            let child_path = current.join(&child);
+            let is_git_repo = has_git_marker(&child_path)?
                 && self
                     .require_workspace_host()?
-                    .is_git_worktree(text_path(&path)?)
+                    .is_git_worktree(text_path(&child_path)?)
                     .await?;
             directories.push(LocalDirEntry {
                 name: child,
-                path: text_path(&path)?.to_owned(),
+                path: text_path(&child_path)?.to_owned(),
                 is_git_repo,
             });
         }
@@ -314,7 +305,7 @@ impl AppContext {
             .store
             .recent_workspace_roots(12)?
             .into_iter()
-            .filter(|path| protected(Path::new(path)).is_none())
+            .filter(|p| protected(Path::new(p)).is_none())
             .collect();
         Ok(BrowseLocalDirsResult {
             current_path: text_path(&current)?.to_owned(),

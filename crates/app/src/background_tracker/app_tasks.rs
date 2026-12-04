@@ -1,6 +1,6 @@
-//! The application side of the background task tracker: `AppContext` registers, lists and
-//! cancels tracked tasks (agent runs, workflows, SSH commands), forwards background, ask and
-//! run-end events to a UI sink, and wraps run sinks so a run's events keep its task entry current.
+//! 职责：应用侧后台任务编排（Agent/子 Agent 运行、工作流、SSH、插件、终端的状态同步、事件转发与按类型取消）。
+//! 边界与依赖：归属 `crates/app::background_tracker`，连接 `AppContext`、`PiRuntime` 与 `BackgroundTaskTracker`。
+//! 核心不变量/约束：子 Agent 阶段事件只更新后台任务表，不覆盖父会话气泡状态；无法确认终止的远端任务标为 `MayStillBeRunning`。
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -21,7 +21,6 @@ impl AppContext {
         state: &WorkflowState,
         sink: &dyn EventSink,
     ) {
-        let task_id = format!("wf:{}", state.conversation_id);
         let (status, pct, stage_name, cancellable) = match state.stage {
             WorkflowStage::Plan => (BackgroundTaskStatus::Running, Some(15), "plan", true),
             WorkflowStage::AwaitingApproval => (
@@ -59,7 +58,7 @@ impl AppContext {
             format!("Stage: {stage_name}")
         };
         self.background_tracker.upsert_task(
-            task_id,
+            format!("wf:{}", state.conversation_id),
             BackgroundTaskKind::Workflow,
             title,
             status,
@@ -80,51 +79,36 @@ impl AppContext {
         conversation_id: &str,
         sink: &dyn EventSink,
     ) {
-        let active = self
+        for (task_id, kind, target_id, run_id) in self
             .background_tracker
-            .active_tasks_for_conversation(conversation_id);
-        for (task_id, kind, target_id, run_id) in active {
+            .active_tasks_for_conversation(conversation_id)
+        {
             if kind == BackgroundTaskKind::Workflow {
                 continue;
             }
             let stopped = match kind {
-                BackgroundTaskKind::Terminal => {
-                    if let Some(exec_id) = target_id {
-                        match self.cancel_terminal_command(&exec_id).await {
-                            Ok(ok) => ok,
-                            Err(err) => {
-                                tracing::warn!(
-                                    code = "WFL-004",
-                                    exec_id = %exec_id,
-                                    error = %err,
-                                    "Failed to cancel terminal command during workflow cancellation"
-                                );
-                                false
-                            }
-                        }
-                    } else {
+                BackgroundTaskKind::Terminal => match target_id {
+                    Some(exec_id) => self.cancel_terminal_command(&exec_id).await.unwrap_or_else(|err| {
+                        tracing::warn!(code = "WFL-004", exec_id = %exec_id, error = %err, "Failed to cancel terminal command during workflow cancellation");
                         false
-                    }
-                }
+                    }),
+                    None => false,
+                },
                 BackgroundTaskKind::AgentRun
                 | BackgroundTaskKind::SubAgent
                 | BackgroundTaskKind::Schedule => {
                     let cb_ok = self
                         .background_tracker
                         .prepare_cancel(&task_id)
-                        .is_some_and(|route| route.callback_triggered);
-                    let run_ok = run_id
-                        .or(target_id)
-                        .is_some_and(|rid| self.pi.cancel_run(&rid));
-                    cb_ok || run_ok
+                        .is_some_and(|r| r.callback_triggered);
+                    cb_ok || run_id.or(target_id).is_some_and(|rid| self.pi.cancel_run(&rid))
                 }
                 BackgroundTaskKind::Ssh | BackgroundTaskKind::Plugin => self
                     .background_tracker
                     .prepare_cancel(&task_id)
-                    .is_some_and(|route| route.callback_triggered),
+                    .is_some_and(|r| r.callback_triggered),
                 BackgroundTaskKind::Workflow => continue,
             };
-
             if stopped {
                 self.background_tracker.finish_task(
                     &task_id,
@@ -140,21 +124,9 @@ impl AppContext {
                     BackgroundTaskKind::Plugin => {
                         "Plugin step cannot be aborted mid-flight; may still be running"
                     }
-                    BackgroundTaskKind::Terminal
-                    | BackgroundTaskKind::AgentRun
-                    | BackgroundTaskKind::SubAgent
-                    | BackgroundTaskKind::Schedule
-                    | BackgroundTaskKind::Workflow => {
-                        "Task could not be confirmed stopped; may still be running"
-                    }
+                    _ => "Task could not be confirmed stopped; may still be running",
                 };
-                tracing::warn!(
-                    code = "WFL-005",
-                    task_id = %task_id,
-                    kind = ?kind,
-                    conversation_id = %conversation_id,
-                    "{reason}"
-                );
+                tracing::warn!(code = "WFL-005", task_id = %task_id, kind = ?kind, conversation_id = %conversation_id, "{reason}");
                 self.background_tracker.update_task(
                     &task_id,
                     Some(BackgroundTaskStatus::MayStillBeRunning),
@@ -187,43 +159,35 @@ impl AppContext {
         let sink = self.broadcast_sink();
         let cancelled = match route.kind {
             BackgroundTaskKind::Terminal => {
+                if route.callback_triggered {
+                    return Ok(true);
+                }
                 let exec_id = route
                     .target_id
                     .as_deref()
                     .or(routed.map(RoutedTaskId::owner_id))
                     .unwrap_or(task_id);
-                if route.callback_triggered {
-                    return Ok(true);
-                }
                 match &self.workspace_host {
                     Some(host) => host.cancel_terminal(exec_id).await?,
                     None => false,
                 }
             }
             BackgroundTaskKind::AgentRun | BackgroundTaskKind::SubAgent => {
-                let mut ok = route.callback_triggered;
-                if let Some(ref rid) = route.run_id.or(route.target_id) {
-                    if self.pi.cancel_run(rid) {
-                        ok = true;
-                    }
-                }
-                ok
+                route.callback_triggered
+                    || route
+                        .run_id
+                        .or(route.target_id)
+                        .is_some_and(|rid| self.pi.cancel_run(&rid))
             }
             BackgroundTaskKind::Schedule => {
-                let mut ok = route.callback_triggered;
-                if let Some(ref rid) = route.run_id {
-                    if self.pi.cancel_run(rid) {
-                        ok = true;
-                    }
-                }
-                ok
+                route.callback_triggered || route.run_id.is_some_and(|rid| self.pi.cancel_run(&rid))
             }
             BackgroundTaskKind::Workflow => {
-                if let Some(ref cid) = route.conversation_id.or(route.target_id) {
-                    let mut state = self.get_workflow_state(cid)?;
+                if let Some(cid) = route.conversation_id.or(route.target_id) {
+                    let mut state = self.get_workflow_state(&cid)?;
                     state.stage = WorkflowStage::Cancelled;
                     let saved = self.store.save_workflow_state(&state)?;
-                    self.cancel_active_tasks_for_conversation(cid, sink.as_ref())
+                    self.cancel_active_tasks_for_conversation(&cid, sink.as_ref())
                         .await;
                     self.sync_workflow_background_task(&saved, sink.as_ref());
                     return Ok(true);
@@ -231,17 +195,14 @@ impl AppContext {
                 route.callback_triggered
             }
             BackgroundTaskKind::Plugin => {
-                let mut ok = route.callback_triggered;
-                if let Some(ref rid) = route.run_id.or(route.target_id) {
-                    if self.pi.cancel_run(rid) {
-                        ok = true;
-                    }
-                }
-                return Ok(ok);
+                return Ok(route.callback_triggered
+                    || route
+                        .run_id
+                        .or(route.target_id)
+                        .is_some_and(|rid| self.pi.cancel_run(&rid)));
             }
             BackgroundTaskKind::Ssh => route.callback_triggered,
         };
-
         if cancelled {
             self.background_tracker.finish_task(
                 task_id,
@@ -253,40 +214,27 @@ impl AppContext {
         Ok(cancelled)
     }
 
-    /// Spawns a lightweight background loop forwarding `BackgroundTaskUpdated` and
-    /// background scheduler lifecycle events (`AskRequired`, `AskResolved`,
-    /// `Done`, `Error`) from `AppContext::subscribe_events()` into `sink` (Desktop Tauri shell).
-    /// Interactive Desktop commands emit directly to `make_tauri_event_sink` without using
-    /// `events_tx`, so this forwarder produces zero duplicate events.
     pub fn spawn_background_event_forwarder(&self, sink: Arc<dyn EventSink>) {
         let mut rx = self.subscribe_events_from(None).rx;
         tokio::spawn(async move {
             loop {
                 match rx.recv().await {
-                    Ok(sequenced) => match sequenced.event {
-                        ev @ (RunEvent::BackgroundTaskUpdated(_)
-                        | RunEvent::AskRequired(_)
-                        | RunEvent::AskResolved(_)
-                        | RunEvent::Done(_)
-                        | RunEvent::Error(_)
-                        | RunEvent::QueueUpdated(_)
-                        | RunEvent::UsageUpdate(_)
-                        | RunEvent::CompactionStart(_)
-                        | RunEvent::CompactionEnd(_)) => sink.emit(ev),
-                        RunEvent::Phase(_)
-                        | RunEvent::Reasoning(_)
-                        | RunEvent::Delta(_)
-                        | RunEvent::AttemptReset(_)
-                        | RunEvent::BrowserSpaceUpdated(_)
-                        | RunEvent::SshStatusUpdated(_)
-                        | RunEvent::MemoryRemembered(_)
-                        | RunEvent::TerminalStreamChunk(_)
-                        | RunEvent::ConversationWorkspaceCreated(_)
-                        | RunEvent::ComputerControl(_)
-                        | RunEvent::GroupRound(_)
-                        | RunEvent::AccountSignIn(_)
-                        | RunEvent::ConversationTitleUpdated(_) => {}
-                    },
+                    Ok(seq) => {
+                        if matches!(
+                            seq.event,
+                            RunEvent::BackgroundTaskUpdated(_)
+                                | RunEvent::AskRequired(_)
+                                | RunEvent::AskResolved(_)
+                                | RunEvent::Done(_)
+                                | RunEvent::Error(_)
+                                | RunEvent::QueueUpdated(_)
+                                | RunEvent::UsageUpdate(_)
+                                | RunEvent::CompactionStart(_)
+                                | RunEvent::CompactionEnd(_)
+                        ) {
+                            sink.emit(seq.event);
+                        }
+                    }
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 }
@@ -294,8 +242,6 @@ impl AppContext {
         });
     }
 
-    /// Wraps an `EventSink` so `AgentRun` and delegated `SubAgent` phases/completions
-    /// are automatically reflected in `BackgroundTaskTracker` and broadcast live.
     pub(crate) fn wrap_run_tracking_sink(
         &self,
         inner: Arc<dyn EventSink>,
@@ -317,8 +263,9 @@ impl AppContext {
         Arc::new(move |req, sink| {
             let ctx = ctx.clone();
             Box::pin(async move {
-                let res = ctx.execute_ssh_command(req, sink.as_ref()).await?;
-                Ok(serde_json::to_value(res)?)
+                Ok(serde_json::to_value(
+                    ctx.execute_ssh_command(req, sink.as_ref()).await?,
+                )?)
             })
         })
     }
@@ -335,16 +282,13 @@ impl AppContext {
             title
         };
         let (tracked_sink, root_slot) = self.wrap_run_tracking_sink(sink, label);
-        let ssh_cb = Some(self.build_ssh_bridge_callback());
-        let (started, start_gate) =
-            self.pi
-                .spawn_send_message_gated(req, None, ssh_cb, tracked_sink)?;
-        {
-            let mut guard = root_slot
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            *guard = Some(started.run_id.clone());
-        }
+        let (started, start_gate) = self.pi.spawn_send_message_gated(
+            req,
+            None,
+            Some(self.build_ssh_bridge_callback()),
+            tracked_sink,
+        )?;
+        *root_slot.lock().unwrap_or_else(|p| p.into_inner()) = Some(started.run_id.clone());
         start_gate.release();
         Ok(started)
     }
@@ -354,18 +298,14 @@ impl AppContext {
         req: RetryMessageRequest,
         sink: Arc<dyn EventSink>,
     ) -> AppResult<RunStartedResponse> {
-        let label = format!("Retry ({})", req.model);
-        let (tracked_sink, root_slot) = self.wrap_run_tracking_sink(sink, label);
-        let ssh_cb = Some(self.build_ssh_bridge_callback());
-        let (started, start_gate) = self
-            .pi
-            .spawn_retry_message_gated(req, ssh_cb, tracked_sink)?;
-        {
-            let mut guard = root_slot
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            *guard = Some(started.run_id.clone());
-        }
+        let (tracked_sink, root_slot) =
+            self.wrap_run_tracking_sink(sink, format!("Retry ({})", req.model));
+        let (started, start_gate) = self.pi.spawn_retry_message_gated(
+            req,
+            Some(self.build_ssh_bridge_callback()),
+            tracked_sink,
+        )?;
+        *root_slot.lock().unwrap_or_else(|p| p.into_inner()) = Some(started.run_id.clone());
         start_gate.release();
         Ok(started)
     }
@@ -384,7 +324,7 @@ impl AppContext {
                 )
                 .is_none()
             {
-                let _sub_finished = self.background_tracker.finish_task(
+                let _sub = self.background_tracker.finish_task(
                     &format!("sub:{run_id}"),
                     BackgroundTaskStatus::Cancelled,
                     "Cancelled by user",
@@ -487,10 +427,7 @@ impl EventSink for AgentRunTrackingSink {
         match &event {
             RunEvent::Phase(p) => {
                 let is_root = {
-                    let mut guard = self
-                        .root_run_id
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    let mut guard = self.root_run_id.lock().unwrap_or_else(|x| x.into_inner());
                     if guard.is_none() || self.root_terminated.swap(false, Ordering::AcqRel) {
                         *guard = Some(p.run_id.clone());
                     }
@@ -539,10 +476,6 @@ impl EventSink for AgentRunTrackingSink {
                     RunPhase::Failed => (BackgroundTaskStatus::Failed, "failed", None),
                     RunPhase::Interrupted => (BackgroundTaskStatus::Failed, "interrupted", None),
                 };
-                let summary = p
-                    .detail
-                    .clone()
-                    .unwrap_or_else(|| format!("Phase: {stage}"));
                 self.tracker.upsert_task(
                     task_id,
                     kind,
@@ -552,29 +485,31 @@ impl EventSink for AgentRunTrackingSink {
                     Some(p.run_id.clone()),
                     pct,
                     Some(stage.to_string()),
-                    summary,
+                    p.detail
+                        .clone()
+                        .unwrap_or_else(|| format!("Phase: {stage}")),
                     true,
                     Some(p.run_id.clone()),
                     None,
                     self.inner.as_ref(),
                 );
-                // Keep sub-agent phase events inside `BackgroundTaskTracker` so they never
-                // clobber the parent conversation bubble's `harnessPhase` indicator.
                 if !is_root {
                     return;
                 }
             }
             RunEvent::BackgroundTaskUpdated(info) => {
-                self.tracker.record_external_task(info.clone());
+                self.tracker.record_external_task(info.clone())
             }
             RunEvent::Done(d) => {
+                let summary = d
+                    .usage
+                    .as_ref()
+                    .and_then(|u| u.total_tokens)
+                    .map_or_else(String::new, |t| format!("{t} tokens"));
                 self.tracker.finish_task(
                     &format!("run:{}", d.run_id),
                     BackgroundTaskStatus::Completed,
-                    match d.usage.as_ref().and_then(|usage| usage.total_tokens) {
-                        Some(tokens) => format!("{tokens} tokens"),
-                        None => String::new(),
-                    },
+                    summary,
                     self.inner.as_ref(),
                 );
             }

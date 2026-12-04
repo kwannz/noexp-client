@@ -1,9 +1,10 @@
-//! Stage 5 `AppContext` command handlers (Memory Palace, Browser Profiles/Cancel/Site Permissions,
-//! and Conversation Capabilities) extracted from `dispatch.rs` to keep every file well under 1,000 lines.
+//! 职责：记忆宫殿与会话能力授权相关的 `AppContext` 便捷方法（`dispatch_memory.rs`）。
+//! 边界与依赖：归属 `crates/app`，委托 `RoutedMemoryStore` 与 `store::SqliteStore`。
+//! 核心不变量/约束：列表查询默认上限裁剪至 `[1, 2000]`。
 
 use kernel::{
-    AppResult, BrowserProfileInfo, CapabilityKind, ConversationCapability, ConversationPalaceMount,
-    EventSink, MemoryEntry, MemorySource, MemoryStore, PalaceConfig, SitePermission,
+    AppResult, CapabilityKind, ConversationCapability, ConversationPalaceMount, EventSink,
+    MemoryEntry, MemorySource, MemoryStore, PalaceConfig,
 };
 
 use crate::wiring::AppContext;
@@ -30,13 +31,6 @@ impl AppContext {
             .set_conversation_palaces(conversation_id, palace_ids)
     }
 
-    pub fn list_mounted_palaces(
-        &self,
-        conversation_id: &str,
-    ) -> AppResult<Vec<ConversationPalaceMount>> {
-        self.store.list_conversation_palaces(conversation_id)
-    }
-
     pub async fn list_memories(
         &self,
         palace_id: &str,
@@ -44,8 +38,14 @@ impl AppContext {
         query: Option<&str>,
         limit: Option<u32>,
     ) -> AppResult<Vec<MemoryEntry>> {
-        let cap = limit.unwrap_or(200).clamp(1, 2000) as usize;
-        self.memory.list(palace_id, room, query, cap).await
+        self.memory
+            .list(
+                palace_id,
+                room,
+                query,
+                limit.unwrap_or(200).clamp(1, 2000) as usize,
+            )
+            .await
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -72,14 +72,6 @@ impl AppContext {
             .await
     }
 
-    pub async fn delete_memory(&self, palace_id: &str, entry_id: &str) -> AppResult<bool> {
-        self.memory.delete(palace_id, entry_id).await
-    }
-
-    pub async fn export_palace(&self, palace_id: &str) -> AppResult<Vec<MemoryEntry>> {
-        self.memory.export_entries(palace_id).await
-    }
-
     pub async fn import_palace(
         &self,
         palace_id: &str,
@@ -90,22 +82,6 @@ impl AppContext {
 
     pub async fn rebuild_palace_index(&self, palace_id: &str) -> AppResult<usize> {
         self.memory.rebuild_palace_index(palace_id).await
-    }
-
-    pub async fn list_browser_profiles(&self) -> AppResult<Vec<BrowserProfileInfo>> {
-        self.browser.list_profiles().await
-    }
-
-    pub async fn cancel_browser_exec(&self, space_id: &str) -> AppResult<bool> {
-        self.browser.cancel_active(space_id).await
-    }
-
-    pub fn list_site_permissions(&self, conversation_id: &str) -> AppResult<Vec<SitePermission>> {
-        self.store.list_site_permissions(conversation_id)
-    }
-
-    pub fn revoke_site_permission(&self, conversation_id: &str, origin: &str) -> AppResult<bool> {
-        self.store.revoke_site_permission(conversation_id, origin)
     }
 
     pub fn list_conversation_capabilities(

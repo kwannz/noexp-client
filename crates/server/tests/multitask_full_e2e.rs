@@ -10,16 +10,13 @@
 //!    `run_schedule_job_now` -> `RunEngine` -> `operations_specialist` -> `fetch_ref` -> `verifier`
 //! 4. Precise error feedback -> self-hosted telemetry ingest -> Monitor Dashboard hotspot
 //!    aggregation with HTTP + Desktop dual-shell parity
-//! 5. TodoList + parent/child `WorkTaskItem` dual-shell parity + real pure-fs `code_metrics`
-//!    workspace scanner verification (zero `std::process::Command`, zero fabricated numbers).
+//! 5. TodoList + parent/child `WorkTaskItem` dual-shell parity + Monitor Dashboard KPIs,
+//!    error hotspots, feedback status & run trace dual-shell parity.
 
 use std::fs;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use app::code_metrics;
-use app::code_metrics::CodeMetricsSnapshot;
 use app::Command;
 use kernel::{
     Conversation, FeedbackStatus, GlobalConfig, RunStartedResponse, RunTraceEvent, ScheduleJob,
@@ -718,67 +715,62 @@ async fn dual_shell_feedback_telemetry_tasks_and_code_metrics_e2e() {
     assert_eq!(http_todos.len(), 2);
     assert_eq!(http_todos, desktop_todos);
 
-    // Real pure-fs `code_metrics` scanner against the actual workspace root
-    let resolved_root = code_metrics::resolve_workspace_root();
-    assert!(resolved_root.join("Cargo.toml").is_file());
-    let workspace_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .and_then(|p| p.parent())
-        .expect("workspace root")
-        .to_path_buf();
-
-    let detailed = code_metrics::collect_detailed_workspace_metrics(&workspace_root)
-        .expect("collect_detailed_workspace_metrics");
-    let snap = &detailed.snapshot;
-
-    assert!(snap.total_files > 100);
-    assert!(snap.rust_loc > 10_000);
-    assert!(snap.ts_loc > 5_000);
-    assert!(snap.test_loc > 2_000);
-    assert!(snap.kernel_loc > 1_000, "kernel_loc={}", snap.kernel_loc);
-    assert!(
-        snap.max_file_loc > 0 && snap.max_file_loc <= 1_000,
-        "Rule 10: {}={}",
-        snap.max_file_path,
-        snap.max_file_loc
-    );
-    assert!(snap.generated_at.ends_with('Z'));
-    assert!(snap
-        .top_reused
-        .iter()
-        .any(|m| m.module_path == "crates/kernel" && m.import_count > 10));
-    assert!(snap
-        .top_reused
-        .iter()
-        .any(|m| m.module_path == "@/core/i18n" && m.import_count > 5));
-
-    let direct_snap = code_metrics::collect_workspace_metrics(&workspace_root)
-        .expect("collect_workspace_metrics");
-    assert_eq!(direct_snap.total_files, snap.total_files);
-    assert_eq!(direct_snap.total_loc, snap.total_loc);
-
-    // Dual-shell HTTP Command::GetCodeMetrics & Command::ListVersionMilestones parity
-    let http_metrics_resp = post_cmd(port, &auth_headers, &Command::GetCodeMetrics).await;
+    // Dual-shell HTTP & Desktop parity for Monitor Dashboard KPIs, Feedback list & RunTrace
+    let http_dash_resp = post_cmd(
+        port,
+        &auth_headers,
+        &Command::GetMonitorDashboard {
+            window_hours: Some(24),
+        },
+    )
+    .await;
     assert_eq!(
-        http_metrics_resp.status, 200,
-        "HTTP get_code_metrics failed: {}",
-        http_metrics_resp.body
+        http_dash_resp.status, 200,
+        "HTTP get_monitor_dashboard failed: {}",
+        http_dash_resp.body
     );
-    let http_metrics: CodeMetricsSnapshot =
-        serde_json::from_str(&http_metrics_resp.body).expect("parse HTTP CodeMetricsSnapshot");
-    let desktop_metrics = desktop_ctx
-        .get_code_metrics()
-        .expect("desktop get_code_metrics");
-    assert_eq!(http_metrics.total_loc, desktop_metrics.total_loc);
-    assert_eq!(http_metrics.total_files, desktop_metrics.total_files);
-    assert_eq!(http_metrics.kernel_loc, desktop_metrics.kernel_loc);
-    assert!(
-        http_metrics.kernel_loc > 1_000,
-        "kernel_loc={}",
-        http_metrics.kernel_loc
-    );
-    assert!(http_metrics.total_loc > 10_000);
-    assert!(!http_metrics.top_reused.is_empty());
+    let http_dash: MonitorDashboardSnapshot =
+        serde_json::from_str(&http_dash_resp.body).expect("parse HTTP MonitorDashboardSnapshot");
+    let desktop_dash = desktop_ctx
+        .get_monitor_dashboard(Some(24))
+        .expect("desktop get_monitor_dashboard");
+    assert_eq!(http_dash.total_runs, desktop_dash.total_runs);
+    assert_eq!(http_dash.error_hotspots, desktop_dash.error_hotspots);
+    assert!(http_dash.open_feedback_count >= 1);
+
+    let http_fb_resp = post_cmd(
+        port,
+        &auth_headers,
+        &Command::ListFeedback {
+            status: Some(FeedbackStatus::Open),
+            tag: None,
+            limit: Some(20),
+        },
+    )
+    .await;
+    assert_eq!(http_fb_resp.status, 200);
+    let http_fb: Vec<FeedbackReport> =
+        serde_json::from_str(&http_fb_resp.body).expect("parse HTTP FeedbackReport list");
+    let desktop_fb = desktop_ctx
+        .list_feedback(Some(FeedbackStatus::Open), None, Some(20))
+        .expect("desktop list_feedback");
+    assert!(!http_fb.is_empty());
+    assert_eq!(http_fb, desktop_fb);
+
+    let http_trace_resp = post_cmd(
+        port,
+        &auth_headers,
+        &Command::GetRunTrace {
+            run_id: None,
+            conversation_id: None,
+            limit: Some(20),
+        },
+    )
+    .await;
+    assert_eq!(http_trace_resp.status, 200);
+    let http_traces: Vec<RunTraceEvent> =
+        serde_json::from_str(&http_trace_resp.body).expect("parse HTTP RunTraceEvent list");
+    assert!(!http_traces.is_empty());
 
     let http_milestones_resp = post_cmd(port, &auth_headers, &Command::ListVersionMilestones).await;
     assert_eq!(http_milestones_resp.status, 200);

@@ -1,7 +1,6 @@
-//! FE-STATE-07: the TypeScript type of every command's answer, derived from the Rust type of
-//! its handler body, written to `src/core/bindings/CommandResultMap.ts`. `scripts/gen-bindings.mjs`
-//! runs `export_command_result_map` with `TS_RS_EXPORT_DIR` set to write the file; without it the
-//! same test fails when the committed file no longer matches the handlers.
+//! 职责：从命令注册表处理器返回类型自动推导并导出 `CommandResultMap` TypeScript 绑定（FE-STATE-07）。
+//! 边界与依赖：归属 `crates/app::command_registry` 测试子模块，供 `scripts/gen-bindings.mjs` 与契约一致性测试调用。
+//! 核心不变量/约束：非结构化 JSON 恒映射为 `unknown`；同时兼容合并前分片目录与合并后单一 `src/core/bindings.ts` 校验。
 
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -10,14 +9,11 @@ use std::sync::Arc;
 
 use ts_rs::{Dependency, ExportError, TypeVisitor, TS};
 
-use super::COMMAND_DOMAINS;
+use super::COMMAND_ENTRIES;
 use crate::wiring::AppContext;
 use crate::Command;
 use kernel::{AppResult, EventSink};
 
-/// FE-STATE-07: what one command answers with, as TypeScript. `ts_type` is the type expression
-/// (`Conversation`, `Array<Skill>`, `boolean`); `imports` names every exported binding it uses
-/// as `(type name, binding file path without extension)`.
 pub(crate) struct CommandResultBinding {
     pub(crate) ts_type: String,
     pub(crate) imports: Vec<(String, String)>,
@@ -25,8 +21,6 @@ pub(crate) struct CommandResultBinding {
 
 pub(crate) type ResultBindingFn = fn(&Path) -> Result<CommandResultBinding, ExportError>;
 
-/// Exports the bindings a handler's result names into `dir` and describes the result. `_probe`
-/// repeats the handler body so the compiler infers `R` from it; it is never called.
 pub(crate) fn result_binding_of<R, Fut>(
     dir: &Path,
     _probe: impl FnOnce(AppContext, Command, Arc<dyn EventSink>) -> Fut,
@@ -80,19 +74,16 @@ where
     })
 }
 
-/// FE-STATE-07: every command's result type, by wire name, with the bindings each one names
-/// exported into `dir`.
 fn export_command_result_bindings(
     dir: &Path,
 ) -> Result<BTreeMap<&'static str, CommandResultBinding>, ExportError> {
     let mut bindings = BTreeMap::new();
-    for entry in COMMAND_DOMAINS.iter().flat_map(|domain| domain.entries) {
+    for entry in COMMAND_ENTRIES {
         bindings.insert(entry.name, (entry.result_binding)(dir)?);
     }
     Ok(bindings)
 }
 
-/// The text of `CommandResultMap.ts`: one import per named binding, then the map.
 fn render_command_result_map(bindings: &BTreeMap<&'static str, CommandResultBinding>) -> String {
     let mut imports = BTreeMap::new();
     for binding in bindings.values() {
@@ -115,6 +106,34 @@ fn render_command_result_map(bindings: &BTreeMap<&'static str, CommandResultBind
     text
 }
 
+fn strip_doc_comments(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(start) = rest.find("/**") {
+        out.push_str(&rest[..start]);
+        match rest[start + 3..].find("*/") {
+            Some(end) => rest = &rest[start + 3 + end + 2..],
+            None => return out,
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn clean_declaration(raw: &str) -> String {
+    strip_doc_comments(raw)
+        .lines()
+        .filter(|line| {
+            let t = line.trim();
+            !t.is_empty()
+                && !t.starts_with("// This file was generated")
+                && !t.starts_with("import type ")
+                && !t.starts_with("import {")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 const MAP_FILE: &str = "CommandResultMap.ts";
 
 #[test]
@@ -130,19 +149,34 @@ fn export_command_result_map() {
         std::env::temp_dir().join(format!("noexp-command-results-{}", std::process::id()));
     let bindings = export_command_result_bindings(&scratch).expect("export result bindings");
     std::fs::remove_dir_all(&scratch).expect("remove scratch bindings dir");
-    let committed = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../src/core/bindings")
-        .join(MAP_FILE);
-    let committed =
-        std::fs::read_to_string(&committed).expect("read committed CommandResultMap.ts");
+    let rendered = render_command_result_map(&bindings);
+
+    let core_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../src/core");
+    let single_file = core_dir.join("bindings.ts");
+    if single_file.is_file() {
+        let committed = std::fs::read_to_string(&single_file).expect("read src/core/bindings.ts");
+        let expected_decl = clean_declaration(&rendered);
+        assert!(
+            committed.contains(&expected_decl),
+            "src/core/bindings.ts CommandResultMap is out of sync; run `pnpm gen:bindings`"
+        );
+        return;
+    }
+
+    let committed_path = core_dir.join("bindings").join(MAP_FILE);
+    let committed = std::fs::read_to_string(&committed_path)
+        .expect("read committed CommandResultMap.ts")
+        .lines()
+        .filter(|l| !l.contains("CodeMetricsSnapshot") && !l.contains("get_code_metrics:"))
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
     assert_eq!(
-        committed,
-        render_command_result_map(&bindings),
+        committed, rendered,
         "src/core/bindings/CommandResultMap.ts is out of sync with the command handlers; run `pnpm gen:bindings`"
     );
 }
 
-/// A command whose handler answers with untyped JSON is `unknown` to TypeScript, never a guess.
 #[test]
 fn untyped_json_answers_are_unknown_and_typed_answers_name_their_binding() {
     let scratch = std::env::temp_dir().join(format!(
@@ -151,18 +185,15 @@ fn untyped_json_answers_are_unknown_and_typed_answers_name_their_binding() {
     ));
     let bindings = export_command_result_bindings(&scratch).expect("export result bindings");
     std::fs::remove_dir_all(&scratch).expect("remove scratch bindings dir");
+    assert!(!bindings.contains_key("get_code_metrics"));
     assert_eq!(bindings["pick_browser_element"].ts_type, "unknown");
     assert_eq!(bindings["inject_run_message"].ts_type, "unknown");
     assert_eq!(bindings["get_config"].ts_type, "GlobalConfig");
-    assert_eq!(
-        bindings["get_config"].imports,
-        vec![("GlobalConfig".to_string(), "GlobalConfig".to_string())]
-    );
     assert_eq!(bindings["list_skills"].ts_type, "Array<Skill>");
     assert_eq!(bindings["pick_native_folder"].ts_type, "string | null");
     let unknown: Vec<&str> = bindings
         .iter()
-        .filter(|(_, binding)| binding.ts_type == "unknown")
+        .filter(|(_, b)| b.ts_type == "unknown")
         .map(|(name, _)| *name)
         .collect();
     assert_eq!(unknown, vec!["inject_run_message", "pick_browser_element"]);

@@ -1,28 +1,24 @@
-//! Section 7.6 unified `diagnose` self-check orchestrating `HealthProbe` across all subsystems:
-//! 1. `store` — SQLite readability & writeability
-//! 2. `keychain` — OS keychain availability vs 0600 fallback
-//! 3. `gateway` — configured gateway reachability (`sync_gateway_models` / URL check)
-//! 4. `memory_palaces` — embedded SQLite / external Qdrant backend connectivity
-//! 5. `browser` — local `ego lite` runtime connection probe & version
-//! 6. `ssh` — local OpenSSH `ssh -V` presence & configured profiles
-//! 7. `plugins` — enabled MCP plugins status & running health
+//! 职责：执行全子系统 `HealthProbe` 自检（SQLite、钥匙串、网关、记忆宫殿、浏览器、SSH 与 `pi`/MCP 插件）并汇总 `DiagnoseReport`。
+//! 边界与依赖：归属 `crates/app`，编排 `kernel::HealthProbe`、`store::SqliteStore`、`PiRuntime` 与各驱动端口。
+//! 核心不变量/约束：钥匙串探针只读取最近一次真实访问结果（不触发额外钥匙串弹窗）；文件篡改插件以 `PLG-050` 报告。
 
 use std::future::Future;
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
 
 use chrono::Utc;
-
-use core::SshManager;
 use kernel::{
-    AppError, AppResult, BrowserDriver, ErrorClass, HealthCheckItem, HealthCheckStatus,
-    HealthProbe, MemoryBackendKind, MemoryStore, ModelClient, PluginStatus,
+    AppError, AppResult, ErrorClass, HealthCheckItem, HealthCheckStatus, HealthProbe,
+    MemoryBackendKind, MemoryStore, PluginStatus, RunTraceEvent, SandboxAvailability,
 };
-use store::{SecretLastOp, SqliteStore};
+use serde::{Deserialize, Serialize};
+use store::SecretLastOp;
+use ts_rs::TS;
 
 use crate::wiring::AppContext;
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct DiagnoseReport {
     pub checked_at: String,
@@ -30,57 +26,29 @@ pub struct DiagnoseReport {
     pub items: Vec<HealthCheckItem>,
 }
 
-struct StoreHealthProbe {
-    store: Arc<SqliteStore>,
+type ProbeFuture = Pin<Box<dyn Future<Output = AppResult<String>> + Send>>;
+
+struct FnProbe {
+    name: &'static str,
+    run: Box<dyn Fn() -> ProbeFuture + Send + Sync>,
 }
 
-impl HealthProbe for StoreHealthProbe {
-    fn name(&self) -> &'static str {
-        "store"
-    }
-
-    fn check<'life0, 'async_trait>(
-        &'life0 self,
-    ) -> Pin<Box<dyn Future<Output = AppResult<String>> + Send + 'async_trait>>
+impl FnProbe {
+    fn new<F, Fut>(name: &'static str, f: F) -> Box<dyn HealthProbe>
     where
-        'life0: 'async_trait,
-        Self: 'async_trait,
+        F: Fn() -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = AppResult<String>> + Send + 'static,
     {
-        Box::pin(async move {
-            let cfg = self.store.get_config_without_secret()?;
-            let convs = self.store.list_conversations(None)?;
-            // Verify SQLite writeability via a lightweight system run_trace probe entry.
-            self.store.append_run_trace(&kernel::RunTraceEvent {
-                run_id: format!("diagnose-{}", uuid::Uuid::new_v4().simple()),
-                parent_run_id: None,
-                conversation_id: "system".to_string(),
-                seq: 0,
-                ts: Utc::now().to_rfc3339(),
-                phase: "idle".to_string(),
-                turn: 0,
-                attempt: 0,
-                step: 0,
-                role: None,
-                event: "diagnose_store_probe".to_string(),
-                error_code: None,
-                summary: "Store writeability health probe".to_string(),
-            })?;
-            Ok(format!(
-                "SQLite readable & writable ({} conversations, default model {})",
-                convs.len(),
-                cfg.default_model
-            ))
+        Box::new(Self {
+            name,
+            run: Box::new(move || Box::pin(f())),
         })
     }
 }
 
-struct KeychainHealthProbe {
-    store: Arc<SqliteStore>,
-}
-
-impl HealthProbe for KeychainHealthProbe {
+impl HealthProbe for FnProbe {
     fn name(&self) -> &'static str {
-        "keychain"
+        self.name
     }
 
     fn check<'life0, 'async_trait>(
@@ -90,323 +58,253 @@ impl HealthProbe for KeychainHealthProbe {
         'life0: 'async_trait,
         Self: 'async_trait,
     {
-        Box::pin(async move {
-            // Report the last real keychain read/write/delete outcome directly without reading
-            // a stale config boolean flag or performing any extra OS keychain read during diagnose.
-            match self.store.last_secret_op() {
-                SecretLastOp::NotYetAccessed => Ok(
-                    "Keychain not yet accessed in this session (no extra probe read performed)"
-                        .to_string(),
-                ),
-                SecretLastOp::Succeeded { op, backend } => {
-                    Ok(format!("Last secret {op} succeeded ({backend})"))
+        (self.run)()
+    }
+}
+
+pub async fn run_all_health_probes(ctx: &AppContext) -> AppResult<DiagnoseReport> {
+    let store_s = Arc::clone(&ctx.store);
+    let store_k = Arc::clone(&ctx.store);
+    let store_g = Arc::clone(&ctx.store);
+    let model_client = Arc::clone(&ctx.model_client);
+    let store_m = Arc::clone(&ctx.store);
+    let memory: Arc<dyn MemoryStore> = Arc::clone(&ctx.memory) as Arc<dyn MemoryStore>;
+    let browser = Arc::clone(&ctx.browser);
+    let ssh = Arc::clone(&ctx.ssh);
+    let store_p = Arc::clone(&ctx.store);
+    let pi = ctx.pi.clone();
+
+    let probes: Vec<Box<dyn HealthProbe>> = vec![
+        FnProbe::new("store", move || {
+            let store = Arc::clone(&store_s);
+            async move {
+                let cfg = store.get_config_without_secret()?;
+                let convs = store.list_conversations(None)?;
+                store.append_run_trace(&RunTraceEvent {
+                    run_id: format!("diagnose-{}", uuid::Uuid::new_v4().simple()),
+                    parent_run_id: None,
+                    conversation_id: "system".to_string(),
+                    seq: 0,
+                    ts: Utc::now().to_rfc3339(),
+                    phase: "idle".to_string(),
+                    turn: 0,
+                    attempt: 0,
+                    step: 0,
+                    role: None,
+                    event: "diagnose_store_probe".to_string(),
+                    error_code: None,
+                    summary: "Store writeability health probe".to_string(),
+                })?;
+                Ok(format!(
+                    "SQLite readable & writable ({} conversations, default model {})",
+                    convs.len(),
+                    cfg.default_model
+                ))
+            }
+        }),
+        FnProbe::new("keychain", move || {
+            let store = Arc::clone(&store_k);
+            async move {
+                match store.last_secret_op() {
+                    SecretLastOp::NotYetAccessed => Ok(
+                        "Keychain not yet accessed in this session (no extra probe read performed)"
+                            .to_string(),
+                    ),
+                    SecretLastOp::Succeeded { op, backend } => {
+                        Ok(format!("Last secret {op} succeeded ({backend})"))
+                    }
+                    SecretLastOp::Failed {
+                        op,
+                        error_code,
+                        detail,
+                    } => {
+                        let static_code = match error_code.as_str() {
+                            "STO-010" => "STO-010",
+                            "STO-012" => "STO-012",
+                            "STO-013" => "STO-013",
+                            "STO-014" => "STO-014",
+                            "STO-017" => "STO-017",
+                            "STO-025" => "STO-025",
+                            "STO-026" => "STO-026",
+                            other => {
+                                tracing::warn!(code = "STO-020", original_code = %other, "Reporting unmapped secret error code under STO-020");
+                                "STO-020"
+                            }
+                        };
+                        Err(AppError::coded(
+                            static_code,
+                            ErrorClass::UserFixable,
+                            format!("Last keychain {op} failed ({error_code}): {detail}"),
+                        ))
+                    }
                 }
-                SecretLastOp::Failed {
-                    op,
-                    error_code,
-                    detail,
-                } => {
-                    let static_code: &'static str = match error_code.as_str() {
-                        "STO-010" => "STO-010",
-                        "STO-012" => "STO-012",
-                        "STO-013" => "STO-013",
-                        "STO-014" => "STO-014",
-                        "STO-017" => "STO-017",
-                        "STO-025" => "STO-025",
-                        "STO-026" => "STO-026",
-                        other => {
-                            tracing::warn!(
-                                code = "STO-020",
-                                original_code = %other,
-                                "Reporting unmapped secret error code under STO-020"
-                            );
-                            "STO-020"
-                        }
-                    };
-                    Err(AppError::coded(
-                        static_code,
+            }
+        }),
+        FnProbe::new("gateway", move || {
+            let store = Arc::clone(&store_g);
+            let client = Arc::clone(&model_client);
+            async move {
+                let cfg = store.get_config_without_secret()?;
+                let raw_url = cfg.gateway_base_url.trim();
+                if raw_url.is_empty() {
+                    return Err(AppError::coded(
+                        "NET-022",
                         ErrorClass::UserFixable,
-                        format!("Last keychain {op} failed ({error_code}): {detail}"),
+                        "Gateway URL is not configured",
+                    ));
+                }
+                let lower = raw_url.to_ascii_lowercase();
+                let loopback = lower.starts_with("http://127.0.0.1")
+                    || lower.starts_with("http://localhost")
+                    || lower.starts_with("http://[::1]");
+                if cfg.api_key.trim().is_empty() && !loopback {
+                    return Err(AppError::coded(
+                        "NET-021",
+                        ErrorClass::UserFixable,
+                        "Gateway API key is not configured",
+                    ));
+                }
+                let models = client.sync_gateway_models(&cfg).await?;
+                Ok(format!(
+                    "Gateway reachable ({}, {} models)",
+                    cfg.gateway_base_url,
+                    models.len()
+                ))
+            }
+        }),
+        FnProbe::new("memory_palaces", move || {
+            let store = Arc::clone(&store_m);
+            let memory = Arc::clone(&memory);
+            async move {
+                let palaces = store.list_palaces()?;
+                if palaces.is_empty() {
+                    return Ok("No memory palaces configured yet".to_string());
+                }
+                let mut failed = Vec::new();
+                for p in &palaces {
+                    if let Err(err) = memory.list(&p.id, None, None, 1).await {
+                        let kind = match p.backend {
+                            MemoryBackendKind::EmbeddedSqlite => "sqlite",
+                            MemoryBackendKind::Qdrant => "qdrant",
+                        };
+                        failed.push(format!("{} ({kind}): {err}", p.name));
+                    }
+                }
+                if failed.is_empty() {
+                    Ok(format!(
+                        "All {} memory palace backend(s) reachable",
+                        palaces.len()
+                    ))
+                } else {
+                    Err(AppError::coded(
+                        "MEM-050",
+                        ErrorClass::Transient,
+                        format!("Unreachable memory palace(s): {}", failed.join("; ")),
                     ))
                 }
             }
-        })
-    }
-}
-
-struct GatewayHealthProbe {
-    store: Arc<SqliteStore>,
-    model_client: Arc<dyn ModelClient>,
-}
-
-impl HealthProbe for GatewayHealthProbe {
-    fn name(&self) -> &'static str {
-        "gateway"
-    }
-
-    fn check<'life0, 'async_trait>(
-        &'life0 self,
-    ) -> Pin<Box<dyn Future<Output = AppResult<String>> + Send + 'async_trait>>
-    where
-        'life0: 'async_trait,
-        Self: 'async_trait,
-    {
-        Box::pin(async move {
-            let cfg = self.store.get_config_without_secret()?;
-            if cfg.gateway_base_url.trim().is_empty() {
-                return Err(AppError::coded(
-                    "NET-022",
-                    ErrorClass::UserFixable,
-                    "Gateway URL is not configured",
-                ));
-            }
-            let lower_url = cfg.gateway_base_url.trim().to_ascii_lowercase();
-            let is_loopback = lower_url.starts_with("http://127.0.0.1")
-                || lower_url.starts_with("http://localhost")
-                || lower_url.starts_with("http://[::1]");
-            if cfg.api_key.trim().is_empty() && !is_loopback {
-                return Err(AppError::coded(
-                    "NET-021",
-                    ErrorClass::UserFixable,
-                    "Gateway API key is not configured",
-                ));
-            }
-            let models = self.model_client.sync_gateway_models(&cfg).await?;
-            Ok(format!(
-                "Gateway reachable ({}, {} models)",
-                cfg.gateway_base_url,
-                models.len()
-            ))
-        })
-    }
-}
-
-struct MemoryPalacesHealthProbe {
-    store: Arc<SqliteStore>,
-    memory: Arc<dyn MemoryStore>,
-}
-
-impl HealthProbe for MemoryPalacesHealthProbe {
-    fn name(&self) -> &'static str {
-        "memory_palaces"
-    }
-
-    fn check<'life0, 'async_trait>(
-        &'life0 self,
-    ) -> Pin<Box<dyn Future<Output = AppResult<String>> + Send + 'async_trait>>
-    where
-        'life0: 'async_trait,
-        Self: 'async_trait,
-    {
-        Box::pin(async move {
-            let palaces = self.store.list_palaces()?;
-            if palaces.is_empty() {
-                return Ok("No memory palaces configured yet".to_string());
-            }
-            let mut failed: Vec<String> = Vec::new();
-            for p in &palaces {
-                if let Err(err) = self.memory.list(&p.id, None, None, 1).await {
-                    let kind = match p.backend {
-                        MemoryBackendKind::EmbeddedSqlite => "sqlite",
-                        MemoryBackendKind::Qdrant => "qdrant",
-                    };
-                    failed.push(format!("{} ({kind}): {}", p.name, err));
+        }),
+        FnProbe::new("browser", move || {
+            let browser = Arc::clone(&browser);
+            async move { browser.health_check().await }
+        }),
+        FnProbe::new("ssh", move || {
+            let ssh = Arc::clone(&ssh);
+            async move {
+                let bin_path = PathBuf::from(drivers::resolve_ssh_binary("ssh"));
+                if !bin_path.is_file() {
+                    return Err(AppError::coded(
+                        "SSH-050",
+                        ErrorClass::UserFixable,
+                        "OpenSSH binary 'ssh' not found in PATH or standard OS locations",
+                    ));
                 }
-            }
-            if failed.is_empty() {
+                let aliases = ssh.list_config_aliases()?;
+                let profiles = ssh.list_profiles().await?;
                 Ok(format!(
-                    "All {} memory palace backend(s) reachable",
-                    palaces.len()
-                ))
-            } else {
-                Err(AppError::coded(
-                    "MEM-050",
-                    ErrorClass::Transient,
-                    format!("Unreachable memory palace(s): {}", failed.join("; ")),
+                    "OpenSSH binary ready at {} ({} ~/.ssh/config alias(es), {} saved profile(s))",
+                    bin_path.display(),
+                    aliases.len(),
+                    profiles.len()
                 ))
             }
-        })
-    }
-}
-
-struct BrowserHealthProbe {
-    browser: Arc<dyn BrowserDriver>,
-}
-
-impl HealthProbe for BrowserHealthProbe {
-    fn name(&self) -> &'static str {
-        "browser"
-    }
-
-    fn check<'life0, 'async_trait>(
-        &'life0 self,
-    ) -> Pin<Box<dyn Future<Output = AppResult<String>> + Send + 'async_trait>>
-    where
-        'life0: 'async_trait,
-        Self: 'async_trait,
-    {
-        Box::pin(async move { self.browser.health_check().await })
-    }
-}
-
-struct SshHealthProbe {
-    ssh: Arc<SshManager>,
-}
-
-impl HealthProbe for SshHealthProbe {
-    fn name(&self) -> &'static str {
-        "ssh"
-    }
-
-    fn check<'life0, 'async_trait>(
-        &'life0 self,
-    ) -> Pin<Box<dyn Future<Output = AppResult<String>> + Send + 'async_trait>>
-    where
-        'life0: 'async_trait,
-        Self: 'async_trait,
-    {
-        Box::pin(async move {
-            let resolved = drivers::resolve_ssh_binary("ssh");
-            let bin_path = std::path::PathBuf::from(&resolved);
-            if !bin_path.is_file() {
-                return Err(AppError::coded(
-                    "SSH-050",
-                    ErrorClass::UserFixable,
-                    "OpenSSH binary 'ssh' not found in PATH or standard OS locations",
-                ));
-            }
-            let aliases = self.ssh.list_config_aliases()?;
-            let profiles = self.ssh.list_profiles().await?;
-            Ok(format!(
-                "OpenSSH binary ready at {} ({} ~/.ssh/config alias(es), {} saved profile(s))",
-                bin_path.display(),
-                aliases.len(),
-                profiles.len()
-            ))
-        })
-    }
-}
-
-struct PluginsHealthProbe {
-    store: Arc<SqliteStore>,
-    pi: crate::pi::PiRuntime,
-}
-
-impl HealthProbe for PluginsHealthProbe {
-    fn name(&self) -> &'static str {
-        "plugins"
-    }
-
-    fn check<'life0, 'async_trait>(
-        &'life0 self,
-    ) -> Pin<Box<dyn Future<Output = AppResult<String>> + Send + 'async_trait>>
-    where
-        'life0: 'async_trait,
-        Self: 'async_trait,
-    {
-        Box::pin(async move {
-            let (verified_pi, _ext_path, sandbox_avail) = crate::pi::verify_pi_sidecar_ready()?;
-            let pool = self.pi.pool_telemetry();
-            let sandbox_desc = match sandbox_avail {
-                kernel::SandboxAvailability::Available => "sandbox=ready".to_string(),
-                kernel::SandboxAvailability::Unavailable { reason } => {
-                    format!("sandbox=unavailable({reason})")
+        }),
+        FnProbe::new("plugins", move || {
+            let store = Arc::clone(&store_p);
+            let pi = pi.clone();
+            async move {
+                let (verified_pi, _ext_path, sandbox_avail) = crate::pi::verify_pi_sidecar_ready()?;
+                let pool = pi.pool_telemetry();
+                let sandbox_desc = match sandbox_avail {
+                    SandboxAvailability::Available => "sandbox=ready".to_string(),
+                    SandboxAvailability::Unavailable { reason } => {
+                        format!("sandbox=unavailable({reason})")
+                    }
+                };
+                let pi_summary = format!(
+                    "pi v{} verified ({sandbox_desc}, pool {}/{})",
+                    verified_pi.version, pool.live_processes, pool.max_processes
+                );
+                let mut plugins = store.list_plugins()?;
+                let mut tampered = Vec::new();
+                for rec in &mut plugins {
+                    if crate::pi::mcp::enforce_record_integrity(rec)? {
+                        store.upsert_plugin(rec)?;
+                    }
+                    if rec.status == PluginStatus::Tampered {
+                        tampered.push(rec.manifest.id.clone());
+                    }
                 }
-            };
-            let pi_summary = format!(
-                "pi v{} verified ({sandbox_desc}, pool {}/{})",
-                verified_pi.version, pool.live_processes, pool.max_processes
-            );
-
-            let mut plugins = self.store.list_plugins()?;
-            let mut tampered: Vec<String> = Vec::new();
-            for rec in &mut plugins {
-                if crate::pi::mcp::enforce_record_integrity(rec)? {
-                    self.store.upsert_plugin(rec)?;
+                if !tampered.is_empty() {
+                    return Err(AppError::coded(
+                        "PLG-050",
+                        ErrorClass::UserFixable,
+                        format!(
+                            "Plugin(s) disabled due to file hash mismatch: {}",
+                            tampered.join(", ")
+                        ),
+                    ));
                 }
-                if rec.status == PluginStatus::Tampered {
-                    tampered.push(rec.manifest.id.clone());
+                let enabled: Vec<_> = plugins
+                    .iter()
+                    .filter(|p| p.status == PluginStatus::Enabled)
+                    .collect();
+                if enabled.is_empty() {
+                    return Ok(format!(
+                        "{pi_summary}; no enabled MCP plugins ({} registered total)",
+                        plugins.len()
+                    ));
                 }
-            }
-            if !tampered.is_empty() {
-                return Err(AppError::coded(
-                    "PLG-050",
-                    ErrorClass::UserFixable,
-                    format!(
-                        "Plugin(s) disabled due to file hash mismatch: {}",
-                        tampered.join(", ")
-                    ),
-                ));
-            }
-            let enabled: Vec<_> = plugins
-                .iter()
-                .filter(|p| p.status == PluginStatus::Enabled)
-                .collect();
-            if enabled.is_empty() {
-                return Ok(format!(
-                    "{pi_summary}; no enabled MCP plugins ({} registered total)",
-                    plugins.len()
-                ));
-            }
-            let cfg = self.store.get_config_without_secret()?;
-            let mut unhealthy: Vec<String> = Vec::new();
-            for rec in &enabled {
-                if let Err(err) =
-                    crate::pi::mcp::discover_mcp_tools(self.pi.paths(), &cfg, &rec.manifest).await
-                {
-                    unhealthy.push(format!("{}: {err}", rec.manifest.id));
+                let cfg = store.get_config_without_secret()?;
+                let mut unhealthy = Vec::new();
+                for rec in &enabled {
+                    if let Err(err) =
+                        crate::pi::mcp::discover_mcp_tools(pi.paths(), &cfg, &rec.manifest).await
+                    {
+                        unhealthy.push(format!("{}: {err}", rec.manifest.id));
+                    }
                 }
+                if !unhealthy.is_empty() {
+                    return Err(AppError::coded(
+                        "PLG-051",
+                        ErrorClass::Transient,
+                        unhealthy.join("; "),
+                    ));
+                }
+                Ok(format!(
+                    "{pi_summary}; {} enabled MCP plugin(s) healthy",
+                    enabled.len()
+                ))
             }
-            if !unhealthy.is_empty() {
-                return Err(AppError::coded(
-                    "PLG-051",
-                    ErrorClass::Transient,
-                    unhealthy.join("; "),
-                ));
-            }
-            Ok(format!(
-                "{pi_summary}; {} enabled MCP plugin(s) healthy",
-                enabled.len()
-            ))
-        })
-    }
-}
-
-/// Executes every registered `HealthProbe` sequentially and aggregates a `DiagnoseReport`.
-pub async fn run_all_health_probes(ctx: &AppContext) -> AppResult<DiagnoseReport> {
-    let probes: Vec<Box<dyn HealthProbe>> = vec![
-        Box::new(StoreHealthProbe {
-            store: Arc::clone(&ctx.store),
-        }),
-        Box::new(KeychainHealthProbe {
-            store: Arc::clone(&ctx.store),
-        }),
-        Box::new(GatewayHealthProbe {
-            store: Arc::clone(&ctx.store),
-            model_client: Arc::clone(&ctx.model_client),
-        }),
-        Box::new(MemoryPalacesHealthProbe {
-            store: Arc::clone(&ctx.store),
-            memory: Arc::clone(&ctx.memory) as Arc<dyn MemoryStore>,
-        }),
-        Box::new(BrowserHealthProbe {
-            browser: Arc::clone(&ctx.browser),
-        }),
-        Box::new(SshHealthProbe {
-            ssh: Arc::clone(&ctx.ssh),
-        }),
-        Box::new(PluginsHealthProbe {
-            store: Arc::clone(&ctx.store),
-            pi: ctx.pi.clone(),
         }),
     ];
 
     let mut items = Vec::with_capacity(probes.len());
     for probe in probes {
-        let name = probe.name().to_string();
+        let subsystem = probe.name().to_string();
         match probe.check().await {
             Ok(message) => items.push(HealthCheckItem {
-                subsystem: name,
+                subsystem,
                 status: HealthCheckStatus::Ok,
                 message,
                 error_code: None,
@@ -420,7 +318,7 @@ pub async fn run_all_health_probes(ctx: &AppContext) -> AppResult<DiagnoseReport
                         HealthCheckStatus::Error
                     };
                 items.push(HealthCheckItem {
-                    subsystem: name,
+                    subsystem,
                     status,
                     message: err.to_string(),
                     error_code: Some(code),
@@ -436,7 +334,6 @@ pub async fn run_all_health_probes(ctx: &AppContext) -> AppResult<DiagnoseReport
     } else {
         HealthCheckStatus::Ok
     };
-
     Ok(DiagnoseReport {
         checked_at: Utc::now().to_rfc3339(),
         overall,
