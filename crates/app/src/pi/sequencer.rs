@@ -322,10 +322,10 @@ impl PiRunSequencer {
                 }
             }
             st.streamed_text.push_str(delta);
-            let flush = if st.streamed_text.len() <= 2048
-                || st
+            let flush = if self.parent_run_id.is_none()
+                && st
                     .last_checkpoint_at
-                    .is_none_or(|t| t.elapsed() >= Duration::from_millis(40))
+                    .is_none_or(|t| t.elapsed() >= Duration::from_millis(80))
             {
                 st.last_checkpoint_at = Some(Instant::now());
                 Some((

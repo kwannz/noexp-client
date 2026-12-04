@@ -1,10 +1,8 @@
 //! 职责：统一用户审批关口（`AskGate`），承接安全护栏、站点访问、能力开启、SSH 主机信任与桌面控制逐窗口确认。
 //! 边界与依赖：归属 `crates/core/src/guard`（Layer 0），仅依赖 `kernel`、`tokio::sync`、`chrono` 与 `uuid`。
-//! 核心不变量/约束：等待期间必须释放任务持有的资源锁并在批准后重获锁才发出 `AskResolved(true)`；同回合卡片合并按 `rule_layer` 严格分层，`RuleLayer::Fixed` 永不并入非 `Fixed` 卡片且永不授予跨次豁免。
+//! 核心不变量/约束：`PendingAskGuard` 在取消、丢弃或 panic 时自动回收挂起队列；同回合卡片合并按 `rule_layer` 严格分层，`RuleLayer::Fixed` 永不并入非 `Fixed` 卡片且永不授予跨次豁免。
 
 use std::collections::{HashMap, HashSet};
-use std::future::Future;
-use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
 use chrono::Utc;
@@ -16,17 +14,6 @@ use kernel::{
     AppError, AskDecision as KernelDecision, AskKind, AskRequest, AskResolvedPayload, EventSink,
     RiskCategory, RuleLayer, RunEvent,
 };
-
-/// Task-scoped resource lock lease released before entering `AskGate` and re-acquired
-/// after user approval (Card 4.4 / M14).
-pub(crate) trait TaskResourceLockLease: Send + Sync {
-    fn release_before_ask<'a>(&'a self) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
-    fn reacquire_after_ask<'a>(&'a self) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
-}
-
-tokio::task_local! {
-    static ACTIVE_ASK_LOCK_LEASE: Arc<dyn TaskResourceLockLease>;
-}
 
 /// Wire-compatible resolution payload delivered to an awaiting caller.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -263,17 +250,6 @@ impl AskGate {
             }
         }
 
-        // Card 4.4: Release any held resource lock BEFORE waiting for user response so other runs
-        // are never blocked while awaiting human approval.
-        let active_lease = ACTIVE_ASK_LOCK_LEASE.try_with(Arc::clone).ok();
-        if let Some(ref lease) = active_lease {
-            lease.release_before_ask().await;
-        }
-
-        if cancel_rx.as_ref().is_some_and(|rx| *rx.borrow()) {
-            return AskOutcome::Cancelled;
-        }
-
         let (registered, mut rx, mut guard) = self.register_guarded(run_id, req);
         let req_id = registered.request_id.clone();
         sink.emit(RunEvent::AskRequired(registered));
@@ -310,28 +286,8 @@ impl AskGate {
         guard.disarm();
         match wait_result {
             Ok(res) if res.approved => {
-                // Card 4.4 / CE-03: Check upfront cancellation, re-acquire the resource lock
-                // BEFORE emitting `AskResolved(true)`, and remain cancellable across spurious updates.
-                if let Some(cancel) = cancel_rx {
-                    if *cancel.borrow() {
-                        return AskOutcome::Cancelled;
-                    }
-                    if let Some(lease) = active_lease {
-                        let reacquire = lease.reacquire_after_ask();
-                        tokio::pin!(reacquire);
-                        tokio::select! {
-                            biased;
-                            cancelled = async { cancel.wait_for(|c| *c).await.is_ok() } => {
-                                if cancelled {
-                                    return AskOutcome::Cancelled;
-                                }
-                                reacquire.await;
-                            }
-                            () = &mut reacquire => {}
-                        }
-                    }
-                } else if let Some(lease) = active_lease {
-                    lease.reacquire_after_ask().await;
+                if cancel_rx.is_some_and(|cancel| *cancel.borrow()) {
+                    return AskOutcome::Cancelled;
                 }
                 sink.emit(RunEvent::AskResolved(AskResolvedPayload {
                     request_id: req_id,
@@ -517,13 +473,6 @@ impl AskGate {
 mod tests {
     use super::*;
     use std::time::Duration;
-
-    async fn scope_ask_lock_lease<F: Future>(
-        lease: Arc<dyn TaskResourceLockLease>,
-        fut: F,
-    ) -> F::Output {
-        ACTIVE_ASK_LOCK_LEASE.scope(lease, fut).await
-    }
 
     impl AskGate {
         pub(crate) fn request_approval(
@@ -801,127 +750,5 @@ mod tests {
                 "Fixed card resolution must clamp ApproveForRun to ApproveOnce, got {fix_out:?}"
             );
         }
-    }
-
-    #[tokio::test]
-    async fn ce03_emits_ask_resolved_only_after_lock_reacquire_and_never_hangs_on_prior_cancel() {
-        struct RealMutexLease {
-            resource: Arc<tokio::sync::Mutex<()>>,
-            held: tokio::sync::Mutex<Option<tokio::sync::OwnedMutexGuard<()>>>,
-            on_release: Option<Box<dyn Fn() + Send + Sync>>,
-        }
-        impl RealMutexLease {
-            fn arc(
-                resource: &Arc<tokio::sync::Mutex<()>>,
-                initial: Option<tokio::sync::OwnedMutexGuard<()>>,
-                on_release: Option<Box<dyn Fn() + Send + Sync>>,
-            ) -> Arc<dyn TaskResourceLockLease> {
-                Arc::new(Self {
-                    resource: Arc::clone(resource),
-                    held: tokio::sync::Mutex::new(initial),
-                    on_release,
-                })
-            }
-        }
-        impl TaskResourceLockLease for RealMutexLease {
-            fn release_before_ask<'a>(&'a self) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
-                Box::pin(async move {
-                    let _ = self.held.lock().await.take();
-                    if let Some(ref cb) = self.on_release {
-                        cb();
-                    }
-                })
-            }
-            fn reacquire_after_ask<'a>(&'a self) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
-                Box::pin(async move {
-                    *self.held.lock().await = Some(Arc::clone(&self.resource).lock_owned().await);
-                })
-            }
-        }
-
-        let gate = AskGate::new();
-        let resource = Arc::new(tokio::sync::Mutex::new(()));
-        let resolved_states = Arc::new(Mutex::new(Vec::<(bool, bool)>::new()));
-        let (res_s, states_s) = (Arc::clone(&resource), Arc::clone(&resolved_states));
-        let sink: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
-            if let RunEvent::AskResolved(p) = ev {
-                states_s
-                    .lock()
-                    .unwrap()
-                    .push((p.approved, res_s.try_lock().is_err()));
-            }
-        });
-
-        let initial = Arc::clone(&resource).lock_owned().await;
-        let lease_a = RealMutexLease::arc(&resource, Some(initial), None);
-        let (g1, s1) = (gate.clone(), Arc::clone(&sink));
-        let run_a = tokio::spawn(async move {
-            let req = sample_req("conv-ce03", "click -> submit", RuleLayer::Default);
-            scope_ask_lock_lease(lease_a, g1.ask_and_wait(Some("run-a"), req, None, &*s1)).await
-        });
-
-        tokio::time::sleep(Duration::from_millis(15)).await;
-        let contender_guard = Arc::clone(&resource).lock_owned().await;
-        let pending_a = gate.list_pending()[0].request_id.clone();
-        gate.resolve_with_decision(&pending_a, KernelDecision::ApproveOnce)
-            .expect("approve run_a");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-        assert!(resolved_states.lock().unwrap().is_empty());
-        drop(contender_guard);
-        let out_a = tokio::time::timeout(Duration::from_secs(1), run_a)
-            .await
-            .expect("run_a finishes")
-            .expect("join run_a");
-        assert!(matches!(out_a, AskOutcome::Approved { .. }));
-        assert_eq!(*resolved_states.lock().unwrap(), vec![(true, true)]);
-
-        let held_forever = Arc::clone(&resource).lock_owned().await;
-        let (cancel_tx, mut cancel_rx) = watch::channel(false);
-        let tx_rel = cancel_tx.clone();
-        let lease_c = RealMutexLease::arc(
-            &resource,
-            None,
-            Some(Box::new(move || {
-                let _ = tx_rel.send(true);
-            })),
-        );
-        let req_c = sample_req("conv-ce03", "click -> danger", RuleLayer::Default);
-        let out_c = tokio::time::timeout(
-            Duration::from_millis(200),
-            scope_ask_lock_lease(
-                lease_c,
-                gate.ask_and_wait(Some("run-c"), req_c, Some(&mut cancel_rx), &*sink),
-            ),
-        )
-        .await
-        .expect("prior cancel must never hang");
-        assert!(matches!(out_c, AskOutcome::Cancelled));
-
-        let (reacq_tx, mut reacq_rx) = watch::channel(false);
-        let lease_d = RealMutexLease::arc(&resource, None, None);
-        let (g3, s3) = (gate.clone(), Arc::clone(&sink));
-        let run_d = tokio::spawn(async move {
-            let req = sample_req("conv-ce03", "click -> blocked", RuleLayer::Default);
-            scope_ask_lock_lease(
-                lease_d,
-                g3.ask_and_wait(Some("run-d"), req, Some(&mut reacq_rx), &*s3),
-            )
-            .await
-        });
-        tokio::time::sleep(Duration::from_millis(15)).await;
-        let pending_d = gate.list_pending()[0].request_id.clone();
-        gate.resolve_with_decision(&pending_d, KernelDecision::ApproveOnce)
-            .expect("approve run_d");
-        tokio::time::sleep(Duration::from_millis(15)).await;
-        reacq_tx.send(false).expect("spurious non-cancel update");
-        tokio::time::sleep(Duration::from_millis(5)).await;
-        reacq_tx.send(true).expect("cancel during reacquire");
-        let out_d = tokio::time::timeout(Duration::from_millis(200), run_d)
-            .await
-            .expect("cancel during lock reacquire must not hang")
-            .expect("join run_d");
-        assert!(matches!(out_d, AskOutcome::Cancelled));
-        assert_eq!(*resolved_states.lock().unwrap(), vec![(true, true)]);
-        drop(held_forever);
     }
 }

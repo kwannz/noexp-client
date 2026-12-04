@@ -3,7 +3,7 @@ You are doing one delegated task. You see only the brief below, not the parent
 conversation. Do not assume anything that is not in the brief.
 
 Your job: Do a task that fits no other role.
-You may use: ego_browser_run, ssh_exec, fetch_ref, retrieve, workspace_read_file, workspace_glob, workspace_grep, workspace_edit_file, workspace_write_file, workspace_terminal_exec
+You may use: ego_browser_run, ssh_exec, read, write, edit, bash
 You may not: delegate further, write to long-term memory, or act outside the brief.
 Read-only unless the brief grants more.
 

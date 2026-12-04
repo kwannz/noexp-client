@@ -3,7 +3,6 @@
 //! 核心不变量/约束：（1）分叉前缀消息一律封装为单条不可执行 `<untrusted_history kind="side_reference">`；（2）网关省略 `usage` 时累计值严格保持 `None`（零估算回退）。
 
 use std::collections::{HashMap, HashSet};
-use std::io::Write;
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -15,7 +14,7 @@ use kernel::{
     RunUsagePayload, Store, WorkflowStage, WorkflowState,
 };
 use serde_json::{json, Value};
-use store::SqliteStore;
+use store::{rewrite_jsonl_tail_atomically, serialize_assistant_jsonl_message, SqliteStore};
 use uuid::Uuid;
 
 use super::runtime::lock_std;
@@ -562,18 +561,14 @@ pub(crate) fn write_bot_session_history(
     };
 
     let now_ms = Utc::now().timestamp_millis();
-    let zero_usage = json!({
-        "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 0,
-        "cost": { "input": 0.0, "output": 0.0, "cacheRead": 0.0, "cacheWrite": 0.0, "total": 0.0, "totalFromProvider": false }
-    });
-    let mut lines: Vec<String> = Vec::with_capacity(prior.len() + 1);
-    lines.push(serde_json::to_string(&json!({
+    let mut records: Vec<Value> = Vec::with_capacity(prior.len() + 1);
+    records.push(json!({
         "type": "session",
         "version": 3,
         "id": format!("grp-{}-{}", bot.id, Uuid::new_v4()),
         "timestamp": Utc::now().to_rfc3339(),
         "cwd": cwd.to_string_lossy(),
-    }))?);
+    }));
 
     let mut parent_entry_id: Option<String> = None;
     for (role, node, text) in prior {
@@ -594,28 +589,25 @@ pub(crate) fn write_bot_session_history(
                             let args_val = serde_json::from_str::<Value>(arguments)
                                 .unwrap_or_else(|_| json!({}));
                             let tc_eid = format!("{}-tc-{r_idx}", node.id);
-                            lines.push(serde_json::to_string(&json!({
+                            records.push(json!({
                                 "type": "message",
                                 "id": tc_eid,
                                 "parentId": parent_entry_id,
                                 "timestamp": node.created_at,
-                                "message": {
-                                    "role": "assistant",
-                                    "content": [{ "type": "toolCall", "id": call_id, "name": name, "arguments": args_val }],
-                                    "api": "openai-responses",
-                                    "provider": super::config::PI_PROVIDER_ID,
-                                    "model": bot.model_id,
-                                    "usage": zero_usage,
-                                    "stopReason": "toolUse",
-                                    "timestamp": now_ms,
-                                }
-                            }))?);
+                                "message": serialize_assistant_jsonl_message(
+                                    vec![json!({ "type": "toolCall", "id": call_id, "name": name, "arguments": args_val })],
+                                    &bot.model_id,
+                                    None,
+                                    "toolUse",
+                                    now_ms,
+                                ),
+                            }));
                             parent_entry_id = Some(tc_eid);
                         }
                         RunItem::FunctionCallOutput { call_id, output } => {
                             let tname = call_names.get(call_id).map_or("", String::as_str);
                             let tr_eid = format!("{}-tr-{r_idx}", node.id);
-                            lines.push(serde_json::to_string(&json!({
+                            records.push(json!({
                                 "type": "message",
                                 "id": tr_eid,
                                 "parentId": parent_entry_id,
@@ -628,7 +620,7 @@ pub(crate) fn write_bot_session_history(
                                     "isError": false,
                                     "timestamp": now_ms,
                                 }
-                            }))?);
+                            }));
                             parent_entry_id = Some(tr_eid);
                         }
                     }
@@ -637,43 +629,24 @@ pub(crate) fn write_bot_session_history(
         }
         let eid = node.id.clone();
         let message_obj = if *role == "assistant" {
-            json!({
-                "role": "assistant",
-                "content": [{ "type": "text", "text": text }],
-                "api": "openai-responses",
-                "provider": super::config::PI_PROVIDER_ID,
-                "model": bot.model_id,
-                "usage": zero_usage,
-                "stopReason": "stop",
-                "timestamp": now_ms,
-            })
+            serialize_assistant_jsonl_message(
+                vec![json!({ "type": "text", "text": text })],
+                &bot.model_id,
+                None,
+                "stop",
+                now_ms,
+            )
         } else {
-            json!({
-                "role": "user",
-                "content": [{ "type": "text", "text": text }],
-                "timestamp": now_ms,
-            })
+            json!({ "role": "user", "content": [{ "type": "text", "text": text }], "timestamp": now_ms })
         };
-        lines.push(serde_json::to_string(&json!({
-            "type": "message",
-            "id": eid,
-            "parentId": parent_entry_id,
-            "timestamp": node.created_at,
-            "message": message_obj,
-        }))?);
+        records.push(json!({
+            "type": "message", "id": eid, "parentId": parent_entry_id,
+            "timestamp": node.created_at, "message": message_obj,
+        }));
         parent_entry_id = Some(eid);
     }
 
-    let tmp_path = session_path.with_extension("jsonl.tmp");
-    {
-        let mut f = std::fs::File::create(&tmp_path)?;
-        for line in &lines {
-            f.write_all(line.as_bytes())?;
-            f.write_all(b"\n")?;
-        }
-        f.sync_all()?;
-    }
-    std::fs::rename(&tmp_path, session_path)?;
+    rewrite_jsonl_tail_atomically(session_path, &[], &records)?;
     Ok(last_prompt)
 }
 

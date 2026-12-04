@@ -1,16 +1,18 @@
-//! 职责：管理消息树节点（`message_nodes`）的读写、活跃路径游走（`M13 #2`）、叶子删除与静音标记持久化。
-//! 边界与依赖：位于 `crates/store`，复用 `crate::repo`、`crate::message_tree` 与 `kernel::{MessageNode, MessageRole}`。
-//! 核心不变量/约束：严禁删除非叶子节点；更新正文时同步重算包含 `run_items` 的总 `token_count`；切换静音必须递增 `context_epoch`。
+//! 职责：管理消息树节点（`message_nodes`）、分支连接不变量（`Branches`）、树视图聚合、对话分叉（`fork_conversation`）与上下文 Token 预算计算。
+//! 边界与依赖：位于 `crates/store`，复用 `crate::repo`、`crate::conversations`、`crate::context_store` 与 `kernel` 预算引擎。
+//! 核心不变量/约束：严禁删除非叶子节点；`children_ids_json`/`active_child_id` 仅由 `Branches` 修改；分叉在 `Immediate` 事务内防环复制祖先链与 `run_items`。
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use kernel::{
-    estimate_message_tokens, message_token_count, AppError, AppResult, Attachment, MessageNode,
-    MessageRole, TokenUsage,
+    effective_context, estimate_message_tokens, estimate_tokens, message_token_count, AppError,
+    AppResult, Attachment, BrowserControlState, BudgetLayers, Conversation, ConversationTreeView,
+    MessageNode, MessageRole, StreamingMessageSnapshot, TokenBudget, TokenUsage,
 };
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
+use uuid::Uuid;
 
-use crate::message_tree::{load_branches, touch_conversation, write_branches};
+use crate::context_store::{bump_context_epoch, copy_run_items, run_items_tokens};
 use crate::repo::{exec_bool, now_iso, query_one, query_vec, RowExt};
 use crate::sqlite::SqliteStore;
 use crate::DbResultExt;
@@ -18,6 +20,95 @@ use crate::DbResultExt;
 const COLS: &str = "id, conversation_id, parent_id, children_ids_json, active_child_id,
     role, model, content, reasoning, reasoning_duration_ms,
     muted_from_context, token_count, attachments_json, token_usage_json, created_at, bot_id";
+
+pub(crate) struct Branches {
+    pub(crate) conversation_id: String,
+    children: Vec<String>,
+    active: Option<String>,
+}
+
+impl Branches {
+    pub(crate) fn contains(&self, child_id: &str) -> bool {
+        self.children.iter().any(|c| c == child_id)
+    }
+    pub(crate) fn attach(&mut self, child_id: &str) {
+        if !self.contains(child_id) {
+            self.children.push(child_id.to_string());
+        }
+        self.active = Some(child_id.to_string());
+    }
+    pub(crate) fn detach(&mut self, child_id: &str) {
+        self.children.retain(|c| c != child_id);
+        if self.active.as_deref() == Some(child_id) {
+            self.active = self.children.last().cloned();
+        }
+    }
+    pub(crate) fn select(&mut self, parent_id: &str, child_id: &str) -> AppResult<()> {
+        if !self.contains(child_id) {
+            return Err(AppError::InvalidInput(format!(
+                "Child message {child_id} is not a child of {parent_id}"
+            )));
+        }
+        self.active = Some(child_id.to_string());
+        Ok(())
+    }
+    pub(crate) fn replace(&mut self, old_id: &str, new_id: &str) {
+        if let Some(slot) = self.children.iter_mut().find(|c| c.as_str() == old_id) {
+            *slot = new_id.to_string();
+        }
+        if self.active.as_deref() == Some(old_id) {
+            self.active = Some(new_id.to_string());
+        }
+    }
+}
+
+pub(crate) fn load_branches(tx: &Transaction<'_>, node_id: &str) -> AppResult<Option<Branches>> {
+    tx.query_row(
+        "SELECT conversation_id, children_ids_json, active_child_id FROM message_nodes WHERE id = ?1",
+        params![node_id],
+        |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?)),
+    )
+    .optional()
+    .db()?
+    .map(|(conversation_id, children_json, active)| {
+        Ok(Branches {
+            conversation_id,
+            children: serde_json::from_str(&children_json)?,
+            active,
+        })
+    })
+    .transpose()
+}
+
+pub(crate) fn write_branches(
+    tx: &Transaction<'_>,
+    node_id: &str,
+    branches: &Branches,
+) -> AppResult<()> {
+    tx.execute(
+        "UPDATE message_nodes SET children_ids_json = ?1, active_child_id = ?2 WHERE id = ?3",
+        params![
+            serde_json::to_string(&branches.children)?,
+            branches.active,
+            node_id
+        ],
+    )
+    .db()
+    .map(|_| ())
+}
+
+pub(crate) fn touch_conversation(
+    tx: &Transaction<'_>,
+    conversation_id: &str,
+    now: &str,
+) -> AppResult<()> {
+    tx.execute(
+        "UPDATE conversations SET updated_at = ?1 WHERE id = ?2",
+        params![now, conversation_id],
+    )
+    .db()
+    .map(|_| ())
+}
 
 fn map_message(row: &Row<'_>) -> AppResult<MessageNode> {
     let token_usage: Option<TokenUsage> = match row.col::<Option<String>>(13)? {
@@ -57,15 +148,7 @@ pub(crate) fn insert_message_node(
         || format!("Conversation not found: {}", node.conversation_id),
         |r| r.col(0),
     )?;
-    let children_json = serde_json::to_string(&node.children_ids)?;
-    let attachments_json = serde_json::to_string(&node.attachments)?;
-    let usage_json = node
-        .token_usage
-        .as_ref()
-        .map(serde_json::to_string)
-        .transpose()?;
     let computed = message_token_count(node);
-
     tx.execute(
         "INSERT INTO message_nodes (
             id, conversation_id, parent_id, children_ids_json, active_child_id,
@@ -76,7 +159,7 @@ pub(crate) fn insert_message_node(
             node.id,
             node.conversation_id,
             node.parent_id,
-            children_json,
+            serde_json::to_string(&node.children_ids)?,
             node.active_child_id,
             node.role.as_str(),
             node.model,
@@ -85,8 +168,11 @@ pub(crate) fn insert_message_node(
             node.reasoning_duration_ms.map(|d| d as i64),
             i64::from(node.muted_from_context),
             i64::from(computed),
-            attachments_json,
-            usage_json,
+            serde_json::to_string(&node.attachments)?,
+            node.token_usage
+                .as_ref()
+                .map(serde_json::to_string)
+                .transpose()?,
             node.created_at,
             node.bot_id,
         ],
@@ -114,7 +200,6 @@ pub(crate) fn insert_message_node(
     } else {
         touch_conversation(tx, &node.conversation_id, &now)?;
     }
-
     Ok(MessageNode {
         token_count: computed,
         ..node.clone()
@@ -125,8 +210,42 @@ pub(crate) fn read_conversation_nodes(
     conn: &Connection,
     conversation_id: &str,
 ) -> AppResult<Vec<MessageNode>> {
-    let sql = format!("SELECT {COLS} FROM message_nodes WHERE conversation_id = ?1 ORDER BY created_at ASC, rowid ASC");
-    query_vec(conn, &sql, params![conversation_id], map_message)
+    query_vec(
+        conn,
+        &format!("SELECT {COLS} FROM message_nodes WHERE conversation_id = ?1 ORDER BY created_at ASC, rowid ASC"),
+        params![conversation_id],
+        map_message,
+    )
+}
+
+fn reconstruct_active_path(
+    root_message_id: Option<&str>,
+    nodes: &HashMap<String, MessageNode>,
+) -> Vec<MessageNode> {
+    let (mut path, mut visited, mut cur) = (
+        Vec::new(),
+        HashSet::new(),
+        root_message_id.map(str::to_owned),
+    );
+    while let Some(id) = cur.filter(|i| visited.insert(i.clone())) {
+        let Some(node) = nodes.get(&id) else {
+            break;
+        };
+        cur = node
+            .active_child_id
+            .as_ref()
+            .filter(|cid| nodes.contains_key(*cid))
+            .cloned()
+            .or_else(|| {
+                node.children_ids
+                    .iter()
+                    .rev()
+                    .find(|cid| nodes.contains_key(*cid))
+                    .cloned()
+            });
+        path.push(node.clone());
+    }
+    path
 }
 
 impl SqliteStore {
@@ -150,7 +269,6 @@ impl SqliteStore {
                 || format!("Message not found: {message_id}"),
                 |r| Ok((r.col(0)?, r.col(1)?)),
             )?;
-            let attachments: Vec<Attachment> = serde_json::from_str(&att_json)?;
             let probe = MessageNode {
                 id: message_id.to_string(),
                 conversation_id: conv_id.clone(),
@@ -165,12 +283,12 @@ impl SqliteStore {
                 reasoning_duration_ms: None,
                 muted_from_context: false,
                 token_count: 0,
-                attachments,
+                attachments: serde_json::from_str(&att_json)?,
                 token_usage: None,
                 created_at: String::new(),
             };
             let tokens = estimate_message_tokens(&probe)
-                .saturating_add(crate::run_items::run_items_tokens(tx, message_id)?);
+                .saturating_add(run_items_tokens(tx, message_id)?);
             tx.execute(
                 "UPDATE message_nodes SET content = ?1, reasoning = ?2, token_usage_json = ?3, token_count = ?4 WHERE id = ?5",
                 params![content, reasoning, usage_json, i64::from(tokens), message_id],
@@ -186,14 +304,13 @@ impl SqliteStore {
         message_id: &str,
         duration_ms: Option<u64>,
     ) -> AppResult<MessageNode> {
-        let ok = self.with_conn(|c| {
+        if !self.with_conn(|c| {
             exec_bool(
                 c,
                 "UPDATE message_nodes SET reasoning_duration_ms = ?1 WHERE id = ?2",
                 params![duration_ms.map(|d| d as i64), message_id],
             )
-        })?;
-        if !ok {
+        })? {
             return Err(AppError::NotFound(format!(
                 "Message not found: {message_id}"
             )));
@@ -202,11 +319,10 @@ impl SqliteStore {
     }
 
     pub fn get_message_node(&self, message_id: &str) -> AppResult<MessageNode> {
-        let sql = format!("SELECT {COLS} FROM message_nodes WHERE id = ?1");
         self.with_read(|c| {
             query_one(
                 c,
-                &sql,
+                &format!("SELECT {COLS} FROM message_nodes WHERE id = ?1"),
                 params![message_id],
                 || format!("Message not found: {message_id}"),
                 map_message,
@@ -235,8 +351,12 @@ impl SqliteStore {
                 format!("SELECT {COLS} FROM message_nodes WHERE id = ?1 AND conversation_id = ?2");
             let mut stmt = conn.prepare_cached(&sql).db()?;
             let mut fetch = |id: &str| -> AppResult<Option<MessageNode>> {
-                let mut rows = stmt.query(params![id, conversation_id]).db()?;
-                rows.next().db()?.map(map_message).transpose()
+                stmt.query(params![id, conversation_id])
+                    .db()?
+                    .next()
+                    .db()?
+                    .map(map_message)
+                    .transpose()
             };
             let (mut path, mut visited, mut current) =
                 (Vec::<MessageNode>::new(), HashSet::new(), Some(root_id));
@@ -256,10 +376,8 @@ impl SqliteStore {
                                 }
                             }
                         }
-                        match fb {
-                            Some(n) => n,
-                            None => break,
-                        }
+                        let Some(n) = fb else { break };
+                        n
                     }
                 };
                 current = node
@@ -270,6 +388,10 @@ impl SqliteStore {
             }
             Ok(path)
         })
+    }
+
+    pub fn get_active_path(&self, conversation_id: &str) -> AppResult<Vec<MessageNode>> {
+        self.get_active_path_nodes(conversation_id)
     }
 
     pub fn set_active_child(
@@ -355,9 +477,229 @@ impl SqliteStore {
                 params![i64::from(muted), message_id],
             )
             .db()?;
-            crate::request_usage::bump_context_epoch(tx, conversation_id)?;
+            bump_context_epoch(tx, conversation_id)?;
             touch_conversation(tx, conversation_id, &now_iso())
         })?;
         self.get_message_node(message_id)
+    }
+
+    pub fn get_tree_view(&self, conversation_id: &str) -> AppResult<ConversationTreeView> {
+        let conversation = self.get_conversation(conversation_id)?;
+        let nodes: HashMap<String, MessageNode> = self
+            .get_conversation_nodes(conversation_id)?
+            .into_iter()
+            .map(|n| (n.id.clone(), n))
+            .collect();
+        let active_path = reconstruct_active_path(conversation.root_message_id.as_deref(), &nodes);
+        let budget = self.compute_budget_for(&conversation, &active_path)?;
+        Ok(ConversationTreeView {
+            draft: self.conversation_draft(conversation_id)?,
+            interrupted_runs: self.list_interrupted_runs(conversation_id)?,
+            conversation,
+            nodes,
+            active_path,
+            budget,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_message_branch(
+        &self,
+        conversation_id: &str,
+        parent_id: Option<String>,
+        role: MessageRole,
+        model: Option<String>,
+        content: String,
+        reasoning: Option<String>,
+        attachments: Vec<Attachment>,
+        token_usage: Option<TokenUsage>,
+    ) -> AppResult<MessageNode> {
+        self.insert_message_node(&MessageNode {
+            id: Uuid::new_v4().to_string(),
+            conversation_id: conversation_id.to_string(),
+            parent_id,
+            children_ids: Vec::new(),
+            active_child_id: None,
+            role,
+            model,
+            bot_id: None,
+            content,
+            reasoning,
+            reasoning_duration_ms: None,
+            muted_from_context: false,
+            token_count: 0,
+            attachments,
+            token_usage,
+            created_at: now_iso(),
+        })
+    }
+
+    pub fn switch_branch(
+        &self,
+        conversation_id: &str,
+        parent_id: &str,
+        child_id: &str,
+    ) -> AppResult<ConversationTreeView> {
+        self.set_active_child(conversation_id, parent_id, child_id)?;
+        self.get_tree_view(conversation_id)
+    }
+
+    pub fn fork_conversation(
+        &self,
+        conversation_id: &str,
+        from_message_id: Option<&str>,
+        live_messages: &dyn Fn() -> Vec<StreamingMessageSnapshot>,
+    ) -> AppResult<Conversation> {
+        let forked_id = self.in_immediate_tx(|tx| {
+            let source = crate::conversations::read_conversation(tx, conversation_id)?;
+            let mut source_nodes: HashMap<String, MessageNode> =
+                read_conversation_nodes(tx, conversation_id)?
+                    .into_iter()
+                    .map(|n| (n.id.clone(), n))
+                    .collect();
+
+            let target_id = match from_message_id {
+                Some(id) => Some(id.to_owned()),
+                None => reconstruct_active_path(source.root_message_id.as_deref(), &source_nodes)
+                    .last()
+                    .map(|n| n.id.clone()),
+            };
+            if target_id
+                .as_ref()
+                .is_some_and(|id| !source_nodes.contains_key(id))
+            {
+                return Err(AppError::NotFound(format!(
+                    "Message {target_id:?} not found in conversation {conversation_id}"
+                )));
+            }
+            for live in live_messages() {
+                if let Some(node) = source_nodes.get_mut(&live.message_id) {
+                    if node.content != live.content || node.reasoning != live.reasoning {
+                        node.content = live.content;
+                        node.reasoning = live.reasoning;
+                        node.token_count = estimate_message_tokens(node)
+                            .saturating_add(run_items_tokens(tx, &node.id)?);
+                    }
+                    node.reasoning_duration_ms = live.reasoning_duration_ms;
+                    node.token_usage = live.token_usage;
+                }
+            }
+
+            let (mut chain_rev, mut visited, mut cursor) =
+                (Vec::new(), HashSet::new(), target_id.clone());
+            while let Some(id) = cursor {
+                if !visited.insert(id.clone()) {
+                    return Err(AppError::Internal(
+                        "Detected cycle while forking conversation tree".into(),
+                    ));
+                }
+                let node = source_nodes.get(&id).ok_or_else(|| {
+                    AppError::Storage(format!("Broken parent chain at message {id}"))
+                })?;
+                cursor = node.parent_id.clone();
+                chain_rev.push(node.clone());
+            }
+            chain_rev.reverse();
+
+            let now = now_iso();
+            let forked = Conversation {
+                id: Uuid::new_v4().to_string(),
+                title: format!(
+                    "{} (Fork)",
+                    source.title.chars().take(493).collect::<String>()
+                ),
+                parent_conversation_id: Some(source.id.clone()),
+                fork_message_id: target_id,
+                context_end_message_id: None,
+                workspace_owner_id: Some(
+                    source
+                        .workspace_owner_id
+                        .clone()
+                        .unwrap_or_else(|| source.id.clone()),
+                ),
+                workspace_root: None,
+                root_message_id: None,
+                skill_id: None,
+                browser_profile_id: None,
+                browser_space_id: None,
+                ssh_profile_id: None,
+                browser_control_state: BrowserControlState::Idle,
+                created_at: now.clone(),
+                updated_at: now,
+                ..source
+            };
+            crate::conversations::insert_conversation(tx, &forked)?;
+
+            let mut prev_new_id: Option<String> = None;
+            for orig in chain_rev {
+                let new_id = Uuid::new_v4().to_string();
+                insert_message_node(
+                    tx,
+                    &MessageNode {
+                        id: new_id.clone(),
+                        conversation_id: forked.id.clone(),
+                        parent_id: prev_new_id.clone(),
+                        children_ids: Vec::new(),
+                        active_child_id: None,
+                        ..orig
+                    },
+                )?;
+                copy_run_items(tx, &orig.id, &new_id)?;
+                prev_new_id = Some(new_id);
+            }
+            tx.execute(
+                "UPDATE conversations SET context_end_message_id = ?2 WHERE id = ?1",
+                params![forked.id, prev_new_id],
+            )
+            .db()?;
+            Ok(forked.id)
+        })?;
+        self.get_conversation(&forked_id)
+    }
+
+    pub fn set_message_muted_and_budget(
+        &self,
+        conversation_id: &str,
+        message_id: &str,
+        muted: bool,
+    ) -> AppResult<TokenBudget> {
+        self.set_message_muted(conversation_id, message_id, muted)?;
+        self.get_token_budget(conversation_id)
+    }
+
+    pub fn get_token_budget(&self, conversation_id: &str) -> AppResult<TokenBudget> {
+        let conversation = self.get_conversation(conversation_id)?;
+        let active_path = self.get_active_path_nodes(conversation_id)?;
+        self.compute_budget_for(&conversation, &active_path)
+    }
+
+    fn compute_budget_for(
+        &self,
+        conversation: &Conversation,
+        active_path: &[MessageNode],
+    ) -> AppResult<TokenBudget> {
+        let config = self.get_config()?;
+        let preset_prompt = match conversation.skill_id.as_deref() {
+            Some(pid) => self.get_skill(pid)?.map(|p| p.system_prompt),
+            None => None,
+        };
+        let (context_window, window_is_estimated) =
+            match kernel::published_context_window(&conversation.active_model) {
+                Some(w) => (w, false),
+                None => (0, true),
+            };
+        let segments = self.list_compaction_segments(&conversation.id)?;
+        let reported = self.reported_context(&conversation.id)?;
+        let mut budget = effective_context(active_path, &segments).budget(BudgetLayers {
+            system_protocol_tokens: 0,
+            global_rules_tokens: estimate_tokens(&config.global_user_rules),
+            skill_tokens: preset_prompt.as_deref().map_or(0, estimate_tokens),
+            stored_outputs_count: self.count_stored_outputs_for_conversation(&conversation.id)?,
+            context_window,
+            window_is_estimated,
+            reported: &reported,
+        });
+        budget.last_request_cache = self.last_request_cache(&conversation.id)?;
+        Ok(budget)
     }
 }

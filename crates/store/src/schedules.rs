@@ -1,20 +1,20 @@
-//! 职责：管理定时任务（`schedule_jobs`）与运行回执（`schedule_runs`）的 SQLite 持久化。
-//! 边界与依赖：位于 `crates/store`，复用 `crate::repo::SqliteRepo`、`crate::schedule_versions` 与 `kernel::ScheduleJob`。
-//! 核心不变量/约束：保存任务时同步记录可复用定义版本（`CREAO-16`）；结束运行时仅在开关与触发器未变时推进 `next_run_at`（`CREAO-10`）。
+//! 职责：管理定时任务（`schedule_jobs`）、运行回执（`schedule_runs`）与可复用定义版本历史（`schedule_versions`，`CREAO-16`）持久化。
+//! 边界与依赖：位于 `crates/store`，复用 `crate::repo`、`crate::sqlite::require_offered` 与 `kernel::{ScheduleJob, ScheduleTrigger}`。
+//! 核心不变量/约束：每个任务最多保留 20 个定义版本；结束运行时仅在开关与触发器未变时推进 `next_run_at`（`CREAO-10`）。
 
-use kernel::{AppError, AppResult, ScheduleJob, ScheduleTrigger};
+use kernel::{AppError, AppResult, ErrorClass, ScheduleJob, ScheduleTrigger};
 use rusqlite::{params, Connection, Row};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::json_column::decode_or;
 use crate::repo::{
-    id_or_new, now_iso, opt_trimmed, query_opt, query_vec, ts_or_now, RowExt, SqliteRepo,
+    decode_or, id_or_new, normalize_tags, now_iso, opt_trimmed, query_one, query_opt, query_vec,
+    ts_or_now, RowExt, SqliteRepo,
 };
-use crate::schedule_versions::{record_version, ScheduleDefinition};
-use crate::skills::normalize_tags;
-use crate::sqlite::SqliteStore;
+use crate::sqlite::{require_offered, SqliteStore};
 use crate::DbResultExt;
+
+const VERSION_LIMIT: u32 = 20;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -38,6 +38,53 @@ pub struct ScheduleRunRecord {
     pub duration_ms: u32,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduleDefinition {
+    pub name: String,
+    pub prompt: String,
+    #[ts(optional = nullable)]
+    pub skill_id: Option<String>,
+    #[ts(optional = nullable)]
+    pub role_id: Option<String>,
+    #[ts(optional = nullable)]
+    pub model: Option<String>,
+    #[ts(optional = nullable)]
+    pub timeout_secs: Option<u32>,
+    pub trigger: ScheduleTrigger,
+    pub tags: Vec<String>,
+}
+
+impl ScheduleDefinition {
+    fn of(job: &ScheduleJob) -> Self {
+        Self {
+            name: job.name.clone(),
+            prompt: job.prompt.clone(),
+            skill_id: job.skill_id.clone(),
+            role_id: job.role_id.clone(),
+            model: job.model.clone(),
+            timeout_secs: job.timeout_secs,
+            trigger: job.trigger.clone(),
+            tags: job.tags.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduleVersion {
+    pub revision: u32,
+    pub saved_at: String,
+    pub definition: ScheduleDefinition,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduleVersionHistory {
+    pub limit: u32,
+    pub versions: Vec<ScheduleVersion>,
+}
+
 const JOB_REPO: SqliteRepo<ScheduleJob> = SqliteRepo {
     table: "schedule_jobs",
     pk: "id",
@@ -47,14 +94,13 @@ const JOB_REPO: SqliteRepo<ScheduleJob> = SqliteRepo {
     map: map_schedule_job,
 };
 
-pub(crate) fn decode_stored_trigger(raw: &str) -> ScheduleTrigger {
+fn decode_stored_trigger(raw: &str) -> ScheduleTrigger {
     decode_or(raw, "schedule_jobs.trigger_json", || {
         ScheduleTrigger::Interval { secs: 3600 }
     })
 }
 
 fn map_schedule_job(row: &Row<'_>) -> AppResult<ScheduleJob> {
-    let timeout_secs = row.opt_u32_col(15)?.filter(|&s| s >= 1);
     Ok(ScheduleJob {
         id: row.col(0)?,
         name: row.col(1)?,
@@ -63,7 +109,7 @@ fn map_schedule_job(row: &Row<'_>) -> AppResult<ScheduleJob> {
         role_id: row.col(4)?,
         conversation_id: row.col(5)?,
         model: row.col(6)?,
-        timeout_secs,
+        timeout_secs: row.opt_u32_col(15)?.filter(|&s| s >= 1),
         trigger: decode_stored_trigger(&row.col::<String>(7)?),
         enabled: row.bool_col(8)?,
         tags: decode_or(&row.col::<String>(9)?, "schedule_jobs.tags_json", Vec::new),
@@ -75,17 +121,54 @@ fn map_schedule_job(row: &Row<'_>) -> AppResult<ScheduleJob> {
     })
 }
 
+fn parse_def(job_id: &str, rev: u32, raw: &str) -> AppResult<ScheduleDefinition> {
+    serde_json::from_str(raw).map_err(|err| {
+        AppError::Storage(format!(
+            "Version {rev} of scheduled job {job_id} cannot be read: {err}"
+        ))
+    })
+}
+
+fn record_version(
+    conn: &Connection,
+    job_id: &str,
+    def: &ScheduleDefinition,
+    saved_at: &str,
+    only_if_changed: bool,
+) -> AppResult<()> {
+    let text = serde_json::to_string(def)?;
+    let latest = query_opt(
+        conn,
+        "SELECT revision, definition FROM schedule_versions WHERE job_id = ?1 ORDER BY revision DESC LIMIT 1",
+        params![job_id],
+        |r| Ok((r.col::<u32>(0)?, r.col::<String>(1)?)),
+    )?;
+    if only_if_changed && latest.as_ref().is_some_and(|(_, stored)| *stored == text) {
+        return Ok(());
+    }
+    let rev = latest.map_or(1, |(r, _)| r + 1);
+    conn.execute(
+        "INSERT INTO schedule_versions (job_id, revision, saved_at, definition) VALUES (?1, ?2, ?3, ?4)",
+        params![job_id, rev, saved_at, text],
+    )
+    .db()?;
+    conn.execute(
+        "DELETE FROM schedule_versions WHERE job_id = ?1 AND revision <= ?2",
+        params![job_id, i64::from(rev) - i64::from(VERSION_LIMIT)],
+    )
+    .db()
+    .map(|_| ())
+}
+
 impl SqliteStore {
     pub fn list_schedule_jobs(&self) -> AppResult<Vec<ScheduleJob>> {
         self.with_conn(|c| JOB_REPO.list(c))
     }
-
     pub fn get_schedule_job(&self, job_id: &str) -> AppResult<ScheduleJob> {
-        self.with_conn(|c| Self::read_schedule_job(c, job_id))
+        self.with_conn(|c| JOB_REPO.get(c, job_id))
     }
-
-    pub(crate) fn read_schedule_job(conn: &Connection, job_id: &str) -> AppResult<ScheduleJob> {
-        JOB_REPO.get(conn, job_id)
+    pub fn delete_schedule_job(&self, job_id: &str) -> AppResult<bool> {
+        self.with_conn(|c| JOB_REPO.delete(c, job_id))
     }
 
     pub fn save_schedule_job(&self, job: &ScheduleJob) -> AppResult<ScheduleJob> {
@@ -104,8 +187,7 @@ impl SqliteStore {
                 "Schedule job timeout_secs must be at least 1 second".into(),
             ));
         }
-        let id = id_or_new(&job.id, "job-");
-        let now = now_iso();
+        let (id, now) = (id_or_new(&job.id, "job-"), now_iso());
         let trigger_json = serde_json::to_string(&job.trigger)?;
         let tags_json = serde_json::to_string(&normalize_tags(&job.tags))?;
 
@@ -130,14 +212,10 @@ impl SqliteStore {
                 ],
             )
             .db()?;
-            let saved = Self::read_schedule_job(tx, &id)?;
+            let saved = JOB_REPO.get(tx, &id)?;
             record_version(tx, &id, &ScheduleDefinition::of(&saved), &saved.updated_at, true)?;
             Ok(saved)
         })
-    }
-
-    pub fn delete_schedule_job(&self, job_id: &str) -> AppResult<bool> {
-        self.with_conn(|c| JOB_REPO.delete(c, job_id))
     }
 
     pub fn finish_schedule_job(
@@ -160,7 +238,8 @@ impl SqliteStore {
             else {
                 return Ok(());
             };
-            let unchanged = enabled == original.enabled && decode_stored_trigger(&stored_trigger) == original.trigger;
+            let unchanged = enabled == original.enabled
+                && decode_stored_trigger(&stored_trigger) == original.trigger;
             tx.execute(
                 "UPDATE schedule_jobs SET
                     conversation_id = CASE WHEN ?3 IS NOT NULL AND conversation_id IS ?2 THEN ?3 ELSE conversation_id END,
@@ -174,30 +253,27 @@ impl SqliteStore {
                     trigger_json, is_once, next_run_at, finished_at, status, now_iso(),
                 ],
             )
-            .db()?;
-            Ok(())
+            .db()
+            .map(|_| ())
         })
     }
 
     pub fn save_schedule_run(&self, record: &ScheduleRunRecord) -> AppResult<ScheduleRunRecord> {
-        let now = now_iso();
         let saved = ScheduleRunRecord {
             id: id_or_new(&record.id, "srun-"),
-            started_at: ts_or_now(&record.started_at, &now),
+            started_at: ts_or_now(&record.started_at, &now_iso()),
             ..record.clone()
         };
         self.with_conn(|c| {
             c.execute(
-                "INSERT INTO schedule_runs (
-                    id, job_id, run_id, status, summary, error_code, started_at, finished_at, duration_ms
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                "INSERT INTO schedule_runs (id, job_id, run_id, status, summary, error_code, started_at, finished_at, duration_ms)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
                  ON CONFLICT(id) DO UPDATE SET
                     run_id = excluded.run_id, status = excluded.status, summary = excluded.summary,
                     error_code = excluded.error_code, finished_at = excluded.finished_at, duration_ms = excluded.duration_ms",
                 params![
                     saved.id, saved.job_id, saved.run_id.as_deref(), saved.status, saved.summary,
-                    saved.error_code.as_deref(), saved.started_at, saved.finished_at.as_deref(),
-                    i64::from(saved.duration_ms),
+                    saved.error_code.as_deref(), saved.started_at, saved.finished_at.as_deref(), i64::from(saved.duration_ms),
                 ],
             )
             .db()?;
@@ -231,6 +307,98 @@ impl SqliteStore {
                     })
                 },
             )
+        })
+    }
+
+    pub fn list_schedule_versions(&self, job_id: &str) -> AppResult<ScheduleVersionHistory> {
+        let versions = self.with_conn(|c| {
+            query_vec(
+                c,
+                "SELECT revision, saved_at, definition FROM schedule_versions WHERE job_id = ?1 ORDER BY revision DESC",
+                params![job_id],
+                |r| {
+                    let rev: u32 = r.col(0)?;
+                    Ok(ScheduleVersion {
+                        revision: rev,
+                        saved_at: r.col(1)?,
+                        definition: parse_def(job_id, rev, &r.col::<String>(2)?)?,
+                    })
+                },
+            )
+        })?;
+        if versions.is_empty() {
+            return Err(AppError::NotFound(format!(
+                "Scheduled job {job_id} has no configuration history"
+            )));
+        }
+        Ok(ScheduleVersionHistory {
+            limit: VERSION_LIMIT,
+            versions,
+        })
+    }
+
+    pub fn restore_schedule_version(
+        &self,
+        job_id: &str,
+        revision: u32,
+        expected_revision: u32,
+        next_run_at: impl FnOnce(&ScheduleTrigger) -> AppResult<Option<String>>,
+    ) -> AppResult<ScheduleJob> {
+        self.in_immediate_tx(|tx| {
+            let current = JOB_REPO.get(tx, job_id)?;
+            let latest: Option<u32> = tx
+                .query_row(
+                    "SELECT MAX(revision) FROM schedule_versions WHERE job_id = ?1",
+                    params![job_id],
+                    |r| r.get(0),
+                )
+                .db()?;
+            if latest != Some(expected_revision) {
+                return Err(AppError::coded(
+                    "SCH-013",
+                    ErrorClass::UserFixable,
+                    format!("Scheduled job {job_id} changed after its versions were loaded; reload them and choose again. Nothing was restored."),
+                ));
+            }
+            if revision == expected_revision {
+                return Err(AppError::coded(
+                    "SCH-014",
+                    ErrorClass::UserFixable,
+                    format!("Version {revision} is already the current configuration."),
+                ));
+            }
+            let raw: String = query_one(
+                tx,
+                "SELECT definition FROM schedule_versions WHERE job_id = ?1 AND revision = ?2",
+                params![job_id, revision],
+                || format!("Version {revision} of scheduled job {job_id} is no longer kept"),
+                |r| r.col(0),
+            )?;
+            let def = parse_def(job_id, revision, &raw)?;
+            if let Some(model) = def.model.as_deref() {
+                require_offered(tx, model)?;
+            }
+            let next = if !current.enabled {
+                None
+            } else if current.trigger == def.trigger {
+                current.next_run_at.clone()
+            } else {
+                next_run_at(&def.trigger)?
+            };
+            let now = now_iso();
+            tx.execute(
+                "UPDATE schedule_jobs SET name = ?2, prompt = ?3, skill_id = ?4, role_id = ?5,
+                        model = ?6, timeout_secs = ?7, trigger_json = ?8, tags_json = ?9,
+                        next_run_at = ?10, updated_at = ?11 WHERE id = ?1",
+                params![
+                    job_id, def.name, def.prompt, def.skill_id, def.role_id, def.model,
+                    def.timeout_secs.map(i64::from), serde_json::to_string(&def.trigger)?,
+                    serde_json::to_string(&def.tags)?, next, now,
+                ],
+            )
+            .db()?;
+            record_version(tx, job_id, &def, &now, false)?;
+            JOB_REPO.get(tx, job_id)
         })
     }
 }

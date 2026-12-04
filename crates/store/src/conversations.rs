@@ -1,21 +1,28 @@
-//! 职责：管理对话主记录（`conversations`）创建、全文/路径子串检索（`CREAO-01`）、元数据更新与级联删除。
-//! 边界与依赖：位于 `crates/store`，复用 `crate::repo`、`crate::workspace` 与 `kernel::{Conversation, ReasoningEffort}`。
-//! 核心不变量/约束：创建带目录对话与工作区绑定在同一事务内完成；删除对话前必须通过 `preserve_related_workspace` 移交共享工作区所有权。
+//! 职责：管理对话主记录（`conversations`）、草稿乐观锁（`conversation_drafts`）、群聊成员（`conversation_bots`）与 SSH 别名（`ssh_hosts`）持久化。
+//! 边界与依赖：位于 `crates/store`，复用 `crate::repo`、`crate::workspace` 与 `kernel` 对应契约类型。
+//! 核心不变量/约束：创建带目录对话与工作区绑定同事务完成；删除对话前移交共享工作区所有权；SSH 仅存别名，绝不存密码或私钥。
 
-use kernel::{AppError, AppResult, BrowserControlState, Conversation, ReasoningEffort};
-use rusqlite::{params, Connection, Row, Transaction};
+use std::collections::HashSet;
+
+use kernel::{
+    error::DRAFT_REVISION_CONFLICT, AppError, AppResult, BrowserControlState, Conversation,
+    ErrorClass, GroupBot, MessageNode, MessageRole, ReasoningEffort, SshHostConfig,
+    StoredChatDraft,
+};
+use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use uuid::Uuid;
 
-use crate::json_column::decode_or;
 use crate::palaces_permissions::parse_control_state;
 use crate::repo::{
-    exec_bool, now_iso, opt_trimmed, query_one, query_vec, require_non_empty, RowExt,
+    decode_or, exec_bool, exists_by_id, id_or_new, now_iso, opt_trimmed, query_one, query_vec,
+    require_non_empty, RowExt, SqliteRepo,
 };
 use crate::sqlite::SqliteStore;
 use crate::workspace::{bind_conversation_workspace, parse_permission_mode};
 use crate::DbResultExt;
 
 const MAX_TITLE_CHARS: usize = 500;
+const MAX_GROUP_MEMBERS: usize = 8;
 
 const COLS: &str = "c.id, c.title, c.active_model, c.preset_id, c.root_message_id, c.browser_profile_id,
     c.browser_control_state, c.tags_json, c.permission_mode, c.reasoning_effort,
@@ -25,6 +32,26 @@ const COLS: &str = "c.id, c.title, c.active_model, c.preset_id, c.root_message_i
 
 const FROM_JOIN: &str =
     "FROM conversations c LEFT JOIN conversations w ON w.id = COALESCE(c.workspace_owner_id, c.id)";
+
+const SSH_REPO: SqliteRepo<SshHostConfig> = SqliteRepo {
+    table: "ssh_hosts",
+    pk: "id",
+    cols: "id, alias, label, read_only_mode, updated_at, remote_dir",
+    order_by: "label ASC, id ASC",
+    label: "SSH host",
+    map: map_ssh_host,
+};
+
+fn map_ssh_host(row: &Row<'_>) -> AppResult<SshHostConfig> {
+    Ok(SshHostConfig {
+        id: row.col(0)?,
+        alias: row.col(1)?,
+        label: row.col(2)?,
+        read_only_mode: row.bool_col(3)?,
+        updated_at: row.col(4)?,
+        remote_dir: row.col(5)?,
+    })
+}
 
 pub(crate) fn read_reasoning_effort(
     row: &Row<'_>,
@@ -98,14 +125,61 @@ pub(crate) fn read_conversation(
     conn: &Connection,
     conversation_id: &str,
 ) -> AppResult<Conversation> {
-    let sql = format!("SELECT {COLS} {FROM_JOIN} WHERE c.id = ?1");
     query_one(
         conn,
-        &sql,
+        &format!("SELECT {COLS} {FROM_JOIN} WHERE c.id = ?1"),
         params![conversation_id],
         || format!("Conversation not found: {conversation_id}"),
         map_conversation,
     )
+}
+
+fn read_draft(conn: &Connection, conversation_id: &str) -> AppResult<StoredChatDraft> {
+    conn.query_row(
+        "SELECT COALESCE(d.text, ''), COALESCE(d.revision, 0)
+         FROM conversations c LEFT JOIN conversation_drafts d ON d.conversation_id = c.id WHERE c.id = ?1",
+        [conversation_id],
+        |r| Ok(StoredChatDraft { text: r.get(0)?, revision: r.get(1)? }),
+    )
+    .optional()
+    .db()?
+    .ok_or_else(|| AppError::NotFound(format!("Conversation {conversation_id}")))
+}
+
+fn validate_group_bots(bots: &[GroupBot]) -> AppResult<()> {
+    if bots.len() > MAX_GROUP_MEMBERS {
+        return Err(AppError::InvalidInput(format!(
+            "A group can have at most {MAX_GROUP_MEMBERS} members"
+        )));
+    }
+    let (mut ids, mut names, mut palaces) = (HashSet::new(), HashSet::new(), HashSet::new());
+    for bot in bots {
+        let name = bot.name.trim();
+        if bot.id.trim().is_empty() || name.is_empty() || bot.model_id.trim().is_empty() {
+            return Err(AppError::InvalidInput(
+                "Each group member needs an ID, a name and a model".into(),
+            ));
+        }
+        if !ids.insert(bot.id.as_str()) {
+            return Err(AppError::InvalidInput(format!(
+                "Group member ID {} is used twice",
+                bot.id
+            )));
+        }
+        if !names.insert(name.to_lowercase()) {
+            return Err(AppError::InvalidInput(format!(
+                "Group member name {name} is used twice"
+            )));
+        }
+        if let Some(palace) = opt_trimmed(bot.palace_id.as_deref()) {
+            if !palaces.insert(palace) {
+                return Err(AppError::InvalidInput(
+                    "Two group members cannot share one memory palace".into(),
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 impl SqliteStore {
@@ -209,10 +283,12 @@ impl SqliteStore {
                 );
                 query_vec(c, &sql, params![q.to_lowercase()], map_conversation)
             }
-            None => {
-                let sql = format!("SELECT {COLS} {FROM_JOIN} ORDER BY c.updated_at DESC, c.created_at DESC");
-                query_vec(c, &sql, [], map_conversation)
-            }
+            None => query_vec(
+                c,
+                &format!("SELECT {COLS} {FROM_JOIN} ORDER BY c.updated_at DESC, c.created_at DESC"),
+                [],
+                map_conversation,
+            ),
         })
     }
 
@@ -244,6 +320,7 @@ impl SqliteStore {
                 params![conv.title, conv.active_model, conv.skill_id, conv.updated_at, conv.id],
             )
             .db()
+            .map(|_| ())
         })?;
         Ok(conv)
     }
@@ -293,9 +370,7 @@ impl SqliteStore {
         val: Option<&str>,
     ) -> AppResult<Conversation> {
         let sql = format!("UPDATE conversations SET {col} = ?1, updated_at = ?2 WHERE id = ?3");
-        let ok =
-            self.with_conn(|c| exec_bool(c, &sql, params![val, now_iso(), conversation_id]))?;
-        if !ok {
+        if !self.with_conn(|c| exec_bool(c, &sql, params![val, now_iso(), conversation_id]))? {
             return Err(AppError::NotFound(format!(
                 "Conversation not found: {conversation_id}"
             )));
@@ -340,6 +415,152 @@ impl SqliteStore {
                 "DELETE FROM conversations WHERE id = ?1",
                 params![conversation_id],
             )
+        })
+    }
+
+    pub(crate) fn conversation_draft(&self, conversation_id: &str) -> AppResult<StoredChatDraft> {
+        self.with_read(|c| read_draft(c, conversation_id))
+    }
+
+    pub fn save_conversation_draft(
+        &self,
+        conversation_id: &str,
+        text: &str,
+        expected_revision: u32,
+    ) -> AppResult<StoredChatDraft> {
+        self.in_immediate_tx(|tx| {
+            let current = read_draft(tx, conversation_id)?;
+            if current.text == text {
+                return Ok(current);
+            }
+            if current.revision != expected_revision {
+                return Err(AppError::coded(
+                    DRAFT_REVISION_CONFLICT,
+                    ErrorClass::UserFixable,
+                    format!("Draft revision changed from {expected_revision} to {}.", current.revision),
+                ));
+            }
+            let revision = current
+                .revision
+                .checked_add(1)
+                .ok_or_else(|| AppError::Storage("Draft revision limit reached".into()))?;
+            tx.execute(
+                "INSERT INTO conversation_drafts (conversation_id, text, revision) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(conversation_id) DO UPDATE SET text = excluded.text, revision = excluded.revision",
+                params![conversation_id, text, revision],
+            )
+            .db()?;
+            Ok(StoredChatDraft {
+                text: text.to_owned(),
+                revision,
+            })
+        })
+    }
+
+    pub fn list_group_bots(&self, conversation_id: &str) -> AppResult<Vec<GroupBot>> {
+        self.with_conn(|c| {
+            query_vec(
+                c,
+                "SELECT id, name, model_id, role, reasoning_effort, palace_id FROM conversation_bots WHERE conversation_id = ?1 ORDER BY position",
+                params![conversation_id],
+                |r| {
+                    Ok(GroupBot {
+                        id: r.col(0)?,
+                        name: r.col(1)?,
+                        model_id: r.col(2)?,
+                        role: r.col(3)?,
+                        reasoning_effort: read_reasoning_effort(r, 4).db()?,
+                        palace_id: r.col(5)?,
+                    })
+                },
+            )
+        })
+    }
+
+    pub fn save_group_bots(&self, conversation_id: &str, bots: &[GroupBot]) -> AppResult<()> {
+        validate_group_bots(bots)?;
+        self.in_tx(|tx| {
+            if !exists_by_id(tx, "conversations", "id", conversation_id)? {
+                return Err(AppError::NotFound(format!("Conversation not found: {conversation_id}")));
+            }
+            tx.execute(
+                "DELETE FROM conversation_bots WHERE conversation_id = ?1",
+                params![conversation_id],
+            )
+            .db()?;
+            for (pos, bot) in bots.iter().enumerate() {
+                tx.execute(
+                    "INSERT INTO conversation_bots (conversation_id, id, name, model_id, role, reasoning_effort, position, palace_id)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                    params![conversation_id, bot.id, bot.name.trim(), bot.model_id.trim(), bot.role, bot.reasoning_effort.as_str(), pos as i64, bot.palace_id],
+                )
+                .db()?;
+            }
+            Ok(())
+        })
+    }
+
+    pub fn add_bot_reply(
+        &self,
+        conversation_id: &str,
+        parent_id: &str,
+        bot: &GroupBot,
+        content: String,
+    ) -> AppResult<MessageNode> {
+        self.insert_message_node(&MessageNode {
+            id: Uuid::new_v4().to_string(),
+            conversation_id: conversation_id.to_string(),
+            parent_id: Some(parent_id.to_string()),
+            children_ids: Vec::new(),
+            active_child_id: None,
+            role: MessageRole::Assistant,
+            model: Some(bot.model_id.clone()),
+            bot_id: Some(bot.id.clone()),
+            content,
+            reasoning: None,
+            reasoning_duration_ms: None,
+            muted_from_context: false,
+            token_count: 0,
+            attachments: Vec::new(),
+            token_usage: None,
+            created_at: now_iso(),
+        })
+    }
+
+    pub fn list_ssh_profiles(&self) -> AppResult<Vec<SshHostConfig>> {
+        self.with_conn(|c| SSH_REPO.list(c))
+    }
+    pub fn get_ssh_profile(&self, profile_id: &str) -> AppResult<SshHostConfig> {
+        self.with_conn(|c| SSH_REPO.get(c, profile_id))
+    }
+    pub fn delete_ssh_profile(&self, profile_id: &str) -> AppResult<bool> {
+        self.with_conn(|c| SSH_REPO.delete(c, profile_id))
+    }
+
+    pub fn save_ssh_profile(&self, profile: &SshHostConfig) -> AppResult<SshHostConfig> {
+        let alias = require_non_empty(&profile.alias, "SSH host alias cannot be empty")?;
+        if alias.starts_with('-') || alias.chars().any(char::is_whitespace) {
+            return Err(AppError::InvalidInput(
+                "SSH host alias must not start with '-' or contain whitespace".into(),
+            ));
+        }
+        let saved = SshHostConfig {
+            id: id_or_new(&profile.id, ""),
+            alias: alias.to_string(),
+            label: opt_trimmed(Some(&profile.label))
+                .unwrap_or(alias)
+                .to_string(),
+            read_only_mode: profile.read_only_mode,
+            updated_at: now_iso(),
+            remote_dir: profile.remote_dir.clone(),
+        };
+        self.with_conn(|c| {
+            c.execute(
+                "INSERT OR REPLACE INTO ssh_hosts (id, alias, label, read_only_mode, updated_at, remote_dir) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![saved.id, saved.alias, saved.label, i64::from(saved.read_only_mode), saved.updated_at, saved.remote_dir],
+            )
+            .db()?;
+            Ok(saved)
         })
     }
 }

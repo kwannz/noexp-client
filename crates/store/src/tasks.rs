@@ -7,12 +7,10 @@ use std::collections::HashSet;
 use kernel::{AppError, AppResult, TodoItem, TodoPriority, WorkTaskItem, WorkTaskStatus};
 use rusqlite::{params, Connection, Row};
 
-use crate::json_column::decode_or;
 use crate::repo::{
-    exec_bool, id_or_new, now_iso, opt_trimmed, query_one, query_opt, query_vec, require_non_empty,
-    ts_or_now, RowExt, SqliteRepo,
+    decode_or, exec_bool, id_or_new, normalize_tags, now_iso, opt_trimmed, query_one, query_opt,
+    query_vec, require_non_empty, ts_or_now, RowExt, SqliteRepo,
 };
-use crate::skills::normalize_tags;
 use crate::sqlite::SqliteStore;
 use crate::DbResultExt;
 

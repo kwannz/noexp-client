@@ -95,16 +95,6 @@ impl SshManager {
         self
     }
 
-    #[cfg(test)]
-    fn with_reconnect_timing(mut self, base: Duration, max_b: Duration, max_d: Duration) -> Self {
-        (
-            self.reconnect_base_backoff,
-            self.reconnect_max_backoff,
-            self.reconnect_max_duration,
-        ) = (base, max_b, max_d);
-        self
-    }
-
     fn emit_summary(&self, summary: &SshHostSummary) {
         if let Some(sink) = &self.status_sink {
             sink.emit(RunEvent::SshStatusUpdated(summary.clone()));
@@ -295,8 +285,7 @@ impl SshManager {
         self.summarise_profiles(false).await
     }
 
-    #[cfg(test)]
-    pub(crate) async fn probe_profiles_cached(&self) -> AppResult<Vec<SshHostSummary>> {
+    pub async fn probe_profiles_cached(&self) -> AppResult<Vec<SshHostSummary>> {
         self.summarise_profiles(true).await
     }
 
@@ -580,6 +569,27 @@ impl SshManager {
             stored_output_id,
             duration_ms: raw.duration_ms,
         })
+    }
+}
+
+#[cfg(test)]
+mod test_hooks {
+    use super::*;
+
+    impl SshManager {
+        pub(super) fn with_reconnect_timing(
+            mut self,
+            base: Duration,
+            max_b: Duration,
+            max_d: Duration,
+        ) -> Self {
+            (
+                self.reconnect_base_backoff,
+                self.reconnect_max_backoff,
+                self.reconnect_max_duration,
+            ) = (base, max_b, max_d);
+            self
+        }
     }
 }
 

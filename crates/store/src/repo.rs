@@ -1,15 +1,43 @@
-//! 职责：提供 `SqliteStore` 通用强类型 CRUD 描述符 `SqliteRepo<T>`、行解码扩展 `RowExt` 与事务/查询辅助函数。
-//! 边界与依赖：位于 `crates/store` 内部，仅依赖 `rusqlite`、`chrono`、`uuid` 与 `kernel`。
-//! 核心不变量/约束：统一 `AppError::Storage` / `AppError::NotFound` 错误映射，消除手写 `prepare`/`query_map`/中间元组样板且保持 SQL 语义完全等价。
+//! 职责：提供 `SqliteStore` 通用强类型 CRUD 描述符 `SqliteRepo<T>`、JSON 列解码、行解码扩展 `RowExt` 与事务辅助函数。
+//! 边界与依赖：位于 `crates/store` 内部，仅依赖 `rusqlite`、`chrono`、`serde`、`serde_json`、`uuid` 与 `kernel`。
+//! 核心不变量/约束：统一 `AppError::Storage` / `AppError::NotFound` 错误映射，消除手写 `prepare`/`query_map` 样板并保持 SQL 语义等价。
 
 use chrono::Utc;
 use kernel::{AppError, AppResult};
 use rusqlite::types::FromSql;
 use rusqlite::{params, Connection, Params, Row, Transaction, TransactionBehavior};
+use serde::de::DeserializeOwned;
 use uuid::Uuid;
 
 use crate::sqlite::SqliteStore;
 use crate::DbResultExt;
+
+pub(crate) fn decode_or<T: DeserializeOwned>(
+    raw: &str,
+    column: &str,
+    fallback: impl FnOnce() -> T,
+) -> T {
+    serde_json::from_str(raw).unwrap_or_else(|err| {
+        tracing::warn!(code = "STO-021", column = column, error = %err, "Failed to parse JSON column; using fallback value");
+        fallback()
+    })
+}
+
+pub(crate) fn decode_strict<T: DeserializeOwned>(raw: &str, column: &str) -> AppResult<T> {
+    serde_json::from_str(raw)
+        .map_err(|err| AppError::Storage(format!("Invalid JSON in {column}: {err}")))
+}
+
+pub(crate) fn normalize_tags(tags: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    for raw in tags {
+        let clean = raw.trim().to_lowercase();
+        if !clean.is_empty() && !out.contains(&clean) {
+            out.push(clean);
+        }
+    }
+    out
+}
 
 pub(crate) trait RowExt {
     fn col<T: FromSql>(&self, idx: usize) -> AppResult<T>;
@@ -59,10 +87,7 @@ pub(crate) fn query_opt<T, P: Params>(
 ) -> AppResult<Option<T>> {
     let mut stmt = conn.prepare(sql).db()?;
     let mut rows = stmt.query(params).db()?;
-    match rows.next().db()? {
-        Some(row) => Ok(Some(map(row)?)),
-        None => Ok(None),
-    }
+    rows.next().db()?.map(map).transpose()
 }
 
 pub(crate) fn query_one<T, P: Params>(
@@ -86,10 +111,9 @@ pub(crate) fn exists_by_id(conn: &Connection, table: &str, pk: &str, id: &str) -
 
 pub(crate) fn require_non_empty<'a>(val: &'a str, msg: &str) -> AppResult<&'a str> {
     let t = val.trim();
-    if t.is_empty() {
-        return Err(AppError::InvalidInput(msg.to_string()));
-    }
-    Ok(t)
+    (!t.is_empty())
+        .then_some(t)
+        .ok_or_else(|| AppError::InvalidInput(msg.to_string()))
 }
 
 pub(crate) fn opt_trimmed(val: Option<&str>) -> Option<&str> {
@@ -99,9 +123,8 @@ pub(crate) fn opt_trimmed(val: Option<&str>) -> Option<&str> {
 pub(crate) fn id_or_new(raw: &str, prefix: &str) -> String {
     let t = raw.trim();
     if !t.is_empty() {
-        return t.to_string();
-    }
-    if prefix.is_empty() {
+        t.to_string()
+    } else if prefix.is_empty() {
         Uuid::new_v4().to_string()
     } else {
         format!("{prefix}{}", Uuid::new_v4().simple())
@@ -113,8 +136,7 @@ pub(crate) fn now_iso() -> String {
 }
 
 pub(crate) fn ts_or_now(raw: &str, now: &str) -> String {
-    let t = raw.trim();
-    if t.is_empty() {
+    if raw.trim().is_empty() {
         now.to_string()
     } else {
         raw.to_string()
@@ -138,7 +160,6 @@ impl<T> SqliteRepo<T> {
         );
         query_vec(conn, &sql, [], self.map)
     }
-
     pub fn list_where<P: Params>(
         &self,
         conn: &Connection,
@@ -151,7 +172,6 @@ impl<T> SqliteRepo<T> {
         );
         query_vec(conn, &sql, params, self.map)
     }
-
     pub fn get_opt(&self, conn: &Connection, id: &str) -> AppResult<Option<T>> {
         let sql = format!(
             "SELECT {} FROM {} WHERE {} = ?1",
@@ -159,12 +179,10 @@ impl<T> SqliteRepo<T> {
         );
         query_opt(conn, &sql, params![id], self.map)
     }
-
     pub fn get(&self, conn: &Connection, id: &str) -> AppResult<T> {
         self.get_opt(conn, id)?
             .ok_or_else(|| AppError::NotFound(format!("{} not found: {id}", self.label)))
     }
-
     pub fn delete(&self, conn: &Connection, id: &str) -> AppResult<bool> {
         let sql = format!("DELETE FROM {} WHERE {} = ?1", self.table, self.pk);
         exec_bool(conn, &sql, params![id])
@@ -173,15 +191,11 @@ impl<T> SqliteRepo<T> {
 
 impl SqliteStore {
     pub(crate) fn with_conn<T>(&self, f: impl FnOnce(&Connection) -> AppResult<T>) -> AppResult<T> {
-        let conn = self.lock_conn()?;
-        f(&conn)
+        f(&*self.lock_conn()?)
     }
-
     pub(crate) fn with_read<T>(&self, f: impl FnOnce(&Connection) -> AppResult<T>) -> AppResult<T> {
-        let conn = self.lock_read_conn()?;
-        f(&conn)
+        f(&*self.lock_read_conn()?)
     }
-
     pub(crate) fn in_tx<T>(
         &self,
         f: impl FnOnce(&Transaction<'_>) -> AppResult<T>,
@@ -192,7 +206,6 @@ impl SqliteStore {
         tx.commit().db()?;
         Ok(out)
     }
-
     pub(crate) fn in_immediate_tx<T>(
         &self,
         f: impl FnOnce(&Transaction<'_>) -> AppResult<T>,

@@ -9,9 +9,9 @@ use kernel::{
 use rusqlite::{params, Connection, Row};
 use serde_json::Value;
 
-use crate::json_column::decode_strict;
 use crate::repo::{
-    exec_bool, id_or_new, now_iso, query_one, query_vec, require_non_empty, RowExt, SqliteRepo,
+    decode_strict, exec_bool, id_or_new, now_iso, query_one, query_vec, require_non_empty, RowExt,
+    SqliteRepo,
 };
 use crate::sqlite::SqliteStore;
 use crate::DbResultExt;

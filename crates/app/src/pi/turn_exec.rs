@@ -18,8 +18,7 @@ use serde_json::{json, Value};
 use tokio::sync::{mpsc, oneshot, watch};
 
 use super::bridge::{
-    bridged_tool_names, DelegateCallSpec, DelegateSubRunCallback, PiTurnBridgeContext,
-    SshExecCallback,
+    bridged_tool_names, DelegateCallSpec, DelegateSubRunCallback, SshExecCallback,
 };
 use super::config::{
     build_launch_spec, sync_managed_agent_profile, thinking_level_str, write_managed_skills,
@@ -434,6 +433,23 @@ impl PiRuntime {
                 }
             }
         }
+        if let Ok(ssh_hosts) = self.inner.ssh.probe_profiles_cached().await {
+            if !ssh_hosts.is_empty() {
+                let mut block = String::from("## Configured SSH Hosts (`ssh_exec`)\n");
+                for h in ssh_hosts {
+                    let mode_tag = if h.read_only_mode {
+                        "read-only"
+                    } else {
+                        "read-write"
+                    };
+                    block.push_str(&format!(
+                        "- profile_id=`{}` alias=`{}` label={:?} state={:?} ({mode_tag})\n",
+                        h.id, h.alias, h.label, h.state
+                    ));
+                }
+                system_extras.push(block);
+            }
+        }
 
         let proxy = self.ensure_proxy().await?;
         let joined_instr = system_extras.join("\n\n");
@@ -493,17 +509,8 @@ impl PiRuntime {
             Box::pin(async move { execute_delegated_sub_run(&rt, dspec, sk, crx).await })
         });
 
-        let bridge_ctx = PiTurnBridgeContext::new(
-            Arc::clone(self.store()),
-            self.model_client_arc(),
-            Arc::clone(&self.inner.browser),
-            self.computer_driver(),
-            Arc::clone(&self.inner.computer_control),
-            Arc::clone(&self.inner.approvals),
-            Arc::clone(&self.inner.ssh),
+        let bridge_ctx = self.make_bridge_context(
             turn.ssh_cb.clone(),
-            Arc::clone(self.memory_store()),
-            self.workspace_host(),
             Some(delegate_cb),
             sequencer.clone(),
             grant,

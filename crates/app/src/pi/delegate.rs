@@ -708,7 +708,20 @@ impl PiRuntime {
             "role": "user",
             "content": [{ "type": "input_text", "text": synth_user }]
         })];
+        let mut synth_confirm_ids = Vec::new();
         while let Ok(steered) = turn.steer_rx.try_recv() {
+            if let Some(ref qid) = steered.queued_message_id {
+                if let Ok(Some(claimed)) = self.store().claim_queued_message(
+                    &turn.conversation_id,
+                    &turn.run_id,
+                    Some(qid),
+                ) {
+                    synth_confirm_ids.push(claimed.id);
+                }
+            }
+            if let Some(ack) = steered.ack_tx {
+                let _sent = ack.send(());
+            }
             let (formatted, _) =
                 encode_prompt_and_attachments(&steered.content, &steered.attachments);
             input.push(json!({
@@ -742,6 +755,17 @@ impl PiRuntime {
             .map_err(|f| f.error)?;
         if out.cancelled || *turn.cancel_rx.borrow() {
             return self.finalize_cancelled_without_pi(turn, sequencer, *has_confirmed_steers);
+        }
+        if !synth_confirm_ids.is_empty() {
+            let changed = self.store().confirm_run_inputs(
+                &turn.run_id,
+                &turn.assistant_message_id,
+                &synth_confirm_ids,
+            )?;
+            *has_confirmed_steers = true;
+            if changed {
+                self.emit_queue_snapshot(&turn.conversation_id, sink.as_ref());
+            }
         }
         sequencer.handle_proxy_event(PiProxyEvent::Usage(out.reported_usage));
 

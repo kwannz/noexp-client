@@ -11,7 +11,7 @@ use kernel::{
 use rusqlite::{params, Connection, Row};
 use uuid::Uuid;
 
-use crate::message_tree::{load_branches, write_branches};
+use crate::messages::{insert_message_node, load_branches, write_branches};
 use crate::repo::{
     exec_bool, exists_by_id, now_iso, opt_trimmed, query_one, query_opt, query_vec,
     require_non_empty, RowExt,
@@ -306,7 +306,7 @@ impl SqliteStore {
                     token_usage: None,
                     created_at: now.clone(),
                 };
-                crate::messages::insert_message_node(tx, &node)?;
+                insert_message_node(tx, &node)?;
                 tx.execute("UPDATE queued_messages SET status = 'completed', updated_at = ?1 WHERE id = ?2", params![now, node.id]).db()?;
                 if first.is_none() {
                     first = Some(node.id.clone());

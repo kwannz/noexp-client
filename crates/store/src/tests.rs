@@ -788,3 +788,48 @@ fn r11_run_trace_persists_ordered_events_and_prunes_older_than_30_days() {
     assert_eq!(by_parent[1].run_id, "run-child");
     assert_eq!(by_parent[1].parent_run_id.as_deref(), Some("run-parent"));
 }
+
+#[test]
+fn malformed_tags_json_row_reads_back_with_empty_tags() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let store =
+        SqliteStore::open_with_secret_mode(dir.path().join("t.db"), crate::SecretBackendMode::File)
+            .expect("open store");
+    let conv = store
+        .create_conversation(Some("corrupt tags".into()), None, None)
+        .expect("create conversation");
+    store
+        .lock_conn()
+        .expect("lock")
+        .execute(
+            "UPDATE conversations SET tags_json = ?1 WHERE id = ?2",
+            rusqlite::params!["[\"ok\", not-json", conv.id],
+        )
+        .expect("corrupt tags_json");
+    let read = store
+        .get_conversation(&conv.id)
+        .expect("row still readable");
+    assert_eq!(read.id, conv.id);
+    assert!(read.tags.is_empty());
+}
+
+#[test]
+fn malformed_plugin_args_json_row_is_a_storage_error() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let store =
+        SqliteStore::open_with_secret_mode(dir.path().join("t.db"), crate::SecretBackendMode::File)
+            .expect("open store");
+    store
+        .lock_conn()
+        .expect("lock")
+        .execute(
+            "INSERT INTO plugins (id, name, version, description, command, args_json, entry_path, updated_at)
+             VALUES ('p1', 'p', '1.0.0', 'd', 'node', '{broken', 'index.js', '2026-01-01T00:00:00Z')",
+            [],
+        )
+        .expect("insert corrupt plugin row");
+    match store.get_plugin("p1").expect_err("corrupt args_json") {
+        kernel::AppError::Storage(msg) => assert!(msg.contains("plugins.args_json")),
+        other => panic!("expected Storage error, got {other:?}"),
+    }
+}

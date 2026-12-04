@@ -1,22 +1,24 @@
 //! 职责：承载 `PiRuntime` 的短生命周期子代理/Fanout 回合（`run_ephemeral_turn`）与群聊成员持久会话回合（`run_group_member_turn`）。
-//! 边界与依赖：位于 `crates/app/src/pi`，复用 `turn_exec` 的工具白名单、温池准备与旁路排空原语、`PiProcessPool` 与 `PiGatewayProxy`。
+//! 边界与依赖：位于 `crates/app/src/pi`，复用 `turn_exec` 原语、`PiProcessPool`、`PiGatewayProxy` 与共享 `drive_sub_rpc_loop`。
 //! 核心不变量/约束：子回合与群聊成员一律禁用递归 `delegate`；`max_tool_steps` 硬上限直传桥接层；取消或超时时立即整树终止子进程。
 
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use drivers::pi::PiSessionTarget;
-use kernel::pi::{PiBuiltinTool, PiProxyEvent, PiSessionEvent};
+use drivers::pi::{PiPoolLease, PiSessionTarget};
+use kernel::pi::{PiBuiltinTool, PiProxyEvent, PiProxyTokenGrant, PiSessionEvent};
 use kernel::{
     AppError, AppResult, ErrorClass, EventSink, GatewayReportedUsage, GroupBot, PermissionMode,
     RunPhase, TokenUsage,
 };
 use net::pi_gateway_proxy::PiProxyRunSpec;
 use serde_json::Value;
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 
-use super::bridge::{bridged_tool_names, PiTurnBridgeContext};
+use super::bridge::{
+    bridged_tool_names, DelegateSubRunCallback, PiTurnBridgeContext, SshExecCallback,
+};
 use super::config::{
     build_launch_spec, sync_managed_agent_profile, thinking_level_str, LaunchSpecParams,
 };
@@ -77,12 +79,8 @@ pub(crate) fn combine_cancel_receivers(
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
             handle.spawn(async move {
                 tokio::select! {
-                    res = parent_rx.wait_for(|c| *c) => {
-                        if res.is_ok() { tx.send_replace(true); }
-                    }
-                    res = own_rx.wait_for(|c| *c) => {
-                        if res.is_ok() { tx.send_replace(true); }
-                    }
+                    res = parent_rx.wait_for(|c| *c) => if res.is_ok() { tx.send_replace(true); },
+                    res = own_rx.wait_for(|c| *c) => if res.is_ok() { tx.send_replace(true); },
                     () = tx.closed() => {}
                 }
             });
@@ -91,14 +89,140 @@ pub(crate) fn combine_cancel_receivers(
     rx
 }
 
+async fn drive_sub_rpc_loop(
+    lease: &PiPoolLease,
+    sequencer: &PiRunSequencer,
+    bridge_ctx: &PiTurnBridgeContext,
+    sideband_rx: &mut mpsc::UnboundedReceiver<PiProxyEvent>,
+    last_usage: &mut GatewayReportedUsage,
+    mut parent_cancel: watch::Receiver<bool>,
+    mut own_cancel: watch::Receiver<bool>,
+    timeout: Option<Duration>,
+    emit_streaming_reasoning: bool,
+) -> AppResult<(bool, Option<String>)> {
+    let deadline = timeout.map(|d| tokio::time::Instant::now() + d);
+    let ev_wait = if emit_streaming_reasoning {
+        Duration::from_secs(180)
+    } else {
+        Duration::from_secs(60)
+    };
+    let mut cancelled = false;
+    let mut end_err: Option<String> = None;
+
+    loop {
+        if *parent_cancel.borrow() || *own_cancel.borrow() {
+            cancelled = true;
+            break;
+        }
+        tokio::select! {
+            biased;
+            _ = parent_cancel.changed() => if *parent_cancel.borrow() { cancelled = true; break; },
+            _ = own_cancel.changed() => if *own_cancel.borrow() { cancelled = true; break; },
+            _ = async {
+                match deadline {
+                    Some(dl) => tokio::time::sleep_until(dl).await,
+                    None => std::future::pending::<()>().await,
+                }
+            } => {
+                if let Some(d) = timeout {
+                    end_err = Some(format!("Sub-run timed out after {}s", d.as_secs()));
+                }
+                break;
+            }
+            maybe_p = sideband_rx.recv() => {
+                if let Some(pev) = maybe_p {
+                    let is_term = matches!(&pev, PiProxyEvent::TerminalError { upstream_accepted, .. } if !*upstream_accepted);
+                    if let PiProxyEvent::Usage(ref u) = pev { *last_usage = u.clone(); }
+                    sequencer.handle_proxy_event(pev);
+                    if is_term { break; }
+                }
+            }
+            ev_res = lease.process().next_event(ev_wait) => {
+                drain_sideband(sideband_rx, sequencer, last_usage);
+                let Some(rpc_ev) = ev_res? else { break; };
+                if rpc_ev.record_type == "agent_end" {
+                    if let Some(m) = extract_agent_end_error(&rpc_ev.raw) { end_err = Some(m); }
+                }
+                match rpc_ev.normalized {
+                    Some(PiSessionEvent::ReasoningDelta { delta }) if emit_streaming_reasoning => {
+                        sequencer.emit_phase(RunPhase::Streaming, None);
+                        sequencer.emit_reasoning(&delta);
+                    }
+                    Some(PiSessionEvent::MessageDelta { delta }) => {
+                        if emit_streaming_reasoning {
+                            sequencer.emit_phase(RunPhase::Streaming, None);
+                        }
+                        sequencer.emit_delta(&delta);
+                    }
+                    Some(PiSessionEvent::ToolExecutionStart { tool_name, .. }) => {
+                        if tool_name != bridged_tool_names().remember {
+                            bridge_ctx.mark_tainted_by_untrusted();
+                        }
+                    }
+                    Some(PiSessionEvent::ToolExecutionEnd { tool_name, is_error, result, .. }) => {
+                        if tool_name != bridged_tool_names().remember {
+                            bridge_ctx.mark_tainted_by_untrusted();
+                        }
+                        if tool_name == PiBuiltinTool::Bash.as_str() {
+                            bridge_ctx.record_bash_exit(extract_bash_exit_code(is_error, &result));
+                        }
+                    }
+                    Some(PiSessionEvent::AgentSettled) => break,
+                    _ => {}
+                }
+            }
+        }
+    }
+    Ok((cancelled, end_err))
+}
+
 impl PiRuntime {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn make_bridge_context(
+        &self,
+        ssh_exec_cb: Option<SshExecCallback>,
+        delegate_cb: Option<DelegateSubRunCallback>,
+        sequencer: PiRunSequencer,
+        grant: PiProxyTokenGrant,
+        conversation_id: String,
+        workspace_cwd: PathBuf,
+        has_bound_workspace: bool,
+        mode_override: Option<PermissionMode>,
+        group_bot_palace_id: Option<String>,
+        allow_delegation: bool,
+        cancel_rx: watch::Receiver<bool>,
+    ) -> PiTurnBridgeContext {
+        PiTurnBridgeContext::new(
+            Arc::clone(self.store()),
+            self.model_client_arc(),
+            Arc::clone(&self.inner.browser),
+            self.computer_driver(),
+            Arc::clone(&self.inner.computer_control),
+            Arc::clone(&self.inner.approvals),
+            Arc::clone(&self.inner.ssh),
+            ssh_exec_cb,
+            Arc::clone(self.memory_store()),
+            self.workspace_host(),
+            delegate_cb,
+            sequencer,
+            grant,
+            conversation_id,
+            workspace_cwd,
+            has_bound_workspace,
+            mode_override,
+            group_bot_palace_id,
+            allow_delegation,
+            cancel_rx,
+        )
+    }
+
     pub(crate) async fn run_ephemeral_turn(
         &self,
         spec: EphemeralTurnSpec,
         sink: Arc<dyn EventSink>,
     ) -> AppResult<EphemeralTurnOutcome> {
         let started = Instant::now();
-        let (own_cancel_tx, mut direct_cancel) = watch::channel(false);
+        let (own_cancel_tx, direct_cancel) = watch::channel(false);
         let run_guard =
             self.register_ephemeral_run_guarded(&spec.run_id, &spec.conversation_id, own_cancel_tx);
         let merged_cancel = combine_cancel_receivers(spec.cancel_rx.clone(), direct_cancel.clone());
@@ -150,17 +274,8 @@ impl PiRuntime {
             Some(Arc::clone(&self.inner.usage_tracker)),
             sink,
         );
-        let mut bridge_ctx = PiTurnBridgeContext::new(
-            Arc::clone(self.store()),
-            self.model_client_arc(),
-            Arc::clone(&self.inner.browser),
-            self.computer_driver(),
-            Arc::clone(&self.inner.computer_control),
-            Arc::clone(&self.inner.approvals),
-            Arc::clone(&self.inner.ssh),
+        let mut bridge_ctx = self.make_bridge_context(
             None,
-            Arc::clone(self.memory_store()),
-            self.workspace_host(),
             None,
             sequencer.clone(),
             grant,
@@ -190,63 +305,18 @@ impl PiRuntime {
             .await?;
 
         let mut last_usage = GatewayReportedUsage::default();
-        let mut parent_cancel = spec.cancel_rx.clone();
-        let deadline = tokio::time::Instant::now() + spec.timeout;
-        let mut cancelled = false;
-        let mut end_err: Option<String> = None;
-
-        loop {
-            if *parent_cancel.borrow() || *direct_cancel.borrow() {
-                cancelled = true;
-                break;
-            }
-            tokio::select! {
-                biased;
-                _ = parent_cancel.changed() => {
-                    if *parent_cancel.borrow() { cancelled = true; break; }
-                }
-                _ = direct_cancel.changed() => {
-                    if *direct_cancel.borrow() { cancelled = true; break; }
-                }
-                _ = tokio::time::sleep_until(deadline) => {
-                    end_err = Some(format!("Sub-run timed out after {}s", spec.timeout.as_secs()));
-                    break;
-                }
-                maybe_p = sideband_rx.recv() => {
-                    if let Some(pev) = maybe_p {
-                        let is_term = matches!(&pev, PiProxyEvent::TerminalError { upstream_accepted, .. } if !*upstream_accepted);
-                        if let PiProxyEvent::Usage(ref u) = pev { last_usage = u.clone(); }
-                        sequencer.handle_proxy_event(pev);
-                        if is_term { break; }
-                    }
-                }
-                ev_res = lease.process().next_event(Duration::from_secs(60)) => {
-                    drain_sideband(&mut sideband_rx, &sequencer, &mut last_usage);
-                    let Some(rpc_ev) = ev_res? else { break; };
-                    if rpc_ev.record_type == "agent_end" {
-                        if let Some(m) = extract_agent_end_error(&rpc_ev.raw) { end_err = Some(m); }
-                    }
-                    match rpc_ev.normalized {
-                        Some(PiSessionEvent::MessageDelta { delta }) => sequencer.emit_delta(&delta),
-                        Some(PiSessionEvent::ToolExecutionStart { tool_name, .. }) => {
-                            if tool_name != bridged_tool_names().remember {
-                                bridge_ctx.mark_tainted_by_untrusted();
-                            }
-                        }
-                        Some(PiSessionEvent::ToolExecutionEnd { tool_name, is_error, result, .. }) => {
-                            if tool_name != bridged_tool_names().remember {
-                                bridge_ctx.mark_tainted_by_untrusted();
-                            }
-                            if tool_name == PiBuiltinTool::Bash.as_str() {
-                                bridge_ctx.record_bash_exit(extract_bash_exit_code(is_error, &result));
-                            }
-                        }
-                        Some(PiSessionEvent::AgentSettled) => break,
-                        _ => {}
-                    }
-                }
-            }
-        }
+        let (cancelled, end_err) = drive_sub_rpc_loop(
+            &lease,
+            &sequencer,
+            &bridge_ctx,
+            &mut sideband_rx,
+            &mut last_usage,
+            spec.cancel_rx,
+            direct_cancel,
+            Some(spec.timeout),
+            false,
+        )
+        .await?;
 
         drop(run_guard);
         drop(proxy_lease);
@@ -284,7 +354,7 @@ impl PiRuntime {
         spec: GroupMemberTurnSpec,
         sink: Arc<dyn EventSink>,
     ) -> AppResult<(bool, Option<TokenUsage>)> {
-        let (own_cancel_tx, mut own_cancel_rx) = watch::channel(false);
+        let (own_cancel_tx, own_cancel_rx) = watch::channel(false);
         let run_guard =
             self.register_ephemeral_run_guarded(&spec.run_id, &spec.conversation_id, own_cancel_tx);
         let merged_cancel = combine_cancel_receivers(spec.cancel_rx.clone(), own_cancel_rx.clone());
@@ -344,17 +414,8 @@ impl PiRuntime {
             Some(Arc::clone(&self.inner.usage_tracker)),
             sink,
         );
-        let mut bridge_ctx = PiTurnBridgeContext::new(
-            Arc::clone(self.store()),
-            self.model_client_arc(),
-            Arc::clone(&self.inner.browser),
-            self.computer_driver(),
-            Arc::clone(&self.inner.computer_control),
-            Arc::clone(&self.inner.approvals),
-            Arc::clone(&self.inner.ssh),
+        let mut bridge_ctx = self.make_bridge_context(
             None,
-            Arc::clone(self.memory_store()),
-            self.workspace_host(),
             None,
             sequencer.clone(),
             grant,
@@ -389,57 +450,18 @@ impl PiRuntime {
             .await?;
 
         let mut last_usage = GatewayReportedUsage::default();
-        let mut round_cancel = spec.cancel_rx.clone();
-        let mut cancelled = false;
-        let mut end_err: Option<String> = None;
-
-        loop {
-            if *round_cancel.borrow() || *own_cancel_rx.borrow() {
-                cancelled = true;
-                break;
-            }
-            tokio::select! {
-                biased;
-                _ = round_cancel.changed() => {
-                    if *round_cancel.borrow() { cancelled = true; break; }
-                }
-                _ = own_cancel_rx.changed() => {
-                    if *own_cancel_rx.borrow() { cancelled = true; break; }
-                }
-                maybe_p = sideband_rx.recv() => {
-                    if let Some(pev) = maybe_p {
-                        let is_term = matches!(&pev, PiProxyEvent::TerminalError { upstream_accepted, .. } if !*upstream_accepted);
-                        if let PiProxyEvent::Usage(ref u) = pev { last_usage = u.clone(); }
-                        sequencer.handle_proxy_event(pev);
-                        if is_term { break; }
-                    }
-                }
-                ev_res = lease.process().next_event(Duration::from_secs(180)) => {
-                    drain_sideband(&mut sideband_rx, &sequencer, &mut last_usage);
-                    let Some(rpc_ev) = ev_res? else { break; };
-                    if rpc_ev.record_type == "agent_end" {
-                        if let Some(m) = extract_agent_end_error(&rpc_ev.raw) { end_err = Some(m); }
-                    }
-                    match rpc_ev.normalized {
-                        Some(PiSessionEvent::ReasoningDelta { delta }) => {
-                            sequencer.emit_phase(RunPhase::Streaming, None);
-                            sequencer.emit_reasoning(&delta);
-                        }
-                        Some(PiSessionEvent::MessageDelta { delta }) => {
-                            sequencer.emit_phase(RunPhase::Streaming, None);
-                            sequencer.emit_delta(&delta);
-                        }
-                        Some(PiSessionEvent::ToolExecutionStart { tool_name, .. }) => {
-                            if tool_name != bridged_tool_names().remember {
-                                bridge_ctx.mark_tainted_by_untrusted();
-                            }
-                        }
-                        Some(PiSessionEvent::AgentSettled) => break,
-                        _ => {}
-                    }
-                }
-            }
-        }
+        let (cancelled, end_err) = drive_sub_rpc_loop(
+            &lease,
+            &sequencer,
+            &bridge_ctx,
+            &mut sideband_rx,
+            &mut last_usage,
+            spec.cancel_rx,
+            own_cancel_rx,
+            None,
+            true,
+        )
+        .await?;
 
         drop(run_guard);
         drop(proxy_lease);

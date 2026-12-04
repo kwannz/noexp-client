@@ -1,18 +1,20 @@
 //! 职责：管理 Tier-1 `pi` JSONL v3 会话增量投影、存量对话幂等迁移与单回合 `(user_message_id, assistant_message_id)` 原子对齐。
-//! 边界与依赖：位于 `crates/app/src/pi`，调用 `store::SqliteStore` 的 `pi_sessions`/`pi_exporter` 接口，绝不在终态事件之后写盘。
-//! 核心不变量/约束：严格遵守 `flush-before-terminal`；每个会话文件均隔离在 `sessions/<id>/session.jsonl` 子目录；流中途错误或取消完整保留已接收文本并推进游标。
+//! 边界与依赖：位于 `crates/app/src/pi`，统一复用 `store` 的 JSONL v3 编解码原语与 `pi_sessions`/`pi_exporter` 接口，绝不在终态事件之后写盘。
+//! 核心不变量/约束：严格遵守 `flush-before-terminal`；每个会话文件隔离在 `sessions/<id>/session.jsonl` 子目录；流中途错误或取消完整保留已接收文本并推进游标。
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use chrono::Utc;
 use kernel::pi::{sanitize_mcp_identifier, SessionProjectionCursor, TranscriptEvent};
 use kernel::{AppResult, Attachment, Conversation, MessageNode, MessageRole, TokenUsage};
 use serde_json::{json, Value};
-use store::{LegacyExportOutcome, ProjectionBatchReport, SqliteStore};
+use store::{
+    build_assistant_jsonl_entry, parse_image_attachment_block, rewrite_jsonl_tail_atomically,
+    serialize_pi_usage, serialize_user_jsonl_content, LegacyExportOutcome, ProjectionBatchReport,
+    SqliteStore,
+};
 
 use super::config::PiRuntimePaths;
 use super::side_chat::{
@@ -38,18 +40,6 @@ pub fn migrate_legacy_conversations_on_startup(
     store.export_all_legacy_conversations_to_jsonl_v3(&paths.sessions_dir, false)
 }
 
-fn parse_image_block(att: &Attachment) -> Option<Value> {
-    if att.kind != "image" {
-        return None;
-    }
-    let (mime, b64) = att
-        .data_url_or_path
-        .trim()
-        .strip_prefix("data:")?
-        .split_once(";base64,")?;
-    Some(json!({ "type": "image", "data": b64, "mimeType": mime }))
-}
-
 pub fn encode_prompt_and_attachments(
     content: &str,
     attachments: &[Attachment],
@@ -64,7 +54,10 @@ pub fn encode_prompt_and_attachments(
     prompt.push_str(&format_attachment_index(attachments));
     (
         prompt,
-        attachments.iter().filter_map(parse_image_block).collect(),
+        attachments
+            .iter()
+            .filter_map(parse_image_attachment_block)
+            .collect(),
     )
 }
 
@@ -91,27 +84,24 @@ pub fn prepare_isolated_branch_pi_session(
         .as_deref()
         .or(conv.workspace_root.as_deref())
         .unwrap_or("");
-    let now_iso = Utc::now().to_rfc3339();
-    let now_ms = Utc::now().timestamp_millis();
+    let (now_iso, now_ms) = (Utc::now().to_rfc3339(), Utc::now().timestamp_millis());
 
     let mut records: Vec<Value> = vec![json!({
-        "type": "session",
-        "version": 3,
-        "id": session_id,
-        "timestamp": conv.created_at,
-        "cwd": cwd,
+        "type": "session", "version": 3, "id": session_id, "timestamp": conv.created_at, "cwd": cwd,
     })];
     let mut prev_id: Option<String> = None;
 
     if let Some(ref bundle) = side_ref {
         let ref_id = format!("{session_id}-sideref");
         let mut blocks = vec![json!({ "type": "text", "text": bundle.content })];
-        blocks.extend(bundle.attachments.iter().filter_map(parse_image_block));
+        blocks.extend(
+            bundle
+                .attachments
+                .iter()
+                .filter_map(parse_image_attachment_block),
+        );
         records.push(json!({
-            "type": "message",
-            "id": ref_id,
-            "parentId": prev_id,
-            "timestamp": now_iso,
+            "type": "message", "id": ref_id, "parentId": prev_id, "timestamp": now_iso,
             "message": { "role": "user", "content": blocks, "timestamp": now_ms }
         }));
         prev_id = Some(ref_id);
@@ -132,13 +122,8 @@ pub fn prepare_isolated_branch_pi_session(
                 .get(pos)
                 .map_or_else(|| seg.id.clone(), |n| n.id.clone());
             records.push(json!({
-                "type": "compaction",
-                "id": seg.id,
-                "parentId": prev_id,
-                "timestamp": seg.created_at,
-                "summary": seg.summary_text,
-                "firstKeptEntryId": kept_id,
-                "tokensBefore": seg.original_tokens,
+                "type": "compaction", "id": seg.id, "parentId": prev_id, "timestamp": seg.created_at,
+                "summary": seg.summary_text, "firstKeptEntryId": kept_id, "tokensBefore": seg.original_tokens,
             }));
             prev_id = Some(seg.id.clone());
             pos
@@ -158,10 +143,7 @@ pub fn prepare_isolated_branch_pi_session(
                 let mut blocks = vec![json!({ "type": "text", "text": formatted })];
                 blocks.extend(imgs);
                 records.push(json!({
-                    "type": "message",
-                    "id": node.id,
-                    "parentId": prev_id,
-                    "timestamp": node.created_at,
+                    "type": "message", "id": node.id, "parentId": prev_id, "timestamp": node.created_at,
                     "message": { "role": "user", "content": blocks, "timestamp": now_ms }
                 }));
                 prev_id = Some(node.id.clone());
@@ -175,7 +157,7 @@ pub fn prepare_isolated_branch_pi_session(
                         prev_id.take(),
                         &node.content,
                         node.reasoning.as_deref(),
-                        node.model.as_deref().unwrap_or("gpt-6.1-terra"),
+                        node.model.as_deref().unwrap_or(&conv.active_model),
                         node.token_usage.as_ref(),
                         "stop",
                         &node.created_at,
@@ -188,8 +170,7 @@ pub fn prepare_isolated_branch_pi_session(
         }
     }
 
-    rewrite_jsonl_tail_atomically(&jsonl_path, &[], &records)?;
-    let byte_len = fs::metadata(&jsonl_path).map(|m| m.len()).unwrap_or(0);
+    let byte_len = rewrite_jsonl_tail_atomically(&jsonl_path, &[], &records)?;
     Ok(PreparedPiSession {
         session_id,
         jsonl_path,
@@ -267,13 +248,14 @@ pub fn prepare_conversation_pi_session(
 
     let link = existing_link.expect("verified Some above");
     let jsonl_path = PathBuf::from(&link.file);
-    let cursor = store.get_projection_cursor(&link.session_id)?;
+    let mut cursor = store.get_projection_cursor(&link.session_id)?;
     let file_len = fs::metadata(&jsonl_path).map(|m| m.len()).unwrap_or(0);
     if cursor
         .as_ref()
         .is_some_and(|c| c.indexed_byte_offset > file_len)
     {
         let _rebuilt = rebuild_conversation_projection(store, paths, conv_id)?;
+        cursor = store.get_projection_cursor(&link.session_id)?;
     }
     let offset = cursor.map_or(file_len, |c| c.indexed_byte_offset.min(file_len));
     store.set_pi_session(conv_id, &link.file, &link.session_id)?;
@@ -438,8 +420,7 @@ pub fn finalize_turn_projection(input: TurnFinalizeInput<'_>) -> AppResult<bool>
         }
     }
 
-    let now_iso = Utc::now().to_rfc3339();
-    let now_ms = Utc::now().timestamp_millis();
+    let (now_iso, now_ms) = (Utc::now().to_rfc3339(), Utc::now().timestamp_millis());
 
     if input.is_retry_existing_user {
         if let Some(u_idx) = first_user_idx {
@@ -453,7 +434,7 @@ pub fn finalize_turn_projection(input: TurnFinalizeInput<'_>) -> AppResult<bool>
             "timestamp": now_iso,
             "message": {
                 "role": "user",
-                "content": build_user_jsonl_content(input.user_content, input.user_attachments),
+                "content": serialize_user_jsonl_content(input.user_content, input.user_attachments, true),
                 "timestamp": now_ms
             }
         });
@@ -638,8 +619,10 @@ pub fn cleanup_deleted_conversation_sessions(
     if let Ok(Some(cur)) = store.get_conversation_projection_cursor(conv_id) {
         let _removed = store.delete_projection_cursor(&cur.session_id);
     }
-    let main_jsonl = paths.conversation_session_path(conv_id);
-    remove_session_file_and_leaf_dir(&main_jsonl, &paths.sessions_dir);
+    remove_session_file_and_leaf_dir(
+        &paths.conversation_session_path(conv_id),
+        &paths.sessions_dir,
+    );
     let safe_conv = sanitize_mcp_identifier(conv_id);
     let prefixes = [
         format!("{conv_id}__bot__"),
@@ -682,13 +665,12 @@ pub(super) fn nearest_entry_message_id(
 fn find_last_entry_id(bytes: &[u8]) -> Option<String> {
     for line in bytes.rsplit(|&b| b == b'\n') {
         let trimmed = line.strip_suffix(b"\r").unwrap_or(line);
-        if trimmed.is_empty() {
-            continue;
-        }
-        if let Ok(val) = serde_json::from_slice::<Value>(trimmed) {
-            if val.get("type").and_then(Value::as_str) != Some("session") {
-                if let Some(id) = val.get("id").and_then(Value::as_str) {
-                    return Some(id.to_string());
+        if !trimmed.is_empty() {
+            if let Ok(val) = serde_json::from_slice::<Value>(trimmed) {
+                if val.get("type").and_then(Value::as_str) != Some("session") {
+                    if let Some(id) = val.get("id").and_then(Value::as_str) {
+                        return Some(id.to_string());
+                    }
                 }
             }
         }
@@ -725,30 +707,6 @@ fn extract_assistant_thinking(entry: &Value) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("\n\n"))
 }
 
-fn build_user_jsonl_content(content: &str, attachments: &[Attachment]) -> Value {
-    if attachments.is_empty() {
-        return Value::String(content.to_string());
-    }
-    let mut blocks = vec![json!({ "type": "text", "text": content })];
-    for att in attachments {
-        if let Some(img) = parse_image_block(att) {
-            blocks.push(img);
-        } else if let Some(text) = att.text_content() {
-            blocks.push(json!({
-                "type": "text",
-                "text": format!("<file name=\"{}\">\n{text}\n</file>\n", att.name)
-            }));
-        } else {
-            let encoded = BASE64.encode(att.data_url_or_path.as_bytes());
-            blocks.push(json!({
-                "type": "text",
-                "text": format!("<file name=\"{}\">{encoded}</file>\n", att.name)
-            }));
-        }
-    }
-    Value::Array(blocks)
-}
-
 fn attach_user_meta(entry: &mut Value, attachments: &[Attachment], bot_id: Option<&str>) {
     if attachments.is_empty() && bot_id.is_none() {
         return;
@@ -765,71 +723,6 @@ fn attach_user_meta(entry: &mut Value, attachments: &[Attachment], bot_id: Optio
         }
         obj.insert("noexpMeta".to_string(), Value::Object(meta));
     }
-}
-
-fn usage_json_value(usage: Option<&TokenUsage>) -> Value {
-    let inp = usage.and_then(|u| u.prompt_tokens).unwrap_or(0);
-    let out = usage.and_then(|u| u.completion_tokens).unwrap_or(0);
-    let total = usage
-        .and_then(|u| u.total_tokens)
-        .unwrap_or(inp.saturating_add(out));
-    let cache = usage.and_then(|u| u.cached_tokens).unwrap_or(0);
-    let cost_total = usage.and_then(|u| u.cost_usd).unwrap_or(0.0);
-    let has_cost = usage.and_then(|u| u.cost_usd).is_some();
-    let mut u_obj = json!({
-        "input": inp,
-        "output": out,
-        "cacheRead": cache,
-        "cacheWrite": 0,
-        "totalTokens": total,
-        "cost": {
-            "input": 0.0,
-            "output": 0.0,
-            "cacheRead": 0.0,
-            "cacheWrite": 0.0,
-            "total": cost_total,
-            "totalFromProvider": has_cost
-        }
-    });
-    if let Some(rt) = usage.and_then(|u| u.reasoning_tokens) {
-        u_obj["reasoning"] = json!(rt);
-    }
-    u_obj
-}
-
-#[allow(clippy::too_many_arguments)]
-fn build_assistant_jsonl_entry(
-    entry_id: &str,
-    parent_id: Option<String>,
-    content: &str,
-    reasoning: Option<&str>,
-    model_id: &str,
-    usage: Option<&TokenUsage>,
-    stop_reason: &str,
-    ts_iso: &str,
-    ts_ms: i64,
-) -> Value {
-    let mut blocks = Vec::new();
-    if let Some(r) = reasoning.filter(|s| !s.is_empty()) {
-        blocks.push(json!({ "type": "thinking", "thinking": r }));
-    }
-    blocks.push(json!({ "type": "text", "text": content }));
-    json!({
-        "type": "message",
-        "id": entry_id,
-        "parentId": parent_id,
-        "timestamp": ts_iso,
-        "message": {
-            "role": "assistant",
-            "content": blocks,
-            "api": "openai-responses",
-            "provider": "noexp",
-            "model": model_id,
-            "usage": usage_json_value(usage),
-            "stopReason": stop_reason,
-            "timestamp": ts_ms
-        }
-    })
 }
 
 fn enrich_assistant_entry(
@@ -850,7 +743,7 @@ fn enrich_assistant_entry(
         msg.insert("content".to_string(), Value::Array(blocks));
         msg.insert("model".to_string(), Value::String(model_id.to_string()));
         if usage.is_some() {
-            msg.insert("usage".to_string(), usage_json_value(usage));
+            msg.insert("usage".to_string(), serialize_pi_usage(usage));
         }
     }
     if let Some(obj) = entry.as_object_mut() {
@@ -864,33 +757,6 @@ fn enrich_assistant_entry(
         }
         obj.insert("noexpMeta".to_string(), Value::Object(meta));
     }
-}
-
-fn rewrite_jsonl_tail_atomically(
-    path: &Path,
-    head: &[u8],
-    tail_records: &[Value],
-) -> AppResult<()> {
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    fs::create_dir_all(parent)?;
-    let tmp = parent.join(format!(
-        ".{}.{}.jsonl.tmp",
-        path.file_stem().and_then(|s| s.to_str()).unwrap_or("sess"),
-        uuid::Uuid::new_v4().simple()
-    ));
-    let mut out = Vec::with_capacity(head.len() + tail_records.len() * 192);
-    out.extend_from_slice(head);
-    for rec in tail_records {
-        out.extend_from_slice(serde_json::to_string(rec)?.as_bytes());
-        out.push(b'\n');
-    }
-    let write_res =
-        fs::File::create(&tmp).and_then(|mut f| f.write_all(&out).and_then(|()| f.sync_all()));
-    if let Err(err) = write_res.and_then(|()| fs::rename(&tmp, path)) {
-        let _cleanup = fs::remove_file(&tmp);
-        return Err(err.into());
-    }
-    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]

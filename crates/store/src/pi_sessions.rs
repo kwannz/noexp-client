@@ -1,34 +1,29 @@
-//! 职责：管理 Tier 1 `pi` JSONL v3 会话隔离路径、游标（`SessionProjectionCursor`）、`TranscriptEvent` 原子增量投影与崩溃安全全量重建。
-//! 边界与依赖：位于 `crates/store`，依赖 `base64`、`rusqlite`、`serde_json`、`kernel` 与同层 `pi_exporter` 的 JSONL v3 解析器，供上层 `app::pi` 调用。
+//! 职责：管理 Tier 1 `pi` JSONL v3 会话隔离路径、游标（`SessionProjectionCursor`）、`Seek` O(delta) 增量投影与崩溃安全全量重建。
+//! 边界与依赖：位于 `crates/store`，依赖 `rusqlite`、`serde_json`、`kernel` 与同层 `pi_jsonl` 编解码器，供 `app::pi` 调用。
 //! 核心不变量/约束：每个持久化会话独占子目录 `sessions/<segment>/session.jsonl`；游标失步或文件截断自动回退原子全量重建；全量重建绝不修改 Tier 2 业务元数据表。
 
 use std::collections::HashSet;
-use std::fs;
+use std::fs::{self, File};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
-use base64::{engine::general_purpose::STANDARD, Engine as _};
 use kernel::{
-    estimate_message_tokens, estimate_tokens, sha256_hex, AppError, AppResult, Attachment,
-    ErrorClass, MessageNode, MessageRole, RunItem, SessionProjectionCursor, TokenUsage,
-    TranscriptEvent,
+    estimate_message_tokens, estimate_tokens, sha256_hex, AppError, AppResult, ErrorClass,
+    MessageNode, MessageRole, RunItem, SessionProjectionCursor, TranscriptEvent,
 };
 use rusqlite::{params, Row, Transaction};
-use serde_json::{json, Value};
 
-use crate::message_tree::{load_branches, touch_conversation, write_branches};
-use crate::messages::insert_message_node;
-use crate::pi_exporter::{parse_complete_jsonl_slice, ExportedMessageMeta, ParsedJsonlRecord};
+use crate::context_store::{bump_context_epoch, run_items_tokens};
+use crate::messages::{insert_message_node, load_branches, touch_conversation, write_branches};
+use crate::pi_jsonl::{parse_complete_jsonl_slice, ExportedMessageMeta, ParsedJsonlRecord};
 use crate::repo::{
     exec_bool, exists_by_id, now_iso, query_one, query_opt, query_vec, ts_or_now, RowExt,
 };
-use crate::request_usage::bump_context_epoch;
-use crate::run_items::run_items_tokens;
 use crate::sqlite::SqliteStore;
 use crate::DbResultExt;
 
 pub(crate) type RawToolItem = (String, Option<String>, String);
 
-/// Collision-free, path-traversal-proof directory segment for isolated `pi` session leaf directories.
 pub fn sanitize_session_segment(raw: &str) -> String {
     let t = raw.trim();
     if !t.is_empty()
@@ -67,12 +62,13 @@ pub fn group_bot_session_jsonl_path(
     conversation_id: &str,
     bot_id: &str,
 ) -> PathBuf {
-    let leaf = format!(
-        "{}__bot__{}",
-        sanitize_session_segment(conversation_id),
-        sanitize_session_segment(bot_id)
-    );
-    sessions_dir.join(leaf).join("session.jsonl")
+    sessions_dir
+        .join(format!(
+            "{}__bot__{}",
+            sanitize_session_segment(conversation_id),
+            sanitize_session_segment(bot_id)
+        ))
+        .join("session.jsonl")
 }
 
 fn session_err(msg: impl Into<String>) -> AppError {
@@ -114,6 +110,7 @@ pub(crate) struct PiSessionTx<'a> {
 }
 
 impl PiSessionTx<'_> {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn put_entry(
         &self,
         eid: &str,
@@ -136,7 +133,6 @@ impl PiSessionTx<'_> {
             .db()
             .map(|_| ())
     }
-
     fn put_plain(
         &self,
         eid: &str,
@@ -166,9 +162,8 @@ pub(crate) fn write_projection_cursor(
 ) -> AppResult<SessionProjectionCursor> {
     let off = i64::try_from(cursor.indexed_byte_offset)
         .map_err(|_| AppError::Storage("Projection byte offset exceeds i64::MAX".into()))?;
-    let now = now_iso();
     let s = SessionProjectionCursor {
-        updated_at: ts_or_now(&cursor.updated_at, &now),
+        updated_at: ts_or_now(&cursor.updated_at, &now_iso()),
         ..cursor.clone()
     };
     tx.execute(
@@ -186,14 +181,13 @@ pub(crate) fn write_projection_cursor(
 impl SqliteStore {
     // integration-test-hook: crates/store/tests/pi_sessions_migration.rs verifies pi session link binding.
     pub fn set_pi_session(&self, conv_id: &str, file: &str, session_id: &str) -> AppResult<()> {
-        let ok = self.with_conn(|c| {
+        if !self.with_conn(|c| {
             exec_bool(
                 c,
                 "UPDATE conversations SET pi_session_file = ?2, pi_session_id = ?3 WHERE id = ?1",
                 params![conv_id, file, session_id],
             )
-        })?;
-        if !ok {
+        })? {
             return Err(AppError::NotFound(format!(
                 "Conversation not found: {conv_id}"
             )));
@@ -323,8 +317,11 @@ impl SqliteStore {
         session_id: &str,
         jsonl_path: &Path,
     ) -> AppResult<ProjectionBatchReport> {
-        let raw = fs::read(jsonl_path)?;
-        let (file_len, path_str) = (raw.len() as u64, jsonl_path.to_string_lossy().into_owned());
+        let mut file = File::open(jsonl_path)?;
+        let (file_len, path_str) = (
+            file.metadata()?.len(),
+            jsonl_path.to_string_lossy().into_owned(),
+        );
         let existing = if session_id.trim().is_empty() {
             self.get_conversation_projection_cursor(conv_id)?
         } else {
@@ -338,10 +335,18 @@ impl SqliteStore {
                     cur.session_id, cur.conversation_id
                 )));
             }
-            let misaligned = cur.indexed_byte_offset > 0
-                && (cur.indexed_byte_offset > file_len
-                    || raw[(cur.indexed_byte_offset - 1) as usize] != b'\n');
+            let misaligned = if cur.indexed_byte_offset == 0 {
+                false
+            } else if cur.indexed_byte_offset > file_len {
+                true
+            } else {
+                file.seek(SeekFrom::Start(cur.indexed_byte_offset - 1))?;
+                let mut nl = [0_u8; 1];
+                file.read_exact(&mut nl)?;
+                nl[0] != b'\n'
+            };
             if cur.jsonl_path != path_str || misaligned {
+                drop(file);
                 let mut rebuilt = self.rebuild_pi_session_from_jsonl(conv_id, jsonl_path)?;
                 rebuilt.previous_offset = cur.indexed_byte_offset;
                 return Ok(rebuilt);
@@ -349,8 +354,11 @@ impl SqliteStore {
         }
 
         let start = existing.as_ref().map_or(0_u64, |c| c.indexed_byte_offset);
-        let (records, consumed, had_partial_tail) =
-            parse_complete_jsonl_slice(&raw[start as usize..], start == 0)?;
+        file.seek(SeekFrom::Start(start))?;
+        let mut tail = Vec::with_capacity(file_len.saturating_sub(start) as usize);
+        file.read_to_end(&mut tail)?;
+
+        let (records, consumed, had_partial_tail) = parse_complete_jsonl_slice(&tail, start == 0)?;
         let new_offset = start + (consumed as u64);
         let sid = existing
             .as_ref()
@@ -396,7 +404,9 @@ impl SqliteStore {
 
         let projected_entries = self.with_session_tx(conv_id, &sid, |ctx| {
             for tbl in ["pi_entries", "pi_projection_cursors", "compaction_segments", "message_nodes"] {
-                ctx.tx.execute(&format!("DELETE FROM {tbl} WHERE conversation_id = ?1"), params![conv_id]).db()?;
+                ctx.tx
+                    .execute(&format!("DELETE FROM {tbl} WHERE conversation_id = ?1"), params![conv_id])
+                    .db()?;
             }
             ctx.tx
                 .execute(
@@ -426,15 +436,17 @@ impl SqliteStore {
                 "SELECT session_id, conversation_id, entry_id, parent_entry_id, message_id, kind, created_at
                  FROM pi_entries WHERE session_id = ?1 ORDER BY rowid ASC",
                 params![session_id],
-                |r| Ok(PiEntryRecord {
-                    session_id: r.col(0)?,
-                    conversation_id: r.col(1)?,
-                    entry_id: r.col(2)?,
-                    parent_entry_id: r.col(3)?,
-                    message_id: r.col(4)?,
-                    kind: r.col(5)?,
-                    created_at: r.col(6)?,
-                }),
+                |r| {
+                    Ok(PiEntryRecord {
+                        session_id: r.col(0)?,
+                        conversation_id: r.col(1)?,
+                        entry_id: r.col(2)?,
+                        parent_entry_id: r.col(3)?,
+                        message_id: r.col(4)?,
+                        kind: r.col(5)?,
+                        created_at: r.col(6)?,
+                    })
+                },
             )
         })
     }
@@ -873,13 +885,10 @@ fn resolve_compaction_span(
 ) -> AppResult<(String, String, u32)> {
     let mut chain = walk_entry_ancestors(ctx, parent_eid)?;
     chain.reverse();
-    let cutoff = match kept_eid.filter(|&k| k != compaction_eid) {
-        Some(kept) => chain
-            .iter()
-            .position(|(eid, _, _, _)| eid == kept)
-            .unwrap_or(chain.len()),
-        None => chain.len(),
-    };
+    let cutoff = kept_eid
+        .filter(|&k| k != compaction_eid)
+        .and_then(|kept| chain.iter().position(|(eid, _, _, _)| eid == kept))
+        .unwrap_or(chain.len());
     let msgs: Vec<String> = chain[..cutoff]
         .iter()
         .filter_map(|(_, m, _, _)| m.clone())
@@ -889,86 +898,4 @@ fn resolve_compaction_span(
         msgs.last().cloned().unwrap_or_else(String::new),
         msgs.len() as u32,
     ))
-}
-
-pub(crate) fn decode_framed_file_block(raw: &str, eid: &str, idx: usize) -> Option<Attachment> {
-    let (name, after) = raw.strip_prefix("<file name=\"")?.split_once("\">")?;
-    let body_raw = after
-        .strip_suffix("</file>\n")
-        .or_else(|| after.strip_suffix("</file>"))?;
-    let body = body_raw
-        .strip_prefix('\n')
-        .and_then(|s| s.strip_suffix('\n'))
-        .unwrap_or(body_raw);
-    Some(Attachment {
-        id: format!("{eid}-file-{idx}"),
-        kind: "file".into(),
-        name: name.into(),
-        mime_type: "text/plain".into(),
-        data_url_or_path: format!(
-            "data:text/plain;base64,{}",
-            STANDARD.encode(body.as_bytes())
-        ),
-        size_bytes: body.len() as u64,
-    })
-}
-
-pub(crate) fn decode_tool_calls(blocks: &[Value]) -> Vec<RawToolItem> {
-    blocks
-        .iter()
-        .filter_map(Value::as_object)
-        .filter(|b| b.get("type").and_then(Value::as_str) == Some("toolCall"))
-        .map(|b| {
-            let cid = b
-                .get("id")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let name = b
-                .get("name")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let args = b
-                .get("argumentsError")
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-                .unwrap_or_else(|| {
-                    serde_json::to_string(b.get("arguments").unwrap_or(&json!({})))
-                        .unwrap_or_else(|_| "{}".into())
-                });
-            (cid, Some(name), args)
-        })
-        .collect()
-}
-
-pub(crate) fn decode_pi_usage(usage: &Value) -> Option<TokenUsage> {
-    let obj = usage.as_object()?;
-    let u32_at = |k: &str| {
-        obj.get(k)
-            .and_then(Value::as_u64)
-            .map(|v| u32::try_from(v).unwrap_or(u32::MAX))
-    };
-    let (inp, out) = (u32_at("input").unwrap_or(0), u32_at("output").unwrap_or(0));
-    let total = u32_at("totalTokens").unwrap_or(inp.saturating_add(out));
-    let cost_obj = obj.get("cost").and_then(Value::as_object);
-    let total_cost = cost_obj
-        .and_then(|c| c.get("total"))
-        .and_then(Value::as_f64)
-        .unwrap_or(0.0);
-    let cost_set = cost_obj
-        .and_then(|c| c.get("totalFromProvider"))
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    if inp == 0 && out == 0 && total == 0 && !cost_set && total_cost == 0.0 {
-        return None;
-    }
-    Some(TokenUsage {
-        prompt_tokens: Some(inp),
-        completion_tokens: Some(out),
-        total_tokens: Some(total),
-        cost_usd: (cost_set || total_cost > 0.0).then_some(total_cost),
-        cached_tokens: u32_at("cacheRead").filter(|&c| c > 0),
-        reasoning_tokens: u32_at("reasoning"),
-    })
 }

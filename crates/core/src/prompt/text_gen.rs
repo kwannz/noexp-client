@@ -266,6 +266,27 @@ pub(crate) fn build_commit_message_prompt(
     (system_prompt, user_prompt)
 }
 
+fn parse_json_payload<T: serde::de::DeserializeOwned>(
+    raw: &str,
+    code: &'static str,
+    label: &str,
+) -> AppResult<T> {
+    let slice = extract_json_object(raw).map_err(|err| {
+        AppError::coded(
+            code,
+            ErrorClass::Transient,
+            format!("{label} output was not a valid JSON object: {err}"),
+        )
+    })?;
+    serde_json::from_str(slice).map_err(|err| {
+        AppError::coded(
+            code,
+            ErrorClass::Transient,
+            format!("Failed to parse {label} JSON: {err}"),
+        )
+    })
+}
+
 #[derive(Debug, Deserialize)]
 struct RawCommitMessageJson {
     subject: String,
@@ -277,28 +298,16 @@ pub(crate) fn decode_commit_message_output(
     raw: &str,
     model: &str,
 ) -> AppResult<CommitMessageDraft> {
-    let json_slice = extract_json_object(raw).map_err(|err| {
-        AppError::coded(
-            "PRM-041",
-            ErrorClass::Transient,
-            format!("Commit message output was not a valid JSON object (write manually): {err}"),
-        )
-    })?;
-    let parsed: RawCommitMessageJson = serde_json::from_str(json_slice).map_err(|err| {
-        AppError::coded(
-            "PRM-041",
-            ErrorClass::Transient,
-            format!("Failed to parse commit message JSON (write manually): {err}"),
-        )
-    })?;
-    let subject = sanitize_single_line_metadata(&parsed.subject);
-    let subject = subject.trim_end_matches('.').trim().to_string();
+    let parsed: RawCommitMessageJson = parse_json_payload(raw, "PRM-041", "Commit message")?;
+    let subject = sanitize_single_line_metadata(&parsed.subject)
+        .trim_end_matches('.')
+        .trim()
+        .to_string();
     if subject.is_empty() {
         return Err(AppError::coded(
             "PRM-041",
             ErrorClass::Transient,
-            "Model returned an empty commit subject; please enter a commit message manually."
-                .to_string(),
+            "Model returned an empty commit subject; please enter a commit message manually.",
         ));
     }
     Ok(CommitMessageDraft {
@@ -312,17 +321,10 @@ pub(crate) fn build_branch_name_prompt(
     user_message: &str,
     naming_mode: Option<&str>,
 ) -> (String, String) {
-    let mode_clean = match naming_mode {
-        Some(raw) => {
-            let s = sanitize_single_line_metadata(raw);
-            if s.is_empty() {
-                "semantic".to_string()
-            } else {
-                s
-            }
-        }
-        None => "semantic".to_string(),
-    };
+    let mode_clean = naming_mode
+        .map(sanitize_single_line_metadata)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "semantic".to_string());
     let system_prompt = BRANCH_NAME_SYSTEM_TEMPLATE.replace("{{BRANCH_NAMING_MODE}}", &mode_clean);
     let user_prompt = wrap_untrusted_block("untrusted_user_message", "", user_message.trim());
     (system_prompt, user_prompt)
@@ -334,26 +336,13 @@ struct RawBranchNameJson {
 }
 
 pub(crate) fn decode_branch_name_output(raw: &str) -> AppResult<String> {
-    let json_slice = extract_json_object(raw).map_err(|err| {
-        AppError::coded(
-            "PRM-042",
-            ErrorClass::Transient,
-            format!("Branch name output was not a valid JSON object: {err}"),
-        )
-    })?;
-    let parsed: RawBranchNameJson = serde_json::from_str(json_slice).map_err(|err| {
-        AppError::coded(
-            "PRM-042",
-            ErrorClass::Transient,
-            format!("Failed to parse branch name JSON: {err}"),
-        )
-    })?;
+    let parsed: RawBranchNameJson = parse_json_payload(raw, "PRM-042", "Branch name")?;
     let cleaned = parsed.branch.trim().trim_matches('/').to_ascii_lowercase();
     if cleaned.is_empty() {
         return Err(AppError::coded(
             "PRM-042",
             ErrorClass::Transient,
-            "Model returned an empty git branch name.".to_string(),
+            "Model returned an empty git branch name.",
         ));
     }
     Ok(cleaned)

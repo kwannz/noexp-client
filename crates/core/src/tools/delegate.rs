@@ -220,27 +220,14 @@ mod tests {
     use super::BuiltInRole;
     use crate::tools::registry::{DELEGATE_TOOL_NAME, REMEMBER_TOOL_NAME};
 
-    fn fnv1a_64(bytes: &[u8]) -> u64 {
-        bytes.iter().fold(0xcbf2_9ce4_8422_2325_u64, |h, &b| {
-            (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3)
-        })
-    }
-
     #[test]
-    fn goal_p2_specialist_role_templates_exact_byte_snapshots() {
-        for (role, expected_len, expected_hash) in [
-            (BuiltInRole::ResearchScientist, 1010, 0xbdde_bbeb_2d09_f325),
-            (BuiltInRole::SoftwareEngineer, 1137, 0xfe6b_07f5_4ab1_594a),
-            (
-                BuiltInRole::OperationsSpecialist,
-                1008,
-                0x2994_dfff_da96_3dd5,
-            ),
-        ] {
+    fn goal_p2_role_templates_reference_only_active_pi_tools_and_forbid_recursion() {
+        for role in BuiltInRole::ALL {
             let tpl = role.prompt_template();
-            assert_eq!(tpl.len(), expected_len);
-            assert_eq!(fnv1a_64(tpl.as_bytes()), expected_hash);
             assert!(tpl.starts_with("[LAYER 3: ROLE — "));
+            assert!(!tpl.contains("workspace_"));
+            assert!(!tpl.contains("fetch_ref"));
+            assert!(!tpl.contains("retrieve"));
             assert!(!role.allowed_tools().contains(&DELEGATE_TOOL_NAME));
             assert!(!role.allowed_tools().contains(&REMEMBER_TOOL_NAME));
         }
