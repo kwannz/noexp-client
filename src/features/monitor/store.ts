@@ -1,16 +1,10 @@
 /**
- * Single Source of Truth (M12 #6):
- * Sole owner of local monitor dashboard snapshot, time-window selection, and
- * recent trace list (`snapshot`, `windowHours`, `recentTrace`). Drawer
- * visibility is owned by `useLayoutStore`.
+ * 职责：本地监控仪表盘快照、时间窗口切换、KPI 聚合与错误热点格式化状态库。
+ * 边界与依赖：基于 `@/core/createResourceStore` 构建，通过 `@/core/transport` 拉取监控统计与近期追踪。
+ * 核心不变量/约束：窗口切换（24h/7d/30d）走单调代际守卫，慢速大窗口响应绝不覆盖新选短窗口。
  */
-import { create } from "zustand";
-import type {
-  ErrorHotspot,
-  MetricBucket,
-  MonitorDashboardSnapshot,
-  RunTraceEvent,
-} from "@/core/bindings";
+import type { ErrorHotspot, MetricBucket, MonitorDashboardSnapshot, RunTraceEvent } from "@/core/bindings";
+import { createResourceStore } from "@/core/createResourceStore";
 import { ipc } from "@/core/transport";
 
 export type MonitorWindowHours = 24 | 168 | 720;
@@ -25,9 +19,7 @@ export interface MonitorKpiSummary {
   openFeedback: number;
 }
 
-export function computeMonitorKpis(
-  snapshot: MonitorDashboardSnapshot | null,
-): MonitorKpiSummary {
+export function computeMonitorKpis(snapshot: MonitorDashboardSnapshot | null): MonitorKpiSummary {
   if (!snapshot) {
     return {
       totalRuns: 0,
@@ -42,16 +34,11 @@ export function computeMonitorKpis(
   const totalRuns = Math.max(0, snapshot.totalRuns);
   const failedRuns = Math.max(0, Math.min(snapshot.failedRuns, totalRuns));
   const succeededRuns = Math.max(0, totalRuns - failedRuns);
-  const successRatePct =
-    totalRuns === 0
-      ? 100
-      : Math.round((succeededRuns / totalRuns) * 1000) / 10;
-
   return {
     totalRuns,
     failedRuns,
     succeededRuns,
-    successRatePct,
+    successRatePct: totalRuns === 0 ? 100 : Math.round((succeededRuns / totalRuns) * 1000) / 10,
     totalTokens: Math.max(0, snapshot.totalTokens),
     avgRunMs: Math.max(0, snapshot.avgRunMs),
     openFeedback: Math.max(0, snapshot.openFeedback),
@@ -67,14 +54,10 @@ export function formatHotspotLocation(
       ? `${file}:${hotspot.sourceLine}`
       : file;
   }
-  const mod = hotspot.modulePath?.trim();
-  return mod || null;
+  return hotspot.modulePath?.trim() || null;
 }
 
-export function computeBucketScale(buckets: ReadonlyArray<MetricBucket>): {
-  maxRuns: number;
-  maxErrors: number;
-} {
+export function computeBucketScale(buckets: ReadonlyArray<MetricBucket>): { maxRuns: number; maxErrors: number } {
   let maxRuns = 1;
   let maxErrors = 1;
   for (const b of buckets) {
@@ -84,48 +67,28 @@ export function computeBucketScale(buckets: ReadonlyArray<MetricBucket>): {
   return { maxRuns, maxErrors };
 }
 
-interface MonitorStoreState {
+interface MonitorFields {
   windowHours: MonitorWindowHours;
-  loading: boolean;
-  /** The raw failure, shown through `describeAppError`; null when there is none. */
-  error: unknown;
   snapshot: MonitorDashboardSnapshot | null;
   recentTrace: RunTraceEvent[];
-
   setWindowHours: (hours: MonitorWindowHours) => Promise<void>;
   refresh: () => Promise<void>;
 }
 
-export const useMonitorStore = create<MonitorStoreState>((set, get) => ({
+export const useMonitorStore = createResourceStore<MonitorFields>(({ set, get, runLoad }) => ({
   windowHours: 24,
-  loading: false,
-  error: null,
   snapshot: null,
   recentTrace: [],
-
-  setWindowHours: async (hours) => {
-    set({ windowHours: hours });
+  setWindowHours: async (windowHours) => {
+    set((prev) => ({ ...prev, windowHours }));
     await get().refresh();
   },
-
-  refresh: async () => {
-    const { windowHours } = get();
-    set({ loading: true, error: null });
-    try {
+  refresh: () =>
+    runLoad(async () => {
       const [snapshot, recentTrace] = await Promise.all([
-        ipc.getMonitorDashboard(windowHours),
+        ipc.getMonitorDashboard(get().windowHours),
         ipc.getRunTrace({ limit: 40 }),
       ]);
-      set({
-        snapshot,
-        recentTrace,
-        loading: false,
-      });
-    } catch (err) {
-      set({
-        error: err,
-        loading: false,
-      });
-    }
-  },
+      return { snapshot, recentTrace };
+    }),
 }));

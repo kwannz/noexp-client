@@ -1,59 +1,30 @@
 /**
- * Single Source of Truth (M12 #6):
- * Sole owner of built-in and custom agent role definitions (`roles`).
+ * 职责：内置与自定义智能体角色定义状态库（`roles`）。
+ * 边界与依赖：基于 `@/core/createResourceStore` 构建，通过 `@/core/transport` 读写后端角色列表。
+ * 核心不变量/约束：并发刷新走单调代际防乱序覆写；不持有抽屉开关状态。
  */
-import { create } from "zustand";
 import type { AgentRoleInfo, CustomRoleConfig } from "@/core/bindings";
+import { createResourceStore } from "@/core/createResourceStore";
 import { ipc } from "@/core/transport";
 
-interface RolesState {
+interface RolesFields {
   roles: AgentRoleInfo[];
-  loading: boolean;
-  /** The raw failure, shown through `describeAppError`; null when there is none. */
-  error: unknown;
   load: () => Promise<void>;
   saveCustomRole: (role: CustomRoleConfig) => Promise<boolean>;
   deleteCustomRole: (roleId: string) => Promise<boolean>;
 }
 
-export const useRolesStore = create<RolesState>((set) => ({
+export const useRolesStore = createResourceStore<RolesFields>(({ runLoad, runSave }) => ({
   roles: [],
-  loading: false,
-  error: null,
-
-  load: async () => {
-    set({ loading: true, error: null });
-    try {
-      const roles = await ipc.listAgentRoles();
-      set({ roles, loading: false });
-    } catch (err) {
-      set({ error: err, loading: false });
-    }
-  },
-
-  saveCustomRole: async (role) => {
-    set({ error: null });
-    try {
+  load: () => runLoad(async () => ({ roles: await ipc.listAgentRoles() })),
+  saveCustomRole: (role) =>
+    runSave(async () => {
       await ipc.saveCustomRole(role);
-      const roles = await ipc.listAgentRoles();
-      set({ roles });
-      return true;
-    } catch (err) {
-      set({ error: err });
-      return false;
-    }
-  },
-
-  deleteCustomRole: async (roleId) => {
-    set({ error: null });
-    try {
+      return { result: true, patch: { roles: await ipc.listAgentRoles() } };
+    }, false),
+  deleteCustomRole: (roleId) =>
+    runSave(async () => {
       await ipc.deleteCustomRole(roleId);
-      const roles = await ipc.listAgentRoles();
-      set({ roles });
-      return true;
-    } catch (err) {
-      set({ error: err });
-      return false;
-    }
-  },
+      return { result: true, patch: { roles: await ipc.listAgentRoles() } };
+    }, false),
 }));

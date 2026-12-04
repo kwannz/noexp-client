@@ -105,52 +105,8 @@ test("[Goal-3A] TodoList filtering/progress, hierarchical WorkTask tree bottom-u
   assert.ok(generated[0].tags.includes("release"));
 });
 
-test("[Goal-3A] CodeMetricsTab breakdown & Rule 10 health, VersionTab semver validation & CHANGELOG draft", async () => {
-  const [codeMod, verMod] = await Promise.all([
-    loadTsModule(
-      "src/features/monitor/CodeMetricsTab.tsx",
-      "CodeMetricsTab.mjs",
-    ),
-    loadTsModule("src/features/monitor/VersionTab.tsx", "VersionTab.mjs"),
-  ]);
-
-  const snap = {
-    totalFiles: 120,
-    totalLoc: 40000,
-    rustLoc: 20000,
-    tsLoc: 14000,
-    testLoc: 6000,
-    kernelLoc: 1416,
-    maxFileLoc: 955,
-    maxFilePath: "src/features/chat/Composer.tsx",
-    topReused: [
-      { modulePath: "src/ui/primitives.tsx", importCount: 28, lines: 523 },
-    ],
-    generatedAt: "2026-12-01T07:35:00Z",
-  };
-  const breakdown = codeMod.computeLocBreakdown(snap);
-  assert.equal(breakdown[0].pct, 50);
-  assert.equal(breakdown[1].pct, 35);
-  assert.equal(breakdown[2].pct, 15);
-
-  const health = codeMod.evaluateRule10Health(snap);
-  assert.equal(health.maxFileOk, true);
-  // KERNEL-CAP-02: the kernel cap is per file (1,500, pnpm check rule 15) with no total limit,
-  // and the snapshot only carries the kernel total, so no kernel health/percentage is derived.
-  // DOC-E06: no completion figure is derived; the engineering ledger is not user data.
-  assert.deepEqual(Object.keys(health).sort(), ["maxFileOk", "maxFilePct"]);
-
-  // The kernel total is shown as a plain line count in every locale, with no "/ limit".
-  const i18nMod = await loadTsModule("src/core/i18n/index.ts", "i18n-cm.mjs");
-  for (const [locale, expected] of [
-    ["en", "1416 lines"],
-    ["zh-CN", "1416 行"],
-    ["zh-TW", "1416 行"],
-  ]) {
-    const t = i18nMod.createTranslator(locale);
-    assert.equal(t("codeMetrics.kernelLines", { loc: snap.kernelLoc }), expected);
-    assert.notEqual(t("codeMetrics.kernelTotal"), "codeMetrics.kernelTotal", `${locale} label`);
-  }
+test("[Goal-3A] VersionTab semver validation & CHANGELOG draft", async () => {
+  const verMod = await loadTsModule("src/features/monitor/VersionTab.tsx", "VersionTab.mjs");
 
   assert.equal(verMod.isValidSemverTag("v0.3.0"), true);
   assert.equal(verMod.isValidSemverTag("v1.2.3-rc.1"), true);
@@ -210,8 +166,6 @@ test("[Goal-3B] CHANGELOG.md, README.md, trilingual catalog parity, goalP3Keys d
   for (const requiredKey of [
     "nav.tasksTooltip",
     "tasks.title",
-    "monitorTabs.code",
-    "codeMetrics.totalLoc",
     "versions.draftTitle",
   ]) {
     assert.ok(
@@ -235,7 +189,7 @@ test("[Goal-3B] CHANGELOG.md, README.md, trilingual catalog parity, goalP3Keys d
     }
   }
 
-  // Runtime rendering of TasksDrawer and MonitorDrawer (incl. CodeMetrics / Versions tabs)
+  // Runtime rendering of TasksDrawer and MonitorDrawer (incl. Overview / Versions tabs)
   const tasksHtml = renderToStaticMarkup(
     React.createElement(tasksMod.TasksDrawer, { open: true, onClose: () => {} }),
   );
@@ -244,12 +198,6 @@ test("[Goal-3B] CHANGELOG.md, README.md, trilingual catalog parity, goalP3Keys d
     React.createElement(monMod.MonitorDrawer, { open: true, onClose: () => {} }),
   );
   assert.ok(monHtml.length > 0, "MonitorDrawer must render when open");
-  const escapedCodeTab = enExtMod.en["monitorTabs.code"].replaceAll("&", "&amp;");
-  assert.ok(
-    monHtml.includes(escapedCodeTab) ||
-      monHtml.includes(zhCNExtMod.zhCN["monitorTabs.code"]),
-    "MonitorDrawer must render Code Metrics tab",
-  );
   assert.ok(
     monHtml.includes(enExtMod.en["monitorTabs.versions"]) ||
       monHtml.includes(zhCNExtMod.zhCN["monitorTabs.versions"]),

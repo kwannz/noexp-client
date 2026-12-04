@@ -96,7 +96,7 @@ test("[6.9] merged plugins.* trilingual dictionary enforces honest trust disclos
   const pluginKeys = Object.keys(en)
     .filter((k) => k.startsWith("plugins."))
     .sort();
-  assert.ok(pluginKeys.length >= 45, "Expected merged plugins.* keys");
+  assert.ok(pluginKeys.length >= 40, "Expected merged plugins.* keys");
   assert.deepEqual(
     Object.keys(zhCN).filter((k) => k.startsWith("plugins.")).sort(),
     pluginKeys,

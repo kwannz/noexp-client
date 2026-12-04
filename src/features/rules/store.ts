@@ -1,20 +1,14 @@
 /**
- * Single Source of Truth (M12 #6):
- * Sole owner of the three-layer safety rules snapshot (`snapshot`).
+ * 职责：三层安全护栏规则快照状态库（`snapshot`）。
+ * 边界与依赖：基于 `@/core/createResourceStore` 构建，通过 `@/core/transport` 调用后端安全护栏命令。
+ * 核心不变量/约束：并发读取经代际守卫防乱序覆写；任何变更后自动同步最新 `GuardRulesSnapshot`。
  */
-import { create } from "zustand";
-import type {
-  GuardRuleException,
-  GuardRulesSnapshot,
-  UserGuardRule,
-} from "@/core/bindings";
+import type { GuardRuleException, GuardRulesSnapshot, UserGuardRule } from "@/core/bindings";
+import { createResourceStore } from "@/core/createResourceStore";
 import { ipc } from "@/core/transport";
 
-interface RulesState {
+interface RulesFields {
   snapshot: GuardRulesSnapshot | null;
-  loading: boolean;
-  /** The raw failure, shown through `describeAppError`; null when there is none. */
-  error: unknown;
   load: () => Promise<void>;
   saveUserRule: (rule: UserGuardRule) => Promise<boolean>;
   deleteUserRule: (ruleId: string) => Promise<boolean>;
@@ -23,82 +17,21 @@ interface RulesState {
   resetAll: () => Promise<boolean>;
 }
 
-export const useRulesStore = create<RulesState>((set) => ({
-  snapshot: null,
-  loading: false,
-  error: null,
+export const useRulesStore = createResourceStore<RulesFields>(({ runLoad, runSave }) => {
+  const mutateAndReload = (op: () => Promise<unknown>) =>
+    runSave(async () => {
+      await op();
+      return { result: true, patch: { snapshot: await ipc.listGuardRules() } };
+    }, false);
 
-  load: async () => {
-    set({ loading: true, error: null });
-    try {
-      const snapshot = await ipc.listGuardRules();
-      set({ snapshot, loading: false });
-    } catch (err) {
-      set({ error: err, loading: false });
-    }
-  },
-
-  saveUserRule: async (rule) => {
-    set({ error: null });
-    try {
-      await ipc.saveUserGuardRule(rule);
-      const snapshot = await ipc.listGuardRules();
-      set({ snapshot });
-      return true;
-    } catch (err) {
-      set({ error: err });
-      return false;
-    }
-  },
-
-  deleteUserRule: async (ruleId) => {
-    set({ error: null });
-    try {
-      await ipc.deleteUserGuardRule(ruleId);
-      const snapshot = await ipc.listGuardRules();
-      set({ snapshot });
-      return true;
-    } catch (err) {
-      set({ error: err });
-      return false;
-    }
-  },
-
-  saveException: async (ex) => {
-    set({ error: null });
-    try {
-      await ipc.saveRuleException(ex);
-      const snapshot = await ipc.listGuardRules();
-      set({ snapshot });
-      return true;
-    } catch (err) {
-      set({ error: err });
-      return false;
-    }
-  },
-
-  deleteException: async (exceptionId) => {
-    set({ error: null });
-    try {
-      await ipc.deleteRuleException(exceptionId);
-      const snapshot = await ipc.listGuardRules();
-      set({ snapshot });
-      return true;
-    } catch (err) {
-      set({ error: err });
-      return false;
-    }
-  },
-
-  resetAll: async () => {
-    set({ error: null });
-    try {
-      const snapshot = await ipc.resetGuardRules();
-      set({ snapshot });
-      return true;
-    } catch (err) {
-      set({ error: err });
-      return false;
-    }
-  },
-}));
+  return {
+    snapshot: null,
+    load: () => runLoad(async () => ({ snapshot: await ipc.listGuardRules() })),
+    saveUserRule: (rule) => mutateAndReload(() => ipc.saveUserGuardRule(rule)),
+    deleteUserRule: (ruleId) => mutateAndReload(() => ipc.deleteUserGuardRule(ruleId)),
+    saveException: (ex) => mutateAndReload(() => ipc.saveRuleException(ex)),
+    deleteException: (exceptionId) => mutateAndReload(() => ipc.deleteRuleException(exceptionId)),
+    resetAll: () =>
+      runSave(async () => ({ result: true, patch: { snapshot: await ipc.resetGuardRules() } }), false),
+  };
+});

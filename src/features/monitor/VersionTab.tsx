@@ -1,12 +1,10 @@
+/**
+ * 职责：版本里程碑历史浏览、语义化版本号（`vX.Y.Z`）校验与 CHANGELOG Markdown 草稿生成页签。
+ * 边界与依赖：依赖 `@/core/transport`、`@/ui/primitives` 与 `@/ui/utils`，供 `MonitorDrawer` 嵌入渲染。
+ * 核心不变量/约束：所有统计与条目真实读取后端里程碑数据，版本标签严格按 SemVer 正则校验。
+ */
 import { useCallback, useEffect, useState } from "react";
-import {
-  Check,
-  Copy,
-  GitCommitHorizontal,
-  Loader2,
-  RefreshCw,
-  Tag,
-} from "lucide-react";
+import { Check, Copy, GitCommitHorizontal, Loader2, RefreshCw, Tag } from "lucide-react";
 import type { VersionMilestone } from "@/core/bindings";
 import { describeAppError } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
@@ -28,21 +26,16 @@ export function buildChangelogEntryDraft(params: {
 }): string {
   const date = params.date ?? new Date().toISOString().slice(0, 10);
   const lines = [`## [${params.tag.trim()}] - ${date}`];
-  if (params.summary.trim()) {
-    lines.push("", params.summary.trim());
-  }
+  if (params.summary.trim()) lines.push("", params.summary.trim());
   const cleanChanges = params.changes.map((c) => c.trim()).filter(Boolean);
   if (cleanChanges.length > 0) {
-    lines.push("", "### Changed");
-    for (const item of cleanChanges) {
-      lines.push(`- ${item}`);
-    }
+    lines.push("", "### Changed", ...cleanChanges.map((item) => `- ${item}`));
   }
   return lines.join("\n");
 }
 
 export function VersionTab() {
-  const { t: t3 } = useI18n();
+  const { t } = useI18n();
   const [milestones, setMilestones] = useState<VersionMilestone[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -55,68 +48,50 @@ export function VersionTab() {
     setLoading(true);
     setError(null);
     try {
-      const list = await ipc.listVersionMilestones();
-      setMilestones(list);
+      setMilestones(await ipc.listVersionMilestones());
     } catch (err) {
-      setError(describeAppError(err, t3).summary);
+      setError(describeAppError(err, t).summary);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     void loadMilestones();
   }, [loadMilestones]);
 
   const tagValid = isValidSemverTag(draftTag);
-
   const handleCopy = async (key: string, text: string) => {
     if (await copyToClipboard(text)) {
       setCopiedKey(key);
-      setTimeout(
-        () => setCopiedKey((curr) => (curr === key ? null : curr)),
-        1500,
-      );
+      setTimeout(() => setCopiedKey((curr) => (curr === key ? null : curr)), 1500);
     }
   };
 
   return (
     <div data-testid="monitor-version-tab" className="space-y-3.5">
       <div className="flex items-center justify-end">
-        <Button
-          size="xs"
-          variant="outline"
-          disabled={loading}
-          onClick={() => void loadMilestones()}
-        >
-          <RefreshCw
-            className={loading ? "h-3 w-3 animate-spin" : "h-3 w-3"}
-          />
-          {t3("common.refresh")}
+        <Button size="xs" variant="outline" disabled={loading} onClick={() => void loadMilestones()}>
+          <RefreshCw className={loading ? "h-3 w-3 animate-spin" : "h-3 w-3"} />
+          {t("common.refresh")}
         </Button>
       </div>
 
-      {error && (
-        <InlineNotice tone="error">{error}</InlineNotice>
-      )}
+      {error && <InlineNotice tone="error">{error}</InlineNotice>}
 
       {loading && milestones.length === 0 ? (
         <div className="flex items-center justify-center gap-2 py-8 text-xs text-ink-muted">
           <Loader2 className="h-4 w-4 animate-spin" />
-          <span>{t3("common.refresh")}</span>
+          <span>{t("common.refresh")}</span>
         </div>
       ) : milestones.length === 0 ? (
         <div className="rounded-xl border border-dashed border-hairline py-8 text-center text-xs text-ink-muted">
-          {t3("versions.empty")}
+          {t("versions.empty")}
         </div>
       ) : (
         <div className="space-y-2.5">
           {milestones.map((m) => (
-            <div
-              key={`${m.version}-${m.tag}`}
-              data-milestone-tag={m.tag}
-              className="rounded-xl border border-hairline bg-surface p-3 text-xs space-y-2"
-            >
+            <div key={`${m.version}-${m.tag}`} data-milestone-tag={m.tag} className="rounded-xl border border-hairline bg-surface p-3 text-xs space-y-2">
               <div className="flex items-start justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <GitCommitHorizontal className="h-3.5 w-3.5 text-accent-warm shrink-0" />
@@ -125,56 +100,31 @@ export function VersionTab() {
                     <Tag className="h-2.5 w-2.5" />
                     {m.tag}
                   </Badge>
-                  <span className="font-semibold text-ink-primary">
-                    {m.title}
-                  </span>
+                  <span className="font-semibold text-ink-primary">{m.title}</span>
                 </div>
-                <span className="shrink-0 font-mono text-[10.5px] text-ink-muted">
-                  {m.releasedAt.slice(0, 10)}
-                </span>
+                <span className="shrink-0 font-mono text-[10.5px] text-ink-muted">{m.releasedAt.slice(0, 10)}</span>
               </div>
-
-              {m.summary && (
-                <p className="text-ink-secondary leading-relaxed">{m.summary}</p>
-              )}
-
+              {m.summary && <p className="text-ink-secondary leading-relaxed">{m.summary}</p>}
               {m.changes.length > 0 && (
                 <div className="space-y-1">
                   <div className="text-[10.5px] font-medium text-ink-muted">
-                    {t3("versions.changesCount", { count: m.changes.length })}
+                    {t("versions.changesCount", { count: m.changes.length })}
                   </div>
                   <ul className="list-disc pl-4 space-y-0.5 text-[11.5px] text-ink-secondary">
-                    {m.changes.map((c, idx) => (
-                      <li key={idx}>{c}</li>
-                    ))}
+                    {m.changes.map((c, idx) => <li key={idx}>{c}</li>)}
                   </ul>
                 </div>
               )}
-
               <div className="flex justify-end border-t border-hairline pt-1.5">
                 <Button
                   size="xs"
                   variant="ghost"
                   onClick={() =>
-                    void handleCopy(
-                      m.tag,
-                      buildChangelogEntryDraft({
-                        tag: m.tag,
-                        summary: m.summary,
-                        changes: m.changes,
-                        date: m.releasedAt.slice(0, 10),
-                      }),
-                    )
+                    void handleCopy(m.tag, buildChangelogEntryDraft({ tag: m.tag, summary: m.summary, changes: m.changes, date: m.releasedAt.slice(0, 10) }))
                   }
                 >
-                  {copiedKey === m.tag ? (
-                    <Check className="h-3 w-3 text-accent-emerald" />
-                  ) : (
-                    <Copy className="h-3 w-3" />
-                  )}
-                  {copiedKey === m.tag
-                    ? t3("common.copied")
-                    : t3("versions.copyMarkdown")}
+                  {copiedKey === m.tag ? <Check className="h-3 w-3 text-accent-emerald" /> : <Copy className="h-3 w-3" />}
+                  {copiedKey === m.tag ? t("common.copied") : t("versions.copyMarkdown")}
                 </Button>
               </div>
             </div>
@@ -182,75 +132,32 @@ export function VersionTab() {
         </div>
       )}
 
-      {/* Next Release CHANGELOG Draft Helper (validates vX.Y.Z, copies Markdown cleanly) */}
       <section className="rounded-xl border border-hairline bg-subtle/40 p-3 space-y-2 text-xs">
-        <div className="font-semibold text-ink-primary">
-          {t3("versions.draftTitle")}
-        </div>
+        <div className="font-semibold text-ink-primary">{t("versions.draftTitle")}</div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
           <label className="space-y-1">
-            <span className="text-ink-secondary">
-              {t3("versions.tagLabel")}
-            </span>
-            <input
-              type="text"
-              value={draftTag}
-              onChange={(e) => setDraftTag(e.target.value)}
-              className="h-7 w-full rounded-lg border border-hairline bg-surface px-2 font-mono text-xs text-ink-primary"
-            />
+            <span className="text-ink-secondary">{t("versions.tagLabel")}</span>
+            <input type="text" value={draftTag} onChange={(e) => setDraftTag(e.target.value)} className="h-7 w-full rounded-lg border border-hairline bg-surface px-2 font-mono text-xs text-ink-primary" />
           </label>
           <label className="space-y-1">
-            <span className="text-ink-secondary">
-              {t3("versions.summaryLabel")}
-            </span>
-            <input
-              type="text"
-              value={draftSummary}
-              onChange={(e) => setDraftSummary(e.target.value)}
-              className="h-7 w-full rounded-lg border border-hairline bg-surface px-2 text-xs text-ink-primary"
-            />
+            <span className="text-ink-secondary">{t("versions.summaryLabel")}</span>
+            <input type="text" value={draftSummary} onChange={(e) => setDraftSummary(e.target.value)} className="h-7 w-full rounded-lg border border-hairline bg-surface px-2 text-xs text-ink-primary" />
           </label>
         </div>
-        {!tagValid && (
-          <p className="text-[11px] text-accent-rose">
-            {t3("versions.invalidTag")}
-          </p>
-        )}
+        {!tagValid && <p className="text-[11px] text-accent-rose">{t("versions.invalidTag")}</p>}
         <label className="block space-y-1">
-          <span className="text-ink-secondary">
-            {t3("versions.changesLabel")}
-          </span>
-          <textarea
-            rows={3}
-            value={draftChanges}
-            onChange={(e) => setDraftChanges(e.target.value)}
-            className="w-full rounded-lg border border-hairline bg-surface p-2 text-xs text-ink-primary"
-          />
+          <span className="text-ink-secondary">{t("versions.changesLabel")}</span>
+          <textarea rows={3} value={draftChanges} onChange={(e) => setDraftChanges(e.target.value)} className="w-full rounded-lg border border-hairline bg-surface p-2 text-xs text-ink-primary" />
         </label>
         <div className="flex justify-end">
           <Button
             size="xs"
             variant="accent"
             disabled={!tagValid}
-            onClick={() =>
-              void handleCopy(
-                "draft",
-                buildChangelogEntryDraft({
-                  tag: draftTag,
-                  summary: draftSummary,
-                  changes: draftChanges.split("\n"),
-                }),
-              )
-            }
+            onClick={() => void handleCopy("draft", buildChangelogEntryDraft({ tag: draftTag, summary: draftSummary, changes: draftChanges.split("\n") }))}
           >
-            {copiedKey === "draft" ? (
-              <Check className="h-3 w-3" />
-            ) : (
-              <Copy className="h-3 w-3" />
-            )}
-            {copiedKey === "draft"
-              ? t3("common.copied")
-              : t3("versions.copyMarkdown")}
+            {copiedKey === "draft" ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+            {copiedKey === "draft" ? t("common.copied") : t("versions.copyMarkdown")}
           </Button>
         </div>
       </section>

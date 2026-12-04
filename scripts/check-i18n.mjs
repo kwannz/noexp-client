@@ -16,7 +16,7 @@ const DOMAIN_NAMESPACES = new Map([
   ["chat", new Set(["artifact", "chat", "composer", "composerSkill", "delegate", "fanout", "grounding", "group", "m6", "queue", "reasoning", "side", "starter", "usage"])],
   ["workspace", new Set(["env", "files", "home", "layout", "review", "sidebar", "sidebarTags", "split", "ssh", "terminal", "workspace", "worktreeCleanup"])],
   ["tools", new Set(["browser", "computer", "memory", "narration", "plugins", "schedules", "skills", "slides", "studio", "tasks", "transcription", "video", "wf"])],
-  ["system", new Set(["ask", "bg", "budget", "codeMetrics", "diag", "diagnose", "error", "feedback", "monitor", "monitorTabs", "perm", "permSettings", "roles", "rules", "settings", "trace", "versions"])],
+  ["system", new Set(["ask", "bg", "budget", "diag", "diagnose", "error", "feedback", "monitor", "monitorTabs", "perm", "permSettings", "roles", "rules", "settings", "trace", "versions"])],
 ]);
 
 async function isDirectory(p) {
