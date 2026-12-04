@@ -1,7 +1,7 @@
 /**
  * 职责：Rust `kernel`/`core`/`store`/`app` 自动生成的单一 TypeScript IPC/HTTP 契约类型与命令参数/返回值映射表。
  * 边界与依赖：由 `scripts/gen-bindings.mjs` 自动生成，零外部依赖，请勿手工编辑。
- * 核心不变量/约束：零 `bigint`（所有 `u64`/`usize` 均映射为 `number`），桌面与 Web 壳层共享同一 `Command` 判别联合。
+ * 核心不变量/约束：所有 64 位整数（`u64`/`usize`）统一映射为 `number`，桌面与 Web 壳层共享同一 `Command` 判别联合。
  */
 export type AccountBetaCredit = { status: string, amount: number | null, grantedAt: string | null, };
 export type AccountGroup = { id: number, name: string, };
