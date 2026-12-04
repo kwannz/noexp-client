@@ -23,7 +23,7 @@ import { DesktopUpdateSettings, useDesktopUpdateEditor } from "@/features/settin
 import { ModelRoutingSection } from "@/features/settings/ModelRoutingSection";
 import { PermissionsSection } from "@/features/settings/PermissionsSection";
 import { SaveErrorNotice } from "@/features/settings/SaveErrorNotice";
-import { useNoexpAccount } from "@/features/settings/useNoexpAccount";
+import { useNoexpAccount, type NoexpAccount } from "@/core/account/useNoexpAccount";
 
 const settingsCloseEvent = "settings:request-close";
 export function requestSettingsClose() {
@@ -55,6 +55,7 @@ interface SettingsDrawerProps {
   isSyncingModels: boolean;
   focusApiKeyNonce?: number;
   showGatewaySendGuide?: boolean;
+  account?: NoexpAccount;
 }
 
 export function isSettingsDraftDirty(draft: GlobalConfig | null, config: GlobalConfig | null): boolean {
@@ -79,7 +80,7 @@ export function SettingsDrawer({
   open, onClose, config, models, modelCatalogStatus = "idle", modelCatalogError = null,
   theme, onThemeChange, themePreset = "paper", onThemePresetChange,
   onSaveConfig, onSyncModels, onAccountConfigChanged, onTestConnection,
-  isSyncingModels, focusApiKeyNonce = 0, showGatewaySendGuide = false,
+  isSyncingModels, focusApiKeyNonce = 0, showGatewaySendGuide = false, account: externalAccount,
 }: SettingsDrawerProps) {
   const { t } = useI18n();
   const [draft, setDraft] = useState<GlobalConfig | null>(config);
@@ -119,8 +120,7 @@ export function SettingsDrawer({
   }, [open, focusApiKeyNonce]);
 
   const updates = useDesktopUpdateEditor(open);
-  const account = useNoexpAccount(open, (next) => {
-    onAccountConfigChanged?.(next);
+  const syncDraftFromConfig = useCallback((next: GlobalConfig) => {
     setDraft((previous) => {
       if (!previous) return next;
       const editedKey = Boolean(config && (previous.apiKey !== config.apiKey || previous.hasApiKey !== config.hasApiKey));
@@ -131,7 +131,15 @@ export function SettingsDrawer({
         keychainDegraded: next.keychainDegraded,
       };
     });
+  }, [config]);
+  const fallbackAccount = useNoexpAccount(!externalAccount && open, (next) => {
+    onAccountConfigChanged?.(next);
+    syncDraftFromConfig(next);
   });
+  const account = externalAccount ?? fallbackAccount;
+  useEffect(() => {
+    if (open && externalAccount && config) syncDraftFromConfig(config);
+  }, [open, externalAccount, config, syncDraftFromConfig]);
 
   const saveDraft = async (next: GlobalConfig) => {
     if (!account.canSaveSettings()) return false;

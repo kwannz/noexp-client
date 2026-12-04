@@ -5,15 +5,16 @@
  */
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  AlertTriangle, ArrowDown, Box, Brain, ChevronDown, ChevronRight,
-  Code2, GitBranch, KeyRound, Layers, RotateCcw, Sparkles, X,
+  AlertCircle, AlertTriangle, ArrowDown, Box, Brain, ChevronDown, ChevronRight,
+  Code2, GitBranch, KeyRound, Layers, RefreshCw, RotateCcw, Sparkles, X,
 } from "lucide-react";
+import { recoveryActionForErrorCode } from "@/core/account/recovery";
 import type { ArtifactPreview } from "@/core/artifacts";
 import type { InterruptedRunInfo, MemoryEntry, MessageNode, RunPhase, Skill } from "@/core/bindings";
 import { describeAppError } from "@/core/errors";
 import { useI18n, type TranslationKey } from "@/core/i18n";
 import { logWarn } from "@/core/log";
-import { ipc } from "@/core/transport";
+import { ipc, isTauriRuntime } from "@/core/transport";
 import { Presence, PRESS_TRANSITION } from "@/ui/motion";
 import { Badge, Button } from "@/ui/primitives";
 import { cn } from "@/ui/utils";
@@ -52,8 +53,14 @@ interface ChatStreamProps {
   onContinueInterruptedRun?: (prompt: string) => void;
   groundingWarningsByMessage?: Record<string, string[]>;
   workflowPlanSlot?: ReactNode;
+  turnError?: unknown;
+  purchaseUrl?: string | null;
+  onDismissTurnError?: () => void;
+  onRecoverySignIn?: () => void;
+  onRetryTurn?: () => void;
 }
 
+const NO_SIBLINGS: readonly string[] = [];
 const STARTER_CARDS: Array<{ icon: typeof Box; badgeKey: TranslationKey; titleKey: TranslationKey; promptKey: TranslationKey }> = [
   { icon: Box, badgeKey: "starter.shenron.badge", titleKey: "starter.shenron.title", promptKey: "starter.shenron.prompt" },
   { icon: Sparkles, badgeKey: "starter.dashboard.badge", titleKey: "starter.dashboard.title", promptKey: "starter.dashboard.prompt" },
@@ -66,6 +73,7 @@ export function ChatStream({
   harnessPhase, hasApiKey, gatewayLabel, scrollSignal, onOpenSettings, onSwitchBranch,
   onRetryWithModel, onForkFromMessage, onReturnToParent, contextEndMessageId, onToggleMute,
   onPreviewArtifact, onQuickPrompt, interruptedRuns, onContinueInterruptedRun, groundingWarningsByMessage, workflowPlanSlot,
+  turnError = null, purchaseUrl = null, onDismissTurnError, onRecoverySignIn, onRetryTurn,
 }: ChatStreamProps) {
   const { t, locale } = useI18n();
   const groupBots = useGroupStore((state) => (conversationId ? state.groups[conversationId]?.bots : undefined));
@@ -287,11 +295,6 @@ export function ChatStream({
     overscan: DEFAULT_OVERSCAN_ITEMS, gapPx: DEFAULT_MESSAGE_GAP_PX, stickyBottom: autoFollow, pinnedIndex,
   }), [itemIds, estimatedHeights, measureVersion, scrollTop, viewportHeight, autoFollow, pinnedIndex]);
 
-  const streamSignature = useMemo(() => {
-    const last = activePath[activePath.length - 1];
-    return last ? `${activePath.length}:${last.id}:${last.content.length}:${last.reasoning?.length ?? 0}` : "0";
-  }, [activePath]);
-
   const handleScroll = useCallback(() => scrollControllerRef.current?.handleScroll(scrollContainerRef.current), []);
 
   useEffect(() => {
@@ -300,9 +303,9 @@ export function ChatStream({
     const el = scrollContainerRef.current;
     if (el) controller.followIfActive(el);
     else bottomRef.current?.scrollIntoView({ behavior: streamingMessageId ? "auto" : "smooth", block: "end" });
-  }, [streamSignature, streamingMessageId, autoFollow, measureVersion]);
+  }, [activePath.length, streamingMessageId, autoFollow, measureVersion]);
 
-  if (activePath.length === 0 && emptyView === "examples") {
+  if (activePath.length === 0 && emptyView === "examples" && turnError == null) {
     return (
       <div className="flex-1 overflow-y-auto px-5 sm:px-8 py-10 flex items-center justify-center">
         <div className="w-full max-w-[700px] text-center space-y-6 animate-surface-enter">
@@ -413,7 +416,7 @@ export function ChatStream({
               const msg = activePath[idx];
               if (!msg) return null;
               const parent = msg.parentId ? nodes[msg.parentId] : null;
-              const siblings = parent ? parent.childrenIds : [msg.id];
+              const siblings = parent ? parent.childrenIds : NO_SIBLINGS;
               const isStreamingThis = streamingMessageId === msg.id && isPhaseActive;
               const msgWarnings = groundingWarningsByMessage?.[msg.id] ?? [];
 
@@ -453,6 +456,53 @@ export function ChatStream({
           </div>
 
           {virtualWindow.bottomSpacerPx > 0 && <div aria-hidden="true" style={{ height: `${virtualWindow.bottomSpacerPx}px` }} />}
+          {turnError != null && (() => {
+            const errView = describeAppError(turnError, t);
+            const recovery = recoveryActionForErrorCode(errView.code);
+            const desktop = isTauriRuntime();
+            const ctaClass = cn("inline-flex items-center gap-1.5 h-7 px-3 rounded-lg bg-accent-warm text-white text-xs font-medium hover:opacity-90 active:scale-[0.98] duration-fast shrink-0", PRESS_TRANSITION);
+            const handleRecoveryClick = () => {
+              if (recovery?.kind === "top_up") {
+                if (desktop) void ipc.openNoexpPage("purchase").catch((err) => { logWarn("account", "chat_open_purchase_failed", err); onOpenSettings(); });
+                else onOpenSettings();
+              } else if (recovery?.kind === "sign_in") {
+                (onRecoverySignIn ?? onOpenSettings)();
+              } else {
+                onOpenSettings();
+              }
+            };
+            return (
+              <div data-testid="chat-turn-error-card" data-error-code={errView.code} role="alert"
+                className="mt-4 rounded-xl border border-accent-rose/35 bg-surface px-4 py-3 text-xs space-y-2.5 animate-surface-enter">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-start gap-2 min-w-0">
+                    <AlertCircle className="h-4 w-4 text-accent-rose shrink-0 mt-0.5" />
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="font-medium text-ink-primary">{errView.summary}</div>
+                      <div className="text-ink-secondary">{errView.nextStep}</div>
+                      {recovery?.kind === "top_up" && <div className="text-[11px] text-ink-muted">{t("account.minimumTopUpHint")}</div>}
+                    </div>
+                  </div>
+                  {onDismissTurnError && (
+                    <button type="button" onClick={onDismissTurnError} aria-label={t("common.close")} className="p-0.5 rounded text-ink-muted hover:text-ink-primary shrink-0">
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-hairline">
+                  <span className="font-mono text-[11px] text-ink-muted">{errView.code}</span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {recovery && (recovery.kind === "top_up" && !desktop && purchaseUrl ? (
+                      <a data-testid="chat-error-recovery-cta" data-recovery-kind="top_up" href={purchaseUrl} target="_blank" rel="noopener noreferrer" className={ctaClass}>{t(recovery.labelKey)}</a>
+                    ) : (
+                      <button type="button" data-testid="chat-error-recovery-cta" data-recovery-kind={recovery.kind} onClick={handleRecoveryClick} className={ctaClass}>{t(recovery.labelKey)}</button>
+                    ))}
+                    {onRetryTurn && <Button variant="outline" size="xs" data-testid="chat-error-retry-btn" onClick={onRetryTurn}><RefreshCw className="h-3 w-3" />{t("common.retry")}</Button>}
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
           <Presence testId="chat-workflow-plan-slot" className="mt-4">{workflowPlanSlot}</Presence>
 
           {visibleTraceDelegates.length > 0 && (

@@ -64,7 +64,7 @@ test("[NC-CL-09] frontend account commands handle failed discovery, cancellation
   const { createIpc, createHttpShellClient, initialAccountState, reduceAccount, createTranslator, describeAppError } = await bundleHarness(bundleDir, "account-transport", [
     'export { createIpc } from "@/core/transport";',
     'export { createHttpShellClient } from "@/core/transport/httpShell";',
-    'export { initialAccountState, reduceAccount } from "@/features/settings/accountFlow";',
+    'export { initialAccountState, reduceAccount } from "@/core/account/accountFlow";',
     'export { createTranslator } from "@/core/i18n";',
     'export { describeAppError } from "@/core/errors";',
   ]);

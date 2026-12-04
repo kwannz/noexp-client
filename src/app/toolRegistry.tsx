@@ -110,12 +110,13 @@ function SettingsTool({ open, onClose }: DrawerToolProps) {
   const config = useShellStore((s) => s.config);
   const focusApiKeyNonce = useShellStore((s) => s.settingsFocusApiKeyNonce);
   const showGatewaySendGuide = useChatStore((s) => Object.keys(s.pendingGatewaySends).length > 0);
-  const { catalog, theme, saveConfig } = useToolServices();
+  const { account, catalog, theme, saveConfig } = useToolServices();
   return (
     <DesktopUpdateProvider settingsOpen={open}>
       <SettingsDrawer
         open={open}
         onClose={onClose}
+        account={account}
         isSyncingModels={catalog.syncing}
         focusApiKeyNonce={focusApiKeyNonce}
         showGatewaySendGuide={showGatewaySendGuide}

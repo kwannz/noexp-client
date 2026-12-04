@@ -1,4 +1,10 @@
+/**
+ * 职责：单会话聊天工作区组装（主会话与侧聊共用），衔接消息流、内联错误恢复、审批横幅、压缩提示、编辑器与空态引导页。
+ * 边界与依赖：归属 `src/app/`，编排 `@/features/chat/*`、`@/features/preview/*`、`@/core/account/*` 与 `@/core/runStore`。
+ * 核心不变量/约束：草稿与附件按会话隔离持久化；网关拒绝错误原位展示恢复动作与一键重试，零重复状态轮询。
+ */
 import { useMemo, type ReactNode, type RefObject } from "react";
+import type { NoexpAccount } from "@/core/account/useNoexpAccount";
 import type { ArtifactPreview } from "@/core/artifacts";
 import type { AskRequest, BrowserSpaceState, GlobalConfig, PermissionMode, RunUsagePayload, Skill } from "@/core/bindings";
 import { selectConversationRunView, useRunStore } from "@/core/runStore";
@@ -24,10 +30,10 @@ type Actions = Pick<ReturnType<typeof useWorkspaceActions>,
   "handleSwitchBranch" | "handleSelectPreset" | "handleResolveApproval" | "handleAppendToDraft" | "handleCancelCompaction">;
 
 interface ChatWorkspaceProps {
-  /** The empty-chat home's starting points, given this chat's own openers (CREAO-17: the video studio). */
-  welcomeActions?: (open: { video?: () => void }) => ReactNode;
+  welcomeActions?: () => ReactNode;
   conversationId: string | null;
   actions: Actions;
+  account?: NoexpAccount;
   config: GlobalConfig | null;
   presets: Skill[];
   spaces: BrowserSpaceState[];
@@ -46,9 +52,7 @@ interface ChatWorkspaceProps {
   onPreviewArtifact: (artifact: ArtifactPreview) => void;
   onOpenSettings: () => void;
   onOpenSkillsDrawer: (conversationId: string | null) => void;
-  /** CREAO-03: `/workflow` in the composer. */
   onOpenWorkflows?: () => void;
-  /** CREAO-12: `/workflow run` in the composer runs this conversation's approved plan. */
   onRunWorkflow?: (conversationId: string) => void;
   onSelectSpace?: (id: string) => void;
   onChangePermissionMode?: (mode: PermissionMode) => void;
@@ -57,16 +61,16 @@ interface ChatWorkspaceProps {
 
 export function ChatWorkspace({
   welcomeActions,
-  conversationId, actions, config, presets, spaces, selectedPresetId, gatewayConnected, gatewayHostLabel,
+  conversationId, actions, account, config, presets, spaces, selectedPresetId, gatewayConnected, gatewayHostLabel,
   dismissPopovers, usage, approvals, groundingWarningsByMessage, inputRef, autoFocus, workflowPlanSlot,
   onForkFromMessage, onReturnToParent, onPreviewArtifact, onOpenSettings, onOpenSkillsDrawer, onOpenWorkflows, onRunWorkflow, onSelectSpace, onChangePermissionMode, showToast,
 }: ChatWorkspaceProps) {
   const tree = useChatStore((state) => conversationId ? state.trees[conversationId] : null);
+  const turnError = useChatStore((state) => (conversationId ? state.turnErrors[conversationId] ?? null : null));
   const draft = useChatStore((state) => selectChatDraft(state, conversationId));
   const updateDraft = useChatStore((state) => state.updateDraft);
   const group = useGroupStore((state) => (conversationId ? state.groups[conversationId] : undefined));
   const roundRunning = Boolean(group?.activeRoundId);
-  // Queued and injected messages start single-assistant runs, which a group does not use.
   const isGroup = (group?.bots.length ?? 0) > 0;
   const runs = useRunStore((s) => s.runs);
   const latest = useRunStore((s) => s.latestRunIdByConversation);
@@ -77,40 +81,69 @@ export function ChatWorkspace({
   const send = (text?: string, clearDraftOnSuccess = false) => actions.handleSend(text, { conversationId, clearDraftOnSuccess });
 
   const { t } = useI18n();
-  // CREAO-03: `/slide` opens the latest finished reply on this branch as a deck, when it shows text.
   const latestReply = [...(tree?.activePath ?? [])].reverse().find((message) => message.role === "assistant");
   const latestReplyText = latestReply && latestReply.id !== run.streamingMessageId
     ? extractDelegateCardsFromContent(latestReply.content, latestReply.id).remainingText : "";
   const openLatestReplyDeck = latestReply && latestReplyText.trim()
     ? () => onPreviewArtifact(replyDeckArtifact(latestReply, latestReplyText, t("slides.title"))) : undefined;
-  // CREAO-09: `/narrate` opens the same reply in the narration tool.
   const openLatestReplyNarration = latestReply && latestReplyText.trim()
     ? () => onPreviewArtifact(replyNarrationArtifact(latestReply, latestReplyText, t("narration.title"))) : undefined;
-  // CREAO-08: `/video` opens this conversation's local video studio in Preview.
   const openVideoStudio = conversationId
     ? () => onPreviewArtifact(videoStudioArtifact(conversationId, t("video.title"))) : undefined;
-  // CREAO-15: `/transcribe` opens this conversation's offline transcription tool in Preview.
   const openTranscription = conversationId
     ? () => onPreviewArtifact(transcriptionStudioArtifact(conversationId, t("transcription.title"))) : undefined;
-  // CREAO-13: `/image` adds the request for SVG artwork after the draft, through the one draft-append path.
   const draftImage = () => actions.handleAppendToDraft(t("composer.imageDraftPrompt"), conversationId);
   useDraftPersistence(conversationId, {
     onReplacedOtherEdit: () => showToast(t("chat.draftReplacedElsewhere")),
     onSaveFailed: (err) => showToast(err, "error"),
     onUnsavedAtClose: () => showToast(t("chat.draftNotSavedAtClose")),
   });
-  // CREAO-11: attached files live in this page's memory only; after a reload say how many are gone.
   useAttachmentsAtReload(conversationId, draft.attachments.length,
     (count) => showToast(t("chat.attachmentsLostAtReload", { count })),
     () => showToast(t("app.tabMemoryFailed")));
+
+  const lastPathNode = tree?.activePath[tree.activePath.length - 1] ?? null;
+  const errorMessageId = typeof turnError === "object" && turnError !== null && "messageId" in turnError && typeof turnError.messageId === "string"
+    ? turnError.messageId
+    : null;
+  const retryAssistantId = errorMessageId && tree?.nodes[errorMessageId]?.role === "assistant"
+    ? errorMessageId
+    : lastPathNode?.role === "assistant" ? lastPathNode.id : null;
+  const canRetryTurn = Boolean(retryAssistantId || (lastPathNode?.role === "user" && lastPathNode.content.trim()));
+
+  const handleRetryTurn = () => {
+    if (retryAssistantId) {
+      void actions.handleRetryWithModel(retryAssistantId, conversationId);
+    } else if (lastPathNode?.role === "user" && lastPathNode.content.trim()) {
+      void send(lastPathNode.content);
+    }
+  };
+
+  const handleRecoverySignIn = () => {
+    const devName = account?.status?.suggestedDeviceName?.trim() || t("account.defaultDeviceName");
+    if (account && account.local && !account.status?.signedIn) {
+      void account.startSignIn(devName);
+      return;
+    }
+    if (account && account.local && account.status?.setupNeeded) {
+      void account.setup(devName);
+      return;
+    }
+    onOpenSettings();
+  };
+
   const ownerApprovals = approvals.filter((item) => item.conversationId === conversationId);
-  const quiet = tree && run.harnessPhase === "idle" && !ownerApprovals.length && !tree.interruptedRuns.length && !workflowPlanSlot;
+  const quiet = tree && run.harnessPhase === "idle" && !ownerApprovals.length && !tree.interruptedRuns.length && !workflowPlanSlot && turnError == null;
   const emptyView = welcomeActions ? "examples" : quiet ? (tree.conversation.parentConversationId ? "side" : "main") : null;
   const stream = <ChatStream emptyView={emptyView} conversationId={conversationId} activePath={tree?.activePath ?? []} nodes={tree?.nodes ?? {}}
       activePreset={activePreset} streamingMessageId={run.streamingMessageId} harnessPhase={run.harnessPhase}
       hasApiKey={gatewayConnected} gatewayLabel={gatewayHostLabel} scrollSignal={draft.scrollSignal}
       interruptedRuns={tree?.interruptedRuns} groundingWarningsByMessage={groundingWarningsByMessage}
       contextEndMessageId={tree?.conversation.contextEndMessageId} workflowPlanSlot={workflowPlanSlot}
+      turnError={turnError} purchaseUrl={account?.status?.pages.purchase ?? null}
+      onDismissTurnError={() => useChatStore.getState().setTurnError(conversationId, null)}
+      onRecoverySignIn={handleRecoverySignIn}
+      onRetryTurn={canRetryTurn ? handleRetryTurn : undefined}
       onContinueInterruptedRun={(text) => void send(text)} onOpenSettings={onOpenSettings}
       onSwitchBranch={(parent, child) => void actions.handleSwitchBranch(parent, child, conversationId)}
       onRetryWithModel={(id) => void actions.handleRetryWithModel(id, conversationId)} onForkFromMessage={onForkFromMessage}
@@ -139,7 +172,7 @@ export function ChatWorkspace({
       onRunWorkflow={conversationId && onRunWorkflow ? () => onRunWorkflow(conversationId) : undefined}
       onSelectSpace={onSelectSpace} isStreaming={run.isStreaming || roundRunning} isEnhancing={draft.enhancing}
       groupBots={group?.bots}
-      harnessPhase={run.harnessPhase} phaseDetail={run.phaseDetail}
+      harnessPhase={turnError != null && run.harnessPhase === "failed" ? "idle" : run.harnessPhase} phaseDetail={run.phaseDetail}
       onEnhancePrompt={() => void actions.handleEnhancePrompt(conversationId)} onSend={() => void send()}
       onQueueSend={isGroup ? undefined : () => void queue.handleEnqueue(draft.text, draft.attachments).then((ok) => {
         if (ok) updateDraft(conversationId, (current) => ({
@@ -159,10 +192,8 @@ export function ChatWorkspace({
       reasoningEffort={draft.reasoningEffort ?? tree?.conversation.reasoningEffort ?? config?.defaultReasoningEffort ?? "default"}
       onChangeReasoningEffort={(reasoningEffort) => updateDraft(conversationId, { reasoningEffort })} />
     {welcomeActions && <div className="workspace-home-shortcuts">
-      {welcomeActions({ video: openVideoStudio })}
+      {welcomeActions()}
       <div className="workspace-home-secondary">
-        {/* Connected, the top bar's pill names the gateway; only the missing setup is repeated here. */}
-        {!gatewayConnected && <button type="button" onClick={onOpenSettings}>{t("chat.configureGatewayTitle")}</button>}
         <details><summary>{t("home.examples")}</summary>{stream}</details>
       </div>
     </div>}

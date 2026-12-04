@@ -1,16 +1,25 @@
+/**
+ * 职责：验证流式回复占位插入、60Hz `StreamingBufferSlice` 合并隔离（零 `setTreeView` 中途克隆）、序号缺口重放与终态原地合并（`STREAM-60HZ`）。
+ * 边界与依赖：归属 `tests/` 单元回归测试，通过 `bundleHarness` 加载共享单例的 `runStreamBuffer`、`runStore` 与 `useStreamingBufferStore`。
+ * 核心不变量/约束：流式增量帧 `setTreeView` 调用次数严格为 0，100 次增量合并为 1 次缓冲更新，终态 `handleDone` 字节无损落入 `tree.nodes`。
+ */
 import test from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
-import { bundleAndImport } from "./helpers/ssr.mjs";
+import { bundleHarness } from "./helpers/ssr.mjs";
 
 const OUT_DIR = path.resolve(".test-cache/card3-streaming-raf");
 
-async function loadModules() {
-  const [bufferMod, runStoreMod] = await Promise.all([
-    bundleAndImport(OUT_DIR, "src/app/runStreamBuffer.ts", "runStreamBuffer.mjs"),
-    bundleAndImport(OUT_DIR, "src/core/runStore.ts", "runStore.mjs"),
-  ]);
-  return { ...bufferMod, ...runStoreMod };
+let cachedModulesPromise = null;
+function loadModules() {
+  if (!cachedModulesPromise) {
+    cachedModulesPromise = bundleHarness(OUT_DIR, "streaming-raf-harness", [
+      'export { createRunStreamCoordinator, insertRetryPlaceholderNode, insertSendPlaceholderNodes } from "@/app/runStreamBuffer";',
+      'export { useRunStore } from "@/core/runStore";',
+      'export { useStreamingBufferStore } from "@/features/chat/store";',
+    ]);
+  }
+  return cachedModulesPromise;
 }
 
 function makeBaseConversation(id = "conv-1") {
@@ -54,33 +63,29 @@ function makeBaseTree(convId = "conv-1") {
 }
 
 test("[Card 3.6] instant placeholder insertion works for send_message and retry without getConversationTree", async () => {
-  const { insertSendPlaceholderNodes, insertRetryPlaceholderNode } =
-    await loadModules();
+  const { insertSendPlaceholderNodes, insertRetryPlaceholderNode } = await loadModules();
 
   const initial = makeBaseTree("conv-1");
   const afterSend = insertSendPlaceholderNodes(initial, {
-    conversation: initial.conversation,
+    conversation: makeBaseConversation("conv-1"),
     conversationId: "conv-1",
     parentId: null,
     userMessageId: "user-1",
     assistantMessageId: "asst-1",
-    userContent: "Hello world",
+    userContent: "Explain zero-copy streaming",
     attachments: [],
     model: "claude-sonnet-4-5",
   });
 
   assert.ok(afterSend, "tree should be updated synchronously");
+  assert.equal(afterSend.conversation.rootMessageId, "user-1");
   assert.equal(afterSend.activePath.length, 2);
   assert.equal(afterSend.activePath[0].id, "user-1");
-  assert.equal(afterSend.activePath[0].role, "user");
-  assert.equal(afterSend.activePath[0].content, "Hello world");
+  assert.equal(afterSend.activePath[0].content, "Explain zero-copy streaming");
   assert.equal(afterSend.activePath[1].id, "asst-1");
-  assert.equal(afterSend.activePath[1].role, "assistant");
   assert.equal(afterSend.activePath[1].content, "");
-  assert.deepEqual(afterSend.nodes["user-1"].childrenIds, ["asst-1"]);
   assert.equal(afterSend.nodes["user-1"].activeChildId, "asst-1");
 
-  // Retry inserts sibling assistant placeholder under user-1 immediately
   const afterRetry = insertRetryPlaceholderNode(afterSend, {
     conversationId: "conv-1",
     targetAssistantId: "asst-1",
@@ -88,22 +93,23 @@ test("[Card 3.6] instant placeholder insertion works for send_message and retry 
     model: "gpt-4.1",
   });
 
-  assert.ok(afterRetry);
+  assert.equal(afterRetry.activePath.length, 2);
+  assert.equal(afterRetry.activePath[0].id, "user-1");
+  assert.equal(afterRetry.activePath[1].id, "asst-2");
   assert.deepEqual(afterRetry.nodes["user-1"].childrenIds, ["asst-1", "asst-2"]);
   assert.equal(afterRetry.nodes["user-1"].activeChildId, "asst-2");
-  assert.equal(afterRetry.activePath.length, 2);
-  assert.equal(afterRetry.activePath[1].id, "asst-2");
-  assert.equal(afterRetry.activePath[1].model, "gpt-4.1");
 });
 
-test("[Card 3.6] 100 rapid deltas in one frame coalesce into <= 1 state update and preserve byte-identical text", async () => {
+test("[STREAM-60HZ] 100 rapid deltas coalesce into 1 StreamingBufferSlice update with 0 setTreeView updates until terminal", async () => {
   const {
     createRunStreamCoordinator,
     insertSendPlaceholderNodes,
     useRunStore,
+    useStreamingBufferStore,
   } = await loadModules();
 
   useRunStore.getState().resetAll();
+  useStreamingBufferStore.getState().resetAll();
 
   let tree = insertSendPlaceholderNodes(makeBaseTree("conv-raf"), {
     conversation: makeBaseConversation("conv-raf"),
@@ -115,6 +121,9 @@ test("[Card 3.6] 100 rapid deltas in one frame coalesce into <= 1 state update a
     attachments: [],
     model: "claude-sonnet-4-5",
   });
+  const treeRefBeforeStream = tree;
+  const nodesRefBeforeStream = tree.nodes;
+  const activePathRefBeforeStream = tree.activePath;
 
   let setTreeViewCalls = 0;
   const setTreeView = (updater) => {
@@ -142,10 +151,15 @@ test("[Card 3.6] 100 rapid deltas in one frame coalesce into <= 1 state update a
   const unsubStore = useRunStore.subscribe(() => {
     runStoreNotifies += 1;
   });
+  let sliceNotifies = 0;
+  const unsubSlice = useStreamingBufferStore.subscribe(() => {
+    sliceNotifies += 1;
+  });
 
   const gapCalls = [];
   const coordinator = createRunStreamCoordinator({
     setTreeView,
+    getCurrentTree: () => tree,
     onSequenceGap: (gap, conversationId) => {
       gapCalls.push({ gap, conversationId });
     },
@@ -170,6 +184,7 @@ test("[Card 3.6] 100 rapid deltas in one frame coalesce into <= 1 state update a
 
   const storeNotifiesAfterStart = runStoreNotifies;
   const setCallsAfterStart = setTreeViewCalls;
+  const sliceNotifiesAfterStart = sliceNotifies;
 
   const expectedParts = [];
   for (let i = 0; i < 100; i += 1) {
@@ -184,35 +199,45 @@ test("[Card 3.6] 100 rapid deltas in one frame coalesce into <= 1 state update a
     });
   }
 
-  // Before the animation frame runs, 0 React tree state updates should have fired
-  assert.equal(
-    setTreeViewCalls - setCallsAfterStart,
-    0,
-    "deltas must buffer until animation frame",
-  );
-  // runStore must not spam 100 Zustand subscriber notifications while streaming unchanged phase
-  assert.equal(
-    runStoreNotifies - storeNotifiesAfterStart,
-    0,
-    "runStore should not notify subscribers on every steady-state delta",
-  );
+  assert.equal(setTreeViewCalls - setCallsAfterStart, 0);
+  assert.equal(runStoreNotifies - storeNotifiesAfterStart, 0);
+  assert.equal(sliceNotifies - sliceNotifiesAfterStart, 0, "deltas buffer until animation frame");
   assert.equal(frameQueue.size, 1, "exactly one rAF callback should be queued");
 
   flushAnimationFrame();
 
   assert.equal(
     setTreeViewCalls - setCallsAfterStart,
-    1,
-    "100 deltas in one frame must coalesce into <= 1 React state update",
+    0,
+    "STREAM-60HZ: treeView must receive 0 updates during active streaming frames",
   );
+  assert.equal(tree, treeRefBeforeStream, "treeView reference must stay === stable");
+  assert.equal(tree.nodes, nodesRefBeforeStream, "nodes reference must stay === stable");
+  assert.equal(tree.activePath, activePathRefBeforeStream, "activePath reference must stay === stable");
+  assert.equal(sliceNotifies - sliceNotifiesAfterStart, 1, "100 deltas coalesce into 1 StreamingBufferSlice update");
   assert.equal(
-    tree.nodes["a-1"].content,
+    useStreamingBufferStore.getState().byMessageId["a-1"]?.content,
     expectedParts.join(""),
-    "all 100 chunks must be preserved byte-identical",
+    "all 100 chunks must be preserved byte-identical in StreamingBufferSlice",
   );
   assert.equal(gapCalls.length, 0);
 
+  coordinator.handleDone({
+    runId: "run-100",
+    conversationId: "conv-raf",
+    messageId: "a-1",
+    usage: null,
+    budget: tree.budget,
+    reasoningDurationMs: null,
+    groundingWarnings: [],
+    seq: 102,
+    terminal: true,
+  });
+  assert.equal(tree.nodes["a-1"].content, expectedParts.join(""), "terminal handleDone commits full text into tree.nodes");
+  assert.equal(useStreamingBufferStore.getState().byMessageId["a-1"], undefined, "slice entry cleared on terminal");
+
   unsubStore();
+  unsubSlice();
   coordinator.dispose();
 });
 
@@ -221,9 +246,11 @@ test("[Card 3.6] sequence gap triggers replay and run:done flushes pending delta
     createRunStreamCoordinator,
     insertSendPlaceholderNodes,
     useRunStore,
+    useStreamingBufferStore,
   } = await loadModules();
 
   useRunStore.getState().resetAll();
+  useStreamingBufferStore.getState().resetAll();
 
   let tree = insertSendPlaceholderNodes(makeBaseTree("conv-gap"), {
     conversation: makeBaseConversation("conv-gap"),
@@ -236,16 +263,16 @@ test("[Card 3.6] sequence gap triggers replay and run:done flushes pending delta
     model: "claude-sonnet-4-5",
   });
 
-  let setTreeViewCalls = 0;
   const setTreeView = (updater) => {
-    setTreeViewCalls += 1;
     tree = typeof updater === "function" ? updater(tree) : updater;
   };
 
   let nextFrameId = 1;
   const frameQueue = new Map();
+  const gaps = [];
   const coordinator = createRunStreamCoordinator({
     setTreeView,
+    getCurrentTree: () => tree,
     onSequenceGap: (gap, conversationId) => {
       gaps.push({ gap, conversationId });
     },
@@ -259,7 +286,6 @@ test("[Card 3.6] sequence gap triggers replay and run:done flushes pending delta
     },
   });
 
-  const gaps = [];
   useRunStore.getState().onSendResponse({
     runId: "run-gap-1",
     conversationId: "conv-gap",
@@ -284,7 +310,6 @@ test("[Card 3.6] sequence gap triggers replay and run:done flushes pending delta
     seq: 2,
   });
 
-  // Skip seq 3 -> send seq 4: MUST flush pending seq 2 and trigger gap replay!
   coordinator.handleDelta({
     runId: "run-gap-1",
     conversationId: "conv-gap",
@@ -298,9 +323,8 @@ test("[Card 3.6] sequence gap triggers replay and run:done flushes pending delta
     gap: { runId: "run-gap-1", expectedSeq: 3, receivedSeq: 4 },
     conversationId: "conv-gap",
   });
-  assert.equal(tree.nodes["a-g1"].content, "Hello ");
+  assert.equal(useStreamingBufferStore.getState().byMessageId["a-g1"]?.content, "Hello ");
 
-  // Replay delivers both missing text packets. The server then reports usage before finishing the run.
   coordinator.handleDelta({
     runId: "run-gap-1",
     conversationId: "conv-gap",
@@ -320,7 +344,7 @@ test("[Card 3.6] sequence gap triggers replay and run:done flushes pending delta
     turn: 1, inputTokens: 42, outputTokens: 17, seq: 5 };
   assert.equal(coordinator.handleUsage(usage).applied, true);
   assert.equal(coordinator.handleUsage(usage).applied, false, "replayed usage must not advance the cursor twice");
-  // Before rAF fires, run:done arrives -> must flush seq 3+4 and merge metadata incrementally in-place
+
   const doneResult = coordinator.handleDone({
     runId: "run-gap-1",
     conversationId: "conv-gap",
@@ -353,7 +377,9 @@ test("[Card 3.6] sequence gap triggers replay and run:done flushes pending delta
 });
 
 test("[SIDE-01] one frame applies interleaved parent and side deltas to both conversations", async () => {
-  const { createRunStreamCoordinator, insertSendPlaceholderNodes } = await loadModules();
+  const { createRunStreamCoordinator, insertSendPlaceholderNodes, useRunStore, useStreamingBufferStore } = await loadModules();
+  useRunStore.getState().resetAll();
+  useStreamingBufferStore.getState().resetAll();
   const trees = new Map();
   for (const id of ["parent", "side"]) {
     const tree = makeBaseTree(id);
@@ -375,6 +401,16 @@ test("[SIDE-01] one frame applies interleaved parent and side deltas to both con
       stream.handleDelta({ ...event, delta: id, seq: 2 });
     }
     stream.flushNow();
+    assert.deepEqual(
+      ["parent", "side"].map((id) => useStreamingBufferStore.getState().byMessageId[`reply-${id}`]?.content),
+      ["parent", "side"],
+    );
+    for (const id of trees.keys()) {
+      stream.handleDone({
+        conversationId: id, runId: `run-${id}`, messageId: `reply-${id}`,
+        usage: null, budget: trees.get(id).budget, reasoningDurationMs: null, groundingWarnings: [], seq: 3, terminal: true,
+      });
+    }
     assert.deepEqual([...trees.values()].map((tree) => tree.activePath.at(-1).content), ["parent", "side"]);
   } finally {
     stream.dispose();

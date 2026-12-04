@@ -9,7 +9,7 @@ import { bundleHarness } from "./helpers/ssr.mjs";
 await mkdir(".test-cache", { recursive: true });
 const dir = await mkdtemp(path.resolve(".test-cache/account-settings-"));
 const { initialAccountState, reduceAccount, canSignInHere, AccountOverview, I18nProvider, AccountSection, describeAppError, createTranslator } = await bundleHarness(dir, "account-settings", [
-  'export { initialAccountState, reduceAccount, canSignInHere } from "@/features/settings/accountFlow";',
+  'export { initialAccountState, reduceAccount, canSignInHere } from "@/core/account/accountFlow";',
   'export { AccountOverview } from "@/features/settings/AccountOverview";',
   'export { I18nProvider, createTranslator } from "@/core/i18n";',
   'export { AccountSection } from "@/features/settings/AccountSection";',

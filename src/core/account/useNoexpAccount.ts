@@ -1,12 +1,18 @@
+/**
+ * 职责：全局共享的 `ai.noexp.net` 账户生命周期 Hook（OAuth 登录、余额刷新、前台回焦防抖同步与配置写锁协调，`GTM-01`）。
+ * 边界与依赖：归属 `src/core/account/`，仅依赖 `@/core/{bindings,i18n,log,transport}` 与 `./accountFlow`，零 `src/features/*` 依赖。
+ * 核心不变量/约束：由 `App.tsx` 挂载唯一活跃实例向下透传，确保顶栏、首屏、对话恢复与设置抽屉零重复轮询且过期响应绝不覆写新账号。
+ */
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AccountSignInPayload, GlobalConfig } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
 import { logWarn } from "@/core/log";
 import { ipc, isTauriRuntime } from "@/core/transport";
 import { subscribeTransportResync } from "@/core/transport/httpShell";
-import { initialAccountState, reduceAccount, canSignInHere, signInPending, type AccountAction } from "./accountFlow";
+import { canSignInHere, initialAccountState, reduceAccount, signInPending, type AccountAction } from "./accountFlow";
 
-/** Both shells share one account flow; stale requests cannot overwrite a reopened or changed account. */
+const FOREGROUND_REFRESH_DEBOUNCE_MS = 350;
+
 export function useNoexpAccount(open: boolean, onCredentialsChanged?: (config: GlobalConfig) => void) {
   const { t } = useI18n();
   const local = canSignInHere(isTauriRuntime(), typeof location === "undefined" ? "" : location.hostname);
@@ -37,8 +43,6 @@ export function useNoexpAccount(open: boolean, onCredentialsChanged?: (config: G
     setState(current.current);
     return current.current;
   }, []);
-  // Credential ordering is independent of summary refreshes: a balance read cannot invalidate
-  // a valid get_config, but every login/setup/logout/view boundary invalidates older credentials.
   const invalidate = useCallback((reset = false) => {
     ++boundary.current; ++statusRequest.current; ++credentialRequest.current;
     setCredentialsReady(false);
@@ -122,7 +126,10 @@ export function useNoexpAccount(open: boolean, onCredentialsChanged?: (config: G
     const receive = (event: AccountSignInPayload) => {
       if (!valid(session)) return;
       events.current.set(event.loginId, event);
-      if (events.current.size > 8) events.current.delete(events.current.keys().next().value!);
+      if (events.current.size > 8) {
+        const oldest = events.current.keys().next().value;
+        if (oldest !== undefined) events.current.delete(oldest);
+      }
       update({ type: "signIn", event });
       if (!signInPending(event.phase)) {
         ++boundary.current; ++credentialRequest.current; ++statusRequest.current;
@@ -141,13 +148,14 @@ export function useNoexpAccount(open: boolean, onCredentialsChanged?: (config: G
         const sync = needsCredentials;
         needsCredentials = false;
         void reload(sync);
-      }, 750);
+      }, FOREGROUND_REFRESH_DEBOUNCE_MS);
     };
     const foreground = () => schedule(true);
     const visible = () => { if (document.visibilityState === "visible") foreground(); };
     if (local) {
       attach(ipc.listen("account:sign_in", receive));
       attach(ipc.listen("run:done", () => schedule(false)));
+      attach(ipc.listen("run:error", (ev) => { if (ev.terminal) schedule(false); }));
     }
     cleanup.push(subscribeTransportResync(() => { ++credentialRequest.current; setCredentialsReady(false); foreground(); }));
     window.addEventListener("focus", foreground);
@@ -234,7 +242,11 @@ export function useNoexpAccount(open: boolean, onCredentialsChanged?: (config: G
   };
   const credentialsBusy = !credentialsReady || !state.status || busy || !!state.status.loginPending
     || !!(state.signIn && signInPending(state.signIn.phase));
-  return { ...state, actionError, busy, remoteRevoked, credentialsBusy, canSaveSettings, saveSettings, retry: () => reload(true), refresh, refreshStatus, startSignIn, cancel, setup, signOut };
+  return {
+    ...state, local, actionError, busy, remoteRevoked, credentialsBusy,
+    canSaveSettings, saveSettings, retry: () => reload(true), refresh, refreshStatus,
+    startSignIn, cancel, setup, signOut,
+  };
 }
 
 export type NoexpAccount = ReturnType<typeof useNoexpAccount>;

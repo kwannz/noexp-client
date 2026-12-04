@@ -4,8 +4,9 @@
  * 核心不变量/约束：零固定左侧聊天假设（M17）；语言切换不重跑启动引导；同一标签页刷新恢复当前会话（CREAO-11）。
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
+import { useNoexpAccount } from "@/core/account/useNoexpAccount";
 import type { ArtifactPreview } from "@/core/artifacts";
-import type { Attachment, Conversation, ConversationTreeView, Skill } from "@/core/bindings";
+import type { Attachment, Conversation, ConversationTreeView, GlobalConfig, Skill } from "@/core/bindings";
 import { describeAppError } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
 import { canSwapPanels, isCenterApprovalCovered } from "@/core/layoutModel";
@@ -89,6 +90,7 @@ export function App() {
   }, [mainSelection, t]);
 
   const treeView = useChatStore((state) => (activeConvId ? state.trees[activeConvId] ?? null : null));
+  const hasActiveTurnError = useChatStore((state) => Boolean(activeConvId && state.turnErrors[activeConvId] != null));
   const setTreeView = useCallback((update: SetStateAction<ConversationTreeView | null>, conversationId?: string) => {
     const id = conversationId ?? (typeof update === "function" ? activeConvIdRef.current : update?.conversation.id ?? activeConvIdRef.current);
     if (id) useChatStore.getState().updateTree(update, id);
@@ -170,6 +172,26 @@ export function App() {
     setSidebarOpen, closeAllOverlays, setPendingApprovals, handleSyncModels, resetCatalog,
     focusComposer, showToast,
   });
+  const actionsRef = useRef(actions);
+  actionsRef.current = actions;
+
+  const account = useNoexpAccount(true, useCallback((next: GlobalConfig) => {
+    setConfig(next);
+    const configured = isGatewayConfigured(next);
+    useChatStore.getState().setGatewayConfigured(configured);
+    if (configured) {
+      void handleSyncModels(true);
+      for (const pending of useChatStore.getState().takeConfiguredGatewaySends(next)) {
+        void actionsRef.current.handleSend(pending.content, {
+          conversationId: pending.conversationId,
+          returnToParent: pending.returnToParent,
+          overrideConfig: next,
+          overrideAttachments: pending.attachments,
+          clearDraftOnSuccess: !pending.isOverride,
+        });
+      }
+    }
+  }, [handleSyncModels, setConfig]));
 
   const { bootstrapNonce, reloadSession } = useWebSessionBridge({ activeConvIdRef, loadSpaces });
 
@@ -343,6 +365,7 @@ export function App() {
   const floatingApprovals = pendingApprovals.filter((ask) => centerApprovalCovered || !visibleApprovals.has(ask.conversationId));
 
   const toolServices: ToolServices = {
+    account,
     catalog: { models, status: catalogStatus, error: catalogError, syncing: isSyncingModels, sync: () => handleSyncModels(false) },
     activeModelId,
     selectModel: (modelId) => void handleSelectModel(modelId),
@@ -359,7 +382,7 @@ export function App() {
 
   const allowSwap = canSwapPanels(viewportTier) && dockOpen;
   const commonChat = {
-    actions, config, presets, spaces, showToast,
+    actions, account, config, presets, spaces, showToast,
     gatewayConnected: actions.gatewayConnected,
     gatewayHostLabel: actions.gatewayHostLabel,
     groundingWarningsByMessage: actions.groundingWarningsByMessage,
@@ -374,7 +397,7 @@ export function App() {
     tree: treeView, owner: activeConvId, ready: mainSelection.phase === "ready",
     running: activeConvId !== null && runningConversationIds.has(activeConvId),
     approval: pendingApprovals.length > 0 || actions.activeWorkflow?.stage === "awaiting_approval",
-    toolsOpen: dockOpen,
+    toolsOpen: dockOpen, hasTurnError: hasActiveTurnError,
   });
 
   const sidebarNode = (
@@ -444,14 +467,22 @@ export function App() {
       ) : (
         <ChatWorkspace key={activeConvId ?? ""} {...commonChat} conversationId={activeConvId}
           onRunWorkflow={(id) => void actions.handleRunApprovedPlan(id).then((next) => { if (next === "review") commonChat.onOpenWorkflows(); })}
-          welcomeActions={welcome ? (open) => (
-            <WorkspaceHomeActions bound={Boolean(actions.activeWorkspaceCwd)} onVideo={open.video}
+          welcomeActions={welcome ? () => (
+            <WorkspaceHomeActions conversationId={activeConvId} bound={Boolean(actions.activeWorkspaceCwd)}
+              account={account} config={config}
+              activeSkill={presets.find((p) => p.id === (treeView?.conversation.skillId ?? selectedPresetId)) ?? null}
+              onSaveConfig={actions.handleSaveConfig}
+              onApplySkill={(skill) => void actions.handleSelectPreset(skill, activeConvId)}
               onFiles={() => {
                 if (!actions.activeWorkspaceCwd) { setFolderPickerOpen(true); return; }
                 setSplitTab("files"); setSplitOpen(true);
               }}
-              onWorkflow={commonChat.onOpenWorkflows} onSkills={() => openSkillsFor(activeConvId)}
-              onBrowser={() => { setSplitTab("browser"); setSplitOpen(true); }} />
+              onBrowser={() => { setSplitTab("browser"); setSplitOpen(true); }}
+              onComputer={() => { setSplitTab("desktop"); setSplitOpen(true); }}
+              onWorkflow={commonChat.onOpenWorkflows}
+              onOpenDiagnostics={() => openTool("diagnostics")}
+              onOpenSettings={commonChat.onOpenSettings}
+              showToast={showToast} />
           ) : undefined}
           selectedPresetId={selectedPresetId} inputRef={composerInputRef}
           autoFocus={isCompactViewport && pane === "chat" && !overlaysCoverChat}
@@ -536,7 +567,7 @@ export function App() {
               hasMessages={(treeView?.activePath.length ?? 0) > 0} splitOpen={effectiveSplitOpen}
               hasReadyArtifact={artifact !== null} onToggleSplit={() => actions.handleToggleSplit()}
               config={config} gatewayConnected={actions.gatewayConnected} resolvedTheme={resolvedTheme}
-              onToggleQuickTheme={toggleQuickTheme} pendingApprovalCount={pendingApprovals.length} />
+              onToggleQuickTheme={toggleQuickTheme} pendingApprovalCount={pendingApprovals.length} account={account} />
             <div className="flex-1 min-h-0 flex overflow-hidden relative">
               <DualRegionContainer layout={layout} splitOpen={splitOpen} isCompactViewport={isCompactViewport}
                 narrowActivePane={pane} showPaneSwitcher={mainSelection.phase === "ready"}

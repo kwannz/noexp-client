@@ -110,6 +110,7 @@ export function useRunEvents({
     const handleDoneEvent = (ev: RunDonePayload) => {
       const done = coordinatorRef?.handleDone(ev);
       if (!done?.applied) return;
+      useChatStore.getState().setTurnError(ev.conversationId, null);
       latest.current.onGroundingWarnings?.(ev.messageId, ev.groundingWarnings ?? []);
 
       if (useChatStore.getState().trees[ev.conversationId]) {
@@ -130,8 +131,16 @@ export function useRunEvents({
     const handleErrorEvent = (ev: RunErrorPayload) => {
       if (!coordinatorRef?.handleError(ev).applied) return;
       const declined = ev.errorCode ? isUserApprovalDecline(ev) : isUserApprovalDecline(ev.message || "Request failed");
-      if (declined) latest.current.showToast(latest.current.approvalDeclinedText, "info");
-      else latest.current.showToast(ev, "error", { runId: ev.runId });
+      if (declined) {
+        latest.current.showToast(latest.current.approvalDeclinedText, "info");
+      } else if (ev.terminal) {
+        useChatStore.getState().setTurnError(ev.conversationId, ev);
+        if (activeConvIdRef.current !== ev.conversationId) {
+          latest.current.showToast(ev, "error", { runId: ev.runId });
+        }
+      } else {
+        latest.current.showToast(ev, "error", { runId: ev.runId });
+      }
     };
 
     const dispatchReplayedEvent = (item: RunEvent) => {

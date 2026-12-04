@@ -1,7 +1,7 @@
 /**
  * 职责：单条对话消息项渲染（用户气泡/助手正文、分支切换、实时思考轨迹、子代理卡片、中断续跑、上下文静默与计费尾注）。
- * 边界与依赖：归属 `src/features/chat/`，依赖 `./MarkdownMessage`、`./StreamingMessage`、`./DelegateCard` 与 `@/ui/primitives`。
- * 核心不变量/约束：`memo` 隔离非流式兄弟节点重渲染；`ResizeObserver` 回报真实像素高度供虚拟列表消费。
+ * 边界与依赖：归属 `src/features/chat/`，依赖 `./MarkdownMessage`、`./StreamingMessage`、`./DelegateCard`、`./store` 与 `@/ui/primitives`。
+ * 核心不变量/约束：`memo` 隔离非流式历史节点实现 60Hz 零重渲染；流式增量由 `<StreamingMessage>` 局部订阅，`ResizeObserver` 同步高度。
  */
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -17,19 +17,21 @@ import { cn, copyToClipboard, formatTokens, formatUsd } from "@/ui/utils";
 import { DelegateCard } from "@/features/chat/DelegateCard";
 import { extractDelegateCardsFromContent, replyDeckArtifact, replyNarrationArtifact } from "@/features/chat/delegateEvidence";
 import { MarkdownMessage } from "@/features/chat/MarkdownMessage";
-import { LiveAgentTrace, ReasoningCard } from "@/features/chat/ReasoningAndTrace";
+import { ReasoningCard } from "@/features/chat/ReasoningAndTrace";
 import { StreamingMessage } from "@/features/chat/StreamingMessage";
+import { useStreamingBufferStore } from "@/features/chat/store";
 
 const COPY_FEEDBACK_RESET_MS = 1800;
 
-function CopyMessageButton({ content }: { content: string }) {
+function CopyMessageButton({ messageId, content }: { messageId: string; content: string }) {
   const { t } = useI18n();
   const [copied, setCopied] = useState(false);
   const resetTimerRef = useRef<number | null>(null);
   useEffect(() => () => { if (resetTimerRef.current !== null) window.clearTimeout(resetTimerRef.current); }, []);
 
   const handleCopy = async () => {
-    if (!content || !(await copyToClipboard(content))) return;
+    const live = useStreamingBufferStore.getState().byMessageId[messageId]?.content || content;
+    if (!live || !(await copyToClipboard(live))) return;
     setCopied(true);
     if (resetTimerRef.current !== null) window.clearTimeout(resetTimerRef.current);
     resetTimerRef.current = window.setTimeout(() => { resetTimerRef.current = null; setCopied(false); }, COPY_FEEDBACK_RESET_MS);
@@ -168,25 +170,32 @@ export const ChatMessageItem = memo(function ChatMessageItem({
         </div>
       ) : (
         <div className={cn("rounded-2xl px-1 py-1 text-[14px] leading-[1.72] text-ink-primary", msg.mutedFromContext && "pl-3 border-l-2 border-dashed border-strong")}>
-          {isStreamingThis && (
-            <LiveAgentTrace phase={harnessPhase} contentLength={msg.content.length} reasoningLength={msg.reasoning?.length ?? 0} />
+          {isStreamingThis ? (
+            <StreamingMessage
+              messageId={msg.id}
+              content={msg.content}
+              reasoning={msg.reasoning}
+              phase={harnessPhase}
+              reasoningDurationMs={msg.reasoningDurationMs}
+            />
+          ) : (
+            <>
+              {Boolean(msg.reasoning) && (
+                <ReasoningCard reasoning={msg.reasoning ?? ""} durationMs={msg.reasoningDurationMs} isStreaming={false} />
+              )}
+              {extractedDelegates.cards.map((card) => (
+                <DelegateCard key={card.id} result={card} conversationId={msg.conversationId} messageId={msg.id}
+                  locatableMessageIds={locatableMessageIds} onPreviewArtifact={onPreviewArtifact} onLocateMessage={onLocateMessage} />
+              ))}
+              {!msg.content ? (
+                <div className="py-1.5 text-[12.5px] text-ink-muted italic">
+                  {t(referenceOnly ? "side.noReplyAtFork" : msg.botId ? "group.noMemberReply" : "chat.noResponse")}
+                </div>
+              ) : extractedDelegates.remainingText ? (
+                <MarkdownMessage content={extractedDelegates.remainingText} messageId={msg.id} onPreviewArtifact={onPreviewArtifact} />
+              ) : null}
+            </>
           )}
-          {Boolean(msg.reasoning) && (
-            <ReasoningCard reasoning={msg.reasoning ?? ""} durationMs={msg.reasoningDurationMs} isStreaming={isStreamingThis && !msg.content} />
-          )}
-          {!isStreamingThis && extractedDelegates.cards.map((card) => (
-            <DelegateCard key={card.id} result={card} conversationId={msg.conversationId} messageId={msg.id}
-              locatableMessageIds={locatableMessageIds} onPreviewArtifact={onPreviewArtifact} onLocateMessage={onLocateMessage} />
-          ))}
-          {!msg.content && isStreamingThis ? null : !msg.content ? (
-            <div className="py-1.5 text-[12.5px] text-ink-muted italic">
-              {t(referenceOnly ? "side.noReplyAtFork" : msg.botId ? "group.noMemberReply" : "chat.noResponse")}
-            </div>
-          ) : isStreamingThis ? (
-            <StreamingMessage content={msg.content} />
-          ) : extractedDelegates.remainingText ? (
-            <MarkdownMessage content={extractedDelegates.remainingText} messageId={msg.id} onPreviewArtifact={onPreviewArtifact} />
-          ) : null}
 
           {interruptedRun && !isStreamingThis && (
             <div data-testid={`interrupted-run-banner-${msg.id}`} role="status" className="mt-3 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-accent-warm/45 bg-[var(--accent-warm-soft)]/55 px-3.5 py-2.5 text-[12px]">
@@ -214,7 +223,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
           "flex items-center gap-0.5 transition-opacity duration-fast",
           msg.mutedFromContext ? "opacity-100" : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100",
         )}>
-          <CopyMessageButton content={msg.content} />
+          <CopyMessageButton messageId={msg.id} content={msg.content} />
           {canReplyStudio && (
             <Tooltip label={t("slides.fromReply")} side="top">
               <button type="button" aria-label={t("slides.fromReply")}
