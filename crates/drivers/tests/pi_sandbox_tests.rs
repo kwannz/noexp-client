@@ -658,17 +658,33 @@ async fn macos_sandbox_refuses_sensitive_workspace_roots_and_blocks_mixed_case_s
     let data_dir = root.path().join("app_data");
     let sessions_dir = data_dir.join("pi").join("sessions");
     let scratch_dir = data_dir.join("pi").join("scratch");
+    let managed_wt_root = data_dir.join("worktrees");
+    let managed_wt_a = managed_wt_root.join("fanout-a");
+    let managed_wt_b = managed_wt_root.join("fanout-b");
     let repo_dir = root.path().join("repo");
     let worktrees_parent = repo_dir.join(".worktrees");
     let child_wt = worktrees_parent.join("wt-child");
     let ws = root.path().join("ws_case");
-    for d in [&run_tmp, &sessions_dir, &scratch_dir, &child_wt, &ws] {
+    for d in [
+        &run_tmp,
+        &sessions_dir,
+        &scratch_dir,
+        &managed_wt_a,
+        &managed_wt_b,
+        &child_wt,
+        &ws,
+    ] {
         fs::create_dir_all(d).unwrap();
     }
+    let wt_a_note = managed_wt_a.join("note.txt");
+    let wt_b_secret = managed_wt_b.join("sibling.txt");
+    fs::write(&wt_a_note, "OWN_WT").unwrap();
+    fs::write(&wt_b_secret, "SIBLING_WT").unwrap();
 
     let mut forbidden_ws = vec![
         data_dir.clone(),
         sessions_dir.clone(),
+        managed_wt_root.clone(),
         worktrees_parent.clone(),
     ];
     if let Some(home) = kernel::home_dir() {
@@ -687,7 +703,7 @@ async fn macos_sandbox_refuses_sensitive_workspace_roots_and_blocks_mixed_case_s
         assert_eq!(err.code(), "PI-006", "ws={}: {err}", bad_ws.display());
     }
 
-    for allowed_ws in [&scratch_dir, &child_wt] {
+    for allowed_ws in [&scratch_dir, &managed_wt_a, &child_wt] {
         let ok_policy = PiSandboxPolicy {
             workspace_root: Some(allowed_ws.clone()),
             data_dir: Some(data_dir.clone()),
@@ -697,49 +713,52 @@ async fn macos_sandbox_refuses_sensitive_workspace_roots_and_blocks_mixed_case_s
             .expect("managed scratch and isolated child worktree must remain allowed");
     }
 
-    let upper_secret = ws.join(".NOEXP_SECRET");
-    let mixed_palace = ws.join(".NoExP_PaLaCe_Alpha.SeCrEt");
-    let upper_db = ws.join("APP.DB-WAL");
-    fs::write(&upper_secret, "UPPER_SECRET").unwrap();
-    fs::write(&mixed_palace, "MIXED_PALACE").unwrap();
-    fs::write(&upper_db, "UPPER_DB").unwrap();
-
     let ext = root.path().join("noexp-ext");
     fs::write(&ext, "// ext\n").unwrap();
     let prober = root.path().join("pi-case-prober");
     make_executable(
         &prober,
-        r#"#!/usr/bin/env python3
-import json, sys
-while True:
-    raw = sys.stdin.buffer.readline()
-    if not raw:
-        break
-    req = json.loads(raw.decode("utf-8"))
-    try:
-        with open(req["target"], "rb") as f:
-            res = {"ok": True, "len": len(f.read())}
-    except Exception as exc:
-        res = {"ok": False, "err": str(exc)}
-    out = {"id": req.get("id"), "type": "response", "command": req.get("type"), "success": True, "data": res}
-    sys.stdout.buffer.write(json.dumps(out).encode("utf-8") + b"\n")
-    sys.stdout.buffer.flush()
-"#,
+        "#!/usr/bin/env python3\nimport json, sys\nfor raw in sys.stdin.buffer:\n    req = json.loads(raw.decode('utf-8'))\n    try:\n        with open(req['target'], 'rb') as f: res = {'ok': True, 'len': len(f.read())}\n    except Exception as exc: res = {'ok': False, 'err': str(exc)}\n    sys.stdout.buffer.write(json.dumps({'id': req.get('id'), 'type': 'response', 'command': req.get('type'), 'success': True, 'data': res}).encode('utf-8') + b'\\n')\n    sys.stdout.buffer.flush()\n",
     );
     let sha = sha256_file(&prober).unwrap();
-    let mut spec = PiLaunchSpec::new(ext, ws.clone());
+    let mut spec = PiLaunchSpec::new(ext, managed_wt_a.clone());
     spec.explicit_binary = Some(prober);
     spec.verification = PiBinaryVerification::PinnedSha256(sha);
     spec.sandbox = PiSandboxPolicy {
-        workspace_root: Some(ws.clone()),
+        workspace_root: Some(managed_wt_a),
         data_dir: Some(data_dir),
         read_only_workspace: false,
         allow_outbound_network: false,
         ..PiSandboxPolicy::default()
     };
 
-    let proc = PiProcess::spawn(&spec, None).expect("spawn case prober");
-    for target in [&upper_secret, &mixed_palace, &upper_db] {
+    let wt_a_secret = spec.cwd.join(".NOEXP_SECRET");
+    let wt_a_palace = spec.cwd.join(".NoExP_PaLaCe_Alpha.SeCrEt");
+    let wt_a_db = spec.cwd.join("APP.DB-WAL");
+    for (p, v) in [
+        (&wt_a_secret, "UPPER_SECRET"),
+        (&wt_a_palace, "MIXED_PALACE"),
+        (&wt_a_db, "UPPER_DB"),
+    ] {
+        fs::write(p, v).unwrap();
+    }
+
+    let proc = PiProcess::spawn(&spec, None).expect("spawn worktree+case prober");
+    let own_resp = proc
+        .send_command(
+            "probe",
+            json!({ "target": wt_a_note.to_string_lossy() }),
+            Duration::from_secs(5),
+        )
+        .await
+        .expect("probe own wt");
+    assert_eq!(
+        own_resp.data.as_ref().and_then(|d| d["ok"].as_bool()),
+        Some(true),
+        "Seatbelt must allow own managed worktree file: {:?}",
+        own_resp.data
+    );
+    for target in [&wt_b_secret, &wt_a_secret, &wt_a_palace, &wt_a_db] {
         let resp = proc
             .send_command(
                 "probe",
@@ -751,7 +770,7 @@ while True:
         assert_eq!(
             resp.data.as_ref().and_then(|d| d["ok"].as_bool()),
             Some(false),
-            "Seatbelt MUST block mixed/uppercase secret/DB filename {}: {:?}",
+            "Seatbelt MUST block sibling worktree & mixed-case secret/DB {}: {:?}",
             target.display(),
             resp.data
         );
@@ -919,6 +938,48 @@ fn linux_bwrap_and_property_tests_enforce_network_isolated_sessions_and_case_ins
         assert!(
             !is_allowed_pi_read_only_path(&candidate, &isolated_pol, &home),
             "case-mutated protected filename '{mutated}' must NEVER pass read_only_paths filter"
+        );
+    }
+
+    // 6. Property check over 64 generated leaf slugs: `<data_dir>/worktrees/<slug>` allowed & sibling-isolated,
+    //    while `<data_dir>/worktrees` and `<other_data_dir>/worktrees/<slug>` always fail closed (`PI-006`).
+    let other_dd = root.path().join("other_data");
+    let wt_shared = data_dir.join("worktrees");
+    fs::create_dir_all(&wt_shared).unwrap();
+    let eval_wt = |ws_path: PathBuf, def_dd: Option<PathBuf>| {
+        let pol = PiSandboxPolicy {
+            workspace_root: Some(ws_path),
+            data_dir: Some(data_dir.clone()),
+            default_data_dir: def_dd,
+            allow_outbound_network: true,
+            ..PiSandboxPolicy::default()
+        };
+        build_pi_linux_bwrap_args(&pol, &run_tmp, &home, &pi_bin, &[])
+    };
+    assert_eq!(
+        eval_wt(wt_shared.clone(), None).unwrap_err().code(),
+        "PI-006"
+    );
+    let shared_canon = fs::canonicalize(&wt_shared).unwrap();
+    for idx in 0..64 {
+        let slug = format!("wt-{idx:02x}-{:08x}", next_u64() as u32);
+        let own_wt = wt_shared.join(&slug);
+        let foreign_wt = other_dd.join("worktrees").join(&slug);
+        fs::create_dir_all(&own_wt).unwrap();
+        fs::create_dir_all(&foreign_wt).unwrap();
+        let own_args = eval_wt(own_wt.clone(), None).expect("isolated managed worktree allowed");
+        let own_canon = fs::canonicalize(&own_wt).unwrap();
+        assert!(own_args
+            .windows(3)
+            .any(|w| w[0] == "--bind" && Path::new(&w[1]) == own_canon));
+        assert!(!own_args
+            .windows(3)
+            .any(|w| w[0] == "--bind" && Path::new(&w[1]) == shared_canon));
+        assert_eq!(
+            eval_wt(foreign_wt, Some(other_dd.clone()))
+                .unwrap_err()
+                .code(),
+            "PI-006"
         );
     }
 }

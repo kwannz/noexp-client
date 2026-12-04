@@ -418,8 +418,12 @@ fn is_allowed_workspace_inside_denied_dir(
     data_dir_canon: Option<&Path>,
 ) -> bool {
     ws != denied
-        && (data_dir_canon.is_some_and(|dd| denied == dd && ws.starts_with(dd.join("pi/scratch")))
-            || denied.file_name().and_then(|n| n.to_str()) == Some(".worktrees"))
+        && (denied.file_name().and_then(|n| n.to_str()) == Some(".worktrees")
+            || data_dir_canon.is_some_and(|dd| {
+                let wt = dd.join("worktrees");
+                denied == dd
+                    && (ws.starts_with(dd.join("pi/scratch")) || (ws != wt && ws.starts_with(&wt)))
+            }))
 }
 
 fn validate_workspace_and_temp_roots(
