@@ -1,3 +1,8 @@
+/**
+ * 职责：渲染本地语音旁白合成面板（基于宿主语音引擎生成 WAV 音频并支持试听下载）。
+ * 边界与依赖：归属 `features/preview`；仅依赖 `@/core/*`、`@/ui/*` 与 `./narration`。
+ * 核心不变量：每次重新合成先清空旧剪辑并在更新或卸载时回收音频 `ObjectURL`。
+ */
 import { useEffect, useRef, useState } from "react";
 import { AudioLines, Download } from "lucide-react";
 import type { NarrationEngine } from "@/core/bindings";
@@ -9,31 +14,13 @@ import { buildExportFilename, triggerBlobDownload } from "@/ui/download";
 import { Button, InlineNotice } from "@/ui/primitives";
 import { narrationLength, narrationScript, wavFromBase64 } from "./narration";
 
-type EngineState =
-  | { status: "checking" }
-  | { status: "ready"; engine: NarrationEngine }
-  | { status: "missing"; error: unknown };
+type EngineState = { status: "checking" } | { status: "ready"; engine: NarrationEngine } | { status: "missing"; error: unknown };
 
-interface Clip {
-  blob: Blob;
-  url: string;
-  title: string;
-}
-
-interface NarrationPaneProps {
-  /** The reply text the script starts from. */
-  initial: string;
-}
-
-/**
- * CREAO-09: Preview's narration tool. The script starts from a reply, the host's speech engine renders it
- * to a WAV on this computer, and the result plays here and downloads as a file.
- */
-export function NarrationPane({ initial }: NarrationPaneProps) {
+export function NarrationPane({ initial }: { initial: string }) {
   const { t } = useI18n();
   const [script, setScript] = useState(() => narrationScript(initial));
   const [engine, setEngine] = useState<EngineState>({ status: "checking" });
-  const [clip, setClip] = useState<Clip | null>(null);
+  const [clip, setClip] = useState<{ blob: Blob; url: string; title: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const mounted = useRef(true);
@@ -42,10 +29,7 @@ export function NarrationPane({ initial }: NarrationPaneProps) {
     mounted.current = true;
     ipc.checkNarrationEngine().then(
       (found) => { if (mounted.current) setEngine({ status: "ready", engine: found }); },
-      (err) => {
-        logWarn("narration", "speech_engine_unavailable", err);
-        if (mounted.current) setEngine({ status: "missing", error: err });
-      },
+      (err) => { logWarn("narration", "speech_engine_unavailable", err); if (mounted.current) setEngine({ status: "missing", error: err }); },
     );
     return () => { mounted.current = false; };
   }, []);
@@ -60,13 +44,10 @@ export function NarrationPane({ initial }: NarrationPaneProps) {
     if (!canRender) return;
     setBusy(true);
     setError(null);
-    // The player only ever holds the audio of the script it was rendered from.
     setClip(null);
     try {
       const blob = wavFromBase64(await ipc.renderNarration(script));
-      if (!mounted.current) return;
-      const title = script.trim().split("\n")[0] ?? "";
-      setClip({ blob, url: URL.createObjectURL(blob), title });
+      if (mounted.current) setClip({ blob, url: URL.createObjectURL(blob), title: script.trim().split("\n")[0] ?? "" });
     } catch (err) {
       logWarn("narration", "render_failed", err);
       if (mounted.current) setError(err);
@@ -80,24 +61,15 @@ export function NarrationPane({ initial }: NarrationPaneProps) {
       <h2 className="text-sm font-semibold text-ink-primary">{t("narration.title")}</h2>
       <label className="grid gap-1 text-xs text-ink-secondary">
         {t("narration.script")}
-        <textarea
-          className="min-h-36 w-full rounded-lg border border-hairline bg-surface p-3 text-sm leading-relaxed text-ink-primary"
-          value={script}
-          disabled={busy}
-          onChange={(event) => setScript(event.target.value)}
-          aria-describedby="narration-script-help"
-        />
+        <textarea className="min-h-36 w-full rounded-lg border border-hairline bg-surface p-3 text-sm leading-relaxed text-ink-primary"
+          value={script} disabled={busy} onChange={(e) => setScript(e.target.value)} aria-describedby="narration-script-help" />
       </label>
       <div id="narration-script-help" className="flex flex-wrap items-baseline justify-between gap-2 text-xs text-ink-muted">
         <span>
           {engine.status === "ready" ? t("narration.help", { engine: engine.engine.name })
-            : engine.status === "checking" ? t("narration.checking") : t("narration.unavailable")}
+            : t(engine.status === "checking" ? "narration.checking" : "narration.unavailable")}
         </span>
-        {max !== null && (
-          <span className={tooLong ? "tabular-nums text-accent-rose" : "tabular-nums"}>
-            {t("narration.count", { count: length, max })}
-          </span>
-        )}
+        {max !== null && <span className={tooLong ? "tabular-nums text-accent-rose" : "tabular-nums"}>{t("narration.count", { count: length, max })}</span>}
       </div>
       {engine.status === "missing" && <InlineNotice tone="error">{describeErrorSummary(engine.error, t)}</InlineNotice>}
       {tooLong && <InlineNotice tone="error">{t("narration.tooLong", { max: max ?? 0 })}</InlineNotice>}

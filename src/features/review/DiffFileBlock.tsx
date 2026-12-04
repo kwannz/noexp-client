@@ -25,30 +25,15 @@ interface DiffFileBlockProps {
   onQuote?: (quote: string) => void;
 }
 
-interface PendingSelection {
-  hunkIdx: number;
-  startIdx: number;
-  endIdx: number;
-}
-
-function lineNumberFor(line: DiffLine): number {
-  return line.newLine ?? line.oldLine ?? 1;
-}
+const lineNumberFor = (line: DiffLine): number => line.newLine ?? line.oldLine ?? 1;
 
 export function DiffFileBlock({
-  file,
-  annotations,
-  canRevert,
-  mutating,
-  revisions,
-  onAddAnnotation,
-  onRemoveAnnotation,
-  onRevertFile,
-  onQuote,
+  file, annotations, canRevert, mutating, revisions,
+  onAddAnnotation, onRemoveAnnotation, onRevertFile, onQuote,
 }: DiffFileBlockProps) {
   const { t } = useI18n();
   const [collapsed, setCollapsed] = useState(false);
-  const [selection, setSelection] = useState<PendingSelection | null>(null);
+  const [selection, setSelection] = useState<{ hunkIdx: number; startIdx: number; endIdx: number } | null>(null);
   const [commentDraft, setCommentDraft] = useState("");
   const [confirmRevert, setConfirmRevert] = useState(false);
 
@@ -57,17 +42,15 @@ export function DiffFileBlock({
   const handleLineClick = (hunkIdx: number, lineIdx: number, shiftKey: boolean) => {
     if (shiftKey && selection && selection.hunkIdx === hunkIdx) {
       setSelection({ hunkIdx, startIdx: Math.min(selection.startIdx, lineIdx), endIdx: Math.max(selection.startIdx, lineIdx) });
-      return;
+    } else {
+      setSelection({ hunkIdx, startIdx: lineIdx, endIdx: lineIdx });
     }
-    setSelection({ hunkIdx, startIdx: lineIdx, endIdx: lineIdx });
   };
 
   const handleSaveAnnotation = () => {
     if (!selection || !commentDraft.trim()) return;
-    const hunk = file.hunks[selection.hunkIdx];
-    if (!hunk) return;
-    const slice = hunk.lines.slice(selection.startIdx, selection.endIdx + 1);
-    if (slice.length === 0) return;
+    const slice = file.hunks[selection.hunkIdx]?.lines.slice(selection.startIdx, selection.endIdx + 1);
+    if (!slice?.length) return;
     const startLine = lineNumberFor(slice[0]);
     const endLine = lineNumberFor(slice[slice.length - 1]);
     onAddAnnotation({
@@ -88,13 +71,9 @@ export function DiffFileBlock({
     if (!hunk || !first) return;
     const slice = hunk.lines.slice(selection.startIdx, selection.endIdx + 1);
     const safePath = /[\u0000-\u001f\u007f]/.test(file.path) ? JSON.stringify(file.path) : file.path;
-    const loc = t(first.kind === "del" ? "workspace.removedLine" : "workspace.addedLine", {
-      path: safePath,
-      line: lineNumberFor(first),
-    });
+    const loc = t(first.kind === "del" ? "workspace.removedLine" : "workspace.addedLine", { path: safePath, line: lineNumberFor(first) });
     const rev = first.kind === "del" ? revisions?.before : revisions?.after;
-    const source = rev ? `${loc} · Git ${rev}` : loc;
-    onQuote(formatQuote(source, slice.map((l) => l.text).join("\n")));
+    onQuote(formatQuote(rev ? `${loc} · Git ${rev}` : loc, slice.map((l) => l.text).join("\n")));
     setSelection(null);
     setCommentDraft("");
   };
@@ -104,20 +83,10 @@ export function DiffFileBlock({
   return (
     <div data-testid={`review-file-${file.path}`} className="rounded-xl border border-hairline bg-elevated/40 overflow-hidden">
       <div className="flex items-center justify-between gap-2 px-3 py-2 bg-subtle/60 border-b border-hairline">
-        <button
-          type="button"
-          onClick={() => setCollapsed((c) => !c)}
-          className="flex items-center gap-1.5 min-w-0 text-left flex-1"
-        >
-          {collapsed ? (
-            <ChevronRight className="h-3.5 w-3.5 text-ink-muted shrink-0" />
-          ) : (
-            <ChevronDown className="h-3.5 w-3.5 text-ink-muted shrink-0" />
-          )}
+        <button type="button" onClick={() => setCollapsed((c) => !c)} className="flex items-center gap-1.5 min-w-0 text-left flex-1">
+          {collapsed ? <ChevronRight className="h-3.5 w-3.5 text-ink-muted shrink-0" /> : <ChevronDown className="h-3.5 w-3.5 text-ink-muted shrink-0" />}
           <span className="font-mono text-[12px] font-medium text-ink-primary truncate">{file.path}</span>
-          <Badge variant={statusTone} className="text-[10px] shrink-0">
-            {file.status}
-          </Badge>
+          <Badge variant={statusTone} className="text-[10px] shrink-0">{file.status}</Badge>
           {file.additions > 0 && <span className="font-mono text-[11px] text-accent-emerald shrink-0">+{file.additions}</span>}
           {file.deletions > 0 && <span className="font-mono text-[11px] text-accent-rose shrink-0">-{file.deletions}</span>}
         </button>
@@ -126,33 +95,14 @@ export function DiffFileBlock({
           <div className="flex items-center gap-1 shrink-0">
             {confirmRevert ? (
               <>
-                <Button
-                  type="button"
-                  variant="danger"
-                  size="sm"
-                  disabled={mutating}
-                  onClick={() => {
-                    setConfirmRevert(false);
-                    onRevertFile(file.path);
-                  }}
-                >
+                <Button type="button" variant="danger" size="sm" disabled={mutating} onClick={() => { setConfirmRevert(false); onRevertFile(file.path); }}>
                   {t("review.confirmRevert")}
                 </Button>
-                <Button type="button" variant="ghost" size="sm" disabled={mutating} onClick={() => setConfirmRevert(false)}>
-                  {t("common.cancel")}
-                </Button>
+                <Button type="button" variant="ghost" size="sm" disabled={mutating} onClick={() => setConfirmRevert(false)}>{t("common.cancel")}</Button>
               </>
             ) : (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                data-testid={`review-revert-${file.path}`}
-                disabled={mutating}
-                onClick={() => setConfirmRevert(true)}
-              >
-                <RotateCcw className="h-3 w-3" />
-                <span>{t("review.revertFile")}</span>
+              <Button type="button" variant="ghost" size="sm" data-testid={`review-revert-${file.path}`} disabled={mutating} onClick={() => setConfirmRevert(true)}>
+                <RotateCcw className="h-3 w-3" /><span>{t("review.revertFile")}</span>
               </Button>
             )}
           </div>
@@ -166,39 +116,23 @@ export function DiffFileBlock({
           ) : (
             file.hunks.map((hunk, hunkIdx) => (
               <div key={`${hunkIdx}-${hunk.header}`}>
-                <div className="px-3 py-1 bg-[var(--accent-cool-soft)]/40 text-accent-cool border-y border-hairline/60 text-[11px]">
-                  {hunk.header}
-                </div>
+                <div className="px-3 py-1 bg-[var(--accent-cool-soft)]/40 text-accent-cool border-y border-hairline/60 text-[11px]">{hunk.header}</div>
                 {hunk.lines.map((line, lineIdx) => {
-                  const isSelected =
-                    selection !== null &&
-                    selection.hunkIdx === hunkIdx &&
-                    lineIdx >= selection.startIdx &&
-                    lineIdx <= selection.endIdx;
+                  const isSelected = selection !== null && selection.hunkIdx === hunkIdx && lineIdx >= selection.startIdx && lineIdx <= selection.endIdx;
                   const isAdd = line.kind === "add";
                   const isDel = line.kind === "del";
                   const isEditorAnchor = selection !== null && selection.hunkIdx === hunkIdx && selection.endIdx === lineIdx;
 
                   return (
                     <div key={`${hunkIdx}-${lineIdx}`}>
-                      <button
-                        type="button"
-                        onClick={(e) => handleLineClick(hunkIdx, lineIdx, e.shiftKey)}
-                        title={t("review.clickLineToAnnotate")}
-                        className={cn(
-                          "w-full flex items-stretch text-left px-2 py-0.5 transition-colors hover:bg-subtle/70",
+                      <button type="button" onClick={(e) => handleLineClick(hunkIdx, lineIdx, e.shiftKey)} title={t("review.clickLineToAnnotate")}
+                        className={cn("w-full flex items-stretch text-left px-2 py-0.5 transition-colors hover:bg-subtle/70",
                           isAdd && "bg-[var(--accent-emerald-soft)]/55 text-accent-emerald",
                           isDel && "bg-[var(--accent-rose-soft)]/55 text-accent-rose",
                           !isAdd && !isDel && "text-ink-secondary",
-                          isSelected && "ring-1 ring-inset ring-accent-warm/70 bg-accent-warm/10",
-                        )}
-                      >
-                        <span className="w-9 shrink-0 pr-2 text-right select-none text-ink-muted/70 text-[10.5px]">
-                          {line.oldLine ?? ""}
-                        </span>
-                        <span className="w-9 shrink-0 pr-2 text-right select-none text-ink-muted/70 text-[10.5px]">
-                          {line.newLine ?? ""}
-                        </span>
+                          isSelected && "ring-1 ring-inset ring-accent-warm/70 bg-accent-warm/10")}>
+                        <span className="w-9 shrink-0 pr-2 text-right select-none text-ink-muted/70 text-[10.5px]">{line.oldLine ?? ""}</span>
+                        <span className="w-9 shrink-0 pr-2 text-right select-none text-ink-muted/70 text-[10.5px]">{line.newLine ?? ""}</span>
                         <span className="w-4 shrink-0 select-none text-center opacity-75">{isAdd ? "+" : isDel ? "-" : " "}</span>
                         <span className="whitespace-pre flex-1 min-w-0">{line.text || " "}</span>
                       </button>
@@ -210,54 +144,29 @@ export function DiffFileBlock({
                               <MessageSquarePlus className="h-3.5 w-3.5 text-accent-warm" />
                               {t("review.annotateSelection", {
                                 path: file.path,
-                                lines:
-                                  selection.startIdx === selection.endIdx
-                                    ? String(lineNumberFor(hunk.lines[selection.startIdx]))
-                                    : `${lineNumberFor(hunk.lines[selection.startIdx])}-${lineNumberFor(hunk.lines[selection.endIdx])}`,
+                                lines: selection.startIdx === selection.endIdx
+                                  ? String(lineNumberFor(hunk.lines[selection.startIdx]))
+                                  : `${lineNumberFor(hunk.lines[selection.startIdx])}-${lineNumberFor(hunk.lines[selection.endIdx])}`,
                               })}
                             </span>
                             <span>{t("review.shiftClickRangeHint")}</span>
                           </div>
-                          <textarea
-                            rows={2}
-                            data-testid="review-annotation-input"
-                            value={commentDraft}
-                            onChange={(e) => setCommentDraft(e.target.value)}
+                          <textarea rows={2} data-testid="review-annotation-input" value={commentDraft} onChange={(e) => setCommentDraft(e.target.value)}
                             onKeyDown={(e) => {
-                              if (!isImeComposing(e) && (e.metaKey || e.ctrlKey) && e.key === "Enter") {
-                                e.preventDefault();
-                                handleSaveAnnotation();
-                              }
+                              if (!isImeComposing(e) && (e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); handleSaveAnnotation(); }
                             }}
                             placeholder={t("review.annotationPlaceholder")}
-                            className="w-full rounded-lg border border-hairline bg-elevated px-2.5 py-1.5 text-[12px] text-ink-primary placeholder:text-ink-muted focus:border-accent-warm/60 focus:outline-none"
-                          />
+                            className="w-full rounded-lg border border-hairline bg-elevated px-2.5 py-1.5 text-[12px] text-ink-primary placeholder:text-ink-muted focus:border-accent-warm/60 focus:outline-none" />
                           <div className="flex items-center justify-end gap-1.5">
                             {onQuote && (
                               <Button type="button" variant="outline" size="sm" onClick={handleQuoteSelection}>
-                                <Quote className="h-3.5 w-3.5" />
-                                {t("workspace.quoteLine")}
+                                <Quote className="h-3.5 w-3.5" />{t("workspace.quoteLine")}
                               </Button>
                             )}
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => {
-                                setSelection(null);
-                                setCommentDraft("");
-                              }}
-                            >
+                            <Button type="button" variant="ghost" size="sm" onClick={() => { setSelection(null); setCommentDraft(""); }}>
                               {t("common.cancel")}
                             </Button>
-                            <Button
-                              type="button"
-                              variant="accent"
-                              size="sm"
-                              data-testid="review-annotation-save"
-                              disabled={!commentDraft.trim()}
-                              onClick={handleSaveAnnotation}
-                            >
+                            <Button type="button" variant="accent" size="sm" data-testid="review-annotation-save" disabled={!commentDraft.trim()} onClick={handleSaveAnnotation}>
                               {t("review.addAnnotation")}
                             </Button>
                           </div>
@@ -273,11 +182,8 @@ export function DiffFileBlock({
           {fileAnnotations.length > 0 && (
             <div className="border-t border-hairline bg-surface/70 px-3 py-2 space-y-1.5 font-sans">
               {fileAnnotations.map((ann) => (
-                <div
-                  key={ann.id}
-                  data-testid={`review-annotation-${ann.id}`}
-                  className="flex items-start justify-between gap-2 rounded-lg border border-hairline bg-elevated/70 px-2.5 py-1.5 text-[12px]"
-                >
+                <div key={ann.id} data-testid={`review-annotation-${ann.id}`}
+                  className="flex items-start justify-between gap-2 rounded-lg border border-hairline bg-elevated/70 px-2.5 py-1.5 text-[12px]">
                   <div className="min-w-0 space-y-0.5">
                     <div className="font-mono text-[11px] text-accent-cool">
                       {ann.filePath}:{ann.startLine === ann.endLine ? ann.startLine : `${ann.startLine}-${ann.endLine}`}

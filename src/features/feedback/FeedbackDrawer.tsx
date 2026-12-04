@@ -12,50 +12,24 @@ import { isImeComposing } from "@/ui/ime";
 import { EntityDrawer, FilterSearchBar, TagListInput } from "@/ui/EntityDrawer";
 import { Badge, Button, InlineNotice } from "@/ui/primitives";
 import { copyToClipboard } from "@/ui/utils";
-import {
-  buildRedactedDiagnosticPreview,
-  formatErrorSourceLocation,
-  normalizeFeedbackTag,
-  useFeedbackStore,
-} from "@/features/feedback/store";
+import { buildRedactedDiagnosticPreview, formatErrorSourceLocation, normalizeFeedbackTag, useFeedbackStore } from "@/features/feedback/store";
 
 const FEEDBACK_STATUSES: readonly FeedbackStatus[] = ["open", "triaged", "resolved"];
 const STATUS_BADGE: Record<FeedbackStatus, "danger" | "warm" | "emerald"> = {
-  open: "danger",
-  triaged: "warm",
-  resolved: "emerald",
+  open: "danger", triaged: "warm", resolved: "emerald",
 };
 
-export function FeedbackDrawer({
-  open,
-  onClose,
-  embedded = false,
-}: {
+export function FeedbackDrawer({ open, onClose, embedded = false }: {
   open: boolean;
   onClose: () => void;
   embedded?: boolean;
 }) {
   const { t } = useI18n();
   const {
-    activeTab,
-    draft,
-    submitting,
-    submitError,
-    lastSubmittedId,
-    reports,
-    loadingReports,
-    listError,
-    statusFilter,
-    tagFilter,
-    updatingId,
-    setActiveTab,
-    updateDraft,
-    clearErrorContext,
-    setStatusFilter,
-    setTagFilter,
-    loadReports,
-    submit,
-    setReportStatus,
+    activeTab, draft, submitting, submitError, lastSubmittedId, reports,
+    loadingReports, listError, statusFilter, tagFilter, updatingId,
+    setActiveTab, updateDraft, clearErrorContext, setStatusFilter,
+    setTagFilter, loadReports, submit, setReportStatus,
   } = useFeedbackStore();
 
   const [validationError, setValidationError] = useState<string | null>(null);
@@ -82,39 +56,23 @@ export function FeedbackDrawer({
   };
 
   return (
-    <EntityDrawer
-      open={open}
-      onClose={onClose}
-      embedded={embedded}
-      title={t("feedback.title")}
-      subtitle={t("feedback.subtitle")}
-      loading={loadingReports}
-      onRefresh={() => void loadReports()}
-    >
+    <EntityDrawer open={open} onClose={onClose} embedded={embedded} title={t("feedback.title")}
+      subtitle={t("feedback.subtitle")} loading={loadingReports} onRefresh={() => void loadReports()}>
       <div className="flex items-center justify-between gap-2 border-b border-hairline pb-2.5">
         <div className="flex items-center gap-1.5">
           {(["compose", "inbox"] as const).map((tab) => (
-            <button
-              key={tab}
-              type="button"
-              onClick={() => {
-                setActiveTab(tab);
-                if (tab === "inbox") void loadReports();
-              }}
+            <button key={tab} type="button" onClick={() => { setActiveTab(tab); if (tab === "inbox") void loadReports(); }}
               className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
-                activeTab === tab
-                  ? "bg-[var(--accent-warm-soft)] text-accent-warm border border-accent-warm/40"
+                activeTab === tab ? "bg-[var(--accent-warm-soft)] text-accent-warm border border-accent-warm/40"
                   : "text-ink-secondary hover:bg-subtle hover:text-ink-primary border border-transparent"
-              }`}
-            >
+              }`}>
               {tab === "compose" ? t("feedback.tabCompose") : t("feedback.tabInbox", { count: reports.length })}
             </button>
           ))}
         </div>
         {activeTab === "inbox" && !embedded && (
           <Button size="xs" variant="outline" disabled={loadingReports} onClick={() => void loadReports()}>
-            <RefreshCw className={loadingReports ? "h-3 w-3 animate-spin" : "h-3 w-3"} />
-            {t("common.refresh")}
+            <RefreshCw className={loadingReports ? "h-3 w-3 animate-spin" : "h-3 w-3"} />{t("common.refresh")}
           </Button>
         )}
       </div>
@@ -126,13 +84,10 @@ export function FeedbackDrawer({
             <div className="rounded-xl border border-accent-rose/30 bg-[var(--accent-rose-soft)]/50 p-3 text-xs">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 font-medium text-ink-primary">
-                  <Bug className="h-3.5 w-3.5 text-accent-rose" />
-                  <span>{t("feedback.errorContextTitle")}</span>
+                  <Bug className="h-3.5 w-3.5 text-accent-rose" /><span>{t("feedback.errorContextTitle")}</span>
                   {draft.errorCode && <Badge variant="danger">{draft.errorCode}</Badge>}
                 </div>
-                <button type="button" onClick={clearErrorContext} className="text-[11px] text-ink-muted hover:text-ink-primary">
-                  {t("common.clear")}
-                </button>
+                <button type="button" onClick={clearErrorContext} className="text-[11px] text-ink-muted hover:text-ink-primary">{t("common.clear")}</button>
               </div>
               <div className="mt-2 space-y-1 font-mono text-[11px] text-ink-secondary">
                 {sourceLocation && (
@@ -150,62 +105,38 @@ export function FeedbackDrawer({
 
           <div className="space-y-1.5">
             <label htmlFor="feedback-title-input" className="text-xs font-medium text-ink-primary">{t("feedback.titleLabel")}</label>
-            <input
-              id="feedback-title-input"
-              type="text"
-              value={draft.title}
-              onChange={(e) => {
-                updateDraft({ title: e.target.value });
-                if (validationError) setValidationError(null);
-              }}
+            <input id="feedback-title-input" type="text" value={draft.title}
+              onChange={(e) => { updateDraft({ title: e.target.value }); if (validationError) setValidationError(null); }}
               placeholder={t("feedback.titlePlaceholder")}
-              className="h-8 w-full rounded-lg border border-hairline bg-elevated px-3 text-xs text-ink-primary placeholder:text-ink-muted focus:border-accent-warm focus:outline-none"
-            />
+              className="h-8 w-full rounded-lg border border-hairline bg-elevated px-3 text-xs text-ink-primary placeholder:text-ink-muted focus:border-accent-warm focus:outline-none" />
           </div>
 
           <div className="space-y-1.5">
             <label htmlFor="feedback-desc-input" className="text-xs font-medium text-ink-primary">{t("feedback.descriptionLabel")}</label>
-            <textarea
-              id="feedback-desc-input"
-              rows={4}
-              value={draft.description}
-              onChange={(e) => {
-                updateDraft({ description: e.target.value });
-                if (validationError) setValidationError(null);
-              }}
+            <textarea id="feedback-desc-input" rows={4} value={draft.description}
+              onChange={(e) => { updateDraft({ description: e.target.value }); if (validationError) setValidationError(null); }}
               placeholder={t("feedback.descriptionPlaceholder")}
-              className="w-full rounded-lg border border-hairline bg-elevated px-3 py-2 text-xs text-ink-primary placeholder:text-ink-muted focus:border-accent-warm focus:outline-none resize-y"
-            />
+              className="w-full rounded-lg border border-hairline bg-elevated px-3 py-2 text-xs text-ink-primary placeholder:text-ink-muted focus:border-accent-warm focus:outline-none resize-y" />
           </div>
 
           <div className="space-y-1.5">
             <div className="text-xs font-medium text-ink-primary">{t("common.tags")}</div>
-            <TagListInput
-              tags={draft.tags}
-              placeholder={t("feedback.tagPlaceholder")}
-              onChange={(next) =>
-                updateDraft({
-                  tags: [...new Set(next.map(normalizeFeedbackTag).filter((x): x is string => x !== null))],
-                })
-              }
-            />
+            <TagListInput tags={draft.tags} placeholder={t("feedback.tagPlaceholder")}
+              onChange={(next) => updateDraft({ tags: [...new Set(next.map(normalizeFeedbackTag).filter((x): x is string => x !== null))] })} />
           </div>
 
           <div className="rounded-xl border border-hairline bg-subtle/40 p-3 text-xs">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 font-medium text-ink-primary">
-                <ShieldCheck className="h-3.5 w-3.5 text-accent-emerald" />
-                <span>{t("feedback.diagPreviewTitle")}</span>
+                <ShieldCheck className="h-3.5 w-3.5 text-accent-emerald" /><span>{t("feedback.diagPreviewTitle")}</span>
               </div>
               <button type="button" onClick={() => setPreviewExpanded((v) => !v)} className="inline-flex items-center gap-1 text-[11px] text-accent-cool hover:underline">
                 {previewExpanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-                {previewExpanded ? t("feedback.hidePreview") : t("feedback.showPreview")}
+                {t(previewExpanded ? "feedback.hidePreview" : "feedback.showPreview")}
               </button>
             </div>
             <p className="mt-1 text-[11px] text-ink-muted">{t("feedback.diagPrivacyNotice")}</p>
-            {previewExpanded && (
-              <pre className="mt-2 max-h-44 overflow-auto rounded-lg border border-hairline bg-surface p-2 font-mono text-[11px] text-ink-secondary">{diagnosticPreview}</pre>
-            )}
+            {previewExpanded && <pre className="mt-2 max-h-44 overflow-auto rounded-lg border border-hairline bg-surface p-2 font-mono text-[11px] text-ink-secondary">{diagnosticPreview}</pre>}
           </div>
 
           {(validationError || submitError != null) && (
@@ -215,47 +146,30 @@ export function FeedbackDrawer({
           <div className="flex justify-end">
             <Button variant="accent" size="md" disabled={submitting} onClick={() => void handleSubmit()}>
               {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-              <span>{submitting ? t("feedback.submitting") : t("feedback.submitButton")}</span>
+              <span>{t(submitting ? "feedback.submitting" : "feedback.submitButton")}</span>
             </Button>
           </div>
         </div>
       ) : (
         <div className="space-y-3">
           <FilterSearchBar<"all" | FeedbackStatus>
-            chips={[
-              { value: "all", label: t("common.all") },
-              ...FEEDBACK_STATUSES.map((st) => ({ value: st, label: t(`feedback.status.${st}`) })),
-            ]}
-            activeChip={statusFilter}
-            onChipChange={(st) => void setStatusFilter(st)}
+            chips={[{ value: "all", label: t("common.all") }, ...FEEDBACK_STATUSES.map((st) => ({ value: st, label: t(`feedback.status.${st}`) }))]}
+            activeChip={statusFilter} onChipChange={(st) => void setStatusFilter(st)}
             trailing={
-              <input
-                type="text"
-                value={tagFilter}
-                onChange={(e) => setTagFilter(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !isImeComposing(e)) {
-                    e.preventDefault();
-                    void loadReports({ tag: tagFilter });
-                  }
-                }}
+              <input type="text" value={tagFilter} onChange={(e) => setTagFilter(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Enter" && !isImeComposing(e)) { e.preventDefault(); void loadReports({ tag: tagFilter }); } }}
                 placeholder={t("feedback.filterTagPlaceholder")}
-                className="ml-auto h-7 w-40 rounded-md border border-hairline bg-surface px-2 text-[11px] text-ink-primary placeholder:text-ink-muted focus:border-accent-warm focus:outline-none"
-              />
-            }
-          />
+                className="ml-auto h-7 w-40 rounded-md border border-hairline bg-surface px-2 text-[11px] text-ink-primary placeholder:text-ink-muted focus:border-accent-warm focus:outline-none" />
+            } />
 
           {listError != null && <InlineNotice tone="error">{describeErrorSummary(listError, t)}</InlineNotice>}
 
           {loadingReports && reports.length === 0 ? (
             <div className="flex items-center justify-center gap-2 py-8 text-xs text-ink-muted">
-              <Loader2 className="h-4 w-4 animate-spin" />
-              <span>{t("common.refresh")}</span>
+              <Loader2 className="h-4 w-4 animate-spin" /><span>{t("common.refresh")}</span>
             </div>
           ) : reports.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-hairline px-4 py-8 text-center text-xs text-ink-muted">
-              {t("feedback.emptyInbox")}
-            </div>
+            <div className="rounded-xl border border-dashed border-hairline px-4 py-8 text-center text-xs text-ink-muted">{t("feedback.emptyInbox")}</div>
           ) : (
             <div className="space-y-2.5">
               {reports.map((rep) => {
@@ -275,23 +189,14 @@ export function FeedbackDrawer({
                       <span className="shrink-0 font-mono text-[10px] text-ink-muted">{rep.createdAt.slice(0, 16).replace("T", " ")}</span>
                     </div>
                     {rep.description && <p className="text-ink-secondary whitespace-pre-wrap break-words">{rep.description}</p>}
-                    {rep.tags.length > 0 && (
-                      <div className="flex flex-wrap gap-1">
-                        {rep.tags.map((tag) => <Badge key={tag} variant="neutral">#{tag}</Badge>)}
-                      </div>
-                    )}
+                    {rep.tags.length > 0 && <div className="flex flex-wrap gap-1">{rep.tags.map((tag) => <Badge key={tag} variant="neutral">#{tag}</Badge>)}</div>}
                     <div className="flex flex-wrap items-center justify-between gap-2 border-t border-hairline pt-2">
                       <div className="flex items-center gap-1">
                         {FEEDBACK_STATUSES.map((st) => (
-                          <button
-                            key={st}
-                            type="button"
-                            disabled={updatingId === rep.id || rep.status === st}
-                            onClick={() => void setReportStatus(rep.id, st)}
+                          <button key={st} type="button" disabled={updatingId === rep.id || rep.status === st} onClick={() => void setReportStatus(rep.id, st)}
                             className={`rounded px-2 py-0.5 text-[10.5px] font-medium transition-colors ${
                               rep.status === st ? "bg-subtle text-ink-muted cursor-default" : "border border-hairline bg-elevated text-ink-secondary hover:text-ink-primary"
-                            }`}
-                          >
+                            }`}>
                             {t(`feedback.status.${st}`)}
                           </button>
                         ))}
@@ -300,15 +205,14 @@ export function FeedbackDrawer({
                         <button type="button" onClick={() => setExpandedDiagId(isExpanded ? null : rep.id)} className="text-[11px] text-accent-cool hover:underline">
                           {t("feedback.inspectDiagnostics")}
                         </button>
-                        <button type="button" onClick={() => void handleCopyDiag(rep.id, rep.diagnosticsJson)} className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-ink-secondary hover:bg-subtle hover:text-ink-primary">
+                        <button type="button" onClick={() => void handleCopyDiag(rep.id, rep.diagnosticsJson)}
+                          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-ink-secondary hover:bg-subtle hover:text-ink-primary">
                           {copiedId === rep.id ? <Check className="h-3 w-3 text-accent-emerald" /> : <Copy className="h-3 w-3" />}
-                          {copiedId === rep.id ? t("common.copied") : t("feedback.copyDiagnostics")}
+                          {t(copiedId === rep.id ? "common.copied" : "feedback.copyDiagnostics")}
                         </button>
                       </div>
                     </div>
-                    {isExpanded && (
-                      <pre className="max-h-40 overflow-auto rounded-lg border border-hairline bg-elevated p-2 font-mono text-[10.5px] text-ink-secondary">{rep.diagnosticsJson}</pre>
-                    )}
+                    {isExpanded && <pre className="max-h-40 overflow-auto rounded-lg border border-hairline bg-elevated p-2 font-mono text-[10.5px] text-ink-secondary">{rep.diagnosticsJson}</pre>}
                   </div>
                 );
               })}

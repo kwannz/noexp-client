@@ -31,19 +31,10 @@ export interface FeedbackDraft {
   tags: string[];
 }
 
-export function createEmptyFeedbackDraft(conversationId: string | null = null): FeedbackDraft {
-  return {
-    title: "",
-    description: "",
-    errorCode: null,
-    sourceFile: null,
-    sourceLine: null,
-    modulePath: null,
-    runId: null,
-    conversationId,
-    tags: [],
-  };
-}
+export const createEmptyFeedbackDraft = (conversationId: string | null = null): FeedbackDraft => ({
+  title: "", description: "", errorCode: null, sourceFile: null, sourceLine: null,
+  modulePath: null, runId: null, conversationId, tags: [],
+});
 
 export function formatErrorSourceLocation(sourceFile?: string | null, sourceLine?: number | null): string | null {
   const clean = sourceFile?.trim();
@@ -51,24 +42,14 @@ export function formatErrorSourceLocation(sourceFile?: string | null, sourceLine
   return typeof sourceLine === "number" && sourceLine > 0 ? `${clean}:${sourceLine}` : clean;
 }
 
-export function buildRedactedDiagnosticPreview(draft: FeedbackDraft): string {
-  return JSON.stringify(
-    {
-      errorCode: draft.errorCode,
-      sourceLocation: formatErrorSourceLocation(draft.sourceFile, draft.sourceLine),
-      modulePath: draft.modulePath,
-      runId: draft.runId,
-      tags: draft.tags,
-      privacy: {
-        includesMessageBodies: false,
-        includesSecrets: false,
-        includesRedactedTraceSummary: Boolean(draft.runId),
-      },
-    },
-    null,
-    2,
-  );
-}
+export const buildRedactedDiagnosticPreview = (draft: FeedbackDraft): string => JSON.stringify({
+  errorCode: draft.errorCode,
+  sourceLocation: formatErrorSourceLocation(draft.sourceFile, draft.sourceLine),
+  modulePath: draft.modulePath,
+  runId: draft.runId,
+  tags: draft.tags,
+  privacy: { includesMessageBodies: false, includesSecrets: false, includesRedactedTraceSummary: Boolean(draft.runId) },
+}, null, 2);
 
 export function normalizeFeedbackTag(raw: string): string | null {
   const cleaned = raw.trim().toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9_\u4e00-\u9fff-]/g, "");
@@ -87,7 +68,6 @@ interface FeedbackStoreState {
   statusFilter: "all" | FeedbackStatus;
   tagFilter: string;
   updatingId: string | null;
-
   prepareBlank: (conversationId?: string | null) => Promise<void>;
   prepareFromError: (prefill: FeedbackErrorPrefill) => Promise<void>;
   prepareInbox: () => Promise<void>;
@@ -125,25 +105,18 @@ export const useFeedbackStore = create<FeedbackStoreState>((set, get) => ({
 
   prepareFromError: async (prefill) => {
     const loc = formatErrorSourceLocation(prefill.sourceFile, prefill.sourceLine);
-    const defaultTitle =
-      prefill.title?.trim() ||
-      (prefill.errorCode ? `[${prefill.errorCode}] ${loc ?? prefill.modulePath ?? "Error report"}` : "Error report");
-    const autoTags = new Set<string>(
-      (prefill.tags ?? []).map(normalizeFeedbackTag).filter((t): t is string => t !== null),
-    );
+    const defaultTitle = prefill.title?.trim()
+      || (prefill.errorCode ? `[${prefill.errorCode}] ${loc ?? prefill.modulePath ?? "Error report"}` : "Error report");
+    const autoTags = new Set<string>((prefill.tags ?? []).map(normalizeFeedbackTag).filter((t): t is string => t !== null));
     const prefix = prefill.errorCode?.split("-")[0]?.toLowerCase();
     if (prefix) autoTags.add(prefix);
     set({
       activeTab: "compose",
       draft: {
-        title: defaultTitle,
-        description: prefill.description?.trim() ?? "",
-        errorCode: prefill.errorCode ?? null,
-        sourceFile: prefill.sourceFile ?? null,
-        sourceLine: prefill.sourceLine ?? null,
-        modulePath: prefill.modulePath ?? null,
-        runId: prefill.runId ?? null,
-        conversationId: prefill.conversationId ?? null,
+        title: defaultTitle, description: prefill.description?.trim() ?? "",
+        errorCode: prefill.errorCode ?? null, sourceFile: prefill.sourceFile ?? null,
+        sourceLine: prefill.sourceLine ?? null, modulePath: prefill.modulePath ?? null,
+        runId: prefill.runId ?? null, conversationId: prefill.conversationId ?? null,
         tags: Array.from(autoTags),
       },
       submitError: null,
@@ -152,28 +125,16 @@ export const useFeedbackStore = create<FeedbackStoreState>((set, get) => ({
     await get().loadReports();
   },
 
-  prepareInbox: async () => {
-    set({ activeTab: "inbox" });
-    await get().loadReports();
-  },
-
+  prepareInbox: async () => { set({ activeTab: "inbox" }); await get().loadReports(); },
   setActiveTab: (activeTab) => set({ activeTab }),
   updateDraft: (patch) => set((s) => ({ draft: { ...s.draft, ...patch }, submitError: null })),
   addDraftTag: (rawTag) => {
     const tag = normalizeFeedbackTag(rawTag);
-    if (!tag) return;
-    set((s) => (s.draft.tags.includes(tag) ? s : { draft: { ...s.draft, tags: [...s.draft.tags, tag] } }));
+    if (tag) set((s) => (s.draft.tags.includes(tag) ? s : { draft: { ...s.draft, tags: [...s.draft.tags, tag] } }));
   },
   removeDraftTag: (tag) => set((s) => ({ draft: { ...s.draft, tags: s.draft.tags.filter((t) => t !== tag) } })),
-  clearErrorContext: () =>
-    set((s) => ({
-      draft: { ...s.draft, errorCode: null, sourceFile: null, sourceLine: null, modulePath: null, runId: null },
-    })),
-
-  setStatusFilter: async (status) => {
-    set({ statusFilter: status });
-    await get().loadReports({ status });
-  },
+  clearErrorContext: () => set((s) => ({ draft: { ...s.draft, errorCode: null, sourceFile: null, sourceLine: null, modulePath: null, runId: null } })),
+  setStatusFilter: async (status) => { set({ statusFilter: status }); await get().loadReports({ status }); },
   setTagFilter: (tagFilter) => set({ tagFilter }),
 
   loadReports: async (override) => {
@@ -182,11 +143,7 @@ export const useFeedbackStore = create<FeedbackStoreState>((set, get) => ({
     const tag = (override?.tag ?? get().tagFilter).trim();
     set({ loadingReports: true, listError: null });
     try {
-      const reports = await ipc.listFeedback({
-        status: status === "all" ? null : status,
-        tag: tag || null,
-        limit: 100,
-      });
+      const reports = await ipc.listFeedback({ status: status === "all" ? null : status, tag: tag || null, limit: 100 });
       if (gen === listGen) set({ reports, loadingReports: false });
     } catch (err) {
       if (gen === listGen) set({ listError: err, loadingReports: false });
@@ -198,19 +155,12 @@ export const useFeedbackStore = create<FeedbackStoreState>((set, get) => ({
     set({ submitting: true, submitError: null });
     try {
       const created = await ipc.submitFeedback({
-        title: draft.title.trim(),
-        description: draft.description.trim(),
-        errorCode: draft.errorCode,
-        sourceFile: draft.sourceFile,
-        sourceLine: draft.sourceLine,
-        modulePath: draft.modulePath,
-        runId: draft.runId,
-        conversationId: draft.conversationId,
-        tags: draft.tags,
+        title: draft.title.trim(), description: draft.description.trim(), errorCode: draft.errorCode,
+        sourceFile: draft.sourceFile, sourceLine: draft.sourceLine, modulePath: draft.modulePath,
+        runId: draft.runId, conversationId: draft.conversationId, tags: draft.tags,
       });
       set((s) => ({
-        submitting: false,
-        lastSubmittedId: created.id,
+        submitting: false, lastSubmittedId: created.id,
         draft: createEmptyFeedbackDraft(s.draft.conversationId),
         reports: [created, ...s.reports.filter((r) => r.id !== created.id)],
       }));

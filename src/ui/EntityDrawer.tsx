@@ -3,7 +3,7 @@
  * 边界与依赖：位于 `src/ui/` 公共视图层，仅依赖 React、`lucide-react`、`@/core/errors`、`@/core/i18n` 与 `./{primitives,ime,utils}`，零 `features/` 依赖。
  * 核心不变量/约束：支持独立 `<Drawer>` 与聚合页签 `embedded` 双形态；所有输入回车严格经 `isImeComposing` 守卫；错误统一经 `describeErrorSummary` 呈现。
  */
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Plus, RefreshCw, Search, Tag, X } from "lucide-react";
 import { describeErrorSummary } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
@@ -20,6 +20,7 @@ export interface EntityDrawerProps {
   embedded?: boolean;
   loading?: boolean;
   error?: unknown;
+  formError?: string | null;
   notice?: React.ReactNode;
   onRefresh?: () => void | Promise<unknown>;
   toolbar?: React.ReactNode;
@@ -35,18 +36,21 @@ export function EntityDrawer({
   embedded = false,
   loading = false,
   error = null,
+  formError = null,
   notice = null,
   onRefresh,
   toolbar,
   children,
 }: EntityDrawerProps) {
   const { t } = useI18n();
+  const refreshRef = useRef(onRefresh);
+  refreshRef.current = onRefresh;
 
   useEffect(() => {
-    if (open && onRefresh) void onRefresh();
-  }, [open, onRefresh]);
+    if (open) void refreshRef.current?.();
+  }, [open]);
 
-  const errorText = describeErrorSummary(error, t);
+  const errorText = formError || describeErrorSummary(error, t);
   const content = (
     <div className="space-y-3.5">
       {(toolbar || (onRefresh && embedded)) && (

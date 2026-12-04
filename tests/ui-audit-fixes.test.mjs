@@ -325,7 +325,7 @@ test("[UI-Audit-8] Browser, Preview and split containers exclude inactive conten
     spaces: [], activeSpaceId: null, lastExecResult: null, artifact: null,
     pendingApprovals: [], onResolveApproval: noop,
   };
-  const closed = render(ui.SplitWorkspace, { ...splitProps, open: false, tab: "diff" }).match(/^<[^>]+>/)[0];
+  const closed = render(ui.SplitWorkspace, { ...splitProps, open: false, tab: "files" }).match(/^<[^>]+>/)[0];
   assert.match(closed, /aria-hidden="true"/);
   assert.match(closed, /inert=""/);
   const filesTab = render(ui.SplitWorkspace, { ...splitProps, open: true, tab: "files" });

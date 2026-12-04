@@ -5,23 +5,8 @@
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  AlertCircle,
-  AlertTriangle,
-  BookmarkPlus,
-  Check,
-  FileDiff,
-  GitBranch,
-  GitCommitHorizontal,
-  History,
-  Info,
-  Loader2,
-  RefreshCw,
-  RotateCcw,
-  Send,
-  ShieldAlert,
-  ShieldCheck,
-  Terminal,
-  Webhook,
+  AlertCircle, AlertTriangle, BookmarkPlus, Check, FileDiff, GitBranch, GitCommitHorizontal,
+  History, Info, Loader2, RefreshCw, RotateCcw, Send, ShieldAlert, ShieldCheck, Terminal, Webhook,
 } from "lucide-react";
 import { describeAppError } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
@@ -32,10 +17,8 @@ import { CommitFooter } from "@/features/review/CommitFooter";
 import { DiffFileBlock } from "@/features/review/DiffFileBlock";
 import { reviewAnnotationKey, useReviewStore, type ReviewFeedback } from "@/features/review/store";
 import {
-  formatReviewAnnotationsMessage,
-  resolveEffectiveCheckpointId,
-  type ReviewAnnotation,
-  type ReviewDiffScope,
+  formatReviewAnnotationsMessage, resolveEffectiveCheckpointId,
+  type ReviewAnnotation, type ReviewDiffScope,
 } from "@/features/review/types";
 
 const NO_ANNOTATIONS: ReviewAnnotation[] = [];
@@ -56,32 +39,14 @@ export interface ReviewPaneProps {
 }
 
 export function ReviewPane({
-  visible,
-  conversationId,
-  workspaceCwd,
-  onSendAnnotations,
-  onWorkspaceMutated,
-  onInitGit,
-  onQuote,
-  footerSlot,
+  visible, conversationId, workspaceCwd, onSendAnnotations,
+  onWorkspaceMutated, onInitGit, onQuote, footerSlot,
 }: ReviewPaneProps) {
   const { t } = useI18n();
   const {
-    scope,
-    selectedCheckpointId,
-    loading,
-    mutating,
-    setScope,
-    setSelectedCheckpointId,
-    refresh,
-    clearFeedback,
-    addAnnotation: addAnnotationFor,
-    removeAnnotation: removeAnnotationFor,
-    clearAnnotations: clearAnnotationsFor,
-    revertFile,
-    rollbackToCheckpoint,
-    createCheckpoint,
-    approveHooks,
+    scope, selectedCheckpointId, loading, mutating, setScope, setSelectedCheckpointId,
+    refresh, clearFeedback, addAnnotation: addAnnotationFor, removeAnnotation: removeAnnotationFor,
+    clearAnnotations: clearAnnotationsFor, revertFile, rollbackToCheckpoint, createCheckpoint, approveHooks,
   } = useReviewStore();
 
   const ownsResults = useReviewStore((s) => Boolean(workspaceCwd) && s.owner !== null && s.owner === conversationId);
@@ -120,9 +85,7 @@ export function ReviewPane({
   }, [visible, conversationId, workspaceCwd, refresh]);
 
   const seenFeedback = useRef<ReviewFeedback | null>(null);
-  useEffect(() => {
-    if (visible && feedback) seenFeedback.current = feedback;
-  }, [visible, feedback]);
+  useEffect(() => { if (visible && feedback) seenFeedback.current = feedback; }, [visible, feedback]);
   useEffect(() => {
     if (!conversationId) return;
     return () => {
@@ -138,12 +101,8 @@ export function ReviewPane({
 
   const totals = useMemo(() => {
     const files = diff?.files ?? [];
-    let additions = 0;
-    let deletions = 0;
-    for (const f of files) {
-      additions += f.additions;
-      deletions += f.deletions;
-    }
+    let additions = 0, deletions = 0;
+    for (const f of files) { additions += f.additions; deletions += f.deletions; }
     return { filesCount: files.length, additions, deletions };
   }, [diff]);
 
@@ -151,14 +110,9 @@ export function ReviewPane({
     if (!conversationId || !onInitGit) return;
     setInitGitFailure(null);
     setInitializingGit(true);
-    try {
-      await onInitGit(conversationId);
-    } catch (err) {
-      setInitGitFailure({ error: err });
-      return;
-    } finally {
-      setInitializingGit(false);
-    }
+    try { await onInitGit(conversationId); }
+    catch (err) { setInitGitFailure({ error: err }); return; }
+    finally { setInitializingGit(false); }
     await refresh(conversationId);
     onWorkspaceMutated?.();
   };
@@ -180,60 +134,29 @@ export function ReviewPane({
       <div className="shrink-0 px-3 py-2.5 border-b border-hairline space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           {workspaceCwd && diff?.isGitRepo ? (
-            <SegmentedControl<ReviewSubTab>
-              size="xs"
-              value={subTab}
-              onChange={(next) => {
-                setSubTab(next);
-                setPendingRollbackId(null);
-              }}
+            <SegmentedControl<ReviewSubTab> size="xs" value={subTab}
+              onChange={(next) => { setSubTab(next); setPendingRollbackId(null); }}
               options={[
                 { value: "changes", label: t("workspace.tabDiff"), icon: <FileDiff className="h-3.5 w-3.5" /> },
-                {
-                  value: "checkpoints",
-                  label: t("workspace.tabCheckpoints", { count: checkpoints.length }),
-                  icon: <History className="h-3.5 w-3.5" />,
-                },
-                {
-                  value: "hooks",
-                  label: t("workspace.tabHooks", { count: hooks.length }),
-                  icon: <Webhook className="h-3.5 w-3.5" />,
-                },
-              ]}
-            />
-          ) : (
-            <span className="text-xs font-medium text-ink-secondary">{t("review.tabTitle")}</span>
-          )}
+                { value: "checkpoints", label: t("workspace.tabCheckpoints", { count: checkpoints.length }), icon: <History className="h-3.5 w-3.5" /> },
+                { value: "hooks", label: t("workspace.tabHooks", { count: hooks.length }), icon: <Webhook className="h-3.5 w-3.5" /> },
+              ]} />
+          ) : <span className="text-xs font-medium text-ink-secondary">{t("review.tabTitle")}</span>}
 
           <div className="flex items-center gap-1.5">
             {annotations.length > 0 && (
-              <Button
-                type="button"
-                variant="accent"
-                size="sm"
-                data-testid="review-send-annotations"
-                onClick={() => {
-                  const formatted = formatReviewAnnotationsMessage(annotations);
-                  if (!formatted) return;
-                  onSendAnnotations(formatted);
-                  if (annotationKey) clearAnnotationsFor(annotationKey);
-                }}
-              >
-                <Send className="h-3.5 w-3.5" />
-                <span>{t("review.sendToAgent", { count: annotations.length })}</span>
+              <Button type="button" variant="accent" size="sm" data-testid="review-send-annotations" onClick={() => {
+                const formatted = formatReviewAnnotationsMessage(annotations);
+                if (!formatted) return;
+                onSendAnnotations(formatted);
+                if (annotationKey) clearAnnotationsFor(annotationKey);
+              }}>
+                <Send className="h-3.5 w-3.5" /><span>{t("review.sendToAgent", { count: annotations.length })}</span>
               </Button>
             )}
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              disabled={!conversationId || !workspaceCwd || loading || mutating}
-              onClick={() => {
-                if (conversationId && workspaceCwd) void refresh(conversationId);
-              }}
-            >
-              <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} />
-              <span>{t("common.refresh")}</span>
+            <Button type="button" variant="ghost" size="sm" disabled={!conversationId || !workspaceCwd || loading || mutating}
+              onClick={() => { if (conversationId && workspaceCwd) void refresh(conversationId); }}>
+              <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} /><span>{t("common.refresh")}</span>
             </Button>
           </div>
         </div>
@@ -241,39 +164,25 @@ export function ReviewPane({
         {subTab === "changes" && workspaceCwd && diff?.isGitRepo && (
           <>
             <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
-              <SegmentedControl<ReviewDiffScope>
-                size="xs"
-                value={scope}
-                onChange={(next) => {
-                  setScope(next);
-                  setConfirmRollback(false);
-                  if (conversationId && workspaceCwd) void refresh(conversationId, next);
-                }}
+              <SegmentedControl<ReviewDiffScope> size="xs" value={scope}
+                onChange={(next) => { setScope(next); setConfirmRollback(false); if (conversationId && workspaceCwd) void refresh(conversationId, next); }}
                 options={[
                   { value: "this_turn", label: t("review.scopeThisTurn") },
                   { value: "conversation", label: t("review.scopeConversation") },
-                ]}
-              />
+                ]} />
               {checkpoints.length > 0 && scope === "this_turn" && (
                 <div className="flex items-center gap-1.5 min-w-0 flex-1 max-w-[240px]">
                   <History className="h-3.5 w-3.5 text-ink-muted shrink-0" />
-                  <select
-                    aria-label={t("review.selectCheckpoint")}
-                    value={selectedCheckpointId ?? ""}
+                  <select aria-label={t("review.selectCheckpoint")} value={selectedCheckpointId ?? ""}
                     onChange={(e) => {
                       const normalized = e.target.value || null;
                       setSelectedCheckpointId(normalized);
                       setConfirmRollback(false);
                       if (conversationId && workspaceCwd) void refresh(conversationId, "this_turn", normalized);
                     }}
-                    className="min-w-0 flex-1 h-7 rounded-md border border-hairline bg-elevated px-2 text-[11.5px] text-ink-primary focus:border-accent-warm/50 focus:outline-none"
-                  >
+                    className="min-w-0 flex-1 h-7 rounded-md border border-hairline bg-elevated px-2 text-[11.5px] text-ink-primary focus:border-accent-warm/50 focus:outline-none">
                     <option value="">{t("review.latestTurnCheckpoint")}</option>
-                    {checkpoints.map((cp) => (
-                      <option key={cp.id} value={cp.id}>
-                        {cp.label} ({cp.snapshotRef.slice(0, 7)})
-                      </option>
-                    ))}
+                    {checkpoints.map((cp) => <option key={cp.id} value={cp.id}>{cp.label} ({cp.snapshotRef.slice(0, 7)})</option>)}
                   </select>
                 </div>
               )}
@@ -282,30 +191,16 @@ export function ReviewPane({
                   {confirmRollback ? (
                     <>
                       <label className="flex items-center gap-1 text-[11px] text-ink-secondary cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={truncateConversation}
-                          onChange={(e) => setTruncateConversation(e.target.checked)}
-                          className="rounded border-hairline"
-                        />
+                        <input type="checkbox" checked={truncateConversation} onChange={(e) => setTruncateConversation(e.target.checked)} className="rounded border-hairline" />
                         <span>{t("review.alsoTruncateChat")}</span>
                       </label>
-                      <Button
-                        type="button"
-                        variant="danger"
-                        size="sm"
-                        data-testid="review-confirm-rollback"
-                        disabled={mutating}
+                      <Button type="button" variant="danger" size="sm" data-testid="review-confirm-rollback" disabled={mutating}
                         onClick={() => {
                           if (!conversationId || !effectiveCheckpointId) return;
                           void rollbackToCheckpoint(conversationId, effectiveCheckpointId, truncateConversation).then((ok) => {
-                            if (ok) {
-                              setConfirmRollback(false);
-                              onWorkspaceMutated?.();
-                            }
+                            if (ok) { setConfirmRollback(false); onWorkspaceMutated?.(); }
                           });
-                        }}
-                      >
+                        }}>
                         {t("review.confirmRollback")}
                       </Button>
                       <Button type="button" variant="ghost" size="sm" disabled={mutating} onClick={() => setConfirmRollback(false)}>
@@ -313,16 +208,8 @@ export function ReviewPane({
                       </Button>
                     </>
                   ) : (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      data-testid="review-rollback-button"
-                      disabled={mutating}
-                      onClick={() => setConfirmRollback(true)}
-                    >
-                      <RotateCcw className="h-3.5 w-3.5" />
-                      <span>{t("review.rollbackToTurn")}</span>
+                    <Button type="button" variant="outline" size="sm" data-testid="review-rollback-button" disabled={mutating} onClick={() => setConfirmRollback(true)}>
+                      <RotateCcw className="h-3.5 w-3.5" /><span>{t("review.rollbackToTurn")}</span>
                     </Button>
                   )}
                 </div>
@@ -331,12 +218,8 @@ export function ReviewPane({
 
             <div className="flex flex-wrap items-center gap-1.5">
               <Badge variant="neutral">{t("review.filesChanged", { count: totals.filesCount })}</Badge>
-              <Badge variant="emerald" className="font-mono">
-                +{totals.additions}
-              </Badge>
-              <Badge variant="danger" className="font-mono">
-                -{totals.deletions}
-              </Badge>
+              <Badge variant="emerald" className="font-mono">+{totals.additions}</Badge>
+              <Badge variant="danger" className="font-mono">-{totals.deletions}</Badge>
             </div>
           </>
         )}
@@ -344,32 +227,18 @@ export function ReviewPane({
 
       <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-3">
         {errorView && (
-          <div
-            data-testid="review-error"
-            role="alert"
-            className="flex items-center gap-2 rounded-lg border border-accent-rose/35 bg-[var(--accent-rose-soft)] px-3 py-2 text-[12px] text-accent-rose"
-          >
-            <AlertCircle className="h-4 w-4 shrink-0" />
-            <span className="break-words">
-              {errorView.summary} {errorView.nextStep}
-            </span>
+          <div data-testid="review-error" role="alert" className="flex items-center gap-2 rounded-lg border border-accent-rose/35 bg-[var(--accent-rose-soft)] px-3 py-2 text-[12px] text-accent-rose">
+            <AlertCircle className="h-4 w-4 shrink-0" /><span className="break-words">{errorView.summary} {errorView.nextStep}</span>
           </div>
         )}
-
         {notice && (
-          <div
-            data-testid="review-notice"
-            className="flex items-center gap-2 rounded-lg border border-accent-emerald/35 bg-[var(--accent-emerald-soft)] px-3 py-2 text-[12px] text-accent-emerald"
-          >
-            <Check className="h-4 w-4 shrink-0" />
-            <span className="break-words">{notice}</span>
+          <div data-testid="review-notice" className="flex items-center gap-2 rounded-lg border border-accent-emerald/35 bg-[var(--accent-emerald-soft)] px-3 py-2 text-[12px] text-accent-emerald">
+            <Check className="h-4 w-4 shrink-0" /><span className="break-words">{notice}</span>
           </div>
         )}
-
         {diff?.notice && (
           <div className="flex items-center gap-2 rounded-lg border border-hairline bg-elevated/60 px-3 py-2 text-[12px] text-ink-secondary">
-            <Info className="h-4 w-4 shrink-0 text-accent-cool" />
-            <span>{diff.notice}</span>
+            <Info className="h-4 w-4 shrink-0 text-accent-cool" /><span>{diff.notice}</span>
           </div>
         )}
 
@@ -388,62 +257,33 @@ export function ReviewPane({
             <FileDiff className="h-6 w-6 mx-auto text-ink-muted" />
             <div className="text-[13px] font-medium text-ink-primary">{t("review.notGitTitle")}</div>
             <div className="text-[12px] text-ink-muted">{t("review.notGitBody")}</div>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              data-testid="review-init-git"
-              disabled={mutating || initializingGit || !conversationId || !onInitGit}
-              onClick={() => void handleInitGit()}
-            >
-              <GitBranch className="h-3.5 w-3.5" />
-              <span>{t("files.initGit")}</span>
+            <Button type="button" variant="outline" size="sm" data-testid="review-init-git"
+              disabled={mutating || initializingGit || !conversationId || !onInitGit} onClick={() => void handleInitGit()}>
+              <GitBranch className="h-3.5 w-3.5" /><span>{t("files.initGit")}</span>
             </Button>
           </div>
         ) : subTab === "checkpoints" ? (
           <div className="space-y-3">
             <div className="flex items-center gap-2">
-              <input
-                type="text"
-                data-testid="checkpoint-label-input"
-                value={checkpointLabel}
+              <input type="text" data-testid="checkpoint-label-input" value={checkpointLabel}
                 onChange={(e) => setCheckpointLabel(e.target.value)}
-                onKeyDown={(e) => {
-                  if (!isImeComposing(e) && e.key === "Enter") {
-                    e.preventDefault();
-                    void handleCreateCheckpoint();
-                  }
-                }}
+                onKeyDown={(e) => { if (!isImeComposing(e) && e.key === "Enter") { e.preventDefault(); void handleCreateCheckpoint(); } }}
                 placeholder={t("workspace.checkpointLabelPlaceholder")}
-                className="flex-1 min-w-0 h-8 rounded-lg border border-hairline bg-elevated px-2.5 text-[12.5px] text-ink-primary placeholder:text-ink-muted focus:border-accent-warm/50 focus:outline-none"
-              />
-              <Button
-                type="button"
-                variant="accent"
-                size="sm"
-                data-testid="checkpoint-create-button"
-                disabled={!conversationId || !checkpointLabel.trim() || mutating}
-                onClick={() => void handleCreateCheckpoint()}
-              >
-                <BookmarkPlus className="h-3.5 w-3.5" />
-                <span>{t("workspace.checkpointCreate")}</span>
+                className="flex-1 min-w-0 h-8 rounded-lg border border-hairline bg-elevated px-2.5 text-[12.5px] text-ink-primary placeholder:text-ink-muted focus:border-accent-warm/50 focus:outline-none" />
+              <Button type="button" variant="accent" size="sm" data-testid="checkpoint-create-button"
+                disabled={!conversationId || !checkpointLabel.trim() || mutating} onClick={() => void handleCreateCheckpoint()}>
+                <BookmarkPlus className="h-3.5 w-3.5" /><span>{t("workspace.checkpointCreate")}</span>
               </Button>
             </div>
 
             {checkpoints.length === 0 ? (
-              <div className="rounded-xl border border-hairline bg-elevated/40 px-4 py-8 text-center text-[12.5px] text-ink-muted">
-                {t("workspace.checkpointEmpty")}
-              </div>
+              <div className="rounded-xl border border-hairline bg-elevated/40 px-4 py-8 text-center text-[12.5px] text-ink-muted">{t("workspace.checkpointEmpty")}</div>
             ) : (
               <div className="space-y-2">
                 {checkpoints.map((cp) => {
                   const confirming = pendingRollbackId === cp.id;
                   return (
-                    <div
-                      key={cp.id}
-                      data-testid={`checkpoint-item-${cp.id}`}
-                      className="rounded-xl border border-hairline bg-elevated/50 p-3 space-y-2"
-                    >
+                    <div key={cp.id} data-testid={`checkpoint-item-${cp.id}`} className="rounded-xl border border-hairline bg-elevated/50 p-3 space-y-2">
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0 space-y-1">
                           <div className="flex items-center gap-1.5">
@@ -457,56 +297,28 @@ export function ReviewPane({
                           </div>
                         </div>
                         {!confirming && (
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="xs"
-                            data-testid="checkpoint-rollback-trigger"
-                            disabled={mutating}
-                            onClick={() => setPendingRollbackId(cp.id)}
-                          >
-                            <RotateCcw className="h-3.5 w-3.5" />
-                            <span>{t("workspace.rollbackButton")}</span>
+                          <Button type="button" variant="outline" size="xs" data-testid="checkpoint-rollback-trigger"
+                            disabled={mutating} onClick={() => setPendingRollbackId(cp.id)}>
+                            <RotateCcw className="h-3.5 w-3.5" /><span>{t("workspace.rollbackButton")}</span>
                           </Button>
                         )}
                       </div>
                       {confirming && (
-                        <div
-                          data-testid="checkpoint-rollback-confirm-box"
-                          className="rounded-lg border border-accent-rose/40 bg-[var(--accent-rose-soft)] px-3 py-2 space-y-2"
-                        >
+                        <div data-testid="checkpoint-rollback-confirm-box" className="rounded-lg border border-accent-rose/40 bg-[var(--accent-rose-soft)] px-3 py-2 space-y-2">
                           <div className="flex items-center gap-1.5 text-[12px] font-medium text-accent-rose">
-                            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                            <span>{t("workspace.rollbackConfirmTitle")}</span>
+                            <AlertTriangle className="h-3.5 w-3.5 shrink-0" /><span>{t("workspace.rollbackConfirmTitle")}</span>
                           </div>
                           <div className="flex items-center justify-end gap-1.5">
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="xs"
-                              data-testid="checkpoint-rollback-cancel"
-                              disabled={mutating}
-                              onClick={() => setPendingRollbackId(null)}
-                            >
+                            <Button type="button" variant="ghost" size="xs" data-testid="checkpoint-rollback-cancel" disabled={mutating} onClick={() => setPendingRollbackId(null)}>
                               {t("common.cancel")}
                             </Button>
-                            <Button
-                              type="button"
-                              variant="danger"
-                              size="xs"
-                              data-testid="checkpoint-rollback-confirm"
-                              disabled={mutating}
+                            <Button type="button" variant="danger" size="xs" data-testid="checkpoint-rollback-confirm" disabled={mutating}
                               onClick={() => {
                                 if (!conversationId) return;
                                 void rollbackToCheckpoint(conversationId, cp.id, false).then((ok) => {
-                                  if (ok) {
-                                    setPendingRollbackId(null);
-                                    setLocalNotice(t("workspace.rollbackDone"));
-                                    onWorkspaceMutated?.();
-                                  }
+                                  if (ok) { setPendingRollbackId(null); setLocalNotice(t("workspace.rollbackDone")); onWorkspaceMutated?.(); }
                                 });
-                              }}
-                            >
+                              }}>
                               {mutating ? <Loader2 className="h-3 w-3 animate-spin" /> : <RotateCcw className="h-3 w-3" />}
                               <span>{t("workspace.rollbackConfirmAction")}</span>
                             </Button>
@@ -522,10 +334,7 @@ export function ReviewPane({
         ) : subTab === "hooks" ? (
           <div data-testid="workspace-hooks-section" className="space-y-3">
             {pendingHookSha && (
-              <div
-                data-testid="workspace-hooks-approval-banner"
-                className="rounded-xl border border-accent-warm/40 bg-[var(--accent-warm-soft)] p-3 space-y-2"
-              >
+              <div data-testid="workspace-hooks-approval-banner" className="rounded-xl border border-accent-warm/40 bg-[var(--accent-warm-soft)] p-3 space-y-2">
                 <div className="flex items-start gap-2 text-[12px] text-ink-primary">
                   <ShieldAlert className="h-4 w-4 text-accent-warm shrink-0 mt-0.5" />
                   <div className="min-w-0 space-y-1">
@@ -535,19 +344,11 @@ export function ReviewPane({
                   </div>
                 </div>
                 <div className="flex justify-end">
-                  <Button
-                    type="button"
-                    variant="accent"
-                    size="xs"
-                    data-testid="workspace-hooks-approve-button"
-                    disabled={!conversationId || mutating}
+                  <Button type="button" variant="accent" size="xs" data-testid="workspace-hooks-approve-button" disabled={!conversationId || mutating}
                     onClick={() => {
                       if (!conversationId) return;
-                      void approveHooks(conversationId, pendingHookSha).then((ok) => {
-                        if (ok) setLocalNotice(t("workspace.hooksApprovedNotice"));
-                      });
-                    }}
-                  >
+                      void approveHooks(conversationId, pendingHookSha).then((ok) => { if (ok) setLocalNotice(t("workspace.hooksApprovedNotice")); });
+                    }}>
                     {mutating ? <Loader2 className="h-3 w-3 animate-spin" /> : <Check className="h-3 w-3" />}
                     <span>{t("workspace.hooksApproveButton")}</span>
                   </Button>
@@ -556,49 +357,22 @@ export function ReviewPane({
             )}
 
             {hooks.length === 0 ? (
-              <div className="rounded-xl border border-hairline bg-elevated/40 px-4 py-8 text-center text-[12.5px] text-ink-muted">
-                {t("workspace.hooksEmpty")}
-              </div>
+              <div className="rounded-xl border border-hairline bg-elevated/40 px-4 py-8 text-center text-[12.5px] text-ink-muted">{t("workspace.hooksEmpty")}</div>
             ) : (
               <div className="space-y-2">
                 {hooks.map((hook, idx) => (
-                  <div
-                    key={`${hook.source}-${hook.event}-${idx}`}
-                    data-testid={`workspace-hook-item-${idx}`}
-                    className="rounded-xl border border-hairline bg-elevated/50 p-3 space-y-1.5"
-                  >
+                  <div key={`${hook.source}-${hook.event}-${idx}`} data-testid={`workspace-hook-item-${idx}`} className="rounded-xl border border-hairline bg-elevated/50 p-3 space-y-1.5">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <Badge variant="cool" className="font-mono">
-                        {hook.event}
-                      </Badge>
+                      <Badge variant="cool" className="font-mono">{hook.event}</Badge>
                       <Badge variant={hook.trusted || hook.approved ? "emerald" : "warm"}>
-                        {hook.trusted ? (
-                          <>
-                            <ShieldCheck className="h-3 w-3" />
-                            <span>{t("workspace.hooksSourceGlobal")}</span>
-                          </>
-                        ) : hook.approved ? (
-                          <>
-                            <ShieldCheck className="h-3 w-3" />
-                            <span>{t("workspace.hooksApprovedBadge")}</span>
-                          </>
-                        ) : (
-                          <>
-                            <ShieldAlert className="h-3 w-3" />
-                            <span>{t("workspace.hooksUnapprovedBadge")}</span>
-                          </>
-                        )}
+                        {hook.trusted || hook.approved ? <ShieldCheck className="h-3 w-3" /> : <ShieldAlert className="h-3 w-3" />}
+                        <span>{t(hook.trusted ? "workspace.hooksSourceGlobal" : hook.approved ? "workspace.hooksApprovedBadge" : "workspace.hooksUnapprovedBadge")}</span>
                       </Badge>
-                      {hook.glob && (
-                        <Badge variant="neutral" className="font-mono">
-                          {hook.glob}
-                        </Badge>
-                      )}
+                      {hook.glob && <Badge variant="neutral" className="font-mono">{hook.glob}</Badge>}
                       <span className="ml-auto font-mono text-[11px] text-ink-muted">{hook.timeoutSecs}s</span>
                     </div>
                     <div className="flex items-center gap-1.5 rounded-lg bg-canvas px-2.5 py-1.5 font-mono text-[11.5px] text-ink-primary break-all">
-                      <Terminal className="h-3 w-3 text-ink-muted shrink-0" />
-                      <span>{hook.command}</span>
+                      <Terminal className="h-3 w-3 text-ink-muted shrink-0" /><span>{hook.command}</span>
                     </div>
                   </div>
                 ))}
@@ -613,50 +387,22 @@ export function ReviewPane({
           </div>
         ) : (
           diff.files.map((file) => (
-            <DiffFileBlock
-              key={file.path}
-              file={file}
-              annotations={annotations}
-              canRevert={Boolean(effectiveCheckpointId)}
-              mutating={mutating}
-              revisions={revisionsByPath[file.path]}
-              onAddAnnotation={(ann) => {
-                if (annotationKey) addAnnotationFor(annotationKey, ann);
-              }}
-              onRemoveAnnotation={(id) => {
-                if (annotationKey) removeAnnotationFor(annotationKey, id);
-              }}
+            <DiffFileBlock key={file.path} file={file} annotations={annotations} canRevert={Boolean(effectiveCheckpointId)}
+              mutating={mutating} revisions={revisionsByPath[file.path]}
+              onAddAnnotation={(ann) => { if (annotationKey) addAnnotationFor(annotationKey, ann); }}
+              onRemoveAnnotation={(id) => { if (annotationKey) removeAnnotationFor(annotationKey, id); }}
               onRevertFile={(path) => {
                 if (!conversationId || !effectiveCheckpointId) return;
-                void revertFile(conversationId, effectiveCheckpointId, path).then((ok) => {
-                  if (ok) onWorkspaceMutated?.();
-                });
+                void revertFile(conversationId, effectiveCheckpointId, path).then((ok) => { if (ok) onWorkspaceMutated?.(); });
               }}
-              onQuote={
-                onQuote
-                  ? (q) => {
-                      onQuote(q);
-                      setLocalNotice(t("workspace.quoteAdded"));
-                    }
-                  : undefined
-              }
-            />
+              onQuote={onQuote ? (q) => { onQuote(q); setLocalNotice(t("workspace.quoteAdded")); } : undefined} />
           ))
         )}
       </div>
 
-      {footerSlot !== undefined ? (
-        footerSlot
-      ) : (
-        <CommitFooter
-          conversationId={conversationId}
-          isGitRepo={Boolean(workspaceCwd && diff?.isGitRepo)}
-          files={diff?.files ?? []}
-          onCommitted={() => {
-            if (conversationId) void refresh(conversationId);
-            onWorkspaceMutated?.();
-          }}
-        />
+      {footerSlot !== undefined ? footerSlot : (
+        <CommitFooter conversationId={conversationId} isGitRepo={Boolean(workspaceCwd && diff?.isGitRepo)} files={diff?.files ?? []}
+          onCommitted={() => { if (conversationId) void refresh(conversationId); onWorkspaceMutated?.(); }} />
       )}
     </div>
   );

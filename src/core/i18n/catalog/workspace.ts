@@ -237,7 +237,6 @@ export const workspaceCatalog = {
   "workspace.cleanRepo": { en: "Clean", zhCN: "干净", zhTW: "乾淨" },
   "workspace.contextFiles": { en: "Context: {files}", zhCN: "上下文：{files}", zhTW: "上下文：{files}" },
   "workspace.diffButton": { en: "Diff & Checkpoints", zhCN: "Diff 与检查点", zhTW: "Diff 與檢查點" },
-  "workspace.diffEmpty": { en: "Working tree has no uncommitted changes.", zhCN: "当前工作区没有未提交的变更。", zhTW: "目前工作區沒有未提交的變更。" },
   "workspace.dirtyCount": { en: "{count} dirty", zhCN: "{count} 处变更", zhTW: "{count} 處變更" },
   "workspace.hooksApproveButton": { en: "Approve Hooks", zhCN: "批准仓库钩子", zhTW: "核准倉庫鉤子" },
   "workspace.hooksApprovedBadge": { en: "Approved", zhCN: "已批准", zhTW: "已核准" },

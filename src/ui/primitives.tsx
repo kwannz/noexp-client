@@ -252,6 +252,34 @@ export function Tooltip({
   );
 }
 
+export function useDismissPopover(
+  open: boolean,
+  onClose: () => void,
+  wrapRef: React.RefObject<HTMLElement | null>,
+  dismissSignal = false,
+) {
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    if (dismissSignal && open) closeRef.current();
+  }, [dismissSignal, open]);
+  useEffect(() => {
+    if (!open) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (e.target instanceof Node && !wrapRef.current?.contains(e.target)) closeRef.current();
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeRef.current(); }
+    };
+    document.addEventListener("mousedown", onMouseDown);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      document.removeEventListener("mousedown", onMouseDown);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [open, wrapRef]);
+}
+
 export function useReturnFocus(
   open: boolean,
   containerRef: React.RefObject<HTMLElement | null>,

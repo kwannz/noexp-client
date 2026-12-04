@@ -1,17 +1,16 @@
-// CREAO-05: local slide decks. One outline format, one canvas painter shared by the preview and the
-// PDF, and writers for standalone HTML and editable PowerPoint.
+/**
+ * 职责：实现本地幻灯片大纲解析、16:9 Canvas 排版绘制及 HTML/PPTX/PDF 导出。
+ * 边界与依赖：归属 `features/preview`；仅依赖 `@/core/errors`、`@/core/slideDrafts` 与按需动态加载的导出库。
+ * 核心不变量：预览与 PDF 共享同一套字距换行绘制器；超出画布容量的页面严格报错拒绝，绝不静默裁切。
+ */
 import { LocalizedError } from "@/core/errors";
 import type { SlideTheme } from "@/core/slideDrafts";
 
 export type Slide = { title: string; body: string };
-/** CSS font stacks read from the app's font tokens (`--font-title`, `--font-sans`, `--font-mono`). */
 export interface SlideFonts { title: string; body: string; mono: string }
 
 type Rgb = readonly [number, number, number];
 
-// The exported deck must look the same wherever it is opened, so its colours are fixed values rather
-// than the viewer's live theme: Paper is the Paper & Ink preset's light palette, Ink its dark one
-// (src/index.css, ADR-019).
 const PALETTES: Record<SlideTheme, { background: Rgb; text: Rgb; accent: Rgb }> = {
   paper: { background: [248, 246, 243], text: [22, 24, 26], accent: [150, 72, 50] },
   ink: { background: [27, 27, 25], text: [236, 226, 221], accent: [214, 140, 108] },
@@ -20,10 +19,8 @@ const PALETTES: Record<SlideTheme, { background: Rgb; text: Rgb; accent: Rgb }> 
 const css = ([r, g, b]: Rgb) => `rgb(${r} ${g} ${b})`;
 const hex = (rgb: Rgb) => rgb.map((v) => v.toString(16).padStart(2, "0")).join("").toUpperCase();
 
-/** The Ink background as a CSS colour; the local video studio letterboxes with it (CREAO-08). */
 export const inkBackground = () => css(PALETTES.ink.background);
 
-/** Splits an outline into pages at lines holding only `---`; each page's first line is its title. */
 export function parseSlides(source: string): Slide[] {
   return source.replace(/\r\n?/g, "\n").split(/^[ \t]*---[ \t]*$/m)
     .map((part) => part.trim()).filter(Boolean).map((part) => {
@@ -32,7 +29,6 @@ export function parseSlides(source: string): Slide[] {
     });
 }
 
-/** The fonts the app is drawn with, so the preview and the PDF use the CREAO type tokens. */
 export function readSlideFonts(root: Element): SlideFonts {
   const style = getComputedStyle(root);
   const read = (name: string) => {
@@ -43,15 +39,13 @@ export function readSlideFonts(root: Element): SlideFonts {
   return { title: read("--font-title"), body: read("--font-sans"), mono: read("--font-mono") };
 }
 
-function escapeText(input: string) {
-  return input.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-}
+const escapeText = (input: string) =>
+  input.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-/** A single self-contained HTML file: one full-screen section per page, one printed page each. */
 export function slidesHtml(slides: Slide[], theme: SlideTheme, fonts: SlideFonts) {
   const { background, text, accent } = PALETTES[theme];
-  const pages = slides.map((slide, index) =>
-    `<section><small>${index + 1} / ${slides.length}</small><h1>${escapeText(slide.title)}</h1><p>${escapeText(slide.body)}</p></section>`,
+  const pages = slides.map((s, idx) =>
+    `<section><small>${idx + 1} / ${slides.length}</small><h1>${escapeText(s.title)}</h1><p>${escapeText(s.body)}</p></section>`,
   ).join("\n");
   const style = [
     "*{box-sizing:border-box}html{scroll-snap-type:y proximity}",
@@ -66,24 +60,13 @@ export function slidesHtml(slides: Slide[], theme: SlideTheme, fonts: SlideFonts
     `<title>${escapeText(slides[0]?.title ?? "")}</title><style>${style}</style></head><body>${pages}</body></html>`;
 }
 
-// Canvas drawing space (a 16:9 page); these are canvas units, not interface sizes.
-const PAGE_W = 1440;
-const PAGE_H = 810;
-const MARGIN = 78;
-const TEXT_W = PAGE_W - MARGIN * 2;
-const TEXT_TOP = 175;
-const TEXT_H = 595;
+const PAGE_W = 1440, PAGE_H = 810, MARGIN = 78, TEXT_W = PAGE_W - MARGIN * 2, TEXT_TOP = 175, TEXT_H = 595;
 
-/**
- * Draws one page and returns whether its text fits. The editor preview and the PDF both call this,
- * so their line breaks and CJK glyphs match.
- */
 export async function paintSlide(
   canvas: HTMLCanvasElement, slide: Slide, theme: SlideTheme, fonts: SlideFonts, index: number, count: number,
 ): Promise<boolean> {
   const titleFont = (scale: number) => `600 ${Math.round(78 * scale)}px ${fonts.title}`;
   const bodyFont = (scale: number) => `${Math.round(41 * scale)}px ${fonts.body}`;
-  // A web font is drawn on a canvas only once loaded; wait for the faces this page's text needs.
   await Promise.all([
     document.fonts.load(titleFont(1), slide.title || " "),
     document.fonts.load(bodyFont(1), slide.body || " "),
@@ -100,24 +83,16 @@ export async function paintSlide(
   ctx.textBaseline = "alphabetic";
   ctx.font = `24px ${fonts.mono}`;
   ctx.fillText(`${index + 1} / ${count}`, MARGIN, 132);
-  // Measuring a huge page glyph by glyph would freeze the editor; it cannot fit anyway.
   if (slide.title.length + slide.body.length > 12000) return false;
   const wrap = (value: string, font: string) => {
     ctx.font = font;
     const lines: string[] = [];
     for (const paragraph of value.split("\n")) {
       let line = "";
-      // Break at spaces first; a token longer than a line (or CJK text) breaks between characters.
       for (const token of paragraph.match(/\s+|[^\s]+/gu) ?? []) {
-        if (line && ctx.measureText(line + token).width > TEXT_W) {
-          lines.push(line.trimEnd());
-          line = "";
-        }
+        if (line && ctx.measureText(line + token).width > TEXT_W) { lines.push(line.trimEnd()); line = ""; }
         for (const char of token) {
-          if (line && ctx.measureText(line + char).width > TEXT_W) {
-            lines.push(line);
-            line = "";
-          }
+          if (line && ctx.measureText(line + char).width > TEXT_W) { lines.push(line); line = ""; }
           line += char;
         }
       }
@@ -142,7 +117,6 @@ export async function paintSlide(
   return false;
 }
 
-/** An editable PowerPoint deck: every title and body stays a text box. */
 export async function slidesPptx(slides: Slide[], theme: SlideTheme): Promise<Blob> {
   const { default: PptxGenJS } = await import("pptxgenjs");
   const deck = new PptxGenJS();
@@ -154,16 +128,13 @@ export async function slidesPptx(slides: Slide[], theme: SlideTheme): Promise<Bl
     page.background = { color: hex(background) };
     page.addText(`${index + 1} / ${slides.length}`, { x: 0.72, y: 0.56, w: 4, h: 0.4, color: hex(accent), fontSize: 13 });
     page.addText(slide.title, { x: 0.72, y: 1.33, w: 11.9, h: 1.45, fontSize: 37, bold: true, color: hex(text), fit: "shrink", valign: "middle" });
-    if (slide.body) {
-      page.addText(slide.body, { x: 0.72, y: 3, w: 11.9, h: 3.95, fontSize: 21, color: hex(text), fit: "shrink", valign: "top" });
-    }
+    if (slide.body) page.addText(slide.body, { x: 0.72, y: 3, w: 11.9, h: 3.95, fontSize: 21, color: hex(text), fit: "shrink", valign: "top" });
   });
   const out = await deck.write({ outputType: "blob" });
   if (!(out instanceof Blob)) throw new Error("The PowerPoint writer did not return a file");
   return out;
 }
 
-/** A PDF of the pages exactly as previewed; a page whose text does not fit is refused, never clipped. */
 export async function slidesPdf(
   slides: Slide[], theme: SlideTheme, fonts: SlideFonts, overflowMessage: (page: number) => string,
 ): Promise<Blob> {

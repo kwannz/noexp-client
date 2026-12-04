@@ -1,3 +1,8 @@
+/**
+ * 职责：渲染本地离线音频转写面板（基于本机 `whisper.cpp` 解码并可一键追加至对话草稿）。
+ * 边界与依赖：归属 `features/preview`；仅依赖 `@/core/*`、`@/ui/*` 与 `./transcription`。
+ * 核心不变量：切换新文件时立即清空旧转写文本；追加操作仅写入输入框草稿而不自动发送。
+ */
 import { useEffect, useRef, useState } from "react";
 import { FileAudio, MessageSquarePlus } from "lucide-react";
 import type { TranscriptionEngine } from "@/core/bindings";
@@ -8,21 +13,9 @@ import { ipc } from "@/core/transport";
 import { Button, InlineNotice } from "@/ui/primitives";
 import { AudioRefusedError, decodeSpeech, MAX_AUDIO_FILE_BYTES, speechWavBase64 } from "./transcription";
 
-type EngineState =
-  | { status: "checking" }
-  | { status: "ready"; engine: TranscriptionEngine }
-  | { status: "missing"; error: unknown };
+type EngineState = { status: "checking" } | { status: "ready"; engine: TranscriptionEngine } | { status: "missing"; error: unknown };
 
-interface TranscriptionPaneProps {
-  /** Adds the transcript to the end of this conversation's draft; nothing is sent. */
-  onAppendToDraft?: (text: string) => void;
-}
-
-/**
- * CREAO-15: Preview's offline transcription tool. An audio file from this device is decoded here and
- * transcribed by whisper.cpp on this computer; the editable transcript can be added to the chat draft.
- */
-export function TranscriptionPane({ onAppendToDraft }: TranscriptionPaneProps) {
+export function TranscriptionPane({ onAppendToDraft }: { onAppendToDraft?: (text: string) => void }) {
   const { t } = useI18n();
   const [engine, setEngine] = useState<EngineState>({ status: "checking" });
   const [file, setFile] = useState<File | null>(null);
@@ -37,22 +30,16 @@ export function TranscriptionPane({ onAppendToDraft }: TranscriptionPaneProps) {
     mounted.current = true;
     ipc.checkTranscriptionEngine().then(
       (found) => { if (mounted.current) setEngine({ status: "ready", engine: found }); },
-      (err) => {
-        logWarn("transcription", "engine_unavailable", err);
-        if (mounted.current) setEngine({ status: "missing", error: err });
-      },
+      (err) => { logWarn("transcription", "engine_unavailable", err); if (mounted.current) setEngine({ status: "missing", error: err }); },
     );
     return () => { mounted.current = false; };
   }, []);
 
   const maxSeconds = engine.status === "ready" ? engine.engine.maxSeconds : 0;
   const refusal = (err: AudioRefusedError) => {
-    switch (err.reason) {
-      case "tooLarge": return t("transcription.tooLarge", { mib: MAX_AUDIO_FILE_BYTES / 1024 / 1024 });
-      case "tooLong": return t("transcription.tooLong", { seconds: maxSeconds });
-      case "empty": return t("transcription.noAudio");
-      case "unreadable": return t("transcription.unreadable");
-    }
+    if (err.reason === "tooLarge") return t("transcription.tooLarge", { mib: MAX_AUDIO_FILE_BYTES / 1024 / 1024 });
+    if (err.reason === "tooLong") return t("transcription.tooLong", { seconds: maxSeconds });
+    return t(err.reason === "empty" ? "transcription.noAudio" : "transcription.unreadable");
   };
 
   const transcribe = async () => {
@@ -60,11 +47,9 @@ export function TranscriptionPane({ onAppendToDraft }: TranscriptionPaneProps) {
     setBusy(true);
     setError(null);
     setAdded(false);
-    // The result area only ever shows the transcript of the file it came from.
     setTranscript(null);
     try {
-      const samples = await decodeSpeech(file, engine.engine.maxSeconds);
-      const text = await ipc.transcribeAudio(speechWavBase64(samples));
+      const text = await ipc.transcribeAudio(speechWavBase64(await decodeSpeech(file, engine.engine.maxSeconds)));
       if (mounted.current) setTranscript(text);
     } catch (err) {
       logWarn("transcription", "transcribe_failed", err);
@@ -80,18 +65,15 @@ export function TranscriptionPane({ onAppendToDraft }: TranscriptionPaneProps) {
       <p className="text-xs leading-relaxed text-ink-muted">
         {engine.status === "ready"
           ? t("transcription.help", { engine: engine.engine.name, model: engine.engine.model, seconds: engine.engine.maxSeconds })
-          : engine.status === "checking" ? t("transcription.checking") : t("transcription.unavailable")}
+          : t(engine.status === "checking" ? "transcription.checking" : "transcription.unavailable")}
       </p>
       {engine.status === "missing" && <InlineNotice tone="error">{describeErrorSummary(engine.error, t)}</InlineNotice>}
       <input ref={picker} type="file" accept="audio/*" hidden aria-label={t("transcription.chooseFile")}
-        onChange={(event) => {
-          const picked = event.currentTarget.files?.[0];
-          event.currentTarget.value = "";
+        onChange={(e) => {
+          const picked = e.currentTarget.files?.[0];
+          e.currentTarget.value = "";
           if (!picked) return;
-          setFile(picked);
-          setTranscript(null);
-          setError(null);
-          setAdded(false);
+          setFile(picked); setTranscript(null); setError(null); setAdded(false);
         }} />
       <div className="flex flex-wrap items-center gap-2">
         <Button size="xs" variant="outline" disabled={engine.status !== "ready" || busy} onClick={() => picker.current?.click()}>
@@ -111,25 +93,19 @@ export function TranscriptionPane({ onAppendToDraft }: TranscriptionPaneProps) {
             <>
               <label className="grid gap-1 text-xs text-ink-secondary">
                 {t("transcription.result")}
-                <textarea
-                  className="min-h-36 w-full rounded-lg border border-hairline bg-surface p-3 text-sm leading-relaxed text-ink-primary"
-                  value={transcript}
-                  onChange={(event) => { setTranscript(event.target.value); setAdded(false); }}
-                />
+                <textarea className="min-h-36 w-full rounded-lg border border-hairline bg-surface p-3 text-sm leading-relaxed text-ink-primary"
+                  value={transcript} onChange={(e) => { setTranscript(e.target.value); setAdded(false); }} />
               </label>
               {onAppendToDraft && (
                 <div className="flex flex-wrap items-center gap-2">
-                  <Button size="xs" variant="outline" disabled={!transcript.trim()}
-                    onClick={() => { onAppendToDraft(transcript.trim()); setAdded(true); }}>
+                  <Button size="xs" variant="outline" disabled={!transcript.trim()} onClick={() => { onAppendToDraft(transcript.trim()); setAdded(true); }}>
                     <MessageSquarePlus className="h-3.5 w-3.5" />{t("transcription.addToDraft")}
                   </Button>
                   {added && <span role="status" className="text-xs text-ink-muted">{t("transcription.added")}</span>}
                 </div>
               )}
             </>
-          ) : (
-            <p role="status" className="text-xs text-ink-muted">{t("transcription.silent")}</p>
-          )}
+          ) : <p role="status" className="text-xs text-ink-muted">{t("transcription.silent")}</p>}
         </div>
       )}
     </div>

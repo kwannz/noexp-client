@@ -8,50 +8,23 @@ import { parseAppError } from "@/core/errors";
 import { matchesSkillQuery, normalizeEntityTag } from "@/core/skillHelpers";
 
 export type SkillCategoryFilter = "all" | SkillCategory;
-
 export const EDITABLE_SKILL_CATEGORIES: ReadonlyArray<SkillCategory> = [
-  "research",
-  "development",
-  "operations",
-  "analysis",
-  "general",
-  "custom",
+  "research", "development", "operations", "analysis", "general", "custom",
 ];
-
 export const SKILL_CATEGORIES: ReadonlyArray<SkillCategoryFilter> = ["all", ...EDITABLE_SKILL_CATEGORIES];
 
-function isRecord(val: unknown): val is Record<string, unknown> {
-  return typeof val === "object" && val !== null && !Array.isArray(val);
-}
+const isRecord = (val: unknown): val is Record<string, unknown> =>
+  typeof val === "object" && val !== null && !Array.isArray(val);
 
-export function isSkillCategory(raw: unknown): raw is SkillCategory {
-  return (
-    raw === "general" ||
-    raw === "research" ||
-    raw === "development" ||
-    raw === "operations" ||
-    raw === "analysis" ||
-    raw === "custom"
-  );
-}
+export const isSkillCategory = (raw: unknown): raw is SkillCategory =>
+  raw === "general" || raw === "research" || raw === "development"
+  || raw === "operations" || raw === "analysis" || raw === "custom";
 
 export function createBlankSkillDraft(): Skill {
   return {
-    id: `skill-${Date.now().toString(36)}`,
-    title: "",
-    subtitle: "",
-    icon: "sparkles",
-    systemPrompt: "",
-    enabledTools: [],
-    defaultModel: "",
-    category: "custom",
-    tags: [],
-    version: "1.0.0",
-    recommendedRole: null,
-    allowedTools: [],
-    checklist: [],
-    usageCount: 0,
-    updatedAt: new Date().toISOString(),
+    id: `skill-${Date.now().toString(36)}`, title: "", subtitle: "", icon: "sparkles", systemPrompt: "",
+    enabledTools: [], defaultModel: "", category: "custom", tags: [], version: "1.0.0",
+    recommendedRole: null, allowedTools: [], checklist: [], usageCount: 0, updatedAt: new Date().toISOString(),
   };
 }
 
@@ -61,12 +34,9 @@ export function duplicateSkillAsCustom(source: Skill): Skill {
     id: `skill-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
     title: `${source.title} (Copy)`,
     category: source.category === "general" ? "custom" : source.category,
-    tags: [...source.tags],
-    enabledTools: [...source.enabledTools],
-    allowedTools: [...source.allowedTools],
-    checklist: [...source.checklist],
-    usageCount: 0,
-    updatedAt: new Date().toISOString(),
+    tags: [...source.tags], enabledTools: [...source.enabledTools],
+    allowedTools: [...source.allowedTools], checklist: [...source.checklist],
+    usageCount: 0, updatedAt: new Date().toISOString(),
   };
 }
 
@@ -92,45 +62,25 @@ export function filterSkills(
 
 export function collectAllSkillTags(skills: ReadonlyArray<Skill>): string[] {
   const set = new Set<string>();
-  for (const s of skills) {
-    for (const tag of s.tags) {
-      const norm = normalizeEntityTag(tag);
-      if (norm) set.add(norm);
-    }
-  }
+  for (const s of skills) for (const tag of s.tags) { const norm = normalizeEntityTag(tag); if (norm) set.add(norm); }
   return Array.from(set).sort();
 }
 
-export function exportSkillsToJson(skills: ReadonlyArray<Skill>): string {
-  return JSON.stringify(skills, null, 2);
-}
+export const exportSkillsToJson = (skills: ReadonlyArray<Skill>): string => JSON.stringify(skills, null, 2);
 
 export function exportSkillsToMarkdown(skills: ReadonlyArray<Skill>): string {
-  return skills
-    .map((s) => {
-      const lines = [
-        `# ${s.title}`,
-        `- id: ${s.id}`,
-        `- subtitle: ${s.subtitle}`,
-        `- category: ${s.category}`,
-        `- version: ${s.version}`,
-        `- tags: ${s.tags.join(", ")}`,
-        `- recommended_role: ${s.recommendedRole ?? ""}`,
-        "",
-        "## System Prompt",
-        s.systemPrompt.trim(),
-      ];
-      if (s.checklist.length > 0) {
-        lines.push("", "## Checklist", ...s.checklist.map((item) => `- ${item}`));
-      }
-      return lines.join("\n");
-    })
-    .join("\n\n---\n\n");
+  return skills.map((s) => {
+    const lines = [
+      `# ${s.title}`, `- id: ${s.id}`, `- subtitle: ${s.subtitle}`, `- category: ${s.category}`,
+      `- version: ${s.version}`, `- tags: ${s.tags.join(", ")}`, `- recommended_role: ${s.recommendedRole ?? ""}`,
+      "", "## System Prompt", s.systemPrompt.trim(),
+    ];
+    if (s.checklist.length > 0) lines.push("", "## Checklist", ...s.checklist.map((item) => `- ${item}`));
+    return lines.join("\n");
+  }).join("\n\n---\n\n");
 }
 
-function trimmedStr(val: unknown): string {
-  return typeof val === "string" ? val.trim() : "";
-}
+const trimmedStr = (val: unknown): string => (typeof val === "string" ? val.trim() : "");
 
 function normalizeImportedPreset(raw: Record<string, unknown>, idx: number): Skill | null {
   const title = trimmedStr(raw.title);
@@ -138,42 +88,23 @@ function normalizeImportedPreset(raw: Record<string, unknown>, idx: number): Ski
   if (!title || !systemPrompt) return null;
 
   const rawTags = Array.isArray(raw.tags) ? raw.tags : [];
-  const tags = Array.from(
-    new Set(
-      rawTags
-        .filter((t): t is string => typeof t === "string")
-        .map(normalizeEntityTag)
-        .filter((t): t is string => t !== null),
-    ),
-  );
+  const tags = Array.from(new Set(
+    rawTags.filter((t): t is string => typeof t === "string").map(normalizeEntityTag).filter((t): t is string => t !== null),
+  ));
   const rawChecklist = Array.isArray(raw.checklist) ? raw.checklist : [];
-  const checklist = rawChecklist
-    .filter((c): c is string => typeof c === "string" && c.trim().length > 0)
-    .map((c) => c.trim());
+  const checklist = rawChecklist.filter((c): c is string => typeof c === "string" && c.trim().length > 0).map((c) => c.trim());
   const recRole = trimmedStr(raw.recommendedRole) || trimmedStr(raw.recommended_role) || null;
 
   return {
     id: trimmedStr(raw.id) || `imported-skill-${Date.now().toString(36)}-${idx}`,
-    title,
-    subtitle: trimmedStr(raw.subtitle),
-    icon: trimmedStr(raw.icon) || "sparkles",
-    systemPrompt,
-    enabledTools: Array.isArray(raw.enabledTools)
-      ? raw.enabledTools.filter((x): x is string => typeof x === "string")
-      : [],
+    title, subtitle: trimmedStr(raw.subtitle), icon: trimmedStr(raw.icon) || "sparkles", systemPrompt,
+    enabledTools: Array.isArray(raw.enabledTools) ? raw.enabledTools.filter((x): x is string => typeof x === "string") : [],
     defaultModel: trimmedStr(raw.defaultModel),
     category: isSkillCategory(raw.category) ? raw.category : "custom",
-    tags,
-    version: trimmedStr(raw.version) || "1.0.0",
-    recommendedRole: recRole,
-    allowedTools: Array.isArray(raw.allowedTools)
-      ? raw.allowedTools.filter((x): x is string => typeof x === "string")
-      : [],
+    tags, version: trimmedStr(raw.version) || "1.0.0", recommendedRole: recRole,
+    allowedTools: Array.isArray(raw.allowedTools) ? raw.allowedTools.filter((x): x is string => typeof x === "string") : [],
     checklist,
-    usageCount:
-      typeof raw.usageCount === "number" && Number.isFinite(raw.usageCount)
-        ? Math.max(0, Math.trunc(raw.usageCount))
-        : 0,
+    usageCount: typeof raw.usageCount === "number" && Number.isFinite(raw.usageCount) ? Math.max(0, Math.trunc(raw.usageCount)) : 0,
     updatedAt: new Date().toISOString(),
   };
 }
@@ -191,60 +122,37 @@ function parseMarkdownSkills(text: string): Skill[] {
     const meta = (key: string) => sec.match(new RegExp(`^-\\s*${key}:\\s*(.*)$`, "mi"))?.[1]?.trim() ?? "";
     const checklistMatch = sec.match(/##\s*Checklist\s*\n([\s\S]*?)(?=\n##\s+|$)/i);
     const checklist = checklistMatch
-      ? checklistMatch[1]
-          .split("\n")
-          .map((line) => line.replace(/^[-*\d.)\s]+/, "").trim())
-          .filter(Boolean)
+      ? checklistMatch[1].split("\n").map((line) => line.replace(/^[-*\d.)\s]+/, "").trim()).filter(Boolean)
       : [];
-    const tags = meta("tags")
-      .split(",")
-      .map(normalizeEntityTag)
-      .filter((t): t is string => t !== null);
+    const tags = meta("tags").split(",").map(normalizeEntityTag).filter((t): t is string => t !== null);
 
-    const normalized = normalizeImportedPreset(
-      {
-        id: meta("id") || undefined,
-        title: titleMatch[1].trim(),
-        subtitle: meta("subtitle"),
-        category: meta("category") || "custom",
-        version: meta("version") || "1.0.0",
-        tags,
-        recommendedRole: meta("recommended_role") || null,
-        systemPrompt,
-        checklist,
-      },
-      idx,
-    );
+    const normalized = normalizeImportedPreset({
+      id: meta("id") || undefined, title: titleMatch[1].trim(), subtitle: meta("subtitle"),
+      category: meta("category") || "custom", version: meta("version") || "1.0.0",
+      tags, recommendedRole: meta("recommended_role") || null, systemPrompt, checklist,
+    }, idx);
     if (normalized) out.push(normalized);
   }
   return out;
 }
 
-export function parseImportedSkills(
-  rawText: string,
-): { ok: true; skills: Skill[] } | { ok: false; error: string } {
+export function parseImportedSkills(rawText: string): { ok: true; skills: Skill[] } | { ok: false; error: string } {
   const trimmed = rawText.trim();
   if (!trimmed) return { ok: false, error: "Import payload is empty" };
-
   if (trimmed.startsWith("[") || trimmed.startsWith("{")) {
     try {
       const parsed: unknown = JSON.parse(trimmed);
       const list = Array.isArray(parsed) ? parsed : [parsed];
-      const skills = list
-        .map((item, idx) => (isRecord(item) ? normalizeImportedPreset(item, idx) : null))
-        .filter((s): s is Skill => s !== null);
-      if (skills.length === 0) {
-        return { ok: false, error: "JSON contains no valid skills (title and systemPrompt required)" };
-      }
-      return { ok: true, skills };
+      const skills = list.map((item, idx) => (isRecord(item) ? normalizeImportedPreset(item, idx) : null)).filter((s): s is Skill => s !== null);
+      return skills.length === 0
+        ? { ok: false, error: "JSON contains no valid skills (title and systemPrompt required)" }
+        : { ok: true, skills };
     } catch (err) {
       return { ok: false, error: `Invalid JSON: ${parseAppError(err).message}` };
     }
   }
-
   const mdSkills = parseMarkdownSkills(trimmed);
-  if (mdSkills.length === 0) {
-    return { ok: false, error: "No valid Markdown skills found (expected '# Title' and '## System Prompt')" };
-  }
-  return { ok: true, skills: mdSkills };
+  return mdSkills.length === 0
+    ? { ok: false, error: "No valid Markdown skills found (expected '# Title' and '## System Prompt')" }
+    : { ok: true, skills: mdSkills };
 }

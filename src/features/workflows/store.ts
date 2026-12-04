@@ -5,33 +5,22 @@
  */
 import { create } from "zustand";
 import type {
-  BackgroundTaskInfo,
-  BackgroundTaskStatus,
-  WorkflowPlanStep,
-  WorkflowStage,
-  WorkflowState,
+  BackgroundTaskInfo, BackgroundTaskStatus, WorkflowPlanStep, WorkflowStage, WorkflowState,
 } from "@/core/bindings";
 import { randomUuid } from "@/core/randomId";
 import { useRunStore } from "@/core/runStore";
 import { ipc } from "@/core/transport";
 
 export const WORKFLOW_PROGRESS_STAGES: readonly WorkflowStage[] = [
-  "plan",
-  "awaiting_approval",
-  "execute",
-  "verify",
-  "completed",
+  "plan", "awaiting_approval", "execute", "verify", "completed",
 ];
 
 const ACTIVE_BACKGROUND_JOB_STATUSES: ReadonlySet<BackgroundTaskStatus> = new Set([
-  "queued",
-  "running",
-  "awaiting_approval",
+  "queued", "running", "awaiting_approval",
 ]);
 
-export function isBackgroundJobActive(status: BackgroundTaskStatus): boolean {
-  return ACTIVE_BACKGROUND_JOB_STATUSES.has(status);
-}
+export const isBackgroundJobActive = (status: BackgroundTaskStatus): boolean =>
+  ACTIVE_BACKGROUND_JOB_STATUSES.has(status);
 
 function compareJobs(a: BackgroundTaskInfo, b: BackgroundTaskInfo): number {
   const aActive = isBackgroundJobActive(a.status) ? 0 : 1;
@@ -39,32 +28,22 @@ function compareJobs(a: BackgroundTaskInfo, b: BackgroundTaskInfo): number {
   return aActive !== bActive ? aActive - bActive : b.updatedAt.localeCompare(a.updatedAt);
 }
 
-export function upsertBackgroundJob(
-  backgroundJobs: readonly BackgroundTaskInfo[],
-  incoming: BackgroundTaskInfo,
-  maxItems = 80,
-): BackgroundTaskInfo[] {
-  return [incoming, ...backgroundJobs.filter((j) => j.taskId !== incoming.taskId)].sort(compareJobs).slice(0, maxItems);
-}
+export const upsertBackgroundJob = (
+  backgroundJobs: readonly BackgroundTaskInfo[], incoming: BackgroundTaskInfo, maxItems = 80,
+): BackgroundTaskInfo[] =>
+  [incoming, ...backgroundJobs.filter((j) => j.taskId !== incoming.taskId)].sort(compareJobs).slice(0, maxItems);
 
 export function partitionBackgroundJobs(backgroundJobs: readonly BackgroundTaskInfo[]): {
   active: BackgroundTaskInfo[];
   recent: BackgroundTaskInfo[];
 } {
-  const active: BackgroundTaskInfo[] = [];
-  const recent: BackgroundTaskInfo[] = [];
-  for (const job of backgroundJobs) {
-    if (isBackgroundJobActive(job.status)) active.push(job);
-    else recent.push(job);
-  }
+  const active: BackgroundTaskInfo[] = [], recent: BackgroundTaskInfo[] = [];
+  for (const job of backgroundJobs) (isBackgroundJobActive(job.status) ? active : recent).push(job);
   return { active, recent };
 }
 
 export function formatBackgroundJobDuration(
-  startedAt: string,
-  updatedAt: string,
-  nowMs?: number,
-  active = false,
+  startedAt: string, updatedAt: string, nowMs?: number, active = false,
 ): string {
   const startMs = Date.parse(startedAt);
   if (!Number.isFinite(startMs)) return "0s";
@@ -78,71 +57,43 @@ export function createWorkflowStep(title: string, verifyCmd?: string | null): Wo
   if (!trimmed) return null;
   const cmd = verifyCmd?.trim() || null;
   return {
-    id: `step-${randomUuid().slice(0, 8)}`,
-    title: trimmed,
-    done: false,
-    verifyCmd: cmd,
-    detail: "",
-    files: [],
-    commands: cmd ? [cmd] : [],
-    risk: "low",
-    evidence: null,
+    id: `step-${randomUuid().slice(0, 8)}`, title: trimmed, done: false, verifyCmd: cmd,
+    detail: "", files: [], commands: cmd ? [cmd] : [], risk: "low", evidence: null,
   };
 }
 
 export function createEmptyWorkflowState(conversationId: string): WorkflowState {
   return {
-    conversationId,
-    stage: "plan",
-    summary: "",
-    steps: [],
-    verification: [],
-    openQuestions: [],
-    groundingWarnings: [],
-    readFiles: [],
-    verifiedCommands: [],
+    conversationId, stage: "plan", summary: "", steps: [], verification: [],
+    openQuestions: [], groundingWarnings: [], readFiles: [], verifiedCommands: [],
     updatedAt: new Date().toISOString(),
   };
 }
 
-export function getWorkflowStageIndex(stage: WorkflowStage): number {
-  return WORKFLOW_PROGRESS_STAGES.indexOf(stage === "dispatched" ? "execute" : stage);
-}
+export const getWorkflowStageIndex = (stage: WorkflowStage): number =>
+  WORKFLOW_PROGRESS_STAGES.indexOf(stage === "dispatched" ? "execute" : stage);
 
 export function buildWorkflowPlanPayload(
-  activeWorkflow: WorkflowState | null,
-  conversationId: string,
-  summaryDraft: string,
-  stepsDraft: readonly WorkflowPlanStep[],
+  activeWorkflow: WorkflowState | null, conversationId: string, summaryDraft: string, stepsDraft: readonly WorkflowPlanStep[],
 ): WorkflowState {
   const base = activeWorkflow ?? createEmptyWorkflowState(conversationId);
   return {
-    ...base,
-    conversationId,
+    ...base, conversationId,
     stage: base.stage === "completed" || base.stage === "cancelled" ? "plan" : base.stage,
-    summary: summaryDraft.trim(),
-    steps: [...stepsDraft],
-    updatedAt: new Date().toISOString(),
+    summary: summaryDraft.trim(), steps: [...stepsDraft], updatedAt: new Date().toISOString(),
   };
 }
 
 export function isWorkflowDraftDirty(
-  activeWorkflow: WorkflowState | null,
-  summaryDraft: string,
-  stepsDraft: readonly WorkflowPlanStep[],
+  activeWorkflow: WorkflowState | null, summaryDraft: string, stepsDraft: readonly WorkflowPlanStep[],
 ): boolean {
   const trimmedSummary = summaryDraft.trim();
   if (!activeWorkflow) return trimmedSummary.length > 0 || stepsDraft.length > 0;
   if (activeWorkflow.summary.trim() !== trimmedSummary || activeWorkflow.steps.length !== stepsDraft.length) return true;
   return activeWorkflow.steps.some((existing, idx) => {
     const next = stepsDraft[idx];
-    return (
-      !next ||
-      existing.id !== next.id ||
-      existing.title !== next.title ||
-      existing.done !== next.done ||
-      (existing.verifyCmd ?? null) !== (next.verifyCmd ?? null)
-    );
+    return !next || existing.id !== next.id || existing.title !== next.title
+      || existing.done !== next.done || (existing.verifyCmd ?? null) !== (next.verifyCmd ?? null);
   });
 }
 
@@ -170,10 +121,7 @@ export const useWorkflowStore = create<WorkflowStoreState>((set, get) => {
     set({ mutating: true, error: null });
     try {
       const updated = await op();
-      set((state) => ({
-        workflowByConversation: { ...state.workflowByConversation, [conversationId]: updated },
-        mutating: false,
-      }));
+      set((s) => ({ workflowByConversation: { ...s.workflowByConversation, [conversationId]: updated }, mutating: false }));
       return updated;
     } catch (err) {
       set({ mutating: false, error: err });
@@ -182,13 +130,9 @@ export const useWorkflowStore = create<WorkflowStoreState>((set, get) => {
   };
 
   return {
-    backgroundJobs: [],
-    workflowByConversation: {},
-    loadingBackgroundJobs: false,
-    loadingWorkflow: false,
-    mutating: false,
-    cancellingBackgroundJobId: null,
-    error: null,
+    backgroundJobs: [], workflowByConversation: {},
+    loadingBackgroundJobs: false, loadingWorkflow: false, mutating: false,
+    cancellingBackgroundJobId: null, error: null,
     clearError: () => set({ error: null }),
 
     async refreshBackgroundJobs() {
@@ -197,10 +141,7 @@ export const useWorkflowStore = create<WorkflowStoreState>((set, get) => {
         const sorted = [...(await ipc.listBackgroundTasks())].sort(compareJobs);
         set({ backgroundJobs: sorted, loadingBackgroundJobs: false });
         return sorted;
-      } catch (err) {
-        set({ loadingBackgroundJobs: false, error: err });
-        return [];
-      }
+      } catch (err) { set({ loadingBackgroundJobs: false, error: err }); return []; }
     },
 
     async cancelBackgroundJob(jobId) {
@@ -211,10 +152,7 @@ export const useWorkflowStore = create<WorkflowStoreState>((set, get) => {
         set((s) => ({ cancellingBackgroundJobId: s.cancellingBackgroundJobId === jobId ? null : s.cancellingBackgroundJobId }));
         return ok;
       } catch (err) {
-        set((s) => ({
-          error: err,
-          cancellingBackgroundJobId: s.cancellingBackgroundJobId === jobId ? null : s.cancellingBackgroundJobId,
-        }));
+        set((s) => ({ error: err, cancellingBackgroundJobId: s.cancellingBackgroundJobId === jobId ? null : s.cancellingBackgroundJobId }));
         return false;
       }
     },
@@ -226,15 +164,11 @@ export const useWorkflowStore = create<WorkflowStoreState>((set, get) => {
         const wf = await ipc.getWorkflowState(conversationId);
         set((s) => ({ workflowByConversation: { ...s.workflowByConversation, [conversationId]: wf }, loadingWorkflow: false }));
         return wf;
-      } catch (err) {
-        set({ loadingWorkflow: false, error: err });
-        return null;
-      }
+      } catch (err) { set({ loadingWorkflow: false, error: err }); return null; }
     },
 
     saveWorkflowPlan: (nextState) => runMutation(nextState.conversationId, () => ipc.saveWorkflowPlan(nextState)),
-    approveWorkflowPlan: (plan) =>
-      runMutation(plan.conversationId, () => ipc.approveWorkflowPlan(plan.conversationId, plan.updatedAt)),
+    approveWorkflowPlan: (plan) => runMutation(plan.conversationId, () => ipc.approveWorkflowPlan(plan.conversationId, plan.updatedAt)),
     advanceWorkflowStage: (conversationId, stage) =>
       conversationId ? runMutation(conversationId, () => ipc.advanceWorkflowStage(conversationId, stage)) : Promise.resolve(null),
 
@@ -244,11 +178,7 @@ export const useWorkflowStore = create<WorkflowStoreState>((set, get) => {
       set({ mutating: true, error: null });
       try {
         const run = await ipc.runApprovedWorkflow(conversationId, plan.updatedAt);
-        useRunStore.getState().onSendResponse({
-          runId: run.runId,
-          conversationId,
-          assistantMessageId: run.assistantMessageId,
-        });
+        useRunStore.getState().onSendResponse({ runId: run.runId, conversationId, assistantMessageId: run.assistantMessageId });
         const updated = await ipc.getWorkflowState(conversationId);
         set((s) => ({ workflowByConversation: { ...s.workflowByConversation, [conversationId]: updated }, mutating: false }));
         return updated;
@@ -262,13 +192,8 @@ export const useWorkflowStore = create<WorkflowStoreState>((set, get) => {
 
     async subscribeBackgroundJobs() {
       try {
-        return await ipc.listen("background:task_updated", (job) => {
-          set((s) => ({ backgroundJobs: upsertBackgroundJob(s.backgroundJobs, job) }));
-        });
-      } catch (err) {
-        set({ error: err });
-        return () => {};
-      }
+        return await ipc.listen("background:task_updated", (job) => set((s) => ({ backgroundJobs: upsertBackgroundJob(s.backgroundJobs, job) })));
+      } catch (err) { set({ error: err }); return () => {}; }
     },
   };
 });

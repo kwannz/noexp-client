@@ -3,32 +3,13 @@
  * 边界与依赖：归属 `src/app/` 编排层，组合 `@/core/transport`、`@/core/runStore` 与各 feature store，供 `App.tsx` 与 `ChatWorkspace.tsx` 消费。
  * 核心不变量/约束：草稿仅在 IPC 接受后清理（D-02）；网关未配置时暂存待发草稿并引导设置；并发导航使用递增代数防乱序覆盖。
  */
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type Dispatch,
-  type SetStateAction,
-} from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { parseAtMentions } from "@/core/atMentions";
 import type { ArtifactPreview } from "@/core/artifacts";
 import type {
-  AskDecision,
-  AskRequest,
-  Attachment,
-  BrowserAction,
-  BrowserExecResult,
-  BrowserSpaceState,
-  CompactionSegment,
-  Conversation,
-  ConversationTreeView,
-  ConversationWorkspaceCreatedPayload,
-  GlobalConfig,
-  PermissionMode,
-  Skill,
-  WorkflowState,
+  AskDecision, AskRequest, Attachment, BrowserAction, BrowserExecResult, BrowserSpaceState,
+  CompactionSegment, Conversation, ConversationTreeView, ConversationWorkspaceCreatedPayload,
+  GlobalConfig, PermissionMode, Skill, WorkflowState,
 } from "@/core/bindings";
 import { isCompactingByHand, parseCompactCommand, queuesForCompaction, useCompactionStore } from "@/core/compaction";
 import { parseAppError, type ShowToast } from "@/core/errors";
@@ -50,12 +31,8 @@ import { useCompactionActions } from "@/app/useCompactionActions";
 import { processAttachmentFiles, readWorkspaceAttachment } from "@/features/chat/attachments";
 import { groupState, resolveGroupMode, useGroupStore } from "@/features/chat/groupStore";
 import {
-  mainConversations,
-  selectChatDraft,
-  settleDraftSend,
-  shouldReuseEmptyConversation,
-  useChatStore,
-  type SentDraft,
+  mainConversations, selectChatDraft, settleDraftSend,
+  shouldReuseEmptyConversation, useChatStore, type SentDraft,
 } from "@/features/chat/store";
 import { resolvePostDeleteAction, useSidebarStore } from "@/features/sidebar/store";
 import { useWorkflowStore } from "@/features/workflows/store";
@@ -70,12 +47,8 @@ interface StorageLike {
 }
 
 function getDefaultStorage(): StorageLike | null {
-  try {
-    return typeof window !== "undefined" && window.localStorage ? window.localStorage : null;
-  } catch (err) {
-    logWarn("grounding", "local_storage_unavailable", err);
-    return null;
-  }
+  try { return typeof window !== "undefined" && window.localStorage ? window.localStorage : null; }
+  catch (err) { logWarn("grounding", "local_storage_unavailable", err); return null; }
 }
 
 export function loadPersistedGroundingWarnings(storage: StorageLike | null = getDefaultStorage()): Record<string, string[]> {
@@ -106,11 +79,8 @@ export function savePersistedGroundingWarnings(
   const entries = Object.entries(warningsByMessage).filter(([id, list]) => id.trim().length > 0 && list.length > 0);
   const bounded = Object.fromEntries(entries.length > maxEntries ? entries.slice(entries.length - maxEntries) : entries);
   if (storage) {
-    try {
-      storage.setItem(GROUNDING_WARNINGS_STORAGE_KEY, JSON.stringify(bounded));
-    } catch (err) {
-      logWarn("grounding", "persist_warnings_failed", err);
-    }
+    try { storage.setItem(GROUNDING_WARNINGS_STORAGE_KEY, JSON.stringify(bounded)); }
+    catch (err) { logWarn("grounding", "persist_warnings_failed", err); }
   }
   return bounded;
 }
@@ -176,18 +146,14 @@ export function useWorkspaceActions(p: UseWorkspaceActionsParams) {
   }, [config]);
 
   const refreshConversations = useCallback(async () => {
-    try {
-      return (await useConversationList.getState().refresh()).conversations;
-    } catch (err) {
-      showToast(err, "error");
-      return [];
-    }
+    try { return (await useConversationList.getState().refresh()).conversations; }
+    catch (err) { showToast(err, "error"); return []; }
   }, [showToast]);
 
   const loadConversationTree = useCallback(async (conversationId: string, activate = true) => {
     const intent = activate ? ++navigation.current : navigation.current;
     if (!activate && activeConvIdRef.current !== conversationId) return false;
-    const pending = activate ? { phase: "loading" as const, id: activeConvIdRef.current } : null;
+    const pending: MainChatSelection | null = activate ? { phase: "loading", id: activeConvIdRef.current } : null;
     if (pending) setMainSelection(pending);
     try {
       const view = activate ? await ipc.getConversationTree(conversationId) : await refreshOpenChatTree(conversationId);
@@ -202,7 +168,7 @@ export function useWorkspaceActions(p: UseWorkspaceActionsParams) {
     } catch (err) {
       if (intent === navigation.current && (activate || activeConvIdRef.current === conversationId)) showToast(err, "error");
       if (pending) {
-        setMainSelection((cur) => cur === pending ? (pending.id ? { phase: "ready", id: pending.id } : { phase: "failed", id: null, error: err }) : cur);
+        setMainSelection((cur) => (cur === pending ? (pending.id ? { phase: "ready", id: pending.id } : { phase: "failed", id: null, error: err }) : cur));
       }
       return false;
     }
@@ -223,16 +189,12 @@ export function useWorkspaceActions(p: UseWorkspaceActionsParams) {
       return existing.request;
     }
     const intent = ++navigation.current;
-    const pending = { phase: "loading" as const, id: origin };
+    const pending: MainChatSelection = { phase: "loading", id: origin };
     setMainSelection(pending);
     const request = (async () => {
       try {
         const preset = presets.find((item) => item.id === skillId) ?? null;
-        const created = await ipc.createConversation({
-          title: preset ? `${preset.title} Session` : t("chat.newChatTitle"),
-          skillId,
-          workspaceRoot,
-        });
+        const created = await ipc.createConversation({ title: preset ? `${preset.title} Session` : t("chat.newChatTitle"), skillId, workspaceRoot });
         await refreshConversations();
         if (intent !== navigation.current || origin !== activeConvIdRef.current) return created.id;
         if (!(await loadConversationTree(created.id))) return created.id;
@@ -241,7 +203,7 @@ export function useWorkspaceActions(p: UseWorkspaceActionsParams) {
         focusComposer();
         return created.id;
       } catch (err) {
-        setMainSelection((cur) => cur === pending ? (origin ? { phase: "ready", id: origin } : { phase: "failed", id: null, error: err }) : cur);
+        setMainSelection((cur) => (cur === pending ? (origin ? { phase: "ready", id: origin } : { phase: "failed", id: null, error: err }) : cur));
         showToast(err, "error");
         return null;
       }
@@ -255,13 +217,10 @@ export function useWorkspaceActions(p: UseWorkspaceActionsParams) {
   const handleAllocateSpace = useCallback(async (profileId?: string | null): Promise<BrowserSpaceState | null> => {
     try {
       const created = await ipc.allocateBrowserSpace(activeConvId, profileId ?? null);
-      setSpaces((prev) => prev.some((s) => s.spaceId === created.spaceId) ? prev : [...prev, created]);
+      setSpaces((prev) => (prev.some((s) => s.spaceId === created.spaceId) ? prev : [...prev, created]));
       setActiveSpaceId(created.spaceId);
       return created;
-    } catch (err) {
-      showToast(err, "error");
-      return null;
-    }
+    } catch (err) { showToast(err, "error"); return null; }
   }, [activeConvId, setActiveSpaceId, setSpaces, showToast]);
 
   const handleSelectPreset = async (preset: Skill | null, conversationId = activeConvId) => {
@@ -278,25 +237,17 @@ export function useWorkspaceActions(p: UseWorkspaceActionsParams) {
       try {
         await ipc.updateConversationSkill({ conversationId, skillId: preset?.id ?? null });
         await refreshOpenChatTree(conversationId);
-      } catch (err) {
-        showToast(err, "error");
-        return;
-      }
+      } catch (err) { showToast(err, "error"); return; }
     }
     if (conversationId === activeConvIdRef.current) focusComposer();
   };
 
-  const handleCompactHistory = (instructions: string | null = null, conversationId = activeConvId) =>
-    compaction.compact(conversationId, instructions);
+  const handleCompactHistory = (instructions: string | null = null, conversationId = activeConvId) => compaction.compact(conversationId, instructions);
   const handleCancelCompaction = (conversationId: string) => compaction.cancel(conversationId);
 
   const handleListCompactionSegments = useCallback(async (conversationId: string): Promise<CompactionSegment[]> => {
-    try {
-      return await ipc.listCompactionSegments(conversationId);
-    } catch (err) {
-      showToast(err, "error");
-      return [];
-    }
+    try { return await ipc.listCompactionSegments(conversationId); }
+    catch (err) { showToast(err, "error"); return []; }
   }, [showToast]);
 
   const handleRestoreCompactedSegment = useCallback(async (segmentId: string): Promise<boolean> => {
@@ -306,10 +257,7 @@ export function useWorkspaceActions(p: UseWorkspaceActionsParams) {
       setTreeView(await ipc.restoreCompactedSegment({ conversationId: convId, segmentId }));
       showToast(t("budget.compactionRestoredToast"));
       return true;
-    } catch (err) {
-      showToast(err, "error");
-      return false;
-    }
+    } catch (err) { showToast(err, "error"); return false; }
   }, [setTreeView, showToast, t]);
 
   const handleDeleteConversation = async (id: string) => {
@@ -319,8 +267,7 @@ export function useWorkspaceActions(p: UseWorkspaceActionsParams) {
     const conversationList = useConversationList.getState();
     const pickNextAction = async (deletedId: string, activeId: string | null, query: string, remaining: Conversation[]) => {
       const remainingUnfiltered = remaining.length === 0 && query.trim()
-        ? mainConversations(await conversationList.listAll()).filter((c) => c.id !== deletedId)
-        : undefined;
+        ? mainConversations(await conversationList.listAll()).filter((c) => c.id !== deletedId) : undefined;
       return resolvePostDeleteAction({ deletedId, activeConvId: activeId, searchQuery: query, remainingInCurrentView: remaining, remainingUnfiltered });
     };
 
@@ -329,20 +276,12 @@ export function useWorkspaceActions(p: UseWorkspaceActionsParams) {
       if (wasActive) {
         const action = await pickNextAction(id, activeConvIdRef.current, listed.query, listed.conversations.filter((c) => c.id !== id));
         if (action.type === "select") await loadConversationTree(action.conversationId);
-        else {
-          setMainSelection({ phase: "ready", id: null });
-          setTreeView(null, id);
-        }
+        else { setMainSelection({ phase: "ready", id: null }); setTreeView(null, id); }
       }
-    } catch (err) {
-      showToast(err, "error");
-      return;
-    }
+    } catch (err) { showToast(err, "error"); return; }
 
     store.stageDelete({
-      id,
-      title,
-      wasActive,
+      id, title, wasActive,
       onRestore: async () => {
         await refreshConversations();
         if (wasActive) await loadConversationTree(id);
@@ -352,22 +291,15 @@ export function useWorkspaceActions(p: UseWorkspaceActionsParams) {
         try {
           await ipc.deleteConversation(id);
           forgetPreview(id);
-          try {
-            forgetConversationSlideDrafts(id);
-          } catch (err) {
-            logError("slides", "forget_drafts_failed", err);
-            showToast(err, "error");
-          }
+          try { forgetConversationSlideDrafts(id); }
+          catch (err) { logError("slides", "forget_drafts_failed", err); showToast(err, "error"); }
           const { query: liveQuery, conversations: remaining } = await conversationList.refresh();
           if (wasActive && activeConvIdRef.current === null && !selectChatDraft(useChatStore.getState(), null).text.trim()) {
             const action = await pickNextAction(id, id, liveQuery, remaining);
             if (action.type === "select") await loadConversationTree(action.conversationId);
             else if (action.type === "create-new") await handleNewChatRef.current(null);
           }
-        } catch (err) {
-          showToast(err, "error");
-          await refreshConversations();
-        }
+        } catch (err) { showToast(err, "error"); await refreshConversations(); }
       },
     });
   };
@@ -377,26 +309,20 @@ export function useWorkspaceActions(p: UseWorkspaceActionsParams) {
       const updated = await ipc.renameConversation(id, title);
       if (!updated) return;
       await refreshConversations();
-      setTreeView((prev) => prev ? { ...prev, conversation: { ...prev.conversation, title: updated.title } } : prev, id);
+      setTreeView((prev) => (prev ? { ...prev, conversation: { ...prev.conversation, title: updated.title } } : prev), id);
       showToast("Thread renamed");
-    } catch (err) {
-      showToast(err, "error");
-    }
+    } catch (err) { showToast(err, "error"); }
   };
 
   const handleExportConversation = async (id: string) => {
     try {
       const view = await ipc.getConversationTree(id);
       const mdLines = [`# ${view.conversation.title}`, "", `> Model: ${view.conversation.activeModel} · Exported ${new Date().toISOString()}`, ""];
-      for (const msg of view.activePath) {
-        mdLines.push(`## ${msg.role === "user" ? "User" : msg.model ?? "Assistant"}`, "", msg.content, "");
-      }
+      for (const msg of view.activePath) mdLines.push(`## ${msg.role === "user" ? "User" : msg.model ?? "Assistant"}`, "", msg.content, "");
       const filename = buildExportFilename(view.conversation.title, "md", { fallback: "noexp-conversation", uniqueSuffix: view.conversation.id.slice(0, 8) });
       triggerTextDownload(mdLines.join("\n"), filename, "text/markdown;charset=utf-8");
       showToast("Exported conversation as Markdown");
-    } catch (err) {
-      showToast(err, "error");
-    }
+    } catch (err) { showToast(err, "error"); }
   };
 
   const handleAskFixError = (errorSummary: string, owner = activeConvId) => {
@@ -420,19 +346,14 @@ export function useWorkspaceActions(p: UseWorkspaceActionsParams) {
     try {
       await settleDraftSend(owner, sentDraft, ipc.enqueueMessage({ conversationId: owner, content, attachments }));
       showToast(t("toast.compactionQueued"));
-    } catch (err) {
-      showToast(err, "error");
-    }
+    } catch (err) { showToast(err, "error"); }
   };
 
   const handleSend = async (
     overrideText?: string,
     options?: {
-      conversationId?: string | null;
-      returnToParent?: boolean;
-      overrideConfig?: GlobalConfig;
-      overrideAttachments?: Attachment[];
-      clearDraftOnSuccess?: boolean;
+      conversationId?: string | null; returnToParent?: boolean; overrideConfig?: GlobalConfig;
+      overrideAttachments?: Attachment[]; clearDraftOnSuccess?: boolean;
     },
   ) => {
     const owner = options?.conversationId === undefined ? activeConvId : options.conversationId;
@@ -466,29 +387,18 @@ export function useWorkspaceActions(p: UseWorkspaceActionsParams) {
     }
 
     if (owner && group.bots.length > 0 && !options?.returnToParent) {
-      if (sentAttachments.length > 0) {
-        showToast(t("group.attachmentsUnsupported"), "error");
-        return;
-      }
+      if (sentAttachments.length > 0) { showToast(t("group.attachmentsUnsupported"), "error"); return; }
       if (sending.current.has(owner) || group.activeRoundId) return;
       sending.current.add(owner);
       try {
         updateDraft(owner, (d) => ({ scrollSignal: d.scrollSignal + 1 }));
         const started = await ipc.sendGroupMessage({ conversationId: owner, content, mode: resolveGroupMode(content, group) });
         useGroupStore.getState().patch(owner, { activeRoundId: started.roundId, lastRound: null });
-        if (!isOverrideSend) {
-          updateDraft(owner, (cur) => ({
-            text: cur.text.trim() === content && cur.text === draft.text ? "" : cur.text,
-            enhancedSnapshot: null,
-          }));
-        }
+        if (!isOverrideSend) updateDraft(owner, (cur) => ({ text: cur.text.trim() === content && cur.text === draft.text ? "" : cur.text, enhancedSnapshot: null }));
         await refreshOpenChatTree(owner);
         void refreshConversations();
-      } catch (err) {
-        showToast(err, "error");
-      } finally {
-        sending.current.delete(owner);
-      }
+      } catch (err) { showToast(err, "error"); }
+      finally { sending.current.delete(owner); }
       return;
     }
 
@@ -525,13 +435,12 @@ export function useWorkspaceActions(p: UseWorkspaceActionsParams) {
         directDelegations: parsedMentions.directDelegations, preloadSkills: parsedMentions.preloadSkills,
       }));
 
-      const target = convId;
-      if (!owner || useChatStore.getState().trees[target]) {
+      if (!owner || useChatStore.getState().trees[convId]) {
         setTreeView((prev) => insertSendPlaceholderNodes(prev, {
-          conversation: createdConv, conversationId: target, parentId,
+          conversation: createdConv, conversationId: convId, parentId,
           userMessageId: started.userMessageId ?? null, assistantMessageId: started.assistantMessageId,
           userContent: content, attachments: sentAttachments, model: model ?? "",
-        }), target);
+        }), convId);
       }
       useRunStore.getState().onSendResponse({ runId: started.runId, conversationId: convId, assistantMessageId: started.assistantMessageId });
       if (options?.returnToParent) showToast(t("side.sent"));
@@ -546,10 +455,7 @@ export function useWorkspaceActions(p: UseWorkspaceActionsParams) {
 
   const handleRetryWithModel = async (assistantMessageId: string, owner = activeConvId) => {
     if (!owner) return;
-    if (!isGatewayConfigured(config)) {
-      openSettingsForGateway();
-      return;
-    }
+    if (!isGatewayConfigured(config)) { openSettingsForGateway(); return; }
     try {
       const state = useChatStore.getState();
       const draft = selectChatDraft(state, owner);
@@ -564,38 +470,26 @@ export function useWorkspaceActions(p: UseWorkspaceActionsParams) {
         conversationId: owner, targetAssistantId: assistantMessageId, assistantMessageId: started.assistantMessageId, model,
       }), owner);
       useRunStore.getState().onSendResponse({ runId: started.runId, conversationId: owner, assistantMessageId: started.assistantMessageId });
-    } catch (err) {
-      showToast(err, "error");
-    }
+    } catch (err) { showToast(err, "error"); }
   };
 
   const handleCancel = async (owner = activeConvIdRef.current) => {
     const roundId = groupState(owner).activeRoundId;
     if (owner && roundId) {
-      try {
-        if (!(await ipc.cancelGroupRound(roundId))) useGroupStore.getState().patch(owner, { activeRoundId: null });
-      } catch (err) {
-        showToast(err, "error");
-      }
+      try { if (!(await ipc.cancelGroupRound(roundId))) useGroupStore.getState().patch(owner, { activeRoundId: null }); }
+      catch (err) { showToast(err, "error"); }
       return;
     }
     const targetRunId = getActiveRunIdForConversation(owner);
     if (!targetRunId) return;
-    try {
-      if (!(await ipc.cancelRun(targetRunId))) useRunStore.getState().markUnconfirmedStop(targetRunId);
-    } catch (err) {
-      useRunStore.getState().markUnconfirmedStop(targetRunId);
-      showToast(err, "error");
-    }
+    try { if (!(await ipc.cancelRun(targetRunId))) useRunStore.getState().markUnconfirmedStop(targetRunId); }
+    catch (err) { useRunStore.getState().markUnconfirmedStop(targetRunId); showToast(err, "error"); }
   };
 
   const handleSwitchBranch = async (parentId: string, childId: string, owner = activeConvId) => {
     if (!owner) return;
-    try {
-      setTreeView(await ipc.switchBranch({ conversationId: owner, parentId, childId }));
-    } catch (err) {
-      showToast(err, "error");
-    }
+    try { setTreeView(await ipc.switchBranch({ conversationId: owner, parentId, childId })); }
+    catch (err) { showToast(err, "error"); }
   };
 
   const handleToggleMute = async (messageId: string, muted: boolean, owner = activeConvId) => {
@@ -606,11 +500,9 @@ export function useWorkspaceActions(p: UseWorkspaceActionsParams) {
         const target = prev?.nodes[messageId];
         if (!prev || !target) return prev;
         const updated = { ...target, mutedFromContext: muted };
-        return { ...prev, budget, nodes: { ...prev.nodes, [messageId]: updated }, activePath: prev.activePath.map((n) => n.id === messageId ? updated : n) };
+        return { ...prev, budget, nodes: { ...prev.nodes, [messageId]: updated }, activePath: prev.activePath.map((n) => (n.id === messageId ? updated : n)) };
       }, owner);
-    } catch (err) {
-      showToast(err, "error");
-    }
+    } catch (err) { showToast(err, "error"); }
   };
 
   const handleEnhancePrompt = async (owner = activeConvId) => {
@@ -634,11 +526,8 @@ export function useWorkspaceActions(p: UseWorkspaceActionsParams) {
       });
       showToast(res.model.trim().length > 0 ? "Prompt polished via gateway" : "Prompt structured");
       if (owner === activeConvIdRef.current) focusComposer();
-    } catch (err) {
-      showToast(err, "error");
-    } finally {
-      updateDraft(owner, { enhancing: false });
-    }
+    } catch (err) { showToast(err, "error"); }
+    finally { updateDraft(owner, { enhancing: false }); }
   };
 
   const handleSaveConfig = async (next: GlobalConfig): Promise<true | { error: unknown }> => {
@@ -663,9 +552,7 @@ export function useWorkspaceActions(p: UseWorkspaceActionsParams) {
         }
       }
       return true;
-    } catch (err) {
-      return { error: err };
-    }
+    } catch (err) { return { error: err }; }
   };
 
   const handlePreviewArtifact = (nextArtifact: ArtifactPreview) => {
@@ -678,9 +565,7 @@ export function useWorkspaceActions(p: UseWorkspaceActionsParams) {
     try {
       await ipc.releaseBrowserSpace(spaceId);
       setSpaces((prev) => prev.filter((space) => space.spaceId !== spaceId));
-    } catch (err) {
-      showToast(err, "error");
-    }
+    } catch (err) { showToast(err, "error"); }
   };
 
   const handleRunBrowserActions = async (spaceId: string, actions: BrowserAction[], taskDoneCleanup: boolean): Promise<BrowserExecResult> => {
@@ -693,24 +578,20 @@ export function useWorkspaceActions(p: UseWorkspaceActionsParams) {
   const handlePickBrowserElement = async (spaceId: string): Promise<void> => {
     try {
       const picked = await ipc.pickBrowserElement(spaceId);
-      if (picked.cancelled) {
-        showToast(t("browser.ego.pickElementCancelled"), "info");
-        return;
-      }
+      if (picked.cancelled) { showToast(t("browser.ego.pickElementCancelled"), "info"); return; }
       const quote = picked.untrustedQuote?.trim();
       if (quote) setPrompt((prev) => (prev.trim() ? `${prev.trimEnd()}\n\n${quote}` : quote));
-      if (picked.screenshotBase64 && picked.screenshotBase64.length > 0) {
+      const shot = picked.screenshotBase64;
+      if (shot && shot.length > 0) {
         const cleanTag = (picked.tag ?? "node").replace(/[^a-z0-9_-]/gi, "") || "node";
         setAttachments((prev) => [...prev, {
           id: `picked-el-${Date.now()}`, kind: "image", name: `element-${cleanTag}.png`, mimeType: "image/png",
-          dataUrlOrPath: `data:image/png;base64,${picked.screenshotBase64}`, sizeBytes: Math.floor((picked.screenshotBase64!.length * 3) / 4),
+          dataUrlOrPath: `data:image/png;base64,${shot}`, sizeBytes: Math.floor((shot.length * 3) / 4),
         }]);
       }
       focusComposer();
       showToast(t("browser.ego.pickElementAttached"), "info");
-    } catch (err) {
-      showToast(err, "error");
-    }
+    } catch (err) { showToast(err, "error"); }
   };
 
   const handleResolveApproval = async (requestId: string, approved: boolean, decision?: AskDecision): Promise<boolean> => {
@@ -719,13 +600,9 @@ export function useWorkspaceActions(p: UseWorkspaceActionsParams) {
       setPendingApprovals((prev) => prev.filter((item) => item.requestId !== requestId));
       showToast(approved ? t("ask.approvedToast") : t("ask.declinedToast"), "info");
       return true;
-    } catch (err) {
-      showToast(err, "error");
-      return false;
-    }
+    } catch (err) { showToast(err, "error"); return false; }
   };
 
-  // Code workspace, workflow plan, grounding warnings, permission mode & split-pane actions
   const handleWorkspaceCreated = useCallback((event: ConversationWorkspaceCreatedPayload) => {
     const store = useWorkspaceStore.getState();
     const trees = useChatStore.getState().trees;
@@ -744,9 +621,7 @@ export function useWorkspaceActions(p: UseWorkspaceActionsParams) {
   useEffect(() => {
     let disposed = false;
     let unlisten: (() => void) | undefined;
-    void ipc.listen("conversation:workspace_created", (event) => {
-      if (!disposed) handleWorkspaceCreated(event);
-    }).then(
+    void ipc.listen("conversation:workspace_created", (ev) => { if (!disposed) handleWorkspaceCreated(ev); }).then(
       (stop) => { if (disposed) stop(); else unlisten = stop; },
       (reason: unknown) => { if (!disposed) showToastRef.current(reason, "error"); },
     );
@@ -764,9 +639,7 @@ export function useWorkspaceActions(p: UseWorkspaceActionsParams) {
   const [groundingWarningsByMessage, setGroundingWarningsByMessage] = useState<Record<string, string[]>>(() => loadPersistedGroundingWarnings());
   const activeWorkflow: WorkflowState | null = activeConvId ? (workflowByConversation[activeConvId] ?? null) : null;
 
-  useEffect(() => {
-    if (activeConvId) void refreshWorkflow(activeConvId);
-  }, [activeConvId, refreshWorkflow]);
+  useEffect(() => { if (activeConvId) void refreshWorkflow(activeConvId); }, [activeConvId, refreshWorkflow]);
 
   const handleGroundingWarnings = useCallback((messageId: string, warnings: string[]) => {
     if (!messageId) return;
@@ -796,33 +669,16 @@ export function useWorkspaceActions(p: UseWorkspaceActionsParams) {
   const handleApproveInlinePlan = useCallback(async () => {
     if (!activeWorkflow) return;
     const updated = await approveWorkflowPlan(activeWorkflow);
-    if (updated) {
-      handleWorkflowChanged(updated);
-      showToast(t("wf.planApprovedNotice"));
-    } else {
-      showToast(useWorkflowStore.getState().error, "error");
-    }
+    if (updated) { handleWorkflowChanged(updated); showToast(t("wf.planApprovedNotice")); }
+    else showToast(useWorkflowStore.getState().error, "error");
   }, [activeWorkflow, approveWorkflowPlan, handleWorkflowChanged, showToast, t]);
 
   const handleRunApprovedPlan = useCallback(async (conversationId: string): Promise<"review" | "handled"> => {
-    if (!isGatewayConfigured(config)) {
-      openSettingsForGateway();
-      return "handled";
-    }
+    if (!isGatewayConfigured(config)) { openSettingsForGateway(); return "handled"; }
     const plan = await refreshWorkflow(conversationId);
-    if (!plan) {
-      showToast(useWorkflowStore.getState().error, "error");
-      return "handled";
-    }
-    if (plan.stage !== "execute") {
-      showToast(t("wf.runNeedsApproval"), "info");
-      return "review";
-    }
-    const updated = await runApprovedWorkflow(plan);
-    if (!updated) {
-      showToast(useWorkflowStore.getState().error, "error");
-      return "review";
-    }
+    if (!plan) { showToast(useWorkflowStore.getState().error, "error"); return "handled"; }
+    if (plan.stage !== "execute") { showToast(t("wf.runNeedsApproval"), "info"); return "review"; }
+    if (!(await runApprovedWorkflow(plan))) { showToast(useWorkflowStore.getState().error, "error"); return "review"; }
     showToast(t("wf.runStarted"));
     return "handled";
   }, [config, refreshWorkflow, runApprovedWorkflow, showToast, t]);
@@ -849,9 +705,7 @@ export function useWorkspaceActions(p: UseWorkspaceActionsParams) {
       await ipc.setConversationPermission(activeConvId, nextMode);
       await refreshConversationAndList(activeConvId);
       showToast(t("perm.cycleTooltip", { mode: t(`perm.mode.${nextMode}`) }));
-    } catch (err) {
-      showToast(err, "error");
-    }
+    } catch (err) { showToast(err, "error"); }
   }, [activeConvId, refreshConversationAndList, showToast, t]);
 
   const handleToggleSplit = useCallback((requestedTab?: SplitPaneTab) => {
@@ -867,10 +721,11 @@ export function useWorkspaceActions(p: UseWorkspaceActionsParams) {
     if (!requestedTab) {
       if (splitOpen) setSplitOpen(false);
       else openSplit(splitTab);
-      return;
+    } else if (splitOpen && splitTab === requestedTab) {
+      setSplitOpen(false);
+    } else {
+      openSplit(requestedTab);
     }
-    if (splitOpen && splitTab === requestedTab) setSplitOpen(false);
-    else openSplit(requestedTab);
   }, [closeAllOverlays, handleAllocateSpace, isCompactViewport, setSidebarOpen, setSplitOpen, setSplitTab, spaces.length, splitOpen, splitTab]);
 
   useEffect(() => {

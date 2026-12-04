@@ -13,11 +13,7 @@ import { isImeComposing } from "@/ui/ime";
 import { PRESS_TRANSITION } from "@/ui/motion";
 import { Badge, Button } from "@/ui/primitives";
 import { cn, estimateTokens, formatTokens } from "@/ui/utils";
-import {
-  compactionSegmentState,
-  resolveBudgetWindowDisplay,
-  summarizeCompactionSegments,
-} from "@/features/context/contextLogic";
+import { compactionSegmentState, resolveBudgetWindowDisplay, summarizeCompactionSegments } from "@/features/context/contextLogic";
 
 interface TokenBudgetDrawerProps {
   open: boolean;
@@ -36,15 +32,8 @@ const COMPACTION_LEVEL_KEY: Record<CompactionLevel, TranslationKey> = {
 };
 
 export function TokenBudgetDrawer({
-  open,
-  onClose,
-  conversationId = null,
-  budget,
-  activePath,
-  onToggleMute,
-  onCompactHistory,
-  onListCompactionSegments,
-  onRestoreCompactedSegment,
+  open, onClose, conversationId = null, budget, activePath,
+  onToggleMute, onCompactHistory, onListCompactionSegments, onRestoreCompactedSegment,
 }: TokenBudgetDrawerProps) {
   const { t } = useI18n();
   const [compacting, setCompacting] = useState(false);
@@ -54,27 +43,16 @@ export function TokenBudgetDrawer({
   const [restoringId, setRestoringId] = useState<string | null>(null);
 
   const refreshSegments = useCallback(async () => {
-    if (!conversationId || !onListCompactionSegments) {
-      setSegments([]);
-      return;
-    }
+    if (!conversationId || !onListCompactionSegments) { setSegments([]); return; }
     setLoadingSegments(true);
-    try {
-      setSegments(await onListCompactionSegments(conversationId));
-    } finally {
-      setLoadingSegments(false);
-    }
+    try { setSegments(await onListCompactionSegments(conversationId)); }
+    finally { setLoadingSegments(false); }
   }, [conversationId, onListCompactionSegments]);
 
-  useEffect(() => {
-    if (open) void refreshSegments();
-  }, [open, conversationId, budget?.activeCompactionsCount, refreshSegments]);
+  useEffect(() => { if (open) void refreshSegments(); }, [open, conversationId, budget?.activeCompactionsCount, refreshSegments]);
 
   const supersededIds = useMemo(() => budget?.supersededCompactionIds ?? [], [budget?.supersededCompactionIds]);
-  const compactionBreakdown = useMemo(
-    () => summarizeCompactionSegments(segments, supersededIds),
-    [segments, supersededIds],
-  );
+  const compactionBreakdown = useMemo(() => summarizeCompactionSegments(segments, supersededIds), [segments, supersededIds]);
   const compactedSavedTokens = budget?.compactedSavedTokens ?? compactionBreakdown.totalSavedTokens;
   const budgetDisplay = resolveBudgetWindowDisplay(budget);
   const lastRequestCache = budget?.lastRequestCache ?? null;
@@ -97,19 +75,14 @@ export function TokenBudgetDrawer({
     try {
       if (await onCompactHistory(compactInstructions(instructions))) setInstructions("");
       await refreshSegments();
-    } finally {
-      setCompacting(false);
-    }
+    } finally { setCompacting(false); }
   };
 
   const handleRestoreSegment = async (segmentId: string) => {
     if (!onRestoreCompactedSegment || restoringId) return;
     setRestoringId(segmentId);
-    try {
-      if (await onRestoreCompactedSegment(segmentId)) await refreshSegments();
-    } finally {
-      setRestoringId(null);
-    }
+    try { if (await onRestoreCompactedSegment(segmentId)) await refreshSegments(); }
+    finally { setRestoringId(null); }
   };
 
   return (
@@ -119,16 +92,12 @@ export function TokenBudgetDrawer({
           <div>
             <div className="flex items-center gap-1.5 text-[11px] uppercase tracking-wider text-ink-muted">
               <span>{t("budget.activeContext")}</span>
-              {budgetDisplay.isEstimated && (
-                <Badge variant="warm" className="text-[9.5px] normal-case">{t("budget.windowEstimated")}</Badge>
-              )}
+              {budgetDisplay.isEstimated && <Badge variant="warm" className="text-[9.5px] normal-case">{t("budget.windowEstimated")}</Badge>}
             </div>
             {budgetDisplay.available && budgetDisplay.windowTokens !== null ? (
               <div className="flex items-baseline gap-2 mt-1 flex-wrap">
                 <span className="font-mono text-[22px] font-semibold tabular-nums text-ink-primary">{formatTokens(total)}</span>
-                <span className="font-mono text-[12px] tabular-nums text-ink-muted">
-                  / {budgetDisplay.isEstimated ? "~" : ""}{formatTokens(budgetDisplay.windowTokens)} tok
-                </span>
+                <span className="font-mono text-[12px] tabular-nums text-ink-muted">/ {budgetDisplay.isEstimated ? "~" : ""}{formatTokens(budgetDisplay.windowTokens)} tok</span>
                 <span className="basis-full text-[11px] text-ink-muted">
                   {budgetDisplay.reportedTokens !== null
                     ? t("budget.totalReported", { reported: formatTokens(budgetDisplay.reportedTokens), trailing: formatTokens(budgetDisplay.trailingTokens) })
@@ -152,27 +121,18 @@ export function TokenBudgetDrawer({
 
         <div className="h-2.5 w-full rounded-full bg-canvas overflow-hidden flex border border-hairline">
           {layers.map((layer) => (
-            <div
-              key={layer.key}
-              style={{ width: `${layer.tokens > 0 ? Math.max(2, (layer.tokens / barDenom) * 100) : 0}%` }}
+            <div key={layer.key} style={{ width: `${layer.tokens > 0 ? Math.max(2, (layer.tokens / barDenom) * 100) : 0}%` }}
               className={cn(layer.color, "h-full transition-[width] duration-panel ease-spring")}
-              title={layer.unmeasured ? `${layer.label}: ${t("budget.layer.systemUnmeasured")}` : `${layer.label}: ${formatTokens(layer.tokens)} tok`}
-            />
+              title={layer.unmeasured ? `${layer.label}: ${t("budget.layer.systemUnmeasured")}` : `${layer.label}: ${formatTokens(layer.tokens)} tok`} />
           ))}
         </div>
 
         <div className="space-y-1.5 pt-1">
           {layers.map((layer) => (
             <div key={layer.key} className="flex items-center justify-between text-[12px]">
-              <span className="flex items-center gap-2 text-ink-secondary">
-                <span className={cn("h-2 w-2 rounded-full", layer.color)} />
-                {layer.label}
-              </span>
-              {layer.unmeasured ? (
-                <span className="text-[11px] text-ink-muted">{t("budget.layer.systemUnmeasured")}</span>
-              ) : (
-                <span className="font-mono tabular-nums text-ink-primary">{formatTokens(layer.tokens)} tok</span>
-              )}
+              <span className="flex items-center gap-2 text-ink-secondary"><span className={cn("h-2 w-2 rounded-full", layer.color)} />{layer.label}</span>
+              {layer.unmeasured ? <span className="text-[11px] text-ink-muted">{t("budget.layer.systemUnmeasured")}</span>
+                : <span className="font-mono tabular-nums text-ink-primary">{formatTokens(layer.tokens)} tok</span>}
             </div>
           ))}
 
@@ -207,19 +167,12 @@ export function TokenBudgetDrawer({
 
         <div className="pt-2 border-t border-hairline text-[11px] text-ink-muted">{t("budget.compactHint")}</div>
         <div className="flex items-center gap-2">
-          <input
-            aria-label={t("budget.compactInstructions")}
-            placeholder={t("budget.compactInstructions")}
+          <input aria-label={t("budget.compactInstructions")} placeholder={t("budget.compactInstructions")}
             className="min-w-0 flex-1 rounded-md border border-hairline bg-canvas px-2 py-1.5 text-xs text-ink-primary"
-            value={instructions}
-            disabled={compacting}
-            onChange={(event) => setInstructions(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key !== "Enter" || isImeComposing(event) || activePath.length === 0) return;
-              event.preventDefault();
-              void handleCompact();
-            }}
-          />
+            value={instructions} disabled={compacting} onChange={(e) => setInstructions(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !isImeComposing(e) && activePath.length > 0) { e.preventDefault(); void handleCompact(); }
+            }} />
           <Button variant="outline" size="sm" disabled={compacting || activePath.length === 0} onClick={() => void handleCompact()}>
             {compacting ? <Loader2 className="h-3.5 w-3.5 animate-spin text-accent-warm" /> : <Archive className="h-3.5 w-3.5 text-accent-warm" />}
             {t("budget.compactHistory")}
@@ -230,8 +183,7 @@ export function TokenBudgetDrawer({
       <div>
         <div className="flex items-center justify-between mb-2">
           <div className="flex items-center gap-1.5 text-[12px] font-medium text-ink-primary">
-            <Archive className="h-3.5 w-3.5 text-accent-warm" />
-            {t("budget.compactionSegments", { count: segments.length })}
+            <Archive className="h-3.5 w-3.5 text-accent-warm" />{t("budget.compactionSegments", { count: segments.length })}
           </div>
           {loadingSegments && <Loader2 className="h-3.5 w-3.5 animate-spin text-ink-muted" />}
         </div>
@@ -259,7 +211,7 @@ export function TokenBudgetDrawer({
                   ) : (
                     <Button variant="outline" size="xs" disabled={!onRestoreCompactedSegment || restoringId === seg.id} onClick={() => void handleRestoreSegment(seg.id)}>
                       {restoringId === seg.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <RotateCcw className="h-3 w-3" />}
-                      {restoringId === seg.id ? t("budget.compactionRestoring") : t("budget.compactionRestore")}
+                      {t(restoringId === seg.id ? "budget.compactionRestoring" : "budget.compactionRestore")}
                     </Button>
                   )}
                 </div>
@@ -272,8 +224,7 @@ export function TokenBudgetDrawer({
       <div>
         <div className="flex items-center justify-between mb-1">
           <div className="flex items-center gap-1.5 text-[12px] font-medium text-ink-primary">
-            <Layers className="h-3.5 w-3.5 text-accent-warm" />
-            {t("budget.activeTurns", { count: activePath.length })}
+            <Layers className="h-3.5 w-3.5 text-accent-warm" />{t("budget.activeTurns", { count: activePath.length })}
           </div>
           <span className="text-[11px] text-ink-muted">{t("budget.uncheckHint")}</span>
         </div>
@@ -286,15 +237,10 @@ export function TokenBudgetDrawer({
               const est = msg.tokenCount > 0 ? msg.tokenCount : estimateTokens(msg.content) + 4 + (msg.attachments.length > 0 ? msg.attachments.length * 256 : 0);
               const included = !msg.mutedFromContext;
               return (
-                <label
-                  key={msg.id}
-                  className={cn(
-                    "flex items-start gap-3 p-3 rounded-xl border cursor-pointer duration-base",
-                    PRESS_TRANSITION,
-                    included ? "bg-elevated/70 border-hairline hover:border-strong" : "bg-canvas border-hairline opacity-60 hover:opacity-85",
-                  )}
-                >
-                  <input type="checkbox" checked={included} onChange={(e) => onToggleMute(msg.id, !e.target.checked)} className="mt-0.5 h-4 w-4 rounded border-strong bg-canvas accent-[var(--accent-warm)] cursor-pointer" />
+                <label key={msg.id} className={cn("flex items-start gap-3 p-3 rounded-xl border cursor-pointer duration-base", PRESS_TRANSITION,
+                  included ? "bg-elevated/70 border-hairline hover:border-strong" : "bg-canvas border-hairline opacity-60 hover:opacity-85")}>
+                  <input type="checkbox" checked={included} onChange={(e) => onToggleMute(msg.id, !e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-strong bg-canvas accent-[var(--accent-warm)] cursor-pointer" />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5">

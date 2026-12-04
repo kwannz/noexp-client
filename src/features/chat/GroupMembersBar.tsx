@@ -1,23 +1,29 @@
+/**
+ * 职责：多模型群聊成员管理与回合状态条（轮询/并行/主持人模式切换、成员角色与专属记忆宫殿绑定）。
+ * 边界与依赖：归属 `src/features/chat/`，依赖 `@/core/transport`、`@/core/atMentions`、`@/core/models` 与 `./groupStore`。
+ * 核心不变量/约束：已删除记忆宫殿自动解绑并在保存时重新分配；零 `as` 断言。
+ */
 import { useEffect, useMemo, useState } from "react";
-import { randomUuid } from "@/core/randomId";
 import { AlertCircle, Plus, Trash2, Users } from "lucide-react";
-import type { GroupBot, GroupRoundPayload, GroupTurnEnd, ModelSpec, PalaceConfig, ReasoningEffort } from "@/core/bindings";
 import { M6_ROLE_CARDS } from "@/core/atMentions";
+import type { GroupBot, GroupRoundPayload, GroupTurnEnd, ModelSpec, PalaceConfig, ReasoningEffort } from "@/core/bindings";
+import { describeAppError } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
 import { REASONING_EFFORTS } from "@/core/models";
+import { randomUuid } from "@/core/randomId";
 import { ipc } from "@/core/transport";
-import { describeAppError } from "@/core/errors";
 import { cn } from "@/ui/utils";
 import { type GroupModeChoice, useGroupStore } from "@/features/chat/groupStore";
 
 interface GroupMembersBarProps {
   conversationId: string | null;
-  /** The current key's model directory (Settings → Sync models). */
   models: ModelSpec[];
   className?: string;
 }
 
-const MODES: GroupModeChoice[] = ["round_robin", "parallel", "moderator"];
+const MODES: readonly GroupModeChoice[] = ["round_robin", "parallel", "moderator"];
+const isGroupMode = (val: string): val is GroupModeChoice => MODES.some((m) => m === val);
+const isReasoningEffort = (val: string): val is ReasoningEffort => REASONING_EFFORTS.some((e) => e === val);
 const field = "rounded-md border border-hairline bg-elevated px-1.5 py-1 text-[11.5px] text-ink-primary";
 
 function newBot(models: ModelSpec[], index: number): GroupBot {
@@ -43,7 +49,6 @@ function stopLabel(round: GroupRoundPayload, t: ReturnType<typeof useI18n>["t"])
   }
 }
 
-/** GC-01: members of the open conversation, how they take turns, and how the last round ended. */
 export function GroupMembersBar({ conversationId, models, className }: GroupMembersBarProps) {
   const { t } = useI18n();
   const group = useGroupStore((state) => (conversationId ? state.groups[conversationId] : undefined));
@@ -62,13 +67,10 @@ export function GroupMembersBar({ conversationId, models, className }: GroupMemb
       (err: unknown) => { if (live) setError(describeAppError(err, t).summary); },
     );
     return () => { live = false; };
-  }, [conversationId, group?.loaded, patch]);
+  }, [conversationId, group?.loaded, patch, t]);
 
   useEffect(() => {
-    if (!editing) {
-      setDraft(null);
-      return;
-    }
+    if (!editing) { setDraft(null); return; }
     let live = true;
     setPalaces(null);
     ipc.listPalaces().then(
@@ -76,17 +78,18 @@ export function GroupMembersBar({ conversationId, models, className }: GroupMemb
       (err: unknown) => { if (live) setError(describeAppError(err, t).summary); },
     );
     return () => { live = false; };
-  }, [editing]);
+  }, [editing, t]);
+
   const bots = group?.bots ?? [];
-  // The editor's first rows come from the saved members, so it renders complete on first paint.
   const firstRows = useMemo(() => (bots.length > 0 ? bots : [newBot(models, 0)]), [bots, models]);
   const rows = editing ? draft ?? firstRows : null;
-  // A member whose palace was deleted gets a new one when saved; known once the palace list loads.
   const isStale = (bot: GroupBot) => Boolean(palaces && bot.palaceId && !palaces.some((palace) => palace.id === bot.palaceId));
-  // A conversation that never used a group keeps its usual layout; the header offers "Group chat".
   if (!conversationId || (bots.length === 0 && !editing && !error)) return null;
+
   const round = group?.lastRound ?? null;
   const turnOf = (id: string) => round?.turns.filter((turn) => turn.botId === id).slice(-1)[0];
+  const edit = (index: number, change: Partial<GroupBot>) =>
+    setDraft((current) => (current ?? firstRows).map((row, at) => (at === index ? { ...row, ...change } : row)));
 
   const save = async () => {
     if (!rows) return;
@@ -101,8 +104,6 @@ export function GroupMembersBar({ conversationId, models, className }: GroupMemb
       setSaving(false);
     }
   };
-  const edit = (index: number, change: Partial<GroupBot>) =>
-    setDraft((current) => (current ?? firstRows).map((row, at) => (at === index ? { ...row, ...change } : row)));
 
   return (
     <section data-testid="group-members-bar" aria-label={t("group.title")}
@@ -114,8 +115,7 @@ export function GroupMembersBar({ conversationId, models, className }: GroupMemb
         {bots.map((bot) => {
           const turn = turnOf(bot.id);
           return (
-            <span key={bot.id} data-testid={`group-member-${bot.id}`}
-              className="inline-flex items-center gap-1 rounded-full border border-hairline px-2 py-0.5">
+            <span key={bot.id} data-testid={`group-member-${bot.id}`} className="inline-flex items-center gap-1 rounded-full border border-hairline px-2 py-0.5">
               <span className="text-ink-primary">{bot.name}</span>
               <span className="font-mono text-[10.5px] text-ink-muted">{bot.modelId}</span>
               {turn && <span className={cn("text-[10.5px]", turn.end.kind === "completed" ? "text-accent-emerald" : "text-accent-rose")}>{endLabel(turn.end, t)}</span>}
@@ -125,7 +125,7 @@ export function GroupMembersBar({ conversationId, models, className }: GroupMemb
         {bots.length > 0 && !rows && (
           <>
             <select aria-label={t("group.modeLabel")} className={field} value={group?.mode ?? "round_robin"}
-              onChange={(e) => patch(conversationId, { mode: e.target.value as GroupModeChoice })}>
+              onChange={(e) => { if (isGroupMode(e.target.value)) patch(conversationId, { mode: e.target.value }); }}>
               {MODES.map((mode) => <option key={mode} value={mode}>{t(`group.mode.${mode}`)}</option>)}
             </select>
             {group?.mode === "parallel" && <span className="text-ink-muted">{t("group.parallelReadOnly")}</span>}
@@ -135,13 +135,11 @@ export function GroupMembersBar({ conversationId, models, className }: GroupMemb
                 {bots.map((bot) => <option key={bot.id} value={bot.id}>{bot.name}</option>)}
               </select>
             )}
+            <button type="button" className="ml-auto rounded-md border border-hairline px-2 py-0.5 hover:bg-subtle"
+              onClick={() => patch(conversationId, { editing: true })}>
+              {t("group.edit")}
+            </button>
           </>
-        )}
-        {!rows && bots.length > 0 && (
-          <button type="button" className="ml-auto rounded-md border border-hairline px-2 py-0.5 hover:bg-subtle"
-            onClick={() => patch(conversationId, { editing: true })}>
-            {t("group.edit")}
-          </button>
         )}
       </div>
       {group?.activeRoundId && <p role="status" className="text-ink-secondary">{t("group.running")}</p>}
@@ -165,20 +163,17 @@ export function GroupMembersBar({ conversationId, models, className }: GroupMemb
           {models.length === 0 && <p className="text-accent-warm">{t("group.syncModelsFirst")}</p>}
           {rows.map((bot, index) => (
             <div key={bot.id} className="flex flex-wrap items-center gap-1.5">
-              <input aria-label={t("group.nameLabel")} className={cn(field, "w-28")} value={bot.name}
-                onChange={(e) => edit(index, { name: e.target.value })} />
-              <select aria-label={t("group.modelLabel")} className={field} value={bot.modelId}
-                onChange={(e) => edit(index, { modelId: e.target.value })}>
+              <input aria-label={t("group.nameLabel")} className={cn(field, "w-28")} value={bot.name} onChange={(e) => edit(index, { name: e.target.value })} />
+              <select aria-label={t("group.modelLabel")} className={field} value={bot.modelId} onChange={(e) => edit(index, { modelId: e.target.value })}>
                 {!models.some((model) => model.id === bot.modelId) && <option value={bot.modelId}>{bot.modelId || t("group.chooseModel")}</option>}
                 {models.map((model) => <option key={model.id} value={model.id}>{model.id}</option>)}
               </select>
-              <select aria-label={t("group.roleLabel")} className={field} value={bot.role ?? ""}
-                onChange={(e) => edit(index, { role: e.target.value || null })}>
+              <select aria-label={t("group.roleLabel")} className={field} value={bot.role ?? ""} onChange={(e) => edit(index, { role: e.target.value || null })}>
                 <option value="">{t("group.noRole")}</option>
                 {M6_ROLE_CARDS.map((card) => <option key={card.roleId} value={card.roleId}>{t(card.nameKey)}</option>)}
               </select>
               <select aria-label={t("group.effortLabel")} className={field} value={bot.reasoningEffort}
-                onChange={(e) => edit(index, { reasoningEffort: e.target.value as ReasoningEffort })}>
+                onChange={(e) => { if (isReasoningEffort(e.target.value)) edit(index, { reasoningEffort: e.target.value }); }}>
                 {REASONING_EFFORTS.map((effort) => <option key={effort} value={effort}>{effort === "default" ? t("group.defaultEffort") : effort}</option>)}
               </select>
               <select aria-label={t("group.palaceLabel")} className={cn(field, "max-w-36")} value={isStale(bot) ? "" : bot.palaceId ?? ""}
@@ -200,9 +195,12 @@ export function GroupMembersBar({ conversationId, models, className }: GroupMemb
               onClick={() => setDraft([...rows, newBot(models, rows.length)])}>
               <Plus className="h-3 w-3" />{t("group.add")}
             </button>
-            <button type="button" disabled={saving} className="rounded-md bg-accent-warm px-2 py-0.5 text-white disabled:opacity-50"
-              onClick={() => void save()}>{saving ? t("common.saving") : t("group.save")}</button>
-            <button type="button" className="rounded-md px-2 py-0.5 hover:bg-subtle" onClick={() => { patch(conversationId, { editing: false }); setError(null); }}>{t("common.cancel")}</button>
+            <button type="button" disabled={saving} className="rounded-md bg-accent-warm px-2 py-0.5 text-white disabled:opacity-50" onClick={() => void save()}>
+              {saving ? t("common.saving") : t("group.save")}
+            </button>
+            <button type="button" className="rounded-md px-2 py-0.5 hover:bg-subtle" onClick={() => { patch(conversationId, { editing: false }); setError(null); }}>
+              {t("common.cancel")}
+            </button>
           </div>
         </div>
       )}

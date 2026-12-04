@@ -28,7 +28,6 @@ interface ReviewState {
   mutating: boolean;
   error: unknown;
   feedback: Record<string, ReviewFeedback>;
-
   setScope: (scope: ReviewDiffScope) => void;
   setSelectedCheckpointId: (checkpointId: string | null) => void;
   clearFeedback: (seen: ReviewFeedback) => void;
@@ -44,9 +43,7 @@ interface ReviewState {
 
 let annotationSeq = 0;
 
-export function reviewAnnotationKey(conversationId: string, workspaceCwd: string): string {
-  return `${conversationId}\u0000${workspaceCwd}`;
-}
+export const reviewAnnotationKey = (conversationId: string, workspaceCwd: string): string => `${conversationId}\u0000${workspaceCwd}`;
 
 function withoutOwner(feedback: Record<string, ReviewFeedback>, owner: string): Record<string, ReviewFeedback> {
   const { [owner]: _dropped, ...rest } = feedback;
@@ -55,9 +52,9 @@ function withoutOwner(feedback: Record<string, ReviewFeedback>, owner: string): 
 
 export const useReviewStore = create<ReviewState>((set, get) => {
   async function mutate(owner: string, run: () => Promise<string | null>): Promise<boolean> {
-    set((state) => ({ mutating: true, feedback: withoutOwner(state.feedback, owner) }));
+    set((s) => ({ mutating: true, feedback: withoutOwner(s.feedback, owner) }));
     const record = (notice: string | null, error: unknown) =>
-      set((state) => ({ mutating: false, feedback: { ...state.feedback, [owner]: { owner, notice, error } } }));
+      set((s) => ({ mutating: false, feedback: { ...s.feedback, [owner]: { owner, notice, error } } }));
     try {
       record(await run(), null);
       if (get().owner === owner) await get().refresh(owner);
@@ -69,116 +66,69 @@ export const useReviewStore = create<ReviewState>((set, get) => {
   }
 
   return {
-    owner: null,
-    scope: "this_turn",
-    selectedCheckpointId: null,
-    diff: null,
-    checkpoints: [],
-    hooks: [],
-    revisionsByPath: {},
-    annotationsByKey: {},
-    loading: false,
-    mutating: false,
-    error: null,
-    feedback: {},
+    owner: null, scope: "this_turn", selectedCheckpointId: null, diff: null,
+    checkpoints: [], hooks: [], revisionsByPath: {}, annotationsByKey: {},
+    loading: false, mutating: false, error: null, feedback: {},
 
     setScope: (scope) => set({ scope }),
     setSelectedCheckpointId: (selectedCheckpointId) => set({ selectedCheckpointId }),
-    clearFeedback: (seen) =>
-      set((state) => (state.feedback[seen.owner] === seen ? { feedback: withoutOwner(state.feedback, seen.owner) } : {})),
+    clearFeedback: (seen) => set((s) => (s.feedback[seen.owner] === seen ? { feedback: withoutOwner(s.feedback, seen.owner) } : {})),
 
     async refresh(conversationId, overrideScope, overrideCheckpointId) {
       if (!conversationId.trim()) {
-        set({
-          owner: null,
-          diff: null,
-          checkpoints: [],
-          hooks: [],
-          revisionsByPath: {},
-          selectedCheckpointId: null,
-          error: null,
-          loading: false,
-        });
+        set({ owner: null, diff: null, checkpoints: [], hooks: [], revisionsByPath: {}, selectedCheckpointId: null, error: null, loading: false });
         return;
       }
       const scope = overrideScope ?? get().scope;
       const checkpointId = overrideCheckpointId !== undefined ? overrideCheckpointId : get().selectedCheckpointId;
-      set((state) =>
-        state.owner === conversationId
-          ? { loading: true, error: null }
-          : { owner: conversationId, loading: true, error: null, diff: null, checkpoints: [], hooks: [], revisionsByPath: {} },
-      );
+      set((s) => s.owner === conversationId
+        ? { loading: true, error: null }
+        : { owner: conversationId, loading: true, error: null, diff: null, checkpoints: [], hooks: [], revisionsByPath: {} });
       try {
-        const [status, diff, hooks, rawPatch] = await Promise.all([
+        const [status, diff, hooks] = await Promise.all([
           ipc.getWorkspaceStatus(conversationId),
           ipc.getStructuredDiff(conversationId, scope, scope === "this_turn" ? checkpointId : null),
           ipc.listWorkspaceHooks(conversationId),
-          ipc.getGitDiff(conversationId),
         ]);
+        const rawPatch = diff.isGitRepo ? await ipc.getGitDiff(conversationId) : "";
         const checkpoints = status.checkpoints ?? [];
         const activeStillExists = checkpointId ? checkpoints.some((c) => c.id === checkpointId) : false;
         const { revisionsByPath } = parseWorkspaceDiff(rawPatch);
         if (get().owner !== conversationId) return;
-        set({
-          diff,
-          checkpoints,
-          hooks,
-          revisionsByPath,
-          selectedCheckpointId: activeStillExists ? checkpointId : null,
-          loading: false,
-        });
+        set({ diff, checkpoints, hooks, revisionsByPath, selectedCheckpointId: activeStillExists ? checkpointId : null, loading: false });
       } catch (err) {
-        if (get().owner !== conversationId) return;
-        set({ loading: false, error: err });
+        if (get().owner === conversationId) set({ loading: false, error: err });
       }
     },
 
     addAnnotation: (key, annotation) => {
-      annotationSeq += 1;
-      const id = `ann-${Date.now()}-${annotationSeq}`;
-      set((state) => ({
-        annotationsByKey: { ...state.annotationsByKey, [key]: [...(state.annotationsByKey[key] ?? []), { ...annotation, id }] },
-      }));
+      const id = `ann-${Date.now()}-${++annotationSeq}`;
+      set((s) => ({ annotationsByKey: { ...s.annotationsByKey, [key]: [...(s.annotationsByKey[key] ?? []), { ...annotation, id }] } }));
     },
-
     removeAnnotation: (key, id) =>
-      set((state) => ({
-        annotationsByKey: { ...state.annotationsByKey, [key]: (state.annotationsByKey[key] ?? []).filter((a) => a.id !== id) },
-      })),
-
+      set((s) => ({ annotationsByKey: { ...s.annotationsByKey, [key]: (s.annotationsByKey[key] ?? []).filter((a) => a.id !== id) } })),
     clearAnnotations: (key) =>
-      set((state) => {
-        const { [key]: _cleared, ...rest } = state.annotationsByKey;
-        return { annotationsByKey: rest };
-      }),
+      set((s) => { const { [key]: _cleared, ...rest } = s.annotationsByKey; return { annotationsByKey: rest }; }),
 
     revertFile: (conversationId, checkpointId, filePath) =>
       !conversationId.trim() || !checkpointId.trim() || !filePath.trim()
-        ? Promise.resolve(false)
-        : mutate(conversationId, () => ipc.revertCheckpointFile(conversationId, checkpointId, filePath)),
+        ? Promise.resolve(false) : mutate(conversationId, () => ipc.revertCheckpointFile(conversationId, checkpointId, filePath)),
 
     rollbackToCheckpoint: (conversationId, checkpointId, truncateConversation) =>
       !conversationId.trim() || !checkpointId.trim()
-        ? Promise.resolve(false)
-        : mutate(conversationId, () => ipc.rollbackCheckpoint(conversationId, checkpointId, truncateConversation)),
+        ? Promise.resolve(false) : mutate(conversationId, () => ipc.rollbackCheckpoint(conversationId, checkpointId, truncateConversation)),
 
     async createCheckpoint(conversationId, label) {
       const trimmed = label.trim();
       if (!conversationId.trim() || !trimmed) return null;
       let created: GitCheckpoint | null = null;
-      await mutate(conversationId, async () => {
-        created = await ipc.createCheckpoint(conversationId, trimmed);
-        return null;
-      });
+      await mutate(conversationId, async () => { created = await ipc.createCheckpoint(conversationId, trimmed); return null; });
       return created;
     },
 
     approveHooks: (conversationId, configSha256) =>
       !conversationId.trim() || !configSha256.trim()
         ? Promise.resolve(false)
-        : mutate(conversationId, async () => {
-            await ipc.approveWorkspaceHooks(conversationId, configSha256.trim());
-            return null;
-          }),
+        : mutate(conversationId, async () => { await ipc.approveWorkspaceHooks(conversationId, configSha256.trim()); return null; }),
   };
 });

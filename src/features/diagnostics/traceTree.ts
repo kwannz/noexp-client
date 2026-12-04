@@ -45,17 +45,15 @@ export interface RunTraceTreeSummary {
 const DELEGATE_ROLE_SET = new Set(["researcher", "operator", "builder", "verifier", "general"]);
 const COMPLETED_EVENT_SET = new Set(["run_finished", "run_completed", "delegate_completed", "verifier_passed"]);
 
-function parseTs(ts: string): number | null {
+const parseTs = (ts: string): number | null => {
   if (!ts) return null;
   const n = Date.parse(ts);
   return Number.isFinite(n) ? n : null;
-}
+};
 
 function extractReworkRound(text: string): number {
   const lower = text.toLowerCase();
-  const m =
-    lower.match(/rework(?:_round)?[\s_:=#-]*(\d+)/) ??
-    lower.match(/返工[\s第:#-]*(\d+)/);
+  const m = lower.match(/rework(?:_round)?[\s_:=#-]*(\d+)/) ?? lower.match(/返工[\s第:#-]*(\d+)/);
   if (m) {
     const n = Number.parseInt(m[1], 10);
     if (Number.isFinite(n) && n > 0) return n;
@@ -68,19 +66,14 @@ function computeOutcome(events: RunTraceEvent[], errorCodes: string[]): RunTrace
     const phase = events[i].phase.toLowerCase();
     const name = events[i].event.toLowerCase();
     if (phase === "cancelled" || name.includes("cancel")) return "cancelled";
-    if (phase === "failed" || name.includes("failed") || name.includes("error") || name.includes("rejected")) {
-      return "failed";
-    }
-    if (phase === "completed" || COMPLETED_EVENT_SET.has(name)) {
-      return errorCodes.length > 0 ? "failed" : "completed";
-    }
+    if (phase === "failed" || name.includes("failed") || name.includes("error") || name.includes("rejected")) return "failed";
+    if (phase === "completed" || COMPLETED_EVENT_SET.has(name)) return errorCodes.length > 0 ? "failed" : "completed";
   }
   return errorCodes.length > 0 ? "failed" : "running";
 }
 
 function computeDuration(events: RunTraceEvent[]): number | null {
-  let minTs: number | null = null;
-  let maxTs: number | null = null;
+  let minTs: number | null = null, maxTs: number | null = null;
   for (const ev of events) {
     const ms = parseTs(ev.ts);
     if (ms === null) continue;
@@ -104,19 +97,11 @@ function pickPrimaryRole(events: RunTraceEvent[]): string | null {
   for (const ev of events) {
     const raw = ev.role?.trim();
     if (!raw) continue;
-    if (!fallback) fallback = raw;
-    if (DELEGATE_ROLE_SET.has(normalizeDelegateRole(raw, false))) {
-      counts.set(raw, (counts.get(raw) ?? 0) + 1);
-    }
+    fallback ??= raw;
+    if (DELEGATE_ROLE_SET.has(normalizeDelegateRole(raw, false))) counts.set(raw, (counts.get(raw) ?? 0) + 1);
   }
-  let best: string | null = null;
-  let bestCount = 0;
-  for (const [role, count] of counts) {
-    if (count > bestCount) {
-      best = role;
-      bestCount = count;
-    }
-  }
+  let best: string | null = null, bestCount = 0;
+  for (const [role, count] of counts) if (count > bestCount) { best = role; bestCount = count; }
   return best ?? fallback;
 }
 
@@ -141,10 +126,7 @@ function finalizeSubtree(group: RunTraceGroup, depth: number, visited: Set<strin
       if (prior > 0 && sawVerifierSince.has(child.normalizedRole)) {
         const nextRework = (reworkCount.get(child.normalizedRole) ?? 0) + 1;
         reworkCount.set(child.normalizedRole, nextRework);
-        if (child.reworkRound < nextRework) {
-          child.reworkRound = nextRework;
-          child.isRework = true;
-        }
+        if (child.reworkRound < nextRework) { child.reworkRound = nextRework; child.isRework = true; }
         sawVerifierSince.delete(child.normalizedRole);
       }
       seenBeforeVerifier.set(child.normalizedRole, prior + 1);
@@ -160,20 +142,9 @@ export function buildRunTraceTree(events: RunTraceEvent[]): RunTraceGroup[] {
     let group = map.get(ev.runId);
     if (!group) {
       group = {
-        runId: ev.runId,
-        parentRunId: ev.parentRunId ?? null,
-        role: ev.role ?? null,
-        normalizedRole: "root",
-        isRoot: !ev.parentRunId,
-        depth: 0,
-        isRework: false,
-        reworkRound: 0,
-        maxAttempt: ev.attempt ?? 1,
-        durationMs: null,
-        outcome: "running",
-        errorCodes: [],
-        events: [],
-        children: [],
+        runId: ev.runId, parentRunId: ev.parentRunId ?? null, role: ev.role ?? null,
+        normalizedRole: "root", isRoot: !ev.parentRunId, depth: 0, isRework: false, reworkRound: 0,
+        maxAttempt: ev.attempt ?? 1, durationMs: null, outcome: "running", errorCodes: [], events: [], children: [],
       };
       map.set(ev.runId, group);
       order.push(ev.runId);
@@ -189,7 +160,6 @@ export function buildRunTraceTree(events: RunTraceEvent[]): RunTraceGroup[] {
     const errorSet = new Set<string>();
     let maxAttempt = 1;
     let reworkRound = g.role ? extractReworkRound(g.role) : 0;
-
     for (const ev of g.events) {
       if (ev.errorCode?.trim()) errorSet.add(ev.errorCode.trim());
       if (typeof ev.attempt === "number" && ev.attempt > maxAttempt) maxAttempt = ev.attempt;
@@ -225,23 +195,14 @@ function matchesFilter(g: RunTraceGroup, f: RunTraceFilter): boolean {
   const q = f.query?.trim().toLowerCase();
   if (!q) return true;
   const haystacks = [
-    g.runId,
-    g.role ?? "",
-    g.normalizedRole,
-    g.outcome,
-    ...g.errorCodes,
+    g.runId, g.role ?? "", g.normalizedRole, g.outcome, ...g.errorCodes,
     ...g.events.flatMap((e) => [e.phase, e.event, e.summary, e.errorCode ?? ""]),
   ];
   return haystacks.some((h) => h.toLowerCase().includes(q));
 }
 
 export function filterRunTraceTree(roots: RunTraceGroup[], filter: RunTraceFilter): RunTraceGroup[] {
-  const active =
-    Boolean(filter.role && filter.role !== "all") ||
-    Boolean(filter.errorsOnly) ||
-    Boolean(filter.reworkOnly) ||
-    Boolean(filter.query?.trim());
-  if (!active) return roots;
+  if (!filter.errorsOnly && !filter.reworkOnly && !filter.query?.trim() && (!filter.role || filter.role === "all")) return roots;
   const visit = (node: RunTraceGroup): RunTraceGroup | null => {
     const children = node.children.map(visit).filter((c): c is RunTraceGroup => c !== null);
     return matchesFilter(node, filter) || children.length > 0 ? { ...node, children } : null;
@@ -250,12 +211,7 @@ export function filterRunTraceTree(roots: RunTraceGroup[], filter: RunTraceFilte
 }
 
 export function summarizeRunTraceTree(roots: RunTraceGroup[]): RunTraceTreeSummary {
-  let totalRuns = 0;
-  let rootRuns = 0;
-  let subRuns = 0;
-  let totalEvents = 0;
-  let errorRuns = 0;
-  let reworkRuns = 0;
+  let totalRuns = 0, rootRuns = 0, subRuns = 0, totalEvents = 0, errorRuns = 0, reworkRuns = 0;
   const roles = new Set<string>();
   const walk = (node: RunTraceGroup) => {
     totalRuns += 1;
@@ -273,10 +229,7 @@ export function summarizeRunTraceTree(roots: RunTraceGroup[]): RunTraceTreeSumma
 
 export function collectAllRunIds(roots: RunTraceGroup[]): string[] {
   const ids: string[] = [];
-  const walk = (node: RunTraceGroup) => {
-    ids.push(node.runId);
-    for (const child of node.children) walk(child);
-  };
+  const walk = (node: RunTraceGroup) => { ids.push(node.runId); for (const child of node.children) walk(child); };
   for (const root of roots) walk(root);
   return ids;
 }

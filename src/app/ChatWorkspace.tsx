@@ -38,7 +38,7 @@ interface ChatWorkspaceProps {
   usage: RunUsagePayload | null;
   approvals: AskRequest[];
   groundingWarningsByMessage: Record<string, string[]>;
-  inputRef?: RefObject<HTMLTextAreaElement | null>;
+  inputRef?: RefObject<HTMLTextAreaElement>;
   autoFocus?: boolean;
   workflowPlanSlot?: ReactNode;
   onForkFromMessage?: (id: string) => void;

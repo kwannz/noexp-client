@@ -7,20 +7,6 @@ import { parseAppError } from "@/core/errors";
 import { logWarn } from "@/core/log";
 
 export type SplitPaneTab = "files" | "browser" | "preview" | "terminal" | "review" | "desktop";
-
-export function isCenterApprovalCovered(
-  anyOverlayOpen: boolean,
-  isCompactViewport: boolean,
-  splitOpen: boolean,
-  sidebarOpen: boolean,
-): boolean {
-  return anyOverlayOpen || (isCompactViewport && (splitOpen || sidebarOpen));
-}
-
-export function shouldAutoCollapsePeerPane(viewportWidth: number): boolean {
-  return viewportWidth < 1240;
-}
-
 export type ViewportTier = "wide" | "medium" | "narrow";
 export type PersistableTier = "wide" | "medium";
 export type RegionId = "a" | "b";
@@ -45,27 +31,25 @@ const MIN_SIDEBAR_PX = 200;
 const MAX_SIDEBAR_PX = 420;
 const DEFAULT_SIDEBAR_WIDTH = 232;
 
+export const isCenterApprovalCovered = (
+  anyOverlayOpen: boolean, isCompactViewport: boolean, splitOpen: boolean, sidebarOpen: boolean,
+): boolean => anyOverlayOpen || (isCompactViewport && (splitOpen || sidebarOpen));
+
+export const shouldAutoCollapsePeerPane = (viewportWidth: number): boolean => viewportWidth < 1240;
+
 export function resolveViewportTier(viewportWidth: number): ViewportTier {
   if (!Number.isFinite(viewportWidth) || viewportWidth < 1024) return "narrow";
   return viewportWidth >= 1440 ? "wide" : "medium";
 }
 
-export function canSwapPanels(tier: ViewportTier): boolean {
-  return tier !== "narrow";
-}
-
-export function layoutStorageKey(tier: PersistableTier): string {
-  return `noexp-layout-v1-${tier}`;
-}
+export const canSwapPanels = (tier: ViewportTier): boolean => tier !== "narrow";
+export const layoutStorageKey = (tier: PersistableTier): string => `noexp-layout-v1-${tier}`;
 
 export function createDefaultLayout(tier: ViewportTier): WorkspaceLayout {
   const wA = tier === "wide" ? 56 : tier === "medium" ? 54 : 50;
   return {
     sidebar: { side: "left", width: DEFAULT_SIDEBAR_WIDTH, open: tier !== "narrow" },
-    regions: [
-      { id: "a", width: wA },
-      { id: "b", width: 100 - wA },
-    ],
+    regions: [{ id: "a", width: wA }, { id: "b", width: 100 - wA }],
     placement: { chat: "a", workspace: "b" },
   };
 }
@@ -77,21 +61,10 @@ export function normalizeRegionWidths(aWidth: number, bWidth: number): [number, 
   return [clampedA, 100 - clampedA];
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-
-function isRegionId(value: unknown): value is RegionId {
-  return value === "a" || value === "b";
-}
-
-function isSidebarSide(value: unknown): value is SidebarSide {
-  return value === "left" || value === "right";
-}
-
-function isPosFinite(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value) && value > 0;
-}
+const isRecord = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === "object" && !Array.isArray(v);
+const isRegionId = (v: unknown): v is RegionId => v === "a" || v === "b";
+const isSidebarSide = (v: unknown): v is SidebarSide => v === "left" || v === "right";
+const isPosFinite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v > 0;
 
 export function parseStoredLayout(
   raw: string | null,
@@ -100,6 +73,10 @@ export function parseStoredLayout(
 ): WorkspaceLayout {
   const fallback = createDefaultLayout(tier);
   if (raw === null) return fallback;
+  const fail = (reason: string) => {
+    warn(`[noexp/layout] ${reason}; using default`);
+    return fallback;
+  };
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
@@ -107,37 +84,25 @@ export function parseStoredLayout(
     warn(`[noexp/layout] invalid JSON in stored ${tier} layout; using default: ${parseAppError(err).message}`);
     return fallback;
   }
-  if (!isRecord(parsed)) {
-    warn(`[noexp/layout] stored ${tier} layout is not a plain object; using default`);
-    return fallback;
-  }
+  if (!isRecord(parsed)) return fail(`stored ${tier} layout is not a plain object`);
   const { sidebar: sb, regions: regs, placement: pl } = parsed;
   if (!isRecord(sb) || !isSidebarSide(sb.side) || !isPosFinite(sb.width) || typeof sb.open !== "boolean") {
-    warn(`[noexp/layout] stored ${tier} layout has invalid sidebar; using default`);
-    return fallback;
+    return fail(`stored ${tier} layout has invalid sidebar`);
   }
   if (!Array.isArray(regs) || regs.length !== 2 || !isRecord(regs[0]) || !isRecord(regs[1])) {
-    warn(`[noexp/layout] stored ${tier} layout regions must have length 2; using default`);
-    return fallback;
+    return fail(`stored ${tier} layout regions must have length 2`);
   }
   const [r0, r1] = regs;
   if (r0.id !== "a" || r1.id !== "b" || !isPosFinite(r0.width) || !isPosFinite(r1.width)) {
-    warn(`[noexp/layout] stored ${tier} layout has invalid regions; using default`);
-    return fallback;
+    return fail(`stored ${tier} layout has invalid regions`);
   }
   if (!isRecord(pl) || !isRegionId(pl.chat) || !isRegionId(pl.workspace) || pl.chat === pl.workspace) {
-    warn(`[noexp/layout] stored ${tier} layout has invalid placement; using default`);
-    return fallback;
+    return fail(`stored ${tier} layout has invalid placement`);
   }
-
   const [wA, wB] = normalizeRegionWidths(r0.width, r1.width);
-  const clampedSidebar = Math.round(Math.min(MAX_SIDEBAR_PX, Math.max(MIN_SIDEBAR_PX, sb.width)));
   return {
-    sidebar: { side: sb.side, width: clampedSidebar, open: sb.open },
-    regions: [
-      { id: "a", width: wA },
-      { id: "b", width: wB },
-    ],
+    sidebar: { side: sb.side, width: Math.round(Math.min(MAX_SIDEBAR_PX, Math.max(MIN_SIDEBAR_PX, sb.width))), open: sb.open },
+    regions: [{ id: "a", width: wA }, { id: "b", width: wB }],
     placement: { chat: pl.chat, workspace: pl.workspace },
   };
 }
@@ -161,30 +126,20 @@ export function writePersistedLayout(tier: ViewportTier, layout: WorkspaceLayout
   }
 }
 
-export function swapLayoutPanels(layout: WorkspaceLayout): WorkspaceLayout {
-  return {
-    sidebar: { ...layout.sidebar },
-    regions: [
-      { id: "a", width: layout.regions[1].width },
-      { id: "b", width: layout.regions[0].width },
-    ],
-    placement: { chat: layout.placement.workspace, workspace: layout.placement.chat },
-  };
-}
+export const swapLayoutPanels = (layout: WorkspaceLayout): WorkspaceLayout => ({
+  sidebar: { ...layout.sidebar },
+  regions: [{ id: "a", width: layout.regions[1].width }, { id: "b", width: layout.regions[0].width }],
+  placement: { chat: layout.placement.workspace, workspace: layout.placement.chat },
+});
 
-export function flipSidebarSide(layout: WorkspaceLayout): WorkspaceLayout {
-  return {
-    sidebar: { ...layout.sidebar, side: layout.sidebar.side === "left" ? "right" : "left" },
-    regions: [{ ...layout.regions[0] }, { ...layout.regions[1] }],
-    placement: { ...layout.placement },
-  };
-}
+export const flipSidebarSide = (layout: WorkspaceLayout): WorkspaceLayout => ({
+  sidebar: { ...layout.sidebar, side: layout.sidebar.side === "left" ? "right" : "left" },
+  regions: [{ ...layout.regions[0] }, { ...layout.regions[1] }],
+  placement: { ...layout.placement },
+});
 
 export function resizeRegionsFromPointer(
-  layout: WorkspaceLayout,
-  containerLeft: number,
-  containerWidth: number,
-  clientX: number,
+  layout: WorkspaceLayout, containerLeft: number, containerWidth: number, clientX: number,
 ): WorkspaceLayout {
   if (!Number.isFinite(containerWidth) || containerWidth <= 0) return layout;
   const pctA = ((clientX - containerLeft) / containerWidth) * 100;
@@ -193,19 +148,13 @@ export function resizeRegionsFromPointer(
   const wA = layout.placement.chat === "a" ? Math.max(minChatPct, draggedA) : Math.min(100 - minChatPct, draggedA);
   return {
     sidebar: { ...layout.sidebar },
-    regions: [
-      { id: "a", width: wA },
-      { id: "b", width: 100 - wA },
-    ],
+    regions: [{ id: "a", width: wA }, { id: "b", width: 100 - wA }],
     placement: { ...layout.placement },
   };
 }
 
 export function shouldSwapOnHeaderDrop(
-  panelRegion: RegionId,
-  containerLeft: number,
-  containerWidth: number,
-  clientX: number,
+  panelRegion: RegionId, containerLeft: number, containerWidth: number, clientX: number,
 ): boolean {
   if (!Number.isFinite(containerWidth) || containerWidth <= 0) return false;
   const midline = containerLeft + containerWidth / 2;

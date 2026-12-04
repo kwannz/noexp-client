@@ -13,15 +13,13 @@ import { useRolesStore } from "@/features/roles/store";
 
 const BUILTIN_TOOL_OPTIONS = ["ego_browser_run", "ssh_exec", "fetch_ref", "retrieve", "remember"] as const;
 const BUILTIN_TOOL_SET = new Set<string>(BUILTIN_TOOL_OPTIONS);
+const INPUT_CLS = "w-full h-8 px-2.5 rounded-lg bg-canvas border border-hairline text-[12px] text-ink-primary placeholder:text-ink-muted";
 
 export interface RolesDrawerProps {
   open: boolean;
   onClose: () => void;
   onNotice?: (message: string) => void;
 }
-
-const INPUT_CLS =
-  "w-full h-8 px-2.5 rounded-lg bg-canvas border border-hairline text-[12px] text-ink-primary placeholder:text-ink-muted";
 
 export function RolesDrawer({ open, onClose, onNotice }: RolesDrawerProps) {
   const { t } = useI18n();
@@ -54,21 +52,11 @@ export function RolesDrawer({ open, onClose, onNotice }: RolesDrawerProps) {
   const handleSave = async () => {
     const extras = extraToolsText.split(",").map((s) => s.trim()).filter(Boolean);
     const ok = await saveCustomRole({
-      id: editId,
-      name: name.trim(),
-      description: description.trim(),
-      systemPrompt: systemPrompt.trim(),
-      allowedTools: Array.from(new Set([...selectedTools, ...extras])),
-      maxToolSteps,
-      maxDurationSecs,
-      updatedAt: "",
+      id: editId, name: name.trim(), description: description.trim(), systemPrompt: systemPrompt.trim(),
+      allowedTools: Array.from(new Set([...selectedTools, ...extras])), maxToolSteps, maxDurationSecs, updatedAt: "",
     });
     if (ok) {
-      setEditId("");
-      setName("");
-      setDescription("");
-      setSystemPrompt("");
-      setExtraToolsText("");
+      setEditId(""); setName(""); setDescription(""); setSystemPrompt(""); setExtraToolsText("");
       onNotice?.(t("roles.saved"));
     }
   };
@@ -84,20 +72,10 @@ export function RolesDrawer({ open, onClose, onNotice }: RolesDrawerProps) {
   };
 
   return (
-    <EntityDrawer
-      open={open}
-      onClose={onClose}
-      title={t("roles.title")}
-      subtitle={t("roles.subtitle")}
-      loading={loading}
-      error={error}
-      onRefresh={() => void load()}
-    >
+    <EntityDrawer open={open} onClose={onClose} title={t("roles.title")} subtitle={t("roles.subtitle")}
+      loading={loading} error={error} onRefresh={() => void load()}>
       <section className="space-y-2">
-        <h3 className="text-[12.5px] font-semibold text-ink-primary flex items-center gap-1.5">
-          <Bot className="h-3.5 w-3.5 text-accent-cool" />
-          {t("roles.builtinSection")}
-        </h3>
+        <h3 className="text-[12.5px] font-semibold text-ink-primary flex items-center gap-1.5"><Bot className="h-3.5 w-3.5 text-accent-cool" />{t("roles.builtinSection")}</h3>
         <div className="space-y-2">
           {builtinRoles.map((role) => (
             <div key={role.id} className="rounded-xl border border-hairline bg-elevated/40 p-3 flex items-start justify-between gap-3">
@@ -109,15 +87,10 @@ export function RolesDrawer({ open, onClose, onNotice }: RolesDrawerProps) {
                   <Badge variant="neutral">{role.maxToolSteps} steps · {role.maxDurationSecs}s</Badge>
                 </div>
                 <div className="flex flex-wrap gap-1">
-                  {role.allowedTools.map((tool) => (
-                    <span key={tool} className="px-1.5 py-0.5 rounded bg-canvas border border-hairline font-mono text-[10px] text-ink-secondary">{tool}</span>
-                  ))}
+                  {role.allowedTools.map((tool) => <span key={tool} className="px-1.5 py-0.5 rounded bg-canvas border border-hairline font-mono text-[10px] text-ink-secondary">{tool}</span>)}
                 </div>
               </div>
-              <Button size="xs" variant="outline" onClick={() => populateForm(role, true)}>
-                <Copy className="h-3 w-3" />
-                {t("roles.copyToCustomize")}
-              </Button>
+              <Button size="xs" variant="outline" onClick={() => populateForm(role, true)}><Copy className="h-3 w-3" />{t("roles.copyToCustomize")}</Button>
             </div>
           ))}
         </div>
@@ -125,28 +98,20 @@ export function RolesDrawer({ open, onClose, onNotice }: RolesDrawerProps) {
 
       <section className="space-y-2">
         <h3 className="text-[12.5px] font-semibold text-ink-primary">{t("roles.customSection")}</h3>
-        {customRoles.length === 0 ? (
-          <p className="text-[11.5px] text-ink-muted">{t("roles.noCustomRoles")}</p>
-        ) : (
+        {customRoles.length === 0 ? <p className="text-[11.5px] text-ink-muted">{t("roles.noCustomRoles")}</p> : (
           <div className="space-y-2">
             {customRoles.map((role) => (
               <div key={role.id} className="rounded-xl border border-hairline bg-elevated/40 p-3 flex items-start justify-between gap-2">
                 <div className="min-w-0 space-y-1">
                   <div className="flex items-center gap-1.5">
-                    <button type="button" onClick={() => populateForm(role, false)} className="text-[12.5px] font-medium text-accent-cool hover:underline text-left">
-                      {role.name}
-                    </button>
+                    <button type="button" onClick={() => populateForm(role, false)} className="text-[12.5px] font-medium text-accent-cool hover:underline text-left">{role.name}</button>
                     <Badge variant="neutral">{role.maxToolSteps} steps · {role.maxDurationSecs}s</Badge>
                   </div>
                   <div className="flex flex-wrap gap-1">
-                    {role.allowedTools.map((tool) => (
-                      <span key={tool} className="px-1.5 py-0.5 rounded bg-canvas border border-hairline font-mono text-[10px] text-ink-secondary">{tool}</span>
-                    ))}
+                    {role.allowedTools.map((tool) => <span key={tool} className="px-1.5 py-0.5 rounded bg-canvas border border-hairline font-mono text-[10px] text-ink-secondary">{tool}</span>)}
                   </div>
                 </div>
-                <Button size="xs" variant="ghost" onClick={() => setPendingDeleteId(role.id)}>
-                  <Trash2 className="h-3 w-3 text-accent-rose" />
-                </Button>
+                <Button size="xs" variant="ghost" onClick={() => setPendingDeleteId(role.id)}><Trash2 className="h-3 w-3 text-accent-rose" /></Button>
               </div>
             ))}
           </div>
@@ -154,37 +119,22 @@ export function RolesDrawer({ open, onClose, onNotice }: RolesDrawerProps) {
       </section>
 
       <section className="space-y-2.5 rounded-xl border border-hairline bg-elevated/40 p-3.5">
-        <h3 className="text-[12.5px] font-semibold text-ink-primary flex items-center gap-1.5">
-          <Plus className="h-3.5 w-3.5 text-accent-emerald" />
-          {t("roles.newCustomRole")}
-        </h3>
+        <h3 className="text-[12.5px] font-semibold text-ink-primary flex items-center gap-1.5"><Plus className="h-3.5 w-3.5 text-accent-emerald" />{t("roles.newCustomRole")}</h3>
         <input value={name} onChange={(e) => setName(e.target.value)} placeholder={t("roles.nameLabel")} className={INPUT_CLS} />
         <input value={description} onChange={(e) => setDescription(e.target.value)} placeholder={t("roles.descLabel")} className={INPUT_CLS} />
-        <textarea
-          rows={4}
-          value={systemPrompt}
-          onChange={(e) => setSystemPrompt(e.target.value)}
-          placeholder={t("roles.promptLabel")}
-          className="w-full p-2.5 rounded-lg bg-canvas border border-hairline text-[12px] text-ink-primary placeholder:text-ink-muted resize-y"
-        />
+        <textarea rows={4} value={systemPrompt} onChange={(e) => setSystemPrompt(e.target.value)} placeholder={t("roles.promptLabel")}
+          className="w-full p-2.5 rounded-lg bg-canvas border border-hairline text-[12px] text-ink-primary placeholder:text-ink-muted resize-y" />
         <div className="space-y-1.5">
           <div className="text-[11.5px] font-medium text-ink-secondary">{t("roles.toolsLabel")}</div>
           <div className="flex flex-wrap gap-1.5">
             {BUILTIN_TOOL_OPTIONS.map((tool) => {
               const active = selectedTools.includes(tool);
               return (
-                <button
-                  key={tool}
-                  type="button"
-                  onClick={() =>
-                    setSelectedTools((prev) => (prev.includes(tool) ? prev.filter((i) => i !== tool) : [...prev, tool]))
-                  }
-                  className={
-                    active
-                      ? "px-2 py-1 rounded-md border border-accent-emerald/50 bg-[var(--accent-emerald-soft)] font-mono text-[11px] text-ink-primary"
-                      : "px-2 py-1 rounded-md border border-hairline bg-canvas font-mono text-[11px] text-ink-muted"
-                  }
-                >
+                <button key={tool} type="button"
+                  onClick={() => setSelectedTools((prev) => (prev.includes(tool) ? prev.filter((i) => i !== tool) : [...prev, tool]))}
+                  className={active
+                    ? "px-2 py-1 rounded-md border border-accent-emerald/50 bg-[var(--accent-emerald-soft)] font-mono text-[11px] text-ink-primary"
+                    : "px-2 py-1 rounded-md border border-hairline bg-canvas font-mono text-[11px] text-ink-muted"}>
                   {tool}
                 </button>
               );
@@ -204,19 +154,13 @@ export function RolesDrawer({ open, onClose, onNotice }: RolesDrawerProps) {
         </div>
         <div className="flex justify-end">
           <Button size="sm" variant="accent" disabled={loading || saving || !name.trim() || !systemPrompt.trim()} onClick={() => void handleSave()}>
-            <Save className="h-3.5 w-3.5" />
-            {t("roles.saveRole")}
+            <Save className="h-3.5 w-3.5" />{t("roles.saveRole")}
           </Button>
         </div>
       </section>
 
-      <ConfirmDeleteModal
-        open={pendingDeleteId !== null}
-        title={t("common.delete")}
-        busy={saving}
-        onCancel={() => setPendingDeleteId(null)}
-        onConfirm={() => void confirmDelete()}
-      />
+      <ConfirmDeleteModal open={pendingDeleteId !== null} title={t("common.delete")} busy={saving}
+        onCancel={() => setPendingDeleteId(null)} onConfirm={() => void confirmDelete()} />
     </EntityDrawer>
   );
 }

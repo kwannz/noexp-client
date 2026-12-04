@@ -12,11 +12,8 @@ import { Badge, Button, Meter } from "@/ui/primitives";
 import { formatTokens } from "@/ui/utils";
 import { VersionTab } from "@/features/monitor/VersionTab";
 import {
-  computeBucketScale,
-  computeMonitorKpis,
-  formatHotspotLocation,
-  useMonitorStore,
-  type MonitorWindowHours,
+  computeBucketScale, computeMonitorKpis, formatHotspotLocation,
+  useMonitorStore, type MonitorWindowHours,
 } from "@/features/monitor/store";
 
 export interface MonitorDrawerProps {
@@ -29,33 +26,20 @@ export interface MonitorDrawerProps {
   onOpenFeedbackInbox?: () => void;
 }
 
-const WINDOW_OPTIONS: ReadonlyArray<{
-  hours: MonitorWindowHours;
-  key: "monitor.window24h" | "monitor.window7d" | "monitor.window30d";
-}> = [
+const WINDOW_OPTIONS: ReadonlyArray<{ hours: MonitorWindowHours; key: "monitor.window24h" | "monitor.window7d" | "monitor.window30d" }> = [
   { hours: 24, key: "monitor.window24h" },
   { hours: 168, key: "monitor.window7d" },
   { hours: 720, key: "monitor.window30d" },
 ];
-
 type MonitorTab = "overview" | "versions";
 const MONITOR_TABS: ReadonlyArray<{ id: MonitorTab; key: "monitorTabs.overview" | "monitorTabs.versions" }> = [
   { id: "overview", key: "monitorTabs.overview" },
   { id: "versions", key: "monitorTabs.versions" },
 ];
-
-function formatLatency(ms: number): string {
-  return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)}s`;
-}
+const formatLatency = (ms: number) => (ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)}s`);
 
 export function MonitorDrawer({
-  open,
-  onClose,
-  embedded = false,
-  onInspectRun,
-  onInspectHotspot,
-  onReportHotspot,
-  onOpenFeedbackInbox,
+  open, onClose, embedded = false, onInspectRun, onInspectHotspot, onReportHotspot, onOpenFeedbackInbox,
 }: MonitorDrawerProps) {
   const { t } = useI18n();
   const [activeTab, setActiveTab] = useState<MonitorTab>("overview");
@@ -68,70 +52,45 @@ export function MonitorDrawer({
   const bucketScale = useMemo(() => computeBucketScale(buckets), [buckets]);
 
   return (
-    <EntityDrawer
-      open={open}
-      onClose={onClose}
-      embedded={embedded}
-      title={t("monitor.title")}
-      subtitle={t("monitor.subtitle")}
-      widthClass="w-full sm:w-[620px]"
-      loading={loading}
-      error={activeTab === "overview" ? error : null}
-      onRefresh={() => void refresh()}
-    >
+    <EntityDrawer open={open} onClose={onClose} embedded={embedded} title={t("monitor.title")}
+      subtitle={t("monitor.subtitle")} widthClass="w-full sm:w-[620px]" loading={loading}
+      error={activeTab === "overview" ? error : null} onRefresh={() => void refresh()}>
       <div className="flex items-center gap-1.5 border-b border-hairline pb-2.5">
         {MONITOR_TABS.map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            onClick={() => setActiveTab(tab.id)}
+          <button key={tab.id} type="button" onClick={() => setActiveTab(tab.id)}
             className={`rounded-lg border px-3 py-1 text-xs font-medium transition-colors ${
-              activeTab === tab.id
-                ? "border-accent-warm/40 bg-[var(--accent-warm-soft)] text-accent-warm"
+              activeTab === tab.id ? "border-accent-warm/40 bg-[var(--accent-warm-soft)] text-accent-warm"
                 : "border-transparent text-ink-secondary hover:bg-subtle hover:text-ink-primary"
-            }`}
-          >
+            }`}>
             {t(tab.key)}
           </button>
         ))}
       </div>
 
-      {activeTab === "versions" ? (
-        <VersionTab />
-      ) : (
+      {activeTab === "versions" ? <VersionTab /> : (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="inline-flex items-center gap-1 rounded-lg border border-hairline bg-subtle/50 p-0.5">
               {WINDOW_OPTIONS.map((opt) => (
-                <button
-                  key={opt.hours}
-                  type="button"
-                  onClick={() => void setWindowHours(opt.hours)}
+                <button key={opt.hours} type="button" onClick={() => void setWindowHours(opt.hours)}
                   className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
                     windowHours === opt.hours ? "bg-surface text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"
-                  }`}
-                >
+                  }`}>
                   {t(opt.key)}
                 </button>
               ))}
             </div>
             <div className="flex items-center gap-2">
-              {snapshot?.generatedAt && (
-                <span className="font-mono text-[10.5px] text-ink-muted">
-                  {t("monitor.updatedAt", { time: snapshot.generatedAt.slice(11, 19) })}
-                </span>
-              )}
+              {snapshot?.generatedAt && <span className="font-mono text-[10.5px] text-ink-muted">{t("monitor.updatedAt", { time: snapshot.generatedAt.slice(11, 19) })}</span>}
               <Button size="xs" variant="outline" disabled={loading} onClick={() => void refresh()}>
-                <RefreshCw className={loading ? "h-3 w-3 animate-spin" : "h-3 w-3"} />
-                {t("common.refresh")}
+                <RefreshCw className={loading ? "h-3 w-3 animate-spin" : "h-3 w-3"} />{t("common.refresh")}
               </Button>
             </div>
           </div>
 
           {loading && !snapshot ? (
             <div className="flex items-center justify-center gap-2 py-12 text-xs text-ink-muted">
-              <Loader2 className="h-4 w-4 animate-spin" />
-              <span>{t("common.refresh")}</span>
+              <Loader2 className="h-4 w-4 animate-spin" /><span>{t("common.refresh")}</span>
             </div>
           ) : (
             <>
@@ -148,25 +107,17 @@ export function MonitorDrawer({
                   </div>
                 ))}
                 <div className="rounded-xl border border-hairline bg-surface p-2.5">
-                  <div className="flex items-center gap-1 text-[11px] text-ink-muted">
-                    <Bug className="h-3 w-3 text-accent-rose" />
-                    <span>{t("monitor.kpiOpenFeedback")}</span>
-                  </div>
+                  <div className="flex items-center gap-1 text-[11px] text-ink-muted"><Bug className="h-3 w-3 text-accent-rose" /><span>{t("monitor.kpiOpenFeedback")}</span></div>
                   <div className="mt-1 font-mono text-[18px] font-semibold tabular-nums text-ink-primary">{kpis.openFeedback}</div>
                   {onOpenFeedbackInbox && (
-                    <button type="button" onClick={onOpenFeedbackInbox} className="text-[10.5px] text-accent-cool hover:underline">
-                      {t("monitor.openFeedbackInbox")}
-                    </button>
+                    <button type="button" onClick={onOpenFeedbackInbox} className="text-[10.5px] text-accent-cool hover:underline">{t("monitor.openFeedbackInbox")}</button>
                   )}
                 </div>
               </div>
 
               <section className="rounded-xl border border-hairline bg-surface p-3 space-y-2">
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-ink-primary">
-                    <Flame className="h-3.5 w-3.5 text-accent-rose" />
-                    <span>{t("monitor.hotspotsTitle")}</span>
-                  </div>
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-ink-primary"><Flame className="h-3.5 w-3.5 text-accent-rose" /><span>{t("monitor.hotspotsTitle")}</span></div>
                   <Badge variant={hotspots.length > 0 ? "danger" : "emerald"}>{hotspots.length}</Badge>
                 </div>
                 {hotspots.length === 0 ? (
@@ -176,7 +127,8 @@ export function MonitorDrawer({
                     {hotspots.map((spot, idx) => {
                       const loc = formatHotspotLocation(spot);
                       return (
-                        <li key={`${spot.errorCode}-${loc ?? idx}`} data-hotspot-code={spot.errorCode} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-hairline bg-elevated/60 px-2.5 py-2 text-xs">
+                        <li key={`${spot.errorCode}-${loc ?? idx}`} data-hotspot-code={spot.errorCode}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-hairline bg-elevated/60 px-2.5 py-2 text-xs">
                           <div className="min-w-0 flex-1 space-y-0.5">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <Badge variant="danger">{spot.errorCode}</Badge>
@@ -184,8 +136,7 @@ export function MonitorDrawer({
                               <span className="font-mono text-[10px] text-ink-muted">{spot.lastSeenAt.slice(0, 16).replace("T", " ")}</span>
                             </div>
                             <div className="flex items-center gap-1 font-mono text-[11px] text-ink-secondary truncate">
-                              <FileCode2 className="h-3 w-3 text-accent-warm shrink-0" />
-                              <span className="truncate">{loc ?? t("monitor.unknownLocation")}</span>
+                              <FileCode2 className="h-3 w-3 text-accent-warm shrink-0" /><span className="truncate">{loc ?? t("monitor.unknownLocation")}</span>
                             </div>
                           </div>
                           <div className="flex items-center gap-1 shrink-0">
@@ -200,10 +151,7 @@ export function MonitorDrawer({
               </section>
 
               <section className="rounded-xl border border-hairline bg-surface p-3 space-y-2">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-ink-primary">
-                  <BarChart3 className="h-3.5 w-3.5 text-accent-cool" />
-                  <span>{t("monitor.trendsTitle")}</span>
-                </div>
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-ink-primary"><BarChart3 className="h-3.5 w-3.5 text-accent-cool" /><span>{t("monitor.trendsTitle")}</span></div>
                 {buckets.length === 0 ? (
                   <div className="rounded-lg border border-dashed border-hairline py-4 text-center text-xs text-ink-muted">{t("monitor.trendsEmpty")}</div>
                 ) : (
@@ -219,13 +167,7 @@ export function MonitorDrawer({
                               {t("monitor.trendsRunsLabel", { runs: bucket.runCount, errors: bucket.errorCount })} · {formatTokens(bucket.totalTokens)} tok
                             </span>
                           </div>
-                          <Meter
-                            className="h-2"
-                            segments={[
-                              { pct: runPct, className: "bg-accent-cool/80" },
-                              ...(errPct > 0 ? [{ pct: errPct, className: "bg-accent-rose" }] : []),
-                            ]}
-                          />
+                          <Meter className="h-2" segments={[{ pct: runPct, className: "bg-accent-cool/80" }, ...(errPct > 0 ? [{ pct: errPct, className: "bg-accent-rose" }] : [])]} />
                         </div>
                       );
                     })}
@@ -234,10 +176,7 @@ export function MonitorDrawer({
               </section>
 
               <section className="rounded-xl border border-hairline bg-surface p-3 space-y-2">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-ink-primary">
-                  <Activity className="h-3.5 w-3.5 text-accent-warm" />
-                  <span>{t("monitor.recentTraceTitle")}</span>
-                </div>
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-ink-primary"><Activity className="h-3.5 w-3.5 text-accent-warm" /><span>{t("monitor.recentTraceTitle")}</span></div>
                 {recentTrace.length === 0 ? (
                   <div className="rounded-lg border border-dashed border-hairline py-4 text-center text-xs text-ink-muted">{t("monitor.recentTraceEmpty")}</div>
                 ) : (
@@ -263,14 +202,9 @@ export function MonitorDrawer({
               {recentFeedback.length > 0 && (
                 <section className="rounded-xl border border-hairline bg-surface p-3 space-y-2">
                   <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 text-xs font-semibold text-ink-primary">
-                      <Bug className="h-3.5 w-3.5 text-accent-rose" />
-                      <span>{t("monitor.recentFeedbackTitle")}</span>
-                    </div>
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-ink-primary"><Bug className="h-3.5 w-3.5 text-accent-rose" /><span>{t("monitor.recentFeedbackTitle")}</span></div>
                     {onOpenFeedbackInbox && (
-                      <button type="button" onClick={onOpenFeedbackInbox} className="text-[11px] text-accent-cool hover:underline">
-                        {t("monitor.openFeedbackInbox")}
-                      </button>
+                      <button type="button" onClick={onOpenFeedbackInbox} className="text-[11px] text-accent-cool hover:underline">{t("monitor.openFeedbackInbox")}</button>
                     )}
                   </div>
                   <ul className="space-y-1">

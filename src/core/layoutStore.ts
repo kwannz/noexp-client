@@ -5,31 +5,12 @@
  */
 import { create } from "zustand";
 import {
-  canSwapPanels,
-  createDefaultLayout,
-  flipSidebarSide as flipSidebarSideModel,
-  normalizeRegionWidths,
-  readPersistedLayout,
-  resolveViewportTier,
-  swapLayoutPanels,
-  writePersistedLayout,
-  type PanelKind,
-  type SplitPaneTab,
-  type ViewportTier,
-  type WorkspaceLayout,
+  canSwapPanels, createDefaultLayout, flipSidebarSide as flipSidebarSideModel,
+  normalizeRegionWidths, readPersistedLayout, resolveViewportTier, swapLayoutPanels, writePersistedLayout,
+  type PanelKind, type SplitPaneTab, type ViewportTier, type WorkspaceLayout,
 } from "@/core/layoutModel";
 
-export type DrawerId =
-  | "budget"
-  | "memory"
-  | "settings"
-  | "rules"
-  | "roles"
-  | "plugins"
-  | "diagnostics"
-  | "skills"
-  | "tasks";
-
+export type DrawerId = "budget" | "memory" | "settings" | "rules" | "roles" | "plugins" | "diagnostics" | "skills" | "tasks";
 export type DiagnosticsHubTab = "trace" | "monitor" | "feedback";
 export type TasksHubTab = "tasks" | "workflows" | "schedules";
 
@@ -67,19 +48,23 @@ interface LayoutStoreState {
 
 const initialTier: ViewportTier = typeof window === "undefined" ? "wide" : resolveViewportTier(window.innerWidth);
 
-export const useLayoutStore = create<LayoutStoreState>((set, get) => ({
-  activeDrawer: null,
-  modelPaletteOpen: false,
-  diagnosticsTab: "trace",
-  tasksTab: "tasks",
-  viewportTier: initialTier,
-  layout: readPersistedLayout(initialTier),
-  narrowActivePane: "chat",
-  splitOpen: false,
-  splitTab: "files",
+export const useLayoutStore = create<LayoutStoreState>((set, get) => {
+  const commit = (next: WorkspaceLayout, persist = true) => {
+    if (persist) writePersistedLayout(get().viewportTier, next);
+    set({ layout: next });
+  };
+  return {
+    activeDrawer: null,
+    modelPaletteOpen: false,
+    diagnosticsTab: "trace",
+    tasksTab: "tasks",
+    viewportTier: initialTier,
+    layout: readPersistedLayout(initialTier),
+    narrowActivePane: "chat",
+    splitOpen: false,
+    splitTab: "files",
 
-  setSplitOpen: (next) =>
-    set((state) => {
+    setSplitOpen: (next) => set((state) => {
       const open = typeof next === "function" ? next(state.splitOpen) : next;
       const pane = state.narrowActivePane;
       return {
@@ -87,72 +72,36 @@ export const useLayoutStore = create<LayoutStoreState>((set, get) => ({
         narrowActivePane: state.viewportTier !== "narrow" ? pane : open ? "workspace" : pane === "workspace" ? "chat" : pane,
       };
     }),
-  setSplitTab: (next) => set((state) => ({ splitTab: typeof next === "function" ? next(state.splitTab) : next })),
-  openDrawer: (id) => set({ activeDrawer: id, modelPaletteOpen: false }),
-  toggleDrawer: (id) =>
-    set(get().activeDrawer === id ? { activeDrawer: null } : { activeDrawer: id, modelPaletteOpen: false }),
-  closeDrawer: () => set({ activeDrawer: null }),
-  setDiagnosticsTab: (diagnosticsTab) => set({ diagnosticsTab }),
-  openDiagnosticsTab: (diagnosticsTab) => set({ activeDrawer: "diagnostics", diagnosticsTab, modelPaletteOpen: false }),
-  setTasksTab: (tasksTab) => set({ tasksTab }),
-  openTasksTab: (tasksTab) => set({ activeDrawer: "tasks", tasksTab, modelPaletteOpen: false }),
-  setModelPaletteOpen: (open) => set(open ? { modelPaletteOpen: true, activeDrawer: null } : { modelPaletteOpen: false }),
-  toggleModelPalette: () =>
-    set(get().modelPaletteOpen ? { modelPaletteOpen: false } : { modelPaletteOpen: true, activeDrawer: null }),
-  closeAllOverlays: () => set({ activeDrawer: null, modelPaletteOpen: false }),
-  collapseCompactSidebar: () => {
-    if (get().viewportTier === "narrow") get().setSidebarOpen(false);
-  },
-
-  setViewportWidth: (width) => {
-    const nextTier = resolveViewportTier(width);
-    if (nextTier !== get().viewportTier) set({ viewportTier: nextTier, layout: readPersistedLayout(nextTier) });
-  },
-
-  swapPanels: () => {
-    const { viewportTier, layout } = get();
-    if (!canSwapPanels(viewportTier)) return;
-    const next = swapLayoutPanels(layout);
-    writePersistedLayout(viewportTier, next);
-    set({ layout: next });
-  },
-
-  flipSidebarSide: () => {
-    const { viewportTier, layout } = get();
-    const next = flipSidebarSideModel(layout);
-    writePersistedLayout(viewportTier, next);
-    set({ layout: next });
-  },
-
-  setSidebarOpen: (open) => {
-    const { viewportTier, layout } = get();
-    if (layout.sidebar.open === open) return;
-    const next: WorkspaceLayout = { ...layout, sidebar: { ...layout.sidebar, open } };
-    writePersistedLayout(viewportTier, next);
-    set({ layout: next });
-  },
-
-  setRegionWidths: (aWidth, bWidth, persist = true) => {
-    const { viewportTier, layout } = get();
-    const [pctA, pctB] = normalizeRegionWidths(aWidth, bWidth);
-    const next: WorkspaceLayout = {
-      ...layout,
-      regions: [
-        { id: "a", width: pctA },
-        { id: "b", width: pctB },
-      ],
-    };
-    if (persist) writePersistedLayout(viewportTier, next);
-    set({ layout: next });
-  },
-
-  resetLayout: () => {
-    const { viewportTier } = get();
-    const def = createDefaultLayout(viewportTier);
-    writePersistedLayout(viewportTier, def);
-    set({ layout: def });
-  },
-
-  setNarrowActivePane: (pane) =>
-    set((state) => ({ narrowActivePane: pane, splitOpen: pane === "workspace" || state.splitOpen })),
-}));
+    setSplitTab: (next) => set((state) => ({ splitTab: typeof next === "function" ? next(state.splitTab) : next })),
+    openDrawer: (id) => set({ activeDrawer: id, modelPaletteOpen: false }),
+    toggleDrawer: (id) => set(get().activeDrawer === id ? { activeDrawer: null } : { activeDrawer: id, modelPaletteOpen: false }),
+    closeDrawer: () => set({ activeDrawer: null }),
+    setDiagnosticsTab: (diagnosticsTab) => set({ diagnosticsTab }),
+    openDiagnosticsTab: (diagnosticsTab) => set({ activeDrawer: "diagnostics", diagnosticsTab, modelPaletteOpen: false }),
+    setTasksTab: (tasksTab) => set({ tasksTab }),
+    openTasksTab: (tasksTab) => set({ activeDrawer: "tasks", tasksTab, modelPaletteOpen: false }),
+    setModelPaletteOpen: (open) => set(open ? { modelPaletteOpen: true, activeDrawer: null } : { modelPaletteOpen: false }),
+    toggleModelPalette: () => set(get().modelPaletteOpen ? { modelPaletteOpen: false } : { modelPaletteOpen: true, activeDrawer: null }),
+    closeAllOverlays: () => set({ activeDrawer: null, modelPaletteOpen: false }),
+    collapseCompactSidebar: () => { if (get().viewportTier === "narrow") get().setSidebarOpen(false); },
+    setViewportWidth: (width) => {
+      const nextTier = resolveViewportTier(width);
+      if (nextTier !== get().viewportTier) set({ viewportTier: nextTier, layout: readPersistedLayout(nextTier) });
+    },
+    swapPanels: () => {
+      const { viewportTier, layout } = get();
+      if (canSwapPanels(viewportTier)) commit(swapLayoutPanels(layout));
+    },
+    flipSidebarSide: () => commit(flipSidebarSideModel(get().layout)),
+    setSidebarOpen: (open) => {
+      const { layout } = get();
+      if (layout.sidebar.open !== open) commit({ ...layout, sidebar: { ...layout.sidebar, open } });
+    },
+    setRegionWidths: (aWidth, bWidth, persist = true) => {
+      const [pctA, pctB] = normalizeRegionWidths(aWidth, bWidth);
+      commit({ ...get().layout, regions: [{ id: "a", width: pctA }, { id: "b", width: pctB }] }, persist);
+    },
+    resetLayout: () => commit(createDefaultLayout(get().viewportTier)),
+    setNarrowActivePane: (pane) => set((state) => ({ narrowActivePane: pane, splitOpen: pane === "workspace" || state.splitOpen })),
+  };
+});

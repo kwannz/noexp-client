@@ -7,9 +7,7 @@ import { create } from "zustand";
 import type { WorkspaceBinding, WorkspaceStatus } from "@/core/bindings";
 import { ipc } from "@/core/transport";
 
-export function isWorkspaceBound(status: WorkspaceStatus | null): boolean {
-  return Boolean(status?.rootPath?.trim());
-}
+export const isWorkspaceBound = (status: WorkspaceStatus | null): boolean => Boolean(status?.rootPath?.trim());
 
 export function validateBranchName(raw: string): boolean {
   const name = raw.trim();
@@ -38,49 +36,50 @@ interface WorkspaceStoreState {
 }
 
 const EMPTY_WORKSPACE: WorkspaceSnapshot = {
-  creation: null,
-  status: null,
-  loadingStatus: false,
-  mutating: false,
-  error: null,
+  creation: null, status: null, loadingStatus: false, mutating: false, error: null,
 };
 
 export function useWorkspaceSnapshot(conversationId: string | null): WorkspaceSnapshot {
-  return useWorkspaceStore((state) => (conversationId ? state.byConversation[conversationId] ?? EMPTY_WORKSPACE : EMPTY_WORKSPACE));
+  return useWorkspaceStore((s) => (conversationId ? s.byConversation[conversationId] ?? EMPTY_WORKSPACE : EMPTY_WORKSPACE));
 }
 
 export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
   const versions = new Map<string, number>();
-  const update = (conversationId: string, patch: Partial<WorkspaceSnapshot>) => {
-    set((state) => ({
-      byConversation: {
-        ...state.byConversation,
-        [conversationId]: { ...(state.byConversation[conversationId] ?? EMPTY_WORKSPACE), ...patch },
-      },
-    }));
+  const update = (id: string, patch: Partial<WorkspaceSnapshot>) =>
+    set((s) => ({ byConversation: { ...s.byConversation, [id]: { ...(s.byConversation[id] ?? EMPTY_WORKSPACE), ...patch } } }));
+  const nextVersion = (id: string) => {
+    const version = (versions.get(id) ?? 0) + 1;
+    versions.set(id, version);
+    return (patch: Partial<WorkspaceSnapshot>) => { if (versions.get(id) === version) update(id, patch); };
   };
-  const nextVersion = (conversationId: string) => {
-    const version = (versions.get(conversationId) ?? 0) + 1;
-    versions.set(conversationId, version);
-    return (patch: Partial<WorkspaceSnapshot>) => {
-      if (versions.get(conversationId) === version) update(conversationId, patch);
-    };
+  const runMutation = async <T>(id: string, resetSnapshot: boolean, work: () => Promise<T>, refresh = true): Promise<T | null> => {
+    update(id, { mutating: true, error: null });
+    let result: T;
+    try {
+      result = await work();
+    } catch (err) {
+      update(id, { mutating: false, error: err });
+      return null;
+    }
+    nextVersion(id);
+    if (resetSnapshot) update(id, { ...EMPTY_WORKSPACE, mutating: true });
+    if (refresh) await get().refreshStatus(id);
+    else update(id, { status: null });
+    update(id, { mutating: false });
+    return result;
   };
 
   return {
     byConversation: {},
-
     recordCreation(conversationId, path) {
       if (get().byConversation[conversationId]?.creation?.path === path) return false;
       update(conversationId, { creation: { path, dismissed: false } });
       return true;
     },
-
     dismissCreation(conversationId) {
       const creation = get().byConversation[conversationId]?.creation;
       if (creation) update(conversationId, { creation: { ...creation, dismissed: true } });
     },
-
     async refreshStatus(conversationId) {
       if (!conversationId) return null;
       const finish = nextVersion(conversationId);
@@ -94,56 +93,19 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         return null;
       }
     },
-
     async bindWorkspace(conversationId, workspaceRoot) {
       if (!conversationId) return null;
       const normalized = workspaceRoot ? workspaceRoot.trim() : null;
-      update(conversationId, { mutating: true, error: null });
-      let bound: WorkspaceBinding;
-      try {
-        bound = await ipc.bindWorkspace(conversationId, normalized || null);
-      } catch (err) {
-        update(conversationId, { mutating: false, error: err });
-        return null;
-      }
-      nextVersion(conversationId);
-      update(conversationId, { ...EMPTY_WORKSPACE, mutating: true });
-      if (normalized) await get().refreshStatus(conversationId);
-      else update(conversationId, { status: null });
-      update(conversationId, { mutating: false });
-      return bound;
+      return runMutation(conversationId, true, () => ipc.bindWorkspace(conversationId, normalized || null), Boolean(normalized));
     },
-
     async createWorktree(conversationId, branchName) {
       const trimmed = branchName.trim();
       if (!conversationId || !validateBranchName(trimmed)) return false;
-      update(conversationId, { mutating: true, error: null });
-      try {
-        await ipc.createGitWorktree(conversationId, trimmed);
-        nextVersion(conversationId);
-        update(conversationId, { ...EMPTY_WORKSPACE, mutating: true });
-        await get().refreshStatus(conversationId);
-        update(conversationId, { mutating: false });
-        return true;
-      } catch (err) {
-        update(conversationId, { mutating: false, error: err });
-        return false;
-      }
+      return (await runMutation(conversationId, true, () => ipc.createGitWorktree(conversationId, trimmed))) !== null;
     },
-
     async initGit(conversationId) {
       if (!conversationId) return false;
-      update(conversationId, { mutating: true, error: null });
-      try {
-        await ipc.initWorkspaceGit(conversationId);
-        nextVersion(conversationId);
-        await get().refreshStatus(conversationId);
-        update(conversationId, { mutating: false });
-        return true;
-      } catch (err) {
-        update(conversationId, { mutating: false, error: err });
-        return false;
-      }
+      return (await runMutation(conversationId, false, () => ipc.initWorkspaceGit(conversationId))) !== null;
     },
   };
 });

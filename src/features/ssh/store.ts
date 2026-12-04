@@ -8,9 +8,8 @@ import type { Conversation, SshConfigAlias, SshHostConfig, SshHostSummary } from
 import { logWarn } from "@/core/log";
 import { ipc } from "@/core/transport";
 
-function bindingsOf(conversations: Conversation[]): Record<string, string> {
-  return Object.fromEntries(conversations.flatMap((c) => (c.sshProfileId ? [[c.id, c.sshProfileId]] : [])));
-}
+const bindingsOf = (conversations: Conversation[]): Record<string, string> =>
+  Object.fromEntries(conversations.flatMap((c) => (c.sshProfileId ? [[c.id, c.sshProfileId]] : [])));
 
 export interface ConnectServerInput {
   alias: string;
@@ -42,20 +41,13 @@ interface SshStore {
 }
 
 export const sshHostConfigOf = (summary: SshHostSummary, change: Partial<SshHostConfig> = {}): SshHostConfig => ({
-  id: summary.id,
-  alias: summary.alias,
-  label: summary.label,
-  readOnlyMode: summary.readOnlyMode,
-  updatedAt: summary.updatedAt,
-  remoteDir: summary.remoteDir ?? null,
-  ...change,
+  id: summary.id, alias: summary.alias, label: summary.label, readOnlyMode: summary.readOnlyMode,
+  updatedAt: summary.updatedAt, remoteDir: summary.remoteDir ?? null, ...change,
 });
 
 export const useSshStore = create<SshStore>((set, get) => {
-  const apply = (summary: SshHostSummary) => {
-    get().upsert(summary);
-    return summary;
-  };
+  const apply = (summary: SshHostSummary) => { get().upsert(summary); return summary; };
+  const isLive = (host: SshHostSummary | undefined) => Boolean(host && (host.state === "connected" || host.state === "reconnecting"));
   const applyBinding = async (conversationId: string, profileId: string | null) => {
     const previous = get().bindings[conversationId] ?? null;
     const bindings = { ...get().bindings };
@@ -63,43 +55,26 @@ export const useSshStore = create<SshStore>((set, get) => {
     else delete bindings[conversationId];
     set({ bindings });
     if (!previous || previous === profileId || Object.values(bindings).includes(previous)) return null;
-    const host = get().profiles.find((p) => p.id === previous);
-    if (!host || (host.state !== "connected" && host.state !== "reconnecting")) return null;
-    return get().disconnect(previous);
+    return isLive(get().profiles.find((p) => p.id === previous)) ? get().disconnect(previous) : null;
   };
 
   return {
-    profiles: [],
-    aliases: [],
-    loadError: null,
-    bindingsError: null,
-    aliasError: null,
-    bindings: {},
+    profiles: [], aliases: [], loadError: null, bindingsError: null, aliasError: null, bindings: {},
     async load() {
       await Promise.all([
         ipc.listSshProfiles().then(
           (profiles) => set({ profiles, loadError: null }),
-          (err: unknown) => {
-            logWarn("ssh", "list_profiles_failed", err);
-            set({ loadError: err });
-          },
+          (err: unknown) => { logWarn("ssh", "list_profiles_failed", err); set({ loadError: err }); },
         ),
         ipc.listConversations(null).then(
           (conversations) => set({ bindings: bindingsOf(conversations), bindingsError: null }),
-          (err: unknown) => {
-            logWarn("ssh", "list_bindings_failed", err);
-            set({ bindingsError: err });
-          },
+          (err: unknown) => { logWarn("ssh", "list_bindings_failed", err); set({ bindingsError: err }); },
         ),
       ]);
     },
     async loadAliases() {
-      try {
-        set({ aliases: await ipc.listSshConfigAliases(), aliasError: null });
-      } catch (err) {
-        logWarn("ssh", "list_config_aliases_failed", err);
-        set({ aliasError: err });
-      }
+      try { set({ aliases: await ipc.listSshConfigAliases(), aliasError: null }); }
+      catch (err) { logWarn("ssh", "list_config_aliases_failed", err); set({ aliasError: err }); }
     },
     upsert(summary) {
       set((state) => {
@@ -112,8 +87,7 @@ export const useSshStore = create<SshStore>((set, get) => {
     },
     save: async (profile) => apply(await ipc.saveSshProfile(profile)),
     async remove(profileId) {
-      const host = get().profiles.find((p) => p.id === profileId);
-      if (host && (host.state === "connected" || host.state === "reconnecting")) await get().disconnect(profileId);
+      if (isLive(get().profiles.find((p) => p.id === profileId))) await get().disconnect(profileId);
       await ipc.deleteSshProfile(profileId);
       set((state) => ({
         profiles: state.profiles.filter((p) => p.id !== profileId),
@@ -127,18 +101,13 @@ export const useSshStore = create<SshStore>((set, get) => {
     cancelForward: async (profileId, localPort, remotePort) => apply(await ipc.cancelSshPortForward({ profileId, localPort, remotePort })),
     async connectServer({ alias, label, readOnlyMode, remoteDir }) {
       const existing = get().profiles.find((p) => p.alias === alias);
-      const saved = await get().save(
-        existing
-          ? sshHostConfigOf(existing, { readOnlyMode, label: label.trim() || existing.label })
-          : { id: "", alias, label: label.trim() || alias, readOnlyMode, updatedAt: new Date().toISOString(), remoteDir: null },
-      );
+      const saved = await get().save(existing
+        ? sshHostConfigOf(existing, { readOnlyMode, label: label.trim() || existing.label })
+        : { id: "", alias, label: label.trim() || alias, readOnlyMode, updatedAt: new Date().toISOString(), remoteDir: null });
       const connected = await get().connect(saved.id, readOnlyMode);
       return remoteDir.trim() ? get().setRemoteDir(saved.id, remoteDir.trim()) : connected;
     },
-    async bind(conversationId, profileId) {
-      const stored = await ipc.bindConversationSsh({ conversationId, profileId });
-      return applyBinding(conversationId, stored.sshProfileId ?? null);
-    },
+    bind: async (conversationId, profileId) => applyBinding(conversationId, (await ipc.bindConversationSsh({ conversationId, profileId })).sshProfileId ?? null),
     boundLocally: (conversationId) => applyBinding(conversationId, null),
   };
 });

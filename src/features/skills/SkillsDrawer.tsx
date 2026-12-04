@@ -14,16 +14,9 @@ import { triggerTextDownload } from "@/ui/download";
 import { EntityDrawer, FilterSearchBar, TagListInput } from "@/ui/EntityDrawer";
 import { Badge, Button } from "@/ui/primitives";
 import {
-  collectAllSkillTags,
-  createBlankSkillDraft,
-  duplicateSkillAsCustom,
-  EDITABLE_SKILL_CATEGORIES,
-  exportSkillsToJson,
-  exportSkillsToMarkdown,
-  filterSkills,
-  isSkillCategory,
-  SKILL_CATEGORIES,
-  validateSkillDraft,
+  collectAllSkillTags, createBlankSkillDraft, duplicateSkillAsCustom,
+  EDITABLE_SKILL_CATEGORIES, exportSkillsToJson, exportSkillsToMarkdown,
+  filterSkills, isSkillCategory, SKILL_CATEGORIES, validateSkillDraft,
 } from "@/features/skills/skillLogic";
 import { useSkillsStore } from "@/features/skills/store";
 
@@ -34,28 +27,15 @@ export interface SkillsDrawerProps {
   onApplySkill?: (skill: Skill) => void;
 }
 
-const INPUT =
-  "h-8 w-full rounded-lg border border-hairline bg-elevated px-2.5 text-xs text-ink-primary focus:border-accent-warm focus:outline-none";
+const INPUT = "h-8 w-full rounded-lg border border-hairline bg-elevated px-2.5 text-xs text-ink-primary focus:border-accent-warm focus:outline-none";
 
 export function SkillsDrawer({ open, onClose, activeSkillId = null, onApplySkill }: SkillsDrawerProps) {
   const { t } = useI18n();
   const skills = useSkillsCatalog((s) => s.skills);
   const {
-    loading,
-    saving,
-    error,
-    notice,
-    categoryFilter,
-    tagFilter,
-    searchQuery,
-    clearFeedback,
-    setCategoryFilter,
-    setTagFilter,
-    setSearchQuery,
-    refresh,
-    saveSkill,
-    deleteSkill,
-    importFromText,
+    loading, saving, error, notice, categoryFilter, tagFilter, searchQuery,
+    clearFeedback, setCategoryFilter, setTagFilter, setSearchQuery,
+    refresh, saveSkill, deleteSkill, importFromText,
   } = useSkillsStore();
 
   const [editingDraft, setEditingDraft] = useState<Skill | null>(null);
@@ -65,19 +45,14 @@ export function SkillsDrawer({ open, onClose, activeSkillId = null, onApplySkill
   const [showImportExport, setShowImportExport] = useState(false);
   const [importText, setImportText] = useState("");
 
-  useEffect(() => {
-    if (open) clearFeedback();
-  }, [open, clearFeedback]);
+  useEffect(() => { if (open) clearFeedback(); }, [open, clearFeedback]);
 
   const allTags = useMemo(() => collectAllSkillTags(skills), [skills]);
   const filteredSkills = useMemo(
     () => filterSkills(skills, { category: categoryFilter, tag: tagFilter, query: searchQuery }),
     [skills, categoryFilter, tagFilter, searchQuery],
   );
-  const categoryChips = useMemo(
-    () => SKILL_CATEGORIES.map((cat) => ({ value: cat, label: t(`skills.category.${cat}`) })),
-    [t],
-  );
+  const categoryChips = useMemo(() => SKILL_CATEGORIES.map((cat) => ({ value: cat, label: t(`skills.category.${cat}`) })), [t]);
 
   const openEditor = (preset: Skill, creating: boolean) => {
     setEditingDraft({ ...preset, tags: [...preset.tags] });
@@ -97,97 +72,51 @@ export function SkillsDrawer({ open, onClose, activeSkillId = null, onApplySkill
       checklist: checklistText.split("\n").map((l) => l.trim()).filter(Boolean),
     };
     const errMsg = validateSkillDraft(candidate);
-    if (errMsg) {
-      setFormError(errMsg);
-      return;
-    }
-    if (await saveSkill(candidate)) {
-      setEditingDraft(null);
-      setFormError(null);
-    }
+    if (errMsg) { setFormError(errMsg); return; }
+    if (await saveSkill(candidate)) { setEditingDraft(null); setFormError(null); }
   };
 
   const handleImport = async () => {
-    if ((await importFromText(importText)) !== null) {
-      setImportText("");
-      setShowImportExport(false);
-    }
+    if ((await importFromText(importText)) !== null) { setImportText(""); setShowImportExport(false); }
   };
 
-  const noticeText =
-    notice === "saved"
-      ? t("skills.savedNotice")
-      : notice === "deleted"
-        ? t("skills.deletedNotice")
-        : notice?.startsWith("imported:")
-          ? t("skills.importSuccess", { count: Number(notice.split(":")[1] ?? 0) })
-          : null;
+  const noticeText = notice === "saved" ? t("skills.savedNotice")
+    : notice === "deleted" ? t("skills.deletedNotice")
+      : notice?.startsWith("imported:") ? t("skills.importSuccess", { count: Number(notice.split(":")[1] ?? 0) }) : null;
 
   return (
-    <EntityDrawer
-      open={open}
-      onClose={onClose}
-      title={t("skills.title")}
-      subtitle={t("skills.subtitle")}
-      widthClass="w-full sm:w-[600px]"
-      loading={loading}
-      error={formError ?? error}
-      notice={noticeText}
-      onRefresh={refresh}
+    <EntityDrawer open={open} onClose={onClose} title={t("skills.title")} subtitle={t("skills.subtitle")}
+      widthClass="w-full sm:w-[600px]" loading={loading} error={error} formError={formError} notice={noticeText} onRefresh={refresh}
       toolbar={
         <>
           <Button size="xs" variant="accent" onClick={() => openEditor(createBlankSkillDraft(), true)}>
-            <Plus className="h-3 w-3" />
-            {t("skills.newSkill")}
+            <Plus className="h-3 w-3" />{t("skills.newSkill")}
           </Button>
           <Button size="xs" variant="outline" onClick={() => setShowImportExport((v) => !v)}>
-            <Upload className="h-3 w-3" />
-            {t("skills.importExport")}
+            <Upload className="h-3 w-3" />{t("skills.importExport")}
           </Button>
         </>
-      }
-    >
+      }>
       {showImportExport && (
         <div className="rounded-xl border border-hairline bg-subtle/40 p-3 space-y-2.5 text-xs">
           <div className="flex flex-wrap items-center gap-1.5">
-            <Button
-              size="xs"
-              variant="outline"
-              disabled={skills.length === 0}
-              onClick={() => triggerTextDownload(exportSkillsToJson(skills), "noexp-skills.json", "application/json;charset=utf-8")}
-            >
-              <Download className="h-3 w-3" />
-              {t("skills.exportJson")}
+            <Button size="xs" variant="outline" disabled={skills.length === 0}
+              onClick={() => triggerTextDownload(exportSkillsToJson(skills), "noexp-skills.json", "application/json;charset=utf-8")}>
+              <Download className="h-3 w-3" />{t("skills.exportJson")}
             </Button>
-            <Button
-              size="xs"
-              variant="outline"
-              disabled={skills.length === 0}
-              onClick={() => triggerTextDownload(exportSkillsToMarkdown(skills), "noexp-skills.md", "text/markdown;charset=utf-8")}
-            >
-              <FileText className="h-3 w-3" />
-              {t("common.exportMarkdown")}
+            <Button size="xs" variant="outline" disabled={skills.length === 0}
+              onClick={() => triggerTextDownload(exportSkillsToMarkdown(skills), "noexp-skills.md", "text/markdown;charset=utf-8")}>
+              <FileText className="h-3 w-3" />{t("common.exportMarkdown")}
             </Button>
           </div>
           <div className="space-y-1.5">
-            <label htmlFor="skills-import-textarea" className="font-medium text-ink-primary">
-              {t("skills.importLabel")}
-            </label>
-            <textarea
-              id="skills-import-textarea"
-              rows={4}
-              value={importText}
-              onChange={(e) => setImportText(e.target.value)}
+            <label htmlFor="skills-import-textarea" className="font-medium text-ink-primary">{t("skills.importLabel")}</label>
+            <textarea id="skills-import-textarea" rows={4} value={importText} onChange={(e) => setImportText(e.target.value)}
               placeholder={t("skills.importPlaceholder")}
-              className="w-full rounded-lg border border-hairline bg-surface p-2 font-mono text-[11px] text-ink-primary placeholder:text-ink-muted focus:border-accent-warm focus:outline-none"
-            />
+              className="w-full rounded-lg border border-hairline bg-surface p-2 font-mono text-[11px] text-ink-primary placeholder:text-ink-muted focus:border-accent-warm focus:outline-none" />
             <div className="flex justify-end gap-1.5">
-              <Button size="xs" variant="ghost" onClick={() => setShowImportExport(false)}>
-                {t("common.cancel")}
-              </Button>
-              <Button size="xs" variant="accent" disabled={saving || !importText.trim()} onClick={() => void handleImport()}>
-                {t("skills.importAction")}
-              </Button>
+              <Button size="xs" variant="ghost" onClick={() => setShowImportExport(false)}>{t("common.cancel")}</Button>
+              <Button size="xs" variant="accent" disabled={saving || !importText.trim()} onClick={() => void handleImport()}>{t("skills.importAction")}</Button>
             </div>
           </div>
         </div>
@@ -195,141 +124,57 @@ export function SkillsDrawer({ open, onClose, activeSkillId = null, onApplySkill
 
       {editingDraft ? (
         <div className="rounded-xl border border-accent-warm/35 bg-surface p-3.5 space-y-2.5 text-xs">
-          <div className="font-semibold text-ink-primary">
-            {isNewDraft ? t("skills.editorNewTitle") : t("skills.editorEditTitle")}
-          </div>
+          <div className="font-semibold text-ink-primary">{t(isNewDraft ? "skills.editorNewTitle" : "skills.editorEditTitle")}</div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <label className="space-y-1">
-              <span className="text-ink-secondary">{t("skills.fieldTitle")}</span>
-              <input
-                type="text"
-                value={editingDraft.title}
-                onChange={(e) => setEditingDraft({ ...editingDraft, title: e.target.value })}
-                className={INPUT}
-              />
-            </label>
-            <label className="space-y-1">
-              <span className="text-ink-secondary">{t("skills.fieldSubtitle")}</span>
-              <input
-                type="text"
-                value={editingDraft.subtitle}
-                onChange={(e) => setEditingDraft({ ...editingDraft, subtitle: e.target.value })}
-                className={INPUT}
-              />
-            </label>
+            <label className="space-y-1"><span className="text-ink-secondary">{t("skills.fieldTitle")}</span><input type="text" value={editingDraft.title} onChange={(e) => setEditingDraft({ ...editingDraft, title: e.target.value })} className={INPUT} /></label>
+            <label className="space-y-1"><span className="text-ink-secondary">{t("skills.fieldSubtitle")}</span><input type="text" value={editingDraft.subtitle} onChange={(e) => setEditingDraft({ ...editingDraft, subtitle: e.target.value })} className={INPUT} /></label>
             <label className="space-y-1">
               <span className="text-ink-secondary">{t("skills.fieldCategory")}</span>
-              <select
-                value={editingDraft.category}
-                onChange={(e) => {
-                  if (isSkillCategory(e.target.value)) {
-                    setEditingDraft({ ...editingDraft, category: e.target.value });
-                  }
-                }}
-                className={INPUT}
-              >
-                {EDITABLE_SKILL_CATEGORIES.map((c) => (
-                  <option key={c} value={c}>
-                    {t(`skills.category.${c}`)}
-                  </option>
-                ))}
+              <select value={editingDraft.category} onChange={(e) => { if (isSkillCategory(e.target.value)) setEditingDraft({ ...editingDraft, category: e.target.value }); }} className={INPUT}>
+                {EDITABLE_SKILL_CATEGORIES.map((c) => <option key={c} value={c}>{t(`skills.category.${c}`)}</option>)}
               </select>
             </label>
-            <label className="space-y-1">
-              <span className="text-ink-secondary">{t("skills.fieldVersion")}</span>
-              <input
-                type="text"
-                value={editingDraft.version}
-                onChange={(e) => setEditingDraft({ ...editingDraft, version: e.target.value })}
-                className={`${INPUT} font-mono`}
-              />
-            </label>
+            <label className="space-y-1"><span className="text-ink-secondary">{t("skills.fieldVersion")}</span><input type="text" value={editingDraft.version} onChange={(e) => setEditingDraft({ ...editingDraft, version: e.target.value })} className={`${INPUT} font-mono`} /></label>
             <label className="space-y-1 sm:col-span-2">
               <span className="text-ink-secondary">{t("skills.fieldRole")}</span>
-              <select
-                value={editingDraft.recommendedRole ?? ""}
-                onChange={(e) => setEditingDraft({ ...editingDraft, recommendedRole: e.target.value || null })}
-                className={INPUT}
-              >
+              <select value={editingDraft.recommendedRole ?? ""} onChange={(e) => setEditingDraft({ ...editingDraft, recommendedRole: e.target.value || null })} className={INPUT}>
                 <option value="">{t("schedules.fieldRoleNone")}</option>
-                {SPECIALIST_ROLE_IDS.map((roleId) => (
-                  <option key={roleId} value={roleId}>
-                    {t(`schedules.role.${roleId}`)}
-                  </option>
-                ))}
+                {SPECIALIST_ROLE_IDS.map((roleId) => <option key={roleId} value={roleId}>{t(`schedules.role.${roleId}`)}</option>)}
               </select>
             </label>
           </div>
-
           <div className="space-y-1">
             <span className="text-ink-secondary">{t("common.tags")}</span>
-            <TagListInput
-              tags={editingDraft.tags}
-              normalize={normalizeEntityTag}
-              onChange={(tags) => setEditingDraft({ ...editingDraft, tags })}
-            />
+            <TagListInput tags={editingDraft.tags} normalize={normalizeEntityTag} onChange={(tags) => setEditingDraft({ ...editingDraft, tags })} />
           </div>
-
           <label className="block space-y-1">
             <span className="text-ink-secondary">{t("skills.fieldChecklist")}</span>
-            <textarea
-              rows={3}
-              value={checklistText}
-              onChange={(e) => setChecklistText(e.target.value)}
-              className="w-full rounded-lg border border-hairline bg-elevated p-2 text-xs text-ink-primary focus:border-accent-warm focus:outline-none"
-            />
+            <textarea rows={3} value={checklistText} onChange={(e) => setChecklistText(e.target.value)}
+              className="w-full rounded-lg border border-hairline bg-elevated p-2 text-xs text-ink-primary focus:border-accent-warm focus:outline-none" />
           </label>
-
           <label className="block space-y-1">
             <span className="text-ink-secondary">{t("skills.fieldPrompt")}</span>
-            <textarea
-              rows={5}
-              value={editingDraft.systemPrompt}
-              onChange={(e) => setEditingDraft({ ...editingDraft, systemPrompt: e.target.value })}
-              className="w-full rounded-lg border border-hairline bg-elevated p-2 font-mono text-[11.5px] text-ink-primary focus:border-accent-warm focus:outline-none"
-            />
+            <textarea rows={5} value={editingDraft.systemPrompt} onChange={(e) => setEditingDraft({ ...editingDraft, systemPrompt: e.target.value })}
+              className="w-full rounded-lg border border-hairline bg-elevated p-2 font-mono text-[11.5px] text-ink-primary focus:border-accent-warm focus:outline-none" />
           </label>
-
           <div className="flex justify-end gap-1.5 pt-1">
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => {
-                setEditingDraft(null);
-                setFormError(null);
-              }}
-            >
-              {t("common.cancel")}
-            </Button>
-            <Button size="sm" variant="accent" disabled={saving} onClick={() => void handleSaveDraft()}>
-              {t("skills.saveButton")}
-            </Button>
+            <Button size="sm" variant="ghost" onClick={() => { setEditingDraft(null); setFormError(null); }}>{t("common.cancel")}</Button>
+            <Button size="sm" variant="accent" disabled={saving} onClick={() => void handleSaveDraft()}>{t("skills.saveButton")}</Button>
           </div>
         </div>
       ) : (
         <>
           <div className="space-y-2 rounded-xl border border-hairline bg-subtle/40 p-2.5">
-            <FilterSearchBar
-              query={searchQuery}
-              onQueryChange={setSearchQuery}
-              placeholder={t("skills.searchPlaceholder")}
-              chips={categoryChips}
-              activeChip={categoryFilter}
-              onChipChange={setCategoryFilter}
-            />
+            <FilterSearchBar query={searchQuery} onQueryChange={setSearchQuery} placeholder={t("skills.searchPlaceholder")}
+              chips={categoryChips} activeChip={categoryFilter} onChipChange={setCategoryFilter} />
             {allTags.length > 0 && (
               <div className="flex flex-wrap items-center gap-1">
                 {allTags.map((tag) => (
-                  <button
-                    key={tag}
-                    type="button"
-                    onClick={() => setTagFilter(tagFilter === tag ? null : tag)}
+                  <button key={tag} type="button" onClick={() => setTagFilter(tagFilter === tag ? null : tag)}
                     className={`rounded-md border px-1.5 py-0.5 font-mono text-[10.5px] transition-colors ${
-                      tagFilter === tag
-                        ? "border-accent-cool/50 bg-[var(--accent-cool-soft)] text-accent-cool"
+                      tagFilter === tag ? "border-accent-cool/50 bg-[var(--accent-cool-soft)] text-accent-cool"
                         : "border-hairline bg-surface text-ink-muted hover:text-ink-primary"
-                    }`}
-                  >
+                    }`}>
                     #{tag}
                   </button>
                 ))}
@@ -338,21 +183,14 @@ export function SkillsDrawer({ open, onClose, activeSkillId = null, onApplySkill
           </div>
 
           {filteredSkills.length === 0 && !loading ? (
-            <div className="rounded-xl border border-dashed border-hairline py-8 text-center text-xs text-ink-muted">
-              {t("skills.empty")}
-            </div>
+            <div className="rounded-xl border border-dashed border-hairline py-8 text-center text-xs text-ink-muted">{t("skills.empty")}</div>
           ) : (
             <div className="space-y-2.5">
               {filteredSkills.map((skill) => {
                 const isApplied = activeSkillId === skill.id;
                 return (
-                  <div
-                    key={skill.id}
-                    data-skill-id={skill.id}
-                    className={`rounded-xl border p-3 text-xs space-y-2 ${
-                      isApplied ? "border-accent-warm/50 bg-elevated/70" : "border-hairline bg-surface"
-                    }`}
-                  >
+                  <div key={skill.id} data-skill-id={skill.id}
+                    className={`rounded-xl border p-3 text-xs space-y-2 ${isApplied ? "border-accent-warm/50 bg-elevated/70" : "border-hairline bg-surface"}`}>
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-1.5">
@@ -360,37 +198,22 @@ export function SkillsDrawer({ open, onClose, activeSkillId = null, onApplySkill
                           <span className="font-semibold text-ink-primary">{skill.title}</span>
                           <Badge variant="cool">{t(`skills.category.${skill.category}`)}</Badge>
                           <Badge variant="neutral">v{skill.version}</Badge>
-                          {skill.recommendedRole && (
-                            <Badge variant="emerald">{t("skills.recommendedRole", { role: skill.recommendedRole })}</Badge>
-                          )}
+                          {skill.recommendedRole && <Badge variant="emerald">{t("skills.recommendedRole", { role: skill.recommendedRole })}</Badge>}
                         </div>
                         {skill.subtitle && <p className="mt-1 text-ink-secondary">{skill.subtitle}</p>}
                       </div>
-                      <span className="shrink-0 font-mono text-[10.5px] text-ink-muted tabular-nums">
-                        {t("skills.usageCount", { count: skill.usageCount })}
-                      </span>
+                      <span className="shrink-0 font-mono text-[10.5px] text-ink-muted tabular-nums">{t("skills.usageCount", { count: skill.usageCount })}</span>
                     </div>
 
-                    {skill.tags.length > 0 && (
-                      <div className="flex flex-wrap gap-1">
-                        {skill.tags.map((tag) => (
-                          <Badge key={tag} variant="neutral">
-                            #{tag}
-                          </Badge>
-                        ))}
-                      </div>
-                    )}
+                    {skill.tags.length > 0 && <div className="flex flex-wrap gap-1">{skill.tags.map((tag) => <Badge key={tag} variant="neutral">#{tag}</Badge>)}</div>}
 
                     {skill.checklist.length > 0 && (
                       <div className="rounded-lg border border-hairline bg-subtle/40 px-2.5 py-1.5 space-y-0.5">
                         <div className="flex items-center gap-1 text-[10.5px] font-medium text-ink-muted">
-                          <ListChecks className="h-3 w-3" />
-                          <span>{t("skills.checklistTitle", { count: skill.checklist.length })}</span>
+                          <ListChecks className="h-3 w-3" /><span>{t("skills.checklistTitle", { count: skill.checklist.length })}</span>
                         </div>
                         <ul className="list-disc pl-4 text-[11px] text-ink-secondary space-y-0.5">
-                          {skill.checklist.slice(0, 4).map((item, i) => (
-                            <li key={i}>{item}</li>
-                          ))}
+                          {skill.checklist.slice(0, 4).map((item, i) => <li key={i}>{item}</li>)}
                         </ul>
                       </div>
                     )}
@@ -398,23 +221,16 @@ export function SkillsDrawer({ open, onClose, activeSkillId = null, onApplySkill
                     <div className="flex flex-wrap items-center justify-between gap-2 border-t border-hairline pt-2">
                       <div className="flex items-center gap-1">
                         {onApplySkill && (
-                          <Button size="xs" variant={isApplied ? "outline" : "accent"} onClick={() => onApplySkill(skill)}>
-                            {t("skills.applyButton")}
-                          </Button>
+                          <Button size="xs" variant={isApplied ? "outline" : "accent"} onClick={() => onApplySkill(skill)}>{t("skills.applyButton")}</Button>
                         )}
                         <Button size="xs" variant="ghost" onClick={() => openEditor(duplicateSkillAsCustom(skill), true)}>
-                          <Copy className="h-3 w-3" />
-                          {t("skills.duplicateButton")}
+                          <Copy className="h-3 w-3" />{t("skills.duplicateButton")}
                         </Button>
                       </div>
                       <div className="flex items-center gap-1">
-                        <Button size="xs" variant="ghost" onClick={() => openEditor(skill, false)}>
-                          <Pencil className="h-3 w-3" />
-                          {t("common.edit")}
-                        </Button>
+                        <Button size="xs" variant="ghost" onClick={() => openEditor(skill, false)}><Pencil className="h-3 w-3" />{t("common.edit")}</Button>
                         <Button size="xs" variant="ghost" disabled={saving} onClick={() => void deleteSkill(skill.id)}>
-                          <Trash2 className="h-3 w-3 text-accent-rose" />
-                          {t("common.delete")}
+                          <Trash2 className="h-3 w-3 text-accent-rose" />{t("common.delete")}
                         </Button>
                       </div>
                     </div>

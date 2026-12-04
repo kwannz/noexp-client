@@ -6,14 +6,7 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { Maximize2, Minimize2, RotateCcw, X } from "lucide-react";
 import type { ArtifactPreview } from "@/core/artifacts";
-import type {
-  AskDecision,
-  AskRequest,
-  BrowserAction,
-  BrowserExecResult,
-  BrowserSpaceState,
-  PermissionMode,
-} from "@/core/bindings";
+import type { AskDecision, AskRequest, BrowserAction, BrowserExecResult, BrowserSpaceState, PermissionMode } from "@/core/bindings";
 import type { ShowToast } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
 import type { RegionId, SplitPaneTab } from "@/core/layoutModel";
@@ -23,11 +16,8 @@ import { Button, SegmentedControl, Tooltip, useReturnFocus } from "@/ui/primitiv
 import { cn } from "@/ui/utils";
 import { AskBanner } from "@/features/ask/AskBanner";
 import {
-  BrowserPane,
-  buildManualBrowserActions,
-  EMPTY_BROWSER_DRAFT,
-  normalizeBrowserUrlInput,
-  type BrowserInputDraft,
+  BrowserPane, buildManualBrowserActions, EMPTY_BROWSER_DRAFT,
+  normalizeBrowserUrlInput, type BrowserInputDraft,
 } from "@/features/browser/BrowserPane";
 import { ComputerPane } from "@/features/computer/ComputerPane";
 import { FilesPane } from "@/features/files/FilesPane";
@@ -95,83 +85,26 @@ interface SplitWorkspaceProps {
   remote?: { profileId: string; label: string; dir: string | null; ready: boolean } | null;
 }
 
-function TabLayer({
-  active,
-  open,
-  dataTab,
-  className,
-  children,
-}: {
-  active: boolean;
-  open: boolean;
-  dataTab?: string;
-  className?: string;
-  children: ReactNode;
+function TabLayer({ active, open, dataTab, className, children }: {
+  active: boolean; open: boolean; dataTab?: string; className?: string; children: ReactNode;
 }) {
   return (
-    <div
-      aria-hidden={!active}
-      data-split-tab={dataTab}
-      {...(!open || !active ? { inert: "" } : {})}
-      className={cn(
-        "absolute inset-0 transition-opacity duration-base",
-        active ? "opacity-100 pointer-events-auto z-10 visible" : "opacity-0 pointer-events-none z-0 invisible",
-        className,
-      )}
-    >
+    <div aria-hidden={!active} data-split-tab={dataTab} {...(!open || !active ? { inert: "" } : {})}
+      className={cn("absolute inset-0 transition-opacity duration-base",
+        active ? "opacity-100 pointer-events-auto z-10 visible" : "opacity-0 pointer-events-none z-0 invisible", className)}>
       {children}
     </div>
   );
 }
 
 export function SplitWorkspace({
-  open,
-  isOverlay,
-  region = "b",
-  canSwap = false,
-  isDragging,
-  onSwapPanels,
-  onResetLayout,
-  onHeaderPointerDown,
-  resolvedTheme,
-  tab,
-  onTabChange,
-  onClose,
-  focusFallback,
-  onBrowserNotice,
-  activeConvId = null,
-  workspaceCwd = null,
-  workspaceBranch = null,
-  permissionMode = "collaborate",
-  onOpenFolder,
-  sideConversationId,
-  onFileReference,
-  onFileAttach,
-  onSendReviewAnnotations,
-  onReviewWorkspaceMutated,
-  spaces,
-  spacesError,
-  onRetrySpaces,
-  activeSpaceId,
-  onSelectSpace,
-  onAllocateSpace,
-  onReleaseSpace,
-  onRunBrowserActions,
-  onPickBrowserElement,
-  lastExecResult,
-  artifact,
-  artifacts = [],
-  videoConversations = [],
-  onSelectArtifact,
-  onAskFixError,
-  onAppendToDraft,
-  localPreviewUrl = null,
-  onOpenLocalPreview,
-  onCloseLocalPreview,
-  pendingApprovals,
-  onResolveApproval,
-  fanoutBar,
-  remote = null,
+  open, isOverlay, region = "b", canSwap = false, isDragging, onSwapPanels, onResetLayout, onHeaderPointerDown,
+  resolvedTheme, tab, onTabChange, onClose, focusFallback, onBrowserNotice, activeConvId = null, workspaceCwd = null,
+  workspaceBranch = null, permissionMode = "collaborate", onOpenFolder, sideConversationId, onFileReference, onFileAttach,
+  onSendReviewAnnotations, onReviewWorkspaceMutated, spaces, spacesError, onRetrySpaces, activeSpaceId, onSelectSpace,
+  onAllocateSpace, onReleaseSpace, onRunBrowserActions, onPickBrowserElement, lastExecResult, artifact, artifacts = [],
+  videoConversations = [], onSelectArtifact, onAskFixError, onAppendToDraft, localPreviewUrl = null, onOpenLocalPreview,
+  onCloseLocalPreview, pendingApprovals, onResolveApproval, fanoutBar, remote = null,
 }: SplitWorkspaceProps) {
   const { t } = useI18n();
   const desktopAvailable = isTauriRuntime();
@@ -195,13 +128,8 @@ export function SplitWorkspace({
 
   const handleOpenTerminalAddress = (owner: string, url: string) => {
     void openTerminalAddress(openingTerminalAddress.current, owner, url, {
-      activeOwner: () => activeConvIdRef.current,
-      spaces,
-      activeSpaceId,
-      openPreview: (previewUrl) => {
-        onOpenLocalPreview(owner, previewUrl);
-        onTabChange("preview");
-      },
+      activeOwner: () => activeConvIdRef.current, spaces, activeSpaceId,
+      openPreview: (previewUrl) => { onOpenLocalPreview(owner, previewUrl); onTabChange("preview"); },
       showBrowser: () => onTabChange("browser"),
       allocateSpace: () => onAllocateSpace(),
       selectSpace: onSelectSpace,
@@ -211,9 +139,7 @@ export function SplitWorkspace({
     });
   };
 
-  useEffect(() => {
-    if (splitContainerRef.current) splitContainerRef.current.inert = !open;
-  }, [open, isOverlay]);
+  useEffect(() => { if (splitContainerRef.current) splitContainerRef.current.inert = !open; }, [open, isOverlay]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -226,9 +152,7 @@ export function SplitWorkspace({
     return () => ro.disconnect();
   }, [isOverlay]);
 
-  useEffect(() => {
-    if (isDragging && isMaximized) setIsMaximized(false);
-  }, [isDragging, isMaximized]);
+  useEffect(() => { if (isDragging && isMaximized) setIsMaximized(false); }, [isDragging, isMaximized]);
 
   const tabMarks: Partial<Record<SplitWorkspaceTab, { label?: string; dotColor?: string }>> = {
     review: { dotColor: dirtyCount > 0 ? "bg-accent-warm" : undefined },
@@ -237,157 +161,83 @@ export function SplitWorkspace({
   };
 
   const panelBody = (
-    <div
-      ref={containerRef}
-      data-workbench=""
-      className={cn(
-        "w-full h-full flex flex-col bg-surface border-hairline",
-        !isOverlay && (region === "a" ? "border-r" : "border-l"),
-      )}
-    >
-      <WorkspacePanelHeader
-        canSwap={canSwap}
-        onSwap={onSwapPanels}
-        onPointerDown={onHeaderPointerDown}
-        swapTestId="workspace-swap-btn"
+    <div ref={containerRef} data-workbench=""
+      className={cn("w-full h-full flex flex-col bg-surface border-hairline", !isOverlay && (region === "a" ? "border-r" : "border-l"))}>
+      <WorkspacePanelHeader canSwap={canSwap} onSwap={onSwapPanels} onPointerDown={onHeaderPointerDown} swapTestId="workspace-swap-btn"
         actions={
           <>
             {canSwap && onResetLayout && (
               <Tooltip label={t("layout.resetLayout")} align="end">
-                <Button variant="ghost" size="icon" onClick={onResetLayout} aria-label={t("layout.resetLayout")}>
-                  <RotateCcw className="h-3.5 w-3.5" />
-                </Button>
+                <Button variant="ghost" size="icon" onClick={onResetLayout} aria-label={t("layout.resetLayout")}><RotateCcw className="h-3.5 w-3.5" /></Button>
               </Tooltip>
             )}
             {!isOverlay && (
-              <Tooltip label={isMaximized ? t("split.restoreWidth") : t("split.expandStudio")} align="end">
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => setIsMaximized((m) => !m)}
-                  aria-label={isMaximized ? t("split.restoreWidthAria") : t("split.maximizeAria")}
-                >
+              <Tooltip label={t(isMaximized ? "split.restoreWidth" : "split.expandStudio")} align="end">
+                <Button variant="ghost" size="icon" onClick={() => setIsMaximized((m) => !m)} aria-label={t(isMaximized ? "split.restoreWidthAria" : "split.maximizeAria")}>
                   {isMaximized ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
                 </Button>
               </Tooltip>
             )}
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={() => {
-                setIsMaximized(false);
-                onClose();
-              }}
-              aria-label={t("split.closeAria")}
-            >
+            <Button variant="ghost" size="icon" onClick={() => { setIsMaximized(false); onClose(); }} aria-label={t("split.closeAria")}>
               <X className="h-4 w-4" />
             </Button>
           </>
-        }
-      >
-        <SegmentedControl
-          size="xs"
-          className="workspace-tool-tabs"
-          value={tab}
-          onChange={changeTab}
+        }>
+        <SegmentedControl size="xs" className="workspace-tool-tabs" value={tab} onChange={changeTab}
           options={toolAreaTabs(desktopAvailable).map((tool) => {
             const Icon = tool.icon;
             const mark = tabMarks[tool.id];
             return {
-              value: tool.id,
-              label: mark?.label ?? t(tool.labelKey),
+              value: tool.id, label: mark?.label ?? t(tool.labelKey),
               icon: <Icon className="h-3.5 w-3.5 shrink-0 text-ink-muted" strokeWidth={1.5} />,
               dotColor: mark?.dotColor,
             };
-          })}
-        />
+          })} />
       </WorkspacePanelHeader>
 
       <div className="relative flex-1 min-h-0 overflow-hidden">
         <TabLayer active={tab === "files"} open={open}>
-          <FilesPane
-            key={JSON.stringify([activeConvId, workspaceCwd, remote?.profileId])}
-            remote={remote}
-            conversationId={activeConvId}
-            cwd={workspaceCwd}
-            isGitRepo={workspaceStatus?.isGitRepo ?? false}
-            permissionMode={permissionMode}
-            visible={open && tab === "files"}
-            onOpenFolder={onOpenFolder}
-            sideConversationId={sideConversationId}
-            onReference={onFileReference}
+          <FilesPane key={JSON.stringify([activeConvId, workspaceCwd, remote?.profileId])} remote={remote}
+            conversationId={activeConvId} cwd={workspaceCwd} isGitRepo={workspaceStatus?.isGitRepo ?? false}
+            permissionMode={permissionMode} visible={open && tab === "files"} onOpenFolder={onOpenFolder}
+            sideConversationId={sideConversationId} onReference={onFileReference}
             onAttach={activeConvId && onFileAttach ? (relPath) => onFileAttach(relPath, activeConvId) : undefined}
             onInitGit={initWorkspaceGit}
             onWorkspaceChanged={() => {
               if (activeConvId) void useWorkspaceStore.getState().refreshStatus(activeConvId);
               onReviewWorkspaceMutated?.();
-            }}
-          />
+            }} />
         </TabLayer>
 
-        <BrowserPane
-          key={activeConvId ?? ""}
-          visible={open && tab === "browser"}
+        <BrowserPane key={activeConvId ?? ""} visible={open && tab === "browser"}
           draft={browserDrafts[activeConvId ?? ""] ?? EMPTY_BROWSER_DRAFT}
           onDraftChange={(draft) => setBrowserDrafts((drafts) => ({ ...drafts, [activeConvId ?? ""]: draft }))}
-          spaces={spaces}
-          spacesError={spacesError}
-          onRetrySpaces={onRetrySpaces}
-          activeSpaceId={activeSpaceId}
-          onSelectSpace={onSelectSpace}
-          onAllocateSpace={async (profileId) => {
-            await onAllocateSpace(profileId);
-          }}
-          onReleaseSpace={onReleaseSpace}
-          onRunBrowserActions={onRunBrowserActions}
-          onPickElement={onPickBrowserElement}
-          lastExecResult={lastExecResult}
-        />
+          spaces={spaces} spacesError={spacesError} onRetrySpaces={onRetrySpaces}
+          activeSpaceId={activeSpaceId} onSelectSpace={onSelectSpace}
+          onAllocateSpace={async (profileId) => { await onAllocateSpace(profileId); }}
+          onReleaseSpace={onReleaseSpace} onRunBrowserActions={onRunBrowserActions}
+          onPickElement={onPickBrowserElement} lastExecResult={lastExecResult} />
 
-        <LiveStudioPane
-          open={open}
-          visible={open && tab === "preview"}
-          widthPx={measuredWidth}
-          isDragging={isDragging}
-          isMaximized={isMaximized}
-          resolvedTheme={resolvedTheme}
-          artifact={artifact}
-          artifacts={artifacts}
-          videoConversations={videoConversations}
-          onSelectArtifact={onSelectArtifact}
-          onAskFixError={onAskFixError}
-          onAppendToDraft={onAppendToDraft}
-          onErrorCountChange={setErrorCount}
-          localPreviewUrl={localPreviewUrl}
-          onCloseLocalPreview={onCloseLocalPreview}
-        />
+        <LiveStudioPane open={open} visible={open && tab === "preview"} widthPx={measuredWidth}
+          isDragging={isDragging} isMaximized={isMaximized} resolvedTheme={resolvedTheme}
+          artifact={artifact} artifacts={artifacts} videoConversations={videoConversations}
+          onSelectArtifact={onSelectArtifact} onAskFixError={onAskFixError} onAppendToDraft={onAppendToDraft}
+          onErrorCountChange={setErrorCount} localPreviewUrl={localPreviewUrl} onCloseLocalPreview={onCloseLocalPreview} />
 
         <TabLayer active={tab === "terminal"} open={open}>
-          <TerminalPane
-            onOpenAddress={handleOpenTerminalAddress}
-            conversationId={activeConvId}
-            cwd={workspaceCwd}
-            branch={workspaceBranch}
-            remote={remote}
-          />
+          <TerminalPane onOpenAddress={handleOpenTerminalAddress} conversationId={activeConvId}
+            cwd={workspaceCwd} branch={workspaceBranch} remote={remote} />
         </TabLayer>
 
         <TabLayer active={tab === "review"} open={open} dataTab="review" className="flex flex-col min-h-0">
           {fanoutBar && (
-            <div data-fanout-bar-slot="" className="shrink-0 max-h-[55%] overflow-y-auto border-b border-hairline p-2 empty:hidden">
-              {fanoutBar}
-            </div>
+            <div data-fanout-bar-slot="" className="shrink-0 max-h-[55%] overflow-y-auto border-b border-hairline p-2 empty:hidden">{fanoutBar}</div>
           )}
           <div className="flex-1 min-h-0">
-            <ReviewPane
-              visible={open && tab === "review"}
-              conversationId={activeConvId}
-              workspaceCwd={workspaceCwd}
-              onSendAnnotations={(msg) => onSendReviewAnnotations?.(msg)}
-              onWorkspaceMutated={onReviewWorkspaceMutated}
+            <ReviewPane visible={open && tab === "review"} conversationId={activeConvId} workspaceCwd={workspaceCwd}
+              onSendAnnotations={(msg) => onSendReviewAnnotations?.(msg)} onWorkspaceMutated={onReviewWorkspaceMutated}
               onInitGit={initWorkspaceGit}
-              onQuote={activeConvId && onFileReference ? (quote) => onFileReference(quote, activeConvId) : undefined}
-            />
+              onQuote={activeConvId && onFileReference ? (quote) => onFileReference(quote, activeConvId) : undefined} />
           </div>
         </TabLayer>
 
@@ -399,11 +249,7 @@ export function SplitWorkspace({
       </div>
 
       {open && activeConvId && onFileReference && (tab === "terminal" || tab === "browser") && (
-        <ToolSelectionQuote
-          key={activeConvId + tab}
-          owner={activeConvId}
-          onQuote={(quote) => onFileReference(quote, activeConvId)}
-        />
+        <ToolSelectionQuote key={activeConvId + tab} owner={activeConvId} onQuote={(quote) => onFileReference(quote, activeConvId)} />
       )}
       <AskBanner approvals={pendingApprovals} onResolve={onResolveApproval} />
     </div>
@@ -418,28 +264,13 @@ export function SplitWorkspace({
   }
 
   return (
-    <aside
-      ref={splitContainerRef}
-      aria-hidden={!open}
-      style={{ contain: "layout style" }}
-      {...(!open ? { inert: "" } : {})}
-      className={cn(
-        "relative w-full h-full min-w-0 overflow-hidden",
-        isMaximized && "fixed inset-x-0 top-12 bottom-0 z-40 shadow-popover",
-      )}
-    >
-      <div
-        style={{ contain: "layout style" }}
-        className={cn(
-          "w-full h-full will-change-transform",
+    <aside ref={splitContainerRef} aria-hidden={!open} style={{ contain: "layout style" }} {...(!open ? { inert: "" } : {})}
+      className={cn("relative w-full h-full min-w-0 overflow-hidden", isMaximized && "fixed inset-x-0 top-12 bottom-0 z-40 shadow-popover")}>
+      <div style={{ contain: "layout style" }}
+        className={cn("w-full h-full will-change-transform",
           isDragging ? "transition-none" : "transition-[transform,opacity] duration-panel ease-spring",
-          open
-            ? "translate-x-0 opacity-100 pointer-events-auto"
-            : region === "a"
-              ? "-translate-x-full opacity-0 pointer-events-none"
-              : "translate-x-full opacity-0 pointer-events-none",
-        )}
-      >
+          open ? "translate-x-0 opacity-100 pointer-events-auto"
+            : region === "a" ? "-translate-x-full opacity-0 pointer-events-none" : "translate-x-full opacity-0 pointer-events-none")}>
         {panelBody}
       </div>
     </aside>

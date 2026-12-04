@@ -15,11 +15,7 @@ import { formatTriggerSummary } from "@/features/schedules/scheduleLogic";
 import { useSchedulesStore } from "@/features/schedules/store";
 
 const STALE_HISTORY = "SCH-013";
-
-interface Option {
-  id: string;
-  label: string;
-}
+interface Option { id: string; label: string }
 
 export interface ScheduleVersionsProps {
   job: ScheduleJob;
@@ -67,9 +63,7 @@ export function ScheduleVersions({ job, skills, roles, models, onClose }: Schedu
     }
   }, [job.id]);
 
-  useEffect(() => {
-    void load();
-  }, [load]);
+  useEffect(() => { void load(); }, [load]);
 
   const current = history?.versions[0];
   const version = history?.versions.find((v) => v.revision === selected) ?? null;
@@ -82,10 +76,7 @@ export function ScheduleVersions({ job, skills, roles, models, onClose }: Schedu
     try {
       const restored = await restoreVersion(job.id, version.revision, current.revision);
       await load();
-      setFeedback({
-        tone: "success",
-        text: t("schedules.versionRestored", { version: version.revision, name: restored.name }),
-      });
+      setFeedback({ tone: "success", text: t("schedules.versionRestored", { version: version.revision, name: restored.name }) });
     } catch (err) {
       logWarn("schedules", "restore_schedule_version_failed", err);
       if (parseAppError(err).code === STALE_HISTORY) {
@@ -94,40 +85,25 @@ export function ScheduleVersions({ job, skills, roles, models, onClose }: Schedu
       } else {
         setFeedback({ tone: "error", text: describeErrorSummary(err, t) ?? "" });
       }
-    } finally {
-      setBusy(false);
-    }
+    } finally { setBusy(false); }
   };
 
   const label = (options: Option[], id: string | null | undefined, none: string) =>
     !id ? none : (options.find((o) => o.id === id)?.label ?? t("schedules.missingReference", { id }));
 
   return (
-    <section
-      aria-label={t("schedules.versionsTitle", { name: job.name })}
-      className="rounded-xl border border-accent-warm/35 bg-surface p-3.5 space-y-2.5 text-xs"
-    >
-      <div className="flex items-center gap-1.5 font-semibold text-ink-primary">
-        <History className="h-3.5 w-3.5 text-accent-cool" />
-        {t("schedules.versionsTitle", { name: job.name })}
-      </div>
+    <section aria-label={t("schedules.versionsTitle", { name: job.name })} className="rounded-xl border border-accent-warm/35 bg-surface p-3.5 space-y-2.5 text-xs">
+      <div className="flex items-center gap-1.5 font-semibold text-ink-primary"><History className="h-3.5 w-3.5 text-accent-cool" />{t("schedules.versionsTitle", { name: job.name })}</div>
       {history && <p className="text-ink-secondary">{t("schedules.versionsHint", { limit: history.limit })}</p>}
       {feedback && <InlineNotice tone={feedback.tone}>{feedback.text}</InlineNotice>}
 
       {!history && !loadError && (
-        <p role="status" className="inline-flex items-center gap-1.5 text-ink-secondary">
-          <Loader2 className="h-3 w-3 animate-spin" />
-          {t("schedules.versionsLoading")}
-        </p>
+        <p role="status" className="inline-flex items-center gap-1.5 text-ink-secondary"><Loader2 className="h-3 w-3 animate-spin" />{t("schedules.versionsLoading")}</p>
       )}
       {loadError != null && (
         <div role="alert" className="space-y-1.5">
-          <InlineNotice tone="error">
-            {t("schedules.versionsFailed", { reason: describeErrorSummary(loadError, t) ?? "" })}
-          </InlineNotice>
-          <Button size="xs" variant="outline" onClick={() => void load()}>
-            {t("common.retry")}
-          </Button>
+          <InlineNotice tone="error">{t("schedules.versionsFailed", { reason: describeErrorSummary(loadError, t) ?? "" })}</InlineNotice>
+          <Button size="xs" variant="outline" onClick={() => void load()}>{t("common.retry")}</Button>
         </div>
       )}
 
@@ -135,25 +111,12 @@ export function ScheduleVersions({ job, skills, roles, models, onClose }: Schedu
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-[minmax(0,12rem)_minmax(0,1fr)]">
           <div role="listbox" aria-label={t("schedules.versions")} className="space-y-1">
             {history.versions.map((v) => (
-              <button
-                key={v.revision}
-                type="button"
-                role="option"
-                aria-selected={v.revision === selected}
-                disabled={busy}
-                onClick={() => {
-                  setSelected(v.revision);
-                  setFeedback(null);
-                }}
+              <button key={v.revision} type="button" role="option" aria-selected={v.revision === selected} disabled={busy}
+                onClick={() => { setSelected(v.revision); setFeedback(null); }}
                 className={`flex w-full items-start justify-between gap-1.5 rounded-md border px-2 py-1 text-left ${
-                  v.revision === selected
-                    ? "border-accent-warm/50 bg-[var(--accent-warm-soft)] text-ink-primary"
-                    : "border-hairline bg-elevated text-ink-secondary"
-                }`}
-              >
-                <span className="min-w-0 break-words">
-                  {t("schedules.versionOption", { version: v.revision, date: new Date(v.savedAt).toLocaleString() })}
-                </span>
+                  v.revision === selected ? "border-accent-warm/50 bg-[var(--accent-warm-soft)] text-ink-primary" : "border-hairline bg-elevated text-ink-secondary"
+                }`}>
+                <span className="min-w-0 break-words">{t("schedules.versionOption", { version: v.revision, date: new Date(v.savedAt).toLocaleString() })}</span>
                 {v.revision === current?.revision && <Badge variant="emerald">{t("common.current")}</Badge>}
               </button>
             ))}
@@ -162,48 +125,25 @@ export function ScheduleVersions({ job, skills, roles, models, onClose }: Schedu
           {version && (
             <dl className="min-w-0 space-y-1.5 rounded-lg border border-hairline bg-elevated/60 p-2.5">
               <Field term={t("schedules.fieldName")}>{version.definition.name}</Field>
-              <Field term={t("schedules.fieldPrompt")}>
-                <span className="whitespace-pre-wrap">{version.definition.prompt}</span>
-              </Field>
-              <Field term={t("schedules.fieldSkill")}>
-                {label(skills, version.definition.skillId, t("schedules.fieldSkillNone"))}
-              </Field>
-              <Field term={t("schedules.fieldRole")}>
-                {label(roles, version.definition.roleId, t("schedules.fieldRoleNone"))}
-              </Field>
-              <Field term={t("schedules.fieldModel")}>
-                {label(models, version.definition.model, t("schedules.fieldModelConversation"))}
-              </Field>
+              <Field term={t("schedules.fieldPrompt")}><span className="whitespace-pre-wrap">{version.definition.prompt}</span></Field>
+              <Field term={t("schedules.fieldSkill")}>{label(skills, version.definition.skillId, t("schedules.fieldSkillNone"))}</Field>
+              <Field term={t("schedules.fieldRole")}>{label(roles, version.definition.roleId, t("schedules.fieldRoleNone"))}</Field>
+              <Field term={t("schedules.fieldModel")}>{label(models, version.definition.model, t("schedules.fieldModelConversation"))}</Field>
               <Field term={t("schedules.fieldTrigger")}>
                 <span className="font-mono">{formatTriggerSummary(version.definition.trigger)}</span>
-                {version.definition.timeoutSecs != null && (
-                  <span className="text-ink-muted"> · {t("schedules.versionTimeout", { secs: version.definition.timeoutSecs })}</span>
-                )}
+                {version.definition.timeoutSecs != null && <span className="text-ink-muted"> · {t("schedules.versionTimeout", { secs: version.definition.timeoutSecs })}</span>}
               </Field>
-              {version.definition.tags.length > 0 && (
-                <Field term={t("common.tags")}>{version.definition.tags.map((tag) => `#${tag}`).join(" ")}</Field>
-              )}
+              {version.definition.tags.length > 0 && <Field term={t("common.tags")}>{version.definition.tags.map((tag) => `#${tag}`).join(" ")}</Field>}
             </dl>
           )}
         </div>
       )}
 
-      {missing && version?.revision !== current?.revision && (
-        <p role="note" className="text-accent-rose">
-          {t("schedules.missingReferenceRestore", { id: missing })}
-        </p>
-      )}
+      {missing && version?.revision !== current?.revision && <p role="note" className="text-accent-rose">{t("schedules.missingReferenceRestore", { id: missing })}</p>}
 
       <div className="flex justify-end gap-1.5 pt-1">
-        <Button size="sm" variant="ghost" onClick={onClose}>
-          {t("common.close")}
-        </Button>
-        <Button
-          size="sm"
-          variant="accent"
-          disabled={busy || !version || version.revision === current?.revision || missing !== null}
-          onClick={() => void restore()}
-        >
+        <Button size="sm" variant="ghost" onClick={onClose}>{t("common.close")}</Button>
+        <Button size="sm" variant="accent" disabled={busy || !version || version.revision === current?.revision || missing !== null} onClick={() => void restore()}>
           {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <RotateCcw className="h-3 w-3" />}
           {t("schedules.restoreVersion")}
         </Button>

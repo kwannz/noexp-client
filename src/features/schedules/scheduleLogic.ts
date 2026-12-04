@@ -8,10 +8,8 @@ import type { TranslationKey } from "@/core/i18n";
 import { randomUuid } from "@/core/randomId";
 
 export type IntervalUnit = "seconds" | "minutes" | "hours";
-
-export function isIntervalUnit(raw: unknown): raw is IntervalUnit {
-  return raw === "seconds" || raw === "minutes" || raw === "hours";
-}
+export const isIntervalUnit = (raw: unknown): raw is IntervalUnit =>
+  raw === "seconds" || raw === "minutes" || raw === "hours";
 
 export const CRON_PRESETS: ReadonlyArray<{ label: string; expr: string }> = [
   { label: "Every 15m", expr: "*/15 * * * *" },
@@ -43,11 +41,8 @@ function validateCronSegment(segment: string, min: number, max: number, fieldNam
     if (rangeParts.length !== 2 || !/^\d+$/.test(rangeParts[0]) || !/^\d+$/.test(rangeParts[1])) {
       return `Invalid range in ${fieldName}: "${base}"`;
     }
-    const start = Number.parseInt(rangeParts[0], 10);
-    const end = Number.parseInt(rangeParts[1], 10);
-    return start < min || end > max || start > end
-      ? `Range ${start}-${end} out of bounds (${min}-${max}) in ${fieldName}`
-      : null;
+    const start = Number.parseInt(rangeParts[0], 10), end = Number.parseInt(rangeParts[1], 10);
+    return start < min || end > max || start > end ? `Range ${start}-${end} out of bounds (${min}-${max}) in ${fieldName}` : null;
   }
   if (!/^\d+$/.test(base)) return `Invalid token "${base}" in ${fieldName}`;
   const value = Number.parseInt(base, 10);
@@ -59,7 +54,6 @@ export function validateCronExpr(expr: string): { valid: boolean; reason?: strin
   if (!trimmed) return { valid: false, reason: "Cron expression is required" };
   const fields = trimmed.split(/\s+/);
   if (fields.length !== 5) return { valid: false, reason: `Expected 5 space-separated fields (got ${fields.length})` };
-
   for (let i = 0; i < 5; i++) {
     const { name, min, max } = CRON_FIELD_BOUNDS[i];
     for (const seg of fields[i].split(",")) {
@@ -71,10 +65,10 @@ export function validateCronExpr(expr: string): { valid: boolean; reason?: strin
   return { valid: true };
 }
 
-export function toIntervalSeconds(value: number, unit: IntervalUnit): number {
+export const toIntervalSeconds = (value: number, unit: IntervalUnit): number => {
   const safe = Math.max(1, Math.floor(value));
   return unit === "hours" ? safe * 3600 : unit === "minutes" ? safe * 60 : safe;
-}
+};
 
 export function fromIntervalSeconds(secs: number): { value: number; unit: IntervalUnit } {
   if (secs >= 3600 && secs % 3600 === 0) return { value: secs / 3600, unit: "hours" };
@@ -83,35 +77,17 @@ export function fromIntervalSeconds(secs: number): { value: number; unit: Interv
 }
 
 export function formatTriggerSummary(trigger: ScheduleTrigger): string {
-  switch (trigger.kind) {
-    case "interval": {
-      const { value, unit } = fromIntervalSeconds(trigger.secs);
-      return `every ${value}${unit === "hours" ? "h" : unit === "minutes" ? "m" : "s"}`;
-    }
-    case "cron":
-      return `cron: ${trigger.expr}`;
-    case "once":
-      return `once: ${trigger.runAt.slice(0, 16).replace("T", " ")}`;
-  }
+  if (trigger.kind === "cron") return `cron: ${trigger.expr}`;
+  if (trigger.kind === "once") return `once: ${trigger.runAt.slice(0, 16).replace("T", " ")}`;
+  const { value, unit } = fromIntervalSeconds(trigger.secs);
+  return `every ${value}${unit === "hours" ? "h" : unit === "minutes" ? "m" : "s"}`;
 }
 
 export function createBlankScheduleJob(): ScheduleJob {
   return {
-    id: `job-${randomUuid()}`,
-    name: "",
-    prompt: "",
-    skillId: null,
-    roleId: null,
-    conversationId: null,
-    model: null,
-    trigger: { kind: "interval", secs: 3600 },
-    enabled: true,
-    tags: [],
-    nextRunAt: null,
-    lastRunAt: null,
-    lastStatus: null,
-    runCount: 0,
-    updatedAt: new Date().toISOString(),
+    id: `job-${randomUuid()}`, name: "", prompt: "", skillId: null, roleId: null, conversationId: null,
+    model: null, trigger: { kind: "interval", secs: 3600 }, enabled: true, tags: [],
+    nextRunAt: null, lastRunAt: null, lastStatus: null, runCount: 0, updatedAt: new Date().toISOString(),
   };
 }
 
@@ -130,13 +106,8 @@ export function createScheduleFromRequest(
   const prompt = message.content.trim();
   if (!prompt || message.role !== "user" || message.conversationId !== conversation.id) return null;
   return {
-    ...createBlankScheduleJob(),
-    name: conversation.title,
-    prompt,
-    conversationId: conversation.id,
-    skillId: conversation.skillId,
-    model: conversation.activeModel,
-    enabled: false,
+    ...createBlankScheduleJob(), name: conversation.title, prompt, conversationId: conversation.id,
+    skillId: conversation.skillId, model: conversation.activeModel, enabled: false,
   };
 }
 
@@ -158,37 +129,17 @@ const TASK_FILE_FORMAT = "noexp.schedule";
 const TASK_FILE_VERSION = 1;
 
 export function exportScheduleDefinition(job: ScheduleJob): string {
-  const { name, prompt, skillId, roleId, model, timeoutSecs, trigger, tags } = job;
+  const { name, prompt, skillId = null, roleId = null, model = null, timeoutSecs = null, trigger, tags } = job;
   return JSON.stringify(
-    {
-      format: TASK_FILE_FORMAT,
-      version: TASK_FILE_VERSION,
-      job: {
-        name,
-        prompt,
-        skillId: skillId ?? null,
-        roleId: roleId ?? null,
-        model: model ?? null,
-        timeoutSecs: timeoutSecs ?? null,
-        trigger,
-        tags,
-      },
-    },
+    { format: TASK_FILE_FORMAT, version: TASK_FILE_VERSION, job: { name, prompt, skillId, roleId, model, timeoutSecs, trigger, tags } },
     null,
     2,
   );
 }
 
 export type ScheduleFileReason =
-  | "notJson"
-  | "notTaskFile"
-  | "unsupportedVersion"
-  | "noJob"
-  | "badTags"
-  | "badTimeout"
-  | "badTrigger"
-  | "badField"
-  | "invalidJob";
+  | "notJson" | "notTaskFile" | "unsupportedVersion" | "noJob"
+  | "badTags" | "badTimeout" | "badTrigger" | "badField" | "invalidJob";
 
 export const SCHEDULE_FILE_REASON_KEYS: Record<ScheduleFileReason, TranslationKey> = {
   notJson: "schedules.fileReason.notJson",
@@ -203,19 +154,14 @@ export const SCHEDULE_FILE_REASON_KEYS: Record<ScheduleFileReason, TranslationKe
 };
 
 export class ScheduleFileError extends Error {
-  constructor(
-    readonly reason: ScheduleFileReason,
-    detail: string,
-    readonly field?: string,
-  ) {
+  constructor(readonly reason: ScheduleFileReason, detail: string, readonly field?: string) {
     super(detail);
     this.name = "ScheduleFileError";
   }
 }
 
-function isObject(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === "object" && !Array.isArray(value);
-}
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  Boolean(value) && typeof value === "object" && !Array.isArray(value);
 
 function optionalText(value: unknown, field: string): string | null {
   if (value == null) return null;
@@ -235,29 +181,16 @@ function importedTrigger(source: unknown): ScheduleTrigger {
 }
 
 function stringArrayOrNull(val: unknown): string[] | null {
-  if (!Array.isArray(val)) return null;
-  const out: string[] = [];
-  for (const item of val) {
-    if (typeof item !== "string") return null;
-    out.push(item);
-  }
-  return out;
+  if (!Array.isArray(val) || !val.every((item): item is string => typeof item === "string")) return null;
+  return [...val];
 }
 
 export function importScheduleDefinition(text: string): ScheduleJob {
   let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch (err) {
-    if (!(err instanceof SyntaxError)) throw err;
-    throw new ScheduleFileError("notJson", err.message);
-  }
-  if (!isObject(parsed) || parsed.format !== TASK_FILE_FORMAT) {
-    throw new ScheduleFileError("notTaskFile", `not a ${TASK_FILE_FORMAT} file`);
-  }
-  if (parsed.version !== TASK_FILE_VERSION) {
-    throw new ScheduleFileError("unsupportedVersion", `version ${String(parsed.version)} is not ${TASK_FILE_VERSION}`);
-  }
+  try { parsed = JSON.parse(text); }
+  catch (err) { throw err instanceof SyntaxError ? new ScheduleFileError("notJson", err.message) : err; }
+  if (!isObject(parsed) || parsed.format !== TASK_FILE_FORMAT) throw new ScheduleFileError("notTaskFile", `not a ${TASK_FILE_FORMAT} file`);
+  if (parsed.version !== TASK_FILE_VERSION) throw new ScheduleFileError("unsupportedVersion", `version ${String(parsed.version)} is not ${TASK_FILE_VERSION}`);
   const job = parsed.job;
   if (!isObject(job)) throw new ScheduleFileError("noJob", "job must be an object");
   const tags = stringArrayOrNull(job.tags);
@@ -265,12 +198,7 @@ export function importScheduleDefinition(text: string): ScheduleJob {
 
   let timeoutSecs: number | null = null;
   if (job.timeoutSecs != null) {
-    if (
-      typeof job.timeoutSecs !== "number" ||
-      !Number.isInteger(job.timeoutSecs) ||
-      job.timeoutSecs < 1 ||
-      job.timeoutSecs > 0xffffffff
-    ) {
+    if (typeof job.timeoutSecs !== "number" || !Number.isInteger(job.timeoutSecs) || job.timeoutSecs < 1 || job.timeoutSecs > 0xffffffff) {
       throw new ScheduleFileError("badTimeout", "timeoutSecs must be a whole number of seconds, at least 1");
     }
     timeoutSecs = job.timeoutSecs;
