@@ -205,7 +205,7 @@ jobs:
         run: |
           mapfile -t assets < <(find release -type f ! -name latest.json | sort)
           gh release create "$TAG" --verify-tag --draft --title "noexp $TAG" \
-            --notes "Signed desktop installers for macOS (universal), Windows (x64) and Linux (x64, arm64). Changes: docs/CHANGELOG.md." \
+            --notes "Signed desktop installers for macOS (universal), Windows (x64) and Linux (x64, arm64)." \
             "${assets[@]}"
           gh release upload "$TAG" release/latest.json
           gh release edit "$TAG" --draft=false --latest

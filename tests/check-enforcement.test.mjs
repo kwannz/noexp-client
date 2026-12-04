@@ -289,12 +289,13 @@ test("Rule 22 (hardcoded-secrets) blocks real secrets while sparing ask-* identi
   });
 });
 
-test("Rule 23 (repo-hygiene) enforces 0.1.0 version lock and bans stage-named production files", async () => {
+test("Rule 23 (repo-hygiene) enforces 0.1.0 version lock, bans stage-named production files, and caps AGENTS.md root prose", async () => {
   await withTmpRepo("noexp-enforce-r23-", async (tmp, write) => {
     await write("package.json", '{"name":"noexp","version":"0.1.0"}\n');
     await write("Cargo.toml", '[workspace.package]\nversion = "0.1.0"\n');
     await write("crates/desktop/tauri.conf.json", '{"version":"0.1.0"}\n');
     await write("crates/store/src/migrations/v053_demo.rs", "pub fn apply() {}\n");
+    await write("AGENTS.md", `${"# rule\n".repeat(15)}`);
     assert.deepEqual((await checkRepoHygiene(tmp)).findings, []);
 
     await write("package.json", '{"name":"noexp","version":"0.2.0"}\n');
@@ -302,11 +303,13 @@ test("Rule 23 (repo-hygiene) enforces 0.1.0 version lock and bans stage-named pr
     await write("crates/desktop/tauri.conf.json", '{"version":"0.2.0"}\n');
     await write("src/stage5_panel.tsx", "export const x = 1;\n");
     await write("crates/core/src/round3_fix.rs", "pub fn f() {}\n");
+    await write("AGENTS.md", `${"# rule\n".repeat(16)}`);
     const res = await checkRepoHygiene(tmp);
-    assert.equal(res.findings.length, 5, JSON.stringify(res.findings));
+    assert.equal(res.findings.length, 6, JSON.stringify(res.findings));
     assert.deepEqual(
       res.findings.map((f) => f.file).sort(),
       [
+        "AGENTS.md",
         "Cargo.toml",
         "crates/core/src/round3_fix.rs",
         "crates/desktop/tauri.conf.json",
@@ -314,5 +317,16 @@ test("Rule 23 (repo-hygiene) enforces 0.1.0 version lock and bans stage-named pr
         "src/stage5_panel.tsx",
       ],
     );
+    assert.match(
+      res.findings.find((f) => f.file === "AGENTS.md").message,
+      /16 lines \(limit 15\)/,
+    );
+
+    // Byte budget exceeded even when line count <= 15
+    await write("AGENTS.md", `# root\n${"a".repeat(1501)}\n`);
+    const overBytes = await checkRepoHygiene(tmp);
+    const agentsFindings = overBytes.findings.filter((f) => f.file === "AGENTS.md");
+    assert.equal(agentsFindings.length, 1, JSON.stringify(agentsFindings));
+    assert.match(agentsFindings[0].message, /bytes \(limit 1500\)/);
   });
 });

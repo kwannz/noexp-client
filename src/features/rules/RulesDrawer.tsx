@@ -113,7 +113,9 @@ export function RulesDrawer({ open, onClose, onNotice }: RulesDrawerProps) {
               <Lock className="h-3.5 w-3.5 text-accent-rose" />
               {t("rules.fixedSection")}
             </h3>
-            <Badge variant="danger">{snapshot?.fixedRules.length ?? 0}</Badge>
+            {snapshot !== null && (
+              <Badge variant="danger">{snapshot.fixedRules.length}</Badge>
+            )}
           </div>
           <p className="text-[11.5px] text-ink-muted">{t("rules.fixedHint")}</p>
           <div className="flex flex-wrap gap-1.5">
@@ -168,11 +170,17 @@ export function RulesDrawer({ open, onClose, onNotice }: RulesDrawerProps) {
             </div>
           </div>
 
-          {(snapshot?.exceptions.length ?? 0) === 0 ? (
+          {snapshot === null ? (
+            loading ? (
+              <p role="status" className="text-[11.5px] text-ink-muted">
+                {t("common.loading")}
+              </p>
+            ) : null
+          ) : snapshot.exceptions.length === 0 ? (
             <p className="text-[11.5px] text-ink-muted">{t("rules.noExceptions")}</p>
           ) : (
             <ul className="space-y-1.5">
-              {snapshot?.exceptions.map((ex) => (
+              {snapshot.exceptions.map((ex) => (
                 <li
                   key={ex.id}
                   className="flex items-center justify-between gap-2 rounded-lg border border-hairline bg-canvas px-2.5 py-1.5 text-[11.5px]"
@@ -254,11 +262,17 @@ export function RulesDrawer({ open, onClose, onNotice }: RulesDrawerProps) {
             </div>
           </div>
 
-          {(snapshot?.userRules.length ?? 0) === 0 ? (
+          {snapshot === null ? (
+            loading ? (
+              <p role="status" className="text-[11.5px] text-ink-muted">
+                {t("common.loading")}
+              </p>
+            ) : null
+          ) : snapshot.userRules.length === 0 ? (
             <p className="text-[11.5px] text-ink-muted">{t("rules.noUserRules")}</p>
           ) : (
             <ul className="space-y-1.5">
-              {snapshot?.userRules.map((r) => (
+              {snapshot.userRules.map((r) => (
                 <li
                   key={r.id}
                   className="flex items-center justify-between gap-2 rounded-lg border border-hairline bg-canvas px-2.5 py-1.5 text-[11.5px]"
