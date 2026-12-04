@@ -24,7 +24,7 @@ impl AppContext {
         for bot in &bots {
             self.store.require_offered_model(&bot.model_id)?;
             if let Some(role) = bot.role.as_deref().filter(|role| !role.trim().is_empty()) {
-                core::run::role_resolution::resolve_agent_role(self.store.as_ref(), role)?;
+                core::orchestrate::roles::resolve_agent_role(self.store.as_ref(), role)?;
             }
         }
         for bot in &bots {

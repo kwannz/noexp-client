@@ -20,8 +20,9 @@ import { deferCleanup } from "./helpers/cleanup.mjs";
 const OUT_DIR = path.resolve(".test-cache/creao-mcp-mentions");
 const DEMO = path.resolve("examples/mcp-demo-plugin/server.mjs");
 const PLUGIN_ID = "creao06-demo";
-const ECHO = `plugin__${PLUGIN_ID}__echo_text`;
-const SUM = `plugin__${PLUGIN_ID}__sum_numbers`;
+const SERVER_ID = "creao06_demo";
+const ECHO = `mcp__${SERVER_ID}__echo_text`;
+const SUM = `mcp__${SERVER_ID}__sum_numbers`;
 
 test.after(async () => {
   await rm(OUT_DIR, { recursive: true, force: true });
@@ -175,7 +176,7 @@ test("[CREAO-06] @ in the running app inserts an enabled MCP tool's name, the mo
   await client.command("disable_plugin", { pluginId: PLUGIN_ID });
   await typeText("@");
   await until(async () => (await status()) === "No MCP tools are enabled. Enable them in MCP Plugins.", "The menu says no MCP tool is enabled");
-  assert.ok(!(await options()).some((label) => label.startsWith("plugin__")), "no MCP tool is offered");
+  assert.ok(!(await options()).some((label) => label.startsWith("mcp__")), "no MCP tool is offered");
   assert.ok((await options()).includes("ego lite"), "the other @ items are still offered");
   // Leaving the draft closes the menu; it does not stay open over other surfaces.
   await js(`document.querySelector('.workspace-composer textarea').blur()`);

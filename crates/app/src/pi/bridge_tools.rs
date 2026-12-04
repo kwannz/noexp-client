@@ -6,16 +6,16 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use core::guard::mode_policy::delegated_permission_mode;
-use core::tools::browser_ssh::review::{run_guarded_browser_actions, BrowserGuardOutcome};
+use core::tools::browser_ssh::review::{run_guarded_browser_actions_on_page, BrowserGuardOutcome};
 use core::tools::{
     capture_authorized_screenshot, execute_guarded_computer_action,
     list_permitted_computer_windows, snapshot_authorized_window, verify_computer_target_privacy,
     ComputerCallContext,
 };
 use kernel::{
-    AppError, AppResult, BrowserAction, ComputerActionRequest, ComputerDriver,
-    ComputerScreenshotRequest, ComputerSnapshotRequest, EventSink, MemorySource, RunEvent,
-    SshExecRequest,
+    AppError, AppResult, BrowserAction, BrowserControlState, BrowserExecResult,
+    ComputerActionRequest, ComputerDriver, ComputerScreenshotRequest, ComputerSnapshotRequest,
+    EventSink, MemorySource, RunEvent, SshExecRequest,
 };
 use serde_json::{json, Value};
 
@@ -133,6 +133,12 @@ impl PiTurnBridgeContext {
             .and_then(Value::as_bool)
             .unwrap_or(false);
 
+        let page_label = params
+            .get("page_id")
+            .or_else(|| params.get("page_label"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
         let conv = self.store.get_conversation(&self.conversation_id)?;
         let requested_space = params
             .get("space_id")
@@ -147,7 +153,15 @@ impl PiTurnBridgeContext {
             Some(sid) => {
                 let spaces = self.browser.list_spaces().await?;
                 match spaces.into_iter().find(|s| s.space_id == sid) {
-                    Some(found) => found,
+                    Some(found) => {
+                        let _updated = self.store.update_conversation_browser_state(
+                            &self.conversation_id,
+                            None,
+                            Some(BrowserControlState::Agent),
+                            Some(Some(&found.space_id)),
+                        );
+                        found
+                    }
                     None => {
                         let created = self
                             .browser
@@ -156,6 +170,12 @@ impl PiTurnBridgeContext {
                                 conv.browser_profile_id.clone(),
                             )
                             .await?;
+                        let _updated = self.store.update_conversation_browser_state(
+                            &self.conversation_id,
+                            None,
+                            Some(BrowserControlState::Agent),
+                            Some(Some(&created.space_id)),
+                        );
                         sink_adapter.emit(RunEvent::BrowserSpaceUpdated(created.clone()));
                         created
                     }
@@ -172,7 +192,7 @@ impl PiTurnBridgeContext {
                 if let Err(err) = self.store.update_conversation_browser_state(
                     &self.conversation_id,
                     None,
-                    None,
+                    Some(BrowserControlState::Agent),
                     Some(Some(&created.space_id)),
                 ) {
                     tracing::warn!(
@@ -188,8 +208,36 @@ impl PiTurnBridgeContext {
             }
         };
 
+        let close_space = finish_space || task_done_cleanup;
+        if actions.is_empty() && close_space {
+            let _finished = self.browser.finish_space(&space.space_id).await;
+            let _cleared = self.store.update_conversation_browser_state(
+                &self.conversation_id,
+                None,
+                Some(BrowserControlState::Idle),
+                Some(None),
+            );
+            let res = BrowserExecResult {
+                space_id: space.space_id,
+                url: space.url,
+                title: "Closed browsing space".to_string(),
+                semantic_snapshot: String::new(),
+                screenshot_base64: None,
+                step_logs: vec!["finished_space".to_string()],
+                cleaned_up: true,
+            };
+            return Ok(json!({
+                "content": [{ "type": "text", "text": serde_json::to_string(&res)? }],
+                "details": res
+            }));
+        }
+
+        let want_shot = capture_screenshot
+            || actions
+                .iter()
+                .any(|a| matches!(a, BrowserAction::Screenshot));
         let mut cancel_rx = self.cancel_rx.clone();
-        let outcome = run_guarded_browser_actions(
+        let outcome = run_guarded_browser_actions_on_page(
             self.store.as_ref(),
             self.browser.as_ref(),
             self.approvals.as_ref(),
@@ -197,18 +245,28 @@ impl PiTurnBridgeContext {
             &self.conversation_id,
             self.sequencer.message_id(),
             &space.space_id,
+            page_label,
             Some(&space.url),
             space.last_snapshot_summary.as_deref(),
             &actions,
             task_done_cleanup,
+            want_shot,
             true,
             &mut cancel_rx,
             &sink_adapter,
         )
         .await?;
 
-        if finish_space {
-            let _released = self.browser.release_space(&space.space_id).await;
+        if close_space {
+            if finish_space && !task_done_cleanup {
+                let _finished = self.browser.finish_space(&space.space_id).await;
+            }
+            let _cleared = self.store.update_conversation_browser_state(
+                &self.conversation_id,
+                None,
+                Some(BrowserControlState::Idle),
+                Some(None),
+            );
         } else if let Ok(spaces) = self.browser.list_spaces().await {
             if let Some(updated) = spaces.into_iter().find(|s| s.space_id == space.space_id) {
                 sink_adapter.emit(RunEvent::BrowserSpaceUpdated(updated));
@@ -218,7 +276,7 @@ impl PiTurnBridgeContext {
         match outcome {
             BrowserGuardOutcome::Completed(mut res) => {
                 let mut content = Vec::new();
-                let maybe_img = if capture_screenshot {
+                let maybe_img = if want_shot {
                     res.screenshot_base64.take()
                 } else {
                     res.screenshot_base64 = None;
@@ -238,6 +296,12 @@ impl PiTurnBridgeContext {
                 Ok(json!({ "content": content, "details": res }))
             }
             BrowserGuardOutcome::HandedOff(info) => {
+                let _handed = self.store.update_conversation_browser_state(
+                    &self.conversation_id,
+                    None,
+                    Some(BrowserControlState::HandedOff),
+                    Some(Some(&space.space_id)),
+                );
                 let text = serde_json::to_string(&info)?;
                 Ok(json!({
                     "content": [{ "type": "text", "text": text }],

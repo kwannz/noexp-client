@@ -9,7 +9,6 @@ pub mod ego;
 pub mod narration;
 mod open;
 pub mod pi;
-pub mod plugin_host;
 mod process;
 pub mod ssh;
 pub mod terminal;
@@ -33,11 +32,6 @@ pub use pi::{
     PiExtensionUiResponse, PiLaunchSpec, PiPoolConfig, PiPoolLease, PiPoolTelemetry, PiProcess,
     PiProcessPool, PiRpcEvent, PiRpcResponse, PiSandboxPolicy, PiSessionTarget, SessionFileLock,
     VerifiedPiBinary, MAX_PI_POOL_PROCESSES,
-};
-pub use plugin_host::{
-    build_plugin_env, compute_entry_hash, compute_manifest_hash, sanitize_plugin_tool_description,
-    sha256_file, sha256_hex, stamp_manifest_hashes, verify_manifest_integrity, IntegrityCheck,
-    McpStdioPluginHost, DEFAULT_PLUGIN_RPC_TIMEOUT_MS, MAX_PLUGIN_TOOL_DESCRIPTION_CHARS,
 };
 pub use ssh::{resolve_ssh_binary, SystemSshExecutor, DEFAULT_SSH_TIMEOUT_SECS};
 pub use terminal::{

@@ -130,8 +130,6 @@ impl AppContext {
     /// Returns how many runs or operations were stopped.
     pub async fn stop_computer_control(&self) -> AppResult<usize> {
         let _driver = self.desktop_driver()?;
-        let pi_stopped = self.pi.stop_computer_control().await?;
-        let runner_stopped = self.runner.stop_computer_control().await?;
-        Ok(pi_stopped + runner_stopped)
+        self.pi.stop_computer_control().await
     }
 }

@@ -125,8 +125,8 @@ impl SqliteStore {
         .ok_or_else(|| AppError::NotFound(format!("Offloaded ref not found: {clean_ref}")))
     }
 
-    // integration-test-hook: crates/core/src/tests/unit.rs
-    pub fn count_stored_outputs(&self) -> AppResult<usize> {
+    #[cfg(test)]
+    pub(crate) fn count_stored_outputs(&self) -> AppResult<usize> {
         let conn = self.lock_conn()?;
         let count: i64 = conn
             .query_row("SELECT COUNT(*) FROM offloaded_refs", [], |row| row.get(0))

@@ -5,10 +5,10 @@ use kernel::{GlobalConfig, PermissionMode};
 
 #[test]
 fn invalid_persisted_user_rules_deny_browser_ssh_and_plugin() {
+    use core::guard::rules::evaluate_user_rules;
     use core::guard::user_rules::load_guard_policy_for_target;
     use core::guard::{assess_ssh_command_with_policy, evaluate_browser_risk_with_policy};
-    use core::tools::plugin_tool::assess_plugin_tool_call;
-    use kernel::{BrowserAction, UserGuardRule, UserRuleAction};
+    use kernel::{BrowserAction, RiskCategory, UserGuardRule, UserRuleAction};
 
     let store = store::SqliteStore::open_in_memory().unwrap();
     store
@@ -39,8 +39,15 @@ fn invalid_persisted_user_rules_deny_browser_ssh_and_plugin() {
         &policy,
     );
     assert!(browser.denied_by_policy);
-    let plugin = assess_plugin_tool_call("test", "read", &serde_json::json!({}), &policy);
-    assert!(plugin.is_some_and(|f| f.denied_by_policy));
+    let plugin = evaluate_user_rules(
+        &policy,
+        "mcp__test__read {}",
+        None,
+        None,
+        &["MCP tool mcp__test__read".to_string()],
+        RiskCategory::ExternalSubmit,
+    );
+    assert!(plugin.iter().any(|f| f.denied_by_policy));
 }
 
 #[test]

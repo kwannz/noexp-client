@@ -13,13 +13,54 @@ use std::time::Duration;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use ts_rs::TS;
 
 use crate::events::GatewayReportedUsage;
 use crate::secret::Secret;
 use crate::types::{Attachment, GatewayTransport, MessageRole, TokenUsage};
 
+/// Response returned immediately when an asynchronous conversation run is accepted and spawned.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RunStartedResponse {
+    pub run_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub user_message_id: Option<String>,
+    pub assistant_message_id: String,
+}
+
 /// Zero-loopback-port `ctx.ui.editor` bridge title prefix used between bundled `sidecar/pi-extension` and `app::pi::bridge`.
 pub const PI_BRIDGE_TITLE_PREFIX: &str = "__noexp_bridge_v1__:";
+
+/// Sanitizes an MCP server or tool identifier segment using `pi` v1.7.0's exact `[a-zA-Z0-9_]` rule.
+pub fn sanitize_mcp_identifier(raw: &str) -> String {
+    let out: String = raw
+        .trim()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if out.is_empty() {
+        "mcp".to_string()
+    } else {
+        out
+    }
+}
+
+/// Formats the exact model-facing MCP tool name (`mcp__<server>__<tool>`) registered by `pi` v1.7.0.
+pub fn format_mcp_tool_name(plugin_id: &str, tool_name: &str) -> String {
+    format!(
+        "mcp__{}__{}",
+        sanitize_mcp_identifier(plugin_id),
+        sanitize_mcp_identifier(tool_name)
+    )
+}
 
 /// Canonical built-in workspace tools exposed natively by `pi` v1.7.0.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

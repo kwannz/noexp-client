@@ -5,7 +5,7 @@
 use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use core::context::recall::{auto_distill_pure_user_memories, DistillableTurn};
 use drivers::pi::PiSessionTarget;
@@ -138,9 +138,28 @@ fn parse_retry_after_from_detail(detail: &str) -> Option<Duration> {
     None
 }
 
-fn is_pre_delta_retryable(code: &str, detail: &str) -> bool {
+pub(super) fn is_pre_delta_retryable(code: &str, detail: &str) -> bool {
     let (_, class) = classify_proxy_error_code(code, detail);
-    class == ErrorClass::Transient && !detail.to_ascii_lowercase().contains("first-byte timeout")
+    if class != ErrorClass::Transient {
+        return false;
+    }
+    if code
+        .strip_prefix("NET-")
+        .and_then(|s| s.parse::<u16>().ok())
+        == Some(60)
+    {
+        return true;
+    }
+    if detail.starts_with("Gateway request failed:") {
+        return true;
+    }
+    if let Some((_, rest)) = detail.split_once(" returned HTTP ") {
+        let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if let Ok(status) = digits.parse::<u16>() {
+            return matches!(status, 408 | 429 | 500 | 502 | 503 | 504);
+        }
+    }
+    false
 }
 
 pub(super) fn drain_sideband(
@@ -238,22 +257,36 @@ impl PiRuntime {
         &self,
         conv_id: &str,
         bound_ws: Option<&Path>,
+        pre_req_start: Instant,
         sequencer: &PiRunSequencer,
     ) {
-        let Some(ws_dir) = bound_ws else {
+        let (Some(ws_dir), Some(host)) = (bound_ws, self.workspace_host()) else {
             return;
         };
-        let Some(host) = self.workspace_host() else {
-            return;
-        };
+        let t_cp = Instant::now();
         let active_str = ws_dir.to_string_lossy().into_owned();
-        if !host.is_git_worktree(&active_str).await.unwrap_or(false) {
-            sequencer.record_trace(
-                "turn_checkpoint_unavailable",
-                None,
-                "bound folder is not a Git repository",
-            );
-            return;
+        match host.inspect_workspace(&active_str, None).await {
+            Ok(st) if !st.is_git_repo => {
+                sequencer.record_trace(
+                    "turn_checkpoint_unavailable",
+                    None,
+                    "bound folder is not a Git repository",
+                );
+                return;
+            }
+            Err(err) => {
+                sequencer.record_trace(
+                    "turn_checkpoint_unavailable",
+                    Some(err.code()),
+                    &format!("could not inspect workspace: {err}"),
+                );
+                sequencer.emit_non_terminal_error(
+                    err.code(),
+                    format!("Running with no checkpoint (could not inspect workspace): {err}"),
+                );
+                return;
+            }
+            Ok(_) => {}
         }
         let user_turns = self
             .store()
@@ -262,15 +295,35 @@ impl PiRuntime {
             .unwrap_or(1);
         let turn_idx = u32::try_from(user_turns).map_or(u32::MAX, |n| n.max(1));
         let label = format!("Turn {turn_idx}");
-        if let Ok(cp) = host
+        match host
             .create_turn_checkpoint(conv_id, &active_str, turn_idx, &label)
             .await
         {
-            if self.store().save_git_checkpoint(&cp).is_ok() {
+            Ok(cp) => {
+                if self.store().save_git_checkpoint(&cp).is_ok() {
+                    sequencer.record_trace(
+                        "turn_checkpoint",
+                        None,
+                        &format!("turn={turn_idx} id={} files={}", cp.id, cp.files_changed),
+                    );
+                }
+                let cp_ms = (t_cp.elapsed().as_secs_f64() * 1000.0).max(0.001);
+                let pre_ms = (pre_req_start.elapsed().as_secs_f64() * 1000.0).max(cp_ms);
                 sequencer.record_trace(
-                    "turn_checkpoint",
+                    "latency_breakdown",
                     None,
-                    &format!("turn={turn_idx} id={} files={}", cp.id, cp.files_changed),
+                    &format!("checkpoint_ms={cp_ms:.3} pre_request_total_ms={pre_ms:.3}"),
+                );
+            }
+            Err(err) => {
+                sequencer.record_trace(
+                    "turn_checkpoint_unavailable",
+                    Some(err.code()),
+                    &format!("could not inspect workspace for checkpoint: {err}"),
+                );
+                sequencer.emit_non_terminal_error(
+                    err.code(),
+                    format!("Running with no checkpoint (could not inspect workspace): {err}"),
                 );
             }
         }
@@ -283,6 +336,7 @@ impl PiRuntime {
         has_confirmed_steers: &mut bool,
         sink: Arc<dyn EventSink>,
     ) -> AppResult<RootTerminalKind> {
+        let pre_req_start = Instant::now();
         let cfg = self.store().get_config()?;
         let mut catalog_cancel = turn.cancel_rx.clone();
         let model_spec = tokio::select! {
@@ -310,6 +364,7 @@ impl PiRuntime {
         self.create_turn_git_checkpoint_if_bound(
             &turn.conversation_id,
             bound_ws.as_deref(),
+            pre_req_start,
             sequencer,
         )
         .await;
@@ -507,6 +562,9 @@ impl PiRuntime {
                             .is_ok()
                         {
                             staged_steers.push_back(steer.queued_message_id);
+                        }
+                        if let Some(ack) = steer.ack_tx {
+                            let _sent = ack.send(());
                         }
                     }
                     maybe_proxy = sideband_rx.recv() => {
@@ -924,6 +982,5 @@ fn lock_std_count_other(
     conv_id: &str,
     self_run_id: &str,
 ) -> usize {
-    let guard = inner.active_runs_count_other(conv_id, self_run_id);
-    guard
+    inner.active_runs_count_other(conv_id, self_run_id)
 }

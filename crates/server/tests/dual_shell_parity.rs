@@ -30,10 +30,9 @@ use app::Command;
 use kernel::{
     Conversation, ConversationTreeView, GlobalConfig, GuardRuleException, MemoryBackendKind,
     MemoryEntry, MemorySource, PalaceConfig, PluginManifest, PluginRecord, PluginStatus, RunEvent,
-    RunPhase, SendMessageRequest, UserGuardRule, UserRuleAction,
+    RunPhase, RunStartedResponse, SendMessageRequest, UserGuardRule, UserRuleAction,
 };
 use noexp_core::guard::user_rules::GuardRulesSnapshot;
-use noexp_core::run::prepare::RunStartedResponse;
 use serde_json::{json, Value};
 use server::{start_server_with_context, StartedServer};
 use tempfile::{tempdir, TempDir};
@@ -745,8 +744,8 @@ async fn run_parity_suite(shell: &ShellDriver) -> ParitySnapshot {
     assert_listed_model_tool_names(
         shell,
         &[
-            ("echo_text", "plugin__parity-demo-mcp__echo_text"),
-            ("sum_numbers", "plugin__parity-demo-mcp__sum_numbers"),
+            ("echo_text", "mcp__parity_demo_mcp__echo_text"),
+            ("sum_numbers", "mcp__parity_demo_mcp__sum_numbers"),
         ],
     )
     .await;

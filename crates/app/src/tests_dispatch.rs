@@ -761,7 +761,7 @@ fn stage7a_dispatch_plugins_rules_roles_telemetry_and_diagnose() {
                     name: "Code Reviewer".to_string(),
                     description: "Read-only review".to_string(),
                     system_prompt: "Review carefully.".to_string(),
-                    allowed_tools: vec!["fetch_ref".to_string(), "retrieve".to_string()],
+                    allowed_tools: vec!["read".to_string(), "remember".to_string()],
                     max_tool_steps: 6,
                     max_duration_secs: 60,
                     updated_at: String::new(),
@@ -776,7 +776,7 @@ fn stage7a_dispatch_plugins_rules_roles_telemetry_and_diagnose() {
             .dispatch(Command::ListAgentRoles, Arc::clone(&sink))
             .await
             .expect("list roles");
-        let roles: Vec<core::run::role_resolution::AgentRoleInfo> =
+        let roles: Vec<core::orchestrate::roles::AgentRoleInfo> =
             serde_json::from_value(roles_val).expect("parse roles");
         assert_eq!(roles.len(), 9);
         assert_eq!(roles.iter().filter(|r| r.is_builtin).count(), 8);

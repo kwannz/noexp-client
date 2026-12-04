@@ -5,13 +5,11 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use core::{
-    run::prepare::RunStartedResponse,
-    tools::{routed_task_id::RoutedTaskId, ssh_manager::SshExecResult},
-};
+use core::tools::{routed_task_id::RoutedTaskId, ssh_manager::SshExecResult};
 use kernel::{
     AppResult, BackgroundTaskInfo, BackgroundTaskKind, BackgroundTaskStatus, EventSink,
-    RetryMessageRequest, RunEvent, RunPhase, SendMessageRequest, WorkflowStage, WorkflowState,
+    RetryMessageRequest, RunEvent, RunPhase, RunStartedResponse, SendMessageRequest, WorkflowStage,
+    WorkflowState,
 };
 
 use super::{BackgroundTaskTracker, CancelCallback};
@@ -82,10 +80,6 @@ impl AppContext {
         conversation_id: &str,
         sink: &dyn EventSink,
     ) {
-        let _stopped_bg = self
-            .runner
-            .background_commands()
-            .stop_for_conversation(conversation_id);
         let active = self
             .background_tracker
             .active_tasks_for_conversation(conversation_id);
@@ -119,9 +113,9 @@ impl AppContext {
                         .background_tracker
                         .prepare_cancel(&task_id)
                         .is_some_and(|route| route.callback_triggered);
-                    let run_ok = run_id.or(target_id).is_some_and(|rid| {
-                        self.pi.cancel_run(&rid) || self.runner.cancel_run(&rid)
-                    });
+                    let run_ok = run_id
+                        .or(target_id)
+                        .is_some_and(|rid| self.pi.cancel_run(&rid));
                     cb_ok || run_ok
                 }
                 BackgroundTaskKind::Ssh | BackgroundTaskKind::Plugin => self
@@ -175,16 +169,7 @@ impl AppContext {
     }
 
     pub fn list_background_tasks(&self) -> AppResult<Vec<BackgroundTaskInfo>> {
-        let mut items = self.background_tracker.list_tasks();
-        for active_bg in self.runner.background_commands().list_active() {
-            if !items
-                .iter()
-                .any(|existing| existing.task_id == active_bg.task_id)
-            {
-                items.insert(0, active_bg);
-            }
-        }
-        Ok(items)
+        Ok(self.background_tracker.list_tasks())
     }
 
     pub async fn cancel_background_task(&self, task_id: &str) -> AppResult<bool> {
@@ -195,19 +180,6 @@ impl AppContext {
                 Err(kernel::AppError::NotFound(_)) => Ok(false),
                 Err(err) => Err(err),
             };
-        }
-        if let Some(RoutedTaskId::BackgroundCommand(job_id)) = routed {
-            let stopped = self.runner.background_commands().stop_job(job_id);
-            let sink = self.broadcast_sink();
-            if stopped {
-                self.background_tracker.finish_task(
-                    task_id,
-                    BackgroundTaskStatus::Cancelled,
-                    "Stopped by user",
-                    sink.as_ref(),
-                );
-                return Ok(true);
-            }
         }
         let Some(route) = self.background_tracker.prepare_cancel(task_id) else {
             return Ok(false);
@@ -231,7 +203,7 @@ impl AppContext {
             BackgroundTaskKind::AgentRun | BackgroundTaskKind::SubAgent => {
                 let mut ok = route.callback_triggered;
                 if let Some(ref rid) = route.run_id.or(route.target_id) {
-                    if self.pi.cancel_run(rid) || self.runner.cancel_run(rid) {
+                    if self.pi.cancel_run(rid) {
                         ok = true;
                     }
                 }
@@ -240,7 +212,7 @@ impl AppContext {
             BackgroundTaskKind::Schedule => {
                 let mut ok = route.callback_triggered;
                 if let Some(ref rid) = route.run_id {
-                    if self.pi.cancel_run(rid) || self.runner.cancel_run(rid) {
+                    if self.pi.cancel_run(rid) {
                         ok = true;
                     }
                 }
@@ -261,12 +233,10 @@ impl AppContext {
             BackgroundTaskKind::Plugin => {
                 let mut ok = route.callback_triggered;
                 if let Some(ref rid) = route.run_id.or(route.target_id) {
-                    if self.pi.cancel_run(rid) || self.runner.cancel_run(rid) {
+                    if self.pi.cancel_run(rid) {
                         ok = true;
                     }
                 }
-                // Let `execute_plugin_tool` emit the truthful final status (`Cancelled` on
-                // cooperative ack vs `MayStillBeRunning` on unresponsive force-kill).
                 return Ok(ok);
             }
             BackgroundTaskKind::Ssh => route.callback_triggered,
@@ -401,7 +371,7 @@ impl AppContext {
     }
 
     pub(crate) fn cancel_run_tracked(&self, run_id: &str) -> bool {
-        let ok = self.pi.cancel_run(run_id) || self.runner.cancel_run(run_id);
+        let ok = self.pi.cancel_run(run_id);
         if ok {
             let sink = self.broadcast_sink();
             if self

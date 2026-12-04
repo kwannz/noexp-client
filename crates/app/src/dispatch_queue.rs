@@ -69,7 +69,7 @@ impl AppContext {
         self.pi.resume_message_queue(conversation_id, sink)
     }
 
-    pub fn inject_run_message(
+    pub async fn inject_run_message(
         &self,
         conversation_id: &str,
         run_id: Option<&str>,
@@ -79,5 +79,6 @@ impl AppContext {
     ) -> AppResult<Value> {
         self.pi
             .inject_run_message(conversation_id, run_id, content, queued_message_id, sink)
+            .await
     }
 }

@@ -284,7 +284,6 @@ fn read_text(
 enum ExpectedFile<'a> {
     Create,
     Revision(&'a str),
-    Approved,
 }
 
 pub struct WorkspaceTextFile {
@@ -300,51 +299,9 @@ impl WorkspaceTextFile {
         })
     }
 
-    /// Model callers also accept an absolute path inside the bound workspace.
-    pub fn for_model(root: &Path, target: &Path) -> AppResult<Self> {
-        let dir = WorkspaceDirectory::open(root, true)?;
-        let relative = if target.is_absolute() {
-            match target.strip_prefix(root) {
-                Ok(path) => path.to_owned(),
-                Err(_) => {
-                    let canonical = std::fs::canonicalize(root)?;
-                    target
-                        .strip_prefix(&canonical)
-                        .map_err(|_| {
-                            AppError::coded(
-                                "GRD-030",
-                                ErrorClass::UserFixable,
-                                "File is outside the bound workspace",
-                            )
-                        })?
-                        .to_owned()
-                }
-            }
-        } else {
-            target.to_owned()
-        };
-        dir.file(text_path(&relative)?)
-    }
-
     pub fn read(&self) -> AppResult<WorkspaceFileContent> {
         let (dir, name) = parent(&self.root, &self.path, false)?;
         read_text(&dir, name, display_name(&self.path)?).map(|(file, _)| file)
-    }
-
-    pub fn read_editable(&self) -> AppResult<(String, String)> {
-        let file = self.read()?;
-        match file.revision {
-            Some(revision) => Ok((file.content, revision)),
-            None if file.truncated => Err(AppError::coded(
-                "WKS-011",
-                ErrorClass::UserFixable,
-                format!("File '{}' exceeds the 5 MiB workspace limit", file.rel_path),
-            )),
-            None => Err(AppError::InvalidInput(format!(
-                "File '{}' contains binary data",
-                file.rel_path
-            ))),
-        }
     }
 
     pub fn save(&self, content: String, revision: Option<&str>) -> AppResult<WorkspaceFileContent> {
@@ -353,10 +310,6 @@ impl WorkspaceTextFile {
             None => ExpectedFile::Create,
         };
         self.write(content, expected)
-    }
-
-    pub fn save_approved(&self, content: String) -> AppResult<WorkspaceFileContent> {
-        self.write(content, ExpectedFile::Approved)
     }
 
     fn write(
@@ -371,7 +324,7 @@ impl WorkspaceTextFile {
                 "Only UTF-8 text of at most 5 MiB can be saved".into(),
             ));
         }
-        let (dir, name) = parent(root, path, matches!(&expected, ExpectedFile::Approved))?;
+        let (dir, name) = parent(root, path, false)?;
         let label = display_name(path)?;
         let mut staged = cap_tempfile::TempFile::new(&dir)?;
         #[cfg(unix)]
@@ -384,7 +337,7 @@ impl WorkspaceTextFile {
         staged.as_file_mut().write_all(content.as_bytes())?;
         let previous = existing(&dir, name)?;
         match (previous, expected) {
-            (Some(meta), requirement @ (ExpectedFile::Revision(_) | ExpectedFile::Approved)) => {
+            (Some(meta), ExpectedFile::Revision(expected)) => {
                 if !meta.is_file() {
                     return Err(AppError::InvalidInput(format!(
                         "Not a regular workspace file: {label}"
@@ -396,16 +349,14 @@ impl WorkspaceTextFile {
                         "File is binary or exceeds the 5 MiB limit: {label}"
                     )));
                 };
-                if let ExpectedFile::Revision(expected) = requirement {
-                    if actual != expected {
-                        return Err(conflict());
-                    }
+                if actual != expected {
+                    return Err(conflict());
                 }
                 staged.as_file().set_permissions(permissions)?;
                 staged.as_file().sync_all()?;
                 staged.replace(name)?;
             }
-            (None, ExpectedFile::Create | ExpectedFile::Approved) => {
+            (None, ExpectedFile::Create) => {
                 // Publish a completed file without overwriting a destination another writer just created.
                 let unique = format!(".noexp-save-{}", uuid::Uuid::new_v4());
                 staged.as_file().sync_all()?;
@@ -617,7 +568,7 @@ pub fn create_reserved_directory(raw: &str, step: WorkspaceProvisionStep) -> App
 }
 
 /// Resolve the OS Documents location once, including a redirected existing ancestor.
-pub(crate) fn managed_documents_destination(documents: &Path) -> AppResult<PathBuf> {
+pub fn managed_documents_destination(documents: &Path) -> AppResult<PathBuf> {
     for ancestor in documents.ancestors() {
         match dunce::canonicalize(ancestor) {
             Ok(existing) => {
@@ -687,23 +638,6 @@ impl WorkspaceDirectory {
 
     pub fn file(self, path: &str) -> AppResult<WorkspaceTextFile> {
         WorkspaceTextFile::new(self.directory, path)
-    }
-
-    /// Optional search and instruction inputs exclude missing, linked, binary and oversized files.
-    pub fn discover_text(&self, raw: &Path) -> AppResult<Option<String>> {
-        let path = relative(text_path(raw)?, false)?;
-        match self.directory.symlink_metadata(&path) {
-            Ok(meta) if !meta.is_file() => return Ok(None),
-            Ok(_) => {}
-            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(err) => return Err(err.into()),
-        }
-        let (dir, name) = parent(&self.directory, &path, false)?;
-        match read_text(&dir, name, display_name(&path)?) {
-            Ok((file, _)) => Ok(file.revision.map(|_| file.content)),
-            Err(err) if err.code() == "GRD-030" => Ok(None),
-            Err(err) => Err(err),
-        }
     }
 
     pub fn folder_names(&self) -> AppResult<Vec<String>> {
@@ -842,4 +776,32 @@ fn mutate(
         }
     }
     Ok(true)
+}
+
+pub fn workspace_write_lock_key(root: &str) -> String {
+    format!("workspace:worktree:{root}")
+}
+
+/// Per-workspace asynchronous write locks serializing editor saves, rollbacks, and reverts.
+#[derive(Default)]
+pub struct WorkspaceWriteLocks {
+    locks:
+        std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>,
+}
+
+impl WorkspaceWriteLocks {
+    pub async fn lock_key(&self, key: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        let mutex = {
+            let mut guard = match self.locks.lock() {
+                Ok(g) => g,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            std::sync::Arc::clone(
+                guard
+                    .entry(key.to_string())
+                    .or_insert_with(|| std::sync::Arc::new(tokio::sync::Mutex::new(()))),
+            )
+        };
+        mutex.lock_owned().await
+    }
 }

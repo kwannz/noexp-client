@@ -22,10 +22,9 @@ use app::code_metrics;
 use app::code_metrics::CodeMetricsSnapshot;
 use app::Command;
 use kernel::{
-    Conversation, FeedbackStatus, GlobalConfig, RunTraceEvent, ScheduleJob, ScheduleTrigger,
-    SendMessageRequest, StoredOutput, TodoItem, TodoPriority, WorkTaskItem, WorkTaskStatus,
+    Conversation, FeedbackStatus, GlobalConfig, RunStartedResponse, RunTraceEvent, ScheduleJob,
+    ScheduleTrigger, SendMessageRequest, TodoItem, TodoPriority, WorkTaskItem, WorkTaskStatus,
 };
-use noexp_core::run::prepare::RunStartedResponse;
 use serde_json::{json, Value};
 use server::start_server_with_context;
 use store::{FeedbackReport, MonitorDashboardSnapshot, ScheduleRunRecord, VersionMilestone};
@@ -87,15 +86,19 @@ async fn multitask_research_engineering_rework_and_ops_cron_e2e() {
     let dist_dir = write_minimal_dist(dir.path());
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("listen");
     let ctx = support::open(dir.path(), listener.local_addr().expect("address"));
+    let ws_dir = dir.path().join("workspace");
+    fs::create_dir_all(&ws_dir).expect("create ws_dir");
     let research = format!(
         "index.html sha256={}",
         kernel::sha256_hex(&fs::read(dist_dir.join("index.html")).expect("read index"))
     );
+    fs::write(ws_dir.join("paper.txt"), &research).expect("write paper.txt");
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
     let build = format!(
         "server manifest sha256={}",
         kernel::sha256_hex(&fs::read(manifest).expect("read server manifest"))
     );
+    fs::write(ws_dir.join("build.log"), &build).expect("write build.log");
     let store_ref = Arc::clone(&ctx.store);
 
     let srv = start_server_with_context(ctx, dist_dir, 0, None)
@@ -111,17 +114,13 @@ async fn multitask_research_engineering_rework_and_ops_cron_e2e() {
 
     // Deterministic 17-turn gateway script: Research(5) + Engineer-Rework(7) + Ops-Cron(5)
     let scripts = vec![
-        // Scenario 1: Research Scientist -> fetch_ref -> auto-verifier pass
+        // Scenario 1: Research Scientist -> read -> auto-verifier pass
         responses::tool_call(
             "call_sc1_del",
             "delegate",
-            r#"{"task":"Verify the local file checksum in ref_research_paper_01.","role":"research_scientist"}"#,
+            r#"{"task":"Verify the local file checksum in paper.txt.","role":"research_scientist"}"#,
         ),
-        responses::tool_call(
-            "call_sc1_ref",
-            "fetch_ref",
-            r#"{"ref_id":"ref_research_paper_01"}"#,
-        ),
+        responses::tool_call("call_sc1_ref", "read", r#"{"path":"paper.txt"}"#),
         responses::completed(
             "resp_text_1",
             responses::message("The artifact checksum is recorded in ref_research_paper_01."),
@@ -129,7 +128,7 @@ async fn multitask_research_engineering_rework_and_ops_cron_e2e() {
         responses::completed(
             "resp_text_2",
             responses::message(
-                r#"{"passed":true,"criteria":[{"text":"Primary source verified","result":"met","checked":"ref_research_paper_01"}],"rework":""}"#,
+                r#"{"passed":true,"criteria":[{"text":"Primary source verified","result":"met","checked":"paper.txt"}],"rework":""}"#,
             ),
         ),
         responses::completed(
@@ -138,11 +137,11 @@ async fn multitask_research_engineering_rework_and_ops_cron_e2e() {
                 "Research synthesis complete and verified with ref_research_paper_01.",
             ),
         ),
-        // Scenario 2: Software Engineer -> missing evidence -> verifier reject -> rework fetch_ref -> verifier approve
+        // Scenario 2: Software Engineer -> missing evidence -> verifier reject -> rework read -> verifier approve
         responses::tool_call(
             "call_sc2_del",
             "delegate",
-            r#"{"task":"Verify build results in ref_build_log_01.","role":"software_engineer","acceptance_criteria":"Must fetch and cite ref_build_log_01 with the manifest checksum."}"#,
+            r#"{"task":"Verify build results in build.log.","role":"software_engineer","acceptance_criteria":"Must read and cite build.log with the manifest checksum."}"#,
         ),
         responses::completed(
             "resp_text_4",
@@ -151,14 +150,10 @@ async fn multitask_research_engineering_rework_and_ops_cron_e2e() {
         responses::completed(
             "resp_text_5",
             responses::message(
-                r#"{"passed":false,"criteria":[{"text":"Fetch ref_build_log_01","result":"not_met","checked":"none"}],"rework":"Missing stored evidence ref; fetch ref_build_log_01."}"#,
+                r#"{"passed":false,"criteria":[{"text":"Read build.log","result":"not_met","checked":"none"}],"rework":"Missing evidence; read build.log."}"#,
             ),
         ),
-        responses::tool_call(
-            "call_sc2_ref",
-            "fetch_ref",
-            r#"{"ref_id":"ref_build_log_01"}"#,
-        ),
+        responses::tool_call("call_sc2_ref", "read", r#"{"path":"build.log"}"#),
         responses::completed(
             "resp_text_6",
             responses::message("The build manifest checksum is recorded in ref_build_log_01."),
@@ -166,7 +161,7 @@ async fn multitask_research_engineering_rework_and_ops_cron_e2e() {
         responses::completed(
             "resp_text_7",
             responses::message(
-                r#"{"passed":true,"criteria":[{"text":"Fetch ref_build_log_01","result":"met","checked":"ref_build_log_01"}],"rework":""}"#,
+                r#"{"passed":true,"criteria":[{"text":"Read build.log","result":"met","checked":"build.log"}],"rework":""}"#,
             ),
         ),
         responses::completed(
@@ -175,17 +170,13 @@ async fn multitask_research_engineering_rework_and_ops_cron_e2e() {
                 "Engineering sign-off completed after rework citing ref_build_log_01.",
             ),
         ),
-        // Scenario 3: Operations Specialist via 5-field Cron ScheduleJob -> fetch_ref -> verifier pass
+        // Scenario 3: Operations Specialist via 5-field Cron ScheduleJob -> read -> verifier pass
         responses::tool_call(
             "call_sc3_del",
             "delegate",
-            r#"{"task":"Read local run metrics from ref_ops_metrics_01.","role":"operations_specialist"}"#,
+            r#"{"task":"Read local run metrics from metrics.txt.","role":"operations_specialist"}"#,
         ),
-        responses::tool_call(
-            "call_sc3_ref",
-            "fetch_ref",
-            r#"{"ref_id":"ref_ops_metrics_01"}"#,
-        ),
+        responses::tool_call("call_sc3_ref", "read", r#"{"path":"metrics.txt"}"#),
         responses::completed(
             "resp_text_9",
             responses::message("The local monitor result is recorded in ref_ops_metrics_01."),
@@ -225,26 +216,13 @@ async fn multitask_research_engineering_rework_and_ops_cron_e2e() {
                 title: Some("Research Audit".to_string()),
                 active_model: Some(kernel::DEFAULT_MODEL_ID.into()),
                 skill_id: None,
-                workspace_root: None,
+                workspace_root: Some(ws_dir.to_string_lossy().to_string()),
             },
         )
         .await
         .body,
     )
     .expect("parse conv1");
-    store_ref
-        .save_stored_output_for_conversation(
-            Some(&c1.id),
-            &StoredOutput {
-                ref_id: "ref_research_paper_01".to_string(),
-                source: "Local index.html digest".into(),
-                preview: research.clone(),
-                content: research.clone(),
-                total_chars: research.chars().count(),
-                created_at: c1.created_at.clone(),
-            },
-        )
-        .expect("seed c1 ref");
     let send1 = post_cmd(
         port,
         &auth_headers,
@@ -292,26 +270,13 @@ async fn multitask_research_engineering_rework_and_ops_cron_e2e() {
                 title: Some("Engineering Rework".to_string()),
                 active_model: Some(kernel::DEFAULT_MODEL_ID.into()),
                 skill_id: None,
-                workspace_root: None,
+                workspace_root: Some(ws_dir.to_string_lossy().to_string()),
             },
         )
         .await
         .body,
     )
     .expect("parse conv2");
-    store_ref
-        .save_stored_output_for_conversation(
-            Some(&c2.id),
-            &StoredOutput {
-                ref_id: "ref_build_log_01".to_string(),
-                source: "Local build manifest digest".into(),
-                preview: build.clone(),
-                content: build.clone(),
-                total_chars: build.chars().count(),
-                created_at: c2.created_at.clone(),
-            },
-        )
-        .expect("seed c2 ref");
     let send2 = post_cmd(
         port,
         &auth_headers,
@@ -363,7 +328,7 @@ async fn multitask_research_engineering_rework_and_ops_cron_e2e() {
                 title: Some("Ops SLO Audit".to_string()),
                 active_model: Some(kernel::DEFAULT_MODEL_ID.into()),
                 skill_id: None,
-                workspace_root: None,
+                workspace_root: Some(ws_dir.to_string_lossy().to_string()),
             },
         )
         .await
@@ -378,19 +343,7 @@ async fn multitask_research_engineering_rework_and_ops_cron_e2e() {
         "local monitor total_runs={} failed_runs={}",
         observed.total_runs, observed.failed_runs
     );
-    store_ref
-        .save_stored_output_for_conversation(
-            Some(&c3.id),
-            &StoredOutput {
-                ref_id: "ref_ops_metrics_01".to_string(),
-                source: "Local monitor observation".into(),
-                preview: ops.clone(),
-                content: ops.clone(),
-                total_chars: ops.chars().count(),
-                created_at: c3.created_at.clone(),
-            },
-        )
-        .expect("seed c3 ref");
+    fs::write(ws_dir.join("metrics.txt"), &ops).expect("write metrics.txt");
     let save_job = post_cmd(
         port,
         &auth_headers,

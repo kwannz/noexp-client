@@ -187,6 +187,11 @@ export interface ExtensionAPI {
   on(event: "context", h: (ev: ContextEvent, ctx: ExtensionContext) => Promise<{ readonly messages: readonly unknown[] } | undefined>): void;
   on(event: "session_before_compact", h: (ev: SessionBeforeCompactEvent, ctx: ExtensionContext) => Promise<SessionBeforeCompactResult>): void;
   registerTool(definition: ToolDefinition): void;
+  getAllTools?(): readonly { readonly name: string; readonly description?: string; readonly parameters?: unknown }[];
+  registerCommand?(
+    name: string,
+    definition: { readonly description: string; handler(args: string, ctx: ExtensionContext): Promise<void> | void },
+  ): void;
 }
 
 export interface NoexpExtensionOptions {
@@ -893,6 +898,28 @@ export function createNoexpPiExtension(options: NoexpExtensionOptions = {}): (pi
         },
       });
     }
+
+    pi.registerCommand?.("noexp_mcp_discover", {
+      description: "Discover configured MCP server tools without invoking a model",
+      async handler(_args, ctx) {
+        const deadline = Date.now() + 4_000;
+        let discovered: { name: string; description: string; parameters: unknown }[] = [];
+        while (Date.now() < deadline) {
+          const all = pi.getAllTools?.() ?? [];
+          const mcp = all.filter((t) => typeof t.name === "string" && t.name.startsWith("mcp__"));
+          if (mcp.length > 0) {
+            discovered = mcp.map((t) => ({
+              name: t.name,
+              description: typeof t.description === "string" ? t.description : "",
+              parameters: t.parameters ?? { type: "object", properties: {} },
+            }));
+            break;
+          }
+          await new Promise<void>((resolveDelay) => setTimeout(resolveDelay, 40));
+        }
+        ctx.ui.notify?.(JSON.stringify({ noexpMcpDiscovery: true, tools: discovered }), "info");
+      },
+    });
   };
 }
 

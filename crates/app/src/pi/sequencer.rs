@@ -25,6 +25,7 @@ struct SequencerState {
     closed: bool,
     streamed_text: String,
     streamed_reasoning: String,
+    last_checkpoint_at: Option<Instant>,
     reasoning_started_at: Option<Instant>,
     reasoning_duration_ms: Option<u64>,
     context_window: Option<u64>,
@@ -79,6 +80,7 @@ impl PiRunSequencer {
                 closed: false,
                 streamed_text: String::new(),
                 streamed_reasoning: String::new(),
+                last_checkpoint_at: None,
                 reasoning_started_at: None,
                 reasoning_duration_ms: None,
                 context_window: None,
@@ -286,11 +288,37 @@ impl PiRunSequencer {
         self.sink.emit(RunEvent::Phase(payload));
     }
 
+    pub fn emit_non_terminal_error(&self, code: &str, message: String) {
+        let payload = {
+            let mut st = self.lock_state();
+            if st.closed {
+                return;
+            }
+            let seq = st.next_seq;
+            st.next_seq += 1;
+            RunErrorPayload {
+                run_id: self.run_id.clone(),
+                conversation_id: self.conversation_id.clone(),
+                message_id: self.message_id.clone(),
+                message,
+                retry_attempt: None,
+                terminal: false,
+                error_code: Some(code.to_string()),
+                source_file: Some(file!().replace('\\', "/")),
+                source_line: Some(line!()),
+                module_path: Some(module_path!().to_string()),
+                error_class: Some(ErrorClass::UserFixable),
+                seq: Some(seq),
+            }
+        };
+        self.sink.emit(RunEvent::Error(payload));
+    }
+
     pub fn emit_delta(&self, delta: &str) {
         if delta.is_empty() {
             return;
         }
-        let payload = {
+        let (payload, flush_snapshot) = {
             let mut st = self.lock_state();
             if st.closed {
                 return;
@@ -301,16 +329,40 @@ impl PiRunSequencer {
                 }
             }
             st.streamed_text.push_str(delta);
+            let flush = if st.streamed_text.len() <= 2048
+                || st
+                    .last_checkpoint_at
+                    .is_none_or(|t| t.elapsed() >= std::time::Duration::from_millis(40))
+            {
+                st.last_checkpoint_at = Some(Instant::now());
+                Some((
+                    st.streamed_text.clone(),
+                    (!st.streamed_reasoning.is_empty()).then(|| st.streamed_reasoning.clone()),
+                ))
+            } else {
+                None
+            };
             let seq = st.next_seq;
             st.next_seq += 1;
-            RunDeltaPayload {
-                run_id: self.run_id.clone(),
-                conversation_id: self.conversation_id.clone(),
-                message_id: self.message_id.clone(),
-                delta: delta.to_string(),
-                seq: Some(seq),
-            }
+            (
+                RunDeltaPayload {
+                    run_id: self.run_id.clone(),
+                    conversation_id: self.conversation_id.clone(),
+                    message_id: self.message_id.clone(),
+                    delta: delta.to_string(),
+                    seq: Some(seq),
+                },
+                flush,
+            )
         };
+        if let Some((ref txt, ref rsn)) = flush_snapshot {
+            let _ck = self.store.update_message_content_and_usage(
+                &self.message_id,
+                txt,
+                rsn.as_deref(),
+                None,
+            );
+        }
         self.sink.emit(RunEvent::Delta(payload));
     }
 
@@ -392,6 +444,7 @@ impl PiRunSequencer {
                     st.attempt = attempt;
                     st.streamed_text.clear();
                     st.streamed_reasoning.clear();
+                    st.last_checkpoint_at = None;
                     let seq = st.next_seq;
                     st.next_seq += 1;
                     RunAttemptResetPayload {
@@ -403,6 +456,9 @@ impl PiRunSequencer {
                         seq: Some(seq),
                     }
                 };
+                let _rst =
+                    self.store
+                        .update_message_content_and_usage(&self.message_id, "", None, None);
                 self.record_trace(
                     "attempt_reset",
                     Some(&reason_code),

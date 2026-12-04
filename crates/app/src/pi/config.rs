@@ -266,7 +266,20 @@ pub fn sync_managed_agent_profile(
 ) -> AppResult<SyncedAgentProfile> {
     paths.ensure_dirs()?;
 
-    let plugins = store.list_plugins()?;
+    let mut plugins = store.list_plugins()?;
+    for rec in &mut plugins {
+        if rec.status == PluginStatus::Enabled && super::mcp::enforce_record_integrity(rec)? {
+            if let Err(err) = store.upsert_plugin(rec) {
+                tracing::warn!(
+                    module = "PLG",
+                    code = %err.code(),
+                    plugin_id = %rec.manifest.id,
+                    error = %err,
+                    "Failed to persist tampered plugin status before syncing mcp.json"
+                );
+            }
+        }
+    }
     let (mcp_json, has_enabled_mcp) = build_managed_mcp_json(&plugins);
     let clean_instr = top_level_instructions
         .map(str::trim)
@@ -412,6 +425,36 @@ fn sanitize_mcp_server_name(raw: &str) -> String {
     }
 }
 
+pub(crate) fn build_single_mcp_server_entry(manifest: &kernel::PluginManifest) -> Value {
+    let cmd_trimmed = manifest.command.trim();
+    if super::mcp::is_http_mcp_command(cmd_trimmed) {
+        json!({
+            "type": "streamable-http",
+            "url": cmd_trimmed,
+            "description": manifest.description,
+            "exposure": "direct",
+            "enabled": true
+        })
+    } else {
+        let mut env_obj = serde_json::Map::new();
+        for env_key in &manifest.env_allowlist {
+            let k = env_key.trim();
+            if !k.is_empty() && !drivers::pi::is_forbidden_pi_env_key(k) {
+                env_obj.insert(k.to_string(), Value::String(format!("${{{k}}}")));
+            }
+        }
+        json!({
+            "type": "stdio",
+            "command": cmd_trimmed,
+            "args": manifest.args,
+            "env": env_obj,
+            "description": manifest.description,
+            "exposure": "direct",
+            "enabled": true
+        })
+    }
+}
+
 fn build_managed_mcp_json(plugins: &[PluginRecord]) -> (Value, bool) {
     let mut servers = serde_json::Map::new();
     let mut has_enabled = false;
@@ -419,38 +462,8 @@ fn build_managed_mcp_json(plugins: &[PluginRecord]) -> (Value, bool) {
         if rec.status != PluginStatus::Enabled {
             continue;
         }
-        let server_name = sanitize_mcp_server_name(&rec.manifest.id);
-        let cmd_trimmed = rec.manifest.command.trim();
-        let entry = if cmd_trimmed.starts_with("https://")
-            || cmd_trimmed.starts_with("http://127.0.0.1")
-            || cmd_trimmed.starts_with("http://localhost")
-            || cmd_trimmed.starts_with("http://[::1]")
-        {
-            json!({
-                "type": "streamable-http",
-                "url": cmd_trimmed,
-                "description": rec.manifest.description,
-                "exposure": "direct",
-                "enabled": true
-            })
-        } else {
-            let mut env_obj = serde_json::Map::new();
-            for env_key in &rec.manifest.env_allowlist {
-                let k = env_key.trim();
-                if !k.is_empty() && !drivers::pi::is_forbidden_pi_env_key(k) {
-                    env_obj.insert(k.to_string(), Value::String(format!("${{{k}}}")));
-                }
-            }
-            json!({
-                "type": "stdio",
-                "command": cmd_trimmed,
-                "args": rec.manifest.args,
-                "env": env_obj,
-                "description": rec.manifest.description,
-                "exposure": "direct",
-                "enabled": true
-            })
-        };
+        let server_name = kernel::sanitize_mcp_identifier(&rec.manifest.id);
+        let entry = build_single_mcp_server_entry(&rec.manifest);
         servers.insert(server_name, entry);
         has_enabled = true;
     }
@@ -520,6 +533,34 @@ pub fn build_launch_spec(params: LaunchSpecParams<'_>) -> AppResult<PiLaunchSpec
     let effective_agent_dir = params
         .agent_dir_override
         .unwrap_or_else(|| params.paths.agent_dir.clone());
+    let mut extra_env = BTreeMap::new();
+    if params.enable_builtin_mcp {
+        if let Ok(raw_mcp) = fs::read_to_string(effective_agent_dir.join("mcp.json")) {
+            if let Ok(parsed_mcp) = serde_json::from_str::<Value>(&raw_mcp) {
+                if let Some(servers) = parsed_mcp.get("mcpServers").and_then(Value::as_object) {
+                    for srv in servers.values() {
+                        if let Some(args) = srv.get("args").and_then(Value::as_array) {
+                            for arg in args.iter().filter_map(Value::as_str) {
+                                let p = Path::new(arg);
+                                if p.is_absolute() && p.is_file() {
+                                    read_only_paths.push(p.to_path_buf());
+                                }
+                            }
+                        }
+                        if let Some(env_map) = srv.get("env").and_then(Value::as_object) {
+                            for key in env_map.keys() {
+                                if !drivers::pi::is_forbidden_pi_env_key(key) {
+                                    if let Ok(val) = std::env::var(key) {
+                                        extra_env.insert(key.clone(), val);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
     spec.agent_dir = Some(effective_agent_dir.clone());
     spec.skills = params.skills;
     spec.provider = Some(PI_PROVIDER_ID.to_string());
@@ -529,7 +570,7 @@ pub fn build_launch_spec(params: LaunchSpecParams<'_>) -> AppResult<PiLaunchSpec
     spec.exclude_tools = params.exclude_tools;
     spec.system_prompt = params.system_prompt;
     spec.append_system_prompts = params.append_system_prompts;
-    spec.extra_env = BTreeMap::new();
+    spec.extra_env = extra_env;
     spec.sandbox = PiSandboxPolicy {
         workspace_root: params.workspace_root,
         data_dir: Some(params.paths.data_dir.clone()),

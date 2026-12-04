@@ -534,7 +534,7 @@ fn collect_submit_targets(actions: &[BrowserAction]) -> String {
     parts.join("\n")
 }
 
-pub(crate) fn evaluate_user_rules(
+pub fn evaluate_user_rules(
     policy: &GuardPolicy,
     corpus: &str,
     target_host: Option<&str>,

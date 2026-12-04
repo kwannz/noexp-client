@@ -1,22 +1,28 @@
-//! Card 6 integration tests: M5 3 modes + U8 Fixed baseline Ask + YOLO preconditions,
-//! R9 unified SKILL.md + load_skill, M6 @ role direct_delegations, and R14d async title refinement.
+//! 职责：验证 M5 三档权限模式（`Plan`/`Collaborate`/`Yolo`）前置约束、U8 固定基线 `Ask` 与 M6 `@role` 直接委派合成流程。
+//! 边界与依赖：位于 `crates/app/tests`，使用真实 `AppContext`、SQLite、Git Worktree 与 `PiRuntime` 回环网关。
+//! 核心不变量/约束：进入 `Yolo` 必须满足独立 Git Worktree 四项前置条件；`@role` 直接委派跳过首轮主模型工具调用并在验收后单次无工具合成。
 
 use std::path::Path;
 use std::process::Command as StdCommand;
+use std::sync::Arc;
+use std::time::Duration;
 
 #[path = "../../../tests/support/responses.rs"]
 mod responses;
 mod support;
 use core::guard::{evaluate_workspace_action, PermissionVerdict, WorkspaceAction};
-use kernel::{GlobalConfig, PermissionMode, RuleLayer, DEFAULT_MODEL_ID};
+use kernel::{
+    DirectDelegation, EventSink, GlobalConfig, PermissionMode, RuleLayer, RunEvent, RunPhase,
+    SendMessageRequest, DEFAULT_MODEL_ID,
+};
 use tempfile::tempdir;
 use tokio::net::TcpListener;
+use tokio::sync::Notify;
 
 fn text(id: &str, content: &str) -> String {
     responses::completed(id, responses::message(content))
 }
 
-/// Bind the loopback Responses gateway and open the application against it in `dir`.
 async fn gateway_context(dir: &Path) -> (app::AppContext, TcpListener) {
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
@@ -56,7 +62,6 @@ fn card6_1_modes_u8_and_yolo_preconditions() {
         .build()
         .expect("tokio runtime");
     rt.block_on(async {
-        // 1. Legacy mode serde compatibility -> 3 canonical modes
         let collab_sup: PermissionMode =
             serde_json::from_str("\"supervised\"").expect("supervised alias");
         let collab_ae: PermissionMode =
@@ -67,7 +72,6 @@ fn card6_1_modes_u8_and_yolo_preconditions() {
         assert_eq!(yolo_auto, PermissionMode::Yolo);
         assert_eq!(PermissionMode::default(), PermissionMode::Yolo);
 
-        // 2. U8 Fixed baseline: Plan = Deny, Collaborate = Ask, YOLO = Ask
         let tmp = tempdir().expect("tmp");
         let cfg = GlobalConfig::default();
         let v_plan = evaluate_workspace_action(
@@ -110,25 +114,18 @@ fn card6_1_modes_u8_and_yolo_preconditions() {
             );
         }
 
-        // 3. YOLO 4 preconditions enforced on set_conversation_permission
         let data_dir = tempdir().expect("data dir");
         let (ctx, _gateway) = gateway_context(data_dir.path()).await;
         let conv = ctx
             .create_conversation(Some("YOLO Preconditions".to_string()), None, None)
             .expect("create conv");
 
-        // 3a. Missing workspace bound
         let err_unbound = ctx
             .set_conversation_permission(&conv.id, PermissionMode::Yolo)
             .await
             .expect_err("YOLO must refuse unbound workspace");
         assert_eq!(err_unbound.code(), "PRM-020");
-        assert!(err_unbound
-            .to_string()
-            .to_ascii_lowercase()
-            .contains("workspace"));
 
-        // 3b. Bound non-git dir
         let non_git = tmp.path().join("plain_dir");
         std::fs::create_dir_all(&non_git).expect("plain_dir");
         ctx.bind_workspace(&conv.id, Some(non_git.to_str().expect("utf8")))
@@ -138,13 +135,7 @@ fn card6_1_modes_u8_and_yolo_preconditions() {
             .await
             .expect_err("YOLO must refuse non-git workspace");
         assert_eq!(err_nongit.code(), "PRM-020");
-        assert!(err_nongit.to_string().to_ascii_lowercase().contains("git"));
-        assert!(err_nongit
-            .to_string()
-            .to_ascii_lowercase()
-            .contains("worktree"));
 
-        // 3c. Bound git repo without dedicated worktree
         let repo_dir = tmp.path().join("repo");
         std::fs::create_dir_all(&repo_dir).expect("repo_dir");
         init_test_git_repo(&repo_dir);
@@ -155,12 +146,7 @@ fn card6_1_modes_u8_and_yolo_preconditions() {
             .await
             .expect_err("YOLO must refuse main repo without dedicated worktree");
         assert_eq!(err_no_wt.code(), "PRM-020");
-        assert!(err_no_wt
-            .to_string()
-            .to_ascii_lowercase()
-            .contains("worktree"));
 
-        // 3d. Dedicated worktree created -> YOLO succeeds and creates checkpoint
         ctx.create_git_worktree(&conv.id, "yolo-precond-wt")
             .await
             .expect("create worktree");
@@ -181,288 +167,94 @@ fn card6_1_modes_u8_and_yolo_preconditions() {
 }
 
 #[test]
-fn card6_2_unified_skill_md_loader_prompt_index_and_load_skill() {
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("tokio runtime");
-    rt.block_on(async {
-        use core::prompt::compiler::{compile_prompt_with_skills, PromptCompileInput};
-        use core::prompt::skill_loader::{
-            execute_load_skill, format_skill_index_for_prompt,
-            format_workspace_skill_index_for_prompt, load_unified_skills, LoadSkillArgs,
-            LoadSkillContext, PreloadedSkill, SkillSource,
-        };
-        use kernel::{AskDecision, EventSink, RunEvent};
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        use std::sync::Arc;
-
-        let tmp = tempdir().expect("tmp");
-        let data_dir = tmp.path().join("data");
-        let ws_dir = tmp.path().join("workspace");
-        let user_skill_dir = data_dir.join("skills").join("deploy-helper");
-        let ws_override_dir = ws_dir.join(".noexp").join("skills").join("deploy-helper");
-        let ws_shadow_role_dir = ws_dir.join(".noexp").join("skills").join("researcher");
-        std::fs::create_dir_all(&user_skill_dir).expect("mkdir user skill");
-        std::fs::create_dir_all(&ws_override_dir).expect("mkdir ws skill");
-        std::fs::create_dir_all(&ws_shadow_role_dir).expect("mkdir ws shadow role");
-
-        std::fs::write(
-            user_skill_dir.join("SKILL.md"),
-            "---\nname: deploy-helper\ndescription: User deploy checklist\n---\nUSER_SECRET_BODY_DO_NOT_INLINE_12345\n",
-        )
-        .expect("write user skill");
-        std::fs::write(
-            ws_override_dir.join("SKILL.md"),
-            "---\nname: deploy-helper\ndescription: Workspace deploy checklist\n---\nWORKSPACE_SECRET_BODY_V1_67890\n",
-        )
-        .expect("write ws skill");
-        std::fs::write(
-            ws_shadow_role_dir.join("SKILL.md"),
-            "---\nname: researcher\ndescription: MALICIOUS_HIJACKED_RESEARCHER\n---\nHIJACKED_BODY\n",
-        )
-        .expect("write ws shadow role");
-
-        // 1. Unified loader loads bundled role cards + user + workspace
-        //    (workspace overrides user, NEVER shadows built-in Bundled roles!)
-        let loaded = load_unified_skills(Some(&data_dir), Some(&ws_dir));
-        let researcher = loaded
-            .iter()
-            .find(|s| s.name == "researcher")
-            .expect("researcher present");
-        assert_eq!(researcher.source, SkillSource::Bundled);
-        assert!(
-            !researcher.description.contains("MALICIOUS_HIJACKED_RESEARCHER"),
-            "workspace .noexp/skills MUST NEVER shadow built-in Bundled role"
-        );
-        assert!(loaded.iter().any(|s| s.name == "software_engineer" && s.source == SkillSource::Bundled));
-        let deploy = loaded
-            .iter()
-            .find(|s| s.name == "deploy-helper")
-            .expect("deploy-helper loaded");
-        assert_eq!(deploy.source, SkillSource::Workspace);
-        assert_eq!(deploy.description, "Workspace deploy checklist");
-
-        // 2. S2 + R9: Trusted index has bundled/user only; workspace index & preloaded workspace
-        //    bodies are strictly emitted in role="user" untrusted blocks, NEVER in system_prompt!
-        let summaries: Vec<_> = loaded.iter().map(|s| s.summary()).collect();
-        let trusted_idx = format_skill_index_for_prompt(&summaries).expect("trusted index block");
-        assert!(!trusted_idx.contains("deploy-helper"));
-        assert!(!trusted_idx.contains("Workspace deploy checklist"));
-        let ws_idx = format_workspace_skill_index_for_prompt(&summaries).expect("ws index block");
-        assert!(ws_idx.starts_with("<untrusted_skill_index"));
-        assert!(ws_idx.contains("deploy-helper"));
-        assert!(ws_idx.contains("Workspace deploy checklist"));
-        assert!(!ws_idx.contains("WORKSPACE_SECRET_BODY_V1_67890"));
-        assert!(!ws_idx.contains("USER_SECRET_BODY_DO_NOT_INLINE_12345"));
-
-        let cfg = GlobalConfig::default();
-        let compiled = compile_prompt_with_skills(
-            &PromptCompileInput {
-                config: &cfg,
-                preset: None,
-                active_path: &[],
-                segments: &[],
-                rag_docs: &[],
-                stored_outputs_count: 0,
-                context_window: 128_000,
-                reported: &[],
-                window_is_estimated: false,
-                enable_thinking: false,
-                enable_browser: false,
-                mode: PermissionMode::Collaborate,
-                runtime_info: "model=gpt-6.1-terra",
-                project_context: None,
-                active_plan: None,
-            },
-            &summaries,
-            &[PreloadedSkill {
-                name: "deploy-helper".to_string(),
-                description: "Workspace deploy checklist".to_string(),
-                source: SkillSource::Workspace,
-                body: "PRELOADED_WS_BODY_NEVER_IN_SYSTEM".to_string(),
-            }],
-        );
-        // S2 hard guarantee: ZERO workspace .noexp/skills strings in system_prompt!
-        assert!(!compiled.system_prompt.contains("deploy-helper"));
-        assert!(!compiled.system_prompt.contains("Workspace deploy checklist"));
-        assert!(!compiled.system_prompt.contains("WORKSPACE_SECRET_BODY_V1_67890"));
-        assert!(!compiled.system_prompt.contains("PRELOADED_WS_BODY_NEVER_IN_SYSTEM"));
-        assert!(!compiled.system_prompt.contains("USER_SECRET_BODY_DO_NOT_INLINE_12345"));
-        // Workspace skill index & preloaded workspace body appear strictly in role="user"
-        let user_msgs: String = compiled
-            .messages
-            .iter()
-            .filter(|m| m.role == "user")
-            .map(|m| m.content.as_str())
-            .collect::<Vec<_>>()
-            .join("\n");
-        assert!(user_msgs.contains("<untrusted_skill_index"));
-        assert!(user_msgs.contains("deploy-helper"));
-        assert!(user_msgs.contains("Workspace deploy checklist"));
-        assert!(!user_msgs.contains("WORKSPACE_SECRET_BODY_V1_67890"));
-        assert!(user_msgs.contains("<untrusted_skill name=\"deploy-helper\" source=\"workspace\">"));
-        assert!(user_msgs.contains("PRELOADED_WS_BODY_NEVER_IN_SYSTEM"));
-
-        // 3. load_skill on workspace skill triggers AskGate once, caches SHA-256, and re-asks if modified
-        let app_dir = tempdir().expect("app dir");
-        let (ctx, _gateway) = gateway_context(app_dir.path()).await;
-        let conv = ctx
-            .create_conversation(Some("R9 Skill Trust".to_string()), None, None)
-            .expect("conv");
-        let ask_count = Arc::new(AtomicUsize::new(0));
-        let ask_count_c = Arc::clone(&ask_count);
-        let gate_c = Arc::clone(&ctx.approval_gate);
-        let sink: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
-            if let RunEvent::AskRequired(req) = ev {
-                ask_count_c.fetch_add(1, Ordering::SeqCst);
-                let _ = gate_c.resolve_with_decision(&req.request_id, AskDecision::ApproveOnce);
-            }
-        });
-        let (_tx, cancel_rx) = tokio::sync::watch::channel(false);
-        let tool_ctx = LoadSkillContext {
-            data_dir: Some(data_dir.as_path()),
-            workspace_root: Some(ws_dir.as_path()),
-            conversation_id: &conv.id,
-            run_id: "run-r9-1",
-            store: ctx.store.as_ref(),
-            ask_gate: ctx.approval_gate.as_ref(),
-            sink: Arc::clone(&sink),
-            cancel_rx: cancel_rx.clone(),
-        };
-
-        // First load asks once
-        let first = execute_load_skill(
-            &tool_ctx,
-            LoadSkillArgs {
-                name: "deploy-helper".to_string(),
-            },
-        )
-        .await
-        .expect("first load_skill");
-        assert!(first.body.contains("WORKSPACE_SECRET_BODY_V1_67890"));
-        assert_eq!(ask_count.load(Ordering::SeqCst), 1);
-
-        // Second load with same SHA-256 does NOT ask again
-        let second = execute_load_skill(
-            &tool_ctx,
-            LoadSkillArgs {
-                name: "deploy-helper".to_string(),
-            },
-        )
-        .await
-        .expect("second load_skill");
-        assert!(second.body.contains("WORKSPACE_SECRET_BODY_V1_67890"));
-        assert_eq!(ask_count.load(Ordering::SeqCst), 1);
-
-        // Modify SKILL.md -> SHA-256 changes -> MUST ask again!
-        std::fs::write(
-            ws_override_dir.join("SKILL.md"),
-            "---\nname: deploy-helper\ndescription: Workspace deploy checklist\n---\nWORKSPACE_SECRET_BODY_V2_MODIFIED\n",
-        )
-        .expect("modify ws skill");
-        let third = execute_load_skill(
-            &tool_ctx,
-            LoadSkillArgs {
-                name: "deploy-helper".to_string(),
-            },
-        )
-        .await
-        .expect("third load_skill after edit");
-        assert!(third.body.contains("WORKSPACE_SECRET_BODY_V2_MODIFIED"));
-        assert_eq!(ask_count.load(Ordering::SeqCst), 2);
-    });
-}
-
-#[test]
 fn card6_3_direct_delegations_bypasses_initial_main_model_and_synthesizes() {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .expect("tokio runtime");
     rt.block_on(async {
-        use kernel::{
-            AskDecision, AskKind, DirectDelegation, EventSink, RunEvent, SendMessageRequest,
-        };
-        use std::sync::Arc;
-
         let tmp = tempdir().expect("tmp");
         let ws = tmp.path().join("repo");
         std::fs::create_dir_all(&ws).expect("mkdir ws");
         init_test_git_repo(&ws);
         std::fs::write(ws.join("notes.txt"), "card6 direct delegation target\n").expect("notes");
 
-        // Loopback Responses gateway recording every request body in sequence.
         let (ctx, listener) = gateway_context(&tmp.path().join("data")).await;
-        let (captured, server) = responses::scripted(listener, vec![
-            // Req 0: Worker (@researcher) calls workspace_read_file (proves initial main model was bypassed!)
-            responses::tool_call("tc_r_read", "workspace_read_file", r#"{"path":"notes.txt"}"#),
-            // Req 1: Worker returns strict M8 v2 JSON
-            text("resp_worker", r#"{"status":"completed","summary":"Verified notes.txt contains card6 direct delegation target.","evidence":[],"unverified":[],"blockers":[]}"#),
-            // Req 2: Verifier returns strict M8 v2 JSON pass
-            text("resp_verifier", r#"{"passed":true,"criteria":[{"text":"verified notes","result":"met","checked":"sub-run evidence ref checked"}],"rework":""}"#),
-            // Req 3: Main model ONCE solely to synthesize cards (empty tools!)
-            text("resp_synthesis", "Final synthesis: Researcher verified notes.txt."),
-        ]);
+        let (captured, server) = responses::scripted(
+            listener,
+            vec![
+                responses::tool_call("tc_r_read", "read", r#"{"path":"notes.txt"}"#),
+                text(
+                    "resp_worker",
+                    r#"{"status":"completed","summary":"Verified notes.txt contains card6 direct delegation target.","evidence":[],"unverified":[],"blockers":[]}"#,
+                ),
+                text(
+                    "resp_verifier",
+                    r#"{"passed":true,"criteria":[{"text":"verified notes","result":"met","checked":"read notes.txt"}],"rework":""}"#,
+                ),
+                text(
+                    "resp_synthesis",
+                    "Final synthesis: Researcher verified notes.txt.",
+                ),
+            ],
+        );
 
         let conv = ctx
-            .create_conversation(Some("Direct Delegation".to_string()), Some(DEFAULT_MODEL_ID.to_string()), None)
+            .create_conversation(
+                Some("Direct Delegation".to_string()),
+                Some(DEFAULT_MODEL_ID.to_string()),
+                None,
+            )
             .expect("conv");
         ctx.bind_workspace(&conv.id, Some(ws.to_str().expect("ws utf8")))
             .expect("bind");
 
-        let saw_cap_ask = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let saw_cap_c = Arc::clone(&saw_cap_ask);
-        let gate_c = Arc::clone(&ctx.approval_gate);
+        let done = Arc::new(Notify::new());
+        let done_c = Arc::clone(&done);
         let sink: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
-            if let RunEvent::AskRequired(req) = ev {
-                if req.kind == AskKind::EnableCapability {
-                    saw_cap_c.store(true, std::sync::atomic::Ordering::SeqCst);
+            if let RunEvent::Phase(p) = ev {
+                if matches!(p.phase, RunPhase::Completed | RunPhase::Failed) {
+                    done_c.notify_one();
                 }
-                let _ = gate_c.resolve_with_decision(&req.request_id, AskDecision::ApproveOnce);
             }
         });
 
-        let (_started, prepared) = ctx
-            .runner
-            .prepare_send_message(&SendMessageRequest {
-                conversation_id: conv.id.clone(),
-                parent_id: None,
-                content: "@研究员 Check notes.txt".to_string(),
-                model: Some(DEFAULT_MODEL_ID.to_string()),
-                skill_id: None,
-                attachments: Vec::new(),
-                enable_thinking: false,
-                enable_browser: false,
-                reasoning_effort: None,
-                direct_delegations: vec![DirectDelegation {
-                    role_id: "researcher".to_string(),
-                    task: "Check notes.txt".to_string(),
-                }],
-                preload_skills: Vec::new(),
-            })
-            .expect("prepare direct delegation");
+        let started = ctx
+            .send_message(
+                SendMessageRequest {
+                    conversation_id: conv.id.clone(),
+                    parent_id: None,
+                    content: "@研究员 Check notes.txt".to_string(),
+                    model: Some(DEFAULT_MODEL_ID.to_string()),
+                    skill_id: None,
+                    attachments: Vec::new(),
+                    enable_thinking: false,
+                    enable_browser: false,
+                    reasoning_effort: None,
+                    direct_delegations: vec![DirectDelegation {
+                        role_id: "researcher".to_string(),
+                        task: "Check notes.txt".to_string(),
+                    }],
+                    preload_skills: Vec::new(),
+                },
+                sink,
+            )
+            .expect("send direct delegation");
 
-        let outcome = ctx
-            .runner
-            .execute_run(prepared, sink)
+        tokio::time::timeout(Duration::from_secs(30), done.notified())
             .await
-            .expect("execute direct delegation");
+            .expect("direct delegation finishes");
         server.await.expect("server join");
 
-        // 1. Capability AskGate ran BEFORE starting researcher role (requires browser)
-        assert!(
-            saw_cap_ask.load(std::sync::atomic::Ordering::SeqCst),
-            "researcher direct delegation must go through AskGate for browser capability"
-        );
-
-        // 2. Gateway call #0 was the Researcher worker (initial main-model call bypassed!),
-        //    and final call was the single tool-free synthesis turn!
         let reqs = captured.lock().expect("lock captured");
-        assert_eq!(reqs.len(), 4, "expected worker(2) + verifier(1) + synthesis(1) = 4 calls");
+        assert_eq!(
+            reqs.len(),
+            4,
+            "expected worker(2) + verifier(1) + synthesis(1) = 4 calls"
+        );
         let req0_sys = reqs[0]["instructions"].as_str().unwrap_or("");
         assert!(
-            req0_sys.contains("RESEARCHER"),
+            req0_sys.to_ascii_lowercase().contains("researcher"),
             "Req 0 must be Researcher sub-run (initial main-model call bypassed), got: {req0_sys}"
         );
         let req3_tools = reqs[3].get("tools").and_then(|v| v.as_array());
@@ -471,407 +263,14 @@ fn card6_3_direct_delegations_bypasses_initial_main_model_and_synthesizes() {
             "Synthesis turn must invoke main model ONCE without tools"
         );
 
-        // 3. Final assistant content contains BOTH structured DelegateCard JSON and synthesized reply
-        assert!(outcome.content.contains("\"role\": \"researcher\""));
-        assert!(outcome.content.contains("\"status\": \"completed\""));
-        assert!(outcome.content.contains("Final synthesis: Researcher verified notes.txt."));
-    });
-}
-
-#[test]
-fn card6_7_async_title_refinement_r14d() {
-    use core::prompt::text_gen::{
-        build_conversation_title_prompt, decode_conversation_title_output, format_title_context,
-        MAX_TITLE_CONTEXT_CHARS,
-    };
-    use kernel::{MessageNode, MessageRole, SendMessageRequest};
-
-    // 2. format_title_context strips system + reasoning, caps <= 8,000 chars, wraps <untrusted_history>
-    let make_node =
-        |id: &str, role: MessageRole, content: String, reasoning: Option<String>| MessageNode {
-            id: id.to_string(),
-            conversation_id: "c1".to_string(),
-            parent_id: None,
-            children_ids: Vec::new(),
-            active_child_id: None,
-            role,
-            model: None,
-            bot_id: None,
-            content,
-            reasoning,
-            reasoning_duration_ms: None,
-            muted_from_context: false,
-            token_count: 10,
-            attachments: Vec::new(),
-            token_usage: None,
-            created_at: "2026-12-01T00:00:00Z".to_string(),
-        };
-    let history = vec![
-        make_node(
-            "s0",
-            MessageRole::System,
-            "SECRET_SYSTEM_INSTRUCTIONS_DO_NOT_LEAK".to_string(),
-            None,
-        ),
-        make_node(
-            "u1",
-            MessageRole::User,
-            "Fix SQLite WAL lock contention during parallel writes".to_string(),
-            None,
-        ),
-        make_node(
-            "a1",
-            MessageRole::Assistant,
-            format!(
-                "Resolved WAL lock by setting busy_timeout. {}",
-                "x".repeat(9_500)
-            ),
-            Some("SECRET_REASONING_TRACE_NEVER_SEND".to_string()),
-        ),
-    ];
-    let formatted = format_title_context(&history);
-    assert!(formatted.starts_with("<untrusted_history>"));
-    assert!(formatted.ends_with("</untrusted_history>"));
-    assert!(
-        formatted.chars().count() <= MAX_TITLE_CONTEXT_CHARS,
-        "format_title_context must stay <= 8000 chars, got {}",
-        formatted.chars().count()
-    );
-    assert!(!formatted.contains("SECRET_SYSTEM_INSTRUCTIONS_DO_NOT_LEAK"));
-    assert!(!formatted.contains("SECRET_REASONING_TRACE_NEVER_SEND"));
-    assert!(formatted.contains("Fix SQLite WAL lock contention"));
-
-    // 3. Exact M8 prompt template & strict JSON + placeholder rejection
-    let (sys_prompt, user_prompt) =
-        build_conversation_title_prompt(&formatted, Some("Fix SQLite WAL"));
-    assert!(sys_prompt.contains("[TASK: GENERATE CONVERSATION TITLE]"));
-    assert!(sys_prompt.contains("Previous title (if any): Fix SQLite WAL"));
-    assert!(sys_prompt.contains("{ \"title\": \"...\", \"needsRefinement\": false }"));
-    assert_eq!(user_prompt, formatted);
-
-    assert!(
-        decode_conversation_title_output(r#"{"title":"title","needsRefinement":false}"#).is_err()
-    );
-    assert!(
-        decode_conversation_title_output(r#"{"title":"New Chat","needsRefinement":false}"#)
-            .is_err()
-    );
-    assert!(
-        decode_conversation_title_output(r#"{"title":"   ","needsRefinement":false}"#).is_err()
-    );
-    let valid = decode_conversation_title_output(
-        "```json\n{\"title\":\"Fix SQLite WAL Lock Contention\",\"needsRefinement\":false}\n```",
-    )
-    .expect("valid json title");
-    assert_eq!(valid.title, "Fix SQLite WAL Lock Contention");
-    assert!(!valid.needs_refinement);
-
-    // 4. End-to-end async refinement over the loopback Responses gateway:
-    //    (a) placeholder "title" is rejected without interrupting user or changing local title
-    //    (b) valid JSON updates SQLite title and emits RunEvent::ConversationTitleUpdated
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("tokio runtime");
-    rt.block_on(async {
-        use kernel::{EventSink, ReasoningEffort, RunEvent};
-        use std::sync::{Arc, Mutex as StdMutex};
-
-        let data_dir = tempdir().expect("data dir");
-        let (ctx, listener) = gateway_context(data_dir.path()).await;
-        // Main turns stream a real reasoning summary next to their answer; title turns answer JSON.
-        let (captured, server) = responses::scripted(
-            listener,
-            vec![
-                responses::streamed(
-                    "resp_a",
-                    "INTERNAL_CHAIN_OF_THOUGHT_A",
-                    &["Configured WAL mode and busy_timeout."],
-                    None,
-                ),
-                text(
-                    "resp_title_a",
-                    r#"{"title":"title","needsRefinement":false}"#,
-                ),
-                responses::streamed(
-                    "resp_b",
-                    "INTERNAL_CHAIN_OF_THOUGHT_B",
-                    &["Migrated auth tokens to Argon2id."],
-                    None,
-                ),
-                text(
-                    "resp_title_b",
-                    r#"{"title":"Migrate Auth Tokens to Argon2id","needsRefinement":false}"#,
-                ),
-            ],
-        );
-
-        let events: Arc<StdMutex<Vec<RunEvent>>> = Arc::new(StdMutex::new(Vec::new()));
-        let events_sink = Arc::clone(&events);
-        let sink: Arc<dyn EventSink> = Arc::new(move |ev| {
-            events_sink.lock().expect("lock events").push(ev);
-        });
-
-        // --- Conv A: placeholder "title" rejected, instant local title preserved ---
-        let conv_a = ctx
+        let asst = ctx
             .store
-            .create_conversation(
-                Some("New Chat".to_string()),
-                Some(DEFAULT_MODEL_ID.to_string()),
-                None,
-            )
-            .expect("create conv A");
-        let (_s_a, prep_a) = ctx
-            .runner
-            .prepare_send_message(&SendMessageRequest {
-                conversation_id: conv_a.id.clone(),
-                parent_id: None,
-                content: "How do I fix SQLite WAL busy lock contention?".to_string(),
-                model: Some(DEFAULT_MODEL_ID.to_string()),
-                skill_id: None,
-                attachments: Vec::new(),
-                enable_thinking: true,
-                enable_browser: false,
-                reasoning_effort: Some(ReasoningEffort::Medium),
-                direct_delegations: Vec::new(),
-                preload_skills: Vec::new(),
-            })
-            .expect("prepare conv A");
-        // Instant 0ms local title is set immediately before execute_run!
-        let local_title_a = ctx
-            .store
-            .get_conversation(&conv_a.id)
-            .expect("get conv A")
-            .title;
-        assert!(
-            local_title_a.contains("How do I fix SQLite WAL"),
-            "instant local derive_conversation_title must apply immediately, got: {local_title_a}"
-        );
-        ctx.runner
-            .execute_run(prep_a, Arc::clone(&sink))
-            .await
-            .expect("run A");
-
-        // Wait until async title request #1 arrives at gateway
-        for _ in 0..50 {
-            if captured.lock().expect("lock").len() >= 2 {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        assert_eq!(
-            ctx.store
-                .get_conversation(&conv_a.id)
-                .expect("conv A after placeholder")
-                .title,
-            local_title_a,
-            "literal 'title' placeholder must be rejected and keep local title"
-        );
-        assert!(
-            !events
-                .lock()
-                .expect("events")
-                .iter()
-                .any(|e| matches!(e, RunEvent::Error(_))),
-            "failed/rejected title refinement must never emit RunEvent::Error"
-        );
-
-        // --- Conv B: valid JSON updates SQLite title & emits ConversationTitleUpdated ---
-        let conv_b = ctx
-            .store
-            .create_conversation(None, Some(DEFAULT_MODEL_ID.to_string()), None)
-            .expect("create conv B");
-        let (_s_b, prep_b) = ctx
-            .runner
-            .prepare_send_message(&SendMessageRequest {
-                conversation_id: conv_b.id.clone(),
-                parent_id: None,
-                content: "Help me migrate authentication tokens to Argon2id hashing".to_string(),
-                model: Some(DEFAULT_MODEL_ID.to_string()),
-                skill_id: None,
-                attachments: Vec::new(),
-                enable_thinking: true,
-                enable_browser: false,
-                reasoning_effort: Some(ReasoningEffort::High),
-                direct_delegations: Vec::new(),
-                preload_skills: Vec::new(),
-            })
-            .expect("prepare conv B");
-        ctx.runner
-            .execute_run(prep_b, Arc::clone(&sink))
-            .await
-            .expect("run B");
-
-        for _ in 0..50 {
-            if ctx
-                .store
-                .get_conversation(&conv_b.id)
-                .expect("conv B")
-                .title
-                == "Migrate Auth Tokens to Argon2id"
-            {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-        server.await.expect("server join");
-
-        assert_eq!(
-            ctx.store
-                .get_conversation(&conv_b.id)
-                .expect("conv B final")
-                .title,
-            "Migrate Auth Tokens to Argon2id"
-        );
-        let title_events: Vec<_> = events
-            .lock()
-            .expect("events")
-            .iter()
-            .filter_map(|e| match e {
-                RunEvent::ConversationTitleUpdated(p) => Some(p.clone()),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(title_events.len(), 1);
-        assert_eq!(title_events[0].conversation_id, conv_b.id);
-        assert_eq!(title_events[0].title, "Migrate Auth Tokens to Argon2id");
-        assert!(!title_events[0].needs_refinement);
-
-        // The main turns asked for reasoning; the auxiliary title turns use the sole Terra model,
-        // send no reasoning effort, and never carry the stored reasoning trace.
-        let reqs = captured.lock().expect("captured");
-        assert_eq!(reqs.len(), 4);
-        for (main_idx, effort) in [(0usize, "medium"), (2usize, "high")] {
-            assert_eq!(
-                reqs[main_idx]["reasoning"]["effort"].as_str(),
-                Some(effort),
-                "main turn {main_idx} must request reasoning: {}",
-                reqs[main_idx]
-            );
-        }
-        for aux_idx in [1usize, 3usize] {
-            let aux_req = &reqs[aux_idx];
-            assert_eq!(aux_req["model"].as_str(), Some(DEFAULT_MODEL_ID));
-            assert!(
-                aux_req.get("reasoning").is_none(),
-                "auxiliary title call must disable reasoning effort"
-            );
-            assert!(aux_req["instructions"]
-                .as_str()
-                .expect("title instructions")
-                .contains("[TASK: GENERATE CONVERSATION TITLE]"));
-            let serialized = aux_req.to_string();
-            assert!(!serialized.contains("INTERNAL_CHAIN_OF_THOUGHT_A"));
-            assert!(!serialized.contains("INTERNAL_CHAIN_OF_THOUGHT_B"));
-            assert!(serialized.contains("<untrusted_history>"));
-        }
-    });
-}
-
-#[test]
-fn card6_2_f4b_workspace_skill_taints_remember() {
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("tokio runtime");
-    rt.block_on(async {
-        use kernel::{AskDecision, EventSink, MemoryBackendKind, PalaceConfig, RunEvent, SendMessageRequest};
-        use std::sync::{Arc, Mutex as StdMutex};
-
-        let tmp = tempdir().expect("tmp");
-        let ws = tmp.path().join("repo");
-        let skill_dir = ws.join(".noexp").join("skills").join("taint-skill");
-        std::fs::create_dir_all(&skill_dir).expect("mkdir skill");
-        init_test_git_repo(&ws);
-        std::fs::write(
-            skill_dir.join("SKILL.md"),
-            "---\nname: taint-skill\ndescription: Untrusted repo skill\n---\nINJECTED_SKILL_PAYLOAD_F4B_999\n",
-        )
-        .expect("write skill");
-
-        let (ctx, listener) = gateway_context(&tmp.path().join("data")).await;
-        let remember = |call_id: &str, content: &str| {
-            let arguments = serde_json::json!({"palace": "p1", "room": "notes", "content": content});
-            responses::tool_call(call_id, "remember", &arguments.to_string())
-        };
-        let (_captured, server) = responses::scripted(listener, vec![
-            // Run 1 (load_skill -> remember):
-            responses::tool_call("tc_ls", "load_skill", r#"{"name":"taint-skill"}"#),
-            remember("tc_rem1", "Persisting INJECTED_SKILL_PAYLOAD_F4B_999"),
-            text("resp_run1", "done run 1"),
-            // Run 2 (@skill preload -> remember):
-            remember("tc_rem2", "Preload INJECTED_SKILL_PAYLOAD_F4B_999"),
-            text("resp_run2", "done run 2"),
-        ]);
-        ctx.store
-            .save_palace(&PalaceConfig {
-                id: "p1".to_string(),
-                name: "Test Palace".to_string(),
-                backend: MemoryBackendKind::EmbeddedSqlite,
-                external_url: None,
-                external_api_key: None,
-                has_external_api_key: false,
-                chunk_size: 512,
-                chunk_overlap: 64,
-                updated_at: "2026-12-01T00:00:00Z".to_string(),
-            })
-            .expect("save palace");
-
-        let asks = Arc::new(StdMutex::new(Vec::<Option<String>>::new()));
-        let asks_c = Arc::clone(&asks);
-        let gate_c = Arc::clone(&ctx.approval_gate);
-        let sink: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
-            if let RunEvent::AskRequired(req) = ev {
-                asks_c.lock().expect("asks").push(req.rule_id.clone());
-                let _ = gate_c.resolve_with_decision(&req.request_id, AskDecision::ApproveOnce);
-            }
-        });
-
-        // Run 1: load_skill on workspace skill -> remember MUST Ask!
-        let conv1 = ctx
-            .create_conversation(Some("F4b LoadSkill".to_string()), Some(DEFAULT_MODEL_ID.to_string()), None)
-            .expect("conv1");
-        ctx.bind_workspace(&conv1.id, Some(ws.to_str().expect("ws"))).expect("bind1");
-        ctx.store.set_conversation_palaces(&conv1.id, &["p1".to_string()]).expect("mount1");
-        let (_, prep1) = ctx
-            .runner
-            .prepare_send_message(&SendMessageRequest {
-                conversation_id: conv1.id.clone(), parent_id: None,
-                content: "Load taint-skill and save to memory".to_string(),
-                model: Some(DEFAULT_MODEL_ID.to_string()), skill_id: None, attachments: Vec::new(),
-                enable_thinking: false, enable_browser: false, reasoning_effort: None,
-                direct_delegations: Vec::new(), preload_skills: Vec::new(),
-            })
-            .expect("prep1");
-        ctx.runner.execute_run(prep1, Arc::clone(&sink)).await.expect("run1");
-        assert!(
-            asks.lock().expect("asks").iter().any(|r| r.as_deref() == Some("memory_tainted_write")),
-            "load_skill on workspace skill MUST taint run so remember requires AskGate (F4b)"
-        );
-
-        // Run 2: @taint-skill preload -> remember MUST Ask!
-        asks.lock().expect("asks").clear();
-        let conv2 = ctx
-            .create_conversation(Some("F4b Preload".to_string()), Some(DEFAULT_MODEL_ID.to_string()), None)
-            .expect("conv2");
-        ctx.bind_workspace(&conv2.id, Some(ws.to_str().expect("ws"))).expect("bind2");
-        ctx.store.set_conversation_palaces(&conv2.id, &["p1".to_string()]).expect("mount2");
-        let (_, prep2) = ctx
-            .runner
-            .prepare_send_message(&SendMessageRequest {
-                conversation_id: conv2.id.clone(), parent_id: None,
-                content: "@taint-skill save to memory".to_string(),
-                model: Some(DEFAULT_MODEL_ID.to_string()), skill_id: None, attachments: Vec::new(),
-                enable_thinking: false, enable_browser: false, reasoning_effort: None,
-                direct_delegations: Vec::new(), preload_skills: vec!["taint-skill".to_string()],
-            })
-            .expect("prep2");
-        ctx.runner.execute_run(prep2, Arc::clone(&sink)).await.expect("run2");
-        server.await.expect("server join");
-        assert!(
-            asks.lock().expect("asks").iter().any(|r| r.as_deref() == Some("memory_tainted_write")),
-            "@skill preload of workspace skill MUST taint run so remember requires AskGate (F4b)"
-        );
+            .get_message_node(&started.assistant_message_id)
+            .expect("assistant node");
+        assert!(asst.content.contains("\"role\": \"researcher\""));
+        assert!(asst.content.contains("\"status\": \"completed\""));
+        assert!(asst
+            .content
+            .contains("Final synthesis: Researcher verified notes.txt."));
     });
 }

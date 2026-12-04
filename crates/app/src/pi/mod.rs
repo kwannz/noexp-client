@@ -10,11 +10,14 @@ pub mod credentials;
 mod delegate;
 pub(crate) mod fanout;
 mod group;
+pub(crate) mod mcp;
 pub(crate) mod projector;
 mod queue;
 pub mod runtime;
 pub(crate) mod sequencer;
 pub(crate) mod side_chat;
+#[cfg(test)]
+mod tests;
 mod turn_exec;
 mod turn_sub;
 

@@ -8,10 +8,10 @@ use chrono::Utc;
 use uuid::Uuid;
 
 use core::guard::{evaluate_workspace_action, PermissionVerdict, WorkspaceAction};
-use core::run::prepare::RunStartedResponse;
 use kernel::{
     AppError, AppResult, BackgroundTaskKind, BackgroundTaskStatus, EventSink, PermissionMode,
-    RunTraceEvent, SendMessageRequest, TerminalExecRequest, WorkflowStage, WorkflowState,
+    RunStartedResponse, RunTraceEvent, SendMessageRequest, TerminalExecRequest, WorkflowStage,
+    WorkflowState,
 };
 
 use crate::wiring::AppContext;
@@ -414,7 +414,6 @@ impl AppContext {
             ));
         }
         let reply_active = self.pi.is_conversation_active(conversation_id)
-            || self.runner.is_conversation_active(conversation_id)
             || self.list_background_tasks()?.iter().any(|task| {
                 task.conversation_id.as_deref() == Some(conversation_id)
                     && task.kind == BackgroundTaskKind::AgentRun

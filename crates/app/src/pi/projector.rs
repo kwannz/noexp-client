@@ -16,7 +16,7 @@ use store::{LegacyExportOutcome, ProjectionBatchReport, SqliteStore};
 use super::config::PiRuntimePaths;
 use super::side_chat::{
     ancestors_through_node, compile_side_reference, format_attachment_index,
-    persist_tail_run_items, split_side_chat_chain, SideReferenceBundle,
+    inherited_reference_ids, persist_tail_run_items, split_side_chat_chain, SideReferenceBundle,
 };
 
 /// Prepared session state before launching or reusing a pooled `pi` process.
@@ -39,6 +39,18 @@ pub fn migrate_legacy_conversations_on_startup(
     store.export_all_legacy_conversations_to_jsonl_v3(&paths.sessions_dir, false)
 }
 
+fn parse_image_block(att: &Attachment) -> Option<Value> {
+    if att.kind != "image" {
+        return None;
+    }
+    let (mime, b64) = att
+        .data_url_or_path
+        .trim()
+        .strip_prefix("data:")?
+        .split_once(";base64,")?;
+    Some(json!({ "type": "image", "data": b64, "mimeType": mime }))
+}
+
 /// Formats prompt text + `<untrusted_attachment>` index (`CREAO-02`) and `pi` `ImageContent` array.
 pub fn encode_prompt_and_attachments(
     content: &str,
@@ -52,24 +64,7 @@ pub fn encode_prompt_and_attachments(
         prompt.push_str("\n\n");
     }
     prompt.push_str(&format_attachment_index(attachments));
-
-    let mut images = Vec::new();
-    for att in attachments {
-        if att.kind == "image" {
-            if let Some((mime, b64)) = att
-                .data_url_or_path
-                .trim()
-                .strip_prefix("data:")
-                .and_then(|rest| rest.split_once(";base64,"))
-            {
-                images.push(json!({
-                    "type": "image",
-                    "data": b64,
-                    "mimeType": mime
-                }));
-            }
-        }
-    }
+    let images = attachments.iter().filter_map(parse_image_block).collect();
     (prompt, images)
 }
 
@@ -87,8 +82,8 @@ pub fn prepare_isolated_branch_pi_session(
         Some(pid) => ancestors_through_node(store, pid)?,
         None => Vec::new(),
     };
-    let (ref_prefix, local_turns) =
-        split_side_chat_chain(&chain, conv.context_end_message_id.as_deref());
+    let inherited_ids = inherited_reference_ids(store, conv.context_end_message_id.as_deref())?;
+    let (ref_prefix, local_turns) = split_side_chat_chain(&chain, &inherited_ids);
     let side_ref = compile_side_reference(ref_prefix);
 
     let session_id = format!("{}__run__{run_id}", conv.id);
@@ -113,28 +108,13 @@ pub fn prepare_isolated_branch_pi_session(
     if let Some(ref bundle) = side_ref {
         let ref_id = format!("{session_id}-sideref");
         let mut content_blocks = vec![json!({ "type": "text", "text": bundle.content })];
-        for att in &bundle.attachments {
-            if att.kind == "image" {
-                if let Some((mime, b64)) = att
-                    .data_url_or_path
-                    .trim()
-                    .strip_prefix("data:")
-                    .and_then(|rest| rest.split_once(";base64,"))
-                {
-                    content_blocks.push(json!({ "type": "image", "data": b64, "mimeType": mime }));
-                }
-            }
-        }
+        content_blocks.extend(bundle.attachments.iter().filter_map(parse_image_block));
         records.push(json!({
             "type": "message",
             "id": ref_id,
             "parentId": prev_id,
             "timestamp": now_iso,
-            "message": {
-                "role": "user",
-                "content": content_blocks,
-                "timestamp": now_ms
-            }
+            "message": { "role": "user", "content": content_blocks, "timestamp": now_ms }
         }));
         prev_id = Some(ref_id);
     }
@@ -263,7 +243,12 @@ pub fn prepare_conversation_pi_session(
                 let has_unmapped_node = all_nodes
                     .iter()
                     .any(|n| !mapped_msg_ids.contains(n.id.as_str()));
-                let branch_diverged = active_leaf.as_deref() != expected_parent_id;
+                let jsonl_tail_msg_id = nearest_entry_message_id(
+                    &entries,
+                    cursor.as_ref().and_then(|c| c.last_entry_id.as_deref()),
+                );
+                let branch_diverged = active_leaf.as_deref() != expected_parent_id
+                    || jsonl_tail_msg_id.as_deref() != expected_parent_id;
                 has_unmapped_node || branch_diverged || cursor.is_none()
             }
         }
@@ -704,6 +689,22 @@ pub fn cleanup_deleted_conversation_sessions(
     }
 }
 
+pub(super) fn nearest_entry_message_id(
+    entries: &[store::PiEntryRecord],
+    start_eid: Option<&str>,
+) -> Option<String> {
+    let mut cur = start_eid.or_else(|| entries.last().map(|e| e.entry_id.as_str()));
+    for _ in 0..=entries.len() {
+        let eid = cur?;
+        let rec = entries.iter().find(|e| e.entry_id == eid)?;
+        if rec.message_id.is_some() {
+            return rec.message_id.clone();
+        }
+        cur = rec.parent_entry_id.as_deref();
+    }
+    None
+}
+
 fn find_last_entry_id(bytes: &[u8]) -> Option<String> {
     for line in bytes.rsplit(|&b| b == b'\n') {
         let trimmed = line.strip_suffix(b"\r").unwrap_or(line);
@@ -932,6 +933,7 @@ fn rewrite_jsonl_tail_atomically(
 }
 
 /// Inserts synchronous user & placeholder assistant `MessageNode`s prior to background `pi` spawn.
+#[allow(clippy::too_many_arguments)]
 pub fn insert_turn_placeholders(
     store: &SqliteStore,
     conv_id: &str,
@@ -944,41 +946,41 @@ pub fn insert_turn_placeholders(
     bot_id: Option<String>,
 ) -> AppResult<(MessageNode, MessageNode)> {
     let now = Utc::now().to_rfc3339();
-    let user_node = store.insert_message_node(&MessageNode {
-        id: user_message_id.to_string(),
+    let mk = |id: &str, pid, role, model, bid, body, atts| MessageNode {
+        id: id.to_string(),
         conversation_id: conv_id.to_string(),
-        parent_id,
+        parent_id: pid,
         children_ids: Vec::new(),
         active_child_id: None,
-        role: MessageRole::User,
-        model: None,
-        bot_id: None,
-        content: content.to_string(),
+        role,
+        model,
+        bot_id: bid,
+        content: body,
         reasoning: None,
         reasoning_duration_ms: None,
         muted_from_context: false,
         token_count: 0,
-        attachments,
+        attachments: atts,
         token_usage: None,
         created_at: now.clone(),
-    })?;
-    let asst_node = store.insert_message_node(&MessageNode {
-        id: assistant_message_id.to_string(),
-        conversation_id: conv_id.to_string(),
-        parent_id: Some(user_node.id.clone()),
-        children_ids: Vec::new(),
-        active_child_id: None,
-        role: MessageRole::Assistant,
-        model: Some(model_id.to_string()),
+    };
+    let u = store.insert_message_node(&mk(
+        user_message_id,
+        parent_id,
+        MessageRole::User,
+        None,
+        None,
+        content.to_string(),
+        attachments,
+    ))?;
+    let a = store.insert_message_node(&mk(
+        assistant_message_id,
+        Some(u.id.clone()),
+        MessageRole::Assistant,
+        Some(model_id.to_string()),
         bot_id,
-        content: String::new(),
-        reasoning: None,
-        reasoning_duration_ms: None,
-        muted_from_context: false,
-        token_count: 0,
-        attachments: Vec::new(),
-        token_usage: None,
-        created_at: now,
-    })?;
-    Ok((user_node, asst_node))
+        String::new(),
+        Vec::new(),
+    ))?;
+    Ok((u, a))
 }

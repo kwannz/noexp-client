@@ -138,7 +138,8 @@ impl CompactionSettings {
 
 /// pi `shouldCompact`: whether a context of `context_tokens` on `model_id` must compact now.
 /// Never when automatic compaction is off or the window is unknown (0).
-pub fn should_compact(
+#[cfg(test)]
+fn should_compact(
     context_tokens: u32,
     context_window: u32,
     settings: &CompactionSettings,

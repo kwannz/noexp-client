@@ -5,12 +5,16 @@
 //! - Unified `AskGate` HITL escalation for foreground (`--headed`) & guarded actions
 //! - Incremental `treeDiff` and post-action `suspectedNoop` reporting
 
+#[cfg(test)]
 use chrono::Utc;
+#[cfg(test)]
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::sync::watch;
+#[cfg(test)]
 use uuid::Uuid;
 
+#[cfg(test)]
 use crate::context::store_large_output;
 use crate::guard::computer_guard::{
     assess_computer_action, effective_action_target, enforce_computer_target_privacy,
@@ -18,24 +22,32 @@ use crate::guard::computer_guard::{
 };
 use crate::guard::mode_policy::{require_mode_capability, ModeCapability};
 use crate::guard::AskOutcome;
+#[cfg(test)]
 use crate::tools::browser_ssh::ToolExecOutcome;
+#[cfg(test)]
+use crate::tools::computer_control::capture_screenshot;
 use crate::tools::computer_control::{
     action_target_window, authorize_launch, authorize_window, begin_op, bind_to_window,
-    capture_screenshot, keep_cancel, prove_physical_receiver, ref_owner_window, remember_snapshot,
+    keep_cancel, prove_physical_receiver, ref_owner_window, remember_snapshot,
     resolve_target_window, reverify_target, reverify_window, ComputerCallContext,
 };
+#[cfg(test)]
+use crate::tools::registry::COMPUTER_TOOLS;
 use crate::tools::registry::{
     COMPUTER_ACT_TOOL_NAME, COMPUTER_OBSERVE_TOOL_NAME, COMPUTER_SCREENSHOT_TOOL_NAME,
-    COMPUTER_TOOLS,
 };
 use crate::tools::spec::{ActiveToolFlags, ToolSpec};
 use kernel::{
-    AppError, AppResult, CapabilityKind, ComputerAction, ComputerActionRequest, ComputerDriver,
-    ComputerScreenshotRequest, ComputerSnapshotRequest, ComputerSnapshotResult, ComputerWindowInfo,
-    RunPhase, Store, StoredOutput, ToolCallRequest, DEFAULT_STORED_OUTPUT_INLINE_CHARS,
+    AppError, AppResult, ComputerAction, ComputerActionRequest, ComputerDriver,
+    ComputerSnapshotRequest, ComputerSnapshotResult, ComputerWindowInfo, RunPhase,
+};
+#[cfg(test)]
+use kernel::{
+    ComputerScreenshotRequest, Store, StoredOutput, ToolCallRequest,
+    DEFAULT_STORED_OUTPUT_INLINE_CHARS,
 };
 
-pub fn computer_observe_schema() -> Value {
+pub(crate) fn computer_observe_schema() -> Value {
     json!({
         "type": "object",
         "properties": {
@@ -94,7 +106,7 @@ pub fn computer_observe_schema() -> Value {
     })
 }
 
-pub fn computer_act_schema() -> Value {
+pub(crate) fn computer_act_schema() -> Value {
     json!({
         "type": "object",
         "properties": {
@@ -149,7 +161,7 @@ pub fn computer_act_schema() -> Value {
     })
 }
 
-pub fn computer_screenshot_schema() -> Value {
+pub(crate) fn computer_screenshot_schema() -> Value {
     json!({
         "type": "object",
         "properties": {
@@ -175,7 +187,8 @@ pub fn computer_screenshot_schema() -> Value {
 }
 
 /// Canonical `ToolSpec` declarations for Computer Use (identical for OpenAI and Claude).
-pub fn computer_tool_specs() -> Vec<ToolSpec> {
+#[cfg(test)]
+pub(crate) fn computer_tool_specs() -> Vec<ToolSpec> {
     COMPUTER_TOOLS
         .iter()
         .map(|tool| tool.spec(&ActiveToolFlags::default()))
@@ -206,6 +219,7 @@ pub(crate) fn computer_screenshot_tool_spec(_: &ActiveToolFlags) -> ToolSpec {
     }
 }
 
+#[cfg(test)]
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ComputerObserveArgs {
@@ -234,6 +248,7 @@ struct ComputerObserveArgs {
     diff_from_last: bool,
 }
 
+#[cfg(test)]
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ComputerActArgs {
@@ -254,6 +269,7 @@ struct ComputerActArgs {
     timeout_ms: Option<u32>,
 }
 
+#[cfg(test)]
 fn default_true() -> bool {
     true
 }
@@ -432,6 +448,7 @@ pub async fn verify_computer_snapshot_after_capture(
     Ok(())
 }
 
+#[cfg(test)]
 fn maybe_offload_computer_payload(
     store: Option<&dyn Store>,
     conversation_id: &str,
@@ -704,16 +721,19 @@ pub async fn snapshot_authorized_window(
     Ok(Ok(snap))
 }
 
+#[cfg(test)]
 fn cancelled_outcome<T>(result: Result<T, Option<String>>) -> Result<T, ToolExecOutcome> {
     result.map_err(ToolExecOutcome::Cancelled)
 }
 
 /// Dispatches `computer_observe`, `computer_act`, or `computer_screenshot` inside an agent turn.
+#[cfg(test)]
 pub(crate) async fn execute_computer_agent_tool(
-    tc: &ToolCallRequest,
+    tc: &kernel::ToolCallRequest,
     ctx: &ComputerCallContext<'_>,
     cancel_rx: &mut watch::Receiver<bool>,
 ) -> AppResult<ToolExecOutcome> {
+    use kernel::CapabilityKind;
     if *cancel_rx.borrow() {
         return Ok(ToolExecOutcome::Cancelled(None));
     }

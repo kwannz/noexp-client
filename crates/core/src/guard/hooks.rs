@@ -1,35 +1,37 @@
-//! Lightweight Lifecycle Hooks (`pre_tool`, `post_edit`, `post_turn`) (Card 3.5 Item 4 / M21 / R16, Layer 2).
-//!
-//! Strictly obeys Rule 2 (zero direct process spawning; executes exclusively via
-//! `WorkspaceHost::exec_terminal_with_policy -> drivers::terminal::spawn_sandboxed`) and
-//! Rule 3 (`CORE_LAYER_ORDER = 2`).
+//! 职责：管理全局（`<data_dir>/hooks.json`）与工作区（`.noexp/hooks.json`）生命周期钩子解析、SHA-256 审批及 R10 `pre_commit` 沙箱执行。
+//! 边界与依赖：位于 `crates/core/src/guard`（Layer 0），仅依赖 `kernel` 与同层 `guard` 模块，通过 `WorkspaceHost::exec_terminal_with_policy` 在 OS 沙箱内派生子进程。
+//! 核心不变量/约束：未审批的工作区钩子绝不自动执行（防 TOCTOU）；`Plan` 模式拒绝 `GitCommit`（`PRM-012`）；递归环境变量激活时跳过防死循环；每事件最多执行 3 条且超时上限 60 秒。
 
+use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 
 use chrono::Utc;
+use serde::Deserialize;
 use tokio::sync::watch;
 use uuid::Uuid;
 
-use crate::context::stored_output::clip_chars;
-use crate::guard::grounding::normalize_rel_string;
 use crate::guard::mode_policy::{mode_allows, require_mode_capability, ModeCapability};
 use crate::guard::rules::evaluate_user_rules;
 use crate::guard::user_rules::load_guard_policy_for_target;
 use crate::guard::{
-    check_fixed_command_baseline, evaluate_workspace_action, matches_any_command_prefix, AskGate,
-    AskOutcome, PermissionVerdict, WorkspaceAction,
-};
-use crate::prompt::templates::wrap_untrusted_block;
-use crate::run::hooks_config::{
-    canonical_workspace_key, hook_matches_post_edit_glob, hook_matches_pre_tool, load_global_hooks,
-    load_workspace_hooks, HookEventKind, ParsedHook, WorkspaceHookFile, WORKSPACE_HOOKS_REL_PATH,
+    check_fixed_command_baseline, evaluate_workspace_action, matches_any_command_prefix,
+    resolve_sandboxed_path, AskGate, AskOutcome, PermissionVerdict, WorkspaceAction,
 };
 use kernel::{
-    AppError, AppResult, AskKind, AskRequest, ErrorClass, EventSink, GlobalConfig, PermissionMode,
-    RiskCategory, RuleLayer, RunErrorPayload, RunEvent, RunTraceEvent, SandboxAvailability, Store,
-    TerminalExecRequest, TerminalExecResult, TerminalSandboxPolicy, WorkspaceHost,
+    sha256_hex, AppError, AppResult, AskKind, AskRequest, ErrorClass, EventSink, GlobalConfig,
+    PermissionMode, RiskCategory, RuleLayer, RunErrorPayload, RunEvent, RunTraceEvent,
+    SandboxAvailability, Store, TerminalExecRequest, TerminalExecResult, TerminalSandboxPolicy,
+    WorkspaceHost,
 };
+
+const WORKSPACE_HOOKS_REL_PATH: &str = ".noexp/hooks.json";
+pub const MAX_HOOK_TIMEOUT_SECS: u32 = 60;
+pub const DEFAULT_HOOK_TIMEOUT_SECS: u32 = 30;
+pub const MAX_HOOKS_PER_EVENT: usize = 3;
+const MAX_HOOK_CONFIG_BYTES: u64 = 256 * 1024;
+const MAX_HOOK_OUTPUT_CHARS: usize = 2_400;
+const HOOK_OUTPUT_TRUNCATED_MARKER: &str = "\n...[hook output truncated]";
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
@@ -48,11 +50,6 @@ pub struct WorkspaceHookSummary {
     pub config_sha256: Option<String>,
 }
 
-pub use crate::run::hooks_config::{DEFAULT_HOOK_TIMEOUT_SECS, MAX_HOOK_TIMEOUT_SECS};
-pub const MAX_HOOKS_PER_EVENT: usize = 3;
-const MAX_HOOK_OUTPUT_CHARS: usize = 2_400;
-const HOOK_OUTPUT_TRUNCATED_MARKER: &str = "\n...[hook output truncated]";
-
 #[derive(Clone)]
 pub struct HookExecutionContext<'a> {
     pub workspace_root: &'a Path,
@@ -66,6 +63,262 @@ pub struct HookExecutionContext<'a> {
     pub workspace_host: Option<&'a dyn WorkspaceHost>,
     pub sink: Arc<dyn EventSink>,
     pub cancel_rx: watch::Receiver<bool>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HookEventKind {
+    PreTool,
+    PostEdit,
+    PostTurn,
+    PreCommit,
+}
+
+impl HookEventKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::PreTool => "pre_tool",
+            Self::PostEdit => "post_edit",
+            Self::PostTurn => "post_turn",
+            Self::PreCommit => "pre_commit",
+        }
+    }
+
+    fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "pre_tool" | "pretool" => Some(Self::PreTool),
+            "post_edit" | "postedit" => Some(Self::PostEdit),
+            "post_turn" | "postturn" => Some(Self::PostTurn),
+            "pre_commit" | "precommit" => Some(Self::PreCommit),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct ParsedHook {
+    source: &'static str,
+    event: HookEventKind,
+    command: String,
+    glob: Option<String>,
+    timeout_secs: u32,
+}
+
+#[derive(Debug, Clone)]
+struct WorkspaceHookFile {
+    sha256: String,
+    approved: bool,
+    hooks: Vec<ParsedHook>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawHookEntry {
+    #[serde(default)]
+    event: Option<String>,
+    command: String,
+    #[serde(default)]
+    glob: Option<String>,
+    #[serde(default, alias = "timeout_secs")]
+    timeout_secs: Option<u32>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawHooksFile {
+    #[serde(default)]
+    hooks: Vec<RawHookEntry>,
+    #[serde(default, alias = "pre_tool")]
+    pre_tool: Vec<RawHookEntry>,
+    #[serde(default, alias = "post_edit")]
+    post_edit: Vec<RawHookEntry>,
+    #[serde(default, alias = "post_turn")]
+    post_turn: Vec<RawHookEntry>,
+    #[serde(default, alias = "pre_commit")]
+    pre_commit: Vec<RawHookEntry>,
+}
+
+enum HookRunOutcome {
+    Executed(TerminalExecResult),
+    Blocked { code: &'static str, reason: String },
+}
+
+fn clip_hook_chars(text: &str, max_chars: usize, marker: &str) -> String {
+    if text.chars().count() <= max_chars {
+        return text.to_string();
+    }
+    let keep = max_chars.saturating_sub(marker.chars().count());
+    let prefix: String = text.chars().take(keep).collect();
+    format!("{prefix}{marker}")
+}
+
+fn canonical_workspace_key(workspace_root: &Path) -> String {
+    let resolved =
+        fs::canonicalize(workspace_root).unwrap_or_else(|_| workspace_root.to_path_buf());
+    let raw = resolved.to_string_lossy();
+    let stripped = match raw.strip_prefix(r"\\?\") {
+        Some(rest) => rest,
+        None => raw.as_ref(),
+    };
+    stripped.trim().to_string()
+}
+
+fn load_global_hooks(data_dir: &Path) -> AppResult<Vec<ParsedHook>> {
+    let path = data_dir.join("hooks.json");
+    if !path.is_file() {
+        return Ok(Vec::new());
+    }
+    let meta = fs::metadata(&path).map_err(|err| {
+        AppError::coded(
+            "HOK-004",
+            ErrorClass::UserFixable,
+            format!(
+                "Failed to inspect global hooks.json '{}': {err}",
+                path.display()
+            ),
+        )
+    })?;
+    if meta.len() > MAX_HOOK_CONFIG_BYTES {
+        return Err(AppError::coded(
+            "HOK-004",
+            ErrorClass::UserFixable,
+            format!("Global hooks.json exceeds size limit ({MAX_HOOK_CONFIG_BYTES} bytes)"),
+        ));
+    }
+    let raw_bytes = fs::read(&path).map_err(|err| {
+        AppError::coded(
+            "HOK-004",
+            ErrorClass::UserFixable,
+            format!(
+                "Failed to read global hooks.json '{}': {err}",
+                path.display()
+            ),
+        )
+    })?;
+    parse_hooks_bytes(&raw_bytes, "global")
+}
+
+fn load_workspace_hooks(
+    store: &dyn Store,
+    workspace_root: &Path,
+) -> AppResult<Option<WorkspaceHookFile>> {
+    let raw_rel = Path::new(WORKSPACE_HOOKS_REL_PATH);
+    let candidate = workspace_root.join(raw_rel);
+    if !candidate.exists() && fs::symlink_metadata(&candidate).is_err() {
+        return Ok(None);
+    }
+    let resolved = resolve_sandboxed_path(workspace_root, raw_rel, false)?;
+    let meta = fs::metadata(&resolved).map_err(|err| {
+        AppError::coded(
+            "HOK-004",
+            ErrorClass::UserFixable,
+            format!("Failed to inspect {WORKSPACE_HOOKS_REL_PATH}: {err}"),
+        )
+    })?;
+    if !meta.is_file() {
+        return Ok(None);
+    }
+    if meta.len() > MAX_HOOK_CONFIG_BYTES {
+        return Err(AppError::coded(
+            "HOK-004",
+            ErrorClass::UserFixable,
+            format!(
+                "{WORKSPACE_HOOKS_REL_PATH} exceeds size limit ({MAX_HOOK_CONFIG_BYTES} bytes)"
+            ),
+        ));
+    }
+    let raw_bytes = fs::read(&resolved).map_err(|err| {
+        AppError::coded(
+            "HOK-004",
+            ErrorClass::UserFixable,
+            format!("Failed to read {WORKSPACE_HOOKS_REL_PATH}: {err}"),
+        )
+    })?;
+    let sha256 = sha256_hex(&raw_bytes);
+    let hooks = parse_hooks_bytes(&raw_bytes, "workspace")?;
+    let key = canonical_workspace_key(workspace_root);
+    let approved = store.get_hook_approval(&key)?.as_deref() == Some(sha256.as_str());
+    Ok(Some(WorkspaceHookFile {
+        sha256,
+        approved,
+        hooks,
+    }))
+}
+
+fn parse_hooks_bytes(raw_bytes: &[u8], source: &'static str) -> AppResult<Vec<ParsedHook>> {
+    let text = std::str::from_utf8(raw_bytes).map_err(|err| {
+        AppError::coded(
+            "HOK-004",
+            ErrorClass::UserFixable,
+            format!("Invalid UTF-8 in {source} hooks.json: {err}"),
+        )
+    })?;
+    let parsed: RawHooksFile = serde_json::from_str(text).map_err(|err| {
+        AppError::coded(
+            "HOK-004",
+            ErrorClass::UserFixable,
+            format!("Invalid JSON in {source} hooks.json: {err}"),
+        )
+    })?;
+
+    let mut out = Vec::new();
+    for entry in parsed.hooks {
+        let Some(ev_name) = entry.event.as_deref() else {
+            return Err(AppError::coded(
+                "HOK-004",
+                ErrorClass::UserFixable,
+                format!("Hook entry in {source} hooks.json is missing required 'event' field"),
+            ));
+        };
+        let Some(event) = HookEventKind::parse(ev_name) else {
+            return Err(AppError::coded(
+                "HOK-004",
+                ErrorClass::UserFixable,
+                format!("Unsupported hook event '{ev_name}' in {source} hooks.json"),
+            ));
+        };
+        out.push(normalize_hook_entry(entry, event, source)?);
+    }
+    for (event, entries) in [
+        (HookEventKind::PreTool, parsed.pre_tool),
+        (HookEventKind::PostEdit, parsed.post_edit),
+        (HookEventKind::PostTurn, parsed.post_turn),
+        (HookEventKind::PreCommit, parsed.pre_commit),
+    ] {
+        for entry in entries {
+            out.push(normalize_hook_entry(entry, event, source)?);
+        }
+    }
+    Ok(out)
+}
+
+fn normalize_hook_entry(
+    entry: RawHookEntry,
+    event: HookEventKind,
+    source: &'static str,
+) -> AppResult<ParsedHook> {
+    let command = entry.command.trim().to_string();
+    if command.is_empty() {
+        return Err(AppError::coded(
+            "HOK-004",
+            ErrorClass::UserFixable,
+            format!("Hook command in {source} hooks.json cannot be empty"),
+        ));
+    }
+    let glob = entry
+        .glob
+        .map(|g| g.trim().to_string())
+        .filter(|g| !g.is_empty());
+    let timeout_secs = entry
+        .timeout_secs
+        .unwrap_or(DEFAULT_HOOK_TIMEOUT_SECS)
+        .clamp(1, MAX_HOOK_TIMEOUT_SECS);
+    Ok(ParsedHook {
+        source,
+        event,
+        command,
+        glob,
+        timeout_secs,
+    })
 }
 
 /// Lists all global (`<data_dir>/hooks.json`) and repository (`<workspace_root>/.noexp/hooks.json`)
@@ -142,69 +395,13 @@ pub fn approve_workspace_hooks_for_dir(
     list_workspace_hooks_for_dir(store, workspace_root, data_dir)
 }
 
-/// Runs matching `pre_tool` hooks before write/edit/terminal workspace tools.
-/// A non-zero exit code blocks the tool call with `HOK-010`.
-pub async fn run_pre_tool_hooks(ctx: &HookExecutionContext<'_>, tool_name: &str) -> AppResult<()> {
-    if recursion_guard_active()? {
-        record_hook_trace(
-            ctx,
-            "pre_tool",
-            None,
-            format!(
-                "skipped: {}=1 recursion guard (tool={tool_name})",
-                kernel::env::HOOK_ACTIVE.name
-            ),
-        );
-        return Ok(());
-    }
-    if *ctx.cancel_rx.borrow() {
-        return Err(AppError::Cancelled(format!(
-            "pre_tool hook cancelled before start (tool={tool_name})"
-        )));
-    }
-
-    let hooks = collect_runnable_hooks(ctx, HookEventKind::PreTool, |h| {
-        hook_matches_pre_tool(h, tool_name)
-    })
-    .await?;
-
-    for hook in hooks.into_iter().take(MAX_HOOKS_PER_EVENT) {
-        match run_guarded_hook(ctx, &hook).await? {
-            HookRunOutcome::Executed(res) => {
-                if res.exit_code != 0 {
-                    let detail = combine_hook_output(&res);
-                    return Err(AppError::coded(
-                        "HOK-010",
-                        ErrorClass::UserFixable,
-                        format!(
-                            "pre_tool hook blocked '{tool_name}' (exit={}): {detail}",
-                            res.exit_code
-                        ),
-                    ));
-                }
-            }
-            HookRunOutcome::Blocked { code, reason } => {
-                return Err(AppError::coded(
-                    code,
-                    ErrorClass::UserFixable,
-                    format!("pre_tool hook blocked by security policy ({code}): {reason}"),
-                ));
-            }
-        }
-    }
-    Ok(())
-}
-
 /// Runs matching `pre_commit` hooks before R10 `git commit` (M21 / R16).
-/// Refused unless `mode_allows(mode, GitCommit)` (Plan withholds it, PRM-012), enforced by R1 OS sandbox + M3 fixed baseline & user rules,
-/// `NOEXP_HOOK_ACTIVE=1` recursion guard, timeout <= 60s, max 3 hooks, and < 1s cancellation.
-/// Any non-zero exit code or security policy block aborts the commit with an explicit reason.
 pub async fn run_pre_commit_hooks(
     ctx: &HookExecutionContext<'_>,
     files: &[String],
 ) -> AppResult<()> {
     require_mode_capability(ctx.permission_mode, ModeCapability::GitCommit)?;
-    if recursion_guard_active()? {
+    if kernel::env::HOOK_ACTIVE.get()? {
         record_hook_trace(
             ctx,
             "pre_commit",
@@ -223,7 +420,7 @@ pub async fn run_pre_commit_hooks(
         ));
     }
 
-    let hooks = collect_runnable_hooks(ctx, HookEventKind::PreCommit, |_| true).await?;
+    let hooks = collect_runnable_hooks(ctx, HookEventKind::PreCommit).await?;
     if hooks.len() > MAX_HOOKS_PER_EVENT {
         record_hook_trace(
             ctx,
@@ -268,239 +465,6 @@ pub async fn run_pre_commit_hooks(
     Ok(())
 }
 
-/// Runs matching `post_edit` hooks after `workspace_edit_file` / `workspace_write_file`.
-/// Skipped unless `mode_allows(mode, FileWrite)` (Plan withholds it). Returns bounded output wrapped in
-/// `<untrusted_tool_output kind="hook">` when any hook produced diagnostics or a policy/config notice.
-pub async fn run_post_edit_hooks(
-    ctx: &HookExecutionContext<'_>,
-    edited_rel_path: &str,
-) -> Option<String> {
-    if !mode_allows(ctx.permission_mode, ModeCapability::FileWrite) {
-        return None;
-    }
-    match recursion_guard_active() {
-        Ok(false) => {}
-        Ok(true) => {
-            record_hook_trace(
-                ctx,
-                "post_edit",
-                None,
-                format!(
-                    "skipped: {}=1 recursion guard (path={edited_rel_path})",
-                    kernel::env::HOOK_ACTIVE.name
-                ),
-            );
-            return None;
-        }
-        Err(err) => {
-            let notice = format!("[post_edit] hooks not run [{}]: {err}", err.code());
-            return Some(wrap_untrusted_block(
-                "untrusted_tool_output",
-                "kind=\"hook\"",
-                &notice,
-            ));
-        }
-    }
-    if *ctx.cancel_rx.borrow() {
-        return None;
-    }
-
-    let norm_path = normalize_rel_string(edited_rel_path);
-    let hooks = match collect_runnable_hooks(ctx, HookEventKind::PostEdit, |h| {
-        hook_matches_post_edit_glob(h, &norm_path)
-    })
-    .await
-    {
-        Ok(list) => list,
-        Err(AppError::Cancelled(reason)) => {
-            record_hook_trace(
-                ctx,
-                "post_edit",
-                Some("RUN-010"),
-                format!("cancelled during hook approval: {reason}"),
-            );
-            return None;
-        }
-        Err(err) => {
-            let notice = format!(
-                "[post_edit] hooks configuration error [{}]: {err}",
-                err.code()
-            );
-            let clipped = clip_chars(&notice, MAX_HOOK_OUTPUT_CHARS, HOOK_OUTPUT_TRUNCATED_MARKER);
-            return Some(wrap_untrusted_block(
-                "untrusted_tool_output",
-                "kind=\"hook\"",
-                &clipped,
-            ));
-        }
-    };
-
-    if hooks.is_empty() {
-        return None;
-    }
-
-    let total_matched = hooks.len();
-    if total_matched > MAX_HOOKS_PER_EVENT {
-        record_hook_trace(
-            ctx,
-            "post_edit",
-            None,
-            format!(
-                "capped {total_matched} matching post_edit hooks to limit {MAX_HOOKS_PER_EVENT}"
-            ),
-        );
-    }
-
-    let mut sections: Vec<String> = Vec::new();
-    for hook in hooks.into_iter().take(MAX_HOOKS_PER_EVENT) {
-        match run_guarded_hook(ctx, &hook).await {
-            Ok(HookRunOutcome::Executed(res)) => {
-                let body = combine_hook_output(&res);
-                sections.push(format!(
-                    "[post_edit:{}] exit={} ({}ms)\n{}",
-                    redact_hook_command(&hook.command),
-                    res.exit_code,
-                    res.duration_ms,
-                    if body.is_empty() {
-                        "(no output)"
-                    } else {
-                        &body
-                    }
-                ));
-            }
-            Ok(HookRunOutcome::Blocked { code, reason }) => {
-                sections.push(format!(
-                    "[post_edit:{}] blocked [{code}]: {reason}",
-                    redact_hook_command(&hook.command)
-                ));
-            }
-            Err(AppError::Cancelled(_)) => {
-                sections.push(format!(
-                    "[post_edit:{}] cancelled",
-                    redact_hook_command(&hook.command)
-                ));
-                break;
-            }
-            Err(err) => {
-                sections.push(format!(
-                    "[post_edit:{}] failed [{}]: {err}",
-                    redact_hook_command(&hook.command),
-                    err.code()
-                ));
-            }
-        }
-    }
-
-    if sections.is_empty() {
-        return None;
-    }
-
-    let joined = clip_chars(
-        &sections.join("\n\n"),
-        MAX_HOOK_OUTPUT_CHARS,
-        HOOK_OUTPUT_TRUNCATED_MARKER,
-    );
-    Some(wrap_untrusted_block(
-        "untrusted_tool_output",
-        "kind=\"hook\"",
-        &joined,
-    ))
-}
-
-/// Runs matching `post_turn` hooks at the end of a normal assistant turn.
-/// Logs results and records `run_trace` (`event = "lifecycle_hook"`) without mutating assistant output.
-pub async fn run_post_turn_hooks(ctx: &HookExecutionContext<'_>) {
-    match recursion_guard_active() {
-        Ok(false) => {}
-        Ok(true) => {
-            record_hook_trace(
-                ctx,
-                "post_turn",
-                None,
-                format!(
-                    "skipped: {}=1 recursion guard",
-                    kernel::env::HOOK_ACTIVE.name
-                ),
-            );
-            return;
-        }
-        Err(err) => {
-            emit_hook_non_terminal_error(
-                ctx,
-                err.code(),
-                format!("post_turn hooks not run: {err}"),
-            );
-            return;
-        }
-    }
-    if *ctx.cancel_rx.borrow() {
-        return;
-    }
-
-    let hooks = match collect_runnable_hooks(ctx, HookEventKind::PostTurn, |_| true).await {
-        Ok(list) => list,
-        Err(AppError::Cancelled(reason)) => {
-            record_hook_trace(
-                ctx,
-                "post_turn",
-                Some("RUN-010"),
-                format!("cancelled during hook approval: {reason}"),
-            );
-            return;
-        }
-        Err(err) => {
-            tracing::warn!(
-                module = "HOK",
-                code = %err.code(),
-                error = %err,
-                "post_turn hook configuration failed"
-            );
-            return;
-        }
-    };
-
-    for hook in hooks.into_iter().take(MAX_HOOKS_PER_EVENT) {
-        match run_guarded_hook(ctx, &hook).await {
-            Ok(HookRunOutcome::Executed(res)) => {
-                tracing::info!(
-                    module = "HOK",
-                    event = "post_turn",
-                    exit_code = res.exit_code,
-                    duration_ms = res.duration_ms,
-                    cmd = %redact_hook_command(&hook.command),
-                    "Completed post_turn lifecycle hook"
-                );
-            }
-            Ok(HookRunOutcome::Blocked { code, reason }) => {
-                tracing::warn!(
-                    module = "HOK",
-                    code,
-                    reason = %reason,
-                    "post_turn lifecycle hook blocked by policy"
-                );
-            }
-            Err(AppError::Cancelled(_)) => break,
-            Err(err) => {
-                tracing::warn!(
-                    module = "HOK",
-                    code = %err.code(),
-                    error = %err,
-                    "post_turn lifecycle hook execution failed"
-                );
-            }
-        }
-    }
-}
-
-enum HookRunOutcome {
-    Executed(TerminalExecResult),
-    Blocked { code: &'static str, reason: String },
-}
-
-fn recursion_guard_active() -> AppResult<bool> {
-    kernel::env::HOOK_ACTIVE.get()
-}
-
 fn emit_hook_non_terminal_error(ctx: &HookExecutionContext<'_>, code: &str, message: String) {
     ctx.sink.emit(RunEvent::Error(RunErrorPayload {
         run_id: ctx.run_id.to_string(),
@@ -512,29 +476,21 @@ fn emit_hook_non_terminal_error(ctx: &HookExecutionContext<'_>, code: &str, mess
         error_code: Some(code.to_string()),
         source_file: None,
         source_line: None,
-        module_path: Some("core::run::hooks".to_string()),
+        module_path: Some("core::guard::hooks".to_string()),
         seq: None,
         error_class: None,
     }));
 }
 
-async fn collect_runnable_hooks<F>(
+async fn collect_runnable_hooks(
     ctx: &HookExecutionContext<'_>,
     event: HookEventKind,
-    predicate: F,
-) -> AppResult<Vec<ParsedHook>>
-where
-    F: Fn(&ParsedHook) -> bool,
-{
+) -> AppResult<Vec<ParsedHook>> {
     let mut runnable = Vec::new();
     if let Some(dir) = ctx.data_dir {
         match load_global_hooks(dir) {
             Ok(global_hooks) => {
-                for hook in global_hooks {
-                    if hook.event == event && predicate(&hook) {
-                        runnable.push(hook);
-                    }
-                }
+                runnable.extend(global_hooks.into_iter().filter(|h| h.event == event));
             }
             Err(err) => {
                 let msg = format!("Failed to load global hooks.json: {err}");
@@ -573,7 +529,7 @@ where
         let matching_ws: Vec<ParsedHook> = ws_file
             .hooks
             .iter()
-            .filter(|h| h.event == event && predicate(h))
+            .filter(|h| h.event == event)
             .cloned()
             .collect();
         if !matching_ws.is_empty() {
@@ -677,7 +633,6 @@ async fn run_guarded_hook(
     let cmd = hook.command.as_str();
     let redacted = redact_hook_command(cmd);
 
-    // 1. M3 Fixed safety baseline + configured deny prefixes + mode/command guard
     if let Some(violation) = check_fixed_command_baseline(cmd) {
         record_hook_trace(
             ctx,
@@ -725,7 +680,6 @@ async fn run_guarded_hook(
         return Ok(HookRunOutcome::Blocked { code, reason });
     }
 
-    // 2. M3 User guard rules (target="terminal" includes target="all" and fails closed)
     let policy = load_guard_policy_for_target(ctx.store, "terminal");
     let finding = evaluate_user_rules(
         &policy,
@@ -792,7 +746,7 @@ async fn run_guarded_hook(
                     ctx,
                     hook.event.as_str(),
                     Some("GRD-012"),
-                    format!("source={} user_ask_denied cmd={}", hook.source, redacted),
+                    format!("source={} user_denied cmd={}", hook.source, redacted),
                 );
                 return Ok(HookRunOutcome::Blocked {
                     code: "GRD-012",
@@ -807,7 +761,6 @@ async fn run_guarded_hook(
         }
     }
 
-    // 3. R1 OS sandbox enforcement via WorkspaceHost::exec_terminal_with_policy -> spawn_sandboxed
     let Some(host) = ctx.workspace_host else {
         let reason = "WorkspaceHost is unavailable; refusing to bypass configured lifecycle hook"
             .to_string();
@@ -927,9 +880,13 @@ fn combine_hook_output(res: &TerminalExecResult) -> String {
     let stderr = res.stderr.trim();
     match (stdout.is_empty(), stderr.is_empty()) {
         (true, true) => String::new(),
-        (false, true) => clip_chars(stdout, MAX_HOOK_OUTPUT_CHARS, HOOK_OUTPUT_TRUNCATED_MARKER),
-        (true, false) => clip_chars(stderr, MAX_HOOK_OUTPUT_CHARS, HOOK_OUTPUT_TRUNCATED_MARKER),
-        (false, false) => clip_chars(
+        (false, true) => {
+            clip_hook_chars(stdout, MAX_HOOK_OUTPUT_CHARS, HOOK_OUTPUT_TRUNCATED_MARKER)
+        }
+        (true, false) => {
+            clip_hook_chars(stderr, MAX_HOOK_OUTPUT_CHARS, HOOK_OUTPUT_TRUNCATED_MARKER)
+        }
+        (false, false) => clip_hook_chars(
             &format!("{stdout}\n{stderr}"),
             MAX_HOOK_OUTPUT_CHARS,
             HOOK_OUTPUT_TRUNCATED_MARKER,
@@ -937,10 +894,9 @@ fn combine_hook_output(res: &TerminalExecResult) -> String {
     }
 }
 
-/// One-line, secret-free, clipped summary of a hook command for asks, traces and logs.
 fn redact_hook_command(cmd: &str) -> String {
     let one_line = cmd.split_whitespace().collect::<Vec<_>>().join(" ");
-    clip_chars(
+    clip_hook_chars(
         &kernel::redact(&one_line),
         160,
         HOOK_OUTPUT_TRUNCATED_MARKER,

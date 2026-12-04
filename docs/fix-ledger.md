@@ -2296,3 +2296,74 @@ EGO-READY-01 渲染闭环补充：交付前沿真实调用路径发现自检条�
 先失败：`crates/store/src/migrations/tests.rs` 新增 `sto_squash_02` 往返回归与 `proptest` 属性测试（随机多表 `ALTER TABLE ... RENAME` 往返、大小写引号裸标识符等价及单引号字符串字面量区分），修复前在最小反例 `ops = [0]` 立即失败，修复后 `PROPTEST_CASES=256` 下 `store` 全套测试与 `managed-workspaces`、`side-chat-real` 42/42 全通过。
 
 
+<a id="pi-core-01"></a>
+### PI-CORE-01（计划 01 阶段 3 / ADR-018）：锁定官方 `pi` v1.7.0 侧车清单、SHA-256 校验值与离线解包门禁
+
+来源：激进重构计划阶段 3（`ADR-018`）确定收敛至 `pi` v1.7.0 混合代理内核，要求在不将大体积二进制直接入库的前提下，强制锁定跨平台发行版版本、SHA-256 摘要与许可证合规校验。
+
+修复：新增 `third_party/pi/{manifest.json,checksums.sha256,LICENSE}` 与 `scripts/pi-sidecar.mjs`，并在 `scripts/check.mjs` 规则 22 中强制校验侧车清单、哈希摘要与未提交二进制约束。
+
+验证：`pnpm check --strict` 第 22 项检查与 `scripts/pi-sidecar.mjs --verify` 全通过。
+
+<a id="pi-ext-01"></a>
+### PI-EXT-01（计划 01 阶段 3A）：实现首方受控 `pi` 扩展 `sidecar/pi-extension/noexp.ts` 与共享 `kernel::pi` 协议契约
+
+来源：`pi` 混合内核需要在单进程内以零本地监听端口方式桥接 `noexp` 的工具审批、记忆召回、手动压缩、受管 MCP 发现与单回合网关代理令牌，并对全部异常保持 fail-closed。
+
+修复：新增 `crates/kernel/src/pi.rs` 与 `sidecar/pi-extension/noexp.ts`，通过 `__noexp_bridge_v1__` stdio JSONL 协议实现闭包内单回合代理令牌握持与终态擦除、`before_tool_call` 工具前置门控（含敏感凭据与符号链接双层预检）、`context` 记忆注入、`session_before_compact` 无损压缩回调、`/noexp_mcp_discover` 工具发现及 7 个桥接产品工具注册。
+
+验证：`tests/pi-extension.test.mjs`（含 `fast-check` 属性测试）与 `kernel` 协议序列化属性测试全通过。
+
+<a id="pi-drv-01"></a>
+### PI-DRV-01（计划 01 阶段 3A）：实现 `drivers::pi` 二进制摘要校验、OS 级双沙箱隔离、严格 LF 分帧与温进程池
+
+来源：外部 `pi` 子进程在接触不可信工作区时必须确保二进制未被篡改、工作区 `.pi/` 配置永不自动加载、宿主敏感目录与凭据零暴露，且热路径避免每轮冷启动开销。
+
+修复：新增 `crates/drivers/src/pi/{manifest,sandbox,frame,transport,lock,pool,error}.rs`，强制启动前 SHA-256 校验、注入 `--no-extensions --no-skills --no-prompt-templates --no-themes` 与独立 `--agent-dir`、启用 macOS `sandbox-exec` / Linux `bwrap` 隔离（`allow_unsandboxed: false` 硬编码拒绝静默降级）、清洗全部敏感环境变量，并提供 `<= 4` 容量 LRU 温进程池与严格 LF JSONL RPC 传输。
+
+验证：`crates/drivers/tests/pi_sandbox_tests.rs` 与 `crates/drivers/src/pi/*` 单元及 `proptest` 属性测试全通过。
+
+<a id="pi-net-01"></a>
+### PI-NET-01（计划 01 阶段 3A）：实现 `net::PiGatewayProxy` 单回合随机令牌鉴权、上游凭据注入与旁路用量采集
+
+来源：`pi` 进程不得持有真实网关 API Key，同时 `noexp` 必须保留完整的 `GW-01` 错误码分类（`NET-050..062`）、WebSocket/HTTP 双传输切换与零估算真实 `usage` 计量。
+
+修复：新增 `crates/net/src/pi_gateway_proxy.rs`，仅绑定 `127.0.0.1:0` 回环端口，按活跃回合颁发 256-bit 随机 Bearer 令牌并以常量时间比对校验，校验请求模型与工具声明后通过 `HttpModelClient` 注入真实上游凭据转发至唯一受支持网关，同时向 `PiRunSequencer` 旁路推送真实网关 `usage` 与结构化错误事件。
+
+验证：`crates/net/src/pi_gateway_proxy.rs` 鉴权、伪造令牌拒止、取消断流与错误分类测试全通过。
+
+<a id="pi-store-01"></a>
+### PI-STORE-01（计划 01 阶段 3A）：实现 Tier-1 `pi` JSONL v3 真相源、Tier-2 SQLite 增量投影与存量会话无损幂等迁移
+
+来源：混合架构以 `pi` JSONL v3 会话文件作为回合历史真相源，同时需保持前端 `ConversationTreeView`、全文检索、分支切换、用量预算与存量 SQLite 会话 100% 兼容。
+
+修复：新增 `crates/store/src/{pi_sessions,pi_exporter}.rs` 及相应表结构，维护字节偏移游标（`SessionProjectionCursor`）增量投影至 `message_nodes`/`run_items`/`compaction_segments`，并在启动时将 `pi_session_file IS NULL` 的存量多分支对话、草稿、定时任务关联与群聊幂等导出为 JSONL v3。
+
+验证：`crates/store` 投影幂等性 `proptest` 属性测试与 `crates/app/tests/pi_redteam_e2e.rs` 存量迁移端到端测试全通过。
+
+<a id="pi-app-01"></a>
+### PI-APP-01（计划 01 阶段 3B-1）：全量接线 `crates/app/src/pi` 混合运行时并对齐黑盒运行契约
+
+来源：需将根对话、旁支分叉（`SIDE-01`）、手动压缩（`/compact`）、中期排队插入（`steer`）、并行扇出（`R15`）、多模型群聊（`GC-01`）、子代理委派验收与受管 MCP 全部切入 `PiRuntime`，且不修改阶段 2 锁定的黑盒契约测试。
+
+修复：新增 `crates/app/src/pi/{runtime,turn_exec,turn_sub,sequencer,projector,side_chat,compaction,bridge,bridge_tools,mcp,delegate,fanout,group,queue,config,credentials}.rs`，修复旁支对话从早期复制祖先再分叉时的 `<untrusted_history>` 引用保持不变量并补充 `proptest` 属性测试，恢复 `CTX-013` 错误码，实现 `flush-before-terminal` 落盘与 `mcp__<server>__<tool>` 受管工具发现及篡改拦截（`PLG-010`）。
+
+验证：`crates/app/tests/kernel_contract.rs` 与 `tests/props/run-contract.test.mjs` 零行改动 100% 通过。
+
+<a id="pi-retire-01"></a>
+### PI-RETIRE-01（计划 01 阶段 3B-2）：退役旧版自研 Rust 运行引擎与 `McpStdioPluginHost`（净削减逾 3.4 万行产品代码）
+
+来源：在 `PiRuntime` 与原生受管 MCP 全量接管后，旧版 `crates/core/src/run/**`、重复提示词/上下文拼接器、内置文件/终端工具执行器与 `crates/drivers/src/plugin_host/**` 已成为死路径与双重维护负担。
+
+修复：彻底删除 `crates/core/src/{run,tests}`、`crates/drivers/src/plugin_host` 及已被替代的 `prompt`/`context`/`orchestrate`/`tools/workspace_*`/`plugin_tool` 模块，完整保留 `ModePolicy`、`AskGate`、`site_policy`、`workspace_sandbox`、`workspace_files`、`computer_*`、`ssh_*`、`ego`、检查点/Worktree 与 `ReviewPane` 等核心领域守卫与驱动，同步收敛 `core::tools::registry` 为 7 个桥接产品工具并清理全部无调用公开导出。
+
+验证：`node scripts/metrics.mjs` 诚实产品代码量从阶段 3B-1 后的 `174,743` 行（阶段 2 基线 `156,342` 行）净削减 `33,878` 行至 `140,865` 行（`crates/core` 产品代码从 `45,755` 行降至 `13,615` 行），`pnpm check --strict` 22/22 零错误零警告。
+
+<a id="pi-redteam-01"></a>
+### PI-REDTEAM-01（计划 01 阶段 3B-2）：建立真实 `pi` v1.7.0 恶意工作区红队对抗与安全边界端到端验收套件
+
+来源：引入外部侧车进程后，必须以真实对抗用例实证工作区注入、符号链接越权、子进程环境泄露、桥接故障、只读模式逃逸与局域网越权均被严格阻断。
+
+修复：新增 `crates/app/tests/pi_redteam_e2e.rs`，启动真实 `pi` v1.7.0 对抗包含恶意 `.pi/extensions/evil.ts` 与 `.pi/mcp.json`、指向 `.noexp_secret`/`.noexp_palace_<id>.secret`/`~/.ssh/id_test` 的工作区符号链接、`bash env` 环境探测、桥接断连与超时注入、`Plan` 模式写操作尝试以及非回环 LAN 桌面专属命令调用的完整攻击矩阵。
+
+验证：`NOEXP_TEST_MODE=1 NOEXP_SECRET_BACKEND=file cargo test -p app --test pi_redteam_e2e --locked` 全量通过，零凭据泄露、零越权落盘、零孤儿侧车进程。

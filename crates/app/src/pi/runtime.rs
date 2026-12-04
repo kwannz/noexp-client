@@ -5,10 +5,10 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use core::run::prepare::RunStartedResponse;
 use core::tools::ComputerControl;
 use core::{AskGate, SshManager};
 use drivers::pi::{PiPoolConfig, PiPoolTelemetry, PiProcessPool};
+use kernel::RunStartedResponse;
 use kernel::{
     AppError, AppResult, Attachment, BrowserDriver, ComputerDriver, Conversation,
     ConversationTreeView, CredentialProvider, EventSink, FanoutSessionView, GroupMessageRequest,
@@ -43,11 +43,12 @@ pub(crate) enum RootTerminalKind {
     Failed,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub(crate) struct SteerInjection {
     pub(crate) content: String,
     pub(crate) attachments: Vec<Attachment>,
     pub(crate) queued_message_id: Option<String>,
+    pub(crate) ack_tx: Option<oneshot::Sender<()>>,
 }
 
 pub struct PiStartGate {

@@ -21,15 +21,9 @@ use kernel::{
 
 /// Task-scoped resource lock lease released before entering `AskGate` and re-acquired
 /// after user approval (Card 4.4 / M14).
-pub trait TaskResourceLockLease: Send + Sync {
+pub(crate) trait TaskResourceLockLease: Send + Sync {
     fn release_before_ask<'a>(&'a self) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
     fn reacquire_after_ask<'a>(&'a self) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
-}
-
-/// Read-only observer injected by `RunEngine` so `AskGate` verifies `held_locks_count(run_id) == 0`
-/// right before waiting for user input (Card 4.4 / M14).
-pub trait HeldLockCounter: Send + Sync {
-    fn held_locks_count(&self, run_id: &str) -> usize;
 }
 
 tokio::task_local! {
@@ -38,7 +32,8 @@ tokio::task_local! {
 
 /// Runs `fut` with `lease` registered as the active task's resource lock lease so any nested
 /// `AskGate::ask_and_wait` releases it before waiting on user approval and re-acquires afterward.
-pub async fn scope_ask_lock_lease<F: Future>(
+#[cfg(test)]
+pub(crate) async fn scope_ask_lock_lease<F: Future>(
     lease: Arc<dyn TaskResourceLockLease>,
     fut: F,
 ) -> F::Output {
@@ -147,7 +142,6 @@ impl Drop for PendingAskGuard {
 #[derive(Clone, Default)]
 pub struct AskGate {
     state: Arc<Mutex<AskGateState>>,
-    held_lock_counter: Arc<Mutex<Option<Arc<dyn HeldLockCounter>>>>,
 }
 
 impl AskGate {
@@ -159,16 +153,6 @@ impl AskGate {
         self.state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
-    /// Attaches a `HeldLockCounter` (e.g. `KeyedResourceLocks`) so `ask_and_wait` verifies
-    /// `held_locks_count(run_id) == 0` at gate entry (Card 4.4).
-    pub fn attach_held_lock_counter(&self, counter: Arc<dyn HeldLockCounter>) {
-        let mut slot = match self.held_lock_counter.lock() {
-            Ok(g) => g,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        *slot = Some(counter);
     }
 
     /// Registers a pending request with RAII cleanup guard and optional same-run coalescing.
@@ -303,36 +287,11 @@ impl AskGate {
             }
         }
 
-        // Card 4.4: Release any held resource lock BEFORE waiting for user response, then assert
-        // `held_locks_count(run_id) == 0` at Ask gate entry so other runs are never blocked.
+        // Card 4.4: Release any held resource lock BEFORE waiting for user response so other runs
+        // are never blocked while awaiting human approval.
         let active_lease = ACTIVE_ASK_LOCK_LEASE.try_with(Arc::clone).ok();
         if let Some(ref lease) = active_lease {
             lease.release_before_ask().await;
-        }
-        if let Some(rid) = run_id.map(str::trim).filter(|s| !s.is_empty()) {
-            let counter_opt = {
-                let slot = match self.held_lock_counter.lock() {
-                    Ok(g) => g,
-                    Err(poisoned) => poisoned.into_inner(),
-                };
-                slot.clone()
-            };
-            if let Some(counter) = counter_opt {
-                let held = counter.held_locks_count(rid);
-                if held != 0 {
-                    tracing::error!(
-                        module = "RUN",
-                        code = "RUN-076",
-                        run_id = %rid,
-                        held_locks = held,
-                        "AskGate entered while run still holds resource lock(s)"
-                    );
-                    debug_assert_eq!(
-                        held, 0,
-                        "AskGate entry requires held_locks_count(run_id) == 0"
-                    );
-                }
-            }
         }
 
         if cancel_rx.as_ref().is_some_and(|rx| *rx.borrow()) {

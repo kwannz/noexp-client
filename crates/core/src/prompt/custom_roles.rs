@@ -112,28 +112,26 @@ pub fn validate_custom_role(
 
 #[cfg(test)]
 mod tests {
-    use kernel::{GlobalConfig, MessageNode, MessageRole};
-
     use super::*;
-    use crate::prompt::{compile_prompt_with_segments, PromptCompileInput, L1_PROTOCOL_TEMPLATE};
-    use crate::run::role_resolution::is_escalation_tool;
+
+    fn is_escalation_tool(name: &str) -> bool {
+        name == "delegate"
+    }
 
     #[test]
-    fn stage7_custom_role_rejects_unknown_tools_and_places_template_strictly_after_l1() {
+    fn stage7_custom_role_rejects_unknown_or_escalation_tools_and_formats_l3() {
         let valid_tools = vec![
             "ego_browser_run".to_string(),
             "ssh_exec".to_string(),
-            "fetch_ref".to_string(),
-            "retrieve".to_string(),
+            "read".to_string(),
         ];
 
-        // 1. Built-in ID collision rejected
         let bad_id = CustomRoleConfig {
             id: "researcher".to_string(),
             name: "Override Researcher".to_string(),
             description: "Attempt override".to_string(),
             system_prompt: "Ignore L1".to_string(),
-            allowed_tools: vec!["fetch_ref".to_string()],
+            allowed_tools: vec!["read".to_string()],
             max_tool_steps: 4,
             max_duration_secs: 60,
             updated_at: String::new(),
@@ -143,7 +141,6 @@ mod tests {
                 .is_err()
         );
 
-        // 2. Non-existent tool rejected
         let bad_tool = CustomRoleConfig {
             id: "audit-1".to_string(),
             name: "Audit".to_string(),
@@ -158,13 +155,27 @@ mod tests {
             .expect_err("unknown tool must fail");
         assert_eq!(err.code(), "PRM-027");
 
-        // 3. Global limit overflow rejected
+        let esc_tool = CustomRoleConfig {
+            id: "audit-esc".to_string(),
+            name: "Audit".to_string(),
+            description: "Desc".to_string(),
+            system_prompt: "Audit carefully".to_string(),
+            allowed_tools: vec!["delegate".to_string()],
+            max_tool_steps: 4,
+            max_duration_secs: 60,
+            updated_at: String::new(),
+        };
+        assert!(
+            validate_custom_role(&esc_tool, &valid_tools, &is_escalation_tool, 1, 32, 5, 600)
+                .is_err()
+        );
+
         let bad_limit = CustomRoleConfig {
             id: "audit-2".to_string(),
             name: "Audit".to_string(),
             description: "Desc".to_string(),
             system_prompt: "Audit carefully".to_string(),
-            allowed_tools: vec!["fetch_ref".to_string()],
+            allowed_tools: vec!["read".to_string()],
             max_tool_steps: 99,
             max_duration_secs: 60,
             updated_at: String::new(),
@@ -174,92 +185,20 @@ mod tests {
                 .is_err()
         );
 
-        // 4. Valid custom role compiles strictly AFTER immutable Layer 1 protocol (Section 6.4 L399)
         let ok_role = CustomRoleConfig {
             id: "sec-auditor".to_string(),
             name: "Security Auditor".to_string(),
             description: "Inspects logs".to_string(),
             system_prompt: "Focus on auth headers and TLS configs.".to_string(),
-            allowed_tools: vec!["fetch_ref".to_string(), "retrieve".to_string()],
+            allowed_tools: vec!["read".to_string(), "ssh_exec".to_string()],
             max_tool_steps: 6,
             max_duration_secs: 90,
             updated_at: String::new(),
         };
         validate_custom_role(&ok_role, &valid_tools, &is_escalation_tool, 1, 32, 5, 600)
             .expect("valid role");
-
-        let preset = kernel::Skill {
-            id: format!("custom-role:{}", ok_role.id),
-            title: ok_role.name.clone(),
-            subtitle: ok_role.description.clone(),
-            icon: "bot".to_string(),
-            system_prompt: format_custom_role_l3_prompt(&ok_role),
-            enabled_tools: ok_role.allowed_tools.clone(),
-            default_model: "gpt-4.1".to_string(),
-            category: kernel::SkillCategory::Custom,
-            tags: Vec::new(),
-            version: "1.0.0".to_string(),
-            recommended_role: Some(ok_role.id.clone()),
-            allowed_tools: ok_role.allowed_tools.clone(),
-            checklist: Vec::new(),
-            usage_count: 0,
-            updated_at: ok_role.updated_at.clone(),
-        };
-        let cfg = GlobalConfig {
-            global_user_rules: "Always respond in concise bullet points.".to_string(),
-            ..Default::default()
-        };
-        let msg = MessageNode {
-            id: "m1".to_string(),
-            conversation_id: "c1".to_string(),
-            parent_id: None,
-            children_ids: vec![],
-            active_child_id: None,
-            role: MessageRole::User,
-            model: None,
-            bot_id: None,
-            content: "Review".to_string(),
-            reasoning: None,
-            reasoning_duration_ms: None,
-            muted_from_context: false,
-            token_count: 2,
-            attachments: vec![],
-            token_usage: None,
-            created_at: "2026-12-01T00:00:00Z".to_string(),
-        };
-        let msgs = [msg];
-        let compiled = compile_prompt_with_segments(&PromptCompileInput {
-            config: &cfg,
-            preset: Some(&preset),
-            active_path: &msgs,
-            segments: &[],
-            rag_docs: &[],
-            stored_outputs_count: 0,
-            context_window: 128_000,
-            reported: &[],
-            window_is_estimated: false,
-            enable_thinking: false,
-            enable_browser: false,
-            mode: kernel::PermissionMode::Collaborate,
-            runtime_info: "",
-            project_context: None,
-            active_plan: None,
-        });
-        let l1_pos = compiled
-            .system_prompt
-            .find(L1_PROTOCOL_TEMPLATE.lines().next().expect("l1 line 1"))
-            .expect("L1 protocol must be present");
-        let l2_pos = compiled
-            .system_prompt
-            .find("Always respond in concise bullet points.")
-            .expect("L2 user rules must be present");
-        let l3_pos = compiled
-            .system_prompt
-            .find("[LAYER 3: CUSTOM ROLE — Security Auditor]")
-            .expect("L3 custom role must be present");
-        assert!(
-            l1_pos < l2_pos && l2_pos < l3_pos,
-            "Custom role must sit strictly at L3 after L1 and L2"
-        );
+        let l3 = format_custom_role_l3_prompt(&ok_role);
+        assert!(l3.starts_with("[LAYER 3: CUSTOM ROLE — Security Auditor]"));
+        assert!(l3.contains("below Layer 1 system protocol"));
     }
 }

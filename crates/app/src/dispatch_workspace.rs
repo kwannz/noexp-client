@@ -10,12 +10,12 @@ use chrono::Utc;
 use tokio::sync::watch;
 use uuid::Uuid;
 
+use core::guard::hooks::{
+    approve_workspace_hooks_for_dir, list_workspace_hooks_for_dir, WorkspaceHookSummary,
+};
 use core::guard::mode_policy::{mode_allows, ModeCapability};
 use core::guard::{
     evaluate_workspace_action, resolve_terminal_cwd, AskOutcome, PermissionVerdict, WorkspaceAction,
-};
-use core::run::hooks::{
-    approve_workspace_hooks_for_dir, list_workspace_hooks_for_dir, WorkspaceHookSummary,
 };
 use kernel::{
     AppError, AppResult, AskKind, AskRequest, BackgroundTaskKind, BackgroundTaskStatus,
@@ -320,7 +320,7 @@ impl AppContext {
         let (conv_id_opt, mode, bound_root, was_bound) = match req.conversation_id.as_deref() {
             Some(cid) if !cid.trim().is_empty() => {
                 let conversation = self.store.get_conversation(cid)?;
-                let target = self.runner.workspace_target(&conversation, None)?;
+                let target = self.workspace_target(&conversation, None)?;
                 let was_bound = conversation.workspace_root.is_some();
                 (
                     Some(conversation.id),
@@ -527,7 +527,6 @@ impl AppContext {
 
         if let (Some(id), Some(target)) = (&conv_id_opt, &bound_root) {
             if let Err(error) = self
-                .runner
                 .activate_workspace_target(id, mode, target, sink.as_ref())
                 .await
             {

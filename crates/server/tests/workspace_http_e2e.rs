@@ -20,10 +20,9 @@ use app::local_folders::BrowseLocalDirsResult;
 use app::Command;
 use kernel::{
     AskDecision, AskRequest, Conversation, GitCheckpoint, GlobalConfig, PermissionMode,
-    RunTraceEvent, SendMessageRequest, TerminalExecRequest, WorkspaceStatus,
+    RunStartedResponse, RunTraceEvent, SendMessageRequest, TerminalExecRequest, WorkspaceStatus,
 };
 use noexp_core::guard::workspace_files::WorkspaceFileContent;
-use noexp_core::run::prepare::RunStartedResponse;
 use server::start_server_with_context;
 use tempfile::tempdir;
 use tokio::net::TcpListener;
@@ -168,31 +167,27 @@ async fn round3_phase1c_real_workspace_permissions_terminal_and_checkpoint_e2e()
     let scripts = vec![
         responses::tool_call(
             "call_plan_write",
-            "workspace_write_file",
+            "write",
             r#"{"path":"notes.txt","content":"forbidden in plan"}"#,
         ),
         responses::completed(
             "resp_text_1",
             responses::message("Plan mode blocked write as expected."),
         ),
-        responses::tool_call(
-            "call_sup_read",
-            "workspace_read_file",
-            r#"{"path":"notes.txt"}"#,
-        ),
+        responses::tool_call("call_sup_read", "read", r#"{"path":"notes.txt"}"#),
         responses::tool_call(
             "call_sup_write",
-            "workspace_write_file",
+            "write",
             r#"{"path":"notes.txt","content":"updated in worktree\n"}"#,
         ),
         responses::tool_call(
             "call_sup_term1",
-            "workspace_terminal_exec",
+            "bash",
             r#"{"command":"git cat-file -p HEAD:notes.txt"}"#,
         ),
         responses::tool_call(
             "call_sup_term2",
-            "workspace_terminal_exec",
+            "bash",
             r#"{"command":"git cat-file -t HEAD"}"#,
         ),
         responses::completed(

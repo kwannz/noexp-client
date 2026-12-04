@@ -148,6 +148,7 @@ impl AppError {
         }
         s
     }
+    // integration-test-hook: crates/kernel/tests/protocol_tests.rs
     pub fn with_run_id(self, id: impl Into<String>) -> Self {
         let mut s = self.promote_to_coded();
         if let Self::Coded { meta, .. } | Self::Bug { meta, .. } = &mut s {

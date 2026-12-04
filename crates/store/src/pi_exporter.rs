@@ -362,9 +362,8 @@ fn build_conversation_jsonl_v3(
         .last()
         .and_then(|n| tail_by_node.get(&n.id).cloned());
     for seg in compactions.iter().filter(|s| !s.restored) {
-        let kept_id = active_path
-            .iter()
-            .position(|n| n.id == seg.end_message_id)
+        let on_active = active_path.iter().position(|n| n.id == seg.end_message_id);
+        let kept_id = on_active
             .and_then(|pos| active_path.get(pos + 1).map(|n| n.id.clone()))
             .or_else(|| {
                 node_map.get(seg.end_message_id.as_str()).and_then(|n| {
@@ -374,11 +373,16 @@ fn build_conversation_jsonl_v3(
                 })
             })
             .unwrap_or_else(|| seg.id.clone());
-        let anchor = leaf
-            .take()
-            .or_else(|| tail_by_node.get(&seg.end_message_id).cloned());
         let body = json!({"type": "compaction", "summary": seg.summary_text, "firstKeptEntryId": kept_id, "tokensBefore": seg.original_tokens});
-        leaf = Some(out.aux(body, seg.id.clone(), anchor, "compaction", &seg.created_at));
+        if on_active.is_some() {
+            let anchor = leaf
+                .take()
+                .or_else(|| tail_by_node.get(&seg.end_message_id).cloned());
+            leaf = Some(out.aux(body, seg.id.clone(), anchor, "compaction", &seg.created_at));
+        } else {
+            let anchor = tail_by_node.get(&seg.end_message_id).cloned();
+            let _inactive = out.aux(body, seg.id.clone(), anchor, "compaction", &seg.created_at);
+        }
     }
 
     let info_tail = out.aux(

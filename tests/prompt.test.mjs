@@ -1,15 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { bundleAndImport } from "./helpers/ssr.mjs";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const rootDir = path.resolve(__dirname, "..");
 const outDir = path.resolve(".test-cache-prompt");
 
 async function loadTsModule(entryRelPath, outFileName, opts = {}) {
@@ -123,21 +119,4 @@ test("Section 6.4 i18n parity: en, zh-CN, zh-TW define all prompt comparison key
       assert.ok(dict[key].trim().length > 0, `${label}.${key} must be non-empty`);
     }
   }
-});
-
-test("S-08: versioned L1 markdown template includes clarification rule and untrusted data boundaries", () => {
-  const template = fs.readFileSync(
-    path.join(rootDir, "crates/core/src/prompt/templates/l1_protocol_v1.md"),
-    "utf8",
-  );
-  assert.ok(
-    template.includes("ask one concise clarifying question"),
-    "Section 6.4: versioned L1 template must include ambiguity clarification rule",
-  );
-  assert.ok(
-    template.includes("<untrusted_summary>") &&
-      template.includes("<untrusted_memory>") &&
-      template.includes("<untrusted_tool_output>"),
-    "S-08: versioned L1 template must declare untrusted data boundaries",
-  );
 });

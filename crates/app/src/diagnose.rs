@@ -16,7 +16,7 @@ use chrono::Utc;
 use core::SshManager;
 use kernel::{
     AppError, AppResult, BrowserDriver, ErrorClass, HealthCheckItem, HealthCheckStatus,
-    HealthProbe, MemoryBackendKind, MemoryStore, ModelClient, PluginHost, PluginStatus,
+    HealthProbe, MemoryBackendKind, MemoryStore, ModelClient, PluginStatus,
 };
 use store::{SecretLastOp, SqliteStore};
 
@@ -290,8 +290,6 @@ impl HealthProbe for SshHealthProbe {
 struct PluginsHealthProbe {
     store: Arc<SqliteStore>,
     pi: crate::pi::PiRuntime,
-    mcp_plugin_host: Arc<drivers::McpStdioPluginHost>,
-    plugin_host: Option<Arc<dyn PluginHost>>,
 }
 
 impl HealthProbe for PluginsHealthProbe {
@@ -323,10 +321,7 @@ impl HealthProbe for PluginsHealthProbe {
             let mut plugins = self.store.list_plugins()?;
             let mut tampered: Vec<String> = Vec::new();
             for rec in &mut plugins {
-                if !rec.manifest.manifest_hash.trim().is_empty()
-                    && !rec.manifest.entry_hash.trim().is_empty()
-                    && self.mcp_plugin_host.verify_and_enforce_record(rec).await?
-                {
+                if crate::pi::mcp::enforce_record_integrity(rec)? {
                     self.store.upsert_plugin(rec)?;
                 }
                 if rec.status == PluginStatus::Tampered {
@@ -343,10 +338,9 @@ impl HealthProbe for PluginsHealthProbe {
                     ),
                 ));
             }
-            let enabled: Vec<String> = plugins
+            let enabled: Vec<_> = plugins
                 .iter()
                 .filter(|p| p.status == PluginStatus::Enabled)
-                .map(|p| p.manifest.id.clone())
                 .collect();
             if enabled.is_empty() {
                 return Ok(format!(
@@ -354,20 +348,21 @@ impl HealthProbe for PluginsHealthProbe {
                     plugins.len()
                 ));
             }
-            if let Some(ref host) = self.plugin_host {
-                let items = host.health_check_plugins(&enabled).await?;
-                let unhealthy: Vec<String> = items
-                    .into_iter()
-                    .filter(|item| item.status != HealthCheckStatus::Ok)
-                    .map(|item| format!("{}: {}", item.subsystem, item.message))
-                    .collect();
-                if !unhealthy.is_empty() {
-                    return Err(AppError::coded(
-                        "PLG-051",
-                        ErrorClass::Transient,
-                        unhealthy.join("; "),
-                    ));
+            let cfg = self.store.get_config_without_secret()?;
+            let mut unhealthy: Vec<String> = Vec::new();
+            for rec in &enabled {
+                if let Err(err) =
+                    crate::pi::mcp::discover_mcp_tools(self.pi.paths(), &cfg, &rec.manifest).await
+                {
+                    unhealthy.push(format!("{}: {err}", rec.manifest.id));
                 }
+            }
+            if !unhealthy.is_empty() {
+                return Err(AppError::coded(
+                    "PLG-051",
+                    ErrorClass::Transient,
+                    unhealthy.join("; "),
+                ));
             }
             Ok(format!(
                 "{pi_summary}; {} enabled MCP plugin(s) healthy",
@@ -403,8 +398,6 @@ pub async fn run_all_health_probes(ctx: &AppContext) -> AppResult<DiagnoseReport
         Box::new(PluginsHealthProbe {
             store: Arc::clone(&ctx.store),
             pi: ctx.pi.clone(),
-            mcp_plugin_host: Arc::clone(&ctx.mcp_plugin_host),
-            plugin_host: ctx.plugin_host.clone(),
         }),
     ];
 

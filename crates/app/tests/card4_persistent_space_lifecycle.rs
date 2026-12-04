@@ -369,27 +369,40 @@ fn m14_space_persists_across_replies_and_closes_only_on_explicit_finish_or_delet
             .expect("grant");
         let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
 
+        async fn run_browser_turn(ctx: &app::AppContext, conv_id: &str, content: &str) {
+            let done = Arc::new(tokio::sync::Notify::new());
+            let done_c = Arc::clone(&done);
+            let run_sink: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
+                if let RunEvent::Phase(p) = ev {
+                    if p.terminal {
+                        done_c.notify_one();
+                    }
+                }
+            });
+            ctx.send_message(
+                SendMessageRequest {
+                    conversation_id: conv_id.to_string(),
+                    parent_id: None,
+                    content: content.to_string(),
+                    model: Some(DEFAULT_MODEL_ID.to_string()),
+                    skill_id: None,
+                    attachments: vec![],
+                    enable_thinking: false,
+                    enable_browser: true,
+                    reasoning_effort: None,
+                    direct_delegations: Vec::new(),
+                    preload_skills: Vec::new(),
+                },
+                run_sink,
+            )
+            .expect("send_message");
+            tokio::time::timeout(std::time::Duration::from_secs(20), done.notified())
+                .await
+                .expect("browser turn completes");
+        }
+
         // Reply 1
-        let (_, p1) = ctx
-            .runner
-            .prepare_send_message(&SendMessageRequest {
-                conversation_id: conv.id.clone(),
-                parent_id: None,
-                content: "Visit page 1".to_string(),
-                model: Some(DEFAULT_MODEL_ID.to_string()),
-                skill_id: None,
-                attachments: vec![],
-                enable_thinking: false,
-                enable_browser: true,
-                reasoning_effort: None,
-                direct_delegations: Vec::new(),
-                preload_skills: Vec::new(),
-            })
-            .expect("prep1");
-        ctx.runner
-            .execute_run(p1, Arc::clone(&sink))
-            .await
-            .expect("run1");
+        run_browser_turn(&ctx, &conv.id, "Visit page 1").await;
 
         // Root run normal end MUST NOT close space; browser_space_id is persisted on conversation!
         assert!(browser.finish_calls.lock().expect("lock").is_empty());
@@ -404,26 +417,7 @@ fn m14_space_persists_across_replies_and_closes_only_on_explicit_finish_or_delet
         );
 
         // Reply 2: reuses the exact same space_id across replies and honors explicit capture_screenshot
-        let (_, p2) = ctx
-            .runner
-            .prepare_send_message(&SendMessageRequest {
-                conversation_id: conv.id.clone(),
-                parent_id: None,
-                content: "Now visit page 2 with screenshot".to_string(),
-                model: Some(DEFAULT_MODEL_ID.to_string()),
-                skill_id: None,
-                attachments: vec![],
-                enable_thinking: false,
-                enable_browser: true,
-                reasoning_effort: None,
-                direct_delegations: Vec::new(),
-                preload_skills: Vec::new(),
-            })
-            .expect("prep2");
-        ctx.runner
-            .execute_run(p2, Arc::clone(&sink))
-            .await
-            .expect("run2");
+        run_browser_turn(&ctx, &conv.id, "Now visit page 2 with screenshot").await;
 
         assert!(browser.finish_calls.lock().expect("lock").is_empty());
         let execs = browser.exec_calls.lock().expect("lock").clone();
@@ -432,26 +426,7 @@ fn m14_space_persists_across_replies_and_closes_only_on_explicit_finish_or_delet
         assert_eq!(execs[1], ("space-persist-1".to_string(), None, true));
 
         // Reply 3: explicit finish_space closes it and clears browser_space_id
-        let (_, p3) = ctx
-            .runner
-            .prepare_send_message(&SendMessageRequest {
-                conversation_id: conv.id.clone(),
-                parent_id: None,
-                content: "We are done browsing".to_string(),
-                model: Some(DEFAULT_MODEL_ID.to_string()),
-                skill_id: None,
-                attachments: vec![],
-                enable_thinking: false,
-                enable_browser: true,
-                reasoning_effort: None,
-                direct_delegations: Vec::new(),
-                preload_skills: Vec::new(),
-            })
-            .expect("prep3");
-        ctx.runner
-            .execute_run(p3, Arc::clone(&sink))
-            .await
-            .expect("run3");
+        run_browser_turn(&ctx, &conv.id, "We are done browsing").await;
 
         assert_eq!(
             browser.finish_calls.lock().expect("lock").as_slice(),

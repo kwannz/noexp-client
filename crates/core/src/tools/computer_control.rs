@@ -785,6 +785,7 @@ pub(crate) async fn reverify_target(
 /// itself, and a digest used to notice a screen that stopped changing.
 pub(crate) struct AuthorizedScreenshot {
     pub(crate) shot: ComputerScreenshotResult,
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) digest: u64,
 }
 

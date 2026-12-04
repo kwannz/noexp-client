@@ -137,18 +137,15 @@ export function resolvePluginPrimaryStep(
 }
 
 function sanitizePluginToolSegment(raw: string): string {
-  const sanitized = raw
-    .trim()
-    .replace(/[^a-zA-Z0-9-]+/g, "_")
-    .replace(/^_+|_+$/g, "");
-  return sanitized.length > 0 ? sanitized : "tool";
+  const sanitized = raw.trim().replace(/[^a-zA-Z0-9_]/g, "_");
+  return sanitized.length > 0 ? sanitized : "mcp";
 }
 
 export function formatQualifiedPluginToolName(
   pluginId: string,
   toolName: string,
 ): string {
-  return `plugin__${sanitizePluginToolSegment(pluginId)}__${sanitizePluginToolSegment(toolName)}`;
+  return `mcp__${sanitizePluginToolSegment(pluginId)}__${sanitizePluginToolSegment(toolName)}`;
 }
 
 export function isPluginTampered(record: PluginRecord): boolean {

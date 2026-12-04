@@ -19,8 +19,7 @@ use std::time::Duration;
 
 use app::Command;
 use kernel::{
-    AppErrorPayload, Conversation, GlobalConfig, ScheduleJob, ScheduleTrigger, Skill,
-    SkillCategory, StoredOutput,
+    AppErrorPayload, Conversation, GlobalConfig, ScheduleJob, ScheduleTrigger, Skill, SkillCategory,
 };
 use server::start_server_with_context;
 use store::{MonitorDashboardSnapshot, ScheduleRunRecord};
@@ -83,17 +82,17 @@ async fn phase2b_skill_import_cron_scheduler_specialist_delegate_verifier_e2e() 
         subtitle: "Verify primary experimental claims".to_string(),
         icon: "sparkles".to_string(),
         system_prompt:
-            "Always delegate empirical verification to research_scientist and cite ref_* IDs."
+            "Always delegate empirical verification to research_scientist and cite evidence."
                 .to_string(),
-        enabled_tools: vec!["fetch_ref".to_string()],
+        enabled_tools: vec!["read".to_string()],
         default_model: kernel::DEFAULT_MODEL_ID.into(),
         category: SkillCategory::Research,
         tags: vec!["research".to_string(), "arxiv".to_string()],
         version: "1.0.0".to_string(),
         recommended_role: Some("research_scientist".to_string()),
-        allowed_tools: vec!["fetch_ref".to_string(), "retrieve".to_string()],
+        allowed_tools: vec!["read".to_string()],
         checklist: vec![
-            "Fetch primary evidence ref".to_string(),
+            "Read primary evidence file".to_string(),
             "Require independent verifier sign-off".to_string(),
         ],
         usage_count: 0,
@@ -250,9 +249,10 @@ async fn phase2b_skill_import_cron_scheduler_specialist_delegate_verifier_e2e() 
     );
     let due_job: ScheduleJob = serde_json::from_str(&due_resp.body).expect("parse due job");
 
-    // The first actual run creates its own conversation. Seed the file observation under that
-    // conversation before the response can ask a specialist to read it.
-    let (first, request) = tokio::time::timeout(Duration::from_secs(5), responses::accept(&peer))
+    let scratch_dir = dir.path().join("pi").join("scratch");
+    fs::create_dir_all(&scratch_dir).expect("scratch dir");
+    fs::write(scratch_dir.join("evidence.txt"), &evidence).expect("write evidence.txt");
+    let (first, request) = tokio::time::timeout(Duration::from_secs(10), responses::accept(&peer))
         .await
         .expect("automatic scheduler calls Responses");
     assert_eq!(request.body["model"], kernel::DEFAULT_MODEL_ID);
@@ -260,33 +260,16 @@ async fn phase2b_skill_import_cron_scheduler_specialist_delegate_verifier_e2e() 
         .list_conversations(Some("scheduled"))
         .expect("scheduled chats");
     assert_eq!(conversations.len(), 1);
-    store_ref
-        .save_stored_output_for_conversation(
-            Some(&conversations[0].id),
-            &StoredOutput {
-                ref_id: "ref_phase2b_primary_01".into(),
-                source: "index.html".into(),
-                preview: "Locally measured file length and digest".into(),
-                total_chars: evidence.chars().count(),
-                content: evidence,
-                created_at: conversations[0].created_at.clone(),
-            },
-        )
-        .expect("store observation with its chat");
     let delegate = responses::tool_call(
         "call_delegate_scientist",
         "delegate",
-        r#"{"task":"Inspect ref_phase2b_primary_01 and summarize primary findings.","role":"research_scientist"}"#,
+        r#"{"task":"Inspect evidence.txt and summarize primary findings.","role":"research_scientist"}"#,
     );
     responses::reply(first, "200 OK", "text/event-stream", &delegate).await;
     let (requests, gateway) = responses::scripted(
         peer,
         vec![
-            responses::tool_call(
-                "call_fetch_primary",
-                "fetch_ref",
-                r#"{"ref_id":"ref_phase2b_primary_01"}"#,
-            ),
+            responses::tool_call("call_fetch_primary", "read", r#"{"path":"evidence.txt"}"#),
             responses::completed(
                 "resp_finding",
                 responses::message(&format!(

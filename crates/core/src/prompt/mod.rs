@@ -1,26 +1,12 @@
-pub mod compiler;
+//! 职责：Layer 1 提示词与自定义角色校验辅助入口，暴露润色/提交信息辅助生成与 Layer 3 技能/角色组装。
+//! 边界与依赖：位于 `crates/core/src/prompt`（Layer 1），仅向下依赖 `kernel` 与 `crate::context`（Layer 0）。
+//! 核心不变量/约束：严守单向分层，不引用同层 `tools` 或上层 `orchestrate`。
+
 pub mod custom_roles;
-pub mod project_context;
 pub mod skill_and_role;
-pub mod skill_loader;
-pub mod templates;
 pub mod text_gen;
 
-#[cfg(test)]
-mod tests_compiler;
-#[cfg(test)]
-mod tests_memory_prompt;
-
-pub use compiler::{
-    build_layer1_protocol, compile_prompt_with_segments, enhance_prompt_via_gateway,
-    CompiledMessage, CompiledPrompt, PromptCompileInput,
-};
-pub use project_context::{
-    build_project_context_block, build_project_context_block_with_limit,
-    DEFAULT_MAX_CONTEXT_CHANGED_FILES, DEFAULT_MAX_PROJECT_DOC_CHARS, PROJECT_CONTEXT_TAG,
-};
-pub use templates::{
-    escape_untrusted_boundary, format_runtime_info, render_layer1_protocol,
-    sanitize_single_line_metadata, wrap_untrusted_block, L1_PROTOCOL_TEMPLATE, L1_PROTOCOL_VERSION,
-    PLAN_MODE_PROTOCOL_APPENDIX,
+pub use text_gen::{
+    enhance_prompt_via_gateway, generate_branch_name_via_gateway,
+    generate_commit_message_via_gateway, CommitMessageDraft, PromptEnhanceResult,
 };

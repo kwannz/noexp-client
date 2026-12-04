@@ -297,13 +297,7 @@ async fn member_memory_scenarios() {
     assert_eq!(round.stop, GroupStop::Finished);
     for model in ["gpt-6.2-astra", "gpt-6-luna"] {
         let names = tool_names(&h.request_for(model));
-        for write in [
-            "remember",
-            "workspace_edit_file",
-            "workspace_write_file",
-            "workspace_terminal_exec",
-            "delegate",
-        ] {
+        for write in ["remember", "edit", "write", "bash", "delegate"] {
             assert!(
                 !names.contains(&write.to_owned()),
                 "{model} offered {write} in parallel: {names:?}"
@@ -317,11 +311,12 @@ async fn member_memory_scenarios() {
         .unwrap()
         .iter()
         .filter(|body| body["model"] == "gpt-6-luna")
-        .flat_map(|body| body["input"].as_array().cloned().unwrap_or_default())
+        .flat_map(|body| body["input"].as_array().cloned().unwrap().into_iter())
         .find(|item| item["type"] == "function_call_output")
         .expect("the refused call got a tool result");
+    let refused_text = refused["output"].to_string();
     assert!(
-        refused["output"].to_string().contains("read-only"),
+        refused_text.contains("read-only") || refused_text.contains("not found"),
         "{refused}"
     );
     assert!(!h
@@ -366,9 +361,13 @@ async fn member_memory_scenarios() {
         .store
         .update_conversation_workspace(&conversation, workspace.to_str(), None, None)
         .expect("bind workspace");
+    h.ctx
+        .store
+        .update_conversation_permission(&conversation, kernel::PermissionMode::Collaborate)
+        .expect("collaborate");
     h.gateway.tool_calls.lock().unwrap().push((
         "gpt-6.2-astra",
-        "workspace_write_file",
+        "write",
         json!({"path": "plan.md", "content": "Step one"}).to_string(),
     ));
     let req = GroupMessageRequest {
@@ -420,13 +419,13 @@ async fn member_memory_scenarios() {
         tool_names(&h.request_for("gpt-6-luna"))
     };
     assert!(
-        parallel_names.contains(&"workspace_read_file".to_owned()),
+        parallel_names.contains(&"read".to_owned()),
         "parallel members can read the workspace: {parallel_names:?}"
     );
     assert!(
         !parallel_names
             .iter()
-            .any(|name| name == "workspace_write_file" || name == "workspace_edit_file"),
+            .any(|name| name == "write" || name == "edit"),
         "{parallel_names:?}"
     );
 

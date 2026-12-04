@@ -36,20 +36,3 @@ pub struct ClientLogEntry {
     #[ts(optional = nullable)]
     pub detail: Option<String>,
 }
-
-/// Standard 4-level tracing span constructors so field names are defined once in `kernel` (Section 7.2).
-pub fn run_span(run_id: &str, parent_run_id: Option<&str>, conversation_id: &str) -> tracing::Span {
-    tracing::info_span!("run", run_id = %run_id, parent_run_id = parent_run_id.unwrap_or(""), conversation_id = %conversation_id, duration_ms = tracing::field::Empty, error_code = tracing::field::Empty)
-}
-
-pub fn turn_span(run_id: &str, turn: u32) -> tracing::Span {
-    tracing::info_span!("turn", run_id = %run_id, turn = turn, duration_ms = tracing::field::Empty, error_code = tracing::field::Empty)
-}
-
-pub fn attempt_span(run_id: &str, turn: u32, attempt: u32) -> tracing::Span {
-    tracing::info_span!("attempt", run_id = %run_id, turn = turn, attempt = attempt, duration_ms = tracing::field::Empty, error_code = tracing::field::Empty)
-}
-
-pub fn tool_span(run_id: &str, turn: u32, step: u32, tool: &str) -> tracing::Span {
-    tracing::info_span!("tool", run_id = %run_id, turn = turn, step = step, tool = %tool, duration_ms = tracing::field::Empty, error_code = tracing::field::Empty)
-}

@@ -409,7 +409,7 @@ fn scheduled_job_timeout_stops_execution_marks_timed_out_and_emits_single_termin
 
         let run_id = rec.run_id.as_deref().expect("run_id recorded");
         assert!(
-            !ctx.runner.cancel_run(run_id),
+            !ctx.cancel_run(run_id),
             "underlying run must already be terminated and removed from active_runs"
         );
 

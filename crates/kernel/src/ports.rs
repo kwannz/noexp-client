@@ -19,11 +19,11 @@ use crate::types::{
     BrowserProfileInfo, BrowserSpaceState, BrowserSpaceStatus, CapabilityKind, CompactionSegment,
     Conversation, ConversationCapability, ConversationPalaceMount, ConversationTreeView,
     CustomRoleConfig, FanoutSessionView, GitCheckpoint, GlobalConfig, GuardRuleException,
-    HealthCheckItem, MemoryEntry, MemorySearchHit, MessageNode, MessageQueueSnapshot, MessageRole,
-    ModelSpec, PalaceConfig, PluginManifest, PluginRecord, PluginToolInfo, QueuedMessage,
-    ReasoningEffort, RunPhase, SitePermission, Skill, SshConfigAlias, SshHostConfig, SshHostState,
-    SshPortForward, StoredOutput, StructuredDiff, TerminalExecRequest, TerminalExecResult,
-    TokenBudget, TokenUsage, UserGuardRule, WorkflowState, WorkspaceStatus,
+    MemoryEntry, MemorySearchHit, MessageNode, MessageQueueSnapshot, MessageRole, ModelSpec,
+    PalaceConfig, PluginRecord, QueuedMessage, ReasoningEffort, RunPhase, SitePermission, Skill,
+    SshConfigAlias, SshHostConfig, SshHostState, SshPortForward, StoredOutput, StructuredDiff,
+    TerminalExecRequest, TerminalExecResult, TokenBudget, TokenUsage, UserGuardRule, WorkflowState,
+    WorkspaceStatus,
 };
 
 /// The persisted nonce belongs to one managed directory reservation and follows its owner.
@@ -415,26 +415,6 @@ pub trait SshDriver: Send + Sync {
         remote_port: u16,
     ) -> AppResult<bool>;
     async fn host_key_target(&self, alias: &str) -> AppResult<(String, u16, std::path::PathBuf)>;
-}
-
-/// 7. MCP plugin host port (`crates/drivers`, Section 6.9).
-#[async_trait]
-pub trait PluginHost: Send + Sync {
-    async fn start_and_discover(&self, manifest: &PluginManifest)
-        -> AppResult<Vec<PluginToolInfo>>;
-    async fn stop_plugin(&self, plugin_id: &str) -> AppResult<()>;
-    async fn call_tool(&self, plugin_id: &str, tool_name: &str, args: Value) -> AppResult<Value>;
-    async fn call_tool_with_options(
-        &self,
-        manifest: &PluginManifest,
-        tool_name: &str,
-        args: Value,
-        timeout: Option<Duration>,
-        cancel_rx: Option<watch::Receiver<bool>>,
-    ) -> AppResult<Value>;
-    async fn is_running(&self, plugin_id: &str) -> bool;
-    async fn health_check_plugins(&self, enabled_ids: &[String])
-        -> AppResult<Vec<HealthCheckItem>>;
 }
 
 /// 9. Subsystem health probe port (implemented per crate, wired in Section 7.6).

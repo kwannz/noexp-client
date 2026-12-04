@@ -14,14 +14,13 @@ use app::dispatch_video_export::VideoEncoderInfo;
 use app::local_folders::{BrowseLocalDirsResult, LocalDirEntry, WorkspaceBinding};
 use app::startup_cleanup::StartupCleanupFailure;
 use app::Command;
+use core::guard::hooks::WorkspaceHookSummary;
 use core::guard::user_rules::{GuardRuleSummary, GuardRulesSnapshot};
 use core::guard::workspace_files::WorkspaceFileContent;
-use core::prompt::compiler::PromptEnhanceResult;
-use core::prompt::text_gen::CommitMessageDraft;
-use core::run::hooks::WorkspaceHookSummary;
-use core::run::prepare::RunStartedResponse;
-use core::run::role_resolution::AgentRoleInfo;
+use core::orchestrate::roles::AgentRoleInfo;
+use core::prompt::text_gen::{CommitMessageDraft, PromptEnhanceResult};
 use core::tools::ssh_manager::{SshExecResult, SshRemoteFile, SshRemoteListing};
+use kernel::RunStartedResponse;
 use kernel::{
     AppErrorPayload, AskDecision, AskKind, AskRequest, AskResolvedPayload, Attachment,
     BackgroundTaskInfo, BackgroundTaskKind, BackgroundTaskStatus, BrowserAction,

@@ -6,7 +6,7 @@ import { logWarn } from "@/core/log";
 import { ipc } from "@/core/transport";
 
 export interface McpMentionTool {
-  /** The name the next run gives the model (`plugin__<plugin>__<tool>`); written into the draft. */
+  /** The name the next run gives the model (`mcp__<server>__<tool>`); written into the draft. */
   modelName: string;
   toolName: string;
   pluginName: string;

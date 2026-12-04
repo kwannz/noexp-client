@@ -15,9 +15,9 @@ use app::AppContext;
 use app::Command;
 use drivers::{AgentDesktopConfig, AgentDesktopDriver};
 use kernel::{
-    AskDecision, AskKind, CapabilityKind, ComputerAction, ComputerActionRequest,
-    ComputerScreenshotRequest, ComputerSnapshotRequest, EventSink, GlobalConfig, RiskCategory,
-    RuleLayer, RunEvent, SendMessageRequest, DEFAULT_MODEL_ID,
+    AskDecision, CapabilityKind, ComputerAction, ComputerActionRequest, ComputerScreenshotRequest,
+    ComputerSnapshotRequest, EventSink, GlobalConfig, RiskCategory, RuleLayer, RunEvent,
+    SendMessageRequest, DEFAULT_MODEL_ID,
 };
 
 #[path = "../../../tests/support/responses.rs"]
@@ -454,7 +454,7 @@ fn harness_runner_request_capability_computer_refreshes_tools_and_enforces_hitl_
         let outputs_c = Arc::clone(&recorded_tool_outputs);
 
         let gw_handle = tokio::spawn(async move {
-            for turn in 1..=4 {
+            for turn in 1..=3 {
                 let (sock, request) = responses::accept(&listener).await;
                 let body = request.body;
                 let tool_names: Vec<String> = body["tools"]
@@ -480,16 +480,11 @@ fn harness_runner_request_capability_computer_refreshes_tools_and_enforces_hitl_
 
                 let sse = match turn {
                     1 => responses::tool_call(
-                        "call_cap_1",
-                        "request_capability",
-                        r#"{"capability":"computer","reason":"Operate Calculator window"}"#,
-                    ),
-                    2 => responses::tool_call(
                         "call_obs_1",
                         "computer_observe",
                         r#"{"mode":"snapshot","app":"Calculator","window_id":"w-10"}"#,
                     ),
-                    3 => responses::tool_call(
+                    2 => responses::tool_call(
                         "call_act_1",
                         "computer_act",
                         r#"{"app":"Calculator","window_id":"w-10","headed":true,"action":{"type":"click","targetRef":"@s1:e1"}}"#,
@@ -522,51 +517,48 @@ fn harness_runner_request_capability_computer_refreshes_tools_and_enforces_hitl_
         let conv = ctx
             .create_conversation(Some("Runner Computer E2E".to_string()), Some(DEFAULT_MODEL_ID.to_string()), None)
             .expect("create conv");
+        ctx.store
+            .update_conversation_permission(&conv.id, kernel::PermissionMode::Collaborate)
+            .expect("collaborate");
 
-        // Spawn real send_message run on RunEngine.
-        let ctx_run = ctx.clone();
-        let sink_run = Arc::clone(&sink);
-        let conv_id = conv.id.clone();
-        let run_handle = tokio::spawn(async move {
-            let (_, prepared) = ctx_run.runner.prepare_send_message(&SendMessageRequest {
-                conversation_id: conv_id,
-                content: "Click 1 in Calculator".to_string(),
-                parent_id: None,
-                model: Some(DEFAULT_MODEL_ID.to_string()),
-                skill_id: None,
-                reasoning_effort: None,
-                direct_delegations: Vec::new(),
-                preload_skills: Vec::new(),
-                enable_thinking: false,
-                enable_browser: false,
-                attachments: Vec::new(),
-            })?;
-            ctx_run.runner.execute_run(prepared, sink_run).await
-        });
-
-        // Approval 1: AskKind::EnableCapability for CapabilityKind::Computer
-        let mut cap_req = None;
-        for _ in 0..120 {
-            let pending = ctx.approval_gate.list_pending();
-            if let Some(p) = pending.into_iter().find(|p| p.kind == AskKind::EnableCapability) {
-                cap_req = Some(p);
-                break;
+        // Spawn real send_message run on PiRuntime.
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel::<kernel::RunPhase>();
+        let done_tx = std::sync::Mutex::new(Some(done_tx));
+        let run_sink: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
+            if let RunEvent::Phase(p) = ev {
+                if p.terminal {
+                    if let Some(tx) = done_tx.lock().expect("done lock").take() {
+                        let _ = tx.send(p.phase);
+                    }
+                }
             }
-            tokio::time::sleep(Duration::from_millis(25)).await;
-        }
-        let cap_req = cap_req.expect("must prompt EnableCapability for computer");
-        assert_eq!(cap_req.category, RiskCategory::ComputerControl);
-        ctx.approval_gate
-            .resolve_with_decision(&cap_req.request_id, AskDecision::ApproveOnce)
-            .expect("approve computer capability");
+        });
+        let started = ctx
+            .send_message(
+                SendMessageRequest {
+                    conversation_id: conv.id.clone(),
+                    content: "Click 1 in Calculator".to_string(),
+                    parent_id: None,
+                    model: Some(DEFAULT_MODEL_ID.to_string()),
+                    skill_id: None,
+                    reasoning_effort: None,
+                    direct_delegations: Vec::new(),
+                    preload_skills: Vec::new(),
+                    enable_thinking: false,
+                    enable_browser: false,
+                    attachments: Vec::new(),
+                },
+                run_sink,
+            )
+            .expect("send_message");
 
-        // Approval 2: the Calculator window itself (asked once, before the snapshot).
+        // Approval 1: the Calculator window itself (asked once, before the snapshot).
         let window_req = approve_next(&ctx, "computer_app_access").await;
         assert!(window_req.summary.contains("Calculator"), "{}", window_req.summary);
 
-        // Approval 3: Fixed foreground escalation for headed computer_act
+        // Approval 2: Fixed foreground escalation for headed computer_act
         let mut fg_req = None;
-        for _ in 0..120 {
+        for _ in 0..160 {
             let pending = ctx.approval_gate.list_pending();
             if let Some(p) = pending
                 .into_iter()
@@ -583,25 +575,24 @@ fn harness_runner_request_capability_computer_refreshes_tools_and_enforces_hitl_
             .resolve_with_decision(&fg_req.request_id, AskDecision::ApproveOnce)
             .expect("approve foreground escalation");
 
-        let outcome = run_handle.await.expect("join").expect("runner completed");
-        assert!(!outcome.cancelled);
-        assert!(outcome.content.contains("Desktop action completed."));
+        let final_phase = tokio::time::timeout(Duration::from_secs(20), done_rx)
+            .await
+            .expect("run finishes")
+            .expect("done channel");
+        assert_eq!(final_phase, kernel::RunPhase::Completed);
+        let asst_node = ctx
+            .store
+            .get_message_node(&started.assistant_message_id)
+            .expect("assistant node");
+        assert!(asst_node.content.contains("Desktop action completed."));
         let _ = gw_handle.await;
 
         let turns = recorded_tool_names.lock().expect("lock");
-        assert!(turns.len() >= 4, "expected 4 model turns, got {}", turns.len());
-        assert!(
-            turns[0].iter().any(|t| t == "request_capability"),
-            "turn 1 must expose request_capability"
-        );
-        assert!(
-            !turns[0].iter().any(|t| t == "computer_observe"),
-            "turn 1 must NOT expose computer_observe before capability approval"
-        );
+        assert_eq!(turns.len(), 3, "expected 3 model turns, got {}", turns.len());
         for required in ["computer_observe", "computer_act", "computer_screenshot"] {
             assert!(
-                turns[1].iter().any(|t| t == required),
-                "turn 2 must dynamically expose {required} after capability refresh"
+                turns[0].iter().any(|t| t == required),
+                "turn 1 must declare bridged {required}"
             );
         }
 

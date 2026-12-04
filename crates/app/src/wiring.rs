@@ -3,15 +3,14 @@ use std::sync::Arc;
 
 use uuid::Uuid;
 
-use core::orchestrate::FanoutController;
-use core::{AskGate, RunEngine, SshManager};
+use core::guard::workspace_files::WorkspaceWriteLocks;
+use core::{AskGate, SshManager};
 use drivers::{
-    AgentDesktopDriver, EgoLiteConfig, EgoLiteDriver, LocalWorkspaceHost, McpStdioPluginHost,
-    SystemSshExecutor,
+    AgentDesktopDriver, EgoLiteConfig, EgoLiteDriver, LocalWorkspaceHost, SystemSshExecutor,
 };
 use kernel::{
-    AppError, AppResult, BrowserDriver, ComputerDriver, EventSink, MemoryStore, ModelClient,
-    PluginHost, RunEvent, SshDriver, WorkspaceHost,
+    AppError, AppResult, BrowserDriver, ComputerDriver, EventSink, ModelClient, RunEvent,
+    SshDriver, WorkspaceHost,
 };
 use net::HttpModelClient;
 use store::{SecretBackendMode, SqliteStore};
@@ -37,13 +36,10 @@ pub struct AppContext {
     pub ssh: Arc<SshManager>,
     pub memory: Arc<RoutedMemoryStore>,
     pub pi: PiRuntime,
-    pub runner: RunEngine,
-    pub fanout: FanoutController,
-    pub group_chat: core::orchestrate::group_chat::GroupChat,
     pub data_dir: PathBuf,
-    pub mcp_plugin_host: Arc<McpStdioPluginHost>,
-    pub plugin_host: Option<Arc<dyn PluginHost>>,
     pub workspace_host: Option<Arc<dyn WorkspaceHost>>,
+    pub(crate) workspace_documents: Option<PathBuf>,
+    pub workspace_write_locks: Arc<WorkspaceWriteLocks>,
     pub background_tracker: Arc<BackgroundTaskTracker>,
     /// The video studio's FFmpeg export in progress, if any (CREAO-14).
     pub(crate) video_exports: Arc<drivers::video_export::VideoExports>,
@@ -326,37 +322,8 @@ impl AppContext {
             palaces_dir,
             secrets_dir,
         )?);
-        let mcp_plugin_host = Arc::new(McpStdioPluginHost::new());
-        let plugin_host_dyn: Arc<dyn PluginHost> =
-            Arc::clone(&mcp_plugin_host) as Arc<dyn PluginHost>;
         let workspace_host_dyn: Arc<dyn WorkspaceHost> =
             Arc::new(LocalWorkspaceHost::with_data_dir(data_dir.clone()));
-        let wakeup_log = Arc::clone(&event_log);
-        let wakeup_tracker = Arc::clone(&background_tracker);
-        let wakeup_sink: Arc<dyn EventSink> = Arc::new(move |event: RunEvent| {
-            if let RunEvent::BackgroundTaskUpdated(ref info) = event {
-                wakeup_tracker.record_external_task(info.clone());
-            }
-            let _sequenced = wakeup_log.publish(event);
-        });
-        let runner = RunEngine::new(
-            Arc::clone(&model_client),
-            store.clone(),
-            Arc::clone(&browser),
-            Arc::clone(&approval_gate),
-            Arc::clone(&ssh),
-        )
-        .with_memory_store(Arc::clone(&memory) as Arc<dyn MemoryStore>)
-        .with_plugin_host(Arc::clone(&plugin_host_dyn))
-        .with_workspace_documents(workspace_documents)
-        .with_workspace_host(Arc::clone(&workspace_host_dyn))
-        .with_data_dir(data_dir.clone())
-        .with_wakeup_sink(Arc::clone(&wakeup_sink));
-        let runner = match computer.clone() {
-            Some(driver) => runner.with_computer_driver(driver),
-            None => runner,
-        };
-        let runner = core::orchestrate::wire_orchestrator(runner);
 
         let pi_paths = PiRuntimePaths::from_data_dir(&data_dir);
         let _migrated = migrate_legacy_conversations_on_startup(&store, &pi_paths)?;
@@ -380,39 +347,6 @@ impl AppContext {
         if let Some(driver) = computer {
             pi.set_computer_driver(driver);
         }
-        // Persist PLG-011 protocol defects (including asynchronous post-response duplicate JSON-RPC
-        // IDs) into SQLite; the next run reads its plugin tool snapshot from there.
-        {
-            let store_for_defect = Arc::clone(&store);
-            mcp_plugin_host.set_defect_listener(Arc::new(move |plugin_id, reason| {
-                match store_for_defect.get_plugin(plugin_id) {
-                    Ok(mut rec) => {
-                        rec.status = kernel::PluginStatus::Disabled;
-                        rec.last_error = Some(reason.to_string());
-                        if let Err(err) = store_for_defect.upsert_plugin(&rec) {
-                            tracing::warn!(
-                                module = "PLG",
-                                code = %err.code(),
-                                plugin_id = %plugin_id,
-                                error = %err,
-                                "Failed to persist Disabled status on async PLG-011 protocol defect"
-                            );
-                        }
-                    }
-                    Err(err) => {
-                        tracing::warn!(
-                            module = "PLG",
-                            code = %err.code(),
-                            plugin_id = %plugin_id,
-                            error = %err,
-                            "Failed to load plugin record on async PLG-011 protocol defect"
-                        );
-                    }
-                }
-            }));
-        }
-        // R5 + R11 startup cleanliness: ensure zero lingering background commands on startup.
-        let _cleaned_bg = runner.background_commands().stop_all();
         Ok(Self {
             store,
             model_client,
@@ -421,13 +355,10 @@ impl AppContext {
             ssh,
             memory,
             pi,
-            runner,
-            fanout: FanoutController::new(),
-            group_chat: Default::default(),
             data_dir,
-            mcp_plugin_host,
-            plugin_host: Some(plugin_host_dyn),
             workspace_host: Some(workspace_host_dyn),
+            workspace_documents,
+            workspace_write_locks: Arc::default(),
             background_tracker,
             video_exports: Arc::default(),
             account,
@@ -438,22 +369,16 @@ impl AppContext {
         })
     }
 
-    pub fn with_plugin_host(mut self, host: Arc<dyn PluginHost>) -> Self {
-        self.runner = self.runner.with_plugin_host(Arc::clone(&host));
-        self.plugin_host = Some(host);
-        self
-    }
-
+    // integration-test-hook: crates/app/tests/workspace_dispatch.rs
     pub fn with_workspace_host(mut self, host: Arc<dyn WorkspaceHost>) -> Self {
         self.pi.set_workspace_host(Arc::clone(&host));
-        self.runner = self.runner.with_workspace_host(Arc::clone(&host));
         self.workspace_host = Some(host);
         self
     }
 
-    pub fn with_computer_driver(mut self, driver: Arc<dyn ComputerDriver>) -> Self {
-        self.pi.set_computer_driver(Arc::clone(&driver));
-        self.runner = self.runner.with_computer_driver(driver);
+    // integration-test-hook: crates/app/tests/computer_use_e2e.rs
+    pub fn with_computer_driver(self, driver: Arc<dyn ComputerDriver>) -> Self {
+        self.pi.set_computer_driver(driver);
         self
     }
 

@@ -499,46 +499,6 @@ impl SqliteStore {
         Ok(())
     }
 
-    // integration-test-hook: crates/core/tests/permissions_terminal.rs
-    pub fn list_terminal_history(
-        &self,
-        conversation_id: Option<&str>,
-        limit: usize,
-    ) -> AppResult<Vec<TerminalExecResult>> {
-        let cap = limit.clamp(1, 200) as i64;
-        let conv = conversation_id.map(str::trim).filter(|s| !s.is_empty());
-        let conn = self.lock_conn()?;
-        let mut stmt = conn
-            .prepare(
-                "SELECT exec_id, cwd, command, exit_code, stdout, stderr, offloaded_ref_id, duration_ms
-                 FROM terminal_history
-                 WHERE (?1 IS NULL OR conversation_id = ?1)
-                 ORDER BY created_at DESC
-                 LIMIT ?2",
-            )
-            .db()?;
-        let rows = stmt
-            .query_map(params![conv, cap], |r| {
-                let dur: i64 = r.get(7)?;
-                Ok(TerminalExecResult {
-                    exec_id: r.get(0)?,
-                    cwd: r.get(1)?,
-                    command: r.get(2)?,
-                    exit_code: r.get(3)?,
-                    stdout: r.get(4)?,
-                    stderr: r.get(5)?,
-                    stored_output_id: r.get(6)?,
-                    duration_ms: u32::try_from(dur.max(0)).unwrap_or(0),
-                })
-            })
-            .db()?;
-        let mut out = Vec::new();
-        for row in rows {
-            out.push(row.db()?);
-        }
-        Ok(out)
-    }
-
     pub fn get_hook_approval(&self, workspace_root: &str) -> AppResult<Option<String>> {
         let key = workspace_root.trim();
         if key.is_empty() {

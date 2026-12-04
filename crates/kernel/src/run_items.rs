@@ -4,7 +4,9 @@
 //!
 //! Portions ported from pi-mono (https://github.com/badlogic/pi-mono), Copyright (c) 2026 Earendil Inc., MIT License.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+#[cfg(test)]
+use std::collections::HashSet;
 
 use serde_json::{json, Value};
 
@@ -74,7 +76,8 @@ pub type RunItemsByMessage = HashMap<String, Vec<RunItemRecord>>;
 /// [`NO_RESULT_PROVIDED`] right after that turn's outputs (a run cancelled or refused in the
 /// middle of a tool batch), so the gateway never sees a call without its output. An output
 /// without its call cannot be sent and is left out.
-pub fn replay_run_items(records: &[RunItemRecord]) -> Vec<Value> {
+#[cfg(test)]
+fn replay_run_items(records: &[RunItemRecord]) -> Vec<Value> {
     let mut replay = Vec::with_capacity(records.len());
     let mut start = 0;
     while start < records.len() {

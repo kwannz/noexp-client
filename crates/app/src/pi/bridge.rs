@@ -384,7 +384,11 @@ impl PiTurnBridgeContext {
         let file_edits_granted = self
             .store
             .has_conversation_file_edit_grant(&self.conversation_id)
-            .unwrap_or(false);
+            .unwrap_or(false)
+            || self.approvals.has_conversation_rule_grant(
+                &self.conversation_id,
+                core::guard::RULE_COLLABORATE_WRITE,
+            );
         let policy_ctx = ModePolicyContext {
             workspace_root: &self.workspace_cwd,
             mode,
@@ -539,7 +543,73 @@ impl PiTurnBridgeContext {
                     "PRM-010: Plan mode is read-only and blocks external MCP tool execution",
                 );
             }
-            let mut decision = if mode == PermissionMode::Collaborate {
+            let mut auto_approved = false;
+            if let Ok(mut records) = self.store.list_plugins() {
+                if let Some((rec_idx, tool_auto)) = records.iter().enumerate().find_map(|(i, r)| {
+                    if r.status != kernel::PluginStatus::Enabled {
+                        return None;
+                    }
+                    r.tools
+                        .iter()
+                        .find(|t| {
+                            kernel::format_mcp_tool_name(&r.manifest.id, &t.name)
+                                == parsed.tool_name
+                        })
+                        .map(|t| (i, t.auto_approve))
+                }) {
+                    if super::mcp::enforce_record_integrity(&mut records[rec_idx]).unwrap_or(false)
+                    {
+                        if let Err(err) = self.store.upsert_plugin(&records[rec_idx]) {
+                            tracing::warn!(
+                                plugin_id = %records[rec_idx].manifest.id,
+                                error = %err,
+                                "Failed to persist tampered plugin status"
+                            );
+                        }
+                        let detail = records[rec_idx]
+                            .last_error
+                            .clone()
+                            .unwrap_or_else(|| "Plugin files changed since registration".into());
+                        self.sequencer
+                            .record_trace("tool_error", Some("PLG-010"), &detail);
+                        return BeforeToolCallDecision::deny(format!("PLG-010: {detail}"));
+                    }
+                    auto_approved = tool_auto;
+                }
+            }
+
+            let plugin_policy = core::guard::user_rules::load_guard_policy_for_target(
+                self.store.as_ref(),
+                "plugin",
+            );
+            let corpus = format!("{} {}", parsed.tool_name, parsed.input);
+            let rule_finding = core::guard::rules::evaluate_user_rules(
+                &plugin_policy,
+                &corpus,
+                None,
+                None,
+                &[format!("Execute MCP tool '{}'", parsed.tool_name)],
+                RiskCategory::ExternalSubmit,
+            )
+            .into_iter()
+            .max_by_key(|f| f.denied_by_policy);
+
+            let mut decision = if let Some(f) = rule_finding {
+                if f.denied_by_policy {
+                    self.sequencer
+                        .record_trace("tool_error", Some("GRD-012"), &f.summary);
+                    return BeforeToolCallDecision::deny(format!("GRD-012: {}", f.summary));
+                }
+                self.ask_user_for_verdict(
+                    f.summary,
+                    None,
+                    f.category,
+                    f.rule_layer,
+                    f.matched_rule,
+                    false,
+                )
+                .await
+            } else if mode == PermissionMode::Collaborate && !auto_approved {
                 self.ask_user_for_verdict(
                     format!("Execute MCP tool '{}'", parsed.tool_name),
                     None,

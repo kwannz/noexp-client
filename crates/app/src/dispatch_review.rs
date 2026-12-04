@@ -11,12 +11,12 @@ use chrono::Utc;
 use tokio::sync::watch;
 use uuid::Uuid;
 
+use core::guard::hooks::{run_pre_commit_hooks, HookExecutionContext};
 use core::guard::mode_policy::{require_mode_capability, ModeCapability};
 use core::guard::AskOutcome;
 use core::prompt::text_gen::{
     generate_branch_name_via_gateway, generate_commit_message_via_gateway, CommitMessageDraft,
 };
-use core::run::hooks::{run_pre_commit_hooks, HookExecutionContext};
 use kernel::{
     AppError, AppResult, AskKind, AskRequest, ErrorClass, EventSink, MessageNode, MessageRole,
     RiskCategory, RuleLayer, RunErrorPayload, RunEvent, Store, StructuredDiff,
@@ -28,9 +28,7 @@ impl AppContext {
     /// Rollback, single-file revert and commit change the files a run of this chat may be writing
     /// (or waiting for approval to write), so they are refused until the run ends; nothing queues.
     fn refuse_while_run_active(&self, conversation_id: &str) -> AppResult<()> {
-        if self.pi.is_conversation_active(conversation_id)
-            || self.runner.is_conversation_active(conversation_id)
-        {
+        if self.pi.is_conversation_active(conversation_id) {
             return Err(AppError::coded(
                 "WKS-060",
                 ErrorClass::UserFixable,

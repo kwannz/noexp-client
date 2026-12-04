@@ -77,8 +77,8 @@ fn r15_real_verification_status_from_grounding_ledger_and_m8_v2_json_parsing() {
                     responses::completed(&format!("resp_{index}"), responses::message(text))
                 } else {
                     match workers.fetch_add(1, Ordering::SeqCst) {
-                        0 => responses::tool_call("c_pass", "workspace_terminal_exec", r#"{"command":"echo observed-exit-0; exit 0"}"#),
-                        1 => responses::tool_call("c_fail", "workspace_terminal_exec", r#"{"command":"echo observed-exit-1; exit 1"}"#),
+                        0 => responses::tool_call("c_pass", "bash", r#"{"command":"echo observed-exit-0; exit 0"}"#),
+                        1 => responses::tool_call("c_fail", "bash", r#"{"command":"echo observed-exit-1; exit 1"}"#),
                         2 => responses::streamed("resp_incomplete", "", &[r#"{"status":"incomplete","summary":"Partial patch","evidence":[],"unverified":["unit tests"],"blockers":[]}"#], Some(serde_json::json!({"input_tokens":0,"output_tokens":0,"total_tokens":0}))),
                         3 => responses::streamed("resp_failed", "", &[r#"{"status":"failed","summary":"Cannot compile","evidence":[],"unverified":[],"blockers":["missing dep"]}"#], Some(serde_json::json!({"output_tokens":3}))),
                         idx => panic!("unexpected fifth worker {idx}"),

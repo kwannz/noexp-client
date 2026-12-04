@@ -3,9 +3,9 @@ use crate::AppContext;
 use core::guard::mode_policy::{require_mode_capability, ModeCapability};
 use core::guard::workspace_files::WorkspaceFileContent;
 use core::guard::workspace_files::{
-    protected, snapshot_path, text_content, WorkspaceDirectory, MAX_WORKSPACE_READ_BYTES,
+    protected, snapshot_path, text_content, workspace_write_lock_key, WorkspaceDirectory,
+    MAX_WORKSPACE_READ_BYTES,
 };
-use core::run::concurrency::workspace_write_lock_key;
 use kernel::WorkspaceFileEntry;
 use kernel::{
     AppError, AppResult, Conversation, ErrorClass, EventSink, WorkspaceEntryOp, WorkspaceStatus,
@@ -37,9 +37,7 @@ impl AppContext {
         let conversation = self.store.get_conversation(id)?;
         if conversation.workspace_root.is_none() {
             require_mode_capability(conversation.permission_mode, ModeCapability::FileWrite)?;
-            self.runner
-                .ensure_workspace(conversation, None, sink)
-                .await?;
+            self.ensure_workspace(conversation, None, sink).await?;
         }
         let (conversation, _, lock) = self.lock_bound_folder_for_write(id).await?;
         let (root, directory) = Self::editor_folder(&conversation)?;
@@ -57,8 +55,7 @@ impl AppContext {
         require_mode_capability(conversation.permission_mode, ModeCapability::FileWrite)?;
         let key = Self::active_workspace_dir(&conversation)?;
         let lock = self
-            .runner
-            .resource_locks()
+            .workspace_write_locks
             .lock_key(&workspace_write_lock_key(&key))
             .await;
         let conversation = self.store.get_conversation(id)?;
@@ -81,7 +78,6 @@ impl AppContext {
     ) -> AppResult<WorkspaceFileContent> {
         let (_, root) = Self::editor_folder(
             &self
-                .runner
                 .ensure_workspace(self.store.get_conversation(id)?, None, sink)
                 .await?,
         )?;
@@ -134,7 +130,6 @@ impl AppContext {
     ) -> AppResult<Vec<WorkspaceFileEntry>> {
         let (root, directory) = Self::editor_folder(
             &self
-                .runner
                 .ensure_workspace(self.store.get_conversation(id)?, None, sink)
                 .await?,
         )?;

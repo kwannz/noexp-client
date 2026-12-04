@@ -58,9 +58,17 @@ async fn turn_with_sink(
     content: &str,
     sink: Arc<dyn EventSink>,
 ) {
-    let (_, prepared) = ctx
-        .runner
-        .prepare_send_message(&SendMessageRequest {
+    let done = Arc::new(tokio::sync::Notify::new());
+    let done_c = Arc::clone(&done);
+    let wrapped: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
+        let terminal = matches!(&ev, RunEvent::Phase(p) if p.terminal);
+        sink.emit(ev);
+        if terminal {
+            done_c.notify_one();
+        }
+    });
+    ctx.send_message(
+        SendMessageRequest {
             conversation_id: conversation_id.into(),
             parent_id: None,
             content: content.into(),
@@ -72,9 +80,13 @@ async fn turn_with_sink(
             reasoning_effort: None,
             direct_delegations: Vec::new(),
             preload_skills: Vec::new(),
-        })
-        .expect("prepare run");
-    ctx.runner.execute_run(prepared, sink).await.expect("run");
+        },
+        wrapped,
+    )
+    .expect("send_message");
+    tokio::time::timeout(std::time::Duration::from_secs(20), done.notified())
+        .await
+        .expect("run completes");
 }
 
 /// L1-01: receiving a complete real model request must observe the checkpoint, including its

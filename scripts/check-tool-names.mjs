@@ -10,12 +10,6 @@ import { isRustTestFile } from "./check-exports.mjs";
 
 export const TOOL_REGISTRY_FILE = "crates/core/src/tools/registry.rs";
 const SKIP_DIRS = new Set(["target", "node_modules", ".git"]);
-const PI_LEGACY_CONTRACT_ALIASES = new Set([
-  "workspace_terminal_exec",
-  "workspace_read_file",
-  "workspace_write_file",
-  "workspace_edit_file",
-]);
 
 async function walkRust(dir, out = []) {
   let entries;
@@ -113,9 +107,6 @@ export async function checkToolNameLiterals(rootDir, stripRustTestModules, snaps
       literal.lastIndex = 0;
       let match;
       while ((match = literal.exec(code)) !== null) {
-        if (relPath === "crates/kernel/src/pi.rs" && PI_LEGACY_CONTRACT_ALIASES.has(match[1])) {
-          continue;
-        }
         findings.push({
           rule: "tool-name-literals",
           file: relPath,

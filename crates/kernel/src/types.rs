@@ -221,15 +221,6 @@ impl ReasoningEffort {
     pub fn is_thinking(self) -> bool {
         self != Self::Default
     }
-
-    /// The effort a bare thinking switch implies when no effort was chosen.
-    pub fn for_thinking(enabled: bool) -> Self {
-        if enabled {
-            Self::Medium
-        } else {
-            Self::Default
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]

@@ -4,12 +4,4 @@ import type { PluginManifest } from "./PluginManifest";
 import type { PluginStatus } from "./PluginStatus";
 import type { PluginToolInfo } from "./PluginToolInfo";
 
-/**
- * CREAO-06: one plugin as the window lists it — the stored record plus the tools the next run
- * offers the model, so the draft can name a tool exactly as the model sees it.
- */
-export type ListedPlugin = { 
-/**
- * Empty unless the plugin is enabled; the same names `PluginToolSnapshot` freezes at run start.
- */
-enabledTools: Array<EnabledPluginTool>, manifest: PluginManifest, status: PluginStatus, tools: Array<PluginToolInfo>, lastError?: string | null, updatedAt: string, };
+export type ListedPlugin = { enabledTools: Array<EnabledPluginTool>, manifest: PluginManifest, status: PluginStatus, tools: Array<PluginToolInfo>, lastError?: string | null, updatedAt: string, };

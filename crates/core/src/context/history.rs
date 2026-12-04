@@ -1,11 +1,12 @@
+//! 职责：定位旁支对话分叉前缀边界，提取仅属于当前对话的自有消息片段供模型压缩使用。
+//! 边界与依赖：位于 `crates/core/src/context`（Layer 0），仅依赖 `kernel`。
+//! 核心不变量/约束：继承自父对话的分叉前缀消息永远不进入当前会话的模型摘要输入。
+
 use std::collections::HashMap;
 
 use kernel::{AppError, AppResult, MessageNode, Store};
 
-/// On a selected sibling branch only the shared fork ancestors are references.
-/// Compaction and memory distillation process the side chat's own turns.
 pub(crate) struct RunHistory<'a> {
-    pub reference: &'a [MessageNode],
     pub current: &'a [MessageNode],
 }
 
@@ -37,33 +38,12 @@ impl<'a> RunHistory<'a> {
                 }
             },
         };
-        let (reference, current) = path.split_at(prefix_len);
-        Ok(Self { reference, current })
+        let (_, current) = path.split_at(prefix_len);
+        Ok(Self { current })
     }
 }
 
-/// A running reply stays on its own branch if the user selects another branch meanwhile.
-pub(crate) fn history_before_reply(
-    store: &dyn Store,
-    active_path: &[MessageNode],
-    assistant_message_id: &str,
-) -> AppResult<Vec<MessageNode>> {
-    if let Some(index) = active_path
-        .iter()
-        .position(|node| node.id == assistant_message_id)
-    {
-        return Ok(active_path[..index].to_vec());
-    }
-    let mut history = ancestors_through(store, assistant_message_id)?;
-    history.truncate(history.len() - 1);
-    Ok(history)
-}
-
-/// The messages from the conversation's root down to `message_id`, root first.
-pub(crate) fn ancestors_through(
-    store: &dyn Store,
-    message_id: &str,
-) -> AppResult<Vec<MessageNode>> {
+fn ancestors_through(store: &dyn Store, message_id: &str) -> AppResult<Vec<MessageNode>> {
     let target = store.get_message_node(message_id)?;
     let mut nodes: HashMap<String, MessageNode> = store
         .get_conversation_nodes(&target.conversation_id)?

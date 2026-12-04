@@ -224,18 +224,31 @@ pub fn compile_side_reference(nodes: &[MessageNode]) -> Option<SideReferenceBund
     })
 }
 
-/// Splits an ancestor chain `[root ..= parent]` at `context_end_message_id` into `(reference_prefix, local_turns)`.
+/// Returns the set of inherited reference message IDs along `[root ..= context_end_message_id]`.
+pub fn inherited_reference_ids(
+    store: &SqliteStore,
+    context_end_message_id: Option<&str>,
+) -> AppResult<HashSet<String>> {
+    let Some(ref_end) = context_end_message_id else {
+        return Ok(HashSet::new());
+    };
+    Ok(ancestors_through_node(store, ref_end)?
+        .into_iter()
+        .map(|n| n.id)
+        .collect())
+}
+
+/// Splits an ancestor chain `[root ..= parent]` into `(reference_prefix, local_turns)` using the
+/// side chat's `inherited_ids` so sibling branches off any copied ancestor stay untrusted reference.
 pub fn split_side_chat_chain<'a>(
     chain: &'a [MessageNode],
-    context_end_message_id: Option<&str>,
+    inherited_ids: &HashSet<String>,
 ) -> (&'a [MessageNode], &'a [MessageNode]) {
-    let Some(ref_end) = context_end_message_id else {
-        return (&[], chain);
-    };
-    match chain.iter().position(|n| n.id == ref_end) {
-        Some(idx) => (&chain[..=idx], &chain[idx + 1..]),
-        None => (&[], chain),
-    }
+    let prefix_len = chain
+        .iter()
+        .take_while(|n| inherited_ids.contains(&n.id))
+        .count();
+    (&chain[..prefix_len], &chain[prefix_len..])
 }
 
 /// Traces ancestor chain from root through `leaf_id` inclusive.
@@ -269,7 +282,7 @@ pub fn verify_side_chat_retry_allowed(
     let ref_chain = ancestors_through_node(store, ref_end)?;
     if ref_chain.iter().any(|n| n.id == user_parent_id) {
         return Err(AppError::coded(
-            "PI-013",
+            "CTX-013",
             ErrorClass::UserFixable,
             "This reply belongs to the side chat reference. Send a new message in the side chat to act on it.",
         ));
@@ -285,8 +298,9 @@ pub fn verify_side_chat_compaction_allowed(
     let Some(ref_end) = conv.context_end_message_id.as_deref() else {
         return Ok(());
     };
+    let inherited_ids = inherited_reference_ids(store, Some(ref_end))?;
     let active_path = store.get_active_path(&conv.id)?;
-    let (_, local_turns) = split_side_chat_chain(&active_path, Some(ref_end));
+    let (_, local_turns) = split_side_chat_chain(&active_path, &inherited_ids);
     if !local_turns.iter().any(|n| n.role == MessageRole::User) {
         return Err(AppError::InvalidInput(
             "Nothing to compact: side chat has no local messages after its reference prefix."
@@ -925,6 +939,52 @@ mod tests {
                 assert!(written.contains("\"totalTokens\":0"));
                 Ok(())
             })
+            .expect("proptest");
+    }
+
+    #[test]
+    fn split_side_chat_chain_keeps_all_copied_ancestors_as_reference_across_sibling_branches() {
+        fn node(id: String, role: MessageRole) -> MessageNode {
+            MessageNode {
+                id,
+                conversation_id: "c1".into(),
+                parent_id: None,
+                children_ids: Vec::new(),
+                active_child_id: None,
+                role,
+                model: None,
+                bot_id: None,
+                content: "msg".into(),
+                reasoning: None,
+                reasoning_duration_ms: None,
+                muted_from_context: false,
+                token_count: 4,
+                attachments: Vec::new(),
+                token_usage: None,
+                created_at: "2026-12-01T00:00:00Z".into(),
+            }
+        }
+        let mut runner = TestRunner::new(Config::with_cases(64));
+        runner
+            .run(
+                &(1usize..=8, 0usize..=8, 0usize..=6),
+                |(ref_len, branch_at, local_len)| {
+                    let depth = branch_at.min(ref_len);
+                    let inherited: HashSet<String> =
+                        (0..ref_len).map(|i| format!("inh-{i}")).collect();
+                    let mut chain: Vec<MessageNode> = (0..depth)
+                        .map(|i| node(format!("inh-{i}"), MessageRole::User))
+                        .collect();
+                    chain.extend(
+                        (0..local_len).map(|j| node(format!("loc-{j}"), MessageRole::User)),
+                    );
+                    let (ref_prefix, local_turns) = split_side_chat_chain(&chain, &inherited);
+                    assert_eq!((ref_prefix.len(), local_turns.len()), (depth, local_len));
+                    assert!(ref_prefix.iter().all(|n| inherited.contains(&n.id)));
+                    assert!(local_turns.iter().all(|n| !inherited.contains(&n.id)));
+                    Ok(())
+                },
+            )
             .expect("proptest");
     }
 }

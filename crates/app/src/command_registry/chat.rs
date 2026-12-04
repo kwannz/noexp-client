@@ -34,5 +34,5 @@ command_domain! { "chat";
     direct "update_queued_message", UpdateQueuedMessage { message_id, content } => |ctx, sink| ctx.update_queued_message(&message_id, &content, sink)?;
     direct "delete_queued_message", DeleteQueuedMessage { message_id } => |ctx, sink| ctx.delete_queued_message(&message_id, sink)?;
     direct "resume_message_queue", ResumeMessageQueue { conversation_id } => |ctx, sink| ctx.resume_message_queue(&conversation_id, sink)?;
-    direct "inject_run_message", InjectRunMessage { conversation_id, run_id, content, queued_message_id } => |ctx, sink| crate::command_registry::UntypedJson(ctx.inject_run_message(&conversation_id, run_id.as_deref(), content, queued_message_id.as_deref(), sink)?);
+    direct "inject_run_message", InjectRunMessage { conversation_id, run_id, content, queued_message_id } => |ctx, sink| crate::command_registry::UntypedJson(ctx.inject_run_message(&conversation_id, run_id.as_deref(), content, queued_message_id.as_deref(), sink).await?);
 }

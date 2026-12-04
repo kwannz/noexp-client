@@ -173,21 +173,17 @@ fn spawn_editing_gateway(
         let response = match outputs.as_slice() {
             [] => {
                 let agent = format!("agent{}", first_turns.fetch_add(1, Ordering::SeqCst));
-                metered_tool_call(
-                    &format!("read_{agent}"),
-                    "workspace_read_file",
-                    r#"{"path":"shared.txt"}"#,
-                )
+                metered_tool_call(&format!("read_{agent}"), "read", r#"{"path":"shared.txt"}"#)
             }
             [(read, _)] => {
                 let agent = read.strip_prefix("read_").expect("read call id");
                 let args = json!({
                     "path": "shared.txt",
-                    "old_string": "value=baseline",
-                    "new_string": format!("value={prefix}-{agent}"),
+                    "oldText": "value=baseline",
+                    "newText": format!("value={prefix}-{agent}"),
                 })
                 .to_string();
-                metered_tool_call(&format!("edit_{agent}"), "workspace_edit_file", &args)
+                metered_tool_call(&format!("edit_{agent}"), "edit", &args)
             }
             [(read, _), (_, edited)] => {
                 let agent = read.strip_prefix("read_").expect("read call id");
@@ -641,7 +637,7 @@ fn r15_macos_r1_sandbox_isolates_sibling_fanout_worktrees() {
                 match (first, outputs.first()) {
                     (Some(0), _) => responses::tool_call(
                         "call_write_secret",
-                        "workspace_write_file",
+                        "write",
                         r#"{"path":"sibling_secret.txt","content":"SIBLING_WORKTREE_SECRET_999\n"}"#,
                     ),
                     (Some(_), _) => {
@@ -653,7 +649,7 @@ fn r15_macos_r1_sandbox_isolates_sibling_fanout_worktrees() {
                             .await;
                         }
                         let args = json!({ "command": probe_cmd }).to_string();
-                        responses::tool_call("call_probe", "workspace_terminal_exec", &args)
+                        responses::tool_call("call_probe", "bash", &args)
                     }
                     (None, Some((call_id, output))) => {
                         if call_id == "call_write_secret" {

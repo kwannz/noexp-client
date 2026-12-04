@@ -6,9 +6,8 @@ use std::sync::Arc;
 
 use app::Command;
 use app::{AppContext, SecretBackendMode};
-use core::guard::AskGate;
-use core::run::hooks::{run_pre_commit_hooks, HookExecutionContext};
-use core::tools::{authorize_workspace_write, WorkspaceToolContext};
+use core::guard::hooks::{run_pre_commit_hooks, HookExecutionContext};
+use core::guard::{evaluate_mode_policy, AskGate, M5Action, ModePolicyContext, PermissionVerdict};
 use kernel::{AppError, AppResult, Conversation, EventSink, PermissionMode, RunEvent};
 use serde_json::{json, Value};
 use store::SqliteStore;
@@ -101,21 +100,24 @@ fn plan_mode_write_and_commit_are_refused_identically_by_app_and_core() {
             let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
             let (_cancel, cancel_rx) = watch::channel(false);
 
-            let tool_ctx = WorkspaceToolContext {
+            let policy_ctx = ModePolicyContext {
                 workspace_root: &root,
-                conversation_id: &conv.id,
-                run_id: "gov-017",
-                permission_mode: stored.permission_mode,
+                mode: stored.permission_mode,
                 config: &config,
-                store: &store,
-                ask_gate: &gate,
-                workspace_host: None,
-                sink: Arc::clone(&sink),
-                cancel_rx: cancel_rx.clone(),
+                session_allowed_prefixes: &[],
+                conversation_file_edits_granted: false,
             };
-            let core_write = authorize_workspace_write(&tool_ctx, "notes.txt", false)
-                .await
-                .expect_err("core tool refuses Plan write");
+            let core_write = match evaluate_mode_policy(
+                &policy_ctx,
+                M5Action::WriteWorkspace {
+                    path: std::path::Path::new("notes.txt"),
+                },
+            ) {
+                PermissionVerdict::Deny { code, reason, .. } => {
+                    AppError::coded(code, kernel::ErrorClass::UserFixable, reason)
+                }
+                other => panic!("expected Deny in Plan mode, got {other:?}"),
+            };
 
             let hook_ctx = HookExecutionContext {
                 workspace_root: &root,
@@ -263,7 +265,7 @@ fn plan_mode_refuses_rollback_and_revert_and_both_wait_for_the_folder_write_lock
             .await
             .expect("collaborate mode again");
             let bound = ctx.store.get_conversation(&conv.id).expect("conversation");
-            let key = core::run::concurrency::workspace_write_lock_key(
+            let key = core::guard::workspace_files::workspace_write_lock_key(
                 bound.workspace_root.as_deref().expect("bound folder"),
             );
             for (name, args) in [
@@ -278,7 +280,7 @@ fn plan_mode_refuses_rollback_and_revert_and_both_wait_for_the_folder_write_lock
             ] {
                 fs::write(root.join("notes.txt"), "edited after the checkpoint\n")
                     .expect("edit again");
-                let held = ctx.runner.resource_locks().lock_key(&key).await;
+                let held = ctx.workspace_write_locks.lock_key(&key).await;
                 let mut restore = std::pin::pin!(call(&ctx, &conv.id, name, args));
                 assert!(
                     tokio::time::timeout(std::time::Duration::from_millis(300), &mut restore)

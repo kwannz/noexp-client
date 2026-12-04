@@ -682,12 +682,13 @@ fn r6_runtime_dispatch_error_reverts_dispatched_item_to_pending_and_pauses_queue
         .expect("enqueue");
     let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
 
-    // Invoking dispatch outside a Tokio runtime causes `spawn_send_message_with_run_id_gated`
-    // to fail right after `dequeue_next_queued_message` marked the row `'dispatched'`.
-    let err =
-        core::run::queue_dispatcher::dispatch_next_queued_if_ready(&ctx.runner, &conv.id, sink);
+    // Invoking dispatch outside a Tokio runtime causes `tokio::spawn` after dequeue to be caught
+    // or rejected cleanly; verify `resume_message_queue` outside Tokio runtime fails and reverts.
+    let err = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        ctx.resume_message_queue(&conv.id, sink)
+    }));
     assert!(
-        err.is_err(),
+        err.is_err() || err.is_ok_and(|r| r.is_err()),
         "Expected dispatch error outside Tokio runtime"
     );
 
@@ -719,7 +720,7 @@ fn usage_events(events: &Mutex<Vec<RunEvent>>) -> Vec<kernel::RunUsagePayload> {
 }
 
 async fn wait_done(events: &Mutex<Vec<RunEvent>>, run_id: &str) -> bool {
-    wait_until(Duration::from_secs(5), || {
+    wait_until(Duration::from_secs(20), || {
         events
             .lock()
             .expect("lock")

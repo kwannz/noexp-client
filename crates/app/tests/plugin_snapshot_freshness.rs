@@ -14,15 +14,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use app::AppContext;
-use kernel::{
-    EventSink, PluginHost, PluginManifest, PluginStatus, RunEvent, RunPhase, SendMessageRequest,
-};
+use kernel::{EventSink, PluginManifest, PluginStatus, RunEvent, RunPhase, SendMessageRequest};
 use serde_json::Value;
 use tokio::net::TcpListener;
 use tokio::sync::Notify;
 
 const PLUGIN_ID: &str = "fresh-demo";
-const PLUGIN_TOOL: &str = "plugin__fresh-demo__sum_numbers";
+const PLUGIN_TOOL: &str = "mcp__fresh_demo__sum_numbers";
 
 fn demo_plugin_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -61,7 +59,7 @@ async fn run_once(ctx: &AppContext, conversation_id: &str, content: &str) {
         sink,
     )
     .expect("send message");
-    tokio::time::timeout(Duration::from_secs(10), done.notified())
+    tokio::time::timeout(Duration::from_secs(20), done.notified())
         .await
         .expect("run reaches a terminal phase");
 }
@@ -140,10 +138,6 @@ fn plugin_changes_reach_the_next_run_without_invalidation() {
         ctx.enable_plugin_tools(PLUGIN_ID).expect("re-enable");
         run_once(&ctx, &conversation.id, "fourth").await;
         gateway.await.expect("gateway served four turns");
-        ctx.mcp_plugin_host
-            .stop_plugin(PLUGIN_ID)
-            .await
-            .expect("stop plugin");
 
         let requests = captured.lock().expect("captured requests");
         assert_eq!(requests.len(), 4);

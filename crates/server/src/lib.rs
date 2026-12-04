@@ -243,7 +243,7 @@ pub async fn start_server_with_auth(
     mut auth: AuthManager,
     instance_lock: Option<InstanceLock>,
 ) -> AppResult<StartedServer> {
-    if ctx.runner.computer_driver().is_some() {
+    if ctx.pi.computer_driver().is_some() {
         return Err(AppError::InvalidInput(
             "The HTTP server requires an application context without native computer control"
                 .to_string(),

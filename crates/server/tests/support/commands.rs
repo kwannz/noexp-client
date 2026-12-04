@@ -132,6 +132,7 @@ pub async fn open_session(port: u16) -> (String, String, String) {
 }
 
 /// Prepare a long-running local child whose readiness can be observed on all three platforms.
+#[allow(dead_code)]
 pub fn prepare_waiting_child(dir: &std::path::Path) {
     std::fs::write(
         dir.join("wait-child.cjs"),
@@ -140,6 +141,7 @@ pub fn prepare_waiting_child(dir: &std::path::Path) {
     .expect("write temporary Node program");
 }
 
+#[allow(dead_code)]
 pub async fn wait_for_child(dir: &std::path::Path) {
     let signal = dir.join("child-started");
     tokio::time::timeout(std::time::Duration::from_secs(5), async {

@@ -4,10 +4,9 @@
 
 use std::sync::Arc;
 
-use core::run::prepare::RunStartedResponse;
 use kernel::{
     AppError, AppResult, EventSink, MessageQueueSnapshot, QueuedMessageStatus, RunEvent,
-    SendMessageRequest, Store as _,
+    RunStartedResponse, SendMessageRequest, Store as _,
 };
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -36,7 +35,7 @@ impl PiRuntime {
         Ok(latest)
     }
 
-    pub fn inject_run_message(
+    pub async fn inject_run_message(
         &self,
         conversation_id: &str,
         run_id: Option<&str>,
@@ -115,14 +114,24 @@ impl PiRuntime {
             if let Some(ref qid) = eff_qid {
                 lock_std(&sched_ids).push(qid.clone());
             }
+            let (ack_tx, ack_rx) = if has_direct_del {
+                (None, None)
+            } else {
+                let (tx, rx) = tokio::sync::oneshot::channel();
+                (Some(tx), Some(rx))
+            };
             if steer_tx
                 .send(SteerInjection {
                     content: eff_content.clone(),
                     attachments: eff_attachments.clone(),
                     queued_message_id: eff_qid,
+                    ack_tx,
                 })
                 .is_ok()
             {
+                if let Some(rx) = ack_rx {
+                    let _acked = tokio::time::timeout(std::time::Duration::from_secs(3), rx).await;
+                }
                 return Ok(json!({
                     "mode": "queued_into_active_run",
                     "runId": active_rid,

@@ -1,20 +1,18 @@
+//! 职责：Layer 0 上下文召回、RAG 融合（RRF + MMR）、大输出落盘与模型结构化摘要模块入口。
+//! 边界与依赖：位于 `crates/core/src/context`（Layer 0），仅依赖 `kernel`。
+//! 核心不变量/约束：严守单向分层，不引用同层 `guard` 或任何上层模块。
+
 pub(crate) mod aux_turn;
-mod history;
-pub(crate) use history::{ancestors_through, history_before_reply, RunHistory};
-pub mod budget;
 pub mod compactor;
 mod cut_point;
+mod history;
 pub mod rag;
 pub mod recall;
 pub mod stored_output;
 mod summary_prompt;
 
-pub use budget::model_context_window;
-mod unsent_items;
-pub(crate) use compactor::{assess_compaction_need, compact_context, NOTHING_TO_COMPACT_CODE};
-pub use compactor::{
-    compact_conversation_with_model, validate_single_message_fits, CompactionReport,
-};
+pub use compactor::compact_conversation_with_model;
+pub(crate) use history::RunHistory;
 pub use rag::{mmr_select, rrf_fuse, DEFAULT_RRF_K};
 pub use recall::{
     auto_distill_pure_user_memories, extract_pure_user_distill_candidates,
@@ -24,4 +22,3 @@ pub use recall::{
 };
 pub use stored_output::store_large_output;
 pub use summary_prompt::FileTools;
-pub(crate) use unsent_items::{leave_out_run_items_that_do_not_fit, UnsentRunItems};

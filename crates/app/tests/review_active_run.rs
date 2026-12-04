@@ -111,31 +111,39 @@ fn rollback_revert_and_commit_are_refused_while_the_chat_has_a_run_in_progress()
 
             let (ask_tx, ask_rx) = tokio::sync::oneshot::channel::<AskRequest>();
             let ask_tx = std::sync::Mutex::new(Some(ask_tx));
-            let sink: Arc<dyn EventSink> = Arc::new(move |event: RunEvent| {
-                if let RunEvent::AskRequired(request) = event {
+            let (done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
+            let done_tx = std::sync::Mutex::new(Some(done_tx));
+            let sink: Arc<dyn EventSink> = Arc::new(move |event: RunEvent| match event {
+                RunEvent::AskRequired(request) => {
                     if let Some(tx) = ask_tx.lock().expect("ask channel").take() {
                         let _ = tx.send(request);
                     }
                 }
+                RunEvent::Phase(p) if p.terminal => {
+                    if let Some(tx) = done_tx.lock().expect("done channel").take() {
+                        let _ = tx.send(());
+                    }
+                }
+                _ => {}
             });
-            let (_, prepared) = ctx
-                .runner
-                .prepare_send_message(&SendMessageRequest {
-                    conversation_id: conv.id.clone(),
-                    parent_id: None,
-                    content: "Rewrite app.txt".into(),
-                    model: Some(DEFAULT_MODEL_ID.into()),
-                    skill_id: None,
-                    attachments: vec![],
-                    enable_thinking: false,
-                    enable_browser: false,
-                    reasoning_effort: None,
-                    direct_delegations: Vec::new(),
-                    preload_skills: Vec::new(),
-                })
-                .expect("prepare run");
-            let runner = ctx.runner.clone();
-            let run = tokio::spawn(async move { runner.execute_run(prepared, sink).await });
+            let _started = ctx
+                .send_message(
+                    SendMessageRequest {
+                        conversation_id: conv.id.clone(),
+                        parent_id: None,
+                        content: "Rewrite app.txt".into(),
+                        model: Some(DEFAULT_MODEL_ID.into()),
+                        skill_id: None,
+                        attachments: vec![],
+                        enable_thinking: false,
+                        enable_browser: false,
+                        reasoning_effort: None,
+                        direct_delegations: Vec::new(),
+                        preload_skills: Vec::new(),
+                    },
+                    sink,
+                )
+                .expect("send_message");
             let ask = tokio::time::timeout(std::time::Duration::from_secs(20), ask_rx)
                 .await
                 .expect("the run asks before writing")
@@ -176,15 +184,11 @@ fn rollback_revert_and_commit_are_refused_while_the_chat_has_a_run_in_progress()
             let noop: Arc<dyn EventSink> = Arc::new(|_event: RunEvent| {});
             ctx.resolve_ask_with_decision(&ask.request_id, false, None, None, noop.as_ref())
                 .expect("deny the write");
-            let outcome = tokio::time::timeout(std::time::Duration::from_secs(20), run)
+            tokio::time::timeout(std::time::Duration::from_secs(20), done_rx)
                 .await
                 .expect("run finishes")
-                .expect("run task");
-            assert!(
-                matches!(outcome, Err(kernel::AppError::ApprovalRejected(_))),
-                "the denied write ends the run: {outcome:?}"
-            );
-            assert!(!ctx.runner.is_conversation_active(&conv.id));
+                .expect("done signal");
+            assert!(!ctx.pi.is_conversation_active(&conv.id));
             assert_eq!(
                 fs::read_to_string(root.join("app.txt")).unwrap(),
                 "user edit\n"

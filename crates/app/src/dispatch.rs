@@ -5,15 +5,14 @@ use tokio::sync::watch;
 
 use crate::command_registry::{dispatch_raw_command, CommandSource};
 use crate::Command;
-use core::enhance_prompt_via_gateway;
-use core::prompt::compiler::PromptEnhanceResult;
-use core::run::prepare::RunStartedResponse;
 use core::tools::browser_ssh::review::{run_guarded_browser_actions, BrowserGuardOutcome};
+use core::{enhance_prompt_via_gateway, PromptEnhanceResult};
 use kernel::{
     AppError, AppResult, AskDecision, AskRequest, AskResolvedPayload, BrowserExecRequest,
     BrowserExecResult, BrowserSpaceState, ClientLogEntry, CompactionSegment, Conversation,
     ConversationTreeView, EventSink, GlobalConfig, MemoryStore, ModelSpec, RetryMessageRequest,
-    RunEvent, RunTraceEvent, SendMessageRequest, Skill, Store, StoredOutput, TokenBudget,
+    RunEvent, RunStartedResponse, RunTraceEvent, SendMessageRequest, Skill, Store, StoredOutput,
+    TokenBudget,
 };
 
 use crate::wiring::AppContext;
@@ -170,7 +169,7 @@ impl AppContext {
     /// Stops the conversation's compaction by hand or after a run (CTX-UX-01); `false` when
     /// none is running.
     pub fn cancel_compaction(&self, conversation_id: &str) -> bool {
-        self.pi.cancel_compaction(conversation_id) || self.runner.cancel_compaction(conversation_id)
+        self.pi.cancel_compaction(conversation_id)
     }
 
     pub async fn delete_conversation(&self, conversation_id: &str) -> AppResult<bool> {
@@ -203,7 +202,6 @@ impl AppContext {
             }
         }
         self.approval_gate.clear_session_prefixes(conversation_id);
-        self.runner.clear_untrusted_corpus(conversation_id);
         let _cancelled_pi = self.pi.cancel_conversation_runs(conversation_id);
         crate::pi::cleanup_deleted_conversation_sessions(
             &self.store,
@@ -211,10 +209,6 @@ impl AppContext {
             conversation_id,
         );
         self.cleanup_conversation_checkpoints(conversation_id).await;
-        let _stopped_bg = self
-            .runner
-            .background_commands()
-            .stop_for_conversation(conversation_id);
         let previous = self.store.pending_workspace_root(conversation_id)?;
         let deleted = self.store.delete_conversation(conversation_id)?;
         self.store.discard_workspace_receipts(
@@ -397,8 +391,7 @@ impl AppContext {
         };
         // Serialize choosing a surviving tab with other concurrent closes in the same chat.
         let _guard = self
-            .runner
-            .resource_locks()
+            .workspace_write_locks
             .lock_key(&format!("browser:close:{conversation_id}"))
             .await;
         let released = self.browser.release_space(space_id).await?;

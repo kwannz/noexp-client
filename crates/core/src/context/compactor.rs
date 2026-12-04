@@ -1,13 +1,6 @@
-//! Automatic and manual context compaction (Section 6.5 / T-07 / C-03).
-//!
-//! Portions ported from pi-mono (https://github.com/badlogic/pi-mono), Copyright (c) 2026 Earendil Inc., MIT License.
-//!
-//! When to compact is decided by the one trigger `kernel::should_compact` (pi `shouldCompact`,
-//! CTX-TRIG-01) at each check point: before a new request, after every batch of tool results
-//! and after the run. Once triggered, everything but the newest `keep_recent_tokens` of verbatim
-//! messages is summarised (pi `keepRecentTokens`), cut at a user message or an assistant reply
-//! (`cut_point`), with pi's summary prompts (`summary_prompt`), updating the summary already in
-//! the context so the model keeps one (pi `prepareCompaction` / `compact`, CTX-SUM-01).
+//! 职责：执行模型驱动的对话上下文结构化摘要压缩（`compact_conversation_with_model`），保留附件与文件读写清单并生成可恢复分段。
+//! 边界与依赖：位于 `crates/core/src/context`（Layer 0），仅依赖 `kernel` 与同层 `aux_turn`/`cut_point`/`history`/`summary_prompt`。
+//! 核心不变量/约束：始终通过辅助模型与 `SUMMARIZATION_SYSTEM_PROMPT` 生成摘要，保留最新消息原文，模板缺失时至多发送一次提醒且拒绝截断或工具调用回复。
 
 use chrono::Utc;
 use serde_json::json;
@@ -15,11 +8,9 @@ use tokio::sync::watch;
 use uuid::Uuid;
 
 use kernel::{
-    effective_context, estimate_tokens, message_token_count, should_compact, AppError, AppResult,
-    BudgetLayers, CompactionLevel, CompactionSegment, CompactionSettings, ContextEntry,
-    EffectiveContext, ErrorClass, GlobalConfig, MessageNode, MessageRole, ModelClient,
-    ModelStreamRequest, ReportedContext, RunItemsByMessage, Store, StreamAttemptOutput,
-    TokenBudget,
+    effective_context, estimate_tokens, message_token_count, AppError, AppResult, CompactionLevel,
+    CompactionSegment, ContextEntry, EffectiveContext, ErrorClass, GlobalConfig, MessageNode,
+    MessageRole, ModelClient, ModelStreamRequest, RunItemsByMessage, Store, StreamAttemptOutput,
 };
 
 use crate::context::aux_turn::aux_request;
@@ -28,234 +19,11 @@ use crate::context::summary_prompt::{
     history_prompt, merge_summary, serialize_conversation, take_file_lists, turn_prefix_prompt,
     FileLists, FileTools, SummaryKind, NUDGE, SUMMARIZATION_SYSTEM_PROMPT,
 };
-use crate::context::UnsentRunItems;
 
-#[derive(Debug, Clone, Default)]
-pub struct CompactionReport {
-    pub segments_created: Vec<CompactionSegment>,
-    pub warning: Option<String>,
-    pub cancelled: bool,
-    /// Every message was among the newest kept verbatim, so nothing was summarised; `warning`
-    /// says so.
-    pub nothing_to_compact: bool,
-    /// The messages handed to the summariser this time; messages a folded previous summary
-    /// already covered are not among them.
-    pub summarized_message_ids: Vec<String>,
-}
+const NOTHING_TO_COMPACT_CODE: &str = "CTX-026";
 
-#[derive(Debug, Clone)]
-pub(crate) struct CompactionAssessment {
-    pub(crate) segments: Vec<CompactionSegment>,
-    /// The budget the decision was taken on, from the same effective context the store and
-    /// the prompt compiler use (CTX-DUP-01); the caller traces its utilization and total.
-    pub(crate) budget: TokenBudget,
-    /// `kernel::should_compact` on that budget: compact before sending this request.
-    pub(crate) compact: bool,
-}
-
-/// Evaluates the pre-request check once using stored `MessageNode.token_count` and returns
-/// already-loaded compaction segments so the caller does not reload or re-budget them (M13 #4/#7).
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn assess_compaction_need(
-    store: &dyn Store,
-    fixed_system_prompt: &str,
-    conversation_id: &str,
-    active_path: &[MessageNode],
-    stored_outputs_count: usize,
-    context_window: u32,
-    window_is_estimated: bool,
-    settings: &CompactionSettings,
-    model_id: &str,
-    unsent: &UnsentRunItems,
-) -> AppResult<CompactionAssessment> {
-    let segments = store.list_compaction_segments(conversation_id)?;
-    let reported = unsent.anchors(store.reported_context(conversation_id)?, active_path);
-    let budget = compaction_budget(
-        &effective_context(active_path, &segments),
-        &reported,
-        fixed_system_prompt,
-        stored_outputs_count,
-        context_window,
-        window_is_estimated,
-    );
-    validate_single_message_fits(active_path, budget.system_protocol_tokens, context_window)?;
-    let compact = should_compact(
-        budget.total_context_tokens,
-        context_window,
-        settings,
-        model_id,
-    );
-    Ok(CompactionAssessment {
-        segments,
-        budget,
-        compact,
-    })
-}
-
-/// Validates that no single active (non-muted) message alone plus fixed prompt overhead
-/// exceeds the model's context window. Never silently truncates oversized single messages (Sec 6.5).
-pub fn validate_single_message_fits(
-    active_path: &[MessageNode],
-    fixed_overhead_tokens: u32,
-    context_window: u32,
-) -> AppResult<()> {
-    if context_window == 0 {
-        return Ok(());
-    }
-    for node in active_path {
-        if node.muted_from_context {
-            continue;
-        }
-        let msg_tokens = message_token_count(node);
-        let single_total = fixed_overhead_tokens.saturating_add(msg_tokens);
-        if single_total > context_window {
-            return Err(AppError::InvalidInput(format!(
-                "Single message ({msg_tokens} tokens, plus {fixed_overhead_tokens} prompt overhead) \
-                 exceeds the model context window ({context_window} tokens). \
-                 Split the message or reduce the context."
-            )));
-        }
-    }
-    Ok(())
-}
-
-/// The compactor's budget: the effective context under the turn's fixed system prompt.
-fn compaction_budget(
-    context: &EffectiveContext<'_>,
-    reported: &[ReportedContext],
-    fixed_system_prompt: &str,
-    stored_outputs_count: usize,
-    context_window: u32,
-    window_is_estimated: bool,
-) -> TokenBudget {
-    context.budget(BudgetLayers {
-        system_protocol_tokens: estimate_tokens(fixed_system_prompt),
-        global_rules_tokens: 0,
-        skill_tokens: 0,
-        stored_outputs_count,
-        context_window,
-        window_is_estimated,
-        reported,
-    })
-}
-
-/// Runs one automatic compaction after a check point found `kernel::should_compact` true. It
-/// has a single level, the model summary (Section 6.5 / T-07 / C-03, CTX-DEAD-01):
-/// - Rejects any single message that alone exceeds `context_window` (no silent truncation).
-/// - Cuts the effective context so the newest `keep_recent_tokens` stay verbatim (pi
-///   `findCutPoint`, CTX-SUM-01) and summarises everything before the cut into one segment that
-///   updates the summary already in the context (pi `<previous-summary>`); the original messages
-///   and the older segments stay and can be restored.
-/// - `in_run_tokens` is the running run's own tool calls and results, not yet part of a stored
-///   history reply: they count towards the window but cannot be summarised.
-/// - Nothing older to summarise: a warning while the context still fits the window, else an
-///   explicit error.
-/// - C-03 / Rule 15: if model summarization fails, NEVER falls back to character truncation:
-///   emits a warning and continues if the context still fits (<100%), or returns an explicit
-///   error if it overflows (>=100%).
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn compact_context(
-    store: &dyn Store,
-    model_client: &dyn ModelClient,
-    config: &GlobalConfig,
-    file_tools: &FileTools,
-    fixed_system_prompt: &str,
-    conversation_id: &str,
-    active_path: &[MessageNode],
-    stored_outputs_count: usize,
-    context_window: u32,
-    window_is_estimated: bool,
-    in_run_tokens: u32,
-    unsent: &UnsentRunItems,
-    cancel_rx: &mut watch::Receiver<bool>,
-) -> AppResult<CompactionReport> {
-    let mut report = CompactionReport::default();
-    let segments = store.list_compaction_segments(conversation_id)?;
-
-    let reported = unsent.anchors(store.reported_context(conversation_id)?, active_path);
-    let context = effective_context(active_path, &segments);
-    let current_budget = compaction_budget(
-        &context,
-        &reported,
-        fixed_system_prompt,
-        stored_outputs_count,
-        context_window,
-        window_is_estimated,
-    );
-    validate_single_message_fits(
-        active_path,
-        current_budget.system_protocol_tokens,
-        context_window,
-    )?;
-    let total_tokens = current_budget
-        .total_context_tokens
-        .saturating_add(in_run_tokens);
-    let fits = context_window == 0 || total_tokens < context_window;
-
-    let Some(preparation) = prepare_compaction(
-        store,
-        file_tools,
-        active_path,
-        &context,
-        config.compaction.keep_recent_tokens,
-    )?
-    else {
-        if !fits {
-            return Err(AppError::InvalidInput(format!(
-                "The context ({total_tokens} tokens) exceeds the model context window ({context_window} tokens) and no older messages remain to compact."
-            )));
-        }
-        report.nothing_to_compact = true;
-        report.warning = Some(format!(
-            "The context ({total_tokens} tokens) passed the compaction threshold, but every message is among the newest {} tokens kept verbatim, so nothing was compacted.",
-            config.compaction.keep_recent_tokens
-        ));
-        return Ok(report);
-    };
-
-    match summarize_preparation(
-        model_client,
-        config,
-        conversation_id,
-        &preparation,
-        None,
-        cancel_rx,
-    )
-    .await
-    {
-        Ok(None) => {
-            report.cancelled = true;
-            Ok(report)
-        }
-        Ok(Some(segment)) => {
-            let saved = store.save_compaction_segment(&segment)?;
-            report.segments_created.push(saved);
-            report.summarized_message_ids = preparation.summarized_message_ids();
-            Ok(report)
-        }
-        Err(err) => {
-            // C-03 / Rule 15: NEVER fall back to silent character truncation.
-            if fits {
-                report.warning = Some(format!(
-                    "Automatic context compaction failed ({err}); continuing with uncompacted context ({total_tokens} of {context_window} tokens)."
-                ));
-                Ok(report)
-            } else {
-                Err(AppError::Gateway(format!(
-                    "Context compaction failed and prompt ({total_tokens} tokens) exceeds context window ({context_window} tokens): {err}"
-                )))
-            }
-        }
-    }
-}
-
-/// Compacting by hand found no older message to summarise (pi "Nothing to compact").
-pub(crate) const NOTHING_TO_COMPACT_CODE: &str = "CTX-026";
-
-/// Manual model-backed compaction entry point (`T-07`), summarizing older turns into a
-/// restorable `CompactionSegment` without muting or deleting original messages. Manual
-/// compaction keeps only the latest message verbatim and works with automatic compaction off.
-/// `instructions` (`/compact [instructions]`, CTX-UX-01) is pi `customInstructions`.
+/// Manual and bridged model-backed compaction entry point (`T-07`), summarizing older turns into
+/// a restorable `CompactionSegment` without muting or deleting original messages.
 pub async fn compact_conversation_with_model(
     store: &dyn Store,
     model_client: &dyn ModelClient,
@@ -298,39 +66,18 @@ pub async fn compact_conversation_with_model(
     }
 }
 
-/// pi `CompactionPreparation`: what one compaction summarises and the path range its segment
-/// covers.
 struct CompactionPreparation<'a> {
-    /// Verbatim messages before the cut (before the split turn's start when there is one).
     messages_to_summarize: Vec<&'a MessageNode>,
-    /// The split turn's messages before the cut (pi `turnPrefixMessages`).
     turn_prefix: Vec<&'a MessageNode>,
-    /// The summary in the context before the cut, its file lists taken off (pi
-    /// `previousSummary`). Several only in a profile compacted before CTX-SUM-01; they are
-    /// joined in order.
     previous_summary: Option<String>,
     run_items: RunItemsByMessage,
     files: FileLists,
-    /// The active path range the new segment covers: from the first entry of the context
-    /// (the previous summary's first message, if any) to the message before the cut.
     first: &'a MessageNode,
     last: &'a MessageNode,
     message_count: u32,
     original_tokens: u32,
 }
 
-impl CompactionPreparation<'_> {
-    fn summarized_message_ids(&self) -> Vec<String> {
-        self.messages_to_summarize
-            .iter()
-            .chain(&self.turn_prefix)
-            .map(|node| node.id.clone())
-            .collect()
-    }
-}
-
-/// pi `prepareCompaction` over noexp's effective context. `None` when nothing before the cut is
-/// left to summarise, or the cut would keep no message.
 fn prepare_compaction<'a>(
     store: &dyn Store,
     file_tools: &FileTools,
@@ -393,15 +140,13 @@ fn prepare_compaction<'a>(
 
     let index_of = |id: &str| active_path.iter().position(|node| node.id == id);
     let first_index = match entries.first() {
-        Some(ContextEntry::Summary(segment)) => {
-            match (
-                index_of(&segment.start_message_id),
-                index_of(&segment.end_message_id),
-            ) {
-                (Some(start), Some(end)) => Some(start.min(end)),
-                _ => None,
-            }
-        }
+        Some(ContextEntry::Summary(segment)) => match (
+            index_of(&segment.start_message_id),
+            index_of(&segment.end_message_id),
+        ) {
+            (Some(start), Some(end)) => Some(start.min(end)),
+            _ => None,
+        },
         Some(ContextEntry::Message(node)) => index_of(&node.id),
         None => None,
     };
@@ -431,8 +176,6 @@ fn prepare_compaction<'a>(
     }))
 }
 
-/// pi `compact`: the history summary (updating the previous one), the split turn's prefix
-/// summary, and the file lists, as one restorable segment. `None` when the user cancelled.
 async fn summarize_preparation(
     model_client: &dyn ModelClient,
     config: &GlobalConfig,
@@ -506,10 +249,6 @@ async fn summarize_preparation(
     }))
 }
 
-/// One summary request through the auxiliary model call. Following pi
-/// `getSummarizationFailure`, a reply cut off by the output limit or one that calls a tool
-/// fails; following opencode, a reply without a template heading gets one reminder (`NUDGE`)
-/// before it fails. `None` when the user cancelled.
 async fn generate_summary(
     model_client: &dyn ModelClient,
     config: &GlobalConfig,
@@ -518,7 +257,6 @@ async fn generate_summary(
     cancel_rx: &mut watch::Receiver<bool>,
 ) -> AppResult<Option<String>> {
     let request = || ModelStreamRequest::auxiliary(config, SUMMARIZATION_SYSTEM_PROMPT, prompt);
-    // No time limit: the conversation can be long, and the caller's cancel ends the call.
     let first = match aux_request(
         model_client,
         request(),
@@ -542,8 +280,6 @@ async fn generate_summary(
         kind = kind.label(),
         "Compaction summary missed its template; sending one reminder"
     );
-    // opencode resends the prompted request with only the reminder appended; the rejected
-    // reply is not sent back, so the retry does not pay for its tokens again.
     let mut nudged = request();
     let mut input = nudged.input.to_vec();
     input.push(json!({"role":"user","content":[{"type":"input_text","text":NUDGE}]}));
@@ -572,8 +308,6 @@ async fn generate_summary(
     }))
 }
 
-/// pi `getSummarizationFailure` and its tool-call check. A reply the transport continued after
-/// the output limit (OUT-CONT-01, one usage entry per request) stopped at the limit first.
 fn check_summary_reply(kind: SummaryKind, output: &StreamAttemptOutput) -> AppResult<()> {
     if output.output_limited || output.request_usages.len() > 1 {
         return Err(summary_failure(format!(

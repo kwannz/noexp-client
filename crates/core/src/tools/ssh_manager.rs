@@ -361,6 +361,7 @@ impl SshManager {
     /// M13 #5: hot-path listing. Profiles are read from SQLite every time; a host is probed
     /// again only when its recorded probe is older than 30s or its alias or runtime connection
     /// state changed since. Zero configured hosts means zero probes.
+    #[cfg(test)]
     pub(crate) async fn probe_profiles_cached(&self) -> AppResult<Vec<SshHostSummary>> {
         self.summarise_profiles(true).await
     }

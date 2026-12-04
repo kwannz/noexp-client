@@ -96,15 +96,26 @@ async fn stop_waiting_run() {
         .create_conversation(Some("Stop".into()), Some(DEFAULT_MODEL_ID.into()), None)
         .expect("conv");
     ctx.store
+        .update_conversation_permission(&conv.id, kernel::PermissionMode::Collaborate)
+        .expect("collaborate");
+    ctx.store
         .grant_conversation_capability(&conv.id, CapabilityKind::Computer)
         .expect("grant");
 
-    let run_ctx = ctx.clone();
-    let run_sink = Arc::clone(&sink);
-    let conv_id = conv.id.clone();
-    let run = tokio::spawn(async move {
-        let (_, prepared) = run_ctx.runner.prepare_send_message(&SendMessageRequest {
-            conversation_id: conv_id,
+    let (done_tx, done_rx) = tokio::sync::oneshot::channel::<kernel::RunPhase>();
+    let done_tx = std::sync::Mutex::new(Some(done_tx));
+    let run_sink: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
+        if let RunEvent::Phase(p) = ev {
+            if p.terminal {
+                if let Some(tx) = done_tx.lock().expect("done lock").take() {
+                    let _ = tx.send(p.phase);
+                }
+            }
+        }
+    });
+    ctx.send_message(
+        SendMessageRequest {
+            conversation_id: conv.id.clone(),
             content: "Press return in Calculator".into(),
             parent_id: None,
             model: Some(DEFAULT_MODEL_ID.into()),
@@ -115,9 +126,10 @@ async fn stop_waiting_run() {
             enable_thinking: false,
             enable_browser: false,
             attachments: Vec::new(),
-        })?;
-        run_ctx.runner.execute_run(prepared, run_sink).await
-    });
+        },
+        run_sink,
+    )
+    .expect("send_message");
 
     wait_for("the desktop approval question", || {
         ctx.approval_gate
@@ -132,17 +144,20 @@ async fn stop_waiting_run() {
         .await
         .expect("stop");
     assert_eq!(stopped, json!(1), "exactly the one desktop run was stopped");
-    let outcome = tokio::time::timeout(Duration::from_secs(1), run)
+    let final_phase = tokio::time::timeout(Duration::from_secs(1), done_rx)
         .await
         .expect("the run must end within one second of the stop")
-        .expect("join")
-        .expect("a stopped run is not an error");
+        .expect("done channel");
     assert!(
         pressed.elapsed() < Duration::from_secs(1),
         "{:?}",
         pressed.elapsed()
     );
-    assert!(outcome.cancelled, "the run ends as cancelled");
+    assert_eq!(
+        final_phase,
+        kernel::RunPhase::Cancelled,
+        "the run ends as cancelled"
+    );
     assert!(
         ctx.approval_gate.list_pending().is_empty(),
         "the approval question is withdrawn"
