@@ -265,36 +265,6 @@ pub struct BeforeToolCallRequest {
     pub command: Option<String>,
 }
 
-/// Pure synchronous gate signal for `BeforeToolCallDecision` fail-closed proofs (`ADR-018`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ToolGateSignal {
-    PolicyAllowed {
-        plan_mode: bool,
-        mutating_tool: bool,
-    },
-    PolicyDenied,
-    MalformedPayload,
-    BridgeTimeout,
-    BridgeError,
-    ApprovalCancelled,
-    StepLimitExceeded,
-    TamperedMcp,
-    UnknownOp,
-    UnknownTool,
-}
-
-/// Pure zero-allocation fail-closed gate evaluator returning `(allow, terminate)`.
-pub const fn evaluate_tool_gate_core(signal: ToolGateSignal) -> (bool, bool) {
-    match signal {
-        ToolGateSignal::PolicyAllowed {
-            plan_mode,
-            mutating_tool,
-        } if !(plan_mode && mutating_tool) => (true, false),
-        ToolGateSignal::ApprovalCancelled => (false, true),
-        _ => (false, false),
-    }
-}
-
 /// Fail-closed tool-execution gate decision returned over stdio JSONL (`ADR-018`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -313,18 +283,10 @@ pub struct BeforeToolCallDecision {
 
 impl BeforeToolCallDecision {
     pub fn new(allow: bool, reason: Option<String>) -> Self {
-        let (eff_allow, terminate) = evaluate_tool_gate_core(if allow {
-            ToolGateSignal::PolicyAllowed {
-                plan_mode: false,
-                mutating_tool: false,
-            }
-        } else {
-            ToolGateSignal::PolicyDenied
-        });
         Self {
-            allow: eff_allow,
+            allow,
             reason,
-            terminate,
+            terminate: false,
             checkpoint_ref: None,
             mutated_input: None,
         }

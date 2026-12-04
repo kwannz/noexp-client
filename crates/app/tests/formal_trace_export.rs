@@ -1,6 +1,6 @@
-//! 职责：驱动真实 `EventReplayLog`、`SqliteStore` 终态前刷盘栅栏与 `LazyTurnCheckpoint`/Git 检查点回滚，导出 `EventReplayDelivery.tla` 与 `LazyCheckpointVsEdits.tla` 运行时状态轨迹。
-//! 边界与依赖：归属 `crates/app/tests/` 独立集成测试，仅使用临时目录、真实 `git` 仓库与 `app`/`store`/`drivers`/`kernel` 生产实现。
-//! 核心不变量/约束：终态 `Done` 发出前 SQLite 消息内容必须 100% 刷盘；纯问答 `0` 次检查点，变异回合至多 `1` 次检查点且回滚逐字节还原脏工作树与暂存索引。
+//! 职责：为 `EventReplayDelivery.tla`（基于真实 `app::EventReplayLog` 与 `store::SqliteStore` 的模型驱动生产/消费）与 `LazyCheckpointVsEdits.tla`（直接驱动真实 `should_materialize_turn_checkpoint` / `create_turn_checkpoint` / `rollback_checkpoint`）导出运行时状态轨迹。
+//! 边界与依赖：归属 `crates/app/tests/` 独立集成测试，仅使用临时目录、真实 `git` 仓库与 `app`/`store`/`drivers`/`kernel` 生产类型。
+//! 核心不变量/约束：`EventReplayLog` 8,192 容量淘汰必置 `resync_required`；纯问答 `0` 次检查点，变异回合至多 `1` 次检查点且回滚逐字节还原脏工作树与暂存索引。
 
 use std::collections::HashMap;
 use std::fs;
@@ -11,10 +11,7 @@ use app::event_log::EVENT_REPLAY_BUFFER_CAPACITY;
 use app::pi::{should_materialize_turn_checkpoint, LazyTurnCheckpoint};
 use app::EventReplayLog;
 use drivers::workspace_git::{create_turn_checkpoint, rollback_checkpoint};
-use kernel::pi::{evaluate_tool_gate_core, BeforeToolCallRequest, PiBridgeOp, ToolGateSignal};
-use kernel::run_phase_core::{
-    ConsumerApplyOutcome, EmittedCoreEvent, ProducerAction, RunConsumerCore, RunSequencerCore,
-};
+use kernel::pi::{BeforeToolCallDecision, BeforeToolCallRequest, PiBridgeOp};
 use kernel::{
     sha256_hex, MessageNode, MessageRole, RunDeltaPayload, RunDonePayload, RunEvent, RunPhase,
     RunPhasePayload, DEFAULT_MODEL_ID,
@@ -78,6 +75,7 @@ struct EventReplayStep {
     state: EventReplayState,
 }
 
+/// Model-driven producer/consumer harness exercising real `EventReplayLog` (`publish`/`replay`) and `SqliteStore`.
 struct EventReplayHarness {
     store: SqliteStore,
     conv_id: String,
@@ -85,13 +83,15 @@ struct EventReplayHarness {
     run_id: String,
     ring_cap: usize,
     log: EventReplayLog,
-    prod_core: RunSequencerCore,
-    cons_core: RunConsumerCore,
+    produced_seq: u64,
+    producer_closed: bool,
     chunks: Vec<String>,
     persisted_chunks: usize,
     flushed_before_terminal: bool,
     ring_mirror: Vec<RingEntry>,
+    client_seq: u64,
     client_stream_id: u64,
+    client_terminal: bool,
     client_needs_resync: bool,
     reloaded_chunks: usize,
     steps: Vec<EventReplayStep>,
@@ -157,13 +157,15 @@ impl EventReplayHarness {
             run_id: run_id.into(),
             ring_cap,
             log: EventReplayLog::new(),
-            prod_core: RunSequencerCore::new(),
-            cons_core: RunConsumerCore::new(),
+            produced_seq: 0,
+            producer_closed: false,
             chunks: Vec::new(),
             persisted_chunks: 0,
             flushed_before_terminal: false,
             ring_mirror: Vec::new(),
+            client_seq: 0,
             client_stream_id: 0,
+            client_terminal: false,
             client_needs_resync: false,
             reloaded_chunks: 0,
             steps: Vec::new(),
@@ -200,16 +202,16 @@ impl EventReplayHarness {
     fn record(&mut self, action: &'static str) {
         let head_sid = self.ring_mirror.last().map_or(0, |e| e.stream_id);
         let state = EventReplayState {
-            produced_seq: self.prod_core.next_seq.saturating_sub(1),
+            produced_seq: self.produced_seq,
             streamed_chunks: self.chunks.len(),
             persisted_chunks: self.persisted_chunks,
             flushed_before_terminal: self.flushed_before_terminal,
-            producer_closed: self.prod_core.closed,
+            producer_closed: self.producer_closed,
             head_stream_id: head_sid,
             ring: self.ring_mirror.clone(),
-            client_seq: self.cons_core.last_seq,
+            client_seq: self.client_seq,
             client_stream_id: self.client_stream_id,
-            client_terminal: self.cons_core.terminal,
+            client_terminal: self.client_terminal,
             client_needs_resync: self.client_needs_resync,
             reloaded_chunks: self.reloaded_chunks,
         };
@@ -217,12 +219,10 @@ impl EventReplayHarness {
     }
 
     fn emit_delta(&mut self) {
+        assert!(!self.producer_closed);
+        self.produced_seq += 1;
+        let seq = self.produced_seq;
         let idx = self.chunks.len() + 1;
-        let (Some(EmittedCoreEvent::Stream(seq)), _) =
-            self.prod_core.step(ProducerAction::EmitStream)
-        else {
-            panic!("expected stream seq");
-        };
         let chunk = format!("chunk-{idx};");
         self.chunks.push(chunk.clone());
         let ev = RunEvent::Delta(RunDeltaPayload {
@@ -232,7 +232,6 @@ impl EventReplayHarness {
             delta: chunk,
             seq: Some(seq),
         });
-        assert!(!ev.is_terminal_event());
         let published = self.log.publish(ev);
         self.push_ring(published.stream_id, seq, "delta");
         self.record("EmitDelta");
@@ -264,14 +263,11 @@ impl EventReplayHarness {
     }
 
     fn emit_terminal_done(&mut self) {
-        assert!(self.flushed_before_terminal);
-        let (
-            Some(EmittedCoreEvent::Phase(s1, RunPhase::Completed, true)),
-            Some(EmittedCoreEvent::Done(s2)),
-        ) = self.prod_core.step(ProducerAction::FinishCompleted)
-        else {
-            panic!("expected completed phase + done");
-        };
+        assert!(self.flushed_before_terminal && !self.producer_closed);
+        let s1 = self.produced_seq + 1;
+        let s2 = self.produced_seq + 2;
+        self.produced_seq = s2;
+        self.producer_closed = true;
         let phase_ev = RunEvent::Phase(RunPhasePayload {
             run_id: self.run_id.clone(),
             conversation_id: self.conv_id.clone(),
@@ -296,8 +292,7 @@ impl EventReplayHarness {
             seq: Some(s2),
             terminal: true,
         });
-        assert!(phase_ev.is_terminal_event());
-        assert!(done_ev.is_terminal_event());
+        assert!(RunPhase::Completed.is_terminal());
         let pub1 = self.log.publish(phase_ev);
         let pub2 = self.log.publish(done_ev);
         self.push_ring(pub1.stream_id, s1, "phase_completed");
@@ -312,23 +307,17 @@ impl EventReplayHarness {
             .find(|e| e.seq == target_seq)
             .cloned()
             .expect("target event in ring");
-        let core_ev = match entry.kind {
-            "delta" => EmittedCoreEvent::Stream(entry.seq),
-            "phase_completed" => EmittedCoreEvent::Phase(entry.seq, RunPhase::Completed, true),
-            _ => EmittedCoreEvent::Done(entry.seq),
-        };
-        match self.cons_core.apply(core_ev) {
-            ConsumerApplyOutcome::Applied => {
-                self.client_stream_id = entry.stream_id;
-                if self.cons_core.terminal {
-                    self.reloaded_chunks = self.count_persisted_chunks_in_sqlite();
-                }
+        if entry.seq > self.client_seq + 1 {
+            self.client_needs_resync = true;
+        } else if entry.seq == self.client_seq + 1 {
+            self.client_seq = entry.seq;
+            self.client_stream_id = entry.stream_id;
+            if entry.kind == "phase_completed" || entry.kind == "done" {
+                self.client_terminal = true;
             }
-            ConsumerApplyOutcome::Gap(_, _) => {
-                self.client_needs_resync = true;
+            if self.client_terminal {
+                self.reloaded_chunks = self.count_persisted_chunks_in_sqlite();
             }
-            ConsumerApplyOutcome::DuplicateOrStale
-            | ConsumerApplyOutcome::RejectedAfterTerminal => {}
         }
         self.record("ClientDeliverLive");
     }
@@ -336,28 +325,30 @@ impl EventReplayHarness {
     fn client_replay_from_ring(&mut self) {
         let batch = self
             .log
-            .replay(Some(&self.run_id), Some(self.cons_core.last_seq), None);
+            .replay(Some(&self.run_id), Some(self.client_seq), None);
         let window_continuous = !self.ring_mirror.is_empty()
-            && self.cons_core.last_seq <= self.ring_mirror.last().expect("last").seq
-            && self.cons_core.last_seq + 1 >= self.ring_mirror[0].seq;
+            && self.client_seq <= self.ring_mirror.last().expect("last").seq
+            && self.client_seq + 1 >= self.ring_mirror[0].seq;
 
         if !batch.resync_required && window_continuous {
             for ev in &batch.events {
                 let seq = ev.event.seq().expect("sequenced event");
-                if seq <= self.cons_core.last_seq {
+                if seq <= self.client_seq {
                     continue;
                 }
-                let core_ev = match &ev.event {
-                    RunEvent::Delta(_) => EmittedCoreEvent::Stream(seq),
-                    RunEvent::Phase(p) => EmittedCoreEvent::Phase(seq, p.phase, p.terminal),
-                    RunEvent::Done(_) => EmittedCoreEvent::Done(seq),
-                    _ => panic!("unexpected replay event"),
-                };
-                assert_eq!(self.cons_core.apply(core_ev), ConsumerApplyOutcome::Applied);
+                assert_eq!(seq, self.client_seq + 1);
+                self.client_seq = seq;
                 self.client_stream_id = ev.stream_id;
+                if matches!(
+                    &ev.event,
+                    RunEvent::Phase(p) if p.terminal || p.phase.is_terminal()
+                ) || matches!(&ev.event, RunEvent::Done(_))
+                {
+                    self.client_terminal = true;
+                }
             }
             self.client_needs_resync = false;
-            if self.cons_core.terminal {
+            if self.client_terminal {
                 self.reloaded_chunks = self.count_persisted_chunks_in_sqlite();
             }
         } else {
@@ -368,13 +359,11 @@ impl EventReplayHarness {
 
     fn client_full_snapshot_resync(&mut self) {
         assert!(self.client_needs_resync);
-        let prod_seq = self.prod_core.next_seq.saturating_sub(1);
         let head_sid = self.ring_mirror.last().map_or(0, |e| e.stream_id);
-        self.cons_core.last_seq = prod_seq;
+        self.client_seq = self.produced_seq;
         self.client_stream_id = head_sid;
-        self.cons_core.terminal = self.prod_core.closed;
-        if self.prod_core.closed {
-            self.cons_core.phase = RunPhase::Completed;
+        self.client_terminal = self.producer_closed;
+        if self.producer_closed {
             self.reloaded_chunks = self.count_persisted_chunks_in_sqlite();
         } else {
             self.reloaded_chunks = self.chunks.len();
@@ -384,7 +373,7 @@ impl EventReplayHarness {
     }
 
     fn client_reload_after_done(&mut self) {
-        assert!(self.cons_core.terminal);
+        assert!(self.client_terminal);
         self.reloaded_chunks = self.count_persisted_chunks_in_sqlite();
         self.record("ClientReloadAfterDone");
     }
@@ -493,18 +482,9 @@ fn hash_git_index(root: &Path) -> String {
 fn export_event_replay_and_flush_before_terminal_traces() {
     let (_guard, out_dir) = resolve_trace_dir();
 
-    // Verify fail-closed pure gate core hook directly in integration test context.
-    assert_eq!(
-        evaluate_tool_gate_core(ToolGateSignal::BridgeTimeout),
-        (false, false)
-    );
-    assert_eq!(
-        evaluate_tool_gate_core(ToolGateSignal::PolicyAllowed {
-            plan_mode: true,
-            mutating_tool: true,
-        }),
-        (false, false)
-    );
+    // Verify production BeforeToolCallDecision fail-closed defaults directly.
+    assert!(!BeforeToolCallDecision::default().allow);
+    assert!(!BeforeToolCallDecision::deny("timeout").allow);
 
     // 1. Real 8,192-entry EventReplayLog ring eviction check (`resync_required == true` once evicted).
     {
@@ -577,11 +557,11 @@ fn export_event_replay_and_flush_before_terminal_traces() {
         assert!(h.client_needs_resync);
         h.client_replay_from_ring();
         assert!(!h.client_needs_resync);
-        assert_eq!(h.cons_core.last_seq, 4);
+        assert_eq!(h.client_seq, 4);
         h.flush_before_terminal();
         h.emit_terminal_done();
         h.client_replay_from_ring();
-        assert!(h.cons_core.terminal);
+        assert!(h.client_terminal);
         assert_eq!(h.reloaded_chunks, 4);
         write_json_trace(
             &out_dir,
@@ -610,7 +590,7 @@ fn export_event_replay_and_flush_before_terminal_traces() {
         assert!(h.client_needs_resync);
         h.client_full_snapshot_resync();
         assert!(!h.client_needs_resync);
-        assert_eq!(h.cons_core.last_seq, 5);
+        assert_eq!(h.client_seq, 5);
         h.flush_before_terminal();
         h.emit_terminal_done();
         h.client_replay_from_ring();

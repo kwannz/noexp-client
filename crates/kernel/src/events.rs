@@ -1,12 +1,14 @@
 //! 职责：定义跨全工作区共享的运行事件（`RunEvent`）、阶段/计量载荷与模型流契约。
-//! 边界与依赖：归属 `crates/kernel`，仅依赖同 crate 基础类型与 `serde`/`ts-rs`；终态判定与单调序号核心见 `run_phase_core`。
-//! 核心不变量/约束：事件标签单源宏展开（`GOV-028`）；`MAX_HONORED_RETRY_AFTER == 120s`；终态事件与单调 `seq` 语义跨端一致。
+//! 边界与依赖：归属 `crates/kernel`，仅依赖同 crate 基础类型与 `serde`/`ts-rs`。
+//! 核心不变量/约束：事件标签单源宏展开（`GOV-028`）；`MAX_HONORED_RETRY_AFTER == 120s`；`RunEvent::seq` 与 `RunPhase::is_terminal` 语义见 `run_phase_formal_tests.rs`。
 //!
 //! Portions ported from pi-mono (https://github.com/badlogic/pi-mono), Copyright (c) 2026 Earendil Inc., MIT License.
 //! (`GatewayReportedUsage::context_tokens` follows `calculateContextTokens` in
 //! `packages/coding-agent/src/core/compaction/compaction.ts`; the compaction start and end
 //! events follow `compaction_start` / `compaction_end` in
 //! `packages/coding-agent/src/core/agent-session.ts`.)
+
+#![allow(unexpected_cfgs)]
 
 use crate::error::{AppError, AppResult, ErrorClass};
 use crate::group::GroupRoundPayload;
@@ -319,10 +321,6 @@ impl RunEvent {
     pub fn seq(&self) -> Option<u64> {
         self.run_meta().and_then(|(_, s)| s)
     }
-    // integration-test-hook: crates/app/tests/formal_trace_export.rs
-    pub fn is_terminal_event(&self) -> bool {
-        crate::run_phase_core::is_terminal_run_event(self)
-    }
 }
 
 /// Sink abstraction decoupling `core` and `app` from both Tauri and HTTP shells.
@@ -488,3 +486,11 @@ impl<'a> ModelStreamRequest<'a> {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "run_phase_formal_tests.rs"]
+mod formal_tests;
+
+#[cfg(kani)]
+#[path = "run_phase_formal_tests.rs"]
+mod formal_kani;
