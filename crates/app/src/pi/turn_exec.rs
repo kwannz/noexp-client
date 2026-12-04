@@ -165,6 +165,7 @@ impl PiRuntime {
     ) {
         let _gate_ok = start_rx.await;
         let run_id = turn.run_id.clone();
+        let run_guard = self.active_run_drop_guard(&run_id);
         let conv_id = turn.conversation_id.clone();
         let sequencer = turn.sequencer.clone();
 
@@ -180,7 +181,7 @@ impl PiRuntime {
                 Arc::clone(&sink),
             )
             .await;
-        self.unregister_active_run(&run_id);
+        drop(run_guard);
 
         let terminal_kind = match outcome {
             Ok(kind) => kind,

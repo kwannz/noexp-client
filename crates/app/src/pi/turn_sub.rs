@@ -65,6 +65,34 @@ pub(crate) struct GroupMemberTurnSpec {
     pub(crate) cancel_rx: watch::Receiver<bool>,
 }
 
+fn combine_cancel_receivers(
+    mut parent_rx: watch::Receiver<bool>,
+    mut own_rx: watch::Receiver<bool>,
+) -> watch::Receiver<bool> {
+    let initial = *parent_rx.borrow() || *own_rx.borrow();
+    let (tx, rx) = watch::channel(initial);
+    if !initial {
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                tokio::select! {
+                    res = parent_rx.wait_for(|c| *c) => {
+                        if res.is_ok() {
+                            tx.send_replace(true);
+                        }
+                    }
+                    res = own_rx.wait_for(|c| *c) => {
+                        if res.is_ok() {
+                            tx.send_replace(true);
+                        }
+                    }
+                    () = tx.closed() => {}
+                }
+            });
+        }
+    }
+    rx
+}
+
 impl PiRuntime {
     pub(crate) async fn run_ephemeral_turn(
         &self,
@@ -72,17 +100,19 @@ impl PiRuntime {
         sink: Arc<dyn EventSink>,
     ) -> AppResult<EphemeralTurnOutcome> {
         let started = Instant::now();
+        let (own_cancel_tx, mut direct_cancel) = watch::channel(false);
+        let run_guard =
+            self.register_ephemeral_run_guarded(&spec.run_id, &spec.conversation_id, own_cancel_tx);
+        let merged_cancel = combine_cancel_receivers(spec.cancel_rx.clone(), direct_cancel.clone());
+
         let proxy = self.ensure_proxy().await?;
         let (grant, proxy_lease, mut sideband_rx) = proxy.issue_run_grant(PiProxyRunSpec {
             run_id: spec.run_id.clone(),
             conversation_id: spec.conversation_id.clone(),
             prompt_cache_key: Some(spec.conversation_id.clone()),
             declared_tools: default_declared_tools(),
-            cancel_rx: Some(spec.cancel_rx.clone()),
+            cancel_rx: Some(merged_cancel.clone()),
         })?;
-
-        let (own_cancel_tx, mut direct_cancel) = watch::channel(false);
-        self.register_ephemeral_run(&spec.run_id, &spec.conversation_id, own_cancel_tx);
 
         let cfg = self.store().get_config_without_secret()?;
         let joined_instr = spec.append_system_prompts.join("\n\n");
@@ -94,7 +124,7 @@ impl PiRuntime {
             &[spec.model_id.as_str()],
             (!joined_instr.trim().is_empty()).then_some(joined_instr.as_str()),
         )?;
-        let eff_mode = spec.mode_override.unwrap_or(PermissionMode::Collaborate);
+        let eff_mode = spec.mode_override.unwrap_or(PermissionMode::Yolo);
 
         let launch = build_launch_spec(LaunchSpecParams {
             paths: self.paths(),
@@ -144,11 +174,11 @@ impl PiRuntime {
             spec.mode_override,
             None,
             false,
-            spec.cancel_rx.clone(),
+            merged_cancel,
         );
 
         let session_key = format!("eph-{}", spec.run_id);
-        let lease = match self
+        let lease = self
             .inner
             .pool
             .acquire(
@@ -156,14 +186,7 @@ impl PiRuntime {
                 launch,
                 Some(bridge_ctx.clone().into_handler()),
             )
-            .await
-        {
-            Ok(l) => l,
-            Err(err) => {
-                self.unregister_active_run(&spec.run_id);
-                return Err(err);
-            }
-        };
+            .await?;
 
         if lease.reused_warm() {
             let _r1 = lease
@@ -175,14 +198,10 @@ impl PiRuntime {
                 .set_auto_compaction(false, Duration::from_secs(5))
                 .await;
         }
-        if let Err(err) = lease
+        lease
             .process()
             .prompt(&spec.prompt, &[], None, Duration::from_secs(15))
-            .await
-        {
-            self.unregister_active_run(&spec.run_id);
-            return Err(err);
-        }
+            .await?;
 
         let mut last_usage = GatewayReportedUsage::default();
         let mut parent_cancel = spec.cancel_rx.clone();
@@ -250,7 +269,7 @@ impl PiRuntime {
             }
         }
 
-        self.unregister_active_run(&spec.run_id);
+        drop(run_guard);
         drop(proxy_lease);
         drain_sideband(&mut sideband_rx, &sequencer, &mut last_usage);
         if cancelled || end_err.is_some() {
@@ -287,17 +306,19 @@ impl PiRuntime {
         spec: GroupMemberTurnSpec,
         sink: Arc<dyn EventSink>,
     ) -> AppResult<(bool, Option<TokenUsage>)> {
+        let (own_cancel_tx, mut own_cancel_rx) = watch::channel(false);
+        let run_guard =
+            self.register_ephemeral_run_guarded(&spec.run_id, &spec.conversation_id, own_cancel_tx);
+        let merged_cancel = combine_cancel_receivers(spec.cancel_rx.clone(), own_cancel_rx.clone());
+
         let proxy = self.ensure_proxy().await?;
         let (grant, proxy_lease, mut sideband_rx) = proxy.issue_run_grant(PiProxyRunSpec {
             run_id: spec.run_id.clone(),
             conversation_id: spec.conversation_id.clone(),
             prompt_cache_key: Some(spec.conversation_id.clone()),
             declared_tools: default_declared_tools(),
-            cancel_rx: Some(spec.cancel_rx.clone()),
+            cancel_rx: Some(merged_cancel.clone()),
         })?;
-
-        let (own_cancel_tx, mut own_cancel_rx) = watch::channel(false);
-        self.register_ephemeral_run(&spec.run_id, &spec.conversation_id, own_cancel_tx);
 
         let cfg = self.store().get_config_without_secret()?;
         let joined_instr = spec.append_system_prompts.join("\n\n");
@@ -368,7 +389,7 @@ impl PiRuntime {
             spec.mode_override,
             spec.bot.palace_id.clone(),
             false,
-            spec.cancel_rx.clone(),
+            merged_cancel,
         );
         bridge_ctx.recall_query_override = Some(spec.recall_query);
 
@@ -376,18 +397,11 @@ impl PiRuntime {
             "grp-{}-{}-{}",
             spec.conversation_id, spec.bot.id, profile.fingerprint
         );
-        let lease = match self
+        let lease = self
             .inner
             .pool
             .acquire(&session_key, launch, Some(bridge_ctx.into_handler()))
-            .await
-        {
-            Ok(l) => l,
-            Err(err) => {
-                self.unregister_active_run(&spec.run_id);
-                return Err(err);
-            }
-        };
+            .await?;
         if lease.reused_warm() {
             let _switched = lease
                 .process()
@@ -407,14 +421,10 @@ impl PiRuntime {
             .map(|m| m.len())
             .unwrap_or(0);
         sequencer.emit_phase(RunPhase::Streaming, None);
-        if let Err(err) = lease
+        lease
             .process()
             .prompt(&spec.prompt_text, &[], None, Duration::from_secs(15))
-            .await
-        {
-            self.unregister_active_run(&spec.run_id);
-            return Err(err);
-        }
+            .await?;
 
         let mut last_usage = GatewayReportedUsage::default();
         let mut round_cancel = spec.cancel_rx.clone();
@@ -479,7 +489,7 @@ impl PiRuntime {
             }
         }
 
-        self.unregister_active_run(&spec.run_id);
+        drop(run_guard);
         drop(proxy_lease);
         drain_sideband(&mut sideband_rx, &sequencer, &mut last_usage);
 
@@ -527,8 +537,8 @@ impl PiRuntime {
                     .collect();
                 persist_tail_run_items(
                     self.store(),
-                    &spec.run_id,
                     &spec.assistant_message_id,
+                    &spec.run_id,
                     &parsed_tail,
                 );
             }
@@ -542,5 +552,88 @@ impl PiRuntime {
         let budget = self.store().get_token_budget(&spec.conversation_id)?;
         sequencer.finish_completed(usage.clone(), budget, None);
         Ok((false, usage))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::wiring::AppContext;
+    use kernel::RunEvent;
+    use store::SecretBackendMode;
+
+    #[test]
+    fn combine_cancel_receivers_propagates_either_parent_or_direct_cancel() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("rt");
+        rt.block_on(async {
+            let (_parent_tx, parent_rx) = watch::channel(false);
+            let (own_tx, own_rx) = watch::channel(false);
+            let mut merged = combine_cancel_receivers(parent_rx, own_rx);
+            assert!(!*merged.borrow());
+            own_tx.send_replace(true);
+            tokio::time::timeout(Duration::from_secs(1), merged.wait_for(|c| *c))
+                .await
+                .expect("direct cancel propagates")
+                .expect("watch open");
+            assert!(*merged.borrow());
+
+            let (parent_tx2, parent_rx2) = watch::channel(false);
+            let (_own_tx2, own_rx2) = watch::channel(false);
+            let mut merged2 = combine_cancel_receivers(parent_rx2, own_rx2);
+            parent_tx2.send_replace(true);
+            tokio::time::timeout(Duration::from_secs(1), merged2.wait_for(|c| *c))
+                .await
+                .expect("parent cancel propagates")
+                .expect("watch open");
+            assert!(*merged2.borrow());
+        });
+    }
+
+    #[test]
+    fn raii_drop_guards_clear_active_compactions_and_ephemeral_runs() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("rt");
+        rt.block_on(async {
+            let tmp = tempfile::tempdir().expect("tempdir");
+            let ctx = AppContext::open_with_secret_mode(
+                &tmp.path().join("guard.db"),
+                SecretBackendMode::File,
+            )
+            .expect("ctx");
+            let conv = ctx
+                .create_conversation(Some("Drop Guard".into()), None, None)
+                .expect("conv");
+
+            // 1. Ephemeral run guard cleans up active_runs on drop & fires direct cancel_run
+            let (own_tx, mut own_rx) = watch::channel(false);
+            {
+                let _guard = ctx
+                    .pi
+                    .register_ephemeral_run_guarded("sub-drop-1", &conv.id, own_tx);
+                assert!(ctx.pi.cancel_run("sub-drop-1"));
+                assert!(*own_rx.borrow_and_update());
+            }
+            assert!(!ctx.pi.cancel_run("sub-drop-1"));
+
+            // 2. Dropping an in-flight compact_conversation future releases active_compactions
+            let sink: Arc<dyn EventSink> = Arc::new(|_: RunEvent| {});
+            {
+                let fut = ctx.pi.compact_conversation(&conv.id, None, sink);
+                tokio::pin!(fut);
+                let _ = futures_poll_once(fut.as_mut());
+            }
+            assert!(!ctx.pi.is_compacting(&conv.id));
+        });
+    }
+
+    fn futures_poll_once<F: std::future::Future>(mut fut: std::pin::Pin<&mut F>) -> bool {
+        let waker = std::task::Waker::noop();
+        let mut cx = std::task::Context::from_waker(waker);
+        fut.as_mut().poll(&mut cx).is_ready()
     }
 }

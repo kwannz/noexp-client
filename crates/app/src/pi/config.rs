@@ -511,11 +511,6 @@ pub fn build_launch_spec(params: LaunchSpecParams<'_>) -> AppResult<PiLaunchSpec
         read_only_paths.push(bundled_extension.clone());
     }
 
-    let allow_unsandboxed = !matches!(
-        probe_pi_sandbox_availability(),
-        SandboxAvailability::Available
-    );
-
     let mut spec = PiLaunchSpec::new(bundled_extension, params.cwd);
     spec.explicit_binary = explicit_binary;
     spec.search_roots = search_roots;
@@ -545,8 +540,74 @@ pub fn build_launch_spec(params: LaunchSpecParams<'_>) -> AppResult<PiLaunchSpec
         read_only_workspace: params.mode == PermissionMode::Plan,
         loopback_proxy_port: Some(params.proxy_port),
         allow_outbound_network: params.mode != PermissionMode::Plan,
-        allow_unsandboxed,
+        allow_unsandboxed: false,
         hook_active: false,
     };
     Ok(spec)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+    use proptest::test_runner::{Config, TestRunner};
+
+    #[test]
+    fn build_launch_spec_never_allows_unsandboxed_degradation() {
+        let strategy = (
+            prop_oneof![
+                Just(PermissionMode::Plan),
+                Just(PermissionMode::Collaborate),
+                Just(PermissionMode::Yolo),
+            ],
+            any::<bool>(),
+            any::<bool>(),
+            1024_u16..=65535_u16,
+        );
+        let mut runner = TestRunner::new(Config::with_cases(32));
+        runner
+            .run(&strategy, |(mode, enable_mcp, has_ws, proxy_port)| {
+                let tmp = tempfile::tempdir().expect("tempdir");
+                let paths = PiRuntimePaths::from_data_dir(tmp.path());
+                paths.ensure_dirs().expect("ensure dirs");
+                let ws_dir = tmp.path().join("ws");
+                fs::create_dir_all(&ws_dir).expect("ws dir");
+
+                let spec = build_launch_spec(LaunchSpecParams {
+                    paths: &paths,
+                    agent_dir_override: None,
+                    cwd: if has_ws {
+                        ws_dir.clone()
+                    } else {
+                        paths.scratch_workspace_dir.clone()
+                    },
+                    workspace_root: has_ws.then_some(ws_dir),
+                    session: PiSessionTarget::Ephemeral,
+                    mode,
+                    model_id: DEFAULT_MODEL_ID,
+                    thinking_level: "off",
+                    tools: Vec::new(),
+                    exclude_tools: Vec::new(),
+                    system_prompt: None,
+                    append_system_prompts: Vec::new(),
+                    skills: Vec::new(),
+                    enable_builtin_mcp: enable_mcp,
+                    proxy_port,
+                })
+                .expect("build_launch_spec");
+
+                assert!(!spec.sandbox.allow_unsandboxed);
+                assert_eq!(
+                    spec.sandbox.read_only_workspace,
+                    mode == PermissionMode::Plan
+                );
+                assert_eq!(
+                    spec.sandbox.allow_outbound_network,
+                    mode != PermissionMode::Plan
+                );
+                assert_eq!(spec.sandbox.loopback_proxy_port, Some(proxy_port));
+                Ok(())
+            })
+            .expect("proptest");
+    }
 }

@@ -10,8 +10,8 @@ use drivers::pi::{PiBridgeHandler, PiProcessPool, PiSessionTarget};
 use kernel::pi::{BeforeToolCallDecision, PiBridgeOp, PiBuiltinTool, PiProxyTokenGrant};
 use kernel::{
     AppError, AppResult, CompactionEndPayload, CompactionOutcome, CompactionReason,
-    CompactionSegment, CompactionStartPayload, ConversationTreeView, EventSink, ModelClient,
-    RunEvent, Store,
+    CompactionSegment, CompactionStartPayload, Conversation, ConversationTreeView, EventSink,
+    ModelClient, PermissionMode, RunEvent, Store,
 };
 use net::{PiGatewayProxy, PiProxyRunSpec};
 use serde_json::{json, Value};
@@ -117,17 +117,7 @@ pub async fn execute_manual_compaction(
         &[conv.active_model.as_str()],
     )?;
 
-    let cwd = conv
-        .worktree_path
-        .as_deref()
-        .or(conv.workspace_root.as_deref())
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| args.paths.data_dir.clone());
-    let ws_root = conv
-        .worktree_path
-        .as_deref()
-        .or(conv.workspace_root.as_deref())
-        .map(std::path::PathBuf::from);
+    let (cwd, ws_root) = resolve_compaction_workspace(&conv, args.paths);
 
     let spec = build_launch_spec(LaunchSpecParams {
         paths: args.paths,
@@ -138,7 +128,7 @@ pub async fn execute_manual_compaction(
             session_file: prep.jsonl_path.clone(),
             session_dir: Some(args.paths.sessions_dir.clone()),
         },
-        mode: conv.permission_mode,
+        mode: PermissionMode::Plan,
         model_id: &conv.active_model,
         thinking_level: thinking_level_str(conv.reasoning_effort, false),
         tools: Vec::new(),
@@ -374,6 +364,23 @@ fn map_compaction_err_outcome(err: &AppError) -> CompactionOutcome {
     }
 }
 
+fn resolve_compaction_workspace(
+    conv: &Conversation,
+    paths: &PiRuntimePaths,
+) -> (std::path::PathBuf, Option<std::path::PathBuf>) {
+    let ws_root = conv
+        .worktree_path
+        .as_deref()
+        .or(conv.workspace_root.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(std::path::PathBuf::from);
+    let cwd = ws_root
+        .clone()
+        .unwrap_or_else(|| paths.scratch_workspace_dir.clone());
+    (cwd, ws_root)
+}
+
 fn emit_compaction_end(
     sink: &Arc<dyn EventSink>,
     conversation_id: &str,
@@ -391,4 +398,56 @@ fn emit_compaction_end(
         error_code: err.map(|e| e.code().to_string()),
         message: err.map(ToString::to_string),
     }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use store::{SecretBackendMode, SqliteStore};
+
+    #[test]
+    fn unbound_compaction_uses_scratch_dir_never_data_dir_and_enforces_plan_mode() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let paths = PiRuntimePaths::from_data_dir(tmp.path());
+        paths.ensure_dirs().expect("ensure dirs");
+        let store =
+            SqliteStore::open_with_secret_mode(tmp.path().join("c.db"), SecretBackendMode::File)
+                .expect("store");
+        let conv = store
+            .create_conversation(Some("Unbound".into()), None, None)
+            .expect("conv");
+
+        let (cwd, ws_root) = resolve_compaction_workspace(&conv, &paths);
+        assert_eq!(cwd, paths.scratch_workspace_dir);
+        assert_ne!(cwd, paths.data_dir);
+        assert!(ws_root.is_none());
+
+        let session_file = paths.conversation_session_path(&conv.id);
+        let spec = build_launch_spec(LaunchSpecParams {
+            paths: &paths,
+            agent_dir_override: None,
+            cwd,
+            workspace_root: ws_root,
+            session: PiSessionTarget::Persistent {
+                session_file,
+                session_dir: Some(paths.sessions_dir.clone()),
+            },
+            mode: PermissionMode::Plan,
+            model_id: &conv.active_model,
+            thinking_level: "off",
+            tools: Vec::new(),
+            exclude_tools: Vec::new(),
+            system_prompt: None,
+            append_system_prompts: Vec::new(),
+            skills: Vec::new(),
+            enable_builtin_mcp: false,
+            proxy_port: 18080,
+        })
+        .expect("spec");
+
+        assert!(spec.sandbox.read_only_workspace);
+        assert!(!spec.sandbox.allow_outbound_network);
+        assert!(!spec.sandbox.allow_unsandboxed);
+        assert_eq!(spec.cwd, paths.scratch_workspace_dir);
+    }
 }

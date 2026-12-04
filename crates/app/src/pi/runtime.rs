@@ -60,6 +60,28 @@ impl PiStartGate {
     }
 }
 
+pub(crate) struct ActiveRunDropGuard {
+    runtime: PiRuntime,
+    run_id: String,
+}
+
+impl Drop for ActiveRunDropGuard {
+    fn drop(&mut self) {
+        self.runtime.unregister_active_run(&self.run_id);
+    }
+}
+
+struct ActiveCompactionGuard {
+    runtime: PiRuntime,
+    conversation_id: String,
+}
+
+impl Drop for ActiveCompactionGuard {
+    fn drop(&mut self) {
+        lock_std(&self.runtime.inner.active_compactions).remove(&self.conversation_id);
+    }
+}
+
 pub(super) struct ActivePiRunControl {
     pub(super) run_id: String,
     pub(super) conversation_id: String,
@@ -237,12 +259,12 @@ impl PiRuntime {
         lock_std(&self.inner.active_compactions).contains_key(conversation_id)
     }
 
-    pub(crate) fn register_ephemeral_run(
+    pub(crate) fn register_ephemeral_run_guarded(
         &self,
         run_id: &str,
         conversation_id: &str,
         cancel_tx: watch::Sender<bool>,
-    ) {
+    ) -> ActiveRunDropGuard {
         let mut runs = lock_std(&self.inner.active_runs);
         runs.retain(|r| r.run_id != run_id);
         runs.push(ActivePiRunControl {
@@ -255,6 +277,17 @@ impl PiRuntime {
             is_root_run: false,
             has_direct_delegations: false,
         });
+        ActiveRunDropGuard {
+            runtime: self.clone(),
+            run_id: run_id.to_string(),
+        }
+    }
+
+    pub(crate) fn active_run_drop_guard(&self, run_id: &str) -> ActiveRunDropGuard {
+        ActiveRunDropGuard {
+            runtime: self.clone(),
+            run_id: run_id.to_string(),
+        }
     }
 
     pub(crate) fn unregister_active_run(&self, run_id: &str) {
@@ -693,13 +726,11 @@ impl PiRuntime {
             }
             map.insert(conversation_id.to_string(), cancel_tx);
         }
-        let proxy_ref = match self.ensure_proxy().await {
-            Ok(p) => p,
-            Err(err) => {
-                lock_std(&self.inner.active_compactions).remove(conversation_id);
-                return Err(err);
-            }
+        let compaction_guard = ActiveCompactionGuard {
+            runtime: self.clone(),
+            conversation_id: conversation_id.to_string(),
         };
+        let proxy_ref = self.ensure_proxy().await?;
         let res = execute_manual_compaction(CompactConversationArgs {
             store: self.store(),
             model_client: &self.inner.model_client_dyn,
@@ -712,7 +743,7 @@ impl PiRuntime {
             sink: Arc::clone(&sink),
         })
         .await;
-        lock_std(&self.inner.active_compactions).remove(conversation_id);
+        drop(compaction_guard);
         if res.is_ok() {
             let _dispatched = self.dispatch_next_queued_if_ready(conversation_id, sink);
         }

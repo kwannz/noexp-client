@@ -575,8 +575,18 @@ pub fn persist_tail_run_items(
                                 name,
                                 arguments: args_str,
                             };
-                            let _saved =
-                                store.append_run_item(assistant_id, run_id, turn.max(1), &item);
+                            if let Err(err) =
+                                store.append_run_item(assistant_id, run_id, turn.max(1), &item)
+                            {
+                                tracing::warn!(
+                                    module = "PI",
+                                    code = %err.code(),
+                                    assistant_id,
+                                    run_id,
+                                    error = %err,
+                                    "Failed persisting tail FunctionCall run_item"
+                                );
+                            }
                         }
                     }
                 }
@@ -600,7 +610,16 @@ pub fn persist_tail_run_items(
                     call_id: cid,
                     output: out_text,
                 };
-                let _saved = store.append_run_item(assistant_id, run_id, turn.max(1), &item);
+                if let Err(err) = store.append_run_item(assistant_id, run_id, turn.max(1), &item) {
+                    tracing::warn!(
+                        module = "PI",
+                        code = %err.code(),
+                        assistant_id,
+                        run_id,
+                        error = %err,
+                        "Failed persisting tail FunctionCallOutput run_item"
+                    );
+                }
             }
         }
     }
@@ -794,4 +813,118 @@ pub(crate) fn write_bot_session_history(
     }
     std::fs::rename(&tmp_path, session_path)?;
     Ok(last_prompt)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kernel::ReasoningEffort;
+    use proptest::test_runner::{Config, TestRunner};
+    use store::SecretBackendMode;
+
+    #[test]
+    fn persist_tail_run_items_stores_under_assistant_id_and_replays_in_bot_history() {
+        let strategy = ("[a-z0-9]{4,10}", "[A-Za-z0-9 _-]{1,40}");
+        let mut runner = TestRunner::new(Config::with_cases(32));
+        runner
+            .run(&strategy, |(call_suffix, output_text)| {
+                let tmp = tempfile::tempdir().expect("tempdir");
+                let store = SqliteStore::open_with_secret_mode(
+                    tmp.path().join("items.db"),
+                    SecretBackendMode::File,
+                )
+                .expect("open store");
+                let conv = store
+                    .create_conversation(Some("Group Items".into()), None, None)
+                    .expect("conv");
+                let user1 = store
+                    .add_message_branch(
+                        &conv.id,
+                        None,
+                        MessageRole::User,
+                        None,
+                        "Turn 1".into(),
+                        None,
+                        Vec::new(),
+                        None,
+                    )
+                    .expect("user1");
+                let bot = GroupBot {
+                    id: "a".into(),
+                    name: "Astra".into(),
+                    model_id: kernel::DEFAULT_MODEL_ID.into(),
+                    role: None,
+                    reasoning_effort: ReasoningEffort::Default,
+                    palace_id: None,
+                };
+                let asst1 = (&store as &dyn Store)
+                    .add_bot_reply(&conv.id, &user1.id, &bot, "Done.".into())
+                    .expect("asst1");
+                let user2 = store
+                    .add_message_branch(
+                        &conv.id,
+                        Some(asst1.id.clone()),
+                        MessageRole::User,
+                        None,
+                        "Turn 2".into(),
+                        None,
+                        Vec::new(),
+                        None,
+                    )
+                    .expect("user2");
+
+                let call_id = format!("call_{call_suffix}");
+                let run_id = format!("run_{call_suffix}");
+                let tail = vec![
+                    json!({
+                        "type": "message",
+                        "message": {
+                            "role": "assistant",
+                            "content": [{
+                                "type": "toolCall",
+                                "id": call_id,
+                                "name": "ssh_exec",
+                                "arguments": { "host": "prod", "command": "uptime" }
+                            }]
+                        }
+                    }),
+                    json!({
+                        "type": "message",
+                        "message": {
+                            "role": "toolResult",
+                            "toolCallId": call_id,
+                            "toolName": "ssh_exec",
+                            "content": [{ "type": "text", "text": output_text }]
+                        }
+                    }),
+                ];
+
+                persist_tail_run_items(&store, &asst1.id, &run_id, &tail);
+                let stored = (&store as &dyn Store)
+                    .run_items(&[asst1.id.as_str()])
+                    .expect("load run_items");
+                let items = stored.get(&asst1.id).expect("items under assistant_id");
+                assert_eq!(items.len(), 2);
+                assert_eq!(items[0].turn, 1);
+
+                let sess_file = tmp.path().join("bot-a.jsonl");
+                let slice = [&user1, &asst1, &user2];
+                let prompt = write_bot_session_history(
+                    &store,
+                    &sess_file,
+                    tmp.path(),
+                    &bot,
+                    std::slice::from_ref(&bot),
+                    &slice,
+                )
+                .expect("write history");
+                assert_eq!(prompt, "Turn 2");
+                let written = std::fs::read_to_string(&sess_file).expect("read jsonl");
+                assert!(written.contains(&call_id));
+                assert!(written.contains(&output_text));
+                assert!(written.contains("\"totalTokens\":0"));
+                Ok(())
+            })
+            .expect("proptest");
+    }
 }
