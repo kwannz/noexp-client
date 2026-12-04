@@ -381,9 +381,9 @@ fn build_mcp_probe_launch_spec(
         append_system_prompts: Vec::new(),
         skills: Vec::new(),
         enable_builtin_mcp: true,
-        proxy_port: 9,
+        proxy_port: None,
+        proxy_uds_path: None,
     })?;
-    spec.sandbox.loopback_proxy_port = None;
     if is_http_mcp_command(&manifest.command) {
         spec.sandbox.allow_outbound_network = true;
     }
@@ -431,8 +431,25 @@ mod tests {
         )
         .expect("stdio probe spec");
         assert_eq!(stdio_spec.sandbox.loopback_proxy_port, None);
+        assert_eq!(stdio_spec.sandbox.proxy_uds_path, None);
         assert!(!stdio_spec.sandbox.allow_outbound_network);
         assert!(stdio_spec.sandbox.read_only_workspace);
+
+        let run_tmp = tmp.path().join("run_tmp");
+        let home = tmp.path().join("home");
+        let pi_bin = tmp.path().join("pi");
+        fs::create_dir_all(&run_tmp).expect("run_tmp");
+        fs::create_dir_all(&home).expect("home");
+        fs::write(&pi_bin, b"bin").expect("pi");
+        let stdio_bwrap = drivers::pi::build_pi_linux_bwrap_args(
+            &stdio_spec.sandbox,
+            &run_tmp,
+            &home,
+            &pi_bin,
+            &[],
+        )
+        .expect("stdio mcp probe bwrap args");
+        assert!(stdio_bwrap.iter().any(|a| a == "--unshare-net"));
 
         let mut http_manifest = stdio_manifest;
         http_manifest.command = "https://mcp.example.com/sse".into();
@@ -445,5 +462,14 @@ mod tests {
         .expect("http probe spec");
         assert_eq!(http_spec.sandbox.loopback_proxy_port, None);
         assert!(http_spec.sandbox.allow_outbound_network);
+        let http_bwrap = drivers::pi::build_pi_linux_bwrap_args(
+            &http_spec.sandbox,
+            &run_tmp,
+            &home,
+            &pi_bin,
+            &[],
+        )
+        .expect("http mcp probe bwrap args");
+        assert!(!http_bwrap.iter().any(|a| a == "--unshare-net"));
     }
 }

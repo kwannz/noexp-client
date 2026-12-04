@@ -749,3 +749,112 @@ fn delegate_worktree_skips_unverified_merge_preserves_failed_merge_and_cleans_up
             );
         });
 }
+
+#[test]
+fn sqlite_swr_catalog_persistence_survives_restart_under_1ms_and_persists_bg_refresh() {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("rt")
+        .block_on(async {
+            let listener1 = TcpListener::bind("127.0.0.1:0").await.expect("bind1");
+            let addr1 = listener1.local_addr().expect("addr1");
+            let gw1 = tokio::spawn(async move {
+                let (sock, req) = responses::read(&listener1).await;
+                assert!(req.line.starts_with("GET /v1/models "));
+                let body = json!({
+                    "object": "list",
+                    "data": [{
+                        "id": DEFAULT_MODEL_ID,
+                        "object": "model",
+                        "owned_by": "noexp",
+                        "display_name": "Boot1 Persisted Spec"
+                    }]
+                })
+                .to_string();
+                responses::reply(sock, "200 OK", "application/json", &body).await;
+            });
+
+            let dir = tempfile::tempdir().expect("dir");
+            let data_dir = dir.path().join("data");
+            {
+                let ctx1 = support::context(&data_dir, addr1, "sk-sqlite-swr");
+                let synced = ctx1.sync_gateway_models().await.expect("sync boot 1");
+                assert_eq!(synced.len(), 1);
+                assert_eq!(synced[0].name, "Boot1 Persisted Spec");
+            }
+            gw1.await.expect("gw1 done");
+
+            // Boot 2: fresh AppContext + fresh HttpModelClient against slow (150ms) upstream
+            let listener2 = TcpListener::bind("127.0.0.1:0").await.expect("bind2");
+            let addr2 = listener2.local_addr().expect("addr2");
+            let bg_hits = Arc::new(AtomicUsize::new(0));
+            let bg_hits_gw = Arc::clone(&bg_hits);
+            let gw2 = tokio::spawn(async move {
+                let (sock, req) = responses::read(&listener2).await;
+                assert!(req.line.starts_with("GET /v1/models "));
+                tokio::time::sleep(Duration::from_millis(150)).await;
+                let body = json!({
+                    "object": "list",
+                    "data": [
+                        {"id": DEFAULT_MODEL_ID, "object": "model", "owned_by": "noexp", "display_name": "Boot2 Refreshed Spec"},
+                        {"id": "gpt-6-sol", "object": "model", "owned_by": "noexp", "display_name": "GPT-6 Sol"}
+                    ]
+                })
+                .to_string();
+                responses::reply(sock, "200 OK", "application/json", &body).await;
+                bg_hits_gw.fetch_add(1, Ordering::SeqCst);
+            });
+
+            let ctx2 = support::open(&data_dir, addr2);
+            let cfg2 = ctx2.store.get_config().expect("stored cfg");
+            let t_restart = Instant::now();
+            let first_hit = ctx2
+                .model_client
+                .model_spec(&cfg2, DEFAULT_MODEL_ID, false)
+                .await
+                .expect("warm hit from SQLite on restart");
+            let first_hit_ms = t_restart.elapsed().as_secs_f64() * 1000.0;
+            assert!(
+                first_hit_ms < 25.0,
+                "restart SQLite SWR hydration must not wait on 150ms /v1/models (got {first_hit_ms:.3} ms)"
+            );
+            assert_eq!(first_hit.name, "Boot1 Persisted Spec");
+
+            // Warm in-memory repeat after SQLite hydration is strictly < 1 ms
+            let t_warm = Instant::now();
+            for _ in 0..500 {
+                let spec = ctx2
+                    .model_client
+                    .model_spec(&cfg2, DEFAULT_MODEL_ID, false)
+                    .await
+                    .expect("warm spec");
+                assert_eq!(spec.id, DEFAULT_MODEL_ID);
+            }
+            let warm_avg_ms = t_warm.elapsed().as_secs_f64() * 1000.0 / 500.0;
+            assert!(
+                warm_avg_ms < 1.0,
+                "warm catalog hit after restart must be < 1 ms (got {warm_avg_ms:.4} ms)"
+            );
+
+            // Background SWR refresh completes and persists updated specs back to SQLite!
+            gw2.await.expect("gw2 background refresh served");
+            for _ in 0..40 {
+                if ctx2
+                    .store
+                    .load_model_catalog_cache()
+                    .expect("load sqlite")
+                    .iter()
+                    .any(|m| m.id == "gpt-6-sol")
+                {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            assert_eq!(bg_hits.load(Ordering::SeqCst), 1);
+            let persisted = ctx2.store.load_model_catalog_cache().expect("load sqlite");
+            assert_eq!(persisted.len(), 2);
+            assert_eq!(persisted[0].name, "Boot2 Refreshed Spec");
+            assert_eq!(persisted[1].id, "gpt-6-sol");
+        });
+}

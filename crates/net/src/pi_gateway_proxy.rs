@@ -4,6 +4,7 @@
 
 use std::convert::Infallible;
 use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
@@ -168,18 +169,63 @@ impl Drop for PiProxyRunLease {
     }
 }
 
-type ShutdownCell = Mutex<Option<oneshot::Sender<()>>>;
-struct ProxyInner(SocketAddr, Arc<ProxyState>, ShutdownCell);
+type ShutdownVec = Mutex<Vec<oneshot::Sender<()>>>;
 
-impl Drop for ProxyInner {
-    fn drop(&mut self) {
-        if let Some(tx) = lock_mutex(&self.2).take() {
+struct ProxyInner {
+    local_addr: SocketAddr,
+    uds_dir: Option<PathBuf>,
+    uds_path: Option<PathBuf>,
+    state: Arc<ProxyState>,
+    shutdowns: ShutdownVec,
+}
+
+impl ProxyInner {
+    fn stop_all(&self) {
+        for tx in lock_mutex(&self.shutdowns).drain(..) {
             let _closed = tx.send(());
+        }
+        if let Some(ref dir) = self.uds_dir {
+            let _rm = std::fs::remove_dir_all(dir);
         }
     }
 }
 
-/// Single-instance loopback HTTP proxy forwarding `pi` `/v1/responses` and `/v1/models` traffic.
+impl Drop for ProxyInner {
+    fn drop(&mut self) {
+        self.stop_all();
+    }
+}
+
+#[cfg(unix)]
+fn bind_proxy_uds_listener() -> AppResult<(PathBuf, PathBuf, tokio::net::UnixListener)> {
+    use std::os::unix::fs::PermissionsExt;
+    let base = std::env::temp_dir();
+    let root = if base.as_os_str().len() <= 64 {
+        base
+    } else {
+        PathBuf::from("/tmp")
+    };
+    let dir = root.join(format!(
+        "nxpgw-{}",
+        &uuid::Uuid::new_v4().simple().to_string()[..12]
+    ));
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| proxy_err(ErrorClass::Transient, format!("Create proxy UDS dir: {e}")))?;
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).map_err(|e| {
+        proxy_err(
+            ErrorClass::Transient,
+            format!("Chmod 0700 proxy UDS dir: {e}"),
+        )
+    })?;
+    let sock_path = dir.join("p.sock");
+    let listener = tokio::net::UnixListener::bind(&sock_path)
+        .map_err(|e| proxy_err(ErrorClass::Transient, format!("Bind proxy UDS: {e}")))?;
+    std::fs::set_permissions(&sock_path, std::fs::Permissions::from_mode(0o600))
+        .map_err(|e| proxy_err(ErrorClass::Transient, format!("Chmod 0600 proxy UDS: {e}")))?;
+    Ok((dir, sock_path, listener))
+}
+
+/// Single-instance loopback HTTP/UDS proxy forwarding `pi` `/v1/responses` and `/v1/models` traffic.
 #[derive(Clone)]
 pub struct PiGatewayProxy {
     inner: Arc<ProxyInner>,
@@ -221,28 +267,60 @@ impl PiGatewayProxy {
             .layer(DefaultBodyLimit::max(MAX_REQUEST_BODY_BYTES))
             .with_state(Arc::clone(&state))
             .layer(guard);
-        let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
+        let mut shutdowns = Vec::with_capacity(2);
+        let (tcp_tx, tcp_rx) = oneshot::channel::<()>();
+        shutdowns.push(tcp_tx);
+        let tcp_app = app.clone();
         tokio::spawn(async move {
-            let graceful = async move { drop(shutdown_rx.await) };
-            if let Err(err) = axum::serve(listener, app)
+            let graceful = async move { drop(tcp_rx.await) };
+            if let Err(err) = axum::serve(listener, tcp_app)
                 .with_graceful_shutdown(graceful)
                 .await
             {
                 tracing::warn!("pi loopback gateway proxy listener error: {err}");
             }
         });
-        let inner = ProxyInner(local_addr, state, Mutex::new(Some(shutdown_tx)));
+        #[cfg(unix)]
+        let (uds_dir, uds_path) = {
+            let (dir, sock, uds_listener) = bind_proxy_uds_listener()?;
+            let (uds_tx, uds_rx) = oneshot::channel::<()>();
+            shutdowns.push(uds_tx);
+            tokio::spawn(async move {
+                let graceful = async move { drop(uds_rx.await) };
+                if let Err(err) = axum::serve(uds_listener, app)
+                    .with_graceful_shutdown(graceful)
+                    .await
+                {
+                    tracing::warn!("pi UDS gateway proxy listener error: {err}");
+                }
+            });
+            (Some(dir), Some(sock))
+        };
+        #[cfg(not(unix))]
+        let (uds_dir, uds_path) = (None, None);
+
+        let inner = ProxyInner {
+            local_addr,
+            uds_dir,
+            uds_path,
+            state,
+            shutdowns: Mutex::new(shutdowns),
+        };
         Ok(Self {
             inner: Arc::new(inner),
         })
     }
 
     pub fn local_addr(&self) -> SocketAddr {
-        self.inner.0
+        self.inner.local_addr
     }
 
     pub fn port(&self) -> u16 {
-        self.inner.0.port()
+        self.inner.local_addr.port()
+    }
+
+    pub fn unix_socket_path(&self) -> Option<&Path> {
+        self.inner.uds_path.as_deref()
     }
 
     pub fn base_url(&self) -> String {
@@ -295,7 +373,7 @@ impl PiGatewayProxy {
                 });
             }
         }
-        let st = &self.inner.1;
+        let st = &self.inner.state;
         let slot_id = st.next_slot_id.fetch_add(1, Ordering::Relaxed);
         let slot = Arc::new(ActiveRunSlot {
             slot_id,
@@ -321,18 +399,28 @@ impl PiGatewayProxy {
 
     // integration-test-hook: crates/net/tests/pi_gateway_proxy.rs inspects pooled WS lane count
     pub async fn pooled_ws_lane_count(&self) -> usize {
-        self.inner.1.model_client.sessions.pooled_lane_count().await
+        self.inner
+            .state
+            .model_client
+            .sessions
+            .pooled_lane_count()
+            .await
     }
 
     // integration-test-hook: crates/net/tests/pi_gateway_proxy.rs tests idle WS TTL eviction
     pub async fn set_ws_idle_ttl(&self, ttl: Duration) {
-        self.inner.1.model_client.sessions.set_idle_ttl(ttl).await;
+        self.inner
+            .state
+            .model_client
+            .sessions
+            .set_idle_ttl(ttl)
+            .await;
     }
 
     // integration-test-hook: crates/net/tests/pi_gateway_proxy.rs tests explicit conversation WS eviction
     pub async fn evict_conversation_ws(&self, conversation_id: &str) {
         self.inner
-            .1
+            .state
             .model_client
             .sessions
             .evict_conversation_lane(conversation_id, None)
@@ -341,18 +429,18 @@ impl PiGatewayProxy {
 
     // integration-test-hook: consumed by app::pi::runtime in Wave 3B and crates/net/tests/pi_gateway_proxy.rs
     pub fn revoke_run(&self, run_id: &str) -> bool {
-        self.inner.1.revoke_matching(|s| s.grant.run_id == run_id)
+        self.inner
+            .state
+            .revoke_matching(|s| s.grant.run_id == run_id)
     }
 
     // integration-test-hook: consumed by app::pi::runtime in Wave 3B and crates/net/tests/pi_gateway_proxy.rs
     pub fn shutdown(&self) {
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            let sessions = self.inner.1.model_client.sessions.clone();
+            let sessions = self.inner.state.model_client.sessions.clone();
             handle.spawn(async move { sessions.clear_all().await });
         }
-        if let Some(tx) = lock_mutex(&self.inner.2).take() {
-            let _closed = tx.send(());
-        }
+        self.inner.stop_all();
     }
 }
 

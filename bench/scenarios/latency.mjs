@@ -17,7 +17,7 @@ import { percentile, sleep, summariseRun } from "../lib/client.mjs";
 import { newConversation, startGroup } from "../lib/group.mjs";
 import { Scorecard, fmtMs } from "../lib/scorecard.mjs";
 import { killAllServers } from "../lib/server.mjs";
-import { bindWorkspace, makeWorkspace, palaceConfig } from "../lib/tools.mjs";
+import { APPROVE_ONCE, bindWorkspace, makeWorkspace, palaceConfig, toolTurn } from "../lib/tools.mjs";
 import { serverBinary } from "../../scripts/lib/server-binary.mjs";
 
 export const L1_TARGET_MS = 150;
@@ -298,9 +298,34 @@ export async function runLatency(ctx) {
     const warmP95 = warmStats.total_ms.p95;
     const warmP50 = warmStats.total_ms.p50;
     const allHaveTrace = cold.hasTraceBreakdown && warm.every((r) => r.hasTraceBreakdown);
-    const allHaveCheckpoints = cold.hasCheckpoint && warm.every((r) => r.hasCheckpoint);
+    const pureChatZeroCheckpoints =
+      !cold.hasCheckpoint &&
+      cold.checkpoint_ms === 0 &&
+      warm.every((r) => !r.hasCheckpoint && r.checkpoint_ms === 0);
+
+    // Verify conservative lazy checkpoint DOES materialize on a mutating tool turn (after warm Q&A samples).
+    const mutTurn = await toolTurn(
+      g,
+      conv.id,
+      "L1M",
+      [{ name: "write", args: { path: "lazy_cp_probe.txt", content: "created\n" } }],
+      { onApproval: APPROVE_ONCE, finalText: "wrote lazy_cp_probe." },
+    );
+    const mutTracesRes = mutTurn.runId
+      ? await g.client.commandRaw("get_run_trace", {
+          runId: mutTurn.runId,
+          conversationId: conv.id,
+          limit: 200,
+        })
+      : { json: [] };
+    const mutTraces = Array.isArray(mutTracesRes.json) ? mutTracesRes.json : [];
+    const lazyMutatingCheckpoint = mutTraces.some((ev) => ev.event === "turn_checkpoint");
+    out.L1.pureChatZeroCheckpoints = pureChatZeroCheckpoints;
+    out.L1.lazyMutatingCheckpoint = lazyMutatingCheckpoint;
+
+    const checkpointsOk = pureChatZeroCheckpoints && lazyMutatingCheckpoint;
     const recalledHits = warm.filter((r) => r.recalledCount > 0).length;
-    const ok = allHaveTrace && allHaveCheckpoints && warmP95 !== null && warmP95 <= L1_TARGET_MS;
+    const ok = allHaveTrace && checkpointsOk && warmP95 !== null && warmP95 <= L1_TARGET_MS;
     card.check(
       "L1",
       "First-token pre-request latency (mounted palace + bound git workspace): Send -> gateway arrive",
@@ -308,7 +333,7 @@ export async function runLatency(ctx) {
       `p95 <= ${L1_TARGET_MS} ms`,
       ok,
       `warm p50 ${fmtMs(warmP50)}, p95 ${fmtMs(warmP95)}, max ${fmtMs(warmStats.total_ms.max)}; cold ${fmtMs(cold.total_ms)} (n=${warm.length})`,
-      `trace_ok=${allHaveTrace}, checkpoints_ok=${allHaveCheckpoints}, recalled_turns=${recalledHits}/${warm.length}; breakdown p50: defer=${fmtMs(warmStats.spawn_defer_ms.p50)}, hist=${fmtMs(warmStats.read_history_ms.p50)}, compact=${fmtMs(warmStats.compaction_check_ms.p50)}, mem=${fmtMs(warmStats.memory_recall_ms.p50)}, ws=${fmtMs(warmStats.workspace_context_ms.p50)}, tools=${fmtMs(warmStats.tool_probe_ms.p50)}, compile=${fmtMs(warmStats.prompt_compile_ms.p50)}, checkpoint=${fmtMs(warmStats.checkpoint_ms.p50)}, unattributed=${fmtMs(warmStats.unattributed_ms.p50)}`,
+      `trace_ok=${allHaveTrace}, checkpoints_ok=${checkpointsOk} (pure_chat_zero=${pureChatZeroCheckpoints}, lazy_mutating=${lazyMutatingCheckpoint}), recalled_turns=${recalledHits}/${warm.length}; breakdown p50: defer=${fmtMs(warmStats.spawn_defer_ms.p50)}, hist=${fmtMs(warmStats.read_history_ms.p50)}, compact=${fmtMs(warmStats.compaction_check_ms.p50)}, mem=${fmtMs(warmStats.memory_recall_ms.p50)}, ws=${fmtMs(warmStats.workspace_context_ms.p50)}, tools=${fmtMs(warmStats.tool_probe_ms.p50)}, compile=${fmtMs(warmStats.prompt_compile_ms.p50)}, checkpoint=${fmtMs(warmStats.checkpoint_ms.p50)}, unattributed=${fmtMs(warmStats.unattributed_ms.p50)}`,
     );
     if (ctx.appendix) {
       ctx.appendix.push({

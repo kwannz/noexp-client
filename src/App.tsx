@@ -253,7 +253,13 @@ export function App() {
     (async () => {
       try {
         const [cfg, , convs] = await Promise.all([
-          ipc.getConfig(),
+          ipc.getConfig().then((c) => {
+            if (mounted) {
+              setConfig(c);
+              resetCatalog(c);
+            }
+            return c;
+          }),
           useSkillsCatalog.getState().refresh(),
           useConversationList.getState().listAll(),
           useConversationList.getState().refresh(),
@@ -262,8 +268,6 @@ export function App() {
           useSshStore.getState().load(),
         ]);
         if (!mounted) return;
-        setConfig(cfg);
-        resetCatalog(cfg);
         reconcilePreviews(convs);
         const ids = convs.map((chat) => chat.id);
         try {

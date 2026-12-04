@@ -26,6 +26,29 @@ use crate::pi::{
 };
 use crate::startup_cleanup::StartupCleanupHandle;
 
+struct SqliteCatalogPersistence {
+    store: Arc<SqliteStore>,
+}
+
+impl net::sse::CatalogPersistence for SqliteCatalogPersistence {
+    fn load(&self, _origin: &str, _api_key_hash: &str) -> Option<Vec<kernel::ModelSpec>> {
+        self.store
+            .load_model_catalog_cache()
+            .ok()
+            .filter(|v| !v.is_empty())
+    }
+
+    fn save(&self, _origin: &str, _api_key_hash: &str, models: &[kernel::ModelSpec]) {
+        if let Err(err) = self.store.save_model_catalog_cache(models) {
+            tracing::warn!(
+                module = "CAT",
+                error = %err,
+                "Failed to persist SWR model catalog cache to SQLite"
+            );
+        }
+    }
+}
+
 /// Single composition root wiring all backend crates (`store`, `net`, `drivers`, `core`)
 /// for both `desktop` (Tauri) and `server` (HTTP) shells.
 #[derive(Clone)]
@@ -209,6 +232,23 @@ impl AppContext {
         let model_client: Arc<dyn ModelClient> = Arc::new(model_client);
 
         let rec = store.recover_startup_state()?;
+        let inflight_dir = secrets_dir.as_ref().join("pi").join("inflight");
+        for ir in &rec.interrupted_runs {
+            if !ir.message_id.is_empty() {
+                let journal_path = inflight_dir.join(format!("{}.stream", ir.message_id));
+                if let Ok(recovered) = std::fs::read_to_string(&journal_path) {
+                    if !recovered.is_empty() {
+                        let _updated = store.update_message_content_and_usage(
+                            &ir.message_id,
+                            &recovered,
+                            None,
+                            None,
+                        );
+                    }
+                }
+            }
+        }
+        let _cleaned = std::fs::remove_dir_all(&inflight_dir);
         if !rec.interrupted_runs.is_empty() {
             let run_ids: Vec<&str> = rec
                 .interrupted_runs
@@ -301,7 +341,7 @@ impl AppContext {
         if let Some(driver) = computer {
             pi.set_computer_driver(driver);
         }
-        Ok(Self {
+        let ctx = Self {
             store,
             model_client,
             browser,
@@ -319,7 +359,11 @@ impl AppContext {
             event_log,
             startup_cleanup,
             workspace_dirty_cache: Arc::default(),
-        })
+        };
+        ctx.bind_catalog_persistence(Arc::new(SqliteCatalogPersistence {
+            store: Arc::clone(&ctx.store),
+        }));
+        Ok(ctx)
     }
 
     // integration-test-hook: crates/app/tests/workspace_dispatch.rs

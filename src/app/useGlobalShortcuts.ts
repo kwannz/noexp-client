@@ -1,9 +1,9 @@
 /**
  * 职责：全局键盘快捷键与按优先级逐层收起覆盖层的统一 `Escape` 栈（绝不误取消流式运行）。
  * 边界与依赖：归属 `src/app/`，读取 `./toolRegistry` 工具快捷键表并驱动顶层布局开关。
- * 核心不变量/约束：全局搜索打开时独占键盘；`Escape` 严格按 模型面板 -> 抽屉 -> 窄屏分栏 -> 窄屏侧栏 顺序弹栈。
+ * 核心不变量/约束：通过 `useLayoutEffect` 同步挂载监听器保证入口可见即可响应；全局搜索打开时独占键盘；`Escape` 严格按优先级弹栈。
  */
-import { useEffect } from "react";
+import { useLayoutEffect } from "react";
 import type { DrawerId } from "@/core/layoutStore";
 import { toggleDrawerTool, toolForShortcut } from "@/app/toolRegistry";
 
@@ -51,7 +51,7 @@ export interface UseGlobalShortcutsParams extends EscapeStackState {
 }
 
 export function useGlobalShortcuts(p: UseGlobalShortcutsParams) {
-  useEffect(() => {
+  useLayoutEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (p.searchOpen) return;
       const mod = e.metaKey || e.ctrlKey;

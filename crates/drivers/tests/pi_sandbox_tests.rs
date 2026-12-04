@@ -752,7 +752,7 @@ fn linux_bwrap_large_repo_and_property_tests_enforce_confinement_and_prefix_guar
     fs::write(&ws_sec, b"sec").unwrap();
     fs::write(&ws_db, b"db").unwrap();
 
-    // 1. allow_outbound_network == false + loopback_proxy_port: Some -> fail-closed PI-006!
+    // 1. allow_outbound_network == false + loopback_proxy_port: Some requires valid proxy_uds_path (#132 #1b)!
     let conflict_policy = PiSandboxPolicy {
         workspace_root: Some(ws.clone()),
         data_dir: Some(data_dir.clone()),
@@ -762,6 +762,35 @@ fn linux_bwrap_large_repo_and_property_tests_enforce_confinement_and_prefix_guar
     };
     assert_eq!(
         build_pi_linux_bwrap_args(&conflict_policy, &run_tmp, &home, &pi_bin, &[])
+            .unwrap_err()
+            .code(),
+        "PI-006"
+    );
+    let uds_file = root.path().join("proxy.sock");
+    fs::write(&uds_file, b"").unwrap();
+    let plan_uds_pol = PiSandboxPolicy {
+        proxy_uds_path: Some(uds_file.clone()),
+        read_only_workspace: true,
+        ..conflict_policy.clone()
+    };
+    let plan_bwrap = build_pi_linux_bwrap_args(&plan_uds_pol, &run_tmp, &home, &pi_bin, &[])
+        .expect("Linux Plan mode with UDS proxy bridge succeeds");
+    let uds_canon = fs::canonicalize(&uds_file).unwrap();
+    assert!(plan_bwrap.iter().any(|a| a == "--unshare-net"));
+    assert!(plan_bwrap
+        .windows(3)
+        .any(|w| w[0] == "--bind" && Path::new(&w[1]) == uds_canon));
+    assert_eq!(
+        drivers::pi::pi_linux_uds_relay_env(&plan_uds_pol),
+        Some((uds_canon.to_string_lossy().into_owned(), "41234".into()))
+    );
+    let bad_uds_in_ssh = PiSandboxPolicy {
+        proxy_uds_path: Some(ssh.join("forged.sock")),
+        ..conflict_policy
+    };
+    fs::write(ssh.join("forged.sock"), b"").unwrap();
+    assert_eq!(
+        build_pi_linux_bwrap_args(&bad_uds_in_ssh, &run_tmp, &home, &pi_bin, &[])
             .unwrap_err()
             .code(),
         "PI-006"
@@ -880,16 +909,10 @@ fn linux_bwrap_large_repo_and_property_tests_enforce_confinement_and_prefix_guar
         .windows(2)
         .any(|w| w[0] == "--tmpfs" && Path::new(&w[1]) == gcloud_expected));
 
-    // 5. Property checks: `is_under_denied_prefix` non-Normal fail-closed + 150 secret/DB case mutations
-    //    + APFS mixed-case denied-dir read_only_paths rejection!
-    assert!(is_under_denied_prefix(
-        Path::new("/tmp/a/../b"),
-        Path::new("/tmp/x")
-    ));
-    assert!(is_under_denied_prefix(
-        Path::new("/tmp/./b"),
-        Path::new("/tmp/x")
-    ));
+    // 5. Property checks: `is_under_denied_prefix` non-Normal fail-closed + 150 secret/DB case mutations!
+    for p in ["/tmp/a/../b", "/tmp/./b"] {
+        assert!(is_under_denied_prefix(Path::new(p), Path::new("/tmp/x")));
+    }
     #[cfg(any(target_os = "macos", windows))]
     assert!(is_under_denied_prefix(
         Path::new("/Users/Alice/.SSH/id_ed25519"),
@@ -913,8 +936,7 @@ fn linux_bwrap_large_repo_and_property_tests_enforce_confinement_and_prefix_guar
         "app.db-shm",
     ];
     for idx in 0..150 {
-        let base = templates[idx % templates.len()];
-        let mutated: String = base
+        let mutated: String = templates[idx % templates.len()]
             .chars()
             .map(|c| {
                 if c.is_ascii_alphabetic() && (next_u64() & 1 == 1) {
@@ -924,10 +946,11 @@ fn linux_bwrap_large_repo_and_property_tests_enforce_confinement_and_prefix_guar
                 }
             })
             .collect();
-        assert!(
-            !is_allowed_pi_read_only_path(&ws.join(&mutated), &isolated_pol, &home),
-            "case-mutated protected filename '{mutated}' must NEVER pass read_only_paths"
-        );
+        assert!(!is_allowed_pi_read_only_path(
+            &ws.join(&mutated),
+            &isolated_pol,
+            &home
+        ));
     }
 
     // 6. Property check over 64 generated leaf slugs for isolated worktrees:

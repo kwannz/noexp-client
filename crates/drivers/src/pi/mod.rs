@@ -6,6 +6,7 @@ pub mod error;
 pub mod frame;
 pub mod lock;
 pub mod manifest;
+pub mod policy;
 pub mod pool;
 pub mod sandbox;
 pub mod transport;
@@ -22,10 +23,10 @@ pub use pool::{
     MAX_PI_POOL_PROCESSES,
 };
 pub use sandbox::{
-    build_pi_cli_args, build_pi_env, build_pi_macos_sandbox_profile, collect_pi_denied_read_dirs,
-    is_allowed_pi_read_only_path, is_forbidden_pi_env_key, probe_pi_sandbox_availability,
-    spawn_confined, ConfinedPiSpawn, PiLaunchSpec, PiSandboxPolicy, PiSessionTarget,
-    PiTempDirGuard,
+    build_pi_cli_args, build_pi_env, build_pi_linux_bwrap_args, build_pi_macos_sandbox_profile,
+    collect_pi_denied_read_dirs, is_allowed_pi_read_only_path, is_forbidden_pi_env_key,
+    is_under_denied_prefix, pi_linux_uds_relay_env, probe_pi_sandbox_availability, spawn_confined,
+    ConfinedPiSpawn, PiLaunchSpec, PiSandboxPolicy, PiSessionTarget, PiTempDirGuard,
 };
 pub use transport::{
     normalize_pi_session_event, PiBridgeFuture, PiBridgeHandler, PiBridgeRequest,

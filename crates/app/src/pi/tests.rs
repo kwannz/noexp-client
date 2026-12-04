@@ -853,3 +853,108 @@ fn proptest_managed_skills_dir_allows_read_only_and_blocks_writes_or_escapes() {
         )
         .expect("proptest managed_skills_dir read-only boundary");
 }
+
+#[test]
+fn proptest_inflight_stream_journal_recovers_arbitrary_deltas_and_attempt_resets() {
+    let mut runner = TestRunner::new(ProptestConfig::with_cases(12));
+    runner
+        .run(
+            &(
+                prop::collection::vec("[a-zA-Z0-9 _\\-\\n]{1,24}", 0..4),
+                any::<bool>(),
+                prop::collection::vec("[a-zA-Z0-9 _\\-\\n]{1,24}", 1..6),
+            ),
+            |(pre_chunks, do_reset, post_chunks)| {
+                let tmp = tempfile::tempdir().expect("tempdir");
+                let db_path = tmp.path().join("crash.db");
+                let inflight_dir = tmp.path().join("pi").join("inflight");
+                let conv_id: String;
+                let asst_id: String;
+                {
+                    let ctx = AppContext::open_with_secret_mode(&db_path, SecretBackendMode::File)
+                        .expect("ctx1");
+                    let conv = ctx
+                        .create_conversation(Some("Crash Journal".into()), None, None)
+                        .expect("conv");
+                    conv_id = conv.id.clone();
+                    let user = ctx
+                        .store
+                        .add_message_branch(
+                            &conv_id,
+                            None,
+                            kernel::MessageRole::User,
+                            None,
+                            "prompt".into(),
+                            None,
+                            Vec::new(),
+                            None,
+                        )
+                        .expect("user");
+                    let asst = ctx
+                        .store
+                        .add_message_branch(
+                            &conv_id,
+                            Some(user.id),
+                            kernel::MessageRole::Assistant,
+                            Some(kernel::DEFAULT_MODEL_ID.into()),
+                            String::new(),
+                            None,
+                            Vec::new(),
+                            None,
+                        )
+                        .expect("asst");
+                    asst_id = asst.id;
+                    ctx.store
+                        .upsert_run_state(
+                            "run-crash-prop",
+                            None,
+                            &conv_id,
+                            &asst_id,
+                            kernel::DEFAULT_MODEL_ID,
+                            kernel::RunPhase::Streaming,
+                        )
+                        .expect("run_state");
+                    let sink: Arc<dyn EventSink> = Arc::new(|_: RunEvent| {});
+                    let seq = PiRunSequencer::with_usage_tracker(
+                        "run-crash-prop".into(),
+                        None,
+                        conv_id.clone(),
+                        asst_id.clone(),
+                        None,
+                        Arc::clone(&ctx.store),
+                        None,
+                        sink,
+                    )
+                    .with_crash_journal_dir(inflight_dir.clone());
+                    for c in &pre_chunks {
+                        seq.emit_delta(c);
+                    }
+                    if do_reset {
+                        seq.handle_proxy_event(kernel::pi::PiProxyEvent::AttemptReset {
+                            attempt: 2,
+                            reason_code: "NET-502".into(),
+                        });
+                    }
+                    for c in &post_chunks {
+                        seq.emit_delta(c);
+                    }
+                }
+                assert!(inflight_dir.join(format!("{asst_id}.stream")).exists());
+                let expected = if do_reset {
+                    post_chunks.concat()
+                } else {
+                    format!("{}{}", pre_chunks.concat(), post_chunks.concat())
+                };
+                let ctx2 = AppContext::open_with_secret_mode(&db_path, SecretBackendMode::File)
+                    .expect("ctx2");
+                let tree = ctx2.get_conversation_tree(&conv_id).expect("tree");
+                assert_eq!(
+                    tree.nodes.get(&asst_id).map(|n| n.content.as_str()),
+                    Some(expected.as_str())
+                );
+                assert!(!inflight_dir.exists());
+                Ok(())
+            },
+        )
+        .expect("proptest inflight crash journal recovery");
+}

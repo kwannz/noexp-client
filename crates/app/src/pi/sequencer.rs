@@ -2,6 +2,9 @@
 //! 边界与依赖：位于 `crates/app/src/pi`，依赖 `store::SqliteStore` 与 `kernel` 事件契约，不接触子进程或网络套接字。
 //! 核心不变量/约束：终态事件至多发出一次，且终态关闭后绝对零后续事件；根回合每条网关 `Usage` 同步写入按请求计费台账。
 
+use std::fs::{File, OpenOptions};
+use std::io::{Seek, SeekFrom, Write};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -32,6 +35,26 @@ struct SequencerState {
     compaction_threshold: Option<u64>,
     reported_usage: Vec<GatewayReportedUsage>,
     terminal_proxy_error: Option<(String, String, bool)>,
+    journal_path: Option<PathBuf>,
+    journal_file: Option<File>,
+}
+
+fn cleanup_journal(st: &mut SequencerState) {
+    st.journal_file = None;
+    if let Some(ref path) = st.journal_path {
+        let _removed = std::fs::remove_file(path);
+        if let Some(parent) = path.parent() {
+            let _removed_dir = std::fs::remove_dir(parent);
+        }
+    }
+}
+
+impl Drop for SequencerState {
+    fn drop(&mut self) {
+        if self.closed {
+            cleanup_journal(self);
+        }
+    }
 }
 
 fn add_opt(acc: &mut Option<u64>, val: Option<u32>) {
@@ -128,8 +151,17 @@ impl PiRunSequencer {
                 compaction_threshold: None,
                 reported_usage: Vec::new(),
                 terminal_proxy_error: None,
+                journal_path: None,
+                journal_file: None,
             })),
         }
+    }
+
+    pub fn with_crash_journal_dir(self, dir: PathBuf) -> Self {
+        if !self.message_id.is_empty() {
+            self.lock_state().journal_path = Some(dir.join(format!("{}.stream", self.message_id)));
+        }
+        self
     }
 
     fn lock_state(&self) -> std::sync::MutexGuard<'_, SequencerState> {
@@ -340,6 +372,24 @@ impl PiRunSequencer {
                 }
             }
             st.streamed_text.push_str(delta);
+            if st.journal_file.is_none() {
+                if let Some(ref path) = st.journal_path {
+                    if let Some(parent) = path.parent() {
+                        let _mk = std::fs::create_dir_all(parent);
+                    }
+                    let mut opts = OpenOptions::new();
+                    opts.create(true).write(true).truncate(true);
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::OpenOptionsExt;
+                        opts.mode(0o600);
+                    }
+                    st.journal_file = opts.open(path).ok();
+                }
+            }
+            if let Some(ref mut file) = st.journal_file {
+                let _wrote = file.write_all(delta.as_bytes());
+            }
             let seq = st.next_seq;
             st.next_seq += 1;
             RunDeltaPayload {
@@ -423,6 +473,12 @@ impl PiRunSequencer {
                     st.attempt = attempt;
                     st.streamed_text.clear();
                     st.streamed_reasoning.clear();
+                    if let Some(ref mut file) = st.journal_file {
+                        let _trunc = file.set_len(0);
+                        let _rewound = file.seek(SeekFrom::Start(0));
+                    } else if let Some(ref path) = st.journal_path {
+                        let _rm = std::fs::remove_file(path);
+                    }
                     let seq = st.next_seq;
                     st.next_seq += 1;
                     RunAttemptResetPayload {
@@ -513,6 +569,7 @@ impl PiRunSequencer {
             }
             st.closed = true;
             st.phase = RunPhase::Completed;
+            cleanup_journal(&mut st);
             let seq_phase = st.next_seq;
             st.next_seq += 2;
             (
@@ -554,6 +611,7 @@ impl PiRunSequencer {
             }
             st.closed = true;
             st.phase = RunPhase::Cancelled;
+            cleanup_journal(&mut st);
             let seq = st.next_seq;
             st.next_seq += 1;
             RunEvent::Phase(self.mk_phase_payload(RunPhase::Cancelled, detail.clone(), seq, true))
@@ -585,6 +643,7 @@ impl PiRunSequencer {
             }
             st.closed = true;
             st.phase = RunPhase::Failed;
+            cleanup_journal(&mut st);
             let seq_err = st.next_seq;
             st.next_seq += 2;
             (

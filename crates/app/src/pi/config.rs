@@ -376,36 +376,6 @@ fn canonicalize_mcp_path(path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
-fn has_only_normal_absolute_components(path: &Path) -> bool {
-    path.is_absolute()
-        && path.components().all(|c| {
-            matches!(
-                c,
-                std::path::Component::RootDir
-                    | std::path::Component::Prefix(_)
-                    | std::path::Component::Normal(_)
-            )
-        })
-}
-
-fn path_starts_with_platform(path: &Path, prefix: &Path) -> bool {
-    let mut p_it = path.components();
-    for pc in prefix.components() {
-        let Some(cand) = p_it.next() else {
-            return false;
-        };
-        let eq = if cfg!(any(target_os = "macos", windows)) {
-            cand.as_os_str().eq_ignore_ascii_case(pc.as_os_str())
-        } else {
-            cand == pc
-        };
-        if !eq {
-            return false;
-        }
-    }
-    true
-}
-
 pub(crate) fn is_allowed_mcp_host_file_path(
     candidate: &Path,
     data_dir: &Path,
@@ -418,13 +388,11 @@ pub(crate) fn is_allowed_mcp_host_file_path(
         return false;
     }
     let cand_canon = canonicalize_mcp_path(candidate);
-    if !has_only_normal_absolute_components(&cand_canon) {
-        return false;
-    }
     let data_canon = canonicalize_mcp_path(data_dir);
     let home_canon = canonicalize_mcp_path(home_dir);
-    if path_starts_with_platform(&cand_canon, &data_canon)
-        || path_starts_with_platform(&data_canon, &cand_canon)
+    if drivers::pi::is_under_denied_prefix(candidate, &data_canon)
+        || drivers::pi::is_under_denied_prefix(&cand_canon, &data_canon)
+        || drivers::pi::is_under_denied_prefix(&data_canon, &cand_canon)
     {
         return false;
     }
@@ -446,7 +414,7 @@ pub(crate) fn is_allowed_mcp_host_file_path(
         "AppData/Roaming/noexp",
         "AppData/Local/noexp",
     ] {
-        if path_starts_with_platform(&cand_canon, &home_canon.join(denied_rel)) {
+        if drivers::pi::is_under_denied_prefix(&cand_canon, &home_canon.join(denied_rel)) {
             return false;
         }
     }
@@ -548,7 +516,8 @@ pub struct LaunchSpecParams<'a> {
     pub append_system_prompts: Vec<String>,
     pub skills: Vec<PathBuf>,
     pub enable_builtin_mcp: bool,
-    pub proxy_port: u16,
+    pub proxy_port: Option<u16>,
+    pub proxy_uds_path: Option<PathBuf>,
 }
 
 pub fn build_launch_spec(params: LaunchSpecParams<'_>) -> AppResult<PiLaunchSpec> {
@@ -622,6 +591,12 @@ pub fn build_launch_spec(params: LaunchSpecParams<'_>) -> AppResult<PiLaunchSpec
     spec.system_prompt = params.system_prompt;
     spec.append_system_prompts = params.append_system_prompts;
     spec.extra_env = extra_env;
+    let allow_outbound_network = params.mode != PermissionMode::Plan;
+    let proxy_uds_path = if !allow_outbound_network && params.proxy_port.is_some() {
+        params.proxy_uds_path
+    } else {
+        None
+    };
     spec.sandbox = PiSandboxPolicy {
         workspace_root: params.workspace_root,
         data_dir: Some(params.paths.data_dir.clone()),
@@ -630,8 +605,9 @@ pub fn build_launch_spec(params: LaunchSpecParams<'_>) -> AppResult<PiLaunchSpec
         session_file,
         read_only_paths,
         read_only_workspace: params.mode == PermissionMode::Plan,
-        loopback_proxy_port: Some(params.proxy_port),
-        allow_outbound_network: params.mode != PermissionMode::Plan,
+        loopback_proxy_port: params.proxy_port,
+        proxy_uds_path,
+        allow_outbound_network,
         allow_unsandboxed: false,
         hook_active: false,
     };
@@ -660,11 +636,13 @@ mod tests {
         runner
             .run(&strategy, |(mode, enable_mcp, has_ws, proxy_port)| {
                 let tmp = tempfile::tempdir().expect("tempdir");
-                let paths = PiRuntimePaths::from_data_dir(tmp.path());
+                let paths = PiRuntimePaths::from_data_dir(&tmp.path().join("data"));
                 paths.ensure_dirs().expect("ensure dirs");
                 let ws_dir = tmp.path().join("ws");
                 fs::create_dir_all(&ws_dir).expect("ws dir");
 
+                let uds_sock = tmp.path().join("proxy.sock");
+                fs::write(&uds_sock, b"").expect("uds sock stub");
                 let spec = build_launch_spec(LaunchSpecParams {
                     paths: &paths,
                     agent_dir_override: None,
@@ -684,7 +662,8 @@ mod tests {
                     append_system_prompts: Vec::new(),
                     skills: Vec::new(),
                     enable_builtin_mcp: enable_mcp,
-                    proxy_port,
+                    proxy_port: Some(proxy_port),
+                    proxy_uds_path: Some(uds_sock.clone()),
                 })
                 .expect("build_launch_spec");
 
@@ -698,6 +677,30 @@ mod tests {
                     mode != PermissionMode::Plan
                 );
                 assert_eq!(spec.sandbox.loopback_proxy_port, Some(proxy_port));
+                assert_eq!(
+                    spec.sandbox.proxy_uds_path,
+                    (mode == PermissionMode::Plan).then_some(uds_sock)
+                );
+
+                // Linux bwrap must build cleanly in ALL modes (including Plan & read-only delegates)!
+                let run_tmp = tmp.path().join("run_tmp");
+                let home = tmp.path().join("home");
+                let pi_bin = tmp.path().join("pi-bin");
+                fs::create_dir_all(&run_tmp).expect("run_tmp");
+                fs::create_dir_all(&home).expect("home");
+                fs::write(&pi_bin, b"bin").expect("pi_bin");
+                let bwrap = drivers::pi::build_pi_linux_bwrap_args(
+                    &spec.sandbox,
+                    &run_tmp,
+                    &home,
+                    &pi_bin,
+                    &["--mode".into(), "rpc".into()],
+                )
+                .expect("linux bwrap args must succeed for Plan, Collaborate, and Yolo");
+                assert_eq!(
+                    bwrap.iter().any(|a| a == "--unshare-net"),
+                    mode == PermissionMode::Plan
+                );
                 Ok(())
             })
             .expect("proptest");

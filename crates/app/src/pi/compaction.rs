@@ -194,7 +194,11 @@ async fn execute_manual_compaction_inner(
         append_system_prompts: Vec::new(),
         skills: Vec::new(),
         enable_builtin_mcp: false,
-        proxy_port: args.proxy.port(),
+        proxy_port: Some(args.proxy.port()),
+        proxy_uds_path: args
+            .proxy
+            .unix_socket_path()
+            .map(std::path::Path::to_path_buf),
     })?;
 
     let (grant, _proxy_lease, _sideband_rx) = args.proxy.issue_scoped_run_grant(
@@ -441,7 +445,8 @@ mod tests {
             append_system_prompts: Vec::new(),
             skills: Vec::new(),
             enable_builtin_mcp: false,
-            proxy_port: 18080,
+            proxy_port: Some(18080),
+            proxy_uds_path: None,
         })
         .expect("spec");
 

@@ -299,4 +299,61 @@ async fn ws_pool_reuses_across_separate_turn_leases_and_isolates_lanes_conversat
     proxy.set_ws_idle_ttl(Duration::from_millis(20)).await;
     tokio::time::sleep(Duration::from_millis(35)).await;
     assert_eq!(proxy.pooled_ws_lane_count().await, 0);
+
+    // 6. Unix domain socket bridge (#132 #1b): 0600 permissions, Host+Bearer enforcement, and shutdown cleanup.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::UnixStream;
+
+        let uds_path = proxy
+            .unix_socket_path()
+            .expect("unix socket path")
+            .to_path_buf();
+        let mode = std::fs::metadata(&uds_path)
+            .expect("uds meta")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600, "proxy UDS must be strictly 0600");
+
+        let (g_uds, _l_uds, _sb_uds) = proxy
+            .issue_run_grant(PiProxyRunSpec {
+                run_id: "run-uds".into(),
+                conversation_id: "conv-uds".into(),
+                ..PiProxyRunSpec::default()
+            })
+            .expect("uds grant");
+
+        let body = serde_json::json!({
+            "model": kernel::DEFAULT_MODEL_ID,
+            "input": [{"role": "user", "content": "over uds"}],
+            "stream": false
+        })
+        .to_string();
+        let raw_http = format!(
+            "POST /v1/responses HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            proxy.port(),
+            g_uds.token,
+            body.len(),
+            body
+        );
+        let mut stream = UnixStream::connect(&uds_path).await.expect("connect uds");
+        stream
+            .write_all(raw_http.as_bytes())
+            .await
+            .expect("write uds");
+        let mut resp_bytes = Vec::new();
+        stream.read_to_end(&mut resp_bytes).await.expect("read uds");
+        let resp_str = String::from_utf8_lossy(&resp_bytes);
+        assert!(resp_str.starts_with("HTTP/1.1 200 OK"), "{resp_str}");
+        assert!(resp_str.contains("\"status\":\"completed\""), "{resp_str}");
+
+        proxy.shutdown();
+        assert!(
+            !uds_path.exists(),
+            "proxy UDS socket must be removed on shutdown"
+        );
+    }
 }

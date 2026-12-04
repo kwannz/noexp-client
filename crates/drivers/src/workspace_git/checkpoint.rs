@@ -53,7 +53,7 @@ async fn run_cp_git(
         .await
         .map_err(|err| match err {
             ProcessError::Spawn { .. } => AppError::coded(
-                "GIT-030",
+                "GIT-035",
                 ErrorClass::UserFixable,
                 format!("Failed to launch git binary '{git_bin}' for checkpoint: {err}"),
             ),

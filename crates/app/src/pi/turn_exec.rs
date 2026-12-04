@@ -888,7 +888,8 @@ impl PiRuntime {
             append_system_prompts: system_extras,
             skills: skill_files,
             enable_builtin_mcp: profile.has_enabled_mcp,
-            proxy_port: proxy.port(),
+            proxy_port: Some(proxy.port()),
+            proxy_uds_path: proxy.unix_socket_path().map(Path::to_path_buf),
         })?;
         Ok((profile.enabled_mcp_tools, cwd, spec))
     }

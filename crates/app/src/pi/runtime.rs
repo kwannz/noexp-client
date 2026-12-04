@@ -400,7 +400,8 @@ impl PiRuntime {
             Arc::clone(self.store()),
             Some(Arc::clone(&self.inner.usage_tracker)),
             Arc::clone(&sink),
-        );
+        )
+        .with_crash_journal_dir(self.paths().data_dir.join("pi").join("inflight"));
 
         let (cancel_tx, cancel_rx) = watch::channel(false);
         let (done_tx, done_rx) = watch::channel(false);

@@ -607,7 +607,9 @@ fn stage7a_dispatch_plugins_rules_roles_telemetry_and_diagnose() {
             .join("..")
             .join("examples")
             .join("mcp-demo-plugin")
-            .join("server.mjs");
+            .join("server.mjs")
+            .canonicalize()
+            .expect("examples/mcp-demo-plugin/server.mjs must exist");
         let demo_path_str = demo_server.to_string_lossy().to_string();
         let reg_val = ctx
             .dispatch(

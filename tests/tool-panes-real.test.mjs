@@ -12,7 +12,7 @@ import { ensureTestDistDir } from "./helpers/dist.mjs";
 import { connect } from "../bench/lib/client.mjs";
 import { BENCH_MODEL, createGateway } from "../bench/lib/gateway.mjs";
 import { startServer } from "../bench/lib/server.mjs";
-import { makeWorkspace, plainTurn } from "../bench/lib/tools.mjs";
+import { APPROVE_ONCE, makeWorkspace, plainTurn, toolTurn } from "../bench/lib/tools.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { chromiumExecutable, clickButton, clickElement, holdCommand, pressKey, selectHistoryItem, startTestChromium, until } from "./helpers/chromium.mjs";
 import { cleanupResources } from "./helpers/cleanup.mjs";
@@ -348,7 +348,13 @@ test("[UX-01] tool panes: unbound empty state, focus after close and cancel, 390
     });
 
     await t.test("a rollback that finishes after leaving its task reports only in that task", async () => {
-      const turn = await plainTurn({ client, gateway }, reviewA.id, "ux01-review-turn", "look", "Looked.");
+      const turn = await toolTurn(
+        { client, gateway },
+        reviewA.id,
+        "ux01-review-turn",
+        [{ name: "write", args: { path: "cp.txt", content: "cp\n" } }],
+        { onApproval: APPROVE_ONCE, finalText: "Looked." },
+      );
       assert.equal(turn.timedOut, false, "The real turn finishes");
       const status = await client.command("get_workspace_status", { conversationId: reviewA.id });
       assert.ok(status.checkpoints?.length > 0, "The real turn leaves a checkpoint");
@@ -395,7 +401,13 @@ test("[UX-01] tool panes: unbound empty state, focus after close and cancel, 390
       const pane = '[data-testid="review-pane"]', notice = '[data-testid="review-notice"]';
       const noticeText = () => js(`document.querySelector(${JSON.stringify(notice)})?.textContent ?? ""`);
       // Task B gets a real turn checkpoint and a change after it, so it has a file to revert.
-      const turn = await plainTurn({ client, gateway }, reviewB.id, "ux01-review-turn-b", "look", "Looked.");
+      const turn = await toolTurn(
+        { client, gateway },
+        reviewB.id,
+        "ux01-review-turn-b",
+        [{ name: "write", args: { path: "cp-b.txt", content: "cp\n" } }],
+        { onApproval: APPROVE_ONCE, finalText: "Looked." },
+      );
       assert.equal(turn.timedOut, false, "Task B's real turn finishes");
       writeFileSync(path.join(repoB, "b.txt"), "changed in task B after its turn\n");
       // The previous step left task A shown with Review open; its rollback lands while Review is hidden.

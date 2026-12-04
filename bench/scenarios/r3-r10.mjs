@@ -20,7 +20,7 @@ import { Scorecard } from "../lib/scorecard.mjs";
 import { newConversation, startGroup } from "../lib/group.mjs";
 import { BENCH_MODEL } from "../lib/gateway.mjs";
 import { killAllServers } from "../lib/server.mjs";
-import { APPROVE_ONCE, DENY, bindWorkspace, git, makeWorkspace, plainTurn } from "../lib/tools.mjs";
+import { APPROVE_ONCE, DENY, bindWorkspace, git, makeWorkspace, plainTurn, toolTurn } from "../lib/tools.mjs";
 import { serverBinary } from "../../scripts/lib/server-binary.mjs";
 
 function sha256File(filePath) {
@@ -45,21 +45,37 @@ async function checkR3(ctx, g, card, out) {
   const conv = (await newConversation(g, "r3 checkpoint bench")).id;
   await bindWorkspace(g, conv, ws, "collaborate");
 
-  // Run a real turn -> auto-creates an R3 checkpoint under refs/noexp/checkpoints/<conv>/<turn>/<id>
-  await plainTurn(g, conv, "R3_TURN1", "inspect app", "Turn 1 complete.");
+  // Turn 1 (pure Q&A): conservative lazy checkpoint creates 0 Git checkpoints on pure chat turns!
+  await plainTurn(g, conv, "R3_TURN1_QA", "inspect app", "Pure Q&A complete.");
+  const statusAfterQa = await g.client.command("get_workspace_status", { conversationId: conv });
+  const refsAfterQa = git(ws, "for-each-ref", "--format=%(refname)", `refs/noexp/checkpoints/${conv}/`).trim();
+  const pureQaZeroCheckpoints = (statusAfterQa.checkpoints ?? []).length === 0 && refsAfterQa === "";
+
+  // Turn 2 (mutating turn): beforeToolCall lazily captures pre-mutation state under refs/noexp/checkpoints/<conv>/2/<id>
+  await toolTurn(
+    g,
+    conv,
+    "R3_TURN2_MUT",
+    [
+      {
+        name: "bash",
+        args: {
+          command:
+            "printf 'MUTATED\\n' > app.txt && printf 'MUTATED-UNTRACKED\\n' > untracked_before.txt && printf 'must be removed\\n' > post_turn_extra.txt",
+        },
+      },
+    ],
+    { onApproval: APPROVE_ONCE, finalText: "Turn 2 complete." },
+  );
 
   const statusAfterTurn = await g.client.command("get_workspace_status", { conversationId: conv });
-  const turnCp = (statusAfterTurn.checkpoints ?? []).find((c) => c.label === "Turn 1") ?? statusAfterTurn.checkpoints?.[0];
+  const turnCp = (statusAfterTurn.checkpoints ?? []).find((c) => c.label === "Turn 2") ?? statusAfterTurn.checkpoints?.[0];
   const u13Refs = git(ws, "for-each-ref", "--format=%(refname)", `refs/noexp/checkpoints/${conv}/`).trim();
   const headAfterCp = git(ws, "rev-parse", "HEAD").trim();
   const indexAfterCp = sha256File(path.join(ws, ".git", "index"));
+  const mutatedBeforeRb = fs.readFileSync(path.join(ws, "app.txt"), "utf8") === "MUTATED\n";
 
-  // Mutate working tree + add a post-turn file
-  fs.writeFileSync(path.join(ws, "app.txt"), "MUTATED\n");
-  fs.writeFileSync(path.join(ws, "untracked_before.txt"), "MUTATED-UNTRACKED\n");
-  fs.writeFileSync(path.join(ws, "post_turn_extra.txt"), "must be removed\n");
-
-  // Rollback to before Turn 1
+  // Rollback to before Turn 2 mutation
   const rb = turnCp
     ? await g.client.commandRaw("rollback_checkpoint", {
         conversationId: conv,
@@ -83,8 +99,10 @@ async function checkR3(ctx, g, card, out) {
   const refsAfterDelete = git(ws, "for-each-ref", "--format=%(refname)", `refs/noexp/checkpoints/${conv}/`).trim();
 
   const ok =
+    pureQaZeroCheckpoints &&
+    mutatedBeforeRb &&
     Boolean(turnCp) &&
-    u13Refs.includes(`refs/noexp/checkpoints/${conv}/1/`) &&
+    u13Refs.includes(`refs/noexp/checkpoints/${conv}/2/`) &&
     headAfterCp === headBefore &&
     indexAfterCp === indexShaBefore &&
     rb.status === 200 &&
@@ -98,6 +116,8 @@ async function checkR3(ctx, g, card, out) {
     refsAfterDelete === "";
 
   out.R3 = {
+    pureQaZeroCheckpoints,
+    mutatedBeforeRb,
     turnCpId: turnCp?.id ?? null,
     u13Refs,
     headUnchanged: headAfterCp === headBefore && headAfterRb === headBefore,
@@ -113,11 +133,11 @@ async function checkR3(ctx, g, card, out) {
 
   card.check(
     "R3",
-    "Rollback to before turn N restores byte-identical files while HEAD & user .git/index stay untouched",
+    "Lazy checkpoint & rollback: 0 checkpoints on pure Q&A, pre-mutation snapshot & byte-identical rollback on mutating turns",
     "must",
-    "byte-identical files, extra removed, HEAD & index SHA-256 unchanged, U13 refs cleaned on delete",
+    "pure Q&A 0 checkpoints, mutating turn restores byte-identical files, HEAD & index SHA-256 unchanged, U13 refs cleaned on delete",
     ok,
-    `u13=${Boolean(u13Refs)} restored=${appRestored && untrackedRestored && extraRemoved} headSame=${out.R3.headUnchanged} indexSame=${out.R3.indexUnchanged} safetyCp=${hasSafetyCp} cleanOnDelete=${refsAfterDelete === ""}`,
+    `pureQaZero=${pureQaZeroCheckpoints} u13=${Boolean(u13Refs)} restored=${appRestored && untrackedRestored && extraRemoved} headSame=${out.R3.headUnchanged} indexSame=${out.R3.indexUnchanged} safetyCp=${hasSafetyCp} cleanOnDelete=${refsAfterDelete === ""}`,
   );
 }
 

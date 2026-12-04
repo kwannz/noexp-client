@@ -297,7 +297,8 @@ impl PiRuntime {
             append_system_prompts: setup.append_system_prompts,
             skills: Vec::new(),
             enable_builtin_mcp: profile.has_enabled_mcp,
-            proxy_port: proxy.port(),
+            proxy_port: Some(proxy.port()),
+            proxy_uds_path: proxy.unix_socket_path().map(std::path::Path::to_path_buf),
         })?;
         let sequencer = PiRunSequencer::with_usage_tracker(
             setup.run_id,

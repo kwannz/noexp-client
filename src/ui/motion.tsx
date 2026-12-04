@@ -78,7 +78,12 @@ export function usePresence(open: boolean, exit: MotionToken) {
     () => runAnimatedMountEffect({ open, exitMs: motionDurationMs(exit), reducedMotion: reduced, setMounted, setVisible }),
     [open, exit, reduced],
   );
-  return { mounted: mounted || open, visible, exiting: mounted && !open };
+  const effectiveMounted = open || (mounted && !reduced);
+  return {
+    mounted: effectiveMounted,
+    visible: open && (visible || reduced),
+    exiting: effectiveMounted && !open,
+  };
 }
 
 export function usePresentValue<T>(value: T | null, exit: MotionToken) {
@@ -131,8 +136,10 @@ export function usePresenceList<T>(
   }, [leaving, reduced]);
 
   const rendered = items.map((item) => ({ key: keyOf(item), item, exiting: false }));
-  for (const entry of [...leaving].sort((a, b) => a.index - b.index)) {
-    rendered.splice(Math.min(entry.index, rendered.length), 0, { key: entry.key, item: entry.item, exiting: true });
+  if (!reduced) {
+    for (const entry of [...leaving].sort((a, b) => a.index - b.index)) {
+      rendered.splice(Math.min(entry.index, rendered.length), 0, { key: entry.key, item: entry.item, exiting: true });
+    }
   }
   return rendered;
 }

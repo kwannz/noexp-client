@@ -20,6 +20,7 @@ import noexpPiExtension, {
   BRIDGED_TOOL_NAMES,
   createNoexpPiExtension,
   findForbiddenSecretAccess,
+  startUdsLoopbackRelay,
 } from "../sidecar/pi-extension/noexp.ts";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -856,5 +857,38 @@ test("real pi v1.7.0 RPC smoke + end-to-end proxy bearer token, recall, bridged 
     if (rpc) await rpc.close();
     await new Promise((resolveClose) => gatewayServer.close(resolveClose));
     await rm(scratchRoot, { recursive: true, force: true });
+  }
+});
+
+test("startUdsLoopbackRelay bridges loopback HTTP/SSE transparently to Unix domain socket (#132 #1b)", async () => {
+  if (process.platform === "win32") return;
+  const sockDir = await mkdtemp(path.join("/tmp", "nxp-uds-"));
+  const sockPath = path.join(sockDir, "p.sock");
+  let seenHost = "";
+  let seenAuth = "";
+  const udsServer = http.createServer((req, res) => {
+    seenHost = req.headers.host ?? "";
+    seenAuth = req.headers.authorization ?? "";
+    res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" });
+    res.write('data: {"type":"response.output_text.delta","delta":"uds-ok"}\n\n');
+    res.end('data: [DONE]\n\n');
+  });
+  await new Promise((resolveListen) => udsServer.listen(sockPath, resolveListen));
+  const relay = await startUdsLoopbackRelay(sockPath, 0);
+  try {
+    const resp = await fetch(`http://127.0.0.1:${relay.port}/v1/responses`, {
+      method: "POST",
+      headers: { Authorization: "Bearer rt_uds_123", "Content-Type": "application/json" },
+      body: JSON.stringify({ model: "gpt-5.4", input: "ping" }),
+    });
+    assert.equal(resp.status, 200);
+    const text = await resp.text();
+    assert.ok(text.includes("uds-ok"), text);
+    assert.equal(seenHost, `127.0.0.1:${relay.port}`);
+    assert.equal(seenAuth, "Bearer rt_uds_123");
+  } finally {
+    await relay.close();
+    await new Promise((resolveClose) => udsServer.close(resolveClose));
+    await rm(sockDir, { recursive: true, force: true });
   }
 });

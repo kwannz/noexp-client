@@ -13,7 +13,7 @@ import { ensureTestDistDir } from "./helpers/dist.mjs";
 import { connect } from "../bench/lib/client.mjs";
 import { BENCH_MODEL, createGateway } from "../bench/lib/gateway.mjs";
 import { startServer } from "../bench/lib/server.mjs";
-import { makeWorkspace, plainTurn } from "../bench/lib/tools.mjs";
+import { APPROVE_ONCE, makeWorkspace, plainTurn, toolTurn } from "../bench/lib/tools.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { chromiumExecutable, clickButton, clickElement, selectHistoryItem, startTestChromium, until } from "./helpers/chromium.mjs";
 
@@ -41,7 +41,29 @@ test("[CREAO-05] the running app removes a slide draft at startup, on a truncati
     const deck = await client.command("create_conversation", { title: "Deck chat", activeModel: BENCH_MODEL });
     await client.command("bind_workspace", { conversationId: deck.id, workspaceRoot: makeWorkspace(dir, "repo", { "notes.txt": "notes\n" }) });
     const one = await plainTurn(g, deck.id, "creao05-one", "first", "# Kept deck\nTurn one");
-    const two = await plainTurn(g, deck.id, "creao05-two", "second", "# Dropped deck\nTurn two");
+    const two = await toolTurn(
+      g,
+      deck.id,
+      "creao05-two",
+      [{ name: "write", args: { path: "turn2.txt", content: "turn 2\n" } }],
+      {
+        content: "[[creao05-two]] second",
+        onApproval: APPROVE_ONCE,
+        script: (_r, seq) =>
+          seq === 0
+            ? {
+                chunks: [],
+                toolCalls: [
+                  {
+                    id: "call_creao05-two_0",
+                    name: "write",
+                    arguments: JSON.stringify({ path: "turn2.txt", content: "turn 2\n" }),
+                  },
+                ],
+              }
+            : { chunks: ["# Dropped deck\nTurn two"] },
+      },
+    );
     assert.equal(one.timedOut || two.timedOut, false, "both real turns finish");
     const checkpoints = (await client.command("get_workspace_status", { conversationId: deck.id })).checkpoints ?? [];
     assert.ok(checkpoints.some((cp) => cp.label === "Turn 2"), "the second turn leaves its own checkpoint");

@@ -5,6 +5,7 @@
  */
 
 import { lstatSync, readlinkSync, realpathSync } from "node:fs";
+import { connect as connectNet, createServer as createNetServer, type Server as NetServer, type Socket as NetSocket } from "node:net";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import {
@@ -23,19 +24,9 @@ import {
   type ToolResult,
 } from "./tools.ts";
 
-export {
-  BRIDGED_TOOL_NAMES,
-  type BridgedToolName,
-  isJsonObject,
-  isJsonValue,
-  type JsonObject,
-  type JsonValue,
-  type ToolContentBlock,
-  type ToolResult,
-};
+export { BRIDGED_TOOL_NAMES, type BridgedToolName, isJsonObject, isJsonValue, type JsonObject, type JsonValue, type ToolContentBlock, type ToolResult };
 
 export const BRIDGE_PREFIX = "__noexp_bridge_v1__:" as const;
-
 export const BRIDGE_TITLES = {
   beforeToolCall: `${BRIDGE_PREFIX}before_tool_call`,
   getProxyToken: `${BRIDGE_PREFIX}get_proxy_token`,
@@ -44,11 +35,7 @@ export const BRIDGE_TITLES = {
   execTool: `${BRIDGE_PREFIX}exec_tool`,
 } as const;
 
-export interface EditorDialogOptions {
-  readonly signal?: AbortSignal;
-  readonly timeout?: number;
-}
-
+export interface EditorDialogOptions { readonly signal?: AbortSignal; readonly timeout?: number }
 export interface ExtensionUIContext {
   editor(title: string, prefill?: string, options?: EditorDialogOptions): Promise<string | undefined>;
   notify?(message: string, notifyType?: "info" | "warning" | "error"): void;
@@ -223,6 +210,62 @@ export type GuardDecision =
 
 function isValidBearerToken(candidate: unknown): candidate is string {
   return typeof candidate === "string" && candidate.length > 0 && candidate.trim() === candidate && !/[\s\r\n\0]/.test(candidate);
+}
+
+export interface UdsRelayHandle {
+  readonly port: number;
+  close(): Promise<void>;
+}
+
+export async function startUdsLoopbackRelay(udsPath: string, port: number): Promise<UdsRelayHandle> {
+  const peers = new Set<NetSocket>();
+  const server: NetServer = createNetServer((client) => {
+    const upstream = connectNet({ path: udsPath });
+    peers.add(client);
+    peers.add(upstream);
+    const dropBoth = (): void => { client.destroy(); upstream.destroy(); };
+    client.on("close", () => peers.delete(client));
+    upstream.on("close", () => peers.delete(upstream));
+    client.on("error", dropBoth);
+    upstream.on("error", dropBoth);
+    client.pipe(upstream);
+    upstream.pipe(client);
+  });
+  await new Promise<void>((resolveListen, rejectListen) => {
+    server.once("error", rejectListen);
+    server.listen(port, "127.0.0.1", () => { server.removeListener("error", rejectListen); resolveListen(); });
+  });
+  server.unref();
+  const addr = server.address();
+  return {
+    port: typeof addr === "object" && addr !== null ? addr.port : port,
+    close: () => {
+      for (const s of peers) s.destroy();
+      return new Promise<void>((res) => server.close(() => res()));
+    },
+  };
+}
+
+let activeUdsRelayKey: string | null = null;
+let activeUdsRelayPromise: Promise<UdsRelayHandle> | null = null;
+
+async function ensureConfiguredUdsRelay(): Promise<void> {
+  const udsPath = process.env.PI_GATEWAY_UDS?.trim();
+  const rawPort = process.env.PI_GATEWAY_PORT?.trim();
+  if (!udsPath || !rawPort) return;
+  const port = Number(rawPort);
+  if (!Number.isInteger(port) || port <= 0 || port > 65535) {
+    throw new Error(`Invalid PI_GATEWAY_PORT '${rawPort}'`);
+  }
+  const key = `${port}:${udsPath}`;
+  if (activeUdsRelayKey !== key || activeUdsRelayPromise === null) {
+    activeUdsRelayKey = key;
+    activeUdsRelayPromise = startUdsLoopbackRelay(udsPath, port).catch((err) => {
+      activeUdsRelayPromise = null;
+      throw err;
+    });
+  }
+  await activeUdsRelayPromise;
 }
 
 const PALACE_SECRET_SEGMENT_RE = /^\.noexp_palace_[^/\\]*\.secret$/i;
@@ -630,6 +673,7 @@ export function createNoexpPiExtension(options: NoexpExtensionOptions = {}): (pi
 
     pi.on("before_agent_start", async (event, ctx) => {
       wipeProxyToken();
+      await ensureConfiguredUdsRelay();
       const { sessionId, sessionFile } = sessionMeta(ctx);
       const outcome = await callBridge({
         ctx,

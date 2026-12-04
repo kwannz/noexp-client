@@ -2421,3 +2421,165 @@ EGO-READY-01 渲染闭环补充：交付前沿真实调用路径发现自检条�
 修复：`tests/helpers/chromium.mjs` 的 `clickFound` 等待同父容器前序 `.ease-apple-in[inert]` 退场块完成卸载后再采样坐标，`tests/motion-app-real.test.mjs` 的 `pointOf` 补齐两帧几何稳定与顶层命中检测；`crates/app/src/pi/turn_exec.rs` 的 `prepare_warm_lease` 将控制命令超时对齐至 `15s`。
 
 验证：`creao-workflow-run-real.test.mjs`、`motion-app-real.test.mjs`、`tool-panes-real.test.mjs` 与全量 `pnpm test:ts`（`499/499`）零失败通过，零孤儿进程。
+
+<a id="cua-02"></a>
+### CUA-02（阶段 4 对抗审查加固）：`CuaDriver` 单调 `stop_epoch` 急停栅栏、变更动作至多一次派发与 `wait_cancelled` 收敛
+
+来源：阶段 4 三视角对抗审查（`#132` #2、#3、#5）发现：（1）`execute_action` 前后置 `capture_raw_snapshot` 吞掉 `AppError::Cancelled` 且等待 `op_lock` 的并发调用在全局急停后仍可能继续执行桌面动作；（2）`call_tool` 在子进程崩溃断连时对非幂等写动作自动重试；（3）`computer_tools.rs` 在 `watch::Receiver::changed()` 错误分支存在重复执行或 `unreachable!` 风险。
+
+修复：在 `crates/drivers/src/computer/{driver,session}.rs` 引入单调递增 `stop_epoch: Arc<AtomicU64>` 急停栅栏、透传 `AppError::Cancelled`、仅对 `initialize` 与只读查询工具允许断连单次重试（写动作与 `bring_to_front` 严格至多一次派发），并在会话重启时清空且限制 `window_cache`/`snapshot_owners` 容量上限；在 `crates/core/src/tools/computer_tools.rs` 统一切换为 `wait_cancelled(&mut rx)`。
+
+验证：`crates/drivers/tests/computer_driver_tests.rs`（含 20 组并发调度属性测试与中途崩溃至多一次测试）、`crates/core` 48 组 `proptest`、`computer_global_stop` 与 `computer_use_e2e` 全量通过。
+
+<a id="pi-harden-03"></a>
+### PI-HARDEN-03（阶段 4 对抗审查加固）：`drivers::pi` APFS 大小写不敏感 `is_under_denied_prefix` 护栏与 `bwrap` 全目录有界秘密掩码
+
+来源：阶段 4 对抗审查（`#132` #4、#7）指出 macOS APFS 下 `is_allowed_pi_read_only_path` 及嵌套子目录重拒绝需防范混合大小写与非正规分量绕过，且 Linux `bwrap` 扫描工作区敏感文件不能在 2,048 项提前截断或跳过 `node_modules`/`.git`/`target`。
+
+修复：`crates/drivers/src/pi/sandbox.rs` 统一复用 `strip_denied_prefix` 与 `has_non_normal_component` 并导出共享 `is_under_denied_prefix`；将 `bwrap` 保护文件扫描升级为覆盖 `node_modules`/`.git`/`target` 的 `collect_protected_files_bounded`（上限 `500,000` 项、深度 `64`，超限 fail-closed 返回 `PI-006`）。
+
+验证：`crates/drivers/tests/pi_sandbox_tests.rs` APFS 混合大小写 Seatbelt 实测、2,300+ 文件仓库 `bwrap` `/dev/null` 掩码及超限 fail-closed 测试全量通过。
+
+<a id="pi-harden-04"></a>
+### PI-HARDEN-04（阶段 4–7 集成加固）：Linux `Plan` `--unshare-net` UDS 网关桥接、共享 APFS 前缀护栏、MCP 零端口探测与受验委派合并
+
+来源：阶段 4 对抗审查（`#132` #1、#4b、#6）发现：（1）Linux `bwrap --unshare-net` 下 `Plan` 模式、只读子代理、`/compact` 与 stdio MCP 探测因环回命名空间隔离触发 `PI-006`；（2）`is_allowed_mcp_host_file_path` 需复用统一 APFS 护栏；（3）`delegate.rs` 需阻断未验证子运行合并并在取消或合并失败时保护/清理工作树。
+
+修复：`crates/net/src/pi_gateway_proxy.rs` 在 Unix 下并行绑定 `0700` 目录内的 `0600` Unix 域套接字，`crates/drivers/src/pi/sandbox.rs` 与 `sidecar/pi-extension/noexp.ts` 在 Linux `!allow_outbound_network`（`--unshare-net`）下仅挂载该单套接字并通过沙箱内 `127.0.0.1:<port> -> UDS` 流式桥接转发（macOS Seatbelt 保持不变）；`crates/app/src/pi/mcp.rs` 将探测 `loopback_proxy_port` 置 `None`；`crates/app/src/pi/config.rs` 复用 `drivers::pi::is_under_denied_prefix`；`crates/app/src/pi/delegate.rs` 增加 `SubRunWorktreeGuard` 且仅在 `status == "completed"` 通过验收时合并，合并失败保留现场并显式告警。
+
+验证：`crates/app/src/pi/{config,mcp}.rs`、`crates/drivers/tests/pi_sandbox_tests.rs`、`crates/net/tests/ws_pool_isolation.rs`、`tests/pi-extension.test.mjs` 与 `crates/app/tests/hotpath_speed_props.rs` 全量通过。
+
+<a id="halve-be-02"></a>
+### HALVE-BE-02（阶段 4 对抗审查瘦身）：清理 `computer_tools.rs` 死派发路径并收口 `drivers::jsonl_frame`
+
+来源：阶段 4 对抗审查（`#132` Minimalist Cuts #1、#2）识别出 `crates/core/src/tools/computer_tools.rs` 残留无生产调用的旧派发分支，且 `drivers::jsonrpc` 与 `drivers::pi::frame` 重复实现严格 LF JSONL 分帧器。
+
+修复：删除 `computer_tools.rs` 死派发代码并提取单一 `crates/drivers/src/jsonl_frame.rs`（`LineFramer` + `encode_jsonl_record`）供 `jsonrpc` 与 `pi::frame` 共用，净减 200+ 行生产 Rust 代码。
+
+验证：`cargo test -p core -p drivers --locked` 与 `node scripts/check.mjs --strict` 全量通过。
+
+<a id="gtm-01"></a>
+### GTM-01（计划 01 阶段 5）：下沉共享 `src/core/account/` 账户与就绪度核心层（`App.tsx` 单实例挂载）
+
+来源：阶段 5 GTM 体验闭环要求首页、顶栏、对话区与设置抽屉共享同一份 NOEXP 账户状态、错误恢复映射与本地能力就绪度，且严禁跨 `features/*` 互相引用或重复轮询。
+
+修复：新增 `src/core/account/{accountFlow,useNoexpAccount,recovery,readiness}.ts`，在 `src/App.tsx` 挂载唯一 `useNoexpAccount` 实例并通过 props / `ToolServices` 分发；实现覆盖 8 类网关/账户拒绝码的确定性 `recoveryActionForErrorCode` 与实时四项本地能力就绪度推导（`ego`、`computer`、`ssh`、`git`）。
+
+验证：`pnpm check --strict`（零跨层导入）、`tests/props/gtm-and-streaming.prop.test.mjs` 与 `tests/gtm-and-streaming-real.test.mjs` 全量通过。
+
+<a id="gtm-02"></a>
+### GTM-02（计划 01 阶段 5）：首屏一键 `Sign in with NOEXP` OAuth 英雄卡与实时四项能力就绪条
+
+来源：首次启动空对话主页需以零门槛一键 OAuth 登录替代繁琐手动配钥，同时如实展示真实余额/内测额度（不可用时显式标注 `unavailable`，绝不编造数字）与本地四项核心能力状态。
+
+修复：重构 `src/app/WorkspaceHome.tsx`，落地自动填充 `suggestedDeviceName` 的一键 OAuth 登录英雄区（含实时阶段反馈、重开授权页、复制链接与取消）、折叠式手动 API Key 备选入口及 `ego lite` / `cua-driver` / `OpenSSH` / `Git` 四项实时就绪条。
+
+验证：真实 Rust `server` + 隔离 Chromium `1440x900` / `390x844` 端到端回归 `tests/gtm-and-streaming-real.test.mjs` 全量通过。
+
+<a id="gtm-03"></a>
+### GTM-03（计划 01 阶段 5）：顶栏常驻余额与一键充值胶囊及对话流内联拒绝恢复卡
+
+来源：用户在桌面宽屏与 `390px` 窄屏下均需直观感知余额变化与低余额提醒，且遇到 `NET-050..053`、`NET-055`、`NET-058`、`NET-059`、`ACC-006` 时需在对话流就地一键恢复与重试，消除重复浮动报错干扰。
+
+修复：升级 `src/app/TopNav.tsx` 常驻余额与一键 `Top up` 胶囊（桌面走 `ipc.openNoexpPage("purchase")`，Web 走 `noopener noreferrer` 外链），在 `src/features/chat/ChatStream.tsx` 增加内联 `chat-turn-error-card` 恢复 CTA 与一键 `Retry`（与浮动 `ErrorToast` 去重），并接入前后台焦点切换与回合结束防抖余额刷新。
+
+验证：`tests/gtm-and-streaming-real.test.mjs`（含 `390px` 零横向溢出断言）与账户单测全量通过。
+
+<a id="gtm-04"></a>
+### GTM-04（计划 01 阶段 5）：精简主页四大本地差异化起步卡并支持一键配方导入导出
+
+来源：阶段 5 要求聚焦本地核心差异化场景（文件工作区、浏览器自动化、桌面电脑操作、多步工作流），降低首屏认知噪音并打通配方分享复用。
+
+修复：`src/app/WorkspaceHome.tsx` 收敛起步卡至 `["files", "browser", "computer", "workflow"]`（保留 `/video`、`/narrate`、`/transcribe`、`/slide` 斜杠命令一等公民支持），新增复用 CREAO-10 / Skill JSON 与 Markdown 的一键导出/导入配方入口，并清理退役 `home.*` 词条且保持三语词典 100% 对齐。
+
+验证：`tests/i18n-catalog.test.mjs`、`tests/creao-home-real.test.mjs` 与 `tests/gtm-and-streaming-real.test.mjs` 全量通过。
+
+<a id="stream-60hz"></a>
+### STREAM-60HZ（计划 01 阶段 6 前端）：`useStreamingBufferStore` 局部订阅隔离与 O(delta) 增量围栏扫描（63x–108x 提速）
+
+来源：流式输出期间若每帧克隆 `ConversationTreeView` 并全量重扫 Markdown 代码围栏，会导致整棵 `<App>` 与历史 `<ChatMessageItem>` 随每个流式帧重复重渲染。
+
+修复：在 `src/features/chat/{store,StreamingMessage,ChatMessageItem,ChatStream}.tsx` 与 `src/app/runStreamBuffer.ts` 将 60Hz 正文/思考增量隔离至仅由 `<StreamingMessage>` 按 `messageId` 订阅的 `useStreamingBufferStore`，流式期间保持 `treeView`/`nodes`/`activePath` 引用恒等（`===`）直至终态提交，并以 O(delta) 仅追加 `createStreamingBlockScanner` 替代全量重扫。
+
+验证：真实 Chromium 200 条历史消息 60 帧流式基准实测 `<App>` 与 200 个历史 `<ChatMessageItem>` 重渲染及 DOM 变更为 **0**，总耗时从 `303.6 ms` 降至 `4.8 ms`（`p50: 0.0 ms`，`p95: 0.2 ms`），`tests/streaming-raf-coalescing.test.mjs` 与 `fast-check` 属性测试全量通过。
+
+<a id="res-save-01"></a>
+### RES-SAVE-01（阶段 4 对抗审查加固）：`createResourceStore::runSave` 并发在途计数与单调代数守卫
+
+来源：对抗审查（`#132` #8）发现重叠调用 `runSave` 时，先完成的请求会过早将 `saving` 置 `false`，且晚失败的旧请求可能覆盖新请求的状态与提示。
+
+修复：`src/core/createResourceStore.ts` 引入 `savesInFlight` 计数器与单调递增 `saveGen` 代数守卫，确保并发保存期间 `saving` 精准维持且过期成功/失败绝不覆盖较新结果。
+
+验证：`tests/props/gtm-and-streaming.prop.test.mjs` 并发交错排列 `fast-check` 属性测试全量通过。
+
+<a id="perf-lazy-cp"></a>
+### PERF-LAZY-CP（计划 01 阶段 6 后端）：保守惰性 Git 检查点与热索引预种（纯问答检查点开销 `86.4 ms -> 0.00 ms`）
+
+来源：`L1` 剖析定位首包前最大瓶颈在于每轮无条件同步执行预回合 Git 检查点（`checkpoint_ms` p50 `86.4 ms` / p95 `91.7 ms`），使纯问答回合也承担多进程 Git 开销。
+
+修复：`crates/app/src/pi/{bridge,turn_exec}.rs` 将检查点推迟至 `beforeToolCall` 首次放行 `edit`、`write`、`bash`、`UserBash` 或 `mcp__*` 工具前惰性单飞创建（纯问答 `0.00 ms`）；`crates/drivers/src/workspace_git/checkpoint.rs` 通过 `OnceLock` 缓存 `git` 路径、单次 `rev-parse`、预种 `.git/index` stat 缓存、`tokio::join!` 并行 `commit-tree`/`diff-tree` 及进程内 SHA-256 校验提速检查点构建。
+
+验证：`bench/scenarios/{latency,r3-r10}.mjs` 与 `crates/app/tests/hotpath_speed_props.rs` 实证纯问答 `0` 检查点、变更回合字节级无损回滚，`L1` 温态 `Send -> gateway arrive` 从 `95.0 ms` 降至 `~9 ms`（逾 10 倍提速）。
+
+<a id="perf-swr-cat"></a>
+### PERF-SWR-CAT（计划 01 阶段 6–7 集成）：非阻塞 SWR 模型目录缓存与 SQLite `model_directory.spec_json` 持久化绑定
+
+来源：回合启动前校验模型规格若阻塞等待 `/v1/models` 网络请求或重启后丢失规格缓存，会拖慢首轮响应并增加冷启动延迟。
+
+修复：`crates/net/src/{catalog,sse}.rs` 实现短锁 `Arc<[ModelSpec]>` 温缓存（`< 0.05 ms`）、单飞可取消冷拉取与网络 I/O 零持锁后台 SWR 刷新；`crates/store/src/sqlite.rs` 扩展 `model_directory.spec_json`（`save_model_catalog_cache`/`load_model_catalog_cache`），并在 `crates/app/src/wiring.rs` 绑定 `SqliteCatalogPersistence`，实现跨重启 `< 1 ms` 规格命中与后台刷新自动回写 SQLite。
+
+验证：`crates/app/tests/hotpath_speed_props.rs`（含跨重启 `< 1 ms` 命中与 150ms 慢上游后台回写测试）及 `crates/store` 集成测试全量通过。
+
+<a id="perf-sse-flush"></a>
+### PERF-SSE-FLUSH（计划 01 阶段 6 后端）：消除每增量 SQLite 写事务、终态前刷盘栅栏与零拷贝预序列化 SSE（`31.0x` 提速）
+
+来源：流式热路径在 `PiRunSequencer::emit_delta` 中逐 token 克隆累积文本并执行同步 SQLite 写事务，且多订阅端重复 JSON 序列化 SSE 帧，限制高吞吐流式表现。
+
+修复：`crates/app/src/pi/{sequencer,turn_exec,turn_sub,runtime}.rs` 与 `crates/app/src/dispatch.rs` 移除 `emit_delta` 逐增量落库、在 `get_conversation_tree` 叠加实时内存快照并严格执行终态事件前 JSONL 刷盘 + SQLite 投影提交栅栏；`crates/app/src/event_log.rs` 与 `crates/server/src/routes.rs` 采用 `Arc<SequencedStreamEvent>` 预序列化 `sse_frame: Arc<[u8]>`（`Bytes::from_owner` 零拷贝多端广播）。
+
+验证：同机 `C3` 5,000 块流式吞吐从 `2,040 chunks/s` 提升至 `63,194 chunks/s`（**`31.0x` 提速**，`C2` `69,315/69,315` 字节零丢失），`hotpath_speed_props` 零拷贝指针恒等测试通过。
+
+<a id="perf-ws-pool"></a>
+### PERF-WS-POOL（计划 01 阶段 6 后端）：四元组隔离上游 WebSocket 连接池与跨回合 `previous_response_id` 续接
+
+来源：每次独立 `PiProxyRunLease` 用户回合重新发起 TLS + WebSocket 握手会造成额外往返开销，而盲目共享连接则会破坏会话、子运行或密钥隔离。
+
+修复：`crates/net/src/responses/{websocket,request,mod}.rs` 与 `crates/net/src/pi_gateway_proxy.rs` 建立按 `WsPoolKey = (origin, api_key_hash, conversation_id, lane)` 严格隔离的 LRU（64）+ 空闲 TTL 上游 WS 连接池，跨用户主回合复用同一连接与 `previous_response_id`，并在临时通道结束或删除会话时精确驱逐。
+
+验证：`crates/net/tests/ws_pool_isolation.rs` 跨回合零额外握手、多通道/多密钥严格隔离与空闲驱逐测试全量通过。
+
+<a id="sto-fts5-01"></a>
+### STO-FTS5-01（计划 01 阶段 7）：SQLite `session_search_fts` FTS5 `trigram` 全文索引、覆盖索引与 64 KiB JSONL 尾窗读取（`77.9x` 提速）
+
+来源：全局会话检索原先对消息与元数据执行全表扫描匹配，在大规模历史消息库上耗时近 20ms，且长会话尾部读取无需扫描整份 JSONL。
+
+修复：`crates/store/src/{migrations/mod.rs,conversations.rs,messages.rs,pi_sessions.rs,pi_jsonl.rs}` 新增由 `SessionIndexProjection` 按整数 `rowid` 增量维护并支持 `rebuild_all()` 无损重建的 `session_search_fts USING fts5(..., tokenize = 'trigram')` 虚表（含 `<3` 字符 CJK/ASCII 精确回退）、`idx_conversations_updated_created` 与 `idx_run_trace_parent_run_id` 覆盖索引、`prepare_cached` 预编译语句以及 64 KiB 反向分块 `read_pi_jsonl_tail_window`。
+
+验证：同机 `C4` 全局检索（220 会话 / 10,120 消息）均值从 `18.211 ms` 降至 **`0.234 ms`**（p95 `0.470 ms`，**`77.9x` 提速**），64 组中英文标点 `proptest` 重建等价性测试全量通过。
+
+<a id="mem-100x-01"></a>
+### MEM-100X-01（计划 01 阶段 7）：Qdrant 服务端 `text` 负载索引与内嵌记忆宫殿 FTS5 `trigram` + 读写分离池（`29.9x–677.4x` 提速）
+
+来源：Qdrant 记忆宫殿检索/列表原先拉取全集 `scroll_all()` 在客户端过滤，内嵌 SQLite 宫殿使用 `unicode61` + `LIKE` 且受单一全局互斥锁串行化限制。
+
+修复：`crates/net/src/qdrant.rs` 按 `(base, collection)` 缓存集合初始化与 `content`/`room`/`created_at` 服务端索引，将 `search`/`list` 切换为服务端 `match.text` 过滤与游标分页 `list_page`（保留 `ce12` 单次 DNS 解析不变量）；`crates/store/src/memory/embedded.rs` 与 `crates/app/src/memory_router.rs` 原地升级 `memories_fts` 至 `trigram`、配置 WAL/64MiB mmap PRAGMA、合并批量导入单事务，并切换为每宫殿 `tokio::sync::RwLock` + 4 连接只读池。
+
+验证：同机 10,000 条记录召回实测 Qdrant 从 `415.67 ms` 降至 **`0.614 ms`（`677.4x` 提速）**，内嵌宫殿中文召回从 `8.968 ms` 降至 **`0.300 ms`（`29.9x` 异步 / `43.8x` SQL 提速）**，`M13-CONTEXT-01` 与官方/灰度测试全量通过。
+
+<a id="sto-pool-01"></a>
+### STO-POOL-01（计划 01 阶段 7）：主库 256 MiB `mmap` + 4 连接 `query_only` 只读池、单事务启动恢复与后台孤儿工作树清理
+
+来源：主 SQLite 存储读写共享单连接锁在高并发流式落盘期间易阻塞只读查询，且冷启动多次独立恢复事务与同步 `git worktree` 扫描拖慢启动速度。
+
+修复：`crates/store/src/sqlite.rs` 启用 256 MiB `mmap_size` 与 4 连接 `SQLITE_OPEN_READ_ONLY | query_only = ON` `ReadConnPool` 并迁移只读路径至 `with_read`；将四项启动崩溃恢复合并为单事务 `recover_startup_state()`；`crates/app/src/{wiring,startup_cleanup}.rs` 与 `crates/desktop/src/lib.rs` 通过 `StartupCleanupHandle` 将孤儿工作树清理异步卸载至后台执行。
+
+验证：`crates/app/tests/p7_startup_and_files_tests.rs` 含孤儿工作树与崩溃残留的冷启动 `AppContext::open` 实测 `32.37 ms` 完成且残留运行归零。
+
+<a id="git-diff-01"></a>
+### GIT-DIFF-01（计划 01 阶段 7）：工作区文件树 `WorkspaceDirtyCache`（`45.6x` 提速）与零临时索引只读 `structured_diff`
+
+来源：连续展开工作区子目录时重复调用 `git status` 造成冗余子进程开销，且 `structured_diff` 原先创建临时索引执行 `read-tree`/`add`/`write-tree` 存在写盘开销。
+
+修复：`crates/app/src/dispatch_files.rs` 引入写操作即时失效的 2 秒 `WorkspaceDirtyCache`；`crates/drivers/src/workspace_git/diff.rs` 重写 `structured_diff` 为并行只读 `git --no-optional-locks diff` + `ls-files -z --others --exclude-standard` 与纯 Rust 未跟踪文本/二进制/截断差异构建，实现 `.git/index` 与 `.git/objects` 零写入。
+
+验证：15 目录展开从 `230.33 ms` 降至 **`5.05 ms`（`45.6x` 提速）**，300 文件仓库 `structured_diff` 从 `70.94 ms` 降至 **`33.14 ms`（`2.14x` 提速）**，`crates/drivers/tests/structured_diff_p7_tests.rs` 32 组 `proptest` 等价性测试全量通过。

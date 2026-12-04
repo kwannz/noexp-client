@@ -700,7 +700,9 @@ async fn run_parity_suite(shell: &ShellDriver) -> ParitySnapshot {
         .join("..")
         .join("examples")
         .join("mcp-demo-plugin")
-        .join("server.mjs");
+        .join("server.mjs")
+        .canonicalize()
+        .expect("examples/mcp-demo-plugin/server.mjs must exist");
     let demo_path = demo_server.to_string_lossy().to_string();
     let registered: PluginRecord = serde_json::from_value(
         shell

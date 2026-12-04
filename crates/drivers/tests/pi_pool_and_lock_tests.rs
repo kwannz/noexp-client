@@ -539,6 +539,7 @@ export default function (pi: any) {
         read_only_paths: Vec::new(),
         read_only_workspace: true,
         loopback_proxy_port: Some(proxy_port),
+        proxy_uds_path: None,
         allow_outbound_network: false,
         allow_unsandboxed: false,
         hook_active: false,
