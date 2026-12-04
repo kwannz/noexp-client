@@ -1,4 +1,4 @@
-//! 职责：构造第一方桥接工具的 JSON Schema 声明（`ToolSpec`）与按会话能力开关筛选的活动工具表。
+//! 职责：构造第一方桥接工具的 JSON Schema 声明（`ToolSpec`）。
 //! 边界与依赖：位于 `crates/core/src/tools`（Layer 1），仅引用同目录 `registry` 与 `delegate`。
 //! 核心不变量/约束：工具名恒引用 `registry.rs` 常量，不复制字符串字面量。
 
@@ -6,12 +6,12 @@ use serde_json::{json, Value};
 
 use crate::tools::delegate::BuiltInRole;
 use crate::tools::registry::{
-    ToolDescriptor, ALL_TOOLS, DELEGATE_TOOL_NAME, EGO_BROWSER_RUN, EGO_BROWSER_RUN_TOOL_NAME,
-    REMEMBER, REMEMBER_TOOL_NAME, SSH_EXEC, SSH_EXEC_TOOL_NAME,
+    ALL_TOOLS, DELEGATE_TOOL_NAME, EGO_BROWSER_RUN_TOOL_NAME, REMEMBER_TOOL_NAME,
+    SSH_EXEC_TOOL_NAME,
 };
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct ToolSpec {
+pub(crate) struct ToolSpec {
     pub name: &'static str,
     pub description: &'static str,
     pub parameters: Value,
@@ -34,23 +34,10 @@ pub(crate) fn response_tools(specs: &[ToolSpec]) -> Vec<Value> {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct ActiveToolFlags {
+pub(crate) struct ActiveToolFlags {
     pub enable_browser: bool,
     pub enable_ssh: bool,
     pub has_writable_palace: bool,
-}
-
-pub fn active_tool_specs_with_flags(flags: ActiveToolFlags) -> Vec<ToolSpec> {
-    let offered: [(bool, &ToolDescriptor); 3] = [
-        (flags.enable_browser, &EGO_BROWSER_RUN),
-        (flags.enable_ssh, &SSH_EXEC),
-        (flags.has_writable_palace, &REMEMBER),
-    ];
-    offered
-        .into_iter()
-        .filter(|(on, _)| *on)
-        .map(|(_, tool)| tool.spec(&flags))
-        .collect()
 }
 
 pub(crate) fn all_canonical_tool_specs() -> Vec<ToolSpec> {

@@ -33,6 +33,10 @@ const MAX_HOOK_CONFIG_BYTES: u64 = 256 * 1024;
 const MAX_HOOK_OUTPUT_CHARS: usize = 2_400;
 const HOOK_OUTPUT_TRUNCATED_MARKER: &str = "\n...[hook output truncated]";
 
+fn hok_err(code: &'static str, msg: impl Into<String>) -> AppError {
+    AppError::coded(code, ErrorClass::UserFixable, msg.into())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceHookSummary {
@@ -82,7 +86,6 @@ impl HookEventKind {
             Self::PreCommit => "pre_commit",
         }
     }
-
     fn parse(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
             "pre_tool" | "pretool" => Some(Self::PreTool),
@@ -142,24 +145,37 @@ enum HookRunOutcome {
     Blocked { code: &'static str, reason: String },
 }
 
-fn clip_hook_chars(text: &str, max_chars: usize, marker: &str) -> String {
+fn clip_hook_chars(text: &str, max_chars: usize) -> String {
     if text.chars().count() <= max_chars {
         return text.to_string();
     }
-    let keep = max_chars.saturating_sub(marker.chars().count());
-    let prefix: String = text.chars().take(keep).collect();
-    format!("{prefix}{marker}")
+    let keep = max_chars.saturating_sub(HOOK_OUTPUT_TRUNCATED_MARKER.chars().count());
+    format!(
+        "{}{HOOK_OUTPUT_TRUNCATED_MARKER}",
+        text.chars().take(keep).collect::<String>()
+    )
 }
 
 fn canonical_workspace_key(workspace_root: &Path) -> String {
     let resolved =
         fs::canonicalize(workspace_root).unwrap_or_else(|_| workspace_root.to_path_buf());
     let raw = resolved.to_string_lossy();
-    let stripped = match raw.strip_prefix(r"\\?\") {
-        Some(rest) => rest,
-        None => raw.as_ref(),
-    };
-    stripped.trim().to_string()
+    raw.strip_prefix(r"\\?\")
+        .unwrap_or(raw.as_ref())
+        .trim()
+        .to_string()
+}
+
+fn read_bounded_hook_bytes(path: &Path, label: &str) -> AppResult<Vec<u8>> {
+    let meta = fs::metadata(path)
+        .map_err(|e| hok_err("HOK-004", format!("Failed to inspect {label}: {e}")))?;
+    if meta.len() > MAX_HOOK_CONFIG_BYTES {
+        return Err(hok_err(
+            "HOK-004",
+            format!("{label} exceeds size limit ({MAX_HOOK_CONFIG_BYTES} bytes)"),
+        ));
+    }
+    fs::read(path).map_err(|e| hok_err("HOK-004", format!("Failed to read {label}: {e}")))
 }
 
 fn load_global_hooks(data_dir: &Path) -> AppResult<Vec<ParsedHook>> {
@@ -167,34 +183,8 @@ fn load_global_hooks(data_dir: &Path) -> AppResult<Vec<ParsedHook>> {
     if !path.is_file() {
         return Ok(Vec::new());
     }
-    let meta = fs::metadata(&path).map_err(|err| {
-        AppError::coded(
-            "HOK-004",
-            ErrorClass::UserFixable,
-            format!(
-                "Failed to inspect global hooks.json '{}': {err}",
-                path.display()
-            ),
-        )
-    })?;
-    if meta.len() > MAX_HOOK_CONFIG_BYTES {
-        return Err(AppError::coded(
-            "HOK-004",
-            ErrorClass::UserFixable,
-            format!("Global hooks.json exceeds size limit ({MAX_HOOK_CONFIG_BYTES} bytes)"),
-        ));
-    }
-    let raw_bytes = fs::read(&path).map_err(|err| {
-        AppError::coded(
-            "HOK-004",
-            ErrorClass::UserFixable,
-            format!(
-                "Failed to read global hooks.json '{}': {err}",
-                path.display()
-            ),
-        )
-    })?;
-    parse_hooks_bytes(&raw_bytes, "global")
+    let bytes = read_bounded_hook_bytes(&path, &format!("global hooks.json '{}'", path.display()))?;
+    parse_hooks_bytes(&bytes, "global")
 }
 
 fn load_workspace_hooks(
@@ -207,36 +197,22 @@ fn load_workspace_hooks(
         return Ok(None);
     }
     let resolved = resolve_sandboxed_path(workspace_root, raw_rel, false)?;
-    let meta = fs::metadata(&resolved).map_err(|err| {
-        AppError::coded(
+    let meta = fs::metadata(&resolved).map_err(|e| {
+        hok_err(
             "HOK-004",
-            ErrorClass::UserFixable,
-            format!("Failed to inspect {WORKSPACE_HOOKS_REL_PATH}: {err}"),
+            format!("Failed to inspect {WORKSPACE_HOOKS_REL_PATH}: {e}"),
         )
     })?;
     if !meta.is_file() {
         return Ok(None);
     }
-    if meta.len() > MAX_HOOK_CONFIG_BYTES {
-        return Err(AppError::coded(
-            "HOK-004",
-            ErrorClass::UserFixable,
-            format!(
-                "{WORKSPACE_HOOKS_REL_PATH} exceeds size limit ({MAX_HOOK_CONFIG_BYTES} bytes)"
-            ),
-        ));
-    }
-    let raw_bytes = fs::read(&resolved).map_err(|err| {
-        AppError::coded(
-            "HOK-004",
-            ErrorClass::UserFixable,
-            format!("Failed to read {WORKSPACE_HOOKS_REL_PATH}: {err}"),
-        )
-    })?;
+    let raw_bytes = read_bounded_hook_bytes(&resolved, WORKSPACE_HOOKS_REL_PATH)?;
     let sha256 = sha256_hex(&raw_bytes);
     let hooks = parse_hooks_bytes(&raw_bytes, "workspace")?;
-    let key = canonical_workspace_key(workspace_root);
-    let approved = store.get_hook_approval(&key)?.as_deref() == Some(sha256.as_str());
+    let approved = store
+        .get_hook_approval(&canonical_workspace_key(workspace_root))?
+        .as_deref()
+        == Some(sha256.as_str());
     Ok(Some(WorkspaceHookFile {
         sha256,
         approved,
@@ -245,37 +221,32 @@ fn load_workspace_hooks(
 }
 
 fn parse_hooks_bytes(raw_bytes: &[u8], source: &'static str) -> AppResult<Vec<ParsedHook>> {
-    let text = std::str::from_utf8(raw_bytes).map_err(|err| {
-        AppError::coded(
+    let text = std::str::from_utf8(raw_bytes).map_err(|e| {
+        hok_err(
             "HOK-004",
-            ErrorClass::UserFixable,
-            format!("Invalid UTF-8 in {source} hooks.json: {err}"),
+            format!("Invalid UTF-8 in {source} hooks.json: {e}"),
         )
     })?;
-    let parsed: RawHooksFile = serde_json::from_str(text).map_err(|err| {
-        AppError::coded(
+    let parsed: RawHooksFile = serde_json::from_str(text).map_err(|e| {
+        hok_err(
             "HOK-004",
-            ErrorClass::UserFixable,
-            format!("Invalid JSON in {source} hooks.json: {err}"),
+            format!("Invalid JSON in {source} hooks.json: {e}"),
         )
     })?;
-
     let mut out = Vec::new();
     for entry in parsed.hooks {
-        let Some(ev_name) = entry.event.as_deref() else {
-            return Err(AppError::coded(
+        let ev_name = entry.event.as_deref().ok_or_else(|| {
+            hok_err(
                 "HOK-004",
-                ErrorClass::UserFixable,
                 format!("Hook entry in {source} hooks.json is missing required 'event' field"),
-            ));
-        };
-        let Some(event) = HookEventKind::parse(ev_name) else {
-            return Err(AppError::coded(
+            )
+        })?;
+        let event = HookEventKind::parse(ev_name).ok_or_else(|| {
+            hok_err(
                 "HOK-004",
-                ErrorClass::UserFixable,
                 format!("Unsupported hook event '{ev_name}' in {source} hooks.json"),
-            ));
-        };
+            )
+        })?;
         out.push(normalize_hook_entry(entry, event, source)?);
     }
     for (event, entries) in [
@@ -298,31 +269,44 @@ fn normalize_hook_entry(
 ) -> AppResult<ParsedHook> {
     let command = entry.command.trim().to_string();
     if command.is_empty() {
-        return Err(AppError::coded(
+        return Err(hok_err(
             "HOK-004",
-            ErrorClass::UserFixable,
             format!("Hook command in {source} hooks.json cannot be empty"),
         ));
     }
-    let glob = entry
-        .glob
-        .map(|g| g.trim().to_string())
-        .filter(|g| !g.is_empty());
-    let timeout_secs = entry
-        .timeout_secs
-        .unwrap_or(DEFAULT_HOOK_TIMEOUT_SECS)
-        .clamp(1, MAX_HOOK_TIMEOUT_SECS);
     Ok(ParsedHook {
         source,
         event,
         command,
-        glob,
-        timeout_secs,
+        glob: entry
+            .glob
+            .map(|g| g.trim().to_string())
+            .filter(|g| !g.is_empty()),
+        timeout_secs: entry
+            .timeout_secs
+            .unwrap_or(DEFAULT_HOOK_TIMEOUT_SECS)
+            .clamp(1, MAX_HOOK_TIMEOUT_SECS),
     })
 }
 
-/// Lists all global (`<data_dir>/hooks.json`) and repository (`<workspace_root>/.noexp/hooks.json`)
-/// lifecycle hooks with their trust & SHA-256 approval status for UI/API inspection.
+fn to_summary(
+    hook: ParsedHook,
+    trusted: bool,
+    approved: bool,
+    sha: Option<String>,
+) -> WorkspaceHookSummary {
+    WorkspaceHookSummary {
+        source: hook.source.to_string(),
+        event: hook.event.as_str().to_string(),
+        command: hook.command,
+        glob: hook.glob,
+        timeout_secs: hook.timeout_secs,
+        trusted,
+        approved,
+        config_sha256: sha,
+    }
+}
+
 pub fn list_workspace_hooks_for_dir(
     store: &dyn Store,
     workspace_root: &Path,
@@ -330,38 +314,24 @@ pub fn list_workspace_hooks_for_dir(
 ) -> AppResult<Vec<WorkspaceHookSummary>> {
     let mut out = Vec::new();
     if let Some(dir) = data_dir {
-        for hook in load_global_hooks(dir)? {
-            out.push(WorkspaceHookSummary {
-                source: hook.source.to_string(),
-                event: hook.event.as_str().to_string(),
-                command: hook.command,
-                glob: hook.glob,
-                timeout_secs: hook.timeout_secs,
-                trusted: true,
-                approved: true,
-                config_sha256: None,
-            });
-        }
+        out.extend(
+            load_global_hooks(dir)?
+                .into_iter()
+                .map(|h| to_summary(h, true, true, None)),
+        );
     }
     if let Some(ws_file) = load_workspace_hooks(store, workspace_root)? {
-        for hook in ws_file.hooks {
-            out.push(WorkspaceHookSummary {
-                source: hook.source.to_string(),
-                event: hook.event.as_str().to_string(),
-                command: hook.command,
-                glob: hook.glob,
-                timeout_secs: hook.timeout_secs,
-                trusted: false,
-                approved: ws_file.approved,
-                config_sha256: Some(ws_file.sha256.clone()),
-            });
-        }
+        let (approved, sha) = (ws_file.approved, ws_file.sha256);
+        out.extend(
+            ws_file
+                .hooks
+                .into_iter()
+                .map(|h| to_summary(h, false, approved, Some(sha.clone()))),
+        );
     }
     Ok(out)
 }
 
-/// Explicitly approves `<workspace_root>/.noexp/hooks.json` after verifying that its live
-/// SHA-256 matches `expected_sha256` (preventing TOCTOU approval of modified hook commands).
 pub fn approve_workspace_hooks_for_dir(
     store: &dyn Store,
     workspace_root: &Path,
@@ -371,31 +341,28 @@ pub fn approve_workspace_hooks_for_dir(
     let expected = expected_sha256.trim().to_ascii_lowercase();
     if expected.is_empty() {
         return Err(AppError::InvalidInput(
-            "config_sha256 cannot be empty when approving workspace hooks".to_string(),
+            "config_sha256 cannot be empty when approving workspace hooks".into(),
         ));
     }
-    let Some(ws_file) = load_workspace_hooks(store, workspace_root)? else {
-        return Err(AppError::NotFound(format!(
+    let ws_file = load_workspace_hooks(store, workspace_root)?.ok_or_else(|| {
+        AppError::NotFound(format!(
             "No {WORKSPACE_HOOKS_REL_PATH} found in workspace '{}'",
             workspace_root.display()
-        )));
-    };
+        ))
+    })?;
     if ws_file.sha256 != expected {
-        return Err(AppError::coded(
+        return Err(hok_err(
             "HOK-002",
-            ErrorClass::UserFixable,
             format!(
                 "Workspace hooks file changed before approval (expected sha256:{expected}, current sha256:{}). Review the updated commands before approving.",
                 ws_file.sha256
             ),
         ));
     }
-    let key = canonical_workspace_key(workspace_root);
-    store.save_hook_approval(&key, &ws_file.sha256)?;
+    store.save_hook_approval(&canonical_workspace_key(workspace_root), &ws_file.sha256)?;
     list_workspace_hooks_for_dir(store, workspace_root, data_dir)
 }
 
-/// Runs matching `pre_commit` hooks before R10 `git commit` (M21 / R16).
 pub async fn run_pre_commit_hooks(
     ctx: &HookExecutionContext<'_>,
     files: &[String],
@@ -416,10 +383,9 @@ pub async fn run_pre_commit_hooks(
     }
     if *ctx.cancel_rx.borrow() {
         return Err(AppError::Cancelled(
-            "pre_commit hook cancelled before start".to_string(),
+            "pre_commit hook cancelled before start".into(),
         ));
     }
-
     let hooks = collect_runnable_hooks(ctx, HookEventKind::PreCommit).await?;
     if hooks.len() > MAX_HOOKS_PER_EVENT {
         record_hook_trace(
@@ -432,31 +398,28 @@ pub async fn run_pre_commit_hooks(
             ),
         );
     }
-
     for hook in hooks.into_iter().take(MAX_HOOKS_PER_EVENT) {
         match run_guarded_hook(ctx, &hook).await? {
-            HookRunOutcome::Executed(res) => {
-                if res.exit_code != 0 {
-                    let detail = combine_hook_output(&res);
-                    let reason = if detail.is_empty() {
-                        format!(
-                            "pre_commit hook '{}' exited with status {}",
-                            redact_hook_command(&hook.command),
-                            res.exit_code
-                        )
-                    } else {
-                        format!(
-                            "pre_commit hook blocked commit (exit={}): {detail}",
-                            res.exit_code
-                        )
-                    };
-                    return Err(AppError::coded("HOK-010", ErrorClass::UserFixable, reason));
-                }
+            HookRunOutcome::Executed(res) if res.exit_code != 0 => {
+                let detail = combine_hook_output(&res);
+                let reason = if detail.is_empty() {
+                    format!(
+                        "pre_commit hook '{}' exited with status {}",
+                        redact_hook_command(&hook.command),
+                        res.exit_code
+                    )
+                } else {
+                    format!(
+                        "pre_commit hook blocked commit (exit={}): {detail}",
+                        res.exit_code
+                    )
+                };
+                return Err(hok_err("HOK-010", reason));
             }
+            HookRunOutcome::Executed(_) => {}
             HookRunOutcome::Blocked { code, reason } => {
-                return Err(AppError::coded(
+                return Err(hok_err(
                     code,
-                    ErrorClass::UserFixable,
                     format!("pre_commit hook blocked by security policy ({code}): {reason}"),
                 ));
             }
@@ -490,41 +453,27 @@ async fn collect_runnable_hooks(
     if let Some(dir) = ctx.data_dir {
         match load_global_hooks(dir) {
             Ok(global_hooks) => {
-                runnable.extend(global_hooks.into_iter().filter(|h| h.event == event));
+                runnable.extend(global_hooks.into_iter().filter(|h| h.event == event))
             }
             Err(err) => {
                 let msg = format!("Failed to load global hooks.json: {err}");
-                tracing::warn!(
-                    module = "HOK",
-                    code = %err.code(),
-                    event = event.as_str(),
-                    error = %err,
-                    "Global lifecycle hooks configuration failed to load"
-                );
+                tracing::warn!(module = "HOK", code = %err.code(), event = event.as_str(), error = %err, "Global lifecycle hooks configuration failed to load");
                 record_hook_trace(ctx, event.as_str(), Some(err.code()), msg.clone());
                 emit_hook_non_terminal_error(ctx, err.code(), msg);
                 return Err(err);
             }
         }
     }
-
     let ws_opt = match load_workspace_hooks(ctx.store, ctx.workspace_root) {
         Ok(opt) => opt,
         Err(err) => {
             let msg = format!("Failed to load workspace {WORKSPACE_HOOKS_REL_PATH}: {err}");
-            tracing::warn!(
-                module = "HOK",
-                code = %err.code(),
-                event = event.as_str(),
-                error = %err,
-                "Workspace lifecycle hooks configuration failed to load"
-            );
+            tracing::warn!(module = "HOK", code = %err.code(), event = event.as_str(), error = %err, "Workspace lifecycle hooks configuration failed to load");
             record_hook_trace(ctx, event.as_str(), Some(err.code()), msg.clone());
             emit_hook_non_terminal_error(ctx, err.code(), msg);
             return Err(err);
         }
     };
-
     if let Some(ws_file) = ws_opt {
         let matching_ws: Vec<ParsedHook> = ws_file
             .hooks
@@ -553,16 +502,15 @@ async fn request_workspace_hooks_approval(
 ) -> AppResult<bool> {
     let sha = &ws_file.sha256;
     let short_sha: String = sha.chars().take(12).collect();
-    let mut actions_preview = Vec::with_capacity(ws_file.hooks.len() + 1);
-    actions_preview.push(format!("sha256:{sha}"));
-    for hook in &ws_file.hooks {
-        actions_preview.push(format!(
+    let mut actions_preview = vec![format!("sha256:{sha}")];
+    actions_preview.extend(ws_file.hooks.iter().map(|h| {
+        format!(
             "[{}] {} (timeout={}s)",
-            hook.event.as_str(),
-            hook.command,
-            hook.timeout_secs
-        ));
-    }
+            h.event.as_str(),
+            h.command,
+            h.timeout_secs
+        )
+    }));
 
     let req = AskRequest {
         request_id: Uuid::new_v4().to_string(),
@@ -583,7 +531,6 @@ async fn request_workspace_hooks_approval(
         actions_preview,
         created_at: Utc::now().to_rfc3339(),
     };
-
     let mut cancel_rx = ctx.cancel_rx.clone();
     match ctx
         .ask_gate
@@ -596,8 +543,8 @@ async fn request_workspace_hooks_approval(
         .await
     {
         AskOutcome::Approved { .. } => {
-            let key = canonical_workspace_key(ctx.workspace_root);
-            ctx.store.save_hook_approval(&key, sha)?;
+            ctx.store
+                .save_hook_approval(&canonical_workspace_key(ctx.workspace_root), sha)?;
             record_hook_trace(
                 ctx,
                 trigger_event.as_str(),
@@ -607,15 +554,13 @@ async fn request_workspace_hooks_approval(
             Ok(true)
         }
         AskOutcome::Denied { error, .. } => {
-            let msg = format!(
-                "Workspace hooks ({WORKSPACE_HOOKS_REL_PATH}, sha256:{short_sha}) were not approved and will not execute: {error}"
-            );
+            let msg = format!("Workspace hooks ({WORKSPACE_HOOKS_REL_PATH}, sha256:{short_sha}) were not approved and will not execute: {error}");
             record_hook_trace(ctx, trigger_event.as_str(), Some("HOK-001"), msg.clone());
             emit_hook_non_terminal_error(ctx, "HOK-001", msg);
             Ok(false)
         }
         AskOutcome::Cancelled => Err(AppError::Cancelled(
-            "Workspace hook approval cancelled".to_string(),
+            "Workspace hook approval cancelled".into(),
         )),
     }
 }
@@ -626,40 +571,32 @@ async fn run_guarded_hook(
 ) -> AppResult<HookRunOutcome> {
     if *ctx.cancel_rx.borrow() {
         return Err(AppError::Cancelled(
-            "Lifecycle hook cancelled before start".to_string(),
+            "Lifecycle hook cancelled before start".into(),
         ));
     }
-
     let cmd = hook.command.as_str();
     let redacted = redact_hook_command(cmd);
+    let block = |code: &'static str, trace_msg: String, reason: String| {
+        record_hook_trace(ctx, hook.event.as_str(), Some(code), trace_msg);
+        HookRunOutcome::Blocked { code, reason }
+    };
 
-    if let Some(violation) = check_fixed_command_baseline(cmd) {
-        record_hook_trace(
-            ctx,
-            hook.event.as_str(),
-            Some("GRD-033"),
+    if let Some(v) = check_fixed_command_baseline(cmd) {
+        return Ok(block(
+            "GRD-033",
             format!(
                 "source={} blocked_fixed cmd={} reason={}",
-                hook.source, redacted, violation.reason
+                hook.source, redacted, v.reason
             ),
-        );
-        return Ok(HookRunOutcome::Blocked {
-            code: "GRD-033",
-            reason: violation.reason,
-        });
+            v.reason,
+        ));
     }
     if matches_any_command_prefix(cmd, &ctx.config.command_deny_prefixes, false) {
-        let reason = format!("Hook command blocked by configured deny prefix: {redacted}");
-        record_hook_trace(
-            ctx,
-            hook.event.as_str(),
-            Some("GRD-032"),
+        return Ok(block(
+            "GRD-032",
             format!("source={} blocked_prefix cmd={}", hook.source, redacted),
-        );
-        return Ok(HookRunOutcome::Blocked {
-            code: "GRD-032",
-            reason,
-        });
+            format!("Hook command blocked by configured deny prefix: {redacted}"),
+        ));
     }
     if let PermissionVerdict::Deny { code, reason, .. } = evaluate_workspace_action(
         ctx.workspace_root,
@@ -668,16 +605,14 @@ async fn run_guarded_hook(
         &[],
         WorkspaceAction::ExecCommand { command: cmd },
     ) {
-        record_hook_trace(
-            ctx,
-            hook.event.as_str(),
-            Some(code),
+        return Ok(block(
+            code,
             format!(
                 "source={} blocked_action cmd={} reason={}",
                 hook.source, redacted, reason
             ),
-        );
-        return Ok(HookRunOutcome::Blocked { code, reason });
+            reason,
+        ));
     }
 
     let policy = load_guard_policy_for_target(ctx.store, "terminal");
@@ -696,19 +631,14 @@ async fn run_guarded_hook(
     .max_by_key(|f| f.denied_by_policy);
     if let Some(f) = finding {
         if f.denied_by_policy {
-            record_hook_trace(
-                ctx,
-                hook.event.as_str(),
-                Some("GRD-012"),
+            return Ok(block(
+                "GRD-012",
                 format!(
                     "source={} blocked_user_rule cmd={} reason={}",
                     hook.source, redacted, f.summary
                 ),
-            );
-            return Ok(HookRunOutcome::Blocked {
-                code: "GRD-012",
-                reason: f.summary,
-            });
+                f.summary,
+            ));
         }
         let ask_req = AskRequest {
             request_id: Uuid::new_v4().to_string(),
@@ -720,7 +650,7 @@ async fn run_guarded_hook(
                 "Confirm lifecycle hook ({}): {redacted}",
                 hook.event.as_str()
             ),
-            why_asked: f.summary.clone(),
+            why_asked: f.summary,
             rule_id: Some(f.matched_rule),
             rule_layer: Some(f.rule_layer),
             matched_snippet: Some(redacted.clone()),
@@ -742,21 +672,16 @@ async fn run_guarded_hook(
         {
             AskOutcome::Approved { .. } => {}
             AskOutcome::Denied { error, .. } => {
-                record_hook_trace(
-                    ctx,
-                    hook.event.as_str(),
-                    Some("GRD-012"),
+                return Ok(block(
+                    "GRD-012",
                     format!("source={} user_denied cmd={}", hook.source, redacted),
-                );
-                return Ok(HookRunOutcome::Blocked {
-                    code: "GRD-012",
-                    reason: error.to_string(),
-                });
+                    error.to_string(),
+                ));
             }
             AskOutcome::Cancelled => {
                 return Err(AppError::Cancelled(
-                    "Lifecycle hook confirmation cancelled".to_string(),
-                ));
+                    "Lifecycle hook confirmation cancelled".into(),
+                ))
             }
         }
     }
@@ -771,28 +696,18 @@ async fn run_guarded_hook(
             source = hook.source,
             "{reason}"
         );
-        record_hook_trace(
-            ctx,
-            hook.event.as_str(),
-            Some("WKS-010"),
+        return Ok(block(
+            "WKS-010",
             format!("source={} blocked_no_host cmd={}", hook.source, redacted),
-        );
-        return Ok(HookRunOutcome::Blocked {
-            code: "WKS-010",
             reason,
-        });
+        ));
     };
     if let SandboxAvailability::Unavailable { reason } = host.sandbox_availability() {
-        record_hook_trace(
-            ctx,
-            hook.event.as_str(),
-            Some("TRM-020"),
+        return Ok(block(
+            "TRM-020",
             format!("source={} blocked_unsandboxed reason={reason}", hook.source),
-        );
-        return Ok(HookRunOutcome::Blocked {
-            code: "TRM-020",
-            reason: format!("OS sandbox unavailable for lifecycle hook: {reason}"),
-        });
+            format!("OS sandbox unavailable for lifecycle hook: {reason}"),
+        ));
     }
 
     let mut sandbox_policy = TerminalSandboxPolicy::for_workspace(
@@ -810,9 +725,7 @@ async fn run_guarded_hook(
         command: cmd.to_string(),
         timeout_secs: Some(hook.timeout_secs.clamp(1, MAX_HOOK_TIMEOUT_SECS)),
     };
-
     let mut cancel_rx = ctx.cancel_rx.clone();
-    let exec_fut = host.exec_terminal_with_policy(&req, &sandbox_policy, None);
     let result = tokio::select! {
         biased;
         _ = async {
@@ -823,46 +736,23 @@ async fn run_guarded_hook(
             }
         } => {
             if let Err(err) = host.cancel_terminal(&exec_id).await {
-                tracing::warn!(
-                    module = "HOK",
-                    code = "HOK-011",
-                    exec_id = %exec_id,
-                    error = %err,
-                    "Failed to cancel running lifecycle hook process"
-                );
+                tracing::warn!(module = "HOK", code = "HOK-011", exec_id = %exec_id, error = %err, "Failed to cancel running lifecycle hook process");
             }
-            record_hook_trace(
-                ctx,
-                hook.event.as_str(),
-                Some("RUN-010"),
-                format!("source={} cancelled cmd={}", hook.source, redacted),
-            );
-            return Err(AppError::Cancelled(format!(
-                "Lifecycle hook cancelled (exec_id={exec_id})"
-            )));
+            record_hook_trace(ctx, hook.event.as_str(), Some("RUN-010"), format!("source={} cancelled cmd={}", hook.source, redacted));
+            return Err(AppError::Cancelled(format!("Lifecycle hook cancelled (exec_id={exec_id})")));
         }
-        outcome = exec_fut => match outcome {
+        outcome = host.exec_terminal_with_policy(&req, &sandbox_policy, None) => match outcome {
             Ok(res) => res,
             Err(err) => {
-                record_hook_trace(
-                    ctx,
-                    hook.event.as_str(),
-                    Some(err.code()),
-                    format!("source={} error={} cmd={}", hook.source, err.code(), redacted),
-                );
+                record_hook_trace(ctx, hook.event.as_str(), Some(err.code()), format!("source={} error={} cmd={}", hook.source, err.code(), redacted));
                 return Err(err);
             }
         }
     };
-
     record_hook_trace(
         ctx,
         hook.event.as_str(),
-        if result.exit_code == 0 {
-            None
-        } else {
-            Some("HOK-010")
-        },
+        (result.exit_code != 0).then_some("HOK-010"),
         format!(
             "hook_event={} source={} exit={} ms={} cmd={}",
             hook.event.as_str(),
@@ -876,30 +766,17 @@ async fn run_guarded_hook(
 }
 
 fn combine_hook_output(res: &TerminalExecResult) -> String {
-    let stdout = res.stdout.trim();
-    let stderr = res.stderr.trim();
-    match (stdout.is_empty(), stderr.is_empty()) {
-        (true, true) => String::new(),
-        (false, true) => {
-            clip_hook_chars(stdout, MAX_HOOK_OUTPUT_CHARS, HOOK_OUTPUT_TRUNCATED_MARKER)
-        }
-        (true, false) => {
-            clip_hook_chars(stderr, MAX_HOOK_OUTPUT_CHARS, HOOK_OUTPUT_TRUNCATED_MARKER)
-        }
-        (false, false) => clip_hook_chars(
-            &format!("{stdout}\n{stderr}"),
-            MAX_HOOK_OUTPUT_CHARS,
-            HOOK_OUTPUT_TRUNCATED_MARKER,
-        ),
+    match (res.stdout.trim(), res.stderr.trim()) {
+        ("", "") => String::new(),
+        (s, "") | ("", s) => clip_hook_chars(s, MAX_HOOK_OUTPUT_CHARS),
+        (out, err) => clip_hook_chars(&format!("{out}\n{err}"), MAX_HOOK_OUTPUT_CHARS),
     }
 }
 
 fn redact_hook_command(cmd: &str) -> String {
-    let one_line = cmd.split_whitespace().collect::<Vec<_>>().join(" ");
     clip_hook_chars(
-        &kernel::redact(&one_line),
+        &kernel::redact(&cmd.split_whitespace().collect::<Vec<_>>().join(" ")),
         160,
-        HOOK_OUTPUT_TRUNCATED_MARKER,
     )
 }
 
@@ -924,11 +801,6 @@ fn record_hook_trace(
         error_code: error_code.map(ToString::to_string),
         summary: format!("event={hook_event} {summary}"),
     }) {
-        tracing::warn!(
-            code = "TRC-002",
-            error = %err,
-            hook_event,
-            "Failed to record lifecycle_hook run_trace"
-        );
+        tracing::warn!(code = "TRC-002", error = %err, hook_event, "Failed to record lifecycle_hook run_trace");
     }
 }

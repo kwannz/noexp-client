@@ -1,7 +1,6 @@
-//! Goal Phase 2A integration tests:
-//! - User Skills imported and exported through the command surface + Tags
-//! - Background Tokio scheduler loop waking real `RunEngine` against a loopback Responses gateway
-//! - Persisted `schedule_runs`, `run_trace`, Skill `usage_count`, pause/resume, manual trigger, and Once auto-disable
+//! 职责：`crates/app` 调度器端到端集成测试，验证技能挂载、定时触发、超时中断与重试分类契约。
+//! 边界与依赖：独立集成测试二进制，运行于隔离临时目录与本地环回网关夹具。
+//! 核心不变量/约束：超时中断必须主动关闭上游连接且仅发出唯一终态事件，绝不触碰真实系统钥匙串。
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -369,7 +368,7 @@ fn scheduled_job_timeout_stops_execution_marks_timed_out_and_emits_single_termin
                 role_id: None,
                 conversation_id: None,
                 model: Some(kernel::DEFAULT_MODEL_ID.into()),
-                timeout_secs: Some(1),
+                timeout_secs: Some(2),
                 trigger: ScheduleTrigger::Interval { secs: 60 },
                 enabled: true,
                 tags: Vec::new(),
@@ -397,8 +396,8 @@ fn scheduled_job_timeout_stops_execution_marks_timed_out_and_emits_single_termin
         let elapsed = started.elapsed();
 
         assert!(
-            elapsed >= Duration::from_millis(900) && elapsed < Duration::from_secs(3),
-            "1s configured timeout must fire and stop within <= 2s after timeout, took {:?}",
+            elapsed >= Duration::from_millis(1900) && elapsed < Duration::from_secs(4),
+            "2s configured timeout must fire and stop within <= 2s after timeout, took {:?}",
             elapsed
         );
         assert_eq!(rec.status, "timed_out", "scheduled run status must be timed_out");

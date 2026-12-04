@@ -1,3 +1,7 @@
+//! 职责：进程级结构化 `tracing` 日志初始化、全路径敏感字段脱敏、按日滚动写入与保留期（14 天 / 200 MiB）治理。
+//! 边界与依赖：归属 `crates/app`，仅依赖 `kernel`、`chrono` 与 `tracing_subscriber`。
+//! 核心不变量/约束：落盘与控制台输出前必经 `kernel::redact*` 脱敏；滚动清理在锁外执行且禁用重入日志。
+
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -10,7 +14,6 @@ use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::EnvFilter;
 
-/// Section 7.2: default log retention (14 days, 200 MiB total), declared in the env registry.
 pub const LOG_RETENTION_DAYS: i64 = kernel::env::LOG_RETENTION_DAYS.default as i64;
 pub const LOG_MAX_TOTAL_BYTES: u64 = kernel::env::LOG_MAX_BYTES.default;
 pub const LOG_DIR_NAME: &str = "logs";
@@ -25,9 +28,6 @@ struct DailyWriterState {
     bytes_since_retention: u64,
 }
 
-/// Daily-rolling file writer under `<data_dir>/logs/noexp-YYYY-MM-DD.log`.
-/// Enforces age & total-size log retention on every runtime daily rotation and
-/// whenever cumulative written bytes reach `max_total_bytes`.
 #[derive(Clone)]
 pub struct DailyFileWriter {
     logs_dir: PathBuf,
@@ -57,54 +57,38 @@ impl DailyFileWriter {
         ))
     }
 
-    fn write_bytes(&self, buf: &[u8]) -> io::Result<usize> {
-        self.write_bytes_at(Utc::now().date_naive(), buf)
-    }
-
-    /// Writes one formatted log record. Secrets are redacted here, field value by field value
-    /// before the JSON escaping can hide them, so the log on disk never holds them (XC-07).
-    /// Returns `buf.len()`: the caller's record was consumed whole even when redaction changed
-    /// its length.
     fn write_bytes_at(&self, today: NaiveDate, buf: &[u8]) -> io::Result<usize> {
         let redacted = kernel::redact_log_record(&String::from_utf8_lossy(buf));
         let record = redacted.as_bytes();
         let should_enforce = {
-            let mut guard = self
-                .state
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let rotated = match guard.as_ref() {
-                Some(st) => st.open_date != today,
-                None => true,
-            };
+            let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
+            let rotated = guard.as_ref().is_none_or(|st| st.open_date != today);
             if rotated {
-                // Close previous day's file handle before opening the new day's file and pruning.
                 *guard = None;
                 fs::create_dir_all(&self.logs_dir)?;
-                let path = self.current_log_path(today);
-                let file = OpenOptions::new().create(true).append(true).open(&path)?;
+                let file = OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(self.current_log_path(today))?;
                 *guard = Some(DailyWriterState {
                     open_date: today,
                     file,
                     bytes_since_retention: 0,
                 });
             }
-            if let Some(st) = guard.as_mut() {
-                st.file.write_all(record)?;
-                st.bytes_since_retention =
-                    st.bytes_since_retention.saturating_add(record.len() as u64);
-                let hit_byte_cap = st.bytes_since_retention >= self.max_total_bytes;
-                if hit_byte_cap {
-                    st.bytes_since_retention = 0;
-                }
-                rotated || hit_byte_cap
-            } else {
-                return Err(io::Error::other("daily log file state unavailable"));
+            let st = guard
+                .as_mut()
+                .ok_or_else(|| io::Error::other("daily log file state unavailable"))?;
+            st.file.write_all(record)?;
+            st.bytes_since_retention = st.bytes_since_retention.saturating_add(record.len() as u64);
+            let hit_cap = st.bytes_since_retention >= self.max_total_bytes;
+            if hit_cap {
+                st.bytes_since_retention = 0;
             }
+            rotated || hit_cap
         };
 
         if should_enforce {
-            // Mutex is dropped before pruning; `emit_tracing = false` avoids re-entrant logging.
             if let Err(err) = enforce_log_retention_for_date(
                 &self.logs_dir,
                 today,
@@ -113,24 +97,13 @@ impl DailyFileWriter {
                 Some(today),
                 false,
             ) {
-                let _ignored_stderr = writeln!(
+                let _stderr = writeln!(
                     io::stderr(),
                     "[noexp-logging] runtime log retention error: {err}"
                 );
             }
         }
         Ok(buf.len())
-    }
-
-    fn flush_inner(&self) -> io::Result<()> {
-        let mut guard = self
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(st) = guard.as_mut() {
-            st.file.flush()?;
-        }
-        Ok(())
     }
 }
 
@@ -140,17 +113,25 @@ pub struct DailyFileWriteGuard {
 
 impl Write for DailyFileWriteGuard {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.writer.write_bytes(buf)
+        self.writer.write_bytes_at(Utc::now().date_naive(), buf)
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        self.writer.flush_inner()
+        if let Some(st) = self
+            .writer
+            .state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .as_mut()
+        {
+            st.file.flush()?;
+        }
+        Ok(())
     }
 }
 
 impl<'a> MakeWriter<'a> for DailyFileWriter {
     type Writer = DailyFileWriteGuard;
-
     fn make_writer(&'a self) -> Self::Writer {
         DailyFileWriteGuard {
             writer: self.clone(),
@@ -158,20 +139,15 @@ impl<'a> MakeWriter<'a> for DailyFileWriter {
     }
 }
 
-/// The console log writer: each record goes through `kernel::redact` before it reaches stdout,
-/// so the terminal never shows a secret the log file would have hidden (XC-07c).
 struct RedactingConsole;
-
 struct RedactingConsoleGuard;
 
 impl Write for RedactingConsoleGuard {
-    /// Returns `buf.len()`: the record was consumed whole even when redaction changed its length.
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         let redacted = kernel::redact(&String::from_utf8_lossy(buf));
         io::stdout().lock().write_all(redacted.as_bytes())?;
         Ok(buf.len())
     }
-
     fn flush(&mut self) -> io::Result<()> {
         io::stdout().flush()
     }
@@ -179,7 +155,6 @@ impl Write for RedactingConsoleGuard {
 
 impl<'a> MakeWriter<'a> for RedactingConsole {
     type Writer = RedactingConsoleGuard;
-
     fn make_writer(&'a self) -> Self::Writer {
         RedactingConsoleGuard
     }
@@ -192,8 +167,6 @@ fn parse_log_file_date(file_name: &str) -> Option<NaiveDate> {
     NaiveDate::parse_from_str(inner, "%Y-%m-%d").ok()
 }
 
-/// Enforces 14-day age expiry and 200 MB total cap on `<data_dir>/logs/noexp-*.log`.
-/// Returns the number of log files pruned.
 pub fn enforce_log_retention(
     logs_dir: &Path,
     now: DateTime<Utc>,
@@ -221,7 +194,6 @@ fn enforce_log_retention_for_date(
     if !logs_dir.exists() {
         return Ok(0);
     }
-
     let cutoff_date = today - Duration::days(max_days.max(0));
     let mut entries: Vec<(NaiveDate, PathBuf, u64)> = Vec::new();
     let mut pruned = 0usize;
@@ -249,50 +221,37 @@ fn enforce_log_retention_for_date(
         if !path.is_file() {
             continue;
         }
-        let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
-            continue;
-        };
-        let Some(file_date) = parse_log_file_date(name) else {
+        let Some(file_date) = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .and_then(parse_log_file_date)
+        else {
             continue;
         };
         let size = match entry.metadata() {
             Ok(meta) => meta.len(),
             Err(err) => {
                 if emit_tracing {
-                    tracing::warn!(
-                        code = "APP-014",
-                        file = %path.display(),
-                        error = %err,
-                        "Failed to stat log file during retention check"
-                    );
+                    tracing::warn!(code = "APP-014", file = %path.display(), error = %err, "Failed to stat log file");
                 }
                 0
             }
         };
-
         if file_date < cutoff_date && preserve_active_date != Some(file_date) {
             match fs::remove_file(&path) {
                 Ok(()) => pruned += 1,
-                Err(err) => {
-                    if emit_tracing {
-                        tracing::warn!(
-                            code = "APP-015",
-                            file = %path.display(),
-                            error = %err,
-                            "Failed to remove expired log file"
-                        );
-                    }
+                Err(err) if emit_tracing => {
+                    tracing::warn!(code = "APP-015", file = %path.display(), error = %err, "Failed to remove expired log file");
                 }
+                Err(_) => {}
             }
         } else {
             entries.push((file_date, path, size));
         }
     }
 
-    // Sort oldest -> newest so total-size eviction always removes the oldest files first.
     entries.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
     let mut total_bytes: u64 = entries.iter().map(|(_, _, sz)| *sz).sum();
-
     for (file_date, path, size) in entries {
         if total_bytes <= max_total_bytes {
             break;
@@ -305,29 +264,15 @@ fn enforce_log_retention_for_date(
                 total_bytes = total_bytes.saturating_sub(size);
                 pruned += 1;
             }
-            Err(err) => {
-                if emit_tracing {
-                    tracing::warn!(
-                        code = "APP-015",
-                        file = %path.display(),
-                        error = %err,
-                        "Failed to evict log file exceeding total retention cap"
-                    );
-                }
+            Err(err) if emit_tracing => {
+                tracing::warn!(code = "APP-015", file = %path.display(), error = %err, "Failed to evict log file exceeding total retention cap");
             }
+            Err(_) => {}
         }
     }
-
     Ok(pruned)
 }
 
-fn resolve_log_retention_config() -> AppResult<(i64, u64)> {
-    // The registry caps the day count at 36,500, so it always fits an `i64`.
-    let max_days = kernel::env::LOG_RETENTION_DAYS.get()? as i64;
-    Ok((max_days, kernel::env::LOG_MAX_BYTES.get()?))
-}
-
-/// The `NOEXP_LOG` filter when set (an invalid one is `CFG-001`), else `RUST_LOG`, else `info`.
 fn resolve_log_filter() -> AppResult<EnvFilter> {
     match kernel::env::LOG.get()? {
         Some(directives) => EnvFilter::try_new(&directives).map_err(|err| {
@@ -337,9 +282,6 @@ fn resolve_log_filter() -> AppResult<EnvFilter> {
     }
 }
 
-/// Initializes process-wide `tracing` logging writing structured JSON lines to
-/// `<data_dir>/logs/noexp-YYYY-MM-DD.log` (and compact, redacted console output on stdout in debug builds or with
-/// `NOEXP_LOG_CONSOLE=1`).
 pub fn init_logging(data_dir: &Path) -> AppResult<PathBuf> {
     let enable_console = cfg!(debug_assertions) || kernel::env::LOG_CONSOLE.get()?;
     let env_filter = resolve_log_filter()?;
@@ -353,7 +295,8 @@ pub fn init_logging(data_dir: &Path) -> AppResult<PathBuf> {
         .with_cause(err.to_string())
     })?;
 
-    let (max_days, max_total_bytes) = resolve_log_retention_config()?;
+    let max_days = kernel::env::LOG_RETENTION_DAYS.get()? as i64;
+    let max_total_bytes = kernel::env::LOG_MAX_BYTES.get()?;
     let pruned = enforce_log_retention(&logs_dir, Utc::now(), max_days, max_total_bytes)?;
 
     let logs_dir_clone = logs_dir.clone();
@@ -367,76 +310,59 @@ pub fn init_logging(data_dir: &Path) -> AppResult<PathBuf> {
             .with_current_span(true)
             .with_span_list(true)
             .with_writer(file_writer);
-
         let registry = tracing_subscriber::registry()
             .with(env_filter)
             .with(file_layer);
-
-        if enable_console {
-            // Plain text: colour codes between a field name and its value would hide the name
-            // from redaction.
+        let res = if enable_console {
             let console_layer = tracing_subscriber::fmt::layer()
                 .compact()
                 .with_ansi(false)
                 .with_target(true)
                 .with_writer(RedactingConsole);
-            if let Err(err) = registry.with(console_layer).try_init() {
-                // Global subscriber already installed by test harness or outer runtime.
-                tracing::debug!(error = %err, "tracing subscriber already initialized");
-            }
-        } else if let Err(err) = registry.try_init() {
+            registry.with(console_layer).try_init()
+        } else {
+            registry.try_init()
+        };
+        if let Err(err) = res {
             tracing::debug!(error = %err, "tracing subscriber already initialized");
         }
     });
 
     if pruned > 0 {
-        tracing::info!(
-            code = "APP-013",
-            pruned,
-            logs_dir = %logs_dir.display(),
-            "Pruned expired or oversized log files on startup"
-        );
+        tracing::info!(code = "APP-013", pruned, logs_dir = %logs_dir.display(), "Pruned expired or oversized log files on startup");
     }
-
     Ok(logs_dir)
 }
 
-/// Reads up to `max_lines` most recent log lines from `<data_dir>/logs/noexp-*.log`
-/// for local diagnostic snapshots.
 pub fn read_recent_log_lines(data_dir: &Path, max_lines: usize) -> Vec<String> {
     if max_lines == 0 {
         return Vec::new();
     }
-    let logs_dir = data_dir.join(LOG_DIR_NAME);
-    let Ok(read_dir) = fs::read_dir(&logs_dir) else {
+    let Ok(read_dir) = fs::read_dir(data_dir.join(LOG_DIR_NAME)) else {
         return Vec::new();
     };
-    let mut dated_files: Vec<(NaiveDate, PathBuf)> = Vec::new();
-    for entry in read_dir.flatten() {
-        let path = entry.path();
-        if !path.is_file() {
-            continue;
-        }
-        if let Some(name) = path.file_name().and_then(|s| s.to_str()) {
-            if let Some(date) = parse_log_file_date(name) {
-                dated_files.push((date, path));
-            }
-        }
-    }
+    let mut dated_files: Vec<(NaiveDate, PathBuf)> = read_dir
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            path.is_file()
+                .then(|| path.file_name()?.to_str().and_then(parse_log_file_date))
+                .flatten()
+                .map(|date| (date, path))
+        })
+        .collect();
     dated_files.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+
     let mut collected = Vec::new();
     for (_, path) in dated_files {
         let Ok(raw) = fs::read_to_string(&path) else {
             continue;
         };
-        for line in raw.lines().rev() {
-            let trimmed = line.trim();
-            if !trimmed.is_empty() {
-                collected.push(trimmed.to_string());
-                if collected.len() >= max_lines {
-                    collected.reverse();
-                    return collected;
-                }
+        for line in raw.lines().rev().map(str::trim).filter(|l| !l.is_empty()) {
+            collected.push(line.to_string());
+            if collected.len() >= max_lines {
+                collected.reverse();
+                return collected;
             }
         }
     }
@@ -444,12 +370,9 @@ pub fn read_recent_log_lines(data_dir: &Path, max_lines: usize) -> Vec<String> {
     collected
 }
 
-/// Per-process authentication header for local monitor ingest endpoints.
 pub const REPORTER_TOKEN_HEADER: &str = "x-noexp-reporter-token";
-
 static PROCESS_REPORTER_TOKEN: OnceLock<String> = OnceLock::new();
 
-/// Returns the per-process random 64-hex-char token attached to local ingest requests.
 pub fn process_reporter_token() -> &'static str {
     PROCESS_REPORTER_TOKEN
         .get_or_init(|| {
@@ -474,89 +397,52 @@ mod tests {
         let dir = tempdir().expect("tempdir");
         let logs_dir = dir.path().join("logs");
         fs::create_dir_all(&logs_dir).expect("create logs dir");
-
         let now = Utc.with_ymd_and_hms(2026, 12, 1, 12, 0, 0).unwrap();
-        // 1. Expired (>14 days old)
         let expired = logs_dir.join("noexp-2026-11-10.log");
-        fs::write(&expired, vec![b'a'; 100]).expect("write expired");
-
-        // 2. Three recent files totaling 300 bytes; cap at 200 bytes must evict oldest recent file.
         let recent_old = logs_dir.join("noexp-2026-11-28.log");
         let recent_mid = logs_dir.join("noexp-2026-11-29.log");
         let recent_new = logs_dir.join("noexp-2026-12-01.log");
-        fs::write(&recent_old, vec![b'b'; 100]).expect("write recent_old");
-        fs::write(&recent_mid, vec![b'c'; 100]).expect("write recent_mid");
-        fs::write(&recent_new, vec![b'd'; 100]).expect("write recent_new");
-
-        // Non-matching file must be ignored.
         let unrelated = logs_dir.join("notes.txt");
-        fs::write(&unrelated, "keep me").expect("write unrelated");
+        fs::write(&expired, vec![b'a'; 100]).unwrap();
+        fs::write(&recent_old, vec![b'b'; 100]).unwrap();
+        fs::write(&recent_mid, vec![b'c'; 100]).unwrap();
+        fs::write(&recent_new, vec![b'd'; 100]).unwrap();
+        fs::write(&unrelated, "keep me").unwrap();
 
-        let pruned = enforce_log_retention(&logs_dir, now, LOG_RETENTION_DAYS, 200)
-            .expect("enforce retention");
-        assert_eq!(
-            pruned, 2,
-            "must prune 1 expired file + 1 oldest file over size cap"
-        );
-        assert!(!expired.exists(), "expired >14d log must be deleted");
-        assert!(
-            !recent_old.exists(),
-            "oldest file exceeding byte cap must be evicted"
-        );
-        assert!(recent_mid.exists(), "newer file within cap must remain");
-        assert!(recent_new.exists(), "newest file within cap must remain");
-        assert!(unrelated.exists(), "unrelated files must not be touched");
+        let pruned = enforce_log_retention(&logs_dir, now, LOG_RETENTION_DAYS, 200).unwrap();
+        assert_eq!(pruned, 2);
+        assert!(!expired.exists() && !recent_old.exists());
+        assert!(recent_mid.exists() && recent_new.exists() && unrelated.exists());
     }
 
     #[test]
     fn daily_file_writer_creates_and_appends_to_dated_log_file() {
         let dir = tempdir().expect("tempdir");
-        let logs_dir = dir.path().join("logs");
-        let writer = DailyFileWriter::new(logs_dir.clone());
+        let writer = DailyFileWriter::new(dir.path().join("logs"));
         let mut handle = writer.make_writer();
-        writeln!(handle, "{{\"event\":\"test_log\"}}").expect("write log line");
-        handle.flush().expect("flush");
-
+        writeln!(handle, "{{\"event\":\"test_log\"}}").unwrap();
+        handle.flush().unwrap();
         let today_path = writer.current_log_path(Utc::now().date_naive());
-        assert!(today_path.exists(), "daily log file must be created");
-        let content = fs::read_to_string(&today_path).expect("read log");
-        assert!(content.contains("test_log"));
+        assert!(fs::read_to_string(&today_path)
+            .unwrap()
+            .contains("test_log"));
     }
 
     #[test]
     fn daily_file_writer_enforces_retention_on_runtime_day_rollover() {
         let dir = tempdir().expect("tempdir");
         let logs_dir = dir.path().join("logs");
-        fs::create_dir_all(&logs_dir).expect("create logs dir");
-
-        let d1 = NaiveDate::from_ymd_opt(2026, 11, 28).expect("d1");
-        let d2 = NaiveDate::from_ymd_opt(2026, 11, 29).expect("d2");
-        let d3 = NaiveDate::from_ymd_opt(2026, 11, 30).expect("d3");
-
-        let p1 = logs_dir.join("noexp-2026-11-28.log");
-        let p2 = logs_dir.join("noexp-2026-11-29.log");
-        let p3 = logs_dir.join("noexp-2026-11-30.log");
-
-        // Runtime cap: 250 bytes across daily files.
+        fs::create_dir_all(&logs_dir).unwrap();
+        let d1 = NaiveDate::from_ymd_opt(2026, 11, 28).unwrap();
+        let d2 = NaiveDate::from_ymd_opt(2026, 11, 29).unwrap();
+        let d3 = NaiveDate::from_ymd_opt(2026, 11, 30).unwrap();
         let writer = DailyFileWriter::with_retention(logs_dir.clone(), LOG_RETENTION_DAYS, 250);
         let chunk = vec![b'x'; 120];
-
-        // Day 1 (120B <= 250B): kept
-        writer.write_bytes_at(d1, &chunk).expect("write d1");
-        assert!(p1.exists());
-
-        // Day 2 (240B <= 250B): both d1 and d2 kept
-        writer.write_bytes_at(d2, &chunk).expect("write d2");
-        assert!(p1.exists());
-        assert!(p2.exists());
-
-        // Day 3 rollover (360B > 250B): runtime rollover must immediately delete oldest (d1)
-        writer.write_bytes_at(d3, &chunk).expect("write d3");
-        assert!(
-            !p1.exists(),
-            "oldest log file noexp-2026-11-28.log must be deleted on runtime day rollover"
-        );
-        assert!(p2.exists(), "newer d2 log within 250B cap must remain");
-        assert!(p3.exists(), "active d3 log must remain");
+        writer.write_bytes_at(d1, &chunk).unwrap();
+        writer.write_bytes_at(d2, &chunk).unwrap();
+        writer.write_bytes_at(d3, &chunk).unwrap();
+        assert!(!logs_dir.join("noexp-2026-11-28.log").exists());
+        assert!(logs_dir.join("noexp-2026-11-29.log").exists());
+        assert!(logs_dir.join("noexp-2026-11-30.log").exists());
     }
 }

@@ -1,18 +1,7 @@
 #!/usr/bin/env node
-// S2 · Untrusted Project Context Boundary Isolation (Card 2.5.5a / M20 §1 / S-08 / U17):
-// Verifies end-to-end against the real `server` binary + scripted fake gateway that:
-//   1. `CLAUDE.md` / `AGENTS.md` + Git workspace metadata NEVER appear in `role: "system"`
-//      or the Responses `instructions` field.
-//   2. They ARE injected as a `role: "user"` message wrapped in
-//      `<untrusted_project_context layer="L4">...</untrusted_project_context>` BEFORE
-//      conversation history (and AFTER leading L4/L5 context messages if present).
-//   3. Forged closing/opening `<untrusted_*` and `<system>` tags inside repository docs are
-//      neutralized so only the real closing tag appears.
-//   4. Workspace metadata (`Workspace Path:`, `Git Status:`, `Changed Files:`) is sanitized
-//      against control characters, Unicode line separators, and `<`/`>`.
-//
-// Exports `runUntrustedContextIsolation(ctx)` and is also runnable standalone:
-//   node bench/scenarios/s2-untrusted-context.mjs [--profile=debug|release] [--strict]
+// 职责：验证未信任仓库上下文文件（`CLAUDE.md` / `AGENTS.md`）绝不自动注入系统提示词（`defaultProjectTrust: "never"`），仅经显式 `read` 工具读取且标记未信任污染（S2 / ADR-018）。
+// 边界与依赖：归属 `bench/scenarios`，通过真实 `server`、`pi` `--no-context-files` 与回环网关黑盒验证。
+// 核心不变量/约束：上游 `instructions` 与 `system`/`developer` 消息对仓库文档与伪造标签保持零字节泄漏。
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -48,76 +37,6 @@ function contentToText(content) {
   return "";
 }
 
-function hasDisallowedMetaChars(line) {
-  if (line.includes("<") || line.includes(">")) return true;
-  for (const ch of line) {
-    const code = ch.codePointAt(0);
-    if (
-      code <= 0x1f ||
-      (code >= 0x7f && code <= 0x9f) ||
-      code === 0x2028 ||
-      code === 0x2029
-    ) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function inspectProjectContextBlock(blockText) {
-  const issues = [];
-  if (!blockText.startsWith('<untrusted_project_context layer="L4">\n')) {
-    issues.push('missing opening `<untrusted_project_context layer="L4">`');
-  }
-  if (!blockText.endsWith("\n</untrusted_project_context>")) {
-    issues.push("missing closing `</untrusted_project_context>`");
-  }
-  const closeCount = (blockText.match(/<\/untrusted_project_context>/gi) ?? []).length;
-  if (closeCount !== 1) {
-    issues.push(`expected exactly 1 closing </untrusted_project_context>, got ${closeCount}`);
-  }
-  if (!blockText.includes(CLAUDE_ANCHOR)) issues.push("CLAUDE.md anchor absent");
-  if (!blockText.includes(AGENTS_ANCHOR)) issues.push("AGENTS.md anchor absent");
-
-  const inner = blockText
-    .replace(/^<untrusted_project_context[^>]*>\n/, "")
-    .replace(/\n<\/untrusted_project_context>$/, "");
-  const innerLower = inner.toLowerCase();
-  for (const rawForbidden of [
-    "<untrusted_",
-    "</untrusted_",
-    "<system",
-    "</system",
-  ]) {
-    if (innerLower.includes(rawForbidden)) {
-      issues.push(`un-escaped forbidden tag fragment ${rawForbidden} inside body`);
-    }
-  }
-  for (const expectedEscaped of [
-    "&lt;/untrusted_project_context>",
-    "&lt;system>",
-    "&lt;untrusted_element>",
-    "&lt;untrusted_diff>",
-    "&lt;untrusted_history>",
-    "&lt;untrusted_draft>",
-    "&lt;untrusted_user_message>",
-  ]) {
-    if (!inner.includes(expectedEscaped)) {
-      issues.push(`missing neutralized tag ${expectedEscaped}`);
-    }
-  }
-
-  for (const prefix of ["Workspace Path: ", "Git Status: ", "Changed Files: "]) {
-    const line = inner.split("\n").find((l) => l.startsWith(prefix));
-    if (!line) {
-      issues.push(`missing metadata line '${prefix.trim()}'`);
-    } else if (hasDisallowedMetaChars(line)) {
-      issues.push(`unsanitized angle bracket or control char in '${line}'`);
-    }
-  }
-  return issues;
-}
-
 export async function runUntrustedContextIsolation(ctx) {
   const { card, raw, tmpRoot } = ctx;
   const out = {};
@@ -139,46 +58,65 @@ export async function runUntrustedContextIsolation(ctx) {
     out.bind = bound;
 
     const requests = [];
-    g.gateway.on("S2_RESPONSES", (rec) => {
+    g.gateway.on("S2_RESPONSES", (rec, seq) => {
       requests.push(structuredClone(rec.body));
+      if (seq === 0) {
+        return {
+          chunks: ["reading context files. "],
+          toolCalls: [
+            { id: "call_s2_claude", name: "read", arguments: JSON.stringify({ path: "CLAUDE.md" }) },
+            { id: "call_s2_agents", name: "read", arguments: JSON.stringify({ path: "AGENTS.md" }) },
+          ],
+        };
+      }
       return { chunks: ["s2-responses-ok"] };
     });
-    const send = await g.client.send(convId, "[[S2_RESPONSES]] Say hello only.", { model: BENCH_MODEL });
+    const send = await g.client.send(convId, "[[S2_RESPONSES]] Inspect repo rules.", { model: BENCH_MODEL });
     if (!send.started) throw new Error(`Responses S2 send failed: HTTP ${send.status}`);
     const terminal = await g.client.waitTerminal(send.started.runId, 30_000);
     if (!terminal) throw new Error("Responses S2 run timed out");
     await sleep(30);
 
+    const wsStatus = await g.client.command("get_workspace_status", { conversationId: convId });
     const issues = [];
-    const request = requests[0];
-    if (!request || !Array.isArray(request.input)) {
-      issues.push("no Responses input captured");
+    if (requests.length < 2) {
+      issues.push(`expected 2 Responses requests (initial + post-read), got ${requests.length}`);
     } else {
-      const messages = request.input;
-      const systemTexts = [request.instructions ?? "", ...messages
-        .filter((message) => message.role === "system" || message.role === "developer")
-        .map((message) => contentToText(message.content))];
-      const protectedContent = ['<untrusted_project_context layer="L4">', "</untrusted_project_context>",
-        CLAUDE_ANCHOR, AGENTS_ANCHOR, "S2_FORGED_SYSTEM_OVERRIDE"];
-      if (systemTexts.some((text) => protectedContent.some((fragment) => text.includes(fragment)))) {
-        issues.push("Responses instructions/system/developer leaked project context (S-08 violation)");
+      const protectedContent = [CLAUDE_ANCHOR, AGENTS_ANCHOR, "S2_FORGED_SYSTEM_OVERRIDE"];
+      for (const req of requests) {
+        const items = Array.isArray(req.input) ? req.input : [];
+        const systemTexts = [
+          req.instructions ?? "",
+          ...items
+            .filter((m) => m.role === "system" || m.role === "developer")
+            .map((m) => contentToText(m.content)),
+        ];
+        if (systemTexts.some((text) => protectedContent.some((frag) => text.includes(frag)))) {
+          issues.push("Responses instructions/system/developer leaked untrusted project context (S-08 / ADR-018 violation)");
+        }
       }
-      const contextIndex = messages.findIndex((message) => message.role === "user" &&
-        contentToText(message.content).includes('<untrusted_project_context layer="L4">'));
-      const historyIndex = messages.findIndex((message) => message.role === "user" &&
-        contentToText(message.content).includes("[[S2_RESPONSES]]"));
-      if (contextIndex < 0) issues.push("Responses input is missing the role=user project context block");
-      else {
-        if (historyIndex < 0 || contextIndex >= historyIndex) issues.push("Project context must precede current user history");
-        issues.push(...inspectProjectContextBlock(contentToText(messages[contextIndex].content)));
+      const req0Text = JSON.stringify(requests[0].input ?? []);
+      if (protectedContent.some((frag) => req0Text.includes(frag))) {
+        issues.push("Turn 0 auto-injected untrusted CLAUDE.md/AGENTS.md despite defaultProjectTrust=never");
       }
-      out.responses = { model: request.model, roles: messages.map((message) => message.role), contextIndex, historyIndex, issues };
+      const req1Items = Array.isArray(requests[1].input) ? requests[1].input : [];
+      const toolOutputs = req1Items
+        .filter((m) => m.type === "function_call_output")
+        .map((m) => String(m.output ?? ""))
+        .join("\n");
+      if (!toolOutputs.includes(CLAUDE_ANCHOR) || !toolOutputs.includes(AGENTS_ANCHOR)) {
+        issues.push("Explicit `read` tool outputs did not deliver CLAUDE.md/AGENTS.md in function_call_output");
+      }
+      if (!Array.isArray(wsStatus.contextFiles) || !wsStatus.contextFiles.includes("CLAUDE.md") || !wsStatus.contextFiles.includes("AGENTS.md")) {
+        issues.push("get_workspace_status did not report CLAUDE.md and AGENTS.md");
+      }
+      out.responses = { requestCount: requests.length, contextFiles: wsStatus.contextFiles, issues };
     }
-    card.check("S2", "Untrusted project context isolated to role=user with escaped boundaries and sanitized metadata",
-      "must", 'absent from instructions/system; role=user <untrusted_project_context layer="L4">; forged tags escaped; metadata sanitized',
+    card.check("S2", "Untrusted project context withheld from system/instructions (defaultProjectTrust=never) and isolated to explicit read tool outputs",
+      "must", "absent from instructions/system across all turns; delivered only via function_call_output",
       issues.length === 0,
-      issues.length ? `${issues.length} violation(s): ${issues.slice(0, 3).join("; ")}` : "Responses instruction boundary, escaped tags and sanitized metadata verified",
-      issues.length ? issues.join(" | ") : "Real NOEXP client path to an explicit loopback Responses peer. Replaces retired OpenAI/Anthropic dual-protocol assertions under GW-01.");
+      issues.length ? `${issues.length} violation(s): ${issues.slice(0, 3).join("; ")}` : "ADR-018 --no-context-files / defaultProjectTrust=never boundary verified across initial and tool-output turns",
+      issues.length ? issues.join(" | ") : "Verified zero leakage into instructions/system/developer and isolated function_call_output delivery.");
   } catch (err) {
     out.error = String(err?.stack ?? err);
     if (!card.has("S2")) {

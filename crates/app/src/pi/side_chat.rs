@@ -1,108 +1,23 @@
-//! 职责：提供旁支对话（Side Chat）历史引用封装、窗口预算门禁（`CTX-012`）、分叉记忆召回截断（`SIDE-01`）、附件 `<untrusted_attachment>` 格式化、活动工作流计划格式化与按会话用量累计器。
-//! 边界与依赖：位于 `crates/app/src/pi`，仅依赖 `kernel`、`chrono` 与 `store::SqliteStore`，不依赖即将退役的 `core::run` 或 `core::prompt`。
-//! 核心不变量/约束：（1）分叉前缀消息一律封装为单条不可执行 `<untrusted_history kind="side_reference">` 并中和伪造边界标签；（2）网关省略 `usage` 时累计值严格保持 `None`（零估算回退）。
+//! 职责：提供旁支对话（Side Chat）历史引用封装、窗口预算门禁（`CTX-012`）、分叉记忆召回截断（`SIDE-01`）、附件索引格式化、活动计划格式化与按会话用量累计器。
+//! 边界与依赖：位于 `crates/app/src/pi`，复用 `core::context` 边界中和原语、`kernel::estimate_tokens` 与 `store::SqliteStore`。
+//! 核心不变量/约束：（1）分叉前缀消息一律封装为单条不可执行 `<untrusted_history kind="side_reference">`；（2）网关省略 `usage` 时累计值严格保持 `None`（零估算回退）。
 
 use std::collections::{HashMap, HashSet};
-use std::io::Write;
 use std::path::Path;
 use std::sync::Mutex;
 
 use chrono::{DateTime, FixedOffset, Utc};
+pub use core::context::{sanitize_single_line_metadata, wrap_untrusted_block};
 use kernel::{
-    AppError, AppResult, Attachment, Conversation, ErrorClass, GatewayReportedUsage, GroupBot,
-    MemoryEntry, MessageNode, MessageRole, RunItem, RunUsagePayload, Store, WorkflowStage,
-    WorkflowState,
+    estimate_tokens, AppError, AppResult, Attachment, Conversation, ErrorClass,
+    GatewayReportedUsage, GroupBot, MemoryEntry, MessageNode, MessageRole, RunItem,
+    RunUsagePayload, Store, WorkflowStage, WorkflowState,
 };
 use serde_json::{json, Value};
-use store::SqliteStore;
+use store::{rewrite_jsonl_tail_atomically, serialize_assistant_jsonl_message, SqliteStore};
 use uuid::Uuid;
 
-/// Neutralizes forged `<untrusted_*>` / `</untrusted_*>` and `<system>` / `</system>` boundary tags.
-pub fn escape_untrusted_boundary(content: &str, tag: &str) -> String {
-    let mut out = String::with_capacity(content.len());
-    let lower = content.to_ascii_lowercase();
-    let bytes = content.as_bytes();
-    let lower_bytes = lower.as_bytes();
-    let tag_lower = tag.to_ascii_lowercase();
-
-    let exact_patterns = [
-        format!("<{tag_lower}"),
-        format!("</{tag_lower}"),
-        "<system".to_string(),
-        "</system".to_string(),
-    ];
-
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'<' {
-            let slice_lower = &lower_bytes[i..];
-            let is_untrusted_tag =
-                slice_lower.starts_with(b"<untrusted_") || slice_lower.starts_with(b"</untrusted_");
-            let matched = is_untrusted_tag
-                || exact_patterns.iter().any(|pat| {
-                    let pb = pat.as_bytes();
-                    if !slice_lower.starts_with(pb) {
-                        return false;
-                    }
-                    match slice_lower.get(pb.len()) {
-                        None => true,
-                        Some(&next) => {
-                            next == b'>'
-                                || next == b'/'
-                                || next.is_ascii_whitespace()
-                                || next == b'_'
-                        }
-                    }
-                });
-            if matched {
-                out.push_str("&lt;");
-                i += 1;
-                continue;
-            }
-        }
-        if let Some(ch) = content[i..].chars().next() {
-            out.push(ch);
-            i += ch.len_utf8();
-        } else {
-            break;
-        }
-    }
-    out
-}
-
-/// Wraps untrusted content inside `<tag attrs>\n...\n</tag>` with forged closing tags escaped.
-pub fn wrap_untrusted_block(tag: &str, attrs: &str, body: &str) -> String {
-    let escaped = escape_untrusted_boundary(body, tag);
-    let attrs_trimmed = attrs.trim();
-    if attrs_trimmed.is_empty() {
-        format!("<{tag}>\n{escaped}\n</{tag}>")
-    } else {
-        format!("<{tag} {attrs_trimmed}>\n{escaped}\n</{tag}>")
-    }
-}
-
-pub fn sanitize_single_line_metadata(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    let mut prev_space = true;
-    for ch in raw.chars() {
-        if ch == '<' || ch == '>' {
-            continue;
-        }
-        if ch.is_control() || ch == '\u{2028}' || ch == '\u{2029}' || ch.is_whitespace() {
-            if !prev_space {
-                out.push(' ');
-                prev_space = true;
-            }
-            continue;
-        }
-        out.push(ch);
-        prev_space = false;
-    }
-    if out.ends_with(' ') {
-        out.pop();
-    }
-    out
-}
+use super::runtime::lock_std;
 
 fn format_size_bytes(size_bytes: u64) -> String {
     if size_bytes >= 1_048_576 {
@@ -114,7 +29,6 @@ fn format_size_bytes(size_bytes: u64) -> String {
     }
 }
 
-/// Formats `[Attachments]` with `<untrusted_attachment>` blocks for attached text files (`CREAO-02`).
 pub fn format_attachment_index(attachments: &[Attachment]) -> String {
     let lines: Vec<String> = attachments
         .iter()
@@ -135,25 +49,6 @@ pub fn format_attachment_index(attachments: &[Attachment]) -> String {
         })
         .collect();
     format!("[Attachments]\n{}", lines.join("\n"))
-}
-
-fn estimate_text_tokens(text: &str) -> u32 {
-    let mut cjk = 0_u64;
-    let mut non_cjk_bytes = 0_u64;
-    for ch in text.chars() {
-        let code = u32::from(ch);
-        if (0x4E00..=0x9FFF).contains(&code)
-            || (0x3400..=0x4DBF).contains(&code)
-            || (0x3040..=0x30FF).contains(&code)
-            || (0xAC00..=0xD7AF).contains(&code)
-        {
-            cjk += 1;
-        } else {
-            non_cjk_bytes += ch.len_utf8() as u64;
-        }
-    }
-    let total = cjk + non_cjk_bytes.div_ceil(4);
-    u32::try_from(total).unwrap_or(u32::MAX)
 }
 
 #[derive(Debug, Clone)]
@@ -183,7 +78,6 @@ impl SideReferenceBundle {
     }
 }
 
-/// Compiles inherited side-chat ancestor nodes into one inert `<untrusted_history kind="side_reference">` block.
 pub fn compile_side_reference(nodes: &[MessageNode]) -> Option<SideReferenceBundle> {
     let mut entries = Vec::new();
     let mut attachments = Vec::new();
@@ -202,7 +96,7 @@ pub fn compile_side_reference(nodes: &[MessageNode]) -> Option<SideReferenceBund
             attachments.extend_from_slice(&node.attachments);
         }
         let saved_tc = u32::try_from(node.token_count.max(0)).unwrap_or(0);
-        let text_tc = estimate_text_tokens(&node.content);
+        let text_tc = estimate_tokens(&node.content);
         if saved_tc > text_tc {
             extra_tokens = extra_tokens.saturating_add(saved_tc - text_tc);
         }
@@ -216,7 +110,7 @@ pub fn compile_side_reference(nodes: &[MessageNode]) -> Option<SideReferenceBund
         r#"kind="side_reference""#,
         &entries.join("\n\n"),
     );
-    let estimated_tokens = estimate_text_tokens(&content).saturating_add(extra_tokens);
+    let estimated_tokens = estimate_tokens(&content).saturating_add(extra_tokens);
     Some(SideReferenceBundle {
         content,
         attachments,
@@ -224,7 +118,6 @@ pub fn compile_side_reference(nodes: &[MessageNode]) -> Option<SideReferenceBund
     })
 }
 
-/// Returns the set of inherited reference message IDs along `[root ..= context_end_message_id]`.
 pub fn inherited_reference_ids(
     store: &SqliteStore,
     context_end_message_id: Option<&str>,
@@ -238,8 +131,6 @@ pub fn inherited_reference_ids(
         .collect())
 }
 
-/// Splits an ancestor chain `[root ..= parent]` into `(reference_prefix, local_turns)` using the
-/// side chat's `inherited_ids` so sibling branches off any copied ancestor stay untrusted reference.
 pub fn split_side_chat_chain<'a>(
     chain: &'a [MessageNode],
     inherited_ids: &HashSet<String>,
@@ -251,7 +142,6 @@ pub fn split_side_chat_chain<'a>(
     (&chain[..prefix_len], &chain[prefix_len..])
 }
 
-/// Traces ancestor chain from root through `leaf_id` inclusive.
 pub fn ancestors_through_node(store: &SqliteStore, leaf_id: &str) -> AppResult<Vec<MessageNode>> {
     let mut rev = Vec::new();
     let mut visited = HashSet::new();
@@ -270,7 +160,6 @@ pub fn ancestors_through_node(store: &SqliteStore, leaf_id: &str) -> AppResult<V
     Ok(rev)
 }
 
-/// Enforces `SIDE-01` retry guard: retrying an inherited side-chat reference reply before any local user turn is refused.
 pub fn verify_side_chat_retry_allowed(
     store: &SqliteStore,
     conv: &Conversation,
@@ -279,8 +168,10 @@ pub fn verify_side_chat_retry_allowed(
     let Some(ref_end) = conv.context_end_message_id.as_deref() else {
         return Ok(());
     };
-    let ref_chain = ancestors_through_node(store, ref_end)?;
-    if ref_chain.iter().any(|n| n.id == user_parent_id) {
+    if ancestors_through_node(store, ref_end)?
+        .iter()
+        .any(|n| n.id == user_parent_id)
+    {
         return Err(AppError::coded(
             "CTX-013",
             ErrorClass::UserFixable,
@@ -290,7 +181,6 @@ pub fn verify_side_chat_retry_allowed(
     Ok(())
 }
 
-/// Enforces `SIDE-01` compaction guard: manual compaction cannot consume only inherited reference messages.
 pub fn verify_side_chat_compaction_allowed(
     store: &SqliteStore,
     conv: &Conversation,
@@ -310,7 +200,6 @@ pub fn verify_side_chat_compaction_allowed(
     Ok(())
 }
 
-/// Side-chat memory recall cutoff (`SIDE-01`): excludes parent memories recorded after `fork_message_id`.
 pub struct ForkMemoryCutoff {
     sources: HashMap<String, SourceCutoff>,
 }
@@ -361,17 +250,13 @@ impl ForkMemoryCutoff {
         if let Some(mid) = entry.message_id.as_deref() {
             return cutoff.prefix.contains(mid);
         }
-        match (
-            cutoff.forked_at,
-            DateTime::parse_from_rfc3339(&entry.created_at),
-        ) {
-            (Some(forked_at), Ok(created_at)) => created_at <= forked_at,
-            _ => false,
-        }
+        matches!(
+            (cutoff.forked_at, DateTime::parse_from_rfc3339(&entry.created_at)),
+            (Some(forked_at), Ok(created_at)) if created_at <= forked_at
+        )
     }
 }
 
-/// Formats `[ACTIVE APPROVED PLAN]` when `WorkflowState.stage` is `Execute | Dispatched | Verify`.
 pub fn format_active_plan_section(active_plan: Option<&WorkflowState>) -> Option<String> {
     let wf = active_plan?;
     if !matches!(
@@ -388,30 +273,32 @@ pub fn format_active_plan_section(active_plan: Option<&WorkflowState>) -> Option
     if !goal.is_empty() {
         lines.push(format!("Goal: {goal}"));
     }
-    lines.push(format!("Stage: {:?}", wf.stage));
+    let stage_label = match wf.stage {
+        WorkflowStage::Verify => "Verify",
+        _ => "Execute",
+    };
+    lines.push(format!("Stage: {stage_label}"));
     if !wf.steps.is_empty() {
         lines.push("Steps:".to_string());
         for step in &wf.steps {
             let mark = if step.done { "x" } else { " " };
-            let title = sanitize_single_line_metadata(&step.title);
-            let risk = sanitize_single_line_metadata(&step.risk);
             let mut line = format!(
-                "- [{mark}] {}: {title}",
-                sanitize_single_line_metadata(&step.id)
+                "- [{mark}] {}: {}",
+                sanitize_single_line_metadata(&step.id),
+                sanitize_single_line_metadata(&step.title)
             );
+            let risk = sanitize_single_line_metadata(&step.risk);
             if !risk.is_empty() {
                 line.push_str(&format!(" (risk: {risk})"));
             }
-            if !step.files.is_empty() {
-                let files: Vec<String> = step
-                    .files
-                    .iter()
-                    .map(|f| sanitize_single_line_metadata(f))
-                    .filter(|s| !s.is_empty())
-                    .collect();
-                if !files.is_empty() {
-                    line.push_str(&format!(" [files: {}]", files.join(", ")));
-                }
+            let files: Vec<String> = step
+                .files
+                .iter()
+                .map(|f| sanitize_single_line_metadata(f))
+                .filter(|s| !s.is_empty())
+                .collect();
+            if !files.is_empty() {
+                line.push_str(&format!(" [files: {}]", files.join(", ")));
             }
             if let Some(ev) = step
                 .evidence
@@ -445,7 +332,6 @@ struct ConvUsageTotals {
     last_root_compaction_threshold: Option<u64>,
 }
 
-/// R7 Gateway-Only Per-Conversation Token Usage Tracker (zero estimation fallback).
 #[derive(Default)]
 pub struct PiUsageTracker {
     by_conversation: Mutex<HashMap<String, ConvUsageTotals>>,
@@ -453,11 +339,7 @@ pub struct PiUsageTracker {
 
 impl PiUsageTracker {
     pub fn clear_conversation(&self, conversation_id: &str) {
-        let mut guard = match self.by_conversation.lock() {
-            Ok(g) => g,
-            Err(p) => p.into_inner(),
-        };
-        guard.remove(conversation_id);
+        lock_std(&self.by_conversation).remove(conversation_id);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -482,10 +364,7 @@ impl PiUsageTracker {
             conversation_input_tokens,
             conversation_output_tokens,
         ) = {
-            let mut guard = match self.by_conversation.lock() {
-                Ok(g) => g,
-                Err(p) => p.into_inner(),
-            };
+            let mut guard = lock_std(&self.by_conversation);
             let entry = guard
                 .entry(conversation_id.to_string())
                 .or_insert(ConvUsageTotals {
@@ -498,32 +377,24 @@ impl PiUsageTracker {
             entry.input_tokens = entry
                 .input_tokens
                 .zip(input_tokens)
-                .map(|(sum, count)| sum.saturating_add(count));
+                .map(|(sum, c)| sum.saturating_add(c));
             entry.output_tokens = entry
                 .output_tokens
                 .zip(output_tokens)
-                .map(|(sum, count)| sum.saturating_add(count));
+                .map(|(sum, c)| sum.saturating_add(c));
             if is_root_context_request {
                 let ctx_tok = reported.context_tokens().map(u64::from);
                 entry.last_root_context_tokens = ctx_tok;
                 entry.last_root_context_window = context_window;
                 entry.last_root_compaction_threshold = compaction_threshold;
-                (
-                    ctx_tok,
-                    context_window,
-                    compaction_threshold,
-                    entry.input_tokens,
-                    entry.output_tokens,
-                )
-            } else {
-                (
-                    entry.last_root_context_tokens,
-                    entry.last_root_context_window,
-                    entry.last_root_compaction_threshold,
-                    entry.input_tokens,
-                    entry.output_tokens,
-                )
             }
+            (
+                entry.last_root_context_tokens,
+                entry.last_root_context_window,
+                entry.last_root_compaction_threshold,
+                entry.input_tokens,
+                entry.output_tokens,
+            )
         };
 
         RunUsagePayload {
@@ -543,7 +414,6 @@ impl PiUsageTracker {
     }
 }
 
-/// Persists `function_call` / `function_call_output` `RunItem`s from an isolated `.jsonl` tail onto `assistant_id`.
 pub fn persist_tail_run_items(
     store: &SqliteStore,
     assistant_id: &str,
@@ -555,9 +425,11 @@ pub fn persist_tail_run_items(
         if rec.get("type").and_then(Value::as_str) != Some("message") {
             continue;
         }
-        let role = rec.pointer("/message/role").and_then(Value::as_str);
-        if role == Some("assistant") {
-            if let Some(arr) = rec.pointer("/message/content").and_then(Value::as_array) {
+        match rec.pointer("/message/role").and_then(Value::as_str) {
+            Some("assistant") => {
+                let Some(arr) = rec.pointer("/message/content").and_then(Value::as_array) else {
+                    continue;
+                };
                 if arr
                     .iter()
                     .any(|b| b.get("type").and_then(Value::as_str) == Some("toolCall"))
@@ -565,76 +437,64 @@ pub fn persist_tail_run_items(
                     turn = turn.saturating_add(1);
                 }
                 for block in arr {
-                    if block.get("type").and_then(Value::as_str) == Some("toolCall") {
-                        let cid = block
-                            .get("id")
-                            .and_then(Value::as_str)
-                            .unwrap_or("")
-                            .to_string();
-                        let name = block
-                            .get("name")
-                            .and_then(Value::as_str)
-                            .unwrap_or("")
-                            .to_string();
-                        let args_str = match block.get("arguments") {
-                            Some(Value::String(s)) => s.clone(),
-                            Some(other) => {
-                                serde_json::to_string(other).unwrap_or_else(|_| "{}".to_string())
-                            }
-                            None => "{}".to_string(),
-                        };
-                        if !cid.is_empty() && !name.is_empty() {
-                            let item = RunItem::FunctionCall {
-                                call_id: cid,
-                                name,
-                                arguments: args_str,
-                            };
-                            if let Err(err) =
-                                store.append_run_item(assistant_id, run_id, turn.max(1), &item)
-                            {
-                                tracing::warn!(
-                                    module = "PI",
-                                    code = %err.code(),
-                                    assistant_id,
-                                    run_id,
-                                    error = %err,
-                                    "Failed persisting tail FunctionCall run_item"
-                                );
-                            }
+                    if block.get("type").and_then(Value::as_str) != Some("toolCall") {
+                        continue;
+                    }
+                    let cid = block.get("id").and_then(Value::as_str).unwrap_or("");
+                    let name = block.get("name").and_then(Value::as_str).unwrap_or("");
+                    if cid.is_empty() || name.is_empty() {
+                        continue;
+                    }
+                    let args_str = match block.get("arguments") {
+                        Some(Value::String(s)) => s.clone(),
+                        Some(other) => {
+                            serde_json::to_string(other).unwrap_or_else(|_| "{}".to_string())
+                        }
+                        None => "{}".to_string(),
+                    };
+                    if let Err(err) = store.append_run_item(
+                        assistant_id,
+                        run_id,
+                        turn.max(1),
+                        &RunItem::FunctionCall {
+                            call_id: cid.to_string(),
+                            name: name.to_string(),
+                            arguments: args_str,
+                        },
+                    ) {
+                        tracing::warn!(module = "PI", code = %err.code(), assistant_id, run_id, error = %err, "Failed persisting tail FunctionCall run_item");
+                    }
+                }
+            }
+            Some("toolResult") => {
+                let cid = rec
+                    .pointer("/message/toolCallId")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                if cid.is_empty() {
+                    continue;
+                }
+                let mut out_text = String::new();
+                if let Some(arr) = rec.pointer("/message/content").and_then(Value::as_array) {
+                    for b in arr {
+                        if let Some(t) = b.get("text").and_then(Value::as_str) {
+                            out_text.push_str(t);
                         }
                     }
                 }
-            }
-        } else if role == Some("toolResult") {
-            let cid = rec
-                .pointer("/message/toolCallId")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let mut out_text = String::new();
-            if let Some(arr) = rec.pointer("/message/content").and_then(Value::as_array) {
-                for b in arr {
-                    if let Some(t) = b.get("text").and_then(Value::as_str) {
-                        out_text.push_str(t);
-                    }
+                if let Err(err) = store.append_run_item(
+                    assistant_id,
+                    run_id,
+                    turn.max(1),
+                    &RunItem::FunctionCallOutput {
+                        call_id: cid.to_string(),
+                        output: out_text,
+                    },
+                ) {
+                    tracing::warn!(module = "PI", code = %err.code(), assistant_id, run_id, error = %err, "Failed persisting tail FunctionCallOutput run_item");
                 }
             }
-            if !cid.is_empty() {
-                let item = RunItem::FunctionCallOutput {
-                    call_id: cid,
-                    output: out_text,
-                };
-                if let Err(err) = store.append_run_item(assistant_id, run_id, turn.max(1), &item) {
-                    tracing::warn!(
-                        module = "PI",
-                        code = %err.code(),
-                        assistant_id,
-                        run_id,
-                        error = %err,
-                        "Failed persisting tail FunctionCallOutput run_item"
-                    );
-                }
-            }
+            _ => {}
         }
     }
 }
@@ -648,28 +508,27 @@ fn format_node_for_bot(
         MessageRole::User | MessageRole::System | MessageRole::Tool => {
             ("user", node.content.clone())
         }
+        MessageRole::Assistant if node.bot_id.as_deref() == Some(bot.id.as_str()) => {
+            ("assistant", node.content.clone())
+        }
         MessageRole::Assistant => {
-            if node.bot_id.as_deref() == Some(bot.id.as_str()) {
-                ("assistant", node.content.clone())
-            } else {
-                let speaker = node
-                    .bot_id
-                    .as_deref()
-                    .and_then(|id| roster.iter().find(|m| m.id == id))
-                    .map_or("Assistant", |m| m.name.as_str());
-                let quoted = wrap_untrusted_block(
+            let speaker = node
+                .bot_id
+                .as_deref()
+                .and_then(|id| roster.iter().find(|m| m.id == id))
+                .map_or("Assistant", |m| m.name.as_str());
+            (
+                "user",
+                wrap_untrusted_block(
                     "untrusted_history",
                     r#"kind="group_member""#,
                     &format!("[{speaker}]: {}", node.content),
-                );
-                ("user", quoted)
-            }
+                ),
+            )
         }
     }
 }
 
-/// Writes an isolated JSONL v3 history file for one group-chat member, keeping its own prior
-/// assistant messages + tool call/output items while quoting other members under `<untrusted_history>`.
 pub(crate) fn write_bot_session_history(
     store: &SqliteStore,
     session_path: &Path,
@@ -706,23 +565,14 @@ pub(crate) fn write_bot_session_history(
     };
 
     let now_ms = Utc::now().timestamp_millis();
-    let zero_usage = json!({
-        "input": 0,
-        "output": 0,
-        "cacheRead": 0,
-        "cacheWrite": 0,
-        "totalTokens": 0,
-        "cost": { "input": 0.0, "output": 0.0, "cacheRead": 0.0, "cacheWrite": 0.0, "total": 0.0, "totalFromProvider": false }
-    });
-    let mut lines: Vec<String> = Vec::with_capacity(prior.len() + 1);
-    let session_header = json!({
+    let mut records: Vec<Value> = Vec::with_capacity(prior.len() + 1);
+    records.push(json!({
         "type": "session",
         "version": 3,
         "id": format!("grp-{}-{}", bot.id, Uuid::new_v4()),
         "timestamp": Utc::now().to_rfc3339(),
         "cwd": cwd.to_string_lossy(),
-    });
-    lines.push(serde_json::to_string(&session_header)?);
+    }));
 
     let mut parent_entry_id: Option<String> = None;
     for (role, node, text) in prior {
@@ -743,29 +593,25 @@ pub(crate) fn write_bot_session_history(
                             let args_val = serde_json::from_str::<Value>(arguments)
                                 .unwrap_or_else(|_| json!({}));
                             let tc_eid = format!("{}-tc-{r_idx}", node.id);
-                            let tc_entry = json!({
+                            records.push(json!({
                                 "type": "message",
                                 "id": tc_eid,
                                 "parentId": parent_entry_id,
                                 "timestamp": node.created_at,
-                                "message": {
-                                    "role": "assistant",
-                                    "content": [{ "type": "toolCall", "id": call_id, "name": name, "arguments": args_val }],
-                                    "api": "openai-responses",
-                                    "provider": super::config::PI_PROVIDER_ID,
-                                    "model": bot.model_id,
-                                    "usage": zero_usage,
-                                    "stopReason": "toolUse",
-                                    "timestamp": now_ms,
-                                }
-                            });
-                            lines.push(serde_json::to_string(&tc_entry)?);
+                                "message": serialize_assistant_jsonl_message(
+                                    vec![json!({ "type": "toolCall", "id": call_id, "name": name, "arguments": args_val })],
+                                    &bot.model_id,
+                                    None,
+                                    "toolUse",
+                                    now_ms,
+                                ),
+                            }));
                             parent_entry_id = Some(tc_eid);
                         }
                         RunItem::FunctionCallOutput { call_id, output } => {
                             let tname = call_names.get(call_id).map_or("", String::as_str);
                             let tr_eid = format!("{}-tr-{r_idx}", node.id);
-                            let tr_entry = json!({
+                            records.push(json!({
                                 "type": "message",
                                 "id": tr_eid,
                                 "parentId": parent_entry_id,
@@ -778,8 +624,7 @@ pub(crate) fn write_bot_session_history(
                                     "isError": false,
                                     "timestamp": now_ms,
                                 }
-                            });
-                            lines.push(serde_json::to_string(&tr_entry)?);
+                            }));
                             parent_entry_id = Some(tr_eid);
                         }
                     }
@@ -788,44 +633,24 @@ pub(crate) fn write_bot_session_history(
         }
         let eid = node.id.clone();
         let message_obj = if *role == "assistant" {
-            json!({
-                "role": "assistant",
-                "content": [{ "type": "text", "text": text }],
-                "api": "openai-responses",
-                "provider": super::config::PI_PROVIDER_ID,
-                "model": bot.model_id,
-                "usage": zero_usage,
-                "stopReason": "stop",
-                "timestamp": now_ms,
-            })
+            serialize_assistant_jsonl_message(
+                vec![json!({ "type": "text", "text": text })],
+                &bot.model_id,
+                None,
+                "stop",
+                now_ms,
+            )
         } else {
-            json!({
-                "role": "user",
-                "content": [{ "type": "text", "text": text }],
-                "timestamp": now_ms,
-            })
+            json!({ "role": "user", "content": [{ "type": "text", "text": text }], "timestamp": now_ms })
         };
-        let entry = json!({
-            "type": "message",
-            "id": eid,
-            "parentId": parent_entry_id,
-            "timestamp": node.created_at,
-            "message": message_obj,
-        });
-        lines.push(serde_json::to_string(&entry)?);
+        records.push(json!({
+            "type": "message", "id": eid, "parentId": parent_entry_id,
+            "timestamp": node.created_at, "message": message_obj,
+        }));
         parent_entry_id = Some(eid);
     }
 
-    let tmp_path = session_path.with_extension("jsonl.tmp");
-    {
-        let mut f = std::fs::File::create(&tmp_path)?;
-        for line in &lines {
-            f.write_all(line.as_bytes())?;
-            f.write_all(b"\n")?;
-        }
-        f.sync_all()?;
-    }
-    std::fs::rename(&tmp_path, session_path)?;
+    rewrite_jsonl_tail_atomically(session_path, &[], &records)?;
     Ok(last_prompt)
 }
 

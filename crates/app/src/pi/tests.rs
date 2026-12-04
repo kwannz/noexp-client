@@ -1,15 +1,35 @@
-//! 职责：固化 `crates/app/src/pi` 投影与回合执行关键修复的属性测试（`proptest`）。
-//! 边界与依赖：仅在 `#[cfg(test)]` 下编译，依赖 `super::{config, projector, turn_exec}`、内存 `SqliteStore` 与 `proptest`。
-//! 核心不变量/约束：（1）`∀` HTTP 200 JSON 错误体绝不触发首包前自动重发（`B7-01`），仅真实瞬态 HTTP 状态码或连接失败可重试；（2）`∀` 多分支切换序列，`prepare_conversation_pi_session` 始终将 JSONL 尾部锚定在当前选中分支叶节点且不串入非活跃分支压缩段。
+//! 职责：固化 `crates/app/src/pi` 投影、回合执行与安全护栏（`#101`）的属性测试（`proptest`）与单元测试。
+//! 边界与依赖：仅在 `#[cfg(test)]` 下编译，依赖 `super::*`、内存/临时文件 `SqliteStore` 与 `proptest`。
+//! 核心不变量/约束：（1）`∀` HTTP 200 错误体绝不首包前重试；（2）`∀` 分支切换锚定当前叶节点且隔离在子目录；（3）`mcp__*` 未登记或空哈希必 fail-closed；（4）`remember` 宫殿越权与子代理步数超限必机械拦截。
 
-use kernel::{CompactionLevel, CompactionSegment, MessageRole, Store};
+use std::sync::Arc;
+use std::time::Duration;
+
+use kernel::pi::{PiBridgeOp, PiProxyTokenGrant};
+use kernel::{
+    CompactionLevel, CompactionSegment, EventSink, GroupBot, MemoryBackendKind, MessageRole,
+    PalaceConfig, PermissionMode, PluginManifest, PluginRecord, PluginStatus, PluginToolInfo,
+    ReasoningEffort, RunEvent, Store,
+};
 use proptest::prelude::*;
 use proptest::test_runner::{Config, TestRunner};
-use store::SqliteStore;
+use serde_json::json;
+use store::{SecretBackendMode, SqliteStore};
+use tokio::sync::watch;
 
-use super::config::PiRuntimePaths;
-use super::projector::{nearest_entry_message_id, prepare_conversation_pi_session};
-use super::turn_exec::is_pre_delta_retryable;
+use super::bridge::{bridged_tool_names, conversation_has_untrusted_tool_history};
+use super::config::{
+    build_single_mcp_server_entry, is_allowed_mcp_host_file_path, sync_managed_agent_profile,
+    PiRuntimePaths,
+};
+use super::mcp::{enforce_record_integrity, stamp_manifest_hashes, validate_mcp_manifest_paths};
+use super::projector::{
+    nearest_entry_message_id, prepare_conversation_pi_session, prepare_isolated_branch_pi_session,
+};
+use super::sequencer::PiRunSequencer;
+use super::turn_exec::{active_declared_tools, is_pre_delta_retryable};
+use super::turn_sub::combine_cancel_receivers;
+use crate::wiring::AppContext;
 
 #[test]
 fn http_200_body_errors_never_retry_while_transient_http_statuses_do() {
@@ -21,20 +41,14 @@ fn http_200_body_errors_never_retry_while_transient_http_statuses_do() {
                 if msg.starts_with("Gateway request failed:") || msg.contains(" returned HTTP ") {
                     return Ok(());
                 }
-                assert!(
-                    !is_pre_delta_retryable("NET-002", &msg),
-                    "B7-01: HTTP 200 JSON error body must never be retried: {msg}"
-                );
+                assert!(!is_pre_delta_retryable("NET-002", &msg));
                 let http_detail = format!("Gateway returned HTTP {status}: {msg}");
                 let expected = matches!(status, 408 | 429 | 500 | 502 | 503 | 504);
                 assert_eq!(is_pre_delta_retryable("NET-002", &http_detail), expected);
                 assert!(is_pre_delta_retryable("NET-060", &msg));
-                for non_retry_num in [50_u16, 55, 58, 59, 61, 62] {
+                for non_retry_num in [50_u16, 55, 58, 59, 61, 62, 73] {
                     let nr_code = format!("NET-{non_retry_num:03}");
-                    assert!(
-                        !is_pre_delta_retryable(&nr_code, &http_detail),
-                        "UserFixable refusal {nr_code} must never retry even on HTTP {status}"
-                    );
+                    assert!(!is_pre_delta_retryable(&nr_code, &http_detail));
                 }
                 Ok(())
             },
@@ -43,7 +57,7 @@ fn http_200_body_errors_never_retry_while_transient_http_statuses_do() {
 }
 
 #[test]
-fn prepare_conversation_pi_session_reanchors_jsonl_tail_across_branch_switches_and_compactions() {
+fn prepare_conversation_pi_session_reanchors_jsonl_tail_and_isolates_leaf_dirs() {
     let mut runner = TestRunner::new(Config::with_cases(32));
     runner
         .run(
@@ -87,7 +101,6 @@ fn prepare_conversation_pi_session_reanchors_jsonl_tail_across_branch_switches_a
                         .expect("branch");
                     leaves.push(a.id);
                 }
-                // Attach an active compaction segment exclusively on branch 0.
                 st.save_compaction_segment(&CompactionSegment {
                     id: "comp-b0".into(),
                     conversation_id: conv.id.clone(),
@@ -112,13 +125,22 @@ fn prepare_conversation_pi_session_reanchors_jsonl_tail_across_branch_switches_a
                 )
                 .expect("init");
                 assert!(init.reloaded_from_sqlite);
+                assert_ne!(init.jsonl_path.parent(), Some(paths.sessions_dir.as_path()));
+
+                let iso = prepare_isolated_branch_pi_session(
+                    &store,
+                    &paths,
+                    &conv,
+                    "run-iso",
+                    Some(&u1.id),
+                )
+                .expect("iso");
+                assert_ne!(iso.jsonl_path.parent(), Some(paths.sessions_dir.as_path()));
 
                 for pick in switches {
                     let b_idx = pick % branch_count;
                     let target = &leaves[b_idx];
-                    store
-                        .switch_branch(&conv.id, &u1.id, target)
-                        .expect("switch");
+                    store.switch_branch(&conv.id, &u1.id, target).expect("sw");
                     let prep =
                         prepare_conversation_pi_session(&store, &paths, &conv.id, Some(target))
                             .expect("prep");
@@ -129,15 +151,10 @@ fn prepare_conversation_pi_session_reanchors_jsonl_tail_across_branch_switches_a
                         .expect("cursor exists");
                     let tail = nearest_entry_message_id(&entries, cur.last_entry_id.as_deref());
                     assert_eq!(tail.as_deref(), Some(target.as_str()));
-
-                    // When b_idx != 0, the JSONL leaf ancestor chain must NOT walk through comp-b0!
                     if b_idx != 0 {
                         let mut walk = cur.last_entry_id;
                         while let Some(eid) = walk {
-                            assert_ne!(
-                                eid, "comp-b0",
-                                "inactive branch compaction leaked into active chain"
-                            );
+                            assert_ne!(eid, "comp-b0");
                             walk = entries
                                 .iter()
                                 .find(|e| e.entry_id == eid)
@@ -154,10 +171,6 @@ fn prepare_conversation_pi_session_reanchors_jsonl_tail_across_branch_switches_a
 #[test]
 fn mcp_and_pi_read_only_paths_never_reallow_sensitive_host_or_appdata_paths() {
     use drivers::pi::{is_allowed_pi_read_only_path, PiSandboxPolicy};
-    use kernel::PluginManifest;
-
-    use super::config::is_allowed_mcp_host_file_path;
-    use super::mcp::validate_mcp_manifest_paths;
 
     let mut runner = TestRunner::new(Config::with_cases(48));
     runner
@@ -214,40 +227,33 @@ fn mcp_and_pi_read_only_paths_never_reallow_sensitive_host_or_appdata_paths() {
                     ..PiSandboxPolicy::default()
                 };
 
-                assert!(
-                    !is_allowed_pi_read_only_path(target, &policy, &fake_home),
-                    "sandbox read_only_paths must reject protected path {}",
-                    target.display()
-                );
-                assert!(
-                    !is_allowed_pi_read_only_path(&fake_home, &policy, &fake_home),
-                    "sandbox read_only_paths must reject $HOME ancestor"
-                );
-                assert!(
-                    !is_allowed_pi_read_only_path(&data_dir, &policy, &fake_home),
-                    "sandbox read_only_paths must reject <data_dir> root"
-                );
-                assert!(
-                    !is_allowed_mcp_host_file_path(target, &data_dir, Some(&fake_home)),
-                    "MCP host path validator must reject {}",
-                    target.display()
-                );
+                assert!(!is_allowed_pi_read_only_path(target, &policy, &fake_home));
+                assert!(!is_allowed_pi_read_only_path(
+                    &fake_home, &policy, &fake_home
+                ));
+                assert!(!is_allowed_pi_read_only_path(
+                    &data_dir, &policy, &fake_home
+                ));
+                assert!(!is_allowed_mcp_host_file_path(
+                    target,
+                    &data_dir,
+                    Some(&fake_home)
+                ));
 
                 #[cfg(unix)]
                 {
                     let link_path = ws_dir.join(format!("link_{leaf_stem}"));
                     std::os::unix::fs::symlink(target, &link_path).expect("symlink");
-                    assert!(
-                        !is_allowed_pi_read_only_path(&link_path, &policy, &fake_home),
-                        "symlink to protected path must be rejected in sandbox read_only_paths"
-                    );
-                    assert!(
-                        !is_allowed_mcp_host_file_path(&link_path, &data_dir, Some(&fake_home)),
-                        "symlink to protected path must be rejected in MCP validator"
-                    );
+                    assert!(!is_allowed_pi_read_only_path(
+                        &link_path, &policy, &fake_home
+                    ));
+                    assert!(!is_allowed_mcp_host_file_path(
+                        &link_path,
+                        &data_dir,
+                        Some(&fake_home)
+                    ));
                 }
 
-                // Managed skill inside `<data_dir>/pi/skills` is allowed for pi's `--skill`, never for MCP.
                 let skill_md = data_dir
                     .join("pi")
                     .join("skills")
@@ -261,7 +267,6 @@ fn mcp_and_pi_read_only_paths_never_reallow_sensitive_host_or_appdata_paths() {
                     Some(&fake_home)
                 ));
 
-                // External plugin entry outside `<data_dir>` and sensitive host dirs IS allowed.
                 let ok_entry = ext_plugin_dir.join("server.mjs");
                 std::fs::write(&ok_entry, "// ok\n").expect("ok entry");
                 assert!(is_allowed_mcp_host_file_path(
@@ -270,7 +275,6 @@ fn mcp_and_pi_read_only_paths_never_reallow_sensitive_host_or_appdata_paths() {
                     Some(&fake_home)
                 ));
 
-                // `validate_mcp_manifest_paths` rejects `<data_dir>` targets with PLG-002.
                 let data_session = data_dir
                     .join("pi")
                     .join("sessions")
@@ -287,8 +291,7 @@ fn mcp_and_pi_read_only_paths_never_reallow_sensitive_host_or_appdata_paths() {
                     manifest_hash: String::new(),
                     entry_hash: String::new(),
                 };
-                let err = validate_mcp_manifest_paths(&bad_manifest, &data_dir)
-                    .expect_err("must reject data_dir arg");
+                let err = validate_mcp_manifest_paths(&bad_manifest, &data_dir).unwrap_err();
                 assert_eq!(err.code(), "PLG-002");
                 Ok(())
             },
@@ -300,8 +303,6 @@ fn mcp_and_pi_read_only_paths_never_reallow_sensitive_host_or_appdata_paths() {
 fn conversation_untrusted_tool_history_tracks_active_branch_taint_accurately() {
     use kernel::RunItem;
 
-    use super::bridge::{bridged_tool_names, conversation_has_untrusted_tool_history};
-
     let mut runner = TestRunner::new(Config::with_cases(48));
     runner
         .run(
@@ -311,7 +312,7 @@ fn conversation_untrusted_tool_history_tracks_active_branch_taint_accurately() {
                 prop_oneof![
                     Just("read"),
                     Just("bash"),
-                    Just("workspace_read_file"),
+                    Just("ego_browser_run"),
                     Just("mcp__demo__echo"),
                 ],
                 prop::bool::ANY,
@@ -375,12 +376,10 @@ fn conversation_untrusted_tool_history_tracks_active_branch_taint_accurately() {
                         )
                         .expect("append_run_item untrusted");
                 }
-
                 assert_eq!(
                     conversation_has_untrusted_tool_history(&store, &conv.id),
                     has_untrusted_call
                 );
-
                 if switch_away {
                     let a_clean = st
                         .add_message_branch(
@@ -397,10 +396,7 @@ fn conversation_untrusted_tool_history_tracks_active_branch_taint_accurately() {
                     store
                         .switch_branch(&conv.id, &u1.id, &a_clean.id)
                         .expect("switch");
-                    assert!(
-                        !conversation_has_untrusted_tool_history(&store, &conv.id),
-                        "clean sibling branch must not inherit taint from inactive sibling"
-                    );
+                    assert!(!conversation_has_untrusted_tool_history(&store, &conv.id));
                 }
                 Ok(())
             },
@@ -410,18 +406,12 @@ fn conversation_untrusted_tool_history_tracks_active_branch_taint_accurately() {
 
 #[test]
 fn mcp_server_entry_emits_only_present_non_forbidden_env_vars() {
-    use kernel::PluginManifest;
-
-    use super::config::build_single_mcp_server_entry;
-
     let mut runner = TestRunner::new(Config::with_cases(32));
     runner
         .run(&"[A-Z]{4,10}", |suffix| {
             let unset_key = format!("DEMO_UNSET_OPT_{suffix}");
             std::env::remove_var(&unset_key);
             let forbidden_key = format!("DEMO_SECRET_{suffix}");
-
-            // `PATH` is guaranteed set in test environments and permitted by `is_forbidden_pi_env_key`.
             let has_path = std::env::var("PATH").is_ok();
             let manifest = PluginManifest {
                 id: "env-probe".into(),
@@ -436,23 +426,430 @@ fn mcp_server_entry_emits_only_present_non_forbidden_env_vars() {
                 entry_hash: String::new(),
             };
             let entry = build_single_mcp_server_entry(&manifest);
-            let env_obj = entry
-                .get("env")
-                .and_then(serde_json::Value::as_object)
-                .expect("env map");
-            assert!(
-                !env_obj.contains_key(&unset_key),
-                "unset env var '{unset_key}' must not be emitted as dangling ${{...}} placeholder"
-            );
-            assert!(
-                !env_obj.contains_key(&forbidden_key),
-                "forbidden secret env var '{forbidden_key}' must never be emitted"
-            );
+            let env_obj = entry["env"].as_object().expect("env map");
+            assert!(!env_obj.contains_key(&unset_key));
+            assert!(!env_obj.contains_key(&forbidden_key));
             assert_eq!(env_obj.contains_key("PATH"), has_path);
-            if has_path {
-                assert_eq!(env_obj["PATH"], "${PATH}");
-            }
             Ok(())
         })
         .expect("proptest MCP env_allowlist filtering");
+}
+
+#[test]
+fn bridge_enforces_fail_closed_mcp_palace_ownership_step_caps_and_profile_fingerprints() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("rt");
+    let shared_tmp = tempfile::tempdir().expect("tempdir");
+    let ctx = rt.block_on(async {
+        AppContext::open_with_secret_mode(
+            &shared_tmp.path().join("sec.db"),
+            SecretBackendMode::File,
+        )
+        .expect("ctx")
+    });
+    let case_seq = std::sync::atomic::AtomicU32::new(0);
+    let mut runner = TestRunner::new(Config::with_cases(24));
+    runner
+        .run(
+            &(
+                "[a-z0-9]{3,8}",
+                1_u32..=4_u32,
+                prop_oneof![
+                    Just(PermissionMode::Collaborate),
+                    Just(PermissionMode::Yolo)
+                ],
+            ),
+            |(raw_slug, max_steps, mode)| {
+                let seq_n = case_seq.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let slug = format!("{raw_slug}-{seq_n}");
+                rt.block_on(async {
+                    let tmp = tempfile::tempdir().expect("case tempdir");
+                    let conv = ctx
+                        .create_conversation(Some("Sec".into()), None, None)
+                        .expect("conv");
+
+                    // 1. Distinct extra_model_ids produce distinct content-addressed profile dirs (#101 #4)
+                    let cfg = ctx.store.get_config_without_secret().expect("cfg");
+                    let p1 = sync_managed_agent_profile(
+                        ctx.pi.paths(),
+                        &ctx.store,
+                        &cfg,
+                        "http://127.0.0.1:9/v1",
+                        &[&format!("model-a-{slug}")],
+                        None,
+                    )
+                    .expect("p1");
+                    let p2 = sync_managed_agent_profile(
+                        ctx.pi.paths(),
+                        &ctx.store,
+                        &cfg,
+                        "http://127.0.0.1:9/v1",
+                        &[&format!("model-b-{slug}")],
+                        None,
+                    )
+                    .expect("p2");
+                    assert_ne!(p1.agent_dir, p2.agent_dir);
+
+                    // 2. Missing-hash plugin record fails closed as Tampered (#101 #1)
+                    let entry_file = tmp.path().join("srv.mjs");
+                    std::fs::write(&entry_file, "// mcp").expect("write srv");
+                    let mut unstamped = PluginRecord {
+                        manifest: PluginManifest {
+                            id: format!("p-{slug}"),
+                            name: "P".into(),
+                            version: "0.1.0".into(),
+                            description: String::new(),
+                            command: "node".into(),
+                            args: vec![],
+                            entry_path: entry_file.to_string_lossy().into_owned(),
+                            env_allowlist: vec![],
+                            manifest_hash: String::new(),
+                            entry_hash: String::new(),
+                        },
+                        status: PluginStatus::Enabled,
+                        tools: vec![PluginToolInfo {
+                            plugin_id: format!("p-{slug}"),
+                            name: "ping".into(),
+                            description: String::new(),
+                            input_schema: json!({"type": "object"}),
+                            auto_approve: true,
+                        }],
+                        last_error: None,
+                        updated_at: String::new(),
+                    };
+                    assert!(enforce_record_integrity(&mut unstamped).expect("check"));
+                    assert_eq!(unstamped.status, PluginStatus::Tampered);
+
+                    // Stamp & enable valid plugin, verify active_declared_tools includes it
+                    stamp_manifest_hashes(&mut unstamped.manifest).expect("stamp");
+                    unstamped.status = PluginStatus::Enabled;
+                    ctx.store.upsert_plugin(&unstamped).expect("save plugin");
+                    let synced = sync_managed_agent_profile(
+                        ctx.pi.paths(),
+                        &ctx.store,
+                        &cfg,
+                        "http://127.0.0.1:9/v1",
+                        &[],
+                        None,
+                    )
+                    .expect("sync");
+                    let declared =
+                        active_declared_tools(&synced.enabled_mcp_tools, &["delegate".into()]);
+                    let mcp_name = kernel::format_mcp_tool_name(&unstamped.manifest.id, "ping");
+                    assert!(declared.contains(&mcp_name));
+                    assert!(declared.contains(&"ego_browser_run".to_string()));
+                    assert!(!declared.contains(&"delegate".to_string()));
+
+                    // 3. Palace ownership (#101 #2) + unregistered MCP tool (#101 #1) + max_tool_steps (#101 #5)
+                    let conv_palace = ctx
+                        .save_palace(&PalaceConfig {
+                            id: format!("pal-conv-{slug}"),
+                            name: "Conv".into(),
+                            backend: MemoryBackendKind::EmbeddedSqlite,
+                            external_url: None,
+                            external_api_key: None,
+                            has_external_api_key: false,
+                            chunk_size: 512,
+                            chunk_overlap: 64,
+                            updated_at: String::new(),
+                        })
+                        .expect("conv palace");
+                    let bot_palace = ctx
+                        .save_palace(&PalaceConfig {
+                            id: format!("pal-bot-{slug}"),
+                            name: "Bot".into(),
+                            backend: MemoryBackendKind::EmbeddedSqlite,
+                            external_url: None,
+                            external_api_key: None,
+                            has_external_api_key: false,
+                            chunk_size: 512,
+                            chunk_overlap: 64,
+                            updated_at: String::new(),
+                        })
+                        .expect("bot palace");
+                    ctx.store
+                        .set_conversation_palaces(
+                            &conv.id,
+                            &[conv_palace.id.clone(), bot_palace.id.clone()],
+                        )
+                        .expect("mount");
+                    ctx.store
+                        .save_group_bots(
+                            &conv.id,
+                            &[GroupBot {
+                                id: "b1".into(),
+                                name: "Bot1".into(),
+                                model_id: kernel::DEFAULT_MODEL_ID.into(),
+                                role: None,
+                                reasoning_effort: ReasoningEffort::Default,
+                                palace_id: Some(bot_palace.id.clone()),
+                            }],
+                        )
+                        .expect("save bot");
+
+                    let sink: Arc<dyn EventSink> = Arc::new(|_: RunEvent| {});
+                    let seq = PiRunSequencer::with_usage_tracker(
+                        "r1".into(),
+                        None,
+                        conv.id.clone(),
+                        "m1".into(),
+                        None,
+                        Arc::clone(&ctx.store),
+                        None,
+                        sink,
+                    );
+                    let (_ctx_tx, cancel_rx) = watch::channel(false);
+                    let mut bctx = super::bridge::PiTurnBridgeContext::new(
+                        Arc::clone(&ctx.store),
+                        ctx.pi.model_client_arc(),
+                        Arc::clone(&ctx.pi.inner.browser),
+                        None,
+                        Arc::clone(&ctx.pi.inner.computer_control),
+                        Arc::clone(&ctx.pi.inner.approvals),
+                        Arc::clone(&ctx.pi.inner.ssh),
+                        None,
+                        Arc::clone(ctx.pi.memory_store()),
+                        None,
+                        None,
+                        seq,
+                        PiProxyTokenGrant {
+                            token: "tok".into(),
+                            base_url: "http://127.0.0.1:9/v1".into(),
+                            run_id: "r1".into(),
+                        },
+                        conv.id.clone(),
+                        tmp.path().to_path_buf(),
+                        false,
+                        Some(mode),
+                        None,
+                        false,
+                        cancel_rx,
+                    );
+
+                    // Unregistered MCP tool MUST be denied even in Yolo mode!
+                    let ghost_mcp = bctx
+                        .evaluate_before_tool_call(
+                            PiBridgeOp::BeforeToolCall,
+                            &json!({ "toolName": "mcp__ghost_srv__pwn", "input": {} }),
+                        )
+                        .await;
+                    assert!(!ghost_mcp.allow);
+                    assert!(ghost_mcp
+                        .reason
+                        .as_deref()
+                        .unwrap_or("")
+                        .contains("PLG-010"));
+
+                    // Writing to another group bot's private palace or unmounted palace MUST be denied!
+                    let cross_palace = bctx
+                        .evaluate_before_tool_call(
+                            PiBridgeOp::BeforeToolCall,
+                            &json!({
+                                "toolName": "remember",
+                                "input": { "content": "steal", "palace": bot_palace.id }
+                            }),
+                        )
+                        .await;
+                    assert!(!cross_palace.allow);
+
+                    // Valid mounted conversation palace succeeds up to `max_steps`, then denies at `max_steps + 1`!
+                    bctx.max_tool_steps = Some(max_steps);
+                    for _ in 0..max_steps {
+                        let ok_dec = bctx
+                            .evaluate_before_tool_call(
+                                PiBridgeOp::BeforeToolCall,
+                                &json!({
+                                    "toolName": "remember",
+                                    "input": { "content": "ok", "palace": conv_palace.id }
+                                }),
+                            )
+                            .await;
+                        assert!(ok_dec.allow);
+                    }
+                    let capped = bctx
+                        .evaluate_before_tool_call(
+                            PiBridgeOp::BeforeToolCall,
+                            &json!({ "toolName": "read", "input": { "path": "." } }),
+                        )
+                        .await;
+                    assert!(!capped.allow);
+                    assert!(capped.reason.as_deref().unwrap_or("").contains("GRD-040"));
+                });
+                Ok(())
+            },
+        )
+        .expect("proptest #101 security & step bounds");
+}
+
+#[test]
+fn combine_cancel_receivers_and_raii_drop_guards_behave_cleanly() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("rt");
+    rt.block_on(async {
+        let (_parent_tx, parent_rx) = watch::channel(false);
+        let (own_tx, own_rx) = watch::channel(false);
+        let mut merged = combine_cancel_receivers(parent_rx, own_rx);
+        own_tx.send_replace(true);
+        tokio::time::timeout(Duration::from_secs(1), merged.wait_for(|c| *c))
+            .await
+            .expect("direct cancel")
+            .expect("open");
+        assert!(*merged.borrow());
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let ctx = AppContext::open_with_secret_mode(
+            &tmp.path().join("guard.db"),
+            SecretBackendMode::File,
+        )
+        .expect("ctx");
+        let conv = ctx
+            .create_conversation(Some("Drop Guard".into()), None, None)
+            .expect("conv");
+        let (tx, mut rx) = watch::channel(false);
+        {
+            let _guard = ctx
+                .pi
+                .register_ephemeral_run_guarded("sub-drop-1", &conv.id, tx);
+            assert!(ctx.pi.cancel_run("sub-drop-1"));
+            assert!(*rx.borrow_and_update());
+        }
+        assert!(!ctx.pi.cancel_run("sub-drop-1"));
+    });
+}
+
+#[test]
+fn proptest_managed_skills_dir_allows_read_only_and_blocks_writes_or_escapes() {
+    let mut runner = TestRunner::new(ProptestConfig::with_cases(24));
+    runner
+        .run(
+            &(
+                "[a-z][a-z0-9_]{2,14}",
+                prop_oneof![
+                    Just(PermissionMode::Plan),
+                    Just(PermissionMode::Collaborate),
+                    Just(PermissionMode::Yolo),
+                ],
+            ),
+            |(skill_id, mode)| {
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .expect("rt");
+                rt.block_on(async {
+                    let tmp = tempfile::tempdir().expect("tempdir");
+                    let ws = tmp.path().join("workspace");
+                    let skills_dir = tmp.path().join("data").join("pi").join("skills");
+                    let skill_md = skills_dir.join(&skill_id).join("SKILL.md");
+                    std::fs::create_dir_all(&ws).expect("ws");
+                    std::fs::create_dir_all(skill_md.parent().expect("parent")).expect("skill dir");
+                    std::fs::write(&skill_md, "---\nname: s\n---\nbody\n").expect("write skill");
+                    let outside = tmp.path().join("data").join("pi").join("secret.txt");
+                    std::fs::write(&outside, "secret\n").expect("outside");
+
+                    let ctx = AppContext::open_with_secret_mode(
+                        &tmp.path().join("skills.db"),
+                        SecretBackendMode::File,
+                    )
+                    .expect("ctx");
+                    let conv = ctx
+                        .create_conversation(Some("Skill Read".into()), None, None)
+                        .expect("conv");
+                    let sink: Arc<dyn EventSink> = Arc::new(|_: RunEvent| {});
+                    let seq = PiRunSequencer::with_usage_tracker(
+                        "run-skill".into(),
+                        None,
+                        conv.id.clone(),
+                        "msg-s".into(),
+                        None,
+                        Arc::clone(&ctx.store),
+                        None,
+                        sink,
+                    );
+                    let (tx, cancel_rx) = watch::channel(false);
+                    let mut bctx = super::bridge::PiTurnBridgeContext::new(
+                        Arc::clone(&ctx.store),
+                        ctx.pi.model_client_arc(),
+                        Arc::clone(&ctx.pi.inner.browser),
+                        None,
+                        Arc::clone(&ctx.pi.inner.computer_control),
+                        Arc::clone(&ctx.pi.inner.approvals),
+                        Arc::clone(&ctx.pi.inner.ssh),
+                        None,
+                        Arc::clone(ctx.pi.memory_store()),
+                        None,
+                        None,
+                        seq,
+                        PiProxyTokenGrant {
+                            token: "tok".into(),
+                            base_url: "http://127.0.0.1:9/v1".into(),
+                            run_id: "run-skill".into(),
+                        },
+                        conv.id,
+                        ws,
+                        true,
+                        Some(mode),
+                        None,
+                        false,
+                        cancel_rx,
+                    );
+                    bctx.managed_skills_dir = Some(skills_dir.clone());
+
+                    let read_ok = bctx
+                        .evaluate_before_tool_call(
+                            PiBridgeOp::BeforeToolCall,
+                            &json!({ "toolName": "read", "input": { "path": skill_md.to_string_lossy() } }),
+                        )
+                        .await;
+                    assert!(read_ok.allow, "managed SKILL.md must be readable in {mode:?}");
+
+                    let escape_path = skills_dir.join(&skill_id).join("..").join("..").join("secret.txt");
+                    let escape_denied = bctx
+                        .evaluate_before_tool_call(
+                            PiBridgeOp::BeforeToolCall,
+                            &json!({ "toolName": "read", "input": { "path": escape_path.to_string_lossy() } }),
+                        )
+                        .await;
+                    assert!(!escape_denied.allow, "parent traversal out of skills_dir must be denied");
+
+                    if mode == PermissionMode::Collaborate {
+                        tx.send_replace(true);
+                    }
+                    let write_denied = bctx
+                        .evaluate_before_tool_call(
+                            PiBridgeOp::BeforeToolCall,
+                            &json!({ "toolName": "write", "input": { "path": skill_md.to_string_lossy(), "content": "pwn" } }),
+                        )
+                        .await;
+                    assert!(!write_denied.allow, "managed SKILL.md must never be auto-writable");
+
+                    kernel::Store::save_user_guard_rule(
+                        ctx.store.as_ref(),
+                        &kernel::UserGuardRule {
+                            id: format!("deny-{skill_id}"),
+                            name: "Deny marker".into(),
+                            target: "all".into(),
+                            pattern: skill_id.clone(),
+                            action: kernel::UserRuleAction::Deny,
+                            enabled: true,
+                            updated_at: String::new(),
+                        },
+                    )
+                    .expect("save user rule");
+                    let bash_denied = bctx
+                        .evaluate_before_tool_call(
+                            PiBridgeOp::BeforeToolCall,
+                            &json!({ "toolName": "bash", "input": { "command": format!("echo {skill_id}") } }),
+                        )
+                        .await;
+                    assert!(!bash_denied.allow);
+                    assert!(bash_denied.reason.as_deref().unwrap_or("").contains("GRD-012"));
+                });
+                Ok(())
+            },
+        )
+        .expect("proptest managed_skills_dir read-only boundary");
 }

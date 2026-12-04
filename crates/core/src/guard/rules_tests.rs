@@ -48,7 +48,7 @@ fn r10_fixed_rules_reject_exceptions_while_default_rules_allow_scoped_exceptions
     assert_eq!(finding.matched_rule, "default_external_submit_keyword");
 
     // Reset restores defaults
-    policy.reset_to_defaults();
+    policy = GuardPolicy::default();
     let after_reset = evaluate_browser_risk_with_policy(
         &publish_action,
         Some("https://docs.internal.example.com/editor"),

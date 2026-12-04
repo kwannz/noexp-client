@@ -5,7 +5,7 @@ use tempfile::{tempdir, TempDir};
 
 use kernel::{AppError, MessageNode, MessageRole, QueuedMessageStatus};
 
-use crate::{SecretBackendMode, SqliteStore, TreeEngine};
+use crate::{SecretBackendMode, SqliteStore};
 
 fn open() -> (TempDir, SqliteStore) {
     let dir = tempdir().expect("tempdir");
@@ -22,7 +22,8 @@ fn add(
     role: MessageRole,
     text: &str,
 ) -> MessageNode {
-    TreeEngine::new(store.clone())
+    store
+        .clone()
         .add_message_branch(
             conv,
             parent.map(str::to_string),
@@ -92,7 +93,8 @@ fn inserting_siblings_appends_children_and_selects_newest() {
         .create_conversation(Some("o".into()), None, None)
         .expect("conv")
         .id;
-    let err = TreeEngine::new(store.clone())
+    let err = store
+        .clone()
         .add_message_branch(
             &other,
             Some(root.id.clone()),
@@ -105,7 +107,8 @@ fn inserting_siblings_appends_children_and_selects_newest() {
         )
         .expect_err("cross-conversation parent");
     assert!(matches!(err, AppError::InvalidInput(_)), "{err:?}");
-    let err = TreeEngine::new(store.clone())
+    let err = store
+        .clone()
         .add_message_branch(
             &conv,
             Some("missing".into()),

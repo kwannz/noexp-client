@@ -1,6 +1,6 @@
 //! 职责：提供 MCP 插件清单/入口文件 SHA-256 防篡改校验（Section 6.9 #2）及基于受控 `pi --mode rpc` 的原生 MCP 工具发现与健康探针。
-//! 边界与依赖：位于 `crates/app/src/pi`，仅调用 `drivers::pi::PiProcess`（统一走 `spawn_confined` 沙箱）与 `kernel`，零遗留 `McpStdioPluginHost`。
-//! 核心不变量/约束：工具发现全在 `Plan` 只读沙箱内通过 `/noexp_mcp_discover` 完成，零模型请求，结束后立即关闭并清理整个子进程组；未信任工具描述统一脱敏截断。
+//! 边界与依赖：位于 `crates/app/src/pi`，仅调用 `drivers::pi::PiProcess`（统一走 `spawn_confined` 沙箱）与 `kernel`。
+//! 核心不变量/约束：缺失或失配哈希一律判定 `Tampered`（fail-closed）；工具发现全在 `Plan` 只读沙箱内完成，结束后立即清理子进程组。
 
 use std::fs;
 use std::path::Path;
@@ -43,11 +43,11 @@ pub(crate) fn compute_manifest_hash(manifest: &PluginManifest) -> String {
 }
 
 pub(crate) fn is_http_mcp_command(cmd: &str) -> bool {
-    let trimmed = cmd.trim();
-    trimmed.starts_with("https://")
-        || trimmed.starts_with("http://127.0.0.1")
-        || trimmed.starts_with("http://localhost")
-        || trimmed.starts_with("http://[::1]")
+    let t = cmd.trim();
+    t.starts_with("https://")
+        || t.starts_with("http://127.0.0.1")
+        || t.starts_with("http://localhost")
+        || t.starts_with("http://[::1]")
 }
 
 fn compute_entry_hash(entry_path: &str, allow_empty: bool) -> AppResult<String> {
@@ -79,32 +79,38 @@ pub(crate) fn stamp_manifest_hashes(manifest: &mut PluginManifest) -> AppResult<
 }
 
 pub(crate) fn verify_manifest_integrity(manifest: &PluginManifest) -> AppResult<IntegrityCheck> {
-    if !manifest.manifest_hash.trim().is_empty() {
-        let current_manifest_hash = compute_manifest_hash(manifest);
-        if current_manifest_hash != manifest.manifest_hash.trim() {
-            return Ok(IntegrityCheck::Tampered {
-                reason: format!(
-                    "Plugin '{}' manifest changed (recorded {}, current {})",
-                    manifest.id, manifest.manifest_hash, current_manifest_hash
-                ),
-            });
-        }
+    let recorded_mhash = manifest.manifest_hash.trim();
+    if recorded_mhash.is_empty() {
+        return Ok(IntegrityCheck::Tampered {
+            reason: format!("Plugin '{}' is missing manifest_hash", manifest.id),
+        });
+    }
+    let current_mhash = compute_manifest_hash(manifest);
+    if current_mhash != recorded_mhash {
+        return Ok(IntegrityCheck::Tampered {
+            reason: format!(
+                "Plugin '{}' manifest changed (recorded {recorded_mhash}, current {current_mhash})",
+                manifest.id
+            ),
+        });
     }
 
-    if !manifest.entry_hash.trim().is_empty() {
+    let is_http = is_http_mcp_command(&manifest.command);
+    let recorded_ehash = manifest.entry_hash.trim();
+    if !is_http && recorded_ehash.is_empty() {
+        return Ok(IntegrityCheck::Tampered {
+            reason: format!("Plugin '{}' is missing entry_hash", manifest.id),
+        });
+    }
+    if !recorded_ehash.is_empty() {
         match compute_entry_hash(&manifest.entry_path, false) {
-            Ok(current_entry_hash) => {
-                if current_entry_hash != manifest.entry_hash.trim() {
-                    return Ok(IntegrityCheck::Tampered {
-                        reason: format!(
-                            "Plugin '{}' entry file '{}' changed on disk (recorded {}, current {})",
-                            manifest.id,
-                            manifest.entry_path,
-                            manifest.entry_hash,
-                            current_entry_hash
-                        ),
-                    });
-                }
+            Ok(cur) if cur != recorded_ehash => {
+                return Ok(IntegrityCheck::Tampered {
+                    reason: format!(
+                        "Plugin '{}' entry file '{}' changed on disk (recorded {recorded_ehash}, current {cur})",
+                        manifest.id, manifest.entry_path
+                    ),
+                });
             }
             Err(err) => {
                 return Ok(IntegrityCheck::Tampered {
@@ -114,28 +120,33 @@ pub(crate) fn verify_manifest_integrity(manifest: &PluginManifest) -> AppResult<
                     ),
                 });
             }
+            Ok(_) => {}
         }
     }
-
     Ok(IntegrityCheck::Valid)
 }
 
-/// Checks manifest/entry SHA-256 on `record`; if tampered, mutates `record` to `Tampered` and returns `true`.
+fn mark_record_tampered(record: &mut PluginRecord, reason: String) {
+    record.status = PluginStatus::Tampered;
+    for tool in &mut record.tools {
+        tool.auto_approve = false;
+    }
+    record.last_error = Some(reason);
+}
+
+/// Checks manifest/entry SHA-256 on `record`; fails closed (`Tampered`, returns `true`) on missing hash, mismatch, or verification error.
 pub(crate) fn enforce_record_integrity(record: &mut PluginRecord) -> AppResult<bool> {
-    if record.manifest.manifest_hash.trim().is_empty()
-        && record.manifest.entry_hash.trim().is_empty()
-    {
-        return Ok(false);
-    }
-    if let IntegrityCheck::Tampered { reason } = verify_manifest_integrity(&record.manifest)? {
-        record.status = PluginStatus::Tampered;
-        for tool in &mut record.tools {
-            tool.auto_approve = false;
+    match verify_manifest_integrity(&record.manifest) {
+        Ok(IntegrityCheck::Valid) => Ok(false),
+        Ok(IntegrityCheck::Tampered { reason }) => {
+            mark_record_tampered(record, reason);
+            Ok(true)
         }
-        record.last_error = Some(reason);
-        return Ok(true);
+        Err(err) => {
+            mark_record_tampered(record, err.to_string());
+            Ok(true)
+        }
     }
-    Ok(false)
 }
 
 pub(crate) fn sanitize_untrusted_plugin_description(raw: &str) -> String {
@@ -153,11 +164,11 @@ pub(crate) fn sanitize_untrusted_plugin_description(raw: &str) -> String {
             continue;
         }
         prev_space = false;
-        match ch {
-            '<' => cleaned.push('['),
-            '>' => cleaned.push(']'),
-            other => cleaned.push(other),
-        }
+        cleaned.push(match ch {
+            '<' => '[',
+            '>' => ']',
+            other => other,
+        });
     }
     let trimmed = cleaned.trim();
     if trimmed.chars().count() <= MAX_PLUGIN_DESCRIPTION_CHARS {
@@ -171,8 +182,6 @@ pub(crate) fn sanitize_untrusted_plugin_description(raw: &str) -> String {
     }
 }
 
-/// Validates that neither `manifest.entry_path` nor any path-like `manifest.args` targets `<data_dir>`
-/// or a sensitive host credential directory (`~/.ssh`, `~/.aws`, `~/.gnupg`, `Keychains`, etc.).
 pub(crate) fn validate_mcp_manifest_paths(
     manifest: &PluginManifest,
     data_dir: &Path,
@@ -211,9 +220,7 @@ pub(crate) fn validate_mcp_manifest_paths(
                 return Err(AppError::coded(
                     "PLG-002",
                     ErrorClass::UserFixable,
-                    format!(
-                        "Plugin argument '{trimmed}' targets a protected host credential or application data path"
-                    ),
+                    format!("Plugin argument '{trimmed}' targets a protected host credential or application data path"),
                 ));
             }
         } else if !trimmed.starts_with('-') {
@@ -225,9 +232,7 @@ pub(crate) fn validate_mcp_manifest_paths(
                     return Err(AppError::coded(
                         "PLG-002",
                         ErrorClass::UserFixable,
-                        format!(
-                            "Plugin argument '{trimmed}' resolves to a protected host credential or application data path"
-                        ),
+                        format!("Plugin argument '{trimmed}' resolves to a protected host credential or application data path"),
                     ));
                 }
             }
@@ -236,7 +241,6 @@ pub(crate) fn validate_mcp_manifest_paths(
     Ok(())
 }
 
-/// Discovers an MCP server's exposed tools via a short-lived confined `pi --mode rpc` session.
 pub(crate) async fn discover_mcp_tools(
     paths: &PiRuntimePaths,
     config: &GlobalConfig,
@@ -250,14 +254,9 @@ pub(crate) async fn discover_mcp_tools(
         .join("mcp_probe")
         .join(Uuid::new_v4().simple().to_string());
     fs::create_dir_all(&probe_dir)?;
-
     let result = discover_mcp_tools_in_dir(paths, config, manifest, &probe_dir).await;
     if let Err(err) = fs::remove_dir_all(&probe_dir) {
-        tracing::warn!(
-            path = %probe_dir.display(),
-            error = %err,
-            "Failed to remove temporary MCP probe directory"
-        );
+        tracing::warn!(path = %probe_dir.display(), error = %err, "Failed to remove temporary MCP probe directory");
     }
     result
 }
@@ -269,11 +268,8 @@ async fn discover_mcp_tools_in_dir(
     probe_dir: &Path,
 ) -> AppResult<Vec<PluginToolInfo>> {
     let server_name = sanitize_mcp_identifier(&manifest.id);
-    let entry = build_single_mcp_server_entry(manifest);
     let mut servers = serde_json::Map::new();
-    servers.insert(server_name.clone(), entry);
-    let mcp_json = json!({ "mcpServers": servers });
-
+    servers.insert(server_name.clone(), build_single_mcp_server_entry(manifest));
     let models_json = json!({
         "providers": {
             PI_PROVIDER_ID: {
@@ -312,7 +308,7 @@ async fn discover_mcp_tools_in_dir(
     )?;
     fs::write(
         probe_dir.join("mcp.json"),
-        serde_json::to_vec_pretty(&mcp_json)?,
+        serde_json::to_vec_pretty(&json!({ "mcpServers": servers }))?,
     )?;
 
     let mut spec = build_launch_spec(LaunchSpecParams {
@@ -357,10 +353,9 @@ async fn discover_mcp_tools_in_dir(
     let mut mcp_error_notice: Option<String> = None;
     let mut raw_tools: Option<Vec<Value>> = None;
     while let Ok(Some(ev)) = proc.next_event(Duration::from_millis(60)).await {
-        if ev.record_type != "extension_ui_request" {
-            continue;
-        }
-        if ev.raw.get("method").and_then(Value::as_str) != Some("notify") {
+        if ev.record_type != "extension_ui_request"
+            || ev.raw.get("method").and_then(Value::as_str) != Some("notify")
+        {
             continue;
         }
         let Some(msg) = ev.raw.get("message").and_then(Value::as_str) else {
@@ -370,9 +365,7 @@ async fn discover_mcp_tools_in_dir(
             mcp_error_notice = Some(msg.trim().to_string());
         } else if let Ok(parsed) = serde_json::from_str::<Value>(msg) {
             if parsed.get("noexpMcpDiscovery").and_then(Value::as_bool) == Some(true) {
-                if let Some(arr) = parsed.get("tools").and_then(Value::as_array) {
-                    raw_tools = Some(arr.clone());
-                }
+                raw_tools = parsed.get("tools").and_then(Value::as_array).cloned();
             }
         }
     }
@@ -391,15 +384,12 @@ async fn discover_mcp_tools_in_dir(
 
     let prefix = format!("mcp__{server_name}__");
     let mut out = Vec::new();
-    let items = match raw_tools {
-        Some(v) => v,
-        None => Vec::new(),
-    };
-    for item in items {
-        let Some(full_name) = item.get("name").and_then(Value::as_str) else {
-            continue;
-        };
-        let Some(tool_name) = full_name.strip_prefix(&prefix) else {
+    for item in raw_tools.unwrap_or_else(Vec::new) {
+        let Some(tool_name) = item
+            .get("name")
+            .and_then(Value::as_str)
+            .and_then(|n| n.strip_prefix(&prefix))
+        else {
             continue;
         };
         let desc = item

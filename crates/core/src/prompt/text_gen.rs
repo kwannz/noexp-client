@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::context::aux_turn::{aux_turn, AUX_TURN_TIMEOUT};
+use crate::context::recall::{sanitize_single_line_metadata, wrap_untrusted_block};
 use crate::context::stored_output::clip_chars;
 
 pub const MAX_COMMIT_STAT_CHARS: usize = 6_000;
@@ -62,90 +63,6 @@ Rules:\n\
 \n\
 Reply with exactly one JSON object and nothing else:\n\
 { \"branch\": \"...\" }";
-
-fn escape_untrusted_boundary(content: &str, tag: &str) -> String {
-    let mut out = String::with_capacity(content.len());
-    let lower = content.to_ascii_lowercase();
-    let bytes = content.as_bytes();
-    let lower_bytes = lower.as_bytes();
-    let tag_lower = tag.to_ascii_lowercase();
-    let exact_patterns = [
-        format!("<{tag_lower}"),
-        format!("</{tag_lower}"),
-        "<system".to_string(),
-        "</system".to_string(),
-    ];
-
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'<' {
-            let slice_lower = &lower_bytes[i..];
-            let is_untrusted_tag =
-                slice_lower.starts_with(b"<untrusted_") || slice_lower.starts_with(b"</untrusted_");
-            let matched = is_untrusted_tag
-                || exact_patterns.iter().any(|pat| {
-                    let pb = pat.as_bytes();
-                    if !slice_lower.starts_with(pb) {
-                        return false;
-                    }
-                    match slice_lower.get(pb.len()) {
-                        None => true,
-                        Some(&next) => {
-                            next == b'>'
-                                || next == b'/'
-                                || next.is_ascii_whitespace()
-                                || next == b'_'
-                        }
-                    }
-                });
-            if matched {
-                out.push_str("&lt;");
-                i += 1;
-                continue;
-            }
-        }
-        if let Some(ch) = content[i..].chars().next() {
-            out.push(ch);
-            i += ch.len_utf8();
-        } else {
-            break;
-        }
-    }
-    out
-}
-
-fn wrap_untrusted_block(tag: &str, attrs: &str, body: &str) -> String {
-    let escaped = escape_untrusted_boundary(body, tag);
-    let attrs_trimmed = attrs.trim();
-    if attrs_trimmed.is_empty() {
-        format!("<{tag}>\n{escaped}\n</{tag}>")
-    } else {
-        format!("<{tag} {attrs_trimmed}>\n{escaped}\n</{tag}>")
-    }
-}
-
-fn sanitize_single_line_metadata(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    let mut prev_space = true;
-    for ch in raw.chars() {
-        if ch == '<' || ch == '>' {
-            continue;
-        }
-        if ch.is_control() || ch == '\u{2028}' || ch == '\u{2029}' || ch.is_whitespace() {
-            if !prev_space {
-                out.push(' ');
-                prev_space = true;
-            }
-            continue;
-        }
-        out.push(ch);
-        prev_space = false;
-    }
-    if out.ends_with(' ') {
-        out.pop();
-    }
-    out
-}
 
 fn strip_markdown_code_fence(input: &str) -> &str {
     let trimmed = input.trim();
@@ -349,6 +266,27 @@ pub(crate) fn build_commit_message_prompt(
     (system_prompt, user_prompt)
 }
 
+fn parse_json_payload<T: serde::de::DeserializeOwned>(
+    raw: &str,
+    code: &'static str,
+    label: &str,
+) -> AppResult<T> {
+    let slice = extract_json_object(raw).map_err(|err| {
+        AppError::coded(
+            code,
+            ErrorClass::Transient,
+            format!("{label} output was not a valid JSON object: {err}"),
+        )
+    })?;
+    serde_json::from_str(slice).map_err(|err| {
+        AppError::coded(
+            code,
+            ErrorClass::Transient,
+            format!("Failed to parse {label} JSON: {err}"),
+        )
+    })
+}
+
 #[derive(Debug, Deserialize)]
 struct RawCommitMessageJson {
     subject: String,
@@ -360,28 +298,16 @@ pub(crate) fn decode_commit_message_output(
     raw: &str,
     model: &str,
 ) -> AppResult<CommitMessageDraft> {
-    let json_slice = extract_json_object(raw).map_err(|err| {
-        AppError::coded(
-            "PRM-041",
-            ErrorClass::Transient,
-            format!("Commit message output was not a valid JSON object (write manually): {err}"),
-        )
-    })?;
-    let parsed: RawCommitMessageJson = serde_json::from_str(json_slice).map_err(|err| {
-        AppError::coded(
-            "PRM-041",
-            ErrorClass::Transient,
-            format!("Failed to parse commit message JSON (write manually): {err}"),
-        )
-    })?;
-    let subject = sanitize_single_line_metadata(&parsed.subject);
-    let subject = subject.trim_end_matches('.').trim().to_string();
+    let parsed: RawCommitMessageJson = parse_json_payload(raw, "PRM-041", "Commit message")?;
+    let subject = sanitize_single_line_metadata(&parsed.subject)
+        .trim_end_matches('.')
+        .trim()
+        .to_string();
     if subject.is_empty() {
         return Err(AppError::coded(
             "PRM-041",
             ErrorClass::Transient,
-            "Model returned an empty commit subject; please enter a commit message manually."
-                .to_string(),
+            "Model returned an empty commit subject; please enter a commit message manually.",
         ));
     }
     Ok(CommitMessageDraft {
@@ -395,17 +321,10 @@ pub(crate) fn build_branch_name_prompt(
     user_message: &str,
     naming_mode: Option<&str>,
 ) -> (String, String) {
-    let mode_clean = match naming_mode {
-        Some(raw) => {
-            let s = sanitize_single_line_metadata(raw);
-            if s.is_empty() {
-                "semantic".to_string()
-            } else {
-                s
-            }
-        }
-        None => "semantic".to_string(),
-    };
+    let mode_clean = naming_mode
+        .map(sanitize_single_line_metadata)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "semantic".to_string());
     let system_prompt = BRANCH_NAME_SYSTEM_TEMPLATE.replace("{{BRANCH_NAMING_MODE}}", &mode_clean);
     let user_prompt = wrap_untrusted_block("untrusted_user_message", "", user_message.trim());
     (system_prompt, user_prompt)
@@ -417,26 +336,13 @@ struct RawBranchNameJson {
 }
 
 pub(crate) fn decode_branch_name_output(raw: &str) -> AppResult<String> {
-    let json_slice = extract_json_object(raw).map_err(|err| {
-        AppError::coded(
-            "PRM-042",
-            ErrorClass::Transient,
-            format!("Branch name output was not a valid JSON object: {err}"),
-        )
-    })?;
-    let parsed: RawBranchNameJson = serde_json::from_str(json_slice).map_err(|err| {
-        AppError::coded(
-            "PRM-042",
-            ErrorClass::Transient,
-            format!("Failed to parse branch name JSON: {err}"),
-        )
-    })?;
+    let parsed: RawBranchNameJson = parse_json_payload(raw, "PRM-042", "Branch name")?;
     let cleaned = parsed.branch.trim().trim_matches('/').to_ascii_lowercase();
     if cleaned.is_empty() {
         return Err(AppError::coded(
             "PRM-042",
             ErrorClass::Transient,
-            "Model returned an empty git branch name.".to_string(),
+            "Model returned an empty git branch name.",
         ));
     }
     Ok(cleaned)

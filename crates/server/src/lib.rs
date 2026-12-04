@@ -1,3 +1,7 @@
+//! 职责：HTTP/LAN 双模服务壳入口，负责单实例锁获取、监听端口与局域网发现绑定、路由装载以及优雅关闭（含调度器与 `PiRuntime` 回收）。
+//! 边界与依赖：位于 `crates/server`，依赖 `app`、`kernel` 与 `axum`，严禁挂载桌面原生 `ComputerDriver`。
+//! 核心不变量/约束：默认仅绑定 `127.0.0.1` 环回地址；`shutdown()` 同步终止调度器、`PiProcessPool` 及 `PiGatewayProxy`，最后释放单实例锁。
+
 pub mod auth;
 pub mod middleware;
 pub mod preview;
@@ -23,11 +27,6 @@ use crate::routes::{build_router, ServerState};
 
 pub const DEFAULT_SERVER_PORT: u16 = 1421;
 
-/// Resolves the frontend `dist` directory in priority order:
-/// 1. `NOEXP_DIST_DIR` environment variable (if set and non-empty);
-/// 2. `./dist` in the current working directory (if it exists);
-/// 3. Relative to the running server executable (`dist`, `../dist`, `../../dist`, `../../../dist`);
-/// 4. Fallback `PathBuf::from("dist")`.
 pub fn resolve_default_dist_dir() -> PathBuf {
     let env_dir = kernel::env::DIST_DIR.get();
     let exe_path = std::env::current_exe().ok();
@@ -44,37 +43,25 @@ pub fn resolve_dist_dir_with(
             return p;
         }
     }
-
     let cwd_dist = PathBuf::from("dist");
     if cwd_dist.is_dir() {
         return cwd_dist;
     }
-
     if let Some(exe_dir) = exe_path.and_then(Path::parent) {
         let mut cursor = Some(exe_dir);
         for _ in 0..4 {
-            if let Some(dir) = cursor {
-                let candidate = dir.join("dist");
+            let Some(dir) = cursor else { break };
+            for candidate in [dir.join("dist"), dir.join("Resources").join("dist")] {
                 if candidate.is_dir() {
                     return candidate;
                 }
-                let resources_candidate = dir.join("Resources").join("dist");
-                if resources_candidate.is_dir() {
-                    return resources_candidate;
-                }
-                cursor = dir.parent();
-            } else {
-                break;
             }
+            cursor = dir.parent();
         }
     }
-
     cwd_dist
 }
 
-/// Configuration for the HTTP shell (defaults to strict loopback `127.0.0.1`). LAN dual-mode is
-/// only enabled by the `--lan` / `--bind` command-line flags (LAN-HARDEN-01, decision D2); no
-/// environment variable can expose the shell beyond loopback.
 #[derive(Debug, Clone)]
 pub struct ServerConfig {
     pub db_path: PathBuf,
@@ -101,10 +88,6 @@ impl Default for ServerConfig {
 }
 
 impl ServerConfig {
-    /// Production `server` binary entrypoint configuration: adds the `NOEXP_ALLOWED_HOSTS`
-    /// Host headers (they never change the bind address) and selects the OS keychain unless
-    /// `NOEXP_SECRET_BACKEND=file` or `NOEXP_TEST_MODE=1` is explicitly configured. An invalid
-    /// value of either variable stops startup with `CFG-001`.
     pub fn from_entrypoint_env() -> Result<Self, String> {
         Ok(Self {
             allowed_hosts: kernel::env::ALLOWED_HOSTS
@@ -131,13 +114,12 @@ impl ServerConfig {
     }
 }
 
-/// Running HTTP shell handle. Dropping or calling `shutdown()` stops the server
-/// and releases the exclusive `InstanceLock`.
 pub struct StartedServer {
     addr: SocketAddr,
     reporter_token: String,
     lan_enabled: bool,
     lan_urls: Vec<String>,
+    ctx: AppContext,
     shutdown_tx: watch::Sender<bool>,
     join_handle: Option<JoinHandle<AppResult<()>>>,
     scheduler: Option<SchedulerHandle>,
@@ -153,7 +135,6 @@ impl StartedServer {
         self.addr.port()
     }
 
-    /// Per-process random secret token for `X-Noexp-Reporter-Token` ingest auth.
     pub fn reporter_token(&self) -> &str {
         &self.reporter_token
     }
@@ -181,6 +162,7 @@ impl StartedServer {
                 .map_err(|err| AppError::Internal(format!("HTTP shell task join failed: {err}")))?,
             None => Ok(()),
         };
+        self.ctx.pi.shutdown().await;
         self._instance_lock = None;
         outcome
     }
@@ -192,9 +174,6 @@ impl Drop for StartedServer {
     }
 }
 
-/// Acquires the single-instance lock for `config.db_path`, opens `AppContext`,
-/// binds to `config.effective_bind_ip():<port>` (loopback by default, `0.0.0.0` in LAN mode),
-/// and starts serving.
 pub async fn start_server(config: ServerConfig) -> AppResult<StartedServer> {
     if let Some(parent) = config
         .db_path
@@ -208,7 +187,6 @@ pub async fn start_server(config: ServerConfig) -> AppResult<StartedServer> {
     start_server_with_context_and_config(ctx, config, Some(instance_lock)).await
 }
 
-/// Starts the HTTP shell in loopback-only mode with an externally constructed `AppContext`.
 // integration-test-hook: crates/server/tests/*
 pub async fn start_server_with_context(
     ctx: AppContext,
@@ -224,8 +202,6 @@ pub async fn start_server_with_context(
     start_server_with_context_and_config(ctx, config, instance_lock).await
 }
 
-/// Starts the HTTP shell with an externally constructed `AppContext` and full `ServerConfig`
-/// (supporting both loopback-only and Local+LAN dual-mode).
 pub async fn start_server_with_context_and_config(
     ctx: AppContext,
     config: ServerConfig,
@@ -235,8 +211,6 @@ pub async fn start_server_with_context_and_config(
     start_server_with_auth(ctx, config, auth, instance_lock).await
 }
 
-/// Starts the HTTP shell with a caller-supplied `AuthManager` (used for custom reporter token
-/// synchronization and deterministic rate-limit/TTL tests).
 pub async fn start_server_with_auth(
     ctx: AppContext,
     config: ServerConfig,
@@ -286,7 +260,7 @@ pub async fn start_server_with_auth(
     let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
     let scheduler = ctx.start_scheduler(Duration::from_secs(DEFAULT_SCHEDULER_POLL_SECS));
     let state = ServerState {
-        ctx,
+        ctx: ctx.clone(),
         auth,
         lan_enabled,
         dist_dir: config.dist_dir,
@@ -315,6 +289,7 @@ pub async fn start_server_with_auth(
         reporter_token,
         lan_enabled,
         lan_urls,
+        ctx,
         shutdown_tx,
         join_handle: Some(join_handle),
         scheduler: Some(scheduler),

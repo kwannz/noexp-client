@@ -1,3 +1,7 @@
+//! 职责：HTTP 壳层会话 Cookie、双提交 CSRF 与每进程随机遥测上报令牌鉴权（`auth.rs`）。
+//! 边界与依赖：归属 `crates/server`，仅依赖 `axum`、`kernel::constant_time_eq` 与标准库互斥锁。
+//! 核心不变量/约束：所有令牌比较恒采用常量时间 `constant_time_eq`；会话容量有界（LRU 驱逐）且响应带 `Cache-Control: no-store`。
+
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
@@ -17,7 +21,6 @@ use crate::routes::ServerState;
 
 pub(crate) const SESSION_COOKIE_PREFIX: &str = "noexp_session";
 pub const CSRF_HEADER_NAME: &str = "x-noexp-csrf";
-/// Per-process random reporter auth header replacing the legacy static `X-Noexp-Reporter`.
 pub const REPORTER_TOKEN_HEADER: &str = "x-noexp-reporter-token";
 pub const DEFAULT_MAX_SESSIONS: usize = 64;
 pub const DEFAULT_SESSION_TTL: Duration = Duration::from_secs(24 * 60 * 60);
@@ -29,18 +32,17 @@ struct SessionEntry {
     last_seen: Instant,
 }
 
-#[derive(Debug)]
-struct AuthState {
-    sessions: HashMap<String, SessionEntry>,
-}
-
 #[derive(Clone, Debug)]
 pub struct AuthManager {
     pub(crate) cookie_name: String,
-    inner: Arc<Mutex<AuthState>>,
+    inner: Arc<Mutex<HashMap<String, SessionEntry>>>,
     reporter_token: String,
     session_ttl: Duration,
     max_sessions: usize,
+}
+
+fn auth_err(status: StatusCode, code: &str, msg: impl Into<String>) -> (StatusCode, Json<Value>) {
+    (status, Json(json!({ "code": code, "message": msg.into() })))
 }
 
 impl AuthManager {
@@ -52,64 +54,59 @@ impl AuthManager {
         Self::with_limits(DEFAULT_SESSION_TTL, DEFAULT_MAX_SESSIONS, reporter_token)
     }
 
-    /// ADR-011: no access code or one-time token; sessions are issued on request.
     pub fn with_limits(
         session_ttl: Duration,
         max_sessions: usize,
         reporter_token: impl Into<String>,
     ) -> Self {
-        let clean_reporter = {
-            let s = reporter_token.into();
-            if s.trim().is_empty() {
-                generate_secret_token()
-            } else {
-                s
-            }
+        let s = reporter_token.into();
+        let reporter_token = if s.trim().is_empty() {
+            generate_secret_token()
+        } else {
+            s
         };
         Self {
             cookie_name: SESSION_COOKIE_PREFIX.to_owned(),
-            inner: Arc::new(Mutex::new(AuthState {
-                sessions: HashMap::new(),
-            })),
-            reporter_token: clean_reporter,
+            inner: Arc::new(Mutex::new(HashMap::new())),
+            reporter_token,
             session_ttl,
             max_sessions: max_sessions.max(1),
         }
     }
 
-    /// Per-process random secret for local telemetry/feedback reporter authentication.
     pub fn reporter_token(&self) -> &str {
         &self.reporter_token
     }
 
-    /// Issues a new session (ADR-011), pruning expired sessions and evicting the
-    /// least-recently-seen one when at capacity.
-    pub fn issue_session(&self) -> Result<(String, String), String> {
+    fn lock_sessions(
+        &self,
+    ) -> Result<std::sync::MutexGuard<'_, HashMap<String, SessionEntry>>, String> {
         let now = Instant::now();
-        let mut guard = self
+        let ttl = self.session_ttl;
+        let mut g = self
             .inner
             .lock()
             .map_err(|_| "Auth state lock poisoned".to_string())?;
-        let ttl = self.session_ttl;
-        guard
-            .sessions
-            .retain(|_, entry| now.duration_since(entry.created_at) < ttl);
-        while guard.sessions.len() >= self.max_sessions {
-            let oldest_key = guard
-                .sessions
-                .iter()
-                .min_by_key(|(_, entry)| entry.last_seen)
-                .map(|(k, _)| k.clone());
-            if let Some(key) = oldest_key {
-                guard.sessions.remove(&key);
-            } else {
-                break;
-            }
-        }
+        g.retain(|_, e| now.duration_since(e.created_at) < ttl);
+        Ok(g)
+    }
 
+    pub fn issue_session(&self) -> Result<(String, String), String> {
+        let now = Instant::now();
+        let mut sessions = self.lock_sessions()?;
+        while sessions.len() >= self.max_sessions {
+            let Some(oldest) = sessions
+                .iter()
+                .min_by_key(|(_, e)| e.last_seen)
+                .map(|(k, _)| k.clone())
+            else {
+                break;
+            };
+            sessions.remove(&oldest);
+        }
         let session_id = generate_secret_token();
         let csrf_token = generate_secret_token();
-        guard.sessions.insert(
+        sessions.insert(
             session_id.clone(),
             SessionEntry {
                 csrf_token: csrf_token.clone(),
@@ -125,24 +122,13 @@ impl AuthManager {
             return Ok(None);
         }
         let now = Instant::now();
-        let ttl = self.session_ttl;
-        let mut guard = self
-            .inner
-            .lock()
-            .map_err(|_| "Auth state lock poisoned".to_string())?;
-        guard
-            .sessions
-            .retain(|_, entry| now.duration_since(entry.created_at) < ttl);
-
-        let mut matched_key: Option<String> = None;
-        for stored_id in guard.sessions.keys() {
-            if constant_time_eq(stored_id.as_bytes(), session_id.as_bytes()) {
-                matched_key = Some(stored_id.clone());
-                break;
-            }
-        }
-        if let Some(key) = matched_key {
-            if let Some(entry) = guard.sessions.get_mut(&key) {
+        let mut sessions = self.lock_sessions()?;
+        let matched = sessions
+            .keys()
+            .find(|k| constant_time_eq(k.as_bytes(), session_id.as_bytes()))
+            .cloned();
+        if let Some(key) = matched {
+            if let Some(entry) = sessions.get_mut(&key) {
                 entry.last_seen = now;
                 return Ok(Some(entry.csrf_token.clone()));
             }
@@ -150,52 +136,41 @@ impl AuthManager {
         Ok(None)
     }
 
-    /// Revokes an active session cookie (used by `POST /api/auth/logout`).
     pub fn revoke_session(&self, session_id: &str) -> Result<bool, String> {
         if session_id.is_empty() {
             return Ok(false);
         }
-        let mut guard = self
+        let mut sessions = self
             .inner
             .lock()
             .map_err(|_| "Auth state lock poisoned".to_string())?;
-        let target = guard
-            .sessions
+        let matched = sessions
             .keys()
             .find(|k| constant_time_eq(k.as_bytes(), session_id.as_bytes()))
             .cloned();
-        Ok(target.and_then(|k| guard.sessions.remove(&k)).is_some())
+        Ok(matched.and_then(|k| sessions.remove(&k)).is_some())
     }
 
     // integration-test-hook: crates/server/tests/http_shell.rs
     pub fn active_session_count(&self) -> usize {
-        let now = Instant::now();
-        let ttl = self.session_ttl;
-        match self.inner.lock() {
-            Ok(mut g) => {
-                g.sessions
-                    .retain(|_, entry| now.duration_since(entry.created_at) < ttl);
-                g.sessions.len()
-            }
-            Err(p) => p.into_inner().sessions.len(),
-        }
+        self.lock_sessions()
+            .map(|g| g.len())
+            .unwrap_or_else(|_| self.inner.lock().unwrap_or_else(|p| p.into_inner()).len())
     }
 
     fn session_response(&self, session_id: Option<&str>, body: impl IntoResponse) -> Response {
-        let (value, expiry) = match session_id {
-            Some(id) => (id, ""),
-            None => ("", "; Max-Age=0"),
-        };
+        let (value, expiry) = session_id.map_or(("", "; Max-Age=0"), |id| (id, ""));
         let cookie = format!(
             "{}={value}; HttpOnly; SameSite=Strict; Path=/{expiry}",
             self.cookie_name
         );
-        let header = match HeaderValue::from_str(&cookie) {
-            Ok(header) => header,
-            Err(error) => return (
+        let Ok(header) = HeaderValue::from_str(&cookie) else {
+            return auth_err(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "code": "internal", "message": format!("Failed to format session cookie: {error}") })),
-            ).into_response(),
+                "internal",
+                "Failed to format session cookie",
+            )
+            .into_response();
         };
         let mut response = body.into_response();
         response.headers_mut().insert(SET_COOKIE, header);
@@ -205,90 +180,63 @@ impl AuthManager {
         response
     }
 
-    /// Validates both the `HttpOnly` session cookie and the `X-Noexp-Csrf` header.
     pub fn verify_session_and_csrf(
         &self,
         headers: &HeaderMap,
     ) -> Result<(), (StatusCode, Json<Value>)> {
         let session_id = extract_cookie(headers, &self.cookie_name).ok_or_else(|| {
-            (
+            auth_err(
                 StatusCode::UNAUTHORIZED,
-                Json(json!({
-                    "code": "unauthorized",
-                    "message": "Missing session cookie"
-                })),
+                "unauthorized",
+                "Missing session cookie",
             )
         })?;
-
         let expected_csrf = self
             .lookup_session_csrf(&session_id)
-            .map_err(|msg| {
-                (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(json!({ "code": "internal", "message": msg })),
-                )
-            })?
+            .map_err(|msg| auth_err(StatusCode::INTERNAL_SERVER_ERROR, "internal", msg))?
             .ok_or_else(|| {
-                (
+                auth_err(
                     StatusCode::UNAUTHORIZED,
-                    Json(json!({
-                        "code": "unauthorized",
-                        "message": "Invalid or expired session cookie"
-                    })),
+                    "unauthorized",
+                    "Invalid or expired session cookie",
                 )
             })?;
-
         let provided_csrf = headers
             .get(CSRF_HEADER_NAME)
             .and_then(|v| v.to_str().ok())
             .map(str::trim)
             .filter(|v| !v.is_empty())
             .ok_or_else(|| {
-                (
+                auth_err(
                     StatusCode::FORBIDDEN,
-                    Json(json!({
-                        "code": "forbidden",
-                        "message": "Missing X-Noexp-Csrf header"
-                    })),
+                    "forbidden",
+                    "Missing X-Noexp-Csrf header",
                 )
             })?;
-
         if !constant_time_eq(expected_csrf.as_bytes(), provided_csrf.as_bytes()) {
-            return Err((
+            return Err(auth_err(
                 StatusCode::FORBIDDEN,
-                Json(json!({
-                    "code": "forbidden",
-                    "message": "Invalid X-Noexp-Csrf header"
-                })),
+                "forbidden",
+                "Invalid X-Noexp-Csrf header",
             ));
         }
-
         Ok(())
     }
 
-    /// Constant-time check for per-process random `X-Noexp-Reporter-Token`.
     pub fn verify_reporter_token(&self, headers: &HeaderMap) -> bool {
-        let Some(candidate) = headers
+        headers
             .get(REPORTER_TOKEN_HEADER)
             .and_then(|v| v.to_str().ok())
             .map(str::trim)
             .filter(|v| !v.is_empty())
-        else {
-            return false;
-        };
-        constant_time_eq(self.reporter_token.as_bytes(), candidate.as_bytes())
+            .is_some_and(|c| constant_time_eq(self.reporter_token.as_bytes(), c.as_bytes()))
     }
 
-    /// Auth guard for `POST /api/telemetry/ingest` and `POST /api/feedback/ingest`:
-    /// - Browser requests (carry `Origin`): MUST pass full `verify_session_and_csrf`;
-    /// - Non-browser local/CLI clients (no `Origin`): MUST present the per-process random
-    ///   `X-Noexp-Reporter-Token` or full session cookie + CSRF. Legacy static `X-Noexp-Reporter: rust-v1` is rejected!
     pub fn verify_ingest_request(
         &self,
         headers: &HeaderMap,
     ) -> Result<(), (StatusCode, Json<Value>)> {
-        let has_origin = headers.get(ORIGIN).is_some();
-        if !has_origin && self.verify_reporter_token(headers) {
+        if headers.get(ORIGIN).is_none() && self.verify_reporter_token(headers) {
             return Ok(());
         }
         self.verify_session_and_csrf(headers)
@@ -299,16 +247,10 @@ impl AuthManager {
 #[serde(rename_all = "camelCase")]
 pub struct SessionResponse {
     pub csrf_token: String,
-    /// LAN-HARDEN-01: true when this shell is reachable from the local network, where anyone
-    /// who opens it is issued a session without signing in (ADR-011).
     pub lan_mode: bool,
-    /// ACCT-SIGNIN-01: true when this page's TCP peer is this machine, the only place a NOEXP
-    /// sign-in can finish (its callback port is loopback). LAN devices enter a key manually.
     pub loopback_peer: bool,
 }
 
-/// `GET /api/auth/session`: returns the CSRF token of a valid session cookie, or issues a
-/// new session when there is none (ADR-011: no access code or unlock step).
 pub async fn session_handler(
     State(state): State<ServerState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -333,11 +275,7 @@ pub async fn session_handler(
             }
             Ok(None) => {}
             Err(msg) => {
-                return (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(json!({ "code": "internal", "message": msg })),
-                )
-                    .into_response()
+                return auth_err(StatusCode::INTERNAL_SERVER_ERROR, "internal", msg).into_response()
             }
         }
     }
@@ -350,25 +288,17 @@ pub async fn session_handler(
                 loopback_peer,
             }),
         ),
-        Err(msg) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "code": "internal", "message": msg })),
-        )
-            .into_response(),
+        Err(msg) => auth_err(StatusCode::INTERNAL_SERVER_ERROR, "internal", msg).into_response(),
     }
 }
 
 pub async fn logout_handler(State(state): State<ServerState>, headers: HeaderMap) -> Response {
-    if let Err(auth_err) = state.auth.verify_session_and_csrf(&headers) {
-        return auth_err.into_response();
+    if let Err(err) = state.auth.verify_session_and_csrf(&headers) {
+        return err.into_response();
     }
     if let Some(session_id) = extract_cookie(&headers, &state.auth.cookie_name) {
         if let Err(msg) = state.auth.revoke_session(&session_id) {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "code": "internal", "message": msg })),
-            )
-                .into_response();
+            return auth_err(StatusCode::INTERNAL_SERVER_ERROR, "internal", msg).into_response();
         }
     }
     state
@@ -382,13 +312,10 @@ pub fn extract_cookie(headers: &HeaderMap, name: &str) -> Option<String> {
             continue;
         };
         for part in raw.split(';') {
-            let trimmed = part.trim();
-            if let Some((k, v)) = trimmed.split_once('=') {
-                if k.trim() == name {
-                    let val = v.trim();
-                    if !val.is_empty() {
-                        return Some(val.to_string());
-                    }
+            if let Some((k, v)) = part.trim().split_once('=') {
+                let val = v.trim();
+                if k.trim() == name && !val.is_empty() {
+                    return Some(val.to_string());
                 }
             }
         }

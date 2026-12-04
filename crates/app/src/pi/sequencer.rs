@@ -1,6 +1,6 @@
 //! 职责：维护单次 `pi` 运行的严格单调连续事件序号（`seq = 1..=N`）、唯一终态 `RunPhase` 不变量与 `run_trace` 审计落盘。
 //! 边界与依赖：位于 `crates/app/src/pi`，依赖 `store::SqliteStore` 与 `kernel` 事件契约，不接触子进程或网络套接字。
-//! 核心不变量/约束：终态事件（`Phase(Completed)`+`Done`、`Error(terminal)`+`Phase(Failed)` 或 `Phase(Cancelled)`）至多发出一次，且终态关闭后绝对零后续事件。
+//! 核心不变量/约束：终态事件至多发出一次，且终态关闭后绝对零后续事件；根回合每条网关 `Usage` 同步写入按请求计费台账。
 
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -14,6 +14,7 @@ use kernel::{
 };
 use store::SqliteStore;
 
+use super::runtime::lock_std;
 use super::side_chat::PiUsageTracker;
 
 struct SequencerState {
@@ -25,7 +26,6 @@ struct SequencerState {
     closed: bool,
     streamed_text: String,
     streamed_reasoning: String,
-    last_checkpoint_at: Option<Instant>,
     reasoning_started_at: Option<Instant>,
     reasoning_duration_ms: Option<u64>,
     context_window: Option<u64>,
@@ -34,7 +34,49 @@ struct SequencerState {
     terminal_proxy_error: Option<(String, String, bool)>,
 }
 
-/// Thread-safe per-run event sequencer guaranteeing Contract A (`1..=N` contiguous `seq`, single terminal `RunPhase`, zero post-terminal events).
+fn add_opt(acc: &mut Option<u64>, val: Option<u32>) {
+    if let Some(v) = val {
+        *acc = Some(acc.unwrap_or(0).saturating_add(u64::from(v)));
+    }
+}
+
+fn clamp_u32(val: u64) -> u32 {
+    u32::try_from(val).unwrap_or(u32::MAX)
+}
+
+fn sum_reported_usage(items: &[GatewayReportedUsage]) -> GatewayReportedUsage {
+    let (mut p, mut c, mut t, mut ca, mut r) = (None, None, None, None, None);
+    for u in items {
+        add_opt(&mut p, u.prompt_tokens);
+        add_opt(&mut c, u.completion_tokens);
+        add_opt(&mut t, u.total_tokens);
+        add_opt(&mut ca, u.cached_tokens);
+        add_opt(&mut r, u.reasoning_tokens);
+    }
+    GatewayReportedUsage {
+        prompt_tokens: p.map(clamp_u32),
+        completion_tokens: c.map(clamp_u32),
+        total_tokens: t.map(clamp_u32),
+        cached_tokens: ca.map(clamp_u32),
+        reasoning_tokens: r.map(clamp_u32),
+    }
+}
+
+fn phase_slug(phase: RunPhase) -> &'static str {
+    match phase {
+        RunPhase::Idle => "idle",
+        RunPhase::CompilingPrompt => "compiling_prompt",
+        RunPhase::Streaming => "streaming",
+        RunPhase::ExecutingTool => "executing_tool",
+        RunPhase::AwaitingApproval => "awaiting_approval",
+        RunPhase::SelfHealing => "self_healing",
+        RunPhase::Completed => "completed",
+        RunPhase::Cancelled => "cancelled",
+        RunPhase::Failed => "failed",
+        RunPhase::Interrupted => "interrupted",
+    }
+}
+
 #[derive(Clone)]
 pub struct PiRunSequencer {
     run_id: String,
@@ -80,7 +122,6 @@ impl PiRunSequencer {
                 closed: false,
                 streamed_text: String::new(),
                 streamed_reasoning: String::new(),
-                last_checkpoint_at: None,
                 reasoning_started_at: None,
                 reasoning_duration_ms: None,
                 context_window: None,
@@ -92,10 +133,7 @@ impl PiRunSequencer {
     }
 
     fn lock_state(&self) -> std::sync::MutexGuard<'_, SequencerState> {
-        match self.state.lock() {
-            Ok(g) => g,
-            Err(poisoned) => poisoned.into_inner(),
-        }
+        lock_std(&self.state)
     }
 
     pub fn run_id(&self) -> &str {
@@ -165,36 +203,7 @@ impl PiRunSequencer {
     }
 
     pub fn aggregated_reported_usage(&self) -> GatewayReportedUsage {
-        let st = self.lock_state();
-        let mut prompt: Option<u64> = None;
-        let mut completion: Option<u64> = None;
-        let mut total: Option<u64> = None;
-        let mut cached: Option<u64> = None;
-        let mut reasoning: Option<u64> = None;
-        for u in &st.reported_usage {
-            if let Some(v) = u.prompt_tokens {
-                prompt = Some(prompt.unwrap_or(0).saturating_add(u64::from(v)));
-            }
-            if let Some(v) = u.completion_tokens {
-                completion = Some(completion.unwrap_or(0).saturating_add(u64::from(v)));
-            }
-            if let Some(v) = u.total_tokens {
-                total = Some(total.unwrap_or(0).saturating_add(u64::from(v)));
-            }
-            if let Some(v) = u.cached_tokens {
-                cached = Some(cached.unwrap_or(0).saturating_add(u64::from(v)));
-            }
-            if let Some(v) = u.reasoning_tokens {
-                reasoning = Some(reasoning.unwrap_or(0).saturating_add(u64::from(v)));
-            }
-        }
-        GatewayReportedUsage {
-            prompt_tokens: prompt.map(|v| u32::try_from(v).unwrap_or(u32::MAX)),
-            completion_tokens: completion.map(|v| u32::try_from(v).unwrap_or(u32::MAX)),
-            total_tokens: total.map(|v| u32::try_from(v).unwrap_or(u32::MAX)),
-            cached_tokens: cached.map(|v| u32::try_from(v).unwrap_or(u32::MAX)),
-            reasoning_tokens: reasoning.map(|v| u32::try_from(v).unwrap_or(u32::MAX)),
-        }
+        sum_reported_usage(&self.lock_state().reported_usage)
     }
 
     pub fn terminal_proxy_error(&self) -> Option<(String, String, bool)> {
@@ -206,61 +215,51 @@ impl PiRunSequencer {
     }
 
     pub fn aggregated_token_usage(&self) -> Option<TokenUsage> {
-        let st = self.lock_state();
-        if st.reported_usage.is_empty() {
+        let sum = self.aggregated_reported_usage();
+        if sum.prompt_tokens.is_none()
+            && sum.completion_tokens.is_none()
+            && sum.total_tokens.is_none()
+        {
             return None;
         }
-        let mut input_sum: u64 = 0;
-        let mut output_sum: u64 = 0;
-        let mut total_sum: u64 = 0;
-        let mut cached_sum: u64 = 0;
-        let mut reasoning_sum: u64 = 0;
-        let mut any = false;
-        for u in &st.reported_usage {
-            if let Some(i) = u.prompt_tokens {
-                input_sum = input_sum.saturating_add(u64::from(i));
-                any = true;
-            }
-            if let Some(o) = u.completion_tokens {
-                output_sum = output_sum.saturating_add(u64::from(o));
-                any = true;
-            }
-            if let Some(t) = u.total_tokens {
-                total_sum = total_sum.saturating_add(u64::from(t));
-                any = true;
-            }
-            if let Some(c) = u.cached_tokens {
-                cached_sum = cached_sum.saturating_add(u64::from(c));
-            }
-            if let Some(r) = u.reasoning_tokens {
-                reasoning_sum = reasoning_sum.saturating_add(u64::from(r));
-            }
-        }
-        if !any {
-            return None;
-        }
-        let eff_total = if total_sum > 0 {
-            total_sum
-        } else {
-            input_sum.saturating_add(output_sum)
-        };
+        let inp = sum.prompt_tokens.unwrap_or(0);
+        let out = sum.completion_tokens.unwrap_or(0);
+        let eff_total = sum
+            .total_tokens
+            .filter(|&t| t > 0)
+            .unwrap_or_else(|| inp.saturating_add(out));
         Some(TokenUsage {
-            prompt_tokens: Some(u32::try_from(input_sum).unwrap_or(u32::MAX)),
-            completion_tokens: Some(u32::try_from(output_sum).unwrap_or(u32::MAX)),
-            total_tokens: Some(u32::try_from(eff_total).unwrap_or(u32::MAX)),
+            prompt_tokens: Some(inp),
+            completion_tokens: Some(out),
+            total_tokens: Some(eff_total),
             cost_usd: None,
-            cached_tokens: (cached_sum > 0).then(|| u32::try_from(cached_sum).unwrap_or(u32::MAX)),
-            reasoning_tokens: (reasoning_sum > 0)
-                .then(|| u32::try_from(reasoning_sum).unwrap_or(u32::MAX)),
+            cached_tokens: sum.cached_tokens.filter(|&c| c > 0),
+            reasoning_tokens: sum.reasoning_tokens.filter(|&r| r > 0),
         })
     }
 
-    /// Emits an unsequenced auxiliary `RunEvent` (such as `AskRequired`, `BrowserSpaceUpdated`, `MemoryRemembered`) iff still open.
     pub fn emit_unsequenced(&self, event: RunEvent) {
-        if self.lock_state().closed {
-            return;
+        if !self.lock_state().closed {
+            self.sink.emit(event);
         }
-        self.sink.emit(event);
+    }
+
+    fn mk_phase_payload(
+        &self,
+        phase: RunPhase,
+        detail: Option<String>,
+        seq: u64,
+        terminal: bool,
+    ) -> RunPhasePayload {
+        RunPhasePayload {
+            run_id: self.run_id.clone(),
+            conversation_id: self.conversation_id.clone(),
+            message_id: self.message_id.clone(),
+            phase,
+            detail,
+            seq: Some(seq),
+            terminal,
+        }
     }
 
     pub fn emit_phase(&self, phase: RunPhase, detail: Option<String>) {
@@ -275,15 +274,7 @@ impl PiRunSequencer {
             st.phase = phase;
             let seq = st.next_seq;
             st.next_seq += 1;
-            RunPhasePayload {
-                run_id: self.run_id.clone(),
-                conversation_id: self.conversation_id.clone(),
-                message_id: self.message_id.clone(),
-                phase,
-                detail,
-                seq: Some(seq),
-                terminal: false,
-            }
+            self.mk_phase_payload(phase, detail, seq, false)
         };
         self.sink.emit(RunEvent::Phase(payload));
     }
@@ -329,19 +320,12 @@ impl PiRunSequencer {
                 }
             }
             st.streamed_text.push_str(delta);
-            let flush = if st.streamed_text.len() <= 2048
-                || st
-                    .last_checkpoint_at
-                    .is_none_or(|t| t.elapsed() >= std::time::Duration::from_millis(40))
-            {
-                st.last_checkpoint_at = Some(Instant::now());
-                Some((
+            let flush = self.parent_run_id.is_none().then(|| {
+                (
                     st.streamed_text.clone(),
                     (!st.streamed_reasoning.is_empty()).then(|| st.streamed_reasoning.clone()),
-                ))
-            } else {
-                None
-            };
+                )
+            });
             let seq = st.next_seq;
             st.next_seq += 1;
             (
@@ -393,17 +377,14 @@ impl PiRunSequencer {
         self.sink.emit(RunEvent::Reasoning(payload));
     }
 
-    /// Processes a sideband `PiProxyEvent` from `net::PiGatewayProxy` in strict order before downstream `pi` stdout deltas.
     pub fn handle_proxy_event(&self, event: PiProxyEvent) {
         match event {
             PiProxyEvent::TransientError { code, retry_after } => {
                 let msg = match retry_after {
-                    Some(wait) => {
-                        format!(
-                            "Transient gateway error ({code}), retrying after {}ms",
-                            wait.as_millis()
-                        )
-                    }
+                    Some(wait) => format!(
+                        "Transient gateway error ({code}), retrying after {}ms",
+                        wait.as_millis()
+                    ),
                     None => format!("Transient gateway error ({code}), retrying"),
                 };
                 let payload = {
@@ -413,13 +394,12 @@ impl PiRunSequencer {
                     }
                     let seq = st.next_seq;
                     st.next_seq += 1;
-                    let attempt = st.attempt;
                     RunErrorPayload {
                         run_id: self.run_id.clone(),
                         conversation_id: self.conversation_id.clone(),
                         message_id: self.message_id.clone(),
                         message: msg.clone(),
-                        retry_attempt: Some(attempt),
+                        retry_attempt: Some(st.attempt),
                         terminal: false,
                         error_code: Some(code.clone()),
                         source_file: Some(file!().replace('\\', "/")),
@@ -444,7 +424,6 @@ impl PiRunSequencer {
                     st.attempt = attempt;
                     st.streamed_text.clear();
                     st.streamed_reasoning.clear();
-                    st.last_checkpoint_at = None;
                     let seq = st.next_seq;
                     st.next_seq += 1;
                     RunAttemptResetPayload {
@@ -472,12 +451,12 @@ impl PiRunSequencer {
                 upstream_accepted,
             } => {
                 let mut st = self.lock_state();
-                if st.closed {
-                    return;
+                if !st.closed {
+                    st.terminal_proxy_error = Some((code, detail, upstream_accepted));
                 }
-                st.terminal_proxy_error = Some((code, detail, upstream_accepted));
             }
             PiProxyEvent::Usage(usage) => {
+                let is_root = self.parent_run_id.is_none() && self.role.is_none();
                 let usage_ev = {
                     let mut st = self.lock_state();
                     if st.closed {
@@ -488,7 +467,6 @@ impl PiRunSequencer {
                     self.usage_tracker.as_ref().map(|tracker| {
                         let seq = st.next_seq;
                         st.next_seq += 1;
-                        let is_root = self.parent_run_id.is_none() && self.role.is_none();
                         RunEvent::UsageUpdate(tracker.record_turn_usage(
                             &self.run_id,
                             &self.conversation_id,
@@ -502,6 +480,20 @@ impl PiRunSequencer {
                         ))
                     })
                 };
+                if is_root {
+                    if let Ok(epoch) = self.store.context_epoch(&self.conversation_id) {
+                        if let Err(err) = self.store.record_request_usage(
+                            &self.conversation_id,
+                            &self.run_id,
+                            &self.message_id,
+                            epoch,
+                            &usage,
+                            kernel::PromptCacheKey::Sent,
+                        ) {
+                            tracing::debug!(error = %err, "Failed to record per-request usage");
+                        }
+                    }
+                }
                 if let Some(ev) = usage_ev {
                     self.sink.emit(ev);
                 }
@@ -523,19 +515,9 @@ impl PiRunSequencer {
             st.closed = true;
             st.phase = RunPhase::Completed;
             let seq_phase = st.next_seq;
-            st.next_seq += 1;
-            let seq_done = st.next_seq;
-            st.next_seq += 1;
+            st.next_seq += 2;
             (
-                RunEvent::Phase(RunPhasePayload {
-                    run_id: self.run_id.clone(),
-                    conversation_id: self.conversation_id.clone(),
-                    message_id: self.message_id.clone(),
-                    phase: RunPhase::Completed,
-                    detail: None,
-                    seq: Some(seq_phase),
-                    terminal: true,
-                }),
+                RunEvent::Phase(self.mk_phase_payload(RunPhase::Completed, None, seq_phase, true)),
                 RunEvent::Done(RunDonePayload {
                     run_id: self.run_id.clone(),
                     conversation_id: self.conversation_id.clone(),
@@ -544,7 +526,7 @@ impl PiRunSequencer {
                     budget,
                     reasoning_duration_ms,
                     grounding_warnings: Vec::new(),
-                    seq: Some(seq_done),
+                    seq: Some(seq_phase + 1),
                     terminal: true,
                 }),
             )
@@ -575,15 +557,7 @@ impl PiRunSequencer {
             st.phase = RunPhase::Cancelled;
             let seq = st.next_seq;
             st.next_seq += 1;
-            RunEvent::Phase(RunPhasePayload {
-                run_id: self.run_id.clone(),
-                conversation_id: self.conversation_id.clone(),
-                message_id: self.message_id.clone(),
-                phase: RunPhase::Cancelled,
-                detail: detail.clone(),
-                seq: Some(seq),
-                terminal: true,
-            })
+            RunEvent::Phase(self.mk_phase_payload(RunPhase::Cancelled, detail.clone(), seq, true))
         };
         self.record_trace(
             "run_cancelled",
@@ -613,9 +587,7 @@ impl PiRunSequencer {
             st.closed = true;
             st.phase = RunPhase::Failed;
             let seq_err = st.next_seq;
-            st.next_seq += 1;
-            let seq_phase = st.next_seq;
-            st.next_seq += 1;
+            st.next_seq += 2;
             (
                 RunEvent::Error(RunErrorPayload {
                     run_id: self.run_id.clone(),
@@ -631,15 +603,12 @@ impl PiRunSequencer {
                     seq: Some(seq_err),
                     error_class: Some(class),
                 }),
-                RunEvent::Phase(RunPhasePayload {
-                    run_id: self.run_id.clone(),
-                    conversation_id: self.conversation_id.clone(),
-                    message_id: self.message_id.clone(),
-                    phase: RunPhase::Failed,
-                    detail: Some(message.clone()),
-                    seq: Some(seq_phase),
-                    terminal: true,
-                }),
+                RunEvent::Phase(self.mk_phase_payload(
+                    RunPhase::Failed,
+                    Some(message.clone()),
+                    seq_err + 1,
+                    true,
+                )),
             )
         };
         let dur_ms = u32::try_from(self.started_at.elapsed().as_millis()).unwrap_or(u32::MAX);
@@ -660,19 +629,13 @@ impl PiRunSequencer {
     pub fn record_trace(&self, event: &str, error_code: Option<&str>, summary: &str) {
         let (phase_str, turn, attempt, step, seq) = {
             let st = self.lock_state();
-            let p = match st.phase {
-                RunPhase::Idle => "idle",
-                RunPhase::CompilingPrompt => "compiling_prompt",
-                RunPhase::Streaming => "streaming",
-                RunPhase::ExecutingTool => "executing_tool",
-                RunPhase::AwaitingApproval => "awaiting_approval",
-                RunPhase::SelfHealing => "self_healing",
-                RunPhase::Completed => "completed",
-                RunPhase::Cancelled => "cancelled",
-                RunPhase::Failed => "failed",
-                RunPhase::Interrupted => "interrupted",
-            };
-            (p, st.turn, st.attempt, st.step, st.next_seq)
+            (
+                phase_slug(st.phase),
+                st.turn,
+                st.attempt,
+                st.step,
+                st.next_seq,
+            )
         };
         let trace = RunTraceEvent {
             run_id: self.run_id.clone(),
@@ -690,12 +653,7 @@ impl PiRunSequencer {
             summary: summary.chars().take(500).collect(),
         };
         if let Err(err) = self.store.append_run_trace(&trace) {
-            tracing::warn!(
-                code = "TRC-002",
-                run_id = %self.run_id,
-                error = %err,
-                "Failed to persist run_trace event"
-            );
+            tracing::warn!(code = "TRC-002", run_id = %self.run_id, error = %err, "Failed to persist run_trace event");
         }
     }
 }

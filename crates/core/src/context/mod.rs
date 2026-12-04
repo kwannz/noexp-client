@@ -15,10 +15,10 @@ pub use compactor::compact_conversation_with_model;
 pub(crate) use history::RunHistory;
 pub use rag::{mmr_select, rrf_fuse, DEFAULT_RRF_K};
 pub use recall::{
-    auto_distill_pure_user_memories, extract_pure_user_distill_candidates,
-    format_recalled_memories_block, recall_mounted_memories, sanitize_memory_content,
-    DistillCandidate, DistillableTurn, DEFAULT_MEMORY_ROOM, DEFAULT_RECALL_BUDGET_TOKENS,
-    DEFAULT_RECALL_LIMIT,
+    auto_distill_pure_user_memories, escape_untrusted_boundary,
+    extract_pure_user_distill_candidates, format_recalled_memories_block, recall_mounted_memories,
+    sanitize_memory_content, sanitize_single_line_metadata, wrap_untrusted_block, DistillCandidate,
+    DistillableTurn, DEFAULT_MEMORY_ROOM, DEFAULT_RECALL_BUDGET_TOKENS, DEFAULT_RECALL_LIMIT,
 };
 pub use stored_output::store_large_output;
 pub use summary_prompt::FileTools;

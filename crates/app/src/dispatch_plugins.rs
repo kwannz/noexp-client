@@ -3,8 +3,8 @@
 //! 核心不变量/约束：清单或入口文件变更后一律降级为 `Tampered`（`PLG-010`）并清除自动批准；模型端名称恒为 `mcp__<server>__<tool>`。
 
 use kernel::{
-    format_mcp_tool_name, AppError, AppResult, ErrorClass, PluginManifest, PluginRecord,
-    PluginStatus,
+    format_mcp_tool_name, AppError, AppResult, BackgroundTaskKind, BackgroundTaskStatus,
+    ErrorClass, PluginManifest, PluginRecord, PluginStatus,
 };
 
 use crate::diagnose::{run_all_health_probes, DiagnoseReport};
@@ -58,13 +58,7 @@ impl AppContext {
             if enforce_record_integrity(record)? {
                 any_tampered = true;
                 if let Err(err) = self.store.upsert_plugin(record) {
-                    tracing::warn!(
-                        module = "PLG",
-                        code = %err.code(),
-                        plugin_id = %record.manifest.id,
-                        error = %err,
-                        "Failed to persist tampered plugin status during list_plugins"
-                    );
+                    tracing::warn!(module = "PLG", code = %err.code(), plugin_id = %record.manifest.id, error = %err, "Failed to persist tampered plugin status during list_plugins");
                 }
             }
         }
@@ -85,14 +79,13 @@ impl AppContext {
         }
         validate_mcp_manifest_paths(&manifest, &self.pi.paths().data_dir)?;
         stamp_manifest_hashes(&mut manifest)?;
-        let record = PluginRecord {
+        self.store.upsert_plugin(&PluginRecord {
             manifest,
             status: PluginStatus::ManifestPending,
             tools: Vec::new(),
             last_error: None,
             updated_at: String::new(),
-        };
-        self.store.upsert_plugin(&record)
+        })
     }
 
     pub async fn approve_plugin_start(&self, plugin_id: &str) -> AppResult<PluginRecord> {
@@ -111,9 +104,9 @@ impl AppContext {
         let bg_id = format!("plugin:{plugin_id}");
         self.background_tracker.upsert_task(
             bg_id.clone(),
-            kernel::BackgroundTaskKind::Plugin,
+            BackgroundTaskKind::Plugin,
             format!("Plugin: {}", record.manifest.name),
-            kernel::BackgroundTaskStatus::Running,
+            BackgroundTaskStatus::Running,
             None,
             None,
             Some(30),
@@ -130,7 +123,7 @@ impl AppContext {
             Err(err) => {
                 self.background_tracker.finish_task(
                     &bg_id,
-                    kernel::BackgroundTaskStatus::Failed,
+                    BackgroundTaskStatus::Failed,
                     err.to_string(),
                     bg_sink.as_ref(),
                 );
@@ -143,7 +136,7 @@ impl AppContext {
         let saved = self.store.upsert_plugin(&record)?;
         self.background_tracker.finish_task(
             &bg_id,
-            kernel::BackgroundTaskStatus::Completed,
+            BackgroundTaskStatus::Completed,
             format!("Discovered {} tools", saved.tools.len()),
             bg_sink.as_ref(),
         );
@@ -181,12 +174,11 @@ impl AppContext {
         record.status = PluginStatus::Disabled;
         let saved = self.store.upsert_plugin(&record)?;
         self.pi.evict_idle_processes();
-        let bg_sink = self.broadcast_sink();
         self.background_tracker.finish_task(
             &format!("plugin:{plugin_id}"),
-            kernel::BackgroundTaskStatus::Cancelled,
+            BackgroundTaskStatus::Cancelled,
             "Plugin disabled",
-            bg_sink.as_ref(),
+            self.broadcast_sink().as_ref(),
         );
         Ok(saved)
     }

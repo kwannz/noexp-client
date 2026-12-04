@@ -1,16 +1,13 @@
-//! Composition-root Memory Palace router (`crates/app`, Section 6.6):
-//! - Routes each palace to `EmbeddedSqliteMemoryStore` or `QdrantMemoryStore` by `PalaceConfig.backend`.
-//! - Manages external Qdrant API keys exclusively via `PalaceSecretStore`: one 0600 file per palace in the
-//!   data directory, never the keychain (ADR-017, the one exception to the single keychain entry),
-//!   never writing plaintext keys into SQLite or returning them to frontend shells.
-//! - Uses keyword search for every palace.
+//! 职责：组合根双后端记忆宫殿路由器（`EmbeddedSqliteMemoryStore` 与 `QdrantMemoryStore` + `PalaceSecretStore`）。
+//! 边界与依赖：归属 `crates/app`，实现 `kernel::MemoryStore`，外部 Qdrant API Key 仅存 `0600` 独立宫殿密钥文件（ADR-017）。
+//! 核心不变量/约束：明文宫殿密钥永不入 SQLite 或返回前端；删除宫殿同步清理本地库与密钥文件。
 
+use std::future::Future;
 use std::path::Path;
+use std::pin::Pin;
 use std::sync::Arc;
 
 use chrono::Utc;
-use uuid::Uuid;
-
 use core::context::recall::{sanitize_memory_content, DEFAULT_MEMORY_ROOM};
 use kernel::{
     AppError, AppResult, EventSink, MemoryBackendKind, MemoryEntry, MemoryRememberedPayload,
@@ -18,9 +15,8 @@ use kernel::{
 };
 use net::{QdrantMemoryStore, QdrantPalaceEndpoint};
 use store::{EmbeddedSqliteMemoryStore, PalaceSecretStore, SqliteStore};
+use uuid::Uuid;
 
-/// Dual-backend Memory Palace router coordinating `EmbeddedSqliteMemoryStore`, `QdrantMemoryStore`,
-/// and `PalaceSecretStore`.
 pub struct RoutedMemoryStore {
     store: Arc<SqliteStore>,
     embedded: Arc<EmbeddedSqliteMemoryStore>,
@@ -36,7 +32,6 @@ impl RoutedMemoryStore {
     ) -> AppResult<Self> {
         let embedded = Arc::new(EmbeddedSqliteMemoryStore::open(palaces_dir)?);
         let secrets = Arc::new(PalaceSecretStore::new(secrets_dir));
-
         let store_for_resolve = Arc::clone(&store);
         let secrets_for_resolve = Arc::clone(&secrets);
         let resolve_endpoint = Arc::new(move |palace_id: &str| {
@@ -52,20 +47,20 @@ impl RoutedMemoryStore {
                     ))
                 })?
                 .to_string();
-            let api_key = secrets_for_resolve.get_api_key(palace_id)?;
-            Ok(QdrantPalaceEndpoint { base_url, api_key })
+            Ok(QdrantPalaceEndpoint {
+                base_url,
+                api_key: secrets_for_resolve.get_api_key(palace_id)?,
+            })
         });
-
         let store_for_list = Arc::clone(&store);
         let list_palace_ids = Arc::new(move || {
-            let palaces = store_for_list.list_palaces()?;
-            Ok(palaces
+            Ok(store_for_list
+                .list_palaces()?
                 .into_iter()
                 .filter(|p| p.backend == MemoryBackendKind::Qdrant)
                 .map(|p| p.id)
                 .collect())
         });
-
         let qdrant = Arc::new(QdrantMemoryStore::new(resolve_endpoint, list_palace_ids)?);
         Ok(Self {
             store,
@@ -89,12 +84,7 @@ impl RoutedMemoryStore {
             Ok(Some(_)) => true,
             Ok(None) => false,
             Err(err) => {
-                tracing::warn!(
-                    code = "MEM-030",
-                    palace_id = %cfg.id,
-                    error = %err,
-                    "Failed to inspect external API key state for palace"
-                );
+                tracing::warn!(code = "MEM-030", palace_id = %cfg.id, error = %err, "Failed to inspect external API key state for palace");
                 false
             }
         };
@@ -102,8 +92,9 @@ impl RoutedMemoryStore {
     }
 
     pub fn list_palaces(&self) -> AppResult<Vec<PalaceConfig>> {
-        let palaces = self.store.list_palaces()?;
-        Ok(palaces
+        Ok(self
+            .store
+            .list_palaces()?
             .into_iter()
             .map(|cfg| self.hydrate_secret_flag(cfg))
             .collect())
@@ -113,7 +104,6 @@ impl RoutedMemoryStore {
         let mut sanitized_in = palace.clone();
         let incoming_key = sanitized_in.external_api_key.take();
         let saved = self.store.save_palace(&sanitized_in)?;
-
         if let Some(raw_key) = incoming_key {
             let trimmed = raw_key.trim();
             if trimmed.is_empty() {
@@ -128,20 +118,10 @@ impl RoutedMemoryStore {
     pub fn delete_palace(&self, palace_id: &str) -> AppResult<bool> {
         let deleted = self.store.delete_palace(palace_id)?;
         if let Err(err) = self.embedded.remove_palace_db(palace_id) {
-            tracing::warn!(
-                code = "MEM-031",
-                palace_id = %palace_id,
-                error = %err,
-                "Failed to remove physical SQLite database file for deleted palace"
-            );
+            tracing::warn!(code = "MEM-031", palace_id = %palace_id, error = %err, "Failed to remove physical SQLite database file for deleted palace");
         }
         if let Err(err) = self.secrets.delete_api_key(palace_id) {
-            tracing::warn!(
-                code = "MEM-032",
-                palace_id = %palace_id,
-                error = %err,
-                "Failed to remove stored API key for deleted palace"
-            );
+            tracing::warn!(code = "MEM-032", palace_id = %palace_id, error = %err, "Failed to remove stored API key for deleted palace");
         }
         Ok(deleted)
     }
@@ -169,18 +149,18 @@ impl RoutedMemoryStore {
         } else {
             room.trim().to_string()
         };
-
-        let entry = MemoryEntry {
-            id: Uuid::new_v4().to_string(),
-            palace_id: cfg.id.clone(),
-            room: clean_room,
-            content: sanitized,
-            source,
-            conversation_id,
-            message_id,
-            created_at: Utc::now().to_rfc3339(),
-        };
-        let saved = self.save(&entry).await?;
+        let saved = self
+            .save(&MemoryEntry {
+                id: Uuid::new_v4().to_string(),
+                palace_id: cfg.id,
+                room: clean_room,
+                content: sanitized,
+                source,
+                conversation_id,
+                message_id,
+                created_at: Utc::now().to_rfc3339(),
+            })
+            .await?;
         sink.emit(RunEvent::MemoryRemembered(MemoryRememberedPayload {
             conversation_id: saved.conversation_id.clone().unwrap_or_else(String::new),
             entry: saved.clone(),
@@ -197,7 +177,7 @@ impl RoutedMemoryStore {
         if entries.is_empty() {
             return Ok(0);
         }
-        let mut normalized: Vec<MemoryEntry> = Vec::with_capacity(entries.len());
+        let mut normalized = Vec::with_capacity(entries.len());
         for raw in entries {
             let clean = sanitize_memory_content(&raw.content);
             if clean.is_empty() {
@@ -220,7 +200,6 @@ impl RoutedMemoryStore {
         if normalized.is_empty() {
             return Ok(0);
         }
-
         self.import_entries(&cfg.id, &normalized).await
     }
 
@@ -230,106 +209,86 @@ impl RoutedMemoryStore {
     }
 }
 
-use std::future::Future;
-use std::pin::Pin;
+macro_rules! route_palace {
+    ($self:ident, $pid:expr, $method:ident ( $($arg:expr),* )) => {
+        Box::pin(async move {
+            match $self.backend_for($pid)? {
+                MemoryBackendKind::EmbeddedSqlite => $self.embedded.$method($($arg),*).await,
+                MemoryBackendKind::Qdrant => $self.qdrant.$method($($arg),*).await,
+            }
+        })
+    };
+}
 
 impl MemoryStore for RoutedMemoryStore {
-    fn save<'life0, 'life1, 'async_trait>(
-        &'life0 self,
-        entry: &'life1 MemoryEntry,
-    ) -> Pin<Box<dyn Future<Output = AppResult<MemoryEntry>> + Send + 'async_trait>>
+    fn save<'a, 'b, 't>(
+        &'a self,
+        entry: &'b MemoryEntry,
+    ) -> Pin<Box<dyn Future<Output = AppResult<MemoryEntry>> + Send + 't>>
     where
-        'life0: 'async_trait,
-        'life1: 'async_trait,
-        Self: 'async_trait,
+        'a: 't,
+        'b: 't,
+        Self: 't,
     {
-        Box::pin(async move {
-            match self.backend_for(&entry.palace_id)? {
-                MemoryBackendKind::EmbeddedSqlite => self.embedded.save(entry).await,
-                MemoryBackendKind::Qdrant => self.qdrant.save(entry).await,
-            }
-        })
+        route_palace!(self, &entry.palace_id, save(entry))
     }
 
-    fn search<'life0, 'life1, 'life2, 'life3, 'async_trait>(
-        &'life0 self,
-        palace_id: &'life1 str,
-        query: &'life2 str,
-        room: Option<&'life3 str>,
+    fn search<'a, 'b, 'c, 'd, 't>(
+        &'a self,
+        palace_id: &'b str,
+        query: &'c str,
+        room: Option<&'d str>,
         limit: usize,
-    ) -> Pin<Box<dyn Future<Output = AppResult<Vec<MemorySearchHit>>> + Send + 'async_trait>>
+    ) -> Pin<Box<dyn Future<Output = AppResult<Vec<MemorySearchHit>>> + Send + 't>>
     where
-        'life0: 'async_trait,
-        'life1: 'async_trait,
-        'life2: 'async_trait,
-        'life3: 'async_trait,
-        Self: 'async_trait,
+        'a: 't,
+        'b: 't,
+        'c: 't,
+        'd: 't,
+        Self: 't,
     {
-        Box::pin(async move {
-            match self.backend_for(palace_id)? {
-                MemoryBackendKind::EmbeddedSqlite => {
-                    self.embedded.search(palace_id, query, room, limit).await
-                }
-                MemoryBackendKind::Qdrant => {
-                    self.qdrant.search(palace_id, query, room, limit).await
-                }
-            }
-        })
+        route_palace!(self, palace_id, search(palace_id, query, room, limit))
     }
 
-    fn list<'life0, 'life1, 'life2, 'life3, 'async_trait>(
-        &'life0 self,
-        palace_id: &'life1 str,
-        room: Option<&'life2 str>,
-        query: Option<&'life3 str>,
+    fn list<'a, 'b, 'c, 'd, 't>(
+        &'a self,
+        palace_id: &'b str,
+        room: Option<&'c str>,
+        query: Option<&'d str>,
         limit: usize,
-    ) -> Pin<Box<dyn Future<Output = AppResult<Vec<MemoryEntry>>> + Send + 'async_trait>>
+    ) -> Pin<Box<dyn Future<Output = AppResult<Vec<MemoryEntry>>> + Send + 't>>
     where
-        'life0: 'async_trait,
-        'life1: 'async_trait,
-        'life2: 'async_trait,
-        'life3: 'async_trait,
-        Self: 'async_trait,
+        'a: 't,
+        'b: 't,
+        'c: 't,
+        'd: 't,
+        Self: 't,
     {
-        Box::pin(async move {
-            match self.backend_for(palace_id)? {
-                MemoryBackendKind::EmbeddedSqlite => {
-                    self.embedded.list(palace_id, room, query, limit).await
-                }
-                MemoryBackendKind::Qdrant => self.qdrant.list(palace_id, room, query, limit).await,
-            }
-        })
+        route_palace!(self, palace_id, list(palace_id, room, query, limit))
     }
 
-    fn delete<'life0, 'life1, 'life2, 'async_trait>(
-        &'life0 self,
-        palace_id: &'life1 str,
-        entry_id: &'life2 str,
-    ) -> Pin<Box<dyn Future<Output = AppResult<bool>> + Send + 'async_trait>>
+    fn delete<'a, 'b, 'c, 't>(
+        &'a self,
+        palace_id: &'b str,
+        entry_id: &'c str,
+    ) -> Pin<Box<dyn Future<Output = AppResult<bool>> + Send + 't>>
     where
-        'life0: 'async_trait,
-        'life1: 'async_trait,
-        'life2: 'async_trait,
-        Self: 'async_trait,
+        'a: 't,
+        'b: 't,
+        'c: 't,
+        Self: 't,
     {
-        Box::pin(async move {
-            match self.backend_for(palace_id)? {
-                MemoryBackendKind::EmbeddedSqlite => {
-                    self.embedded.delete(palace_id, entry_id).await
-                }
-                MemoryBackendKind::Qdrant => self.qdrant.delete(palace_id, entry_id).await,
-            }
-        })
+        route_palace!(self, palace_id, delete(palace_id, entry_id))
     }
 
-    fn delete_auto_for_conversation<'life0, 'life1, 'async_trait>(
-        &'life0 self,
-        conversation_id: &'life1 str,
-    ) -> Pin<Box<dyn Future<Output = AppResult<usize>> + Send + 'async_trait>>
+    fn delete_auto_for_conversation<'a, 'b, 't>(
+        &'a self,
+        conversation_id: &'b str,
+    ) -> Pin<Box<dyn Future<Output = AppResult<usize>> + Send + 't>>
     where
-        'life0: 'async_trait,
-        'life1: 'async_trait,
-        Self: 'async_trait,
+        'a: 't,
+        'b: 't,
+        Self: 't,
     {
         Box::pin(async move {
             let mut total = self
@@ -349,12 +308,7 @@ impl MemoryStore for RoutedMemoryStore {
                 {
                     Ok(n) => total = total.saturating_add(n),
                     Err(err) => {
-                        tracing::warn!(
-                            code = "MEM-033",
-                            conversation_id = %conversation_id,
-                            error = %err,
-                            "Failed to cascade AutoDistill deletion on external Qdrant backend"
-                        );
+                        tracing::warn!(code = "MEM-033", conversation_id = %conversation_id, error = %err, "Failed to cascade AutoDistill deletion on external Qdrant backend")
                     }
                 }
             }
@@ -362,58 +316,41 @@ impl MemoryStore for RoutedMemoryStore {
         })
     }
 
-    fn export_entries<'life0, 'life1, 'async_trait>(
-        &'life0 self,
-        palace_id: &'life1 str,
-    ) -> Pin<Box<dyn Future<Output = AppResult<Vec<MemoryEntry>>> + Send + 'async_trait>>
+    fn export_entries<'a, 'b, 't>(
+        &'a self,
+        palace_id: &'b str,
+    ) -> Pin<Box<dyn Future<Output = AppResult<Vec<MemoryEntry>>> + Send + 't>>
     where
-        'life0: 'async_trait,
-        'life1: 'async_trait,
-        Self: 'async_trait,
+        'a: 't,
+        'b: 't,
+        Self: 't,
     {
-        Box::pin(async move {
-            match self.backend_for(palace_id)? {
-                MemoryBackendKind::EmbeddedSqlite => self.embedded.export_entries(palace_id).await,
-                MemoryBackendKind::Qdrant => self.qdrant.export_entries(palace_id).await,
-            }
-        })
+        route_palace!(self, palace_id, export_entries(palace_id))
     }
 
-    fn import_entries<'life0, 'life1, 'life2, 'async_trait>(
-        &'life0 self,
-        palace_id: &'life1 str,
-        entries: &'life2 [MemoryEntry],
-    ) -> Pin<Box<dyn Future<Output = AppResult<usize>> + Send + 'async_trait>>
+    fn import_entries<'a, 'b, 'c, 't>(
+        &'a self,
+        palace_id: &'b str,
+        entries: &'c [MemoryEntry],
+    ) -> Pin<Box<dyn Future<Output = AppResult<usize>> + Send + 't>>
     where
-        'life0: 'async_trait,
-        'life1: 'async_trait,
-        'life2: 'async_trait,
-        Self: 'async_trait,
+        'a: 't,
+        'b: 't,
+        'c: 't,
+        Self: 't,
     {
-        Box::pin(async move {
-            match self.backend_for(palace_id)? {
-                MemoryBackendKind::EmbeddedSqlite => {
-                    self.embedded.import_entries(palace_id, entries).await
-                }
-                MemoryBackendKind::Qdrant => self.qdrant.import_entries(palace_id, entries).await,
-            }
-        })
+        route_palace!(self, palace_id, import_entries(palace_id, entries))
     }
 
-    fn rebuild_index<'life0, 'life1, 'async_trait>(
-        &'life0 self,
-        palace_id: &'life1 str,
-    ) -> Pin<Box<dyn Future<Output = AppResult<usize>> + Send + 'async_trait>>
+    fn rebuild_index<'a, 'b, 't>(
+        &'a self,
+        palace_id: &'b str,
+    ) -> Pin<Box<dyn Future<Output = AppResult<usize>> + Send + 't>>
     where
-        'life0: 'async_trait,
-        'life1: 'async_trait,
-        Self: 'async_trait,
+        'a: 't,
+        'b: 't,
+        Self: 't,
     {
-        Box::pin(async move {
-            match self.backend_for(palace_id)? {
-                MemoryBackendKind::EmbeddedSqlite => self.embedded.rebuild_index(palace_id).await,
-                MemoryBackendKind::Qdrant => self.qdrant.rebuild_index(palace_id).await,
-            }
-        })
+        route_palace!(self, palace_id, rebuild_index(palace_id))
     }
 }

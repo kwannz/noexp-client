@@ -1,15 +1,17 @@
-//! 职责：基于 `PiRuntime` 的短生命周期隔离 `pi` 会话执行 `delegate` 子代理任务及独立只读 `verifier` 验收回合。
-//! 边界与依赖：位于 `crates/app/src/pi`，仅依赖 `PiRuntime`、`kernel` 与 `store::SqliteStore`，不引用旧 `core::run` 或 `core::orchestrate`。
-//! 核心不变量/约束：子代理永远禁止递归 `delegate`；只读角色强制 `Plan` 模式与只读工具集；验收回合法定记录 `delegate_verified` 审计轨迹。
+//! 职责：基于 `PiRuntime` 的短生命周期隔离 `pi` 会话执行 `delegate` 子代理任务、直接角色委派及独立只读 `verifier` 验收回合。
+//! 边界与依赖：位于 `crates/app/src/pi`，仅依赖 `PiRuntime`、`kernel` 与 `store::SqliteStore`。
+//! 核心不变量/约束：子代理永远禁止递归 `delegate`；`max_tool_steps` 硬上限在桥接层机械阻断；只读角色强制 `Plan` 模式与只读工具集。
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::Utc;
+use core::tools::delegate::BuiltInRole;
 use kernel::pi::{PiBuiltinTool, PiProxyEvent};
 use kernel::{
     AppResult, EventSink, GlobalConfig, ModelStreamRequest, PermissionMode, RunPhase,
-    RunTraceEvent, Store as _, TokenUsage,
+    RunTraceEvent, TokenUsage, WorktreeMergeOutcome,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -19,10 +21,9 @@ use uuid::Uuid;
 
 use super::bridge::{bridged_tool_names, DelegateCallSpec};
 use super::projector::encode_prompt_and_attachments;
-use super::runtime::{EphemeralTurnSpec, PiRuntime, RootTerminalKind};
+use super::runtime::{EphemeralTurnSpec, PiRuntime, PreparedRootTurn, RootTerminalKind};
 use super::sequencer::PiRunSequencer;
 use super::side_chat::wrap_untrusted_block;
-use super::turn_exec::PreparedRootTurn;
 
 #[derive(Debug, Default, Deserialize)]
 pub(crate) struct WorkerStructuredConclusion {
@@ -45,8 +46,6 @@ struct VerifierVerdictJson {
     summary: Option<String>,
 }
 
-/// Parses optional M8 v2 JSON conclusion (`{"status","summary","evidence","unverified","blockers"}`),
-/// falling back to raw trimmed text when the reply is prose.
 pub(crate) fn parse_structured_conclusion(raw: &str) -> (Option<String>, String) {
     let (status, summary, _) = parse_structured_conclusion_with_evidence(raw);
     (status, summary)
@@ -60,12 +59,12 @@ pub(crate) fn parse_structured_conclusion_with_evidence(
         return (None, String::new(), Vec::new());
     }
     let candidate = strip_code_fence(trimmed);
-
     if let Ok(parsed) = serde_json::from_str::<WorkerStructuredConclusion>(candidate) {
         if parsed.status.is_some() || parsed.summary.is_some() || parsed.conclusion.is_some() {
             let mut parts: Vec<String> = Vec::new();
-            let main_text = parsed.summary.or(parsed.conclusion);
-            if let Some(s) = main_text
+            if let Some(s) = parsed
+                .summary
+                .or(parsed.conclusion)
                 .map(|v| v.trim().to_string())
                 .filter(|v| !v.is_empty())
             {
@@ -82,14 +81,17 @@ pub(crate) fn parse_structured_conclusion_with_evidence(
                 .iter()
                 .filter_map(|v| {
                     v.as_str()
+                        .or_else(|| v.get("refId").and_then(Value::as_str))
+                        .or_else(|| v.get("id").and_then(Value::as_str))
                         .map(str::to_string)
-                        .or_else(|| v.get("refId").and_then(Value::as_str).map(str::to_string))
-                        .or_else(|| v.get("id").and_then(Value::as_str).map(str::to_string))
                 })
                 .filter(|s| !s.trim().is_empty())
                 .collect();
-            let status_norm = parsed.status.map(|s| s.trim().to_ascii_lowercase());
-            return (status_norm, parts.join("\n"), evidence_ids);
+            return (
+                parsed.status.map(|s| s.trim().to_ascii_lowercase()),
+                parts.join("\n"),
+                evidence_ids,
+            );
         }
     }
     (None, trimmed.to_string(), Vec::new())
@@ -128,15 +130,17 @@ pub(crate) fn default_acceptance_criteria_for_role(role: &str) -> Option<&'stati
     }
 }
 
-fn build_exclude_tools(read_only: bool) -> Vec<String> {
+pub(crate) fn build_exclude_tools(read_only: bool) -> Vec<String> {
     let names = bridged_tool_names();
     let mut excluded = vec![names.delegate.to_string()];
     if read_only {
-        excluded.push(PiBuiltinTool::Write.as_str().to_string());
-        excluded.push(PiBuiltinTool::Edit.as_str().to_string());
-        excluded.push(PiBuiltinTool::Bash.as_str().to_string());
-        excluded.push(names.remember.to_string());
-        excluded.push(names.computer_act.to_string());
+        excluded.extend([
+            PiBuiltinTool::Write.as_str().to_string(),
+            PiBuiltinTool::Edit.as_str().to_string(),
+            PiBuiltinTool::Bash.as_str().to_string(),
+            names.remember.to_string(),
+            names.computer_act.to_string(),
+        ]);
     }
     excluded
 }
@@ -189,7 +193,7 @@ impl SubRunTraceGuard {
         }
     }
 
-    fn finish_completed(&mut self, summary: &str) {
+    fn finish(&mut self, phase: RunPhase, phase_str: &str, event: &str, summary: &str) {
         if !self.armed {
             return;
         }
@@ -200,7 +204,7 @@ impl SubRunTraceGuard {
             &self.conversation_id,
             "",
             &self.model_id,
-            RunPhase::Completed,
+            phase,
         );
         record_sub_trace_with_phase(
             &self.runtime,
@@ -208,58 +212,8 @@ impl SubRunTraceGuard {
             Some(&self.parent_run_id),
             &self.conversation_id,
             Some(&self.role),
-            "completed",
-            "sub_run_end",
-            summary,
-        );
-    }
-
-    fn finish_cancelled(&mut self, summary: &str) {
-        if !self.armed {
-            return;
-        }
-        self.armed = false;
-        let _saved = self.runtime.store().upsert_run_state(
-            &self.run_id,
-            Some(&self.parent_run_id),
-            &self.conversation_id,
-            "",
-            &self.model_id,
-            RunPhase::Cancelled,
-        );
-        record_sub_trace_with_phase(
-            &self.runtime,
-            &self.run_id,
-            Some(&self.parent_run_id),
-            &self.conversation_id,
-            Some(&self.role),
-            "cancelled",
-            "sub_run_cancelled",
-            summary,
-        );
-    }
-
-    fn finish_failed(&mut self, summary: &str) {
-        if !self.armed {
-            return;
-        }
-        self.armed = false;
-        let _saved = self.runtime.store().upsert_run_state(
-            &self.run_id,
-            Some(&self.parent_run_id),
-            &self.conversation_id,
-            "",
-            &self.model_id,
-            RunPhase::Failed,
-        );
-        record_sub_trace_with_phase(
-            &self.runtime,
-            &self.run_id,
-            Some(&self.parent_run_id),
-            &self.conversation_id,
-            Some(&self.role),
-            "failed",
-            "sub_run_failed",
+            phase_str,
+            event,
             summary,
         );
     }
@@ -267,20 +221,198 @@ impl SubRunTraceGuard {
 
 impl Drop for SubRunTraceGuard {
     fn drop(&mut self) {
-        if self.armed {
-            self.finish_cancelled("sub-run aborted on parent cancellation");
+        self.finish(
+            RunPhase::Cancelled,
+            "cancelled",
+            "sub_run_cancelled",
+            "sub-run aborted on parent cancellation",
+        );
+    }
+}
+
+fn cancelled_delegate_json(
+    role: &str,
+    content: &str,
+    child_run_id: &str,
+    rework_attempts: u32,
+) -> Value {
+    json!({
+        "status": "cancelled",
+        "role": role,
+        "summary": content,
+        "conclusion": content,
+        "evidence": [],
+        "childRunId": child_run_id,
+        "reworkAttempts": rework_attempts,
+        "verified": false,
+    })
+}
+
+struct IsolatedSubRunWorktree {
+    repo_root: String,
+    wt_path: String,
+    branch_name: String,
+    base_sha: String,
+}
+
+async fn allocate_subrun_worktree(
+    runtime: &PiRuntime,
+    conversation_id: &str,
+    sub_run_id: &str,
+    read_only: bool,
+    workspace_root: Option<&PathBuf>,
+) -> Option<IsolatedSubRunWorktree> {
+    if read_only {
+        return None;
+    }
+    let (host, ws_root) = (runtime.workspace_host()?, workspace_root?);
+    let repo_root = ws_root.to_string_lossy().into_owned();
+    if !host
+        .inspect_workspace(&repo_root, None)
+        .await
+        .ok()?
+        .is_git_repo
+    {
+        return None;
+    }
+    let wt_parent = runtime.paths().data_dir.join("worktrees");
+    let wt_parent_str = wt_parent.to_string_lossy().into_owned();
+    let branch_name = format!("noexp/subrun/{sub_run_id}");
+    let _guard = runtime.lock_repo(&repo_root).await;
+    let base_cp = host
+        .create_checkpoint(conversation_id, &repo_root, &format!("subrun-{sub_run_id}"))
+        .await
+        .ok()?;
+    let (wt_path, actual_branch) = host
+        .create_worktree_in(
+            &repo_root,
+            &branch_name,
+            Some(&wt_parent_str),
+            Some(&base_cp.snapshot_ref),
+        )
+        .await
+        .ok()?;
+    Some(IsolatedSubRunWorktree {
+        repo_root,
+        wt_path,
+        branch_name: actual_branch,
+        base_sha: base_cp.snapshot_ref,
+    })
+}
+
+async fn finalize_subrun_worktree(
+    runtime: &PiRuntime,
+    wt: &IsolatedSubRunWorktree,
+    cancelled: bool,
+) -> Option<Vec<String>> {
+    let host = runtime.workspace_host()?;
+    let _guard = runtime.lock_repo(&wt.repo_root).await;
+    let mut conflict_files = None;
+    if !cancelled && std::path::Path::new(&wt.wt_path).is_dir() {
+        if let Ok((_, changed)) = host
+            .git_diff_range(&wt.wt_path, &wt.base_sha, Some(&wt.branch_name))
+            .await
+        {
+            if !changed.is_empty() {
+                if let Ok(WorktreeMergeOutcome::Conflict { files }) = host
+                    .merge_worktree_branch(&wt.repo_root, &wt.branch_name)
+                    .await
+                {
+                    conflict_files = Some(files);
+                }
+            }
         }
     }
+    let _rm = host
+        .remove_worktree(&wt.repo_root, &wt.wt_path, Some(&wt.branch_name))
+        .await;
+    conflict_files
+}
+
+fn resolve_role_l3_prompts(runtime: &PiRuntime, role: &str, step_note: &str) -> Vec<String> {
+    let mut prompts = Vec::new();
+    if let Some(builtin) = BuiltInRole::from_str_name(role) {
+        prompts.push(builtin.prompt_template().to_string());
+    } else if let Ok(customs) = runtime.store().list_custom_roles() {
+        if let Some(c) = customs
+            .into_iter()
+            .find(|r| r.id.eq_ignore_ascii_case(role))
+        {
+            if !c.system_prompt.trim().is_empty() {
+                prompts.push(c.system_prompt);
+            }
+        }
+    }
+    prompts.push(format!(
+        "You are a delegated '{role}' sub-agent working on a bounded task.{step_note} Do not attempt further delegation."
+    ));
+    prompts
 }
 
 pub(crate) async fn execute_delegated_sub_run(
     runtime: &PiRuntime,
-    spec: DelegateCallSpec,
+    mut spec: DelegateCallSpec,
     sink: Arc<dyn EventSink>,
     cancel_rx: watch::Receiver<bool>,
 ) -> AppResult<Value> {
     let sub_run_id = format!("sub-{}", Uuid::new_v4());
     let read_only = is_read_only_role(&spec.role);
+    let allocated_wt = allocate_subrun_worktree(
+        runtime,
+        &spec.conversation_id,
+        &sub_run_id,
+        read_only,
+        spec.workspace_root.as_ref(),
+    )
+    .await;
+    if let Some(ref wt) = allocated_wt {
+        let p = PathBuf::from(&wt.wt_path);
+        spec.workspace_cwd = p.clone();
+        spec.workspace_root = Some(p);
+    }
+    let res =
+        execute_delegated_sub_run_inner(runtime, spec, &sub_run_id, read_only, sink, &cancel_rx)
+            .await;
+    if let Some(ref wt) = allocated_wt {
+        let is_cancelled = *cancel_rx.borrow()
+            || res
+                .as_ref()
+                .is_ok_and(|v| v.get("status").and_then(Value::as_str) == Some("cancelled"));
+        if let Some(files) = finalize_subrun_worktree(runtime, wt, is_cancelled).await {
+            if let Ok(mut val) = res {
+                let msg = format!(
+                    "[Worktree Merge Conflict] Conflicting concurrent edits on: {}",
+                    files.join(", ")
+                );
+                let prev = val
+                    .get("conclusion")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim();
+                let merged_text = if prev.is_empty() {
+                    msg
+                } else {
+                    format!("{prev}\n{msg}")
+                };
+                val["status"] = json!("conflict");
+                val["summary"] = json!(merged_text);
+                val["conclusion"] = json!(merged_text);
+                return Ok(val);
+            }
+        }
+    }
+    res
+}
+
+async fn execute_delegated_sub_run_inner(
+    runtime: &PiRuntime,
+    spec: DelegateCallSpec,
+    sub_run_id: &str,
+    read_only: bool,
+    sink: Arc<dyn EventSink>,
+    cancel_rx: &watch::Receiver<bool>,
+) -> AppResult<Value> {
+    let sub_run_id = sub_run_id.to_string();
     let effective_mode = if read_only {
         PermissionMode::Plan
     } else {
@@ -301,14 +433,10 @@ pub(crate) async fn execute_delegated_sub_run(
         &spec.role,
     );
 
-    let step_note = match spec.max_tool_steps {
-        Some(s) => format!(" Stay within at most {s} tool calls."),
-        None => String::new(),
-    };
-    let system_note = format!(
-        "You are a delegated '{}' sub-agent working on a bounded task.{step_note} Do not attempt further delegation.",
-        spec.role
-    );
+    let step_note = spec.max_tool_steps.map_or_else(String::new, |s| {
+        format!(" Stay within at most {s} tool calls.")
+    });
+    let worker_prompts = resolve_role_l3_prompts(runtime, &spec.role, &step_note);
     let base_prompt = match effective_criteria.as_deref() {
         Some(criteria) => format!("Task:\n{}\n\nAcceptance Criteria:\n{}", spec.task, criteria),
         None => spec.task.clone(),
@@ -334,11 +462,12 @@ pub(crate) async fn execute_delegated_sub_run(
             conversation_id: spec.conversation_id.clone(),
             model_id: spec.model_id.clone(),
             prompt: current_prompt.clone(),
-            append_system_prompts: vec![system_note.clone()],
+            append_system_prompts: worker_prompts.clone(),
             workspace_cwd: spec.workspace_cwd.clone(),
             workspace_root: spec.workspace_root.clone(),
             mode_override: Some(effective_mode),
             exclude_tools: build_exclude_tools(read_only),
+            max_tool_steps: spec.max_tool_steps,
             timeout,
             cancel_rx: cancel_rx.clone(),
         };
@@ -348,36 +477,43 @@ pub(crate) async fn execute_delegated_sub_run(
             .await
         {
             Ok(out) => out,
+            Err(_err) if *cancel_rx.borrow() => {
+                sub_guard.finish(
+                    RunPhase::Cancelled,
+                    "cancelled",
+                    "sub_run_cancelled",
+                    "cancelled",
+                );
+                return Ok(cancelled_delegate_json(
+                    &spec.role,
+                    "",
+                    &sub_run_id,
+                    rework_attempts,
+                ));
+            }
             Err(err) => {
-                if *cancel_rx.borrow() {
-                    sub_guard.finish_cancelled("cancelled");
-                    return Ok(json!({
-                        "status": "cancelled",
-                        "role": spec.role,
-                        "summary": "",
-                        "conclusion": "",
-                        "evidence": [],
-                        "childRunId": sub_run_id,
-                        "reworkAttempts": rework_attempts,
-                        "verified": false,
-                    }));
-                }
-                sub_guard.finish_failed(&err.to_string());
+                sub_guard.finish(
+                    RunPhase::Failed,
+                    "failed",
+                    "sub_run_failed",
+                    &err.to_string(),
+                );
                 return Err(err);
             }
         };
         if worker_out.cancelled || *cancel_rx.borrow() {
-            sub_guard.finish_cancelled("cancelled");
-            return Ok(json!({
-                "status": "cancelled",
-                "role": spec.role,
-                "summary": worker_out.content,
-                "conclusion": worker_out.content,
-                "evidence": [],
-                "childRunId": sub_run_id,
-                "reworkAttempts": rework_attempts,
-                "verified": false,
-            }));
+            sub_guard.finish(
+                RunPhase::Cancelled,
+                "cancelled",
+                "sub_run_cancelled",
+                "cancelled",
+            );
+            return Ok(cancelled_delegate_json(
+                &spec.role,
+                &worker_out.content,
+                &sub_run_id,
+                rework_attempts,
+            ));
         }
 
         bash_exit_codes = worker_out.bash_exit_codes;
@@ -424,12 +560,14 @@ pub(crate) async fn execute_delegated_sub_run(
             model_id: spec.model_id.clone(),
             prompt: verifier_prompt,
             append_system_prompts: vec![
-                "You are an independent read-only verifier sub-agent.".to_string()
+                BuiltInRole::Verifier.prompt_template().to_string(),
+                "You are an independent read-only verifier sub-agent.".to_string(),
             ],
             workspace_cwd: spec.workspace_cwd.clone(),
             workspace_root: spec.workspace_root.clone(),
             mode_override: Some(PermissionMode::Plan),
             exclude_tools: build_exclude_tools(true),
+            max_tool_steps: Some(12),
             timeout: Duration::from_secs(90).min(timeout),
             cancel_rx: cancel_rx.clone(),
         };
@@ -438,39 +576,57 @@ pub(crate) async fn execute_delegated_sub_run(
             .await
         {
             Ok(out) => out,
+            Err(_) if *cancel_rx.borrow() => {
+                ver_guard.finish(
+                    RunPhase::Cancelled,
+                    "cancelled",
+                    "sub_run_cancelled",
+                    "cancelled",
+                );
+                sub_guard.finish(
+                    RunPhase::Cancelled,
+                    "cancelled",
+                    "sub_run_cancelled",
+                    "cancelled",
+                );
+                return Ok(cancelled_delegate_json(
+                    &spec.role,
+                    "",
+                    &sub_run_id,
+                    rework_attempts,
+                ));
+            }
             Err(err) => {
-                if *cancel_rx.borrow() {
-                    ver_guard.finish_cancelled("cancelled");
-                    sub_guard.finish_cancelled("cancelled");
-                    return Ok(json!({
-                        "status": "cancelled",
-                        "role": spec.role,
-                        "summary": "",
-                        "conclusion": "",
-                        "evidence": [],
-                        "childRunId": sub_run_id,
-                        "reworkAttempts": rework_attempts,
-                        "verified": false,
-                    }));
-                }
-                ver_guard.finish_failed(&err.to_string());
+                ver_guard.finish(
+                    RunPhase::Failed,
+                    "failed",
+                    "sub_run_failed",
+                    &err.to_string(),
+                );
                 break;
             }
         };
         if ver_out.cancelled || *cancel_rx.borrow() {
-            ver_guard.finish_cancelled("cancelled");
-            sub_guard.finish_cancelled("cancelled");
-            return Ok(json!({
-                "status": "cancelled",
-                "role": spec.role,
-                "summary": "",
-                "conclusion": "",
-                "evidence": [],
-                "childRunId": sub_run_id,
-                "reworkAttempts": rework_attempts,
-                "verified": false,
-            }));
+            ver_guard.finish(
+                RunPhase::Cancelled,
+                "cancelled",
+                "sub_run_cancelled",
+                "cancelled",
+            );
+            sub_guard.finish(
+                RunPhase::Cancelled,
+                "cancelled",
+                "sub_run_cancelled",
+                "cancelled",
+            );
+            return Ok(cancelled_delegate_json(
+                &spec.role,
+                "",
+                &sub_run_id,
+                rework_attempts,
+            ));
         }
+
         let candidate = strip_code_fence(ver_out.content.trim());
         if let Ok(verdict) = serde_json::from_str::<VerifierVerdictJson>(candidate) {
             if let Some(passed) = verdict.passed {
@@ -483,7 +639,18 @@ pub(crate) async fn execute_delegated_sub_run(
             }
         } else {
             verified = false;
-            verifier_summary = Some(ver_out.content.trim().to_string());
+            let raw_trimmed = ver_out.content.trim().to_string();
+            record_sub_trace_coded(
+                runtime,
+                &ver_run_id,
+                Some(&spec.parent_run_id),
+                &spec.conversation_id,
+                Some("verifier"),
+                "verifier_parse_failed",
+                Some("VER-001"),
+                &raw_trimmed,
+            );
+            verifier_summary = Some(raw_trimmed);
         }
 
         if !verified && rework == 0 {
@@ -499,7 +666,7 @@ pub(crate) async fn execute_delegated_sub_run(
                 "verifier_rejected",
                 &feedback,
             );
-            ver_guard.finish_completed("rejected");
+            ver_guard.finish(RunPhase::Completed, "completed", "sub_run_end", "rejected");
             record_sub_trace(
                 runtime,
                 &spec.parent_run_id,
@@ -513,7 +680,12 @@ pub(crate) async fn execute_delegated_sub_run(
             continue;
         }
 
-        ver_guard.finish_completed(&format!("passed={verified}"));
+        ver_guard.finish(
+            RunPhase::Completed,
+            "completed",
+            "sub_run_end",
+            &format!("passed={verified}"),
+        );
         if !verified {
             final_status = "incomplete".to_string();
         }
@@ -533,7 +705,12 @@ pub(crate) async fn execute_delegated_sub_run(
         break;
     }
 
-    sub_guard.finish_completed(&format!("status={final_status} verified={verified}"));
+    sub_guard.finish(
+        RunPhase::Completed,
+        "completed",
+        "sub_run_end",
+        &format!("status={final_status} verified={verified}"),
+    );
 
     Ok(json!({
         "status": final_status,
@@ -561,6 +738,55 @@ fn record_sub_trace_with_phase(
     event: &str,
     summary: &str,
 ) {
+    record_sub_trace_full(
+        runtime,
+        run_id,
+        parent_run_id,
+        conversation_id,
+        role,
+        phase,
+        event,
+        None,
+        summary,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn record_sub_trace_coded(
+    runtime: &PiRuntime,
+    run_id: &str,
+    parent_run_id: Option<&str>,
+    conversation_id: &str,
+    role: Option<&str>,
+    event: &str,
+    error_code: Option<&str>,
+    summary: &str,
+) {
+    record_sub_trace_full(
+        runtime,
+        run_id,
+        parent_run_id,
+        conversation_id,
+        role,
+        "executing_tool",
+        event,
+        error_code,
+        summary,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn record_sub_trace_full(
+    runtime: &PiRuntime,
+    run_id: &str,
+    parent_run_id: Option<&str>,
+    conversation_id: &str,
+    role: Option<&str>,
+    phase: &str,
+    event: &str,
+    error_code: Option<&str>,
+    summary: &str,
+) {
     let trace = RunTraceEvent {
         run_id: run_id.to_string(),
         parent_run_id: parent_run_id.map(str::to_string),
@@ -573,16 +799,11 @@ fn record_sub_trace_with_phase(
         step: 0,
         role: role.map(str::to_string),
         event: event.to_string(),
-        error_code: None,
+        error_code: error_code.map(str::to_string),
         summary: summary.to_string(),
     };
     if let Err(err) = runtime.store().append_run_trace(&trace) {
-        tracing::warn!(
-            code = "TRC-002",
-            run_id,
-            error = %err,
-            "Failed recording delegated sub-run trace"
-        );
+        tracing::warn!(code = "TRC-002", run_id, error = %err, "Failed recording delegated sub-run trace");
     }
 }
 
@@ -614,7 +835,7 @@ impl PiRuntime {
         turn: &mut PreparedRootTurn,
         cfg: &GlobalConfig,
         conv: &kernel::Conversation,
-        bound_ws: Option<std::path::PathBuf>,
+        bound_ws: Option<PathBuf>,
         sequencer: &PiRunSequencer,
         has_confirmed_steers: &mut bool,
         sink: Arc<dyn EventSink>,
@@ -683,8 +904,7 @@ impl PiRuntime {
         let mut synthesis_cards = Vec::with_capacity(results.len());
         for (_, val) in &results {
             if let Ok(pretty) = serde_json::to_string_pretty(val) {
-                let block = format!("```json\n{pretty}\n```\n\n");
-                sequencer.emit_delta(&block);
+                sequencer.emit_delta(&format!("```json\n{pretty}\n```\n\n"));
                 synthesis_cards.push(pretty);
             }
         }
@@ -696,21 +916,28 @@ impl PiRuntime {
             &synthesis_cards.join("\n---\n"),
         );
         let synth_user = format!(
-            "Synthesize these {} delegated sub-run results into a concise final answer:\n\n{}",
-            synthesis_cards.len(),
-            untrusted_cards
+            "Synthesize these {} delegated sub-run results into a concise final answer:\n\n{untrusted_cards}",
+            synthesis_cards.len()
         );
-        let mut input = vec![json!({
-            "role": "user",
-            "content": [{ "type": "input_text", "text": synth_user }]
-        })];
+        let user_item = |text: String| json!({ "role": "user", "content": [{ "type": "input_text", "text": text }] });
+        let mut input = vec![user_item(synth_user)];
+        let mut synth_confirm_ids = Vec::new();
         while let Ok(steered) = turn.steer_rx.try_recv() {
+            if let Some(ref qid) = steered.queued_message_id {
+                if let Ok(Some(c)) = self.store().claim_queued_message(
+                    &turn.conversation_id,
+                    &turn.run_id,
+                    Some(qid),
+                ) {
+                    synth_confirm_ids.push(c.id);
+                }
+            }
+            if let Some(ack) = steered.ack_tx {
+                let _sent = ack.send(());
+            }
             let (formatted, _) =
                 encode_prompt_and_attachments(&steered.content, &steered.attachments);
-            input.push(json!({
-                "role": "user",
-                "content": [{ "type": "input_text", "text": formatted }]
-            }));
+            input.push(user_item(formatted));
         }
 
         sequencer.emit_phase(RunPhase::Streaming, None);
@@ -738,6 +965,17 @@ impl PiRuntime {
             .map_err(|f| f.error)?;
         if out.cancelled || *turn.cancel_rx.borrow() {
             return self.finalize_cancelled_without_pi(turn, sequencer, *has_confirmed_steers);
+        }
+        if !synth_confirm_ids.is_empty() {
+            let changed = self.store().confirm_run_inputs(
+                &turn.run_id,
+                &turn.assistant_message_id,
+                &synth_confirm_ids,
+            )?;
+            *has_confirmed_steers = true;
+            if changed {
+                self.emit_queue_snapshot(&turn.conversation_id, sink.as_ref());
+            }
         }
         sequencer.handle_proxy_event(PiProxyEvent::Usage(out.reported_usage));
 

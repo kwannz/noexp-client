@@ -1,13 +1,6 @@
-// R2 & M14b · Parallel Sub-Run Git Worktrees & Per-Page Parallel Browsing Benchmark.
-//
-// Checks:
-//   R2   [must]   Two parallel Builder sub-runs edit the SAME file simultaneously -> isolated
-//                 <data_dir>/worktrees/<run_id> worktrees, zero overwrite, conflict reported
-//                 verbatim without auto-resolving, zero leftover worktrees/branches.
-//   M14b [must] Three parallel Researcher sub-runs browse 3 fixed HTTPS test pages concurrently ->
-//                 per-page locks inside one persistent space, overlapping request timestamps
-//                 recorded on both gateway and local HTTP sites, pages closed on exit while
-//                 conversation space persists.
+// 职责：验证两个并行 Builder 子代理在独立 Git worktree 中并发编辑同一文件、零覆盖及冲突原样上报（R2 / M14b）。
+// 边界与依赖：归属 `bench/scenarios`，通过真实 `server`、Git worktree、`pi` 子代理与回环网关黑盒验证。
+// 核心不变量/约束：并发修改同一行时必须保留单一获胜提交、原样上报 `[Worktree Merge Conflict]`，且零残留 worktree 或 `noexp/*` 分支。
 import { execFile, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -61,6 +54,17 @@ async function checkR2ParallelWorktrees(ctx, g, card, out) {
 
   const registerBuilder = (tag, replacement) => {
     g.gateway.on(tag, (rec) => {
+      if ((rec.lastUserText ?? "").startsWith("Evaluate whether the worker output")) {
+        return {
+          chunks: [
+            JSON.stringify({
+              passed: true,
+              criteria: [{ text: "updated shared.txt", result: "met", checked: "shared.txt" }],
+              rework: "",
+            }),
+          ],
+        };
+      }
       const toolCount = (rec.toolMessages ?? []).length;
       if (toolCount === 0) {
         return {
@@ -69,7 +73,7 @@ async function checkR2ParallelWorktrees(ctx, g, card, out) {
           toolCalls: [
             {
               id: `call_${tag}_read`,
-              name: "workspace_read_file",
+              name: "read",
               arguments: JSON.stringify({ path: "shared.txt" }),
             },
           ],
@@ -82,17 +86,27 @@ async function checkR2ParallelWorktrees(ctx, g, card, out) {
           toolCalls: [
             {
               id: `call_${tag}_edit`,
-              name: "workspace_edit_file",
+              name: "edit",
               arguments: JSON.stringify({
                 path: "shared.txt",
-                old_string: "line=baseline",
-                new_string: replacement,
+                oldText: "line=baseline",
+                newText: replacement,
               }),
             },
           ],
         };
       }
-      return { chunks: [`Edited shared.txt to ${replacement}.`] };
+      return {
+        chunks: [
+          JSON.stringify({
+            status: "completed",
+            summary: `Edited shared.txt to ${replacement}.`,
+            evidence: ["shared.txt"],
+            unverified: [],
+            blockers: [],
+          }),
+        ],
+      };
     });
   };
 

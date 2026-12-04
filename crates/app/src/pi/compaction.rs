@@ -1,6 +1,6 @@
 //! 职责：处理 `pi` 会话手动压缩（`/compact`）与 `__noexp_bridge_v1__:compaction_event` 桥接回调，保留附件摘要、模板校验与无损分段记录。
 //! 边界与依赖：位于 `crates/app/src/pi`，复用 `core::context::compact_conversation_with_model`、`drivers::pi` 与 `super::projector`。
-//! 核心不变量/约束：始终通过辅助模型 `DEFAULT_MODEL_ID` 与 `SUMMARIZATION_SYSTEM_PROMPT` 生成结构化摘要，零静默字符截断，并在 `CompactionEnd` 前完成 JSONL v3 与 SQLite 游标落盘。
+//! 核心不变量/约束：始终通过辅助模型与 `SUMMARIZATION_SYSTEM_PROMPT` 生成结构化摘要；`Plan` 压缩禁用 MCP；RAII 保证任意 `?` 提前退出均发出 `CompactionEnd`；RPC 失败一律销毁 `pi` 租约绝不归还温池。
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -31,8 +31,6 @@ pub fn pi_file_tools() -> FileTools {
     }
 }
 
-/// Executes model-backed summarization for `__noexp_bridge_v1__:compaction_event` and returns the
-/// persisted `CompactionSegment` plus the JSON payload expected by `sidecar/pi-extension/noexp.ts`.
 pub async fn run_bridge_compaction(
     store: &SqliteStore,
     model_client: &dyn ModelClient,
@@ -51,11 +49,10 @@ pub async fn run_bridge_compaction(
         .unwrap_or("")
         .to_string();
 
-    let file_tools = pi_file_tools();
     let segment = compact_conversation_with_model(
         store as &dyn Store,
         model_client,
-        &file_tools,
+        &pi_file_tools(),
         conversation_id,
         custom_instructions,
         cancel_rx,
@@ -84,8 +81,56 @@ pub struct CompactConversationArgs<'a> {
     pub sink: Arc<dyn EventSink>,
 }
 
-/// Runs manual `/compact [instructions]` end-to-end through `pi --mode rpc` `compact` + `noexp.ts`
-/// `session_before_compact` hook, keeping Tier-1 JSONL v3 and Tier-2 SQLite 100% synchronized.
+struct CompactionEndGuard {
+    sink: Arc<dyn EventSink>,
+    conversation_id: String,
+    armed: bool,
+}
+
+impl CompactionEndGuard {
+    fn new(sink: Arc<dyn EventSink>, conversation_id: String) -> Self {
+        Self {
+            sink,
+            conversation_id,
+            armed: true,
+        }
+    }
+
+    fn finish(
+        &mut self,
+        outcome: CompactionOutcome,
+        saved_tokens: Option<u32>,
+        err: Option<&AppError>,
+    ) {
+        if !self.armed {
+            return;
+        }
+        self.armed = false;
+        emit_compaction_end(
+            &self.sink,
+            &self.conversation_id,
+            outcome,
+            saved_tokens,
+            err,
+        );
+    }
+}
+
+impl Drop for CompactionEndGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            self.armed = false;
+            emit_compaction_end(
+                &self.sink,
+                &self.conversation_id,
+                CompactionOutcome::Failed,
+                None,
+                None,
+            );
+        }
+    }
+}
+
 pub async fn execute_manual_compaction(
     args: CompactConversationArgs<'_>,
 ) -> AppResult<ConversationTreeView> {
@@ -100,7 +145,21 @@ pub async fn execute_manual_compaction(
             reason: CompactionReason::Manual,
             will_retry: false,
         }));
+    let mut end_guard = CompactionEndGuard::new(Arc::clone(&args.sink), conv.id.clone());
 
+    let res = execute_manual_compaction_inner(&args, &conv, &cfg, &mut end_guard).await;
+    if let Err(ref err) = res {
+        end_guard.finish(map_compaction_err_outcome(err), None, Some(err));
+    }
+    res
+}
+
+async fn execute_manual_compaction_inner(
+    args: &CompactConversationArgs<'_>,
+    conv: &Conversation,
+    cfg: &kernel::GlobalConfig,
+    end_guard: &mut CompactionEndGuard,
+) -> AppResult<ConversationTreeView> {
     let active_leaf = args
         .store
         .get_active_path_nodes(&conv.id)?
@@ -108,20 +167,18 @@ pub async fn execute_manual_compaction(
         .map(|n| n.id.clone());
     let prep =
         prepare_conversation_pi_session(args.store, args.paths, &conv.id, active_leaf.as_deref())?;
-
-    let has_mcp = sync_managed_agent_dir(
+    let profile = sync_managed_agent_dir(
         args.paths,
         args.store,
-        &cfg,
+        cfg,
         &args.proxy.base_url(),
         &[conv.active_model.as_str()],
     )?;
-
-    let (cwd, ws_root) = resolve_compaction_workspace(&conv, args.paths);
+    let (cwd, ws_root) = resolve_compaction_workspace(conv, args.paths);
 
     let spec = build_launch_spec(LaunchSpecParams {
         paths: args.paths,
-        agent_dir_override: None,
+        agent_dir_override: Some(profile.agent_dir),
         cwd,
         workspace_root: ws_root,
         session: PiSessionTarget::Persistent {
@@ -136,7 +193,7 @@ pub async fn execute_manual_compaction(
         system_prompt: None,
         append_system_prompts: Vec::new(),
         skills: Vec::new(),
-        enable_builtin_mcp: has_mcp,
+        enable_builtin_mcp: false,
         proxy_port: args.proxy.port(),
     })?;
 
@@ -201,20 +258,7 @@ pub async fn execute_manual_compaction(
         })
     });
 
-    let lease = match args.pool.acquire(&conv.id, spec, Some(bridge)).await {
-        Ok(l) => l,
-        Err(err) => {
-            emit_compaction_end(
-                &args.sink,
-                &conv.id,
-                CompactionOutcome::Failed,
-                None,
-                Some(&err),
-            );
-            return Err(err);
-        }
-    };
-
+    let lease = args.pool.acquire(&conv.id, spec, Some(bridge)).await?;
     if prep.reloaded_from_sqlite && lease.reused_warm() {
         let _switched = lease
             .process()
@@ -229,7 +273,6 @@ pub async fn execute_manual_compaction(
             Value::String(ins.to_string()),
         );
     }
-
     let rpc_res = lease
         .process()
         .send_command(
@@ -243,9 +286,11 @@ pub async fn execute_manual_compaction(
     let captured_seg = saved_segment.lock().await.take();
 
     if let Some(err) = captured_err {
-        lease.release().await;
-        let outcome = map_compaction_err_outcome(&err);
-        emit_compaction_end(&args.sink, &conv.id, outcome, None, Some(&err));
+        if rpc_res.is_ok() {
+            lease.release().await;
+        } else {
+            drop(lease);
+        }
         return Err(err);
     }
 
@@ -264,91 +309,43 @@ pub async fn execute_manual_compaction(
                 .switch_session(&prep.jsonl_path, Duration::from_secs(5))
                 .await;
             lease.release().await;
-            emit_compaction_end(
-                &args.sink,
-                &conv.id,
-                CompactionOutcome::Compacted,
-                Some(seg.saved_tokens),
-                None,
-            );
+            end_guard.finish(CompactionOutcome::Compacted, Some(seg.saved_tokens), None);
             args.store.get_tree_view(&conv.id)
         }
-        (Err(rpc_err), None) => {
-            // If `pi` rejected `compact` before `session_before_compact` (e.g. <= 1 message or custom cut),
-            // run `compact_conversation_with_model` directly so `CTX-026` / split-turn semantics stay exact
-            // and export the resulting segment atomically into `.jsonl`.
+        (Err(_rpc_err), None) => {
+            drop(lease);
             let mut cancel_rx = args.cancel_rx.clone();
-            let file_tools = pi_file_tools();
-            match compact_conversation_with_model(
+            let seg = compact_conversation_with_model(
                 args.store.as_ref() as &dyn Store,
                 args.model_client.as_ref(),
-                &file_tools,
+                &pi_file_tools(),
                 &conv.id,
                 args.instructions,
                 &mut cancel_rx,
             )
-            .await
-            {
-                Ok(seg) => {
-                    args.store.export_legacy_conversation_to_jsonl_v3(
-                        &conv.id,
-                        &args.paths.sessions_dir,
-                        true,
-                    )?;
-                    let _switched = lease
-                        .process()
-                        .switch_session(&prep.jsonl_path, Duration::from_secs(5))
-                        .await;
-                    lease.release().await;
-                    emit_compaction_end(
-                        &args.sink,
-                        &conv.id,
-                        CompactionOutcome::Compacted,
-                        Some(seg.saved_tokens),
-                        None,
-                    );
-                    args.store.get_tree_view(&conv.id)
-                }
-                Err(err) => {
-                    lease.release().await;
-                    let _rpc_note = rpc_err;
-                    let outcome = map_compaction_err_outcome(&err);
-                    emit_compaction_end(&args.sink, &conv.id, outcome, None, Some(&err));
-                    Err(err)
-                }
-            }
-        }
-        (Ok(_), None) => {
-            lease.release().await;
-            let err = AppError::Internal("Compaction completed without segment receipt".into());
-            emit_compaction_end(
-                &args.sink,
-                &conv.id,
-                CompactionOutcome::Failed,
-                None,
-                Some(&err),
-            );
-            Err(err)
-        }
-        (Err(rpc_err), Some(seg)) => {
+            .await?;
             args.store.export_legacy_conversation_to_jsonl_v3(
                 &conv.id,
                 &args.paths.sessions_dir,
                 true,
             )?;
-            let _switched = lease
-                .process()
-                .switch_session(&prep.jsonl_path, Duration::from_secs(5))
-                .await;
+            end_guard.finish(CompactionOutcome::Compacted, Some(seg.saved_tokens), None);
+            args.store.get_tree_view(&conv.id)
+        }
+        (Ok(_), None) => {
             lease.release().await;
-            let _rpc_note = rpc_err;
-            emit_compaction_end(
-                &args.sink,
+            Err(AppError::Internal(
+                "Compaction completed without segment receipt".into(),
+            ))
+        }
+        (Err(_rpc_err), Some(seg)) => {
+            drop(lease);
+            args.store.export_legacy_conversation_to_jsonl_v3(
                 &conv.id,
-                CompactionOutcome::Compacted,
-                Some(seg.saved_tokens),
-                None,
-            );
+                &args.paths.sessions_dir,
+                true,
+            )?;
+            end_guard.finish(CompactionOutcome::Compacted, Some(seg.saved_tokens), None);
             args.store.get_tree_view(&conv.id)
         }
     }

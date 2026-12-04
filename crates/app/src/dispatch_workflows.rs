@@ -1,32 +1,38 @@
-//! Plan-first workflow commands: read and save a conversation's workflow plan, approve it, and
-//! advance it through its stages, run the approved plan (CREAO-12), keeping the workflow's background task entry in step.
+//! 职责：Plan-First 工作流状态机编排（读取、保存、审批、启动已批准计划、阶段验证与取消）。
+//! 边界与依赖：归属 `crates/app`，协调 `store::SqliteStore`、`WorkspaceHost`、`BackgroundTaskTracker` 与 `AppContext::send_message`。
+//! 核心不变量/约束：审批前强制只读 `Plan` 模式；Git 工作区审批必先成功落检查点（`WFL-002`/`WFL-003`）；已批准计划被篡改必回退待审（`CREAO-12`）。
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use chrono::Utc;
-use uuid::Uuid;
-
 use core::guard::{evaluate_workspace_action, PermissionVerdict, WorkspaceAction};
 use kernel::{
     AppError, AppResult, BackgroundTaskKind, BackgroundTaskStatus, EventSink, PermissionMode,
     RunStartedResponse, RunTraceEvent, SendMessageRequest, TerminalExecRequest, WorkflowStage,
     WorkflowState,
 };
+use uuid::Uuid;
 
 use crate::wiring::AppContext;
+
+fn push_unique(vec: &mut Vec<String>, item: String) {
+    if !vec.iter().any(|x| x == &item) {
+        vec.push(item);
+    }
+}
 
 impl AppContext {
     pub fn get_workflow_state(&self, conversation_id: &str) -> AppResult<WorkflowState> {
         let _conv = self.store.get_conversation(conversation_id)?;
-        match self.store.get_workflow_state(conversation_id)? {
-            Some(state) => Ok(state),
-            None => Ok(WorkflowState {
+        Ok(self
+            .store
+            .get_workflow_state(conversation_id)?
+            .unwrap_or_else(|| WorkflowState {
                 conversation_id: conversation_id.to_string(),
                 stage: WorkflowStage::Plan,
                 ..Default::default()
-            }),
-        }
+            }))
     }
 
     pub fn save_workflow_plan(&self, mut state: WorkflowState) -> AppResult<WorkflowState> {
@@ -39,13 +45,10 @@ impl AppContext {
                 .as_deref()
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .map(ToString::to_string);
+                .map(str::to_string);
         }
         state.steps.retain(|s| !s.title.is_empty());
 
-        // CREAO-12: an approved or started plan whose summary or steps change (or whose editor
-        // holds an outdated stage) goes back to review, so only a reviewed revision can run.
-        // Ticking steps off stays allowed once the plan has been started.
         if matches!(
             state.stage,
             WorkflowStage::Execute | WorkflowStage::Dispatched | WorkflowStage::Verify
@@ -63,9 +66,6 @@ impl AppContext {
             }
         }
 
-        // Plan-First discipline: while in `Plan` or `AwaitingApproval` (before human sign-off),
-        // always align the conversation to read-only `PermissionMode::Plan`; once structured
-        // steps are present in `Plan`, advance to `AwaitingApproval`.
         if matches!(
             state.stage,
             WorkflowStage::Plan | WorkflowStage::AwaitingApproval
@@ -75,12 +75,7 @@ impl AppContext {
                     .store
                     .update_conversation_permission(&conv.id, PermissionMode::Plan)
                 {
-                    tracing::warn!(
-                        code = "WFL-001",
-                        conversation_id = %conv.id,
-                        error = %err,
-                        "Failed to align conversation to Plan permission mode"
-                    );
+                    tracing::warn!(code = "WFL-001", conversation_id = %conv.id, error = %err, "Failed to align conversation to Plan permission mode");
                 }
             }
             if state.stage == WorkflowStage::Plan && !state.steps.is_empty() {
@@ -88,8 +83,7 @@ impl AppContext {
             }
         }
         let saved = self.store.save_workflow_state(&state)?;
-        let sink = self.broadcast_sink();
-        self.sync_workflow_background_task(&saved, sink.as_ref());
+        self.sync_workflow_background_task(&saved, self.broadcast_sink().as_ref());
         Ok(saved)
     }
 
@@ -120,69 +114,42 @@ impl AppContext {
             ));
         }
 
-        // Hard Checkpoint Gate (M5 / M20 §2): in a Git workspace, pre-execution checkpoint MUST
-        // succeed. Any workspace inspection or checkpoint failure returns `Err` immediately and
-        // NEVER upgrades `PermissionMode` or enters `WorkflowStage::Execute`.
-        let active_dir = conv
+        if let Some(root) = conv
             .worktree_path
             .as_deref()
             .or(conv.workspace_root.as_deref())
             .map(str::trim)
-            .filter(|s| !s.is_empty());
-        if let Some(root) = active_dir {
+            .filter(|s| !s.is_empty())
+        {
             if let Some(host) = &self.workspace_host {
-                let workspace_root = match conv.workspace_root.as_deref() {
-                    Some(r) => r,
-                    None => root,
-                };
-                let status = match host
+                let workspace_root = conv.workspace_root.as_deref().unwrap_or(root);
+                let status = host
                     .inspect_workspace(workspace_root, conv.worktree_path.as_deref())
                     .await
-                {
-                    Ok(status) => status,
-                    Err(err) => {
-                        tracing::warn!(
-                            code = "WFL-003",
-                            conversation_id,
-                            error = %err,
-                            "Workspace inspect before workflow checkpoint failed; blocking plan approval"
-                        );
-                        return Err(AppError::coded(
+                    .map_err(|err| {
+                        tracing::warn!(code = "WFL-003", conversation_id, error = %err, "Workspace inspect before workflow checkpoint failed");
+                        AppError::coded(
                             "WFL-003",
                             kernel::ErrorClass::Transient,
-                            format!(
-                                "Cannot approve workflow plan: workspace inspection failed before Git checkpoint: {err}"
-                            ),
-                        ));
-                    }
-                };
+                            format!("Cannot approve workflow plan: workspace inspection failed before Git checkpoint: {err}"),
+                        )
+                    })?;
                 if status.is_git_repo {
-                    let label_suffix: String = if state.summary.trim().is_empty() {
+                    let suffix: String = if state.summary.trim().is_empty() {
                         "approved".to_string()
                     } else {
                         state.summary.trim().chars().take(40).collect()
                     };
-                    if let Err(err) = self
-                        .create_checkpoint(
-                            conversation_id,
-                            &format!("workflow:approve:{label_suffix}"),
-                        )
+                    self.create_checkpoint(conversation_id, &format!("workflow:approve:{suffix}"))
                         .await
-                    {
-                        tracing::warn!(
-                            code = "WFL-002",
-                            conversation_id,
-                            error = %err,
-                            "Pre-execution Git checkpoint failed; blocking plan approval"
-                        );
-                        return Err(AppError::coded(
-                            "WFL-002",
-                            kernel::ErrorClass::Transient,
-                            format!(
-                                "Cannot approve workflow plan: pre-execution Git checkpoint failed: {err}"
-                            ),
-                        ));
-                    }
+                        .map_err(|err| {
+                            tracing::warn!(code = "WFL-002", conversation_id, error = %err, "Pre-execution Git checkpoint failed");
+                            AppError::coded(
+                                "WFL-002",
+                                kernel::ErrorClass::Transient,
+                                format!("Cannot approve workflow plan: pre-execution Git checkpoint failed: {err}"),
+                            )
+                        })?;
                 }
             } else if Path::new(root).join(".git").exists() {
                 return Err(AppError::coded(
@@ -193,47 +160,30 @@ impl AppContext {
             }
         }
 
-        // CREAO-12: approve exactly the revision checked above; an edit saved meanwhile wins.
         let saved = self
             .store
             .transition_reviewed_workflow(&state, WorkflowStage::Execute)?;
-        // Upgrade read-only `Plan` mode back to user's configured execution mode upon approval.
         if conv.permission_mode == PermissionMode::Plan {
             let cfg = self.store.get_config()?;
-            let target_mode = if cfg.default_permission_mode == PermissionMode::Plan {
-                PermissionMode::Collaborate
-            } else {
-                cfg.default_permission_mode
-            };
-            match target_mode {
-                PermissionMode::Yolo => {
-                    if let Err(err) = self
-                        .set_conversation_permission(conversation_id, PermissionMode::Yolo)
-                        .await
-                    {
-                        tracing::warn!(
-                            code = "PRM-020",
-                            conversation_id,
-                            error = %err,
-                            "YOLO preconditions unmet during plan approval; activating Collaborate mode instead"
-                        );
-                        let _updated_conv = self.store.update_conversation_permission(
-                            conversation_id,
-                            PermissionMode::Collaborate,
-                        )?;
-                    }
-                }
-                PermissionMode::Collaborate | PermissionMode::Plan => {
-                    let _updated_conv = self.store.update_conversation_permission(
+            if cfg.default_permission_mode == PermissionMode::Yolo {
+                if let Err(err) = self
+                    .set_conversation_permission(conversation_id, PermissionMode::Yolo)
+                    .await
+                {
+                    tracing::warn!(code = "PRM-020", conversation_id, error = %err, "YOLO preconditions unmet during plan approval; activating Collaborate mode instead");
+                    let _updated = self.store.update_conversation_permission(
                         conversation_id,
                         PermissionMode::Collaborate,
                     )?;
                 }
+            } else {
+                let _updated = self
+                    .store
+                    .update_conversation_permission(conversation_id, PermissionMode::Collaborate)?;
             }
         }
 
-        let sink = self.broadcast_sink();
-        self.sync_workflow_background_task(&saved, sink.as_ref());
+        self.sync_workflow_background_task(&saved, self.broadcast_sink().as_ref());
         if let Err(err) = self.store.append_run_trace(&RunTraceEvent {
             run_id: format!("wf-{}", Uuid::new_v4().simple()),
             parent_run_id: None,
@@ -251,6 +201,7 @@ impl AppContext {
         }) {
             tracing::warn!(code = "TRC-004", error = %err, "Failed to record workflow_approved trace");
         }
+        self.pi.prewarm_conversation(conversation_id).await;
         Ok(saved)
     }
 
@@ -272,9 +223,7 @@ impl AppContext {
                 }
                 state.stage = WorkflowStage::Plan;
             }
-            WorkflowStage::AwaitingApproval => {
-                state.stage = WorkflowStage::AwaitingApproval;
-            }
+            WorkflowStage::AwaitingApproval => state.stage = WorkflowStage::AwaitingApproval,
             WorkflowStage::Execute => {
                 if matches!(
                     state.stage,
@@ -303,7 +252,6 @@ impl AppContext {
                 let saved_entering = self.store.save_workflow_state(&state)?;
                 self.sync_workflow_background_task(&saved_entering, sink.as_ref());
 
-                // Run each step's optional `verify_cmd` via governed workspace terminal when permitted.
                 let cfg = self.store.get_config()?;
                 let active_cwd = conv
                     .worktree_path
@@ -321,18 +269,14 @@ impl AppContext {
                     };
                     let session_prefixes =
                         self.approval_gate.session_allowed_prefixes(conversation_id);
-                    let verdict = evaluate_workspace_action(
+                    match evaluate_workspace_action(
                         &active_cwd,
                         conv.permission_mode,
                         &cfg,
                         &session_prefixes,
                         WorkspaceAction::ExecCommand { command: &cmd },
-                    );
-                    match verdict {
+                    ) {
                         PermissionVerdict::Allow | PermissionVerdict::Ask { .. } => {
-                            // `execute_terminal_command` enforces the exact same sandbox policy
-                            // and routes `PermissionVerdict::Ask` through `AskGate::ask_and_wait`
-                            // (including `AllowSessionPrefix` support).
                             let req = TerminalExecRequest {
                                 exec_id: None,
                                 conversation_id: Some(conversation_id.to_string()),
@@ -343,36 +287,35 @@ impl AppContext {
                             match self.execute_terminal_command(req, Arc::clone(&sink)).await {
                                 Ok(res) if res.exit_code == 0 => {
                                     step.done = true;
-                                    let receipt = format!("{cmd} (exit=0)");
-                                    if !state.verified_commands.iter().any(|c| c == &receipt) {
-                                        state.verified_commands.push(receipt);
-                                    }
+                                    push_unique(
+                                        &mut state.verified_commands,
+                                        format!("{cmd} (exit=0)"),
+                                    );
                                 }
                                 Ok(res) => {
                                     step.done = false;
-                                    let warn = format!(
-                                        "Verification command '{cmd}' failed with exit code {}",
-                                        res.exit_code
+                                    push_unique(
+                                        &mut state.grounding_warnings,
+                                        format!(
+                                            "Verification command '{cmd}' failed with exit code {}",
+                                            res.exit_code
+                                        ),
                                     );
-                                    if !state.grounding_warnings.iter().any(|w| w == &warn) {
-                                        state.grounding_warnings.push(warn);
-                                    }
                                 }
                                 Err(err) => {
                                     step.done = false;
-                                    let warn = format!("Verification command '{cmd}' error: {err}");
-                                    if !state.grounding_warnings.iter().any(|w| w == &warn) {
-                                        state.grounding_warnings.push(warn);
-                                    }
+                                    push_unique(
+                                        &mut state.grounding_warnings,
+                                        format!("Verification command '{cmd}' error: {err}"),
+                                    );
                                 }
                             }
                         }
                         PermissionVerdict::Deny { reason, .. } => {
-                            let warn =
-                                format!("Verification command '{cmd}' blocked by policy: {reason}");
-                            if !state.grounding_warnings.iter().any(|w| w == &warn) {
-                                state.grounding_warnings.push(warn);
-                            }
+                            push_unique(
+                                &mut state.grounding_warnings,
+                                format!("Verification command '{cmd}' blocked by policy: {reason}"),
+                            );
                         }
                     }
                 }
@@ -396,11 +339,7 @@ impl AppContext {
         self.sync_workflow_background_task(&saved, sink.as_ref());
         Ok(saved)
     }
-    /// CREAO-12: sends the approved plan to the conversation's own agent as one run, tracked
-    /// and cancellable like any reply. Only the revision the user reviewed (`expected_updated_at`)
-    /// starts it, once: the plan moves to `Dispatched` by compare-and-set before the run starts,
-    /// and back to `Execute` if the run cannot start. Verification commands are not sent; they
-    /// stay with the separate verification stage.
+
     pub fn run_approved_workflow(
         &self,
         conversation_id: &str,
@@ -468,12 +407,7 @@ impl AppContext {
                 Ok(started)
             }
             Err(err) => {
-                tracing::warn!(
-                    code = "WFL-012",
-                    conversation_id,
-                    error = %err,
-                    "Approved plan run did not start; plan returned to approved"
-                );
+                tracing::warn!(code = "WFL-012", conversation_id, error = %err, "Approved plan run did not start; plan returned to approved");
                 let restored = self
                     .store
                     .transition_reviewed_workflow(&dispatched, WorkflowStage::Execute)?;

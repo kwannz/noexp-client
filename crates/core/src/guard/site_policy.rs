@@ -41,75 +41,63 @@ pub enum PostNavReview {
     },
 }
 
-/// Parses an HTTP(S) URL into its canonical scheme, host, effective port, and origin string.
+fn err(code: &'static str, msg: impl Into<String>) -> AppError {
+    AppError::coded(code, ErrorClass::UserFixable, msg)
+}
+
 pub fn parse_http_origin(raw_url: &str, invalid_code: &'static str) -> AppResult<ParsedHttpOrigin> {
     let trimmed = raw_url.trim();
     if trimmed.is_empty() {
-        return Err(AppError::coded(
-            invalid_code,
-            ErrorClass::UserFixable,
-            "URL cannot be empty",
-        ));
+        return Err(err(invalid_code, "URL cannot be empty"));
     }
-
     let Some((scheme_raw, after_scheme)) = trimmed.split_once("://") else {
-        return Err(AppError::coded(
+        return Err(err(
             invalid_code,
-            ErrorClass::UserFixable,
             format!("Blocked non-HTTP(S) URL: '{trimmed}'"),
         ));
     };
-
     let scheme = scheme_raw.to_ascii_lowercase();
     let default_port = match scheme.as_str() {
         "http" => 80_u16,
         "https" => 443_u16,
         other => {
-            return Err(AppError::coded(
+            return Err(err(
                 invalid_code,
-                ErrorClass::UserFixable,
                 format!("Blocked unsupported URL scheme '{other}://' (only http/https allowed)"),
-            ));
+            ))
         }
     };
 
-    let authority_end = match after_scheme.find(['/', '?', '#']) {
-        Some(idx) => idx,
-        None => after_scheme.len(),
-    };
-    let authority = &after_scheme[..authority_end];
+    let authority = &after_scheme[..after_scheme
+        .find(['/', '?', '#'])
+        .unwrap_or(after_scheme.len())];
     if authority.is_empty() {
-        return Err(AppError::coded(
+        return Err(err(
             invalid_code,
-            ErrorClass::UserFixable,
             format!("URL is missing a host: '{trimmed}'"),
         ));
     }
-
-    let host_port = match authority.rsplit_once('@') {
-        Some((_, hp)) => hp,
-        None => authority,
-    };
-
+    let host_port = authority.rsplit_once('@').map_or(authority, |(_, hp)| hp);
     let (host_raw, port_opt, is_bracketed) = split_host_and_port(host_port, invalid_code)?;
+    let port = port_opt.unwrap_or(default_port);
+
     if is_bracketed {
         let ipv6_raw = host_raw.trim();
         if ipv6_raw.contains('%') {
-            return Err(AppError::coded(
+            return Err(err(
                 invalid_code,
-                ErrorClass::UserFixable,
                 format!("IPv6 zone identifiers are not allowed in URL: '{trimmed}'"),
             ));
         }
-        let parsed_v6 = ipv6_raw.parse::<Ipv6Addr>().map_err(|_| {
-            AppError::coded(
-                invalid_code,
-                ErrorClass::UserFixable,
-                format!("Malformed bracketed IPv6 literal in URL: '{trimmed}'"),
-            )
-        })?;
-        let host = parsed_v6.to_string();
-        let port = port_opt.unwrap_or(default_port);
+        let host = ipv6_raw
+            .parse::<Ipv6Addr>()
+            .map_err(|_| {
+                err(
+                    invalid_code,
+                    format!("Malformed bracketed IPv6 literal in URL: '{trimmed}'"),
+                )
+            })?
+            .to_string();
         let canonical_origin = if port == default_port {
             format!("{scheme}://[{host}]")
         } else {
@@ -129,32 +117,24 @@ pub fn parse_http_origin(raw_url: &str, invalid_code: &'static str) -> AppResult
             .chars()
             .any(|c| c.is_whitespace() || c.is_control() || c == '%')
     {
-        return Err(AppError::coded(
+        return Err(err(
             invalid_code,
-            ErrorClass::UserFixable,
             format!("Invalid host in URL: '{trimmed}'"),
         ));
     }
-
-    let host = match host_trimmed.parse::<IpAddr>() {
-        Ok(ip) => ip.to_string(),
-        Err(_) => host_trimmed,
-    };
-    let port = match port_opt {
-        Some(explicit) => explicit,
-        None => default_port,
-    };
-    let formatted_host = if host.contains(':') {
+    let host = host_trimmed
+        .parse::<IpAddr>()
+        .map_or(host_trimmed, |ip| ip.to_string());
+    let fmt_host = if host.contains(':') {
         format!("[{host}]")
     } else {
         host.clone()
     };
     let canonical_origin = if port == default_port {
-        format!("{scheme}://{formatted_host}")
+        format!("{scheme}://{fmt_host}")
     } else {
-        format!("{scheme}://{formatted_host}:{port}")
+        format!("{scheme}://{fmt_host}:{port}")
     };
-
     Ok(ParsedHttpOrigin {
         scheme,
         host,
@@ -165,25 +145,16 @@ pub fn parse_http_origin(raw_url: &str, invalid_code: &'static str) -> AppResult
 
 fn matches_saved_gateway(
     target: &ParsedHttpOrigin,
-    saved_gateway_url: Option<&str>,
-    invalid_code: &'static str,
+    saved_url: Option<&str>,
+    code: &'static str,
 ) -> bool {
-    let Some(saved_raw) = saved_gateway_url else {
-        return false;
-    };
-    let saved_trimmed = saved_raw.trim();
-    if saved_trimmed.is_empty() {
-        return false;
-    }
-    match parse_http_origin(saved_trimmed, invalid_code) {
-        Ok(saved) => target.same_origin(&saved),
-        Err(_) => false,
-    }
+    saved_url
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .and_then(|s| parse_http_origin(s, code).ok())
+        .is_some_and(|saved| target.same_origin(&saved))
 }
 
-/// Validates a server-side outbound HTTP(S) target (gateway connection test)
-/// against the shared SSRF address policy (D8a). Loopback/private/link-local targets are
-/// blocked with `blocked_code` unless `(scheme, host, port)` matches `saved_gateway_url`.
 pub fn validate_outbound_url(
     raw_url: &str,
     saved_gateway_url: Option<&str>,
@@ -191,78 +162,53 @@ pub fn validate_outbound_url(
     blocked_code: &'static str,
 ) -> AppResult<ParsedHttpOrigin> {
     let target = parse_http_origin(raw_url, invalid_code)?;
-    let Some(reason) = check_blocked_host(&target.host) else {
-        return Ok(target);
-    };
-
-    if matches_saved_gateway(&target, saved_gateway_url, invalid_code) {
-        return Ok(target);
-    }
-
-    Err(AppError::coded(
-        blocked_code,
-        ErrorClass::UserFixable,
-        format!(
-            "Blocked outbound request to internal/private destination '{}' (port {}): {reason}",
-            target.host, target.port
-        ),
-    ))
-}
-
-/// Validates a gateway base URL before persisting it via `save_config`:
-/// allows public HTTP(S) endpoints and local loopback (`localhost`, `127.0.0.0/8`, `::1`),
-/// while rejecting cloud metadata IMDS, link-local, RFC1918 private, and internal destinations.
-pub fn validate_gateway_config_url(raw_url: &str) -> AppResult<ParsedHttpOrigin> {
-    let target = parse_http_origin(raw_url, "NET-040")?;
     if let Some(reason) = check_blocked_host(&target.host) {
-        if !is_loopback_host(&target.host) {
-            return Err(AppError::coded(
-                "NET-041",
-                ErrorClass::UserFixable,
-                format!(
-                    "Blocked outbound request to internal/private destination '{}' (port {}): {reason}",
-                    target.host, target.port
-                ),
+        if !matches_saved_gateway(&target, saved_gateway_url, invalid_code) {
+            return Err(err(
+                blocked_code,
+                format!("Blocked outbound request to internal/private destination '{}' (port {}): {reason}", target.host, target.port),
             ));
         }
     }
     Ok(target)
 }
 
+pub fn validate_gateway_config_url(raw_url: &str) -> AppResult<ParsedHttpOrigin> {
+    let target = parse_http_origin(raw_url, "NET-040")?;
+    if let Some(reason) =
+        check_blocked_host(&target.host).filter(|_| !is_loopback_host(&target.host))
+    {
+        return Err(err(
+            "NET-041",
+            format!(
+                "Blocked outbound request to internal/private destination '{}' (port {}): {reason}",
+                target.host, target.port
+            ),
+        ));
+    }
+    Ok(target)
+}
+
 fn is_loopback_host(host: &str) -> bool {
-    if host == "localhost"
-        || host == "ip6-localhost"
-        || host == "ip6-loopback"
+    if matches!(host, "localhost" | "ip6-localhost" | "ip6-loopback")
         || host.ends_with(".localhost")
     {
         return true;
     }
-    if let Ok(ip) = host.parse::<IpAddr>() {
-        return match ip {
-            IpAddr::V4(v4) => v4.is_loopback(),
-            IpAddr::V6(v6) => {
-                v6.is_loopback() || v6.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback())
-            }
-        };
+    match host.parse::<IpAddr>() {
+        Ok(IpAddr::V4(v4)) => v4.is_loopback(),
+        Ok(IpAddr::V6(v6)) => {
+            v6.is_loopback() || v6.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback())
+        }
+        Err(_) => parse_non_canonical_ipv4(host).is_some_and(|v4| v4.is_loopback()),
     }
-    if let Some(ipv4) = parse_non_canonical_ipv4(host) {
-        return ipv4.is_loopback();
-    }
-    false
 }
 
-/// Validates a browser navigation URL against SSRF / private-network / non-HTTP(S) rules
-/// and returns its canonical origin (`scheme://host[:port]`, omitting default `:80`/`:443`).
-///
-/// Boundary note (CE-12): Rust server-side HTTP clients in `crates/net` resolve and pin validated
-/// IP addresses in the outbound connector, whereas browser-level DNS resolution for navigated
-/// hostnames remains bounded by `ego-browser`'s own Chromium network stack.
 pub fn validate_navigation_url(raw_url: &str) -> AppResult<String> {
     let parsed = parse_http_origin(raw_url, "BRW-020")?;
     if let Some(reason) = check_blocked_host(&parsed.host) {
-        return Err(AppError::coded(
+        return Err(err(
             "BRW-021",
-            ErrorClass::UserFixable,
             format!(
                 "Blocked internal/private browser destination '{}': {reason}",
                 parsed.host
@@ -274,75 +220,51 @@ pub fn validate_navigation_url(raw_url: &str) -> AppResult<String> {
 
 fn split_host_and_port<'a>(
     host_port: &'a str,
-    invalid_code: &'static str,
+    code: &'static str,
 ) -> AppResult<(&'a str, Option<u16>, bool)> {
+    let parse_p = |s: &str| {
+        s.parse::<u16>()
+            .map_err(|_| err(code, format!("Invalid port '{s}' in URL")))
+    };
     if let Some(rest) = host_port.strip_prefix('[') {
         let Some((ipv6, tail)) = rest.split_once(']') else {
-            return Err(AppError::coded(
-                invalid_code,
-                ErrorClass::UserFixable,
+            return Err(err(
+                code,
                 format!("Malformed IPv6 host in URL: '{host_port}'"),
             ));
         };
         if tail.is_empty() {
             return Ok((ipv6, None, true));
         }
-        let Some(port_str) = tail.strip_prefix(':') else {
-            return Err(AppError::coded(
-                invalid_code,
-                ErrorClass::UserFixable,
+        let Some(ps) = tail.strip_prefix(':') else {
+            return Err(err(
+                code,
                 format!("Unexpected trailing characters after IPv6 host: '{host_port}'"),
             ));
         };
-        let port = port_str.parse::<u16>().map_err(|_| {
-            AppError::coded(
-                invalid_code,
-                ErrorClass::UserFixable,
-                format!("Invalid port '{port_str}' in URL"),
-            )
-        })?;
-        return Ok((ipv6, Some(port), true));
+        return Ok((ipv6, Some(parse_p(ps)?), true));
     }
-
-    if let Some((host, port_str)) = host_port.rsplit_once(':') {
-        if port_str.is_empty() {
-            return Ok((host, None, false));
-        }
-        let port = port_str.parse::<u16>().map_err(|_| {
-            AppError::coded(
-                invalid_code,
-                ErrorClass::UserFixable,
-                format!("Invalid port '{port_str}' in URL"),
-            )
-        })?;
-        Ok((host, Some(port), false))
-    } else {
-        Ok((host_port, None, false))
+    match host_port.rsplit_once(':') {
+        Some((h, "")) => Ok((h, None, false)),
+        Some((h, ps)) => Ok((h, Some(parse_p(ps)?), false)),
+        None => Ok((host_port, None, false)),
     }
 }
 
 fn check_blocked_host(host: &str) -> Option<&'static str> {
-    if host == "localhost"
-        || host == "ip6-localhost"
-        || host == "ip6-loopback"
-        || host.ends_with(".localhost")
-        || host.ends_with(".local")
-        || host.ends_with(".internal")
-        || host.ends_with(".home.arpa")
-        || host == "metadata.google.internal"
+    if matches!(
+        host,
+        "localhost" | "ip6-localhost" | "ip6-loopback" | "metadata.google.internal"
+    ) || [".localhost", ".local", ".internal", ".home.arpa"]
+        .iter()
+        .any(|s| host.ends_with(s))
     {
         return Some("loopback or local/internal hostname is not allowed");
     }
-
-    if let Ok(ip) = host.parse::<IpAddr>() {
-        return check_blocked_ip(ip);
-    }
-
-    if let Some(ipv4) = parse_non_canonical_ipv4(host) {
-        return check_blocked_ip(IpAddr::V4(ipv4));
-    }
-
-    None
+    host.parse::<IpAddr>()
+        .ok()
+        .or_else(|| parse_non_canonical_ipv4(host).map(IpAddr::V4))
+        .and_then(check_blocked_ip)
 }
 
 fn check_blocked_ip(ip: IpAddr) -> Option<&'static str> {
@@ -355,27 +277,22 @@ fn check_blocked_ip(ip: IpAddr) -> Option<&'static str> {
 fn check_blocked_ipv4(v4: Ipv4Addr) -> Option<&'static str> {
     let [a, b, _, _] = v4.octets();
     if v4.is_loopback() {
-        return Some("loopback IPv4 address (127.0.0.0/8)");
+        Some("loopback IPv4 address (127.0.0.0/8)")
+    } else if v4.is_private() {
+        Some("RFC1918 private IPv4 address")
+    } else if v4.is_link_local() {
+        Some("link-local / cloud metadata IPv4 address (169.254.0.0/16)")
+    } else if a == 0 {
+        Some("unspecified / current-network IPv4 address (0.0.0.0/8)")
+    } else if a == 100 && (64..=127).contains(&b) {
+        Some("shared CGNAT IPv4 address (100.64.0.0/10)")
+    } else if v4.is_broadcast() || v4.is_multicast() || a >= 240 {
+        Some("broadcast, multicast, or reserved IPv4 address")
+    } else if a == 198 && matches!(b, 18 | 19) {
+        Some("benchmarking private IPv4 address (198.18.0.0/15)")
+    } else {
+        None
     }
-    if v4.is_private() {
-        return Some("RFC1918 private IPv4 address");
-    }
-    if v4.is_link_local() {
-        return Some("link-local / cloud metadata IPv4 address (169.254.0.0/16)");
-    }
-    if a == 0 {
-        return Some("unspecified / current-network IPv4 address (0.0.0.0/8)");
-    }
-    if a == 100 && (64..=127).contains(&b) {
-        return Some("shared CGNAT IPv4 address (100.64.0.0/10)");
-    }
-    if v4.is_broadcast() || v4.is_multicast() || a >= 240 {
-        return Some("broadcast, multicast, or reserved IPv4 address");
-    }
-    if a == 198 && (b == 18 || b == 19) {
-        return Some("benchmarking private IPv4 address (198.18.0.0/15)");
-    }
-    None
 }
 
 fn extract_embedded_ipv4(v6: Ipv6Addr) -> Option<Ipv4Addr> {
@@ -384,26 +301,13 @@ fn extract_embedded_ipv4(v6: Ipv6Addr) -> Option<Ipv4Addr> {
     }
     let [s0, s1, s2, s3, s4, s5, s6, s7] = v6.segments();
     let tail_v4 = Ipv4Addr::new((s6 >> 8) as u8, s6 as u8, (s7 >> 8) as u8, s7 as u8);
-    // IPv4-compatible `::a.b.c.d` (excluding `::` and `::1`)
-    if [s0, s1, s2, s3, s4, s5] == [0, 0, 0, 0, 0, 0] && !v6.is_unspecified() && !v6.is_loopback() {
-        return Some(tail_v4);
-    }
-    // IPv4-translated `::ffff:0:a.b.c.d` (RFC 2765) & NAT64 well-known `64:ff9b::/96` (RFC 6052)
-    if [s0, s1, s2, s3, s4, s5] == [0, 0, 0, 0, 0xffff, 0]
+    if ([s0, s1, s2, s3, s4, s5] == [0; 6] && !v6.is_unspecified() && !v6.is_loopback())
+        || [s0, s1, s2, s3, s4, s5] == [0, 0, 0, 0, 0xffff, 0]
         || [s0, s1, s2, s3, s4, s5] == [0x0064, 0xff9b, 0, 0, 0, 0]
     {
         return Some(tail_v4);
     }
-    // 6to4 `2002::/16` embeds IPv4 in segments 1 and 2
-    if s0 == 0x2002 {
-        return Some(Ipv4Addr::new(
-            (s1 >> 8) as u8,
-            s1 as u8,
-            (s2 >> 8) as u8,
-            s2 as u8,
-        ));
-    }
-    None
+    (s0 == 0x2002).then(|| Ipv4Addr::new((s1 >> 8) as u8, s1 as u8, (s2 >> 8) as u8, s2 as u8))
 }
 
 fn check_blocked_ipv6(v6: Ipv6Addr) -> Option<&'static str> {
@@ -416,34 +320,25 @@ fn check_blocked_ipv6(v6: Ipv6Addr) -> Option<&'static str> {
     if v6.is_multicast() {
         return Some("multicast IPv6 address");
     }
-    if let Some(embedded_v4) = extract_embedded_ipv4(v6) {
-        if let Some(reason) = check_blocked_ipv4(embedded_v4) {
-            return Some(reason);
-        }
+    if let Some(reason) = extract_embedded_ipv4(v6).and_then(check_blocked_ipv4) {
+        return Some(reason);
     }
     let [seg0, seg1, seg2, ..] = v6.segments();
-    // Local-use IPv4/IPv6 translation prefix `64:ff9b:1::/48` (RFC 8215)
-    if seg0 == 0x0064 && seg1 == 0xff9b && seg2 == 0x0001 {
-        return Some("local-use NAT64 IPv6 address (64:ff9b:1::/48)");
+    if (seg0, seg1, seg2) == (0x0064, 0xff9b, 0x0001) {
+        Some("local-use NAT64 IPv6 address (64:ff9b:1::/48)")
+    } else if (seg0, seg1) == (0x2001, 0x0000) {
+        Some("Teredo tunneling IPv6 address (2001::/32)")
+    } else if seg0 == 0x2001 && matches!(seg1, 0x0db8 | 0x0002) {
+        Some("documentation or benchmarking IPv6 address")
+    } else if (seg0 & 0xfe00) == 0xfc00 {
+        Some("unique-local private IPv6 address (fc00::/7)")
+    } else if (seg0 & 0xffc0) == 0xfe80 {
+        Some("link-local IPv6 address (fe80::/10)")
+    } else if (seg0 & 0xffc0) == 0xfec0 {
+        Some("deprecated site-local IPv6 address (fec0::/10)")
+    } else {
+        None
     }
-    // Teredo tunneling prefix `2001:0000::/32` (RFC 4380)
-    if seg0 == 0x2001 && seg1 == 0x0000 {
-        return Some("Teredo tunneling IPv6 address (2001::/32)");
-    }
-    if seg0 == 0x2001 && (seg1 == 0x0db8 || seg1 == 0x0002) {
-        return Some("documentation or benchmarking IPv6 address");
-    }
-    if (seg0 & 0xfe00) == 0xfc00 {
-        return Some("unique-local private IPv6 address (fc00::/7)");
-    }
-    if (seg0 & 0xffc0) == 0xfe80 {
-        return Some("link-local IPv6 address (fe80::/10)");
-    }
-    // Deprecated site-local IPv6 prefix `fec0::/10` (RFC 3879)
-    if (seg0 & 0xffc0) == 0xfec0 {
-        return Some("deprecated site-local IPv6 address (fec0::/10)");
-    }
-    None
 }
 
 fn parse_ipv4_component(part: &str) -> Option<u32> {
@@ -451,75 +346,46 @@ fn parse_ipv4_component(part: &str) -> Option<u32> {
         return None;
     }
     if let Some(hex) = part.strip_prefix("0x").or_else(|| part.strip_prefix("0X")) {
-        if hex.is_empty() {
-            return None;
-        }
-        return match u32::from_str_radix(hex, 16) {
-            Ok(v) => Some(v),
-            Err(_) => None,
-        };
+        return (!hex.is_empty())
+            .then(|| u32::from_str_radix(hex, 16).ok())
+            .flatten();
     }
     if part.len() > 1 && part.starts_with('0') {
-        return match u32::from_str_radix(part, 8) {
-            Ok(v) => Some(v),
-            Err(_) => None,
-        };
+        return u32::from_str_radix(part, 8).ok();
     }
-    match part.parse::<u32>() {
-        Ok(v) => Some(v),
-        Err(_) => None,
-    }
+    part.parse::<u32>().ok()
 }
 
 fn parse_non_canonical_ipv4(host: &str) -> Option<Ipv4Addr> {
     let parts: Vec<&str> = host.split('.').collect();
-    if parts.is_empty() || parts.len() > 4 {
+    if !(1..=4).contains(&parts.len()) {
         return None;
     }
-    let mut vals = Vec::with_capacity(parts.len());
-    for part in parts {
-        vals.push(parse_ipv4_component(part)?);
-    }
+    let vals: Vec<u32> = parts
+        .into_iter()
+        .map(parse_ipv4_component)
+        .collect::<Option<_>>()?;
     let ip_u32 = match vals.as_slice() {
         [a] => *a,
-        [a, b] => {
-            if *a <= 0xff && *b <= 0x00ff_ffff {
-                (a << 24) | b
-            } else {
-                return None;
-            }
+        [a, b] if *a <= 0xff && *b <= 0x00ff_ffff => (a << 24) | b,
+        [a, b, c] if *a <= 0xff && *b <= 0xff && *c <= 0xffff => (a << 24) | (b << 16) | c,
+        [a, b, c, d] if [*a, *b, *c, *d].iter().all(|&x| x <= 0xff) => {
+            (a << 24) | (b << 16) | (c << 8) | d
         }
-        [a, b, c] => {
-            if *a <= 0xff && *b <= 0xff && *c <= 0xffff {
-                (a << 24) | (b << 16) | c
-            } else {
-                return None;
-            }
-        }
-        [a, b, c, d] => {
-            if *a <= 0xff && *b <= 0xff && *c <= 0xff && *d <= 0xff {
-                (a << 24) | (b << 16) | (c << 8) | d
-            } else {
-                return None;
-            }
-        }
-        [] | [_, _, _, _, _, ..] => return None,
+        _ => return None,
     };
     Some(Ipv4Addr::from(ip_u32))
 }
 
-/// Validates every `Navigate` action against SSRF/private-network rules and returns
-/// all unique origins not yet present in `permitted_origins` (Section 6.7 / S-10).
 pub fn collect_unpermitted_origins(
     actions: &[BrowserAction],
-    permitted_origins: &HashSet<String>,
+    permitted: &HashSet<String>,
 ) -> AppResult<Vec<String>> {
-    let mut missing = Vec::new();
-    let mut seen = HashSet::new();
+    let (mut missing, mut seen) = (Vec::new(), HashSet::new());
     for action in actions {
         if let BrowserAction::Navigate { url } = action {
             let origin = validate_navigation_url(url)?;
-            if !permitted_origins.contains(&origin) && seen.insert(origin.clone()) {
+            if !permitted.contains(&origin) && seen.insert(origin.clone()) {
                 missing.push(origin);
             }
         }
@@ -527,49 +393,41 @@ pub fn collect_unpermitted_origins(
     Ok(missing)
 }
 
-/// Checks post-action top-level URL and all open tab URLs against SSRF rules and the
-/// conversation's permitted origins (`Reviewing` step, Section 6.7 / S-09 / S-10).
 pub fn check_post_action_navigation(
     final_url: &str,
     tab_urls: &[String],
-    permitted_origins: &HashSet<String>,
+    permitted: &HashSet<String>,
 ) -> PostNavReview {
-    let mut urls_to_check = Vec::with_capacity(tab_urls.len() + 1);
-    if !final_url.trim().is_empty() {
-        urls_to_check.push(final_url.trim().to_string());
-    }
-    for u in tab_urls {
+    let mut urls = Vec::with_capacity(tab_urls.len() + 1);
+    for u in std::iter::once(final_url).chain(tab_urls.iter().map(String::as_str)) {
         let clean = u.trim();
-        if !clean.is_empty() && !urls_to_check.iter().any(|x| x == clean) {
-            urls_to_check.push(clean.to_string());
+        if !clean.is_empty() && !urls.iter().any(|x| x == clean) {
+            urls.push(clean.to_string());
         }
     }
-
-    let mut unpermitted_origins = Vec::new();
-    let mut detected_urls = Vec::new();
-    let mut seen = HashSet::new();
-
-    for url in urls_to_check {
-        let lower = url.to_ascii_lowercase();
-        if lower == "about:blank" || lower == "about:newtab" {
+    let (mut unpermitted_origins, mut detected_urls, mut seen) =
+        (Vec::new(), Vec::new(), HashSet::new());
+    for url in urls {
+        if matches!(
+            url.to_ascii_lowercase().as_str(),
+            "about:blank" | "about:newtab"
+        ) {
             continue;
         }
         match validate_navigation_url(&url) {
-            Ok(origin) => {
-                if !permitted_origins.contains(&origin) && seen.insert(origin.clone()) {
-                    unpermitted_origins.push(origin);
-                    detected_urls.push(url);
-                }
+            Ok(origin) if !permitted.contains(&origin) && seen.insert(origin.clone()) => {
+                unpermitted_origins.push(origin);
+                detected_urls.push(url);
             }
-            Err(err) => {
+            Ok(_) => {}
+            Err(e) => {
                 return PostNavReview::SsrfBlocked {
                     url,
-                    reason: err.detail().to_string(),
-                };
+                    reason: e.detail().to_string(),
+                }
             }
         }
     }
-
     if unpermitted_origins.is_empty() {
         PostNavReview::Allowed
     } else {
@@ -580,8 +438,6 @@ pub fn check_post_action_navigation(
     }
 }
 
-/// Builds a single merged Section 6.2 `AskRequest` (`AskKind::SiteAccess`)
-/// asking the user to approve one or more new site origins for this conversation.
 pub fn build_site_access_ask_request(
     conversation_id: &str,
     space_id: Option<String>,
@@ -589,30 +445,27 @@ pub fn build_site_access_ask_request(
     is_post_redirect_review: bool,
 ) -> AskRequest {
     let joined = new_origins.join(", ");
-    let summary = if is_post_redirect_review {
-        format!("Browser navigated outside permitted sites to: {joined}")
-    } else if new_origins.len() == 1 {
-        format!("Allow browser access to {joined} in this conversation?")
-    } else {
-        format!(
-            "Allow browser access to {} sites ({joined}) in this conversation?",
-            new_origins.len()
-        )
-    };
-    let why_asked = if is_post_redirect_review {
-        format!(
-            "Reviewing post-action navigation: the page or a new tab reached unpermitted site(s) ({joined}). Confirm to allow reading this page and add it to the conversation's permitted sites."
+    let (summary, why_asked, rule_id) = if is_post_redirect_review {
+        (
+            format!("Browser navigated outside permitted sites to: {joined}"),
+            format!("Reviewing post-action navigation: the page or a new tab reached unpermitted site(s) ({joined}). Confirm to allow reading this page and add it to the conversation's permitted sites."),
+            "default_site_redirect_review",
         )
     } else {
-        format!(
-            "The browser carries your logged-in session. Confirm before visiting new site(s) ({joined}); approval applies to this conversation."
+        let s = if new_origins.len() == 1 {
+            format!("Allow browser access to {joined} in this conversation?")
+        } else {
+            format!(
+                "Allow browser access to {} sites ({joined}) in this conversation?",
+                new_origins.len()
+            )
+        };
+        (
+            s,
+            format!("The browser carries your logged-in session. Confirm before visiting new site(s) ({joined}); approval applies to this conversation."),
+            "default_site_access",
         )
     };
-    let actions_preview: Vec<String> = new_origins
-        .iter()
-        .map(|origin| format!("allow-site -> {origin}"))
-        .collect();
-
     AskRequest {
         request_id: Uuid::new_v4().to_string(),
         conversation_id: conversation_id.to_string(),
@@ -621,16 +474,15 @@ pub fn build_site_access_ask_request(
         category: RiskCategory::ExternalSubmit,
         summary,
         why_asked,
-        rule_id: Some(if is_post_redirect_review {
-            "default_site_redirect_review".to_string()
-        } else {
-            "default_site_access".to_string()
-        }),
+        rule_id: Some(rule_id.into()),
         rule_layer: Some(RuleLayer::Default),
         matched_snippet: Some(joined),
         merged_items: new_origins.to_vec(),
         target_url: new_origins.first().cloned(),
-        actions_preview,
+        actions_preview: new_origins
+            .iter()
+            .map(|o| format!("allow-site -> {o}"))
+            .collect(),
         created_at: Utc::now().to_rfc3339(),
     }
 }

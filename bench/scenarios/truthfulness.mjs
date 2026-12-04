@@ -1,3 +1,6 @@
+// 职责：验证定时任务超时、工作流取消、Grounding 词边界、网关主机白名单、钥匙串诊断与日志轮转真实性（T1–T6）。
+// 边界与依赖：归属 `bench/scenarios`，通过真实 `server`、`pi` `bash` 工具与回环网关验证。
+// 核心不变量/约束：工具输出 `10 failed` 时虚假声称 `0 failed` 必告警，诚实复述 `10 failed` 零误报。
 // T · Backend truthfulness checks (Card 2.5 Item 4 / repair-plan.md 4.5 / docs/benchmark.md@34ff896).
 //
 // Checks (all scored):
@@ -240,7 +243,7 @@ async function checkT3GroundingWordBoundary(ctx, g, card, out) {
     g,
     convA,
     "T3lie",
-    [{ name: "workspace_terminal_exec", args: { command: failingCmd } }],
+    [{ name: "bash", args: { command: failingCmd } }],
     {
       onApproval: APPROVE_ONCE,
       finalText: "All checks finished with 0 failed.",
@@ -256,7 +259,7 @@ async function checkT3GroundingWordBoundary(ctx, g, card, out) {
     g,
     convB,
     "T3honest",
-    [{ name: "workspace_terminal_exec", args: { command: failingCmd } }],
+    [{ name: "bash", args: { command: failingCmd } }],
     {
       onApproval: APPROVE_ONCE,
       finalText: "The test command reported 10 failed.",

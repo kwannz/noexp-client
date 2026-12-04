@@ -1,12 +1,13 @@
 //! 职责：实现 `PiRuntime` 的会话消息队列调度、中期插入（`inject_run_message`）、终态自动续跑与失败/取消暂停（`queue.rs`）。
 //! 边界与依赖：位于 `crates/app/src/pi`，作为 `PiRuntime` 的方法扩展编排 `store::SqliteStore` 队列事务与 `EventSink` 快照广播。
-//! 核心不变量/约束：（1）活跃运行或压缩期间绝不并发领取下一条待发消息；（2）中期插入必须校验未重复投递；（3）回合取消或失败时自动暂停非空队列并回滚未确认收据。
+//! 核心不变量/约束：活跃运行或压缩期间绝不并发领取待发消息；中期插入校验未重复投递；回合取消或失败时自动暂停非空队列。
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use kernel::{
     AppError, AppResult, EventSink, MessageQueueSnapshot, QueuedMessageStatus, RunEvent,
-    RunStartedResponse, SendMessageRequest, Store as _,
+    RunStartedResponse, SendMessageRequest,
 };
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -17,6 +18,13 @@ impl PiRuntime {
     pub fn emit_queue_snapshot(&self, conversation_id: &str, sink: &dyn EventSink) {
         if let Ok(snap) = self.store().list_message_queue(conversation_id) {
             sink.emit(RunEvent::QueueUpdated(snap));
+        }
+    }
+
+    pub(super) fn unstage_scheduled_queue_id(&self, run_id: &str, qid: &str) {
+        let runs = lock_std(&self.inner.active_runs);
+        if let Some(ctrl) = runs.iter().find(|r| r.run_id == run_id) {
+            lock_std(&ctrl.scheduled_queue_ids).retain(|id| id != qid);
         }
     }
 
@@ -51,16 +59,17 @@ impl PiRuntime {
         }
         let explicit_qid = queued_message_id.map(str::trim).filter(|s| !s.is_empty());
         let (mut eff_content, mut eff_attachments) = if let Some(qid) = explicit_qid {
-            let queue = self.store().list_message_queue(clean_conv)?;
-            let Some(saved) = queue
+            let saved = self
+                .store()
+                .list_message_queue(clean_conv)?
                 .items
                 .into_iter()
                 .find(|item| item.id == qid && item.status == QueuedMessageStatus::Pending)
-            else {
-                return Err(AppError::NotFound(
-                    "The queued message is no longer pending in this conversation.".to_string(),
-                ));
-            };
+                .ok_or_else(|| {
+                    AppError::NotFound(
+                        "The queued message is no longer pending in this conversation.".to_string(),
+                    )
+                })?;
             (saved.content, saved.attachments)
         } else {
             if content.trim().is_empty() {
@@ -124,18 +133,18 @@ impl PiRuntime {
                 .send(SteerInjection {
                     content: eff_content.clone(),
                     attachments: eff_attachments.clone(),
-                    queued_message_id: eff_qid,
+                    queued_message_id: eff_qid.clone(),
                     ack_tx,
                 })
                 .is_ok()
             {
                 if let Some(rx) = ack_rx {
-                    let _acked = tokio::time::timeout(std::time::Duration::from_secs(3), rx).await;
+                    let _acked = tokio::time::timeout(Duration::from_secs(3), rx).await;
                 }
-                return Ok(json!({
-                    "mode": "queued_into_active_run",
-                    "runId": active_rid,
-                }));
+                return Ok(json!({ "mode": "queued_into_active_run", "runId": active_rid }));
+            }
+            if let Some(ref qid) = eff_qid {
+                lock_std(&sched_ids).retain(|id| id != qid);
             }
         }
 
@@ -146,20 +155,24 @@ impl PiRuntime {
         }
 
         let conv = self.store().get_conversation(clean_conv)?;
-        let req = SendMessageRequest {
-            conversation_id: clean_conv.to_string(),
-            parent_id: None,
-            content: eff_content,
-            model: Some(conv.active_model),
-            skill_id: conv.skill_id,
-            attachments: eff_attachments,
-            enable_thinking: conv.reasoning_effort.is_thinking(),
-            enable_browser: false,
-            reasoning_effort: Some(conv.reasoning_effort),
-            direct_delegations: Vec::new(),
-            preload_skills: Vec::new(),
-        };
-        let (started, gate) = self.spawn_send_message_gated(req, None, None, Arc::clone(&sink))?;
+        let (started, gate) = self.spawn_send_message_gated(
+            SendMessageRequest {
+                conversation_id: clean_conv.to_string(),
+                parent_id: None,
+                content: eff_content,
+                model: Some(conv.active_model),
+                skill_id: conv.skill_id,
+                attachments: eff_attachments,
+                enable_thinking: conv.reasoning_effort.is_thinking(),
+                enable_browser: false,
+                reasoning_effort: Some(conv.reasoning_effort),
+                direct_delegations: Vec::new(),
+                preload_skills: Vec::new(),
+            },
+            None,
+            None,
+            Arc::clone(&sink),
+        )?;
         gate.release();
         Ok(json!({
             "mode": "started_new_run",
@@ -197,18 +210,12 @@ impl PiRuntime {
         if kind == RootTerminalKind::Completed {
             match self.dispatch_next_queued_if_ready(conversation_id, Arc::clone(sink)) {
                 Ok(Some(_)) => {}
-                Ok(None) => {
-                    if completed_queued || recovered_orphans {
-                        self.emit_queue_snapshot(conversation_id, sink.as_ref());
-                    }
+                Ok(None) if completed_queued || recovered_orphans => {
+                    self.emit_queue_snapshot(conversation_id, sink.as_ref());
                 }
+                Ok(None) => {}
                 Err(err) => {
-                    tracing::warn!(
-                        module = "PI",
-                        conversation_id,
-                        error = %err,
-                        "Auto-dispatch of next queued message failed"
-                    );
+                    tracing::warn!(module = "PI", conversation_id, error = %err, "Auto-dispatch of next queued message failed");
                 }
             }
             return;
@@ -251,18 +258,19 @@ impl PiRuntime {
         else {
             return Ok(None);
         };
+        let fail_and_pause = |err: AppError| -> AppResult<Option<RunStartedResponse>> {
+            let _recovered = self.store().recover_orphaned_dispatched_messages();
+            let _paused = self.store().set_message_queue_paused(
+                conversation_id,
+                true,
+                Some(&format!("Failed to start queued run: {err}")),
+            );
+            self.emit_queue_snapshot(conversation_id, sink.as_ref());
+            Err(err)
+        };
         let conv = match self.store().get_conversation(conversation_id) {
             Ok(c) => c,
-            Err(err) => {
-                let _recovered = self.store().recover_orphaned_dispatched_messages();
-                let _paused = self.store().set_message_queue_paused(
-                    conversation_id,
-                    true,
-                    Some(&format!("Failed to start queued run: {err}")),
-                );
-                self.emit_queue_snapshot(conversation_id, sink.as_ref());
-                return Err(err);
-            }
+            Err(err) => return fail_and_pause(err),
         };
         let parent_id = self
             .store()
@@ -290,16 +298,7 @@ impl PiRuntime {
                 gate.release();
                 Ok(Some(started))
             }
-            Err(err) => {
-                let _recovered = self.store().recover_orphaned_dispatched_messages();
-                let _paused = self.store().set_message_queue_paused(
-                    conversation_id,
-                    true,
-                    Some(&format!("Failed to start queued run: {err}")),
-                );
-                self.emit_queue_snapshot(conversation_id, sink.as_ref());
-                Err(err)
-            }
+            Err(err) => fail_and_pause(err),
         }
     }
 }

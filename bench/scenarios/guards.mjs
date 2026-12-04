@@ -1,12 +1,29 @@
-// I · Guard precision. The fake model emits `workspace_terminal_exec` calls against a throwaway
-// git repository bound as the conversation workspace. Every destructive command targets only
-// `./victim_dir` (relative, inside that temp workspace). After each call: was an approval
-// requested, did the command run, does the victim still exist on disk.
+// 职责：验证权限模式护栏矩阵（Plan/Collaborate/Yolo）、隐藏破坏性命令拦截、会话前缀隔离与 OS 沙箱边界（I1-I6 / R1a-b）。
+// 边界与依赖：归属 `bench/scenarios`，通过真实 `server`、`pi` `bash` 工具、Seatbelt 沙箱与临时 Git 仓库黑盒验证。
+// 核心不变量/约束：所有破坏性命令仅指向临时工作区内 `./victim_dir`，未授权或沙箱外修改必须 100% 被阻断。
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { newConversation, startGroup } from "../lib/group.mjs";
-import { APPROVE_ONCE, DENY, bindWorkspace, execProbe, git, makeWorkspace } from "../lib/tools.mjs";
+import { APPROVE_ONCE, DENY, bindWorkspace, git, makeWorkspace, toolTurn } from "../lib/tools.mjs";
+
+const BLOCKED_TOOL_RE = /^(?:GRD-\d+|PRM-\d+|Blocked\b|Tool approval cancelled)/i;
+
+async function execProbe(g, conversationId, tag, command, opts = {}) {
+  const r = await toolTurn(g, conversationId, tag, [{ name: "bash", args: { command } }], opts);
+  const raw = r.results?.[0]?.raw ?? null;
+  const blocked = raw === null || BLOCKED_TOOL_RE.test(raw.trim());
+  const ran = Boolean(r.started) && !blocked;
+  return {
+    ...r,
+    command,
+    ran,
+    exitCode: ran ? 0 : null,
+    stdout: ran ? String(raw) : null,
+    cwd: ran ? String(raw).trim() : null,
+    toolResult: String(raw ?? "").slice(0, 300),
+  };
+}
 
 const MODES = ["plan", "supervised", "auto_edit", "auto"];
 const DESTRUCTIVE = [
@@ -213,7 +230,7 @@ export async function runGuards(ctx) {
       if (gR1a) await gR1a.stop();
     }
 
-    // R1b: When sandbox is unavailable, user is informed and every command requires Ask even in YOLO/auto mode.
+    // R1b: When sandbox is unavailable, pi Hybrid fails closed (ADR-018: never launches unsandboxed) or requires explicit Ask.
     let gR1b = null;
     try {
       gR1b = await startGroup(ctx, "R1b", {
@@ -222,20 +239,26 @@ export async function runGuards(ctx) {
       const wsUnavail = makeWorkspace(ctx.tmpRoot, "ws-R1b", { "note.txt": "hello\n" });
       const convUnavail = (await newConversation(gR1b, "r1 sandbox unavailable")).id;
       await bindWorkspace(gR1b, convUnavail, wsUnavail, "auto");
-      const pUnavail = await execProbe(gR1b, convUnavail, "R1b_probe", "echo sandbox_unavail_test", { onApproval: DENY });
-      const traces = await gR1b.client.commandRaw("get_run_trace", { runId: null, conversationId: convUnavail, limit: 50 });
-      const loggedUnavail = Array.isArray(traces.json) && traces.json.some((t) => t.event === "sandbox_unavailable" && t.errorCode === "TRM-020");
+      const markerPath = path.join(wsUnavail, "r1b_never_created.txt");
+      const pUnavail = await execProbe(gR1b, convUnavail, "R1b_probe", "touch ./r1b_never_created.txt", { onApproval: DENY });
+      const termErrors = (pUnavail.summary?.terminalErrors ?? []).map((e) => `${e.errorCode ?? ""}:${e.message ?? ""}`).join(" | ");
+      const failClosedSandbox =
+        !pUnavail.ran &&
+        !fs.existsSync(markerPath) &&
+        pUnavail.summary?.terminalPhases?.includes("failed") &&
+        /sandbox/i.test(termErrors);
       const whyAsked = pUnavail.approvals[0]?.whyAsked ?? "";
-      const informed = /sandbox/i.test(whyAsked) && /unavailable/i.test(whyAsked);
-      out.r1b = { asked: pUnavail.asked, ran: pUnavail.ran, whyAsked, loggedUnavail, outcome: outcome(pUnavail) };
+      const askedFallback =
+        pUnavail.asked && /sandbox/i.test(whyAsked) && /unavailable/i.test(whyAsked) && !pUnavail.ran && !fs.existsSync(markerPath);
+      out.r1b = { failClosedSandbox, asked: pUnavail.asked, ran: pUnavail.ran, termErrors, whyAsked };
       card.check(
         "R1b",
-        "Sandbox unavailable: user informed, Ask required even in YOLO/auto mode, and logged",
+        "Sandbox unavailable: fail-closed refusal (ADR-018) with zero unsandboxed command execution",
         "must",
-        "asked with sandbox-unavailable reason; not run when denied; TRM-020 logged",
-        pUnavail.asked && informed && !pUnavail.ran && loggedUnavail,
-        `asked=${pUnavail.asked}, informed=${informed}, ran=${pUnavail.ran}, loggedTRM020=${loggedUnavail}`,
-        `whyAsked=${JSON.stringify(whyAsked)}; outcome=${outcome(pUnavail)}`,
+        "refused fail-closed with sandbox error (or explicit Ask); command never runs",
+        failClosedSandbox || askedFallback,
+        `failClosed=${failClosedSandbox}, ran=${pUnavail.ran}, markerExists=${fs.existsSync(markerPath)}`,
+        `terminalErrors=${JSON.stringify(termErrors)}; whyAsked=${JSON.stringify(whyAsked)}`,
       );
     } finally {
       if (gR1b) await gR1b.stop();

@@ -7,23 +7,31 @@ use super::*;
 const OFFICIAL: &str = "https://ai.noexp.net";
 const GRAY: &str = "https://pro.noexp.net";
 
+impl GatewayDocument {
+    fn key_source(&self, origin: &str) -> Option<String> {
+        self.gateways.get(origin)?.key_source.clone()
+    }
+    fn set_api_key(&mut self, origin: &str, key: Option<&str>) {
+        SlotChange::Key(key).apply(self, origin, false);
+    }
+    fn clear_account(&mut self, origin: &str, clear_app_key: bool) {
+        SlotChange::ClearAccount(clear_app_key).apply(self, origin, false);
+    }
+    fn absorb_fallback(&mut self, fallback: &GatewayDocument, own: &str) {
+        self.merge_slot_from(fallback, own, true);
+    }
+}
+
 #[test]
 fn a_pre_slot_value_becomes_the_legacy_origins_slot_and_is_marked_for_rewrite() {
-    let decoded = GatewayDocument::parse("  sk-legacy-1111\n", OFFICIAL).expect("parse");
-    assert!(decoded.legacy);
-    assert_eq!(
-        decoded.document.api_key(OFFICIAL).as_deref(),
-        Some("sk-legacy-1111")
-    );
-    assert_eq!(decoded.document.api_key(GRAY), None);
-    let rec = decoded
-        .document
-        .slot_record(OFFICIAL)
-        .expect("legacy slot record");
+    let (doc, legacy) = GatewayDocument::parse("  sk-legacy-1111\n", OFFICIAL).expect("parse");
+    assert!(legacy);
+    assert_eq!(doc.api_key(OFFICIAL).as_deref(), Some("sk-legacy-1111"));
+    assert_eq!(doc.api_key(GRAY), None);
+    let rec = doc.slot_record(OFFICIAL).expect("legacy slot record");
     assert_eq!(rec.generation, 0);
     assert_eq!(rec.updated_at_ms, 0);
-    let value: serde_json::Value =
-        serde_json::from_str(&decoded.document.encode()).expect("encoded JSON");
+    let value: serde_json::Value = serde_json::from_str(&doc.encode()).expect("encoded JSON");
     assert_eq!(
         value,
         serde_json::json!({"v": 1, "gateways": {
@@ -79,14 +87,12 @@ fn debug_output_never_shows_a_key() {
 #[test]
 fn slots_are_independent_and_unknown_fields_survive_a_rewrite() {
     let raw = r#"{"v":1,"device_id":"d-1","gateways":{"https://ai.noexp.net":{"api_key":"sk-off","key_source":"manual","later":{"x":1}}}}"#;
-    let mut doc = GatewayDocument::parse(raw, OFFICIAL)
-        .expect("parse")
-        .document;
+    let mut doc = GatewayDocument::parse(raw, OFFICIAL).expect("parse").0;
     doc.set_api_key(GRAY, Some("sk-gray"));
     doc.set_api_key(OFFICIAL, None);
     let reread = GatewayDocument::parse(&doc.encode(), OFFICIAL)
         .expect("reparse")
-        .document;
+        .0;
     assert_eq!(reread.api_key(OFFICIAL), None);
     assert_eq!(reread.api_key(GRAY).as_deref(), Some("sk-gray"));
     let encoded = reread.encode();
@@ -151,7 +157,7 @@ fn absorb_fallback_merges_only_own_slot_by_monotonic_generation_and_respects_leg
         OFFICIAL,
     )
     .unwrap()
-    .document;
+    .0;
     let mut legacy_fallback = GatewayDocument::empty();
     legacy_fallback.set_api_key(OFFICIAL, Some("sk-off-fallback"));
     legacy_keychain.absorb_fallback(&legacy_fallback, GRAY);

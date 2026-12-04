@@ -1,7 +1,6 @@
 use tempfile::tempdir;
 
 use crate::SqliteStore;
-use crate::TreeEngine;
 use kernel::AppError;
 use kernel::{Attachment, GlobalConfig, MessageRole, TokenUsage};
 
@@ -109,7 +108,7 @@ fn schema_init_config_balance_and_presets() {
 #[test]
 fn message_tree_crud_and_sibling_branch_switching() {
     let store = SqliteStore::open_in_memory().expect("in-memory store");
-    let tree = TreeEngine::new(store.clone());
+    let tree = store.clone();
 
     let conv = store
         .create_conversation(
@@ -214,7 +213,7 @@ fn message_tree_crud_and_sibling_branch_switching() {
 #[test]
 fn fork_conversation_is_isolated_and_preserves_metadata() {
     let store = SqliteStore::open_in_memory().expect("in-memory store");
-    let tree = TreeEngine::new(store.clone());
+    let tree = store.clone();
 
     let orig = store
         .create_conversation(Some("Architecture".to_string()), None, None)
@@ -322,7 +321,7 @@ fn fork_conversation_is_isolated_and_preserves_metadata() {
 #[test]
 fn mute_from_context_and_layered_token_budget() {
     let store = SqliteStore::open_in_memory().expect("in-memory store");
-    let tree = TreeEngine::new(store.clone());
+    let tree = store.clone();
 
     let cfg = GlobalConfig {
         global_user_rules: "Always prefer zero-copy Rust idioms and explain trade-offs."
@@ -397,7 +396,7 @@ fn mute_from_context_and_layered_token_budget() {
 
     // Mute m2 -> history decreases and muted_saved increases by the exact same delta
     let after = tree
-        .set_message_muted(&conv.id, &m2.id, true)
+        .set_message_muted_and_budget(&conv.id, &m2.id, true)
         .expect("mute m2");
     assert!(after.muted_saved_tokens > 0);
     assert_eq!(
@@ -411,7 +410,7 @@ fn mute_from_context_and_layered_token_budget() {
 
     // Unmuting restores exact original budget
     let restored = tree
-        .set_message_muted(&conv.id, &m2.id, false)
+        .set_message_muted_and_budget(&conv.id, &m2.id, false)
         .expect("unmute m2");
     assert_eq!(restored, before);
 }
@@ -419,7 +418,7 @@ fn mute_from_context_and_layered_token_budget() {
 #[test]
 fn compact_conversation_and_preset_update() {
     let store = SqliteStore::open_in_memory().expect("in-memory store");
-    let tree = TreeEngine::new(store.clone());
+    let tree = store.clone();
 
     let conv = store
         .create_conversation(
@@ -788,4 +787,49 @@ fn r11_run_trace_persists_ordered_events_and_prunes_older_than_30_days() {
     assert_eq!(by_parent[0].run_id, "run-parent");
     assert_eq!(by_parent[1].run_id, "run-child");
     assert_eq!(by_parent[1].parent_run_id.as_deref(), Some("run-parent"));
+}
+
+#[test]
+fn malformed_tags_json_row_reads_back_with_empty_tags() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let store =
+        SqliteStore::open_with_secret_mode(dir.path().join("t.db"), crate::SecretBackendMode::File)
+            .expect("open store");
+    let conv = store
+        .create_conversation(Some("corrupt tags".into()), None, None)
+        .expect("create conversation");
+    store
+        .lock_conn()
+        .expect("lock")
+        .execute(
+            "UPDATE conversations SET tags_json = ?1 WHERE id = ?2",
+            rusqlite::params!["[\"ok\", not-json", conv.id],
+        )
+        .expect("corrupt tags_json");
+    let read = store
+        .get_conversation(&conv.id)
+        .expect("row still readable");
+    assert_eq!(read.id, conv.id);
+    assert!(read.tags.is_empty());
+}
+
+#[test]
+fn malformed_plugin_args_json_row_is_a_storage_error() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let store =
+        SqliteStore::open_with_secret_mode(dir.path().join("t.db"), crate::SecretBackendMode::File)
+            .expect("open store");
+    store
+        .lock_conn()
+        .expect("lock")
+        .execute(
+            "INSERT INTO plugins (id, name, version, description, command, args_json, entry_path, updated_at)
+             VALUES ('p1', 'p', '1.0.0', 'd', 'node', '{broken', 'index.js', '2026-01-01T00:00:00Z')",
+            [],
+        )
+        .expect("insert corrupt plugin row");
+    match store.get_plugin("p1").expect_err("corrupt args_json") {
+        kernel::AppError::Storage(msg) => assert!(msg.contains("plugins.args_json")),
+        other => panic!("expected Storage error, got {other:?}"),
+    }
 }

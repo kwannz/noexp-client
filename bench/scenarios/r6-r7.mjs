@@ -1,3 +1,6 @@
+// 职责：验证运行期消息队列 FIFO 保序、失败/取消暂停、中途 `inject_run_message` 与真实网关 `usage` 上报（R6 & R7）。
+// 边界与依赖：归属 `bench/scenarios`，通过真实 `server`、`pi` 运行时与回环网关端到端验证。
+// 核心不变量/约束：网关返回 `usage` 时精确上报，缺失时输出 `null`，严禁伪造估算。
 // Card 6 Items 4 & 5 standalone benchmark scenarios (docs/benchmark.md@34ff896 M18 R6 & R7).
 //
 // - R6 (scored): Queue 2 messages during an active run -> dispatched strictly in FIFO order,
@@ -239,7 +242,7 @@ export async function runR6(ctx) {
           toolCalls: [
             {
               id: "tc_r6_probe",
-              name: "workspace_read_file",
+              name: "read",
               arguments: JSON.stringify({ path: "probe.txt" }),
             },
           ],

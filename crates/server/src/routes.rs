@@ -1,9 +1,14 @@
+//! 职责：HTTP 壳层路由表、统一命令入口（`POST /api/command`）、SSE 实时事件流与前端静态产物安全托管。
+//! 边界与依赖：归属 `crates/server`，依赖 `axum`、`app::AppContext` 与 `HostOriginPolicy`。
+//! 核心不变量/约束：全部 `/api/*` 强制校验会话 Cookie 与 CSRF；静态托管做路径规范化防穿越并注入严格 CSP。
+
 use std::collections::VecDeque;
 use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
+use app::{AppContext, SequencedStreamEvent};
 use axum::body::Body;
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{ConnectInfo, FromRequest, Query, Request, State};
@@ -22,8 +27,6 @@ use serde_json::{json, Value};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::watch;
 
-use app::{AppContext, SequencedStreamEvent};
-
 use crate::auth::{logout_handler, session_handler, AuthManager};
 use crate::middleware::{host_and_origin_guard, is_loopback_peer, HostOriginPolicy};
 use crate::preview::preview_sandbox_handler;
@@ -33,17 +36,13 @@ use crate::routes_monitor::{
 
 const APP_SHELL_CSP: &str = "default-src 'self'; script-src 'self' 'sha256-Bjr0DTGMa4HZsmdT39lq+RuhO95SjVuV1/n6QFmBBg4='; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; frame-src 'self' http://127.0.0.1:* http://localhost:* data: blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
 const EVENT_KEEPALIVE_SECS: u64 = 15;
-/// Written by `vite build` next to the bundle it produced (see `vite.config.ts`).
 const DIST_BUILD_ID_FILE: &str = "build-id.txt";
-/// Response header on `/api/events` naming the build of the bundle this server now serves.
 const BUILD_HEADER: &str = "x-noexp-build";
 
 #[derive(Clone)]
 pub struct ServerState {
     pub(crate) ctx: AppContext,
     pub auth: AuthManager,
-    /// True when the shell was started with `--lan` or a non-loopback `--bind`; reported by
-    /// `GET /api/auth/session` so the Web UI shows its standing LAN notice (LAN-HARDEN-01).
     pub(crate) lan_enabled: bool,
     pub dist_dir: PathBuf,
     pub shutdown_rx: watch::Receiver<bool>,
@@ -114,19 +113,17 @@ async fn command_handler(
     if let Err(auth_err) = state.auth.verify_session_and_csrf(request.headers()) {
         return auth_err.into_response();
     }
-
     let Json(raw_cmd) = match Json::<Value>::from_request(request, &state).await {
         Ok(parsed) => parsed,
-        Err(rejection) => {
+        Err(rej) => {
             return json_error_response(
                 StatusCode::BAD_REQUEST,
                 "invalid_input",
                 "user_fixable",
-                format!("Invalid command payload: {}", rejection.body_text()),
+                format!("Invalid command payload: {}", rej.body_text()),
             );
         }
     };
-
     let sink = state.ctx.broadcast_sink();
     match state
         .ctx
@@ -152,14 +149,12 @@ struct ReplayEventsQuery {
 }
 
 fn parse_last_event_id(headers: &HeaderMap, query: &EventsQuery) -> Option<u64> {
-    if let Some(raw) = headers.get("last-event-id") {
-        if let Ok(text) = raw.to_str() {
-            if let Ok(parsed) = text.trim().parse::<u64>() {
-                return Some(parsed);
-            }
-        }
-    }
-    query.since_id.or(query.since_seq)
+    headers
+        .get("last-event-id")
+        .and_then(|raw| raw.to_str().ok())
+        .and_then(|text| text.trim().parse::<u64>().ok())
+        .or(query.since_id)
+        .or(query.since_seq)
 }
 
 fn format_sse_sequenced_frame(item: &SequencedStreamEvent) -> String {
@@ -186,10 +181,15 @@ async fn replay_events_handler(
             )));
         }
     };
-    let batch = state
-        .ctx
-        .replay_events(query.run_id.as_deref(), query.since_seq, query.since_id);
-    (StatusCode::OK, Json(batch)).into_response()
+    (
+        StatusCode::OK,
+        Json(
+            state
+                .ctx
+                .replay_events(query.run_id.as_deref(), query.since_seq, query.since_id),
+        ),
+    )
+        .into_response()
 }
 
 struct EventsStreamState {
@@ -223,27 +223,18 @@ async fn events_handler(
     let served_build = read_dist_build_id(&state.dist_dir).await;
     let since_stream_id = parse_last_event_id(&headers, &query);
     let sub = state.ctx.subscribe_events_from(since_stream_id);
-    let shutdown_rx = state.shutdown_rx.clone();
-    let keepalive = tokio::time::interval(Duration::from_secs(EVENT_KEEPALIVE_SECS));
     let initial_state = EventsStreamState {
         send_connected: true,
-        pending_resync: if sub.resync_required {
-            Some(sub.head_stream_id)
-        } else {
-            None
-        },
+        pending_resync: sub.resync_required.then_some(sub.head_stream_id),
         backlog: VecDeque::from(sub.backlog),
         last_sent_id: if sub.resync_required {
             0
         } else {
-            match since_stream_id {
-                Some(id) => id,
-                None => 0,
-            }
+            since_stream_id.unwrap_or(0)
         },
         rx: sub.rx,
-        shutdown_rx,
-        keepalive,
+        shutdown_rx: state.shutdown_rx.clone(),
+        keepalive: tokio::time::interval(Duration::from_secs(EVENT_KEEPALIVE_SECS)),
     };
 
     let event_stream = stream::unfold(initial_state, |mut st| async move {
@@ -251,14 +242,13 @@ async fn events_handler(
             return None;
         }
         if st.send_connected {
-            // Flush headers immediately so `fetch()` resolves without waiting for the first run event.
             st.keepalive.tick().await;
             st.send_connected = false;
             return Some((Ok::<String, Infallible>(": connected\n\n".to_string()), st));
         }
         if let Some(head_stream_id) = st.pending_resync.take() {
             return Some((
-                Ok::<String, Infallible>(format!(
+                Ok(format!(
                     "data: {{\"event\":\"system:resync\",\"payload\":{{\"reason\":\"gap_evicted\",\"headStreamId\":{head_stream_id}}}}}\n\n"
                 )),
                 st,
@@ -266,92 +256,67 @@ async fn events_handler(
         }
         if let Some(item) = st.backlog.pop_front() {
             st.last_sent_id = st.last_sent_id.max(item.stream_id);
-            return Some((
-                Ok::<String, Infallible>(format_sse_sequenced_frame(&item)),
-                st,
-            ));
+            return Some((Ok(format_sse_sequenced_frame(&item)), st));
         }
-
         loop {
             tokio::select! {
                 biased;
-                changed = st.shutdown_rx.changed() => {
-                    if changed.is_err() || *st.shutdown_rx.borrow() {
-                        return None;
+                changed = st.shutdown_rx.changed() => if changed.is_err() || *st.shutdown_rx.borrow() { return None; },
+                recv_res = st.rx.recv() => match recv_res {
+                    Ok(item) if item.stream_id > st.last_sent_id => {
+                        st.last_sent_id = item.stream_id;
+                        return Some((Ok(format_sse_sequenced_frame(&item)), st));
                     }
-                }
-                recv_res = st.rx.recv() => {
-                    match recv_res {
-                        Ok(item) => {
-                            if item.stream_id <= st.last_sent_id {
-                                continue;
-                            }
-                            st.last_sent_id = item.stream_id;
-                            return Some((
-                                Ok::<String, Infallible>(format_sse_sequenced_frame(&item)),
-                                st,
-                            ));
-                        }
-                        Err(RecvError::Lagged(skipped)) => {
-                            return Some((
-                                Ok::<String, Infallible>(format!(
-                                    "data: {{\"event\":\"system:lagged\",\"payload\":{{\"skipped\":{skipped}}}}}\n\n"
-                                )),
-                                st,
-                            ));
-                        }
-                        Err(RecvError::Closed) => return None,
+                    Ok(_) => continue,
+                    Err(RecvError::Lagged(skipped)) => {
+                        return Some((
+                            Ok(format!(
+                                "data: {{\"event\":\"system:lagged\",\"payload\":{{\"skipped\":{skipped}}}}}\n\n"
+                            )),
+                            st,
+                        ));
                     }
-                }
-                _ = st.keepalive.tick() => {
-                    return Some((
-                        Ok::<String, Infallible>(": keepalive\n\n".to_string()),
-                        st,
-                    ));
-                }
+                    Err(RecvError::Closed) => return None,
+                },
+                _ = st.keepalive.tick() => return Some((Ok(": keepalive\n\n".to_string()), st)),
             }
         }
     });
 
     let mut resp = Response::new(Body::from_stream(event_stream));
     *resp.status_mut() = StatusCode::OK;
-    let resp_headers = resp.headers_mut();
-    resp_headers.insert(
+    let h = resp.headers_mut();
+    h.insert(
         CONTENT_TYPE,
         HeaderValue::from_static("text/event-stream; charset=utf-8"),
     );
-    resp_headers.insert(
+    h.insert(
         CACHE_CONTROL,
         HeaderValue::from_static("no-cache, no-store"),
     );
-    resp_headers.insert(
+    h.insert(
         axum::http::HeaderName::from_static("x-accel-buffering"),
         HeaderValue::from_static("no"),
     );
     if let Some(build) = served_build {
-        resp_headers.insert(axum::http::HeaderName::from_static(BUILD_HEADER), build);
+        h.insert(axum::http::HeaderName::from_static(BUILD_HEADER), build);
     }
     resp
 }
 
-/// The build identity of the bundle in `dist_dir`, read on every stream connect so a page left
-/// open from an earlier build is told as soon as it reconnects. `None` when the directory holds
-/// no `vite build` output (a dist written by hand, or none at all); the page then has nothing
-/// to compare against.
 async fn read_dist_build_id(dist_dir: &Path) -> Option<HeaderValue> {
     let path = dist_dir.join(DIST_BUILD_ID_FILE);
-    let raw = match tokio::fs::read_to_string(&path).await {
-        Ok(raw) => raw,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return None,
+    match tokio::fs::read_to_string(&path).await {
+        Ok(raw) => match HeaderValue::from_str(raw.trim()) {
+            Ok(v) if !v.is_empty() => Some(v),
+            _ => {
+                tracing::warn!(path = %path.display(), "dist build identity is empty or invalid");
+                None
+            }
+        },
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
         Err(err) => {
-            tracing::warn!(path = %path.display(), error = %err, "dist build identity unreadable; pages cannot detect a stale bundle");
-            return None;
-        }
-    };
-    match HeaderValue::from_str(raw.trim()) {
-        Ok(value) if !value.is_empty() => Some(value),
-        _ => {
-            tracing::warn!(path = %path.display(), "dist build identity is empty or not a header value; pages cannot detect a stale bundle");
+            tracing::warn!(path = %path.display(), error = %err, "dist build identity unreadable");
             None
         }
     }
@@ -378,10 +343,7 @@ async fn static_dist_handler(
     let Ok(canonical_root) = tokio::fs::canonicalize(&state.dist_dir).await else {
         return (
             StatusCode::NOT_FOUND,
-            Json(json!({
-                "code": "not_found",
-                "message": "Frontend dist directory is not built"
-            })),
+            Json(json!({ "code": "not_found", "message": "Frontend dist directory is not built" })),
         )
             .into_response();
     };
@@ -413,24 +375,21 @@ async fn static_dist_handler(
     if !canonical_target.starts_with(&canonical_root) {
         return (StatusCode::FORBIDDEN, "Forbidden").into_response();
     }
-
     let Ok(bytes) = tokio::fs::read(&canonical_target).await else {
         return (StatusCode::NOT_FOUND, "Not Found").into_response();
     };
 
     let mime = content_type_for_path(&canonical_target);
     let mut resp = (StatusCode::OK, bytes).into_response();
-    resp.headers_mut()
-        .insert(CONTENT_TYPE, HeaderValue::from_static(mime));
-    resp.headers_mut()
-        .insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    let h = resp.headers_mut();
+    h.insert(CONTENT_TYPE, HeaderValue::from_static(mime));
+    h.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     if mime.starts_with("text/html") {
-        resp.headers_mut().insert(
+        h.insert(
             CONTENT_SECURITY_POLICY,
             HeaderValue::from_static(APP_SHELL_CSP),
         );
-        resp.headers_mut()
-            .insert(CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+        h.insert(CACHE_CONTROL, HeaderValue::from_static("no-cache"));
     }
     resp
 }
@@ -457,13 +416,13 @@ fn content_type_for_path(path: &Path) -> &'static str {
         .map(|s| s.to_ascii_lowercase())
         .as_deref()
     {
-        Some("html") | Some("htm") => "text/html; charset=utf-8",
-        Some("js") | Some("mjs") => "application/javascript; charset=utf-8",
+        Some("html" | "htm") => "text/html; charset=utf-8",
+        Some("js" | "mjs") => "application/javascript; charset=utf-8",
         Some("css") => "text/css; charset=utf-8",
         Some("json") => "application/json; charset=utf-8",
         Some("svg") => "image/svg+xml",
         Some("png") => "image/png",
-        Some("jpg") | Some("jpeg") => "image/jpeg",
+        Some("jpg" | "jpeg") => "image/jpeg",
         Some("webp") => "image/webp",
         Some("ico") => "image/x-icon",
         Some("woff2") => "font/woff2",
