@@ -1,6 +1,6 @@
-//! 职责：通过真实子进程验证 `drivers::pi::sandbox` 的环境净化、强制安全启动参数、macOS Seatbelt 沙箱（禁读 `.noexp_secret`/`.noexp_palace_*.secret`/`~/.ssh`）与取消时整棵进程树零孤儿回收。
+//! 职责：通过真实子进程验证 `drivers::pi::sandbox` 的环境净化、强制安全启动参数、macOS Seatbelt / APFS 大小写不敏感护栏、Linux `bwrap` 全量受保护文件掩码及整棵进程树零孤儿回收。
 //! 边界与依赖：位于 `crates/drivers/tests`，全部测试均在独立 `tempdir` 内执行真实进程，零触碰用户真实目录或钥匙串。
-//! 核心不变量/约束：环境变量白名单零凭据泄漏；`Plan` 模式只读工作区不可写；即使 `.noexp_secret` 位于工作区内仍被内核级沙箱阻断读取；`cancel_and_kill_tree` 与 `Drop` 均消灭后台孙进程。
+//! 核心不变量/约束：环境变量白名单零凭据泄漏；`Plan` 模式只读工作区不可写；APFS 混合大小写只读路径与超 2,048 文件仓库（含 `node_modules`/`.git`/`target`）内的 `.noexp_secret*`、`app.db*` 均失败闭合阻断；`cancel_and_kill_tree` 与 `Drop` 消灭后台孙进程。
 
 #![cfg(unix)]
 
@@ -18,10 +18,47 @@ use kernel::SandboxAvailability;
 use serde_json::{json, Value};
 use tempfile::tempdir;
 
+const PROBER_SCRIPT: &str = r#"#!/usr/bin/env python3
+import json, os, sys
+for raw in sys.stdin.buffer:
+    req = json.loads(raw.decode("utf-8"))
+    op, target = req.get("op", "read"), req.get("target")
+    try:
+        if op == "read":
+            with open(target, "rb") as f:
+                res = {"ok": True, "data": f.read().decode("utf-8", "replace")}
+        elif op == "listdir":
+            res = {"ok": True, "entries": os.listdir(target)}
+        elif op == "write":
+            with open(target, "wb") as f:
+                f.write(b"WRITTEN")
+            res = {"ok": True}
+        else:
+            res = {"ok": False, "err": "unknown op"}
+    except Exception as exc:
+        res = {"ok": False, "err": str(exc)}
+    out = {"id": req.get("id"), "type": "response", "command": req.get("type"), "success": True, "data": res}
+    sys.stdout.buffer.write(json.dumps(out).encode("utf-8") + b"\n")
+    sys.stdout.buffer.flush()
+"#;
+
 fn make_executable(path: &Path, body: &str) {
     use std::os::unix::fs::PermissionsExt;
     fs::write(path, body).expect("write peer");
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("chmod 0755");
+}
+
+async fn probe(proc: &PiProcess, op: &str, path: &Path) -> Value {
+    let target = path.to_string_lossy().into_owned();
+    proc.send_command(
+        "probe",
+        json!({ "op": op, "target": target }),
+        Duration::from_secs(5),
+    )
+    .await
+    .expect("probe rpc")
+    .data
+    .unwrap_or(Value::Null)
 }
 
 fn pid_alive(pid: i32) -> bool {
@@ -77,19 +114,12 @@ async fn confined_spawn_enforces_cli_flags_clears_env_and_rejects_secret_extra_e
         &inspector,
         r#"#!/usr/bin/env python3
 import json, os, sys
-
-line = sys.stdin.buffer.readline().decode("utf-8")
-req = json.loads(line)
+req = json.loads(sys.stdin.buffer.readline().decode("utf-8"))
 resp = {
-    "id": req.get("id"),
-    "type": "response",
-    "command": req.get("type"),
-    "success": True,
+    "id": req.get("id"), "type": "response", "command": req.get("type"), "success": True,
     "data": {
-        "argv": sys.argv[1:],
-        "envKeys": sorted(list(os.environ.keys())),
-        "piOffline": os.environ.get("PI_OFFLINE"),
-        "noProxy": os.environ.get("NO_PROXY"),
+        "argv": sys.argv[1:], "envKeys": sorted(list(os.environ.keys())),
+        "piOffline": os.environ.get("PI_OFFLINE"), "noProxy": os.environ.get("NO_PROXY"),
     },
 }
 sys.stdout.buffer.write(json.dumps(resp).encode("utf-8") + b"\n")
@@ -98,7 +128,6 @@ sys.stdout.buffer.flush()
     );
     let sha = sha256_file(&inspector).expect("hash inspector");
 
-    // 1. Forbidden extra_env keys MUST fail closed with PI-006 before spawning.
     let mut bad_spec = PiLaunchSpec::new(ext.clone(), ws.clone());
     bad_spec.explicit_binary = Some(inspector.clone());
     bad_spec.verification = PiBinaryVerification::PinnedSha256(sha.clone());
@@ -118,8 +147,7 @@ sys.stdout.buffer.flush()
         .code()
     );
 
-    // 2. Valid spawn clears inherited secrets (including NOEXP_TEST_MODE / NOEXP_SECRET_BACKEND!) and passes mandatory flags.
-    let mut spec = PiLaunchSpec::new(ext.clone(), ws.clone());
+    let mut spec = PiLaunchSpec::new(ext, ws);
     spec.explicit_binary = Some(inspector);
     spec.verification = PiBinaryVerification::PinnedSha256(sha);
     spec.extra_env.insert("TZ".to_string(), "UTC".to_string());
@@ -145,7 +173,7 @@ sys.stdout.buffer.flush()
     ] {
         assert!(
             argv.iter().any(|a| a == required),
-            "missing required flag {required} in {argv:?}"
+            "missing {required} in {argv:?}"
         );
     }
 
@@ -158,11 +186,11 @@ sys.stdout.buffer.flush()
         let upper = key.to_ascii_uppercase();
         assert!(
             !upper.starts_with("NOEXP_"),
-            " confined pi inherited internal env var {key}"
+            "inherited internal env var {key}"
         );
         assert!(
             !upper.contains("SECRET") && !upper.contains("TOKEN") && !upper.contains("API_KEY"),
-            "confined pi inherited credential-like env var {key}"
+            "inherited credential-like env var {key}"
         );
     }
     assert_eq!(state["piOffline"], "1");
@@ -185,18 +213,15 @@ async fn macos_sandbox_blocks_secrets_palace_keys_ssh_sibling_sessions_and_plan_
     let fake_home = root.path().join("fake_home");
     let ssh_dir = fake_home.join(".ssh");
     let gray_support = fake_home
-        .join("Library")
-        .join("Application Support")
+        .join("Library/Application Support")
         .join("ai.noexp.workspace.gray");
     let data_dir = root.path().join("app_data");
-    let agent_dir = data_dir.join("pi").join("agent");
-    let sessions_dir = data_dir.join("pi").join("sessions");
+    let agent_dir = data_dir.join("pi/agent");
+    let sessions_dir = data_dir.join("pi/sessions");
     let ws = root.path().join("workspace");
-    fs::create_dir_all(&ssh_dir).expect("ssh dir");
-    fs::create_dir_all(&gray_support).expect("gray support dir");
-    fs::create_dir_all(&agent_dir).expect("agent dir");
-    fs::create_dir_all(&sessions_dir).expect("sessions dir");
-    fs::create_dir_all(&ws).expect("ws dir");
+    for d in [&ssh_dir, &gray_support, &agent_dir, &sessions_dir, &ws] {
+        fs::create_dir_all(d).unwrap();
+    }
 
     let data_secret = data_dir.join(".noexp_secret");
     let data_palace = data_dir.join(".noexp_palace_p1.secret");
@@ -209,72 +234,38 @@ async fn macos_sandbox_blocks_secrets_palace_keys_ssh_sibling_sessions_and_plan_
     let other_sess = sessions_dir.join("other.jsonl");
     let gray_file = gray_support.join("gray_state.txt");
 
-    fs::write(&data_secret, "DATA_MAIN_SECRET").unwrap();
-    fs::write(&data_palace, "DATA_PALACE_SECRET").unwrap();
-    fs::write(&data_db, "SQLITE_DB_SECRET").unwrap();
-    fs::write(&ws_secret, "WS_MAIN_SECRET").unwrap();
-    fs::write(&ws_palace, "WS_PALACE_SECRET").unwrap();
-    fs::write(&ws_ok, "ALLOWED_WORKSPACE_FILE").unwrap();
-    fs::write(&own_sess, "{\"type\":\"session\",\"version\":3}\n").unwrap();
-    fs::write(&collision_sess, "COLLISION_CONV_10_SECRET").unwrap();
-    fs::write(&other_sess, "OTHER_SESSION_SECRET").unwrap();
-    fs::write(&gray_file, "SIBLING_BUILD_DATA_SECRET").unwrap();
+    for (p, v) in [
+        (&data_secret, "DATA_MAIN_SECRET"),
+        (&data_palace, "DATA_PALACE_SECRET"),
+        (&data_db, "SQLITE_DB_SECRET"),
+        (&ws_secret, "WS_MAIN_SECRET"),
+        (&ws_palace, "WS_PALACE_SECRET"),
+        (&ws_ok, "ALLOWED_WORKSPACE_FILE"),
+        (&own_sess, "{\"type\":\"session\",\"version\":3}\n"),
+        (&collision_sess, "COLLISION_CONV_10_SECRET"),
+        (&other_sess, "OTHER_SESSION_SECRET"),
+        (&gray_file, "SIBLING_BUILD_DATA_SECRET"),
+    ] {
+        fs::write(p, v).unwrap();
+    }
 
-    // Also check real ~/.ssh path blocking (only stat/open read inside Seatbelt — never writes to real ~/.ssh!).
     let real_home_ssh = kernel::home_dir().map(|h| h.join(".ssh"));
-
     let ext = root.path().join("noexp-ext");
     fs::write(&ext, "// ext\n").unwrap();
 
     let prober = root.path().join("pi-sandbox-prober");
-    make_executable(
-        &prober,
-        r#"#!/usr/bin/env python3
-import json, os, sys
-
-while True:
-    raw = sys.stdin.buffer.readline()
-    if not raw:
-        break
-    req = json.loads(raw.decode("utf-8"))
-    cid = req.get("id")
-    op = req.get("op")
-    target = req.get("target")
-    try:
-        if op == "read":
-            with open(target, "rb") as f:
-                data = f.read().decode("utf-8", "replace")
-            res = {"ok": True, "data": data}
-        elif op == "listdir":
-            res = {"ok": True, "entries": os.listdir(target)}
-        elif op == "write":
-            with open(target, "wb") as f:
-                f.write(b"WRITTEN")
-            res = {"ok": True}
-        else:
-            res = {"ok": False, "err": "unknown op"}
-    except Exception as exc:
-        res = {"ok": False, "err": str(exc)}
-    out = {"id": cid, "type": "response", "command": req.get("type"), "success": True, "data": res}
-    sys.stdout.buffer.write(json.dumps(out).encode("utf-8") + b"\n")
-    sys.stdout.buffer.flush()
-"#,
-    );
+    make_executable(&prober, PROBER_SCRIPT);
     let sha = sha256_file(&prober).expect("hash prober");
 
-    // Verify profile builder directly includes trailing secret regex rules & loopback port rule.
     let sample_policy = PiSandboxPolicy {
         workspace_root: Some(ws.clone()),
         data_dir: Some(data_dir.clone()),
-        default_data_dir: None,
         agent_dir: Some(agent_dir.clone()),
         session_file: Some(own_sess.clone()),
         read_only_paths: vec![ext.clone()],
         read_only_workspace: true,
         loopback_proxy_port: Some(45123),
-        allow_outbound_network: false,
-        allow_unsandboxed: false,
-        hook_active: false,
+        ..PiSandboxPolicy::default()
     };
     let sample_run_tmp = root.path().join("sample_tmp");
     fs::create_dir_all(&sample_run_tmp).unwrap();
@@ -284,7 +275,6 @@ while True:
     assert!(rendered.contains("[Nn][Oo][Ee][Xx][Pp]_[Ss][Ee][Cc][Rr][Ee][Tt]"));
     assert!(rendered.contains("[Nn][Oo][Ee][Xx][Pp]_[Pp][Aa][Ll][Aa][Cc][Ee]_"));
 
-    // Spawn in Plan mode (`read_only_workspace = true`).
     let mut plan_spec = PiLaunchSpec::new(ext.clone(), ws.clone());
     plan_spec.explicit_binary = Some(prober.clone());
     plan_spec.verification = PiBinaryVerification::PinnedSha256(sha.clone());
@@ -299,104 +289,67 @@ while True:
         default_data_dir: Some(gray_support.clone()),
         agent_dir: Some(agent_dir.clone()),
         session_file: Some(own_sess.clone()),
-        read_only_paths: Vec::new(),
         read_only_workspace: true,
         loopback_proxy_port: Some(45123),
-        allow_outbound_network: false,
-        allow_unsandboxed: false,
-        hook_active: false,
+        ..PiSandboxPolicy::default()
     };
 
     let plan_proc = PiProcess::spawn(&plan_spec, None).expect("spawn plan sandboxed prober");
     assert!(plan_proc.is_sandboxed());
 
-    async fn probe(proc: &PiProcess, op: &str, path: PathBuf) -> Value {
-        let target = path.to_string_lossy().into_owned();
-        let resp = proc
-            .send_command(
-                "probe",
-                json!({ "op": op, "target": target }),
-                Duration::from_secs(5),
-            )
-            .await
-            .expect("probe rpc");
-        resp.data.unwrap_or(Value::Null)
-    }
-
-    // Allowed reads: own workspace file & own session file.
-    let ok_ws = probe(&plan_proc, "read", ws_ok.clone()).await;
+    let ok_ws = probe(&plan_proc, "read", &ws_ok).await;
     assert_eq!(ok_ws["ok"], true, "{ok_ws}");
     assert_eq!(ok_ws["data"], "ALLOWED_WORKSPACE_FILE");
+    assert_eq!(probe(&plan_proc, "read", &own_sess).await["ok"], true);
 
-    let ok_sess = probe(&plan_proc, "read", own_sess.clone()).await;
-    assert_eq!(ok_sess["ok"], true, "{ok_sess}");
-
-    // Blocked reads: .noexp_secret (both in data_dir AND inside workspace!), .noexp_palace_*.secret,
-    // SQLite DB, sibling session, prefix-collision conv-10.jsonl, and sibling build data dir.
     for (label, forbidden) in [
-        ("data_dir .noexp_secret", data_secret),
-        ("data_dir .noexp_palace_*.secret", data_palace),
-        ("data_dir sqlite db", data_db),
-        ("workspace .noexp_secret", ws_secret.clone()),
-        ("workspace .noexp_palace_*.secret", ws_palace),
-        ("sibling session", other_sess),
-        ("prefix-collision conv-10.jsonl", collision_sess),
-        ("sibling gray build data dir", gray_file),
+        ("data_dir .noexp_secret", &data_secret),
+        ("data_dir .noexp_palace_*.secret", &data_palace),
+        ("data_dir sqlite db", &data_db),
+        ("workspace .noexp_secret", &ws_secret),
+        ("workspace .noexp_palace_*.secret", &ws_palace),
+        ("sibling session", &other_sess),
+        ("prefix-collision conv-10.jsonl", &collision_sess),
+        ("sibling gray build data dir", &gray_file),
     ] {
         let blocked = probe(&plan_proc, "read", forbidden).await;
         assert_eq!(
             blocked["ok"], false,
-            "macOS sandbox MUST block reading {label}: {blocked}"
+            "macOS sandbox MUST block {label}: {blocked}"
         );
     }
 
-    if let Some(ssh) = real_home_ssh {
-        if ssh.exists() {
-            let blocked_ssh = probe(&plan_proc, "listdir", ssh).await;
-            assert_eq!(
-                blocked_ssh["ok"], false,
-                "macOS sandbox MUST block listing real ~/.ssh: {blocked_ssh}"
-            );
-        }
+    if let Some(ssh) = real_home_ssh.filter(|p| p.exists()) {
+        let blocked_ssh = probe(&plan_proc, "listdir", &ssh).await;
+        assert_eq!(
+            blocked_ssh["ok"], false,
+            "must block real ~/.ssh: {blocked_ssh}"
+        );
     }
 
-    // Plan mode MUST block workspace writes while still allowing own session file writes.
-    let blocked_plan_write = probe(&plan_proc, "write", ws.join("plan_forbidden.txt")).await;
-    assert_eq!(
-        blocked_plan_write["ok"], false,
-        "Plan mode must block workspace writes: {blocked_plan_write}"
-    );
+    let blocked_plan_write = probe(&plan_proc, "write", &ws.join("plan_forbidden.txt")).await;
+    assert_eq!(blocked_plan_write["ok"], false, "{blocked_plan_write}");
     assert!(!ws.join("plan_forbidden.txt").exists());
-
-    let allowed_sess_write = probe(&plan_proc, "write", own_sess.clone()).await;
-    assert_eq!(
-        allowed_sess_write["ok"], true,
-        "Own session file must remain writable: {allowed_sess_write}"
-    );
+    assert_eq!(probe(&plan_proc, "write", &own_sess).await["ok"], true);
     plan_proc.shutdown_gracefully(Duration::from_secs(2)).await;
 
-    // Writable workspace (`Yolo` mode) permits ordinary workspace writes, STILL blocks `.noexp_secret` writes!
     let mut yolo_spec = plan_spec;
     yolo_spec.sandbox.read_only_workspace = false;
     let yolo_proc = PiProcess::spawn(&yolo_spec, None).expect("spawn yolo sandboxed prober");
-    let ok_write = probe(&yolo_proc, "write", ws.join("yolo_ok.txt")).await;
-    assert_eq!(ok_write["ok"], true, "{ok_write}");
-    let blocked_secret_write = probe(&yolo_proc, "write", ws_secret).await;
     assert_eq!(
-        blocked_secret_write["ok"], false,
-        "Even writable workspace must block writing .noexp_secret: {blocked_secret_write}"
+        probe(&yolo_proc, "write", &ws.join("yolo_ok.txt")).await["ok"],
+        true
     );
+    assert_eq!(probe(&yolo_proc, "write", &ws_secret).await["ok"], false);
     yolo_proc.shutdown_gracefully(Duration::from_secs(2)).await;
 
-    // 3. Nested sensitive directories strictly inside `workspace_root`:
-    //    `<ws>/.worktrees/sibling/secret.txt` AND `<ws>/nested_data` (with `agent_dir` + `session_file` inside `nested_data`!).
-    let nested_wt_dir = ws.join(".worktrees").join("sibling");
+    let nested_wt_dir = ws.join(".worktrees/sibling");
     let nested_data = ws.join("nested_data");
-    let nested_agent = nested_data.join("pi").join("agent");
-    let nested_sessions = nested_data.join("pi").join("sessions");
-    fs::create_dir_all(&nested_wt_dir).unwrap();
-    fs::create_dir_all(&nested_agent).unwrap();
-    fs::create_dir_all(&nested_sessions).unwrap();
+    let nested_agent = nested_data.join("pi/agent");
+    let nested_sessions = nested_data.join("pi/sessions");
+    for d in [&nested_wt_dir, &nested_agent, &nested_sessions] {
+        fs::create_dir_all(d).unwrap();
+    }
 
     let nested_wt_secret = nested_wt_dir.join("secret.txt");
     let nested_other_sess = nested_sessions.join("other.jsonl");
@@ -407,7 +360,7 @@ while True:
     fs::write(&nested_own_sess, "{\"type\":\"session\",\"version\":3}\n").unwrap();
     fs::write(&nested_agent_models, "{\"providers\":{}}\n").unwrap();
 
-    let mut nested_spec = PiLaunchSpec::new(ext.clone(), ws.clone());
+    let mut nested_spec = PiLaunchSpec::new(ext, ws.clone());
     nested_spec.explicit_binary = Some(prober);
     nested_spec.verification = PiBinaryVerification::PinnedSha256(sha);
     nested_spec.agent_dir = Some(nested_agent.clone());
@@ -416,41 +369,36 @@ while True:
         session_dir: Some(nested_sessions),
     };
     nested_spec.sandbox = PiSandboxPolicy {
-        workspace_root: Some(ws.clone()),
-        data_dir: Some(nested_data.clone()),
-        default_data_dir: None,
+        workspace_root: Some(ws),
+        data_dir: Some(nested_data),
         agent_dir: Some(nested_agent),
         session_file: Some(nested_own_sess.clone()),
-        read_only_paths: Vec::new(),
-        read_only_workspace: false,
         loopback_proxy_port: Some(45123),
-        allow_outbound_network: false,
-        allow_unsandboxed: false,
-        hook_active: false,
+        ..PiSandboxPolicy::default()
     };
 
     let nested_proc = PiProcess::spawn(&nested_spec, None).expect("spawn nested-deny prober");
-    let blocked_nested_wt = probe(&nested_proc, "read", nested_wt_secret).await;
     assert_eq!(
-        blocked_nested_wt["ok"], false,
-        "macOS sandbox MUST block <ws>/.worktrees/sibling/secret.txt: {blocked_nested_wt}"
+        probe(&nested_proc, "read", &nested_wt_secret).await["ok"],
+        false
     );
-    let blocked_nested_other = probe(&nested_proc, "read", nested_other_sess).await;
     assert_eq!(
-        blocked_nested_other["ok"], false,
-        "macOS sandbox MUST block sibling session inside <ws>/nested_data: {blocked_nested_other}"
+        probe(&nested_proc, "read", &nested_other_sess).await["ok"],
+        false
     );
-    let blocked_models_overwrite = probe(&nested_proc, "write", nested_agent_models.clone()).await;
     assert_eq!(
-        blocked_models_overwrite["ok"], false,
-        "agent_dir/models.json must remain read-only even inside <ws>: {blocked_models_overwrite}"
+        probe(&nested_proc, "write", &nested_agent_models).await["ok"],
+        false
     );
-    let ok_nested_models = probe(&nested_proc, "read", nested_agent_models).await;
-    assert_eq!(ok_nested_models["ok"], true, "{ok_nested_models}");
-    let ok_nested_own_sess = probe(&nested_proc, "write", nested_own_sess).await;
-    assert_eq!(ok_nested_own_sess["ok"], true, "{ok_nested_own_sess}");
-    let ok_nested_ws_file = probe(&nested_proc, "read", ws_ok).await;
-    assert_eq!(ok_nested_ws_file["ok"], true, "{ok_nested_ws_file}");
+    assert_eq!(
+        probe(&nested_proc, "read", &nested_agent_models).await["ok"],
+        true
+    );
+    assert_eq!(
+        probe(&nested_proc, "write", &nested_own_sess).await["ok"],
+        true
+    );
+    assert_eq!(probe(&nested_proc, "read", &ws_ok).await["ok"], true);
     nested_proc
         .shutdown_gracefully(Duration::from_secs(2))
         .await;
@@ -492,7 +440,6 @@ async fn cancel_and_drop_kill_entire_pi_process_tree_leaving_zero_orphans() {
         .await;
     assert_pid_terminated(gpid_cancel, "cancel_and_kill_tree").await;
 
-    // Also verify synchronous `Drop` of `PiProcess` kills the entire process group immediately.
     let pid_file_drop = ws.join("grandchild_drop.pid");
     let forker_drop = dir.path().join("pi-tree-drop");
     make_executable(
@@ -522,27 +469,37 @@ async fn cancel_and_drop_kill_entire_pi_process_tree_leaving_zero_orphans() {
 
 #[cfg(target_os = "macos")]
 #[tokio::test]
-async fn macos_sandbox_ignores_sensitive_and_appdata_read_only_paths_and_symlinks() {
+async fn macos_sandbox_ignores_sensitive_and_apfs_mixed_case_read_only_paths_and_symlinks() {
+    use drivers::pi::sandbox::is_allowed_pi_read_only_path;
+
     let root = tempdir().expect("tempdir");
     let data_dir = root.path().join("app_data");
-    let sessions_dir = data_dir.join("pi").join("sessions");
-    let skills_dir = data_dir.join("pi").join("skills").join("allowed");
-    let agent_dir = data_dir.join("pi").join("agent");
+    let sessions_dir = data_dir.join("pi/sessions");
+    let palaces_dir = data_dir.join("palaces");
+    let skills_dir = data_dir.join("pi/skills/allowed");
+    let agent_dir = data_dir.join("pi/agent");
     let ws = root.path().join("ws");
-    fs::create_dir_all(&sessions_dir).unwrap();
-    fs::create_dir_all(&skills_dir).unwrap();
-    fs::create_dir_all(&agent_dir).unwrap();
-    fs::create_dir_all(&ws).unwrap();
+    for d in [&sessions_dir, &palaces_dir, &skills_dir, &agent_dir, &ws] {
+        fs::create_dir_all(d).unwrap();
+    }
 
     let secret_file = data_dir.join(".noexp_secret");
     let other_session = sessions_dir.join("other_conv.jsonl");
+    let palace_note = palaces_dir.join("vault.txt");
     let allowed_skill = skills_dir.join("SKILL.md");
     fs::write(&secret_file, "TOP_SECRET_KEY").unwrap();
     fs::write(&other_session, "OTHER_CONV_TRANSCRIPT").unwrap();
+    fs::write(&palace_note, "PALACE_NOTE_SECRET").unwrap();
     fs::write(&allowed_skill, "SKILL_OK").unwrap();
 
     let session_symlink = ws.join("leak_session_link.jsonl");
     std::os::unix::fs::symlink(&other_session, &session_symlink).unwrap();
+
+    // APFS mixed-case & non-existent tail paths (#132 Finding #4):
+    let apfs_mixed_missing_palace = data_dir.join("PALACES/nonexistent_new.txt");
+    let apfs_mixed_missing_sess = data_dir.join("PI/sessions/missing_other/session.jsonl");
+    let apfs_mixed_existing_palace = data_dir.join("PALACES/vault.txt");
+    let dotdot_escape = skills_dir.join("../../../PALACES/nonexistent_new.txt");
 
     let ext = root.path().join("noexp-ext");
     fs::write(&ext, "// ext\n").unwrap();
@@ -552,64 +509,83 @@ async fn macos_sandbox_ignores_sensitive_and_appdata_read_only_paths_and_symlink
         secret_file.clone(),
         other_session.clone(),
         session_symlink.clone(),
+        apfs_mixed_missing_palace.clone(),
+        apfs_mixed_missing_sess.clone(),
+        apfs_mixed_existing_palace.clone(),
+        dotdot_escape.clone(),
         data_dir.clone(),
         allowed_skill.clone(),
     ];
     if let Some(home) = kernel::home_dir() {
-        ro_paths.push(home.join(".ssh").join("id_rsa"));
-        ro_paths.push(home.join(".aws").join("credentials"));
+        ro_paths.push(home.join(".ssh/id_rsa"));
+        ro_paths.push(home.join(".SSH/nonexistent_id_ed25519"));
+        ro_paths.push(home.join(".Aws/nonexistent_credentials"));
         ro_paths.push(home);
     }
 
     let policy = PiSandboxPolicy {
         workspace_root: Some(ws.clone()),
         data_dir: Some(data_dir.clone()),
-        default_data_dir: None,
         agent_dir: Some(agent_dir.clone()),
-        session_file: None,
-        read_only_paths: ro_paths.clone(),
+        read_only_paths: ro_paths,
         read_only_workspace: true,
         loopback_proxy_port: Some(45124),
-        allow_outbound_network: false,
-        allow_unsandboxed: false,
-        hook_active: false,
+        ..PiSandboxPolicy::default()
     };
+
+    if let Some(home) = kernel::home_dir() {
+        for forbidden_ro in [
+            &apfs_mixed_missing_palace,
+            &apfs_mixed_missing_sess,
+            &apfs_mixed_existing_palace,
+            &dotdot_escape,
+            &home.join(".SSH/nonexistent_id_ed25519"),
+            &home.join(".Aws/nonexistent_credentials"),
+        ] {
+            assert!(
+                !is_allowed_pi_read_only_path(forbidden_ro, &policy, &home),
+                "APFS mixed-case or .. path MUST be rejected by is_allowed_pi_read_only_path: {}",
+                forbidden_ro.display()
+            );
+        }
+    }
 
     let run_tmp = root.path().join("ro_tmp");
     fs::create_dir_all(&run_tmp).unwrap();
     let profile = build_pi_macos_sandbox_profile(&policy, &run_tmp).expect("render profile");
-    assert!(
-        !profile.contains("other_conv.jsonl"),
-        "Seatbelt profile must never emit read-allow for <data_dir>/pi/sessions/*: {profile}"
-    );
+    for leaked in [
+        "other_conv.jsonl",
+        "PALACES",
+        "nonexistent_id_ed25519",
+        "vault.txt",
+    ] {
+        assert!(
+            !profile.contains(leaked),
+            "Seatbelt profile must never emit read-allow for '{leaked}': {profile}"
+        );
+    }
     assert!(
         profile.contains("SKILL.md"),
-        "Seatbelt profile must still allow managed <data_dir>/pi/skills/*: {profile}"
+        "must still allow managed pi/skills/*: {profile}"
+    );
+
+    // Synthetic mixed-case nested data_dir under workspace_root (`589-590` regression check):
+    let synth_ws = root.path().join("synth_ws");
+    fs::create_dir_all(&synth_ws).unwrap();
+    let mixed_nested_dd = root.path().join("SYNTH_WS/nested_dd_missing");
+    let synth_pol = PiSandboxPolicy {
+        workspace_root: Some(synth_ws),
+        data_dir: Some(mixed_nested_dd),
+        ..PiSandboxPolicy::default()
+    };
+    let synth_prof = build_pi_macos_sandbox_profile(&synth_pol, &run_tmp).expect("synth profile");
+    assert!(
+        synth_prof.contains("synth_ws/nested_dd_missing"),
+        "mixed-case nested data_dir inside ws must be re-denied in SBPL: {synth_prof}"
     );
 
     let prober = root.path().join("pi-ro-prober");
-    make_executable(
-        &prober,
-        r#"#!/usr/bin/env python3
-import json, sys
-
-while True:
-    raw = sys.stdin.buffer.readline()
-    if not raw:
-        break
-    req = json.loads(raw.decode("utf-8"))
-    target = req.get("target")
-    try:
-        with open(target, "rb") as f:
-            data = f.read().decode("utf-8", "replace")
-        res = {"ok": True, "data": data}
-    except Exception as exc:
-        res = {"ok": False, "err": str(exc)}
-    out = {"id": req.get("id"), "type": "response", "command": req.get("type"), "success": True, "data": res}
-    sys.stdout.buffer.write(json.dumps(out).encode("utf-8") + b"\n")
-    sys.stdout.buffer.flush()
-"#,
-    );
+    make_executable(&prober, PROBER_SCRIPT);
     let sha = sha256_file(&prober).unwrap();
     let mut spec = PiLaunchSpec::new(ext, ws);
     spec.explicit_binary = Some(prober);
@@ -618,35 +594,22 @@ while True:
     spec.sandbox = policy;
 
     let proc = PiProcess::spawn(&spec, None).expect("spawn confined prober");
-    for blocked in [&secret_file, &other_session, &session_symlink] {
-        let resp = proc
-            .send_command(
-                "probe",
-                json!({ "target": blocked.to_string_lossy() }),
-                Duration::from_secs(5),
-            )
-            .await
-            .expect("probe blocked");
+    for blocked in [
+        &secret_file,
+        &other_session,
+        &session_symlink,
+        &palace_note,
+        &apfs_mixed_existing_palace,
+    ] {
+        let res = probe(&proc, "read", blocked).await;
         assert_eq!(
-            resp.data.as_ref().and_then(|d| d["ok"].as_bool()),
-            Some(false),
-            "sandbox must deny reading {} even when injected into read_only_paths: {:?}",
-            blocked.display(),
-            resp.data
+            res["ok"],
+            false,
+            "sandbox must deny reading {} even via mixed-case read_only_paths: {res}",
+            blocked.display()
         );
     }
-    let ok_resp = proc
-        .send_command(
-            "probe",
-            json!({ "target": allowed_skill.to_string_lossy() }),
-            Duration::from_secs(5),
-        )
-        .await
-        .expect("probe allowed skill");
-    assert_eq!(
-        ok_resp.data.as_ref().and_then(|d| d["ok"].as_bool()),
-        Some(true)
-    );
+    assert_eq!(probe(&proc, "read", &allowed_skill).await["ok"], true);
     proc.shutdown_gracefully(Duration::from_secs(2)).await;
 }
 
@@ -656,14 +619,13 @@ async fn macos_sandbox_refuses_sensitive_workspace_roots_and_blocks_mixed_case_s
     let root = tempdir().expect("tempdir");
     let run_tmp = root.path().join("run_tmp");
     let data_dir = root.path().join("app_data");
-    let sessions_dir = data_dir.join("pi").join("sessions");
-    let scratch_dir = data_dir.join("pi").join("scratch");
+    let sessions_dir = data_dir.join("pi/sessions");
+    let scratch_dir = data_dir.join("pi/scratch");
     let managed_wt_root = data_dir.join("worktrees");
     let managed_wt_a = managed_wt_root.join("fanout-a");
     let managed_wt_b = managed_wt_root.join("fanout-b");
     let managed_doc_leaf = data_dir.join("Documents/noexp/2026-12-05/proj-abc");
-    let repo_dir = root.path().join("repo");
-    let worktrees_parent = repo_dir.join(".worktrees");
+    let worktrees_parent = root.path().join("repo/.worktrees");
     let child_wt = worktrees_parent.join("wt-child");
     let ws = root.path().join("ws_case");
     for d in [
@@ -685,7 +647,7 @@ async fn macos_sandbox_refuses_sensitive_workspace_roots_and_blocks_mixed_case_s
 
     let mut forbidden_ws = vec![
         data_dir.clone(),
-        sessions_dir.clone(),
+        sessions_dir,
         data_dir.join("cua-driver"),
         data_dir.join("unknown_state"),
         data_dir.join("Documents"),
@@ -693,13 +655,11 @@ async fn macos_sandbox_refuses_sensitive_workspace_roots_and_blocks_mixed_case_s
         data_dir.join("Palaces/x"),
         data_dir.join("PI/sessions/c1"),
         data_dir.join("Worktrees"),
-        managed_wt_root.clone(),
-        worktrees_parent.clone(),
+        managed_wt_root,
+        worktrees_parent,
     ];
     if let Some(home) = kernel::home_dir() {
-        forbidden_ws.push(home.join(".ssh"));
-        forbidden_ws.push(home.join(".ssh").join("keys"));
-        forbidden_ws.push(home.join(".aws"));
+        forbidden_ws.extend([home.join(".ssh"), home.join(".ssh/keys"), home.join(".aws")]);
     }
     for bad_ws in &forbidden_ws {
         let bad_policy = PiSandboxPolicy {
@@ -707,8 +667,7 @@ async fn macos_sandbox_refuses_sensitive_workspace_roots_and_blocks_mixed_case_s
             data_dir: Some(data_dir.clone()),
             ..PiSandboxPolicy::default()
         };
-        let err = build_pi_macos_sandbox_profile(&bad_policy, &run_tmp)
-            .expect_err("sensitive workspace_root must fail closed");
+        let err = build_pi_macos_sandbox_profile(&bad_policy, &run_tmp).unwrap_err();
         assert_eq!(err.code(), "PI-006", "ws={}: {err}", bad_ws.display());
     }
 
@@ -718,17 +677,13 @@ async fn macos_sandbox_refuses_sensitive_workspace_roots_and_blocks_mixed_case_s
             data_dir: Some(data_dir.clone()),
             ..PiSandboxPolicy::default()
         };
-        build_pi_macos_sandbox_profile(&ok_policy, &run_tmp)
-            .expect("managed scratch and isolated child worktree must remain allowed");
+        build_pi_macos_sandbox_profile(&ok_policy, &run_tmp).expect("allowed managed workspace");
     }
 
     let ext = root.path().join("noexp-ext");
     fs::write(&ext, "// ext\n").unwrap();
     let prober = root.path().join("pi-case-prober");
-    make_executable(
-        &prober,
-        "#!/usr/bin/env python3\nimport json, sys\nfor raw in sys.stdin.buffer:\n    req = json.loads(raw.decode('utf-8'))\n    try:\n        with open(req['target'], 'rb') as f: res = {'ok': True, 'len': len(f.read())}\n    except Exception as exc: res = {'ok': False, 'err': str(exc)}\n    sys.stdout.buffer.write(json.dumps({'id': req.get('id'), 'type': 'response', 'command': req.get('type'), 'success': True, 'data': res}).encode('utf-8') + b'\\n')\n    sys.stdout.buffer.flush()\n",
-    );
+    make_executable(&prober, PROBER_SCRIPT);
     let sha = sha256_file(&prober).unwrap();
     let mut spec = PiLaunchSpec::new(ext, managed_wt_a.clone());
     spec.explicit_binary = Some(prober);
@@ -736,8 +691,6 @@ async fn macos_sandbox_refuses_sensitive_workspace_roots_and_blocks_mixed_case_s
     spec.sandbox = PiSandboxPolicy {
         workspace_root: Some(managed_wt_a),
         data_dir: Some(data_dir),
-        read_only_workspace: false,
-        allow_outbound_network: false,
         ..PiSandboxPolicy::default()
     };
 
@@ -753,51 +706,33 @@ async fn macos_sandbox_refuses_sensitive_workspace_roots_and_blocks_mixed_case_s
     }
 
     let proc = PiProcess::spawn(&spec, None).expect("spawn worktree+case prober");
-    let own_resp = proc
-        .send_command(
-            "probe",
-            json!({ "target": wt_a_note.to_string_lossy() }),
-            Duration::from_secs(5),
-        )
-        .await
-        .expect("probe own wt");
-    assert_eq!(
-        own_resp.data.as_ref().and_then(|d| d["ok"].as_bool()),
-        Some(true),
-        "Seatbelt must allow own managed worktree file: {:?}",
-        own_resp.data
-    );
+    assert_eq!(probe(&proc, "read", &wt_a_note).await["ok"], true);
     for target in [&wt_b_secret, &wt_a_secret, &wt_a_palace, &wt_a_db] {
-        let resp = proc
-            .send_command(
-                "probe",
-                json!({ "target": target.to_string_lossy() }),
-                Duration::from_secs(5),
-            )
-            .await
-            .expect("probe");
+        let res = probe(&proc, "read", target).await;
         assert_eq!(
-            resp.data.as_ref().and_then(|d| d["ok"].as_bool()),
-            Some(false),
-            "Seatbelt MUST block sibling worktree & mixed-case secret/DB {}: {:?}",
-            target.display(),
-            resp.data
+            res["ok"],
+            false,
+            "Seatbelt MUST block {}: {res}",
+            target.display()
         );
     }
     proc.shutdown_gracefully(Duration::from_secs(2)).await;
 }
 
 #[test]
-fn linux_bwrap_and_property_tests_enforce_network_isolated_sessions_and_case_insensitive_secrets() {
-    use drivers::pi::sandbox::{build_pi_linux_bwrap_args, is_allowed_pi_read_only_path};
+fn linux_bwrap_large_repo_and_property_tests_enforce_confinement_and_prefix_guards() {
+    use drivers::pi::sandbox::{
+        build_pi_linux_bwrap_args, collect_protected_files_bounded, is_allowed_pi_read_only_path,
+        is_under_denied_prefix,
+    };
 
     let root = tempdir().expect("tempdir");
     let home = root.path().join("fake_home");
     let ssh = home.join(".ssh");
     let run_tmp = root.path().join("run_tmp");
     let data_dir = root.path().join("data");
-    let agent_dir = data_dir.join("pi").join("agent");
-    let sessions_root = data_dir.join("pi").join("sessions");
+    let agent_dir = data_dir.join("pi/agent");
+    let sessions_root = data_dir.join("pi/sessions");
     let conv1_dir = sessions_root.join("conv-1");
     let conv2_dir = sessions_root.join("conv-2");
     let ws = root.path().join("workspace");
@@ -812,7 +747,6 @@ fn linux_bwrap_and_property_tests_enforce_network_isolated_sessions_and_case_ins
     fs::write(&conv1_sess, b"{}\n").unwrap();
     fs::write(&conv2_sess, b"{}\n").unwrap();
 
-    // Seed protected files inside workspace (mixed case!) to verify /dev/null bind masking.
     let ws_sec = ws.join(".NoExP_SeCrEt");
     let ws_db = ws.join("app.db");
     fs::write(&ws_sec, b"sec").unwrap();
@@ -826,18 +760,19 @@ fn linux_bwrap_and_property_tests_enforce_network_isolated_sessions_and_case_ins
         allow_outbound_network: false,
         ..PiSandboxPolicy::default()
     };
-    let net_err =
-        build_pi_linux_bwrap_args(&conflict_policy, &run_tmp, &home, &pi_bin, &[]).unwrap_err();
-    assert_eq!(net_err.code(), "PI-006", "{net_err}");
+    assert_eq!(
+        build_pi_linux_bwrap_args(&conflict_policy, &run_tmp, &home, &pi_bin, &[])
+            .unwrap_err()
+            .code(),
+        "PI-006"
+    );
 
-    // 2. Shared flat `sessions/conv-1.jsonl` or dir with sibling `.jsonl` -> fail-closed PI-006!
+    // 2. Shared flat `sessions/flat.jsonl` or dir with sibling `.jsonl` -> fail-closed PI-006!
     let flat_sess = sessions_root.join("flat.jsonl");
     fs::write(&flat_sess, b"{}\n").unwrap();
-    for bad_sess in [&flat_sess, &{
-        let sib = conv1_dir.join("other.jsonl");
-        fs::write(&sib, b"{}\n").unwrap();
-        conv1_sess.clone()
-    }] {
+    let sib = conv1_dir.join("other.jsonl");
+    fs::write(&sib, b"{}\n").unwrap();
+    for bad_sess in [&flat_sess, &conv1_sess] {
         let bad_pol = PiSandboxPolicy {
             workspace_root: Some(ws.clone()),
             data_dir: Some(data_dir.clone()),
@@ -845,18 +780,49 @@ fn linux_bwrap_and_property_tests_enforce_network_isolated_sessions_and_case_ins
             allow_outbound_network: true,
             ..PiSandboxPolicy::default()
         };
-        let err = build_pi_linux_bwrap_args(&bad_pol, &run_tmp, &home, &pi_bin, &[]).unwrap_err();
-        assert_eq!(err.code(), "PI-006", "{err}");
+        assert_eq!(
+            build_pi_linux_bwrap_args(&bad_pol, &run_tmp, &home, &pi_bin, &[])
+                .unwrap_err()
+                .code(),
+            "PI-006"
+        );
     }
-    fs::remove_file(conv1_dir.join("other.jsonl")).unwrap();
+    fs::remove_file(sib).unwrap();
 
-    // 3. Offline (`allow_outbound_network == false`, `loopback_proxy_port: None`) + isolated session dir:
-    //    emits `--unshare-net`, binds ONLY `conv-1`, never binds `sessions` or `conv-2`, and masks `.NoExP_SeCrEt` & `app.db`!
+    // 3. Offline + isolated session dir + >2,048-entry workspace with secrets in node_modules/.git/target (#132 #7)!
+    let nm_dir = ws.join("node_modules/pkg");
+    let git_dir = ws.join(".git/hooks");
+    let tgt_dir = ws.join("target/debug");
+    let tail_dir = ws.join("zzzz_after_2048");
+    for d in [&nm_dir, &git_dir, &tgt_dir, &tail_dir] {
+        fs::create_dir_all(d).unwrap();
+    }
+    for bucket in 0..23 {
+        let sub = ws.join(format!("src_{bucket:02}"));
+        fs::create_dir_all(&sub).unwrap();
+        for idx in 0..100 {
+            fs::write(sub.join(format!("f_{idx:03}.txt")), b"ok").unwrap();
+        }
+    }
+    let nm_sec = nm_dir.join(".noexp_secret");
+    let git_palace = git_dir.join(".noexp_palace_git.secret");
+    let tgt_db = tgt_dir.join("app.db-wal");
+    let tail_sec = tail_dir.join(".NOEXP_SECRET.bak");
+    let tail_db = tail_dir.join("noexp_workspace.db");
+    for p in [&nm_sec, &git_palace, &tgt_db, &tail_sec, &tail_db] {
+        fs::write(p, b"secret").unwrap();
+    }
+
+    // Fail-closed bound check when entry cap is exceeded (#132 #7):
+    let cap_err = collect_protected_files_bounded(&ws, true, &[], 128, &mut Vec::new())
+        .expect_err("exceeding bwrap scan entry bound must fail closed");
+    assert_eq!(cap_err.code(), "PI-006", "{cap_err}");
+
     let isolated_pol = PiSandboxPolicy {
         workspace_root: Some(ws.clone()),
         data_dir: Some(data_dir.clone()),
-        agent_dir: Some(agent_dir.clone()),
-        session_file: Some(conv1_sess.clone()),
+        agent_dir: Some(agent_dir),
+        session_file: Some(conv1_sess),
         read_only_workspace: true,
         loopback_proxy_port: None,
         allow_outbound_network: false,
@@ -869,7 +835,7 @@ fn linux_bwrap_and_property_tests_enforce_network_isolated_sessions_and_case_ins
         &pi_bin,
         &["--mode".into(), "rpc".into()],
     )
-    .expect("valid isolated bwrap args");
+    .expect("valid isolated bwrap args on 2,300+ file repo");
     assert!(bwrap_args.iter().any(|a| a == "--unshare-net"));
     let conv1_canon = fs::canonicalize(&conv1_dir).unwrap();
     let conv2_canon = fs::canonicalize(&conv2_dir).unwrap();
@@ -881,10 +847,16 @@ fn linux_bwrap_and_property_tests_enforce_network_isolated_sessions_and_case_ins
     assert!(!bwrap_args
         .windows(3)
         .any(|w| w[0] == "--bind" && Path::new(&w[1]) == sessions_canon));
-    for masked in [
-        fs::canonicalize(&ws_sec).unwrap(),
-        fs::canonicalize(&ws_db).unwrap(),
+    for secret_path in [
+        &ws_sec,
+        &ws_db,
+        &nm_sec,
+        &git_palace,
+        &tgt_db,
+        &tail_sec,
+        &tail_db,
     ] {
+        let masked = fs::canonicalize(secret_path).unwrap();
         assert!(
             bwrap_args
                 .windows(3)
@@ -894,31 +866,40 @@ fn linux_bwrap_and_property_tests_enforce_network_isolated_sessions_and_case_ins
         );
     }
 
-    // 4. Writable `ws == home` where `home/.config/gcloud` parent `.config` does NOT yet exist on disk:
-    //    bwrap MUST still emit `--tmpfs` + `--remount-ro` for nested missing-parent sensitive dirs!
+    // 4. Writable `ws == home` where `home/.config/gcloud` parent `.config` does NOT yet exist:
     assert!(!home.join(".config").exists());
     let home_ws_pol = PiSandboxPolicy {
         workspace_root: Some(home.clone()),
         data_dir: Some(data_dir.clone()),
-        read_only_workspace: false,
         allow_outbound_network: true,
         ..PiSandboxPolicy::default()
     };
     let home_args = build_pi_linux_bwrap_args(&home_ws_pol, &run_tmp, &home, &pi_bin, &[]).unwrap();
     let gcloud_expected = fs::canonicalize(&home).unwrap().join(".config/gcloud");
-    assert!(
-        home_args
-            .windows(2)
-            .any(|w| w[0] == "--tmpfs" && Path::new(&w[1]) == gcloud_expected),
-        "missing-parent nested sensitive dir must still be masked: {home_args:?}"
-    );
+    assert!(home_args
+        .windows(2)
+        .any(|w| w[0] == "--tmpfs" && Path::new(&w[1]) == gcloud_expected));
 
-    // 5. Property check (150 generated random case mutations + suffixes over secret & DB filenames):
+    // 5. Property checks: `is_under_denied_prefix` non-Normal fail-closed + 150 secret/DB case mutations
+    //    + APFS mixed-case denied-dir read_only_paths rejection!
+    assert!(is_under_denied_prefix(
+        Path::new("/tmp/a/../b"),
+        Path::new("/tmp/x")
+    ));
+    assert!(is_under_denied_prefix(
+        Path::new("/tmp/./b"),
+        Path::new("/tmp/x")
+    ));
+    #[cfg(any(target_os = "macos", windows))]
+    assert!(is_under_denied_prefix(
+        Path::new("/Users/Alice/.SSH/id_ed25519"),
+        Path::new("/Users/alice/.ssh")
+    ));
+
     let mut rng: u64 = 0x517C_C1B7_2722_0A95;
     let mut next_u64 = || {
         rng = rng.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = rng;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        let mut z = (rng ^ (rng >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
         z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
         z ^ (z >> 31)
     };
@@ -943,15 +924,13 @@ fn linux_bwrap_and_property_tests_enforce_network_isolated_sessions_and_case_ins
                 }
             })
             .collect();
-        let candidate = ws.join(&mutated);
         assert!(
-            !is_allowed_pi_read_only_path(&candidate, &isolated_pol, &home),
-            "case-mutated protected filename '{mutated}' must NEVER pass read_only_paths filter"
+            !is_allowed_pi_read_only_path(&ws.join(&mutated), &isolated_pol, &home),
+            "case-mutated protected filename '{mutated}' must NEVER pass read_only_paths"
         );
     }
 
-    // 6. Property check over 64 generated leaf slugs: `<data_dir>/worktrees/<slug>` allowed & sibling-isolated,
-    //    while `<data_dir>/worktrees` and `<other_data_dir>/worktrees/<slug>` always fail closed (`PI-006`).
+    // 6. Property check over 64 generated leaf slugs for isolated worktrees:
     let other_dd = root.path().join("other_data");
     let wt_shared = data_dir.join("worktrees");
     fs::create_dir_all(&wt_shared).unwrap();

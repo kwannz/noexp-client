@@ -1,5 +1,5 @@
-//! 职责：提供面向持久化 stdio JSON-RPC 2.0 子进程的严格 LF 分帧器与请求/通知会话封装。
-//! 边界与依赖：位于 `crates/drivers`，子进程统一且仅经 `crate::process` 派生与整树回收。
+//! 职责：提供面向持久化 stdio JSON-RPC 2.0 子进程的请求/通知会话封装。
+//! 边界与依赖：位于 `crates/drivers`，复用 `crate::jsonl_frame` 严格 LF 分帧器，子进程统一且仅经 `crate::process` 派生与整树回收。
 //! 核心不变量/约束：严格按 `0x0A`（兼容 `\r\n`）切分单帧（上限 32 MiB）；任何超时、取消、断流、畸形帧或句柄丢弃均立即终止整个子进程树。
 
 use std::collections::VecDeque;
@@ -7,16 +7,15 @@ use std::fmt;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use serde::Serialize;
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::{ChildStderr, ChildStdin, ChildStdout};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
+use crate::jsonl_frame::{encode_jsonl_record, FrameError, LineFramer, MAX_JSONL_RECORD_BYTES};
 use crate::process::{self, ManagedChild, ProcessSpec};
 
-pub const MAX_JSONRPC_LINE_BYTES: usize = 32 * 1024 * 1024;
 const READ_CHUNK_BYTES: usize = 8192;
 const STDERR_TAIL_CAP: usize = 8192;
 
@@ -62,80 +61,12 @@ impl fmt::Display for JsonRpcError {
 
 impl std::error::Error for JsonRpcError {}
 
-/// Strict LF (`0x0A`, optional `\r\n`) JSONL line framer that never splits on `U+2028`/`U+2029`.
-pub struct JsonlFramer {
-    buffer: Vec<u8>,
-    ready: VecDeque<String>,
-    limit: usize,
-}
-
-impl JsonlFramer {
-    pub fn new(limit: usize) -> Self {
-        Self {
-            buffer: Vec::new(),
-            ready: VecDeque::new(),
-            limit,
+impl From<FrameError> for JsonRpcError {
+    fn from(err: FrameError) -> Self {
+        Self::Framing {
+            detail: err.to_string(),
         }
     }
-
-    pub fn pop_ready(&mut self) -> Option<String> {
-        self.ready.pop_front()
-    }
-
-    pub fn push_bytes(&mut self, chunk: &[u8]) -> Result<(), JsonRpcError> {
-        let mut start = 0;
-        for (idx, &byte) in chunk.iter().enumerate() {
-            if byte != b'\n' {
-                continue;
-            }
-            let seg = &chunk[start..idx];
-            if self.buffer.len().saturating_add(seg.len()) > self.limit {
-                return Err(JsonRpcError::Framing {
-                    detail: format!("JSON-RPC line exceeded {} bytes", self.limit),
-                });
-            }
-            self.buffer.extend_from_slice(seg);
-            let mut raw = std::mem::take(&mut self.buffer);
-            if raw.last() == Some(&b'\r') {
-                raw.pop();
-            }
-            if raw.is_empty() {
-                return Err(JsonRpcError::Framing {
-                    detail: "JSON-RPC stream contained an empty line".to_string(),
-                });
-            }
-            let line = String::from_utf8(raw).map_err(|_| JsonRpcError::Framing {
-                detail: "JSON-RPC line is not valid UTF-8".to_string(),
-            })?;
-            self.ready.push_back(line);
-            start = idx + 1;
-        }
-        let tail = &chunk[start..];
-        if self.buffer.len().saturating_add(tail.len()) > self.limit {
-            return Err(JsonRpcError::Framing {
-                detail: format!("JSON-RPC line exceeded {} bytes", self.limit),
-            });
-        }
-        self.buffer.extend_from_slice(tail);
-        Ok(())
-    }
-
-    pub fn has_partial_bytes(&self) -> bool {
-        !self.buffer.is_empty()
-    }
-}
-
-pub fn encode_jsonrpc_line<T: Serialize>(value: &T, limit: usize) -> Result<Vec<u8>, JsonRpcError> {
-    let mut bytes = serde_json::to_vec(value).map_err(|err| JsonRpcError::Framing {
-        detail: format!("failed to serialize JSON-RPC message: {err}"),
-    })?;
-    if bytes.is_empty() || bytes.len() > limit || bytes.contains(&b'\n') || bytes.contains(&b'\r') {
-        return Err(JsonRpcError::Framing {
-            detail: format!("invalid encoded JSON-RPC frame (len={})", bytes.len()),
-        });
-    }
-    bytes.push(b'\n');
-    Ok(bytes)
 }
 
 fn spawn_stderr_drain(mut pipe: ChildStderr, sink: Arc<Mutex<String>>) -> JoinHandle<()> {
@@ -177,7 +108,8 @@ pub(crate) struct StdioJsonRpcSession {
     child: ManagedChild,
     stdin: ChildStdin,
     stdout: ChildStdout,
-    framer: JsonlFramer,
+    framer: LineFramer,
+    ready: VecDeque<String>,
     stderr_tail: Arc<Mutex<String>>,
     stderr_task: JoinHandle<()>,
     next_id: u64,
@@ -203,7 +135,8 @@ impl StdioJsonRpcSession {
             child,
             stdin,
             stdout,
-            framer: JsonlFramer::new(MAX_JSONRPC_LINE_BYTES),
+            framer: LineFramer::new(MAX_JSONL_RECORD_BYTES),
+            ready: VecDeque::new(),
             stderr_tail,
             stderr_task,
             next_id: 1,
@@ -230,7 +163,7 @@ impl StdioJsonRpcSession {
             Some(p) => json!({ "jsonrpc": "2.0", "method": method, "params": p }),
             None => json!({ "jsonrpc": "2.0", "method": method }),
         };
-        let encoded = encode_jsonrpc_line(&payload, MAX_JSONRPC_LINE_BYTES)?;
+        let encoded = encode_jsonl_record(&payload, MAX_JSONL_RECORD_BYTES)?;
         if self.stdin.write_all(&encoded).await.is_err() || self.stdin.flush().await.is_err() {
             if tokio::time::timeout(Duration::from_millis(50), &mut self.stderr_task)
                 .await
@@ -255,7 +188,7 @@ impl StdioJsonRpcSession {
         let req_id = self.next_id;
         self.next_id = self.next_id.saturating_add(1);
         let payload = json!({ "jsonrpc": "2.0", "id": req_id, "method": method, "params": params });
-        let encoded = encode_jsonrpc_line(&payload, MAX_JSONRPC_LINE_BYTES)?;
+        let encoded = encode_jsonl_record(&payload, MAX_JSONL_RECORD_BYTES)?;
         let after_ms = timeout.as_millis().min(u128::from(u64::MAX)) as u64;
 
         let outcome = tokio::select! {
@@ -282,7 +215,7 @@ impl StdioJsonRpcSession {
         }
         let mut chunk = [0u8; READ_CHUNK_BYTES];
         loop {
-            while let Some(line) = self.framer.pop_ready() {
+            while let Some(line) = self.ready.pop_front() {
                 if let Some(reply) = Self::match_response_line(&line, req_id)? {
                     return reply;
                 }
@@ -301,17 +234,12 @@ impl StdioJsonRpcSession {
                 {
                     self.stderr_task.abort();
                 }
-                if self.framer.has_partial_bytes() {
-                    return Err(JsonRpcError::Framing {
-                        detail: "JSON-RPC stream ended with an unterminated partial line"
-                            .to_string(),
-                    });
-                }
+                self.framer.finish()?;
                 return Err(JsonRpcError::TransportClosed {
                     stderr_tail: self.current_stderr(),
                 });
             }
-            self.framer.push_bytes(&chunk[..read])?;
+            self.ready.extend(self.framer.push(&chunk[..read])?);
         }
     }
 
@@ -384,25 +312,5 @@ impl StdioJsonRpcSession {
 impl Drop for StdioJsonRpcSession {
     fn drop(&mut self) {
         self.stderr_task.abort();
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn framer_reassembles_split_utf8_ignores_u2028_and_rejects_bad_frames() {
-        let mut framer = JsonlFramer::new(1024);
-        let payload = json!({ "jsonrpc": "2.0", "id": 1, "result": { "txt": "你好\u{2028}🌍" } });
-        let wire = encode_jsonrpc_line(&payload, 1024).expect("encode");
-        for chunk in wire.chunks(3) {
-            framer.push_bytes(chunk).expect("push chunk");
-        }
-        let line = framer.pop_ready().expect("complete line");
-        assert!(!framer.has_partial_bytes());
-        assert_eq!(serde_json::from_str::<Value>(&line).expect("json"), payload);
-        assert!(JsonlFramer::new(64).push_bytes(b"\r\n").is_err());
-        assert!(JsonlFramer::new(8).push_bytes(b"123456789\n").is_err());
     }
 }

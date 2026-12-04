@@ -6,6 +6,7 @@ mod actions;
 pub mod driver;
 mod image;
 mod protocol;
+mod session;
 pub mod tree_diff;
 
 pub use driver::{

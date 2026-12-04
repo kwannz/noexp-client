@@ -583,3 +583,360 @@ async fn health_check_reports_the_status_detail_when_cua_driver_is_installed_but
     );
     assert!(!health.contains("not installed"), "got {health:?}");
 }
+
+#[cfg(unix)]
+fn write_custom_mcp_peer(dir: &std::path::Path) -> (PathBuf, PathBuf, PathBuf, PathBuf, PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = dir.join("custom-cua-peer");
+    let cfg = dir.join("cfg.json");
+    let calls = dir.join("calls.jsonl");
+    let actions = dir.join("actions.jsonl");
+    let spawns = dir.join("spawns.jsonl");
+    std::fs::write(
+        &cfg,
+        json!({
+            "pid": 100,
+            "wid": 10,
+            "app": "Calculator",
+            "snapshotDelayMs": 0,
+            "listDelayMs": 0,
+            "crashMidAction": false,
+            "obsVal": "0"
+        })
+        .to_string(),
+    )
+    .expect("write cfg");
+    let script = r#"#!/usr/bin/env node
+import fs from "node:fs";
+import readline from "node:readline";
+import { fileURLToPath } from "node:url";
+
+const CFG = fileURLToPath(new URL("./cfg.json", import.meta.url));
+const CALLS = fileURLToPath(new URL("./calls.jsonl", import.meta.url));
+const ACTIONS = fileURLToPath(new URL("./actions.jsonl", import.meta.url));
+const SPAWNS = fileURLToPath(new URL("./spawns.jsonl", import.meta.url));
+fs.appendFileSync(SPAWNS, JSON.stringify({ pid: process.pid }) + "\n");
+
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\n");
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let seq = 0;
+
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+for await (const line of rl) {
+  if (!line.trim()) continue;
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "cua-driver", version: "0.73.0" } } });
+    continue;
+  }
+  if (msg.method === "notifications/initialized") continue;
+  const name = msg.params?.name ?? "";
+  const args = msg.params?.arguments ?? {};
+  const cfg = JSON.parse(fs.readFileSync(CFG, "utf8"));
+  fs.appendFileSync(CALLS, JSON.stringify({ name, args }) + "\n");
+
+  if (name === "list_windows") {
+    if (cfg.listDelayMs > 0) await sleep(cfg.listDelayMs);
+    send({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text: "ok" }], structuredContent: { current_space_id: 1, windows: [{ window_id: cfg.wid, pid: cfg.pid, app_name: cfg.app, title: cfg.app, is_on_screen: true, minimized: false, focused: true, accessible: true, z_index: 10 }] } } });
+    continue;
+  }
+  if (name === "get_window_state") {
+    if (cfg.snapshotDelayMs > 0) await sleep(cfg.snapshotDelayMs);
+    seq += 1;
+    const sid = `s${seq.toString(16).padStart(8, "0")}`;
+    send({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text: "ok" }], structuredContent: { snapshot_id: sid, pid: cfg.pid, window_id: cfg.wid, app_name: cfg.app, window_title: cfg.app, elements_complete: true, truncated: false, elements: [{ element_index: 0, depth: 0, role: "AXGroup", label: "Main", element_token: `${sid}:0`, enabled: true, actions: ["AXPress"] }, { element_index: 1, parent_index: 0, depth: 1, role: "AXButton", label: "Btn", element_token: `${sid}:1`, enabled: true, actions: ["AXPress"] }], observations: [{ role: "AXStaticText", parent_index: 0, depth: 1, label: "Display", value: String(cfg.obsVal ?? "0") }] } } });
+    continue;
+  }
+
+  // Mutating desktop action: record side-effect BEFORE sending reply!
+  fs.appendFileSync(ACTIONS, JSON.stringify({ name, args }) + "\n");
+  if (cfg.crashMidAction) {
+    process.stderr.write("simulated crash after OS side-effect before reply\n");
+    process.exit(1);
+  }
+  send({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text: "ok" }], structuredContent: { effect: "confirmed", route: "accessibility", delivery: { mode: args.delivery_mode ?? "background", delivered_count: 1 } } } });
+}
+"#;
+    std::fs::write(&bin, script).expect("write peer");
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    (bin, cfg, calls, actions, spawns)
+}
+
+#[cfg(unix)]
+fn count_jsonl(path: &std::path::Path) -> Vec<serde_json::Value> {
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    raw.lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| serde_json::from_str(l).expect("jsonl line"))
+        .collect()
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn global_stop_during_pre_or_post_snapshot_and_queued_op_lock_never_dispatches_actions() {
+    use std::time::{Duration, Instant};
+
+    let dir = tempdir().expect("tempdir");
+    let (bin, cfg_path, calls_log, actions_log, _) = write_custom_mcp_peer(dir.path());
+    let driver = CuaDriver::new(CuaDriverConfig {
+        binary_path: Some(bin),
+        ..CuaDriverConfig::test_isolated()
+    });
+
+    // Warm window_cache so execute_action(verify_effect: true) enters pre-action capture_raw_snapshot directly.
+    assert_eq!(driver.list_windows(None).await.expect("warm").len(), 1);
+    std::fs::write(
+        &cfg_path,
+        json!({ "pid": 100, "wid": 10, "app": "Calculator", "snapshotDelayMs": 4000, "listDelayMs": 0, "crashMidAction": false, "obsVal": "0" }).to_string(),
+    )
+    .unwrap();
+
+    let mk_req = |verify: bool| ComputerActionRequest {
+        action: ComputerAction::PressKey {
+            combo: "return".into(),
+            app: None,
+            window_id: None,
+        },
+        app: Some("Calculator".into()),
+        window_id: Some("10".into()),
+        window_title: None,
+        target_label: None,
+        headed: false,
+        verify_effect: verify,
+        timeout_ms: None,
+    };
+
+    // 1. Deterministic test: Caller 1 in pre-action snapshot + Callers 2 & 3 queued on op_lock.
+    let d1 = driver.clone();
+    let h1 = tokio::spawn(async move { d1.execute_action(&mk_req(true)).await });
+    let wait_started = Instant::now();
+    while !count_jsonl(&calls_log)
+        .iter()
+        .any(|c| c["name"] == "get_window_state")
+    {
+        assert!(wait_started.elapsed() < Duration::from_secs(5));
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let (d2, d3) = (driver.clone(), driver.clone());
+    let h2 = tokio::spawn(async move { d2.execute_action(&mk_req(false)).await });
+    let h3 = tokio::spawn(async move { d3.execute_action(&mk_req(true)).await });
+    tokio::time::sleep(Duration::from_millis(25)).await;
+
+    let stopped_at = Instant::now();
+    assert!(driver.cancel_active().await.expect("cancel_active"));
+    for (label, handle) in [
+        ("in-flight pre-snapshot", h1),
+        ("queued #1", h2),
+        ("queued #2", h3),
+    ] {
+        let res = tokio::time::timeout(Duration::from_secs(1), handle)
+            .await
+            .expect(label)
+            .expect("join");
+        assert!(
+            matches!(res, Err(kernel::AppError::Cancelled(_))),
+            "{label} must propagate Cancelled, got {res:?}"
+        );
+    }
+    assert!(stopped_at.elapsed() < Duration::from_secs(1));
+    assert!(
+        count_jsonl(&actions_log).is_empty(),
+        "Global Stop during pre-action snapshot or queued on op_lock MUST dispatch 0 desktop actions"
+    );
+
+    // 2. Post-action snapshot cancellation MUST also propagate AppError::Cancelled instead of being swallowed.
+    std::fs::write(
+        &cfg_path,
+        json!({ "pid": 100, "wid": 10, "app": "Calculator", "snapshotDelayMs": 0, "listDelayMs": 0, "crashMidAction": false, "obsVal": "1" }).to_string(),
+    )
+    .unwrap();
+    // Seed baseline cache for the exact verification scope (interactive_only=false, compact=true, max_depth=Some(10)).
+    driver
+        .snapshot(&ComputerSnapshotRequest {
+            app: Some("Calculator".into()),
+            window_id: Some("10".into()),
+            surface: Some("window".into()),
+            interactive_only: false,
+            compact: true,
+            max_depth: Some(10),
+            ..Default::default()
+        })
+        .await
+        .expect("seed baseline");
+    std::fs::write(
+        &cfg_path,
+        json!({ "pid": 100, "wid": 10, "app": "Calculator", "snapshotDelayMs": 4000, "listDelayMs": 0, "crashMidAction": false, "obsVal": "2" }).to_string(),
+    )
+    .unwrap();
+    let d_post = driver.clone();
+    let h_post = tokio::spawn(async move { d_post.execute_action(&mk_req(true)).await });
+    while count_jsonl(&actions_log).is_empty() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    assert!(driver.cancel_active().await.expect("cancel post-snapshot"));
+    let post_res = tokio::time::timeout(Duration::from_secs(1), h_post)
+        .await
+        .expect("post timeout")
+        .expect("join");
+    assert!(
+        matches!(post_res, Err(kernel::AppError::Cancelled(_))),
+        "Post-action snapshot cancellation must not be swallowed: {post_res:?}"
+    );
+    assert_eq!(count_jsonl(&actions_log).len(), 1);
+
+    // 3. Property test over 20 generated concurrency & stop-timing schedules:
+    //    ∀ (queue_depth, verify_mask, stop_delay_ms): ZERO actions ever execute AFTER cancel_active() completes!
+    let mut rng: u64 = 0x9E37_79B9_7F4A_7C15;
+    let mut next_u64 = || {
+        rng = rng.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = (rng ^ (rng >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    };
+    for case_idx in 0..20 {
+        let snap_delay = 50 + (next_u64() % 40);
+        let list_delay = 30 + (next_u64() % 30);
+        std::fs::write(
+            &cfg_path,
+            json!({ "pid": 100, "wid": 10 + case_idx, "app": "Calculator", "snapshotDelayMs": snap_delay, "listDelayMs": list_delay, "crashMidAction": false, "obsVal": "0" }).to_string(),
+        )
+        .unwrap();
+        let depth = ((next_u64() % 4) + 2) as usize;
+        let mask = next_u64();
+        let mut handles = Vec::with_capacity(depth);
+        for i in 0..depth {
+            let drv = driver.clone();
+            let verify = ((mask >> i) & 1) == 1;
+            let req = ComputerActionRequest {
+                window_id: Some((10 + case_idx).to_string()),
+                ..mk_req(verify)
+            };
+            handles.push(tokio::spawn(async move { drv.execute_action(&req).await }));
+        }
+        tokio::time::sleep(Duration::from_millis(next_u64() % 20)).await;
+        driver.cancel_active().await.expect("prop cancel");
+        let count_at_stop = count_jsonl(&actions_log).len();
+        for h in handles {
+            let out = tokio::time::timeout(Duration::from_secs(2), h)
+                .await
+                .expect("prop task join")
+                .expect("join");
+            if out.is_err() {
+                assert!(
+                    matches!(out, Err(kernel::AppError::Cancelled(_))),
+                    "case {case_idx}: {out:?}"
+                );
+            }
+        }
+        let count_after = count_jsonl(&actions_log).len();
+        assert_eq!(
+            count_after, count_at_stop,
+            "case {case_idx}: queued op_lock caller dispatched action AFTER Global Stop ({count_at_stop} -> {count_after})"
+        );
+    }
+
+    // 4. Fresh caller in the new stop_epoch succeeds normally once Global Stop is over.
+    std::fs::write(
+        &cfg_path,
+        json!({ "pid": 100, "wid": 10, "app": "Calculator", "snapshotDelayMs": 0, "listDelayMs": 0, "crashMidAction": false, "obsVal": "9" }).to_string(),
+    )
+    .unwrap();
+    let ok = driver
+        .execute_action(&mk_req(false))
+        .await
+        .expect("fresh post-stop call");
+    assert!(ok.ok);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn mutating_action_mid_reply_crash_never_auto_retries_and_clears_session_caches() {
+    let dir = tempdir().expect("tempdir");
+    let (bin, cfg_path, _, actions_log, spawns_log) = write_custom_mcp_peer(dir.path());
+    let driver = CuaDriver::new(CuaDriverConfig {
+        binary_path: Some(bin),
+        ..CuaDriverConfig::test_isolated()
+    });
+
+    // 1. Capture snapshot on child #1 (populates snapshot_owners["s00000001"] = (100, 10) & window_cache["10"]).
+    let snap = driver
+        .snapshot(&ComputerSnapshotRequest {
+            app: Some("Calculator".into()),
+            window_id: Some("10".into()),
+            ..Default::default()
+        })
+        .await
+        .expect("snap1");
+    assert_eq!(snap.snapshot_id, "s00000001");
+    assert_eq!(count_jsonl(&spawns_log).len(), 1);
+
+    // 2. Mutating action crashes AFTER executing OS side-effect & BEFORE writing JSON-RPC reply.
+    std::fs::write(
+        &cfg_path,
+        json!({ "pid": 100, "wid": 10, "app": "Calculator", "snapshotDelayMs": 0, "listDelayMs": 0, "crashMidAction": true, "obsVal": "0" }).to_string(),
+    )
+    .unwrap();
+    let err = driver
+        .execute_action(&ComputerActionRequest {
+            action: ComputerAction::Type {
+                target_ref: "s00000001:1".into(),
+                text: "pay $100".into(),
+            },
+            app: Some("Calculator".into()),
+            window_id: Some("10".into()),
+            window_title: None,
+            target_label: None,
+            headed: false,
+            verify_effect: false,
+            timeout_ms: None,
+        })
+        .await
+        .expect_err("mid-reply crash on mutating action must NOT auto-retry");
+    assert_eq!(err.code(), "CMP-060", "{err}");
+    assert_eq!(
+        count_jsonl(&actions_log).len(),
+        1,
+        "mutating action MUST execute at most once (zero duplicate clicks/typing on crash)"
+    );
+    assert_eq!(
+        count_jsonl(&spawns_log).len(),
+        1,
+        "failed mutating call must not respawn and replay"
+    );
+
+    // 3. After crash, window_cache and snapshot_owners from dead child #1 MUST have been cleared:
+    //    switching live window to (pid=200, wid=20) and using stale s00000001:1 without window_id
+    //    must NOT inject dead child #1's stale (pid=100, window_id=10) target!
+    std::fs::write(
+        &cfg_path,
+        json!({ "pid": 200, "wid": 20, "app": "Notes", "snapshotDelayMs": 0, "listDelayMs": 0, "crashMidAction": false, "obsVal": "0" }).to_string(),
+    )
+    .unwrap();
+    let ok = driver
+        .execute_action(&ComputerActionRequest {
+            action: ComputerAction::Click {
+                target_ref: "s00000001:1".into(),
+            },
+            app: None,
+            window_id: None,
+            window_title: None,
+            target_label: None,
+            headed: false,
+            verify_effect: false,
+            timeout_ms: None,
+        })
+        .await
+        .expect("respawned session");
+    assert!(ok.ok);
+    let delivered = count_jsonl(&actions_log);
+    assert_eq!(delivered.len(), 2);
+    assert!(
+        delivered[1]["args"].get("pid").is_none()
+            && delivered[1]["args"].get("window_id").is_none(),
+        "stale snapshot_owners from crashed child #1 leaked into respawned session: {:?}",
+        delivered[1]
+    );
+}

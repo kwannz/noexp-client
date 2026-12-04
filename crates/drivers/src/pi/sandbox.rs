@@ -1,11 +1,11 @@
 //! 职责：实现 `drivers::pi` 唯一的子进程派生入口 `spawn_confined`（受 `pnpm check` 规则 2 强制约束），组装安全启动参数、环境白名单与 OS 沙箱。
 //! 边界与依赖：位于 `crates/drivers/src/pi`，复用 `crate::terminal::sandbox` 的 macOS SBPL 辅助函数与 `crate::process::spawn`。
-//! 核心不变量/约束：派生前强制通过 `resolve_and_verify_pi_binary` 校验 SHA-256；`env_clear()` 后严禁注入任何网关密钥或代理令牌；OS 沙箱阻断读取 `.noexp_secret`、`.noexp_palace_*.secret`、`~/.ssh` 与兄弟构建数据目录。
+//! 核心不变量/约束：派生前强制通过 `resolve_and_verify_pi_binary` 校验 SHA-256；`env_clear()` 后严禁注入任何网关密钥或代理令牌；OS 沙箱在 APFS/Linux 下失败闭合阻断读取 `.noexp_secret`、`.noexp_palace_*.secret`、`app.db*`、`~/.ssh` 与兄弟构建数据目录。
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use uuid::Uuid;
 
@@ -21,11 +21,22 @@ use crate::terminal::sandbox::{
 
 #[cfg(target_os = "linux")]
 const LINUX_BWRAP_BIN: &str = "/usr/bin/bwrap";
+pub const BWRAP_MAX_PROTECTED_SCAN_ENTRIES: usize = 500_000;
+const BWRAP_MAX_PROTECTED_SCAN_DEPTH: usize = 64;
 
 fn sandbox_err(detail: impl Into<String>) -> PiError {
     PiError::SandboxUnavailable {
         detail: detail.into(),
     }
+}
+
+fn warn_sandbox_err(msg: String) -> PiError {
+    tracing::warn!(module = "PI", "{msg}");
+    sandbox_err(msg)
+}
+
+fn io_sandbox_err(op: &str, path: &Path, err: std::io::Error) -> PiError {
+    sandbox_err(format!("{op} '{}': {err}", path.display()))
 }
 
 /// RAII temporary directory created per confined `pi` process and deleted on drop.
@@ -36,8 +47,7 @@ pub struct PiTempDirGuard {
 impl PiTempDirGuard {
     fn create() -> Result<Self, PiError> {
         let dir = std::env::temp_dir().join(format!("noexp-pi-tmp-{}", Uuid::new_v4().simple()));
-        fs::create_dir_all(&dir)
-            .map_err(|e| sandbox_err(format!("create temp dir '{}': {e}", dir.display())))?;
+        fs::create_dir_all(&dir).map_err(|e| io_sandbox_err("create temp dir", &dir, e))?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -55,11 +65,10 @@ impl PiTempDirGuard {
 
 impl Drop for PiTempDirGuard {
     fn drop(&mut self) {
-        match fs::remove_dir_all(&self.path) {
-            Err(err) if err.kind() != std::io::ErrorKind::NotFound => {
+        if let Err(err) = fs::remove_dir_all(&self.path) {
+            if err.kind() != std::io::ErrorKind::NotFound {
                 tracing::warn!(module = "PI", path = %self.path.display(), error = %err, "Failed to remove pi temp dir");
             }
-            _ => {}
         }
     }
 }
@@ -192,58 +201,45 @@ fn safe_host_env_keys(is_windows: bool) -> impl Iterator<Item = &'static str> {
 
 /// Rejects any environment variable key that could carry credentials, tokens, or internal `NOEXP_*` state.
 pub fn is_forbidden_pi_env_key(key: &str) -> bool {
-    let trimmed = key.trim();
-    if trimmed.is_empty() {
-        return true;
-    }
-    let upper = trimmed.to_ascii_uppercase();
+    let upper = key.trim().to_ascii_uppercase();
     // Derive the `NOEXP_` prefix from the registry entry so Rule 19 remains literal-clean.
-    let app_prefix = kernel::env::PI_BIN
+    let pfx = kernel::env::PI_BIN
         .name
         .split_inclusive('_')
         .next()
         .unwrap_or("NOEXP");
-    if upper.starts_with(app_prefix) {
-        return true;
-    }
-    concat!(
-        "API_KEY|APIKEY|SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIAL|BEARER|AUTHORIZATION|",
-        "PRIVATE_KEY|OPENAI_|ANTHROPIC_|GEMINI_|GOOGLE_API|AZURE_OPENAI|AWS_SECRET|",
-        "AWS_SESSION|GITHUB_|GH_TOKEN|SSH_AUTH_SOCK"
-    )
-    .split('|')
-    .any(|needle| upper.contains(needle))
+    upper.is_empty()
+        || upper.starts_with(pfx)
+        || concat!(
+            "API_KEY|APIKEY|SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIAL|BEARER|AUTHORIZATION|",
+            "PRIVATE_KEY|OPENAI_|ANTHROPIC_|GEMINI_|GOOGLE_API|AZURE_OPENAI|AWS_SECRET|",
+            "AWS_SESSION|GITHUB_|GH_TOKEN|SSH_AUTH_SOCK"
+        )
+        .split('|')
+        .any(|needle| upper.contains(needle))
 }
 
 /// Builds the clean `env_clear()` allowlist for `pi`, failing closed if `extra_env` contains secret-like keys.
 pub fn build_pi_env(
     spec: &PiLaunchSpec,
-    verified_binary: &VerifiedPiBinary,
-    run_temp_dir: &Path,
+    vb: &VerifiedPiBinary,
+    tmp: &Path,
 ) -> Result<Vec<(OsString, OsString)>, PiError> {
-    for key in spec.extra_env.keys() {
-        if is_forbidden_pi_env_key(key) {
-            return Err(sandbox_err(format!(
-                "refused to pass forbidden credential or internal env key '{key}' to pi"
-            )));
-        }
+    if let Some(bad) = spec.extra_env.keys().find(|k| is_forbidden_pi_env_key(k)) {
+        return Err(sandbox_err(format!(
+            "refused forbidden env key '{bad}' for pi"
+        )));
     }
-
-    let mut env_map: BTreeMap<String, OsString> = BTreeMap::new();
-    for key in safe_host_env_keys(cfg!(windows)) {
-        if let Some(val) = std::env::var_os(key) {
-            env_map.insert(key.to_string(), val);
-        }
+    let mut env_map: BTreeMap<String, OsString> = safe_host_env_keys(cfg!(windows))
+        .filter_map(|k| std::env::var_os(k).map(|v| (k.to_string(), v)))
+        .collect();
+    for (k, v) in &spec.extra_env {
+        env_map.insert(k.trim().to_string(), OsString::from(v));
     }
-    for (key, value) in &spec.extra_env {
-        env_map.insert(key.trim().to_string(), OsString::from(value));
-    }
-
-    let tmp_os = run_temp_dir.as_os_str().to_os_string();
-    env_map.insert("TMPDIR".to_string(), tmp_os.clone());
+    let tmp_os = tmp.as_os_str().to_os_string();
+    env_map.insert("TMPDIR".into(), tmp_os.clone());
     if cfg!(windows) {
-        env_map.insert("TEMP".to_string(), tmp_os.clone());
-        env_map.insert("TMP".to_string(), tmp_os);
+        env_map.extend([("TEMP".into(), tmp_os.clone()), ("TMP".into(), tmp_os)]);
     }
     for (k, v) in [
         ("PI_OFFLINE", "1"),
@@ -251,19 +247,15 @@ pub fn build_pi_env(
         ("NO_PROXY", "127.0.0.1,localhost,::1"),
         ("no_proxy", "127.0.0.1,localhost,::1"),
     ] {
-        env_map.insert(k.to_string(), OsString::from(v));
+        env_map.insert(k.into(), OsString::from(v));
     }
-    if let Some(ref pkg_dir) = verified_binary.package_dir {
+    if let Some(ref pkg_dir) = vb.package_dir {
         env_map.insert("PI_PACKAGE_DIR".into(), pkg_dir.as_os_str().to_os_string());
     }
     if spec.sandbox.hook_active {
         env_map.insert(kernel::env::HOOK_ACTIVE.name.into(), OsString::from("1"));
     }
-
-    Ok(env_map
-        .into_iter()
-        .map(|(k, v)| (OsString::from(k), v))
-        .collect())
+    Ok(env_map.into_iter().map(|(k, v)| (k.into(), v)).collect())
 }
 
 /// Builds the mandatory confined CLI argument vector for `pi`.
@@ -274,21 +266,20 @@ pub fn build_pi_cli_args(spec: &PiLaunchSpec) -> Result<Vec<String>, PiError> {
             spec.bundled_extension.display()
         )));
     }
-    let ext_canon = canonicalize_best_effort(&spec.bundled_extension);
+    let canon_str = |p: &Path| canonicalize_best_effort(p).to_string_lossy().into_owned();
     let mut args: Vec<String> =
         "--mode rpc --offline --no-approve --no-extensions --no-skills --no-prompt-templates --no-context-files -e"
             .split_whitespace()
             .map(str::to_owned)
             .collect();
-    args.push(ext_canon.to_string_lossy().into_owned());
+    args.push(canon_str(&spec.bundled_extension));
     if spec.enable_builtin_mcp {
         args.extend(["-e".into(), "builtin:mcp".into()]);
     } else {
         args.push("--no-mcp".into());
     }
-    if let Some(ref agent_dir) = spec.agent_dir {
-        let dir_canon = canonicalize_best_effort(agent_dir);
-        args.extend(["--agent-dir".into(), dir_canon.to_string_lossy().into()]);
+    if let Some(ref d) = spec.agent_dir {
+        args.extend(["--agent-dir".into(), canon_str(d)]);
     }
     match &spec.session {
         PiSessionTarget::Ephemeral => args.push("--no-session".into()),
@@ -296,36 +287,35 @@ pub fn build_pi_cli_args(spec: &PiLaunchSpec) -> Result<Vec<String>, PiError> {
             session_file,
             session_dir,
         } => {
-            if let Some(dir) = session_dir {
-                let d = canonicalize_best_effort(dir);
-                args.extend(["--session-dir".into(), d.to_string_lossy().into()]);
+            if let Some(d) = session_dir {
+                args.extend(["--session-dir".into(), canon_str(d)]);
             }
-            let f = canonicalize_best_effort(session_file);
-            args.extend(["--session".into(), f.to_string_lossy().into()]);
+            args.extend(["--session".into(), canon_str(session_file)]);
         }
     }
-    for skill_path in &spec.skills {
-        let canon = canonicalize_best_effort(skill_path);
-        args.extend(["--skill".into(), canon.to_string_lossy().into()]);
+    for s in &spec.skills {
+        args.extend(["--skill".into(), canon_str(s)]);
     }
-    for (flag, val) in [
+    for (f, v) in [
         ("--provider", spec.provider.as_deref()),
         ("--model", spec.model.as_deref()),
         ("--thinking", spec.thinking_level.as_deref()),
         ("--system-prompt", spec.system_prompt.as_deref()),
     ] {
-        if let Some(v) = val {
-            args.extend([flag.into(), v.to_owned()]);
+        if let Some(v) = v {
+            args.extend([f.into(), v.to_owned()]);
         }
     }
-    if !spec.tools.is_empty() {
-        args.extend(["--tools".into(), spec.tools.join(",")]);
+    for (f, list) in [
+        ("--tools", &spec.tools),
+        ("--exclude-tools", &spec.exclude_tools),
+    ] {
+        if !list.is_empty() {
+            args.extend([f.into(), list.join(",")]);
+        }
     }
-    if !spec.exclude_tools.is_empty() {
-        args.extend(["--exclude-tools".into(), spec.exclude_tools.join(",")]);
-    }
-    for prompt_extra in &spec.append_system_prompts {
-        args.extend(["--append-system-prompt".into(), prompt_extra.clone()]);
+    for extra in &spec.append_system_prompts {
+        args.extend(["--append-system-prompt".into(), extra.clone()]);
     }
     Ok(args)
 }
@@ -365,17 +355,11 @@ fn push_reallowed_subpath(
 }
 
 fn has_db_or_secret_suffix(rest: &str) -> bool {
-    rest.is_empty() || rest.starts_with('.') || rest.starts_with('-') || rest.starts_with('_')
+    rest.is_empty() || matches!(rest.as_bytes()[0], b'.' | b'-' | b'_')
 }
 
 fn is_protected_secret_or_db_name(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
-    if lower
-        .strip_prefix(".noexp_secret")
-        .is_some_and(has_db_or_secret_suffix)
-    {
-        return true;
-    }
     if let Some(rest) = lower.strip_prefix(".noexp_palace_") {
         if rest
             .find(".secret")
@@ -384,9 +368,9 @@ fn is_protected_secret_or_db_name(name: &str) -> bool {
             return true;
         }
     }
-    ["noexp_workspace.db", "app.db"]
+    [".noexp_secret", "noexp_workspace.db", "app.db"]
         .iter()
-        .any(|&db| lower.strip_prefix(db).is_some_and(has_db_or_secret_suffix))
+        .any(|&p| lower.strip_prefix(p).is_some_and(has_db_or_secret_suffix))
 }
 
 fn is_protected_secret_or_db_filename(path: &Path) -> bool {
@@ -395,7 +379,20 @@ fn is_protected_secret_or_db_filename(path: &Path) -> bool {
         .is_some_and(is_protected_secret_or_db_name)
 }
 
+fn has_non_normal_component(path: &Path) -> bool {
+    let raw = path.to_string_lossy();
+    path.components()
+        .any(|c| matches!(c, Component::CurDir | Component::ParentDir))
+        || raw.contains("/./")
+        || raw.ends_with("/.")
+        || raw.contains("\\.\\")
+        || raw.ends_with("\\.")
+}
+
 fn strip_denied_prefix<'a>(path: &'a Path, denied: &Path) -> Option<Option<Vec<&'a str>>> {
+    if has_non_normal_component(path) || has_non_normal_component(denied) {
+        return None;
+    }
     let mut p_it = path.components();
     for dc in denied.components() {
         let pc = p_it.next()?;
@@ -408,24 +405,34 @@ fn strip_denied_prefix<'a>(path: &'a Path, denied: &Path) -> Option<Option<Vec<&
             return None;
         }
     }
-    Some(
-        p_it.map(|c| match c {
-            std::path::Component::Normal(s) => s.to_str(),
-            _ => None,
-        })
-        .collect(),
-    )
+    let normal_str = |c: Component<'a>| match c {
+        Component::Normal(s) => s.to_str(),
+        _ => None,
+    };
+    Some(p_it.map(normal_str).collect())
 }
 
-fn is_allowed_workspace_inside_denied_dir(
-    rel: &[&str],
-    denied: &Path,
-    dd_canon: Option<&Path>,
-) -> bool {
+/// Returns `true` if `path` lies under (or equals) `denied` under host filesystem case rules,
+/// or fail-closed if either path contains unresolved `.`/`..` components.
+pub fn is_under_denied_prefix(path: &Path, denied: &Path) -> bool {
+    has_non_normal_component(path)
+        || has_non_normal_component(denied)
+        || strip_denied_prefix(path, denied).is_some()
+}
+
+fn is_strict_subpath(path: &Path, parent: &Path) -> bool {
+    strip_denied_prefix(path, parent).is_some_and(|rel| rel.is_none_or(|r| !r.is_empty()))
+}
+
+fn is_same_dir_path(a: &Path, b: &Path) -> bool {
+    strip_denied_prefix(a, b).is_some_and(|rel| rel.as_deref() == Some(&[]))
+}
+
+fn is_allowed_workspace_inside_denied_dir(rel: &[&str], denied: &Path, dd: Option<&Path>) -> bool {
     !rel.is_empty()
         && (denied.file_name().and_then(|n| n.to_str()) == Some(".worktrees")
-            || dd_canon.is_some_and(|dd| {
-                denied == dd
+            || dd.is_some_and(|d| {
+                is_same_dir_path(denied, d)
                     && matches!(
                         rel,
                         ["pi", "scratch", ..]
@@ -435,105 +442,122 @@ fn is_allowed_workspace_inside_denied_dir(
             }))
 }
 
-fn validate_workspace_and_temp_roots(
-    ws_canon: Option<&Path>,
-    temp_canon: &Path,
-    denied_dirs: &[PathBuf],
-    dd_canon: Option<&Path>,
-) -> Result<(), PiError> {
-    for denied in denied_dirs {
-        if let Some(ws) = ws_canon {
-            if let Some(rel_opt) = strip_denied_prefix(ws, denied) {
-                if !rel_opt
-                    .is_some_and(|r| is_allowed_workspace_inside_denied_dir(&r, denied, dd_canon))
-                {
+struct PolicyPaths {
+    ws_canon: Option<PathBuf>,
+    dd_canon: Option<PathBuf>,
+    tmp_canon: PathBuf,
+    denied_dirs: Vec<PathBuf>,
+}
+
+fn resolve_policy_paths(
+    pol: &PiSandboxPolicy,
+    tmp_dir: &Path,
+    home: &Path,
+) -> Result<PolicyPaths, PiError> {
+    let ws_canon = pol.workspace_root.as_deref().map(canonicalize_best_effort);
+    let dd_canon = pol.data_dir.as_deref().map(canonicalize_best_effort);
+    let tmp_canon = canonicalize_best_effort(tmp_dir);
+    let (ws_ref, dd_in, def_dd) = (
+        ws_canon.as_deref(),
+        pol.data_dir.as_deref(),
+        pol.default_data_dir.as_deref(),
+    );
+    let denied_dirs = collect_pi_denied_read_dirs(ws_ref, dd_in, def_dd, home);
+    if ws_ref.is_some_and(has_non_normal_component) || has_non_normal_component(&tmp_canon) {
+        return Err(sandbox_err("refused non-normalized workspace or temp root"));
+    }
+    let dd_ref = dd_canon.as_deref();
+    for d in &denied_dirs {
+        if let Some(ws) = ws_ref {
+            if let Some(rel) = strip_denied_prefix(ws, d) {
+                if !rel.is_some_and(|r| is_allowed_workspace_inside_denied_dir(&r, d, dd_ref)) {
                     return Err(sandbox_err(format!(
-                        "refused workspace_root '{}' inside sensitive dir '{}'",
+                        "refused workspace_root '{}' in '{}'",
                         ws.display(),
-                        denied.display()
+                        d.display()
                     )));
                 }
             }
         }
-        if strip_denied_prefix(temp_canon, denied).is_some() {
+        if is_under_denied_prefix(&tmp_canon, d) {
             return Err(sandbox_err(format!(
-                "refused temp dir '{}' inside sensitive dir '{}'",
-                temp_canon.display(),
-                denied.display()
+                "refused temp dir '{}' in '{}'",
+                tmp_canon.display(),
+                d.display()
             )));
         }
     }
-    Ok(())
+    Ok(PolicyPaths {
+        ws_canon,
+        dd_canon,
+        tmp_canon,
+        denied_dirs,
+    })
 }
 
 /// Collects all host credential and app-state directories denied for `pi` reads/writes.
 pub fn collect_pi_denied_read_dirs(
-    workspace_canon: Option<&Path>,
-    data_dir: Option<&Path>,
-    default_data_dir: Option<&Path>,
+    ws: Option<&Path>,
+    dd: Option<&Path>,
+    def_dd: Option<&Path>,
     home: &Path,
 ) -> Vec<PathBuf> {
-    let home_canon = canonicalize_best_effort(home);
-    let mut denied =
-        collect_sensitive_host_read_dirs(workspace_canon, data_dir, default_data_dir, &home_canon);
-    if let Some(ws) = workspace_canon {
-        if ws.file_name().and_then(|n| n.to_str()) == Some(".worktrees") {
-            denied.push(ws.to_path_buf());
-        }
+    let hc = canonicalize_best_effort(home);
+    let mut denied = collect_sensitive_host_read_dirs(ws, dd, def_dd, &hc);
+    if let Some(w) = ws.filter(|w| w.file_name().and_then(|n| n.to_str()) == Some(".worktrees")) {
+        denied.push(w.to_path_buf());
     }
-    for rel in [".aws", ".gnupg", ".kube", ".docker", ".config/gcloud"] {
-        denied.push(home_canon.join(rel));
-    }
+    denied.extend([".aws", ".gnupg", ".kube", ".docker", ".config/gcloud"].map(|r| hc.join(r)));
     for id in kernel::BUILD_APP_IDENTIFIERS {
-        denied.push(home_canon.join(".local/share").join(id));
-        denied.push(home_canon.join(".config").join(id));
+        denied.extend([
+            hc.join(".local/share").join(id),
+            hc.join(".config").join(id),
+        ]);
     }
     denied.sort();
     denied.dedup();
     denied
 }
 
-/// Returns `true` iff `candidate` may be re-exposed via `PiSandboxPolicy::read_only_paths`
-/// without punching through any host credential or `<data_dir>` confinement boundary.
-pub fn is_allowed_pi_read_only_path(
-    candidate: &Path,
-    policy: &PiSandboxPolicy,
-    home: &Path,
-) -> bool {
-    if !candidate.is_absolute() || is_protected_secret_or_db_filename(candidate) {
+fn check_ro_against_denied(cand: &Path, denied_dirs: &[PathBuf], dd: Option<&Path>) -> bool {
+    if !cand.is_absolute()
+        || has_non_normal_component(cand)
+        || is_protected_secret_or_db_filename(cand)
+    {
         return false;
     }
-    let canon = canonicalize_best_effort(candidate);
-    if is_protected_secret_or_db_filename(&canon) {
+    let canon = canonicalize_best_effort(cand);
+    if has_non_normal_component(&canon) || is_protected_secret_or_db_filename(&canon) {
         return false;
     }
-    let ws_canon = policy
-        .workspace_root
-        .as_deref()
-        .map(canonicalize_best_effort);
-    let denied_dirs = collect_pi_denied_read_dirs(
-        ws_canon.as_deref(),
-        policy.data_dir.as_deref(),
-        policy.default_data_dir.as_deref(),
-        home,
-    );
-    let dd_canon = policy.data_dir.as_deref().map(canonicalize_best_effort);
-    for denied in &denied_dirs {
-        if denied.starts_with(&canon) {
+    for d in denied_dirs {
+        if is_under_denied_prefix(d, &canon) {
             return false;
         }
-        if canon.starts_with(denied) {
-            let allowed_managed = dd_canon.as_deref().is_some_and(|dd| {
-                dd == denied
-                    && (canon.starts_with(dd.join("pi/skills"))
-                        || canon.starts_with(dd.join("pi/extension")))
+        if let Some(rel_opt) = strip_denied_prefix(&canon, d) {
+            let ok = rel_opt.is_some_and(|r| {
+                dd.is_some_and(|x| is_same_dir_path(d, x))
+                    && matches!(r.as_slice(), ["pi", "skills", ..] | ["pi", "extension", ..])
             });
-            if !allowed_managed {
+            if !ok {
                 return false;
             }
         }
     }
     true
+}
+
+/// Returns `true` iff `candidate` may be re-exposed via `PiSandboxPolicy::read_only_paths`.
+pub fn is_allowed_pi_read_only_path(cand: &Path, pol: &PiSandboxPolicy, home: &Path) -> bool {
+    let ws = pol.workspace_root.as_deref().map(canonicalize_best_effort);
+    let dd = pol.data_dir.as_deref().map(canonicalize_best_effort);
+    let denied = collect_pi_denied_read_dirs(
+        ws.as_deref(),
+        pol.data_dir.as_deref(),
+        pol.default_data_dir.as_deref(),
+        home,
+    );
+    check_ro_against_denied(cand, &denied, dd.as_deref())
 }
 
 fn push_sbpl_deny_subpath(lines: &mut Vec<String>, dir: &Path) -> Result<(), PiError> {
@@ -545,85 +569,77 @@ fn push_sbpl_deny_subpath(lines: &mut Vec<String>, dir: &Path) -> Result<(), PiE
 
 /// Builds the macOS Seatbelt (`sandbox-exec -p`) profile confining `pi`.
 pub fn build_pi_macos_sandbox_profile(
-    policy: &PiSandboxPolicy,
-    run_temp_dir: &Path,
+    pol: &PiSandboxPolicy,
+    tmp_dir: &Path,
 ) -> Result<String, PiError> {
-    let home = kernel::home_dir()
-        .ok_or_else(|| sandbox_err("neither HOME nor USERPROFILE names a directory"))?;
-    let ws_canon = policy
-        .workspace_root
-        .as_deref()
-        .map(canonicalize_best_effort);
-    let dd_canon = policy.data_dir.as_deref().map(canonicalize_best_effort);
-    let temp_canon = canonicalize_best_effort(run_temp_dir);
-    let denied_dirs = collect_pi_denied_read_dirs(
-        ws_canon.as_deref(),
-        policy.data_dir.as_deref(),
-        policy.default_data_dir.as_deref(),
-        &home,
-    );
-    validate_workspace_and_temp_roots(
-        ws_canon.as_deref(),
-        &temp_canon,
-        &denied_dirs,
-        dd_canon.as_deref(),
-    )?;
-
+    let home = kernel::home_dir().ok_or_else(|| sandbox_err("HOME is unset"))?;
+    let p = resolve_policy_paths(pol, tmp_dir, &home)?;
     let mut lines = vec![
         "(version 1)".into(),
         "(allow default)".into(),
         "(deny file-write*)".into(),
         "(allow file-write* (literal \"/dev/null\") (literal \"/dev/zero\") (literal \"/dev/tty\") (literal \"/dev/dtracehelper\"))".into(),
     ];
-    for dir in &denied_dirs {
+    for dir in &p.denied_dirs {
         push_sbpl_deny_subpath(&mut lines, dir)?;
     }
-    if let Some(ref ws) = ws_canon {
-        push_reallowed_subpath(&mut lines, ws, &denied_dirs, !policy.read_only_workspace)?;
+    if let Some(ref ws) = p.ws_canon {
+        push_reallowed_subpath(&mut lines, ws, &p.denied_dirs, !pol.read_only_workspace)?;
     }
-    push_reallowed_subpath(&mut lines, &temp_canon, &denied_dirs, true)?;
+    push_reallowed_subpath(&mut lines, &p.tmp_canon, &p.denied_dirs, true)?;
 
-    for dir in &denied_dirs {
-        let in_ws = ws_canon
+    for dir in &p.denied_dirs {
+        if p.ws_canon
             .as_deref()
-            .is_some_and(|ws| dir.starts_with(ws) && dir.as_path() != ws);
-        if in_ws || (dir.starts_with(&temp_canon) && dir != &temp_canon) {
+            .is_some_and(|ws| is_strict_subpath(dir, ws))
+            || is_strict_subpath(dir, &p.tmp_canon)
+        {
             push_sbpl_deny_subpath(&mut lines, dir)?;
+            if let Some(ws) = p.ws_canon.as_deref() {
+                if let Some(Some(rel)) = strip_denied_prefix(dir, ws)
+                    .filter(|r| r.as_ref().is_some_and(|v| !v.is_empty()))
+                {
+                    let rebased = rel.iter().fold(ws.to_path_buf(), |a, s| a.join(s));
+                    if rebased != *dir {
+                        push_sbpl_deny_subpath(&mut lines, &rebased)?;
+                    }
+                }
+            }
         }
     }
-
-    if let Some(ref agent_dir) = policy.agent_dir {
-        let agent_canon = canonicalize_best_effort(agent_dir);
-        push_reallowed_subpath(&mut lines, &agent_canon, &denied_dirs, false)?;
-        let auth_file = sbpl_escape(&agent_canon.join("auth.json"))?;
-        let auth_lock = sbpl_escape(&agent_canon.join("auth.json.lock"))?;
+    if let Some(ref ad) = pol.agent_dir {
+        let ac = canonicalize_best_effort(ad);
+        push_reallowed_subpath(&mut lines, &ac, &p.denied_dirs, false)?;
+        let (af, al) = (
+            sbpl_escape(&ac.join("auth.json"))?,
+            sbpl_escape(&ac.join("auth.json.lock"))?,
+        );
         lines.push(format!(
-            "(allow file-write* (literal \"{auth_file}\") (subpath \"{auth_lock}\"))"
+            "(allow file-write* (literal \"{af}\") (subpath \"{al}\"))"
         ));
     }
-    for ro_path in &policy.read_only_paths {
-        if !is_allowed_pi_read_only_path(ro_path, policy, &home) {
+    for ro in &pol.read_only_paths {
+        if !check_ro_against_denied(ro, &p.denied_dirs, p.dd_canon.as_deref()) {
             continue;
         }
-        let canon = canonicalize_best_effort(ro_path);
+        let canon = canonicalize_best_effort(ro);
         if canon.is_dir() {
-            push_reallowed_subpath(&mut lines, &canon, &denied_dirs, false)?;
+            push_reallowed_subpath(&mut lines, &canon, &p.denied_dirs, false)?;
         } else {
-            push_sbpl_ancestors(&mut lines, &canon, &denied_dirs)?;
-            let escaped = sbpl_escape(&canon)?;
+            push_sbpl_ancestors(&mut lines, &canon, &p.denied_dirs)?;
+            let esc = sbpl_escape(&canon)?;
             lines.push(format!(
-                "(allow file-read* (literal \"{escaped}\") (subpath \"{escaped}\"))"
+                "(allow file-read* (literal \"{esc}\") (subpath \"{esc}\"))"
             ));
         }
     }
-    if let Some(ref session_file) = policy.session_file {
-        let sess_canon = canonicalize_best_effort(session_file);
-        push_sbpl_ancestors(&mut lines, &sess_canon, &denied_dirs)?;
-        let escaped = sbpl_escape(&sess_canon)?;
-        let (dot_prefix, lock_dir) = (format!("{escaped}."), format!("{escaped}.lock"));
-        for action in ["file-read*", "file-write*"] {
+    if let Some(ref sf) = pol.session_file {
+        let sc = canonicalize_best_effort(sf);
+        push_sbpl_ancestors(&mut lines, &sc, &p.denied_dirs)?;
+        let esc = sbpl_escape(&sc)?;
+        for act in ["file-read*", "file-write*"] {
             lines.push(format!(
-                "(allow {action} (literal \"{escaped}\") (prefix \"{dot_prefix}\") (subpath \"{lock_dir}\"))"
+                "(allow {act} (literal \"{esc}\") (prefix \"{esc}.\") (subpath \"{esc}.lock\"))"
             ));
         }
     }
@@ -634,9 +650,9 @@ pub fn build_pi_macos_sandbox_profile(
     );
     lines.push(format!("(deny file-read* (regex {SBPL_SECRET_REGEXES}))"));
     lines.push(format!("(deny file-write* (regex {SBPL_SECRET_REGEXES}))"));
-    if !policy.allow_outbound_network {
+    if !pol.allow_outbound_network {
         lines.push("(deny network*)".into());
-        if let Some(port) = policy.loopback_proxy_port {
+        if let Some(port) = pol.loopback_proxy_port {
             lines.push(format!(
                 "(allow network-outbound (remote ip \"localhost:{port}\"))"
             ));
@@ -647,130 +663,141 @@ pub fn build_pi_macos_sandbox_profile(
 
 fn prepare_effective_policy(
     spec: &PiLaunchSpec,
-    verified: &VerifiedPiBinary,
+    v: &VerifiedPiBinary,
 ) -> Result<PiSandboxPolicy, PiError> {
-    let mut policy = spec.sandbox.clone();
-    policy
-        .workspace_root
-        .get_or_insert_with(|| spec.cwd.clone());
-    if policy.agent_dir.is_none() {
-        policy.agent_dir.clone_from(&spec.agent_dir);
+    let mut pol = spec.sandbox.clone();
+    pol.workspace_root.get_or_insert_with(|| spec.cwd.clone());
+    if pol.agent_dir.is_none() {
+        pol.agent_dir.clone_from(&spec.agent_dir);
     }
-    if policy.session_file.is_none() {
-        policy.session_file = spec.session.session_file().map(Path::to_path_buf);
+    if pol.session_file.is_none() {
+        pol.session_file = spec.session.session_file().map(Path::to_path_buf);
     }
-    if let Some(ref agent_dir) = policy.agent_dir {
-        fs::create_dir_all(agent_dir).map_err(|e| {
-            sandbox_err(format!("prepare agent_dir '{}': {e}", agent_dir.display()))
-        })?;
-        let auth_json = agent_dir.join("auth.json");
-        if !auth_json.exists() {
-            fs::write(&auth_json, b"{}\n")
-                .map_err(|e| sandbox_err(format!("init '{}': {e}", auth_json.display())))?;
+    if let Some(ref ad) = pol.agent_dir {
+        fs::create_dir_all(ad).map_err(|e| io_sandbox_err("prepare agent_dir", ad, e))?;
+        let auth = ad.join("auth.json");
+        if !auth.exists() {
+            fs::write(&auth, b"{}\n").map_err(|e| io_sandbox_err("init", &auth, e))?;
         }
     }
-    if let Some(parent) = policy.session_file.as_deref().and_then(Path::parent) {
-        fs::create_dir_all(parent)
-            .map_err(|e| sandbox_err(format!("prepare session dir '{}': {e}", parent.display())))?;
+    if let Some(parent) = pol.session_file.as_deref().and_then(Path::parent) {
+        fs::create_dir_all(parent).map_err(|e| io_sandbox_err("prepare session dir", parent, e))?;
     }
-    policy
-        .read_only_paths
-        .extend([verified.path.clone(), spec.bundled_extension.clone()]);
-    policy.read_only_paths.extend(verified.package_dir.clone());
-    if let (Some(ext_parent), Some(home)) = (spec.bundled_extension.parent(), kernel::home_dir()) {
-        let canon_parent = canonicalize_best_effort(ext_parent);
-        if is_allowed_pi_read_only_path(&canon_parent, &policy, &home) {
-            policy.read_only_paths.push(canon_parent);
+    pol.read_only_paths
+        .extend([v.path.clone(), spec.bundled_extension.clone()]);
+    pol.read_only_paths.extend(v.package_dir.clone());
+    if let (Some(ext_dir), Some(home)) = (spec.bundled_extension.parent(), kernel::home_dir()) {
+        let cp = canonicalize_best_effort(ext_dir);
+        if is_allowed_pi_read_only_path(&cp, &pol, &home) {
+            pol.read_only_paths.push(cp);
         }
     }
-    policy.read_only_paths.extend(spec.skills.iter().cloned());
-    Ok(policy)
+    pol.read_only_paths.extend(spec.skills.iter().cloned());
+    Ok(pol)
 }
 
-fn collect_protected_files_for_bwrap(root: &Path, recursive: bool, out: &mut Vec<PathBuf>) {
-    let mut stack = vec![root.to_path_buf()];
-    let mut visited = 0_usize;
-    while let Some(dir) = stack.pop() {
-        let Ok(entries) = fs::read_dir(&dir) else {
-            continue;
+/// Walks `root` (including `.git`, `node_modules`, and `target`) to collect protected secret/DB
+/// files for Linux `bwrap` `/dev/null` masking, failing closed if `max` or depth is exceeded.
+pub fn collect_protected_files_bounded(
+    root: &Path,
+    rec: bool,
+    skip: &[PathBuf],
+    max: usize,
+    out: &mut Vec<PathBuf>,
+) -> Result<(), PiError> {
+    if !root.exists() {
+        return Ok(());
+    }
+    let (mut stack, mut visited) = (vec![(root.to_path_buf(), 0_usize)], 0_usize);
+    while let Some((dir, depth)) = stack.pop() {
+        let entries = match fs::read_dir(&dir) {
+            Ok(it) => it,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied
+                ) =>
+            {
+                tracing::debug!(module = "PI", dir = %dir.display(), error = %e, "Skipping unreadable dir");
+                continue;
+            }
+            Err(e) => return Err(warn_sandbox_err(format!("scan '{}': {e}", dir.display()))),
         };
-        for entry in entries.flatten() {
+        for item in entries {
+            let entry =
+                item.map_err(|e| warn_sandbox_err(format!("entry in '{}': {e}", dir.display())))?;
             visited += 1;
-            if visited > 2048 {
-                return;
+            if visited > max {
+                return Err(warn_sandbox_err(format!(
+                    "'{}' exceeded {max} bwrap scan entries",
+                    root.display()
+                )));
             }
             let path = entry.path();
-            let name_os = entry.file_name();
-            let Some(name) = name_os.to_str() else {
-                continue;
-            };
-            if is_protected_secret_or_db_name(name) {
-                out.push(path);
-                continue;
-            }
-            if recursive
-                && !matches!(name, ".git" | "node_modules" | "target" | ".worktrees")
-                && entry.file_type().is_ok_and(|ft| ft.is_dir())
+            if entry
+                .file_name()
+                .to_str()
+                .is_some_and(is_protected_secret_or_db_name)
             {
-                stack.push(path);
+                out.push(path);
+            } else if rec
+                && entry.file_type().is_ok_and(|ft| ft.is_dir())
+                && !skip.iter().any(|d| d == &path)
+            {
+                if depth + 1 > BWRAP_MAX_PROTECTED_SCAN_DEPTH {
+                    return Err(warn_sandbox_err(format!(
+                        "'{}' exceeded max bwrap scan depth",
+                        root.display()
+                    )));
+                }
+                stack.push((path, depth + 1));
             }
         }
     }
+    Ok(())
 }
 
-fn validate_isolated_bwrap_session_dir(
-    session_file: &Path,
-    denied_dirs: &[PathBuf],
-    data_dir_canon: Option<&Path>,
-    ws_canon: Option<&Path>,
-) -> Result<PathBuf, PiError> {
-    let sess_canon = canonicalize_best_effort(session_file);
-    let sess_name = sess_canon
+fn isolated_bwrap_sess_dir(sf: &Path, p: &PolicyPaths) -> Result<PathBuf, PiError> {
+    let sc = canonicalize_best_effort(sf);
+    let sname = sc
         .file_name()
         .and_then(|n| n.to_str())
         .filter(|n| !n.is_empty())
-        .ok_or_else(|| sandbox_err(format!("invalid session file '{}'", session_file.display())))?;
-    let parent = sess_canon
+        .ok_or_else(|| sandbox_err(format!("invalid session file '{}'", sf.display())))?;
+    let dir = sc
         .parent()
-        .filter(|p| p.parent().is_some())
-        .ok_or_else(|| {
-            sandbox_err(format!(
-                "refused root parent for '{}'",
-                session_file.display()
-            ))
-        })?;
-    let parent_is_shared_sessions = parent
+        .filter(|d| d.parent().is_some())
+        .ok_or_else(|| sandbox_err(format!("refused root parent for '{}'", sf.display())))?;
+    let shared = dir
         .file_name()
         .and_then(|n| n.to_str())
         .is_some_and(|n| n.eq_ignore_ascii_case("sessions"))
-        || data_dir_canon.is_some_and(|dd| {
-            parent == dd || parent == dd.join("pi") || parent == dd.join("pi").join("sessions")
-        });
-    if parent_is_shared_sessions
-        || denied_dirs.iter().any(|d| d == parent)
-        || ws_canon.is_some_and(|ws| ws == parent)
+        || p.dd_canon
+            .as_deref()
+            .is_some_and(|d| dir == d || dir == d.join("pi") || dir == d.join("pi/sessions"));
+    if shared
+        || p.denied_dirs.iter().any(|d| d == dir)
+        || p.ws_canon.as_deref().is_some_and(|w| w == dir)
     {
         return Err(sandbox_err(format!(
-            "refused shared/sensitive session parent '{}' for bwrap",
-            parent.display()
+            "refused shared/sensitive session parent '{}'",
+            dir.display()
         )));
     }
-    if let Ok(entries) = fs::read_dir(parent) {
-        let dot_prefix = format!("{sess_name}.");
-        for entry in entries.flatten() {
-            let name_os = entry.file_name();
-            let Some(name) = name_os.to_str() else {
-                continue;
-            };
-            if name != sess_name && !name.starts_with(&dot_prefix) && name.ends_with(".jsonl") {
-                return Err(sandbox_err(format!(
-                    "refused session dir '{}' with sibling session '{name}'",
-                    parent.display()
-                )));
+    if let Ok(entries) = fs::read_dir(dir) {
+        let dot = format!("{sname}.");
+        for e in entries.flatten() {
+            if let Some(n) = e.file_name().to_str() {
+                if n != sname && !n.starts_with(&dot) && n.ends_with(".jsonl") {
+                    return Err(sandbox_err(format!(
+                        "refused session dir '{}' with sibling '{n}'",
+                        dir.display()
+                    )));
+                }
             }
         }
     }
-    Ok(parent.to_path_buf())
+    Ok(dir.to_path_buf())
 }
 
 fn push_same_bind(args: &mut Vec<String>, flag: &str, path: &Path) {
@@ -778,17 +805,17 @@ fn push_same_bind(args: &mut Vec<String>, flag: &str, path: &Path) {
     args.extend([flag.to_owned(), s.clone(), s]);
 }
 
-fn push_bwrap_denied_target(
+fn push_bwrap_deny(
     args: &mut Vec<String>,
-    remount_ro: &mut Vec<String>,
+    ro_dirs: &mut Vec<String>,
     target: &Path,
-    under_writable_mount: bool,
+    writable_parent: bool,
 ) {
     let s = target.to_string_lossy().into_owned();
-    if target.is_dir() || (!target.exists() && under_writable_mount) {
+    if target.is_dir() || (!target.exists() && writable_parent) {
         args.extend(["--tmpfs".into(), s.clone()]);
-        if !remount_ro.contains(&s) {
-            remount_ro.push(s);
+        if !ro_dirs.contains(&s) {
+            ro_dirs.push(s);
         }
     } else if target.symlink_metadata().is_ok() {
         args.extend(["--ro-bind".into(), "/dev/null".into(), s]);
@@ -798,111 +825,92 @@ fn push_bwrap_denied_target(
 /// Builds the Linux `bwrap` argument vector enforcing filesystem, session, and network confinement.
 // integration-test-hook: crates/drivers/tests/pi_sandbox_tests.rs verifies Linux bwrap confinement flags.
 pub fn build_pi_linux_bwrap_args(
-    policy: &PiSandboxPolicy,
-    run_temp_dir: &Path,
+    pol: &PiSandboxPolicy,
+    tmp_dir: &Path,
     home: &Path,
     pi_bin: &Path,
     pi_args: &[String],
 ) -> Result<Vec<String>, PiError> {
-    if !policy.allow_outbound_network && policy.loopback_proxy_port.is_some() {
-        return Err(PiError::SandboxUnavailable {
-            detail: "Linux bubblewrap --unshare-net isolates loopback namespaces and cannot reach TCP loopback proxy while allow_outbound_network is false".to_string(),
-        });
+    if !pol.allow_outbound_network && pol.loopback_proxy_port.is_some() {
+        return Err(sandbox_err("Linux bubblewrap --unshare-net isolates loopback namespaces and cannot reach TCP loopback proxy while allow_outbound_network is false"));
     }
-    let ws_canon = policy
-        .workspace_root
+    let p = resolve_policy_paths(pol, tmp_dir, home)?;
+    let sess_dir = pol
+        .session_file
         .as_deref()
-        .map(canonicalize_best_effort);
-    let data_dir_canon = policy.data_dir.as_deref().map(canonicalize_best_effort);
-    let tmp_canon = canonicalize_best_effort(run_temp_dir);
-    let denied_dirs = collect_pi_denied_read_dirs(
-        ws_canon.as_deref(),
-        policy.data_dir.as_deref(),
-        policy.default_data_dir.as_deref(),
-        home,
-    );
-    validate_workspace_and_temp_roots(
-        ws_canon.as_deref(),
-        &tmp_canon,
-        &denied_dirs,
-        data_dir_canon.as_deref(),
-    )?;
-    let isolated_sess_dir = match policy.session_file.as_deref() {
-        Some(sf) => Some(validate_isolated_bwrap_session_dir(
-            sf,
-            &denied_dirs,
-            data_dir_canon.as_deref(),
-            ws_canon.as_deref(),
-        )?),
-        None => None,
-    };
-
+        .map(|sf| isolated_bwrap_sess_dir(sf, &p))
+        .transpose()?;
     let mut args = vec!["--die-with-parent".to_string()];
-    if !policy.allow_outbound_network {
+    if !pol.allow_outbound_network {
         args.push("--unshare-net".to_string());
     }
-    for tok in ["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"] {
-        args.push(tok.to_owned());
-    }
+    args.extend(["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"].map(str::to_owned));
 
-    let mut remount_ro: Vec<String> = Vec::new();
-    for dir in &denied_dirs {
-        push_bwrap_denied_target(&mut args, &mut remount_ro, dir, false);
+    let mut ro_dirs: Vec<String> = Vec::new();
+    for dir in &p.denied_dirs {
+        push_bwrap_deny(&mut args, &mut ro_dirs, dir, false);
     }
-    if let Some(ref ws) = ws_canon {
-        let ws_flag = if policy.read_only_workspace {
-            "--ro-bind"
-        } else {
-            "--bind"
-        };
-        push_same_bind(&mut args, ws_flag, ws);
+    if let Some(ref ws) = p.ws_canon {
+        push_same_bind(
+            &mut args,
+            if pol.read_only_workspace {
+                "--ro-bind"
+            } else {
+                "--bind"
+            },
+            ws,
+        );
     }
-    push_same_bind(&mut args, "--bind", &tmp_canon);
+    push_same_bind(&mut args, "--bind", &p.tmp_canon);
 
-    for dir in &denied_dirs {
-        let in_ws = ws_canon
+    for dir in &p.denied_dirs {
+        let in_ws = p
+            .ws_canon
             .as_deref()
-            .is_some_and(|ws| dir.starts_with(ws) && dir.as_path() != ws);
-        let in_tmp = dir.starts_with(&tmp_canon) && dir != &tmp_canon;
+            .is_some_and(|ws| is_strict_subpath(dir, ws));
+        let in_tmp = is_strict_subpath(dir, &p.tmp_canon);
         if in_ws || in_tmp {
-            let writable = (in_ws && !policy.read_only_workspace) || in_tmp;
-            push_bwrap_denied_target(&mut args, &mut remount_ro, dir, writable);
+            push_bwrap_deny(
+                &mut args,
+                &mut ro_dirs,
+                dir,
+                (in_ws && !pol.read_only_workspace) || in_tmp,
+            );
         }
     }
-    if let Some(ref agent_dir) = policy.agent_dir {
-        let agent_canon = canonicalize_best_effort(agent_dir);
-        push_same_bind(&mut args, "--ro-bind", &agent_canon);
+    if let Some(ref ad) = pol.agent_dir {
+        let ac = canonicalize_best_effort(ad);
+        push_same_bind(&mut args, "--ro-bind", &ac);
         for name in ["auth.json", "auth.json.lock"] {
-            let p = agent_canon.join(name);
-            if p.exists() {
-                push_same_bind(&mut args, "--bind", &p);
+            let ap = ac.join(name);
+            if ap.exists() {
+                push_same_bind(&mut args, "--bind", &ap);
             }
         }
     }
-    for ro in &policy.read_only_paths {
-        if ro.exists() && is_allowed_pi_read_only_path(ro, policy, home) {
+    for ro in &pol.read_only_paths {
+        if ro.exists() && check_ro_against_denied(ro, &p.denied_dirs, p.dd_canon.as_deref()) {
             push_same_bind(&mut args, "--ro-bind", &canonicalize_best_effort(ro));
         }
     }
-    if let Some(ref sess_parent) = isolated_sess_dir {
-        push_same_bind(&mut args, "--bind", sess_parent);
+    if let Some(ref sd) = sess_dir {
+        push_same_bind(&mut args, "--bind", sd);
     }
-    let mut protected_files = Vec::new();
-    if let Some(ref ws) = ws_canon {
-        collect_protected_files_for_bwrap(ws, true, &mut protected_files);
+    let (mut pf, cap) = (Vec::new(), BWRAP_MAX_PROTECTED_SCAN_ENTRIES);
+    if let Some(ref ws) = p.ws_canon {
+        collect_protected_files_bounded(ws, true, &p.denied_dirs, cap, &mut pf)?;
     }
-    if let Some(ref sess_parent) = isolated_sess_dir {
-        collect_protected_files_for_bwrap(sess_parent, false, &mut protected_files);
+    if let Some(ref sd) = sess_dir {
+        collect_protected_files_bounded(sd, false, &p.denied_dirs, cap, &mut pf)?;
     }
-    protected_files.sort();
-    protected_files.dedup();
-    for p in protected_files {
-        push_bwrap_denied_target(&mut args, &mut remount_ro, &p, false);
+    pf.sort();
+    pf.dedup();
+    for f in pf {
+        push_bwrap_deny(&mut args, &mut ro_dirs, &f, false);
     }
-    for ro_dir in remount_ro {
-        args.extend(["--remount-ro".into(), ro_dir]);
+    for d in ro_dirs {
+        args.extend(["--remount-ro".into(), d]);
     }
-
     args.push("--".into());
     args.push(pi_bin.to_string_lossy().into_owned());
     args.extend(pi_args.iter().cloned());
@@ -914,22 +922,22 @@ pub fn build_pi_linux_bwrap_args(
     allow(unused_variables)
 )]
 fn select_confined_program_and_args(
-    policy: &PiSandboxPolicy,
-    run_temp_dir: &Path,
+    pol: &PiSandboxPolicy,
+    tmp_dir: &Path,
     pi_bin: &Path,
     pi_args: &[String],
 ) -> Result<(PathBuf, Vec<String>, bool), PiError> {
-    if policy.allow_unsandboxed {
+    if pol.allow_unsandboxed {
         tracing::warn!(module = "PI", pi_bin = %pi_bin.display(), "Spawning pi outside OS sandbox after approval");
         return Ok((pi_bin.to_path_buf(), pi_args.to_vec(), false));
     }
     #[cfg(target_os = "macos")]
     {
-        let sandbox_bin = resolve_sandbox_exec_binary().map_err(sandbox_err)?;
-        let profile = build_pi_macos_sandbox_profile(policy, run_temp_dir)?;
-        let mut full_args = vec!["-p".into(), profile, pi_bin.to_string_lossy().into_owned()];
-        full_args.extend(pi_args.iter().cloned());
-        Ok((sandbox_bin, full_args, true))
+        let bin = resolve_sandbox_exec_binary().map_err(sandbox_err)?;
+        let prof = build_pi_macos_sandbox_profile(pol, tmp_dir)?;
+        let mut full = vec!["-p".into(), prof, pi_bin.to_string_lossy().into_owned()];
+        full.extend(pi_args.iter().cloned());
+        Ok((bin, full, true))
     }
     #[cfg(target_os = "linux")]
     {
@@ -938,15 +946,13 @@ fn select_confined_program_and_args(
                 "bubblewrap not found at {LINUX_BWRAP_BIN}"
             )));
         }
-        let home = kernel::home_dir().ok_or_else(|| {
-            sandbox_err("HOME is unset; cannot build Linux bubblewrap confinement")
-        })?;
-        let full_args = build_pi_linux_bwrap_args(policy, run_temp_dir, &home, pi_bin, pi_args)?;
-        Ok((PathBuf::from(LINUX_BWRAP_BIN), full_args, true))
+        let home = kernel::home_dir().ok_or_else(|| sandbox_err("HOME is unset"))?;
+        let full = build_pi_linux_bwrap_args(pol, tmp_dir, &home, pi_bin, pi_args)?;
+        Ok((PathBuf::from(LINUX_BWRAP_BIN), full, true))
     }
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     Err(sandbox_err(format!(
-        "OS filesystem confinement is unavailable on {}; explicit approval is required",
+        "OS sandbox unavailable on {}",
         std::env::consts::OS
     )))
 }
@@ -955,44 +961,37 @@ fn select_confined_program_and_args(
 pub fn spawn_confined(spec: &PiLaunchSpec) -> AppResult<ConfinedPiSpawn> {
     if !spec.cwd.is_dir() {
         return Err(sandbox_err(format!(
-            "pi working directory is not an existing directory: '{}'",
+            "pi cwd is not a directory: '{}'",
             spec.cwd.display()
         ))
         .into());
     }
-    let verified_binary = resolve_and_verify_pi_binary(
+    let vb = resolve_and_verify_pi_binary(
         spec.explicit_binary.as_deref(),
         &spec.search_roots,
         &spec.verification,
     )?;
-    let temp_guard = PiTempDirGuard::create()?;
-    let pi_args = build_pi_cli_args(spec)?;
-    let effective_policy = prepare_effective_policy(spec, &verified_binary)?;
-    let envs = build_pi_env(spec, &verified_binary, temp_guard.path())?;
-    let cwd_canon = canonicalize_best_effort(&spec.cwd);
-    let (program, full_args, sandboxed) = select_confined_program_and_args(
-        &effective_policy,
-        temp_guard.path(),
-        &verified_binary.path,
-        &pi_args,
-    )?;
-    let mut proc_spec = ProcessSpec::new(&program)
-        .args(&full_args)
-        .current_dir(&cwd_canon)
+    let tmp = PiTempDirGuard::create()?;
+    let argv = build_pi_cli_args(spec)?;
+    let pol = prepare_effective_policy(spec, &vb)?;
+    let envs = build_pi_env(spec, &vb, tmp.path())?;
+    let (prog, full, sandboxed) =
+        select_confined_program_and_args(&pol, tmp.path(), &vb.path, &argv)?;
+    let base = ProcessSpec::new(&prog)
+        .args(&full)
+        .current_dir(&canonicalize_best_effort(&spec.cwd))
         .env_clear()
         .stdin_piped();
-    for (key, value) in envs {
-        proc_spec = proc_spec.env(key, value);
-    }
+    let ps = envs.into_iter().fold(base, |s, (k, v)| s.env(k, v));
     // Rule 2 invariant: sole `process::spawn` call in `crates/drivers/src/pi/`.
-    let child = process::spawn(proc_spec).map_err(|err| PiError::Transport {
-        detail: format!("failed to spawn confined pi '{}': {err}", program.display()),
+    let child = process::spawn(ps).map_err(|e| PiError::Transport {
+        detail: format!("failed to spawn confined pi '{}': {e}", prog.display()),
     })?;
     Ok(ConfinedPiSpawn {
         child,
-        verified_binary,
+        verified_binary: vb,
         sandboxed,
-        argv: pi_args,
-        _temp_dir_guard: temp_guard,
+        argv,
+        _temp_dir_guard: tmp,
     })
 }
