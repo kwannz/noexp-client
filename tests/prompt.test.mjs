@@ -125,19 +125,26 @@ test("Section 6.4 i18n parity: en, zh-CN, zh-TW define all prompt comparison key
   }
 });
 
-test("S-08: versioned L1 markdown template includes clarification rule and untrusted data boundaries", () => {
+test("S-08: active L1 v2 markdown template includes clarification rule and untrusted data boundaries", () => {
+  assert.equal(
+    fs.existsSync(path.join(rootDir, "crates/core/src/prompt/templates/l1_protocol_v1.md")),
+    false,
+    "retired l1_protocol_v1.md template must stay deleted",
+  );
   const template = fs.readFileSync(
-    path.join(rootDir, "crates/core/src/prompt/templates/l1_protocol_v1.md"),
+    path.join(rootDir, "crates/core/src/prompt/templates/l1_protocol_v2.md"),
     "utf8",
   );
   assert.ok(
-    template.includes("ask one concise clarifying question"),
-    "Section 6.4: versioned L1 template must include ambiguity clarification rule",
+    template.includes("ask one short question and stop") ||
+      template.includes("ask one\n   question"),
+    "Section 6.4: active L1 v2 template must include ambiguity clarification rule",
   );
   assert.ok(
-    template.includes("<untrusted_summary>") &&
+    template.includes("<untrusted_project_context>") &&
+      template.includes("<untrusted_summary>") &&
       template.includes("<untrusted_memory>") &&
       template.includes("<untrusted_tool_output>"),
-    "S-08: versioned L1 template must declare untrusted data boundaries",
+    "S-08: active L1 v2 template must declare untrusted data boundaries",
   );
 });

@@ -264,6 +264,24 @@ pub const MIGRATIONS: &[Migration] = &[
 
 pub const LATEST_SCHEMA_VERSION: u32 = 52;
 
+/// Reserved or unallocated migration version numbers (historical gaps and parked branches).
+/// Active migrations in `MIGRATIONS` must never collide with these versions; new migrations
+/// take the next free number above `LATEST_SCHEMA_VERSION`.
+#[cfg(test)]
+const RESERVED_MIGRATION_VERSIONS: &[(u32, &str)] = &[
+    (31, "unallocated gap"),
+    (33, "unallocated gap"),
+    (34, "M9-01 remote_devices (parked)"),
+    (35, "M9-01 run_origin (parked)"),
+    (36, "M10-01 team_projects (parked)"),
+    (37, "M10-01 team_ownership (parked)"),
+    (38, "M10-01 pending_memories (parked)"),
+    (39, "M10-01 offloaded_refs_workspace_root (parked)"),
+    (41, "M9-01 schedule_job_origin (parked)"),
+    (42, "M9-01 queued_message_origin (parked)"),
+    (46, "P4 context_edits (reserved)"),
+];
+
 /// Ensures `schema_migrations` exists and applies every migration whose version is not yet
 /// recorded, in ascending version order, each in its own transaction (PAR-02). A migration
 /// merged in from another branch with a lower number than the database's highest recorded
@@ -377,3 +395,5 @@ pub(crate) fn table_has_column(
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_reservations;

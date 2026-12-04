@@ -118,8 +118,13 @@ test("A-04: src/core/bindings exports all kernel DTOs, events, and Command witho
   );
 
   for (const typeName of REQUIRED_BINDINGS) {
-    const sym = exportedSymbols.get(typeName);
-    assert.ok(sym, `src/core/bindings/index.ts must export type ${typeName}`);
+    assert.ok(
+      exportedSymbols.has(typeName),
+      `src/core/bindings/index.ts must export type ${typeName}`,
+    );
+  }
+
+  for (const [typeName, sym] of exportedSymbols) {
     const declaredType = checker.getDeclaredTypeOfSymbol(sym);
     assert.equal(
       containsBigInt(checker, declaredType),

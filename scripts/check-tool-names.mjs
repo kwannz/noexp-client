@@ -1,5 +1,5 @@
 /**
- * Static check #19 (CORE-02): built-in tool names belong to the one tool registry.
+ * Static check #20 (CORE-02): built-in tool names belong to the one tool registry.
  *
  * Reads the names the registry owns from `crates/core/src/tools/registry.rs`
  * (`const *_TOOL_NAME: &str = "..."`) and fails on any exact string literal of one of those names

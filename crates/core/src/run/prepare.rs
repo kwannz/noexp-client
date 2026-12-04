@@ -420,7 +420,8 @@ impl RunEngine {
     }
 
     /// Spawns `retry_message_with_model` execution on the Tokio runtime and returns immediately.
-    pub fn spawn_retry_message(
+    #[cfg(test)]
+    pub(crate) fn spawn_retry_message(
         &self,
         req: RetryMessageRequest,
         sink: Arc<dyn EventSink>,

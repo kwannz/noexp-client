@@ -5,10 +5,45 @@
  */
 
 import { createRepoSnapshot } from "./check-snapshot.mjs";
+import { maskRustCode, maskTsNonCode } from "./check-mask.mjs";
 
 const RS_EXT = new Set([".rs"]);
 const TS_EXT = new Set([".ts", ".tsx"]);
 const EXT_TEST_EXTS = new Set([".mjs", ".js", ".ts", ".tsx"]);
+
+/**
+ * Extracts named value exports from `export { a, b as c, type T }` (single-line or multi-line)
+ * on already-masked TS code, returning `{ exports, exportLineNums }` so export clauses do not
+ * count as production references to themselves.
+ */
+function collectNamedBraceExports(maskedText, relPath) {
+  const exports = [];
+  const exportLineNums = new Set();
+  const re = /^[ \t]*export\s*\{([\s\S]*?)\}(?:\s*from\s*["'][^"']*["'])?\s*;?/gm;
+  let match;
+  while ((match = re.exec(maskedText)) !== null) {
+    const startLine = maskedText.slice(0, match.index).split("\n").length;
+    const endLine = maskedText.slice(0, match.index + match[0].length).split("\n").length;
+    for (let ln = startLine; ln <= endLine; ln += 1) exportLineNums.add(ln);
+
+    const body = match[1];
+    const bodyStartIdx = match.index + match[0].indexOf("{") + 1;
+    let offset = 0;
+    for (const part of body.split(",")) {
+      const partStart = bodyStartIdx + offset;
+      offset += part.length + 1;
+      const spec = part.trim();
+      if (!spec || /^type\s+/.test(spec)) continue;
+      const asMatch = /^([A-Za-z_$][A-Za-z0-9_$]*)(?:\s+as\s+([A-Za-z_$][A-Za-z0-9_$]*))?$/.exec(spec);
+      if (!asMatch) continue;
+      const exportedName = asMatch[2] ?? asMatch[1];
+      if (exportedName === "default") continue;
+      const lineNum = maskedText.slice(0, partStart + part.search(/\S|$/)).split("\n").length;
+      exports.push({ file: relPath, line: lineNum, name: exportedName });
+    }
+  }
+  return { exports, exportLineNums };
+}
 
 export function isRustTestFile(relPath) {
   return (
@@ -50,6 +85,7 @@ export async function checkTestOnlyPublicExports(rootDir, stripRustTestModules, 
     const wordRe = /\w+/g;
 
     for (const [relPath, lines] of prodRsLines) {
+      const maskedLines = maskRustCode(lines.join("\n")).split("\n");
       let inTrait = false;
       let inTraitImpl = false;
       let blockDepth = 0;
@@ -59,11 +95,12 @@ export async function checkTestOnlyPublicExports(rootDir, stripRustTestModules, 
 
       for (let i = 0; i < lines.length; i += 1) {
         const line = lines[i];
-        const trimmed = line.trim();
+        const maskedLine = maskedLines[i] ?? "";
+        const trimmed = maskedLine.trim();
         const lineNum = i + 1;
 
-        // Track candidates (exact same state machine as before).
-        if (!trimmed.startsWith("//")) {
+        // Track candidates on masked code (keeping raw `lines` for `// integration-test-hook:` comment lookup).
+        if (trimmed) {
           if (trimmed.includes("#[tauri::command]")) {
             prevWasTauriCmd = true;
           } else {
@@ -95,7 +132,7 @@ export async function checkTestOnlyPublicExports(rootDir, stripRustTestModules, 
             if (!trimmed.startsWith("#[") && trimmed.length > 0) {
               prevWasTauriCmd = false;
             }
-            for (const ch of line) {
+            for (const ch of maskedLine) {
               if (ch === "{") blockDepth += 1;
               else if (ch === "}") {
                 blockDepth -= 1;
@@ -106,17 +143,16 @@ export async function checkTestOnlyPublicExports(rootDir, stripRustTestModules, 
           }
         }
 
-        // Index production references (skip `use` statements, blank and comment lines).
-        const code = line.replace(/\/\/.*$/, "");
+        // Index production references on masked code (skip `use` statements, blank and comment/string contents).
         if (inUse || /^(?:pub(?:\([^)]*\))?\s+)?use\b/.test(trimmed)) {
-          inUse = !code.includes(";");
+          inUse = !maskedLine.includes(";");
           continue;
         }
-        if (!trimmed || trimmed.startsWith("//")) continue;
+        if (!trimmed) continue;
 
         wordRe.lastIndex = 0;
         let m;
-        while ((m = wordRe.exec(code)) !== null) {
+        while ((m = wordRe.exec(maskedLine)) !== null) {
           const tok = m[0];
           const entry = rustRefSites.get(tok);
           if (!entry) {
@@ -186,12 +222,20 @@ export async function checkTestOnlyPublicExports(rootDir, stripRustTestModules, 
     const tsRefSites = new Map();
     const wordRe = /\w+/g;
 
+    const tsMaskedContents = new Map();
     for (const [relPath, text] of tsContents) {
-      const lines = text.split("\n");
+      const maskedText = maskTsNonCode(text);
+      tsMaskedContents.set(relPath, maskedText);
+      const lines = maskedText.split("\n");
       const collectExports = relPath !== "src/main.tsx";
+      const braceExportInfo = collectExports
+        ? collectNamedBraceExports(maskedText, relPath)
+        : { exports: [], exportLineNums: new Set() };
+      for (const item of braceExportInfo.exports) tsExports.push(item);
+
       for (let i = 0; i < lines.length; i += 1) {
-        const line = lines[i];
-        const trimmed = line.trim();
+        const code = lines[i];
+        const trimmed = code.trim();
         const lineNum = i + 1;
         if (collectExports) {
           const match =
@@ -202,8 +246,7 @@ export async function checkTestOnlyPublicExports(rootDir, stripRustTestModules, 
             tsExports.push({ file: relPath, line: lineNum, name: match[1] });
           }
         }
-        if (!trimmed || trimmed.startsWith("//") || trimmed.startsWith("*")) continue;
-        const code = line.replace(/\/\/.*$/, "");
+        if (!trimmed || braceExportInfo.exportLineNums.has(lineNum)) continue;
         wordRe.lastIndex = 0;
         let m;
         while ((m = wordRe.exec(code)) !== null) {
@@ -234,14 +277,13 @@ export async function checkTestOnlyPublicExports(rootDir, stripRustTestModules, 
 
       if (item.name.includes("$")) {
         // Preserve exact regex fallback for identifiers containing `$` (non-\w character).
-        const tokenRe = new RegExp(`\\b${item.name}\\b`);
-        for (const [relPath, text] of tsContents) {
-          const lines = text.split("\n");
+        const tokenRe = new RegExp(`\\b${item.name.replace(/\$/g, "\\$")}\\b`);
+        for (const [relPath, maskedText] of tsMaskedContents) {
+          const lines = maskedText.split("\n");
           for (let i = 0; i < lines.length; i += 1) {
             if (relPath === item.file && i + 1 === item.line) continue;
-            const trimmed = lines[i].trim();
-            if (!trimmed || trimmed.startsWith("//") || trimmed.startsWith("*")) continue;
-            const code = lines[i].replace(/\/\/.*$/, "");
+            const code = lines[i];
+            if (!code.trim()) continue;
             if (tokenRe.test(code)) {
               if (relPath === item.file) hasSameFileProdRef = true;
               else hasOtherProdRef = true;

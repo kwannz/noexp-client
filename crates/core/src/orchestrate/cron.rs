@@ -183,10 +183,6 @@ impl CronSchedule {
         })
     }
 
-    pub fn expression(&self) -> &str {
-        &self.raw
-    }
-
     fn matches_month(&self, month: u32) -> bool {
         (self.months & (1u16 << month)) != 0
     }

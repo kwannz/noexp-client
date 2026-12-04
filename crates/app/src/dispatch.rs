@@ -334,15 +334,6 @@ impl AppContext {
         self.browser.list_spaces().await
     }
 
-    pub async fn allocate_browser_space(
-        &self,
-        conversation_id: Option<String>,
-        sink: &dyn EventSink,
-    ) -> AppResult<BrowserSpaceState> {
-        self.allocate_browser_space_with_profile(conversation_id, None, sink)
-            .await
-    }
-
     pub async fn allocate_browser_space_with_profile(
         &self,
         conversation_id: Option<String>,

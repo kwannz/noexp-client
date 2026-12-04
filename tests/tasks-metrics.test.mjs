@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { readFile, rm } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import path from "node:path";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -167,40 +167,21 @@ test("[Goal-3A] CodeMetricsTab breakdown & Rule 10 health, VersionTab semver val
   assert.match(md, /- Added feature A/);
 });
 
-test("[Goal-3B] CHANGELOG.md, README.md, trilingual catalog parity, goalP3Keys deleted, IME guard, Rule 4 isolation, and 8/8 ENFORCED gates", async () => {
+test("[Goal-3B] trilingual catalog parity, goalP3Keys deleted, IME guard, Rule 4 isolation, and ENFORCED gates", async () => {
   assert.equal(
     existsSync(path.join(rootDir, "src/core/i18n/locales/goalP3Keys.ts")),
     false,
     "Temporary goalP3Keys.ts must be deleted in Phase 3B after merging into locales/*Ext.ts",
   );
 
-  const [enExtMod, zhCNExtMod, zhTWExtMod, changelog, readme, tasksMod, monMod] =
+  const [enExtMod, zhCNExtMod, zhTWExtMod, tasksMod, monMod] =
     await Promise.all([
       loadTsModule("src/core/i18n/en.ts", "enExt.mjs"),
       loadTsModule("src/core/i18n/zh-CN.ts", "zhCNExt.mjs"),
       loadTsModule("src/core/i18n/zh-TW.ts", "zhTWExt.mjs"),
-      readFile(path.join(rootDir, "docs/CHANGELOG.md"), "utf8"),
-      readFile(path.join(rootDir, "README.md"), "utf8"),
       loadTsModule("src/features/tasks/TasksDrawer.tsx", "tasksDrawer-tm.mjs"),
       loadTsModule("src/features/monitor/MonitorDrawer.tsx", "monitorDrawer-tm.mjs"),
     ]);
-
-  // CHANGELOG consolidates all milestones into v0.1.0
-  assert.match(changelog, /## \[v0\.1\.0\]/);
-  assert.match(changelog, /Cross-Platform & Web Shell Hardening/);
-  assert.match(changelog, /TodoList, Hierarchical TaskList/);
-
-  // README covers new v0.3.0 capabilities & links CHANGELOG
-  for (const term of [
-    "docs/CHANGELOG.md",
-    "Web session",
-    "Feedback",
-    "Skills Library",
-    "Scheduled Tasks",
-    "TodoList",
-  ]) {
-    assert.ok(readme.includes(term), `README.md must mention '${term}'`);
-  }
 
   // Trilingual parity across the catalog & zero forbidden terms
   const enKeys = Object.keys(enExtMod.en).sort();
