@@ -1,18 +1,12 @@
-//! Zero-new-dependency pure-Rust 5-field Cron parser and unified `ScheduleTrigger`
-//! next-run calculator (`crates/core/src/orchestrate/cron.rs`, Layer 3).
-//!
-//! Supports standard 5-field Vixie Cron (`minute hour day_of_month month day_of_week`):
-//! - Wildcards `*`, steps `*/n`, single values `a`, ranges `a-b`, stepped ranges `a-b/n`,
-//!   lists `a,b,c`, and Sunday equivalence (`0` and `7` both map to Sunday).
-//! - Exact UTC calendar math via `chrono` (leap year Feb 29, cross-month, cross-year).
-//! - Explicit typed `RUN-040` / `RUN-041` / `RUN-042` validation errors; never swallows errors.
+//! 职责：标准 5 段 UTC Cron 表达式解析与 `ScheduleTrigger` 下次触发时间计算。
+//! 边界与依赖：位于 `crates/core/src/orchestrate`（Layer 3），仅依赖 `chrono` 与 `kernel`。
+//! 核心不变量/约束：周日等价（`0`/`7`），精确处理闰年与跨月跨年，非法表达式显式返回 `RUN-040`/`RUN-041`/`RUN-042`。
 
 use chrono::{DateTime, Datelike, NaiveDate, Timelike, Utc};
 use kernel::{AppError, AppResult, ErrorClass, ScheduleTrigger};
 
 const MAX_SEARCH_YEARS: i32 = 8;
 
-/// Compiled 5-field UTC Cron schedule using compact bitmasks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CronSchedule {
     raw: String,
@@ -29,157 +23,114 @@ fn cron_err(msg: impl Into<String>) -> AppError {
     AppError::coded("RUN-040", ErrorClass::UserFixable, msg)
 }
 
-fn parse_u32_strict(raw: &str, field_name: &str) -> AppResult<u32> {
+fn parse_u32(raw: &str, name: &str) -> AppResult<u32> {
     if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
         return Err(cron_err(format!(
-            "Invalid {field_name} token '{raw}' in cron expression"
+            "Invalid {name} token '{raw}' in cron expression"
         )));
     }
     raw.parse::<u32>()
-        .map_err(|_| cron_err(format!("Numeric overflow in {field_name} token '{raw}'")))
+        .map_err(|_| cron_err(format!("Numeric overflow in {name} token '{raw}'")))
 }
 
-/// Parses one cron field into a `u64` bitmask over `[min..=max]`.
-fn parse_field_mask(raw: &str, min: u32, max: u32, field_name: &str) -> AppResult<u64> {
+fn parse_field_mask(raw: &str, min: u32, max: u32, name: &str) -> AppResult<u64> {
     if raw.is_empty() {
-        return Err(cron_err(format!(
-            "Empty {field_name} field in cron expression"
-        )));
+        return Err(cron_err(format!("Empty {name} field in cron expression")));
     }
-
     let mut mask: u64 = 0;
     for part in raw.split(',') {
         if part.is_empty() {
-            return Err(cron_err(format!(
-                "Empty list item in {field_name} field '{raw}'"
-            )));
+            return Err(cron_err(format!("Empty list item in {name} field '{raw}'")));
         }
-
         let (range_part, step) = match part.split_once('/') {
+            Some((_, rhs)) if rhs.contains('/') => {
+                return Err(cron_err(format!("Multiple '/' in {name} token '{part}'")))
+            }
             Some((lhs, rhs)) => {
-                if rhs.contains('/') {
-                    return Err(cron_err(format!(
-                        "Multiple '/' in {field_name} token '{part}'"
-                    )));
-                }
-                let s = parse_u32_strict(rhs, field_name)?;
+                let s = parse_u32(rhs, name)?;
                 if s == 0 {
                     return Err(cron_err(format!(
-                        "Step value cannot be 0 in {field_name} token '{part}'"
+                        "Step value cannot be 0 in {name} token '{part}'"
                     )));
                 }
                 (lhs, Some(s))
             }
             None => (part, None),
         };
-
         let (start, end) = if range_part == "*" {
             (min, max)
-        } else if let Some((a_str, b_str)) = range_part.split_once('-') {
-            if b_str.contains('-') {
+        } else if let Some((a_s, b_s)) = range_part.split_once('-') {
+            if b_s.contains('-') {
                 return Err(cron_err(format!(
-                    "Invalid range syntax in {field_name} token '{part}'"
+                    "Invalid range syntax in {name} token '{part}'"
                 )));
             }
-            let a = parse_u32_strict(a_str, field_name)?;
-            let b = parse_u32_strict(b_str, field_name)?;
-            if a < min || a > max || b < min || b > max {
+            let (a, b) = (parse_u32(a_s, name)?, parse_u32(b_s, name)?);
+            if !(min..=max).contains(&a) || !(min..=max).contains(&b) {
                 return Err(cron_err(format!(
-                    "Value out of range ({min}..={max}) in {field_name} token '{part}'"
+                    "Value out of range ({min}..={max}) in {name} token '{part}'"
                 )));
             }
             if a > b {
                 return Err(cron_err(format!(
-                    "Reversed range ({a} > {b}) in {field_name} token '{part}'"
+                    "Reversed range ({a} > {b}) in {name} token '{part}'"
                 )));
             }
             (a, b)
         } else {
-            let v = parse_u32_strict(range_part, field_name)?;
-            if v < min || v > max {
+            let v = parse_u32(range_part, name)?;
+            if !(min..=max).contains(&v) {
                 return Err(cron_err(format!(
-                    "Value {v} out of range ({min}..={max}) in {field_name} field"
+                    "Value {v} out of range ({min}..={max}) in {name} field"
                 )));
             }
-            // Standard Vixie cron: `v/step` means `v..=max` by `step`; bare `v` means `[v]`.
-            if step.is_some() {
-                (v, max)
-            } else {
-                (v, v)
-            }
+            (v, if step.is_some() { max } else { v })
         };
-
-        let stride = step.unwrap_or(1);
         let mut cur = start;
         while cur <= end {
             mask |= 1u64 << cur;
-            cur = cur.saturating_add(stride);
+            cur = cur.saturating_add(step.unwrap_or(1));
         }
     }
-
-    if mask == 0 {
-        return Err(cron_err(format!(
-            "Cron {field_name} field '{raw}' matched no valid values"
-        )));
-    }
-    Ok(mask)
+    (mask != 0)
+        .then_some(mask)
+        .ok_or_else(|| cron_err(format!("Cron {name} field '{raw}' matched no valid values")))
 }
 
-fn is_leap_year(year: i32) -> bool {
-    (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
-}
-
-fn days_in_month(year: i32, month: u32) -> u32 {
-    match month {
+fn days_in_month(y: i32, m: u32) -> u32 {
+    match m {
         1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
         4 | 6 | 9 | 11 => 30,
-        2 => {
-            if is_leap_year(year) {
-                29
-            } else {
-                28
-            }
-        }
+        2 if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 => 29,
+        2 => 28,
         _ => 0,
     }
 }
 
 impl CronSchedule {
-    /// Parses a standard 5-field cron expression: `minute hour day_of_month month day_of_week`.
     pub fn parse(expr: &str) -> AppResult<Self> {
         let trimmed = expr.trim();
         if trimmed.is_empty() {
             return Err(cron_err("Cron expression cannot be empty"));
         }
-        let fields: Vec<&str> = trimmed.split_whitespace().collect();
-        if fields.len() != 5 {
+        let f: Vec<&str> = trimmed.split_whitespace().collect();
+        if f.len() != 5 {
             return Err(cron_err(format!(
-                "Cron expression must have exactly 5 fields (minute hour day_of_month month day_of_week), got {}",
-                fields.len()
+                "Cron expression must have exactly 5 fields, got {}",
+                f.len()
             )));
         }
-
-        let minutes = parse_field_mask(fields[0], 0, 59, "minute")?;
-        let hours = parse_field_mask(fields[1], 0, 23, "hour")? as u32;
-        let days_of_month = parse_field_mask(fields[2], 1, 31, "day_of_month")? as u32;
-        let months = parse_field_mask(fields[3], 1, 12, "month")? as u16;
-        let raw_dow = parse_field_mask(fields[4], 0, 7, "day_of_week")?;
-
-        // Normalize Sunday: bit 7 -> bit 0 (`0` and `7` are equivalent).
-        let mut days_of_week = (raw_dow & 0x7f) as u8;
-        if (raw_dow & (1u64 << 7)) != 0 {
-            days_of_week |= 1u8 << 0;
-        }
-
+        let raw_dow = parse_field_mask(f[4], 0, 7, "day_of_week")?;
+        let days_of_week = ((raw_dow & 0x7f) as u8) | u8::from((raw_dow & (1 << 7)) != 0);
         Ok(Self {
-            raw: trimmed.to_string(),
-            minutes,
-            hours,
-            days_of_month,
-            dom_is_wildcard: fields[2] == "*",
-            months,
+            raw: trimmed.into(),
+            minutes: parse_field_mask(f[0], 0, 59, "minute")?,
+            hours: parse_field_mask(f[1], 0, 23, "hour")? as u32,
+            days_of_month: parse_field_mask(f[2], 1, 31, "day_of_month")? as u32,
+            dom_is_wildcard: f[2] == "*",
+            months: parse_field_mask(f[3], 1, 12, "month")? as u16,
             days_of_week,
-            dow_is_wildcard: fields[4] == "*",
+            dow_is_wildcard: f[4] == "*",
         })
     }
 
@@ -187,135 +138,80 @@ impl CronSchedule {
         &self.raw
     }
 
-    fn matches_month(&self, month: u32) -> bool {
-        (self.months & (1u16 << month)) != 0
-    }
-
     fn matches_day(&self, year: i32, month: u32, day: u32) -> bool {
         let Some(date) = NaiveDate::from_ymd_opt(year, month, day) else {
             return false;
         };
-        let dom_match = (self.days_of_month & (1u32 << day)) != 0;
-        let dow_num = date.weekday().num_days_from_sunday(); // Sun=0 .. Sat=6
-        let dow_match = (self.days_of_week & (1u8 << dow_num)) != 0;
-
+        let dom = (self.days_of_month & (1 << day)) != 0;
+        let dow = (self.days_of_week & (1 << date.weekday().num_days_from_sunday())) != 0;
         match (self.dom_is_wildcard, self.dow_is_wildcard) {
             (true, true) => true,
-            (true, false) => dow_match,
-            (false, true) => dom_match,
-            // Standard Vixie cron: when both dom and dow are restricted, either match triggers.
-            (false, false) => dom_match || dow_match,
+            (true, false) => dow,
+            (false, true) => dom,
+            (false, false) => dom || dow,
         }
     }
 
-    fn next_matching_minute(&self, from: u32) -> Option<u32> {
-        (from..=59).find(|&m| (self.minutes & (1u64 << m)) != 0)
-    }
-
-    fn next_matching_hour(&self, from: u32) -> Option<u32> {
-        (from..=23).find(|&h| (self.hours & (1u32 << h)) != 0)
-    }
-
-    fn next_matching_month(&self, from: u32) -> Option<u32> {
-        (from..=12).find(|&m| self.matches_month(m))
-    }
-
-    /// Computes the next UTC Unix timestamp (in seconds) strictly after `now_unix`.
     pub fn next_after(&self, now_unix: i64) -> AppResult<Option<i64>> {
         let start_secs = now_unix
             .div_euclid(60)
             .checked_add(1)
-            .and_then(|mins| mins.checked_mul(60))
+            .and_then(|m| m.checked_mul(60))
             .ok_or_else(|| cron_err("Timestamp overflow while computing next cron trigger"))?;
-
-        let start_dt = DateTime::<Utc>::from_timestamp(start_secs, 0)
+        let dt = DateTime::<Utc>::from_timestamp(start_secs, 0)
             .ok_or_else(|| cron_err("Invalid base timestamp for cron calculation"))?;
+        let (mut y, mut m, mut d, mut h, mut min) =
+            (dt.year(), dt.month(), dt.day(), dt.hour(), dt.minute());
+        let max_year = y.saturating_add(MAX_SEARCH_YEARS);
 
-        let start_year = start_dt.year();
-        let max_year = start_year.saturating_add(MAX_SEARCH_YEARS);
-
-        let mut year = start_year;
-        let mut month = start_dt.month();
-        let mut day = start_dt.day();
-        let mut hour = start_dt.hour();
-        let mut minute = start_dt.minute();
-
-        while year <= max_year {
-            // 1. Align month
-            if !self.matches_month(month) {
-                if let Some(next_m) = self.next_matching_month(month + 1) {
-                    month = next_m;
+        while y <= max_year {
+            if (self.months & (1 << m)) == 0 {
+                if let Some(nm) = ((m + 1)..=12).find(|&x| (self.months & (1 << x)) != 0) {
+                    m = nm;
                 } else {
-                    year += 1;
-                    month = self.next_matching_month(1).ok_or_else(|| {
-                        cron_err(format!("Cron '{}' has no valid month", self.raw))
-                    })?;
+                    y += 1;
+                    m = (1..=12)
+                        .find(|&x| (self.months & (1 << x)) != 0)
+                        .ok_or_else(|| cron_err("No valid month"))?;
                 }
-                day = 1;
-                hour = 0;
-                minute = 0;
+                (d, h, min) = (1, 0, 0);
                 continue;
             }
-
-            // 2. Align day within current month
-            let max_day = days_in_month(year, month);
-            if day > max_day || !self.matches_day(year, month, day) {
-                let mut found_day = None;
-                for candidate_day in day..=max_day {
-                    if self.matches_day(year, month, candidate_day) {
-                        found_day = Some(candidate_day);
-                        break;
-                    }
-                }
-                if let Some(d) = found_day {
-                    if d != day {
-                        day = d;
-                        hour = 0;
-                        minute = 0;
+            let max_d = days_in_month(y, m);
+            if d > max_d || !self.matches_day(y, m, d) {
+                if let Some(nd) = (d..=max_d).find(|&cd| self.matches_day(y, m, cd)) {
+                    if nd != d {
+                        (d, h, min) = (nd, 0, 0);
                     }
                 } else {
-                    month += 1;
-                    if month > 12 {
-                        year += 1;
-                        month = 1;
+                    m += 1;
+                    if m > 12 {
+                        (y, m) = (y + 1, 1);
                     }
-                    day = 1;
-                    hour = 0;
-                    minute = 0;
+                    (d, h, min) = (1, 0, 0);
                     continue;
                 }
             }
-
-            // 3. Align hour
-            let Some(matched_hour) = self.next_matching_hour(hour) else {
-                day += 1;
-                hour = 0;
-                minute = 0;
+            let Some(nh) = (h..=23).find(|&x| (self.hours & (1 << x)) != 0) else {
+                (d, h, min) = (d + 1, 0, 0);
                 continue;
             };
-            if matched_hour != hour {
-                hour = matched_hour;
-                minute = 0;
+            if nh != h {
+                (h, min) = (nh, 0);
             }
-
-            // 4. Align minute
-            let Some(matched_minute) = self.next_matching_minute(minute) else {
-                hour += 1;
-                if hour > 23 {
-                    day += 1;
-                    hour = 0;
+            let Some(nmin) = (min..=59).find(|&x| (self.minutes & (1 << x)) != 0) else {
+                h += 1;
+                if h > 23 {
+                    (d, h) = (d + 1, 0);
                 }
-                minute = 0;
+                min = 0;
                 continue;
             };
-            minute = matched_minute;
-
-            let naive = NaiveDate::from_ymd_opt(year, month, day)
-                .and_then(|d| d.and_hms_opt(hour, minute, 0))
+            let naive = NaiveDate::from_ymd_opt(y, m, d)
+                .and_then(|date| date.and_hms_opt(h, nmin, 0))
                 .ok_or_else(|| cron_err("Constructed invalid calendar date during cron search"))?;
             return Ok(Some(naive.and_utc().timestamp()));
         }
-
         Err(cron_err(format!(
             "Cron expression '{}' does not match any valid calendar date within {MAX_SEARCH_YEARS} years",
             self.raw
@@ -323,9 +219,6 @@ impl CronSchedule {
     }
 }
 
-/// Computes the next UTC Unix timestamp (in seconds) strictly after `now_unix` for any
-/// `ScheduleTrigger` (`Interval`, `Cron`, or `Once`).
-/// Returns `Ok(None)` only for a valid `Once` trigger whose scheduled time has already passed.
 pub fn compute_next_trigger(trigger: &ScheduleTrigger, now_unix: i64) -> AppResult<Option<i64>> {
     match trigger {
         ScheduleTrigger::Interval { secs } => {
@@ -336,51 +229,47 @@ pub fn compute_next_trigger(trigger: &ScheduleTrigger, now_unix: i64) -> AppResu
                     "Schedule interval must be at least 1 second",
                 ));
             }
-            let next = now_unix.checked_add(i64::from(*secs)).ok_or_else(|| {
-                AppError::coded(
-                    "RUN-041",
-                    ErrorClass::UserFixable,
-                    "Schedule interval timestamp overflow",
-                )
-            })?;
-            Ok(Some(next))
+            now_unix
+                .checked_add(i64::from(*secs))
+                .map(Some)
+                .ok_or_else(|| {
+                    AppError::coded(
+                        "RUN-041",
+                        ErrorClass::UserFixable,
+                        "Schedule interval timestamp overflow",
+                    )
+                })
         }
-        ScheduleTrigger::Cron { expr } => {
-            let parsed = CronSchedule::parse(expr)?;
-            parsed.next_after(now_unix)
-        }
+        ScheduleTrigger::Cron { expr } => CronSchedule::parse(expr)?.next_after(now_unix),
         ScheduleTrigger::Once { run_at } => {
             let trimmed = run_at.trim();
-            let parsed = DateTime::parse_from_rfc3339(trimmed).map_err(|err| {
-                AppError::coded(
-                    "RUN-042",
-                    ErrorClass::UserFixable,
-                    format!("Invalid RFC 3339 timestamp '{trimmed}' for one-shot schedule: {err}"),
-                )
-            })?;
-            let ts = parsed.timestamp();
-            if ts > now_unix {
-                Ok(Some(ts))
-            } else {
-                Ok(None)
-            }
+            let ts = DateTime::parse_from_rfc3339(trimmed)
+                .map_err(|e| {
+                    AppError::coded(
+                        "RUN-042",
+                        ErrorClass::UserFixable,
+                        format!(
+                            "Invalid RFC 3339 timestamp '{trimmed}' for one-shot schedule: {e}"
+                        ),
+                    )
+                })?
+                .timestamp();
+            Ok((ts > now_unix).then_some(ts))
         }
     }
 }
 
-/// Convenience helper returning the next trigger formatted as an RFC 3339 UTC timestamp string.
 pub fn compute_next_trigger_rfc3339(
     trigger: &ScheduleTrigger,
     now_unix: i64,
 ) -> AppResult<Option<String>> {
-    match compute_next_trigger(trigger, now_unix)? {
-        Some(ts) => {
-            let dt = DateTime::<Utc>::from_timestamp(ts, 0)
-                .ok_or_else(|| cron_err(format!("Computed out-of-range Unix timestamp {ts}")))?;
-            Ok(Some(dt.to_rfc3339()))
-        }
-        None => Ok(None),
-    }
+    compute_next_trigger(trigger, now_unix)?
+        .map(|ts| {
+            DateTime::<Utc>::from_timestamp(ts, 0)
+                .map(|dt| dt.to_rfc3339())
+                .ok_or_else(|| cron_err(format!("Computed out-of-range Unix timestamp {ts}")))
+        })
+        .transpose()
 }
 
 #[cfg(test)]

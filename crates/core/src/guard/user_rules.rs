@@ -1,10 +1,6 @@
-//! Section 6.10 persistent user-editable guardrail rules & default-rule exceptions.
-//!
-//! - User rules only support `UserRuleAction::Ask | UserRuleAction::Deny` (compiler-guaranteed).
-//! - Exceptions targeting `RuleLayer::Fixed` rules are rejected at runtime (`GRD-010`).
-//! - Persisted rules and exceptions are loaded live into `GuardPolicy` for browser, SSH, and
-//!   plugin tool guardrails without restarting.
-//! - Every rule mutation and factory reset is recorded in `run_trace` (Section 7.4 L675).
+//! 职责：持久化用户自定义安全规则与默认规则豁免加载、校验及 `run_trace` 审计。
+//! 边界与依赖：位于 `crates/core/src/guard`（Layer 0），仅依赖 `kernel`、`chrono`、`regex`、`uuid` 与同层 `rules`。
+//! 核心不变量/约束：固定规则（`RuleLayer::Fixed`）严禁豁免（`GRD-010`）；加载失败一律 fail-closed（`DenyAll`）。
 
 use chrono::Utc;
 use uuid::Uuid;
@@ -14,7 +10,9 @@ use kernel::{
     Store, UserGuardRule,
 };
 
-use crate::guard::rules::{GuardPolicy, UserRule, DEFAULT_RULE_IDS, FIXED_RULE_IDS};
+use crate::guard::rules::{
+    GuardPolicy, GuardPolicyLoadState, UserRule, DEFAULT_RULE_IDS, FIXED_RULE_IDS,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
@@ -25,6 +23,7 @@ pub struct GuardRuleSummary {
     pub description: String,
     pub editable: bool,
 }
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 pub struct GuardRulesSnapshot {
@@ -52,7 +51,7 @@ pub fn rule_summary_for_id(id: &str, layer: RuleLayer) -> GuardRuleSummary {
         RiskCategory::ExternalSubmit
     };
     GuardRuleSummary {
-        id: id.to_string(),
+        id: id.into(),
         layer,
         category,
         description: id.replace('_', " "),
@@ -60,8 +59,6 @@ pub fn rule_summary_for_id(id: &str, layer: RuleLayer) -> GuardRuleSummary {
     }
 }
 
-/// Loads all persisted `user_guard_rules` and `guard_rule_exceptions` from `store` into a live
-/// `GuardPolicy`, filtered by target (`"browser"`, `"ssh"`, `"plugin"`, or `"all"`).
 pub fn load_guard_policy_for_target(store: &dyn Store, target: &str) -> GuardPolicy {
     let load = || -> AppResult<GuardPolicy> {
         let mut policy = GuardPolicy::default();
@@ -69,95 +66,70 @@ pub fn load_guard_policy_for_target(store: &dyn Store, target: &str) -> GuardPol
             policy.add_exception(&ex.rule_id, &ex.scope)?;
         }
         let wanted = target.trim().to_ascii_lowercase();
-        for rule in store.list_user_guard_rules()? {
-            if !rule.enabled {
-                continue;
-            }
-            let rule_target = rule.target.trim().to_ascii_lowercase();
-            if rule_target.is_empty()
-                || rule_target == "all"
-                || rule_target == "*"
-                || rule_target == wanted
-            {
+        for rule in store
+            .list_user_guard_rules()?
+            .into_iter()
+            .filter(|r| r.enabled)
+        {
+            let rt = rule.target.trim().to_ascii_lowercase();
+            if matches!(rt.as_str(), "" | "all" | "*") || rt == wanted {
+                let description = if rule.name.trim().is_empty() {
+                    "Custom user guardrail rule".into()
+                } else {
+                    rule.name
+                };
                 policy.add_user_rule(UserRule {
                     id: rule.id,
                     pattern: rule.pattern,
                     scope_host: None,
                     action: rule.action,
-                    description: if rule.name.trim().is_empty() {
-                        "Custom user guardrail rule".to_string()
-                    } else {
-                        rule.name
-                    },
+                    description,
                 })?;
             }
         }
         Ok(policy)
     };
-    match load() {
-        Ok(policy) => policy,
-        Err(err) => {
-            tracing::error!(module = "GRD", code = "GRD-012", error = %err,
-                "User guard policy could not be loaded; denying all actions");
-            GuardPolicy {
-                load_state: super::rules::GuardPolicyLoadState::DenyAll(err.to_string()),
-                ..GuardPolicy::default()
-            }
-        }
-    }
+    load().unwrap_or_else(|err| {
+        tracing::error!(module = "GRD", code = "GRD-012", error = %err, "User guard policy could not be loaded; denying all actions");
+        GuardPolicy { load_state: GuardPolicyLoadState::DenyAll(err.to_string()), ..GuardPolicy::default() }
+    })
 }
 
-/// Records every guardrail rule change or reset into `run_trace` (Section 7.4 L675).
 pub fn record_guard_rule_change_trace(store: &dyn Store, event: &str, summary: impl Into<String>) {
     let summary_text = summary.into();
-    let trace_event = RunTraceEvent {
+    let ev = RunTraceEvent {
         run_id: format!("{GUARD_RULES_TRACE_RUN_ID}-{}", Uuid::new_v4().simple()),
         parent_run_id: None,
-        conversation_id: GUARD_RULES_TRACE_CONV_ID.to_string(),
+        conversation_id: GUARD_RULES_TRACE_CONV_ID.into(),
         seq: 0,
         ts: Utc::now().to_rfc3339(),
-        phase: "idle".to_string(),
+        phase: "idle".into(),
         turn: 0,
         attempt: 0,
         step: 0,
-        role: Some("user".to_string()),
-        event: event.to_string(),
+        role: Some("user".into()),
+        event: event.into(),
         error_code: None,
         summary: summary_text.clone(),
     };
-    if let Err(err) = store.append_run_trace(&trace_event) {
-        tracing::warn!(
-            module = "GRD",
-            code = "GRD-013",
-            event = event,
-            error = %err,
-            "Failed to record guard rule change in run_trace"
-        );
+    if let Err(err) = store.append_run_trace(&ev) {
+        tracing::warn!(module = "GRD", code = "GRD-013", event = event, error = %err, "Failed to record guard rule change in run_trace");
     }
-    tracing::info!(
-        module = "GRD",
-        event = event,
-        summary = %summary_text,
-        "Recorded guardrail rule audit entry"
-    );
+    tracing::info!(module = "GRD", event = event, summary = %summary_text, "Recorded guardrail rule audit entry");
 }
 
 pub fn build_guard_rules_snapshot(store: &dyn Store) -> AppResult<GuardRulesSnapshot> {
-    let fixed_rules = FIXED_RULE_IDS
-        .iter()
-        .map(|id| rule_summary_for_id(id, RuleLayer::Fixed))
-        .collect();
-    let default_rules = DEFAULT_RULE_IDS
-        .iter()
-        .map(|id| rule_summary_for_id(id, RuleLayer::Default))
-        .collect();
-    let exceptions = store.list_guard_rule_exceptions()?;
-    let user_rules = store.list_user_guard_rules()?;
     Ok(GuardRulesSnapshot {
-        fixed_rules,
-        default_rules,
-        exceptions,
-        user_rules,
+        fixed_rules: FIXED_RULE_IDS
+            .iter()
+            .map(|id| rule_summary_for_id(id, RuleLayer::Fixed))
+            .collect(),
+        default_rules: DEFAULT_RULE_IDS
+            .iter()
+            .map(|id| rule_summary_for_id(id, RuleLayer::Default))
+            .collect(),
+        exceptions: store.list_guard_rule_exceptions()?,
+        user_rules: store.list_user_guard_rules()?,
     })
 }
 
@@ -189,9 +161,8 @@ pub fn validate_and_save_user_rule(
             ),
         )
     })?;
-    let valid_targets = ["all", "browser", "ssh", "plugin"];
     let clean_target = rule.target.trim().to_ascii_lowercase();
-    if !valid_targets.contains(&clean_target.as_str()) {
+    if !["all", "browser", "ssh", "plugin"].contains(&clean_target.as_str()) {
         return Err(AppError::coded(
             "GRD-016",
             ErrorClass::UserFixable,
@@ -201,11 +172,10 @@ pub fn validate_and_save_user_rule(
             ),
         ));
     }
-    let normalized = UserGuardRule {
+    let saved = store.save_user_guard_rule(&UserGuardRule {
         target: clean_target,
         ..rule.clone()
-    };
-    let saved = store.save_user_guard_rule(&normalized)?;
+    })?;
     record_guard_rule_change_trace(
         store,
         "guard_rule_saved",
@@ -231,8 +201,7 @@ pub fn validate_and_save_rule_exception(
     store: &dyn Store,
     ex: &GuardRuleException,
 ) -> AppResult<GuardRuleException> {
-    let mut policy = GuardPolicy::default();
-    policy.add_exception(&ex.rule_id, &ex.scope)?;
+    GuardPolicy::default().add_exception(&ex.rule_id, &ex.scope)?;
     let saved = store.save_guard_rule_exception(ex)?;
     record_guard_rule_change_trace(
         store,

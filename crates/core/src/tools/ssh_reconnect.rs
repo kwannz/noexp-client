@@ -1,43 +1,26 @@
-//! R12 OpenSSH Connection State Machine, Exponential Backoff & Active Port-Forward Registry
-//! (`crates/core/src/tools/ssh_reconnect.rs`, Layer 1).
-//!
-//! Strictly obeys Rule 3 (`CORE_LAYER_ORDER = 1`). Tracks per-host connection states
-//! (`Disconnected | Connecting | Connected | Reconnecting { attempt, since } | Failed`),
-//! defines the reconnect backoff bounds (`1s, 2s, 4s, ..., max 30s` up to 5 minutes total,
-//! scheduled by `tools::backoff`), and stores active local port forwards so they can be restored automatically after a
-//! dead ControlMaster reconnects.
+//! 职责：OpenSSH 连接状态机（`Disconnected`/`Connecting`/`Connected`/`Reconnecting`/`Failed`/`Stopped`）、指数退避常量与端口转发运行态注册表。
+//! 边界与依赖：位于 `crates/core/src/tools`（Layer 1），仅依赖 `kernel`、`tokio::sync::watch` 与标准库并发原语。
+//! 核心不变量/约束：同一主机至多运行一个重连任务；用户主动断开进入 `Stopped` 后终止重连并清空转发列表。
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
-
 use tokio::sync::watch;
 
 use kernel::{SshHostState, SshPortForward};
 
-/// Explicit error text returned to any SSH tool call while a host is reconnecting (M18 R12).
 pub const SSH_RECONNECTING_ERROR_MESSAGE: &str = "连接中断，正在重连";
-/// Base backoff interval for the first reconnect attempt (`1s`).
 pub const SSH_RECONNECT_BASE_BACKOFF: Duration = Duration::from_secs(1);
-/// Maximum exponential backoff cap (`30s`).
 pub const SSH_RECONNECT_MAX_BACKOFF: Duration = Duration::from_secs(30);
-/// Maximum consecutive failure window (`5 minutes`) before transitioning to `Failed`.
 pub const SSH_RECONNECT_MAX_DURATION: Duration = Duration::from_secs(300);
 
-/// Explicit SSH connection lifecycle state (M18 R12).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SshConnectionState {
     Disconnected,
     Connecting,
     Connected,
-    Reconnecting {
-        attempt: u32,
-        since: String,
-    },
-    Failed {
-        reason: String,
-    },
-    /// The user disconnected the host; nothing reconnects it until the user connects again.
+    Reconnecting { attempt: u32, since: String },
+    Failed { reason: String },
     Stopped,
 }
 
@@ -52,24 +35,17 @@ impl SshConnectionState {
             Self::Stopped => SshHostState::Stopped,
         }
     }
-
     pub fn reconnect_meta(&self) -> (Option<u32>, Option<String>) {
         match self {
             Self::Reconnecting { attempt, since } => (Some(*attempt), Some(since.clone())),
-            Self::Disconnected
-            | Self::Connecting
-            | Self::Connected
-            | Self::Failed { .. }
-            | Self::Stopped => (None, None),
+            _ => (None, None),
         }
     }
-
     pub fn is_reconnecting(&self) -> bool {
         matches!(self, Self::Reconnecting { .. })
     }
 }
 
-/// Snapshot of a host's live connection state and tracked port forwards.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SshHostRuntimeSnapshot {
     pub state: SshConnectionState,
@@ -95,7 +71,14 @@ impl Default for HostRuntimeEntry {
     }
 }
 
-/// Thread-safe registry of per-host connection states, active port forwards, and reconnect handles.
+impl HostRuntimeEntry {
+    fn cancel(&mut self) {
+        if let Some(tx) = self.cancel_reconnect.take() {
+            let _sent = tx.send(true);
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct SshRuntimeRegistry {
     hosts: Mutex<HashMap<String, HostRuntimeEntry>>,
@@ -105,17 +88,15 @@ impl SshRuntimeRegistry {
     pub fn new() -> Self {
         Self::default()
     }
-
+    fn lock(&self) -> MutexGuard<'_, HashMap<String, HostRuntimeEntry>> {
+        self.hosts.lock().unwrap_or_else(|p| p.into_inner())
+    }
     pub fn snapshot(&self, profile_id: &str) -> SshHostRuntimeSnapshot {
-        let guard = match self.hosts.lock() {
-            Ok(g) => g,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        match guard.get(profile_id) {
-            Some(entry) => SshHostRuntimeSnapshot {
-                state: entry.state.clone(),
-                forwards: entry.forwards.clone(),
-                last_error: entry.last_error.clone(),
+        match self.lock().get(profile_id) {
+            Some(e) => SshHostRuntimeSnapshot {
+                state: e.state.clone(),
+                forwards: e.forwards.clone(),
+                last_error: e.last_error.clone(),
             },
             None => SshHostRuntimeSnapshot {
                 state: SshConnectionState::Disconnected,
@@ -124,149 +105,85 @@ impl SshRuntimeRegistry {
             },
         }
     }
-
     pub fn mark_connecting(&self, profile_id: &str) {
-        let mut guard = match self.hosts.lock() {
-            Ok(g) => g,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        let entry = guard.entry(profile_id.to_string()).or_default();
-        if let Some(tx) = entry.cancel_reconnect.take() {
-            let _sent = tx.send(true);
-        }
-        entry.state = SshConnectionState::Connecting;
-        entry.last_error = None;
+        let mut g = self.lock();
+        let e = g.entry(profile_id.into()).or_default();
+        e.cancel();
+        (e.state, e.last_error) = (SshConnectionState::Connecting, None);
     }
-
     pub fn mark_connected(&self, profile_id: &str) -> Vec<SshPortForward> {
-        let mut guard = match self.hosts.lock() {
-            Ok(g) => g,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        let entry = guard.entry(profile_id.to_string()).or_default();
-        if let Some(tx) = entry.cancel_reconnect.take() {
-            let _sent = tx.send(true);
-        }
-        entry.state = SshConnectionState::Connected;
-        entry.last_error = None;
-        entry.forwards.clone()
+        let mut g = self.lock();
+        let e = g.entry(profile_id.into()).or_default();
+        e.cancel();
+        (e.state, e.last_error) = (SshConnectionState::Connected, None);
+        e.forwards.clone()
     }
-
-    /// The user disconnected the host: stop reconnecting and drop its forwards.
     pub fn mark_stopped(&self, profile_id: &str) {
-        let mut guard = match self.hosts.lock() {
-            Ok(g) => g,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        let entry = guard.entry(profile_id.to_string()).or_default();
-        if let Some(tx) = entry.cancel_reconnect.take() {
-            let _sent = tx.send(true);
-        }
-        entry.state = SshConnectionState::Stopped;
-        entry.last_error = None;
-        entry.forwards.clear();
+        let mut g = self.lock();
+        let e = g.entry(profile_id.into()).or_default();
+        e.cancel();
+        (e.state, e.last_error) = (SshConnectionState::Stopped, None);
+        e.forwards.clear();
     }
-
-    /// Transitions a host into `Reconnecting { attempt: 1, since }` if it is not already
-    /// reconnecting, returning `Some(cancel_rx)` to drive the background reconnect task.
-    /// Returns `None` if a reconnect loop is already active for this host.
     pub fn begin_reconnecting(
         &self,
         profile_id: &str,
         since: String,
     ) -> Option<watch::Receiver<bool>> {
-        let mut guard = match self.hosts.lock() {
-            Ok(g) => g,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        let entry = guard.entry(profile_id.to_string()).or_default();
-        if entry.state.is_reconnecting() && entry.cancel_reconnect.is_some() {
+        let mut g = self.lock();
+        let e = g.entry(profile_id.into()).or_default();
+        if e.state.is_reconnecting() && e.cancel_reconnect.is_some() {
             return None;
         }
         let (tx, rx) = watch::channel(false);
-        entry.state = SshConnectionState::Reconnecting { attempt: 1, since };
-        entry.last_error = Some(SSH_RECONNECTING_ERROR_MESSAGE.to_string());
-        entry.cancel_reconnect = Some(tx);
+        e.state = SshConnectionState::Reconnecting { attempt: 1, since };
+        e.last_error = Some(SSH_RECONNECTING_ERROR_MESSAGE.into());
+        e.cancel_reconnect = Some(tx);
         Some(rx)
     }
-
     pub fn update_reconnect_attempt(&self, profile_id: &str, attempt: u32, err_msg: String) {
-        let mut guard = match self.hosts.lock() {
-            Ok(g) => g,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        if let Some(entry) = guard.get_mut(profile_id) {
-            if let SshConnectionState::Reconnecting { ref since, .. } = entry.state {
-                let since_copy = since.clone();
-                entry.state = SshConnectionState::Reconnecting {
+        if let Some(e) = self.lock().get_mut(profile_id) {
+            if let SshConnectionState::Reconnecting { since, .. } = &e.state {
+                e.state = SshConnectionState::Reconnecting {
                     attempt,
-                    since: since_copy,
+                    since: since.clone(),
                 };
-                entry.last_error = Some(err_msg);
+                e.last_error = Some(err_msg);
             }
         }
     }
-
     pub fn mark_failed(&self, profile_id: &str, reason: String) {
-        let mut guard = match self.hosts.lock() {
-            Ok(g) => g,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        let entry = guard.entry(profile_id.to_string()).or_default();
-        entry.cancel_reconnect = None;
-        entry.state = SshConnectionState::Failed {
+        let mut g = self.lock();
+        let e = g.entry(profile_id.into()).or_default();
+        e.cancel_reconnect = None;
+        e.state = SshConnectionState::Failed {
             reason: reason.clone(),
         };
-        entry.last_error = Some(reason);
+        e.last_error = Some(reason);
     }
-
     pub fn add_forward(&self, profile_id: &str, forward: SshPortForward) {
-        let mut guard = match self.hosts.lock() {
-            Ok(g) => g,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        let entry = guard.entry(profile_id.to_string()).or_default();
-        entry.forwards.retain(|f| {
-            !(f.local_port == forward.local_port && f.remote_port == forward.remote_port)
-        });
-        entry.forwards.push(forward);
+        let mut g = self.lock();
+        let e = g.entry(profile_id.into()).or_default();
+        e.forwards
+            .retain(|f| (f.local_port, f.remote_port) != (forward.local_port, forward.remote_port));
+        e.forwards.push(forward);
     }
-
     pub fn remove_forward(&self, profile_id: &str, local_port: u16, remote_port: u16) -> bool {
-        let mut guard = match self.hosts.lock() {
-            Ok(g) => g,
-            Err(poisoned) => poisoned.into_inner(),
+        let mut g = self.lock();
+        let Some(e) = g.get_mut(profile_id) else {
+            return false;
         };
-        match guard.get_mut(profile_id) {
-            Some(entry) => {
-                let before = entry.forwards.len();
-                entry
-                    .forwards
-                    .retain(|f| !(f.local_port == local_port && f.remote_port == remote_port));
-                entry.forwards.len() < before
-            }
-            None => false,
-        }
+        let before = e.forwards.len();
+        e.forwards
+            .retain(|f| (f.local_port, f.remote_port) != (local_port, remote_port));
+        e.forwards.len() < before
     }
-
     pub fn replace_forwards(&self, profile_id: &str, forwards: Vec<SshPortForward>) {
-        let mut guard = match self.hosts.lock() {
-            Ok(g) => g,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        let entry = guard.entry(profile_id.to_string()).or_default();
-        entry.forwards = forwards;
+        self.lock().entry(profile_id.into()).or_default().forwards = forwards;
     }
-
     pub fn remove_host(&self, profile_id: &str) {
-        let mut guard = match self.hosts.lock() {
-            Ok(g) => g,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        if let Some(mut entry) = guard.remove(profile_id) {
-            if let Some(tx) = entry.cancel_reconnect.take() {
-                let _sent = tx.send(true);
-            }
+        if let Some(mut e) = self.lock().remove(profile_id) {
+            e.cancel();
         }
     }
 }
