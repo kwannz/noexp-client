@@ -426,6 +426,7 @@ export function useWorkspaceActions(p: UseWorkspaceActionsParams) {
       const model = createdConv?.activeModel ?? tree?.conversation.activeModel ?? null;
       const activePath = tree?.activePath ?? [];
       const parentId = activePath.length > 0 ? activePath[activePath.length - 1].id : null;
+      useChatStore.getState().setTurnError(convId, null);
       updateDraft(convId, (d) => ({ scrollSignal: d.scrollSignal + 1 }));
 
       const parsedMentions = options?.returnToParent ? { directDelegations: [], preloadSkills: [] } : parseAtMentions(content, presets);
@@ -447,7 +448,12 @@ export function useWorkspaceActions(p: UseWorkspaceActionsParams) {
       void refreshConversations();
     } catch (err) {
       if (owner && queuesForCompaction(false, parseAppError(err).code)) await queueUntilCompacted(owner, content, sentAttachments, sentDraft);
-      else showToast(err, "error");
+      else if (owner) {
+        useChatStore.getState().setTurnError(owner, err);
+        if (activeConvIdRef.current !== owner) showToast(err, "error");
+      } else {
+        showToast(err, "error");
+      }
     } finally {
       if (!queueForParent) sending.current.delete(owner);
     }
@@ -460,6 +466,7 @@ export function useWorkspaceActions(p: UseWorkspaceActionsParams) {
       const state = useChatStore.getState();
       const draft = selectChatDraft(state, owner);
       const reasoningEffort = draft.reasoningEffort ?? state.trees[owner]?.conversation.reasoningEffort ?? config?.defaultReasoningEffort ?? "default";
+      state.setTurnError(owner, null);
       updateDraft(owner, (d) => ({ scrollSignal: d.scrollSignal + 1 }));
       const model = state.trees[owner]?.conversation.activeModel ?? (await ipc.getConversationTree(owner)).conversation.activeModel;
       const started = await ipc.retryMessageWithModel({
@@ -470,7 +477,10 @@ export function useWorkspaceActions(p: UseWorkspaceActionsParams) {
         conversationId: owner, targetAssistantId: assistantMessageId, assistantMessageId: started.assistantMessageId, model,
       }), owner);
       useRunStore.getState().onSendResponse({ runId: started.runId, conversationId: owner, assistantMessageId: started.assistantMessageId });
-    } catch (err) { showToast(err, "error"); }
+    } catch (err) {
+      useChatStore.getState().setTurnError(owner, err);
+      showToast(err, "error");
+    }
   };
 
   const handleCancel = async (owner = activeConvIdRef.current) => {

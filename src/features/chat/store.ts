@@ -1,3 +1,8 @@
+/**
+ * 职责：会话树缓存、草稿与待发网关队列（`useChatStore`）、回合级内联错误态，以及 60Hz 隔离流式缓冲切片（`useStreamingBufferStore`）。
+ * 边界与依赖：归属 `src/features/chat/`，仅依赖 `zustand`、`@/core/bindings` 与 `@/core/transport`，零跨 `features/*` 引用。
+ * 核心不变量/约束：流式增量仅更新 `useStreamingBufferStore.byMessageId` 并仅由 `<StreamingMessage>` 订阅；回合终态前 `trees` 引用保持恒定。
+ */
 import { create } from "zustand";
 import type { SetStateAction } from "react";
 import type {
@@ -12,15 +17,50 @@ import { isGatewayConfigured } from "@/core/transport";
 
 export { isGatewayConfigured };
 
+export interface StreamingBufferEntry {
+  content: string;
+  reasoning: string;
+  seq: number;
+}
+
+export interface StreamingBufferSlice {
+  byMessageId: Record<string, StreamingBufferEntry>;
+  upsertBatch: (entries: ReadonlyArray<{ messageId: string; entry: StreamingBufferEntry }>) => void;
+  removeMessage: (messageId: string) => void;
+  resetAll: () => void;
+}
+
+export const useStreamingBufferStore = create<StreamingBufferSlice>((set) => ({
+  byMessageId: {},
+  upsertBatch: (entries) => {
+    if (entries.length === 0) return;
+    set((state) => {
+      let next: Record<string, StreamingBufferEntry> | null = null;
+      for (const { messageId, entry } of entries) {
+        const prev = (next ?? state.byMessageId)[messageId];
+        if (prev && prev.content === entry.content && prev.reasoning === entry.reasoning && prev.seq === entry.seq) {
+          continue;
+        }
+        if (!next) next = { ...state.byMessageId };
+        next[messageId] = entry;
+      }
+      return next ? { byMessageId: next } : state;
+    });
+  },
+  removeMessage: (messageId) =>
+    set((state) => {
+      if (!(messageId in state.byMessageId)) return state;
+      const next = { ...state.byMessageId };
+      delete next[messageId];
+      return { byMessageId: next };
+    }),
+  resetAll: () => set((state) => (Object.keys(state.byMessageId).length === 0 ? state : { byMessageId: {} })),
+}));
+
 export function mainConversations(conversations: Conversation[]) {
   return conversations.filter((conversation) => !conversation.parentConversationId);
 }
 
-/**
- * Returns true when the currently open conversation is already empty and has
- * the same preset and no bound project, so pressing New Chat focuses the composer
- * instead of spawning duplicate empty threads (U-07).
- */
 export function shouldReuseEmptyConversation(
   treeView: Pick<ConversationTreeView, "conversation" | "activePath" | "nodes"> | null,
   requestedPresetId: string | null,
@@ -32,10 +72,6 @@ export function shouldReuseEmptyConversation(
   return (treeView.conversation.skillId ?? null) === (requestedPresetId ?? null);
 }
 
-/**
- * Decides whether clicking a quick starter card can execute immediately or
- * must ask confirmation to protect an in-progress composer draft (D-03).
- */
 export function resolveQuickPromptClick(params: {
   currentDraft: string;
 }): "run-immediately" | "confirm-with-draft" {
@@ -67,7 +103,6 @@ export interface ConversationDraft {
   enhancedSnapshot: EnhancedPromptSnapshot | null;
   enhancing: boolean;
   scrollSignal: number;
-  /** Last draft the database acknowledged; null until the conversation tree has loaded. */
   persisted: StoredChatDraft | null;
 }
 
@@ -84,6 +119,8 @@ interface ChatStoreState {
   trees: Record<string, ConversationTreeView>;
   retainTrees: (ids: (string | null)[]) => void;
   updateTree: (update: SetStateAction<ConversationTreeView | null>, conversationId: string) => void;
+  turnErrors: Record<string, unknown>;
+  setTurnError: (conversationId: string | null, error: unknown) => void;
   gatewayConfigured: boolean;
   drafts: Record<string, ConversationDraft>;
   updateDraft: (id: string | null, patch: Partial<ConversationDraft> | ((current: ConversationDraft) => Partial<ConversationDraft>)) => void;
@@ -112,6 +149,18 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
     else delete trees[id];
     return { trees };
   }),
+  turnErrors: {},
+  setTurnError: (conversationId, error) => set((state) => {
+    const key = conversationId ?? "";
+    if (error == null) {
+      if (!(key in state.turnErrors)) return state;
+      const next = { ...state.turnErrors };
+      delete next[key];
+      return { turnErrors: next };
+    }
+    if (state.turnErrors[key] === error) return state;
+    return { turnErrors: { ...state.turnErrors, [key]: error } };
+  }),
   gatewayConfigured: false,
   drafts: {},
   updateDraft: (id, patch) => set((state) => {
@@ -133,19 +182,12 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
   clearPendingGatewaySends: () => set({ pendingGatewaySends: {} }),
 }));
 
-/** What one send took from a conversation's draft: the draft text at send time and its payload. */
 export interface SentDraft {
   text: string;
   content: string;
   attachments: Attachment[];
 }
 
-/**
- * Waits for the backend's send receipt, then removes exactly what was sent from the draft.
- * A rejected send throws before the draft is touched, so its text and attachments stay (D-02);
- * text typed while the send was in flight is kept. `sent` is null for sends that never came
- * from the draft (quick-starter overrides, D-03).
- */
 export async function settleDraftSend<T>(id: string | null, sent: SentDraft | null, receipt: Promise<T>): Promise<T> {
   const accepted = await receipt;
   if (sent) useChatStore.getState().updateDraft(id, (current) => ({

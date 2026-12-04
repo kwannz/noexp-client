@@ -410,17 +410,17 @@ export function Composer({
         )}
 
         {showPhaseChip && (
-          <div className="mb-2 flex items-center justify-between px-1 animate-surface-enter">
-            <div className="inline-flex items-center gap-2 rounded-full bg-surface border border-hairline px-2.5 py-1 text-[11px] shadow-sm">
+          <div className="mb-2 flex items-center justify-between px-1 min-w-0 animate-surface-enter">
+            <div className="inline-flex max-w-full min-w-0 items-center gap-2 rounded-full bg-surface border border-hairline px-2.5 py-1 text-[11px] shadow-sm">
               <span className={cn(
-                "h-1.5 w-1.5 rounded-full",
+                "h-1.5 w-1.5 rounded-full shrink-0",
                 harnessPhase === "awaiting_approval" ? "bg-accent-rose animate-pulse"
                   : harnessPhase === "failed" || harnessPhase === "cancelled" ? "bg-accent-rose"
                     : harnessPhase === "interrupted" ? "bg-accent-warm" : "bg-accent-warm animate-breath-glow",
               )} />
-              <span className="font-medium text-ink-primary">{phaseLabel}</span>
-              {phaseDetail && phaseDetail !== "Generation cancelled by user" && (
-                <span className="text-ink-muted truncate max-w-[340px]">· {phaseDetail}</span>
+              <span className="font-medium text-ink-primary shrink-0">{phaseLabel}</span>
+              {phaseDetail && phaseDetail !== "Generation cancelled by user" && harnessPhase !== "failed" && (
+                <span className="text-ink-muted truncate min-w-0 max-w-[340px]">· {phaseDetail}</span>
               )}
             </div>
           </div>

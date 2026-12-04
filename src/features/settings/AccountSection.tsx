@@ -1,3 +1,8 @@
+/**
+ * 职责：设置抽屉内 `ai.noexp.net` 账户管理分区（设备授权登录、状态回显、余额概览、退出登录与后台页面跳转）。
+ * 边界与依赖：归属 `src/features/settings/`，消费 `@/core/account/*` 共享账户契约，不反向暴露给其他特性模块。
+ * 核心不变量/约束：桌面端通过 `ipc.openNoexpPage` 打开受控外链，Web 壳层使用 `noopener noreferrer` 安全外链。
+ */
 import { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 import type { GatewayPage } from "@/core/bindings";
@@ -7,14 +12,8 @@ import { Button } from "@/ui/primitives";
 import { copyToClipboard } from "@/ui/utils";
 import { SaveErrorNotice } from "./SaveErrorNotice";
 import { AccountOverview } from "./AccountOverview";
-import { canSignInHere, signInPending } from "./accountFlow";
-import type { NoexpAccount } from "./useNoexpAccount";
-
-const phaseText = {
-  opening: "account.phaseOpening", waiting_browser: "account.phaseWaiting", exchanging: "account.phaseExchanging",
-  setting_up: "account.phaseSettingUp", done: "account.phaseDone", declined: "account.phaseDeclined", cancelled: "account.phaseCancelled",
-  timed_out: "account.phaseTimedOut", failed: "account.phaseFailed",
-} satisfies Record<string, TranslationKey>;
+import { canSignInHere, SIGN_IN_PHASE_KEYS, signInPending } from "@/core/account/accountFlow";
+import type { NoexpAccount } from "@/core/account/useNoexpAccount";
 
 interface AccountSectionProps {
   account: NoexpAccount;
@@ -83,7 +82,7 @@ export function AccountSection({ account, desktop, keyDraftDirty = false, settin
           {status.signedIn && status.setupNeeded && <Button variant="outline" size="sm" disabled={blocked || keyDraftDirty || !deviceName.trim()} onClick={() => void account.setup(deviceName)}>{t("account.setup")}</Button>}
         </div>
       </div>}
-      {account.signIn && <p role="status" aria-live="polite" className="text-xs text-ink-secondary">{t(phaseText[account.signIn.phase])}</p>}
+      {account.signIn && <p role="status" aria-live="polite" className="text-xs text-ink-secondary">{t(SIGN_IN_PHASE_KEYS[account.signIn.phase])}</p>}
       {account.signIn?.errorCode && <SaveErrorNotice error={{ code: account.signIn.errorCode }} testId="account-sign-in-error" />}
       {pending && (desktop || account.started) && <div className="space-y-2">
         {account.started?.opened === false && <p className="text-xs text-ink-secondary">{t("account.openLink")}</p>}

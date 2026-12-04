@@ -1,64 +1,57 @@
 /**
- * 职责：中间聊天栏顶部导航栏（侧栏切换、模型选择、灰度标记、网关与模型目录状态胶囊、注册表按钮工具、主题与右侧工作区开关）。
- * 边界与依赖：归属 `src/app/`，读取 `@/core/layoutStore` 与 `./toolRegistry`，通过受控回调驱动布局切换。
- * 核心不变量/约束：侧栏折叠或窄屏抽屉态时显示侧栏开关与品牌字标；灰度网关强制显式文字提示（ADR-016）。
+ * 职责：中间聊天栏顶部导航栏（侧栏切换、模型选择、灰度标记、常驻账户余额与一键充值胶囊、网关与模型目录胶囊、注册表快捷工具、主题与右侧工作区开关）。
+ * 边界与依赖：归属 `src/app/`，依赖 `@/core/account/accountFlow`、`@/core/layoutStore`、`@/core/transport` 与 `./toolRegistry`。
+ * 核心不变量/约束：桌面与 390px 窄屏均常驻展示真实余额或显式不可用态（绝不硬编码数字）；充值跳转桌面走 `openNoexpPage`，Web 走安全外链。
  */
 import { ChevronDown, Moon, PanelLeft, PanelRight, Sun } from "lucide-react";
+import { canSignInHere, formatAccountMoney, resolveAccountDisplayState, type AccountState } from "@/core/account/accountFlow";
 import type { GlobalConfig, ModelSpec } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
 import { useLayoutStore } from "@/core/layoutStore";
+import { logWarn } from "@/core/log";
 import type { ModelCatalogStatus } from "@/core/models";
 import type { ResolvedTheme } from "@/core/theme";
+import { ipc, isTauriRuntime } from "@/core/transport";
 import { BrandMark } from "@/ui/BrandMark";
 import { PRESS_TRANSITION } from "@/ui/motion";
 import { Badge, Button, Tooltip } from "@/ui/primitives";
 import { cn, formatShortcut } from "@/ui/utils";
-import { TOPNAV_BUTTON_TOOLS, toggleDrawerTool } from "@/app/toolRegistry";
+import { TOPNAV_BUTTON_TOOLS, openTool, toggleDrawerTool } from "@/app/toolRegistry";
 
 interface TopNavProps {
-  sidebarOpen: boolean;
-  sidebarSide?: "left" | "right";
-  compactViewport?: boolean;
-  onToggleSidebar: () => void;
-  activeModelId: string | null;
-  activeModel: ModelSpec | null;
-  modelCatalogStatus?: ModelCatalogStatus;
-  modelCount?: number;
-  onToggleModelPalette: () => void;
-  hasMessages?: boolean;
-  splitOpen: boolean;
-  hasReadyArtifact: boolean;
-  onToggleSplit: () => void;
-  config: GlobalConfig | null;
-  resolvedTheme: ResolvedTheme;
-  onToggleQuickTheme: () => void;
-  pendingApprovalCount: number;
-  gatewayConnected: boolean;
+  sidebarOpen: boolean; sidebarSide?: "left" | "right"; compactViewport?: boolean; onToggleSidebar: () => void;
+  activeModelId: string | null; activeModel: ModelSpec | null; modelCatalogStatus?: ModelCatalogStatus; modelCount?: number;
+  onToggleModelPalette: () => void; hasMessages?: boolean; splitOpen: boolean; hasReadyArtifact: boolean;
+  onToggleSplit: () => void; config: GlobalConfig | null; resolvedTheme: ResolvedTheme; onToggleQuickTheme: () => void;
+  pendingApprovalCount: number; gatewayConnected: boolean; account?: AccountState | null;
 }
 
 export function TopNav({
   sidebarOpen, sidebarSide = "left", compactViewport = false, onToggleSidebar,
   activeModelId, activeModel, modelCatalogStatus = "idle", modelCount = 0,
   onToggleModelPalette, hasMessages = false, splitOpen, hasReadyArtifact,
-  onToggleSplit, config, resolvedTheme, onToggleQuickTheme, pendingApprovalCount, gatewayConnected,
+  onToggleSplit, config, resolvedTheme, onToggleQuickTheme, pendingApprovalCount, gatewayConnected, account = null,
 }: TopNavProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const activeDrawer = useLayoutStore((s) => s.activeDrawer);
   const modelPaletteOpen = useLayoutStore((s) => s.modelPaletteOpen);
   const showSidebarToggle = compactViewport || !sidebarOpen;
 
   const gatewayHost = config?.gatewayBaseUrl ? new URL(config.gatewayBaseUrl).host : t("common.live");
   const showGateway = gatewayConnected || hasMessages;
-  const directoryLabel = modelCatalogStatus === "synced"
-    ? t("nav.modelCount", { count: modelCount })
-    : modelCatalogStatus === "loading" ? t("common.loading")
-      : modelCatalogStatus === "error" ? t("models.unavailableTitle") : null;
-  const segment = cn(
-    "inline-flex items-center gap-1.5 h-full px-3 whitespace-nowrap duration-fast hover:bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/30",
-    PRESS_TRANSITION,
-  );
+  const directoryLabel = modelCatalogStatus === "synced" ? t("nav.modelCount", { count: modelCount })
+    : modelCatalogStatus === "loading" ? t("common.loading") : modelCatalogStatus === "error" ? t("models.unavailableTitle") : null;
+  const segment = cn("inline-flex items-center gap-1.5 h-full px-3 whitespace-nowrap duration-fast hover:bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/30", PRESS_TRANSITION);
   const SidebarIcon = sidebarSide === "right" ? PanelRight : PanelLeft;
   const ThemeIcon = resolvedTheme === "dark" ? Sun : Moon;
+
+  const desktop = isTauriRuntime();
+  const accountView = account ? resolveAccountDisplayState(account, account.local ?? canSignInHere(desktop, typeof location === "undefined" ? "" : location.hostname)) : null;
+  const purchaseUrl = account?.status?.pages.purchase ?? null;
+  const topUpClass = cn(
+    "inline-flex items-center h-full px-2.5 text-xs font-medium whitespace-nowrap duration-fast hover:bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/30",
+    PRESS_TRANSITION, accountView?.kind === "balance_low" ? "text-accent-warm" : "text-ink-secondary hover:text-ink-primary",
+  );
 
   return (
     <header className="relative z-30 h-12 shrink-0 flex items-center justify-between gap-1.5 sm:gap-2 px-2 sm:px-3 bg-canvas select-none">
@@ -75,59 +68,66 @@ export function TopNav({
         <button type="button" onClick={onToggleModelPalette} aria-expanded={modelPaletteOpen}
           title={activeModel ? t("models.listedByNoexp") : t("models.unverified")}
           className={cn(
-            "group inline-flex items-center gap-1.5 h-8 px-2 rounded-md text-sm min-w-0 max-w-full duration-fast ease-spring active:scale-[0.98]",
-            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
-            PRESS_TRANSITION,
-            modelPaletteOpen ? "bg-subtle text-ink-primary" : "text-ink-secondary hover:bg-subtle hover:text-ink-primary",
+            "group inline-flex items-center gap-1.5 h-8 px-2 rounded-md text-sm min-w-0 max-w-full duration-fast ease-spring active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
+            PRESS_TRANSITION, modelPaletteOpen ? "bg-subtle text-ink-primary" : "text-ink-secondary hover:bg-subtle hover:text-ink-primary",
           )}>
-          <span aria-hidden="true" className={cn(
-            "h-1.5 w-1.5 rounded-full shrink-0",
-            activeModel ? "bg-accent-emerald" : modelCatalogStatus === "error" ? "bg-accent-rose" : "bg-ink-muted",
-          )} />
-          <span data-testid="topnav-model-name" className="truncate max-w-[9rem] sm:max-w-[12rem] 2xl:max-w-[16rem]">
-            {activeModel?.name ?? activeModelId ?? ""}
-          </span>
+          <span aria-hidden="true" className={cn("h-1.5 w-1.5 rounded-full shrink-0", activeModel ? "bg-accent-emerald" : modelCatalogStatus === "error" ? "bg-accent-rose" : "bg-ink-muted")} />
+          <span data-testid="topnav-model-name" className="truncate max-w-[7rem] sm:max-w-[12rem] 2xl:max-w-[16rem]">{activeModel?.name ?? activeModelId ?? ""}</span>
           <span className="hidden xl:inline font-mono text-xs text-ink-muted">{formatShortcut("⌘K", "Ctrl+K")}</span>
-          <ChevronDown strokeWidth={1.6} className={cn(
-            "h-3.5 w-3.5 text-ink-muted group-hover:text-ink-primary shrink-0 transition-transform duration-base ease-spring",
-            modelPaletteOpen && "rotate-180",
-          )} />
+          <ChevronDown strokeWidth={1.6} className={cn("h-3.5 w-3.5 text-ink-muted group-hover:text-ink-primary shrink-0 transition-transform duration-base ease-spring", modelPaletteOpen && "rotate-180")} />
         </button>
       </div>
 
       <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
         {config?.gatewayGray && (
-          <Badge variant="warm" data-testid="gray-build-badge" className="shrink-0"
-            aria-label={t("nav.grayAria", { host: gatewayHost })} title={t("nav.grayAria", { host: gatewayHost })}>
+          <Badge variant="warm" data-testid="gray-build-badge" className="shrink-0" aria-label={t("nav.grayAria", { host: gatewayHost })} title={t("nav.grayAria", { host: gatewayHost })}>
             {t("nav.grayBadge")}
           </Badge>
         )}
 
-        {(showGateway || directoryLabel) && (
-          <div data-testid="topnav-status-pill"
-            className="hidden md:inline-flex items-center h-8 rounded-full border border-hairline bg-surface text-sm text-ink-secondary overflow-hidden">
-            {showGateway && (
-              <Tooltip align="end" label={!gatewayConnected ? t("nav.gatewayNotConfigured") : t("nav.gatewayConnected", { host: config?.gatewayBaseUrl || t("common.live") })}>
-                <button type="button" onClick={() => toggleDrawerTool("settings")} className={segment}>
-                  <span aria-hidden="true" className={cn("h-1.5 w-1.5 rounded-full shrink-0", gatewayConnected ? "bg-accent-emerald" : "bg-accent-warm")} />
-                  <span className={cn("truncate max-w-[10rem]", !gatewayConnected && "text-accent-warm")}>
-                    {gatewayConnected ? gatewayHost : t("nav.connectApi")}
-                  </span>
-                </button>
-              </Tooltip>
-            )}
-            {showGateway && directoryLabel && <span aria-hidden="true" className="h-3.5 w-px bg-hairline" />}
-            {directoryLabel && (
-              <button type="button" onClick={onToggleModelPalette} className={segment}>
-                <span className="font-display tabular-nums">{directoryLabel}</span>
-              </button>
+        {accountView && (accountView.kind === "balance_ok" || accountView.kind === "balance_low" || accountView.kind === "balance_unavailable") && (
+          <div data-testid="topnav-balance-pill" data-balance-state={accountView.kind}
+            className={cn("inline-flex items-center h-8 rounded-full border bg-surface text-xs overflow-hidden shrink-0", accountView.kind === "balance_low" ? "border-accent-warm/45" : "border-hairline")}>
+            <button type="button" onClick={() => openTool("settings")} title={t("account.minimumTopUpHint")}
+              className={cn("inline-flex items-center gap-1.5 h-full px-2.5 whitespace-nowrap duration-fast hover:bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/30", PRESS_TRANSITION, accountView.kind === "balance_low" ? "text-accent-warm font-medium" : "text-ink-primary")}>
+              <span aria-hidden="true" className={cn("h-1.5 w-1.5 rounded-full shrink-0", accountView.kind === "balance_low" ? "bg-accent-warm" : accountView.kind === "balance_ok" ? "bg-accent-emerald" : "bg-ink-muted")} />
+              <span data-testid="topnav-balance-amount" className="font-mono tabular-nums">
+                {accountView.kind === "balance_ok" || accountView.kind === "balance_low"
+                  ? formatAccountMoney(accountView.summary.balance, accountView.summary.currency, locale)
+                  : accountView.refreshing ? t("common.loading") : t("account.balanceUnavailableShort")}
+              </span>
+              {accountView.kind === "balance_low" && <span data-testid="topnav-low-balance-flag" className="hidden sm:inline text-[10.5px] font-medium text-accent-warm">· {t("account.lowBalanceShort")}</span>}
+            </button>
+            {purchaseUrl && (
+              <>
+                <span aria-hidden="true" className="h-3.5 w-px bg-hairline" />
+                {desktop ? (
+                  <button type="button" data-testid="topnav-top-up" className={topUpClass}
+                    onClick={() => void ipc.openNoexpPage("purchase").catch((err) => { logWarn("account", "topnav_open_purchase_failed", err); openTool("settings"); })}>
+                    {t("account.purchase")}
+                  </button>
+                ) : <a data-testid="topnav-top-up" href={purchaseUrl} target="_blank" rel="noopener noreferrer" className={topUpClass}>{t("account.purchase")}</a>}
+              </>
             )}
           </div>
         )}
 
-        {TOPNAV_BUTTON_TOOLS.map((tool) => (
-          <tool.button key={tool.id} tool={tool} active={activeDrawer === tool.id} onClick={() => toggleDrawerTool(tool.id)} />
-        ))}
+        {(showGateway || directoryLabel) && (
+          <div data-testid="topnav-status-pill" className="hidden md:inline-flex items-center h-8 rounded-full border border-hairline bg-surface text-sm text-ink-secondary overflow-hidden">
+            {showGateway && (
+              <Tooltip align="end" label={!gatewayConnected ? t("nav.gatewayNotConfigured") : t("nav.gatewayConnected", { host: config?.gatewayBaseUrl || t("common.live") })}>
+                <button type="button" onClick={() => toggleDrawerTool("settings")} className={segment}>
+                  <span aria-hidden="true" className={cn("h-1.5 w-1.5 rounded-full shrink-0", gatewayConnected ? "bg-accent-emerald" : "bg-accent-warm")} />
+                  <span className={cn("truncate max-w-[10rem]", !gatewayConnected && "text-accent-warm")}>{gatewayConnected ? gatewayHost : t("nav.connectApi")}</span>
+                </button>
+              </Tooltip>
+            )}
+            {showGateway && directoryLabel && <span aria-hidden="true" className="h-3.5 w-px bg-hairline" />}
+            {directoryLabel && <button type="button" onClick={onToggleModelPalette} className={segment}><span className="font-display tabular-nums">{directoryLabel}</span></button>}
+          </div>
+        )}
+
+        {TOPNAV_BUTTON_TOOLS.map((tool) => <tool.button key={tool.id} tool={tool} active={activeDrawer === tool.id} onClick={() => toggleDrawerTool(tool.id)} />)}
 
         <Tooltip label={resolvedTheme === "dark" ? t("nav.switchToLight") : t("nav.switchToDark")} align="end">
           <Button variant="ghost" size="icon" onClick={onToggleQuickTheme} className="shrink-0" aria-label={t("nav.toggleThemeAria")}>

@@ -94,6 +94,11 @@ test.after(async () => {
 // Group,IpDenied,Billing,KeyQuota,RateLimit,Model}.* for the gateway refusal codes NET-050 to NET-061.
 // Its review split the gateway's long rate_limit_exceeded windows into NET-062 with error.gatewayUsageWindow.*.
 // CREAO-INT-01 added composer.commandCompact, /compact's entry in the slash menu's command list.
+// GTM-01..04 deleted the retired starter card keys home.{files,filesHint,skillsAction,skillsDesc,
+// videoAction,videoDesc,workflow,workflowDesc}, and added account.{balanceUnavailableShort,
+// defaultDeviceName,heroSignedOutHint,lowBalanceShort,manualKeyDisclosure,manualKeyPlaceholder,
+// minimumTopUpHint,signInHero} plus home.{readinessTitle,readinessRecheck,cap*,capState*,capGuide*,
+// filesCard*,workflowCard*,slashStudioHint,recipe*}.
 test("[HOTSPOT-I18N-01] the split catalog keeps every key and every text the translator produced before the split", async () => {
   const snapshot = JSON.parse(
     await readFile(path.resolve("tests/data/i18n-catalog-snapshot.json"), "utf8"),

@@ -42,7 +42,7 @@ async function renderer(t) {
     'export { I18nProvider } from "@/core/i18n";',
     'export { AccountSection } from "@/features/settings/AccountSection";',
     'export { SaveErrorNotice } from "@/features/settings/SaveErrorNotice";',
-    'export { initialAccountState } from "@/features/settings/accountFlow";',
+    'export { initialAccountState } from "@/core/account/accountFlow";',
   ]);
   const wrap = (locale, element) => renderToStaticMarkup(
     React.createElement(I18nProvider, { initialLocale: locale }, element));
