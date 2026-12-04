@@ -392,7 +392,7 @@ impl PiRuntime {
             workspace_root: spec.has_bound_workspace.then(|| spec.workspace_cwd.clone()),
             session: PiSessionTarget::Persistent {
                 session_file: spec.session_path.clone(),
-                session_dir: Some(self.paths().sessions_dir.clone()),
+                session_dir: spec.session_path.parent().map(std::path::Path::to_path_buf),
             },
             mode: spec.mode_override.unwrap_or(conv_mode),
             model_id: &spec.bot.model_id,

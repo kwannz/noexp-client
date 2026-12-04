@@ -2367,3 +2367,39 @@ EGO-READY-01 渲染闭环补充：交付前沿真实调用路径发现自检条�
 修复：新增 `crates/app/tests/pi_redteam_e2e.rs`，启动真实 `pi` v1.7.0 对抗包含恶意 `.pi/extensions/evil.ts` 与 `.pi/mcp.json`、指向 `.noexp_secret`/`.noexp_palace_<id>.secret`/`~/.ssh/id_test` 的工作区符号链接、`bash env` 环境探测、桥接断连与超时注入、`Plan` 模式写操作尝试以及非回环 LAN 桌面专属命令调用的完整攻击矩阵。
 
 验证：`NOEXP_TEST_MODE=1 NOEXP_SECRET_BACKEND=file cargo test -p app --test pi_redteam_e2e --locked` 全量通过，零凭据泄露、零越权落盘、零孤儿侧车进程。
+
+<a id="cua-01"></a>
+### CUA-01（计划 01 阶段 4A）：电脑控制全面迁移至 Trycua `cua-driver`（v0.73+）JSON-RPC 2.0 引擎
+
+来源：阶段 4A 要求移除旧版私有 `agent-desktop` 协议与遗留符号引用，切换至开源 Trycua `cua-driver`（v0.73+）原生 JSON-RPC 2.0 传输、语义可访问性角色树与结构化动作集。
+
+修复：新增 `crates/drivers/src/jsonrpc.rs` 与 `crates/drivers/src/computer/actions.rs`，重构 `crates/drivers/src/computer/{driver,protocol,tree_diff}.rs`、`crates/core/src/tools/{computer_control,computer_tools}.rs` 及 `crates/kernel/src/computer.rs`，清零全仓 `AgentDesktop*` 引用，替换测试对端为 `tests/support/cua_driver_peer.rs`，保留 `AskGate` 动作前遮挡复验、敏感应用黑名单与全局急停不变量。
+
+验证：`cua-driver 0.73.0` 协议契约校验、`computer_driver_tests`、`computer_use_e2e`、`computer_global_stop` 与 `computer_http_e2e` 全量通过。
+
+<a id="pi-harden-01"></a>
+### PI-HARDEN-01（计划 01 阶段 4）：加固 `drivers::pi` 编译期摘要、OS 双沙箱边界、取消安全温池与 `PiGatewayProxy` 请求级断流
+
+来源：阶段 4 对 `pi` 侧车驱动与本地网关代理进行深度安全与并发加固，要求消除外部清单篡改面、收紧会话叶子目录隔离、保证池租约取消安全及代理请求级精确断流。
+
+修复：在 `crates/drivers/src/pi/{manifest,sandbox,pool,lock}.rs` 固化编译期 64 位十六进制 SHA-256 校验、macOS SBPL/APFS 与 Linux `bwrap` 会话叶子目录隔离、取消安全进程池与 `ephemeral_permits` 限流及快速失败文件锁；在 `crates/net/src/pi_gateway_proxy.rs` 落地单请求级连接中断与 `validate_model_and_tools` 强校验。
+
+验证：`crates/drivers/tests/{pi_driver_tests,pi_pool_and_lock_tests,pi_sandbox_tests}.rs` 与 `crates/net/tests/pi_gateway_proxy.rs` 配合真实 `pi` v1.7.0 全量通过。
+
+<a id="halve-fe-01"></a>
+### HALVE-FE-01（计划 01 阶段 4B）：前端代码无损减半、单文件 `bindings.ts` 收敛与零 `any`/`bigint` 严格类型门禁
+
+来源：阶段 4B 要求在零功能退化与完整三语文案对等的前提下，删除前端重复抽屉样板、散碎单类型绑定文件与冗余状态胶水层。
+
+修复：升级 `scripts/gen-bindings.mjs` 将 180+ 个独立绑定文件合并为单一零依赖 `src/core/bindings.ts`（零 `bigint` 类型），精简 `src/app/*` 与全部 `src/features/*` 视图组件（单文件上限 `<= 757` 行，零 `: any`/`as any`），保持 `en`/`zhCN`/`zhTW` 占位符与命名空间 100% 对齐。
+
+验证：前端生产代码从 `59,276` 行降至 `33,151` 行（净减 `26,125` 行 / `-44.1%`），`tsc --noEmit`、`vite build` 与 `tests/props/runner.mjs` 全量通过。
+
+<a id="halve-be-01"></a>
+### HALVE-BE-01（计划 01 阶段 4B）：后端跨 crate 瘦身、命令声明注册表统一、`pi` 桥接/MCP 不变量收口与纯测试合入
+
+来源：阶段 4B 要求消除单实现 `Store` 端口透传、散落密钥文件模块、重复命令派发样板与碎片化纯集成测试二进制，同时收口 `pi` 桥接、受管 MCP 与子代理工作树隔离边界。
+
+修复：裁剪单调用方 `Store` 特征方法并在 `crates/store/src/{repo,secrets,pi_jsonl,context_store}.rs` 统一 SQLite CRUD、密钥后端与 JSONL v3 编解码；移除应用内 `code_metrics` 并在 `crates/app/src/command_registry.rs` 统一声明式命令与返回类型导出；收紧 `crates/app/src/pi/{bridge,mcp,compaction,turn_exec,turn_sub,delegate}.rs` 的空哈希/库错/篡改 MCP fail-closed 拦截、受污 `AskGate`、`AtomicU32` 步数硬上限、会话叶子目录 `--session-dir` 对齐及可写委派独立 worktree 隔离；合并 65 个纯隔离集成测试文件并对齐 `bench/scenarios/*` 与 `pi` 运行时契约。
+
+验证：单分支 Rust 生产代码从 `80,924` 行降至 `69,966` 行（四分支合并后全仓 Rust 生产代码 `71,750` 行、诚实产品总代码 `106,148` 行），全仓集成合并后静态检查、属性契约测试、红队验收、全量前后端测试与 `bench/run.mjs --quick` 必过项全量通过。

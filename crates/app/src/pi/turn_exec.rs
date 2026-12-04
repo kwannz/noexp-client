@@ -968,7 +968,7 @@ impl PiRuntime {
             workspace_root: bound_ws,
             session: PiSessionTarget::Persistent {
                 session_file: jsonl_path.to_path_buf(),
-                session_dir: Some(self.paths().sessions_dir.clone()),
+                session_dir: jsonl_path.parent().map(Path::to_path_buf),
             },
             mode: conv.permission_mode,
             model_id,

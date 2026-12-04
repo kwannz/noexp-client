@@ -224,7 +224,6 @@ export function createIpc(call: CommandInvoker) {
     updateFeedbackStatus: (feedbackId: string, status: A<"update_feedback_status">["status"]) =>
       call({ cmd: "update_feedback_status", args: { feedbackId, status } }),
     getMonitorDashboard: (windowHours: number | null = null) => call({ cmd: "get_monitor_dashboard", args: { windowHours } }),
-    getCodeMetrics: () => call({ cmd: "get_code_metrics" }),
     listVersionMilestones: () => call({ cmd: "list_version_milestones" }),
     listScheduleJobs: () => call({ cmd: "list_schedule_jobs" }),
     saveScheduleJob: (job: A<"save_schedule_job">["job"]) => call({ cmd: "save_schedule_job", args: { job } }),

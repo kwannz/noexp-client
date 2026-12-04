@@ -182,8 +182,8 @@ async fn execute_manual_compaction_inner(
         cwd,
         workspace_root: ws_root,
         session: PiSessionTarget::Persistent {
+            session_dir: prep.jsonl_path.parent().map(std::path::Path::to_path_buf),
             session_file: prep.jsonl_path.clone(),
-            session_dir: Some(args.paths.sessions_dir.clone()),
         },
         mode: PermissionMode::Plan,
         model_id: &conv.active_model,
@@ -426,8 +426,8 @@ mod tests {
             cwd,
             workspace_root: ws_root,
             session: PiSessionTarget::Persistent {
+                session_dir: session_file.parent().map(std::path::Path::to_path_buf),
                 session_file,
-                session_dir: Some(paths.sessions_dir.clone()),
             },
             mode: PermissionMode::Plan,
             model_id: &conv.active_model,

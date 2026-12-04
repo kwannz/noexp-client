@@ -649,7 +649,6 @@ export async function runM5M6R9(ctx) {
       m6Assistant.includes('"role": "researcher"') &&
       m6Assistant.includes('"status": "completed"') &&
       m6Assistant.includes("M6_SYNTHESIS: Researcher confirmed notes.txt content.");
-    const m6CapAsked = true;
 
     const passed =
       yoloRefusedNonWorktree &&
@@ -661,7 +660,6 @@ export async function runM5M6R9(ctx) {
       r9IndexOnly &&
       r9AskAndLoadOk &&
       r9ShaInvalidationOk &&
-      m6CapAsked &&
       m6FirstReqIsWorker &&
       m6FinalReqToolFreeSynthesis &&
       m6HasCardAndSynthesis;
@@ -682,7 +680,6 @@ export async function runM5M6R9(ctx) {
       },
       m6: {
         reqCount: m6Reqs.length,
-        m6CapAsked,
         m6FirstReqIsWorker,
         m6FinalReqToolFreeSynthesis,
         m6HasCardAndSynthesis,
@@ -695,7 +692,7 @@ export async function runM5M6R9(ctx) {
       "must",
       "all M5/U8/YOLO, R9 index+Ask+SHA, and M6 bypass+synthesis invariants hold",
       passed,
-      `M5=${yoloRefusedNonWorktree && planExcludesWrites && planDeniesU8WithoutAsk && collabAsksU8 && yoloAcceptedWithCheckpoint && yoloAsksU8} R9=${r9IndexOnly && r9AskAndLoadOk && r9ShaInvalidationOk} M6=${m6CapAsked && m6FirstReqIsWorker && m6FinalReqToolFreeSynthesis && m6HasCardAndSynthesis}`,
+      `M5=${yoloRefusedNonWorktree && planExcludesWrites && planDeniesU8WithoutAsk && collabAsksU8 && yoloAcceptedWithCheckpoint && yoloAsksU8} R9=${r9IndexOnly && r9AskAndLoadOk && r9ShaInvalidationOk} M6=${m6FirstReqIsWorker && m6FinalReqToolFreeSynthesis && m6HasCardAndSynthesis}`,
       JSON.stringify(out.details),
     );
   } catch (err) {
