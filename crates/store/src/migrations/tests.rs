@@ -10,7 +10,7 @@ use rusqlite::{params, Connection};
 use tempfile::tempdir;
 
 use super::*;
-use crate::{SecretBackendMode, SqliteStore, TreeEngine};
+use crate::{SecretBackendMode, SqliteStore};
 use kernel::{
     CompactionModelOverride, CompactionReserve, CompactionSegment, CompactionSettings,
     FanoutBranchSummary, FanoutSessionView, GatewayReportedUsage, LastRequestCache, MessageRole,
@@ -100,7 +100,6 @@ fn fresh_open_initializes_canonical_baseline_and_roundtrips_all_domain_tables() 
         assert!(table_has_column(&raw, "global_config", "compaction_settings_json").unwrap());
         assert!(table_has_column(&raw, "pi_projection_cursors", "indexed_byte_offset").unwrap());
         assert!(table_has_column(&raw, "pi_entries", "parent_entry_id").unwrap());
-        assert!(table_has_column(&raw, "pi_prompts", "disposition").unwrap());
         // Tier 2 canonical product metadata tables remain intact alongside Tier 1 projection tables.
         assert!(table_has_column(&raw, "conversation_drafts", "revision").unwrap());
         assert!(table_has_column(&raw, "schedule_jobs", "trigger_json").unwrap());
@@ -111,7 +110,7 @@ fn fresh_open_initializes_canonical_baseline_and_roundtrips_all_domain_tables() 
     }
 
     // Exercise domain CRUD across conversations, messages, compaction, usages, run_items, fanout, queue, approvals, and schedules.
-    let tree = TreeEngine::new(store.clone());
+    let tree = store.clone();
     let conv = store
         .create_conversation(Some("Baseline Chat".into()), None, None)
         .expect("create conversation");
@@ -768,7 +767,6 @@ mod proptests {
         "todo_items",
         "pi_projection_cursors",
         "pi_entries",
-        "pi_prompts",
     ];
 
     proptest! {

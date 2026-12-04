@@ -1,110 +1,75 @@
-//! SQLite persistence for OpenSSH alias-only host configs (`ssh_hosts`).
+//! 职责：管理仅存储 OpenSSH 别名配置（`ssh_hosts`）的 SQLite 持久化。
+//! 边界与依赖：位于 `crates/store`，复用 `crate::repo::SqliteRepo` 与 `kernel::SshHostConfig`。
+//! 核心不变量/约束：严禁存储任何 SSH 密码或私钥；别名禁止为空、以 `-` 开头或包含空白字符。
 
-use chrono::Utc;
-use rusqlite::{params, OptionalExtension, Row};
-use uuid::Uuid;
+use kernel::{AppError, AppResult, SshHostConfig};
+use rusqlite::{params, Row};
 
+use crate::repo::{id_or_new, now_iso, require_non_empty, RowExt, SqliteRepo};
 use crate::sqlite::SqliteStore;
 use crate::DbResultExt;
-use kernel::{AppError, AppResult, SshHostConfig};
+
+const REPO: SqliteRepo<SshHostConfig> = SqliteRepo {
+    table: "ssh_hosts",
+    pk: "id",
+    cols: "id, alias, label, read_only_mode, updated_at, remote_dir",
+    order_by: "label ASC, id ASC",
+    label: "SSH host",
+    map: map_ssh_host,
+};
+
+fn map_ssh_host(row: &Row<'_>) -> AppResult<SshHostConfig> {
+    Ok(SshHostConfig {
+        id: row.col(0)?,
+        alias: row.col(1)?,
+        label: row.col(2)?,
+        read_only_mode: row.bool_col(3)?,
+        updated_at: row.col(4)?,
+        remote_dir: row.col(5)?,
+    })
+}
 
 impl SqliteStore {
     pub fn list_ssh_profiles(&self) -> AppResult<Vec<SshHostConfig>> {
-        let conn = self.lock_conn()?;
-        let mut stmt = conn
-            .prepare(
-                "SELECT id, alias, label, read_only_mode, updated_at, remote_dir
-                 FROM ssh_hosts
-                 ORDER BY label ASC, id ASC",
-            )
-            .db()?;
-        let rows = stmt.query_map([], row_to_ssh_host).db()?;
-        let mut hosts = Vec::new();
-        for row in rows {
-            hosts.push(row.db()?);
-        }
-        Ok(hosts)
+        self.with_conn(|c| REPO.list(c))
     }
 
     pub fn get_ssh_profile(&self, profile_id: &str) -> AppResult<SshHostConfig> {
-        let conn = self.lock_conn()?;
-        conn.query_row(
-            "SELECT id, alias, label, read_only_mode, updated_at, remote_dir
-             FROM ssh_hosts WHERE id = ?1",
-            params![profile_id],
-            row_to_ssh_host,
-        )
-        .optional()
-        .db()?
-        .ok_or_else(|| AppError::NotFound(format!("SSH host not found: {profile_id}")))
+        self.with_conn(|c| REPO.get(c, profile_id))
     }
 
     pub fn save_ssh_profile(&self, profile: &SshHostConfig) -> AppResult<SshHostConfig> {
-        let alias = profile.alias.trim();
-        if alias.is_empty() {
-            return Err(AppError::InvalidInput(
-                "SSH host alias cannot be empty".to_string(),
-            ));
-        }
+        let alias = require_non_empty(&profile.alias, "SSH host alias cannot be empty")?;
         if alias.starts_with('-') || alias.chars().any(char::is_whitespace) {
             return Err(AppError::InvalidInput(
-                "SSH host alias must not start with '-' or contain whitespace".to_string(),
+                "SSH host alias must not start with '-' or contain whitespace".into(),
             ));
         }
-        let id = if profile.id.trim().is_empty() {
-            Uuid::new_v4().to_string()
-        } else {
-            profile.id.trim().to_string()
-        };
         let label = if profile.label.trim().is_empty() {
-            alias.to_string()
+            alias
         } else {
-            profile.label.trim().to_string()
+            profile.label.trim()
         };
         let saved = SshHostConfig {
-            id,
+            id: id_or_new(&profile.id, ""),
             alias: alias.to_string(),
-            label,
+            label: label.to_string(),
             read_only_mode: profile.read_only_mode,
-            updated_at: Utc::now().to_rfc3339(),
+            updated_at: now_iso(),
             remote_dir: profile.remote_dir.clone(),
         };
-
-        let conn = self.lock_conn()?;
-        conn.execute(
-            "INSERT OR REPLACE INTO ssh_hosts (
-                id, alias, label, read_only_mode, updated_at, remote_dir
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![
-                saved.id,
-                saved.alias,
-                saved.label,
-                if saved.read_only_mode { 1_i64 } else { 0_i64 },
-                saved.updated_at,
-                saved.remote_dir,
-            ],
-        )
-        .db()?;
-        Ok(saved)
+        self.with_conn(|c| {
+            c.execute(
+                "INSERT OR REPLACE INTO ssh_hosts (id, alias, label, read_only_mode, updated_at, remote_dir)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![saved.id, saved.alias, saved.label, i64::from(saved.read_only_mode), saved.updated_at, saved.remote_dir],
+            )
+            .db()?;
+            Ok(saved)
+        })
     }
 
     pub fn delete_ssh_profile(&self, profile_id: &str) -> AppResult<bool> {
-        let conn = self.lock_conn()?;
-        let affected = conn
-            .execute("DELETE FROM ssh_hosts WHERE id = ?1", params![profile_id])
-            .db()?;
-        Ok(affected > 0)
+        self.with_conn(|c| REPO.delete(c, profile_id))
     }
-}
-
-fn row_to_ssh_host(row: &Row<'_>) -> rusqlite::Result<SshHostConfig> {
-    let ro: i64 = row.get(3)?;
-    Ok(SshHostConfig {
-        id: row.get(0)?,
-        alias: row.get(1)?,
-        label: row.get(2)?,
-        read_only_mode: ro != 0,
-        updated_at: row.get(4)?,
-        remote_dir: row.get(5)?,
-    })
 }

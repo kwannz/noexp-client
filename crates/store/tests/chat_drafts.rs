@@ -2,7 +2,7 @@ use std::sync::{Arc, Barrier};
 
 use kernel::StoredChatDraft;
 use rusqlite::Connection;
-use store::{SecretBackendMode, SqliteStore, TreeEngine};
+use store::{SecretBackendMode, SqliteStore};
 
 #[test]
 fn draft_revisions_survive_reopen_and_are_owned_by_each_conversation() {
@@ -50,7 +50,8 @@ fn draft_revisions_survive_reopen_and_are_owned_by_each_conversation() {
         ["STO-409"]
     );
 
-    let fork = TreeEngine::new(store.clone())
+    let fork = store
+        .clone()
         .fork_conversation(&parent.id, None, &Vec::new)
         .expect("fork empty history");
     assert_eq!(

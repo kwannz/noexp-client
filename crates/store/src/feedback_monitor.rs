@@ -1,16 +1,21 @@
-//! SQLite persistence for Feedback Reports, Local Monitor Dashboard Metrics, and Version Milestones.
+//! 职责：管理反馈工单（`feedback_reports`）、本地监控聚合面板（`telemetry_events` + `run_trace`）与版本里程碑（`version_milestones`）持久化。
+//! 边界与依赖：位于 `crates/store`，复用 `crate::repo::SqliteRepo`、`crate::json_column::decode_or` 与 `kernel::FeedbackStatus`。
+//! 核心不变量/约束：所有监控指标均实时聚合自本地真实 SQLite 运行记录与反馈，零硬编码假数据。
 
 use chrono::{Duration, Utc};
+use kernel::{AppError, AppResult, FeedbackStatus};
 use rusqlite::{params, Row};
-use uuid::Uuid;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 use crate::json_column::decode_or;
+use crate::repo::{
+    exec_bool, id_or_new, now_iso, opt_trimmed, query_vec, require_non_empty, ts_or_now, RowExt,
+    SqliteRepo,
+};
 use crate::skills::normalize_tags;
 use crate::sqlite::SqliteStore;
 use crate::DbResultExt;
-use kernel::{AppError, AppResult, FeedbackStatus};
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -49,6 +54,7 @@ pub struct FeedbackReport {
     pub created_at: String,
     pub updated_at: String,
 }
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ErrorHotspot {
@@ -65,6 +71,7 @@ pub struct ErrorHotspot {
     pub count: u32,
     pub last_seen_at: String,
 }
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct MetricBucket {
@@ -74,6 +81,7 @@ pub struct MetricBucket {
     pub total_tokens: u32,
     pub avg_duration_ms: u32,
 }
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct MonitorDashboardSnapshot {
@@ -87,6 +95,7 @@ pub struct MonitorDashboardSnapshot {
     pub recent_feedback: Vec<FeedbackReport>,
     pub generated_at: String,
 }
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct VersionMilestone {
@@ -98,6 +107,24 @@ pub struct VersionMilestone {
     #[serde(default)]
     pub changes: Vec<String>,
 }
+
+const FEEDBACK_REPO: SqliteRepo<FeedbackReport> = SqliteRepo {
+    table: "feedback_reports",
+    pk: "id",
+    cols: "id, title, description, error_code, source_file, source_line, module_path, run_id, conversation_id, tags_json, status, platform, app_version, diagnostics_json, created_at, updated_at",
+    order_by: "created_at DESC",
+    label: "Feedback",
+    map: map_feedback,
+};
+
+const MILESTONE_REPO: SqliteRepo<VersionMilestone> = SqliteRepo {
+    table: "version_milestones",
+    pk: "version",
+    cols: "version, tag, title, summary, released_at, changes_json",
+    order_by: "released_at DESC, version DESC",
+    label: "Milestone",
+    map: map_milestone,
+};
 
 fn feedback_status_str(st: FeedbackStatus) -> &'static str {
     match st {
@@ -115,76 +142,77 @@ fn parse_feedback_status(raw: &str) -> FeedbackStatus {
     }
 }
 
+fn map_feedback(row: &Row<'_>) -> AppResult<FeedbackReport> {
+    Ok(FeedbackReport {
+        id: row.col(0)?,
+        title: row.col(1)?,
+        description: row.col(2)?,
+        error_code: row.col(3)?,
+        source_file: row.col(4)?,
+        source_line: row.opt_u32_col(5)?,
+        module_path: row.col(6)?,
+        run_id: row.col(7)?,
+        conversation_id: row.col(8)?,
+        tags: decode_or(
+            &row.col::<String>(9)?,
+            "feedback_reports.tags_json",
+            Vec::new,
+        ),
+        status: parse_feedback_status(&row.col::<String>(10)?),
+        platform: row.col(11)?,
+        app_version: row.col(12)?,
+        diagnostics_json: row.col(13)?,
+        created_at: row.col(14)?,
+        updated_at: row.col(15)?,
+    })
+}
+
+fn map_milestone(row: &Row<'_>) -> AppResult<VersionMilestone> {
+    Ok(VersionMilestone {
+        version: row.col(0)?,
+        tag: row.col(1)?,
+        title: row.col(2)?,
+        summary: row.col(3)?,
+        released_at: row.col(4)?,
+        changes: decode_or(
+            &row.col::<String>(5)?,
+            "version_milestones.changes_json",
+            Vec::new,
+        ),
+    })
+}
+
+fn clamp_u32(v: i64) -> u32 {
+    u32::try_from(v.max(0)).unwrap_or(0)
+}
+
 impl SqliteStore {
-    // --- Feedback & Monitor Dashboard ---
-
     pub fn save_feedback(&self, report: &FeedbackReport) -> AppResult<FeedbackReport> {
-        let title = report.title.trim();
-        if title.is_empty() {
-            return Err(AppError::InvalidInput(
-                "Feedback title cannot be empty".to_string(),
-            ));
-        }
-        let id = if report.id.trim().is_empty() {
-            format!("fb-{}", Uuid::new_v4().simple())
-        } else {
-            report.id.trim().to_string()
-        };
-        let now = Utc::now().to_rfc3339();
-        let created_at = if report.created_at.trim().is_empty() {
-            now.clone()
-        } else {
-            report.created_at.clone()
-        };
-        let tags = normalize_tags(&report.tags);
-        let tags_json = serde_json::to_string(&tags)?;
-        let line_i64 = report.source_line.map(i64::from);
-
-        let conn = self.lock_conn()?;
-        conn.execute(
-            "INSERT INTO feedback_reports (
-                id, title, description, error_code, source_file, source_line, module_path,
-                run_id, conversation_id, tags_json, status, platform, app_version,
-                diagnostics_json, created_at, updated_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
-             ON CONFLICT(id) DO UPDATE SET
-                title = excluded.title,
-                description = excluded.description,
-                tags_json = excluded.tags_json,
-                status = excluded.status,
-                diagnostics_json = excluded.diagnostics_json,
-                updated_at = excluded.updated_at",
-            params![
-                id,
-                title,
-                report.description,
-                report.error_code.as_deref(),
-                report.source_file.as_deref(),
-                line_i64,
-                report.module_path.as_deref(),
-                report.run_id.as_deref(),
-                report.conversation_id.as_deref(),
-                tags_json,
-                feedback_status_str(report.status),
-                report.platform,
-                report.app_version,
-                report.diagnostics_json,
-                created_at,
-                now,
-            ],
-        )
-        .db()?;
-        let saved = conn
-            .query_row(
-                "SELECT id, title, description, error_code, source_file, source_line, module_path,
-                        run_id, conversation_id, tags_json, status, platform, app_version,
-                        diagnostics_json, created_at, updated_at
-                 FROM feedback_reports WHERE id = ?1",
-                params![id],
-                row_to_feedback,
+        let title = require_non_empty(&report.title, "Feedback title cannot be empty")?;
+        let id = id_or_new(&report.id, "fb-");
+        let now = now_iso();
+        let tags_json = serde_json::to_string(&normalize_tags(&report.tags))?;
+        self.with_conn(|c| {
+            c.execute(
+                "INSERT INTO feedback_reports (
+                    id, title, description, error_code, source_file, source_line, module_path,
+                    run_id, conversation_id, tags_json, status, platform, app_version,
+                    diagnostics_json, created_at, updated_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+                 ON CONFLICT(id) DO UPDATE SET
+                    title = excluded.title, description = excluded.description, tags_json = excluded.tags_json,
+                    status = excluded.status, diagnostics_json = excluded.diagnostics_json, updated_at = excluded.updated_at",
+                params![
+                    id, title, report.description, report.error_code.as_deref(), report.source_file.as_deref(),
+                    report.source_line.map(i64::from), report.module_path.as_deref(), report.run_id.as_deref(),
+                    report.conversation_id.as_deref(), tags_json, feedback_status_str(report.status),
+                    report.platform, report.app_version, report.diagnostics_json,
+                    ts_or_now(&report.created_at, &now), now,
+                ],
             )
             .db()?;
-        Ok(saved)
+            FEEDBACK_REPO.get(c, &id)
+        })
     }
 
     pub fn list_feedback(
@@ -194,36 +222,25 @@ impl SqliteStore {
         limit: usize,
     ) -> AppResult<Vec<FeedbackReport>> {
         let cap = limit.clamp(1, 500) as i64;
-        let tag_filter = tag
-            .map(|t| t.trim().to_lowercase())
-            .filter(|t| !t.is_empty());
-        let conn = self.lock_conn()?;
-        let mut stmt = conn
-            .prepare(
-                "SELECT id, title, description, error_code, source_file, source_line, module_path,
-                        run_id, conversation_id, tags_json, status, platform, app_version,
-                        diagnostics_json, created_at, updated_at
-                 FROM feedback_reports
-                 WHERE (?1 IS NULL OR status = ?1)
-                 ORDER BY created_at DESC
-                 LIMIT ?2",
+        let sql = format!(
+            "SELECT {} FROM feedback_reports WHERE (?1 IS NULL OR status = ?1) ORDER BY created_at DESC LIMIT ?2",
+            FEEDBACK_REPO.cols
+        );
+        let items = self.with_conn(|c| {
+            query_vec(
+                c,
+                &sql,
+                params![status.map(feedback_status_str), cap],
+                map_feedback,
             )
-            .db()?;
-        let status_param = status.map(feedback_status_str);
-        let rows = stmt
-            .query_map(params![status_param, cap], row_to_feedback)
-            .db()?;
-        let mut out = Vec::new();
-        for row in rows {
-            let item = row.db()?;
-            if let Some(ref tf) = tag_filter {
-                if !item.tags.iter().any(|t| t == tf) {
-                    continue;
-                }
-            }
-            out.push(item);
-        }
-        Ok(out)
+        })?;
+        let Some(tf) = opt_trimmed(tag).map(str::to_lowercase) else {
+            return Ok(items);
+        };
+        Ok(items
+            .into_iter()
+            .filter(|it| it.tags.iter().any(|t| t == &tf))
+            .collect())
     }
 
     pub fn update_feedback_status(
@@ -231,28 +248,18 @@ impl SqliteStore {
         feedback_id: &str,
         status: FeedbackStatus,
     ) -> AppResult<FeedbackReport> {
-        let now = Utc::now().to_rfc3339();
-        let conn = self.lock_conn()?;
-        let affected = conn
-            .execute(
+        self.with_conn(|c| {
+            if !exec_bool(
+                c,
                 "UPDATE feedback_reports SET status = ?1, updated_at = ?2 WHERE id = ?3",
-                params![feedback_status_str(status), now, feedback_id],
-            )
-            .db()?;
-        if affected == 0 {
-            return Err(AppError::NotFound(format!(
-                "Feedback not found: {feedback_id}"
-            )));
-        }
-        conn.query_row(
-            "SELECT id, title, description, error_code, source_file, source_line, module_path,
-                    run_id, conversation_id, tags_json, status, platform, app_version,
-                    diagnostics_json, created_at, updated_at
-             FROM feedback_reports WHERE id = ?1",
-            params![feedback_id],
-            row_to_feedback,
-        )
-        .db()
+                params![feedback_status_str(status), now_iso(), feedback_id],
+            )? {
+                return Err(AppError::NotFound(format!(
+                    "Feedback not found: {feedback_id}"
+                )));
+            }
+            FEEDBACK_REPO.get(c, feedback_id)
+        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -266,291 +273,145 @@ impl SqliteStore {
         duration_ms: u32,
         tokens: u32,
     ) -> AppResult<()> {
-        let now = Utc::now().to_rfc3339();
-        let conn = self.lock_conn()?;
-        conn.execute(
-            "INSERT INTO telemetry_events (
-                event, error_code, source_file, source_line, module_path,
-                duration_ms, tokens, created_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            params![
-                event,
-                error_code,
-                source_file,
-                source_line.map(i64::from),
-                module_path,
-                i64::from(duration_ms),
-                i64::from(tokens),
-                now,
-            ],
-        )
-        .db()?;
-        Ok(())
+        self.with_conn(|c| {
+            c.execute(
+                "INSERT INTO telemetry_events (event, error_code, source_file, source_line, module_path, duration_ms, tokens, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![event, error_code, source_file, source_line.map(i64::from), module_path, i64::from(duration_ms), i64::from(tokens), now_iso()],
+            )
+            .db()
+            .map(|_| ())
+        })
     }
 
     pub fn query_monitor_dashboard(
         &self,
         window_hours: u32,
     ) -> AppResult<MonitorDashboardSnapshot> {
-        let hours = i64::from(window_hours.clamp(1, 720));
-        let since = (Utc::now() - Duration::hours(hours)).to_rfc3339();
-        let conn = self.lock_conn()?;
-
-        let (tel_runs_i, tel_failed_i, tel_tokens_i, avg_ms_f): (i64, i64, i64, f64) = conn
-            .query_row(
-                "SELECT
-                    COUNT(*),
-                    COALESCE(SUM(CASE WHEN error_code IS NOT NULL AND error_code != '' THEN 1 ELSE 0 END), 0),
-                    COALESCE(SUM(tokens), 0),
-                    COALESCE(AVG(NULLIF(duration_ms, 0)), 0.0)
-                 FROM telemetry_events
-                 WHERE created_at >= ?1",
-                params![since],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-            )
-            .db()?;
-
-        let (trace_runs_i, trace_failed_i): (i64, i64) = conn
-            .query_row(
-                "SELECT
-                    COUNT(DISTINCT run_id),
-                    COUNT(DISTINCT CASE WHEN phase = 'failed' OR (error_code IS NOT NULL AND error_code != '') THEN run_id END)
-                 FROM run_trace
-                 WHERE ts >= ?1 AND conversation_id != 'system'",
-                params![since],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .db()?;
-
-        let msg_tokens_i: i64 = conn
-            .query_row(
-                "SELECT COALESCE(SUM(token_count), 0) FROM message_nodes WHERE created_at >= ?1",
-                params![since],
-                |r| r.get(0),
-            )
-            .db()?;
-
-        let open_feedback_i: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM feedback_reports WHERE status != 'resolved'",
-                [],
-                |r| r.get(0),
-            )
-            .db()?;
-
-        // Aggregate Top error hotspots across both runtime `telemetry_events` and user `feedback_reports`.
-        let mut hs_stmt = conn
-            .prepare(
-                "SELECT error_code, source_file, source_line, module_path, COUNT(*) AS cnt, MAX(seen_at) AS last_seen
-                 FROM (
-                     SELECT error_code, source_file, source_line, module_path, created_at AS seen_at
-                     FROM telemetry_events
-                     WHERE created_at >= ?1 AND error_code IS NOT NULL AND error_code != ''
-                     UNION ALL
-                     SELECT error_code, source_file, source_line, module_path, created_at AS seen_at
-                     FROM feedback_reports
-                     WHERE created_at >= ?1 AND error_code IS NOT NULL AND error_code != ''
-                 )
-                 GROUP BY error_code, source_file, source_line, module_path
-                 ORDER BY cnt DESC, last_seen DESC
-                 LIMIT 20",
-            )
-            .db()?;
-        let hs_rows = hs_stmt
-            .query_map(params![since], |r| {
-                let line_opt: Option<i64> = r.get(2)?;
-                let cnt: i64 = r.get(4)?;
-                Ok(ErrorHotspot {
-                    error_code: r.get(0)?,
-                    source_file: r.get(1)?,
-                    source_line: line_opt.and_then(|v| u32::try_from(v).ok()),
-                    module_path: r.get(3)?,
-                    count: u32::try_from(cnt.max(0)).unwrap_or(0),
-                    last_seen_at: r.get(5)?,
-                })
-            })
-            .db()?;
-        let mut hotspots = Vec::new();
-        for row in hs_rows {
-            hotspots.push(row.db()?);
-        }
-
-        let mut b_stmt = conn
-            .prepare(
-                "SELECT substr(created_at, 1, 13) AS bucket,
-                        COUNT(*),
-                        COALESCE(SUM(CASE WHEN error_code IS NOT NULL AND error_code != '' THEN 1 ELSE 0 END), 0),
-                        COALESCE(SUM(tokens), 0),
-                        COALESCE(AVG(NULLIF(duration_ms, 0)), 0.0)
-                 FROM telemetry_events
-                 WHERE created_at >= ?1
-                 GROUP BY bucket
-                 ORDER BY bucket ASC
-                 LIMIT 48",
-            )
-            .db()?;
-        let b_rows = b_stmt
-            .query_map(params![since], |r| {
-                let rc: i64 = r.get(1)?;
-                let ec: i64 = r.get(2)?;
-                let tk: i64 = r.get(3)?;
-                let avg: f64 = r.get(4)?;
-                Ok(MetricBucket {
-                    label: r.get(0)?,
-                    run_count: u32::try_from(rc.max(0)).unwrap_or(0),
-                    error_count: u32::try_from(ec.max(0)).unwrap_or(0),
-                    total_tokens: u32::try_from(tk.max(0)).unwrap_or(0),
-                    avg_duration_ms: avg.max(0.0).round() as u32,
-                })
-            })
-            .db()?;
-        let mut buckets = Vec::new();
-        for row in b_rows {
-            buckets.push(row.db()?);
-        }
-        drop(b_stmt);
-
-        if buckets.is_empty() && trace_runs_i > 0 {
-            let mut tb_stmt = conn
-                .prepare(
-                    "SELECT substr(ts, 1, 13) AS bucket,
-                            COUNT(DISTINCT run_id),
-                            COUNT(DISTINCT CASE WHEN phase = 'failed' OR (error_code IS NOT NULL AND error_code != '') THEN run_id END)
-                     FROM run_trace
-                     WHERE ts >= ?1 AND conversation_id != 'system'
-                     GROUP BY bucket
-                     ORDER BY bucket ASC
-                     LIMIT 48",
-                )
-                .db()?;
-            let tb_rows = tb_stmt
-                .query_map(params![since], |r| {
-                    let rc: i64 = r.get(1)?;
-                    let ec: i64 = r.get(2)?;
-                    Ok(MetricBucket {
-                        label: r.get(0)?,
-                        run_count: u32::try_from(rc.max(0)).unwrap_or(0),
-                        error_count: u32::try_from(ec.max(0)).unwrap_or(0),
-                        total_tokens: 0,
-                        avg_duration_ms: 0,
-                    })
-                })
-                .db()?;
-            for row in tb_rows {
-                buckets.push(row.db()?);
-            }
-        }
-
-        drop(hs_stmt);
-        drop(conn);
-        let recent_feedback = self.list_feedback(None, None, 10)?;
-
-        let total_runs_i = tel_runs_i.max(trace_runs_i);
-        let failed_runs_i = tel_failed_i.max(trace_failed_i);
-        let total_tokens_i = if tel_tokens_i > 0 {
-            tel_tokens_i
-        } else {
-            msg_tokens_i
-        };
-
+        let since =
+            (Utc::now() - Duration::hours(i64::from(window_hours.clamp(1, 720)))).to_rfc3339();
+        let (total_runs, failed_runs, open_feedback, total_tokens, avg_run_ms, hotspots, buckets) =
+            self.with_conn(|c| {
+                let (tel_runs, tel_failed, tel_tokens, avg_ms): (i64, i64, i64, f64) = c
+                    .query_row(
+                        "SELECT COUNT(*), COALESCE(SUM(CASE WHEN error_code IS NOT NULL AND error_code != '' THEN 1 ELSE 0 END), 0),
+                                COALESCE(SUM(tokens), 0), COALESCE(AVG(NULLIF(duration_ms, 0)), 0.0)
+                         FROM telemetry_events WHERE created_at >= ?1",
+                        params![since],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                    )
+                    .db()?;
+                let (trace_runs, trace_failed): (i64, i64) = c
+                    .query_row(
+                        "SELECT COUNT(DISTINCT run_id),
+                                COUNT(DISTINCT CASE WHEN phase = 'failed' OR (error_code IS NOT NULL AND error_code != '') THEN run_id END)
+                         FROM run_trace WHERE ts >= ?1 AND conversation_id != 'system'",
+                        params![since],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .db()?;
+                let msg_tokens: i64 = c
+                    .query_row("SELECT COALESCE(SUM(token_count), 0) FROM message_nodes WHERE created_at >= ?1", params![since], |r| r.get(0))
+                    .db()?;
+                let open_fb: i64 = c
+                    .query_row("SELECT COUNT(*) FROM feedback_reports WHERE status != 'resolved'", [], |r| r.get(0))
+                    .db()?;
+                let hotspots = query_vec(
+                    c,
+                    "SELECT error_code, source_file, source_line, module_path, COUNT(*) AS cnt, MAX(seen_at) AS last_seen
+                     FROM (
+                         SELECT error_code, source_file, source_line, module_path, created_at AS seen_at
+                         FROM telemetry_events WHERE created_at >= ?1 AND error_code IS NOT NULL AND error_code != ''
+                         UNION ALL
+                         SELECT error_code, source_file, source_line, module_path, created_at AS seen_at
+                         FROM feedback_reports WHERE created_at >= ?1 AND error_code IS NOT NULL AND error_code != ''
+                     ) GROUP BY error_code, source_file, source_line, module_path ORDER BY cnt DESC, last_seen DESC LIMIT 20",
+                    params![since],
+                    |r| Ok(ErrorHotspot {
+                        error_code: r.col(0)?,
+                        source_file: r.col(1)?,
+                        source_line: r.opt_u32_col(2)?,
+                        module_path: r.col(3)?,
+                        count: r.u32_col(4)?,
+                        last_seen_at: r.col(5)?,
+                    }),
+                )?;
+                let mut buckets = query_vec(
+                    c,
+                    "SELECT substr(created_at, 1, 13) AS bucket, COUNT(*),
+                            COALESCE(SUM(CASE WHEN error_code IS NOT NULL AND error_code != '' THEN 1 ELSE 0 END), 0),
+                            COALESCE(SUM(tokens), 0), COALESCE(AVG(NULLIF(duration_ms, 0)), 0.0)
+                     FROM telemetry_events WHERE created_at >= ?1 GROUP BY bucket ORDER BY bucket ASC LIMIT 48",
+                    params![since],
+                    |r| Ok(MetricBucket {
+                        label: r.col(0)?,
+                        run_count: r.u32_col(1)?,
+                        error_count: r.u32_col(2)?,
+                        total_tokens: r.u32_col(3)?,
+                        avg_duration_ms: r.col::<f64>(4)?.max(0.0).round() as u32,
+                    }),
+                )?;
+                if buckets.is_empty() && trace_runs > 0 {
+                    buckets = query_vec(
+                        c,
+                        "SELECT substr(ts, 1, 13) AS bucket, COUNT(DISTINCT run_id),
+                                COUNT(DISTINCT CASE WHEN phase = 'failed' OR (error_code IS NOT NULL AND error_code != '') THEN run_id END)
+                         FROM run_trace WHERE ts >= ?1 AND conversation_id != 'system' GROUP BY bucket ORDER BY bucket ASC LIMIT 48",
+                        params![since],
+                        |r| Ok(MetricBucket {
+                            label: r.col(0)?,
+                            run_count: r.u32_col(1)?,
+                            error_count: r.u32_col(2)?,
+                            total_tokens: 0,
+                            avg_duration_ms: 0,
+                        }),
+                    )?;
+                }
+                let tokens = if tel_tokens > 0 { tel_tokens } else { msg_tokens };
+                Ok((
+                    clamp_u32(tel_runs.max(trace_runs)),
+                    clamp_u32(tel_failed.max(trace_failed)),
+                    clamp_u32(open_fb),
+                    clamp_u32(tokens),
+                    avg_ms.max(0.0).round() as u32,
+                    hotspots,
+                    buckets,
+                ))
+            })?;
         Ok(MonitorDashboardSnapshot {
-            total_runs: u32::try_from(total_runs_i.max(0)).unwrap_or(0),
-            failed_runs: u32::try_from(failed_runs_i.max(0)).unwrap_or(0),
-            open_feedback: u32::try_from(open_feedback_i.max(0)).unwrap_or(0),
-            total_tokens: u32::try_from(total_tokens_i.max(0)).unwrap_or(0),
-            avg_run_ms: avg_ms_f.max(0.0).round() as u32,
+            total_runs,
+            failed_runs,
+            open_feedback,
+            total_tokens,
+            avg_run_ms,
             hotspots,
             buckets,
-            recent_feedback,
-            generated_at: Utc::now().to_rfc3339(),
+            recent_feedback: self.list_feedback(None, None, 10)?,
+            generated_at: now_iso(),
         })
     }
 
-    // --- Version Milestones ---
-
     pub fn list_version_milestones(&self) -> AppResult<Vec<VersionMilestone>> {
-        let conn = self.lock_conn()?;
-        let mut stmt = conn
-            .prepare(
-                "SELECT version, tag, title, summary, released_at, changes_json
-                 FROM version_milestones
-                 ORDER BY released_at DESC, version DESC",
-            )
-            .db()?;
-        let rows = stmt
-            .query_map([], |r| {
-                let changes_raw: String = r.get(5)?;
-                Ok(VersionMilestone {
-                    version: r.get(0)?,
-                    tag: r.get(1)?,
-                    title: r.get(2)?,
-                    summary: r.get(3)?,
-                    released_at: r.get(4)?,
-                    changes: decode_or(&changes_raw, "version_milestones.changes_json", Vec::new),
-                })
-            })
-            .db()?;
-        let mut out = Vec::new();
-        for row in rows {
-            out.push(row.db()?);
-        }
-        Ok(out)
+        self.with_conn(|c| MILESTONE_REPO.list(c))
     }
 
     pub fn save_version_milestone(
         &self,
         milestone: &VersionMilestone,
     ) -> AppResult<VersionMilestone> {
-        if milestone.version.trim().is_empty() {
-            return Err(AppError::InvalidInput(
-                "Milestone version cannot be empty".to_string(),
-            ));
-        }
+        let version = require_non_empty(&milestone.version, "Milestone version cannot be empty")?;
         let changes_json = serde_json::to_string(&milestone.changes)?;
-        let conn = self.lock_conn()?;
-        conn.execute(
-            "INSERT INTO version_milestones (version, tag, title, summary, released_at, changes_json)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-             ON CONFLICT(version) DO UPDATE SET
-                tag = excluded.tag,
-                title = excluded.title,
-                summary = excluded.summary,
-                released_at = excluded.released_at,
-                changes_json = excluded.changes_json",
-            params![
-                milestone.version.trim(),
-                milestone.tag.trim(),
-                milestone.title.trim(),
-                milestone.summary,
-                milestone.released_at,
-                changes_json,
-            ],
-        )
-        .db()?;
-        Ok(milestone.clone())
+        self.with_conn(|c| {
+            c.execute(
+                "INSERT INTO version_milestones (version, tag, title, summary, released_at, changes_json)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT(version) DO UPDATE SET
+                    tag = excluded.tag, title = excluded.title, summary = excluded.summary,
+                    released_at = excluded.released_at, changes_json = excluded.changes_json",
+                params![version, milestone.tag.trim(), milestone.title.trim(), milestone.summary, milestone.released_at, changes_json],
+            )
+            .db()?;
+            Ok(milestone.clone())
+        })
     }
-}
-
-fn row_to_feedback(row: &Row<'_>) -> rusqlite::Result<FeedbackReport> {
-    let line_opt: Option<i64> = row.get(5)?;
-    let tags_raw: String = row.get(9)?;
-    let status_raw: String = row.get(10)?;
-    Ok(FeedbackReport {
-        id: row.get(0)?,
-        title: row.get(1)?,
-        description: row.get(2)?,
-        error_code: row.get(3)?,
-        source_file: row.get(4)?,
-        source_line: line_opt.and_then(|v| u32::try_from(v).ok()),
-        module_path: row.get(6)?,
-        run_id: row.get(7)?,
-        conversation_id: row.get(8)?,
-        tags: decode_or(&tags_raw, "feedback_reports.tags_json", Vec::new),
-        status: parse_feedback_status(&status_raw),
-        platform: row.get(11)?,
-        app_version: row.get(12)?,
-        diagnostics_json: row.get(13)?,
-        created_at: row.get(14)?,
-        updated_at: row.get(15)?,
-    })
 }

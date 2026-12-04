@@ -1,17 +1,18 @@
-//! GC-01 group members, stored next to the conversation they belong to.
+//! 职责：管理群聊成员配置（`conversation_bots`，`GC-01`）与指定成员发言节点持久化。
+//! 边界与依赖：位于 `crates/store`，复用 `crate::repo`、`crate::conversations::read_reasoning_effort` 与 `kernel::GroupBot`。
+//! 核心不变量/约束：单群最多 8 名成员，成员 ID、不区分大小写昵称及绑定专属记忆宫殿均禁止重复；全量更新在单事务中完成。
+
 use std::collections::HashSet;
 
-use chrono::Utc;
+use kernel::{AppError, AppResult, GroupBot, MessageNode, MessageRole};
 use rusqlite::params;
 use uuid::Uuid;
 
-use kernel::{AppError, AppResult, GroupBot, MessageNode, MessageRole};
-
 use crate::conversations::read_reasoning_effort;
+use crate::repo::{exists_by_id, now_iso, opt_trimmed, query_vec, RowExt};
 use crate::sqlite::SqliteStore;
 use crate::DbResultExt;
 
-/// Upper bound on members in one group.
 const MAX_GROUP_MEMBERS: usize = 8;
 
 fn validate(bots: &[GroupBot]) -> AppResult<()> {
@@ -20,9 +21,7 @@ fn validate(bots: &[GroupBot]) -> AppResult<()> {
             "A group can have at most {MAX_GROUP_MEMBERS} members"
         )));
     }
-    let mut ids = HashSet::new();
-    let mut names = HashSet::new();
-    let mut palaces = HashSet::new();
+    let (mut ids, mut names, mut palaces) = (HashSet::new(), HashSet::new(), HashSet::new());
     for bot in bots {
         let name = bot.name.trim();
         if bot.id.trim().is_empty() || name.is_empty() || bot.model_id.trim().is_empty() {
@@ -41,12 +40,7 @@ fn validate(bots: &[GroupBot]) -> AppResult<()> {
                 "Group member name {name} is used twice"
             )));
         }
-        if let Some(palace) = bot
-            .palace_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|id| !id.is_empty())
-        {
+        if let Some(palace) = opt_trimmed(bot.palace_id.as_deref()) {
             if !palaces.insert(palace) {
                 return Err(AppError::InvalidInput(
                     "Two group members cannot share one memory palace".into(),
@@ -59,60 +53,48 @@ fn validate(bots: &[GroupBot]) -> AppResult<()> {
 
 impl SqliteStore {
     pub fn list_group_bots(&self, conversation_id: &str) -> AppResult<Vec<GroupBot>> {
-        let conn = self.lock_conn()?;
-        let mut stmt = conn.prepare(
-            "SELECT id, name, model_id, role, reasoning_effort, palace_id FROM conversation_bots
-             WHERE conversation_id = ?1 ORDER BY position",
-        ).db()?;
-        let rows = stmt
-            .query_map(params![conversation_id], |row| {
-                Ok(GroupBot {
-                    id: row.get(0)?,
-                    name: row.get(1)?,
-                    model_id: row.get(2)?,
-                    role: row.get(3)?,
-                    reasoning_effort: read_reasoning_effort(row, 4)?,
-                    palace_id: row.get(5)?,
-                })
-            })
-            .db()?;
-        rows.collect::<rusqlite::Result<Vec<_>>>().db()
+        self.with_conn(|c| {
+            query_vec(
+                c,
+                "SELECT id, name, model_id, role, reasoning_effort, palace_id FROM conversation_bots
+                 WHERE conversation_id = ?1 ORDER BY position",
+                params![conversation_id],
+                |r| {
+                    Ok(GroupBot {
+                        id: r.col(0)?,
+                        name: r.col(1)?,
+                        model_id: r.col(2)?,
+                        role: r.col(3)?,
+                        reasoning_effort: read_reasoning_effort(r, 4).db()?,
+                        palace_id: r.col(5)?,
+                    })
+                },
+            )
+        })
     }
 
-    /// Replaces the whole member list in one transaction.
     pub fn save_group_bots(&self, conversation_id: &str, bots: &[GroupBot]) -> AppResult<()> {
         validate(bots)?;
-        let mut conn = self.lock_conn()?;
-        let tx = conn.transaction().db()?;
-        let exists: i64 = tx
-            .query_row(
-                "SELECT COUNT(*) FROM conversations WHERE id = ?1",
-                params![conversation_id],
-                |row| row.get(0),
-            )
-            .db()?;
-        if exists == 0 {
-            return Err(AppError::NotFound(format!(
-                "Conversation not found: {conversation_id}"
-            )));
-        }
-        tx.execute(
-            "DELETE FROM conversation_bots WHERE conversation_id = ?1",
-            params![conversation_id],
-        )
-        .db()?;
-        for (position, bot) in bots.iter().enumerate() {
-            tx.execute(
-                "INSERT INTO conversation_bots (conversation_id, id, name, model_id, role, reasoning_effort, position, palace_id)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                params![conversation_id, bot.id, bot.name.trim(), bot.model_id.trim(), bot.role,
-                    bot.reasoning_effort.as_str(), position as i64, bot.palace_id],
-            ).db()?;
-        }
-        tx.commit().db()
+        self.in_tx(|tx| {
+            if !exists_by_id(tx, "conversations", "id", conversation_id)? {
+                return Err(AppError::NotFound(format!("Conversation not found: {conversation_id}")));
+            }
+            tx.execute("DELETE FROM conversation_bots WHERE conversation_id = ?1", params![conversation_id]).db()?;
+            for (position, bot) in bots.iter().enumerate() {
+                tx.execute(
+                    "INSERT INTO conversation_bots (conversation_id, id, name, model_id, role, reasoning_effort, position, palace_id)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                    params![
+                        conversation_id, bot.id, bot.name.trim(), bot.model_id.trim(), bot.role,
+                        bot.reasoning_effort.as_str(), position as i64, bot.palace_id,
+                    ],
+                )
+                .db()?;
+            }
+            Ok(())
+        })
     }
 
-    /// An assistant node written by one group member.
     pub fn add_bot_reply(
         &self,
         conversation_id: &str,
@@ -136,7 +118,7 @@ impl SqliteStore {
             token_count: 0,
             attachments: Vec::new(),
             token_usage: None,
-            created_at: Utc::now().to_rfc3339(),
+            created_at: now_iso(),
         })
     }
 }

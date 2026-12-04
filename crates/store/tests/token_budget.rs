@@ -4,7 +4,7 @@ use kernel::{
     Attachment, CompactionLevel, CompactionSegment, GatewayReportedUsage, GlobalConfig,
     LastRequestCache, MessageRole, PromptCacheKey, Skill, SkillCategory,
 };
-use store::{SecretBackendMode, SqliteStore, TreeEngine};
+use store::{SecretBackendMode, SqliteStore};
 
 fn attachment(kind: &str, name: &str) -> Attachment {
     Attachment {
@@ -29,7 +29,7 @@ fn token_budget_with_attachments_segments_and_reported_usage_is_stable() {
         SecretBackendMode::File,
     )
     .expect("store");
-    let tree = TreeEngine::new(store.clone());
+    let tree = store.clone();
     store
         .save_config(&GlobalConfig {
             global_user_rules: "Prefer explicit error handling; never hide failures.".into(),

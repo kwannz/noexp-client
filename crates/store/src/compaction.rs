@@ -1,19 +1,27 @@
-use chrono::Utc;
-use rusqlite::{params, Row};
-use uuid::Uuid;
+//! 职责：管理上下文压缩摘要片段（`compaction_segments`）持久化与恢复状态切换。
+//! 边界与依赖：位于 `crates/store`，复用 `crate::repo`、`crate::request_usage::bump_context_epoch` 与 `kernel::CompactionSegment`。
+//! 核心不变量/约束：每次写入或恢复压缩片段必须递增对话 `context_epoch`，使旧上下文预算快照自动失效。
 
+use kernel::{AppError, AppResult, CompactionLevel, CompactionSegment};
+use rusqlite::{params, Row};
+
+use crate::repo::{exec_bool, id_or_new, now_iso, query_one, ts_or_now, RowExt, SqliteRepo};
 use crate::request_usage::bump_context_epoch;
 use crate::sqlite::SqliteStore;
 use crate::DbResultExt;
-use kernel::{AppError, AppResult, CompactionLevel, CompactionSegment};
 
-fn compaction_level_to_str(level: CompactionLevel) -> &'static str {
-    match level {
-        CompactionLevel::Summary => "summary",
-    }
-}
+const COLS: &str = "id, conversation_id, level, start_message_id, end_message_id, message_count, original_tokens, compacted_tokens, saved_tokens, summary_text, restored, created_at";
 
-fn parse_compaction_level(raw: &str) -> AppResult<CompactionLevel> {
+const REPO: SqliteRepo<CompactionSegment> = SqliteRepo {
+    table: "compaction_segments",
+    pk: "id",
+    cols: COLS,
+    order_by: "created_at ASC, rowid ASC",
+    label: "Compaction segment",
+    map: map_segment,
+};
+
+fn parse_level(raw: &str) -> AppResult<CompactionLevel> {
     match raw {
         "summary" => Ok(CompactionLevel::Summary),
         other => Err(AppError::Storage(format!(
@@ -22,52 +30,20 @@ fn parse_compaction_level(raw: &str) -> AppResult<CompactionLevel> {
     }
 }
 
-struct RawCompactionSegmentRow {
-    id: String,
-    conversation_id: String,
-    level: String,
-    start_message_id: String,
-    end_message_id: String,
-    message_count: i64,
-    original_tokens: i64,
-    compacted_tokens: i64,
-    saved_tokens: i64,
-    summary_text: String,
-    restored: i64,
-    created_at: String,
-}
-
-fn row_to_raw_segment(row: &Row<'_>) -> rusqlite::Result<RawCompactionSegmentRow> {
-    Ok(RawCompactionSegmentRow {
-        id: row.get(0)?,
-        conversation_id: row.get(1)?,
-        level: row.get(2)?,
-        start_message_id: row.get(3)?,
-        end_message_id: row.get(4)?,
-        message_count: row.get(5)?,
-        original_tokens: row.get(6)?,
-        compacted_tokens: row.get(7)?,
-        saved_tokens: row.get(8)?,
-        summary_text: row.get(9)?,
-        restored: row.get(10)?,
-        created_at: row.get(11)?,
-    })
-}
-
-fn raw_to_segment(raw: RawCompactionSegmentRow) -> AppResult<CompactionSegment> {
+fn map_segment(row: &Row<'_>) -> AppResult<CompactionSegment> {
     Ok(CompactionSegment {
-        id: raw.id,
-        conversation_id: raw.conversation_id,
-        level: parse_compaction_level(&raw.level)?,
-        start_message_id: raw.start_message_id,
-        end_message_id: raw.end_message_id,
-        message_count: raw.message_count.max(0) as u32,
-        original_tokens: raw.original_tokens.max(0) as u32,
-        compacted_tokens: raw.compacted_tokens.max(0) as u32,
-        saved_tokens: raw.saved_tokens.max(0) as u32,
-        summary_text: raw.summary_text,
-        restored: raw.restored != 0,
-        created_at: raw.created_at,
+        id: row.col(0)?,
+        conversation_id: row.col(1)?,
+        level: parse_level(&row.col::<String>(2)?)?,
+        start_message_id: row.col(3)?,
+        end_message_id: row.col(4)?,
+        message_count: row.u32_col(5)?,
+        original_tokens: row.u32_col(6)?,
+        compacted_tokens: row.u32_col(7)?,
+        saved_tokens: row.u32_col(8)?,
+        summary_text: row.col(9)?,
+        restored: row.bool_col(10)?,
+        created_at: row.col(11)?,
     })
 }
 
@@ -76,87 +52,47 @@ impl SqliteStore {
         &self,
         conversation_id: &str,
     ) -> AppResult<Vec<CompactionSegment>> {
-        let conn = self.lock_conn()?;
-        let mut stmt = conn
-            .prepare(
-                "SELECT id, conversation_id, level, start_message_id, end_message_id,
-                        message_count, original_tokens, compacted_tokens, saved_tokens,
-                        summary_text, restored, created_at
-                 FROM compaction_segments
-                 WHERE conversation_id = ?1
-                 ORDER BY created_at ASC, rowid ASC",
-            )
-            .db()?;
-        let rows = stmt
-            .query_map(params![conversation_id], row_to_raw_segment)
-            .db()?;
-        let mut out = Vec::new();
-        for row in rows {
-            out.push(raw_to_segment(row.db()?)?);
-        }
-        Ok(out)
+        self.with_conn(|c| REPO.list_where(c, "conversation_id = ?1", params![conversation_id]))
     }
 
-    pub fn save_compaction_segment(
-        &self,
-        segment: &CompactionSegment,
-    ) -> AppResult<CompactionSegment> {
-        let id = if segment.id.trim().is_empty() {
-            Uuid::new_v4().to_string()
+    pub fn save_compaction_segment(&self, seg: &CompactionSegment) -> AppResult<CompactionSegment> {
+        let now = now_iso();
+        let saved_tokens = if seg.saved_tokens > 0 {
+            seg.saved_tokens
         } else {
-            segment.id.trim().to_string()
-        };
-        let created_at = if segment.created_at.trim().is_empty() {
-            Utc::now().to_rfc3339()
-        } else {
-            segment.created_at.clone()
-        };
-        let saved_tokens = if segment.saved_tokens > 0 {
-            segment.saved_tokens
-        } else {
-            segment
-                .original_tokens
-                .saturating_sub(segment.compacted_tokens)
+            seg.original_tokens.saturating_sub(seg.compacted_tokens)
         };
         let saved = CompactionSegment {
-            id,
-            conversation_id: segment.conversation_id.clone(),
-            level: segment.level,
-            start_message_id: segment.start_message_id.clone(),
-            end_message_id: segment.end_message_id.clone(),
-            message_count: segment.message_count,
-            original_tokens: segment.original_tokens,
-            compacted_tokens: segment.compacted_tokens,
+            id: id_or_new(&seg.id, ""),
+            created_at: ts_or_now(&seg.created_at, &now),
             saved_tokens,
-            summary_text: segment.summary_text.clone(),
-            restored: segment.restored,
-            created_at,
+            ..seg.clone()
         };
-        let conn = self.lock_conn()?;
-        conn.execute(
-            "INSERT OR REPLACE INTO compaction_segments (
-                id, conversation_id, level, start_message_id, end_message_id,
-                message_count, original_tokens, compacted_tokens, saved_tokens,
-                summary_text, restored, created_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
-            params![
-                saved.id,
-                saved.conversation_id,
-                compaction_level_to_str(saved.level),
-                saved.start_message_id,
-                saved.end_message_id,
-                i64::from(saved.message_count),
-                i64::from(saved.original_tokens),
-                i64::from(saved.compacted_tokens),
-                i64::from(saved.saved_tokens),
-                saved.summary_text,
-                if saved.restored { 1_i64 } else { 0_i64 },
-                saved.created_at,
-            ],
-        )
-        .db()?;
-        bump_context_epoch(&conn, &saved.conversation_id)?;
-        Ok(saved)
+        self.with_conn(|c| {
+            c.execute(
+                "INSERT OR REPLACE INTO compaction_segments (
+                    id, conversation_id, level, start_message_id, end_message_id,
+                    message_count, original_tokens, compacted_tokens, saved_tokens,
+                    summary_text, restored, created_at
+                ) VALUES (?1, ?2, 'summary', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                params![
+                    saved.id,
+                    saved.conversation_id,
+                    saved.start_message_id,
+                    saved.end_message_id,
+                    i64::from(saved.message_count),
+                    i64::from(saved.original_tokens),
+                    i64::from(saved.compacted_tokens),
+                    i64::from(saved.saved_tokens),
+                    saved.summary_text,
+                    i64::from(saved.restored),
+                    saved.created_at,
+                ],
+            )
+            .db()?;
+            bump_context_epoch(c, &saved.conversation_id)?;
+            Ok(saved)
+        })
     }
 
     pub fn set_compaction_segment_restored(
@@ -165,36 +101,17 @@ impl SqliteStore {
         segment_id: &str,
         restored: bool,
     ) -> AppResult<CompactionSegment> {
-        let conn = self.lock_conn()?;
-        let affected = conn
-            .execute(
-                "UPDATE compaction_segments
-                 SET restored = ?1
-                 WHERE id = ?2 AND conversation_id = ?3",
-                params![
-                    if restored { 1_i64 } else { 0_i64 },
-                    segment_id,
-                    conversation_id
-                ],
-            )
-            .db()?;
-        if affected == 0 {
-            return Err(AppError::NotFound(format!(
-                "Compaction segment not found: {segment_id}"
-            )));
-        }
-        bump_context_epoch(&conn, conversation_id)?;
-        let raw = conn
-            .query_row(
-                "SELECT id, conversation_id, level, start_message_id, end_message_id,
-                        message_count, original_tokens, compacted_tokens, saved_tokens,
-                        summary_text, restored, created_at
-                 FROM compaction_segments
-                 WHERE id = ?1 AND conversation_id = ?2",
-                params![segment_id, conversation_id],
-                row_to_raw_segment,
-            )
-            .db()?;
-        raw_to_segment(raw)
+        self.with_conn(|c| {
+            if !exec_bool(
+                c,
+                "UPDATE compaction_segments SET restored = ?1 WHERE id = ?2 AND conversation_id = ?3",
+                params![i64::from(restored), segment_id, conversation_id],
+            )? {
+                return Err(AppError::NotFound(format!("Compaction segment not found: {segment_id}")));
+            }
+            bump_context_epoch(c, conversation_id)?;
+            let sql = format!("SELECT {COLS} FROM compaction_segments WHERE id = ?1 AND conversation_id = ?2");
+            query_one(c, &sql, params![segment_id, conversation_id], || format!("Compaction segment not found: {segment_id}"), map_segment)
+        })
     }
 }

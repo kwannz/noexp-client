@@ -15,7 +15,7 @@ use kernel::{
 };
 use proptest::prelude::*;
 use serde_json::{json, Value};
-use store::{LegacyExportStatus, PiSessionLink, SecretBackendMode, SqliteStore, TreeEngine};
+use store::{LegacyExportStatus, PiSessionLink, SecretBackendMode, SqliteStore};
 
 fn open_isolated_store() -> (tempfile::TempDir, SqliteStore) {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -94,7 +94,7 @@ fn branching_legacy_export_produces_valid_pi_jsonl_v3_and_skips_idempotent_rerun
     let session_dir = temp.path().join("pi-sessions");
     let workspace_dir = temp.path().join("workspace");
     fs::create_dir_all(&workspace_dir).expect("workspace dir");
-    let tree = TreeEngine::new(store.clone());
+    let tree = store.clone();
 
     let parent = store
         .create_conversation(Some("Architecture Review".into()), None, None)
@@ -643,7 +643,7 @@ fn truncated_or_misaligned_cursor_recovers_via_rebuild_and_corrupt_jsonl_fails_c
 fn full_rebuild_restores_branching_tree_without_mutating_tier2_metadata() {
     let (temp, store) = open_isolated_store();
     let session_dir = temp.path().join("sessions");
-    let tree = TreeEngine::new(store.clone());
+    let tree = store.clone();
 
     let parent = store
         .create_conversation(Some("Parent Source".into()), None, None)

@@ -1,7 +1,6 @@
 use tempfile::tempdir;
 
 use crate::SqliteStore;
-use crate::TreeEngine;
 use kernel::AppError;
 use kernel::{Attachment, GlobalConfig, MessageRole, TokenUsage};
 
@@ -109,7 +108,7 @@ fn schema_init_config_balance_and_presets() {
 #[test]
 fn message_tree_crud_and_sibling_branch_switching() {
     let store = SqliteStore::open_in_memory().expect("in-memory store");
-    let tree = TreeEngine::new(store.clone());
+    let tree = store.clone();
 
     let conv = store
         .create_conversation(
@@ -214,7 +213,7 @@ fn message_tree_crud_and_sibling_branch_switching() {
 #[test]
 fn fork_conversation_is_isolated_and_preserves_metadata() {
     let store = SqliteStore::open_in_memory().expect("in-memory store");
-    let tree = TreeEngine::new(store.clone());
+    let tree = store.clone();
 
     let orig = store
         .create_conversation(Some("Architecture".to_string()), None, None)
@@ -322,7 +321,7 @@ fn fork_conversation_is_isolated_and_preserves_metadata() {
 #[test]
 fn mute_from_context_and_layered_token_budget() {
     let store = SqliteStore::open_in_memory().expect("in-memory store");
-    let tree = TreeEngine::new(store.clone());
+    let tree = store.clone();
 
     let cfg = GlobalConfig {
         global_user_rules: "Always prefer zero-copy Rust idioms and explain trade-offs."
@@ -397,7 +396,7 @@ fn mute_from_context_and_layered_token_budget() {
 
     // Mute m2 -> history decreases and muted_saved increases by the exact same delta
     let after = tree
-        .set_message_muted(&conv.id, &m2.id, true)
+        .set_message_muted_and_budget(&conv.id, &m2.id, true)
         .expect("mute m2");
     assert!(after.muted_saved_tokens > 0);
     assert_eq!(
@@ -411,7 +410,7 @@ fn mute_from_context_and_layered_token_budget() {
 
     // Unmuting restores exact original budget
     let restored = tree
-        .set_message_muted(&conv.id, &m2.id, false)
+        .set_message_muted_and_budget(&conv.id, &m2.id, false)
         .expect("unmute m2");
     assert_eq!(restored, before);
 }
@@ -419,7 +418,7 @@ fn mute_from_context_and_layered_token_budget() {
 #[test]
 fn compact_conversation_and_preset_update() {
     let store = SqliteStore::open_in_memory().expect("in-memory store");
-    let tree = TreeEngine::new(store.clone());
+    let tree = store.clone();
 
     let conv = store
         .create_conversation(

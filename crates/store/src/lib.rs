@@ -16,13 +16,12 @@ mod palaces_permissions;
 pub mod pi_exporter;
 pub mod pi_sessions;
 mod plugins_rules_roles;
+mod repo;
 mod request_usage;
 mod run_items;
 pub mod run_trace;
 mod schedule_versions;
 mod schedules;
-mod secret_document;
-mod secret_memory;
 pub mod secrets;
 mod skills;
 pub mod sqlite;
@@ -30,7 +29,7 @@ mod ssh_hosts;
 mod store_impl;
 mod stored_outputs;
 mod tasks;
-pub mod tree;
+mod tree;
 mod workflows;
 mod workspace;
 
@@ -41,16 +40,17 @@ pub use instance_lock::{InstanceLock, DEFAULT_DB_FILE_NAME};
 pub use memory::{EmbeddedSqliteMemoryStore, PalaceSecretStore};
 pub use migrations::{LegacyArchiveNotice, SchemaFingerprint, BASELINE_SCHEMA_VERSION};
 pub use pi_exporter::{LegacyExportOutcome, LegacyExportStatus};
-pub use pi_sessions::{PiEntryRecord, PiSessionLink, ProjectionBatchReport};
+pub use pi_sessions::{
+    conversation_session_jsonl_path, group_bot_session_jsonl_path, sanitize_session_segment,
+    PiEntryRecord, PiSessionLink, ProjectionBatchReport,
+};
 pub use schedule_versions::{ScheduleDefinition, ScheduleVersion, ScheduleVersionHistory};
 pub use schedules::ScheduleRunRecord;
-pub use secret_document::{GatewaySignIn, GatewaySlot, SlotRecord};
 pub use secrets::{
-    KeyringProvider, KeyringSecretStore, MemorySecretStore, SecretBackend, SecretBackendMode,
-    SecretLastOp,
+    GatewaySignIn, GatewaySlot, KeyringProvider, KeyringSecretStore, SecretBackendMode,
+    SecretLastOp, SlotRecord,
 };
 pub use sqlite::SqliteStore;
-pub use tree::TreeEngine;
 
 use kernel::{AppError, AppResult};
 

@@ -65,7 +65,7 @@ fn keyring_secret_store_caches_single_read_and_updates_on_write_and_delete() {
     use std::collections::HashMap;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
-    use store::{KeyringProvider, KeyringSecretStore, SecretBackend};
+    use store::{KeyringProvider, KeyringSecretStore};
 
     #[derive(Default)]
     struct CountingKeyring {
@@ -186,7 +186,7 @@ fn secret_configuration_child() {
         );
         return;
     }
-    use store::{KeyringSecretStore, SecretBackend};
+    use store::KeyringSecretStore;
     let backend = KeyringSecretStore::for_db_path(&db_path).unwrap();
     match mode.as_str() {
         "os-read" => {

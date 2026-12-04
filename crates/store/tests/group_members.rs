@@ -1,6 +1,6 @@
 //! GC-01: group members and reply authors live in the one conversation database.
 use kernel::{GroupBot, MessageRole, ReasoningEffort};
-use store::{SecretBackendMode, SqliteStore, TreeEngine};
+use store::{SecretBackendMode, SqliteStore};
 
 fn bot(id: &str, name: &str, model: &str) -> GroupBot {
     GroupBot {
@@ -73,7 +73,7 @@ fn members_are_saved_in_order_replaced_whole_and_reply_authors_survive_reopen() 
         saved
     );
 
-    let tree = TreeEngine::new(store.clone());
+    let tree = store.clone();
     let user = tree
         .add_message_branch(
             &conversation.id,

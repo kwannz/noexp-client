@@ -1,6 +1,6 @@
 use kernel::{MessageRole, PermissionMode, ReasoningEffort, WorkspaceProvisionStep};
 use serde_json::json;
-use store::{SecretBackendMode, SqliteStore, TreeEngine};
+use store::{SecretBackendMode, SqliteStore};
 
 fn create_directory(path: &str, step: WorkspaceProvisionStep) -> kernel::AppResult<()> {
     // Exercise both storage callbacks with real directory operations.
@@ -25,7 +25,7 @@ fn fork_persists_its_source_without_later_summary_or_broader_permissions() {
     std::fs::create_dir(&project).expect("existing directory");
     std::fs::write(project.join("kept.txt"), "original project").expect("file");
     let store = SqliteStore::open_with_secret_mode(&db, SecretBackendMode::File).expect("store");
-    let tree = TreeEngine::new(store.clone());
+    let tree = store.clone();
     let parent = store
         .create_conversation(Some("Parent".into()), None, None)
         .expect("parent");
@@ -102,7 +102,7 @@ fn parent_and_forks_reserve_one_real_directory_under_concurrent_first_use() {
     let temp = tempfile::tempdir().expect("profile");
     let db = temp.path().join("chat.sqlite3");
     let store = SqliteStore::open_with_secret_mode(&db, SecretBackendMode::File).expect("store");
-    let tree = TreeEngine::new(store.clone());
+    let tree = store.clone();
     let parent = store
         .create_conversation(Some("Parent".into()), None, None)
         .expect("parent");
@@ -169,7 +169,7 @@ fn empty_and_nested_forks_keep_one_binding_after_the_original_parent_is_deleted(
     let temp = tempfile::tempdir().expect("profile");
     let db = temp.path().join("chat.sqlite3");
     let store = SqliteStore::open_with_secret_mode(&db, SecretBackendMode::File).expect("store");
-    let tree = TreeEngine::new(store.clone());
+    let tree = store.clone();
     let parent = store
         .create_conversation(Some("Empty parent".into()), None, None)
         .expect("parent");
@@ -246,7 +246,7 @@ fn an_invalid_fork_message_leaves_no_partial_conversation() {
     )
     .expect("store");
     let parent = store.create_conversation(None, None, None).expect("parent");
-    let tree = TreeEngine::new(store.clone());
+    let tree = store.clone();
     assert!(tree
         .fork_conversation(&parent.id, Some("missing-message"), &Vec::new)
         .is_err());
@@ -288,7 +288,8 @@ fn rebinding_a_related_chat_clears_inherited_worktree_targets() {
     store
         .update_conversation_workspace(&parent.id, root.to_str(), isolated.to_str(), Some("review"))
         .expect("bind worktree");
-    let child = TreeEngine::new(store.clone())
+    let child = store
+        .clone()
         .fork_conversation(&parent.id, None, &Vec::new)
         .expect("fork");
     assert_eq!(child.worktree_path.as_deref(), isolated.to_str());
@@ -346,7 +347,8 @@ fn pending_creation_follows_an_owner_transfer_before_the_finish_transaction() {
     let db = temp.path().join("chat.sqlite3");
     let store = SqliteStore::open_with_secret_mode(&db, SecretBackendMode::File).expect("store");
     let parent = store.create_conversation(None, None, None).expect("parent");
-    let child = TreeEngine::new(store.clone())
+    let child = store
+        .clone()
         .fork_conversation(&parent.id, None, &Vec::new)
         .expect("fork");
     let connection = rusqlite::Connection::open(&db).expect("second connection");

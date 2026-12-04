@@ -1,11 +1,24 @@
-//! SQLite persistence for stored tool outputs (`offloaded_refs`).
+//! 职责：管理超大工具输出卸载引用（`offloaded_refs`）的按对话物理隔离读写与统计。
+//! 边界与依赖：位于 `crates/store`，复用 `crate::repo` 与 `kernel::StoredOutput`。
+//! 核心不变量/约束：跨对话引用查询一律返回相同 `NotFound`（`P1`/`M3` 零侧信道泄漏）。
 
-use chrono::Utc;
-use rusqlite::{params, OptionalExtension};
+use kernel::{AppError, AppResult, StoredOutput};
+use rusqlite::{params, Row};
 
+use crate::repo::{now_iso, opt_trimmed, query_one, require_non_empty, ts_or_now, RowExt};
 use crate::sqlite::SqliteStore;
 use crate::DbResultExt;
-use kernel::{AppError, AppResult, StoredOutput};
+
+fn map_stored_output(row: &Row<'_>) -> AppResult<StoredOutput> {
+    Ok(StoredOutput {
+        ref_id: row.col(0)?,
+        source: row.col(1)?,
+        preview: row.col(2)?,
+        content: row.col(3)?,
+        total_chars: row.col::<i64>(4)?.max(0) as usize,
+        created_at: row.col(5)?,
+    })
+}
 
 impl SqliteStore {
     pub fn save_stored_output_for_conversation(
@@ -13,140 +26,109 @@ impl SqliteStore {
         conversation_id: Option<&str>,
         entry: &StoredOutput,
     ) -> AppResult<StoredOutput> {
-        if entry.ref_id.trim().is_empty() {
-            return Err(AppError::InvalidInput(
-                "StoredOutput ref_id cannot be empty".to_string(),
-            ));
-        }
-        let created_at = if entry.created_at.trim().is_empty() {
-            Utc::now().to_rfc3339()
-        } else {
-            entry.created_at.clone()
-        };
+        let ref_id = require_non_empty(&entry.ref_id, "StoredOutput ref_id cannot be empty")?;
+        let now = now_iso();
         let total_chars = if entry.total_chars > 0 {
             entry.total_chars
         } else {
             entry.content.chars().count()
         };
         let saved = StoredOutput {
-            ref_id: entry.ref_id.trim().to_string(),
-            source: entry.source.clone(),
-            preview: entry.preview.clone(),
-            content: entry.content.clone(),
+            ref_id: ref_id.to_string(),
+            created_at: ts_or_now(&entry.created_at, &now),
             total_chars,
-            created_at,
+            ..entry.clone()
         };
-        let conv_id = conversation_id.map(str::trim).filter(|id| !id.is_empty());
-        let conn = self.lock_conn()?;
-        conn.execute(
-            "INSERT OR REPLACE INTO offloaded_refs (
-                ref_id, source, preview, content, total_chars, created_at, conversation_id
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![
-                saved.ref_id,
-                saved.source,
-                saved.preview,
-                saved.content,
-                saved.total_chars as i64,
-                saved.created_at,
-                conv_id,
-            ],
-        )
-        .db()?;
-        Ok(saved)
+        let conv_id = opt_trimmed(conversation_id);
+        self.with_conn(|c| {
+            c.execute(
+                "INSERT OR REPLACE INTO offloaded_refs (
+                    ref_id, source, preview, content, total_chars, created_at, conversation_id
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![
+                    saved.ref_id,
+                    saved.source,
+                    saved.preview,
+                    saved.content,
+                    saved.total_chars as i64,
+                    saved.created_at,
+                    conv_id
+                ],
+            )
+            .db()?;
+            Ok(saved)
+        })
     }
 
-    /// Fetches a standalone (non-conversation-owned) stored output (`conversation_id IS NULL`).
-    /// Conversation-owned rows MUST be fetched via `get_stored_output_for_conversation` so
-    /// omitting `conversation_id` can never bypass P1 conversation ownership isolation.
     pub fn get_stored_output(&self, ref_id: &str) -> AppResult<StoredOutput> {
-        let clean_ref = ref_id.trim();
-        if clean_ref.is_empty() {
+        let clean = ref_id.trim();
+        if clean.is_empty() {
             return Err(AppError::NotFound(format!(
-                "Offloaded ref not found: {clean_ref}"
+                "Offloaded ref not found: {clean}"
             )));
         }
-        let conn = self.lock_conn()?;
-        conn.query_row(
-            "SELECT ref_id, source, preview, content, total_chars, created_at
-             FROM offloaded_refs WHERE ref_id = ?1 AND conversation_id IS NULL",
-            params![clean_ref],
-            |row| {
-                let total_chars_i64: i64 = row.get(4)?;
-                Ok(StoredOutput {
-                    ref_id: row.get(0)?,
-                    source: row.get(1)?,
-                    preview: row.get(2)?,
-                    content: row.get(3)?,
-                    total_chars: total_chars_i64.max(0) as usize,
-                    created_at: row.get(5)?,
-                })
-            },
-        )
-        .optional()
-        .db()?
-        .ok_or_else(|| AppError::NotFound(format!("Offloaded ref not found: {clean_ref}")))
+        self.with_conn(|c| {
+            query_one(
+                c,
+                "SELECT ref_id, source, preview, content, total_chars, created_at FROM offloaded_refs WHERE ref_id = ?1 AND conversation_id IS NULL",
+                params![clean],
+                || format!("Offloaded ref not found: {clean}"),
+                map_stored_output,
+            )
+        })
     }
 
-    /// Fetches a stored output strictly owned by `conversation_id` (P1 / M3 isolation).
-    /// Missing refs and refs owned by a different conversation both return identical
-    /// `AppError::NotFound` (`STO-404`) so cross-conversation existence is never leaked.
     pub fn get_stored_output_for_conversation(
         &self,
         conversation_id: &str,
         ref_id: &str,
     ) -> AppResult<StoredOutput> {
-        let clean_conv = conversation_id.trim();
-        let clean_ref = ref_id.trim();
-        if clean_conv.is_empty() || clean_ref.is_empty() {
+        let (conv, clean) = (conversation_id.trim(), ref_id.trim());
+        if conv.is_empty() || clean.is_empty() {
             return Err(AppError::NotFound(format!(
-                "Offloaded ref not found: {clean_ref}"
+                "Offloaded ref not found: {clean}"
             )));
         }
-        let conn = self.lock_conn()?;
-        conn.query_row(
-            "SELECT ref_id, source, preview, content, total_chars, created_at
-             FROM offloaded_refs WHERE ref_id = ?1 AND conversation_id = ?2",
-            params![clean_ref, clean_conv],
-            |row| {
-                let total_chars_i64: i64 = row.get(4)?;
-                Ok(StoredOutput {
-                    ref_id: row.get(0)?,
-                    source: row.get(1)?,
-                    preview: row.get(2)?,
-                    content: row.get(3)?,
-                    total_chars: total_chars_i64.max(0) as usize,
-                    created_at: row.get(5)?,
-                })
-            },
-        )
-        .optional()
-        .db()?
-        .ok_or_else(|| AppError::NotFound(format!("Offloaded ref not found: {clean_ref}")))
-    }
-
-    #[cfg(test)]
-    pub(crate) fn count_stored_outputs(&self) -> AppResult<usize> {
-        let conn = self.lock_conn()?;
-        let count: i64 = conn
-            .query_row("SELECT COUNT(*) FROM offloaded_refs", [], |row| row.get(0))
-            .db()?;
-        Ok(count.max(0) as usize)
+        self.with_conn(|c| {
+            query_one(
+                c,
+                "SELECT ref_id, source, preview, content, total_chars, created_at FROM offloaded_refs WHERE ref_id = ?1 AND conversation_id = ?2",
+                params![clean, conv],
+                || format!("Offloaded ref not found: {clean}"),
+                map_stored_output,
+            )
+        })
     }
 
     pub fn count_stored_outputs_for_conversation(&self, conversation_id: &str) -> AppResult<usize> {
-        let clean_conv = conversation_id.trim();
-        if clean_conv.is_empty() {
+        let Some(conv) = opt_trimmed(Some(conversation_id)) else {
             return Ok(0);
+        };
+        self.with_conn(|c| {
+            let count: i64 = c
+                .query_row(
+                    "SELECT COUNT(*) FROM offloaded_refs WHERE conversation_id = ?1",
+                    params![conv],
+                    |r| r.get(0),
+                )
+                .db()?;
+            Ok(count.max(0) as usize)
+        })
+    }
+}
+
+#[cfg(test)]
+mod test_ext {
+    use super::*;
+
+    impl SqliteStore {
+        pub(crate) fn count_stored_outputs(&self) -> AppResult<usize> {
+            self.with_conn(|c| {
+                let count: i64 = c
+                    .query_row("SELECT COUNT(*) FROM offloaded_refs", [], |r| r.get(0))
+                    .db()?;
+                Ok(count.max(0) as usize)
+            })
         }
-        let conn = self.lock_conn()?;
-        let count: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM offloaded_refs WHERE conversation_id = ?1",
-                params![clean_conv],
-                |row| row.get(0),
-            )
-            .db()?;
-        Ok(count.max(0) as usize)
     }
 }

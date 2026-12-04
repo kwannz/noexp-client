@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use kernel::{Secret, GATEWAY_ORIGIN};
-use store::{GatewaySignIn, KeyringProvider, KeyringSecretStore, SecretBackend, SecretBackendMode};
+use store::{GatewaySignIn, KeyringProvider, KeyringSecretStore, SecretBackendMode};
 
 struct SplitMix64(u64);
 

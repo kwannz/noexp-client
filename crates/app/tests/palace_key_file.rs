@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 
 use app::memory_router::RoutedMemoryStore;
 use kernel::{MemoryBackendKind, PalaceConfig};
-use store::{KeyringProvider, KeyringSecretStore, SecretBackend, SqliteStore};
+use store::{KeyringProvider, KeyringSecretStore, SqliteStore};
 use tempfile::tempdir;
 
 #[derive(Default)]
@@ -70,7 +70,7 @@ fn creating_a_qdrant_palace_writes_a_0600_key_file_and_nothing_into_the_single_s
     const GATEWAY_KEY: &str = "gateway-key-palace-key-01";
     let data_dir = tempdir().expect("tempdir");
     let provider = Arc::new(CountingKeyringProvider::default());
-    let secrets: Arc<dyn SecretBackend> = Arc::new(KeyringSecretStore::with_provider(
+    let secrets = Arc::new(KeyringSecretStore::with_provider(
         "ai.noexp.workspace",
         "gateway_api_key",
         data_dir.path().join(".noexp_secret"),

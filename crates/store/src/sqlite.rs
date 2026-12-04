@@ -5,19 +5,19 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Row};
+use rusqlite::{params, Connection, OpenFlags};
 
 use crate::json_column::decode_or;
 use crate::migrations::LegacyArchiveNotice;
-use crate::secrets::{KeyringSecretStore, MemorySecretStore, SecretBackend, SecretBackendMode};
+use crate::secrets::{KeyringSecretStore, SecretBackendMode};
 use crate::DbResultExt;
-use kernel::{AppError, AppResult, GlobalConfig, Skill};
+use kernel::{AppError, AppResult, GlobalConfig};
 
 #[derive(Clone)]
 pub struct SqliteStore {
     conn: Arc<Mutex<Connection>>,
     read_conn: Option<Arc<Mutex<Connection>>>,
-    secrets: Arc<dyn SecretBackend>,
+    secrets: Arc<KeyringSecretStore>,
     legacy_archive_notice: Option<Arc<LegacyArchiveNotice>>,
 }
 
@@ -50,7 +50,7 @@ impl SqliteStore {
                 std::fs::create_dir_all(parent)?;
             }
         }
-        let secrets: Arc<dyn SecretBackend> = Arc::new(KeyringSecretStore::for_db_path(path_ref)?);
+        let secrets = Arc::new(KeyringSecretStore::for_db_path(path_ref)?);
         Self::open_with_secret_backend(path_ref, secrets)
     }
 
@@ -64,14 +64,13 @@ impl SqliteStore {
                 std::fs::create_dir_all(parent)?;
             }
         }
-        let secrets: Arc<dyn SecretBackend> =
-            Arc::new(KeyringSecretStore::for_db_path_with_mode(path_ref, mode)?);
+        let secrets = Arc::new(KeyringSecretStore::for_db_path_with_mode(path_ref, mode)?);
         Self::open_with_secret_backend(path_ref, secrets)
     }
 
     pub fn open_with_secret_backend(
         path: impl AsRef<Path>,
-        secrets: Arc<dyn SecretBackend>,
+        secrets: Arc<KeyringSecretStore>,
     ) -> AppResult<Self> {
         let path_ref = path.as_ref();
         if let Some(parent) = path_ref.parent() {
@@ -105,7 +104,7 @@ impl SqliteStore {
         let store = Self {
             conn: Arc::new(Mutex::new(conn)),
             read_conn: None,
-            secrets: Arc::new(MemorySecretStore::default()),
+            secrets: Arc::new(KeyringSecretStore::in_memory()),
             legacy_archive_notice: None,
         };
         store.configure_pragmas(true)?;
@@ -449,76 +448,4 @@ impl SqliteStore {
         drop(conn);
         self.get_config()
     }
-
-    pub fn list_skills(&self) -> AppResult<Vec<Skill>> {
-        let conn = self.lock_conn()?;
-        let mut stmt = conn
-            .prepare(&format!("{SKILL_SELECT} ORDER BY sort_order ASC, id ASC"))
-            .db()?;
-        let rows = stmt.query_map([], row_to_preset).db()?;
-        let mut presets = Vec::new();
-        for row in rows {
-            presets.push(row.db()?);
-        }
-        Ok(presets)
-    }
-
-    pub fn get_skill(&self, preset_id: &str) -> AppResult<Option<Skill>> {
-        let conn = self.lock_conn()?;
-        let preset = conn
-            .query_row(
-                &format!("{SKILL_SELECT} WHERE id = ?1"),
-                params![preset_id],
-                row_to_preset,
-            )
-            .optional()
-            .db()?;
-        Ok(preset)
-    }
-}
-
-/// The one column list read by `row_to_preset`; both skill reads share it.
-const SKILL_SELECT: &str = "SELECT id, title, subtitle, icon, system_prompt, enabled_tools_json, \
-     default_model, category, tags_json, version, recommended_role, allowed_tools_json, \
-     checklist_json, usage_count, updated_at FROM scenario_presets";
-
-fn parse_skill_category(raw: &str) -> kernel::SkillCategory {
-    match raw {
-        "research" => kernel::SkillCategory::Research,
-        "development" => kernel::SkillCategory::Development,
-        "operations" => kernel::SkillCategory::Operations,
-        "analysis" => kernel::SkillCategory::Analysis,
-        "custom" => kernel::SkillCategory::Custom,
-        _ => kernel::SkillCategory::General,
-    }
-}
-
-fn row_to_preset(row: &Row<'_>) -> rusqlite::Result<Skill> {
-    let tools_json: String = row.get(5)?;
-    let cat_raw: String = row.get(7)?;
-    let tags_json: String = row.get(8)?;
-    let allowed_json: String = row.get(11)?;
-    let checklist_json: String = row.get(12)?;
-    let usage_i64: i64 = row.get(13)?;
-    Ok(Skill {
-        id: row.get(0)?,
-        title: row.get(1)?,
-        subtitle: row.get(2)?,
-        icon: row.get(3)?,
-        system_prompt: row.get(4)?,
-        enabled_tools: decode_or(&tools_json, "scenario_presets.enabled_tools_json", Vec::new),
-        default_model: row.get(6)?,
-        category: parse_skill_category(&cat_raw),
-        tags: decode_or(&tags_json, "scenario_presets.tags_json", Vec::new),
-        version: row.get(9)?,
-        recommended_role: row.get(10)?,
-        allowed_tools: decode_or(
-            &allowed_json,
-            "scenario_presets.allowed_tools_json",
-            Vec::new,
-        ),
-        checklist: decode_or(&checklist_json, "scenario_presets.checklist_json", Vec::new),
-        usage_count: u32::try_from(usage_i64.max(0)).unwrap_or(0),
-        updated_at: row.get(14)?,
-    })
 }

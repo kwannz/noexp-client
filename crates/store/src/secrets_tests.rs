@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tempfile::tempdir;
 
 use super::*;
@@ -50,9 +51,9 @@ fn second_uncached_provider_read_panics_via_single_read_counter_guard() {
         Arc::clone(&provider_dyn),
     );
     let _first = store
-        .load_from_provider_once(&provider_dyn)
+        .load_provider(&mut store.st(), provider_dyn.as_ref())
         .expect("first read");
-    let _second = store.load_from_provider_once(&provider_dyn);
+    let _second = store.load_provider(&mut store.st(), provider_dyn.as_ref());
 }
 
 /// The other build's gateway origin: its slot shares the single entry with this build's.

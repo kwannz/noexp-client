@@ -51,22 +51,23 @@ impl PiRuntimePaths {
     }
 
     pub fn conversation_session_path(&self, conversation_id: &str) -> PathBuf {
-        self.sessions_dir.join(format!("{conversation_id}.jsonl"))
+        let path = store::conversation_session_jsonl_path(&self.sessions_dir, conversation_id);
+        if let Some(parent) = path.parent() {
+            if let Err(err) = fs::create_dir_all(parent) {
+                tracing::warn!(path = %parent.display(), error = %err, "Failed to pre-create pi conversation session dir");
+            }
+        }
+        path
     }
 
     pub fn group_bot_session_path(&self, conversation_id: &str, bot_id: &str) -> PathBuf {
-        let safe_bot: String = bot_id
-            .chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                    c
-                } else {
-                    '_'
-                }
-            })
-            .collect();
-        self.sessions_dir
-            .join(format!("{conversation_id}__bot__{safe_bot}.jsonl"))
+        let path = store::group_bot_session_jsonl_path(&self.sessions_dir, conversation_id, bot_id);
+        if let Some(parent) = path.parent() {
+            if let Err(err) = fs::create_dir_all(parent) {
+                tracing::warn!(path = %parent.display(), error = %err, "Failed to pre-create pi group-bot session dir");
+            }
+        }
+        path
     }
 }
 

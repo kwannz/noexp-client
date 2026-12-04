@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use app::diagnose::DiagnoseReport;
 use app::Command;
 use kernel::{HealthCheckStatus, RunEvent};
-use store::{KeyringProvider, KeyringSecretStore, SecretBackend, SqliteStore};
+use store::{KeyringProvider, KeyringSecretStore, SqliteStore};
 use tempfile::tempdir;
 
 mod support;
@@ -79,7 +79,7 @@ fn diagnose_keychain_reports_last_real_op_without_extra_keychain_reads() {
         let dir = tempdir().expect("tempdir");
         let db_path = dir.path().join("diag-keychain.db");
         let provider = Arc::new(CountingKeyringProvider::default());
-        let secret_store: Arc<dyn SecretBackend> = Arc::new(KeyringSecretStore::with_provider(
+        let secret_store = Arc::new(KeyringSecretStore::with_provider(
             "ai.noexp.workspace",
             "gateway_api_key",
             dir.path().join(".noexp_secret"),

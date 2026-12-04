@@ -1,26 +1,21 @@
-//! CREAO-16: each scheduled job keeps its latest configurations as numbered versions. A version is
-//! the reusable definition only (the same fields as a CREAO-10 task file); the switch, the bound
-//! conversation, the next run and the run receipts belong to the live job and never change when an
-//! older version is restored.
+//! 职责：管理定时任务可复用定义版本历史（`schedule_versions`，`CREAO-16`）与乐观锁回滚。
+//! 边界与依赖：位于 `crates/store`，复用 `crate::repo`、`crate::model_directory::require_offered` 与 `kernel::ScheduleJob`。
+//! 核心不变量/约束：每个任务最多保留最近 20 个版本；恢复旧版本仅更新可复用定义并追加新版本号，绝不修改开关、绑定对话或运行历史。
 
-use chrono::Utc;
 use kernel::{AppError, AppResult, ErrorClass, ScheduleJob, ScheduleTrigger};
-use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::model_directory::require_offered;
+use crate::repo::{now_iso, query_one, query_opt, query_vec, RowExt};
 use crate::sqlite::SqliteStore;
 use crate::DbResultExt;
 
-/// How many versions each job keeps; older ones are deleted when a new one is written.
 const VERSION_LIMIT: u32 = 20;
-/// The history changed after the caller read it (another window saved or restored).
 const STALE_HISTORY: &str = "SCH-013";
-/// The chosen version is already the job's current configuration.
 const ALREADY_CURRENT: &str = "SCH-014";
 
-/// A job's reusable configuration, as one version stores it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ScheduleDefinition {
@@ -61,7 +56,6 @@ pub struct ScheduleVersion {
     pub definition: ScheduleDefinition,
 }
 
-/// A job's kept versions, newest (the current configuration) first.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ScheduleVersionHistory {
@@ -69,17 +63,14 @@ pub struct ScheduleVersionHistory {
     pub versions: Vec<ScheduleVersion>,
 }
 
-fn latest_revision(conn: &Connection, job_id: &str) -> AppResult<Option<u32>> {
-    conn.query_row(
-        "SELECT MAX(revision) FROM schedule_versions WHERE job_id = ?1",
-        params![job_id],
-        |row| row.get(0),
-    )
-    .db()
+fn parse_def(job_id: &str, rev: u32, raw: &str) -> AppResult<ScheduleDefinition> {
+    serde_json::from_str(raw).map_err(|err| {
+        AppError::Storage(format!(
+            "Version {rev} of scheduled job {job_id} cannot be read: {err}"
+        ))
+    })
 }
 
-/// Writes `definition` as the job's next version, unless `only_if_changed` and the current version
-/// already holds the same definition, then drops versions beyond the limit.
 pub(crate) fn record_version(
     conn: &Connection,
     job_id: &str,
@@ -88,22 +79,18 @@ pub(crate) fn record_version(
     only_if_changed: bool,
 ) -> AppResult<()> {
     let text = serde_json::to_string(definition)?;
-    let latest: Option<(u32, String)> = conn
-        .query_row(
-            "SELECT revision, definition FROM schedule_versions
-             WHERE job_id = ?1 ORDER BY revision DESC LIMIT 1",
-            params![job_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()
-        .db()?;
+    let latest = query_opt(
+        conn,
+        "SELECT revision, definition FROM schedule_versions WHERE job_id = ?1 ORDER BY revision DESC LIMIT 1",
+        params![job_id],
+        |r| Ok((r.col::<u32>(0)?, r.col::<String>(1)?)),
+    )?;
     if only_if_changed && latest.as_ref().is_some_and(|(_, stored)| *stored == text) {
         return Ok(());
     }
-    let revision = latest.map_or(1, |(revision, _)| revision + 1);
+    let revision = latest.map_or(1, |(rev, _)| rev + 1);
     conn.execute(
-        "INSERT INTO schedule_versions (job_id, revision, saved_at, definition)
-         VALUES (?1, ?2, ?3, ?4)",
+        "INSERT INTO schedule_versions (job_id, revision, saved_at, definition) VALUES (?1, ?2, ?3, ?4)",
         params![job_id, revision, saved_at, text],
     )
     .db()?;
@@ -117,36 +104,21 @@ pub(crate) fn record_version(
 
 impl SqliteStore {
     pub fn list_schedule_versions(&self, job_id: &str) -> AppResult<ScheduleVersionHistory> {
-        let conn = self.lock_conn()?;
-        let mut stmt = conn
-            .prepare(
-                "SELECT revision, saved_at, definition FROM schedule_versions
-                 WHERE job_id = ?1 ORDER BY revision DESC",
+        let versions = self.with_conn(|c| {
+            query_vec(
+                c,
+                "SELECT revision, saved_at, definition FROM schedule_versions WHERE job_id = ?1 ORDER BY revision DESC",
+                params![job_id],
+                |r| {
+                    let rev: u32 = r.col(0)?;
+                    Ok(ScheduleVersion {
+                        revision: rev,
+                        saved_at: r.col(1)?,
+                        definition: parse_def(job_id, rev, &r.col::<String>(2)?)?,
+                    })
+                },
             )
-            .db()?;
-        let rows = stmt
-            .query_map(params![job_id], |row| {
-                Ok((
-                    row.get::<_, u32>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                ))
-            })
-            .db()?;
-        let mut versions = Vec::new();
-        for row in rows {
-            let (revision, saved_at, raw) = row.db()?;
-            let definition = serde_json::from_str(&raw).map_err(|err| {
-                AppError::Storage(format!(
-                    "Version {revision} of scheduled job {job_id} cannot be read: {err}"
-                ))
-            })?;
-            versions.push(ScheduleVersion {
-                revision,
-                saved_at,
-                definition,
-            });
-        }
+        })?;
         if versions.is_empty() {
             return Err(AppError::NotFound(format!(
                 "Scheduled job {job_id} has no configuration history"
@@ -158,10 +130,6 @@ impl SqliteStore {
         })
     }
 
-    /// Makes `revision` the job's configuration again, as a new version. `expected_revision` is the
-    /// newest version the caller saw; any other newest version means the job changed meanwhile and
-    /// nothing is written. The switch, bound conversation and run receipts are kept. When the job
-    /// is on and the trigger changes, its next run is `next_run_at(trigger)`.
     pub fn restore_schedule_version(
         &self,
         job_id: &str,
@@ -169,81 +137,57 @@ impl SqliteStore {
         expected_revision: u32,
         next_run_at: impl FnOnce(&ScheduleTrigger) -> AppResult<Option<String>>,
     ) -> AppResult<ScheduleJob> {
-        let mut conn = self.lock_conn()?;
-        let tx = conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .db()?;
-        let current = Self::read_schedule_job(&tx, job_id)?;
-        if latest_revision(&tx, job_id)? != Some(expected_revision) {
-            return Err(AppError::coded(
-                STALE_HISTORY,
-                ErrorClass::UserFixable,
-                format!(
-                    "Scheduled job {job_id} changed after its versions were loaded; \
-                     reload them and choose again. Nothing was restored."
-                ),
-            ));
-        }
-        if revision == expected_revision {
-            return Err(AppError::coded(
-                ALREADY_CURRENT,
-                ErrorClass::UserFixable,
-                format!("Version {revision} is already the current configuration."),
-            ));
-        }
-        let raw: String = tx
-            .query_row(
+        self.in_immediate_tx(|tx| {
+            let current = Self::read_schedule_job(tx, job_id)?;
+            let latest: Option<u32> = tx
+                .query_row("SELECT MAX(revision) FROM schedule_versions WHERE job_id = ?1", params![job_id], |r| r.get(0))
+                .db()?;
+            if latest != Some(expected_revision) {
+                return Err(AppError::coded(
+                    STALE_HISTORY,
+                    ErrorClass::UserFixable,
+                    format!("Scheduled job {job_id} changed after its versions were loaded; reload them and choose again. Nothing was restored."),
+                ));
+            }
+            if revision == expected_revision {
+                return Err(AppError::coded(
+                    ALREADY_CURRENT,
+                    ErrorClass::UserFixable,
+                    format!("Version {revision} is already the current configuration."),
+                ));
+            }
+            let raw: String = query_one(
+                tx,
                 "SELECT definition FROM schedule_versions WHERE job_id = ?1 AND revision = ?2",
                 params![job_id, revision],
-                |row| row.get(0),
+                || format!("Version {revision} of scheduled job {job_id} is no longer kept"),
+                |r| r.col(0),
+            )?;
+            let def = parse_def(job_id, revision, &raw)?;
+            if let Some(model) = def.model.as_deref() {
+                require_offered(tx, model)?;
+            }
+            let next = if !current.enabled {
+                None
+            } else if current.trigger == def.trigger {
+                current.next_run_at.clone()
+            } else {
+                next_run_at(&def.trigger)?
+            };
+            let now = now_iso();
+            tx.execute(
+                "UPDATE schedule_jobs SET name = ?2, prompt = ?3, skill_id = ?4, role_id = ?5,
+                        model = ?6, timeout_secs = ?7, trigger_json = ?8, tags_json = ?9,
+                        next_run_at = ?10, updated_at = ?11 WHERE id = ?1",
+                params![
+                    job_id, def.name, def.prompt, def.skill_id, def.role_id, def.model,
+                    def.timeout_secs.map(i64::from), serde_json::to_string(&def.trigger)?,
+                    serde_json::to_string(&def.tags)?, next, now,
+                ],
             )
-            .optional()
-            .db()?
-            .ok_or_else(|| {
-                AppError::NotFound(format!(
-                    "Version {revision} of scheduled job {job_id} is no longer kept"
-                ))
-            })?;
-        let definition: ScheduleDefinition = serde_json::from_str(&raw).map_err(|err| {
-            AppError::Storage(format!(
-                "Version {revision} of scheduled job {job_id} cannot be read: {err}"
-            ))
-        })?;
-        if let Some(model) = definition.model.as_deref() {
-            require_offered(&tx, model)?;
-        }
-        let next = if !current.enabled {
-            None
-        } else if current.trigger == definition.trigger {
-            current.next_run_at.clone()
-        } else {
-            next_run_at(&definition.trigger)?
-        };
-        let now = Utc::now().to_rfc3339();
-        tx.execute(
-            "UPDATE schedule_jobs SET name = ?2, prompt = ?3, skill_id = ?4, role_id = ?5,
-                    model = ?6, timeout_secs = ?7, trigger_json = ?8, tags_json = ?9,
-                    next_run_at = ?10, updated_at = ?11
-             WHERE id = ?1",
-            params![
-                job_id,
-                definition.name,
-                definition.prompt,
-                definition.skill_id,
-                definition.role_id,
-                definition.model,
-                definition.timeout_secs.map(i64::from),
-                serde_json::to_string(&definition.trigger)?,
-                serde_json::to_string(&definition.tags)?,
-                next,
-                now,
-            ],
-        )
-        .db()?;
-        // A restore is always written as a version of its own, so the history shows it happened.
-        record_version(&tx, job_id, &definition, &now, false)?;
-        let restored = Self::read_schedule_job(&tx, job_id)?;
-        tx.commit().db()?;
-        Ok(restored)
+            .db()?;
+            record_version(tx, job_id, &def, &now, false)?;
+            Self::read_schedule_job(tx, job_id)
+        })
     }
 }

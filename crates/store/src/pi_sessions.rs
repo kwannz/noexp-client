@@ -1,30 +1,79 @@
-//! 职责：管理 Tier 1 `pi` JSONL v3 会话游标（`SessionProjectionCursor`）、`TranscriptEvent` 原子增量投影与崩溃安全全量重建。
+//! 职责：管理 Tier 1 `pi` JSONL v3 会话隔离路径、游标（`SessionProjectionCursor`）、`TranscriptEvent` 原子增量投影与崩溃安全全量重建。
 //! 边界与依赖：位于 `crates/store`，依赖 `base64`、`rusqlite`、`serde_json`、`kernel` 与同层 `pi_exporter` 的 JSONL v3 解析器，供上层 `app::pi` 调用。
-//! 核心不变量/约束：游标失步或文件截断自动回退原子全量重建；尾部未闭合残行绝不推进游标；全量重建仅重写 Tier 1 投影表，绝不修改 Tier 2 业务元数据表。
+//! 核心不变量/约束：每个持久化会话独占子目录 `sessions/<segment>/session.jsonl`；游标失步或文件截断自动回退原子全量重建；全量重建绝不修改 Tier 2 业务元数据表。
 
 use std::collections::HashSet;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use chrono::Utc;
-use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
+use kernel::{
+    estimate_message_tokens, estimate_tokens, sha256_hex, AppError, AppResult, Attachment,
+    ErrorClass, MessageNode, MessageRole, RunItem, SessionProjectionCursor, TokenUsage,
+    TranscriptEvent,
+};
+use rusqlite::{params, Row, Transaction};
 use serde_json::{json, Value};
 
 use crate::message_tree::{load_branches, touch_conversation, write_branches};
 use crate::messages::insert_message_node;
 use crate::pi_exporter::{parse_complete_jsonl_slice, ExportedMessageMeta, ParsedJsonlRecord};
+use crate::repo::{
+    exec_bool, exists_by_id, now_iso, query_one, query_opt, query_vec, ts_or_now, RowExt,
+};
 use crate::request_usage::bump_context_epoch;
 use crate::run_items::run_items_tokens;
 use crate::sqlite::SqliteStore;
 use crate::DbResultExt;
-use kernel::{
-    estimate_message_tokens, estimate_tokens, AppError, AppResult, Attachment, ErrorClass,
-    MessageNode, MessageRole, RunItem, SessionProjectionCursor, TokenUsage, TranscriptEvent,
-};
 
-/// Serialized intermediate tool step `(call_id, tool_name_if_call, body)` persisted in `pi_entries.summary`.
 pub(crate) type RawToolItem = (String, Option<String>, String);
+
+/// Collision-free, path-traversal-proof directory segment for isolated `pi` session leaf directories.
+pub fn sanitize_session_segment(raw: &str) -> String {
+    let t = raw.trim();
+    if !t.is_empty()
+        && t.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return t.to_string();
+    }
+    let safe: String = t
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(48)
+        .collect();
+    let hash = &sha256_hex(raw.as_bytes())[..12];
+    if safe.is_empty() {
+        format!("s-{hash}")
+    } else {
+        format!("{safe}-{hash}")
+    }
+}
+
+pub fn conversation_session_jsonl_path(sessions_dir: &Path, conversation_id: &str) -> PathBuf {
+    sessions_dir
+        .join(sanitize_session_segment(conversation_id))
+        .join("session.jsonl")
+}
+
+pub fn group_bot_session_jsonl_path(
+    sessions_dir: &Path,
+    conversation_id: &str,
+    bot_id: &str,
+) -> PathBuf {
+    let leaf = format!(
+        "{}__bot__{}",
+        sanitize_session_segment(conversation_id),
+        sanitize_session_segment(bot_id)
+    );
+    sessions_dir.join(leaf).join("session.jsonl")
+}
 
 fn session_err(msg: impl Into<String>) -> AppError {
     AppError::coded("STO-051", ErrorClass::UserFixable, msg)
@@ -64,7 +113,7 @@ pub(crate) struct PiSessionTx<'a> {
     pub sid: &'a str,
 }
 
-impl<'a> PiSessionTx<'a> {
+impl PiSessionTx<'_> {
     pub(crate) fn put_entry(
         &self,
         eid: &str,
@@ -75,18 +124,17 @@ impl<'a> PiSessionTx<'a> {
         sum: Option<&str>,
         ts: &str,
     ) -> AppResult<()> {
-        let sql = "INSERT INTO pi_entries (session_id, conversation_id, entry_id, parent_entry_id, message_id, compaction_id, kind, summary, created_at)
-                   VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
-                   ON CONFLICT(session_id, entry_id) DO UPDATE SET
-                      parent_entry_id = excluded.parent_entry_id, message_id = excluded.message_id,
-                      compaction_id = excluded.compaction_id, kind = excluded.kind, summary = excluded.summary";
         self.tx
             .execute(
-                sql,
+                "INSERT INTO pi_entries (session_id, conversation_id, entry_id, parent_entry_id, message_id, compaction_id, kind, summary, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                 ON CONFLICT(session_id, entry_id) DO UPDATE SET
+                    parent_entry_id = excluded.parent_entry_id, message_id = excluded.message_id,
+                    compaction_id = excluded.compaction_id, kind = excluded.kind, summary = excluded.summary",
                 params![self.sid, self.conv_id, eid, pid, mid, cid, kind, sum, ts],
             )
-            .db()?;
-        Ok(())
+            .db()
+            .map(|_| ())
     }
 
     fn put_plain(
@@ -101,16 +149,51 @@ impl<'a> PiSessionTx<'a> {
     }
 }
 
+fn map_cursor(row: &Row<'_>) -> AppResult<SessionProjectionCursor> {
+    Ok(SessionProjectionCursor {
+        session_id: row.col(0)?,
+        conversation_id: row.col(1)?,
+        jsonl_path: row.col(2)?,
+        indexed_byte_offset: u64::try_from(row.col::<i64>(3)?.max(0)).unwrap_or(0),
+        last_entry_id: row.col(4)?,
+        updated_at: row.col(5)?,
+    })
+}
+
+pub(crate) fn write_projection_cursor(
+    tx: &Transaction<'_>,
+    cursor: &SessionProjectionCursor,
+) -> AppResult<SessionProjectionCursor> {
+    let off = i64::try_from(cursor.indexed_byte_offset)
+        .map_err(|_| AppError::Storage("Projection byte offset exceeds i64::MAX".into()))?;
+    let now = now_iso();
+    let s = SessionProjectionCursor {
+        updated_at: ts_or_now(&cursor.updated_at, &now),
+        ..cursor.clone()
+    };
+    tx.execute(
+        "INSERT INTO pi_projection_cursors (session_id, conversation_id, jsonl_path, indexed_byte_offset, last_entry_id, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT(session_id) DO UPDATE SET
+            conversation_id = excluded.conversation_id, jsonl_path = excluded.jsonl_path,
+            indexed_byte_offset = excluded.indexed_byte_offset, last_entry_id = excluded.last_entry_id, updated_at = excluded.updated_at",
+        params![s.session_id, s.conversation_id, s.jsonl_path, off, s.last_entry_id, s.updated_at],
+    )
+    .db()?;
+    Ok(s)
+}
+
 impl SqliteStore {
-    // integration-test-hook: crates/store/tests/pi_sessions_migration.rs verifies pi session link binding pending Wave 3B app wiring.
+    // integration-test-hook: crates/store/tests/pi_sessions_migration.rs verifies pi session link binding.
     pub fn set_pi_session(&self, conv_id: &str, file: &str, session_id: &str) -> AppResult<()> {
-        let sql = "UPDATE conversations SET pi_session_file = ?2, pi_session_id = ?3 WHERE id = ?1";
-        if self
-            .lock_conn()?
-            .execute(sql, params![conv_id, file, session_id])
-            .db()?
-            == 0
-        {
+        let ok = self.with_conn(|c| {
+            exec_bool(
+                c,
+                "UPDATE conversations SET pi_session_file = ?2, pi_session_id = ?3 WHERE id = ?1",
+                params![conv_id, file, session_id],
+            )
+        })?;
+        if !ok {
             return Err(AppError::NotFound(format!(
                 "Conversation not found: {conv_id}"
             )));
@@ -119,40 +202,48 @@ impl SqliteStore {
     }
 
     pub fn pi_session(&self, conv_id: &str) -> AppResult<Option<PiSessionLink>> {
-        let conn = self.lock_read_conn()?;
-        let sql = "SELECT pi_session_file, pi_session_id FROM conversations WHERE id = ?1";
-        conn.query_row(sql, params![conv_id], |r| {
-            let pair = r
-                .get::<_, Option<String>>(0)?
-                .zip(r.get::<_, Option<String>>(1)?);
-            Ok(pair.map(|(file, session_id)| PiSessionLink { file, session_id }))
+        self.with_read(|c| {
+            query_one(
+                c,
+                "SELECT pi_session_file, pi_session_id FROM conversations WHERE id = ?1",
+                params![conv_id],
+                || format!("Conversation not found: {conv_id}"),
+                |r| {
+                    Ok(r.col::<Option<String>>(0)?
+                        .zip(r.col::<Option<String>>(1)?)
+                        .map(|(file, session_id)| PiSessionLink { file, session_id }))
+                },
+            )
         })
-        .optional()
-        .db()?
-        .ok_or_else(|| AppError::NotFound(format!("Conversation not found: {conv_id}")))
     }
 
     pub fn get_projection_cursor(&self, sid: &str) -> AppResult<Option<SessionProjectionCursor>> {
-        let conn = self.lock_read_conn()?;
-        let sql = "SELECT session_id, conversation_id, jsonl_path, indexed_byte_offset, last_entry_id, updated_at FROM pi_projection_cursors WHERE session_id = ?1";
-        conn.query_row(sql, params![sid], row_to_cursor)
-            .optional()
-            .db()
+        self.with_read(|c| {
+            query_opt(
+                c,
+                "SELECT session_id, conversation_id, jsonl_path, indexed_byte_offset, last_entry_id, updated_at FROM pi_projection_cursors WHERE session_id = ?1",
+                params![sid],
+                map_cursor,
+            )
+        })
     }
 
-    // integration-test-hook: crates/store/tests/pi_sessions_migration.rs verifies conversation cursor lookup pending Wave 3B app wiring.
+    // integration-test-hook: crates/store/tests/pi_sessions_migration.rs verifies conversation cursor lookup.
     pub fn get_conversation_projection_cursor(
         &self,
         conv_id: &str,
     ) -> AppResult<Option<SessionProjectionCursor>> {
-        let conn = self.lock_read_conn()?;
-        let sql = "SELECT p.session_id, p.conversation_id, p.jsonl_path, p.indexed_byte_offset, p.last_entry_id, p.updated_at
-                   FROM pi_projection_cursors p LEFT JOIN conversations c ON c.id = p.conversation_id
-                   WHERE p.conversation_id = ?1
-                   ORDER BY (p.session_id = COALESCE(c.pi_session_id, '')) DESC, p.updated_at DESC LIMIT 1";
-        conn.query_row(sql, params![conv_id], row_to_cursor)
-            .optional()
-            .db()
+        self.with_read(|c| {
+            query_opt(
+                c,
+                "SELECT p.session_id, p.conversation_id, p.jsonl_path, p.indexed_byte_offset, p.last_entry_id, p.updated_at
+                 FROM pi_projection_cursors p LEFT JOIN conversations c ON c.id = p.conversation_id
+                 WHERE p.conversation_id = ?1
+                 ORDER BY (p.session_id = COALESCE(c.pi_session_id, '')) DESC, p.updated_at DESC LIMIT 1",
+                params![conv_id],
+                map_cursor,
+            )
+        })
     }
 
     pub(crate) fn with_session_tx<T>(
@@ -161,21 +252,17 @@ impl SqliteStore {
         sid: &str,
         f: impl FnOnce(&PiSessionTx<'_>) -> AppResult<T>,
     ) -> AppResult<T> {
-        let mut conn = self.lock_conn()?;
-        let tx = conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .db()?;
-        require_conversation_exists(&tx, conv_id)?;
-        let out = f(&PiSessionTx {
-            tx: &tx,
-            conv_id,
-            sid,
-        })?;
-        tx.commit().db()?;
-        Ok(out)
+        self.in_immediate_tx(|tx| {
+            if !exists_by_id(tx, "conversations", "id", conv_id)? {
+                return Err(AppError::NotFound(format!(
+                    "Conversation not found: {conv_id}"
+                )));
+            }
+            f(&PiSessionTx { tx, conv_id, sid })
+        })
     }
 
-    // integration-test-hook: crates/store/tests/pi_sessions_migration.rs verifies cursor CRUD pending Wave 3B app wiring.
+    // integration-test-hook: crates/store/tests/pi_sessions_migration.rs verifies cursor CRUD.
     pub fn upsert_projection_cursor(
         &self,
         cursor: &SessionProjectionCursor,
@@ -185,13 +272,18 @@ impl SqliteStore {
         })
     }
 
-    // integration-test-hook: crates/store/tests/pi_sessions_migration.rs verifies cursor deletion pending Wave 3B app wiring.
+    // integration-test-hook: crates/store/tests/pi_sessions_migration.rs verifies cursor deletion.
     pub fn delete_projection_cursor(&self, session_id: &str) -> AppResult<bool> {
-        let sql = "DELETE FROM pi_projection_cursors WHERE session_id = ?1";
-        Ok(self.lock_conn()?.execute(sql, params![session_id]).db()? > 0)
+        self.with_conn(|c| {
+            exec_bool(
+                c,
+                "DELETE FROM pi_projection_cursors WHERE session_id = ?1",
+                params![session_id],
+            )
+        })
     }
 
-    // integration-test-hook: crates/store/tests/pi_sessions_migration.rs verifies single TranscriptEvent upsert pending Wave 3B app wiring.
+    // integration-test-hook: crates/store/tests/pi_sessions_migration.rs verifies single TranscriptEvent upsert.
     pub fn upsert_transcript_event(
         &self,
         conv_id: &str,
@@ -224,7 +316,7 @@ impl SqliteStore {
         })
     }
 
-    // integration-test-hook: crates/store/tests/pi_sessions_migration.rs verifies crash-cursor incremental tailing and partial offset recovery pending Wave 3B app wiring.
+    // integration-test-hook: crates/store/tests/pi_sessions_migration.rs verifies crash-cursor incremental tailing.
     pub fn project_pi_session_incremental(
         &self,
         conv_id: &str,
@@ -303,14 +395,14 @@ impl SqliteStore {
         })?;
 
         let projected_entries = self.with_session_tx(conv_id, &sid, |ctx| {
-            // Wipe ONLY Tier 1 transcript projection rows (including any stale session cursors); Tier 2 metadata stays intact.
             for tbl in ["pi_entries", "pi_projection_cursors", "compaction_segments", "message_nodes"] {
-                ctx.tx
-                    .execute(&format!("DELETE FROM {tbl} WHERE conversation_id = ?1"), params![conv_id])
-                    .db()?;
+                ctx.tx.execute(&format!("DELETE FROM {tbl} WHERE conversation_id = ?1"), params![conv_id]).db()?;
             }
             ctx.tx
-                .execute("UPDATE conversations SET root_message_id = NULL, pi_session_file = ?2, pi_session_id = ?3 WHERE id = ?1", params![conv_id, &path_str, &sid])
+                .execute(
+                    "UPDATE conversations SET root_message_id = NULL, pi_session_file = ?2, pi_session_id = ?3 WHERE id = ?1",
+                    params![conv_id, &path_str, &sid],
+                )
                 .db()?;
             apply_records_and_cursor(ctx, &path_str, &records, None, consumed as u64)
         })?;
@@ -326,25 +418,25 @@ impl SqliteStore {
         })
     }
 
-    // integration-test-hook: crates/store/tests/pi_sessions_migration.rs verifies projected pi_entries inspection pending Wave 3B app wiring.
+    // integration-test-hook: crates/store/tests/pi_sessions_migration.rs verifies projected pi_entries inspection.
     pub fn list_pi_entries(&self, session_id: &str) -> AppResult<Vec<PiEntryRecord>> {
-        let conn = self.lock_read_conn()?;
-        let sql = "SELECT session_id, conversation_id, entry_id, parent_entry_id, message_id, kind, created_at FROM pi_entries WHERE session_id = ?1 ORDER BY rowid ASC";
-        let mut stmt = conn.prepare(sql).db()?;
-        let rows = stmt
-            .query_map(params![session_id], |r| {
-                Ok(PiEntryRecord {
-                    session_id: r.get(0)?,
-                    conversation_id: r.get(1)?,
-                    entry_id: r.get(2)?,
-                    parent_entry_id: r.get(3)?,
-                    message_id: r.get(4)?,
-                    kind: r.get(5)?,
-                    created_at: r.get(6)?,
-                })
-            })
-            .db()?;
-        rows.collect::<Result<Vec<_>, _>>().db()
+        self.with_read(|c| {
+            query_vec(
+                c,
+                "SELECT session_id, conversation_id, entry_id, parent_entry_id, message_id, kind, created_at
+                 FROM pi_entries WHERE session_id = ?1 ORDER BY rowid ASC",
+                params![session_id],
+                |r| Ok(PiEntryRecord {
+                    session_id: r.col(0)?,
+                    conversation_id: r.col(1)?,
+                    entry_id: r.col(2)?,
+                    parent_entry_id: r.col(3)?,
+                    message_id: r.col(4)?,
+                    kind: r.col(5)?,
+                    created_at: r.col(6)?,
+                }),
+            )
+        })
     }
 }
 
@@ -379,73 +471,10 @@ fn apply_records_and_cursor(
             jsonl_path: jsonl_path.to_string(),
             indexed_byte_offset,
             last_entry_id,
-            updated_at: Utc::now().to_rfc3339(),
+            updated_at: now_iso(),
         },
     )?;
     Ok(projected)
-}
-
-fn row_to_cursor(row: &rusqlite::Row<'_>) -> rusqlite::Result<SessionProjectionCursor> {
-    let raw_offset: i64 = row.get(3)?;
-    Ok(SessionProjectionCursor {
-        session_id: row.get(0)?,
-        conversation_id: row.get(1)?,
-        jsonl_path: row.get(2)?,
-        indexed_byte_offset: u64::try_from(raw_offset.max(0)).unwrap_or(0),
-        last_entry_id: row.get(4)?,
-        updated_at: row.get(5)?,
-    })
-}
-
-pub(crate) fn write_projection_cursor(
-    tx: &Transaction<'_>,
-    cursor: &SessionProjectionCursor,
-) -> AppResult<SessionProjectionCursor> {
-    let off = i64::try_from(cursor.indexed_byte_offset)
-        .map_err(|_| AppError::Storage("Projection byte offset exceeds i64::MAX".into()))?;
-    let updated_at = if cursor.updated_at.trim().is_empty() {
-        Utc::now().to_rfc3339()
-    } else {
-        cursor.updated_at.clone()
-    };
-    let s = SessionProjectionCursor {
-        updated_at,
-        ..cursor.clone()
-    };
-    let sql = "INSERT INTO pi_projection_cursors (session_id, conversation_id, jsonl_path, indexed_byte_offset, last_entry_id, updated_at)
-               VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-               ON CONFLICT(session_id) DO UPDATE SET
-                  conversation_id = excluded.conversation_id, jsonl_path = excluded.jsonl_path,
-                  indexed_byte_offset = excluded.indexed_byte_offset, last_entry_id = excluded.last_entry_id, updated_at = excluded.updated_at";
-    tx.execute(
-        sql,
-        params![
-            s.session_id,
-            s.conversation_id,
-            s.jsonl_path,
-            off,
-            s.last_entry_id,
-            s.updated_at
-        ],
-    )
-    .db()?;
-    Ok(s)
-}
-
-pub(crate) fn require_conversation_exists(conn: &Connection, conv_id: &str) -> AppResult<()> {
-    let exists: bool = conn
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM conversations WHERE id = ?1)",
-            params![conv_id],
-            |r| r.get(0),
-        )
-        .db()?;
-    if !exists {
-        return Err(AppError::NotFound(format!(
-            "Conversation not found: {conv_id}"
-        )));
-    }
-    Ok(())
 }
 
 fn apply_parsed_record(
@@ -458,8 +487,13 @@ fn apply_parsed_record(
             apply_transcript_event(ctx, jsonl_path, event, meta)
         }
         ParsedJsonlRecord::ToolStep(id, parent, kind, items, ts) => {
-            let encoded = serde_json::to_string(items)?;
-            ctx.put_plain(id, parent.as_deref(), kind, Some(&encoded), ts)?;
+            ctx.put_plain(
+                id,
+                parent.as_deref(),
+                kind,
+                Some(&serde_json::to_string(items)?),
+                ts,
+            )?;
             Ok(Some(id.clone()))
         }
         ParsedJsonlRecord::ContextEdit(id, parent, target, replacement, ts) => {
@@ -511,9 +545,11 @@ fn apply_transcript_event(
                 } else {
                     hdr_id
                 };
-                let sql = "UPDATE conversations SET pi_session_file = COALESCE(pi_session_file, ?2), pi_session_id = COALESCE(pi_session_id, ?3) WHERE id = ?1";
                 ctx.tx
-                    .execute(sql, params![ctx.conv_id, path, eff_id])
+                    .execute(
+                        "UPDATE conversations SET pi_session_file = COALESCE(pi_session_file, ?2), pi_session_id = COALESCE(pi_session_id, ?3) WHERE id = ?1",
+                        params![ctx.conv_id, path, eff_id],
+                    )
                     .db()?;
             }
             Ok(None)
@@ -557,22 +593,13 @@ fn apply_transcript_event(
                 first_kept_entry_id.as_deref(),
             )?;
             let (comp, tb) = (estimate_tokens(summary), *tokens_before);
-            let saved = tb.saturating_sub(comp);
-            let sql = "INSERT OR REPLACE INTO compaction_segments (id, conversation_id, level, start_message_id, end_message_id, message_count, original_tokens, compacted_tokens, saved_tokens, summary_text, restored, created_at)
-                       VALUES (?1, ?2, 'summary', ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0, ?10)";
-            let args = params![
-                cid,
-                ctx.conv_id,
-                s_id,
-                e_id,
-                i64::from(cnt),
-                i64::from(tb),
-                i64::from(comp),
-                i64::from(saved),
-                summary,
-                created_at
-            ];
-            ctx.tx.execute(sql, args).db()?;
+            ctx.tx
+                .execute(
+                    "INSERT OR REPLACE INTO compaction_segments (id, conversation_id, level, start_message_id, end_message_id, message_count, original_tokens, compacted_tokens, saved_tokens, summary_text, restored, created_at)
+                     VALUES (?1, ?2, 'summary', ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0, ?10)",
+                    params![cid, ctx.conv_id, s_id, e_id, i64::from(cnt), i64::from(tb), i64::from(comp), i64::from(tb.saturating_sub(comp)), summary, created_at],
+                )
+                .db()?;
             bump_context_epoch(ctx.tx, ctx.conv_id)?;
             ctx.put_entry(
                 entry_id,
@@ -627,16 +654,6 @@ fn upsert_projected_message_node(
     };
     let mid = resolve_scoped_row_id(ctx, entry_id, "message_id", "message_nodes")?;
     let parent_id = resolve_nearest_message_id(ctx, parent_entry_id.as_deref())?;
-    let atts = if meta.attachments.is_empty() {
-        attachments.clone()
-    } else {
-        meta.attachments.clone()
-    };
-    let usage = if meta.has_token_usage == Some(false) {
-        None
-    } else {
-        token_usage.clone()
-    };
     let node = MessageNode {
         id: mid.clone(),
         conversation_id: ctx.conv_id.to_string(),
@@ -651,19 +668,17 @@ fn upsert_projected_message_node(
         reasoning_duration_ms: meta.reasoning_duration_ms,
         muted_from_context: false,
         token_count: 0,
-        attachments: atts,
-        token_usage: usage,
+        attachments: if meta.attachments.is_empty() {
+            attachments.clone()
+        } else {
+            meta.attachments.clone()
+        },
+        token_usage: (meta.has_token_usage != Some(false))
+            .then(|| token_usage.clone())
+            .flatten(),
         created_at: created_at.clone(),
     };
-    let exists: bool = ctx
-        .tx
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM message_nodes WHERE id = ?1)",
-            params![mid],
-            |r| r.get(0),
-        )
-        .db()?;
-    if !exists {
+    if !exists_by_id(ctx.tx, "message_nodes", "id", &mid)? {
         insert_message_node(ctx.tx, &node)?;
         return Ok(mid);
     }
@@ -675,36 +690,25 @@ fn upsert_projected_message_node(
         .transpose()?;
     let tokens =
         i64::from(estimate_message_tokens(&node).saturating_add(run_items_tokens(ctx.tx, &mid)?));
-    let dur = meta.reasoning_duration_ms.map(|d| d as i64);
-    let sql = "UPDATE message_nodes SET role = ?1, model = ?2, content = ?3, reasoning = ?4,
-               reasoning_duration_ms = COALESCE(?5, reasoning_duration_ms), attachments_json = ?6,
-               token_usage_json = ?7, token_count = ?8, bot_id = COALESCE(?9, bot_id) WHERE id = ?10 AND conversation_id = ?11";
-    let args = params![
-        role.as_str(),
-        model,
-        content,
-        reasoning,
-        dur,
-        att_json,
-        use_json,
-        tokens,
-        meta.bot_id,
-        mid,
-        ctx.conv_id
-    ];
-    ctx.tx.execute(sql, args).db()?;
+    ctx.tx
+        .execute(
+            "UPDATE message_nodes SET role = ?1, model = ?2, content = ?3, reasoning = ?4,
+                    reasoning_duration_ms = COALESCE(?5, reasoning_duration_ms), attachments_json = ?6,
+                    token_usage_json = ?7, token_count = ?8, bot_id = COALESCE(?9, bot_id)
+             WHERE id = ?10 AND conversation_id = ?11",
+            params![role.as_str(), model, content, reasoning, meta.reasoning_duration_ms.map(|d| d as i64), att_json, use_json, tokens, meta.bot_id, mid, ctx.conv_id],
+        )
+        .db()?;
     touch_conversation(ctx.tx, ctx.conv_id, created_at)?;
     Ok(mid)
 }
 
 fn lookup_entry_col(ctx: &PiSessionTx<'_>, eid: &str, col: &str) -> AppResult<Option<String>> {
     let sql = format!("SELECT {col} FROM pi_entries WHERE session_id = ?1 AND entry_id = ?2");
-    Ok(ctx
-        .tx
-        .query_row(&sql, params![ctx.sid, eid], |r| r.get(0))
-        .optional()
-        .db()?
-        .flatten())
+    Ok(query_opt(ctx.tx, &sql, params![ctx.sid, eid], |r| {
+        r.col::<Option<String>>(0)
+    })?
+    .flatten())
 }
 
 fn resolve_scoped_row_id(
@@ -717,12 +721,7 @@ fn resolve_scoped_row_id(
         return Ok(existing);
     }
     let sql = format!("SELECT conversation_id FROM {table} WHERE id = ?1");
-    match ctx
-        .tx
-        .query_row(&sql, params![eid], |r| r.get::<_, String>(0))
-        .optional()
-        .db()?
-    {
+    match query_opt(ctx.tx, &sql, params![eid], |r| r.col::<String>(0))? {
         None => Ok(eid.to_string()),
         Some(conv) if conv == ctx.conv_id => Ok(eid.to_string()),
         Some(_) => Ok(format!("{}:{eid}", ctx.sid)),
@@ -736,17 +735,11 @@ fn walk_entry_ancestors(
     let (mut out, mut visited, mut cursor) =
         (Vec::new(), HashSet::new(), start_eid.map(str::to_owned));
     let sql = "SELECT message_id, parent_entry_id, kind, summary FROM pi_entries WHERE session_id = ?1 AND entry_id = ?2";
-    while let Some(eid) = cursor {
-        if !visited.insert(eid.clone()) {
-            break;
-        }
-        let Some((msg_id, prev, kind, summary)) = ctx
-            .tx
-            .query_row(sql, params![ctx.sid, eid], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
-            })
-            .optional()
-            .db()?
+    while let Some(eid) = cursor.filter(|e| visited.insert(e.clone())) {
+        let Some((msg_id, prev, kind, summary)) =
+            query_opt(ctx.tx, sql, params![ctx.sid, &eid], |r| {
+                Ok((r.col(0)?, r.col::<Option<String>>(1)?, r.col(2)?, r.col(3)?))
+            })?
         else {
             break;
         };
@@ -776,13 +769,9 @@ fn activate_branch_ancestors(tx: &Transaction<'_>, conv_id: &str, leaf_id: &str)
     let (mut visited, mut cid) = (HashSet::new(), leaf_id.to_string());
     let sql = "SELECT parent_id FROM message_nodes WHERE id = ?1 AND conversation_id = ?2";
     while visited.insert(cid.clone()) {
-        match tx
-            .query_row(sql, params![cid, conv_id], |r| {
-                r.get::<_, Option<String>>(0)
-            })
-            .optional()
-            .db()?
-        {
+        match query_opt(tx, sql, params![&cid, conv_id], |r| {
+            r.col::<Option<String>>(0)
+        })? {
             None => break,
             Some(Some(pid)) => {
                 if let Some(mut b) = load_branches(tx, &pid)? {
@@ -857,8 +846,12 @@ fn attach_preceding_tool_items(
             };
             let t = item.estimated_tokens();
             added = added.saturating_add(t);
-            let args = params![msg_id, ctx.sid, turn, kind, cid, name_opt, body, t, ts];
-            ctx.tx.execute(sql, args).db()?;
+            ctx.tx
+                .execute(
+                    sql,
+                    params![msg_id, ctx.sid, turn, kind, cid, name_opt, body, t, ts],
+                )
+                .db()?;
         }
     }
     if added > 0 {
@@ -907,16 +900,15 @@ pub(crate) fn decode_framed_file_block(raw: &str, eid: &str, idx: usize) -> Opti
         .strip_prefix('\n')
         .and_then(|s| s.strip_suffix('\n'))
         .unwrap_or(body_raw);
-    let url = format!(
-        "data:text/plain;base64,{}",
-        STANDARD.encode(body.as_bytes())
-    );
     Some(Attachment {
         id: format!("{eid}-file-{idx}"),
         kind: "file".into(),
         name: name.into(),
         mime_type: "text/plain".into(),
-        data_url_or_path: url,
+        data_url_or_path: format!(
+            "data:text/plain;base64,{}",
+            STANDARD.encode(body.as_bytes())
+        ),
         size_bytes: body.len() as u64,
     })
 }

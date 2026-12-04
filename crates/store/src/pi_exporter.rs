@@ -1,6 +1,6 @@
 //! 职责：实现 SQLite 历史对话树（含多分支、`run_items`、附件、`muted_from_context` 与 side-chat 父链路）到规范 `pi` v1.7.0 JSONL v3 的幂等原子导出与解析。
 //! 边界与依赖：位于 `crates/store`，依赖 `base64`、`chrono`、`serde_json`、`uuid` 与同层 `pi_sessions`，供上层迁移与投影重建复用。
-//! 核心不变量/约束：严格 `0x0A`（LF）分帧且忽略 `U+2028`/`U+2029`；导出经同目录临时文件 `sync_all` + `rename` 原子落盘；默认幂等跳过已导出会话。
+//! 核心不变量/约束：导出路径锁定隔离叶子目录 `sessions/<segment>/session.jsonl`；严格 `0x0A`（LF）分帧且忽略 `U+2028`/`U+2029`；同目录临时文件 `sync_all` + `rename` 原子落盘。
 
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
@@ -8,22 +8,23 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use chrono::{DateTime, Utc};
+use chrono::DateTime;
+use kernel::{
+    AppError, AppResult, Attachment, CompactionSegment, Conversation, ErrorClass, MessageNode,
+    MessageRole, RunItem, RunItemRecord, SessionProjectionCursor, TokenUsage, TranscriptEvent,
+};
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use uuid::Uuid;
 
 use crate::pi_sessions::{
-    decode_framed_file_block, decode_pi_usage, decode_tool_calls, write_projection_cursor,
-    RawToolItem,
+    conversation_session_jsonl_path, decode_framed_file_block, decode_pi_usage, decode_tool_calls,
+    write_projection_cursor, RawToolItem,
 };
+use crate::repo::now_iso;
 use crate::sqlite::SqliteStore;
 use crate::DbResultExt;
-use kernel::{
-    AppError, AppResult, Attachment, CompactionSegment, Conversation, ErrorClass, MessageNode,
-    MessageRole, RunItem, RunItemRecord, SessionProjectionCursor, TokenUsage, TranscriptEvent,
-};
 
 const PI_SESSION_VERSION: u32 = 3;
 type RawEntryRow = (String, Option<String>, Option<String>, &'static str, String);
@@ -73,10 +74,6 @@ impl ExportedMessageMeta {
     pub(crate) fn empty() -> Self {
         Self::default()
     }
-
-    fn is_empty(&self) -> bool {
-        *self == Self::default()
-    }
 }
 
 pub(crate) enum ParsedJsonlRecord {
@@ -104,8 +101,7 @@ impl JsonlOut {
             entries: Vec::new(),
         }
     }
-
-    fn push_raw(
+    fn push(
         &mut self,
         mut body: Value,
         id: String,
@@ -126,7 +122,6 @@ impl JsonlOut {
             .push((id.clone(), pid, mid, kind, ts.to_string()));
         id
     }
-
     fn aux(
         &mut self,
         body: Value,
@@ -135,9 +130,8 @@ impl JsonlOut {
         kind: &'static str,
         ts: &str,
     ) -> String {
-        self.push_raw(body, id, pid, kind, None, ts)
+        self.push(body, id, pid, kind, None, ts)
     }
-
     fn finish(self) -> AppResult<(Vec<u8>, Vec<RawEntryRow>)> {
         let mut out = Vec::with_capacity(self.lines.len() * 160);
         for line in &self.lines {
@@ -166,25 +160,26 @@ impl SqliteStore {
         let conv = self.get_conversation(conv_id)?;
         let all_nodes = self.get_conversation_nodes(conv_id)?;
         if !force {
-            if let Some(out) = self.check_existing_export(conv_id, all_nodes.len())? {
+            if let Some(out) = self.check_existing_export(conv_id, session_dir, all_nodes.len())? {
                 return Ok(out);
             }
         }
 
-        fs::create_dir_all(session_dir)?;
         let sid = self
             .pi_session(conv_id)?
             .map(|l| l.session_id)
             .unwrap_or_else(|| conv.id.clone());
-        let jsonl_path = session_dir.join(format!("{conv_id}.jsonl"));
+        let jsonl_path = conversation_session_jsonl_path(session_dir, conv_id);
+        let leaf_dir = jsonl_path.parent().unwrap_or(session_dir);
+        fs::create_dir_all(leaf_dir)?;
+
         let parent_session = conv.parent_conversation_id.as_ref().map(|pid| {
             self.pi_session(pid)
                 .ok()
                 .flatten()
                 .map(|l| l.file)
                 .unwrap_or_else(|| {
-                    session_dir
-                        .join(format!("{pid}.jsonl"))
+                    conversation_session_jsonl_path(session_dir, pid)
                         .to_string_lossy()
                         .into_owned()
                 })
@@ -204,7 +199,7 @@ impl SqliteStore {
             &mut run_items,
             &compactions,
         )?;
-        atomic_write_jsonl(session_dir, &sid, &jsonl_path, &bytes)?;
+        atomic_write_jsonl(leaf_dir, &sid, &jsonl_path, &bytes)?;
         let (path_str, byte_len) = (
             jsonl_path.to_string_lossy().into_owned(),
             bytes.len() as u64,
@@ -226,7 +221,7 @@ impl SqliteStore {
                     jsonl_path: path_str.clone(),
                     indexed_byte_offset: byte_len,
                     last_entry_id,
-                    updated_at: Utc::now().to_rfc3339(),
+                    updated_at: now_iso(),
                 },
             )?;
             Ok(())
@@ -242,12 +237,13 @@ impl SqliteStore {
         })
     }
 
-    // integration-test-hook: crates/store/tests/pi_sessions_migration.rs verifies batch topological legacy export pending Wave 3B app wiring.
+    // integration-test-hook: crates/store/tests/pi_sessions_migration.rs verifies batch topological legacy export.
     pub fn export_all_legacy_conversations_to_jsonl_v3(
         &self,
         session_dir: &Path,
         force: bool,
     ) -> AppResult<Vec<LegacyExportOutcome>> {
+        fs::create_dir_all(session_dir)?;
         order_parents_first(self.list_conversations(None)?)
             .into_iter()
             .map(|c| self.export_legacy_conversation_to_jsonl_v3(&c.id, session_dir, force))
@@ -257,12 +253,16 @@ impl SqliteStore {
     fn check_existing_export(
         &self,
         conv_id: &str,
+        session_dir: &Path,
         node_count: usize,
     ) -> AppResult<Option<LegacyExportOutcome>> {
         let Some(link) = self.pi_session(conv_id)? else {
             return Ok(None);
         };
         let path = PathBuf::from(&link.file);
+        if path.parent() == Some(session_dir) {
+            return Ok(None);
+        }
         let Ok(m) = fs::metadata(&path) else {
             return Ok(None);
         };
@@ -310,8 +310,12 @@ fn order_parents_first(mut convs: Vec<Conversation>) -> Vec<Conversation> {
     out
 }
 
-fn atomic_write_jsonl(session_dir: &Path, sid: &str, target: &Path, bytes: &[u8]) -> AppResult<()> {
-    let tmp = session_dir.join(format!(".{sid}.{}.jsonl.tmp", Uuid::new_v4()));
+fn atomic_write_jsonl(leaf_dir: &Path, sid: &str, target: &Path, bytes: &[u8]) -> AppResult<()> {
+    let tmp = leaf_dir.join(format!(
+        ".{}.{}.jsonl.tmp",
+        crate::pi_sessions::sanitize_session_segment(sid),
+        Uuid::new_v4()
+    ));
     let res = File::create(&tmp).and_then(|mut f| f.write_all(bytes).and_then(|()| f.sync_all()));
     if let Err(err) = res.and_then(|()| fs::rename(&tmp, target)) {
         if let Err(e) = fs::remove_file(&tmp) {
@@ -380,8 +384,13 @@ fn build_conversation_jsonl_v3(
                 .or_else(|| tail_by_node.get(&seg.end_message_id).cloned());
             leaf = Some(out.aux(body, seg.id.clone(), anchor, "compaction", &seg.created_at));
         } else {
-            let anchor = tail_by_node.get(&seg.end_message_id).cloned();
-            let _inactive = out.aux(body, seg.id.clone(), anchor, "compaction", &seg.created_at);
+            let _inactive = out.aux(
+                body,
+                seg.id.clone(),
+                tail_by_node.get(&seg.end_message_id).cloned(),
+                "compaction",
+                &seg.created_at,
+            );
         }
     }
 
@@ -397,9 +406,8 @@ fn build_conversation_jsonl_v3(
         || conv.context_end_message_id.is_some()
     {
         let data = json!({"parentConversationId": conv.parent_conversation_id, "forkMessageId": conv.fork_message_id, "contextEndMessageId": conv.context_end_message_id, "workspaceOwnerId": conv.workspace_owner_id});
-        let sc = json!({"type": "custom", "customType": "noexp.side_chat", "data": data});
         out.aux(
-            sc,
+            json!({"type": "custom", "customType": "noexp.side_chat", "data": data}),
             format!("{sid}-sidechat"),
             Some(info_tail),
             "custom",
@@ -493,10 +501,10 @@ fn emit_node_entries(
             json!({"type": "custom_message", "customType": ct, "content": serialize_user_content(node), "display": true})
         }
     };
-    if !meta.is_empty() {
+    if meta != ExportedMessageMeta::default() {
         body["noexpMeta"] = serde_json::to_value(&meta).unwrap_or(Value::Null);
     }
-    let mut cur = out.push_raw(
+    let mut cur = out.push(
         body,
         node.id.clone(),
         tail,
@@ -508,8 +516,13 @@ fn emit_node_entries(
 
     if node.muted_from_context {
         for t in targets {
-            let edit = json!({"type": "context_edit", "targetId": t, "replacement": Value::Null});
-            cur = out.aux(edit, format!("{t}-muted"), Some(cur), "context_edit", ts);
+            cur = out.aux(
+                json!({"type": "context_edit", "targetId": t, "replacement": Value::Null}),
+                format!("{t}-muted"),
+                Some(cur),
+                "context_edit",
+                ts,
+            );
         }
     }
     cur
@@ -677,18 +690,20 @@ fn plain_msg(
     ts: String,
     meta: ExportedMessageMeta,
 ) -> ParsedJsonlRecord {
-    let event = TranscriptEvent::MessageEntry {
-        entry_id: eid,
-        parent_entry_id: pid,
-        role,
-        model: None,
-        content,
-        reasoning: None,
-        attachments: atts,
-        token_usage: None,
-        created_at: ts,
-    };
-    ParsedJsonlRecord::Event(event, meta)
+    ParsedJsonlRecord::Event(
+        TranscriptEvent::MessageEntry {
+            entry_id: eid,
+            parent_entry_id: pid,
+            role,
+            model: None,
+            content,
+            reasoning: None,
+            attachments: atts,
+            token_usage: None,
+            created_at: ts,
+        },
+        meta,
+    )
 }
 
 fn parse_single_jsonl_object(obj: &Value) -> AppResult<ParsedJsonlRecord> {
@@ -711,11 +726,10 @@ fn parse_single_jsonl_object(obj: &Value) -> AppResult<ParsedJsonlRecord> {
                 "Unsupported pi session version {version}"
             )));
         }
-        let cwd = opt_str_field(map, "cwd").filter(|s| !s.is_empty());
         let hdr = TranscriptEvent::SessionHeader {
             session_id: sid.to_string(),
             version,
-            cwd,
+            cwd: opt_str_field(map, "cwd").filter(|s| !s.is_empty()),
             timestamp: str_field(map, "timestamp").to_string(),
         };
         return Ok(ParsedJsonlRecord::Event(hdr, ExportedMessageMeta::empty()));
@@ -825,18 +839,14 @@ fn parse_message_entry(
             Ok(plain_msg(eid, pid, MessageRole::User, c, atts, ts, meta))
         }
         "assistant" => {
-            let stop = if str_field(msg, "stopReason").is_empty() {
-                "stop"
-            } else {
-                str_field(msg, "stopReason")
-            };
+            let stop = str_field(msg, "stopReason");
             let model = opt_str_field(msg, "model").filter(|s| !s.is_empty());
             let (content, reasoning, _) = extract_any_content(msg.get("content"), &eid);
             let calls = msg
                 .get("content")
                 .and_then(Value::as_array)
                 .map_or_else(Vec::new, |a| decode_tool_calls(a));
-            if stop == "toolUse" && !calls.is_empty() && meta.is_empty() {
+            if stop == "toolUse" && !calls.is_empty() && meta == ExportedMessageMeta::default() {
                 return Ok(ParsedJsonlRecord::ToolStep(
                     eid,
                     pid,
@@ -859,11 +869,8 @@ fn parse_message_entry(
             Ok(ParsedJsonlRecord::Event(ev, meta))
         }
         "toolResult" => {
-            let items = vec![(
-                str_field(msg, "toolCallId").to_string(),
-                None,
-                extract_any_content(msg.get("content"), &eid).0,
-            )];
+            let out = extract_any_content(msg.get("content"), &eid).0;
+            let items = vec![(str_field(msg, "toolCallId").to_string(), None, out)];
             Ok(ParsedJsonlRecord::ToolStep(
                 eid,
                 pid,
@@ -914,12 +921,9 @@ fn parse_custom_role_entry(
     meta: ExportedMessageMeta,
     fb: &str,
 ) -> ParsedJsonlRecord {
-    let (ct, display) = (
-        str_field(obj, "customType"),
-        obj.get("display").and_then(Value::as_bool).unwrap_or(true),
-    );
+    let display = obj.get("display").and_then(Value::as_bool).unwrap_or(true);
     let (c, _, atts) = extract_any_content(obj.get("content"), &eid);
-    match ct {
+    match str_field(obj, "customType") {
         "noexp.tool" => plain_msg(eid, pid, MessageRole::Tool, c, atts, ts, meta),
         "noexp.system" => plain_msg(eid, pid, MessageRole::System, c, atts, ts, meta),
         _ if display => plain_msg(eid, pid, MessageRole::System, c, atts, ts, meta),
@@ -970,15 +974,13 @@ fn extract_content_blocks(
                         .and_then(Value::as_str)
                         .unwrap_or("image/png"),
                 );
-                let size_bytes = STANDARD.decode(data).map(|v| v.len() as u64).unwrap_or(0);
-                let url = format!("data:{mime};base64,{data}");
                 atts.push(Attachment {
                     id: format!("{eid}-img-{idx}"),
                     kind: "image".into(),
                     name: format!("image-{}", idx + 1),
                     mime_type: mime.into(),
-                    data_url_or_path: url,
-                    size_bytes,
+                    data_url_or_path: format!("data:{mime};base64,{data}"),
+                    size_bytes: STANDARD.decode(data).map(|v| v.len() as u64).unwrap_or(0),
                 });
             }
             _ => {}

@@ -1,6 +1,6 @@
 //! CREAO-01: the conversation search behind the global search dialog, against a real SQLite file.
 use kernel::MessageRole;
-use store::{SecretBackendMode, SqliteStore, TreeEngine};
+use store::{SecretBackendMode, SqliteStore};
 
 #[test]
 fn search_matches_titles_messages_tags_workspaces_worktrees_and_branches_literally() {
@@ -37,7 +37,7 @@ fn search_matches_titles_messages_tags_workspaces_worktrees_and_branches_literal
     store
         .update_conversation_tags(&launch.id, &["field-guide".into()])
         .unwrap();
-    let tree = TreeEngine::new(store.clone());
+    let tree = store.clone();
     // Two messages that both match must not list the conversation twice.
     let first = tree
         .add_message_branch(
