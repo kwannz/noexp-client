@@ -622,7 +622,7 @@ export function Sidebar({
                       <button
                         type="button"
                         onClick={() => onExportConversation(conv.id)}
-                        title={t("sidebar.exportMarkdown")}
+                        title={t("common.exportMarkdown")}
                         className="p-1 rounded-[4px] hover:bg-subtle text-ink-muted hover:text-ink-primary transition-colors"
                         aria-label={t("sidebar.exportAria")}
                       >
@@ -665,7 +665,7 @@ export function Sidebar({
               className="inline-flex items-center gap-1 h-6 px-2 rounded-[5px] bg-[var(--accent-warm-soft)] text-accent-warm font-medium hover:opacity-90 transition-opacity"
             >
               <RotateCcw className="h-3 w-3" strokeWidth={1.5} />
-              <span>{t("sidebar.undo")}</span>
+              <span>{t("common.undo")}</span>
             </button>
             <button
               type="button"

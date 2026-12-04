@@ -107,7 +107,7 @@ export function FolderPicker({ open, initialPath, onClose, onSelect, onCreate }:
             return false;
           });
         }}>{t("files.nativePicker")}</Button>}
-        <Button size="sm" variant="ghost" disabled={selecting} onClick={onClose}>{t("files.cancel")}</Button>
+        <Button size="sm" variant="ghost" disabled={selecting} onClick={onClose}>{t("common.cancel")}</Button>
         {creating ? <Button size="sm" disabled={selecting || !name.trim()} onClick={() => { void select(() => onCreate(name.trim())); }}>
           {selecting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FolderPlus className="h-3.5 w-3.5" />}{t("files.newWorkspace")}
         </Button> : <Button size="sm" disabled={loading || selecting || !listing || error != null || path.trim() !== listing.currentPath} onClick={() => { if (listing) void select(() => onSelect(listing.currentPath)); }}>

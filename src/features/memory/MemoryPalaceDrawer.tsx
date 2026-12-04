@@ -664,7 +664,7 @@ export function MemoryPalaceDrawer({
                   onClick={() => void handleExport()}
                 >
                   <Download className="h-3 w-3" />
-                  {t("memory.exportJson")}
+                  {t("common.export")}
                 </Button>
                 <Button
                   variant="outline"

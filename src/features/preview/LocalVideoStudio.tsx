@@ -258,7 +258,7 @@ export function LocalVideoStudio({ active }: { active: boolean }) {
       <div className="flex flex-wrap items-center gap-2">
         {mode ? (
           <Button size="xs" variant="outline" onClick={() => run.current?.abort()}>
-            <Square aria-hidden="true" className="h-3 w-3" />{t("video.stop")}
+            <Square aria-hidden="true" className="h-3 w-3" />{t("common.stop")}
           </Button>
         ) : (
           <>
@@ -319,7 +319,7 @@ export function LocalVideoStudio({ active }: { active: boolean }) {
                 onClick={() => move(index, -1)}><ArrowUp aria-hidden="true" className="h-3 w-3" /></Button>
               <Button size="icon" variant="ghost" aria-label={t("video.down", { name: item.name })} disabled={busy || index === images.length - 1}
                 onClick={() => move(index, 1)}><ArrowDown aria-hidden="true" className="h-3 w-3" /></Button>
-              <Button size="icon" variant="ghost" aria-label={t("video.remove", { name: item.name })} disabled={busy}
+              <Button size="icon" variant="ghost" aria-label={t("common.removeNamed", { name: item.name })} disabled={busy}
                 onClick={() => remove(index)}><Trash2 aria-hidden="true" className="h-3 w-3" /></Button>
             </li>
           ))}

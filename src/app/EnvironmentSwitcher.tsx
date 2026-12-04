@@ -123,7 +123,7 @@ export function EnvironmentSwitcher(props: EnvironmentSwitcherProps) {
     {loadProblem && <button type="button" data-testid="environment-retry" title={loadProblem}
       className="flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-[12px] text-accent-rose hover:bg-subtle"
       onClick={() => void ssh.load()}>
-      <RotateCw className="h-3 w-3" aria-hidden="true" /><span>{t("env.retryLoad")}</span>
+      <RotateCw className="h-3 w-3" aria-hidden="true" /><span>{t("common.retry")}</span>
     </button>}
     </div>
     {open && <div role="dialog" aria-label={t("env.title")} data-testid="environment-popover"

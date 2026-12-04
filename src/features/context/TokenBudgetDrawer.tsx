@@ -534,9 +534,9 @@ export function TokenBudgetDrawer({
                           className="uppercase text-[9.5px]"
                         >
                           {msg.role === "user"
-                            ? t("budget.roleUser")
+                            ? t("common.user")
                             : msg.role === "assistant"
-                              ? t("budget.roleAssistant")
+                              ? t("common.assistant")
                               : msg.role}
                         </Badge>
                         {msg.mutedFromContext ? (

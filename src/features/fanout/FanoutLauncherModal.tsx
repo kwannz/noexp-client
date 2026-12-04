@@ -112,7 +112,7 @@ export function FanoutLauncherModal({
             variant="ghost"
             size="icon"
             onClick={onClose}
-            aria-label={mutating ? t("common.close") : t("fanout.cancel")}
+            aria-label={mutating ? t("common.close") : t("common.cancel")}
           >
             <X className="h-4 w-4" />
           </Button>
@@ -193,7 +193,7 @@ export function FanoutLauncherModal({
             onClick={onClose}
           >
             {/* Closing while agents run does not stop them, so the button does not say Cancel. */}
-            {mutating ? t("common.close") : t("fanout.cancel")}
+            {mutating ? t("common.close") : t("common.cancel")}
           </Button>
           <Button
             type="button"

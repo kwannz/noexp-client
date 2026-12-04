@@ -196,7 +196,7 @@ export function SkillsDrawer({
             <RefreshCw
               className={loading ? "h-3 w-3 animate-spin" : "h-3 w-3"}
             />
-            {tp("skills.refresh")}
+            {tp("common.refresh")}
           </Button>
         </div>
 
@@ -240,7 +240,7 @@ export function SkillsDrawer({
                 }
               >
                 <FileText className="h-3 w-3" />
-                {tp("skills.exportMarkdown")}
+                {tp("common.exportMarkdown")}
               </Button>
             </div>
             <div className="space-y-1.5">
@@ -264,7 +264,7 @@ export function SkillsDrawer({
                   variant="ghost"
                   onClick={() => setShowImportExport(false)}
                 >
-                  {tp("skills.cancelButton")}
+                  {tp("common.cancel")}
                 </Button>
                 <Button
                   size="xs"
@@ -385,7 +385,7 @@ export function SkillsDrawer({
 
             <div className="space-y-1">
               <span className="text-ink-secondary">
-                {tp("skills.fieldTags")}
+                {tp("common.tags")}
               </span>
               <div className="flex items-center gap-1.5">
                 <input
@@ -398,7 +398,7 @@ export function SkillsDrawer({
                       handleAddTag();
                     }
                   }}
-                  placeholder={tp("skills.fieldTagPlaceholder")}
+                  placeholder={tp("common.addTagPlaceholder")}
                   className="h-7 flex-1 rounded-lg border border-hairline bg-elevated px-2.5 text-xs text-ink-primary focus:border-accent-warm focus:outline-none"
                 />
                 <Button size="xs" variant="outline" onClick={handleAddTag}>
@@ -465,7 +465,7 @@ export function SkillsDrawer({
                   setFormError(null);
                 }}
               >
-                {tp("skills.cancelButton")}
+                {tp("common.cancel")}
               </Button>
               <Button
                 size="sm"
@@ -638,7 +638,7 @@ export function SkillsDrawer({
                             onClick={() => openEditor(skill, false)}
                           >
                             <Pencil className="h-3 w-3" />
-                            {tp("skills.editButton")}
+                            {tp("common.edit")}
                           </Button>
                           <Button
                             size="xs"
@@ -647,7 +647,7 @@ export function SkillsDrawer({
                             onClick={() => void deleteSkill(skill.id)}
                           >
                             <Trash2 className="h-3 w-3 text-accent-rose" />
-                            {tp("skills.deleteButton")}
+                            {tp("common.delete")}
                           </Button>
                         </div>
                       </div>

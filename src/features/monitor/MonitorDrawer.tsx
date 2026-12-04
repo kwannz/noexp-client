@@ -145,7 +145,7 @@ export function MonitorDrawer({
               <RefreshCw
                 className={loading ? "h-3 w-3 animate-spin" : "h-3 w-3"}
               />
-              {tg("monitor.refresh")}
+              {tg("common.refresh")}
             </Button>
           </div>
         </div>
@@ -157,7 +157,7 @@ export function MonitorDrawer({
         {loading && !snapshot ? (
           <div className="flex items-center justify-center gap-2 py-12 text-xs text-ink-muted">
             <Loader2 className="h-4 w-4 animate-spin" />
-            <span>{tg("monitor.refresh")}</span>
+            <span>{tg("common.refresh")}</span>
           </div>
         ) : (
           <>

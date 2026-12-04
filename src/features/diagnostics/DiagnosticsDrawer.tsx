@@ -388,7 +388,7 @@ export function DiagnosticsDrawer({
               <RefreshCw
                 className={loading ? "h-3 w-3 animate-spin" : "h-3 w-3"}
               />
-              {t("diag.refresh")}
+              {t("common.refresh")}
             </Button>
           </div>
         </div>
@@ -507,7 +507,7 @@ export function DiagnosticsDrawer({
                   }`}
                 >
                   {role === "all"
-                    ? t("diag.filterAllRoles")
+                    ? t("common.allRoles")
                     : formatDelegateRoleLabel(t, role, role === "root")}
                 </button>
               ))}

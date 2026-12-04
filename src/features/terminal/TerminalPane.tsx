@@ -260,7 +260,7 @@ export function TerminalPane({
             ) : (
               <Square className="h-3 w-3 fill-current" />
             )}
-            <span>{tr("terminal.stopButton")}</span>
+            <span>{tr("common.stop")}</span>
           </Button>
         ) : (
           <Button

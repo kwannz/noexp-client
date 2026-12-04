@@ -379,7 +379,7 @@ export function WorkspaceDiffPanel({
                               disabled={mutating}
                               onClick={() => setPendingRollbackId(null)}
                             >
-                              {tr("workspace.rollbackCancel")}
+                              {tr("common.cancel")}
                             </Button>
                             <Button
                               type="button"

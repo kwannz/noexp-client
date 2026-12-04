@@ -1,14 +1,7 @@
 /**
- * Static check #16 (HOTSPOT-I18N-01): the UI text catalog is complete in all three languages.
- *
- * UI text lives in src/core/i18n/catalog/<namespace>.ts, one file per key namespace
- * (the text before the first dot of the key). Each file exports `<namespace>Catalog`,
- * whose entries hold `en`, `zhCN` and `zhTW` side by side. This check loads every
- * catalog file and rejects:
- *   - an entry missing a language, with an empty value, or with an unknown field;
- *   - a key whose namespace does not match its file;
- *   - a `{placeholder}` used in one language but not in another;
- *   - a catalog file that catalog/index.ts does not merge into the lookup.
+ * 职责：静态检查 #16（HOTSPOT-I18N-01），校验紧凑三语 UI 词典的语种完备性、占位符一致性、命名空间归属与合并完整性。
+ * 边界与依赖：仅依赖 Node 标准库与 `typescript` 编译器，被 `scripts/check.mjs` 与 `tests/i18n-catalog.test.mjs` 调用。
+ * 核心不变量/约束：保持 `checkI18nCatalog(rootDir, snapshot)` 导出签名 100% 兼容；任一语种缺失、空白、占位符漂移、命名空间越界或漏合并均阻断报错。
  */
 
 import { readdir, readFile, stat } from "node:fs/promises";
@@ -18,6 +11,13 @@ import ts from "typescript";
 const CATALOG_DIR = "src/core/i18n/catalog";
 const LOCALES = ["en", "zhCN", "zhTW"];
 const NON_CATALOG_FILES = new Set(["index.ts", "types.ts"]);
+const DOMAIN_NAMESPACES = new Map([
+  ["common", new Set(["account", "app", "auth", "common", "effort", "lan", "lang", "models", "nav", "phase", "staleBuild", "time", "toast", "update"])],
+  ["chat", new Set(["artifact", "chat", "composer", "composerSkill", "delegate", "fanout", "grounding", "group", "m6", "queue", "reasoning", "side", "starter", "usage"])],
+  ["workspace", new Set(["env", "files", "home", "layout", "review", "sidebar", "sidebarTags", "split", "ssh", "terminal", "workspace", "worktreeCleanup"])],
+  ["tools", new Set(["browser", "computer", "memory", "narration", "plugins", "schedules", "skills", "slides", "studio", "tasks", "transcription", "video", "wf"])],
+  ["system", new Set(["ask", "bg", "budget", "codeMetrics", "diag", "diagnose", "error", "feedback", "monitor", "monitorTabs", "perm", "permSettings", "roles", "rules", "settings", "trace", "versions"])],
+]);
 
 async function isDirectory(p) {
   try {
@@ -51,7 +51,11 @@ export async function checkI18nCatalog(rootDir, snapshot = null) {
   const dir = path.join(rootDir, CATALOG_DIR);
   const hasCatalogDir = snapshot ? snapshot.hasDir(CATALOG_DIR) : await isDirectory(dir);
   if (!hasCatalogDir) {
-    return { status: "active", severity: "error", findings: [{ rule: "i18n-catalog", file: CATALOG_DIR, line: 0, message: "UI text catalog directory is missing" }] };
+    return {
+      status: "active",
+      severity: "error",
+      findings: [{ rule: "i18n-catalog", file: CATALOG_DIR, line: 0, message: "UI text catalog directory is missing" }],
+    };
   }
   const findings = [];
   const add = (file, message, line = 0) => findings.push({ rule: "i18n-catalog", file, line, message });
@@ -83,9 +87,12 @@ export async function checkI18nCatalog(rootDir, snapshot = null) {
     }),
   );
 
+  const namespaceOwners = new Map();
+  const seenKeys = new Map();
+
   for (const { name, relPath, mod, lines, error } of loaded) {
-    const ns = name.slice(0, -3);
-    const exportName = `${ns}Catalog`;
+    const base = name.slice(0, -3);
+    const exportName = `${base}Catalog`;
     if (indexSource && !new RegExp(`\\.\\.\\.${exportName}\\b`).test(indexSource)) {
       add(relPath, `catalog/index.ts does not merge ${exportName}, so its keys never reach the translator`);
     }
@@ -98,10 +105,31 @@ export async function checkI18nCatalog(rootDir, snapshot = null) {
       add(relPath, `must export \`${exportName}\``);
       continue;
     }
+    const allowedNamespaces = DOMAIN_NAMESPACES.get(base) ?? new Set([base]);
+
+    for (const ns of allowedNamespaces) {
+      const prevOwner = namespaceOwners.get(ns);
+      if (prevOwner && prevOwner !== name) {
+        add(relPath, `namespace "${ns}" is already owned by ${prevOwner}`);
+      } else {
+        namespaceOwners.set(ns, name);
+      }
+    }
+
     for (const [key, entry] of Object.entries(catalog)) {
       const keyLine = lines.findIndex((l) => l.includes(JSON.stringify(key))) + 1;
       const report = (message) => add(relPath, message, keyLine);
-      if (!key.startsWith(`${ns}.`)) report(`key "${key}" belongs in the file of its namespace, not ${name}`);
+      const dot = key.indexOf(".");
+      const keyNs = dot === -1 ? "" : key.slice(0, dot);
+      if (!keyNs || !allowedNamespaces.has(keyNs)) {
+        report(`key "${key}" belongs in the file of its namespace, not ${name}`);
+      }
+      const prevKeyFile = seenKeys.get(key);
+      if (prevKeyFile) {
+        report(`duplicate key "${key}" (already defined in ${prevKeyFile})`);
+      } else {
+        seenKeys.set(key, name);
+      }
       if (!entry || typeof entry !== "object") {
         report(`"${key}" must map to { en, zhCN, zhTW }`);
         continue;

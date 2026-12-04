@@ -231,7 +231,7 @@ export function ComposerActions({
                   <div className="flex flex-wrap gap-1">
                     {chosen.map((pick) => (
                       <button type="button" key={pick.relPath} disabled={reading} title={pick.relPath} onClick={() => toggle(pick)}
-                        aria-label={t("composer.files.remove", { name: pick.relPath })}
+                        aria-label={t("common.removeNamed", { name: pick.relPath })}
                         className="flex max-w-full items-center gap-1 rounded bg-subtle px-1.5 py-0.5 text-xs text-ink-secondary">
                         <span className="truncate font-mono">{pick.relPath}</span><X className="h-3 w-3 shrink-0" />
                       </button>

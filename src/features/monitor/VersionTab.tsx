@@ -92,7 +92,7 @@ export function VersionTab() {
           <RefreshCw
             className={loading ? "h-3 w-3 animate-spin" : "h-3 w-3"}
           />
-          {t3("versions.refresh")}
+          {t3("common.refresh")}
         </Button>
       </div>
 
@@ -103,7 +103,7 @@ export function VersionTab() {
       {loading && milestones.length === 0 ? (
         <div className="flex items-center justify-center gap-2 py-8 text-xs text-ink-muted">
           <Loader2 className="h-4 w-4 animate-spin" />
-          <span>{t3("versions.refresh")}</span>
+          <span>{t3("common.refresh")}</span>
         </div>
       ) : milestones.length === 0 ? (
         <div className="rounded-xl border border-dashed border-hairline py-8 text-center text-xs text-ink-muted">
@@ -173,7 +173,7 @@ export function VersionTab() {
                     <Copy className="h-3 w-3" />
                   )}
                   {copiedKey === m.tag
-                    ? t3("versions.copied")
+                    ? t3("common.copied")
                     : t3("versions.copyMarkdown")}
                 </Button>
               </div>
@@ -249,7 +249,7 @@ export function VersionTab() {
               <Copy className="h-3 w-3" />
             )}
             {copiedKey === "draft"
-              ? t3("versions.copied")
+              ? t3("common.copied")
               : t3("versions.copyMarkdown")}
           </Button>
         </div>

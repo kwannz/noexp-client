@@ -144,7 +144,7 @@ export function ScheduleVersions({ job, skills, roles, models, onClose }: Schedu
                   })}
                 </span>
                 {v.revision === current?.revision && (
-                  <Badge variant="emerald">{t("schedules.versionCurrent")}</Badge>
+                  <Badge variant="emerald">{t("common.current")}</Badge>
                 )}
               </button>
             ))}
@@ -175,7 +175,7 @@ export function ScheduleVersions({ job, skills, roles, models, onClose }: Schedu
                 )}
               </Field>
               {version.definition.tags.length > 0 && (
-                <Field term={t("schedules.fieldTags")}>
+                <Field term={t("common.tags")}>
                   {version.definition.tags.map((tag) => `#${tag}`).join(" ")}
                 </Field>
               )}

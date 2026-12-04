@@ -197,7 +197,7 @@ export function FanoutComparisonBar({
             <span className="min-w-0 flex-1 break-words">{t("fanout.loadFailed", { reason: describeAppError(error, t).summary })}</span>
             <Button type="button" variant="outline" size="xs" onClick={() => void loadForConversation(conversationId)}>
               <RefreshCw className="h-3 w-3" />
-              <span>{t("fanout.retry")}</span>
+              <span>{t("common.retry")}</span>
             </Button>
           </div>
         ) : starting ? (

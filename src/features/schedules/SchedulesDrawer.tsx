@@ -305,7 +305,7 @@ export function SchedulesDrawer({
             <RefreshCw
               className={loading ? "h-3 w-3 animate-spin" : "h-3 w-3"}
             />
-            {tp("schedules.refresh")}
+            {tp("common.refresh")}
           </Button>
         </div>
 
@@ -570,7 +570,7 @@ export function SchedulesDrawer({
             {/* Tags */}
             <div className="space-y-1">
               <span className="text-ink-secondary">
-                {tp("schedules.fieldTags")}
+                {tp("common.tags")}
               </span>
               <div className="flex items-center gap-1.5">
                 <input
@@ -583,7 +583,7 @@ export function SchedulesDrawer({
                       handleAddTag();
                     }
                   }}
-                  placeholder={tp("schedules.fieldTagPlaceholder")}
+                  placeholder={tp("common.addTagPlaceholder")}
                   className="h-7 flex-1 rounded-lg border border-hairline bg-elevated px-2.5 text-xs text-ink-primary"
                 />
                 <Button size="xs" variant="outline" onClick={handleAddTag}>
@@ -622,7 +622,7 @@ export function SchedulesDrawer({
                   setFormError(null);
                 }}
               >
-                {tp("schedules.cancel")}
+                {tp("common.cancel")}
               </Button>
               <Button
                 size="sm"
@@ -808,7 +808,7 @@ export function SchedulesDrawer({
                         onClick={() => openEditor(job)}
                       >
                         <Pencil className="h-3 w-3" />
-                        {tp("schedules.edit")}
+                        {tp("common.edit")}
                       </Button>
                       <Button
                         size="xs"
@@ -817,7 +817,7 @@ export function SchedulesDrawer({
                         onClick={() => void deleteJob(job.id)}
                       >
                         <Trash2 className="h-3 w-3 text-accent-rose" />
-                        {tp("schedules.delete")}
+                        {tp("common.delete")}
                       </Button>
                     </div>
                   </div>

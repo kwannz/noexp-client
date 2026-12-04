@@ -675,7 +675,7 @@ export function App() {
                   <button type="button" className="rounded-md border border-hairline px-3 py-1" onClick={() => {
                     setMainSelection({ phase: "loading", id: null });
                     reloadSession();
-                  }}>{t("chat.retry")}</button>
+                  }}>{t("common.retry")}</button>
                 </div>
               ) : <ChatWorkspace key={activeConvId ?? ""} {...commonChat} conversationId={activeConvId}
                 onRunWorkflow={(id) => void handleRunApprovedPlan(id).then((next) => {

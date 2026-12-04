@@ -169,7 +169,7 @@ export function FeedbackDrawer({
                   loadingReports ? "h-3 w-3 animate-spin" : "h-3 w-3"
                 }
               />
-              {tg("feedback.refresh")}
+              {tg("common.refresh")}
             </Button>
           )}
         </div>
@@ -197,7 +197,7 @@ export function FeedbackDrawer({
                     onClick={clearErrorContext}
                     className="text-[11px] text-ink-muted hover:text-ink-primary"
                   >
-                    {tg("feedback.clearErrorContext")}
+                    {tg("common.clear")}
                   </button>
                 </div>
                 <div className="mt-2 space-y-1 font-mono text-[11px] text-ink-secondary">
@@ -279,7 +279,7 @@ export function FeedbackDrawer({
                 className="flex items-center gap-1.5 text-xs font-medium text-ink-primary"
               >
                 <Tag className="h-3 w-3 text-ink-muted" />
-                <span>{tg("feedback.tagsLabel")}</span>
+                <span>{tg("common.tags")}</span>
               </label>
               <div className="flex items-center gap-1.5">
                 <input
@@ -303,7 +303,7 @@ export function FeedbackDrawer({
                   disabled={!tagInput.trim()}
                 >
                   <Plus className="h-3 w-3" />
-                  {tg("feedback.addTag")}
+                  {tg("common.add")}
                 </Button>
               </div>
               {draft.tags.length > 0 && (
@@ -392,7 +392,7 @@ export function FeedbackDrawer({
                     : "border-hairline bg-surface text-ink-secondary"
                 }`}
               >
-                {tg("feedback.filterAll")}
+                {tg("common.all")}
               </button>
               {FEEDBACK_STATUSES.map((st) => (
                 <button
@@ -430,7 +430,7 @@ export function FeedbackDrawer({
             {loadingReports && reports.length === 0 ? (
               <div className="flex items-center justify-center gap-2 py-8 text-xs text-ink-muted">
                 <Loader2 className="h-4 w-4 animate-spin" />
-                <span>{tg("feedback.refresh")}</span>
+                <span>{tg("common.refresh")}</span>
               </div>
             ) : reports.length === 0 ? (
               <div className="rounded-xl border border-dashed border-hairline px-4 py-8 text-center text-xs text-ink-muted">
@@ -534,7 +534,7 @@ export function FeedbackDrawer({
                               <Copy className="h-3 w-3" />
                             )}
                             {copiedId === rep.id
-                              ? tg("feedback.copied")
+                              ? tg("common.copied")
                               : tg("feedback.copyDiagnostics")}
                           </button>
                         </div>

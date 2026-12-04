@@ -234,7 +234,7 @@ export function ReviewPane({
               <RefreshCw
                 className={cn("h-3.5 w-3.5", loading && "animate-spin")}
               />
-              <span>{t("review.refresh")}</span>
+              <span>{t("common.refresh")}</span>
             </Button>
           </div>
         </div>

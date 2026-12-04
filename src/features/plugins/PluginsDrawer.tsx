@@ -15,7 +15,7 @@ import {
   X,
 } from "lucide-react";
 import type { PluginRecord, PluginStatus } from "@/core/bindings";
-import { useI18n, type TranslationKey, type TranslationParams } from "@/core/i18n";
+import { useI18n } from "@/core/i18n";
 import { ipc } from "@/core/transport";
 import { Badge, Button, Drawer, Switch } from "@/ui/primitives";
 import { describeAppError, type ShowToast } from "@/core/errors";
@@ -54,15 +54,8 @@ function statusBadgeVariant(
   }
 }
 
-type PluginKeySuffix = Extract<TranslationKey, `plugins.${string}`> extends `plugins.${infer K}` ? K : never;
-
 export function PluginsDrawer({ open, onClose, onNotice }: PluginsDrawerProps) {
   const { t } = useI18n();
-  const t7 = useCallback(
-    (key: PluginKeySuffix, params?: TranslationParams) =>
-      t(`plugins.${key}` as TranslationKey, params),
-    [t],
-  );
   const [plugins, setPlugins] = useState<PluginRecord[]>([]);
   const [loading, setLoading] = useState(false);
   const [busyPluginId, setBusyPluginId] = useState<string | null>(null);
@@ -108,7 +101,7 @@ export function PluginsDrawer({ open, onClose, onNotice }: PluginsDrawerProps) {
   const handleImportJson = () => {
     const parsed = parseManifestJsonToDraft(rawJsonInput);
     if (!parsed.ok) {
-      setErrorBanner(t7("validationInvalidJson"));
+      setErrorBanner(t("plugins.validationInvalidJson"));
       return;
     }
     setErrorBanner(null);
@@ -120,8 +113,8 @@ export function PluginsDrawer({ open, onClose, onNotice }: PluginsDrawerProps) {
     if (!validated.ok) {
       setErrorBanner(
         validated.code === "invalid_id"
-          ? t7("validationInvalidId")
-          : t7("validationMissingFields"),
+          ? t("plugins.validationInvalidId")
+          : t("plugins.validationMissingFields"),
       );
       return;
     }
@@ -236,15 +229,15 @@ export function PluginsDrawer({ open, onClose, onNotice }: PluginsDrawerProps) {
   const statusLabel = (status: PluginStatus): string => {
     switch (status) {
       case "manifest_pending":
-        return t7("step1Badge");
+        return t("plugins.step1Badge");
       case "tools_pending":
-        return t7("step2Badge");
+        return t("plugins.step2Badge");
       case "enabled":
-        return t7("statusEnabled");
+        return t("plugins.statusEnabled");
       case "disabled":
-        return t7("statusDisabled");
+        return t("plugins.statusDisabled");
       case "tampered":
-        return t7("statusTampered");
+        return t("plugins.statusTampered");
     }
   };
 
@@ -252,8 +245,8 @@ export function PluginsDrawer({ open, onClose, onNotice }: PluginsDrawerProps) {
     <Drawer
       open={open}
       onClose={onClose}
-      title={t7("drawerTitle")}
-      subtitle={t7("drawerSubtitle")}
+      title={t("plugins.drawerTitle")}
+      subtitle={t("plugins.drawerSubtitle")}
       widthClass="w-full sm:w-[540px]"
     >
       <div className="p-4 space-y-4">
@@ -265,10 +258,10 @@ export function PluginsDrawer({ open, onClose, onNotice }: PluginsDrawerProps) {
           <ShieldAlert className="h-4 w-4 text-accent-warm shrink-0 mt-0.5" />
           <div className="space-y-1">
             <div className="font-semibold text-ink-primary">
-              {t7("trustWarningTitle")}
+              {t("plugins.trustWarningTitle")}
             </div>
             <p className="text-ink-secondary leading-relaxed">
-              {t7("trustWarningBody")}
+              {t("plugins.trustWarningBody")}
             </p>
           </div>
         </div>
@@ -285,7 +278,7 @@ export function PluginsDrawer({ open, onClose, onNotice }: PluginsDrawerProps) {
             ) : (
               <Plus className="h-3.5 w-3.5" />
             )}
-            {showRegister ? t7("cancelRegister") : t7("registerToggle")}
+            {showRegister ? t("common.cancel") : t("plugins.registerToggle")}
           </Button>
           <Button
             variant="ghost"
@@ -294,14 +287,14 @@ export function PluginsDrawer({ open, onClose, onNotice }: PluginsDrawerProps) {
             onClick={() => void loadPlugins()}
           >
             <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} />
-            {t7("refreshButton")}
+            {t("common.refresh")}
           </Button>
         </div>
 
         {errorBanner && (
           <div className="rounded-xl bg-[var(--accent-rose-soft)] border border-accent-rose/35 px-3 py-2 text-[12px] text-accent-rose flex items-center justify-between gap-2">
             <span className="break-all">
-              <strong>{t7("errorPrefix")}:</strong> {errorBanner}
+              <strong>{t("plugins.errorPrefix")}:</strong> {errorBanner}
             </span>
             <button
               type="button"
@@ -320,7 +313,7 @@ export function PluginsDrawer({ open, onClose, onNotice }: PluginsDrawerProps) {
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
                 <label className="text-[11px] font-medium text-ink-secondary">
-                  {t7("importJsonLabel")}
+                  {t("plugins.importJsonLabel")}
                 </label>
                 <Button
                   variant="outline"
@@ -328,7 +321,7 @@ export function PluginsDrawer({ open, onClose, onNotice }: PluginsDrawerProps) {
                   disabled={!rawJsonInput.trim()}
                   onClick={handleImportJson}
                 >
-                  {t7("importJsonButton")}
+                  {t("plugins.importJsonButton")}
                 </Button>
               </div>
               <textarea
@@ -343,7 +336,7 @@ export function PluginsDrawer({ open, onClose, onNotice }: PluginsDrawerProps) {
             <div className="grid grid-cols-2 gap-2">
               <label className="space-y-1">
                 <span className="text-[11px] text-ink-secondary">
-                  {t7("fieldId")}
+                  {t("plugins.fieldId")}
                 </span>
                 <input
                   value={draft.id}
@@ -354,7 +347,7 @@ export function PluginsDrawer({ open, onClose, onNotice }: PluginsDrawerProps) {
               </label>
               <label className="space-y-1">
                 <span className="text-[11px] text-ink-secondary">
-                  {t7("fieldName")}
+                  {t("plugins.fieldName")}
                 </span>
                 <input
                   value={draft.name}
@@ -365,7 +358,7 @@ export function PluginsDrawer({ open, onClose, onNotice }: PluginsDrawerProps) {
               </label>
               <label className="space-y-1">
                 <span className="text-[11px] text-ink-secondary">
-                  {t7("fieldVersion")}
+                  {t("plugins.fieldVersion")}
                 </span>
                 <input
                   value={draft.version}
@@ -377,7 +370,7 @@ export function PluginsDrawer({ open, onClose, onNotice }: PluginsDrawerProps) {
               </label>
               <label className="space-y-1">
                 <span className="text-[11px] text-ink-secondary">
-                  {t7("fieldCommand")}
+                  {t("plugins.fieldCommand")}
                 </span>
                 <input
                   value={draft.command}
@@ -392,7 +385,7 @@ export function PluginsDrawer({ open, onClose, onNotice }: PluginsDrawerProps) {
 
             <label className="block space-y-1">
               <span className="text-[11px] text-ink-secondary">
-                {t7("fieldDescription")}
+                {t("plugins.fieldDescription")}
               </span>
               <input
                 value={draft.description}
@@ -405,7 +398,7 @@ export function PluginsDrawer({ open, onClose, onNotice }: PluginsDrawerProps) {
 
             <label className="block space-y-1">
               <span className="text-[11px] text-ink-secondary">
-                {t7("fieldEntryPath")}
+                {t("plugins.fieldEntryPath")}
               </span>
               <input
                 value={draft.entryPath}
@@ -420,7 +413,7 @@ export function PluginsDrawer({ open, onClose, onNotice }: PluginsDrawerProps) {
             <div className="grid grid-cols-2 gap-2">
               <label className="space-y-1">
                 <span className="text-[11px] text-ink-secondary">
-                  {t7("fieldArgs")}
+                  {t("plugins.fieldArgs")}
                 </span>
                 <textarea
                   value={draft.argsText}
@@ -433,7 +426,7 @@ export function PluginsDrawer({ open, onClose, onNotice }: PluginsDrawerProps) {
               </label>
               <label className="space-y-1">
                 <span className="text-[11px] text-ink-secondary">
-                  {t7("fieldEnvAllowlist")}
+                  {t("plugins.fieldEnvAllowlist")}
                 </span>
                 <textarea
                   value={draft.envAllowlistText}
@@ -455,7 +448,7 @@ export function PluginsDrawer({ open, onClose, onNotice }: PluginsDrawerProps) {
                 onClick={() => void handleRegister()}
               >
                 {registering && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                {registering ? t7("registering") : t7("registerSubmit")}
+                {registering ? t("plugins.registering") : t("plugins.registerSubmit")}
               </Button>
             </div>
           </div>
@@ -466,10 +459,10 @@ export function PluginsDrawer({ open, onClose, onNotice }: PluginsDrawerProps) {
           <div className="rounded-xl border border-dashed border-hairline p-8 text-center space-y-2">
             <Plug className="h-6 w-6 text-ink-muted mx-auto" />
             <div className="text-[13px] font-medium text-ink-primary">
-              {t7("emptyTitle")}
+              {t("plugins.emptyTitle")}
             </div>
             <p className="text-[12px] text-ink-muted max-w-[360px] mx-auto leading-relaxed">
-              {t7("emptyBody")}
+              {t("plugins.emptyBody")}
             </p>
           </div>
         ) : (
@@ -510,7 +503,7 @@ export function PluginsDrawer({ open, onClose, onNotice }: PluginsDrawerProps) {
                     <div className="rounded-lg bg-[var(--accent-rose-soft)] border border-accent-rose/35 p-2.5 flex items-start gap-2 text-[11.5px] text-accent-rose">
                       <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
                       <div className="space-y-0.5">
-                        <p>{t7("tamperedBanner")}</p>
+                        <p>{t("plugins.tamperedBanner")}</p>
                         {record.lastError && (
                           <p className="font-mono text-[10.5px] opacity-90 break-all">
                             {record.lastError}
@@ -524,30 +517,30 @@ export function PluginsDrawer({ open, onClose, onNotice }: PluginsDrawerProps) {
                   <div className="rounded-lg bg-canvas border border-hairline p-2.5 space-y-1 font-mono text-[11px] text-ink-secondary">
                     <div>
                       <span className="text-ink-muted font-sans mr-1.5">
-                        {t7("commandLabel")}:
+                        {t("plugins.commandLabel")}:
                       </span>
                       {record.manifest.command}{" "}
                       {record.manifest.args.join(" ")}
                     </div>
                     <div className="break-all">
                       <span className="text-ink-muted font-sans mr-1.5">
-                        {t7("entryPathLabel")}:
+                        {t("plugins.entryPathLabel")}:
                       </span>
                       {record.manifest.entryPath}
                     </div>
                     <div>
                       <span className="text-ink-muted font-sans mr-1.5">
-                        {t7("envAllowlistLabel")}:
+                        {t("plugins.envAllowlistLabel")}:
                       </span>
                       {record.manifest.envAllowlist.length > 0
                         ? record.manifest.envAllowlist.join(", ")
-                        : t7("envDefaultOnly")}
+                        : t("plugins.envDefaultOnly")}
                     </div>
                     {(record.manifest.manifestHash ||
                       record.manifest.entryHash) && (
                       <div className="text-[10px] text-ink-muted truncate">
                         <span className="font-sans mr-1.5">
-                          {t7("hashesLabel")}:
+                          {t("plugins.hashesLabel")}:
                         </span>
                         m:{record.manifest.manifestHash.slice(0, 12)} · e:
                         {record.manifest.entryHash.slice(0, 12)}
@@ -563,14 +556,14 @@ export function PluginsDrawer({ open, onClose, onNotice }: PluginsDrawerProps) {
                       <div className="flex items-center justify-between text-[11.5px] text-ink-secondary font-medium">
                         <span className="inline-flex items-center gap-1.5">
                           <Wrench className="h-3.5 w-3.5 text-accent-cool" />
-                          {t7("discoveredToolsTitle", {
+                          {t("plugins.discoveredToolsTitle", {
                             count: record.tools.length,
                           })}
                         </span>
                       </div>
                       {record.tools.length === 0 ? (
                         <p className="text-[11px] text-ink-muted">
-                          {t7("noToolsDiscovered")}
+                          {t("plugins.noToolsDiscovered")}
                         </p>
                       ) : (
                         <div className="space-y-1.5">
@@ -599,10 +592,10 @@ export function PluginsDrawer({ open, onClose, onNotice }: PluginsDrawerProps) {
                                         checked,
                                       )
                                     }
-                                    label={`${t7("autoApproveLabel")}: ${tool.name}`}
+                                    label={`${t("plugins.autoApproveLabel")}: ${tool.name}`}
                                   />
                                   <span className="text-[10.5px] text-ink-secondary">
-                                    {t7("autoApproveLabel")}
+                                    {t("plugins.autoApproveLabel")}
                                   </span>
                                 </div>
                               )}
@@ -610,7 +603,7 @@ export function PluginsDrawer({ open, onClose, onNotice }: PluginsDrawerProps) {
                           ))}
                           {record.status === "enabled" && (
                             <p className="text-[10.5px] text-ink-muted leading-snug">
-                              {t7("autoApproveHint")}
+                              {t("plugins.autoApproveHint")}
                             </p>
                           )}
                         </div>
@@ -633,7 +626,7 @@ export function PluginsDrawer({ open, onClose, onNotice }: PluginsDrawerProps) {
                           ) : (
                             <Play className="h-3 w-3 fill-current" />
                           )}
-                          {t7("step1ApproveButton")}
+                          {t("plugins.step1ApproveButton")}
                         </Button>
                       )}
                       {primaryStep === "enable_tools" && (
@@ -648,7 +641,7 @@ export function PluginsDrawer({ open, onClose, onNotice }: PluginsDrawerProps) {
                           ) : (
                             <CheckCircle2 className="h-3 w-3" />
                           )}
-                          {t7("step2EnableButton")}
+                          {t("plugins.step2EnableButton")}
                         </Button>
                       )}
                       {primaryStep === "disable" && (
@@ -659,7 +652,7 @@ export function PluginsDrawer({ open, onClose, onNotice }: PluginsDrawerProps) {
                           onClick={() => void handleDisable(id)}
                         >
                           <PowerOff className="h-3 w-3" />
-                          {t7("disableButton")}
+                          {t("plugins.disableButton")}
                         </Button>
                       )}
                     </div>
@@ -672,7 +665,7 @@ export function PluginsDrawer({ open, onClose, onNotice }: PluginsDrawerProps) {
                       className="text-ink-muted hover:text-accent-rose"
                     >
                       <Trash2 className="h-3 w-3" />
-                      {t7("deleteButton")}
+                      {t("common.delete")}
                     </Button>
                   </div>
                 </div>
@@ -683,7 +676,7 @@ export function PluginsDrawer({ open, onClose, onNotice }: PluginsDrawerProps) {
 
         <div className="flex items-center gap-1.5 text-[11px] text-ink-muted pt-1">
           <ShieldCheck className="h-3.5 w-3.5 text-accent-emerald shrink-0" />
-          <span>{t7("noexpGuardrailHint")}</span>
+          <span>{t("plugins.noexpGuardrailHint")}</span>
         </div>
       </div>
     </Drawer>

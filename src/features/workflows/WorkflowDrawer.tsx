@@ -283,7 +283,7 @@ export function WorkflowDrawer({
               <RefreshCw
                 className={cn("h-3 w-3", loadingBackgroundJobs && "animate-spin")}
               />
-              <span>{tr("bg.refresh")}</span>
+              <span>{tr("common.refresh")}</span>
             </Button>
           </div>
 
@@ -358,7 +358,7 @@ export function WorkflowDrawer({
                 <RefreshCw
                   className={cn("h-3 w-3", loadingWorkflow && "animate-spin")}
                 />
-                <span>{tr("bg.refresh")}</span>
+                <span>{tr("common.refresh")}</span>
               </Button>
             )}
           </div>
@@ -869,7 +869,7 @@ function BackgroundTaskCard({
               ) : (
                 <Square className="h-2.5 w-2.5 fill-current" />
               )}
-              <span>{tr("bg.stopTask")}</span>
+              <span>{tr("common.stop")}</span>
             </Button>
           )}
         </div>

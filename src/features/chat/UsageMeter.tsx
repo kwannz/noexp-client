@@ -36,7 +36,7 @@ export function UsageMeter({ usage }: UsageMeterProps) {
   }, [open]);
 
   const metrics = computeUsageMeterMetrics(usage);
-  const unknownLabel = t("usage.unknown");
+  const unknownLabel = t("common.unknown");
 
   const barColor =
     metrics.tone === "critical"

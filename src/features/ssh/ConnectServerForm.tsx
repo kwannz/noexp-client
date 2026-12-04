@@ -64,7 +64,7 @@ export function ConnectServerForm({ initialDestination = "", onConnected }: {
     {error && <p role="alert" className="break-words text-accent-rose">{error}</p>}
     <div className="flex justify-end">
       <Button type="submit" size="sm" variant="accent" disabled={!parsed.ok || busy}>
-        {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plug className="h-3.5 w-3.5" />}{t("env.connect")}
+        {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plug className="h-3.5 w-3.5" />}{t("common.connect")}
       </Button>
     </div>
   </form>;

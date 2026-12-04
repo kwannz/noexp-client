@@ -203,7 +203,7 @@ export function SlideEditor({ owner, documentId, initial, onDraft }: SlideEditor
         )}
       </div>
       <div className="mt-auto flex flex-wrap items-center gap-2 border-t border-hairline pt-3">
-        <Download className="h-3.5 w-3.5 text-ink-muted" aria-label={t("slides.export")} />
+        <Download className="h-3.5 w-3.5 text-ink-muted" aria-label={t("common.export")} />
         {EXPORT_FORMATS.map((format) => (
           <Button
             key={format}

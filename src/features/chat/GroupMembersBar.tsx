@@ -188,7 +188,7 @@ export function GroupMembersBar({ conversationId, models, className }: GroupMemb
                   .map((palace) => <option key={palace.id} value={palace.id}>{palace.name}</option>)}
               </select>
               {isStale(bot) && <span className="text-[11px] text-accent-warm">{t("group.palaceDeleted")}</span>}
-              <button type="button" aria-label={t("group.remove", { name: bot.name })} className="rounded p-1 hover:bg-subtle"
+              <button type="button" aria-label={t("common.removeNamed", { name: bot.name })} className="rounded p-1 hover:bg-subtle"
                 onClick={() => setDraft(rows.filter((_, at) => at !== index))}>
                 <Trash2 className="h-3.5 w-3.5" />
               </button>
@@ -201,8 +201,8 @@ export function GroupMembersBar({ conversationId, models, className }: GroupMemb
               <Plus className="h-3 w-3" />{t("group.add")}
             </button>
             <button type="button" disabled={saving} className="rounded-md bg-accent-warm px-2 py-0.5 text-white disabled:opacity-50"
-              onClick={() => void save()}>{saving ? t("group.saving") : t("group.save")}</button>
-            <button type="button" className="rounded-md px-2 py-0.5 hover:bg-subtle" onClick={() => { patch(conversationId, { editing: false }); setError(null); }}>{t("group.cancelEdit")}</button>
+              onClick={() => void save()}>{saving ? t("common.saving") : t("group.save")}</button>
+            <button type="button" className="rounded-md px-2 py-0.5 hover:bg-subtle" onClick={() => { patch(conversationId, { editing: false }); setError(null); }}>{t("common.cancel")}</button>
           </div>
         </div>
       )}

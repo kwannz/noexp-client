@@ -463,7 +463,7 @@ export function TasksDrawer({
             <RefreshCw
               className={loading ? "h-3 w-3 animate-spin" : "h-3 w-3"}
             />
-            {t3("tasks.refresh")}
+            {t3("common.refresh")}
           </Button>
         </div>
 
@@ -513,7 +513,7 @@ export function TasksDrawer({
                   onClick={() => void handleAddTodo()}
                 >
                   <Plus className="h-3 w-3" />
-                  {t3("tasks.todoAdd")}
+                  {t3("common.add")}
                 </Button>
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -615,7 +615,7 @@ export function TasksDrawer({
                       <button
                         type="button"
                         onClick={() => void deleteTodo(item.id)}
-                        aria-label={t3("tasks.delete")}
+                        aria-label={t3("common.delete")}
                         className="p-1 text-ink-muted hover:text-accent-rose"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
@@ -662,7 +662,7 @@ export function TasksDrawer({
                   onChange={(e) => setWorkTaskRoleFilter(e.target.value)}
                   className="h-7 rounded-lg border border-hairline bg-surface px-2 text-[11px] text-ink-primary"
                 >
-                  <option value="all">{t3("tasks.roleAll")}</option>
+                  <option value="all">{t3("common.allRoles")}</option>
                   {ASSIGNABLE_ROLE_IDS.map((r) => (
                     <option key={r} value={r}>
                       {r}
@@ -810,7 +810,7 @@ export function TasksDrawer({
 
                 <div className="space-y-1">
                   <span className="text-ink-secondary">
-                    {t3("tasks.fieldTags")}
+                    {t3("common.tags")}
                   </span>
                   <div className="flex items-center gap-1.5">
                     <input
@@ -861,7 +861,7 @@ export function TasksDrawer({
                       setFormError(null);
                     }}
                   >
-                    {t3("tasks.cancel")}
+                    {t3("common.cancel")}
                   </Button>
                   <Button
                     size="sm"

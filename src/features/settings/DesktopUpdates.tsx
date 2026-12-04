@@ -122,7 +122,7 @@ function UpdateSettings({ editor, savingSettings }: { editor: Editor; savingSett
               className="min-w-28 flex-1 rounded-md border border-hairline bg-canvas px-2 py-1.5 text-xs text-ink-primary" />
             {sourceError && !(editor.edited && !draft.trim()) && <Button type="button" size="sm" variant="ghost"
               disabled={saving || savingSettings || installing} onClick={() => updater.dispatch({ type: "edit", value: "" })}>{t("common.clear")}</Button>}
-            {editor.edited && <span role="status" className="text-ink-muted">{t("update.unsaved")}</span>}
+            {editor.edited && <span role="status" className="text-ink-muted">{t("common.unsaved")}</span>}
           </div>
           {(invalid || (!draft && state.info.defaultEndpoint && !isUpdateEndpoint(state.info.defaultEndpoint))) && <p role="alert" className="text-accent-rose">{t("update.invalidSource")}</p>}
           {state.info.defaultEndpoint && <p className="text-ink-muted">{t("update.sourceDefault")}</p>}
