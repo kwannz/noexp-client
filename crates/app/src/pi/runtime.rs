@@ -13,7 +13,7 @@ use kernel::{
     AppError, AppResult, Attachment, BrowserDriver, ComputerDriver, Conversation,
     ConversationTreeView, CredentialProvider, EventSink, FanoutSessionView, GroupMessageRequest,
     GroupRoundStarted, MessageRole, ModelClient, ReasoningEffort, RetryMessageRequest, RunPhase,
-    SendMessageRequest, Store as _, StreamingMessageSnapshot, WorkspaceHost,
+    SendMessageRequest, StreamingMessageSnapshot, WorkspaceHost,
 };
 use net::pi_gateway_proxy::PiGatewayProxy;
 use net::HttpModelClient;

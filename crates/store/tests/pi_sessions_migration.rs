@@ -811,10 +811,7 @@ fn full_rebuild_restores_branching_tree_without_mutating_tier2_metadata() {
         store.list_conversation_palaces(&conv.id).expect("m"),
         expected_mounts
     );
-    assert_eq!(
-        Store::list_group_bots(&store, &conv.id).expect("b"),
-        vec![bot]
-    );
+    assert_eq!(store.list_group_bots(&conv.id).expect("b"), vec![bot]);
     assert_eq!(store.get_schedule_job(&saved_job.id).expect("j"), saved_job);
     assert_eq!(
         store.get_workflow_state(&conv.id).expect("w"),

@@ -4,9 +4,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
-use kernel::{
-    AppError, AppResult, Attachment, EventSink, MessageQueueSnapshot, QueuedMessage, Store as _,
-};
+use kernel::{AppError, AppResult, Attachment, EventSink, MessageQueueSnapshot, QueuedMessage};
 
 use crate::wiring::AppContext;
 

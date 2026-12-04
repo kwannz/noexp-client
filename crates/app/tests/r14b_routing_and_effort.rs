@@ -10,7 +10,7 @@ use std::time::Duration;
 use app::AppContext;
 use kernel::{
     EventSink, ReasoningEffort, RunDonePayload, RunErrorPayload, RunEvent, SendMessageRequest,
-    Store, DEFAULT_MODEL_ID,
+    DEFAULT_MODEL_ID,
 };
 use tempfile::tempdir;
 use tokio::net::TcpListener;

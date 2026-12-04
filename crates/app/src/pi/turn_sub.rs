@@ -10,7 +10,7 @@ use drivers::pi::PiSessionTarget;
 use kernel::pi::{PiBuiltinTool, PiProxyEvent, PiSessionEvent};
 use kernel::{
     AppError, AppResult, ErrorClass, EventSink, GatewayReportedUsage, GroupBot, PermissionMode,
-    RunPhase, Store as _, TokenUsage,
+    RunPhase, TokenUsage,
 };
 use net::pi_gateway_proxy::PiProxyRunSpec;
 use tokio::sync::watch;

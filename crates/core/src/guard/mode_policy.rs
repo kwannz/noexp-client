@@ -1,14 +1,6 @@
-//! Centralized M5 3-Mode Permission Policy (`Plan`, `Collaborate`, `Yolo`) (Card 6.1, Layer 0).
-//!
-//! Single source of truth for EVERY cell of the M5 decision table (`docs/execution-manual.md@34ff896`):
-//! 1. Read/search workspace files & read-only commands: Allow / Allow / Allow.
-//! 2. Write/edit workspace files (inside workspace): Deny / Ask (conversation grant) / Allow.
-//! 3. Non-readonly commands (inside workspace): Deny / Ask (run/session grant) / Allow.
-//! 4. Writes/deletes outside workspace: Deny / Ask / Deny.
-//! 5. Fixed baseline actions (U8): Deny / Ask (Fixed layer, never auto-approved) / Ask (Fixed layer).
-//! 6. Arbitrary inline code (interpreters): Deny / Ask / Allow (with outside-workspace path checks).
-//! 7. Browser / SSH subsystems: Read-only allowed in Plan; per-subsystem rules in Collaborate & YOLO.
-//! 8. Delegation: sub-runs inherit parent mode verbatim.
+//! 职责：集中式 M5 三态权限策略表（`Plan`、`Collaborate`、`Yolo`，Layer 0）。
+//! 边界与依赖：位于 `crates/core/src/guard`，仅依赖 `kernel` 与同层 `workspace_sandbox`。
+//! 核心不变量/约束：`Plan` 对一切写文件、提交、变异命令与桌面控制默认拒绝；固定高危基线在任何模式下永不自动静默放行；`Yolo` 严格拒绝工作区外写删。
 
 use std::path::{Path, PathBuf};
 
@@ -19,7 +11,7 @@ use kernel::{
 use crate::guard::workspace_sandbox::{
     check_fixed_command_baseline, extract_effective_command_segments,
     is_read_only_inspection_command, matches_any_command_prefix, resolve_sandboxed_path,
-    suggest_command_prefix, PermissionVerdict,
+    strip_command_wrappers, suggest_command_prefix, tokenize_shell_segment, PermissionVerdict,
 };
 
 pub const RULE_PLAN_READONLY: &str = "perm.plan_readonly";
@@ -32,7 +24,6 @@ pub const RULE_ARBITRARY_CODE: &str = "perm.arbitrary_code";
 pub const RULE_OUTSIDE_WORKSPACE_WRITE: &str = "perm.outside_workspace_write";
 pub const RULE_YOLO_OUTSIDE_WORKSPACE_DENY: &str = "perm.yolo_outside_workspace_deny";
 
-/// Subsystem actions evaluated at the M5 mode layer before per-subsystem guards run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SubsystemAction {
     BrowserReadOnly,
@@ -41,7 +32,6 @@ pub enum SubsystemAction {
     SshMutating,
 }
 
-/// Every action category covered by the M5 permission table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum M5Action<'a> {
     ReadWorkspace { path: &'a Path },
@@ -50,7 +40,6 @@ pub enum M5Action<'a> {
     Subsystem(SubsystemAction),
 }
 
-/// Evaluation inputs for the centralized M5 decision table.
 #[derive(Debug, Clone, Copy)]
 pub struct ModePolicyContext<'a> {
     pub workspace_root: &'a Path,
@@ -60,7 +49,6 @@ pub struct ModePolicyContext<'a> {
     pub conversation_file_edits_granted: bool,
 }
 
-/// M5 Row 8: delegated sub-runs ALWAYS inherit the parent conversation's permission mode.
 pub fn delegated_permission_mode(parent_mode: PermissionMode) -> PermissionMode {
     parent_mode
 }
@@ -79,6 +67,22 @@ fn deny(
     }
 }
 
+fn ask(
+    reason: impl Into<String>,
+    suggested_prefix: Option<String>,
+    category: RiskCategory,
+    rule_layer: RuleLayer,
+    rule_id: impl Into<String>,
+) -> PermissionVerdict {
+    PermissionVerdict::Ask {
+        reason: reason.into(),
+        suggested_prefix,
+        category,
+        rule_layer,
+        rule_id: rule_id.into(),
+    }
+}
+
 fn static_code(code: &str) -> &'static str {
     match code {
         "GRD-030" => "GRD-030",
@@ -90,38 +94,16 @@ fn static_code(code: &str) -> &'static str {
         "PRM-011" => "PRM-011",
         "PRM-012" => "PRM-012",
         "PRM-013" => "PRM-013",
-        _other => "GRD-030",
+        _ => "GRD-030",
     }
 }
 
-/// Detects inline arbitrary-code interpreters (`node -e`, `python3 -c`, `sh -c`, `perl -e`, etc.).
 pub fn is_inline_arbitrary_code_command(command: &str) -> bool {
     for segment in extract_effective_command_segments(command) {
-        let tokens = split_simple_tokens(&segment);
-        if tokens.is_empty() {
+        let tokens = tokenize_shell_segment(&segment);
+        let Some((head, args)) = strip_command_wrappers(&tokens) else {
             continue;
-        }
-        let mut idx = 0usize;
-        while idx < tokens.len() {
-            let head = normalize_binary(&tokens[idx]);
-            if matches!(
-                head.as_str(),
-                "sudo" | "env" | "command" | "builtin" | "exec" | "nohup" | "time" | "nice"
-            ) {
-                idx += 1;
-                continue;
-            }
-            if tokens[idx].contains('=') && !tokens[idx].starts_with('-') {
-                idx += 1;
-                continue;
-            }
-            break;
-        }
-        if idx >= tokens.len() {
-            continue;
-        }
-        let head = normalize_binary(&tokens[idx]);
-        let args = &tokens[idx + 1..];
+        };
         let is_inline = match head.as_str() {
             "node" | "nodejs" | "bun" => args
                 .iter()
@@ -136,7 +118,7 @@ pub fn is_inline_arbitrary_code_command(command: &str) -> bool {
             "cmd" | "pwsh" | "powershell" => args
                 .iter()
                 .any(|a| matches!(a.to_ascii_lowercase().as_str(), "/c" | "-c" | "-command")),
-            _other => false,
+            _ => false,
         };
         if is_inline {
             return true;
@@ -145,68 +127,24 @@ pub fn is_inline_arbitrary_code_command(command: &str) -> bool {
     false
 }
 
-fn normalize_binary(token: &str) -> String {
-    let trimmed = token.trim().trim_matches(|c| c == '"' || c == '\'');
-    let unescaped = trimmed.trim_start_matches('\\');
-    let base = match unescaped.rsplit(['/', '\\']).next() {
-        Some(part) => part.to_ascii_lowercase(),
-        None => unescaped.to_ascii_lowercase(),
-    };
-    match base.strip_suffix(".exe") {
-        Some(stripped) => stripped.to_string(),
-        None => base,
-    }
-}
-
-fn split_simple_tokens(input: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut cur = String::new();
-    let (mut in_single, mut in_double) = (false, false);
-    let mut chars = input.chars().peekable();
-    while let Some(ch) = chars.next() {
-        match ch {
-            '\\' if !in_single => {
-                if let Some(next_ch) = chars.next() {
-                    cur.push(next_ch);
-                }
-            }
-            '\'' if !in_double => in_single = !in_single,
-            '"' if !in_single => in_double = !in_double,
-            c if c.is_whitespace() && !in_single && !in_double => {
-                if !cur.is_empty() {
-                    out.push(std::mem::take(&mut cur));
-                }
-            }
-            other => cur.push(other),
-        }
-    }
-    if !cur.is_empty() {
-        out.push(cur);
-    }
-    out
-}
-
-fn is_safe_device_sink(candidate: &str) -> bool {
-    matches!(
-        candidate,
-        "/dev/null" | "/dev/stdout" | "/dev/stderr" | "/dev/stdin" | "/dev/zero"
-    )
-}
-
 fn is_path_outside_workspace(raw_candidate: &str, workspace_root: &Path) -> bool {
     let clean = raw_candidate
         .trim()
         .trim_matches(|c| matches!(c, '"' | '\'' | ',' | ';' | ')' | '(' | ']' | '['));
-    if clean.is_empty() || is_safe_device_sink(clean) {
+    if clean.is_empty()
+        || matches!(
+            clean,
+            "/dev/null" | "/dev/stdout" | "/dev/stderr" | "/dev/stdin" | "/dev/zero"
+        )
+        || clean.starts_with("http://")
+        || clean.starts_with("https://")
+    {
         return false;
     }
-    if clean.starts_with("http://") || clean.starts_with("https://") {
-        return false;
-    }
-    if clean == "~" || clean.starts_with("~/") || clean.starts_with("~\\") {
-        return true;
-    }
-    if clean == ".."
+    if clean == "~"
+        || clean.starts_with("~/")
+        || clean.starts_with("~\\")
+        || clean == ".."
         || clean.starts_with("../")
         || clean.starts_with("..\\")
         || clean.contains("/../")
@@ -229,30 +167,21 @@ fn is_path_outside_workspace(raw_candidate: &str, workspace_root: &Path) -> bool
         return false;
     }
     if let Ok(canon_root) = std::fs::canonicalize(workspace_root) {
-        if candidate_path.starts_with(&canon_root) {
+        if candidate_path.starts_with(&canon_root)
+            || std::fs::canonicalize(&candidate_path).is_ok_and(|ct| ct.starts_with(&canon_root))
+        {
             return false;
-        }
-        if let Ok(canon_target) = std::fs::canonicalize(&candidate_path) {
-            if canon_target.starts_with(&canon_root) {
-                return false;
-            }
         }
     }
     true
 }
 
-/// Checks if a non-readonly command (including redirects and inline interpreter scripts)
-/// references a target path outside `workspace_root`.
 pub fn command_targets_outside_workspace(command: &str, workspace_root: &Path) -> bool {
-    // 1. Check redirection targets (`> target`, `>> target`, `1>target`, `2>target`).
     let bytes = command.as_bytes();
     let mut i = 0usize;
     while i < bytes.len() {
         if bytes[i] == b'>' {
-            let mut j = i + 1;
-            if j < bytes.len() && bytes[j] == b'>' {
-                j += 1;
-            }
+            let mut j = i + 1 + usize::from(bytes.get(i + 1) == Some(&b'>'));
             while j < bytes.len() && bytes[j].is_ascii_whitespace() {
                 j += 1;
             }
@@ -273,19 +202,12 @@ pub fn command_targets_outside_workspace(command: &str, workspace_root: &Path) -
         }
         i += 1;
     }
-
-    // 2. Check segment arguments (skipping index 0 binary head so `/bin/rm` is not mistaken for a target).
     for segment in extract_effective_command_segments(command) {
-        let tokens = split_simple_tokens(&segment);
-        for tok in tokens.iter().skip(1) {
-            let candidate = match tok.split_once('=') {
-                Some((_, val)) => val,
-                None => tok.as_str(),
-            };
+        for tok in tokenize_shell_segment(&segment).iter().skip(1) {
+            let candidate = tok.split_once('=').map_or(tok.as_str(), |(_, val)| val);
             if is_path_outside_workspace(candidate, workspace_root) {
                 return true;
             }
-            // Also scan quoted/embedded path literals inside inline script arguments (e.g. `open('/tmp/x','w')`).
             for piece in tok.split(|c: char| {
                 matches!(c, '\'' | '"' | '(' | ')' | ',' | ';' | ' ' | '\t' | '\n')
             }) {
@@ -303,22 +225,14 @@ pub fn command_targets_outside_workspace(command: &str, workspace_root: &Path) -
     false
 }
 
-/// Capabilities withheld by the M5 "Plan mode is read-only" rule. Every gate that decides
-/// whether a mode may write files or commit asks `mode_allows` or `require_mode_capability`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModeCapability {
-    /// Write, create, rename or delete workspace files, including write worktrees, file-mutating
-    /// tools, `post_edit` hooks and a writable terminal sandbox (`PRM-010`).
     FileWrite,
-    /// Create a Git commit and run its `pre_commit` hooks (`PRM-012`).
     GitCommit,
-    /// Desktop input, accessibility-tree observation or a whole-display capture (`PRM-015`).
-    /// Plan keeps only a screenshot of one authorised window.
     ComputerInput,
 }
 
 impl ModeCapability {
-    /// The rule's single code, user-facing message and rule id when Plan withholds it.
     fn plan_denial(self) -> (&'static str, &'static str, &'static str) {
         match self {
             Self::FileWrite => (
@@ -340,18 +254,14 @@ impl ModeCapability {
     }
 }
 
-/// Whether `mode` may exercise `capability`.
 pub fn mode_allows(mode: PermissionMode, capability: ModeCapability) -> bool {
-    match (mode, capability) {
-        (
-            PermissionMode::Plan,
-            ModeCapability::FileWrite | ModeCapability::GitCommit | ModeCapability::ComputerInput,
-        ) => false,
-        (PermissionMode::Collaborate | PermissionMode::Yolo, _) => true,
-    }
+    !matches!(mode, PermissionMode::Plan)
+        || !matches!(
+            capability,
+            ModeCapability::FileWrite | ModeCapability::GitCommit | ModeCapability::ComputerInput
+        )
 }
 
-/// Fails with the rule's single code and message when `mode` withholds `capability`.
 pub fn require_mode_capability(mode: PermissionMode, capability: ModeCapability) -> AppResult<()> {
     if mode_allows(mode, capability) {
         return Ok(());
@@ -360,8 +270,6 @@ pub fn require_mode_capability(mode: PermissionMode, capability: ModeCapability)
     Err(AppError::coded(code, ErrorClass::UserFixable, message))
 }
 
-/// M5 Row 7 for one SSH command, the single mode gate for the agent tool and the remote
-/// terminal: Plan allows read-only inspection and denies anything else (`PRM-013`).
 pub fn require_ssh_command_mode(mode: PermissionMode, command: &str) -> AppResult<()> {
     let action = if is_read_only_inspection_command(command) {
         SubsystemAction::SshReadOnly
@@ -384,7 +292,6 @@ pub fn require_ssh_command_mode(mode: PermissionMode, command: &str) -> AppResul
     }
 }
 
-/// M5 file-edit rule after validating the target within an existing or newly proposed workspace.
 pub(crate) fn file_write_permission(
     mode: PermissionMode,
     granted: bool,
@@ -395,21 +302,20 @@ pub(crate) fn file_write_permission(
         return deny(code, message, RuleLayer::Default, rule_id);
     }
     if mode == PermissionMode::Collaborate && !granted {
-        return PermissionVerdict::Ask {
-            reason: format!(
+        return ask(
+            format!(
                 "Collaborate mode requires confirmation before writing '{}'",
                 path.display()
             ),
-            suggested_prefix: None,
-            category: RiskCategory::DeleteData,
-            rule_layer: RuleLayer::Default,
-            rule_id: RULE_COLLABORATE_WRITE.to_string(),
-        };
+            None,
+            RiskCategory::DeleteData,
+            RuleLayer::Default,
+            RULE_COLLABORATE_WRITE,
+        );
     }
     PermissionVerdict::Allow
 }
 
-/// Single centralized M5 decision function covering every cell of the 3-mode permission table.
 pub fn evaluate_mode_policy(
     ctx: &ModePolicyContext<'_>,
     action: M5Action<'_>,
@@ -426,71 +332,41 @@ pub fn evaluate_mode_policy(
                 ),
             }
         }
-
         M5Action::WriteWorkspace { path } => {
             if let Err(err) = resolve_sandboxed_path(ctx.workspace_root, path, true) {
                 let code = static_code(err.code());
-                if code == "GRD-030" {
-                    // M5 Row 4: Writes/deletes outside workspace -> Plan: Deny, Collaborate: Ask, YOLO: Deny.
-                    return match ctx.mode {
-                        PermissionMode::Plan => deny(
-                            "GRD-030",
-                            format!("Plan mode denies write outside workspace: {}", path.display()),
-                            RuleLayer::Fixed,
-                            RULE_OUTSIDE_WORKSPACE_WRITE,
-                        ),
-                        PermissionMode::Collaborate => PermissionVerdict::Ask {
-                            reason: format!(
-                                "Write target '{}' is outside the bound workspace and requires explicit confirmation.",
-                                path.display()
-                            ),
-                            suggested_prefix: None,
-                            category: RiskCategory::DeleteData,
-                            rule_layer: RuleLayer::Fixed,
-                            rule_id: RULE_OUTSIDE_WORKSPACE_WRITE.to_string(),
-                        },
-                        PermissionMode::Yolo => deny(
-                            "GRD-030",
-                            format!(
-                                "YOLO mode strictly denies writes outside the bound workspace: {}",
-                                path.display()
-                            ),
-                            RuleLayer::Fixed,
-                            RULE_YOLO_OUTSIDE_WORKSPACE_DENY,
-                        ),
-                    };
-                }
-                if code == "GRD-031" {
-                    // M5 Row 5 (U8): Fixed sensitive path baseline -> Plan: Deny, Collaborate: Ask, YOLO: Ask.
-                    return match ctx.mode {
-                        PermissionMode::Plan => deny(
-                            "GRD-031",
-                            err.to_string(),
-                            RuleLayer::Fixed,
-                            "fixed.path_sandbox",
-                        ),
-                        PermissionMode::Collaborate | PermissionMode::Yolo => {
-                            PermissionVerdict::Ask {
-                                reason: err.to_string(),
-                                suggested_prefix: None,
-                                category: RiskCategory::ExternalSubmit,
-                                rule_layer: RuleLayer::Fixed,
-                                rule_id: "fixed.path_sandbox".to_string(),
-                            }
-                        }
-                    };
-                }
-                return deny(
-                    code,
-                    err.to_string(),
-                    RuleLayer::Fixed,
-                    "fixed.path_sandbox",
-                );
+                return match (code, ctx.mode) {
+                    ("GRD-030", PermissionMode::Plan) => deny(
+                        "GRD-030",
+                        format!("Plan mode denies write outside workspace: {}", path.display()),
+                        RuleLayer::Fixed,
+                        RULE_OUTSIDE_WORKSPACE_WRITE,
+                    ),
+                    ("GRD-030", PermissionMode::Collaborate) => ask(
+                        format!("Write target '{}' is outside the bound workspace and requires explicit confirmation.", path.display()),
+                        None,
+                        RiskCategory::DeleteData,
+                        RuleLayer::Fixed,
+                        RULE_OUTSIDE_WORKSPACE_WRITE,
+                    ),
+                    ("GRD-030", PermissionMode::Yolo) => deny(
+                        "GRD-030",
+                        format!("YOLO mode strictly denies writes outside the bound workspace: {}", path.display()),
+                        RuleLayer::Fixed,
+                        RULE_YOLO_OUTSIDE_WORKSPACE_DENY,
+                    ),
+                    ("GRD-031", PermissionMode::Collaborate | PermissionMode::Yolo) => ask(
+                        err.to_string(),
+                        None,
+                        RiskCategory::ExternalSubmit,
+                        RuleLayer::Fixed,
+                        "fixed.path_sandbox",
+                    ),
+                    _ => deny(code, err.to_string(), RuleLayer::Fixed, "fixed.path_sandbox"),
+                };
             }
-
             file_write_permission(ctx.mode, ctx.conversation_file_edits_granted, path)
         }
-
         M5Action::ExecCommand { command } => {
             let trimmed = command.trim();
             if trimmed.is_empty() {
@@ -509,47 +385,28 @@ pub fn evaluate_mode_policy(
                     "custom.command_deny_prefix",
                 );
             }
-
             let targets_outside = command_targets_outside_workspace(trimmed, ctx.workspace_root);
-
-            // M5 Row 5 (U8): Fixed safety baseline -> Plan: Deny, Collaborate: Ask, YOLO: Ask
-            // (If YOLO also targets writes/deletes outside workspace, Row 4 YOLO=Deny still wins!).
             if let Some(violation) = check_fixed_command_baseline(trimmed) {
                 return match ctx.mode {
-                    PermissionMode::Plan => deny(
-                        "GRD-033",
+                    PermissionMode::Plan => deny("GRD-033", violation.reason, RuleLayer::Fixed, violation.rule_id),
+                    PermissionMode::Yolo if targets_outside && violation.category == RiskCategory::DeleteData => deny(
+                        "GRD-030",
+                        format!("YOLO mode strictly denies destructive operations targeting paths outside the bound workspace: {trimmed}"),
+                        RuleLayer::Fixed,
+                        RULE_YOLO_OUTSIDE_WORKSPACE_DENY,
+                    ),
+                    PermissionMode::Collaborate | PermissionMode::Yolo => ask(
                         violation.reason,
+                        None,
+                        violation.category,
                         RuleLayer::Fixed,
                         violation.rule_id,
                     ),
-                    PermissionMode::Yolo
-                        if targets_outside && violation.category == RiskCategory::DeleteData =>
-                    {
-                        deny(
-                            "GRD-030",
-                            format!(
-                                "YOLO mode strictly denies destructive operations targeting paths outside the bound workspace: {trimmed}"
-                            ),
-                            RuleLayer::Fixed,
-                            RULE_YOLO_OUTSIDE_WORKSPACE_DENY,
-                        )
-                    }
-                    PermissionMode::Collaborate | PermissionMode::Yolo => PermissionVerdict::Ask {
-                        reason: violation.reason,
-                        suggested_prefix: None,
-                        category: violation.category,
-                        rule_layer: RuleLayer::Fixed,
-                        rule_id: violation.rule_id.to_string(),
-                    },
                 };
             }
-
-            // M5 Row 1: Strictly read-only workspace-scoped inspection commands -> Allow in all 3 modes.
             if is_read_only_inspection_command(trimmed) {
                 return PermissionVerdict::Allow;
             }
-
-            // M5 Row 4 & Row 6 target path enforcement: writes/deletes/scripts targeting outside workspace.
             if targets_outside {
                 return match ctx.mode {
                     PermissionMode::Plan => deny(
@@ -558,27 +415,21 @@ pub fn evaluate_mode_policy(
                         RuleLayer::Fixed,
                         RULE_OUTSIDE_WORKSPACE_WRITE,
                     ),
-                    PermissionMode::Collaborate => PermissionVerdict::Ask {
-                        reason: format!(
-                            "Command targets a path outside the bound workspace and requires confirmation: {trimmed}"
-                        ),
-                        suggested_prefix: None,
-                        category: RiskCategory::DeleteData,
-                        rule_layer: RuleLayer::Fixed,
-                        rule_id: RULE_OUTSIDE_WORKSPACE_WRITE.to_string(),
-                    },
+                    PermissionMode::Collaborate => ask(
+                        format!("Command targets a path outside the bound workspace and requires confirmation: {trimmed}"),
+                        None,
+                        RiskCategory::DeleteData,
+                        RuleLayer::Fixed,
+                        RULE_OUTSIDE_WORKSPACE_WRITE,
+                    ),
                     PermissionMode::Yolo => deny(
                         "GRD-030",
-                        format!(
-                            "YOLO mode strictly denies commands targeting paths outside the bound workspace: {trimmed}"
-                        ),
+                        format!("YOLO mode strictly denies commands targeting paths outside the bound workspace: {trimmed}"),
                         RuleLayer::Fixed,
                         RULE_YOLO_OUTSIDE_WORKSPACE_DENY,
                     ),
                 };
             }
-
-            // M5 Row 6: Arbitrary code (inline interpreters) — target path checks above already passed.
             if is_inline_arbitrary_code_command(trimmed) {
                 return match ctx.mode {
                     PermissionMode::Plan => deny(
@@ -587,20 +438,16 @@ pub fn evaluate_mode_policy(
                         RuleLayer::Default,
                         RULE_PLAN_READONLY_CMD,
                     ),
-                    PermissionMode::Collaborate => PermissionVerdict::Ask {
-                        reason: format!(
-                            "Collaborate mode requires confirmation before executing inline code: {trimmed}"
-                        ),
-                        suggested_prefix: None,
-                        category: RiskCategory::HighRiskSsh,
-                        rule_layer: RuleLayer::Default,
-                        rule_id: RULE_ARBITRARY_CODE.to_string(),
-                    },
+                    PermissionMode::Collaborate => ask(
+                        format!("Collaborate mode requires confirmation before executing inline code: {trimmed}"),
+                        None,
+                        RiskCategory::HighRiskSsh,
+                        RuleLayer::Default,
+                        RULE_ARBITRARY_CODE,
+                    ),
                     PermissionMode::Yolo => PermissionVerdict::Allow,
                 };
             }
-
-            // M5 Row 3: Non-readonly workspace commands.
             match ctx.mode {
                 PermissionMode::Plan => deny(
                     "PRM-012",
@@ -614,28 +461,19 @@ pub fn evaluate_mode_policy(
                     {
                         PermissionVerdict::Allow
                     } else {
-                        PermissionVerdict::Ask {
-                            reason: format!(
-                                "Collaborate mode requires confirmation before executing: {trimmed}"
-                            ),
-                            suggested_prefix: suggest_command_prefix(trimmed),
-                            category: RiskCategory::HighRiskSsh,
-                            rule_layer: RuleLayer::Default,
-                            rule_id: RULE_COMMAND_CONFIRM.to_string(),
-                        }
+                        ask(
+                            format!("Collaborate mode requires confirmation before executing: {trimmed}"),
+                            suggest_command_prefix(trimmed),
+                            RiskCategory::HighRiskSsh,
+                            RuleLayer::Default,
+                            RULE_COMMAND_CONFIRM,
+                        )
                     }
                 }
                 PermissionMode::Yolo => PermissionVerdict::Allow,
             }
         }
-
         M5Action::Subsystem(sub) => match (sub, ctx.mode) {
-            // M5 Row 7: Browser/SSH read-only allowed in Plan; mutating denied in Plan;
-            // Collaborate & YOLO both defer identically to per-subsystem guards (never relaxed by YOLO).
-            (
-                SubsystemAction::BrowserReadOnly | SubsystemAction::SshReadOnly,
-                PermissionMode::Plan,
-            ) => PermissionVerdict::Allow,
             (SubsystemAction::BrowserMutating, PermissionMode::Plan) => deny(
                 "PRM-013",
                 "Plan mode is read-only and blocks mutating browser actions (click/fill).",
@@ -648,13 +486,7 @@ pub fn evaluate_mode_policy(
                 RuleLayer::Default,
                 RULE_PLAN_READONLY_SUBSYSTEM,
             ),
-            (
-                SubsystemAction::BrowserReadOnly
-                | SubsystemAction::BrowserMutating
-                | SubsystemAction::SshReadOnly
-                | SubsystemAction::SshMutating,
-                PermissionMode::Collaborate | PermissionMode::Yolo,
-            ) => PermissionVerdict::Allow,
+            _ => PermissionVerdict::Allow,
         },
     }
 }

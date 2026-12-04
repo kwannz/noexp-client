@@ -269,16 +269,6 @@ fn fresh_open_initializes_canonical_baseline_and_roundtrips_all_domain_tables() 
         .grant_conversation_file_edit(&conv.id)
         .expect("grant file edit");
     assert!(store.has_conversation_file_edit_grant(&conv.id).unwrap());
-    store
-        .save_skill_approval("/tmp/demo-workspace", "release-skill", "sha256-digest")
-        .expect("save skill approval");
-    assert_eq!(
-        store
-            .get_skill_approval("/tmp/demo-workspace", "release-skill")
-            .unwrap()
-            .as_deref(),
-        Some("sha256-digest")
-    );
 
     let saved_job = store
         .save_schedule_job(&ScheduleJob {

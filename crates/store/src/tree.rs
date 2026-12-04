@@ -12,6 +12,55 @@ use kernel::{
 use kernel::{AppError, AppResult};
 
 impl SqliteStore {
+    pub fn get_tree_view(&self, conversation_id: &str) -> AppResult<ConversationTreeView> {
+        TreeEngine::new(self.clone()).get_tree_view(conversation_id)
+    }
+
+    pub fn get_active_path(&self, conversation_id: &str) -> AppResult<Vec<MessageNode>> {
+        self.get_active_path_nodes(conversation_id)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_message_branch(
+        &self,
+        conversation_id: &str,
+        parent_id: Option<String>,
+        role: MessageRole,
+        model: Option<String>,
+        content: String,
+        reasoning: Option<String>,
+        attachments: Vec<Attachment>,
+        token_usage: Option<TokenUsage>,
+    ) -> AppResult<MessageNode> {
+        TreeEngine::new(self.clone()).add_message_branch(
+            conversation_id,
+            parent_id,
+            role,
+            model,
+            content,
+            reasoning,
+            attachments,
+            token_usage,
+        )
+    }
+
+    pub fn fork_conversation(
+        &self,
+        conversation_id: &str,
+        from_message_id: Option<&str>,
+        live_messages: &dyn Fn() -> Vec<kernel::StreamingMessageSnapshot>,
+    ) -> AppResult<Conversation> {
+        TreeEngine::new(self.clone()).fork_conversation(
+            conversation_id,
+            from_message_id,
+            live_messages,
+        )
+    }
+
+    pub fn get_token_budget(&self, conversation_id: &str) -> AppResult<TokenBudget> {
+        TreeEngine::new(self.clone()).get_token_budget(conversation_id)
+    }
+
     pub fn switch_branch(
         &self,
         conversation_id: &str,

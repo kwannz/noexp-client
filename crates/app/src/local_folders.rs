@@ -3,7 +3,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use core::guard::workspace_files::{bindable_directory, protected, text_path, WorkspaceDirectory};
-use kernel::{AppError, AppResult, Store};
+use kernel::{AppError, AppResult};
 
 use crate::AppContext;
 

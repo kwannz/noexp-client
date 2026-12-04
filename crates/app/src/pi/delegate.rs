@@ -9,7 +9,7 @@ use chrono::Utc;
 use kernel::pi::{PiBuiltinTool, PiProxyEvent};
 use kernel::{
     AppResult, EventSink, GlobalConfig, ModelStreamRequest, PermissionMode, RunPhase,
-    RunTraceEvent, Store as _, TokenUsage,
+    RunTraceEvent, TokenUsage,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};

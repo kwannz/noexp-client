@@ -182,24 +182,6 @@ impl SqliteStore {
         Ok(())
     }
 
-    pub fn update_run_tool_state(
-        &self,
-        run_id: &str,
-        tool_name: &str,
-        status: &str,
-    ) -> AppResult<()> {
-        let conn = self.lock_conn()?;
-        let now = Utc::now().to_rfc3339();
-        conn.execute(
-            "UPDATE runs
-             SET last_tool_name = ?2, last_tool_status = ?3, updated_at = ?4
-             WHERE run_id = ?1",
-            params![run_id, tool_name, status, now],
-        )
-        .db()?;
-        Ok(())
-    }
-
     /// Startup crash recovery (Card 1.7 / M18 R5):
     /// Transitions every in-progress run (from `runs` and any unclosed `run_start` in `run_trace`)
     /// to terminal `interrupted`, writes `tool_interrupted` (unknown outcome) if a tool call was

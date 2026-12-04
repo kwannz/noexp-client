@@ -10,9 +10,9 @@ use crate::tools::spec::{
     ActiveToolFlags, ToolSpec,
 };
 
-pub(crate) const EGO_BROWSER_RUN_TOOL_NAME: &str = "ego_browser_run";
-pub(crate) const SSH_EXEC_TOOL_NAME: &str = "ssh_exec";
-pub(crate) const REMEMBER_TOOL_NAME: &str = "remember";
+pub const EGO_BROWSER_RUN_TOOL_NAME: &str = "ego_browser_run";
+pub const SSH_EXEC_TOOL_NAME: &str = "ssh_exec";
+pub const REMEMBER_TOOL_NAME: &str = "remember";
 pub const DELEGATE_TOOL_NAME: &str = "delegate";
 pub const COMPUTER_OBSERVE_TOOL_NAME: &str = "computer_observe";
 pub const COMPUTER_ACT_TOOL_NAME: &str = "computer_act";

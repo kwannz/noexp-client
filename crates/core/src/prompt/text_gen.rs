@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::context::aux_turn::{aux_turn, AUX_TURN_TIMEOUT};
+use crate::context::recall::{sanitize_single_line_metadata, wrap_untrusted_block};
 use crate::context::stored_output::clip_chars;
 
 pub const MAX_COMMIT_STAT_CHARS: usize = 6_000;
@@ -62,90 +63,6 @@ Rules:\n\
 \n\
 Reply with exactly one JSON object and nothing else:\n\
 { \"branch\": \"...\" }";
-
-fn escape_untrusted_boundary(content: &str, tag: &str) -> String {
-    let mut out = String::with_capacity(content.len());
-    let lower = content.to_ascii_lowercase();
-    let bytes = content.as_bytes();
-    let lower_bytes = lower.as_bytes();
-    let tag_lower = tag.to_ascii_lowercase();
-    let exact_patterns = [
-        format!("<{tag_lower}"),
-        format!("</{tag_lower}"),
-        "<system".to_string(),
-        "</system".to_string(),
-    ];
-
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'<' {
-            let slice_lower = &lower_bytes[i..];
-            let is_untrusted_tag =
-                slice_lower.starts_with(b"<untrusted_") || slice_lower.starts_with(b"</untrusted_");
-            let matched = is_untrusted_tag
-                || exact_patterns.iter().any(|pat| {
-                    let pb = pat.as_bytes();
-                    if !slice_lower.starts_with(pb) {
-                        return false;
-                    }
-                    match slice_lower.get(pb.len()) {
-                        None => true,
-                        Some(&next) => {
-                            next == b'>'
-                                || next == b'/'
-                                || next.is_ascii_whitespace()
-                                || next == b'_'
-                        }
-                    }
-                });
-            if matched {
-                out.push_str("&lt;");
-                i += 1;
-                continue;
-            }
-        }
-        if let Some(ch) = content[i..].chars().next() {
-            out.push(ch);
-            i += ch.len_utf8();
-        } else {
-            break;
-        }
-    }
-    out
-}
-
-fn wrap_untrusted_block(tag: &str, attrs: &str, body: &str) -> String {
-    let escaped = escape_untrusted_boundary(body, tag);
-    let attrs_trimmed = attrs.trim();
-    if attrs_trimmed.is_empty() {
-        format!("<{tag}>\n{escaped}\n</{tag}>")
-    } else {
-        format!("<{tag} {attrs_trimmed}>\n{escaped}\n</{tag}>")
-    }
-}
-
-fn sanitize_single_line_metadata(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    let mut prev_space = true;
-    for ch in raw.chars() {
-        if ch == '<' || ch == '>' {
-            continue;
-        }
-        if ch.is_control() || ch == '\u{2028}' || ch == '\u{2029}' || ch.is_whitespace() {
-            if !prev_space {
-                out.push(' ');
-                prev_space = true;
-            }
-            continue;
-        }
-        out.push(ch);
-        prev_space = false;
-    }
-    if out.ends_with(' ') {
-        out.pop();
-    }
-    out
-}
 
 fn strip_markdown_code_fence(input: &str) -> &str {
     let trimmed = input.trim();

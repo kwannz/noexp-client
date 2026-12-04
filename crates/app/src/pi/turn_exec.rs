@@ -11,7 +11,7 @@ use drivers::pi::PiSessionTarget;
 use kernel::pi::{PiBuiltinTool, PiProxyEvent, PiSessionEvent};
 use kernel::{
     AppError, AppResult, Attachment, DirectDelegation, ErrorClass, EventSink, GatewayReportedUsage,
-    MessageRole, ReasoningEffort, RunPhase, Store as _,
+    MessageRole, ReasoningEffort, RunPhase,
 };
 use net::pi_gateway_proxy::{PiProxyRunLease, PiProxyRunSpec};
 use serde_json::{json, Value};

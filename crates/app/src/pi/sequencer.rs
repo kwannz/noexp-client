@@ -478,6 +478,7 @@ impl PiRunSequencer {
                 st.terminal_proxy_error = Some((code, detail, upstream_accepted));
             }
             PiProxyEvent::Usage(usage) => {
+                let is_root = self.parent_run_id.is_none() && self.role.is_none();
                 let usage_ev = {
                     let mut st = self.lock_state();
                     if st.closed {
@@ -488,7 +489,6 @@ impl PiRunSequencer {
                     self.usage_tracker.as_ref().map(|tracker| {
                         let seq = st.next_seq;
                         st.next_seq += 1;
-                        let is_root = self.parent_run_id.is_none() && self.role.is_none();
                         RunEvent::UsageUpdate(tracker.record_turn_usage(
                             &self.run_id,
                             &self.conversation_id,
@@ -502,6 +502,20 @@ impl PiRunSequencer {
                         ))
                     })
                 };
+                if is_root {
+                    if let Ok(epoch) = self.store.context_epoch(&self.conversation_id) {
+                        if let Err(err) = self.store.record_request_usage(
+                            &self.conversation_id,
+                            &self.run_id,
+                            &self.message_id,
+                            epoch,
+                            &usage,
+                            kernel::PromptCacheKey::Sent,
+                        ) {
+                            tracing::debug!(error = %err, "Failed to record per-request usage");
+                        }
+                    }
+                }
                 if let Some(ev) = usage_ev {
                     self.sink.emit(ev);
                 }

@@ -6,8 +6,6 @@ use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
-#[cfg(test)]
-use std::time::Duration;
 
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
@@ -28,16 +26,6 @@ pub(crate) trait TaskResourceLockLease: Send + Sync {
 
 tokio::task_local! {
     static ACTIVE_ASK_LOCK_LEASE: Arc<dyn TaskResourceLockLease>;
-}
-
-/// Runs `fut` with `lease` registered as the active task's resource lock lease so any nested
-/// `AskGate::ask_and_wait` releases it before waiting on user approval and re-acquires afterward.
-#[cfg(test)]
-pub(crate) async fn scope_ask_lock_lease<F: Future>(
-    lease: Arc<dyn TaskResourceLockLease>,
-    fut: F,
-) -> F::Output {
-    ACTIVE_ASK_LOCK_LEASE.scope(lease, fut).await
 }
 
 /// Wire-compatible resolution payload delivered to an awaiting caller.
@@ -239,18 +227,6 @@ impl AskGate {
             armed: true,
         };
         (req, rx, guard)
-    }
-
-    /// Backwards-compatible registration helper returning `(AskRequest, Receiver)`.
-    #[cfg(test)]
-    pub(crate) fn request_approval(
-        &self,
-        req: AskRequest,
-    ) -> (AskRequest, oneshot::Receiver<AskDecision>) {
-        let (registered, rx, mut guard) = self.register_guarded(None, req);
-        // Legacy callers manage cleanup via `cancel_pending`; disarm so drop does not remove early.
-        guard.disarm();
-        (registered, rx)
     }
 
     /// Unified waiting entrypoint (Section 6.2 / R-08):
@@ -505,39 +481,22 @@ impl AskGate {
             .remove(conversation_id);
     }
 
-    /// Backwards-compatible resolver (`approved: bool, note: Option<String>`).
     pub fn resolve_approval(
         &self,
         request_id: &str,
         approved: bool,
         note: Option<String>,
     ) -> Result<bool, AppError> {
-        let decision = if approved {
-            KernelDecision::ApproveOnce
-        } else {
-            KernelDecision::Deny { note: note.clone() }
-        };
-        let Some(pending) = self.lock_state().pending.remove(request_id) else {
-            return Ok(false);
-        };
-        let resolved_at = Utc::now().to_rfc3339();
-        let mut delivered = false;
-        for (_, sender) in pending.waiters {
-            let payload = AskDecision {
-                request_id: request_id.to_string(),
-                approved,
-                decision: decision.clone(),
-                note: note.clone(),
-                resolved_at: resolved_at.clone(),
-            };
-            if sender.send(payload).is_ok() {
-                delivered = true;
-            }
-        }
-        Ok(delivered)
+        self.resolve_with_decision(
+            request_id,
+            if approved {
+                KernelDecision::ApproveOnce
+            } else {
+                KernelDecision::Deny { note }
+            },
+        )
     }
 
-    /// Returns all currently pending confirmation requests ordered deterministically.
     pub fn list_pending(&self) -> Vec<AskRequest> {
         let mut items: Vec<AskRequest> = self
             .lock_state()
@@ -552,45 +511,57 @@ impl AskGate {
         });
         items
     }
-
-    /// Removes a pending request without resolving it.
-    #[cfg(test)]
-    pub(crate) fn cancel_pending(&self, request_id: &str) -> bool {
-        self.lock_state().pending.remove(request_id).is_some()
-    }
-
-    /// Legacy timeout-based helper kept for unit tests.
-    #[cfg(test)]
-    pub(crate) async fn await_decision(
-        rx: oneshot::Receiver<AskDecision>,
-        timeout: Duration,
-    ) -> Result<(), AppError> {
-        match tokio::time::timeout(timeout, rx).await {
-            Ok(Ok(decision)) if decision.approved => Ok(()),
-            Ok(Ok(decision)) => {
-                let reason = decision
-                    .note
-                    .filter(|n| !n.trim().is_empty())
-                    .unwrap_or_else(|| "Rejected by user".to_string());
-                Err(AppError::ApprovalRejected(format!(
-                    "Approval request {} rejected: {reason}",
-                    decision.request_id
-                )))
-            }
-            Ok(Err(_)) => Err(AppError::ApprovalRejected(
-                "Approval request was cancelled before a decision was made".to_string(),
-            )),
-            Err(_) => Err(AppError::ApprovalRejected(format!(
-                "Approval request timed out after {}s",
-                timeout.as_secs()
-            ))),
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
+
+    async fn scope_ask_lock_lease<F: Future>(
+        lease: Arc<dyn TaskResourceLockLease>,
+        fut: F,
+    ) -> F::Output {
+        ACTIVE_ASK_LOCK_LEASE.scope(lease, fut).await
+    }
+
+    impl AskGate {
+        pub(crate) fn request_approval(
+            &self,
+            req: AskRequest,
+        ) -> (AskRequest, oneshot::Receiver<AskDecision>) {
+            let (registered, rx, mut guard) = self.register_guarded(None, req);
+            guard.disarm();
+            (registered, rx)
+        }
+
+        pub(crate) fn cancel_pending(&self, request_id: &str) -> bool {
+            self.lock_state().pending.remove(request_id).is_some()
+        }
+
+        pub(crate) async fn await_decision(
+            rx: oneshot::Receiver<AskDecision>,
+            timeout: Duration,
+        ) -> Result<(), AppError> {
+            match tokio::time::timeout(timeout, rx).await {
+                Ok(Ok(d)) if d.approved => Ok(()),
+                Ok(Ok(d)) => Err(AppError::ApprovalRejected(format!(
+                    "Approval request {} rejected: {}",
+                    d.request_id,
+                    d.note
+                        .filter(|n| !n.trim().is_empty())
+                        .unwrap_or_else(|| "Rejected by user".into())
+                ))),
+                Ok(Err(_)) => Err(AppError::ApprovalRejected(
+                    "Approval request was cancelled before a decision was made".into(),
+                )),
+                Err(_) => Err(AppError::ApprovalRejected(format!(
+                    "Approval request timed out after {}s",
+                    timeout.as_secs()
+                ))),
+            }
+        }
+    }
 
     fn sample_req(conv: &str, preview: &str, rule_layer: RuleLayer) -> AskRequest {
         AskRequest {

@@ -1,4 +1,4 @@
-use kernel::{MessageRole, PermissionMode, ReasoningEffort, Store, WorkspaceProvisionStep};
+use kernel::{MessageRole, PermissionMode, ReasoningEffort, WorkspaceProvisionStep};
 use serde_json::json;
 use store::{SecretBackendMode, SqliteStore, TreeEngine};
 

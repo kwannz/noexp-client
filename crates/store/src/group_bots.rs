@@ -58,7 +58,7 @@ fn validate(bots: &[GroupBot]) -> AppResult<()> {
 }
 
 impl SqliteStore {
-    pub(crate) fn read_group_bots(&self, conversation_id: &str) -> AppResult<Vec<GroupBot>> {
+    pub fn list_group_bots(&self, conversation_id: &str) -> AppResult<Vec<GroupBot>> {
         let conn = self.lock_conn()?;
         let mut stmt = conn.prepare(
             "SELECT id, name, model_id, role, reasoning_effort, palace_id FROM conversation_bots
@@ -80,11 +80,7 @@ impl SqliteStore {
     }
 
     /// Replaces the whole member list in one transaction.
-    pub(crate) fn replace_group_bots(
-        &self,
-        conversation_id: &str,
-        bots: &[GroupBot],
-    ) -> AppResult<()> {
+    pub fn save_group_bots(&self, conversation_id: &str, bots: &[GroupBot]) -> AppResult<()> {
         validate(bots)?;
         let mut conn = self.lock_conn()?;
         let tx = conn.transaction().db()?;
@@ -117,7 +113,7 @@ impl SqliteStore {
     }
 
     /// An assistant node written by one group member.
-    pub(crate) fn insert_bot_reply(
+    pub fn add_bot_reply(
         &self,
         conversation_id: &str,
         parent_id: &str,

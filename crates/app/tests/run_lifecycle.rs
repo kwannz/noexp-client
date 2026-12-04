@@ -9,9 +9,7 @@ use std::time::Duration;
 mod responses;
 mod support;
 
-use kernel::{
-    EventSink, MessageRole, RunEvent, RunPhase, SendMessageRequest, Store, DEFAULT_MODEL_ID,
-};
+use kernel::{EventSink, MessageRole, RunEvent, RunPhase, SendMessageRequest, DEFAULT_MODEL_ID};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::sync::Notify;

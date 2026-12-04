@@ -9,6 +9,81 @@ pub const MAX_MEMORY_ENTRY_CHARS: usize = 2000;
 pub const DEFAULT_RECALL_BUDGET_TOKENS: usize = 2000;
 pub const DEFAULT_RECALL_LIMIT: usize = 8;
 
+/// Neutralizes forged `<untrusted_*>` / `</untrusted_*>` and `<system>` / `</system>` boundary tags.
+pub fn escape_untrusted_boundary(content: &str, tag: &str) -> String {
+    let mut out = String::with_capacity(content.len());
+    let lower = content.to_ascii_lowercase();
+    let bytes = content.as_bytes();
+    let lower_bytes = lower.as_bytes();
+    let tag_lower = tag.to_ascii_lowercase();
+    let exact = [
+        format!("<{tag_lower}"),
+        format!("</{tag_lower}"),
+        "<system".to_string(),
+        "</system".to_string(),
+    ];
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'<' {
+            let s = &lower_bytes[i..];
+            let matched = s.starts_with(b"<untrusted_")
+                || s.starts_with(b"</untrusted_")
+                || exact.iter().any(|pat| {
+                    let pb = pat.as_bytes();
+                    s.starts_with(pb)
+                        && s.get(pb.len()).is_none_or(|&n| {
+                            n == b'>' || n == b'/' || n.is_ascii_whitespace() || n == b'_'
+                        })
+                });
+            if matched {
+                out.push_str("&lt;");
+                i += 1;
+                continue;
+            }
+        }
+        let Some(ch) = content[i..].chars().next() else {
+            break;
+        };
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+/// Wraps untrusted content inside `<tag attrs>\n...\n</tag>` with forged closing tags escaped.
+pub fn wrap_untrusted_block(tag: &str, attrs: &str, body: &str) -> String {
+    let escaped = escape_untrusted_boundary(body, tag);
+    let attrs_trimmed = attrs.trim();
+    if attrs_trimmed.is_empty() {
+        format!("<{tag}>\n{escaped}\n</{tag}>")
+    } else {
+        format!("<{tag} {attrs_trimmed}>\n{escaped}\n</{tag}>")
+    }
+}
+
+pub fn sanitize_single_line_metadata(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut prev_space = true;
+    for ch in raw.chars() {
+        if ch == '<' || ch == '>' {
+            continue;
+        }
+        if ch.is_control() || ch == '\u{2028}' || ch == '\u{2029}' || ch.is_whitespace() {
+            if !prev_space {
+                out.push(' ');
+                prev_space = true;
+            }
+            continue;
+        }
+        out.push(ch);
+        prev_space = false;
+    }
+    if out.ends_with(' ') {
+        out.pop();
+    }
+    out
+}
+
 const FORBIDDEN_BOUNDARY_TAGS: &[&str] = &[
     "system",
     "assistant",

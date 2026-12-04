@@ -83,46 +83,6 @@ impl SqliteStore {
         })
     }
 
-    /// CREAO-12: grounding evidence from a run. Writes only the evidence columns, so a copy of
-    /// the plan read before the run never rewrites the stage, steps or revision reviewed since.
-    pub fn save_workflow_evidence(&self, state: &WorkflowState) -> AppResult<()> {
-        let conv_id = state.conversation_id.trim();
-        if conv_id.is_empty() {
-            return Err(AppError::InvalidInput(
-                "WorkflowState conversation_id cannot be empty".to_string(),
-            ));
-        }
-        let warnings_json = serde_json::to_string(&state.grounding_warnings)?;
-        let read_files_json = serde_json::to_string(&state.read_files)?;
-        let verified_cmds_json = serde_json::to_string(&state.verified_commands)?;
-        let conn = self.lock_conn()?;
-        conn.execute(
-            "INSERT INTO workflow_states (
-                conversation_id, stage, summary, steps_json, grounding_warnings_json,
-                read_files_json, verified_commands_json, updated_at,
-                verification_json, open_questions_json
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
-             ON CONFLICT(conversation_id) DO UPDATE SET
-                grounding_warnings_json = excluded.grounding_warnings_json,
-                read_files_json = excluded.read_files_json,
-                verified_commands_json = excluded.verified_commands_json",
-            params![
-                conv_id,
-                workflow_stage_str(state.stage),
-                state.summary,
-                serde_json::to_string(&state.steps)?,
-                warnings_json,
-                read_files_json,
-                verified_cmds_json,
-                Utc::now().to_rfc3339(),
-                serde_json::to_string(&state.verification)?,
-                serde_json::to_string(&state.open_questions)?,
-            ],
-        )
-        .db()?;
-        Ok(())
-    }
-
     pub fn save_workflow_state(&self, state: &WorkflowState) -> AppResult<WorkflowState> {
         let conv_id = state.conversation_id.trim();
         if conv_id.is_empty() {

@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use kernel::{
     AppError, AppResult, EventSink, MessageQueueSnapshot, QueuedMessageStatus, RunEvent,
-    RunStartedResponse, SendMessageRequest, Store as _,
+    RunStartedResponse, SendMessageRequest,
 };
 use serde_json::{json, Value};
 use uuid::Uuid;

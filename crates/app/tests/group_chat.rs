@@ -10,7 +10,7 @@ use tokio::sync::{mpsc, Notify};
 use app::Command;
 use kernel::{
     EventSink, GroupBot, GroupMessageRequest, GroupMode, GroupRoundStarted, GroupStop,
-    GroupTurnEnd, RunEvent, Store as _,
+    GroupTurnEnd, RunEvent,
 };
 mod group_chat_peer;
 mod support;

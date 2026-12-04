@@ -31,7 +31,7 @@ use kernel::pi::{
 use kernel::{
     AppResult, AskDecision, AskKind, AskRequest, BrowserAction, BrowserDriver, ComputerDriver,
     EventSink, MemoryStore, ModelClient, PermissionMode, RiskCategory, RuleLayer, RunEvent,
-    RunPhase, SshExecRequest, Store as _, WorkspaceHost,
+    RunPhase, SshExecRequest, WorkspaceHost,
 };
 use serde_json::{json, Value};
 use store::SqliteStore;

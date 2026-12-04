@@ -10,7 +10,6 @@ pub mod delegate;
 pub mod registry;
 pub mod routed_task_id;
 pub mod spec;
-pub mod specialist_roles;
 pub mod ssh_manager;
 pub mod ssh_reconnect;
 pub mod ssh_trust;
@@ -21,22 +20,12 @@ pub use computer_tools::{
     verify_computer_snapshot_after_capture, verify_computer_snapshot_result_privacy,
     verify_computer_target_privacy,
 };
-pub use delegate::{
-    BuiltInRole, RoleLimits, BUILDER_ROLE_TEMPLATE, GENERAL_ROLE_TEMPLATE, OPERATOR_ROLE_TEMPLATE,
-    RESEARCHER_ROLE_TEMPLATE, ROLE_TEMPLATE_VERSION, VERIFIER_ROLE_TEMPLATE,
-};
+pub use delegate::{BuiltInRole, RoleLimits, ROLE_TEMPLATE_VERSION};
 pub use registry::{
     COMPUTER_ACT_TOOL_NAME, COMPUTER_OBSERVE_TOOL_NAME, COMPUTER_SCREENSHOT_TOOL_NAME,
-    DELEGATE_TOOL_NAME,
+    DELEGATE_TOOL_NAME, EGO_BROWSER_RUN_TOOL_NAME, REMEMBER_TOOL_NAME, SSH_EXEC_TOOL_NAME,
 };
 pub use spec::{active_tool_specs_with_flags, ActiveToolFlags, ToolSpec};
-pub use specialist_roles::{
-    SpecialistRoleProfile, OPERATIONS_SPECIALIST_ALLOWED_TOOLS, OPERATIONS_SPECIALIST_LIMITS,
-    OPERATIONS_SPECIALIST_PROFILE, OPERATIONS_SPECIALIST_ROLE_TEMPLATE,
-    RESEARCH_SCIENTIST_ALLOWED_TOOLS, RESEARCH_SCIENTIST_LIMITS, RESEARCH_SCIENTIST_PROFILE,
-    RESEARCH_SCIENTIST_ROLE_TEMPLATE, SOFTWARE_ENGINEER_ALLOWED_TOOLS, SOFTWARE_ENGINEER_LIMITS,
-    SOFTWARE_ENGINEER_PROFILE, SOFTWARE_ENGINEER_ROLE_TEMPLATE, SPECIALIST_ROLE_PROFILES,
-};
 pub use ssh_manager::{SshManager, DEFAULT_SSH_TIMEOUT_SECS, SSH_CANCELLED_REMOTE_NOTICE};
 pub use ssh_trust::{
     build_trust_host_ask_request, request_trust_host_and_persist, HostKeyChallenge,

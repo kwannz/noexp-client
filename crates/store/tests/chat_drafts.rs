@@ -1,6 +1,6 @@
 use std::sync::{Arc, Barrier};
 
-use kernel::{Store, StoredChatDraft};
+use kernel::StoredChatDraft;
 use rusqlite::Connection;
 use store::{SecretBackendMode, SqliteStore, TreeEngine};
 

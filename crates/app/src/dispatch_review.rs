@@ -19,7 +19,7 @@ use core::prompt::text_gen::{
 };
 use kernel::{
     AppError, AppResult, AskKind, AskRequest, ErrorClass, EventSink, MessageNode, MessageRole,
-    RiskCategory, RuleLayer, RunErrorPayload, RunEvent, Store, StructuredDiff,
+    RiskCategory, RuleLayer, RunErrorPayload, RunEvent, StructuredDiff,
 };
 
 use crate::wiring::AppContext;

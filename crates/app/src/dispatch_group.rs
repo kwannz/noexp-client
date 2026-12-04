@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use kernel::{
     AppResult, EventSink, GroupBot, GroupMessageRequest, GroupRoundStarted, MemoryBackendKind,
-    PalaceConfig, Store as _,
+    PalaceConfig,
 };
 
 use crate::wiring::AppContext;

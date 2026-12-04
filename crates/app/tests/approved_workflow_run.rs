@@ -214,16 +214,6 @@ fn only_the_reviewed_revision_starts_one_tracked_cancellable_run() {
         .await
         .expect("the run reports cancelled");
         gateway.await.unwrap();
-
-        // Grounding evidence written from a stale copy never rewrites the reviewed plan.
-        let mut stale = draft.clone();
-        stale.read_files.push("navigation.ts".into());
-        ctx.store.save_workflow_evidence(&stale).unwrap();
-        let persisted = ctx.get_workflow_state(&conv.id).unwrap();
-        assert_eq!(persisted.stage, WorkflowStage::Execute);
-        assert_eq!(persisted.steps[0].title, "Restore focus on close");
-        assert_eq!(persisted.updated_at, reapproved.updated_at);
-        assert!(persisted.read_files.contains(&"navigation.ts".into()));
     });
 }
 

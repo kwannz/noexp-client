@@ -1,5 +1,5 @@
 //! GC-01: group members and reply authors live in the one conversation database.
-use kernel::{GroupBot, MessageRole, ReasoningEffort, Store};
+use kernel::{GroupBot, MessageRole, ReasoningEffort};
 use store::{SecretBackendMode, SqliteStore, TreeEngine};
 
 fn bot(id: &str, name: &str, model: &str) -> GroupBot {
