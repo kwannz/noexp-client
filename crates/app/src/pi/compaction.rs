@@ -197,13 +197,16 @@ async fn execute_manual_compaction_inner(
         proxy_port: args.proxy.port(),
     })?;
 
-    let (grant, _proxy_lease, _sideband_rx) = args.proxy.issue_run_grant(PiProxyRunSpec {
-        run_id: format!("compact-{}", uuid::Uuid::new_v4().simple()),
-        conversation_id: conv.id.clone(),
-        prompt_cache_key: Some(conv.id.clone()),
-        declared_tools: Vec::new(),
-        cancel_rx: Some(args.cancel_rx.clone()),
-    })?;
+    let (grant, _proxy_lease, _sideband_rx) = args.proxy.issue_scoped_run_grant(
+        PiProxyRunSpec {
+            run_id: format!("compact-{}", uuid::Uuid::new_v4().simple()),
+            conversation_id: conv.id.clone(),
+            prompt_cache_key: Some(conv.id.clone()),
+            declared_tools: Vec::new(),
+            cancel_rx: Some(args.cancel_rx.clone()),
+        },
+        net::pi_gateway_proxy::WsLaneKind::Compaction,
+    )?;
 
     let saved_segment: Arc<Mutex<Option<CompactionSegment>>> = Arc::new(Mutex::new(None));
     let bridge_err: Arc<Mutex<Option<AppError>>> = Arc::new(Mutex::new(None));

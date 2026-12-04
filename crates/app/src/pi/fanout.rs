@@ -606,9 +606,12 @@ fn map_branch_exec_outcome(
     GatewayReportedUsage,
     u64,
 ) {
+    let row = |st: &str, ver: String, reply: String, err: Option<String>, u, dur| {
+        (st.to_owned(), ver, reply, err, u, dur)
+    };
     match exec_res {
-        Ok(out) if out.cancelled => (
-            "cancelled".into(),
+        Ok(out) if out.cancelled => row(
+            "cancelled",
             "cancelled".into(),
             out.content,
             None,
@@ -625,36 +628,39 @@ fn map_branch_exec_outcome(
             };
             let (parsed_status, conclusion) = parse_structured_conclusion(&out.content);
             match parsed_status.as_deref() {
-                Some("failed") => (
-                    "failed".into(),
-                    "failed".into(),
-                    conclusion.clone(),
-                    Some(if conclusion.is_empty() {
+                Some("failed") => {
+                    let msg = if conclusion.is_empty() {
                         "Model reported task failed".into()
                     } else {
-                        conclusion
-                    }),
-                    out.reported_usage,
-                    out.duration_ms,
-                ),
-                Some("incomplete") => (
-                    "incomplete".into(),
+                        conclusion.clone()
+                    };
+                    row(
+                        "failed",
+                        "failed".into(),
+                        conclusion,
+                        Some(msg),
+                        out.reported_usage,
+                        out.duration_ms,
+                    )
+                }
+                Some("incomplete") => row(
+                    "incomplete",
                     bash_ver,
                     conclusion,
                     None,
                     out.reported_usage,
                     out.duration_ms,
                 ),
-                Some("cancelled") => (
-                    "cancelled".into(),
+                Some("cancelled") => row(
+                    "cancelled",
                     "cancelled".into(),
                     conclusion,
                     None,
                     out.reported_usage,
                     out.duration_ms,
                 ),
-                _ => (
-                    "completed".into(),
+                _ => row(
+                    "completed",
                     bash_ver,
                     conclusion,
                     None,
@@ -663,8 +669,8 @@ fn map_branch_exec_outcome(
                 ),
             }
         }
-        Err(err) => (
-            "failed".into(),
+        Err(err) => row(
+            "failed",
             "failed".into(),
             String::new(),
             Some(err.to_string()),

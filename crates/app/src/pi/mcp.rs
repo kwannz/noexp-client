@@ -271,76 +271,25 @@ async fn discover_mcp_tools_in_dir(
     let mut servers = serde_json::Map::new();
     servers.insert(server_name.clone(), build_single_mcp_server_entry(manifest));
     let models_json = json!({
-        "providers": {
-            PI_PROVIDER_ID: {
-                "name": "NOEXP MCP Probe",
-                "baseUrl": "http://127.0.0.1:9/v1",
-                "api": "openai-responses",
-                "apiKey": "probe-unused",
-                "models": [{
-                    "id": config.default_model,
-                    "name": config.default_model,
-                    "reasoning": false,
-                    "input": ["text"],
-                    "cost": { "input": 0.0, "output": 0.0, "cacheRead": 0.0, "cacheWrite": 0.0 },
-                    "contextWindow": 128_000,
-                    "maxTokens": 4_096
-                }]
-            }
-        }
+        "providers": { PI_PROVIDER_ID: {
+            "name": "NOEXP MCP Probe", "baseUrl": "http://127.0.0.1:9/v1", "api": "openai-responses", "apiKey": "probe-unused",
+            "models": [{ "id": config.default_model, "name": config.default_model, "reasoning": false, "input": ["text"],
+                "cost": { "input": 0.0, "output": 0.0, "cacheRead": 0.0, "cacheWrite": 0.0 }, "contextWindow": 128_000, "maxTokens": 4_096 }]
+        }}
     });
     let settings_json = json!({
-        "defaultProvider": PI_PROVIDER_ID,
-        "defaultModel": config.default_model,
-        "defaultThinkingLevel": "off",
-        "defaultProjectTrust": "never",
-        "quietStartup": true,
-        "compaction": { "enabled": false },
-        "retry": { "enabled": false, "maxRetries": 0 }
+        "defaultProvider": PI_PROVIDER_ID, "defaultModel": config.default_model, "defaultThinkingLevel": "off",
+        "defaultProjectTrust": "never", "quietStartup": true, "compaction": { "enabled": false }, "retry": { "enabled": false, "maxRetries": 0 }
     });
-    fs::write(
-        probe_dir.join("models.json"),
-        serde_json::to_vec_pretty(&models_json)?,
-    )?;
-    fs::write(
-        probe_dir.join("settings.json"),
-        serde_json::to_vec_pretty(&settings_json)?,
-    )?;
-    fs::write(
-        probe_dir.join("mcp.json"),
-        serde_json::to_vec_pretty(&json!({ "mcpServers": servers }))?,
-    )?;
-
-    let mut spec = build_launch_spec(LaunchSpecParams {
-        paths,
-        agent_dir_override: Some(probe_dir.to_path_buf()),
-        cwd: paths.scratch_workspace_dir.clone(),
-        workspace_root: Some(paths.scratch_workspace_dir.clone()),
-        session: PiSessionTarget::Ephemeral,
-        mode: PermissionMode::Plan,
-        model_id: &config.default_model,
-        thinking_level: "off",
-        tools: Vec::new(),
-        exclude_tools: Vec::new(),
-        system_prompt: None,
-        append_system_prompts: Vec::new(),
-        skills: Vec::new(),
-        enable_builtin_mcp: true,
-        proxy_port: 9,
-    })?;
-    if is_http_mcp_command(&manifest.command) {
-        spec.sandbox.allow_outbound_network = true;
-    }
-    let entry_trimmed = manifest.entry_path.trim();
-    if !entry_trimmed.is_empty() {
-        let ep = Path::new(entry_trimmed);
-        if ep.is_file()
-            && is_allowed_mcp_host_file_path(ep, &paths.data_dir, kernel::home_dir().as_deref())
-        {
-            spec.sandbox.read_only_paths.push(ep.to_path_buf());
-        }
+    for (name, val) in [
+        ("models.json", models_json),
+        ("settings.json", settings_json),
+        ("mcp.json", json!({ "mcpServers": servers })),
+    ] {
+        fs::write(probe_dir.join(name), serde_json::to_vec_pretty(&val)?)?;
     }
 
+    let spec = build_mcp_probe_launch_spec(paths, probe_dir, &config.default_model, manifest)?;
     let proc = PiProcess::spawn(&spec, None)?;
     let cmd_res = proc
         .send_command(
@@ -409,4 +358,92 @@ async fn discover_mcp_tools_in_dir(
         });
     }
     Ok(out)
+}
+
+fn build_mcp_probe_launch_spec(
+    paths: &PiRuntimePaths,
+    probe_dir: &Path,
+    model_id: &str,
+    manifest: &PluginManifest,
+) -> AppResult<drivers::pi::PiLaunchSpec> {
+    let mut spec = build_launch_spec(LaunchSpecParams {
+        paths,
+        agent_dir_override: Some(probe_dir.to_path_buf()),
+        cwd: paths.scratch_workspace_dir.clone(),
+        workspace_root: Some(paths.scratch_workspace_dir.clone()),
+        session: PiSessionTarget::Ephemeral,
+        mode: PermissionMode::Plan,
+        model_id,
+        thinking_level: "off",
+        tools: Vec::new(),
+        exclude_tools: Vec::new(),
+        system_prompt: None,
+        append_system_prompts: Vec::new(),
+        skills: Vec::new(),
+        enable_builtin_mcp: true,
+        proxy_port: 9,
+    })?;
+    spec.sandbox.loopback_proxy_port = None;
+    if is_http_mcp_command(&manifest.command) {
+        spec.sandbox.allow_outbound_network = true;
+    }
+    let entry_trimmed = manifest.entry_path.trim();
+    if !entry_trimmed.is_empty() {
+        let ep = Path::new(entry_trimmed);
+        if ep.is_file()
+            && is_allowed_mcp_host_file_path(ep, &paths.data_dir, kernel::home_dir().as_deref())
+        {
+            spec.sandbox.read_only_paths.push(ep.to_path_buf());
+        }
+    }
+    Ok(spec)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stdio_mcp_probe_clears_loopback_proxy_port_while_http_mcp_enables_outbound() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let paths = PiRuntimePaths::from_data_dir(&tmp.path().join("data"));
+        paths.ensure_dirs().expect("ensure dirs");
+        let probe_dir = tmp.path().join("probe");
+        fs::create_dir_all(&probe_dir).expect("probe dir");
+
+        let stdio_manifest = PluginManifest {
+            id: "stdio-demo".into(),
+            name: "Stdio Demo".into(),
+            version: "0.1.0".into(),
+            description: String::new(),
+            command: "node".into(),
+            args: vec!["server.mjs".into()],
+            entry_path: String::new(),
+            env_allowlist: Vec::new(),
+            manifest_hash: String::new(),
+            entry_hash: String::new(),
+        };
+        let stdio_spec = build_mcp_probe_launch_spec(
+            &paths,
+            &probe_dir,
+            kernel::DEFAULT_MODEL_ID,
+            &stdio_manifest,
+        )
+        .expect("stdio probe spec");
+        assert_eq!(stdio_spec.sandbox.loopback_proxy_port, None);
+        assert!(!stdio_spec.sandbox.allow_outbound_network);
+        assert!(stdio_spec.sandbox.read_only_workspace);
+
+        let mut http_manifest = stdio_manifest;
+        http_manifest.command = "https://mcp.example.com/sse".into();
+        let http_spec = build_mcp_probe_launch_spec(
+            &paths,
+            &probe_dir,
+            kernel::DEFAULT_MODEL_ID,
+            &http_manifest,
+        )
+        .expect("http probe spec");
+        assert_eq!(http_spec.sandbox.loopback_proxy_port, None);
+        assert!(http_spec.sandbox.allow_outbound_network);
+    }
 }

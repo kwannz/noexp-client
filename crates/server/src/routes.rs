@@ -6,10 +6,11 @@ use std::collections::VecDeque;
 use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use app::{AppContext, SequencedStreamEvent};
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{ConnectInfo, FromRequest, Query, Request, State};
 use axum::http::header::{
@@ -157,11 +158,8 @@ fn parse_last_event_id(headers: &HeaderMap, query: &EventsQuery) -> Option<u64> 
         .or(query.since_seq)
 }
 
-fn format_sse_sequenced_frame(item: &SequencedStreamEvent) -> String {
-    match serde_json::to_string(&item.event) {
-        Ok(json_line) => format!("id: {}\ndata: {json_line}\n\n", item.stream_id),
-        Err(err) => format!(": serialize_error {err}\n\n"),
-    }
+fn shared_sse_frame_bytes(item: &Arc<SequencedStreamEvent>) -> Bytes {
+    Bytes::from_owner(Arc::clone(item.sse_frame()))
 }
 
 async fn replay_events_handler(
@@ -195,9 +193,9 @@ async fn replay_events_handler(
 struct EventsStreamState {
     send_connected: bool,
     pending_resync: Option<u64>,
-    backlog: VecDeque<SequencedStreamEvent>,
+    backlog: VecDeque<Arc<SequencedStreamEvent>>,
     last_sent_id: u64,
-    rx: tokio::sync::broadcast::Receiver<SequencedStreamEvent>,
+    rx: tokio::sync::broadcast::Receiver<Arc<SequencedStreamEvent>>,
     shutdown_rx: watch::Receiver<bool>,
     keepalive: tokio::time::Interval,
 }
@@ -223,16 +221,18 @@ async fn events_handler(
     let served_build = read_dist_build_id(&state.dist_dir).await;
     let since_stream_id = parse_last_event_id(&headers, &query);
     let sub = state.ctx.subscribe_events_from(since_stream_id);
+    drop(sub.rx);
+    drop(sub.backlog);
     let initial_state = EventsStreamState {
         send_connected: true,
         pending_resync: sub.resync_required.then_some(sub.head_stream_id),
-        backlog: VecDeque::from(sub.backlog),
+        backlog: VecDeque::from(sub.shared_backlog),
         last_sent_id: if sub.resync_required {
             0
         } else {
             since_stream_id.unwrap_or(0)
         },
-        rx: sub.rx,
+        rx: sub.shared_rx,
         shutdown_rx: state.shutdown_rx.clone(),
         keepalive: tokio::time::interval(Duration::from_secs(EVENT_KEEPALIVE_SECS)),
     };
@@ -244,19 +244,22 @@ async fn events_handler(
         if st.send_connected {
             st.keepalive.tick().await;
             st.send_connected = false;
-            return Some((Ok::<String, Infallible>(": connected\n\n".to_string()), st));
+            return Some((
+                Ok::<Bytes, Infallible>(Bytes::from_static(b": connected\n\n")),
+                st,
+            ));
         }
         if let Some(head_stream_id) = st.pending_resync.take() {
             return Some((
-                Ok(format!(
+                Ok(Bytes::from(format!(
                     "data: {{\"event\":\"system:resync\",\"payload\":{{\"reason\":\"gap_evicted\",\"headStreamId\":{head_stream_id}}}}}\n\n"
-                )),
+                ))),
                 st,
             ));
         }
         if let Some(item) = st.backlog.pop_front() {
             st.last_sent_id = st.last_sent_id.max(item.stream_id);
-            return Some((Ok(format_sse_sequenced_frame(&item)), st));
+            return Some((Ok(shared_sse_frame_bytes(&item)), st));
         }
         loop {
             tokio::select! {
@@ -265,20 +268,20 @@ async fn events_handler(
                 recv_res = st.rx.recv() => match recv_res {
                     Ok(item) if item.stream_id > st.last_sent_id => {
                         st.last_sent_id = item.stream_id;
-                        return Some((Ok(format_sse_sequenced_frame(&item)), st));
+                        return Some((Ok(shared_sse_frame_bytes(&item)), st));
                     }
                     Ok(_) => continue,
                     Err(RecvError::Lagged(skipped)) => {
                         return Some((
-                            Ok(format!(
+                            Ok(Bytes::from(format!(
                                 "data: {{\"event\":\"system:lagged\",\"payload\":{{\"skipped\":{skipped}}}}}\n\n"
-                            )),
+                            ))),
                             st,
                         ));
                     }
                     Err(RecvError::Closed) => return None,
                 },
-                _ = st.keepalive.tick() => return Some((Ok(": keepalive\n\n".to_string()), st)),
+                _ = st.keepalive.tick() => return Some((Ok(Bytes::from_static(b": keepalive\n\n")), st)),
             }
         }
     });

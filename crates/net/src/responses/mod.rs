@@ -3,9 +3,10 @@
 //! 核心不变量/约束：自动续传最多 3 次且跨续传按位或累计 `context_overflow`；`prompt_cache_key` 仅在结构化参数错误明确指向该字段时按账户停用。
 
 mod events;
-mod request;
+pub(crate) mod request;
 mod websocket;
 pub(crate) use websocket::Sessions;
+pub use websocket::{WsLaneKind, WsPoolKey, DEFAULT_WS_IDLE_TTL};
 #[cfg(test)]
 mod tests;
 
@@ -407,6 +408,7 @@ async fn transport(
                 cancel,
                 emit,
                 send_cache_key,
+                client.ws_scope.as_ref(),
             )
             .await?
             {

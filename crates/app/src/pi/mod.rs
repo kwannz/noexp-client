@@ -21,6 +21,7 @@ mod tests;
 mod turn_exec;
 mod turn_sub;
 
+pub use bridge::{should_materialize_turn_checkpoint, LazyTurnCheckpoint};
 pub(crate) use config::{verify_pi_sidecar_ready, PiRuntimePaths};
 pub use credentials::AppCredentialProvider;
 pub(crate) use projector::{

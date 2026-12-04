@@ -18,7 +18,7 @@ use core::guard::mode_policy::{
     evaluate_mode_policy, mode_allows, require_ssh_command_mode, M5Action, ModeCapability,
     ModePolicyContext, SubsystemAction,
 };
-use core::guard::workspace_sandbox::{is_read_only_inspection_command, PermissionVerdict};
+use core::guard::workspace_sandbox::PermissionVerdict;
 use core::tools::{
     ComputerControl, COMPUTER_ACT_TOOL_NAME, COMPUTER_OBSERVE_TOOL_NAME,
     COMPUTER_SCREENSHOT_TOOL_NAME, DELEGATE_TOOL_NAME, EGO_BROWSER_RUN_TOOL_NAME,
@@ -101,6 +101,25 @@ pub(crate) struct DelegateCallSpec {
 
 pub const RULE_MEMORY_TAINTED_WRITE: &str = "memory_tainted_write";
 
+/// Conservative per-turn lazy Git checkpoint state (`phase-06`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LazyTurnCheckpoint {
+    Unneeded,
+    Created(String),
+}
+
+/// Conservative materialization rule: triggers synchronously before the first allowed `edit`,
+/// `write`, `bash` (including `UserBash`), or external `mcp__*` tool call in a turn.
+pub fn should_materialize_turn_checkpoint(op: PiBridgeOp, req: &BeforeToolCallRequest) -> bool {
+    let tn = req.tool_name.as_str();
+    op == PiBridgeOp::UserBash
+        || req.kind == BeforeToolCallKind::UserBash
+        || tn == PiBuiltinTool::Bash.as_str()
+        || tn == PiBuiltinTool::Edit.as_str()
+        || tn == PiBuiltinTool::Write.as_str()
+        || tn.starts_with("mcp__")
+}
+
 pub(crate) fn conversation_has_untrusted_tool_history(
     store: &SqliteStore,
     conversation_id: &str,
@@ -158,7 +177,7 @@ pub(crate) struct PiTurnBridgeContext {
     pub(crate) allow_delegation: bool,
     pub(crate) max_tool_steps: Option<u32>,
     pub(crate) cancel_rx: watch::Receiver<bool>,
-    turn_checkpoint_ref: Arc<Mutex<Option<String>>>,
+    lazy_checkpoint: Arc<tokio::sync::Mutex<(LazyTurnCheckpoint, bool)>>,
     bash_exit_codes: Arc<Mutex<Vec<i32>>>,
     tainted_by_untrusted: Arc<AtomicBool>,
     tampered_mcp: Arc<AtomicBool>,
@@ -214,7 +233,10 @@ impl PiTurnBridgeContext {
             allow_delegation,
             max_tool_steps: None,
             cancel_rx,
-            turn_checkpoint_ref: Arc::new(Mutex::new(None)),
+            lazy_checkpoint: Arc::new(tokio::sync::Mutex::new((
+                LazyTurnCheckpoint::Unneeded,
+                false,
+            ))),
             bash_exit_codes: Arc::new(Mutex::new(Vec::new())),
             tainted_by_untrusted: Arc::new(AtomicBool::new(initial_taint)),
             tampered_mcp: Arc::new(AtomicBool::new(false)),
@@ -332,27 +354,86 @@ impl PiTurnBridgeContext {
             .permission_mode)
     }
 
-    async fn ensure_turn_checkpoint(&self, label_hint: &str) -> Option<String> {
+    fn report_checkpoint_error(&self, err: &AppError) {
+        self.sequencer.record_trace(
+            "turn_checkpoint_unavailable",
+            Some(err.code()),
+            &format!("could not inspect workspace: {err}"),
+        );
+        self.sequencer.emit_non_terminal_error(
+            err.code(),
+            format!("Running with no checkpoint (could not inspect workspace): {err}"),
+        );
+    }
+
+    async fn ensure_turn_checkpoint(&self) -> Option<String> {
         if !self.has_bound_workspace {
             return None;
         }
-        if let Some(ref existing) = *lock_std(&self.turn_checkpoint_ref) {
+        let host = self.workspace_host.as_ref()?;
+        let mut guard = self.lazy_checkpoint.lock().await;
+        if let LazyTurnCheckpoint::Created(ref existing) = guard.0 {
             return Some(existing.clone());
         }
-        let host = self.workspace_host.as_ref()?;
+        if std::mem::replace(&mut guard.1, true) {
+            return None;
+        }
         let cwd_str = self.workspace_cwd.to_string_lossy().into_owned();
-        let cp = host
+        match host.inspect_workspace(&cwd_str, None).await {
+            Ok(st) if !st.is_git_repo => {
+                self.sequencer.record_trace(
+                    "turn_checkpoint_unavailable",
+                    None,
+                    "bound folder is not a Git repository",
+                );
+                return None;
+            }
+            Err(err) => {
+                self.report_checkpoint_error(&err);
+                return None;
+            }
+            Ok(_) => {}
+        }
+        let user_turns = self
+            .store
+            .get_active_path(&self.conversation_id)
+            .map(|p| {
+                p.iter()
+                    .filter(|m| m.role == kernel::MessageRole::User)
+                    .count()
+            })
+            .unwrap_or(1);
+        let turn_idx = u32::try_from(user_turns).map_or(u32::MAX, |n| n.max(1));
+        match host
             .create_turn_checkpoint(
                 &self.conversation_id,
                 &cwd_str,
-                self.sequencer.current_turn(),
-                label_hint,
+                turn_idx,
+                &format!("Turn {turn_idx}"),
             )
             .await
-            .ok()?;
-        let saved = self.store.save_git_checkpoint(&cp).unwrap_or(cp);
-        *lock_std(&self.turn_checkpoint_ref) = Some(saved.snapshot_ref.clone());
-        Some(saved.snapshot_ref)
+        {
+            Ok(cp) => {
+                let saved = self
+                    .store
+                    .save_git_checkpoint(&cp)
+                    .map(|s| {
+                        self.sequencer.record_trace(
+                            "turn_checkpoint",
+                            None,
+                            &format!("turn={turn_idx} id={} files={}", s.id, s.files_changed),
+                        );
+                        s
+                    })
+                    .unwrap_or(cp);
+                guard.0 = LazyTurnCheckpoint::Created(saved.snapshot_ref.clone());
+                Some(saved.snapshot_ref)
+            }
+            Err(err) => {
+                self.report_checkpoint_error(&err);
+                None
+            }
+        }
     }
 
     fn deny_traced(&self, code: &str, detail: impl Into<String>) -> BeforeToolCallDecision {
@@ -494,9 +575,14 @@ impl PiTurnBridgeContext {
                 ));
             }
         };
-        let decision = self.evaluate_before_tool_call_inner(op, &parsed).await;
-        if decision.allow && parsed.tool_name != bridged_tool_names().remember {
-            self.mark_tainted_by_untrusted();
+        let mut decision = self.evaluate_before_tool_call_inner(op, &parsed).await;
+        if decision.allow {
+            if should_materialize_turn_checkpoint(op, &parsed) {
+                decision.checkpoint_ref = self.ensure_turn_checkpoint().await;
+            }
+            if parsed.tool_name != bridged_tool_names().remember {
+                self.mark_tainted_by_untrusted();
+            }
         }
         decision
     }
@@ -577,11 +663,7 @@ impl PiTurnBridgeContext {
                 }
             }
             let verdict = evaluate_mode_policy(&policy_ctx, M5Action::ExecCommand { command: cmd });
-            let mut decision = self.verdict_to_decision(verdict, false).await;
-            if decision.allow && !is_read_only_inspection_command(cmd) {
-                decision.checkpoint_ref = self.ensure_turn_checkpoint("pre-bash").await;
-            }
-            return decision;
+            return self.verdict_to_decision(verdict, false).await;
         }
 
         if parsed.tool_name == PiBuiltinTool::Read.as_str()
@@ -636,11 +718,7 @@ impl PiTurnBridgeContext {
                     path: Path::new(raw_path),
                 },
             );
-            let mut decision = self.verdict_to_decision(verdict, true).await;
-            if decision.allow {
-                decision.checkpoint_ref = self.ensure_turn_checkpoint("pre-write").await;
-            }
-            return decision;
+            return self.verdict_to_decision(verdict, true).await;
         }
 
         if parsed.tool_name.starts_with("mcp__") {
@@ -695,7 +773,7 @@ impl PiTurnBridgeContext {
             }
 
             let corpus = format!("{} {}", parsed.tool_name, parsed.input);
-            let mut decision = if let Some(rule_dec) = self
+            if let Some(rule_dec) = self
                 .check_target_user_rules(
                     "plugin",
                     &corpus,
@@ -704,27 +782,21 @@ impl PiTurnBridgeContext {
                 )
                 .await
             {
-                if !rule_dec.allow {
-                    return rule_dec;
-                }
-                rule_dec
-            } else if mode == PermissionMode::Collaborate && !auto_approved {
-                self.ask_user_for_verdict(
-                    format!("Execute MCP tool '{}'", parsed.tool_name),
-                    None,
-                    RiskCategory::ExternalSubmit,
-                    RuleLayer::Default,
-                    format!("mcp.{}", parsed.tool_name),
-                    false,
-                )
-                .await
-            } else {
-                BeforeToolCallDecision::new(true, None)
-            };
-            if decision.allow {
-                decision.checkpoint_ref = self.ensure_turn_checkpoint("pre-mcp").await;
+                return rule_dec;
             }
-            return decision;
+            if mode == PermissionMode::Collaborate && !auto_approved {
+                return self
+                    .ask_user_for_verdict(
+                        format!("Execute MCP tool '{}'", parsed.tool_name),
+                        None,
+                        RiskCategory::ExternalSubmit,
+                        RuleLayer::Default,
+                        format!("mcp.{}", parsed.tool_name),
+                        false,
+                    )
+                    .await;
+            }
+            return BeforeToolCallDecision::new(true, None);
         }
 
         let tn = parsed.tool_name.as_str();

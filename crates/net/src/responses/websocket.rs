@@ -1,15 +1,21 @@
-//! 职责：管理 `/v1/responses` 的持久 WebSocket 连接池、HTTP 代理 `CONNECT` 隧道（`NET-PROXY-02`/`03`）、增量续接与升级降级。
+//! 职责：管理 `/v1/responses` 的作用域隔离持久 WebSocket 连接池（`WsPoolKey`）、HTTP 代理 `CONNECT` 隧道、增量续接与升级降级。
 //! 边界与依赖：归属 `crates/net/src/responses`，依赖 `kernel`、`tokio-tungstenite`、`crate::outbound`、`crate::proxy` 与同级模块。
-//! 核心不变量/约束：仅当模型、缓存键、指令、工具、推理档位、认证域及输入前缀完全一致时复用 `previous_response_id`；直连解析全量执行 `CE-12` SSRF 拦截；辅助通道与主通道严格隔离。
+//! 核心不变量/约束：严格按 `(origin, api_key_hash, conversation_id, lane)` 隔离池项；异常/取消/关闭即刻失效丢弃连接；空闲超期自动驱逐，绝不跨会话或跨密钥串用。
 
 use std::{
+    collections::HashMap,
     net::SocketAddr,
-    sync::Arc,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    },
     time::{Duration, Instant},
 };
 
 use futures_util::{SinkExt, StreamExt};
-use kernel::{AppError, ErrorClass, ModelStreamRequest, ReasoningEffort, StreamAttemptOutput};
+use kernel::{
+    sha256_hex, AppError, ErrorClass, ModelStreamRequest, ReasoningEffort, StreamAttemptOutput,
+};
 use serde::Serialize;
 use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -31,10 +37,96 @@ use crate::protocol::AttemptFailure;
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 const MAX_PROXY_REPLY: usize = 8 * 1024;
+pub const DEFAULT_WS_IDLE_TTL: Duration = Duration::from_secs(300);
+const MAX_POOLED_WS_LANES: usize = 64;
+
+/// Logical WebSocket sub-lane within a conversation so auxiliary, compaction, and sub-agent calls
+/// never clobber the main conversation's `previous_response_id` continuation chain (`CE-11`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum WsLaneKind {
+    Main,
+    Auxiliary,
+    Compaction,
+    Side(String),
+}
+
+impl WsLaneKind {
+    pub(crate) fn from_request(req: &ModelStreamRequest<'_>) -> Self {
+        if req.prompt_cache_key.is_none()
+            && req.on_notice.is_none()
+            && req.on_accepted.is_none()
+            && req.tools.is_empty()
+            && req.reasoning_effort == ReasoningEffort::Default
+        {
+            Self::Auxiliary
+        } else {
+            Self::Main
+        }
+    }
+}
+
+/// Strict 4-tuple WebSocket pool key preventing cross-origin, cross-credential, cross-conversation,
+/// and cross-lane socket or `previous_response_id` reuse.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct WsPoolKey {
+    pub origin: String,
+    pub api_key_hash: String,
+    pub conversation_id: String,
+    pub lane: WsLaneKind,
+}
+
+impl WsPoolKey {
+    pub fn new(
+        origin: &str,
+        api_key: &str,
+        extra_headers: &[(String, String)],
+        conversation_id: &str,
+        lane: WsLaneKind,
+    ) -> Self {
+        let norm_origin = origin.trim().trim_end_matches('/').to_ascii_lowercase();
+        let mut cred_buf = Vec::with_capacity(api_key.len() + 64);
+        cred_buf.extend_from_slice(api_key.trim().as_bytes());
+        if !extra_headers.is_empty() {
+            let mut sorted: Vec<(&str, &str)> = extra_headers
+                .iter()
+                .map(|(k, v)| (k.trim(), v.trim()))
+                .collect();
+            sorted.sort_unstable_by(|a, b| {
+                a.0.to_ascii_lowercase()
+                    .cmp(&b.0.to_ascii_lowercase())
+                    .then_with(|| a.1.cmp(b.1))
+            });
+            for (k, v) in sorted {
+                cred_buf.push(0x1f);
+                cred_buf.extend_from_slice(k.to_ascii_lowercase().as_bytes());
+                cred_buf.push(b':');
+                cred_buf.extend_from_slice(v.as_bytes());
+            }
+        }
+        Self {
+            origin: norm_origin,
+            api_key_hash: sha256_hex(&cred_buf),
+            conversation_id: conversation_id.trim().to_owned(),
+            lane,
+        }
+    }
+}
+
+struct EphemeralChannelBinding {
+    id: u64,
+    owner: watch::Receiver<bool>,
+}
+
+struct PoolInner {
+    lanes: HashMap<WsPoolKey, Arc<Lane>>,
+    ephemeral_channels: Vec<EphemeralChannelBinding>,
+    next_ephemeral_id: AtomicU64,
+    idle_ttl: Duration,
+}
 
 #[derive(Clone)]
 pub(crate) struct Sessions {
-    lanes: Arc<Mutex<Vec<Arc<Lane>>>>,
+    pool: Arc<Mutex<PoolInner>>,
     proxy: Arc<crate::proxy::SystemProxy>,
     extra_headers: Arc<Vec<(String, String)>>,
 }
@@ -45,34 +137,31 @@ impl Default for Sessions {
     }
 }
 
-#[derive(Clone, PartialEq, Eq)]
-enum LaneScope {
-    Keyed(String),
-    Turn,
-    Auxiliary,
+struct Lane {
+    state: Mutex<LaneState>,
+    last_touched_ms: AtomicU64,
+    created_anchor: Instant,
 }
 
-impl LaneScope {
-    fn from_request(req: &ModelStreamRequest<'_>) -> Self {
-        if let Some(key) = req.prompt_cache_key {
-            return Self::Keyed(key.to_owned());
-        }
-        if req.on_notice.is_none()
-            && req.on_accepted.is_none()
-            && req.tools.is_empty()
-            && req.reasoning_effort == ReasoningEffort::Default
-        {
-            Self::Auxiliary
-        } else {
-            Self::Turn
+impl Lane {
+    fn new(now: Instant) -> Self {
+        Self {
+            state: Mutex::new(LaneState::default()),
+            last_touched_ms: AtomicU64::new(0),
+            created_anchor: now,
         }
     }
-}
 
-struct Lane {
-    owner: watch::Receiver<bool>,
-    scope: LaneScope,
-    state: Mutex<LaneState>,
+    fn touch(&self) {
+        let elapsed = u64::try_from(self.created_anchor.elapsed().as_millis()).unwrap_or(u64::MAX);
+        self.last_touched_ms.store(elapsed, Ordering::Release);
+    }
+
+    fn idle_duration(&self) -> Duration {
+        let last_ms = self.last_touched_ms.load(Ordering::Acquire);
+        let now_ms = u64::try_from(self.created_anchor.elapsed().as_millis()).unwrap_or(u64::MAX);
+        Duration::from_millis(now_ms.saturating_sub(last_ms))
+    }
 }
 
 #[derive(Default)]
@@ -105,7 +194,12 @@ struct Create<'a> {
 impl Sessions {
     pub(crate) fn new() -> Self {
         Self {
-            lanes: Arc::default(),
+            pool: Arc::new(Mutex::new(PoolInner {
+                lanes: HashMap::new(),
+                ephemeral_channels: Vec::new(),
+                next_ephemeral_id: AtomicU64::new(1),
+                idle_ttl: DEFAULT_WS_IDLE_TTL,
+            })),
             proxy: Arc::new(crate::proxy::SystemProxy::read()),
             extra_headers: Arc::default(),
         }
@@ -113,43 +207,157 @@ impl Sessions {
 
     pub(crate) fn with_extra_headers(&self, extra_headers: Vec<(String, String)>) -> Self {
         Self {
-            lanes: Arc::clone(&self.lanes),
+            pool: Arc::clone(&self.pool),
             proxy: Arc::clone(&self.proxy),
             extra_headers: Arc::new(extra_headers),
         }
     }
 
-    async fn lane(&self, owner: &watch::Receiver<bool>, scope: LaneScope) -> Arc<Lane> {
-        let mut entries = self.lanes.lock().await;
-        if let Some(lane) = entries
-            .iter()
-            .find(|entry| entry.owner.same_channel(owner) && entry.scope == scope)
-        {
-            return Arc::clone(lane);
-        }
-        let has_watcher = entries.iter().any(|entry| entry.owner.same_channel(owner));
-        let lane = Arc::new(Lane {
-            owner: owner.clone(),
-            scope,
-            state: Mutex::new(LaneState::default()),
+    pub(crate) async fn set_idle_ttl(&self, ttl: Duration) {
+        self.pool.lock().await.idle_ttl = ttl;
+    }
+
+    pub(crate) async fn pooled_lane_count(&self) -> usize {
+        let mut inner = self.pool.lock().await;
+        Self::evict_stale_locked(&mut inner);
+        inner
+            .lanes
+            .values()
+            .filter(|lane| {
+                lane.state
+                    .try_lock()
+                    .map_or(true, |g| g.socket.is_some() || g.http_only)
+            })
+            .count()
+    }
+
+    pub(crate) async fn evict_conversation_lane(
+        &self,
+        conversation_id: &str,
+        lane_filter: Option<&WsLaneKind>,
+    ) {
+        let mut inner = self.pool.lock().await;
+        inner.lanes.retain(|k, _| {
+            !(k.conversation_id == conversation_id
+                && lane_filter.is_none_or(|target| &k.lane == target))
         });
-        entries.push(Arc::clone(&lane));
-        if !has_watcher {
-            let weak = Arc::downgrade(&self.lanes);
-            let mut life = owner.clone();
-            tokio::spawn(async move {
-                // The run either cancels or drops its cancellation sender at teardown.
-                let completed = life.wait_for(|cancelled| *cancelled).await;
-                drop(completed);
-                if let Some(entries) = weak.upgrade() {
-                    entries
-                        .lock()
-                        .await
-                        .retain(|entry| !entry.owner.same_channel(&life));
+    }
+
+    pub(crate) async fn clear_all(&self) {
+        let mut inner = self.pool.lock().await;
+        inner.lanes.clear();
+        inner.ephemeral_channels.clear();
+    }
+
+    fn evict_stale_locked(inner: &mut PoolInner) {
+        let ttl = inner.idle_ttl;
+        inner.lanes.retain(|_, lane| {
+            if lane.idle_duration() <= ttl {
+                return true;
+            }
+            // Keep lanes actively locked by an in-flight turn.
+            lane.state.try_lock().is_err()
+        });
+        while inner.lanes.len() > MAX_POOLED_WS_LANES {
+            let victim = inner
+                .lanes
+                .iter()
+                .filter(|(_, lane)| lane.state.try_lock().is_ok())
+                .max_by_key(|(_, lane)| lane.idle_duration())
+                .map(|(k, _)| k.clone());
+            match victim {
+                Some(k) => {
+                    inner.lanes.remove(&k);
                 }
-            });
+                None => break,
+            }
         }
-        lane
+    }
+
+    async fn resolve_key(
+        &self,
+        origin: &str,
+        req: &ModelStreamRequest<'_>,
+        owner: &watch::Receiver<bool>,
+        explicit_scope: Option<&(String, WsLaneKind)>,
+    ) -> WsPoolKey {
+        if let Some((conv_id, lane)) = explicit_scope {
+            return WsPoolKey::new(
+                origin,
+                &req.config.api_key,
+                &self.extra_headers,
+                conv_id,
+                lane.clone(),
+            );
+        }
+        if let Some(cache_key) = req
+            .prompt_cache_key
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let lane = if req.on_notice.is_none()
+                && req.on_accepted.is_none()
+                && req.tools.is_empty()
+                && req.reasoning_effort == ReasoningEffort::Default
+            {
+                WsLaneKind::Auxiliary
+            } else {
+                WsLaneKind::Main
+            };
+            return WsPoolKey::new(
+                origin,
+                &req.config.api_key,
+                &self.extra_headers,
+                cache_key,
+                lane,
+            );
+        }
+        let chan_id = {
+            let mut inner = self.pool.lock().await;
+            if let Some(existing) = inner
+                .ephemeral_channels
+                .iter()
+                .find(|b| b.owner.same_channel(owner))
+            {
+                existing.id
+            } else {
+                let id = inner.next_ephemeral_id.fetch_add(1, Ordering::Relaxed);
+                inner.ephemeral_channels.push(EphemeralChannelBinding {
+                    id,
+                    owner: owner.clone(),
+                });
+                let weak = Arc::downgrade(&self.pool);
+                let mut life = owner.clone();
+                let prefix = format!("chan:{id}");
+                tokio::spawn(async move {
+                    drop(life.wait_for(|cancelled| *cancelled).await);
+                    if let Some(pool) = weak.upgrade() {
+                        let mut g = pool.lock().await;
+                        g.ephemeral_channels.retain(|b| b.id != id);
+                        g.lanes.retain(|k, _| k.conversation_id != prefix);
+                    }
+                });
+                id
+            }
+        };
+        WsPoolKey::new(
+            origin,
+            &req.config.api_key,
+            &self.extra_headers,
+            &format!("chan:{chan_id}"),
+            WsLaneKind::from_request(req),
+        )
+    }
+
+    async fn lane(&self, key: WsPoolKey) -> Arc<Lane> {
+        let mut inner = self.pool.lock().await;
+        Self::evict_stale_locked(&mut inner);
+        let entry = inner
+            .lanes
+            .entry(key)
+            .or_insert_with(|| Arc::new(Lane::new(Instant::now())));
+        entry.touch();
+        Arc::clone(entry)
     }
 }
 
@@ -369,6 +577,7 @@ pub(super) enum Outcome {
     UseHttp { notify: bool },
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn stream(
     sessions: &Sessions,
     req: &ModelStreamRequest<'_>,
@@ -378,14 +587,19 @@ pub(super) async fn stream(
     cancel: &mut watch::Receiver<bool>,
     emit: OnDelta<'_>,
     send_cache_key: bool,
+    explicit_scope: Option<&(String, WsLaneKind)>,
 ) -> Result<Outcome, AttemptFailure> {
     let deadline = tokio::time::Instant::from_std(first);
     let mut acc = Accumulator::new(req.on_accepted);
     if *cancel.borrow() {
         return Ok(Outcome::Finished(acc.finish(true)?));
     }
-    let lane = sessions.lane(cancel, LaneScope::from_request(req)).await;
-    let mut lane = match wait(lane.state.lock(), cancel, deadline).await {
+    let pool_key = sessions
+        .resolve_key(origin, req, cancel, explicit_scope)
+        .await;
+    let auth_scope = pool_key.api_key_hash.clone();
+    let lane_arc = sessions.lane(pool_key).await;
+    let mut lane = match wait(lane_arc.state.lock(), cancel, deadline).await {
         Wait::Ready(lane) => lane,
         Wait::Cancelled => return Ok(Outcome::Finished(acc.finish(true)?)),
         Wait::TimedOut => {
@@ -394,16 +608,16 @@ pub(super) async fn stream(
                 .into())
         }
     };
+    lane_arc.touch();
     if lane.http_only {
         return Ok(Outcome::UseHttp { notify: false });
     }
     let mut body = CreateResponse::new(req, send_cache_key);
     let full = body.input.clone();
-    let scope = kernel::sha256_hex(req.config.api_key.as_bytes());
     if lane
         .previous
         .as_ref()
-        .is_some_and(|prev| prev.auth_scope != scope)
+        .is_some_and(|prev| prev.auth_scope != auth_scope)
     {
         lane.socket = None;
         lane.previous = None;
@@ -491,10 +705,11 @@ pub(super) async fn stream(
                                     instructions: body.instructions,
                                     tools: body.tools,
                                     effort: req.reasoning_effort,
-                                    auth_scope: scope,
+                                    auth_scope,
                                 });
                             }
                             lane.socket = Some(socket);
+                            lane_arc.touch();
                             return Ok(Outcome::Finished(output));
                         }
                         Ok(false) => {
@@ -608,7 +823,7 @@ mod proxy_tunnel_tests {
             None,
         );
         let sessions = Sessions {
-            lanes: Arc::default(),
+            pool: Sessions::new().pool,
             proxy: Arc::new(proxy_cfg),
             extra_headers: Arc::new(vec![("x-custom-gw".into(), "gw-val".into())]),
         };
@@ -637,6 +852,7 @@ mod proxy_tunnel_tests {
             &mut cancel,
             &|_, _| {},
             false,
+            None,
         )
         .await
         .expect("tunneled ws stream");

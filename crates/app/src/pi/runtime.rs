@@ -240,6 +240,12 @@ impl PiRuntime {
         }
     }
 
+    pub(crate) async fn evict_conversation_ws(&self, conversation_id: &str) {
+        if let Some(proxy) = self.inner.proxy.get() {
+            proxy.evict_conversation_ws(conversation_id).await;
+        }
+    }
+
     pub(crate) fn store(&self) -> &Arc<SqliteStore> {
         &self.inner.store
     }
@@ -520,22 +526,12 @@ impl PiRuntime {
             || self.has_active_root_run(&req.conversation_id)
             || active_leaf != effective_parent_id
             || !req.direct_delegations.is_empty();
-        let session_prep = if use_isolated {
-            prepare_isolated_branch_pi_session(
-                self.store(),
-                self.paths(),
-                &conv,
-                &run_id,
-                effective_parent_id.as_deref(),
-            )?
-        } else {
-            prepare_conversation_pi_session(
-                self.store(),
-                self.paths(),
-                &req.conversation_id,
-                effective_parent_id.as_deref(),
-            )?
-        };
+        let session_prep = self.prepare_root_pi_session(
+            &conv,
+            &run_id,
+            effective_parent_id.as_deref(),
+            use_isolated,
+        )?;
 
         let user_id = Uuid::new_v4().to_string();
         let asst_id = Uuid::new_v4().to_string();
@@ -613,22 +609,12 @@ impl PiRuntime {
         let run_id = Uuid::new_v4().to_string();
         let use_isolated =
             conv.context_end_message_id.is_some() || self.has_active_root_run(&req.conversation_id);
-        let session_prep = if use_isolated {
-            prepare_isolated_branch_pi_session(
-                self.store(),
-                self.paths(),
-                &conv,
-                &run_id,
-                user_node.parent_id.as_deref(),
-            )?
-        } else {
-            prepare_conversation_pi_session(
-                self.store(),
-                self.paths(),
-                &req.conversation_id,
-                user_node.parent_id.as_deref(),
-            )?
-        };
+        let session_prep = self.prepare_root_pi_session(
+            &conv,
+            &run_id,
+            user_node.parent_id.as_deref(),
+            use_isolated,
+        )?;
 
         let sibling = self.store().add_message_branch(
             &req.conversation_id,
@@ -661,6 +647,20 @@ impl PiRuntime {
             },
             sink,
         )
+    }
+
+    fn prepare_root_pi_session(
+        &self,
+        conv: &Conversation,
+        run_id: &str,
+        parent_id: Option<&str>,
+        use_isolated: bool,
+    ) -> AppResult<super::projector::PreparedPiSession> {
+        if use_isolated {
+            prepare_isolated_branch_pi_session(self.store(), self.paths(), conv, run_id, parent_id)
+        } else {
+            prepare_conversation_pi_session(self.store(), self.paths(), &conv.id, parent_id)
+        }
     }
 
     fn resolve_effective_parent(
@@ -753,16 +753,27 @@ impl PiRuntime {
         true
     }
 
+    pub fn set_catalog_persistence(&self, persistence: Arc<dyn net::sse::CatalogPersistence>) {
+        self.inner.model_client.set_catalog_persistence(persistence);
+    }
+
+    pub fn live_snapshots_for_conversation(
+        &self,
+        conversation_id: &str,
+    ) -> Vec<StreamingMessageSnapshot> {
+        lock_std(&self.inner.active_runs)
+            .iter()
+            .filter(|r| r.conversation_id == conversation_id)
+            .filter_map(|r| r.sequencer.as_ref().and_then(PiRunSequencer::live_snapshot))
+            .collect()
+    }
+
     pub fn fork_conversation(
         &self,
         conversation_id: &str,
         from_message_id: Option<&str>,
     ) -> AppResult<Conversation> {
-        let live_snapshots: Vec<StreamingMessageSnapshot> = lock_std(&self.inner.active_runs)
-            .iter()
-            .filter(|r| r.conversation_id == conversation_id)
-            .filter_map(|r| r.sequencer.as_ref().and_then(PiRunSequencer::live_snapshot))
-            .collect();
+        let live_snapshots = self.live_snapshots_for_conversation(conversation_id);
         let forked = self
             .store()
             .fork_conversation(conversation_id, from_message_id, &|| live_snapshots.clone())?;

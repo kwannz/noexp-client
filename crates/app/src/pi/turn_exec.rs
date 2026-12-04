@@ -11,7 +11,7 @@ use drivers::pi::{PiPoolLease, PiSessionTarget};
 use kernel::pi::{PiBuiltinTool, PiProxyEvent, PiSessionEvent};
 use kernel::{
     AppError, AppResult, Attachment, DirectDelegation, ErrorClass, EventSink, GatewayReportedUsage,
-    MessageRole, ReasoningEffort, RunPhase,
+    ReasoningEffort, RunPhase,
 };
 use net::pi_gateway_proxy::{PiProxyRunLease, PiProxyRunSpec};
 use serde_json::{json, Value};
@@ -237,40 +237,21 @@ impl PiRuntime {
         let terminal_kind = match outcome {
             Ok(kind) => kind,
             Err(err) => {
-                let (streamed_content, streamed_reasoning) = sequencer.streamed_snapshot();
-                let other_active = self.inner.active_runs_count_other(&conv_id, &run_id);
-                let _rewrote = finalize_turn_projection(TurnFinalizeInput {
-                    store: self.store(),
-                    paths: self.paths(),
-                    conv_id: &conv_id,
-                    run_id: &run_id,
-                    session_id: &turn.session_prep.session_id,
-                    jsonl_path: &turn.session_prep.jsonl_path,
-                    offset_before_turn: turn.session_prep.offset_before_turn,
-                    isolated_branch_file: turn.session_prep.isolated_branch_file,
-                    has_confirmed_steers: confirmed_steers,
-                    sync_canonical_jsonl: other_active == 0,
-                    user_message_id: &turn.user_message_id,
-                    assistant_message_id: &turn.assistant_message_id,
-                    user_content: &turn.user_content,
-                    user_attachments: &turn.user_attachments,
-                    model_id: &turn.model_id,
-                    bot_id: None,
-                    streamed_content: &streamed_content,
-                    streamed_reasoning: &streamed_reasoning,
-                    reasoning_duration_ms: sequencer.reasoning_duration_ms(),
-                    token_usage: None,
-                    failed_or_cancelled: true,
-                    is_retry_existing_user: turn.is_retry_existing_user,
-                });
-                let _state_saved = self.store().upsert_run_state(
-                    &run_id,
-                    None,
-                    &conv_id,
-                    &turn.assistant_message_id,
-                    &turn.model_id,
-                    RunPhase::Failed,
-                );
+                if self
+                    .commit_root_projection(&turn, &sequencer, confirmed_steers, true)
+                    .is_err()
+                {
+                    let (sc, sr) = sequencer.streamed_snapshot();
+                    if !sc.is_empty() || !sr.is_empty() {
+                        let _fallback = self.store().update_message_content_and_usage(
+                            &turn.assistant_message_id,
+                            &sc,
+                            (!sr.is_empty()).then_some(sr.as_str()),
+                            None,
+                        );
+                    }
+                }
+                self.save_root_run_phase(&turn, RunPhase::Failed);
                 sequencer.finish_failed(
                     err.code(),
                     err.class(),
@@ -283,81 +264,6 @@ impl PiRuntime {
         };
         drop(run_guard);
         self.on_root_turn_finished(&run_id, &conv_id, terminal_kind, &sink);
-    }
-
-    async fn create_turn_git_checkpoint_if_bound(
-        &self,
-        conv_id: &str,
-        bound_ws: Option<&Path>,
-        pre_req_start: Instant,
-        sequencer: &PiRunSequencer,
-    ) {
-        let (Some(ws_dir), Some(host)) = (bound_ws, self.workspace_host()) else {
-            return;
-        };
-        let t_cp = Instant::now();
-        let active_str = ws_dir.to_string_lossy().into_owned();
-        match host.inspect_workspace(&active_str, None).await {
-            Ok(st) if !st.is_git_repo => {
-                sequencer.record_trace(
-                    "turn_checkpoint_unavailable",
-                    None,
-                    "bound folder is not a Git repository",
-                );
-                return;
-            }
-            Err(err) => {
-                sequencer.record_trace(
-                    "turn_checkpoint_unavailable",
-                    Some(err.code()),
-                    &format!("could not inspect workspace: {err}"),
-                );
-                sequencer.emit_non_terminal_error(
-                    err.code(),
-                    format!("Running with no checkpoint (could not inspect workspace): {err}"),
-                );
-                return;
-            }
-            Ok(_) => {}
-        }
-        let user_turns = self
-            .store()
-            .get_active_path(conv_id)
-            .map(|p| p.iter().filter(|m| m.role == MessageRole::User).count())
-            .unwrap_or(1);
-        let turn_idx = u32::try_from(user_turns).map_or(u32::MAX, |n| n.max(1));
-        match host
-            .create_turn_checkpoint(conv_id, &active_str, turn_idx, &format!("Turn {turn_idx}"))
-            .await
-        {
-            Ok(cp) => {
-                if self.store().save_git_checkpoint(&cp).is_ok() {
-                    sequencer.record_trace(
-                        "turn_checkpoint",
-                        None,
-                        &format!("turn={turn_idx} id={} files={}", cp.id, cp.files_changed),
-                    );
-                }
-                let cp_ms = (t_cp.elapsed().as_secs_f64() * 1000.0).max(0.001);
-                let pre_ms = (pre_req_start.elapsed().as_secs_f64() * 1000.0).max(cp_ms);
-                sequencer.record_trace(
-                    "latency_breakdown",
-                    None,
-                    &format!("checkpoint_ms={cp_ms:.3} pre_request_total_ms={pre_ms:.3}"),
-                );
-            }
-            Err(err) => {
-                sequencer.record_trace(
-                    "turn_checkpoint_unavailable",
-                    Some(err.code()),
-                    &format!("could not inspect workspace for checkpoint: {err}"),
-                );
-                sequencer.emit_non_terminal_error(
-                    err.code(),
-                    format!("Running with no checkpoint (could not inspect workspace): {err}"),
-                );
-            }
-        }
     }
 
     async fn drive_root_turn_inner(
@@ -393,13 +299,14 @@ impl PiRuntime {
 
         let conv = self.store().get_conversation(&turn.conversation_id)?;
         let bound_ws = resolve_active_workspace_path(&conv);
-        self.create_turn_git_checkpoint_if_bound(
-            &turn.conversation_id,
-            bound_ws.as_deref(),
-            pre_req_start,
-            sequencer,
-        )
-        .await;
+        if bound_ws.is_some() && self.workspace_host().is_some() {
+            let pre_ms = (pre_req_start.elapsed().as_secs_f64() * 1000.0).max(0.001);
+            sequencer.record_trace(
+                "latency_breakdown",
+                None,
+                &format!("checkpoint_ms=0.000 pre_request_total_ms={pre_ms:.3}"),
+            );
+        }
 
         if !turn.direct_delegations.is_empty() {
             return self
@@ -715,35 +622,25 @@ impl PiRuntime {
                     .cancel_and_kill_tree(Duration::from_millis(100))
                     .await;
                 drop(lease);
-                let (norm_code, err_class) = classify_proxy_error_code(&code, &detail);
-                self.commit_root_projection(turn, sequencer, *has_confirmed_steers, true)?;
-                let _state_saved = self.store().upsert_run_state(
-                    &turn.run_id,
-                    None,
-                    &turn.conversation_id,
-                    &turn.assistant_message_id,
-                    &turn.model_id,
-                    RunPhase::Failed,
+                return self.finalize_failed_root_turn(
+                    turn,
+                    sequencer,
+                    *has_confirmed_steers,
+                    &code,
+                    detail,
                 );
-                sequencer.finish_failed(&norm_code, err_class, detail, None, None);
-                return Ok(RootTerminalKind::Failed);
             }
 
             if let Some(err_msg) = agent_end_err {
                 drop(proxy_lease);
                 drop(lease);
-                let (norm_code, err_class) = classify_proxy_error_code("NET-002", &err_msg);
-                self.commit_root_projection(turn, sequencer, *has_confirmed_steers, true)?;
-                let _state_saved = self.store().upsert_run_state(
-                    &turn.run_id,
-                    None,
-                    &turn.conversation_id,
-                    &turn.assistant_message_id,
-                    &turn.model_id,
-                    RunPhase::Failed,
+                return self.finalize_failed_root_turn(
+                    turn,
+                    sequencer,
+                    *has_confirmed_steers,
+                    "NET-002",
+                    err_msg,
                 );
-                sequencer.finish_failed(&norm_code, err_class, err_msg, None, None);
-                return Ok(RootTerminalKind::Failed);
             }
 
             drop(proxy_lease);
@@ -762,14 +659,7 @@ impl PiRuntime {
                 lease.release().await;
             }
 
-            let _state_saved = self.store().upsert_run_state(
-                &turn.run_id,
-                None,
-                &turn.conversation_id,
-                &turn.assistant_message_id,
-                &turn.model_id,
-                RunPhase::Completed,
-            );
+            self.save_root_run_phase(turn, RunPhase::Completed);
             self.distill_root_turn_memories(
                 &turn.conversation_id,
                 &turn.user_message_id,
@@ -847,6 +737,32 @@ impl PiRuntime {
         })
     }
 
+    pub(super) fn save_root_run_phase(&self, turn: &PreparedRootTurn, phase: RunPhase) {
+        let _saved = self.store().upsert_run_state(
+            &turn.run_id,
+            None,
+            &turn.conversation_id,
+            &turn.assistant_message_id,
+            &turn.model_id,
+            phase,
+        );
+    }
+
+    fn finalize_failed_root_turn(
+        &self,
+        turn: &PreparedRootTurn,
+        sequencer: &PiRunSequencer,
+        has_confirmed_steers: bool,
+        raw_code: &str,
+        detail: String,
+    ) -> AppResult<RootTerminalKind> {
+        let (norm_code, err_class) = classify_proxy_error_code(raw_code, &detail);
+        self.commit_root_projection(turn, sequencer, has_confirmed_steers, true)?;
+        self.save_root_run_phase(turn, RunPhase::Failed);
+        sequencer.finish_failed(&norm_code, err_class, detail, None, None);
+        Ok(RootTerminalKind::Failed)
+    }
+
     pub(super) fn finalize_cancelled_without_pi(
         &self,
         turn: &PreparedRootTurn,
@@ -854,14 +770,7 @@ impl PiRuntime {
         has_confirmed_steers: bool,
     ) -> AppResult<RootTerminalKind> {
         let _rewrote = self.commit_root_projection(turn, sequencer, has_confirmed_steers, true)?;
-        let _state_saved = self.store().upsert_run_state(
-            &turn.run_id,
-            None,
-            &turn.conversation_id,
-            &turn.assistant_message_id,
-            &turn.model_id,
-            RunPhase::Cancelled,
-        );
+        self.save_root_run_phase(turn, RunPhase::Cancelled);
         sequencer.finish_cancelled(Some("Run cancelled".to_string()));
         Ok(RootTerminalKind::Cancelled)
     }

@@ -144,10 +144,6 @@ impl PiRunSequencer {
         &self.message_id
     }
 
-    pub fn current_turn(&self) -> u32 {
-        self.lock_state().turn
-    }
-
     pub fn advance_turn(&self) -> u32 {
         let mut st = self.lock_state();
         st.turn = st.turn.saturating_add(1);
@@ -279,6 +275,34 @@ impl PiRunSequencer {
         self.sink.emit(RunEvent::Phase(payload));
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn mk_error_payload(
+        &self,
+        message: String,
+        code: &str,
+        class: ErrorClass,
+        retry_attempt: Option<u32>,
+        terminal: bool,
+        src_file: Option<String>,
+        src_line: Option<u32>,
+        seq: u64,
+    ) -> RunErrorPayload {
+        RunErrorPayload {
+            run_id: self.run_id.clone(),
+            conversation_id: self.conversation_id.clone(),
+            message_id: self.message_id.clone(),
+            message,
+            retry_attempt,
+            terminal,
+            error_code: Some(code.to_string()),
+            source_file: Some(src_file.unwrap_or_else(|| file!().replace('\\', "/"))),
+            source_line: Some(src_line.unwrap_or_else(|| line!())),
+            module_path: Some(module_path!().to_string()),
+            seq: Some(seq),
+            error_class: Some(class),
+        }
+    }
+
     pub fn emit_non_terminal_error(&self, code: &str, message: String) {
         let payload = {
             let mut st = self.lock_state();
@@ -287,20 +311,16 @@ impl PiRunSequencer {
             }
             let seq = st.next_seq;
             st.next_seq += 1;
-            RunErrorPayload {
-                run_id: self.run_id.clone(),
-                conversation_id: self.conversation_id.clone(),
-                message_id: self.message_id.clone(),
+            self.mk_error_payload(
                 message,
-                retry_attempt: None,
-                terminal: false,
-                error_code: Some(code.to_string()),
-                source_file: Some(file!().replace('\\', "/")),
-                source_line: Some(line!()),
-                module_path: Some(module_path!().to_string()),
-                error_class: Some(ErrorClass::UserFixable),
-                seq: Some(seq),
-            }
+                code,
+                ErrorClass::UserFixable,
+                None,
+                false,
+                None,
+                None,
+                seq,
+            )
         };
         self.sink.emit(RunEvent::Error(payload));
     }
@@ -309,7 +329,7 @@ impl PiRunSequencer {
         if delta.is_empty() {
             return;
         }
-        let (payload, flush_snapshot) = {
+        let payload = {
             let mut st = self.lock_state();
             if st.closed {
                 return;
@@ -320,33 +340,16 @@ impl PiRunSequencer {
                 }
             }
             st.streamed_text.push_str(delta);
-            let flush = self.parent_run_id.is_none().then(|| {
-                (
-                    st.streamed_text.clone(),
-                    (!st.streamed_reasoning.is_empty()).then(|| st.streamed_reasoning.clone()),
-                )
-            });
             let seq = st.next_seq;
             st.next_seq += 1;
-            (
-                RunDeltaPayload {
-                    run_id: self.run_id.clone(),
-                    conversation_id: self.conversation_id.clone(),
-                    message_id: self.message_id.clone(),
-                    delta: delta.to_string(),
-                    seq: Some(seq),
-                },
-                flush,
-            )
+            RunDeltaPayload {
+                run_id: self.run_id.clone(),
+                conversation_id: self.conversation_id.clone(),
+                message_id: self.message_id.clone(),
+                delta: delta.to_string(),
+                seq: Some(seq),
+            }
         };
-        if let Some((ref txt, ref rsn)) = flush_snapshot {
-            let _ck = self.store.update_message_content_and_usage(
-                &self.message_id,
-                txt,
-                rsn.as_deref(),
-                None,
-            );
-        }
         self.sink.emit(RunEvent::Delta(payload));
     }
 
@@ -394,20 +397,16 @@ impl PiRunSequencer {
                     }
                     let seq = st.next_seq;
                     st.next_seq += 1;
-                    RunErrorPayload {
-                        run_id: self.run_id.clone(),
-                        conversation_id: self.conversation_id.clone(),
-                        message_id: self.message_id.clone(),
-                        message: msg.clone(),
-                        retry_attempt: Some(st.attempt),
-                        terminal: false,
-                        error_code: Some(code.clone()),
-                        source_file: Some(file!().replace('\\', "/")),
-                        source_line: Some(line!()),
-                        module_path: Some(module_path!().to_string()),
-                        seq: Some(seq),
-                        error_class: Some(ErrorClass::Transient),
-                    }
+                    self.mk_error_payload(
+                        msg.clone(),
+                        &code,
+                        ErrorClass::Transient,
+                        Some(st.attempt),
+                        false,
+                        None,
+                        None,
+                        seq,
+                    )
                 };
                 self.record_trace("attempt_retry", Some(&code), &msg);
                 self.sink.emit(RunEvent::Error(payload));
@@ -589,20 +588,16 @@ impl PiRunSequencer {
             let seq_err = st.next_seq;
             st.next_seq += 2;
             (
-                RunEvent::Error(RunErrorPayload {
-                    run_id: self.run_id.clone(),
-                    conversation_id: self.conversation_id.clone(),
-                    message_id: self.message_id.clone(),
-                    message: message.clone(),
-                    retry_attempt: None,
-                    terminal: true,
-                    error_code: Some(code.to_string()),
-                    source_file: Some(normalized_file.clone()),
-                    source_line: Some(normalized_line),
-                    module_path: Some(module_path!().to_string()),
-                    seq: Some(seq_err),
-                    error_class: Some(class),
-                }),
+                RunEvent::Error(self.mk_error_payload(
+                    message.clone(),
+                    code,
+                    class,
+                    None,
+                    true,
+                    Some(normalized_file.clone()),
+                    Some(normalized_line),
+                    seq_err,
+                )),
                 RunEvent::Phase(self.mk_phase_payload(
                     RunPhase::Failed,
                     Some(message.clone()),
