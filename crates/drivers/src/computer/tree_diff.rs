@@ -1,8 +1,6 @@
-//! Incremental accessibility tree diffing (`treeDiff`) and post-action overlay detection.
-//!
-//! Computes deterministic semantic diffs across consecutive `agent-desktop snapshot` captures
-//! while ignoring ephemeral `@<snapshot_id>:eN` prefixes so unchanged nodes match across
-//! snapshots and token usage stays tightly bounded.
+//! 职责：提供无障碍界面树增量差异计算（`treeDiff`）与动作后浮层表面提取（`opened_surfaces`）。
+//! 边界与依赖：位于 `crates/drivers/src/computer`，仅依赖 `crates/kernel` 与 `serde_json`。
+//! 核心不变量/约束：比较节点语义时忽略每次快照重新签发的 `element_token`（`s<hex8>:<idx>`），单次内联变更上限严格不超过 `MAX_TREE_DIFF_ENTRIES`。
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -283,27 +281,39 @@ pub fn compute_tree_diff(
     }
 }
 
-/// Extracts overlay surface names reported in `agent-desktop` action `data.surfaces`
-/// (e.g., `menu`, `sheet`, `alert`, `popover`).
+/// Extracts overlay surface names reported in `cua-driver` action `evidence` (`window_change`)
+/// or `surfaces` metadata (e.g., `menu`, `sheet`, `alert`, `popover`, `dialog`).
 pub fn extract_opened_surfaces(data: &Value) -> Vec<String> {
-    let Some(surfaces) = data.get("surfaces").and_then(Value::as_array) else {
-        return Vec::new();
-    };
     let mut out = Vec::new();
-    for item in surfaces {
-        if let Some(s) = item.as_str() {
-            if !s.trim().is_empty() {
-                out.push(s.trim().to_string());
+    if let Some(surfaces) = data.get("surfaces").and_then(Value::as_array) {
+        for item in surfaces {
+            if let Some(s) = item.as_str() {
+                if !s.trim().is_empty() {
+                    out.push(s.trim().to_string());
+                }
+            } else if let Some(obj) = item.as_object() {
+                let label = obj
+                    .get("surface")
+                    .or_else(|| obj.get("kind"))
+                    .or_else(|| obj.get("type"))
+                    .or_else(|| obj.get("name"))
+                    .and_then(Value::as_str);
+                if let Some(s) = label.filter(|v| !v.trim().is_empty()) {
+                    out.push(s.trim().to_string());
+                }
             }
-        } else if let Some(obj) = item.as_object() {
-            let label = obj
-                .get("surface")
-                .or_else(|| obj.get("kind"))
-                .or_else(|| obj.get("type"))
-                .or_else(|| obj.get("name"))
-                .and_then(Value::as_str);
-            if let Some(s) = label.filter(|v| !v.trim().is_empty()) {
-                out.push(s.trim().to_string());
+        }
+    }
+    if let Some(evidence) = data.get("evidence").and_then(Value::as_array) {
+        for item in evidence {
+            if item.get("kind").and_then(Value::as_str) == Some("window_change") {
+                let detail = item
+                    .get("detail")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("window_change");
+                out.push(detail.to_string());
             }
         }
     }

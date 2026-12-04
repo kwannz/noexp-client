@@ -1,6 +1,6 @@
 //! The single child-process boundary of the application (INFRA-06).
 //!
-//! Every subprocess the drivers start — git, ssh, ego-browser, plugins, agent-desktop, the
+//! Every subprocess the drivers start — git, ssh, ego-browser, cua-driver, `pi`, the
 //! terminal sandbox, native pickers — is spawned here and nowhere else (`pnpm check` rule 3).
 //! Each child:
 //! - runs in its own process group on Unix (`process_group(0)`) and in its own job object plus

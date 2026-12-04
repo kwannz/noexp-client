@@ -250,6 +250,13 @@ pub const PI_BIN: PathVar = PathVar {
     doc: "Pinned pi coding-agent binary run in confined RPC mode (ADR-018); SHA-256 verified before spawn.",
 };
 
+pub const CUA_DRIVER_BIN: PathVar = PathVar {
+    name: "NOEXP_CUA_DRIVER_BIN",
+    default: "cua-driver in ~/.local/bin, ~/.cargo/bin, PATH, /opt/homebrew/bin or /usr/local/bin",
+    doc:
+        "cua-driver executable run in persistent MCP stdio mode for desktop Computer Use (CUA-01).",
+};
+
 pub const SPEECH_BIN: PathVar = PathVar {
     name: "NOEXP_SPEECH_BIN",
     default: "/usr/bin/say on macOS; espeak-ng, then espeak, on Linux",

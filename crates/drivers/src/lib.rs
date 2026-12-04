@@ -6,6 +6,7 @@ mod binary_lookup;
 pub mod computer;
 mod device_name;
 pub mod ego;
+pub mod jsonrpc;
 pub mod narration;
 mod open;
 pub mod pi;
@@ -17,9 +18,8 @@ pub mod video_export;
 pub mod workspace_git;
 
 pub use computer::{
-    compute_tree_diff, extract_opened_surfaces, resolve_agent_desktop_binary, AgentDesktopConfig,
-    AgentDesktopDriver, CachedSnapshot, DEFAULT_COMPUTER_TIMEOUT_MS, ENV_AGENT_DESKTOP_BIN,
-    MAX_TREE_DIFF_ENTRIES,
+    compute_tree_diff, extract_opened_surfaces, resolve_cua_driver_binary, CachedSnapshot,
+    CuaDriver, CuaDriverConfig, DEFAULT_COMPUTER_TIMEOUT_MS, MAX_TREE_DIFF_ENTRIES,
 };
 pub use device_name::suggested_device_name;
 pub use ego::{

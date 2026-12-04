@@ -1,3 +1,7 @@
+//! 职责：定义桌面控制（Computer Use / `cua-driver`）跨 crate 共享的数据契约与 `ComputerDriver` 端口。
+//! 边界与依赖：位于 `crates/kernel` 纯数据与端口层，不依赖任何外部运行时或子进程模块。
+//! 核心不变量/约束：动作结果语义由封闭枚举 `CuaActionEffect` 表达，未知/畸形驱动载荷一律在驱动边界报 `CMP-068`；所有 `ts-rs` 导出保持零 `bigint`。
+
 use crate::error::AppResult;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -6,6 +10,29 @@ use ts_rs::TS;
 
 fn default_true() -> bool {
     true
+}
+
+/// Closed outcome classification reported by `cua-driver` MCP `ActionResult.effect`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum CuaActionEffect {
+    Confirmed,
+    Partial,
+    Unverifiable,
+    SuspectedNoop,
+    Refused,
+}
+
+impl CuaActionEffect {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Confirmed => "confirmed",
+            Self::Partial => "partial",
+            Self::Unverifiable => "unverifiable",
+            Self::SuspectedNoop => "suspected_noop",
+            Self::Refused => "refused",
+        }
+    }
 }
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
@@ -303,6 +330,20 @@ pub enum ComputerAction {
         #[serde(default)]
         force: bool,
     },
+    #[serde(rename_all = "camelCase")]
+    #[ts(skip)]
+    Drag {
+        #[serde(alias = "from_x")]
+        from_x: f64,
+        #[serde(alias = "from_y")]
+        from_y: f64,
+        #[serde(alias = "to_x")]
+        to_x: f64,
+        #[serde(alias = "to_y")]
+        to_y: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        button: Option<String>,
+    },
 }
 impl ComputerAction {
     pub fn requires_foreground_escalation(&self) -> bool {
@@ -312,6 +353,7 @@ impl ComputerAction {
                 | Self::TripleClick { .. }
                 | Self::Hover { .. }
                 | Self::MouseClick { .. }
+                | Self::Drag { .. }
                 | Self::FocusWindow { .. }
                 | Self::LaunchApp { activate: true, .. }
         )
@@ -335,6 +377,7 @@ impl ComputerAction {
                 | Self::DoubleClick { .. }
                 | Self::TripleClick { .. }
                 | Self::MouseClick { .. }
+                | Self::Drag { .. }
         )
     }
     pub fn action_name(&self) -> &'static str {
@@ -358,6 +401,7 @@ impl ComputerAction {
             Self::TripleClick { .. } => "triple-click",
             Self::Hover { .. } => "hover",
             Self::MouseClick { .. } => "mouse-click",
+            Self::Drag { .. } => "drag",
             Self::FocusWindow { .. } => "focus-window",
             Self::LaunchApp { .. } => "launch",
             Self::CloseApp { .. } => "close-app",
@@ -402,6 +446,9 @@ pub struct ComputerActionResult {
     pub ok: bool,
     pub command: String,
     pub headed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(skip)]
+    pub effect: Option<CuaActionEffect>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub delivery: Option<String>,
@@ -486,7 +533,7 @@ pub trait ComputerDriver: Send + Sync {
         let st = self.status().await?;
         Ok(if st.available {
             format!(
-                "agent-desktop {} ready ({})",
+                "cua-driver {} ready ({})",
                 st.version.as_deref().unwrap_or("unknown"),
                 st.platform.as_deref().unwrap_or("unknown")
             )
@@ -494,7 +541,7 @@ pub trait ComputerDriver: Send + Sync {
             // Unavailable covers a missing binary and an installed one whose status call failed
             // (for example a denied permission); report the reason status found.
             format!(
-                "agent-desktop unavailable: {}",
+                "cua-driver unavailable: {}",
                 st.detail.as_deref().unwrap_or("no reason reported")
             )
         })

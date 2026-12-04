@@ -158,7 +158,7 @@ async fn post_command(port: u16, cookie: &str, csrf: &str, payload: &Value) -> (
 fn authenticated_http_omits_native_desktop_commands() {
     // This integration binary has one test. Isolate host adapter discovery before Tokio starts.
     std::env::set_var("NOEXP_TEST_MODE", "1");
-    std::env::remove_var("AGENT_DESKTOP_BIN");
+    std::env::remove_var(kernel::env::CUA_DRIVER_BIN.name);
 
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()

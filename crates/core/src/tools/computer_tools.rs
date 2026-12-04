@@ -1,8 +1,8 @@
 //! Canonical Computer Use agent tools (`computer_observe`, `computer_act`, `computer_screenshot`).
 //!
-//! Wires `ComputerDriver` (backed by `vercel-labs/agent-desktop`) through:
+//! Wires `ComputerDriver` (backed by persistent `cua-driver mcp`) through:
 //! - Hard privacy/dangerous-op guardrails (`crate::guard::computer_guard`)
-//! - Unified `AskGate` HITL escalation for foreground (`--headed`) & guarded actions
+//! - Unified `AskGate` HITL escalation for foreground (`headed`) & guarded actions
 //! - Incremental `treeDiff` and post-action `suspectedNoop` reporting
 
 #[cfg(test)]
@@ -54,7 +54,7 @@ pub(crate) fn computer_observe_schema() -> Value {
             "mode": {
                 "type": "string",
                 "enum": ["status", "windows", "snapshot"],
-                "description": "Observation mode: 'status' checks permissions/runtime, 'windows' lists open desktop windows, 'snapshot' captures the accessibility tree with @ref IDs."
+                "description": "Observation mode: 'status' checks permissions/runtime, 'windows' lists open desktop windows, 'snapshot' captures the accessibility tree with s<hex8>:<idx> element_token IDs."
             },
             "app": {
                 "type": "string",
@@ -62,7 +62,7 @@ pub(crate) fn computer_observe_schema() -> Value {
             },
             "window_id": {
                 "type": "string",
-                "description": "Window ID from mode='windows' (e.g. 'w-4521')."
+                "description": "Window ID from mode='windows' (e.g. '4521')."
             },
             "window_title": {
                 "type": "string",
@@ -74,7 +74,7 @@ pub(crate) fn computer_observe_schema() -> Value {
             },
             "root_ref": {
                 "type": "string",
-                "description": "Qualified @ref from a prior snapshot to drill into a subtree."
+                "description": "Element token ('s<hex8>:<idx>') from a prior snapshot to drill into its window."
             },
             "interactive_only": {
                 "type": "boolean",
@@ -121,11 +121,11 @@ pub(crate) fn computer_act_schema() -> Value {
                             "toggle", "check", "uncheck", "expand", "collapse",
                             "scroll", "scroll_to", "right_click", "press_key",
                             "double_click", "triple_click", "hover", "mouse_click",
-                            "focus_window", "launch_app", "close_app"
+                            "drag", "focus_window", "launch_app", "close_app"
                         ]
                     }
                 },
-                "description": "Tagged ComputerAction object. Ref actions take targetRef ('@<snap>:eN'); type adds text; set_value/select add value; scroll adds direction ('up'|'down'|'left'|'right') and optional amount; press_key takes combo (and optional app/windowId); mouse_click takes x, y, optional button ('left'|'right'|'middle'), count; focus_window takes optional app/windowId/title; launch_app takes app and optional activate; close_app takes app and optional force."
+                "description": "Tagged ComputerAction object. Element actions take targetRef ('s<hex8>:<idx>'); type adds text; set_value/select add value; scroll adds direction ('up'|'down'|'left'|'right') and optional amount; press_key takes combo (and optional app/windowId); mouse_click takes x, y, optional button ('left'|'right'|'middle'), count; drag takes fromX, fromY, toX, toY; focus_window takes optional app/windowId/title; launch_app takes app and optional activate; close_app takes app and optional force."
             },
             "app": {
                 "type": "string",
@@ -198,7 +198,7 @@ pub(crate) fn computer_tool_specs() -> Vec<ToolSpec> {
 pub(crate) fn computer_observe_tool_spec(_: &ActiveToolFlags) -> ToolSpec {
     ToolSpec {
         name: COMPUTER_OBSERVE_TOOL_NAME,
-        description: "Observe local desktop applications via accessibility tree (agent-desktop): check permissions/status, list windows, or capture AX snapshot with @ref IDs and incremental treeDiff. Prefer shell/workspace/ego_browser_run before desktop GUI.",
+        description: "Observe local desktop applications via accessibility tree (cua-driver): check permissions/status, list windows, or capture AX snapshot with s<hex8>:<idx> element_token IDs and incremental treeDiff. Prefer shell/workspace/ego_browser_run before desktop GUI.",
         parameters: computer_observe_schema(),
     }
 }
@@ -206,7 +206,7 @@ pub(crate) fn computer_observe_tool_spec(_: &ActiveToolFlags) -> ToolSpec {
 pub(crate) fn computer_act_tool_spec(_: &ActiveToolFlags) -> ToolSpec {
     ToolSpec {
         name: COMPUTER_ACT_TOOL_NAME,
-        description: "Operate a desktop application control via agent-desktop. Runs strictly headless in the background by default, runs post-action treeDiff verification (reporting suspectedNoop if nothing changed), blocks sensitive apps/dangerous shortcuts, and requires explicit user approval before foreground (--headed) escalation.",
+        description: "Operate a desktop application control via cua-driver. Runs strictly headless in the background by default, runs post-action treeDiff verification (reporting suspectedNoop if nothing changed), blocks sensitive apps/dangerous shortcuts, and requires explicit user approval before foreground (headed) escalation.",
         parameters: computer_act_schema(),
     }
 }
@@ -356,7 +356,14 @@ pub async fn verify_computer_target_privacy(
             // match `w.app_name` in `list_windows(None)`. Resolve explicitly via the driver.
             match driver.list_windows(Some(target_app)).await {
                 Ok(scoped) => scoped,
-                Err(err) if err.to_string().contains("APP_NOT_FOUND") => Vec::new(),
+                Err(err)
+                    if err
+                        .to_string()
+                        .to_ascii_lowercase()
+                        .contains("app_not_found") =>
+                {
+                    Vec::new()
+                }
                 Err(err) => {
                     return Err(AppError::coded(
                         "CMP-040",
@@ -509,6 +516,19 @@ fn trajectory_summary(req: &ComputerActionRequest, app: &str, window: &str) -> S
         | ComputerAction::Hover { target_ref }
         | ComputerAction::Select { target_ref, .. }
         | ComputerAction::Scroll { target_ref, .. } => format!(" ref={target_ref}"),
+        ComputerAction::Drag {
+            from_x,
+            from_y,
+            to_x,
+            to_y,
+            ..
+        } => format!(
+            " from=({},{}) to=({},{})",
+            from_x.round() as i64,
+            from_y.round() as i64,
+            to_x.round() as i64,
+            to_y.round() as i64
+        ),
         ComputerAction::FocusWindow { .. }
         | ComputerAction::LaunchApp { .. }
         | ComputerAction::CloseApp { .. } => String::new(),
@@ -534,11 +554,7 @@ pub async fn execute_guarded_computer_action(
     require_mode_capability(ctx.mode, ModeCapability::ComputerInput)?;
     let driver = ctx.driver;
     let (eff_app, eff_wid, eff_title) = effective_action_target(&req);
-    let untargeted_mouse = matches!(req.action, ComputerAction::MouseClick { .. })
-        && eff_app.is_none()
-        && eff_wid.is_none();
-    verify_computer_target_privacy(driver, eff_app, eff_wid, eff_title, None, untargeted_mouse)
-        .await?;
+    enforce_computer_target_privacy(eff_app, eff_title)?;
     if req.app.as_deref() != eff_app
         || req.window_id.as_deref() != eff_wid
         || req.window_title.as_deref() != eff_title
@@ -558,25 +574,67 @@ pub async fn execute_guarded_computer_action(
         ComputerAction::LaunchApp { app, .. } => Some(app.clone()),
         _ => None,
     };
-    let window = match launch_app {
-        Some(_) => None,
-        None => Some(action_target_window(ctx, &req.action, eff_app, eff_wid).await?),
-    };
-    // Physical input is refused before any question when its receiver cannot be proven.
     let delivers_headed = match &decision {
         ComputerGuardDecision::RequireAsk(finding) => req.headed || finding.escalate_to_headed,
         _ => false,
     };
-    if let Some(w) = &window {
-        prove_physical_receiver(driver, &req.action, delivers_headed, w).await?;
+    // Synchronous pre-flight validation before announcing active desktop control: forged or
+    // unknown snapshot element tokens and un-scoped FocusWindow fail immediately without IPC.
+    if launch_app.is_none() {
+        if matches!(req.action, ComputerAction::FocusWindow { .. })
+            && eff_app.is_none()
+            && eff_wid.is_none()
+        {
+            return Err(crate::tools::computer_control::action_target_window(
+                ctx,
+                &req.action,
+                eff_app,
+                eff_wid,
+            )
+            .await
+            .expect_err("unscoped FocusWindow must fail"));
+        }
+    }
+
+    let announced_app = eff_app.or(launch_app.as_deref());
+    let op = begin_op(ctx, req.action.action_name(), announced_app);
+    let mut own_stop = op.stop_rx.clone();
+    let cancel = cancel_rx.unwrap_or(&mut own_stop);
+
+    let untargeted_mouse = matches!(req.action, ComputerAction::MouseClick { .. })
+        && eff_app.is_none()
+        && eff_wid.is_none();
+    let mut preflight_cancel = cancel.clone();
+    let window = tokio::select! {
+        biased;
+        changed = preflight_cancel.changed() => {
+            if changed.is_ok() && *preflight_cancel.borrow() {
+                return Ok(Err(Some("Computer action cancelled".to_string())));
+            }
+            None
+        }
+        res = async {
+            verify_computer_target_privacy(
+                driver, eff_app, eff_wid, eff_title, None, untargeted_mouse,
+            )
+            .await?;
+            let resolved = match &launch_app {
+                Some(_) => None,
+                None => Some(action_target_window(ctx, &req.action, eff_app, eff_wid).await?),
+            };
+            if let Some(w) = &resolved {
+                prove_physical_receiver(driver, &req.action, delivers_headed, w).await?;
+            }
+            Ok::<Option<kernel::ComputerWindowInfo>, AppError>(resolved)
+        } => res?,
+    };
+    if *cancel.borrow() {
+        return Ok(Err(Some("Computer action cancelled".to_string())));
     }
     let target_app = window
         .as_ref()
         .map(|w| w.app_name.clone())
         .or(launch_app.clone());
-    let op = begin_op(ctx, req.action.action_name(), target_app.as_deref());
-    let mut own_stop = op.stop_rx.clone();
-    let cancel = cancel_rx.unwrap_or(&mut own_stop);
     let purpose = format!(
         "{} on {}",
         req.action.action_name(),

@@ -1,8 +1,6 @@
-//! M7 global stop through the real command surface: `StopComputerControl` ends an agent run
-//! that is waiting for a desktop approval, and a desktop IPC action that is being delivered,
-//! each within one second on the same monotonic clock. The desktop is the real
-//! `AgentDesktopDriver` spawning a local agent-desktop protocol program; the model is a
-//! loopback Responses gateway.
+//! 职责：验证 M7 全局急停（`StopComputerControl`）在 1 秒单调时钟预算内取消待审批回合与正在投递的 `CuaDriver` 动作。
+//! 边界与依赖：通过 `AppContext::dispatch` 驱动真实 `CuaDriver`（MCP `2025-06-18` 子进程对端）与本地回环 Responses 网关。
+//! 核心不变量/约束：急停触发后 1s 内终止运行并撤回 `AskGate` 挂起请求，阻塞在 MCP 管道上的动作及后续排队动作一律以 `RUN-499` 取消且零投递泄漏。
 #![cfg(unix)]
 
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -18,7 +16,7 @@ use serde_json::json;
 use tempfile::tempdir;
 use tokio::net::TcpListener;
 
-#[path = "../../../tests/support/agent_desktop_peer.rs"]
+#[path = "../../../tests/support/cua_driver_peer.rs"]
 mod peer;
 #[path = "../../../tests/support/responses.rs"]
 mod responses;
@@ -69,9 +67,9 @@ fn global_stop_cancels_desktop_ipc_delivery_and_the_queued_action_behind_it() {
 
 async fn stop_waiting_run() {
     let dir = tempdir().expect("tempdir");
-    let desktop = peer::DesktopPeer::start(
+    let desktop = peer::CuaDriverPeer::start(
         dir.path(),
-        vec![peer::window("w-10", "Calculator", "Calculator", 100, true)],
+        vec![peer::window("10", "Calculator", "Calculator", 100, true)],
     );
     let listener = TcpListener::bind(("127.0.0.1", 0))
         .await
@@ -171,9 +169,9 @@ async fn stop_waiting_run() {
 
 async fn stop_delivery_and_queue() {
     let dir = tempdir().expect("tempdir");
-    let desktop = peer::DesktopPeer::start(
+    let desktop = peer::CuaDriverPeer::start(
         dir.path(),
-        vec![peer::window("w-10", "Calculator", "Calculator", 100, true)],
+        vec![peer::window("10", "Calculator", "Calculator", 100, true)],
     );
     let ctx = AppContext::open_in_memory()
         .expect("ctx")
@@ -199,7 +197,7 @@ async fn stop_delivery_and_queue() {
         })
     };
 
-    // Approve the window once, then make delivery slow.
+    // Approve the window once, then make MCP delivery slow.
     let first = dispatch_press(&ctx);
     wait_for("the window question", || {
         !ctx.approval_gate.list_pending().is_empty()
@@ -218,7 +216,12 @@ async fn stop_delivery_and_queue() {
 
     let delivering = dispatch_press(&ctx);
     wait_for("delivery to start", || {
-        desktop.calls().iter().filter(|c| c[0] == "press").count() == 2
+        desktop
+            .calls()
+            .iter()
+            .filter(|c| c["name"] == "press_key")
+            .count()
+            == 2
     })
     .await;
     let queued = dispatch_press(&ctx);

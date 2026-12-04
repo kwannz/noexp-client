@@ -1,9 +1,7 @@
-//! End-to-end tests for Computer Use through `AppContext::dispatch`, `AskGate` HITL escalation,
-//! hard privacy/dangerous-shortcut guardrails, `CapabilityKind::Computer` SQLite persistence,
-//! and the real `AgentDesktopDriver` subprocess path.
+//! 职责：验证 Computer Use 全链路端到端契约（`AppContext::dispatch`、`AskGate` 提权、隐私/高危快捷键硬拦截、`CapabilityKind::Computer` 持久化与真实 `CuaDriver` MCP 子进程）。
+//! 边界与依赖：连接 `crates/app`、`crates/core`、`crates/drivers::CuaDriver` 与 `tests/support/cua_driver_peer.rs` 真实子进程对端。
+//! 核心不变量/约束：隐私黑名单与高危快捷键在触达驱动前硬拒；`s<hex8>:<idx>` 令牌强绑定已授权窗口；任意非规范令牌或未知 `ActionResult.effect` 均 fail-closed（属性测试兜底）。
 
-use std::fs;
-use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -11,15 +9,17 @@ use serde_json::json;
 use tempfile::tempdir;
 use tokio::net::TcpListener;
 
-use app::AppContext;
-use app::Command;
-use drivers::{AgentDesktopConfig, AgentDesktopDriver};
+use app::{AppContext, Command};
+use drivers::{CuaDriver, CuaDriverConfig};
 use kernel::{
     AskDecision, CapabilityKind, ComputerAction, ComputerActionRequest, ComputerScreenshotRequest,
-    ComputerSnapshotRequest, EventSink, GlobalConfig, RiskCategory, RuleLayer, RunEvent,
-    SendMessageRequest, DEFAULT_MODEL_ID,
+    ComputerSnapshotRequest, CuaActionEffect, EventSink, GlobalConfig, RiskCategory, RuleLayer,
+    RunEvent, SendMessageRequest, DEFAULT_MODEL_ID,
 };
 
+#[cfg(unix)]
+#[path = "../../../tests/support/cua_driver_peer.rs"]
+mod peer;
 #[path = "../../../tests/support/responses.rs"]
 mod responses;
 mod support;
@@ -44,120 +44,6 @@ async fn approve_next(ctx: &AppContext, rule: &str) -> kernel::AskRequest {
 }
 
 #[cfg(unix)]
-fn write_e2e_agent_desktop_script(dir: &Path) -> (PathBuf, PathBuf) {
-    use std::os::unix::fs::PermissionsExt;
-
-    let script_path = dir.join("e2e-agent-desktop.mjs");
-    let argv_log_path = dir.join("e2e-argv.log");
-    let state_path = dir.join("e2e-state.json");
-
-    let script = format!(
-        r#"#!/usr/bin/env node
-import fs from "node:fs";
-
-const ARGV_LOG = {argv_log:?};
-const STATE_FILE = {state_file:?};
-
-const rawArgs = process.argv.slice(2);
-fs.appendFileSync(ARGV_LOG, JSON.stringify(rawArgs) + "\n");
-
-function readState() {{
-  try {{ return JSON.parse(fs.readFileSync(STATE_FILE, "utf8")); }}
-  catch {{ return {{ clicks: 0, seq: 0 }}; }}
-}}
-function writeState(st) {{ fs.writeFileSync(STATE_FILE, JSON.stringify(st)); }}
-
-const headed = rawArgs.includes("--headed");
-const args = rawArgs.filter((a) => a !== "--headed");
-const cmd = args[0] ?? "";
-
-if (cmd === "status") {{
-  console.log(JSON.stringify({{
-    version: "2.6", ok: true, command: "status",
-    data: {{
-      version: "1.3.1", platform: "macos",
-      permissions: {{ accessibility: {{ state: "granted" }}, screen_recording: {{ state: "granted" }}, automation: {{ state: "unknown" }} }},
-      supported_surfaces: ["window", "dock"]
-    }}
-  }}));
-  process.exit(0);
-}}
-
-if (cmd === "list-windows") {{
-  console.log(JSON.stringify({{
-    version: "2.6", ok: true, command: "list-windows",
-    data: [
-      {{ id: "w-10", app_name: "Calculator", title: "Calculator", pid: 1001, visible: true, is_focused: false, accessible: true, bounds: {{ x: 0, y: 0, width: 400, height: 500 }} }},
-      {{ id: "w-vault", app_name: "1Password", title: "Personal Vault", pid: 1002, visible: true, is_focused: false, accessible: true, bounds: {{ x: 600, y: 0, width: 400, height: 500 }} }}
-    ]
-  }}));
-  process.exit(0);
-}}
-
-if (cmd === "snapshot") {{
-  const st = readState();
-  st.seq += 1;
-  writeState(st);
-  const sid = `s${{st.seq}}`;
-  const interactiveOnly = args.includes("-i") || args.includes("--interactive-only");
-  console.log(JSON.stringify({{
-    version: "2.6", ok: true, command: "snapshot",
-    data: {{
-      app: "Calculator",
-      window: {{ id: "w-10", title: "Calculator" }},
-      snapshot_id: sid, complete: true, ref_count: 2,
-      tree: {{
-        role: "window", name: "Calculator",
-        children: [
-          ...(interactiveOnly ? [] : [{{ role: "statictext", name: "Display", value: String(st.clicks) }}]),
-          {{ role: "button", name: "1", ref_id: `@${{sid}}:e1` }},
-          {{ role: "button", name: "Noop", ref_id: `@${{sid}}:e2` }}
-        ]
-      }}
-    }}
-  }}));
-  process.exit(0);
-}}
-
-if (cmd === "click") {{
-  const target = args[1] ?? "";
-  const st = readState();
-  if (target.endsWith(":e1")) {{
-    st.clicks += 1;
-    writeState(st);
-  }}
-  console.log(JSON.stringify({{
-    version: "2.6", ok: true, command: "click",
-    data: {{ disposition: {{ delivery: headed ? "physical" : "semantic", retry: "unsafe" }} }}
-  }}));
-  process.exit(0);
-}}
-
-if (cmd === "focus-window") {{
-  console.log(JSON.stringify({{
-    version: "2.6", ok: true, command: "focus-window",
-    data: {{ disposition: {{ delivery: "physical", retry: "unsafe" }} }}
-  }}));
-  process.exit(0);
-}}
-
-console.log(JSON.stringify({{
-  version: "2.6", ok: true, command: cmd,
-  data: {{ disposition: {{ delivery: headed ? "physical" : "semantic", retry: "unsafe" }} }}
-}}));
-"#,
-        argv_log = argv_log_path.to_string_lossy(),
-        state_file = state_path.to_string_lossy(),
-    );
-
-    fs::write(&script_path, script).expect("write e2e script");
-    let mut perms = fs::metadata(&script_path).expect("meta").permissions();
-    perms.set_mode(0o755);
-    fs::set_permissions(&script_path, perms).expect("chmod +x");
-    (script_path, argv_log_path)
-}
-
-#[cfg(unix)]
 #[test]
 fn dispatch_enforces_privacy_dangerous_shortcuts_hitl_escalation_and_capability_storage() {
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -167,13 +53,14 @@ fn dispatch_enforces_privacy_dangerous_shortcuts_hitl_escalation_and_capability_
 
     rt.block_on(async {
         let dir = tempdir().expect("tempdir");
-        let (script_path, argv_log_path) = write_e2e_agent_desktop_script(dir.path());
-        let driver = Arc::new(AgentDesktopDriver::new(AgentDesktopConfig {
-            binary_path: Some(script_path),
-            session_id: None,
-            timeout_ms: 5_000,
-            disable_auto_discovery: true,
-        }));
+        let desktop = peer::CuaDriverPeer::start(
+            dir.path(),
+            vec![
+                peer::window("10", "Calculator", "Calculator", 1001, false),
+                peer::window("99", "1Password", "Personal Vault", 1002, false),
+            ],
+        );
+        let driver = Arc::new(desktop.driver());
         let ctx = AppContext::open_in_memory()
             .expect("in-memory ctx")
             .with_computer_driver(driver);
@@ -199,13 +86,13 @@ fn dispatch_enforces_privacy_dangerous_shortcuts_hitl_escalation_and_capability_
             .expect("list empty caps")
             .is_empty());
 
-        // 2. Status command succeeds via unified dispatch.
+        // 2. Status command succeeds via unified dispatch against real MCP `cua-driver` peer.
         let st_val = ctx
             .dispatch(Command::GetComputerStatus, Arc::clone(&sink))
             .await
             .expect("dispatch GetComputerStatus");
         assert_eq!(st_val["available"], json!(true));
-        assert_eq!(st_val["version"], json!("1.3.1"));
+        assert_eq!(st_val["version"], json!("0.73.0"));
 
         // 3. Privacy hard block via IPC commands (observe, screenshot, act).
         let obs_err = ctx
@@ -244,7 +131,7 @@ fn dispatch_enforces_privacy_dangerous_shortcuts_hitl_escalation_and_capability_
                 Command::SnapshotComputer {
                     req: ComputerSnapshotRequest {
                         app: None,
-                        window_id: Some("w-vault".to_string()),
+                        window_id: Some("99".to_string()),
                         window_title: None,
                         ..Default::default()
                     },
@@ -255,7 +142,7 @@ fn dispatch_enforces_privacy_dangerous_shortcuts_hitl_escalation_and_capability_
             .expect_err("window_id-only access to 1Password must fail with CMP-040");
         assert_eq!(bypass_err.code(), "CMP-040");
 
-        // 4. Dangerous shortcut hard block (`cmd+q`) never spawns subprocess.
+        // 4. Dangerous shortcut hard block (`cmd+q`) never reaches cua-driver subprocess.
         let shortcut_err = ctx
             .dispatch(
                 Command::ExecuteComputerAction {
@@ -281,9 +168,7 @@ fn dispatch_enforces_privacy_dangerous_shortcuts_hitl_escalation_and_capability_
             .expect_err("Cmd+Q must fail with CMP-041");
         assert_eq!(shortcut_err.code(), "CMP-041");
 
-        // 5. Element references come from an approved snapshot of their window. The first use
-        // of the Calculator window in the conversation asks for that window (Fixed, per window);
-        // once approved the benign headless click runs and reports treeDiff.
+        // 5. Element tokens (`s<hex8>:<idx>`) come from an approved snapshot of their window.
         let (snap_val, _) = tokio::join!(
             ctx.dispatch(
                 Command::SnapshotComputer {
@@ -306,12 +191,12 @@ fn dispatch_enforces_privacy_dangerous_shortcuts_hitl_escalation_and_capability_
                     conversation_id: Some(conv.id.clone()),
                     req: ComputerActionRequest {
                         action: ComputerAction::Click {
-                            target_ref: format!("@{sid}:e1"),
+                            target_ref: format!("{sid}:1"),
                         },
                         app: Some("Calculator".to_string()),
-                        window_id: Some("w-10".to_string()),
+                        window_id: Some("10".to_string()),
                         window_title: Some("Calculator".to_string()),
-                        target_label: Some("1".to_string()),
+                        target_label: Some("Increment".to_string()),
                         headed: false,
                         verify_effect: true,
                         timeout_ms: None,
@@ -321,15 +206,16 @@ fn dispatch_enforces_privacy_dangerous_shortcuts_hitl_escalation_and_capability_
             ),
             approve_next(&ctx, "computer_app_access")
         );
-        let click_val = click_val.expect("headless click succeeds");
+        let click_val = click_val.expect("background click succeeds");
         assert_eq!(asked.category, RiskCategory::ComputerControl);
         assert_eq!(asked.rule_layer, Some(RuleLayer::Fixed));
         assert_eq!(
             asked.matched_snippet.as_deref(),
-            Some("Calculator pid=1001 window=w-10")
+            Some("Calculator pid=1001 window=10")
         );
         assert_eq!(click_val["ok"], json!(true));
         assert_eq!(click_val["headed"], json!(false));
+        assert_eq!(click_val["delivery"], json!("background"));
         assert_eq!(click_val["suspectedNoop"], json!(false));
         assert_eq!(click_val["treeDiff"]["changed"], json!(true));
 
@@ -340,12 +226,12 @@ fn dispatch_enforces_privacy_dangerous_shortcuts_hitl_escalation_and_capability_
                     conversation_id: Some(conv.id.clone()),
                     req: ComputerActionRequest {
                         action: ComputerAction::Click {
-                            target_ref: format!("@{sid}:e2"),
+                            target_ref: format!("{sid}:3"),
                         },
                         app: Some("Calculator".to_string()),
-                        window_id: Some("w-10".to_string()),
+                        window_id: Some("10".to_string()),
                         window_title: Some("Calculator".to_string()),
-                        target_label: Some("Noop".to_string()),
+                        target_label: Some("NoopButton".to_string()),
                         headed: false,
                         verify_effect: true,
                         timeout_ms: None,
@@ -358,7 +244,7 @@ fn dispatch_enforces_privacy_dangerous_shortcuts_hitl_escalation_and_capability_
         assert_eq!(noop_val["ok"], json!(true));
         assert_eq!(noop_val["suspectedNoop"], json!(true));
 
-        // 7. Foreground escalation (`FocusWindow`) blocks on AskGate; approving passes `--headed`.
+        // 7. Foreground escalation (`FocusWindow`) blocks on AskGate; approving invokes `bring_to_front`.
         let ctx_c = ctx.clone();
         let sink_c = Arc::clone(&sink);
         let conv_id_c = conv.id.clone();
@@ -370,11 +256,11 @@ fn dispatch_enforces_privacy_dangerous_shortcuts_hitl_escalation_and_capability_
                         req: ComputerActionRequest {
                             action: ComputerAction::FocusWindow {
                                 app: Some("Calculator".to_string()),
-                                window_id: Some("w-10".to_string()),
+                                window_id: Some("10".to_string()),
                                 title: None,
                             },
                             app: Some("Calculator".to_string()),
-                            window_id: Some("w-10".to_string()),
+                            window_id: Some("10".to_string()),
                             window_title: None,
                             target_label: None,
                             headed: false,
@@ -409,14 +295,16 @@ fn dispatch_enforces_privacy_dangerous_shortcuts_hitl_escalation_and_capability_
         let escalated_val = handle.await.expect("join").expect("approved escalation");
         assert_eq!(escalated_val["headed"], json!(true));
 
-        let argv_log = fs::read_to_string(&argv_log_path).expect("read argv log");
+        let calls = desktop.calls();
         assert!(
-            !argv_log.contains("Cmd+Q"),
-            "hard-denied shortcut must never reach agent-desktop subprocess"
+            !calls.iter().any(|c| c["name"] == "hotkey"),
+            "hard-denied Cmd+Q shortcut must never reach cua-driver subprocess: {calls:?}"
         );
         assert!(
-            argv_log.contains("\"--headed\",\"focus-window\""),
-            "approved foreground escalation must invoke agent-desktop with --headed"
+            calls.iter().any(|c| c["name"] == "bring_to_front"
+                && c["arguments"]["pid"] == 1001
+                && c["arguments"]["window_id"] == 10),
+            "approved FocusWindow escalation must invoke cua-driver bring_to_front: {calls:?}"
         );
     });
 }
@@ -431,19 +319,12 @@ fn harness_runner_request_capability_computer_refreshes_tools_and_enforces_hitl_
 
     rt.block_on(async {
         let dir = tempdir().expect("tempdir");
-        let (script_path, argv_log_path) = write_e2e_agent_desktop_script(dir.path());
-        let driver = Arc::new(AgentDesktopDriver::new(AgentDesktopConfig {
-            binary_path: Some(script_path),
-            session_id: None,
-            timeout_ms: 5_000,
-            disable_auto_discovery: true,
-        }));
+        let desktop = peer::CuaDriverPeer::start(
+            dir.path(),
+            vec![peer::window("10", "Calculator", "Calculator", 1001, false)],
+        );
+        let driver = Arc::new(desktop.driver());
 
-        // Loopback Responses gateway driving a 4-turn conversation through the real NOEXP client:
-        // Turn 1: model calls request_capability("computer") (computer_* NOT exposed yet)
-        // Turn 2: after approval, computer_* ARE exposed -> model calls computer_observe(snapshot)
-        // Turn 3: model calls computer_act(headed=true) -> pauses on Fixed AskGate -> approved
-        // Turn 4: the computer_act result arrives as function_call_output and the model finishes.
         let listener = TcpListener::bind(("127.0.0.1", 0))
             .await
             .expect("bind gateway");
@@ -482,12 +363,12 @@ fn harness_runner_request_capability_computer_refreshes_tools_and_enforces_hitl_
                     1 => responses::tool_call(
                         "call_obs_1",
                         "computer_observe",
-                        r#"{"mode":"snapshot","app":"Calculator","window_id":"w-10"}"#,
+                        r#"{"mode":"snapshot","app":"Calculator","window_id":"10"}"#,
                     ),
                     2 => responses::tool_call(
                         "call_act_1",
                         "computer_act",
-                        r#"{"app":"Calculator","window_id":"w-10","headed":true,"action":{"type":"click","targetRef":"@s1:e1"}}"#,
+                        r#"{"app":"Calculator","window_id":"10","headed":true,"action":{"type":"click","targetRef":"s00000001:1"}}"#,
                     ),
                     _ => responses::streamed(
                         "resp_final",
@@ -515,13 +396,16 @@ fn harness_runner_request_capability_computer_refreshes_tools_and_enforces_hitl_
             .expect("save config");
 
         let conv = ctx
-            .create_conversation(Some("Runner Computer E2E".to_string()), Some(DEFAULT_MODEL_ID.to_string()), None)
+            .create_conversation(
+                Some("Runner Computer E2E".to_string()),
+                Some(DEFAULT_MODEL_ID.to_string()),
+                None,
+            )
             .expect("create conv");
         ctx.store
             .update_conversation_permission(&conv.id, kernel::PermissionMode::Collaborate)
             .expect("collaborate");
 
-        // Spawn real send_message run on PiRuntime.
         let (done_tx, done_rx) = tokio::sync::oneshot::channel::<kernel::RunPhase>();
         let done_tx = std::sync::Mutex::new(Some(done_tx));
         let run_sink: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
@@ -537,7 +421,7 @@ fn harness_runner_request_capability_computer_refreshes_tools_and_enforces_hitl_
             .send_message(
                 SendMessageRequest {
                     conversation_id: conv.id.clone(),
-                    content: "Click 1 in Calculator".to_string(),
+                    content: "Click Increment in Calculator".to_string(),
                     parent_id: None,
                     model: Some(DEFAULT_MODEL_ID.to_string()),
                     skill_id: None,
@@ -554,7 +438,11 @@ fn harness_runner_request_capability_computer_refreshes_tools_and_enforces_hitl_
 
         // Approval 1: the Calculator window itself (asked once, before the snapshot).
         let window_req = approve_next(&ctx, "computer_app_access").await;
-        assert!(window_req.summary.contains("Calculator"), "{}", window_req.summary);
+        assert!(
+            window_req.summary.contains("Calculator"),
+            "{}",
+            window_req.summary
+        );
 
         // Approval 2: Fixed foreground escalation for headed computer_act
         let mut fg_req = None;
@@ -585,10 +473,15 @@ fn harness_runner_request_capability_computer_refreshes_tools_and_enforces_hitl_
             .get_message_node(&started.assistant_message_id)
             .expect("assistant node");
         assert!(asst_node.content.contains("Desktop action completed."));
-        let _ = gw_handle.await;
+        gw_handle.await.expect("gateway handle");
 
         let turns = recorded_tool_names.lock().expect("lock");
-        assert_eq!(turns.len(), 3, "expected 3 model turns, got {}", turns.len());
+        assert_eq!(
+            turns.len(),
+            3,
+            "expected 3 model turns, got {}",
+            turns.len()
+        );
         for required in ["computer_observe", "computer_act", "computer_screenshot"] {
             assert!(
                 turns[0].iter().any(|t| t == required),
@@ -604,10 +497,12 @@ fn harness_runner_request_capability_computer_refreshes_tools_and_enforces_hitl_
         assert!(act_out.contains("\"headed\":true"));
         assert!(act_out.contains("\"suspectedNoop\":false"));
 
-        let argv_log = fs::read_to_string(&argv_log_path).expect("argv log");
+        let calls = desktop.calls();
         assert!(
-            argv_log.contains("\"--headed\",\"click\""),
-            "approved headed computer_act must invoke agent-desktop with --headed click"
+            calls.iter().any(|c| c["name"] == "click"
+                && c["arguments"]["delivery_mode"] == "foreground"
+                && c["arguments"]["element_token"] == "s00000001:1"),
+            "approved headed computer_act must invoke cua-driver click with delivery_mode='foreground': {calls:?}"
         );
     });
 }
@@ -625,9 +520,9 @@ fn protected_desktop_window_discovery_rejects_before_resolving_the_driver_binary
             app::SecretBackendMode::File,
         )
         .expect("isolated application")
-        .with_computer_driver(Arc::new(AgentDesktopDriver::new(AgentDesktopConfig {
-            binary_path: Some(root.path().join("missing-agent-desktop")),
-            ..AgentDesktopConfig::test_isolated()
+        .with_computer_driver(Arc::new(CuaDriver::new(CuaDriverConfig {
+            binary_path: Some(root.path().join("missing-cua-driver")),
+            ..CuaDriverConfig::test_isolated()
         })));
         let sink: Arc<dyn EventSink> = Arc::new(|_: RunEvent| {});
         for (name, code) in [
@@ -645,4 +540,86 @@ fn protected_desktop_window_discovery_rejects_before_resolving_the_driver_binary
             assert_eq!(error.code(), code, "{name}");
         }
     });
+}
+
+#[test]
+fn closed_cua_action_effect_and_forged_token_proptests() {
+    use proptest::prop_oneof;
+    use proptest::test_runner::{Config, TestCaseError, TestRunner};
+
+    let cfg = || Config {
+        failure_persistence: None,
+        ..Config::with_cases(64)
+    };
+    let mut runner = TestRunner::new(cfg());
+    runner
+        .run(&".*", |raw| {
+            let parsed = serde_json::from_value::<CuaActionEffect>(json!(raw));
+            let is_known = matches!(
+                raw.as_str(),
+                "confirmed" | "partial" | "unverifiable" | "suspected_noop" | "refused"
+            );
+            if parsed.is_ok() != is_known {
+                return Err(TestCaseError::fail(format!(
+                    "unexpected CuaActionEffect parse for {raw:?}: {parsed:?}"
+                )));
+            }
+            Ok(())
+        })
+        .expect("proptest closed CuaActionEffect");
+
+    #[cfg(unix)]
+    {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("rt");
+        let root = tempdir().expect("tempdir");
+        let desktop = peer::CuaDriverPeer::start(
+            root.path(),
+            vec![peer::window("10", "Calculator", "Calculator", 1001, true)],
+        );
+        let ctx = AppContext::open_in_memory()
+            .expect("ctx")
+            .with_computer_driver(Arc::new(desktop.driver()));
+        let sink: Arc<dyn EventSink> = Arc::new(|_: RunEvent| {});
+
+        let mut token_runner = TestRunner::new(cfg());
+        let strategy = prop_oneof![".*", "s[0-9a-f]{8}:[0-9]{1,4}"];
+        token_runner
+            .run(&strategy, |forged| {
+                let code = rt.block_on(async {
+                    ctx.dispatch(
+                        Command::ExecuteComputerAction {
+                            conversation_id: None,
+                            req: ComputerActionRequest {
+                                action: ComputerAction::Click { target_ref: forged },
+                                app: Some("Calculator".into()),
+                                window_id: None,
+                                window_title: None,
+                                target_label: None,
+                                headed: false,
+                                verify_effect: false,
+                                timeout_ms: None,
+                            },
+                        },
+                        Arc::clone(&sink),
+                    )
+                    .await
+                    .expect_err("forged or unissued element token must fail closed with CMP-045")
+                    .code()
+                    .to_string()
+                });
+                if code != "CMP-045" {
+                    return Err(TestCaseError::fail(format!("expected CMP-045, got {code}")));
+                }
+                if !desktop.delivered().is_empty() {
+                    return Err(TestCaseError::fail(
+                        "forged token must never deliver an action to cua-driver",
+                    ));
+                }
+                Ok(())
+            })
+            .expect("proptest forged element tokens");
+    }
 }

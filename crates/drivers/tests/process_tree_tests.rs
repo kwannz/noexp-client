@@ -1,8 +1,7 @@
-//! INFRA-06: a driver child that started its own children is stopped with its whole tree.
-//!
-//! The agent-desktop peer here is a real shell executable that starts a long-running
-//! grandchild, records the grandchild's pid, and then waits. Before INFRA-06 only the direct
-//! child was killed on timeout or cancel and the grandchild kept running.
+//! 职责：验证 `CuaDriver` 在超时、取消、持久化会话丢弃与大载荷请求下严格清理整个子进程树（`INFRA-06` / `CUA-02`）。
+//! 边界与依赖：`crates/drivers` 集成测试，仅在 Unix 下通过真实子进程组与孙进程 PID 探针验证。
+//! 核心不变量/约束：超时、取消与丢弃后 0 孤儿孙进程残留；1 MiB JSON-RPC 载荷无死锁。
+
 #![cfg(unix)]
 
 use std::fs;
@@ -10,14 +9,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use drivers::{AgentDesktopConfig, AgentDesktopDriver};
+use drivers::{CuaDriver, CuaDriverConfig};
 use kernel::{ComputerAction, ComputerActionRequest, ComputerDriver, ComputerSnapshotRequest};
 use tempfile::tempdir;
 
-/// A peer that forks `sleep 60`, writes its pid to `pid_file`, and waits for it.
 fn write_forking_peer(dir: &Path, pid_file: &Path) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
-    let script = dir.join("agent-desktop-forking.sh");
+    let script = dir.join("cua-driver-forking.sh");
     fs::write(
         &script,
         format!(
@@ -31,13 +29,12 @@ fn write_forking_peer(dir: &Path, pid_file: &Path) -> PathBuf {
 }
 
 fn alive(pid: i32) -> bool {
-    // Signal 0 checks existence; ESRCH means the process is gone.
-    let status = std::process::Command::new("kill")
+    std::process::Command::new("kill")
         .args(["-0", &pid.to_string()])
         .stderr(std::process::Stdio::null())
         .status()
-        .expect("run kill -0");
-    status.success()
+        .expect("run kill -0")
+        .success()
 }
 
 async fn read_pid(pid_file: &Path) -> i32 {
@@ -56,7 +53,6 @@ async fn read_pid(pid_file: &Path) -> i32 {
     }
 }
 
-/// Polls until `pid` is gone; on failure kills it so the test leaves nothing behind.
 async fn assert_gone(pid: i32, what: &str) {
     let started = Instant::now();
     while started.elapsed() < Duration::from_secs(3) {
@@ -71,8 +67,8 @@ async fn assert_gone(pid: i32, what: &str) {
     panic!("grandchild {pid} survived {what} (cleanup: {cleanup:?})");
 }
 
-fn driver_for(script: PathBuf) -> AgentDesktopDriver {
-    AgentDesktopDriver::new(AgentDesktopConfig {
+fn driver_for(script: PathBuf) -> CuaDriver {
+    CuaDriver::new(CuaDriverConfig {
         binary_path: Some(script),
         session_id: None,
         timeout_ms: 30_000,
@@ -88,11 +84,12 @@ async fn timed_out_driver_child_leaves_no_grandchild() {
 
     let err = driver
         .snapshot(&ComputerSnapshotRequest {
+            window_id: Some("10".into()),
             timeout_ms: Some(500),
             ..ComputerSnapshotRequest::default()
         })
         .await
-        .expect_err("a peer that never answers must time out");
+        .expect_err("a peer that never answers initialize must time out");
     assert_eq!(err.code(), "CMP-057", "{err}");
 
     let pid = read_pid(&pid_file).await;
@@ -107,7 +104,7 @@ async fn cancelled_driver_child_leaves_no_grandchild() {
 
     let running = {
         let driver = Arc::clone(&driver);
-        tokio::spawn(async move { driver.snapshot(&ComputerSnapshotRequest::default()).await })
+        tokio::spawn(async move { driver.list_windows(None).await })
     };
     let pid = read_pid(&pid_file).await;
     assert!(
@@ -122,16 +119,80 @@ async fn cancelled_driver_child_leaves_no_grandchild() {
     assert_gone(pid, "the cancellation").await;
 }
 
-/// agent-desktop may answer `type --stdin` and exit 0 without reading all of its stdin; the
-/// broken pipe left behind is logged, the call succeeds (as before INFRA-06).
 #[tokio::test]
-async fn a_peer_that_exits_without_reading_stdin_still_succeeds() {
+async fn dropping_idle_persistent_driver_kills_child_and_grandchild_tree() {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempdir().expect("tempdir");
-    let script = dir.path().join("agent-desktop-no-stdin.sh");
+    let pid_file = dir.path().join("idle_grandchild.pid");
+    let script = dir.path().join("cua-driver-persistent-fork.mjs");
     fs::write(
         &script,
-        "#!/bin/sh\nprintf '%s\\n' '{\"version\":\"2.6\",\"ok\":true,\"command\":\"type\",\"data\":{}}'\nexit 0\n",
+        format!(
+            r#"#!/usr/bin/env node
+import {{ spawn }} from "node:child_process";
+import fs from "node:fs";
+import readline from "node:readline";
+const child = spawn("sleep", ["60"], {{ stdio: "ignore" }});
+fs.writeFileSync({pid_path:?}, String(child.pid));
+const rl = readline.createInterface({{ input: process.stdin }});
+for await (const line of rl) {{
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {{
+    process.stdout.write(JSON.stringify({{ jsonrpc: "2.0", id: msg.id, result: {{ protocolVersion: "2025-06-18", capabilities: {{}}, serverInfo: {{ name: "cua-driver", version: "0.73.0" }} }} }}) + "\n");
+  }} else if (msg.method === "tools/call") {{
+    process.stdout.write(JSON.stringify({{ jsonrpc: "2.0", id: msg.id, result: {{ content: [], structuredContent: {{ windows: [] }} }} }}) + "\n");
+  }}
+}}
+"#,
+            pid_path = pid_file.to_string_lossy()
+        ),
+    )
+    .expect("write peer");
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).expect("chmod");
+
+    let grandchild_pid = {
+        let driver = driver_for(script);
+        let wins = driver.list_windows(None).await.expect("list_windows");
+        assert!(wins.is_empty());
+        let pid = read_pid(&pid_file).await;
+        assert!(alive(pid), "grandchild should be alive while driver lives");
+        pid
+    };
+    assert_gone(grandchild_pid, "dropping CuaDriver").await;
+}
+
+#[tokio::test]
+async fn large_1mib_type_text_payload_completes_over_persistent_mcp_stdio() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempdir().expect("tempdir");
+    let script = dir.path().join("cua-driver-large.mjs");
+    fs::write(
+        &script,
+        r#"#!/usr/bin/env node
+import readline from "node:readline";
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+for await (const line of rl) {
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: "2025-06-18", capabilities: {}, serverInfo: { name: "cua-driver", version: "0.73.0" } } }) + "\n");
+  } else if (msg.method === "tools/call") {
+    const len = msg.params.arguments.text.length;
+    process.stdout.write(JSON.stringify({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: {
+        content: [{ type: "text", text: `typed ${len}` }],
+        structuredContent: {
+          effect: "confirmed",
+          route: "accessibility",
+          delivery: { mode: "background", delivered_count: 1 },
+          evidence: [{ kind: "value_readback", detail: String(len) }]
+        }
+      }
+    }) + "\n");
+  }
+}
+"#,
     )
     .expect("write peer");
     fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).expect("chmod");
@@ -140,8 +201,7 @@ async fn a_peer_that_exits_without_reading_stdin_still_succeeds() {
     let result = driver
         .execute_action(&ComputerActionRequest {
             action: ComputerAction::Type {
-                target_ref: "@s1:e1".to_string(),
-                // Far beyond a pipe buffer: the write must hit the closed pipe.
+                target_ref: "s00000001:2".to_string(),
                 text: "x".repeat(1024 * 1024),
             },
             app: None,
@@ -153,6 +213,6 @@ async fn a_peer_that_exits_without_reading_stdin_still_succeeds() {
             timeout_ms: Some(10_000),
         })
         .await
-        .expect("a peer that exits 0 without reading stdin is not a failure");
+        .expect("1 MiB MCP JSON-RPC type_text");
     assert!(result.ok);
 }

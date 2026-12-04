@@ -5,9 +5,7 @@ use uuid::Uuid;
 
 use core::guard::workspace_files::WorkspaceWriteLocks;
 use core::{AskGate, SshManager};
-use drivers::{
-    AgentDesktopDriver, EgoLiteConfig, EgoLiteDriver, LocalWorkspaceHost, SystemSshExecutor,
-};
+use drivers::{CuaDriver, EgoLiteConfig, EgoLiteDriver, LocalWorkspaceHost, SystemSshExecutor};
 use kernel::{
     AppError, AppResult, BrowserDriver, ComputerDriver, EventSink, ModelClient, RunEvent,
     SshDriver, WorkspaceHost,
@@ -73,11 +71,7 @@ impl AppContext {
         db_path: impl AsRef<Path>,
         secret_mode: SecretBackendMode,
     ) -> AppResult<Self> {
-        Self::open_with_computer(
-            db_path,
-            secret_mode,
-            Some(Arc::new(AgentDesktopDriver::default())),
-        )
+        Self::open_with_computer(db_path, secret_mode, Some(Arc::new(CuaDriver::default())))
     }
 
     pub(crate) fn open_with_computer(

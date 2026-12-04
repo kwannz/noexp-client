@@ -1,6 +1,6 @@
-//! Where an action lands on screen: a click, hover or key press is refused when an unapproved
-//! window overlaps, covers or took focus from the approved target, or when a window cannot
-//! report its position. Uses the parent module's `Desk` fixture and real `AskGate`.
+//! 职责：验证桌面物理/前景输入在窗口重叠、无坐标窗口与焦点漂移场景下的单接收方证明（`CMP-045` / `CMP-046`）。
+//! 边界与依赖：`crates/core/src/tools` 测试子模块，复用父模块的 `Desk` 与真实 `CuaDriver` MCP 子进程。
+//! 核心不变量/约束：任何前景指针或键盘事件若无法唯一证明落入已授权窗口则必被拒绝且 0 投递。
 
 use super::*;
 
@@ -18,10 +18,9 @@ fn mouse_click(app: &str, x: f64, y: f64) -> ComputerActionRequest {
 
 #[tokio::test]
 async fn a_click_where_an_unapproved_window_overlaps_the_focused_one_is_refused() {
-    // An unapproved floating Notes panel covers part of the focused Calculator window.
     let desk = Desk::new(vec![
-        window("w-10", "Calculator", "Calculator", 100, true),
-        json!({"id": "w-20", "app_name": "Notes", "title": "Sticky", "pid": 200, "visible": true,
+        window("10", "Calculator", "Calculator", 100, true),
+        json!({"window_id": 20, "id": "20", "app_name": "Notes", "title": "Sticky", "pid": 200, "visible": true,
                "is_focused": false, "accessible": true,
                "bounds": {"x": 0.0, "y": 0.0, "width": 200.0, "height": 200.0}}),
     ]);
@@ -49,10 +48,9 @@ async fn a_click_where_an_unapproved_window_overlaps_the_focused_one_is_refused(
 
 #[tokio::test]
 async fn a_click_is_refused_while_a_visible_window_reports_no_position() {
-    // An unapproved Notes panel is visible but reports no bounds: it may lie over the point.
     let desk = Desk::new(vec![
-        window("w-10", "Calculator", "Calculator", 100, true),
-        json!({"id": "w-20", "app_name": "Notes", "title": "Sticky", "pid": 200, "visible": true,
+        window("10", "Calculator", "Calculator", 100, true),
+        json!({"window_id": 20, "id": "20", "app_name": "Notes", "title": "Sticky", "pid": 200, "visible": true,
                "is_focused": false, "accessible": true}),
     ]);
     let ctx = desk.ctx(PermissionMode::Collaborate, None);
@@ -97,7 +95,6 @@ async fn a_click_whose_point_moved_to_another_window_during_approval_is_refused(
     let approvals = async {
         desk.answer(RULE_COMPUTER_APP_ACCESS, AskDecision::ApproveOnce)
             .await;
-        // While the user answered, Calculator moved away and Notes now lies under the point.
         desk.peer.update(|s| {
             s["windows"][0]["bounds"]["x"] = json!(2000.0);
             s["windows"][1]["bounds"]["x"] = json!(0.0);
@@ -115,11 +112,10 @@ async fn a_click_whose_point_moved_to_another_window_during_approval_is_refused(
     assert_eq!(desk.delivered(), 0, "Notes was never approved");
 }
 
-/// Calculator (approved, focused) with an unapproved floating Notes panel over its top-left.
 fn calculator_under_a_floating_panel() -> Desk {
     Desk::new(vec![
-        window("w-10", "Calculator", "Calculator", 100, true),
-        json!({"id": "w-20", "app_name": "Notes", "title": "Sticky", "pid": 200, "visible": true,
+        window("10", "Calculator", "Calculator", 100, true),
+        json!({"window_id": 20, "id": "20", "app_name": "Notes", "title": "Sticky", "pid": 200, "visible": true,
                "is_focused": false, "accessible": true,
                "bounds": {"x": 0.0, "y": 0.0, "width": 200.0, "height": 200.0}}),
     ])
@@ -173,7 +169,7 @@ async fn headed_element_click_and_hover_are_refused_where_an_unapproved_window_c
         "physical input must not reach a window that may be covered"
     );
 
-    // The same headless (semantic) click never moves the pointer, so the panel does not matter.
+    // Background semantic click never moves the physical pointer, so overlapping panel does not block it.
     let semantic = ComputerActionRequest {
         headed: false,
         ..headed(ComputerAction::Click { target_ref: target })
@@ -182,7 +178,7 @@ async fn headed_element_click_and_hover_are_refused_where_an_unapproved_window_c
         .await
         .expect("semantic click")
         .expect("not cancelled");
-    assert_eq!(desk.peer.received(), vec![Some("w-10".to_string())]);
+    assert_eq!(desk.peer.received(), vec![Some("10".to_string())]);
 }
 
 #[tokio::test]
@@ -201,16 +197,13 @@ async fn a_headed_hover_is_delivered_to_an_uncovered_window_and_rechecked_after_
         desk.answer("computer_foreground_escalation", AskDecision::ApproveOnce),
     );
     ok.expect("uncovered window").expect("not cancelled");
-    assert_eq!(
-        desk.peer.delivered(),
-        vec![vec![
-            "--headed".to_string(),
-            "hover".to_string(),
-            target.clone()
-        ]]
-    );
+    let delivered = desk.peer.delivered();
+    assert_eq!(delivered.len(), 1);
+    assert_eq!(delivered[0]["name"], "click");
+    assert_eq!(delivered[0]["arguments"]["action"], "show_alternate_ui");
+    assert_eq!(delivered[0]["arguments"]["delivery_mode"], "foreground");
+    assert_eq!(delivered[0]["arguments"]["element_token"], target);
 
-    // While the user answered, Notes moved over Calculator: the re-check refuses delivery.
     let cover = async {
         let deadline = Instant::now() + Duration::from_secs(10);
         while desk.gate.list_pending().is_empty() {

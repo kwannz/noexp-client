@@ -112,7 +112,7 @@ impl ComputerControl {
         }
     }
 
-    /// agent-desktop hands out each snapshot id once per lifetime of its state, so an id seen
+    /// cua-driver hands out each snapshot id once per lifetime of its state, so an id seen
     /// again means the driver restarted (or its state was reset): every reference remembered
     /// before is dead and may now name another window, so all of them are forgotten.
     /// Every id seen since the last restart is tracked (not only the remembered references),
@@ -336,7 +336,14 @@ async fn app_windows(
     // A bundle id (e.g. `com.apple.calculator`) only resolves through the driver's own lookup.
     match driver.list_windows(Some(app)).await {
         Ok(scoped) => Ok(scoped),
-        Err(err) if err.to_string().contains("APP_NOT_FOUND") => Ok(Vec::new()),
+        Err(err)
+            if err
+                .to_string()
+                .to_ascii_lowercase()
+                .contains("app_not_found") =>
+        {
+            Ok(Vec::new())
+        }
         Err(err) => Err(keep_cancel(err, |err| {
             unresolved(format!("looking up '{app}' failed ({err})"))
         })),
@@ -393,9 +400,9 @@ fn covers(b: &ComputerBounds, area: &ComputerBounds) -> bool {
 
 /// The one window that receives physical input on `area`. Every visible window whose bounds
 /// cover `area` may receive it, and so may a visible window that reports no bounds, since its
-/// position is unknown. agent-desktop reports no stacking order, so when more than one window
-/// may lie there (even if one is focused, a floating window may lie on top) the receiver is
-/// unknown; a lone candidate proves itself only when its own bounds cover `area`.
+/// position is unknown. When more than one window may lie there (even if one is focused, a
+/// floating window may lie on top) the receiver is unknown; a lone candidate proves itself
+/// only when its own bounds cover `area`.
 fn sole_receiver<'a>(
     live: &'a [ComputerWindowInfo],
     area: &ComputerBounds,
@@ -449,6 +456,8 @@ async fn window_at_point(
 enum PhysicalInput {
     /// A pointer event at a screen point.
     Point(f64, f64),
+    /// A drag path spanning `area`.
+    Area(ComputerBounds),
     /// A pointer event somewhere on an element of the window (its position is not reported).
     Element,
     /// Keystrokes, which go to whichever window holds keyboard focus.
@@ -458,6 +467,18 @@ enum PhysicalInput {
 fn physical_input(action: &ComputerAction, headed: bool) -> Option<PhysicalInput> {
     match action {
         ComputerAction::MouseClick { x, y, .. } => Some(PhysicalInput::Point(*x, *y)),
+        ComputerAction::Drag {
+            from_x,
+            from_y,
+            to_x,
+            to_y,
+            ..
+        } if headed => Some(PhysicalInput::Area(ComputerBounds {
+            x: from_x.min(*to_x),
+            y: from_y.min(*to_y),
+            width: (to_x - from_x).abs(),
+            height: (to_y - from_y).abs(),
+        })),
         _ if !headed => None,
         ComputerAction::PressKey { .. }
         | ComputerAction::Type { .. }
@@ -495,6 +516,7 @@ pub(crate) async fn prove_physical_receiver(
             };
         }
         PhysicalInput::Point(x, y) => (point(x, y), format!("the click at ({x:.0}, {y:.0})")),
+        PhysicalInput::Area(bounds) => (bounds, "the drag path".to_string()),
         PhysicalInput::Element => {
             let bounds = live.iter().find(|w| w.id == window.id).and_then(|w| w.bounds).ok_or_else(|| {
                 unresolved(format!("the {} window reports no position, so where the pointer lands cannot be proven", window.app_name))
@@ -534,13 +556,26 @@ fn action_ref(action: &ComputerAction) -> Option<&str> {
         | ComputerAction::Hover { target_ref } => Some(target_ref.as_str()),
         ComputerAction::PressKey { .. }
         | ComputerAction::MouseClick { .. }
+        | ComputerAction::Drag { .. }
         | ComputerAction::FocusWindow { .. }
         | ComputerAction::LaunchApp { .. }
         | ComputerAction::CloseApp { .. } => None,
     }
 }
 
-/// The live window an element reference (`@<snapshot>:eN`) is pinned to: the window its
+fn parse_cua_element_token(raw: &str) -> Option<&str> {
+    let (sid, idx) = raw.trim().split_once(':')?;
+    let hex = sid.strip_prefix('s')?;
+    let valid = hex.len() == 8
+        && hex
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        && !idx.is_empty()
+        && idx.bytes().all(|b| b.is_ascii_digit());
+    valid.then_some(sid)
+}
+
+/// The live window an element reference (`s<hex8>:<idx>`) is pinned to: the window its
 /// authorised snapshot read. A reference from any other source cannot prove its window.
 pub(crate) async fn ref_owner_window(
     ctx: &ComputerCallContext<'_>,
@@ -548,17 +583,11 @@ pub(crate) async fn ref_owner_window(
     app: Option<&str>,
     window_id: Option<&str>,
 ) -> AppResult<ComputerWindowInfo> {
-    let snapshot_id = target_ref
-        .trim()
-        .strip_prefix('@')
-        .and_then(|rest| rest.split_once(':'))
-        .map(|(sid, _)| sid)
-        .filter(|sid| !sid.is_empty())
-        .ok_or_else(|| {
-            unresolved(format!(
-                "'{target_ref}' is not a snapshot element reference (@<snapshot>:eN)"
-            ))
-        })?;
+    let snapshot_id = parse_cua_element_token(target_ref).ok_or_else(|| {
+        unresolved(format!(
+            "'{target_ref}' is not a snapshot element_token (s<hex8>:<idx>)"
+        ))
+    })?;
     let owner_id = ctx.control.snapshot_window(snapshot_id).ok_or_else(|| {
         unresolved(format!("'{target_ref}' does not come from a snapshot taken here; take a snapshot of the window first"))
     })?;

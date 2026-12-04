@@ -47,8 +47,8 @@ impl DesktopProfile {
         let lock = InstanceLock::acquire_in_dir(self.root())?;
         let db = self.root().join(DEFAULT_DB_FILE_NAME);
         let ctx = if self.isolated {
-            let driver = drivers::computer::AgentDesktopDriver::default()
-                .with_state_root(self.root.join("agent-desktop"));
+            let driver = drivers::computer::CuaDriver::default()
+                .with_state_root(self.root.join("cua-driver"));
             AppContext::open_with_computer(
                 db,
                 SecretBackendMode::File,

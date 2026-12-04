@@ -1,6 +1,6 @@
 # noexp
 
-**noexp** is a local-first AI agent workspace powered by a Rust 8-crate core and a React + TypeScript frontend. It runs natively as a **Tauri v2 desktop app** or as a **local HTTP shell**, with built-in safety guardrails, unified user confirmations, multi-agent delegation, persistent Memory Palaces, `ego lite` browser automation, Computer Use desktop automation (`agent-desktop`), OpenSSH remote execution, and MCP stdio plugins.
+**noexp** is a local-first AI agent workspace powered by a Rust 8-crate core and a React + TypeScript frontend. It runs natively as a **Tauri v2 desktop app** or as a **local HTTP shell**, with built-in safety guardrails, unified user confirmations, multi-agent delegation, persistent Memory Palaces, `ego lite` browser automation, Computer Use desktop automation (`cua-driver`), OpenSSH remote execution, and MCP stdio plugins.
 
 Isolated Chromium tests retain their five-second shutdown deadline and fail on real forced termination. POSIX cleanup now distinguishes already-exited processes from live processes and discovers the owned tree even when browser debugging is unresponsive; see [NC-CL-10-BROWSER-03](docs/fix-ledger.md#nc-cl-10-browser-03) for real regressions and platform limits.
 
@@ -46,7 +46,7 @@ The current isolated integration preserves the card 2–6 behavior and main's M7
   ```
 - **Optional external tools**:
   - `ego-browser` (**ego lite**) for browser automation
-  - `agent-desktop` (`vercel-labs/agent-desktop`) for local desktop accessibility-tree automation (Computer Use)
+  - `cua-driver` for local desktop accessibility-tree automation over persistent MCP stdio (Computer Use)
   - `ssh` (**OpenSSH** client) for remote host operations
   - `git` for isolated Worktree, unified Diff, and turn Checkpoint rollbacks
   - **Qdrant** (optional) for external Memory Palace storage
@@ -156,7 +156,7 @@ noexp separates pure domain logic from external side effects across **8 Rust cra
 | `kernel` | Cross-boundary DTOs, trait ports, `AppError`, `Secret`, token estimation, URL validation | None (pure) |
 | `store` | SQLite conversations, message tree, settings, `run_trace`, stored outputs, embedded Memory Palaces, OS keychain secrets (one exception: each Memory Palace's Qdrant API key is a per-palace `0600` file in the app data directory, see [ADR-017](docs/integration-progress.md#adr-017)) | Database & OS keychain |
 | `net` | NOEXP Responses HTTP/SSE and WebSocket, Qdrant REST v1, real Terra catalog metadata | Network |
-| `drivers` | `ego lite` browser driver, `agent-desktop` Computer Use driver, managed local terminal/sandbox, OpenSSH executor, MCP stdio plugin host | Spawning processes |
+| `drivers` | `ego lite` browser driver, `cua-driver` Computer Use driver, managed local terminal/sandbox, OpenSSH executor | Spawning processes |
 | `core` | Run loop & state machine, L1–L7 prompt compiler, context compaction by model summary (triggered past the window minus a configurable reserve, checked before each request, after each batch of tool results and after the run), guardrails & `AskGate`, tools & Layer 3 multi-agent orchestration | None (uses ports only) |
 | `app` | Dependency wiring, unified `Command` dispatcher, `Notice` bus, logging setup, `diagnose` runner | None |
 | `desktop` | Tauri v2 native desktop shell & isolated preview protocol | Tauri runtime |
@@ -216,11 +216,11 @@ Ego can support real Web UI acceptance and M14b once an initialized, test-owned 
 - noexp manages **BrowserSpace** ownership (`Idle` / `Agent` / `HandedOff` / `User`): login/CAPTCHA/2FA pages automatically hand off to you in `ego lite` and resume cleanly on the next turn; manual user takeover stops agent actions immediately.
 - Loopback, private-network, link-local, and cloud-metadata URLs are blocked against SSRF; first-time site visits request confirmation per conversation and can be revoked at any time; you can choose an isolated signed-out browser profile.
 
-### Computer Use (`agent-desktop`, acceptance incomplete)
+### Computer Use (`cua-driver`, acceptance incomplete)
 
-The desktop integration exists, and HTTP rejection has executable coverage. Per-window approval, verified input targets, screenshot lifetime, Plan restrictions, the action limits and the global stop shortcut are implemented and covered by automated tests against a local agent-desktop protocol program; controlled native acceptance on a real desktop session (two test apps, OS permissions, physical stop-key latency, macOS/Windows/Linux) is still open. The implementation details below do not constitute the M7 safety sign-off; see the current status table before using this capability.
+The desktop integration exists, and HTTP rejection has executable coverage. Per-window approval, verified input targets, screenshot lifetime, Plan restrictions, the action limits and the global stop shortcut are implemented and covered by automated tests against a local `cua-driver` MCP `2025-06-18` JSON-RPC peer program; controlled native acceptance on a real desktop session (two test apps, OS permissions, physical stop-key latency, macOS/Windows/Linux) is still open. The implementation details below do not constitute the M7 safety sign-off; see the current status table before using this capability.
 
-- Install `agent-desktop` (`vercel-labs/agent-desktop`) on your `PATH` (e.g. `/opt/homebrew/bin/agent-desktop`) or set `AGENT_DESKTOP_BIN`. In the native Tauri app, open the **Desktop** panel (`ComputerPane`) to inspect runtime availability, OS accessibility/screen-recording permissions, open windows, incremental accessibility-tree snapshots (`@ref` + `treeDiff`), and screenshots. HTTP sessions do not expose desktop controls or computer capability requests.
+- Install `cua-driver` (`https://cua.ai/driver/install.sh`) on your `PATH` (e.g. `~/.local/bin/cua-driver` or `/opt/homebrew/bin/cua-driver`) or set `NOEXP_CUA_DRIVER_BIN`. In the native Tauri app, open the **Desktop** panel (`ComputerPane`) to inspect runtime availability, OS accessibility/screen-recording permissions, open windows, incremental accessibility-tree snapshots (`element_token` `s<hex8>:<idx>` + `observations` + `treeDiff`), and screenshots. HTTP sessions do not expose desktop controls or computer capability requests.
 - Agents obtain `computer_observe`, `computer_act`, and `computer_screenshot` only after you approve `request_capability(computer)` for the conversation.
 - **Background-first & 4 Safety/Verification Mechanisms**:
   - **Incremental `treeDiff`**: caches per-window baselines so repeat snapshots return structural diffs rather than full trees.
@@ -311,6 +311,7 @@ Every `NOEXP_*` variable the app reads is declared once in `crates/kernel/src/en
 | `NOEXP_HOOK_ACTIVE` | `1`/`true` or `0`/`false` | off | Set to 1 by noexp on the lifecycle hook commands it runs; while on, no further hooks fire. |
 | `NOEXP_SANDBOX_EXEC_BIN` | path | /usr/bin/sandbox-exec | macOS sandbox-exec binary that confines terminal commands. |
 | `NOEXP_PI_BIN` | path | noexp-pi beside the executable, then third_party/pi/dist/<platform>/package/pi | Pinned pi coding-agent binary run in confined RPC mode (ADR-018); SHA-256 verified before spawn. |
+| `NOEXP_CUA_DRIVER_BIN` | path | cua-driver in ~/.local/bin, ~/.cargo/bin, PATH, /opt/homebrew/bin or /usr/local/bin | cua-driver executable run in persistent MCP stdio mode for desktop Computer Use (CUA-01). |
 | `NOEXP_SPEECH_BIN` | path | /usr/bin/say on macOS; espeak-ng, then espeak, on Linux | Speech engine that renders narration (CREAO-09); it must take the same arguments as the platform's default engine. |
 | `NOEXP_WHISPER_BIN` | path | whisper-cli in /opt/homebrew/bin, /usr/local/bin or /usr/bin | whisper.cpp command-line program that transcribes audio offline (CREAO-15). |
 | `NOEXP_WHISPER_MODEL` | path | none; offline transcription is unavailable until it is set | whisper.cpp GGML model file used for offline transcription (CREAO-15). |

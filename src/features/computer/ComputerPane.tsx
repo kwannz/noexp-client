@@ -111,7 +111,7 @@ export function ComputerPane({ visible }: { visible: boolean }) {
           <Monitor className="h-4 w-4 text-accent-cool shrink-0" />
           <span className="text-xs font-medium truncate">
             {status?.available
-              ? `agent-desktop ${status.version ?? ""}`.trim()
+              ? `cua-driver ${status.version ?? ""}`.trim()
               : status === null && loading
                 ? t("computer.tabTitle")
                 : t("computer.statusUnavailable")}
