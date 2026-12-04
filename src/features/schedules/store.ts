@@ -1,111 +1,67 @@
 /**
- * Single Source of Truth (M12 #6):
- * Sole owner of scheduled jobs, per-job run history, and job mutation state
- * (`jobs`, `runsByJob`, `runningJobId`). Drawer visibility is owned by
- * `useLayoutStore`.
+ * 职责：定时任务（`jobs`）、按任务聚合的执行历史（`runsByJob`）及立即执行/版本回滚状态的唯一状态源。
+ * 边界与依赖：基于 `@/core/createResourceStore`，依赖 `@/core/skillsCatalog` 与 `@/core/transport`；抽屉显隐归 `useLayoutStore`。
+ * 核心不变量/约束：并发 `refresh` 受代际守卫保护；`restoreVersion` 将冲突或校验异常原样抛给 `ScheduleVersions` 局部展示。
  */
-import { create } from "zustand";
-import type {
-  AgentRoleInfo,
-  ScheduleJob,
-  ScheduleRunRecord,
-} from "@/core/bindings";
+import type { AgentRoleInfo, ScheduleJob, ScheduleRunRecord } from "@/core/bindings";
+import { createResourceStore } from "@/core/createResourceStore";
 import { useSkillsCatalog } from "@/core/skillsCatalog";
 import { ipc } from "@/core/transport";
 
-interface SchedulesStoreState {
+interface SchedulesStoreFields {
   jobs: ScheduleJob[];
   customRoles: AgentRoleInfo[];
   runsByJob: Record<string, ScheduleRunRecord[]>;
-  loading: boolean;
-  saving: boolean;
   runningJobId: string | null;
-  /** The raw failure, shown through `describeAppError`; null when there is none. */
-  error: unknown;
-  notice: string | null;
-
-  clearFeedback: () => void;
   refresh: () => Promise<void>;
   saveJob: (job: ScheduleJob) => Promise<ScheduleJob | null>;
   deleteJob: (jobId: string) => Promise<boolean>;
   toggleJob: (jobId: string, enabled: boolean) => Promise<void>;
-  /** Runs the job now; `input` is added to this run's message only (CREAO-10). */
   runNow: (jobId: string, input?: string) => Promise<ScheduleRunRecord | null>;
   loadRuns: (jobId: string) => Promise<void>;
-  /**
-   * Restores a kept version as the job's new current configuration (CREAO-16). Resolves with the
-   * restored job; a refusal is thrown to the caller, which shows it next to the versions.
-   */
   restoreVersion: (jobId: string, revision: number, expectedRevision: number) => Promise<ScheduleJob>;
 }
 
-export const useSchedulesStore = create<SchedulesStoreState>((set, get) => ({
+export const useSchedulesStore = createResourceStore<SchedulesStoreFields>(({ set, get, runLoad, runSave }) => ({
   jobs: [],
   customRoles: [],
   runsByJob: {},
-  loading: false,
-  saving: false,
   runningJobId: null,
-  error: null,
-  notice: null,
 
-  clearFeedback: () => set({ error: null, notice: null }),
-
-  refresh: async () => {
-    set({ loading: true, error: null });
-    try {
+  refresh: () =>
+    runLoad(async () => {
       const [jobs, , customRoles] = await Promise.all([
         ipc.listScheduleJobs(),
         useSkillsCatalog.getState().refresh(),
         ipc.listAgentRoles(),
       ]);
-      set({ jobs, customRoles, loading: false });
-    } catch (err) {
-      set({ error: err, loading: false });
-    }
-  },
+      return { jobs, customRoles };
+    }),
 
-  saveJob: async (job) => {
-    set({ saving: true, error: null, notice: null });
-    try {
-      const saved = await ipc.saveScheduleJob({
-        ...job,
-        updatedAt: new Date().toISOString(),
-      });
-      set((state) => ({
-        saving: false,
+  saveJob: (job) =>
+    runSave(async () => {
+      const saved = await ipc.saveScheduleJob({ ...job, updatedAt: new Date().toISOString() });
+      return {
+        result: saved,
         notice: "saved",
-        jobs: [saved, ...state.jobs.filter((j) => j.id !== saved.id)],
-      }));
-      return saved;
-    } catch (err) {
-      set({ saving: false, error: err });
-      return null;
-    }
-  },
+        patch: { jobs: [saved, ...get().jobs.filter((j) => j.id !== saved.id)] },
+      };
+    }, null),
 
-  deleteJob: async (jobId) => {
-    set({ saving: true, error: null, notice: null });
-    try {
+  deleteJob: (jobId) =>
+    runSave(async () => {
       const ok = await ipc.deleteScheduleJob(jobId);
-      set((state) => ({
-        saving: false,
-        jobs: ok ? state.jobs.filter((j) => j.id !== jobId) : state.jobs,
-      }));
-      return ok;
-    } catch (err) {
-      set({ saving: false, error: err });
-      return false;
-    }
-  },
+      return {
+        result: ok,
+        patch: ok ? { jobs: get().jobs.filter((j) => j.id !== jobId) } : undefined,
+      };
+    }, false),
 
   toggleJob: async (jobId, enabled) => {
     set({ error: null });
     try {
       const updated = await ipc.toggleScheduleJob(jobId, enabled);
-      set((state) => ({
-        jobs: state.jobs.map((j) => (j.id === updated.id ? updated : j)),
-      }));
+      set((state) => ({ jobs: state.jobs.map((j) => (j.id === updated.id ? updated : j)) }));
     } catch (err) {
       set({ error: err });
     }
@@ -128,18 +84,14 @@ export const useSchedulesStore = create<SchedulesStoreState>((set, get) => ({
   restoreVersion: async (jobId, revision, expectedRevision) => {
     set({ error: null, notice: null });
     const restored = await ipc.restoreScheduleVersion({ jobId, revision, expectedRevision });
-    set((state) => ({
-      jobs: [restored, ...state.jobs.filter((j) => j.id !== restored.id)],
-    }));
+    set((state) => ({ jobs: [restored, ...state.jobs.filter((j) => j.id !== restored.id)] }));
     return restored;
   },
 
   loadRuns: async (jobId) => {
     try {
       const runs = await ipc.listScheduleRuns({ jobId, limit: 20 });
-      set((state) => ({
-        runsByJob: { ...state.runsByJob, [jobId]: runs },
-      }));
+      set((state) => ({ runsByJob: { ...state.runsByJob, [jobId]: runs } }));
     } catch (err) {
       set({ error: err });
     }

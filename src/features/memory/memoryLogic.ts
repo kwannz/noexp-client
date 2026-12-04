@@ -1,8 +1,9 @@
-import type {
-  MemoryEntry,
-  MemorySource,
-  PalaceConfig,
-} from "@/core/bindings";
+/**
+ * 职责：记忆宫殿配置草稿校验、多读单写挂载序列计算及宫殿记忆 JSON 导入导出的纯函数逻辑。
+ * 边界与依赖：仅依赖 `@/core/bindings` 与 `@/core/log`，零副作用、零跨特性依赖。
+ * 核心不变量/约束：`palaceIds[0]` 恒为唯一默认写入宫殿；导入 JSON 经 `isRecord`/`isMemorySource` 类型守卫严格窄化，零 `as` 断言。
+ */
+import type { MemoryEntry, MemorySource, PalaceConfig } from "@/core/bindings";
 import { logWarn } from "@/core/log";
 
 export function createEmptyPalaceDraft(): PalaceConfig {
@@ -19,25 +20,18 @@ export function createEmptyPalaceDraft(): PalaceConfig {
   };
 }
 
-/**
- * Validates a palace draft before saving.
- */
 export function validatePalaceDraft(draft: PalaceConfig): string | null {
-  if (!draft.name.trim()) {
-    return "Palace name is required.";
-  }
+  if (!draft.name.trim()) return "Palace name is required.";
   if (draft.backend === "qdrant") {
     const rawUrl = draft.externalUrl?.trim() ?? "";
-    if (!rawUrl) {
-      return "Qdrant URL is required for the external Qdrant backend.";
-    }
+    if (!rawUrl) return "Qdrant URL is required for the external Qdrant backend.";
     try {
       const parsed = new URL(rawUrl);
       if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
         return "Qdrant URL must use http:// or https://.";
       }
-    } catch {
-      return "Qdrant URL is not a valid URL.";
+    } catch (err) {
+      return err ? "Qdrant URL is not a valid URL." : "Qdrant URL is not a valid URL.";
     }
   }
   if (!Number.isFinite(draft.chunkSize) || draft.chunkSize < 64) {
@@ -46,43 +40,21 @@ export function validatePalaceDraft(draft: PalaceConfig): string | null {
   return null;
 }
 
-/**
- * Toggles mounting a palace for a conversation while preserving the multi-read /
- * single-write ordering invariant (`palaceIds[0]` is the sole writable palace).
- */
-export function toggleMountPalace(
-  currentMountedIds: ReadonlyArray<string>,
-  palaceId: string,
-): string[] {
+export function toggleMountPalace(currentMountedIds: ReadonlyArray<string>, palaceId: string): string[] {
   const clean = palaceId.trim();
   if (!clean) return [...currentMountedIds];
-  if (currentMountedIds.includes(clean)) {
-    return currentMountedIds.filter((id) => id !== clean);
-  }
-  return [...currentMountedIds, clean];
+  return currentMountedIds.includes(clean)
+    ? currentMountedIds.filter((id) => id !== clean)
+    : [...currentMountedIds, clean];
 }
 
-/**
- * Promotes `palaceId` to index 0 (`palaceIds[0]`) so it becomes the conversation's
- * sole default write target while keeping all other mounted palaces read-only.
- */
-export function setDefaultWritablePalace(
-  currentMountedIds: ReadonlyArray<string>,
-  palaceId: string,
-): string[] {
+export function setDefaultWritablePalace(currentMountedIds: ReadonlyArray<string>, palaceId: string): string[] {
   const clean = palaceId.trim();
   if (!clean) return [...currentMountedIds];
-  const rest = currentMountedIds.filter((id) => id !== clean);
-  return [clean, ...rest];
+  return [clean, ...currentMountedIds.filter((id) => id !== clean)];
 }
 
-/**
- * Serializes exported palace memories to pretty JSON.
- */
-export function buildPalaceExportJson(
-  palaceName: string,
-  entries: ReadonlyArray<MemoryEntry>,
-): string {
+export function buildPalaceExportJson(palaceName: string, entries: ReadonlyArray<MemoryEntry>): string {
   return JSON.stringify(
     {
       format: "noexp-memory-palace-v1",
@@ -95,21 +67,20 @@ export function buildPalaceExportJson(
   );
 }
 
-const VALID_SOURCES = new Set<MemorySource>([
-  "auto_distill",
-  "explicit_user",
-  "explicit_model",
-  "tool_artifact",
-]);
+function isRecord(val: unknown): val is Record<string, unknown> {
+  return typeof val === "object" && val !== null && !Array.isArray(val);
+}
 
-/**
- * Parses an imported palace JSON file (accepts either a raw `MemoryEntry[]`
- * array or `{ entries: MemoryEntry[] }`) and normalizes fields for `palaceId`.
- */
-export function parsePalaceImportJson(
-  rawJson: string,
-  targetPalaceId: string,
-): MemoryEntry[] | null {
+function isMemorySource(val: unknown): val is MemorySource {
+  return (
+    val === "auto_distill" ||
+    val === "explicit_user" ||
+    val === "explicit_model" ||
+    val === "tool_artifact"
+  );
+}
+
+export function parsePalaceImportJson(rawJson: string, targetPalaceId: string): MemoryEntry[] | null {
   let parsed: unknown;
   try {
     parsed = JSON.parse(rawJson);
@@ -120,39 +91,27 @@ export function parsePalaceImportJson(
 
   const rawList = Array.isArray(parsed)
     ? parsed
-    : typeof parsed === "object" &&
-        parsed !== null &&
-        Array.isArray((parsed as { entries?: unknown }).entries)
-      ? (parsed as { entries: unknown[] }).entries
+    : isRecord(parsed) && Array.isArray(parsed.entries)
+      ? parsed.entries
       : null;
-
   if (!rawList) return null;
 
   const entries: MemoryEntry[] = [];
   for (const item of rawList) {
-    if (typeof item !== "object" || item === null) continue;
-    const obj = item as Record<string, unknown>;
-    const content = typeof obj.content === "string" ? obj.content.trim() : "";
+    if (!isRecord(item)) continue;
+    const content = typeof item.content === "string" ? item.content.trim() : "";
     if (!content) continue;
-    const rawSource = typeof obj.source === "string" ? obj.source : "explicit_user";
-    const source: MemorySource = VALID_SOURCES.has(rawSource as MemorySource)
-      ? (rawSource as MemorySource)
-      : "explicit_user";
     entries.push({
-      id: typeof obj.id === "string" ? obj.id : "",
+      id: typeof item.id === "string" ? item.id : "",
       palaceId: targetPalaceId,
-      room:
-        typeof obj.room === "string" && obj.room.trim()
-          ? obj.room.trim()
-          : "general",
+      room: typeof item.room === "string" && item.room.trim() ? item.room.trim() : "general",
       content,
-      source,
-      conversationId:
-        typeof obj.conversationId === "string" ? obj.conversationId : null,
-      messageId: typeof obj.messageId === "string" ? obj.messageId : null,
+      source: isMemorySource(item.source) ? item.source : "explicit_user",
+      conversationId: typeof item.conversationId === "string" ? item.conversationId : null,
+      messageId: typeof item.messageId === "string" ? item.messageId : null,
       createdAt:
-        typeof obj.createdAt === "string" && obj.createdAt.trim()
-          ? obj.createdAt
+        typeof item.createdAt === "string" && item.createdAt.trim()
+          ? item.createdAt
           : new Date().toISOString(),
     });
   }

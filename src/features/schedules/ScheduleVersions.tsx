@@ -1,3 +1,8 @@
+/**
+ * 职责：定时任务历史配置版本只读检视与安全回滚面板（CREAO-16）。
+ * 边界与依赖：依赖 `@/core/transport`、`./scheduleLogic`、`./store` 与 `@/ui/primitives`，零跨 `features/` 依赖。
+ * 核心不变量/约束：并发修改导致 `SCH-013`（乐观版本过时）时自动刷新版本列表并提示；缺失本地技能/角色引用的历史版本禁止直接回滚。
+ */
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { History, Loader2, RotateCcw } from "lucide-react";
 import type { ScheduleJob, ScheduleVersion, ScheduleVersionHistory } from "@/core/bindings";
@@ -9,7 +14,6 @@ import { Badge, Button, InlineNotice } from "@/ui/primitives";
 import { formatTriggerSummary } from "@/features/schedules/scheduleLogic";
 import { useSchedulesStore } from "@/features/schedules/store";
 
-/** The history changed after it was loaded (another window saved or restored the job). */
 const STALE_HISTORY = "SCH-013";
 
 interface Option {
@@ -25,12 +29,22 @@ export interface ScheduleVersionsProps {
   onClose: () => void;
 }
 
-type Feedback = { tone: "success" | "error"; text: string } | null;
+function Field({ term, children }: { term: string; children: ReactNode }) {
+  return (
+    <div className="min-w-0">
+      <dt className="text-ink-muted">{term}</dt>
+      <dd className="break-words text-ink-primary">{children}</dd>
+    </div>
+  );
+}
 
-/**
- * CREAO-16: a job's kept configurations. Choosing a version shows it read-only; restoring it saves
- * it as the job's newest version and leaves the switch, the linked chat and the run history alone.
- */
+function missingReference(version: ScheduleVersion, skills: Option[], roles: Option[]): string | null {
+  const { skillId, roleId } = version.definition;
+  if (skillId && !skills.some((s) => s.id === skillId)) return skillId;
+  if (roleId && !roles.some((r) => r.id === roleId)) return roleId;
+  return null;
+}
+
 export function ScheduleVersions({ job, skills, roles, models, onClose }: ScheduleVersionsProps) {
   const { t } = useI18n();
   const restoreVersion = useSchedulesStore((s) => s.restoreVersion);
@@ -38,7 +52,7 @@ export function ScheduleVersions({ job, skills, roles, models, onClose }: Schedu
   const [loadError, setLoadError] = useState<unknown>(null);
   const [selected, setSelected] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
-  const [feedback, setFeedback] = useState<Feedback>(null);
+  const [feedback, setFeedback] = useState<{ tone: "success" | "error"; text: string } | null>(null);
 
   const load = useCallback(async () => {
     setHistory(null);
@@ -138,14 +152,9 @@ export function ScheduleVersions({ job, skills, roles, models, onClose }: Schedu
                 }`}
               >
                 <span className="min-w-0 break-words">
-                  {t("schedules.versionOption", {
-                    version: v.revision,
-                    date: new Date(v.savedAt).toLocaleString(),
-                  })}
+                  {t("schedules.versionOption", { version: v.revision, date: new Date(v.savedAt).toLocaleString() })}
                 </span>
-                {v.revision === current?.revision && (
-                  <Badge variant="emerald">{t("common.current")}</Badge>
-                )}
+                {v.revision === current?.revision && <Badge variant="emerald">{t("common.current")}</Badge>}
               </button>
             ))}
           </div>
@@ -168,16 +177,11 @@ export function ScheduleVersions({ job, skills, roles, models, onClose }: Schedu
               <Field term={t("schedules.fieldTrigger")}>
                 <span className="font-mono">{formatTriggerSummary(version.definition.trigger)}</span>
                 {version.definition.timeoutSecs != null && (
-                  <span className="text-ink-muted">
-                    {" · "}
-                    {t("schedules.versionTimeout", { secs: version.definition.timeoutSecs })}
-                  </span>
+                  <span className="text-ink-muted"> · {t("schedules.versionTimeout", { secs: version.definition.timeoutSecs })}</span>
                 )}
               </Field>
               {version.definition.tags.length > 0 && (
-                <Field term={t("common.tags")}>
-                  {version.definition.tags.map((tag) => `#${tag}`).join(" ")}
-                </Field>
+                <Field term={t("common.tags")}>{version.definition.tags.map((tag) => `#${tag}`).join(" ")}</Field>
               )}
             </dl>
           )}
@@ -206,25 +210,4 @@ export function ScheduleVersions({ job, skills, roles, models, onClose }: Schedu
       </div>
     </section>
   );
-}
-
-function Field({ term, children }: { term: string; children: ReactNode }) {
-  return (
-    <div className="min-w-0">
-      <dt className="text-ink-muted">{term}</dt>
-      <dd className="break-words text-ink-primary">{children}</dd>
-    </div>
-  );
-}
-
-/**
- * A skill or role the version names that this app does not have: the job would run without it and
- * say nothing, so such a version is not restored (the same rule as saving, CREAO-10). A model the
- * gateway no longer offers is refused by the backend (MDL-002).
- */
-function missingReference(version: ScheduleVersion, skills: Option[], roles: Option[]): string | null {
-  const { skillId, roleId } = version.definition;
-  if (skillId && !skills.some((s) => s.id === skillId)) return skillId;
-  if (roleId && !roles.some((r) => r.id === roleId)) return roleId;
-  return null;
 }

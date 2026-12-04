@@ -21,7 +21,7 @@ export interface EntityDrawerProps {
   loading?: boolean;
   error?: unknown;
   notice?: React.ReactNode;
-  onRefresh?: () => void;
+  onRefresh?: () => void | Promise<unknown>;
   toolbar?: React.ReactNode;
   children: React.ReactNode;
 }
@@ -43,7 +43,7 @@ export function EntityDrawer({
   const { t } = useI18n();
 
   useEffect(() => {
-    if (open && onRefresh) onRefresh();
+    if (open && onRefresh) void onRefresh();
   }, [open, onRefresh]);
 
   const errorText = describeErrorSummary(error, t);
@@ -53,7 +53,7 @@ export function EntityDrawer({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5">{toolbar}</div>
           {onRefresh && (
-            <Button size="xs" variant="outline" disabled={loading} onClick={onRefresh}>
+            <Button size="xs" variant="outline" disabled={loading} onClick={() => void onRefresh()}>
               <RefreshCw className={cn("h-3 w-3", loading && "animate-spin")} />
               {t("common.refresh")}
             </Button>
@@ -72,7 +72,7 @@ export function EntityDrawer({
     <Drawer open={open} onClose={onClose} title={title} subtitle={subtitle} widthClass={widthClass}>
       {onRefresh && !toolbar && (
         <div className="mb-3 flex justify-end">
-          <Button size="xs" variant="outline" disabled={loading} onClick={onRefresh}>
+          <Button size="xs" variant="outline" disabled={loading} onClick={() => void onRefresh()}>
             <RefreshCw className={cn("h-3 w-3", loading && "animate-spin")} />
             {t("common.refresh")}
           </Button>
@@ -201,16 +201,18 @@ export function TagListInput({
   tags,
   onChange,
   placeholder,
+  normalize,
 }: {
   tags: string[];
   onChange: (next: string[]) => void;
   placeholder?: string;
+  normalize?: (raw: string) => string | null;
 }) {
   const { t } = useI18n();
   const [draft, setDraft] = useState("");
 
   const commitTag = () => {
-    const clean = draft.trim().toLowerCase();
+    const clean = normalize ? normalize(draft) : draft.trim().toLowerCase() || null;
     if (!clean) return;
     if (!tags.includes(clean)) onChange([...tags, clean]);
     setDraft("");
